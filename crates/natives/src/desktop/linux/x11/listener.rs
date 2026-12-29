@@ -174,37 +174,50 @@ fn run(
 			events:  libc::POLLIN,
 			revents: 0,
 		}];
-	loop {
-		while let Some(next) = conn.poll_for_event().map_err(failed)? {
-			event(next)?;
-		}
+	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+			match conn.poll_for_event().map_err(failed)? {
+				Some(next) => {
+					event(next)?;
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(())),
+			}
+		})?;
 		// SAFETY: both descriptors are borrowed live for this blocking call.
 		if unsafe { libc::poll(descriptors.as_mut_ptr(), descriptors.len() as libc::nfds_t, -1) } < 0
 		{
 			let error = std::io::Error::last_os_error();
 			if error.kind() == std::io::ErrorKind::Interrupted {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			return Err(failed(error));
+			return Ok(std::ops::ControlFlow::Break(Err(failed(error))));
 		}
 		if descriptors[0].revents & libc::POLLIN != 0 {
 			let mut command = [0];
 			if stopped.read(&mut command).map_err(failed)? == 0 {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			conn.sync().map_err(failed)?;
 			let held = command[0] == HELD && inputs_held(conn)?;
-			while let Some(next) = conn.poll_for_event().map_err(failed)? {
-				event(next)?;
-			}
+			omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+				match conn.poll_for_event().map_err(failed)? {
+					Some(next) => {
+						event(next)?;
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+					_ => Ok(std::ops::ControlFlow::Break(())),
+				}
+			})?;
 			stopped.write_all(&[u8::from(held)]).map_err(failed)?;
 		} else if descriptors[0].revents != 0 {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(Ok(())));
 		}
 		if descriptors[1].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
-			return Err(failed("the X11 connection closed"));
+			return Ok(std::ops::ControlFlow::Break(Err(failed("the X11 connection closed"))));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 fn inputs_held(conn: &RustConnection) -> CoreResult<bool> {

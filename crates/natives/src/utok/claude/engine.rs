@@ -90,14 +90,14 @@ impl Builder {
 	fn push_piece(&mut self, shared: usize, suffix: &[u8]) {
 		self.path.truncate(shared + 1);
 		let mut at = *self.path.last().expect("root state");
-		for &b in suffix {
+		IntoIterator::into_iter(suffix).for_each(|&b| {
 			let child = self.terminal.len() as u32;
 			self.terminal.push(false);
 			self.depth.push(self.depth[at as usize] + 1);
 			self.edges.push((at, b, child));
 			self.path.push(child);
 			at = child;
-		}
+		});
 		self.terminal[at as usize] = true;
 	}
 
@@ -107,21 +107,21 @@ impl Builder {
 		// Counting sort by parent; within a parent the creation order is
 		// already byte-sorted, so the groups come out sorted.
 		let mut offsets = vec![0u32; count + 1];
-		for &(parent, ..) in &self.edges {
+		IntoIterator::into_iter(&self.edges).for_each(|&(parent, ..)| {
 			offsets[parent as usize + 1] += 1;
-		}
-		for i in 0..count {
+		});
+		(0..count).for_each(|i| {
 			offsets[i + 1] += offsets[i];
-		}
+		});
 		let mut edge_bytes = vec![0u8; self.edges.len()];
 		let mut edge_targets = vec![0u32; self.edges.len()];
 		let mut cursor = offsets.clone();
-		for &(parent, b, child) in &self.edges {
+		IntoIterator::into_iter(&self.edges).for_each(|&(parent, b, child)| {
 			let at = cursor[parent as usize] as usize;
 			cursor[parent as usize] += 1;
 			edge_bytes[at] = b;
 			edge_targets[at] = child;
-		}
+		});
 
 		let states = (0..count)
 			.map(|i| State {
@@ -147,36 +147,40 @@ impl PieceMatcher {
 		let mut queue: VecDeque<u32> = VecDeque::new();
 		let root = &self.states[0];
 		let (start, count) = (root.edge_start as usize, usize::from(root.edge_count));
-		for i in start..start + count {
+		(start..start + count).for_each(|i| {
 			let child = self.edge_targets[i];
 			self.root_goto[usize::from(self.edge_bytes[i])] = child;
 			queue.push_back(child);
-		}
-		while let Some(u) = queue.pop_front() {
-			let fail = self.states[u as usize].fail;
-			self.states[u as usize].out_len = if terminal[u as usize] {
-				self.max_len = self.max_len.max(depth[u as usize] as usize);
-				u16::try_from(depth[u as usize]).expect("piece length fits u16")
-			} else {
-				0
-			};
-			// Shortcut straight to the next shorter piece, so the DP walks
-			// matches only, never the whole fail chain.
-			self.states[u as usize].dict = if self.states[fail as usize].out_len > 0 {
-				fail
-			} else {
-				self.states[fail as usize].dict
-			};
-			let st = &self.states[u as usize];
-			let (start, count) = (st.edge_start as usize, usize::from(st.edge_count));
-			for i in start..start + count {
-				let child = self.edge_targets[i];
-				// `fail` is shallower than `u`, so this transition only reads
-				// linked states and can never land on `child` itself.
-				self.states[child as usize].fail = self.advance(fail, self.edge_bytes[i]);
-				queue.push_back(child);
-			}
-		}
+		});
+		omp_continuum::unfold(|| match queue.pop_front() {
+			Some(u) => {
+				let fail = self.states[u as usize].fail;
+				self.states[u as usize].out_len = if terminal[u as usize] {
+					self.max_len = self.max_len.max(depth[u as usize] as usize);
+					u16::try_from(depth[u as usize]).expect("piece length fits u16")
+				} else {
+					0
+				};
+				// Shortcut straight to the next shorter piece, so the DP walks
+				// matches only, never the whole fail chain.
+				self.states[u as usize].dict = if self.states[fail as usize].out_len > 0 {
+					fail
+				} else {
+					self.states[fail as usize].dict
+				};
+				let st = &self.states[u as usize];
+				let (start, count) = (st.edge_start as usize, usize::from(st.edge_count));
+				(start..start + count).for_each(|i| {
+					let child = self.edge_targets[i];
+					// `fail` is shallower than `u`, so this transition only reads
+					// linked states and can never land on `child` itself.
+					self.states[child as usize].fail = self.advance(fail, self.edge_bytes[i]);
+					queue.push_back(child);
+				});
+				None
+			},
+			_ => Some(()),
+		});
 	}
 
 	/// Follow one goto edge, or `None` when this state has no piece continuing
@@ -205,15 +209,16 @@ impl PieceMatcher {
 	#[inline]
 	fn advance(&self, state: u32, b: u8) -> u32 {
 		let mut at = state;
-		loop {
+		omp_continuum::unfold(|| {
 			if at == 0 {
-				return self.root_goto[usize::from(b)];
+				return Some(self.root_goto[usize::from(b)]);
 			}
 			if let Some(next) = self.goto(at, b) {
-				return next;
+				return Some(next);
 			}
 			at = self.states[at as usize].fail;
-		}
+			None
+		})
 	}
 
 	/// The pieces ending at the byte this state consumed, longest first: the
@@ -236,19 +241,20 @@ impl Iterator for Matches<'_> {
 
 	#[inline]
 	fn next(&mut self) -> Option<usize> {
-		loop {
+		omp_continuum::unfold(|| {
 			let st = &self.vocab.states[self.at as usize];
 			let len = st.out_len;
 			self.at = st.dict;
 			if len > 0 {
-				return Some(usize::from(len));
+				return Some(Some(usize::from(len)));
 			}
 			// Only the entry state can lack a piece; the chain holds nothing
 			// but pieces after that.
 			if self.at == 0 {
-				return None;
+				return Some(None);
 			}
-		}
+			None
+		})
 	}
 }
 
@@ -292,10 +298,10 @@ impl Tiler<'_> {
 		let vocab = &core.vocab;
 		let mask = self.mask;
 		let best = &mut self.best[..=mask];
-		let (mut state, mut end) = (self.state, self.end);
+		let (state, mut end) = (self.state, self.end);
 		let (mut ch, mut ch_len, mut ch_need) = (self.ch, self.ch_len, self.ch_need);
-		for &b in bytes {
-			state = vocab.advance(state, b);
+		let state = bytes.iter().fold(state, |state, &b| {
+			let state = vocab.advance(state, b);
 			end += 1;
 			if !is_continuation(b) {
 				ch_len = 0;
@@ -311,19 +317,20 @@ impl Tiler<'_> {
 			// Tiles start and end on character boundaries only; interior byte
 			// positions of a character are never a DP state.
 			if ch_len < ch_need {
-				continue;
+				return state;
 			}
 			let mut cost = u32::MAX;
 			let mut spelled = false;
-			for len in vocab.matches(state) {
+			IntoIterator::into_iter(vocab.matches(state)).for_each(|len| {
 				cost = cost.min(best[(end - len) & mask] + 1);
 				spelled |= len == ch_len;
-			}
+			});
 			if !spelled {
 				cost = cost.min(best[(end - ch_len) & mask] + core.uncovered_cost(&ch[..ch_len]));
 			}
 			best[end & mask] = cost;
-		}
+			state
+		});
 		(self.state, self.end) = (state, end);
 		(self.ch, self.ch_len, self.ch_need) = (ch, ch_len, ch_need);
 	}
@@ -354,16 +361,16 @@ impl ByteFloor {
 		let n = bs.len();
 		let mut best = [u32::MAX; 5];
 		best[0] = 0;
-		for i in 1..=n {
-			for j in i.saturating_sub(self.max_len)..i {
+		(1..=n).for_each(|i| {
+			(i.saturating_sub(self.max_len)..i).for_each(|j| {
 				if best[j] != u32::MAX
 					&& (i - j == 1 || self.tokens.binary_search(&pack_bytes(&bs[j..i])).is_ok())
 					&& best[j] + 1 < best[i]
 				{
 					best[i] = best[j] + 1;
 				}
-			}
-		}
+			});
+		});
 		best[n]
 	}
 
@@ -425,15 +432,16 @@ impl<'a> Cursor<'a> {
 	fn varint(&mut self) -> usize {
 		let mut value = 0usize;
 		let mut shift = 0u32;
-		loop {
+		omp_continuum::unfold(|| {
 			let byte = self.u8();
 			value |= usize::from(byte & 0x7f) << shift;
 			if byte & 0x80 == 0 {
-				return value;
+				return Some(value);
 			}
 			shift += 7;
 			assert!(shift < 32, "ctok varint overflow");
-		}
+			None
+		})
 	}
 }
 
@@ -477,18 +485,18 @@ impl VocabCore {
 
 		let mut tokens = HashSet::with_capacity(byte_token_count + 512);
 		let mut max_len = 1usize;
-		for _ in 0..byte_token_count {
+		(0..byte_token_count).for_each(|_| {
 			let len = usize::from(cur.u8());
 			assert!((1..=4).contains(&len), "byte token out of range: {len}");
 			max_len = max_len.max(len);
 			tokens.insert(pack_bytes(cur.take(len)));
-		}
+		});
 
 		let mut builder = Builder::new(piece_count as usize);
 		let mut unit_pieces = Vec::new();
 		let mut newline_ladder = Vec::new();
 		let mut scratch: Vec<u8> = Vec::with_capacity(64);
-		for _ in 0..piece_count {
+		(0..piece_count).for_each(|_| {
 			let shared = cur.varint();
 			let suffix_len = cur.varint();
 			assert!(shared <= scratch.len(), "ctok pieces should be front-coded in order");
@@ -504,7 +512,7 @@ impl VocabCore {
 			// membership set, so an uncovered character still prices at 1.
 			// Marker atoms are pieces too, but they spell no character.
 			if scratch.len() == 1 && is_marker_byte(scratch[0]) {
-				continue;
+				return;
 			}
 			let c = decode_char(&scratch);
 			if scratch.len() == c.len_utf8() {
@@ -512,7 +520,7 @@ impl VocabCore {
 				max_len = max_len.max(scratch.len());
 				tokens.insert(pack_bytes(&scratch));
 			}
-		}
+		});
 		assert_eq!(cur.pos, blob.len(), "trailing ctok vocabulary bytes");
 		newline_ladder.sort_unstable();
 		unit_pieces.sort_unstable();
@@ -581,17 +589,18 @@ impl VocabCore {
 		let mask =
 			(self.newline_ladder.last().map_or(1, |&l| l as usize) + 1).next_power_of_two() - 1;
 		let mut best = vec![0u32; mask + 1];
-		for end in 1..=m {
+		(1..=m).for_each(|end| {
 			let mut cost = best[(end - 1) & mask] + 1;
-			for &len in &self.newline_ladder {
+			let _ = IntoIterator::into_iter(&self.newline_ladder).try_for_each(|&len| {
 				let len = len as usize;
 				if len > end {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				cost = cost.min(best[(end - len) & mask] + 1);
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			best[end & mask] = cost;
-		}
+		});
 		best[m & mask] - 1
 	}
 

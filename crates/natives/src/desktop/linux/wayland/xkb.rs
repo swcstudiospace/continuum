@@ -97,11 +97,11 @@ impl KeyboardLayout {
 		let keysyms = resolve_keysyms(&names);
 		let mut groups = (0..group_count).map(|_| HashMap::new()).collect::<Vec<_>>();
 
-		for key in keys {
+		IntoIterator::into_iter(keys).for_each(|key| {
 			let Some(group_one) = key.symbols.get(&0) else {
-				continue;
+				return;
 			};
-			for (group, table) in groups.iter_mut().enumerate() {
+			groups.iter_mut().enumerate().for_each(|(group, table)| {
 				let symbols = key.symbols.get(&group).unwrap_or(group_one);
 				let type_name = key
 					.types
@@ -109,11 +109,11 @@ impl KeyboardLayout {
 					.or_else(|| key.types.get(&0))
 					.map_or_else(|| infer_type(symbols, &keysyms), String::as_str);
 				let Some(key_type) = types.get(type_name) else {
-					continue;
+					return;
 				};
-				for (level, symbol) in symbols.iter().enumerate() {
+				symbols.iter().enumerate().for_each(|(level, symbol)| {
 					let Some(&character) = keysyms.get(symbol) else {
-						continue;
+						return;
 					};
 					table
 						.entry(character)
@@ -123,9 +123,9 @@ impl KeyboardLayout {
 							level,
 							key_type: Arc::clone(key_type),
 						});
-				}
-			}
-		}
+				});
+			});
+		});
 
 		let us_groups = groups
 			.iter()
@@ -225,15 +225,15 @@ impl Candidate {
 			.filter(|modifier| active & modifier.active_mask == 0)
 			.collect::<Vec<_>>();
 		let mut best: Option<Vec<u32>> = None;
-		for subset in 0..(1_u32 << available.len()) {
+		(0..(1_u32 << available.len())).for_each(|subset| {
 			let mut state = active;
 			let mut keycodes = Vec::new();
-			for (index, modifier) in available.iter().enumerate() {
+			available.iter().enumerate().for_each(|(index, modifier)| {
 				if subset & (1 << index) != 0 {
 					state |= modifier.active_mask;
 					keycodes.push(modifier.keycode);
 				}
-			}
+			});
 			if self.key_type.level(state) == self.level
 				&& best
 					.as_ref()
@@ -241,7 +241,7 @@ impl Candidate {
 			{
 				best = Some(keycodes);
 			}
-		}
+		});
 		best.map(|modifiers| KeyStroke { keycode: self.keycode, modifiers })
 	}
 }
@@ -261,17 +261,23 @@ fn extract_section<'a>(source: &'a str, name: &str) -> Option<&'a str> {
 
 fn matching_brace(source: &str, open: usize) -> Option<usize> {
 	let mut depth = 0_u32;
-	for (offset, byte) in source.as_bytes()[open..].iter().enumerate() {
-		match byte {
-			b'{' => depth += 1,
-			b'}' => {
-				depth = depth.checked_sub(1)?;
-				if depth == 0 {
-					return Some(open + offset);
-				}
-			},
-			_ => {},
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		source.as_bytes()[open..].iter().enumerate(),
+		|(offset, byte)| -> Option<std::ops::ControlFlow<_>> {
+			match byte {
+				b'{' => depth += 1,
+				b'}' => {
+					depth = depth.checked_sub(1)?;
+					if depth == 0 {
+						return Some(std::ops::ControlFlow::Break(Some(open + offset)));
+					}
+				},
+				_ => {},
+			}
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	None
 }
@@ -291,29 +297,33 @@ fn parse_keycodes(section: &str) -> HashMap<String, u32> {
 fn parse_keys(section: &str, keycodes: &HashMap<String, u32>) -> Vec<ParsedKey> {
 	let mut keys = Vec::new();
 	let mut offset = 0;
-	while let Some(relative) = section[offset..].find("key <") {
-		let start = offset + relative;
-		let Some(name_end) = section[start + 5..].find('>') else {
-			break;
-		};
-		let name = &section[start + 5..start + 5 + name_end];
-		let Some(open_relative) = section[start..].find('{') else {
-			break;
-		};
-		let open = start + open_relative;
-		let Some(close) = matching_brace(section, open) else {
-			break;
-		};
-		if let Some(&keycode) = keycodes.get(name) {
-			let body = &section[open + 1..close];
-			keys.push(ParsedKey {
-				keycode,
-				types: parse_group_types(body),
-				symbols: parse_group_symbols(body),
-			});
-		}
-		offset = close + 1;
-	}
+	omp_continuum::unfold(|| match section[offset..].find("key <") {
+		Some(relative) => {
+			let start = offset + relative;
+			let Some(name_end) = section[start + 5..].find('>') else {
+				return Some(());
+			};
+			let name = &section[start + 5..start + 5 + name_end];
+			let Some(open_relative) = section[start..].find('{') else {
+				return Some(());
+			};
+			let open = start + open_relative;
+			let Some(close) = matching_brace(section, open) else {
+				return Some(());
+			};
+			if let Some(&keycode) = keycodes.get(name) {
+				let body = &section[open + 1..close];
+				keys.push(ParsedKey {
+					keycode,
+					types: parse_group_types(body),
+					symbols: parse_group_symbols(body),
+				});
+			}
+			offset = close + 1;
+			None
+		},
+		_ => Some(()),
+	});
 	keys
 }
 
@@ -336,15 +346,22 @@ fn next_group_label(body: &str, label: &str, from: usize) -> Option<(usize, usiz
 fn parse_group_types(body: &str) -> HashMap<usize, String> {
 	let mut types = HashMap::new();
 	let mut offset = 0;
-	while let Some((group, end)) = next_group_label(body, "type[", offset) {
-		let remainder = &body[end..];
-		if let Some(first_quote) = remainder.find('"')
-			&& let Some(second_quote) = remainder[first_quote + 1..].find('"')
-		{
-			types.insert(group, remainder[first_quote + 1..first_quote + 1 + second_quote].to_owned());
-		}
-		offset = end;
-	}
+	omp_continuum::unfold(|| match next_group_label(body, "type[", offset) {
+		Some((group, end)) => {
+			let remainder = &body[end..];
+			if let Some(first_quote) = remainder.find('"')
+				&& let Some(second_quote) = remainder[first_quote + 1..].find('"')
+			{
+				types.insert(
+					group,
+					remainder[first_quote + 1..first_quote + 1 + second_quote].to_owned(),
+				);
+			}
+			offset = end;
+			None
+		},
+		_ => Some(()),
+	});
 	if types.is_empty()
 		&& let Some(start) = body.find("type=")
 		&& let Some(first_quote) = body[start..].find('"')
@@ -359,18 +376,22 @@ fn parse_group_types(body: &str) -> HashMap<usize, String> {
 fn parse_group_symbols(body: &str) -> HashMap<usize, Vec<String>> {
 	let mut symbols = HashMap::new();
 	let mut offset = 0;
-	while let Some((group, end)) = next_group_label(body, "symbols[", offset) {
-		let Some(open_relative) = body[end..].find('[') else {
-			break;
-		};
-		let open = end + open_relative;
-		let Some(close_relative) = body[open + 1..].find(']') else {
-			break;
-		};
-		let close = open + 1 + close_relative;
-		symbols.insert(group, split_symbols(&body[open + 1..close]));
-		offset = close + 1;
-	}
+	omp_continuum::unfold(|| match next_group_label(body, "symbols[", offset) {
+		Some((group, end)) => {
+			let Some(open_relative) = body[end..].find('[') else {
+				return Some(());
+			};
+			let open = end + open_relative;
+			let Some(close_relative) = body[open + 1..].find(']') else {
+				return Some(());
+			};
+			let close = open + 1 + close_relative;
+			symbols.insert(group, split_symbols(&body[open + 1..close]));
+			offset = close + 1;
+			None
+		},
+		_ => Some(()),
+	});
 	if symbols.is_empty()
 		&& let Some(open) = body.find('[')
 		&& let Some(close_relative) = body[open + 1..].find(']')
@@ -412,43 +433,51 @@ fn parse_virtual_modifiers(section: &str) -> HashMap<String, u32> {
 fn parse_types(section: &str, virtuals: &HashMap<String, u32>) -> HashMap<String, Arc<TypeDef>> {
 	let mut types = HashMap::new();
 	let mut offset = 0;
-	while let Some(relative) = section[offset..].find("type \"") {
-		let start = offset + relative + "type \"".len();
-		let Some(name_end) = section[start..].find('"') else {
-			break;
-		};
-		let name = section[start..start + name_end].to_owned();
-		let Some(open_relative) = section[start + name_end..].find('{') else {
-			break;
-		};
-		let open = start + name_end + open_relative;
-		let Some(close) = matching_brace(section, open) else {
-			break;
-		};
-		let mut definition = TypeDef::default();
-		for line in section[open + 1..close].lines().map(str::trim) {
-			if let Some(modifiers) = line.strip_prefix("modifiers=") {
-				definition.mask =
-					parse_modifier_mask(modifiers.trim().trim_end_matches(';'), virtuals).unwrap_or(0);
-				continue;
-			}
-			let Some(map) = line.strip_prefix("map[") else {
-				continue;
+	omp_continuum::unfold(|| match section[offset..].find("type \"") {
+		Some(relative) => {
+			let start = offset + relative + "type \"".len();
+			let Some(name_end) = section[start..].find('"') else {
+				return Some(());
 			};
-			let Some((combination, level)) = map.split_once("]=") else {
-				continue;
+			let name = section[start..start + name_end].to_owned();
+			let Some(open_relative) = section[start + name_end..].find('{') else {
+				return Some(());
 			};
-			let Some(mask) = parse_modifier_mask(combination, virtuals) else {
-				continue;
+			let open = start + name_end + open_relative;
+			let Some(close) = matching_brace(section, open) else {
+				return Some(());
 			};
-			let Some(level) = level.trim().trim_end_matches(';').parse::<usize>().ok() else {
-				continue;
-			};
-			definition.maps.insert(mask, level.saturating_sub(1));
-		}
-		types.insert(name, Arc::new(definition));
-		offset = close + 1;
-	}
+			let mut definition = TypeDef::default();
+			section[open + 1..close]
+				.lines()
+				.map(str::trim)
+				.for_each(|line| {
+					if let Some(modifiers) = line.strip_prefix("modifiers=") {
+						definition.mask =
+							parse_modifier_mask(modifiers.trim().trim_end_matches(';'), virtuals)
+								.unwrap_or(0);
+						return;
+					}
+					let Some(map) = line.strip_prefix("map[") else {
+						return;
+					};
+					let Some((combination, level)) = map.split_once("]=") else {
+						return;
+					};
+					let Some(mask) = parse_modifier_mask(combination, virtuals) else {
+						return;
+					};
+					let Some(level) = level.trim().trim_end_matches(';').parse::<usize>().ok() else {
+						return;
+					};
+					definition.maps.insert(mask, level.saturating_sub(1));
+				});
+			types.insert(name, Arc::new(definition));
+			offset = close + 1;
+			None
+		},
+		_ => Some(()),
+	});
 	types
 }
 
@@ -497,19 +526,20 @@ fn holdable_modifiers(virtuals: &HashMap<String, u32>) -> Vec<ModifierReq> {
 }
 
 fn expand_virtual_modifiers(mut state: u32, virtuals: &HashMap<String, u32>) -> u32 {
-	for (real_bit, names) in [
+	IntoIterator::into_iter([
 		(1 << 3, &["Alt"][..]),
 		(1 << 4, &["NumLock"][..]),
 		(1 << 5, &["LevelFive"][..]),
 		(1 << 6, &["Meta", "Super", "Hyper"][..]),
 		(1 << 7, &["LevelThree"][..]),
-	] {
+	])
+	.for_each(|(real_bit, names)| {
 		if state & real_bit != 0 {
-			for name in names {
+			IntoIterator::into_iter(names).for_each(|name| {
 				state |= virtuals.get(*name).copied().unwrap_or(0);
-			}
+			});
 		}
-	}
+	});
 	state
 }
 
@@ -532,7 +562,7 @@ fn infer_type(symbols: &[String], keysyms: &HashMap<String, char>) -> &'static s
 
 fn resolve_keysyms(names: &HashSet<String>) -> HashMap<String, char> {
 	let mut resolved = HashMap::new();
-	for name in names {
+	IntoIterator::into_iter(names).for_each(|name| {
 		let direct = name
 			.strip_prefix('U')
 			.and_then(|hex| u32::from_str_radix(hex, 16).ok())
@@ -546,8 +576,8 @@ fn resolve_keysyms(names: &HashSet<String>) -> HashMap<String, char> {
 		if let Some(character) = direct {
 			resolved.insert(name.clone(), character);
 		}
-	}
-	for raw in 0x20..=0xffff {
+	});
+	(0x20..=0xffff).for_each(|raw| {
 		let keysym = Keysym::new(raw);
 		if let Some(debug_name) = keysym.name()
 			&& let Some(name) = debug_name.strip_prefix("XK_")
@@ -556,7 +586,7 @@ fn resolve_keysyms(names: &HashSet<String>) -> HashMap<String, char> {
 		{
 			resolved.insert(name.to_owned(), character);
 		}
-	}
+	});
 	resolved
 }
 

@@ -79,17 +79,17 @@ const WORD_BREAK_CHARS: [char; 4] = ['_', '-', '.', '/'];
 pub fn wrap_label(label: &str, width: usize) -> String {
 	let width = width.max(1);
 	let mut out = String::with_capacity(label.len());
-	for (i, line) in split_lines(label).enumerate() {
+	IntoIterator::into_iter(split_lines(label).enumerate()).for_each(|(i, line)| {
 		if i > 0 {
 			out.push('\n');
 		}
 		if display_width(line) <= width {
 			out.push_str(line);
-			continue;
+			return;
 		}
 		let mut cur_w = 0usize;
 		let mut cur_empty = true;
-		for word in line.split(' ').filter(|w| !w.is_empty()) {
+		line.split(' ').filter(|w| !w.is_empty()).for_each(|word| {
 			let ww = display_width(word);
 			let first = std::mem::take(&mut cur_empty);
 			if ww <= width {
@@ -102,39 +102,41 @@ pub fn wrap_label(label: &str, width: usize) -> String {
 				}
 				out.push_str(word);
 				cur_w += ww;
-				continue;
+				return;
 			}
 			if !first {
 				out.push('\n');
 			}
 			let mut rest = word;
-			loop {
+			omp_continuum::unfold(|| {
 				let mut end = 0;
 				let mut columns = 0;
 				let mut boundary = None;
-				for cluster in xutf::graphemes_str(rest) {
+				let _ = IntoIterator::into_iter(xutf::graphemes_str(rest)).try_for_each(|cluster| {
 					let cw = grapheme_width(cluster);
 					if columns + cw > width && end > 0 {
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 					end += cluster.len();
 					columns += cw;
 					if cluster.starts_with(WORD_BREAK_CHARS) {
 						boundary = Some((end, columns));
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				if end == rest.len() {
 					out.push_str(rest);
 					cur_w = columns;
-					break;
+					return Some(());
 				}
 				let (end, _) = boundary.unwrap_or((end, columns));
 				out.push_str(&rest[..end]);
 				out.push('\n');
 				rest = &rest[end..];
-			}
-		}
-	}
+				None
+			});
+		});
+	});
 	out
 }
 
@@ -172,20 +174,20 @@ pub fn normalize_label(label: &str) -> String {
 	}
 	let mut offset = 0;
 	let mut clusters = xutf::graphemes_str(&text);
-	for cluster in &mut clusters {
-		if cluster != "\n" && xutf::width_str(cluster) == 0 {
-			let mut visible = String::with_capacity(text.len());
-			visible.push_str(&text[..offset]);
-			for cluster in clusters {
-				if cluster == "\n" || xutf::width_str(cluster) != 0 {
-					visible.push_str(cluster);
-				}
-			}
-			return visible;
+	let hidden = clusters.find(|&cluster| {
+		let hidden = cluster != "\n" && xutf::width_str(cluster) == 0;
+		if !hidden {
+			offset += cluster.len();
 		}
-		offset += cluster.len();
+		hidden
+	});
+	if hidden.is_none() {
+		return text;
 	}
-	text
+	let mut visible = String::with_capacity(text.len());
+	visible.push_str(&text[..offset]);
+	visible.extend(clusters.filter(|&cluster| cluster == "\n" || xutf::width_str(cluster) != 0));
+	visible
 }
 
 /// Windows-1252 characters the HTML tokenizer substitutes for numeric
@@ -257,30 +259,34 @@ fn mermaid_codes_to_html(text: &str) -> Cow<'_, str> {
 	let mut out = String::with_capacity(text.len());
 	let mut reference = String::new();
 	let mut rest = text;
-	while let Some(hash) = rest.find('#') {
-		out.push_str(&rest[..hash]);
-		let after = &rest[hash + 1..];
-		let name_len = after
-			.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-			.unwrap_or(after.len());
-		let name = &after[..name_len];
-		if name_len > 0 && after[name_len..].starts_with(';') && !out.ends_with('&') {
-			reference.clear();
-			reference.push('&');
-			if name.bytes().all(|b| b.is_ascii_digit()) {
-				reference.push('#');
+	omp_continuum::unfold(|| match rest.find('#') {
+		Some(hash) => {
+			out.push_str(&rest[..hash]);
+			let after = &rest[hash + 1..];
+			let name_len = after
+				.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+				.unwrap_or(after.len());
+			let name = &after[..name_len];
+			if name_len > 0 && after[name_len..].starts_with(';') && !out.ends_with('&') {
+				reference.clear();
+				reference.push('&');
+				if name.bytes().all(|b| b.is_ascii_digit()) {
+					reference.push('#');
+				}
+				reference.push_str(name);
+				reference.push(';');
+				if matches!(omp_web::entities::decode_html_entities(&reference), Cow::Owned(_)) {
+					out.push_str(&reference);
+					rest = &after[name_len + 1..];
+					return None;
+				}
 			}
-			reference.push_str(name);
-			reference.push(';');
-			if matches!(omp_web::entities::decode_html_entities(&reference), Cow::Owned(_)) {
-				out.push_str(&reference);
-				rest = &after[name_len + 1..];
-				continue;
-			}
-		}
-		out.push('#');
-		rest = after;
-	}
+			out.push('#');
+			rest = after;
+			None
+		},
+		_ => Some(()),
+	});
 	out.push_str(rest);
 	Cow::Owned(out)
 }
@@ -291,17 +297,21 @@ fn mermaid_codes_to_html(text: &str) -> Cow<'_, str> {
 fn replace_tags(text: &str, names: &[&str], self_closing: bool, replacement: &str) -> String {
 	let mut out = String::with_capacity(text.len());
 	let mut rest = text;
-	while let Some(lt) = rest.find('<') {
-		out.push_str(&rest[..lt]);
-		let tag = &rest[lt + 1..];
-		if let Some(len) = tag_end(tag, names, self_closing) {
-			out.push_str(replacement);
-			rest = &tag[len..];
-		} else {
-			out.push('<');
-			rest = tag;
-		}
-	}
+	omp_continuum::unfold(|| match rest.find('<') {
+		Some(lt) => {
+			out.push_str(&rest[..lt]);
+			let tag = &rest[lt + 1..];
+			if let Some(len) = tag_end(tag, names, self_closing) {
+				out.push_str(replacement);
+				rest = &tag[len..];
+			} else {
+				out.push('<');
+				rest = tag;
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	out.push_str(rest);
 	out
 }
@@ -337,27 +347,31 @@ const fn is_line_terminator(c: char) -> bool {
 fn strip_paired_marker(text: &str, marker: &str) -> String {
 	let mut out = String::with_capacity(text.len());
 	let mut rest = text;
-	while let Some(open) = rest.find(marker) {
-		let after = &rest[open + marker.len()..];
-		// The inner text is non-empty, so the closer is searched from the
-		// second char on; a line terminator before it fails this opener.
-		let close = after
-			.char_indices()
-			.skip(1)
-			.map(|(i, _)| i)
-			.find(|&i| after[i..].starts_with(marker));
-		match close {
-			Some(close) if !after[..close].contains(is_line_terminator) => {
-				out.push_str(&rest[..open]);
-				out.push_str(&after[..close]);
-				rest = &after[close + marker.len()..];
-			},
-			_ => {
-				out.push_str(&rest[..open + marker.len()]);
-				rest = after;
-			},
-		}
-	}
+	omp_continuum::unfold(|| match rest.find(marker) {
+		Some(open) => {
+			let after = &rest[open + marker.len()..];
+			// The inner text is non-empty, so the closer is searched from the
+			// second char on; a line terminator before it fails this opener.
+			let close = after
+				.char_indices()
+				.skip(1)
+				.map(|(i, _)| i)
+				.find(|&i| after[i..].starts_with(marker));
+			match close {
+				Some(close) if !after[..close].contains(is_line_terminator) => {
+					out.push_str(&rest[..open]);
+					out.push_str(&after[..close]);
+					rest = &after[close + marker.len()..];
+				},
+				_ => {
+					out.push_str(&rest[..open + marker.len()]);
+					rest = after;
+				},
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	out.push_str(rest);
 	out
 }
@@ -372,14 +386,17 @@ fn strip_single_star_emphasis(text: &str) -> String {
 	let mut out = String::with_capacity(text.len());
 	let mut copied = 0;
 	let mut i = 0;
-	while i < bytes.len() {
+	omp_continuum::unfold(|| {
+		if i >= bytes.len() {
+			return Some(());
+		}
 		if bytes[i] != b'*' || (i > 0 && bytes[i - 1] == b'*') {
 			i += 1;
-			continue;
+			return None;
 		}
 		let inner_start = i + 1;
 		let Some(close) = text[inner_start..].find('*').map(|off| inner_start + off) else {
-			break;
+			return Some(());
 		};
 		let inner = &text[inner_start..close];
 		let closes_cleanly = bytes.get(close + 1) != Some(&b'*');
@@ -396,7 +413,8 @@ fn strip_single_star_emphasis(text: &str) -> String {
 		} else {
 			i += 1;
 		}
-	}
+		None
+	});
 	out.push_str(&text[copied..]);
 	out
 }

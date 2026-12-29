@@ -1343,7 +1343,7 @@ pub(crate) async fn pump_chunks<T: BridgeItem + Send>(
 	rx: flume::Receiver<T>,
 	stall_timeout: Duration,
 	busy: Option<&AtomicBool>,
-	mut forward: impl AsyncFnMut(String) -> bool,
+	forward: impl AsyncFnMut(String) -> bool,
 ) -> bool {
 	// Hard cap on one coalesced batch so the JS main thread never sees a
 	// multi-MB napi callback (a giant single string would stall sanitize +
@@ -1357,44 +1357,59 @@ pub(crate) async fn pump_chunks<T: BridgeItem + Send>(
 			busy.store(value, Ordering::Release);
 		}
 	};
-	let mut batch = String::with_capacity(INITIAL_BATCH_CAP);
-	let mut ended = false;
-	while !ended
-		&& let Ok(first) = rx.recv_async().await
-		&& let Some(first) = first.into_text()
-	{
-		set_busy(true);
-		batch.push_str(&first);
-		// Greedily drain everything already queued. Child processes that
-		// write byte-at-a-time (printf-style progress, llama-cli token
-		// streams) otherwise produce one napi callback per `write(2)`,
-		// saturating the JS main thread (~200% CPU observed) and leaving
-		// the queue draining long after the child exits.
-		while batch.len() < MAX_BATCH_BYTES {
-			match rx.try_recv().map(BridgeItem::into_text) {
-				Ok(Some(more)) => batch.push_str(&more),
-				Ok(None) => {
-					ended = true;
-					break;
-				},
-				Err(_) => break,
+	let batch = String::with_capacity(INITIAL_BATCH_CAP);
+	let (rx, set_busy) = (&rx, &set_busy);
+	omp_continuum::drive(
+		(forward, batch, false),
+		move |(mut forward, mut batch, mut ended)| async move {
+			if ended {
+				return std::ops::ControlFlow::Break(true);
 			}
-		}
-		let payload = std::mem::replace(&mut batch, String::with_capacity(INITIAL_BATCH_CAP));
-		// A single napi `call_async` that never returns (a wedged JS consumer)
-		// must not park the pump forever: that keeps the bridge queue full, the
-		// reader parked on its send, and the child blocked in `write(2)` so it
-		// never exits and the run never settles (#12657). Bound each forward;
-		// on a stall, return so `rx` drops and the bridge disconnects,
-		// unblocking the reader and child. The deadline resets per forward, so a
-		// slow-but-progressing consumer still drains losslessly.
-		let forwarded = napi::tokio::time::timeout(stall_timeout, forward(payload)).await;
-		set_busy(false);
-		if !matches!(forwarded, Ok(true)) {
-			return false;
-		}
-	}
-	true
+			let Ok(first) = rx.recv_async().await else {
+				return std::ops::ControlFlow::Break(true);
+			};
+			let Some(first) = first.into_text() else {
+				return std::ops::ControlFlow::Break(true);
+			};
+			set_busy(true);
+			batch.push_str(&first);
+			// Greedily drain everything already queued. Child processes that
+			// write byte-at-a-time (printf-style progress, llama-cli token
+			// streams) otherwise produce one napi callback per `write(2)`,
+			// saturating the JS main thread (~200% CPU observed) and leaving
+			// the queue draining long after the child exits.
+			omp_continuum::unfold(|| {
+				if batch.len() >= MAX_BATCH_BYTES {
+					return Some(());
+				}
+				match rx.try_recv().map(BridgeItem::into_text) {
+					Ok(Some(more)) => batch.push_str(&more),
+					Ok(None) => {
+						ended = true;
+						return Some(());
+					},
+					Err(_) => return Some(()),
+				}
+				None
+			});
+			let payload = std::mem::replace(&mut batch, String::with_capacity(INITIAL_BATCH_CAP));
+			// A single napi `call_async` that never returns (a wedged JS consumer)
+			// must not park the pump forever: that keeps the bridge queue full,
+			// the reader parked on its send, and the child blocked in `write(2)`
+			// so it never exits and the run never settles (#12657). Bound each
+			// forward; on a stall, return so `rx` drops and the bridge
+			// disconnects, unblocking the reader and child. The deadline resets
+			// per forward, so a slow-but-progressing consumer still drains
+			// losslessly.
+			let forwarded = napi::tokio::time::timeout(stall_timeout, forward(payload)).await;
+			set_busy(false);
+			if !matches!(forwarded, Ok(true)) {
+				return std::ops::ControlFlow::Break(false);
+			}
+			std::ops::ControlFlow::Continue((forward, batch, ended))
+		},
+	)
+	.await
 }
 
 /// Upper bound on how long to wait for the chunk-forwarding pump after an

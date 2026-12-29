@@ -67,7 +67,7 @@ impl EscapeMonitor {
 				}
 				// SAFETY: GetCurrentThreadId has no preconditions.
 				let _ = ready.send(Some(unsafe { GetCurrentThreadId() }));
-				loop {
+				omp_continuum::unfold(|| {
 					// SAFETY: writable message storage, no filter; WM_QUIT wakes it.
 					let status = unsafe { GetMessageW(&raw mut message, std::ptr::null_mut(), 0, 0) };
 					if status <= 0 {
@@ -78,9 +78,10 @@ impl EscapeMonitor {
 								}
 							});
 						}
-						break;
+						return Some(());
 					}
-				}
+					None
+				});
 				// SAFETY: this thread owns the installed hook.
 				unsafe {
 					UnhookWindowsHookEx(hook);

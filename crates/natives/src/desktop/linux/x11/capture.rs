@@ -238,7 +238,7 @@ impl X11Capture {
 				DesktopError::capture_failed(format!("RandR monitor enumeration failed: {error}"))
 			})?;
 		let mut displays = Vec::with_capacity(reply.monitors.len().max(1));
-		for monitor in reply.monitors {
+		IntoIterator::into_iter(reply.monitors).for_each(|monitor| {
 			let name = self
 				.conn
 				.get_atom_name(monitor.name)
@@ -262,7 +262,7 @@ impl X11Capture {
 				pixel_height: u32::from(monitor.height),
 				is_primary: monitor.primary,
 			});
-		}
+		});
 		if displays.is_empty() {
 			displays.push(DesktopDisplay {
 				id:           "0".into(),
@@ -281,14 +281,15 @@ impl X11Capture {
 		}
 		let min_x = displays.iter().map(|display| display.x).min().unwrap_or(0);
 		let min_y = displays.iter().map(|display| display.y).min().unwrap_or(0);
-		for display in &mut displays {
+		IntoIterator::into_iter(&mut displays).try_for_each(|display| -> CoreResult<()> {
 			display.pixel_x = u32::try_from(display.x - min_x).map_err(|_| {
 				DesktopError::capture_failed("X11 monitor layout exceeds composite coordinate space")
 			})?;
 			display.pixel_y = u32::try_from(display.y - min_y).map_err(|_| {
 				DesktopError::capture_failed("X11 monitor layout exceeds composite coordinate space")
 			})?;
-		}
+			Ok(())
+		})?;
 		Ok(displays)
 	}
 
@@ -318,9 +319,9 @@ impl X11Capture {
 		let pid_atom = self.intern("_NET_WM_PID")?;
 
 		let mut windows = Vec::with_capacity(ids.len().min(MAX_WINDOWS));
-		for id in ids {
+		let _ = IntoIterator::into_iter(ids).try_for_each(|id| {
 			if windows.len() == MAX_WINDOWS {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			let Some(attributes) = self
 				.conn
@@ -328,10 +329,10 @@ impl X11Capture {
 				.ok()
 				.and_then(|c| c.reply().ok())
 			else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			let Some(geometry) = self.conn.get_geometry(id).ok().and_then(|c| c.reply().ok()) else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			let Some(origin) = self
 				.conn
@@ -339,12 +340,12 @@ impl X11Capture {
 				.ok()
 				.and_then(|c| c.reply().ok())
 			else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			let width = u32::from(geometry.width);
 			let height = u32::from(geometry.height);
 			if width < MIN_WINDOW_EDGE || height < MIN_WINDOW_EDGE {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let x = i32::from(origin.dst_x);
 			let y = i32::from(origin.dst_y);
@@ -353,14 +354,14 @@ impl X11Capture {
 				|| x.saturating_add(i32::try_from(width).unwrap_or(i32::MAX)) <= 0
 				|| y.saturating_add(i32::try_from(height).unwrap_or(i32::MAX)) <= 0
 			{
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let hidden = self
 				.property(id, state_atom, AtomEnum::ATOM, 64)
 				.and_then(|reply| Some(reply.value32()?.any(|state| state == hidden_atom)))
 				.unwrap_or(false);
 			if attributes.map_state != MapState::VIEWABLE || hidden {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let title = self
 				.property(id, name_atom, utf8_atom, 1024)
@@ -383,7 +384,8 @@ impl X11Capture {
 				height,
 				focused: active == Some(id),
 			});
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		Ok(windows)
 	}
 
@@ -404,7 +406,7 @@ impl X11Capture {
 				let mut displays = selector.select(self.displays()?, focused.as_ref())?;
 				let min_x = displays.iter().map(|display| display.x).min().unwrap_or(0);
 				let min_y = displays.iter().map(|display| display.y).min().unwrap_or(0);
-				for display in &mut displays {
+				IntoIterator::into_iter(&mut displays).try_for_each(|display| -> CoreResult<()> {
 					display.pixel_x = u32::try_from(display.x - min_x).map_err(|_| {
 						DesktopError::capture_failed(
 							"X11 monitor layout exceeds composite coordinate space",
@@ -415,7 +417,8 @@ impl X11Capture {
 							"X11 monitor layout exceeds composite coordinate space",
 						)
 					})?;
-				}
+					Ok(())
+				})?;
 				let width = displays
 					.iter()
 					.map(|display| display.pixel_x.saturating_add(display.pixel_width))
@@ -605,12 +608,18 @@ impl X11Capture {
 		// both, so it is read instead. Decided before the window's own read, so
 		// that fallback reads no pixels twice.
 		let mut popups = Vec::new();
-		for popup in above.popups.iter().filter(|popup| popup.level >= level) {
-			match self.request_popup((x, y), popup)? {
-				PopupRead::Gone => {},
-				PopupRead::Unredirected => return Ok(None),
-				PopupRead::Read(popup) => popups.push(popup),
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			above.popups.iter().filter(|popup| popup.level >= level),
+			|popup| -> CoreResult<std::ops::ControlFlow<_>> {
+				match self.request_popup((x, y), popup)? {
+					PopupRead::Gone => {},
+					PopupRead::Unredirected => return Ok(std::ops::ControlFlow::Break(Ok(None))),
+					PopupRead::Read(popup) => popups.push(popup),
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		let (holder_x, holder_y) = origins[level];
 		let image = self.request_drawable(
@@ -698,7 +707,10 @@ impl X11Capture {
 			.map_err(request_failed)?
 			.reply()
 			.map_err(|error| window_reply_failed(id, error))?;
-		while tree.parent != x11rb::NONE {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+			if tree.parent == x11rb::NONE {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let parent = tree.parent;
 			let level = chain.len() - 1;
 			tree = self
@@ -717,7 +729,8 @@ impl X11Capture {
 			if tree.parent != x11rb::NONE {
 				chain.push(parent);
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(Tree { chain, siblings })
 	}
 
@@ -730,33 +743,37 @@ impl X11Capture {
 		id: &str,
 	) -> CoreResult<Option<(usize, NamedPixmap<'_>)>> {
 		let mut cookies = Vec::with_capacity(chain.len());
-		for &window in chain {
+		IntoIterator::into_iter(chain).try_for_each(|&window| -> CoreResult<()> {
 			let pixmap = self.conn.generate_id().map_err(request_failed)?;
 			let cookie = self
 				.conn
 				.composite_name_window_pixmap(window, pixmap)
 				.map_err(request_failed)?;
 			cookies.push((pixmap, cookie));
-		}
+			Ok(())
+		})?;
 		let mut found = None;
 		let mut failed = None;
-		for (level, (pixmap, cookie)) in cookies.into_iter().enumerate() {
-			match cookie.check() {
-				Ok(()) => {
-					let named = NamedPixmap(&self.conn, pixmap);
-					if found.is_none() && failed.is_none() {
-						found = Some((level, named));
-					}
-				},
-				// Not redirected, or not viewable.
-				Err(ReplyError::X11Error(error)) if error.error_kind == ErrorKind::Match => {},
-				Err(error) => {
-					if found.is_none() {
-						failed.get_or_insert(error);
-					}
-				},
-			}
-		}
+		cookies
+			.into_iter()
+			.enumerate()
+			.for_each(|(level, (pixmap, cookie))| {
+				match cookie.check() {
+					Ok(()) => {
+						let named = NamedPixmap(&self.conn, pixmap);
+						if found.is_none() && failed.is_none() {
+							found = Some((level, named));
+						}
+					},
+					// Not redirected, or not viewable.
+					Err(ReplyError::X11Error(error)) if error.error_kind == ErrorKind::Match => {},
+					Err(error) => {
+						if found.is_none() {
+							failed.get_or_insert(error);
+						}
+					},
+				}
+			});
 		match failed {
 			Some(error) => Err(window_reply_failed(id, error)),
 			None => Ok(found),
@@ -801,43 +818,49 @@ impl X11Capture {
 			.map_err(request_failed)?;
 		let owner = |window: Window| window & !self.conn.setup().resource_id_mask;
 		let mut above = Above { covers: Vec::new(), popups: Vec::new() };
-		for (((&(level, window), attributes), geometry), origin) in
-			siblings.iter().zip(attributes).zip(geometries).zip(origins)
-		{
-			// A window destroyed since the tree was read covers nothing.
-			let (Ok(attributes), Ok(geometry)) = (attributes.reply(), geometry.reply()) else {
-				continue;
-			};
-			if attributes.map_state != MapState::VIEWABLE
-				|| attributes.class != WindowClass::INPUT_OUTPUT
-				|| owner(window) == 0
-			{
-				continue;
-			}
-			let Ok(origin) = origin.reply() else {
-				continue;
-			};
-			let border = i32::from(geometry.border_width);
-			let origin = (i32::from(origin.dst_x), i32::from(origin.dst_y));
-			let outer = (
-				origin.0 - border,
-				origin.1 - border,
-				u32::from(geometry.width) + 2 * u32::from(geometry.border_width),
-				u32::from(geometry.height) + 2 * u32::from(geometry.border_width),
-			);
-			let Some(part) = intersect(area, outer) else {
-				continue;
-			};
-			let over = Over { level, window, part, origin, border };
-			if attributes.override_redirect
-				&& owner(window) == owner(client)
-				&& self.popup_of(window, client)?
-			{
-				above.popups.push(over);
-			} else {
-				above.covers.push(over);
-			}
-		}
+		siblings
+			.iter()
+			.zip(attributes)
+			.zip(geometries)
+			.zip(origins)
+			.try_for_each(
+				|(((&(level, window), attributes), geometry), origin)| -> CoreResult<()> {
+					// A window destroyed since the tree was read covers nothing.
+					let (Ok(attributes), Ok(geometry)) = (attributes.reply(), geometry.reply()) else {
+						return Ok(());
+					};
+					if attributes.map_state != MapState::VIEWABLE
+						|| attributes.class != WindowClass::INPUT_OUTPUT
+						|| owner(window) == 0
+					{
+						return Ok(());
+					}
+					let Ok(origin) = origin.reply() else {
+						return Ok(());
+					};
+					let border = i32::from(geometry.border_width);
+					let origin = (i32::from(origin.dst_x), i32::from(origin.dst_y));
+					let outer = (
+						origin.0 - border,
+						origin.1 - border,
+						u32::from(geometry.width) + 2 * u32::from(geometry.border_width),
+						u32::from(geometry.height) + 2 * u32::from(geometry.border_width),
+					);
+					let Some(part) = intersect(area, outer) else {
+						return Ok(());
+					};
+					let over = Over { level, window, part, origin, border };
+					if attributes.override_redirect
+						&& owner(window) == owner(client)
+						&& self.popup_of(window, client)?
+					{
+						above.popups.push(over);
+					} else {
+						above.covers.push(over);
+					}
+					Ok(())
+				},
+			)?;
 		Ok(above)
 	}
 
@@ -849,23 +872,29 @@ impl X11Capture {
 	fn popup_of(&self, popup: Window, client: Window) -> CoreResult<bool> {
 		let mut window = popup;
 		// Longer than any menu chain: a loop.
-		for _ in 0..8 {
-			let next = self
-				.property(window, AtomEnum::WM_TRANSIENT_FOR.into(), AtomEnum::WINDOW, 1)
-				.and_then(|reply| reply.value32()?.next())
-				.filter(|&next| next != x11rb::NONE && next != self.root);
-			let Some(next) = next else {
-				// A chain that ends at a popup naming nothing is that popup's.
-				let attributes = self
-					.conn
-					.get_window_attributes(window)
-					.map_err(request_failed)?;
-				return Ok(window == popup || attributes.reply().is_ok_and(|a| a.override_redirect));
-			};
-			if next == client {
-				return Ok(true);
-			}
-			window = next;
+		if let std::ops::ControlFlow::Break(value) =
+			omp_continuum::try_each(0..8, |_| -> CoreResult<std::ops::ControlFlow<_>> {
+				let next = self
+					.property(window, AtomEnum::WM_TRANSIENT_FOR.into(), AtomEnum::WINDOW, 1)
+					.and_then(|reply| reply.value32()?.next())
+					.filter(|&next| next != x11rb::NONE && next != self.root);
+				let Some(next) = next else {
+					// A chain that ends at a popup naming nothing is that popup's.
+					let attributes = self
+						.conn
+						.get_window_attributes(window)
+						.map_err(request_failed)?;
+					return Ok(std::ops::ControlFlow::Break(Ok(
+						window == popup || attributes.reply().is_ok_and(|a| a.override_redirect)
+					)));
+				};
+				if next == client {
+					return Ok(std::ops::ControlFlow::Break(Ok(true)));
+				}
+				window = next;
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+			return value;
 		}
 		Ok(false)
 	}
@@ -875,24 +904,28 @@ impl X11Capture {
 		let shapes = covers
 			.map(|over| Ok((over.origin, self.request_shape(over.window)?)))
 			.collect::<CoreResult<Vec<_>>>()?;
-		for (origin, shape) in shapes {
-			// Without the Shape extension a window is its rectangle.
-			let Some(shape) = shape else {
-				return Ok(true);
-			};
-			// A window destroyed since it was listed covers nothing.
-			let Ok(shape) = shape.reply() else {
-				continue;
-			};
-			let Some(shape) = shape else {
-				return Ok(true);
-			};
-			if shape
-				.iter()
-				.any(|rectangle| intersect(area, rectangle_at(origin, rectangle)).is_some())
-			{
-				return Ok(true);
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(shapes).try_for_each(|(origin, shape)| {
+				// Without the Shape extension a window is its rectangle.
+				let Some(shape) = shape else {
+					return std::ops::ControlFlow::Break(Ok(true));
+				};
+				// A window destroyed since it was listed covers nothing.
+				let Ok(shape) = shape.reply() else {
+					return std::ops::ControlFlow::Continue(());
+				};
+				let Some(shape) = shape else {
+					return std::ops::ControlFlow::Break(Ok(true));
+				};
+				if shape
+					.iter()
+					.any(|rectangle| intersect(area, rectangle_at(origin, rectangle)).is_some())
+				{
+					return std::ops::ControlFlow::Break(Ok(true));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		Ok(false)
 	}
@@ -1213,31 +1246,37 @@ fn zpixmap_to_rgba(
 			.saturating_mul(height as usize)
 			.saturating_mul(4),
 	);
-	for row in data.chunks_exact(stride).take(height as usize) {
-		for pixel in row[..(width as usize) * bytes_per_pixel].chunks_exact(bytes_per_pixel) {
-			let value = if lsb_first {
-				pixel
-					.iter()
-					.rev()
-					.fold(0u32, |acc, &byte| acc << 8 | u32::from(byte))
-			} else {
-				pixel
-					.iter()
-					.fold(0u32, |acc, &byte| acc << 8 | u32::from(byte))
-			};
-			let [r, g, b] = [red.decode(value), green.decode(value), blue.decode(value)];
-			match alpha.map(|alpha| alpha.decode(value)) {
-				None | Some(255) => rgba.extend_from_slice(&[r, g, b, 255]),
-				Some(0) => rgba.extend_from_slice(&[0; 4]),
-				// ARGB visuals hold premultiplied colour; PNG wants it straight.
-				Some(a) => {
-					let a16 = u16::from(a);
-					let straight = |c: u8| ((u16::from(c) * 255 + a16 / 2) / a16).min(255) as u8;
-					rgba.extend_from_slice(&[straight(r), straight(g), straight(b), a]);
-				},
-			}
-		}
-	}
+	data
+		.chunks_exact(stride)
+		.take(height as usize)
+		.for_each(|row| {
+			row[..(width as usize) * bytes_per_pixel]
+				.chunks_exact(bytes_per_pixel)
+				.for_each(|pixel| {
+					let value = if lsb_first {
+						pixel
+							.iter()
+							.rev()
+							.fold(0u32, |acc, &byte| acc << 8 | u32::from(byte))
+					} else {
+						pixel
+							.iter()
+							.fold(0u32, |acc, &byte| acc << 8 | u32::from(byte))
+					};
+					let [r, g, b] = [red.decode(value), green.decode(value), blue.decode(value)];
+					match alpha.map(|alpha| alpha.decode(value)) {
+						None | Some(255) => rgba.extend_from_slice(&[r, g, b, 255]),
+						Some(0) => rgba.extend_from_slice(&[0; 4]),
+						// ARGB visuals hold premultiplied colour; PNG wants it
+						// straight.
+						Some(a) => {
+							let a16 = u16::from(a);
+							let straight = |c: u8| ((u16::from(c) * 255 + a16 / 2) / a16).min(255) as u8;
+							rgba.extend_from_slice(&[straight(r), straight(g), straight(b), a]);
+						},
+					}
+				});
+		});
 	RgbaImage::from_raw(width, height, rgba)
 		.ok_or_else(|| DesktopError::capture_failed("X11 image dimensions are inconsistent"))
 }
@@ -1259,10 +1298,10 @@ fn rectangle_at((x, y): (i32, i32), rectangle: &Rectangle) -> Area {
 fn draw_over(image: &mut RgbaImage, part: &RgbaImage, (left, top): (u32, u32)) {
 	let scale = |value: u32, alpha: u32| (value * alpha + 127) / 255;
 	let (width, height) = image.dimensions();
-	for (column, row, source) in part.enumerate_pixels() {
+	IntoIterator::into_iter(part.enumerate_pixels()).for_each(|(column, row, source)| {
 		let (column, row) = (left + column, top + row);
 		if column >= width || row >= height {
-			continue;
+			return;
 		}
 		let target = image.get_pixel_mut(column, row);
 		let [red, green, blue, opacity] = source.0.map(u32::from);
@@ -1286,7 +1325,7 @@ fn draw_over(image: &mut RgbaImage, part: &RgbaImage, (left, top): (u32, u32)) {
 				]);
 			},
 		}
-	}
+	});
 }
 
 /// Clears the pixels of `image` outside `shape`, rectangles relative to the
@@ -1304,20 +1343,20 @@ fn clip_to_shape(image: &mut RgbaImage, origin: (i32, i32), shape: &[Rectangle])
 		return;
 	}
 	let mut inside = vec![false; width as usize * height as usize];
-	for rectangle in shape {
+	IntoIterator::into_iter(shape).for_each(|rectangle| {
 		let Some((left, top, columns, rows)) = intersect(whole, rectangle_at(at, rectangle)) else {
-			continue;
+			return;
 		};
-		for row in top as usize..top as usize + rows as usize {
+		(top as usize..top as usize + rows as usize).for_each(|row| {
 			let start = row * width as usize + left as usize;
 			inside[start..start + columns as usize].fill(true);
-		}
-	}
-	for (pixel, inside) in image.pixels_mut().zip(inside) {
+		});
+	});
+	IntoIterator::into_iter(image.pixels_mut().zip(inside)).for_each(|(pixel, inside)| {
 		if !inside {
 			*pixel = Rgba([0; 4]);
 		}
-	}
+	});
 }
 
 /// `x, y` in the protocol's signed 16-bit coordinates.
@@ -1371,17 +1410,21 @@ impl PendingCapture<'_> {
 	fn finish(self, capture: &X11Capture, id: &str) -> CoreResult<(RgbaImage, Area, Area)> {
 		let (x, y, ..) = self.area;
 		let mut image = self.image.finish(capture)?;
-		for ((window_x, window_y), shape) in self.clips {
-			if let Some(shape) = shape
-				.reply()
-				.map_err(|error| window_reply_failed(id, error))?
-			{
-				clip_to_shape(&mut image, (x - window_x, y - window_y), &shape);
-			}
-		}
-		for popup in self.popups {
+		IntoIterator::into_iter(self.clips).try_for_each(
+			|((window_x, window_y), shape)| -> CoreResult<()> {
+				if let Some(shape) = shape
+					.reply()
+					.map_err(|error| window_reply_failed(id, error))?
+				{
+					clip_to_shape(&mut image, (x - window_x, y - window_y), &shape);
+				}
+				Ok(())
+			},
+		)?;
+		IntoIterator::into_iter(self.popups).try_for_each(|popup| -> CoreResult<()> {
 			popup.draw(capture, &mut image)?;
-		}
+			Ok(())
+		})?;
 		Ok((image, self.area, self.bounds))
 	}
 }

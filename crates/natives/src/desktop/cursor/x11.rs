@@ -280,22 +280,25 @@ impl Surface for Overlay {
 			let (width, height) = self.size;
 			let row = usize::from(width) * 4;
 			// A grown overlay can exceed one request without BIG-REQUESTS.
-			for (top, rows) in bands(height, row, c.maximum_request_bytes()) {
-				let start = usize::from(top) * row;
-				c.put_image(
-					ImageFormat::Z_PIXMAP,
-					self.window,
-					self.gc,
-					width,
-					rows,
-					0,
-					top as i16,
-					0,
-					32,
-					&self.sprite.pixels[start..start + usize::from(rows) * row],
-				)
-				.map_err(xerr)?;
-			}
+			IntoIterator::into_iter(bands(height, row, c.maximum_request_bytes())).try_for_each(
+				|(top, rows)| -> CoreResult<()> {
+					let start = usize::from(top) * row;
+					c.put_image(
+						ImageFormat::Z_PIXMAP,
+						self.window,
+						self.gc,
+						width,
+						rows,
+						0,
+						top as i16,
+						0,
+						32,
+						&self.sprite.pixels[start..start + usize::from(rows) * row],
+					)
+					.map_err(xerr)?;
+					Ok(())
+				},
+			)?;
 		}
 		c.flush().map_err(xerr)
 	}

@@ -346,15 +346,18 @@ fn clear_column(
 	if clear(start_x) {
 		return start_x;
 	}
-	for offset in 1..total_width + 10 {
+	if let std::ops::ControlFlow::Break(value) = (1..total_width + 10).try_for_each(|offset| {
 		let right_x = start_x + offset;
 		if clear(right_x) {
-			return right_x;
+			return std::ops::ControlFlow::Break(right_x);
 		}
 		let left_x = start_x - offset;
 		if left_x >= 0 && clear(left_x) {
-			return left_x;
+			return std::ops::ControlFlow::Break(left_x);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	total_width + 2
 }
@@ -385,12 +388,12 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 		.collect();
 	let mut parents = vec![Vec::<usize>::new(); diagram.classes.len()];
 	let mut children = vec![Vec::<usize>::new(); diagram.classes.len()];
-	for relationship in &diagram.relationships {
+	IntoIterator::into_iter(&diagram.relationships).for_each(|relationship| {
 		let Some(&from) = class_indices.get(relationship.from.as_str()) else {
-			continue;
+			return;
 		};
 		let Some(&to) = class_indices.get(relationship.to.as_str()) else {
-			continue;
+			return;
 		};
 		let hierarchical = matches!(
 			relationship.relationship_type,
@@ -407,73 +410,80 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 		if !children[parent].contains(&child) {
 			children[parent].push(child);
 		}
-	}
+	});
 
 	let mut levels = vec![None::<i32>; diagram.classes.len()];
 	let mut queue = Vec::new();
-	for (index, class_parents) in parents.iter().enumerate() {
-		if class_parents.is_empty() {
-			levels[index] = Some(0);
-			queue.push(index);
-		}
-	}
+	parents
+		.iter()
+		.enumerate()
+		.for_each(|(index, class_parents)| {
+			if class_parents.is_empty() {
+				levels[index] = Some(0);
+				queue.push(index);
+			}
+		});
 	let level_cap = diagram.classes.len() as i32 - 1;
 	let mut queue_index = 0;
-	while queue_index < queue.len() {
+	omp_continuum::unfold(|| {
+		if queue_index >= queue.len() {
+			return Some(());
+		}
 		let parent = queue[queue_index];
 		queue_index += 1;
-		for &child in &children[parent] {
+		IntoIterator::into_iter(&children[parent]).for_each(|&child| {
 			let new_level = levels[parent].unwrap_or(0) + 1;
 			if new_level > level_cap {
-				continue;
+				return;
 			}
 			if levels[child].is_none_or(|old_level| old_level < new_level) {
 				levels[child] = Some(new_level);
 				queue.push(child);
 			}
-		}
-	}
-	for level in &mut levels {
+		});
+		None
+	});
+	IntoIterator::into_iter(&mut levels).for_each(|level| {
 		if level.is_none() {
 			*level = Some(0);
 		}
-	}
+	});
 	let max_level = levels.iter().filter_map(|level| *level).max().unwrap_or(0);
 	let mut level_groups = vec![Vec::<usize>::new(); max_level as usize + 1];
-	for (index, level) in levels.iter().enumerate() {
+	levels.iter().enumerate().for_each(|(index, level)| {
 		level_groups[level.unwrap_or(0) as usize].push(index);
-	}
+	});
 
 	let mut placed: Vec<Option<PlacedClass>> = (0..diagram.classes.len()).map(|_| None).collect();
 	let mut current_y = 0;
-	for group in level_groups {
+	IntoIterator::into_iter(level_groups).for_each(|group| {
 		if group.is_empty() {
-			continue;
+			return;
 		}
 		let mut current_x = 0;
 		let mut max_height = 0;
-		for class_index in group {
+		IntoIterator::into_iter(group).for_each(|class_index| {
 			let (width, height) = class_sizes[class_index];
 			placed[class_index] =
 				Some(PlacedClass { class_index, x: current_x, y: current_y, width, height });
 			current_x += width + horizontal_gap;
 			max_height = max_height.max(height);
-		}
+		});
 		current_y += max_height + vertical_gap;
-	}
+	});
 
 	let mut total_width = 0;
 	let mut total_height = 0;
-	for class in placed.iter().flatten() {
+	IntoIterator::into_iter(placed.iter().flatten()).for_each(|class| {
 		total_width = total_width.max(class.x + class.width);
 		total_height = total_height.max(class.y + class.height);
-	}
+	});
 	total_width += 4;
 	total_height += 2;
 	let mut canvas = Canvas::new(total_width, total_height);
 	let mut roles = RoleCanvas::new(total_width, total_height);
 
-	for class in placed.iter().flatten() {
+	IntoIterator::into_iter(placed.iter().flatten()).for_each(|class| {
 		stamp_multi_box(
 			&mut canvas,
 			&mut roles,
@@ -482,25 +492,25 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 			class.y,
 			use_ascii,
 		);
-	}
+	});
 
 	let horizontal = if use_ascii { '-' } else { '─' };
 	let vertical = if use_ascii { '|' } else { '│' };
 	let dashed_horizontal = if use_ascii { '.' } else { '╌' };
 	let dashed_vertical = if use_ascii { ':' } else { '┊' };
 
-	for relationship in &diagram.relationships {
+	IntoIterator::into_iter(&diagram.relationships).for_each(|relationship| {
 		let Some(&from_index) = class_indices.get(relationship.from.as_str()) else {
-			continue;
+			return;
 		};
 		let Some(&to_index) = class_indices.get(relationship.to.as_str()) else {
-			continue;
+			return;
 		};
 		let Some(from) = &placed[from_index] else {
-			continue;
+			return;
 		};
 		let Some(to) = &placed[to_index] else {
-			continue;
+			return;
 		};
 		let line_horizontal = if is_dashed(relationship.relationship_type) {
 			dashed_horizontal
@@ -534,9 +544,9 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 			if needs_detour {
 				let exit_y = from_bottom_y + 1;
 				let entry_y = to_top_y - 1;
-				for x in from_center_x.min(route_x)..=from_center_x.max(route_x) {
+				(from_center_x.min(route_x)..=from_center_x.max(route_x)).for_each(|x| {
 					set_char(&mut canvas, &mut roles, x, exit_y, line_horizontal, CharRole::Line);
-				}
+				});
 				if !use_ascii && exit_y < canvas.height() {
 					if from_center_x < route_x {
 						set_char(&mut canvas, &mut roles, from_center_x, exit_y, '└', CharRole::Corner);
@@ -546,13 +556,13 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 						set_char(&mut canvas, &mut roles, route_x, exit_y, '┌', CharRole::Corner);
 					}
 				}
-				for y in exit_y + 1..=entry_y {
+				(exit_y + 1..=entry_y).for_each(|y| {
 					set_char(&mut canvas, &mut roles, route_x, y, line_vertical, CharRole::Line);
-				}
+				});
 				if route_x != to_center_x {
-					for x in route_x.min(to_center_x)..=route_x.max(to_center_x) {
+					(route_x.min(to_center_x)..=route_x.max(to_center_x)).for_each(|x| {
 						set_char(&mut canvas, &mut roles, x, entry_y, line_horizontal, CharRole::Line);
-					}
+					});
 					if !use_ascii && entry_y < canvas.height() {
 						if route_x < to_center_x {
 							set_char(&mut canvas, &mut roles, route_x, entry_y, '└', CharRole::Corner);
@@ -570,13 +580,13 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 				}
 			} else {
 				let middle_y = from_bottom_y + (to_top_y - from_bottom_y) / 2;
-				for y in from_bottom_y + 1..=middle_y {
+				(from_bottom_y + 1..=middle_y).for_each(|y| {
 					set_char(&mut canvas, &mut roles, from_center_x, y, line_vertical, CharRole::Line);
-				}
+				});
 				if from_center_x != to_center_x && middle_y < canvas.height() {
-					for x in from_center_x.min(to_center_x)..=from_center_x.max(to_center_x) {
+					(from_center_x.min(to_center_x)..=from_center_x.max(to_center_x)).for_each(|x| {
 						set_char(&mut canvas, &mut roles, x, middle_y, line_horizontal, CharRole::Line);
-					}
+					});
 					if !use_ascii {
 						let (from_corner, to_corner) = if from_center_x < to_center_x {
 							('└', '┐')
@@ -601,9 +611,9 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 						);
 					}
 				}
-				for y in middle_y + 1..to_top_y {
+				(middle_y + 1..to_top_y).for_each(|y| {
 					set_char(&mut canvas, &mut roles, to_center_x, y, line_vertical, CharRole::Line);
-				}
+				});
 				if relationship.marker_at == MarkerAt::To {
 					let marker =
 						marker_shape(relationship.relationship_type, use_ascii, MarkerDirection::Down);
@@ -633,13 +643,13 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 			let from_top_y = from.y;
 			let to_bottom_y = to.y + to.height - 1;
 			let middle_y = to_bottom_y + (from_top_y - to_bottom_y) / 2;
-			for y in (middle_y..from_top_y).rev() {
+			(middle_y..from_top_y).rev().for_each(|y| {
 				set_char(&mut canvas, &mut roles, from_center_x, y, line_vertical, CharRole::Line);
-			}
+			});
 			if from_center_x != to_center_x {
-				for x in from_center_x.min(to_center_x)..=from_center_x.max(to_center_x) {
+				(from_center_x.min(to_center_x)..=from_center_x.max(to_center_x)).for_each(|x| {
 					set_char(&mut canvas, &mut roles, x, middle_y, line_horizontal, CharRole::Line);
-				}
+				});
 				if !use_ascii && middle_y >= 0 && middle_y < total_height {
 					let (from_corner, to_corner) = if from_center_x < to_center_x {
 						('┌', '┘')
@@ -665,9 +675,9 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 				}
 			}
 			if middle_y - 1 > to_bottom_y {
-				for y in ((to_bottom_y + 1)..middle_y).rev() {
+				((to_bottom_y + 1)..middle_y).rev().for_each(|y| {
 					set_char(&mut canvas, &mut roles, to_center_x, y, line_vertical, CharRole::Line);
-				}
+				});
 			}
 			if relationship.marker_at == MarkerAt::From {
 				let marker =
@@ -705,16 +715,16 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 			let detour_y = from_bottom_y.max(to.y + to.height - 1) + 2;
 			increase_size(&mut canvas, total_width, detour_y + 1);
 			increase_size(&mut roles, total_width, detour_y + 1);
-			for y in from_bottom_y + 1..=detour_y {
+			(from_bottom_y + 1..=detour_y).for_each(|y| {
 				set_char(&mut canvas, &mut roles, from_center_x, y, line_vertical, CharRole::Line);
-			}
-			for x in from_center_x.min(to_center_x)..=from_center_x.max(to_center_x) {
+			});
+			(from_center_x.min(to_center_x)..=from_center_x.max(to_center_x)).for_each(|x| {
 				set_char(&mut canvas, &mut roles, x, detour_y, line_horizontal, CharRole::Line);
-			}
+			});
 			if to.y + to.height < detour_y {
-				for y in (to.y + to.height..detour_y).rev() {
+				(to.y + to.height..detour_y).rev().for_each(|y| {
 					set_char(&mut canvas, &mut roles, to_center_x, y, line_vertical, CharRole::Line);
-				}
+				});
 			}
 			if relationship.marker_at == MarkerAt::From {
 				let marker =
@@ -761,36 +771,39 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 			let mut label_y = base_middle_y;
 			let half_height = lines.len() as i32 / 2;
 			let mut label_in_box = false;
-			for (line_index, _) in lines.iter().enumerate() {
+			let _ = lines.iter().enumerate().try_for_each(|(line_index, _)| {
 				let y = label_y - half_height + line_index as i32;
 				let label_start = (ideal_middle_x - max_label_width / 2).max(0);
-				for x in label_start..label_start + max_label_width {
+				let _ = (label_start..label_start + max_label_width).try_for_each(|x| {
 					if inside_box(&placed, x, y, excluded) {
 						label_in_box = true;
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				if label_in_box {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			if label_in_box {
 				let gap_top = from_bottom_y + 1;
 				let gap_bottom = to_top_y - 1;
 				if gap_top <= gap_bottom {
-					for y in gap_top..=gap_bottom {
+					let _ = (gap_top..=gap_bottom).try_for_each(|y| {
 						let label_start = (ideal_middle_x - max_label_width / 2).max(0);
 						let clear = (label_start..label_start + max_label_width)
 							.all(|x| !inside_box(&placed, x, y, excluded));
 						if clear {
 							label_y = y;
-							break;
+							return std::ops::ControlFlow::Break(());
 						}
-					}
+						std::ops::ControlFlow::Continue(())
+					});
 				}
 			}
 			let start_y = label_y - half_height;
-			for (line_index, line) in lines.iter().enumerate() {
+			lines.iter().enumerate().for_each(|(line_index, line)| {
 				let cells = to_cells(&format!(" {line} "));
 				let label_start = (ideal_middle_x - cells.len() as i32 / 2).max(0);
 				let y = start_y + line_index as i32;
@@ -799,15 +812,18 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 					increase_size(&mut canvas, label_end.max(1), (y + 1).max(1));
 					increase_size(&mut roles, label_end.max(1), (y + 1).max(1));
 				}
-				for (cell_index, cell) in cells.into_iter().enumerate() {
-					let x = label_start + cell_index as i32;
-					if x >= 0 && y >= 0 {
-						set_cell(&mut canvas, &mut roles, x, y, cell, CharRole::Text);
-					}
-				}
-			}
+				cells
+					.into_iter()
+					.enumerate()
+					.for_each(|(cell_index, cell)| {
+						let x = label_start + cell_index as i32;
+						if x >= 0 && y >= 0 {
+							set_cell(&mut canvas, &mut roles, x, y, cell, CharRole::Text);
+						}
+					});
+			});
 		}
-	}
+	});
 
 	canvas.render(Some(&roles), mode, theme)
 }

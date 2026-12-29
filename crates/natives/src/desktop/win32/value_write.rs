@@ -119,12 +119,18 @@ pub(super) fn combo_target(
 	// ComboBoxEx32 owns an ordinary combo (and edit) internally, but those
 	// descendants still need the extended control's unsupported notifications.
 	let mut ancestor = hwnd;
-	while !ancestor.is_null() {
+	if let std::ops::ControlFlow::Break(()) = omp_continuum::unfold(|| {
+		if !(!ancestor.is_null()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if route(&super::window::class_name(ancestor), "") == ValueRoute::RefuseCombo {
-			return ancestor;
+			return Some(std::ops::ControlFlow::Break(()));
 		}
 		// SAFETY: GetParent only queries the native ancestry.
 		ancestor = unsafe { GetParent(ancestor) };
+		None
+	}) {
+		return ancestor;
 	}
 	// A raw UIA ref can name the edit child rather than the combo itself.
 	// Only normalize the edit handle the native combo API identifies.
@@ -309,14 +315,20 @@ pub(super) fn set_combo(
 			}
 			// Native combo documentation specifies SELENDOK before SELCHANGE:
 			// https://learn.microsoft.com/en-us/windows/win32/controls/about-combo-boxes
-			for code in [CBN_SELENDOK, CBN_SELCHANGE] {
-				send(parent, WM_COMMAND, (id | (code << 16)) as usize, hwnd as isize)?;
-				// A synchronous app handler may destroy the combo. Do not
-				// deliver another notification naming its now-stale HWND.
-				// SAFETY: IsWindow only checks the supplied native handles.
-				if unsafe { IsWindow(hwnd) == 0 || IsWindow(parent) == 0 } {
-					return Err(failed());
-				}
+			if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(
+				IntoIterator::into_iter([CBN_SELENDOK, CBN_SELCHANGE]),
+				|code| -> CoreResult<std::ops::ControlFlow<_>> {
+					send(parent, WM_COMMAND, (id | (code << 16)) as usize, hwnd as isize)?;
+					// A synchronous app handler may destroy the combo. Do not
+					// deliver another notification naming its now-stale HWND.
+					// SAFETY: IsWindow only checks the supplied native handles.
+					if unsafe { IsWindow(hwnd) == 0 || IsWindow(parent) == 0 } {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				return Err(failed());
 			}
 			if send(hwnd, CB_GETCURSEL, 0, 0).is_ok_and(|actual| actual != index as isize) {
 				return Err(failed());

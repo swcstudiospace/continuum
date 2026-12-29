@@ -84,15 +84,22 @@ impl LineReader {
 	pub fn take(&mut self) -> (Option<LineBatch>, Result<(), FrameTooLarge>) {
 		let mut spans = Vec::new();
 		let mut start = 0;
-		for newline in memchr_iter(b'\n', &self.buf[self.scanned..]).map(|at| at + self.scanned) {
+		if IntoIterator::into_iter(
+			memchr_iter(b'\n', &self.buf[self.scanned..]).map(|at| at + self.scanned),
+		)
+		.try_for_each(|newline| {
 			let line = strip_cr(&self.buf[start..newline]);
 			if line.len() > self.max {
-				return (self.split(start, spans), Err(FrameTooLarge));
+				return std::ops::ControlFlow::Break(());
 			}
 			if !line.is_empty() {
 				spans.push(Span { start, end: start + line.len(), text: classify(line) });
 			}
 			start = newline + 1;
+			std::ops::ControlFlow::Continue(())
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return (self.split(start, spans), Err(FrameTooLarge));
 		}
 		self.scanned = self.buf.len();
 		// The pending fragment may still gain a `\r` that gets stripped, hence

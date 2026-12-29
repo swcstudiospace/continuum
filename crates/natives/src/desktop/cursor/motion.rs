@@ -287,10 +287,14 @@ impl Motion {
 		self.press.release_at = Some(now + CLICK_HOLD + RIPPLE_STAGGER * (presses - 1));
 		if !self.reduced {
 			let mut start = now;
-			for slot in self.ripples.iter_mut().take(presses as usize) {
-				*slot = Some(start);
-				start += RIPPLE_STAGGER;
-			}
+			self
+				.ripples
+				.iter_mut()
+				.take(presses as usize)
+				.for_each(|slot| {
+					*slot = Some(start);
+					start += RIPPLE_STAGGER;
+				});
 		}
 		self.touched = now;
 	}
@@ -314,11 +318,11 @@ impl Motion {
 		if self.glide.is_some_and(|g| now >= g.end()) {
 			self.glide = None;
 		}
-		for slot in &mut self.ripples {
+		IntoIterator::into_iter(&mut self.ripples).for_each(|slot| {
 			if slot.is_some_and(|start| now >= start + RIPPLE) {
 				*slot = None;
 			}
-		}
+		});
 	}
 
 	/// When everything in flight finishes; idling starts there.
@@ -332,9 +336,9 @@ impl Motion {
 		if let Some(g) = self.glide {
 			at = at.max(g.end());
 		}
-		for start in self.ripples.iter().flatten() {
+		IntoIterator::into_iter(self.ripples.iter().flatten()).for_each(|start| {
 			at = at.max(*start + RIPPLE);
-		}
+		});
 		at
 	}
 
@@ -371,11 +375,14 @@ impl Motion {
 			(now.saturating_duration_since(shown_at).as_secs_f32() / REVEAL.as_secs_f32()).min(1.0)
 		};
 		let mut ripples = [None; RIPPLES];
-		for (out, start) in ripples.iter_mut().zip(self.ripples) {
-			*out = start.filter(|s| now >= *s).map(|s| {
-				(now.saturating_duration_since(s).as_secs_f32() / RIPPLE.as_secs_f32()).min(1.0)
+		ripples
+			.iter_mut()
+			.zip(self.ripples)
+			.for_each(|(out, start)| {
+				*out = start.filter(|s| now >= *s).map(|s| {
+					(now.saturating_duration_since(s).as_secs_f32() / RIPPLE.as_secs_f32()).min(1.0)
+				});
 			});
-		}
 		Some(Frame {
 			x,
 			y,

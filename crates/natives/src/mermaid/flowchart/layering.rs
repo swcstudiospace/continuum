@@ -37,10 +37,14 @@ fn edge_weight(graph: &AsciiGraph, from: NodeId, to: NodeId) -> usize {
 fn subgraph_chain(graph: &AsciiGraph, node: NodeId) -> Vec<SubgraphId> {
 	let mut chain = Vec::new();
 	let mut current = grid::get_node_subgraph(graph, node);
-	while let Some(id) = current {
-		chain.push(id);
-		current = graph.subgraphs[id].parent;
-	}
+	omp_continuum::unfold(|| match current {
+		Some(id) => {
+			chain.push(id);
+			current = graph.subgraphs[id].parent;
+			None
+		},
+		_ => Some(()),
+	});
 	chain.reverse();
 	chain
 }
@@ -50,13 +54,13 @@ pub fn layer(graph: &AsciiGraph) -> Layering {
 	let n = graph.nodes.len();
 	let mut children: Vec<Vec<(NodeId, usize)>> = vec![Vec::new(); n];
 	let mut indegree = vec![0usize; n];
-	for edge in &graph.edges {
+	IntoIterator::into_iter(&graph.edges).for_each(|edge| {
 		if edge.from == edge.to {
-			continue;
+			return;
 		}
 		children[edge.from].push((edge.to, edge_weight(graph, edge.from, edge.to)));
 		indegree[edge.to] += 1;
-	}
+	});
 
 	// DFS from in-degree-zero roots first (declaration order), then anything
 	// left over (pure cycles). Edges to a node still on the stack are back
@@ -65,31 +69,35 @@ pub fn layer(graph: &AsciiGraph) -> Layering {
 	let mut dag: Vec<Vec<(NodeId, usize)>> = vec![Vec::new(); n];
 	let mut postorder: Vec<NodeId> = Vec::with_capacity(n);
 	let roots = (0..n).filter(|&i| indegree[i] == 0);
-	for start in roots.chain(0..n) {
+	IntoIterator::into_iter(roots.chain(0..n)).for_each(|start| {
 		if color[start] != 0 {
-			continue;
+			return;
 		}
 		let mut stack: Vec<(NodeId, usize)> = vec![(start, 0)];
 		color[start] = 1;
-		while let Some(frame) = stack.last_mut() {
-			let u = frame.0;
-			if let Some(&(v, w)) = children[u].get(frame.1) {
-				frame.1 += 1;
-				if color[v] == 1 {
-					continue;
+		omp_continuum::unfold(|| match stack.last_mut() {
+			Some(frame) => {
+				let u = frame.0;
+				if let Some(&(v, w)) = children[u].get(frame.1) {
+					frame.1 += 1;
+					if color[v] == 1 {
+						return None;
+					}
+					dag[u].push((v, w));
+					if color[v] == 0 {
+						color[v] = 1;
+						stack.push((v, 0));
+					}
+				} else {
+					color[u] = 2;
+					postorder.push(u);
+					stack.pop();
 				}
-				dag[u].push((v, w));
-				if color[v] == 0 {
-					color[v] = 1;
-					stack.push((v, 0));
-				}
-			} else {
-				color[u] = 2;
-				postorder.push(u);
-				stack.pop();
-			}
-		}
-	}
+				None
+			},
+			_ => Some(()),
+		});
+	});
 
 	let mut rank = vec![0usize; n];
 	// LR graphs keep unconnected top-level nodes in the first column and push
@@ -100,45 +108,45 @@ pub fn layer(graph: &AsciiGraph) -> Layering {
 		let subgraph_root_with_edges =
 			(0..n).any(|i| indegree[i] == 0 && in_subgraph(i) && !children[i].is_empty());
 		if external_root && subgraph_root_with_edges {
-			for i in 0..n {
+			(0..n).for_each(|i| {
 				if indegree[i] == 0 && in_subgraph(i) {
 					rank[i] = 1;
 				}
-			}
+			});
 		}
 	}
-	for &u in postorder.iter().rev() {
-		for &(v, w) in &dag[u] {
+	postorder.iter().rev().for_each(|&u| {
+		IntoIterator::into_iter(&dag[u]).for_each(|&(v, w)| {
 			rank[v] = rank[v].max(rank[u] + w);
-		}
-	}
+		});
+	});
 	// Perpendicular (weight-0) edges order nodes within a rank.
 	let mut local = vec![0usize; n];
-	for &u in postorder.iter().rev() {
-		for &(v, w) in &dag[u] {
+	postorder.iter().rev().for_each(|&u| {
+		IntoIterator::into_iter(&dag[u]).for_each(|&(v, w)| {
 			if w == 0 {
 				local[v] = local[v].max(local[u] + 1);
 			}
-		}
-	}
+		});
+	});
 
 	let max_rank = rank.iter().copied().max().unwrap_or(0);
 	let mut order: Vec<Vec<NodeId>> = vec![Vec::new(); max_rank + 1];
-	for (i, &r) in rank.iter().enumerate() {
+	rank.iter().enumerate().for_each(|(i, &r)| {
 		order[r].push(i);
-	}
+	});
 
 	let chains: Vec<Vec<SubgraphId>> = (0..n).map(|i| subgraph_chain(graph, i)).collect();
 	let mut parents: Vec<Vec<NodeId>> = vec![Vec::new(); n];
 	let mut successors: Vec<Vec<NodeId>> = vec![Vec::new(); n];
-	for (u, list) in dag.iter().enumerate() {
-		for &(v, _) in list {
+	dag.iter().enumerate().for_each(|(u, list)| {
+		IntoIterator::into_iter(list).for_each(|&(v, _)| {
 			if rank[v] > rank[u] {
 				parents[v].push(u);
 				successors[u].push(v);
 			}
-		}
-	}
+		});
+	});
 	order_ranks(&mut order, &rank, &local, &chains, &parents, &successors);
 	let slot = assign_slots(&order, &parents, &successors);
 	Layering { rank, order, slot }
@@ -155,22 +163,22 @@ fn assign_slots(
 ) -> Vec<usize> {
 	let n = parents.len();
 	let mut pos = vec![0f64; n];
-	for row in order {
-		for (i, &v) in row.iter().enumerate() {
+	IntoIterator::into_iter(order).for_each(|row| {
+		row.iter().enumerate().for_each(|(i, &v)| {
 			pos[v] = i as f64 * SEP;
-		}
-	}
-	for iteration in 0..10 {
+		});
+	});
+	(0..10).for_each(|iteration| {
 		if iteration % 2 == 0 {
-			for row in order {
+			IntoIterator::into_iter(order).for_each(|row| {
 				relax_row(row, parents, &mut pos);
-			}
+			});
 		} else {
-			for row in order.iter().rev() {
+			order.iter().rev().for_each(|row| {
 				relax_row(row, successors, &mut pos);
-			}
+			});
 		}
-	}
+	});
 	let min = pos.iter().copied().fold(f64::INFINITY, f64::min);
 	let min = if min.is_finite() { min } else { 0.0 };
 	// Grid slots cannot express a half position, so an exact tie between two
@@ -203,37 +211,37 @@ fn relax_row(row: &[NodeId], neighbors: &[Vec<NodeId>], pos: &mut [f64]) {
 	// the right; averaging the two keeps the row centered on its desires.
 	let mut left = vec![0f64; n];
 	let mut right = vec![0f64; n];
-	for i in 0..n {
+	(0..n).for_each(|i| {
 		left[i] = if i == 0 {
 			desired[i]
 		} else {
 			desired[i].max(left[i - 1] + SEP)
 		};
-	}
-	for i in (0..n).rev() {
+	});
+	(0..n).rev().for_each(|i| {
 		right[i] = if i + 1 == n {
 			desired[i]
 		} else {
 			desired[i].min(right[i + 1] - SEP)
 		};
-	}
-	for i in 0..n {
+	});
+	(0..n).for_each(|i| {
 		pos[row[i]] = left[i].midpoint(right[i]);
-	}
-	for i in 1..n {
+	});
+	(1..n).for_each(|i| {
 		let min = pos[row[i - 1]] + SEP;
 		if pos[row[i]] < min {
 			pos[row[i]] = min;
 		}
-	}
+	});
 }
 
 fn positions(order: &[Vec<NodeId>], pos: &mut [usize]) {
-	for row in order {
-		for (i, &v) in row.iter().enumerate() {
+	IntoIterator::into_iter(order).for_each(|row| {
+		row.iter().enumerate().for_each(|(i, &v)| {
 			pos[v] = i;
-		}
-	}
+		});
+	});
 }
 
 fn count_crossings(
@@ -244,23 +252,23 @@ fn count_crossings(
 ) -> usize {
 	let mut crossings = 0;
 	let mut segments = Vec::new();
-	for (r, row) in order.iter().enumerate() {
+	order.iter().enumerate().for_each(|(r, row)| {
 		segments.clear();
-		for &u in row {
-			for &v in &successors[u] {
+		IntoIterator::into_iter(row).for_each(|&u| {
+			IntoIterator::into_iter(&successors[u]).for_each(|&v| {
 				if rank[v] == r + 1 {
 					segments.push((pos[u], pos[v]));
 				}
-			}
-		}
-		for (i, a) in segments.iter().enumerate() {
-			for b in &segments[i + 1..] {
+			});
+		});
+		segments.iter().enumerate().for_each(|(i, a)| {
+			IntoIterator::into_iter(&segments[i + 1..]).for_each(|b| {
 				if (a.0 < b.0 && a.1 > b.1) || (a.0 > b.0 && a.1 < b.1) {
 					crossings += 1;
 				}
-			}
-		}
-	}
+			});
+		});
+	});
 	crossings
 }
 
@@ -279,9 +287,9 @@ fn order_ranks(
 	positions(order, &mut pos);
 	// Ranks are stable-sorted once even without sweeps so perpendicular
 	// subgraph edges and subgraph contiguity always hold.
-	for row in order.iter_mut() {
+	order.iter_mut().for_each(|row| {
 		sort_row(row, &pos, &[], local, chains);
-	}
+	});
 	positions(order, &mut pos);
 	if order.len() < 2 {
 		return;
@@ -289,31 +297,32 @@ fn order_ranks(
 
 	let mut best: Vec<Vec<NodeId>> = order.to_vec();
 	let mut best_crossings = count_crossings(order, rank, successors, &pos);
-	for iteration in 0..8 {
+	let _ = (0..8).try_for_each(|iteration| {
 		if best_crossings == 0 {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		if iteration % 2 == 0 {
-			for row in order.iter_mut().skip(1) {
+			order.iter_mut().skip(1).for_each(|row| {
 				sort_row(row, &pos, parents, local, chains);
-				for (i, &v) in row.iter().enumerate() {
+				row.iter().enumerate().for_each(|(i, &v)| {
 					pos[v] = i;
-				}
-			}
+				});
+			});
 		} else {
-			for row in order.iter_mut().rev().skip(1) {
+			order.iter_mut().rev().skip(1).for_each(|row| {
 				sort_row(row, &pos, successors, local, chains);
-				for (i, &v) in row.iter().enumerate() {
+				row.iter().enumerate().for_each(|(i, &v)| {
 					pos[v] = i;
-				}
-			}
+				});
+			});
 		}
 		let crossings = count_crossings(order, rank, successors, &pos);
 		if crossings < best_crossings {
 			best_crossings = crossings;
 			best.clone_from_slice(order);
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	order.clone_from_slice(&best);
 }
 
@@ -351,18 +360,18 @@ fn sort_hierarchical(
 	// Group consecutive-by-membership: a leaf (no subgraph at this depth) is
 	// its own group; nodes sharing a subgraph at this depth form one group.
 	let mut groups: Vec<(Option<SubgraphId>, Vec<NodeId>)> = Vec::new();
-	for &v in items.iter() {
+	items.iter().for_each(|&v| {
 		let id = chains[v].get(depth).copied();
 		match id.and_then(|id| groups.iter_mut().find(|g| g.0 == Some(id))) {
 			Some(group) => group.1.push(v),
 			None => groups.push((id, vec![v])),
 		}
-	}
-	for (id, members) in &mut groups {
+	});
+	IntoIterator::into_iter(&mut groups).for_each(|(id, members)| {
 		if id.is_some() && members.len() > 1 {
 			sort_hierarchical(members, depth + 1, keys, local, chains);
 		}
-	}
+	});
 	let group_key = |members: &Vec<NodeId>| -> (usize, f64) {
 		let min_local = members.iter().map(|&v| local[v]).min().unwrap_or(0);
 		let mean = members.iter().map(|&v| keys[&v]).sum::<f64>() / members.len() as f64;
@@ -374,9 +383,9 @@ fn sort_hierarchical(
 		la.cmp(&lb).then(ka.total_cmp(&kb))
 	});
 	items.clear();
-	for (_, members) in groups {
+	IntoIterator::into_iter(groups).for_each(|(_, members)| {
 		items.extend(members);
-	}
+	});
 }
 
 #[cfg(test)]

@@ -131,34 +131,36 @@ fn current(a: Anchor, overlay: HWND) -> bool {
 		}
 		let mut seen = overlay.is_null();
 		let mut above = GetTopWindow(null_mut());
-		for _ in 0..4096 {
-			if above == hwnd {
-				return seen;
-			}
-			if above.is_null() {
-				return false;
-			}
-			if above == overlay {
-				seen = true;
-			} else if IsWindowVisible(above) != 0 && IsIconic(above) == 0 {
-				let mut cloak = 0u32;
-				let hidden = DwmGetWindowAttribute(
-					above,
-					DWMWA_CLOAKED as u32,
-					(&raw mut cloak).cast(),
-					size_of::<u32>() as u32,
-				) >= 0
-					&& cloak != 0;
-				if !hidden
-					&& (GetWindowRect(above, &mut r) == 0 || overlaps(r, a.bounds))
-					&& !crate::desktop::cursor::owns_window(above)
-				{
-					return false;
+		(0..4096)
+			.find_map(|_| {
+				if above == hwnd {
+					return Some(seen);
 				}
-			}
-			above = GetWindow(above, GW_HWNDNEXT);
-		}
-		false
+				if above.is_null() {
+					return Some(false);
+				}
+				if above == overlay {
+					seen = true;
+				} else if IsWindowVisible(above) != 0 && IsIconic(above) == 0 {
+					let mut cloak = 0u32;
+					let hidden = DwmGetWindowAttribute(
+						above,
+						DWMWA_CLOAKED as u32,
+						(&raw mut cloak).cast(),
+						size_of::<u32>() as u32,
+					) >= 0
+						&& cloak != 0;
+					if !hidden
+						&& (GetWindowRect(above, &mut r) == 0 || overlaps(r, a.bounds))
+						&& !crate::desktop::cursor::owns_window(above)
+					{
+						return Some(false);
+					}
+				}
+				above = GetWindow(above, GW_HWNDNEXT);
+				None
+			})
+			.unwrap_or(false)
 	}
 }
 
@@ -252,35 +254,44 @@ impl Surface {
 	)]
 	fn write(&mut self, frame: Frame) -> Option<RECT> {
 		let mut dirty: Option<RECT> = None;
-		for mut patch in frame.patches {
-			let r = patch.rect;
-			if u64::from(r.x) + u64::from(r.width) > u64::from(self.width)
-				|| u64::from(r.y) + u64::from(r.height) > u64::from(self.height)
-				|| patch.pixels.len() != r.width as usize * r.height as usize * 4
-			{
-				return None;
-			}
-			bgra(&mut patch.pixels);
-			let row = r.width as usize * 4;
-			for (i, line) in patch.pixels.chunks_exact(row).enumerate() {
-				let at = ((r.y as usize + i) * self.width as usize + r.x as usize) * 4;
-				// SAFETY: The row lies inside the DIB, checked against its size.
-				unsafe {
-					std::ptr::copy_nonoverlapping(line.as_ptr(), self.bits.add(at), row);
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(frame.patches)
+			.try_for_each(|mut patch| {
+				let r = patch.rect;
+				if u64::from(r.x) + u64::from(r.width) > u64::from(self.width)
+					|| u64::from(r.y) + u64::from(r.height) > u64::from(self.height)
+					|| patch.pixels.len() != r.width as usize * r.height as usize * 4
+				{
+					return std::ops::ControlFlow::Break(None);
 				}
-			}
-			let rect = RECT {
-				left:   r.x as i32,
-				top:    r.y as i32,
-				right:  (r.x + r.width) as i32,
-				bottom: (r.y + r.height) as i32,
-			};
-			dirty = Some(dirty.map_or(rect, |d| RECT {
-				left:   d.left.min(rect.left),
-				top:    d.top.min(rect.top),
-				right:  d.right.max(rect.right),
-				bottom: d.bottom.max(rect.bottom),
-			}));
+				bgra(&mut patch.pixels);
+				let row = r.width as usize * 4;
+				patch
+					.pixels
+					.chunks_exact(row)
+					.enumerate()
+					.for_each(|(i, line)| {
+						let at = ((r.y as usize + i) * self.width as usize + r.x as usize) * 4;
+						// SAFETY: The row lies inside the DIB, checked against its
+						// size.
+						unsafe {
+							std::ptr::copy_nonoverlapping(line.as_ptr(), self.bits.add(at), row);
+						}
+					});
+				let rect = RECT {
+					left:   r.x as i32,
+					top:    r.y as i32,
+					right:  (r.x + r.width) as i32,
+					bottom: (r.y + r.height) as i32,
+				};
+				dirty = Some(dirty.map_or(rect, |d| RECT {
+					left:   d.left.min(rect.left),
+					top:    d.top.min(rect.top),
+					right:  d.right.max(rect.right),
+					bottom: d.bottom.max(rect.bottom),
+				}));
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		dirty
 	}
@@ -407,9 +418,13 @@ impl Native {
 				// SAFETY: Drain only this thread's own annotation window messages.
 				unsafe {
 					let mut m = MSG::default();
-					while PeekMessageW(&mut m, s.hwnd, 0, 0, PM_REMOVE) != 0 {
+					omp_continuum::unfold(|| {
+						if !(PeekMessageW(&mut m, s.hwnd, 0, 0, PM_REMOVE) != 0) {
+							return Some(());
+						}
 						DispatchMessageW(&m);
-					}
+						None
+					});
 				}
 				current(s.anchor, s.hwnd)
 			},

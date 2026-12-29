@@ -102,14 +102,19 @@ impl Listener {
 	)]
 	pub async fn accept(&mut self) -> io::Result<Stream> {
 		let euid = euid();
-		loop {
-			let (stream, _) = self.0.accept().await?;
-			// Foreign peers are dropped silently; the 0600 socket already keeps
-			// them out on any filesystem honoring permissions.
-			if stream.peer_cred().is_ok_and(|cred| cred.uid() == euid) {
-				return Ok(Stream(stream));
+		omp_continuum::drive(&mut self.0, move |listener| async move {
+			let accepted = listener.accept().await;
+			match accepted {
+				// Foreign peers are dropped silently; the 0600 socket already keeps
+				// them out on any filesystem honoring permissions.
+				Ok((stream, _)) if stream.peer_cred().is_ok_and(|cred| cred.uid() == euid) => {
+					std::ops::ControlFlow::Break(Ok(Stream(stream)))
+				},
+				Ok(_) => std::ops::ControlFlow::Continue(listener),
+				Err(err) => std::ops::ControlFlow::Break(Err(err)),
 			}
-		}
+		})
+		.await
 	}
 }
 
@@ -140,12 +145,21 @@ fn bind_locked(path: PathBuf) -> Result<(std::os::unix::net::UnixListener, Bound
 		.map_err(|error| {
 			IpcError::io(&error, &format!("open {}", Path::new(&lock_path).display()))
 		})?;
-	loop {
+	match omp_continuum::unfold(|| {
 		match lock.lock() {
-			Ok(()) => break,
+			Ok(()) => return Some(std::ops::ControlFlow::Continue(())),
 			Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-			Err(error) => return Err(IpcError::io(&error, "lock bind sidecar")),
+			Err(error) => {
+				return Some(std::ops::ControlFlow::Break(Err(IpcError::io(
+					&error,
+					"lock bind sidecar",
+				))));
+			},
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 
 	match fs::symlink_metadata(&path) {
@@ -240,9 +254,13 @@ fn socket_address(path: &OsStr) -> io::Result<(libc::sockaddr_un, libc::socklen_
 		));
 	}
 	address.sun_family = libc::AF_UNIX as libc::sa_family_t;
-	for (slot, byte) in address.sun_path.iter_mut().zip(bytes) {
-		*slot = *byte as libc::c_char;
-	}
+	address
+		.sun_path
+		.iter_mut()
+		.zip(bytes)
+		.for_each(|(slot, byte)| {
+			*slot = *byte as libc::c_char;
+		});
 	let len = mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1;
 	#[cfg(any(
 		target_os = "macos",

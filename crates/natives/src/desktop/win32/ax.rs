@@ -93,9 +93,10 @@ impl Win32Ax {
 	fn read_node(&mut self, element: &UIElement) -> CoreResult<(AxProps, Vec<UIElement>)> {
 		let automation = self.automation()?;
 		let request = automation.create_cache_request().map_err(ax_error)?;
-		for property in NODE_PROPERTIES {
+		IntoIterator::into_iter(NODE_PROPERTIES).try_for_each(|property| -> CoreResult<()> {
 			request.add_property(property).map_err(ax_error)?;
-		}
+			Ok(())
+		})?;
 		let cached = element.build_updated_cache(&request).map_err(ax_error)?;
 		let control_type = cached.get_cached_control_type().map_err(ax_error)?;
 		let children = automation
@@ -153,16 +154,22 @@ impl Win32Ax {
 		mut direct: Option<HWND>,
 	) -> Option<HWND> {
 		let mut current = element.clone();
-		for depth in 0..MAX_ANCESTORS {
-			if let Some(hwnd) = direct {
-				let root = window::root(hwnd);
-				// SAFETY: GetDesktopWindow has no preconditions.
-				return (root != unsafe { GetDesktopWindow() }).then_some(root);
-			}
-			current = walker.get_parent(&current).ok()?;
-			if depth + 1 < MAX_ANCESTORS {
-				direct = native_window(&current);
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			omp_continuum::try_each(0..MAX_ANCESTORS, |depth| -> Option<std::ops::ControlFlow<_>> {
+				if let Some(hwnd) = direct {
+					let root = window::root(hwnd);
+					// SAFETY: GetDesktopWindow has no preconditions.
+					return Some(std::ops::ControlFlow::Break(
+						(root != unsafe { GetDesktopWindow() }).then_some(root),
+					));
+				}
+				current = walker.get_parent(&current).ok()?;
+				if depth + 1 < MAX_ANCESTORS {
+					direct = native_window(&current);
+				}
+				Some(std::ops::ControlFlow::Continue(()))
+			})? {
+			return value;
 		}
 		None
 	}
@@ -234,43 +241,51 @@ impl Win32Ax {
 		if self.host_root(&element) != Some(root) {
 			return Ok(false);
 		}
-		for _ in 0..MAX_PRESS_ANCESTORS {
-			let control_type = element.get_control_type().map_err(ax_error)?;
-			if let Some(press) = positionless_press(&element) {
-				let rect = element.get_bounding_rectangle().map_err(ax_error)?;
-				if point.x < rect.get_left()
-					|| point.x >= rect.get_right()
-					|| point.y < rect.get_top()
-					|| point.y >= rect.get_bottom()
-					|| !element.is_enabled().map_err(ax_error)?
-					|| element.is_offscreen().map_err(ax_error)?
-					|| self.host_root(&element) != Some(root)
+		if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(
+			0..MAX_PRESS_ANCESTORS,
+			|_| -> CoreResult<std::ops::ControlFlow<_>> {
+				let control_type = element.get_control_type().map_err(ax_error)?;
+				if let Some(press) = positionless_press(&element) {
+					let rect = element.get_bounding_rectangle().map_err(ax_error)?;
+					if point.x < rect.get_left()
+						|| point.x >= rect.get_right()
+						|| point.y < rect.get_top()
+						|| point.y >= rect.get_bottom()
+						|| !element.is_enabled().map_err(ax_error)?
+						|| element.is_offscreen().map_err(ax_error)?
+						|| self.host_root(&element) != Some(root)
+					{
+						return Ok(std::ops::ControlFlow::Break(Some(Ok(false))));
+					}
+					// Recheck occlusion after provider queries, before any action.
+					// SAFETY: WindowFromPoint takes a scalar point.
+					if window::root(unsafe { WindowFromPoint(point) }) != root {
+						return Ok(std::ops::ControlFlow::Break(Some(Ok(false))));
+					}
+					if let Err(refusal) = window::ensure_pattern_safe(root) {
+						return Ok(std::ops::ControlFlow::Break(Some(
+							match LegacyPress::prepare(&element, root, Some(point)) {
+								Some(legacy) => legacy.run(&element, root, refusal).map(|()| true),
+								None => Err(refusal),
+							},
+						)));
+					}
+					press.run().map_err(coordinate_failure)?;
+					return Ok(std::ops::ControlFlow::Break(Some(Ok(true))));
+				}
+				// Only decorative content may inherit a parent's primary click.
+				// Never climb from a canvas/list/tree/split button into an outer
+				// invokable container and silently lose the requested coordinates.
+				if native_window(&element) == Some(root)
+					|| !matches!(control_type, ControlType::Text | ControlType::Image)
 				{
-					return Ok(false);
+					return Ok(std::ops::ControlFlow::Break(None));
 				}
-				// Recheck occlusion after provider queries, before any action.
-				// SAFETY: WindowFromPoint takes a scalar point.
-				if window::root(unsafe { WindowFromPoint(point) }) != root {
-					return Ok(false);
-				}
-				if let Err(refusal) = window::ensure_pattern_safe(root) {
-					return match LegacyPress::prepare(&element, root, Some(point)) {
-						Some(legacy) => legacy.run(&element, root, refusal).map(|()| true),
-						None => Err(refusal),
-					};
-				}
-				press.run().map_err(coordinate_failure)?;
-				return Ok(true);
-			}
-			// Only decorative content may inherit a parent's primary click.
-			// Never climb from a canvas/list/tree/split button into an outer
-			// invokable container and silently lose the requested coordinates.
-			if native_window(&element) == Some(root)
-				|| !matches!(control_type, ControlType::Text | ControlType::Image)
-			{
-				break;
-			}
-			element = walker.get_parent(&element).map_err(ax_error)?;
+				element = walker.get_parent(&element).map_err(ax_error)?;
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(false)
 	}
@@ -428,20 +443,22 @@ impl Win32Ax {
 				let until = std::time::Instant::now() + realize;
 				// A cold combo can return from Expand before its items enter
 				// the UIA tree. Wait only while the hosting window stays in front.
-				let items = loop {
-					foreground()?;
-					let items = self
-						.selection_items(element)
-						.map_err(|error| error.message)?;
-					foreground()?;
-					let left = until.saturating_duration_since(std::time::Instant::now());
-					if !items.is_empty() || left.is_zero() {
-						break items;
-					}
-					let pause = left.min(std::time::Duration::from_millis(10));
-					let pause = control::time_left().map_or(pause, |left| left.min(pause));
-					control::wait(pause).map_err(|error| error.message)?;
-				};
+				let items =
+					omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+						foreground()?;
+						let items = self
+							.selection_items(element)
+							.map_err(|error| error.message)?;
+						foreground()?;
+						let left = until.saturating_duration_since(std::time::Instant::now());
+						if !items.is_empty() || left.is_zero() {
+							return Ok(std::ops::ControlFlow::Break(items));
+						}
+						let pause = left.min(std::time::Duration::from_millis(10));
+						let pause = control::time_left().map_or(pause, |left| left.min(pause));
+						control::wait(pause).map_err(|error| error.message)?;
+						Ok(std::ops::ControlFlow::Continue(()))
+					})?;
 				let item = pick(items, text).map_err(|error| error.message)?;
 				fresh_write(root).map_err(|error| {
 					if error.code == ErrorCode::BackgroundUnavailable {
@@ -552,7 +569,7 @@ impl Win32Ax {
 			.find_all(TreeScope::Descendants, &condition)
 			.map_err(read_failed)?;
 		control::check()?;
-		for found in found {
+		IntoIterator::into_iter(found).try_for_each(|found| -> CoreResult<()> {
 			let pattern = found
 				.get_pattern::<UISelectionItemPattern>()
 				.map_err(read_failed)?;
@@ -568,7 +585,8 @@ impl Win32Ax {
 					pattern,
 				});
 			}
-		}
+			Ok(())
+		})?;
 		control::check()?;
 		Ok(items)
 	}
@@ -584,18 +602,23 @@ impl Win32Ax {
 		}
 		let selected = selection.get_selection().map_err(ax_error)?;
 		let automation = self.automation()?;
-		for item in selected {
-			if let Some(target) = target
-				&& automation
-					.compare_elements(&item, target)
-					.map_err(ax_error)?
-			{
-				continue;
-			}
-			return Err(DesktopError::ax_failed(
-				"setValue would replace other selected items in this multiple-selection list; nothing \
-				 was changed; press the item or select via click instead",
-			));
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(selected),
+			|item| -> CoreResult<std::ops::ControlFlow<_>> {
+				if let Some(target) = target
+					&& automation
+						.compare_elements(&item, target)
+						.map_err(ax_error)?
+				{
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				return Ok(std::ops::ControlFlow::Break(Err(DesktopError::ax_failed(
+					"setValue would replace other selected items in this multiple-selection list; \
+					 nothing was changed; press the item or select via click instead",
+				))));
+			},
+		)? {
+			return value;
 		}
 		Ok(())
 	}
@@ -678,126 +701,145 @@ impl Win32Ax {
 		// A requested axis with no scroll container keeps an unsent scroll for
 		// the real wheel, even when the other axis is already at its end.
 		let mut unserved = false;
-		for (across, notches, per_notch) in axes {
-			if notches == 0 || per_notch == 0 {
-				continue;
-			}
-			let axis = if across { "horizontal" } else { "vertical" };
-			// Each axis starts under the point after the preceding axis moves.
-			let Ok(mut element) = run.call(|| {
-				Ok::<_, DesktopError>(automation.element_from_point(Point::new(point.x, point.y)))
-			})?
-			else {
-				if run.sent {
-					return Err(run.failure(
-						ErrorCode::BackgroundUnavailable,
-						format!("no element under the point for the {axis} scroll"),
-					));
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(axes),
+			|(across, notches, per_notch)| -> CoreResult<std::ops::ControlFlow<_>> {
+				if notches == 0 || per_notch == 0 {
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-				return Ok(false);
-			};
-			let mut found = None;
-			for _ in 0..MAX_ANCESTORS {
-				if let Ok(pattern) =
-					run.call(|| Ok::<_, DesktopError>(element.get_pattern::<UIScrollPattern>()))?
-					&& run.call(|| {
-						if across {
-							pattern.is_horizontally_scrollable()
-						} else {
-							pattern.is_vertically_scrollable()
-						}
-					})? {
-					let container = run.call(|| Ok::<_, DesktopError>(element.clone()))?;
-					found =
-						bind_scroll_candidate((pattern, container), root.expose_provenance(), || {
-							let raw: isize = run.call(|| element.get_native_window_handle())?.into();
-							if raw != 0 {
-								return Ok(Some(
-									window::root(with_exposed_provenance_mut(raw as usize))
-										.expose_provenance(),
-								));
-							}
-							let Ok(parent) =
-								run.call(|| Ok::<_, DesktopError>(walker.get_parent(&element)))?
-							else {
-								return Ok(Some(0));
-							};
-							element = parent;
-							Ok(None)
-						})?;
-					break;
-				}
-				let raw: isize = run.call(|| element.get_native_window_handle())?.into();
-				if raw != 0 && with_exposed_provenance_mut::<std::ffi::c_void>(raw as usize) == root {
-					break;
-				}
-				let Ok(parent) = run.call(|| Ok::<_, DesktopError>(walker.get_parent(&element)))?
+				let axis = if across { "horizontal" } else { "vertical" };
+				// Each axis starts under the point after the preceding axis moves.
+				let Ok(mut element) = run.call(|| {
+					Ok::<_, DesktopError>(automation.element_from_point(Point::new(point.x, point.y)))
+				})?
 				else {
-					break;
+					if run.sent {
+						return Ok(std::ops::ControlFlow::Break(Err(run.failure(
+							ErrorCode::BackgroundUnavailable,
+							format!("no element under the point for the {axis} scroll"),
+						))));
+					}
+					return Ok(std::ops::ControlFlow::Break(Ok(false)));
 				};
-				element = parent;
-			}
-			let Some((pattern, container)) = found else {
-				if run.sent {
-					return Err(run.failure(
-						ErrorCode::BackgroundUnavailable,
-						format!("no WPF scroll container under the point for the {axis} scroll"),
-					));
-				}
-				unserved = true;
-				continue;
-			};
-			// An ineligible route still leaves the scroll to takeover. Once a
-			// container qualifies, refuse either invalid axis before sending.
-			let (amount, steps) = prepared.as_ref().map_err(Clone::clone)?[usize::from(!across)];
-			eligible = true;
-			let mut anchor = None;
-			for _ in 0..steps {
-				if !run.step(
-					notches > 0,
-					|run, fresh| {
-						let position = run.call(|| {
-							if across {
-								pattern.get_horizontal_scroll_percent()
-							} else {
-								pattern.get_vertical_scroll_percent()
-							}
-						})?;
-						if fresh {
-							anchor = content_child(run, &automation, &walker, &container, point)?;
-						}
-						let offset = match &anchor {
-							Some(anchor) => {
-								let rect = run.call(|| anchor.get_bounding_rectangle())?;
-								let edge = if across {
-									rect.get_left()
+				let mut found = None;
+				let _ = omp_continuum::try_each(
+					0..MAX_ANCESTORS,
+					|_| -> CoreResult<std::ops::ControlFlow<_>> {
+						if let Ok(pattern) =
+							run.call(|| Ok::<_, DesktopError>(element.get_pattern::<UIScrollPattern>()))?
+							&& run.call(|| {
+								if across {
+									pattern.is_horizontally_scrollable()
 								} else {
-									rect.get_top()
-								};
-								(rect.get_width() > 0 && rect.get_height() > 0).then(|| -f64::from(edge))
-							},
-							None => None,
+									pattern.is_vertically_scrollable()
+								}
+							})? {
+							let container = run.call(|| Ok::<_, DesktopError>(element.clone()))?;
+							found = bind_scroll_candidate(
+								(pattern, container),
+								root.expose_provenance(),
+								|| {
+									let raw: isize = run.call(|| element.get_native_window_handle())?.into();
+									if raw != 0 {
+										return Ok(Some(
+											window::root(with_exposed_provenance_mut(raw as usize))
+												.expose_provenance(),
+										));
+									}
+									let Ok(parent) =
+										run.call(|| Ok::<_, DesktopError>(walker.get_parent(&element)))?
+									else {
+										return Ok(Some(0));
+									};
+									element = parent;
+									Ok(None)
+								},
+							)?;
+							return Ok(std::ops::ControlFlow::Break(()));
+						}
+						let raw: isize = run.call(|| element.get_native_window_handle())?.into();
+						if raw != 0
+							&& with_exposed_provenance_mut::<std::ffi::c_void>(raw as usize) == root
+						{
+							return Ok(std::ops::ControlFlow::Break(()));
+						}
+						let Ok(parent) =
+							run.call(|| Ok::<_, DesktopError>(walker.get_parent(&element)))?
+						else {
+							return Ok(std::ops::ControlFlow::Break(()));
 						};
-						if !window::owns_foreground(root) || !shows_at(root, point) {
-							return Err(run.failure(
-								ErrorCode::BackgroundUnavailable,
-								"the WPF window is no longer in front under the point",
-							));
-						}
-						Ok(Sample { position, offset })
+						element = parent;
+						Ok(std::ops::ControlFlow::Continue(()))
 					},
-					|| {
-						if across {
-							pattern.scroll(amount, ScrollAmount::NoAmount)
-						} else {
-							pattern.scroll(ScrollAmount::NoAmount, amount)
+				)?;
+				let Some((pattern, container)) = found else {
+					if run.sent {
+						return Ok(std::ops::ControlFlow::Break(Err(run.failure(
+							ErrorCode::BackgroundUnavailable,
+							format!("no WPF scroll container under the point for the {axis} scroll"),
+						))));
+					}
+					unserved = true;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				};
+				// An ineligible route still leaves the scroll to takeover. Once a
+				// container qualifies, refuse either invalid axis before sending.
+				let (amount, steps) = prepared.as_ref().map_err(Clone::clone)?[usize::from(!across)];
+				eligible = true;
+				let mut anchor = None;
+				let _ =
+					omp_continuum::try_each(0..steps, |_| -> CoreResult<std::ops::ControlFlow<_>> {
+						if !run.step(
+							notches > 0,
+							|run, fresh| {
+								let position = run.call(|| {
+									if across {
+										pattern.get_horizontal_scroll_percent()
+									} else {
+										pattern.get_vertical_scroll_percent()
+									}
+								})?;
+								if fresh {
+									anchor = content_child(run, &automation, &walker, &container, point)?;
+								}
+								let offset = match &anchor {
+									Some(anchor) => {
+										let rect = run.call(|| anchor.get_bounding_rectangle())?;
+										let edge = if across {
+											rect.get_left()
+										} else {
+											rect.get_top()
+										};
+										(rect.get_width() > 0 && rect.get_height() > 0)
+											.then(|| -f64::from(edge))
+									},
+									None => None,
+								};
+								if !window::owns_foreground(root) || !shows_at(root, point) {
+									return Err(run.failure(
+										ErrorCode::BackgroundUnavailable,
+										"the WPF window is no longer in front under the point",
+									));
+								}
+								Ok(Sample { position, offset })
+							},
+							|| {
+								if across {
+									pattern.scroll(amount, ScrollAmount::NoAmount)
+								} else {
+									pattern.scroll(ScrollAmount::NoAmount, amount)
+								}
+							},
+							control::wait,
+						)? {
+							return Ok(std::ops::ControlFlow::Break(()));
 						}
-					},
-					control::wait,
-				)? {
-					break;
-				}
-			}
+						Ok(std::ops::ControlFlow::Continue(()))
+					})?;
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		run.finish(eligible, unserved)
 	}
@@ -887,12 +929,10 @@ fn bind_scroll_candidate<T>(
 	root: usize,
 	mut next_host: impl FnMut() -> CoreResult<Option<usize>>,
 ) -> CoreResult<Option<T>> {
-	for _ in 0..MAX_ANCESTORS {
-		if let Some(host) = next_host()? {
-			return Ok((host == root).then_some(candidate));
-		}
-	}
-	Ok(None)
+	let host = (0..MAX_ANCESTORS)
+		.find_map(|_| next_host().transpose())
+		.transpose()?;
+	Ok(host.and_then(|host| (host == root).then_some(candidate)))
 }
 
 /// The most raw-view parents any walk here climbs: to an element's host
@@ -941,17 +981,17 @@ fn child_of<T>(
 	mut parent: impl FnMut(&T) -> CoreResult<Option<T>>,
 	mut is_container: impl FnMut(&T) -> CoreResult<bool>,
 ) -> CoreResult<Option<T>> {
-	let mut element = start;
-	for _ in 0..MAX_ANCESTORS {
-		let Some(up) = parent(&element)? else {
-			return Ok(None);
-		};
-		if is_container(&up)? {
-			return Ok(Some(element));
-		}
-		element = up;
-	}
-	Ok(None)
+	(0..MAX_ANCESTORS)
+		.try_fold(start, |element, _| match parent(&element) {
+			Ok(Some(up)) => match is_container(&up) {
+				Ok(false) => Ok(up),
+				Ok(true) => Err(Ok(Some(element))),
+				Err(error) => Err(Err(error)),
+			},
+			Ok(None) => Err(Ok(None)),
+			Err(error) => Err(Err(error)),
+		})
+		.map_or_else(|stop| stop, |_| Ok(None))
 }
 
 #[derive(Clone, Copy)]
@@ -1042,7 +1082,7 @@ impl<N: Fn() -> Instant> ScrollRun<N> {
 			return Err(self.failure(ErrorCode::AxUnconfirmed, "no scroll offset to read back"));
 		};
 		let until = (self.now)() + Duration::from_millis(500);
-		loop {
+		return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			let after = sample(self, false)?;
 			self.check()?;
 			match after
@@ -1051,20 +1091,22 @@ impl<N: Fn() -> Instant> ScrollRun<N> {
 				.map(|to| to.total_cmp(&from))
 			{
 				Some(Ordering::Equal) => {},
-				Some(Ordering::Greater) if forward => return Ok(true),
-				Some(Ordering::Less) if !forward => return Ok(true),
+				Some(Ordering::Greater) if forward => {
+					return Ok(std::ops::ControlFlow::Break(Ok(true)));
+				},
+				Some(Ordering::Less) if !forward => return Ok(std::ops::ControlFlow::Break(Ok(true))),
 				_ => {
-					return Err(self.failure(
+					return Ok(std::ops::ControlFlow::Break(Err(self.failure(
 						ErrorCode::AxUnconfirmed,
 						"the scroll offset read back moved the other way or could not be read",
-					));
+					))));
 				},
 			}
 			let now = (self.now)();
 			if now >= until {
-				return Err(DesktopError::input_failed(
+				return Ok(std::ops::ControlFlow::Break(Err(DesktopError::input_failed(
 					"a sent scroll step left the scroll offset where it was; inspect before retrying",
-				));
+				))));
 			}
 			let end = self.cutoff.map_or(until, |cutoff| cutoff.min(until));
 			wait(
@@ -1072,7 +1114,8 @@ impl<N: Fn() -> Instant> ScrollRun<N> {
 					.min(Duration::from_millis(10)),
 			)
 			.map_err(|error| self.failure(error.code, error.message))?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 }
 
@@ -1109,9 +1152,10 @@ const fn wheel_amount(notches: i32, per_notch: u32) -> Option<(ScrollAmount, u32
 /// Prepare both axes before dispatch: a rejected second axis must not leave
 /// the first partly applied. Raw wheel range errors retain their hard refusal.
 fn wheel_axes(axes: [(bool, i32, u32); 2]) -> CoreResult<[(ScrollAmount, u32); 2]> {
-	for (_, notches, _) in axes {
+	IntoIterator::into_iter(axes).try_for_each(|(_, notches, _)| -> CoreResult<()> {
 		super::input::background_wheel(notches)?;
-	}
+		Ok(())
+	})?;
 	let amounts = axes.map(|(_, notches, per_notch)| wheel_amount(notches, per_notch));
 	match amounts {
 		[Some(horizontal), Some(vertical)] => Ok([horizontal, vertical]),
@@ -1335,13 +1379,13 @@ impl LegacyPress {
 		};
 		let until = Instant::now()
 			+ control::time_left().map_or(LEGACY_READBACK, |left| left.min(LEGACY_READBACK));
-		loop {
+		return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			if Instant::now() >= until {
-				return Err(DesktopError::ax_unconfirmed(
+				return Ok(std::ops::ControlFlow::Break(Err(DesktopError::ax_unconfirmed(
 					"the check box's default action was sent but no change of its state was seen in \
 					 time; the app may manage it itself, have refused it or not have applied it yet; \
 					 inspect the target before pressing again",
-				));
+				))));
 			}
 			// Not `AxUnconfirmed`: naming the target would query the same,
 			// possibly unresponsive, provider again.
@@ -1353,14 +1397,15 @@ impl LegacyPress {
 			})?;
 			// A read answered after the window closed confirms nothing.
 			if after != before && Instant::now() < until {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			control::wait(
 				until
 					.saturating_duration_since(Instant::now())
 					.min(Duration::from_millis(20)),
 			)?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 }
 
@@ -1855,13 +1900,13 @@ impl AxBackend for Win32Ax {
 			UIProperty::FullDescription,
 		];
 		let mut attributes = Vec::with_capacity(properties.len());
-		for property in properties {
+		IntoIterator::into_iter(properties).for_each(|property| {
 			if let Ok(value) = element.get_property_value(property)
 				&& !value.is_null()
 			{
 				attributes.push((property.to_string(), truncate(value)));
 			}
-		}
+		});
 		Ok(attributes)
 	}
 

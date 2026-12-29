@@ -59,10 +59,12 @@ fn running_pids() -> CoreResult<Vec<libc::pid_t>> {
 		return Err(DesktopError::internal("libproc could not enumerate running applications"));
 	}
 	let mut capacity = usize::try_from(bytes).unwrap_or(0) / size_of::<libc::pid_t>() + 64;
-	loop {
+	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		control::check()?;
 		if capacity > 262_144 {
-			return Err(DesktopError::internal("native process inventory exceeds its safety limit"));
+			return Ok(std::ops::ControlFlow::Break(Err(DesktopError::internal(
+				"native process inventory exceeds its safety limit",
+			))));
 		}
 		let mut pids = Vec::<libc::pid_t>::with_capacity(capacity);
 		let bytes = i32::try_from(capacity * size_of::<libc::pid_t>())
@@ -71,19 +73,21 @@ fn running_pids() -> CoreResult<Vec<libc::pid_t>> {
 		// this exclusively owned allocation and returns their byte count.
 		let written = unsafe { proc_listpids(ALL_PIDS, 0, pids.as_mut_ptr().cast(), bytes) };
 		if written < 0 {
-			return Err(DesktopError::internal("libproc failed to read running applications"));
+			return Ok(std::ops::ControlFlow::Break(Err(DesktopError::internal(
+				"libproc failed to read running applications",
+			))));
 		}
 		if written >= bytes {
 			capacity *= 2;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let count = usize::try_from(written).unwrap_or(0) / size_of::<libc::pid_t>();
 		// SAFETY: The successful byte count above is strictly within the
 		// allocation; libproc initializes every complete returned pid_t.
 		unsafe { pids.set_len(count) };
 		pids.retain(|pid| *pid > 0);
-		return Ok(pids);
-	}
+		return Ok(std::ops::ControlFlow::Break(Ok(pids)));
+	})?;
 }
 
 pub(super) fn list() -> CoreResult<Vec<Application>> {
@@ -99,18 +103,21 @@ pub(super) fn list() -> CoreResult<Vec<Application>> {
 			roots.push(PathBuf::from(home).join("Applications"));
 		}
 		let mut visited = HashSet::new();
-		while let Some(directory) = roots.pop() {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<()>> {
+			let Some(directory) = roots.pop() else {
+				return Ok(std::ops::ControlFlow::Break(()));
+			};
 			control::check()?;
 			let Ok(canonical) = directory.canonicalize() else {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			};
 			if !visited.insert(canonical.clone()) {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let Ok(entries) = std::fs::read_dir(canonical) else {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			};
-			for entry in entries.flatten() {
+			entries.flatten().try_for_each(|entry| -> CoreResult<()> {
 				control::check()?;
 				let path = entry.path();
 				if path
@@ -125,28 +132,33 @@ pub(super) fn list() -> CoreResult<Vec<Application>> {
 				{
 					roots.push(path);
 				}
-			}
-		}
+				Ok(())
+			})?;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		// Running apps outside standard installation roots (including development
 		// fixtures) are part of the inventory too. Preserve real process
 		// identity. NSWorkspace's runningApplications cache depends on its
 		// main run loop. Desktop requests run on a native worker, so query
 		// current process IDs instead of returning a stale pre-launch
 		// inventory.
-		for pid in running_pids()? {
-			control::check()?;
-			let Some(running) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
-			else {
-				continue;
-			};
-			if running.isTerminated() {
-				continue;
-			}
-			let Some(app) = running_application(&running) else {
-				continue;
-			};
-			apps.insert(app.path.clone(), app);
-		}
+		running_pids()?
+			.into_iter()
+			.try_for_each(|pid| -> CoreResult<()> {
+				control::check()?;
+				let Some(running) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+				else {
+					return Ok(());
+				};
+				if running.isTerminated() {
+					return Ok(());
+				}
+				let Some(app) = running_application(&running) else {
+					return Ok(());
+				};
+				apps.insert(app.path.clone(), app);
+				Ok(())
+			})?;
 		Ok(apps.into_values().collect())
 	})
 }
@@ -425,10 +437,14 @@ fn first_window(
 	if shown.is_empty() && show && (unlisted_window() || !request_window()) {
 		return Ok(None);
 	}
-	while shown.is_empty() && Instant::now() < deadline {
+	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		if !(shown.is_empty() && Instant::now() < deadline) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		wait()?;
 		shown = windows().unwrap_or_default();
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(shown.into_iter().next())
 }
 
@@ -668,9 +684,11 @@ fn shown_window(
 	};
 	// The window that changed, and for how many more polls it kept its title.
 	let mut changed: Option<(DesktopWindow, u32)> = None;
-	loop {
+	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if !shown.is_empty() && shown.iter().all(|window| window.title.is_empty()) {
-			return Ok(shown.into_iter().next());
+			return Ok(std::ops::ControlFlow::Break(Ok(std::mem::take(&mut shown)
+				.into_iter()
+				.next())));
 		}
 		if let Some(window) = shown.iter().find(|window| {
 			names.iter().enumerate().any(|(index, name)| {
@@ -678,32 +696,33 @@ fn shown_window(
 					&& (index == 0 || before.get(&window.id) != Some(&window.title))
 			})
 		}) {
-			return Ok(Some(window.clone()));
+			return Ok(std::ops::ControlFlow::Break(Ok(Some(window.clone()))));
 		}
 		changed = match (
 			changed_window(&shown, names.is_empty(), before, &mut first_titles, &mut is_document),
-			changed,
+			changed.take(),
 		) {
 			(Some(window), Some((held, polls)))
 				if held.id == window.id && held.title == window.title =>
 			{
 				if polls + 1 >= SETTLE_POLLS {
-					return Ok(Some(window));
+					return Ok(std::ops::ControlFlow::Break(Ok(Some(window))));
 				}
 				Some((window, polls + 1))
 			},
 			(window, _) => window.map(|window| (window, 0)),
 		};
 		if Instant::now() >= deadline {
-			return Ok(match changed {
+			return Ok(std::ops::ControlFlow::Break(Ok(match changed.take() {
 				Some((window, _)) => Some(window),
-				None if names.is_empty() => shown.into_iter().next(),
+				None if names.is_empty() => std::mem::take(&mut shown).into_iter().next(),
 				None => None,
-			});
+			})));
 		}
 		wait()?;
 		shown = windows().unwrap_or_default();
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 /// The first window whose title changed, or a new URL or document window.
@@ -720,7 +739,7 @@ fn changed_window(
 	is_document: &mut impl FnMut(&DesktopWindow) -> Option<bool>,
 ) -> Option<DesktopWindow> {
 	let mut changed = None;
-	for window in windows {
+	IntoIterator::into_iter(windows).for_each(|window| {
 		let was: Option<&str> = match before.get(&window.id) {
 			Some(title) => Some(title),
 			None if url || is_document(window).unwrap_or(true) => None,
@@ -733,7 +752,7 @@ fn changed_window(
 		if changed.is_none() && was.is_none_or(|was| was != window.title) {
 			changed = Some(window.clone());
 		}
-	}
+	});
 	changed
 }
 
@@ -797,15 +816,16 @@ fn wait_for<T>(
 	mut wait: impl FnMut() -> CoreResult<()>,
 ) -> CoreResult<Option<T>> {
 	let deadline = Instant::now() + timeout;
-	loop {
+	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if let Some(found) = find() {
-			return Ok(Some(found));
+			return Ok(std::ops::ControlFlow::Break(Ok(Some(found))));
 		}
 		if Instant::now() >= deadline {
-			return Ok(None);
+			return Ok(std::ops::ControlFlow::Break(Ok(None)));
 		}
 		wait()?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 /// Finder, which `activateFileViewerSelectingURLs` reveals items in, if it is
@@ -875,22 +895,25 @@ fn launch_services(what: &str, start: impl FnOnce(&LaunchCompletion)) -> CoreRes
 		});
 	start(&completion);
 	let deadline = Instant::now() + Duration::from_secs(30);
-	loop {
+	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		control::check()?;
 		let remaining = deadline.saturating_duration_since(Instant::now());
 		if remaining.is_zero() {
-			return Err(DesktopError::timeout(format!(
+			return Ok(std::ops::ControlFlow::Break(Err(DesktopError::timeout(format!(
 				"Launch Services did not confirm opening {what} within 30 seconds; it may still open"
-			)));
+			)))));
 		}
 		match receiver.recv_timeout(remaining.min(Duration::from_millis(20))) {
-			Ok(result) => return result,
+			Ok(result) => return Ok(std::ops::ControlFlow::Break(result)),
 			Err(flume::RecvTimeoutError::Timeout) => {},
 			Err(flume::RecvTimeoutError::Disconnected) => {
-				return Err(DesktopError::internal("Launch Services completion channel closed"));
+				return Ok(std::ops::ControlFlow::Break(Err(DesktopError::internal(
+					"Launch Services completion channel closed",
+				))));
 			},
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 #[cfg(test)]

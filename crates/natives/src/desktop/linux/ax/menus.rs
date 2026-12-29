@@ -68,18 +68,23 @@ impl AtSpiAx {
 		if children.len() > NODE_LIMIT {
 			return Err(failure("child limit exceeded"));
 		}
-		for child in &children {
-			if child.is_null() || child == object || child.name() != object.name() {
-				return Err(failure("invalid or cross-application child ownership"));
-			}
-			let proxy = child
-				.as_accessible_proxy(&self.connection)
-				.await
-				.map_err(failure)?;
-			if self.reply(proxy.parent()).await?.map_err(failure)? != *object {
-				return Err(failure("menu child has inconsistent parent ownership"));
-			}
-		}
+		let _ = omp_continuum::each_async(
+			&children,
+			async |child| -> CoreResult<std::ops::ControlFlow<()>> {
+				if child.is_null() || child == object || child.name() != object.name() {
+					return Err(failure("invalid or cross-application child ownership"));
+				}
+				let proxy = child
+					.as_accessible_proxy(&self.connection)
+					.await
+					.map_err(failure)?;
+				if self.reply(proxy.parent()).await?.map_err(failure)? != *object {
+					return Err(failure("menu child has inconsistent parent ownership"));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)
+		.await?;
 		Ok(children)
 	}
 
@@ -87,7 +92,10 @@ impl AtSpiAx {
 		let mut pending = vec![(root.clone(), 0)];
 		let mut seen = Vec::new();
 		let mut bars = Vec::new();
-		while let Some((object, depth)) = pending.pop() {
+		omp_continuum::unfold_async(async || -> CoreResult<std::ops::ControlFlow<()>> {
+			let Some((object, depth)) = pending.pop() else {
+				return Ok(std::ops::ControlFlow::Break(()));
+			};
 			if depth > DEPTH_LIMIT || seen.len() >= NODE_LIMIT || seen.contains(&object) {
 				return Err(failure("menu discovery exceeded its bounded tree or found a cycle"));
 			}
@@ -100,21 +108,23 @@ impl AtSpiAx {
 			if role == Role::MenuBar {
 				drop(proxy);
 				bars.push(object);
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			// Menus are chrome, not document content, and nested top-level windows
 			// are separate destinations even when owned by the same application.
 			if object != *root
 				&& !matches!(role, Role::Panel | Role::Filler | Role::RootPane | Role::LayeredPane)
 			{
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let children = self.menu_children(&object).await?;
 			if pending.len() + seen.len() + children.len() > NODE_LIMIT {
 				return Err(failure("menu discovery node limit exceeded"));
 			}
 			pending.extend(children.into_iter().map(|child| (child, depth + 1)));
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.await?;
 		if bars.is_empty() {
 			return Err(failure(
 				"target frame exposes no accessible menu bar; global or detached menus are not \
@@ -131,80 +141,96 @@ impl AtSpiAx {
 	) -> CoreResult<(Vec<DesktopMenuItem>, Vec<ObjectRefOwned>)> {
 		let mut items = Vec::new();
 		let mut objects = Vec::new();
-		for container in containers {
-			let owner = container
-				.as_accessible_proxy(&self.connection)
-				.await
-				.map_err(failure)?;
-			let owner_role = self.reply(owner.get_role()).await?.map_err(failure)?;
-			let owner_name = self.reply(owner.name()).await?.map_err(failure)?;
-			let mut children = self.menu_children(container).await?;
-			// Some toolkits expose a submenu as an intermediate Menu object.
-			if owner_role != Role::MenuBar && children.len() == 1 {
-				let wrapped = {
-					let child = children[0]
-						.as_accessible_proxy(&self.connection)
-						.await
-						.map_err(failure)?;
-					let name = self.reply(child.name()).await?.map_err(failure)?;
-					submenu_role(self.reply(child.get_role()).await?.map_err(failure)?)
-						&& (name.is_empty() || name == owner_name)
-				};
-				if wrapped {
-					children = self.menu_children(&children[0]).await?;
-				}
-			}
-			for object in children {
-				if objects.len() >= NODE_LIMIT {
-					return Err(failure("menu item limit exceeded"));
-				}
-				let proxy = object
+		let _ = omp_continuum::each_async(
+			containers,
+			async |container| -> CoreResult<std::ops::ControlFlow<()>> {
+				let owner = container
 					.as_accessible_proxy(&self.connection)
 					.await
 					.map_err(failure)?;
-				let role = self.reply(proxy.get_role()).await?.map_err(failure)?;
-				if role == Role::Separator {
-					continue;
+				let owner_role = self.reply(owner.get_role()).await?.map_err(failure)?;
+				let owner_name = self.reply(owner.name()).await?.map_err(failure)?;
+				let mut children = self.menu_children(container).await?;
+				// Some toolkits expose a submenu as an intermediate Menu object.
+				if owner_role != Role::MenuBar && children.len() == 1 {
+					let wrapped = {
+						let child = children[0]
+							.as_accessible_proxy(&self.connection)
+							.await
+							.map_err(failure)?;
+						let name = self.reply(child.name()).await?.map_err(failure)?;
+						submenu_role(self.reply(child.get_role()).await?.map_err(failure)?)
+							&& (name.is_empty() || name == owner_name)
+					};
+					if wrapped {
+						children = self.menu_children(&children[0]).await?;
+					}
 				}
-				if !menu_role(role) {
-					return Err(failure("menu contains an unsupported non-menu child"));
-				}
-				let title = self.reply(proxy.name()).await?.map_err(failure)?;
-				let state = self.reply(proxy.get_state()).await?.map_err(failure)?;
-				if state.contains(State::Defunct) {
-					return Err(failure("menu item is defunct"));
-				}
-				let mut has_submenu = role == Role::Menu;
-				for child in self.menu_children(&object).await? {
-					let child_proxy = child
-						.as_accessible_proxy(&self.connection)
-						.await
-						.map_err(failure)?;
-					let child_role = self.reply(child_proxy.get_role()).await?.map_err(failure)?;
-					has_submenu |= menu_role(child_role) || submenu_role(child_role);
-				}
-				let shortcut = match Self::action(&self.connection, &object).await {
-					Ok(action) => self
-						.reply(action.get_key_binding(0))
-						.await?
-						.ok()
-						.filter(|binding| !binding.is_empty()),
-					Err(_) => None,
-				};
-				let mut item_path = path.to_vec();
-				item_path.push(title.clone());
-				items.push(DesktopMenuItem {
-					title,
-					path: item_path,
-					enabled: state_enabled(state),
-					checked: state.contains(State::Checked),
-					has_submenu,
-					shortcut,
-				});
-				drop(proxy);
-				objects.push(object);
-			}
-		}
+				let _ = omp_continuum::each_async(
+					children,
+					async |object| -> CoreResult<std::ops::ControlFlow<()>> {
+						if objects.len() >= NODE_LIMIT {
+							return Err(failure("menu item limit exceeded"));
+						}
+						let proxy = object
+							.as_accessible_proxy(&self.connection)
+							.await
+							.map_err(failure)?;
+						let role = self.reply(proxy.get_role()).await?.map_err(failure)?;
+						if role == Role::Separator {
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						if !menu_role(role) {
+							return Err(failure("menu contains an unsupported non-menu child"));
+						}
+						let title = self.reply(proxy.name()).await?.map_err(failure)?;
+						let state = self.reply(proxy.get_state()).await?.map_err(failure)?;
+						if state.contains(State::Defunct) {
+							return Err(failure("menu item is defunct"));
+						}
+						let mut has_submenu = role == Role::Menu;
+						let _ = omp_continuum::each_async(
+							self.menu_children(&object).await?,
+							async |child| -> CoreResult<std::ops::ControlFlow<()>> {
+								let child_proxy = child
+									.as_accessible_proxy(&self.connection)
+									.await
+									.map_err(failure)?;
+								let child_role =
+									self.reply(child_proxy.get_role()).await?.map_err(failure)?;
+								has_submenu |= menu_role(child_role) || submenu_role(child_role);
+								Ok(std::ops::ControlFlow::Continue(()))
+							},
+						)
+						.await?;
+						let shortcut = match Self::action(&self.connection, &object).await {
+							Ok(action) => self
+								.reply(action.get_key_binding(0))
+								.await?
+								.ok()
+								.filter(|binding| !binding.is_empty()),
+							Err(_) => None,
+						};
+						let mut item_path = path.to_vec();
+						item_path.push(title.clone());
+						items.push(DesktopMenuItem {
+							title,
+							path: item_path,
+							enabled: state_enabled(state),
+							checked: state.contains(State::Checked),
+							has_submenu,
+							shortcut,
+						});
+						drop(proxy);
+						objects.push(object);
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)
+				.await?;
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)
+		.await?;
 		if items.is_empty() {
 			return Err(failure(
 				"menu children are absent or inaccessible without opening a foreground popup",
@@ -220,22 +246,30 @@ impl AtSpiAx {
 	) -> CoreResult<(DesktopMenuItem, ObjectRefOwned)> {
 		let mut containers = self.menu_bars(root).await?;
 		let mut canonical = Vec::new();
-		for (depth, label) in path.iter().enumerate() {
-			let (mut items, mut objects) = self.menu_level(&containers, &canonical).await?;
-			let index = match_offered(&items, label)?;
-			let item = items.remove(index);
-			require_enabled(&item)?;
-			let object = objects.remove(index);
-			if depth + 1 == path.len() {
-				return Ok((item, object));
-			}
-			if !item.has_submenu {
-				return Err(failure("path traverses a command rather than a submenu"));
-			}
-			canonical = item.path;
-			containers = vec![object];
+		let found = omp_continuum::each_async(
+			path.iter().enumerate(),
+			async |(depth, label)| -> CoreResult<std::ops::ControlFlow<_>> {
+				let (mut items, mut objects) = self.menu_level(&containers, &canonical).await?;
+				let index = match_offered(&items, label)?;
+				let item = items.remove(index);
+				require_enabled(&item)?;
+				let object = objects.remove(index);
+				if depth + 1 == path.len() {
+					return Ok(std::ops::ControlFlow::Break((item, object)));
+				}
+				if !item.has_submenu {
+					return Err(failure("path traverses a command rather than a submenu"));
+				}
+				canonical = item.path;
+				containers = vec![object];
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)
+		.await?;
+		match found {
+			std::ops::ControlFlow::Break(found) => Ok(found),
+			std::ops::ControlFlow::Continue(()) => Err(failure("a command path is required")),
 		}
-		Err(failure("a command path is required"))
 	}
 
 	pub(crate) fn menu_items(

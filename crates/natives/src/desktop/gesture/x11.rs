@@ -77,7 +77,7 @@ impl Directed {
 
 	fn child_at(&self, x: i16, y: i16) -> CoreResult<Window> {
 		let mut child = self.window;
-		for _ in 0..64 {
+		if omp_continuum::try_each(0..64, |_| -> CoreResult<std::ops::ControlFlow<_>> {
 			let next = self
 				.input
 				.conn
@@ -88,9 +88,13 @@ impl Directed {
 				.child;
 			if next == 0 {
 				self.original(child)?;
-				return Ok(child);
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			child = next;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? == std::ops::ControlFlow::Break(())
+		{
+			return Ok(child);
 		}
 		Err(DesktopError::invalid_target("X11 gesture point ancestry is too deep"))
 	}
@@ -176,12 +180,12 @@ impl Route for Directed {
 		submit: &mut dyn FnMut() -> CoreResult<()>,
 	) -> CoreResult<()> {
 		let mut state = KeyButMask::default();
-		for r in held {
+		IntoIterator::into_iter(held).for_each(|r| {
 			state |= match *r {
 				Resource::Key(c) => KeyButMask::from(self.input.keymap.modifier_mask(c as u8)),
 				Resource::Button(b) => button_mask(button_detail(b)).unwrap_or_default(),
 			};
-		}
+		});
 		if let Edge::Down(Resource::Key(c)) | Edge::Up(Resource::Key(c)) = edge {
 			self.original(self.focus)?;
 			if !cleanup {
@@ -230,7 +234,7 @@ impl Route for Directed {
 				// press.
 				let count = d.unsigned_abs().div_ceil(100).clamp(1, 64);
 				let detail = if d > 0 { 5 } else { 4 };
-				for _ in 0..count {
+				(0..count).try_for_each(|_| -> CoreResult<()> {
 					self.verify()?;
 					self.original(child)?;
 					control::check()?;
@@ -243,7 +247,8 @@ impl Route for Directed {
 							.send_button(child, detail, false, rx, ry, cx, cy, state)
 					});
 					press.and(release)?;
-				}
+					Ok(())
+				})?;
 				Ok(())
 			},
 			_ => unreachable!("keyboard already handled"),

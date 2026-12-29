@@ -181,16 +181,17 @@ impl Routes {
 		// __CGEvent stores its SLSEventRecord pointer after CFRuntimeBase and a
 		// padded u32.
 		let mut record = ptr::null_mut();
-		for offset in [24usize, 32, 16] {
+		let _ = IntoIterator::into_iter([24usize, 32, 16]).try_for_each(|offset| {
 			// SAFETY: These are the known pointer-aligned candidate slots in
 			// __CGEvent; read_unaligned avoids alignment assumptions.
 			let candidate =
 				unsafe { ptr::read_unaligned(event.cast::<u8>().add(offset).cast::<*mut c_void>()) };
 			if !candidate.is_null() {
 				record = candidate;
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		if record.is_null() {
 			return;
 		}

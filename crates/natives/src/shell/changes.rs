@@ -78,14 +78,20 @@ struct Rules {
 impl Rules {
 	fn ignores(&self, path: &Path, is_dir: bool) -> bool {
 		let mut layer = Some(self);
-		while let Some(rules) = layer {
-			if !rules.matcher.is_empty() {
-				let matched = rules.matcher.matched(path, is_dir);
-				if !matched.is_none() {
-					return matched.is_ignore();
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match layer {
+			Some(rules) => {
+				if !rules.matcher.is_empty() {
+					let matched = rules.matcher.matched(path, is_dir);
+					if !matched.is_none() {
+						return Some(std::ops::ControlFlow::Break(matched.is_ignore()));
+					}
 				}
-			}
-			layer = rules.parent.as_deref();
+				layer = rules.parent.as_deref();
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		false
 	}
@@ -159,24 +165,33 @@ impl Tracked {
 
 	fn discover(&mut self, dir: &Path) -> Option<Directory> {
 		let mut missing = Vec::new();
-		let mut state = Directory::Outside;
-		for ancestor in dir.ancestors() {
+		// Breaks with the nearest known or root directory, or `None` when a
+		// repository cannot be read.
+		let walked = dir.ancestors().try_for_each(|ancestor| {
 			if let Some(known) = self.dirs.get(ancestor) {
-				state = known.clone();
-				break;
+				return std::ops::ControlFlow::Break(Some(known.clone()));
 			}
-			if let Some(common) = omp_vcs::git::worktree_common_dir_at(ancestor).ok()? {
-				state = Directory::root(ancestor, &common);
-				self.cache(ancestor, &state);
-				break;
+			match omp_vcs::git::worktree_common_dir_at(ancestor) {
+				Err(_) => return std::ops::ControlFlow::Break(None),
+				Ok(Some(common)) => {
+					let state = Directory::root(ancestor, &common);
+					self.cache(ancestor, &state);
+					return std::ops::ControlFlow::Break(Some(state));
+				},
+				Ok(None) => {},
 			}
 			missing.push(ancestor);
-		}
-		for child in missing.into_iter().rev() {
-			state = state.descend(child);
+			std::ops::ControlFlow::Continue(())
+		});
+		let state = match walked {
+			std::ops::ControlFlow::Break(state) => state?,
+			std::ops::ControlFlow::Continue(()) => Directory::Outside,
+		};
+		Some(missing.into_iter().rev().fold(state, |state, child| {
+			let state = state.descend(child);
 			self.cache(child, &state);
-		}
-		Some(state)
+			state
+		}))
 	}
 
 	/// `None` is an inconclusive probe, never a cacheable refusal.

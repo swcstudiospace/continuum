@@ -226,17 +226,18 @@ fn await_change(
 	mut left: impl FnMut() -> Duration,
 	mut wait: impl FnMut(Duration) -> CoreResult<()>,
 ) -> CoreResult<Option<String>> {
-	loop {
+	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		let value = read();
 		if before.is_some() && value.is_some() && value.as_deref() != before {
-			return Ok(value);
+			return Ok(std::ops::ControlFlow::Break(Ok(value)));
 		}
 		let left = left();
 		if left.is_zero() {
-			return Ok(value);
+			return Ok(std::ops::ControlFlow::Break(Ok(value)));
 		}
 		wait(left)?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 #[cfg(test)]

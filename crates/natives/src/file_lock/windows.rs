@@ -130,7 +130,7 @@ pub fn is_held(path: &str) -> io::Result<bool> {
 	let mut buffer = vec![0_u64; LISTING_START_BYTES / size_of::<u64>()];
 	let mut context = 0_u32;
 	let mut restart = true;
-	loop {
+	return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		let buffer_bytes = u32::try_from(buffer.len() * size_of::<u64>()).expect("buffer size");
 		let mut returned = 0_u32;
 		// SAFETY: `buffer` is writable for `buffer_bytes` and outlives the call;
@@ -152,11 +152,11 @@ pub fn is_held(path: &str) -> io::Result<bool> {
 		{
 			// Retake the whole listing in one call rather than paging it.
 			buffer = vec![0_u64; buffer.len() * 2];
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		restart = false;
 		if status == STATUS_NO_MORE_ENTRIES {
-			return Ok(false);
+			return Ok(std::ops::ControlFlow::Break(Ok(false)));
 		}
 		nt_result(status)?;
 		// Scan no further than the bytes this call wrote (and the buffer), so a
@@ -165,26 +165,31 @@ pub fn is_held(path: &str) -> io::Result<bool> {
 			.unwrap_or(usize::MAX)
 			.min(buffer.len() * size_of::<u64>());
 		let entries = buffer.as_ptr().cast::<ObjectDirectoryInformation>();
-		for index in 0..written / size_of::<ObjectDirectoryInformation>() {
-			// SAFETY: `index` addresses an entry inside the `written` bytes this
-			// call filled; their names point into `buffer`, which is still
-			// borrowed.
-			let entry = unsafe { &*entries.add(index) };
-			if entry.name.Buffer.is_null() {
-				break;
-			}
-			// SAFETY: `Length` bytes of UTF-16 at `Buffer`, inside `buffer`.
-			let found = unsafe {
-				std::slice::from_raw_parts(entry.name.Buffer, usize::from(entry.name.Length / 2))
-			};
-			if found == name.as_slice() {
-				return Ok(true);
-			}
+		if let std::ops::ControlFlow::Break(Some(value)) =
+			(0..written / size_of::<ObjectDirectoryInformation>()).try_for_each(|index| {
+				// SAFETY: `index` addresses an entry inside the `written` bytes
+				// this call filled; their names point into `buffer`, which is still
+				// borrowed.
+				let entry = unsafe { &*entries.add(index) };
+				if entry.name.Buffer.is_null() {
+					return std::ops::ControlFlow::Break(None);
+				}
+				// SAFETY: `Length` bytes of UTF-16 at `Buffer`, inside `buffer`.
+				let found = unsafe {
+					std::slice::from_raw_parts(entry.name.Buffer, usize::from(entry.name.Length / 2))
+				};
+				if found == name.as_slice() {
+					return std::ops::ControlFlow::Break(Some(Ok(true)));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return Ok(std::ops::ControlFlow::Break(value));
 		}
 		if status != STATUS_MORE_ENTRIES {
-			return Ok(false);
+			return Ok(std::ops::ControlFlow::Break(Ok(false)));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 impl PlatformFileLock {

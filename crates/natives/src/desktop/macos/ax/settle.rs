@@ -131,7 +131,7 @@ impl Watch {
 			answered: true,
 			heard: Rc::default(),
 		};
-		for name in NOTIFICATIONS {
+		let _ = IntoIterator::into_iter(NOTIFICATIONS).try_for_each(|name| {
 			// SAFETY: `refcon` points at `heard`, which the watch keeps alive and
 			// only reads through shared references, until `Drop` has removed the
 			// registrations and the source.
@@ -148,12 +148,13 @@ impl Watch {
 				// would only wait again.
 				AXError::CannotComplete | AXError::InvalidUIElement | AXError::APIDisabled => {
 					watch.answered = added != AXError::CannotComplete;
-					break;
+					return std::ops::ControlFlow::Break(());
 				},
 				// An app may not post some notifications at all.
 				_ => {},
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		(!watch.added.is_empty()).then_some(watch)
 	}
 }
@@ -168,7 +169,12 @@ impl Changes for Watch {
 			// The mode lost its source, so the run loop cannot wait in it.
 			std::thread::sleep(timeout);
 		}
-		while CFRunLoop::run_in_mode(Some(&mode), 0.0, true) == CFRunLoopRunResult::HandledSource {}
+		omp_continuum::unfold(|| {
+			if !(CFRunLoop::run_in_mode(Some(&mode), 0.0, true) == CFRunLoopRunResult::HandledSource) {
+				return Some(());
+			}
+			None
+		});
 		self.heard.changed.get()
 	}
 
@@ -182,14 +188,14 @@ impl Drop for Watch {
 		// An app that did not answer would keep each removal waiting; its
 		// registrations end with the observer's port instead.
 		if self.answered {
-			for name in &self.added {
+			IntoIterator::into_iter(&self.added).for_each(|name| {
 				// SAFETY: removes a registration `new` added, before `heard` drops.
 				let _ = unsafe {
 					self
 						.observer
 						.remove_notification(&self.app, &CFString::from_static_str(name))
 				};
-			}
+			});
 		}
 		self
 			.run_loop

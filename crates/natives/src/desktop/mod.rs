@@ -1297,132 +1297,150 @@ impl Worker {
 			source_width,
 			source_height,
 			acquired,
-		) = loop {
-			// Bracket the acquisition: a lock on either side marks the frame, so a
-			// later unlock during encoding cannot pass lock-screen pixels as the
-			// app. A cover on either side marks it the same way: an app that
-			// stopped drawing under it needs time to draw again once uncovered.
-			if strict {
-				self.backend()?.validate_scoped_session()?;
-			}
-			let before = if window_isolated == Some(true) {
-				self.observation_owner(target)?
-			} else {
-				None
-			};
-			if expected.is_some_and(|reviewed| !reviewed.matches(before.as_ref())) {
-				return Err(DesktopError::window_unavailable(
-					"approved window no longer matches its owner",
-				));
-			}
-			let state_before = self.backend()?.screen_state(selector.as_ref());
-			let covered_before = self.window_covered(target)?;
-			if strict && (state_before.locked || state_before.display_asleep || covered_before) {
-				return Err(DesktopError::window_unavailable("source is locked, asleep, or covered"));
-			}
-			let (image, mut geometry, acquired) = {
-				let _capture = presenter::raw_capture_guard(
-					target,
-					self.backend()?.display_capture_excludes_overlay(),
-				)?;
+		) = match omp_continuum::try_unfold(
+			|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				// Bracket the acquisition: a lock on either side marks the frame,
+				// so a later unlock during encoding cannot pass lock-screen pixels
+				// as the app. A cover on either side marks it the same way: an app
+				// that stopped drawing under it needs time to draw again once
+				// uncovered.
 				if strict {
-					self
-						.backend()?
-						.capture_scoped(target, caps, None, before.as_ref(), &|| token.check())?
-				} else {
-					let (pixels, geometry) = self.backend()?.capture(target, caps, selector.as_ref())?;
-					let acquired = geometry
-						.source_acquired
-						.unwrap_or_else(observation::Acquisition::now);
-					(pixels, geometry, acquired)
+					self.backend()?.validate_scoped_session()?;
 				}
-			};
-			let state_after = self.backend()?.screen_state(selector.as_ref());
-			let screen_locked = state_before.locked || state_after.locked;
-			let covered = covered_before || self.window_covered(target)?;
-			let source_width = image.width();
-			let source_height = image.height();
-			let layout = self.backend()?.displays()?;
-			geometry.record_layout(&layout)?;
-			let image = apply_capture_caps(image, &mut geometry, caps)?;
-			match self.capture_metadata(target, &geometry, &layout, source_width, source_height) {
-				Ok(displays) => {
-					let after = if before.is_some() {
-						self.observation_owner(target)?
-					} else {
-						None
-					};
-					let usable = !screen_locked
-						&& !covered
-						&& !state_after.display_asleep
-						&& (!geometry.source_local_only || geometry.source_generation.is_some());
-					if strict {
-						self.backend()?.validate_scoped_session()?;
-						if !usable {
-							return Err(DesktopError::window_unavailable(
-								"source unavailable during acquisition",
-							));
-						}
-						self.backend()?.validate_observation_layout(&geometry)?;
-						if let Some(owner) = &after {
-							self.backend()?.validate_isolated_window(owner, &geometry)?;
-						}
-					}
-					if usable && window_isolated != Some(false) {
-						geometry.validate_observed_source(target, after.as_ref())?;
-					}
-					if expected.is_some_and(|reviewed| !reviewed.matches(after.as_ref())) {
-						return Err(DesktopError::window_unavailable(
-							"approved window changed while capturing",
-						));
-					}
-					geometry.observation = observation::ObservationId::record(
+				let before = if window_isolated == Some(true) {
+					self.observation_owner(target)?
+				} else {
+					None
+				};
+				if expected.is_some_and(|reviewed| !reviewed.matches(before.as_ref())) {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						DesktopError::window_unavailable("approved window no longer matches its owner"),
+					))));
+				}
+				let state_before = self.backend()?.screen_state(selector.as_ref());
+				let covered_before = self.window_covered(target)?;
+				if strict && (state_before.locked || state_before.display_asleep || covered_before) {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						DesktopError::window_unavailable("source is locked, asleep, or covered"),
+					))));
+				}
+				let (image, mut geometry, acquired) = {
+					let _capture = presenter::raw_capture_guard(
 						target,
-						before.as_ref(),
-						after.as_ref(),
-						window_isolated.unwrap_or(true),
-						usable,
-						acquired,
+						self.backend()?.display_capture_excludes_overlay(),
 					)?;
-					if strict && geometry.observation.is_none() {
-						return Err(DesktopError::unsupported(
-							"cannot prove the source of this observation",
-						));
+					if strict {
+						self
+							.backend()?
+							.capture_scoped(target, caps, None, before.as_ref(), &|| token.check())?
+					} else {
+						let (pixels, geometry) =
+							self.backend()?.capture(target, caps, selector.as_ref())?;
+						let acquired = geometry
+							.source_acquired
+							.unwrap_or_else(observation::Acquisition::now);
+						(pixels, geometry, acquired)
 					}
-					break (
-						image,
-						geometry,
-						displays,
-						screen_locked,
-						covered,
-						source_width,
-						source_height,
-						acquired,
-					);
-				},
-				// A window that appeared, animated or resized while it was
-				// captured: the pixels match a size it no longer has, so capture it
-				// again rather than fail the capture itself.
-				Err(error)
-					if !strict
-						&& error.code == ErrorCode::InvalidCoordinateFrame
-						&& matches!(target, Target::Window(_))
-						&& attempt < WINDOW_CAPTURE_ATTEMPTS =>
-				{
-					attempt += 1;
-					token.check()?;
-				},
-				Err(error)
-					if error.code == ErrorCode::InvalidCoordinateFrame
-						&& matches!(target, Target::Window(_)) =>
-				{
-					return Err(DesktopError::invalid_coordinate_frame(format!(
-						"target window kept changing size while it was captured \
-						 ({WINDOW_CAPTURE_ATTEMPTS} attempts); capture it again once it settles"
-					)));
-				},
-				Err(error) => return Err(error),
-			}
+				};
+				let state_after = self.backend()?.screen_state(selector.as_ref());
+				let screen_locked = state_before.locked || state_after.locked;
+				let covered = covered_before || self.window_covered(target)?;
+				let source_width = image.width();
+				let source_height = image.height();
+				let layout = self.backend()?.displays()?;
+				geometry.record_layout(&layout)?;
+				let image = apply_capture_caps(image, &mut geometry, caps)?;
+				match self.capture_metadata(target, &geometry, &layout, source_width, source_height) {
+					Ok(displays) => {
+						let after = if before.is_some() {
+							self.observation_owner(target)?
+						} else {
+							None
+						};
+						let usable = !screen_locked
+							&& !covered
+							&& !state_after.display_asleep
+							&& (!geometry.source_local_only || geometry.source_generation.is_some());
+						if strict {
+							self.backend()?.validate_scoped_session()?;
+							if !usable {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(DesktopError::window_unavailable(
+										"source unavailable during acquisition",
+									)),
+								)));
+							}
+							self.backend()?.validate_observation_layout(&geometry)?;
+							if let Some(owner) = &after {
+								self.backend()?.validate_isolated_window(owner, &geometry)?;
+							}
+						}
+						if usable && window_isolated != Some(false) {
+							geometry.validate_observed_source(target, after.as_ref())?;
+						}
+						if expected.is_some_and(|reviewed| !reviewed.matches(after.as_ref())) {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								DesktopError::window_unavailable("approved window changed while capturing"),
+							))));
+						}
+						geometry.observation = observation::ObservationId::record(
+							target,
+							before.as_ref(),
+							after.as_ref(),
+							window_isolated.unwrap_or(true),
+							usable,
+							acquired,
+						)?;
+						if strict && geometry.observation.is_none() {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								DesktopError::unsupported("cannot prove the source of this observation"),
+							))));
+						}
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue((
+							image,
+							geometry,
+							displays,
+							screen_locked,
+							covered,
+							source_width,
+							source_height,
+							acquired,
+						))));
+					},
+					// A window that appeared, animated or resized while it was
+					// captured: the pixels match a size it no longer has, so capture
+					// it again rather than fail the capture itself.
+					Err(error)
+						if !strict
+							&& error.code == ErrorCode::InvalidCoordinateFrame
+							&& matches!(target, Target::Window(_))
+							&& attempt < WINDOW_CAPTURE_ATTEMPTS =>
+					{
+						attempt += 1;
+						token.check()?;
+					},
+					Err(error)
+						if error.code == ErrorCode::InvalidCoordinateFrame
+							&& matches!(target, Target::Window(_)) =>
+					{
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+							DesktopError::invalid_coordinate_frame(format!(
+								"target window kept changing size while it was captured \
+								 ({WINDOW_CAPTURE_ATTEMPTS} attempts); capture it again once it settles"
+							)),
+						))));
+					},
+					Err(error) => {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+							error,
+						))));
+					},
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		};
 		let width = image.width();
 		let height = image.height();
@@ -1604,7 +1622,7 @@ impl Worker {
 	/// hold is released before the loop returns.
 	fn serve(mut self, rx: &flume::Receiver<QueuedRequest>, grace: Duration) {
 		let mut awake_until: Option<Instant> = None;
-		loop {
+		omp_continuum::unfold(|| {
 			self.poll_gestures();
 			let wake = if self.gestures.active() {
 				let tick = Instant::now() + Duration::from_millis(100);
@@ -1623,9 +1641,9 @@ impl Worker {
 						self.display_awake.expire();
 						awake_until = None;
 					}
-					continue;
+					return None;
 				},
-				Err(flume::RecvTimeoutError::Disconnected) => break,
+				Err(flume::RecvTimeoutError::Disconnected) => return Some(()),
 			};
 			let close = request.is_close();
 			if self.gestures.active()
@@ -1647,12 +1665,13 @@ impl Worker {
 			}
 			self.dispatch(request, &token);
 			if close {
-				break;
+				return Some(());
 			}
 			if activity {
 				awake_until = Some(Instant::now() + grace);
 			}
-		}
+			None
+		});
 		self.stop_gestures();
 		self.presenter.close();
 		self.viewer.clear();
@@ -2563,7 +2582,7 @@ impl Worker {
 			Request::AxAttributes { reference, .. } => {
 				let h = self.registry.resolve(reference)?;
 				let mut attributes = self.ax()?.attributes(&h)?;
-				for (_, value) in &mut attributes {
+				IntoIterator::into_iter(&mut attributes).for_each(|(_, value)| {
 					if value.chars().count() > 200 {
 						*value = value
 							.chars()
@@ -2571,7 +2590,7 @@ impl Worker {
 							.chain(std::iter::once('…'))
 							.collect();
 					}
-				}
+				});
 				Ok(Response::Attributes(attributes))
 			},
 			Request::AxChildren { reference, .. } => {
@@ -2580,7 +2599,7 @@ impl Worker {
 				let handles = self.ax()?.children(&h)?;
 				let mut nodes = Vec::with_capacity(handles.len());
 				let mut focus = AppFocus::default();
-				for h in handles {
+				IntoIterator::into_iter(handles).try_for_each(|h| -> CoreResult<()> {
 					let (backend, registry) = (&mut self.backend, &mut self.registry);
 					let ax = backend
 						.as_mut()
@@ -2588,7 +2607,8 @@ impl Worker {
 						.ax()
 						.ok_or_else(DesktopError::ax_unsupported)?;
 					nodes.push(register_node(ax, registry, &target, h, &mut focus)?);
-				}
+					Ok(())
+				})?;
 				Ok(Response::Nodes(nodes))
 			},
 			Request::AxParent { reference, .. } => {

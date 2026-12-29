@@ -132,27 +132,25 @@ impl LineMatcherCore {
 			out.lines.push(line_index);
 			out.rules.push(rule);
 			let ascii = line.is_ascii();
-			for &slot in &pattern.slots {
-				match locs.get(slot) {
-					Some((start, end)) => {
-						out.spans.push(utf16_offset(line, ascii, start));
-						out.spans.push(utf16_offset(line, ascii, end));
-					},
-					None => out.spans.extend([-1, -1]),
-				}
-			}
+			IntoIterator::into_iter(&pattern.slots).for_each(|&slot| match locs.get(slot) {
+				Some((start, end)) => {
+					out.spans.push(utf16_offset(line, ascii, start));
+					out.spans.push(utf16_offset(line, ascii, end));
+				},
+				None => out.spans.extend([-1, -1]),
+			});
 		};
-		for (line_index, line) in text.split('\n').enumerate() {
+		text.split('\n').enumerate().for_each(|(line_index, line)| {
 			let line = line.strip_suffix('\r').unwrap_or(line);
 			match &self.set {
 				Some(set) => {
-					for rule in &set.matches(line) {
+					IntoIterator::into_iter(&set.matches(line)).for_each(|rule| {
 						record(rule, line_index, line, &mut out);
-					}
+					});
 				},
 				None => record(0, line_index, line, &mut out),
 			}
-		}
+		});
 		out
 	}
 }

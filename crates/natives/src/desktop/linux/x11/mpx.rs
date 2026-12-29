@@ -356,7 +356,7 @@ impl Mpx {
 			this.warp(x, y)?;
 			this.drain();
 			let mut confirmed = true;
-			for index in 0..count {
+			(0..count).try_for_each(|index| -> CoreResult<()> {
 				this.check_target(target, x, y)?;
 				this.button(detail, true)?;
 				let mut finish = || -> CoreResult<bool> {
@@ -375,7 +375,8 @@ impl Mpx {
 				if index + 1 < count {
 					control::wait(CLICK_GAP)?;
 				}
-			}
+				Ok(())
+			})?;
 			Ok(confirmed)
 		})
 	}
@@ -406,13 +407,17 @@ impl Mpx {
 			let mut confirmed = this.wait_raw(this.pointer_slave, Raw::ButtonPress(detail), 1)?;
 			control::wait(DRAG_ARM)?;
 			this.drain();
-			for (index, &(dx, dy)) in steps.iter().enumerate() {
-				this.motion(dx, dy)?;
-				point.0 += f64::from(dx);
-				point.1 += f64::from(dy);
-				held.dragged(point);
-				control::sent_gap_wait(DRAG_STEP_DELAY, index + 1 == steps.len())?;
-			}
+			steps
+				.iter()
+				.enumerate()
+				.try_for_each(|(index, &(dx, dy))| -> CoreResult<()> {
+					this.motion(dx, dy)?;
+					point.0 += f64::from(dx);
+					point.1 += f64::from(dy);
+					held.dragged(point);
+					control::sent_gap_wait(DRAG_STEP_DELAY, index + 1 == steps.len())?;
+					Ok(())
+				})?;
 			// Every step is out: the end and the release follow even after a
 			// cancel.
 			confirmed &= control::cleanup(|| -> CoreResult<bool> {
@@ -446,11 +451,14 @@ impl Mpx {
 			let Some((&(horizontal, value), earlier)) = detents.split_last() else {
 				return Ok(true);
 			};
-			for &(horizontal, value) in earlier {
-				this.check_target(target, x, y)?;
-				this.wheel(horizontal, value)?;
-				control::wait(SCROLL_DETENT_DELAY)?;
-			}
+			earlier
+				.iter()
+				.try_for_each(|&(horizontal, value)| -> CoreResult<()> {
+					this.check_target(target, x, y)?;
+					this.wheel(horizontal, value)?;
+					control::wait(SCROLL_DETENT_DELAY)?;
+					Ok(())
+				})?;
 			this.drain();
 			this.check_target(target, x, y)?;
 			this.wheel(horizontal, value)?;
@@ -618,11 +626,11 @@ impl Mpx {
 		}
 		let keymap = self.keyboard_keymap()?;
 		let mut keycodes = keymap.held_keycodes(keys)?;
-		for code in keymap.modifier_keycodes(modifiers)? {
+		IntoIterator::into_iter(keymap.modifier_keycodes(modifiers)?).for_each(|code| {
 			if !keycodes.contains(&code) {
 				keycodes.push(code);
 			}
-		}
+		});
 		self.warm()?;
 		self.focus(target)?;
 		self.lock_group(keymap.chord_group(keys).unwrap_or(0))?;
@@ -654,9 +662,9 @@ impl Mpx {
 			return keycodes.is_empty();
 		};
 		let mut released = true;
-		for &keycode in keycodes.iter().rev() {
+		keycodes.iter().rev().for_each(|&keycode| {
 			released &= keyboard.device.key(keycode, false).is_ok();
-		}
+		});
 		released
 	}
 
@@ -735,9 +743,9 @@ impl Mpx {
 	fn wait_releases(&self, device: u16, steps: &[KeyStep]) -> usize {
 		let deadline = Instant::now() + KEY_CONFIRM_TIMEOUT;
 		let mut order = ReleaseOrder::new(steps);
-		while !order.done() {
-			if Instant::now() >= deadline {
-				break;
+		omp_continuum::unfold(|| {
+			if order.done() || Instant::now() >= deadline {
+				return Some(());
 			}
 			#[cfg(test)]
 			let event = if let Some(events) = &self.release_events {
@@ -750,7 +758,7 @@ impl Mpx {
 			#[cfg(not(test))]
 			let event = self.conn.poll_for_event();
 			if Instant::now() >= deadline {
-				break;
+				return Some(());
 			}
 			match event {
 				Ok(Some(Event::XinputRawKeyRelease(raw)))
@@ -762,36 +770,41 @@ impl Mpx {
 				Ok(None) => {
 					std::thread::sleep(Duration::from_millis(2));
 				},
-				Err(_) => break,
+				Err(_) => return Some(()),
 			}
-		}
+			None
+		});
 		order.matched
 	}
 
 	/// Points the virtual keyboard's own focus at `window`; the core focus is
 	/// untouched. Retried once: a freshly mapped toplevel can miss the first.
 	fn focus(&self, window: Window) -> CoreResult<()> {
-		for attempt in 0..2 {
-			control::check()?;
-			if let Ok(cookie) =
-				self
+		if let std::ops::ControlFlow::Break(value) =
+			omp_continuum::try_each(0..2, |attempt| -> CoreResult<std::ops::ControlFlow<_>> {
+				control::check()?;
+				if let Ok(cookie) =
+					self
+						.conn
+						.xinput_xi_set_focus(window, CURRENT_TIME, self.master_keyboard)
+				{
+					let _ = cookie.check();
+				}
+				let focused = self
 					.conn
-					.xinput_xi_set_focus(window, CURRENT_TIME, self.master_keyboard)
-			{
-				let _ = cookie.check();
-			}
-			let focused = self
-				.conn
-				.xinput_xi_get_focus(self.master_keyboard)
-				.ok()
-				.and_then(|cookie| cookie.reply().ok())
-				.map(|reply| reply.focus);
-			if focused == Some(window) {
-				return Ok(());
-			}
-			if attempt == 0 {
-				control::wait(Duration::from_millis(30))?;
-			}
+					.xinput_xi_get_focus(self.master_keyboard)
+					.ok()
+					.and_then(|cookie| cookie.reply().ok())
+					.map(|reply| reply.focus);
+				if focused == Some(window) {
+					return Ok(std::ops::ControlFlow::Break(Ok(())));
+				}
+				if attempt == 0 {
+					control::wait(Duration::from_millis(30))?;
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+			return value;
 		}
 		Err(refusal(
 			self.sent,
@@ -877,24 +890,32 @@ impl Mpx {
 	/// Where the server holds each routed slave, asked in one round trip.
 	fn seats(&self, routes: &[Option<Route>; 2]) -> CoreResult<[Option<Seat>; 2]> {
 		let mut cookies = [None, None];
-		for (cookie, route) in cookies.iter_mut().zip(routes) {
-			if let Some(route) = route {
-				*cookie = Some(
-					self
-						.conn
-						.xinput_xi_query_device(route.slave)
-						.map_err(mpx_failed)?,
-				);
-			}
-		}
+		cookies
+			.iter_mut()
+			.zip(routes)
+			.try_for_each(|(cookie, route)| -> CoreResult<()> {
+				if let Some(route) = route {
+					*cookie = Some(
+						self
+							.conn
+							.xinput_xi_query_device(route.slave)
+							.map_err(mpx_failed)?,
+					);
+				}
+				Ok(())
+			})?;
 		let mut seats = [None; 2];
-		for ((seat, cookie), route) in seats.iter_mut().zip(cookies).zip(routes) {
-			if let (Some(cookie), Some(route)) = (cookie, route) {
-				// A freed id answers `BadDevice`.
-				let infos = cookie.reply().map_or_default(|reply| reply.infos);
-				*seat = Some(seat_of(infos.first(), &self.name, route));
-			}
-		}
+		seats
+			.iter_mut()
+			.zip(cookies)
+			.zip(routes)
+			.for_each(|((seat, cookie), route)| {
+				if let (Some(cookie), Some(route)) = (cookie, route) {
+					// A freed id answers `BadDevice`.
+					let infos = cookie.reply().map_or_default(|reply| reply.infos);
+					*seat = Some(seat_of(infos.first(), &self.name, route));
+				}
+			});
 		Ok(seats)
 	}
 
@@ -914,37 +935,51 @@ impl Mpx {
 			return Ok(());
 		}
 		let mut keyboard_moved = false;
-		for (route, seat) in routes.iter().zip(seats) {
-			let (Some(route), Some(seat)) = (route, seat) else {
-				continue;
-			};
-			let why = match seat {
-				Seat::Ours => continue,
-				Seat::Moved(_) => match attach(&self.conn, route.slave, route.master) {
-					Ok(()) => {
-						keyboard_moved |= route.master == self.master_keyboard;
-						continue;
+		if let std::ops::ControlFlow::Break(value) =
+			routes.iter().zip(seats).try_for_each(|(route, seat)| {
+				let (Some(route), Some(seat)) = (route, seat) else {
+					return std::ops::ControlFlow::Continue(());
+				};
+				let why = match seat {
+					Seat::Ours => return std::ops::ControlFlow::Continue(()),
+					Seat::Moved(_) => match attach(&self.conn, route.slave, route.master) {
+						Ok(()) => {
+							keyboard_moved |= route.master == self.master_keyboard;
+							return std::ops::ControlFlow::Continue(());
+						},
+						Err(error) => {
+							format!(
+								"is {} and could not be re-attached ({})",
+								seat.describe(),
+								error.message
+							)
+						},
 					},
-					Err(error) => {
-						format!("is {} and could not be re-attached ({})", seat.describe(), error.message)
-					},
-				},
-				Seat::Disabled => "is disabled: the X server disables every input device while \
-				                   another virtual terminal is active, and `xinput disable` does too"
-					.to_owned(),
-				Seat::Gone => format!("is {}", seat.describe()),
-			};
-			return Err(route_lost(route, &why));
+					Seat::Disabled => "is disabled: the X server disables every input device while \
+					                   another virtual terminal is active, and `xinput disable` does \
+					                   too"
+						.to_owned(),
+					Seat::Gone => format!("is {}", seat.describe()),
+				};
+				std::ops::ControlFlow::Break(Err(route_lost(route, &why)))
+			}) {
+			return value;
 		}
-		for (route, seat) in routes.iter().zip(self.seats(&routes)?) {
-			if let (Some(route), Some(seat)) = (route, seat)
-				&& seat != Seat::Ours
-			{
-				return Err(route_lost(
-					route,
-					&format!("is {} again right after it was re-attached", seat.describe()),
-				));
-			}
+		if let std::ops::ControlFlow::Break(value) = routes
+			.iter()
+			.zip(self.seats(&routes)?)
+			.try_for_each(|(route, seat)| {
+				if let (Some(route), Some(seat)) = (route, seat)
+					&& seat != Seat::Ours
+				{
+					return std::ops::ControlFlow::Break(Err(route_lost(
+						route,
+						&format!("is {} again right after it was re-attached", seat.describe()),
+					)));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		if keyboard_moved && let Some(mut keyboard) = self.keyboard.take() {
 			// The warm-up key would reach the last call's target, and the
@@ -963,18 +998,24 @@ impl Mpx {
 	/// user's focused window or nowhere, which is no success.
 	fn route_held(&self, pointer: bool) -> CoreResult<()> {
 		let routes = self.routes(pointer);
-		for (route, seat) in routes.iter().zip(self.seats(&routes)?) {
-			if let (Some(route), Some(seat)) = (route, seat)
-				&& seat != Seat::Ours
-			{
-				return Err(DesktopError::input_failed(format!(
-					"omp's virtual {} left its master pair while this action ran (it is now {}), so \
-					 input sent after that may have reached the user's focused window or no window; \
-					 inspect the desktop before retrying",
-					route.device,
-					seat.describe()
-				)));
-			}
+		if let std::ops::ControlFlow::Break(value) = routes
+			.iter()
+			.zip(self.seats(&routes)?)
+			.try_for_each(|(route, seat)| {
+				if let (Some(route), Some(seat)) = (route, seat)
+					&& seat != Seat::Ours
+				{
+					return std::ops::ControlFlow::Break(Err(DesktopError::input_failed(format!(
+						"omp's virtual {} left its master pair while this action ran (it is now {}), so \
+						 input sent after that may have reached the user's focused window or no window; \
+						 inspect the desktop before retrying",
+						route.device,
+						seat.describe()
+					))));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -1101,7 +1142,10 @@ impl Mpx {
 
 	/// Discards queued events so a confirmation matches only new ones.
 	fn drain(&self) {
-		while let Ok(Some(_)) = self.conn.poll_for_event() {}
+		omp_continuum::unfold(|| match self.conn.poll_for_event() {
+			Ok(Some(_)) => None,
+			_ => Some(()),
+		});
 	}
 
 	/// Waits until the server has reported `count` raw events of `kind` from
@@ -1113,25 +1157,37 @@ impl Mpx {
 		};
 		let deadline = Instant::now() + timeout;
 		let mut seen = 0;
-		while seen < count {
-			control::check()?;
-			if Instant::now() >= deadline {
-				return Ok(false);
-			}
-			match self.conn.poll_for_event() {
-				Ok(Some(event)) => {
-					if raw_matches(&event, device, kind) {
-						seen += 1;
-					}
-				},
-				Ok(None) => {
-					if Instant::now() >= deadline {
-						return Ok(false);
-					}
-					control::wait(Duration::from_millis(2))?;
-				},
-				Err(_) => return Ok(false),
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if seen >= count {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				control::check()?;
+				if Instant::now() >= deadline {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false))));
+				}
+				match self.conn.poll_for_event() {
+					Ok(Some(event)) => {
+						if raw_matches(&event, device, kind) {
+							seen += 1;
+						}
+					},
+					Ok(None) => {
+						if Instant::now() >= deadline {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(
+								false,
+							))));
+						}
+						control::wait(Duration::from_millis(2))?;
+					},
+					Err(_) => {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false))));
+					},
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(true)
 	}
@@ -1198,12 +1254,12 @@ fn relative_steps(path: &[(i16, i16)]) -> Vec<(i32, i32)> {
 		return steps;
 	};
 	let (mut last_x, mut last_y) = (i32::from(start_x), i32::from(start_y));
-	for &[(from_x, from_y), (to_x, to_y)] in path.array_windows() {
+	IntoIterator::into_iter(path.array_windows()).for_each(|&[(from_x, from_y), (to_x, to_y)]| {
 		let (from_x, from_y) = (f64::from(from_x), f64::from(from_y));
 		let (to_x, to_y) = (f64::from(to_x), f64::from(to_y));
 		let length = (to_x - from_x).hypot(to_y - from_y);
 		let count = (length / DRAG_STEP_MAX_PX).ceil().max(1.0) as u32;
-		for index in 1..=count {
+		(1..=count).for_each(|index| {
 			let t = f64::from(index) / f64::from(count);
 			let x = (to_x - from_x).mul_add(t, from_x).round() as i32;
 			let y = (to_y - from_y).mul_add(t, from_y).round() as i32;
@@ -1211,8 +1267,8 @@ fn relative_steps(path: &[(i16, i16)]) -> Vec<(i32, i32)> {
 				steps.push((x - last_x, y - last_y));
 				(last_x, last_y) = (x, y);
 			}
-		}
-	}
+		});
+	});
 	steps
 }
 
@@ -1294,7 +1350,7 @@ const fn pointer_suffix(replugged: bool) -> &'static str {
 /// (attached to the core master, or floating).
 fn wait_for_slave(conn: &RustConnection, name: &str, type_: DeviceType) -> CoreResult<u16> {
 	let deadline = Instant::now() + SLAVE_BIND_TIMEOUT;
-	loop {
+	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		control::check()?;
 		if let Some(id) = query_devices(conn)?
 			.iter()
@@ -1304,16 +1360,17 @@ fn wait_for_slave(conn: &RustConnection, name: &str, type_: DeviceType) -> CoreR
 			})
 			.map(|info| info.deviceid)
 		{
-			return Ok(id);
+			return Ok(std::ops::ControlFlow::Break(Ok(id)));
 		}
 		if Instant::now() >= deadline {
-			return Err(DesktopError::input_failed(format!(
+			return Ok(std::ops::ControlFlow::Break(Err(DesktopError::input_failed(format!(
 				"uinput device '{name}' never became an X input slave (no udev/libinput hotplug on \
 				 this server)"
-			)));
+			)))));
 		}
 		control::wait(Duration::from_millis(50))?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 fn attach(conn: &RustConnection, slave: u16, master: u16) -> CoreResult<()> {
@@ -1463,42 +1520,42 @@ fn claim_pair(
 	let mut taken = None;
 	let mut pairs = 0;
 	let devices = query_devices(conn)?;
-	for info in devices
+	devices
 		.iter()
 		.filter(|info| info.type_ == DeviceType::MASTER_POINTER)
-	{
-		let Ok(pointer) = std::str::from_utf8(&info.name) else {
-			continue;
-		};
-		// `v1.` pairs belong to older omp releases, which may still remove them:
-		// never taken, and not counted, or two left by killed old processes
-		// would use up the cap until the X server exits.
-		if !pointer.starts_with(OWNER_PREFIX) {
-			continue;
-		}
-		pairs += 1;
-		let value = read_holder(conn, holder, info.deviceid);
-		if !is_claimable(value.as_deref(), pointer, owner, process_start) {
-			continue;
-		}
-		if devices.iter().any(|slave| {
-			[info.deviceid, info.attachment].contains(&slave.attachment)
-				&& matches!(slave.type_, DeviceType::SLAVE_POINTER | DeviceType::SLAVE_KEYBOARD)
-				&& !is_xtest_slave(conn, xtest, slave.deviceid)
-		}) {
-			// A dead holder's focus must not linger while its slaves unplug,
-			// even though that pair is not safe for the next holder yet.
-			if value.as_deref() != Some(HOLDER_FREE) {
-				unfocus(conn, info.attachment);
+		.for_each(|info| {
+			let Ok(pointer) = std::str::from_utf8(&info.name) else {
+				return;
+			};
+			// `v1.` pairs belong to older omp releases, which may still remove
+			// them: never taken, and not counted, or two left by killed old
+			// processes would use up the cap until the X server exits.
+			if !pointer.starts_with(OWNER_PREFIX) {
+				return;
 			}
-			continue;
-		}
-		if taken.is_none() {
-			taken = Some((info.deviceid, info.attachment));
-		} else if value.as_deref() != Some(HOLDER_FREE) {
-			release_pair(conn, holder, root, park, info.deviceid, info.attachment, &[]);
-		}
-	}
+			pairs += 1;
+			let value = read_holder(conn, holder, info.deviceid);
+			if !is_claimable(value.as_deref(), pointer, owner, process_start) {
+				return;
+			}
+			if devices.iter().any(|slave| {
+				[info.deviceid, info.attachment].contains(&slave.attachment)
+					&& matches!(slave.type_, DeviceType::SLAVE_POINTER | DeviceType::SLAVE_KEYBOARD)
+					&& !is_xtest_slave(conn, xtest, slave.deviceid)
+			}) {
+				// A dead holder's focus must not linger while its slaves unplug,
+				// even though that pair is not safe for the next holder yet.
+				if value.as_deref() != Some(HOLDER_FREE) {
+					unfocus(conn, info.attachment);
+				}
+				return;
+			}
+			if taken.is_none() {
+				taken = Some((info.deviceid, info.attachment));
+			} else if value.as_deref() != Some(HOLDER_FREE) {
+				release_pair(conn, holder, root, park, info.deviceid, info.attachment, &[]);
+			}
+		});
 	let pair = if let Some(pair) = taken {
 		unfocus(conn, pair.1);
 		pair
@@ -1613,22 +1670,23 @@ fn warp_master(
 /// gives a freed id to the next device plugged in.
 fn wait_unplugged(conn: &RustConnection, slaves: &[(u16, &str)]) -> bool {
 	let deadline = Instant::now() + UNPLUG_TIMEOUT;
-	loop {
+	omp_continuum::unfold(|| {
 		let Ok(devices) = query_devices(conn) else {
-			return false;
+			return Some(false);
 		};
 		if !devices.iter().any(|info| {
 			slaves
 				.iter()
 				.any(|&(id, name)| info.deviceid == id && info.name == name.as_bytes())
 		}) {
-			return true;
+			return Some(true);
 		}
 		if Instant::now() >= deadline {
-			return false;
+			return Some(false);
 		}
 		std::thread::sleep(Duration::from_millis(20));
-	}
+		None
+	})
 }
 
 /// The holder property of a master pointer; `None` when it has none.

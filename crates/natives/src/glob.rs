@@ -204,9 +204,9 @@ pub fn glob<'env>(
 			.map(GlobMatch::from)
 			.collect();
 		if let Some(callback) = &on_match {
-			for matched in &matches {
+			IntoIterator::into_iter(&matches).for_each(|matched| {
 				callback.call(Ok(matched.clone()), ThreadsafeFunctionCallMode::NonBlocking);
-			}
+			});
 		}
 		let total_matches = crate::utils::clamp_u32(matches.len() as u64);
 		Ok(GlobResult { matches, total_matches })

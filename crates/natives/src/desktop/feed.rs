@@ -270,16 +270,17 @@ impl Shared {
 	fn call(&self, make: impl FnOnce(super::Reply) -> Request) -> CoreResult<Response> {
 		let core = self.core.upgrade().ok_or_else(DesktopError::closed)?;
 		core.call_with_wait(self.token.clone(), make, |rx, until| {
-			loop {
+			omp_continuum::unfold(|| {
 				if let Err(e) = self.basis.check(&self.token) {
-					return Ok(Err(e));
+					return Some(Ok(Err(e)));
 				}
 				let wake = (Instant::now() + Duration::from_millis(50)).min(until);
 				match rx.recv_deadline(wake) {
 					Err(flume::RecvTimeoutError::Timeout) if wake < until => {},
-					result => return result,
+					result => return Some(result),
 				}
-			}
+				None
+			})
 		})
 	}
 
@@ -297,17 +298,25 @@ impl Shared {
 	}
 
 	fn produce(&self, caps: &CaptureCaps, interval: Duration) -> CoreResult<()> {
-		loop {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			let next = Instant::now() + interval;
 			let mut p = self.pending.lock();
-			loop {
-				self.basis.check(&self.token)?;
-				if !self.reading.load(Ordering::Acquire) && p.last_read.elapsed() >= IDLE_LIMIT {
-					return Err(DesktopError::timeout("unread frame feed expired"));
-				}
-				if self.ready.wait_until(&mut p, next).timed_out() {
-					break;
-				}
+			match omp_continuum::try_unfold(
+				|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+					self.basis.check(&self.token)?;
+					if !self.reading.load(Ordering::Acquire) && p.last_read.elapsed() >= IDLE_LIMIT {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+							DesktopError::timeout("unread frame feed expired"),
+						))));
+					}
+					if self.ready.wait_until(&mut p, next).timed_out() {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return Ok(std::ops::ControlFlow::Break(value)),
 			}
 			drop(p);
 			let frame = self.acquire(caps)?;
@@ -315,7 +324,8 @@ impl Shared {
 			self.basis.check(&self.token)?;
 			p.put(frame)?;
 			self.ready.notify_one();
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 
 	fn next(&self) -> CoreResult<DesktopRawFrame> {
@@ -329,18 +339,30 @@ impl Shared {
 	fn take_checked(&self) -> CoreResult<DesktopRawFrame> {
 		let (frame, sequence, dropped) = {
 			let mut p = self.pending.lock();
-			loop {
-				if let Some(error) = &p.ended {
-					return Err(error.clone());
-				}
-				self.basis.check(&self.token)?;
-				if let Some(frame) = p.frame.take() {
-					p.last_read = Instant::now();
-					break (frame, p.sequence, std::mem::take(&mut p.dropped));
-				}
-				// Recheck session cancellation even if acquisition is still in a
-				// blocking platform call. Local close notifies immediately.
-				self.ready.wait_for(&mut p, Duration::from_millis(100));
+			match omp_continuum::try_unfold(
+				|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+					if let Some(error) = &p.ended {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+							error.clone(),
+						))));
+					}
+					self.basis.check(&self.token)?;
+					if let Some(frame) = p.frame.take() {
+						p.last_read = Instant::now();
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue((
+							frame,
+							p.sequence,
+							std::mem::take(&mut p.dropped),
+						))));
+					}
+					// Recheck session cancellation even if acquisition is still in a
+					// blocking platform call. Local close notifies immediately.
+					self.ready.wait_for(&mut p, Duration::from_millis(100));
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
 			}
 		};
 		match self.call(|reply| Request::FeedValidate {

@@ -183,22 +183,26 @@ impl CountCache {
 fn utf8_len(units: &[u16]) -> usize {
 	let mut len = 0;
 	let mut index = 0;
-	while let Some(&unit) = units.get(index) {
-		len += match unit {
-			0..0x80 => 1,
-			0x80..0x800 => 2,
-			0xd800..0xdc00
-				if units
-					.get(index + 1)
-					.is_some_and(|low| (0xdc00..0xe000).contains(low)) =>
-			{
-				index += 1;
-				4
-			},
-			_ => 3,
-		};
-		index += 1;
-	}
+	omp_continuum::unfold(|| match units.get(index) {
+		Some(&unit) => {
+			len += match unit {
+				0..0x80 => 1,
+				0x80..0x800 => 2,
+				0xd800..0xdc00
+					if units
+						.get(index + 1)
+						.is_some_and(|low| (0xdc00..0xe000).contains(low)) =>
+				{
+					index += 1;
+					4
+				},
+				_ => 3,
+			};
+			index += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	len
 }
 
@@ -382,10 +386,11 @@ impl Tally<'_, '_> {
 		let Some(len) = self.js.array_len(value)? else {
 			return Ok(());
 		};
-		for index in 0..len {
+		(0..len).try_for_each(|index| -> Result<()> {
 			let element = self.js.element(value, index)?;
 			f(self, element)?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -398,13 +403,14 @@ impl Tally<'_, '_> {
 		let Some(len) = self.js.array_len(content)? else {
 			return Ok(());
 		};
-		for index in 0..len {
+		(0..len).try_for_each(|index| -> Result<()> {
 			let block = self.js.element(content, index)?;
 			if self.js.is_object(block)? {
 				let kind = self.js.tag(self.js.get(block, Key::Type)?)?;
 				f(self, index, kind, block)?;
 			}
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 

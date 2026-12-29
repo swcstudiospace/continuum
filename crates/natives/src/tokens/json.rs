@@ -106,11 +106,17 @@ impl Writer<'_, '_> {
 		if self.ancestors.len() >= MAX_DEPTH {
 			return Ok(Emit::Unsupported);
 		}
-		for &ancestor in &self.ancestors {
-			// `JSON.stringify` throws on a cycle; JS raises that error.
-			if js.same(ancestor, value)? {
-				return Ok(Emit::Unsupported);
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(&self.ancestors),
+			|&ancestor| -> Result<std::ops::ControlFlow<_>> {
+				// `JSON.stringify` throws on a cycle; JS raises that error.
+				if js.same(ancestor, value)? {
+					return Ok(std::ops::ControlFlow::Break(Ok(Emit::Unsupported)));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		let prototype = js.prototype(value)?;
 		self.ancestors.push(value);
@@ -133,15 +139,19 @@ impl Writer<'_, '_> {
 
 	fn array(&mut self, array: sys::napi_value, len: u32) -> Result<Emit> {
 		self.out.push(u16::from(b'['));
-		for index in 0..len {
-			if index > 0 {
-				self.out.push(u16::from(b','));
-			}
-			match self.value(self.js.element(array, index)?)? {
-				Emit::Value => {},
-				Emit::Skip => push(self.out, "null"),
-				Emit::Unsupported => return Ok(Emit::Unsupported),
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			omp_continuum::try_each(0..len, |index| -> Result<std::ops::ControlFlow<_>> {
+				if index > 0 {
+					self.out.push(u16::from(b','));
+				}
+				match self.value(self.js.element(array, index)?)? {
+					Emit::Value => {},
+					Emit::Skip => push(self.out, "null"),
+					Emit::Unsupported => return Ok(std::ops::ControlFlow::Break(Ok(Emit::Unsupported))),
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+			return value;
 		}
 		self.out.push(u16::from(b']'));
 		Ok(Emit::Value)
@@ -153,26 +163,30 @@ impl Writer<'_, '_> {
 		let count = js.array_len(keys)?.unwrap_or_default();
 		self.out.push(u16::from(b'{'));
 		let mut first = true;
-		for index in 0..count {
-			let key = js.element(keys, index)?;
-			let item = js.get_value(object, key)?;
-			let kind = js.kind(item)?;
-			let name = js.string(key)?;
-			if kind == ValueType::Function && name.iter().copied().eq("toJSON".encode_utf16()) {
-				return Ok(Emit::Unsupported);
-			}
-			let mark = self.out.len();
-			if !first {
-				self.out.push(u16::from(b','));
-			}
-			quote(&name, self.out);
-			drop(name);
-			self.out.push(u16::from(b':'));
-			match self.typed(item, kind)? {
-				Emit::Value => first = false,
-				Emit::Skip => self.out.truncate(mark),
-				Emit::Unsupported => return Ok(Emit::Unsupported),
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			omp_continuum::try_each(0..count, |index| -> Result<std::ops::ControlFlow<_>> {
+				let key = js.element(keys, index)?;
+				let item = js.get_value(object, key)?;
+				let kind = js.kind(item)?;
+				let name = js.string(key)?;
+				if kind == ValueType::Function && name.iter().copied().eq("toJSON".encode_utf16()) {
+					return Ok(std::ops::ControlFlow::Break(Ok(Emit::Unsupported)));
+				}
+				let mark = self.out.len();
+				if !first {
+					self.out.push(u16::from(b','));
+				}
+				quote(&name, self.out);
+				drop(name);
+				self.out.push(u16::from(b':'));
+				match self.typed(item, kind)? {
+					Emit::Value => first = false,
+					Emit::Skip => self.out.truncate(mark),
+					Emit::Unsupported => return Ok(std::ops::ControlFlow::Break(Ok(Emit::Unsupported))),
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+			return value;
 		}
 		self.out.push(u16::from(b'}'));
 		Ok(Emit::Value)
@@ -192,42 +206,46 @@ fn quote(units: &[u16], out: &mut Vec<u16>) {
 	// Start of the verbatim run not yet copied.
 	let mut run = 0;
 	let mut index = 0;
-	while let Some(&unit) = units.get(index) {
-		// The letter of a short escape; `None` escapes as `\uXXXX`.
-		let short = match unit {
-			0x08 => Some(b'b'),
-			0x09 => Some(b't'),
-			0x0a => Some(b'n'),
-			0x0c => Some(b'f'),
-			0x0d => Some(b'r'),
-			0x22 => Some(b'"'),
-			0x5c => Some(b'\\'),
-			0x00..=0x1f => None,
-			0xd800..=0xdbff
-				if units
-					.get(index + 1)
-					.is_some_and(|low| (0xdc00..=0xdfff).contains(low)) =>
-			{
-				index += 2;
-				continue;
-			},
-			0xd800..=0xdfff => None,
-			_ => {
-				index += 1;
-				continue;
-			},
-		};
-		out.extend_from_slice(&units[run..index]);
-		out.push(u16::from(b'\\'));
-		if let Some(letter) = short {
-			out.push(u16::from(letter));
-		} else {
-			out.push(u16::from(b'u'));
-			out.extend([12, 8, 4, 0].map(|shift| u16::from(HEX[usize::from(unit >> shift & 0xf)])));
-		}
-		index += 1;
-		run = index;
-	}
+	omp_continuum::unfold(|| match units.get(index) {
+		Some(&unit) => {
+			// The letter of a short escape; `None` escapes as `\uXXXX`.
+			let short = match unit {
+				0x08 => Some(b'b'),
+				0x09 => Some(b't'),
+				0x0a => Some(b'n'),
+				0x0c => Some(b'f'),
+				0x0d => Some(b'r'),
+				0x22 => Some(b'"'),
+				0x5c => Some(b'\\'),
+				0x00..=0x1f => None,
+				0xd800..=0xdbff
+					if units
+						.get(index + 1)
+						.is_some_and(|low| (0xdc00..=0xdfff).contains(low)) =>
+				{
+					index += 2;
+					return None;
+				},
+				0xd800..=0xdfff => None,
+				_ => {
+					index += 1;
+					return None;
+				},
+			};
+			out.extend_from_slice(&units[run..index]);
+			out.push(u16::from(b'\\'));
+			if let Some(letter) = short {
+				out.push(u16::from(letter));
+			} else {
+				out.push(u16::from(b'u'));
+				out.extend([12, 8, 4, 0].map(|shift| u16::from(HEX[usize::from(unit >> shift & 0xf)])));
+			}
+			index += 1;
+			run = index;
+			None
+		},
+		_ => Some(()),
+	});
 	out.extend_from_slice(&units[run..]);
 	out.push(u16::from(b'"'));
 }

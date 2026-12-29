@@ -224,20 +224,24 @@ fn refine_newline_run(
 	let mut sums = vec![0u32];
 	let mut limit = end;
 	let mut utf8 = [0u8; char::MAX_LEN_UTF8];
-	for (i, &u) in units[start..end].iter().enumerate() {
-		offsets.push(bytes.len());
-		let c = char::from_u32(u32::from(u)).unwrap_or(char::REPLACEMENT_CHARACTER);
-		bytes.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes());
-		if bytes.len() % WINDOW == 0 {
-			let sum =
-				sums[sums.len() - 1] + jev.base.count_merged(&bytes[bytes.len() - WINDOW..], memo);
-			sums.push(sum);
-			if sum > remaining {
-				limit = start + i + 1;
-				break;
+	let _ = units[start..end]
+		.iter()
+		.enumerate()
+		.try_for_each(|(i, &u)| {
+			offsets.push(bytes.len());
+			let c = char::from_u32(u32::from(u)).unwrap_or(char::REPLACEMENT_CHARACTER);
+			bytes.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes());
+			if bytes.len() % WINDOW == 0 {
+				let sum =
+					sums[sums.len() - 1] + jev.base.count_merged(&bytes[bytes.len() - WINDOW..], memo);
+				sums.push(sum);
+				if sum > remaining {
+					limit = start + i + 1;
+					return std::ops::ControlFlow::Break(());
+				}
 			}
-		}
-	}
+			std::ops::ControlFlow::Continue(())
+		});
 	offsets.push(bytes.len());
 	let head = |k: usize, memo: &mut PieceMemo| {
 		let len = offsets[k - start];
@@ -263,13 +267,16 @@ fn refine_newline_run(
 			.map_or(end, |i| limit + i)
 	};
 	let mut buf = Vec::new();
-	while k > start {
+	omp_continuum::unfold(|| {
+		if k <= start {
+			return Some(start);
+		}
 		if is_newline(units[k - 1]) {
 			if head(k, memo) <= remaining {
-				return k;
+				return Some(k);
 			}
 			k -= 1;
-			continue;
+			return None;
 		}
 		let stretch = units[start..k]
 			.iter()
@@ -283,12 +290,12 @@ fn refine_newline_run(
 		if charged < remaining {
 			let best = fit_piece(jev, units, stretch, k, remaining - charged, &mut buf, memo);
 			if best > stretch {
-				return best;
+				return Some(best);
 			}
 		}
 		k = stretch;
-	}
-	start
+		None
+	})
 }
 
 /// Longest cut in `start..=end` whose part of `units[start..end]`, priced
@@ -329,9 +336,13 @@ fn truncate_nfc(units: &[u16], max_tokens: u32) -> usize {
 	// A prefix that normalizes past `bound` shares the normalized text's
 	// pieces up to `bound`, which already exceed the budget.
 	let mut bound = c.end;
-	while bound < norm.len() && is_ws(norm[bound - 1]) {
+	omp_continuum::unfold(|| {
+		if !(bound < norm.len() && is_ws(norm[bound - 1])) {
+			return Some(());
+		}
 		bound = scan::qwen::next_piece(&norm, bound);
-	}
+		None
+	});
 	let (mut from, mut from_tokens, mut last) = (0, 0, units.len());
 	let mut at = 0;
 	for_each_nfc_segment(units, |range, nfc| {
@@ -415,7 +426,7 @@ fn nfc_window_cut(units: &[u16], from: usize, last: usize, budget: u32) -> usize
 	let mut byte_at = Vec::with_capacity(norm.len() + 1);
 	let mut newline_end = Vec::with_capacity(norm.len() + 1);
 	let (mut bytes, mut nl) = (0usize, 0usize);
-	for (i, &u) in norm.iter().enumerate() {
+	norm.iter().enumerate().for_each(|(i, &u)| {
 		byte_at.push(bytes);
 		newline_end.push(nl);
 		bytes += match u {
@@ -428,7 +439,7 @@ fn nfc_window_cut(units: &[u16], from: usize, last: usize, budget: u32) -> usize
 		if is_newline(u) {
 			nl = i + 1;
 		}
-	}
+	});
 	byte_at.push(bytes);
 	newline_end.push(nl);
 
@@ -440,7 +451,10 @@ fn nfc_window_cut(units: &[u16], from: usize, last: usize, budget: u32) -> usize
 	PieceMemo::with(|memo| {
 		let mut tokens = 0u32;
 		let mut pos = 0;
-		while pos < norm.len() {
+		omp_continuum::unfold(|| {
+			if pos >= norm.len() {
+				return Some(());
+			}
 			let end = scan::qwen::next_piece(&norm, pos);
 			let (priced, before) = match pieces.last() {
 				Some(prev) if prev.ws => (prev.priced, prev.before),
@@ -453,12 +467,12 @@ fn nfc_window_cut(units: &[u16], from: usize, last: usize, budget: u32) -> usize
 				1
 			} else {
 				let mut n = 0;
-				for chunk in piece.chunks(WINDOW) {
+				piece.chunks(WINDOW).for_each(|chunk| {
 					n += cache.count(jev, chunk, memo);
 					if chunk.len() == WINDOW {
 						sums.push(n);
 					}
-				}
+				});
 				n
 			};
 			piece_of[pos..end].fill(u32::try_from(pieces.len()).unwrap_or(u32::MAX));
@@ -470,20 +484,25 @@ fn nfc_window_cut(units: &[u16], from: usize, last: usize, budget: u32) -> usize
 				windows,
 			});
 			pos = end;
-		}
+			None
+		});
 
 		// Whole-word entries end below one window, so a piece holding a complete
 		// window is priced by its windows.
 		let windows_bound = WINDOW > jev.whole.max_token_len;
 		let mut tail = Vec::new();
 		let mut seg = segments.len();
-		for k in (1..=window.len()).rev() {
+		if let std::ops::ControlFlow::Break(value) = (1..=window.len()).rev().try_for_each(|k| {
 			if splits_pair(units, from + k) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
-			while segments[seg - 1].0 >= k {
+			omp_continuum::unfold(|| {
+				if segments[seg - 1].0 < k {
+					return Some(());
+				}
 				seg -= 1;
-			}
+				None
+			});
 			// `k` ends inside or right after the segment starting at `s`.
 			let (s, q) = segments[seg - 1];
 			let (priced, before) = if q == 0 {
@@ -506,7 +525,7 @@ fn nfc_window_cut(units: &[u16], from: usize, last: usize, budget: u32) -> usize
 					lower += sums[piece.windows + full];
 				}
 				if lower > budget {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				(piece.priced, piece.before)
 			};
@@ -519,7 +538,10 @@ fn nfc_window_cut(units: &[u16], from: usize, last: usize, budget: u32) -> usize
 			);
 			let mut count = before;
 			let mut pos = 0;
-			while pos < tail.len() && count <= budget {
+			omp_continuum::unfold(|| {
+				if !(pos < tail.len() && count <= budget) {
+					return Some(());
+				}
 				let end = scan::qwen::next_piece(&tail, pos);
 				let piece = bpe::piece_bytes(&tail[pos..end], &mut buf);
 				count += if jev.whole.rank(piece).is_some() {
@@ -531,10 +553,14 @@ fn nfc_window_cut(units: &[u16], from: usize, last: usize, budget: u32) -> usize
 						.sum()
 				};
 				pos = end;
-			}
+				None
+			});
 			if count <= budget {
-				return from + k;
+				return std::ops::ControlFlow::Break(from + k);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		from
 	})
@@ -570,16 +596,23 @@ fn for_each_nfc_segment(units: &[u16], mut f: impl FnMut(Range<usize>, &[u16]) -
 	};
 	let mut buf = Vec::new();
 	let mut pos = 0;
-	while pos < units.len() {
+	let _ = omp_continuum::unfold(|| {
+		if pos >= units.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let (first, step) = decode(units, pos);
 		let mut end = pos + step;
-		while end < units.len() {
+		omp_continuum::unfold(|| {
+			if end >= units.len() {
+				return Some(());
+			}
 			let (c, n) = decode(units, end);
 			if starts_segment(c) {
-				break;
+				return Some(());
 			}
 			end += n;
-		}
+			None
+		});
 		let nfc: &[u16] = if end == pos + step && starts_segment(first) {
 			&units[pos..end]
 		} else {
@@ -592,10 +625,11 @@ fn for_each_nfc_segment(units: &[u16], mut f: impl FnMut(Range<usize>, &[u16]) -
 			&buf
 		};
 		if f(pos..end, nfc).is_break() {
-			return;
+			return Some(std::ops::ControlFlow::Break(()));
 		}
 		pos = end;
-	}
+		None
+	});
 }
 
 /// Whether a newline in `piece` is followed by other whitespace, which a
@@ -653,14 +687,17 @@ fn refine_short_piece(
 	memo: &mut PieceMemo,
 ) -> usize {
 	let mut pos = bpe::prev_u16_boundary(units, end);
-	while pos > start {
+	omp_continuum::unfold(|| {
+		if pos <= start {
+			return Some(start);
+		}
 		let bytes = bpe::piece_bytes(&units[start..pos], buf);
 		if count_jev_piece(jev, bytes, memo) <= remaining {
-			return pos;
+			return Some(pos);
 		}
 		pos = bpe::prev_u16_boundary(units, pos);
-	}
-	start
+		None
+	})
 }
 
 /// Refine inside one `<= WINDOW`-byte chunk using its recorded `(u16_end,
@@ -716,14 +753,17 @@ fn stream_long_piece(
 	let mut carry_len = 0usize;
 	let mut utf8_tmp = [0u8; char::MAX_LEN_UTF8];
 
-	loop {
+	omp_continuum::unfold(|| {
 		chunk_bounds.clear();
 		if carry_len > 0 {
 			// Trailing bytes of a multi-byte scalar that straddled the prior
 			// 512-byte boundary complete that scalar at `u16_pos`.
 			chunk_bounds.push((u16_pos, carry_len));
 		}
-		while chunk_buf.len() < WINDOW && u16_pos < end {
+		omp_continuum::unfold(|| {
+			if !(chunk_buf.len() < WINDOW && u16_pos < end) {
+				return Some(());
+			}
 			if let Ok(b) = u8::try_from(units[u16_pos])
 				&& b.is_ascii()
 			{
@@ -739,20 +779,21 @@ fn stream_long_piece(
 					chunk_bounds.push((u16_pos, chunk_buf.len()));
 				}
 			}
-		}
+			None
+		});
 
 		// Entire piece fit in a single <= WINDOW-byte chunk: check `jev.whole`.
 		if chunk_idx == 0 && u16_pos == end && chunk_buf.len() <= WINDOW {
 			let piece_tokens = count_jev_piece(jev, &chunk_buf, memo);
 			if tokens.saturating_add(piece_tokens) <= max_tokens {
 				*tokens += piece_tokens;
-				return None;
+				return Some(None);
 			}
 			let remaining = max_tokens - *tokens;
-			return Some(
+			return Some(Some(
 				refine_window_bounds(jev, 0, &chunk_buf, &chunk_bounds, remaining, memo)
 					.unwrap_or(start),
-			);
+			));
 		}
 
 		let win_len = chunk_buf.len().min(WINDOW);
@@ -770,15 +811,15 @@ fn stream_long_piece(
 				chunk_buf.copy_within(WINDOW.., 0);
 				chunk_buf.truncate(carry_len);
 				chunk_idx += 1;
-				continue;
+				return None;
 			}
 			chunk_buf.clear();
 			carry_len = 0;
 			if u16_pos == end {
-				return None;
+				return Some(None);
 			}
 			chunk_idx += 1;
-			continue;
+			return None;
 		}
 
 		// Overflow in chunk `chunk_idx`: any prefix longer than `(chunk_idx + 1)
@@ -790,38 +831,45 @@ fn stream_long_piece(
 		if let Some(best) =
 			refine_window_bounds(jev, chunk_idx, &chunk_buf, &chunk_bounds, remaining, memo)
 		{
-			return Some(best);
+			return Some(Some(best));
 		}
 		if chunk_idx == 0 {
-			return Some(start);
+			return Some(Some(start));
 		}
 		if carry_len == 0 {
-			return Some(
+			return Some(Some(
 				prev_chunk_bounds
 					.last()
 					.map_or(start, |&(u16_end, _)| u16_end),
-			);
+			));
 		}
 		// A multi-byte scalar straddled the boundary into this chunk, so dropping
 		// it trims 1..=3 bytes from `prev_chunk_buf`; confirm the trimmed
 		// previous chunk still fits within `max_tokens`.
 		let tokens_before_prev = *tokens - prev_chunk_tokens;
 		let prev_remaining = max_tokens - tokens_before_prev;
-		for &(u16_end, byte_end) in prev_chunk_bounds.iter().rev() {
-			let slice = &prev_chunk_buf[..byte_end];
-			let c = if chunk_idx == 1 && jev.whole.rank(slice).is_some() {
-				1
-			} else {
-				jev.base.count_merged(slice, memo)
-			};
-			if c <= prev_remaining {
-				return Some(u16_end);
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			prev_chunk_bounds
+				.iter()
+				.rev()
+				.try_for_each(|&(u16_end, byte_end)| {
+					let slice = &prev_chunk_buf[..byte_end];
+					let c = if chunk_idx == 1 && jev.whole.rank(slice).is_some() {
+						1
+					} else {
+						jev.base.count_merged(slice, memo)
+					};
+					if c <= prev_remaining {
+						return std::ops::ControlFlow::Break(Some(u16_end));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+			return Some(value);
 		}
 		let below = prev_chunk_bounds
 			.first()
 			.map_or(start, |&(u16_end, _)| u16_end);
-		return Some(refine_short_piece(
+		Some(Some(refine_short_piece(
 			jev,
 			units,
 			start,
@@ -829,6 +877,6 @@ fn stream_long_piece(
 			max_tokens - base,
 			&mut Vec::new(),
 			memo,
-		));
-	}
+		)))
+	})
 }

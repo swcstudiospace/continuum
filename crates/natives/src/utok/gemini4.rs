@@ -49,22 +49,31 @@ pub(super) fn count(text: &str) -> u32 {
 	let mut n = 0;
 	let mut start = 0;
 	let mut chars = text.char_indices().peekable();
-	while let Some((i, ch)) = chars.next() {
-		if ch == MARKER {
-			n += segment(&text[start..i]) + 3;
-			start = i + MARKER.len_utf8();
-		} else if ch == '\r' && text[i..].starts_with("\r\n") {
-			let pairs = text.as_bytes()[i..]
-				.as_chunks::<2>()
-				.0
-				.iter()
-				.take_while(|p| **p == *b"\r\n")
-				.count();
-			n += segment(&text[start..i]) + u32::try_from(pairs.div_ceil(RUN)).unwrap_or(u32::MAX);
-			start = i + 2 * pairs;
-			while chars.next_if(|&(j, _)| j < start).is_some() {}
-		}
-	}
+	omp_continuum::unfold(|| match chars.next() {
+		Some((i, ch)) => {
+			if ch == MARKER {
+				n += segment(&text[start..i]) + 3;
+				start = i + MARKER.len_utf8();
+			} else if ch == '\r' && text[i..].starts_with("\r\n") {
+				let pairs = text.as_bytes()[i..]
+					.as_chunks::<2>()
+					.0
+					.iter()
+					.take_while(|p| **p == *b"\r\n")
+					.count();
+				n += segment(&text[start..i]) + u32::try_from(pairs.div_ceil(RUN)).unwrap_or(u32::MAX);
+				start = i + 2 * pairs;
+				omp_continuum::unfold(|| {
+					if chars.next_if(|&(j, _)| j < start).is_none() {
+						return Some(());
+					}
+					None
+				});
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	n + segment(&text[start..])
 }
 
@@ -73,14 +82,14 @@ fn segment(text: &str) -> u32 {
 	let mut n = 0;
 	let mut start = 0;
 	let mut lower = false;
-	for (i, ch) in text.char_indices() {
+	text.char_indices().for_each(|(i, ch)| {
 		let category = ch.general_category();
 		if lower && category == GeneralCategory::UppercaseLetter {
 			n += spm_count(&text[start..i]);
 			start = i;
 		}
 		lower = category == GeneralCategory::LowercaseLetter;
-	}
+	});
 	n + spm_count(&text[start..])
 }
 

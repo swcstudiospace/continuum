@@ -87,11 +87,11 @@ unsafe impl Send for Libei {}
 impl Drop for Libei {
 	fn drop(&mut self) {
 		let serial = self.serial();
-		for device in &self.devices {
+		IntoIterator::into_iter(&self.devices).for_each(|device| {
 			if device.resumed {
 				device.device.device().stop_emulating(serial);
 			}
-		}
+		});
 		let _ = self.context.flush();
 		let Some(portal) = self.portal_session.take() else {
 			return;
@@ -118,10 +118,14 @@ fn pace_drag(
 	path: &[(f64, f64)],
 	mut send_motion: impl FnMut(f64, f64) -> CoreResult<()>,
 ) -> CoreResult<()> {
-	for &(x, y) in path.iter().skip(1) {
-		control::wait(DRAG_STEP_DELAY)?;
-		send_motion(x, y)?;
-	}
+	path
+		.iter()
+		.skip(1)
+		.try_for_each(|&(x, y)| -> CoreResult<()> {
+			control::wait(DRAG_STEP_DELAY)?;
+			send_motion(x, y)?;
+			Ok(())
+		})?;
 	// Keep the final motion observable before the button release, which
 	// always follows: a cancel now stops the next call.
 	control::settle(DRAG_STEP_DELAY);
@@ -264,7 +268,7 @@ impl Libei {
 		runtime.block_on(async {
 			let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
 			let mut drain_deadline = None;
-			loop {
+			omp_continuum::unfold_async(async || -> CoreResult<std::ops::ControlFlow<()>> {
 				control::check()?;
 				let until = drain_deadline.unwrap_or(deadline).min(deadline);
 				let tick = (tokio::time::Instant::now() + Duration::from_millis(10)).min(until);
@@ -275,8 +279,10 @@ impl Libei {
 					Ok(None) => {
 						return Err(DesktopError::input_failed("libei disconnected during discovery"));
 					},
-					Err(_) if tokio::time::Instant::now() < until => continue,
-					Err(_) => break,
+					Err(_) if tokio::time::Instant::now() < until => {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					},
+					Err(_) => return Ok(std::ops::ControlFlow::Break(())),
 				};
 				self.handle_event(event)?;
 				// Drain the initial burst even after the first matching devices:
@@ -288,7 +294,9 @@ impl Libei {
 					) {
 					drain_deadline = Some(tokio::time::Instant::now() + DEVICE_DISCOVERY_DRAIN_TIMEOUT);
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})
+			.await?;
 			self.flush()
 		})
 	}
@@ -393,20 +401,26 @@ impl Libei {
 			.ok_or_else(|| DesktopError::input_failed("libei event stream is unavailable"))?;
 		let runtime = self.runtime;
 		let result = runtime.block_on(async {
-			for _ in 0..256 {
-				control::check()?;
-				match tokio::time::timeout(Duration::from_millis(1), events.next()).await {
-					Ok(Some(Ok(event))) => self.handle_event(event)?,
-					Ok(Some(Err(err))) => {
-						self.disconnected = true;
-						return Err(DesktopError::input_failed(format!("libei device state: {err}")));
-					},
-					Ok(None) => {
-						self.disconnected = true;
-						return Err(DesktopError::input_failed("libei disconnected"));
-					},
-					Err(_) => return Ok(()),
-				}
+			let settled =
+				omp_continuum::each_async(0..256, async |_| -> CoreResult<std::ops::ControlFlow<()>> {
+					control::check()?;
+					match tokio::time::timeout(Duration::from_millis(1), events.next()).await {
+						Ok(Some(Ok(event))) => self.handle_event(event)?,
+						Ok(Some(Err(err))) => {
+							self.disconnected = true;
+							return Err(DesktopError::input_failed(format!("libei device state: {err}")));
+						},
+						Ok(None) => {
+							self.disconnected = true;
+							return Err(DesktopError::input_failed("libei disconnected"));
+						},
+						Err(_) => return Ok(std::ops::ControlFlow::Break(())),
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})
+				.await?;
+			if settled.is_break() {
+				return Ok(());
 			}
 			Err(DesktopError::input_failed("libei device state did not settle; no input was sent"))
 		});
@@ -537,11 +551,15 @@ impl Libei {
 						"no resumed libei keyboard on the pointer's seat can hold the gesture's keys",
 					)
 				})?;
-			for code in plan_keys(self.devices[keyboard_index].layout.as_mut(), extra_keys)? {
+			IntoIterator::into_iter(plan_keys(
+				self.devices[keyboard_index].layout.as_mut(),
+				extra_keys,
+			)?)
+			.for_each(|code| {
 				if !key_codes.contains(&code) {
 					key_codes.push(code);
 				}
-			}
+			});
 		}
 		let device = &self.devices[device_index];
 		let pointer = device
@@ -603,11 +621,14 @@ impl Libei {
 		};
 		let gesture_result = (|| {
 			if let Some((keyboard, interface)) = &keyboard {
-				for (index, &code) in key_codes.iter().enumerate() {
-					control::check()?;
-					held_modifiers = index + 1;
-					Self::send_key(keyboard, interface, code, true, serial, &mut time)?;
-				}
+				key_codes
+					.iter()
+					.enumerate()
+					.try_for_each(|(index, &code)| -> CoreResult<()> {
+						control::check()?;
+						held_modifiers = index + 1;
+						Self::send_key(keyboard, interface, code, true, serial, &mut time)
+					})?;
 				self.flush()?;
 			}
 			match event {
@@ -684,9 +705,9 @@ impl Libei {
 				time = time.saturating_add(1);
 			}
 			if let Some((keyboard, interface)) = &keyboard {
-				for &code in key_codes[..held_modifiers].iter().rev() {
+				key_codes[..held_modifiers].iter().rev().for_each(|&code| {
 					let _ = Self::send_key(keyboard, interface, code, false, serial, &mut time);
-				}
+				});
 			}
 			self.flush()
 		});
@@ -728,20 +749,20 @@ impl Libei {
 		let mut time = Self::timestamp()?;
 		let mut held = 0;
 		let result = (|| {
-			for &code in &codes {
+			codes.iter().try_for_each(|&code| -> CoreResult<()> {
 				control::check()?;
 				held += 1;
-				Self::send_key(device, &interface, code, true, serial, &mut time)?;
-			}
+				Self::send_key(device, &interface, code, true, serial, &mut time)
+			})?;
 			flush_context(&self.context)?;
 			hold()?;
 			time = Self::timestamp()?.max(time);
 			Ok(())
 		})();
 		control::cleanup(|| {
-			for &code in codes[..held].iter().rev() {
+			codes[..held].iter().rev().for_each(|&code| {
 				let _ = Self::send_key(device, &interface, code, false, serial, &mut time);
-			}
+			});
 		});
 		let flushed = self.flush();
 		result.and(flushed)
@@ -778,13 +799,14 @@ impl Libei {
 					.device
 					.interface::<ei::Text>()
 					.ok_or_else(|| DesktopError::input_failed("libei text interface is unavailable"))?;
-				for run in runs {
+				IntoIterator::into_iter(runs).try_for_each(|run| -> CoreResult<()> {
 					control::check()?;
 					interface.utf8(&run);
 					device.device.device().frame(serial, time);
 					time = time.saturating_add(1);
 					flush_context(&self.context)?;
-				}
+					Ok(())
+				})?;
 				return Ok(());
 			},
 		};
@@ -793,15 +815,18 @@ impl Libei {
 			.device
 			.interface::<ei::Keyboard>()
 			.ok_or_else(|| DesktopError::input_failed("libei keyboard interface is unavailable"))?;
-		for stroke in strokes {
+		IntoIterator::into_iter(strokes).try_for_each(|stroke| -> CoreResult<()> {
 			let mut held = 0;
 			let mut key_held = false;
 			let result = (|| {
-				for &modifier in &stroke.modifiers {
-					control::check()?;
-					held += 1;
-					Self::send_key(device, &interface, modifier, true, serial, &mut time)?;
-				}
+				stroke
+					.modifiers
+					.iter()
+					.try_for_each(|&modifier| -> CoreResult<()> {
+						control::check()?;
+						held += 1;
+						Self::send_key(device, &interface, modifier, true, serial, &mut time)
+					})?;
 				control::check()?;
 				key_held = true;
 				Self::send_key(device, &interface, stroke.keycode, true, serial, &mut time)
@@ -810,9 +835,9 @@ impl Libei {
 				if key_held {
 					let _ = Self::send_key(device, &interface, stroke.keycode, false, serial, &mut time);
 				}
-				for &modifier in stroke.modifiers[..held].iter().rev() {
+				stroke.modifiers[..held].iter().rev().for_each(|&modifier| {
 					let _ = Self::send_key(device, &interface, modifier, false, serial, &mut time);
-				}
+				});
 			});
 			let flushed = self.context.flush().map_err(|err| {
 				DesktopError::input_failed(format!(
@@ -820,7 +845,8 @@ impl Libei {
 				))
 			});
 			result.and(flushed)?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 }
@@ -856,25 +882,33 @@ fn plan_typing(
 	text_device: Option<usize>,
 ) -> CoreResult<TypingPlan> {
 	let mut strokes = Vec::new();
-	for character in graphemes_str(text).flat_map(str::chars) {
-		control::check()?;
-		let mut error = match char_stroke(layout.as_deref_mut(), character) {
-			Ok(stroke) => {
-				strokes.push(stroke);
-				continue;
-			},
-			Err(error) => error,
-		};
-		if character.is_control() {
-			return Err(error);
-		}
-		if let Some(device) = text_device {
-			return Ok(TypingPlan::Text { device, runs: text_runs(text)? });
-		}
-		error
-			.message
-			.push_str("; the EIS server offers no ei_text device to send it as text");
-		return Err(error);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(graphemes_str(text).flat_map(str::chars)),
+		|character| -> CoreResult<std::ops::ControlFlow<_>> {
+			control::check()?;
+			let mut error = match char_stroke(layout.as_deref_mut(), character) {
+				Ok(stroke) => {
+					strokes.push(stroke);
+					return Ok(std::ops::ControlFlow::Continue(()));
+				},
+				Err(error) => error,
+			};
+			if character.is_control() {
+				return Ok(std::ops::ControlFlow::Break(Err(error)));
+			}
+			if let Some(device) = text_device {
+				return Ok(std::ops::ControlFlow::Break(Ok(TypingPlan::Text {
+					device,
+					runs: text_runs(text)?,
+				})));
+			}
+			error
+				.message
+				.push_str("; the EIS server offers no ei_text device to send it as text");
+			Ok(std::ops::ControlFlow::Break(Err(error)))
+		},
+	)? {
+		return value;
 	}
 	Ok(TypingPlan::Keys(strokes))
 }
@@ -890,20 +924,24 @@ fn text_runs(text: &str) -> CoreResult<Vec<String>> {
 		Some(run) if run.len() + part.len() <= EI_TEXT_UTF8_MAX => run.push_str(part),
 		_ => runs.push(part.to_owned()),
 	};
-	for grapheme in graphemes_str(text) {
-		if let Some(character) = grapheme.chars().find(|character| character.is_control()) {
-			return Err(DesktopError::input_failed(format!(
-				"libei sends text the keyboard layout cannot type as ei_text, which cannot carry \
-				 {character:?}; press Enter or Tab between type() calls instead"
-			)));
-		}
-		if grapheme.len() <= EI_TEXT_UTF8_MAX {
-			append(grapheme);
-		} else {
-			for (offset, character) in grapheme.char_indices() {
-				append(&grapheme[offset..offset + character.len_utf8()]);
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(graphemes_str(text))
+		.try_for_each(|grapheme| {
+			if let Some(character) = grapheme.chars().find(|character| character.is_control()) {
+				return std::ops::ControlFlow::Break(Err(DesktopError::input_failed(format!(
+					"libei sends text the keyboard layout cannot type as ei_text, which cannot carry \
+					 {character:?}; press Enter or Tab between type() calls instead"
+				))));
 			}
-		}
+			if grapheme.len() <= EI_TEXT_UTF8_MAX {
+				append(grapheme);
+			} else {
+				grapheme.char_indices().for_each(|(offset, character)| {
+					append(&grapheme[offset..offset + character.len_utf8()]);
+				});
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(runs)
 }
@@ -913,7 +951,7 @@ fn plan_keys(mut layout: Option<&mut KeyboardLayout>, keys: &[KeyName]) -> CoreR
 		.iter()
 		.any(|key| matches!(key, KeyName::Ctrl | KeyName::Alt | KeyName::Meta));
 	let mut codes = Vec::with_capacity(keys.len());
-	for &key in keys {
+	IntoIterator::into_iter(keys).try_for_each(|&key| -> CoreResult<()> {
 		control::check()?;
 		let stroke = match key {
 			KeyName::Char(character) => {
@@ -929,16 +967,17 @@ fn plan_keys(mut layout: Option<&mut KeyboardLayout>, keys: &[KeyName]) -> CoreR
 			},
 			_ => KeyStroke { keycode: evdev_keycode(key)?, modifiers: Vec::new() },
 		};
-		for code in stroke
+		stroke
 			.modifiers
 			.into_iter()
 			.chain(std::iter::once(stroke.keycode))
-		{
-			if !codes.contains(&code) {
-				codes.push(code);
-			}
-		}
-	}
+			.for_each(|code| {
+				if !codes.contains(&code) {
+					codes.push(code);
+				}
+			});
+		Ok(())
+	})?;
 	Ok(codes)
 }
 

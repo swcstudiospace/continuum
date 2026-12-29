@@ -326,10 +326,10 @@ const DMA_BUF_SYNC_ATTEMPTS: usize = 8;
 /// reads, no later than `deadline`. `DMA_BUF_IOCTL_SYNC` itself would
 /// otherwise wait on them without a timeout inside the capture loop.
 fn dma_buf_ready(fd: c_int, deadline: Instant) -> Option<()> {
-	loop {
+	omp_continuum::unfold(|| {
 		let remaining = deadline.saturating_duration_since(Instant::now());
 		if remaining.is_zero() {
-			return None;
+			return Some(None);
 		}
 		let timeout = i32::try_from(remaining.as_micros().div_ceil(1000).max(1)).unwrap_or(i32::MAX);
 		let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
@@ -337,32 +337,35 @@ fn dma_buf_ready(fd: c_int, deadline: Instant) -> Option<()> {
 		// call.
 		let ready = unsafe { libc::poll(&mut poll, 1, timeout) };
 		if ready == 0 {
-			continue;
+			return None;
 		}
 		if ready < 0 {
 			if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
-				continue;
+				return None;
 			}
-			return None;
+			return Some(None);
 		}
 		if poll.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
-			return None;
+			return Some(None);
 		}
-		return (poll.revents & libc::POLLIN != 0).then_some(());
-	}
+		Some((poll.revents & libc::POLLIN != 0).then_some(()))
+	})
 }
 
 fn dma_buf_sync(fd: c_int, flags: u64) -> Option<()> {
 	let request = libc::_IOW::<u64>(b'b' as u32, 0);
-	for _ in 0..DMA_BUF_SYNC_ATTEMPTS {
+	if let std::ops::ControlFlow::Break(value) = (0..DMA_BUF_SYNC_ATTEMPTS).try_for_each(|_| {
 		// SAFETY: DMA_BUF_IOCTL_SYNC takes a pointer to a single u64 of flags.
 		if unsafe { libc::ioctl(fd, request, &flags) } == 0 {
-			return Some(());
+			return std::ops::ControlFlow::Break(Some(()));
 		}
 		if !matches!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EINTR | libc::EAGAIN))
 		{
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	None
 }
@@ -604,38 +607,46 @@ pub(super) fn parse_video_format(pod: &[u8]) -> Option<VideoFormat> {
 	let (mut format, mut size) = (None, None);
 	let mut linear_dma_buf = false;
 	let mut offset = 16;
-	while offset + 16 <= end {
-		let key = word(offset)?;
-		let mut value_type = word(offset + 12)?;
-		let mut value = offset + 16;
-		let next = value.checked_add(word(offset + 8)? as usize)?;
-		if next > end {
-			return None;
-		}
-		if value_type == SPA_TYPE_CHOICE && value + 16 <= next && word(value)? == SPA_CHOICE_NONE {
-			value_type = word(value + 12)?;
-			value += 16;
-		}
-		match (key, value_type) {
-			(SPA_FORMAT_VIDEO_MODIFIER, _) => {
-				// A non-linear, unresolved or malformed modifier is never plain
-				// RGB.
-				if value_type != SPA_TYPE_LONG
-					|| value + 8 > next
-					|| word(value)? != 0
-					|| word(value + 4)? != 0
-				{
-					return None;
-				}
-				linear_dma_buf = true;
-			},
-			(SPA_FORMAT_VIDEO_FORMAT, SPA_TYPE_ID) if value + 4 <= next => format = word(value),
-			(SPA_FORMAT_VIDEO_SIZE, SPA_TYPE_RECTANGLE) if value + 8 <= next => {
-				size = Some((word(value)?, word(value + 4)?));
-			},
-			_ => {},
-		}
-		offset = next.next_multiple_of(8);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if offset + 16 > end {
+				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
+			let key = word(offset)?;
+			let mut value_type = word(offset + 12)?;
+			let mut value = offset + 16;
+			let next = value.checked_add(word(offset + 8)? as usize)?;
+			if next > end {
+				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+			}
+			if value_type == SPA_TYPE_CHOICE && value + 16 <= next && word(value)? == SPA_CHOICE_NONE {
+				value_type = word(value + 12)?;
+				value += 16;
+			}
+			match (key, value_type) {
+				(SPA_FORMAT_VIDEO_MODIFIER, _) => {
+					// A non-linear, unresolved or malformed modifier is never plain
+					// RGB.
+					if value_type != SPA_TYPE_LONG
+						|| value + 8 > next
+						|| word(value)? != 0
+						|| word(value + 4)? != 0
+					{
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+					}
+					linear_dma_buf = true;
+				},
+				(SPA_FORMAT_VIDEO_FORMAT, SPA_TYPE_ID) if value + 4 <= next => format = word(value),
+				(SPA_FORMAT_VIDEO_SIZE, SPA_TYPE_RECTANGLE) if value + 8 <= next => {
+					size = Some((word(value)?, word(value + 4)?));
+				},
+				_ => {},
+			}
+			offset = next.next_multiple_of(8);
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	let (width, height) = size?;
 	Some(VideoFormat { format: format?, width, height, linear_dma_buf })

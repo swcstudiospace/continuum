@@ -50,14 +50,14 @@ pub fn render_box(
 	let horizontal = if use_ascii { '-' } else { '─' };
 	let vertical = if use_ascii { '|' } else { '│' };
 
-	for x in 1..right {
+	(1..right).for_each(|x| {
 		canvas.set(x, 0, Cell::from(horizontal));
 		canvas.set(x, bottom, Cell::from(horizontal));
-	}
-	for y in 1..bottom {
+	});
+	(1..bottom).for_each(|y| {
 		canvas.set(0, y, Cell::from(vertical));
 		canvas.set(right, y, Cell::from(vertical));
-	}
+	});
 	canvas.set(0, 0, Cell::from(corner_chars.top_left));
 	canvas.set(right, 0, Cell::from(corner_chars.top_right));
 	canvas.set(0, bottom, Cell::from(corner_chars.bottom_left));
@@ -67,17 +67,17 @@ pub fn render_box(
 	let w = dims.width - 1;
 	let center_y = (dims.height - 1) / 2;
 	let start_y = center_y - (lines.len() as i32 - 1) / 2;
-	for (i, line) in lines.into_iter().enumerate() {
+	lines.into_iter().enumerate().for_each(|(i, line)| {
 		let cells = to_cells(line);
 		let text_x = w / 2 - (cells.len() as i32 + 1) / 2 + 1;
-		for (j, cell) in cells.into_iter().enumerate() {
+		cells.into_iter().enumerate().for_each(|(j, cell)| {
 			let x = text_x + j as i32;
 			let y = start_y + i as i32;
 			if x >= 0 && x < dims.width && y >= 0 && y < dims.height {
 				canvas.set(x, y, cell);
 			}
-		}
-	}
+		});
+	});
 	canvas
 }
 

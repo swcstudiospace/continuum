@@ -339,10 +339,10 @@ impl Journal {
 		if behind {
 			if idle {
 				let lost = self.lost;
-				for (kind, owed) in self.owed.iter_mut().enumerate() {
+				self.owed.iter_mut().enumerate().for_each(|(kind, owed)| {
 					let counted = hid[kind].wrapping_sub(self.base[kind]);
 					*owed = owed.wrapping_add(counted.wrapping_sub(self.seen[kind]));
-				}
+				});
 				self.start(hid);
 				if lost {
 					self.before = None;
@@ -367,9 +367,12 @@ impl Journal {
 	fn reading(&mut self, apps: Apps, hid: [u32; 6], idle: bool) -> Reading {
 		let placed = self.place(apps, hid, idle);
 		let mut buttons = hid;
-		for (button, skipped) in buttons.iter_mut().zip(self.skipped.0) {
-			*button = button.wrapping_add(skipped);
-		}
+		buttons
+			.iter_mut()
+			.zip(self.skipped.0)
+			.for_each(|(button, skipped)| {
+				*button = button.wrapping_add(skipped);
+			});
 		Reading { buttons, placed, skipped: self.skipped.1 }
 	}
 }

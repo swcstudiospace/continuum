@@ -165,18 +165,22 @@ pub(super) fn keep<W>(
 	}
 	*tries = tries.saturating_add(1);
 	let mut behind = None;
-	for read in 0..if last { LAST_SHOW_READS } else { SHOW_READS } {
-		if read > 0 {
-			wait();
-			// A switch of the user's while the raise shows is theirs to keep.
-			if !still_kept() {
-				return Ok(());
+	if let std::ops::ControlFlow::Break(value) = (0..if last { LAST_SHOW_READS } else { SHOW_READS })
+		.try_for_each(|read| {
+			if read > 0 {
+				wait();
+				// A switch of the user's while the raise shows is theirs to keep.
+				if !still_kept() {
+					return std::ops::ControlFlow::Break(Ok(()));
+				}
 			}
-		}
-		behind = behind_now(order);
-		if behind.is_none() {
-			return Ok(());
-		}
+			behind = behind_now(order);
+			if behind.is_none() {
+				return std::ops::ControlFlow::Break(Ok(()));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	match behind {
 		Some(window) if last => Err(window),

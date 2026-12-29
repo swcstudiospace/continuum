@@ -132,7 +132,7 @@ impl Context {
 
 		let wait_result = (|| -> Result<std::process::ExitStatus> {
 			let mut poll_interval = COMMAND_POLL_INITIAL;
-			loop {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 				self.check()?;
 				let stdout_len = file_len(&stdout_path)?;
 				let stderr_len = file_len(&stderr_path)?;
@@ -143,11 +143,12 @@ impl Context {
 					.try_wait()
 					.context("failed to wait for native command")?
 				{
-					return Ok(status);
+					return Ok(std::ops::ControlFlow::Break(Ok(status)));
 				}
 				thread::sleep(poll_interval);
 				poll_interval = (poll_interval * 2).min(COMMAND_POLL_MAX);
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?
 		})();
 		let status = match wait_result {
 			Ok(status) => status,

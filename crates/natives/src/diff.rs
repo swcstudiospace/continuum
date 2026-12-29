@@ -208,22 +208,22 @@ impl StreamSide {
 		let start = self.text.len();
 		self.text.extend_from_slice(units);
 		self.binary |= units.contains(&0);
-		for (offset, unit) in units.iter().enumerate() {
+		units.iter().enumerate().for_each(|(offset, unit)| {
 			if *unit == LF {
 				self.line_ends.push(start + offset + 1);
 			}
-		}
+		});
 	}
 
 	fn append_text(&mut self, chunk: JsString<'_>) -> Result<()> {
 		self.ensure_pushable()?;
 		let span = js::utf16_append(chunk, &mut self.text)?;
 		self.binary |= self.text[span.clone()].contains(&0);
-		for offset in span {
+		IntoIterator::into_iter(span).for_each(|offset| {
 			if self.text[offset] == LF {
 				self.line_ends.push(offset + 1);
 			}
-		}
+		});
 		Ok(())
 	}
 
@@ -257,7 +257,7 @@ impl StreamSide {
 			decoded.extend(completed.unwrap_or(REPLACEMENT_CHARACTER).encode_utf16());
 			bytes = rest;
 		}
-		loop {
+		omp_continuum::unfold(|| {
 			let (valid, rest) = match xutf::decode(bytes) {
 				Ok(text) => (text, None),
 				Err(DecodeError::Invalid { valid_prefix, remaining_input, .. }) => {
@@ -269,10 +269,11 @@ impl StreamSide {
 				},
 			};
 			decoded.extend(valid.encode_utf16());
-			let Some(rest) = rest else { break };
+			let Some(rest) = rest else { return Some(()) };
 			decoded.push(char::REPLACEMENT_CHARACTER as u16);
 			bytes = rest;
-		}
+			None
+		});
 		self.append_units(&decoded);
 	}
 
@@ -331,11 +332,15 @@ impl DiffStreamState {
 
 	fn update_stable_common(&mut self) {
 		let available = self.old.line_ends.len().min(self.new.line_ends.len());
-		while self.stable_common < available
-			&& self.old.line(self.stable_common) == self.new.line(self.stable_common)
-		{
+		omp_continuum::unfold(|| {
+			if !(self.stable_common < available
+				&& self.old.line(self.stable_common) == self.new.line(self.stable_common))
+			{
+				return Some(());
+			}
 			self.stable_common += 1;
-		}
+			None
+		});
 	}
 
 	const fn progress(&self) -> DiffStreamProgress {
@@ -520,21 +525,22 @@ fn read_file_into_stream(
 	}
 
 	let mut buffer = vec![0u8; 64 * 1024];
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 		cancel.heartbeat()?;
 		let read = file.read(&mut buffer).map_err(|error| {
 			Error::from_reason(format!("Failed to read streamed file {}: {error}", path.display()))
 		})?;
 		if read == 0 {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		let mut locked = state.lock();
 		locked.side_mut(side).append_utf8(&buffer[..read]);
 		locked.update_stable_common();
 		if locked.side(side).binary {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	let mut locked = state.lock();
 	locked.side_mut(side).finish();
 	locked.update_stable_common();

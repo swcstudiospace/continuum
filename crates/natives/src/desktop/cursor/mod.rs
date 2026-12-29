@@ -494,7 +494,7 @@ fn run(
 	let mut next = Some(first);
 	let mut scope = Scope::Display;
 	let mut refresh = true;
-	loop {
+	match omp_continuum::unfold(|| {
 		let now = Instant::now();
 		if let Some(command) = next.take() {
 			// A click or release alone keeps the window-relative anchor. A point
@@ -529,18 +529,18 @@ fn run(
 						render(&mut *surface, &mut motion, &mut marks, scope, shared, now, false);
 					let _ = reply.try_send(());
 					if !hidden {
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
 				},
 			}
 			// Apply every queued cue before drawing.
 			if let Ok(command) = rx.try_recv() {
 				next = Some(command);
-				continue;
+				return None;
 			}
 		}
 		if !render(&mut *surface, &mut motion, &mut marks, scope, shared, now, refresh) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		refresh = true;
 		surface.pump();
@@ -568,9 +568,13 @@ fn run(
 					let _ = surface.hide();
 					shared.visible.store(false, Ordering::Release);
 				}
-				return;
+				return Some(std::ops::ControlFlow::Break(()));
 			},
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	// A failed overlay stays off for the session.
 	shared.failed.store(true, Ordering::Release);

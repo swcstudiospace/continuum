@@ -47,16 +47,16 @@ impl Hasher for FxHasher {
 		const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
 		let mut h = self.0;
 		let (words, mut b) = bytes.as_chunks::<8>();
-		for &chunk in words {
+		IntoIterator::into_iter(words).for_each(|&chunk| {
 			h = (h.rotate_left(5) ^ u64::from_le_bytes(chunk)).wrapping_mul(SEED);
-		}
+		});
 		if let Some((&chunk, rest)) = b.split_first_chunk::<4>() {
 			h = (h.rotate_left(5) ^ u64::from(u32::from_le_bytes(chunk))).wrapping_mul(SEED);
 			b = rest;
 		}
-		for &byte in b {
+		IntoIterator::into_iter(b).for_each(|&byte| {
 			h = (h.rotate_left(5) ^ u64::from(byte)).wrapping_mul(SEED);
-		}
+		});
 		self.0 = h;
 	}
 

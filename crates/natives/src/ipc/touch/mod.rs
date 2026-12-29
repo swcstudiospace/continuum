@@ -51,23 +51,36 @@ fn fields(payload: &[u8]) -> io::Result<(u8, &str, &[u8])> {
 }
 
 async fn read_some(stream: &platform::Stream, buf: &mut [u8]) -> io::Result<usize> {
-	loop {
+	omp_continuum::drive(buf, move |buf| async move {
 		match stream.try_read(buf) {
-			Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-			Ok(n) => return Ok(n),
-			Err(err) if err.kind() == io::ErrorKind::WouldBlock => stream.readable().await?,
+			Ok(0) => {
+				return std::ops::ControlFlow::Break(Err(io::ErrorKind::UnexpectedEof.into()));
+			},
+			Ok(n) => return std::ops::ControlFlow::Break(Ok(n)),
+			Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+				if let Err(err) = stream.readable().await {
+					return std::ops::ControlFlow::Break(Err(err));
+				}
+			},
 			Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
-			Err(err) => return Err(err),
+			Err(err) => return std::ops::ControlFlow::Break(Err(err)),
 		}
-	}
+		std::ops::ControlFlow::Continue(buf)
+	})
+	.await
 }
 
-async fn read_exact(stream: &platform::Stream, mut buf: &mut [u8]) -> io::Result<()> {
-	while !buf.is_empty() {
-		let n = read_some(stream, buf).await?;
-		buf = &mut buf[n..];
-	}
-	Ok(())
+async fn read_exact(stream: &platform::Stream, buf: &mut [u8]) -> io::Result<()> {
+	omp_continuum::drive(buf, move |buf| async move {
+		if buf.is_empty() {
+			return std::ops::ControlFlow::Break(Ok(()));
+		}
+		match read_some(stream, buf).await {
+			Ok(n) => std::ops::ControlFlow::Continue(&mut buf[n..]),
+			Err(err) => std::ops::ControlFlow::Break(Err(err)),
+		}
+	})
+	.await
 }
 
 async fn read_len(stream: &platform::Stream) -> io::Result<usize> {
@@ -93,17 +106,27 @@ async fn read_payload(stream: &platform::Stream, len: usize) -> io::Result<Vec<u
 	Ok(payload)
 }
 
-async fn write_all(stream: &platform::Stream, mut slices: &mut [IoSlice<'_>]) -> io::Result<()> {
-	while !slices.is_empty() {
-		match stream.try_write_vectored(slices) {
-			Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-			Ok(n) => IoSlice::advance_slices(&mut slices, n),
-			Err(err) if err.kind() == io::ErrorKind::WouldBlock => stream.writable().await?,
-			Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
-			Err(err) => return Err(err),
+async fn write_all(stream: &platform::Stream, slices: &mut [IoSlice<'_>]) -> io::Result<()> {
+	omp_continuum::drive(slices, move |mut slices| async move {
+		if slices.is_empty() {
+			return std::ops::ControlFlow::Break(Ok(()));
 		}
-	}
-	Ok(())
+		match stream.try_write_vectored(slices) {
+			Ok(0) => {
+				return std::ops::ControlFlow::Break(Err(io::ErrorKind::WriteZero.into()));
+			},
+			Ok(n) => IoSlice::advance_slices(&mut slices, n),
+			Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+				if let Err(err) = stream.writable().await {
+					return std::ops::ControlFlow::Break(Err(err));
+				}
+			},
+			Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
+			Err(err) => return std::ops::ControlFlow::Break(Err(err)),
+		}
+		std::ops::ControlFlow::Continue(slices)
+	})
+	.await
 }
 
 async fn write_bytes(stream: &platform::Stream, bytes: &[u8]) -> io::Result<()> {

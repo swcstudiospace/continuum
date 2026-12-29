@@ -44,9 +44,9 @@ pub fn schedule(env: &Env, shared: &Arc<Shared>) -> Result<()> {
 }
 
 fn flush_all() {
-	for shared in CORKED.take() {
+	IntoIterator::into_iter(CORKED.take()).for_each(|shared| {
 		shared.flush_cork();
-	}
+	});
 }
 
 fn queue_flush(env: &Env) -> Result<()> {

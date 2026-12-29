@@ -48,9 +48,13 @@ fn open() -> io::Result<File> {
 			return Err(io::Error::other("cannot locate current user's local app data"));
 		}
 		let mut n = 0;
-		while *p.add(n) != 0 {
+		omp_continuum::unfold(|| {
+			if !(*p.add(n) != 0) {
+				return Some(());
+			}
 			n += 1;
-		}
+			None
+		});
 		let dir = OsString::from_wide(std::slice::from_raw_parts(p, n));
 		CoTaskMemFree(p.cast());
 		PathBuf::from(dir).join(".omp-desktop-presenter.lock")

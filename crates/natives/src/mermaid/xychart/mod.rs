@@ -192,7 +192,7 @@ fn render_vertical(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme: &
 			&series_colors,
 		);
 	}
-	for row in 0..plot_height {
+	(0..plot_height).for_each(|row| {
 		let display_row = plot_top + plot_height - 1 - row;
 		set(
 			&mut canvas,
@@ -204,7 +204,7 @@ fn render_vertical(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme: &
 			None,
 			None,
 		);
-	}
+	});
 	set(
 		&mut canvas,
 		&mut roles,
@@ -215,10 +215,10 @@ fn render_vertical(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme: &
 		None,
 		None,
 	);
-	for (&tick, label) in y_ticks.iter().zip(&y_labels) {
+	y_ticks.iter().zip(&y_labels).for_each(|(&tick, label)| {
 		let row = value_to_row(tick);
 		if !(0..plot_height).contains(&row) {
-			continue;
+			return;
 		}
 		let display_row = plot_top + plot_height - 1 - row;
 		set(
@@ -239,11 +239,11 @@ fn render_vertical(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme: &
 			label,
 			CharRole::Text,
 		);
-	}
-	for column in plot_left..plot_left + band_width * data_count {
+	});
+	(plot_left..plot_left + band_width * data_count).for_each(|column| {
 		set(&mut canvas, &mut roles, x_axis_row, column, chars.h_line, CharRole::Border, None, None);
-	}
-	for index in 0..data_count {
+	});
+	(0..data_count).for_each(|index| {
 		let center = band_center(index);
 		set(&mut canvas, &mut roles, x_axis_row, center, chars.x_tick, CharRole::Border, None, None);
 		let label = category_labels
@@ -257,7 +257,7 @@ fn render_vertical(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme: &
 			label,
 			CharRole::Text,
 		);
-	}
+	});
 	if let Some(title) = chart.x_axis.title.as_deref().filter(|_| x_title_row >= 0) {
 		write_text(
 			&mut canvas,
@@ -268,13 +268,13 @@ fn render_vertical(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme: &
 			CharRole::Text,
 		);
 	}
-	for &tick in &y_ticks {
+	IntoIterator::into_iter(&y_ticks).for_each(|&tick| {
 		let row = value_to_row(tick);
 		if !(0..plot_height).contains(&row) {
-			continue;
+			return;
 		}
 		let display_row = plot_top + plot_height - 1 - row;
-		for column in plot_left..plot_left + band_width * data_count {
+		(plot_left..plot_left + band_width * data_count).for_each(|column| {
 			if get(&canvas, display_row, column) == ' ' {
 				set(
 					&mut canvas,
@@ -287,8 +287,8 @@ fn render_vertical(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme: &
 					None,
 				);
 			}
-		}
-	}
+		});
+	});
 	let bars: Vec<_> = chart
 		.series
 		.iter()
@@ -301,54 +301,57 @@ fn render_vertical(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme: &
 		let single_width = (usable / bar_count).clamp(1, 8);
 		let group_width = single_width * bar_count + bar_count - 1;
 		let base_row = value_to_row(y_range.min.max(0.0));
-		for (bar_index, (global_index, series)) in bars.iter().enumerate() {
-			let color = &series_colors[*global_index];
-			for (index, &value) in series.data.iter().enumerate() {
-				let center = band_center(index as i32);
-				let group_left = center - group_width / 2;
-				let bar_x = group_left + bar_index as i32 * (single_width + 1);
-				let value_row = value_to_row(value);
-				for row in base_row.min(value_row)..=base_row.max(value_row) {
-					let display_row = plot_top + plot_height - 1 - row;
-					for column in bar_x..bar_x + single_width {
-						set(
-							&mut canvas,
-							&mut roles,
-							display_row,
-							column,
-							chars.bar,
-							CharRole::Arrow,
-							Some(&mut hex_colors),
-							Some(color),
-						);
-					}
-				}
-			}
-		}
+		bars
+			.iter()
+			.enumerate()
+			.for_each(|(bar_index, (global_index, series))| {
+				let color = &series_colors[*global_index];
+				series.data.iter().enumerate().for_each(|(index, &value)| {
+					let center = band_center(index as i32);
+					let group_left = center - group_width / 2;
+					let bar_x = group_left + bar_index as i32 * (single_width + 1);
+					let value_row = value_to_row(value);
+					(base_row.min(value_row)..=base_row.max(value_row)).for_each(|row| {
+						let display_row = plot_top + plot_height - 1 - row;
+						(bar_x..bar_x + single_width).for_each(|column| {
+							set(
+								&mut canvas,
+								&mut roles,
+								display_row,
+								column,
+								chars.bar,
+								CharRole::Arrow,
+								Some(&mut hex_colors),
+								Some(color),
+							);
+						});
+					});
+				});
+			});
 	}
-	for (global_index, series) in chart
+	chart
 		.series
 		.iter()
 		.enumerate()
 		.filter(|(_, series)| series.kind == SeriesType::Line)
-	{
-		if !series.data.is_empty() {
-			draw_staircase_line(
-				&mut canvas,
-				&mut roles,
-				&mut hex_colors,
-				&series.data,
-				&band_center,
-				&value_to_row,
-				plot_top,
-				plot_height,
-				plot_left,
-				band_width * data_count,
-				chars,
-				&series_colors[global_index],
-			);
-		}
-	}
+		.for_each(|(global_index, series)| {
+			if !series.data.is_empty() {
+				draw_staircase_line(
+					&mut canvas,
+					&mut roles,
+					&mut hex_colors,
+					&series.data,
+					&band_center,
+					&value_to_row,
+					plot_top,
+					plot_height,
+					plot_left,
+					band_width * data_count,
+					chars,
+					&series_colors[global_index],
+				);
+			}
+		});
 	canvas_to_string(&canvas, &roles, &hex_colors, mode, theme)
 }
 
@@ -413,9 +416,9 @@ fn render_horizontal(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme:
 			&series_colors,
 		);
 	}
-	for row in plot_top..plot_top + plot_height {
+	(plot_top..plot_top + plot_height).for_each(|row| {
 		set(&mut canvas, &mut roles, row, plot_left - 1, chars.v_line, CharRole::Border, None, None);
-	}
+	});
 	set(
 		&mut canvas,
 		&mut roles,
@@ -426,7 +429,7 @@ fn render_horizontal(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme:
 		None,
 		None,
 	);
-	for index in 0..data_count {
+	(0..data_count).for_each(|index| {
 		let middle = band_middle(index);
 		let label = category_labels
 			.get(index as usize)
@@ -439,14 +442,14 @@ fn render_horizontal(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme:
 			label,
 			CharRole::Text,
 		);
-	}
-	for column in plot_left..plot_left + plot_width {
+	});
+	(plot_left..plot_left + plot_width).for_each(|column| {
 		set(&mut canvas, &mut roles, x_axis_row, column, chars.h_line, CharRole::Border, None, None);
-	}
-	for &tick in &value_ticks {
+	});
+	IntoIterator::into_iter(&value_ticks).for_each(|&tick| {
 		let column = value_to_column(tick);
 		if !(plot_left..plot_left + plot_width).contains(&column) {
-			continue;
+			return;
 		}
 		set(&mut canvas, &mut roles, x_axis_row, column, chars.x_tick, CharRole::Border, None, None);
 		let label = format_tick_value(tick);
@@ -458,7 +461,7 @@ fn render_horizontal(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme:
 			&label,
 			CharRole::Text,
 		);
-	}
+	});
 	if let Some(title) = chart.y_axis.title.as_deref() {
 		write_text(
 			&mut canvas,
@@ -469,17 +472,17 @@ fn render_horizontal(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme:
 			CharRole::Text,
 		);
 	}
-	for &tick in &value_ticks {
+	IntoIterator::into_iter(&value_ticks).for_each(|&tick| {
 		let column = value_to_column(tick);
 		if !(plot_left..plot_left + plot_width).contains(&column) {
-			continue;
+			return;
 		}
-		for row in plot_top..plot_top + plot_height {
+		(plot_top..plot_top + plot_height).for_each(|row| {
 			if get(&canvas, row, column) == ' ' {
 				set(&mut canvas, &mut roles, row, column, chars.grid, CharRole::Line, None, None);
 			}
-		}
-	}
+		});
+	});
 	let bars: Vec<_> = chart
 		.series
 		.iter()
@@ -490,51 +493,54 @@ fn render_horizontal(chart: &XyChart, chars: ChartChars, mode: ColorMode, theme:
 		let bar_count = bars.len() as i32;
 		let group_height = bar_count + bar_count - 1;
 		let base_column = value_to_column(y_range.min.max(0.0));
-		for (bar_index, (global_index, series)) in bars.iter().enumerate() {
-			let color = &series_colors[*global_index];
-			for (index, &value) in series.data.iter().enumerate() {
-				let middle = band_middle(index as i32);
-				let group_top = middle - group_height / 2;
-				let bar_y = group_top + bar_index as i32 * 2;
-				let value_column = value_to_column(value);
-				for column in base_column.min(value_column)..=base_column.max(value_column) {
-					set(
-						&mut canvas,
-						&mut roles,
-						bar_y,
-						column,
-						chars.bar,
-						CharRole::Arrow,
-						Some(&mut hex_colors),
-						Some(color),
-					);
-				}
-			}
-		}
+		bars
+			.iter()
+			.enumerate()
+			.for_each(|(bar_index, (global_index, series))| {
+				let color = &series_colors[*global_index];
+				series.data.iter().enumerate().for_each(|(index, &value)| {
+					let middle = band_middle(index as i32);
+					let group_top = middle - group_height / 2;
+					let bar_y = group_top + bar_index as i32 * 2;
+					let value_column = value_to_column(value);
+					(base_column.min(value_column)..=base_column.max(value_column)).for_each(|column| {
+						set(
+							&mut canvas,
+							&mut roles,
+							bar_y,
+							column,
+							chars.bar,
+							CharRole::Arrow,
+							Some(&mut hex_colors),
+							Some(color),
+						);
+					});
+				});
+			});
 	}
-	for (global_index, series) in chart
+	chart
 		.series
 		.iter()
 		.enumerate()
 		.filter(|(_, series)| series.kind == SeriesType::Line)
-	{
-		if !series.data.is_empty() {
-			draw_horizontal_staircase_line(
-				&mut canvas,
-				&mut roles,
-				&mut hex_colors,
-				&series.data,
-				&band_middle,
-				&value_to_column,
-				plot_top,
-				plot_height,
-				plot_left,
-				plot_width,
-				chars,
-				&series_colors[global_index],
-			);
-		}
-	}
+		.for_each(|(global_index, series)| {
+			if !series.data.is_empty() {
+				draw_horizontal_staircase_line(
+					&mut canvas,
+					&mut roles,
+					&mut hex_colors,
+					&series.data,
+					&band_middle,
+					&value_to_column,
+					plot_top,
+					plot_height,
+					plot_left,
+					plot_width,
+					chars,
+					&series_colors[global_index],
+				);
+			}
+		});
 	canvas_to_string(&canvas, &roles, &hex_colors, mode, theme)
 }
 
@@ -580,55 +586,57 @@ fn draw_staircase_line<'a>(
 		draw_at(point.0, point.1, chars.h_line);
 		return;
 	}
-	for (index, &[first, second]) in points.array_windows().enumerate() {
-		if first.1 == second.1 {
-			for column in first.0..=second.0 {
-				draw_at(column, first.1, chars.h_line);
+	IntoIterator::into_iter(points.array_windows().enumerate()).for_each(
+		|(index, &[first, second])| {
+			if first.1 == second.1 {
+				(first.0..=second.0).for_each(|column| {
+					draw_at(column, first.1, chars.h_line);
+				});
+				return;
 			}
-			continue;
-		}
-		let middle = js_round_i32(f64::from(first.0 + second.0) / 2.0);
-		let going_up = second.1 > first.1;
-		for column in first.0..middle {
-			draw_at(column, first.1, chars.h_line);
-		}
-		draw_at(
-			middle,
-			first.1,
-			if going_up {
-				chars.corner_br
-			} else {
-				chars.corner_tr
-			},
-		);
-		for row in first.1.min(second.1) + 1..first.1.max(second.1) {
-			draw_at(middle, row, chars.v_line);
-		}
-		draw_at(
-			middle,
-			second.1,
-			if going_up {
-				chars.corner_tl
-			} else {
-				chars.corner_bl
-			},
-		);
-		for column in middle + 1..=second.0 {
-			draw_at(column, second.1, chars.h_line);
-		}
-		if index == 0 {
-			let lead_start = plot_left.max(first.0 - (second.0 - first.0) / 4);
-			for column in lead_start..first.0 {
+			let middle = js_round_i32(f64::from(first.0 + second.0) / 2.0);
+			let going_up = second.1 > first.1;
+			(first.0..middle).for_each(|column| {
 				draw_at(column, first.1, chars.h_line);
-			}
-		}
-		if index == points.len() - 2 {
-			let trail_end = (plot_left + plot_width - 1).min(second.0 + (second.0 - first.0) / 4);
-			for column in second.0 + 1..=trail_end {
+			});
+			draw_at(
+				middle,
+				first.1,
+				if going_up {
+					chars.corner_br
+				} else {
+					chars.corner_tr
+				},
+			);
+			(first.1.min(second.1) + 1..first.1.max(second.1)).for_each(|row| {
+				draw_at(middle, row, chars.v_line);
+			});
+			draw_at(
+				middle,
+				second.1,
+				if going_up {
+					chars.corner_tl
+				} else {
+					chars.corner_bl
+				},
+			);
+			(middle + 1..=second.0).for_each(|column| {
 				draw_at(column, second.1, chars.h_line);
+			});
+			if index == 0 {
+				let lead_start = plot_left.max(first.0 - (second.0 - first.0) / 4);
+				(lead_start..first.0).for_each(|column| {
+					draw_at(column, first.1, chars.h_line);
+				});
 			}
-		}
-	}
+			if index == points.len() - 2 {
+				let trail_end = (plot_left + plot_width - 1).min(second.0 + (second.0 - first.0) / 4);
+				(second.0 + 1..=trail_end).for_each(|column| {
+					draw_at(column, second.1, chars.h_line);
+				});
+			}
+		},
+	);
 }
 
 #[allow(
@@ -665,18 +673,18 @@ fn draw_horizontal_staircase_line<'a>(
 		draw_at(point.0, point.1, chars.v_line);
 		return;
 	}
-	for &[first, second] in points.array_windows() {
+	IntoIterator::into_iter(points.array_windows()).for_each(|&[first, second]| {
 		if first.1 == second.1 {
-			for row in first.0..=second.0 {
+			(first.0..=second.0).for_each(|row| {
 				draw_at(row, first.1, chars.v_line);
-			}
-			continue;
+			});
+			return;
 		}
 		let middle = js_round_i32(f64::from(first.0 + second.0) / 2.0);
 		let going_right = second.1 > first.1;
-		for row in first.0..middle {
+		(first.0..middle).for_each(|row| {
 			draw_at(row, first.1, chars.v_line);
-		}
+		});
 		draw_at(
 			middle,
 			first.1,
@@ -686,9 +694,9 @@ fn draw_horizontal_staircase_line<'a>(
 				chars.corner_br
 			},
 		);
-		for column in first.1.min(second.1) + 1..first.1.max(second.1) {
+		(first.1.min(second.1) + 1..first.1.max(second.1)).for_each(|column| {
 			draw_at(middle, column, chars.h_line);
-		}
+		});
 		draw_at(
 			middle,
 			second.1,
@@ -698,10 +706,10 @@ fn draw_horizontal_staircase_line<'a>(
 				chars.corner_tl
 			},
 		);
-		for row in middle + 1..=second.0 {
+		(middle + 1..=second.0).for_each(|row| {
 			draw_at(row, second.1, chars.v_line);
-		}
-	}
+		});
+	});
 }
 
 fn draw_legend<'a>(
@@ -739,24 +747,27 @@ fn draw_legend<'a>(
 		});
 	let mut column =
 		((f64::from(total_width) / 2.0 - f64::from(total_length) / 2.0).floor() as i32).max(0);
-	for (index, (symbol, label, global_index)) in items.iter().enumerate() {
-		if index > 0 {
+	items
+		.iter()
+		.enumerate()
+		.for_each(|(index, (symbol, label, global_index))| {
+			if index > 0 {
+				column += 2;
+			}
+			set(
+				canvas,
+				roles,
+				row,
+				column,
+				*symbol,
+				CharRole::Arrow,
+				Some(hex_canvas),
+				colors.get(*global_index).map(String::as_str),
+			);
 			column += 2;
-		}
-		set(
-			canvas,
-			roles,
-			row,
-			column,
-			*symbol,
-			CharRole::Arrow,
-			Some(hex_canvas),
-			colors.get(*global_index).map(String::as_str),
-		);
-		column += 2;
-		write_text(canvas, roles, row, column, label, CharRole::Text);
-		column += display_width(label) as i32;
-	}
+			write_text(canvas, roles, row, column, label, CharRole::Text);
+			column += display_width(label) as i32;
+		});
 }
 
 fn set<'a>(
@@ -794,14 +805,14 @@ fn write_text(
 	role: CharRole,
 ) {
 	let cells = to_cells(text);
-	for (index, cell) in cells.iter().enumerate() {
+	cells.iter().enumerate().for_each(|(index, cell)| {
 		if cell.is_wide_pad() {
-			continue;
+			return;
 		}
 		let column = start_column + index as i32;
 		let wide = cells.get(index + 1).is_some_and(Cell::is_wide_pad);
 		if column < 0 || column + i32::from(wide) >= canvas.width() {
-			continue;
+			return;
 		}
 		canvas.set(column, row, cell.clone());
 		roles.set(column, row, Some(role));
@@ -809,7 +820,7 @@ fn write_text(
 			canvas.set(column + 1, row, Cell::WIDE_PAD);
 			roles.set(column + 1, row, Some(role));
 		}
-	}
+	});
 }
 
 fn canvas_to_string(
@@ -823,29 +834,37 @@ fn canvas_to_string(
 		return String::new();
 	}
 	let mut lines = Vec::with_capacity(canvas.height() as usize);
-	for row in 0..canvas.height() {
+	(0..canvas.height()).for_each(|row| {
 		let mut cells = Vec::with_capacity(canvas.width() as usize);
-		for column in 0..canvas.width() {
+		(0..canvas.width()).for_each(|column| {
 			let Some(cell) = canvas.get(column, row) else {
-				continue;
+				return;
 			};
 			if cell.is_wide_pad() {
-				continue;
+				return;
 			}
 			cells.push((
 				cell.as_str(),
 				roles.get(column, row).copied().flatten(),
 				hex_canvas.get(column, row).copied().flatten(),
 			));
-		}
-		while cells.last().is_some_and(|(text, ..)| *text == " ") {
+		});
+		omp_continuum::unfold(|| {
+			if cells.last().is_none_or(|(text, ..)| *text != " ") {
+				return Some(());
+			}
 			cells.pop();
-		}
+			None
+		});
 		lines.push(colorize_row(&cells, theme, mode));
-	}
-	while lines.last().is_some_and(String::is_empty) {
+	});
+	omp_continuum::unfold(|| {
+		if !(lines.last().is_some_and(String::is_empty)) {
+			return Some(());
+		}
 		lines.pop();
-	}
+		None
+	});
 	lines.join("\n")
 }
 
@@ -871,12 +890,12 @@ fn colorize_row(
 		}
 		buffer.clear();
 	};
-	for &(text, role, override_color) in cells {
+	IntoIterator::into_iter(cells).for_each(|&(text, role, override_color)| {
 		if text == " " {
 			flush(&mut output, &mut buffer, current_color);
 			current_color = None;
 			output.push(' ');
-			continue;
+			return;
 		}
 		let color = override_color.or_else(|| role.map(|role| theme.role_color(role)));
 		if color == current_color {
@@ -886,7 +905,7 @@ fn colorize_row(
 			buffer.push_str(text);
 			current_color = color;
 		}
-	}
+	});
 	flush(&mut output, &mut buffer, current_color);
 	output
 }
@@ -954,16 +973,20 @@ fn nice_tick_values(minimum: f64, maximum: f64) -> Vec<f64> {
 	};
 	let mut value = (minimum / interval).ceil() * interval;
 	let mut ticks = Vec::new();
-	while value <= maximum + interval * 0.001 {
-		ticks.push((value * 1e10).round() / 1e10);
-		// Past 2^53 an interval below the value's ULP no longer moves it; the
-		// loop would grow `ticks` until memory ran out.
-		let next = value + interval;
-		if next <= value {
-			break;
+	omp_continuum::unfold(|| {
+		if value <= maximum + interval * 0.001 {
+			ticks.push((value * 1e10).round() / 1e10);
+			// Past 2^53 an interval below the value's ULP no longer moves it; the
+			// loop would grow `ticks` until memory ran out.
+			let next = value + interval;
+			if next <= value {
+				return Some(());
+			}
+			value = next;
+			return None;
 		}
-		value = next;
-	}
+		Some(())
+	});
 	ticks
 }
 

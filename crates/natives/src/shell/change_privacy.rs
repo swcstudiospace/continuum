@@ -116,25 +116,29 @@ fn builtin_private(path: &Path) -> bool {
 		b"sops",
 	];
 	let mut parent: &[u8] = b"";
-	for component in path.components() {
-		let name = component.as_os_str().as_encoded_bytes();
-		if credential(name)
-			|| PARTS.iter().any(|s| named(name, s))
-			|| named(parent, b".docker") && named(name, b"config.json")
-			|| [b".config".as_slice(), b"Application Support", b"Roaming", b"Local"]
-				.iter()
-				.any(|s| named(parent, s))
-				&& CONFIG.iter().any(|s| named(name, s))
-			|| named(parent, b"Library") && named(name, b"Keychains")
-			|| named(parent, b"Microsoft")
-				&& [b"Credentials".as_slice(), b"Vault", b"Protect"]
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(path.components())
+		.try_for_each(|component| {
+			let name = component.as_os_str().as_encoded_bytes();
+			if credential(name)
+				|| PARTS.iter().any(|s| named(name, s))
+				|| named(parent, b".docker") && named(name, b"config.json")
+				|| [b".config".as_slice(), b"Application Support", b"Roaming", b"Local"]
 					.iter()
-					.any(|s| named(name, s))
-			|| named(parent, b"Roaming") && named(name, b"gnupg")
-		{
-			return true;
-		}
-		parent = name;
+					.any(|s| named(parent, s))
+					&& CONFIG.iter().any(|s| named(name, s))
+				|| named(parent, b"Library") && named(name, b"Keychains")
+				|| named(parent, b"Microsoft")
+					&& [b"Credentials".as_slice(), b"Vault", b"Protect"]
+						.iter()
+						.any(|s| named(name, s))
+				|| named(parent, b"Roaming") && named(name, b"gnupg")
+			{
+				return std::ops::ControlFlow::Break(true);
+			}
+			parent = name;
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	false
 }
@@ -167,61 +171,67 @@ fn within(path: &Path, root: &Path) -> bool {
 /// Check intermediate symlink spellings, not just the final realpath: a link
 /// can enter a private directory and leave it again through another link.
 fn aliases(mut path: PathBuf, mut visit: impl FnMut(&Path) -> bool) -> bool {
-	for _ in 0..=40 {
-		if !visit(&path) {
-			return false;
-		}
-		let mut prefix = PathBuf::new();
-		let mut parts = path.components();
-		let mut next = None;
-		while let Some(part) = parts.next() {
-			if part == Component::ParentDir {
-				prefix.pop();
-				next = Some(prefix.join(parts.as_path()));
-				break;
+	(0..=40)
+		.find_map(|_| {
+			if !visit(&path) {
+				return Some(false);
 			}
-			prefix.push(part);
-			if let Component::Normal(_) = part
-				&& let Ok(link) = std::fs::read_link(&prefix)
-			{
-				prefix.pop();
-				prefix.push(link);
-				prefix.push(parts.as_path());
-				next = Some(prefix);
-				break;
-			}
-		}
-		let Some(target) = next else {
-			return true;
-		};
-		path = target;
-	}
-	false
+			let mut prefix = PathBuf::new();
+			let mut parts = path.components();
+			let next = omp_continuum::unfold(|| {
+				let Some(part) = parts.next() else {
+					return Some(None);
+				};
+				if part == Component::ParentDir {
+					prefix.pop();
+					return Some(Some(prefix.join(parts.as_path())));
+				}
+				prefix.push(part);
+				if let Component::Normal(_) = part
+					&& let Ok(link) = std::fs::read_link(&prefix)
+				{
+					prefix.pop();
+					prefix.push(link);
+					prefix.push(parts.as_path());
+					return Some(Some(std::mem::take(&mut prefix)));
+				}
+				None
+			});
+			let Some(target) = next else {
+				return Some(true);
+			};
+			path = target;
+			None
+		})
+		.unwrap_or(false)
 }
 
 fn root_aliases(roots: Vec<String>) -> Vec<PathBuf> {
 	let mut result = Vec::new();
-	for root in roots.into_iter().filter(|s| !s.is_empty()) {
-		let path = PathBuf::from(root);
-		let Ok(path) = std::path::absolute(path) else {
-			continue;
-		};
-		// If the leaf is missing, the first aliases visit already records
-		// change_path(&path), including its nearest existing parent.
-		if let Ok(real) = canonical_host_path(&path) {
-			result.push(real);
-		}
-		aliases(path, |p| {
-			// A dangling link can still name a private destination. Resolve
-			// the target's existing parents (and normalize verbatim drives).
-			let real = change_path(p);
-			if real != p {
-				result.push(p.to_owned());
+	roots
+		.into_iter()
+		.filter(|s| !s.is_empty())
+		.for_each(|root| {
+			let path = PathBuf::from(root);
+			let Ok(path) = std::path::absolute(path) else {
+				return;
+			};
+			// If the leaf is missing, the first aliases visit already records
+			// change_path(&path), including its nearest existing parent.
+			if let Ok(real) = canonical_host_path(&path) {
+				result.push(real);
 			}
-			result.push(real);
-			true
+			aliases(path, |p| {
+				// A dangling link can still name a private destination. Resolve
+				// the target's existing parents (and normalize verbatim drives).
+				let real = change_path(p);
+				if real != p {
+					result.push(p.to_owned());
+				}
+				result.push(real);
+				true
+			});
 		});
-	}
 	result.sort_unstable();
 	result.dedup();
 	result
@@ -270,11 +280,11 @@ impl Privacy {
 		// A managed checkout may itself live in a cache. Ignore cache
 		// noise below it, never the configured checkout's own prefix.
 		let mut cache_depth = None;
-		for (i, c) in path.components().enumerate() {
+		IntoIterator::into_iter(path.components().enumerate()).for_each(|(i, c)| {
 			if named(c.as_os_str().as_encoded_bytes(), b".cache") {
 				cache_depth = Some(i);
 			}
-		}
+		});
 		cache_depth.is_none_or(|depth| {
 			self
 				.work
@@ -291,7 +301,7 @@ impl Privacy {
 			return;
 		}
 		let mut roots = Vec::<&Path>::new();
-		for root in &self.work {
+		IntoIterator::into_iter(&self.work).for_each(|root| {
 			if root.starts_with(path)
 				&& !within(path, root)
 				&& self.permits(root)
@@ -300,10 +310,10 @@ impl Privacy {
 				roots.retain(|r| !within(r, root));
 				roots.push(root);
 			}
-		}
-		for root in roots {
+		});
+		IntoIterator::into_iter(roots).for_each(|root| {
 			visit(root);
-		}
+		});
 	}
 
 	pub(super) fn resolve(&self, path: &Path) -> Option<PathBuf> {

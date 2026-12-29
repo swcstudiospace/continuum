@@ -94,34 +94,41 @@ fn append_submenus<N>(
 	items: &mut Vec<DesktopMenuItem>,
 	read: &mut impl FnMut(&N, &[String]) -> CoreResult<MenuLevel<MenuNode<N>>>,
 ) -> CoreResult<()> {
-	for (node, item) in nodes.into_iter().zip(level) {
-		let item = items.push_mut(item);
-		if *remaining == 0 || !item.enabled {
-			continue;
-		}
-		let Some(submenu) = node.submenu else {
-			continue;
-		};
-		// Paths in a listing must obey the same limits as an explicit menu read.
-		match validate_path(&item.path, false).and_then(|()| read(&submenu, &item.path)) {
-			Ok(children) if children.1.len() <= *remaining => {
-				*remaining -= children.1.len();
-				append_submenus(children, remaining, items, read)?;
-			},
-			Ok(_) => {},
-			Err(error)
-				if matches!(
-					error.code,
-					ErrorCode::AxFailed
-						| ErrorCode::StaleRef
-						| ErrorCode::BackgroundUnavailable
-						| ErrorCode::InvalidTarget
-				) =>
-			{
-				*remaining = 0;
-			},
-			Err(error) => return Err(error),
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		nodes.into_iter().zip(level),
+		|(node, item)| -> CoreResult<std::ops::ControlFlow<_>> {
+			let item = items.push_mut(item);
+			if *remaining == 0 || !item.enabled {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			let Some(submenu) = node.submenu else {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			};
+			// Paths in a listing must obey the same limits as an explicit menu
+			// read.
+			match validate_path(&item.path, false).and_then(|()| read(&submenu, &item.path)) {
+				Ok(children) if children.1.len() <= *remaining => {
+					*remaining -= children.1.len();
+					append_submenus(children, remaining, items, read)?;
+				},
+				Ok(_) => {},
+				Err(error)
+					if matches!(
+						error.code,
+						ErrorCode::AxFailed
+							| ErrorCode::StaleRef
+							| ErrorCode::BackgroundUnavailable
+							| ErrorCode::InvalidTarget
+					) =>
+				{
+					*remaining = 0;
+				},
+				Err(error) => return Ok(std::ops::ControlFlow::Break(Err(error))),
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(())
 }
@@ -207,13 +214,21 @@ fn settle<T>(
 ) -> CoreResult<T> {
 	let deadline = Instant::now() + timeout;
 	let mut last = None;
-	while Instant::now() < deadline {
-		wait()?;
-		let now = read()?;
-		if settled(&first, &now) {
-			return Ok(now);
-		}
-		last = Some(now);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if !(Instant::now() < deadline) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
+			wait()?;
+			let now = read()?;
+			if settled(&first, &now) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(now))));
+			}
+			last = Some(now);
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(last.unwrap_or(first))
 }
@@ -398,7 +413,7 @@ fn resolve_menu(
 	let mut menu = copy_element(app, "AXMenuBar")
 		.ok_or_else(|| DesktopError::ax_failed("application does not expose AXMenuBar"))?;
 	let mut actual_path = Vec::with_capacity(path.len());
-	for label in path {
+	IntoIterator::into_iter(path).try_for_each(|label| -> CoreResult<()> {
 		control::check()?;
 		let read = || children(&menu, &actual_path, pid);
 		let (mut elements, items, index) =
@@ -413,7 +428,8 @@ fn resolve_menu(
 			))
 		})?;
 		actual_path.push(items[index].title.clone());
-	}
+		Ok(())
+	})?;
 	Ok((menu, actual_path))
 }
 
@@ -434,7 +450,7 @@ fn children(
 	let children = bounded_children(menu, false)?;
 	let mut elements = Vec::with_capacity(children.len());
 	let mut items = Vec::with_capacity(children.len());
-	for child in children {
+	IntoIterator::into_iter(children).try_for_each(|child| -> CoreResult<()> {
 		control::check()?;
 		if matches!(copy_required_string(&child, "AXRole")?.as_str(), "AXMenuItem" | "AXMenuBarItem")
 			&& let Some((item, submenu)) = describe(&child, path, pid)?
@@ -442,7 +458,8 @@ fn children(
 			elements.push(MenuNode { element: child, submenu });
 			items.push(item);
 		}
-	}
+		Ok(())
+	})?;
 	Ok((elements, items))
 }
 
@@ -484,15 +501,21 @@ pub(super) fn bounded_children(
 
 fn submenu(element: &AXUIElement) -> CoreResult<Option<CFRetained<AXUIElement>>> {
 	let mut menu = None;
-	for child in bounded_children(element, true)? {
-		if copy_required_string(&child, "AXRole")? == "AXMenu" {
-			if menu.is_some() {
-				return Err(DesktopError::ax_failed(
-					"menu item exposes multiple submenus; refusing ambiguous traversal",
-				));
+	if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(
+		IntoIterator::into_iter(bounded_children(element, true)?),
+		|child| -> CoreResult<std::ops::ControlFlow<_>> {
+			if copy_required_string(&child, "AXRole")? == "AXMenu" {
+				if menu.is_some() {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
+				menu = Some(child);
 			}
-			menu = Some(child);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return Err(DesktopError::ax_failed(
+			"menu item exposes multiple submenus; refusing ambiguous traversal",
+		));
 	}
 	Ok(menu)
 }
@@ -552,16 +575,17 @@ fn shortcut(element: &AXUIElement) -> Option<String> {
 		.as_i64()?;
 	let mut shortcut = String::new();
 	// AXMenuItemModifiers: Shift=1, Option=2, Control=4, NoCommand=8.
-	for (enabled, name) in [
+	IntoIterator::into_iter([
 		(modifiers & 4 != 0, "Ctrl+"),
 		(modifiers & 2 != 0, "Alt+"),
 		(modifiers & 1 != 0, "Shift+"),
 		(modifiers & 8 == 0, "Cmd+"),
-	] {
+	])
+	.for_each(|(enabled, name)| {
 		if enabled {
 			shortcut.push_str(name);
 		}
-	}
+	});
 	shortcut.push_str(&key);
 	Some(shortcut)
 }

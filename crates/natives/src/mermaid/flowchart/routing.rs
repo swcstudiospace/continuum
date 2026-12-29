@@ -242,35 +242,39 @@ pub fn straighten_routes(graph: &mut AsciiGraph) {
 		return;
 	}
 	let mut taken: HashMap<GridCoord, u32> = HashMap::new();
-	for cell in graph.edges.iter().flat_map(|edge| path_cells(&edge.path)) {
-		*taken.entry(cell).or_default() += 1;
-	}
-	for edge in &mut graph.edges {
+	graph
+		.edges
+		.iter()
+		.flat_map(|edge| path_cells(&edge.path))
+		.for_each(|cell| {
+			*taken.entry(cell).or_default() += 1;
+		});
+	IntoIterator::into_iter(&mut graph.edges).for_each(|edge| {
 		if !eligible(edge) {
-			continue;
+			return;
 		}
-		for cell in path_cells(&edge.path) {
+		IntoIterator::into_iter(path_cells(&edge.path)).for_each(|cell| {
 			if let Some(count) = taken.get_mut(&cell) {
 				*count -= 1;
 			}
-		}
+		});
 		let path = std::mem::take(&mut edge.path);
 		let taken_by_others = |cell: GridCoord| taken.get(&cell).is_some_and(|&count| count > 0);
 		edge.path = straighten(&graph.grid, path, taken_by_others);
-		for cell in path_cells(&edge.path) {
+		IntoIterator::into_iter(path_cells(&edge.path)).for_each(|cell| {
 			*taken.entry(cell).or_default() += 1;
-		}
-	}
+		});
+	});
 }
 
 /// Every grid cell crossed by the routed edges other than `edge`.
 fn all_route_cells(graph: &AsciiGraph, edge: EdgeId) -> HashSet<GridCoord> {
 	let mut cells = HashSet::new();
-	for (id, other) in graph.edges.iter().enumerate() {
+	graph.edges.iter().enumerate().for_each(|(id, other)| {
 		if id != edge && !other.path.is_empty() {
 			cells.extend(path_cells(&other.path));
 		}
-	}
+	});
 	cells
 }
 
@@ -281,11 +285,11 @@ fn other_route_cells(graph: &AsciiGraph, edge: EdgeId) -> HashSet<GridCoord> {
 	let Some(this) = graph.edges.get(edge) else {
 		return cells;
 	};
-	for (id, other) in graph.edges.iter().enumerate() {
+	graph.edges.iter().enumerate().for_each(|(id, other)| {
 		if id != edge && !this.joins_same_pair(other) && !other.path.is_empty() {
 			cells.extend(path_cells(&other.path));
 		}
-	}
+	});
 	cells
 }
 
@@ -299,11 +303,11 @@ fn parallel_route_cells(graph: &AsciiGraph, edge: EdgeId) -> HashSet<GridCoord> 
 	if this.from == this.to {
 		return cells;
 	}
-	for (id, other) in graph.edges.iter().enumerate() {
+	graph.edges.iter().enumerate().for_each(|(id, other)| {
 		if id != edge && this.joins_same_pair(other) {
 			cells.extend(path_cells(&other.path));
 		}
-	}
+	});
 	cells
 }
 
@@ -312,10 +316,10 @@ fn parallel_route_cells(graph: &AsciiGraph, edge: EdgeId) -> HashSet<GridCoord> 
 /// route draws nothing of its own, so any partly visible one beats it.
 fn route_rank(path: &[GridCoord], cells: &HashSet<GridCoord>) -> (bool, usize, usize) {
 	let (mut total, mut shared) = (0, 0);
-	for cell in path_cells(path) {
+	IntoIterator::into_iter(path_cells(path)).for_each(|cell| {
 		total += 1;
 		shared += usize::from(cells.contains(&cell));
-	}
+	});
 	(shared == total, shared, path.len())
 }
 
@@ -338,10 +342,10 @@ pub fn determine_label_line(graph: &mut AsciiGraph, edge: EdgeId) {
 	}
 	let label_width = i32::try_from(display_width(&edge_data.text)).unwrap_or(i32::MAX);
 	let mut segments = Vec::with_capacity(edge_data.path.len() - 1);
-	for index in 1..edge_data.path.len() {
+	(1..edge_data.path.len()).for_each(|index| {
 		let line = [edge_data.path[index - 1], edge_data.path[index]];
 		segments.push((line, calculate_line_width(graph, line), index));
-	}
+	});
 	// A parallel edge's label goes on a segment of its own: skip segments that
 	// another route fully covers. `.all` rather than `.any`, so a segment that
 	// only meets another route at a corner stays eligible. Edges without a
@@ -366,11 +370,11 @@ pub fn determine_label_line(graph: &mut AsciiGraph, edge: EdgeId) {
 		})
 		.or_else(|| {
 			let mut widest = segments.first();
-			for segment in segments.iter().skip(1) {
+			segments.iter().skip(1).for_each(|segment| {
 				if widest.is_none_or(|candidate| segment.1 > candidate.1) {
 					widest = Some(segment);
 				}
-			}
+			});
 			widest
 		})
 		.map(|(line, ..)| *line);

@@ -191,13 +191,18 @@ impl UserInputs {
 		mut wait: impl FnMut(Duration) -> CoreResult<()>,
 	) -> CoreResult<InputWatch> {
 		let limit = wait_limit(now(), deadline);
-		loop {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<InputWatch>> {
 			let (baseline, unread) =
 				self.0.lock().apps.get(&pid).map_or((0, None), |app| {
 					(app.inputs, app.unread.map(|last| (last, app.name.clone())))
 				});
 			let Some((last, name)) = unread else {
-				return Ok(InputWatch::enter(Arc::clone(self), pid, baseline, deadline));
+				return Ok(std::ops::ControlFlow::Break(InputWatch::enter(
+					Arc::clone(self),
+					pid,
+					baseline,
+					deadline,
+				)));
 			};
 			let now = now();
 			let idle = now.saturating_duration_since(last);
@@ -215,7 +220,8 @@ impl UserInputs {
 				)));
 			}
 			wait((last + QUIET).min(limit).saturating_duration_since(now))?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	/// Before a takeover brings its target in front of the user's keyboard:
@@ -234,7 +240,7 @@ impl UserInputs {
 		mut wait: impl FnMut(Duration) -> CoreResult<()>,
 	) -> CoreResult<u64> {
 		let mut held_at = None;
-		loop {
+		return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			let (presses, last) = {
 				let state = self.0.lock();
 				(state.presses, state.last_press)
@@ -245,18 +251,19 @@ impl UserInputs {
 				held_at = Some(now);
 			}
 			let Some(last) = last.max(held_at) else {
-				return Ok(presses);
+				return Ok(std::ops::ControlFlow::Break(Ok(presses)));
 			};
 			let idle = now.saturating_duration_since(last);
 			if idle >= QUIET {
-				return Ok(presses);
+				return Ok(std::ops::ControlFlow::Break(Ok(presses)));
 			}
 			if now >= limit {
-				return Err(super::still_active_refusal(idle));
+				return Ok(std::ops::ControlFlow::Break(Err(super::still_active_refusal(idle))));
 			}
 			let quiet = (last + QUIET).min(limit).saturating_duration_since(now);
 			wait(if holding { HELD_POLL.min(quiet) } else { quiet })?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 }
 

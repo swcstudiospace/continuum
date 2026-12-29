@@ -39,9 +39,7 @@ fn push_group(groups: &mut Vec<(usize, Vec<EdgeId>)>, node: usize, edge: EdgeId)
 /// Find fan-in and fan-out groups, fill `graph.bundles`, and mark their edges.
 pub fn analyze_edge_bundles(graph: &mut AsciiGraph) {
 	graph.bundles.clear();
-	for edge in &mut graph.edges {
-		edge.bundle = None;
-	}
+	graph.edges.iter_mut().for_each(|edge| edge.bundle = None);
 	if graph.config.direction != LayoutDirection::TD {
 		return;
 	}
@@ -61,7 +59,7 @@ pub fn analyze_edge_bundles(graph: &mut AsciiGraph) {
 		.collect();
 	// A bundle enters its targets from the row above, which the pathfinder
 	// cannot reach for a node on the top row.
-	let below_top_row = |node: usize| {
+	let below_top_row = |graph: &AsciiGraph, node: usize| {
 		graph
 			.nodes
 			.get(node)
@@ -69,23 +67,21 @@ pub fn analyze_edge_bundles(graph: &mut AsciiGraph) {
 			.is_some_and(|coord| coord.y > 0)
 	};
 	let mut edges_by_target = Vec::new();
-	for (edge_id, edge) in graph.edges.iter().enumerate() {
+	graph.edges.iter().enumerate().for_each(|(edge_id, edge)| {
 		if edge.from != edge.to && !claimed[edge_id] {
 			push_group(&mut edges_by_target, edge.to, edge_id);
 		}
-	}
+	});
 
-	for (target, edges) in edges_by_target {
+	edges_by_target.into_iter().for_each(|(target, edges)| {
 		if !can_bundle(&edges, graph) || edges.iter().any(|&edge| claimed[edge]) {
-			continue;
+			return;
 		}
 		// Keep skipped fan-in edges out of source groups, where they would
 		// block a fan-out of their source's other edges.
-		for &edge in &edges {
-			claimed[edge] = true;
-		}
-		if !below_top_row(target) {
-			continue;
+		edges.iter().for_each(|&edge| claimed[edge] = true);
+		if !below_top_row(graph, target) {
+			return;
 		}
 		let bundle_id = graph.bundles.len();
 		let other_nodes = edges.iter().map(|&edge| graph.edges[edge].from).collect();
@@ -99,21 +95,25 @@ pub fn analyze_edge_bundles(graph: &mut AsciiGraph) {
 			junction_dir: Dir::Middle,
 			shared_node_dir: Dir::Middle,
 		});
-		for edge in edges {
-			graph.edges[edge].bundle = Some(bundle_id);
-		}
-	}
+		edges
+			.into_iter()
+			.for_each(|edge| graph.edges[edge].bundle = Some(bundle_id));
+	});
 
 	let mut edges_by_source = Vec::new();
-	for (edge_id, edge) in graph.edges.iter().enumerate() {
+	graph.edges.iter().enumerate().for_each(|(edge_id, edge)| {
 		if edge.from != edge.to && !claimed[edge_id] {
 			push_group(&mut edges_by_source, edge.from, edge_id);
 		}
-	}
+	});
 
-	for (source, edges) in edges_by_source {
-		if !can_bundle(&edges, graph) || !edges.iter().all(|&id| below_top_row(graph.edges[id].to)) {
-			continue;
+	edges_by_source.into_iter().for_each(|(source, edges)| {
+		if !can_bundle(&edges, graph)
+			|| !edges
+				.iter()
+				.all(|&id| below_top_row(graph, graph.edges[id].to))
+		{
+			return;
 		}
 		let bundle_id = graph.bundles.len();
 		let other_nodes = edges.iter().map(|&edge| graph.edges[edge].to).collect();
@@ -127,11 +127,11 @@ pub fn analyze_edge_bundles(graph: &mut AsciiGraph) {
 			junction_dir: Dir::Middle,
 			shared_node_dir: Dir::Middle,
 		});
-		for edge in edges {
+		edges.into_iter().for_each(|edge| {
 			graph.edges[edge].bundle = Some(bundle_id);
 			claimed[edge] = true;
-		}
-	}
+		});
+	});
 }
 
 /// Calculate the merge or split coordinate for one bundle.
@@ -208,14 +208,14 @@ pub fn route_bundled_edges(graph: &mut AsciiGraph, bundle: BundleId) {
 				bundle.shared_path.clone_from(&shared_path);
 			}
 
-			for edge_id in edge_ids {
+			IntoIterator::into_iter(edge_ids).for_each(|edge_id| {
 				let Some(source_coord) = graph
 					.edges
 					.get(edge_id)
 					.and_then(|edge| graph.nodes.get(edge.from))
 					.and_then(|node| node.grid_coord)
 				else {
-					continue;
+					return;
 				};
 				let source_exit = if direction == LayoutDirection::TD {
 					GridCoord::new(source_coord.x + 1, source_coord.y + 2)
@@ -240,7 +240,7 @@ pub fn route_bundled_edges(graph: &mut AsciiGraph, bundle: BundleId) {
 					};
 					edge.path = path;
 				}
-			}
+			});
 		},
 		BundleKind::FanOut => {
 			let junction_dir = if direction == LayoutDirection::TD {
@@ -268,14 +268,14 @@ pub fn route_bundled_edges(graph: &mut AsciiGraph, bundle: BundleId) {
 				bundle.shared_path.clone_from(&shared_path);
 			}
 
-			for edge_id in edge_ids {
+			IntoIterator::into_iter(edge_ids).for_each(|edge_id| {
 				let Some(target_coord) = graph
 					.edges
 					.get(edge_id)
 					.and_then(|edge| graph.nodes.get(edge.to))
 					.and_then(|node| node.grid_coord)
 				else {
-					continue;
+					return;
 				};
 				let target_entry = if direction == LayoutDirection::TD {
 					GridCoord::new(target_coord.x + 1, target_coord.y)
@@ -300,16 +300,16 @@ pub fn route_bundled_edges(graph: &mut AsciiGraph, bundle: BundleId) {
 					};
 					edge.path = path;
 				}
-			}
+			});
 		},
 	}
 }
 
 /// Calculate junctions and route every bundle in insertion order.
 pub fn process_bundles(graph: &mut AsciiGraph) {
-	for bundle in 0..graph.bundles.len() {
+	(0..graph.bundles.len()).for_each(|bundle| {
 		route_bundled_edges(graph, bundle);
-	}
+	});
 }
 
 #[cfg(test)]

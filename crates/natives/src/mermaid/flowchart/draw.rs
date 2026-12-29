@@ -59,14 +59,14 @@ pub fn draw_node(graph: &AsciiGraph, node: NodeId) -> Canvas {
 		)
 	};
 
-	for x in 1..width {
+	(1..width).for_each(|x| {
 		canvas.set(x, 0, Cell::from(horizontal));
 		canvas.set(x, height, Cell::from(horizontal));
-	}
-	for y in 1..height {
+	});
+	(1..height).for_each(|y| {
 		canvas.set(0, y, Cell::from(vertical));
 		canvas.set(width, y, Cell::from(vertical));
-	}
+	});
 	canvas.set(0, 0, Cell::from(top_left));
 	canvas.set(width, 0, Cell::from(top_right));
 	canvas.set(0, height, Cell::from(bottom_left));
@@ -87,17 +87,17 @@ pub fn draw_node(graph: &AsciiGraph, node: NodeId) -> Canvas {
 	};
 	let lines: Vec<&str> = split_lines(label).collect();
 	let start_y = height / 2 - (lines.len() as i32 - 1).div_euclid(2);
-	for (i, line) in lines.iter().enumerate() {
+	lines.iter().enumerate().for_each(|(i, line)| {
 		let cells = to_cells(line);
 		let text_x = width / 2 - (cells.len() as i32 + 1) / 2 + 1;
-		for (j, cell) in cells.into_iter().enumerate() {
+		cells.into_iter().enumerate().for_each(|(j, cell)| {
 			let x = text_x + j as i32;
 			let y = start_y + i as i32;
 			if x >= 0 && x < canvas.width() && y >= 0 && y < canvas.height() {
 				canvas.set(x, y, cell);
 			}
-		}
-	}
+		});
+	});
 	canvas
 }
 
@@ -166,51 +166,57 @@ pub fn stamp_multi_box(
 	border(right, 0, top_right);
 	border(0, bottom, bottom_left);
 	border(right, bottom, bottom_right);
-	for dx in 1..right {
+	(1..right).for_each(|dx| {
 		border(dx, 0, horizontal);
 		border(dx, bottom, horizontal);
-	}
-	for dy in 1..bottom {
+	});
+	(1..bottom).for_each(|dy| {
 		border(0, dy, vertical);
 		border(right, dy, vertical);
-	}
+	});
 	let mut row = 1;
-	for (section_index, section) in sections.iter().enumerate() {
-		if section_index > 0 {
-			border(0, row, divider_left);
-			border(right, row, divider_right);
-			for dx in 1..right {
-				border(dx, row, horizontal);
+	sections
+		.iter()
+		.enumerate()
+		.for_each(|(section_index, section)| {
+			if section_index > 0 {
+				border(0, row, divider_left);
+				border(right, row, divider_right);
+				(1..right).for_each(|dx| {
+					border(dx, row, horizontal);
+				});
+				row += 1;
 			}
-			row += 1;
-		}
-		row += section.len().max(1) as i32;
-	}
+			row += section.len().max(1) as i32;
+		});
 
 	let mut row = 1;
-	for section in sections {
-		for line in section {
-			for (i, cell) in to_cells(line).into_iter().enumerate() {
-				if cell.is_space() {
-					continue;
-				}
-				// Border glyphs inside member text (`+id`, `-x`, `a|b`) take the
-				// border role: box cells have always been classified by glyph.
-				let role = match cell.as_char() {
-					Some(
-						'┌' | '┐' | '└' | '┘' | '├' | '┤' | '┬' | '┴' | '┼' | '│' | '─' | '╭' | '╮' | '╰'
-						| '╯' | '+' | '-' | '|',
-					) => CharRole::Border,
-					_ => CharRole::Text,
-				};
-				cell_at(2 + i as i32, row, cell, role);
-			}
+	IntoIterator::into_iter(sections).for_each(|section| {
+		IntoIterator::into_iter(section).for_each(|line| {
+			to_cells(line)
+				.into_iter()
+				.enumerate()
+				.for_each(|(i, cell)| {
+					if cell.is_space() {
+						return;
+					}
+					// Border glyphs inside member text (`+id`, `-x`, `a|b`) take the
+					// border role: box cells have always been classified by glyph.
+					let role = match cell.as_char() {
+						Some(
+							'┌' | '┐' | '└' | '┘' | '├' | '┤' | '┬' | '┴' | '┼' | '│' | '─' | '╭' | '╮'
+							| '╰' | '╯' | '+' | '-' | '|',
+						) => CharRole::Border,
+						_ => CharRole::Text,
+					};
+					cell_at(2 + i as i32, row, cell, role);
+				});
 			row += 1;
-		}
+		});
 		// Empty sections still occupy a blank row; every section is followed
 		// by a divider (or the bottom border).
 		row += i32::from(section.is_empty()) + 1;
-	}
+	});
 }
 
 const fn drawing_direction(from: DrawingCoord, to: DrawingCoord) -> Dir {
@@ -263,39 +269,59 @@ pub fn draw_line(
 	match dir {
 		Dir::Up => {
 			let mut y = from.y - offset_from;
-			while y >= to.y - offset_to {
+			omp_continuum::unfold(|| {
+				if y < to.y - offset_to {
+					return Some(());
+				}
 				put(from.x, y, vertical);
 				y -= 1;
-			}
+				None
+			});
 		},
 		Dir::Down => {
 			let mut y = from.y + offset_from;
-			while y <= to.y + offset_to {
+			omp_continuum::unfold(|| {
+				if y > to.y + offset_to {
+					return Some(());
+				}
 				put(from.x, y, vertical);
 				y += 1;
-			}
+				None
+			});
 		},
 		Dir::Left => {
 			let mut x = from.x - offset_from;
-			while x >= to.x - offset_to {
+			omp_continuum::unfold(|| {
+				if x < to.x - offset_to {
+					return Some(());
+				}
 				put(x, from.y, horizontal);
 				x -= 1;
-			}
+				None
+			});
 		},
 		Dir::Right => {
 			let mut x = from.x + offset_from;
-			while x <= to.x + offset_to {
+			omp_continuum::unfold(|| {
+				if x > to.x + offset_to {
+					return Some(());
+				}
 				put(x, from.y, horizontal);
 				x += 1;
-			}
+				None
+			});
 		},
 		Dir::UpperLeft | Dir::UpperRight | Dir::LowerLeft | Dir::LowerRight => {
 			if dir == Dir::LowerRight && to.x - from.x <= 1 {
 				let mut y = from.y + offset_from;
-				while y <= to.y + offset_to {
+				omp_continuum::unfold(|| {
+					if y > to.y + offset_to {
+						return Some(());
+					}
 					put(from.x, y, vertical);
 					y += 1;
-				}
+					None
+				});
 				return drawn;
 			}
 			let right = matches!(dir, Dir::UpperRight | Dir::LowerRight);
@@ -305,16 +331,24 @@ pub fn draw_line(
 			} else {
 				from.x - offset_from
 			};
-			while if right { x <= to.x } else { x >= to.x } {
+			omp_continuum::unfold(|| {
+				if !(if right { x <= to.x } else { x >= to.x }) {
+					return Some(());
+				}
 				put(x, from.y, horizontal);
 				x += if right { 1 } else { -1 };
-			}
+				None
+			});
 			let mut y = if down { from.y + 1 } else { from.y - 1 };
 			let end = to.y + if down { offset_to } else { -offset_to };
-			while if down { y <= end } else { y >= end } {
+			omp_continuum::unfold(|| {
+				if !(if down { y <= end } else { y >= end }) {
+					return Some(());
+				}
 				put(to.x, y, vertical);
 				y += if down { 1 } else { -1 };
-			}
+				None
+			});
 		},
 		Dir::Middle => {},
 	}
@@ -494,29 +528,32 @@ fn draw_path(
 	};
 	let mut previous = first;
 	let mut previous_drawing = drawing_path[0];
-	for (&next, &next_drawing) in path[1..].iter().zip(&drawing_path[1..]) {
-		if previous_drawing == next_drawing {
+	path[1..]
+		.iter()
+		.zip(&drawing_path[1..])
+		.for_each(|(&next, &next_drawing)| {
+			if previous_drawing == next_drawing {
+				previous = next;
+				return;
+			}
+			let dir = determine_direction(previous, next);
+			let mut segment = draw_line(
+				&mut canvas,
+				previous_drawing,
+				next_drawing,
+				1,
+				-1,
+				graph.config.use_ascii,
+				style,
+			);
+			if segment.is_empty() {
+				segment.push(previous_drawing);
+			}
+			lines.push(segment);
+			directions.push(dir);
 			previous = next;
-			continue;
-		}
-		let dir = determine_direction(previous, next);
-		let mut segment = draw_line(
-			&mut canvas,
-			previous_drawing,
-			next_drawing,
-			1,
-			-1,
-			graph.config.use_ascii,
-			style,
-		);
-		if segment.is_empty() {
-			segment.push(previous_drawing);
-		}
-		lines.push(segment);
-		directions.push(dir);
-		previous = next;
-		previous_drawing = next_drawing;
-	}
+			previous_drawing = next_drawing;
+		});
 	(canvas, lines, directions)
 }
 
@@ -619,16 +656,18 @@ const fn corner_char(previous: Dir, next: Dir, use_ascii: bool) -> char {
 
 fn draw_corners(graph: &AsciiGraph, path: &[GridCoord], drawing_path: &[DrawingCoord]) -> Layer {
 	let mut canvas = Layer::over(&graph.canvas);
-	for (index, &[first, middle, last]) in path.array_windows().enumerate() {
-		let drawing = drawing_path[index + 1];
-		let previous = determine_direction(first, middle);
-		let next = determine_direction(middle, last);
-		canvas.set(
-			drawing.x,
-			drawing.y,
-			Cell::from(corner_char(previous, next, graph.config.use_ascii)),
-		);
-	}
+	IntoIterator::into_iter(path.array_windows().enumerate()).for_each(
+		|(index, &[first, middle, last])| {
+			let drawing = drawing_path[index + 1];
+			let previous = determine_direction(first, middle);
+			let next = determine_direction(middle, last);
+			canvas.set(
+				drawing.x,
+				drawing.y,
+				Cell::from(corner_char(previous, next, graph.config.use_ascii)),
+			);
+		},
+	);
 	canvas
 }
 
@@ -677,14 +716,14 @@ fn edge_label(
 			// combining mark would split that grapheme into two cells.
 			let mut text = String::with_capacity(line.len());
 			let mut width = 0;
-			for grapheme in xutf::graphemes_str(line) {
+			IntoIterator::into_iter(xutf::graphemes_str(line)).for_each(|grapheme| {
 				if grapheme == " " {
 					text.push(LABEL_SPACE);
 				} else {
 					text.push_str(grapheme);
 				}
 				width += grapheme_width(grapheme) as i32;
-			}
+			});
 			(text, width)
 		})
 		.collect();
@@ -820,22 +859,24 @@ fn draw_bundled_edge_segment(
 			}
 		})
 		.collect();
-	for &[from, to] in drawing_path.array_windows() {
+	IntoIterator::into_iter(drawing_path.array_windows()).for_each(|&[from, to]| {
 		if from != to {
 			draw_line(&mut path_canvas, from, to, 1, -1, graph.config.use_ascii, edge.style);
 		}
-	}
+	});
 
 	let mut corners_canvas = Layer::over(&graph.canvas);
-	for &[first, middle, last] in edge.path_to_junction.array_windows() {
-		let dc = grid_to_drawing_coord(graph, middle);
-		let c = corner_char(
-			determine_direction(first, middle),
-			determine_direction(middle, last),
-			graph.config.use_ascii,
-		);
-		corners_canvas.set(dc.x, dc.y, Cell::from(c));
-	}
+	IntoIterator::into_iter(edge.path_to_junction.array_windows()).for_each(
+		|&[first, middle, last]| {
+			let dc = grid_to_drawing_coord(graph, middle);
+			let c = corner_char(
+				determine_direction(first, middle),
+				determine_direction(middle, last),
+				graph.config.use_ascii,
+			);
+			corners_canvas.set(dc.x, dc.y, Cell::from(c));
+		},
+	);
 
 	let mut box_start_canvas = Layer::over(&graph.canvas);
 	if bundle.kind == BundleKind::FanIn
@@ -902,20 +943,22 @@ fn draw_bundle_shared_path(graph: &AsciiGraph, bundle: &EdgeBundle) -> (Layer, L
 			}
 		})
 		.collect();
-	for &[from, to] in drawing_path.array_windows() {
+	IntoIterator::into_iter(drawing_path.array_windows()).for_each(|&[from, to]| {
 		if from != to {
 			draw_line(&mut path_canvas, from, to, 1, -1, graph.config.use_ascii, style);
 		}
-	}
-	for &[first, middle, last] in bundle.shared_path.array_windows() {
-		let dc = grid_to_drawing_coord(graph, middle);
-		let c = corner_char(
-			determine_direction(first, middle),
-			determine_direction(middle, last),
-			graph.config.use_ascii,
-		);
-		corners_canvas.set(dc.x, dc.y, Cell::from(c));
-	}
+	});
+	IntoIterator::into_iter(bundle.shared_path.array_windows()).for_each(
+		|&[first, middle, last]| {
+			let dc = grid_to_drawing_coord(graph, middle);
+			let c = corner_char(
+				determine_direction(first, middle),
+				determine_direction(middle, last),
+				graph.config.use_ascii,
+			);
+			corners_canvas.set(dc.x, dc.y, Cell::from(c));
+		},
+	);
 	(path_canvas, corners_canvas)
 }
 
@@ -971,12 +1014,12 @@ fn draw_junction_character(graph: &AsciiGraph, bundle: &EdgeBundle) -> Layer {
 			_ => {},
 		}
 	}
-	for &edge_id in &bundle.edges {
+	IntoIterator::into_iter(&bundle.edges).for_each(|&edge_id| {
 		let Some(edge) = graph.edges.get(edge_id) else {
-			continue;
+			return;
 		};
 		if edge.path_to_junction.len() < 2 {
-			continue;
+			return;
 		}
 		let (junction_index, adjacent_index) = if bundle.kind == BundleKind::FanIn {
 			(edge.path_to_junction.len() - 1, edge.path_to_junction.len() - 2)
@@ -993,7 +1036,7 @@ fn draw_junction_character(graph: &AsciiGraph, bundle: &EdgeBundle) -> Layer {
 			Dir::Left => right = true,
 			_ => {},
 		}
-	}
+	});
 	let c = if graph.config.use_ascii {
 		'+'
 	} else {
@@ -1033,14 +1076,14 @@ pub fn draw_subgraph_box(graph: &AsciiGraph, sg: SubgraphId) -> Canvas {
 		} else {
 			('─', '│', '┌', '┐', '└', '┘')
 		};
-	for x in 1..width {
+	(1..width).for_each(|x| {
 		canvas.set(x, 0, Cell::from(horizontal));
 		canvas.set(x, height, Cell::from(horizontal));
-	}
-	for y in 1..height {
+	});
+	(1..height).for_each(|y| {
 		canvas.set(0, y, Cell::from(vertical));
 		canvas.set(width, y, Cell::from(vertical));
-	}
+	});
 	canvas.set(0, 0, Cell::from(top_left));
 	canvas.set(width, 0, Cell::from(top_right));
 	canvas.set(0, height, Cell::from(bottom_left));
@@ -1059,9 +1102,9 @@ pub fn draw_subgraph_label(graph: &AsciiGraph, sg: SubgraphId) -> (Canvas, Drawi
 		return (Canvas::new(1, 1), DrawingCoord::new(0, 0));
 	}
 	let mut canvas = Canvas::new(width + 1, height + 1);
-	for (x, y, cell) in subgraph_title_cells(graph, sg) {
+	IntoIterator::into_iter(subgraph_title_cells(graph, sg)).for_each(|(x, y, cell)| {
 		canvas.set(x, y, cell);
-	}
+	});
 	(canvas, DrawingCoord::new(bounds.min_x, bounds.min_y))
 }
 
@@ -1073,38 +1116,42 @@ fn subgraph_title_cells(graph: &AsciiGraph, sg: SubgraphId) -> Vec<(i32, i32, Ce
 	};
 	let width = sg.max_x - sg.min_x;
 	let height = sg.max_y - sg.min_y;
-	for (i, line) in split_lines(&sg.name).enumerate() {
+	IntoIterator::into_iter(split_lines(&sg.name).enumerate()).for_each(|(i, line)| {
 		let y = 1 + i as i32;
 		let x = (width.div_euclid(2) - (display_width(line) as i32).div_euclid(2)).max(1);
 		let cells = to_cells(line);
-		for (j, cell) in cells.iter().enumerate() {
+		cells.iter().enumerate().for_each(|(j, cell)| {
 			if cell.is_wide_pad() {
-				continue;
+				return;
 			}
 			let cx = x + j as i32;
 			let wide = cells.get(j + 1).is_some_and(Cell::is_wide_pad);
 			if cx + i32::from(wide) >= width || y >= height {
-				continue;
+				return;
 			}
 			title.push((cx, y, cell.clone()));
 			if wide {
 				title.push((cx + 1, y, Cell::WIDE_PAD));
 			}
-		}
-	}
+		});
+	});
 	title
 }
 
 fn subgraph_depth(graph: &AsciiGraph, mut sg: SubgraphId) -> usize {
 	let mut depth = 0;
 	let mut seen = HashSet::new();
-	while seen.insert(sg) {
+	omp_continuum::unfold(|| {
+		if !(seen.insert(sg)) {
+			return Some(());
+		}
 		let Some(parent) = graph.subgraphs.get(sg).and_then(|item| item.parent) else {
-			break;
+			return Some(());
 		};
 		depth += 1;
 		sg = parent;
-	}
+		None
+	});
 	depth
 }
 
@@ -1114,8 +1161,8 @@ fn fill_roles_from_canvas(
 	offset: DrawingCoord,
 	role: CharRole,
 ) {
-	for x in 0..canvas.width() {
-		for y in 0..canvas.height() {
+	(0..canvas.width()).for_each(|x| {
+		(0..canvas.height()).for_each(|y| {
 			if canvas.get(x, y).is_some_and(|cell| !cell.is_space()) {
 				let rx = x + offset.x;
 				let ry = y + offset.y;
@@ -1123,18 +1170,18 @@ fn fill_roles_from_canvas(
 					roles.set_role(rx, ry, role);
 				}
 			}
-		}
-	}
+		});
+	});
 }
 
 fn fill_roles_from_layers(roles: &mut RoleCanvas, layers: &[Layer], role: CharRole) {
-	for layer in layers {
-		for (x, y, cell) in layer.cells() {
+	IntoIterator::into_iter(layers).for_each(|layer| {
+		IntoIterator::into_iter(layer.cells()).for_each(|(x, y, cell)| {
 			if !cell.is_space() {
 				roles.set_role(x, y, role);
 			}
-		}
-	}
+		});
+	});
 }
 
 const fn is_border_char(c: char) -> bool {
@@ -1170,18 +1217,18 @@ const fn is_state_end_border_char(c: char) -> bool {
 fn fill_roles_for_node_box(roles: &mut RoleCanvas, canvas: &Canvas, offset: DrawingCoord) {
 	let max_x = canvas.width() - 1;
 	let max_y = canvas.height() - 1;
-	for x in 0..canvas.width() {
-		for y in 0..canvas.height() {
+	(0..canvas.width()).for_each(|x| {
+		(0..canvas.height()).for_each(|y| {
 			let Some(cell) = canvas.get(x, y) else {
-				continue;
+				return;
 			};
 			if cell.is_space() {
-				continue;
+				return;
 			}
 			let rx = x + offset.x;
 			let ry = y + offset.y;
 			if rx < 0 || ry < 0 {
-				continue;
+				return;
 			}
 			let outer = x == 0 || x == max_x || y == 0 || y == max_y;
 			let border = cell
@@ -1196,8 +1243,8 @@ fn fill_roles_for_node_box(roles: &mut RoleCanvas, canvas: &Canvas, offset: Draw
 					CharRole::Text
 				},
 			);
-		}
-	}
+		});
+	});
 }
 
 /// Draw the edge labels once every route is known, moving each along its line
@@ -1217,7 +1264,7 @@ fn draw_labels(
 		.flatten()
 		.flat_map(|layer| layer.cells().map(|(x, y, _)| (x, y)))
 		.collect();
-	for (sg, bounds) in graph.subgraphs.iter().enumerate() {
+	graph.subgraphs.iter().enumerate().for_each(|(sg, bounds)| {
 		if !bounds.nodes.is_empty() {
 			marks.extend(
 				subgraph_title_cells(graph, sg)
@@ -1225,7 +1272,7 @@ fn draw_labels(
 					.map(|(x, y, _)| (bounds.min_x + x, bounds.min_y + y)),
 			);
 		}
-	}
+	});
 	// Avoid hiding routes: cells where a horizontal and a vertical route meet,
 	// and other routes off the label's own line. Routes running along its line
 	// read as one line in any style, so a label may cover them.
@@ -1236,8 +1283,8 @@ fn draw_labels(
 	};
 	let mut drawn = HashMap::new();
 	let mut crossings = HashSet::new();
-	for layer in lines {
-		for (x, y, cell) in layer.cells() {
+	IntoIterator::into_iter(lines).for_each(|layer| {
+		IntoIterator::into_iter(layer.cells()).for_each(|(x, y, cell)| {
 			let across = horizontal(cell);
 			if drawn
 				.insert((x, y), across)
@@ -1245,8 +1292,8 @@ fn draw_labels(
 			{
 				crossings.insert((x, y));
 			}
-		}
-	}
+		});
+	});
 	// Cells past the right or bottom edge are free: drawing text grows the
 	// canvas.
 	let free = |x: i32, y: i32| {
@@ -1256,9 +1303,12 @@ fn draw_labels(
 			&& !marks.contains(&(x, y))
 	};
 	let mut occupied = HashMap::new();
-	for cell in labels.iter().flat_map(|label| label.cells(label.home)) {
-		*occupied.entry(cell).or_insert(0) += 1;
-	}
+	labels
+		.iter()
+		.flat_map(|label| label.cells(label.home))
+		.for_each(|cell| {
+			*occupied.entry(cell).or_insert(0) += 1;
+		});
 	// In edge order, so where two labels that cannot move overlap, the earlier
 	// one shows.
 	labels
@@ -1266,14 +1316,14 @@ fn draw_labels(
 		.map(|label| {
 			// `occupied` counts drawn labels and homes not drawn yet; releasing
 			// only this label's home keeps it off labels that cannot move.
-			for cell in label.cells(label.home) {
+			IntoIterator::into_iter(label.cells(label.home)).for_each(|cell| {
 				if let Some(count) = occupied.get_mut(&cell) {
 					*count -= 1;
 					if *count == 0 {
 						occupied.remove(&cell);
 					}
 				}
-			}
+			});
 			// The nearest free spot with no other label beside each row; failing
 			// that, the nearest that covers a route stroke off its own line but
 			// no crossing, then the nearest that covers a crossing.
@@ -1306,12 +1356,16 @@ fn draw_labels(
 				.or(on_crossing)
 				.unwrap_or(label.home);
 			let mut canvas = Layer::over(&graph.canvas);
-			for ((text, _), (left, row, width)) in label.lines.iter().zip(label.spans(spot)) {
-				canvas.draw_text(DrawingCoord::new(left, row), text, false);
-				for column in left..left + width {
-					*occupied.entry((column, row)).or_insert(0) += 1;
-				}
-			}
+			label
+				.lines
+				.iter()
+				.zip(label.spans(spot))
+				.for_each(|((text, _), (left, row, width))| {
+					canvas.draw_text(DrawingCoord::new(left, row), text, false);
+					(left..left + width).for_each(|column| {
+						*occupied.entry((column, row)).or_insert(0) += 1;
+					});
+				});
 			canvas
 		})
 		.collect()
@@ -1323,17 +1377,17 @@ pub fn draw_graph(graph: &mut AsciiGraph) {
 	let use_ascii = graph.config.use_ascii;
 	let mut subgraphs: Vec<SubgraphId> = (0..graph.subgraphs.len()).collect();
 	subgraphs.sort_by_key(|&sg| subgraph_depth(graph, sg));
-	for sg in subgraphs {
+	IntoIterator::into_iter(subgraphs).for_each(|sg| {
 		let canvas = draw_subgraph_box(graph, sg);
 		let Some(bounds) = graph.subgraphs.get(sg) else {
-			continue;
+			return;
 		};
 		let offset = DrawingCoord::new(bounds.min_x, bounds.min_y);
 		graph.canvas.merge(offset, use_ascii, &[&canvas]);
 		fill_roles_from_canvas(&mut graph.role_canvas, &canvas, offset, CharRole::Border);
-	}
+	});
 
-	for node in &mut graph.nodes {
+	IntoIterator::into_iter(&mut graph.nodes).for_each(|node| {
 		if !node.drawn
 			&& let (Some(drawing), Some(coord)) = (&node.drawing, node.drawing_coord)
 		{
@@ -1341,7 +1395,7 @@ pub fn draw_graph(graph: &mut AsciiGraph) {
 			fill_roles_for_node_box(&mut graph.role_canvas, drawing, coord);
 			node.drawn = true;
 		}
-	}
+	});
 
 	let mut lines = Vec::new();
 	let mut corners = Vec::new();
@@ -1352,10 +1406,10 @@ pub fn draw_graph(graph: &mut AsciiGraph) {
 	let mut labels = Vec::new();
 	let mut processed_bundles = HashSet::new();
 
-	for edge in &graph.edges {
+	IntoIterator::into_iter(&graph.edges).for_each(|edge| {
 		if let Some(bundle_id) = edge.bundle {
 			let Some(bundle) = graph.bundles.get(bundle_id) else {
-				continue;
+				return;
 			};
 			let [path, box_start, _, _, edge_corners] = draw_bundled_edge_segment(graph, edge, bundle);
 			lines.push(path);
@@ -1388,7 +1442,7 @@ pub fn draw_graph(graph: &mut AsciiGraph) {
 			arrow_starts.push(arrow_start);
 			box_starts.push(box_start);
 		}
-	}
+	});
 
 	let labels = draw_labels(graph, labels, &lines, [
 		&corners,
@@ -1399,7 +1453,7 @@ pub fn draw_graph(graph: &mut AsciiGraph) {
 	]);
 
 	// Edge layers composite by kind, each kind over every edge in order.
-	for (layers, role) in [
+	IntoIterator::into_iter([
 		(&lines, CharRole::Line),
 		(&corners, CharRole::Corner),
 		(&junctions, CharRole::Junction),
@@ -1407,19 +1461,20 @@ pub fn draw_graph(graph: &mut AsciiGraph) {
 		(&box_starts, CharRole::Junction),
 		(&arrow_starts, CharRole::Arrow),
 		(&labels, CharRole::Text),
-	] {
+	])
+	.for_each(|(layers, role)| {
 		graph.canvas.overlay_layers(use_ascii, layers);
 		fill_roles_from_layers(&mut graph.role_canvas, layers, role);
-	}
+	});
 
-	for sg in 0..graph.subgraphs.len() {
+	(0..graph.subgraphs.len()).for_each(|sg| {
 		if graph.subgraphs[sg].nodes.is_empty() {
-			continue;
+			return;
 		}
 		let (label, offset) = draw_subgraph_label(graph, sg);
 		graph.canvas.merge(offset, use_ascii, &[&label]);
 		fill_roles_from_canvas(&mut graph.role_canvas, &label, offset, CharRole::Text);
-	}
+	});
 }
 
 #[cfg(test)]

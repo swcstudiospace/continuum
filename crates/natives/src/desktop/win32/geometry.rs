@@ -32,14 +32,20 @@ impl PhysicalLayout {
 		let mut top = i32::MAX;
 		let mut right = i64::MIN;
 		let mut bottom = i64::MIN;
-		for display in displays {
-			if display.width == 0 || display.height == 0 {
-				return Err(DesktopError::capture_failed("Win32 returned an empty display rectangle"));
-			}
-			left = left.min(display.x);
-			top = top.min(display.y);
-			right = right.max(i64::from(display.x) + i64::from(display.width));
-			bottom = bottom.max(i64::from(display.y) + i64::from(display.height));
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(displays).try_for_each(|display| {
+				if display.width == 0 || display.height == 0 {
+					return std::ops::ControlFlow::Break(Err(DesktopError::capture_failed(
+						"Win32 returned an empty display rectangle",
+					)));
+				}
+				left = left.min(display.x);
+				top = top.min(display.y);
+				right = right.max(i64::from(display.x) + i64::from(display.width));
+				bottom = bottom.max(i64::from(display.y) + i64::from(display.height));
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		if right == i64::MIN {
 			return Err(DesktopError::capture_failed("Win32 reported no active displays"));

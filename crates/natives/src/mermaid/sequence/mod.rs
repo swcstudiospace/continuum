@@ -192,30 +192,30 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 		.max(3);
 
 	let mut adjacent_max_width = vec![0_i32; diagram.actors.len().saturating_sub(1)];
-	for message in &diagram.messages {
+	IntoIterator::into_iter(&diagram.messages).for_each(|message| {
 		let (Some(from), Some(to)) = (actor_index(&message.from), actor_index(&message.to)) else {
-			continue;
+			return;
 		};
 		if from == to {
-			continue;
+			return;
 		}
 		let low = from.min(to);
 		let high = from.max(to);
 		let needed = max_line_width(&message.label) as i32 + 4;
 		let gaps = (high - low) as i32;
 		let per_gap = (needed + gaps - 1) / gaps;
-		for gap in &mut adjacent_max_width[low..high] {
+		IntoIterator::into_iter(&mut adjacent_max_width[low..high]).for_each(|gap| {
 			*gap = (*gap).max(per_gap);
-		}
-	}
+		});
+	});
 
 	let mut lifeline_x = vec![half_box[0]];
-	for index in 1..diagram.actors.len() {
+	(1..diagram.actors.len()).for_each(|index| {
 		let gap = (half_box[index - 1] + half_box[index] + 2)
 			.max(adjacent_max_width[index - 1] + 2)
 			.max(10);
 		lifeline_x.push(lifeline_x[index - 1] + gap);
-	}
+	});
 
 	let mut message_arrow_y = vec![0_i32; diagram.messages.len()];
 	let mut message_label_y = vec![0_i32; diagram.messages.len()];
@@ -229,22 +229,34 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 	let mut note_positions = Vec::<NoteLayout>::new();
 	let mut current_y = actor_box_h;
 
-	for message_index in 0..diagram.messages.len() {
-		for (block_index, block) in diagram.blocks.iter().enumerate() {
-			if block.start_index == message_index {
-				current_y += 2;
-				block_start_y[block_index] = Some(current_y - 1);
-			}
-		}
-		for (block_index, block) in diagram.blocks.iter().enumerate() {
-			for (divider_index, divider) in block.dividers.iter().enumerate() {
-				if divider.index == message_index {
-					current_y += 1;
-					divider_y[block_index][divider_index] = Some(current_y);
-					current_y += 1;
+	(0..diagram.messages.len()).for_each(|message_index| {
+		diagram
+			.blocks
+			.iter()
+			.enumerate()
+			.for_each(|(block_index, block)| {
+				if block.start_index == message_index {
+					current_y += 2;
+					block_start_y[block_index] = Some(current_y - 1);
 				}
-			}
-		}
+			});
+		diagram
+			.blocks
+			.iter()
+			.enumerate()
+			.for_each(|(block_index, block)| {
+				block
+					.dividers
+					.iter()
+					.enumerate()
+					.for_each(|(divider_index, divider)| {
+						if divider.index == message_index {
+							current_y += 1;
+							divider_y[block_index][divider_index] = Some(current_y);
+							current_y += 1;
+						}
+					});
+			});
 
 		current_y += 1;
 		let message = &diagram.messages[message_index];
@@ -259,206 +271,166 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 			current_y += message_lines + 1;
 		}
 
-		for note in diagram
+		diagram
 			.notes
 			.iter()
 			.filter(|note| note.after_index == message_index as i32)
-		{
-			current_y += 1;
-			let lines: Vec<String> = split_lines(&note.text).map(str::to_owned).collect();
-			let note_width = lines
-				.iter()
-				.map(|line| display_width(line) as i32)
-				.max()
-				.unwrap_or(0)
-				+ 4;
-			let note_height = lines.len() as i32 + 2;
-			let actor = note
-				.actor_ids
-				.first()
-				.and_then(|id| actor_index(id))
-				.unwrap_or(0);
-			let mut x = match note.position {
-				NotePosition::Left => lifeline_x[actor] - note_width - 1,
-				NotePosition::Right => lifeline_x[actor] + 2,
-				NotePosition::Over => {
-					if let Some(other) = note.actor_ids.get(1).and_then(|id| actor_index(id)) {
-						(lifeline_x[actor] + lifeline_x[other]).div_euclid(2) - note_width.div_euclid(2)
-					} else {
-						lifeline_x[actor] - note_width.div_euclid(2)
-					}
-				},
-			};
-			x = x.max(0);
-			note_positions.push(NoteLayout {
-				x,
-				y: current_y,
-				width: note_width,
-				height: note_height,
-				lines,
+			.for_each(|note| {
+				current_y += 1;
+				let lines: Vec<String> = split_lines(&note.text).map(str::to_owned).collect();
+				let note_width = lines
+					.iter()
+					.map(|line| display_width(line) as i32)
+					.max()
+					.unwrap_or(0)
+					+ 4;
+				let note_height = lines.len() as i32 + 2;
+				let actor = note
+					.actor_ids
+					.first()
+					.and_then(|id| actor_index(id))
+					.unwrap_or(0);
+				let mut x = match note.position {
+					NotePosition::Left => lifeline_x[actor] - note_width - 1,
+					NotePosition::Right => lifeline_x[actor] + 2,
+					NotePosition::Over => {
+						if let Some(other) = note.actor_ids.get(1).and_then(|id| actor_index(id)) {
+							(lifeline_x[actor] + lifeline_x[other]).div_euclid(2)
+								- note_width.div_euclid(2)
+						} else {
+							lifeline_x[actor] - note_width.div_euclid(2)
+						}
+					},
+				};
+				x = x.max(0);
+				note_positions.push(NoteLayout {
+					x,
+					y: current_y,
+					width: note_width,
+					height: note_height,
+					lines,
+				});
+				current_y += note_height;
 			});
-			current_y += note_height;
-		}
 
-		for (block_index, block) in diagram.blocks.iter().enumerate() {
-			if block.end_index == message_index {
-				current_y += 1;
-				block_end_y[block_index] = Some(current_y);
-				current_y += 1;
-			}
-		}
-	}
+		diagram
+			.blocks
+			.iter()
+			.enumerate()
+			.for_each(|(block_index, block)| {
+				if block.end_index == message_index {
+					current_y += 1;
+					block_end_y[block_index] = Some(current_y);
+					current_y += 1;
+				}
+			});
+	});
 
 	current_y += 1;
 	let footer_y = current_y;
 	let total_height = footer_y + actor_box_h;
 	let mut total_width =
 		lifeline_x.last().copied().unwrap_or(0) + half_box.last().copied().unwrap_or(0) + 2;
-	for message in &diagram.messages {
+	IntoIterator::into_iter(&diagram.messages).for_each(|message| {
 		if message.from == message.to
 			&& let Some(from) = actor_index(&message.from)
 		{
 			let self_right = lifeline_x[from] + 6 + 2 + display_width(&message.label) as i32;
 			total_width = total_width.max(self_right + 1);
 		}
-	}
-	for note in &note_positions {
+	});
+	IntoIterator::into_iter(&note_positions).for_each(|note| {
 		total_width = total_width.max(note.x + note.width + 1);
-	}
+	});
 
 	let mut canvas = Canvas::new(total_width + 1, total_height);
 	let mut roles = RoleCanvas::new(total_width + 1, total_height);
 
-	for &x in &lifeline_x {
-		for y in actor_box_h..=footer_y {
+	IntoIterator::into_iter(&lifeline_x).for_each(|&x| {
+		(actor_box_h..=footer_y).for_each(|y| {
 			set_cell(&mut canvas, &mut roles, x, y, v, CharRole::Line);
-		}
-	}
-	for (index, actor) in diagram.actors.iter().enumerate() {
-		draw_actor_box(
-			&mut canvas,
-			&mut roles,
-			lifeline_x[index],
-			0,
-			&actor.label,
-			box_pad,
-			(tl, tr, bl, br, h, v),
-		);
-		draw_actor_box(
-			&mut canvas,
-			&mut roles,
-			lifeline_x[index],
-			footer_y,
-			&actor.label,
-			box_pad,
-			(tl, tr, bl, br, h, v),
-		);
-		if !use_ascii {
-			set_cell(
+		});
+	});
+	diagram
+		.actors
+		.iter()
+		.enumerate()
+		.for_each(|(index, actor)| {
+			draw_actor_box(
 				&mut canvas,
 				&mut roles,
 				lifeline_x[index],
-				actor_box_h - 1,
-				jt,
-				CharRole::Junction,
-			);
-			set_cell(&mut canvas, &mut roles, lifeline_x[index], footer_y, jb, CharRole::Junction);
-		}
-	}
-
-	for (message_index, message) in diagram.messages.iter().enumerate() {
-		let (Some(from_index), Some(to_index)) =
-			(actor_index(&message.from), actor_index(&message.to))
-		else {
-			continue;
-		};
-		let from_x = lifeline_x[from_index];
-		let to_x = lifeline_x[to_index];
-		let line_char = if message.arrow.dashed() {
-			if use_ascii { '.' } else { '╌' }
-		} else {
-			h
-		};
-		if from_index == to_index {
-			let y = message_arrow_y[message_index];
-			let loop_width = 4;
-			set_cell(&mut canvas, &mut roles, from_x, y, jl, CharRole::Junction);
-			for x in from_x + 1..from_x + loop_width {
-				set_cell(&mut canvas, &mut roles, x, y, line_char, CharRole::Line);
-			}
-			set_cell(
-				&mut canvas,
-				&mut roles,
-				from_x + loop_width,
-				y,
-				if use_ascii { '+' } else { '┐' },
-				CharRole::Corner,
-			);
-			set_cell(&mut canvas, &mut roles, from_x + loop_width, y + 1, v, CharRole::Line);
-			let cells = to_cells(&message.label);
-			set_cells(
-				&mut canvas,
-				&mut roles,
-				from_x + loop_width + 2,
-				y + 1,
-				&cells,
-				CharRole::Text,
 				0,
-				total_width,
+				&actor.label,
+				box_pad,
+				(tl, tr, bl, br, h, v),
 			);
-			let arrow = if use_ascii {
-				'<'
-			} else if message.arrow.filled() {
-				'◀'
-			} else {
-				'◁'
-			};
-			set_cell(&mut canvas, &mut roles, from_x, y + 2, arrow, CharRole::Arrow);
-			for x in from_x + 1..from_x + loop_width {
-				set_cell(&mut canvas, &mut roles, x, y + 2, line_char, CharRole::Line);
-			}
-			set_cell(
+			draw_actor_box(
 				&mut canvas,
 				&mut roles,
-				from_x + loop_width,
-				y + 2,
-				if use_ascii { '+' } else { '┘' },
-				CharRole::Corner,
+				lifeline_x[index],
+				footer_y,
+				&actor.label,
+				box_pad,
+				(tl, tr, bl, br, h, v),
 			);
-		} else {
-			let label_y = message_label_y[message_index];
-			let arrow_y = message_arrow_y[message_index];
-			let midpoint = (from_x + to_x).div_euclid(2);
-			for (line_index, line) in split_lines(&message.label).enumerate() {
-				let cells = to_cells(line);
-				let start = midpoint - (cells.len() as i32).div_euclid(2);
+			if !use_ascii {
+				set_cell(
+					&mut canvas,
+					&mut roles,
+					lifeline_x[index],
+					actor_box_h - 1,
+					jt,
+					CharRole::Junction,
+				);
+				set_cell(&mut canvas, &mut roles, lifeline_x[index], footer_y, jb, CharRole::Junction);
+			}
+		});
+
+	diagram
+		.messages
+		.iter()
+		.enumerate()
+		.for_each(|(message_index, message)| {
+			let (Some(from_index), Some(to_index)) =
+				(actor_index(&message.from), actor_index(&message.to))
+			else {
+				return;
+			};
+			let from_x = lifeline_x[from_index];
+			let to_x = lifeline_x[to_index];
+			let line_char = if message.arrow.dashed() {
+				if use_ascii { '.' } else { '╌' }
+			} else {
+				h
+			};
+			if from_index == to_index {
+				let y = message_arrow_y[message_index];
+				let loop_width = 4;
+				set_cell(&mut canvas, &mut roles, from_x, y, jl, CharRole::Junction);
+				(from_x + 1..from_x + loop_width).for_each(|x| {
+					set_cell(&mut canvas, &mut roles, x, y, line_char, CharRole::Line);
+				});
+				set_cell(
+					&mut canvas,
+					&mut roles,
+					from_x + loop_width,
+					y,
+					if use_ascii { '+' } else { '┐' },
+					CharRole::Corner,
+				);
+				set_cell(&mut canvas, &mut roles, from_x + loop_width, y + 1, v, CharRole::Line);
+				let cells = to_cells(&message.label);
 				set_cells(
 					&mut canvas,
 					&mut roles,
-					start,
-					label_y + line_index as i32,
+					from_x + loop_width + 2,
+					y + 1,
 					&cells,
 					CharRole::Text,
 					0,
 					total_width,
 				);
-			}
-			if from_x < to_x {
-				for x in from_x + 1..to_x {
-					set_cell(&mut canvas, &mut roles, x, arrow_y, line_char, CharRole::Line);
-				}
-				let arrow = if use_ascii {
-					'>'
-				} else if message.arrow.filled() {
-					'▶'
-				} else {
-					'▷'
-				};
-				set_cell(&mut canvas, &mut roles, to_x, arrow_y, arrow, CharRole::Arrow);
-			} else {
-				for x in to_x + 1..from_x {
-					set_cell(&mut canvas, &mut roles, x, arrow_y, line_char, CharRole::Line);
-				}
 				let arrow = if use_ascii {
 					'<'
 				} else if message.arrow.filled() {
@@ -466,110 +438,191 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 				} else {
 					'◁'
 				};
-				set_cell(&mut canvas, &mut roles, to_x, arrow_y, arrow, CharRole::Arrow);
-			}
-		}
-	}
-
-	for (block_index, block) in diagram.blocks.iter().enumerate() {
-		let (Some(top), Some(bottom)) = (block_start_y[block_index], block_end_y[block_index]) else {
-			continue;
-		};
-		let mut minimum = total_width;
-		let mut maximum = 0;
-		for message_index in block.start_index..=block.end_index {
-			let Some(message) = diagram.messages.get(message_index) else {
-				break;
-			};
-			let from = actor_index(&message.from).unwrap_or(0);
-			let to = actor_index(&message.to).unwrap_or(0);
-			minimum = minimum.min(lifeline_x[from.min(to)]);
-			maximum = maximum.max(lifeline_x[from.max(to)]);
-		}
-		let left = (minimum - 4).max(0);
-		let right = (maximum + 4).min(total_width - 1);
-		set_cell(&mut canvas, &mut roles, left, top, tl, CharRole::Border);
-		for x in left + 1..right {
-			set_cell(&mut canvas, &mut roles, x, top, h, CharRole::Border);
-		}
-		set_cell(&mut canvas, &mut roles, right, top, tr, CharRole::Border);
-		let header = if block.label.is_empty() {
-			block.kind.keyword().to_owned()
-		} else {
-			format!("{} [{}]", block.kind.keyword(), block.label)
-		};
-		for (line_index, line) in split_lines(&header).enumerate() {
-			let y = top + line_index as i32;
-			if y >= bottom {
-				break;
-			}
-			let cells = to_cells(line);
-			set_cells(&mut canvas, &mut roles, left + 1, y, &cells, CharRole::Text, left + 1, right);
-		}
-		set_cell(&mut canvas, &mut roles, left, bottom, bl, CharRole::Border);
-		for x in left + 1..right {
-			set_cell(&mut canvas, &mut roles, x, bottom, h, CharRole::Border);
-		}
-		set_cell(&mut canvas, &mut roles, right, bottom, br, CharRole::Border);
-		for y in top + 1..bottom {
-			set_cell(&mut canvas, &mut roles, left, y, v, CharRole::Border);
-			set_cell(&mut canvas, &mut roles, right, y, v, CharRole::Border);
-		}
-		for (divider_index, divider) in block.dividers.iter().enumerate() {
-			let Some(y) = divider_y[block_index][divider_index] else {
-				continue;
-			};
-			set_cell(&mut canvas, &mut roles, left, y, jl, CharRole::Junction);
-			for x in left + 1..right {
+				set_cell(&mut canvas, &mut roles, from_x, y + 2, arrow, CharRole::Arrow);
+				(from_x + 1..from_x + loop_width).for_each(|x| {
+					set_cell(&mut canvas, &mut roles, x, y + 2, line_char, CharRole::Line);
+				});
 				set_cell(
 					&mut canvas,
 					&mut roles,
-					x,
-					y,
-					if use_ascii { '-' } else { '╌' },
-					CharRole::Line,
+					from_x + loop_width,
+					y + 2,
+					if use_ascii { '+' } else { '┘' },
+					CharRole::Corner,
 				);
-			}
-			set_cell(&mut canvas, &mut roles, right, y, jr, CharRole::Junction);
-			if !divider.label.is_empty() {
-				let cells = to_cells(&format!("[{}]", divider.label));
-				set_cells(
-					&mut canvas,
-					&mut roles,
-					left + 1,
-					y,
-					&cells,
-					CharRole::Text,
-					left + 1,
-					right,
+			} else {
+				let label_y = message_label_y[message_index];
+				let arrow_y = message_arrow_y[message_index];
+				let midpoint = (from_x + to_x).div_euclid(2);
+				IntoIterator::into_iter(split_lines(&message.label).enumerate()).for_each(
+					|(line_index, line)| {
+						let cells = to_cells(line);
+						let start = midpoint - (cells.len() as i32).div_euclid(2);
+						set_cells(
+							&mut canvas,
+							&mut roles,
+							start,
+							label_y + line_index as i32,
+							&cells,
+							CharRole::Text,
+							0,
+							total_width,
+						);
+					},
 				);
+				if from_x < to_x {
+					(from_x + 1..to_x).for_each(|x| {
+						set_cell(&mut canvas, &mut roles, x, arrow_y, line_char, CharRole::Line);
+					});
+					let arrow = if use_ascii {
+						'>'
+					} else if message.arrow.filled() {
+						'▶'
+					} else {
+						'▷'
+					};
+					set_cell(&mut canvas, &mut roles, to_x, arrow_y, arrow, CharRole::Arrow);
+				} else {
+					(to_x + 1..from_x).for_each(|x| {
+						set_cell(&mut canvas, &mut roles, x, arrow_y, line_char, CharRole::Line);
+					});
+					let arrow = if use_ascii {
+						'<'
+					} else if message.arrow.filled() {
+						'◀'
+					} else {
+						'◁'
+					};
+					set_cell(&mut canvas, &mut roles, to_x, arrow_y, arrow, CharRole::Arrow);
+				}
 			}
-		}
-	}
+		});
 
-	for note in note_positions {
+	diagram
+		.blocks
+		.iter()
+		.enumerate()
+		.for_each(|(block_index, block)| {
+			let (Some(top), Some(bottom)) = (block_start_y[block_index], block_end_y[block_index])
+			else {
+				return;
+			};
+			let mut minimum = total_width;
+			let mut maximum = 0;
+			let _ = (block.start_index..=block.end_index).try_for_each(|message_index| {
+				let Some(message) = diagram.messages.get(message_index) else {
+					return std::ops::ControlFlow::Break(());
+				};
+				let from = actor_index(&message.from).unwrap_or(0);
+				let to = actor_index(&message.to).unwrap_or(0);
+				minimum = minimum.min(lifeline_x[from.min(to)]);
+				maximum = maximum.max(lifeline_x[from.max(to)]);
+				std::ops::ControlFlow::Continue(())
+			});
+			let left = (minimum - 4).max(0);
+			let right = (maximum + 4).min(total_width - 1);
+			set_cell(&mut canvas, &mut roles, left, top, tl, CharRole::Border);
+			(left + 1..right).for_each(|x| {
+				set_cell(&mut canvas, &mut roles, x, top, h, CharRole::Border);
+			});
+			set_cell(&mut canvas, &mut roles, right, top, tr, CharRole::Border);
+			let header = if block.label.is_empty() {
+				block.kind.keyword().to_owned()
+			} else {
+				format!("{} [{}]", block.kind.keyword(), block.label)
+			};
+			let _ = IntoIterator::into_iter(split_lines(&header).enumerate()).try_for_each(
+				|(line_index, line)| {
+					let y = top + line_index as i32;
+					if y >= bottom {
+						return std::ops::ControlFlow::Break(());
+					}
+					let cells = to_cells(line);
+					set_cells(
+						&mut canvas,
+						&mut roles,
+						left + 1,
+						y,
+						&cells,
+						CharRole::Text,
+						left + 1,
+						right,
+					);
+					std::ops::ControlFlow::Continue(())
+				},
+			);
+			set_cell(&mut canvas, &mut roles, left, bottom, bl, CharRole::Border);
+			(left + 1..right).for_each(|x| {
+				set_cell(&mut canvas, &mut roles, x, bottom, h, CharRole::Border);
+			});
+			set_cell(&mut canvas, &mut roles, right, bottom, br, CharRole::Border);
+			(top + 1..bottom).for_each(|y| {
+				set_cell(&mut canvas, &mut roles, left, y, v, CharRole::Border);
+				set_cell(&mut canvas, &mut roles, right, y, v, CharRole::Border);
+			});
+			block
+				.dividers
+				.iter()
+				.enumerate()
+				.for_each(|(divider_index, divider)| {
+					let Some(y) = divider_y[block_index][divider_index] else {
+						return;
+					};
+					set_cell(&mut canvas, &mut roles, left, y, jl, CharRole::Junction);
+					(left + 1..right).for_each(|x| {
+						set_cell(
+							&mut canvas,
+							&mut roles,
+							x,
+							y,
+							if use_ascii { '-' } else { '╌' },
+							CharRole::Line,
+						);
+					});
+					set_cell(&mut canvas, &mut roles, right, y, jr, CharRole::Junction);
+					if !divider.label.is_empty() {
+						let cells = to_cells(&format!("[{}]", divider.label));
+						set_cells(
+							&mut canvas,
+							&mut roles,
+							left + 1,
+							y,
+							&cells,
+							CharRole::Text,
+							left + 1,
+							right,
+						);
+					}
+				});
+		});
+
+	IntoIterator::into_iter(note_positions).for_each(|note| {
 		canvas.ensure_size(note.x + note.width + 1, note.y + note.height + 1);
 		roles.ensure_size(note.x + note.width + 1, note.y + note.height + 1);
 		set_cell(&mut canvas, &mut roles, note.x, note.y, tl, CharRole::Border);
-		for offset in 1..note.width - 1 {
+		(1..note.width - 1).for_each(|offset| {
 			set_cell(&mut canvas, &mut roles, note.x + offset, note.y, h, CharRole::Border);
-		}
+		});
 		set_cell(&mut canvas, &mut roles, note.x + note.width - 1, note.y, tr, CharRole::Border);
-		for (line_index, line) in note.lines.iter().enumerate() {
-			let y = note.y + 1 + line_index as i32;
-			set_cell(&mut canvas, &mut roles, note.x, y, v, CharRole::Border);
-			set_cell(&mut canvas, &mut roles, note.x + note.width - 1, y, v, CharRole::Border);
-			let cells = to_cells(line);
-			let limit = canvas.width();
-			set_cells(&mut canvas, &mut roles, note.x + 2, y, &cells, CharRole::Text, 0, limit);
-		}
+		note
+			.lines
+			.iter()
+			.enumerate()
+			.for_each(|(line_index, line)| {
+				let y = note.y + 1 + line_index as i32;
+				set_cell(&mut canvas, &mut roles, note.x, y, v, CharRole::Border);
+				set_cell(&mut canvas, &mut roles, note.x + note.width - 1, y, v, CharRole::Border);
+				let cells = to_cells(line);
+				let limit = canvas.width();
+				set_cells(&mut canvas, &mut roles, note.x + 2, y, &cells, CharRole::Text, 0, limit);
+			});
 		let bottom = note.y + note.height - 1;
 		set_cell(&mut canvas, &mut roles, note.x, bottom, bl, CharRole::Border);
-		for offset in 1..note.width - 1 {
+		(1..note.width - 1).for_each(|offset| {
 			set_cell(&mut canvas, &mut roles, note.x + offset, bottom, h, CharRole::Border);
-		}
+		});
 		set_cell(&mut canvas, &mut roles, note.x + note.width - 1, bottom, br, CharRole::Border);
-	}
+	});
 
 	canvas.render(Some(&roles), mode, theme)
 }
@@ -592,14 +645,14 @@ fn set_cells(
 	maximum_x_exclusive: i32,
 ) {
 	let limit = maximum_x_exclusive.min(canvas.width());
-	for (index, cell) in cells.iter().enumerate() {
+	cells.iter().enumerate().for_each(|(index, cell)| {
 		if cell.is_wide_pad() {
-			continue;
+			return;
 		}
 		let x = x_start + index as i32;
 		let wide = cells.get(index + 1).is_some_and(Cell::is_wide_pad);
 		if x < minimum_x || x + i32::from(wide) >= limit {
-			continue;
+			return;
 		}
 		if canvas.in_bounds(x, y) {
 			canvas.set(x, y, cell.clone());
@@ -609,7 +662,7 @@ fn set_cells(
 				roles.set(x + 1, y, Some(role));
 			}
 		}
-	}
+	});
 }
 
 fn draw_actor_box(
@@ -628,11 +681,11 @@ fn draw_actor_box(
 	let height = lines.len() as i32 + 2;
 	let left = center_x - width.div_euclid(2);
 	set_cell(canvas, roles, left, top_y, tl, CharRole::Border);
-	for offset in 1..width - 1 {
+	(1..width - 1).for_each(|offset| {
 		set_cell(canvas, roles, left + offset, top_y, h, CharRole::Border);
-	}
+	});
 	set_cell(canvas, roles, left + width - 1, top_y, tr, CharRole::Border);
-	for (index, line) in lines.iter().enumerate() {
+	lines.iter().enumerate().for_each(|(index, line)| {
 		let row = top_y + 1 + index as i32;
 		set_cell(canvas, roles, left, row, v, CharRole::Border);
 		set_cell(canvas, roles, left + width - 1, row, v, CharRole::Border);
@@ -640,12 +693,12 @@ fn draw_actor_box(
 		let start = left + 1 + box_pad + (maximum_width - cells.len() as i32).div_euclid(2);
 		let limit = canvas.width();
 		set_cells(canvas, roles, start, row, &cells, CharRole::Text, 0, limit);
-	}
+	});
 	let bottom = top_y + height - 1;
 	set_cell(canvas, roles, left, bottom, bl, CharRole::Border);
-	for offset in 1..width - 1 {
+	(1..width - 1).for_each(|offset| {
 		set_cell(canvas, roles, left + offset, bottom, h, CharRole::Border);
-	}
+	});
 	set_cell(canvas, roles, left + width - 1, bottom, br, CharRole::Border);
 }
 

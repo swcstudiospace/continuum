@@ -57,9 +57,9 @@ pub fn convert(parsed: &MermaidGraph, config: AsciiConfig) -> AsciiGraph {
 		.collect();
 
 	let mut subgraphs = Vec::new();
-	for subgraph in &parsed.subgraphs {
+	IntoIterator::into_iter(&parsed.subgraphs).for_each(|subgraph| {
 		convert_subgraph(subgraph, None, parsed, &mut subgraphs);
-	}
+	});
 	deduplicate_subgraph_nodes(&parsed.subgraphs, &mut subgraphs, parsed);
 
 	AsciiGraph {
@@ -104,16 +104,16 @@ fn convert_subgraph(
 			.map(|direction| direction.layout()),
 	});
 
-	for child in &parsed_subgraph.children {
+	IntoIterator::into_iter(&parsed_subgraph.children).for_each(|child| {
 		let child_id = convert_subgraph(child, Some(id), parsed, all_subgraphs);
 		all_subgraphs[id].children.push(child_id);
 		let child_nodes = all_subgraphs[child_id].nodes.clone();
-		for node in child_nodes {
+		IntoIterator::into_iter(child_nodes).for_each(|node| {
 			if !all_subgraphs[id].nodes.contains(&node) {
 				all_subgraphs[id].nodes.push(node);
 			}
-		}
-	}
+		});
+	});
 
 	id
 }
@@ -127,24 +127,30 @@ fn deduplicate_subgraph_nodes(
 	build_sg_map(parsed_subgraphs, &mut flat_parsed);
 
 	let mut owners = HashMap::new();
-	for (parsed_subgraph, ascii_id) in flat_parsed.iter().copied() {
-		claim_nodes(parsed_subgraph, ascii_id, &flat_parsed, &mut owners);
-	}
+	flat_parsed
+		.iter()
+		.copied()
+		.for_each(|(parsed_subgraph, ascii_id)| {
+			claim_nodes(parsed_subgraph, ascii_id, &flat_parsed, &mut owners);
+		});
 
 	let parents: Vec<_> = ascii_subgraphs
 		.iter()
 		.map(|subgraph| subgraph.parent)
 		.collect();
-	for (subgraph_id, subgraph) in ascii_subgraphs.iter_mut().enumerate() {
-		subgraph.nodes.retain(|&node| {
-			let Some(node_id) = parsed.nodes.get(node).map(|node| node.id.as_str()) else {
-				return false;
-			};
-			owners
-				.get(node_id)
-				.is_none_or(|&owner| is_ancestor_or_self(subgraph_id, owner, &parents))
+	ascii_subgraphs
+		.iter_mut()
+		.enumerate()
+		.for_each(|(subgraph_id, subgraph)| {
+			subgraph.nodes.retain(|&node| {
+				let Some(node_id) = parsed.nodes.get(node).map(|node| node.id.as_str()) else {
+					return false;
+				};
+				owners
+					.get(node_id)
+					.is_none_or(|&owner| is_ancestor_or_self(subgraph_id, owner, &parents))
+			});
 		});
-	}
 }
 
 fn claim_nodes<'a>(
@@ -153,17 +159,17 @@ fn claim_nodes<'a>(
 	mapping: &[(&'a MermaidSubgraph, SubgraphId)],
 	owners: &mut HashMap<&'a str, SubgraphId>,
 ) {
-	for child in &parsed_subgraph.children {
+	IntoIterator::into_iter(&parsed_subgraph.children).for_each(|child| {
 		if let Some((_, child_id)) = mapping
 			.iter()
 			.find(|(candidate, _)| std::ptr::eq(*candidate, child))
 		{
 			claim_nodes(child, *child_id, mapping, owners);
 		}
-	}
-	for node_id in &parsed_subgraph.node_ids {
+	});
+	IntoIterator::into_iter(&parsed_subgraph.node_ids).for_each(|node_id| {
 		owners.entry(node_id.as_str()).or_insert(ascii_id);
-	}
+	});
 }
 
 fn is_ancestor_or_self(
@@ -172,11 +178,17 @@ fn is_ancestor_or_self(
 	parents: &[Option<SubgraphId>],
 ) -> bool {
 	let mut current = Some(target);
-	while let Some(id) = current {
-		if id == candidate {
-			return true;
-		}
-		current = parents.get(id).copied().flatten();
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match current {
+		Some(id) => {
+			if id == candidate {
+				return Some(std::ops::ControlFlow::Break(true));
+			}
+			current = parents.get(id).copied().flatten();
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -185,11 +197,11 @@ fn build_sg_map<'a>(
 	subgraphs: &'a [MermaidSubgraph],
 	result: &mut Vec<(&'a MermaidSubgraph, SubgraphId)>,
 ) {
-	for subgraph in subgraphs {
+	IntoIterator::into_iter(subgraphs).for_each(|subgraph| {
 		let id = result.len();
 		result.push((subgraph, id));
 		build_sg_map(&subgraph.children, result);
-	}
+	});
 }
 
 #[cfg(test)]

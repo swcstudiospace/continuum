@@ -36,13 +36,13 @@ pub struct AgentCursorArt {
 fn png((width, height, rgba): (u32, u32, Vec<u8>)) -> Result<String> {
 	let mut colors: Vec<[u8; 4]> = Vec::new();
 	let mut indices = Vec::with_capacity(rgba.len() / 4);
-	for pixel in rgba.as_chunks::<4>().0 {
+	IntoIterator::into_iter(rgba.as_chunks::<4>().0).for_each(|pixel| {
 		let index = colors.iter().position(|c| c == pixel).unwrap_or_else(|| {
 			colors.push(*pixel);
 			colors.len() - 1
 		});
 		indices.push(index);
-	}
+	});
 	let mut out = Vec::new();
 	let mut encoder = png::Encoder::new(&mut out, width, height);
 	encoder.set_depth(png::BitDepth::Eight);
@@ -79,7 +79,7 @@ const fn ms(d: std::time::Duration) -> u64 {
 
 fn relay() -> Result<Value> {
 	let mut palettes = Vec::with_capacity(COUNT);
-	for index in 0..COUNT as u8 {
+	(0..COUNT as u8).try_for_each(|index| -> Result<()> {
 		let tones = Tones::new(palette::palette(index));
 		palettes.push(json!({
 			"arrow": {
@@ -92,7 +92,8 @@ fn relay() -> Result<Value> {
 			"deep": tones.deep.0,
 			"cool": tones.cool.0,
 		}));
-	}
+		Ok(())
+	})?;
 	let grip: Vec<Value> = (0..5)
 		.map(|press| {
 			json!(

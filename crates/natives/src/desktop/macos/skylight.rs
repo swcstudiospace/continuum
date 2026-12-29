@@ -275,10 +275,10 @@ const fn event_ptr(event: &CGEvent) -> *mut c_void {
 pub(super) fn set_fields(event: &CGEvent, fields: &[(u32, i64)]) -> CoreResult<()> {
 	let routes = required()?.routes;
 	let ptr = event_ptr(event);
-	for &(field, value) in fields {
+	IntoIterator::into_iter(fields).for_each(|&(field, value)| {
 		// SAFETY: The event is alive for the call.
 		unsafe { routes.set_field(ptr, field, value) };
-	}
+	});
 	Ok(())
 }
 
@@ -525,14 +525,15 @@ const MONITOR_CATCH_UP: Duration = Duration::from_millis(50);
 /// every event `WindowServer` counted since `baseline`.
 fn monitor_settled(baseline: MonitorProgress) -> bool {
 	let deadline = Instant::now() + MONITOR_CATCH_UP;
-	loop {
+	return omp_continuum::unfold(|| {
 		if MonitorProgress::now().caught_up_since(baseline) {
-			return true;
+			return Some(true);
 		}
 		if Instant::now() >= deadline || control::wait(Duration::from_millis(2)).is_err() {
-			return false;
+			return Some(false);
 		}
-	}
+		None
+	});
 }
 
 /// What the user picked during a stretch of takeover.
@@ -1441,7 +1442,10 @@ pub(super) fn with_background_watch<T>(
 		thread::Builder::new()
 			.name("desktop-switch-sampler".to_string())
 			.spawn_scoped(scope, move || {
-				while !stopped.load(Ordering::Acquire) {
+				omp_continuum::unfold(|| {
+					if !(!stopped.load(Ordering::Acquire)) {
+						return Some(());
+					}
 					let now = Instant::now();
 					if let Some(front) = front_process(spi.get_front) {
 						// The placement taken after the front app: one that has
@@ -1450,7 +1454,8 @@ pub(super) fn with_background_watch<T>(
 						sample_switches(lease, front.psn, signals, now, visit);
 					}
 					thread::sleep(SWITCH_SAMPLE);
-				}
+					None
+				});
 			})
 			.map_err(start_failed)?;
 		// Places each click for the readings, apart from the sampler, which
@@ -1459,10 +1464,14 @@ pub(super) fn with_background_watch<T>(
 			thread::Builder::new()
 				.name("desktop-click-placer".to_string())
 				.spawn_scoped(scope, move || {
-					while !stopped.load(Ordering::Acquire) {
+					omp_continuum::unfold(|| {
+						if !(!stopped.load(Ordering::Acquire)) {
+							return Some(());
+						}
 						placer.place();
 						thread::sleep(SWITCH_SAMPLE);
-					}
+						None
+					});
 				})
 				.map_err(start_failed)?;
 		}
@@ -1677,16 +1686,16 @@ fn guard_focus(
 	};
 	// A key window still to put back after `WindowServer` refused it.
 	let mut owed = None;
-	loop {
+	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		// Once disarmed, nothing is sent back any more, but the lease keeps
 		// watching for the user coming to the target.
 		let disarmed = lease.lock().disarmed;
 		match desktop.front() {
 			None if disarmed => {},
 			None => {
-				return Err(DesktopError::input_failed(
+				return Ok(std::ops::ControlFlow::Break(Err(DesktopError::input_failed(
 					"lost the front process during background input",
-				));
+				))));
 			},
 			Some(front) => {
 				// The user's key window read can block, so a click of theirs is
@@ -1798,19 +1807,20 @@ fn guard_focus(
 				.front()
 				.filter(|front| lease.lock().left_in_front(*front, signals, now));
 			if let Some(front) = left {
-				return Err(DesktopError::input_failed(format!(
+				return Ok(std::ops::ControlFlow::Break(Err(DesktopError::input_failed(format!(
 					"{} came forward during the background action and is still in front of {}: it came \
 					 back after focus restoration or macOS refused to send it back while the user \
 					 typed; input may already have landed there; inspect the desktop before sending \
 					 more",
 					desktop.describe(front),
 					desktop.describe(previous),
-				)));
+				)))));
 			}
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(Ok(())));
 		}
 		desktop.wait();
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 /// Runs a guarded action, then the settle during which the guard still sends
@@ -2037,7 +2047,7 @@ fn watch_picks(spi: &'static ForegroundSpi, picks: Picks, now: Instant) {
 	let sampler = thread::Builder::new()
 		.name("desktop-pick-log".to_string())
 		.spawn(move || {
-			loop {
+			return omp_continuum::unfold(|| {
 				thread::sleep(SWITCH_SAMPLE);
 				let now = Instant::now();
 				let picks = Picks::read(spi);
@@ -2045,9 +2055,10 @@ fn watch_picks(spi: &'static ForegroundSpi, picks: Picks, now: Instant) {
 				log.record(picks, now);
 				if log.watch_until.is_none_or(|until| now >= until) {
 					log.sampling = false;
-					return;
+					return Some(());
 				}
-			}
+				None
+			});
 		});
 	// Without a sampler nothing vouches for the time until the hold.
 	if sampler.is_err() {
@@ -2117,9 +2128,9 @@ impl FrontHold {
 			chord: before.chord,
 			panels: Vec::new(),
 		};
-		for panel in before.panels.into_iter().flatten() {
+		IntoIterator::into_iter(before.panels.into_iter().flatten()).for_each(|panel| {
 			hold.note_panel(panel);
-		}
+		});
 		hold
 	}
 
@@ -2140,9 +2151,9 @@ impl FrontHold {
 		}
 		self.chord = self.chord.max(logged.chord);
 		self.option |= logged.option;
-		for panel in logged.panels.into_iter().flatten() {
+		IntoIterator::into_iter(logged.panels.into_iter().flatten()).for_each(|panel| {
 			self.note_panel(panel);
-		}
+		});
 		let first = mem::replace(&mut self.first, false);
 		self.option |= input.picks.flags & OPTION_MODIFIER != 0;
 		if let Some(panel) = input.picks.panel() {
@@ -2196,11 +2207,14 @@ trait HoldDesktop {
 /// then makes the request busy.
 fn hold_front(hold: &mut FrontHold, desktop: &impl HoldDesktop) -> CoreResult<u32> {
 	let mut handed_back = 0;
-	while !desktop.over() {
+	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		if !(!desktop.over()) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		if let Some(front) = desktop.front() {
 			match hold.observe(front, &desktop.input()) {
 				HoldStep::Wait => {},
-				HoldStep::Stop => break,
+				HoldStep::Stop => return Ok(std::ops::ControlFlow::Break(())),
 				HoldStep::HandBack => {
 					let _owner = control::own_focus()?;
 					// Re-check right before the request: `WindowServer` refuses it
@@ -2227,13 +2241,14 @@ fn hold_front(hold: &mut FrontHold, desktop: &impl HoldDesktop) -> CoreResult<u3
 						handed_back += 1;
 					}
 					if recheck == HoldStep::Stop {
-						break;
+						return Ok(std::ops::ControlFlow::Break(()));
 					}
 				},
 			}
 		}
 		desktop.wait();
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(handed_back)
 }
 
@@ -2338,19 +2353,23 @@ fn hand_back_through_typing(
 		asked = since;
 		request(since)
 	})?;
-	for _ in 1..TAKEOVER_HAND_BACK_TRIES {
-		if handed != Some(FrontRequest::UserActed) || !(settled() && typed_since(asked)) {
-			break;
-		}
-		handed = request_after_check(
-			&mut now,
-			|| settled() && still_ours(),
-			|since| {
-				asked = since;
-				request(since)
-			},
-		)?;
-	}
+	let _ = omp_continuum::try_each(
+		1..TAKEOVER_HAND_BACK_TRIES,
+		|_| -> CoreResult<std::ops::ControlFlow<_>> {
+			if handed != Some(FrontRequest::UserActed) || !(settled() && typed_since(asked)) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
+			handed = request_after_check(
+				&mut now,
+				|| settled() && still_ours(),
+				|since| {
+					asked = since;
+					request(since)
+				},
+			)?;
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)?;
 	Ok(handed)
 }
 
@@ -2374,16 +2393,20 @@ fn rekey_unless_chosen(
 ) -> CoreResult<Option<FrontRequest>> {
 	let mut chosen = false;
 	let mut handed = None;
-	for _ in 0..TAKEOVER_HAND_BACK_TRIES {
-		let undisturbed = || {
-			chosen = chose();
-			!chosen && !held() && in_front()
-		};
-		handed = request_after_check(&mut now, undisturbed, &mut request)?;
-		if handed != Some(FrontRequest::UserActed) {
-			break;
-		}
-	}
+	let _ = omp_continuum::try_each(
+		0..TAKEOVER_HAND_BACK_TRIES,
+		|_| -> CoreResult<std::ops::ControlFlow<_>> {
+			let undisturbed = || {
+				chosen = chose();
+				!chosen && !held() && in_front()
+			};
+			handed = request_after_check(&mut now, undisturbed, &mut request)?;
+			if handed != Some(FrontRequest::UserActed) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)?;
 	Ok(handed.or_else(|| (!chosen).then_some(FrontRequest::UserActed)))
 }
 
@@ -2924,12 +2947,20 @@ pub(super) fn window_parent(wid: u32) -> Option<u32> {
 	// SAFETY: `query` is a live window query; the result is create-rule or null.
 	let iterator = retained(unsafe { (spi.windows)(&query) })?;
 	// SAFETY: `iterator` stays retained across every iterator call.
-	while unsafe { (spi.advance)(&iterator) } {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(unsafe { (spi.advance)(&iterator) }) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		// SAFETY: As above; the iterator was advanced onto a window.
 		if unsafe { (spi.window_id)(&iterator) } == wid {
 			// SAFETY: As above.
-			return Some(unsafe { (spi.parent_id)(&iterator) }).filter(|&parent| parent != 0);
+			return Some(std::ops::ControlFlow::Break(
+				Some(unsafe { (spi.parent_id)(&iterator) }).filter(|&parent| parent != 0),
+			));
 		}
+		None
+	}) {
+		return value;
 	}
 	None
 }
@@ -3054,12 +3085,16 @@ fn post_make_key_records(
 	let Some(post) = spi.post_record else {
 		return Ok(());
 	};
-	for kind in [0x01, 0x02] {
-		if !post_record(post, target, &make_key_record(wid, kind)) {
-			return Err(DesktopError::input_failed(format!(
-				"window {wid} rejected its make-key record"
-			)));
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter([0x01, 0x02]).try_for_each(|kind| {
+			if !post_record(post, target, &make_key_record(wid, kind)) {
+				return std::ops::ControlFlow::Break(Err(DesktopError::input_failed(format!(
+					"window {wid} rejected its make-key record"
+				))));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(())
 }
@@ -3078,12 +3113,13 @@ fn await_window_focused(
 	input: ForegroundInput,
 ) -> CoreResult<()> {
 	let deadline = Instant::now() + ACTIVATION_TIMEOUT;
-	loop {
+	// Breaks with what was seen instead of the focused window, if it never was.
+	let missed = omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<Option<_>>> {
 		let focused = ax::focused_window_id(pid);
 		let front = front_process(spi.get_front);
 		let target_front = front.is_some_and(|front| front.psn == target);
 		if focused == Some(wid) && target_front {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(None));
 		}
 		if Instant::now() >= deadline {
 			let seen = if target_front {
@@ -3092,14 +3128,16 @@ fn await_window_focused(
 				let pid = front.and_then(|front| front.pid);
 				KeyWindowSeen::Front { pid, name: pid.and_then(process::application_name) }
 			};
-			return Err(DesktopError::input_failed(unconfirmed_key_window(
-				wid,
-				&seen,
-				input,
-				window_parent,
-			)));
+			return Ok(std::ops::ControlFlow::Break(Some(seen)));
 		}
 		control::wait(ACTIVATION_POLL)?;
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	match missed {
+		None => Ok(()),
+		Some(seen) => {
+			Err(DesktopError::input_failed(unconfirmed_key_window(wid, &seen, input, window_parent)))
+		},
 	}
 }
 

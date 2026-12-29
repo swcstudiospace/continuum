@@ -20,74 +20,76 @@ pub fn parse_xy_chart(text: &str) -> XyChart {
 	let mut title = None;
 	let mut horizontal = false;
 
-	for line in text
+	text
 		.split('\n')
 		.map(str::trim)
 		.filter(|line| !line.is_empty() && !line.starts_with("%%"))
-	{
-		if parse_header(line) {
-			if contains_horizontal(line) {
-				horizontal = true;
+		.for_each(|line| {
+			if parse_header(line) {
+				if contains_horizontal(line) {
+					horizontal = true;
+				}
+				return;
 			}
-			continue;
-		}
-		if let Some(value) = parse_title(line) {
-			title = Some(value.to_owned());
-			continue;
-		}
-		if let Some(axis) = parse_axis_categories(line) {
-			if let Some(axis_title) = axis.title.filter(|value| !value.is_empty()) {
-				x_axis.title = Some(axis_title.to_owned());
+			if let Some(value) = parse_title(line) {
+				title = Some(value.to_owned());
+				return;
 			}
-			x_axis.categories = Some(
-				axis
-					.values
-					.split(',')
-					.map(|value| value.trim().to_owned())
-					.collect(),
-			);
-			continue;
-		}
-		if let Some(axis) = parse_axis_range(line, "x-axis") {
-			if let Some(axis_title) = axis.title.filter(|value| !value.is_empty()) {
-				x_axis.title = Some(axis_title.to_owned());
+			if let Some(axis) = parse_axis_categories(line) {
+				if let Some(axis_title) = axis.title.filter(|value| !value.is_empty()) {
+					x_axis.title = Some(axis_title.to_owned());
+				}
+				x_axis.categories = Some(
+					axis
+						.values
+						.split(',')
+						.map(|value| value.trim().to_owned())
+						.collect(),
+				);
+				return;
 			}
-			x_axis.range = Some(axis.range);
-			continue;
-		}
-		if let Some(axis) = parse_axis_range(line, "y-axis") {
-			if let Some(axis_title) = axis.title.filter(|value| !value.is_empty()) {
+			if let Some(axis) = parse_axis_range(line, "x-axis") {
+				if let Some(axis_title) = axis.title.filter(|value| !value.is_empty()) {
+					x_axis.title = Some(axis_title.to_owned());
+				}
+				x_axis.range = Some(axis.range);
+				return;
+			}
+			if let Some(axis) = parse_axis_range(line, "y-axis") {
+				if let Some(axis_title) = axis.title.filter(|value| !value.is_empty()) {
+					y_axis.title = Some(axis_title.to_owned());
+				}
+				y_axis.range = Some(axis.range);
+				return;
+			}
+			if let Some(axis_title) = parse_y_title(line) {
 				y_axis.title = Some(axis_title.to_owned());
+				return;
 			}
-			y_axis.range = Some(axis.range);
-			continue;
-		}
-		if let Some(axis_title) = parse_y_title(line) {
-			y_axis.title = Some(axis_title.to_owned());
-			continue;
-		}
-		if let Some(values) = parse_series(line, "bar") {
-			series.push(XyChartSeries { kind: SeriesType::Bar, data: parse_numeric_array(values) });
-			continue;
-		}
-		if let Some(values) = parse_series(line, "line") {
-			series.push(XyChartSeries { kind: SeriesType::Line, data: parse_numeric_array(values) });
-		}
-	}
+			if let Some(values) = parse_series(line, "bar") {
+				series.push(XyChartSeries { kind: SeriesType::Bar, data: parse_numeric_array(values) });
+				return;
+			}
+			if let Some(values) = parse_series(line, "line") {
+				series
+					.push(XyChartSeries { kind: SeriesType::Line, data: parse_numeric_array(values) });
+			}
+		});
 
 	if y_axis.range.is_none() && !series.is_empty() {
 		let mut values = series.iter().flat_map(|item| item.data.iter()).copied();
 		if let Some(first) = values.next() {
 			let (mut min, mut max) = (first, first);
-			for value in values {
+			let _ = IntoIterator::into_iter(values).try_for_each(|value| {
 				if min.is_nan() || max.is_nan() || value.is_nan() {
 					min = f64::NAN;
 					max = f64::NAN;
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				min = min.min(value);
 				max = max.max(value);
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			let difference = max - min;
 			let span = if difference == 0.0 || difference.is_nan() {
 				1.0
@@ -131,16 +133,22 @@ fn parse_header(line: &str) -> bool {
 /// sides by JavaScript word boundaries.
 fn contains_horizontal(line: &str) -> bool {
 	let mut cursor = Cursor::new(line);
-	while !cursor.at_end() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if cursor.at_end() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let start = cursor.pos();
 		if cursor.at_word_boundary()
 			&& cursor.eat_ignore_ascii_case("horizontal")
 			&& cursor.at_word_boundary()
 		{
-			return true;
+			return Some(std::ops::ControlFlow::Break(true));
 		}
 		cursor.reset(start);
 		cursor.bump();
+		None
+	}) {
+		return value;
 	}
 	false
 }
@@ -261,12 +269,18 @@ fn parse_numeric_array(values: &str) -> Vec<f64> {
 /// optional complete exponent.
 fn parse_float(value: &str) -> f64 {
 	let value = value.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-	for (prefix, number) in
-		[("-Infinity", f64::NEG_INFINITY), ("+Infinity", f64::INFINITY), ("Infinity", f64::INFINITY)]
-	{
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([
+		("-Infinity", f64::NEG_INFINITY),
+		("+Infinity", f64::INFINITY),
+		("Infinity", f64::INFINITY),
+	])
+	.try_for_each(|(prefix, number)| {
 		if value.starts_with(prefix) {
-			return number;
+			return std::ops::ControlFlow::Break(number);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	let mut cursor = Cursor::new(value);

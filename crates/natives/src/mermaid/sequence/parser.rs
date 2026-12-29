@@ -128,27 +128,37 @@ fn parse_message_with_arrows<'a>(
 	arrows: &[&'static str],
 ) -> Option<ParsedMessage<'a>> {
 	let mut sender = Cursor::new(line);
-	while sender.peek().is_some_and(|ch| !ch.is_whitespace()) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if sender.peek().is_none_or(|ch| ch.is_whitespace()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		sender.bump();
 		let sender_end = sender.pos();
 		let mut arrow_start = sender;
 		arrow_start.skip_ws();
 
-		for &operator in arrows {
-			let mut suffix = arrow_start;
-			if !suffix.eat(operator) {
-				continue;
-			}
-			if let Some((activation, to, label)) = parse_message_suffix(&mut suffix) {
-				return Some(ParsedMessage {
-					from: &line[..sender_end],
-					operator,
-					activation,
-					to,
-					label,
-				});
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(arrows).try_for_each(|&operator| {
+				let mut suffix = arrow_start;
+				if !suffix.eat(operator) {
+					return std::ops::ControlFlow::Continue(());
+				}
+				if let Some((activation, to, label)) = parse_message_suffix(&mut suffix) {
+					return std::ops::ControlFlow::Break(Some(ParsedMessage {
+						from: &line[..sender_end],
+						operator,
+						activation,
+						to,
+						label,
+					}));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return Some(std::ops::ControlFlow::Break(value));
 		}
+		None
+	}) {
+		return value;
 	}
 	None
 }
@@ -169,7 +179,10 @@ fn parse_message_suffix<'a>(cursor: &mut Cursor<'a>) -> Option<(Option<char>, &'
 
 fn parse_message_receiver<'a>(cursor: &mut Cursor<'a>) -> Option<(&'a str, &'a str)> {
 	let receiver_start = cursor.pos();
-	while cursor.peek().is_some_and(|ch| !ch.is_whitespace()) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if cursor.peek().is_none_or(|ch| ch.is_whitespace()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		cursor.bump();
 		let receiver = cursor.since(receiver_start);
 		let mut delimiter = *cursor;
@@ -177,8 +190,11 @@ fn parse_message_receiver<'a>(cursor: &mut Cursor<'a>) -> Option<(&'a str, &'a s
 		if delimiter.eat_char(':')
 			&& let Some(label) = take_rest_after_optional_ws(&mut delimiter)
 		{
-			return Some((receiver, label));
+			return Some(std::ops::ControlFlow::Break(Some((receiver, label))));
 		}
+		None
+	}) {
+		return value;
 	}
 	None
 }
@@ -218,7 +234,7 @@ pub fn parse_sequence_diagram(text: &str) -> SequenceDiagram {
 	let mut actor_ids = Vec::<String>::new();
 	let mut block_stack = Vec::<OpenBlock>::new();
 
-	for line in lines.iter().skip(1) {
+	lines.iter().skip(1).for_each(|line| {
 		if let Some((kind, parsed_id, parsed_label)) = parse_actor(line) {
 			let id = parsed_id.to_owned();
 			let raw_label = parsed_label.map_or(id.as_str(), str::trim);
@@ -227,7 +243,7 @@ pub fn parse_sequence_diagram(text: &str) -> SequenceDiagram {
 				actor_ids.push(id.clone());
 				diagram.actors.push(Actor { id, label, kind });
 			}
-			continue;
+			return;
 		}
 
 		if let Some((position, parsed_actor_ids, text)) = parse_note(line) {
@@ -235,16 +251,16 @@ pub fn parse_sequence_diagram(text: &str) -> SequenceDiagram {
 				.split(',')
 				.map(|id| id.trim().to_owned())
 				.collect();
-			for id in &actor_ids_for_note {
+			IntoIterator::into_iter(&actor_ids_for_note).for_each(|id| {
 				ensure_actor(&mut diagram, &mut actor_ids, id);
-			}
+			});
 			diagram.notes.push(Note {
 				actor_ids: actor_ids_for_note,
 				text: normalize_label(text.trim()),
 				position,
 				after_index: diagram.messages.len() as i32 - 1,
 			});
-			continue;
+			return;
 		}
 
 		if let Some((_keyword, label)) = parse_divider(line)
@@ -254,7 +270,7 @@ pub fn parse_sequence_diagram(text: &str) -> SequenceDiagram {
 				index: diagram.messages.len(),
 				label: normalize_label(label.trim()),
 			});
-			continue;
+			return;
 		}
 
 		if let Some((keyword, label)) = parse_block(line) {
@@ -264,7 +280,7 @@ pub fn parse_sequence_diagram(text: &str) -> SequenceDiagram {
 				start_index: diagram.messages.len(),
 				dividers:    Vec::new(),
 			});
-			continue;
+			return;
 		}
 
 		if *line == "end"
@@ -281,7 +297,7 @@ pub fn parse_sequence_diagram(text: &str) -> SequenceDiagram {
 					.max(completed.start_index),
 				dividers:    completed.dividers,
 			});
-			continue;
+			return;
 		}
 
 		if let Some(parsed) = parse_message(line).or_else(|| parse_simple_message(line))
@@ -299,7 +315,7 @@ pub fn parse_sequence_diagram(text: &str) -> SequenceDiagram {
 			ensure_actor(&mut diagram, &mut actor_ids, &message.to);
 			diagram.messages.push(message);
 		}
-	}
+	});
 
 	diagram
 }

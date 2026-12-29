@@ -175,17 +175,23 @@ fn is_excluded_workspace_entry(relative: &str, file_type: FileType, prune_dirs: 
 		.split('/')
 		.filter(|component| !component.is_empty())
 		.peekable();
-	while let Some(component) = components.next() {
-		if component == ".DS_Store" {
-			return true;
-		}
-		let is_final_component = components.peek().is_none();
-		if prune_dirs
-			&& EXCLUDED_DIR_SET.contains(component)
-			&& (!is_final_component || file_type == FileType::Dir)
-		{
-			return true;
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match components.next() {
+		Some(component) => {
+			if component == ".DS_Store" {
+				return Some(std::ops::ControlFlow::Break(true));
+			}
+			let is_final_component = components.peek().is_none();
+			if prune_dirs
+				&& EXCLUDED_DIR_SET.contains(component)
+				&& (!is_final_component || file_type == FileType::Dir)
+			{
+				return Some(std::ops::ControlFlow::Break(true));
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -214,73 +220,82 @@ async fn run_list_workspace(
 ) -> Result<ListWorkspaceResult> {
 	let mut results = WorkspaceResults::default();
 	let mut unreadable_directories = Vec::new();
-	let mut fatal = None;
-	let mut tree = omp_xfs::walk::Tree::new(
+	let tree = omp_xfs::walk::Tree::new(
 		&omp_xfs::Fs::new(fs, &config.root),
 		&config.root,
 		&workspace_tree_options(&config),
 	)
 	.await
 	.map_err(task::walk_failure)?;
-	while let Some(event) = tree.next().await {
-		let prune = match event {
-			omp_xfs::walk::Event::Entry(entry) => {
-				let relative = String::from_utf8_lossy(entry.path);
-				let file_type = FileType::from(entry.file_type);
-				if is_excluded_workspace_entry(&relative, file_type, config.prune_excluded_dirs) {
-					true
-				} else {
-					if file_type == FileType::Dir {
-						if config.collect_agents_md && entry.depth == config.walk_max_depth {
-							probe_agents_md_at_walk_limit(entry.abs, &relative, entry.depth, &mut results);
-						}
-					} else if config.collect_agents_md
+	// Breaks with the error that ends the scan, if one does.
+	let scan_config = &config;
+	let fatal = omp_continuum::drive(
+		(tree, &mut results, &mut unreadable_directories),
+		move |(mut tree, results, unreadable_directories)| async move {
+			let config = scan_config;
+			let Some(event) = tree.next().await else {
+				return std::ops::ControlFlow::Break(None);
+			};
+			let prune = match event {
+				omp_xfs::walk::Event::Entry(entry) => {
+					let relative = String::from_utf8_lossy(entry.path);
+					let file_type = FileType::from(entry.file_type);
+					if is_excluded_workspace_entry(&relative, file_type, config.prune_excluded_dirs) {
+						true
+					} else {
+						if file_type == FileType::Dir {
+							if config.collect_agents_md && entry.depth == config.walk_max_depth {
+								probe_agents_md_at_walk_limit(entry.abs, &relative, entry.depth, results);
+							}
+						} else if config.collect_agents_md
 						&& entry.name() == AGENTS_MD_FILENAME.as_bytes()
 						// AGENTS.md directory depth: root AGENTS.md is depth 0, child dir
 						// AGENTS.md is depth 1, and so on. Only depths 1..=4 are surfaced.
 						&& (AGENTS_MD_MIN_DEPTH..=AGENTS_MD_MAX_DEPTH).contains(&(entry.depth - 1))
 						&& is_file_or_file_symlink(entry.abs, file_type)
-					{
-						results.insert_agents_md(relative.clone().into_owned());
+						{
+							results.insert_agents_md(relative.clone().into_owned());
+						}
+						if entry.depth <= config.max_depth {
+							results.insert_entry(GlobMatch {
+								path: relative.into_owned(),
+								file_type,
+								mtime: entry.mtime.map(GlobMatch::millis),
+								size: entry.size.map(|size| size as f64),
+							});
+						}
+						false
 					}
-					if entry.depth <= config.max_depth {
-						results.insert_entry(GlobMatch {
-							path: relative.into_owned(),
-							file_type,
-							mtime: entry.mtime.map(GlobMatch::millis),
-							size: entry.size.map(|size| size as f64),
+				},
+				omp_xfs::walk::Event::Error(error) => {
+					if config.report_directory_errors {
+						let relative = error
+							.path
+							.strip_prefix(&config.root)
+							.map_or_else(|_| error.path.to_string_lossy(), Path::to_string_lossy)
+							.replace('\\', "/");
+						if relative.is_empty() {
+							return std::ops::ControlFlow::Break(Some(Error::from_reason(format!(
+								"Native directory scan failed for {}: {}",
+								error.path.display(),
+								error.error
+							))));
+						}
+						unreadable_directories.push(WorkspaceDirectoryError {
+							path:    relative,
+							message: error.error.to_string(),
 						});
 					}
 					false
-				}
-			},
-			omp_xfs::walk::Event::Error(error) => {
-				if config.report_directory_errors {
-					let relative = error
-						.path
-						.strip_prefix(&config.root)
-						.map_or_else(|_| error.path.to_string_lossy(), Path::to_string_lossy)
-						.replace('\\', "/");
-					if relative.is_empty() {
-						fatal = Some(Error::from_reason(format!(
-							"Native directory scan failed for {}: {}",
-							error.path.display(),
-							error.error
-						)));
-						break;
-					}
-					unreadable_directories.push(WorkspaceDirectoryError {
-						path:    relative,
-						message: error.error.to_string(),
-					});
-				}
-				false
-			},
-		};
-		if prune {
-			tree.skip_dir();
-		}
-	}
+				},
+			};
+			if prune {
+				tree.skip_dir();
+			}
+			std::ops::ControlFlow::Continue((tree, results, unreadable_directories))
+		},
+	)
+	.await;
 	if let Some(err) = fatal {
 		return Err(err);
 	}

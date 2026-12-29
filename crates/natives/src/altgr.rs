@@ -188,9 +188,9 @@ mod win32 {
 	/// Text `vk` produces on layout `hkl` with exactly `modifiers` held.
 	fn translate_key(vk: u32, scan: u32, modifiers: &[u32], hkl: HKL) -> Option<String> {
 		let mut key_state = [0u8; 256];
-		for &modifier in modifiers {
+		IntoIterator::into_iter(modifiers).for_each(|&modifier| {
 			key_state[modifier as usize] = 0x80;
-		}
+		});
 		let mut buffer = [0u16; 8];
 		// SAFETY: `key_state` is the 256-byte array `ToUnicodeEx` reads,
 		// `buffer` is writable for the code units passed alongside it, and both
@@ -217,35 +217,35 @@ mod win32 {
 	/// reports.
 	pub(super) fn build_altgr_layer(hkl: HKL) -> AltGrLayer {
 		let mut layer = AltGrLayer::new();
-		for vk in 0x20..=0xfe_u32 {
+		(0x20..=0xfe_u32).for_each(|vk| {
 			// Skip Windows/menu keys and the sided modifiers: they have no text
 			// layer.
 			if (0x5b..=0x5f).contains(&vk) || (VK_LSHIFT..=VK_RMENU).contains(&vk) {
-				continue;
+				return;
 			}
 			// SAFETY: plain value arguments; `hkl` is a layout handle the system
 			// returned.
 			let scan = unsafe { MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC, hkl) };
 			if scan == 0 {
-				continue;
+				return;
 			}
 			let Some(base) = translate_key(vk, scan, &[], hkl)
 				.and_then(|base| base.chars().next())
 				.and_then(|first| first.to_lowercase().next())
 			else {
-				continue;
+				return;
 			};
-			for shift in [false, true] {
+			IntoIterator::into_iter([false, true]).for_each(|shift| {
 				let key = (u32::from(base), shift);
 				if layer.contains_key(&key) {
-					continue;
+					return;
 				}
 				let modifiers = if shift { ALT_GR_SHIFT } else { ALT_GR };
 				if let Some(produced) = translate_key(vk, scan, modifiers, hkl) {
 					layer.insert(key, produced);
 				}
-			}
-		}
+			});
+		});
 		layer
 	}
 

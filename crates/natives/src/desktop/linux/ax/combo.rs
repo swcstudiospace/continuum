@@ -162,53 +162,65 @@ impl AtSpiAx {
 			return Err(failure("option limit exceeded"));
 		}
 		let mut options = Vec::new();
-		for _ in 0..OPTION_DEPTH {
-			let mut lists = Vec::new();
-			let find_selection = chosen.is_none();
-			let mut entries =
-				futures::stream::iter(pending.into_iter().filter(|object| !object.is_null()))
-					.map(|object| async move {
-						let proxy = object
-							.as_accessible_proxy(&self.connection)
-							.await
-							.map_err(failure)?;
-						let role = proxy.get_role().await.map_err(failure)?;
-						if !option_role(role) && !list_role(role) {
-							return Ok((None, None, Vec::new()));
-						}
-						let children = proxy.get_children().await.map_err(failure)?;
-						if option_role(role) && children.is_empty() {
-							let title = proxy.name().await.map_err(failure)?;
-							drop(proxy);
-							return Ok((Some(ComboOption { object, title }), None, children));
-						}
-						let selection = if find_selection
-							&& has_interface(&proxy, atspi::Interface::Selection).await?
-						{
+		let _ = omp_continuum::each_async(
+			0..OPTION_DEPTH,
+			async |_| -> CoreResult<std::ops::ControlFlow<()>> {
+				let mut lists = Vec::new();
+				let find_selection = chosen.is_none();
+				let entries = futures::stream::iter(
+					std::mem::take(&mut pending)
+						.into_iter()
+						.filter(|object| !object.is_null()),
+				)
+				.map(|object| async move {
+					let proxy = object
+						.as_accessible_proxy(&self.connection)
+						.await
+						.map_err(failure)?;
+					let role = proxy.get_role().await.map_err(failure)?;
+					if !option_role(role) && !list_role(role) {
+						return Ok((None, None, Vec::new()));
+					}
+					let children = proxy.get_children().await.map_err(failure)?;
+					if option_role(role) && children.is_empty() {
+						let title = proxy.name().await.map_err(failure)?;
+						drop(proxy);
+						return Ok((Some(ComboOption { object, title }), None, children));
+					}
+					let selection =
+						if find_selection && has_interface(&proxy, atspi::Interface::Selection).await? {
 							Some(object.clone())
 						} else {
 							None
 						};
-						Ok::<_, DesktopError>((None, selection, children))
+					Ok::<_, DesktopError>((None, selection, children))
+				})
+				.buffered(OPTION_READS);
+				entries
+					.try_for_each(|(option, selection, children)| {
+						futures::future::ready((|| -> CoreResult<()> {
+							if let Some(option) = option {
+								if options.len() >= OPTION_LIMIT {
+									return Err(failure("option limit exceeded"));
+								}
+								options.push(option);
+							}
+							if chosen.is_none() {
+								chosen = selection;
+							}
+							if lists.len() + children.len() > OPTION_LIMIT {
+								return Err(failure("option limit exceeded"));
+							}
+							lists.extend(children);
+							Ok(())
+						})())
 					})
-					.buffered(OPTION_READS);
-			while let Some((option, selection, children)) = entries.try_next().await? {
-				if let Some(option) = option {
-					if options.len() >= OPTION_LIMIT {
-						return Err(failure("option limit exceeded"));
-					}
-					options.push(option);
-				}
-				if chosen.is_none() {
-					chosen = selection;
-				}
-				if lists.len() + children.len() > OPTION_LIMIT {
-					return Err(failure("option limit exceeded"));
-				}
-				lists.extend(children);
-			}
-			pending = lists;
-		}
+					.await?;
+				pending = lists;
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)
+		.await?;
 		Ok(Options { options, chosen })
 	}
 
@@ -231,17 +243,22 @@ impl AtSpiAx {
 		let count = selection.n_selected_children().await.map_err(failure)?;
 		let mut titles = Vec::new();
 		// One chosen option is the only answer that confirms a choice.
-		for index in 0..count.clamp(0, 8) {
-			let child = selection.get_selected_child(index).await.map_err(failure)?;
-			if child.is_null() {
-				continue;
-			}
-			let proxy = child
-				.into_accessible_proxy(&self.connection)
-				.await
-				.map_err(failure)?;
-			titles.push(proxy.name().await.map_err(failure)?);
-		}
+		let _ = omp_continuum::each_async(
+			0..count.clamp(0, 8),
+			async |index| -> CoreResult<std::ops::ControlFlow<()>> {
+				let child = selection.get_selected_child(index).await.map_err(failure)?;
+				if child.is_null() {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let proxy = child
+					.into_accessible_proxy(&self.connection)
+					.await
+					.map_err(failure)?;
+				titles.push(proxy.name().await.map_err(failure)?);
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)
+		.await?;
 		Ok(titles)
 	}
 
@@ -311,10 +328,10 @@ impl AtSpiAx {
 			return Err(failure(format!("the app refused to choose {value:?}")));
 		}
 		let deadline = tokio::time::Instant::now() + CHOICE_WAIT;
-		loop {
+		omp_continuum::unfold_async(async || -> CoreResult<std::ops::ControlFlow<()>> {
 			let now = self.chosen_titles(&chosen).await?;
 			if now == [value] {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			if tokio::time::Instant::now() >= deadline {
 				let shown = if now.is_empty() {
@@ -330,7 +347,9 @@ impl AtSpiAx {
 				)));
 			}
 			tokio::time::sleep(POLL_INTERVAL).await;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.await
 	}
 
 	/// The refusal of a press that would open `combo`'s list, which takes the

@@ -38,20 +38,24 @@ pub fn reserve_spot_in_grid(
 	mut requested: GridCoord,
 ) -> GridCoord {
 	let direction = graph.config.direction;
-	while graph.grid.contains_key(&requested) {
+	omp_continuum::unfold(|| {
+		if !(graph.grid.contains_key(&requested)) {
+			return Some(());
+		}
 		match direction {
 			LayoutDirection::LR => requested.y += 4,
 			LayoutDirection::TD => requested.x += 4,
 		}
-	}
+		None
+	});
 
-	for dx in 0..3 {
-		for dy in 0..3 {
+	(0..3).for_each(|dx| {
+		(0..3).for_each(|dy| {
 			graph
 				.grid
 				.insert(GridCoord::new(requested.x + dx, requested.y + dy), node);
-		}
-	}
+		});
+	});
 	if let Some(ascii_node) = graph.nodes.get_mut(node) {
 		ascii_node.grid_coord = Some(requested);
 	}
@@ -73,24 +77,33 @@ pub fn set_column_width(graph: &mut AsciiGraph, node: NodeId) {
 		});
 	let needs_subgraph_overhead = has_incoming_edge_from_outside_subgraph(graph, node);
 
-	for (offset, width) in dimensions.grid_columns.into_iter().enumerate() {
-		// A center column needs a cell of its own, or a port lands on the corner.
-		let width = if offset == 1 { width.max(1) } else { width };
-		let coordinate = grid_coord.x + offset as i32;
-		graph
-			.column_width
-			.entry(coordinate)
-			.and_modify(|current| *current = (*current).max(width))
-			.or_insert(width);
-	}
-	for (offset, height) in dimensions.grid_rows.into_iter().enumerate() {
-		let coordinate = grid_coord.y + offset as i32;
-		graph
-			.row_height
-			.entry(coordinate)
-			.and_modify(|current| *current = (*current).max(height))
-			.or_insert(height);
-	}
+	dimensions
+		.grid_columns
+		.into_iter()
+		.enumerate()
+		.for_each(|(offset, width)| {
+			// A center column needs a cell of its own, or a port lands on the
+			// corner.
+			let width = if offset == 1 { width.max(1) } else { width };
+			let coordinate = grid_coord.x + offset as i32;
+			graph
+				.column_width
+				.entry(coordinate)
+				.and_modify(|current| *current = (*current).max(width))
+				.or_insert(width);
+		});
+	dimensions
+		.grid_rows
+		.into_iter()
+		.enumerate()
+		.for_each(|(offset, height)| {
+			let coordinate = grid_coord.y + offset as i32;
+			graph
+				.row_height
+				.entry(coordinate)
+				.and_modify(|current| *current = (*current).max(height))
+				.or_insert(height);
+		});
 
 	if grid_coord.x > 0 {
 		let padding = graph.config.padding_x;
@@ -112,7 +125,7 @@ pub fn set_column_width(graph: &mut AsciiGraph, node: NodeId) {
 
 /// Add default dimensions for grid cells introduced only by an edge path.
 pub fn increase_grid_size_for_path(graph: &mut AsciiGraph, path: &[GridCoord]) {
-	for coordinate in path {
+	IntoIterator::into_iter(path).for_each(|coordinate| {
 		graph
 			.column_width
 			.entry(coordinate.x)
@@ -121,32 +134,42 @@ pub fn increase_grid_size_for_path(graph: &mut AsciiGraph, path: &[GridCoord]) {
 			.row_height
 			.entry(coordinate.y)
 			.or_insert_with(|| graph.config.padding_y.div_euclid(2));
-	}
+	});
 }
 
 /// Return the deepest subgraph that directly or transitively contains a node.
 pub fn get_node_subgraph(graph: &AsciiGraph, node: NodeId) -> Option<SubgraphId> {
 	let mut innermost = None;
-	for (subgraph_id, subgraph) in graph.subgraphs.iter().enumerate() {
-		if subgraph.nodes.contains(&node)
-			&& innermost.is_none_or(|current| is_ancestor_or_self(graph, current, subgraph_id))
-		{
-			innermost = Some(subgraph_id);
-		}
-	}
+	graph
+		.subgraphs
+		.iter()
+		.enumerate()
+		.for_each(|(subgraph_id, subgraph)| {
+			if subgraph.nodes.contains(&node)
+				&& innermost.is_none_or(|current| is_ancestor_or_self(graph, current, subgraph_id))
+			{
+				innermost = Some(subgraph_id);
+			}
+		});
 	innermost
 }
 
 fn is_ancestor_or_self(graph: &AsciiGraph, candidate: SubgraphId, target: SubgraphId) -> bool {
 	let mut current = Some(target);
-	while let Some(subgraph_id) = current {
-		if subgraph_id == candidate {
-			return true;
-		}
-		current = graph
-			.subgraphs
-			.get(subgraph_id)
-			.and_then(|subgraph| subgraph.parent);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match current {
+		Some(subgraph_id) => {
+			if subgraph_id == candidate {
+				return Some(std::ops::ControlFlow::Break(true));
+			}
+			current = graph
+				.subgraphs
+				.get(subgraph_id)
+				.and_then(|subgraph| subgraph.parent);
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -178,24 +201,28 @@ fn has_incoming_edge_from_outside_subgraph(graph: &AsciiGraph, node: NodeId) -> 
 	else {
 		return true;
 	};
-	for &other_node in &graph.subgraphs[node_subgraph].nodes {
-		if other_node == node {
-			continue;
-		}
-		let Some(other_y) = graph
-			.nodes
-			.get(other_node)
-			.and_then(|other| other.grid_coord)
-			.map(|coord| coord.y)
-		else {
-			continue;
-		};
-		let other_has_external_edge = graph.edges.iter().any(|edge| {
-			edge.to == other_node && get_node_subgraph(graph, edge.from) != Some(node_subgraph)
-		});
-		if other_has_external_edge && other_y < node_y {
-			return false;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&graph.subgraphs[node_subgraph].nodes).try_for_each(|&other_node| {
+			if other_node == node {
+				return std::ops::ControlFlow::Continue(());
+			}
+			let Some(other_y) = graph
+				.nodes
+				.get(other_node)
+				.and_then(|other| other.grid_coord)
+				.map(|coord| coord.y)
+			else {
+				return std::ops::ControlFlow::Continue(());
+			};
+			let other_has_external_edge = graph.edges.iter().any(|edge| {
+				edge.to == other_node && get_node_subgraph(graph, edge.from) != Some(node_subgraph)
+			});
+			if other_has_external_edge && other_y < node_y {
+				return std::ops::ControlFlow::Break(false);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	true
 }
@@ -208,17 +235,17 @@ fn calculate_subgraph_bounding_box(graph: &mut AsciiGraph, subgraph_id: Subgraph
 		return;
 	}
 	let children = subgraph.children.clone();
-	for child in &children {
+	IntoIterator::into_iter(&children).for_each(|child| {
 		calculate_subgraph_bounding_box(graph, *child);
-	}
+	});
 
 	let mut min_x = 1_000_000;
 	let mut min_y = 1_000_000;
 	let mut max_x = -1_000_000;
 	let mut max_y = -1_000_000;
-	for child in children {
+	IntoIterator::into_iter(children).for_each(|child| {
 		let Some(child) = graph.subgraphs.get(child) else {
-			continue;
+			return;
 		};
 		if !child.nodes.is_empty() {
 			min_x = min_x.min(child.min_x);
@@ -226,21 +253,21 @@ fn calculate_subgraph_bounding_box(graph: &mut AsciiGraph, subgraph_id: Subgraph
 			max_x = max_x.max(child.max_x);
 			max_y = max_y.max(child.max_y);
 		}
-	}
+	});
 
 	let nodes = graph.subgraphs[subgraph_id].nodes.clone();
-	for node in nodes {
+	IntoIterator::into_iter(nodes).for_each(|node| {
 		let Some(node) = graph.nodes.get(node) else {
-			continue;
+			return;
 		};
 		let (Some(coordinate), Some(drawing)) = (node.drawing_coord, node.drawing.as_ref()) else {
-			continue;
+			return;
 		};
 		min_x = min_x.min(coordinate.x);
 		min_y = min_y.min(coordinate.y);
 		max_x = max_x.max(coordinate.x + drawing.width() - 1);
 		max_y = max_y.max(coordinate.y + drawing.height() - 1);
-	}
+	});
 
 	let subgraph_padding = 2;
 	let subgraph_label_space = 2;
@@ -261,8 +288,8 @@ fn ensure_subgraph_spacing(graph: &mut AsciiGraph) {
 		})
 		.collect();
 	let minimum_spacing = 1;
-	for (position, &left_id) in roots.iter().enumerate() {
-		for &right_id in &roots[position + 1..] {
+	roots.iter().enumerate().for_each(|(position, &left_id)| {
+		IntoIterator::into_iter(&roots[position + 1..]).for_each(|&right_id| {
 			let [left, right] = graph
 				.subgraphs
 				.get_disjoint_mut([left_id, right_id])
@@ -282,15 +309,15 @@ fn ensure_subgraph_spacing(graph: &mut AsciiGraph) {
 					left.min_x = right.max_x + minimum_spacing + 1;
 				}
 			}
-		}
-	}
+		});
+	});
 }
 
 /// Compute every subgraph's drawing-space bounding box and root spacing.
 pub fn calculate_subgraph_bounding_boxes(graph: &mut AsciiGraph) {
-	for subgraph_id in 0..graph.subgraphs.len() {
+	(0..graph.subgraphs.len()).for_each(|subgraph_id| {
 		calculate_subgraph_bounding_box(graph, subgraph_id);
-	}
+	});
 	ensure_subgraph_spacing(graph);
 }
 
@@ -315,18 +342,18 @@ pub fn offset_drawing_for_subgraphs(graph: &mut AsciiGraph) {
 
 	graph.offset_x = offset_x;
 	graph.offset_y = offset_y;
-	for subgraph in &mut graph.subgraphs {
+	IntoIterator::into_iter(&mut graph.subgraphs).for_each(|subgraph| {
 		subgraph.min_x += offset_x;
 		subgraph.min_y += offset_y;
 		subgraph.max_x += offset_x;
 		subgraph.max_y += offset_y;
-	}
-	for node in &mut graph.nodes {
+	});
+	IntoIterator::into_iter(&mut graph.nodes).for_each(|node| {
 		if let Some(coordinate) = &mut node.drawing_coord {
 			coordinate.x += offset_x;
 			coordinate.y += offset_y;
 		}
-	}
+	});
 	graph
 		.canvas
 		.ensure_size(graph.canvas.width() + offset_x, graph.canvas.height() + offset_y);
@@ -356,8 +383,8 @@ pub fn create_mapping(graph: &mut AsciiGraph) {
 	// again below when no route uses it.
 	let corridor = if repeats.contains(&true) { 4 } else { 0 };
 	let layering = layering::layer(graph);
-	for row in &layering.order {
-		for &node in row {
+	IntoIterator::into_iter(&layering.order).for_each(|row| {
+		IntoIterator::into_iter(row).for_each(|&node| {
 			let (level, position) =
 				(layering.rank[node] as i32 * 4, layering.slot[node] as i32 * 4 + corridor);
 			let requested = match direction {
@@ -365,23 +392,23 @@ pub fn create_mapping(graph: &mut AsciiGraph) {
 				LayoutDirection::TD => GridCoord::new(position, level),
 			};
 			reserve_spot_in_grid(graph, node, requested);
-		}
-	}
+		});
+	});
 
-	for node in 0..graph.nodes.len() {
+	(0..graph.nodes.len()).for_each(|node| {
 		set_column_width(graph, node);
-	}
+	});
 	bundling::analyze_edge_bundles(graph);
 	bundling::process_bundles(graph);
 	let first_pass = (0..graph.edges.len()).filter(|&edge| !repeats[edge]);
 	let second_pass = (0..graph.edges.len()).filter(|&edge| repeats[edge]);
-	for edge in first_pass.chain(second_pass) {
+	IntoIterator::into_iter(first_pass.chain(second_pass)).for_each(|edge| {
 		let already_routed_bundle =
 			graph.edges[edge].bundle.is_some() && !graph.edges[edge].path.is_empty();
 		if !already_routed_bundle {
 			routing::determine_path(graph, edge);
 		}
-	}
+	});
 	routing::straighten_routes(graph);
 	if corridor > 0 {
 		let cross = |coord: &GridCoord| match direction {
@@ -402,23 +429,27 @@ pub fn create_mapping(graph: &mut AsciiGraph) {
 		}
 	}
 	// Label placement widens columns, so it keeps declaration order.
-	for edge in 0..graph.edges.len() {
+	(0..graph.edges.len()).for_each(|edge| {
 		let path = graph.edges[edge].path.clone();
 		increase_grid_size_for_path(graph, &path);
 		routing::determine_label_line(graph, edge);
-	}
+	});
 
-	for node in 0..graph.nodes.len() {
+	(0..graph.nodes.len()).for_each(|node| {
 		if let Some(grid_coordinate) = graph.nodes[node].grid_coord {
 			graph.nodes[node].drawing_coord = Some(grid_to_drawing_coord(graph, grid_coordinate));
 		}
-	}
+	});
 	let drawings: Vec<_> = (0..graph.nodes.len())
 		.map(|node| draw::draw_node(graph, node))
 		.collect();
-	for (node, drawing) in graph.nodes.iter_mut().zip(drawings) {
-		node.drawing = Some(drawing);
-	}
+	graph
+		.nodes
+		.iter_mut()
+		.zip(drawings)
+		.for_each(|(node, drawing)| {
+			node.drawing = Some(drawing);
+		});
 
 	graph.size_canvases_to_grid();
 	calculate_subgraph_bounding_boxes(graph);

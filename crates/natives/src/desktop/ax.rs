@@ -509,13 +509,15 @@ impl AxRegistry {
 	/// Drops expired refs. An identity a newer ref took over keeps pointing at
 	/// that one.
 	fn evict(&mut self, mut expired: impl FnMut(&Registered) -> bool) {
-		for (id, entry) in self.entries.extract_if(|_, entry| expired(entry)) {
-			if let Some(target_refs) = self.refs.get_mut(&entry.target_key)
-				&& target_refs.get(&entry.handle) == Some(&id)
-			{
-				target_refs.remove(&entry.handle);
-			}
-		}
+		IntoIterator::into_iter(self.entries.extract_if(|_, entry| expired(entry))).for_each(
+			|(id, entry)| {
+				if let Some(target_refs) = self.refs.get_mut(&entry.target_key)
+					&& target_refs.get(&entry.handle) == Some(&id)
+				{
+					target_refs.remove(&entry.handle);
+				}
+			},
+		);
 	}
 
 	/// A structural read stages refs separately from live action handles until
@@ -560,17 +562,20 @@ impl AxRegistry {
 	}
 
 	fn trim_to(&mut self, cap: usize) {
-		while self.entries.len() > cap {
-			let mut target_sizes: HashMap<&str, usize> = HashMap::new();
-			for entry in self.entries.values() {
-				*target_sizes.entry(&entry.target_key).or_default() += 1;
+		omp_continuum::unfold(|| {
+			if self.entries.len() <= cap {
+				return Some(());
 			}
+			let mut target_sizes: HashMap<&str, usize> = HashMap::new();
+			self.entries.values().for_each(|entry| {
+				*target_sizes.entry(&entry.target_key).or_default() += 1;
+			});
 			let Some(target) = target_sizes
 				.into_iter()
 				.max_by_key(|(_, count)| *count)
 				.map(|(target, _)| target.to_string())
 			else {
-				break;
+				return Some(());
 			};
 			let Some(oldest) = self
 				.entries
@@ -579,10 +584,11 @@ impl AxRegistry {
 				.map(|entry| entry.generation)
 				.min()
 			else {
-				break;
+				return Some(());
 			};
 			self.evict(|entry| entry.target_key == target && entry.generation == oldest);
-		}
+			None
+		});
 	}
 }
 
@@ -940,14 +946,18 @@ fn walk_raw_with(
 		Writable::Unmarked
 	};
 	let mut children = Vec::new();
-	for child in child_handles {
-		if let Some(child) = walk_raw_with(backend, child, depth + 1, in_web, state, read)? {
-			children.push(child);
-		}
-		if state.truncated && state.visited >= state.max_nodes {
-			break;
-		}
-	}
+	let _ = omp_continuum::try_each(
+		IntoIterator::into_iter(child_handles),
+		|child| -> CoreResult<std::ops::ControlFlow<_>> {
+			if let Some(child) = walk_raw_with(backend, child, depth + 1, in_web, state, read)? {
+				children.push(child);
+			}
+			if state.truncated && state.visited >= state.max_nodes {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)?;
 	// Asked for its actions, a Contacts group can replace its children: the
 	// ones listed above are read first.
 	if state.extras != WalkExtras::None {
@@ -1102,14 +1112,12 @@ fn push_quoted(line: &mut String, text: &str, reference: &str, accessor: &str) {
 fn text_preview(line: &mut String, text: &str) {
 	line.push('"');
 	let mut chars = text.chars();
-	for ch in chars.by_ref().take(80) {
-		match ch {
-			'\\' => line.push_str("\\\\"),
-			'"' => line.push_str("\\\""),
-			'\n' => line.push(' '),
-			ch => line.push(ch),
-		}
-	}
+	IntoIterator::into_iter(chars.by_ref().take(80)).for_each(|ch| match ch {
+		'\\' => line.push_str("\\\\"),
+		'"' => line.push_str("\\\""),
+		'\n' => line.push(' '),
+		ch => line.push(ch),
+	});
 	if chars.next().is_some() {
 		line.push('…');
 	}
@@ -1128,19 +1136,17 @@ pub(super) fn push_quoted_label(line: &mut String, text: &str) {
 
 pub(super) fn push_quoted_chars(line: &mut String, text: &str, shown: usize) {
 	line.push('"');
-	for ch in text.chars().take(shown) {
-		match ch {
-			'"' => line.push_str("\\\""),
-			'\\' => line.push_str("\\\\"),
-			'\n' => line.push_str("\\n"),
-			'\r' => line.push_str("\\r"),
-			'\t' => line.push_str("\\t"),
-			ch if ch.is_control() => {
-				let _ = write!(line, "\\u{:04x}", u32::from(ch));
-			},
-			ch => line.push(ch),
-		}
-	}
+	text.chars().take(shown).for_each(|ch| match ch {
+		'"' => line.push_str("\\\""),
+		'\\' => line.push_str("\\\\"),
+		'\n' => line.push_str("\\n"),
+		'\r' => line.push_str("\\r"),
+		'\t' => line.push_str("\\t"),
+		ch if ch.is_control() => {
+			let _ = write!(line, "\\u{:04x}", u32::from(ch));
+		},
+		ch => line.push(ch),
+	});
 	line.push('"');
 }
 
@@ -1204,12 +1210,12 @@ pub(super) fn real_reached(target: f64, read: f64) -> bool {
 fn grouped(count: usize) -> String {
 	let digits = count.to_string();
 	let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-	for (index, digit) in digits.chars().enumerate() {
+	digits.chars().enumerate().for_each(|(index, digit)| {
 		if index > 0 && (digits.len() - index).is_multiple_of(3) {
 			out.push(',');
 		}
 		out.push(digit);
-	}
+	});
 	out
 }
 
@@ -1258,11 +1264,14 @@ fn performable_name(action: &str) -> Option<String> {
 /// The names `perform()` takes, each once in the element's order.
 pub(crate) fn performable_names(actions: &[String]) -> Vec<String> {
 	let mut names = Vec::new();
-	for name in actions.iter().filter_map(|action| performable_name(action)) {
-		if !names.contains(&name) {
-			names.push(name);
-		}
-	}
+	actions
+		.iter()
+		.filter_map(|action| performable_name(action))
+		.for_each(|name| {
+			if !names.contains(&name) {
+				names.push(name);
+			}
+		});
 	names
 }
 
@@ -1396,7 +1405,7 @@ fn format_tree(
 		text.push_str(" (minimized)");
 	}
 	*nodes += 1;
-	for child in node.children {
+	IntoIterator::into_iter(node.children).for_each(|child| {
 		format_tree(
 			child,
 			depth + 1,
@@ -1410,7 +1419,7 @@ fn format_tree(
 			text,
 			nodes,
 		);
-	}
+	});
 }
 
 /// One element's line as `ax()` prints it, without its indent.
@@ -1612,62 +1621,79 @@ pub(super) fn structural_read(
 		.into_iter()
 		.map(|node| (node, None, 0))
 		.collect::<Vec<_>>();
-	while let Some((node, parent, index)) = stack.pop() {
-		control::check()?;
-		if !node.handle.identified() {
-			return Err(DesktopError::unsupported(
-				"structural AX diff requires stable native element identities; use ax() for this \
-				 window",
-			));
-		}
-		let focused = if parent.is_none() {
-			matches!(window.state, RootState::Visible { focused: true })
-		} else {
-			focus.holds(backend, &node.handle, &node.props)
-		};
-		#[cfg(any(not(target_os = "windows"), test))]
-		let selected = node.props.selected;
-		#[cfg(target_os = "windows")]
-		let selected = match &node.handle {
-			AxHandle::Uia(el, _) => el
-				.get_pattern::<uiautomation::patterns::UISelectionItemPattern>()
-				.and_then(|pattern| pattern.is_selected())
-				.ok(),
-			#[cfg(test)]
-			_ => selected,
-		};
-		let reference =
-			identities.register(backend, registry, &window.id, generation, node.handle, &node.props);
-		let at = nodes.len();
-		let parent_ref = parent.map(|p: usize| nodes[p].ref_.clone());
-		let mut props = node.props;
-		// Action order depends on the provider, not the available operations.
-		props.actions.sort_unstable();
-		props.actions.dedup();
-		nodes.push(AxDeltaNode {
-			ref_: reference,
-			parent_ref,
-			index,
-			role: props.role,
-			native_role: props.native_role,
-			title: props.title,
-			description: props.description,
-			value: props.value,
-			url: props.url,
-			selected,
-			enabled: props.enabled,
-			focused,
-			actions: props.actions,
-			child_count: props.child_count,
-		});
-		stack.extend(
-			node
-				.children
-				.into_iter()
-				.enumerate()
-				.rev()
-				.map(|(index, child)| (child, Some(at), index as u32)),
-		);
+	if omp_continuum::try_unfold(
+		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match stack.pop() {
+				Some((node, parent, index)) => {
+					control::check()?;
+					if !node.handle.identified() {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
+					}
+					let focused = if parent.is_none() {
+						matches!(window.state, RootState::Visible { focused: true })
+					} else {
+						focus.holds(backend, &node.handle, &node.props)
+					};
+					#[cfg(any(not(target_os = "windows"), test))]
+					let selected = node.props.selected;
+					#[cfg(target_os = "windows")]
+					let selected = match &node.handle {
+						AxHandle::Uia(el, _) => el
+							.get_pattern::<uiautomation::patterns::UISelectionItemPattern>()
+							.and_then(|pattern| pattern.is_selected())
+							.ok(),
+						#[cfg(test)]
+						_ => selected,
+					};
+					let reference = identities.register(
+						backend,
+						registry,
+						&window.id,
+						generation,
+						node.handle,
+						&node.props,
+					);
+					let at = nodes.len();
+					let parent_ref = parent.map(|p: usize| nodes[p].ref_.clone());
+					let mut props = node.props;
+					// Action order depends on the provider, not the available
+					// operations.
+					props.actions.sort_unstable();
+					props.actions.dedup();
+					nodes.push(AxDeltaNode {
+						ref_: reference,
+						parent_ref,
+						index,
+						role: props.role,
+						native_role: props.native_role,
+						title: props.title,
+						description: props.description,
+						value: props.value,
+						url: props.url,
+						selected,
+						enabled: props.enabled,
+						focused,
+						actions: props.actions,
+						child_count: props.child_count,
+					});
+					stack.extend(
+						node
+							.children
+							.into_iter()
+							.enumerate()
+							.rev()
+							.map(|(index, child)| (child, Some(at), index as u32)),
+					);
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? == std::ops::ControlFlow::Break(())
+	{
+		return Err(DesktopError::unsupported(
+			"structural AX diff requires stable native element identities; use ax() for this window",
+		));
 	}
 	if complete {
 		registry.end_snapshot(&window.id, generation);
@@ -1737,37 +1763,45 @@ pub(super) fn query(
 	let limit = query.limit.unwrap_or(100).min(5_000) as usize;
 	let mut matched = Vec::new();
 	let mut stack = vec![tree];
-	while let Some(node) = stack.pop() {
-		stack.extend(node.children.into_iter().rev());
-		let contains = |actual: Option<&str>, expected: Option<&String>| {
-			expected
-				.is_none_or(|needle| actual.is_some_and(|text| text.to_lowercase().contains(needle)))
-		};
-		if role.as_deref().is_none_or(|role| {
-			matches_role(&node.props, role, compact_role.as_deref().unwrap_or(role))
-		}) && contains(label(&node.props), title.as_ref())
-			&& contains(node.props.value.as_deref(), value.as_ref())
-		{
-			matched.push((node.handle, node.props));
-			if matched.len() >= limit {
-				break;
+	omp_continuum::unfold(|| match stack.pop() {
+		Some(node) => {
+			stack.extend(node.children.into_iter().rev());
+			let contains = |actual: Option<&str>, expected: Option<&String>| {
+				expected
+					.is_none_or(|needle| actual.is_some_and(|text| text.to_lowercase().contains(needle)))
+			};
+			if role.as_deref().is_none_or(|role| {
+				matches_role(&node.props, role, compact_role.as_deref().unwrap_or(role))
+			}) && contains(label(&node.props), title.as_ref())
+				&& contains(node.props.value.as_deref(), value.as_ref())
+			{
+				matched.push((node.handle, node.props));
+				if matched.len() >= limit {
+					return Some(());
+				}
 			}
-		}
-	}
+			None
+		},
+		_ => Some(()),
+	});
 	// As in a walk, a match's actions are read after those of the matches
 	// inside it, which the app may replace in answering.
-	for (handle, props) in matched.iter_mut().rev() {
-		control::check()?;
-		backend.read_actions(handle, props)?;
-	}
+	matched
+		.iter_mut()
+		.rev()
+		.try_for_each(|(handle, props)| -> CoreResult<()> {
+			control::check()?;
+			backend.read_actions(handle, props)?;
+			Ok(())
+		})?;
 	let mut focus = AppFocus::default();
 	let mut result = Vec::with_capacity(matched.len());
-	for (handle, mut props) in matched {
+	IntoIterator::into_iter(matched).for_each(|(handle, mut props)| {
 		props.focused =
 			!matches!(window.state, RootState::Minimized) && focus.holds(backend, &handle, &props);
 		let reference = identities.register(backend, registry, target, generation, handle, &props);
 		result.push(node_to_napi(reference, props));
-	}
+	});
 	registry.remember_root(window);
 	found.nodes = result;
 	Ok(found)
@@ -1854,14 +1888,18 @@ impl ReadIdentities {
 		let mut seen = HashSet::new();
 		let mut shared = HashSet::new();
 		let mut stack: Vec<_> = tree.into_iter().collect();
-		while let Some(node) = stack.pop() {
-			stack.extend(&node.children);
-			if let Some(identity) = node.props.identity
-				&& !seen.insert(identity)
-			{
-				shared.insert(identity);
-			}
-		}
+		omp_continuum::unfold(|| match stack.pop() {
+			Some(node) => {
+				stack.extend(&node.children);
+				if let Some(identity) = node.props.identity
+					&& !seen.insert(identity)
+				{
+					shared.insert(identity);
+				}
+				None
+			},
+			_ => Some(()),
+		});
 		let whole = state.whole(root);
 		let rows = match (tree, &whole) {
 			(Some(tree), Some(walk)) => row_places(tree, walk),
@@ -1911,9 +1949,10 @@ fn row_print(row: &WalkNode) -> Option<u64> {
 	fn add(node: &WalkNode, depth: u32, hasher: &mut DefaultHasher) -> Option<()> {
 		depth.hash(hasher);
 		node.props.identity?.hash(hasher);
-		for child in &node.children {
+		IntoIterator::into_iter(&node.children).try_for_each(|child| -> Option<()> {
 			add(child, depth + 1, hasher)?;
-		}
+			Some(())
+		})?;
 		Some(())
 	}
 	let mut hasher = DefaultHasher::new();
@@ -1925,12 +1964,16 @@ fn row_print(row: &WalkNode) -> Option<u64> {
 fn rows_of(tree: &WalkNode) -> Vec<(&WalkNode, Option<u64>)> {
 	let mut rows = Vec::new();
 	let mut stack = vec![tree];
-	while let Some(node) = stack.pop() {
-		if node.props.role == ROW {
-			rows.push((node, row_print(node)));
-		}
-		stack.extend(node.children.iter().rev());
-	}
+	omp_continuum::unfold(|| match stack.pop() {
+		Some(node) => {
+			if node.props.role == ROW {
+				rows.push((node, row_print(node)));
+			}
+			stack.extend(node.children.iter().rev());
+			None
+		},
+		_ => Some(()),
+	});
 	rows
 }
 
@@ -1940,23 +1983,36 @@ fn row_reading(row: &WalkNode) -> String {
 	let mut text = String::new();
 	let mut stack = vec![row];
 	let mut fields = 0;
-	while let Some(node) = stack.pop() {
-		stack.extend(node.children.iter().rev());
-		for field in [label(&node.props), node.props.value.as_deref()]
-			.into_iter()
-			.flatten()
-			.filter(|field| !field.is_empty())
-		{
-			if fields == ROW_FIELDS {
-				text.push_str(", …");
-				return text;
+	if omp_continuum::unfold(|| match stack.pop() {
+		Some(node) => {
+			stack.extend(node.children.iter().rev());
+			if IntoIterator::into_iter(
+				[label(&node.props), node.props.value.as_deref()]
+					.into_iter()
+					.flatten()
+					.filter(|field| !field.is_empty()),
+			)
+			.try_for_each(|field| {
+				if fields == ROW_FIELDS {
+					text.push_str(", …");
+					return std::ops::ControlFlow::Break(());
+				}
+				if fields > 0 {
+					text.push_str(", ");
+				}
+				push_quoted_label(&mut text, field);
+				fields += 1;
+				std::ops::ControlFlow::Continue(())
+			}) == std::ops::ControlFlow::Break(())
+			{
+				return Some(std::ops::ControlFlow::Break(()));
 			}
-			if fields > 0 {
-				text.push_str(", ");
-			}
-			push_quoted_label(&mut text, field);
-			fields += 1;
-		}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return text;
 	}
 	text
 }
@@ -1984,24 +2040,27 @@ fn row_places(tree: &WalkNode, walk: &WholeWalk) -> HashMap<AxHandle, RowProof> 
 				text: row.1.clone(),
 			});
 		}
-		for (index, child) in node.children.iter().enumerate() {
+		node.children.iter().enumerate().for_each(|(index, child)| {
 			path.push(index);
 			place(child, path, row, walk, places);
 			path.pop();
-		}
+		});
 	}
 	let rows = rows_of(tree);
 	let mut counts: HashMap<u64, u32> = HashMap::new();
-	for print in rows.iter().filter_map(|(_, print)| *print) {
-		*counts.entry(print).or_default() += 1;
-	}
+	rows
+		.iter()
+		.filter_map(|(_, print)| *print)
+		.for_each(|print| {
+			*counts.entry(print).or_default() += 1;
+		});
 	let mut places = HashMap::new();
-	for (row, print) in rows {
+	IntoIterator::into_iter(rows).for_each(|(row, print)| {
 		if let Some(print) = print.filter(|print| counts[print] == 1) {
 			let text = row_reading(row).into();
 			place(row, &mut Vec::new(), &(print, text), walk, &mut places);
 		}
-	}
+	});
 	places
 }
 
@@ -2137,12 +2196,16 @@ pub fn refind_in(
 	};
 	let mut matches = Vec::new();
 	let mut stack: Vec<_> = tree.into_iter().collect();
-	while let Some(node) = stack.pop() {
-		stack.extend(node.children);
-		if node.props.identity == Some(proof.identity) {
-			matches.push((node.handle, node.props));
-		}
-	}
+	omp_continuum::unfold(|| match stack.pop() {
+		Some(node) => {
+			stack.extend(node.children);
+			if node.props.identity == Some(proof.identity) {
+				matches.push((node.handle, node.props));
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	let Ok([(handle, props)]) = <[_; 1]>::try_from(matches) else {
 		return Ok(None);
 	};
@@ -2180,13 +2243,20 @@ pub fn find_read_as(
 	let tree = walk_raw(backend, root, 0, false, &mut state)?;
 	let mut matches = Vec::new();
 	let mut stack: Vec<_> = tree.into_iter().collect();
-	while let Some(node) = stack.pop() {
-		stack.extend(node.children);
-		// Identity-only failures do not hide a definite role/label match.
-		if node.handle != handle && node.props.label_complete && fingerprint(&node.props) == read_as {
-			matches.push((node.handle, node.props));
-		}
-	}
+	omp_continuum::unfold(|| match stack.pop() {
+		Some(node) => {
+			stack.extend(node.children);
+			// Identity-only failures do not hide a definite role/label match.
+			if node.handle != handle
+				&& node.props.label_complete
+				&& fingerprint(&node.props) == read_as
+			{
+				matches.push((node.handle, node.props));
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	let Ok([(found, props)]) = <[_; 1]>::try_from(matches) else {
 		return Ok(None);
 	};
@@ -2419,9 +2489,12 @@ pub(super) fn connection_screen(
 		.rev()
 		.map(|h| (h, 1, None))
 		.collect();
-	while nodes.len() < 64 {
+	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		if !(nodes.len() < 64) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		let Some((handle, depth, parent)) = pending.pop() else {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		};
 		let (props, children) = backend.walk_node(&handle, WalkBounds::Skip, 64)?;
 		let label = props
@@ -2442,7 +2515,8 @@ pub(super) fn connection_screen(
 					.map(|h| (h, depth + 1, Some(index))),
 			);
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	let labels = |parent: Option<usize>, role: &str| -> Vec<String> {
 		nodes
 			.iter()
@@ -2451,28 +2525,32 @@ pub(super) fn connection_screen(
 			.collect()
 	};
 	let mut parents: Vec<Option<usize>> = Vec::new();
-	for (_, _, parent) in &nodes {
+	IntoIterator::into_iter(&nodes).for_each(|(_, _, parent)| {
 		if !parents.contains(parent) {
 			parents.push(*parent);
 		}
-	}
-	for parent in parents {
-		let text = labels(parent, "statictext");
-		let pictured = nodes
-			.iter()
-			.any(|(role, _, p)| *p == parent && role == "image");
-		if pictured && !text.is_empty() {
-			let text = text.join(" ");
-			let mut shown: String = text.chars().take(512).collect();
-			if text.chars().count() > 512 {
-				shown.push('…');
+	});
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(parents).try_for_each(|parent| {
+			let text = labels(parent, "statictext");
+			let pictured = nodes
+				.iter()
+				.any(|(role, _, p)| *p == parent && role == "image");
+			if pictured && !text.is_empty() {
+				let text = text.join(" ");
+				let mut shown: String = text.chars().take(512).collect();
+				if text.chars().count() > 512 {
+					shown.push('…');
+				}
+				let buttons = labels(parent, "button")
+					.into_iter()
+					.map(|title| format!("{title:?}"))
+					.collect();
+				return std::ops::ControlFlow::Break(Ok(Some((shown, buttons))));
 			}
-			let buttons = labels(parent, "button")
-				.into_iter()
-				.map(|title| format!("{title:?}"))
-				.collect();
-			return Ok(Some((shown, buttons)));
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(None)
 }

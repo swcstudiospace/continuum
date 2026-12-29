@@ -100,12 +100,16 @@ impl<'a> Cursor<'a> {
 	/// Consume chars while `pred` holds; returns the consumed slice.
 	pub fn take_while(&mut self, pred: impl Fn(char) -> bool) -> &'a str {
 		let start = self.pos;
-		while let Some(c) = self.peek() {
-			if !pred(c) {
-				break;
-			}
-			self.pos += c.len_utf8();
-		}
+		omp_continuum::unfold(|| match self.peek() {
+			Some(c) => {
+				if !pred(c) {
+					return Some(());
+				}
+				self.pos += c.len_utf8();
+				None
+			},
+			_ => Some(()),
+		});
 		self.since(start)
 	}
 

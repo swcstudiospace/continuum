@@ -47,13 +47,19 @@ fn check(element: &AXUIElement) -> CoreResult<()> {
 	{
 		return Err(changed());
 	}
-	for name in ["AXFocused", "AXEnabled"] {
-		let yes = attribute(element, name)?
-			.and_then(|v| v.downcast::<CFBoolean>().ok())
-			.is_some_and(|v| v.as_bool());
-		if !yes {
-			return Err(changed());
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(["AXFocused", "AXEnabled"]),
+		|name| -> CoreResult<std::ops::ControlFlow<_>> {
+			let yes = attribute(element, name)?
+				.and_then(|v| v.downcast::<CFBoolean>().ok())
+				.is_some_and(|v| v.as_bool());
+			if !yes {
+				return Ok(std::ops::ControlFlow::Break(Err(changed())));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	// A sheet sometimes advertises the parent as AXWindow. Require the
 	// independent top-level element too; never paste into its modal sheet.

@@ -21,14 +21,14 @@ pub(super) fn convert(document: PdfDocument) -> Result<PdfMarkdownResult> {
 		pages_needing_ocr:   Vec::new(),
 		has_encoding_issues: false,
 	};
-	for number in 1..=result.page_count {
+	(1..=result.page_count).try_for_each(|number| -> Result<()> {
 		let page = document.get_page(number as usize)?;
 		let text = page.text_content_uncached()?;
 		let mut bad = text.unmapped_glyphs;
 		let mut readable = 0;
-		for ch in text.items.iter().flat_map(|item| item.str.chars()) {
+		text.items.iter().flat_map(|item| item.str.chars()).for_each(|ch| {
 			if ch.is_whitespace() {
-				continue;
+				return;
 			}
 			if ch.is_control()
 				|| matches!(ch, '\u{fffd}' | '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}')
@@ -37,7 +37,7 @@ pub(super) fn convert(document: PdfDocument) -> Result<PdfMarkdownResult> {
 			} else {
 				readable += 1;
 			}
-		}
+		});
 		result.has_encoding_issues |= bad != 0;
 		// A sparse but clean text layer is useful. Flag missing/garbled layers
 		// for OCR, not every page with an isolated missing glyph.
@@ -45,7 +45,7 @@ pub(super) fn convert(document: PdfDocument) -> Result<PdfMarkdownResult> {
 			result.pages_needing_ocr.push(number);
 		}
 		if readable == 0 {
-			continue;
+			return Ok(());
 		}
 		let out = &mut result.markdown;
 		if !out.is_empty() {
@@ -53,7 +53,8 @@ pub(super) fn convert(document: PdfDocument) -> Result<PdfMarkdownResult> {
 		}
 		let _ = write!(out, "<!-- Page {number} -->");
 		write_page(out, &text, page.viewport(ViewportParams::default()));
-	}
+		Ok(())
+	})?;
 	Ok(result)
 }
 
@@ -93,21 +94,21 @@ fn write_page(out: &mut String, text: &TextContent, viewport: PageViewport) {
 		item.dir != TextDir::Ltr || axis.x <= axis.y.abs()
 	}) {
 		out.push_str("\n\n");
-		for item in &text.items {
+		IntoIterator::into_iter(&text.items).for_each(|item| {
 			out.push_str(&item.str);
 			if item.has_eol {
 				out.push('\n');
 			}
-		}
+		});
 		return;
 	}
 
 	let mut spans = Vec::with_capacity(text.items.len());
-	for (order, item) in text.items.iter().enumerate() {
+	text.items.iter().enumerate().for_each(|(order, item)| {
 		// Stencil inserts a synthetic space across gaps, extending the span's
 		// bounding box to the next cell. Use the last inked glyph instead.
 		let Some(last) = item.chars.iter().rfind(|ch| !ch.ch.is_whitespace()) else {
-			continue;
+			return;
 		};
 		let pos = viewport
 			.transform
@@ -120,7 +121,7 @@ fn write_page(out: &mut String, text: &TextContent, viewport: PageViewport) {
 			y: pos.y,
 			size: item.height,
 		});
-	}
+	});
 	// The lower median treats a title followed by one line as a heading.
 	let median = (spans.len() - 1) / 2;
 	let body = spans
@@ -129,56 +130,59 @@ fn write_page(out: &mut String, text: &TextContent, viewport: PageViewport) {
 		.size;
 	spans.sort_unstable_by(|a, b| a.y.total_cmp(&b.y));
 	let mut rows = Vec::new();
-	for line in spans.chunk_by_mut(|a, b| (a.y - b.y).abs() < a.size.min(b.size) * 0.35) {
+	IntoIterator::into_iter(
+		spans.chunk_by_mut(|a, b| (a.y - b.y).abs() < a.size.min(b.size) * 0.35),
+	)
+	.for_each(|line| {
 		line.sort_unstable_by(|a, b| a.x.total_cmp(&b.x).then(a.order.cmp(&b.order)));
 		let cells = line
 			.chunk_by(|a, b| b.x - a.right < a.size.max(b.size) * 1.5)
 			.collect();
 		rows.push(Row { spans: line, cells });
-	}
+	});
 	write_rows(out, &rows, body);
 }
 
 fn write_rows(out: &mut String, rows: &[Row<'_>], body: f32) {
 	let mut flow = Flow::default();
-	for group in rows.chunk_by(Row::aligned) {
+	IntoIterator::into_iter(rows.chunk_by(Row::aligned)).for_each(|group| {
 		let first = &group[0];
 		if group.len() == 1 {
 			flow.line(out, first.spans, body);
-			continue;
+			return;
 		}
 		// Finishing the left column before starting the right one usually
 		// means prose rather than a table.
 		if first.cells.len() == 2 && first.cells[1][0].order > group[1].cells[0][0].order {
-			for column in 0..2 {
+			(0..2).for_each(|column| {
 				let mut column_flow = Flow::default();
-				for row in group {
+				IntoIterator::into_iter(group).for_each(|row| {
 					column_flow.line(out, row.cells[column], body);
-				}
-			}
+				});
+			});
 		} else {
 			write_table(out, group);
 		}
 		flow = Flow::default();
-	}
+	});
 }
 
 fn write_table(out: &mut String, rows: &[Row<'_>]) {
 	out.push('\n');
-	for (index, row) in rows.iter().enumerate() {
+	rows.iter().enumerate().for_each(|(index, row)| {
 		out.push_str("\n|");
-		for cell in &row.cells {
+		IntoIterator::into_iter(&row.cells).for_each(|cell| {
 			out.push(' ');
 			write_text(out, cell, cell[0].text.trim(), true);
 			out.push_str(" |");
-		}
+		});
 		if index == 0 {
 			out.push_str("\n|");
-			for _ in &row.cells {
+			IntoIterator::into_iter(&row.cells).for_each(|_| {
 				out.push_str(" --- |");
-			}
+			});
 		}
-	}
+	});
 }
 
 /// The prefix and remaining text of a list item, including markers drawn
@@ -246,7 +250,7 @@ impl Flow {
 }
 
 fn write_text(out: &mut String, spans: &[Span<'_>], first: &str, table: bool) {
-	for (index, span) in spans.iter().enumerate() {
+	spans.iter().enumerate().for_each(|(index, span)| {
 		let text = if index == 0 {
 			first
 		} else {
@@ -261,14 +265,14 @@ fn write_text(out: &mut String, spans: &[Span<'_>], first: &str, table: bool) {
 			span.text.trim()
 		};
 		if table && text.contains('|') {
-			for ch in text.chars() {
+			text.chars().for_each(|ch| {
 				if ch == '|' {
 					out.push('\\');
 				}
 				out.push(ch);
-			}
+			});
 		} else {
 			out.push_str(text);
 		}
-	}
+	});
 }

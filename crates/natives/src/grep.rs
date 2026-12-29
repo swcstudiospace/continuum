@@ -346,26 +346,39 @@ struct GrepRequest {
 /// callback's pace back-pressures the search.
 async fn forward_matches(
 	callback: GrepStreamCallback,
-	mut batches: mpsc::Receiver<Vec<omp_xfs::grep::Match>>,
+	batches: mpsc::Receiver<Vec<omp_xfs::grep::Match>>,
 ) -> Result<()> {
 	// Per-file batches already queued ride along in one call, up to
 	// `STREAM_BATCH` entries.
-	let mut carry = None;
-	while let Some(first) = match carry.take() {
-		Some(batch) => Some(batch),
-		None => batches.recv().await,
-	} {
-		let mut batch: Vec<GrepMatch> = first.into_iter().map(GrepMatch::from).collect();
-		while let Ok(next) = batches.try_recv() {
-			if batch.len() + next.len() > STREAM_BATCH {
-				carry = Some(next);
-				break;
+	omp_continuum::drive(
+		(callback, batches, None),
+		|(callback, mut batches, mut carry)| async move {
+			let first: Option<Vec<omp_xfs::grep::Match>> = match carry.take() {
+				Some(batch) => Some(batch),
+				None => batches.recv().await,
+			};
+			let Some(first) = first else {
+				return std::ops::ControlFlow::Break(Ok(()));
+			};
+			let mut batch: Vec<GrepMatch> = first.into_iter().map(GrepMatch::from).collect();
+			omp_continuum::unfold(|| match batches.try_recv() {
+				Ok(next) => {
+					if batch.len() + next.len() > STREAM_BATCH {
+						carry = Some(next);
+						return Some(());
+					}
+					batch.extend(next.into_iter().map(GrepMatch::from));
+					None
+				},
+				_ => Some(()),
+			});
+			match callback.call_async_catch(batch).await {
+				Ok(_) => std::ops::ControlFlow::Continue((callback, batches, carry)),
+				Err(err) => std::ops::ControlFlow::Break(Err(err)),
 			}
-			batch.extend(next.into_iter().map(GrepMatch::from));
-		}
-		callback.call_async_catch(batch).await?;
-	}
-	Ok(())
+		},
+	)
+	.await
 }
 
 async fn grep_async(
@@ -427,9 +440,9 @@ async fn grep_async(
 	})?;
 	let matches: Vec<GrepMatch> = result.matches.into_iter().map(GrepMatch::from).collect();
 	if let Some(callback) = on_match {
-		for grep_match in &matches {
+		IntoIterator::into_iter(&matches).for_each(|grep_match| {
 			callback.call(Ok(grep_match.clone()), ThreadsafeFunctionCallMode::NonBlocking);
-		}
+		});
 	}
 	Ok(GrepResult {
 		matches,

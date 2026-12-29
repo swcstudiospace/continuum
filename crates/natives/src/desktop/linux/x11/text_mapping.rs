@@ -149,10 +149,10 @@ impl TextMapping {
 			codes.extend(ours);
 		}
 		let width = usize::from(map.keysyms_per_keycode);
-		for code in codes {
+		IntoIterator::into_iter(codes).for_each(|code| {
 			let start = usize::from(code - map.min_keycode) * width;
 			map.keysyms[start..start + width].fill(0);
-		}
+		});
 	}
 
 	fn atom(&self) -> CoreResult<u32> {
@@ -195,16 +195,23 @@ impl TextMapping {
 			.collect::<Result<Vec<_>, _>>()
 			.map_err(failed)?;
 		let mut dead = Vec::new();
-		for (owner, cookie) in owners.into_iter().zip(cookies) {
-			match cookie.reply() {
-				Ok(_) => {},
-				Err(ReplyError::X11Error(_)) => dead.push(owner),
-				Err(error) => return Err(failed(error)),
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			owners
+				.into_iter()
+				.zip(cookies)
+				.try_for_each(|(owner, cookie)| {
+					match cookie.reply() {
+						Ok(_) => {},
+						Err(ReplyError::X11Error(_)) => dead.push(owner),
+						Err(error) => return std::ops::ControlFlow::Break(Err(failed(error))),
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+			return value;
 		}
-		for mark in &mut marks {
+		IntoIterator::into_iter(&mut marks).for_each(|mark| {
 			mark.live = !dead.contains(&mark.owner);
-		}
+		});
 		Ok(marks)
 	}
 
@@ -243,18 +250,21 @@ impl TextMapping {
 	/// or stale when we took it.
 	fn publish(&self, window: u32, others: &[Mark], taken: &[(u8, u32)]) -> CoreResult<()> {
 		let mut values = Vec::new();
-		for binding in &self.bound {
+		IntoIterator::into_iter(&self.bound).for_each(|binding| {
 			let held = (binding.symbol != 0).then_some(binding.symbol);
-			for symbol in held.into_iter().chain(binding.attempted.iter().copied()) {
-				values.extend([window, u32::from(binding.code), symbol]);
-			}
-		}
-		for mark in others
+			held
+				.into_iter()
+				.chain(binding.attempted.iter().copied())
+				.for_each(|symbol| {
+					values.extend([window, u32::from(binding.code), symbol]);
+				});
+		});
+		others
 			.iter()
 			.filter(|mark| mark.live && !taken.iter().any(|&(code, _)| code == mark.code))
-		{
-			values.extend([mark.owner, u32::from(mark.code), mark.symbol]);
-		}
+			.for_each(|mark| {
+				values.extend([mark.owner, u32::from(mark.code), mark.symbol]);
+			});
 		self
 			.conn
 			.change_property32(
@@ -339,7 +349,7 @@ impl TextMapping {
 	/// can consume old keys; the text is read before the grab.
 	pub(super) fn bind(&mut self, map: &mut Keymap, text: &str) -> CoreResult<()> {
 		let symbols = symbols(text);
-		loop {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			control::check()?;
 			let conn = Arc::clone(&self.conn);
 			let grab = ServerGrab::new(&conn)?;
@@ -365,7 +375,7 @@ impl TextMapping {
 				.filter(|symbol| !natives.contains(symbol))
 				.collect();
 			if required.len() > available.len() {
-				return Err(no_rows(required.len(), available.len()));
+				return Ok(std::ops::ControlFlow::Break(Err(no_rows(required.len(), available.len()))));
 			}
 			// Another client (`setxkbmap`) may have cleared a row we bound.
 			let current = |code, symbol| {
@@ -393,7 +403,7 @@ impl TextMapping {
 			{
 				drop(grab);
 				control::wait(wait)?;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			self.targets.clear();
 			if fresh.core_mapping {
@@ -426,9 +436,10 @@ impl TextMapping {
 				self.publish(window, &marks, &writes)?;
 			}
 			let mut buffer = Vec::new();
-			for &target in &self.targets {
+			IntoIterator::into_iter(&self.targets).try_for_each(|&target| -> CoreResult<()> {
 				write_rows(&conn, target, &writes, &mut buffer)?;
-			}
+				Ok(())
+			})?;
 			let mut applied = if writes.is_empty() {
 				fresh
 			} else {
@@ -440,14 +451,14 @@ impl TextMapping {
 				.iter()
 				.any(|&symbol| applied.lookup(symbol).is_none())
 			{
-				return Err(DesktopError::input_failed(
+				return Ok(std::ops::ControlFlow::Break(Err(DesktopError::input_failed(
 					"X11 device did not adopt the temporary text mapping; no input was sent",
-				));
+				))));
 			}
 			confirm(&mut self.bound, &writes);
 			*map = applied;
-			return Ok(());
-		}
+			Ok(std::ops::ControlFlow::Break(Ok(())))
+		})?
 	}
 
 	/// Explicit close consumes ownership even on failure, so Drop cannot retry.
@@ -478,7 +489,7 @@ impl TextMapping {
 			// With a row of ours the core and `XTest` maps disagree on, our marks
 			// stay.
 			let mut split = false;
-			for &target in &self.targets {
+			IntoIterator::into_iter(&self.targets).for_each(|&target| {
 				let maps = match target.device {
 					Some(device) => Keymap::device(&self.conn, device.into()).map(|map| (map, None)),
 					None => Keymap::core_and_xtest(&self.conn).map(|(core, xtest)| (core, Some(xtest))),
@@ -496,7 +507,7 @@ impl TextMapping {
 				if let Err(error) = result {
 					failure = Some(error);
 				}
-			}
+			});
 			// Rows that may still hold our keysyms stay marked until our
 			// connection closes.
 			if failure.is_none()
@@ -531,7 +542,7 @@ impl Drop for TextMapping {
 /// counts as ours under the keysym it held and the one being written, since a
 /// rejected or partial write can leave either.
 fn register(bound: &mut Vec<Binding>, writes: &[(u8, u32)]) {
-	for &(code, symbol) in writes {
+	IntoIterator::into_iter(writes).for_each(|&(code, symbol)| {
 		if let Some(binding) = bound.iter_mut().find(|binding| binding.code == code) {
 			binding.attempted.push(symbol);
 			binding.last_key.set(None);
@@ -543,16 +554,16 @@ fn register(bound: &mut Vec<Binding>, writes: &[(u8, u32)]) {
 				last_key: Cell::new(None),
 			});
 		}
-	}
+	});
 }
 
 fn confirm(bound: &mut [Binding], writes: &[(u8, u32)]) {
-	for &(code, symbol) in writes {
+	IntoIterator::into_iter(writes).for_each(|&(code, symbol)| {
 		if let Some(binding) = bound.iter_mut().find(|binding| binding.code == code) {
 			binding.symbol = symbol;
 			binding.attempted.clear();
 		}
-	}
+	});
 }
 
 /// Every session's marks live on the first screen's root window: the
@@ -592,9 +603,9 @@ fn assignments(
 				.map(|binding| binding.code)
 		})
 		.collect();
-	for &symbol in required {
+	IntoIterator::into_iter(required).for_each(|&symbol| {
 		if bound.iter().any(|binding| reusable(binding, symbol)) {
-			continue;
+			return;
 		}
 		let free = available.iter().copied().find(|code| {
 			!bound.iter().any(|binding| binding.code == *code)
@@ -616,7 +627,7 @@ fn assignments(
 			})
 			.expect("segment fits available rows");
 		result.push((code, symbol));
-	}
+	});
 	result
 }
 
@@ -723,15 +734,22 @@ fn write_rows(
 	buffer: &mut Vec<u32>,
 ) -> CoreResult<()> {
 	let mut start = 0;
-	while start < rows.len() {
+	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		if start >= rows.len() {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		let mut end = start + 1;
-		while end < rows.len() && rows[end - 1].0.checked_add(1) == Some(rows[end].0) {
+		omp_continuum::unfold(|| {
+			if !(end < rows.len() && rows[end - 1].0.checked_add(1) == Some(rows[end].0)) {
+				return Some(());
+			}
 			end += 1;
-		}
+			None
+		});
 		buffer.clear();
-		for &(_, symbol) in &rows[start..end] {
+		IntoIterator::into_iter(&rows[start..end]).for_each(|&(_, symbol)| {
 			buffer.resize(buffer.len() + usize::from(target.width), symbol);
-		}
+		});
 		let count = u8::try_from(end - start).expect("keycode range fits u8");
 		if let Some(device) = target.device {
 			conn
@@ -747,7 +765,8 @@ fn write_rows(
 				.map_err(failed)?;
 		}
 		start = end;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(())
 }
 

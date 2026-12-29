@@ -345,11 +345,14 @@ fn scope_to_color_index(scope: &ScopeStack) -> usize {
 		let mut cache = cache.borrow_mut();
 
 		// Walk from innermost to outermost scope
-		for s in scope.as_slice().iter().rev() {
+		if let std::ops::ControlFlow::Break(value) = scope.as_slice().iter().rev().try_for_each(|s| {
 			let color_idx = *cache.entry(*s).or_insert_with(|| compute_scope_color(*s));
 			if color_idx != usize::MAX {
-				return color_idx;
+				return std::ops::ControlFlow::Break(color_idx);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 
 		usize::MAX
@@ -434,15 +437,15 @@ fn highlight_into(
 	palette: &[&str; 11],
 	result: &mut String,
 ) {
-	for line in LinesWithEndings::from(code) {
+	IntoIterator::into_iter(LinesWithEndings::from(code)).for_each(|line| {
 		let Ok(ops) = parse_state.parse_line(line, ss) else {
 			// Parse error - append unhighlighted line and continue
 			result.push_str(line);
-			continue;
+			return;
 		};
 
 		let mut prev_end = 0;
-		for (offset, op) in ops {
+		IntoIterator::into_iter(ops).for_each(|(offset, op)| {
 			let offset = offset.min(line.len());
 
 			// Output text BEFORE this operation using current scope
@@ -465,7 +468,7 @@ fn highlight_into(
 			// hides the enclosing string from the code inside. A malformed op
 			// sequence only loses styling.
 			let _ = scope_stack.apply(&op);
-		}
+		});
 
 		// Output remaining text with current scope
 		if prev_end < line.len() {
@@ -480,7 +483,7 @@ fn highlight_into(
 				result.push_str(text);
 			}
 		}
-	}
+	});
 }
 
 /// Shared TypeScript warm source; a macro so `concat!` can extend it for TSX.
@@ -617,11 +620,12 @@ pub fn warm_highlighter() -> task::Promise<()> {
 				return;
 			};
 			let mut parse_state = ParseState::new(syntax);
-			for line in LinesWithEndings::from(code) {
+			let _ = IntoIterator::into_iter(LinesWithEndings::from(code)).try_for_each(|line| {
 				if parse_state.parse_line(line, ss).is_err() {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		};
 		#[cfg(not(target_family = "wasm"))]
 		if rayon_global_pool_available() {

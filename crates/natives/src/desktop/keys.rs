@@ -201,17 +201,17 @@ fn unknown_key_message(value: &str) -> String {
 fn edit_distance(a: &str, b: &str) -> usize {
 	let b: Vec<char> = b.chars().collect();
 	let mut row: Vec<usize> = (0..=b.len()).collect();
-	for (i, ca) in a.chars().enumerate() {
+	a.chars().enumerate().for_each(|(i, ca)| {
 		let mut diagonal = row[0];
 		row[0] = i + 1;
-		for (j, &cb) in b.iter().enumerate() {
+		b.iter().enumerate().for_each(|(j, &cb)| {
 			let above = row[j + 1];
 			row[j + 1] = (above + 1)
 				.min(row[j] + 1)
 				.min(diagonal + usize::from(ca != cb));
 			diagonal = above;
-		}
-	}
+		});
+	});
 	row[b.len()]
 }
 
@@ -238,18 +238,22 @@ pub(crate) enum PadKey {
 
 pub(crate) fn physical_key(value: &str) -> CoreResult<PhysicalKey> {
 	let name = value.trim().to_ascii_lowercase();
-	for (side, right) in [("left", false), ("right", true)] {
-		if let Some(base) = name.strip_prefix(side).or_else(|| name.strip_suffix(side)) {
-			let base = base.trim_matches(['-', '_', ' ']);
-			let modifier = match base {
-				"ctrl" | "control" => KeyName::Ctrl,
-				"shift" => KeyName::Shift,
-				"alt" | "option" => KeyName::Alt,
-				"cmd" | "command" | "meta" | "super" | "win" => KeyName::Meta,
-				_ => continue,
-			};
-			return Ok(PhysicalKey::Side(modifier, right));
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter([("left", false), ("right", true)]).try_for_each(|(side, right)| {
+			if let Some(base) = name.strip_prefix(side).or_else(|| name.strip_suffix(side)) {
+				let base = base.trim_matches(['-', '_', ' ']);
+				let modifier = match base {
+					"ctrl" | "control" => KeyName::Ctrl,
+					"shift" => KeyName::Shift,
+					"alt" | "option" => KeyName::Alt,
+					"cmd" | "command" | "meta" | "super" | "win" => KeyName::Meta,
+					_ => return std::ops::ControlFlow::Continue(()),
+				};
+				return std::ops::ControlFlow::Break(Ok(PhysicalKey::Side(modifier, right)));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	if let Some(tail) = ["numpad", "keypad", "kp"]
 		.iter()
@@ -275,38 +279,58 @@ pub(crate) fn physical_key(value: &str) -> CoreResult<PhysicalKey> {
 
 pub fn parse_keys(keys: &[String]) -> CoreResult<Vec<KeyName>> {
 	let mut parsed = Vec::new();
-	for keypress in keys {
-		for component in keypress.split('+') {
-			if component.trim().is_empty() {
-				return Err(DesktopError::invalid_key(format!(
-					"invalid empty component in keypress `{keypress}`: `+` separates keys; for the `+` \
-					 key press `shift+equal`"
-				)));
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(keys),
+		|keypress| -> CoreResult<std::ops::ControlFlow<_>> {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+				keypress.split('+'),
+				|component| -> CoreResult<std::ops::ControlFlow<_>> {
+					if component.trim().is_empty() {
+						return Ok(std::ops::ControlFlow::Break(Err(DesktopError::invalid_key(
+							format!(
+								"invalid empty component in keypress `{keypress}`: `+` separates keys; \
+								 for the `+` key press `shift+equal`"
+							),
+						))));
+					}
+					parsed.push(parse_key(component)?);
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				return Ok(std::ops::ControlFlow::Break(value));
 			}
-			parsed.push(parse_key(component)?);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(parsed)
 }
 
 pub fn parse_modifiers(mods: &[String]) -> CoreResult<Modifiers> {
 	let mut result = Modifiers::default();
-	for key in parse_keys(mods)? {
-		let slot = match key {
-			KeyName::Ctrl => &mut result.ctrl,
-			KeyName::Alt => &mut result.alt,
-			KeyName::Shift => &mut result.shift,
-			KeyName::Meta => &mut result.meta,
-			_ => {
-				return Err(DesktopError::invalid_key(
-					"mouse modifiers may contain modifier keys only",
-				));
-			},
-		};
-		if *slot {
-			return Err(DesktopError::invalid_key("mouse modifiers contain a duplicate key"));
-		}
-		*slot = true;
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(parse_keys(mods)?)
+		.try_for_each(|key| {
+			let slot = match key {
+				KeyName::Ctrl => &mut result.ctrl,
+				KeyName::Alt => &mut result.alt,
+				KeyName::Shift => &mut result.shift,
+				KeyName::Meta => &mut result.meta,
+				_ => {
+					return std::ops::ControlFlow::Break(Err(DesktopError::invalid_key(
+						"mouse modifiers may contain modifier keys only",
+					)));
+				},
+			};
+			if *slot {
+				return std::ops::ControlFlow::Break(Err(DesktopError::invalid_key(
+					"mouse modifiers contain a duplicate key",
+				)));
+			}
+			*slot = true;
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(result)
 }
@@ -336,21 +360,21 @@ pub(crate) fn hold_keys<C, E>(
 	let keys = keys.into_iter();
 	let mut pressed = Vec::with_capacity(keys.size_hint().0);
 	let mut result = Ok(());
-	for key in keys {
+	let _ = IntoIterator::into_iter(keys).try_for_each(|key| {
 		if let Err(error) = emit(ctx, key, KeyDirection::Press) {
 			result = Err(error);
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		pressed.push(key);
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if result.is_ok() {
 		result = operation(ctx);
 	}
-	let mut cleanup = Ok(());
-	for &key in pressed.iter().rev() {
+	let cleanup = pressed.iter().rev().fold(Ok(()), |cleanup, &key| {
 		let release = emit(ctx, key, KeyDirection::Release);
-		cleanup = merge(cleanup, release);
-	}
+		merge(cleanup, release)
+	});
 	merge(result, cleanup)
 }
 

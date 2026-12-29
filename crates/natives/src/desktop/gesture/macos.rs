@@ -190,11 +190,11 @@ impl GestureRoute for Quartz {
 		self.owner()?;
 		let mut mods = BareModifiers::default();
 		let mut flags = 0;
-		for r in held {
+		IntoIterator::into_iter(held).for_each(|r| {
 			if let Resource::Key(code) = r {
 				flags = mods.flags(*code as u16, true, flags);
 			}
-		}
+		});
 		match edge {
 			Edge::Down(Resource::Key(code)) | Edge::Up(Resource::Key(code)) => {
 				if ax::focused_window_id(self.pid) != Some(self.wid) {

@@ -834,9 +834,9 @@ impl KeyReroute {
 				unsafe {
 					let run_loop = CFRunLoopGetCurrent();
 					if complete {
-						for source in sources {
+						IntoIterator::into_iter(sources).for_each(|source| {
 							CFRunLoopAddSource(run_loop, source, kCFRunLoopCommonModes);
-						}
+						});
 						CGEventTapEnable(focus_tap, true);
 						CGEventTapEnable(key_tap, true);
 						// Listed so a host exiting mid-action closes them too.
@@ -853,7 +853,7 @@ impl KeyReroute {
 							.register(&mut REGISTRY.lock(), holders, signals, now);
 						let _ = ready.send(true);
 						let mut ended_at = None;
-						loop {
+						omp_continuum::unfold(|| {
 							CFRunLoopRunInMode(kCFRunLoopDefaultMode, SLICE_SECONDS, 0);
 							let now = Instant::now();
 							let front = if action_ended.load(Ordering::Acquire) {
@@ -867,12 +867,12 @@ impl KeyReroute {
 								// A newer action's taps on this target take over
 								// its held keys.
 								if latest_target == target {
-									break;
+									return Some(());
 								}
 								context.theft.end();
 							}
 							if latest == generation && !action_ended.load(Ordering::Acquire) {
-								continue;
+								return None;
 							}
 							let at = *ended_at.get_or_insert(now);
 							context
@@ -882,26 +882,27 @@ impl KeyReroute {
 							forget_lifted(&mut registry.held, target, key_down, now);
 							if context.theft.settled(&registry.held) {
 								registry.held.retain(|held| held.target != target);
-								break;
+								return Some(());
 							}
-						}
-						for source in sources {
+							None
+						});
+						IntoIterator::into_iter(sources).for_each(|source| {
 							CFRunLoopRemoveSource(run_loop, source, kCFRunLoopCommonModes);
-						}
+						});
 					} else {
 						let _ = ready.send(false);
 					}
-					for source in sources {
+					IntoIterator::into_iter(sources).for_each(|source| {
 						if !source.is_null() {
 							CFRelease(source);
 						}
-					}
-					for tap in [focus_tap, key_tap] {
+					});
+					IntoIterator::into_iter([focus_tap, key_tap]).for_each(|tap| {
 						if !tap.is_null() {
 							control::invalidate_live_tap(tap);
 							CFRelease(tap);
 						}
-					}
+					});
 				}
 			})
 			.ok()?;

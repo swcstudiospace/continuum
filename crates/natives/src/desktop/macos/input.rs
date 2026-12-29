@@ -1094,20 +1094,25 @@ fn keys_after_focus(
 	{
 		return Err(error);
 	}
-	loop {
+	let held = omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<bool>> {
 		let Some(left) = remaining() else {
-			return Ok(ElementDelivery::Unfocused(unfocused()));
+			return Ok(std::ops::ControlFlow::Break(false));
 		};
 		let held = holds_focus(left);
 		let Some(left) = remaining() else {
-			return Ok(ElementDelivery::Unfocused(unfocused()));
+			return Ok(std::ops::ControlFlow::Break(false));
 		};
 		if held {
-			send()?;
-			return Ok(ElementDelivery::Delivered);
+			return Ok(std::ops::ControlFlow::Break(true));
 		}
 		wait(left)?;
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if !held {
+		return Ok(ElementDelivery::Unfocused(unfocused()));
 	}
+	send()?;
+	Ok(ElementDelivery::Delivered)
 }
 /// Before a background press: keys posted to the process now still reach
 /// `wid` as `proven`, the focus that admitted delivery, showed. The focus read
@@ -1263,17 +1268,20 @@ fn await_key_destination(
 	conflict: Option<KeyboardConflict>,
 ) -> CoreResult<(libc::pid_t, ax::KeyFocus)> {
 	let deadline = Instant::now() + KEY_WINDOW_TIMEOUT;
-	loop {
-		let focus = ax::key_focus(pid);
-		let destination = focus.destination(pid, wid, skylight::window_parent);
-		if let KeyRoute::Deliver(to) = key_route(pid, destination, conflict) {
-			return Ok((to, focus));
-		}
-		if Instant::now() >= deadline {
-			return Err(key_refusal(wid, destination, conflict, skylight::window_parent));
-		}
-		control::wait(KEY_WINDOW_POLL)?;
-	}
+	omp_continuum::try_unfold(
+		|| -> CoreResult<std::ops::ControlFlow<(libc::pid_t, ax::KeyFocus)>> {
+			let focus = ax::key_focus(pid);
+			let destination = focus.destination(pid, wid, skylight::window_parent);
+			if let KeyRoute::Deliver(to) = key_route(pid, destination, conflict) {
+				return Ok(std::ops::ControlFlow::Break((to, focus)));
+			}
+			if Instant::now() >= deadline {
+				return Err(key_refusal(wid, destination, conflict, skylight::window_parent));
+			}
+			control::wait(KEY_WINDOW_POLL)?;
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)
 }
 
 /// The process to post background keys for window `wid` of `pid` to, and the
@@ -1364,12 +1372,15 @@ pub(super) fn attached_under(
 	is_ancestor: impl Fn(u32) -> bool,
 ) -> bool {
 	let mut current = window;
-	for _ in 0..MAX_ATTACHED_DEPTH {
+	if let std::ops::ControlFlow::Break(value) = (0..MAX_ATTACHED_DEPTH).try_for_each(|_| {
 		match parent_of(current) {
-			Some(parent) if is_ancestor(parent) => return true,
+			Some(parent) if is_ancestor(parent) => return std::ops::ControlFlow::Break(true),
 			Some(parent) => current = parent,
-			None => return false,
+			None => return std::ops::ControlFlow::Break(false),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -1538,9 +1549,10 @@ fn refuse_pointer(
 	// Preparing a held press can make the target's window key, so a key that
 	// cannot be pressed refuses first.
 	if let PointerEvent::Drag { keys, .. } | PointerEvent::Hold { keys, .. } = event {
-		for &key in keys {
+		IntoIterator::into_iter(keys).try_for_each(|&key| -> CoreResult<()> {
 			key_code(key)?;
-		}
+			Ok(())
+		})?;
 	}
 	let kind = pointer_kind(event);
 	let app = window.app.to_ascii_lowercase();
@@ -1678,9 +1690,13 @@ fn activate_then_await(
 		return Ok(());
 	}
 	let deadline = Instant::now() + timeout;
-	while reports_active() != Some(true) && Instant::now() < deadline {
+	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		if !(reports_active() != Some(true) && Instant::now() < deadline) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		wait()?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(())
 }
 
@@ -2172,15 +2188,16 @@ fn activating_press(
 /// handles [`make_key_in_background`]'s events asynchronously.
 pub(super) fn await_key_window(pid: libc::pid_t, wid: u32) -> CoreResult<bool> {
 	let deadline = Instant::now() + KEY_WINDOW_TIMEOUT;
-	loop {
+	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if ax::focused_window_id(pid) == Some(wid) {
-			return Ok(true);
+			return Ok(std::ops::ControlFlow::Break(Ok(true)));
 		}
 		if Instant::now() >= deadline {
-			return Ok(false);
+			return Ok(std::ops::ControlFlow::Break(Ok(false)));
 		}
 		control::wait(KEY_WINDOW_POLL)?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 /// Lets `WindowServer` apply a pointer warp before HID input at the new
@@ -3320,15 +3337,20 @@ fn stroke_path(
 	let result = (|| {
 		post(Stroke::Down, last)?;
 		held = cursor::begin_drag((last.x, last.y));
-		for &at in &path[1..] {
-			control::wait(DRAG_STEP_GAP)?;
-			if picked_up() {
-				session = true;
-				return Ok(());
-			}
-			last = at;
-			post(Stroke::Dragged, at)?;
-			held.dragged((at.x, at.y));
+		let picked =
+			omp_continuum::try_each(&path[1..], |&at| -> CoreResult<std::ops::ControlFlow<()>> {
+				control::wait(DRAG_STEP_GAP)?;
+				if picked_up() {
+					session = true;
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
+				last = at;
+				post(Stroke::Dragged, at)?;
+				held.dragged((at.x, at.y));
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
+		if picked.is_break() {
+			return Ok(());
 		}
 		// Every point is out and the release always goes.
 		control::settle(DRAG_RELEASE_GAP);
@@ -3620,15 +3642,18 @@ fn followed(
 	value: &mut impl FnMut() -> Option<f64>,
 	wait: &mut impl FnMut(Duration),
 ) -> Followed {
-	for read in 0..TRACKED_POLLS {
+	if let std::ops::ControlFlow::Break(value) = (0..TRACKED_POLLS).try_for_each(|read| {
 		if read > 0 {
 			wait(TRACKED_POLL);
 		}
 		match value() {
 			Some(after) if after == before => {},
-			Some(after) => return Followed::Moved(after),
-			None => return Followed::Gone,
+			Some(after) => return std::ops::ControlFlow::Break(Followed::Moved(after)),
+			None => return std::ops::ControlFlow::Break(Followed::Gone),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Followed::Unchanged
 }
@@ -3758,13 +3783,16 @@ fn held(
 		Followed::Moved(at) => at,
 		other => return other,
 	};
-	for _ in 1..TRACKED_POLLS {
+	if let std::ops::ControlFlow::Break(Some(value)) = (1..TRACKED_POLLS).try_for_each(|_| {
 		wait(TRACKED_POLL);
 		match value() {
-			None => return Followed::Gone,
-			Some(next) if next == at => break,
+			None => return std::ops::ControlFlow::Break(Some(Followed::Gone)),
+			Some(next) if next == at => return std::ops::ControlFlow::Break(None),
 			Some(next) => at = next,
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Followed::Moved(at)
 }
@@ -3905,42 +3933,46 @@ fn step_slider_geometry(
 			now.map_or_else(|| "nothing".to_owned(), |now| now.to_string()),
 		))
 	};
-	for _ in 0..MAX_SLIDER_STEPS {
-		if distance.abs() <= SLIDER_POSITION_TOLERANCE {
-			return Ok(());
-		}
-		let before = value().ok_or_else(|| failure(None))?;
-		check().map_err(sent_refusal)?;
-		let up = distance > 0.0;
-		step(up).map_err(|_| failure(value()))?;
-		let after = held(before, &mut value, &mut wait);
-		let Some(next) = position() else {
-			return Err(failure(value()));
-		};
-		if next.abs() <= SLIDER_POSITION_TOLERANCE {
-			return Ok(());
-		}
-		// A sub-pixel step may change AXValue without changing AXPosition.
-		if next == distance && !matches!(after, Followed::Moved(_)) {
-			return Err(failure(value()));
-		}
-		let crossed = (next > 0.0) != up;
-		if next.abs() > distance.abs() {
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_each(0..MAX_SLIDER_STEPS, |_| -> CoreResult<std::ops::ControlFlow<_>> {
+			if distance.abs() <= SLIDER_POSITION_TOLERANCE {
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
+			}
 			let before = value().ok_or_else(|| failure(None))?;
 			check().map_err(sent_refusal)?;
-			step(!up).map_err(|_| failure(value()))?;
-			held(before, &mut value, &mut wait);
-			let Some(corrected) = position() else {
-				return Err(failure(value()));
+			let up = distance > 0.0;
+			step(up).map_err(|_| failure(value()))?;
+			let after = held(before, &mut value, &mut wait);
+			let Some(next) = position() else {
+				return Ok(std::ops::ControlFlow::Break(Err(failure(value()))));
 			};
-			if (corrected - distance).abs() > SLIDER_POSITION_TOLERANCE || !crossed {
-				return Err(failure(value()));
+			if next.abs() <= SLIDER_POSITION_TOLERANCE {
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
-		}
-		if crossed {
-			return Ok(());
-		}
-		distance = next;
+			// A sub-pixel step may change AXValue without changing AXPosition.
+			if next == distance && !matches!(after, Followed::Moved(_)) {
+				return Ok(std::ops::ControlFlow::Break(Err(failure(value()))));
+			}
+			let crossed = (next > 0.0) != up;
+			if next.abs() > distance.abs() {
+				let before = value().ok_or_else(|| failure(None))?;
+				check().map_err(sent_refusal)?;
+				step(!up).map_err(|_| failure(value()))?;
+				held(before, &mut value, &mut wait);
+				let Some(corrected) = position() else {
+					return Ok(std::ops::ControlFlow::Break(Err(failure(value()))));
+				};
+				if (corrected - distance).abs() > SLIDER_POSITION_TOLERANCE || !crossed {
+					return Ok(std::ops::ControlFlow::Break(Err(failure(value()))));
+				}
+			}
+			if crossed {
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
+			}
+			distance = next;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	Err(failure(value()))
 }
@@ -4041,7 +4073,7 @@ fn background_left_click(
 	skylight::after_cleanup(result, release)?;
 	control::wait(Duration::from_millis(100))?;
 	let count = count.max(1);
-	for click_state in 1..=count {
+	(1..=count).try_for_each(|click_state| -> CoreResult<()> {
 		before_press(true)?;
 		post(CGEventType::LeftMouseDown, target, local, 3, i64::from(click_state), flags)?;
 		let result = control::sent_gap_wait(Duration::from_millis(1), click_state == count);
@@ -4052,7 +4084,8 @@ fn background_left_click(
 		if click_state < count {
 			control::wait(MULTI_CLICK_GAP)?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -4089,7 +4122,7 @@ fn button_presses(
 	post: impl Fn(bool, i64) -> CoreResult<()>,
 ) -> CoreResult<()> {
 	let count = i64::from(count.max(1));
-	for click_state in 1..=count {
+	(1..=count).try_for_each(|click_state| -> CoreResult<()> {
 		before_press()?;
 		let result = post(true, click_state)
 			.and_then(|()| control::sent_gap_wait(PRESS_GAP, click_state == count));
@@ -4098,7 +4131,8 @@ fn button_presses(
 		if click_state < count {
 			control::wait(MULTI_CLICK_GAP)?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -4385,7 +4419,7 @@ fn report_taps(
 	post: impl Fn(CGEventType, i64) -> CoreResult<()>,
 ) -> CoreResult<()> {
 	let count = i64::from(count.max(1));
-	for click_state in 1..=count {
+	(1..=count).try_for_each(|click_state| -> CoreResult<()> {
 		before_press()?;
 		let result = post(CGEventType::LeftMouseDown, click_state)
 			.and_then(|()| control::sent_gap_wait(TAP_HOLD, click_state == count));
@@ -4394,7 +4428,8 @@ fn report_taps(
 		if click_state < count {
 			control::wait(MULTI_CLICK_GAP)?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -4418,13 +4453,16 @@ fn report_scroll(
 	before_post()?;
 	aim()?;
 	wait(TAP_HOLD)?;
-	for (index, (wheel_x, wheel_y)) in steps.enumerate() {
-		if index > 0 {
-			wait(WHEEL_STEP_GAP)?;
-		}
-		before_post()?;
-		scroll(wheel_x, wheel_y)?;
-	}
+	IntoIterator::into_iter(steps.enumerate()).try_for_each(
+		|(index, (wheel_x, wheel_y))| -> CoreResult<()> {
+			if index > 0 {
+				wait(WHEEL_STEP_GAP)?;
+			}
+			before_post()?;
+			scroll(wheel_x, wheel_y)?;
+			Ok(())
+		},
+	)?;
 	Ok(())
 }
 
@@ -4503,7 +4541,7 @@ fn remote_layout<S>(
 /// code (web content in a background window) would type key 0's `a` for them.
 fn unicode_keys(text: &str) -> Vec<TypedKey<'_>> {
 	let mut keys = Vec::new();
-	for grapheme in graphemes_str(text) {
+	IntoIterator::into_iter(graphemes_str(text)).for_each(|grapheme| {
 		let code = match grapheme {
 			"\r" | "\n" | "\r\n" => Some(RETURN),
 			"\t" => Some(TAB),
@@ -4515,7 +4553,7 @@ fn unicode_keys(text: &str) -> Vec<TypedKey<'_>> {
 			},
 			None => keys.extend(unicode_runs(grapheme).map(TypedKey::Unicode)),
 		}
-	}
+	});
 	keys
 }
 
@@ -4528,7 +4566,7 @@ fn typed_keys<'t>(
 ) -> CoreResult<Vec<TypedKey<'t>>> {
 	let mut keys = Vec::with_capacity(text.len());
 	let mut untypable = Vec::new();
-	for grapheme in graphemes_str(text) {
+	IntoIterator::into_iter(graphemes_str(text)).for_each(|grapheme| {
 		let mut characters = grapheme.chars();
 		let character = match (characters.next(), characters.next(), characters.next()) {
 			(Some(character), None, _) => Some(character),
@@ -4541,7 +4579,7 @@ fn typed_keys<'t>(
 		} else if !untypable.contains(&grapheme) {
 			untypable.push(grapheme);
 		}
-	}
+	});
 	if untypable.is_empty() {
 		return Ok(keys);
 	}
@@ -4601,72 +4639,83 @@ fn type_keys(
 	const MODIFIERS: [KeyName; 2] = [KeyName::Shift, KeyName::Alt];
 	let mut held = Modifiers::default();
 	let result = (|| {
-		for (index, key) in keys.iter().enumerate() {
-			control::check()?;
-			let (code, wanted, text) = match *key {
-				TypedKey::Layout(stroke, text) => {
-					let wanted =
-						Modifiers { shift: stroke.shift, alt: stroke.option, ..Modifiers::default() };
-					(stroke.code, wanted, text)
-				},
-				TypedKey::Unicode(text) => (0, Modifiers::default(), text),
-			};
-			for modifier in MODIFIERS {
-				let down = modifier_held(wanted, modifier);
-				if modifier_held(held, modifier) != down {
-					// An attempted press counts as held: it may have reached the
-					// target. A release counts only once posted, so the final
-					// cleanup retries a release that failed.
-					let mut next = held;
-					update_modifier(&mut next, modifier, down);
-					if down {
-						guard()?;
-						held = next;
+		keys
+			.iter()
+			.enumerate()
+			.try_for_each(|(index, key)| -> CoreResult<()> {
+				control::check()?;
+				let (code, wanted, text) = match *key {
+					TypedKey::Layout(stroke, text) => {
+						let wanted =
+							Modifiers { shift: stroke.shift, alt: stroke.option, ..Modifiers::default() };
+						(stroke.code, wanted, text)
+					},
+					TypedKey::Unicode(text) => (0, Modifiers::default(), text),
+				};
+				MODIFIERS
+					.into_iter()
+					.try_for_each(|modifier| -> CoreResult<()> {
+						let down = modifier_held(wanted, modifier);
+						if modifier_held(held, modifier) != down {
+							// An attempted press counts as held: it may have reached
+							// the target. A release counts only once posted, so the
+							// final cleanup retries a release that failed.
+							let mut next = held;
+							update_modifier(&mut next, modifier, down);
+							if down {
+								guard()?;
+								held = next;
+							}
+							post_key(source, modifier, down, modifier_flags(next), &mut post)?;
+							held = next;
+							control::wait(gap)?;
+						}
+						Ok(())
+					})?;
+				let mut units = [0u16; MAX_EVENT_UNITS];
+				let mut length = 0;
+				text.chars().for_each(|character| {
+					length += character.encode_utf16(&mut units[length..]).len();
+				});
+				let press = CGEvent::new_keyboard_event(Some(source), code, true).ok_or_else(|| {
+					DesktopError::input_failed("failed to create a Quartz keyboard event")
+				})?;
+				let release =
+					CGEvent::new_keyboard_event(Some(source), code, false).ok_or_else(|| {
+						DesktopError::input_failed("failed to create a Quartz keyboard event")
+					})?;
+				IntoIterator::into_iter([&press, &release]).for_each(|event| {
+					// SAFETY: `units` contains `length` initialized UTF-16 code
+					// units.
+					unsafe {
+						CGEvent::keyboard_set_unicode_string(Some(event), length as u64, units.as_ptr());
 					}
-					post_key(source, modifier, down, modifier_flags(next), &mut post)?;
-					held = next;
-					control::wait(gap)?;
-				}
-			}
-			let mut units = [0u16; MAX_EVENT_UNITS];
-			let mut length = 0;
-			for character in text.chars() {
-				length += character.encode_utf16(&mut units[length..]).len();
-			}
-			let press = CGEvent::new_keyboard_event(Some(source), code, true).ok_or_else(|| {
-				DesktopError::input_failed("failed to create a Quartz keyboard event")
+					CGEvent::set_flags(Some(event), modifier_flags(held));
+				});
+				guard()?;
+				// Once the last key is pressed the text is out: a cancel then must
+				// not report it unsent.
+				let last = index + 1 == keys.len();
+				let result = post(&press).and_then(|()| control::sent_gap_wait(gap, last));
+				let cleanup = control::cleanup(|| post(&release));
+				skylight::after_cleanup(result, cleanup)?;
+				control::sent_gap_wait(gap, last)?;
+				Ok(())
 			})?;
-			let release = CGEvent::new_keyboard_event(Some(source), code, false).ok_or_else(|| {
-				DesktopError::input_failed("failed to create a Quartz keyboard event")
-			})?;
-			for event in [&press, &release] {
-				// SAFETY: `units` contains `length` initialized UTF-16 code units.
-				unsafe {
-					CGEvent::keyboard_set_unicode_string(Some(event), length as u64, units.as_ptr());
-				}
-				CGEvent::set_flags(Some(event), modifier_flags(held));
-			}
-			guard()?;
-			// Once the last key is pressed the text is out: a cancel then must
-			// not report it unsent.
-			let last = index + 1 == keys.len();
-			let result = post(&press).and_then(|()| control::sent_gap_wait(gap, last));
-			let cleanup = control::cleanup(|| post(&release));
-			skylight::after_cleanup(result, cleanup)?;
-			control::sent_gap_wait(gap, last)?;
-		}
 		Ok(())
 	})();
 	let release = control::cleanup(|| {
-		let mut result = Ok(());
-		for modifier in MODIFIERS.into_iter().rev() {
-			if modifier_held(held, modifier) {
+		MODIFIERS
+			.into_iter()
+			.rev()
+			.fold(Ok(()), |result: CoreResult<()>, modifier| {
+				if !modifier_held(held, modifier) {
+					return result;
+				}
 				update_modifier(&mut held, modifier, false);
 				let release = post_key(source, modifier, false, modifier_flags(held), &mut post);
-				result = skylight::after_cleanup(result, release);
-			}
-		}
-		result
+				skylight::after_cleanup(result, release)
+			})
 	});
 	skylight::after_cleanup(result, release)
 }
@@ -4692,21 +4741,23 @@ fn bare_transitions(keys: &[TypedKey<'_>]) -> Vec<(u16, bool)> {
 	const OPTION: u16 = 58;
 	let mut transitions = Vec::with_capacity(keys.len() * 2 + 2);
 	let (mut shift, mut option) = (false, false);
-	for key in keys {
+	IntoIterator::into_iter(keys).for_each(|key| {
 		let TypedKey::Layout(stroke, _) = *key else {
-			continue;
+			return;
 		};
-		for (held, wanted, code) in
-			[(&mut shift, stroke.shift, SHIFT), (&mut option, stroke.option, OPTION)]
-		{
+		IntoIterator::into_iter([
+			(&mut shift, stroke.shift, SHIFT),
+			(&mut option, stroke.option, OPTION),
+		])
+		.for_each(|(held, wanted, code)| {
 			if *held != wanted {
 				*held = wanted;
 				transitions.push((code, wanted));
 			}
-		}
+		});
 		transitions.push((stroke.code, true));
 		transitions.push((stroke.code, false));
-	}
+	});
 	if option {
 		transitions.push((OPTION, false));
 	}
@@ -4834,27 +4885,31 @@ fn hold_transitions(
 ) -> CoreResult<()> {
 	let mut held = 0;
 	let result = (|| {
-		for key in keys {
+		keys.iter().try_for_each(|key| -> CoreResult<()> {
 			control::check()?;
 			guard()?;
 			held += 1;
 			post(key.code, true)?;
-			control::sent_gap_wait(gap, held == keys.len())?;
-		}
+			control::sent_gap_wait(gap, held == keys.len())
+		})?;
 		body()?;
-		while let Some(key) = keys[..held].last() {
-			post(key.code, false)?;
-			held -= 1;
-			control::sent_gap_wait(gap, true)?;
-		}
+		keys[..held]
+			.iter()
+			.rev()
+			.try_for_each(|key| -> CoreResult<()> {
+				post(key.code, false)?;
+				held -= 1;
+				control::sent_gap_wait(gap, true)
+			})?;
 		Ok(())
 	})();
 	let cleanup = control::cleanup(|| {
-		let mut result = Ok(());
-		for key in keys[..held].iter().rev() {
-			result = skylight::after_cleanup(result, post(key.code, false));
-		}
-		result
+		keys[..held]
+			.iter()
+			.rev()
+			.fold(Ok(()), |result: CoreResult<()>, key| {
+				skylight::after_cleanup(result, post(key.code, false))
+			})
 	});
 	skylight::after_cleanup(result, cleanup)
 }
@@ -4872,34 +4927,42 @@ fn post_transitions(
 	let last_press = transitions.iter().rposition(|&(_, down)| down);
 	let mut held = [false; 128];
 	let mut result = Ok(());
-	for (index, &(code, down)) in transitions.iter().enumerate() {
-		let sent = last_press.is_none_or(|last| index >= last);
-		result = (if sent && !down {
-			Ok(())
-		} else {
-			control::check()
-		})
-		.and_then(|()| {
-			if down {
-				guard()?;
-				held[usize::from(code)] = true;
+	let _ = transitions
+		.iter()
+		.enumerate()
+		.try_for_each(|(index, &(code, down))| {
+			let sent = last_press.is_none_or(|last| index >= last);
+			result = (if sent && !down {
+				Ok(())
+			} else {
+				control::check()
+			})
+			.and_then(|()| {
+				if down {
+					guard()?;
+					held[usize::from(code)] = true;
+				}
+				post(code, down)?;
+				held[usize::from(code)] = down;
+				control::sent_gap_wait(gap, sent)
+			});
+			if result.is_err() {
+				return std::ops::ControlFlow::Break(());
 			}
-			post(code, down)?;
-			held[usize::from(code)] = down;
-			control::sent_gap_wait(gap, sent)
+			std::ops::ControlFlow::Continue(())
 		});
-		if result.is_err() {
-			break;
-		}
-	}
 	let cleanup = control::cleanup(|| {
-		let mut result = Ok(());
-		for (code, down) in held.into_iter().enumerate().rev() {
-			if down {
-				result = skylight::after_cleanup(result, post(code as u16, false));
-			}
-		}
-		result
+		held
+			.into_iter()
+			.enumerate()
+			.rev()
+			.fold(Ok(()), |result: CoreResult<()>, (code, down)| {
+				if down {
+					skylight::after_cleanup(result, post(code as u16, false))
+				} else {
+					result
+				}
+			})
 	});
 	skylight::after_cleanup(result, cleanup)
 }
@@ -5047,25 +5110,30 @@ fn layout_chord(
 	missing: impl Fn(char) -> CoreResult<Keystroke>,
 ) -> CoreResult<Vec<KeyPress>> {
 	let mut chord = Vec::with_capacity(keys.len() + 2);
-	for &name in keys {
+	IntoIterator::into_iter(keys).try_for_each(|&name| -> CoreResult<()> {
 		let KeyName::Char(character) = name else {
 			chord.push(KeyPress { name, code: key_code(name)? });
-			continue;
+			return Ok(());
 		};
 		let key = match stroke(character.to_ascii_lowercase()) {
 			Some(key) => key,
 			None => missing(character)?,
 		};
-		for (needed, modifier) in [(key.shift, KeyName::Shift), (key.option, KeyName::Alt)] {
-			// Once per chord: a second Shift would be released, in reverse,
-			// while the first character's key is still down.
-			if needed && !keys.contains(&modifier) && !chord.iter().any(|press| press.name == modifier)
-			{
-				chord.push(KeyPress { name: modifier, code: key_code(modifier)? });
-			}
-		}
+		IntoIterator::into_iter([(key.shift, KeyName::Shift), (key.option, KeyName::Alt)])
+			.try_for_each(|(needed, modifier)| -> CoreResult<()> {
+				// Once per chord: a second Shift would be released, in reverse,
+				// while the first character's key is still down.
+				if needed
+					&& !keys.contains(&modifier)
+					&& !chord.iter().any(|press| press.name == modifier)
+				{
+					chord.push(KeyPress { name: modifier, code: key_code(modifier)? });
+				}
+				Ok(())
+			})?;
 		chord.push(KeyPress { name, code: key.code });
-	}
+		Ok(())
+	})?;
 	Ok(chord)
 }
 
@@ -5082,10 +5150,10 @@ fn hold_presses(
 	// The attempted key counts as pressed before it posts: a failed post may
 	// still have reached the target, and its release clears its modifier flag
 	// before the held keys' releases carry `active` (unlike `hold_keys`).
-	for &key in keys {
+	let _ = IntoIterator::into_iter(keys).try_for_each(|&key| {
 		if let Err(error) = control::check() {
 			result = Err(error);
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		update_modifier(&mut active, key.name, true);
 		pressed += 1;
@@ -5094,24 +5162,26 @@ fn hold_presses(
 			.and_then(|()| control::sent_gap_wait(gap, pressed == keys.len()))
 		{
 			result = Err(error);
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if result.is_ok() {
 		result = body();
 	}
 	let cleanup = control::cleanup(|| {
-		let mut cleanup = Ok(());
-		for &key in keys[..pressed].iter().rev() {
-			update_modifier(&mut active, key.name, false);
-			// A device that samples HID report state drops transitions closer
-			// than its report interval, so every release, the last included,
-			// is followed by `gap` before the next transition can go out.
-			let release = post_code(source, key.code, false, modifier_flags(active), &mut post)
-				.and_then(|()| control::wait(gap));
-			cleanup = skylight::after_cleanup(cleanup, release);
-		}
-		cleanup
+		keys[..pressed]
+			.iter()
+			.rev()
+			.fold(Ok(()), |cleanup: CoreResult<()>, &key| {
+				update_modifier(&mut active, key.name, false);
+				// A device that samples HID report state drops transitions closer
+				// than its report interval, so every release, the last included,
+				// is followed by `gap` before the next transition can go out.
+				let release = post_code(source, key.code, false, modifier_flags(active), &mut post)
+					.and_then(|()| control::wait(gap));
+				skylight::after_cleanup(cleanup, release)
+			})
 	});
 	skylight::after_cleanup(result, cleanup)
 }
@@ -5364,26 +5434,30 @@ fn uncover(
 	let points = event_points(window, event);
 	let covering = || -> CoreResult<Option<ax::PointOwner>> {
 		let mut first = None;
-		for (x, y) in points.into_iter().flatten() {
-			control::check()?;
-			let (owner, element) = ax::point_owner(x, y).ok_or_else(|| {
-				DesktopError::input_failed(format!(
-					"cannot determine which window owns takeover point ({x}, {y}); no input was sent"
-				))
+		points
+			.into_iter()
+			.flatten()
+			.try_for_each(|(x, y)| -> CoreResult<()> {
+				control::check()?;
+				let (owner, element) = ax::point_owner(x, y).ok_or_else(|| {
+					DesktopError::input_failed(format!(
+						"cannot determine which window owns takeover point ({x}, {y}); no input was sent"
+					))
+				})?;
+				if owner.window.is_none() {
+					return Err(DesktopError::input_failed(unowned_point(
+						owner.pid,
+						ax::listed_window_id(owner.pid, &element),
+						pid,
+						wid,
+						skylight::window_parent,
+					)));
+				}
+				if covers(&owner, pid, wid) && first.is_none() {
+					first = Some(owner);
+				}
+				Ok(())
 			})?;
-			if owner.window.is_none() {
-				return Err(DesktopError::input_failed(unowned_point(
-					owner.pid,
-					ax::listed_window_id(owner.pid, &element),
-					pid,
-					wid,
-					skylight::window_parent,
-				)));
-			}
-			if covers(&owner, pid, wid) && first.is_none() {
-				first = Some(owner);
-			}
-		}
 		Ok(first)
 	};
 	let Some(first) = covering()? else {
@@ -5398,24 +5472,27 @@ fn uncover(
 	control::check()?;
 	let raise_error = ax::MacAx::new().raise(window).err();
 	let deadline = Instant::now() + UNCOVER_TIMEOUT;
-	loop {
+	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		match covering()? {
-			None => return Ok(()),
+			None => return Ok(std::ops::ControlFlow::Break(Ok(()))),
 			Some(owner) if Instant::now() >= deadline => {
-				let raise = raise_error.map_or_default(|error| match error.code {
-					// The hit-test has settled what the app's reply left open.
-					ErrorCode::AxUnconfirmed => " (raising it did not uncover it)".to_owned(),
-					_ => format!(" ({error})"),
-				});
-				return Err(DesktopError::input_failed(format!(
+				let raise = raise_error
+					.as_ref()
+					.map_or_default(|error| match error.code {
+						// The hit-test has settled what the app's reply left open.
+						ErrorCode::AxUnconfirmed => " (raising it did not uncover it)".to_owned(),
+						_ => format!(" ({error})"),
+					});
+				return Ok(std::ops::ControlFlow::Break(Err(DesktopError::input_failed(format!(
 					"window {wid} stays covered by process {} at the takeover input point{raise}, so \
 					 the input would land on the covering window; no input was sent",
 					owner.pid,
-				)));
+				)))));
 			},
 			Some(_) => control::wait(Duration::from_millis(20))?,
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 /// The refusal for a takeover point whose surface, of process `owner`, AX
@@ -5529,29 +5606,31 @@ fn with_global_modifiers<T>(
 	const ORDER: [KeyName; 4] = [KeyName::Ctrl, KeyName::Alt, KeyName::Shift, KeyName::Meta];
 	let mut held = Modifiers::default();
 	let result = (|| {
-		for key in ORDER {
+		ORDER.into_iter().try_for_each(|key| -> CoreResult<()> {
 			if !modifier_held(modifiers, key) {
-				continue;
+				return Ok(());
 			}
 			control::check()?;
 			update_modifier(&mut held, key, true);
 			post_key(source, key, true, modifier_flags(held), &mut post_global)?;
-			control::wait(KEY_GAP)?;
-		}
+			control::wait(KEY_GAP)
+		})?;
 		gesture(modifier_flags(held))
 	})();
 	let release = control::cleanup(|| {
-		let mut result = Ok(());
-		for key in ORDER.into_iter().rev() {
-			if modifier_held(held, key) {
+		ORDER
+			.into_iter()
+			.rev()
+			.fold(Ok(()), |result: CoreResult<()>, key| {
+				if !modifier_held(held, key) {
+					return result;
+				}
 				update_modifier(&mut held, key, false);
-				result = skylight::after_cleanup(
+				skylight::after_cleanup(
 					result,
 					post_key(source, key, false, modifier_flags(held), &mut post_global),
-				);
-			}
-		}
-		result
+				)
+			})
 	});
 	skylight::after_cleanup(result, release)
 }
@@ -5608,9 +5687,10 @@ fn global_pointer(source: &CGEventSource, event: PointerEvent) -> CoreResult<()>
 		PointerEvent::Hold { x, y, button, keys, duration } => {
 			let point = point(x, y)?;
 			let (cg_button, down, up, _, number) = button_types(button);
-			for &key in &keys {
+			IntoIterator::into_iter(&keys).try_for_each(|&key| -> CoreResult<()> {
 				key_code(key)?;
-			}
+				Ok(())
+			})?;
 			warp_pointer(point)?;
 			let flags = held_flags(&keys);
 			with_held_keys(source, &keys, KEY_GAP, post_global, || {
@@ -5680,23 +5760,27 @@ fn global_scroll(
 	// Wheel events go to the window under the real pointer.
 	warp_pointer(point)?;
 	prime_pointer(source, point, approach)?;
-	for (index, &(wheel_x, wheel_y)) in steps.iter().enumerate() {
-		if index > 0 {
-			control::wait(WHEEL_STEP_GAP)?;
-		}
-		before_wheel()?;
-		let event = CGEvent::new_scroll_wheel_event2(
-			Some(source),
-			CGScrollEventUnit::Pixel,
-			2,
-			wheel_y,
-			wheel_x,
-			0,
-		)
-		.ok_or_else(|| DesktopError::input_failed("failed to create a Quartz scroll event"))?;
-		CGEvent::set_location(Some(&event), point);
-		post_global(&event)?;
-	}
+	steps
+		.iter()
+		.enumerate()
+		.try_for_each(|(index, &(wheel_x, wheel_y))| -> CoreResult<()> {
+			if index > 0 {
+				control::wait(WHEEL_STEP_GAP)?;
+			}
+			before_wheel()?;
+			let event = CGEvent::new_scroll_wheel_event2(
+				Some(source),
+				CGScrollEventUnit::Pixel,
+				2,
+				wheel_y,
+				wheel_x,
+				0,
+			)
+			.ok_or_else(|| DesktopError::input_failed("failed to create a Quartz scroll event"))?;
+			CGEvent::set_location(Some(&event), point);
+			post_global(&event)?;
+			Ok(())
+		})?;
 	Ok(())
 }
 
@@ -5708,20 +5792,24 @@ fn global_scroll(
 /// to the view under a pointer position they have been sent since their last
 /// activation. Without this, a just-activated surface drops the wheel.
 fn prime_pointer(source: &CGEventSource, point: CGPoint, side: f64) -> CoreResult<()> {
-	for (index, offset) in PRIMER_OFFSETS.into_iter().enumerate() {
-		if index > 0 {
-			control::wait(PRIMER_GAP)?;
-		}
-		post_global_mouse(
-			source,
-			CGEventType::MouseMoved,
-			CGMouseButton::Left,
-			CGPoint::new(side.mul_add(offset, point.x), point.y),
-			0,
-			0,
-			CGEventFlags::empty(),
-		)?;
-	}
+	PRIMER_OFFSETS
+		.into_iter()
+		.enumerate()
+		.try_for_each(|(index, offset)| -> CoreResult<()> {
+			if index > 0 {
+				control::wait(PRIMER_GAP)?;
+			}
+			post_global_mouse(
+				source,
+				CGEventType::MouseMoved,
+				CGMouseButton::Left,
+				CGPoint::new(side.mul_add(offset, point.x), point.y),
+				0,
+				0,
+				CGEventFlags::empty(),
+			)?;
+			Ok(())
+		})?;
 	control::wait(PRIMER_SETTLE)?;
 	Ok(())
 }
@@ -5824,9 +5912,10 @@ fn global_drag(
 		CGEvent::set_flags(Some(&event), flags);
 		post_global(&event)
 	};
-	for &key in keys {
+	IntoIterator::into_iter(keys).try_for_each(|&key| -> CoreResult<()> {
 		key_code(key)?;
-	}
+		Ok(())
+	})?;
 	warp_pointer(start)?;
 	let flags = held_flags(keys);
 	let result = with_held_keys(hid_source, keys, KEY_GAP, post_global, || {
@@ -5836,12 +5925,15 @@ fn global_drag(
 		let held = cursor::begin_drag((start.x, start.y));
 		let mut last = start;
 		let result = (|| {
-			for &location in &points[1..] {
-				control::wait(Duration::from_millis(16))?;
-				post(dragged, location, true, flags)?;
-				held.dragged((location.x, location.y));
-				last = location;
-			}
+			points[1..]
+				.iter()
+				.try_for_each(|&location| -> CoreResult<()> {
+					control::wait(Duration::from_millis(16))?;
+					post(dragged, location, true, flags)?;
+					held.dragged((location.x, location.y));
+					last = location;
+					Ok(())
+				})?;
 			// Every point is out and the release always goes.
 			control::settle(Duration::from_millis(50));
 			Ok(())

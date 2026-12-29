@@ -26,7 +26,7 @@ const MULTI_CLICK_GAP: Duration = Duration::from_millis(50);
 /// out.
 fn pace_clicks(count: u32, mut send: impl FnMut(bool) -> CoreResult<()>) -> CoreResult<()> {
 	let count = count.max(1);
-	for index in 0..count {
+	(0..count).try_for_each(|index| -> CoreResult<()> {
 		if index > 0 {
 			control::wait(MULTI_CLICK_GAP)?;
 		}
@@ -35,7 +35,8 @@ fn pace_clicks(count: u32, mut send: impl FnMut(bool) -> CoreResult<()>) -> Core
 			send(true).and_then(|()| control::sent_gap_wait(CLICK_DELAY, index + 1 == count));
 		let released = control::cleanup(|| send(false));
 		pressed.and(released)?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 

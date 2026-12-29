@@ -101,10 +101,10 @@ fn with_global_modifiers(
 ) -> CoreResult<()> {
 	let mut keys = [KeyName::Shift; 4];
 	let mut count = 0;
-	for (index, key) in modifier_keys(modifiers).enumerate() {
+	IntoIterator::into_iter(modifier_keys(modifiers).enumerate()).for_each(|(index, key)| {
 		keys[index] = key;
 		count = index + 1;
-	}
+	});
 	with_global_keys(&keys[..count], operation)
 }
 
@@ -125,14 +125,13 @@ fn global_pointer(event: PointerEvent) -> CoreResult<()> {
 		PointerEvent::Click { x, y, button, count, modifiers } => {
 			with_global_modifiers(modifiers, || {
 				foreground::move_pointer(x, y)?;
-				for _ in 0..count {
+				(0..count).try_for_each(|_| -> CoreResult<()> {
 					// A press is always released: a cancel stops the next press.
 					control::check()?;
 					let pressed = global_button(button, true);
 					let released = control::cleanup(|| global_button(button, false));
-					completed(pressed, released)?;
-				}
-				Ok(())
+					completed(pressed, released)
+				})
 			})
 		},
 		PointerEvent::Hold { x, y, button, keys, duration } => with_global_keys(&keys, || {
@@ -453,7 +452,7 @@ mod background {
 				)?;
 				// SAFETY: GetClassLongW reads the class style of a live window.
 				let wants_double = unsafe { GetClassLongW(target, GCL_STYLE) } & CS_DBLCLKS != 0;
-				for index in 0..count {
+				(0..count).try_for_each(|index| -> CoreResult<()> {
 					if index > 0 {
 						control::wait(CLICK_GAP)?;
 					}
@@ -467,7 +466,8 @@ mod background {
 					let result = control::sent_gap_wait(CLICK_HOLD, index + 1 == count);
 					let release = control::cleanup(|| post(target, up, 0, point));
 					super::completed(result, release)?;
-				}
+					Ok(())
+				})?;
 				Ok(())
 			},
 			PointerEvent::Hold { x, y, button, keys, duration } => {
@@ -804,9 +804,10 @@ mod background {
 			}
 		}
 		ensure_unmodified(hwnd, emitter.layout, keys.iter().copied())?;
-		for &key in keys {
+		IntoIterator::into_iter(keys).try_for_each(|&key| -> CoreResult<()> {
 			virtual_key(key, emitter.layout)?;
-		}
+			Ok(())
+		})?;
 		with_held_keys(
 			&mut emitter,
 			keys.iter().copied(),
@@ -856,9 +857,10 @@ mod background {
 		};
 		let mut emitter = KeyEmitter::to(id, root, element, kind)?;
 		ensure_unmodified(emitter.hwnd, emitter.layout, keys.iter().copied())?;
-		for &key in keys {
+		IntoIterator::into_iter(keys).try_for_each(|&key| -> CoreResult<()> {
 			virtual_key(key, emitter.layout)?;
-		}
+			Ok(())
+		})?;
 		with_held_keys(
 			&mut emitter,
 			keys.iter().copied(),
@@ -882,9 +884,9 @@ mod background {
 		let mut left: usize = graphemes_str(text)
 			.map(|grapheme| text_units(grapheme).count())
 			.sum();
-		for grapheme in graphemes_str(text) {
+		IntoIterator::into_iter(graphemes_str(text)).try_for_each(|grapheme| -> CoreResult<()> {
 			control::check()?;
-			for unit in text_units(grapheme) {
+			IntoIterator::into_iter(text_units(grapheme)).try_for_each(|unit| -> CoreResult<()> {
 				left -= 1;
 				let sent = left == 0;
 				match unit {
@@ -896,14 +898,19 @@ mod background {
 					},
 					TextUnit::Char(character) => {
 						let mut units = [0; char::MAX_LEN_UTF16];
-						for &unit in character.encode_utf16(&mut units).iter() {
-							post(emitter.hwnd, WM_CHAR, usize::from(unit), 1)?;
-						}
+						character.encode_utf16(&mut units).iter().try_for_each(
+							|&unit| -> CoreResult<()> {
+								post(emitter.hwnd, WM_CHAR, usize::from(unit), 1)?;
+								Ok(())
+							},
+						)?;
 						control::sent_gap_wait(KEY_GAP, sent)?;
 					},
 				}
-			}
-		}
+				Ok(())
+			})?;
+			Ok(())
+		})?;
 		if !text.is_empty()
 			&& let Some(reason) = maybe_unread(id, emitter.hwnd)
 		{
@@ -1455,7 +1462,7 @@ mod foreground {
 			let releases = pending_releases(&events[..(sent as usize).min(events.len())]);
 			let cleanup = control::cleanup(|| {
 				let mut cleanup = Ok(());
-				for release in releases.iter().rev() {
+				releases.iter().rev().for_each(|release| {
 					let sending = activity::sending();
 					// SAFETY: release is one initialized INPUT copied synchronously.
 					let released = unsafe { SendInput(1, release, size_of::<INPUT>() as i32) } == 1;
@@ -1464,7 +1471,7 @@ mod foreground {
 						cleanup =
 							Err(DesktopError::input_failed("SendInput could not release inserted input"));
 					}
-				}
+				});
 				cleanup
 			});
 			super::completed(
@@ -1482,9 +1489,9 @@ mod foreground {
 	/// sends.
 	fn pending_releases(events: &[INPUT]) -> Vec<INPUT> {
 		let mut pending = Vec::new();
-		for event in events {
+		IntoIterator::into_iter(events).for_each(|event| {
 			let Some((down, release)) = release_transition(event) else {
-				continue;
+				return;
 			};
 			let previous = pending.iter().position(|held| same_release(held, &release));
 			if down {
@@ -1494,7 +1501,7 @@ mod foreground {
 			} else if let Some(index) = previous {
 				pending.remove(index);
 			}
-		}
+		});
 		pending
 	}
 
@@ -1512,14 +1519,21 @@ mod foreground {
 				},
 				INPUT_MOUSE => {
 					let flags = event.Anonymous.mi.dwFlags;
-					for (down, up) in [
+					if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([
 						(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
 						(MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
 						(MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
-					] {
+					])
+					.try_for_each(|(down, up)| {
 						if flags & (down | up) != 0 {
-							return Some((flags & down != 0, mouse_event(up, 0)));
+							return std::ops::ControlFlow::Break(Some((
+								flags & down != 0,
+								mouse_event(up, 0),
+							)));
 						}
+						std::ops::ControlFlow::Continue(())
+					}) {
+						return value;
 					}
 					None
 				},
@@ -1762,22 +1776,23 @@ mod foreground {
 	) -> CoreResult<()> {
 		let mut held = 0;
 		let result = (|| {
-			for press in presses {
+			presses.iter().try_for_each(|press| -> CoreResult<()> {
 				match target {
 					Some(target) => send_to(target, std::slice::from_ref(press))?,
 					None => send(std::slice::from_ref(press))?,
 				}
 				held += 1;
-			}
+				Ok(())
+			})?;
 			operation()
 		})();
 		let released = control::cleanup(|| {
-			let mut released = Ok(());
 			// Releases are the reverse of presses; skip the uninserted suffix.
-			for release in &releases[releases.len() - held..] {
-				released = super::completed(released, send(std::slice::from_ref(release)));
-			}
-			released
+			releases[releases.len() - held..]
+				.iter()
+				.fold(Ok(()), |released, release| {
+					super::completed(released, send(std::slice::from_ref(release)))
+				})
 		});
 		super::completed(result, released)
 	}
@@ -1789,9 +1804,12 @@ mod foreground {
 	) -> CoreResult<()> {
 		let layout = super::keyboard_layout(Some(target));
 		let mut keys = Vec::with_capacity(4);
-		for key in super::modifier_keys(modifiers) {
-			keys.push(background::virtual_key(key, layout)?.0);
-		}
+		IntoIterator::into_iter(super::modifier_keys(modifiers)).try_for_each(
+			|key| -> CoreResult<()> {
+				keys.push(background::virtual_key(key, layout)?.0);
+				Ok(())
+			},
+		)?;
 		let presses = keys
 			.iter()
 			.map(|&vk| key_event(vk, false, layout))
@@ -1855,7 +1873,7 @@ mod foreground {
 		let shortcut = keys
 			.iter()
 			.any(|key| matches!(key, KeyName::Ctrl | KeyName::Alt | KeyName::Meta));
-		for &key in keys {
+		IntoIterator::into_iter(keys).try_for_each(|&key| -> CoreResult<()> {
 			control::check()?;
 			let (vk, implicit) = match key {
 				KeyName::Char(character) if shortcut => {
@@ -1875,7 +1893,8 @@ mod foreground {
 				virtual_keys.push(background::virtual_key(KeyName::Alt, layout)?.0);
 			}
 			virtual_keys.push(vk);
-		}
+			Ok(())
+		})?;
 		let presses = virtual_keys
 			.iter()
 			.map(|&vk| key_event(vk, false, layout))
@@ -1898,10 +1917,10 @@ mod foreground {
 			TextUnit::Char(character) => {
 				let mut units = [0; char::MAX_LEN_UTF16];
 				let units = character.encode_utf16(&mut units);
-				for (index, &unit) in units.iter().enumerate() {
+				units.iter().enumerate().for_each(|(index, &unit)| {
 					events[index * 2] = unicode_event(unit, false);
 					events[index * 2 + 1] = unicode_event(unit, true);
-				}
+				});
 				&events[..units.len() * 2]
 			},
 		}
@@ -1916,16 +1935,18 @@ mod foreground {
 	fn send_text(target: Option<HWND>, text: &str) -> CoreResult<()> {
 		let layout = super::keyboard_layout(target);
 		let mut events = [unicode_event(0, false); 4];
-		for grapheme in graphemes_str(text) {
+		IntoIterator::into_iter(graphemes_str(text)).try_for_each(|grapheme| -> CoreResult<()> {
 			control::check()?;
-			for unit in text_units(grapheme) {
+			IntoIterator::into_iter(text_units(grapheme)).try_for_each(|unit| -> CoreResult<()> {
 				let events = text_events(unit, &mut events, layout);
 				match target {
 					Some(target) => send_to(target, events)?,
 					None => send(events)?,
 				}
-			}
-		}
+				Ok(())
+			})?;
+			Ok(())
+		})?;
 		// Every unit is out: a cancel now stops the next call.
 		Ok(())
 	}
@@ -1994,28 +2015,29 @@ mod foreground {
 		sending.sent(sent != 0);
 		let deadline = Instant::now() + DRAIN_TIMEOUT;
 		let unread = if sent as usize == marker.len() {
-			loop {
+			omp_continuum::unfold(|| {
 				// SAFETY: no preconditions.
 				if unsafe { GetKeyState(i32::from(DRAIN_KEY)) } & 1 != before {
-					break None;
+					return Some(None);
 				}
 				if !in_front() {
-					break left();
+					return Some(left());
 				}
 				if control::check().is_err() {
-					break Some(format!(
+					return Some(Some(format!(
 						"the call was cancelled before {name} had read all the typed text"
-					));
+					)));
 				}
 				if Instant::now() >= deadline {
-					break Some(format!(
+					return Some(Some(format!(
 						"{name} had not read all the typed text {} s after it was sent; the rest may \
 						 reach whichever window is in front next",
 						DRAIN_TIMEOUT.as_secs()
-					));
+					)));
 				}
 				std::thread::sleep(Duration::from_millis(1));
-			}
+				None
+			})
 		} else {
 			Some(format!(
 				"could not wait for {name} to read the typed text (Windows refused the key marking \

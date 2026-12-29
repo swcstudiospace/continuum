@@ -119,9 +119,9 @@ fn push_lower(c: char, out: &mut Vec<u8>) {
 	match new_case_lower(c) {
 		Some(l) => push_char(l, out),
 		None => {
-			for l in c.to_lowercase() {
+			IntoIterator::into_iter(c.to_lowercase()).for_each(|l| {
 				push_char(l, out);
-			}
+			});
 		},
 	}
 }
@@ -146,13 +146,11 @@ pub fn nfc(text: &str, fold_quotes: bool) -> Cow<'_, str> {
 			return Cow::Borrowed(text);
 		}
 		let mut out = String::with_capacity(text.len());
-		for b in text.bytes() {
-			match b {
-				0x00 => out.push(' '),
-				b if ascii_needs_fold(b) => {},
-				b => out.push(char::from(b)),
-			}
-		}
+		text.bytes().for_each(|b| match b {
+			0x00 => out.push(' '),
+			b if ascii_needs_fold(b) => {},
+			b => out.push(char::from(b)),
+		});
 		return Cow::Owned(out);
 	}
 	if is_nfc(text) {
@@ -168,9 +166,9 @@ pub fn nfc(text: &str, fold_quotes: bool) -> Cow<'_, str> {
 /// every fold [`nfc`] documents. `cap` is a capacity hint in bytes.
 fn fold_chars(chars: impl Iterator<Item = char>, fold_quotes: bool, cap: usize) -> String {
 	let mut out = String::with_capacity(cap);
-	for c in chars {
+	IntoIterator::into_iter(chars).for_each(|c| {
 		if is_stripped_control(c) {
-			continue;
+			return;
 		}
 		let c = if c == '\0' { ' ' } else { c };
 		// Claude composes decomposed Thai SARA AM, whose compatibility
@@ -178,14 +176,14 @@ fn fold_chars(chars: impl Iterator<Item = char>, fold_quotes: bool, cap: usize) 
 		if c == '\u{0e32}' && out.ends_with('\u{0e4d}') {
 			out.pop();
 			out.push('\u{0e33}');
-			continue;
+			return;
 		}
 		if is_stripped_private(c) {
-			continue;
+			return;
 		}
 		let c = if fold_quotes { fold_quote(c) } else { c };
 		out.push(if is_funny_space(c) { ' ' } else { c });
-	}
+	});
 	out
 }
 
@@ -241,26 +239,33 @@ fn is_separator_general(c: char) -> bool {
 /// Stream class of every ASCII codepoint: the fast path of [`classify`], since
 /// no rule below the 0x80 boundary needs a Unicode table. Pinned against the
 /// general path by `ascii_class_table_matches_general`.
-static ASCII_CLASS: [Class; 128] = {
-	let mut table = [Class::Hard; 128];
-	let mut i = 0usize;
-	while i < 128 {
-		table[i] = match i as u8 {
-			b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ' => Class::Space,
-			b'0'..=b'9' => Class::Digit,
-			b'A'..=b'Z' | b'a'..=b'z' => Class::Wordy,
-			// Every ASCII printable that is neither alphanumeric nor a space
-			// is gc=P* or gc=S*, and both tile over the merged punct
-			// vocabulary, so operators (`==`, `=>`, `});`) form one PUNCT run.
-			0x21..=0x2f | 0x3a..=0x40 | 0x5b..=0x60 | 0x7b..=0x7e => Class::Punct,
-			// C0 controls and DEL: stripped before classification ever sees
-			// them, and HARD by the general path in any case.
-			_ => Class::Hard,
-		};
-		i += 1;
+static ASCII_CLASS: [Class; 128] = fill_ascii_classes([Class::Hard; 128], 0, 128);
+
+/// `table` with the classes of codepoints `from..to` filled in; halving keeps
+/// the const evaluator's stack shallow.
+const fn fill_ascii_classes(mut table: [Class; 128], from: usize, to: usize) -> [Class; 128] {
+	if to - from == 1 {
+		table[from] = ascii_class(from as u8);
+		return table;
 	}
-	table
-};
+	let mid = from.midpoint(to);
+	fill_ascii_classes(fill_ascii_classes(table, from, mid), mid, to)
+}
+
+const fn ascii_class(byte: u8) -> Class {
+	match byte {
+		b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ' => Class::Space,
+		b'0'..=b'9' => Class::Digit,
+		b'A'..=b'Z' | b'a'..=b'z' => Class::Wordy,
+		// Every ASCII printable that is neither alphanumeric nor a space
+		// is gc=P* or gc=S*, and both tile over the merged punct
+		// vocabulary, so operators (`==`, `=>`, `});`) form one PUNCT run.
+		0x21..=0x2f | 0x3a..=0x40 | 0x5b..=0x60 | 0x7b..=0x7e => Class::Punct,
+		// C0 controls and DEL: stripped before classification ever sees
+		// them, and HARD by the general path in any case.
+		_ => Class::Hard,
+	}
+}
 
 pub fn classify(c: char) -> Class {
 	if c.is_ascii() {
@@ -532,21 +537,24 @@ impl Iterator for Runs<'_> {
 			return Some(self.close(Class::Hard, start, end));
 		}
 		let (start, cls) = self.open?;
-		while let Some((i, ch)) = self.chars.next() {
+		let boundary = self.chars.by_ref().find_map(|(i, ch)| {
 			let c = classify(ch);
 			// Consecutive unattached marks are one regex-style run; an accent
 			// riding a separator run opens a stray word like any other.
 			if cls == Class::StrayMark && c == Class::Wordy && is_stray_mark(ch) {
-				continue;
+				return None;
 			}
 			if c == cls {
-				continue;
+				return None;
 			}
 			let next = if c == Class::Wordy && cls != Class::Wordy && is_stray_mark(ch) {
 				Class::StrayMark
 			} else {
 				c
 			};
+			Some((i, next))
+		});
+		if let Some((i, next)) = boundary {
 			self.open = Some((i, next));
 			return Some(self.close(cls, start, i));
 		}
@@ -570,12 +578,15 @@ enum CaseForm {
 
 fn span_is_upper(span: &str) -> bool {
 	let mut saw_cased = false;
-	for c in span.chars() {
+	if let std::ops::ControlFlow::Break(value) = span.chars().try_for_each(|c| {
 		if is_upper_x(c) {
 			saw_cased = true;
 		} else if is_lower_x(c) {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	saw_cased
 }
@@ -597,14 +608,14 @@ fn case_form(span: &str, allcaps_min: Option<usize>, head_mark: bool) -> CaseFor
 		let mut any_upper = false;
 		let mut any_lower = false;
 		let mut upper_after_first = false;
-		for (i, &b) in bytes.iter().enumerate() {
+		bytes.iter().enumerate().for_each(|(i, &b)| {
 			if b.is_ascii_uppercase() {
 				any_upper = true;
 				upper_after_first |= i > 0;
 			} else if b.is_ascii_lowercase() {
 				any_lower = true;
 			}
-		}
+		});
 		if allcaps_min.is_some_and(|min| span.len() >= min && any_upper && !any_lower) {
 			return CaseForm::Caps;
 		}
@@ -709,11 +720,13 @@ pub fn trim_end_ws<U: Unit>(units: &[U]) -> &[U] {
 /// boundary with at least one character before it).
 #[inline]
 const fn prev_char_start(out: &[u8], at: usize) -> usize {
-	let mut start = at - 1;
-	while out[start] & 0xc0 == 0x80 {
-		start -= 1;
+	let start = at - 1;
+	// At most three continuation bytes.
+	if out[start] & 0xc0 == 0x80 {
+		prev_char_start(out, start)
+	} else {
+		start
 	}
-	start
 }
 
 /// The marked stream under construction, handed to `sink` in chunks so it is
@@ -743,9 +756,13 @@ impl<F: FnMut(&[u8])> Stream<F> {
 	fn push_bow(&mut self) {
 		let out = &mut self.out;
 		let mut case_at = out.len();
-		while case_at >= 1 && matches!(out[case_at - 1], SHIFT | CAPS) {
+		omp_continuum::unfold(|| {
+			if !(case_at >= 1 && matches!(out[case_at - 1], SHIFT | CAPS)) {
+				return Some(());
+			}
 			case_at -= 1;
-		}
+			None
+		});
 		// `case_at` is where this run's case markers begin: a seam needs ⟨eow⟩
 		// and a space in front of them, plus a character before the ⟨eow⟩
 		// that no earlier seam has consumed. A flush always leaves `KEEP`
@@ -792,7 +809,10 @@ impl<F: FnMut(&[u8])> Stream<F> {
 			CaseForm::ShiftKeepDotted => true,
 		};
 		let mut rest = span;
-		while !rest.is_empty() {
+		omp_continuum::unfold(|| {
+			if rest.is_empty() {
+				return Some(());
+			}
 			let (piece, tail) = rest.split_at(rest.floor_char_boundary(Self::CHUNK));
 			if piece.is_ascii() {
 				self
@@ -801,17 +821,18 @@ impl<F: FnMut(&[u8])> Stream<F> {
 			} else {
 				// Per-char lowering never applies Final_Sigma, so Σ lowers to
 				// σ everywhere — exactly the oracle's ⟨caps⟩ body spelling.
-				for c in piece.chars() {
+				piece.chars().for_each(|c| {
 					if keep_dotted && c == 'İ' {
 						push_char(c, &mut self.out);
 					} else {
 						push_lower(c, &mut self.out);
 					}
-				}
+				});
 			}
 			self.settle();
 			rest = tail;
-		}
+			None
+		});
 	}
 
 	/// Flush all but the rewritable tail once the buffer is large.
@@ -899,7 +920,7 @@ pub fn stream_norm(norm: &str, p: &FrameParams, raw_head_space: bool, sink: impl
 		stream.out.push(if head_quote { b' ' } else { BOW });
 	}
 
-	loop {
+	omp_continuum::unfold(|| {
 		let r = &cur;
 		let body = &s[r.start..r.end];
 		match r.cls {
@@ -959,13 +980,14 @@ pub fn stream_norm(norm: &str, p: &FrameParams, raw_head_space: bool, sink: impl
 		}
 		stream.settle();
 		let Some(n) = next else {
-			break;
+			return Some(());
 		};
 		prev2 = prev;
 		prev = Some(cur);
 		cur = n;
 		next = runs.next();
-	}
+		None
+	});
 	(stream.sink)(&stream.out);
 }
 

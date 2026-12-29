@@ -75,7 +75,7 @@ impl TextSelectRequest {
 			.char_indices()
 			.map(|(byte, character)| (byte, character.len_utf16()))
 			.chain(std::iter::once((value.len(), 0)));
-		for (byte, width) in boundaries {
+		IntoIterator::into_iter(boundaries).for_each(|(byte, width)| {
 			let rest = &value[byte..];
 			if rest.starts_with(&self.text) {
 				occurrences += 1;
@@ -89,7 +89,7 @@ impl TextSelectRequest {
 				}
 			}
 			units += width;
-		}
+		});
 		let listed = &listed[..matched.min(LISTED_MATCHES)];
 		match (matched, listed) {
 			(1, [start]) => {
@@ -117,9 +117,9 @@ impl TextSelectRequest {
 			))),
 			_ => {
 				let mut offsets = String::new();
-				for (index, start) in listed.iter().enumerate() {
+				listed.iter().enumerate().for_each(|(index, start)| {
 					let _ = write!(offsets, "{}{start}", if index == 0 { "" } else { ", " });
-				}
+				});
 				if matched > LISTED_MATCHES {
 					offsets.push_str(", …");
 				}
@@ -169,14 +169,18 @@ pub fn utf16_byte_range(value: &str, range: Utf16Range) -> Option<std::ops::Rang
 #[cfg(any(target_os = "macos", test))]
 fn utf16_byte_offset(value: &str, offset: usize) -> Option<usize> {
 	let mut units = 0;
-	for (byte, character) in value.char_indices() {
-		if units == offset {
-			return Some(byte);
-		}
-		if units > offset {
-			return None;
-		}
-		units += character.len_utf16();
+	if let std::ops::ControlFlow::Break(value) =
+		value.char_indices().try_for_each(|(byte, character)| {
+			if units == offset {
+				return std::ops::ControlFlow::Break(Some(byte));
+			}
+			if units > offset {
+				return std::ops::ControlFlow::Break(None);
+			}
+			units += character.len_utf16();
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	(units == offset).then_some(value.len())
 }

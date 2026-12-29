@@ -336,28 +336,31 @@ impl OperationToken {
 
 	#[cfg(target_os = "linux")]
 	pub(crate) async fn cancelled(&self) -> DesktopError {
-		loop {
-			let notified = self.source.0.async_wake.notified();
+		omp_continuum::drive(self, |token| async move {
+			let notified = token.source.0.async_wake.notified();
 			let mut notified = std::pin::pin!(notified);
 			notified.as_mut().enable();
-			if let Err(error) = self.check() {
-				return error;
+			if let Err(error) = token.check() {
+				return std::ops::ControlFlow::Break(error);
 			}
 			notified.await;
-		}
+			std::ops::ControlFlow::Continue(token)
+		})
+		.await
 	}
 
 	pub(crate) fn wait(&self, duration: Duration) -> CoreResult<()> {
 		let deadline = Instant::now() + duration;
 		let mut state = self.source.0.state.lock();
-		loop {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			self.check()?;
 			let remaining = deadline.saturating_duration_since(Instant::now());
 			if remaining.is_zero() {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			self.source.0.wake.wait_for(&mut state, remaining);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 }
 
@@ -600,16 +603,17 @@ pub(crate) fn add_modifiers(
 	modifiers: super::backend::Modifiers,
 ) {
 	use super::keys::KeyName;
-	for (enabled, key) in [
+	IntoIterator::into_iter([
 		(modifiers.ctrl, KeyName::Ctrl),
 		(modifiers.alt, KeyName::Alt),
 		(modifiers.shift, KeyName::Shift),
 		(modifiers.meta, KeyName::Meta),
-	] {
+	])
+	.for_each(|(enabled, key)| {
 		if enabled && !keys.contains(&key) {
 			keys.push(key);
 		}
-	}
+	});
 }
 
 #[cfg(test)]
@@ -1081,7 +1085,7 @@ impl InputLease {
 		mut arm: impl FnMut() -> CoreResult<Option<EscapeMonitor>>,
 		mut acquire: impl FnMut(WaitingStop) -> CoreResult<Self>,
 	) -> CoreResult<Self> {
-		loop {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			// Held control armed its stop when it was granted.
 			let stop = if token.source.control_active() {
 				WaitingStop::Unarmed
@@ -1091,9 +1095,10 @@ impl InputLease {
 			admit(Admit::Wait)?;
 			let lease = acquire(stop)?;
 			if admit(Admit::Recheck)? {
-				return Ok(lease);
+				return Ok(std::ops::ControlFlow::Break(Ok(lease)));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 
 	/// [`Self::acquire`] on the clock `now`, sleeping through `wait`; a takeover
@@ -1115,7 +1120,7 @@ impl InputLease {
 		});
 		let mut waiting_stop = armed;
 		let mut last_refusal = None;
-		let owner = loop {
+		let owner = omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			token.check()?;
 			if now() >= limit
 				&& let Some(refused) = last_refusal.take()
@@ -1126,19 +1131,19 @@ impl InputLease {
 				let state = token.source.0.state.lock();
 				token.check()?;
 				match state.as_ref() {
-					Some(owner) => break owner.clone(),
+					Some(owner) => return Ok(std::ops::ControlFlow::Break(owner.clone())),
 					None => {
 						match ControlLease::acquire(
 							&token.source,
 							takeover && matches!(waiting_stop, WaitingStop::Unarmed),
 						) {
 							Ok(mut owner) => {
-								match waiting_stop {
+								match std::mem::replace(&mut waiting_stop, WaitingStop::Unarmed) {
 									WaitingStop::Unarmed => {},
 									WaitingStop::Unsupported => owner._escape = None,
 									WaitingStop::Watching(stop) => owner._escape = Some(stop),
 								}
-								break Arc::new(owner);
+								return Ok(std::ops::ControlFlow::Break(Arc::new(owner)));
 							},
 							Err(error) if error.code == ErrorCode::InputBusy => error,
 							Err(error) => return Err(error),
@@ -1157,7 +1162,8 @@ impl InputLease {
 			}
 			last_refusal = Some(refused);
 			wait(left.min(LEASE_POLL))?;
-		};
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		owner
 			.running
 			.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)

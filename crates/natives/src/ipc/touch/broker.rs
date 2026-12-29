@@ -294,22 +294,27 @@ impl Drop for TouchBroker {
 	}
 }
 
-async fn serve(mut listener: platform::Listener, bound: platform::Bound, shared: Arc<Shared>) {
+async fn serve(listener: platform::Listener, bound: platform::Bound, shared: Arc<Shared>) {
 	let unidentified = Arc::new(Semaphore::new(MAX_UNIDENTIFIED));
-	let mut peers = JoinSet::new();
-	loop {
-		tokio::select! {
-			biased;
-			() = shared.stop.cancelled() => break,
-			_ = peers.join_next(), if !peers.is_empty() => {},
-			stream = accept_retry(&mut listener) => {
-				if peers.len() < MAX_PEERS && let Ok(slot) = Arc::clone(&unidentified).try_acquire_owned() {
-					let first_deadline = Instant::now() + REQUEST_TIMEOUT;
-					peers.spawn(peer(stream, Arc::clone(&shared), slot, first_deadline));
-				}
-			},
-		}
-	}
+	let peers = JoinSet::new();
+	let (listener, mut peers) = {
+		let (shared, unidentified) = (&shared, &unidentified);
+		omp_continuum::drive((listener, peers), move |(mut listener, mut peers)| async move {
+			tokio::select! {
+				biased;
+				() = shared.stop.cancelled() => return std::ops::ControlFlow::Break((listener, peers)),
+				_ = peers.join_next(), if !peers.is_empty() => {},
+				stream = accept_retry(&mut listener) => {
+					if peers.len() < MAX_PEERS && let Ok(slot) = Arc::clone(unidentified).try_acquire_owned() {
+						let first_deadline = Instant::now() + REQUEST_TIMEOUT;
+						peers.spawn(peer(stream, Arc::clone(shared), slot, first_deadline));
+					}
+				},
+			}
+			std::ops::ControlFlow::Continue((listener, peers))
+		})
+		.await
+	};
 	shared.registry.lock().accepting = false;
 	peers.shutdown().await;
 	// Release while the Unix listener is still live, then drop its handle
@@ -350,34 +355,47 @@ async fn read_header(
 	// Read all seven fixed bytes with one syscall in the usual case. Start
 	// an idle peer's deadline on its first byte, not stale readiness.
 	let start = read_some(stream, &mut header);
-	let (mut n, deadline) = if let Some(deadline) = first {
+	let (n, deadline) = if let Some(deadline) = first {
 		(timeout_at(deadline, start).await??, deadline)
 	} else {
 		(start.await?, Instant::now() + REQUEST_TIMEOUT)
 	};
-	let len = loop {
-		if n >= 4 {
-			let len = u32::from_le_bytes(header[..4].try_into().expect("four-byte length")) as usize;
-			let max = if role == Role::Owner {
-				MAX_OWNER_FRAME
-			} else {
-				MAX_PAYLOAD
-			};
-			if !(3..=max).contains(&len) || (n >= 5 && header[4] != VERSION) {
+	// The declared length, once the whole header is in; rejects a bad prefix as
+	// soon as its bytes arrive.
+	let declared = move |header: &[u8; 7], n: usize| -> io::Result<Option<usize>> {
+		if n < 4 {
+			return Ok(None);
+		}
+		let len = u32::from_le_bytes(header[..4].try_into().expect("four-byte length")) as usize;
+		let max = if role == Role::Owner {
+			MAX_OWNER_FRAME
+		} else {
+			MAX_PAYLOAD
+		};
+		if !(3..=max).contains(&len) || (n >= 5 && header[4] != VERSION) {
+			return Err(io::ErrorKind::InvalidData.into());
+		}
+		if n >= 6 {
+			let (min, max) = kind_bounds(header[5], role, token_len)?;
+			if !(min..=max).contains(&len) {
 				return Err(io::ErrorKind::InvalidData.into());
 			}
-			if n >= 6 {
-				let (min, max) = kind_bounds(header[5], role, token_len)?;
-				if !(min..=max).contains(&len) {
-					return Err(io::ErrorKind::InvalidData.into());
-				}
-			}
-			if n == header.len() {
-				break len;
-			}
 		}
-		n += timeout_at(deadline, read_some(stream, &mut header[n..])).await??;
+		Ok((n == header.len()).then_some(len))
 	};
+	let (len, header) = omp_continuum::drive((header, n), move |(mut header, n)| async move {
+		match declared(&header, n) {
+			Ok(Some(len)) => return std::ops::ControlFlow::Break(Ok((len, header))),
+			Ok(None) => {},
+			Err(err) => return std::ops::ControlFlow::Break(Err(err)),
+		}
+		match timeout_at(deadline, read_some(stream, &mut header[n..])).await {
+			Ok(Ok(read)) => std::ops::ControlFlow::Continue((header, n + read)),
+			Ok(Err(err)) => std::ops::ControlFlow::Break(Err(err)),
+			Err(elapsed) => std::ops::ControlFlow::Break(Err(io::Error::from(elapsed))),
+		}
+	})
+	.await?;
 	let id_len = usize::from(header[6]);
 	let body_len = len
 		.checked_sub(3 + id_len)
@@ -409,12 +427,20 @@ async fn read_frame(
 			// retaining its payload or losing framing for the next request.
 			timeout_at(deadline, async {
 				let mut scratch = [0; 1024];
-				let mut remaining = len - prefix.len();
-				while remaining != 0 {
-					let n = remaining.min(scratch.len());
-					remaining -= read_some(stream, &mut scratch[..n]).await?;
-				}
-				Ok::<_, io::Error>(())
+				omp_continuum::drive(
+					(len - prefix.len(), &mut scratch),
+					move |(remaining, scratch)| async move {
+						if remaining == 0 {
+							return std::ops::ControlFlow::Break(Ok::<_, io::Error>(()));
+						}
+						let n = remaining.min(scratch.len());
+						match read_some(stream, &mut scratch[..n]).await {
+							Ok(read) => std::ops::ControlFlow::Continue((remaining - read, scratch)),
+							Err(err) => std::ops::ControlFlow::Break(Err(err)),
+						}
+					},
+				)
+				.await
 			})
 			.await??;
 			return Ok(None);
@@ -489,107 +515,136 @@ async fn owner_read(
 	// frames cannot starve this connection of credit for RECEIPT or CLOSE.
 	let _budget = shared.reserve(MAX_OWNER_FRAME)?;
 	let mut control = vec![0; MAX_OWNER_FRAME];
-	loop {
-		tokio::task::consume_budget().await;
-		let (prefix, len, deadline) =
-			read_header(stream, shared.token.len(), Role::Owner, None).await?;
-		control[..3].copy_from_slice(&prefix);
-		timeout_at(deadline, read_exact(stream, &mut control[3..len])).await??;
-		let (kind, id, body) = fields(&control[..len])?;
-		match kind {
-			OPEN => {
-				let (req, step) = body
-					.split_first_chunk::<8>()
-					.ok_or(io::ErrorKind::InvalidData)?;
-				let request = u64::from_le_bytes(*req);
-				let id = if !step.is_empty() && str::from_utf8(step).is_ok() {
-					shared.open(number)?
-				} else {
-					None
-				};
-				let budget = shared.reserve(ENVELOPE + id.as_deref().map_or(0, str::len))?;
-				tx.try_send(Outbound::Opened { id, request, _budget: budget })
-					.map_err(|_| io::ErrorKind::QuotaExceeded)?;
-			},
-			CLOSE => shared.registry.lock().revoke(number, id),
-			RECEIPT => {
-				let (seq, &[ack]) = body
-					.split_first_chunk::<8>()
-					.ok_or(io::ErrorKind::InvalidData)?
-				else {
-					return Err(io::ErrorKind::InvalidData.into());
-				};
-				// Look under this connection's owner number, never trust an owner
-				// to name another owner's writer, even with its delivery number.
-				let pending = shared
-					.registry
-					.lock()
-					.remove_delivery(number, u64::from_le_bytes(*seq));
-				if let Some(report) = pending {
-					let ack = match (report.state, ack) {
-						(DeliveryState::Delivered(_), 1) => 1,
-						(DeliveryState::Delivered(FILTERED_TOUCH), SKIP_PARENT) => SKIP_PARENT,
-						_ => 0,
-					};
-					let _ = report.ack.send(if Instant::now() < report.deadline {
-						ack
-					} else {
-						0
-					});
-				}
-			},
-			_ => return Err(io::ErrorKind::InvalidData.into()),
+	omp_continuum::drive((&mut control[..], tx), move |(control, tx)| async move {
+		match owner_request(stream, shared, number, &tx, &mut *control).await {
+			Ok(()) => std::ops::ControlFlow::Continue((control, tx)),
+			Err(err) => std::ops::ControlFlow::Break(Err(err)),
 		}
+	})
+	.await
+}
+
+/// Reads one owner frame into `control` and acts on it.
+async fn owner_request(
+	stream: &platform::Stream,
+	shared: &Shared,
+	number: u64,
+	tx: &mpsc::Sender<Outbound>,
+	control: &mut [u8],
+) -> io::Result<()> {
+	tokio::task::consume_budget().await;
+	let (prefix, len, deadline) = read_header(stream, shared.token.len(), Role::Owner, None).await?;
+	control[..3].copy_from_slice(&prefix);
+	timeout_at(deadline, read_exact(stream, &mut control[3..len])).await??;
+	let (kind, id, body) = fields(&control[..len])?;
+	match kind {
+		OPEN => {
+			let (req, step) = body
+				.split_first_chunk::<8>()
+				.ok_or(io::ErrorKind::InvalidData)?;
+			let request = u64::from_le_bytes(*req);
+			let id = if !step.is_empty() && str::from_utf8(step).is_ok() {
+				shared.open(number)?
+			} else {
+				None
+			};
+			let budget = shared.reserve(ENVELOPE + id.as_deref().map_or(0, str::len))?;
+			tx.try_send(Outbound::Opened { id, request, _budget: budget })
+				.map_err(|_| io::ErrorKind::QuotaExceeded)?;
+		},
+		CLOSE => shared.registry.lock().revoke(number, id),
+		RECEIPT => {
+			let (seq, &[ack]) = body
+				.split_first_chunk::<8>()
+				.ok_or(io::ErrorKind::InvalidData)?
+			else {
+				return Err(io::ErrorKind::InvalidData.into());
+			};
+			// Look under this connection's owner number, never trust an owner
+			// to name another owner's writer, even with its delivery number.
+			let pending = shared
+				.registry
+				.lock()
+				.remove_delivery(number, u64::from_le_bytes(*seq));
+			if let Some(report) = pending {
+				let ack = match (report.state, ack) {
+					(DeliveryState::Delivered(_), 1) => 1,
+					(DeliveryState::Delivered(FILTERED_TOUCH), SKIP_PARENT) => SKIP_PARENT,
+					_ => 0,
+				};
+				let _ = report.ack.send(if Instant::now() < report.deadline {
+					ack
+				} else {
+					0
+				});
+			}
+		},
+		_ => return Err(io::ErrorKind::InvalidData.into()),
 	}
+	Ok(())
 }
 
 async fn owner_write(
 	stream: &platform::Stream,
 	shared: &Shared,
 	number: u64,
-	mut rx: mpsc::Receiver<Outbound>,
+	rx: mpsc::Receiver<Outbound>,
 ) -> io::Result<()> {
-	while let Some(out) = rx.recv().await {
-		match out {
-			Outbound::Opened { id, request, _budget } => {
-				let req = request.to_le_bytes();
-				timeout(
-					REQUEST_TIMEOUT,
-					write_frame(stream, OPENED, id.as_deref().unwrap_or(""), &req, &[]),
-				)
-				.await??;
-			},
-			Outbound::Deliver(seq) => {
-				let (frame, deadline) = {
-					let mut registry = shared.registry.lock();
-					let owner = registry.owners.get_mut(&number).expect("registered owner");
-					let Some(report) = owner.pending.get_mut(&seq) else {
-						continue;
-					};
-					if Instant::now() >= report.deadline {
-						continue;
-					}
-					let DeliveryState::Queued(frame) =
-						std::mem::replace(&mut report.state, DeliveryState::Sending)
-					else {
-						unreachable!("single queued delivery");
-					};
-					(frame, report.deadline)
-				};
-				// A partial write that times out poisons framing: disconnect this
-				// owner, never append a control response to a truncated delivery.
-				timeout_at(
-					deadline,
-					write_frame(stream, DELIVERY, "", &seq.to_le_bytes(), &frame.bytes),
-				)
-				.await??;
+	omp_continuum::drive(rx, move |mut rx| async move {
+		let Some(out) = rx.recv().await else {
+			return std::ops::ControlFlow::Break(Ok(()));
+		};
+		match owner_send(stream, shared, number, out).await {
+			Ok(()) => std::ops::ControlFlow::Continue(rx),
+			Err(err) => std::ops::ControlFlow::Break(Err(err)),
+		}
+	})
+	.await
+}
+
+/// Writes one queued message to the owner.
+async fn owner_send(
+	stream: &platform::Stream,
+	shared: &Shared,
+	number: u64,
+	out: Outbound,
+) -> io::Result<()> {
+	match out {
+		Outbound::Opened { id, request, _budget } => {
+			let req = request.to_le_bytes();
+			timeout(
+				REQUEST_TIMEOUT,
+				write_frame(stream, OPENED, id.as_deref().unwrap_or(""), &req, &[]),
+			)
+			.await??;
+		},
+		Outbound::Deliver(seq) => {
+			let (frame, deadline) = {
 				let mut registry = shared.registry.lock();
 				let owner = registry.owners.get_mut(&number).expect("registered owner");
-				if let Some(report) = owner.pending.get_mut(&seq) {
-					report.state = DeliveryState::Delivered(frame.bytes[1]);
+				let Some(report) = owner.pending.get_mut(&seq) else {
+					return Ok(());
+				};
+				if Instant::now() >= report.deadline {
+					return Ok(());
 				}
-			},
-		}
+				let DeliveryState::Queued(frame) =
+					std::mem::replace(&mut report.state, DeliveryState::Sending)
+				else {
+					unreachable!("single queued delivery");
+				};
+				(frame, report.deadline)
+			};
+			// A partial write that times out poisons framing: disconnect this
+			// owner, never append a control response to a truncated delivery.
+			timeout_at(deadline, write_frame(stream, DELIVERY, "", &seq.to_le_bytes(), &frame.bytes))
+				.await??;
+			let mut registry = shared.registry.lock();
+			let owner = registry.owners.get_mut(&number).expect("registered owner");
+			if let Some(report) = owner.pending.get_mut(&seq) {
+				report.state = DeliveryState::Delivered(frame.bytes[1]);
+			}
+		},
 	}
 	Ok(())
 }
@@ -603,32 +658,45 @@ struct AwaitReceipt {
 async fn writer(
 	stream: &platform::Stream,
 	shared: &Shared,
-	mut frame: Option<Frame>,
+	frame: Option<Frame>,
 ) -> io::Result<()> {
-	loop {
-		tokio::task::consume_budget().await;
-		let deadline = Instant::now() + RECEIPT_TIMEOUT;
-		let ack = if let Some(AwaitReceipt { owner, delivery, receipt }) =
-			frame.and_then(|frame| shared.queue_delivery(frame, deadline))
-		{
-			// A writer has exactly one outstanding report. EOF or further data
-			// before its ACK abandons the request and immediately frees its slot.
-			let mut premature = [0];
-			tokio::select! {
-				biased;
-				result = timeout_at(deadline, receipt) => {
-					if result.is_err() { shared.registry.lock().remove_delivery(owner, delivery); }
-					result.ok().and_then(|r| r.ok()).unwrap_or(0)
-				},
-				result = read_some(stream, &mut premature) => {
-					shared.registry.lock().remove_delivery(owner, delivery);
-					return Err(result.err().unwrap_or_else(|| io::ErrorKind::InvalidData.into()));
-				},
-			}
-		} else {
-			0
-		};
-		timeout(REQUEST_TIMEOUT, write_bytes(stream, &[ack])).await??;
-		frame = read_frame(stream, shared, Role::Writer, None).await?;
-	}
+	omp_continuum::drive(frame, move |frame| async move {
+		match writer_turn(stream, shared, frame).await {
+			Ok(next) => std::ops::ControlFlow::Continue(next),
+			Err(err) => std::ops::ControlFlow::Break(Err(err)),
+		}
+	})
+	.await
+}
+
+/// Delivers `frame`, acknowledges it and reads the writer's next one.
+async fn writer_turn(
+	stream: &platform::Stream,
+	shared: &Shared,
+	frame: Option<Frame>,
+) -> io::Result<Option<Frame>> {
+	tokio::task::consume_budget().await;
+	let deadline = Instant::now() + RECEIPT_TIMEOUT;
+	let ack = if let Some(AwaitReceipt { owner, delivery, receipt }) =
+		frame.and_then(|frame| shared.queue_delivery(frame, deadline))
+	{
+		// A writer has exactly one outstanding report. EOF or further data
+		// before its ACK abandons the request and immediately frees its slot.
+		let mut premature = [0];
+		tokio::select! {
+			biased;
+			result = timeout_at(deadline, receipt) => {
+				if result.is_err() { shared.registry.lock().remove_delivery(owner, delivery); }
+				result.ok().and_then(|r| r.ok()).unwrap_or(0)
+			},
+			result = read_some(stream, &mut premature) => {
+				shared.registry.lock().remove_delivery(owner, delivery);
+				return Err(result.err().unwrap_or_else(|| io::ErrorKind::InvalidData.into()));
+			},
+		}
+	} else {
+		0
+	};
+	timeout(REQUEST_TIMEOUT, write_bytes(stream, &[ack])).await??;
+	read_frame(stream, shared, Role::Writer, None).await
 }

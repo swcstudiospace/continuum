@@ -202,35 +202,41 @@ mod imp {
 		}
 		let mut sid = [0u8; SECURITY_MAX_SID_SIZE as usize];
 		let mut domain = vec![0u16; 128];
-		loop {
-			let mut sid_len = SECURITY_MAX_SID_SIZE;
-			let mut domain_len = u32::try_from(domain.len()).ok()?;
-			let mut kind = 0;
-			// SAFETY: `name` is NUL-terminated and every buffer is writable for
-			// the length passed beside it.
-			let found = unsafe {
-				LookupAccountNameW(
-					ptr::null(),
-					name.as_ptr(),
-					sid.as_mut_ptr().cast(),
-					&raw mut sid_len,
-					domain.as_mut_ptr(),
-					&raw mut domain_len,
-					&raw mut kind,
-				)
-			};
-			if found != 0 {
-				break;
-			}
-			// The domain name outgrew its buffer: the lookup reported the size it
-			// needs. SAFETY: reads this thread's last error.
-			if unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER
-				|| domain_len as usize <= domain.len()
-			{
-				return None;
-			}
-			domain.resize(domain_len as usize, 0);
-		}
+		match omp_continuum::try_unfold(
+			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				let mut sid_len = SECURITY_MAX_SID_SIZE;
+				let mut domain_len = u32::try_from(domain.len()).ok()?;
+				let mut kind = 0;
+				// SAFETY: `name` is NUL-terminated and every buffer is writable for
+				// the length passed beside it.
+				let found = unsafe {
+					LookupAccountNameW(
+						ptr::null(),
+						name.as_ptr(),
+						sid.as_mut_ptr().cast(),
+						&raw mut sid_len,
+						domain.as_mut_ptr(),
+						&raw mut domain_len,
+						&raw mut kind,
+					)
+				};
+				if found != 0 {
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				// The domain name outgrew its buffer: the lookup reported the size
+				// it needs. SAFETY: reads this thread's last error.
+				if unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER
+					|| domain_len as usize <= domain.len()
+				{
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+				}
+				domain.resize(domain_len as usize, 0);
+				Some(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		let mut text: PWSTR = ptr::null_mut();
 		// SAFETY: `sid` holds the SID just looked up; `text` receives a string
 		// allocated with LocalAlloc, freed below.
@@ -239,9 +245,13 @@ mod imp {
 		}
 		let mut len = 0;
 		// SAFETY: ConvertSidToStringSidW returned a NUL-terminated string.
-		while unsafe { *text.add(len) } != 0 {
+		omp_continuum::unfold(|| {
+			if !(unsafe { *text.add(len) } != 0) {
+				return Some(());
+			}
 			len += 1;
-		}
+			None
+		});
 		// SAFETY: the `len` units before the terminator are initialized.
 		let sid = String::from_utf16(unsafe { std::slice::from_raw_parts(text, len) }).ok();
 		// SAFETY: `text` came from LocalAlloc and is not used afterwards.

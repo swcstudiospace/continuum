@@ -131,12 +131,13 @@ pub fn count_tokens(
 			// rather than one per string. Only the counting fans out.
 			let mut units = Vec::new();
 			let mut spans = Vec::with_capacity(array.len() as usize);
-			for index in 0..array.len() {
+			(0..array.len()).try_for_each(|index| -> napi::Result<()> {
 				let text = array
 					.get::<JsString>(index)?
 					.ok_or_else(|| napi::Error::from_reason("array changed during token counting"))?;
 				spans.push(js::utf16_append(text, &mut units)?);
-			}
+				Ok(())
+			})?;
 			// Scheduling a Rayon job costs more than tokenizing a small prompt
 			// batch. Keep those batches on the N-API thread; large batches still
 			// amortize the pool handoff across enough independent strings.

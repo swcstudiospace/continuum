@@ -133,17 +133,21 @@ impl Journal {
 
 	fn release_all(&mut self) -> CoreResult<()> {
 		let mut failure = None;
-		while let Some(&r) = self.held.last() {
-			let result = control::cleanup(|| {
-				self
-					.route
-					.emit(Edge::Up(r), self.at, &self.held, true, &mut || Ok(()))
-			});
-			self.held.pop();
-			if let Err(error) = result {
-				failure.get_or_insert(error);
-			}
-		}
+		omp_continuum::unfold(|| match self.held.last() {
+			Some(&r) => {
+				let result = control::cleanup(|| {
+					self
+						.route
+						.emit(Edge::Up(r), self.at, &self.held, true, &mut || Ok(()))
+				});
+				self.held.pop();
+				if let Err(error) = result {
+					failure.get_or_insert(error);
+				}
+				None
+			},
+			_ => Some(()),
+		});
 		failure.map_or(Ok(()), |e| {
 			Err(DesktopError::input_failed(format!(
 				"release delivery uncertain: {e}; inspect before new input"
@@ -232,16 +236,17 @@ impl Armed {
 			.spawn(move || {
 				let (lock, wake) = &*watch;
 				let mut hold = lock.lock();
-				loop {
+				omp_continuum::unfold(|| {
 					if hold.check(Instant::now()).is_err() {
-						break;
+						return Some(());
 					}
 					let deadline = hold
 						.hard
 						.min(hold.idle)
 						.min(Instant::now() + Duration::from_millis(100));
 					wake.wait_until(&mut hold, deadline);
-				}
+					None
+				});
 			})
 			.map_err(|e| {
 				DesktopError::internal(format!("cannot start gesture release monitor: {e}"))
@@ -523,14 +528,18 @@ impl Worker {
 					}
 					let mut hit = ax.element_at(at.0, at.1)?;
 					let mut matched = false;
-					for _ in 0..64 {
-						let Some(node) = hit else { break };
-						if node == element {
-							matched = true;
-							break;
-						}
-						hit = ax.parent(&node)?;
-					}
+					let _ =
+						omp_continuum::try_each(0..64, |_| -> CoreResult<std::ops::ControlFlow<()>> {
+							let Some(node) = hit.take() else {
+								return Ok(std::ops::ControlFlow::Break(()));
+							};
+							if node == element {
+								matched = true;
+								return Ok(std::ops::ControlFlow::Break(()));
+							}
+							hit = ax.parent(&node)?;
+							Ok(std::ops::ControlFlow::Continue(()))
+						})?;
 					if !matched {
 						return Err(DesktopError::invalid_target(
 							"observed element is not at the gesture anchor; unsent",

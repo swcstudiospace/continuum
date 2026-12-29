@@ -265,23 +265,26 @@ impl Keymap {
 	/// Fails before planning anything when a character has no keycode.
 	pub(super) fn plan_text(&self, text: &str) -> CoreResult<Vec<KeyStep>> {
 		let mut steps = Vec::with_capacity(text.len() * 2);
-		for ch in graphemes_str(text).flat_map(str::chars) {
-			control::check()?;
-			let (keycode, needs_shift) = self.resolve(KeyName::Char(ch))?;
-			let shift = if needs_shift {
-				Some(self.shift_keycode()?)
-			} else {
-				None
-			};
-			if let Some(shift) = shift {
-				steps.push(KeyStep { keycode: shift, press: true });
-			}
-			steps.push(KeyStep { keycode, press: true });
-			steps.push(KeyStep { keycode, press: false });
-			if let Some(shift) = shift {
-				steps.push(KeyStep { keycode: shift, press: false });
-			}
-		}
+		IntoIterator::into_iter(graphemes_str(text).flat_map(str::chars)).try_for_each(
+			|ch| -> CoreResult<()> {
+				control::check()?;
+				let (keycode, needs_shift) = self.resolve(KeyName::Char(ch))?;
+				let shift = if needs_shift {
+					Some(self.shift_keycode()?)
+				} else {
+					None
+				};
+				if let Some(shift) = shift {
+					steps.push(KeyStep { keycode: shift, press: true });
+				}
+				steps.push(KeyStep { keycode, press: true });
+				steps.push(KeyStep { keycode, press: false });
+				if let Some(shift) = shift {
+					steps.push(KeyStep { keycode: shift, press: false });
+				}
+				Ok(())
+			},
+		)?;
 		Ok(steps)
 	}
 
@@ -291,7 +294,7 @@ impl Keymap {
 		let shift_requested = keys.contains(&KeyName::Shift);
 		let group = self.chord_group(keys).unwrap_or(0);
 		let mut held: Vec<u8> = Vec::with_capacity(keys.len() + 1);
-		for &key in keys {
+		IntoIterator::into_iter(keys).try_for_each(|&key| -> CoreResult<()> {
 			control::check()?;
 			let (keycode, needs_shift) = match key {
 				KeyName::Char(_) => self.resolve_in(group, key)?,
@@ -306,7 +309,8 @@ impl Keymap {
 			if !held.contains(&keycode) {
 				held.push(keycode);
 			}
-		}
+			Ok(())
+		})?;
 		Ok(held)
 	}
 
@@ -365,27 +369,31 @@ pub(super) fn run_steps(
 ) -> CoreResult<()> {
 	let last_press = steps.iter().rposition(|step| step.press);
 	let mut held: Vec<u8> = Vec::new();
-	for (index, &step) in steps.iter().enumerate() {
-		let sent = last_press.is_none_or(|last| index > last);
-		// An emitter can fail after the press was queued (e.g. SYN_REPORT
-		// failed after EV_KEY). Include the attempted press in cleanup.
-		let result = (if sent { Ok(()) } else { control::check() }).and_then(|()| {
-			if step.press && !held.contains(&step.keycode) {
-				held.push(step.keycode);
-			}
-			emit(step)
-		});
-		if let Err(error) = result {
-			control::cleanup(|| {
-				for &keycode in held.iter().rev() {
-					let _ = emit(KeyStep { keycode, press: false });
+	if let std::ops::ControlFlow::Break(value) =
+		steps.iter().enumerate().try_for_each(|(index, &step)| {
+			let sent = last_press.is_none_or(|last| index > last);
+			// An emitter can fail after the press was queued (e.g. SYN_REPORT
+			// failed after EV_KEY). Include the attempted press in cleanup.
+			let result = (if sent { Ok(()) } else { control::check() }).and_then(|()| {
+				if step.press && !held.contains(&step.keycode) {
+					held.push(step.keycode);
 				}
+				emit(step)
 			});
-			return Err(error);
-		}
-		if !step.press {
-			held.retain(|&keycode| keycode != step.keycode);
-		}
+			if let Err(error) = result {
+				control::cleanup(|| {
+					held.iter().rev().for_each(|&keycode| {
+						let _ = emit(KeyStep { keycode, press: false });
+					});
+				});
+				return std::ops::ControlFlow::Break(Err(error));
+			}
+			if !step.press {
+				held.retain(|&keycode| keycode != step.keycode);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(())
 }
@@ -419,15 +427,15 @@ pub(super) fn with_held_codes(
 ) -> CoreResult<()> {
 	let mut held = 0;
 	let mut result = (|| {
-		for &keycode in codes {
+		codes.iter().try_for_each(|&keycode| -> CoreResult<()> {
 			control::check()?;
 			held += 1;
-			emit(KeyStep { keycode, press: true })?;
-		}
+			emit(KeyStep { keycode, press: true })
+		})?;
 		body()
 	})();
 	control::cleanup(|| {
-		for &keycode in codes[..held].iter().rev() {
+		codes[..held].iter().rev().for_each(|&keycode| {
 			if let Err(release) = emit(KeyStep { keycode, press: false }) {
 				if let Err(error) = &mut result {
 					error.message.push_str("; key release also failed: ");
@@ -436,7 +444,7 @@ pub(super) fn with_held_codes(
 					result = Err(release);
 				}
 			}
-		}
+		});
 	});
 	result
 }

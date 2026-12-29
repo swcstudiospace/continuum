@@ -265,11 +265,18 @@ impl<'e> Js<'e> {
 		if written > TAG_MAX {
 			return Ok(tag);
 		}
-		for (byte, &unit) in tag.buf.iter_mut().zip(&units[..written]) {
-			let Ok(ascii) = u8::try_from(unit) else {
-				return Ok(Tag::EMPTY);
-			};
-			*byte = ascii;
+		if let std::ops::ControlFlow::Break(value) = tag
+			.buf
+			.iter_mut()
+			.zip(&units[..written])
+			.try_for_each(|(byte, &unit)| {
+				let Ok(ascii) = u8::try_from(unit) else {
+					return std::ops::ControlFlow::Break(Ok(Tag::EMPTY));
+				};
+				*byte = ascii;
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		tag.len = written as u8;
 		Ok(tag)
@@ -370,15 +377,19 @@ fn intern(env: sys::napi_env) -> Result<sys::napi_ref> {
 		let status = unsafe { sys::napi_set_element(env, table, index as u32, value) };
 		check_status!(status, "intern")
 	};
-	for (index, name) in KEY_NAMES.iter().enumerate() {
-		let mut key = ptr::null_mut();
-		// SAFETY: `name` is ASCII of the given length; `env` is the live env.
-		let status = unsafe {
-			sys::napi_create_string_latin1(env, name.as_ptr().cast(), name.len() as isize, &mut key)
-		};
-		check_status!(status, "intern {name}")?;
-		set(index, key)?;
-	}
+	KEY_NAMES
+		.iter()
+		.enumerate()
+		.try_for_each(|(index, name)| -> Result<()> {
+			let mut key = ptr::null_mut();
+			// SAFETY: `name` is ASCII of the given length; `env` is the live env.
+			let status = unsafe {
+				sys::napi_create_string_latin1(env, name.as_ptr().cast(), name.len() as isize, &mut key)
+			};
+			check_status!(status, "intern {name}")?;
+			set(index, key)?;
+			Ok(())
+		})?;
 	let mut object = ptr::null_mut();
 	// SAFETY: `env` is the live env of the current callback.
 	let status = unsafe { sys::napi_create_object(env, &mut object) };

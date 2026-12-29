@@ -218,9 +218,13 @@ fn programs_folder(id: &GUID) -> CoreResult<Option<PathBuf>> {
 	// SAFETY: success returns a NUL-terminated COM allocation, freed below.
 	let path = unsafe {
 		let mut length = 0;
-		while *pointer.add(length) != 0 {
+		omp_continuum::unfold(|| {
+			if !(*pointer.add(length) != 0) {
+				return Some(());
+			}
 			length += 1;
-		}
+			None
+		});
 		let path = PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(pointer, length)));
 		CoTaskMemFree(pointer.cast());
 		path
@@ -314,46 +318,72 @@ fn shortcuts(
 	processes: &HashMap<String, u32>,
 ) -> CoreResult<()> {
 	let mut pending = vec![root];
-	while let Some(directory) = pending.pop() {
-		let entries = match fs::read_dir(&directory) {
-			Ok(entries) => entries,
-			Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-			Err(error) => {
-				return Err(io_error(
-					&format!("read Start-menu directory {}", directory.display()),
-					error,
-				));
-			},
-		};
-		for entry in entries {
-			let entry = entry.map_err(|error| io_error("enumerate Start-menu shortcuts", error))?;
-			let path = entry.path();
-			let metadata = match fs::symlink_metadata(&path) {
-				Ok(metadata) => metadata,
-				Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-				Err(error) => {
-					return Err(io_error(
-						&format!("inspect Start-menu entry {}", path.display()),
-						error,
-					));
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match pending.pop() {
+				Some(directory) => {
+					let entries = match fs::read_dir(&directory) {
+						Ok(entries) => entries,
+						Err(error) if error.kind() == io::ErrorKind::NotFound => {
+							return Ok(std::ops::ControlFlow::Continue(()));
+						},
+						Err(error) => {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								io_error(
+									&format!("read Start-menu directory {}", directory.display()),
+									error,
+								),
+							))));
+						},
+					};
+					if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+						IntoIterator::into_iter(entries),
+						|entry| -> CoreResult<std::ops::ControlFlow<_>> {
+							let entry =
+								entry.map_err(|error| io_error("enumerate Start-menu shortcuts", error))?;
+							let path = entry.path();
+							let metadata = match fs::symlink_metadata(&path) {
+								Ok(metadata) => metadata,
+								Err(error) if error.kind() == io::ErrorKind::NotFound => {
+									return Ok(std::ops::ControlFlow::Continue(()));
+								},
+								Err(error) => {
+									return Ok(std::ops::ControlFlow::Break(Err(io_error(
+										&format!("inspect Start-menu entry {}", path.display()),
+										error,
+									))));
+								},
+							};
+							// Junctions/reparse directories can lead out of the menu
+							// or form cycles.
+							if metadata.is_dir()
+								&& metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+							{
+								pending.push(path);
+							} else if metadata.is_file() && has_extension(&path, "lnk") {
+								// One shortcut whose target cannot be read (a drive
+								// that is not ready, a WindowsApps alias this user may
+								// not open) says nothing about the others: skip it
+								// rather than fail the whole listing.
+								let Ok(Some(target)) = reader.target(&path) else {
+									return Ok(std::ops::ControlFlow::Continue(()));
+								};
+								let mut app = describe_path(&path)?;
+								set_running(&mut app, &target, processes);
+								apps.push(app);
+							}
+							Ok(std::ops::ControlFlow::Continue(()))
+						},
+					)? {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
 				},
-			};
-			// Junctions/reparse directories can lead out of the menu or form
-			// cycles.
-			if metadata.is_dir() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
-				pending.push(path);
-			} else if metadata.is_file() && has_extension(&path, "lnk") {
-				// One shortcut whose target cannot be read (a drive that is not
-				// ready, a WindowsApps alias this user may not open) says nothing
-				// about the others: skip it rather than fail the whole listing.
-				let Ok(Some(target)) = reader.target(&path) else {
-					continue;
-				};
-				let mut app = describe_path(&path)?;
-				set_running(&mut app, &target, processes);
-				apps.push(app);
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			}
-		}
+		},
+	)? {
+		return value;
 	}
 	Ok(())
 }
@@ -389,69 +419,102 @@ fn expand_environment(value: &str) -> CoreResult<String> {
 }
 
 fn registered_applications(apps: &mut Vec<Application>) -> CoreResult<()> {
-	for (hive, hive_name) in [(HKEY_CURRENT_USER, "HKCU"), (HKEY_LOCAL_MACHINE, "HKLM")] {
-		let root = RegKey::predef(hive);
-		for (view, view_name) in [(KEY_WOW64_64KEY, "64"), (KEY_WOW64_32KEY, "32")] {
-			let key = match root.open_subkey_with_flags(APP_PATHS, KEY_READ | view) {
-				Ok(key) => key,
-				Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-				Err(error) => {
-					return Err(io_error(
-						&format!("read {hive_name} {view_name}-bit App Paths registry"),
-						error,
-					));
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter([(HKEY_CURRENT_USER, "HKCU"), (HKEY_LOCAL_MACHINE, "HKLM")]),
+		|(hive, hive_name)| -> CoreResult<std::ops::ControlFlow<_>> {
+			let root = RegKey::predef(hive);
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+				IntoIterator::into_iter([(KEY_WOW64_64KEY, "64"), (KEY_WOW64_32KEY, "32")]),
+				|(view, view_name)| -> CoreResult<std::ops::ControlFlow<_>> {
+					let key = match root.open_subkey_with_flags(APP_PATHS, KEY_READ | view) {
+						Ok(key) => key,
+						Err(error) if error.kind() == io::ErrorKind::NotFound => {
+							return Ok(std::ops::ControlFlow::Continue(()));
+						},
+						Err(error) => {
+							return Ok(std::ops::ControlFlow::Break(Err(io_error(
+								&format!("read {hive_name} {view_name}-bit App Paths registry"),
+								error,
+							))));
+						},
+					};
+					if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+						IntoIterator::into_iter(key.enum_keys()),
+						|entry| -> CoreResult<std::ops::ControlFlow<_>> {
+							let entry =
+								entry.map_err(|error| io_error("enumerate registered App Paths", error))?;
+							let registration = match key.open_subkey_with_flags(&entry, KEY_READ | view) {
+								Ok(key) => key,
+								Err(error) if error.kind() == io::ErrorKind::NotFound => {
+									return Ok(std::ops::ControlFlow::Continue(()));
+								},
+								Err(error) => {
+									return Ok(std::ops::ControlFlow::Break(Err(io_error(
+										&format!("read application registration {entry}"),
+										error,
+									))));
+								},
+							};
+							let value = match registration.get_raw_value("") {
+								Ok(value) => value,
+								Err(error) if error.kind() == io::ErrorKind::NotFound => {
+									return Ok(std::ops::ControlFlow::Continue(()));
+								},
+								Err(error) => {
+									return Ok(std::ops::ControlFlow::Break(Err(io_error(
+										&format!("read registered path for {entry}"),
+										error,
+									))));
+								},
+							};
+							if !matches!(value.vtype, REG_SZ | REG_EXPAND_SZ) {
+								return Ok(std::ops::ControlFlow::Continue(()));
+							}
+							// Odd-length data is rejected by `from_utf16le` as well.
+							let Ok(value_text) = String::from_utf16le(&value.bytes) else {
+								return Ok(std::ops::ControlFlow::Continue(()));
+							};
+							let text = value_text.trim_end_matches('\0');
+							let expanded;
+							let text = if value.vtype == REG_EXPAND_SZ {
+								expanded = expand_environment(text)?;
+								&expanded
+							} else {
+								text
+							};
+							let Some(path) = registered_path(text) else {
+								return Ok(std::ops::ControlFlow::Continue(()));
+							};
+							match fs::metadata(path) {
+								Ok(metadata) if metadata.is_file() => {},
+								Ok(_) => return Ok(std::ops::ControlFlow::Continue(())),
+								Err(error) if error.kind() == io::ErrorKind::NotFound => {
+									return Ok(std::ops::ControlFlow::Continue(()));
+								},
+								Err(error) => {
+									return Ok(std::ops::ControlFlow::Break(Err(io_error(
+										&format!("inspect registered application {}", path.display()),
+										error,
+									))));
+								},
+							}
+							let mut app = describe_path(path)?;
+							app.id = format!("app-path:{hive_name}:{view_name}:{entry}");
+							apps.push(app);
+							Ok(std::ops::ControlFlow::Continue(()))
+						},
+					)? {
+						return Ok(std::ops::ControlFlow::Break(value));
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
 				},
-			};
-			for entry in key.enum_keys() {
-				let entry = entry.map_err(|error| io_error("enumerate registered App Paths", error))?;
-				let registration = match key.open_subkey_with_flags(&entry, KEY_READ | view) {
-					Ok(key) => key,
-					Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-					Err(error) => {
-						return Err(io_error(&format!("read application registration {entry}"), error));
-					},
-				};
-				let value = match registration.get_raw_value("") {
-					Ok(value) => value,
-					Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-					Err(error) => {
-						return Err(io_error(&format!("read registered path for {entry}"), error));
-					},
-				};
-				if !matches!(value.vtype, REG_SZ | REG_EXPAND_SZ) {
-					continue;
-				}
-				// Odd-length data is rejected by `from_utf16le` as well.
-				let Ok(value_text) = String::from_utf16le(&value.bytes) else {
-					continue;
-				};
-				let text = value_text.trim_end_matches('\0');
-				let expanded;
-				let text = if value.vtype == REG_EXPAND_SZ {
-					expanded = expand_environment(text)?;
-					&expanded
-				} else {
-					text
-				};
-				let Some(path) = registered_path(text) else {
-					continue;
-				};
-				match fs::metadata(path) {
-					Ok(metadata) if metadata.is_file() => {},
-					Ok(_) => continue,
-					Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-					Err(error) => {
-						return Err(io_error(
-							&format!("inspect registered application {}", path.display()),
-							error,
-						));
-					},
-				}
-				let mut app = describe_path(path)?;
-				app.id = format!("app-path:{hive_name}:{view_name}:{entry}");
-				apps.push(app);
+			)? {
+				return Ok(std::ops::ControlFlow::Break(value));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(())
 }
@@ -484,64 +547,73 @@ fn packaged_applications(
 		unsafe { folder.BindToHandler(None, &BHID_EnumItems) }.map_err(|error| {
 			hresult_error("enumerate registered Windows applications", error.code().0)
 		})?;
-	loop {
-		let mut batch = [None];
-		let mut fetched = 0;
-		// SAFETY: the output slice and count outlive the synchronous COM call.
-		unsafe { items.Next(&mut batch, Some(&mut fetched)) }
-			.map_err(|error| hresult_error("read registered Windows application", error.code().0))?;
-		if fetched == 0 {
-			break;
-		}
-		let Some(item) = batch[0].take() else {
-			continue;
-		};
-		let item2: IShellItem2 = item.cast().map_err(|error| {
-			hresult_error("read registered application properties", error.code().0)
-		})?;
-		// Desktop shell items need not have an AppUserModel ID.
-		// SAFETY: item2 is a live shell item; the returned string is consumed by
-		// take_shell_string.
-		let identity = match unsafe { item2.GetString(&PKEY_AppUserModel_ID) } {
-			Ok(value) => take_shell_string(value)?,
-			Err(error) if matches!(error.code().0 as u32, 0x8007_0005 | 0x8003_0005) => {
-				return Err(hresult_error("read registered application identity", error.code().0));
-			},
-			Err(_) => continue,
-		};
-		let wide: Vec<u16> = identity.encode_utf16().chain(Some(0)).collect();
-		let mut family = [0u16; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize + 1];
-		let mut relative = [0u16; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize + 1];
-		let mut family_length = family.len() as u32;
-		let mut relative_length = relative.len() as u32;
-		// SAFETY: buffers and lengths are valid. Native parsing distinguishes
-		// packaged AUMIDs from arbitrary desktop application IDs.
-		if unsafe {
-			ParseApplicationUserModelId(
-				wide.as_ptr(),
-				&mut family_length,
-				family.as_mut_ptr(),
-				&mut relative_length,
-				relative.as_mut_ptr(),
-			)
-		} != 0
-		{
-			continue;
-		}
-		// SAFETY: GetDisplayName returns a COM-owned string consumed below.
-		let name = take_shell_string(
-			unsafe { item.GetDisplayName(SIGDN_NORMALDISPLAY) }
-				.map_err(|error| hresult_error("read packaged application name", error.code().0))?,
-		)?;
-		let pid = processes.get(&format!("aumid:{identity}")).copied();
-		apps.push(Application {
-			path: format!("{APPS_FOLDER_PREFIX}{identity}"),
-			id: identity,
-			name,
-			running: pid.is_some(),
-			pid,
-		});
-	}
+	match omp_continuum::try_unfold(
+		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			let mut batch = [None];
+			let mut fetched = 0;
+			// SAFETY: the output slice and count outlive the synchronous COM call.
+			unsafe { items.Next(&mut batch, Some(&mut fetched)) }.map_err(|error| {
+				hresult_error("read registered Windows application", error.code().0)
+			})?;
+			if fetched == 0 {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
+			let Some(item) = batch[0].take() else {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			};
+			let item2: IShellItem2 = item.cast().map_err(|error| {
+				hresult_error("read registered application properties", error.code().0)
+			})?;
+			// Desktop shell items need not have an AppUserModel ID.
+			// SAFETY: item2 is a live shell item; the returned string is consumed
+			// by take_shell_string.
+			let identity = match unsafe { item2.GetString(&PKEY_AppUserModel_ID) } {
+				Ok(value) => take_shell_string(value)?,
+				Err(error) if matches!(error.code().0 as u32, 0x8007_0005 | 0x8003_0005) => {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						hresult_error("read registered application identity", error.code().0),
+					))));
+				},
+				Err(_) => return Ok(std::ops::ControlFlow::Continue(())),
+			};
+			let wide: Vec<u16> = identity.encode_utf16().chain(Some(0)).collect();
+			let mut family = [0u16; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize + 1];
+			let mut relative = [0u16; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize + 1];
+			let mut family_length = family.len() as u32;
+			let mut relative_length = relative.len() as u32;
+			// SAFETY: buffers and lengths are valid. Native parsing distinguishes
+			// packaged AUMIDs from arbitrary desktop application IDs.
+			if unsafe {
+				ParseApplicationUserModelId(
+					wide.as_ptr(),
+					&mut family_length,
+					family.as_mut_ptr(),
+					&mut relative_length,
+					relative.as_mut_ptr(),
+				)
+			} != 0
+			{
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			// SAFETY: GetDisplayName returns a COM-owned string consumed below.
+			let name = take_shell_string(
+				unsafe { item.GetDisplayName(SIGDN_NORMALDISPLAY) }
+					.map_err(|error| hresult_error("read packaged application name", error.code().0))?,
+			)?;
+			let pid = processes.get(&format!("aumid:{identity}")).copied();
+			apps.push(Application {
+				path: format!("{APPS_FOLDER_PREFIX}{identity}"),
+				id: identity,
+				name,
+				running: pid.is_some(),
+				pid,
+			});
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	Ok(())
 }
 
@@ -625,7 +697,10 @@ fn running_processes() -> HashMap<String, u32> {
 	let mut identity = [0u16; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize + 1];
 	// SAFETY: entry has the required size and the snapshot remains owned here.
 	let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) } != 0;
-	while more {
+	omp_continuum::unfold(|| {
+		if !(more) {
+			return Some(());
+		}
 		// SAFETY: querying a PID does not borrow process memory.
 		let process =
 			unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID) };
@@ -661,7 +736,8 @@ fn running_processes() -> HashMap<String, u32> {
 		}
 		// SAFETY: same initialized entry and live snapshot as above.
 		more = unsafe { Process32NextW(snapshot.0, &mut entry) } != 0;
-	}
+		None
+	});
 	running
 }
 
@@ -676,15 +752,18 @@ pub(super) fn list() -> CoreResult<Vec<Application>> {
 	let processes = running_processes();
 	let mut apps = Vec::new();
 	registered_applications(&mut apps)?;
-	for app in &mut apps {
+	IntoIterator::into_iter(&mut apps).for_each(|app| {
 		app.pid = processes.get(&path_key(&app.path)).copied();
 		app.running = app.pid.is_some();
-	}
-	for folder in [&FOLDERID_Programs, &FOLDERID_CommonPrograms] {
-		if let Some(root) = programs_folder(folder)? {
-			shortcuts(root, &mut apps, &reader, &processes)?;
-		}
-	}
+	});
+	IntoIterator::into_iter([&FOLDERID_Programs, &FOLDERID_CommonPrograms]).try_for_each(
+		|folder| -> CoreResult<()> {
+			if let Some(root) = programs_folder(folder)? {
+				shortcuts(root, &mut apps, &reader, &processes)?;
+			}
+			Ok(())
+		},
+	)?;
 	packaged_applications(&mut apps, &processes)?;
 	let mut seen = HashSet::new();
 	apps.retain(|app| seen.insert(path_key(&app.path)));

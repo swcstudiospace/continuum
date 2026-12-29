@@ -225,9 +225,9 @@ impl NativeOAuthCallback {
 		if let Phase::Starting { abort, .. } = &state.phase {
 			abort.abort(AbortReason::User);
 		}
-		for abort in state.waits.values() {
+		state.waits.values().for_each(|abort| {
 			abort.abort(AbortReason::User);
-		}
+		});
 	}
 
 	/// Wait for and atomically claim the callback URL.
@@ -278,9 +278,9 @@ impl NativeOAuthCallback {
 	pub fn dispose(&self) -> task::Promise<()> {
 		let captured = {
 			let mut state = self.core.state.lock();
-			for abort in state.waits.values() {
+			state.waits.values().for_each(|abort| {
 				abort.abort(AbortReason::User);
-			}
+			});
 			match std::mem::replace(&mut state.phase, Phase::Disposing) {
 				Phase::Idle => {
 					state.phase = Phase::Idle;
@@ -473,12 +473,12 @@ fn recover_stale(
 	validate_journal(&journal, &core.scheme)?;
 	let directory = root.join(&journal.id);
 	let mut environment = core.env.clone();
-	for key in JOURNAL_ENVIRONMENT_KEYS {
+	IntoIterator::into_iter(JOURNAL_ENVIRONMENT_KEYS).for_each(|key| {
 		environment.remove(key);
 		if let Some(value) = journal.environment.get(key) {
 			environment.insert(key.to_owned(), value.clone());
 		}
-	}
+	});
 	let home = root
 		.ancestors()
 		.nth(5)
@@ -646,27 +646,36 @@ async fn wait_for_callback_async(
 	cancel: &CancelToken,
 ) -> AnyResult<String> {
 	let claim = path.with_file_name(format!("callback.claimed-{transaction}-{wait}"));
-	loop {
-		cancel
-			.heartbeat()
-			.map_err(|error| anyhow!(error.to_string()))?;
+	let claim_path = &claim;
+	omp_continuum::drive((), move |()| async move {
+		if let Err(error) = cancel.heartbeat() {
+			return std::ops::ControlFlow::Break(Err(anyhow!(error.to_string())));
+		}
 		// A plain rename is one syscall that fails fast with ENOENT; routing it
 		// through tokio::fs would add a blocking-pool round trip to every
 		// attempt.
-		match fs::rename(path, &claim) {
-			Ok(()) => break,
+		match fs::rename(path, claim_path) {
+			Ok(()) => return std::ops::ControlFlow::Break(Ok(())),
 			Err(error) if error.kind() == io::ErrorKind::NotFound => {
 				tokio::select! {
 					() = tokio::time::sleep(POLL_INTERVAL) => {},
 					_ = cancel.wait() => {
-						cancel.heartbeat().map_err(|error| anyhow!(error.to_string()))?;
-						bail!("native OAuth callback wait was cancelled");
+						return std::ops::ControlFlow::Break(Err(match cancel.heartbeat() {
+							Err(error) => anyhow!(error.to_string()),
+							Ok(()) => anyhow!("native OAuth callback wait was cancelled"),
+						}));
 					},
 				}
 			},
-			Err(error) => return Err(error).context("failed to claim native OAuth callback"),
+			Err(error) => {
+				return std::ops::ControlFlow::Break(
+					Err(error).context("failed to claim native OAuth callback"),
+				);
+			},
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	})
+	.await?;
 	let result = async {
 		cancel
 			.heartbeat()

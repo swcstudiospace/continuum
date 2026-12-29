@@ -201,6 +201,15 @@ fn end_on_signal() {
 	unsafe { _exit(0) }
 }
 
+/// `omp_continuum::unfold`, restated: `build.rs` compiles this file on its own,
+/// without the workspace's dependencies.
+fn unfold<R>(step: impl FnMut() -> Option<R>) -> R {
+	match std::iter::repeat_with(step).find_map(std::convert::identity) {
+		Some(value) => value,
+		None => unreachable!("an endless iterator only stops on a value"),
+	}
+}
+
 /// The observer thread's run loop, applying the tap's transitions.
 struct RunLoop;
 
@@ -209,7 +218,10 @@ impl Transitions for RunLoop {
 		// The tap queues only key and button transitions, which arrive far
 		// slower than this applies them, so the queue empties.
 		// SAFETY: runs this thread's run loop without waiting.
-		while unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, true) } == HANDLED_SOURCE {}
+		unfold(|| {
+			(unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, true) } != HANDLED_SOURCE)
+				.then_some(())
+		});
 	}
 
 	fn run(&self) {
@@ -287,13 +299,13 @@ fn main() {
 	if open.is_empty() {
 		return;
 	}
-	for step in release::plan(&open, observation.settle(&open)) {
+	IntoIterator::into_iter(release::plan(&open, observation.settle(&open))).for_each(|step| {
 		if let Step::Post { id, flags } = step
 			&& let Some(press) = open.iter().find(|press| press.id == id)
 		{
 			post(press, flags);
 		}
-	}
+	});
 }
 
 /// The presses still open when the stream ends, calling `observe` at the
@@ -304,31 +316,35 @@ fn read_open(stream: &mut UnixStream, observe: impl FnOnce()) -> Vec<Open> {
 	let mut open = Vec::new();
 	let mut pending = Vec::new();
 	let mut chunk = [0u8; 16 * 1024];
-	loop {
+	unfold(|| {
 		match stream.read(&mut chunk) {
-			Ok(0) => return open,
+			Ok(0) => return Some(()),
 			Ok(length) => pending.extend_from_slice(&chunk[..length]),
-			Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-			Err(_) => return open,
+			Err(error) if error.kind() == std::io::ErrorKind::Interrupted => return None,
+			Err(_) => return Some(()),
 		}
 		let mut at = 0;
-		loop {
-			match Record::decode(&pending[at..]) {
-				Ok(Some((record, length))) => {
-					if record == Record::Observe
-						&& let Some(observe) = observe.take()
-					{
-						observe();
-					}
-					release::apply(&mut open, record);
-					at += length;
-				},
-				Ok(None) => break,
-				Err(_) => return open,
-			}
+		let well_formed = unfold(|| match Record::decode(&pending[at..]) {
+			Ok(Some((record, length))) => {
+				if record == Record::Observe
+					&& let Some(observe) = observe.take()
+				{
+					observe();
+				}
+				release::apply(&mut open, record);
+				at += length;
+				None
+			},
+			Ok(None) => Some(true),
+			Err(_) => Some(false),
+		});
+		if !well_formed {
+			return Some(());
 		}
 		pending.drain(..at);
-	}
+		None
+	});
+	open
 }
 
 /// Posts the release of `press` through its route, now-stamped, carrying
@@ -465,18 +481,18 @@ fn observe(observation: &Arc<Observation>, mut ready: UnixStream) {
 /// process's presses alike.
 fn hid_state() -> UserHolds {
 	let mut down = UserHolds::default();
-	for code in 0..128u16 {
+	(0..128u16).for_each(|code| {
 		// SAFETY: read-only query of the HID system state.
 		if unsafe { CGEventSourceKeyState(HID_SYSTEM_STATE, code) } {
 			down.set(Input::Key(code), true);
 		}
-	}
-	for button in 0..32u8 {
+	});
+	(0..32u8).for_each(|button| {
 		// SAFETY: read-only query of the HID system state.
 		if unsafe { CGEventSourceButtonState(HID_SYSTEM_STATE, u32::from(button)) } {
 			down.set(Input::Button(button), true);
 		}
-	}
+	});
 	down
 }
 

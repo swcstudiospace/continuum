@@ -601,9 +601,10 @@ impl PowerAssertion {
 				kinds.push(platform::AssertionKind::PreventDisplaySleep);
 			}
 			let mut inners: Vec<platform::AssertionInner> = Vec::with_capacity(kinds.len());
-			for kind in kinds {
+			IntoIterator::into_iter(kinds).try_for_each(|kind| -> napi::Result<()> {
 				inners.push(platform::AssertionInner::start(kind, reason)?);
-			}
+				Ok(())
+			})?;
 			Ok(Self { inners })
 		}
 		#[cfg(target_os = "linux")]
@@ -651,21 +652,21 @@ impl PowerAssertion {
 		#[cfg(target_os = "macos")]
 		{
 			let mut first_err: Option<napi::Error> = None;
-			for mut inner in self.inners.drain(..) {
+			self.inners.drain(..).for_each(|mut inner| {
 				if let Err(err) = inner.stop()
 					&& first_err.is_none()
 				{
 					first_err = Some(err);
 				}
-			}
+			});
 			if let Some(err) = first_err {
 				return Err(err);
 			}
 		}
 		#[cfg(any(target_os = "linux", target_os = "windows"))]
-		for mut inner in self.inners.drain(..) {
+		self.inners.drain(..).for_each(|mut inner| {
 			inner.stop();
-		}
+		});
 		Ok(())
 	}
 }

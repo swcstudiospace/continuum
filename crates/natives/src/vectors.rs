@@ -44,21 +44,21 @@ fn cosine_one(a: &[f64], b: &[f64]) -> f64 {
 	let mut dot = 0.0f64;
 	let mut norm_a = 0.0f64;
 	let mut norm_b = 0.0f64;
-	for i in 0..shared {
+	(0..shared).for_each(|i| {
 		let av = finite_or_zero(a[i]);
 		let bv = finite_or_zero(b[i]);
 		dot += av * bv;
 		norm_a += av * av;
 		norm_b += bv * bv;
-	}
-	for &raw in &a[shared..] {
+	});
+	IntoIterator::into_iter(&a[shared..]).for_each(|&raw| {
 		let av = finite_or_zero(raw);
 		norm_a += av * av;
-	}
-	for &raw in &b[shared..] {
+	});
+	IntoIterator::into_iter(&b[shared..]).for_each(|&raw| {
 		let bv = finite_or_zero(raw);
 		norm_b += bv * bv;
-	}
+	});
 	if norm_a == 0.0 || norm_b == 0.0 {
 		return 0.0;
 	}
@@ -87,16 +87,16 @@ pub fn cosine_similarity_pairs(
 	}
 	let widened: &[f64] = data;
 	let mut pairs: Vec<u32> = Vec::new();
-	for i in 0..count {
+	(0..count).for_each(|i| {
 		let left = &widened[i * dim..(i + 1) * dim];
-		for j in (i + 1)..count {
+		((i + 1)..count).for_each(|j| {
 			let right = &widened[j * dim..(j + 1) * dim];
 			if cosine_one(left, right) >= threshold {
 				pairs.push(i as u32);
 				pairs.push(j as u32);
 			}
-		}
-	}
+		});
+	});
 	Ok(Uint32Array::new(pairs))
 }
 
@@ -139,9 +139,9 @@ pub fn vector_index_top_k(
 	let count = data.len() / dims;
 	let q: &[f64] = &query;
 	let mut norm_sq = 0.0f64;
-	for &value in q {
+	IntoIterator::into_iter(q).for_each(|&value| {
 		norm_sq += value * value;
-	}
+	});
 	let norm = norm_sq.sqrt();
 	// Hoisting the per-column division out of the row loop is bitwise
 	// identical to the TS per-row `query[col] / queryNorm`.
@@ -149,14 +149,14 @@ pub fn vector_index_top_k(
 	let normalized: Vec<f64> = q[..query_dims].iter().map(|&v| v / norm).collect();
 
 	let mut order: Vec<(f64, u32)> = Vec::with_capacity(count);
-	for row in 0..count {
+	(0..count).for_each(|row| {
 		let base = row * dims;
 		let mut score = 0.0f64;
-		for (col, &qv) in normalized.iter().enumerate() {
+		normalized.iter().enumerate().for_each(|(col, &qv)| {
 			score += f64::from(data[base + col]) * qv;
-		}
+		});
 		order.push((score, row as u32));
-	}
+	});
 	// JS comparator `(a, b) => b.score - a.score` under a stable sort: strict
 	// score ordering, otherwise (equal, including ±0.0) original row order.
 	order.sort_by(|a, b| {
@@ -224,7 +224,10 @@ fn jaccard_sorted(a: &[Box<str>], b: &[Box<str>]) -> f64 {
 	}
 	let mut intersection = 0usize;
 	let (mut i, mut j) = (0usize, 0usize);
-	while i < a.len() && j < b.len() {
+	omp_continuum::unfold(|| {
+		if !(i < a.len() && j < b.len()) {
+			return Some(());
+		}
 		match a[i].cmp(&b[j]) {
 			core::cmp::Ordering::Less => i += 1,
 			core::cmp::Ordering::Greater => j += 1,
@@ -234,7 +237,8 @@ fn jaccard_sorted(a: &[Box<str>], b: &[Box<str>]) -> f64 {
 				j += 1;
 			},
 		}
-	}
+		None
+	});
 	intersection as f64 / (a.len() + b.len() - intersection) as f64
 }
 
@@ -272,12 +276,13 @@ pub fn mmr_rerank_indices(
 		return Ok(Uint32Array::new(Vec::new()));
 	}
 	let mut sets = Vec::with_capacity(count);
-	for index in 0..contents.len() {
+	(0..contents.len()).try_for_each(|index| -> Result<()> {
 		let content = contents
 			.get::<JsString>(index)?
 			.ok_or_else(|| Error::new(Status::InvalidArg, "contents changed during reranking"))?;
 		sets.push(word_set(&js::utf8(content)?));
-	}
+		Ok(())
+	})?;
 	let selected = mmr_select_indices(&sets, scores.as_ref(), lambda_param, limit);
 	Ok(Uint32Array::new(selected))
 }
@@ -303,25 +308,32 @@ fn mmr_select_indices(
 	let mut remaining: Vec<(u32, f64)> = (1..count as u32).map(|i| (i, 0.0)).collect();
 	let mut last_picked = 0usize;
 
-	while !remaining.is_empty() && selected.len() < limit {
+	omp_continuum::unfold(|| {
+		if remaining.is_empty() || selected.len() >= limit {
+			return Some(());
+		}
 		let mut best_idx = 0usize;
 		let mut best_score = f64::NEG_INFINITY;
-		for (idx, (candidate, max_similarity)) in remaining.iter_mut().enumerate() {
-			let similarity = jaccard_sorted(&sets[*candidate as usize], &sets[last_picked]);
-			if similarity > *max_similarity {
-				*max_similarity = similarity;
-			}
-			let relevance = scores[*candidate as usize];
-			let mmr_score = lambda_param * relevance - (1.0 - lambda_param) * *max_similarity;
-			if mmr_score > best_score {
-				best_score = mmr_score;
-				best_idx = idx;
-			}
-		}
+		remaining
+			.iter_mut()
+			.enumerate()
+			.for_each(|(idx, (candidate, max_similarity))| {
+				let similarity = jaccard_sorted(&sets[*candidate as usize], &sets[last_picked]);
+				if similarity > *max_similarity {
+					*max_similarity = similarity;
+				}
+				let relevance = scores[*candidate as usize];
+				let mmr_score = lambda_param * relevance - (1.0 - lambda_param) * *max_similarity;
+				if mmr_score > best_score {
+					best_score = mmr_score;
+					best_idx = idx;
+				}
+			});
 		let (picked, _) = remaining.remove(best_idx);
 		last_picked = picked as usize;
 		selected.push(picked);
-	}
+		None
+	});
 	if selected.len() < limit {
 		selected.extend(remaining.into_iter().map(|(candidate, _)| candidate));
 		selected.truncate(limit);

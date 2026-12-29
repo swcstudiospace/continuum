@@ -15,31 +15,32 @@ struct Frame<'a> {
 /// flamegraph.
 pub(super) fn generate(folded: &str) -> Option<String> {
 	let mut root = Frame::default();
-	let mut max_depth = 0;
-	for line in folded
+	let mut max_depth = 0_usize;
+	folded
 		.lines()
 		.map(str::trim)
 		.filter(|line| !line.is_empty())
-	{
-		let (stack, count) = line.rsplit_once(char::is_whitespace)?;
-		let stack = stack.trim_end();
-		if stack.is_empty() {
-			return None;
-		}
-		let count = count.parse::<u64>().ok()?;
-		if count == 0 {
-			continue;
-		}
-		root.samples = root.samples.checked_add(count)?;
-		let mut frame = &mut root;
-		let mut depth = 0;
-		for name in stack.split(';') {
-			frame = frame.children.entry(name).or_default();
-			frame.samples = frame.samples.checked_add(count)?;
-			depth += 1;
-		}
-		max_depth = max_depth.max(depth);
-	}
+		.try_for_each(|line| -> Option<()> {
+			let (stack, count) = line.rsplit_once(char::is_whitespace)?;
+			let stack = stack.trim_end();
+			if stack.is_empty() {
+				return None;
+			}
+			let count = count.parse::<u64>().ok()?;
+			if count == 0 {
+				return Some(());
+			}
+			root.samples = root.samples.checked_add(count)?;
+			let (_, depth) = stack
+				.split(';')
+				.try_fold((&mut root, 0), |(frame, depth), name| {
+					let frame = frame.children.entry(name).or_default();
+					frame.samples = frame.samples.checked_add(count)?;
+					Some((frame, depth + 1))
+				})?;
+			max_depth = max_depth.max(depth);
+			Some(())
+		})?;
 	if root.samples == 0 {
 		return None;
 	}
@@ -104,10 +105,10 @@ fn render_frame(
 	svg.push_str("</g>\n");
 
 	let mut child_start = start;
-	for (name, child) in &frame.children {
+	IntoIterator::into_iter(&frame.children).for_each(|(name, child)| {
 		render_frame(svg, name, child, child_start, depth + 1, max_depth, total);
 		child_start += child.samples;
-	}
+	});
 }
 
 fn color(name: &str) -> (u8, u8, u8) {
@@ -117,7 +118,7 @@ fn color(name: &str) -> (u8, u8, u8) {
 }
 
 fn escape_xml(output: &mut String, value: &str) {
-	for ch in value.chars() {
+	value.chars().for_each(|ch| {
 		match ch {
 			'&' => output.push_str("&amp;"),
 			'<' => output.push_str("&lt;"),
@@ -132,7 +133,7 @@ fn escape_xml(output: &mut String, value: &str) {
 			},
 			ch => output.push(ch),
 		}
-	}
+	});
 }
 
 #[cfg(test)]

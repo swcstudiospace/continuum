@@ -261,7 +261,7 @@ pub(super) fn scroll_into_view<S: Scroll>(
 	};
 	let mut waited = Duration::ZERO;
 	let (mut last, mut since) = (Some(bounds), waited);
-	let settled = loop {
+	let settled = omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		let frame = app.bounds(element);
 		if frame != last {
 			(last, since) = (frame, waited);
@@ -278,7 +278,7 @@ pub(super) fn scroll_into_view<S: Scroll>(
 			there && resting
 		});
 		if shown.is_some() || waited >= limit {
-			break shown;
+			return Ok(std::ops::ControlFlow::Break(shown));
 		}
 		app.wait(SCROLL_POLL)?;
 		waited += SCROLL_POLL;
@@ -292,7 +292,8 @@ pub(super) fn scroll_into_view<S: Scroll>(
 			app.intervention()?;
 			app.scroll(element, &action).map_err(unconfirmed)?;
 		}
-	};
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	let Some(bounds) = settled else {
 		return Err(scrolled("it is still outside its view"));
 	};
@@ -441,20 +442,23 @@ fn listed_under<P: Placement>(app: &P, ancestor: &P::Element, element: &P::Eleme
 	if !lists(app, &parent, element) {
 		return false;
 	}
-	for _ in 0..MAX_DEPTH {
+	if let std::ops::ControlFlow::Break(value) = (0..MAX_DEPTH).try_for_each(|_| {
 		if &parent == ancestor {
-			return true;
+			return std::ops::ControlFlow::Break(true);
 		}
 		if is_top(app, &parent) {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		}
 		let Some(next) = app.parent(&parent) else {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		};
 		if !lists(app, &next, &parent) {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		}
 		parent = next;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -606,13 +610,17 @@ fn taken_around<P: Placement>(app: &P, element: &P::Element, hit: &P::Element) -
 	if takes_clicks(app, hit) {
 		return false;
 	}
-	for step in ancestors(app, hit) {
-		if holds(&step) {
-			return true;
-		}
-		if takes_clicks(app, &step) && app.role(&step).as_deref() != Some("AXGroup") {
-			return false;
-		}
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(ancestors(app, hit))
+		.try_for_each(|step| {
+			if holds(&step) {
+				return std::ops::ControlFlow::Break(true);
+			}
+			if takes_clicks(app, &step) && app.role(&step).as_deref() != Some("AXGroup") {
+				return std::ops::ControlFlow::Break(false);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	false
 }

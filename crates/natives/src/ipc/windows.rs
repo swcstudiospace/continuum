@@ -142,9 +142,13 @@ impl PipeSecurity {
 		// SAFETY: `sid_text` is a NUL-terminated wide string from LocalAlloc.
 		let sid = unsafe {
 			let mut len = 0;
-			while *sid_text.add(len) != 0 {
+			omp_continuum::unfold(|| {
+				if !(*sid_text.add(len) != 0) {
+					return Some(());
+				}
 				len += 1;
-			}
+				None
+			});
 			let text = String::from_utf16_lossy(slice::from_raw_parts(sid_text, len));
 			LocalFree(sid_text.cast());
 			text
@@ -252,22 +256,29 @@ pub async fn listen(endpoint: &str) -> Result<(Listener, Bound), IpcError> {
 /// verify the server process runs as our user.
 pub async fn connect(endpoint: &str, timeout: Duration) -> Result<Stream, IpcError> {
 	let deadline = Instant::now() + timeout;
-	let client = loop {
+	let client = omp_continuum::drive((), move |()| async move {
 		match ClientOptions::new().open(endpoint) {
-			Ok(client) => break client,
+			Ok(client) => return std::ops::ControlFlow::Break(Ok(client)),
 			Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
 				let now = Instant::now();
 				if now >= deadline {
-					return Err(IpcError::new(
+					return std::ops::ControlFlow::Break(Err(IpcError::new(
 						"ETIMEDOUT",
 						format!("{endpoint} stayed busy for {} ms", timeout.as_millis()),
-					));
+					)));
 				}
 				tokio::time::sleep(BUSY_RETRY.min(deadline - now)).await;
 			},
-			Err(error) => return Err(IpcError::io(&error, &format!("connect {endpoint}"))),
+			Err(error) => {
+				return std::ops::ControlFlow::Break(Err(IpcError::io(
+					&error,
+					&format!("connect {endpoint}"),
+				)));
+			},
 		}
-	};
+		std::ops::ControlFlow::Continue(())
+	})
+	.await?;
 	verify_server_user(client.as_raw_handle(), endpoint)?;
 	Ok(Stream::Client(client))
 }

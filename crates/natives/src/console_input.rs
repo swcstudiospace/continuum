@@ -195,25 +195,25 @@ mod sys {
 		let handles = [stop.0, input.0];
 		let mut records = vec![INPUT_RECORD::default(); BATCH];
 		let mut units: Vec<u16> = Vec::with_capacity(BATCH);
-		loop {
+		return omp_continuum::unfold(|| {
 			// SAFETY: both handles stay open while this thread runs (stop joins it
 			// first).
 			let woke = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
 			if woke == WAIT_OBJECT_0 {
-				return;
+				return Some(());
 			}
 			if woke != WAIT_OBJECT_0 + 1 {
-				return fail(callback, "waiting for console input failed");
+				return Some(fail(callback, "waiting for console input failed"));
 			}
 			let mut queued = 0u32;
 			// SAFETY: input is a live console handle and queued valid storage.
 			if unsafe { GetNumberOfConsoleInputEvents(input.0, &raw mut queued) } == 0 {
-				return fail(callback, "counting console input failed");
+				return Some(fail(callback, "counting console input failed"));
 			}
 			// A signaled console with nothing queued: never block in the read, or
 			// stop could not end it.
 			if queued == 0 {
-				continue;
+				return None;
 			}
 			let mut read = 0u32;
 			// SAFETY: records holds BATCH records; at least one is queued, so the
@@ -221,10 +221,10 @@ mod sys {
 			if unsafe { ReadConsoleInputW(input.0, records.as_mut_ptr(), BATCH as u32, &raw mut read) }
 				== 0
 			{
-				return fail(callback, "reading console input failed");
+				return Some(fail(callback, "reading console input failed"));
 			}
 			let mut resized = false;
-			for record in &records[..read as usize] {
+			IntoIterator::into_iter(&records[..read as usize]).for_each(|record| {
 				match u32::from(record.EventType) {
 					KEY_EVENT => {
 						// SAFETY: a KEY_EVENT record carries KeyEvent.
@@ -232,7 +232,7 @@ mod sys {
 						// SAFETY: UnicodeChar is the W API's member of the union.
 						let unit = unsafe { key.uChar.UnicodeChar };
 						if unit == 0 {
-							continue;
+							return;
 						}
 						if key.bKeyDown != 0 {
 							let repeat = key.wRepeatCount.max(1);
@@ -244,7 +244,7 @@ mod sys {
 					WINDOW_BUFFER_SIZE_EVENT => resized = true,
 					_ => {},
 				}
-			}
+			});
 			// A high surrogate whose low half the next batch brings stays for it.
 			let keep = units
 				.last()
@@ -254,7 +254,7 @@ mod sys {
 			units.drain(..complete);
 			let size = if resized { window_size() } else { None };
 			if text.is_empty() && size.is_none() {
-				continue;
+				return None;
 			}
 			callback.call(
 				Ok(ConsoleInputChunk {
@@ -264,7 +264,8 @@ mod sys {
 				}),
 				ThreadsafeFunctionCallMode::NonBlocking,
 			);
-		}
+			None
+		});
 	}
 
 	/// Report that the reader stopped on a failed console call: no input comes

@@ -138,12 +138,12 @@ pub fn to_cells(text: &str) -> Vec<Cell> {
 		cells.extend(text.chars().map(Cell::from));
 		return cells;
 	}
-	for cluster in xutf::graphemes_str(text) {
+	IntoIterator::into_iter(xutf::graphemes_str(text)).for_each(|cluster| {
 		cells.push(Cell::new(cluster));
 		if grapheme_width(cluster) == 2 {
 			cells.push(Cell::WIDE_PAD);
 		}
-	}
+	});
 	cells
 }
 
@@ -224,12 +224,12 @@ impl<T: Clone + Default> Grid<T> {
 			return;
 		}
 		let mut grown = Self::new(width, height);
-		for x in 0..self.width {
-			for y in 0..self.height {
+		(0..self.width).for_each(|x| {
+			(0..self.height).for_each(|y| {
 				grown.cells[(x * height + y) as usize] =
 					self.cells[(x * self.height + y) as usize].clone();
-			}
-		}
+			});
+		});
 		*self = grown;
 	}
 
@@ -244,19 +244,22 @@ impl<T: Clone + Default> Grid<T> {
 
 	/// Mirror across the horizontal center (reverse each column).
 	pub fn flip_vertical(&mut self) {
-		for column in self.cells.chunks_mut(self.height.max(1) as usize) {
-			column.reverse();
-		}
+		self
+			.cells
+			.chunks_mut(self.height.max(1) as usize)
+			.for_each(|column| {
+				column.reverse();
+			});
 	}
 
 	/// Grow to fit every overlay at `offset`; overlays are not yet applied.
 	fn grow_for_overlays(&mut self, offset: DrawingCoord, overlays: &[&Self]) {
 		let mut width = self.width;
 		let mut height = self.height;
-		for overlay in overlays {
+		IntoIterator::into_iter(overlays).for_each(|overlay| {
 			width = width.max(overlay.width + offset.x);
 			height = height.max(overlay.height + offset.y);
-		}
+		});
 		self.ensure_size(width, height);
 	}
 }
@@ -270,15 +273,15 @@ impl RoleCanvas {
 	/// Overlay role canvases at `offset`; `Some` roles overwrite the base.
 	pub fn merge(&mut self, offset: DrawingCoord, overlays: &[&Self]) {
 		self.grow_for_overlays(offset, overlays);
-		for overlay in overlays {
-			for x in 0..overlay.width {
-				for y in 0..overlay.height {
+		IntoIterator::into_iter(overlays).for_each(|overlay| {
+			(0..overlay.width).for_each(|x| {
+				(0..overlay.height).for_each(|y| {
 					if let Some(role) = overlay.get(x, y).copied().flatten() {
 						self.set(x + offset.x, y + offset.y, Some(role));
 					}
-				}
-			}
-		}
+				});
+			});
+		});
 	}
 }
 
@@ -379,9 +382,9 @@ fn is_space_on(surface: &impl CellSurface, x: i32, y: i32) -> bool {
 fn draw_text_on(surface: &mut impl CellSurface, start: DrawingCoord, text: &str, force: bool) {
 	let cells = to_cells(text);
 	surface.grow(start.x + cells.len() as i32 + 1, start.y + 1);
-	for (i, cell) in cells.iter().enumerate() {
+	cells.iter().enumerate().for_each(|(i, cell)| {
 		if cell.is_wide_pad() {
-			continue;
+			return;
 		}
 		let x = start.x + i as i32;
 		let y = start.y;
@@ -394,7 +397,7 @@ fn draw_text_on(surface: &mut impl CellSurface, start: DrawingCoord, text: &str,
 		} else if force || is_space_on(surface, x, y) {
 			write_cell_on(surface, x, y, cell.clone());
 		}
-	}
+	});
 }
 
 /// The cells one drawing step writes over a canvas, kept sparse.
@@ -481,18 +484,18 @@ impl Canvas {
 	/// (first label wins); wide glyphs land or yield as a whole pair.
 	pub fn merge(&mut self, offset: DrawingCoord, use_ascii: bool, overlays: &[&Self]) {
 		self.grow_for_overlays(offset, overlays);
-		for overlay in overlays {
-			for x in 0..overlay.width {
-				for y in 0..overlay.height {
+		IntoIterator::into_iter(overlays).for_each(|overlay| {
+			(0..overlay.width).for_each(|x| {
+				(0..overlay.height).for_each(|y| {
 					let cell = &overlay.cells[(x * overlay.height + y) as usize];
 					if cell.is_space() || cell.is_wide_pad() {
-						continue;
+						return;
 					}
 					let is_wide = overlay.get(x + 1, y).is_some_and(Cell::is_wide_pad);
 					self.overlay_cell(x + offset.x, y + offset.y, cell, is_wide, use_ascii);
-				}
-			}
-		}
+				});
+			});
+		});
 	}
 
 	/// Overlay `layers` in order at the origin, under the rules of
@@ -505,15 +508,15 @@ impl Canvas {
 			.iter()
 			.fold(self.height, |height, layer| height.max(layer.height));
 		self.ensure_size(width, height);
-		for layer in layers {
-			for (&(x, y), cell) in &layer.cells {
+		IntoIterator::into_iter(layers).for_each(|layer| {
+			IntoIterator::into_iter(&layer.cells).for_each(|(&(x, y), cell)| {
 				if cell.is_space() || cell.is_wide_pad() {
-					continue;
+					return;
 				}
 				let is_wide = layer.cells.get(&(x + 1, y)).is_some_and(Cell::is_wide_pad);
 				self.overlay_cell(x, y, cell, is_wide, use_ascii);
-			}
-		}
+			});
+		});
 	}
 
 	/// Apply one non-space overlay cell at `(x, y)`; `is_wide` says the
@@ -561,25 +564,25 @@ impl Canvas {
 	pub fn draw_multiline_centered(&mut self, label: &str, cx: i32, cy: i32) {
 		let lines: Vec<&str> = split_lines(label).collect();
 		let start_y = cy - (lines.len() as i32 - 1) / 2;
-		for (i, line) in lines.iter().enumerate() {
+		lines.iter().enumerate().for_each(|(i, line)| {
 			let start_x = cx - display_width(line) as i32 / 2;
 			self.draw_text(DrawingCoord::new(start_x, start_y + i as i32), line, true);
-		}
+		});
 	}
 
 	/// Draw multi-line text left-aligned from `(x, y)`, one row per line.
 	pub fn draw_multiline_left(&mut self, label: &str, x: i32, y: i32) {
-		for (i, line) in split_lines(label).enumerate() {
+		IntoIterator::into_iter(split_lines(label).enumerate()).for_each(|(i, line)| {
 			self.draw_text(DrawingCoord::new(x, y + i as i32), line, true);
-		}
+		});
 	}
 
 	/// Flip vertically and remap direction-bearing glyphs (arrows, corners,
 	/// T-junctions) so a TD layout reads as BT.
 	pub fn flip_vertical_remapped(&mut self) {
 		self.flip_vertical();
-		for cell in &mut self.cells {
-			let Some(c) = cell.as_char() else { continue };
+		IntoIterator::into_iter(&mut self.cells).for_each(|cell| {
+			let Some(c) = cell.as_char() else { return };
 			let flipped = match c {
 				'▲' => '▼',
 				'▼' => '▲',
@@ -601,10 +604,10 @@ impl Canvas {
 				'┴' => '┬',
 				'╵' => '╷',
 				'╷' => '╵',
-				_ => continue,
+				_ => return,
 			};
 			*cell = Cell::from(flipped);
-		}
+		});
 	}
 
 	/// Serialize row by row. Wide-glyph pads are dropped and label spaces
@@ -613,30 +616,30 @@ impl Canvas {
 	pub fn render(&self, roles: Option<&RoleCanvas>, mode: ColorMode, theme: &Theme) -> String {
 		let mut out = String::with_capacity((self.width as usize + 1) * self.height as usize);
 		let mut row: Vec<RoleCell<'_>> = Vec::with_capacity(self.width as usize);
-		for y in 0..self.height {
+		(0..self.height).for_each(|y| {
 			if y > 0 {
 				out.push('\n');
 			}
 			match roles.filter(|_| mode != ColorMode::None) {
 				None => {
-					for x in 0..self.width {
+					(0..self.width).for_each(|x| {
 						let cell = &self.cells[(x * self.height + y) as usize];
 						if cell.is_wide_pad() {
-							continue;
+							return;
 						}
 						out.push_str(if *cell == LABEL_SPACE {
 							" "
 						} else {
 							cell.as_str()
 						});
-					}
+					});
 				},
 				Some(roles) => {
 					row.clear();
-					for x in 0..self.width {
+					(0..self.width).for_each(|x| {
 						let cell = &self.cells[(x * self.height + y) as usize];
 						if cell.is_wide_pad() {
-							continue;
+							return;
 						}
 						let text = if *cell == LABEL_SPACE {
 							" "
@@ -644,11 +647,11 @@ impl Canvas {
 							cell.as_str()
 						};
 						row.push((text, roles.get(x, y).copied().flatten()));
-					}
+					});
 					out.push_str(&colorize_line(&row, theme, mode));
 				},
 			}
-		}
+		});
 		out
 	}
 

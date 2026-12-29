@@ -81,13 +81,12 @@ impl Splitter {
 					crate::utok::utf8_units(units).expect("utoken: regex splitter requires UTF-8 input");
 				let text =
 					std::str::from_utf8(bytes).expect("utoken: regex splitter requires valid UTF-8");
-				for piece in self.split(text) {
+				self.split(text).into_iter().try_for_each(|piece| {
 					let range = text
 						.substr_range(piece)
 						.expect("regex piece borrows from text");
-					f(range.into())?;
-				}
-				ControlFlow::Continue(())
+					f(range.into())
+				})
 			},
 		}
 	}
@@ -147,13 +146,18 @@ pub(crate) fn scan_loop_until<U: Unit>(
 	next: impl Fn(&[U], usize) -> usize,
 ) -> ControlFlow<()> {
 	let mut pos = 0;
-	while pos < units.len() {
+	omp_continuum::unfold(|| {
+		if pos >= units.len() {
+			return Some(ControlFlow::Continue(()));
+		}
 		let end = next(units, pos);
 		debug_assert!(pos < end && end <= units.len(), "utoken: scanner must advance within bounds");
-		f(pos..end)?;
+		if f(pos..end).is_break() {
+			return Some(ControlFlow::Break(()));
+		}
 		pos = end;
-	}
-	ControlFlow::Continue(())
+		None
+	})
 }
 
 /// NFC-normalize (Qwen3 input contract). Borrows when no work is needed:

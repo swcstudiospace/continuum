@@ -508,35 +508,35 @@ fn parse_key_id(key_id: &str) -> Option<ParsedKeyId<'_>> {
 	let mut modifier = 0;
 	let mut key: Option<&str> = if forced_key_plus { Some("+") } else { None };
 
-	for part in prefix.split('+') {
+	prefix.split('+').for_each(|part| {
 		let p = part.trim();
 		let [c0, ..] = p.as_bytes() else {
-			continue;
+			return;
 		};
 
 		match c0 {
 			b'c' | b'C' if p.eq_ignore_ascii_case("ctrl") => {
 				modifier |= MOD_CTRL;
-				continue;
+				return;
 			},
 			b's' | b'S' if p.eq_ignore_ascii_case("shift") => {
 				modifier |= MOD_SHIFT;
-				continue;
+				return;
 			},
 			b's' | b'S' if p.eq_ignore_ascii_case("super") => {
 				modifier |= MOD_SUPER;
-				continue;
+				return;
 			},
 			b'a' | b'A' if p.eq_ignore_ascii_case("alt") => {
 				modifier |= MOD_ALT;
-				continue;
+				return;
 			},
 			_ => {},
 		}
 
 		// Treat this as the key token (last non-modifier wins)
 		key = Some(p);
-	}
+	});
 
 	let mut key = key?;
 	// Optional aliases
@@ -1276,10 +1276,13 @@ fn parse_csi_u(bytes: &[u8]) -> Option<ParsedKittySequence> {
 	if idx < end && bytes[idx] == b';' {
 		idx += 1;
 		// validate "digits(:digits)*" but allow empty and ignore values
-		while idx < end {
+		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+			if idx >= end {
+				return Some(std::ops::ControlFlow::Break(()));
+			}
 			if bytes[idx] == b':' {
 				idx += 1;
-				continue;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			let (cp, next_idx) = parse_digits(bytes, idx, end)?;
 			text_count += 1;
@@ -1299,7 +1302,8 @@ fn parse_csi_u(bytes: &[u8]) -> Option<ParsedKittySequence> {
 			if idx < end && bytes[idx] == b':' {
 				idx += 1;
 			}
-		}
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 
 	if idx != end || mod_value == 0 {
@@ -1570,12 +1574,16 @@ fn parse_digits(bytes: &[u8], mut idx: usize, end: usize) -> Option<(u32, usize)
 	}
 
 	let mut value: u32 = 0;
-	while idx < end && bytes[idx].is_ascii_digit() {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		if !(idx < end && bytes[idx].is_ascii_digit()) {
+			return Some(std::ops::ControlFlow::Break(()));
+		}
 		value = value
 			.checked_mul(10)?
 			.checked_add(u32::from(bytes[idx] - b'0'))?;
 		idx += 1;
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
 
 	Some((value, idx))
 }

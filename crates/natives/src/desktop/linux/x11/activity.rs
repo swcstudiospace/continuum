@@ -112,7 +112,7 @@ impl UserActivity {
 		now: impl Fn() -> Instant,
 		mut wait: impl FnMut(Duration) -> CoreResult<()>,
 	) -> CoreResult<u64> {
-		loop {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			let held = self.inputs_held()?;
 			let count = self.presses.count.load(Ordering::Acquire);
 			let now = now();
@@ -122,11 +122,14 @@ impl UserActivity {
 				self.presses.last.lock().unwrap_or(self.started)
 			};
 			match admission(last, now, limit) {
-				Admission::Start => return Ok(count),
+				Admission::Start => return Ok(std::ops::ControlFlow::Break(Ok(count))),
 				Admission::Wait(duration) => wait(duration)?,
-				Admission::Refuse(idle) => return Err(control::still_active_refusal(idle)),
+				Admission::Refuse(idle) => {
+					return Ok(std::ops::ControlFlow::Break(Err(control::still_active_refusal(idle))));
+				},
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 
 	/// Refuses once the user has pressed a key or button since `baseline`.

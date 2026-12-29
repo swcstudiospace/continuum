@@ -156,15 +156,19 @@ impl Device {
 		rgba
 			.try_reserve_exact(row * height as usize)
 			.map_err(|_| DesktopError::capture_failed("not enough memory for WGC window frame"))?;
-		for offset in (0..len).step_by(pitch) {
-			remaining()?;
-			// SAFETY: offset is a row start, with exactly `row` initialized pixel
-			// bytes; Mapping keeps this staging subresource readable throughout.
-			let pixels = unsafe { std::slice::from_raw_parts(data.add(offset), row) };
-			for &[b, g, r, a] in pixels.as_chunks::<4>().0 {
-				rgba.extend_from_slice(&[r, g, b, a]);
-			}
-		}
+		(0..len)
+			.step_by(pitch)
+			.try_for_each(|offset| -> CoreResult<()> {
+				remaining()?;
+				// SAFETY: offset is a row start, with exactly `row` initialized
+				// pixel bytes; Mapping keeps this staging subresource readable
+				// throughout.
+				let pixels = unsafe { std::slice::from_raw_parts(data.add(offset), row) };
+				IntoIterator::into_iter(pixels.as_chunks::<4>().0).for_each(|&[b, g, r, a]| {
+					rgba.extend_from_slice(&[r, g, b, a]);
+				});
+				Ok(())
+			})?;
 		RgbaImage::from_raw(width, height, rgba)
 			.ok_or_else(|| DesktopError::capture_failed("invalid WGC image buffer"))
 	}
