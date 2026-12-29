@@ -179,6 +179,69 @@ describe("live query revalidation", () => {
 			vi.useRealTimers();
 		}
 	});
+	it("refetches after a revalidation that was abandoned before it finished", async () => {
+		let receive: ((event: { data: string }) => void) | undefined;
+		class SyntheticEventSource {
+			set onmessage(listener: (event: { data: string }) => void) {
+				receive = listener;
+			}
+			close() {}
+		}
+		installGlobal("EventSource", SyntheticEventSource);
+		let now = 20_000;
+		vi.spyOn(Date, "now").mockImplementation(() => now);
+		const signals: AbortSignal[] = [];
+		const fetcher = ({ signal }: { signal: AbortSignal }) => {
+			signals.push(signal);
+			// The first load answers; the revalidation hangs until it is abandoned.
+			return signals.length === 2 ? Promise.withResolvers<number>().promise : Promise.resolve(signals.length);
+		};
+		const key = freshKey();
+		const view = mount();
+		const render = (probe: boolean, enabled = true) =>
+			act(async () =>
+				view.render(
+					<LiveProvider>{probe && <Probe queryKey={key} enabled={enabled} fetcher={fetcher} />}</LiveProvider>,
+				),
+			);
+		const report = (version: number) =>
+			act(async () => {
+				receive?.({
+					data: JSON.stringify({
+						version,
+						indexingHours: 0,
+						sync: { phase: "idle", current: 0, total: 0, processed: 0, lastSyncedAt: null, error: null },
+					}),
+				});
+			});
+		// The client's version lags the server's by one report, so one goes before the query mounts.
+		await render(false);
+		await report(101);
+		await render(true);
+		now += 10_000;
+		await report(102);
+		expect(signals).toHaveLength(2);
+		await render(true, false);
+		expect(signals[1]?.aborted).toBe(true);
+		now += 10_000;
+		await render(true);
+		expect(signals).toHaveLength(3);
+	});
+});
+
+describe("failed requests", () => {
+	it("does not retry until the data version moves", async () => {
+		let requests = 0;
+		const fetcher = () => {
+			requests++;
+			return Promise.reject(new Error("server down"));
+		};
+		const view = mount();
+		const key = freshKey();
+		await act(async () => view.render(<Probe queryKey={key} enabled fetcher={fetcher} />));
+		await act(async () => {});
+		expect(requests).toBe(1);
+	});
 });
 
 describe("trace revalidation", () => {

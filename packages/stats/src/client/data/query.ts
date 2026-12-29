@@ -96,7 +96,11 @@ const client = new QueryClient({
 	},
 });
 
-/** The live data version each cached query was last fetched at, and when that fetch started. */
+/**
+ * For each cached query: the live data version of its last fetch, and when that
+ * fetch started. A failed fetch keeps its stamp, so it is retried only once the
+ * version moves; an abandoned one gives the stamp back.
+ */
 const fetched = new WeakMap<Query, { version: number; at: number }>();
 
 function findQuery(queryKey: QueryKey): Query | undefined {
@@ -126,10 +130,17 @@ export function useQuery<T>(key: readonly unknown[], fetcher: QueryFetcher<T>, o
 		{
 			queryKey: key,
 			queryFn: async ({ signal }) => {
-				const started = { version: currentLiveVersion(), at: Date.now() };
 				const self = findQuery(key);
-				if (self) fetched.set(self, started);
-				const data = await fetcher({ signal }, client.getQueryData<T>(key));
+				const prior = self && fetched.get(self);
+				const stamp = { version: currentLiveVersion(), at: Date.now() };
+				const abandon = () => {
+					if (self) fetched.set(self, { version: prior?.version ?? -1, at: stamp.at });
+				};
+				if (self) fetched.set(self, stamp);
+				signal.addEventListener("abort", abandon, { once: true });
+				const data = await fetcher({ signal }, client.getQueryData<T>(key)).finally(() => {
+					signal.removeEventListener("abort", abandon);
+				});
 				evict(key[0]);
 				return data;
 			},
