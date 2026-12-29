@@ -44,7 +44,7 @@ Evidence:
    unrelated `createTaskWidget*` symbols), and Texas has no route to the
    VM's Space runtime. Even the VM-local bridge is loopback-only from
    Texas's point of view — 5 timed attempts from Texas to the Muse VM's
-   tailnet address `100.124.147.110:18743/health` all returned HTTP `000`
+   tailnet address, port 18743, path /health all returned HTTP `000`
    (connection failure) in 155.2–233.5 ms (samples §3). A fortiori there is
    no Texas → Space path, since the Space has no network surface at all.
 4. From this seat: the artifact action-invocation surface is not available
@@ -138,7 +138,7 @@ adds to:
 | 4 | 1.16 ms |
 | 5 | 4.13 ms |
 
-Warm median ≈ 1.8 ms. PR-2's overhead bound is therefore set by the
+Warm median ≈ 1.49 ms (median of 1.81, 0.69, 1.16, 4.13 ms). PR-2's overhead bound is therefore set by the
 apparatus/Space call latencies below, not by Harness dispatch.
 
 ### Apparatus entry-point latency (VM loopback, 5 samples each)
@@ -148,8 +148,7 @@ apparatus/Space call latencies below, not by Harness dispatch.
 | `GET http://127.0.0.1:18743/health` (unauthenticated) | 109.0, 10.9, 5.5, 1.6, 5.6 | 5.6 ms |
 | `python3 tools/host.py provider` (authenticated `GET /provider` via `tools/bridge_client.py`, incl. process start) | 192.3, 121.2, 141.5, 148.2, 209.2 | 148.2 ms |
 
-From Texas, the same bridge is **unreachable directly** (tailnet address,
-port 18743): 5/5 attempts HTTP `000` at 168.1, 194.2, 233.5, 155.2, 211.9 ms
+From Texas, the same bridge is **unreachable directly** (the Muse VM's tailnet address, port 18743): 5/5 attempts HTTP `000` at 168.1, 194.2, 233.5, 155.2, 211.9 ms
 (connection failure, not latency). Any Harness→apparatus path must first
 solve the same transport gap as probe (a).
 
@@ -163,7 +162,7 @@ record 5 samples before its perf box can pass.
 
 ### Baseline summary for PR-2's perf box
 
-- Harness dispatch floor: ~1.8 ms warm (negligible).
+- Harness dispatch floor: ~1.49 ms warm median (negligible).
 - Apparatus call (where reachable, VM-local): ~6 ms raw / ~148 ms through
   the Python client process.
 - Space call: unmeasured — unreachable from the Harness host today.

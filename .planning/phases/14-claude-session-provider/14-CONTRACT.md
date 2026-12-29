@@ -467,3 +467,24 @@ Recorded conclusion for PR-2: the durable binding lives in (1); (2) may
 cache it in-flight. The Space Task id is confirmed by read-back from the
 session entry (14-PLAN's BIND → CONFIRM stages map to: append entry → re-read
 entry list → compare ids).
+
+## 9. Perf bound for PR-2 (recorded for 14-PLAN PR-2's perf box)
+
+14-PLAN's PR-2 perf box references the bound recorded in 14-CONTRACT.md.
+Recorded here, explicitly: **no numeric end-to-end added-latency bound can
+be set in PR-1**, because the dominant term — the Space creation call — has
+no transport from the Harness host today (14-BASELINE.md probe (a): the
+action surface is unreachable; its latency is N/A, not zero). Setting a
+number now would be inventing it. The interim, measurable bound PR-2 codes
+against until the owner Decision supplies a transport is therefore split:
+
+- Harness-side overhead (dispatch path + provider stream-function work,
+  excluding external calls): must stay within 10x the measured warm
+  dispatch floor — 14-BASELINE.md: warm median 1.49 ms, so <= 15 ms median
+  over 5 timed starts.
+- External calls: each call's latency is bounded by its own measured
+  baseline where one exists (apparatus, VM-local: 5.6 ms raw / 148.2 ms
+  via the Python client process, medians in 14-BASELINE.md) and must be
+  re-measured for the Space call once a transport exists; the end-to-end
+  bound is then recorded as a CONTRACT amendment in PR-2 itself, before
+  its perf box is judged.
