@@ -5,7 +5,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { getSessionTrace } from "../src/client/api";
 import { LiveProvider } from "../src/client/data/live";
 import { type QueryResult, useQuery } from "../src/client/data/query";
-import { inflightRequest, loadQuery, releaseQuery } from "../src/client/data/query-store";
 import type { SessionTrace } from "../src/client/types";
 
 type FetchInput = string | URL | Request;
@@ -60,26 +59,6 @@ afterEach(async () => {
 		else Reflect.deleteProperty(globalThis, name);
 	}
 	originalGlobals.clear();
-});
-
-describe("query store shared requests", () => {
-	it("aborts a shared request only when its last waiter leaves", () => {
-		const key = JSON.stringify([freshKey()]);
-		const signals: AbortSignal[] = [];
-		const fetcher = pendingFetcher(signals);
-		const first = loadQuery(key, 1, fetcher);
-		const second = loadQuery(key, 1, fetcher);
-		expect(second).toBe(first);
-		expect(signals).toHaveLength(1);
-
-		releaseQuery(key, first);
-		expect(signals[0].aborted).toBe(false);
-		expect(inflightRequest(key)).toBe(first);
-
-		releaseQuery(key, second);
-		expect(signals[0].aborted).toBe(true);
-		expect(inflightRequest(key)).toBeUndefined();
-	});
 });
 
 interface ProbeProps {

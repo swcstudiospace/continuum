@@ -81,6 +81,7 @@
 		"@swcstudio/continuum-catalog": "catalog:",
 		"@swcstudio/continuum-kernel": "catalog:",
 		"@swcstudio/continuum-utils": "catalog:",
+		"@tanstack/react-query": "catalog:",
 		"lucide-react": "catalog:",
 		"react": "catalog:",
 		"react-dom": "catalog:"
