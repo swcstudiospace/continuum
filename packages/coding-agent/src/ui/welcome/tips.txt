@@ -8,7 +8,7 @@ Use /tan to fork the current conversation into a background agent
 With default keybindings, {key:ctrl+d} deletes the character under the cursor instead of quitting your draft — see /hotkeys for your exit key
 Find out which model you emotionally abuse the most with `continuum stats`
 Try task isolation to run subagents in copy-on-write copies of your project
-Need a cheap nested model call? Use `completion(x...)`. Have a big batch of tasks? Ask clanker to use it!
+Need a cheap nested model call? Use `completion(x...)` — handy for a big batch of tasks too!
 Did you know? Each kitty/tmux/cmux/zellij/wezterm split keeps its own session — `continuum -c` resumes the right one
 Drop the word `ultrathink` in your message for harder multi-step reasoning — watch it glow rainbow as you type
 Agent overthinking? Say `chillax` — on models with per-message effort, thinking drops to the lowest level, even mid-turn — watch it glow as you type

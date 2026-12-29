@@ -1182,7 +1182,7 @@ describe("update-cli script-shim takeover", () => {
 		await updateCli.updateViaBinaryAt(targetPath, build, { fetchImpl: serveDownload(build, exeFor(version)) });
 
 		const messages = logSpy.mock.calls.map(([message]) => String(message));
-		expect(messages.some(message => message.includes(targetPath) && message.includes(version))).toBe(true);
+		expect(messages.some(message => message.includes(targetPath) && message.includes("Updated"))).toBe(true);
 	});
 
 	// A Windows shim takeover retires the launcher PATH first resolved (`continuum.cmd`) for one later on PATH

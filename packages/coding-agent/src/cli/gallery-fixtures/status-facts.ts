@@ -107,7 +107,7 @@ export function galleryStatusFacts(overrides: Partial<StatusFacts> = {}): Status
 		git: {
 			branch: "gallery/reference",
 			status: { staged: 2, unstaged: 3, untracked: 1 },
-			pr: { number: 1842, url: "https://github.com/can1357/oh-my-pi/pull/1842" },
+			pr: { number: 1842, url: "https://github.com/swcstudiospace/continuum/pull/1842" },
 		},
 		hostname: "gallery-host",
 		now: GALLERY_NOW,

@@ -59,7 +59,7 @@ describe("libkitty end-to-end", () => {
 		const drafts = rows.filter(row => row.includes("MARKER_DRAFT"));
 		if (drafts.length !== 1) dump("scroll buffer after resizes", rows);
 		expect(drafts.length).toBe(1);
-		const welcomes = rows.filter(row => row.includes("vtest"));
+		const welcomes = rows.filter(row => row.includes("█▀▀ █▀█ █▄ █"));
 		expect(welcomes.length).toBe(1);
 	});
 
@@ -78,7 +78,7 @@ describe("libkitty end-to-end", () => {
 		const editors = rows.filter(row => row.includes("MARKER_DRAFT"));
 		if (editors.length !== 1) dump("viewport after overflowing shrink", rows);
 		expect(editors.length).toBe(1);
-		expect(rows.filter(row => row.includes("vtest")).length).toBeLessThanOrEqual(1);
+		expect(rows.filter(row => row.includes("█▀▀ █▀█ █▄ █")).length).toBeLessThanOrEqual(1);
 		expect(buffer().filter(row => row.includes("MARKER_DRAFT")).length).toBe(1);
 	});
 
@@ -116,7 +116,7 @@ describe("libkitty end-to-end", () => {
 			const drafts = rows.filter(row => row.includes("MARKER_DRAFT"));
 			if (drafts.length !== 1) dump("scroll buffer after drag storm", rows);
 			expect(drafts.length).toBe(1);
-			expect(viewport().filter(row => row.includes("vtest")).length).toBeLessThanOrEqual(1);
+			expect(viewport().filter(row => row.includes("█▀▀ █▀█ █▄ █")).length).toBeLessThanOrEqual(1);
 
 			// The editor is still live: typing paints into the one surviving editor.
 			fixture.term.type("X");
