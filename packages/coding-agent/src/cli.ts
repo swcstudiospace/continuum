@@ -672,13 +672,15 @@ export async function runCli(argv: string[]): Promise<void> {
 	// worker entries returned above, and library/SDK importers (including the
 	// utils env loader) never trigger a copy at import time. An aborted
 	// migration reports through its result instead of throwing and leaves
-	// resolution on the legacy root, because no marker was written.
+	// resolution on the legacy root, because no marker was written; so does a
+	// launch that finds another process migrating.
 	if (isProcessEntry) {
-		const { refreshDirsFromEnv, runLayoutMigrationOnce } = await import("@swcstudio/continuum-utils/dirs");
+		const { refreshDirsFromEnv } = await import("@swcstudio/continuum-utils/dirs");
+		const { runStartupLayoutMigration } = await import("@swcstudio/continuum-utils/layout-migration");
 		// Rebuild the resolver after any migration outcome, not just a fresh copy: the
 		// module-load resolver predates the attempt, and the rebuild is what guarantees
 		// this process resolves exactly the root the marker state implies.
-		if (runLayoutMigrationOnce() !== undefined) refreshDirsFromEnv();
+		if (runStartupLayoutMigration() !== undefined) refreshDirsFromEnv();
 	}
 	// Before anything is spawned: worker subprocesses, shells and tools
 	// inherit the policy, so reads of cloud-only files download everywhere.
