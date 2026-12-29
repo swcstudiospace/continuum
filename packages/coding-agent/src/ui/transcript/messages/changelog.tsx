@@ -37,7 +37,7 @@ export function StartupChangelog(props: {
 			role="continuum.changelog"
 			icon="newspaper"
 			head="What's New"
-			meta={[selection.latestVersion && `v${selection.latestVersion}`, releases > 1 && `${releases} releases`]
+			meta={[releases > 1 && `${releases} releases`]
 				.filter(Boolean)
 				.join(" · ")}
 			term={{ notes }}

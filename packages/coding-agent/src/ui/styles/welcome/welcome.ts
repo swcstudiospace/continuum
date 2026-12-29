@@ -47,7 +47,7 @@ function centered(lines: readonly string[], width: number): string[] {
 
 /** Update indicator forms, widest first. */
 function updateForms(theme: Theme, update: VersionUpdate): string[] {
-	const head = theme.style(updateTone(update), `→ v${update.version}`);
+	const head = theme.style(updateTone(update), `→ update`);
 	if (update.phase === "ready")
 		return [`${head} ${theme.style("success", `${theme.symbols.symbol("status.success")} next launch`)}`, head];
 	if (update.phase === "failed") {
@@ -118,24 +118,23 @@ function paintWelcome(node: UiNode, cx: PaintContext): Block {
 	// Reading the clock only while the intro runs keeps the resting card still.
 	const elapsed = look.introStart === null ? INTRO_MS : cx.reduceMotion ? INTRO_MS : cx.now(true) - look.introStart;
 	const mark = introMark(Math.max(0, elapsed) / INTRO_MS, depth);
-	const version = theme.style("dim", `v${look.version}`);
 	const beside = (wordmarkWidth: number): boolean =>
-		room >= MARK_WIDTH + LOCKUP_GAP + Math.max(wordmarkWidth, visibleWidth(version));
-	// The wordmark column starts on the mark's second row, the version under it.
+		room >= MARK_WIDTH + LOCKUP_GAP + wordmarkWidth;
+	// The wordmark column starts on the mark's second row, update activity under it.
 	const words = beside(WORDMARK_WIDTH) ? WORDMARK : beside(PLAIN_WORDMARK.length) ? [PLAIN_WORDMARK] : undefined;
-	const versionAt = words ? words.length + 1 : -1;
+	const updateAt = words ? words.length + 1 : -1;
 	let art: readonly string[] = [];
 	if (words) {
-		const column = ["", ...words.map(row => theme.style("text strong", row)), version];
+		const column = ["", ...words.map(row => theme.style("text strong", row)), ""];
 		art = mark.map((row, index) => `${row}${spaces(LOCKUP_GAP)}${column[index] ?? ""}`);
 	} else if (room >= MARK_WIDTH) art = mark;
 	else if (room >= PLAIN_WORDMARK.length) art = [theme.style("text strong", PLAIN_WORDMARK)];
 	const rows = centered(art, width);
-	const versionRow = rows[versionAt];
-	if (look.update && versionRow !== undefined) {
-		const free = width - 2 - visibleWidth(versionRow);
+	const updateRow = rows[updateAt];
+	if (look.update && updateRow !== undefined) {
+		const free = width - 2 - visibleWidth(updateRow);
 		const form = updateForms(theme, look.update).find(candidate => visibleWidth(candidate) <= free);
-		if (form) rows[versionAt] = `${versionRow} ${form}`;
+		if (form) rows[updateAt] = `${updateRow} ${form}`;
 	}
 	if (width >= TIP_MIN_COLUMNS) {
 		const phase = look.isNew && look.introStart !== null ? cx.now() / NEW_GLOW_MS : 0;
