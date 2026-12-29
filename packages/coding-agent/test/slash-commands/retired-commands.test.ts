@@ -9,8 +9,8 @@ import {
 /**
  * Registration retirements (Wave 2 command rewiring, owner ruling 2026-12-29):
  * `/omfg` (G-S2) and the worktree family (G-C1/G-S3) are switched off at the
- * registry. The implementation code stays until Wave 4; these tests pin that
- * the names are absent from the live command surface. `/loop` (G-S1) was NOT
+ * registry; the worktree implementation has since been removed. These tests pin
+ * that the names are absent from the live command surface. `/loop` (G-S1) was NOT
  * retired: its registration is the only entry point of the shipped RPC loop
  * feature (RpcLoopController), so it stays until that surface is rewired.
  */

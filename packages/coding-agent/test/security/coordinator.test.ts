@@ -12,6 +12,7 @@ import {
 	registerMockApi,
 } from "@swcstudio/continuum-ai/providers/mock";
 import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 import { $ } from "bun";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { Settings } from "../../src/config/settings";
@@ -333,6 +334,12 @@ describe("native security coordinator", () => {
 				return fakeSession(async text => {
 					request = text;
 					reviewedContent = await Bun.file(path.join(input.executionRoot, "src", "app.ts")).text();
+					const [target, source] = [vcs.requireGit(input.executionRoot), vcs.requireGit(repositoryRoot)];
+					expect(await target.currentBranch()).toBeFalsy();
+					expect(await target.headSha()).toBe(headRevision);
+					expect(await target.isDirty()).toBe(false);
+					// The snapshot is a repository of its own, not a worktree of the user's.
+					expect(await source.worktrees()).toHaveLength(1);
 					return true;
 				});
 			},

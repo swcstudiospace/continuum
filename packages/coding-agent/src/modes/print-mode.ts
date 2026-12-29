@@ -301,7 +301,7 @@ async function runPrintModeCore(
 	// the model; a `{ prompt }` residual is forwarded. Diagnostics go to stderr
 	// so stdout stays pure model output (critical in JSON mode).
 	// The runtime is rebuilt per dispatch: an earlier positional message (e.g.
-	// `/move`, `/wt`) may have changed the session cwd, and manager state may
+	// `/move`) may have changed the session cwd, and manager state may
 	// have moved since the last one.
 	const mcpManager = options.mcpManager;
 	const builtinRuntimeFor = (): SlashCommandRuntime => ({

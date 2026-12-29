@@ -3,8 +3,7 @@
  *
  * Each isolation base dir (`ensureIsolation` in {@link ./worktree}) holds a
  * compact `m` mount plus this marker file naming the continuum process that created
- * it. `continuum worktree clear` consults the marker so it can distinguish a live
- * subagent's sandbox from a crashed run's leftover instead of deleting both.
+ * it, which tells a live subagent's sandbox from a crashed run's leftover.
  */
 import * as path from "node:path";
 import * as natives from "@swcstudio/continuum-natives";
@@ -83,8 +82,8 @@ let ownStartToken: Promise<string | null> | undefined;
 /**
  * Record the current process as owner of the sandbox rooted at `baseDir`.
  *
- * Written before the isolation backend materialises `m` so a concurrent
- * `continuum worktree clear` never sees an owner-less sandbox mid-creation.
+ * Written before the isolation backend materialises `m`, so no sandbox is
+ * owner-less mid-creation.
  */
 export async function writeIsolationOwner(baseDir: string, id: string): Promise<void> {
 	ownStartToken ??= processStartToken(process.pid);
@@ -133,7 +132,7 @@ export async function hasLiveIsolationOwner(baseDir: string): Promise<boolean> {
 export const RETAINED_BACKEND_FILE = ".continuum-retained-backend.json";
 
 /**
- * Backends whose workspaces `continuum worktree clear` must not remove with plain
+ * Backends whose workspaces must not be removed with plain
  * recursive `rm`, but route through native `isoStop` teardown instead:
  * mounts (overlayfs, projfs), where `rm` destroys the preserved layer and
  * fails on the mountpoint, and Btrfs subvolumes, whose root is only removable

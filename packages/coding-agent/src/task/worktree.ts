@@ -19,6 +19,7 @@ import type { SettingValueOf } from "../config/registry";
 
 import { patchSectionPaths, splitPatchSections } from "../utils/git-diff-paths";
 import { parseGitBool } from "../utils/git-config";
+import { copyWorkingTree } from "../utils/private-checkout";
 import { withRepoLock } from "../utils/repo-lock";
 import { needsNativeTeardown, writeIsolationOwner, writeRetainedBackend } from "./isolation-ownership";
 import { mapWithConcurrencyLimit } from "./parallel";
@@ -91,7 +92,7 @@ export async function getRepoRoot(cwd: string): Promise<string> {
 		const remedy =
 			worktrees.length > 0
 				? `Start the session in one of its work trees: ${worktrees.join(", ")}`
-				: "Add a work tree with `git worktree add` and start the session there";
+				: "Clone it and start the session in the clone";
 		throw new Error(
 			`Isolated task execution requires a Git work tree, but ${repoRoot} holds the bare repository ${gitDir} (core.bare=true). ${remedy}, or set \`task.isolation.enabled: false\` to disable task isolation.`,
 		);
@@ -637,28 +638,6 @@ export function parseIsolationBackend(backend: IsolationBackendSetting): IsoBack
 	}
 }
 
-/** Return the canonical setting label for a resolved native backend. */
-export function formatIsolationBackend(backend: IsoBackendKind): Exclude<IsolationBackendSetting, "auto"> {
-	switch (backend) {
-		case IsoBackendKind.Apfs:
-			return "apfs";
-		case IsoBackendKind.Btrfs:
-			return "btrfs";
-		case IsoBackendKind.Zfs:
-			return "zfs";
-		case IsoBackendKind.LinuxReflink:
-			return "reflink";
-		case IsoBackendKind.Overlayfs:
-			return "overlayfs";
-		case IsoBackendKind.Projfs:
-			return "projfs";
-		case IsoBackendKind.WindowsBlockClone:
-			return "block-clone";
-		case IsoBackendKind.Rcopy:
-			return "rcopy";
-	}
-}
-
 export interface IsolationHandle {
 	/** Merged view materialised by the backend; pass this to the task. */
 	mergedDir: string;
@@ -710,7 +689,7 @@ async function detachSubmodules(sourceRoot: string, isolationRoot: string): Prom
 			isolatedEntry = await fs.lstat(path.join(isolatedDir, ".git"));
 		} catch (error) {
 			if (!isEnoent(error)) throw error;
-			// `git worktree add` (rcopy) checks out gitlinks but not their trees.
+			// rcopy creates gitlink folders but not their trees.
 			await fs.cp(sourceDir, isolatedDir, { recursive: true });
 			isolatedEntry = await fs.lstat(path.join(isolatedDir, ".git"));
 		}
@@ -744,20 +723,22 @@ export async function ensureIsolation(
 			await fs.rm(baseDir, { recursive: true, force: true });
 			// Claim ownership before the backend materialises `m`. Backends only
 			// create/replace `mergedDir` (and overlay upper/work), never the base
-			// dir, so the marker survives `isoStart` — and a concurrent
-			// `continuum worktree clear` never sees this sandbox without a live owner,
-			// even while a large clone is still in progress.
+			// dir, so the marker survives `isoStart` and names the owner even while
+			// a large clone is still in progress.
 			await fs.mkdir(baseDir, { recursive: true });
 			await writeIsolationOwner(baseDir, id);
 			try {
-				await natives.isoStart(candidate, repoRoot, mergedDir);
+				// The native rcopy backend registers a Git worktree in the source
+				// repository, so the plain copy is made here instead.
+				if (candidate === IsoBackendKind.Rcopy) await copyWorkingTree(repoRoot, mergedDir);
+				else await natives.isoStart(candidate, repoRoot, mergedDir);
 				// Sever the isolation's git metadata from the source checkout. Copy
 				// backends duplicate `repoRoot`'s `.git` verbatim — a linked-worktree
-				// pointer file (or the rcopy `git worktree add` registration) leaves
-				// the isolation sharing the source's HEAD/index/ref namespace, so a
-				// task's git operations would mutate the parent checkout and stack
-				// parallel task branches. Detaching gives each isolation a private,
-				// frozen repo that still borrows the source object DB via alternates.
+				// pointer file, or the pointer rcopy writes, leaves the isolation
+				// sharing the source's HEAD/index/ref namespace, so a task's git
+				// operations would mutate the parent checkout and stack parallel
+				// task branches. Detaching gives each isolation a private, frozen
+				// repo that still borrows the source object DB via alternates.
 				await detachSubmodules(repoRoot, mergedDir);
 				await vcs.detachGitDir(mergedDir, sourceCommonDir);
 				return returning({
@@ -784,12 +765,13 @@ export async function ensureIsolation(
 /**
  * Tear down a handle returned by {@link ensureIsolation}. When native teardown fails for a mount or
  * subvolume backend, the workspace is kept with a retained-backend sidecar (recursive `rm` would
- * traverse the live mount); `continuum worktree clear` retries the teardown later.
+ * traverse the live mount), naming the backend that must stop it.
  */
 export async function cleanupIsolation(handle: IsolationHandle): Promise<void> {
 	const baseDir = path.dirname(handle.mergedDir);
 	try {
-		await natives.isoStop(handle.backend, handle.mergedDir);
+		// A plain copy holds no mount or subvolume to stop.
+		if (handle.backend !== IsoBackendKind.Rcopy) await natives.isoStop(handle.backend, handle.mergedDir);
 	} catch (err) {
 		const retain = needsNativeTeardown(handle.backend);
 		logger.warn("isolation backend stop failed during cleanup", {

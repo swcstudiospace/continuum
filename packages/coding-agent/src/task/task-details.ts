@@ -96,7 +96,7 @@ export interface TaskItem {
 	schemaMode?: "permissive" | "strict";
 	/** Eval-defined tool names exposed to this child. */
 	tools?: string[];
-	/** Run this spawn in an isolated worktree (batch form; flat form carries it top-level). */
+	/** Run this spawn in an isolated copy of the checkout (batch form; flat form carries it top-level). */
 	isolated?: boolean;
 	/** Delivery of this background spawn's result; overrides the call's {@link TaskParams.wake}. */
 	wake?: "each" | "all";
@@ -133,7 +133,7 @@ export interface TaskParams {
 	tasks?: TaskItem[];
 	/** Batch form: shared background prepended to every assignment; required by the batch schema. */
 	context?: string;
-	/** Run in an isolated worktree (flat form; per-item in batch form). */
+	/** Run in an isolated copy of the checkout (flat form; per-item in batch form). */
 	isolated?: boolean;
 	/**
 	 * Batch form: `"each"` (default) delivers every background result as it lands; `"all"` holds each
@@ -352,12 +352,12 @@ export interface SingleResult {
 	/** Output path for the task result */
 	outputPath?: string;
 	/**
-	 * Ran inside an isolation worktree. Such agents are parked without a
-	 * reviver once the worktree is torn down, so they are never resumable or
+	 * Ran inside an isolated copy of the checkout. Such agents are parked without a
+	 * reviver once the copy is torn down, so they are never resumable or
 	 * messageable after the run — summaries must not suggest otherwise.
 	 */
 	isolated?: boolean;
-	/** Patch path for isolated worktree output */
+	/** Patch path for isolated output */
 	patchPath?: string;
 	/**
 	 * Whether `patchPath` holds a non-empty root-repo diff. `false` when the

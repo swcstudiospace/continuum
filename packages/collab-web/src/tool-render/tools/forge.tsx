@@ -172,11 +172,12 @@ export function createForgeRenderer(spec: ForgeRendererSpec): ToolRenderer {
 				{checkouts.map((entry, index) => {
 					if (!isRecord(entry)) return null;
 					const id = num(entry[checkout.idKey]);
-					const worktree = str(entry.worktreePath);
+					// Sessions of earlier releases recorded the folder as `worktreePath`.
+					const folder = str(entry.path) ?? str(entry.worktreePath);
 					return (
 						<Row k={id !== null ? `${checkout.prefix}${id}` : checkout.label} key={id ?? index}>
 							<span>{str(entry.branch) ?? ""}</span>
-							{worktree && <span className="tv-muted"> {shortenPath(worktree)}</span>}
+							{folder && <span className="tv-muted"> {shortenPath(folder)}</span>}
 							{entry.reused === true && <Badge>reused</Badge>}
 						</Row>
 					);
@@ -196,7 +197,12 @@ export function createForgeRenderer(spec: ForgeRendererSpec): ToolRenderer {
 					</Kv>,
 				);
 			} else if (typeof value === "string" && value) {
-				const text = key === "worktreePath" ? shortenPath(value) : key === "headSha" ? shortSha(value) : value;
+				const text =
+					key === "path" || key === "worktreePath"
+						? shortenPath(value)
+						: key === "headSha"
+							? shortSha(value)
+							: value;
 				rows.push(
 					<Kv k={key} key={key}>
 						{text}

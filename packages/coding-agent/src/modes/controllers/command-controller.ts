@@ -76,14 +76,6 @@ import {
 } from "../../session/runtime-identity";
 import type { NewSessionOptions } from "../../session/session-entries";
 import {
-	cleanSourceCheckoutIfConfigured,
-	createSessionWorktree,
-	defaultSessionWorktreeBranch,
-	formatSessionWorktreeSummary,
-	runSessionWorktreeHook,
-} from "../../session/session-worktree";
-import type { SessionWorktree } from "../../worktree/backend";
-import {
 	codexUsagePlan,
 	formatActiveAccountLabel,
 	formatCodexUsageReportLabel,
@@ -1952,95 +1944,6 @@ export class CommandController {
 				cwd: resolvedPath,
 			});
 		}
-	}
-
-	/**
-	 * `/wt [<branch>]` — fork the checkout into a new worktree (an ovnfs
-	 * checkout when ovnfs is found, else a linked git worktree) on
-	 * `branch` (default `wt/<timestamp>`), carrying uncommitted changes along
-	 * unless `keepChanges` is false, then relocate the session there like `/move`.
-	 * A running turn is interrupted first — creating the worktree and cleaning the
-	 * source checkout rewrite the directory it is working in — and the move leaves
-	 * a notice in the transcript. Returns the worktree only when the session now
-	 * lives in it.
-	 */
-	async handleWorktreeCommand(
-		branch?: string,
-		options: { keepChanges?: boolean } = {},
-	): Promise<SessionWorktree | undefined> {
-		let created: SessionWorktree | undefined;
-		await this.#withSessionMove(async () => {
-			const branchName = branch?.trim() || defaultSessionWorktreeBranch();
-			const cwd = this.ctx.sessionManager.getCwd();
-			// Creating the worktree and cleaning the source checkout rewrite the directory a
-			// running turn works in, so stop it first; the paused drain keeps its withdrawn
-			// messages from restarting a turn in the source checkout while the move lands.
-			if (this.ctx.session.isStreaming) {
-				await this.ctx.session.withQueueDrainPaused(() => this.ctx.session.abort({ reason: USER_INTERRUPT_LABEL }));
-			}
-			this.ctx.showWorking("maintenance", {
-				label: `Creating worktree on ${branchName}…`,
-				startedAt: Date.now(),
-			});
-			let worktree: SessionWorktree;
-			try {
-				worktree = await createSessionWorktree(cwd, this.ctx.settings, branchName, {
-					...options,
-					session: this.ctx.sessionManager.getSessionId(),
-				});
-			} catch (err) {
-				this.ctx.showError(`Worktree creation failed: ${err instanceof Error ? err.message : String(err)}`);
-				return false;
-			} finally {
-				this.ctx.clearWorking("maintenance");
-			}
-			if (worktree.cloneError) {
-				logger.warn("worktree clone fell back to plain checkout", {
-					path: worktree.path,
-					error: worktree.cloneError,
-				});
-			}
-			if (!(await this.#relocateSession(worktree.path))) return false;
-			created = worktree;
-			const cleanup = worktree.keptChanges
-				? await cleanSourceCheckoutIfConfigured(cwd, this.ctx.settings)
-				: { cleaned: false, errorMessage: undefined };
-			if (cleanup.errorMessage !== undefined) {
-				this.ctx.showWarning(`Worktree created, but cleaning source checkout failed: ${cleanup.errorMessage}`);
-			}
-			this.ctx.present(() => successLineView(formatSessionWorktreeSummary(worktree, cleanup.cleaned)));
-			return true;
-		});
-		if (created)
-			await announceSessionMove(this.ctx.session, {
-				fromCwd: created.sourceCwd,
-				cwd: created.path,
-			});
-		return created;
-	}
-
-	/**
-	 * Runs the `post-checkout` hook of a worktree `/wt` created under a status spinner, then shows
-	 * its warnings. It removes only its own row, so a turn's working loader survives the hook's end;
-	 * a turn starting or ending during the hook clears the status rows, spinner included.
-	 */
-	async runWorktreeHook(worktree: SessionWorktree): Promise<void> {
-		// The status row is a turn's while one runs: the hook shows there only when it is free.
-		const shown = this.ctx.working === undefined;
-		if (shown)
-			this.ctx.showWorking("maintenance", {
-				label: "Running post-checkout hook…",
-				startedAt: Date.now(),
-			});
-		let warnings: string[];
-		try {
-			warnings = await runSessionWorktreeHook(worktree, this.ctx.session);
-		} finally {
-			if (shown) this.ctx.clearWorking("maintenance");
-		}
-		each(warnings, warning => {
-			this.ctx.showWarning(warning);
-		});
 	}
 
 	/** Save source settings before acquiring the gate for a complete relocation operation. */

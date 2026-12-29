@@ -258,15 +258,10 @@ See [Plugins & marketplaces](/docs/plugins), [Skills](/docs/skills), [Settings](
 
 ### Git and project work
 
-`continuum wt` is an alias of `continuum worktree`.
-
 | Command | What it does |
 |---|---|
 | `continuum git [revision] [-C <dir>]` | Open the fullscreen git view: diffs, staging, and a commit box. |
 | `continuum commit` | Generate a commit message, update changelogs, and commit. `--dry-run` previews, `--push` pushes, `--no-changelog` skips changelogs, `-c <text>` adds context. |
-| `continuum worktree [list]` | List managed worktrees. |
-| `continuum worktree add <path> [commit]` | Add a linked git worktree. `-b <branch>` creates a branch, `-d` detaches. |
-| `continuum worktree clear` | Remove managed worktrees. `-n` previews, `--all` includes live ones. |
 | `continuum cleanse [request]` | Find project diagnostics, such as type errors, and fix them with parallel subagents. `-a` runs every checker, `-t` also runs tests, `-n <count>` caps the subagents. |
 | `continuum find <query> [path]` | Search code by describing what it does. Prints matching files and line ranges. |
 

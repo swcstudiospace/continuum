@@ -4,21 +4,21 @@ Merge failed: {{message}}{% if captureError %}; patch capture failed: {{captureE
 The agent's commits are preserved on branch {{rescueBranch}} — merge or cherry-pick it manually.
 {% endif %}
 {% if retainedDir %}
-Isolation workspace retained at {{retainedDir}} — recover the changes from it; it is reclaimed once this session has exited.
+Isolation workspace retained at {{retainedDir}} — recover the changes from it, then delete the folder.
 {% if sidecarMissing %}
-Its mount metadata is missing, so unmount {{retainedDir}} manually before clearing.
+It may still be mounted: unmount {{retainedDir}} before deleting it.
 {% endif %}
 {% endif %}
 {% elif kind == "patch-capture-failed" %}
 Patch capture failed: {{message}}.
-Isolation workspace retained at {{retainedDir}} — recover the changes from it; it is reclaimed once this session has exited.
+Isolation workspace retained at {{retainedDir}} — recover the changes from it, then delete the folder.
 {% if sidecarMissing %}
-Its mount metadata is missing, so unmount {{retainedDir}} manually before clearing.
+It may still be mounted: unmount {{retainedDir}} before deleting it.
 {% endif %}
 {% elif kind == "nested-capture-failed" %}
 Nested patch capture failed: {{message}}.
-Isolation workspace retained at {{retainedDir}} — recover the changes from it; it is reclaimed once this session has exited.
+Isolation workspace retained at {{retainedDir}} — recover the changes from it, then delete the folder.
 {% if sidecarMissing %}
-Its mount metadata is missing, so unmount {{retainedDir}} manually before clearing.
+It may still be mounted: unmount {{retainedDir}} before deleting it.
 {% endif %}
 {% endif %}

@@ -544,7 +544,7 @@ describe("Agent hub row ordering", () => {
 		expect(rendered).toContain("Output /tmp/Reviewer.md");
 		expect(rendered).toContain("Patch /tmp/Reviewer.patch");
 		hub.handleInput("\x1b[6~");
-		expect(text(hub, 140)).toContain("Worktree branch continuum/task/Reviewer");
+		expect(text(hub, 140)).toContain("Task branch continuum/task/Reviewer");
 	});
 
 	it("shows dense measured usage for running and completed progress with aggregate coverage", () => {

@@ -2680,7 +2680,7 @@ describe("BtwController inject", () => {
 		expect(session.prompt).toHaveBeenCalledTimes(1);
 		await second.dispose();
 
-		// `/move` or `/wt` starts while the extensions still load; they finish mid-relocation.
+		// `/move` starts while the extensions still load; they finish mid-relocation.
 		const third = await injecting();
 		const moved = await third.withSessionMove(async () => {
 			load.resolve();

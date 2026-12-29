@@ -78,9 +78,9 @@ BLOCKING agents return inline.
 {% endif %}
 {% if isolationEnabled %}
 {% if applyIsolatedChanges %}
-- `isolated`: worktree; successful changes apply to parent.
+- `isolated`: own copy of the checkout; successful changes apply to parent.
 {% else %}
-- `isolated`: worktree; changes retained, not applied.
+- `isolated`: own copy of the checkout; changes retained, not applied.
 {% endif %}
 {% endif %}
 

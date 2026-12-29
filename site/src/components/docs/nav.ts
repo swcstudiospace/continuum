@@ -80,7 +80,7 @@ export const docsNav: ReadonlyArray<DocsNavGroup> = [
 			{ path: "web", title: "Web & browser", summary: "Search the web, read pages, and drive a browser." },
 			{ path: "computer", title: "Desktop control", summary: "Let Continuum operate apps on your desktop." },
 			{ path: "review", title: "Code review", summary: "Review changes, pull requests, and plans." },
-			{ path: "commit", title: "Commits & git", summary: "Clean commits, a git view, and worktrees." },
+			{ path: "commit", title: "Commits & git", summary: "Clean commits and a git view." },
 			{ path: "github", title: "GitHub & GitLab", summary: "Issues, pull requests, and CI from the session." },
 		],
 	},
