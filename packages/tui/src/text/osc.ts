@@ -4,6 +4,7 @@
  * encode, detect and strip.
  */
 import { tokens } from "./ansi";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const OSC8 = "\x1b]8;";
 const ST = "\x1b\\";
@@ -26,7 +27,9 @@ export function hyperlink(text: string, uri: string, id?: string): string {
 export function stripHyperlinks(text: string): string {
 	if (!text.includes(OSC8)) return text;
 	let out = "";
-	for (const token of tokens(text)) if (!token.escape || !token.text.startsWith(OSC8)) out += token.text;
+	each(tokens(text), token => {
+		if (!token.escape || !token.text.startsWith(OSC8)) out += token.text;
+	});
 	return out;
 }
 
@@ -59,12 +62,12 @@ export function textSized(text: string, sizing: TextSizing = {}): string {
 export function textSizedRows(line: string): number {
 	if (!line.includes("\x1b]66;")) return 1;
 	let rows = 1;
-	for (const token of tokens(line)) {
-		if (!token.escape || !token.text.startsWith("\x1b]66;")) continue;
+	each(tokens(line), token => {
+		if (!token.escape || !token.text.startsWith("\x1b]66;")) return;
 		const meta = token.text.slice(5, token.text.indexOf(";", 5));
-		for (const field of meta.split(":")) {
+		each(meta.split(":"), field => {
 			if (field.startsWith("s=")) rows = Math.max(rows, Number(field.slice(2)) || 1);
-		}
-	}
+		});
+	});
 	return rows;
 }

@@ -16,6 +16,7 @@ import { resolveChildren } from "./children";
 import type { MouseEvent } from "./driver/contract";
 import type { KeyEvent, PasteEvent, UiEvent } from "./events";
 import { type Accessor, computed, getOwner, onCleanup, read, signal, structural } from "./reactive";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Every kind a node may be: the TSP vocabulary plus the terminal-only `canvas`. */
 export type UiKind = TspKind | "canvas";
@@ -114,11 +115,16 @@ let nextNodeId = 1;
 function shallowEqual(a: Props, b: Props): boolean {
 	if (a === b) return true;
 	let count = 0;
-	for (const name in a) {
-		if (!Object.is(a[name], b[name])) return false;
-		count++;
+	{
+		const walked = first(forInKeys(a), (name): Returned<boolean> | undefined => {
+			if (!Object.is(a[name], b[name])) return returning(false);
+			count++;
+		});
+		if (walked) return walked.value;
 	}
-	for (const _ in b) count--;
+	each(forInKeys(b), _ => {
+		count--;
+	});
 	return count === 0;
 }
 
@@ -126,10 +132,10 @@ function joinText(content: unknown): string | undefined {
 	if (content === undefined || content === null || typeof content === "boolean") return undefined;
 	if (Array.isArray(content)) {
 		let out: string | undefined;
-		for (const part of content) {
+		each(content, part => {
 			const text = joinText(part);
 			if (text !== undefined) out = (out ?? "") + text;
-		}
+		});
 		return out;
 	}
 	const value = read(content);
@@ -202,8 +208,8 @@ export class UiNode<K extends UiKind = UiKind> {
 		this.kind = kind;
 		const handlers: Record<string, unknown> = {};
 		const raw: Record<string, unknown> = {};
-		for (const name in attributes) {
-			if (NODE_FIELDS[name]) continue;
+		each(forInKeys(attributes), name => {
+			if (NODE_FIELDS[name]) return;
 			if (HANDLER_NAMES[name]) handlers[name] = attributes[name];
 			// JSX reserves `key` (node identity), `ref` (node callback) and `reveal` (the reveal op);
 			// `propKey`/`propRef`/`propReveal` set those wire props.
@@ -211,7 +217,7 @@ export class UiNode<K extends UiKind = UiKind> {
 			else if (name === "propRef") raw.ref = attributes[name];
 			else if (name === "propReveal") raw.reveal = attributes[name];
 			else raw[name] = attributes[name];
-		}
+		});
 		this.handlers = handlers;
 		if (source) {
 			this.fieldSelection = source.fieldSelection;
@@ -237,11 +243,11 @@ export class UiNode<K extends UiKind = UiKind> {
 		this.props = computed(
 			() => {
 				let out: Record<string, unknown> | undefined;
-				for (const name in raw) {
+				each(forInKeys(raw), name => {
 					const value = fnProps?.[name] ? raw[name] : read(raw[name]);
-					if (value === undefined) continue;
+					if (value === undefined) return;
 					(out ??= {})[name] = value;
-				}
+				});
 				if (textual && content !== undefined && out?.text === undefined && out?.spans === undefined) {
 					const text = joinText(content);
 					if (text !== undefined) (out ??= {}).text = text;
@@ -277,7 +283,10 @@ export class UiNode<K extends UiKind = UiKind> {
 		this.#disposed = true;
 		const disposers = this.#disposers;
 		this.#disposers = null;
-		if (disposers) for (const fn of disposers) fn();
+		if (disposers)
+			each(disposers, fn => {
+				fn();
+			});
 	}
 }
 

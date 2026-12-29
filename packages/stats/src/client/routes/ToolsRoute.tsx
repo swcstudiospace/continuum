@@ -35,6 +35,7 @@ import {
 	TableSkeleton,
 } from "../ui";
 import "./tools.css";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ToolsRouteProps {
 	active: boolean;
@@ -288,7 +289,7 @@ function buildToolsView(data: ToolDashboardStats | null, range: TimeRange) {
 		resultChars: 0,
 		argsChars: 0,
 	};
-	for (const t of byTool) {
+	each(byTool, t => {
 		totals.calls += t.calls;
 		totals.errors += t.errors;
 		totals.tokens += t.totalTokensShare;
@@ -297,7 +298,7 @@ function buildToolsView(data: ToolDashboardStats | null, range: TimeRange) {
 		totals.unpriced += t.unpricedRequestsShare;
 		totals.resultChars += t.resultChars;
 		totals.argsChars += t.argsChars;
-	}
+	});
 
 	// Every tool keeps its table swatch color in both metrics; zero slots become
 	// gaps so the tooltip lists only tools active in that bucket.

@@ -3,6 +3,8 @@
  * Types policy can't refuse it.
  */
 
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 /** The omp π glyph, as drawn by collab-web's `OmpMark`, in a 64×64 box. */
@@ -27,7 +29,8 @@ export function svg<K extends keyof SVGElementTagNameMap>(
 	...children: SVGElement[]
 ): SVGElementTagNameMap[K] {
 	const node = document.createElementNS(SVG_NS, tag);
-	for (const name in attributes) node.setAttribute(name, attributes[name]);
+	each(forInKeys(attributes), (name) => { node.setAttribute(name, attributes[name]);
+});
 	node.append(...children);
 	return node;
 }

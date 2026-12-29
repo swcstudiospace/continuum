@@ -11,6 +11,7 @@ import type { Tone } from "../parts";
 import { Badge, Badges, Note, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, num, str, truncate } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface JobSnapshotLike {
 	id: string;
@@ -35,10 +36,10 @@ interface CancelOutcomeLike {
 function idList(value: unknown): string[] {
 	if (!Array.isArray(value)) return [];
 	const out: string[] = [];
-	for (const item of value) {
+	each(value, item => {
 		const id = str(item);
 		if (id) out.push(id);
-	}
+	});
 	return out;
 }
 
@@ -83,10 +84,10 @@ function jobsOf(details: Record<string, unknown> | null): JobSnapshotLike[] {
 	const raw = details?.jobs;
 	if (!Array.isArray(raw)) return [];
 	const out: JobSnapshotLike[] = [];
-	for (const item of raw) {
+	each(raw, item => {
 		const job = jobOf(item);
 		if (job) out.push(job);
-	}
+	});
 	return out;
 }
 
@@ -94,11 +95,11 @@ function cancelOutcomesOf(details: Record<string, unknown> | null): CancelOutcom
 	const raw = details?.cancelled;
 	if (!Array.isArray(raw)) return [];
 	const out: CancelOutcomeLike[] = [];
-	for (const item of raw) {
-		if (!isRecord(item)) continue;
+	each(raw, item => {
+		if (!isRecord(item)) return;
 		const id = str(item.id);
 		if (id) out.push({ id, status: str(item.status) ?? "" });
-	}
+	});
 	return out;
 }
 
@@ -198,12 +199,12 @@ function Body({ args, result }: ToolRenderProps): ReactNode {
 	let completed = 0;
 	let failed = 0;
 	let cancelledCount = 0;
-	for (const job of jobs) {
+	each(jobs, job => {
 		if (job.status === "running") running++;
 		else if (job.status === "completed") completed++;
 		else if (job.status === "failed") failed++;
 		else if (job.status === "cancelled") cancelledCount++;
-	}
+	});
 
 	const sorted = [...jobs].sort((a, b) => {
 		const diff = (STATUS_ORDER[a.status] ?? 4) - (STATUS_ORDER[b.status] ?? 4);

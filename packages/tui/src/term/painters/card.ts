@@ -11,11 +11,14 @@ import { padTo, truncate, visibleWidth } from "../../text/width";
 import type { Theme } from "../../theme/contract";
 import { type Block, definePainter, EMPTY_BLOCK, type PaintContext } from "../paint";
 import { styledText } from "./layout";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Children painted at `width`, stacked. */
 export function bodyRows(node: UiNode, cx: PaintContext, width: number): string[] {
 	const rows: string[] = [];
-	for (const child of node.children()) rows.push(...cx.paint(child, Math.max(1, width)).rows);
+	each(node.children(), child => {
+		rows.push(...cx.paint(child, Math.max(1, width)).rows);
+	});
 	return rows;
 }
 
@@ -49,7 +52,9 @@ export function boxRows(theme: Theme, rows: readonly string[], width: number, he
 	const top = `${theme.style(border, `${box.topLeft}${box.horizontal}`)}${label}${theme.style(border, `${box.horizontal.repeat(fill)}${box.topRight}`)}`;
 	const side = theme.style(border, box.vertical);
 	const out = [top];
-	for (const row of rows) out.push(`${side} ${padTo(truncate(row, inner, ""), inner)} ${side}`);
+	each(rows, row => {
+		out.push(`${side} ${padTo(truncate(row, inner, ""), inner)} ${side}`);
+	});
 	out.push(theme.style(border, `${box.bottomLeft}${box.horizontal.repeat(width - 2)}${box.bottomRight}`));
 	return out;
 }
@@ -76,7 +81,9 @@ definePainter("card", (node, cx): Block => {
 	);
 	if (bare) {
 		const rows = head ? [truncate(head, cx.width, theme.symbols.ellipsis)] : [];
-		for (const row of body) rows.push(truncate(row, cx.width, ""));
+		each(body, row => {
+			rows.push(truncate(row, cx.width, ""));
+		});
 		return { rows };
 	}
 	return {

@@ -35,6 +35,7 @@ import type { Surface } from "../surface";
 import type { PageProps } from "../types";
 import { NativeBackend, type NativeBackendOptions } from "./backend";
 import type { TspConnection } from "./connection";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options of {@link NativeSurfaces}. */
 export interface NativeSurfacesOptions {
@@ -80,20 +81,42 @@ function sheetOf(node: UiNode): UiNode | undefined {
 /** `nodes` with every bare sheet's wrapper replaced by the sheet. */
 function bare(nodes: readonly UiNode[]): readonly UiNode[] {
 	let out: UiNode[] | undefined;
-	for (let i = 0; i < nodes.length; i++) {
-		const sheet = sheetOf(nodes[i]!);
-		if (sheet) (out ??= nodes.slice())[i] = sheet;
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < nodes.length)) return BREAK;
+			const sheet = sheetOf(nodes[i]!);
+			if (sheet) (out ??= nodes.slice())[i] = sheet;
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return out ?? nodes;
 }
 
 /** The topmost page of `layer`, if any. */
 function topPage(layer: readonly UiNode[]): Page | undefined {
-	for (let index = layer.length - 1; index >= 0; index--) {
-		const node = layer[index]!;
-		const page = pageOf(node);
-		if (!page || sheetOf(node)) continue;
-		return { node, index, role: page.role, dock: Math.max(0, page.dock ?? 0) };
+	{
+		let cursor = layer.length - 1;
+		const spin2 = (index: number, budget2: number): Returned<Page | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const node = layer[index]!;
+			const page = pageOf(node);
+			if (!page || sheetOf(node)) {
+				if (budget2 === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget2 - 1);
+			}
+			return returning({ node, index, role: page.role, dock: Math.max(0, page.dock ?? 0) });
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }

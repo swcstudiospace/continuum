@@ -6,6 +6,7 @@ import { densify } from "../data/series";
 import type { SpotlightDashboardStats, SpotlightSharePoint, TimeRange } from "../types";
 import { Card } from "../ui";
 import { bucketNoun, formatShare } from "./meta";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Trailing buckets in each rolling share. */
 const ROLLING_WINDOW = 7;
@@ -34,7 +35,7 @@ export function ShareTrend({ stats, range, stale }: ShareTrendProps) {
 		);
 		const series: ChartSeries[] = [];
 		const legend: { key: string; label: string; color: string; value?: string }[] = [];
-		for (const { group, label, color } of GROUPS) {
+		each(GROUPS, ({ group, label, color }) => {
 			const points = stats.share.filter(p => p.group === group);
 			const tool = densify(points, buckets, p => p.toolTokens);
 			const ctx = densify(points, buckets, p => p.contextTokens);
@@ -43,15 +44,26 @@ export function ShareTrend({ stats, range, stale }: ShareTrendProps) {
 			const rolling = buckets.map((_, i) => {
 				let t = 0;
 				let c = 0;
-				for (let j = Math.max(0, i - ROLLING_WINDOW + 1); j <= i; j++) {
-					t += tool[j];
-					c += ctx[j];
+				{
+					let cursor = Math.max(0, i - ROLLING_WINDOW + 1);
+					const spin = (j: number, budget: number): Break | undefined => {
+						if (!(j <= i)) return BREAK;
+						t += tool[j];
+						c += ctx[j];
+
+						if (budget === 0) {
+							cursor = j + 1;
+							return;
+						}
+						return spin(j + 1, budget - 1);
+					};
+					unfold(() => spin(cursor, 64));
 				}
 				toolSum += tool[i];
 				ctxSum += ctx[i];
 				return c > 0 ? t / c : null;
 			});
-			if (ctxSum === 0) continue;
+			if (ctxSum === 0) return;
 			series.push(
 				{
 					key: `${group}:raw`,
@@ -63,7 +75,7 @@ export function ShareTrend({ stats, range, stale }: ShareTrendProps) {
 				{ key: `${group}:avg`, label: `${label} · rolling`, color, kind: "line", values: rolling },
 			);
 			legend.push({ key: group, label, color, value: formatShare(toolSum / ctxSum) });
-		}
+		});
 		const markers: SlotMarker[] = [];
 		if (stats.experimentStart !== null) {
 			const start = Math.floor(stats.experimentStart / meta.bucketMs) * meta.bucketMs;

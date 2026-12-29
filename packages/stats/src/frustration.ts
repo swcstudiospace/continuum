@@ -40,6 +40,7 @@ import type {
 	FrustrationJobStatus,
 	FrustrationModelStats,
 } from "./shared-types";
+import { type Break, BREAK, each, iterateAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Judge supplied by the omp host process; `primaryModel` prices the pre-run estimate. */
 export interface StatsJudge extends Judge {
@@ -131,7 +132,7 @@ export function getFrustrationJobStatus(): FrustrationJobStatus {
  */
 export function mergeFrustrationRows(rows: readonly FrustrationModelRow[]): FrustrationModelStats[] {
 	const merged = new Map<string, FrustrationModelStats>();
-	for (const row of rows) {
+	each(rows, row => {
 		const identity = classifyModel(row.provider ?? "", row.model, { lenient: true });
 		const classified = identity.class !== "unknown" && identity.revision !== undefined;
 		const family = identity.family ?? null;
@@ -145,7 +146,7 @@ export function mergeFrustrationRows(rows: readonly FrustrationModelRow[]): Frus
 			existing.angry += row.angry;
 			existing.firstSeen = Math.min(existing.firstSeen, row.firstSeen);
 			if (!existing.models.includes(row.model)) existing.models.push(row.model);
-			continue;
+			return;
 		}
 		const revision = classified ? (identity.revision ?? null) : null;
 		// `4.5.0` → `4.5`, `5.0.0` → `5`.
@@ -164,7 +165,7 @@ export function mergeFrustrationRows(rows: readonly FrustrationModelRow[]): Frus
 			atAssistant: row.atAssistant,
 			angry: row.angry,
 		});
-	}
+	});
 	return [...merged.values()].sort(compareModelStats);
 }
 
@@ -285,9 +286,17 @@ export function cancelFrustrationRun(): FrustrationJobStatus {
 
 /** Fisher–Yates: a random order makes every model's rates converge evenly while verdicts stream in. */
 function shuffle<T>(items: T[]): T[] {
-	for (let i = items.length - 1; i > 0; i--) {
-		const j = Math.floor(Math.random() * (i + 1));
-		[items[i], items[j]] = [items[j], items[i]];
+	{
+		let i = items.length - 1;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i > 0)) return BREAK;
+			const j = Math.floor(Math.random() * (i + 1));
+			[items[i], items[j]] = [items[j], items[i]];
+
+			i--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return items;
 }
@@ -370,38 +379,46 @@ async function runJob(
 	};
 
 	const judgeText = async (item: PendingProse): Promise<void> => {
-		for (let attempt = 1; attempt <= ATTEMPTS_PER_TEXT; attempt++) {
-			if (signal.aborted) return;
-			// Failures are mostly rate limits: give the judge a moment before retrying.
-			if (attempt > 1) await Bun.sleep(RETRY_DELAY_MS * (attempt - 1));
-			if (signal.aborted) return;
-			try {
-				const result = await judge.judge({ state: item.prose, questions: FRUSTRATION_QUESTIONS }, { signal });
-				limit.succeeded();
-				const levels = result.answers.annoyed.probabilities;
-				const pAngry = levels["3"] ?? 0;
-				const label = `${result.provider}/${result.model}`;
-				record({
-					proseHash: item.hash,
-					pAnnoyed: (levels["2"] ?? 0) + pAngry,
-					pAngry,
-					target: result.answers.target.choice,
-					judge: label,
-					judgedAt: Date.now(),
-				});
-				job.done++;
-				job.cost += result.usage.cost.total;
-				if (!labelFromResult) {
-					labelFromResult = true;
-					job.judge = label;
-				}
-				return;
-			} catch (error) {
-				if (signal.aborted) return;
-				limit.failed();
-				lastError = errorMessage(error);
-				logger.warn("frustration judge attempt failed", { hash: item.hash, attempt, error: lastError });
-			}
+		{
+			const walked = await iterateAsync(
+				1 as number,
+				attempt => attempt <= ATTEMPTS_PER_TEXT,
+				attempt => attempt + 1,
+				async (attempt: number) => {
+					if (signal.aborted) return returning(undefined);
+					// Failures are mostly rate limits: give the judge a moment before retrying.
+					if (attempt > 1) await Bun.sleep(RETRY_DELAY_MS * (attempt - 1));
+					if (signal.aborted) return returning(undefined);
+					try {
+						const result = await judge.judge({ state: item.prose, questions: FRUSTRATION_QUESTIONS }, { signal });
+						limit.succeeded();
+						const levels = result.answers.annoyed.probabilities;
+						const pAngry = levels["3"] ?? 0;
+						const label = `${result.provider}/${result.model}`;
+						record({
+							proseHash: item.hash,
+							pAnnoyed: (levels["2"] ?? 0) + pAngry,
+							pAngry,
+							target: result.answers.target.choice,
+							judge: label,
+							judgedAt: Date.now(),
+						});
+						job.done++;
+						job.cost += result.usage.cost.total;
+						if (!labelFromResult) {
+							labelFromResult = true;
+							job.judge = label;
+						}
+						return returning(undefined);
+					} catch (error) {
+						if (signal.aborted) return returning(undefined);
+						limit.failed();
+						lastError = errorMessage(error);
+						logger.warn("frustration judge attempt failed", { hash: item.hash, attempt, error: lastError });
+					}
+				},
+			);
+			if (walked) return walked.value;
 		}
 		job.failed++;
 		if (job.failed >= CIRCUIT_BREAKER_FAILURES && job.done === 0 && !tripped) {
@@ -414,15 +431,21 @@ async function runJob(
 	// Keep `limit.value` requests in flight; every completion refills the pool.
 	const { promise: drained, resolve } = Promise.withResolvers<void>();
 	const pump = () => {
-		while (!signal.aborted && inFlight < limit.value && next < queue.length) {
-			const item = queue[next++];
-			inFlight++;
-			judgeText(item)
-				.catch(crash)
-				.finally(() => {
-					inFlight--;
-					pump();
-				});
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(!signal.aborted && inFlight < limit.value && next < queue.length)) return BREAK;
+				const item = queue[next++];
+				inFlight++;
+				judgeText(item)
+					.catch(crash)
+					.finally(() => {
+						inFlight--;
+						pump();
+					});
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		job.concurrency = limit.value;
 		if (inFlight === 0 && (signal.aborted || next >= queue.length)) resolve();

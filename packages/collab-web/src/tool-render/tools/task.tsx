@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { AgentLink, Badge, Note, Output, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderHost, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, num, str, truncate } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const MISSING_YIELD_PREFIX = "SYSTEM WARNING: Subagent exited without calling yield tool";
 
@@ -186,13 +187,13 @@ function Body({ args, result, host }: ToolRenderProps): ReactNode {
 		let mergeFailed = 0;
 		let aborted = 0;
 		let failed = 0;
-		for (const res of results) {
+		each(results, res => {
 			const { label } = resultStatus(res);
 			if (label === "done") ok++;
 			else if (label === "merge failed") mergeFailed++;
 			else if (label === "aborted") aborted++;
 			else failed++;
-		}
+		});
 		const total = details ? num(details.totalDurationMs) : null;
 		footer = (
 			<Row>

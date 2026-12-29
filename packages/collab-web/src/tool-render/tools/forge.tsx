@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge, InvalidArg, Kv, KvGrid, Note, Output, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, num, shortenPath, str, truncate } from "../util";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 type Args = Record<string, unknown>;
 
@@ -50,11 +51,11 @@ export function formatIdList(value: unknown, toId: (value: string) => string | n
 	if (typeof value === "string") return toId(value);
 	if (!Array.isArray(value)) return null;
 	const parts: string[] = [];
-	for (const item of value) {
-		if (typeof item !== "string") continue;
+	each(value, item => {
+		if (typeof item !== "string") return;
 		const id = toId(item);
 		if (id) parts.push(id);
-	}
+	});
 	if (parts.length === 0) return null;
 	if (parts.length > 3) return `${parts.slice(0, 3).join(", ")}, +${parts.length - 3} more`;
 	return parts.join(", ");
@@ -96,9 +97,9 @@ function argValue(value: unknown): ReactNode {
 	if (typeof value === "number" || typeof value === "boolean") return String(value);
 	if (Array.isArray(value)) {
 		const parts: string[] = [];
-		for (const item of value) {
+		each(value, item => {
 			if (typeof item === "string" || typeof item === "number") parts.push(String(item));
-		}
+		});
 		return parts.join(", ");
 	}
 	return <InvalidArg />;
@@ -106,16 +107,16 @@ function argValue(value: unknown): ReactNode {
 
 function ArgsGrid({ args }: { args: Args }): ReactNode {
 	const rows: ReactNode[] = [];
-	for (const key in args) {
-		if (key === "op" || key === "body") continue;
+	each(forInKeys(args), key => {
+		if (key === "op" || key === "body") return;
 		const value = args[key];
-		if (value === undefined || value === null) continue;
+		if (value === undefined || value === null) return;
 		rows.push(
 			<Kv k={key} key={key}>
 				{argValue(value)}
 			</Kv>,
 		);
-	}
+	});
 	return rows.length > 0 ? <KvGrid>{rows}</KvGrid> : null;
 }
 
@@ -186,7 +187,7 @@ export function createForgeRenderer(spec: ForgeRendererSpec): ToolRenderer {
 
 	function DetailsGrid({ details }: { details: Args }): ReactNode {
 		const rows: ReactNode[] = [];
-		for (const key of spec.detailKeys) {
+		each(spec.detailKeys, key => {
 			const value = details[key];
 			if (typeof value === "number") {
 				rows.push(
@@ -202,13 +203,13 @@ export function createForgeRenderer(spec: ForgeRendererSpec): ToolRenderer {
 					</Kv>,
 				);
 			}
-		}
+		});
 		if (spec.extraDetailRows) rows.push(...spec.extraDetailRows(details));
 		if (Array.isArray(details.failedJobs)) {
 			const jobs: string[] = [];
-			for (const job of details.failedJobs) {
+			each(details.failedJobs, job => {
 				if (typeof job === "string") jobs.push(job);
-			}
+			});
 			if (jobs.length > 0) {
 				rows.push(
 					<Kv k="failedJobs" key="failedJobs">

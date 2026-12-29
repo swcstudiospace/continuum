@@ -38,6 +38,16 @@ import {
 	type SpotlightParserState,
 } from "./spotlight-ingest";
 import { computeUserMessageMetrics, judgeProse } from "./user-metrics";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forAwait,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Basename of an advisor agent's transcript inside a session artifacts dir. */
 const ADVISOR_TRANSCRIPT_BASENAME = "__advisor.jsonl";
@@ -212,12 +222,12 @@ function extractUserText(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	const parts: string[] = [];
-	for (const block of content) {
+	each(content, block => {
 		if (block && typeof block === "object" && (block as { type?: unknown }).type === "text") {
 			const text = (block as { text?: unknown }).text;
 			if (typeof text === "string") parts.push(text);
 		}
-	}
+	});
 	return parts.join("");
 }
 
@@ -485,12 +495,12 @@ function extractToolCalls(
 	if (blocks.length === 0) return [];
 
 	const calls: ToolCallStats[] = [];
-	for (const block of blocks) {
+	each(blocks, block => {
 		// Names reduced to nothing by sanitization carry no tool identity:
 		// skip them rather than attributing usage to garbage (see
 		// sanitizeToolName). callsInTurn still counts the raw block total.
 		const toolName = sanitizeToolName(block.name);
-		if (toolName === null) continue;
+		if (toolName === null) return;
 		let argsChars = 0;
 		try {
 			argsChars = JSON.stringify(block.arguments ?? {}).length;
@@ -510,7 +520,7 @@ function extractToolCalls(
 			callsInTurn: blocks.length,
 			argsChars,
 		});
-	}
+	});
 	return calls;
 }
 
@@ -547,11 +557,11 @@ function extractToolResultLink(sessionFile: string, entry: SessionMessageEntry):
 	if (msg.role !== "toolResult" || typeof msg.toolCallId !== "string" || msg.toolCallId.length === 0) return null;
 	let resultChars = 0;
 	if (Array.isArray(msg.content)) {
-		for (const block of msg.content) {
+		each(msg.content, block => {
 			if (block && typeof block === "object" && block.type === "text" && typeof block.text === "string") {
 				resultChars += block.text.length;
 			}
-		}
+		});
 	}
 	return {
 		sessionFile,
@@ -566,7 +576,14 @@ const CR = 0x0d;
 const jsonLineDecoder = new TextDecoder();
 
 function parseJsonLine(bytes: Uint8Array, start: number, end: number): SessionEntry | null {
-	while (end > start && bytes[end - 1] === CR) end--;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(end > start && bytes[end - 1] === CR)) return BREAK;
+			end--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	if (end <= start) return null;
 	try {
 		return JSON.parse(jsonLineDecoder.decode(bytes.subarray(start, end))) as SessionEntry;
@@ -579,20 +596,26 @@ function visitSessionEntriesLenient(bytes: Uint8Array, visit: (entry: SessionEnt
 	let cursor = 0;
 	let read = 0;
 
-	while (cursor < bytes.length) {
-		const newline = bytes.indexOf(LF, cursor);
-		const hasNewline = newline !== -1;
-		const lineEnd = hasNewline ? newline : bytes.length;
-		const entry = parseJsonLine(bytes, cursor, lineEnd);
-		if (entry) {
-			visit(entry);
-			read = hasNewline ? newline + 1 : lineEnd;
-		} else if (hasNewline) {
-			read = newline + 1;
-		} else {
-			break;
-		}
-		cursor = hasNewline ? newline + 1 : lineEnd;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(cursor < bytes.length)) return BREAK;
+			const newline = bytes.indexOf(LF, cursor);
+			const hasNewline = newline !== -1;
+			const lineEnd = hasNewline ? newline : bytes.length;
+			const entry = parseJsonLine(bytes, cursor, lineEnd);
+			if (entry) {
+				visit(entry);
+				read = hasNewline ? newline + 1 : lineEnd;
+			} else if (hasNewline) {
+				read = newline + 1;
+			} else {
+				return BREAK;
+			}
+			cursor = hasNewline ? newline + 1 : lineEnd;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 
 	return read;
@@ -647,9 +670,9 @@ class ReplyTracker {
 		const user = typeof parentId === "string" ? this.#waiting.get(parentId) : undefined;
 		if (!user) return undefined;
 		if (isAssistantMessage(entry)) {
-			for (const [waitingId, waitingUser] of this.#waiting) {
+			each(this.#waiting, ([waitingId, waitingUser]) => {
 				if (waitingUser === user) this.#waiting.delete(waitingId);
-			}
+			});
 			return user;
 		}
 		if (entry.type !== "message" && !startsNewRequest(entry) && "id" in entry && typeof entry.id === "string") {
@@ -733,12 +756,12 @@ export interface ResetForkHeader {
  */
 export async function readResetFork(sessionPath: string): Promise<ResetForkHeader | null> {
 	try {
-		let header: SessionEntry | null = null;
-		for await (const line of readLines(Bun.file(sessionPath).stream())) {
+		let header = null as SessionEntry | null;
+		await forAwait(readLines(Bun.file(sessionPath).stream()), async line => {
 			header = parseJsonLine(line, 0, line.length);
 			// `SessionManager` writes a fixed-width title slot ahead of the header line.
-			if (header?.type !== "title") break;
-		}
+			if (header?.type !== "title") return BREAK;
+		});
 		if (header?.type !== "session") return null;
 		const id = "id" in header && typeof header.id === "string" ? header.id : undefined;
 		const parentSession =
@@ -815,11 +838,12 @@ async function readCheckpoint(handle: fs.FileHandle, end: number): Promise<Uint8
 	const start = Math.max(0, end - CHECKPOINT_BYTES);
 	const bytes = new Uint8Array(end - start);
 	let read = 0;
-	while (read < bytes.length) {
+	await unfoldAsync(async () => {
+		if (!(read < bytes.length)) return BREAK;
 		const result = await handle.read(bytes, read, bytes.length - read, start + read);
-		if (result.bytesRead === 0) break;
+		if (result.bytesRead === 0) return BREAK;
 		read += result.bytesRead;
-	}
+	});
 	return bytes.subarray(0, read);
 }
 
@@ -924,10 +948,10 @@ export async function parseSessionFile(
 			if (msgStats) stats.push(msgStats);
 			// The copied calls are the parent's too, joined to its request rows by entry id.
 			if (inheritedCall) return;
-			for (const call of extractToolCalls(sessionPath, folder, entry, agentType)) {
+			each(extractToolCalls(sessionPath, folder, entry, agentType), call => {
 				toolCalls.push(call);
 				if (!callsById.has(call.toolCallId)) callsById.set(call.toolCallId, call);
-			}
+			});
 			// Persist links even when the user entry was ingested in an earlier tail read.
 			const msg = entry.message;
 			if (answered && msg.role === "assistant" && msg.model && msg.provider) {
@@ -1093,25 +1117,34 @@ export function isExcludedTranscriptPath(relativePath: string): boolean {
 export async function listSessionFiles(folderPath: string): Promise<string[]> {
 	const files: string[] = [];
 	const pending: string[] = [folderPath];
-	for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
-		let dirents: nodeFs.Dirent[];
-		try {
-			dirents = await fs.readdir(dir, { withFileTypes: true });
-		} catch {
-			continue;
-		}
-		for (const entry of dirents) {
-			// A symlink dirent is neither a file nor a directory, so links are never followed.
-			if (entry.isFile()) {
-				if (entry.name.endsWith(".jsonl")) files.push(path.join(dir, entry.name));
-				continue;
+	{
+		let dir = pending.pop();
+		await unfoldAsync(async () => {
+			if (!(dir !== undefined)) return BREAK;
+			let dirents: nodeFs.Dirent[];
+			try {
+				dirents = await fs.readdir(dir, { withFileTypes: true });
+			} catch {
+				{
+					dir = pending.pop();
+					return;
+				}
 			}
-			if (!entry.isDirectory()) continue;
-			if (TRANSCRIPT_WALK_SKIP_DIRS.has(entry.name)) continue;
-			const child = path.join(dir, entry.name);
-			if (isCompressScratchPath(path.relative(folderPath, child))) continue;
-			pending.push(child);
-		}
+			each(dirents, entry => {
+				// A symlink dirent is neither a file nor a directory, so links are never followed.
+				if (entry.isFile()) {
+					if (entry.name.endsWith(".jsonl")) files.push(path.join(dir!, entry.name));
+					return;
+				}
+				if (!entry.isDirectory()) return;
+				if (TRANSCRIPT_WALK_SKIP_DIRS.has(entry.name)) return;
+				const child = path.join(dir!, entry.name);
+				if (isCompressScratchPath(path.relative(folderPath, child))) return;
+				pending.push(child);
+			});
+
+			dir = pending.pop();
+		});
 	}
 	return files;
 }
@@ -1129,11 +1162,17 @@ export async function listAllSessionFiles(): Promise<string[]> {
  */
 export async function getSessionEntry(sessionPath: string, entryId: string): Promise<SessionEntry | null> {
 	try {
-		for await (const line of readLines(Bun.file(sessionPath).stream())) {
-			const entry = parseJsonLine(line, 0, line.length);
-			if (entry && "id" in entry && entry.id === entryId) {
-				return entry;
-			}
+		{
+			const walked = await forAwait(
+				readLines(Bun.file(sessionPath).stream()),
+				async (line): Promise<Returned<SessionEntry | null> | undefined> => {
+					const entry = parseJsonLine(line, 0, line.length);
+					if (entry && "id" in entry && entry.id === entryId) {
+						return returning(entry);
+					}
+				},
+			);
+			if (walked) return walked.value;
 		}
 	} catch (err) {
 		if (isEnoent(err)) return null;

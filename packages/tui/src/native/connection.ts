@@ -42,6 +42,7 @@ import {
 	type TspHelloReply,
 } from "./apc";
 import { getBlob } from "./blobs";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long the first frame's `blobs` query may stay unanswered before uploading anyway. */
 export const BLOB_REPLY_MS = 3000;
@@ -317,18 +318,22 @@ export class TspConnection {
 	 */
 	ensureBlobs(ids: Iterable<string>): void {
 		const fresh: string[] = [];
-		for (const id of ids) {
-			if (this.#held.has(id) || this.#asking.has(id) || !getBlob(id)) continue;
+		each(ids, id => {
+			if (this.#held.has(id) || this.#asking.has(id) || !getBlob(id)) return;
 			if (!fresh.includes(id)) fresh.push(id);
-		}
+		});
 		if (fresh.length === 0) return;
 		const first = this.#firstPass;
 		this.#firstPass = false;
 		if (!first || !this.hasFeature("blobs")) {
-			for (const id of fresh) this.#upload(id);
+			each(fresh, id => {
+				this.#upload(id);
+			});
 			return;
 		}
-		for (const id of fresh) this.#asking.add(id);
+		each(fresh, id => {
+			this.#asking.add(id);
+		});
 		this.sendJson("q", { q: "blobs", ids: fresh });
 		this.#cancelBlobWait = this.clock.setTimeout(() => {
 			this.#cancelBlobWait = undefined;
@@ -380,7 +385,9 @@ export class TspConnection {
 		} else {
 			logger.debug("TSP: unsupported protocol version", { version: reply.v, term: reply.term });
 		}
-		for (const listener of this.#helloListeners) listener(confirmed);
+		each(this.#helloListeners, listener => {
+			listener(confirmed);
+		});
 	}
 
 	#upload(id: string): void {
@@ -393,10 +400,14 @@ export class TspConnection {
 	#answerBlobs(have: readonly string[]): void {
 		this.#cancelBlobWait?.();
 		this.#cancelBlobWait = undefined;
-		for (const id of have) if (this.#asking.has(id)) this.#held.add(id);
+		each(have, id => {
+			if (this.#asking.has(id)) this.#held.add(id);
+		});
 		const missing = [...this.#asking].filter(id => !this.#held.has(id));
 		this.#asking.clear();
-		for (const id of missing) this.#upload(id);
+		each(missing, id => {
+			this.#upload(id);
+		});
 	}
 
 	#onInput(event: InputEvent): void {
@@ -412,7 +423,9 @@ export class TspConnection {
 			else if (reply?.r === "hello") {
 				if (this.#confirmation === "assumed") this.#confirm(reply);
 			} else if (reply) {
-				for (const listener of this.#replyListeners) listener(reply);
+				each(this.#replyListeners, listener => {
+					listener(reply);
+				});
 			}
 			return;
 		}
@@ -452,16 +465,18 @@ export class TspConnection {
 				});
 				break;
 			case "gone":
-				for (const id of event.ids) {
-					if (!this.#held.delete(id)) continue;
+				each(event.ids, id => {
+					if (!this.#held.delete(id)) return;
 					this.#upload(id);
-				}
+				});
 				break;
 			case "error":
 				logger.warn("TSP: terminal reported an error", { sf: event.sf, s: event.s, op: event.op, msg: event.msg });
 				break;
 		}
-		for (const listener of this.#listeners) listener(event);
+		each(this.#listeners, listener => {
+			listener(event);
+		});
 	}
 }
 

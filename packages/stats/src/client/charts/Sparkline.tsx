@@ -1,4 +1,5 @@
 import { useWidth } from "./useWidth";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface SparklineProps {
 	values: readonly number[];
@@ -20,10 +21,21 @@ export function Sparkline({ values, color = "var(--chart-primary)", height = 28,
 	let line = "";
 	if (w > 0 && n > 0) {
 		const step = n > 1 ? w / (n - 1) : 0;
-		for (let i = 0; i < n; i++) {
-			const x = n > 1 ? i * step : w / 2;
-			const y = max > min ? height - 2 - ((values[i] - min) / (max - min)) * (height - 4) : height - 2;
-			line += `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < n)) return BREAK;
+				const x = n > 1 ? i * step : w / 2;
+				const y = max > min ? height - 2 - ((values[i] - min) / (max - min)) * (height - 4) : height - 2;
+				line += `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 	return (

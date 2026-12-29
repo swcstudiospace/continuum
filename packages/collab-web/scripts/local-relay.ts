@@ -16,6 +16,7 @@
  * The relay never sees plaintext: payloads stay sealed end to end.
  */
 import { rewriteEnvelopePeer, unpackEnvelope } from "../src/lib/link";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const ROOM_PATH_RE = /^\/r\/([A-Za-z0-9_-]{10,64})$/;
 
@@ -88,7 +89,9 @@ export function startLocalRelay(port = 0): LocalRelay {
 					const envelope = unpackEnvelope(message);
 					if (!envelope) return;
 					if (envelope.peerId === 0) {
-						for (const guest of room.guests.values()) guest.send(message);
+						each(room.guests.values(), guest => {
+							guest.send(message);
+						});
 					} else {
 						room.guests.get(envelope.peerId)?.send(message);
 					}
@@ -120,10 +123,10 @@ export function startLocalRelay(port = 0): LocalRelay {
 	return {
 		url: `ws://localhost:${server.port}`,
 		stop(): void {
-			for (const room of rooms.values()) {
+			each(rooms.values(), room => {
 				closeGuests(room);
 				room.host.close(1001, "relay shutting down");
-			}
+			});
 			rooms.clear();
 			server.stop(true);
 		},
@@ -132,19 +135,30 @@ export function startLocalRelay(port = 0): LocalRelay {
 /** Tells every guest of `room` it closed, then closes their sockets. */
 function closeGuests(room: Room): void {
 	const closure = JSON.stringify({ t: "room-closed" });
-	for (const guest of room.guests.values()) {
+	each(room.guests.values(), guest => {
 		guest.send(closure);
 		guest.close(4001, "room closed");
-	}
+	});
 }
 
 /** The `--port N` / `--port=N` flag (default 7466); exits with `<script>: invalid --port` when out of range. */
 export function parsePortFlag(argv: readonly string[], script: string, minPort: number): number {
 	let raw: string | undefined;
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i]!;
-		if (arg === "--port") raw = argv[i + 1];
-		else if (arg.startsWith("--port=")) raw = arg.slice("--port=".length);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i]!;
+			if (arg === "--port") raw = argv[i + 1];
+			else if (arg.startsWith("--port=")) raw = arg.slice("--port=".length);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (raw === undefined) return DEFAULT_PORT;
 	const port = Number(raw);

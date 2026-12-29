@@ -4,6 +4,7 @@ import { benchSettingsYaml } from "../bench-settings";
 import { routingModelsYaml } from "./forwarder";
 import type { AgentBinaries, AgentConfig, GatewayConfig, GuestArch } from "./types";
 import type { TrialVm } from "./vmon";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../../..");
 const CODING_AGENT_DIR = path.join(REPO_ROOT, "packages", "coding-agent");
@@ -30,21 +31,21 @@ async function run(command: string[], cwd?: string): Promise<void> {
  * loader/API skew.
  */
 async function refreshCrossNatives(arches: GuestArch[], version: string): Promise<void> {
-	for (const arch of arches) {
-		if (process.platform === "linux" && process.arch === arch) continue;
+	await eachAsync(arches, async arch => {
+		if (process.platform === "linux" && process.arch === arch) return;
 		const pkg = `pi-natives-linux-${arch}`;
 		const response = await fetch(`https://registry.npmjs.org/@oh-my-pi/${pkg}/-/${pkg}-${version}.tgz`);
 		if (!response.ok) throw new Error(`Fetching @oh-my-pi/${pkg}@${version} failed: HTTP ${response.status}`);
 		const archive = new Bun.Archive(await response.arrayBuffer());
 		let extracted = 0;
-		for (const [entry, file] of await archive.files()) {
+		await eachAsync(await archive.files(), async ([entry, file]) => {
 			const name = path.posix.basename(entry);
-			if (!name.startsWith(`pi_natives.linux-${arch}`) || !name.endsWith(".node")) continue;
+			if (!name.startsWith(`pi_natives.linux-${arch}`) || !name.endsWith(".node")) return;
 			await Bun.write(path.join(NATIVES_DIR, name), file);
 			extracted++;
-		}
+		});
 		if (extracted === 0) throw new Error(`@oh-my-pi/${pkg}@${version} tarball contained no .node files`);
-	}
+	});
 }
 
 /** Build and cache self-contained omp binaries for the selected guest architectures. */
@@ -60,30 +61,32 @@ export async function prepareAgentBinaries(opts: {
 
 	const arches = [...new Set(opts.arches)];
 	const cached: Partial<Record<GuestArch, string>> = {};
-	for (const arch of arches) {
+	each(arches, arch => {
 		cached[arch] = path.join(opts.cacheDir, `omp-linux-${arch}-${manifest.version}`);
-	}
+	});
 	const missing: GuestArch[] = [];
-	for (const arch of arches) {
+	await eachAsync(arches, async arch => {
 		if (opts.rebuild || !(await Bun.file(cached[arch]!).exists())) missing.push(arch);
-	}
+	});
 
 	if (missing.length > 0) {
 		await fs.mkdir(opts.cacheDir, { recursive: true });
 		await refreshCrossNatives(missing, manifest.version);
 		const targets = missing.map(arch => `linux-${arch}`).join(",");
 		await run(["bun", "scripts/ci-release-build-binaries.ts", "--targets", targets], REPO_ROOT);
-		for (const arch of missing) {
+		await eachAsync(missing, async arch => {
 			const source = path.join(CODING_AGENT_DIR, "binaries", `omp-linux-${arch}`);
 			const destination = cached[arch]!;
 			if (!(await Bun.file(source).exists())) throw new Error(`Binary build did not produce ${source}`);
 			await Bun.write(destination, Bun.file(source));
 			await fs.chmod(destination, 0o755);
-		}
+		});
 	}
 
 	const binaries: AgentBinaries = { version: manifest.version };
-	for (const arch of arches) binaries[arch] = cached[arch];
+	each(arches, arch => {
+		binaries[arch] = cached[arch];
+	});
 	return binaries;
 }
 

@@ -10,6 +10,7 @@ import type { Theme } from "../../theme/contract";
 import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "../../text/width";
 import { type Block, type Cell, definePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "../paint";
 import { defineWidget } from "../widgets";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Blank rows a spacing step stands for. */
 export function spaceRows(space: TspSpace | undefined): number {
@@ -31,7 +32,9 @@ export function styledText(theme: Theme, content: TspText | undefined): string {
 	if (content === undefined) return "";
 	if (typeof content === "string") return content;
 	let out = "";
-	for (const span of content as readonly TspSpan[]) out += span.s ? theme.style(span.s, span.t) : span.t;
+	each(content as readonly TspSpan[], span => {
+		out += span.s ? theme.style(span.s, span.t) : span.t;
+	});
 	return out;
 }
 
@@ -55,10 +58,22 @@ export function stack(blocks: readonly Block[], gap: number): Block {
 	let stable = 0;
 	let open = true;
 	let covering = 0;
-	for (const block of blocks) {
-		if (block.rows.length === 0) continue;
+	each(blocks, block => {
+		if (block.rows.length === 0) return;
 		covering += block.covering ?? 0;
-		if (rows.length > 0) for (let i = 0; i < gap; i++) rows.push("");
+		if (rows.length > 0) {
+			let cursor2 = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < gap)) return BREAK;
+				rows.push("");
+				if (budget === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
+		}
 		const top = rows.length;
 		const shifted = offsetBlock(block, top, 0);
 		cursor ??= shifted.cursor;
@@ -69,7 +84,7 @@ export function stack(blocks: readonly Block[], gap: number): Block {
 			if (head > 0) stable = top + head;
 			open = head === block.rows.length;
 		}
-	}
+	});
 	if (rows.length === 0) return EMPTY_BLOCK;
 	return {
 		rows,
@@ -108,7 +123,9 @@ function paintRow(node: UiNode, cx: PaintContext): Block {
 		if (typeof p.basis === "number") return p.basis;
 		const block = cx.paint(child, available);
 		let width = 0;
-		for (const row of block.rows) width = Math.max(width, visibleWidth(row));
+		each(block.rows, row => {
+			width = Math.max(width, visibleWidth(row));
+		});
 		return width;
 	});
 	const widths = [...natural];
@@ -118,21 +135,41 @@ function paintRow(node: UiNode, cx: PaintContext): Block {
 		const growTotal = grows.reduce((sum, g) => sum + g, 0);
 		if (growTotal > 0) {
 			let spare = available - total;
-			for (let i = 0; i < widths.length && spare > 0; i++) {
-				const share = i === widths.length - 1 ? spare : Math.floor(((available - total) * grows[i]!) / growTotal);
-				widths[i]! += Math.min(share, spare);
-				spare -= Math.min(share, spare);
+			{
+				let i = 0;
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!(i < widths.length && spare > 0)) return BREAK;
+					const share =
+						i === widths.length - 1 ? spare : Math.floor(((available - total) * grows[i]!) / growTotal);
+					widths[i]! += Math.min(share, spare);
+					spare -= Math.min(share, spare);
+
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
 			}
 			total = available;
 		}
 	} else if (total > available) {
 		const shrinks = children.map(child => (child.props() as RowChildProps).shrink ?? 1);
 		let excess = total - available;
-		for (let i = widths.length - 1; i >= 0 && excess > 0; i--) {
-			if (shrinks[i] === 0) continue;
-			const take = Math.min(excess, widths[i]!);
-			widths[i]! -= take;
-			excess -= take;
+		{
+			let i = widths.length - 1;
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(i >= 0 && excess > 0)) return BREAK;
+				if (shrinks[i] === 0) {
+					i--;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
+				const take = Math.min(excess, widths[i]!);
+				widths[i]! -= take;
+				excess -= take;
+
+				i--;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		total = available;
 	}
@@ -145,23 +182,56 @@ function paintRow(node: UiNode, cx: PaintContext): Block {
 	else if (props.justify === "between" && children.length > 1)
 		between = gap + Math.floor(slack / (children.length - 1));
 	const rows: string[] = [];
-	for (let r = 0; r < height; r++) {
-		let line = " ".repeat(lead);
-		for (let i = 0; i < blocks.length; i++) {
-			if (i > 0) line += " ".repeat(between);
-			const cell = blocks[i]!.rows[r] ?? "";
-			line += i === blocks.length - 1 ? cell : padTo(cell, widths[i]!);
-		}
-		rows.push(line.trimEnd() === "" ? "" : line);
+	{
+		let cursor3 = 0;
+		const spin5 = (r: number, budget4: number): Break | undefined => {
+			if (!(r < height)) return BREAK;
+			let line = " ".repeat(lead);
+			{
+				let cursor4 = 0;
+				const spin4 = (i: number, budget5: number): Break | undefined => {
+					if (!(i < blocks.length)) return BREAK;
+					if (i > 0) line += " ".repeat(between);
+					const cell = blocks[i]!.rows[r] ?? "";
+					line += i === blocks.length - 1 ? cell : padTo(cell, widths[i]!);
+
+					if (budget5 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget5 - 1);
+				};
+				unfold(() => spin4(cursor4, 64));
+			}
+			rows.push(line.trimEnd() === "" ? "" : line);
+
+			if (budget4 === 0) {
+				cursor3 = r + 1;
+				return;
+			}
+			return spin5(r + 1, budget4 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
 	}
 	let cursor: Cell | undefined;
 	const hits: Hit[] = [];
 	let col = lead;
-	for (let i = 0; i < blocks.length; i++) {
-		const shifted = offsetBlock(blocks[i]!, 0, col);
-		cursor ??= shifted.cursor;
-		if (shifted.hits) hits.push(...shifted.hits);
-		col += widths[i]! + between;
+	{
+		let cursor5 = 0;
+		const spin6 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < blocks.length)) return BREAK;
+			const shifted = offsetBlock(blocks[i]!, 0, col);
+			cursor ??= shifted.cursor;
+			if (shifted.hits) hits.push(...shifted.hits);
+			col += widths[i]! + between;
+
+			if (budget6 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor5, 64));
 	}
 	return { rows, ...(cursor ? { cursor } : {}), ...(hits.length > 0 ? { hits } : {}) };
 }

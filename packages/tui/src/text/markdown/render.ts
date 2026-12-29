@@ -44,6 +44,16 @@ import { markdownLook } from "./look";
 import { type MarkdownStyles, markdownStyles, stylePrefix } from "./styles";
 import { growingTableCell, repairOrphanClosingFence, speculativeStreamingSource } from "./stream";
 import { renderTable } from "./table";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** How a document is drawn. */
 export interface MarkdownOptions {
@@ -183,20 +193,20 @@ function isBlank(token: Token): boolean {
 function renderBlocks(r: Renderer, tokens: readonly Token[], width: number, ctx: InlineContext, tight: boolean): Row[] {
 	const out: Row[] = [];
 	let previous: Token | undefined;
-	for (const token of tokens) {
+	each(tokens, token => {
 		if (isBlank(token)) {
 			previous = token;
-			continue;
+			return;
 		}
 		// A reference definition draws nothing but still ends the block before it with a blank row.
 		const rows = token.type === "def" ? [] : renderBlock(r, token, width, ctx);
-		if (rows.length === 0 && token.type !== "def") continue;
+		if (rows.length === 0 && token.type !== "def") return;
 		// A list that interrupts a paragraph (no blank source line between them) follows it directly.
 		const interrupts = previous?.type === "paragraph" && token.type === "list";
 		if (!tight && out.length > 0 && !interrupts) out.push("");
 		out.push(...rows);
 		previous = token;
-	}
+	});
 	return out;
 }
 
@@ -257,8 +267,11 @@ function renderHtmlBlock(r: Renderer, raw: string, width: number, ctx: InlineCon
 		const rest = renderBlocks(r, lexMarkdown(raw.slice(blank.index + blank[0].length)), width, ctx, false);
 		return head.length > 0 && rest.length > 0 ? [...head, "", ...rest] : [...head, ...rest];
 	}
-	for (const match of raw.matchAll(HTML_TAG)) {
-		if (!FORMATTING_TAGS[match[1]!.toLowerCase()]) return wrap(ctx.text(raw), width);
+	{
+		const walked = firstKernel(raw.matchAll(HTML_TAG), (match): Returned<Row[]> | undefined => {
+			if (!FORMATTING_TAGS[match[1]!.toLowerCase()]) return returning(wrap(ctx.text(raw), width));
+		});
+		if (walked) return walked.value;
 	}
 	const trimmed = raw.trim();
 	if (/^<hr\s*\/?>$/i.test(trimmed)) return [renderRule(r, undefined, width)];
@@ -337,7 +350,9 @@ function renderCallout(r: Renderer, token: DirectiveToken, width: number, ctx: I
 	const icon = options.theme.symbols.symbol(`md.${token.name}`);
 	const label = token.title ? styledInline(r, token.titleTokens, headStyle) : headStyle(spec.label);
 	const rows: Row[] = wrap(icon ? `${headStyle(icon)} ${label}` : label, inner);
-	for (const row of renderBlocks(r, token.tokens, inner, ctx, false)) rows.push(row);
+	each(renderBlocks(r, token.tokens, inner, ctx, false), row => {
+		rows.push(row);
+	});
 	return rows.map(row => (typeof row === "string" ? bar + row : row));
 }
 
@@ -351,7 +366,9 @@ function renderFold(r: Renderer, token: DirectiveToken, width: number, ctx: Inli
 	const rows: Row[] = wrap(`${styles.bold(chevron)} ${summary}`, width);
 	const body = renderBlocks(r, token.tokens, Math.max(1, width - FOLD_INDENT), ctx, false);
 	const pad = spaces(FOLD_INDENT);
-	for (const row of prefixRows(body, pad, pad)) rows.push(row);
+	each(prefixRows(body, pad, pad), row => {
+		rows.push(row);
+	});
 	return rows;
 }
 
@@ -370,11 +387,11 @@ function groupPanels(token: DirectiveToken, member: DirectiveName | undefined): 
 	if (member === undefined) return [{ member: token, blocks: token.tokens }];
 	const panels: Panel[] = [];
 	const leading: Token[] = [];
-	for (const child of token.tokens) {
+	each(token.tokens, child => {
 		if (isDirective(child) && child.name === member) panels.push({ member: child, blocks: child.tokens.slice() });
 		else if (panels.length > 0) panels[panels.length - 1]!.blocks.push(child);
 		else leading.push(child);
-	}
+	});
 	if (panels.length === 0) return undefined;
 	if (leading.length > 0) panels[0]!.blocks.unshift(...leading);
 	return panels;
@@ -433,7 +450,9 @@ function renderColumns(
 	const cells = panels.map((panel, index) => {
 		const rows: string[] = [];
 		if (titled) rows.push(...wrap(panelHead(r, panel, index) ?? "", columnWidth));
-		for (const row of renderBlocks(inColumn, panel.blocks, columnWidth, ctx, false)) rows.push(rowText(row));
+		each(renderBlocks(inColumn, panel.blocks, columnWidth, ctx, false), row => {
+			rows.push(rowText(row));
+		});
 		return rows;
 	});
 	return sideBySide(cells, columnWidth);
@@ -452,21 +471,34 @@ function rowText(row: Row): string {
 /** Rows of `cells` side by side, each but the last padded to `cellWidth` and its styles ended, {@link COLUMN_GUTTER} apart. */
 function sideBySide(cells: readonly (readonly string[])[], cellWidth: number): string[] {
 	let height = 0;
-	for (const rows of cells) height = Math.max(height, rows.length);
+	each(cells, rows => {
+		height = Math.max(height, rows.length);
+	});
 	const gutter = spaces(COLUMN_GUTTER);
 	const out: string[] = [];
-	for (let line = 0; line < height; line++) {
-		let row = "";
-		cells.forEach((rows, index) => {
-			const text = rows[line] ?? "";
-			if (index === cells.length - 1) {
-				row += text;
+	{
+		let cursor = 0;
+		const spin = (line: number, budget: number): Break | undefined => {
+			if (!(line < height)) return BREAK;
+			let row = "";
+			cells.forEach((rows, index) => {
+				const text = rows[line] ?? "";
+				if (index === cells.length - 1) {
+					row += text;
+					return;
+				}
+				const fitted = padTo(text, cellWidth);
+				row += (fitted.includes("\x1b") ? fitted + SGR_RESET : fitted) + gutter;
+			});
+			out.push(row);
+
+			if (budget === 0) {
+				cursor = line + 1;
 				return;
 			}
-			const fitted = padTo(text, cellWidth);
-			row += (fitted.includes("\x1b") ? fitted + SGR_RESET : fitted) + gutter;
-		});
-		out.push(row);
+			return spin(line + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return out;
 }
@@ -497,25 +529,44 @@ function renderCards(
 	const cards = panels.map(panel => {
 		const body = renderBlocks(inColumn, panel.blocks, Math.max(1, limit - 4), ctx, false).map(rowText);
 		const title = panel.member.title ? styledInline(r, panel.member.titleTokens, titleStyle) : "";
-		for (const row of body) natural = Math.max(natural, visibleWidth(row) + 4);
+		each(body, row => {
+			natural = Math.max(natural, visibleWidth(row) + 4);
+		});
 		if (title) natural = Math.max(natural, visibleWidth(title) + 6);
 		return { title, body };
 	});
 	const boxWidth = Math.min(limit, natural);
 	const boxes = cards.map(card => cardBox(r, card.title, card.body, boxWidth));
 	const out: Row[] = [];
-	for (let index = 0; index < boxes.length; index += perRow) {
-		if (index > 0) out.push("");
-		const row = boxes.slice(index, index + perRow);
-		let height = 0;
-		for (const box of row) height = Math.max(height, box.body.length);
-		const cells = row.map(box => {
-			const rows = [box.top, ...box.body];
-			while (rows.length <= height) rows.push(box.blank);
-			rows.push(box.bottom);
-			return rows;
-		});
-		out.push(...sideBySide(cells, boxWidth));
+	{
+		let index = 0;
+		const spin3 = (budget2: number): Break | undefined => {
+			if (!(index < boxes.length)) return BREAK;
+			if (index > 0) out.push("");
+			const row = boxes.slice(index, index + perRow);
+			let height = 0;
+			each(row, box => {
+				height = Math.max(height, box.body.length);
+			});
+			const cells = row.map(box => {
+				const rows = [box.top, ...box.body];
+				{
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!(rows.length <= height)) return BREAK;
+						rows.push(box.blank);
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
+				}
+				rows.push(box.bottom);
+				return rows;
+			});
+			out.push(...sideBySide(cells, boxWidth));
+
+			index += perRow;
+			return budget2 === 0 ? undefined : spin3(budget2 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return out;
 }
@@ -560,11 +611,13 @@ function renderListBlock(r: Renderer, token: DirectiveToken, width: number, ctx:
 	// Steps are numbered through the whole block.
 	let total = 0;
 	if (token.name === "steps") {
-		for (const child of token.tokens) if (child.type === "list") total += (child as Tokens.List).items.length;
+		each(token.tokens, child => {
+			if (child.type === "list") total += (child as Tokens.List).items.length;
+		});
 	}
 	let number = 0;
-	for (const child of token.tokens) {
-		if (isBlank(child)) continue;
+	each(token.tokens, child => {
+		if (isBlank(child)) return;
 		let rows: Row[];
 		if (child.type !== "list") rows = renderBlock(r, child, width, ctx);
 		else if (token.name === "steps") {
@@ -573,10 +626,10 @@ function renderListBlock(r: Renderer, token: DirectiveToken, width: number, ctx:
 			number += items.length;
 		} else if (token.name === "stats") rows = renderStats(r, child as Tokens.List, width);
 		else rows = renderTree(r, child as Tokens.List, "", width, ctx);
-		if (rows.length === 0) continue;
+		if (rows.length === 0) return;
 		if (out.length > 0) out.push("");
 		out.push(...rows);
-	}
+	});
 	return out;
 }
 
@@ -659,11 +712,11 @@ function renderSteps(
 /** Plain text of inline tokens (what a stat's numbers and a tree node's `/` are read from). */
 function inlinePlain(tokens: readonly Token[]): string {
 	let text = "";
-	for (const token of tokens) {
+	each(tokens, token => {
 		const nested = (token as Tokens.Generic).tokens;
 		if (Array.isArray(nested) && token.type !== "text") text += inlinePlain(nested);
 		else text += typeof (token as Tokens.Generic).text === "string" ? (token as Tokens.Generic).text : token.raw;
-	}
+	});
 	return text;
 }
 
@@ -719,13 +772,13 @@ function renderStats(r: Renderer, list: Tokens.List, width: number): string[] {
 	const out: string[] = [];
 	let row = "";
 	let rowWidth = 0;
-	for (const item of list.items) {
+	each(list.items, item => {
 		const tile = statTile(r, item);
 		const tileWidth = visibleWidth(tile);
 		if (row !== "" && rowWidth + separatorWidth + tileWidth <= width) {
 			row += separator + tile;
 			rowWidth += separatorWidth + tileWidth;
-			continue;
+			return;
 		}
 		if (row !== "") out.push(row);
 		row = "";
@@ -735,7 +788,7 @@ function renderStats(r: Renderer, list: Tokens.List, width: number): string[] {
 			row = tile;
 			rowWidth = tileWidth;
 		}
-	}
+	});
 	if (row !== "") out.push(row);
 	return out;
 }
@@ -760,13 +813,13 @@ function renderTree(r: Renderer, list: Tokens.List, prefix: string, width: numbe
 		const children: Tokens.List[] = [];
 		const others: Token[] = [];
 		let label: readonly Token[] | undefined;
-		for (const child of item.tokens) {
-			if (isBlank(child)) continue;
+		each(item.tokens, child => {
+			if (isBlank(child)) return;
 			if (child.type === "list") children.push(child as Tokens.List);
 			else if (label === undefined && (child.type === "text" || child.type === "paragraph"))
 				label = (child as Tokens.Text).tokens ?? [];
 			else others.push(child);
-		}
+		});
 		const directory = children.length > 0 || (label !== undefined && inlinePlain(label).trimEnd().endsWith("/"));
 		const drawn = label
 			? directory
@@ -775,7 +828,9 @@ function renderTree(r: Renderer, list: Tokens.List, prefix: string, width: numbe
 			: "";
 		out.push(...prefixRows(wrap(drawn, inner), prefix + branch, under));
 		if (others.length > 0) out.push(...prefixRows(renderBlocks(r, others, inner, ctx, true), under, under));
-		for (const child of children) out.push(...renderTree(r, child, under, width, ctx));
+		each(children, child => {
+			out.push(...renderTree(r, child, under, width, ctx));
+		});
 	});
 	return out;
 }
@@ -805,24 +860,24 @@ function sizedHeading(r: Renderer, token: Tokens.Heading, width: number): string
 		if (ascii !== "") sized += textSized(ascii, { scale: HEADING_SCALE });
 		ascii = "";
 	};
-	for (const part of ansiTokens(drawn)) {
+	each(ansiTokens(drawn), part => {
 		if (part.escape) {
 			// Hyperlinks stay around the spans of their label; styles give way to the heading's.
 			if (part.text.startsWith("\x1b]8;")) {
 				flush();
 				sized += part.text;
 			}
-			continue;
+			return;
 		}
-		for (const piece of pieces(part.text)) {
+		each(pieces(part.text), piece => {
 			if (PRINTABLE_ASCII.test(piece.text)) {
 				ascii += piece.text;
-				continue;
+				return;
 			}
 			flush();
 			sized += textSized(piece.text, { scale: HEADING_SCALE, widthCells: piece.width });
-		}
-	}
+		});
+	});
 	flush();
 	const { styles } = r;
 	return styles.heading(1, styles.bold(styles.underline(sized)));
@@ -833,7 +888,19 @@ function renderTopBlock(r: Renderer, token: Token, contentWidth: number, width: 
 	const sized = token.type === "heading" ? sizedHeading(r, token as Tokens.Heading, contentWidth) : undefined;
 	if (sized === undefined) return padRows(renderBlock(r, token, contentWidth, r.prose), width, paddingX);
 	const rows = [sized];
-	for (let i = 1; i < HEADING_SCALE; i++) rows.push("");
+	{
+		let cursor2 = 1;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < HEADING_SCALE)) return BREAK;
+			rows.push("");
+			if (budget4 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
+	}
 	return padRows(rows, width, paddingX);
 }
 
@@ -894,10 +961,12 @@ function renderCode(r: Renderer, token: Tokens.Code, width: number): Row[] {
 	let sectionStarts: Map<number, string> | undefined;
 	if (diff) {
 		lines = [];
-		for (const [index, section] of diff.entries()) {
+		each(diff.entries(), ([index, section]) => {
 			if (index > 0) (sectionStarts ??= new Map()).set(lines.length, section.path ?? "diff");
-			for (const line of section.lines) lines.push(diffLine(r.styles, line));
-		}
+			each(section.lines, line => {
+				lines.push(diffLine(r.styles, line));
+			});
+		});
 	} else {
 		lines =
 			lang !== undefined && supportsLanguage(lang) ? highlightCode(code, lang, options.theme) : code.split("\n");
@@ -920,15 +989,29 @@ function renderCode(r: Renderer, token: Tokens.Code, width: number): Row[] {
 	);
 	const fence = r.fence?.token === token ? r.fence : undefined;
 	const mayHaveUrl = options.hyperlinks === true && code.includes("://");
-	for (let i = 0; i < lines.length; i++) {
-		const section = sectionStarts?.get(i);
-		if (section !== undefined && framed) out.push(...border(frameBar(options.theme, barWidth, section)));
-		// Every line another line follows is final; the last one can still grow or become the closing fence.
-		if (fence && i === lines.length - 1) fence.head = out.length;
-		const line = mayHaveUrl ? linkUrls(lines[i]!) : lines[i]!;
-		if (indent > 0) out.push(...wrap(spaces(indent) + line, width));
-		else if (line === "") out.push({ literal: "" });
-		else for (const literal of wrap(line, r.fullWidth)) out.push({ literal });
+	{
+		let cursor3 = 0;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const section = sectionStarts?.get(i);
+			if (section !== undefined && framed) out.push(...border(frameBar(options.theme, barWidth, section)));
+			// Every line another line follows is final; the last one can still grow or become the closing fence.
+			if (fence && i === lines.length - 1) fence.head = out.length;
+			const line = mayHaveUrl ? linkUrls(lines[i]!) : lines[i]!;
+			if (indent > 0) out.push(...wrap(spaces(indent) + line, width));
+			else if (line === "") out.push({ literal: "" });
+			else
+				each(wrap(line, r.fullWidth), literal => {
+					out.push({ literal });
+				});
+
+			if (budget5 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
 	}
 	out.push(...border(framed ? frameBar(options.theme, barWidth) : "```"));
 	return out;
@@ -977,10 +1060,13 @@ function opensFence(token: Token | undefined): token is Tokens.Code {
  */
 function streamingFence(tokens: readonly Token[], options: MarkdownOptions): Renderer["fence"] {
 	let fence: Token | undefined;
-	for (const token of tokens) {
-		if (isBlank(token)) continue;
-		if (fence) return undefined;
-		fence = token;
+	{
+		const walked1 = firstKernel(tokens, (token): Returned<Renderer["fence"]> | undefined => {
+			if (isBlank(token)) return;
+			if (fence) return returning(undefined);
+			fence = token;
+		});
+		if (walked1) return walked1.value;
 	}
 	if (!opensFence(fence)) return undefined;
 	const lang = fenceLanguage(fence);
@@ -995,17 +1081,22 @@ const CLOSERS: Readonly<Record<string, string>> = { ")": "(", "]": "[", "}": "{"
 /** `url` without trailing punctuation and closing brackets it did not open. */
 function trimUrl(url: string): string {
 	let end = url.length;
-	for (;;) {
-		const last = url[end - 1]!;
-		if (/[.,;:!?'"]/.test(last)) {
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			const last = url[end - 1]!;
+			if (/[.,;:!?'"]/.test(last)) {
+				end--;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+			const opener = CLOSERS[last];
+			if (opener === undefined) return BREAK;
+			const body = url.slice(0, end);
+			if (body.split(opener).length >= body.split(last).length) return BREAK;
 			end--;
-			continue;
-		}
-		const opener = CLOSERS[last];
-		if (opener === undefined) break;
-		const body = url.slice(0, end);
-		if (body.split(opener).length >= body.split(last).length) break;
-		end--;
+
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return url.slice(0, end);
 }
@@ -1018,17 +1109,29 @@ function linkUrls(line: string): string {
 	const offsets: number[] = [];
 	parts.forEach((part, index) => {
 		if (part.escape) return;
-		for (let i = 0; i < part.text.length; i++) offsets.push(index);
+		{
+			let cursor4 = 0;
+			const spin7 = (i: number, budget7: number): Break | undefined => {
+				if (!(i < part.text.length)) return BREAK;
+				offsets.push(index);
+				if (budget7 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin7(i + 1, budget7 - 1);
+			};
+			unfold(() => spin7(cursor4, 64));
+		}
 		visible += part.text;
 	});
 	const opens = new Map<number, string>();
 	const closes = new Set<number>();
-	for (const match of visible.matchAll(CODE_URL)) {
+	each(visible.matchAll(CODE_URL), match => {
 		const url = trimUrl(match[0]);
-		if (!url.includes("://") || url.endsWith("://")) continue;
+		if (!url.includes("://") || url.endsWith("://")) return;
 		opens.set(offsets[match.index]!, url);
 		closes.add(offsets[match.index + url.length - 1]!);
-	}
+	});
 	if (opens.size === 0) return line;
 	let out = "";
 	parts.forEach((part, index) => {
@@ -1082,8 +1185,8 @@ function renderListItem(r: Renderer, item: Tokens.ListItem, marker: string, widt
 	const indent = spaces(markerWidth);
 	const checkbox = item.task ? `[${item.checked ? "x" : " "}] ` : "";
 	let first = true;
-	for (const child of item.tokens) {
-		if (isBlank(child)) continue;
+	each(item.tokens, child => {
+		if (isBlank(child)) return;
 		let rows: Row[];
 		if (child.type === "list") {
 			const nested = renderList(r, child as Tokens.List, Math.max(1, width - NESTED_LIST_INDENT), ctx);
@@ -1096,26 +1199,40 @@ function renderListItem(r: Renderer, item: Tokens.ListItem, marker: string, widt
 			const content = renderBlock(r, child, Math.max(1, width - markerWidth), ctx);
 			rows = prefixRows(content, first ? lead : indent, indent);
 		}
-		if (rows.length === 0) continue;
+		if (rows.length === 0) return;
 		out.push(...rows);
 		first = false;
-	}
+	});
 	if (first) out.push(lead + checkbox);
 	return out;
 }
 
 /** The innermost last block of a document (the last item's last block, a quote's last block). */
 function lastLeaf(tokens: readonly Token[]): Token | undefined {
-	for (let i = tokens.length - 1; i >= 0; i--) {
-		const token = tokens[i]!;
-		if (isBlank(token)) continue;
-		if (token.type === "list") {
-			const item = (token as Tokens.List).items.at(-1);
-			return item ? (lastLeaf(item.tokens) ?? token) : token;
+	{
+		let cursor5 = tokens.length - 1;
+		const spin8 = (i: number, budget8: number): Returned<Token | undefined> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const token = tokens[i]!;
+			if (isBlank(token)) {
+				if (budget8 === 0) {
+					cursor5 = i - 1;
+					return;
+				}
+				return spin8(i - 1, budget8 - 1);
+			}
+			if (token.type === "list") {
+				const item = (token as Tokens.List).items.at(-1);
+				return returning(item ? (lastLeaf(item.tokens) ?? token) : token);
+			}
+			if (token.type === "blockquote") return returning(lastLeaf((token as Tokens.Blockquote).tokens) ?? token);
+			if (isDirective(token)) return returning(lastLeaf(token.tokens) ?? token);
+			return returning(token);
+		};
+		{
+			const walked2 = unfold(() => spin8(cursor5, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		if (token.type === "blockquote") return lastLeaf((token as Tokens.Blockquote).tokens) ?? token;
-		if (isDirective(token)) return lastLeaf(token.tokens) ?? token;
-		return token;
 	}
 	return undefined;
 }
@@ -1166,7 +1283,9 @@ const blockRows = new LRUCache<string, readonly string[]>({
 	maxSize: 8 * 1024 * 1024,
 	sizeCalculation: (rows, key) => {
 		let size = key.length;
-		for (const row of rows) size += row.length;
+		each(rows, row => {
+			size += row.length;
+		});
 		return Math.max(1, size);
 	},
 });
@@ -1192,15 +1311,21 @@ function renderPart(
 	const contentWidth = Math.max(1, inner);
 	// The table still being written is part of the last block: its rows are not the source's alone.
 	let uncachedAt = r.growing || open ? tokens.length - 1 : -1;
-	while (uncachedAt >= 0 && isBlank(tokens[uncachedAt]!)) uncachedAt--;
+	{
+		const spin9 = (budget9: number): Break | undefined => {
+			if (!(uncachedAt >= 0 && isBlank(tokens[uncachedAt]!))) return BREAK;
+			uncachedAt--;
+			return budget9 === 0 ? undefined : spin9(budget9 - 1);
+		};
+		unfold(() => spin9(64));
+	}
 	const out: string[] = [];
 	let blank: string | undefined;
 	let previous: Token | undefined;
-	for (let i = 0; i < tokens.length; i++) {
-		const token = tokens[i]!;
+	each(tokens, (token, i) => {
 		if (isBlank(token)) {
 			previous = token;
-			continue;
+			return;
 		}
 		// A reference definition draws nothing but still ends the block before it with a blank row.
 		let rows: readonly string[];
@@ -1216,13 +1341,17 @@ function renderPart(
 			}
 			rows = cached;
 		}
-		if (rows.length === 0 && token.type !== "def") continue;
+		if (rows.length === 0 && token.type !== "def") {
+			return;
+		}
 		// A list that interrupts a paragraph (no blank source line between them) follows it directly.
 		const interrupts = previous?.type === "paragraph" && token.type === "list";
 		if (out.length > 0 && !interrupts) out.push((blank ??= padRows([""], width, paddingX)[0]!));
-		for (const row of rows) out.push(row);
+		rows.forEach(row => {
+			out.push(row);
+		});
 		previous = token;
-	}
+	});
 	if (stable) stable.rows = r.fence?.head ?? 0;
 	return out;
 }
@@ -1269,40 +1398,72 @@ const SELF_TERMINATING: Readonly<Record<string, true>> = { heading: true, hr: tr
  */
 function settledCount(tokens: readonly Token[], source: string): number {
 	let last = tokens.length - 1;
-	while (last >= 0 && tokens[last]!.type === "space") last--;
+	{
+		const spin11 = (budget11: number): Break | undefined => {
+			if (!(last >= 0 && tokens[last]!.type === "space")) return BREAK;
+			last--;
+			return budget11 === 0 ? undefined : spin11(budget11 - 1);
+		};
+		unfold(() => spin11(64));
+	}
 	if (last <= 0) return 0;
 	// The head ends before the block being written, or before a display math opener left open: it pairs
 	// with a closer arriving later, across blank lines.
 	let cut = last;
 	let next = 0;
-	for (let i = 0; i < last; i++) {
-		const token = tokens[i]!;
+	tokens.find((token, i) => {
+		if (i >= last) return true;
 		// A closed rich block bounds its body: a math opener inside pairs with nothing after it.
 		const bounded = token.type === "math" || token.type === "code" || (isDirective(token) && token.closed);
 		if (!bounded && OPEN_DISPLAY_MATH.test(token.raw)) {
 			cut = i;
-			break;
+			return true;
 		}
 		next += token.raw.length;
-	}
-	for (;;) {
-		let settled = cut;
-		while (settled > 0 && tokens[settled - 1]!.type === "space") settled--;
-		if (settled === 0) return 0;
-		const before = tokens[settled - 1]!;
-		// A fence or directive opener that interrupts a paragraph ends it as surely as a blank line.
-		const separated =
-			settled < cut ||
-			SELF_TERMINATING[before.type] === true ||
-			isClosedFence(before) ||
-			(isDirective(before) && before.closed) ||
-			(before.type === "paragraph" && (opensFence(tokens[settled]) || opensDirective(tokens[settled])));
-		if (!separated) return 0;
-		// What the block after the head (past the blank lines) may still turn into decides: a block it may
-		// still join stays out of the head too.
-		if (!joinsAt(before, source, next)) return settled;
-		for (let i = settled - 1; i < cut; i++) next -= tokens[i]!.raw.length;
-		cut = settled - 1;
+		return false;
+	});
+	{
+		const spin15 = (budget13: number): Returned<number> | undefined => {
+			let settled = cut;
+			{
+				const spin13 = (budget14: number): Break | undefined => {
+					if (!(settled > 0 && tokens[settled - 1]!.type === "space")) return BREAK;
+					settled--;
+					return budget14 === 0 ? undefined : spin13(budget14 - 1);
+				};
+				unfold(() => spin13(64));
+			}
+			if (settled === 0) return returning(0);
+			const before = tokens[settled - 1]!;
+			// A fence or directive opener that interrupts a paragraph ends it as surely as a blank line.
+			const separated =
+				settled < cut ||
+				SELF_TERMINATING[before.type] === true ||
+				isClosedFence(before) ||
+				(isDirective(before) && before.closed) ||
+				(before.type === "paragraph" && (opensFence(tokens[settled]) || opensDirective(tokens[settled])));
+			if (!separated) return returning(0);
+			// What the block after the head (past the blank lines) may still turn into decides: a block it may
+			// still join stays out of the head too.
+			if (!joinsAt(before, source, next)) return returning(settled);
+			{
+				let cursor8 = settled - 1;
+				const spin14 = (i: number, budget15: number): Break | undefined => {
+					if (!(i < cut)) return BREAK;
+					next -= tokens[i]!.raw.length;
+					if (budget15 === 0) {
+						cursor8 = i + 1;
+						return;
+					}
+					return spin14(i + 1, budget15 - 1);
+				};
+				unfold(() => spin14(cursor8, 64));
+			}
+			cut = settled - 1;
+
+			return budget13 === 0 ? undefined : spin15(budget13 - 1);
+		};
+		return unfold(() => spin15(64)).value;
 	}
 }
 
@@ -1374,7 +1535,12 @@ function drawsLinkUrls(options: MarkdownOptions): boolean {
 
 /** The reference definitions of a lexed document, as a key part ("" when there are none). */
 function linksKey(tokens: TokensList): string {
-	for (const _ in tokens.links) return JSON.stringify(tokens.links);
+	{
+		const walked3 = firstKernel(forInKeys(tokens.links), (_): Returned<string> | undefined => {
+			return returning(JSON.stringify(tokens.links));
+		});
+		if (walked3) return walked3.value;
+	}
 	return "";
 }
 
@@ -1405,20 +1571,37 @@ const CROSS_BLOCK = /\$\$|\\\[|\\begin\{/;
 
 /** Tokens of a streaming frame, through the head of an earlier frame `source` extends. */
 function lexStream(source: string, normalized: string): { tokens: Token[]; links: string; head?: StreamHead } {
-	for (let i = 0; i < streamHeads.length; i++) {
-		const head = streamHeads[i]!;
-		if (!source.startsWith(head.source) || !normalized.startsWith(head.prefix)) continue;
-		const tail = lexMarkdown(normalized.slice(head.prefix.length));
-		if (linksKey(tail) !== "") {
-			// A definition resolves links document-wide from now on: this stream lexes whole.
-			streamHeads.splice(i, 1);
-			break;
+	{
+		let cursor9 = 0;
+		const spin16 = (
+			i: number,
+			budget16: number,
+		): Returned<{ tokens: Token[]; links: string; head?: StreamHead }> | Break | undefined => {
+			if (!(i < streamHeads.length)) return BREAK;
+			const head = streamHeads[i]!;
+			if (!source.startsWith(head.source) || !normalized.startsWith(head.prefix)) {
+				if (budget16 === 0) {
+					cursor9 = i + 1;
+					return;
+				}
+				return spin16(i + 1, budget16 - 1);
+			}
+			const tail = lexMarkdown(normalized.slice(head.prefix.length));
+			if (linksKey(tail) !== "") {
+				// A definition resolves links document-wide from now on: this stream lexes whole.
+				streamHeads.splice(i, 1);
+				return BREAK;
+			}
+			if (i > 0) {
+				streamHeads.splice(i, 1);
+				streamHeads.unshift(head);
+			}
+			return returning({ tokens: head.tokens.concat(tail), links: "", head });
+		};
+		{
+			const walked4 = unfold(() => spin16(cursor9, 64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 		}
-		if (i > 0) {
-			streamHeads.splice(i, 1);
-			streamHeads.unshift(head);
-		}
-		return { tokens: head.tokens.concat(tail), links: "", head };
 	}
 	const tokens = lexMarkdown(normalized);
 	return { tokens, links: linksKey(tokens) };
@@ -1443,7 +1626,19 @@ function keepStreamHead(
 	const kept = head?.tokens.length ?? 0;
 	if (settled > kept) {
 		let added = "";
-		for (let i = kept; i < settled; i++) added += tokens[i]!.raw;
+		{
+			let cursor10 = kept;
+			const spin17 = (i: number, budget17: number): Break | undefined => {
+				if (!(i < settled)) return BREAK;
+				added += tokens[i]!.raw;
+				if (budget17 === 0) {
+					cursor10 = i + 1;
+					return;
+				}
+				return spin17(i + 1, budget17 - 1);
+			};
+			unfold(() => spin17(cursor10, 64));
+		}
 		if (!CROSS_BLOCK.test(added)) {
 			const prefix = (head?.prefix ?? "") + added;
 			if (head) {
@@ -1539,18 +1734,20 @@ function shieldMarks(source: string, marks: readonly TspSpan[]): { source: strin
 	};
 	let text = "";
 	let at = 0;
-	for (const mark of ranged) {
+	each(ranged, mark => {
 		const run = source.slice(mark.from, mark.to);
-		if (run === "") continue;
+		if (run === "") return;
 		text += source.slice(at, mark.from) + add(mark, run);
 		at = mark.to!;
-	}
+	});
 	text += source.slice(at);
 	if (ranged.length < marks.length) {
 		// Longest first: a label inside a longer one must not take part of it.
 		const unranged = marks.filter(mark => mark.t !== "" && (mark.from === undefined || mark.to === undefined));
 		unranged.sort((a, b) => b.t.length - a.t.length);
-		for (const mark of unranged) if (text.includes(mark.t)) text = text.replaceAll(mark.t, add(mark, mark.t));
+		each(unranged, mark => {
+			if (text.includes(mark.t)) text = text.replaceAll(mark.t, add(mark, mark.t));
+		});
 	}
 	return { source: text, marks: [...shielded.values()] };
 }
@@ -1617,7 +1814,19 @@ function renderFrame(source: string, width: number, given: MarkdownOptions): Mar
 		let prefix = head?.tokens.length === settled ? head.prefix : undefined;
 		if (prefix === undefined) {
 			prefix = "";
-			for (let i = 0; i < settled; i++) prefix += tokens[i]!.raw;
+			{
+				let cursor11 = 0;
+				const spin18 = (i: number, budget18: number): Break | undefined => {
+					if (!(i < settled)) return BREAK;
+					prefix += tokens[i]!.raw;
+					if (budget18 === 0) {
+						cursor11 = i + 1;
+						return;
+					}
+					return spin18(i + 1, budget18 - 1);
+				};
+				unfold(() => spin18(cursor11, 64));
+			}
 		}
 		settledKey = `${headKey}|${Bun.hash(prefix).toString(36)}|${prefix.length}`;
 		headRows = settledHeads.get(settledKey);
@@ -1635,19 +1844,73 @@ function renderFrame(source: string, width: number, given: MarkdownOptions): Mar
 		: renderPart(tokens.slice(settled), inner, width, options, key, true, fence);
 	const separator = headRows.length > 0 && tailRows.length > 0;
 	const rows: string[] = [];
-	for (let i = 0; i < paddingY; i++) rows.push(spaces(width));
-	for (const row of headRows) rows.push(row);
+	{
+		let cursor12 = 0;
+		const spin19 = (i: number, budget19: number): Break | undefined => {
+			if (!(i < paddingY)) return BREAK;
+			rows.push(spaces(width));
+			if (budget19 === 0) {
+				cursor12 = i + 1;
+				return;
+			}
+			return spin19(i + 1, budget19 - 1);
+		};
+		unfold(() => spin19(cursor12, 64));
+	}
+	each(headRows, row => {
+		rows.push(row);
+	});
 	const stable = rows.length + (separator ? 1 : 0) + fence.rows;
 	if (separator) rows.push(spaces(width));
-	for (const row of tailRows) rows.push(row);
-	for (let i = 0; i < paddingY; i++) rows.push(spaces(width));
+	each(tailRows, row => {
+		rows.push(row);
+	});
+	{
+		let cursor13 = 0;
+		const spin20 = (i: number, budget20: number): Break | undefined => {
+			if (!(i < paddingY)) return BREAK;
+			rows.push(spaces(width));
+			if (budget20 === 0) {
+				cursor13 = i + 1;
+				return;
+			}
+			return spin20(i + 1, budget20 - 1);
+		};
+		unfold(() => spin20(cursor13, 64));
+	}
 	return { rows, stable };
 }
 
 /** `rows` between `count` blank rows above and below. */
 function padVertically(rows: readonly string[], width: number, count: number, out: string[]): string[] {
-	for (let i = 0; i < count; i++) out.push(spaces(width));
-	for (const row of rows) out.push(row);
-	for (let i = 0; i < count; i++) out.push(spaces(width));
+	{
+		let cursor14 = 0;
+		const spin21 = (i: number, budget21: number): Break | undefined => {
+			if (!(i < count)) return BREAK;
+			out.push(spaces(width));
+			if (budget21 === 0) {
+				cursor14 = i + 1;
+				return;
+			}
+			return spin21(i + 1, budget21 - 1);
+		};
+		unfold(() => spin21(cursor14, 64));
+	}
+	each(rows, row => {
+		out.push(row);
+	});
+	{
+		let cursor15 = 0;
+		const spin22 = (i: number, budget22: number): Break | undefined => {
+			if (!(i < count)) return BREAK;
+			out.push(spaces(width));
+			if (budget22 === 0) {
+				cursor15 = i + 1;
+				return;
+			}
+			return spin22(i + 1, budget22 - 1);
+		};
+		unfold(() => spin22(cursor15, 64));
+	}
 	return out;
 }

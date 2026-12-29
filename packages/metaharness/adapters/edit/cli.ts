@@ -14,6 +14,7 @@ import * as path from "node:path";
 import { parseArgs } from "node:util";
 import { type ResolvedThinkingLevel, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
 import { THINKING_EFFORTS } from "@oh-my-pi/pi-ai";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 import { postmortem } from "@oh-my-pi/pi-utils";
 import { loadTasksFromDir, validateFixturesFromDir } from "@oh-my-pi/typescript-edit-benchmark/tasks";
 import { runInProcessCli } from "../../src/in-process-cli";
@@ -107,9 +108,9 @@ async function resolveFixtures(fixturesArg: string | undefined): Promise<string>
 	}
 	const extracted = (await createScratch()).dir;
 	const archive = new Bun.Archive(await Bun.file(source).arrayBuffer());
-	for (const [filePath, file] of await archive.files()) {
+	await eachAsync(await archive.files(), async ([filePath, file]) => {
 		await Bun.write(path.join(extracted, filePath), file);
-	}
+	});
 	const entries = await fs.readdir(extracted, { withFileTypes: true });
 	const directories = entries.filter(entry => entry.isDirectory());
 	const files = entries.filter(entry => entry.isFile());
@@ -213,7 +214,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				return;
 			}
 			log("Fixture validation failed:");
-			for (const issue of issues) log(`  - ${issue.taskId}: ${issue.message}`);
+			issues.forEach(issue => log(`  - ${issue.taskId}: ${issue.message}`));
 			process.exitCode = 1;
 			return;
 		}

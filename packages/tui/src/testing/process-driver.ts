@@ -14,6 +14,7 @@
  */
 import { createTerminalDriver, type ProcessTerminalDriver, type TerminalDriverOptions } from "../driver";
 import { Emitter, MemoryStdin } from "./memory-terminal";
+import { iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The emoji width probe: a cursor report on each side of a U+FE0F sample. */
 const EMOJI_PROBE = "\x1b[6n\u2714\uFE0F\x1b[6n";
@@ -67,10 +68,15 @@ export async function startProcessDriver(
 	const emojiProbe = output.some(chunk => chunk.includes(EMOJI_PROBE));
 	if (emojiProbe) feed("\x1b[1;1R\x1b[1;3R\x1b[?62c");
 	const expectedQueries = emojiProbe ? 3 : 1;
-	for (let turn = 0; output.join("").split("\x1b[6n").length - 1 < expectedQueries; turn++) {
-		if (turn > 1000) throw new Error("the driver never queried the cursor position");
-		await Promise.resolve();
-	}
+	await iterateAsync(
+		0 as number,
+		() => output.join("").split("\x1b[6n").length - 1 < expectedQueries,
+		turn => turn + 1,
+		async (turn: number) => {
+			if (turn > 1000) throw new Error("the driver never queried the cursor position");
+			await Promise.resolve();
+		},
+	);
 	feed("\x1b[1;1R");
 	await started;
 	return { driver, output, raw: () => stdin.isRaw, feed };

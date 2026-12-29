@@ -22,6 +22,7 @@ import {
 } from "./art";
 import { el, skipMotion } from "./dom";
 import type { Point } from "./motion";
+import { type Break, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Path corners kept; a denser path loses its far end first. */
 const CORNERS = 64;
@@ -95,11 +96,17 @@ export class Trail {
 	/** Drop corners whose whole segment lies past the trail's reach or life. */
 	prune(now: number): void {
 		const head = this.#path.at(-1)!.s;
-		while (this.#path.length > 1) {
+		{
+const spin = (budget: number): Break | undefined => {
+if (!(this.#path.length > 1)) return BREAK;
 			const next = this.#path[1]!;
-			if (next.arrived > now || (now - next.arrived <= ART.lifeMs && head - next.s <= ART.reach)) break;
+			if (next.arrived > now || (now - next.arrived <= ART.lifeMs && head - next.s <= ART.reach)) return BREAK;
 			this.#path.shift();
-		}
+		
+return budget === 0 ? undefined : spin(budget - 1);
+};
+unfold(() => spin(64));
+}
 	}
 
 	/** Lay the marks at `now` for a contact at `at`: the wake's sparks, then the ribbon. */
@@ -132,30 +139,51 @@ export class Trail {
 	): void {
 		const path = this.#path;
 		const head = path.at(-1)!.s;
-		for (let i = path.length - 1; i > 0; i--) {
+		{
+let i = path.length - 1;
+{
+const walked1 = unfold(() => {
+if (!(i > 0)) return BREAK;
 			const newer = path[i]!;
 			const older = path[i - 1]!;
 			const run = newer.s - older.s;
 			const dx = newer.x - older.x;
 			const dy = newer.y - older.y;
 			const chord = length(dx, dy);
-			if (run <= 0 || chord === 0) continue;
+			if (run <= 0 || chord === 0) {
+i--;
+return;
+}
 			const tx = dx / chord;
 			const ty = dy / chord;
 			const arrived = now - newer.arrived;
 			const left = now - older.left;
 			const first = Math.floor(older.s / pitch) + 1;
-			for (let k = Math.floor(newer.s / pitch); k >= first; k--) {
+			{
+let k = Math.floor(newer.s / pitch);
+{
+const walked = unfold(() => {
+if (!(k >= first)) return BREAK;
 				const back = head - k * pitch;
-				if (back > ART.reach) return;
+				if (back > ART.reach) return returning(undefined);
 				const u = (k * pitch - older.s) / run;
 				const x = older.x + dx * u;
 				const y = older.y + dy * u;
 				const far = Math.max(back, length(x - at.x, y - at.y)) / ART.reach;
 				const age = left + (arrived - left) * u;
-				if (!visit(k, far, x, y, tx, ty, age)) return;
-			}
-		}
+				if (!visit(k, far, x, y, tx, ty, age)) return returning(undefined);
+			
+k--;
+});
+if (walked !== undefined && walked !== BREAK) return walked;
+}
+}
+		
+i--;
+});
+if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+}
+}
 	}
 
 	/** Sparks shed on the path. Each drifts off the line as it ages and goes out on its own clock. */
@@ -194,11 +222,22 @@ export class Trail {
 			const y = Math.floor(sy + 0.5);
 			const color = cool[step(1 - left)]!;
 			const body = 1.12 * left ** 1.2;
-			for (let v = -2; v <= 2; v++) {
+			{
+let cursor = -2;
+const spin2 = (v: number, budget2: number): Break | undefined => {
+if (!(v <= 2)) return BREAK;
 				const px = steep ? x + v : x;
 				const py = steep ? y : y + v;
 				if (grain(px, py) < body * (1 - Math.abs(v) / 3.3)) this.#light(px, py, color, 1);
-			}
+			
+if (budget2 === 0) {
+cursor = v + 1;
+return;
+}
+return spin2(v + 1, budget2 - 1);
+};
+unfold(() => spin2(cursor, 64));
+}
 			return true;
 		});
 	}
@@ -299,16 +338,38 @@ export class Drag {
 		const ox = RADIUS - Math.round(this.#head.x);
 		const oy = RADIUS - Math.round(this.#head.y);
 		ctx.fillStyle = INK;
-		for (let i = 0; i < count; i++) {
+		{
+let cursor2 = 0;
+const spin3 = (i: number, budget3: number): Break | undefined => {
+if (!(i < count)) return BREAK;
 			const { x, y, alpha } = lit[i]!;
 			ctx.globalAlpha = ART.edge * alpha;
 			ctx.fillRect(x + 1 + ox, y + 1 + oy, 1, 1);
-		}
-		for (let i = 0; i < count; i++) {
+		
+if (budget3 === 0) {
+cursor2 = i + 1;
+return;
+}
+return spin3(i + 1, budget3 - 1);
+};
+unfold(() => spin3(cursor2, 64));
+}
+		{
+let cursor3 = 0;
+const spin4 = (i: number, budget4: number): Break | undefined => {
+if (!(i < count)) return BREAK;
 			const { x, y, css, alpha } = lit[i]!;
 			ctx.fillStyle = css;
 			ctx.globalAlpha = alpha;
 			ctx.fillRect(x + ox, y + oy, 1, 1);
-		}
+		
+if (budget4 === 0) {
+cursor3 = i + 1;
+return;
+}
+return spin4(i + 1, budget4 - 1);
+};
+unfold(() => spin4(cursor3, 64));
+}
 	}
 }

@@ -35,6 +35,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+from collections import deque
 from pathlib import Path
 from typing import override
 
@@ -143,7 +144,8 @@ class PiUpstream(BaseInstalledAgent):
 
     def _generate_models_json(self) -> str:
         providers: dict[str, dict] = {}
-        for spec in self._model_specs:
+
+        def add_model(spec: dict) -> None:
             provider = spec["provider"]
             api = "anthropic-messages" if spec.get("api") == "anthropic-messages" else "openai-responses"
             base = self._gateway_url.rstrip("/")
@@ -167,6 +169,8 @@ class PiUpstream(BaseInstalledAgent):
                     "cost": spec.get("cost") or {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
                 }
             )
+
+        deque(map(add_model, self._model_specs), maxlen=0)
         return json.dumps({"providers": providers}, indent=2)
 
     async def _write_models_json(self, environment: BaseEnvironment) -> None:
@@ -233,14 +237,17 @@ class PiUpstream(BaseInstalledAgent):
         path = Path(self.logs_dir) / _OUTPUT_FILENAME
         if not path.exists():
             return
+
+        def add(line: str) -> None:
+            event = _loads(line)
+            if not event or event.get("type") != "message_end":
+                return
+            message = event.get("message")
+            if isinstance(message, dict) and message.get("role") == "assistant":
+                acc.add(message.get("usage"))
+
         with path.open(errors="replace") as fh:
-            for line in fh:
-                event = _loads(line)
-                if not event or event.get("type") != "message_end":
-                    continue
-                message = event.get("message")
-                if isinstance(message, dict) and message.get("role") == "assistant":
-                    acc.add(message.get("usage"))
+            deque(map(add, fh), maxlen=0)
         if acc.empty():
             return
         context.n_input_tokens = acc.in_tok + acc.cache_read

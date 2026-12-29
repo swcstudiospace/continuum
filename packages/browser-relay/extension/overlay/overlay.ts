@@ -19,6 +19,7 @@ import { Picker } from "./picker";
 import { Pointer } from "./pointer";
 import { Presence } from "./presence";
 import { OVERLAY_CSS } from "./styles";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A `hide` whose `show` never arrives is forgiven after this long, so a dead capture can't blank the overlay. */
 const CONCEAL_LIMIT_MS = 15_000;
@@ -138,7 +139,8 @@ export class Overlay {
 	#mount(): Mounted {
 		if (this.#mounted) return this.#mounted;
 		// A host left by a content script whose extension context died can't be reused: its shadow root is closed.
-		for (const stale of document.querySelectorAll(OVERLAY_HOST_TAG)) stale.remove();
+		each(document.querySelectorAll(OVERLAY_HOST_TAG), (stale) => { stale.remove();
+});
 
 		const host = document.createElement(OVERLAY_HOST_TAG);
 		const shadow = host.attachShadow({ mode: "closed" });

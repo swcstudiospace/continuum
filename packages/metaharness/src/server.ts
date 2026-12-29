@@ -43,6 +43,7 @@ export interface CreateExperimentRequest {
 }
 
 import indexHtml from "./web/index.html";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
 const PKG_DIR = path.resolve(import.meta.dir, "..");
@@ -90,9 +91,17 @@ interface SseClient {
 function parseServerArgs(argv: string[]): { port: number; jobsDir: string } {
 	let port = 4700;
 	let jobsDir = DEFAULT_JOBS_DIR;
-	for (let i = 0; i < argv.length; i++) {
-		if (argv[i] === "--port" && argv[i + 1]) port = Number(argv[++i]);
-		else if (argv[i] === "--jobs-dir" && argv[i + 1]) jobsDir = path.resolve(argv[++i]);
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			if (argv[i] === "--port" && argv[i + 1]) port = Number(argv[++i]);
+			else if (argv[i] === "--jobs-dir" && argv[i + 1]) jobsDir = path.resolve(argv[++i]);
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error("--port must be 1..65535");
 	return { port, jobsDir };
@@ -142,12 +151,12 @@ export function resolveArmLaunch(store: RunStore, experimentId: string, req: Add
 	};
 	let template = siblings[0];
 	let templateScore = score(template);
-	for (const r of siblings.slice(1)) {
+	each(siblings.slice(1), r => {
 		const s = score(r);
 		if (s[0] > templateScore[0] || (s[0] === templateScore[0] && s[1] > templateScore[1])) {
 			[template, templateScore] = [r, s];
 		}
-	}
+	});
 	const cfg = template.config as Partial<LaunchRequest>;
 	const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
 	const numberOr = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -234,12 +243,12 @@ export class ManagerServer {
 	async stop(): Promise<void> {
 		this.#stopped = true;
 		clearInterval(this.#syncTimer);
-		for (const client of this.#sse) {
+		each(this.#sse, client => {
 			client.state = SseState.Closed;
 			try {
 				client.controller.close();
 			} catch {}
-		}
+		});
 		this.#sse.clear();
 		this.#server?.stop(true);
 		this.#store.close();
@@ -256,15 +265,15 @@ export class ManagerServer {
 
 	#broadcast(frame: string): void {
 		const bytes = new TextEncoder().encode(frame);
-		for (const client of this.#sse) {
-			if (client.state === SseState.Closed) continue;
+		each(this.#sse, client => {
+			if (client.state === SseState.Closed) return;
 			try {
 				client.controller.enqueue(bytes);
 			} catch {
 				client.state = SseState.Closed;
 				this.#sse.delete(client);
 			}
-		}
+		});
 	}
 
 	async #route(request: Request): Promise<Response> {
@@ -471,7 +480,9 @@ export class ManagerServer {
 			throw new Error(`${jobName} has no harbor config.json to resume from`);
 		}
 		const argv = ["bun", "src/runner.ts", "--resume", jobName, "--jobs-dir", this.jobsDir];
-		for (const t of opts.filterErrorTypes ?? erroredExceptionTypes(jobDir)) argv.push("--filter-error-type", t);
+		each(opts.filterErrorTypes ?? erroredExceptionTypes(jobDir), t => {
+			argv.push("--filter-error-type", t);
+		});
 		let prewalk: LaunchRequest["prewalk"];
 		try {
 			prewalk = run.prewalk ? (JSON.parse(run.prewalk) as { into?: string }) : undefined;
@@ -550,10 +561,10 @@ export class ManagerServer {
 	updateExperimentMeta(id: string, update: ExperimentMetaUpdate): { id: string; updatedRuns: string[] } {
 		if (update.goal !== undefined) this.#store.setExperimentGoal(id, update.goal);
 		const updatedRuns: string[] = [];
-		for (const jobName in update.runs) {
-			if (experimentOf(jobName) !== id) continue;
-			if (this.#store.setRunMeta(jobName, update.runs[jobName])) updatedRuns.push(jobName);
-		}
+		each(forInKeys(update.runs), jobName => {
+			if (experimentOf(jobName) !== id) return;
+			if (this.#store.setRunMeta(jobName, update.runs![jobName])) updatedRuns.push(jobName);
+		});
 		this.#tick();
 		return { id, updatedRuns };
 	}
@@ -573,7 +584,9 @@ export class ManagerServer {
 				`experiment ${id} has running arms (${live.map(r => r.jobName).join(", ")}); cancel them first`,
 			);
 		}
-		for (const run of runs) this.#destroyRun(run.jobName);
+		each(runs, run => {
+			this.#destroyRun(run.jobName);
+		});
 		this.#store.deleteExperimentMeta(id);
 		this.#tick();
 		return { id, deletedRuns: runs.map(r => r.jobName) };
@@ -685,16 +698,16 @@ export class ManagerServer {
 			});
 		}
 		const entries: Array<Record<string, unknown>> = [];
-		for (const line of lines) {
+		each(lines, line => {
 			let event: Record<string, unknown>;
 			try {
 				event = JSON.parse(line) as Record<string, unknown>;
 			} catch {
-				continue;
+				return;
 			}
 			if (event.type === "message_end") {
 				const message = event.message as Record<string, unknown> | undefined;
-				if (!message) continue;
+				if (!message) return;
 				const content = Array.isArray(message.content) ? (message.content as Array<Record<string, unknown>>) : [];
 				const body = content
 					.filter(block => block.type === "text")
@@ -714,7 +727,7 @@ export class ManagerServer {
 			} else if (event.type === "notice") {
 				entries.push({ kind: "notice", text: event.message ?? "" });
 			}
-		}
+		});
 		return Response.json({ jobName, trace: traceName, entries: entries.slice(-n), totalEvents: lines.length });
 	}
 }
@@ -728,9 +741,11 @@ function erroredExceptionTypes(jobDir: string): string[] {
 			stats?: { evals?: Record<string, { exception_stats?: Record<string, unknown> }> };
 		};
 		const types = new Set<string>();
-		for (const ev of Object.values(raw.stats?.evals ?? {})) {
-			for (const t of Object.keys(ev.exception_stats ?? {})) types.add(t);
-		}
+		each(Object.values(raw.stats?.evals ?? {}), ev => {
+			each(Object.keys(ev.exception_stats ?? {}), t => {
+				types.add(t);
+			});
+		});
 		return [...types];
 	} catch {
 		return [];

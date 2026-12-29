@@ -10,6 +10,7 @@
  * props before they go on the wire.
  */
 import type { TspKind, TspSpan, TspText } from "@oh-my-pi/pi-wire";
+import { type Break, BREAK, each, first, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const PUA = /[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/u;
 const PUA_RUNS = /[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]+/gu;
@@ -39,33 +40,52 @@ function withIcon(s: string | undefined): string {
 /** Spans with every PUA run split into an `icon` span; the same array when there is none. */
 export function normalizeIconSpans(spans: readonly TspSpan[]): readonly TspSpan[] {
 	let found = false;
-	for (const span of spans) {
+	first(spans, span => {
 		if (PUA.test(span.t)) {
 			found = true;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	if (!found) return spans;
 	const pieces: { span: TspSpan; icon: boolean }[] = [];
-	for (const span of spans) {
+	each(spans, span => {
 		let at = 0;
-		for (const match of span.t.matchAll(PUA_RUNS)) {
+		each(span.t.matchAll(PUA_RUNS), match => {
 			if (match.index > at) pieces.push({ span: { ...span, t: span.t.slice(at, match.index) }, icon: false });
 			pieces.push({ span: { ...span, t: match[0], s: withIcon(span.s) }, icon: true });
 			at = match.index + match[0].length;
-		}
+		});
 		if (at < span.t.length) pieces.push({ span: at === 0 ? span : { ...span, t: span.t.slice(at) }, icon: false });
-	}
+	});
 	// The terminal spaces icons itself: drop the one space on each side that padded them.
-	for (let i = 0; i < pieces.length; i++) {
-		if (!pieces[i]!.icon) continue;
-		const prev = pieces[i - 1];
-		if (prev && !prev.icon && prev.span.t.endsWith(" ")) prev.span = { ...prev.span, t: prev.span.t.slice(0, -1) };
-		const next = pieces[i + 1];
-		if (next && !next.icon && next.span.t.startsWith(" ")) next.span = { ...next.span, t: next.span.t.slice(1) };
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < pieces.length)) return BREAK;
+			if (!pieces[i]!.icon) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const prev = pieces[i - 1];
+			if (prev && !prev.icon && prev.span.t.endsWith(" ")) prev.span = { ...prev.span, t: prev.span.t.slice(0, -1) };
+			const next = pieces[i + 1];
+			if (next && !next.icon && next.span.t.startsWith(" ")) next.span = { ...next.span, t: next.span.t.slice(1) };
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	const out: TspSpan[] = [];
-	for (const piece of pieces) if (piece.span.t.length > 0) out.push(piece.span);
+	each(pieces, piece => {
+		if (piece.span.t.length > 0) out.push(piece.span);
+	});
 	return out;
 }
 
@@ -82,10 +102,21 @@ function isText(value: unknown): value is TspText {
 /** Map `fn` over `items`, returning the same array when nothing changed. */
 function mapSame<T>(items: readonly T[], fn: (item: T) => T): readonly T[] {
 	let out: T[] | undefined;
-	for (let i = 0; i < items.length; i++) {
-		const next = fn(items[i]!);
-		if (next !== items[i] && !out) out = items.slice(0, i);
-		out?.push(next);
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < items.length)) return BREAK;
+			const next = fn(items[i]!);
+			if (next !== items[i] && !out) out = items.slice(0, i);
+			out?.push(next);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return out ?? items;
 }
@@ -117,10 +148,10 @@ export function normalizeIconProps(
 		const { text, ...rest } = props;
 		out = { ...rest, spans: normalizeIconSpans([{ t: text }]) };
 	}
-	for (const key of TEXT_FIELDS[kind] ?? []) {
+	each(TEXT_FIELDS[kind] ?? [], key => {
 		const value = (out ?? props)[key];
 		if (isText(value)) put(key, normalizeIconText(value));
-	}
+	});
 	switch (kind) {
 		case "tabs":
 		case "kv": {
@@ -130,12 +161,12 @@ export function normalizeIconProps(
 				"items",
 				mapSame(items as readonly Record<string, unknown>[], item => {
 					let next = item;
-					for (const field of kind === "tabs" ? ["label"] : ["k", "v"]) {
+					each(kind === "tabs" ? ["label"] : ["k", "v"], field => {
 						const value = item[field];
-						if (!isText(value)) continue;
+						if (!isText(value)) return;
 						const normalized = normalizeIconText(value);
 						if (normalized !== value) next = { ...next, [field]: normalized };
-					}
+					});
 					return next;
 				}),
 			);
@@ -161,12 +192,12 @@ export function normalizeIconProps(
 						const cells = row.cells;
 						if (!cells) return row;
 						let nextCells: Record<string, unknown> | undefined;
-						for (const col in cells) {
+						each(forInKeys(cells), col => {
 							const value = cells[col];
-							if (!isText(value)) continue;
+							if (!isText(value)) return;
 							const normalized = normalizeIconText(value);
 							if (normalized !== value) (nextCells ??= { ...cells })[col] = normalized;
-						}
+						});
 						return nextCells ? { ...row, cells: nextCells } : row;
 					}),
 				);

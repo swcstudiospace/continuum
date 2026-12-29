@@ -12,6 +12,7 @@ import {
 	stampRelayExtensionManifest,
 	stampRelayExtensionScript,
 } from "../../coding-agent/src/tools/browser/relay/protocol";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const root = path.resolve(import.meta.dir, "..");
 const source = path.join(root, "extension");
@@ -86,9 +87,12 @@ async function bundleExtension(outDir: string): Promise<void> {
 		...staticFiles.map(name => Bun.write(path.join(outDir, name), Bun.file(path.join(source, name)))),
 		Bun.write(path.join(outDir, "LICENSE"), Bun.file(path.resolve(root, "../../LICENSE"))),
 	]);
-	for (const name of ["panel.css", "icons/omp-16.png", "icons/omp-32.png", "icons/omp-48.png", "icons/omp-128.png"]) {
-		if (!(await Bun.file(path.join(outDir, name)).exists())) throw new Error(`Missing extension file: ${name}`);
-	}
+	await eachAsync(
+		["panel.css", "icons/omp-16.png", "icons/omp-32.png", "icons/omp-48.png", "icons/omp-128.png"],
+		async name => {
+			if (!(await Bun.file(path.join(outDir, name)).exists())) throw new Error(`Missing extension file: ${name}`);
+		},
+	);
 }
 
 /** Write the unstamped extension in `extensionDir` to {@link embeddedFile}; returns its build id and the JSON text. */
@@ -97,11 +101,11 @@ async function writeEmbedded(extensionDir: string): Promise<{ build: string; jso
 		.map(name => name.replaceAll(path.sep, "/"))
 		.sort();
 	const files: Record<string, string | { base64: string }> = {};
-	for (const name of names) {
+	await eachAsync(names, async name => {
 		const file = Bun.file(path.join(extensionDir, name));
 		const isText = name === "LICENSE" || /\.(?:css|html|js|json|map|svg|txt)$/.test(name);
 		files[name] = isText ? await file.text() : { base64: Buffer.from(await file.arrayBuffer()).toBase64() };
-	}
+	});
 	const build = await buildId(extensionDir, names);
 	const json = JSON.stringify({ build, files });
 	await Bun.write(embeddedFile, json);
@@ -111,11 +115,11 @@ async function writeEmbedded(extensionDir: string): Promise<{ build: string; jso
 /** First 16 hex chars of SHA-256 over each unstamped file's name and bytes, in `names` order. */
 async function buildId(extensionDir: string, files: readonly string[]): Promise<string> {
 	const hasher = new Bun.CryptoHasher("sha256");
-	for (const name of files) {
+	await eachAsync(files, async name => {
 		hasher.update(`${name}\0`);
 		hasher.update(new Uint8Array(await Bun.file(path.join(extensionDir, name)).arrayBuffer()));
 		hasher.update("\0");
-	}
+	});
 	return hasher.digest("hex").slice(0, 16);
 }
 

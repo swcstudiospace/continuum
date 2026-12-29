@@ -1,4 +1,6 @@
 /** Vertical slices of our native encoder's SIXEL (sixel_codec.rs), without decoding or requantizing pixels. */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const HEADER = /^(\x1bP9;1;0q"1;1;(\d+);)(\d+)((?:#\d+;2;\d+;\d+;\d+)*)/;
 
 export interface SixelBands {
@@ -33,18 +35,31 @@ export function sliceSixel(image: SixelBands, top: number, room: number): string
 	const parts = [image.header, String(count * 6), image.palette];
 	// Zellij infers the width of a transparent raster from its first pixel row, not its declaration.
 	parts.push(`!${image.width}?$`);
-	for (let i = first; i < first + count; i++) {
-		const band = image.bands[i]!;
-		if (shift === 0) parts.push(band);
-		else {
-			parts.push(band.replace(/[?-~]/g, c => String.fromCharCode(63 + ((c.charCodeAt(0) - 63) >> shift))));
-			const lower = image.bands[i + 1];
-			if (lower)
-				parts.push(
-					lower.replace(/[?-~]/g, c => String.fromCharCode(63 + (((c.charCodeAt(0) - 63) << (6 - shift)) & 63))),
-				);
-		}
-		parts.push("-");
+	{
+		let cursor = first;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < first + count)) return BREAK;
+			const band = image.bands[i]!;
+			if (shift === 0) parts.push(band);
+			else {
+				parts.push(band.replace(/[?-~]/g, c => String.fromCharCode(63 + ((c.charCodeAt(0) - 63) >> shift))));
+				const lower = image.bands[i + 1];
+				if (lower)
+					parts.push(
+						lower.replace(/[?-~]/g, c =>
+							String.fromCharCode(63 + (((c.charCodeAt(0) - 63) << (6 - shift)) & 63)),
+						),
+					);
+			}
+			parts.push("-");
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	parts.push("\x1b\\");
 	return parts.join("");

@@ -5,6 +5,7 @@
 import { colorLuma, hexToOklch, hueDistance, paletteToRgb, rgbToHex } from "@oh-my-pi/pi-utils/color";
 import type { TerminalCapabilities } from "../driver/contract";
 import type { ColorValue } from "./schema";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How many colors the terminal shows: 24-bit, the xterm 256 palette, or the 16 ANSI colors. */
 export type ColorDepth = "truecolor" | "256" | "16";
@@ -74,7 +75,9 @@ function nearestAnsi16(hex: string): number {
 		return l < 0.85 ? 7 : 15;
 	}
 	let best = ANSI_HUES[0]!;
-	for (const candidate of ANSI_HUES) if (hueDistance(h, candidate.hue) < hueDistance(h, best.hue)) best = candidate;
+	each(ANSI_HUES, candidate => {
+		if (hueDistance(h, candidate.hue) < hueDistance(h, best.hue)) best = candidate;
+	});
 	return l >= BRIGHT_LIGHTNESS ? best.index + 8 : best.index;
 }
 

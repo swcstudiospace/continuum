@@ -9,6 +9,15 @@
  */
 
 import type { TraceTrack } from "../types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type AxisMode = "time" | "turns" | "calls";
 
@@ -39,10 +48,16 @@ function piecewise(tPoints: number[], uPoints: number[]): TraceScale {
 		// Binary search for the last breakpoint <= value.
 		let lo = 0;
 		let hi = n - 1;
-		while (lo < hi) {
-			const mid = (lo + hi + 1) >> 1;
-			if (points[mid] <= value) lo = mid;
-			else hi = mid - 1;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(lo < hi)) return BREAK;
+				const mid = (lo + hi + 1) >> 1;
+				if (points[mid] <= value) lo = mid;
+				else hi = mid - 1;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return Math.min(lo, n - 2);
 	};
@@ -72,9 +87,11 @@ function piecewise(tPoints: number[], uPoints: number[]): TraceScale {
 /** All span intervals across tracks, sorted by start. */
 function collectIntervals(tracks: TraceTrack[]): Array<[number, number]> {
 	const intervals: Array<[number, number]> = [];
-	for (const track of tracks) {
-		for (const span of track.spans) intervals.push([span.start, span.end]);
-	}
+	each(tracks, track => {
+		each(track.spans, span => {
+			intervals.push([span.start, span.end]);
+		});
+	});
 	intervals.sort((a, b) => a[0] - b[0]);
 	return intervals;
 }
@@ -83,12 +100,12 @@ function collectIntervals(tracks: TraceTrack[]): Array<[number, number]> {
 function traceBounds(tracks: TraceTrack[]): [number, number] {
 	let min = Number.POSITIVE_INFINITY;
 	let max = Number.NEGATIVE_INFINITY;
-	for (const track of tracks) {
-		for (const span of track.spans) {
+	each(tracks, track => {
+		each(track.spans, span => {
 			if (span.start < min) min = span.start;
 			if (span.end > max) max = span.end;
-		}
-	}
+		});
+	});
 	if (!Number.isFinite(min)) return [0, 1];
 	return [min, Math.max(max, min + 1)];
 }
@@ -112,7 +129,7 @@ function compressedTimeScale(tracks: TraceTrack[], tMin: number, tMax: number): 
 	const intervals = collectIntervals(tracks);
 	// Merge padded activity intervals into segments.
 	const segments: Array<[number, number]> = [];
-	for (const [s, e] of intervals) {
+	each(intervals, ([s, e]) => {
 		const start = s - ACTIVITY_PAD_MS;
 		const end = e + ACTIVITY_PAD_MS;
 		const last = segments[segments.length - 1];
@@ -121,7 +138,7 @@ function compressedTimeScale(tracks: TraceTrack[], tMin: number, tMax: number): 
 		} else {
 			segments.push([start, end]);
 		}
-	}
+	});
 	if (segments.length === 0) segments.push([tMin, tMax]);
 	// Clamp to the trace bounds.
 	segments[0][0] = Math.max(segments[0][0], tMin);
@@ -134,26 +151,37 @@ function compressedTimeScale(tracks: TraceTrack[], tMin: number, tMax: number): 
 	const uPoints: number[] = [];
 	const gaps: TraceScale["gaps"] = [];
 	let u = segments[0][0];
-	for (let i = 0; i < segments.length; i++) {
-		const [s, e] = segments[i];
-		if (i === 0) {
-			tPoints.push(s);
-			uPoints.push(u);
-		} else {
-			const prevEnd = segments[i - 1][1];
-			const gap = s - prevEnd;
-			if (gap > GAP_THRESHOLD_MS) {
-				u += GAP_BRIDGE_U;
-				gaps.push({ t0: prevEnd, t1: s, uMid: u - GAP_BRIDGE_U / 2 });
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < segments.length)) return BREAK;
+			const [s, e] = segments[i];
+			if (i === 0) {
+				tPoints.push(s);
+				uPoints.push(u);
 			} else {
-				u += gap;
+				const prevEnd = segments[i - 1][1];
+				const gap = s - prevEnd;
+				if (gap > GAP_THRESHOLD_MS) {
+					u += GAP_BRIDGE_U;
+					gaps.push({ t0: prevEnd, t1: s, uMid: u - GAP_BRIDGE_U / 2 });
+				} else {
+					u += gap;
+				}
+				tPoints.push(s);
+				uPoints.push(u);
 			}
-			tPoints.push(s);
+			u += Math.max(0, e - s);
+			tPoints.push(e);
 			uPoints.push(u);
-		}
-		u += Math.max(0, e - s);
-		tPoints.push(e);
-		uPoints.push(u);
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	const scale = piecewise(tPoints, uPoints);
 	return { ...scale, gaps };
@@ -170,13 +198,13 @@ export function buildScale(tracks: TraceTrack[], mode: AxisMode, compressIdle: b
 	}
 	if (mode === "calls") {
 		const anchors: number[] = [];
-		for (const track of tracks) {
-			for (const span of track.spans) {
+		each(tracks, track => {
+			each(track.spans, span => {
 				if (span.kind === "model" || span.kind === "tool" || span.kind === "background") {
 					anchors.push(span.start, span.end);
 				}
-			}
-		}
+			});
+		});
 		return equalWidthScale(anchors, tMin, tMax);
 	}
 	if (compressIdle) return compressedTimeScale(tracks, tMin, tMax);
@@ -195,8 +223,11 @@ const TICK_TARGET_PX = 90;
 /** Round a raw step up to a "nice" 1/2/5 × 10ⁿ ms step. */
 function niceStep(raw: number): number {
 	const pow = 10 ** Math.floor(Math.log10(Math.max(raw, 1)));
-	for (const mult of [1, 2, 5, 10]) {
-		if (pow * mult >= raw) return pow * mult;
+	{
+		const walked = firstKernel([1, 2, 5, 10], (mult): Returned<number> | undefined => {
+			if (pow * mult >= raw) return returning(pow * mult);
+		});
+		if (walked) return walked.value;
 	}
 	return pow * 10;
 }
@@ -237,14 +268,22 @@ export function buildTicks(scale: TraceScale, u0: number, u1: number, widthPx: n
 	// Anchor the grid to the trace start so offset labels come out round.
 	const first = d0 + Math.ceil((u0 - d0) / step) * step;
 	let count = 0;
-	for (let u = first; u <= u1 && count < 200; u += step, count++) {
-		const t = scale.toT(u);
-		const major = Math.round((u - d0) / step) % 5 === 0;
-		ticks.push({
-			u,
-			label: major ? formatWallClock(t) : formatOffset(u - d0),
-			major,
-		});
+	{
+		let u = first;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(u <= u1 && count < 200)) return BREAK;
+			const t = scale.toT(u);
+			const major = Math.round((u - d0) / step) % 5 === 0;
+			ticks.push({
+				u,
+				label: major ? formatWallClock(t) : formatOffset(u - d0),
+				major,
+			});
+
+			((u += step), count++);
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return ticks;
 }

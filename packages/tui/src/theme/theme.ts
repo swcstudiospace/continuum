@@ -25,6 +25,7 @@ import {
 	type ThemeJson,
 } from "./schema";
 import { LANGUAGE_BRAND_COLORS, languageKey, ThemeSymbols } from "./symbols";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How to resolve a theme file. */
 export interface ThemeOptions {
@@ -170,10 +171,10 @@ export class ResolvedTheme implements Theme {
 		const vars = json.vars ?? {};
 		const colors: Record<string, ColorValue> = {};
 		const declared = json.colors;
-		for (const key in declared) {
+		each(forInKeys(declared), key => {
 			const value = declared[key as keyof typeof declared];
 			if (value !== undefined) colors[key] = resolveColorValue(value, vars);
-		}
+		});
 		const light = isLightColor(colors.statusLineBg);
 		const ansi = json.terminal?.ansi?.map(value => resolveColorValue(value, vars));
 		if (options.colorBlindMode) {
@@ -200,16 +201,16 @@ export class ResolvedTheme implements Theme {
 		this.dark = !light;
 		this.depth = depth;
 		this.#colors = colors;
-		for (const key of FOREGROUND_KEYS) {
+		each(FOREGROUND_KEYS, key => {
 			const value = colors[key] ?? (OPTIONAL_KEYS[key] ? "" : undefined);
-			if (value === undefined) continue;
+			if (value === undefined) return;
 			this.#fg[key] = fgSgr(value, depth);
 			this.#fgResolved[key] = value === "" ? fgSgr(colorHex("", light), depth) : this.#fg[key]!;
-		}
-		for (const key of BACKGROUND_KEYS) {
+		});
+		each(BACKGROUND_KEYS, key => {
 			const value = colors[key];
 			if (value !== undefined) this.#bg[key] = bgSgr(value, depth);
-		}
+		});
 		this.#palette = Array.from({ length: 16 }, (_, slot) => fgSgr(ansi?.[slot] ?? slot, depth));
 		this.#paletteHex = Array.from({ length: 16 }, (_, slot) => {
 			const value = ansi?.[slot];
@@ -309,24 +310,29 @@ export class ResolvedTheme implements Theme {
 		let semantic: { readonly color: string; readonly rank: number } | undefined;
 		let background: string | undefined;
 		let attributes: Attribute[] | undefined;
-		for (const token of tokens.split(" ")) {
-			if (token === "") continue;
-			if (token === "hide") return "";
-			const attribute = this.#attributes[token];
-			if (attribute !== undefined) (attributes ??= []).push(attribute);
-			else if (this.#fg[token] !== undefined) color = token;
-			else if (TONE_COLORS[token] !== undefined) color = TONE_COLORS[token];
-			else if (this.#bg[token] !== undefined) background = token;
-			else if (token === "mark") background = "selectedBg";
-			else {
-				const meaning = SEMANTIC_COLORS[token];
-				if (meaning !== undefined && (semantic === undefined || meaning.rank > semantic.rank)) semantic = meaning;
-			}
+		{
+			const walked = first(tokens.split(" "), (token): Returned<string> | undefined => {
+				if (token === "") return;
+				if (token === "hide") return returning("");
+				const attribute = this.#attributes[token];
+				if (attribute !== undefined) (attributes ??= []).push(attribute);
+				else if (this.#fg[token] !== undefined) color = token;
+				else if (TONE_COLORS[token] !== undefined) color = TONE_COLORS[token];
+				else if (this.#bg[token] !== undefined) background = token;
+				else if (token === "mark") background = "selectedBg";
+				else {
+					const meaning = SEMANTIC_COLORS[token];
+					if (meaning !== undefined && (semantic === undefined || meaning.rank > semantic.rank))
+						semantic = meaning;
+				}
+			});
+			if (walked) return walked.value;
 		}
 		let out = text;
 		if (attributes !== undefined) {
-			for (const attribute of this.#attributeOrder)
-				if (attributes.includes(attribute)) out = withAttribute(attribute, out);
+			each(this.#attributeOrder, attribute => {
+				if (attributes!.includes(attribute)) out = withAttribute(attribute, out);
+			});
 		}
 		color ??= semantic?.color;
 		if (color !== undefined) out = this.fg(color, out);

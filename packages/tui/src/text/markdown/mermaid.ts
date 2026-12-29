@@ -7,6 +7,7 @@ import { type MermaidRenderOptions, renderMermaidAscii } from "@oh-my-pi/pi-nati
 import { LRUCache } from "@oh-my-pi/pi-utils/lru";
 import type { Theme } from "../../theme/contract";
 import { visibleWidth } from "../width";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const renders = new LRUCache<string, string | null>({
 	max: 256,
@@ -76,10 +77,10 @@ export function mermaidRows(source: string, width: number, theme: Theme): string
 	const authored = render(normalized, options);
 	if (authored === null) return undefined;
 	const candidates = [layoutOf(authored, true)];
-	for (const direction of forcedDirections(normalized)) {
+	each(forcedDirections(normalized), direction => {
 		const art = render(normalized, { ...options, direction });
 		if (art !== null) candidates.push(layoutOf(art, false));
-	}
+	});
 	const fitting = candidates.filter(candidate => candidate.width <= width);
 	const better = (a: Layout, b: Layout): boolean => {
 		if (fitting.length > 0) {
@@ -93,6 +94,8 @@ export function mermaidRows(source: string, width: number, theme: Theme): string
 	};
 	const pool = fitting.length > 0 ? fitting : candidates;
 	let best = pool[0]!;
-	for (const candidate of pool.slice(1)) if (better(candidate, best)) best = candidate;
+	each(pool.slice(1), candidate => {
+		if (better(candidate, best)) best = candidate;
+	});
 	return best.rows;
 }

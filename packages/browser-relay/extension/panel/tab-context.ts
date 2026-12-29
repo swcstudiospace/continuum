@@ -3,6 +3,7 @@
  * `<chrome-tab target="…" url="…" title="…" viewport="WxH"/>`, the user card shows a tab chip instead.
  */
 import type { PanelPastSession, Size, TabContext } from "../messages";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The sentence after each tag; it authorizes the agent to act in a tab it would otherwise only borrow. */
 export const TAB_AUTHORIZATION = "This is my tab; navigate, click and type in it as needed.";
@@ -65,13 +66,14 @@ export function parsePrompt(raw: string): { tabs: TabRef[]; text: string } {
 	const tabs: TabRef[] = [];
 	const stripped = raw.replace(TAG, (_tag, attrs: string) => {
 		const ref: TabRef = { target: "", url: "", title: "", viewport: "" };
-		for (const match of attrs.matchAll(ATTR)) {
+		each(attrs.matchAll(ATTR), (match) => {
 			const value = unescapeAttr(match[2]);
 			if (match[1] === "target") ref.target = value;
 			else if (match[1] === "url") ref.url = value;
 			else if (match[1] === "title") ref.title = value;
 			else if (match[1] === "viewport") ref.viewport = value;
-		}
+		
+});
 		tabs.push(ref);
 		return "";
 	});

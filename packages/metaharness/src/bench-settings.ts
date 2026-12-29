@@ -9,6 +9,7 @@
  */
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { YAML } from "bun";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Benchmark-neutral values keyed by setting id. */
 export const BENCH_SETTINGS: Readonly<Record<string, unknown>> = {
@@ -21,10 +22,10 @@ export const BENCH_SETTINGS: Readonly<Record<string, unknown>> = {
 /** {@link BENCH_SETTINGS} as a `config.yml` fragment: nested keys, newline-terminated. */
 export function benchSettingsYaml(): string {
 	const tree: Record<string, unknown> = {};
-	for (const id in BENCH_SETTINGS) {
+	each(forInKeys(BENCH_SETTINGS), id => {
 		const dot = id.lastIndexOf(".");
 		let node = tree;
-		for (const part of dot < 0 ? [] : id.slice(0, dot).split(".")) {
+		each(dot < 0 ? [] : id.slice(0, dot).split("."), part => {
 			const child = node[part];
 			if (isRecord(child)) {
 				node = child;
@@ -33,8 +34,8 @@ export function benchSettingsYaml(): string {
 				node[part] = next;
 				node = next;
 			}
-		}
+		});
 		node[id.slice(dot + 1)] = BENCH_SETTINGS[id];
-	}
+	});
 	return `${YAML.stringify(tree, null, 2)}\n`;
 }

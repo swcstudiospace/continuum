@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { memo, useEffect, useMemo, useState } from "react";
 import { fmtCost, fmtDuration, fmtTokens, relTime } from "../../lib/format";
 import "./agents.css";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Re-render tick so running-tool durations and relative times stay live. */
 function useNow(intervalMs: number): number {
@@ -92,7 +93,9 @@ export const AgentsPanel = memo(function AgentsPanel(props: {
 	const sorted = useMemo(() => {
 		const mains: AgentSnapshot[] = [];
 		const subs: AgentSnapshot[] = [];
-		for (const agent of agents) (agent.kind === "main" ? mains : subs).push(agent);
+		each(agents, agent => {
+			(agent.kind === "main" ? mains : subs).push(agent);
+		});
 		subs.sort((a, b) => {
 			const ar = a.status === "running" ? 0 : 1;
 			const br = b.status === "running" ? 0 : 1;

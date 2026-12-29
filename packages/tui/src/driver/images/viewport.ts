@@ -6,6 +6,7 @@ import { wrapTmuxPassthrough } from "../mux/tmux";
 import { column } from "../output/ansi";
 import { kittyDeletePlacement } from "./kitty";
 import { type SixelBands, sixelBands, sliceSixel } from "./sixel-window";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const ANCHOR = /\x1b7\x1b\[(\d+)A/;
 const TMUX = "\x1bPtmux;";
@@ -33,19 +34,42 @@ interface ImageRows extends ReadonlyArray<string> {
 function anchors(rows: ImageRows): readonly Anchored[] {
 	if (rows[kAnchors]) return rows[kAnchors];
 	const result: Anchored[] = [];
-	for (let i = 0; i < rows.length; ++i) {
-		const row = rows[i]!;
-		const anchor = ANCHOR.exec(row);
-		if (!anchor) continue;
-		const end = row.indexOf("\x1b8", anchor.index + anchor[0].length);
-		if (end < 0) continue;
-		result.push({
-			row: i,
-			first: i - Number(anchor[1]),
-			prefix: row.slice(0, anchor.index),
-			sequence: row.slice(anchor.index + anchor[0].length, end),
-			suffix: row.slice(end + 2),
-		});
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < rows.length)) return BREAK;
+			const row = rows[i]!;
+			const anchor = ANCHOR.exec(row);
+			if (!anchor) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const end = row.indexOf("\x1b8", anchor.index + anchor[0].length);
+			if (end < 0) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			result.push({
+				row: i,
+				first: i - Number(anchor[1]),
+				prefix: row.slice(0, anchor.index),
+				sequence: row.slice(anchor.index + anchor[0].length, end),
+				suffix: row.slice(end + 2),
+			});
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (Object.isExtensible(rows)) rows[kAnchors] = result;
 	return result;
@@ -78,20 +102,20 @@ export function clipViewportImages(
 	cellHeight: number,
 ): void {
 	if (to <= from || (from === 0 && to === rows.length)) return;
-	for (const a of anchors(rows)) {
-		if (a.first >= to) break;
-		if (a.row < from || (a.first >= from && a.row < to)) continue;
+	firstKernel(anchors(rows), a => {
+		if (a.first >= to) return BREAK;
+		if (a.row < from || (a.first >= from && a.row < to)) return;
 		const start = Math.max(a.first, from);
 		const last = Math.min(a.row, to - 1);
 		const blank = a.prefix + a.suffix;
 		if (a.row < to) frame[dest + a.row - from] = blank;
 		const height = last - start + 1;
 		const sequence = crop(a, (start - a.first) * cellHeight, height * cellHeight);
-		if (!sequence) continue; // iTerm's inline File has no source rectangle. Keep its reserved rows.
+		if (!sequence) return; // iTerm's inline File has no source rectangle. Keep its reserved rows.
 		const target = dest + last - from;
-		if (stripEscapes(frame[target]!) !== stripEscapes(blank)) continue; // Never replace another row's chrome.
+		if (stripEscapes(frame[target]!) !== stripEscapes(blank)) return; // Never replace another row's chrome.
 		frame[target] = a.prefix + (height === 1 ? sequence : `\x1b7\x1b[${height - 1}A${sequence}\x1b8`) + a.suffix;
-	}
+	});
 }
 
 /** A row drawing a direct Kitty band under an id of its own, and the sequence removing just that band. */
@@ -121,21 +145,63 @@ export function placeBand(row: string, placement: number): PlacedBand | undefine
 /** Dirty cells which row-string equality misses: an iTerm/SIXEL anchor draws into the rows above it. */
 export function rasterDamage(previous: readonly string[], next: readonly string[]): Uint8Array | undefined {
 	let damage: Uint8Array | undefined;
-	for (let y = 0; y < next.length; y++) {
-		const old = previous[y];
-		if (!old || old === next[y]) continue;
-		const match = ANCHOR.exec(old);
-		if (match) (damage ??= new Uint8Array(next.length)).fill(1, Math.max(0, y - Number(match[1])), y + 1);
+	{
+		let cursor2 = 0;
+		const spin2 = (y: number, budget2: number): Break | undefined => {
+			if (!(y < next.length)) return BREAK;
+			const old = previous[y];
+			if (!old || old === next[y]) {
+				if (budget2 === 0) {
+					cursor2 = y + 1;
+					return;
+				}
+				return spin2(y + 1, budget2 - 1);
+			}
+			const match = ANCHOR.exec(old);
+			if (match) (damage ??= new Uint8Array(next.length)).fill(1, Math.max(0, y - Number(match[1])), y + 1);
+
+			if (budget2 === 0) {
+				cursor2 = y + 1;
+				return;
+			}
+			return spin2(y + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
-	for (let y = 0; y < next.length; y++) {
-		if (previous[y] !== next[y]) continue; // Already repainting this anchor.
-		const match = ANCHOR.exec(next[y]!);
-		if (!match) continue;
-		for (let r = Math.max(0, y - Number(match[1])); r < y; r++) {
-			if (previous[r] === next[r] && !damage?.[r]) continue;
-			(damage ??= new Uint8Array(next.length))[y] = 1;
-			break;
-		}
+	{
+		let y = 0;
+		const spin4 = (budget3: number): Break | undefined => {
+			if (!(y < next.length)) return BREAK;
+			if (previous[y] !== next[y]) {
+				y++;
+				return budget3 === 0 ? undefined : spin4(budget3 - 1);
+			} // Already repainting this anchor.
+			const match = ANCHOR.exec(next[y]!);
+			if (!match) {
+				y++;
+				return budget3 === 0 ? undefined : spin4(budget3 - 1);
+			}
+			{
+				let cursor3 = Math.max(0, y - Number(match[1]));
+				const spin3 = (r: number, budget4: number): Break | undefined => {
+					if (!(r < y)) return BREAK;
+					if (previous[r] === next[r] && !damage?.[r]) {
+						if (budget4 === 0) {
+							cursor3 = r + 1;
+							return;
+						}
+						return spin3(r + 1, budget4 - 1);
+					}
+					(damage ??= new Uint8Array(next.length))[y] = 1;
+					return BREAK;
+				};
+				unfold(() => spin3(cursor3, 64));
+			}
+
+			y++;
+			return budget3 === 0 ? undefined : spin4(budget3 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return damage;
 }
@@ -189,20 +255,36 @@ export function maskOverlayImages(
 	cellWidth: number,
 ): (() => void) | undefined {
 	let kept: { row: number; bytes: string }[] | undefined;
-	for (let y = top; y < rows.length; ++y) {
-		const image = drawing(rows[y]!);
-		if (!image || y - image.above >= top + height) continue;
-		const cells = /(?:,c=|;width=)(\d+)/.exec(image.bytes);
-		const raster = cells ? null : /q"1;1;(\d+);/.exec(image.bytes);
-		const w = cells ? Number(cells[1]) : raster ? Math.ceil(Number(raster[1]) / cellWidth) : Infinity;
-		const covered = left < image.x + w && image.x < left + width;
-		if (!covered && y >= top + height) continue;
-		rows[y] = image.without;
-		if (!covered) (kept ??= []).push({ row: y, bytes: column(image.x) + image.bytes });
+	{
+		let y = top;
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(y < rows.length)) return BREAK;
+			const image = drawing(rows[y]!);
+			if (!image || y - image.above >= top + height) {
+				++y;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			}
+			const cells = /(?:,c=|;width=)(\d+)/.exec(image.bytes);
+			const raster = cells ? null : /q"1;1;(\d+);/.exec(image.bytes);
+			const w = cells ? Number(cells[1]) : raster ? Math.ceil(Number(raster[1]) / cellWidth) : Infinity;
+			const covered = left < image.x + w && image.x < left + width;
+			if (!covered && y >= top + height) {
+				++y;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			}
+			rows[y] = image.without;
+			if (!covered) (kept ??= []).push({ row: y, bytes: column(image.x) + image.bytes });
+
+			++y;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	if (kept)
 		return () => {
-			for (const image of kept) rows[image.row] += image.bytes;
+			each(kept!, image => {
+				rows[image.row] += image.bytes;
+			});
 		};
 	return undefined;
 }

@@ -6,6 +6,7 @@ import * as os from "node:os";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { tokens } from "./ansi";
 import { replaceTabs } from "./width";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** C0/C1 controls and DEL, except tab and line feed. */
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
@@ -19,7 +20,9 @@ export function stripControl(text: string, keepEscapes = false): string {
 	if (!keepEscapes) return sanitizeText(text);
 	if (!text.includes("\x1b")) return text.replace(CONTROL, "");
 	let out = "";
-	for (const token of tokens(text)) out += token.escape ? token.text : token.text.replace(CONTROL, "");
+	each(tokens(text), token => {
+		out += token.escape ? token.text : token.text.replace(CONTROL, "");
+	});
 	return out;
 }
 

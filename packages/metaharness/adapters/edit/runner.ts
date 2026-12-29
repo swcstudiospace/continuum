@@ -7,6 +7,7 @@
 /// <reference types="./bun-imports.d.ts" />
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { eachAsync, first, iterate, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 import { diffLines, EditStore, hashlineCountOps, hashlineFormatHeader } from "@oh-my-pi/pi-natives";
 import type { AgentMessage, ResolvedThinkingLevel, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
 import type { Model, ToolExample } from "@oh-my-pi/pi-ai";
@@ -252,11 +253,11 @@ function emptyEditFailureCategoryCounts(): Record<EditFailureCategory, number> {
 
 function countEditFailureCategories(runs: TaskRunResult[]): Record<EditFailureCategory, number> {
 	const counts = emptyEditFailureCategoryCounts();
-	for (const run of runs) {
-		for (const failure of run.editFailures) {
+	runs.forEach(run => {
+		run.editFailures.forEach(failure => {
 			counts[failure.category ?? "other"] += 1;
-		}
-	}
+		});
+	});
 	return counts;
 }
 
@@ -292,14 +293,14 @@ function countHashlineOps(args: unknown): Record<string, number> | null {
 
 async function collectOriginalFileContents(cwd: string, files: string[]): Promise<Map<string, string>> {
 	const originals = new Map<string, string>();
-	for (const file of files) {
+	await eachAsync(files, async file => {
 		const fullPath = path.join(cwd, file);
 		try {
 			originals.set(fullPath, await Bun.file(fullPath).text());
 		} catch {
 			// Ignore missing files; not all tasks include all paths in every run.
 		}
-	}
+	});
 	return originals;
 }
 
@@ -313,27 +314,27 @@ function buildMutationPreviewAgainstOriginal(original: string, current: string):
 
 	// Hashline diff-preview format: `-LINE:TEXT` for removed (pre-edit line
 	// number), `+LINE:TEXT` for added (post-edit line number). No per-line hash.
-	for (const change of changes) {
+	changes.forEach(change => {
 		const lines = splitLines(change.value);
 		if (!change.added && !change.removed) {
 			origLineNum += lines.length;
 			newLineNum += lines.length;
-			continue;
+			return;
 		}
 
 		if (change.removed) {
-			for (const line of lines) {
+			lines.forEach(line => {
 				preview.push(`-${origLineNum}:${line}`);
 				origLineNum += 1;
-			}
-			continue;
+			});
+			return;
 		}
 
-		for (const line of lines) {
+		lines.forEach(line => {
 			preview.push(`+${newLineNum}:${line}`);
 			newLineNum += 1;
-		}
-	}
+		});
+	});
 
 	return preview.length > 0 ? preview.join("\n") : null;
 }
@@ -435,22 +436,22 @@ interface ProviderFailure {
 }
 
 function detectProviderFailure(events: Array<{ type: string; [key: string]: unknown }>): ProviderFailure | null {
-	for (const event of events) {
-		if (event.type !== "message_end") continue;
+	const failure = first(events, (event): ProviderFailure | undefined => {
+		if (event.type !== "message_end") return;
 		const message = (event as { message?: unknown }).message;
-		if (!message || typeof message !== "object") continue;
+		if (!message || typeof message !== "object") return;
 		const role = (message as { role?: unknown }).role;
-		if (role !== "assistant") continue;
+		if (role !== "assistant") return;
 		const errorMessage = (message as { errorMessage?: unknown }).errorMessage;
-		if (typeof errorMessage !== "string") continue;
+		if (typeof errorMessage !== "string") return;
 		const normalized = errorMessage.trim();
-		if (normalized.length === 0) continue;
+		if (normalized.length === 0) return;
 		return {
 			kind: AUTH_FAILURE_RE.test(normalized) ? "auth" : "provider",
 			message: normalized,
 		};
-	}
-	return null;
+	});
+	return failure ?? null;
 }
 
 function getProviderFailureRetryDelayMs(retryNumber: number): number {
@@ -594,13 +595,13 @@ function buildGuidedHashlinePatch(file: string, actual: string, expected: string
 		pendingAdded = [];
 	};
 
-	for (const change of changes) {
+	changes.forEach(change => {
 		const lines = splitLines(change.value);
 		if (!change.added && !change.removed) {
 			flush();
 			line += lines.length;
 			pendingStart = line;
-			continue;
+			return;
 		}
 		if (pendingRemoved === 0 && pendingAdded.length === 0) {
 			pendingStart = line;
@@ -612,7 +613,7 @@ function buildGuidedHashlinePatch(file: string, actual: string, expected: string
 		if (change.added) {
 			pendingAdded.push(...lines);
 		}
-	}
+	});
 	flush();
 
 	if (ops.length === 0) return null;
@@ -1020,7 +1021,8 @@ async function runSingleTask(
 	const editWarnings: string[] = [];
 	let editAutocorrectCount = 0;
 	let timeoutTelemetry: PromptAttemptTelemetry | undefined;
-	let mutationIntentValidation: MutationIntentValidation | null = null;
+	// Asserted so reads after the attempt callback keep the declared type.
+	let mutationIntentValidation = null as MutationIntentValidation | null;
 	let earlyStoppedByMatch = false;
 	let conversationSnapshot: ConversationDumpSnapshot | undefined;
 	const toolStats = {
@@ -1101,7 +1103,10 @@ async function runSingleTask(
 			let retryContext: string | null = null;
 			let allEvents: Array<{ type: string; [key: string]: unknown }> = [];
 
-			for (let attempt = 0; attempt < maxAttempts; attempt++) {
+			let attempt = 0;
+			// Retries that do not consume an attempt slot return without advancing `attempt`.
+			await unfoldAsync<boolean>(async () => {
+				if (!(attempt < maxAttempts)) return true;
 				const guidedContext =
 					attempt === 0
 						? sessionSetup.initialGuidedContext
@@ -1141,7 +1146,7 @@ async function runSingleTask(
 					if (err instanceof PromptTurnLimitError) {
 						error = err.message;
 						await logEvent({ type: "turn_limit_exceeded", attempt: attempt + 1, telemetry: err.telemetry });
-						break;
+						return true;
 					}
 					if (err instanceof PromptTimeoutError) {
 						timeoutTelemetry = err.telemetry;
@@ -1155,10 +1160,9 @@ async function runSingleTask(
 								retriesUsed: timeoutRetriesUsed,
 								telemetry: err.telemetry,
 							});
-							break;
+							return true;
 						}
-						attempt--; // Don't consume a regular attempt slot for timeout retries
-						continue;
+						return undefined; // Don't consume a regular attempt slot for timeout retries
 					}
 					throw err;
 				}
@@ -1206,8 +1210,7 @@ async function runSingleTask(
 							delayMs,
 						);
 						await Bun.sleep(delayMs);
-						attempt--; // Don't consume a regular attempt slot for provider/auth retries
-						continue;
+						return undefined; // Don't consume a regular attempt slot for provider/auth retries
 					}
 					error = `Provider ${providerFailure.kind} failure: ${providerFailure.message}`;
 					await logEvent({
@@ -1217,17 +1220,17 @@ async function runSingleTask(
 						kind: providerFailure.kind,
 						error: providerFailure.message,
 					});
-					break;
+					return true;
 				}
 				const pendingEdits = new Map<string, PendingEditCall>();
 				const rawToolBlocks = new Map<string, string>();
-				for (const event of events) {
+				await eachAsync(events, async event => {
 					if (event.type === "message_end") {
-						for (const raw of extractAssistantToolRawBlocks(event)) {
+						extractAssistantToolRawBlocks(event).forEach(raw => {
 							rawToolBlocks.set(raw.id, raw.rawBlock);
 							const pending = pendingEdits.get(raw.id);
 							if (pending) pending.rawBlock = raw.rawBlock;
-						}
+						});
 					}
 					if (event.type === "tool_execution_start") {
 						const e = event as { toolName?: string; toolCallId?: string; args?: unknown };
@@ -1256,9 +1259,9 @@ async function runSingleTask(
 							pendingEdits.delete(e.toolCallId);
 							const hashlineOpCounts = countHashlineOps(args);
 							if (hashlineOpCounts) {
-								for (const key in hashlineOpCounts) {
+								Object.keys(hashlineOpCounts).forEach(key => {
 									hashlineSubtypes[key] = (hashlineSubtypes[key] ?? 0) + hashlineOpCounts[key];
-								}
+								});
 							}
 							if (e.isError) {
 								toolStats.editFailures++;
@@ -1291,7 +1294,7 @@ async function runSingleTask(
 							}
 						}
 					}
-				}
+				});
 
 				// Retry if the model didn't attempt any edit/write (read-only or no tool calls)
 				const madeEditAttempt = toolStats.edit > 0 || toolStats.write > 0 || bashCalls > 0;
@@ -1299,8 +1302,7 @@ async function runSingleTask(
 					zeroToolRetries++;
 					await logEvent({ type: "zero_tool_retry", attempt: attempt + 1, retryNumber: zeroToolRetries });
 					retryContext = `Previous attempt read files but made no edit attempt — you must use the edit or vim tool to apply the fix. Retry ${zeroToolRetries}/${noOpRetryLimit}.`;
-					attempt--; // Don't consume a regular attempt slot
-					continue;
+					return undefined; // Don't consume a regular attempt slot
 				}
 
 				patchApplied = toolStats.edit > 0;
@@ -1320,7 +1322,7 @@ async function runSingleTask(
 				}
 
 				if (verification.success) {
-					break;
+					return true;
 				}
 
 				const mutationIntentSuffix = mutationIntentValidation
@@ -1329,7 +1331,9 @@ async function runSingleTask(
 				retryContext = error
 					? `Verification failed: ${error}${diff ? `\n\nDiff (expected vs actual):\n\n\`\`\`diff\n${diff}\n\`\`\`` : ""}${mutationIntentSuffix}`
 					: `Previous attempt failed.${mutationIntentSuffix}`;
-			}
+				attempt++;
+				return undefined;
+			});
 			if (config.conversationDumpDir) {
 				conversationSnapshot = await snapshotConversationDump(client);
 			}
@@ -1409,13 +1413,13 @@ function extractToolText(result: unknown): string | null {
 	if (!result || typeof result !== "object") return null;
 	const content = (result as { content?: unknown }).content;
 	if (!Array.isArray(content)) return null;
-	for (const entry of content) {
-		if (!entry || typeof entry !== "object") continue;
-		if (!("text" in entry)) continue;
+	const found = first<unknown, string>(content, entry => {
+		if (!entry || typeof entry !== "object") return;
+		if (!("text" in entry)) return;
 		const text = (entry as { text?: unknown }).text;
 		if (typeof text === "string") return text;
-	}
-	return null;
+	});
+	return found ?? null;
 }
 
 function extractHashlineWarnings(result: unknown): string[] {
@@ -1456,22 +1460,27 @@ function extractAssistantToolRawBlocks(event: {
 	const content = (message as { content?: unknown }).content;
 	if (!Array.isArray(content)) return [];
 	const rawBlocks: Array<{ id: string; rawBlock: string }> = [];
-	for (const block of content) {
-		if (block === null || typeof block !== "object") continue;
+	content.forEach((block: unknown) => {
+		if (block === null || typeof block !== "object") return;
 		const typedBlock = block as { type?: unknown; id?: unknown; rawBlock?: unknown };
-		if (typedBlock.type !== "toolCall") continue;
-		if (typeof typedBlock.id !== "string" || typeof typedBlock.rawBlock !== "string") continue;
+		if (typedBlock.type !== "toolCall") return;
+		if (typeof typedBlock.id !== "string" || typeof typedBlock.rawBlock !== "string") return;
 		rawBlocks.push({ id: typedBlock.id, rawBlock: typedBlock.rawBlock });
-	}
+	});
 	return rawBlocks;
 }
 
 function shuffle<T>(items: T[]): T[] {
 	const copy = items.slice();
-	for (let i = copy.length - 1; i > 0; i--) {
-		const j = Math.floor(Math.random() * (i + 1));
-		[copy[i], copy[j]] = [copy[j]!, copy[i]!];
-	}
+	iterate(
+		copy.length - 1,
+		i => i > 0,
+		i => i - 1,
+		i => {
+			const j = Math.floor(Math.random() * (i + 1));
+			[copy[i], copy[j]] = [copy[j]!, copy[i]!];
+		},
+	);
 	return copy;
 }
 
@@ -1690,23 +1699,23 @@ function estimateTokens(text: string): number {
  */
 function measureThinkingTokens(events: ReadonlyArray<{ type: string; [key: string]: unknown }>): number {
 	let total = 0;
-	for (const event of events) {
-		if (event.type !== "message_end") continue;
+	events.forEach(event => {
+		if (event.type !== "message_end") return;
 		const message = event.message as AgentMessage | undefined;
-		if (message?.role !== "assistant") continue;
+		if (message?.role !== "assistant") return;
 		const reported = message.usage.reasoningTokens ?? 0;
 		if (reported > 0) {
 			total += reported;
-			continue;
+			return;
 		}
-		if (!message.content.some(block => block.type === "thinking")) continue;
+		if (!message.content.some(block => block.type === "thinking")) return;
 		let visibleChars = 0;
-		for (const block of message.content) {
+		message.content.forEach(block => {
 			if (block.type === "text") visibleChars += block.text.length;
 			else if (block.type === "toolCall") visibleChars += block.name.length + JSON.stringify(block.arguments).length;
-		}
+		});
 		total += Math.max(0, message.usage.output - Math.ceil(visibleChars / 4));
-	}
+	});
 	return total;
 }
 
@@ -1784,11 +1793,8 @@ function isBetterRun(a: TaskRunResult, b: TaskRunResult): boolean {
 
 function pickBestRunIndex(orderedRuns: TaskRunResult[]): number {
 	if (orderedRuns.length === 0) return -1;
-	let bestIdx = 0;
-	for (let i = 1; i < orderedRuns.length; i++) {
-		if (isBetterRun(orderedRuns[i]!, orderedRuns[bestIdx]!)) bestIdx = i;
-	}
-	return bestIdx;
+	// Index 0 never beats itself, so seeding the reduction with it is exact.
+	return orderedRuns.reduce((bestIdx, run, i) => (isBetterRun(run, orderedRuns[bestIdx]!) ? i : bestIdx), 0);
 }
 
 function summarizeTaskRuns(task: EditTask, runs: TaskRunResult[]): TaskResult {
@@ -1945,23 +1951,23 @@ export function buildBenchmarkResult(params: {
 	// for, not just what landed. Best-run-only would hide exactly the flailing
 	// (failed operations before a successful retry) this table exists to expose.
 	const hashlineEditSubtypeTotals: Record<string, number> = {};
-	for (const run of allRuns) {
+	allRuns.forEach(run => {
 		const runOps = run.hashlineEditSubtypes;
-		if (!runOps) continue;
-		for (const key in runOps) {
+		if (!runOps) return;
+		Object.keys(runOps).forEach(key => {
 			hashlineEditSubtypeTotals[key] = (hashlineEditSubtypeTotals[key] ?? 0) + runOps[key];
-		}
-	}
+		});
+	});
 	const hashlineEditSubtypes: Record<string, number> | undefined =
 		Object.keys(hashlineEditSubtypeTotals).length > 0 ? hashlineEditSubtypeTotals : undefined;
 
 	// Primary aggregates run over the *best* run of each completed task.
 	const bestRuns: TaskRunResult[] = [];
-	for (const task of taskResults) {
-		if (task.bestRunIndex < 0) continue;
+	taskResults.forEach(task => {
+		if (task.bestRunIndex < 0) return;
 		const best = task.runs.find(r => r.runIndex === task.bestRunIndex);
 		if (best) bestRuns.push(best);
-	}
+	});
 	const tasksWithBestRun = bestRuns.length;
 	const totalTasks = params.tasks.length;
 	const denom = totalTasks || 1;
@@ -2122,7 +2128,7 @@ function pinBenchmarkEnv(config: BenchmarkConfig, configFile?: string): () => vo
 		pin("PI_CONFIG_FILES", [process.env.PI_CONFIG_FILES, configFile].filter(Boolean).join(path.delimiter));
 	}
 	return () => {
-		for (const restore of undo) restore();
+		undo.forEach(restore => restore());
 	};
 }
 
@@ -2177,20 +2183,16 @@ export async function runBenchmark(
 		};
 
 		const worker = async (): Promise<void> => {
-			while (true) {
+			await unfoldAsync<boolean>(async () => {
 				const task = taskQueue.shift();
-				if (!task) return;
+				if (!task) return true;
 				await runTaskAllRuns(task);
-			}
+				return undefined;
+			});
 		};
 
 		const slots = Math.min(concurrency, taskQueue.length);
-		const running: Promise<void>[] = [];
-		for (let i = 0; i < slots; i++) {
-			running.push(worker());
-		}
-
-		await Promise.all(running);
+		await Promise.all(Array.from({ length: slots }, worker));
 
 		return buildBenchmarkResult({ tasks, config, resultsByTask, startTime });
 	} finally {

@@ -2,6 +2,7 @@ import { applyPalette, GIFEncoder, quantize } from "gifenc";
 import type { GifFrame, Size } from "../messages";
 import { dragHead, frameLayout, labelBox, type Point } from "./layout";
 import type { EncodeGifRequest, EncodeGifResult } from "./messages";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const CYAN = "#5ad8e6";
 const PINK = "#ed4abf";
@@ -38,12 +39,13 @@ function drawDrag(ctx: CanvasRenderingContext2D, from: Point, to: Point): void {
 	}
 	ctx.fillStyle = "#ededef";
 	ctx.lineWidth = 2;
-	for (const point of [from, to]) {
+	each([from, to], (point) => {
 		ctx.beginPath();
 		ctx.arc(point.x, point.y, 6, 0, 2 * Math.PI);
 		ctx.fill();
 		ctx.stroke();
-	}
+	
+});
 }
 
 function drawLabel(ctx: CanvasRenderingContext2D, viewport: Size, label: string, anchor?: Point): void {
@@ -113,7 +115,7 @@ async function encode(frames: GifFrame[]): Promise<string> {
 		canvas.height = firstImage.height;
 		const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
 		if (!ctx) throw new Error("Chrome could not allocate a GIF canvas");
-		for (const [index, frame] of frames.entries()) {
+		await eachAsync(frames.entries(), async ([index, frame]) => {
 			const layout = frameLayout(canvas, frame, index, frames.length);
 			const image = firstImage ?? (await decode(frame));
 			firstImage = undefined;
@@ -137,7 +139,8 @@ async function encode(frames: GifFrame[]): Promise<string> {
 			const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
 			const palette = quantize(data, 256);
 			encoder.writeFrame(applyPalette(data, palette), canvas.width, canvas.height, { palette, delay: layout.delay });
-		}
+		
+});
 		encoder.finish();
 	} finally {
 		firstImage?.close();

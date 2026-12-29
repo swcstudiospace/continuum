@@ -4,6 +4,8 @@
  */
 
 /** Highlight language → the extensions (or extension-less basenames) that select it. */
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+
 const LANGUAGES: Readonly<Record<string, readonly string[]>> = {
 	typescript: ["ts", "cts", "mts"],
 	tsx: ["tsx"],
@@ -127,9 +129,11 @@ const LANGUAGES: Readonly<Record<string, readonly string[]>> = {
 };
 
 const BY_EXTENSION = new Map<string, string>();
-for (const language in LANGUAGES) {
-	for (const extension of LANGUAGES[language]!) BY_EXTENSION.set(extension, language);
-}
+each(forInKeys(LANGUAGES), language => {
+	each(LANGUAGES[language]!, extension => {
+		BY_EXTENSION.set(extension, language);
+	});
+});
 
 /** The highlight language of `path` (`typescript`, `bash`, `dockerfile`), or undefined when unknown. */
 export function languageFromPath(path: string): string | undefined {

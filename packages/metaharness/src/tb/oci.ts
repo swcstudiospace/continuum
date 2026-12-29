@@ -5,6 +5,7 @@
  * commands do not inherit the image `Env`, so the runner re-applies both.
  */
 import type { GuestArch } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Runtime defaults of one image for one platform. */
 export interface ImageConfig {
@@ -64,7 +65,9 @@ function field(value: unknown, key: string): unknown {
 function bearerChallenge(header: string | null): Record<string, string> | null {
 	if (!header?.toLowerCase().startsWith("bearer ")) return null;
 	const params: Record<string, string> = {};
-	for (const match of header.slice(7).matchAll(/(\w+)="([^"]*)"/g)) params[match[1]] = match[2];
+	each(header.slice(7).matchAll(/(\w+)="([^"]*)"/g), match => {
+		params[match[1]] = match[2];
+	});
 	return params.realm ? params : null;
 }
 
@@ -131,11 +134,11 @@ export async function fetchImageConfig(image: string, arch: GuestArch): Promise<
 	const config = field(blob, "config");
 	const env: Record<string, string> = {};
 	const rawEnv = field(config, "Env");
-	for (const entry of Array.isArray(rawEnv) ? rawEnv : []) {
-		if (typeof entry !== "string") continue;
+	each(Array.isArray(rawEnv) ? rawEnv : [], entry => {
+		if (typeof entry !== "string") return;
 		const eq = entry.indexOf("=");
 		if (eq > 0) env[entry.slice(0, eq)] = entry.slice(eq + 1);
-	}
+	});
 	const workdir = field(config, "WorkingDir");
 	return { digest, env, workdir: typeof workdir === "string" && workdir.length > 0 ? workdir : "/" };
 }

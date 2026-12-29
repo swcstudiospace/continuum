@@ -5,6 +5,7 @@
 
 import type { ChartSeries } from "../charts/types";
 import { OTHER_COLOR, SERIES_COLORS } from "./colors";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Index of the last bucket starting at or before `timestamp`, or -1 before the
@@ -16,14 +17,20 @@ export function bucketAt(buckets: readonly number[], timestamp: number): number 
 	let lo = 0;
 	let hi = buckets.length - 1;
 	let found = -1;
-	while (lo <= hi) {
-		const mid = (lo + hi) >> 1;
-		if (buckets[mid] <= timestamp) {
-			found = mid;
-			lo = mid + 1;
-		} else {
-			hi = mid - 1;
-		}
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(lo <= hi)) return BREAK;
+			const mid = (lo + hi) >> 1;
+			if (buckets[mid] <= timestamp) {
+				found = mid;
+				lo = mid + 1;
+			} else {
+				hi = mid - 1;
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return found;
 }
@@ -39,10 +46,10 @@ export function densify<P extends { timestamp: number }>(
 	value: (point: P) => number,
 ): number[] {
 	const out = Array.from({ length: buckets.length }, () => 0);
-	for (const point of points) {
+	each(points, point => {
 		const i = bucketAt(buckets, point.timestamp);
 		if (i >= 0) out[i] += value(point);
-	}
+	});
 	return out;
 }
 
@@ -69,9 +76,9 @@ export function pivotSeries<P extends { timestamp: number }>(
 	opts: PivotOptions<P>,
 ): ChartSeries[] {
 	const byKey = new Map<string, number[]>();
-	for (const point of points) {
+	each(points, point => {
 		const i = bucketAt(opts.buckets, point.timestamp);
-		if (i < 0) continue;
+		if (i < 0) return;
 		const key = opts.key(point);
 		let values = byKey.get(key);
 		if (!values) {
@@ -79,7 +86,7 @@ export function pivotSeries<P extends { timestamp: number }>(
 			byKey.set(key, values);
 		}
 		values[i] += opts.value(point);
-	}
+	});
 
 	const ranked = [...byKey.entries()]
 		.map(([key, values]) => ({ key, values, total: values.reduce((sum, v) => sum + v, 0) }))
@@ -97,7 +104,18 @@ export function pivotSeries<P extends { timestamp: number }>(
 	}));
 	if (tail.length > 0) {
 		const other = Array.from({ length: opts.buckets.length }, () => 0);
-		for (const entry of tail) for (let i = 0; i < other.length; i++) other[i] += entry.values[i];
+		each(tail, entry => {
+			{
+				let i = 0;
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!(i < other.length)) return BREAK;
+					other[i] += entry.values[i];
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
+			}
+		});
 		series.push({ key: "__other__", label: `Other (${tail.length})`, color: OTHER_COLOR, values: other });
 	}
 	return series;

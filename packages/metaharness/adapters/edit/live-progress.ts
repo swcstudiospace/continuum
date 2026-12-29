@@ -111,13 +111,13 @@ export class LiveProgress {
 					.split("\n")
 					.filter(line => /^[-+@]/.test(line) && !/^(---|\+\+\+)/.test(line));
 				const maxLines = 40;
-				for (const line of changeLines.slice(0, maxLines)) {
+				changeLines.slice(0, maxLines).forEach(line => {
 					let color: string | undefined;
 					if (line.startsWith("@@")) color = ANSI.cyan;
 					else if (line.startsWith("-")) color = ANSI.red;
 					else if (line.startsWith("+")) color = ANSI.green;
 					this.#log(`    ${color ? this.#paint(color, line) : line}`);
-				}
+				});
 				if (changeLines.length > maxLines) {
 					this.#log(this.#paint(ANSI.dim, `    ... (${changeLines.length - maxLines} more change lines)`));
 				}
@@ -126,7 +126,7 @@ export class LiveProgress {
 
 		if (result?.editFailures && result.editFailures.length > 0) {
 			this.#flushLine();
-			for (const [i, failure] of result.editFailures.entries()) {
+			result.editFailures.forEach((failure, i) => {
 				const args = (failure.args ?? {}) as Record<string, unknown>;
 				const target =
 					typeof args.path === "string" ? args.path : typeof args.file === "string" ? args.file : undefined;
@@ -142,7 +142,7 @@ export class LiveProgress {
 					const clippedRaw = rawLine.length > 240 ? `${rawLine.slice(0, 237)}...` : rawLine;
 					this.#log(`    ${this.#paint(ANSI.dim, "raw")} ${clippedRaw}`);
 				}
-			}
+			});
 		}
 
 		if (!this.#isTty) {

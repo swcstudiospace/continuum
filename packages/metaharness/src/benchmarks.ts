@@ -5,6 +5,7 @@ import { conversationDumpRelativePath } from "../adapters/edit/dump-path";
 import type { ScopeResult } from "../adapters/scope/result";
 import { aggregate, readJobResult, readTrials } from "./runner";
 import type { BenchmarkKind } from "./store";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Describes a benchmark metric so storage and UI do not hard-code benchmark semantics. */
 export interface MetricDefinition {
@@ -177,8 +178,8 @@ function readEditSnapshot(jobDir: string): BenchmarkSnapshot {
 	const traces: BenchmarkTrace[] = [];
 	let tokIn = 0;
 	let tokOut = 0;
-	for (const task of result.tasks) {
-		for (const run of task.runs) {
+	each(result.tasks, task => {
+		each(task.runs, run => {
 			tokIn += run.tokens.input;
 			tokOut += run.tokens.output;
 			const runNumber = run.runIndex + 1;
@@ -192,8 +193,8 @@ function readEditSnapshot(jobDir: string): BenchmarkSnapshot {
 				detail: JSON.stringify({ name: task.name, error: run.error ?? null, tools: run.toolCalls ?? null }),
 				tracePath: path.join("result.dump", conversationDumpRelativePath(task.id, runNumber)),
 			});
-		}
-	}
+		});
+	});
 	const pass = traces.filter(trace => trace.status === "pass").length;
 	const error = traces.filter(trace => trace.status === "error").length;
 	return {

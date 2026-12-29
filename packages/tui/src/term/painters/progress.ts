@@ -7,6 +7,7 @@ import type { TspProgressProps, TspTone } from "@oh-my-pi/pi-wire";
 import { definePainter, type PaintContext } from "../paint";
 import { lineBlock } from "./badge";
 import { styledText } from "./layout";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Widest track a bar takes. */
 export const MAX_TRACK = 24;
@@ -32,8 +33,19 @@ definePainter("progress", (node, cx) => {
 		const span = cells + SLIDER;
 		const at = cx.reduceMotion ? 0 : (Math.floor(cx.now() / SLIDE_MS) % span) - SLIDER;
 		let out = "";
-		for (let i = 0; i < cells; i++)
-			out += i >= at && i < at + SLIDER ? cx.theme.style(tone, FILL) : cx.theme.style("dim", EMPTY);
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < cells)) return BREAK;
+				out += i >= at && i < at + SLIDER ? cx.theme.style(tone, FILL) : cx.theme.style("dim", EMPTY);
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 		bar = out;
 	} else bar = track(cx, cells, props.value, tone);
 	const parts = [bar, percent && cx.theme.style("muted", percent), label].filter(Boolean);

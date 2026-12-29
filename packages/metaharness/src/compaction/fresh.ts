@@ -21,6 +21,15 @@
  */
 import { prompt } from "@oh-my-pi/pi-utils";
 import pointerPrompt from "./prompts/fresh-pointer.md" with { type: "text" };
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Where the archive lives inside the task container (outside `/workspace`, so it is never packed). */
 export const HISTORY_DIR = "/home/agent/history";
@@ -155,13 +164,26 @@ export class FreshStart {
 
 		const kept: SessionEntry[] = [];
 		const archivedNow: SessionEntry[] = [];
-		for (let index = 0; index < groups.length; index++) {
-			const slimmed = slim.get(index);
-			if (slimmed) kept.push(...slimmed);
-			else archivedNow.push(...groups[index]!);
+		{
+			let cursor = 0;
+			const spin = (index: number, budget2: number): Break | undefined => {
+				if (!(index < groups.length)) return BREAK;
+				const slimmed = slim.get(index);
+				if (slimmed) kept.push(...slimmed);
+				else archivedNow.push(...groups[index]!);
+
+				if (budget2 === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget2 - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		this.#archived.push(...archivedNow);
-		for (const entry of archivedNow) this.#archiveFiles(entry);
+		each(archivedNow, entry => {
+			this.#archiveFiles(entry);
+		});
 
 		const files = new Map(this.#fileContents);
 		files.set(TRANSCRIPT, this.#renderTranscript());
@@ -204,10 +226,10 @@ export class FreshStart {
 			}),
 		];
 		let parentId: string | null = null;
-		for (const entry of chain) {
+		each(chain, entry => {
 			lines.push(JSON.stringify({ ...entry, parentId }));
 			parentId = entry.id ?? parentId;
-		}
+		});
 		return {
 			sessionFile: `${now.toISOString().replace(/[:.]/g, "-")}_${sessionId}.jsonl`,
 			sessionJsonl: `${lines.join("\n")}\n`,
@@ -232,8 +254,19 @@ export class FreshStart {
 		const slim = new Map<number, SessionEntry[]>();
 		if (!keep) return { selected, slim };
 		const candidates: number[] = [];
-		for (let index = 0; index < groups.length; index++) {
-			if (groups[index]![0]!.message?.role === "assistant") candidates.push(index);
+		{
+			let cursor2 = 0;
+			const spin2 = (index: number, budget3: number): Break | undefined => {
+				if (!(index < groups.length)) return BREAK;
+				if (groups[index]![0]!.message?.role === "assistant") candidates.push(index);
+
+				if (budget3 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget3 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		if (candidates.length === 0) return { selected, slim };
 		const slimmed = candidates.map(index => groups[index]!.map(entry => this.#slim(entry)));
@@ -257,12 +290,12 @@ export class FreshStart {
 			.filter(position => probabilities[position]! >= keep.minProbability)
 			.sort((a, b) => probabilities[b]! - probabilities[a]!);
 		let budget = keep.budgetChars;
-		for (const position of order) {
-			if (sizes[position]! > budget) continue;
+		each(order, position => {
+			if (sizes[position]! > budget) return;
 			budget -= sizes[position]!;
 			selected.add(candidates[position]!);
 			slim.set(candidates[position]!, slimmed[position]!);
-		}
+		});
 		return { selected, slim };
 	}
 
@@ -311,11 +344,28 @@ export class FreshStart {
 	#tailStart(items: SessionEntry[]): number {
 		let chars = 0;
 		let start = items.length;
-		for (let index = items.length - 1; index >= 0; index--) {
-			chars += entryChars([items[index]!]);
-			if (items[index]!.message?.role !== "assistant") continue;
-			if (chars > this.#options.tailChars && start < items.length) break;
-			start = index;
+		{
+			let cursor3 = items.length - 1;
+			const spin3 = (index: number, budget4: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				chars += entryChars([items[index]!]);
+				if (items[index]!.message?.role !== "assistant") {
+					if (budget4 === 0) {
+						cursor3 = index - 1;
+						return;
+					}
+					return spin3(index - 1, budget4 - 1);
+				}
+				if (chars > this.#options.tailChars && start < items.length) return BREAK;
+				start = index;
+
+				if (budget4 === 0) {
+					cursor3 = index - 1;
+					return;
+				}
+				return spin3(index - 1, budget4 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 		return start;
 	}
@@ -332,14 +382,14 @@ export class FreshStart {
 			return;
 		}
 		if (message.role !== "assistant" || typeof message.content === "string") return;
-		for (const block of message.content) {
-			if (block.type !== "toolCall" || !block.id || this.#files.has(`${entry.id}:${block.id}`)) continue;
+		each(message.content, block => {
+			if (block.type !== "toolCall" || !block.id || this.#files.has(`${entry.id}:${block.id}`)) return;
 			const args = JSON.stringify(block.arguments ?? {}, null, 2);
-			if (args.length <= INLINE_ARGS_CHARS) continue;
+			if (args.length <= INLINE_ARGS_CHARS) return;
 			const name = `tool-calls/${String(this.#files.size + 1).padStart(5, "0")}-${slug(block.name ?? "tool")}.json`;
 			this.#files.set(`${entry.id}:${block.id}`, name);
 			this.#fileContents.set(name, args);
-		}
+		});
 	}
 
 	#renderTranscript(): string {
@@ -350,11 +400,11 @@ export class FreshStart {
 			"",
 		];
 		let turn = 0;
-		for (const entry of this.#archived) {
+		each(this.#archived, entry => {
 			const message = entry.message;
 			if (!message) {
 				out.push("## Notice", "", textOf(entry.content), "");
-				continue;
+				return;
 			}
 			if (message.role === "user") {
 				out.push("## User", "", textOf(message.content), "");
@@ -363,11 +413,11 @@ export class FreshStart {
 				out.push(`## Assistant · turn ${turn}`, "");
 				if (typeof message.content === "string") {
 					out.push(message.content, "");
-					continue;
+					return;
 				}
-				for (const block of message.content) {
+				each(message.content, block => {
 					if (block.type === "text" && block.text?.trim()) out.push(block.text, "");
-					if (block.type !== "toolCall") continue;
+					if (block.type !== "toolCall") return;
 					const file = this.#files.get(`${entry.id}:${block.id}`);
 					out.push(
 						file
@@ -375,7 +425,7 @@ export class FreshStart {
 							: `**${block.name}**\n\`\`\`json\n${JSON.stringify(block.arguments ?? {}, null, 2)}\n\`\`\``,
 						"",
 					);
-				}
+				});
 			} else if (message.role === "toolResult") {
 				const file = this.#files.get(entry.id ?? "");
 				const lines = textOf(message.content).split("\n").length;
@@ -384,7 +434,7 @@ export class FreshStart {
 					"",
 				);
 			}
-		}
+		});
 		return out.join("\n");
 	}
 
@@ -392,34 +442,34 @@ export class FreshStart {
 	#renderIndex(): string {
 		const lines: string[] = [];
 		const errors = new Set<string>();
-		for (const entry of this.#archived) {
+		each(this.#archived, entry => {
 			if (entry.message?.role === "toolResult" && entry.message.isError && entry.message.toolCallId) {
 				errors.add(entry.message.toolCallId);
 			}
-		}
+		});
 		let turn = 0;
-		for (const entry of this.#archived) {
+		each(this.#archived, entry => {
 			const message = entry.message;
-			if (message?.role !== "assistant") continue;
+			if (message?.role !== "assistant") return;
 			turn++;
 			const parts: string[] = [];
 			if (typeof message.content === "string") {
 				parts.push(oneLine(message.content));
 			} else {
-				for (const block of message.content) {
+				each(message.content, block => {
 					if (block.type === "toolCall") {
 						parts.push(
 							`${block.name}(${oneLine(keyArgument(block.arguments))})${block.id && errors.has(block.id) ? " ✗" : ""}`,
 						);
 					}
-				}
+				});
 				if (parts.length === 0) {
 					const text = message.content.find(block => block.type === "text")?.text;
 					if (text) parts.push(oneLine(text));
 				}
 			}
 			lines.push(`- t${turn}: ${parts.join("; ")}`.slice(0, INDEX_LINE_CHARS));
-		}
+		});
 		return lines.join("\n");
 	}
 }
@@ -427,11 +477,11 @@ export class FreshStart {
 /** Split conversation items into turns: each assistant or user message starts a new group. */
 function groupTurns(items: SessionEntry[]): SessionEntry[][] {
 	const groups: SessionEntry[][] = [];
-	for (const entry of items) {
+	each(items, entry => {
 		const role = entry.message?.role;
 		if (role === "assistant" || role === "user" || groups.length === 0) groups.push([entry]);
 		else groups.at(-1)!.push(entry);
-	}
+	});
 	return groups;
 }
 
@@ -443,17 +493,30 @@ function groupTurns(items: SessionEntry[]): SessionEntry[][] {
 function closedPrefix(items: SessionEntry[]): SessionEntry[] {
 	const pending = new Set<string>();
 	let closed = 0;
-	for (let index = 0; index < items.length; index++) {
-		const message = items[index]!.message;
-		if (message?.role === "assistant") {
-			if (message.stopReason === "aborted" || message.stopReason === "error") break;
-			if (typeof message.content !== "string") {
-				for (const block of message.content) if (block.type === "toolCall" && block.id) pending.add(block.id);
+	{
+		let cursor4 = 0;
+		const spin4 = (index: number, budget5: number): Break | undefined => {
+			if (!(index < items.length)) return BREAK;
+			const message = items[index]!.message;
+			if (message?.role === "assistant") {
+				if (message.stopReason === "aborted" || message.stopReason === "error") return BREAK;
+				if (typeof message.content !== "string") {
+					each(message.content, block => {
+						if (block.type === "toolCall" && block.id) pending.add(block.id);
+					});
+				}
+			} else if (message?.role === "toolResult" && message.toolCallId) {
+				pending.delete(message.toolCallId);
 			}
-		} else if (message?.role === "toolResult" && message.toolCallId) {
-			pending.delete(message.toolCallId);
-		}
-		if (pending.size === 0) closed = index + 1;
+			if (pending.size === 0) closed = index + 1;
+
+			if (budget5 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget5 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 	return items.slice(0, closed);
 }
@@ -464,18 +527,18 @@ function closedPrefix(items: SessionEntry[]): SessionEntry[] {
  */
 function entryChars(entries: SessionEntry[]): number {
 	let chars = 0;
-	for (const entry of entries) {
+	each(entries, entry => {
 		const content = entry.message?.content ?? entry.content;
 		if (typeof content === "string") {
 			chars += content.length;
-			continue;
+			return;
 		}
-		if (!Array.isArray(content)) continue;
-		for (const block of content as (ContentBlock & { thinking?: string })[]) {
+		if (!Array.isArray(content)) return;
+		each(content as (ContentBlock & { thinking?: string })[], block => {
 			if (block.type === "toolCall") chars += JSON.stringify(block.arguments ?? {}).length;
 			else chars += (block.text ?? block.thinking ?? "").length;
-		}
-	}
+		});
+	});
 	return chars;
 }
 
@@ -489,21 +552,21 @@ function digestTurn(group: SessionEntry[]): string {
 /** Short summary of a turn: its tool calls (name and key argument), note, and first output line. */
 function briefTurn(group: SessionEntry[]): string {
 	const parts: string[] = [];
-	for (const entry of group) {
+	each(group, entry => {
 		const message = entry.message;
-		if (!message) continue;
+		if (!message) return;
 		if (message.role === "toolResult") {
 			const first = textOf(message.content).trim().split("\n", 1)[0] ?? "";
 			parts.push(`→ ${message.isError ? "error: " : ""}${oneLine(first)}`);
 		} else if (typeof message.content === "string") {
 			parts.push(oneLine(message.content));
 		} else {
-			for (const block of message.content) {
+			each(message.content, block => {
 				if (block.type === "text" && block.text?.trim()) parts.push(oneLine(block.text));
 				if (block.type === "toolCall") parts.push(`${block.name}(${oneLine(keyArgument(block.arguments))})`);
-			}
+			});
 		}
-	}
+	});
 	return parts.join(" ").slice(0, BRIEF_CHARS);
 }
 
@@ -516,11 +579,11 @@ function digestEntry(entry: SessionEntry): string {
 	if (message.role === "user") return `[user] ${clip(textOf(message.content), 1_000)}`;
 	if (typeof message.content === "string") return `[assistant] ${clip(message.content, 1_500)}`;
 	const parts: string[] = [];
-	for (const block of message.content) {
+	each(message.content, block => {
 		if (block.type === "text" && block.text?.trim()) parts.push(`[assistant] ${clip(block.text, 1_500)}`);
 		if (block.type === "toolCall")
 			parts.push(`[call ${block.name}] ${clip(JSON.stringify(block.arguments ?? {}), 1_500)}`);
-	}
+	});
 	return parts.join("\n");
 }
 
@@ -535,8 +598,14 @@ function clip(text: string, max: number): string {
 function keyArgument(args: unknown): string {
 	if (!args || typeof args !== "object") return "";
 	const record = args as Record<string, unknown>;
-	for (const key of ["path", "command", "pattern", "file", "query"]) {
-		if (typeof record[key] === "string") return record[key];
+	{
+		const walked = firstKernel(
+			["path", "command", "pattern", "file", "query"],
+			(key): Returned<string> | undefined => {
+				if (typeof record[key] === "string") return returning(record[key]);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return "";
 }

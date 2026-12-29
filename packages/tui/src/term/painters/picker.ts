@@ -33,6 +33,7 @@ import { formatKeyCaps, keyHintPlatform, keyStyleOf } from "../../theme/keys";
 import { padTo, spaces, truncate, visibleWidth, wrap } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type Hit, type PaintContext, type Painter } from "../paint";
 import { stack, styledText } from "./layout";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // ─── Term facts ─────────────────────────────────────────────────────────────
 
@@ -85,9 +86,15 @@ export function pickerTerm(node: UiNode): PickerTerm {
 /** The catalogue after `itemsAdd`/`itemsDel` patches, by id. */
 export function pickerItems(props: TspPickerProps): Map<string, TspPickerItem> {
 	const items = new Map<string, TspPickerItem>();
-	for (const item of props.items ?? []) items.set(item.id, item);
-	for (const item of props.itemsAdd ?? []) items.set(item.id, item);
-	for (const id of props.itemsDel ?? []) items.delete(id);
+	each(props.items ?? [], item => {
+		items.set(item.id, item);
+	});
+	each(props.itemsAdd ?? [], item => {
+		items.set(item.id, item);
+	});
+	each(props.itemsDel ?? [], id => {
+		items.delete(id);
+	});
 	return items;
 }
 
@@ -101,23 +108,23 @@ export function pickerEntries(props: TspPickerProps): PickerEntry[] {
 	const items = pickerItems(props);
 	if (!props.order) return [...items.values()].map(item => ({ kind: "item", item }));
 	const out: PickerEntry[] = [];
-	for (const entry of props.order) {
+	each(props.order, entry => {
 		if (typeof entry === "string") {
 			const item = items.get(entry);
 			if (item) out.push({ kind: "item", item });
 		} else out.push({ kind: "group", group: entry });
-	}
+	});
 	return out;
 }
 
 /** Item ids the keyboard moves through, in list order (disabled items included unless `skipDisabled`). */
 export function pickerNavIds(props: TspPickerProps, options?: { skipDisabled?: boolean }): string[] {
 	const ids: string[] = [];
-	for (const entry of pickerEntries(props)) {
-		if (entry.kind !== "item") continue;
-		if (options?.skipDisabled && entry.item.disabled) continue;
+	each(pickerEntries(props), entry => {
+		if (entry.kind !== "item") return;
+		if (options?.skipDisabled && entry.item.disabled) return;
 		ids.push(entry.item.id);
-	}
+	});
 	return ids;
 }
 
@@ -173,8 +180,19 @@ export function scrollbar(theme: Theme, total: number, start: number, visible: n
 	const range = Math.max(1, total - visible);
 	const top = Math.min(travel, Math.round((start * travel) / range));
 	const out: string[] = [];
-	for (let i = 0; i < height; i++)
-		out.push(i >= top && i < top + thumb ? theme.style("accent", "█") : theme.style("muted", "│"));
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < height)) return BREAK;
+			out.push(i >= top && i < top + thumb ? theme.style("accent", "█") : theme.style("muted", "│"));
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
 	return out;
 }
 
@@ -216,7 +234,9 @@ export function plainText(content: TspText | undefined): string {
 	if (content === undefined) return "";
 	if (typeof content === "string") return content;
 	let out = "";
-	for (const span of content as readonly TspSpan[]) out += span.t;
+	each(content as readonly TspSpan[], span => {
+		out += span.t;
+	});
 	return out;
 }
 
@@ -225,10 +245,10 @@ export function styledSelected(theme: Theme, content: TspText | undefined, style
 	if (content === undefined) return "";
 	if (typeof content === "string") return style ? theme.style(style, content) : content;
 	let out = "";
-	for (const span of content as readonly TspSpan[]) {
+	each(content as readonly TspSpan[], span => {
 		const tokens = span.s ?? style;
 		out += tokens ? theme.style(tokens, span.t) : span.t;
-	}
+	});
 	return out;
 }
 
@@ -293,12 +313,12 @@ export function keyCapsFor(theme: Theme, keys: readonly string[]): string {
 /** Draw enabled picker action hints with keycaps in the theme's glyphs. */
 export function actionHintFor(theme: Theme, actions: readonly TspPickerAction[] | undefined): string {
 	const parts: string[] = [];
-	for (const action of actions ?? []) {
-		if (!action.keys || action.keys.length === 0 || action.disabled) continue;
+	each(actions ?? [], action => {
+		if (!action.keys || action.keys.length === 0 || action.disabled) return;
 		const keycaps = keyCapsFor(theme, action.keys);
 		const label = action.label.toLowerCase();
 		parts.push(keycaps === "" ? label : `${keycaps} ${label}`);
-	}
+	});
 	return parts.join(" · ");
 }
 
@@ -325,35 +345,46 @@ export function paintPickerList(node: UiNode, theme: Theme, width: number): { ro
 	const rowWidth = overflow ? width - 1 : width;
 	const bar = overflow ? scrollbar(theme, entries.length, start, visible, end - start) : undefined;
 	const current = new Set(props.current ?? []);
-	for (let i = start; i < end; i++) {
-		const entry = entries[i]!;
-		let row: string;
-		if (entry.kind === "group") {
-			row = truncate(theme.style("muted", plainText(entry.group.label)), rowWidth, theme.symbols.ellipsis);
-		} else {
-			const item = entry.item;
-			const selected = item.id === props.selected;
-			const text = term.rows?.[item.id];
-			if (text !== undefined) row = inlineRow(theme, { text, selected, width: rowWidth });
-			else if (term.layout === "inline") {
-				const label = plainText(item.label);
-				const parts: TspSpan[] = [{ t: flattenLine(label), ...(item.disabled ? { s: "dim" } : {}) }];
-				if (current.has(item.id)) parts.push({ t: " (current)", s: "muted" });
-				if (item.detail) parts.push({ t: `  ${flattenLine(plainText(item.detail))}`, s: "dim" });
-				row = inlineRow(theme, { text: parts, selected, width: rowWidth });
+	{
+		let cursor2 = start;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const entry = entries[i]!;
+			let row: string;
+			if (entry.kind === "group") {
+				row = truncate(theme.style("muted", plainText(entry.group.label)), rowWidth, theme.symbols.ellipsis);
 			} else {
-				const own = term.labels?.[item.id];
-				row = selectRow(theme, {
-					label: own ? own.label : plainText(item.label),
-					detail: own ? own.detail : plainText(item.detail),
-					selected,
-					width: rowWidth,
-					labelWidth: term.labelWidth,
-				});
+				const item = entry.item;
+				const selected = item.id === props.selected;
+				const text = term.rows?.[item.id];
+				if (text !== undefined) row = inlineRow(theme, { text, selected, width: rowWidth });
+				else if (term.layout === "inline") {
+					const label = plainText(item.label);
+					const parts: TspSpan[] = [{ t: flattenLine(label), ...(item.disabled ? { s: "dim" } : {}) }];
+					if (current.has(item.id)) parts.push({ t: " (current)", s: "muted" });
+					if (item.detail) parts.push({ t: `  ${flattenLine(plainText(item.detail))}`, s: "dim" });
+					row = inlineRow(theme, { text: parts, selected, width: rowWidth });
+				} else {
+					const own = term.labels?.[item.id];
+					row = selectRow(theme, {
+						label: own ? own.label : plainText(item.label),
+						detail: own ? own.detail : plainText(item.detail),
+						selected,
+						width: rowWidth,
+						labelWidth: term.labelWidth,
+					});
+				}
+				hits.push({ row: rows.length, col: 0, width, height: 1, node, item: item.id });
 			}
-			hits.push({ row: rows.length, col: 0, width, height: 1, node, item: item.id });
-		}
-		rows.push(bar ? `${padTo(row, rowWidth)}${bar[i - start]}` : row);
+			rows.push(bar ? `${padTo(row, rowWidth)}${bar[i - start]}` : row);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return { rows, hits };
 }
@@ -370,11 +401,11 @@ export function paintPickerFooter(node: UiNode, theme: Theme, width: number): st
 		if (term.hintWrap) rows.push(...wrap(text, width));
 		else rows.push(truncate(text, width, theme.symbols.ellipsis));
 	}
-	for (const note of term.notes ?? []) {
+	each(term.notes ?? [], note => {
 		const text = styledText(theme, note);
 		if (text.length === 0) rows.push("");
 		else rows.push(...wrap(text, width));
-	}
+	});
 	return rows;
 }
 
@@ -410,12 +441,16 @@ export function paintPickerSheet(node: UiNode, cx: PaintContext): Block {
 	const inner = width - 4;
 	const body: string[] = [];
 	const hits: Hit[] = [];
-	for (const head of term.head ?? []) body.push(...wrap(styledText(theme, head), inner));
+	each(term.head ?? [], head => {
+		body.push(...wrap(styledText(theme, head), inner));
+	});
 	if (typeof props.query === "string" && term.search !== false) {
 		body.push(queryRow(theme, props.query, inner, props.placeholder));
 	}
 	const list = paintPickerList(node, theme, inner);
-	for (const hit of list.hits) hits.push({ ...hit, row: hit.row + body.length + 1, col: 2 });
+	each(list.hits, hit => {
+		hits.push({ ...hit, row: hit.row + body.length + 1, col: 2 });
+	});
 	body.push(...list.rows);
 	const children = node.children();
 	if (children.length > 0) {

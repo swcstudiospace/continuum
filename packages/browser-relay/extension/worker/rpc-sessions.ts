@@ -6,6 +6,7 @@ import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
 import { type FromNativeHost, NATIVE_HOST, type RpcSessionInfo, type ToNativeHost } from "../messages";
 import { connectChatRelay } from "./relay";
 import { SessionValue } from "./session-store";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long the native host may take to start omp before the open fails. */
 const READY_TIMEOUT_MS = 30_000;
@@ -54,11 +55,12 @@ export class RpcSessions {
 		this.#reconciled ??= this.#list.get().then(sessions => {
 			// Native ports die with the worker, and so do their hosts: a stored session without a port has exited.
 			let stale = false;
-			for (const session of sessions) {
-				if (session.exited || this.#live.has(session.sessionKey)) continue;
+			each(sessions, (session) => {
+				if (session.exited || this.#live.has(session.sessionKey)) return;
 				session.exited = { code: null, stderr: "the extension's service worker restarted" };
 				stale = true;
-			}
+			
+});
 			if (stale) void this.#list.save();
 			return sessions;
 		});
@@ -188,9 +190,10 @@ export class RpcSessions {
 		ping();
 		live.heartbeat = setInterval(ping, HEARTBEAT_INTERVAL_MS);
 		// Stop buttons and overlay clicks route a tab to its one session.
-		for (const other of sessions) {
+		each(sessions, (other) => {
 			if (!other.exited) other.tabIds = other.tabIds.filter(tabId => !info.tabIds.includes(tabId));
-		}
+		
+});
 		sessions.push(info);
 		void this.#list.save();
 		this.#changed(sessions);
@@ -251,12 +254,13 @@ export class RpcSessions {
 	}
 
 	#notify(sessionKey: string, line: string): void {
-		for (const listener of this.#lineListeners) {
+		each(this.#lineListeners, (listener) => {
 			try {
 				listener(sessionKey, line);
 			} catch {
 				// One listener's failure must not starve the others.
 			}
-		}
+		
+});
 	}
 }

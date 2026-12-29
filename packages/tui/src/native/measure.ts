@@ -7,6 +7,7 @@
  */
 import type { TspExtent, TspText, TspTreeNode } from "@oh-my-pi/pi-wire";
 import { jsonLines } from "../term/painters/json";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A described node as the estimator reads it: its kind, the props last sent and its wire children. */
 export interface Measured {
@@ -37,16 +38,18 @@ function measure(node: Measured, cols: number, cap: number, depth: number): numb
 
 function sum(children: readonly Measured[], cols: number, cap: number, depth: number): number {
 	let rows = 0;
-	for (const child of children) {
-		if (rows >= cap) break;
+	first(children, child => {
+		if (rows >= cap) return BREAK;
 		rows += measure(child, cols, cap - rows, depth + 1);
-	}
+	});
 	return rows;
 }
 
 function tallest(children: readonly Measured[], cols: number, cap: number, depth: number): number {
 	let rows = 0;
-	for (const child of children) rows = Math.max(rows, measure(child, cols, cap, depth + 1));
+	each(children, child => {
+		rows = Math.max(rows, measure(child, cols, cap, depth + 1));
+	});
 	return rows;
 }
 
@@ -55,12 +58,18 @@ function textRows(text: unknown, wrap: boolean, cols: number, cap: number): numb
 	if (typeof text !== "string" || text === "") return 0;
 	let rows = 0;
 	let start = 0;
-	while (rows < cap) {
-		const end = text.indexOf("\n", start);
-		const line = end === -1 ? text.slice(start) : text.slice(start, end);
-		rows += wrap ? Math.max(1, Math.ceil(Bun.stringWidth(line) / cols)) : 1;
-		if (end === -1) break;
-		start = end + 1;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(rows < cap)) return BREAK;
+			const end = text.indexOf("\n", start);
+			const line = end === -1 ? text.slice(start) : text.slice(start, end);
+			rows += wrap ? Math.max(1, Math.ceil(Bun.stringWidth(line) / cols)) : 1;
+			if (end === -1) return BREAK;
+			start = end + 1;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return Math.min(rows, cap);
 }
@@ -117,9 +126,9 @@ function kindRows(
 			return Math.min(cap, jsonLines(p.value, { open: typeof p.open === "number" ? p.open : 0 }).lines.length);
 		case "checklist": {
 			let rows = 0;
-			for (const phase of (p.phases as readonly { collapsed?: boolean; items: readonly unknown[] }[] | undefined) ??
-				[])
+			each((p.phases as readonly { collapsed?: boolean; items: readonly unknown[] }[] | undefined) ?? [], phase => {
 				rows += 1 + (phase.collapsed ? 0 : phase.items.length);
+			});
 			return Math.min(cap, rows);
 		}
 		case "list": {
@@ -144,8 +153,9 @@ function kindRows(
 function spansText(spans: unknown): string | undefined {
 	if (!Array.isArray(spans)) return undefined;
 	let text = "";
-	for (const run of spans)
+	each(spans, run => {
 		if (run && typeof run === "object" && "t" in run && typeof run.t === "string") text += run.t;
+	});
 	return text;
 }
 
@@ -178,10 +188,10 @@ function linesExtent(extent: TspExtent | undefined): number | undefined {
 
 function treeRows(nodes: readonly TspTreeNode[] | undefined, cap: number): number {
 	let rows = 0;
-	for (const node of nodes ?? []) {
-		if (rows >= cap) break;
+	first(nodes ?? [], node => {
+		if (rows >= cap) return BREAK;
 		rows += 1;
 		if (node.open && node.children) rows += treeRows(node.children, cap - rows);
-	}
+	});
 	return Math.min(rows, cap);
 }

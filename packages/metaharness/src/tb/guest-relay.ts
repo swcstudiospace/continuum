@@ -16,7 +16,7 @@
  * - host → guest: `data {id, d}`, `end {id}`
  *
  * `d` is base64. When run as a script, this file must stay self-contained:
- * the guest has only this file and the omp binary.
+ * the guest has only this file and the omp binary, so it imports no package at runtime.
  */
 import type { Socket } from "bun";
 
@@ -31,14 +31,18 @@ export type RelayFrame =
 export function splitLines(onLine: (line: string) => void): (text: string) => void {
 	let buffer = "";
 	return text => {
-		buffer += text;
-		let newline = buffer.indexOf("\n");
-		while (newline !== -1) {
-			const line = buffer.slice(0, newline);
-			buffer = buffer.slice(newline + 1);
-			if (line.length > 0) onLine(line);
-			newline = buffer.indexOf("\n");
-		}
+		const lines = (buffer + text).split("\n");
+		buffer = lines.pop()!;
+		lines.forEach((line, index) => {
+			if (line.length === 0) return;
+			try {
+				onLine(line);
+			} catch (error) {
+				// The lines behind the failed one stay buffered for the next chunk.
+				buffer = [...lines.slice(index + 1), buffer].join("\n");
+				throw error;
+			}
+		});
 	};
 }
 
@@ -72,15 +76,17 @@ export class RelayConnection {
 	flush(): void {
 		const socket = this.#socket;
 		if (!socket) return;
-		while (this.#pending.length > 0) {
-			const chunk = this.#pending[0];
+		const blocked = this.#pending.findIndex((chunk, index) => {
 			const written = socket.write(chunk);
-			if (written < chunk.byteLength) {
-				this.#pending[0] = chunk.subarray(Math.max(written, 0));
-				return;
-			}
-			this.#pending.shift();
+			if (written >= chunk.byteLength) return false;
+			this.#pending[index] = chunk.subarray(Math.max(written, 0));
+			return true;
+		});
+		if (blocked !== -1) {
+			this.#pending.splice(0, blocked);
+			return;
 		}
+		this.#pending.length = 0;
 		if (this.#ending) socket.end();
 	}
 }
@@ -127,6 +133,12 @@ if (import.meta.main) {
 		}
 	});
 	const decoder = new TextDecoder();
-	for await (const chunk of Bun.stdin.stream()) onLine(decoder.decode(chunk, { stream: true }));
+	await Bun.stdin.stream().pipeTo(
+		new WritableStream({
+			write(chunk) {
+				onLine(decoder.decode(chunk, { stream: true }));
+			},
+		}),
+	);
 	process.exit(0);
 }

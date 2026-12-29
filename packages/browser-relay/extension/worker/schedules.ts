@@ -11,6 +11,7 @@ import {
 } from "../messages";
 import { composePrompt, tabContextBlock, tabViewport } from "../panel/tab-context";
 import { enqueueGroupOp, groupPanelTabs } from "./groups";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const ALARM_PREFIX = "omp-shortcut:";
 const NOTICE_PREFIX = "omp-shortcut-result:";
@@ -235,28 +236,32 @@ export function installSchedules(ctx: WorkerContext): void {
 			const due: Shortcut[] = [];
 			const desired = new Map<string, number>();
 			let changed = false;
-			for (const shortcut of shortcuts) {
+			each(shortcuts, (shortcut) => {
 				const last = edited.has(shortcut.id) ? undefined : shortcut.nextRunAt;
 				const plan = shortcut.schedule ? planSchedule(shortcut.schedule, now, last) : undefined;
 				if (plan?.due) due.push(shortcut);
 				const next = plan?.nextAt;
 				if (next !== undefined) desired.set(`${ALARM_PREFIX}${shortcut.id}`, next);
-				if (shortcut.nextRunAt === next) continue;
+				if (shortcut.nextRunAt === next) return;
 				changed = true;
 				if (next === undefined) delete shortcut.nextRunAt;
 				else shortcut.nextRunAt = next;
-			}
+			
+});
 			// Claim an overdue occurrence before starting its RPC session; subsequent wakes cannot duplicate it.
 			if (changed) await chrome.storage.local.set({ [SHORTCUTS_KEY]: shortcuts });
-			for (const shortcut of due) void run(shortcut).catch(report);
+			each(due, (shortcut) => { void run(shortcut).catch(report);
+});
 			const alarms = await chrome.alarms.getAll();
-			for (const alarm of alarms) {
-				if (!alarm.name.startsWith(ALARM_PREFIX)) continue;
+			await eachAsync(alarms, async (alarm) => {
+				if (!alarm.name.startsWith(ALARM_PREFIX)) return;
 				const when = desired.get(alarm.name);
 				if (when === undefined) await chrome.alarms.clear(alarm.name);
 				else if (when === alarm.scheduledTime) desired.delete(alarm.name);
-			}
-			for (const [name, when] of desired) await chrome.alarms.create(name, { when });
+			
+});
+			await eachAsync(desired, async ([name, when]) => { await chrome.alarms.create(name, { when });
+});
 		}).catch(report);
 	}
 

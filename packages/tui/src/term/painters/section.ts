@@ -9,6 +9,7 @@ import { truncate } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK } from "../paint";
 import { bodyRows, marker } from "./card";
 import { styledText } from "./layout";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 definePainter("section", (node, cx): Block => {
 	const props = node.props() as TspSectionProps & { tone?: TspTone };
@@ -23,7 +24,8 @@ definePainter("section", (node, cx): Block => {
 	}
 	if (props.collapsed) return { rows };
 	const indent = head ? 2 : 0;
-	for (const row of bodyRows(node, cx, cx.width - indent))
+	each(bodyRows(node, cx, cx.width - indent), row => {
 		rows.push(truncate(`${" ".repeat(indent)}${row}`, cx.width, ""));
+	});
 	return { rows };
 });

@@ -11,6 +11,7 @@ import { getSessionEntryDetail } from "../api";
 import { formatDurationMs, formatInteger } from "../data/formatters";
 import type { TraceSpan, TraceTrack } from "../types";
 import { Badge, Drawer, type DrawerProps, ErrorState, JsonBlock, KeyValues, Skeleton } from "../ui";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type TraceEntryLoader = (file: string, entryId: string, signal: AbortSignal) => Promise<{ entry: unknown }>;
 
@@ -57,12 +58,12 @@ function textBlocks(content: unknown): Array<{ kind: string; text: string }> {
 		return blocks;
 	}
 	if (!Array.isArray(content)) return blocks;
-	for (const block of content) {
-		if (!block || typeof block !== "object" || !("type" in block)) continue;
+	each(content, block => {
+		if (!block || typeof block !== "object" || !("type" in block)) return;
 		if ((block.type === "text" || block.type === "thinking") && "text" in block && typeof block.text === "string") {
 			blocks.push({ kind: String(block.type), text: block.text });
 		}
-	}
+	});
 	return blocks;
 }
 

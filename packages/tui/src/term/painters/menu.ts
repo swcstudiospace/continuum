@@ -10,6 +10,7 @@ import { spaces, truncate, visibleWidth } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type Hit } from "../paint";
 import "../widgets/menu";
 import { keycaps } from "./button";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A menu row that can be chosen. */
 export type MenuRow = Extract<TspMenuItem, { id: string }>;
@@ -65,24 +66,25 @@ definePainter("menu", (node, cx): Block => {
 	const inner = Math.max(1, cx.width - 4);
 	const border = (text: string): string => theme.fg("border", text);
 	rows.push(border(box.topLeft + box.horizontal.repeat(inner + 2) + box.topRight));
-	for (const item of props.items ?? []) {
+	each(props.items ?? [], item => {
 		if (item === "-") {
 			rows.push(border(box.teeRight + box.horizontal.repeat(inner + 2) + box.teeLeft));
-			continue;
+			return;
 		}
 		if (typeof item === "string" || "header" in item) {
 			const text = typeof item === "string" ? item : item.header;
 			rows.push(
 				`${border(box.vertical)} ${theme.fg("dim", truncate(text, inner, theme.symbols.ellipsis, true))} ${border(box.vertical)}`,
 			);
-			continue;
+			return;
 		}
 		const start = rows.length;
-		for (const line of rowText(theme, item, inner, item.id === props.active))
+		each(rowText(theme, item, inner, item.id === props.active), line => {
 			rows.push(`${border(box.vertical)} ${line} ${border(box.vertical)}`);
+		});
 		if (!item.disabled)
 			hits.push({ row: start, col: 0, width: cx.width, height: rows.length - start, node, item: item.id });
-	}
+	});
 	rows.push(border(box.bottomLeft + box.horizontal.repeat(inner + 2) + box.bottomRight));
 	// Narrower than the box itself: cut every row to the width.
 	return { rows: cx.width < 5 ? rows.map(row => truncate(row, cx.width, "")) : rows, hits };

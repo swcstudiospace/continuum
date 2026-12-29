@@ -8,12 +8,28 @@
  */
 import { UiNode } from "./node";
 import { type Accessor, structural } from "./reactive";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type Part = UiNode | Accessor<readonly UiNode[]>;
 
 function sameNodes(a: readonly UiNode[], b: readonly UiNode[]): boolean {
 	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < a.length)) return BREAK;
+			if (a[i] !== b[i]) return returning(false);
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return true;
 }
 
@@ -30,7 +46,9 @@ function collect(value: unknown, out: Part[]): boolean {
 	if (value === undefined || value === null || value === "" || typeof value === "boolean") return false;
 	if (Array.isArray(value)) {
 		let dynamic = false;
-		for (const item of value) dynamic = collect(item, out) || dynamic;
+		each(value, item => {
+			dynamic = collect(item, out) || dynamic;
+		});
 		return dynamic;
 	}
 	if (value instanceof UiNode) {
@@ -59,10 +77,10 @@ function collect(value: unknown, out: Part[]): boolean {
 function flatten(value: unknown, out: UiNode[]): void {
 	const parts: Part[] = [];
 	collect(value, parts);
-	for (const part of parts) {
+	each(parts, part => {
 		if (part instanceof UiNode) out.push(part);
 		else out.push(...part());
-	}
+	});
 }
 
 /** A parent's children as an accessor; the list keeps its identity while no region changed. */
@@ -74,10 +92,10 @@ export function resolveChildren(children: unknown): Accessor<readonly UiNode[]> 
 	}
 	return structural(() => {
 		const out: UiNode[] = [];
-		for (const part of parts) {
+		each(parts, part => {
 			if (part instanceof UiNode) out.push(part);
 			else out.push(...part());
-		}
+		});
 		return out;
 	}, SAME_NODES);
 }

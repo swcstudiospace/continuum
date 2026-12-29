@@ -12,6 +12,7 @@ import type { Theme } from "../../theme/contract";
 import { padTo, truncate, visibleWidth } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type Hit } from "../paint";
 import { styledText } from "./layout";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The one-row line of an item at `width`. */
 export function itemLine(theme: Theme, props: TspItemProps & { tone?: TspTone }, width: number): string {
@@ -58,15 +59,26 @@ definePainter("list", (node, cx): Block => {
 	const rows: string[] = [];
 	const hits: Hit[] = [];
 	const inner = Math.max(0, cx.width - 2);
-	for (const item of shown) {
+	each(shown, item => {
 		const key = item.key();
 		const selected = selectable && key !== undefined && key === props.selected;
 		const marker = selectable ? (selected ? theme.style("accent", "❯") : " ") : theme.style("dim", "•");
 		const block = cx.paint(item, inner);
 		const start = rows.length;
-		for (let r = 0; r < block.rows.length; r++) {
-			const row = block.rows[r]!;
-			rows.push(`${r === 0 ? marker : " "} ${selected ? theme.style("strong", row) : row}`);
+		{
+			let cursor = 0;
+			const spin = (r: number, budget: number): Break | undefined => {
+				if (!(r < block.rows.length)) return BREAK;
+				const row = block.rows[r]!;
+				rows.push(`${r === 0 ? marker : " "} ${selected ? theme.style("strong", row) : row}`);
+
+				if (budget === 0) {
+					cursor = r + 1;
+					return;
+				}
+				return spin(r + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		if (block.rows.length > 0)
 			hits.push({
@@ -77,7 +89,7 @@ definePainter("list", (node, cx): Block => {
 				node: node as UiNode,
 				item: key,
 			});
-	}
+	});
 	const hidden = items.length - shown.length;
 	if (hidden > 0) rows.push(truncate(theme.style("muted", `${theme.symbols.ellipsis} ${hidden} more`), cx.width, ""));
 	return hits.length > 0 ? { rows, hits } : { rows };

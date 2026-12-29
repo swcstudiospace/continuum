@@ -23,6 +23,15 @@ import type { TerminalCapabilities } from "../contract";
 import { PLACEHOLDER_DIACRITICS } from "./diacritics";
 import { insideMultiplexer } from "../mux/detect";
 import { wrapPassthrough } from "../mux/tmux";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 type Multiplexer = TerminalCapabilities["multiplexer"];
 
@@ -46,10 +55,18 @@ function apc(control: string, payload?: string): string {
 function chunked(first: string, data: string, multiplexer: Multiplexer): string {
 	if (data.length <= KITTY_CHUNK_SIZE) return wrapPassthrough(apc(first, data), multiplexer);
 	let out = "";
-	for (let offset = 0; offset < data.length; offset += KITTY_CHUNK_SIZE) {
-		const more = offset + KITTY_CHUNK_SIZE < data.length ? 1 : 0;
-		const control = offset === 0 ? `${first},m=${more}` : `q=2,m=${more}`;
-		out += wrapPassthrough(apc(control, data.slice(offset, offset + KITTY_CHUNK_SIZE)), multiplexer);
+	{
+		let offset = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(offset < data.length)) return BREAK;
+			const more = offset + KITTY_CHUNK_SIZE < data.length ? 1 : 0;
+			const control = offset === 0 ? `${first},m=${more}` : `q=2,m=${more}`;
+			out += wrapPassthrough(apc(control, data.slice(offset, offset + KITTY_CHUNK_SIZE)), multiplexer);
+
+			offset += KITTY_CHUNK_SIZE;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return out;
 }
@@ -166,24 +183,35 @@ export function kittyPlacementRows(
 	const out: string[] = [];
 	const w = Math.max(1, Math.round(image.widthPx));
 	const h = Math.max(1, Math.round(image.heightPx));
-	for (let row = 0; row < rows; row++) {
-		const top = Math.floor((h * row) / rows);
-		const bottom = Math.floor((h * (row + 1)) / rows);
-		// More rows than pixel rows: repeat the nearest pixel row rather than placing an empty band.
-		const y = bottom > top ? top : Math.min(top, h - 1);
-		const band = Math.max(1, bottom - top);
-		out.push(
-			kittyPlace(
-				{
-					id: image.id,
-					placement: firstPlacement + row,
-					columns,
-					rows: 1,
-					source: { x: 0, y, w, h: band },
-				},
-				multiplexer,
-			),
-		);
+	{
+		let cursor = 0;
+		const spin2 = (row: number, budget2: number): Break | undefined => {
+			if (!(row < rows)) return BREAK;
+			const top = Math.floor((h * row) / rows);
+			const bottom = Math.floor((h * (row + 1)) / rows);
+			// More rows than pixel rows: repeat the nearest pixel row rather than placing an empty band.
+			const y = bottom > top ? top : Math.min(top, h - 1);
+			const band = Math.max(1, bottom - top);
+			out.push(
+				kittyPlace(
+					{
+						id: image.id,
+						placement: firstPlacement + row,
+						columns,
+						rows: 1,
+						source: { x: 0, y, w, h: band },
+					},
+					multiplexer,
+				),
+			);
+
+			if (budget2 === 0) {
+				cursor = row + 1;
+				return;
+			}
+			return spin2(row + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return out;
 }
@@ -213,13 +241,35 @@ export function kittyPlaceholderRows(place: KittyPlacement): string[] {
 		style += `\x1b[58:2::${pr}:${pg}:${pb}m`;
 	}
 	const out: string[] = [];
-	for (let row = 0; row < place.rows; row++) {
-		const rowMark = String.fromCodePoint(PLACEHOLDER_DIACRITICS[row]!);
-		let cells = "";
-		for (let col = 0; col < place.columns; col++) {
-			cells += KITTY_PLACEHOLDER + rowMark + String.fromCodePoint(PLACEHOLDER_DIACRITICS[col]!);
-		}
-		out.push(`${style}${cells}\x1b[39;59m`);
+	{
+		let cursor2 = 0;
+		const spin4 = (row: number, budget3: number): Break | undefined => {
+			if (!(row < place.rows)) return BREAK;
+			const rowMark = String.fromCodePoint(PLACEHOLDER_DIACRITICS[row]!);
+			let cells = "";
+			{
+				let cursor3 = 0;
+				const spin3 = (col: number, budget4: number): Break | undefined => {
+					if (!(col < place.columns)) return BREAK;
+					cells += KITTY_PLACEHOLDER + rowMark + String.fromCodePoint(PLACEHOLDER_DIACRITICS[col]!);
+
+					if (budget4 === 0) {
+						cursor3 = col + 1;
+						return;
+					}
+					return spin3(col + 1, budget4 - 1);
+				};
+				unfold(() => spin3(cursor3, 64));
+			}
+			out.push(`${style}${cells}\x1b[39;59m`);
+
+			if (budget3 === 0) {
+				cursor2 = row + 1;
+				return;
+			}
+			return spin4(row + 1, budget3 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
 	return out;
 }
@@ -244,28 +294,36 @@ export function kittyReferences(rows: readonly string[]): Map<number, Set<number
 		}
 		return placements;
 	};
-	for (const row of rows) {
-		if (row.includes("\x1b_Ga=p,")) for (const match of row.matchAll(DIRECT_PLACEMENT)) image(Number(match[1]));
-		if (!row.includes(KITTY_PLACEHOLDER)) continue;
+	each(rows, row => {
+		if (row.includes("\x1b_Ga=p,"))
+			each(row.matchAll(DIRECT_PLACEMENT), match => {
+				image(Number(match[1]));
+			});
+		if (!row.includes(KITTY_PLACEHOLDER)) return;
 		const pen: SgrColors = { fg: undefined, underline: undefined };
 		let at = 0;
-		for (;;) {
-			const cell = row.indexOf(KITTY_PLACEHOLDER, at);
-			if (cell < 0) break;
-			const csi = row.indexOf("\x1b[", at);
-			if (csi >= 0 && csi < cell) {
-				at = applySgr(row, csi + 2, pen);
-				continue;
-			}
-			if (pen.fg !== undefined) {
-				const placements = image(pen.fg);
-				if (pen.underline !== undefined) placements.add(pen.underline);
-			}
-			// Every cell up to the next escape shares this style.
-			if (csi < 0) break;
-			at = csi;
+		{
+			const spin5 = (budget5: number): Break | undefined => {
+				const cell = row.indexOf(KITTY_PLACEHOLDER, at);
+				if (cell < 0) return BREAK;
+				const csi = row.indexOf("\x1b[", at);
+				if (csi >= 0 && csi < cell) {
+					at = applySgr(row, csi + 2, pen);
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
+				if (pen.fg !== undefined) {
+					const placements = image(pen.fg);
+					if (pen.underline !== undefined) placements.add(pen.underline);
+				}
+				// Every cell up to the next escape shares this style.
+				if (csi < 0) return BREAK;
+				at = csi;
+
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
-	}
+	});
 	return drawn;
 }
 
@@ -278,37 +336,51 @@ interface SgrColors {
 /** Apply the CSI starting at `from` (after `ESC [`) to `pen` when it is an SGR; returns the index after it. */
 function applySgr(row: string, from: number, pen: SgrColors): number {
 	let end = from;
-	while (end < row.length) {
-		const code = row.charCodeAt(end);
-		if (code >= 0x40 && code <= 0x7e) break;
-		end++;
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(end < row.length)) return BREAK;
+			const code = row.charCodeAt(end);
+			if (code >= 0x40 && code <= 0x7e) return BREAK;
+			end++;
+
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	if (row[end] !== "m") return end + 1;
 	const params = row.slice(from, end).split(";");
-	for (let i = 0; i < params.length; i++) {
-		const param = params[i]!;
-		const sub = param.includes(":") ? param.split(":") : undefined;
-		const code = Number(sub ? sub[0] : param);
-		if (param === "" || code === 0) {
-			pen.fg = pen.underline = undefined;
-		} else if (code === 39) {
-			pen.fg = undefined;
-		} else if (code === 59) {
-			pen.underline = undefined;
-		} else if (code === 38 || code === 58) {
-			let color: number | undefined;
-			if (sub) {
-				// `38:2::r:g:b` (with a color-space slot) or `38:2:r:g:b`.
-				if (sub[1] === "2") color = rgbValue(sub.length >= 6 ? sub.slice(3, 6) : sub.slice(2, 5));
-			} else if (params[i + 1] === "2") {
-				color = rgbValue(params.slice(i + 2, i + 5));
-				i += 4;
-			} else if (params[i + 1] === "5") {
-				i += 2;
+	{
+		let i = 0;
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(i < params.length)) return BREAK;
+			const param = params[i]!;
+			const sub = param.includes(":") ? param.split(":") : undefined;
+			const code = Number(sub ? sub[0] : param);
+			if (param === "" || code === 0) {
+				pen.fg = pen.underline = undefined;
+			} else if (code === 39) {
+				pen.fg = undefined;
+			} else if (code === 59) {
+				pen.underline = undefined;
+			} else if (code === 38 || code === 58) {
+				let color: number | undefined;
+				if (sub) {
+					// `38:2::r:g:b` (with a color-space slot) or `38:2:r:g:b`.
+					if (sub[1] === "2") color = rgbValue(sub.length >= 6 ? sub.slice(3, 6) : sub.slice(2, 5));
+				} else if (params[i + 1] === "2") {
+					color = rgbValue(params.slice(i + 2, i + 5));
+					i += 4;
+				} else if (params[i + 1] === "5") {
+					i += 2;
+				}
+				if (code === 38) pen.fg = color;
+				else pen.underline = color;
 			}
-			if (code === 38) pen.fg = color;
-			else pen.underline = color;
-		}
+
+			i++;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return end + 1;
 }
@@ -316,10 +388,13 @@ function applySgr(row: string, from: number, pen: SgrColors): number {
 function rgbValue(parts: readonly string[]): number | undefined {
 	if (parts.length !== 3) return undefined;
 	let value = 0;
-	for (const part of parts) {
-		const byte = Number(part);
-		if (part === "" || !Number.isInteger(byte) || byte < 0 || byte > 255) return undefined;
-		value = (value << 8) | byte;
+	{
+		const walked = firstKernel(parts, (part): Returned<number | undefined> | undefined => {
+			const byte = Number(part);
+			if (part === "" || !Number.isInteger(byte) || byte < 0 || byte > 255) return returning(undefined);
+			value = (value << 8) | byte;
+		});
+		if (walked) return walked.value;
 	}
 	return value;
 }

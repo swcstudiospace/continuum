@@ -16,6 +16,7 @@ import type { TspMarkdownProps } from "@oh-my-pi/pi-wire";
 import { signal } from "../../reactive";
 import { renderMarkdownFrame, takeExtensionLinks } from "../../text/markdown";
 import { definePainter, EMPTY_BLOCK, type Hit } from "../paint";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const linkSchemes = signal<readonly string[]>([]);
 
@@ -60,7 +61,7 @@ definePainter("md", (node, cx) => {
 	if (schemes.length > 0) {
 		rows = frame.rows.map((line, row) => {
 			const taken = takeExtensionLinks(line);
-			for (const link of taken.links) {
+			each(taken.links, link => {
 				(hits ??= []).push({
 					row,
 					col: link.start,
@@ -69,7 +70,7 @@ definePainter("md", (node, cx) => {
 					node,
 					item: link.href,
 				});
-			}
+			});
 			return taken.row;
 		});
 	}

@@ -4,6 +4,7 @@ import type { SpotlightDashboardStats, SpotlightSizeBin, SpotlightStepCell, Spot
 import { Card } from "../ui";
 import { MoreTools } from "./chips";
 import { foldTools, formatInterval, formatShare, SIZE_BINS, toolIcon, toolsBySaving } from "./meta";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Under this many cuts a cell's share swings on a handful of fetch-backs: it renders dimmed. */
 const THIN_CUTS = 10;
@@ -28,8 +29,8 @@ interface StepRow {
 /** Steps of one tool, the biggest saving first and `other` last. */
 function stepRows(cells: readonly SpotlightStepCell[], tool: SpotlightTool): StepRow[] {
 	const rows = new Map<string, StepRow>();
-	for (const cell of cells) {
-		if (cell.tool !== tool) continue;
+	each(cells, cell => {
+		if (cell.tool !== tool) return;
 		let row = rows.get(cell.steps);
 		if (row === undefined) {
 			row = { steps: cell.steps, bySize: new Map(), total: { cuts: 0, savedTokens: 0, excessTokens: 0 } };
@@ -39,7 +40,7 @@ function stepRows(cells: readonly SpotlightStepCell[], tool: SpotlightTool): Ste
 		row.total.cuts += cell.cuts;
 		row.total.savedTokens += cell.savedTokens;
 		row.total.excessTokens += cell.excessTokens;
-	}
+	});
 	return [...rows.values()].sort(
 		(a, b) => Number(a.steps === "other") - Number(b.steps === "other") || b.total.savedTokens - a.total.savedTokens,
 	);

@@ -7,6 +7,7 @@ import { createNativeJudge, judgeQuestions } from "@oh-my-pi/pi-ai/judgment";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import type { KeepScorer } from "./fresh";
 import keepQuestions from "./prompts/judge/compaction-keep.json" with { type: "json" };
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const CONCURRENCY = 16;
 const ATTEMPTS = 3;
@@ -25,21 +26,28 @@ export function jevKeepScorer(opts: { apiKey: string; model: string; log: (line:
 		let failures = 0;
 		let next = 0;
 		const worker = async (): Promise<void> => {
-			while (next < candidates.length) {
+			await unfoldAsync(async () => {
+				if (!(next < candidates.length)) return BREAK;
 				const index = next++;
 				const state = { task: context.task, recent: context.recent, turn: candidates[index]!.digest };
-				for (let attempt = 1; ; attempt++) {
-					try {
-						probabilities[index] = (await judge.judge({ state, questions })).answers.keep.noul;
-						break;
-					} catch (error) {
-						if (attempt < ATTEMPTS) continue;
-						failures++;
-						opts.log(`jev judgment failed: ${error instanceof Error ? error.message : String(error)}`);
-						break;
-					}
+				{
+					let attempt = 1;
+					await unfoldAsync(async () => {
+						try {
+							probabilities[index] = (await judge.judge({ state, questions })).answers.keep.noul;
+							return BREAK;
+						} catch (error) {
+							if (attempt < ATTEMPTS) {
+								attempt++;
+								return;
+							}
+							failures++;
+							opts.log(`jev judgment failed: ${error instanceof Error ? error.message : String(error)}`);
+							return BREAK;
+						}
+					});
 				}
-			}
+			});
 		};
 		await Promise.all(Array.from({ length: Math.min(CONCURRENCY, candidates.length) }, worker));
 		const likely = probabilities.filter(probability => probability >= 0.5).length;

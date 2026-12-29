@@ -1,6 +1,7 @@
 /** Cumulative row positions for the app-owned fullscreen transcript (separators belong to the block below). */
 import type { UiNode } from "../node";
 import { type Accessor, computed, createRoot, onCleanup, signal, untrack } from "../reactive";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface TranscriptEntry {
 	readonly node: UiNode;
@@ -27,7 +28,9 @@ export class TranscriptDocument {
 	entry(node: UiNode): TranscriptEntry | undefined {
 		if (!this.#byNode) {
 			this.#byNode = new Map();
-			for (const entry of this.#entries) this.#byNode.set(entry.node, entry);
+			each(this.#entries, entry => {
+				this.#byNode!.set(entry.node, entry);
+			});
 		}
 		return this.#byNode.get(node);
 	}
@@ -37,10 +40,16 @@ export class TranscriptDocument {
 		if (row < 0 || row >= this.rows) return undefined;
 		let lo = 0;
 		let hi = entries.length;
-		while (lo + 1 < hi) {
-			const mid = (lo + hi) >>> 1;
-			if (entries[mid]!.top <= row) lo = mid;
-			else hi = mid;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(lo + 1 < hi)) return BREAK;
+				const mid = (lo + hi) >>> 1;
+				if (entries[mid]!.top <= row) lo = mid;
+				else hi = mid;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return entries[lo];
 	}
@@ -94,9 +103,13 @@ export function transcriptIndex(
 		const slots = new Map<UiNode, NodeSlot>();
 		const chunks: ChunkNode[] = [];
 		onCleanup(() => {
-			for (const chunk of chunks) chunk.dispose();
+			each(chunks, chunk => {
+				chunk.dispose();
+			});
 			chunks.length = 0;
-			for (const slot of slots.values()) slot.dispose();
+			each(slots.values(), slot => {
+				slot.dispose();
+			});
 			slots.clear();
 		});
 
@@ -154,14 +167,25 @@ export function transcriptIndex(
 						const start = chunkIdx * CHUNK_SIZE;
 						const end = Math.min(nodes.length, start + CHUNK_SIZE);
 						let changed = false;
-						for (let i = start; i < end; i++) {
-							const slot = slots.get(nodes[i]!)!;
-							const h = slot.height();
-							const l = slot.lead();
-							if (h !== slot.lastHeight || l !== slot.lastLead) {
-								if (i < chunk.dirtyAt) chunk.dirtyAt = i;
-								changed = true;
-							}
+						{
+							let cursor = start;
+							const spin2 = (i: number, budget2: number): Break | undefined => {
+								if (!(i < end)) return BREAK;
+								const slot = slots.get(nodes[i]!)!;
+								const h = slot.height();
+								const l = slot.lead();
+								if (h !== slot.lastHeight || l !== slot.lastLead) {
+									if (i < chunk.dirtyAt) chunk.dirtyAt = i;
+									changed = true;
+								}
+
+								if (budget2 === 0) {
+									cursor = i + 1;
+									return;
+								}
+								return spin2(i + 1, budget2 - 1);
+							};
+							unfold(() => spin2(cursor, 64));
 						}
 						if (changed) chunk.rev++;
 						return chunk.rev;
@@ -175,39 +199,106 @@ export function transcriptIndex(
 				const next = main();
 				const len = Math.min(prevNodes.length, next.length);
 				let diffAt = 0;
-				while (diffAt < len && prevNodes[diffAt] === next[diffAt]) diffAt++;
+				{
+					const spin3 = (budget3: number): Break | undefined => {
+						if (!(diffAt < len && prevNodes[diffAt] === next[diffAt])) return BREAK;
+						diffAt++;
+						return budget3 === 0 ? undefined : spin3(budget3 - 1);
+					};
+					unfold(() => spin3(64));
+				}
 
 				if (diffAt < prevNodes.length || diffAt < next.length) {
 					if (diffAt < prevNodes.length) {
 						const keptTail = new Set<UiNode>();
-						for (let i = diffAt; i < next.length; i++) keptTail.add(next[i]!);
-						for (let i = diffAt; i < prevNodes.length; i++) {
-							const old = prevNodes[i]!;
-							if (!keptTail.has(old)) {
-								const oldSlot = slots.get(old);
-								if (oldSlot) {
-									oldSlot.dispose();
-									slots.delete(old);
+						{
+							let cursor2 = diffAt;
+							const spin4 = (i: number, budget4: number): Break | undefined => {
+								if (!(i < next.length)) return BREAK;
+								keptTail.add(next[i]!);
+								if (budget4 === 0) {
+									cursor2 = i + 1;
+									return;
 								}
-							}
+								return spin4(i + 1, budget4 - 1);
+							};
+							unfold(() => spin4(cursor2, 64));
+						}
+						{
+							let cursor3 = diffAt;
+							const spin5 = (i: number, budget5: number): Break | undefined => {
+								if (!(i < prevNodes.length)) return BREAK;
+								const old = prevNodes[i]!;
+								if (!keptTail.has(old)) {
+									const oldSlot = slots.get(old);
+									if (oldSlot) {
+										oldSlot.dispose();
+										slots.delete(old);
+									}
+								}
+
+								if (budget5 === 0) {
+									cursor3 = i + 1;
+									return;
+								}
+								return spin5(i + 1, budget5 - 1);
+							};
+							unfold(() => spin5(cursor3, 64));
 						}
 					}
-					for (let i = diffAt; i < next.length; i++) {
-						const node = next[i]!;
-						let slot = slots.get(node);
-						if (!slot) {
-							slot = createSlot(node, i);
-							slots.set(node, slot);
-						} else {
-							slot.index = i;
-						}
+					{
+						let cursor4 = diffAt;
+						const spin6 = (i: number, budget6: number): Break | undefined => {
+							if (!(i < next.length)) return BREAK;
+							const node = next[i]!;
+							let slot = slots.get(node);
+							if (!slot) {
+								slot = createSlot(node, i);
+								slots.set(node, slot);
+							} else {
+								slot.index = i;
+							}
+
+							if (budget6 === 0) {
+								cursor4 = i + 1;
+								return;
+							}
+							return spin6(i + 1, budget6 - 1);
+						};
+						unfold(() => spin6(cursor4, 64));
 					}
 					prevNodes = next;
 					const neededChunks = Math.ceil(next.length / CHUNK_SIZE);
-					while (chunks.length > neededChunks) chunks.pop()!.dispose();
-					while (chunks.length < neededChunks) chunks.push(createChunk(chunks.length));
+					{
+						const spin7 = (budget7: number): Break | undefined => {
+							if (!(chunks.length > neededChunks)) return BREAK;
+							chunks.pop()!.dispose();
+							return budget7 === 0 ? undefined : spin7(budget7 - 1);
+						};
+						unfold(() => spin7(64));
+					}
+					{
+						const spin8 = (budget8: number): Break | undefined => {
+							if (!(chunks.length < neededChunks)) return BREAK;
+							chunks.push(createChunk(chunks.length));
+							return budget8 === 0 ? undefined : spin8(budget8 - 1);
+						};
+						unfold(() => spin8(64));
+					}
 					const firstAffectedChunk = Math.floor(diffAt / CHUNK_SIZE);
-					for (let c = firstAffectedChunk; c < chunks.length; c++) chunks[c]!.bump();
+					{
+						let cursor5 = firstAffectedChunk;
+						const spin9 = (c: number, budget9: number): Break | undefined => {
+							if (!(c < chunks.length)) return BREAK;
+							chunks[c]!.bump();
+							if (budget9 === 0) {
+								cursor5 = c + 1;
+								return;
+							}
+							return spin9(c + 1, budget9 - 1);
+						};
+						unfold(() => spin9(cursor5, 64));
+					}
 					if (diffAt < dirtyFrom) dirtyFrom = diffAt;
 				}
 				return next;
@@ -218,54 +309,105 @@ export function transcriptIndex(
 		const read = computed(
 			() => {
 				const nodes = syncMain();
-				for (let c = 0; c < chunks.length; c++) {
-					const chunk = chunks[c]!;
-					chunk.check();
-					if (chunk.dirtyAt < dirtyFrom) dirtyFrom = chunk.dirtyAt;
+				{
+					let cursor6 = 0;
+					const spin10 = (c: number, budget10: number): Break | undefined => {
+						if (!(c < chunks.length)) return BREAK;
+						const chunk = chunks[c]!;
+						chunk.check();
+						if (chunk.dirtyAt < dirtyFrom) dirtyFrom = chunk.dirtyAt;
+
+						if (budget10 === 0) {
+							cursor6 = c + 1;
+							return;
+						}
+						return spin10(c + 1, budget10 - 1);
+					};
+					unfold(() => spin10(cursor6, 64));
 				}
 				if (dirtyFrom < Number.POSITIVE_INFINITY) {
 					const from = dirtyFrom;
 					dirtyFrom = Number.POSITIVE_INFINITY;
 					const firstAffectedChunk = Math.floor(from / CHUNK_SIZE);
-					for (let c = firstAffectedChunk; c < chunks.length; c++) {
-						chunks[c]!.dirtyAt = Number.POSITIVE_INFINITY;
+					{
+						let c = firstAffectedChunk;
+						const spin11 = (budget11: number): Break | undefined => {
+							if (!(c < chunks.length)) return BREAK;
+							chunks[c]!.dirtyAt = Number.POSITIVE_INFINITY;
+
+							c++;
+							return budget11 === 0 ? undefined : spin11(budget11 - 1);
+						};
+						unfold(() => spin11(64));
 					}
-					while (entries.length > 0 && entries[entries.length - 1]!.index >= from) entries.pop();
+					{
+						const spin12 = (budget12: number): Break | undefined => {
+							if (!(entries.length > 0 && entries[entries.length - 1]!.index >= from)) return BREAK;
+							entries.pop();
+							return budget12 === 0 ? undefined : spin12(budget12 - 1);
+						};
+						unfold(() => spin12(64));
+					}
 					const lastEntry = entries.length > 0 ? entries[entries.length - 1] : undefined;
 					let top = lastEntry ? lastEntry.top + lastEntry.size : 0;
 					let above = lastEntry?.node;
 					let leadResetFrom = Number.POSITIVE_INFINITY;
-					for (let i = from; i < nodes.length; i++) {
-						const node = nodes[i]!;
-						const slot = slots.get(node)!;
-						const count = untrack(slot.height);
-						slot.lastHeight = count;
-						if (count === 0) {
-							if (slot.lastAbove !== undefined) {
-								slot.resetLead(undefined);
+					{
+						let cursor7 = from;
+						const spin13 = (i: number, budget13: number): Break | undefined => {
+							if (!(i < nodes.length)) return BREAK;
+							const node = nodes[i]!;
+							const slot = slots.get(node)!;
+							const count = untrack(slot.height);
+							slot.lastHeight = count;
+							if (count === 0) {
+								if (slot.lastAbove !== undefined) {
+									slot.resetLead(undefined);
+									if (i < leadResetFrom) leadResetFrom = i;
+								}
+								slot.lastLead = 0;
+								{
+									if (budget13 === 0) {
+										cursor7 = i + 1;
+										return;
+									}
+									return spin13(i + 1, budget13 - 1);
+								}
+							}
+							if (slot.lastAbove !== above) {
+								slot.resetLead(above);
 								if (i < leadResetFrom) leadResetFrom = i;
 							}
-							slot.lastLead = 0;
-							continue;
-						}
-						if (slot.lastAbove !== above) {
-							slot.resetLead(above);
-							if (i < leadResetFrom) leadResetFrom = i;
-						}
-						const lead = untrack(slot.lead);
-						slot.lastLead = lead;
-						entries.push({ node, top, lead, index: i, size: count + lead });
-						top += lead + count;
-						above = node;
+							const lead = untrack(slot.lead);
+							slot.lastLead = lead;
+							entries.push({ node, top, lead, index: i, size: count + lead });
+							top += lead + count;
+							above = node;
+
+							if (budget13 === 0) {
+								cursor7 = i + 1;
+								return;
+							}
+							return spin13(i + 1, budget13 - 1);
+						};
+						unfold(() => spin13(cursor7, 64));
 					}
 					rows = top;
 					if (leadResetFrom < Number.POSITIVE_INFINITY) {
 						const firstResetChunk = Math.floor(leadResetFrom / CHUNK_SIZE);
-						for (let c = firstResetChunk; c < chunks.length; c++) {
-							chunks[c]!.dispose();
-							const rebuilt = createChunk(c);
-							chunks[c] = rebuilt;
-							rebuilt.check();
+						{
+							let c = firstResetChunk;
+							const spin14 = (budget14: number): Break | undefined => {
+								if (!(c < chunks.length)) return BREAK;
+								chunks[c]!.dispose();
+								const rebuilt = createChunk(c);
+								chunks[c] = rebuilt;
+								rebuilt.check();
+
+								c++;
+								return budget14 === 0 ? undefined : spin14(budget14 - 1);
+							};
+							unfold(() => spin14(64));
 						}
 					}
 				}

@@ -4,6 +4,8 @@
  */
 
 /** A point in viewport CSS pixels. */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface Point {
 	x: number;
 	y: number;
@@ -74,7 +76,10 @@ export function planTrip(from: Point, to: Point): Trip {
 	const side = dx * TRIP.elbow.y - dy * TRIP.elbow.x > 0 ? -1 : 1;
 	const arc = side * Math.min(TRIP.arc * distance, TRIP.arcMaxPx);
 	const points: Point[] = [];
-	for (let i = 0; i <= TRIP.steps; i++) {
+	{
+let cursor = 0;
+const spin = (i: number, budget: number): Break | undefined => {
+if (!(i <= TRIP.steps)) return BREAK;
 		const s = i / TRIP.steps;
 		const correction = overshoot * minimumJerk((s - TRIP.fixStarts) / (1 - TRIP.fixStarts));
 		// Progress along the straight line, 1 at the target and slightly past it around `mainEnds`.
@@ -82,7 +87,15 @@ export function planTrip(from: Point, to: Point): Trip {
 		// Sideways offset as a fraction of the distance, along the line's normal.
 		const across = (arc * Math.sin(Math.PI * Math.max(0, Math.min(1, along)))) / distance;
 		points.push({ x: from.x + dx * along - dy * across, y: from.y + dy * along + dx * across });
-	}
+	
+if (budget === 0) {
+cursor = i + 1;
+return;
+}
+return spin(i + 1, budget - 1);
+};
+unfold(() => spin(cursor, 64));
+}
 	points[TRIP.steps] = { x: to.x, y: to.y };
 	return { durationMs, points, leanDeg: leanAngles(points, durationMs) };
 }

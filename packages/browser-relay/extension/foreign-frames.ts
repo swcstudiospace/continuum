@@ -12,6 +12,7 @@
  */
 
 import { FOREIGN_FRAME_REFUSAL, type HiddenFrame } from "../../coding-agent/src/tools/browser/relay/protocol";
+import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Waits before each retry: the emptied frames have to commit their blank document first. */
 const RETRY_DELAYS_MS = [50, 100, 200, 400];
@@ -45,9 +46,11 @@ interface PageDom {
 
 /** Run a `chrome.debugger` request on `tabId`, emptying other extensions' frames whenever Chrome refuses it for one. */
 export async function pastForeignFrames<T>(tabId: number, request: () => Promise<T>): Promise<T> {
-	for (let attempt = 0; ; attempt++) {
+	{
+let attempt = 0;
+return (await unfoldAsync(async (): Promise<Returned<T> | undefined> => {
 		try {
-			return await request();
+			return returning(await request());
 		} catch (error) {
 			// A vendor may re-show its menu meanwhile, so every refusal sweeps again.
 			if (
@@ -60,7 +63,10 @@ export async function pastForeignFrames<T>(tabId: number, request: () => Promise
 		const { promise, resolve } = Promise.withResolvers<void>();
 		setTimeout(resolve, RETRY_DELAYS_MS[attempt]);
 		await promise;
-	}
+	
+attempt++;
+})).value;
+}
 }
 
 function sweep(tabId: number): Promise<number> {
@@ -119,12 +125,16 @@ async function reportEmptied(tabId: number, srcsByFrame: Map<number, string[]>):
 								const reader = response.body?.getReader();
 								const decoder = new TextDecoder();
 								let head = "";
-								for (let read = 0; reader && read < maxBytes && !/<\/title>/i.test(head); ) {
+								let read = 0;
+								const pull = async (): Promise<void> => {
+									if (!reader || read >= maxBytes || /<\/title>/i.test(head)) return;
 									const chunk = await reader.read();
-									if (chunk.done) break;
+									if (chunk.done) return;
 									read += chunk.value.byteLength;
 									head += decoder.decode(chunk.value, { stream: true });
-								}
+									return pull();
+								};
+								await pull();
 								void reader?.cancel().catch(() => {});
 								const title = /<title[^>]*>([^<]*)<\/title>/i.exec(head.slice(0, maxBytes))?.[1]?.trim();
 								return { url: response.url, title };
@@ -137,18 +147,20 @@ async function reportEmptied(tabId: number, srcsByFrame: Map<number, string[]>):
 		),
 	);
 	const frames = new Map<string, HiddenFrame>();
-	for (const probe of probes) {
-		if (probe.status === "rejected") continue;
-		for (const loaded of probe.value.flatMap(({ result }) => result ?? [])) {
-			if (!loaded?.url.startsWith("chrome-extension://")) continue;
+	each(probes, (probe) => {
+		if (probe.status === "rejected") return;
+		each(probe.value.flatMap(({ result }) => result ?? []), (loaded) => {
+			if (!loaded?.url.startsWith("chrome-extension://")) return;
 			const { host: extensionId, pathname } = new URL(loaded.url);
 			// The relay's own pages load in its own world without being exposed; it never hides them.
-			if (!/^[a-p]{32}$/.test(extensionId) || extensionId === chrome.runtime.id) continue;
+			if (!/^[a-p]{32}$/.test(extensionId) || extensionId === chrome.runtime.id) return;
 			const path = pathname.slice(1, 1 + MAX_PATH_LENGTH);
 			const title = loaded.title?.slice(0, MAX_TITLE_LENGTH);
 			frames.set(`${extensionId}/${path}`, { extensionId, path, ...(title ? { title } : {}) });
-		}
-	}
+		
+});
+	
+});
 	if (frames.size > 0) reportHidden(tabId, [...frames.values()]);
 }
 
@@ -175,10 +187,19 @@ async function neutralizeForeignFrames(tabId: number): Promise<number> {
 				// origin, and so does every blank document it gives a child frame.
 				const originKey: string = "origin";
 				const opaquePage = Reflect.get(globalThis, originKey) === "null";
+				// Calls `step` until it returns false. The stack does not grow with the number of elements, only with
+				// shadow-root nesting, since `visit` recurses into each root.
+				const repeat = (step: () => boolean): void => {
+					const next = (): IteratorResult<number> =>
+						step() ? { done: false, value: 0 } : { done: true, value: 0 };
+					Array.from({ [Symbol.iterator]: () => ({ next }) });
+				};
 				const visit = (root: PageRoot) => {
 					// `NodeFilter.SHOW_ELEMENT`; the function is serialized, so it can't close over a module constant.
 					const walker = page.createTreeWalker(root, 1);
-					for (let element = walker.nextNode(); element; element = walker.nextNode()) {
+					repeat(() => {
+						const element = walker.nextNode();
+						if (!element) return false;
 						const tag = element.tagName.toUpperCase();
 						if (tag === "IFRAME" || tag === "FRAME") {
 							const src = element.getAttribute("src") ?? "";
@@ -221,7 +242,8 @@ async function neutralizeForeignFrames(tabId: number): Promise<number> {
 							// Not an HTML element.
 						}
 						if (shadow) visit(shadow);
-					}
+						return true;
+					});
 				};
 				visit(page);
 				return swept;
@@ -233,10 +255,11 @@ async function neutralizeForeignFrames(tabId: number): Promise<number> {
 	}
 	let found = 0;
 	const srcsByFrame = new Map<number, string[]>();
-	for (const { frameId, result } of results) {
+	each(results, ({ frameId, result }) => {
 		found += result?.found ?? 0;
 		if (result && result.emptied.length > 0) srcsByFrame.set(frameId, result.emptied);
-	}
+	
+});
 	// A report that fails is dropped; the sweep never waits on it.
 	if (srcsByFrame.size > 0) void reportEmptied(tabId, srcsByFrame).catch(() => {});
 	return found;

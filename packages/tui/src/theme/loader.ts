@@ -11,6 +11,7 @@ import DEFAULTS from "./data/defaults.json" with { type: "json" };
 import LIGHT from "./data/light.json" with { type: "json" };
 import { type ThemeJson, validateThemeJson } from "./schema";
 import { createTheme, type ResolvedTheme, type ThemeOptions } from "./theme";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const BUILTIN_THEMES: Readonly<Record<string, ThemeJson>> = {
 	dark: DARK as ThemeJson,
@@ -85,9 +86,9 @@ export function loadThemeSync(name: string, options?: ThemeOptions): ResolvedThe
 export async function listThemes(): Promise<string[]> {
 	const names = new Set(Object.keys(BUILTIN_THEMES));
 	try {
-		for (const entry of await fs.promises.readdir(getCustomThemesDir())) {
+		each(await fs.promises.readdir(getCustomThemesDir()), entry => {
 			if (entry.endsWith(".json")) names.add(entry.slice(0, -".json".length));
-		}
+		});
 	} catch (error) {
 		if (!isEnoent(error)) throw error;
 	}

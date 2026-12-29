@@ -9,6 +9,7 @@ import type { Theme } from "../../theme/contract";
 import { align, truncate, truncateMiddle, truncateStart, visibleWidth } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK } from "../paint";
 import { styledText } from "./layout";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const GAP = 2;
 /** Narrowest a shrinking column gets. */
@@ -45,30 +46,65 @@ definePainter("table", (node, cx): Block => {
 	// Hide the lowest priorities while even their minimum widths overflow.
 	const minimum = (cols: readonly TspTableColumn[]) =>
 		cols.reduce((sum, c) => sum + Math.min(MIN_COLUMN, natural.get(c.id)!), 0) + GAP * Math.max(0, cols.length - 1);
-	while (columns.length > 1 && minimum(columns) > cx.width) {
-		let drop = columns.length - 1;
-		for (let i = columns.length - 1; i >= 0; i--)
-			if ((columns[i]!.priority ?? 0) < (columns[drop]!.priority ?? 0)) drop = i;
-		columns = columns.filter((_, i) => i !== drop);
+	{
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(columns.length > 1 && minimum(columns) > cx.width)) return BREAK;
+			let drop = columns.length - 1;
+			{
+				let cursor = columns.length - 1;
+				const spin = (i: number, budget2: number): Break | undefined => {
+					if (!(i >= 0)) return BREAK;
+					if ((columns[i]!.priority ?? 0) < (columns[drop]!.priority ?? 0)) drop = i;
+					if (budget2 === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin(i - 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor, 64));
+			}
+			columns = columns.filter((_, i) => i !== drop);
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	const widths = new Map(columns.map(c => [c.id, natural.get(c.id)!]));
 	let excess = total(columns) - cx.width;
-	while (excess > 0) {
-		let widest: TspTableColumn | undefined;
-		for (const c of columns)
-			if (widths.get(c.id)! > MIN_COLUMN && (!widest || widths.get(c.id)! > widths.get(widest.id)!)) widest = c;
-		if (!widest) break;
-		widths.set(widest.id, widths.get(widest.id)! - 1);
-		excess--;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(excess > 0)) return BREAK;
+			let widest: TspTableColumn | undefined;
+			each(columns, c => {
+				if (widths.get(c.id)! > MIN_COLUMN && (!widest || widths.get(c.id)! > widths.get(widest.id)!)) widest = c;
+			});
+			if (!widest) return BREAK;
+			widths.set(widest.id, widths.get(widest.id)! - 1);
+			excess--;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	if (excess < 0) {
 		const grows = columns.filter(c => (c.grow ?? 0) > 0);
 		const growTotal = grows.reduce((sum, c) => sum + (c.grow ?? 0), 0);
 		let spare = -excess;
-		for (let i = 0; i < grows.length; i++) {
-			const share = i === grows.length - 1 ? spare : Math.floor((-excess * (grows[i]!.grow ?? 0)) / growTotal);
-			widths.set(grows[i]!.id, widths.get(grows[i]!.id)! + share);
-			spare -= share;
+		{
+			let cursor2 = 0;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i < grows.length)) return BREAK;
+				const share = i === grows.length - 1 ? spare : Math.floor((-excess * (grows[i]!.grow ?? 0)) / growTotal);
+				widths.set(grows[i]!.id, widths.get(grows[i]!.id)! + share);
+				spare -= share;
+
+				if (budget4 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor2, 64));
 		}
 	}
 	const line = (pick: (c: TspTableColumn) => string) =>
@@ -85,6 +121,8 @@ definePainter("table", (node, cx): Block => {
 		columns.reduce((sum, c) => sum + widths.get(c.id)!, 0) + GAP * (columns.length - 1),
 	);
 	const rows = [line(c => heads.get(c.id)!), theme.fg("border", theme.symbols.box.horizontal.repeat(ruleWidth))];
-	for (const row of cells) rows.push(line(c => row.get(c.id)!));
+	each(cells, row => {
+		rows.push(line(c => row.get(c.id)!));
+	});
 	return { rows };
 });

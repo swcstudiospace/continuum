@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge, InvalidArg, Kv, KvGrid, ResultText } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, num, str, truncate } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Subset of the tool's `ReadUrlToolDetails` we render. */
 interface FetchDetails {
@@ -18,10 +19,10 @@ function fetchDetails(record: Record<string, unknown> | null): FetchDetails | nu
 	if (!record) return null;
 	const notes: string[] = [];
 	if (Array.isArray(record.notes)) {
-		for (const note of record.notes) {
+		each(record.notes, note => {
 			const text = str(note);
 			if (text) notes.push(text);
-		}
+		});
 	}
 	return {
 		url: str(record.url),

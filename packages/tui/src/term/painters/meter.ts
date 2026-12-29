@@ -7,6 +7,7 @@ import type { TspMeterProps, TspTone } from "@oh-my-pi/pi-wire";
 import { definePainter, type PaintContext } from "../paint";
 import { lineBlock } from "./badge";
 import { styledText } from "./layout";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const TRACK_CELLS: Readonly<Record<string, number>> = { sm: 8, md: 16, lg: 24 };
 const RING = ["○", "◔", "◑", "◕", "●"];
@@ -24,19 +25,49 @@ function clamp(value: number): number {
 export function waveRows(peaks: readonly number[], cols: number, rows = 1): string[] {
 	const steps = WAVE_BLOCKS.length - 1;
 	const out = Array.from({ length: rows }, () => "");
-	for (let col = 0; col < cols; col++) {
-		const start = Math.floor((col * peaks.length) / cols);
-		const end = Math.max(start + 1, Math.floor(((col + 1) * peaks.length) / cols));
-		let peak = 0;
-		for (let j = start; j < end && j < peaks.length; j++) {
-			const v = clamp(peaks[j]!);
-			if (v > peak) peak = v;
-		}
-		const height = Math.max(1, Math.round(peak * rows * steps));
-		for (let row = 0; row < rows; row++) {
-			const above = (rows - row - 1) * steps;
-			out[row] += WAVE_BLOCKS[Math.max(0, Math.min(steps, height - above))];
-		}
+	{
+		let cursor = 0;
+		const spin3 = (col: number, budget: number): Break | undefined => {
+			if (!(col < cols)) return BREAK;
+			const start = Math.floor((col * peaks.length) / cols);
+			const end = Math.max(start + 1, Math.floor(((col + 1) * peaks.length) / cols));
+			let peak = 0;
+			{
+				let cursor2 = start;
+				const spin = (j: number, budget2: number): Break | undefined => {
+					if (!(j < end && j < peaks.length)) return BREAK;
+					const v = clamp(peaks[j]!);
+					if (v > peak) peak = v;
+
+					if (budget2 === 0) {
+						cursor2 = j + 1;
+						return;
+					}
+					return spin(j + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
+			}
+			const height = Math.max(1, Math.round(peak * rows * steps));
+			{
+				let row = 0;
+				const spin2 = (budget3: number): Break | undefined => {
+					if (!(row < rows)) return BREAK;
+					const above = (rows - row - 1) * steps;
+					out[row] += WAVE_BLOCKS[Math.max(0, Math.min(steps, height - above))];
+
+					row++;
+					return budget3 === 0 ? undefined : spin2(budget3 - 1);
+				};
+				unfold(() => spin2(64));
+			}
+
+			if (budget === 0) {
+				cursor = col + 1;
+				return;
+			}
+			return spin3(col + 1, budget - 1);
+		};
+		unfold(() => spin3(cursor, 64));
 	}
 	return out;
 }
@@ -58,30 +89,58 @@ function bar(cx: PaintContext, props: TspMeterProps & { tone?: TspTone }, cells:
 	const glyphs: string[] = Array.from({ length: cells }, () => EMPTY);
 	if (props.parts && props.parts.length > 0) {
 		let start = 0;
-		for (const part of props.parts) {
+		each(props.parts, part => {
 			const end = Math.min(cells, Math.round((start + clamp(part.value)) * cells));
 			const from = Math.round(start * cells);
-			for (let i = from; i < end; i++) {
-				glyphs[i] = part.hatch ? "▒" : FILL;
-				tokens[i] = part.token ?? "accent";
+			{
+				let i = from;
+				const spin4 = (budget4: number): Break | undefined => {
+					if (!(i < end)) return BREAK;
+					glyphs[i] = part.hatch ? "▒" : FILL;
+					tokens[i] = part.token ?? "accent";
+
+					i++;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				};
+				unfold(() => spin4(64));
 			}
 			start += clamp(part.value);
-		}
+		});
 	} else if (props.value !== null) {
 		const filled = Math.round(clamp(props.value) * cells);
 		const tone = fillTone(props);
-		for (let i = 0; i < filled; i++) {
-			glyphs[i] = FILL;
-			tokens[i] = tone;
+		{
+			let i = 0;
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(i < filled)) return BREAK;
+				glyphs[i] = FILL;
+				tokens[i] = tone;
+
+				i++;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 	}
-	for (const mark of props.marks ?? []) {
+	each(props.marks ?? [], mark => {
 		const at = Math.min(cells - 1, Math.max(0, Math.round(clamp(mark.at) * cells)));
 		glyphs[at] = (mark.icon && cx.theme.symbols.icon(mark.icon)) || "│";
 		tokens[at] = mark.tone ?? "muted";
-	}
+	});
 	let out = "";
-	for (let i = 0; i < cells; i++) out += cx.theme.style(tokens[i] || "dim", glyphs[i]!);
+	{
+		let cursor3 = 0;
+		const spin6 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < cells)) return BREAK;
+			out += cx.theme.style(tokens[i] || "dim", glyphs[i]!);
+			if (budget6 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor3, 64));
+	}
 	return out;
 }
 

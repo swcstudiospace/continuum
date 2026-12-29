@@ -66,6 +66,15 @@ import {
 	type SessionMoney,
 } from "./spotlight-measures";
 import type { SpotlightWorkerRequest, SpotlightWorkerResponse } from "./spotlight-worker";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const CHARS_PER_TOKEN = 4;
 /** A request whose prompt is under this share of the previous request's follows a compaction. */
@@ -499,7 +508,9 @@ class SessionLoader {
 	analyze(session: SessionRow): SessionAnalysis {
 		const cwd = session.cwd;
 		const results = new Map<string, ResultRow>();
-		for (const row of this.#results.all(session.session_file)) results.set(row.tool_call_id, row);
+		each(this.#results.all(session.session_file), row => {
+			results.set(row.tool_call_id, row);
+		});
 		const calls: Call[] = this.#calls.all(session.session_file).map(row => {
 			const resultRow = results.get(row.tool_call_id);
 			results.delete(row.tool_call_id);
@@ -530,7 +541,7 @@ class SessionLoader {
 			};
 		});
 		// Results whose call was not recorded (issued before the session's marker) still count as savings.
-		for (const row of results.values()) {
+		each(results.values(), row => {
 			const result = toResult(row);
 			calls.push({
 				id: row.tool_call_id,
@@ -555,19 +566,19 @@ class SessionLoader {
 				recoveryCarry: 0,
 				recoveryCarryUsd: 0,
 			});
-		}
+		});
 		calls.sort((a, b) => a.seq - b.seq || a.timestamp - b.timestamp);
 
 		const requests: Request[] = [];
-		for (const row of this.#requests.all(session.session_file)) {
+		each(this.#requests.all(session.session_file), row => {
 			const request = toRequest(row);
 			// Failed requests report no prompt; they neither carry context nor mark a compaction. Requests before
 			// the marker (a resumed pre-experiment session) are not the experiment's.
-			if (request.context <= 0 || request.timestamp < session.marked_at) continue;
+			if (request.context <= 0 || request.timestamp < session.marked_at) return;
 			const previous = requests.at(-1);
 			request.compacted = previous !== undefined && request.context < previous.context * COMPACTION_RATIO;
 			requests.push(request);
-		}
+		});
 		const costByEntry = new Map(requests.map(request => [request.entryId, request.costTotal]));
 		const analysis: SessionAnalysis = {
 			session,
@@ -591,8 +602,16 @@ class SessionLoader {
 // ---------------------------------------------------------------------------
 
 function overlaps(ranges: readonly [number, number][], hidden: readonly [number, number][]): boolean {
-	for (const [a, b] of ranges) {
-		for (const [h1, h2] of hidden) if (a <= h2 && h1 <= b) return true;
+	{
+		const walked1 = firstKernel(ranges, ([a, b]): Returned<boolean> | undefined => {
+			{
+				const walked = firstKernel(hidden, ([h1, h2]): Returned<boolean> | undefined => {
+					if (a <= h2 && h1 <= b) return returning(true);
+				});
+				if (walked) return walked;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -608,7 +627,14 @@ function commandTokens(command: string): string[] {
 
 function commandBody(command: string): string[] {
 	let body = command.trim();
-	while (CD_PREFIX.test(body)) body = body.replace(CD_PREFIX, "");
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!CD_PREFIX.test(body)) return BREAK;
+			body = body.replace(CD_PREFIX, "");
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return commandTokens(body);
 }
 
@@ -642,30 +668,51 @@ export class EditLog {
 
 	/** `calls` sorted by seq, their `edits` resolved. */
 	constructor(calls: readonly Call[]) {
-		for (const call of calls) {
-			if (call.edits.length === 0) continue;
+		each(calls, call => {
+			if (call.edits.length === 0) return;
 			const exact = new Set<string>();
 			const globs: Bun.Glob[] = [];
-			for (const file of call.edits) {
+			each(call.edits, file => {
 				if (GLOB_CHARS.test(file)) globs.push(new Bun.Glob(file));
 				else exact.add(file);
-			}
+			});
 			this.#edits.push({ seq: call.seq, exact, globs });
-		}
+		});
 	}
 
 	/** An edit strictly between calls `after` and `before`, of `file` (resolved) when given, else of any file. */
 	between(after: number, before: number, file?: string): boolean {
 		let lo = 0;
 		let hi = this.#edits.length;
-		while (lo < hi) {
-			const mid = (lo + hi) >> 1;
-			if (this.#edits[mid].seq > after) hi = mid;
-			else lo = mid + 1;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(lo < hi)) return BREAK;
+				const mid = (lo + hi) >> 1;
+				if (this.#edits[mid].seq > after) hi = mid;
+				else lo = mid + 1;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
-		for (let i = lo; i < this.#edits.length && this.#edits[i].seq < before; i++) {
-			const edit = this.#edits[i];
-			if (file === undefined || edit.exact.has(file) || edit.globs.some(glob => glob.match(file))) return true;
+		{
+			let cursor = lo;
+			const spin3 = (i: number, budget3: number): Returned<boolean> | Break | undefined => {
+				if (!(i < this.#edits.length && this.#edits[i].seq < before)) return BREAK;
+				const edit = this.#edits[i];
+				if (file === undefined || edit.exact.has(file) || edit.globs.some(glob => glob.match(file)))
+					return returning(true);
+
+				if (budget3 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin3(cursor, 64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 		return false;
 	}
@@ -713,7 +760,9 @@ function rereads(call: Call, source: Call, analysis: SessionAnalysis, recovery =
 function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
 	if (a.size === 0 && b.size === 0) return 0;
 	let shared = 0;
-	for (const token of a) if (b.has(token)) shared++;
+	each(a, token => {
+		if (b.has(token)) shared++;
+	});
 	return shared / (a.size + b.size - shared);
 }
 
@@ -733,7 +782,12 @@ function reruns(call: Call, source: Call, analysis: SessionAnalysis): boolean {
 
 function namesArtifactOf(call: Call, source: Call): boolean {
 	if (source.artifacts.size === 0) return false;
-	for (const id of artifactIds(call.target)) if (source.artifacts.has(id)) return true;
+	{
+		const walked3 = firstKernel(artifactIds(call.target), (id): Returned<boolean> | undefined => {
+			if (source.artifacts.has(id)) return returning(true);
+		});
+		if (walked3) return walked3.value;
+	}
 	return false;
 }
 
@@ -768,16 +822,33 @@ function recoveryKind(
  */
 function detectHoldoutBaselines(analysis: SessionAnalysis): void {
 	const sources: Call[] = [];
-	for (const call of analysis.calls) {
-		for (let i = sources.length - 1; i >= 0; i--) {
-			const source = sources[i];
-			if (call.entryId !== "" && call.entryId === source.entryId) continue;
-			if (!recoveryKind(call, source, analysis, true)) continue;
-			source.baselineTokens += call.tokens;
-			break;
+	each(analysis.calls, call => {
+		{
+			let cursor2 = sources.length - 1;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const source = sources[i];
+				if (call.entryId !== "" && call.entryId === source.entryId) {
+					if (budget4 === 0) {
+						cursor2 = i - 1;
+						return;
+					}
+					return spin4(i - 1, budget4 - 1);
+				}
+				if (!recoveryKind(call, source, analysis, true)) {
+					if (budget4 === 0) {
+						cursor2 = i - 1;
+						return;
+					}
+					return spin4(i - 1, budget4 - 1);
+				}
+				source.baselineTokens += call.tokens;
+				return BREAK;
+			};
+			unfold(() => spin4(cursor2, 64));
 		}
 		if (call.result?.holdout || call.result?.gated) sources.push(call);
-	}
+	});
 }
 
 /**
@@ -788,22 +859,56 @@ function detectHoldoutBaselines(analysis: SessionAnalysis): void {
  */
 function detectFetchBacks(analysis: SessionAnalysis): void {
 	const { calls } = analysis;
-	for (let i = 0; i < calls.length; i++) {
-		const source = calls[i];
-		if (!source.result || !Number.isFinite(source.seq)) continue;
-		for (let j = i + 1; j < calls.length && calls[j].seq - source.seq <= RERUN_WINDOW; j++) {
-			const call = calls[j];
-			if (call.entryId === source.entryId) continue;
-			if (
-				namesArtifactOf(call, source) ||
-				(call.tool === "read" && source.tool === "read" && rereads(call, source, analysis)) ||
-				reruns(call, source, analysis)
-			) {
-				source.fetchBackGap = call.seq - source.seq;
-				call.fetchesBack.push(source);
-				break;
+	{
+		let cursor3 = 0;
+		const spin6 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < calls.length)) return BREAK;
+			const source = calls[i];
+			if (!source.result || !Number.isFinite(source.seq)) {
+				if (budget5 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin6(i + 1, budget5 - 1);
 			}
-		}
+			{
+				let cursor4 = i + 1;
+				const spin5 = (j: number, budget6: number): Break | undefined => {
+					if (!(j < calls.length && calls[j].seq - source.seq <= RERUN_WINDOW)) return BREAK;
+					const call = calls[j];
+					if (call.entryId === source.entryId) {
+						if (budget6 === 0) {
+							cursor4 = j + 1;
+							return;
+						}
+						return spin5(j + 1, budget6 - 1);
+					}
+					if (
+						namesArtifactOf(call, source) ||
+						(call.tool === "read" && source.tool === "read" && rereads(call, source, analysis)) ||
+						reruns(call, source, analysis)
+					) {
+						source.fetchBackGap = call.seq - source.seq;
+						call.fetchesBack.push(source);
+						return BREAK;
+					}
+
+					if (budget6 === 0) {
+						cursor4 = j + 1;
+						return;
+					}
+					return spin5(j + 1, budget6 - 1);
+				};
+				unfold(() => spin5(cursor4, 64));
+			}
+
+			if (budget5 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget5 - 1);
+		};
+		unfold(() => spin6(cursor3, 64));
 	}
 }
 
@@ -813,31 +918,48 @@ function detectFetchBacks(analysis: SessionAnalysis): void {
  */
 function detectRecoveries(analysis: SessionAnalysis): void {
 	const sources: Call[] = [];
-	for (const call of analysis.calls) {
-		for (let i = sources.length - 1; i >= 0; i--) {
-			const source = sources[i];
-			// A parallel call of the same request was issued before the model saw the cut.
-			if (call.entryId !== "" && call.entryId === source.entryId) continue;
-			const kind = recoveryKind(call, source, analysis);
-			if (!kind) continue;
-			call.recovery = {
-				kind,
-				source,
-				after: Number.isFinite(source.seq) ? Math.max(0, call.seq - source.seq - 1) : 0,
-				turn: false,
+	each(analysis.calls, call => {
+		{
+			let cursor5 = sources.length - 1;
+			const spin7 = (i: number, budget7: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const source = sources[i];
+				// A parallel call of the same request was issued before the model saw the cut.
+				if (call.entryId !== "" && call.entryId === source.entryId) {
+					if (budget7 === 0) {
+						cursor5 = i - 1;
+						return;
+					}
+					return spin7(i - 1, budget7 - 1);
+				}
+				const kind = recoveryKind(call, source, analysis);
+				if (!kind) {
+					if (budget7 === 0) {
+						cursor5 = i - 1;
+						return;
+					}
+					return spin7(i - 1, budget7 - 1);
+				}
+				call.recovery = {
+					kind,
+					source,
+					after: Number.isFinite(source.seq) ? Math.max(0, call.seq - source.seq - 1) : 0,
+					turn: false,
+				};
+				source.recoveredBy.push(call);
+				return BREAK;
 			};
-			source.recoveredBy.push(call);
-			break;
+			unfold(() => spin7(cursor5, 64));
 		}
 		if (call.result?.shortened || call.artifacts.size > 0) sources.push(call);
-	}
+	});
 	const recoveriesByEntry = new Map<string, number>();
-	for (const call of analysis.calls) {
+	each(analysis.calls, call => {
 		if (call.recovery) recoveriesByEntry.set(call.entryId, (recoveriesByEntry.get(call.entryId) ?? 0) + 1);
-	}
-	for (const call of analysis.calls) {
+	});
+	each(analysis.calls, call => {
 		if (call.recovery && call.entryId) call.recovery.turn = recoveriesByEntry.get(call.entryId) === call.callsInTurn;
-	}
+	});
 }
 
 // ---------------------------------------------------------------------------
@@ -853,17 +975,41 @@ function compound(analysis: SessionAnalysis): void {
 	const n = requests.length;
 	// readPrefix[i] = Σ readRate of requests[0..i-1]; nextCompaction[i] = first j ≥ i that is compacted.
 	const readPrefix = new Float64Array(n + 1);
-	for (let i = 0; i < n; i++) readPrefix[i + 1] = readPrefix[i] + requests[i].readRate;
+	{
+		let i = 0;
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(i < n)) return BREAK;
+			readPrefix[i + 1] = readPrefix[i] + requests[i].readRate;
+			i++;
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
+	}
 	const nextCompaction = new Int32Array(n + 1);
 	nextCompaction[n] = n;
-	for (let i = n - 1; i >= 0; i--) nextCompaction[i] = requests[i].compacted ? i : nextCompaction[i + 1];
+	{
+		let i = n - 1;
+		const spin9 = (budget9: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			nextCompaction[i] = requests[i].compacted ? i : nextCompaction[i + 1];
+			i--;
+			return budget9 === 0 ? undefined : spin9(budget9 - 1);
+		};
+		unfold(() => spin9(64));
+	}
 	const firstAfter = (timestamp: number): number => {
 		let lo = 0;
 		let hi = n;
-		while (lo < hi) {
-			const mid = (lo + hi) >> 1;
-			if (requests[mid].timestamp > timestamp) hi = mid;
-			else lo = mid + 1;
+		{
+			const spin10 = (budget10: number): Break | undefined => {
+				if (!(lo < hi)) return BREAK;
+				const mid = (lo + hi) >> 1;
+				if (requests[mid].timestamp > timestamp) hi = mid;
+				else lo = mid + 1;
+
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			unfold(() => spin10(64));
 		}
 		return lo;
 	};
@@ -874,7 +1020,7 @@ function compound(analysis: SessionAnalysis): void {
 		if (end <= first) return [0, 0];
 		return [end - first, requests[first].writeRate + readPrefix[end] - readPrefix[first]];
 	};
-	for (const call of analysis.calls) {
+	each(analysis.calls, call => {
 		const timestamp = call.result?.timestamp ?? call.timestamp;
 		if (call.result?.shortened && call.result.savedTokens !== 0) {
 			const [requestsCarried, rate] = carry(timestamp);
@@ -886,7 +1032,7 @@ function compound(analysis: SessionAnalysis): void {
 			call.recoveryCarry = call.tokens * requestsCarried;
 			call.recoveryCarryUsd = call.tokens * rate;
 		}
-	}
+	});
 }
 
 // ---------------------------------------------------------------------------
@@ -956,7 +1102,9 @@ function loadSessionFacts(database: Database, sessionFile: string, cutoff: numbe
 			 FROM tool_calls WHERE session_file = ? AND timestamp >= ? GROUP BY 1`,
 		)
 		.all(sessionFile, cutoff);
-	for (const row of tools) bucket(row.bucket)[0] += row.chars;
+	each(tools, row => {
+		bucket(row.bucket)[0] += row.chars;
+	});
 	const messages = database
 		.query<{ bucket: number; output: number; total: number; prompt: number }, [string, number]>(
 			`SELECT (timestamp / ${bucketMs}) * ${bucketMs} AS bucket, TOTAL(output_tokens) AS output,
@@ -966,18 +1114,20 @@ function loadSessionFacts(database: Database, sessionFile: string, cutoff: numbe
 		.all(sessionFile, cutoff);
 	let totalTokens = 0;
 	let promptTokens = 0;
-	for (const row of messages) {
+	each(messages, row => {
 		bucket(row.bucket)[1] += row.output;
 		totalTokens += row.total;
 		promptTokens += row.prompt;
-	}
+	});
 	const users = database
 		.query<{ bucket: number; chars: number }, [string, number]>(
 			`SELECT (timestamp / ${bucketMs}) * ${bucketMs} AS bucket, TOTAL(chars) AS chars
 			 FROM user_messages WHERE session_file = ? AND timestamp >= ? GROUP BY 1`,
 		)
 		.all(sessionFile, cutoff);
-	for (const row of users) bucket(row.bucket)[2] += row.chars;
+	each(users, row => {
+		bucket(row.bucket)[2] += row.chars;
+	});
 	return { buckets, totalTokens, promptTokens };
 }
 
@@ -1043,13 +1193,13 @@ export function computeShareSeries(
 	const bucketOf = (timestamp: number) => Math.floor(timestamp / bucketMs) * bucketMs;
 
 	// Everything lands in `outside` first; experiment sessions are moved out below.
-	for (const point of getContextFactSeries(database, window)) {
-		if (!inAgentScope(scope, point.agentType)) continue;
+	each(getContextFactSeries(database, window), point => {
+		if (!inAgentScope(scope, point.agentType)) return;
 		const tool = point.resultChars / CHARS_PER_TOKEN;
 		const target = cell(point.bucket, "outside");
 		target.toolTokens += tool;
 		target.contextTokens += tool + point.outputTokens;
-	}
+	});
 	// User messages carry no agent type: a scoped trend classifies their transcripts.
 	const users =
 		scope === "all"
@@ -1065,12 +1215,12 @@ export function computeShareSeries(
 						 FROM user_messages WHERE timestamp >= ? GROUP BY 1, 2`,
 					)
 					.all(cutoff);
-	for (const row of users) {
+	each(users, row => {
 		if (inScope(row.session_file)) cell(row.bucket, "outside").contextTokens += row.chars / CHARS_PER_TOKEN;
-	}
-	for (const [sessionFile, experiment] of experiments) {
-		if (!inScope(sessionFile)) continue;
-		for (const [bucket, [resultChars, output, userChars]] of experiment.facts.buckets) {
+	});
+	each(experiments, ([sessionFile, experiment]) => {
+		if (!inScope(sessionFile)) return;
+		each(experiment.facts.buckets, ([bucket, [resultChars, output, userChars]]) => {
 			const tool = resultChars / CHARS_PER_TOKEN;
 			const context = tool + output + userChars / CHARS_PER_TOKEN;
 			const into = cell(bucket, "shaped");
@@ -1079,22 +1229,30 @@ export function computeShareSeries(
 			const from = cell(bucket, "outside");
 			from.toolTokens = Math.max(0, from.toolTokens - tool);
 			from.contextTokens = Math.max(0, from.contextTokens - context);
-		}
-	}
+		});
+	});
 	const lastBucket = bucketOf(now);
 	/** Count a session active in every bucket `[start, end]` overlaps within the window, starting from `prompt`. */
 	const addSpan = (group: ShareGroup, start: number, end: number, prompt: number) => {
 		if (start >= cutoff) cell(bucketOf(start), group).contextTokens += prompt;
 		const to = Math.min(bucketOf(end), lastBucket);
-		for (let bucket = bucketOf(Math.max(start, cutoff)); bucket <= to; bucket += bucketMs)
-			cell(bucket, group).sessions++;
+		{
+			let bucket = bucketOf(Math.max(start, cutoff));
+			const spin11 = (budget11: number): Break | undefined => {
+				if (!(bucket <= to)) return BREAK;
+				cell(bucket, group).sessions++;
+				bucket += bucketMs;
+				return budget11 === 0 ? undefined : spin11(budget11 - 1);
+			};
+			unfold(() => spin11(64));
+		}
 	};
-	for (const span of getSessionSpans(database, window.cutoff)) {
-		if (!inScope(span.sessionFile)) continue;
+	each(getSessionSpans(database, window.cutoff), span => {
+		if (!inScope(span.sessionFile)) return;
 		const experiment = experiments.get(span.sessionFile);
 		if (!experiment || span.startedAt >= experiment.markedAt) {
 			addSpan(experiment ? "shaped" : "outside", span.startedAt, span.endedAt, span.firstPrompt);
-			continue;
+			return;
 		}
 		// A resumed pre-experiment session: its history before the marker is outside the experiment.
 		if (experiment.markedAt > cutoff) {
@@ -1103,23 +1261,26 @@ export function computeShareSeries(
 		if (span.endedAt >= experiment.markedAt) {
 			addSpan("shaped", experiment.markedAt, span.endedAt, experiment.firstPrompt);
 		}
-	}
+	});
 
 	const points: SpotlightSharePoint[] = [];
-	for (const bucket of [...cells.keys()].sort((a, b) => a - b)) {
-		const row = cells.get(bucket);
-		if (!row) continue;
-		for (const group of SHARE_GROUPS) {
-			const c = row[group];
-			points.push({
-				timestamp: bucket,
-				group,
-				sessions: c.sessions,
-				toolTokens: Math.round(c.toolTokens),
-				contextTokens: Math.round(c.contextTokens),
+	each(
+		[...cells.keys()].sort((a, b) => a - b),
+		bucket => {
+			const row = cells.get(bucket);
+			if (!row) return;
+			each(SHARE_GROUPS, group => {
+				const c = row[group];
+				points.push({
+					timestamp: bucket,
+					group,
+					sessions: c.sessions,
+					toolTokens: Math.round(c.toolTokens),
+					contextTokens: Math.round(c.contextTokens),
+				});
 			});
-		}
-	}
+		},
+	);
 	return points;
 }
 
@@ -1137,7 +1298,7 @@ function summarize(analysis: SessionAnalysis): SpotlightSessionSummary {
 	let recoveryUsd = 0;
 	let spotlightUsd = 0;
 	const turnEntries = new Set<string>();
-	for (const call of analysis.calls) {
+	each(analysis.calls, call => {
 		if (call.result) spotlightUsd += call.result.spotlightUsd;
 		if (call.result?.shortened) {
 			savedTokens += call.result.savedTokens;
@@ -1147,8 +1308,10 @@ function summarize(analysis: SessionAnalysis): SpotlightSessionSummary {
 			recoveryUsd += call.recoveryCarryUsd;
 			if (call.recovery.turn) turnEntries.add(call.entryId);
 		}
-	}
-	for (const entry of turnEntries) recoveryUsd += analysis.costByEntry.get(entry) ?? 0;
+	});
+	each(turnEntries, entry => {
+		recoveryUsd += analysis.costByEntry.get(entry) ?? 0;
+	});
 	return {
 		sessionFile: analysis.session.session_file,
 		title: analysis.session.title,
@@ -1164,7 +1327,9 @@ function summarize(analysis: SessionAnalysis): SpotlightSessionSummary {
 /** Latest request or tool call of the session; 0 for none (a fork holding only copied entries). */
 function lastActivity(analysis: SessionAnalysis): number {
 	let last = analysis.requests.at(-1)?.timestamp ?? 0;
-	for (const call of analysis.calls) last = Math.max(last, call.result?.timestamp ?? call.timestamp);
+	each(analysis.calls, call => {
+		last = Math.max(last, call.result?.timestamp ?? call.timestamp);
+	});
 	return last;
 }
 
@@ -1259,29 +1424,38 @@ export function buildSpotlightDashboard(
 
 	const loader = new SessionLoader(database);
 	const active: SessionAnalysis[] = [];
-	for (const session of sessions) {
+	each(sessions, session => {
 		const analysis = loader.analyze(session);
-		if (!inAgentScope(scope, analysis.agentType)) continue;
+		if (!inAgentScope(scope, analysis.agentType)) return;
 		const last = lastActivity(analysis);
 		if (last > 0 && last >= cutoff) active.push(analysis);
-	}
+	});
 
 	// Only activity from the marker on is the experiment's.
 	const experiments = new Map<string, ShareExperiment>();
-	for (const analysis of active) {
+	each(active, analysis => {
 		const file = analysis.session.session_file;
 		experiments.set(file, {
 			markedAt: analysis.session.marked_at,
 			firstPrompt: analysis.requests[0]?.context ?? 0,
 			facts: loadSessionFacts(database, file, Math.max(cutoff, analysis.session.marked_at), bucketMs),
 		});
-	}
+	});
 	stats.share = computeShareSeries(database, window, experiments, scope, now);
 	if (active.length === 0) return stats;
 
 	const series = new Map<number, SpotlightBucket>();
 	const seriesStart = bucketOf(window.cutoff ?? experimentStart ?? now);
-	for (let bucket = seriesStart; bucket <= bucketOf(now); bucket += bucketMs) series.set(bucket, emptyBucket(bucket));
+	{
+		let bucket = seriesStart;
+		const spin12 = (budget12: number): Break | undefined => {
+			if (!(bucket <= bucketOf(now))) return BREAK;
+			series.set(bucket, emptyBucket(bucket));
+			bucket += bucketMs;
+			return budget12 === 0 ? undefined : spin12(budget12 - 1);
+		};
+		unfold(() => spin12(64));
+	}
 	const bucket = (timestamp: number): SpotlightBucket => {
 		const key = bucketOf(timestamp);
 		let point = series.get(key);
@@ -1300,7 +1474,7 @@ export function buildSpotlightDashboard(
 	let toolTokens = 0;
 	let sessionTokens = 0;
 
-	for (const analysis of active) {
+	each(active, analysis => {
 		stats.sessions++;
 		const sessionFacts = experiments.get(analysis.session.session_file)?.facts;
 		sessionTokens += sessionFacts?.totalTokens ?? 0;
@@ -1317,7 +1491,7 @@ export function buildSpotlightDashboard(
 			spotlightUsd: 0,
 		};
 		money.push(sessionMoney);
-		for (const call of analysis.calls) {
+		each(analysis.calls, call => {
 			const inRange = call.timestamp >= cutoff;
 			if (inRange && Number.isFinite(call.seq)) toolTokens += call.tokens;
 			const result = call.result;
@@ -1361,13 +1535,13 @@ export function buildSpotlightDashboard(
 				}
 			}
 			const recovery = call.recovery;
-			if (!recovery || !inRange) continue;
+			if (!recovery || !inRange) return;
 			const kind = clawback.byKind[recovery.kind];
-			for (const totals of [clawback, kind]) {
+			each([clawback, kind], totals => {
 				totals.events++;
 				totals.tokens += call.tokens;
 				totals.usd += call.recoveryCarryUsd;
-			}
+			});
 			compounding.recoveredCarriedTokens += call.recoveryCarry;
 			compounding.recoveryUsd += call.recoveryCarryUsd;
 			// The adjusted net charges cuts only their own fetch-backs, not those of results shaping left whole.
@@ -1380,16 +1554,16 @@ export function buildSpotlightDashboard(
 			if (recovery.turn && !turnsCounted.has(call.entryId)) {
 				turnsCounted.add(call.entryId);
 				const turnUsd = analysis.costByEntry.get(call.entryId) ?? 0;
-				for (const totals of [clawback, kind]) {
+				each([clawback, kind], totals => {
 					totals.turns++;
 					totals.turnsUsd += turnUsd;
-				}
+				});
 				compounding.recoveryUsd += turnUsd;
 				if (cutTurns.has(call.entryId)) sessionMoney.recoveryUsd += turnUsd;
 				point.netUsd -= turnUsd;
 			}
-		}
-	}
+		});
+	});
 
 	gross.byTool = toolRows(byTool);
 	const tools = gross.byTool.map(row => row.tool);
@@ -1455,10 +1629,27 @@ function standardizedRate(
 ): number | null {
 	let rate = 0;
 	let weight = 0;
-	for (let bin = 0; bin < weights.length; bin++) {
-		if (results[bin] === 0 || weights[bin] === 0) continue;
-		rate += (weights[bin] * fetched[bin]) / results[bin];
-		weight += weights[bin];
+	{
+		let cursor6 = 0;
+		const spin13 = (bin: number, budget13: number): Break | undefined => {
+			if (!(bin < weights.length)) return BREAK;
+			if (results[bin] === 0 || weights[bin] === 0) {
+				if (budget13 === 0) {
+					cursor6 = bin + 1;
+					return;
+				}
+				return spin13(bin + 1, budget13 - 1);
+			}
+			rate += (weights[bin] * fetched[bin]) / results[bin];
+			weight += weights[bin];
+
+			if (budget13 === 0) {
+				cursor6 = bin + 1;
+				return;
+			}
+			return spin13(bin + 1, budget13 - 1);
+		};
+		unfold(() => spin13(cursor6, 64));
 	}
 	return weight > 0 ? rate / weight : null;
 }
@@ -1476,12 +1667,20 @@ function standardizedEstimate(
 	const sum = (sample: readonly FetchBackCluster[]): [number[], number[]] => {
 		const fetched = Array.from({ length: bins }, () => 0);
 		const results = Array.from({ length: bins }, () => 0);
-		for (const cluster of sample) {
-			for (let bin = 0; bin < bins; bin++) {
-				fetched[bin] += cluster.fetched[bin];
-				results[bin] += cluster.results[bin];
+		each(sample, cluster => {
+			{
+				let bin = 0;
+				const spin14 = (budget14: number): Break | undefined => {
+					if (!(bin < bins)) return BREAK;
+					fetched[bin] += cluster.fetched[bin];
+					results[bin] += cluster.results[bin];
+
+					bin++;
+					return budget14 === 0 ? undefined : spin14(budget14 - 1);
+				};
+				unfold(() => spin14(64));
 			}
-		}
+		});
 		return [fetched, results];
 	};
 	const value = standardizedRate(...sum(clusters), weights);
@@ -1514,7 +1713,7 @@ function cutGroup(result: Result): SpotlightCutGroup | null {
 function computeFetchBack(evaluated: readonly Evaluated[], tools: readonly SpotlightTool[]): SpotlightFetchBackCell[] {
 	const cells: SpotlightFetchBackCell[] = [];
 	const bins = SIZE_BIN_BOUNDS.length + 1;
-	for (const tool of tools) {
+	each(tools, tool => {
 		const groups: Record<SpotlightCutGroup, Map<string, FetchBackCluster>> = {
 			applied: new Map(),
 			holdout: new Map(),
@@ -1523,10 +1722,10 @@ function computeFetchBack(evaluated: readonly Evaluated[], tools: readonly Spotl
 			gated: new Map(),
 		};
 		let measured = 0;
-		for (const item of evaluated) {
-			if (item.tool !== tool || !Number.isFinite(item.call.seq)) continue;
+		each(evaluated, item => {
+			if (item.tool !== tool || !Number.isFinite(item.call.seq)) return;
 			const group = cutGroup(item.result);
-			if (!group) continue;
+			if (!group) return;
 			const file = item.analysis.session.session_file;
 			let cluster = groups[group].get(file);
 			if (!cluster) {
@@ -1540,21 +1739,38 @@ function computeFetchBack(evaluated: readonly Evaluated[], tools: readonly Spotl
 			cluster.results[bin]++;
 			if (item.call.fetchBackGap !== null) cluster.fetched[bin]++;
 			measured++;
-		}
-		if (measured === 0) continue;
+		});
+		if (measured === 0) return;
 		const total = (cluster: FetchBackCluster, keep: (bin: number) => boolean): [number, number] => {
 			let fetched = 0;
 			let results = 0;
-			for (let bin = 0; bin < bins; bin++) {
-				if (!keep(bin)) continue;
-				fetched += cluster.fetched[bin];
-				results += cluster.results[bin];
+			{
+				let cursor7 = 0;
+				const spin15 = (bin: number, budget15: number): Break | undefined => {
+					if (!(bin < bins)) return BREAK;
+					if (!keep(bin)) {
+						if (budget15 === 0) {
+							cursor7 = bin + 1;
+							return;
+						}
+						return spin15(bin + 1, budget15 - 1);
+					}
+					fetched += cluster.fetched[bin];
+					results += cluster.results[bin];
+
+					if (budget15 === 0) {
+						cursor7 = bin + 1;
+						return;
+					}
+					return spin15(bin + 1, budget15 - 1);
+				};
+				unfold(() => spin15(cursor7, 64));
 			}
 			return [fetched, results];
 		};
-		for (const group of ["applied", "holdout", "scoreFree", "gated"] as const) {
+		each(["applied", "holdout", "scoreFree", "gated"] as const, group => {
 			// Only reads are gated: the group is listed where it has results.
-			if (group === "gated" && groups.gated.size === 0) continue;
+			if (group === "gated" && groups.gated.size === 0) return;
 			const clusters = [...groups[group].values()];
 			const pairs = clusters.map(cluster => total(cluster, () => true));
 			cells.push({
@@ -1564,15 +1780,33 @@ function computeFetchBack(evaluated: readonly Evaluated[], tools: readonly Spotl
 				sessions: clusters.length,
 				rate: bootstrapRatio(pairs, `fetchBack:${tool}:${group}`),
 			});
-		}
+		});
 		const appliedMix = Array.from({ length: bins }, () => 0);
-		for (const cluster of groups.applied.values()) {
-			for (let bin = 0; bin < bins; bin++) appliedMix[bin] += cluster.results[bin];
-		}
+		each(groups.applied.values(), cluster => {
+			{
+				let bin = 0;
+				const spin16 = (budget16: number): Break | undefined => {
+					if (!(bin < bins)) return BREAK;
+					appliedMix[bin] += cluster.results[bin];
+					bin++;
+					return budget16 === 0 ? undefined : spin16(budget16 - 1);
+				};
+				unfold(() => spin16(64));
+			}
+		});
 		const referenceMix = Array.from({ length: bins }, () => 0);
-		for (const cluster of groups.reference.values()) {
-			for (let bin = 0; bin < bins; bin++) referenceMix[bin] += cluster.results[bin];
-		}
+		each(groups.reference.values(), cluster => {
+			{
+				let bin = 0;
+				const spin17 = (budget17: number): Break | undefined => {
+					if (!(bin < bins)) return BREAK;
+					referenceMix[bin] += cluster.results[bin];
+					bin++;
+					return budget17 === 0 ? undefined : spin17(budget17 - 1);
+				};
+				unfold(() => spin17(64));
+			}
+		});
 		const weights = appliedMix.some(count => count > 0) ? appliedMix : referenceMix;
 		const kept = [...groups.reference.values()].filter(cluster => total(cluster, bin => weights[bin] > 0)[1] > 0);
 		cells.push({
@@ -1582,7 +1816,7 @@ function computeFetchBack(evaluated: readonly Evaluated[], tools: readonly Spotl
 			sessions: kept.length,
 			rate: standardizedEstimate(kept, weights, `fetchBack:${tool}:reference`),
 		});
-	}
+	});
 	return cells;
 }
 
@@ -1592,17 +1826,17 @@ function computeFetchBack(evaluated: readonly Evaluated[], tools: readonly Spotl
  */
 function extraTurnShares(analysis: SessionAnalysis): Map<Call, { turns: number; usd: number }> {
 	const shares = new Map<Call, { turns: number; usd: number }>();
-	for (const [entryId, calls] of cutRecoveryTurns(analysis)) {
+	each(cutRecoveryTurns(analysis), ([entryId, calls]) => {
 		const usd = analysis.costByEntry.get(entryId) ?? 0;
-		for (const call of calls) {
+		each(calls, call => {
 			const source = call.recovery?.source;
-			if (!source) continue;
+			if (!source) return;
 			const share = shares.get(source) ?? { turns: 0, usd: 0 };
 			share.turns += 1 / calls.length;
 			share.usd += usd / calls.length;
 			shares.set(source, share);
-		}
-	}
+		});
+	});
 	return shares;
 }
 
@@ -1613,11 +1847,13 @@ function computeEconomics(
 	tools: readonly SpotlightTool[],
 ): SpotlightCutEconomics[] {
 	const shares = new Map<Call, { turns: number; usd: number }>();
-	for (const analysis of active) {
-		for (const [source, share] of extraTurnShares(analysis)) shares.set(source, share);
-	}
+	each(active, analysis => {
+		each(extraTurnShares(analysis), ([source, share]) => {
+			shares.set(source, share);
+		});
+	});
 	const cells: SpotlightCutEconomics[] = [];
-	for (const tool of tools) {
+	each(tools, tool => {
 		const cell: SpotlightCutEconomics = {
 			tool,
 			cuts: 0,
@@ -1632,30 +1868,30 @@ function computeEconomics(
 			netUsdPer100Cuts: 0,
 		};
 		let spotlightUsd = 0;
-		for (const { call, result, ...item } of evaluated) {
-			if (item.tool !== tool) continue;
+		each(evaluated, ({ call, result, ...item }) => {
+			if (item.tool !== tool) return;
 			// The bill covers every evaluated result: the cuts cannot be had without evaluating the rest.
 			spotlightUsd += result.spotlightUsd;
-			if (!result.shortened) continue;
+			if (!result.shortened) return;
 			cell.cuts++;
 			cell.savedTokens += result.savedTokens;
 			cell.savedUsd += call.savedCarryUsd;
-			for (const recovered of call.recoveredBy) {
+			each(call.recoveredBy, recovered => {
 				cell.recoveredTokens += recovered.tokens;
 				cell.recoveryUsd += recovered.recoveryCarryUsd;
-			}
+			});
 			const share = shares.get(call);
 			if (share) {
 				cell.extraTurns += share.turns;
 				cell.turnUsd += share.usd;
 			}
-		}
-		if (cell.cuts === 0) continue;
+		});
+		if (cell.cuts === 0) return;
 		cell.netUsd = cell.savedUsd - cell.recoveryUsd - cell.turnUsd - spotlightUsd;
 		cell.extraTurnsPer100Cuts = (cell.extraTurns * 100) / cell.cuts;
 		cell.netUsdPer100Cuts = (cell.netUsd * 100) / cell.cuts;
 		cells.push(cell);
-	}
+	});
 	return cells;
 }
 
@@ -1670,17 +1906,17 @@ function gapBin(gap: number): SpotlightGapBin {
  */
 function computeGaps(evaluated: readonly Evaluated[], tools: readonly SpotlightTool[]): SpotlightGapCount[] {
 	const counts = new Map<SpotlightTool, SpotlightGapCount[]>();
-	for (const { call, result, tool } of evaluated) {
-		if (call.fetchBackGap === null || !Number.isFinite(call.seq)) continue;
+	each(evaluated, ({ call, result, tool }) => {
+		if (call.fetchBackGap === null || !Number.isFinite(call.seq)) return;
 		const group = result.shortened ? "applied" : result.holdout ? "holdout" : null;
-		if (!group) continue;
+		if (!group) return;
 		let bins = counts.get(tool);
 		if (!bins) {
 			bins = GAP_BINS.map(gap => ({ tool, gap, applied: 0, holdout: 0 }));
 			counts.set(tool, bins);
 		}
 		bins[GAP_BINS.indexOf(gapBin(call.fetchBackGap))][group]++;
-	}
+	});
 	return tools.flatMap(tool => counts.get(tool) ?? []);
 }
 
@@ -1696,7 +1932,7 @@ function computeOverhead(evaluated: readonly Evaluated[]): SpotlightOverhead {
 	let called = 0;
 	let spotlightUsd = 0;
 	const causes = new Map<string, number>();
-	for (const { result } of evaluated) {
+	each(evaluated, ({ result }) => {
 		spotlightUsd += result.spotlightUsd;
 		if (result.shapeMs !== null) shapeMs.push(result.shapeMs);
 		if (result.spotlightCalls > 0) {
@@ -1706,14 +1942,14 @@ function computeOverhead(evaluated: readonly Evaluated[]): SpotlightOverhead {
 				failed++;
 				failedWaitMs += result.shapeMs ?? 0;
 				const named = Object.keys(result.spotlightFailureCauses ?? {});
-				for (const cause of named.length > 0 ? named : [UNRECORDED_CAUSE]) {
+				each(named.length > 0 ? named : [UNRECORDED_CAUSE], cause => {
 					causes.set(cause, (causes.get(cause) ?? 0) + 1);
-				}
+				});
 			} else {
 				spotlightMs.push(result.spotlightMs);
 			}
 		}
-	}
+	});
 	shapeMs.sort((a, b) => a - b);
 	spotlightMs.sort((a, b) => a - b);
 	const at = (sorted: readonly number[], p: number) => (sorted.length > 0 ? quantile(sorted, p) : null);
@@ -1772,13 +2008,19 @@ function contextPoints(analysis: SessionAnalysis): SpotlightContextPoint[] {
 	const points: SpotlightContextPoint[] = [];
 	let next = 0;
 	let net = 0;
-	for (const request of analysis.requests) {
+	each(analysis.requests, request => {
 		let saved = 0;
 		let recovered = 0;
-		while (next < landed.length && landed[next].timestamp < request.timestamp) {
-			saved += landed[next].saved;
-			recovered += landed[next].recovered;
-			next++;
+		{
+			const spin18 = (budget18: number): Break | undefined => {
+				if (!(next < landed.length && landed[next].timestamp < request.timestamp)) return BREAK;
+				saved += landed[next].saved;
+				recovered += landed[next].recovered;
+				next++;
+
+				return budget18 === 0 ? undefined : spin18(budget18 - 1);
+			};
+			unfold(() => spin18(64));
 		}
 		net = request.compacted ? 0 : net + saved - recovered;
 		points.push({
@@ -1789,7 +2031,7 @@ function contextPoints(analysis: SessionAnalysis): SpotlightContextPoint[] {
 			saved,
 			recovered,
 		});
-	}
+	});
 	return points;
 }
 

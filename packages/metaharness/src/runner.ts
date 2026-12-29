@@ -24,6 +24,7 @@ import { BENCH_SETTINGS } from "./bench-settings";
 import { defaultJobName, harborRunnerArgs, type LaunchRequest } from "./launch-args";
 import { gatewayProviderIds, type ProviderForwarder, routingModelsYaml, startProviderForwarder } from "./tb/forwarder";
 import type { ProviderRoutes } from "./tb/types";
+import { type Break, BREAK, each, forInKeys, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 // ────────────────────────────────────────────────────────────────────── config
 
@@ -221,11 +222,13 @@ Output / control:
 
 export function parseArgs(argv: string[]): Config {
 	const cfg = defaultConfig();
-	for (let i = 0; i < argv.length; i++) {
+	let i = 0;
+	unfold(() => {
+		if (i >= argv.length) return BREAK;
 		let arg = argv[i];
 		if (arg === "--") {
 			cfg.passthrough.push(...argv.slice(i + 1));
-			break;
+			return BREAK;
 		}
 		let inlineValue: string | null = null;
 		const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
@@ -425,7 +428,9 @@ export function parseArgs(argv: string[]): Config {
 			default:
 				throw new Error(`unknown flag: ${arg} (see --help)`);
 		}
-	}
+		i++;
+		return undefined;
+	});
 	if (cfg.models.length === 0) cfg.models = ["anthropic/claude-sonnet-5-6"];
 	if (cfg.spotlight) {
 		if (!cfg.gateway) throw new Error("--spotlight needs the auth gateway (drop --no-gateway)");
@@ -675,24 +680,34 @@ function probeTrialCost(ompLogPath: string): CostProbe | null {
 	}
 	try {
 		const chunk = Buffer.allocUnsafe(COST_PROBE_CHUNK_BYTES);
-		for (;;) {
-			const read = fs.readSync(fd, chunk, 0, chunk.length, probe.offset);
-			if (read <= 0) break;
-			probe.offset += read;
-			const data = Buffer.concat([probe.remainder, chunk.subarray(0, read)]);
-			let start = 0;
-			for (;;) {
-				const nl = data.indexOf(0x0a, start);
-				if (nl === -1) break;
-				if (probe.discarding) probe.discarding = false;
-				else probeLine(data.subarray(start, nl).toString("utf8"), probe);
-				start = nl + 1;
-			}
-			probe.remainder = data.subarray(start);
-			if (probe.remainder.length > COST_PROBE_MAX_LINE_BYTES) {
-				probe.remainder = Buffer.alloc(0);
-				probe.discarding = true;
-			}
+		{
+			const spin2 = (budget: number): Break | undefined => {
+				const read = fs.readSync(fd, chunk, 0, chunk.length, probe.offset);
+				if (read <= 0) return BREAK;
+				probe.offset += read;
+				const data = Buffer.concat([probe.remainder, chunk.subarray(0, read)]);
+				let start = 0;
+				{
+					const spin = (budget2: number): Break | undefined => {
+						const nl = data.indexOf(0x0a, start);
+						if (nl === -1) return BREAK;
+						if (probe.discarding) probe.discarding = false;
+						else probeLine(data.subarray(start, nl).toString("utf8"), probe);
+						start = nl + 1;
+
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				probe.remainder = data.subarray(start);
+				if (probe.remainder.length > COST_PROBE_MAX_LINE_BYTES) {
+					probe.remainder = Buffer.alloc(0);
+					probe.discarding = true;
+				}
+
+				return budget === 0 ? undefined : spin2(budget - 1);
+			};
+			unfold(() => spin2(64));
 		}
 	} catch {
 		/* keep whatever was accumulated; retry next tick */
@@ -743,23 +758,23 @@ function parseTrial(dir: string, name: string): Trial | null {
 	const ctxs: AgentCtxLike[] = [];
 	if (r.agent_result && typeof r.agent_result === "object") ctxs.push(r.agent_result as AgentCtxLike);
 	if (Array.isArray(r.step_results)) {
-		for (const st of r.step_results) {
+		each(r.step_results, st => {
 			if (st && typeof st === "object") {
 				const ar = (st as Record<string, unknown>).agent_result;
 				if (ar && typeof ar === "object") ctxs.push(ar as AgentCtxLike);
 			}
-		}
+		});
 	}
 	let costUsd = 0,
 		tokIn = 0,
 		tokOut = 0,
 		tokCache = 0;
-	for (const ctx of ctxs) {
+	each(ctxs, ctx => {
 		costUsd += num(ctx.cost_usd);
 		tokIn += num(ctx.n_input_tokens);
 		tokOut += num(ctx.n_output_tokens);
 		tokCache += num(ctx.n_cache_tokens);
-	}
+	});
 
 	// rewards: top-level verifier_result, else step_results last verifier
 	let rewards: Record<string, number> | null = null;
@@ -771,9 +786,9 @@ function parseTrial(dir: string, name: string): Trial | null {
 	};
 	collectRewards(r.verifier_result);
 	if (!rewards && Array.isArray(r.step_results)) {
-		for (const st of r.step_results) {
+		each(r.step_results, st => {
 			if (st && typeof st === "object") collectRewards((st as Record<string, unknown>).verifier_result);
-		}
+		});
 	}
 	const reward = resolveReward(rewards);
 
@@ -808,11 +823,11 @@ export function readTrials(jobDir: string): Trial[] {
 		return [];
 	}
 	const trials: Trial[] = [];
-	for (const e of entries) {
-		if (!e.isDirectory()) continue;
+	each(entries, e => {
+		if (!e.isDirectory()) return;
 		const t = parseTrial(path.join(jobDir, e.name), e.name);
 		if (t) trials.push(t);
-	}
+	});
 	return trials;
 }
 
@@ -874,14 +889,14 @@ export function aggregate(trials: Trial[], job: JobInfo | null, fallbackExpected
 		tokCache: 0,
 		durationMs: 0,
 	};
-	for (const tr of trials) {
+	each(trials, tr => {
 		t.costUsd += tr.costUsd;
 		t.tokIn += tr.tokIn;
 		t.tokOut += tr.tokOut;
 		t.tokCache += tr.tokCache;
 		if (tr.status === "running") {
 			t.running++;
-			continue;
+			return;
 		}
 		t.durationMs += tr.durationMs;
 
@@ -889,7 +904,7 @@ export function aggregate(trials: Trial[], job: JobInfo | null, fallbackExpected
 		if (tr.status === "pass") t.pass++;
 		else if (tr.status === "error") t.error++;
 		else t.fail++;
-	}
+	});
 	// Prefer harbor's authoritative job-level totals; fall back to disk scan.
 	t.total = job ? job.nTotal : Math.max(fallbackExpected, trials.length);
 	if (job && job.running !== null) t.running = job.running;
@@ -962,12 +977,12 @@ function render(st: RenderState): void {
 	const order: Record<TrialStatus, number> = { running: 0, error: 1, fail: 2, pass: 3 };
 	const sorted = [...trials].sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name));
 	const maxRows = isTTY ? Math.max(6, (process.stdout.rows ?? 40) - rows.length - 4) : sorted.length;
-	for (const tr of sorted.slice(0, maxRows)) {
+	each(sorted.slice(0, maxRows), tr => {
 		const rw = tr.reward !== null ? `r${tr.reward.toFixed(2)}` : tr.status === "running" ? "·" : "—";
 		const right = `${pad(rw, 6)} ${pad(fmtUsd(tr.costUsd), 7)} ${pad(fmtDur(tr.durationMs), 7)}`;
 		const detail = tr.detail ? ` ${yellow(tr.detail)}` : "";
 		rows.push(` ${statusIcon(tr.status, st.tick)} ${pad(tr.name, 28)} ${dim(right)}${detail}`);
-	}
+	});
 	if (sorted.length > maxRows) rows.push(dim(`  … ${sorted.length - maxRows} more`));
 	rows.push(dim("─".repeat(54)));
 	const lastLog = tailFile(st.logPath, 1)[0] ?? "";
@@ -1016,7 +1031,7 @@ function writeReport(st: RenderState, benchDir: string, exitCode: number): strin
 	lines.push("");
 	lines.push("| task | result | reward | cost | duration | detail |");
 	lines.push("|---|---|---|---|---|---|");
-	for (const t of trials) {
+	each(trials, t => {
 		const res =
 			t.status === "pass"
 				? "✅ pass"
@@ -1028,7 +1043,7 @@ function writeReport(st: RenderState, benchDir: string, exitCode: number): strin
 		lines.push(
 			`| ${t.name} | ${res} | ${t.reward !== null ? t.reward.toFixed(2) : "—"} | ${fmtUsd(t.costUsd)} | ${fmtDur(t.durationMs)} | ${t.detail} |`,
 		);
-	}
+	});
 	lines.push("");
 	const reportPath = path.join(benchDir, "report.md");
 	fs.writeFileSync(reportPath, lines.join("\n"));
@@ -1133,11 +1148,11 @@ function workspacePackageDirs(): string[] {
 		workspaces?: { packages?: string[] };
 	} | null;
 	const dirs = new Set<string>();
-	for (const pattern of raw?.workspaces?.packages ?? []) {
-		for (const match of new Bun.Glob(`${pattern}/package.json`).scanSync({ cwd: REPO_ROOT })) {
+	each(raw?.workspaces?.packages ?? [], pattern => {
+		each(new Bun.Glob(`${pattern}/package.json`).scanSync({ cwd: REPO_ROOT }), match => {
 			dirs.add(path.dirname(match));
-		}
-	}
+		});
+	});
 	return [...dirs].sort();
 }
 
@@ -1147,21 +1162,25 @@ function sourceManifestFiles(pkgDirs: string[]): string[] {
 	if (fs.existsSync(path.join(REPO_ROOT, "bunfig.toml"))) files.push("bunfig.toml");
 	const patchesDir = path.join(REPO_ROOT, "patches");
 	if (fs.existsSync(patchesDir)) {
-		for (const f of fs.readdirSync(patchesDir).sort()) files.push(path.join("patches", f));
+		each(fs.readdirSync(patchesDir).sort(), f => {
+			files.push(path.join("patches", f));
+		});
 	}
-	for (const dir of pkgDirs) files.push(path.join(dir, "package.json"));
+	each(pkgDirs, dir => {
+		files.push(path.join(dir, "package.json"));
+	});
 	return files;
 }
 
 function sourceDepsStamp(manifests: string[], bunVersion: string): string {
 	const h = new Bun.CryptoHasher("sha256");
 	h.update(`bun@${bunVersion}\0source-deps-v1\0`);
-	for (const rel of manifests) {
+	each(manifests, rel => {
 		h.update(rel);
 		h.update("\0");
 		h.update(fs.readFileSync(path.join(REPO_ROOT, rel)));
 		h.update("\0");
-	}
+	});
 	return h.digest("hex");
 }
 
@@ -1189,11 +1208,11 @@ export function prepareSourceDeps(cfg: Config): SourceMount {
 		process.stdout.write(dim(`building linux-${arch} deps tree for source mount (one-time per lockfile change)…\n`));
 		fs.rmSync(depsDir, { recursive: true, force: true });
 		fs.mkdirSync(depsDir, { recursive: true });
-		for (const rel of manifests) {
+		each(manifests, rel => {
 			const dst = path.join(depsDir, rel);
 			fs.mkdirSync(path.dirname(dst), { recursive: true });
 			fs.copyFileSync(path.join(REPO_ROOT, rel), dst);
-		}
+		});
 		// --ignore-scripts: the skeleton has manifests only, so lifecycle scripts
 		// (root `prepare` → gen:export-viewer) would fail; patchedDependencies still apply.
 		const script =
@@ -1244,15 +1263,15 @@ export function prepareSourceDeps(cfg: Config): SourceMount {
 	// Shadow-mount every node_modules visible in the host tree (they hold darwin
 	// binaries) with the skeleton's linux one; both sides of each mount must exist.
 	const nodeModules = ["node_modules"];
-	for (const dir of pkgDirs) {
+	each(pkgDirs, dir => {
 		const rel = path.join(dir, "node_modules");
 		const inHost = fs.existsSync(path.join(REPO_ROOT, rel));
 		const inDeps = fs.existsSync(path.join(depsDir, rel));
-		if (!inHost && !inDeps) continue;
+		if (!inHost && !inDeps) return;
 		if (!inDeps) fs.mkdirSync(path.join(depsDir, rel), { recursive: true });
 		if (!inHost) fs.mkdirSync(path.join(REPO_ROOT, rel), { recursive: true });
 		nodeModules.push(rel);
-	}
+	});
 	return { arch, depsDir, nodeModules };
 }
 
@@ -1280,9 +1299,9 @@ function writeComposeOverlay(benchDir: string, cfg: Config, source: SourceMount 
 	if (source) {
 		lines.push("    volumes:");
 		lines.push(`      - ${REPO_ROOT}:${SOURCE_SRC_MOUNT}:ro`);
-		for (const rel of source.nodeModules) {
+		each(source.nodeModules, rel => {
 			lines.push(`      - ${path.join(source.depsDir, rel)}:${SOURCE_SRC_MOUNT}/${rel}:ro`);
-		}
+		});
 		lines.push(`      - ${path.join(source.depsDir, "bin")}:${SOURCE_BIN_MOUNT}:ro`);
 	}
 	if (lines.length === 0) return null;
@@ -1300,14 +1319,14 @@ function buildMountsJson(source: SourceMount | null): string | null {
 	const mounts: Array<{ type: "bind"; source: string; target: string; read_only: true }> = [
 		{ type: "bind", source: REPO_ROOT, target: SOURCE_SRC_MOUNT, read_only: true },
 	];
-	for (const rel of source.nodeModules) {
+	each(source.nodeModules, rel => {
 		mounts.push({
 			type: "bind",
 			source: path.join(source.depsDir, rel),
 			target: `${SOURCE_SRC_MOUNT}/${rel}`,
 			read_only: true,
 		});
-	}
+	});
 	mounts.push({ type: "bind", source: path.join(source.depsDir, "bin"), target: SOURCE_BIN_MOUNT, read_only: true });
 	return JSON.stringify(mounts);
 }
@@ -1347,10 +1366,10 @@ function deriveProviders(cfg: Config): string[] {
 	// DEFAULT for when the flag is absent.
 	if (cfg.providers.length > 0) return [...new Set(cfg.providers)];
 	const set = new Set<string>();
-	for (const m of cfg.models) {
+	each(cfg.models, m => {
 		const slash = m.indexOf("/");
 		if (slash > 0) set.add(m.slice(0, slash));
-	}
+	});
 	if (set.size === 0) {
 		set.add("anthropic");
 		set.add("openai-codex");
@@ -1385,7 +1404,9 @@ function startVmnetForward(cfg: Config, forwarder: ProviderForwarder | null): { 
 	const forwards = ports.map(forwardVmnetPort);
 	return {
 		stop(): void {
-			for (const forward of forwards) forward.stop();
+			each(forwards, forward => {
+				forward.stop();
+			});
 		},
 	};
 }
@@ -1451,10 +1472,18 @@ function buildHarborArgs(
 	const datasetFlag = fs.existsSync(cfg.dataset) ? "-p" : "-d";
 	const a: string[] = ["run", datasetFlag, cfg.dataset, "-o", cfg.jobsDir, "--job-name", jobName];
 	a.push("-n", String(cfg.concurrency), "-k", String(cfg.attempts), "-l", String(cfg.tasks));
-	for (const m of cfg.models) a.push("-m", m);
-	for (const inc of cfg.include) a.push("-i", inc);
-	for (const exc of cfg.exclude) a.push("-x", exc);
-	for (const h of cfg.allowHosts) a.push("--allow-agent-host", h);
+	each(cfg.models, m => {
+		a.push("-m", m);
+	});
+	each(cfg.include, inc => {
+		a.push("-i", inc);
+	});
+	each(cfg.exclude, exc => {
+		a.push("-x", exc);
+	});
+	each(cfg.allowHosts, h => {
+		a.push("--allow-agent-host", h);
+	});
 	if (cfg.timeoutMultiplier !== null) a.push("--timeout-multiplier", String(cfg.timeoutMultiplier));
 	if (cfg.yes) a.push("-y");
 	if (composeOverlayPath) {
@@ -1484,7 +1513,9 @@ function buildHarborArgs(
 export function buildResumeArgs(cfg: Config, jobDir: string): string[] {
 	const a: string[] = ["job", "resume", "-p", jobDir];
 	if (cfg.filterErrorTypes.length > 0) {
-		for (const t of new Set(["CancelledError", ...cfg.filterErrorTypes])) a.push("-f", t);
+		each(new Set(["CancelledError", ...cfg.filterErrorTypes]), t => {
+			a.push("-f", t);
+		});
 	}
 	a.push(...cfg.passthrough);
 	return a;
@@ -1592,13 +1623,13 @@ function listHarborContainers(): DockerContainer[] {
 	);
 	if (res.status !== 0 || !res.stdout) return [];
 	const out: DockerContainer[] = [];
-	for (const line of res.stdout.trim().split("\n")) {
-		if (!line.trim()) continue;
+	each(res.stdout.trim().split("\n"), line => {
+		if (!line.trim()) return;
 		const [id, state, project, workingDir] = line.split("\t");
-		if (!id) continue;
+		if (!id) return;
 		const harbor = HARBOR_PROJECT_RE.test(project ?? "") || (workingDir ?? "").includes(".cache/harbor/tasks");
 		if (harbor) out.push({ id, state: state ?? "", project: project ?? "", workingDir: workingDir ?? "" });
-	}
+	});
 	return out;
 }
 
@@ -1628,9 +1659,9 @@ function runDockerCleanup(force: boolean): void {
 		// Networks of projects that still have a running container are kept (non-force).
 		const activeProjects = new Set<string>();
 		if (!force) {
-			for (const c of containers) {
+			each(containers, c => {
 				if (c.state === "running" && c.project) activeProjects.add(c.project);
-			}
+			});
 		}
 
 		const netInspect = spawnSync("docker", ["network", "ls", "--format", "{{.ID}}\t{{.Labels}}"], {
@@ -1638,18 +1669,18 @@ function runDockerCleanup(force: boolean): void {
 		});
 		if (netInspect.status === 0 && netInspect.stdout) {
 			const netIdsToRemove: string[] = [];
-			for (const netLine of netInspect.stdout.trim().split("\n")) {
+			each(netInspect.stdout.trim().split("\n"), netLine => {
 				const [netId, labels] = netLine.split("\t");
-				if (!netId) continue;
+				if (!netId) return;
 				const projMatch = (labels ?? "").match(/com\.docker\.compose\.project=([^,]+)/);
-				if (!projMatch) continue;
+				if (!projMatch) return;
 				if (HARBOR_PROJECT_RE.test(projMatch[1]) && !activeProjects.has(projMatch[1])) {
 					netIdsToRemove.push(netId);
 				}
-			}
+			});
 			if (netIdsToRemove.length > 0) {
 				process.stdout.write(dim(`Removing ${netIdsToRemove.length} stale trial Docker network(s)...\n`));
-				for (const netId of netIdsToRemove) {
+				each(netIdsToRemove, netId => {
 					const rmNet = spawnSync("docker", ["network", "rm", netId], { encoding: "utf8" });
 					if (rmNet.status !== 0) {
 						process.stdout.write(
@@ -1658,7 +1689,7 @@ function runDockerCleanup(force: boolean): void {
 							),
 						);
 					}
-				}
+				});
 			}
 		}
 		process.stdout.write("Docker cleanup completed.\n");
@@ -1765,15 +1796,17 @@ async function runBenchmark(cfg: Config): Promise<BenchmarkRun> {
 			process.stdout.write(`${fs.readFileSync(modelsYaml, "utf8")}\n`);
 		}
 		process.stdout.write(bold("omp env:\n"));
-		for (const key in harborEnv) {
-			if (key === "OMP_BENCH_FORWARD_ENV") continue;
+		each(forInKeys(harborEnv), key => {
+			if (key === "OMP_BENCH_FORWARD_ENV") return;
 			if (key.startsWith("OMP_BENCH_") || key === "PYTHONPATH") process.stdout.write(`  ${key}=${harborEnv[key]}\n`);
-		}
+		});
 		if (harborEnv.OMP_BENCH_FORWARD_ENV) {
 			const parsedForwardEnv: unknown = JSON.parse(harborEnv.OMP_BENCH_FORWARD_ENV);
 			if (parsedForwardEnv !== null && typeof parsedForwardEnv === "object" && !Array.isArray(parsedForwardEnv)) {
 				const keys: string[] = [];
-				for (const key in parsedForwardEnv) keys.push(key);
+				each(forInKeys(parsedForwardEnv), key => {
+					keys.push(key);
+				});
 				process.stdout.write(`  OMP_BENCH_FORWARD_ENV=${keys.join(",")} (values hidden)\n`);
 			}
 		}
@@ -1821,11 +1854,12 @@ async function runBenchmark(cfg: Config): Promise<BenchmarkRun> {
 	process.on("SIGTERM", onSig);
 
 	try {
-		while (!finished) {
+		await unfoldAsync(async () => {
+			if (finished) return BREAK;
 			render(st);
 			st.tick++;
 			await Bun.sleep(isTTY ? 700 : 10000);
-		}
+		});
 		render(st); // final frame
 	} finally {
 		vmnetForward?.stop();

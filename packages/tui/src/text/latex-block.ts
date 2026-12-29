@@ -22,6 +22,7 @@ import {
 } from "./latex/inline";
 import { type EnvNode, type MathNode, parseMathRows, type ScriptsNode } from "./latex/parse";
 import { spaces, visibleWidth } from "./width";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Rows of equal width with a baseline row other boxes align to. */
 interface Box {
@@ -59,13 +60,21 @@ function hcat(boxes: readonly Box[]): Box {
 	const above = Math.max(...parts.map(box => box.base));
 	const below = Math.max(...parts.map(box => box.rows.length - box.base - 1));
 	const rows = Array.from({ length: above + below + 1 }, () => "");
-	for (const box of parts) {
+	each(parts, box => {
 		const top = above - box.base;
-		for (let row = 0; row < rows.length; row++) {
-			const line = box.rows[row - top];
-			rows[row] += line ?? spaces(box.width);
+		{
+			let row = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(row < rows.length)) return BREAK;
+				const line = box.rows[row - top];
+				rows[row] += line ?? spaces(box.width);
+
+				row++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
-	}
+	});
 	return { rows, base: above, width: parts.reduce((sum, box) => sum + box.width, 0) };
 }
 
@@ -73,7 +82,9 @@ function hcat(boxes: readonly Box[]): Box {
 function vstack(boxes: readonly Box[], base: number, align: Align = "center"): Box {
 	const width = Math.max(0, ...boxes.map(box => box.width));
 	const rows: string[] = [];
-	for (const box of boxes) rows.push(...widen(box, width, align).rows);
+	each(boxes, box => {
+		rows.push(...widen(box, width, align).rows);
+	});
 	return { rows, base, width };
 }
 
@@ -142,8 +153,22 @@ function isBlank(node: MathNode): boolean {
 function trimNodes(nodes: readonly MathNode[]): readonly MathNode[] {
 	let start = 0;
 	let end = nodes.length;
-	while (start < end && isBlank(nodes[start]!)) start++;
-	while (end > start && isBlank(nodes[end - 1]!)) end--;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(start < end && isBlank(nodes[start]!))) return BREAK;
+			start++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(end > start && isBlank(nodes[end - 1]!))) return BREAK;
+			end--;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	return nodes.slice(start, end);
 }
 
@@ -220,25 +245,39 @@ class BlockLayout {
 			boxes.push(textBox(serialize(this.#segments(flat, frame))));
 			flat = [];
 		};
-		for (let i = 0; i < nodes.length; i++) {
-			const node = nodes[i]!;
-			if (node.k === "text" && (node.t === "(" || node.t === "[")) {
-				const close = this.#matchingClose(nodes, i);
-				if (close > 0 && nodes.slice(i + 1, close).some(child => this.isTall(child, frame))) {
-					flush();
-					boxes.push(
-						fence(node.t, node.t === "(" ? ")" : "]", this.list(nodes.slice(i + 1, close), frame), frame),
-					);
-					i = close;
-					continue;
+		{
+			let i = 0;
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(i < nodes.length)) return BREAK;
+				const node = nodes[i]!;
+				if (node.k === "text" && (node.t === "(" || node.t === "[")) {
+					const close = this.#matchingClose(nodes, i);
+					if (close > 0 && nodes.slice(i + 1, close).some(child => this.isTall(child, frame))) {
+						flush();
+						boxes.push(
+							fence(node.t, node.t === "(" ? ")" : "]", this.list(nodes.slice(i + 1, close), frame), frame),
+						);
+						i = close;
+						{
+							i++;
+							return budget4 === 0 ? undefined : spin4(budget4 - 1);
+						}
+					}
 				}
-			}
-			if (!this.isTall(node, frame)) {
-				flat.push(node);
-				continue;
-			}
-			flush();
-			boxes.push(this.#tall(node, frame));
+				if (!this.isTall(node, frame)) {
+					flat.push(node);
+					{
+						i++;
+						return budget4 === 0 ? undefined : spin4(budget4 - 1);
+					}
+				}
+				flush();
+				boxes.push(this.#tall(node, frame));
+
+				i++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		flush();
 		return hcat(boxes);
@@ -248,11 +287,31 @@ class BlockLayout {
 		const openGlyph = (nodes[open] as { t: string }).t;
 		const closeGlyph = openGlyph === "(" ? ")" : "]";
 		let depth = 0;
-		for (let i = open; i < nodes.length; i++) {
-			const node = nodes[i]!;
-			if (node.k !== "text") continue;
-			if (node.t === openGlyph) depth++;
-			else if (node.t === closeGlyph && --depth === 0) return i;
+		{
+			let cursor = open;
+			const spin5 = (i: number, budget5: number): Returned<number> | Break | undefined => {
+				if (!(i < nodes.length)) return BREAK;
+				const node = nodes[i]!;
+				if (node.k !== "text") {
+					if (budget5 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin5(i + 1, budget5 - 1);
+				}
+				if (node.t === openGlyph) depth++;
+				else if (node.t === closeGlyph && --depth === 0) return returning(i);
+
+				if (budget5 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			};
+			{
+				const walked = unfold(() => spin5(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return -1;
 	}
@@ -383,13 +442,13 @@ class BlockLayout {
 		const parts: Box[] = [];
 		const middles: string[] = [];
 		let run: MathNode[] = [];
-		for (const node of trimNodes(body)) {
+		each(trimNodes(body), node => {
 			if (node.k === "middle") {
 				parts.push(this.list(trimNodes(run), frame));
 				middles.push(node.t);
 				run = [];
 			} else run.push(node);
-		}
+		});
 		parts.push(this.list(trimNodes(run), frame));
 		const above = Math.max(...parts.map(box => box.base));
 		const below = Math.max(...parts.map(box => box.rows.length - box.base - 1));
@@ -442,21 +501,37 @@ class BlockLayout {
 /** Alignment of column `index` in an `array` column specification (`l`, `c`, `r`; `p{…}` reads as left). */
 function specAlign(spec: string, index: number): Align {
 	const columns: Align[] = [];
-	for (let i = 0; i < spec.length; i++) {
-		const ch = spec[i]!;
-		if (ch === "l") columns.push("left");
-		else if (ch === "c") columns.push("center");
-		else if (ch === "r") columns.push("right");
-		else if (ch === "p" || ch === "m" || ch === "b" || ch === "@" || ch === "!" || ch === "*") {
-			if (ch === "p" || ch === "m" || ch === "b") columns.push("left");
-			const open = spec.indexOf("{", i);
-			if (open < 0) break;
-			let depth = 0;
-			for (i = open; i < spec.length; i++) {
-				if (spec[i] === "{") depth++;
-				else if (spec[i] === "}" && --depth === 0) break;
+	{
+		let i = 0;
+		const spin7 = (budget6: number): Break | undefined => {
+			if (!(i < spec.length)) return BREAK;
+			const ch = spec[i]!;
+			if (ch === "l") columns.push("left");
+			else if (ch === "c") columns.push("center");
+			else if (ch === "r") columns.push("right");
+			else if (ch === "p" || ch === "m" || ch === "b" || ch === "@" || ch === "!" || ch === "*") {
+				if (ch === "p" || ch === "m" || ch === "b") columns.push("left");
+				const open = spec.indexOf("{", i);
+				if (open < 0) return BREAK;
+				let depth = 0;
+				{
+					i = open;
+					const spin6 = (budget7: number): Break | undefined => {
+						if (!(i < spec.length)) return BREAK;
+						if (spec[i] === "{") depth++;
+						else if (spec[i] === "}" && --depth === 0) return BREAK;
+
+						i++;
+						return budget7 === 0 ? undefined : spin6(budget7 - 1);
+					};
+					unfold(() => spin6(64));
+				}
 			}
-		}
+
+			i++;
+			return budget6 === 0 ? undefined : spin7(budget6 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return columns[index] ?? "center";
 }

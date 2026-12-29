@@ -5,6 +5,8 @@
  */
 
 /** A diff line's class. */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export type DiffLineKind = "header" | "hunk" | "add" | "del" | "note" | "context";
 
 /** One line of a diff fence. */
@@ -63,34 +65,63 @@ export function diffSections(code: string, info: string | undefined): DiffSectio
 		section = { lines: [], hunks: false };
 	};
 	const lines = code.split("\n");
-	for (let i = 0; i < lines.length; i++) {
-		const text = lines[i]!;
-		if (text.startsWith("diff ")) {
-			start();
-			section.git = GIT.exec(text)?.[2];
-			section.lines.push({ kind: "header", text });
-			continue;
-		}
-		if (section.hunks && text.startsWith("--- ") && lines[i + 1]?.startsWith("+++ ")) start();
-		if (!section.hunks && HEADER.test(text)) {
-			if (text.startsWith("--- ")) section.minus = headerPath(text, "a/");
-			else if (text.startsWith("+++ ")) section.plus = headerPath(text, "b/");
-			section.lines.push({ kind: "header", text });
-			continue;
-		}
-		if (text.startsWith("@@")) {
-			section.hunks = true;
-			const hunk = HUNK.exec(text);
-			section.lines.push(
-				hunk
-					? { kind: "hunk", text, oldStart: Number(hunk[1]), newStart: Number(hunk[2]) }
-					: { kind: "hunk", text },
-			);
-			continue;
-		}
-		const kind: DiffLineKind =
-			text[0] === "+" ? "add" : text[0] === "-" ? "del" : text[0] === "\\" ? "note" : "context";
-		section.lines.push({ kind, text });
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const text = lines[i]!;
+			if (text.startsWith("diff ")) {
+				start();
+				section.git = GIT.exec(text)?.[2];
+				section.lines.push({ kind: "header", text });
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			if (section.hunks && text.startsWith("--- ") && lines[i + 1]?.startsWith("+++ ")) start();
+			if (!section.hunks && HEADER.test(text)) {
+				if (text.startsWith("--- ")) section.minus = headerPath(text, "a/");
+				else if (text.startsWith("+++ ")) section.plus = headerPath(text, "b/");
+				section.lines.push({ kind: "header", text });
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			if (text.startsWith("@@")) {
+				section.hunks = true;
+				const hunk = HUNK.exec(text);
+				section.lines.push(
+					hunk
+						? { kind: "hunk", text, oldStart: Number(hunk[1]), newStart: Number(hunk[2]) }
+						: { kind: "hunk", text },
+				);
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			const kind: DiffLineKind =
+				text[0] === "+" ? "add" : text[0] === "-" ? "del" : text[0] === "\\" ? "note" : "context";
+			section.lines.push({ kind, text });
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	start();
 	const named = info?.trim().split(/\s+/)[1];

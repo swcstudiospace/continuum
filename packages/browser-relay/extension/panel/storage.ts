@@ -2,6 +2,7 @@
 import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type PanelSettings, SETTINGS_KEY, SHORTCUTS_KEY, type Shortcut, SUGGESTIONS_KEY } from "../messages";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Settings a fresh install starts with. */
 export const DEFAULT_SETTINGS: PanelSettings = {
@@ -60,12 +61,13 @@ export function normalizeShortcuts(raw: unknown): Shortcut[] {
 export function normalizeSuggestions(raw: unknown): Record<string, string[]> {
 	if (!isRecord(raw)) return {};
 	const out: Record<string, string[]> = {};
-	for (const host in raw) {
+	each(forInKeys(raw), (host) => {
 		const prompts = raw[host];
-		if (!Array.isArray(prompts)) continue;
+		if (!Array.isArray(prompts)) return;
 		const kept = prompts.filter((p): p is string => typeof p === "string" && p.trim() !== "");
 		if (kept.length > 0) out[host] = kept;
-	}
+	
+});
 	return out;
 }
 

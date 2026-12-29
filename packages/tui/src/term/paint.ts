@@ -17,6 +17,7 @@ import type { ImageRequest, ImageRows, ImageSource } from "../driver/images/stor
 import type { UiKind, UiNode } from "../node";
 import { type Accessor, computed, createRoot, signal } from "../reactive";
 import type { Theme } from "../theme/contract";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A cell position inside a block. */
 export interface Cell {
@@ -92,24 +93,53 @@ function sameBlock(a: Block, b: Block): boolean {
 	if (x !== y && (!x || !y || x.key !== y.key || x.row !== y.row || x.before !== y.before || x.after !== y.after))
 		return false;
 	if (a.rows !== b.rows) {
-		for (let i = 0; i < a.rows.length; i++) if (a.rows[i] !== b.rows[i]) return false;
+		{
+			let cursor2 = 0;
+			const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+				if (!(i < a.rows.length)) return BREAK;
+				if (a.rows[i] !== b.rows[i]) return returning(false);
+				if (budget === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor2, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
+		}
 	}
 	if (a.hits !== b.hits) {
 		if (!a.hits || !b.hits || a.hits.length !== b.hits.length) return false;
-		for (let i = 0; i < a.hits.length; i++) {
-			const x = a.hits[i]!;
-			const y = b.hits[i]!;
-			if (
-				x !== y &&
-				(x.node !== y.node ||
-					x.item !== y.item ||
-					x.act !== y.act ||
-					x.row !== y.row ||
-					x.col !== y.col ||
-					x.width !== y.width ||
-					x.height !== y.height)
-			)
-				return false;
+		{
+			let cursor3 = 0;
+			const spin2 = (i: number, budget2: number): Returned<boolean> | Break | undefined => {
+				if (!(i < a.hits!.length)) return BREAK;
+				const x = a.hits![i]!;
+				const y = b.hits![i]!;
+				if (
+					x !== y &&
+					(x.node !== y.node ||
+						x.item !== y.item ||
+						x.act !== y.act ||
+						x.row !== y.row ||
+						x.col !== y.col ||
+						x.width !== y.width ||
+						x.height !== y.height)
+				)
+					return returning(false);
+
+				if (budget2 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin2(cursor3, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 	}
 	return true;
@@ -224,9 +254,20 @@ export function byRole<T>(registry: ReadonlyMap<string, T>, node: UiNode): T | u
 	if (!role) return undefined;
 	const exact = registry.get(`${node.kind}|${role}`);
 	if (exact) return exact;
-	for (let end = role.lastIndexOf("."); end > 0; end = role.lastIndexOf(".", end - 1)) {
-		const prefix = registry.get(`${node.kind}|${role.slice(0, end)}.*`);
-		if (prefix) return prefix;
+	{
+		let end = role.lastIndexOf(".");
+		const spin3 = (budget3: number): Returned<T | undefined> | Break | undefined => {
+			if (!(end > 0)) return BREAK;
+			const prefix = registry.get(`${node.kind}|${role.slice(0, end)}.*`);
+			if (prefix) return returning(prefix);
+
+			end = role.lastIndexOf(".", end - 1);
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin3(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return undefined;
 }
@@ -326,7 +367,9 @@ export function paintNode(env: PaintEnvironment, node: UiNode, width: number, he
 export function releasePaintCache(node: UiNode): void {
 	const cache = (node as CachedNode)[kCache];
 	if (!cache) return;
-	for (const entry of cache.entries.values()) entry.dispose();
+	each(cache.entries.values(), entry => {
+		entry.dispose();
+	});
 	cache.entries.clear();
 }
 

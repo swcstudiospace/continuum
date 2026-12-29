@@ -14,6 +14,7 @@ import {
 	SearchSalient,
 	shortSha,
 } from "./forge";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const SUCCESS_CONCLUSIONS: Record<string, true> = { success: true, neutral: true, skipped: true };
 const FAILURE_CONCLUSIONS: Record<string, true> = {
@@ -109,9 +110,9 @@ function WatchView({ watch }: { watch: Record<string, unknown> }): ReactNode {
 	const runs: Record<string, unknown>[] = [];
 	if (run) runs.push(run);
 	else if (Array.isArray(watch.runs)) {
-		for (const item of watch.runs) {
+		each(watch.runs, item => {
 			if (isRecord(item)) runs.push(item);
-		}
+		});
 	}
 	const failedLogs = Array.isArray(watch.failedLogs) ? watch.failedLogs : [];
 	return (
@@ -139,9 +140,9 @@ function WatchView({ watch }: { watch: Record<string, unknown> }): ReactNode {
 function runIdsRows(details: Record<string, unknown>): ReactNode[] {
 	if (!Array.isArray(details.runIds)) return [];
 	const ids: string[] = [];
-	for (const id of details.runIds) {
+	each(details.runIds, id => {
 		if (typeof id === "number") ids.push(`#${id}`);
-	}
+	});
 	if (ids.length === 0) return [];
 	return [
 		<Kv k="runs" key="runs">

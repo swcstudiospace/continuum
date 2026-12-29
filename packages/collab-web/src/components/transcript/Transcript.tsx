@@ -10,6 +10,7 @@ import { Markdown, StreamingMarkdown } from "./Markdown";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ToolCard } from "./ToolCard";
 import "./transcript.css";
+import { type Returned, BREAK, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface TranscriptProps {
 	entries: readonly SessionEntry[];
@@ -165,10 +166,13 @@ function entryRowEqual(prev: EntryRowProps, next: EntryRowProps): boolean {
 	if (prev.entry !== next.entry || prev.host !== next.host) return false;
 	const e = next.entry;
 	if (e.type !== "message" || e.message.role !== "assistant") return true;
-	for (const block of e.message.content) {
-		if (block.type !== "toolCall") continue;
-		if (prev.results.get(block.id) !== next.results.get(block.id)) return false;
-		if (prev.active.get(block.id) !== next.active.get(block.id)) return false;
+	{
+		const walked = first(e.message.content, (block): Returned<boolean> | undefined => {
+			if (block.type !== "toolCall") return;
+			if (prev.results.get(block.id) !== next.results.get(block.id)) return returning(false);
+			if (prev.active.get(block.id) !== next.active.get(block.id)) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -284,11 +288,11 @@ export function Transcript(props: TranscriptProps): ReactNode {
 	// A tool result always follows its call, so visible rows only pair with visible results.
 	const results = useMemo(() => {
 		const map = new Map<string, ToolResultMessage>();
-		for (const entry of visible) {
+		each(visible, entry => {
 			if (entry.type === "message" && entry.message.role === "toolResult") {
 				map.set(entry.message.toolCallId, entry.message);
 			}
-		}
+		});
 		return map;
 	}, [visible]);
 
@@ -330,13 +334,13 @@ export function Transcript(props: TranscriptProps): ReactNode {
 		const el = rootRef.current;
 		if (el === null || start === 0 || prependRef.current !== null) return;
 		const top = el.getBoundingClientRect().top;
-		for (const row of el.children) {
-			if (row.classList.contains("tr-earlier")) continue;
+		first(el.children, row => {
+			if (row.classList.contains("tr-earlier")) return;
 			const rect = row.getBoundingClientRect();
-			if (rect.bottom <= top) continue;
+			if (rect.bottom <= top) return;
 			prependRef.current = { anchor: row, offset: rect.top - top };
-			break;
-		}
+			return BREAK;
+		});
 		setPinnedStart(Math.max(0, start - WINDOW));
 	};
 
@@ -344,23 +348,23 @@ export function Transcript(props: TranscriptProps): ReactNode {
 	// not per streaming token or tool output update.
 	const committedToolIds = useMemo(() => {
 		const ids = new Set<string>();
-		for (const entry of entries) {
-			if (entry.type !== "message" || entry.message.role !== "assistant") continue;
-			for (const block of entry.message.content) {
+		each(entries, entry => {
+			if (entry.type !== "message" || entry.message.role !== "assistant") return;
+			each(entry.message.content, block => {
 				if (block.type === "toolCall") ids.add(block.id);
-			}
-		}
+			});
+		});
 		return ids;
 	}, [entries]);
 
 	// Active tools not already represented as toolCall blocks in committed rows or the stream ghost.
 	const tailTools = useMemo(() => {
 		const tail: ActiveTool[] = [];
-		for (const tool of activeTools.values()) {
-			if (committedToolIds.has(tool.toolCallId)) continue;
-			if (stream?.content.some(block => block.type === "toolCall" && block.id === tool.toolCallId)) continue;
+		each(activeTools.values(), tool => {
+			if (committedToolIds.has(tool.toolCallId)) return;
+			if (stream?.content.some(block => block.type === "toolCall" && block.id === tool.toolCallId)) return;
 			tail.push(tool);
-		}
+		});
 		return tail;
 	}, [committedToolIds, stream, activeTools]);
 

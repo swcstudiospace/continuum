@@ -61,6 +61,7 @@ import type {
 	ToolDashboardStats,
 } from "./types";
 import { computeUsageWindowStats, fetchUsageData, type UsageDataSnapshot } from "./usage-windows";
+import { type Break, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const STATS_SYNC_LOCK_RETRY_MS = 25;
 const STATS_SYNC_LOCK_WAIT_MS = 60 * 60 * 1000;
@@ -254,12 +255,14 @@ export async function syncAllSessions(opts?: SyncOptions): Promise<{ processed: 
 	return withStatsSyncLock(getStatsDbPath(), async () => {
 		let processed = 0;
 		let files = 0;
-		while (true) {
-			const result = await syncAllSessionsLocked(opts);
-			processed += result.processed;
-			files += result.files;
-			if (!result.reconcile) return { processed, files };
-		}
+		return (
+			await unfoldAsync(async () => {
+				const result = await syncAllSessionsLocked(opts);
+				processed += result.processed;
+				files += result.files;
+				if (!result.reconcile) return returning({ processed, files });
+			})
+		).value;
 	});
 }
 
@@ -268,13 +271,19 @@ export async function statSessionFiles(
 	files: readonly string[],
 	visit: (file: string, stat: fs.Stats | null, error?: unknown) => void,
 ): Promise<void> {
-	for (let start = 0; start < files.length; start += SYNC_METADATA_FILES) {
-		const batch = files.slice(start, start + SYNC_METADATA_FILES);
-		const stats = await Promise.allSettled(batch.map(file => fs.promises.stat(file)));
-		for (const [index, stat] of stats.entries()) {
-			if (stat.status === "fulfilled") visit(batch[index], stat.value);
-			else visit(batch[index], null, stat.reason);
-		}
+	{
+		let start = 0;
+		await unfoldAsync(async () => {
+			if (!(start < files.length)) return BREAK;
+			const batch = files.slice(start, start + SYNC_METADATA_FILES);
+			const stats = await Promise.allSettled(batch.map(file => fs.promises.stat(file)));
+			each(stats.entries(), ([index, stat]) => {
+				if (stat.status === "fulfilled") visit(batch[index], stat.value);
+				else visit(batch[index], null, stat.reason);
+			});
+
+			start += SYNC_METADATA_FILES;
+		});
 	}
 }
 
@@ -352,7 +361,9 @@ async function syncAllSessionsLocked(
 		filesProcessed += applied.files;
 		reconcile ||= applied.reconcile;
 		// Report only durable progress: callbacks may interrupt the sync.
-		for (const { sessionFile } of batch) report(sessionFile);
+		each(batch, ({ sessionFile }) => {
+			report(sessionFile);
+		});
 	};
 
 	const finish = () => {
@@ -474,19 +485,35 @@ async function syncAllSessionsLocked(
 		if (files.every(file => offsets.get(file)?.parserState)) requestedWorkers = 1;
 	}
 	if (requestedWorkers === 1) {
-		for (let start = 0; start < files.length; start += SYNC_INLINE_READS) {
+		let nextStart = 0;
+		await unfoldAsync(async () => {
+			const start = nextStart;
+			if (start >= files.length) return BREAK;
+			nextStart += SYNC_INLINE_READS;
 			const results = await Promise.allSettled(
 				Array.from({ length: Math.min(SYNC_INLINE_READS, files.length - start) }, (_, offset) =>
 					prepareFile(start + offset, parseSessionFile),
 				),
 			);
 			// Preserve fork ownership order and drain reads before a callback can release the sync lock.
-			for (let offset = 0; offset < results.length; offset++) {
-				const result = results[offset];
-				if (result.status === "rejected") throw result.reason;
-				acceptFile(files[start + offset], result.value);
+			{
+				let cursor2 = 0;
+				const spin = (offset: number, budget: number): Break | undefined => {
+					if (!(offset < results.length)) return BREAK;
+					const result = results[offset];
+					if (result.status === "rejected") throw result.reason;
+					acceptFile(files[start + offset], result.value);
+
+					if (budget === 0) {
+						cursor2 = offset + 1;
+						return;
+					}
+					return spin(offset + 1, budget - 1);
+				};
+				unfold(() => spin(cursor2, 64));
 			}
-		}
+			return undefined;
+		});
 		return finish();
 	}
 
@@ -498,17 +525,21 @@ async function syncAllSessionsLocked(
 	async function drain(): Promise<void> {
 		let handle: WorkerHandle | null = null;
 		try {
-			while (!failed) {
-				const idx = cursor++;
-				if (idx >= files.length) return;
-				const parsed = await prepareFile(idx, (file, fromOffset, parserState, replay) => {
-					if (!handle) {
-						handle = spawnWorker();
-						handles.push(handle);
-					}
-					return dispatch(handle, { sessionFile: file, fromOffset, parserState, replay });
+			{
+				const walked = await unfoldAsync(async () => {
+					if (failed) return BREAK;
+					const idx = cursor++;
+					if (idx >= files.length) return returning(undefined);
+					const parsed = await prepareFile(idx, (file, fromOffset, parserState, replay) => {
+						if (!handle) {
+							handle = spawnWorker();
+							handles.push(handle);
+						}
+						return dispatch(handle, { sessionFile: file, fromOffset, parserState, replay });
+					});
+					if (!failed) acceptFile(files[idx], parsed);
 				});
-				if (!failed) acceptFile(files[idx], parsed);
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		} catch (error) {
 			failed = true;
@@ -519,11 +550,13 @@ async function syncAllSessionsLocked(
 	try {
 		// Drain in-flight work before releasing the sync lock, even after a failed batch.
 		const results = await Promise.allSettled(Array.from({ length: poolSize }, drain));
-		for (const result of results) {
+		each(results, result => {
 			if (result.status === "rejected") throw result.reason;
-		}
+		});
 	} finally {
-		for (const handle of handles) handle.worker.terminate();
+		each(handles, handle => {
+			handle.worker.terminate();
+		});
 	}
 
 	return finish();

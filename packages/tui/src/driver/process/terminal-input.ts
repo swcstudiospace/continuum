@@ -55,6 +55,7 @@ import {
 	tmuxSessionSpeaksTsp,
 	wrapPassthrough,
 } from "../mux/tmux";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The stdin surface the input half needs (process.stdin satisfies it). */
 export interface TtyInput {
@@ -591,14 +592,23 @@ export class ProcessTerminalInput implements TerminalInput {
 	#quiesce(): void {
 		this.#started = false;
 		this.#stopMacAppearanceFallback();
-		for (const cancel of this.#cancels) cancel();
+		each(this.#cancels, cancel => {
+			cancel();
+		});
 		this.#cancels.clear();
 		this.#schemeDebounce = null;
 		this.#cellAspectDebounce = null;
 		this.#releaseCellAspectWait?.();
 		this.#reportedDark = null;
 		this.#cancelHerdrSettle = null;
-		while (this.#sentinels.length) this.#sentinels[0]!.settle();
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!this.#sentinels.length) return BREAK;
+				this.#sentinels[0]!.settle();
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		this.#unansweredDa1 = 0;
 		this.#backgroundQuery = null;
 		this.#backgroundQueued = false;
@@ -841,7 +851,9 @@ export class ProcessTerminalInput implements TerminalInput {
 		if (this.#win32Input) out += "\x1b[?9001l";
 		if (this.#inBandResize) out += "\x1b[?2048l";
 		if (this.#colorSchemeReports) out += "\x1b[?2031l";
-		for (const mode of this.#restoreModes) out += `\x1b[?${mode}h`;
+		each(this.#restoreModes, mode => {
+			out += `\x1b[?${mode}h`;
+		});
 		// 5522 (enhanced paste) is the app's to turn on; a handoff must never leave it set for the next program.
 		out += "\x1b[?2004l\x1b[?5522l";
 		// The user's own cursor shape: a Vim Normal-mode block must not outlive the session in their shell.
@@ -871,7 +883,9 @@ export class ProcessTerminalInput implements TerminalInput {
 
 	#disconnected(reason: string): void {
 		if (!this.#started) return;
-		for (const listener of this.#disconnectListeners) listener(reason);
+		each(this.#disconnectListeners, listener => {
+			listener(reason);
+		});
 	}
 
 	readonly #onEnd = (): void => this.#disconnected("stdin ended");
@@ -938,7 +952,9 @@ export class ProcessTerminalInput implements TerminalInput {
 				void this.#readCellAspect();
 			});
 		}
-		for (const listener of this.#resizeListeners) listener(size.columns, size.rows);
+		each(this.#resizeListeners, listener => {
+			listener(size.columns, size.rows);
+		});
 	}
 
 	#readCellAspect(): Promise<void> {
@@ -981,7 +997,9 @@ export class ProcessTerminalInput implements TerminalInput {
 		const next = { ...this.#capabilities, ...patch };
 		if (Bun.deepEquals(next, this.#capabilities)) return;
 		this.#capabilities = next;
-		for (const listener of this.#capabilityListeners) listener(next);
+		each(this.#capabilityListeners, listener => {
+			listener(next);
+		});
 	}
 
 	#onInput(event: InputEvent): void {
@@ -1002,7 +1020,9 @@ export class ProcessTerminalInput implements TerminalInput {
 				// Not JSON: not a hello reply.
 			}
 		}
-		for (const listener of this.#inputListeners) listener(event);
+		each(this.#inputListeners, listener => {
+			listener(event);
+		});
 	}
 
 	// ── Probes ────────────────────────────────────────────────────────────
@@ -1123,7 +1143,9 @@ export class ProcessTerminalInput implements TerminalInput {
 		// Tern answers the `hello` ahead of DA1; tmux answers DA1 itself, so its DA1 says nothing.
 		if (this.#helloSent && this.#multiplexer !== "tmux") {
 			if (!this.#capabilities.tsp) this.#onHelloUnanswered();
-			for (const listener of this.#helloSettledListeners) listener();
+			each(this.#helloSettledListeners, listener => {
+				listener();
+			});
 		}
 		this.#decideSixel();
 		const pollable = this.#platform === "win32" && Boolean(this.#env.WT_SESSION);
@@ -1247,7 +1269,9 @@ export class ProcessTerminalInput implements TerminalInput {
 	}
 
 	#cancelMacAppearanceReprobes(): void {
-		for (const cancel of this.#macAppearanceReprobes) cancel();
+		each(this.#macAppearanceReprobes, cancel => {
+			cancel();
+		});
 		this.#macAppearanceReprobes = [];
 	}
 
@@ -1255,14 +1279,14 @@ export class ProcessTerminalInput implements TerminalInput {
 		this.#cancelMacAppearanceReprobes();
 		if (!this.#started) return;
 		this.refreshAppearance();
-		for (const delay of MACOS_APPEARANCE_REPROBE_DELAYS_MS) {
+		each(MACOS_APPEARANCE_REPROBE_DELAYS_MS, delay => {
 			const cancel = this.#schedule(delay, () => {
 				const index = this.#macAppearanceReprobes.indexOf(cancel);
 				if (index >= 0) this.#macAppearanceReprobes.splice(index, 1);
 				if (this.#started) this.refreshAppearance();
 			});
 			this.#macAppearanceReprobes.push(cancel);
-		}
+		});
 	}
 
 	#queryBackground(): Promise<void> {

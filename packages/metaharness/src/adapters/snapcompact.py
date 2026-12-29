@@ -32,6 +32,7 @@ import hashlib
 import json
 import re
 import sys
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -190,8 +191,7 @@ def run_chunk(cond: dict, start: int, end: int, ctx_args: dict) -> list[dict]:
 
     use_cache = args.cache == "on" or (args.cache == "auto" and args.qpb > 0)
     batch_size = args.qpb or len(questions)
-    answers: list[str] = []
-    for b in range(0, len(questions), batch_size):
+    def ask(b: int) -> list[str]:
         batch = questions[b : b + batch_size]
         q_block = "\n".join(f"{i + 1}. {q['q']}" for i, q in enumerate(batch))
         if cond["kind"] == "image":
@@ -222,22 +222,23 @@ def run_chunk(cond: dict, start: int, end: int, ctx_args: dict) -> list[dict]:
             effort=args.effort,
         )
         usage_rows.append(("qa", usage))
-        answers.extend(squad.parse_numbered(text, len(batch)))
-    records = []
-    for q, a in zip(questions, answers):
-        records.append(
-            {
-                "cond": cond["name"],
-                "chunk": start,
-                "pos_rel": q["pos_rel"],
-                "q": q["q"],
-                "answer": a,
-                "golds": q["golds"],
-                "em": squad.exact_match(a, q["golds"]),
-                "f1": squad.f1(a, q["golds"]),
-                "abstained": "unreadable" in a.lower(),
-            }
-        )
+        return squad.parse_numbered(text, len(batch))
+
+    answers = [a for b in range(0, len(questions), batch_size) for a in ask(b)]
+    records = [
+        {
+            "cond": cond["name"],
+            "chunk": start,
+            "pos_rel": q["pos_rel"],
+            "q": q["q"],
+            "answer": a,
+            "golds": q["golds"],
+            "em": squad.exact_match(a, q["golds"]),
+            "f1": squad.f1(a, q["golds"]),
+            "abstained": "unreadable" in a.lower(),
+        }
+        for q, a in zip(questions, answers)
+    ]
     # Attach token usage to the first record of the chunk (avoids double counting).
     records[0]["usage"] = [
         {
@@ -264,10 +265,11 @@ def aggregate(
     tok_out = sum(u["out"] for u in usages)
     cache_w = sum(u.get("cache_w", 0) for u in usages)
     cache_r = sum(u.get("cache_r", 0) for u in usages)
-    quart = []
-    for lo, hi in ((0.0, 0.25), (0.25, 0.5), (0.5, 0.75), (0.75, 1.01)):
-        qs = [r["f1"] for r in records if lo <= r["pos_rel"] < hi]
-        quart.append(sum(qs) / len(qs) if qs else None)
+    quartiles = (
+        [r["f1"] for r in records if lo <= r["pos_rel"] < hi]
+        for lo, hi in ((0.0, 0.25), (0.25, 0.5), (0.5, 0.75), (0.75, 1.01))
+    )
+    quart = [sum(qs) / len(qs) if qs else None for qs in quartiles]
     return {
         "name": name,
         "n": n,
@@ -371,15 +373,16 @@ def main() -> None:
         parse_condition(c.strip()) for c in args.conditions.split(",") if c.strip()
     ]
 
-    tasks: list[tuple[dict, int, int]] = []
-    for cond in conditions:
-        budget = (
+    tasks: list[tuple[dict, int, int]] = [
+        (cond, start, min(start + budget, len(flow)))
+        for cond in conditions
+        for budget in (
             capacity(cond["font"], args.size)[2]
             if cond["kind"] == "image"
-            else TEXT_CHUNK
+            else TEXT_CHUNK,
         )
-        for start in range(0, len(flow), budget):
-            tasks.append((cond, start, min(start + budget, len(flow))))
+        for start in range(0, len(flow), budget)
+    ]
     calls = len(tasks) + sum(
         1 for c, *_ in tasks if c["kind"] in ("compact", "handoff")
     )
@@ -397,22 +400,26 @@ def main() -> None:
         "api_key": api_key,
     }
     records: list[dict] = []
-    done = 0
     with (run_dir / "records.jsonl").open("w") as records_file:
         with ThreadPoolExecutor(args.workers) as pool:
             futures = [
                 pool.submit(run_chunk, cond, start, end, ctx_args)
                 for cond, start, end in tasks
             ]
-            for fut in futures:
+
+            def collect(done: int, fut) -> None:
                 chunk_records = fut.result()
                 records.extend(chunk_records)
-                for record in chunk_records:
-                    records_file.write(json.dumps(record) + "\n")
+                records_file.writelines(
+                    json.dumps(record) + "\n" for record in chunk_records
+                )
                 records_file.flush()
-                done += 1
                 if done % 20 == 0:
                     print(f"  {done}/{len(tasks)} chunks", flush=True)
+
+            deque(
+                (collect(done, fut) for done, fut in enumerate(futures, 1)), maxlen=0
+            )
 
     rows = [
         aggregate(
@@ -434,17 +441,25 @@ def main() -> None:
         f"{'in tok':>10}{'cache w':>9}{'cache r':>9}{'out tok':>9}{'$':>7}"
     )
     print("\n" + hdr + "\n" + "-" * len(hdr))
-    for r in rows:
-        print(
-            f"{r['name']:<15}{r['n']:>6}{r['em']:>7.3f}{r['f1']:>7.3f}{r['f1_se']:>6.3f}{r['abstained']:>6}"
-            f"{r['tokens_in']:>10,}{r['cache_w']:>9,}{r['cache_r']:>9,}{r['tokens_out']:>9,}{r['cost_usd']:>7.2f}"
-        )
+    deque(
+        (
+            print(
+                f"{r['name']:<15}{r['n']:>6}{r['em']:>7.3f}{r['f1']:>7.3f}{r['f1_se']:>6.3f}{r['abstained']:>6}"
+                f"{r['tokens_in']:>10,}{r['cache_w']:>9,}{r['cache_r']:>9,}{r['tokens_out']:>9,}{r['cost_usd']:>7.2f}"
+            )
+            for r in rows
+        ),
+        maxlen=0,
+    )
     print(f"\n{'condition':<15}  F1 by position quartile (Q1..Q4)")
-    for r in rows:
+
+    def print_quartiles(r: dict) -> None:
         cells = "  ".join(
             "  -  " if q is None else f"{q:.3f}" for q in r["f1_by_quartile"]
         )
         print(f"{r['name']:<15}  {cells}")
+
+    deque(map(print_quartiles, rows), maxlen=0)
     print(f"\nresults -> {run_dir}/")
 
 

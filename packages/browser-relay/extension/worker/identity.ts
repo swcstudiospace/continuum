@@ -3,6 +3,8 @@
  * target ids the relay derives from both.
  */
 
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 const INSTANCE_KEY = "relayInstanceId";
 const BROWSER_SESSION_KEY = "relayBrowserSession";
 
@@ -55,7 +57,8 @@ export async function instanceCode(instance: string, session: string): Promise<s
 	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity)));
 	// 8 base64 characters encode exactly the first 6 bytes, so no padding is involved.
 	let binary = "";
-	for (const byte of digest.subarray(0, 6)) binary += String.fromCharCode(byte);
+	each(digest.subarray(0, 6), (byte) => { binary += String.fromCharCode(byte);
+});
 	return btoa(binary).replaceAll("+", "-").replaceAll("/", "_");
 }
 

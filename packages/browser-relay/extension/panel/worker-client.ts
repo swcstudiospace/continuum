@@ -13,6 +13,7 @@ import {
 	type WorkerToPanel,
 } from "../messages";
 import type { PanelWorker } from "./session";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Requests that wait on the user (pickers) or a process start get no deadline or a long one. */
 const TIMEOUT_MS: Partial<Record<PanelRequestOp, number>> = {
@@ -143,12 +144,14 @@ export class WorkerClient implements PanelWorker {
 		});
 		const hello: PanelToWorker = { kind: "hello", windowId: this.#windowId };
 		port.postMessage(hello);
-		for (const listener of this.#connectionListeners) listener(true);
+		each(this.#connectionListeners, (listener) => { listener(true);
+});
 	}
 
 	#receive(frame: WorkerToPanel): void {
 		if (frame.kind === "event") {
-			for (const listener of this.#eventListeners) listener(frame.event);
+			each(this.#eventListeners, (listener) => { listener(frame.event);
+});
 			return;
 		}
 		const pending = this.#settle(frame.id);
@@ -168,7 +171,9 @@ export class WorkerClient implements PanelWorker {
 	#drop(reason: string): void {
 		if (this.#port === null) return;
 		this.#port = null;
-		for (const id of [...this.#pending.keys()]) this.#settle(id)?.reject(new Error(reason));
-		for (const listener of this.#connectionListeners) listener(false);
+		each([...this.#pending.keys()], (id) => { this.#settle(id)?.reject(new Error(reason));
+});
+		each(this.#connectionListeners, (listener) => { listener(false);
+});
 	}
 }

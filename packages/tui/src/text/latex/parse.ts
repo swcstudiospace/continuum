@@ -4,6 +4,7 @@
  * the renderers reproduce the author's spacing rather than TeX's.
  */
 import { BIG_OPERATORS, FUNCTIONS, INTEGRALS, LIMIT_FUNCTIONS, SYMBOLS } from "./symbols";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Attribute and color changes a style command makes (`false` cancels an enclosing attribute). */
 export interface StyleChange {
@@ -75,39 +76,66 @@ type Token =
 function tokenize(source: string): Token[] {
 	const out: Token[] = [];
 	let i = 0;
-	while (i < source.length) {
-		const ch = source[i]!;
-		if (ch === "%") {
-			while (i < source.length && source[i] !== "\n") i++;
-			continue;
-		}
-		if (/\s/.test(ch)) {
-			const start = i;
-			while (i < source.length && /\s/.test(source[i]!)) i++;
-			out.push({ kind: "char", ch: " ", start, end: i, newline: source.slice(start, i).includes("\n") });
-			continue;
-		}
-		if (ch === "\\") {
-			const start = i;
-			i++;
-			if (i >= source.length) {
-				out.push({ kind: "char", ch: "\\", start, end: i });
-				break;
+	{
+		const spin4 = (budget: number): Break | undefined => {
+			if (!(i < source.length)) return BREAK;
+			const ch = source[i]!;
+			if (ch === "%") {
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!(i < source.length && source[i] !== "\n")) return BREAK;
+						i++;
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				return budget === 0 ? undefined : spin4(budget - 1);
 			}
-			if (/[A-Za-z]/.test(source[i]!)) {
-				while (i < source.length && /[A-Za-z]/.test(source[i]!)) i++;
-				// A starred environment-like command keeps its star (`\operatorname*`).
-				if (source[i] === "*" && source.slice(start + 1, i) === "operatorname") i++;
-			} else {
+			if (/\s/.test(ch)) {
+				const start = i;
+				{
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!(i < source.length && /\s/.test(source[i]!))) return BREAK;
+						i++;
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
+				}
+				out.push({ kind: "char", ch: " ", start, end: i, newline: source.slice(start, i).includes("\n") });
+				return budget === 0 ? undefined : spin4(budget - 1);
+			}
+			if (ch === "\\") {
+				const start = i;
 				i++;
+				if (i >= source.length) {
+					out.push({ kind: "char", ch: "\\", start, end: i });
+					return BREAK;
+				}
+				if (/[A-Za-z]/.test(source[i]!)) {
+					{
+						const spin3 = (budget4: number): Break | undefined => {
+							if (!(i < source.length && /[A-Za-z]/.test(source[i]!))) return BREAK;
+							i++;
+							return budget4 === 0 ? undefined : spin3(budget4 - 1);
+						};
+						unfold(() => spin3(64));
+					}
+					// A starred environment-like command keeps its star (`\operatorname*`).
+					if (source[i] === "*" && source.slice(start + 1, i) === "operatorname") i++;
+				} else {
+					i++;
+				}
+				out.push({ kind: "cmd", name: source.slice(start + 1, i), start, end: i });
+				return budget === 0 ? undefined : spin4(budget - 1);
 			}
-			out.push({ kind: "cmd", name: source.slice(start + 1, i), start, end: i });
-			continue;
-		}
-		const code = source.codePointAt(i)!;
-		const char = String.fromCodePoint(code);
-		out.push({ kind: "char", ch: char, start: i, end: i + char.length });
-		i += char.length;
+			const code = source.codePointAt(i)!;
+			const char = String.fromCodePoint(code);
+			out.push({ kind: "char", ch: char, start: i, end: i + char.length });
+			i += char.length;
+
+			return budget === 0 ? undefined : spin4(budget - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return out;
 }
@@ -305,13 +333,19 @@ class Parser {
 
 	parse(): MathNode[] {
 		const nodes: MathNode[] = [];
-		while (this.#at < this.#tokens.length) {
-			nodes.push(...this.#sequence({}));
-			// A stray closer at top level is kept as text.
-			const token = this.#tokens[this.#at];
-			if (token === undefined) break;
-			this.#at++;
-			nodes.push({ k: "text", t: token.kind === "char" ? token.ch : `\\${token.name}` });
+		{
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(this.#at < this.#tokens.length)) return BREAK;
+				nodes.push(...this.#sequence({}));
+				// A stray closer at top level is kept as text.
+				const token = this.#tokens[this.#at];
+				if (token === undefined) return BREAK;
+				this.#at++;
+				nodes.push({ k: "text", t: token.kind === "char" ? token.ch : `\\${token.name}` });
+
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 		return nodes;
 	}
@@ -319,18 +353,24 @@ class Parser {
 	parseRows(): MathNode[][] {
 		const rows: MathNode[][] = [];
 		let row: MathNode[] = [];
-		while (this.#at < this.#tokens.length) {
-			row.push(...this.#sequence({ row: true }));
-			const token = this.#tokens[this.#at];
-			if (token === undefined) break;
-			this.#at++;
-			if ((token.kind === "char" && token.newline === true) || (token.kind === "cmd" && token.name === "\\")) {
-				if (token.kind === "cmd") this.#rawOptional();
-				rows.push(row);
-				row = [];
-				continue;
-			}
-			row.push({ k: "text", t: token.kind === "char" ? token.ch : `\\${token.name}` });
+		{
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(this.#at < this.#tokens.length)) return BREAK;
+				row.push(...this.#sequence({ row: true }));
+				const token = this.#tokens[this.#at];
+				if (token === undefined) return BREAK;
+				this.#at++;
+				if ((token.kind === "char" && token.newline === true) || (token.kind === "cmd" && token.name === "\\")) {
+					if (token.kind === "cmd") this.#rawOptional();
+					rows.push(row);
+					row = [];
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+				row.push({ k: "text", t: token.kind === "char" ? token.ch : `\\${token.name}` });
+
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
 		}
 		rows.push(row);
 		return rows;
@@ -363,55 +403,87 @@ class Parser {
 	#sequence(stops: Stops): MathNode[] {
 		const nodes: MathNode[] = [];
 		let depth = 0;
-		for (let token = this.#peek(); token !== undefined; token = this.#peek()) {
-			if (stops.bracket && token.kind === "char" && token.ch === "[") depth++;
-			if (stops.bracket && token.kind === "char" && token.ch === "]" && depth > 0) {
-				depth--;
-				this.#at++;
-				nodes.push({ k: "text", t: "]" });
-				continue;
-			}
-			if (this.#isStop(token, stops)) break;
-			if (token.kind === "char" && (token.ch === "^" || token.ch === "_")) {
-				this.#at++;
-				this.#attachScript(nodes, token.ch === "^" ? "sup" : "sub", this.#argument());
-				continue;
-			}
-			if (token.kind === "char" && token.ch === "'") {
-				this.#at++;
-				let primes = "′";
-				while (this.#isChar("'")) {
+		{
+			let token = this.#peek();
+			const spin8 = (budget7: number): Break | undefined => {
+				if (!(token !== undefined)) return BREAK;
+				if (stops.bracket && token.kind === "char" && token.ch === "[") depth++;
+				if (stops.bracket && token.kind === "char" && token.ch === "]" && depth > 0) {
+					depth--;
 					this.#at++;
-					primes += "′";
+					nodes.push({ k: "text", t: "]" });
+					{
+						token = this.#peek();
+						return budget7 === 0 ? undefined : spin8(budget7 - 1);
+					}
 				}
-				this.#attachScript(nodes, "sup", [
-					{ k: "text", t: primes === "′′" ? "″" : primes === "′′′" ? "‴" : primes },
-				]);
-				continue;
-			}
-			if (token.kind === "cmd" && (token.name === "limits" || token.name === "nolimits")) {
-				this.#at++;
-				const last = nodes[nodes.length - 1];
-				if (last?.k === "op") last.limits = token.name === "limits";
-				continue;
-			}
-			if (token.kind === "cmd" && token.name === "middle" && stops.left) {
-				this.#at++;
-				nodes.push({ k: "middle", t: this.#delimiter() });
-				continue;
-			}
-			if (token.kind === "cmd" && (token.name === "color" || token.name === "bf" || token.name === "it")) {
-				this.#at++;
-				const style: StyleChange =
-					token.name === "color"
-						? { fg: this.#colorArgument() }
-						: token.name === "bf"
-							? { bold: true }
-							: { italic: true };
-				nodes.push({ k: "style", style, c: this.#sequence(stops) });
-				continue;
-			}
-			nodes.push(...this.#atom());
+				if (this.#isStop(token, stops)) return BREAK;
+				if (token.kind === "char" && (token.ch === "^" || token.ch === "_")) {
+					this.#at++;
+					this.#attachScript(nodes, token.ch === "^" ? "sup" : "sub", this.#argument());
+					{
+						token = this.#peek();
+						return budget7 === 0 ? undefined : spin8(budget7 - 1);
+					}
+				}
+				if (token.kind === "char" && token.ch === "'") {
+					this.#at++;
+					let primes = "′";
+					{
+						const spin7 = (budget8: number): Break | undefined => {
+							if (!this.#isChar("'")) return BREAK;
+							this.#at++;
+							primes += "′";
+
+							return budget8 === 0 ? undefined : spin7(budget8 - 1);
+						};
+						unfold(() => spin7(64));
+					}
+					this.#attachScript(nodes, "sup", [
+						{ k: "text", t: primes === "′′" ? "″" : primes === "′′′" ? "‴" : primes },
+					]);
+					{
+						token = this.#peek();
+						return budget7 === 0 ? undefined : spin8(budget7 - 1);
+					}
+				}
+				if (token.kind === "cmd" && (token.name === "limits" || token.name === "nolimits")) {
+					this.#at++;
+					const last = nodes[nodes.length - 1];
+					if (last?.k === "op") last.limits = token.name === "limits";
+					{
+						token = this.#peek();
+						return budget7 === 0 ? undefined : spin8(budget7 - 1);
+					}
+				}
+				if (token.kind === "cmd" && token.name === "middle" && stops.left) {
+					this.#at++;
+					nodes.push({ k: "middle", t: this.#delimiter() });
+					{
+						token = this.#peek();
+						return budget7 === 0 ? undefined : spin8(budget7 - 1);
+					}
+				}
+				if (token.kind === "cmd" && (token.name === "color" || token.name === "bf" || token.name === "it")) {
+					this.#at++;
+					const style: StyleChange =
+						token.name === "color"
+							? { fg: this.#colorArgument() }
+							: token.name === "bf"
+								? { bold: true }
+								: { italic: true };
+					nodes.push({ k: "style", style, c: this.#sequence(stops) });
+					{
+						token = this.#peek();
+						return budget7 === 0 ? undefined : spin8(budget7 - 1);
+					}
+				}
+				nodes.push(...this.#atom());
+
+				token = this.#peek();
+				return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			};
+			unfold(() => spin8(64));
 		}
 		return nodes;
 	}
@@ -436,7 +508,14 @@ class Parser {
 	}
 
 	#skipSpaces(): void {
-		while (this.#isChar(" ")) this.#at++;
+		{
+			const spin9 = (budget9: number): Break | undefined => {
+				if (!this.#isChar(" ")) return BREAK;
+				this.#at++;
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			unfold(() => spin9(64));
+		}
 	}
 
 	/** A required argument: a braced group's nodes, or one atom. */
@@ -485,13 +564,33 @@ class Parser {
 			return open.kind === "char" ? open.ch : open.name;
 		}
 		let depth = 0;
-		for (let i = this.#at; i < this.#tokens.length; i++) {
-			const token = this.#tokens[i]!;
-			if (token.kind !== "char") continue;
-			if (token.ch === "{") depth++;
-			else if (token.ch === "}" && --depth === 0) {
-				this.#at = i + 1;
-				return this.#source.slice(open.end, token.start).trim();
+		{
+			let cursor = this.#at;
+			const spin10 = (i: number, budget10: number): Returned<string> | Break | undefined => {
+				if (!(i < this.#tokens.length)) return BREAK;
+				const token = this.#tokens[i]!;
+				if (token.kind !== "char") {
+					if (budget10 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin10(i + 1, budget10 - 1);
+				}
+				if (token.ch === "{") depth++;
+				else if (token.ch === "}" && --depth === 0) {
+					this.#at = i + 1;
+					return returning(this.#source.slice(open.end, token.start).trim());
+				}
+
+				if (budget10 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin10(i + 1, budget10 - 1);
+			};
+			{
+				const walked = unfold(() => spin10(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 		this.#at = this.#tokens.length;
@@ -507,11 +606,25 @@ class Parser {
 			this.#at = save;
 			return undefined;
 		}
-		for (let i = this.#at + 1; i < this.#tokens.length; i++) {
-			const token = this.#tokens[i]!;
-			if (token.kind === "char" && token.ch === "]") {
-				this.#at = i + 1;
-				return this.#source.slice(open.end, token.start).trim();
+		{
+			let cursor2 = this.#at + 1;
+			const spin11 = (i: number, budget11: number): Returned<string | undefined> | Break | undefined => {
+				if (!(i < this.#tokens.length)) return BREAK;
+				const token = this.#tokens[i]!;
+				if (token.kind === "char" && token.ch === "]") {
+					this.#at = i + 1;
+					return returning(this.#source.slice(open.end, token.start).trim());
+				}
+
+				if (budget11 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin11(i + 1, budget11 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin11(cursor2, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
 		}
 		this.#at = save;
@@ -700,30 +813,33 @@ class Parser {
 		else if (name === "tabular") spec = this.#rawArgument();
 		const rows: MathNode[][][] = [];
 		let row: MathNode[][] = [];
-		for (;;) {
-			row.push(this.#sequence({ env: true }));
-			const token = this.#peek();
-			if (token === undefined) break;
-			if (token.kind === "char" && token.ch === "&") {
+		{
+			const spin12 = (budget12: number): Break | undefined => {
+				row.push(this.#sequence({ env: true }));
+				const token = this.#peek();
+				if (token === undefined) return BREAK;
+				if (token.kind === "char" && token.ch === "&") {
+					this.#at++;
+					return budget12 === 0 ? undefined : spin12(budget12 - 1);
+				}
+				if (token.kind === "char" && token.ch === "}") {
+					// Unbalanced closer inside an environment: keep going past it.
+					this.#at++;
+					return budget12 === 0 ? undefined : spin12(budget12 - 1);
+				}
+				if (token.kind === "cmd" && (token.name === "\\" || token.name === "cr")) {
+					this.#at++;
+					this.#rawOptional();
+					rows.push(row);
+					row = [];
+					return budget12 === 0 ? undefined : spin12(budget12 - 1);
+				}
+				// \end{name}
 				this.#at++;
-				continue;
-			}
-			if (token.kind === "char" && token.ch === "}") {
-				// Unbalanced closer inside an environment: keep going past it.
-				this.#at++;
-				continue;
-			}
-			if (token.kind === "cmd" && (token.name === "\\" || token.name === "cr")) {
-				this.#at++;
-				this.#rawOptional();
-				rows.push(row);
-				row = [];
-				continue;
-			}
-			// \end{name}
-			this.#at++;
-			this.#rawArgument();
-			break;
+				this.#rawArgument();
+				return BREAK;
+			};
+			unfold(() => spin12(64));
 		}
 		const empty = row.length === 1 && row[0]!.every(node => node.k === "text" && node.t.trim() === "");
 		if (!empty || rows.length === 0) rows.push(row);

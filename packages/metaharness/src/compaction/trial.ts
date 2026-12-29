@@ -44,6 +44,7 @@ import {
 	type ProgramBenchTask,
 } from "./programbench";
 import { type RemoteHost, shq } from "./remote";
+import { type Break, BREAK, each, eachAsync, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const OMP_PATH = "/opt/omp/omp";
 /** Read-only bind mount holding prompts, the relay, and omp config. */
@@ -382,7 +383,8 @@ export async function runTrial(config: TrialConfig): Promise<TrialSummary> {
 
 		let idleSegments = 0;
 		let next: Continuation = session ? { kind: "resume", text: resumePrompt } : { kind: "task", text: taskPrompt };
-		while (next.kind !== "stop") {
+		await unfoldAsync(async () => {
+			if (!(next.kind !== "stop")) return BREAK;
 			segment++;
 			summary.segments = segment;
 			running = true;
@@ -426,7 +428,7 @@ export async function runTrial(config: TrialConfig): Promise<TrialSummary> {
 			if (next.kind === "continue") summary.continues++;
 			if (next.kind === "stop") summary.stopReason = next.reason;
 			await Bun.write(path.join(config.localDir, "turns.json"), JSON.stringify(turns, null, "\t"));
-		}
+		});
 		await forkPending;
 		summary.agentWallSec = config.offset.elapsedSec + Math.round((Date.now() - startedAt) / 1_000);
 
@@ -445,10 +447,10 @@ export async function runTrial(config: TrialConfig): Promise<TrialSummary> {
 			await packSubmission(host, { image: forkImage }, `${remoteRun}/eval-fork`, task);
 		}
 		await host.sh(`docker rm -f ${shq(container)} >/dev/null`);
-		for (const dir of ["logs", "sessions", ...(summary.fork ? ["fork-sessions"] : [])]) {
+		await eachAsync(["logs", "sessions", ...(summary.fork ? ["fork-sessions"] : [])], async dir => {
 			await fs.rm(path.join(config.localDir, dir), { recursive: true, force: true });
 			await host.download(`${remoteRun}/${dir}`, path.join(config.localDir, dir));
-		}
+		});
 		if (summary.fork) {
 			summary.fork.sessionAssistantMessages = await countAssistantMessages(
 				path.join(config.localDir, "fork-sessions"),
@@ -456,27 +458,32 @@ export async function runTrial(config: TrialConfig): Promise<TrialSummary> {
 		}
 
 		// ── scoring ─────────────────────────────────────────────────────
-		for (const [key, dir] of [
-			["final", "eval-final"],
-			["head", "eval-head"],
-			["fork", "eval-fork"],
-		] as const) {
-			if (key === "fork" && !summary.fork) continue;
-			log(`programbench eval (${key})`);
-			try {
-				summary.scores[key] = await evaluateSubmission(host, `${remoteRun}/${dir}`, task);
-				log(`score ${key}: ${summary.scores[key]}`);
-			} catch (error) {
-				summary.errors.push(`eval ${key}: ${errorMessage(error)}`);
-			}
-		}
+		await eachAsync(
+			[
+				["final", "eval-final"],
+				["head", "eval-head"],
+				["fork", "eval-fork"],
+			] as const,
+			async ([key, dir]) => {
+				if (key === "fork" && !summary.fork) return;
+				log(`programbench eval (${key})`);
+				try {
+					summary.scores[key] = await evaluateSubmission(host, `${remoteRun}/${dir}`, task);
+					log(`score ${key}: ${summary.scores[key]}`);
+				} catch (error) {
+					summary.errors.push(`eval ${key}: ${errorMessage(error)}`);
+				}
+			},
+		);
 	} catch (error) {
 		// Stop (not remove) the container: no unsupervised agent keeps running, the workspace stays inspectable.
 		await host.sh(`docker stop ${shq(container)} >/dev/null 2>&1`, { nothrow: true });
 		summary.errors.push(errorMessage(error));
 		throw error;
 	} finally {
-		for (const timer of timers) clearTimeout(timer);
+		each(timers, timer => {
+			clearTimeout(timer);
+		});
 		tunnel.stop();
 		await Bun.write(path.join(config.localDir, "turns.json"), JSON.stringify(turns, null, "\t"));
 		await Bun.write(path.join(config.localDir, "summary.json"), JSON.stringify(summary, null, "\t"));
@@ -532,7 +539,9 @@ async function applyFresh(
 	await fs.mkdir(localStage, { recursive: true });
 	await host.download(`${remoteStage}/source.jsonl`, path.join(localStage, "source.jsonl"));
 	const build = await fresh.rebuild(await Bun.file(path.join(localStage, "source.jsonl")).text());
-	for (const [relative, content] of build.files) await Bun.write(path.join(localStage, "history", relative), content);
+	await eachAsync(build.files, async ([relative, content]) => {
+		await Bun.write(path.join(localStage, "history", relative), content);
+	});
 	await Bun.write(path.join(localStage, build.sessionFile), build.sessionJsonl);
 	await host.upload(path.join(localStage, "history"), `${remoteStage}/history`);
 	await host.upload(path.join(localStage, build.sessionFile), `${remoteStage}/${build.sessionFile}`);
@@ -639,11 +648,19 @@ async function startContainer(
 		`docker exec -d ${shq(container)} python3 ${SUPPORT_DIR}/gw-relay.py ${GATEWAY_SOCKET_DIR}/gw.sock ${RELAY_PORT}`,
 	);
 	const probe = `import urllib.request; urllib.request.urlopen('http://127.0.0.1:${RELAY_PORT}/healthz', timeout=5)`;
-	for (let attempt = 0; ; attempt++) {
-		const result = await host.sh(`docker exec ${shq(container)} python3 -c ${shq(probe)}`, { nothrow: true });
-		if (result.exitCode === 0) return;
-		if (attempt >= 30) throw new Error(`gateway unreachable from ${container}: ${result.stderr.trim().slice(-500)}`);
-		await Bun.sleep(1_000);
+	{
+		let attempt = 0;
+		return (
+			await unfoldAsync(async () => {
+				const result = await host.sh(`docker exec ${shq(container)} python3 -c ${shq(probe)}`, { nothrow: true });
+				if (result.exitCode === 0) return returning(undefined);
+				if (attempt >= 30)
+					throw new Error(`gateway unreachable from ${container}: ${result.stderr.trim().slice(-500)}`);
+				await Bun.sleep(1_000);
+
+				attempt++;
+			})
+		).value;
 	}
 }
 
@@ -659,26 +676,30 @@ function startGatewayTunnel(
 	let stopped = false;
 	let child: Subprocess<"ignore", "pipe", "pipe"> | null = null;
 	void (async () => {
-		while (!stopped) {
-			// sshd does not unlink stale sockets for -R by default.
-			await host.sh(`rm -f ${shq(socket)}`, { nothrow: true });
-			// A dedicated connection: under ControlMaster the client hands the forward to the
-			// shared master and exits at once, and the next `rm -f` would delete the live socket.
-			child = host.spawn([
-				"-N",
-				"-o",
-				"ControlMaster=no",
-				"-o",
-				"ControlPath=none",
-				"-o",
-				"ExitOnForwardFailure=yes",
-				"-R",
-				`${socket}:${target.hostname}:${port}`,
-			]);
-			const code = await child.exited;
-			if (stopped) return;
-			log(`gateway tunnel exited (${code}); restarting`);
-			await Bun.sleep(2_000);
+		{
+			const walked = await unfoldAsync(async () => {
+				if (stopped) return BREAK;
+				// sshd does not unlink stale sockets for -R by default.
+				await host.sh(`rm -f ${shq(socket)}`, { nothrow: true });
+				// A dedicated connection: under ControlMaster the client hands the forward to the
+				// shared master and exits at once, and the next `rm -f` would delete the live socket.
+				child = host.spawn([
+					"-N",
+					"-o",
+					"ControlMaster=no",
+					"-o",
+					"ControlPath=none",
+					"-o",
+					"ExitOnForwardFailure=yes",
+					"-R",
+					`${socket}:${target.hostname}:${port}`,
+				]);
+				const code = await child.exited;
+				if (stopped) return returning(undefined);
+				log(`gateway tunnel exited (${code}); restarting`);
+				await Bun.sleep(2_000);
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	})();
 	return {
@@ -704,23 +725,36 @@ function modelsYaml(config: TrialConfig): string {
 /** Count assistant messages across the session JSONL files in a directory tree. */
 async function countAssistantMessages(dir: string): Promise<number> {
 	let count = 0;
-	for (const file of await fs.readdir(dir, { recursive: true })) {
-		if (!file.endsWith(".jsonl")) continue;
-		for (const line of (await Bun.file(path.join(dir, file)).text()).split("\n")) {
-			if (!line) continue;
+	await eachAsync(await fs.readdir(dir, { recursive: true }), async file => {
+		if (!file.endsWith(".jsonl")) return;
+		each((await Bun.file(path.join(dir, file)).text()).split("\n"), line => {
+			if (!line) return;
 			const entry = JSON.parse(line) as { type?: string; message?: { role?: string } };
 			if (entry.type === "message" && entry.message?.role === "assistant") count++;
-		}
-	}
+		});
+	});
 	return count;
 }
 
 function formatReport(summary: TrialSummary, turns: TurnRecord[], forkTokens: number | undefined): string {
 	const crossings: string[] = [];
-	for (let mark = 100_000; mark <= 1_000_000; mark += 100_000) {
-		const turn = turns.find(record => record.promptTokens >= mark);
-		if (turn)
-			crossings.push(`| ${mark / 1_000}k | ${turn.turn} | ${turn.segment} | ${formatDuration(turn.elapsedSec)} |`);
+	{
+		let cursor = 100_000;
+		const spin = (mark: number, budget: number): Break | undefined => {
+			if (!(mark <= 1_000_000)) return BREAK;
+			const turn = turns.find(record => record.promptTokens >= mark);
+			if (turn)
+				crossings.push(
+					`| ${mark / 1_000}k | ${turn.turn} | ${turn.segment} | ${formatDuration(turn.elapsedSec)} |`,
+				);
+
+			if (budget === 0) {
+				cursor = mark + 100_000;
+				return;
+			}
+			return spin(mark + 100_000, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	const fork = summary.fork;
 	return `# Compaction trial: ${summary.runName}
