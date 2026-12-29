@@ -295,9 +295,9 @@ export abstract class Command {
 
 /** Render full root help: header, default command details, subcommand list. */
 export function renderRootHelp(config: CliConfig<CommandMetadata>): void {
-	const { bin, version, commands } = config;
+	const { bin, commands } = config;
 	const lines: string[] = [];
-	lines.push(`${bin} v${version}\n`);
+	lines.push(`${bin}\n`);
 	lines.push("USAGE");
 	lines.push(`  $ ${bin} [COMMAND]\n`);
 

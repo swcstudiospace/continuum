@@ -41,10 +41,10 @@ export function updateTone(update: VersionUpdate): "accent" | "success" | "warni
 	return update.phase === "ready" ? "success" : update.phase === "failed" ? "warning" : "accent";
 }
 
-/** Native spans of an update after the version. */
+/** Native spans of an update, shown under the wordmark. */
 function updateSpans(update: VersionUpdate): TspSpan[] {
 	const tone = updateTone(update);
-	const head: TspSpan = { t: ` → v${update.version}`, s: `${tone} mono` };
+	const head: TspSpan = { t: ` → update`, s: `${tone} mono` };
 	if (update.phase === "ready") return [head, { t: " next launch", s: tone }];
 	if (update.phase === "failed") return [head, { t: " update failed", s: tone }];
 	if (update.fraction === undefined) return [head, { t: " updating…", s: "muted" }];
@@ -93,8 +93,7 @@ export function Welcome(props: WelcomeProps): JSXNode {
 						role="continuum.welcome.version"
 						spans={() => {
 							const update = props.update();
-							const version: TspSpan = { t: `v${props.version()}`, s: "dim mono" };
-							return update ? [version, ...updateSpans(update)] : [version];
+							return update ? updateSpans(update) : [];
 						}}
 						wrap="none"
 					/>

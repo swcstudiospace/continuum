@@ -26,7 +26,7 @@ import type { SlashCommandSpec } from "./types";
 import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const USAGE = [
-	"Skill registry (skills.omp.sh) commands:",
+	"Skill registry commands:",
 	"  /skills search <query>                        Search the registry",
 	"  /skills install <@scope/name[@range]>… [-g]   Install into this project (-g: user-global)",
 	"  /skills installed                             List installed registry skills",

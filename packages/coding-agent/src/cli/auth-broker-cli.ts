@@ -838,7 +838,7 @@ async function runStatus(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 		} else {
 			const skew =
 				health.version !== undefined && health.version !== VERSION
-					? ` ${chalk.yellow(`differs from this Continuum (${VERSION})`)}`
+					? ` ${chalk.yellow(`differs from this Continuum`)}`
 					: "";
 			process.stdout.write(`${chalk.green("OK")} ${cfg.url} (version=${health.version ?? "unknown"})${skew}\n`);
 		}
