@@ -33,17 +33,23 @@ describe("config root", () => {
 		// root leaves the home root on legacy until the layout migration writes its marker.
 		// Project-local resolution keeps the existence-based semantics.
 		{ existing: [".omp", ".continuum"], expectedRoot: ".omp", expectedProject: ".continuum" },
-	])("is $expectedRoot (project $expectedProject) when $existing exist", ({ existing, expectedRoot, expectedProject }) => {
-		const home = tempHome(...existing);
-		try {
-			const dir = path.join(fs.realpathSync(home), expectedRoot);
-			const [root, project] = probe(home, {}, report) as string[];
-			expect([fs.realpathSync(path.dirname(root)), path.basename(root)]).toEqual([path.dirname(dir), expectedRoot]);
-			expect(path.basename(project)).toBe(expectedProject);
-		} finally {
-			fs.rmSync(home, { recursive: true, force: true });
-		}
-	});
+	])(
+		"is $expectedRoot (project $expectedProject) when $existing exist",
+		({ existing, expectedRoot, expectedProject }) => {
+			const home = tempHome(...existing);
+			try {
+				const dir = path.join(fs.realpathSync(home), expectedRoot);
+				const [root, project] = probe(home, {}, report) as string[];
+				expect([fs.realpathSync(path.dirname(root)), path.basename(root)]).toEqual([
+					path.dirname(dir),
+					expectedRoot,
+				]);
+				expect(path.basename(project)).toBe(expectedProject);
+			} finally {
+				fs.rmSync(home, { recursive: true, force: true });
+			}
+		},
+	);
 });
 
 describe("legacy environment variables", () => {

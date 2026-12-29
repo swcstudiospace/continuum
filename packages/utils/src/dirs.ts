@@ -770,7 +770,9 @@ export function ensureContinuumLayoutMigration(
 		entry => entry.relativePath !== "wt" && !entry.relativePath.startsWith(retiredPrefix),
 	);
 	if (entries.length !== collected.length) {
-		log("retired location: wt/ present in the legacy root; not copied (worktree commands retired, owner ruling 2026-12-29)");
+		log(
+			"retired location: wt/ present in the legacy root; not copied (worktree commands retired, owner ruling 2026-12-29)",
+		);
 	}
 	const files = entries.filter(entry => !entry.directory);
 	const legacyRelatives = new Set(entries.map(entry => entry.relativePath));
@@ -780,7 +782,9 @@ export function ensureContinuumLayoutMigration(
 		fs.mkdirSync(configRoot, { recursive: true });
 		const absentInLegacy = ensureKnownSubdirs(configRoot, legacyRelatives, log);
 		const layout = writeLayoutMarker(configRoot, legacyRoot, 0);
-		log(`empty legacy root: marker written (migratedFrom=${legacyRoot}, sourceFileCount=0, completedAt=${layout.completedAt})`);
+		log(
+			`empty legacy root: marker written (migratedFrom=${legacyRoot}, sourceFileCount=0, completedAt=${layout.completedAt})`,
+		);
 		flushLog();
 		settle();
 		return { ...base, status: "migrated", sourceFileCount: 0, absentInLegacy };
@@ -816,9 +820,12 @@ export function ensureContinuumLayoutMigration(
 		each(files.slice(0, 8), entry => {
 			const legacyHash = hashFileContents(path.join(legacyRoot, entry.relativePath));
 			const stagedHash = hashFileContents(path.join(staging, entry.relativePath));
-			if (legacyHash !== stagedHash) throw new Error(`verification failed: content mismatch at ${entry.relativePath}`);
+			if (legacyHash !== stagedHash)
+				throw new Error(`verification failed: content mismatch at ${entry.relativePath}`);
 		});
-		log(`staged copy verified: ${files.length} files, sizes match, spot hashes match (${Math.min(files.length, 8)} files)`);
+		log(
+			`staged copy verified: ${files.length} files, sizes match, spot hashes match (${Math.min(files.length, 8)} files)`,
+		);
 	} catch (error) {
 		fs.rmSync(staging, { recursive: true, force: true });
 		log(`migration aborted: ${(error as Error).message}; continuing on the legacy root, no marker written`);
