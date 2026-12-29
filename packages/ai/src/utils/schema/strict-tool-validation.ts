@@ -16,6 +16,8 @@
  * OpenAI/Azure/Codex keep valid object-root unions.
  */
 
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface FindStrictToolSchemaViolationOptions {
 	/** Reject leftover object-root unions; xAI (paid + OAuth) 400s the whole turn when they remain. */
 	rejectRootObjectUnion?: boolean;
@@ -88,9 +90,23 @@ export function findStrictToolSchemaViolation(
 	options?: FindStrictToolSchemaViolationOptions,
 ): string | null {
 	if (Array.isArray(schema)) {
-		for (let i = 0; i < schema.length; i++) {
-			const hit = findStrictToolSchemaViolation(schema[i], `${path}/${i}`, options);
-			if (hit) return hit;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Returned<string | null> | Break | undefined => {
+				if (!(i < schema.length)) return BREAK;
+				const hit = findStrictToolSchemaViolation(schema[i], `${path}/${i}`, options);
+				if (hit) return returning(hit);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return null;
 	}
@@ -120,40 +136,55 @@ export function findStrictToolSchemaViolation(
 		(types.includes("object") || (node.properties !== undefined && typeof node.properties === "object"))
 	) {
 		const rootIsObject = types.includes("object");
-		for (const key of ["anyOf", "oneOf"] as const) {
-			const arr = node[key];
-			if (!Array.isArray(arr) || arr.length === 0) continue;
-			if (rootIsObject) return `${path}/${key}`;
-			const hasNonObjectBranch = arr.some(branch => {
-				if (typeof branch !== "object" || branch === null || Array.isArray(branch)) return true;
-				const branchTypes = declaredTypes(branch as JsonRecord);
-				return !branchTypes.includes("object");
+		{
+			const walked1 = first(["anyOf", "oneOf"] as const, (key): Returned<string | null> | undefined => {
+				const arr = node[key];
+				if (!Array.isArray(arr) || arr.length === 0) return;
+				if (rootIsObject) return returning(`${path}/${key}`);
+				const hasNonObjectBranch = arr.some(branch => {
+					if (typeof branch !== "object" || branch === null || Array.isArray(branch)) return true;
+					const branchTypes = declaredTypes(branch as JsonRecord);
+					return !branchTypes.includes("object");
+				});
+				if (hasNonObjectBranch) return returning(`${path}/${key}`);
 			});
-			if (hasNonObjectBranch) return `${path}/${key}`;
+			if (walked1) return walked1.value;
 		}
 	}
 
-	for (const key of CHILD_MAP_KEYS) {
-		const sub = node[key];
-		if (sub && typeof sub === "object" && !Array.isArray(sub)) {
-			for (const k of Object.keys(sub as JsonRecord)) {
-				const hit = findStrictToolSchemaViolation((sub as JsonRecord)[k], `${path}/${key}/${k}`, options);
-				if (hit) return hit;
+	{
+		const walked3 = first(CHILD_MAP_KEYS, (key): Returned<string | null> | undefined => {
+			const sub = node[key];
+			if (sub && typeof sub === "object" && !Array.isArray(sub)) {
+				{
+					const walked2 = first(Object.keys(sub as JsonRecord), (k): Returned<string | null> | undefined => {
+						const hit = findStrictToolSchemaViolation((sub as JsonRecord)[k], `${path}/${key}/${k}`, options);
+						if (hit) return returning(hit);
+					});
+					if (walked2) return walked2;
+				}
 			}
-		}
+		});
+		if (walked3) return walked3.value;
 	}
-	for (const key of CHILD_SCHEMA_KEYS) {
-		if (key in node) {
-			const hit = findStrictToolSchemaViolation(node[key], `${path}/${key}`, options);
-			if (hit) return hit;
-		}
+	{
+		const walked4 = first(CHILD_SCHEMA_KEYS, (key): Returned<string | null> | undefined => {
+			if (key in node) {
+				const hit = findStrictToolSchemaViolation(node[key], `${path}/${key}`, options);
+				if (hit) return returning(hit);
+			}
+		});
+		if (walked4) return walked4.value;
 	}
-	for (const key of CHILD_ARRAY_KEYS) {
-		const arr = node[key];
-		if (Array.isArray(arr)) {
-			const hit = findStrictToolSchemaViolation(arr, `${path}/${key}`, options);
-			if (hit) return hit;
-		}
+	{
+		const walked5 = first(CHILD_ARRAY_KEYS, (key): Returned<string | null> | undefined => {
+			const arr = node[key];
+			if (Array.isArray(arr)) {
+				const hit = findStrictToolSchemaViolation(arr, `${path}/${key}`, options);
+				if (hit) return returning(hit);
+			}
+		});
+		if (walked5) return walked5.value;
 	}
 	return null;
 }

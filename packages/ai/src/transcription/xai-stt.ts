@@ -8,6 +8,7 @@ import {
 	transcriptionResponseError,
 } from "./openai-transcriptions";
 import type { TranscriptionRequest, TranscriptionResult, TranscriptionWord } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const xaiWordSchema = type({
 	text: "string",
@@ -66,12 +67,12 @@ export async function transcribeXai(
 	const parsed = xaiResponseSchema(body);
 	if (parsed instanceof type.errors) throw malformed(model, parsed.summary);
 	const words: TranscriptionWord[] = [];
-	for (const raw of parsed.words ?? []) {
+	each(parsed.words ?? [], raw => {
 		const word = xaiWordSchema(raw);
 		if (word instanceof type.errors) throw malformed(model, `word ${words.length}: ${word.summary}`);
 		const { text, ...rest } = word;
 		words.push({ ...rest, word: text });
-	}
+	});
 	// xAI bills the audio duration; report it as usage seconds for per-second pricing.
 	const decoded = decodeTranscriptionUsage(model, { seconds: parsed.duration });
 	return {

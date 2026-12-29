@@ -7,6 +7,7 @@ import * as AIError from "../error";
 import { applyInferenceHeaders } from "../providers/inference-headers";
 import type { ImageContent } from "../types";
 import type { GeneratedImage, ImageInput } from "./types";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export class ImageApiError extends AIError.ProviderHttpError {
 	override readonly name = "ImageApiError";
@@ -182,8 +183,8 @@ export async function decodeImageResponse(
 		throw new AIError.ProviderResponseError("Image API response is missing data", { kind: "envelope" });
 	}
 	const images: GeneratedImage[] = [];
-	for (const item of root.data) {
-		if (item === null || typeof item !== "object") continue;
+	await eachAsync(root.data, async item => {
+		if (item === null || typeof item !== "object") return;
 		const image = item as { b64_json?: unknown; url?: unknown; media_type?: unknown };
 		if (typeof image.b64_json === "string" && image.b64_json.length > 0) {
 			const mimeType =
@@ -194,7 +195,7 @@ export async function decodeImageResponse(
 		} else if (typeof image.url === "string" && image.url.length > 0) {
 			images.push(await imageFromUrl(image.url, fetch, signal));
 		}
-	}
+	});
 	return { images, usage: usageFromWire(root.usage) };
 }
 

@@ -17,6 +17,7 @@ import { ptree } from "@oh-my-pi/pi-utils";
 import * as AIError from "../../error";
 import type { FetchImpl } from "../../types";
 import type { AfterExchangeHook, RefreshHook } from "../hooks/types";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const env = (key: string): string | undefined => {
 	const value = process.env[key];
@@ -96,8 +97,14 @@ function asKeyArray(value: unknown): Array<Record<string, unknown>> {
 	if (Array.isArray(value)) return value as Array<Record<string, unknown>>;
 	if (value && typeof value === "object") {
 		const record = value as Record<string, unknown>;
-		for (const field of ["list", "keys", "apiKeys", "records"]) {
-			if (Array.isArray(record[field])) return record[field] as Array<Record<string, unknown>>;
+		{
+			const walked = first(
+				["list", "keys", "apiKeys", "records"],
+				(field): Returned<Array<Record<string, unknown>>> | undefined => {
+					if (Array.isArray(record[field])) return returning(record[field] as Array<Record<string, unknown>>);
+				},
+			);
+			if (walked) return walked.value;
 		}
 	}
 	return [];

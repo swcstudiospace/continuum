@@ -45,6 +45,7 @@ import {
 	withStainlessTimeout,
 } from "./openai-shared";
 import { assertStreamSucceeded, createInitialAssistantMessage, failStream, finishStream } from "./assistant-stream";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export { parseAzureDeploymentNameMap } from "./openai-shared";
 
@@ -137,8 +138,8 @@ const streamAzureOpenAIResponsesOnce = (
 				typeof params.model === "string" ? params.model : model.id,
 			);
 			const attemptedReasoningEffortFallbacks = new Set<string>();
-			let openaiStream: AsyncIterable<ResponseStreamEvent>;
-			while (true) {
+			let openaiStream!: AsyncIterable<ResponseStreamEvent>;
+			await unfoldAsync(async () => {
 				let requestTimeout: NodeJS.Timeout | undefined;
 				if (requestTimeoutMs !== undefined) {
 					requestTimeout = setTimeout(
@@ -162,7 +163,7 @@ const streamAzureOpenAIResponsesOnce = (
 						onSseEvent: rawSseObserver,
 					});
 					openaiStream = handle.events;
-					break;
+					return BREAK;
 				} catch (error) {
 					const capturedErrorResponse = error instanceof OpenAIHttpError ? error.captured : undefined;
 					const reasoningEffortFallback: OpenAIReasoningEffortFallback | undefined = !requestSignal.aborted
@@ -173,11 +174,11 @@ const streamAzureOpenAIResponsesOnce = (
 					if (attemptedReasoningEffortFallbacks.has(retryMarker)) throw error;
 					attemptedReasoningEffortFallbacks.add(retryMarker);
 					applyOpenAIReasoningEffortFallback(params, reasoningEffortFallback);
-					rawRequestDump.body = params;
+					rawRequestDump!.body = params;
 				} finally {
 					if (requestTimeout !== undefined) clearTimeout(requestTimeout);
 				}
-			}
+			});
 			stream.push({ type: "start", partial: output });
 
 			const timedOpenaiStream = iterateWithIdleTimeout(openaiStream, {
@@ -371,22 +372,22 @@ export function buildAzureResponsesParams(
 		const includeVideoRead = model.compat.supportsVideoRead === true && hasResponsesVideoItems(messages);
 		let emittedVideoRead = false;
 		const serializedTools: NonNullable<AzureOpenAIResponsesSamplingParams["tools"]> = [];
-		for (const tool of context.tools) {
+		each(context.tools, tool => {
 			if (tool.native?.type === "video_read") {
 				if (includeVideoRead && !emittedVideoRead) {
 					emittedVideoRead = true;
 					serializedTools.push({ type: "video_read", execution: tool.native.execution });
 				}
-				continue;
+				return;
 			}
 			if (tool.native?.type === "computer") {
 				if (model.supportsComputerUse === true) {
 					serializedTools.push({ type: "computer" });
-					continue;
+					return;
 				}
 				// Fall through: unsupported models get the computer tool as a
 				// plain function tool so function-calling models can drive it.
-			} else if (tool.native !== undefined) continue;
+			} else if (tool.native !== undefined) return;
 			serializedTools.push({
 				type: "function",
 				name: tool.name,
@@ -394,7 +395,7 @@ export function buildAzureResponsesParams(
 				parameters: sanitizeSchemaForOpenAIResponses(toolWireSchema(tool)),
 				strict: false,
 			});
-		}
+		});
 		if (serializedTools.length > 0) {
 			params.tools = serializedTools;
 			if (options?.toolChoice) {

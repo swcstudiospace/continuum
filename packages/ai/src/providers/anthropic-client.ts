@@ -29,6 +29,7 @@ export { AnthropicApiError, AnthropicConnectionError, AnthropicConnectionTimeout
 import type { FetchImpl } from "../types";
 import { getShouldRetryFromHeaders } from "../utils/retry-after";
 import type { MessageCreateParams } from "./anthropic-wire";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Default pre-response timeout, matching the SDK's 10-minute default. */
 const DEFAULT_TIMEOUT_MS = 600_000;
@@ -135,8 +136,11 @@ export function calculateAnthropicRetryDelayMs(attempt: number): number {
 }
 
 function hasHeaderCaseInsensitive(headers: Record<string, string>, lowerName: string): boolean {
-	for (const key in headers) {
-		if (key.toLowerCase() === lowerName) return true;
+	{
+		const walked = first(forInKeys(headers), (key): Returned<boolean> | undefined => {
+			if (key.toLowerCase() === lowerName) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -244,17 +248,17 @@ export class AnthropicHttpClient {
 		}
 		Object.assign(headers, defaults);
 		if (requestHeaders) {
-			for (const key in requestHeaders) {
-				for (const existing in headers) {
+			each(forInKeys(requestHeaders), key => {
+				each(forInKeys(headers), existing => {
 					if (existing !== key && existing.toLowerCase() === key.toLowerCase()) delete headers[existing];
-				}
+				});
 				headers[key] = requestHeaders[key];
-			}
+			});
 		}
 		return headers;
 	}
 
-	async request(
+	request(
 		method: "GET" | "POST",
 		path: string,
 		params?: unknown,
@@ -270,7 +274,8 @@ export class AnthropicHttpClient {
 		const headers = this.#buildHeaders(options?.headers);
 		const body = params === undefined ? undefined : JSON.stringify(params);
 
-		for (let attempt = 0; ; attempt++) {
+		// Retries recurse (bounded by `maxRetries`) so a single attempt settles in as few ticks as it can.
+		const send = async (attempt: number): Promise<Response> => {
 			if (callerSignal?.aborted) throw createAbortError();
 
 			let response: Response;
@@ -280,7 +285,7 @@ export class AnthropicHttpClient {
 				if (callerSignal?.aborted) throw createAbortError();
 				if (attempt < maxRetries) {
 					await this.#backoff(attempt, undefined, callerSignal);
-					continue;
+					return send(attempt + 1);
 				}
 				if (error instanceof AIError.AnthropicConnectionTimeoutError) throw error;
 				throw new AIError.AnthropicConnectionError(error, url);
@@ -299,11 +304,12 @@ export class AnthropicHttpClient {
 				}
 				await response.body?.cancel().catch(() => {});
 				await this.#backoff(attempt, response.headers, callerSignal);
-				continue;
+				return send(attempt + 1);
 			}
 
 			throw await AIError.AnthropicApiError.fromResponse(response, callerSignal);
-		}
+		};
+		return send(0);
 	}
 
 	async #fetchOnce(

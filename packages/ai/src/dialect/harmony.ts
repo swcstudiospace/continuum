@@ -17,6 +17,7 @@ import type {
 	InbandScanEvent,
 	InbandScanner,
 } from "./types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const START = "<|start|>";
 const END = "<|end|>";
@@ -65,85 +66,91 @@ export class HarmonyInbandScanner implements InbandScanner {
 
 	#consume(final: boolean): InbandScanEvent[] {
 		const events: InbandScanEvent[] = [];
-		while (this.#buffer.length > 0) {
-			if (this.#state === "outside") {
-				const next = findNextToken(this.#buffer, ALL_TOKENS);
-				if (!next) {
-					this.#buffer = emitTextHolding(this.#buffer, ALL_TOKENS, final, events);
-					break;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#buffer.length > 0)) return BREAK;
+				if (this.#state === "outside") {
+					const next = findNextToken(this.#buffer, ALL_TOKENS);
+					if (!next) {
+						this.#buffer = emitTextHolding(this.#buffer, ALL_TOKENS, final, events);
+						return BREAK;
+					}
+
+					if (next.index > 0) events.push({ type: "text", text: this.#buffer.slice(0, next.index) });
+					if (next.token === START) {
+						this.#rawBlock = START;
+						this.#buffer = this.#buffer.slice(next.index + START.length);
+						this.#state = "header";
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+					if (next.token === CHANNEL) {
+						this.#rawBlock = "";
+						this.#buffer = this.#buffer.slice(next.index);
+						this.#state = "header";
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+
+					this.#buffer = this.#buffer.slice(next.index + next.token.length);
+					return budget === 0 ? undefined : spin(budget - 1);
 				}
 
-				if (next.index > 0) events.push({ type: "text", text: this.#buffer.slice(0, next.index) });
+				if (this.#state === "header") {
+					const message = this.#buffer.indexOf(MESSAGE);
+					if (message === -1) {
+						if (final) this.#resetAll();
+						return BREAK;
+					}
+
+					const rawHeader = this.#buffer.slice(0, message);
+					this.#rawBlock += this.#buffer.slice(0, message + MESSAGE.length);
+					const header = this.#parseHeader(rawHeader);
+					this.#buffer = this.#buffer.slice(message + MESSAGE.length);
+					this.#enterBody(header, events);
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+
+				const next = findNextToken(this.#buffer, BODY_TOKENS);
+				if (!next) {
+					const hold = final ? 0 : partialSuffixOverlapAny(this.#buffer, BODY_TOKENS);
+					this.#emitBody(this.#buffer.slice(0, this.#buffer.length - hold), events);
+					this.#buffer = this.#buffer.slice(this.#buffer.length - hold);
+					if (final && this.#buffer.length === 0) {
+						this.#finishBody(events);
+						this.#state = "outside";
+					}
+					return BREAK;
+				}
+
+				this.#emitBody(this.#buffer.slice(0, next.index), events);
+				if (next.token === END || next.token === CALL || next.token === RETURN) {
+					if (this.#mode === "tool") this.#rawBlock += next.token;
+					this.#buffer = this.#buffer.slice(next.index + next.token.length);
+					this.#finishBody(events);
+					this.#state = "outside";
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+
 				if (next.token === START) {
+					this.#finishBody(events);
 					this.#rawBlock = START;
 					this.#buffer = this.#buffer.slice(next.index + START.length);
 					this.#state = "header";
-					continue;
+					return budget === 0 ? undefined : spin(budget - 1);
 				}
 				if (next.token === CHANNEL) {
+					this.#finishBody(events);
 					this.#rawBlock = "";
 					this.#buffer = this.#buffer.slice(next.index);
 					this.#state = "header";
-					continue;
+					return budget === 0 ? undefined : spin(budget - 1);
 				}
 
-				this.#buffer = this.#buffer.slice(next.index + next.token.length);
-				continue;
-			}
-
-			if (this.#state === "header") {
-				const message = this.#buffer.indexOf(MESSAGE);
-				if (message === -1) {
-					if (final) this.#resetAll();
-					break;
-				}
-
-				const rawHeader = this.#buffer.slice(0, message);
-				this.#rawBlock += this.#buffer.slice(0, message + MESSAGE.length);
-				const header = this.#parseHeader(rawHeader);
-				this.#buffer = this.#buffer.slice(message + MESSAGE.length);
-				this.#enterBody(header, events);
-				continue;
-			}
-
-			const next = findNextToken(this.#buffer, BODY_TOKENS);
-			if (!next) {
-				const hold = final ? 0 : partialSuffixOverlapAny(this.#buffer, BODY_TOKENS);
-				this.#emitBody(this.#buffer.slice(0, this.#buffer.length - hold), events);
-				this.#buffer = this.#buffer.slice(this.#buffer.length - hold);
-				if (final && this.#buffer.length === 0) {
-					this.#finishBody(events);
-					this.#state = "outside";
-				}
-				break;
-			}
-
-			this.#emitBody(this.#buffer.slice(0, next.index), events);
-			if (next.token === END || next.token === CALL || next.token === RETURN) {
 				if (this.#mode === "tool") this.#rawBlock += next.token;
 				this.#buffer = this.#buffer.slice(next.index + next.token.length);
-				this.#finishBody(events);
-				this.#state = "outside";
-				continue;
-			}
 
-			if (next.token === START) {
-				this.#finishBody(events);
-				this.#rawBlock = START;
-				this.#buffer = this.#buffer.slice(next.index + START.length);
-				this.#state = "header";
-				continue;
-			}
-			if (next.token === CHANNEL) {
-				this.#finishBody(events);
-				this.#rawBlock = "";
-				this.#buffer = this.#buffer.slice(next.index);
-				this.#state = "header";
-				continue;
-			}
-
-			if (this.#mode === "tool") this.#rawBlock += next.token;
-			this.#buffer = this.#buffer.slice(next.index + next.token.length);
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return events;
 	}
@@ -244,20 +251,26 @@ export class HarmonyInbandScanner implements InbandScanner {
 
 function findNextToken(text: string, tokens: readonly string[]): TokenMatch | undefined {
 	let match: TokenMatch | undefined;
-	for (const token of tokens) {
+	each(tokens, token => {
 		const index = text.indexOf(token);
 		if (index !== -1 && (!match || index < match.index)) match = { index, token };
-	}
+	});
 	return match;
 }
 
 function firstWord(text: string): string {
 	const trimmed = text.trimStart();
 	let end = 0;
-	while (end < trimmed.length) {
-		const ch = trimmed[end]!;
-		if (ch === "<" || /\s/.test(ch)) break;
-		end++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(end < trimmed.length)) return BREAK;
+			const ch = trimmed[end]!;
+			if (ch === "<" || /\s/.test(ch)) return BREAK;
+			end++;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return trimmed.slice(0, end);
 }
@@ -273,15 +286,17 @@ function renderToolCall(call: ToolCall, _options: DialectRenderOptions = {}): st
 
 function renderAssistantToolCalls(calls: readonly ToolCall[], options: DialectRenderOptions = {}): string {
 	let out = "";
-	for (const call of calls) out += renderToolCall(call, options);
+	each(calls, call => {
+		out += renderToolCall(call, options);
+	});
 	return out;
 }
 
 function renderToolResults(results: readonly DialectToolResult[]): string {
 	let out = "";
-	for (const result of results) {
+	each(results, result => {
 		out += `${START}${harmonyRecipient(result.name)} to=assistant${CHANNEL}commentary${MESSAGE}${result.text}${END}`;
-	}
+	});
 	return out;
 }
 
@@ -292,35 +307,42 @@ function renderThinking(text: string): string {
 
 function renderTranscript(messages: readonly Message[], options: DialectRenderOptions = {}): string {
 	let out = "";
-	for (let i = 0; i < messages.length;) {
-		const message = messages[i]!;
-		if (message.role === "assistant") {
-			const parts = assistantTranscriptParts(message);
-			let emitted = false;
-			if (parts.thinking) {
-				out += renderThinking(parts.thinking);
-				emitted = true;
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const message = messages[i]!;
+			if (message.role === "assistant") {
+				const parts = assistantTranscriptParts(message);
+				let emitted = false;
+				if (parts.thinking) {
+					out += renderThinking(parts.thinking);
+					emitted = true;
+				}
+				if (parts.text) {
+					out += `${START}assistant${CHANNEL}final${MESSAGE}${parts.text}${END}`;
+					emitted = true;
+				}
+				if (parts.toolCalls.length > 0) {
+					out += renderAssistantToolCalls(parts.toolCalls, options);
+					emitted = true;
+				}
+				if (!emitted) out += `${START}assistant${CHANNEL}final${MESSAGE}${END}`;
+				i++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
 			}
-			if (parts.text) {
-				out += `${START}assistant${CHANNEL}final${MESSAGE}${parts.text}${END}`;
-				emitted = true;
+			if (message.role === "toolResult") {
+				const run = collectToolResultRun(messages, i);
+				out += renderToolResults(run.results);
+				i = run.next;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
 			}
-			if (parts.toolCalls.length > 0) {
-				out += renderAssistantToolCalls(parts.toolCalls, options);
-				emitted = true;
-			}
-			if (!emitted) out += `${START}assistant${CHANNEL}final${MESSAGE}${END}`;
+			out += `${START}${message.role}${MESSAGE}${messageContentText(message.content)}${END}`;
 			i++;
-			continue;
-		}
-		if (message.role === "toolResult") {
-			const run = collectToolResultRun(messages, i);
-			out += renderToolResults(run.results);
-			i = run.next;
-			continue;
-		}
-		out += `${START}${message.role}${MESSAGE}${messageContentText(message.content)}${END}`;
-		i++;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return out;
 }

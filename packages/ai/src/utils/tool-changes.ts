@@ -1,5 +1,6 @@
 import type { Context, Tool } from "../types";
 import { toolWireSchema } from "./schema";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What an earlier request in the transcript changed after its history, as recorded on its response. */
 export interface ToolTurn {
@@ -35,11 +36,15 @@ export interface ToolChangePlan {
  */
 export function declaredToolDefinitions(context: Context, superseded: (name: string) => boolean): Map<string, Tool> {
 	const definitions = new Map<string, Tool>();
-	for (const tool of context.inactiveTools ?? []) {
+	each(context.inactiveTools ?? [], tool => {
 		if (!definitions.has(tool.name)) definitions.set(tool.name, tool);
-	}
-	for (const tool of context.tools ?? []) definitions.set(tool.name, tool);
-	for (const tool of context.supersededTools ?? []) if (superseded(tool.name)) definitions.set(tool.name, tool);
+	});
+	each(context.tools ?? [], tool => {
+		definitions.set(tool.name, tool);
+	});
+	each(context.supersededTools ?? [], tool => {
+		if (superseded(tool.name)) definitions.set(tool.name, tool);
+	});
 	return definitions;
 }
 
@@ -66,50 +71,50 @@ export function planToolChanges(options: {
 	const told = new Map(definitions);
 	const byValue = new Set<string>();
 	if (redefines) {
-		for (const name of options.unknown ?? []) {
+		each(options.unknown ?? [], name => {
 			told.delete(name);
 			byValue.add(name);
-		}
+		});
 	}
 	const steps: ToolStep[] = [];
 	let offered = new Set(options.offered);
 	const advance = (index: number, next: Set<string>, redefined: readonly Tool[]): void => {
 		const values = new Map(redefined.map(tool => [tool.name, tool]));
-		for (const tool of redefined) {
+		each(redefined, tool => {
 			told.set(tool.name, tool);
 			byValue.add(tool.name);
-		}
+		});
 		const removed = [...offered].filter(name => !next.has(name) && (definitions.has(name) || byValue.has(name)));
 		const added: ToolStep["added"] = [];
-		for (const name of next) {
+		each(next, name => {
 			const definition = values.get(name);
 			if (definition) added.push({ name, definition });
 			else if (!offered.has(name) && definitions.has(name)) added.push({ name });
-		}
+		});
 		if (removed.length > 0 || added.length > 0) steps.push({ index, removed, added });
 		offered = next;
 	};
-	for (const turn of options.turns) {
+	each(options.turns, turn => {
 		const redefined = (redefines && turn.redefined) || [];
 		// A tool can be new and defined by value at once: it changed again before a request first sent it.
 		const next = turn.active ?? [...offered, ...(turn.added ?? []), ...redefined.map(tool => tool.name)];
 		advance(turn.index, new Set(next), redefined);
-	}
+	});
 	if (!live) return { steps, redefined: undefined };
 
 	const redefined: Tool[] = [];
 	if (redefines) {
-		for (const tool of live.tools) {
+		each(live.tools, tool => {
 			// A withdrawn tool comes back by value: a reference would leave which definition it means open.
 			const known = byValue.has(tool.name) && !offered.has(tool.name) ? undefined : told.get(tool.name);
-			if (known === tool) continue;
+			if (known === tool) return;
 			// Compared and kept with plain JSON schemas: a replayed definition comes back from a session file.
 			const plain: Tool = { ...tool, parameters: toolWireSchema(tool) };
 			if (known && JSON.stringify({ ...known, parameters: toolWireSchema(known) }) === JSON.stringify(plain)) {
-				continue;
+				return;
 			}
 			redefined.push(plain);
-		}
+		});
 	}
 	const names = live.tools.map(tool => tool.name);
 	advance(live.index, new Set(live.withdraws ? names : [...offered, ...names]), redefined);

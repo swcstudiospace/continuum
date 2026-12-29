@@ -182,6 +182,17 @@ import {
 	sendsVideoInputOnWire,
 } from "./vision-guard";
 import { applyFinalizeResult, createInitialAssistantMessage, failStream, finishStream } from "./assistant-stream";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export { applyOpenRouterRoutingVariant } from "./openai-shared";
 
@@ -237,14 +248,22 @@ const GEMINI_MESSAGE_THOUGHT_SIGNATURE_FIELDS: readonly GeminiMessageThoughtSign
 
 function getGeminiThoughtSignatureExtraContent(value: unknown): GeminiThoughtSignatureExtraContent | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
-	for (const namespace of GEMINI_THOUGHT_SIGNATURE_NAMESPACES) {
-		const providerContent = Reflect.get(value, namespace);
-		if (typeof providerContent !== "object" || providerContent === null) continue;
-		const thoughtSignature = Reflect.get(providerContent, "thought_signature");
-		if (typeof thoughtSignature !== "string" || thoughtSignature.length === 0) continue;
-		return namespace === "google"
-			? { google: { thought_signature: thoughtSignature } }
-			: { vertex: { thought_signature: thoughtSignature } };
+	{
+		const walked = first(
+			GEMINI_THOUGHT_SIGNATURE_NAMESPACES,
+			(namespace): Returned<GeminiThoughtSignatureExtraContent | undefined> | undefined => {
+				const providerContent = Reflect.get(value, namespace);
+				if (typeof providerContent !== "object" || providerContent === null) return;
+				const thoughtSignature = Reflect.get(providerContent, "thought_signature");
+				if (typeof thoughtSignature !== "string" || thoughtSignature.length === 0) return;
+				return returning(
+					namespace === "google"
+						? { google: { thought_signature: thoughtSignature } }
+						: { vertex: { thought_signature: thoughtSignature } },
+				);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -261,9 +280,15 @@ function getGeminiFunctionThoughtSignature(toolCall: unknown): string | undefine
 
 function getGeminiMessageThoughtSignature(value: unknown): GeminiMessageThoughtSignature | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
-	for (const field of GEMINI_MESSAGE_THOUGHT_SIGNATURE_FIELDS) {
-		const signature = Reflect.get(value, field);
-		if (typeof signature === "string" && signature.length > 0) return { field, signature };
+	{
+		const walked1 = first(
+			GEMINI_MESSAGE_THOUGHT_SIGNATURE_FIELDS,
+			(field): Returned<GeminiMessageThoughtSignature | undefined> | undefined => {
+				const signature = Reflect.get(value, field);
+				if (typeof signature === "string" && signature.length > 0) return returning({ field, signature });
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -306,13 +331,13 @@ function accumulateReasoningDetail(details: ReasoningDetail[], detail: Reasoning
 		details.push({ ...detail });
 		return;
 	}
-	for (const [key, value] of Object.entries(detail)) {
+	each(Object.entries(detail), ([key, value]) => {
 		if (key === fragmentField && typeof value === "string") {
 			last[key] = (typeof last[key] === "string" ? last[key] : "") + value;
 		} else if (value != null || !(key in last)) {
 			last[key] = value;
 		}
-	}
+	});
 }
 
 // A single tool-call turn on an OpenAI-compatible Gemini wire can carry
@@ -463,15 +488,15 @@ function encodeLiteLLMThinkingBlocks(
 	skipEncryptedTraces: boolean,
 ): LiteLLMThinkingBlock[] {
 	const blocks: LiteLLMThinkingBlock[] = [];
-	for (const block of content) {
+	each(content, block => {
 		if (block.type === "thinking") {
 			const signature = block.thinkingSignature;
-			if (!isLiteLLMThinkingSignature(signature)) continue;
+			if (!isLiteLLMThinkingSignature(signature)) return;
 			blocks.push({ type: "thinking", thinking: block.thinking, signature });
 		} else if (block.type === "redactedThinking" && !(skipEncryptedTraces && isEncryptedReasoningTrace(block.data))) {
 			blocks.push({ type: "redacted_thinking", data: block.data });
 		}
-	}
+	});
 	return blocks;
 }
 
@@ -493,16 +518,16 @@ function thinkingReplayKey(entry: unknown): string | undefined {
 /** Replay keys of the signed thinking `messages` carry. */
 function thinkingReplayKeys(messages: readonly ChatCompletionMessageParam[]): string[] {
 	const keys: string[] = [];
-	for (const message of messages) {
-		if (message.role !== "assistant") continue;
+	each(messages, message => {
+		if (message.role !== "assistant") return;
 		const assistant: OpenAICompletionsAssistantMessageParam = message;
-		for (const entries of [assistant.reasoning_details, assistant.thinking_blocks]) {
-			for (const entry of entries ?? []) {
+		each([assistant.reasoning_details, assistant.thinking_blocks], entries => {
+			each(entries ?? [], entry => {
 				const key = thinkingReplayKey(entry);
 				if (key !== undefined) keys.push(key);
-			}
-		}
-	}
+			});
+		});
+	});
 	return keys;
 }
 
@@ -514,12 +539,15 @@ function refusedMessageIndex(messages: readonly ChatCompletionMessageParam[], er
 	const named = Number(/messages\.(\d+)\.content/.exec(error)?.[1] ?? Number.NaN);
 	let count = -1;
 	let fromAssistant: boolean | undefined;
-	for (const [index, message] of messages.entries()) {
-		if (message.role === "system" || message.role === "developer") continue;
-		const assistant = message.role === "assistant";
-		if (assistant !== fromAssistant) count++;
-		fromAssistant = assistant;
-		if (count === named) return assistant && thinkingReplayKeys([message]).length > 0 ? index : 0;
+	{
+		const walked2 = first(messages.entries(), ([index, message]): Returned<number> | undefined => {
+			if (message.role === "system" || message.role === "developer") return;
+			const assistant = message.role === "assistant";
+			if (assistant !== fromAssistant) count++;
+			fromAssistant = assistant;
+			if (count === named) return returning(assistant && thinkingReplayKeys([message]).length > 0 ? index : 0);
+		});
+		if (walked2) return walked2.value;
 	}
 	return 0;
 }
@@ -535,12 +563,12 @@ function withoutDropped<T>(entries: readonly T[] | undefined, dropped: ReadonlyS
 
 /** Removes the thinking entries in `dropped` from a request's own messages. */
 function stripDroppedThinking(messages: readonly ChatCompletionMessageParam[], dropped: ReadonlySet<string>): void {
-	for (const message of messages) {
-		if (message.role !== "assistant") continue;
+	each(messages, message => {
+		if (message.role !== "assistant") return;
 		const assistant: OpenAICompletionsAssistantMessageParam = message;
 		assistant.reasoning_details = withoutDropped(assistant.reasoning_details, dropped);
 		assistant.thinking_blocks = withoutDropped(assistant.thinking_blocks, dropped);
-	}
+	});
 }
 
 type OpenAICompletionsToolMessageParam = ChatCompletionToolMessageParam & {
@@ -571,8 +599,11 @@ type OpenAICompletionsCompletionTokenDetails = {
 };
 
 function firstPositiveNumber(...values: unknown[]): number {
-	for (const value of values) {
-		if (typeof value === "number" && value > 0) return value;
+	{
+		const walked3 = first(values, (value): Returned<number> | undefined => {
+			if (typeof value === "number" && value > 0) return returning(value);
+		});
+		if (walked3) return walked3.value;
 	}
 	return 0;
 }
@@ -657,7 +688,7 @@ function normalizeStreamingContentText(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (Array.isArray(content)) {
 		let out = "";
-		for (const part of content) {
+		each(content, part => {
 			if (typeof part === "string") {
 				out += part;
 			} else if (part && typeof part === "object") {
@@ -666,7 +697,7 @@ function normalizeStreamingContentText(content: unknown): string {
 					out += obj.text;
 				}
 			}
-		}
+		});
 		return out;
 	}
 	if (content && typeof content === "object") {
@@ -716,8 +747,22 @@ function streamingArgumentValuesEqual(left: unknown, right: unknown): boolean {
 	if (left === right) return true;
 	if (Array.isArray(left) && Array.isArray(right)) {
 		if (left.length !== right.length) return false;
-		for (let i = 0; i < left.length; i++) {
-			if (!streamingArgumentValuesEqual(left[i], right[i])) return false;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+				if (!(i < left.length)) return BREAK;
+				if (!streamingArgumentValuesEqual(left[i], right[i])) return returning(false);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			{
+				const walked4 = unfold(() => spin(cursor, 64));
+				if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+			}
 		}
 		return true;
 	}
@@ -732,20 +777,23 @@ function streamingArgumentValuesEqual(left: unknown, right: unknown): boolean {
 		const leftObject = left as Record<string, unknown>;
 		const rightObject = right as Record<string, unknown>;
 		let leftKeys = 0;
-		for (const key in leftObject) {
-			if (!Object.hasOwn(leftObject, key) || key === "__proto__" || key === "constructor" || key === "prototype")
-				continue;
-			leftKeys++;
-			if (!Object.hasOwn(rightObject, key) || !streamingArgumentValuesEqual(leftObject[key], rightObject[key])) {
-				return false;
-			}
+		{
+			const walked5 = first(forInKeys(leftObject), (key): Returned<boolean> | undefined => {
+				if (!Object.hasOwn(leftObject, key) || key === "__proto__" || key === "constructor" || key === "prototype")
+					return;
+				leftKeys++;
+				if (!Object.hasOwn(rightObject, key) || !streamingArgumentValuesEqual(leftObject[key], rightObject[key])) {
+					return returning(false);
+				}
+			});
+			if (walked5) return walked5.value;
 		}
 		let rightKeys = 0;
-		for (const key in rightObject) {
+		each(forInKeys(rightObject), key => {
 			if (!Object.hasOwn(rightObject, key) || key === "__proto__" || key === "constructor" || key === "prototype")
-				continue;
+				return;
 			rightKeys++;
-		}
+		});
 		return leftKeys === rightKeys;
 	}
 	return false;
@@ -753,8 +801,22 @@ function streamingArgumentValuesEqual(left: unknown, right: unknown): boolean {
 
 function streamingArgumentArrayStartsWith(value: unknown[], prefix: unknown[]): boolean {
 	if (prefix.length > value.length) return false;
-	for (let i = 0; i < prefix.length; i++) {
-		if (!streamingArgumentValuesEqual(value[i], prefix[i])) return false;
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(i < prefix.length)) return BREAK;
+			if (!streamingArgumentValuesEqual(value[i], prefix[i])) return returning(false);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked6 = unfold(() => spin2(cursor2, 64));
+			if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
+		}
 	}
 	return true;
 }
@@ -767,9 +829,9 @@ function mergeStreamingArgumentArrays(prev: unknown[], fragment: unknown[]): unk
 		return prev.map(cloneStreamingArgumentValue);
 	}
 	const merged = prev.map(cloneStreamingArgumentValue);
-	for (const value of fragment) {
+	each(fragment, value => {
 		merged.push(cloneStreamingArgumentValue(value));
-	}
+	});
 	return merged;
 }
 
@@ -799,18 +861,17 @@ function mergeStreamingArgumentObjects(
 ): Record<string, unknown> {
 	const merged: Record<string, unknown> = {};
 	if (prev) {
-		for (const key in prev) {
-			if (!Object.hasOwn(prev, key) || key === "__proto__" || key === "constructor" || key === "prototype") continue;
+		each(forInKeys(prev), key => {
+			if (!Object.hasOwn(prev, key) || key === "__proto__" || key === "constructor" || key === "prototype") return;
 			merged[key] = cloneStreamingArgumentValue(prev[key]);
-		}
+		});
 	}
-	for (const key in fragment) {
-		if (!Object.hasOwn(fragment, key) || key === "__proto__" || key === "constructor" || key === "prototype")
-			continue;
+	each(forInKeys(fragment), key => {
+		if (!Object.hasOwn(fragment, key) || key === "__proto__" || key === "constructor" || key === "prototype") return;
 		merged[key] = Object.hasOwn(merged, key)
 			? mergeStreamingArgumentValues(merged[key], fragment[key])
 			: cloneStreamingArgumentValue(fragment[key]);
-	}
+	});
 	return merged;
 }
 
@@ -820,15 +881,18 @@ function mergeStreamingArgumentObjects(
  * to be present when messages include tool_calls or tool role messages.
  */
 function hasToolHistory(messages: Message[]): boolean {
-	for (const msg of messages) {
-		if (msg.role === "toolResult") {
-			return true;
-		}
-		if (msg.role === "assistant") {
-			if (msg.content.some(block => block.type === "toolCall")) {
-				return true;
+	{
+		const walked7 = first(messages, (msg): Returned<boolean> | undefined => {
+			if (msg.role === "toolResult") {
+				return returning(true);
 			}
-		}
+			if (msg.role === "assistant") {
+				if (msg.content.some(block => block.type === "toolCall")) {
+					return returning(true);
+				}
+			}
+		});
+		if (walked7) return walked7.value;
 	}
 	return false;
 }
@@ -1216,7 +1280,9 @@ const streamOpenAICompletionsOnce = (
 					// Read again: a concurrent request of this session may have recorded drops since.
 					droppedThinking = sessionDrops?.get(droppedThinkingScope) ?? droppedThinking ?? new Set();
 					const known = droppedThinking.size;
-					for (const key of keys) droppedThinking.add(key);
+					each(keys, key => {
+						droppedThinking!.add(key);
+					});
 					sessionDrops?.set(droppedThinkingScope, droppedThinking);
 					if (sessionDrops && droppedThinking.size > known) {
 						reportProviderLatch(options, model, "thinking-prefix-drop");
@@ -1314,8 +1380,16 @@ const streamOpenAICompletionsOnce = (
 			// instead of collapsing onto `currentBlock`.
 			const unkeyedBatchBlocks: (ToolCallStreamBlock | undefined)[] = [];
 			const clearUnkeyedBatchSlot = (block: ToolCallStreamBlock): void => {
-				for (let index = 0; index < unkeyedBatchBlocks.length; index++) {
-					if (unkeyedBatchBlocks[index] === block) unkeyedBatchBlocks[index] = undefined;
+				{
+					let index = 0;
+					const spin3 = (budget3: number): Break | undefined => {
+						if (!(index < unkeyedBatchBlocks.length)) return BREAK;
+						if (unkeyedBatchBlocks[index] === block) unkeyedBatchBlocks[index] = undefined;
+
+						index++;
+						return budget3 === 0 ? undefined : spin3(budget3 - 1);
+					};
+					unfold(() => spin3(64));
 				}
 			};
 			let currentBlock: OpenAIStreamBlock | undefined;
@@ -1369,9 +1443,9 @@ const streamOpenAICompletionsOnce = (
 				stream.push({ type: "toolcall_end", contentIndex, toolCall: block, partial: output });
 			};
 			const finishPendingToolCallBlocks = (): void => {
-				for (const block of Array.from(pendingToolCallBlocks)) {
+				each(Array.from(pendingToolCallBlocks), block => {
 					finishToolCallBlock(block);
-				}
+				});
 			};
 			const finishCurrentBlock = (block: OpenAIStreamBlock | undefined): void => {
 				if (!block) return;
@@ -1504,16 +1578,16 @@ const streamOpenAICompletionsOnce = (
 			// replays its data); a run that stops matching streams as thinking.
 			const encryptedTraceHold = new EncryptedTraceHold();
 			const applyHeldReasoning = (released: readonly HeldReasoningRelease[]): void => {
-				for (const item of released) {
+				each(released, item => {
 					if (item.type === "thinking") {
 						thinkingStream.push(item.field, item.text);
-						continue;
+						return;
 					}
 					thinkingStream.boundary();
 					if (currentBlock?.type !== "toolCall") finishCurrentBlock(currentBlock);
 					currentBlock = undefined;
 					output.content.push({ type: "redactedThinking", data: item.data });
-				}
+				});
 			};
 			const pushReasoningField = (field: ReasoningField, delta: string): void => {
 				if (!encryptedReasoningTrace) {
@@ -1581,12 +1655,12 @@ const streamOpenAICompletionsOnce = (
 			 * A chunk's structured `tool_calls` stand over calls healed from its text.
 			 */
 			const applyHealing = (events: readonly InbandScanEvent[], chunkHasToolCalls = false): void => {
-				for (const event of events) {
+				each(events, event => {
 					if (event.type === "text") appendProcessedText(event.text);
 					else if (event.type === "thinkingDelta") thinkingStream.push("inline", event.delta);
 					else if (event.type === "thinkingEnd") thinkingStream.endInline();
 					else if (event.type === "toolEnd" && !chunkHasToolCalls) emitHealedToolCall(event.name, event.arguments);
-				}
+				});
 			};
 
 			// Terminal-chunk bookkeeping for the post-finish grace window below.
@@ -1679,8 +1753,8 @@ const streamOpenAICompletionsOnce = (
 					return this;
 				},
 			};
-			for await (const chunk of billingWaitAwareStream) {
-				if (!chunk || typeof chunk !== "object") continue;
+			await forAwait(billingWaitAwareStream, async chunk => {
+				if (!chunk || typeof chunk !== "object") return;
 				// Rate-limit/overload bodies sent inside an HTTP 200 stream (Azure,
 				// LiteLLM-style aggregators, some gates) arrive as an `error` member or
 				// a bare `{ code, status }` chunk. This probe runs first: the legacy
@@ -1701,7 +1775,7 @@ const streamOpenAICompletionsOnce = (
 				// reply is then reported as unknown spend). An error before the finish, or after a
 				// failed one, still throws.
 				if (streamError) {
-					if (awaitingCopilotUsage()) break;
+					if (awaitingCopilotUsage()) return BREAK;
 					throw streamError;
 				}
 
@@ -1746,8 +1820,9 @@ const streamOpenAICompletionsOnce = (
 					// makes a no-choice chunk eligible for Copilot billing.
 					// A frame is never expected after the trailing usage chunk: that chunk closes the stream.
 					if (sawFinishReason) applyCopilotUsage(chunk);
-					if (streamFinishedAt !== undefined && sawUsagePayload && (chunk.usage || !awaitingCopilotUsage())) break;
-					continue;
+					if (streamFinishedAt !== undefined && sawUsagePayload && (chunk.usage || !awaitingCopilotUsage()))
+						return BREAK;
+					return;
 				}
 
 				if (!chunk.usage) {
@@ -1804,11 +1879,11 @@ const streamOpenAICompletionsOnce = (
 							)
 						: [];
 					let reasoningDetailsText = "";
-					for (const detail of reasoningDetails) {
+					each(reasoningDetails, detail => {
 						if (detail.type === "reasoning.text" && typeof detail.text === "string") {
 							reasoningDetailsText += detail.text;
 						}
-					}
+					});
 
 					// LiteLLM mirrors Anthropic thinking into both `reasoning_content`
 					// and `thinking_blocks`; only the latter carries the signature, so
@@ -1832,37 +1907,39 @@ const streamOpenAICompletionsOnce = (
 							),
 					);
 					if (liteLLMThinkingBlocks) {
-						for (const entry of liteLLMThinkingBlocks) appendLiteLLMThinkingBlock(entry);
+						each(liteLLMThinkingBlocks, entry => {
+							appendLiteLLMThinkingBlock(entry);
+						});
 					} else if (!hasTypedThinking) {
-						for (const field of reasoningFields) {
+						each(reasoningFields, field => {
 							const raw = deltaRecord[field];
-							if (typeof raw !== "string" || !raw) continue;
+							if (typeof raw !== "string" || !raw) return;
 							let delta = raw;
 							if (explicitReasoningDeltasMayBeCumulative) {
 								const prior = lastCumulativeReasoning[field];
 								if (prior && raw.startsWith(prior)) delta = raw.slice(prior.length);
 								lastCumulativeReasoning[field] = raw;
 							}
-							if (!delta) continue;
+							if (!delta) return;
 							mirroredReasoningField ??= field;
 							if (delta === reasoningDetailsText) {
-								if (thinkingStream.source === "details") continue;
+								if (thinkingStream.source === "details") return;
 								reasoningDetailsText = "";
 							}
 							pushReasoningField(field, delta);
-						}
+						});
 						if (reasoningDetailsText) {
 							thinkingStream.push("details", reasoningDetailsText);
 						}
 					}
 					if (mistralParts) {
-						for (const part of mistralParts) {
+						each(mistralParts, part => {
 							if (part?.type === "thinking" && Array.isArray(part.thinking)) {
-								for (const inner of part.thinking as Array<{ type?: unknown; text?: unknown } | null>) {
+								each(part.thinking as Array<{ type?: unknown; text?: unknown } | null>, inner => {
 									if (inner?.type === "text" && typeof inner.text === "string" && inner.text.length > 0) {
 										thinkingStream.push(MISTRAL_CONTENT_PARTS_SIGNATURE, inner.text);
 									}
-								}
+								});
 							} else if (part?.type === "text" && typeof part.text === "string") {
 								if (streamMarkupHealing) {
 									const hasStructuredToolCalls =
@@ -1872,7 +1949,7 @@ const streamOpenAICompletionsOnce = (
 									appendProcessedText(part.text);
 								}
 							}
-						}
+						});
 					}
 
 					const normalizedDeltaText = mistralParts ? "" : normalizeStreamingContentText(choice.delta.content);
@@ -1897,144 +1974,156 @@ const streamOpenAICompletionsOnce = (
 						// rows on OpenAI-compatible gateways) and the usage row's
 						// TTFT/tok/s figures silently degrade.
 						if (!firstTokenTime) firstTokenTime = performance.now();
-						for (let toolCallOffset = 0; toolCallOffset < toolCalls.length; toolCallOffset++) {
-							const toolCall = toolCalls[toolCallOffset]!;
-							const streamIndex = typeof toolCall.index === "number" ? toolCall.index : undefined;
-							const incomingName = toolCall.function?.name || "";
-							// Multi-entry `tool_calls` arrays without `id`/`index` — either the
-							// opening chunk that carries per-entry names, or a continuation whose
-							// entries are argument-only. Either way, route by array offset so
-							// sibling calls stay isolated.
-							const unkeyedBatchedArrayEntry = toolCalls.length > 1 && streamIndex === undefined && !toolCall.id;
-							// A known id always wins: interleaved continuations resume their own call.
-							// Otherwise reuse the block at this `index` unless the entry opens a new call —
-							// a different id *and* a `function.name`. Some gateways (Gemini) stream every
-							// parallel call at `index: 0` with distinct ids; others mint a fresh id per
-							// argument fragment of one call, but only the opening fragment carries a name.
-							let block = toolCall.id
-								? pendingToolCallBlocks.find(candidate => candidate.id === toolCall.id)
-								: undefined;
-							const indexedBlock = streamIndex !== undefined ? toolCallBlockByIndex.get(streamIndex) : undefined;
-							if (!block && indexedBlock && (!toolCall.id || !indexedBlock.id || !incomingName)) {
-								block = indexedBlock;
-							}
-							if (!block && unkeyedBatchedArrayEntry) {
-								const offsetBlock = unkeyedBatchBlocks[toolCallOffset];
-								if (offsetBlock && offsetBlock.partialArgs !== undefined) block = offsetBlock;
-							}
-							if (
-								!block &&
-								!unkeyedBatchedArrayEntry &&
-								currentBlock?.type === "toolCall" &&
-								(!toolCall.id || currentBlock.id === toolCall.id)
-							) {
-								block = currentBlock;
-							}
+						{
+							let toolCallOffset = 0;
+							const spin4 = (budget4: number): Break | undefined => {
+								if (!(toolCallOffset < toolCalls.length)) return BREAK;
+								const toolCall = toolCalls[toolCallOffset]!;
+								const streamIndex = typeof toolCall.index === "number" ? toolCall.index : undefined;
+								const incomingName = toolCall.function?.name || "";
+								// Multi-entry `tool_calls` arrays without `id`/`index` — either the
+								// opening chunk that carries per-entry names, or a continuation whose
+								// entries are argument-only. Either way, route by array offset so
+								// sibling calls stay isolated.
+								const unkeyedBatchedArrayEntry =
+									toolCalls.length > 1 && streamIndex === undefined && !toolCall.id;
+								// A known id always wins: interleaved continuations resume their own call.
+								// Otherwise reuse the block at this `index` unless the entry opens a new call —
+								// a different id *and* a `function.name`. Some gateways (Gemini) stream every
+								// parallel call at `index: 0` with distinct ids; others mint a fresh id per
+								// argument fragment of one call, but only the opening fragment carries a name.
+								let block = toolCall.id
+									? pendingToolCallBlocks.find(candidate => candidate.id === toolCall.id)
+									: undefined;
+								const indexedBlock =
+									streamIndex !== undefined ? toolCallBlockByIndex.get(streamIndex) : undefined;
+								if (!block && indexedBlock && (!toolCall.id || !indexedBlock.id || !incomingName)) {
+									block = indexedBlock;
+								}
+								if (!block && unkeyedBatchedArrayEntry) {
+									const offsetBlock = unkeyedBatchBlocks[toolCallOffset];
+									if (offsetBlock && offsetBlock.partialArgs !== undefined) block = offsetBlock;
+								}
+								if (
+									!block &&
+									!unkeyedBatchedArrayEntry &&
+									currentBlock?.type === "toolCall" &&
+									(!toolCall.id || currentBlock.id === toolCall.id)
+								) {
+									block = currentBlock;
+								}
 
-							if (!block) {
-								if (currentBlock?.type !== "toolCall") {
-									finishCurrentBlock(currentBlock);
-								}
-								block = {
-									type: "toolCall",
-									id: toolCall.id || "",
-									name: incomingName,
-									arguments: {},
-									partialArgs: "",
-									streamIndex,
-								};
-								if (streamIndex !== undefined) toolCallBlockByIndex.set(streamIndex, block);
-								pendingToolCallBlocks.push(block);
-								currentBlock = block;
-								pushContentBlock(block);
-								stream.push({
-									type: "toolcall_start",
-									contentIndex: blockIndex(block),
-									partial: output,
-								});
-								if (unkeyedBatchedArrayEntry) unkeyedBatchBlocks[toolCallOffset] = block;
-							} else {
-								// Resuming a pending call after interleaved text/thinking:
-								// close the text/thinking block we drifted into.
-								if (currentBlock !== block && currentBlock && currentBlock.type !== "toolCall") {
-									finishCurrentBlock(currentBlock);
-								}
-								currentBlock = block;
-								// Rebind the index so id-less continuations follow the call that last spoke on it.
-								if (streamIndex !== undefined && toolCallBlockByIndex.get(streamIndex) !== block) {
-									block.streamIndex = streamIndex;
-									toolCallBlockByIndex.set(streamIndex, block);
-								}
-							}
-
-							if (toolCall.id) block.id = toolCall.id;
-							if (incomingName) block.name = incomingName;
-							const extraContent = getGeminiThoughtSignatureExtraContent(Reflect.get(toolCall, "extra_content"));
-							if (extraContent) {
-								block.thoughtSignature = mergeStoredGeminiSignature(block.thoughtSignature, {
-									perCall: extraContent,
-								});
-							}
-							const functionSignature = getGeminiFunctionThoughtSignature(toolCall);
-							if (functionSignature) {
-								block.thoughtSignature = mergeStoredGeminiSignature(block.thoughtSignature, {
-									function: functionSignature,
-								});
-							}
-							let delta = "";
-							// The OpenAI SDK types `function.arguments` as a JSON string, but MiniMax-compatible
-							// hosts stream a fully-formed object instead. Model both shapes so the branches below
-							// narrow honestly rather than widening through `unknown`.
-							const rawArgs = toolCall.function?.arguments as string | Record<string, unknown> | undefined;
-							if (typeof rawArgs === "string") {
-								if (rawArgs.length > 0) {
-									delta = rawArgs;
-									const prev = typeof block.partialArgs === "string" ? block.partialArgs : "";
-									block.partialArgs = prev + rawArgs;
-									setStreamingPartialJson(block, block.partialArgs);
-									const throttled = parseStreamingJsonThrottled(
-										block.partialArgs,
-										block[kStreamingLastParseLen] ?? 0,
-									);
-									if (throttled) {
-										block.arguments = throttled.value;
-										block[kStreamingLastParseLen] = throttled.parsedLen;
+								if (!block) {
+									if (currentBlock?.type !== "toolCall") {
+										finishCurrentBlock(currentBlock);
+									}
+									block = {
+										type: "toolCall",
+										id: toolCall.id || "",
+										name: incomingName,
+										arguments: {},
+										partialArgs: "",
+										streamIndex,
+									};
+									if (streamIndex !== undefined) toolCallBlockByIndex.set(streamIndex, block);
+									pendingToolCallBlocks.push(block);
+									currentBlock = block;
+									pushContentBlock(block);
+									stream.push({
+										type: "toolcall_start",
+										contentIndex: blockIndex(block),
+										partial: output,
+									});
+									if (unkeyedBatchedArrayEntry) unkeyedBatchBlocks[toolCallOffset] = block;
+								} else {
+									// Resuming a pending call after interleaved text/thinking:
+									// close the text/thinking block we drifted into.
+									if (currentBlock !== block && currentBlock && currentBlock.type !== "toolCall") {
+										finishCurrentBlock(currentBlock);
+									}
+									currentBlock = block;
+									// Rebind the index so id-less continuations follow the call that last spoke on it.
+									if (streamIndex !== undefined && toolCallBlockByIndex.get(streamIndex) !== block) {
+										block.streamIndex = streamIndex;
+										toolCallBlockByIndex.set(streamIndex, block);
 									}
 								}
-							} else if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
-								// MiniMax-compatible hosts stream `function.arguments` as an object instead of the
-								// OpenAI JSON-string contract. Most chunks carry the complete object in one delta,
-								// but cannot rely on that: replacing per-chunk drops earlier keys (and earlier
-								// string content for the same key) when the host fragments the args across deltas.
-								// Deep-merge into the accumulated object. Strings and arrays detect
-								// cumulative-vs-delta semantics by prefix, nested objects merge by key, and
-								// prototype-polluting keys are ignored before storing or comparing values.
-								//
-								// `delta` stays empty here: emitting `JSON.stringify(rawArgs)` per chunk feeds
-								// downstream concat-based accumulators (proxy.ts, openai-chat-server,
-								// openai-responses-server, anthropic-messages-server) an invalid sequence like
-								// `{"input":"a"}{"input":"b"}`. The merged object is flushed as a single
-								// concat-safe delta in `finishToolCallBlock` before `toolcall_end` instead.
-								const prev =
-									block.partialArgs !== null &&
-									typeof block.partialArgs === "object" &&
-									!Array.isArray(block.partialArgs)
-										? (block.partialArgs as Record<string, unknown>)
-										: undefined;
-								const merged = mergeStreamingArgumentObjects(prev, rawArgs);
-								block.partialArgs = merged;
-								block.arguments = merged;
-							}
-							stream.push({
-								type: "toolcall_delta",
-								contentIndex: blockIndex(block),
-								delta,
-								partial: output,
-							});
+
+								if (toolCall.id) block.id = toolCall.id;
+								if (incomingName) block.name = incomingName;
+								const extraContent = getGeminiThoughtSignatureExtraContent(
+									Reflect.get(toolCall, "extra_content"),
+								);
+								if (extraContent) {
+									block.thoughtSignature = mergeStoredGeminiSignature(block.thoughtSignature, {
+										perCall: extraContent,
+									});
+								}
+								const functionSignature = getGeminiFunctionThoughtSignature(toolCall);
+								if (functionSignature) {
+									block.thoughtSignature = mergeStoredGeminiSignature(block.thoughtSignature, {
+										function: functionSignature,
+									});
+								}
+								let delta = "";
+								// The OpenAI SDK types `function.arguments` as a JSON string, but MiniMax-compatible
+								// hosts stream a fully-formed object instead. Model both shapes so the branches below
+								// narrow honestly rather than widening through `unknown`.
+								const rawArgs = toolCall.function?.arguments as string | Record<string, unknown> | undefined;
+								if (typeof rawArgs === "string") {
+									if (rawArgs.length > 0) {
+										delta = rawArgs;
+										const prev = typeof block.partialArgs === "string" ? block.partialArgs : "";
+										block.partialArgs = prev + rawArgs;
+										setStreamingPartialJson(block, block.partialArgs);
+										const throttled = parseStreamingJsonThrottled(
+											block.partialArgs,
+											block[kStreamingLastParseLen] ?? 0,
+										);
+										if (throttled) {
+											block.arguments = throttled.value;
+											block[kStreamingLastParseLen] = throttled.parsedLen;
+										}
+									}
+								} else if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+									// MiniMax-compatible hosts stream `function.arguments` as an object instead of the
+									// OpenAI JSON-string contract. Most chunks carry the complete object in one delta,
+									// but cannot rely on that: replacing per-chunk drops earlier keys (and earlier
+									// string content for the same key) when the host fragments the args across deltas.
+									// Deep-merge into the accumulated object. Strings and arrays detect
+									// cumulative-vs-delta semantics by prefix, nested objects merge by key, and
+									// prototype-polluting keys are ignored before storing or comparing values.
+									//
+									// `delta` stays empty here: emitting `JSON.stringify(rawArgs)` per chunk feeds
+									// downstream concat-based accumulators (proxy.ts, openai-chat-server,
+									// openai-responses-server, anthropic-messages-server) an invalid sequence like
+									// `{"input":"a"}{"input":"b"}`. The merged object is flushed as a single
+									// concat-safe delta in `finishToolCallBlock` before `toolcall_end` instead.
+									const prev =
+										block.partialArgs !== null &&
+										typeof block.partialArgs === "object" &&
+										!Array.isArray(block.partialArgs)
+											? (block.partialArgs as Record<string, unknown>)
+											: undefined;
+									const merged = mergeStreamingArgumentObjects(prev, rawArgs);
+									block.partialArgs = merged;
+									block.arguments = merged;
+								}
+								stream.push({
+									type: "toolcall_delta",
+									contentIndex: blockIndex(block),
+									delta,
+									partial: output,
+								});
+
+								toolCallOffset++;
+								return budget4 === 0 ? undefined : spin4(budget4 - 1);
+							};
+							unfold(() => spin4(64));
 						}
 					}
 
-					for (const detail of reasoningDetails) {
+					each(reasoningDetails, detail => {
 						if (!output.upstreamModel) output.upstreamModel = servedModelFromOpenRouterReasoning(detail);
 						accumulateReasoningDetail(receivedReasoningDetails, detail);
 						// An encrypted entry also stays on the tool call it names (blob in
@@ -2042,7 +2131,7 @@ const streamOpenAICompletionsOnce = (
 						// turn's thinking or arguments drops the envelope, and an unchanged call
 						// must keep its signature.
 						if (detail.type !== "reasoning.encrypted" || !detail.id || !(detail.data ?? detail.signature)) {
-							continue;
+							return;
 						}
 						const matchingToolCall = output.content.find(
 							(block): block is ToolCall => block.type === "toolCall" && block.id === detail.id,
@@ -2052,21 +2141,21 @@ const streamOpenAICompletionsOnce = (
 								perCall: detail,
 							});
 						}
-					}
+					});
 
 					const incomingMessageThoughtSignature = getGeminiMessageThoughtSignature(choice.delta);
 					if (incomingMessageThoughtSignature) messageThoughtSignature = incomingMessageThoughtSignature;
 					if (messageThoughtSignature) {
-						for (const block of output.content) {
-							if (block.type !== "toolCall") continue;
+						first(output.content, block => {
+							if (block.type !== "toolCall") return;
 							block.thoughtSignature = mergeStoredGeminiSignature(block.thoughtSignature, {
 								message: {
-									[messageThoughtSignature.field]: messageThoughtSignature.signature,
+									[messageThoughtSignature!.field]: messageThoughtSignature!.signature,
 								},
 							});
 							messageThoughtSignature = undefined;
-							break;
-						}
+							return BREAK;
+						});
 					}
 				}
 
@@ -2081,8 +2170,8 @@ const streamOpenAICompletionsOnce = (
 					!awaitTrailingUsageDetails &&
 					!awaitingCopilotUsage()
 				)
-					break;
-			}
+					return BREAK;
+			});
 
 			// Usage and the tier echo can arrive in either order, so the label and the price settle together here.
 			if (model.provider === "fireworks-nexus" && activeRequestParams?.service_tier === "priority") {
@@ -2095,7 +2184,9 @@ const streamOpenAICompletionsOnce = (
 			if (streamMarkupHealing) {
 				applyHealing(streamMarkupHealing.flush());
 				const madeCall = output.content.some(block => block.type === "toolCall");
-				for (const call of streamMarkupHealing.refused(madeCall)) emitHealedToolCall(call.name, call.arguments);
+				each(streamMarkupHealing.refused(madeCall), call => {
+					emitHealedToolCall(call.name, call.arguments);
+				});
 				if (healedToolCallEmitted && output.stopReason === "stop") {
 					// Hosts that leak tool-call templates often still report
 					// `finish_reason: stop` for the surrounding turn. Promote
@@ -2142,14 +2233,14 @@ const streamOpenAICompletionsOnce = (
 				// Bind replay state to the actual reasoning field, not an earlier
 				// inline block that came through the markup healer.
 				let holder: ThinkingContent | undefined;
-				for (const block of output.content) {
-					if (block.type !== "thinking") continue;
+				first(output.content, block => {
+					if (block.type !== "thinking") return;
 					if (isReasoningField(block.thinkingSignature)) {
 						holder = block;
-						break;
+						return BREAK;
 					}
 					if (block.thinkingSignature === undefined) holder ??= block;
-				}
+				});
 				const stored: ReasoningDetailsSignature = { reasoningOpaque: persistReasoningOpaque };
 				if (receivedReasoningDetails.length > 0) stored.reasoningDetails = receivedReasoningDetails;
 				const holderField = holder?.thinkingSignature;
@@ -2767,30 +2858,57 @@ function maybeAddAnthropicCacheControl(compat: ResolvedOpenAICompat, messages: C
 	// request. Tool results count: during a tool loop the request tail is
 	// assistant(tool_calls) + tool, and anchoring on the turn's user message
 	// would re-send every in-turn tool result uncached.
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const msg = messages[i];
-		if (msg.role !== "user" && msg.role !== "assistant" && msg.role !== "developer" && msg.role !== "tool") continue;
+	{
+		let i = messages.length - 1;
+		{
+			const walked9 = unfold(() => {
+				if (!(i >= 0)) return BREAK;
+				const msg = messages[i];
+				if (msg.role !== "user" && msg.role !== "assistant" && msg.role !== "developer" && msg.role !== "tool") {
+					i--;
+					return;
+				}
 
-		const content = msg.content;
-		if (typeof content === "string") {
-			if (content.trim().length === 0) continue;
-			msg.content = [
-				Object.assign({ type: "text" as const, text: content }, { cache_control: { type: "ephemeral" } }),
-			];
-			return;
-		}
+				const content = msg.content;
+				if (typeof content === "string") {
+					if (content.trim().length === 0) {
+						i--;
+						return;
+					}
+					msg.content = [
+						Object.assign({ type: "text" as const, text: content }, { cache_control: { type: "ephemeral" } }),
+					];
+					return returning(undefined);
+				}
 
-		if (!Array.isArray(content)) continue;
+				if (!Array.isArray(content)) {
+					i--;
+					return;
+				}
 
-		// Find last non-empty text part and add cache_control. Empty assistant
-		// content is valid for tool-call replay, but Anthropic/OpenRouter reject
-		// empty text blocks once cache_control turns it into structured content.
-		for (let j = content.length - 1; j >= 0; j--) {
-			const part = content[j];
-			if (part?.type === "text" && part.text.trim().length > 0) {
-				Object.assign(part, { cache_control: { type: "ephemeral" } });
-				return;
-			}
+				// Find last non-empty text part and add cache_control. Empty assistant
+				// content is valid for tool-call replay, but Anthropic/OpenRouter reject
+				// empty text blocks once cache_control turns it into structured content.
+				{
+					let j = content.length - 1;
+					{
+						const walked8 = unfold(() => {
+							if (!(j >= 0)) return BREAK;
+							const part = content[j];
+							if (part?.type === "text" && part.text.trim().length > 0) {
+								Object.assign(part, { cache_control: { type: "ephemeral" } });
+								return returning(undefined);
+							}
+
+							j--;
+						});
+						if (walked8 !== undefined && walked8 !== BREAK) return walked8;
+					}
+				}
+
+				i--;
+			});
+			if (walked9 !== undefined && walked9 !== BREAK) return walked9.value;
 		}
 	}
 }
@@ -2834,13 +2952,13 @@ export function getReasoningOpaqueReplay(
 	}
 	let opaque: string | undefined;
 	let text = "";
-	for (const block of turn.content) {
-		if (block.type !== "thinking") continue;
+	each(turn.content, block => {
+		if (block.type !== "thinking") return;
 		const signature = block.thinkingSignature;
 		const stored = parseReasoningDetailsSignature(signature);
 		if (stored?.reasoningOpaque) opaque = stored.reasoningOpaque;
 		if (signature === "reasoning_text" || stored?.field === "reasoning_text") text += block.thinking;
-	}
+	});
 	return opaque === undefined ? undefined : { opaque, text };
 }
 
@@ -2964,9 +3082,9 @@ export function convertMessages(
 		// via `compat.supportsMultipleSystemMessages = false`; in that mode we
 		// coalesce into a single message joined by `\n\n`.
 		if (compat.supportsMultipleSystemMessages) {
-			for (const systemPrompt of systemPrompts) {
+			each(systemPrompts, systemPrompt => {
 				params.push({ role, content: systemPrompt });
-			}
+			});
 		} else {
 			params.push({ role, content: systemPrompts.join("\n\n") });
 		}
@@ -2974,7 +3092,8 @@ export function convertMessages(
 
 	let lastRole: string | null = null;
 
-	for (let i = 0; i < transformedMessages.length; i++) {
+	/** Appends the message at `i` (a tool-result run all at once) and returns the next index. */
+	const convertAt = (i: number): number => {
 		const msg = transformedMessages[i];
 		// Some providers (e.g. Mistral/Devstral) don't allow user messages directly after tool results
 		// Insert a synthetic assistant message to bridge the gap
@@ -2994,7 +3113,7 @@ export function convertMessages(
 			const role = !devAsUser && msg.role === "developer" ? "developer" : "user";
 			if (typeof msg.content === "string") {
 				const text = msg.content.toWellFormed();
-				if (text.trim().length === 0) continue;
+				if (text.trim().length === 0) return i + 1;
 				params.push({
 					role: role,
 					content: text,
@@ -3002,10 +3121,10 @@ export function convertMessages(
 			} else {
 				const content: ChatCompletionContentPart[] = [];
 				let omittedImages = false;
-				for (const item of flattenFallbackMediaBlocks(msg.content, { audio: true, video: supportsVideo })) {
+				each(flattenFallbackMediaBlocks(msg.content, { audio: true, video: supportsVideo }), item => {
 					if (item.type === "text") {
 						const text = item.text.toWellFormed();
-						if (text.trim().length === 0) continue;
+						if (text.trim().length === 0) return;
 						content.push({
 							type: "text",
 							text,
@@ -3030,14 +3149,14 @@ export function convertMessages(
 					} else {
 						omittedImages = true;
 					}
-				}
+				});
 				if (omittedImages) {
 					content.push({
 						type: "text",
 						text: NON_VISION_IMAGE_PLACEHOLDER,
 					} satisfies ChatCompletionContentPartText);
 				}
-				if (content.length === 0) continue;
+				if (content.length === 0) return i + 1;
 				params.push({
 					role: "user",
 					content,
@@ -3088,9 +3207,9 @@ export function convertMessages(
 						thinking: nonEmptyThinkingBlocks.map(b => ({ type: "text", text: b.thinking.toWellFormed() })),
 					},
 				];
-				for (const block of nonEmptyTextBlocks) {
+				each(nonEmptyTextBlocks, block => {
 					parts.push({ type: "text", text: block.text.toWellFormed() });
-				}
+				});
 				assistantMsg.content = parts;
 			} else if (nonEmptyThinkingBlocks.length > 0) {
 				if (compat.requiresThinkingAsText) {
@@ -3192,9 +3311,9 @@ export function convertMessages(
 				// two payloads joined there would corrupt the trace, and the
 				// endpoint decrypts only the trace. Plain-only turns are unchanged.
 				assistantMsg[reasoningField] = encryptedTrace;
-				for (const field of ["reasoning_content", "reasoning", "reasoning_text"] as const) {
+				each(["reasoning_content", "reasoning", "reasoning_text"] as const, field => {
 					if (field !== reasoningField) delete assistantMsg[field];
-				}
+				});
 			}
 
 			const toolCalls = msg.content.filter(b => b.type === "toolCall") as ToolCall[];
@@ -3280,13 +3399,13 @@ export function convertMessages(
 					if (stored?.function) replayedToolCall.function.thought_signature = stored.function;
 					return replayedToolCall;
 				});
-				for (const toolCall of toolCalls) {
+				first(toolCalls, toolCall => {
 					const stored = normalizeStoredGeminiSignature(parseStoredThoughtSignature(toolCall.thoughtSignature));
 					const messageSignature = getGeminiMessageThoughtSignature(stored?.message);
-					if (!messageSignature) continue;
+					if (!messageSignature) return;
 					assistantMsg[messageSignature.field] = messageSignature.signature;
-					break;
-				}
+					return BREAK;
+				});
 			}
 			// Replay `reasoning_details` exactly as received. Once the envelope is gone
 			// (a pass rewrote the turn's thinking or arguments, or the turn predates
@@ -3299,12 +3418,14 @@ export function convertMessages(
 				model,
 				compat.reasoningOpaqueReplay && !toolCallIdRewritten,
 			);
-			for (const block of thinkingBlocks) {
+			each(thinkingBlocks, block => {
 				const stored = parseReasoningDetailsSignature(block.thinkingSignature);
 				if (stored?.reasoningDetails) {
-					for (const detail of stored.reasoningDetails) receivedReasoningDetails.push(detail);
+					each(stored.reasoningDetails, detail => {
+						receivedReasoningDetails.push(detail);
+					});
 				}
-			}
+			});
 			if (opaqueReplay) {
 				assistantMsg.reasoning_opaque = opaqueReplay.opaque;
 				if (opaqueReplay.text.length > 0) assistantMsg.reasoning_text = opaqueReplay.text;
@@ -3343,7 +3464,7 @@ export function convertMessages(
 				assistantMsg.content = ".";
 			}
 			if (!hasContent && !assistantMsg.tool_calls && !hasReasoningField) {
-				continue;
+				return i + 1;
 			}
 			params.push(assistantMsg);
 		} else if (msg.role === "toolResult") {
@@ -3352,69 +3473,74 @@ export function convertMessages(
 			let hasClips = false;
 			let j = i;
 
-			for (; j < transformedMessages.length && transformedMessages[j].role === "toolResult"; j++) {
-				const toolMsg = transformedMessages[j] as ToolResultMessage;
-				const textBlocks: string[] = [];
-				let hasImages = false;
-				for (const block of flattenFallbackMediaBlocks(toolMsg.content, { audio: true, video: supportsVideo })) {
-					if (block.type === "text") {
-						textBlocks.push(block.text);
-					} else if (block.type === "video") {
-						hasClips = true;
-						mediaBlocks.push(convertCompletionsVideo(block));
-						textBlocks.push("(video attached in following user message)");
-					} else if (block.type === "audio") {
-						const part = convertCompletionsAudio(block, supportsAudio);
-						if (part.type === "input_audio") {
+			{
+				const spin5 = (budget5: number): Break | undefined => {
+					if (!(j < transformedMessages.length && transformedMessages[j].role === "toolResult")) return BREAK;
+					const toolMsg = transformedMessages[j] as ToolResultMessage;
+					const textBlocks: string[] = [];
+					let hasImages = false;
+					each(flattenFallbackMediaBlocks(toolMsg.content, { audio: true, video: supportsVideo }), block => {
+						if (block.type === "text") {
+							textBlocks.push(block.text);
+						} else if (block.type === "video") {
 							hasClips = true;
-							mediaBlocks.push(part);
-							textBlocks.push("(audio attached in following user message)");
+							mediaBlocks.push(convertCompletionsVideo(block));
+							textBlocks.push("(video attached in following user message)");
+						} else if (block.type === "audio") {
+							const part = convertCompletionsAudio(block, supportsAudio);
+							if (part.type === "input_audio") {
+								hasClips = true;
+								mediaBlocks.push(part);
+								textBlocks.push("(audio attached in following user message)");
+							} else {
+								textBlocks.push(part.text);
+							}
 						} else {
-							textBlocks.push(part.text);
+							hasImages = true;
+							if (!supportsImages) return;
+							if (isUnresolvedBlobRef(block.data) && !block.url) {
+								mediaBlocks.push({ type: "text", text: UNRESOLVED_BLOB_IMAGE_PLACEHOLDER });
+							} else {
+								mediaBlocks.push({
+									type: "image_url",
+									image_url: {
+										url: block.url ?? `data:${block.mimeType};base64,${block.data}`,
+									},
+								});
+							}
 						}
-					} else {
-						hasImages = true;
-						if (!supportsImages) continue;
-						if (isUnresolvedBlobRef(block.data) && !block.url) {
-							mediaBlocks.push({ type: "text", text: UNRESOLVED_BLOB_IMAGE_PLACEHOLDER });
-						} else {
-							mediaBlocks.push({
-								type: "image_url",
-								image_url: {
-									url: block.url ?? `data:${block.mimeType};base64,${block.data}`,
-								},
-							});
-						}
+					});
+					const textResult = textBlocks.join("\n");
+					const omittedImages = hasImages && !supportsImages;
+					const hasText = textResult.length > 0;
+					const remappedToolCallId = consumeToolCallId(toolMsg.toolCallId);
+					const resolvedToolCallId =
+						remappedToolCallId ?? ensureToolCallId(toolMsg.toolCallId, `${j}:${toolMsg.toolName ?? "tool"}`);
+					const toolResultContent = omittedImages
+						? joinTextWithImagePlaceholder(textResult, true)
+						: hasText
+							? textResult
+							: hasImages
+								? "(see attached image)"
+								: "";
+					const rawToolContent = toolResultContent.toWellFormed();
+					const toolResultMsg: OpenAICompletionsToolMessageParam = {
+						role: "tool",
+						content: compat.wrapToolResultJson
+							? wrapToolResultAsJson(rawToolContent, toolMsg.isError)
+							: rawToolContent,
+						tool_call_id: normalizeMistralToolId(resolvedToolCallId, compat.requiresMistralToolIds),
+					};
+					if (compat.requiresToolResultName && toolMsg.toolName) {
+						toolResultMsg.name = toolMsg.toolName;
 					}
-				}
-				const textResult = textBlocks.join("\n");
-				const omittedImages = hasImages && !supportsImages;
-				const hasText = textResult.length > 0;
-				const remappedToolCallId = consumeToolCallId(toolMsg.toolCallId);
-				const resolvedToolCallId =
-					remappedToolCallId ?? ensureToolCallId(toolMsg.toolCallId, `${j}:${toolMsg.toolName ?? "tool"}`);
-				const toolResultContent = omittedImages
-					? joinTextWithImagePlaceholder(textResult, true)
-					: hasText
-						? textResult
-						: hasImages
-							? "(see attached image)"
-							: "";
-				const rawToolContent = toolResultContent.toWellFormed();
-				const toolResultMsg: OpenAICompletionsToolMessageParam = {
-					role: "tool",
-					content: compat.wrapToolResultJson
-						? wrapToolResultAsJson(rawToolContent, toolMsg.isError)
-						: rawToolContent,
-					tool_call_id: normalizeMistralToolId(resolvedToolCallId, compat.requiresMistralToolIds),
-				};
-				if (compat.requiresToolResultName && toolMsg.toolName) {
-					toolResultMsg.name = toolMsg.toolName;
-				}
-				params.push(toolResultMsg);
-			}
+					params.push(toolResultMsg);
 
-			i = j - 1;
+					j++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				};
+				unfold(() => spin5(64));
+			}
 
 			if (mediaBlocks.length > 0) {
 				if (compat.requiresAssistantAfterToolResult) {
@@ -3438,7 +3564,7 @@ export function convertMessages(
 			} else {
 				lastRole = "toolResult";
 			}
-			continue;
+			return j;
 		}
 
 		lastRole =
@@ -3447,7 +3573,14 @@ export function convertMessages(
 					? "developer"
 					: "system"
 				: msg.role;
-	}
+		return i + 1;
+	};
+	let next = 0;
+	unfold(() => {
+		if (next >= transformedMessages.length) return BREAK;
+		next = convertAt(next);
+		return undefined;
+	});
 
 	return params;
 }
@@ -3527,7 +3660,7 @@ function convertTools(
 	const wireTools: ChatCompletionTool[] = [];
 	let anyStrictEmitted = false;
 	let anyGrammarEmitted = false;
-	for (const { tool, baseParameters, parameters, strict } of adaptedTools) {
+	each(adaptedTools, ({ tool, baseParameters, parameters, strict }) => {
 		const includeStrict = toolStrictMode === "all_strict" || (toolStrictMode === "mixed" && strict);
 		// `strict: false` is semantically distinct from omitted `strict` on some
 		// backends: with it absent, optional properties may be over-filled with
@@ -3544,7 +3677,7 @@ function convertTools(
 			logger.warn(
 				`Tool "${tool.name}" omitted from the openai-completions request: its parameter schema is invalid for this provider at ${violation} (an enum/const value cannot match its declared type, or leftover xAI object-root union). Other tools are unaffected.`,
 			);
-			continue;
+			return;
 		}
 		if (includeStrict) anyStrictEmitted = true;
 		const constrainedParameters =
@@ -3562,7 +3695,7 @@ function convertTools(
 				...(includeStrict ? { strict: true } : includeExplicitFalse ? { strict: false } : {}),
 			},
 		});
-	}
+	});
 
 	return {
 		tools: wireTools,

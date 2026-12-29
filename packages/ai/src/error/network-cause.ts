@@ -11,6 +11,8 @@
  */
 
 /** Transport-level failure families that get their own user-visible wording. */
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export type NetworkFailureKind = "offline" | "unreachable" | "refused" | "tls";
 
 /** What {@link classifyNetworkCause} reports about a rejected `fetch`: the failure family plus the bits its sentence needs. */
@@ -68,11 +70,17 @@ function kindOf(code: string | undefined, message: string | undefined): NetworkF
 
 /** First host named by any message seen so far, most specific pattern first. */
 function hostFromTexts(texts: readonly string[]): string | undefined {
-	for (const pattern of HOST_PATTERNS) {
-		for (const text of texts) {
-			const host = pattern.exec(text)?.[1];
-			if (host) return host;
-		}
+	{
+		const walked1 = first(HOST_PATTERNS, (pattern): Returned<string | undefined> | undefined => {
+			{
+				const walked = first(texts, (text): Returned<string | undefined> | undefined => {
+					const host = pattern.exec(text)?.[1];
+					if (host) return returning(host);
+				});
+				if (walked) return walked;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -101,38 +109,47 @@ export function classifyNetworkCause(err: unknown): NetworkFailure | undefined {
 	const texts: string[] = [];
 	let links = 0;
 
-	while (links < MAX_LINKS) {
-		const link = queue.shift();
-		if (link === undefined) break;
-		links++;
-		const { value, depth } = link;
+	{
+		const spin = (budget: number): Returned<NetworkFailure | undefined> | Break | undefined => {
+			if (!(links < MAX_LINKS)) return BREAK;
+			const link = queue.shift();
+			if (link === undefined) return BREAK;
+			links++;
+			const { value, depth } = link;
 
-		let code: string | undefined;
-		let message: string | undefined;
-		const isObject = typeof value === "object" && value !== null;
-		if (typeof value === "string") {
-			message = value;
-		} else if (isObject) {
-			if (seen.has(value)) continue;
-			seen.add(value);
-			if ("code" in value && typeof value.code === "string") code = value.code;
-			if ("message" in value && typeof value.message === "string") message = value.message;
-		} else {
-			continue;
-		}
-		if (message !== undefined) texts.push(message);
-
-		const kind = kindOf(code, message);
-		if (kind !== undefined) {
-			return { kind, code, detail: detailOf(kind, code, message), host: hostFromTexts(texts) };
-		}
-
-		if (!isObject || depth >= MAX_CAUSE_DEPTH) continue;
-		if ("cause" in value) queue.push({ value: value.cause, depth: depth + 1 });
-		if ("errors" in value && Array.isArray(value.errors)) {
-			for (const nested of value.errors.slice(0, MAX_AGGREGATE_BRANCH)) {
-				queue.push({ value: nested, depth: depth + 1 });
+			let code: string | undefined;
+			let message: string | undefined;
+			const isObject = typeof value === "object" && value !== null;
+			if (typeof value === "string") {
+				message = value;
+			} else if (isObject) {
+				if (seen.has(value)) return budget === 0 ? undefined : spin(budget - 1);
+				seen.add(value);
+				if ("code" in value && typeof value.code === "string") code = value.code;
+				if ("message" in value && typeof value.message === "string") message = value.message;
+			} else {
+				return budget === 0 ? undefined : spin(budget - 1);
 			}
+			if (message !== undefined) texts.push(message);
+
+			const kind = kindOf(code, message);
+			if (kind !== undefined) {
+				return returning({ kind, code, detail: detailOf(kind, code, message), host: hostFromTexts(texts) });
+			}
+
+			if (!isObject || depth >= MAX_CAUSE_DEPTH) return budget === 0 ? undefined : spin(budget - 1);
+			if ("cause" in value) queue.push({ value: value.cause, depth: depth + 1 });
+			if ("errors" in value && Array.isArray(value.errors)) {
+				each(value.errors.slice(0, MAX_AGGREGATE_BRANCH), nested => {
+					queue.push({ value: nested, depth: depth + 1 });
+				});
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked2 = unfold(() => spin(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
 	}
 	return undefined;

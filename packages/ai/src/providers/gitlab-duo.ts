@@ -10,6 +10,7 @@ import { createProviderErrorMessage } from "./error-message";
 import type { OpenAICompletionsOptions } from "./openai-completions";
 import type { OpenAIResponsesOptions } from "./openai-responses";
 import { streamAnthropic, streamOpenAICompletions, streamOpenAIResponses } from "./register-builtins";
+import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 const GITLAB_COM_URL = "https://gitlab.com";
 const AI_GATEWAY_URL = "https://cloud.gitlab.com";
@@ -272,9 +273,9 @@ export function streamGitLabDuo(
 								} satisfies OpenAICompletionsOptions,
 							);
 
-			for await (const event of inner) {
+			await forAwait(inner, async event => {
 				stream.push(event);
-			}
+			});
 		} catch (err) {
 			stream.push({
 				type: "error",

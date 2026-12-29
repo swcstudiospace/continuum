@@ -10,6 +10,7 @@
  * the server only checks a bearer token against an allow-list per request.
  */
 
+import type { UsageReport } from "../usage";
 import { type Type, type } from "@oh-my-pi/omptype";
 import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
 import { logger } from "@oh-my-pi/pi-utils";
@@ -54,6 +55,7 @@ import {
 	credentialDisableRequestSchema,
 	credentialUploadRequestSchema,
 } from "./wire-schemas";
+import { BREAK, drain, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_EXTERNAL_CHANGE_POLL_MS = 250;
 const AUTH_RECOVERY_REFRESH_OPTIONS = { reuseRecentMint: true } as const;
@@ -280,9 +282,11 @@ class GenerationGate {
 	close(): void {
 		clearInterval(this.#pollTimer);
 		this.#unsubscribe();
-		for (const waiters of this.#waiters.values()) {
-			for (const resolve of waiters) resolve();
-		}
+		each(this.#waiters.values(), waiters => {
+			each(waiters, resolve => {
+				resolve();
+			});
+		});
 		this.#waiters.clear();
 	}
 
@@ -299,10 +303,12 @@ class GenerationGate {
 	}
 
 	#wake(generation: number): void {
-		for (const [waitingFor, waiters] of Array.from(this.#waiters)) {
-			if (generation <= waitingFor) continue;
-			for (const resolve of Array.from(waiters)) resolve();
-		}
+		each(Array.from(this.#waiters), ([waitingFor, waiters]) => {
+			if (generation <= waitingFor) return;
+			each(Array.from(waiters), resolve => {
+				resolve();
+			});
+		});
 	}
 }
 
@@ -364,13 +370,13 @@ const CODEX_LEGACY_PROJECTED_BLOCK_SCOPES = new Set(["chat", "spark", "shared"])
 function projectCredentialBlocksForLegacyClient(blocks: readonly CredentialBlockSnapshot[]): CredentialBlockSnapshot[] {
 	const projected: CredentialBlockSnapshot[] = [];
 	let shared: CredentialBlockSnapshot | undefined;
-	for (const block of blocks) {
+	each(blocks, block => {
 		if (
 			block.providerKey !== CODEX_BLOCK_PROVIDER_KEY ||
 			!CODEX_LEGACY_PROJECTED_BLOCK_SCOPES.has(block.blockScope)
 		) {
 			projected.push(block);
-			continue;
+			return;
 		}
 		const updatedAtMs =
 			block.updatedAtMs === undefined
@@ -384,7 +390,7 @@ function projectCredentialBlocksForLegacyClient(blocks: readonly CredentialBlock
 			blockedUntilMs: Math.max(shared?.blockedUntilMs ?? 0, block.blockedUntilMs),
 			...(updatedAtMs !== undefined ? { updatedAtMs } : {}),
 		};
-	}
+	});
 	if (shared) projected.push(shared);
 	return projected;
 }
@@ -395,8 +401,8 @@ function buildCredentialBlockGroups(
 	clientSupportsCodexMeterBlockScopes: boolean,
 ): Map<number, CredentialBlockSnapshot[]> {
 	const byCredentialId = new Map<number, CredentialBlockSnapshot[]>();
-	for (const block of blocks) {
-		if (block.blockedUntilMs <= serverNowMs) continue;
+	each(blocks, block => {
+		if (block.blockedUntilMs <= serverNowMs) return;
 		const snapshotBlock: CredentialBlockSnapshot = {
 			providerKey: block.providerKey,
 			blockScope: block.blockScope,
@@ -409,14 +415,14 @@ function buildCredentialBlockGroups(
 		} else {
 			byCredentialId.set(block.credentialId, [snapshotBlock]);
 		}
-	}
-	for (const [credentialId, credentialBlocks] of byCredentialId) {
+	});
+	each(byCredentialId, ([credentialId, credentialBlocks]) => {
 		const projected = clientSupportsCodexMeterBlockScopes
 			? credentialBlocks
 			: projectCredentialBlocksForLegacyClient(credentialBlocks);
 		projected.sort(compareCredentialBlockSnapshots);
 		byCredentialId.set(credentialId, projected);
-	}
+	});
 	return byCredentialId;
 }
 
@@ -454,8 +460,10 @@ class SnapshotSource {
 	 * out and then reload themselves, so none serves the pre-reload pool.
 	 */
 	async reload(): Promise<void> {
-		while (this.#reloading) {
-			await this.#reloading.catch(() => undefined);
+		const active = this.#reloading;
+		if (active) {
+			await active.catch(() => undefined);
+			return this.reload();
 		}
 		const reloading = this.#storage.credentials.reload();
 		this.#reloading = reloading;
@@ -641,24 +649,39 @@ function deliverStreamFrame(subscriber: SnapshotStreamSubscriber, frame: Snapsho
 		});
 	}
 	subscriber.lastGeneration = snapshot.generation;
-	for (let index = 0; index < snapshot.credentials.length; index += 1) {
-		const entry = snapshot.credentials[index]!;
-		const fingerprint = frame.fingerprints[index]!;
-		if (subscriber.sent.get(entry.id) === fingerprint) continue;
-		subscriber.sent.set(entry.id, fingerprint);
-		if (!subscriber.write(frame.entryEvent(index))) return;
-		logger.debug("auth-broker stream entry", {
-			peer: subscriber.peer,
-			id: entry.id,
-			provider: entry.provider,
-			generation: snapshot.generation,
-		});
+	{
+		let index = 0;
+		{
+			const walked = unfold(() => {
+				if (!(index < snapshot.credentials.length)) return BREAK;
+				const entry = snapshot.credentials[index]!;
+				const fingerprint = frame.fingerprints[index]!;
+				if (subscriber.sent.get(entry.id) === fingerprint) {
+					index += 1;
+					return;
+				}
+				subscriber.sent.set(entry.id, fingerprint);
+				if (!subscriber.write(frame.entryEvent(index))) return returning(undefined);
+				logger.debug("auth-broker stream entry", {
+					peer: subscriber.peer,
+					id: entry.id,
+					provider: entry.provider,
+					generation: snapshot.generation,
+				});
+
+				index += 1;
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
-	for (const id of subscriber.sent.keys()) {
-		if (frame.ids.has(id)) continue;
-		subscriber.sent.delete(id);
-		if (!subscriber.write(frame.removedEvent(id))) return;
-		logger.debug("auth-broker stream removed", { peer: subscriber.peer, id, generation: snapshot.generation });
+	{
+		const walked1 = first(subscriber.sent.keys(), id => {
+			if (frame.ids.has(id)) return;
+			subscriber.sent.delete(id);
+			if (!subscriber.write(frame.removedEvent(id))) return returning(undefined);
+			logger.debug("auth-broker stream removed", { peer: subscriber.peer, id, generation: snapshot.generation });
+		});
+		if (walked1) return walked1.value;
 	}
 }
 
@@ -707,8 +730,12 @@ class SnapshotStreamHub {
 			return;
 		}
 		this.#processing = true;
-		try {
-			do {
+		let ran = false;
+		// `drain` releases in the same turn as the check that finds no further bump, so none is stranded.
+		await drain(
+			() => !ran || (this.#bumpPending && this.#subscribers.size > 0),
+			async () => {
+				ran = true;
 				this.#bumpPending = false;
 				try {
 					await this.#source.reload();
@@ -722,22 +749,23 @@ class SnapshotStreamHub {
 				} catch (error) {
 					logger.warn("auth-broker stream fan-out failed", { error: String(error) });
 				}
-			} while (this.#bumpPending && this.#subscribers.size > 0);
-		} finally {
-			this.#processing = false;
-		}
+			},
+			() => {
+				this.#processing = false;
+			},
+		);
 	}
 
 	#fanOut(): void {
 		const frames = new Map<boolean, SnapshotStreamFrame>();
-		for (const subscriber of Array.from(this.#subscribers)) {
+		each(Array.from(this.#subscribers), subscriber => {
 			let frame = frames.get(subscriber.codexMeterBlockScopes);
 			if (!frame) {
 				frame = new SnapshotStreamFrame(this.#source.build(subscriber.codexMeterBlockScopes));
 				frames.set(subscriber.codexMeterBlockScopes, frame);
 			}
 			deliverStreamFrame(subscriber, frame);
-		}
+		});
 	}
 }
 
@@ -800,7 +828,9 @@ function serveSnapshotStream(
 			await source.reload();
 			const initial = source.build(subscriber.codexMeterBlockScopes);
 			subscriber.lastGeneration = initial.generation;
-			for (const entry of initial.credentials) subscriber.sent.set(entry.id, fingerprintEntry(entry));
+			each(initial.credentials, entry => {
+				subscriber.sent.set(entry.id, fingerprintEntry(entry));
+			});
 			const initialEvent: SnapshotStreamSnapshotEvent = { kind: "snapshot", ...initial };
 			if (!write(sseEvent("snapshot", initialEvent))) return;
 			keepaliveTimer = setInterval(() => {
@@ -897,13 +927,13 @@ export function startAuthBroker(opts: AuthBrokerServerOptions): AuthBrokerServer
 						// own on-demand account on its behalf or return a cached local report.
 						const reports =
 							(await opts.storage.usage.reports?.({ provider, signal: req.signal, background: true })) ?? [];
-						const trimmed = [];
-						for (const report of reports) {
-							if (authPolicyFor(report.provider)?.deviceBound) continue;
+						const trimmed: Omit<UsageReport, "raw">[] = [];
+						each(reports, report => {
+							if (authPolicyFor(report.provider)?.deviceBound) return;
 							// The provider-specific upstream body is large and unstable.
 							const { raw: _raw, ...rest } = report;
 							trimmed.push(rest);
-						}
+						});
 						logger.info("auth-broker usage served", { peer, reports: trimmed.length });
 						return json(200, { generatedAt: Date.now(), reports: trimmed });
 					} catch (error) {

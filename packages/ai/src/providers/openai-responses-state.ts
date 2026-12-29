@@ -5,6 +5,7 @@ import type {
 	OpenAIResponsesOptions,
 	OpenAIResponsesProviderSessionState,
 } from "./openai-responses";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Prefix shared by Responses request state and credential-reset hooks. */
 export const OPENAI_RESPONSES_PROVIDER_SESSION_STATE_PREFIX = "openai-responses:";
@@ -87,14 +88,14 @@ export function resetOpenAIResponsesChainState(state: OpenAIResponsesChainState)
  * state exists to avoid.
  */
 export function resetOpenAIResponsesAccountScopedState(states: Map<string, ProviderSessionState>): void {
-	for (const [key, value] of states) {
-		if (!key.startsWith(OPENAI_RESPONSES_PROVIDER_SESSION_STATE_PREFIX)) continue;
+	each(states, ([key, value]) => {
+		if (!key.startsWith(OPENAI_RESPONSES_PROVIDER_SESSION_STATE_PREFIX)) return;
 		const state = value as OpenAIResponsesProviderSessionState;
-		for (const chain of state.chains.values()) {
+		each(state.chains.values(), chain => {
 			resetOpenAIResponsesChainState(chain);
 			// The stale-failure counter tallies the previous account's 404s; a
 			// fresh account must not inherit a tripped circuit breaker.
 			chain.staleFailures = 0;
-		}
-	}
+		});
+	});
 }

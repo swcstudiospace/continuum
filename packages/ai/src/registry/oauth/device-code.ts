@@ -1,4 +1,5 @@
 import * as AIError from "../../error";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEVICE_FLOW_CANCEL_MESSAGE = "Login cancelled";
 const DEVICE_FLOW_TIMEOUT_MESSAGE = "Device flow timed out";
@@ -65,49 +66,53 @@ export async function pollOAuthDeviceCodeFlow<T>(options: OAuthDeviceCodeFlowOpt
 	);
 	let slowDownResponses = 0;
 
-	while (Date.now() < deadline) {
-		if (options.signal?.aborted) {
-			throw new AIError.LoginCancelledError(DEVICE_FLOW_CANCEL_MESSAGE);
-		}
-		const deadlineSignal = Number.isFinite(deadline)
-			? AbortSignal.timeout(Math.max(0, deadline - Date.now()))
-			: undefined;
-		const pollSignal =
-			options.signal && deadlineSignal
-				? AbortSignal.any([options.signal, deadlineSignal])
-				: (options.signal ?? deadlineSignal);
-		let result: OAuthDeviceCodePollResult<T>;
-		try {
-			result = await options.poll(pollSignal);
-		} catch (error) {
-			if (options.signal?.aborted) throw new AIError.LoginCancelledError(DEVICE_FLOW_CANCEL_MESSAGE);
-			if (Date.now() >= deadline) break;
-			throw error;
-		}
-		if (options.signal?.aborted) throw new AIError.LoginCancelledError(DEVICE_FLOW_CANCEL_MESSAGE);
-		if (result.status === "complete") {
-			return result.value;
-		}
-		if (Date.now() >= deadline) break;
-		if (result.status === "failed") {
-			throw new AIError.OAuthError(result.message, { kind: "polling" });
-		}
-		let waitMs = intervalMs;
-		if (result.status === "slow_down") {
-			if (result.retryAfterMs === undefined) {
-				slowDownResponses += 1;
-				intervalMs = Math.max(MINIMUM_DEVICE_FLOW_INTERVAL_MS, intervalMs + SLOW_DOWN_INTERVAL_INCREMENT_MS);
-				waitMs = intervalMs;
-			} else {
-				waitMs = Math.max(intervalMs, result.retryAfterMs);
+	{
+		const walked = await unfoldAsync(async (): Promise<Returned<T> | Break | undefined> => {
+			if (!(Date.now() < deadline)) return BREAK;
+			if (options.signal?.aborted) {
+				throw new AIError.LoginCancelledError(DEVICE_FLOW_CANCEL_MESSAGE);
 			}
-		}
+			const deadlineSignal = Number.isFinite(deadline)
+				? AbortSignal.timeout(Math.max(0, deadline - Date.now()))
+				: undefined;
+			const pollSignal =
+				options.signal && deadlineSignal
+					? AbortSignal.any([options.signal, deadlineSignal])
+					: (options.signal ?? deadlineSignal);
+			let result: OAuthDeviceCodePollResult<T>;
+			try {
+				result = await options.poll(pollSignal);
+			} catch (error) {
+				if (options.signal?.aborted) throw new AIError.LoginCancelledError(DEVICE_FLOW_CANCEL_MESSAGE);
+				if (Date.now() >= deadline) return BREAK;
+				throw error;
+			}
+			if (options.signal?.aborted) throw new AIError.LoginCancelledError(DEVICE_FLOW_CANCEL_MESSAGE);
+			if (result.status === "complete") {
+				return returning(result.value);
+			}
+			if (Date.now() >= deadline) return BREAK;
+			if (result.status === "failed") {
+				throw new AIError.OAuthError(result.message, { kind: "polling" });
+			}
+			let waitMs = intervalMs;
+			if (result.status === "slow_down") {
+				if (result.retryAfterMs === undefined) {
+					slowDownResponses += 1;
+					intervalMs = Math.max(MINIMUM_DEVICE_FLOW_INTERVAL_MS, intervalMs + SLOW_DOWN_INTERVAL_INCREMENT_MS);
+					waitMs = intervalMs;
+				} else {
+					waitMs = Math.max(intervalMs, result.retryAfterMs);
+				}
+			}
 
-		const remainingMs = deadline - Date.now();
-		if (remainingMs <= 0) {
-			break;
-		}
-		await abortableDeviceFlowSleep(Math.min(waitMs, remainingMs), options.signal);
+			const remainingMs = deadline - Date.now();
+			if (remainingMs <= 0) {
+				return BREAK;
+			}
+			await abortableDeviceFlowSleep(Math.min(waitMs, remainingMs), options.signal);
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 
 	throw new AIError.OAuthError(

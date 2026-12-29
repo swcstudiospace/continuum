@@ -1,5 +1,6 @@
 import { asRecord } from "@oh-my-pi/pi-utils";
 import { extractRetryHint } from "@oh-my-pi/pi-utils/fetch-retry";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Rate limit reason classification and backoff calculation utilities.
@@ -191,59 +192,69 @@ function parseGoogleRpcRateLimitReason(errorMessage: string): RateLimitReason | 
 	// while a generic RATE_LIMIT_EXCEEDED is held until QuotaFailure is checked so a
 	// co-reported daily cap or zero-entitlement violation still rotates credentials.
 	let sawGenericRateLimitInfo = false;
-	for (const value of error.details) {
-		const detail = asRecord(value);
-		if (detail?.["@type"] !== GOOGLE_RPC_ERROR_INFO_TYPE || typeof detail.reason !== "string") continue;
-		const reason = detail.reason.trim().toUpperCase();
-		switch (reason) {
-			case "MODEL_CAPACITY_EXHAUSTED":
-			case "MODEL_CAPACITY_EXCEEDED":
-				return "MODEL_CAPACITY_EXHAUSTED";
-			case "QUOTA_EXHAUSTED":
-				return "QUOTA_EXHAUSTED";
-			case "INSUFFICIENT_G1_CREDITS_BALANCE":
-				// Keep Google's specific credit-balance reason available to logs
-				// and callers while treating it as credential-rotatable below.
-				return "INSUFFICIENT_G1_CREDITS_BALANCE";
-			case "RATE_LIMIT_EXCEEDED":
-				sawGenericRateLimitInfo = true;
-				break;
-		}
+	{
+		const walked = first(error.details, (value): Returned<RateLimitReason | undefined> | undefined => {
+			const detail = asRecord(value);
+			if (detail?.["@type"] !== GOOGLE_RPC_ERROR_INFO_TYPE || typeof detail.reason !== "string") return;
+			const reason = detail.reason.trim().toUpperCase();
+			switch (reason) {
+				case "MODEL_CAPACITY_EXHAUSTED":
+				case "MODEL_CAPACITY_EXCEEDED":
+					return returning("MODEL_CAPACITY_EXHAUSTED");
+				case "QUOTA_EXHAUSTED":
+					return returning("QUOTA_EXHAUSTED");
+				case "INSUFFICIENT_G1_CREDITS_BALANCE":
+					// Keep Google's specific credit-balance reason available to logs
+					// and callers while treating it as credential-rotatable below.
+					return returning("INSUFFICIENT_G1_CREDITS_BALANCE");
+				case "RATE_LIMIT_EXCEEDED":
+					sawGenericRateLimitInfo = true;
+					break;
+			}
+		});
+		if (walked) return walked.value;
 	}
 
 	// 2. QuotaFailure details take second precedence.
 	// Inspect all violations before returning a short-window transient verdict so
 	// any daily cap or zero-entitlement quotaValue ("0") dominates.
 	let sawShortWindowViolation = false;
-	for (const value of error.details) {
-		const detail = asRecord(value);
-		if (detail?.["@type"] !== GOOGLE_RPC_QUOTA_FAILURE_TYPE || !Array.isArray(detail.violations)) continue;
-		for (const v of detail.violations) {
-			const violation = asRecord(v);
-			const quotaValue = violation?.quotaValue;
-			if (
-				(typeof quotaValue === "string" || typeof quotaValue === "number") &&
-				/^\s*0+(?:\.0+)?\s*$/.test(String(quotaValue))
-			) {
-				return "QUOTA_EXHAUSTED";
+	{
+		const walked2 = first(error.details, (value): Returned<RateLimitReason | undefined> | undefined => {
+			const detail = asRecord(value);
+			if (detail?.["@type"] !== GOOGLE_RPC_QUOTA_FAILURE_TYPE || !Array.isArray(detail.violations)) return;
+			{
+				const walked1 = first(detail.violations, (v): Returned<RateLimitReason | undefined> | undefined => {
+					const violation = asRecord(v);
+					const quotaValue = violation?.quotaValue;
+					if (
+						(typeof quotaValue === "string" || typeof quotaValue === "number") &&
+						/^\s*0+(?:\.0+)?\s*$/.test(String(quotaValue))
+					) {
+						return returning("QUOTA_EXHAUSTED");
+					}
+					const quotaId = typeof violation?.quotaId === "string" ? violation.quotaId.toLowerCase() : "";
+					const quotaMetric =
+						typeof violation?.quotaMetric === "string" ? violation.quotaMetric.toLowerCase() : "";
+					const combined = `${quotaId} ${quotaMetric}`;
+					if (combined.includes("perday") || combined.includes("daily") || combined.includes("per_day")) {
+						return returning("QUOTA_EXHAUSTED");
+					}
+					if (
+						combined.includes("perminute") ||
+						combined.includes("per_minute") ||
+						combined.includes("persecond") ||
+						combined.includes("per_second") ||
+						combined.includes("per100seconds") ||
+						combined.includes("per_100_seconds")
+					) {
+						sawShortWindowViolation = true;
+					}
+				});
+				if (walked1) return walked1;
 			}
-			const quotaId = typeof violation?.quotaId === "string" ? violation.quotaId.toLowerCase() : "";
-			const quotaMetric = typeof violation?.quotaMetric === "string" ? violation.quotaMetric.toLowerCase() : "";
-			const combined = `${quotaId} ${quotaMetric}`;
-			if (combined.includes("perday") || combined.includes("daily") || combined.includes("per_day")) {
-				return "QUOTA_EXHAUSTED";
-			}
-			if (
-				combined.includes("perminute") ||
-				combined.includes("per_minute") ||
-				combined.includes("persecond") ||
-				combined.includes("per_second") ||
-				combined.includes("per100seconds") ||
-				combined.includes("per_100_seconds")
-			) {
-				sawShortWindowViolation = true;
-			}
-		}
+		});
+		if (walked2) return walked2.value;
 	}
 	if (sawShortWindowViolation || sawGenericRateLimitInfo) {
 		const retryDelayMs = extractRetryHint(undefined, errorMessage);
@@ -253,13 +264,16 @@ function parseGoogleRpcRateLimitReason(errorMessage: string): RateLimitReason | 
 	}
 
 	// 3. Standalone RetryInfo when neither ErrorInfo nor QuotaFailure returned a verdict
-	for (const value of error.details) {
-		const detail = asRecord(value);
-		if (detail?.["@type"] !== GOOGLE_RPC_RETRY_INFO_TYPE) continue;
-		const retryDelayMs = extractRetryHint(undefined, errorMessage);
-		if (retryDelayMs !== undefined) {
-			return retryDelayMs >= LONG_RATE_LIMIT_DELAY_MS ? "QUOTA_EXHAUSTED" : "RATE_LIMIT_EXCEEDED";
-		}
+	{
+		const walked3 = first(error.details, (value): Returned<RateLimitReason | undefined> | undefined => {
+			const detail = asRecord(value);
+			if (detail?.["@type"] !== GOOGLE_RPC_RETRY_INFO_TYPE) return;
+			const retryDelayMs = extractRetryHint(undefined, errorMessage);
+			if (retryDelayMs !== undefined) {
+				return returning(retryDelayMs >= LONG_RATE_LIMIT_DELAY_MS ? "QUOTA_EXHAUSTED" : "RATE_LIMIT_EXCEEDED");
+			}
+		});
+		if (walked3) return walked3.value;
 	}
 
 	return undefined;

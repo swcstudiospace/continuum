@@ -12,6 +12,7 @@
  */
 import { isRecord } from "@oh-my-pi/pi-utils";
 import type { CustomToolFormat } from "../types";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The rule a format's own `start` becomes once {@link wireGrammarDefinition} wraps it. */
 const PAYLOAD_RULE = "omp_payload";
@@ -71,12 +72,22 @@ export function wireGrammarDefinition(format: CustomToolFormat): string {
  */
 export function customToolInput(format: CustomToolFormat, input: string): string {
 	if (!input || formatOwnsPatchTrailer(format) || OPENS_PATCH.test(input)) return input;
-	for (let end = input.length; end > 0;) {
-		const start = input.lastIndexOf("\n", end - 1) + 1;
-		const row = input.slice(start, end);
-		if (END_PATCH_ROW.test(row)) return input.slice(0, start);
-		if (row.trim() !== "" && !FENCE_ROW.test(row)) break;
-		end = start - 1;
+	{
+		let end = input.length;
+		const spin = (budget: number): Returned<string> | Break | undefined => {
+			if (!(end > 0)) return BREAK;
+			const start = input.lastIndexOf("\n", end - 1) + 1;
+			const row = input.slice(start, end);
+			if (END_PATCH_ROW.test(row)) return returning(input.slice(0, start));
+			if (row.trim() !== "" && !FENCE_ROW.test(row)) return BREAK;
+			end = start - 1;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return input;
 }
@@ -102,12 +113,12 @@ function formatOwnsPatchTrailer(format: CustomToolFormat): boolean {
 function compactLarkGrammarDefinition(definition: string): string {
 	const lines: string[] = [];
 
-	for (const line of definition.split(/\r?\n/)) {
+	each(definition.split(/\r?\n/), line => {
 		const uncommented = stripLarkLineComment(line).trimEnd();
 		if (uncommented.trim()) {
 			lines.push(uncommented);
 		}
-	}
+	});
 
 	return lines.join("\n");
 }
@@ -117,45 +128,89 @@ function stripLarkLineComment(line: string): string {
 	let inRegex = false;
 	let escaped = false;
 
-	for (let i = 0; i < line.length; i++) {
-		const char = line[i];
-		const next = line[i + 1];
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Returned<string> | Break | undefined => {
+			if (!(i < line.length)) return BREAK;
+			const char = line[i];
+			const next = line[i + 1];
 
-		if (escaped) {
-			escaped = false;
-			continue;
-		}
-
-		if (char === "\\") {
-			escaped = true;
-			continue;
-		}
-
-		if (inString) {
-			if (char === inString) {
-				inString = undefined;
+			if (escaped) {
+				escaped = false;
+				{
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
 			}
-			continue;
-		}
 
-		if (inRegex) {
+			if (char === "\\") {
+				escaped = true;
+				{
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
+			}
+
+			if (inString) {
+				if (char === inString) {
+					inString = undefined;
+				}
+				{
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
+			}
+
+			if (inRegex) {
+				if (char === "/") {
+					inRegex = false;
+				}
+				{
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
+			}
+
+			if (char === "/" && next === "/") {
+				return returning(line.slice(0, i));
+			}
+
+			if (char === '"' || char === "'") {
+				inString = char;
+				{
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
+			}
+
 			if (char === "/") {
-				inRegex = false;
+				inRegex = true;
 			}
-			continue;
-		}
 
-		if (char === "/" && next === "/") {
-			return line.slice(0, i);
-		}
-
-		if (char === '"' || char === "'") {
-			inString = char;
-			continue;
-		}
-
-		if (char === "/") {
-			inRegex = true;
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 

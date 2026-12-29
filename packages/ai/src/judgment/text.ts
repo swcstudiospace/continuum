@@ -33,6 +33,17 @@ import {
 	type Questions,
 	tokenUsage,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export interface TextPrompt {
 	system: string;
@@ -85,10 +96,10 @@ export function renderJudgmentState(state: JudgmentState): string {
 		return renderStateField("state", state);
 	}
 	const fields: string[] = [];
-	for (const key in state) {
-		if (!Object.hasOwn(state, key)) continue;
+	each(forInKeys(state), key => {
+		if (!Object.hasOwn(state, key)) return;
 		fields.push(renderStateField(key, state[key]));
-	}
+	});
 	return fields.length > 0 ? fields.join("\n") : "<state>{}</state>";
 }
 
@@ -113,13 +124,15 @@ function renderStateField(key: string, value: JsonValue): string {
  */
 export function renderJudgmentPrompt(request: JudgmentRequest, options: { guardState?: boolean } = {}): TextPrompt {
 	const questions: RenderedQuestion[] = [];
-	for (const id in request.questions) {
+	each(forInKeys(request.questions), id => {
 		const question = request.questions[id];
 		const rendered: RenderedQuestion = { id, instructions: question.instructions };
 		switch (question.type) {
 			case "choice": {
 				const options: RenderedQuestion["options"] = [];
-				for (const label in question.criteria) options.push({ label, description: question.criteria[label] });
+				each(forInKeys(question.criteria), label => {
+					options.push({ label, description: question.criteria[label] });
+				});
 				rendered.options = options;
 				break;
 			}
@@ -133,7 +146,7 @@ export function renderJudgmentPrompt(request: JudgmentRequest, options: { guardS
 				break;
 		}
 		questions.push(rendered);
-	}
+	});
 	const multi = questions.length > 1;
 	const guardState = options.guardState !== false;
 	return {
@@ -155,15 +168,24 @@ function indexOfWord(text: string, needle: string): number {
 	const lower = text.toLowerCase();
 	const target = needle.toLowerCase();
 	let from = 0;
-	while (from <= lower.length - target.length) {
-		const at = lower.indexOf(target, from);
-		if (at < 0) return -1;
-		const before = at > 0 ? lower[at - 1] : "";
-		const after = lower[at + target.length] ?? "";
-		const boundedBefore = before === "" || !WORD.test(before) || !WORD.test(target[0]);
-		const boundedAfter = after === "" || !WORD.test(after) || !WORD.test(target[target.length - 1]);
-		if (boundedBefore && boundedAfter) return at;
-		from = at + 1;
+	{
+		const spin = (budget: number): Returned<number> | Break | undefined => {
+			if (!(from <= lower.length - target.length)) return BREAK;
+			const at = lower.indexOf(target, from);
+			if (at < 0) return returning(-1);
+			const before = at > 0 ? lower[at - 1] : "";
+			const after = lower[at + target.length] ?? "";
+			const boundedBefore = before === "" || !WORD.test(before) || !WORD.test(target[0]);
+			const boundedAfter = after === "" || !WORD.test(after) || !WORD.test(target[target.length - 1]);
+			if (boundedBefore && boundedAfter) return returning(at);
+			from = at + 1;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return -1;
 }
@@ -175,14 +197,14 @@ function indexOfWord(text: string, needle: string): number {
 export function parseChoiceReply<L extends string>(text: string, labels: readonly L[]): L | undefined {
 	let best: L | undefined;
 	let bestAt = Number.POSITIVE_INFINITY;
-	for (const label of labels) {
+	each(labels, label => {
 		const at = indexOfWord(text, label);
-		if (at < 0) continue;
+		if (at < 0) return;
 		if (at < bestAt || (at === bestAt && best !== undefined && label.length > best.length)) {
 			best = label;
 			bestAt = at;
 		}
-	}
+	});
 	return best;
 }
 
@@ -203,9 +225,12 @@ const INTEGER = /(?<![\p{L}\p{N}_])(?<!\d\.)(\d+)(?![\p{L}\p{N}_])(?!\.\d)/gu;
 
 /** First standalone integer in `[0, levels)`, or `undefined`. */
 export function parseScoreReply(text: string, levels: number): number | undefined {
-	for (const match of text.matchAll(INTEGER)) {
-		const value = Number(match[1]);
-		if (value < levels) return value;
+	{
+		const walked1 = first(text.matchAll(INTEGER), (match): Returned<number | undefined> | undefined => {
+			const value = Number(match[1]);
+			if (value < levels) return returning(value);
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -218,20 +243,22 @@ export function parseScoreReply(text: string, levels: number): number | undefine
 export function splitAnswerLines(text: string, ids: readonly string[]): Map<string, string> {
 	const byId = new Map<string, string>();
 	const wanted = new Set(ids);
-	for (const rawLine of text.split("\n")) {
+	each(text.split("\n"), rawLine => {
 		const line = rawLine.replace(/^[\s\-*•]+/, "").trim();
 		const separator = line.search(/\s*[:=]\s*|\s+-\s+/);
-		if (separator <= 0) continue;
+		if (separator <= 0) return;
 		const id = line.slice(0, separator).replace(/^[`"']|[`"']$/g, "");
-		if (!wanted.has(id) || byId.has(id)) continue;
+		if (!wanted.has(id) || byId.has(id)) return;
 		byId.set(id, line.slice(separator).replace(/^\s*[:=-]\s*/, ""));
-	}
+	});
 	return byId;
 }
 
 function oneHot<L extends string>(labels: readonly L[], chosen: L): Record<L, number> {
 	const probabilities = {} as Record<L, number>;
-	for (const label of labels) probabilities[label] = label === chosen ? 1 : 0;
+	each(labels, label => {
+		probabilities[label] = label === chosen ? 1 : 0;
+	});
 	return probabilities;
 }
 
@@ -253,8 +280,16 @@ export function parseAnswer(id: string, question: Question, reply: string): Answ
 			const level = parseScoreReply(reply, question.criteria.length);
 			if (level === undefined) throw new JudgmentParseError(id, reply, "no level number in reply");
 			const probabilities: Record<string, number> = {};
-			for (let index = 0; index < question.criteria.length; index++) {
-				probabilities[String(index)] = index === level ? 1 : 0;
+			{
+				let index = 0;
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!(index < question.criteria.length)) return BREAK;
+					probabilities[String(index)] = index === level ? 1 : 0;
+
+					index++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
 			}
 			return { type: "score", score: level, probabilities, confidence: 1 };
 		}
@@ -283,47 +318,54 @@ export class TextJudge implements Judge {
 		if (request.images?.length && this.#backend.supportsImages !== true) {
 			throw new AIError.ValidationError(`Text judgment backend ${this.label} does not support image inputs`);
 		}
-		for (const id of ids) {
-			if (request.questions[id].type !== "box") continue;
+		each(ids, id => {
+			if (request.questions[id].type !== "box") return;
 			throw new AIError.ValidationError(`Text judgment backend ${this.label} does not answer box questions`);
-		}
+		});
 		const rendered = renderJudgmentPrompt(request, { guardState: this.#backend.guardState });
 		const retries = this.#backend.parseRetries ?? 0;
-		for (let attempt = 0; ; attempt++) {
-			const textPrompt =
-				attempt === 0
-					? rendered
-					: {
-							system: prompt.render(textJudgeRetryTemplate, {
-								system: rendered.system,
-								multi: ids.length > 1,
-							}),
-							user: rendered.user,
-							...(rendered.images ? { images: rendered.images } : {}),
-							retry: true,
-						};
-			const completion = await this.#backend.complete(textPrompt, options);
-			try {
-				const replies =
-					ids.length === 1 ? new Map([[ids[0], completion.text]]) : splitAnswerLines(completion.text, ids);
-				const answers: Record<string, Answer> = idMap();
-				for (const id of ids) {
-					const reply = replies.get(id);
-					if (reply === undefined) {
-						throw new JudgmentParseError(id, completion.text, "no answer line for question");
+		{
+			let attempt = 0;
+			return (
+				await unfoldAsync(async (): Promise<Returned<JudgmentResult<Q>> | undefined> => {
+					const textPrompt =
+						attempt === 0
+							? rendered
+							: {
+									system: prompt.render(textJudgeRetryTemplate, {
+										system: rendered.system,
+										multi: ids.length > 1,
+									}),
+									user: rendered.user,
+									...(rendered.images ? { images: rendered.images } : {}),
+									retry: true,
+								};
+					const completion = await this.#backend.complete(textPrompt, options);
+					try {
+						const replies =
+							ids.length === 1 ? new Map([[ids[0], completion.text]]) : splitAnswerLines(completion.text, ids);
+						const answers: Record<string, Answer> = idMap();
+						each(ids, id => {
+							const reply = replies.get(id);
+							if (reply === undefined) {
+								throw new JudgmentParseError(id, completion.text, "no answer line for question");
+							}
+							answers[id] = parseAnswer(id, request.questions[id], reply);
+						});
+						return returning({
+							api: this.#backend.api,
+							provider: this.#backend.provider,
+							model: this.#backend.model,
+							answers: answers as JudgmentResult<Q>["answers"],
+							usage: completion.usage ?? tokenUsage(0, 0),
+						});
+					} catch (error) {
+						if (!(error instanceof JudgmentParseError) || attempt >= retries) throw error;
 					}
-					answers[id] = parseAnswer(id, request.questions[id], reply);
-				}
-				return {
-					api: this.#backend.api,
-					provider: this.#backend.provider,
-					model: this.#backend.model,
-					answers: answers as JudgmentResult<Q>["answers"],
-					usage: completion.usage ?? tokenUsage(0, 0),
-				};
-			} catch (error) {
-				if (!(error instanceof JudgmentParseError) || attempt >= retries) throw error;
-			}
+
+					attempt++;
+				})
+			).value;
 		}
 	}
 }

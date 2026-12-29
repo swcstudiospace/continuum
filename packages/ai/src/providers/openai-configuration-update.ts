@@ -25,6 +25,8 @@
  */
 
 /** `configuration_update` input item; only `reasoning.effort` is updatable. */
+import { each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface ConfigurationUpdateItem {
 	type: "configuration_update";
 	reasoning: { effort: string };
@@ -107,9 +109,9 @@ export function releaseOpenAIEffortControlSession<TEffort extends string>(
 	states: Map<string, OpenAIEffortControlState<TEffort>>,
 	sessionId: string,
 ): void {
-	for (const [key, state] of states) {
+	each(states, ([key, state]) => {
 		if (state.sessionId === sessionId) states.delete(key);
-	}
+	});
 }
 
 interface AnchorableItem {
@@ -161,11 +163,11 @@ export function applyEffortFallbackToControlState<TEffort extends string>(
 	if (rejectedEffort === undefined || state.currentEffort === rejectedEffort) {
 		state.currentEffort = fallbackEffort;
 	}
-	for (const transition of state.transitions) {
+	each(state.transitions, transition => {
 		if (rejectedEffort === undefined || transition.effort === rejectedEffort) {
 			transition.effort = fallbackEffort;
 		}
-	}
+	});
 	let active = state.baseEffort;
 	state.transitions = state.transitions.filter(transition => {
 		if (transition.effort === active) return false;
@@ -182,11 +184,14 @@ export function applyEffortFallbackToControlState<TEffort extends string>(
  * compaction anyway.
  */
 function syncOpenAIEffortControlState(state: OpenAIEffortControlState<string>, input: readonly AnchorableItem[]): void {
-	for (const transition of state.transitions) {
-		if (transition.index > input.length || transition.anchor !== effortControlAnchor(input, transition.index)) {
-			resetOpenAIEffortControlState(state);
-			return;
-		}
+	{
+		const walked = first(state.transitions, transition => {
+			if (transition.index > input.length || transition.anchor !== effortControlAnchor(input, transition.index)) {
+				resetOpenAIEffortControlState(state);
+				return returning(undefined);
+			}
+		});
+		if (walked) return walked.value;
 	}
 }
 
@@ -229,12 +234,12 @@ export function planStableOpenAIEffort<TItem extends AnchorableItem, TEffort ext
 		// no-op on the wire; drop it rather than send a redundant item.
 		let preceding = state.baseEffort;
 		let precedingIndex = -1;
-		for (const transition of state.transitions) {
+		each(state.transitions, transition => {
 			if (transition.index < index && transition.index > precedingIndex) {
 				preceding = transition.effort;
 				precedingIndex = transition.index;
 			}
-		}
+		});
 		if (effort === preceding) {
 			state.transitions = state.transitions.filter(transition => transition.index !== index);
 		}
@@ -243,12 +248,12 @@ export function planStableOpenAIEffort<TItem extends AnchorableItem, TEffort ext
 	// Splice in ascending order so each insertion offsets only the ones after it.
 	state.transitions.sort((a, b) => a.index - b.index);
 	let offset = 0;
-	for (const transition of state.transitions) {
+	each(state.transitions, transition => {
 		input.splice(transition.index + offset, 0, {
 			type: "configuration_update",
 			reasoning: { effort: transition.effort },
 		});
 		offset++;
-	}
+	});
 	return state.baseEffort;
 }

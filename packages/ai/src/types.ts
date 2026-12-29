@@ -59,6 +59,8 @@ import type { OpenAICompletionsOptions } from "./providers/openai-completions";
 import type { OpenAIResponsesOptions } from "./providers/openai-responses";
 import type { kStreamingPartialJson } from "./utils/block-symbols";
 import type { AssistantMessageEventStream } from "./utils/event-stream";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { StopDetails } from "./providers/anthropic-wire";
 export type { AssistantMessageEventStream } from "./utils/event-stream";
@@ -374,7 +376,7 @@ export function serviceTierOffersByAccount(
 	if (!serviceTier || !accountAccess) return undefined;
 	let reported = false;
 	const offers: Record<string, boolean> = {};
-	for (const accountKey in accountAccess) {
+	each(forInKeys(accountAccess), accountKey => {
 		const access = accountAccess[accountKey]!;
 		reported ||= access.serviceTiers !== undefined;
 		offers[accountKey] = shouldSendServiceTier(serviceTier, {
@@ -383,7 +385,7 @@ export function serviceTierOffersByAccount(
 			identity: model.identity,
 			serviceTiers: access.serviceTiers,
 		});
-	}
+	});
 	return reported ? offers : undefined;
 }
 
@@ -493,7 +495,7 @@ export function coerceServiceTierByFamily(value: unknown): ServiceTierByFamily |
 	if (typeof value === "object") {
 		const src = value as Record<string, unknown>;
 		const out: ServiceTierByFamily = {};
-		for (const family of SERVICE_TIER_FAMILIES) {
+		each(SERVICE_TIER_FAMILIES, family => {
 			const tier = src[family];
 			if (
 				tier === "auto" ||
@@ -505,7 +507,7 @@ export function coerceServiceTierByFamily(value: unknown): ServiceTierByFamily |
 			) {
 				out[family] = tier;
 			}
-		}
+		});
 		return Object.keys(out).length > 0 ? out : undefined;
 	}
 	switch (value) {
@@ -2092,14 +2094,12 @@ export type Message = (UserMessage | DeveloperMessage | AssistantMessage | ToolR
 };
 
 /** Yield every image block of the messages that can carry images (user, developer, tool result), in order. */
-export function* messageImageBlocks(messages: readonly Message[]): Generator<ImageContent> {
-	for (const message of messages) {
-		if (message.role !== "user" && message.role !== "developer" && message.role !== "toolResult") continue;
-		if (!Array.isArray(message.content)) continue;
-		for (const block of message.content) {
-			if (block.type === "image") yield block;
-		}
-	}
+export function messageImageBlocks(messages: readonly Message[]): Generator<ImageContent> {
+	return flatMapLazy(messages, message => {
+		if (message.role !== "user" && message.role !== "developer" && message.role !== "toolResult") return [];
+		if (!Array.isArray(message.content)) return [];
+		return message.content.filter(block => block.type === "image");
+	});
 }
 
 export type CursorExecHandlerResult<T> = { result: T; toolResult?: ToolResultMessage } | T | ToolResultMessage;

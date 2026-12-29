@@ -2,6 +2,7 @@ import { TUNNEL_TURN_HEADERS, tunnelZstdSupported } from "../providers/delta-tun
 import { type DeltaTunnelScope, DeltaTunnelSessions } from "../providers/delta-tunnel-session";
 import type { FetchImpl } from "../types";
 import { toWebSocketUrl } from "./websocket";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Routes whose POST bodies ride the tunnel. */
 const TUNNELED_SUFFIXES = ["/messages", "/responses", "/chat/completions", "/pi/stream"];
@@ -122,15 +123,15 @@ export function tunnelFetch(
 				socketHeaders[name] = value;
 			});
 		} else {
-			for (const name of SOCKET_HEADERS) {
+			each(SOCKET_HEADERS, name => {
 				const value = headers.get(name);
 				if (value !== null) socketHeaders[name] = value;
-			}
+			});
 		}
-		for (const name of TUNNEL_TURN_HEADERS) {
+		each(TUNNEL_TURN_HEADERS, name => {
 			const value = headers.get(name);
 			if (value !== null && !hopFields?.includes(name)) turnHeaders[name] = value;
-		}
+		});
 		const scope: DeltaTunnelScope = {
 			url: socketUrl,
 			sessionId,

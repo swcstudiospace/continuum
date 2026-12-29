@@ -11,6 +11,7 @@ import type {
 import { getStreamingPartialJson, setStreamingPartialJson } from "./block-symbols";
 import { AssistantMessageEventStream } from "./event-stream";
 import glyphNotice from "./glyph-notice.md" with { type: "text" };
+import { type Returned, BREAK, each, first, forAwait, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const GLYPH_OPEN = "⟦";
 const GLYPH_ESCAPE = "⟦E⟧";
@@ -81,23 +82,23 @@ export function applyGlyphCodec(context: Context): GlyphCodec {
 	const sourceSystemPrompt = typeof rawSystemPrompt === "string" ? [rawSystemPrompt] : rawSystemPrompt;
 	if (sourceSystemPrompt !== undefined) {
 		let output = sourceSystemPrompt;
-		for (const [index, prompt] of sourceSystemPrompt.entries()) {
+		each(sourceSystemPrompt.entries(), ([index, prompt]) => {
 			const encoded = encodeGlyphText(prompt);
-			if (encoded === prompt) continue;
+			if (encoded === prompt) return;
 			active = true;
 			if (output === sourceSystemPrompt) output = [...sourceSystemPrompt];
 			output[index] = noticeAdded ? encoded : appendGlyphNotice(encoded);
 			noticeAdded = true;
-		}
+		});
 		systemPrompt = output;
 	}
 
 	const sourceTools = context.tools;
 	if (sourceTools !== undefined) {
 		let output = sourceTools;
-		for (const [index, tool] of sourceTools.entries()) {
+		each(sourceTools.entries(), ([index, tool]) => {
 			const encoded = encodeGlyphText(tool.description);
-			if (encoded === tool.description) continue;
+			if (encoded === tool.description) return;
 			active = true;
 			if (output === sourceTools) output = [...sourceTools];
 			output[index] = {
@@ -105,18 +106,18 @@ export function applyGlyphCodec(context: Context): GlyphCodec {
 				description: noticeAdded ? encoded : appendGlyphNotice(encoded),
 			};
 			noticeAdded = true;
-		}
+		});
 		tools = output;
 	}
 
-	for (const [index, message] of context.messages.entries()) {
+	each(context.messages.entries(), ([index, message]) => {
 		const encoded = encodeMessage(message);
-		if (encoded === message) continue;
+		if (encoded === message) return;
 		active = true;
 		if (messages === context.messages) messages = [...context.messages];
 		messages[index] = noticeAdded ? encoded : encodeMessageWithNotice(message);
 		noticeAdded = true;
-	}
+	});
 
 	const encodedContext: GlyphEncodedContext = {
 		...context,
@@ -175,7 +176,7 @@ export function transformValue(value: unknown, transform: GlyphTextTransform): u
 	if (Array.isArray(value)) {
 		const input: readonly unknown[] = value;
 		let output: unknown[] | undefined;
-		for (const [index, item] of input.entries()) {
+		each(input.entries(), ([index, item]) => {
 			const transformed = transformValue(item, transform);
 			if (output !== undefined) {
 				output.push(transformed);
@@ -183,7 +184,7 @@ export function transformValue(value: unknown, transform: GlyphTextTransform): u
 				output = input.slice(0, index);
 				output.push(transformed);
 			}
-		}
+		});
 		return output ?? value;
 	}
 	return isPlainRecord(value) ? transformRecord(value, transform) : value;
@@ -191,26 +192,26 @@ export function transformValue(value: unknown, transform: GlyphTextTransform): u
 
 function transformRecord(input: Record<string, unknown>, transform: GlyphTextTransform): Record<string, unknown> {
 	let output: Record<string, unknown> | undefined;
-	for (const key in input) {
+	each(forInKeys(input), key => {
 		const value = input[key];
 		const transformedKey = transform(key);
 		const transformedValue = transformValue(value, transform);
 		if (output === undefined && (transformedKey !== key || transformedValue !== value)) {
 			output = {};
-			for (const priorKey in input) {
-				if (priorKey === key) break;
-				output[priorKey] = input[priorKey];
-			}
+			first(forInKeys(input), priorKey => {
+				if (priorKey === key) return BREAK;
+				output![priorKey] = input[priorKey];
+			});
 		}
 		if (output !== undefined) output[transformedKey] = transformedValue;
-	}
+	});
 	return output ?? input;
 }
 
 /** Maps blocks through `transformBlock`, copying the array only from the first changed block; unchanged content keeps its identity. */
 function mapChangedBlocks<T>(content: T[], transformBlock: (block: T) => T): T[] {
 	let output: T[] | undefined;
-	for (const [index, block] of content.entries()) {
+	each(content.entries(), ([index, block]) => {
 		const transformed = transformBlock(block);
 		if (output !== undefined) {
 			output.push(transformed);
@@ -218,7 +219,7 @@ function mapChangedBlocks<T>(content: T[], transformBlock: (block: T) => T): T[]
 			output = content.slice(0, index);
 			output.push(transformed);
 		}
-	}
+	});
 	return output ?? content;
 }
 
@@ -281,16 +282,16 @@ function encodeMessageWithNotice(message: Message): Message {
 }
 
 function decodeAssistantMessageInPlace(message: AssistantMessage): void {
-	for (const block of message.content) {
+	each(message.content, block => {
 		if (block.type === "text") {
 			block.text = decodeGlyphText(block.text);
-			continue;
+			return;
 		}
-		if (block.type !== "toolCall") continue;
+		if (block.type !== "toolCall") return;
 		block.arguments = transformRecord(block.arguments, decodeGlyphText);
 		const partialJson = getStreamingPartialJson(block);
 		if (partialJson !== undefined) setStreamingPartialJson(block, decodeGlyphText(partialJson));
-	}
+	});
 }
 
 /** Decoded copy of a tool call, or the block itself when it carries no tokens. */
@@ -433,7 +434,9 @@ class GlyphStreamProjector {
 			case "done":
 			case "error": {
 				const message = event.type === "done" ? event.message : event.error;
-				for (const [index, channel] of this.#channels) this.#flush(index, channel, message);
+				each(this.#channels, ([index, channel]) => {
+					this.#flush(index, channel, message);
+				});
 				decodeAssistantMessageInPlace(message);
 				this.#out.push(event);
 				return;
@@ -482,7 +485,9 @@ function wrapGlyphStream(inner: AssistantMessageEventStream): AssistantMessageEv
 	const projector = new GlyphStreamProjector(out);
 	void (async () => {
 		try {
-			for await (const event of inner) projector.push(event);
+			await forAwait(inner, async event => {
+				projector.push(event);
+			});
 			if (!out.done) {
 				const result = await inner.result();
 				decodeAssistantMessageInPlace(result);
@@ -501,8 +506,11 @@ function containsTransformableString(value: unknown, predicate: GlyphStringPredi
 	if (typeof value === "string") return predicate(value);
 	if (Array.isArray(value)) return value.some(item => containsTransformableString(item, predicate));
 	if (!isPlainRecord(value)) return false;
-	for (const key in value) {
-		if (predicate(key) || containsTransformableString(value[key], predicate)) return true;
+	{
+		const walked = first(forInKeys(value), (key): Returned<boolean> | undefined => {
+			if (predicate(key) || containsTransformableString(value[key], predicate)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -516,22 +524,28 @@ function transformClonedValue(value: unknown, transform: GlyphTextTransform): un
 function transformObjectStringsInPlace(value: object, transform: GlyphTextTransform): void {
 	if (Array.isArray(value)) {
 		const items: unknown[] = value;
-		for (const [index, item] of items.entries()) items[index] = transformClonedValue(item, transform);
+		each(items.entries(), ([index, item]) => {
+			items[index] = transformClonedValue(item, transform);
+		});
 		return;
 	}
 	if (!isPlainRecord(value)) return;
 	const entries = Object.entries(value);
 	const transformedEntries: Array<[string, unknown]> = [];
 	let keyChanged = false;
-	for (const [key, child] of entries) {
+	each(entries, ([key, child]) => {
 		const transformedKey = transform(key);
 		keyChanged ||= transformedKey !== key;
 		transformedEntries.push([transformedKey, transformClonedValue(child, transform)]);
-	}
+	});
 	if (keyChanged) {
-		for (const [key] of entries) delete value[key];
+		each(entries, ([key]) => {
+			delete value[key];
+		});
 	}
-	for (const [key, child] of transformedEntries) value[key] = child;
+	each(transformedEntries, ([key, child]) => {
+		value[key] = child;
+	});
 }
 
 function transformObjectStrings<T extends object>(

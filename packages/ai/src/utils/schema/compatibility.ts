@@ -1,5 +1,6 @@
 import { COMBINATOR_KEYS, NON_STRUCTURAL_SCHEMA_KEYS, UNSUPPORTED_SCHEMA_FIELDS } from "./fields";
 import { isJsonObject, type JsonObject } from "./types";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Schema compatibility audits.
@@ -85,8 +86,19 @@ function walkSchema(
 	visitNode: (node: JsonObject, state: TraversalState) => void,
 ): void {
 	if (Array.isArray(value)) {
-		for (let index = 0; index < value.length; index++) {
-			walkSchema(value[index], { path: `${state.path}[${index}]` }, visitNode);
+		{
+			let cursor = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < value.length)) return BREAK;
+				walkSchema(value[index], { path: `${state.path}[${index}]` }, visitNode);
+
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		return;
 	}
@@ -97,37 +109,48 @@ function walkSchema(
 
 	visitNode(value, state);
 
-	for (const key in value) {
+	each(forInKeys(value), key => {
 		// Schema-map keywords: value is `{ name: schema, … }`. Recurse into each
 		// entry's schema rather than the map object itself.
 		const entry = value[key];
 		if (key === "properties" || key === "$defs" || key === "definitions" || key === "dependentSchemas") {
 			if (isJsonObject(entry)) {
-				for (const name in entry) {
+				each(forInKeys(entry), name => {
 					const child = entry[name];
 					walkSchema(child, { path: `${state.path}.${key}.${name}` }, visitNode);
-				}
+				});
 			}
-			continue;
+			return;
 		}
 		// Non-schema container keywords — values are not schemas, do not descend.
 
 		if (key in NON_SCHEMA_CONTAINER_ARRAY_KEYS || key in NON_SCHEMA_CONTAINER_OBJECT_KEYS) {
-			continue;
+			return;
 		}
 		// Array-of-schemas keywords (e.g. `allOf`, `anyOf`, `oneOf`, `prefixItems`).
 
 		if (Array.isArray(entry)) {
-			for (let index = 0; index < entry.length; index++) {
-				walkSchema(entry[index], { path: `${state.path}.${key}[${index}]` }, visitNode);
+			{
+				let cursor2 = 0;
+				const spin2 = (index: number, budget2: number): Break | undefined => {
+					if (!(index < entry.length)) return BREAK;
+					walkSchema(entry[index], { path: `${state.path}.${key}[${index}]` }, visitNode);
+
+					if (budget2 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor2, 64));
 			}
-			continue;
+			return;
 		}
 
 		if (isJsonObject(entry)) {
 			walkSchema(entry, { path: `${state.path}.${key}` }, visitNode);
 		}
-	}
+	});
 }
 
 /**
@@ -144,10 +167,10 @@ function walkSchema(
 function validateStrictNode(node: JsonObject, state: TraversalState): SchemaCompatibilityViolation[] {
 	const violations: SchemaCompatibilityViolation[] = [];
 
-	for (const key in node) {
+	each(forInKeys(node), key => {
 		const value = node[key];
 		if (!(key in STRICT_FORBIDDEN_KEYS)) {
-			continue;
+			return;
 		}
 
 		violations.push(
@@ -159,7 +182,7 @@ function validateStrictNode(node: JsonObject, state: TraversalState): SchemaComp
 				value,
 			),
 		);
-	}
+	});
 	// Rule 2: node must declare at least one concrete shape descriptor.
 
 	const hasCombinator = COMBINATOR_KEYS.some(key => Array.isArray(node[key]));
@@ -213,9 +236,9 @@ function validateStrictNode(node: JsonObject, state: TraversalState): SchemaComp
 		: [];
 	const requiredSet = new Set(requiredValues);
 
-	for (const propertyName of propertyNames) {
+	each(propertyNames, propertyName => {
 		if (requiredSet.has(propertyName)) {
-			continue;
+			return;
 		}
 		violations.push(
 			createViolation(
@@ -226,13 +249,13 @@ function validateStrictNode(node: JsonObject, state: TraversalState): SchemaComp
 				node.required,
 			),
 		);
-	}
+	});
 	// 3d: any property declared in `required` but missing from `properties` is unrepresentable.
 
 	const propertyNameSet = new Set(propertyNames);
-	for (const requiredKey of requiredValues) {
+	each(requiredValues, requiredKey => {
 		if (propertyNameSet.has(requiredKey)) {
-			continue;
+			return;
 		}
 		violations.push(
 			createViolation(
@@ -243,7 +266,7 @@ function validateStrictNode(node: JsonObject, state: TraversalState): SchemaComp
 				node.required,
 			),
 		);
-	}
+	});
 
 	return violations;
 }
@@ -251,10 +274,10 @@ function validateStrictNode(node: JsonObject, state: TraversalState): SchemaComp
 function validateGoogleNode(node: JsonObject, state: TraversalState): SchemaCompatibilityViolation[] {
 	const violations: SchemaCompatibilityViolation[] = [];
 
-	for (const key in node) {
+	each(forInKeys(node), key => {
 		const value = node[key];
 		if (!(key in GOOGLE_FORBIDDEN_KEYS)) {
-			continue;
+			return;
 		}
 		violations.push(
 			createViolation(
@@ -265,7 +288,7 @@ function validateGoogleNode(node: JsonObject, state: TraversalState): SchemaComp
 				value,
 			),
 		);
-	}
+	});
 
 	if (Array.isArray(node.type)) {
 		violations.push(

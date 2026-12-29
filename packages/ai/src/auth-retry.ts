@@ -12,6 +12,7 @@ import * as AIError from "./error";
 import { isAuthRetryableError, isInvalidatedOAuthTokenError, isRevokedOAuthBearerError } from "./error/auth-classify";
 import { isAccountPolicyError, isUsageLimit } from "./error/flags";
 import { isConcurrencyCapExclusion, isUsageLimitOutcome } from "./error/rate-limit";
+import { type Break, type Returned, BREAK, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Context passed to an {@link ApiKeyResolver} on each resolution attempt.
@@ -165,10 +166,16 @@ export function createOAuthProvenance(): {
 			if (access === undefined) return;
 			byBearer.delete(resolved.apiKey);
 			byBearer.set(resolved.apiKey, access);
-			while (byBearer.size > OAUTH_PROVENANCE_LIMIT) {
-				const oldest = byBearer.keys().next();
-				if (oldest.done) break;
-				byBearer.delete(oldest.value);
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!(byBearer.size > OAUTH_PROVENANCE_LIMIT)) return BREAK;
+					const oldest = byBearer.keys().next();
+					if (oldest.done) return BREAK;
+					byBearer.delete(oldest.value);
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 		},
 		accessFor(bearer) {
@@ -454,16 +461,19 @@ export async function withAuth<T>(
 		reportedError = error;
 	}
 
-	while (true) {
-		const nextKey = await resolveNextAuthRetryKey(state, resolver, lastError, signal);
-		if (nextKey === undefined) break;
-		try {
-			return await attempt(nextKey);
-		} catch (error) {
-			if (!isAuthError(error)) throw error;
-			lastError = error;
-			reportedError = preferAuthRetryError(reportedError, error);
-		}
+	{
+		const walked = await unfoldAsync(async (): Promise<Returned<T> | Break | undefined> => {
+			const nextKey = await resolveNextAuthRetryKey(state, resolver, lastError, signal);
+			if (nextKey === undefined) return BREAK;
+			try {
+				return returning(await attempt(nextKey));
+			} catch (error) {
+				if (!isAuthError(error)) throw error;
+				lastError = error;
+				reportedError = preferAuthRetryError(reportedError, error);
+			}
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 
 	throw reportedError;
@@ -542,102 +552,105 @@ export async function withOAuthAccess<T>(
 
 	let lastError = attemptResult.error;
 	let reportedError: unknown = lastError;
-	while (true) {
-		let next: OAuthAccess | undefined;
-		if (signal?.aborted || attemptCount >= AUTH_RETRY_MAX_ATTEMPTS) break;
-		const tokenRefreshReplay = lastError instanceof AIError.OAuthError && lastError.kind === "token-refresh";
-		if (tokenRefreshReplay) {
-			if (tokenRefreshReplayUsed) break;
-			tokenRefreshReplayUsed = true;
-			refreshedCurrent = true;
-			try {
-				next = await storage.oauth.access(provider, sessionId, {
-					forceRefresh: true,
-					rejectedAccessToken: lastAccess.accessToken,
-					signal,
-				});
-			} catch {
-				next = undefined;
-			}
-			if (signal?.aborted || !next) break;
-			const bearer = next.accessToken;
-			if (attemptedBearers.has(bearer) || attemptCount >= AUTH_RETRY_MAX_ATTEMPTS) break;
-			attemptedCredentialIdentities.add(oauthCredentialIdentity(next));
-			attemptedBearers.add(bearer);
-			attemptCount += 1;
-			lastAccess = next;
-			attemptResult = await runOAuthAttempt(next, attempt, isAuthError);
-			if (attemptResult.ok) return attemptResult.result;
-			lastError = attemptResult.error;
-			reportedError = preferAuthRetryError(reportedError, attemptResult.error);
-			continue;
-		}
-
-		const directRotation = isDirectCredentialRotationError(lastError);
-		if (!directRotation) {
-			if (!refreshedCurrent) {
+	{
+		const walked1 = await unfoldAsync(async (): Promise<Returned<T> | Break | undefined> => {
+			let next: OAuthAccess | undefined;
+			if (signal?.aborted || attemptCount >= AUTH_RETRY_MAX_ATTEMPTS) return BREAK;
+			const tokenRefreshReplay = lastError instanceof AIError.OAuthError && lastError.kind === "token-refresh";
+			if (tokenRefreshReplay) {
+				if (tokenRefreshReplayUsed) return BREAK;
+				tokenRefreshReplayUsed = true;
 				refreshedCurrent = true;
 				try {
 					next = await storage.oauth.access(provider, sessionId, {
 						forceRefresh: true,
-						refreshReason: refreshReasonFor(lastError),
-						rejectedAccessToken: lastAccess.accessToken,
+						rejectedAccessToken: lastAccess!.accessToken,
 						signal,
 					});
 				} catch {
 					next = undefined;
 				}
-				if (signal?.aborted) break;
-				if (next) {
-					const bearer = next.accessToken;
-					if (!attemptedBearers.has(bearer) && attemptCount < AUTH_RETRY_MAX_ATTEMPTS) {
-						attemptedCredentialIdentities.add(oauthCredentialIdentity(next));
-						attemptedBearers.add(bearer);
-						attemptCount += 1;
-						lastAccess = next;
-						attemptResult = await runOAuthAttempt(next, attempt, isAuthError);
-						if (attemptResult.ok) return attemptResult.result;
-						lastError = attemptResult.error;
-						reportedError = preferAuthRetryError(reportedError, attemptResult.error);
-						continue;
+				if (signal?.aborted || !next) return BREAK;
+				const bearer = next.accessToken;
+				if (attemptedBearers.has(bearer) || attemptCount >= AUTH_RETRY_MAX_ATTEMPTS) return BREAK;
+				attemptedCredentialIdentities.add(oauthCredentialIdentity(next));
+				attemptedBearers.add(bearer);
+				attemptCount += 1;
+				lastAccess = next;
+				attemptResult = await runOAuthAttempt(next, attempt, isAuthError);
+				if (attemptResult.ok) return returning(attemptResult.result);
+				lastError = attemptResult.error;
+				reportedError = preferAuthRetryError(reportedError, attemptResult.error);
+				return;
+			}
+
+			const directRotation = isDirectCredentialRotationError(lastError);
+			if (!directRotation) {
+				if (!refreshedCurrent) {
+					refreshedCurrent = true;
+					try {
+						next = await storage.oauth.access(provider, sessionId, {
+							forceRefresh: true,
+							refreshReason: refreshReasonFor(lastError),
+							rejectedAccessToken: lastAccess!.accessToken,
+							signal,
+						});
+					} catch {
+						next = undefined;
+					}
+					if (signal?.aborted) return BREAK;
+					if (next) {
+						const bearer = next.accessToken;
+						if (!attemptedBearers.has(bearer) && attemptCount < AUTH_RETRY_MAX_ATTEMPTS) {
+							attemptedCredentialIdentities.add(oauthCredentialIdentity(next));
+							attemptedBearers.add(bearer);
+							attemptCount += 1;
+							lastAccess = next;
+							attemptResult = await runOAuthAttempt(next, attempt, isAuthError);
+							if (attemptResult.ok) return returning(attemptResult.result);
+							lastError = attemptResult.error;
+							reportedError = preferAuthRetryError(reportedError, attemptResult.error);
+							return;
+						}
 					}
 				}
 			}
-		}
 
-		if (signal?.aborted || attemptCount >= AUTH_RETRY_MAX_ATTEMPTS) break;
-		let afterSiblingWait = false;
-		try {
-			const rotation = await storage.limits.rotate(provider, sessionId, {
-				error: lastError,
-				signal,
-				apiKey: lastAccess.accessToken,
-				credentialId: lastAccess.credentialId,
-			});
-			if (!rotation.switched) break;
-			afterSiblingWait = rotation.afterSiblingWait === true;
-			next = await storage.oauth.access(provider, sessionId, { signal });
-		} catch {
-			next = undefined;
-		}
-		if (signal?.aborted || !next) break;
-		const credentialIdentity = oauthCredentialIdentity(next);
-		if (
-			(!afterSiblingWait &&
-				(attemptedCredentialIdentities.has(credentialIdentity) || attemptedBearers.has(next.accessToken))) ||
-			attemptCount >= AUTH_RETRY_MAX_ATTEMPTS
-		) {
-			break;
-		}
-		attemptedCredentialIdentities.add(credentialIdentity);
-		attemptedBearers.add(next.accessToken);
-		attemptCount += 1;
-		lastAccess = next;
-		refreshedCurrent = !directRotation;
-		attemptResult = await runOAuthAttempt(next, attempt, isAuthError);
-		if (attemptResult.ok) return attemptResult.result;
-		lastError = attemptResult.error;
-		reportedError = preferAuthRetryError(reportedError, attemptResult.error);
+			if (signal?.aborted || attemptCount >= AUTH_RETRY_MAX_ATTEMPTS) return BREAK;
+			let afterSiblingWait = false;
+			try {
+				const rotation = await storage.limits.rotate(provider, sessionId, {
+					error: lastError,
+					signal,
+					apiKey: lastAccess!.accessToken,
+					credentialId: lastAccess!.credentialId,
+				});
+				if (!rotation.switched) return BREAK;
+				afterSiblingWait = rotation.afterSiblingWait === true;
+				next = await storage.oauth.access(provider, sessionId, { signal });
+			} catch {
+				next = undefined;
+			}
+			if (signal?.aborted || !next) return BREAK;
+			const credentialIdentity = oauthCredentialIdentity(next);
+			if (
+				(!afterSiblingWait &&
+					(attemptedCredentialIdentities.has(credentialIdentity) || attemptedBearers.has(next.accessToken))) ||
+				attemptCount >= AUTH_RETRY_MAX_ATTEMPTS
+			) {
+				return BREAK;
+			}
+			attemptedCredentialIdentities.add(credentialIdentity);
+			attemptedBearers.add(next.accessToken);
+			attemptCount += 1;
+			lastAccess = next;
+			refreshedCurrent = !directRotation;
+			attemptResult = await runOAuthAttempt(next, attempt, isAuthError);
+			if (attemptResult.ok) return returning(attemptResult.result);
+			lastError = attemptResult.error;
+			reportedError = preferAuthRetryError(reportedError, attemptResult.error);
+		});
+		if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 	}
 
 	throw reportedError;

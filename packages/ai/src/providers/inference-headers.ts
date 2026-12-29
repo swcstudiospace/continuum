@@ -5,6 +5,7 @@ import type { CatalogPolicyInputs } from "@oh-my-pi/pi-catalog/types";
 import { OPENAI_HEADERS } from "@oh-my-pi/pi-catalog/wire/codex";
 import { APP_NAME, APP_URL, CLIENT_IDENTITY, USER_AGENT } from "@oh-my-pi/pi-utils";
 import { STENCIL_CLIENT_HEADER, STREAM_AUTH_PROVIDER } from "@oh-my-pi/pi-wire";
+import { first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options controlling provider and protocol inference headers. */
 export interface InferenceHeaderOptions {
@@ -86,8 +87,11 @@ export function resolveOpenCodeGoCacheAffinity(
 /** Set a header unless the map already contains that field under any casing. */
 export function setHeaderIfAbsent(headers: Record<string, string>, name: string, value: string): void {
 	const normalizedName = name.toLowerCase();
-	for (const existingName in headers) {
-		if (existingName.toLowerCase() === normalizedName) return;
+	{
+		const walked = first(forInKeys(headers), existingName => {
+			if (existingName.toLowerCase() === normalizedName) return returning(undefined);
+		});
+		if (walked) return walked.value;
 	}
 	headers[name] = value;
 }
@@ -113,10 +117,13 @@ export function applySessionHeader(
 
 function setHeader(headers: Record<string, string>, name: string, value: string): void {
 	const normalizedName = name.toLowerCase();
-	for (const existingName in headers) {
-		if (existingName.toLowerCase() !== normalizedName) continue;
-		if (existingName === name && headers[existingName] === value) return;
-		delete headers[existingName];
+	{
+		const walked1 = first(forInKeys(headers), existingName => {
+			if (existingName.toLowerCase() !== normalizedName) return;
+			if (existingName === name && headers[existingName] === value) return returning(undefined);
+			delete headers[existingName];
+		});
+		if (walked1) return walked1.value;
 	}
 	headers[name] = value;
 }

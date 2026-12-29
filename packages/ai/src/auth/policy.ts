@@ -9,6 +9,7 @@ import type {
 	OAuthCredential,
 } from "./types";
 import { DEFAULT_USAGE_RESERVE_PCT } from "./types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Whether every identity field set on `selector` matches `identity`. */
 export function matchesAuthAccountSelector(selector: AuthAccountSelector, identity: OAuthAccountIdentity): boolean {
@@ -53,67 +54,80 @@ export class AccountPolicies {
 		storedCredentials: ReadonlyMap<string, readonly AuthCredential[]> = new Map(),
 	): void {
 		const next = new AccountPolicies(policies, defaultReservePct);
-		for (const [provider, credentials] of storedCredentials) next.validateFor(provider, credentials);
+		each(storedCredentials, ([provider, credentials]) => {
+			next.validateFor(provider, credentials);
+		});
 		this.#accountPolicies = next.#accountPolicies;
 		this.#defaultReservePct = next.#defaultReservePct;
 		this.#warnedUnmatched = next.#warnedUnmatched;
 	}
 
 	static #validateAccountPolicyConfiguration(accountPolicies: AuthAccountPolicies, defaultReservePct: number): void {
-		for (let index = 0; index < accountPolicies.length; index += 1) {
-			const policy = accountPolicies[index]!;
-			const path = `auth.accountPolicies[${index}]`;
-			if (
-				typeof policy.provider !== "string" ||
-				policy.provider.length === 0 ||
-				policy.provider.trim() !== policy.provider
-			) {
-				throw new AIError.ConfigurationError(
-					`${path}.provider must be a non-empty string without surrounding whitespace`,
-				);
-			}
-			if (!policy.account || typeof policy.account !== "object") {
-				throw new AIError.ConfigurationError(`${path}.account must be an object`);
-			}
-			const baseIdentities = [policy.account.email, policy.account.accountId, policy.account.projectId];
-			if (!baseIdentities.some(value => typeof value === "string" && value.length > 0)) {
-				throw new AIError.ConfigurationError(
-					`${path}.account must include at least one of email, accountId, or projectId`,
-				);
-			}
-			for (const field of ["email", "accountId", "projectId", "orgId"] as const) {
-				const value = policy.account[field];
-				if (value !== undefined && (typeof value !== "string" || value.length === 0)) {
-					throw new AIError.ConfigurationError(`${path}.account.${field} must be a non-empty string`);
-				}
-			}
-			if (policy.priority !== undefined && !Number.isFinite(policy.priority)) {
-				throw new AIError.ConfigurationError(`${path}.priority must be a finite number`);
-			}
-			if (
-				policy.reservePct !== undefined &&
-				(!Number.isFinite(policy.reservePct) || policy.reservePct < 0 || policy.reservePct > 100)
-			) {
-				throw new AIError.ConfigurationError(`${path}.reservePct must be a finite number between 0 and 100`);
-			}
-			if (policy.reclaimAbovePct !== undefined) {
-				const reservePct = policy.reservePct ?? defaultReservePct;
+		{
+			let cursor = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < accountPolicies.length)) return BREAK;
+				const policy = accountPolicies[index]!;
+				const path = `auth.accountPolicies[${index}]`;
 				if (
-					!Number.isFinite(policy.reclaimAbovePct) ||
-					policy.reclaimAbovePct <= reservePct ||
-					policy.reclaimAbovePct > 100
+					typeof policy.provider !== "string" ||
+					policy.provider.length === 0 ||
+					policy.provider.trim() !== policy.provider
 				) {
 					throw new AIError.ConfigurationError(
-						`${path}.reclaimAbovePct must be a finite number above the account's reserve (${reservePct}%) and at most 100`,
+						`${path}.provider must be a non-empty string without surrounding whitespace`,
 					);
 				}
-			}
+				if (!policy.account || typeof policy.account !== "object") {
+					throw new AIError.ConfigurationError(`${path}.account must be an object`);
+				}
+				const baseIdentities = [policy.account.email, policy.account.accountId, policy.account.projectId];
+				if (!baseIdentities.some(value => typeof value === "string" && value.length > 0)) {
+					throw new AIError.ConfigurationError(
+						`${path}.account must include at least one of email, accountId, or projectId`,
+					);
+				}
+				each(["email", "accountId", "projectId", "orgId"] as const, field => {
+					const value = policy.account[field];
+					if (value !== undefined && (typeof value !== "string" || value.length === 0)) {
+						throw new AIError.ConfigurationError(`${path}.account.${field} must be a non-empty string`);
+					}
+				});
+				if (policy.priority !== undefined && !Number.isFinite(policy.priority)) {
+					throw new AIError.ConfigurationError(`${path}.priority must be a finite number`);
+				}
+				if (
+					policy.reservePct !== undefined &&
+					(!Number.isFinite(policy.reservePct) || policy.reservePct < 0 || policy.reservePct > 100)
+				) {
+					throw new AIError.ConfigurationError(`${path}.reservePct must be a finite number between 0 and 100`);
+				}
+				if (policy.reclaimAbovePct !== undefined) {
+					const reservePct = policy.reservePct ?? defaultReservePct;
+					if (
+						!Number.isFinite(policy.reclaimAbovePct) ||
+						policy.reclaimAbovePct <= reservePct ||
+						policy.reclaimAbovePct > 100
+					) {
+						throw new AIError.ConfigurationError(
+							`${path}.reclaimAbovePct must be a finite number above the account's reserve (${reservePct}%) and at most 100`,
+						);
+					}
+				}
+
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 
 	validateUsageCapability(provider: string, canFetchUsage: boolean): void {
 		if (canFetchUsage) return;
-		for (const field of ["reservePct", "reclaimAbovePct"] as const) {
+		each(["reservePct", "reclaimAbovePct"] as const, field => {
 			const policyIndex = this.#accountPolicies.findIndex(
 				policy => policy.provider === provider && policy[field] !== undefined,
 			);
@@ -122,7 +136,7 @@ export class AccountPolicies {
 					`auth.accountPolicies[${policyIndex}].${field} requires a usage provider for ${provider}`,
 				);
 			}
-		}
+		});
 	}
 
 	/** Throw on ambiguous selectors for `provider`; a selector whose account is absent is inert and warns once. */
@@ -137,12 +151,23 @@ export class AccountPolicies {
 		if (oauthCredentials.length === 0) return;
 
 		const claimedCredentials = new Map<number, number>();
-		for (const { policy, index } of policies) {
+		each(policies, ({ policy, index }) => {
 			const matches: number[] = [];
-			for (let credentialIndex = 0; credentialIndex < oauthCredentials.length; credentialIndex += 1) {
-				if (matchesAuthAccountSelector(policy.account, oauthCredentials[credentialIndex]!)) {
-					matches.push(credentialIndex);
-				}
+			{
+				let cursor2 = 0;
+				const spin2 = (credentialIndex: number, budget2: number): Break | undefined => {
+					if (!(credentialIndex < oauthCredentials.length)) return BREAK;
+					if (matchesAuthAccountSelector(policy.account, oauthCredentials[credentialIndex]!)) {
+						matches.push(credentialIndex);
+					}
+
+					if (budget2 === 0) {
+						cursor2 = credentialIndex + 1;
+						return;
+					}
+					return spin2(credentialIndex + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor2, 64));
 			}
 			const path = `auth.accountPolicies[${index}].account`;
 			if (matches.length === 0) {
@@ -150,7 +175,7 @@ export class AccountPolicies {
 					this.#warnedUnmatched.add(index);
 					logger.warn("Account policy matches no stored OAuth account; ignoring it", { provider, path });
 				}
-				continue;
+				return;
 			}
 			if (matches.length > 1) {
 				throw new AIError.ConfigurationError(
@@ -165,7 +190,7 @@ export class AccountPolicies {
 				);
 			}
 			claimedCredentials.set(credentialIndex, index);
-		}
+		});
 	}
 
 	/**

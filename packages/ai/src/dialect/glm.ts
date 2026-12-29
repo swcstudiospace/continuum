@@ -27,6 +27,16 @@ import type {
 	InbandScanner,
 	InbandScannerOptions,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const TOOL_OPEN = "<tool_call>";
 const TOOL_CLOSE = "</tool_call>";
@@ -98,39 +108,45 @@ export class GLMInbandScanner implements InbandScanner {
 
 	#consume(final: boolean): InbandScanEvent[] {
 		const events: InbandScanEvent[] = [];
-		while (this.#buffer.length > 0) {
-			if (this.#state === "outside") {
-				if (!this.#consumeOutside(final, events)) break;
-				continue;
-			}
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#buffer.length > 0)) return BREAK;
+				if (this.#state === "outside") {
+					if (!this.#consumeOutside(final, events)) return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 
-			if (this.#state === "thinking") {
-				this.#consumeThinking(final, events);
-				if (this.#state === "thinking") break;
-				continue;
-			}
+				if (this.#state === "thinking") {
+					this.#consumeThinking(final, events);
+					if (this.#state === "thinking") return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 
-			if (this.#state === "name") {
-				if (!this.#consumeName(final, events)) break;
-				continue;
-			}
+				if (this.#state === "name") {
+					if (!this.#consumeName(final, events)) return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 
-			if (this.#state === "body") {
-				if (!this.#consumeBody(final, events)) break;
-				continue;
-			}
+				if (this.#state === "body") {
+					if (!this.#consumeBody(final, events)) return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 
-			if (this.#state === "key") {
-				if (!this.#consumeKey(final)) break;
-				continue;
-			}
+				if (this.#state === "key") {
+					if (!this.#consumeKey(final)) return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 
-			if (this.#state === "afterkey") {
-				if (!this.#consumeAfterKey(final)) break;
-				continue;
-			}
+				if (this.#state === "afterkey") {
+					if (!this.#consumeAfterKey(final)) return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 
-			if (!this.#consumeValue(final, events)) break;
+				if (!this.#consumeValue(final, events)) return BREAK;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		if (final && this.#state === "thinking") {
 			this.#thinking.end(events);
@@ -347,7 +363,14 @@ export class GLMInbandScanner implements InbandScanner {
 
 	#skipWhitespace(): string {
 		let i = 0;
-		while (i < this.#buffer.length && " \n\t\r".includes(this.#buffer[i]!)) i++;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i < this.#buffer.length && " \n\t\r".includes(this.#buffer[i]!))) return BREAK;
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		const skipped = this.#buffer.slice(0, i);
 		if (i > 0) this.#buffer = this.#buffer.slice(i);
 		return skipped;
@@ -356,10 +379,10 @@ export class GLMInbandScanner implements InbandScanner {
 
 function minFound(...values: readonly number[]): number {
 	let best = -1;
-	for (const value of values) {
-		if (value === -1) continue;
+	each(values, value => {
+		if (value === -1) return;
 		if (best === -1 || value < best) best = value;
-	}
+	});
 	return best;
 }
 
@@ -403,9 +426,20 @@ type TagPrefixMatch = "match" | "partial" | "none";
  * current value until the next `</arg_value>` anywhere in the stream.
  */
 function scanValueHeal(text: string, limit: number): ValueHealScan {
-	for (let at = text.indexOf("<"); at !== -1 && at < limit; at = text.indexOf("<", at + 1)) {
-		const scan = matchHealSignature(text, at);
-		if (scan.kind !== "none") return scan;
+	{
+		let at = text.indexOf("<");
+		const spin3 = (budget3: number): Returned<ValueHealScan> | Break | undefined => {
+			if (!(at !== -1 && at < limit)) return BREAK;
+			const scan = matchHealSignature(text, at);
+			if (scan.kind !== "none") return returning(scan);
+
+			at = text.indexOf("<", at + 1);
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		{
+			const walked = unfold(() => spin3(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return { kind: "none" };
 }
@@ -426,7 +460,14 @@ function matchHealSignature(text: string, start: number): ValueHealScan {
 	if (nextKey === "none") return { kind: "none" };
 	let at = start + ARG_KEY_OPEN.length;
 	const keyEnd = Math.min(text.length, at + HEAL_KEY_MAX);
-	while (at < keyEnd && text[at] !== "<" && text[at] !== "\n") at++;
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(at < keyEnd && text[at] !== "<" && text[at] !== "\n")) return BREAK;
+			at++;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	if (at === text.length) return { kind: "partial", start };
 	if (text[at] !== "<") return { kind: "none" };
 	const keyClose = matchTagPrefix(text, at, ARG_KEY_CLOSE);
@@ -446,10 +487,13 @@ function matchHealFollow(text: string, from: number): HealFollow {
 	const at = skipHealWhitespace(text, from);
 	if (at === -1) return { kind: "none" };
 	if (at === text.length) return { kind: "partial" };
-	for (const tag of [ARG_KEY_OPEN, TOOL_CLOSE]) {
-		const match = matchTagPrefix(text, at, tag);
-		if (match === "match") return { kind: "match", resumeAt: at };
-		if (match === "partial") return { kind: "partial" };
+	{
+		const walked1 = first([ARG_KEY_OPEN, TOOL_CLOSE], (tag): Returned<HealFollow> | undefined => {
+			const match = matchTagPrefix(text, at, tag);
+			if (match === "match") return returning({ kind: "match", resumeAt: at });
+			if (match === "partial") return returning({ kind: "partial" });
+		});
+		if (walked1) return walked1.value;
 	}
 	const close = matchTagPrefix(text, at, ARG_VALUE_CLOSE);
 	if (close === "match") return { kind: "match", resumeAt: at + ARG_VALUE_CLOSE.length };
@@ -460,17 +504,40 @@ function matchHealFollow(text: string, from: number): HealFollow {
 /** Skips whitespace from `from`; -1 when the run exceeds {@link HEAL_WS_MAX}. */
 function skipHealWhitespace(text: string, from: number): number {
 	let at = from;
-	while (at < text.length && " \n\t\r".includes(text[at]!)) {
-		at++;
-		if (at - from > HEAL_WS_MAX) return -1;
+	{
+		const spin5 = (budget5: number): Returned<number> | Break | undefined => {
+			if (!(at < text.length && " \n\t\r".includes(text[at]!))) return BREAK;
+			at++;
+			if (at - from > HEAL_WS_MAX) return returning(-1);
+
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin5(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return at;
 }
 
 function matchTagPrefix(text: string, at: number, tag: string): TagPrefixMatch {
 	const available = Math.min(text.length - at, tag.length);
-	for (let k = 0; k < available; k++) {
-		if (text.charCodeAt(at + k) !== tag.charCodeAt(k)) return "none";
+	{
+		let cursor = 0;
+		const spin6 = (k: number, budget6: number): Returned<TagPrefixMatch> | Break | undefined => {
+			if (!(k < available)) return BREAK;
+			if (text.charCodeAt(at + k) !== tag.charCodeAt(k)) return returning("none");
+
+			if (budget6 === 0) {
+				cursor = k + 1;
+				return;
+			}
+			return spin6(k + 1, budget6 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin6(cursor, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
 	}
 	return available === tag.length ? "match" : "partial";
 }
@@ -481,11 +548,11 @@ function renderToolCall(call: ToolCall, options: DialectRenderOptions = {}): str
 
 function glmInvocation(call: ToolCall, shape: ToolArgShape | undefined): string {
 	let body = `${TOOL_OPEN}${call.name}`;
-	for (const key in call.arguments) {
+	each(forInKeys(call.arguments), key => {
 		const value = call.arguments[key];
 		const rendered = shape?.stringArgs.has(key) && typeof value === "string" ? value : stringifyJson(value);
 		body += `\n${ARG_KEY_OPEN}${key}${ARG_KEY_CLOSE}\n${ARG_VALUE_OPEN}${rendered}${ARG_VALUE_CLOSE}`;
-	}
+	});
 	return `${body}\n${TOOL_CLOSE}`;
 }
 
@@ -506,24 +573,31 @@ function renderThinking(text: string): string {
 function renderTranscript(messages: readonly Message[], options: DialectRenderOptions = {}): string {
 	if (messages.length === 0) return "";
 	let out = "[gMASK]<sop>";
-	for (let i = 0; i < messages.length;) {
-		const message = messages[i]!;
-		if (message.role === "assistant") {
-			const parts = assistantTranscriptParts(message);
-			const thinking = parts.thinking ? `\n${renderThinking(parts.thinking)}` : "";
-			out += `<|assistant|>\n${thinking}${parts.text}${renderAssistantToolCalls(parts.toolCalls, options)}`;
+	{
+		let i = 0;
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const message = messages[i]!;
+			if (message.role === "assistant") {
+				const parts = assistantTranscriptParts(message);
+				const thinking = parts.thinking ? `\n${renderThinking(parts.thinking)}` : "";
+				out += `<|assistant|>\n${thinking}${parts.text}${renderAssistantToolCalls(parts.toolCalls, options)}`;
+				i++;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			}
+			if (message.role === "toolResult") {
+				const run = collectToolResultRun(messages, i);
+				out += `<|observation|>\n${renderToolResponseResults(run.results)}`;
+				i = run.next;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			}
+			const role = message.role === "developer" ? "system" : message.role;
+			out += `<|${role}|>\n${messageContentText(message.content)}`;
 			i++;
-			continue;
-		}
-		if (message.role === "toolResult") {
-			const run = collectToolResultRun(messages, i);
-			out += `<|observation|>\n${renderToolResponseResults(run.results)}`;
-			i = run.next;
-			continue;
-		}
-		const role = message.role === "developer" ? "system" : message.role;
-		out += `<|${role}|>\n${messageContentText(message.content)}`;
-		i++;
+
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return out;
 }

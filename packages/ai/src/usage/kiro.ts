@@ -20,6 +20,7 @@ import type {
 	UsageWindow,
 } from "../usage";
 import { buildUsageAmount, DAY_MS, HOUR_MS, parsePositiveTimestamp, usageStatus } from "./shared";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "kiro";
 const PLAN_LIMIT_ID = "kiro:credits";
@@ -119,14 +120,14 @@ export function parseKiroUsage(payload: unknown, fetchedAt = Date.now()): UsageR
 	if (resetsAt !== undefined) monthly.resetsAt = resetsAt;
 
 	const bonuses: UsageLimit[] = [];
-	for (const entry of Array.isArray(credit.bonuses) ? credit.bonuses : []) {
-		if (!isRecord(entry) || entry.status !== "ACTIVE") continue;
+	each(Array.isArray(credit.bonuses) ? credit.bonuses : [], entry => {
+		if (!isRecord(entry) || entry.status !== "ACTIVE") return;
 		const used = toNumber(entry.currentUsage);
 		const limit = toNumber(entry.usageLimit);
-		if (used === undefined || limit === undefined || limit <= 0) continue;
+		if (used === undefined || limit === undefined || limit <= 0) return;
 		const label = text(entry.displayName) ?? "Bonus credits";
 		bonuses.push(grantLimit("bonus", bonuses.length, label, used, limit, parsePositiveTimestamp(entry.expiresAt)));
-	}
+	});
 
 	// The two lists project the same purchases. Use the legacy list when the
 	// current one is missing or empty; never combine them.
@@ -139,15 +140,15 @@ export function parseKiroUsage(payload: unknown, fetchedAt = Date.now()): UsageR
 				? credit.overageCredits
 				: [];
 	const addOns: UsageLimit[] = [];
-	for (const entry of purchases) {
-		if (!isRecord(entry)) continue;
+	each(purchases, entry => {
+		if (!isRecord(entry)) return;
 		const used = precise(entry, "currentUsage");
 		const limit = precise(entry, "usageLimit");
 		const expiresAt = parsePositiveTimestamp(entry.expiresAt);
-		if (used === undefined || limit === undefined || limit <= 0) continue;
-		if (expiresAt !== undefined && expiresAt <= fetchedAt) continue;
+		if (used === undefined || limit === undefined || limit <= 0) return;
+		if (expiresAt !== undefined && expiresAt <= fetchedAt) return;
 		addOns.push(grantLimit("add-on", addOns.length, "Add-on credits", used, limit, expiresAt));
-	}
+	});
 
 	const overageUsed = precise(credit, "currentOverages") ?? 0;
 	const overageCap = precise(credit, "overageCap") ?? 0;
@@ -263,15 +264,15 @@ export const kiroRankingStrategy: CredentialRankingStrategy = {
 		const now = Date.now();
 		let used = 0;
 		let limit = 0;
-		for (const entry of report.limits) {
+		each(report.limits, entry => {
 			const isGrant = entry.id.startsWith(BONUS_LIMIT_PREFIX) || entry.id.startsWith(ADD_ON_LIMIT_PREFIX);
-			if (!isGrant && entry !== plan) continue;
-			if (isGrant && (entry.window?.resetsAt ?? Number.POSITIVE_INFINITY) <= now) continue;
+			if (!isGrant && entry !== plan) return;
+			if (isGrant && (entry.window?.resetsAt ?? Number.POSITIVE_INFINITY) <= now) return;
 			const { used: entryUsed, limit: entryLimit } = entry.amount;
-			if (entryUsed === undefined || entryLimit === undefined || entryLimit <= 0) continue;
+			if (entryUsed === undefined || entryLimit === undefined || entryLimit <= 0) return;
 			used += Math.min(entryUsed, entryLimit);
 			limit += entryLimit;
-		}
+		});
 		const amount = credits(used, limit);
 		const overage = report.limits.find(entry => entry.id === OVERAGE_LIMIT_ID);
 		let status = usageStatus(amount.usedFraction);

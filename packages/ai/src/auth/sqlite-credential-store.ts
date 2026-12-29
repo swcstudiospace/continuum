@@ -46,6 +46,7 @@ import type {
 	UsageHistoryEntry,
 	UsageHistoryQuery,
 } from "../usage";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * `rekey` stored the new master key but could not commit the re-sealed rows, nor
@@ -387,14 +388,17 @@ export function matchesReplacementCredential(
 	// accountId and orgId, shared by every member) — letting it act as a
 	// claimable base would re-key another member's same-org row.
 	const orgQualifierId = orgIdentifier.slice("org:".length);
-	for (const identifier of incomingIdentifiers) {
-		const isBase =
-			identifier.startsWith("email:") || identifier.startsWith("account:") || identifier.startsWith("project:");
-		if (!isBase) continue;
-		if (identifier.slice(identifier.indexOf(":") + 1) === orgQualifierId) continue;
-		if (existingIdentityKey === identifier) return true;
-		if (existingIdentityKey === `${identifier}|${orgIdentifier}`) return true;
-		if (existingIdentifiers?.includes(identifier)) return true;
+	{
+		const walked = first(incomingIdentifiers, (identifier): Returned<boolean> | undefined => {
+			const isBase =
+				identifier.startsWith("email:") || identifier.startsWith("account:") || identifier.startsWith("project:");
+			if (!isBase) return;
+			if (identifier.slice(identifier.indexOf(":") + 1) === orgQualifierId) return;
+			if (existingIdentityKey === identifier) return returning(true);
+			if (existingIdentityKey === `${identifier}|${orgIdentifier}`) return returning(true);
+			if (existingIdentifiers?.includes(identifier)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -427,13 +431,13 @@ function extractOAuthCredentialIdentifiers(credential: OAuthCredential): string[
 	const orgId = normalizeStoredAccountId(credential.orgId);
 	if (orgId) identifiers.add(`org:${orgId}`);
 	const accessIdentifiers = extractOAuthTokenIdentifiers(credential.access) ?? [];
-	for (const identifier of accessIdentifiers) {
+	each(accessIdentifiers, identifier => {
 		identifiers.add(identifier);
-	}
+	});
 	const refreshIdentifiers = extractOAuthTokenIdentifiers(credential.refresh) ?? [];
-	for (const identifier of refreshIdentifiers) {
+	each(refreshIdentifiers, identifier => {
 		identifiers.add(identifier);
-	}
+	});
 	return [...identifiers];
 }
 
@@ -705,7 +709,9 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 				"SELECT recorded_at, provider, account_key, email, account_id, limit_id, label, window_label, used_fraction, status, resets_at FROM usage_history WHERE recorded_at >= ? AND (? IS NULL OR provider = ?) ORDER BY recorded_at ASC",
 			);
 		} catch (error) {
-			for (const stmt of this.#statements) stmt.finalize();
+			each(this.#statements, stmt => {
+				stmt.finalize();
+			});
 			throw error;
 		}
 	}
@@ -854,30 +860,30 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 				const rows = this.#db
 					.query<SealedRow, []>("SELECT id, data, salt FROM auth_credentials WHERE salt IS NOT NULL")
 					.all();
-				for (const row of rows) {
+				each(rows, row => {
 					let data: string;
 					try {
 						data = cipher.open(row);
 					} catch {
-						continue;
+						return;
 					}
 					this.#db.run("UPDATE auth_credentials SET data = ?, salt = NULL WHERE id = ?", [data, row.id]);
-				}
+				});
 				if (this.#hasUserSecretsTable()) {
 					const secretRows = this.#db
 						.query<{ id: string; data: string; salt: string }, []>(
 							"SELECT id, data, salt FROM user_secrets WHERE salt IS NOT NULL",
 						)
 						.all();
-					for (const row of secretRows) {
+					each(secretRows, row => {
 						let data: string;
 						try {
 							data = cipher.open(row);
 						} catch {
-							continue;
+							return;
 						}
 						this.#db.run("UPDATE user_secrets SET data = ?, salt = NULL WHERE id = ?", [data, row.id]);
-					}
+					});
 				}
 			})
 			.immediate();
@@ -920,14 +926,14 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 			resealed = this.#db
 				.transaction(() => {
 					const rows = this.#openSealedRows(current, next);
-					for (const row of rows) {
+					each(rows, row => {
 						const sealed = next.seal(row.plaintext);
 						this.#db.run(`UPDATE ${row.table} SET data = ?, salt = ? WHERE id = ?`, [
 							sealed.data,
 							sealed.salt,
 							row.id,
 						]);
-					}
+					});
 					return rows.length;
 				})
 				.immediate();
@@ -954,27 +960,27 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 		const tables = this.#hasUserSecretsTable()
 			? (["auth_credentials", "user_secrets"] as const)
 			: (["auth_credentials"] as const);
-		for (const table of tables) {
+		each(tables, table => {
 			const rows = this.#db
 				.query<{ id: number | string; data: string; salt: string }, []>(
 					`SELECT id, data, salt FROM ${table} WHERE salt IS NOT NULL`,
 				)
 				.all();
-			for (const row of rows) {
+			each(rows, row => {
 				let plaintext: string | undefined;
-				for (const cipher of [current, next]) {
-					if (!cipher || plaintext !== undefined) continue;
+				each([current, next], cipher => {
+					if (!cipher || plaintext !== undefined) return;
 					try {
 						plaintext = cipher.open(row);
 					} catch {}
-				}
+				});
 				if (plaintext === undefined) {
 					const kind = table === "auth_credentials" ? "Credential" : "Named secret";
 					throw new Error(`${kind} ${row.id} is sealed under a key that is neither the current nor the new one`);
 				}
 				opened.push({ table, id: row.id, plaintext });
-			}
-		}
+			});
+		});
 		return opened;
 	}
 
@@ -1092,7 +1098,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 					`INSERT OR IGNORE INTO auth_credentials (id, provider, credential_type, data, salt, disabled_cause, identity_key, created_at, updated_at)
 					VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, ${SQLITE_NOW_EPOCH}), COALESCE(?, ${SQLITE_NOW_EPOCH}))`,
 				);
-				for (const row of rows) {
+				each(rows, row => {
 					const result = insert.run(
 						row.id as number,
 						row.provider as string,
@@ -1109,7 +1115,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 						epoch(row.updated_at),
 					);
 					restored += result.changes;
-				}
+				});
 			})();
 			// Logins an auth broker does not serve stay local; without their markers the
 			// hybrid store would route the restored credentials back to the broker.
@@ -1119,13 +1125,13 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 					"auth_broker_local_providers",
 					"provider, created_at",
 				);
-				for (const row of providers) {
-					if (typeof row.provider !== "string") continue;
+				each(providers, row => {
+					if (typeof row.provider !== "string") return;
 					this.#db.run(
 						`INSERT OR IGNORE INTO auth_broker_local_providers (provider, created_at) VALUES (?, COALESCE(?, ${SQLITE_NOW_EPOCH}))`,
 						[row.provider, epoch(row.created_at)],
 					);
-				}
+				});
 			} catch (error) {
 				logger.debug("No local-provider markers salvaged from the quarantined auth database", {
 					error: error instanceof Error ? error.message : String(error),
@@ -1390,8 +1396,8 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 		if (this.#db.query("SELECT 1 FROM auth_change_revision WHERE id = 1").get() === null) {
 			this.#db.run("INSERT INTO auth_change_revision (id, revision) VALUES (1, 0)");
 		}
-		for (const table of ["auth_credentials", "auth_credential_blocks"] as const) {
-			for (const event of ["INSERT", "UPDATE", "DELETE"] as const) {
+		each(["auth_credentials", "auth_credential_blocks"] as const, table => {
+			each(["INSERT", "UPDATE", "DELETE"] as const, event => {
 				this.#db.run(`
 					CREATE TRIGGER IF NOT EXISTS auth_change_revision_${table}_${event.toLowerCase()}
 					AFTER ${event} ON ${table}
@@ -1399,8 +1405,8 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 						UPDATE auth_change_revision SET revision = revision + 1 WHERE id = 1;
 					END;
 				`);
-			}
-		}
+			});
+		});
 	}
 
 	/** This connection's own change counter: TEMP objects, which never lock the shared database. */
@@ -1412,8 +1418,8 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 			);
 			INSERT OR IGNORE INTO auth_local_change_revision (id, revision) VALUES (1, 0);
 		`);
-		for (const table of ["auth_credentials", "auth_credential_blocks"] as const) {
-			for (const event of ["INSERT", "UPDATE", "DELETE"] as const) {
+		each(["auth_credentials", "auth_credential_blocks"] as const, table => {
+			each(["INSERT", "UPDATE", "DELETE"] as const, event => {
 				this.#db.run(`
 					CREATE TEMP TRIGGER IF NOT EXISTS auth_local_change_revision_${table}_${event.toLowerCase()}
 					AFTER ${event} ON main.${table}
@@ -1421,8 +1427,8 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 						UPDATE auth_local_change_revision SET revision = revision + 1 WHERE id = 1;
 					END;
 				`);
-			}
-		}
+			});
+		});
 	}
 
 	#createAuthCredentialBlockMirrorGuardTable(): void {
@@ -1439,7 +1445,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 	 * suppresses feedback while triggers update the compatibility projection.
 	 */
 	#createAuthCredentialBlockCompatibilityTriggers(): void {
-		for (const event of ["INSERT", "UPDATE"] as const) {
+		each(["INSERT", "UPDATE"] as const, event => {
 			const eventName = event.toLowerCase();
 			this.#db.run(`
 				CREATE TRIGGER IF NOT EXISTS auth_codex_shared_${eventName}_to_meters
@@ -1528,7 +1534,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 					WHERE credential_id = NEW.credential_id;
 				END;
 			`);
-		}
+		});
 
 		this.#db.run(`
 			CREATE TRIGGER IF NOT EXISTS auth_codex_shared_delete_to_meters
@@ -1810,7 +1816,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 			} finally {
 				select.finalize();
 			}
-			for (const row of rows) {
+			each(rows, row => {
 				let provider = "singularityapi-tech";
 				try {
 					const parsed = JSON.parse(row.data) as { key?: unknown };
@@ -1826,7 +1832,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 					"UPDATE auth_credential_blocks SET provider_key = ? WHERE credential_id = ? AND provider_key = ?",
 					[`${provider}:${row.credential_type}`, row.id, `singularityapi:${row.credential_type}`],
 				);
-			}
+			});
 			this.#writeAuthSchemaVersion(8);
 		});
 		migrate.immediate();
@@ -1860,21 +1866,21 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 			)
 			.all();
 		const updates: Array<{ id: number; storedData: string; identityKey: string }> = [];
-		for (const row of pending) {
+		each(pending, row => {
 			const identityKey = resolveRowCredentialIdentityKey(row.provider, this.#reveal(row));
 			// Rows whose identity cannot be derived stay NULL; writing NULL over
 			// NULL would just burn a write transaction on every boot.
 			if (identityKey !== null) updates.push({ id: row.id, storedData: row.data, identityKey });
-		}
+		});
 		if (updates.length === 0) return;
 		this.#db
 			.transaction(() => {
-				for (const { id, storedData, identityKey } of updates) {
+				each(updates, ({ id, storedData, identityKey }) => {
 					this.#db.run(
 						"UPDATE auth_credentials SET identity_key = ? WHERE id = ? AND identity_key IS NULL AND data = ?",
 						[identityKey, id, storedData],
 					);
-				}
+				});
 			})
 			.immediate();
 	}
@@ -1883,11 +1889,11 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 
 	listAuthCredentials(provider?: string): StoredAuthCredential[] {
 		const results: StoredAuthCredential[] = [];
-		for (const row of this.#activeRows(provider)) {
+		each(this.#activeRows(provider), row => {
 			const credential = deserializeCredential(row);
-			if (!credential) continue;
+			if (!credential) return;
 			results.push(toStoredAuthCredential(row, credential));
-		}
+		});
 		return results;
 	}
 
@@ -1895,17 +1901,20 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 	listAllAuthCredentials(provider?: string): StoredAuthCredential[] {
 		const rows: AuthRow[] = [...this.#activeRows(provider), ...this.#disabledRows(provider)];
 		const results: StoredAuthCredential[] = [];
-		for (const row of rows.sort((a, b) => a.id - b.id)) {
-			const credential = deserializeCredential(row);
-			if (!credential) continue;
-			results.push(toStoredAuthCredential(row, credential));
-		}
+		each(
+			rows.sort((a, b) => a.id - b.id),
+			row => {
+				const credential = deserializeCredential(row);
+				if (!credential) return;
+				results.push(toStoredAuthCredential(row, credential));
+			},
+		);
 		return results;
 	}
 
 	async listDisabledCredentials(provider?: string): Promise<DisabledCredentialSummary[]> {
 		const results: DisabledCredentialSummary[] = [];
-		for (const row of this.#disabledRows(provider)) {
+		each(this.#disabledRows(provider), row => {
 			const credential = deserializeCredential(row);
 			const summary: DisabledCredentialSummary = {
 				id: row.id,
@@ -1923,7 +1932,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 				summary.disabledAtMs = row.updated_at * 1000;
 			}
 			results.push(summary);
-		}
+		});
 		return results;
 	}
 
@@ -1938,9 +1947,9 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 			const result: StoredAuthCredential[] = [];
 			const matchedExistingIds = new Set<number>();
 
-			for (const credential of items) {
+			each(items, credential => {
 				const serialized = serializeCredential(providerName, credential);
-				if (!serialized) continue;
+				if (!serialized) return;
 				const match = existing.find(
 					entry =>
 						!matchedExistingIds.has(entry.id) &&
@@ -1956,13 +1965,13 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 						result.push({ id, provider: providerName, credential, disabledCause: null });
 					}
 				}
-			}
+			});
 
-			for (const row of existing) {
+			each(existing, row => {
 				if (!matchedExistingIds.has(row.id)) {
 					this.#deleteStmt.run("replaced by newer credential", row.id);
 				}
-			}
+			});
 
 			return result;
 		});
@@ -1984,23 +1993,23 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 			}));
 
 			if (item.type === "oauth") {
-				for (const row of existing) {
+				each(existing, row => {
 					if (row.credential && row.credential.type === "api_key") {
 						this.#deleteStmt.run("replaced by oauth login", row.id);
 					}
-				}
+				});
 			}
 
 			let targetId: number | null = null;
-			for (const row of existing) {
-				if (!matchesReplacementCredential(providerName, row.credential, row.identityKey, item)) continue;
+			each(existing, row => {
+				if (!matchesReplacementCredential(providerName, row.credential, row.identityKey, item)) return;
 				if (targetId === null) {
 					targetId = row.id;
 					this.#updateRow(row.id, serialized);
-					continue;
+					return;
 				}
 				this.#deleteStmt.run("replaced by newer credential", row.id);
-			}
+			});
 
 			if (targetId === null) this.#insertRow(providerName, serialized);
 			return this.listAuthCredentials(providerName);
@@ -2021,26 +2030,26 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 			let hasActiveApiKey = false;
 			const activeIdentityKeys = new Set<string>();
 			const activeOAuthCredentials: AuthCredential[] = [];
-			for (const row of activeRows) {
+			each(activeRows, row => {
 				if (row.credential.type === "api_key") {
 					hasActiveApiKey = true;
-					continue;
+					return;
 				}
 				activeOAuthCredentials.push(row.credential);
 				const identityKey = resolveCredentialIdentityKey(provider, row.credential);
 				if (identityKey) activeIdentityKeys.add(identityKey);
-			}
+			});
 			if (!hasActiveApiKey && activeIdentityKeys.size === 0) return;
 
-			for (const row of this.#disabledRows(provider)) {
+			each(this.#disabledRows(provider), row => {
 				if (hasActiveApiKey && row.credential_type === "api_key") {
 					this.#hardDeleteStmt.run(row.id);
-					continue;
+					return;
 				}
 				const identityKey = resolveRowCredentialIdentityKey(provider, row);
 				if (identityKey && activeIdentityKeys.has(identityKey)) {
 					this.#hardDeleteStmt.run(row.id);
-					continue;
+					return;
 				}
 				// Exact key equality misses a tombstone whose key predates a format
 				// the active row now uses (pre-org `<b>` vs `<b>|org:<o>`). An active
@@ -2051,12 +2060,12 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 				// over, so this never over-deletes another member's or subscription's
 				// row.
 				const disabledCredential = deserializeCredential(row);
-				if (disabledCredential === null) continue;
+				if (disabledCredential === null) return;
 				const superseded = activeOAuthCredentials.some(active =>
 					matchesReplacementCredential(provider, disabledCredential, identityKey, active),
 				);
 				if (superseded) this.#hardDeleteStmt.run(row.id);
-			}
+			});
 		} catch {
 			// Best-effort cleanup; don't let it break the main operation
 		}
@@ -2076,10 +2085,10 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 		);
 		if (!storedAnonymous) return;
 		try {
-			for (const row of this.#listDisabledByProviderStmt.all(provider) as AuthRow[]) {
-				if (row.credential_type === "api_key") continue;
+			each(this.#listDisabledByProviderStmt.all(provider) as AuthRow[], row => {
+				if (row.credential_type === "api_key") return;
 				if (resolveRowCredentialIdentityKey(provider, row) === null) this.#hardDeleteStmt.run(row.id);
-			}
+			});
 		} catch {
 			// Best-effort cleanup; don't let it break the main operation
 		}
@@ -2252,10 +2261,10 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 		>;
 		const hidesLegacyShared = providerKey === LEGACY_CODEX_BLOCK_PROVIDER_KEY;
 		const scopes = new Map<string, number>();
-		for (const row of rows) {
-			if (hidesLegacyShared && row.block_scope === LEGACY_CODEX_BLOCK_SCOPE) continue;
+		each(rows, row => {
+			if (hidesLegacyShared && row.block_scope === LEGACY_CODEX_BLOCK_SCOPE) return;
 			scopes.set(row.block_scope, row.blocked_until_ms);
-		}
+		});
 		return scopes;
 	}
 
@@ -2285,26 +2294,26 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 		const upsert = this.#db.transaction(() => {
 			// A mark already holds the write lock: sweep expired rows in the same transaction.
 			this.#deleteExpiredCredentialBlocksStmt.run(nowMs);
-			for (const blockScope of blockScopes) {
+			each(blockScopes, blockScope => {
 				this.#upsertCredentialBlockStmt.run(
 					block.credentialId,
 					block.providerKey,
 					blockScope,
 					block.blockedUntilMs,
 				);
-			}
+			});
 		});
 		upsert.immediate();
 		this.#lastCredentialBlockSweepMs = nowMs;
 		this.#pruneCredentialBlockReconcileAfter(nowMs);
 
 		const reconcileAfterMs = Math.min(block.blockedUntilMs, nowMs + USAGE_REPORT_TTL_MS);
-		for (const blockScope of blockScopes) {
+		each(blockScopes, blockScope => {
 			this.#credentialBlockReconcileAfter.set(
 				`${block.credentialId}\0${block.providerKey}\0${blockScope}`,
 				reconcileAfterMs,
 			);
-		}
+		});
 		if (isLegacyCodexBlock) {
 			this.#credentialBlockReconcileAfter.delete(
 				`${block.credentialId}\0${block.providerKey}\0${LEGACY_CODEX_BLOCK_SCOPE}`,
@@ -2319,9 +2328,9 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 
 	deleteCredentialBlocks(credentialId: number): void {
 		this.#deleteCredentialBlocksStmt.run(credentialId);
-		for (const key of this.#credentialBlockReconcileAfter.keys()) {
+		each(this.#credentialBlockReconcileAfter.keys(), key => {
 			if (key.startsWith(`${credentialId}\0`)) this.#credentialBlockReconcileAfter.delete(key);
-		}
+		});
 	}
 
 	cleanExpiredCredentialBlocks(nowMs: number): void {
@@ -2333,9 +2342,9 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 	}
 
 	#pruneCredentialBlockReconcileAfter(nowMs: number): void {
-		for (const [key, reconcileAfterMs] of this.#credentialBlockReconcileAfter) {
+		each(this.#credentialBlockReconcileAfter, ([key, reconcileAfterMs]) => {
 			if (reconcileAfterMs <= nowMs) this.#credentialBlockReconcileAfter.delete(key);
-		}
+		});
 	}
 
 	/**
@@ -2419,7 +2428,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 
 	recordUsageSnapshots(entries: UsageHistoryEntry[]): void {
 		try {
-			for (const entry of entries) {
+			each(entries, entry => {
 				const bucket = Math.floor(entry.recordedAt / USAGE_HISTORY_BUCKET_MS);
 				const last = this.#lastUsageHistoryStmt.get(entry.provider, entry.accountKey, entry.limitId) as
 					| { id: number; recorded_at: number }
@@ -2436,7 +2445,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 						entry.resetsAt ?? null,
 						last.id,
 					);
-					continue;
+					return;
 				}
 				this.#insertUsageHistoryStmt.run(
 					entry.recordedAt,
@@ -2451,7 +2460,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 					entry.status ?? null,
 					entry.resetsAt ?? null,
 				);
-			}
+			});
 		} catch {
 			// History is best-effort; never break the usage fetch path.
 		}
@@ -2527,7 +2536,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 			`INSERT INTO client_usage (recorded_at, install_id, app, provider, model, requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		);
-		for (const entry of report.entries) {
+		each(report.entries, entry => {
 			// Merge only within the entry's own fixed bucket: a window sliding with
 			// `recorded_at` would keep a continuously active client in one row forever.
 			const bucketStart = Math.floor(entry.at / CLIENT_USAGE_BUCKET_MS) * CLIENT_USAGE_BUCKET_MS;
@@ -2550,7 +2559,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 					entry.costUsd,
 					existing.id,
 				);
-				continue;
+				return;
 			}
 			insert.run(
 				entry.at,
@@ -2565,7 +2574,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 				entry.cacheWriteTokens,
 				entry.costUsd,
 			);
-		}
+		});
 	}
 
 	getClientUsageSummary(sinceMs: number): ClientUsageSummary {
@@ -2592,7 +2601,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 			cost_usd: number;
 		}>;
 		const providersByInstall = new Map<string, ClientProviderUsage[]>();
-		for (const row of aggregates) {
+		each(aggregates, row => {
 			let list = providersByInstall.get(row.install_id);
 			if (!list) {
 				list = [];
@@ -2608,7 +2617,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 				cacheWriteTokens: row.cache_write_tokens,
 				costUsd: row.cost_usd,
 			});
-		}
+		});
 		return {
 			clients: clients.map(client => ({
 				installId: client.install_id,
@@ -2635,12 +2644,15 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 	 * Get OAuth credentials for a provider.
 	 */
 	getOAuth(provider: string): OAuthCredentials | null {
-		for (const row of this.#activeRows(provider)) {
-			const credential = deserializeCredential(row);
-			if (credential && credential.type === "oauth") {
-				const { type: _type, ...oauth } = credential;
-				return oauth as OAuthCredentials;
-			}
+		{
+			const walked1 = first(this.#activeRows(provider), (row): Returned<OAuthCredentials | null> | undefined => {
+				const credential = deserializeCredential(row);
+				if (credential && credential.type === "oauth") {
+					const { type: _type, ...oauth } = credential;
+					return returning(oauth as OAuthCredentials);
+				}
+			});
+			if (walked1) return walked1.value;
 		}
 		return null;
 	}
@@ -2657,11 +2669,14 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 	 * Get API key for a provider.
 	 */
 	getApiKey(provider: string): string | null {
-		for (const row of this.#activeRows(provider)) {
-			const credential = deserializeCredential(row);
-			if (credential && credential.type === "api_key") {
-				return credential.key;
-			}
+		{
+			const walked2 = first(this.#activeRows(provider), (row): Returned<string | null> | undefined => {
+				const credential = deserializeCredential(row);
+				if (credential && credential.type === "api_key") {
+					return returning(credential.key);
+				}
+			});
+			if (walked2) return walked2.value;
 		}
 		return null;
 	}
@@ -2672,9 +2687,9 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 	listProviders(): string[] {
 		const rows = this.#listActiveStmt.all() as AuthRow[];
 		const providers = new Set<string>();
-		for (const row of rows) {
+		each(rows, row => {
 			providers.add(row.provider);
-		}
+		});
 		return Array.from(providers);
 	}
 
@@ -2705,9 +2720,11 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 	} {
 		const providers = new Set(deviceBoundProviders);
 		const credentials: StoredAuthCredential[] = [];
-		for (const provider of deviceBoundProviders) {
-			for (const row of this.listAuthCredentials(provider)) credentials.push(row);
-		}
+		each(deviceBoundProviders, provider => {
+			each(this.listAuthCredentials(provider), row => {
+				credentials.push(row);
+			});
+		});
 		const rows = this.#db
 			.query<AuthRow | { provider: string; id: null }, []>(`
 				SELECT p.provider, c.id, c.credential_type, c.data, c.salt, c.disabled_cause, c.identity_key
@@ -2715,12 +2732,12 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 				ORDER BY p.provider, c.id
 			`)
 			.all();
-		for (const row of rows) {
+		each(rows, row => {
 			providers.add(row.provider);
-			if (row.id === null || deviceBoundProviders.includes(row.provider)) continue;
+			if (row.id === null || deviceBoundProviders.includes(row.provider)) return;
 			const credential = deserializeCredential(this.#reveal(row));
 			if (credential) credentials.push(toStoredAuthCredential(row, credential));
-		}
+		});
 		return { providers, credentials };
 	}
 
@@ -2792,7 +2809,9 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
-		for (const stmt of this.#statements) stmt.finalize();
+		each(this.#statements, stmt => {
+			stmt.finalize();
+		});
 		if (!this.#borrowConnection) this.#db.close();
 	}
 }

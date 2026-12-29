@@ -61,6 +61,7 @@ import type {
 	Usage,
 } from "../types";
 import { AssistantMessageEventStream } from "../utils/event-stream";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The API string this provider serves. */
 export const MOCK_API = "mock" as const;
@@ -339,9 +340,9 @@ async function runMock(
 
 	if (response.responseHeaders && options?.onResponse) {
 		const headers: Record<string, string> = {};
-		for (const [key, value] of Object.entries(response.responseHeaders)) {
+		each(Object.entries(response.responseHeaders), ([key, value]) => {
 			headers[key.toLowerCase()] = value;
-		}
+		});
 		try {
 			await options.onResponse(
 				{
@@ -393,7 +394,7 @@ async function runMock(
 
 	stream.push({ type: "start", partial });
 
-	for (const input of response.content ?? []) {
+	each(response.content ?? [], input => {
 		const block = normalizeContent(input, model);
 		blocks.push(block);
 		const contentIndex = blocks.length - 1;
@@ -412,7 +413,7 @@ async function runMock(
 			stream.push({ type: "toolcall_delta", contentIndex, delta: serialized, partial });
 			stream.push({ type: "toolcall_end", contentIndex, toolCall: block, partial });
 		}
-	}
+	});
 
 	const hasToolCall = blocks.some(b => b.type === "toolCall");
 	const reason: StopReason = response.stopReason ?? (hasToolCall ? ("toolUse" as StopReason) : ("stop" as StopReason));

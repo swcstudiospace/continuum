@@ -17,6 +17,7 @@
  * through {@link AnthropicSlowModeHooks}.
  */
 import type { HeadersLike } from "../utils/retry-after";
+import { type Returned, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Request header that opts a first-party OAuth request into the slow lane. */
 export const ANTHROPIC_USAGE_LIMIT_HEADER = "anthropic-usage-limit";
@@ -124,8 +125,11 @@ function readHeader(headers: HeadersLike, name: string): string | undefined {
 	if (headers instanceof Headers) return headers.get(name) ?? undefined;
 	const direct = headers[name];
 	if (direct !== undefined) return direct;
-	for (const key in headers) {
-		if (key.toLowerCase() === name) return headers[key];
+	{
+		const walked = first(forInKeys(headers), (key): Returned<string | undefined> | undefined => {
+			if (key.toLowerCase() === name) return returning(headers[key]);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

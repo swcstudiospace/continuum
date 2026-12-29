@@ -92,6 +92,7 @@ import type {
 	AuthGatewayStreamControl,
 } from "./types";
 import { DEFAULT_AUTH_GATEWAY_BIND } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 // `parseBind` lives in ../utils/parse-bind so the gateway and broker can't
 // drift on accepted inputs (e.g. empty hostname, IPv6 brackets).
@@ -856,19 +857,19 @@ interface ModelListRow {
 }
 
 /** Every served model once, keyed by `provider/id`; the first listing of a key wins. */
-function* uniqueListedModels(opts: AuthGatewayRouteOptions): Generator<Model<Api>> {
+function uniqueListedModels(opts: AuthGatewayRouteOptions): Model<Api>[] {
 	const seen = new Set<string>();
-	for (const model of opts.listModels?.() ?? []) {
+	return Array.from(opts.listModels?.() ?? []).filter(model => {
 		const id = `${model.provider}/${model.id}`;
-		if (seen.has(id)) continue;
+		if (seen.has(id)) return false;
 		seen.add(id);
-		yield model;
-	}
+		return true;
+	});
 }
 
 function handleModelsList(opts: AuthGatewayRouteOptions): Response {
 	const data: ModelListRow[] = [];
-	for (const model of uniqueListedModels(opts)) {
+	each(uniqueListedModels(opts), model => {
 		const row: ModelListRow = {
 			id: `${model.provider}/${model.id}`,
 			object: "model",
@@ -883,13 +884,13 @@ function handleModelsList(opts: AuthGatewayRouteOptions): Response {
 		if (model.maxTokens != null) row.max_output_tokens = model.maxTokens;
 		if (model.supportsTools === false) row.supports_tools = false;
 		data.push(row);
-	}
+	});
 	return json(200, { object: "list", data });
 }
 
 /** `GET /v1/pi/models`: the `/v1/models` catalog as specs, from which pi-native clients build their rosters. */
 function handlePiNativeModelsList(opts: AuthGatewayRouteOptions): Response {
-	const body: PiNativeModelsResponse = { models: [...uniqueListedModels(opts)].map(toPiNativeModelSpec) };
+	const body: PiNativeModelsResponse = { models: uniqueListedModels(opts).map(toPiNativeModelSpec) };
 	return json(200, body);
 }
 
@@ -1149,10 +1150,10 @@ export function startAuthGateway(opts: AuthGatewayBootOptions): AuthGatewayServe
 				const bearer = readBearerToken(req);
 				const gatewayToken = tokens.size > 0 && isAuthorized(req, tokens);
 				const headers: Record<string, string> = {};
-				for (const name of TUNNEL_CALLER_HEADERS) {
+				each(TUNNEL_CALLER_HEADERS, name => {
 					const value = req.headers.get(name);
 					if (value !== null) headers[name] = value;
-				}
+				});
 				const socket = new AuthGatewayTunnelSocket({
 					peer,
 					origin: url.origin,

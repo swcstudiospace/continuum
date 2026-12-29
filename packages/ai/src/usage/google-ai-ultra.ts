@@ -9,6 +9,7 @@ import type {
 	UsageReport,
 } from "../usage";
 import { DAY_MS, parseIsoTimestamp, percentUsageAmount, usageStatus } from "./shared";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER = "google-ai-ultra";
 const DEFAULT_ORIGIN = "https://generativelanguage.googleapis.com";
@@ -24,12 +25,12 @@ function percentTenths(value: unknown): number | undefined {
 function modelShares(items: unknown): UsageModelShare[] | undefined {
 	if (!Array.isArray(items)) return undefined;
 	const shares: UsageModelShare[] = [];
-	for (const item of items) {
-		if (!isRecord(item) || typeof item.modelId !== "string") continue;
+	each(items, item => {
+		if (!isRecord(item) || typeof item.modelId !== "string") return;
 		const modelId = item.modelId.trim();
 		const tenths = percentTenths(item.usedPercentage);
 		if (modelId && tenths !== undefined) shares.push({ modelId, usedPercentage: tenths / 10 });
-	}
+	});
 	return shares.length ? shares : undefined;
 }
 

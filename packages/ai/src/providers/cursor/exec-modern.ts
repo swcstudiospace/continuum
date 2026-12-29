@@ -21,6 +21,7 @@ import {
 	ExecuteHookResultSchema,
 	type McpStateExecResult,
 	McpStateExecResultSchema,
+	type McpStateServer,
 	McpStateServerSchema,
 	McpStateSuccessSchema,
 	type McpToolDefinition,
@@ -66,6 +67,7 @@ import {
 } from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
 import { create } from "@oh-my-pi/pi-catalog/discovery/protobuf";
 import type { ToolResultMessage } from "../../types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * The pure arg translation lives in `../cursor-pi-args` so the legacy pi shim
@@ -398,17 +400,17 @@ export function buildMcpStateResult(
 	serverIdentifiers: readonly string[],
 ): McpStateExecResult {
 	const byProvider = new Map<string, McpToolDefinition[]>();
-	for (const tool of tools) {
+	each(tools, tool => {
 		const identifier = tool.providerIdentifier;
 		const existing = byProvider.get(identifier);
 		if (existing) existing.push(tool);
 		else byProvider.set(identifier, [tool]);
-	}
+	});
 
 	const wanted = serverIdentifiers.length > 0 ? new Set(serverIdentifiers) : undefined;
-	const servers = [];
-	for (const [identifier, serverTools] of byProvider) {
-		if (wanted && !wanted.has(identifier)) continue;
+	const servers: McpStateServer[] = [];
+	each(byProvider, ([identifier, serverTools]) => {
+		if (wanted && !wanted.has(identifier)) return;
 		servers.push(
 			create(McpStateServerSchema, {
 				serverName: identifier,
@@ -417,7 +419,7 @@ export function buildMcpStateResult(
 				status: "connected",
 			}),
 		);
-	}
+	});
 
 	return create(McpStateExecResultSchema, {
 		result: { case: "success", value: create(McpStateSuccessSchema, { servers }) },

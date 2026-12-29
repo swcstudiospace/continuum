@@ -44,6 +44,7 @@ import {
 	usageResetAtMs,
 	windowResetAt,
 } from "./usage-report";
+import { type Returned, BREAK, each, first, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Longest sibling block {@link RateLimits.rotate} sleeps out instead of giving
@@ -96,19 +97,19 @@ export class RateLimits implements LimitsApi {
 		const entries = pool.entries(provider);
 		const result: CredentialBlockStatus[] = [];
 		let priority = Infinity;
-		for (const [index, { id, credential }] of entries.entries()) {
-			if (!affinity.allows(provider, sessionId, credential)) continue;
+		each(entries.entries(), ([index, { id, credential }]) => {
+			if (!affinity.allows(provider, sessionId, credential)) return;
 			let rank: number;
 			if (credential.type === "oauth") {
-				if (!credential.access && !credential.refresh) continue;
+				if (!credential.access && !credential.refresh) return;
 				rank = 0;
 			} else {
-				if (!credential.key || credential.key === keyless) continue;
+				if (!credential.key || credential.key === keyless) return;
 				if (credential.source === "login") rank = 1;
-				else if (overrides.fallbackKey(provider) !== undefined || getEnvApiKey(provider)) continue;
+				else if (overrides.fallbackKey(provider) !== undefined || getEnvApiKey(provider)) return;
 				else rank = 2;
 			}
-			if (rank > priority) continue;
+			if (rank > priority) return;
 			if (rank < priority) {
 				// Selection can fall back to a blocked credential from a higher
 				// priority auth source before it ever tries a lower one.
@@ -123,7 +124,7 @@ export class RateLimits implements LimitsApi {
 				providerTimed:
 					blockedUntilMs !== undefined && blocks.isTimed(providerKey, siblingBlockScopes, id, blockedUntilMs),
 			});
-		}
+		});
 		return result;
 	}
 
@@ -175,11 +176,23 @@ export class RateLimits implements LimitsApi {
 		}
 		if (options?.apiKey !== undefined) {
 			const stored = this.#deps.pool.entries(provider);
-			for (let index = 0; index < stored.length; index++) {
-				const entry = stored[index];
-				if (entry && (await this.#credentialMatchesApiKey(entry.credential, options.apiKey))) {
-					return { type: entry.credential.type, index, explicit: true };
-				}
+			{
+				const walked = await iterateAsync(
+					0 as number,
+					index => index < stored.length,
+					index => index + 1,
+					async (
+						index: number,
+					): Promise<
+						Returned<{ type: AuthCredential["type"]; index: number; explicit: boolean } | undefined> | undefined
+					> => {
+						const entry = stored[index];
+						if (entry && (await this.#credentialMatchesApiKey(entry.credential, options.apiKey!))) {
+							return returning({ type: entry.credential.type, index, explicit: true });
+						}
+					},
+				);
+				if (walked) return walked.value;
 			}
 			// Quota and account policy survive token refresh; hard auth failures do not.
 			if (options.allowStaleOAuthBearer && options.credentialId === undefined) {
@@ -320,29 +333,32 @@ export class RateLimits implements LimitsApi {
 	): { free: boolean; retryAtMs?: number } {
 		const modelPolicyScope = modelAccountPolicyBlockScope(routing.rankingContext.modelId);
 		let retryAtMs: number | undefined;
-		for (const sibling of siblings) {
-			// Sibling availability must use the same scope set selection reads, or
-			// this reports a sibling as free that selection will then refuse.
-			const siblingBlockedUntil = this.#deps.blocks.blockedUntil(
-				provider,
-				routing.providerKey,
-				sibling.index,
-				routing.siblingBlockScopes,
-			);
-			if (siblingBlockedUntil === undefined) return { free: true };
-			if (
-				this.#deps.blocks.isScopeBlocked(
+		{
+			const walked1 = first(siblings, (sibling): Returned<{ free: boolean; retryAtMs?: number }> | undefined => {
+				// Sibling availability must use the same scope set selection reads, or
+				// this reports a sibling as free that selection will then refuse.
+				const siblingBlockedUntil = this.#deps.blocks.blockedUntil(
 					provider,
 					routing.providerKey,
 					sibling.index,
-					OAUTH_ORG_POLICY_BLOCK_SCOPE,
-				) ||
-				(modelPolicyScope !== undefined &&
-					this.#deps.blocks.isScopeBlocked(provider, routing.providerKey, sibling.index, modelPolicyScope))
-			) {
-				continue;
-			}
-			if (retryAtMs === undefined || siblingBlockedUntil < retryAtMs) retryAtMs = siblingBlockedUntil;
+					routing.siblingBlockScopes,
+				);
+				if (siblingBlockedUntil === undefined) return returning({ free: true });
+				if (
+					this.#deps.blocks.isScopeBlocked(
+						provider,
+						routing.providerKey,
+						sibling.index,
+						OAUTH_ORG_POLICY_BLOCK_SCOPE,
+					) ||
+					(modelPolicyScope !== undefined &&
+						this.#deps.blocks.isScopeBlocked(provider, routing.providerKey, sibling.index, modelPolicyScope))
+				) {
+					return;
+				}
+				if (retryAtMs === undefined || siblingBlockedUntil < retryAtMs) retryAtMs = siblingBlockedUntil;
+			});
+			if (walked1) return walked1.value;
 		}
 		return { free: false, retryAtMs };
 	}
@@ -533,28 +549,33 @@ export class RateLimits implements LimitsApi {
 		const signal = options?.signal;
 		const sessionId = options?.sessionId;
 		const stored = this.#deps.pool.entries(provider);
-		let matched: { id: number; type: AuthCredential["type"]; index: number } | undefined;
-		for (let index = 0; index < stored.length; index++) {
-			const entry = stored[index];
-			if (entry && (await this.#credentialMatchesApiKey(entry.credential, apiKey))) {
-				matched = { id: entry.id, type: entry.credential.type, index };
-				break;
-			}
-		}
+		let matched: { id: number } | undefined;
+		await iterateAsync(
+			0 as number,
+			index => index < stored.length,
+			index => index + 1,
+			async (index: number) => {
+				const entry = stored[index];
+				if (entry && (await this.#credentialMatchesApiKey(entry.credential, apiKey))) {
+					matched = entry;
+					// Block in the turn of the match: `index` is stale once the pool reloads.
+					this.#deps.affinity.clear(provider, sessionId, "auth-error");
+					this.#deps.blocks.mark(
+						provider,
+						providerTypeKey(provider, entry.credential.type),
+						index,
+						Date.now() + DEFAULT_BLOCK_MS,
+						AUTH_BLOCK_SCOPE,
+					);
+					return BREAK;
+				}
+			},
+		);
 
 		if (!matched) {
 			await this.#deps.pool.reload();
 			return false;
 		}
-
-		this.#deps.affinity.clear(provider, sessionId, "auth-error");
-		this.#deps.blocks.mark(
-			provider,
-			providerTypeKey(provider, matched.type),
-			matched.index,
-			Date.now() + DEFAULT_BLOCK_MS,
-			AUTH_BLOCK_SCOPE,
-		);
 
 		await this.#markSuspectAndResync(provider, matched.id, signal);
 		return true;

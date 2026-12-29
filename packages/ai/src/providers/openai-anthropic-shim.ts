@@ -14,6 +14,7 @@ import type { Context, Model, ModelSpec, SimpleStreamOptions, ThinkingControlMod
 import { AssistantMessageEventStream } from "../utils/event-stream";
 import { createProviderErrorMessage } from "./error-message";
 import { streamAnthropic, streamOpenAICompletions } from "./register-builtins";
+import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 export type OpenAIAnthropicApiFormat = "openai" | "anthropic";
 
@@ -115,9 +116,9 @@ export function streamOpenAIAnthropicShim(
 					waitForTerminalDrain: options?.waitForTerminalDrain,
 				});
 
-				for await (const event of innerStream) {
+				await forAwait(innerStream, async event => {
 					stream.push(event);
-				}
+				});
 			} else {
 				const openaiModel: Model<"openai-completions"> = config.openaiBaseUrl
 					? buildModel({
@@ -163,9 +164,9 @@ export function streamOpenAIAnthropicShim(
 					waitForTerminalDrain: options?.waitForTerminalDrain,
 				});
 
-				for await (const event of innerStream) {
+				await forAwait(innerStream, async event => {
 					stream.push(event);
-				}
+				});
 			}
 		} catch (err) {
 			stream.push({

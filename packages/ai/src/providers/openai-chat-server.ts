@@ -44,6 +44,7 @@ import {
 	storeGeminiToolCallSignature,
 } from "./openai-completions";
 import { coerceNullMessageContentInPlace } from "./openai-shared";
+import { type Returned, each, first, forAwait, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { ParsedRequest };
 
@@ -107,7 +108,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 	// client did send a wire `name` we still prefer that (forward-compat).
 	const toolNamesById = new Map<string, string>();
 
-	for (const m of data.messages as OpenAIChatMessage[]) {
+	each(data.messages as OpenAIChatMessage[], m => {
 		switch (m.role) {
 			case "system": {
 				const text = stringifyContent(m.content);
@@ -122,11 +123,11 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 				break;
 			case "assistant":
 				if (m.tool_calls) {
-					for (const raw of m.tool_calls) {
-						if (raw.type !== undefined && raw.type !== "function") continue;
+					each(m.tool_calls, raw => {
+						if (raw.type !== undefined && raw.type !== "function") return;
 						const fn = (raw as { function?: { name?: string } }).function;
 						if (raw.id && fn?.name) toolNamesById.set(raw.id, fn.name);
-					}
+					});
 				}
 				messages.push(
 					buildAssistantMessage(
@@ -157,7 +158,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 				break;
 			}
 		}
-	}
+	});
 
 	const tools = data.tools ? buildTools(data.tools as OpenAIChatTool[]) : undefined;
 
@@ -223,9 +224,9 @@ function stringifyContent(content: string | OpenAIChatContentPart[] | undefined)
 	if (content === undefined) return "";
 	if (typeof content === "string") return content;
 	const out: string[] = [];
-	for (const part of content) {
+	each(content, part => {
 		if (part.type === "text") out.push(part.text);
-	}
+	});
 	return out.join("");
 }
 
@@ -235,12 +236,12 @@ function parseUserLikeContent(
 	if (content === undefined) return "";
 	if (typeof content === "string") return content;
 	const parts: (TextContent | ImageContent)[] = [];
-	for (const part of content) {
+	each(content, part => {
 		if (part.type === "text") {
 			parts.push({ type: "text", text: part.text });
-			continue;
+			return;
 		}
-		if (part.type !== "image_url") continue;
+		if (part.type !== "image_url") return;
 		// input_audio / file / refusal / unknown-type parts are accepted by the
 		// schema for forward-compat but dropped here — pi-ai's canonical user
 		// content only models text and image today.
@@ -253,7 +254,7 @@ function parseUserLikeContent(
 			// downstream providers still receive a coherent message.
 			parts.push({ type: "text", text: `[image: ${url}]` });
 		}
-	}
+	});
 	return parts;
 }
 
@@ -276,21 +277,21 @@ function buildAssistantMessage(
 	// `encodeStream` or `encodeResponse`) become redacted thinking, like the
 	// LiteLLM inbound decode in openai-completions. Replay picks the field.
 	if (thinkingBlocks) {
-		for (const entry of thinkingBlocks) {
-			if (entry.type !== "redacted_thinking" || !entry.data) continue;
+		each(thinkingBlocks, entry => {
+			if (entry.type !== "redacted_thinking" || !entry.data) return;
 			// Only traces the trace policy can replay are stored; other opaque
 			// payloads have no reasoning field to return on.
-			if (!isEncryptedReasoningTrace(entry.data)) continue;
+			if (!isEncryptedReasoningTrace(entry.data)) return;
 			parts.push({ type: "redactedThinking", data: entry.data });
-		}
+		});
 	}
 	const text = stringifyContent(content);
 	if (text.length > 0) parts.push({ type: "text", text });
 	if (toolCalls) {
-		for (const raw of toolCalls) {
+		each(toolCalls, raw => {
 			// Schema only accepts type:"function" (or omitted); narrow the SDK
 			// union here so the custom-tool variant doesn't trip TS.
-			if (raw.type !== undefined && raw.type !== "function") continue;
+			if (raw.type !== undefined && raw.type !== "function") return;
 			const fn = (raw as { function: { name: string; arguments: string } }).function;
 			const argsStr = fn.arguments;
 			let args: Record<string, unknown> = {};
@@ -313,7 +314,7 @@ function buildAssistantMessage(
 				...(thoughtSignature ? { thoughtSignature } : {}),
 			};
 			parts.push(call);
-		}
+		});
 	}
 	return {
 		role: "assistant",
@@ -349,8 +350,8 @@ export function adoptReplayedOpaqueReasoning(context: Context, model: Model): vo
 		model.compat !== undefined &&
 		"encryptedReasoningTrace" in model.compat &&
 		model.compat.encryptedReasoningTrace === true;
-	for (const message of context.messages) {
-		if (message.role !== "assistant") continue;
+	each(context.messages, message => {
+		if (message.role !== "assistant") return;
 		const traces = encryptedReasoningTraces(message.content);
 		if (traces.length > 0 && !replaysTraces) {
 			// Keep the turn's own other blocks: only the foreign ciphertext goes.
@@ -360,17 +361,17 @@ export function adoptReplayedOpaqueReasoning(context: Context, model: Model): vo
 			message.content = content;
 		}
 		const carriesSignature = message.content.some(block => block.type === "toolCall" && block.thoughtSignature);
-		if (!carriesSignature && (traces.length === 0 || !replaysTraces)) continue;
+		if (!carriesSignature && (traces.length === 0 || !replaysTraces)) return;
 		message.provider = model.provider;
 		message.api = model.api;
 		message.model = model.id;
-		if (!nativeGemini) continue;
-		for (const block of message.content) {
+		if (!nativeGemini) return;
+		each(message.content, block => {
 			if (block.type === "toolCall" && block.thoughtSignature) {
 				block.thoughtSignature = rawGeminiToolCallSignature(block.thoughtSignature);
 			}
-		}
-	}
+		});
+	});
 }
 
 /**
@@ -394,12 +395,12 @@ function pushToolResultMessages(
 	if (typeof content === "string") {
 		if (content.length > 0) textParts.push({ type: "text", text: content });
 	} else if (Array.isArray(content)) {
-		for (const part of content) {
+		each(content, part => {
 			if (part.type === "text") {
 				textParts.push({ type: "text", text: part.text });
-				continue;
+				return;
 			}
-			if (part.type !== "image_url") continue;
+			if (part.type !== "image_url") return;
 			const url = typeof part.image_url === "string" ? part.image_url : part.image_url.url;
 			const decoded = decodeDataUri(url);
 			if (decoded) {
@@ -408,7 +409,7 @@ function pushToolResultMessages(
 				// No fetcher available; degrade gracefully to a text placeholder.
 				textParts.push({ type: "text", text: `[image: ${url}]` });
 			}
-		}
+		});
 	}
 
 	const toolMsg: ToolResultMessage = {
@@ -435,15 +436,15 @@ function pushToolResultMessages(
 function buildTools(tools: OpenAIChatTool[]): Tool[] | undefined {
 	if (tools.length === 0) return undefined;
 	const out: Tool[] = [];
-	for (const t of tools) {
-		if (t.type !== "function") continue;
+	each(tools, t => {
+		if (t.type !== "function") return;
 		out.push({
 			name: t.function.name,
 			description: t.function.description ?? "",
 			parameters: (t.function.parameters ?? {}) as Record<string, unknown> as TSchema,
 			...(typeof t.function.strict === "boolean" ? { strict: t.function.strict } : {}),
 		});
-	}
+	});
 	return out;
 }
 
@@ -554,7 +555,7 @@ function flattenAssistant(message: AssistantMessage): {
 	let text = "";
 	let reasoning = "";
 	const toolCalls: ToolCall[] = [];
-	for (const part of message.content) {
+	each(message.content, part => {
 		switch (part.type) {
 			case "text":
 				text += part.text;
@@ -573,13 +574,16 @@ function flattenAssistant(message: AssistantMessage): {
 				toolCalls.push(part);
 				break;
 		}
-	}
+	});
 	return { text, reasoning, toolCalls };
 }
 
 function isOnlyRaw(args: Record<string, unknown>): boolean {
-	for (const k in args) {
-		if (k !== "__raw") return false;
+	{
+		const walked = first(forInKeys(args), (k): Returned<boolean> | undefined => {
+			if (k !== "__raw") return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -708,102 +712,39 @@ export function encodeStream(
 				// Initial role chunk.
 				writeSse(controller, baseChunk({ role: "assistant" }, null));
 
-				for await (const event of events) {
-					if (cancelled) return;
-					switch (event.type) {
-						case "text_delta":
-							if (event.delta.length > 0) {
-								writeSse(controller, baseChunk({ content: event.delta }, null));
-							}
-							break;
+				{
+					const walked1 = await forAwait(events, async event => {
+						if (cancelled) return returning(undefined);
+						switch (event.type) {
+							case "text_delta":
+								if (event.delta.length > 0) {
+									writeSse(controller, baseChunk({ content: event.delta }, null));
+								}
+								break;
 
-						case "thinking_delta":
-							// DeepSeek-style / o-series reasoning channel. Clients that don't
-							// understand it ignore the unknown delta key.
-							if (event.delta.length > 0) {
-								writeSse(controller, baseChunk({ reasoning_content: event.delta }, null));
-							}
-							break;
+							case "thinking_delta":
+								// DeepSeek-style / o-series reasoning channel. Clients that don't
+								// understand it ignore the unknown delta key.
+								if (event.delta.length > 0) {
+									writeSse(controller, baseChunk({ reasoning_content: event.delta }, null));
+								}
+								break;
 
-						case "toolcall_start": {
-							hasToolCalls = true;
-							const idx = nextToolIndex++;
-							toolIndexByContentIndex.set(event.contentIndex, idx);
-							const partial = event.partial.content[event.contentIndex];
-							const call = partial && partial.type === "toolCall" ? partial : undefined;
-							const extraContent = geminiToolCallExtraContent(call?.thoughtSignature);
-							const functionSignature = geminiToolCallFunctionSignature(call?.thoughtSignature);
-							sentToolMeta.set(idx, {
-								id: call?.id ?? "",
-								name: call?.name ?? "",
-								hasArgumentBytes: false,
-								sentExtraContent: extraContent !== undefined,
-								sentFunctionSignature: functionSignature !== undefined,
-							});
-							writeSse(
-								controller,
-								baseChunk(
-									{
-										tool_calls: [
-											{
-												index: idx,
-												id: call?.id ?? "",
-												type: "function",
-												function: {
-													name: call?.name ?? "",
-													arguments: "",
-													...(functionSignature ? { thought_signature: functionSignature } : {}),
-												},
-												...(extraContent ? { extra_content: extraContent } : {}),
-											},
-										],
-									},
-									null,
-								),
-							);
-							break;
-						}
-
-						case "toolcall_delta": {
-							const idx = toolIndexByContentIndex.get(event.contentIndex);
-							if (idx === undefined) break;
-							const sent = sentToolMeta.get(idx);
-							if (sent && event.delta.length > 0) sent.hasArgumentBytes = true;
-							writeSse(
-								controller,
-								baseChunk({ tool_calls: [{ index: idx, function: { arguments: event.delta } }] }, null),
-							);
-							break;
-						}
-
-						case "toolcall_end": {
-							const idx = toolIndexByContentIndex.get(event.contentIndex);
-							if (idx === undefined) break;
-							const sent = sentToolMeta.get(idx);
-							if (sent === undefined) break;
-							// Upstream providers can settle id, name, or arguments after the
-							// start chunk. Emit corrections only for fields whose streamed
-							// value was empty: accumulating clients concatenate each field,
-							// so "" + value is the only safe correction.
-							const correctId = sent.id === "" && event.toolCall.id !== "" ? event.toolCall.id : undefined;
-							const correctName =
-								sent.name === "" && event.toolCall.name !== "" ? event.toolCall.name : undefined;
-							const correctArguments = sent.hasArgumentBytes
-								? undefined
-								: stringifyArgs(event.toolCall.arguments);
-							const extraContent = sent.sentExtraContent
-								? undefined
-								: geminiToolCallExtraContent(event.toolCall.thoughtSignature);
-							const functionSignature = sent.sentFunctionSignature
-								? undefined
-								: geminiToolCallFunctionSignature(event.toolCall.thoughtSignature);
-							if (
-								correctId !== undefined ||
-								correctName !== undefined ||
-								correctArguments !== undefined ||
-								extraContent !== undefined ||
-								functionSignature !== undefined
-							) {
+							case "toolcall_start": {
+								hasToolCalls = true;
+								const idx = nextToolIndex++;
+								toolIndexByContentIndex.set(event.contentIndex, idx);
+								const partial = event.partial.content[event.contentIndex];
+								const call = partial && partial.type === "toolCall" ? partial : undefined;
+								const extraContent = geminiToolCallExtraContent(call?.thoughtSignature);
+								const functionSignature = geminiToolCallFunctionSignature(call?.thoughtSignature);
+								sentToolMeta.set(idx, {
+									id: call?.id ?? "",
+									name: call?.name ?? "",
+									hasArgumentBytes: false,
+									sentExtraContent: extraContent !== undefined,
+									sentFunctionSignature: functionSignature !== undefined,
+								});
 								writeSse(
 									controller,
 									baseChunk(
@@ -811,69 +752,135 @@ export function encodeStream(
 											tool_calls: [
 												{
 													index: idx,
+													id: call?.id ?? "",
+													type: "function",
+													function: {
+														name: call?.name ?? "",
+														arguments: "",
+														...(functionSignature ? { thought_signature: functionSignature } : {}),
+													},
 													...(extraContent ? { extra_content: extraContent } : {}),
-													...(correctId !== undefined ? { id: correctId } : {}),
-													...(correctName !== undefined ||
-													correctArguments !== undefined ||
-													functionSignature !== undefined
-														? {
-																function: {
-																	...(correctName !== undefined ? { name: correctName } : {}),
-																	...(correctArguments !== undefined
-																		? { arguments: correctArguments }
-																		: {}),
-																	...(functionSignature !== undefined
-																		? { thought_signature: functionSignature }
-																		: {}),
-																},
-															}
-														: {}),
 												},
 											],
 										},
 										null,
 									),
 								);
+								break;
 							}
-							break;
-						}
 
-						case "done": {
-							finishReason =
-								event.reason === "toolUse"
-									? "tool_calls"
-									: event.reason === "length"
-										? "length"
-										: hasToolCalls
-											? "tool_calls"
-											: "stop";
-							// Encrypted traces never stream as deltas; preserve them opaquely so
-							// clients keep the replayable payload without rendering it as thinking text.
-							for (const data of encryptedReasoningTraces(event.message.content)) {
+							case "toolcall_delta": {
+								const idx = toolIndexByContentIndex.get(event.contentIndex);
+								if (idx === undefined) break;
+								const sent = sentToolMeta.get(idx);
+								if (sent && event.delta.length > 0) sent.hasArgumentBytes = true;
 								writeSse(
 									controller,
-									baseChunk({ thinking_blocks: [{ type: "redacted_thinking", data }] }, null),
+									baseChunk({ tool_calls: [{ index: idx, function: { arguments: event.delta } }] }, null),
 								);
+								break;
 							}
-							writeSse(controller, baseChunk({}, finishReason, event.message));
-							if (includeUsage) writeUsage(controller, event.message);
-							controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-							controller.close();
-							return;
-						}
 
-						case "error": {
-							const msg = event.error.errorMessage ?? "stream error";
-							writeSse(controller, { error: { message: msg, type: "upstream_error" } });
-							controller.close();
-							return;
-						}
+							case "toolcall_end": {
+								const idx = toolIndexByContentIndex.get(event.contentIndex);
+								if (idx === undefined) break;
+								const sent = sentToolMeta.get(idx);
+								if (sent === undefined) break;
+								// Upstream providers can settle id, name, or arguments after the
+								// start chunk. Emit corrections only for fields whose streamed
+								// value was empty: accumulating clients concatenate each field,
+								// so "" + value is the only safe correction.
+								const correctId = sent.id === "" && event.toolCall.id !== "" ? event.toolCall.id : undefined;
+								const correctName =
+									sent.name === "" && event.toolCall.name !== "" ? event.toolCall.name : undefined;
+								const correctArguments = sent.hasArgumentBytes
+									? undefined
+									: stringifyArgs(event.toolCall.arguments);
+								const extraContent = sent.sentExtraContent
+									? undefined
+									: geminiToolCallExtraContent(event.toolCall.thoughtSignature);
+								const functionSignature = sent.sentFunctionSignature
+									? undefined
+									: geminiToolCallFunctionSignature(event.toolCall.thoughtSignature);
+								if (
+									correctId !== undefined ||
+									correctName !== undefined ||
+									correctArguments !== undefined ||
+									extraContent !== undefined ||
+									functionSignature !== undefined
+								) {
+									writeSse(
+										controller,
+										baseChunk(
+											{
+												tool_calls: [
+													{
+														index: idx,
+														...(extraContent ? { extra_content: extraContent } : {}),
+														...(correctId !== undefined ? { id: correctId } : {}),
+														...(correctName !== undefined ||
+														correctArguments !== undefined ||
+														functionSignature !== undefined
+															? {
+																	function: {
+																		...(correctName !== undefined ? { name: correctName } : {}),
+																		...(correctArguments !== undefined
+																			? { arguments: correctArguments }
+																			: {}),
+																		...(functionSignature !== undefined
+																			? { thought_signature: functionSignature }
+																			: {}),
+																	},
+																}
+															: {}),
+													},
+												],
+											},
+											null,
+										),
+									);
+								}
+								break;
+							}
 
-						// Drop start / *_start and text/thinking *_end — chat-completions
-						// wire only surfaces deltas and the terminal finish_reason.
-						default:
-							break;
-					}
+							case "done": {
+								finishReason =
+									event.reason === "toolUse"
+										? "tool_calls"
+										: event.reason === "length"
+											? "length"
+											: hasToolCalls
+												? "tool_calls"
+												: "stop";
+								// Encrypted traces never stream as deltas; preserve them opaquely so
+								// clients keep the replayable payload without rendering it as thinking text.
+								each(encryptedReasoningTraces(event.message.content), data => {
+									writeSse(
+										controller,
+										baseChunk({ thinking_blocks: [{ type: "redacted_thinking", data }] }, null),
+									);
+								});
+								writeSse(controller, baseChunk({}, finishReason, event.message));
+								if (includeUsage) writeUsage(controller, event.message);
+								controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+								controller.close();
+								return returning(undefined);
+							}
+
+							case "error": {
+								const msg = event.error.errorMessage ?? "stream error";
+								writeSse(controller, { error: { message: msg, type: "upstream_error" } });
+								controller.close();
+								return returning(undefined);
+							}
+
+							// Drop start / *_start and text/thinking *_end — chat-completions
+							// wire only surfaces deltas and the terminal finish_reason.
+							default:
+								break;
+						}
+					});
+					if (walked1) return walked1.value;
 				}
 
 				// Stream ended without a terminal `done` (defensive). Close gracefully.

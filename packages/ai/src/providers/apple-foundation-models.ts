@@ -9,6 +9,7 @@
  * Tool calls are returned, not executed, so the agent loop runs them and
  * resumes by sending their outputs in the next request.
  */
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
 import { appleFmAvailability, appleFmCancel, appleFmGenerate } from "@oh-my-pi/pi-natives";
 import { parseStreamingJsonThrottled } from "@oh-my-pi/pi-utils";
@@ -31,6 +32,7 @@ import { decodeFoundationModelsArguments, toFoundationModelsSchema, toolWireSche
 import { transformMessages } from "./transform-messages";
 import { joinTextWithImagePlaceholder, partitionVisionContent } from "./vision-guard";
 import { createInitialAssistantMessage, failStream, finishStream } from "./assistant-stream";
+import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options for the `apple-foundation-models` API. */
 export interface AppleFoundationModelsOptions extends StreamOptions {
@@ -134,14 +136,16 @@ function toParts(
 	const { textBlocks, imageBlocks, omittedImages } = partitionVisionContent(content, supportsImages);
 	const text = joinTextWithImagePlaceholder(textBlocks.map(block => block.text).join("\n"), omittedImages);
 	const parts: Part[] = text ? [{ type: "text", text }] : [];
-	for (const image of imageBlocks) parts.push({ type: "image", data: image.data, label: `image-${++images.count}` });
+	each(imageBlocks, image => {
+		parts.push({ type: "image", data: image.data, label: `image-${++images.count}` });
+	});
 	return parts;
 }
 
 function toEntries(messages: Message[], supportsImages: boolean): Entry[] {
 	const entries: Entry[] = [];
 	const images = { count: 0 };
-	for (const message of messages) {
+	each(messages, message => {
 		switch (message.role) {
 			case "user":
 			case "developer":
@@ -165,7 +169,7 @@ function toEntries(messages: Message[], supportsImages: boolean): Entry[] {
 				break;
 			}
 		}
-	}
+	});
 	return entries;
 }
 
@@ -217,38 +221,43 @@ function buildRequest(
 }
 
 /** Runs one bridge generation, yielding its events until the terminal one. */
-async function* generate(request: GenerateRequest, signal: AbortSignal | undefined): AsyncGenerator<BridgeEvent> {
+function generate(request: GenerateRequest, signal: AbortSignal | undefined): AsyncGenerator<BridgeEvent> {
 	const queue: BridgeEvent[] = [];
 	let wake: (() => void) | undefined;
-	const handle = appleFmGenerate(JSON.stringify(request), (error, event) => {
-		queue.push(
-			error ? { type: "error", code: "runtime", message: error.message } : (JSON.parse(event) as BridgeEvent),
-		);
-		wake?.();
-	});
+	let cancel: (() => void) | undefined;
 	let finished = false;
-	const cancel = () => {
-		if (!finished) appleFmCancel(handle);
+	const start = () => {
+		const handle = appleFmGenerate(JSON.stringify(request), (error, event) => {
+			queue.push(
+				error ? { type: "error", code: "runtime", message: error.message } : (JSON.parse(event) as BridgeEvent),
+			);
+			wake?.();
+		});
+		cancel = () => {
+			if (!finished) appleFmCancel(handle);
+		};
+		signal?.addEventListener("abort", cancel, { once: true });
+		if (signal?.aborted) cancel();
 	};
-	signal?.addEventListener("abort", cancel, { once: true });
-	if (signal?.aborted) cancel();
-	try {
-		while (true) {
+	return generateAsync<BridgeEvent>(
+		() => {
+			if (!cancel) start();
+			if (finished) return end();
 			const event = queue.shift();
 			if (!event) {
 				const { promise, resolve } = Promise.withResolvers<void>();
 				wake = resolve;
-				await promise;
-				continue;
+				return promise.then(() => undefined);
 			}
 			if (event.type === "done" || event.type === "error") finished = true;
-			yield event;
-			if (finished) return;
-		}
-	} finally {
-		signal?.removeEventListener("abort", cancel);
-		cancel();
-	}
+			return emit(event);
+		},
+		() => {
+			if (!cancel) return;
+			signal?.removeEventListener("abort", cancel);
+			cancel();
+		},
+	);
 }
 
 /** Streams one turn from the on-device Apple Foundation Model. */
@@ -289,7 +298,7 @@ export const streamAppleFoundationModels: StreamFunction<"apple-foundation-model
 			const { request, encodedPaths } = buildRequest(model, context, options);
 			await options.onPayload?.(request, model);
 			stream.push({ type: "start", partial: output });
-			for await (const event of generate(request, options.signal)) {
+			await forAwait(generate(request, options.signal), async event => {
 				switch (event.type) {
 					case "text": {
 						endThinking();
@@ -366,10 +375,10 @@ export const streamAppleFoundationModels: StreamFunction<"apple-foundation-model
 					case "done":
 						break;
 				}
-			}
+			});
 			endText();
 			endThinking();
-			for (const index of toolIndices.values()) {
+			each(toolIndices.values(), index => {
 				const block = output.content[index] as ToolCallBlock;
 				block.arguments = decodeFoundationModelsArguments(
 					parseToolCallArguments(block[kStreamingPartialJson]),
@@ -377,7 +386,7 @@ export const streamAppleFoundationModels: StreamFunction<"apple-foundation-model
 				);
 				clearStreamingPartialJson(block);
 				stream.push({ type: "toolcall_end", contentIndex: index, toolCall: block, partial: output });
-			}
+			});
 			output.stopReason =
 				toolIndices.size > 0
 					? "toolUse"
@@ -385,9 +394,9 @@ export const streamAppleFoundationModels: StreamFunction<"apple-foundation-model
 						(options.maxTokens !== undefined && output.usage.output >= options.maxTokens ? "length" : "stop"));
 			finishStream(stream, output, output.stopReason, startTime, firstTokenTime);
 		} catch (error) {
-			for (const block of output.content) {
+			each(output.content, block => {
 				if (block.type === "toolCall") clearStreamingPartialJson(block);
-			}
+			});
 			const result = await AIError.finalize(error, {
 				api: model.api,
 				provider: model.provider,

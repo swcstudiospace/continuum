@@ -27,6 +27,7 @@
 import { logger } from "@oh-my-pi/pi-utils";
 import { resetAccountScopedProviderSessionState } from "../provider-session-state";
 import type { Api, Context, Message, Model, ProviderSessionState } from "../types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Retained logical sessions. Each entry is a handful of small provider records
@@ -116,7 +117,7 @@ function closeSessionState(
 	sessionKey: string,
 	reason: SessionDisposeReason,
 ): void {
-	for (const [providerKey, state] of states) {
+	each(states, ([providerKey, state]) => {
 		try {
 			state.close();
 		} catch (error) {
@@ -130,7 +131,7 @@ function closeSessionState(
 				error: String(error),
 			});
 		}
-	}
+	});
 	states.clear();
 }
 
@@ -184,10 +185,10 @@ function conversationKeys(request: AuthGatewaySessionStateRequest): string[] {
 	// another's boundary.
 	let hash = Bun.hash(toolsJson, Bun.hash(context.systemPrompt?.join("\n\n") ?? "", Bun.hash(scope)));
 	const keys: string[] = [];
-	for (const message of context.messages) {
+	each(context.messages, message => {
 		hash = hashMessage(message, hash);
 		keys.push(`h\u0000${scope}\u0000${hash.toString(36)}`);
-	}
+	});
 	// A request with no messages has no history to place; its root is the key.
 	if (keys.length === 0) return [`h\u0000${scope}\u0000${hash.toString(36)}`];
 	keys.reverse();
@@ -208,7 +209,7 @@ function hashMessage(message: Message, seed: bigint): bigint {
 	let hash = Bun.hash(message.role, seed);
 	const { content } = message;
 	if (typeof content === "string") return Bun.hash(content, hash);
-	for (const part of content) {
+	each<(typeof content)[number]>(content, part => {
 		switch (part.type) {
 			case "text": {
 				const { text, ...rest } = part;
@@ -229,7 +230,7 @@ function hashMessage(message: Message, seed: bigint): bigint {
 			default:
 				hash = Bun.hash(JSON.stringify(part), hash);
 		}
-	}
+	});
 	return hash;
 }
 
@@ -308,7 +309,9 @@ export class AuthGatewaySessionStateStore {
 		// The only place a leased entry is torn down: the listener is already
 		// down, every in-flight stream is being cancelled with it, and the
 		// process cannot settle while a Codex WebSocket or Duo workflow is open.
-		for (const session of this.#sessions.values()) closeSessionState(session.states, session.key, "shutdown");
+		each(this.#sessions.values(), session => {
+			closeSessionState(session.states, session.key, "shutdown");
+		});
 		this.#sessions.clear();
 	}
 
@@ -321,22 +324,25 @@ export class AuthGatewaySessionStateStore {
 	 */
 	#claim(keys: readonly string[], account: string): RetainedSession {
 		const key = keys[0] ?? "";
-		for (const candidate of keys) {
-			const session = this.#sessions.get(candidate);
-			if (session === undefined) continue;
-			// Re-insert at the tail for recency, under this request's own key so
-			// the next turn of this conversation finds it as its ancestor. A
-			// sibling branch of the same ancestor no longer matches, which is the
-			// point: it gets an entry of its own.
-			this.#sessions.delete(candidate);
-			session.key = key;
-			this.#sessions.set(key, session);
-			session.leases++;
-			if (session.account !== account) {
-				resetAccountScopedProviderSessionState(session.states);
-				session.account = account;
-			}
-			return session;
+		{
+			const walked = first(keys, (candidate): Returned<RetainedSession> | undefined => {
+				const session = this.#sessions.get(candidate);
+				if (session === undefined) return;
+				// Re-insert at the tail for recency, under this request's own key so
+				// the next turn of this conversation finds it as its ancestor. A
+				// sibling branch of the same ancestor no longer matches, which is the
+				// point: it gets an entry of its own.
+				this.#sessions.delete(candidate);
+				session.key = key;
+				this.#sessions.set(key, session);
+				session.leases++;
+				if (session.account !== account) {
+					resetAccountScopedProviderSessionState(session.states);
+					session.account = account;
+				}
+				return returning(session);
+			});
+			if (walked) return walked.value;
 		}
 		const created: RetainedSession = { key, states: new Map(), account, leases: 1 };
 		this.#sessions.set(key, created);
@@ -358,11 +364,14 @@ export class AuthGatewaySessionStateStore {
 		if (this.#sessions.size <= this.#max) return;
 		// Deleting during Map iteration is well-defined: the current and later
 		// keys stay consistent, so this walks least-recently-acquired first.
-		for (const session of this.#sessions.values()) {
-			if (this.#sessions.size <= this.#max) return;
-			if (session.leases > 0) continue;
-			this.#sessions.delete(session.key);
-			closeSessionState(session.states, session.key, "evict");
+		{
+			const walked1 = first(this.#sessions.values(), session => {
+				if (this.#sessions.size <= this.#max) return returning(undefined);
+				if (session.leases > 0) return;
+				this.#sessions.delete(session.key);
+				closeSessionState(session.states, session.key, "evict");
+			});
+			if (walked1) return walked1.value;
 		}
 	}
 }

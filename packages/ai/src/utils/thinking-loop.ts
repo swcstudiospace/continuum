@@ -87,6 +87,16 @@ import type {
 } from "../types";
 import { isCursorExecResolved } from "./block-symbols";
 import { AssistantMessageEventStream } from "./event-stream";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forAwait,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Stable lead phrase of the guard's error message; exported for tests. The
  *  message also carries "stream stall" so the session + transport retry
@@ -286,22 +296,27 @@ export class ThinkingLoopDetector {
 
 		// 2. Near-duplicate paragraph loop. Append, then drain completed segments.
 		this.#pending += delta;
-		while (true) {
-			const boundary = /\n\s*\n/.exec(this.#pending);
-			const at = this.#fed - this.#pending.length;
-			let raw: string;
-			if (boundary) {
-				raw = this.#pending.slice(0, boundary.index);
-				this.#pending = this.#pending.slice(boundary.index + boundary[0].length);
-			} else if (this.#pending.length > SEGMENT_CHAR_CAP) {
-				// No boundary yet but the segment is runaway-long: force a flush.
-				raw = this.#pending.slice(0, SEGMENT_CHAR_CAP);
-				this.#pending = this.#pending.slice(SEGMENT_CHAR_CAP);
-			} else {
-				return null;
-			}
-			const hit = this.#consumeChunks(raw, at);
-			if (hit) return hit;
+		{
+			const spin = (budget: number): Returned<string | null> | undefined => {
+				const boundary = /\n\s*\n/.exec(this.#pending);
+				const at = this.#fed - this.#pending.length;
+				let raw: string;
+				if (boundary) {
+					raw = this.#pending.slice(0, boundary.index);
+					this.#pending = this.#pending.slice(boundary.index + boundary[0].length);
+				} else if (this.#pending.length > SEGMENT_CHAR_CAP) {
+					// No boundary yet but the segment is runaway-long: force a flush.
+					raw = this.#pending.slice(0, SEGMENT_CHAR_CAP);
+					this.#pending = this.#pending.slice(SEGMENT_CHAR_CAP);
+				} else {
+					return returning(null);
+				}
+				const hit = this.#consumeChunks(raw, at);
+				if (hit) return returning(hit);
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			return unfold(() => spin(64)).value;
 		}
 	}
 
@@ -327,9 +342,20 @@ export class ThinkingLoopDetector {
 
 	/** Consume a segment starting at fed offset `at`, chunked so each piece stays comparable. */
 	#consumeChunks(raw: string, at: number): string | null {
-		for (let start = 0; start < raw.length; start += SEGMENT_CHAR_CAP) {
-			const hit = this.#consumeSegment(raw.slice(start, start + SEGMENT_CHAR_CAP), at + start);
-			if (hit) return hit;
+		{
+			let start = 0;
+			const spin2 = (budget2: number): Returned<string | null> | Break | undefined => {
+				if (!(start < raw.length)) return BREAK;
+				const hit = this.#consumeSegment(raw.slice(start, start + SEGMENT_CHAR_CAP), at + start);
+				if (hit) return returning(hit);
+
+				start += SEGMENT_CHAR_CAP;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			{
+				const walked = unfold(() => spin2(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return null;
 	}
@@ -362,10 +388,27 @@ export class ThinkingLoopDetector {
 		const fingerprint = trigramShingles(normalized);
 		let cluster = 1;
 		let clusterAt = start;
-		for (let i = 0; i < this.#window.length; i++) {
-			if (jaccard(fingerprint, this.#window[i]) < SEGMENT_SIMILARITY) continue;
-			if (cluster === 1) clusterAt = this.#windowAt[i];
-			cluster++;
+		{
+			let cursor = 0;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < this.#window.length)) return BREAK;
+				if (jaccard(fingerprint, this.#window[i]) < SEGMENT_SIMILARITY) {
+					if (budget3 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				}
+				if (cluster === 1) clusterAt = this.#windowAt[i];
+				cluster++;
+
+				if (budget3 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor, 64));
 		}
 
 		// (b) Progress-lexicon stall: paragraphs that recycle the recent
@@ -378,22 +421,30 @@ export class ThinkingLoopDetector {
 		// that names a fresh file/symbol each time.
 		const words = new Set<string>(normalized.split(" ").filter(Boolean));
 		const priorVocab = new Set<string>();
-		for (const set of this.#wordWindow) for (const w of set) priorVocab.add(w);
+		each(this.#wordWindow, set => {
+			each(set, w => {
+				priorVocab.add(w);
+			});
+		});
 		let unseen = 0;
-		for (const w of words) if (!priorVocab.has(w)) unseen++;
+		each(words, w => {
+			if (!priorVocab.has(w)) unseen++;
+		});
 		const novelty = priorVocab.size === 0 ? 1 : unseen / words.size;
 
 		const anchors = new Set<string>();
 		// Canonicalize so the same reference written as `Foo`, Foo, or FOO is one
 		// anchor and cannot masquerade as "new" to keep a fixed-reference stall alive.
-		for (const match of segment.matchAll(CONCRETE_ANCHOR)) anchors.add(match[0].replace(/`/g, "").toLowerCase());
+		each(segment.matchAll(CONCRETE_ANCHOR), match => {
+			anchors.add(match[0].replace(/`/g, "").toLowerCase());
+		});
 		let newAnchor = false;
-		for (const anchor of anchors) {
+		firstKernel(anchors, anchor => {
 			if (this.#anchorWindow.every(seen => !seen.has(anchor))) {
 				newAnchor = true;
-				break;
+				return BREAK;
 			}
-		}
+		});
 
 		if (novelty <= LEX_STALL_NOVELTY_FLOOR && !newAnchor) {
 			if (this.#lexStallRun++ === 0) this.#stallAt = start;
@@ -477,14 +528,23 @@ export class GeminiHeaderRunDetector {
 		if (this.#fired || !delta) return false;
 		this.#pending += delta;
 		let nl = this.#pending.indexOf("\n");
-		while (nl !== -1) {
-			const line = this.#pending.slice(0, nl).trim();
-			this.#pending = this.#pending.slice(nl + 1);
-			if (line !== "" && isReasoningSummaryHeader(line) && ++this.#count >= GEMINI_HEADER_RUNAWAY_THRESHOLD) {
-				this.#fired = true;
-				return true;
+		{
+			const spin4 = (budget4: number): Returned<boolean> | Break | undefined => {
+				if (!(nl !== -1)) return BREAK;
+				const line = this.#pending.slice(0, nl).trim();
+				this.#pending = this.#pending.slice(nl + 1);
+				if (line !== "" && isReasoningSummaryHeader(line) && ++this.#count >= GEMINI_HEADER_RUNAWAY_THRESHOLD) {
+					this.#fired = true;
+					return returning(true);
+				}
+				nl = this.#pending.indexOf("\n");
+
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin4(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
-			nl = this.#pending.indexOf("\n");
 		}
 		return false;
 	}
@@ -690,103 +750,110 @@ async function pumpAttempt(
 	let snapshot: AssistantMessage | undefined;
 	let attemptStart: number | undefined;
 	let firstDeltaAt: number | undefined;
-	for await (const event of inner) {
-		const next = "partial" in event ? event.partial : event.type === "done" ? event.message : undefined;
-		if (next) {
-			if (next.timestamp !== attemptStart) {
-				attemptStart = next.timestamp;
-				firstDeltaAt = undefined;
+	{
+		const walked2 = await forAwait(inner, async (event): Promise<Returned<LoopCut | undefined> | undefined> => {
+			const next = "partial" in event ? event.partial : event.type === "done" ? event.message : undefined;
+			if (next) {
+				if (next.timestamp !== attemptStart) {
+					attemptStart = next.timestamp;
+					firstDeltaAt = undefined;
+				}
+				snapshot = next;
 			}
-			snapshot = next;
-		}
-		if (
-			firstDeltaAt === undefined &&
-			(event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_delta")
-		) {
-			firstDeltaAt = Date.now();
-		}
-		if (event.type === "error" && AIError.is(event.error.errorId, AIError.Flag.ThinkingLoop)) {
-			// The provider stopped a repetition itself; where it began is unknown, so nothing carries over.
-			const detail = event.error.errorMessage ?? "provider reported a repetition stop";
-			const notice = prompt.render(continuationPrompt, { progress: false });
-			return { detail, progress: "", inThinking: true, notice, snapshot: event.error, firstDeltaAt };
-		}
-		if (headerDetector) {
-			// Leaving the reasoning channel ends a run of titled thoughts.
-			if (event.type === "thinking_start" || event.type === "text_start" || event.type === "toolcall_start") {
-				headerDetector.reset();
-			} else if (event.type === "thinking_delta" && !textStarted && headerDetector.push(event.delta)) {
-				const count = headerDetector.count;
-				const progress = `${thinking}${event.delta}`.trimEnd();
-				return {
-					detail: `${count} consecutive planning headers without a tool call`,
-					progress,
-					inThinking: true,
-					notice: prompt.render(planningPrompt, { count, progress: progress !== "" }),
-					snapshot,
-					firstDeltaAt,
-				};
+			if (
+				firstDeltaAt === undefined &&
+				(event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_delta")
+			) {
+				firstDeltaAt = Date.now();
 			}
-		}
-		let detail: string | null = null;
-		let inThinking = true;
-		let repeatedCall = false;
-		if (event.type === "thinking_delta") {
-			// Re-arm after thinking_end / toolcall_start unless visible answer
-			// text has already latched the detector off. Grok/xAI Responses can
-			// keep reasoning after the first toolcall_start; those deltas still
-			// count as stream progress while the TUI sits on a streamed preview.
-			if (!textStarted) {
-				thinkingArmed = true;
-				thinking += event.delta;
-				detail = thinkingDetector.push(event.delta);
+			if (event.type === "error" && AIError.is(event.error.errorId, AIError.Flag.ThinkingLoop)) {
+				// The provider stopped a repetition itself; where it began is unknown, so nothing carries over.
+				const detail = event.error.errorMessage ?? "provider reported a repetition stop";
+				const notice = prompt.render(continuationPrompt, { progress: false });
+				return returning({ detail, progress: "", inThinking: true, notice, snapshot: event.error, firstDeltaAt });
 			}
-		} else if (event.type === "thinking_end") {
-			if (thinkingArmed) {
-				detail = thinkingDetector.flush();
+			if (headerDetector) {
+				// Leaving the reasoning channel ends a run of titled thoughts.
+				if (event.type === "thinking_start" || event.type === "text_start" || event.type === "toolcall_start") {
+					headerDetector.reset();
+				} else if (event.type === "thinking_delta" && !textStarted && headerDetector.push(event.delta)) {
+					const count = headerDetector.count;
+					const progress = `${thinking}${event.delta}`.trimEnd();
+					return returning({
+						detail: `${count} consecutive planning headers without a tool call`,
+						progress,
+						inThinking: true,
+						notice: prompt.render(planningPrompt, { count, progress: progress !== "" }),
+						snapshot,
+						firstDeltaAt,
+					});
+				}
 			}
-		} else if (event.type === "text_start") {
-			// Responses emits this as soon as an empty message item is added.
-			// No visible answer text yet — do not latch the thinking detector.
-		} else if (event.type === "text_delta") {
-			if (event.delta.length > 0) {
-				thinkingArmed = false;
-				textStarted = true;
+			let detail: string | null = null;
+			let inThinking = true;
+			let repeatedCall = false;
+			if (event.type === "thinking_delta") {
+				// Re-arm after thinking_end / toolcall_start unless visible answer
+				// text has already latched the detector off. Grok/xAI Responses can
+				// keep reasoning after the first toolcall_start; those deltas still
+				// count as stream progress while the TUI sits on a streamed preview.
+				if (!textStarted) {
+					thinkingArmed = true;
+					thinking += event.delta;
+					detail = thinkingDetector.push(event.delta);
+				}
+			} else if (event.type === "thinking_end") {
+				if (thinkingArmed) {
+					detail = thinkingDetector.flush();
+				}
+			} else if (event.type === "text_start") {
+				// Responses emits this as soon as an empty message item is added.
+				// No visible answer text yet — do not latch the thinking detector.
+			} else if (event.type === "text_delta") {
+				if (event.delta.length > 0) {
+					thinkingArmed = false;
+					textStarted = true;
+				}
+				text += event.delta;
+				if (textArmed) {
+					detail = textDetector.push(event.delta);
+					inThinking = false;
+				}
+			} else if (
+				event.type === "toolcall_start" ||
+				event.type === "toolcall_delta" ||
+				event.type === "toolcall_end"
+			) {
+				textArmed = false;
+				detail = toolCallDetector.push(event);
+				repeatedCall = detail !== null;
+			} else if (event.type === "done") {
+				if (thinkingArmed) {
+					detail = thinkingDetector.flush();
+				}
+				if (!detail && textArmed) {
+					detail = textDetector.flush();
+					inThinking = false;
+				}
 			}
-			text += event.delta;
-			if (textArmed) {
-				detail = textDetector.push(event.delta);
-				inThinking = false;
+			if (detail) {
+				let progress: string;
+				if (repeatedCall) {
+					// The flood repeats none of the model's words. All of its answer text stays, or its reasoning when it wrote no text.
+					inThinking = text.trim() === "";
+					progress = (inThinking ? thinking : text).trimEnd();
+				} else {
+					progress = (
+						inThinking ? thinking.slice(0, thinkingDetector.loopStart) : text.slice(0, textDetector.loopStart)
+					).trimEnd();
+				}
+				const notice = prompt.render(continuationPrompt, { progress: progress !== "" });
+				return returning({ detail, progress, inThinking, notice, snapshot, firstDeltaAt });
 			}
-		} else if (event.type === "toolcall_start" || event.type === "toolcall_delta" || event.type === "toolcall_end") {
-			textArmed = false;
-			detail = toolCallDetector.push(event);
-			repeatedCall = detail !== null;
-		} else if (event.type === "done") {
-			if (thinkingArmed) {
-				detail = thinkingDetector.flush();
-			}
-			if (!detail && textArmed) {
-				detail = textDetector.flush();
-				inThinking = false;
-			}
-		}
-		if (detail) {
-			let progress: string;
-			if (repeatedCall) {
-				// The flood repeats none of the model's words. All of its answer text stays, or its reasoning when it wrote no text.
-				inThinking = text.trim() === "";
-				progress = (inThinking ? thinking : text).trimEnd();
-			} else {
-				progress = (
-					inThinking ? thinking.slice(0, thinkingDetector.loopStart) : text.slice(0, textDetector.loopStart)
-				).trimEnd();
-			}
-			const notice = prompt.render(continuationPrompt, { progress: progress !== "" });
-			return { detail, progress, inThinking, notice, snapshot, firstDeltaAt };
-		}
-		outer.push(prior ? behindCut(event, prior) : event);
-		if (outer.done) return undefined;
+			outer.push(prior ? behindCut(event, prior) : event);
+			if (outer.done) return returning(undefined);
+		});
+		if (walked2) return walked2.value;
 	}
 	if (!outer.done) {
 		const result = await inner.result();
@@ -998,32 +1065,82 @@ function detectExactSuffixCycle(text: string): [unit: string, count: number, run
 	const z = exactZ;
 	let left = 0;
 	let right = 0;
-	for (let i = 1; i <= maxUnit; i++) {
-		let zi = i <= right ? Math.min(right - i + 1, z[i - left]) : 0;
-		while (i + zi < n && text.charCodeAt(last - zi) === text.charCodeAt(last - i - zi)) zi++;
-		z[i] = zi;
-		if (zi > 0 && i + zi - 1 > right) {
-			left = i;
-			right = i + zi - 1;
-		}
+	{
+		let i = 1;
+		const spin6 = (budget5: number): Break | undefined => {
+			if (!(i <= maxUnit)) return BREAK;
+			let zi = i <= right ? Math.min(right - i + 1, z[i - left]) : 0;
+			{
+				const spin5 = (budget6: number): Break | undefined => {
+					if (!(i + zi < n && text.charCodeAt(last - zi) === text.charCodeAt(last - i - zi))) return BREAK;
+					zi++;
+					return budget6 === 0 ? undefined : spin5(budget6 - 1);
+				};
+				unfold(() => spin5(64));
+			}
+			z[i] = zi;
+			if (zi > 0 && i + zi - 1 > right) {
+				left = i;
+				right = i + zi - 1;
+			}
+
+			i++;
+			return budget5 === 0 ? undefined : spin6(budget5 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 
-	for (let len = 2; len <= maxUnit; len++) {
-		const count = 1 + Math.floor(z[len] / len);
-		const minCount = len <= EXACT_SHORT_MAX_UNIT ? 4 : 3;
-		if (count < minCount) continue;
-		const unit = text.slice(-len);
-		if (/\p{L}|\p{Extended_Pictographic}/u.test(unit)) {
-			// `unit` is one whole period, so it holds a newline iff the cycle does.
-			const minChars =
-				len <= EXACT_SHORT_MAX_UNIT && !unit.includes("\n")
-					? EXACT_SHORT_MIN_REPEATED_CHARS
-					: EXACT_LONG_MIN_REPEATED_CHARS;
-			if (len * count >= minChars) return [unit, count, len + z[len]];
-			continue;
+	{
+		let cursor2 = 2;
+		const spin7 = (
+			len: number,
+			budget7: number,
+		): Returned<[unit: string, count: number, run: number] | null> | Break | undefined => {
+			if (!(len <= maxUnit)) return BREAK;
+			const count = 1 + Math.floor(z[len] / len);
+			const minCount = len <= EXACT_SHORT_MAX_UNIT ? 4 : 3;
+			if (count < minCount) {
+				if (budget7 === 0) {
+					cursor2 = len + 1;
+					return;
+				}
+				return spin7(len + 1, budget7 - 1);
+			}
+			const unit = text.slice(-len);
+			if (/\p{L}|\p{Extended_Pictographic}/u.test(unit)) {
+				// `unit` is one whole period, so it holds a newline iff the cycle does.
+				const minChars =
+					len <= EXACT_SHORT_MAX_UNIT && !unit.includes("\n")
+						? EXACT_SHORT_MIN_REPEATED_CHARS
+						: EXACT_LONG_MIN_REPEATED_CHARS;
+				if (len * count >= minChars) return returning([unit, count, len + z[len]]);
+				{
+					if (budget7 === 0) {
+						cursor2 = len + 1;
+						return;
+					}
+					return spin7(len + 1, budget7 - 1);
+				}
+			}
+			if (/^[\p{N}\s]*$/u.test(unit)) {
+				if (budget7 === 0) {
+					cursor2 = len + 1;
+					return;
+				}
+				return spin7(len + 1, budget7 - 1);
+			}
+			if (len * count >= EXACT_PUNCTUATION_MIN_REPEATED_CHARS) return returning([unit, count, len + z[len]]);
+
+			if (budget7 === 0) {
+				cursor2 = len + 1;
+				return;
+			}
+			return spin7(len + 1, budget7 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin7(cursor2, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
-		if (/^[\p{N}\s]*$/u.test(unit)) continue;
-		if (len * count >= EXACT_PUNCTUATION_MIN_REPEATED_CHARS) return [unit, count, len + z[len]];
 	}
 	return null;
 }
@@ -1037,10 +1154,10 @@ function isStructuredSegment(segment: string): boolean {
 	const masked = segment.replace(JSON_STRING_TAIL, '""').replace(JSON_STRING_LEAD, '""').replace(JSON_STRING, '""');
 	let fields = 0;
 	let fieldChars = 0;
-	for (const match of masked.matchAll(JSON_FIELD)) {
+	each(masked.matchAll(JSON_FIELD), match => {
 		fields++;
 		fieldChars += match[0].length;
-	}
+	});
 	if (fields >= JSON_MIN_FIELDS && fieldChars >= masked.trim().length * JSON_MIN_FIELD_SHARE) return true;
 	const lines = segment.split("\n").filter(line => line.trim() !== "");
 	if (lines.length < TABLE_MIN_LINES) return false;
@@ -1070,15 +1187,27 @@ const SEGMENT_TOKEN =
  */
 function normalizeSegment(segment: string): string {
 	const tokens: string[] = [];
-	for (const [token, unspaced] of segment.toLowerCase().matchAll(SEGMENT_TOKEN)) {
+	each(segment.toLowerCase().matchAll(SEGMENT_TOKEN), ([token, unspaced]) => {
 		if (unspaced) {
 			const chars = Array.from(unspaced);
 			if (chars.length === 1) tokens.push(unspaced);
-			for (let i = 1; i < chars.length; i++) tokens.push(chars[i - 1] + chars[i]);
+			{
+				let cursor3 = 1;
+				const spin8 = (i: number, budget8: number): Break | undefined => {
+					if (!(i < chars.length)) return BREAK;
+					tokens.push(chars[i - 1] + chars[i]);
+					if (budget8 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin8(i + 1, budget8 - 1);
+				};
+				unfold(() => spin8(cursor3, 64));
+			}
 		} else if (/\p{L}/u.test(token)) {
 			tokens.push(token);
 		}
-	}
+	});
 	return tokens.join(" ");
 }
 
@@ -1087,8 +1216,19 @@ function trigramShingles(normalized: string): Set<string> {
 	const words = normalized.split(" ").filter(Boolean);
 	if (words.length < 3) return new Set(words.length > 0 ? [words.join(" ")] : []);
 	const shingles = new Set<string>();
-	for (let i = 0; i + 3 <= words.length; i++) {
-		shingles.add(`${words[i]} ${words[i + 1]} ${words[i + 2]}`);
+	{
+		let cursor4 = 0;
+		const spin9 = (i: number, budget9: number): Break | undefined => {
+			if (!(i + 3 <= words.length)) return BREAK;
+			shingles.add(`${words[i]} ${words[i + 1]} ${words[i + 2]}`);
+
+			if (budget9 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin9(i + 1, budget9 - 1);
+		};
+		unfold(() => spin9(cursor4, 64));
 	}
 	return shingles;
 }
@@ -1097,9 +1237,9 @@ function jaccard(a: Set<string>, b: Set<string>): number {
 	if (a.size === 0 || b.size === 0) return 0;
 	const [small, large] = a.size < b.size ? [a, b] : [b, a];
 	let intersection = 0;
-	for (const x of small) {
+	each(small, x => {
 		if (large.has(x)) intersection++;
-	}
+	});
 	const union = a.size + b.size - intersection;
 	return union === 0 ? 0 : intersection / union;
 }

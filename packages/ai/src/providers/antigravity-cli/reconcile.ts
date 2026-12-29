@@ -21,6 +21,15 @@ import resumeTurnTemplate from "./resume-turn.md" with { type: "text" };
 import toolResultBlockTemplate from "./tool-result-block.md" with { type: "text" };
 import toolResultReferenceTemplate from "./tool-result-reference.md" with { type: "text" };
 import transcriptTemplate from "./transcript.md" with { type: "text" };
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 type LedgerPart = { type: "text"; text: string } | { type: "thinking" | "image" | "toolCall"; value: string };
 
@@ -97,36 +106,86 @@ export function planTurn(
 	const candidates: { payload: AntigravityCliPayload; checkpoint: AntigravityCliCheckpoint; replayStart: number }[] =
 		[];
 	const prefixes = new Map<string, LedgerPrefix>();
-	for (let index = 0; index < messages.length; index++) {
-		const message = messages[index];
-		if (message?.role !== "assistant") continue;
-		const payload = message.providerPayload;
-		if (payload?.type !== "antigravityCli" || !payload.checkpoint) continue;
-		hash ??= new Bun.CryptoHasher("sha256");
-		while (hashed <= index) updateTranscriptHash(hash, messages[hashed++]!);
-		if (hash.copy().digest("hex") !== payload.digest) {
-			let prefix = prefixes.get(payload.conversationId);
-			if (!prefix) {
-				prefix = { entries: recordedLedger?.(payload.conversationId)?.entries ?? [], held: 0 };
-				prefixes.set(payload.conversationId, prefix);
+	{
+		let cursor2 = 0;
+		const spin2 = (index: number, budget: number): Break | undefined => {
+			if (!(index < messages.length)) return BREAK;
+			const message = messages[index];
+			if (message?.role !== "assistant") {
+				if (budget === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget - 1);
 			}
-			if (prefix.entries[index]?.turnDigest !== payload.digest || !holdsThrough(prefix, messages, index)) continue;
-		}
-		candidates.push({ payload, checkpoint: payload.checkpoint, replayStart: hashed });
+			const payload = message.providerPayload;
+			if (payload?.type !== "antigravityCli" || !payload.checkpoint) {
+				if (budget === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget - 1);
+			}
+			hash ??= new Bun.CryptoHasher("sha256");
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(hashed <= index)) return BREAK;
+					updateTranscriptHash(hash!, messages[hashed++]!);
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+			if (hash.copy().digest("hex") !== payload.digest) {
+				let prefix = prefixes.get(payload.conversationId);
+				if (!prefix) {
+					prefix = { entries: recordedLedger?.(payload.conversationId)?.entries ?? [], held: 0 };
+					prefixes.set(payload.conversationId, prefix);
+				}
+				if (prefix.entries[index]?.turnDigest !== payload.digest || !holdsThrough(prefix, messages, index)) {
+					if (budget === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget - 1);
+				}
+			}
+			candidates.push({ payload, checkpoint: payload.checkpoint, replayStart: hashed });
+
+			if (budget === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	// Store availability is probed from the newest transcript-valid checkpoint backwards and stops at the
 	// first store still on disk, so a usable newest checkpoint never lists account directories for every
 	// older conversation.
-	for (let index = candidates.length - 1; index >= 0; index--) {
-		const { payload, checkpoint, replayStart } = candidates[index]!;
-		if (hasConversation && !hasConversation(payload.conversationId)) continue;
-		return {
-			kind: "restore",
-			conversationId: payload.conversationId,
-			digest: payload.digest,
-			checkpoint,
-			replay: messages.slice(replayStart),
+	{
+		let cursor3 = candidates.length - 1;
+		const spin3 = (index: number, budget3: number): Returned<TurnPlan> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const { payload, checkpoint, replayStart } = candidates[index]!;
+			if (hasConversation && !hasConversation(payload.conversationId)) {
+				if (budget3 === 0) {
+					cursor3 = index - 1;
+					return;
+				}
+				return spin3(index - 1, budget3 - 1);
+			}
+			return returning({
+				kind: "restore",
+				conversationId: payload.conversationId,
+				digest: payload.digest,
+				checkpoint,
+				replay: messages.slice(replayStart),
+			});
 		};
+		{
+			const walked = unfold(() => spin3(cursor3, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return { kind: "fresh", replay: [...messages] };
 }
@@ -138,10 +197,24 @@ function updateTranscriptHash(hash: Bun.SHA256 | Bun.CryptoHasher, message: Mess
 
 /** The agy conversation the newest Antigravity CLI step ran in. */
 export function latestConversationId(messages: readonly Message[]): string | undefined {
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index]!;
-		if (message.role === "assistant" && message.providerPayload?.type === "antigravityCli") {
-			return message.providerPayload.conversationId;
+	{
+		let cursor4 = messages.length - 1;
+		const spin4 = (index: number, budget4: number): Returned<string | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = messages[index]!;
+			if (message.role === "assistant" && message.providerPayload?.type === "antigravityCli") {
+				return returning(message.providerPayload.conversationId);
+			}
+
+			if (budget4 === 0) {
+				cursor4 = index - 1;
+				return;
+			}
+			return spin4(index - 1, budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(cursor4, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return undefined;
@@ -150,7 +223,9 @@ export function latestConversationId(messages: readonly Message[]): string | und
 /** Fingerprint model-visible ordered content, excluding timestamps, usage and presentation metadata. */
 export function transcriptDigest(messages: readonly Message[]): string {
 	const hash = new Bun.SHA256();
-	for (const message of messages) updateTranscriptHash(hash, message);
+	each(messages, message => {
+		updateTranscriptHash(hash, message);
+	});
 	return hash.digest("hex");
 }
 
@@ -207,7 +282,14 @@ interface LedgerPrefix {
 
 /** Whether the entries through `end` match, checking only those no earlier checkpoint reached. */
 function holdsThrough(prefix: LedgerPrefix, messages: readonly Message[], end: number): boolean {
-	while (prefix.held <= end && holds(prefix.entries[prefix.held]!, messages[prefix.held]!)) prefix.held++;
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(prefix.held <= end && holds(prefix.entries[prefix.held]!, messages[prefix.held]!))) return BREAK;
+			prefix.held++;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	return prefix.held > end;
 }
 
@@ -218,20 +300,28 @@ function holdsThrough(prefix: LedgerPrefix, messages: readonly Message[], end: n
  */
 export function replayPrompt(replay: readonly Message[]): ContentBlock[] {
 	let split = replay.length;
-	while (split > 0 && isInputMessage(replay[split - 1]!)) split--;
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(split > 0 && isInputMessage(replay[split - 1]!))) return BREAK;
+			split--;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
+	}
 	const blocks: ContentBlock[] = [];
 	if (split > 0) {
 		blocks.push({ type: "text", text: prompt.render(transcriptTemplate, {}) });
-		for (const message of replay.slice(0, split)) {
+		each(replay.slice(0, split), message => {
 			const tag = message.role === "toolResult" ? "tool_result" : message.role;
 			const attrs =
 				message.role === "toolResult"
 					? ` id=${JSON.stringify(message.toolCallId)} name=${JSON.stringify(message.toolName)} error=${message.isError}`
 					: "";
 			blocks.push({ type: "text", text: `<${tag}${attrs}>` });
-			if (typeof message.content === "string") blocks.push({ type: "text", text: message.content });
+			const content = message.content;
+			if (typeof content === "string") blocks.push({ type: "text", text: content });
 			else
-				for (const part of message.content) {
+				each<(typeof content)[number]>(content, part => {
 					switch (part.type) {
 						case "text":
 							blocks.push({ type: "text", text: part.text });
@@ -249,19 +339,19 @@ export function replayPrompt(replay: readonly Message[]): ContentBlock[] {
 							});
 							break;
 					}
-				}
+				});
 			blocks.push({ type: "text", text: `</${tag}>` });
-		}
+		});
 		blocks.push({ type: "text", text: "</conversation-checkpoint>" });
 		if (split === replay.length) blocks.push({ type: "text", text: prompt.render(resumeTurnTemplate, {}) });
 	}
-	for (const message of replay.slice(split)) {
+	each(replay.slice(split), message => {
 		if (isInputMessage(message)) blocks.push(...inputBlocks(message));
-	}
+	});
 	let bytes = 0;
-	for (const block of blocks) {
+	each(blocks, block => {
 		if (block.type === "text") bytes += Buffer.byteLength(block.text, "utf8") + 2;
-	}
+	});
 	if (bytes > REPLAY_TEXT_LIMIT) {
 		throw AIError.attach(
 			new Error(
@@ -310,14 +400,14 @@ export function toolResultDelivery(result: ToolResultMessage): ToolResultDeliver
 	const texts: McpContent[] = [];
 	const images: ImageContent[] = [];
 	let textBytes = 0;
-	for (const part of flattenFallbackMediaBlocks(result.content)) {
+	each(flattenFallbackMediaBlocks(result.content), part => {
 		if (part.type === "image") {
 			images.push(part);
 		} else {
 			texts.push({ type: "text", text: part.text });
 			textBytes += Buffer.byteLength(part.text, "utf8");
 		}
-	}
+	});
 	const whole = textBytes > MCP_INLINE_TEXT_BYTES;
 	if (!whole && images.length === 0) return { mcp: { content: texts, isError: result.isError }, prompt: [] };
 	const attrs = { toolCallId: result.toolCallId, toolName: result.toolName, isError: result.isError };
@@ -385,9 +475,10 @@ function messageContent(message: Message): unknown {
 }
 
 function ledgerParts(message: Message): LedgerPart[] {
-	if (typeof message.content === "string") return [{ type: "text", text: message.content }];
+	const content = message.content;
+	if (typeof content === "string") return [{ type: "text", text: content }];
 	const parts: LedgerPart[] = [];
-	for (const part of message.content) {
+	each<(typeof content)[number]>(content, part => {
 		switch (part.type) {
 			case "text":
 				parts.push({ type: "text", text: part.text });
@@ -408,7 +499,7 @@ function ledgerParts(message: Message): LedgerPart[] {
 				});
 				break;
 		}
-	}
+	});
 	return parts;
 }
 
@@ -424,19 +515,31 @@ function imageOmissions(parts: LedgerPart[]): { parts: LedgerPart[]; omitted: nu
 		return { parts: parts.slice(0, -1), omitted: "all" };
 	}
 	let omitted = 0;
-	while (end > start) {
-		const tail = parts[end - 1]!;
-		const count = tail.type === "text" ? parseProviderImageOmission(tail.text) : undefined;
-		if (count === undefined) break;
-		omitted += count;
-		end--;
+	{
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(end > start)) return BREAK;
+			const tail = parts[end - 1]!;
+			const count = tail.type === "text" ? parseProviderImageOmission(tail.text) : undefined;
+			if (count === undefined) return BREAK;
+			omitted += count;
+			end--;
+
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
-	while (start < end) {
-		const head = parts[start]!;
-		const count = head.type === "text" ? parseProviderImageOmission(head.text) : undefined;
-		if (count === undefined) break;
-		omitted += count;
-		start++;
+	{
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(start < end)) return BREAK;
+			const head = parts[start]!;
+			const count = head.type === "text" ? parseProviderImageOmission(head.text) : undefined;
+			if (count === undefined) return BREAK;
+			omitted += count;
+			start++;
+
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	return { parts: start === 0 && end === parts.length ? parts : parts.slice(start, end), omitted };
 }
@@ -450,20 +553,23 @@ function matchesParts(
 	const dropThinking = !candidate.some(part => part.type === "thinking");
 	let cursor = 0;
 	let dropped = 0;
-	for (const prior of original) {
-		const current = candidate[cursor];
-		if (prior.type === "text") {
-			if (current?.type !== "text") return undefined;
-			if (current.text !== prior.text && (!allowTextElision || !matchesShakenText(prior.text, current.text))) {
-				return undefined;
+	{
+		const walked2 = firstKernel(original, (prior): Returned<number | undefined> | undefined => {
+			const current = candidate[cursor];
+			if (prior.type === "text") {
+				if (current?.type !== "text") return returning(undefined);
+				if (current.text !== prior.text && (!allowTextElision || !matchesShakenText(prior.text, current.text))) {
+					return returning(undefined);
+				}
+			} else if (current?.type !== prior.type || current.value !== prior.value) {
+				if (prior.type === "thinking" && dropThinking) return;
+				if (prior.type !== "image" || !allowImageOmission) return returning(undefined);
+				dropped++;
+				return;
 			}
-		} else if (current?.type !== prior.type || current.value !== prior.value) {
-			if (prior.type === "thinking" && dropThinking) continue;
-			if (prior.type !== "image" || !allowImageOmission) return undefined;
-			dropped++;
-			continue;
-		}
-		cursor++;
+			cursor++;
+		});
+		if (walked2) return walked2.value;
 	}
 	return cursor === candidate.length ? dropped : undefined;
 }

@@ -1,6 +1,7 @@
 import { jsonSchemaToTypeScript, toolWireSchema } from "../utils/schema";
 import { renderToolExamplesJsdoc } from "./examples";
 import type { InbandTool } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Tool catalog in the OpenAI-Harmony `namespace functions { … }` shape: each
@@ -16,12 +17,16 @@ export function renderToolInventory(tools: readonly InbandTool[]): string {
 		const lines: string[] = [];
 		const description = tool.description ?? "";
 		if (description) {
-			for (const line of description.split("\n")) lines.push(`// ${line}`.trimEnd());
+			each(description.split("\n"), line => {
+				lines.push(`// ${line}`.trimEnd());
+			});
 		}
 		const examples = renderToolExamplesJsdoc(tool);
 		if (examples) {
 			if (description) lines.push("//");
-			for (const line of examples.split("\n")) lines.push(`// ${line}`.trimEnd());
+			each(examples.split("\n"), line => {
+				lines.push(`// ${line}`.trimEnd());
+			});
 		}
 		lines.push(params === "{}" ? `type ${tool.name} = ();` : `type ${tool.name} = (_: ${params});`);
 		return lines.join("\n");

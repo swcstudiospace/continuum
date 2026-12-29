@@ -14,6 +14,8 @@
  * writes it between tool calls (connector-text summarization).
  */
 
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const OUTER_ENVELOPE_FIELD = 2;
 const ENVELOPE_HEADER_FIELD = 1;
 const HEADER_MODEL_FIELD = 6;
@@ -25,51 +27,87 @@ const NARRATION_KIND = Buffer.from("narration");
 /** Finds a length-delimited field, rejecting tags and lengths that exceed uint32. */
 function lengthDelimitedField(message: Uint8Array, field: number): Uint8Array | undefined {
 	let offset = 0;
-	while (offset < message.length) {
-		let tag = 0;
-		let shift = 0;
-		let byte: number;
-		do {
-			if (offset >= message.length) return undefined;
-			byte = message[offset++];
-			if (shift === 28 && byte > 0x0f) return undefined;
-			tag |= (byte & 0x7f) << shift;
-			shift += 7;
-		} while (byte & 0x80);
-		const fieldNumber = tag >>> 3;
-		const wireType = tag & 7;
-		switch (wireType) {
-			case 0: {
-				do {
-					if (offset >= message.length) return undefined;
+	{
+		const spin4 = (budget: number): Returned<Uint8Array | undefined> | Break | undefined => {
+			if (!(offset < message.length)) return BREAK;
+			let tag = 0;
+			let shift = 0;
+			let byte: number;
+			{
+				const spin = (budget2: number): Returned<Uint8Array | undefined> | Break | undefined => {
+					if (offset >= message.length) return returning(undefined);
 					byte = message[offset++];
-				} while (byte & 0x80);
-				break;
-			}
-			case 1:
-				offset += 8;
-				break;
-			case 2: {
-				let length = 0;
-				shift = 0;
-				do {
-					if (offset >= message.length) return undefined;
-					byte = message[offset++];
-					if (shift === 28 && byte > 0x0f) return undefined;
-					length |= (byte & 0x7f) << shift;
+					if (shift === 28 && byte > 0x0f) return returning(undefined);
+					tag |= (byte & 0x7f) << shift;
 					shift += 7;
-				} while (byte & 0x80);
-				length >>>= 0;
-				if (length > message.length - offset) return undefined;
-				if (fieldNumber === field) return message.subarray(offset, offset + length);
-				offset += length;
-				break;
+
+					if (!(byte & 0x80)) return BREAK;
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				{
+					const walked = unfold(() => spin(64));
+					if (walked !== undefined && walked !== BREAK) return walked;
+				}
 			}
-			case 5:
-				offset += 4;
-				break;
-			default:
-				return undefined;
+			const fieldNumber = tag >>> 3;
+			const wireType = tag & 7;
+			switch (wireType) {
+				case 0: {
+					{
+						const spin2 = (budget3: number): Returned<Uint8Array | undefined> | Break | undefined => {
+							if (offset >= message.length) return returning(undefined);
+							byte = message[offset++];
+
+							if (!(byte & 0x80)) return BREAK;
+							return budget3 === 0 ? undefined : spin2(budget3 - 1);
+						};
+						{
+							const walked1 = unfold(() => spin2(64));
+							if (walked1 !== undefined && walked1 !== BREAK) return walked1;
+						}
+					}
+					break;
+				}
+				case 1:
+					offset += 8;
+					break;
+				case 2: {
+					let length = 0;
+					shift = 0;
+					{
+						const spin3 = (budget4: number): Returned<Uint8Array | undefined> | Break | undefined => {
+							if (offset >= message.length) return returning(undefined);
+							byte = message[offset++];
+							if (shift === 28 && byte > 0x0f) return returning(undefined);
+							length |= (byte & 0x7f) << shift;
+							shift += 7;
+
+							if (!(byte & 0x80)) return BREAK;
+							return budget4 === 0 ? undefined : spin3(budget4 - 1);
+						};
+						{
+							const walked2 = unfold(() => spin3(64));
+							if (walked2 !== undefined && walked2 !== BREAK) return walked2;
+						}
+					}
+					length >>>= 0;
+					if (length > message.length - offset) return returning(undefined);
+					if (fieldNumber === field) return returning(message.subarray(offset, offset + length));
+					offset += length;
+					break;
+				}
+				case 5:
+					offset += 4;
+					break;
+				default:
+					return returning(undefined);
+			}
+
+			return budget === 0 ? undefined : spin4(budget - 1);
+		};
+		{
+			const walked3 = unfold(() => spin4(64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
 	}
 	return undefined;

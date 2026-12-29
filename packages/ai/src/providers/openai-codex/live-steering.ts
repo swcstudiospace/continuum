@@ -19,6 +19,7 @@
 import { logger } from "@oh-my-pi/pi-utils";
 import type { LiveSteering, UserMessage } from "../../types";
 import type { InputItem } from "./request-transformer";
+import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Server acknowledgement of one `response.steer` submission. */
 export type CodexSteerAck = { accepted: true; id: string } | { accepted: false; code?: string; message?: string };
@@ -106,51 +107,55 @@ export class CodexSteerPump {
 	async #loop(responseId: string): Promise<void> {
 		const signal = this.#stop.signal;
 		try {
-			while (!signal.aborted) {
-				await this.#source.wait(signal);
-				if (signal.aborted) return;
-				const claimedAt = performance.now();
-				const claim = await this.#source.claim(signal);
-				if (!claim) {
-					await Bun.sleep(EMPTY_CLAIM_BACKOFF_MS);
-					continue;
-				}
-				// The response ended while the input was being prepared: the caller
-				// delivers it with its next request instead.
-				const input = signal.aborted ? undefined : this.#toInput(claim.messages);
-				if (!input) {
-					claim.reject();
-					return;
-				}
-				const sentAt = performance.now();
-				let ack: CodexSteerAck | undefined;
-				this.#submitted = true;
-				try {
-					ack = await withTimeout(this.#socket.steer(responseId, input), STEER_ACK_TIMEOUT_MS);
-				} catch (error) {
-					logger.debug("Codex steering acknowledgement missing", {
+			{
+				const walked = await unfoldAsync(async () => {
+					if (signal.aborted) return BREAK;
+					await this.#source.wait(signal);
+					if (signal.aborted) return returning(undefined);
+					const claimedAt = performance.now();
+					const claim = await this.#source.claim(signal);
+					if (!claim) {
+						await Bun.sleep(EMPTY_CLAIM_BACKOFF_MS);
+						return;
+					}
+					// The response ended while the input was being prepared: the caller
+					// delivers it with its next request instead.
+					const input = signal.aborted ? undefined : this.#toInput(claim.messages);
+					if (!input) {
+						claim.reject();
+						return returning(undefined);
+					}
+					const sentAt = performance.now();
+					let ack: CodexSteerAck | undefined;
+					this.#submitted = true;
+					try {
+						ack = await withTimeout(this.#socket.steer(responseId, input), STEER_ACK_TIMEOUT_MS);
+					} catch (error) {
+						logger.debug("Codex steering acknowledgement missing", {
+							responseId,
+							error: error instanceof Error ? error.message : String(error),
+						});
+					}
+					if (!ack) {
+						this.#uncertain = true;
+						claim.reject();
+						return returning(undefined);
+					}
+					if (!ack.accepted) {
+						logger.debug("Codex steering rejected", { responseId, code: ack.code, message: ack.message });
+						claim.reject();
+						return returning(undefined);
+					}
+					this.#accepted.push({ id: ack.id, items: input });
+					claim.accept();
+					logger.debug("Codex steering accepted", {
 						responseId,
-						error: error instanceof Error ? error.message : String(error),
+						steerId: ack.id,
+						prepareMs: Math.round(sentAt - claimedAt),
+						ackMs: Math.round(performance.now() - sentAt),
 					});
-				}
-				if (!ack) {
-					this.#uncertain = true;
-					claim.reject();
-					return;
-				}
-				if (!ack.accepted) {
-					logger.debug("Codex steering rejected", { responseId, code: ack.code, message: ack.message });
-					claim.reject();
-					return;
-				}
-				this.#accepted.push({ id: ack.id, items: input });
-				claim.accept();
-				logger.debug("Codex steering accepted", {
-					responseId,
-					steerId: ack.id,
-					prepareMs: Math.round(sentAt - claimedAt),
-					ackMs: Math.round(performance.now() - sentAt),
 				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		} catch (error) {
 			logger.warn("Codex steering pump failed", {
@@ -177,8 +182,11 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
  */
 export function toSteerInputItems(items: readonly InputItem[]): InputItem[] | undefined {
 	if (items.length === 0) return undefined;
-	for (const item of items) {
-		if (item.role !== "user" || (item.type != null && item.type !== "message")) return undefined;
+	{
+		const walked1 = first(items, (item): Returned<InputItem[] | undefined> | undefined => {
+			if (item.role !== "user" || (item.type != null && item.type !== "message")) return returning(undefined);
+		});
+		if (walked1) return walked1.value;
 	}
 	return [...items];
 }
@@ -209,13 +217,13 @@ export function planSteeredRequest(
 	if (!delta) return { kind: "discard" };
 	const rest: InputItem[] = [];
 	let next = 0;
-	for (const item of delta) {
+	each(delta, item => {
 		if (next < steering.length && steerItemKey(item) === steerItemKey(steering[next]!)) {
 			next++;
-			continue;
+			return;
 		}
 		rest.push(item);
-	}
+	});
 	if (next < steering.length) return { kind: "discard" };
 	if (rest.length === 0) return { kind: "attach" };
 	// Client-owned results (`*_output`) mean the server is waiting for them.

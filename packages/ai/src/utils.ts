@@ -4,6 +4,7 @@ import { isMalformedToolCallName, redactSensitiveCredentials } from "./providers
 export { normalizeToolCallId } from "./providers/transform-messages";
 import type { CacheRetention, OpenAIResponsesHistoryPayload, ProviderPayload, StreamOptions } from "./types";
 import { invalidToolCallArguments } from "./utils/tool-call-arguments";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type OpenAIResponsesReplayItem = ResponseInput[number];
 const NON_WHITESPACE_RE = /\S/;
@@ -21,8 +22,11 @@ export function getHeaderCaseInsensitive(
 ): string | undefined {
 	if (!headers) return undefined;
 	const normalizedName = headerName.toLowerCase();
-	for (const [key, value] of Object.entries(headers)) {
-		if (key.toLowerCase() === normalizedName) return value;
+	{
+		const walked = first(Object.entries(headers), ([key, value]): Returned<string | undefined> | undefined => {
+			if (key.toLowerCase() === normalizedName) return returning(value);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -116,21 +120,38 @@ export function stripOpenAIResponsesOutputOnlyStatusesForReplay<TItem extends { 
 	options: { keepItemStatus?: boolean } = {},
 ): TItem[] {
 	let sanitized: TItem[] | undefined;
-	for (let index = 0; index < items.length; index++) {
-		const item = items[index]!;
-		const rejectsOutputStatus =
-			item.type === "compaction" ||
-			item.type === "compaction_summary" ||
-			(!options.keepItemStatus &&
-				(item.type === "message" || item.type === "function_call" || item.type === "custom_tool_call"));
-		if (!rejectsOutputStatus || !Object.hasOwn(item, "status")) {
-			sanitized?.push(item);
-			continue;
-		}
-		if (!sanitized) sanitized = items.slice(0, index);
-		const withoutStatus = { ...item };
-		delete withoutStatus.status;
-		sanitized.push(withoutStatus);
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < items.length)) return BREAK;
+			const item = items[index]!;
+			const rejectsOutputStatus =
+				item.type === "compaction" ||
+				item.type === "compaction_summary" ||
+				(!options.keepItemStatus &&
+					(item.type === "message" || item.type === "function_call" || item.type === "custom_tool_call"));
+			if (!rejectsOutputStatus || !Object.hasOwn(item, "status")) {
+				sanitized?.push(item);
+				{
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
+			}
+			if (!sanitized) sanitized = items.slice(0, index);
+			const withoutStatus = { ...item };
+			delete withoutStatus.status;
+			sanitized.push(withoutStatus);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return sanitized ?? items;
 }
@@ -217,11 +238,22 @@ export function clampOpenAIResponsesImageDetailForReplay<
 >(items: TItem[], supportsImageDetailOriginal: boolean): TItem[] {
 	if (supportsImageDetailOriginal) return items;
 	let clamped: TItem[] | undefined;
-	for (let index = 0; index < items.length; index++) {
-		const item = items[index]!;
-		const clampedItem = clampReplayItemImageDetail(item, supportsImageDetailOriginal);
-		if (clampedItem !== item && !clamped) clamped = items.slice(0, index);
-		clamped?.push(clampedItem);
+	{
+		let cursor2 = 0;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < items.length)) return BREAK;
+			const item = items[index]!;
+			const clampedItem = clampReplayItemImageDetail(item, supportsImageDetailOriginal);
+			if (clampedItem !== item && !clamped) clamped = items.slice(0, index);
+			clamped?.push(clampedItem);
+
+			if (budget2 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return clamped ?? items;
 }
@@ -266,24 +298,35 @@ function collectOpenAIResponsesComputerLinkedReasoningItems(
 	if (requireLaterOutput) {
 		computerCallsWithLaterOutputs = new Set();
 		const laterComputerOutputCallIds = new Set<string>();
-		for (let index = items.length - 1; index >= 0; index--) {
-			const item = items[index]!;
-			if (item.type === "computer_call_output" && typeof item.call_id === "string") {
-				laterComputerOutputCallIds.add(item.call_id);
-			} else if (
-				item.type === "computer_call" &&
-				typeof item.id === "string" &&
-				typeof item.call_id === "string" &&
-				laterComputerOutputCallIds.has(item.call_id)
-			) {
-				computerCallsWithLaterOutputs.add(item);
-			}
+		{
+			let cursor3 = items.length - 1;
+			const spin3 = (index: number, budget3: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const item = items[index]!;
+				if (item.type === "computer_call_output" && typeof item.call_id === "string") {
+					laterComputerOutputCallIds.add(item.call_id);
+				} else if (
+					item.type === "computer_call" &&
+					typeof item.id === "string" &&
+					typeof item.call_id === "string" &&
+					laterComputerOutputCallIds.has(item.call_id)
+				) {
+					computerCallsWithLaterOutputs!.add(item);
+				}
+
+				if (budget3 === 0) {
+					cursor3 = index - 1;
+					return;
+				}
+				return spin3(index - 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 	}
 
 	const computerLinkedReasoningItems = new Set<Record<string, unknown>>();
 	const responseReasoningItems: Array<Record<string, unknown>> = [];
-	for (const item of items) {
+	each(items, item => {
 		if (isOpenAIResponsesClientInputBoundary(item)) {
 			responseReasoningItems.length = 0;
 		} else if (item.type === "reasoning") {
@@ -293,9 +336,11 @@ function collectOpenAIResponsesComputerLinkedReasoningItems(
 			typeof item.id === "string" &&
 			(!computerCallsWithLaterOutputs || computerCallsWithLaterOutputs.has(item))
 		) {
-			for (const reasoningItem of responseReasoningItems) computerLinkedReasoningItems.add(reasoningItem);
+			each(responseReasoningItems, reasoningItem => {
+				computerLinkedReasoningItems.add(reasoningItem);
+			});
 		}
-	}
+	});
 	return computerLinkedReasoningItems;
 }
 
@@ -334,13 +379,15 @@ function collectOpenAIResponsesReasoningItemsWithSurvivingOutputIds(
 	let hasSurvivingOutputId = false;
 	const finishResponse = (): void => {
 		if (hasSurvivingOutputId) {
-			for (const reasoningItem of responseReasoningItems) retainedReasoningItems.add(reasoningItem);
+			each(responseReasoningItems, reasoningItem => {
+				retainedReasoningItems.add(reasoningItem);
+			});
 		}
 		responseReasoningItems = [];
 		hasSurvivingOutputId = false;
 	};
 
-	for (const item of items) {
+	each(items, item => {
 		if (isOpenAIResponsesClientInputBoundary(item)) {
 			finishResponse();
 		} else if (item.type === "reasoning") {
@@ -348,7 +395,7 @@ function collectOpenAIResponsesReasoningItemsWithSurvivingOutputIds(
 		} else if (item.type !== "computer_call" && typeof item.id === "string") {
 			hasSurvivingOutputId = true;
 		}
-	}
+	});
 	finishResponse();
 	return retainedReasoningItems;
 }
@@ -363,16 +410,33 @@ function stripReasoningItemIds(
 ): ResponseInput {
 	const records = items as unknown as Array<Record<string, unknown>>;
 	let sanitized: ResponseInput | undefined;
-	for (let index = 0; index < items.length; index++) {
-		const item = items[index]!;
-		const record = records[index]!;
-		if (item.type !== "reasoning" || !shouldStrip(item, record)) {
-			sanitized?.push(item);
-			continue;
-		}
-		if (!sanitized) sanitized = items.slice(0, index);
-		const { id: _id, ...withoutId } = record;
-		sanitized.push(withoutId as unknown as ResponseInput[number]);
+	{
+		let cursor4 = 0;
+		const spin4 = (index: number, budget4: number): Break | undefined => {
+			if (!(index < items.length)) return BREAK;
+			const item = items[index]!;
+			const record = records[index]!;
+			if (item.type !== "reasoning" || !shouldStrip(item, record)) {
+				sanitized?.push(item);
+				{
+					if (budget4 === 0) {
+						cursor4 = index + 1;
+						return;
+					}
+					return spin4(index + 1, budget4 - 1);
+				}
+			}
+			if (!sanitized) sanitized = items.slice(0, index);
+			const { id: _id, ...withoutId } = record;
+			sanitized.push(withoutId as unknown as ResponseInput[number]);
+
+			if (budget4 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 	return sanitized ?? items;
 }
@@ -429,14 +493,14 @@ export function sanitizeOpenAIResponsesAssistantHistoryItemsForReplay(
 	let hasReplayableAssistantOutput = false;
 	let hasEmptyAssistantMessage = false;
 
-	for (const item of sanitized) {
-		if (item.type === "reasoning") continue;
+	each(sanitized, item => {
+		if (item.type === "reasoning") return;
 		if (isEmptyAssistantMessage(item)) {
 			hasEmptyAssistantMessage = true;
-			continue;
+			return;
 		}
 		hasReplayableAssistantOutput = true;
-	}
+	});
 
 	if (!hasReplayableAssistantOutput) return undefined;
 	if (!hasEmptyAssistantMessage) return sanitized;
@@ -446,9 +510,13 @@ export function sanitizeOpenAIResponsesAssistantHistoryItemsForReplay(
 function isEmptyAssistantMessage(item: OpenAIResponsesReplayItem): boolean {
 	if (item.type !== "message" || item.role !== "assistant") return false;
 	if (typeof item.content === "string") return !NON_WHITESPACE_RE.test(item.content);
-	for (const part of item.content) {
-		if (part.type === "output_text" && NON_WHITESPACE_RE.test(part.text)) return false;
-		if (part.type === "refusal" && NON_WHITESPACE_RE.test(part.refusal)) return false;
+	{
+		const content = item.content;
+		const walked1 = first<(typeof content)[number], Returned<boolean>>(content, part => {
+			if (part.type === "output_text" && NON_WHITESPACE_RE.test(part.text)) return returning(false);
+			if (part.type === "refusal" && NON_WHITESPACE_RE.test(part.refusal)) return returning(false);
+		});
+		if (walked1) return walked1.value;
 	}
 	return true;
 }
@@ -467,27 +535,27 @@ function dropEmptyAssistantMessagesForReplay(items: ResponseInput): ResponseInpu
 		kept.push(...pendingReasoning);
 		pendingReasoning = [];
 	};
-	for (const item of items) {
+	each(items, item => {
 		if (isOpenAIResponsesClientInputBoundary(item as unknown as Record<string, unknown>)) {
 			pendingReasoning = [];
 			removedAssistantMessage = false;
 			kept.push(item);
-			continue;
+			return;
 		}
 		if (item.type === "reasoning") {
 			if (removedAssistantMessage) pendingReasoning = [];
 			removedAssistantMessage = false;
 			pendingReasoning.push(item);
-			continue;
+			return;
 		}
 		if (isEmptyAssistantMessage(item)) {
 			removedAssistantMessage = true;
-			continue;
+			return;
 		}
 		flushReasoning();
 		removedAssistantMessage = false;
 		kept.push(item);
-	}
+	});
 	return kept;
 }
 
@@ -497,31 +565,32 @@ function dropEmptyAssistantMessagesForReplay(items: ResponseInput): ResponseInpu
 export function sanitizeOpenAIResponsesAssistantFallbackItemsForReplay(items: ResponseInput): ResponseInput {
 	const sanitized: ResponseInput = [];
 
-	for (const item of items) {
-		if (item.type === "reasoning") continue;
+	each(items, item => {
+		if (item.type === "reasoning") return;
 		if (item.type !== "message" || item.role !== "assistant") {
 			sanitized.push(item);
-			continue;
+			return;
 		}
 
 		let hasVisibleText = false;
 		if (typeof item.content === "string") {
 			hasVisibleText = NON_WHITESPACE_RE.test(item.content);
 		} else {
-			for (const part of item.content) {
+			const content = item.content;
+			first<(typeof content)[number], Break>(content, part => {
 				if (part.type === "output_text" && NON_WHITESPACE_RE.test(part.text)) {
 					hasVisibleText = true;
-					break;
+					return BREAK;
 				}
 				if (part.type === "refusal" && NON_WHITESPACE_RE.test(part.refusal)) {
 					hasVisibleText = true;
-					break;
+					return BREAK;
 				}
-			}
+			});
 		}
 
 		if (hasVisibleText) sanitized.push(item);
-	}
+	});
 
 	return sanitized;
 }
@@ -583,17 +652,17 @@ export function dropMalformedOpenAIResponsesToolCalls<
 	T extends { type?: unknown; call_id?: unknown; name?: unknown; role?: unknown },
 >(items: readonly T[]): T[] {
 	let hasMalformed = false;
-	for (const item of items) {
+	first(items, item => {
 		if (isMalformedOpenAIResponsesToolCall(item)) {
 			hasMalformed = true;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	if (!hasMalformed) return items as T[];
 
 	const dropQueues = new Map<string, boolean[]>();
 	const kept: T[] = [];
-	for (const item of items) {
+	each(items, item => {
 		const callKind = malformedResponsesCallKind(item.type);
 		if (callKind) {
 			const malformed = isMalformedOpenAIResponsesToolCall(item);
@@ -604,9 +673,9 @@ export function dropMalformedOpenAIResponsesToolCalls<
 				if (queue) queue.push(malformed);
 				else dropQueues.set(key, [malformed]);
 			}
-			if (malformed) continue;
+			if (malformed) return;
 			kept.push(item);
-			continue;
+			return;
 		}
 
 		const outputKind = malformedResponsesOutputKind(item.type);
@@ -618,16 +687,16 @@ export function dropMalformedOpenAIResponsesToolCalls<
 				if (queue && queue.length > 0) {
 					const drop = queue.shift() === true;
 					if (queue.length === 0) dropQueues.delete(key);
-					if (drop) continue;
+					if (drop) return;
 				}
 			}
 			kept.push(item);
-			continue;
+			return;
 		}
 
 		if (breaksMalformedResponsesPairingWindow(item)) dropQueues.clear();
 		kept.push(item);
-	}
+	});
 	return kept;
 }
 
@@ -802,15 +871,28 @@ export function syncOpenAIResponsesHistoryTexts(
 		return undefined;
 	}
 	let targetCount = 0;
-	for (const item of providerPayload.items) {
-		if ((item as { type?: unknown }).type !== "message") continue;
-		const content = (item as { content?: unknown }).content;
-		if (!Array.isArray(content)) return undefined;
-		for (const part of content) {
-			const outputText = part as { type?: unknown; text?: unknown };
-			if (outputText.type !== "output_text" || typeof outputText.text !== "string") return undefined;
-			targetCount += 1;
-		}
+	{
+		const walked3 = first(
+			providerPayload.items,
+			(item): Returned<OpenAIResponsesHistoryPayload | undefined> | undefined => {
+				if ((item as { type?: unknown }).type !== "message") return;
+				const content = (item as { content?: unknown }).content;
+				if (!Array.isArray(content)) return returning(undefined);
+				{
+					const walked2 = first(
+						content,
+						(part): Returned<OpenAIResponsesHistoryPayload | undefined> | undefined => {
+							const outputText = part as { type?: unknown; text?: unknown };
+							if (outputText.type !== "output_text" || typeof outputText.text !== "string")
+								return returning(undefined);
+							targetCount += 1;
+						},
+					);
+					if (walked2) return walked2;
+				}
+			},
+		);
+		if (walked3) return walked3.value;
 	}
 	if (targetCount !== texts.length) return undefined;
 	let changed = false;

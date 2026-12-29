@@ -25,6 +25,7 @@ import {
 	type StoredOAuthRefreshOptions,
 	type StoredOAuthRefreshResult,
 } from "./types";
+import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Refresh OAuth access tokens this many ms before their stated expiry unless the
@@ -209,9 +210,9 @@ export class OAuthRefresher {
 
 	#rememberMint(provider: string, id: number, credential: OAuthCredentials): void {
 		const now = Date.now();
-		for (const [cachedId, mint] of this.#recentMints) {
+		each(this.#recentMints, ([cachedId, mint]) => {
 			if (now - mint.at >= OAUTH_REMINT_COOLDOWN_MS) this.#recentMints.delete(cachedId);
-		}
+		});
 		this.#recentMints.set(id, { provider, access: credential.access, at: now });
 	}
 
@@ -255,14 +256,23 @@ export class OAuthRefresher {
 		holder: CredentialRefreshLeaseHolder,
 	): Promise<boolean> {
 		const deadline = Date.now() + OAUTH_REFRESH_PERSIST_TIMEOUT_MS;
-		for (let attempt = 0; ; attempt++) {
-			try {
-				return leaseStore.handBackCredentialRefreshLease?.(credentialId, owner, holder) ?? false;
-			} catch (error) {
-				if (!isSqliteBusyError(error)) throw error;
-				if (Date.now() >= deadline) return false;
-			}
-			await Bun.sleep(Math.min(OAUTH_REFRESH_PERSIST_RETRY_MAX_MS, OAUTH_REFRESH_LEASE_POLL_MS * 2 ** attempt));
+		{
+			let attempt = 0;
+			return (
+				await unfoldAsync(async (): Promise<Returned<boolean> | undefined> => {
+					try {
+						return returning(leaseStore.handBackCredentialRefreshLease?.(credentialId, owner, holder) ?? false);
+					} catch (error) {
+						if (!isSqliteBusyError(error)) throw error;
+						if (Date.now() >= deadline) return returning(false);
+					}
+					await Bun.sleep(
+						Math.min(OAUTH_REFRESH_PERSIST_RETRY_MAX_MS, OAUTH_REFRESH_LEASE_POLL_MS * 2 ** attempt),
+					);
+
+					attempt++;
+				})
+			).value;
 		}
 	}
 
@@ -312,81 +322,95 @@ export class OAuthRefresher {
 	): Promise<boolean> {
 		const deadline = Date.now() + OAUTH_REFRESH_PERSIST_TIMEOUT_MS;
 		let refused = false;
-		for (let attempt = 0; ; attempt++) {
-			if (attempt > 0 && Date.now() >= deadline) {
-				if (refused) {
-					logger.warn("OAuth exchanged token not saved before the save deadline", fingerprints);
-					return false;
-				}
-				throw new AIError.ConfigurationError("OAuth exchanged token could not be saved: store stayed busy");
-			}
-			let renewed = true;
-			try {
-				if (lease) {
-					renewed = lease.store.renewCredentialRefreshLease(
-						credentialId,
-						lease.owner,
-						Date.now() + OAUTH_REFRESH_LEASE_TTL_MS,
-					);
-					// An expired lease no peer took is still ours: re-acquire it rather
-					// than fail the fence and drop a token the provider already minted.
-					if (!renewed) {
-						renewed = lease.store.tryAcquireCredentialRefreshLease(
-							credentialId,
-							lease.owner,
-							Date.now() + OAUTH_REFRESH_LEASE_TTL_MS,
-						);
+		{
+			let attempt = 0;
+			return (
+				await unfoldAsync(async (): Promise<Returned<boolean> | undefined> => {
+					if (attempt > 0 && Date.now() >= deadline) {
+						if (refused) {
+							logger.warn("OAuth exchanged token not saved before the save deadline", fingerprints);
+							return returning(false);
+						}
+						throw new AIError.ConfigurationError("OAuth exchanged token could not be saved: store stayed busy");
 					}
-				}
-				const saved =
-					this.#deps.store.tryUpdateAuthCredentialIfMatches?.(
-						credentialId,
-						expectedData,
-						credential,
-						lease ? { owner: lease.owner, nowMs: Date.now() } : undefined,
-					) ?? false;
-				if (saved) return true;
-				// A peer that saved first changed the row; otherwise no peer can hold a
-				// usable successor of the spent token, so wait for the lease instead.
-				const stored = this.#deps.store.listAuthCredentials(provider).find(entry => entry.id === credentialId);
-				if (!stored || serializeCredential(provider, stored.credential)?.data !== expectedData) {
-					logger.warn("OAuth exchanged token not saved", { ...fingerprints, leaseHeld: renewed });
-					return false;
-				}
-				if (!lease) {
-					logger.warn("OAuth exchanged token save refused without a refresh lease", {
-						...fingerprints,
-						leaseHeld: false,
-					});
-					return false;
-				}
-				const holder = lease.store.getCredentialRefreshLeaseHolder?.(credentialId);
-				if (holder?.owner === lease.owner && holder.expiresAtMs > Date.now()) {
-					// Our own lease is still live right now and the row still matches
-					// what we read, so lease contention did not cause the refusal;
-					// retrying while holding our own lease cannot succeed.
-					logger.warn("OAuth exchanged token save refused under our own live lease", {
-						...fingerprints,
-						leaseHeld: true,
-					});
-					return false;
-				}
-				if (!refused) {
-					logger.warn("OAuth exchanged token save refused while a peer holds the lease; retrying", {
-						...fingerprints,
-						leaseHeld: renewed,
-					});
-				}
-				refused = true;
-			} catch (error) {
-				if (!isSqliteBusyError(error)) {
-					logger.error("OAuth exchanged token could not be saved", { ...fingerprints, error: String(error) });
-					throw error;
-				}
-				refused = false;
-				logger.warn("OAuth exchanged token save hit a busy store; retrying", { ...fingerprints, attempt });
-			}
-			await Bun.sleep(Math.min(OAUTH_REFRESH_PERSIST_RETRY_MAX_MS, OAUTH_REFRESH_LEASE_POLL_MS * 2 ** attempt));
+					let renewed = true;
+					try {
+						if (lease) {
+							renewed = lease.store.renewCredentialRefreshLease(
+								credentialId,
+								lease.owner,
+								Date.now() + OAUTH_REFRESH_LEASE_TTL_MS,
+							);
+							// An expired lease no peer took is still ours: re-acquire it rather
+							// than fail the fence and drop a token the provider already minted.
+							if (!renewed) {
+								renewed = lease.store.tryAcquireCredentialRefreshLease(
+									credentialId,
+									lease.owner,
+									Date.now() + OAUTH_REFRESH_LEASE_TTL_MS,
+								);
+							}
+						}
+						const saved =
+							this.#deps.store.tryUpdateAuthCredentialIfMatches?.(
+								credentialId,
+								expectedData,
+								credential,
+								lease ? { owner: lease.owner, nowMs: Date.now() } : undefined,
+							) ?? false;
+						if (saved) return returning(true);
+						// A peer that saved first changed the row; otherwise no peer can hold a
+						// usable successor of the spent token, so wait for the lease instead.
+						const stored = this.#deps.store
+							.listAuthCredentials(provider)
+							.find(entry => entry.id === credentialId);
+						if (!stored || serializeCredential(provider, stored.credential)?.data !== expectedData) {
+							logger.warn("OAuth exchanged token not saved", { ...fingerprints, leaseHeld: renewed });
+							return returning(false);
+						}
+						if (!lease) {
+							logger.warn("OAuth exchanged token save refused without a refresh lease", {
+								...fingerprints,
+								leaseHeld: false,
+							});
+							return returning(false);
+						}
+						const holder = lease.store.getCredentialRefreshLeaseHolder?.(credentialId);
+						if (holder?.owner === lease.owner && holder.expiresAtMs > Date.now()) {
+							// Our own lease is still live right now and the row still matches
+							// what we read, so lease contention did not cause the refusal;
+							// retrying while holding our own lease cannot succeed.
+							logger.warn("OAuth exchanged token save refused under our own live lease", {
+								...fingerprints,
+								leaseHeld: true,
+							});
+							return returning(false);
+						}
+						if (!refused) {
+							logger.warn("OAuth exchanged token save refused while a peer holds the lease; retrying", {
+								...fingerprints,
+								leaseHeld: renewed,
+							});
+						}
+						refused = true;
+					} catch (error) {
+						if (!isSqliteBusyError(error)) {
+							logger.error("OAuth exchanged token could not be saved", {
+								...fingerprints,
+								error: String(error),
+							});
+							throw error;
+						}
+						refused = false;
+						logger.warn("OAuth exchanged token save hit a busy store; retrying", { ...fingerprints, attempt });
+					}
+					await Bun.sleep(
+						Math.min(OAUTH_REFRESH_PERSIST_RETRY_MAX_MS, OAUTH_REFRESH_LEASE_POLL_MS * 2 ** attempt),
+					);
+
+					attempt++;
+				})
+			).value;
 		}
 	}
 
@@ -436,7 +460,10 @@ export class OAuthRefresher {
 	async #drainRefreshes(): Promise<void> {
 		this.#shuttingDown = true;
 		// Work tracked while draining (a lease hand-back a returning caller left behind) is waited for too.
-		while (this.#pendingRefreshes.size > 0) await Promise.allSettled(this.#pendingRefreshes);
+		await unfoldAsync(async () => {
+			if (!(this.#pendingRefreshes.size > 0)) return BREAK;
+			await Promise.allSettled(this.#pendingRefreshes);
+		});
 	}
 
 	/**
@@ -529,7 +556,7 @@ export class OAuthRefresher {
 	): Promise<StoredOAuthRefreshResult<T>> {
 		const refreshSkewMs = options.refreshSkewMs ?? oauthRefreshSkewMs(provider);
 		const store = this.#deps.store;
-		let target: RefreshTarget<T>;
+		let target!: RefreshTarget<T>;
 		let leaseStore: CredentialRefreshLeaseStore | undefined;
 		const owner = crypto.randomUUID();
 		let leasedCredentialId: number | undefined;
@@ -538,119 +565,132 @@ export class OAuthRefresher {
 		// Waiting on a peer's lease counts against the same budget as the exchange.
 		const waitDeadline = Date.now() + budgetMs;
 
-		while (true) {
-			if (this.#shuttingDown) throw new AIError.AbortError("OAuth refresh stopped during shutdown");
-			if (options.signal?.aborted) throw new AIError.AbortError("OAuth refresh ownership aborted by caller");
-			target = this.#refreshTarget(provider, options, refreshSkewMs);
-			if ("settled" in target) return target.settled;
-			const { row, current } = target;
-			leaseStore = hasRefreshLeases(store, row.id) ? store : undefined;
-			if (!leaseStore) break;
-			// A caller whose budget ran out must not start an exchange it will not wait for.
-			if (Date.now() >= waitDeadline) return this.#budgetExceeded(provider, options, current);
-			// This process already had this refresh token rejected after taking over
-			// a stalled refresher, which may still save its successor: wait for that
-			// save instead of replaying the token at the provider.
-			const stalled = this.#stalledRefreshes.get(row.id);
-			if (stalled) {
-				const stalledMs = stalled.until - Date.now();
-				if (stalled.refresh === current.refresh && stalledMs > 0) {
-					await raceSignal(
-						Bun.sleep(Math.min(stalledMs, waitDeadline - Date.now(), OAUTH_REFRESH_LEASE_WAIT_MAX_MS)),
-						options.signal,
-						"OAuth refresh wait for a stalled refresher aborted by caller",
-					);
-					continue;
-				}
-				this.#stalledRefreshes.delete(row.id);
-			}
-			// A lease row still naming another owner means that owner stalled or died
-			// holding it. It may have spent the stored refresh token already and still
-			// be retrying the save of its successor, so remember it: a rejection of
-			// that token is then not proof the login is dead.
-			const priorHolder = leaseStore.getCredentialRefreshLeaseHolder?.(row.id);
-			if (leaseStore.tryAcquireCredentialRefreshLease(row.id, owner, Date.now() + OAUTH_REFRESH_LEASE_TTL_MS)) {
-				leasedCredentialId = row.id;
-				if (
-					priorHolder &&
-					priorHolder.owner !== owner &&
-					Date.now() - priorHolder.expiresAtMs < OAUTH_REFRESH_STALLED_OWNER_MS
-				) {
-					takenOverFrom = priorHolder;
-				}
-				break;
-			}
-			const leaseExpiresAt = leaseStore.getCredentialRefreshLeaseExpiresAt(row.id);
-			const waitMs =
-				leaseExpiresAt === undefined
-					? OAUTH_REFRESH_LEASE_POLL_MS
-					: Math.min(
-							Math.max(leaseExpiresAt - Date.now(), OAUTH_REFRESH_LEASE_POLL_MS),
-							OAUTH_REFRESH_LEASE_WAIT_MAX_MS,
-						);
-			const remainingMs = waitDeadline - Date.now();
-			if (remainingMs <= 0) return this.#budgetExceeded(provider, options, current);
-			await raceSignal(
-				Bun.sleep(Math.min(waitMs, remainingMs)),
-				options.signal,
-				"OAuth refresh ownership wait aborted by caller",
-			);
-		}
-
-		try {
-			if (leasedCredentialId !== undefined) {
-				// A peer may have just rotated the row. Re-check the row we actually leased.
-				target = this.#refreshTarget(provider, options, refreshSkewMs, leasedCredentialId);
-				if ("settled" in target) return target.settled;
-			}
-			const { row, current } = target;
-			// Arm the drain first: once exit has begun, arming it sets `#shuttingDown`, so a
-			// refresh that starts then stops here instead of spending a token nobody saves.
-			this.#armShutdownDrain();
-			if (this.#shuttingDown || options.signal?.aborted) {
-				throw new AIError.AbortError("OAuth refresh stopped before token exchange");
-			}
-			const serialized = serializeCredential(provider, row.credential);
-			if (!serialized) return { credential: current, refreshed: false, removed: false };
-			// Acquiring the lease can block on SQLite past the deadline; do not start an exchange nobody waits for.
-			if (Date.now() >= waitDeadline) return this.#budgetExceeded(provider, options, current);
-
-			// The budget only stops this caller waiting. The exchange keeps the lease
-			// and persists whatever the provider returns: a provider that rotates the
-			// refresh token on every grant has already invalidated the stored one.
-			const exchange = this.#track(
-				this.#exchangeLeased(
-					provider,
-					options,
-					row,
-					current,
-					serialized.data,
-					leaseStore,
-					leasedCredentialId,
-					owner,
-					takenOverFrom,
-				),
-			);
-			// Lease release now belongs to the exchange.
-			leasedCredentialId = undefined;
-			const budget = Promise.withResolvers<"timeout">();
-			const budgetTimer = setTimeout(() => budget.resolve("timeout"), Math.max(waitDeadline - Date.now(), 0));
-			let outcome: LeasedExchangeOutcome<T> | "timeout";
+		// Called from the step that settles ownership, so the exchange starts in the turn that read the row.
+		const exchangeOwned = async (): Promise<StoredOAuthRefreshResult<T>> => {
 			try {
-				outcome = await Promise.race([exchange, budget.promise]);
+				if (leasedCredentialId !== undefined) {
+					// A peer may have just rotated the row. Re-check the row we actually leased.
+					target = this.#refreshTarget(provider, options, refreshSkewMs, leasedCredentialId);
+					if ("settled" in target) return target.settled;
+				}
+				// Settled targets already returned; the closure hides that from narrowing.
+				if ("settled" in target) return target.settled;
+				const { row, current } = target;
+				// Arm the drain first: once exit has begun, arming it sets `#shuttingDown`, so a
+				// refresh that starts then stops here instead of spending a token nobody saves.
+				this.#armShutdownDrain();
+				if (this.#shuttingDown || options.signal?.aborted) {
+					throw new AIError.AbortError("OAuth refresh stopped before token exchange");
+				}
+				const serialized = serializeCredential(provider, row.credential);
+				if (!serialized) return { credential: current, refreshed: false, removed: false };
+				// Acquiring the lease can block on SQLite past the deadline; do not start an exchange nobody waits for.
+				if (Date.now() >= waitDeadline) return this.#budgetExceeded(provider, options, current);
+
+				// The budget only stops this caller waiting. The exchange keeps the lease
+				// and persists whatever the provider returns: a provider that rotates the
+				// refresh token on every grant has already invalidated the stored one.
+				const exchange = this.#track(
+					this.#exchangeLeased(
+						provider,
+						options,
+						row,
+						current,
+						serialized.data,
+						leaseStore,
+						leasedCredentialId,
+						owner,
+						takenOverFrom,
+					),
+				);
+				// Lease release now belongs to the exchange.
+				leasedCredentialId = undefined;
+				const budget = Promise.withResolvers<"timeout">();
+				const budgetTimer = setTimeout(() => budget.resolve("timeout"), Math.max(waitDeadline - Date.now(), 0));
+				let outcome: LeasedExchangeOutcome<T> | "timeout";
+				try {
+					outcome = await Promise.race([exchange, budget.promise]);
+				} finally {
+					clearTimeout(budgetTimer);
+				}
+				if (outcome === "timeout") return this.#budgetExceeded(provider, options, current);
+				if ("result" in outcome) return outcome.result;
+				return this.#refreshFailed(options, current, outcome.failure);
 			} finally {
-				clearTimeout(budgetTimer);
+				if (leasedCredentialId !== undefined && leaseStore) {
+					// A hand-back retries a busy store for the save window; the caller, which is
+					// leaving with its budget spent or its signal aborted, does not wait for it.
+					void this.#track(this.#leaveLease(leaseStore, leasedCredentialId, owner, takenOverFrom));
+				}
 			}
-			if (outcome === "timeout") return this.#budgetExceeded(provider, options, current);
-			if ("result" in outcome) return outcome.result;
-			return this.#refreshFailed(options, current, outcome.failure);
-		} finally {
-			if (leasedCredentialId !== undefined && leaseStore) {
-				// A hand-back retries a busy store for the save window; the caller, which is
-				// leaving with its budget spent or its signal aborted, does not wait for it.
-				void this.#track(this.#leaveLease(leaseStore, leasedCredentialId, owner, takenOverFrom));
-			}
-		}
+		};
+
+		return (
+			await unfoldAsync(
+				async (): Promise<
+					Returned<StoredOAuthRefreshResult<T> | Promise<StoredOAuthRefreshResult<T>>> | undefined
+				> => {
+					if (this.#shuttingDown) throw new AIError.AbortError("OAuth refresh stopped during shutdown");
+					if (options.signal?.aborted) throw new AIError.AbortError("OAuth refresh ownership aborted by caller");
+					target = this.#refreshTarget(provider, options, refreshSkewMs);
+					if ("settled" in target) return returning(target.settled);
+					const { row, current } = target;
+					leaseStore = hasRefreshLeases(store, row.id) ? store : undefined;
+					if (!leaseStore) return returning(exchangeOwned());
+					// A caller whose budget ran out must not start an exchange it will not wait for.
+					if (Date.now() >= waitDeadline) return returning(this.#budgetExceeded(provider, options, current));
+					// This process already had this refresh token rejected after taking over
+					// a stalled refresher, which may still save its successor: wait for that
+					// save instead of replaying the token at the provider.
+					const stalled = this.#stalledRefreshes.get(row.id);
+					if (stalled) {
+						const stalledMs = stalled.until - Date.now();
+						if (stalled.refresh === current.refresh && stalledMs > 0) {
+							await raceSignal(
+								Bun.sleep(Math.min(stalledMs, waitDeadline - Date.now(), OAUTH_REFRESH_LEASE_WAIT_MAX_MS)),
+								options.signal,
+								"OAuth refresh wait for a stalled refresher aborted by caller",
+							);
+							return;
+						}
+						this.#stalledRefreshes.delete(row.id);
+					}
+					// A lease row still naming another owner means that owner stalled or died
+					// holding it. It may have spent the stored refresh token already and still
+					// be retrying the save of its successor, so remember it: a rejection of
+					// that token is then not proof the login is dead.
+					const priorHolder = leaseStore.getCredentialRefreshLeaseHolder?.(row.id);
+					if (
+						leaseStore.tryAcquireCredentialRefreshLease(row.id, owner, Date.now() + OAUTH_REFRESH_LEASE_TTL_MS)
+					) {
+						leasedCredentialId = row.id;
+						if (
+							priorHolder &&
+							priorHolder.owner !== owner &&
+							Date.now() - priorHolder.expiresAtMs < OAUTH_REFRESH_STALLED_OWNER_MS
+						) {
+							takenOverFrom = priorHolder;
+						}
+						return returning(exchangeOwned());
+					}
+					const leaseExpiresAt = leaseStore.getCredentialRefreshLeaseExpiresAt(row.id);
+					const waitMs =
+						leaseExpiresAt === undefined
+							? OAUTH_REFRESH_LEASE_POLL_MS
+							: Math.min(
+									Math.max(leaseExpiresAt - Date.now(), OAUTH_REFRESH_LEASE_POLL_MS),
+									OAUTH_REFRESH_LEASE_WAIT_MAX_MS,
+								);
+					const remainingMs = waitDeadline - Date.now();
+					if (remainingMs <= 0) return returning(this.#budgetExceeded(provider, options, current));
+					await raceSignal(
+						Bun.sleep(Math.min(waitMs, remainingMs)),
+						options.signal,
+						"OAuth refresh ownership wait aborted by caller",
+					);
+				},
+			)
+		).value;
 	}
 
 	/** The caller's budget ran out: report the timeout through the caller's failure policy. */
@@ -710,37 +750,43 @@ export class OAuthRefresher {
 							// Renew every interval; after a busy store, retry almost at once,
 							// since another full interval would outlive the lease.
 							let delayMs = OAUTH_REFRESH_LEASE_RENEW_MS;
-							while (!leaseRenewalStop.signal.aborted) {
-								// Stopping cancels the wait, so a finished exchange leaves no renewal
-								// timer behind to hold the process open for up to an interval.
-								await scheduler.wait(delayMs, { signal: leaseRenewalStop.signal }).catch(() => undefined);
-								if (leaseRenewalStop.signal.aborted) return;
-								let renewed: boolean;
-								try {
-									renewed = leaseStore.renewCredentialRefreshLease(
-										leasedCredentialId,
-										owner,
-										Date.now() + OAUTH_REFRESH_LEASE_TTL_MS,
-									);
-									// An expired lease no peer took is still ours.
-									if (!renewed) {
-										renewed = leaseStore.tryAcquireCredentialRefreshLease(
+							{
+								const walked1 = await unfoldAsync(async () => {
+									if (leaseRenewalStop.signal.aborted) return BREAK;
+									// Stopping cancels the wait, so a finished exchange leaves no renewal
+									// timer behind to hold the process open for up to an interval.
+									await scheduler.wait(delayMs, { signal: leaseRenewalStop.signal }).catch(() => undefined);
+									if (leaseRenewalStop.signal.aborted) return returning(undefined);
+									let renewed: boolean;
+									try {
+										renewed = leaseStore.renewCredentialRefreshLease(
 											leasedCredentialId,
 											owner,
 											Date.now() + OAUTH_REFRESH_LEASE_TTL_MS,
 										);
+										// An expired lease no peer took is still ours.
+										if (!renewed) {
+											renewed = leaseStore.tryAcquireCredentialRefreshLease(
+												leasedCredentialId,
+												owner,
+												Date.now() + OAUTH_REFRESH_LEASE_TTL_MS,
+											);
+										}
+									} catch (error) {
+										// A busy store only delays this renewal; ownership is lost
+										// only once another owner holds the lease row.
+										if (!isSqliteBusyError(error)) throw error;
+										delayMs = OAUTH_REFRESH_LEASE_POLL_MS;
+										return;
 									}
-								} catch (error) {
-									// A busy store only delays this renewal; ownership is lost
-									// only once another owner holds the lease row.
-									if (!isSqliteBusyError(error)) throw error;
-									delayMs = OAUTH_REFRESH_LEASE_POLL_MS;
-									continue;
-								}
-								delayMs = OAUTH_REFRESH_LEASE_RENEW_MS;
-								if (!renewed) {
-									throw new AIError.ConfigurationError("OAuth refresh ownership was lost before persistence");
-								}
+									delayMs = OAUTH_REFRESH_LEASE_RENEW_MS;
+									if (!renewed) {
+										throw new AIError.ConfigurationError(
+											"OAuth refresh ownership was lost before persistence",
+										);
+									}
+								});
+								if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 							}
 						})().catch(error => {
 							leaseRenewalError = error;
@@ -1258,10 +1304,14 @@ export class OAuthRefresher {
 		reason?: OAuthRefreshReason,
 		rejectedAccess?: string,
 	): Promise<AuthCredentialSnapshotEntry> {
-		for (const provider of this.#deps.pool.providers()) {
+		// Found synchronously, so the refresh starts in the calling turn.
+		const found = first(this.#deps.pool.providers(), provider => {
 			const entries = this.#deps.pool.entries(provider);
 			const index = entries.findIndex(entry => entry.id === id);
-			if (index === -1) continue;
+			return index === -1 ? undefined : { provider, entries, index };
+		});
+		if (found) {
+			const { provider, entries, index } = found;
 			const target = entries[index];
 			if (target.credential.type !== "oauth") {
 				throw new AIError.ValidationError(

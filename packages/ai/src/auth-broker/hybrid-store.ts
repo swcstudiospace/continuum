@@ -39,6 +39,7 @@ import type { OAuthCredentials } from "../registry/oauth/types";
 import type { Provider } from "../types";
 import type { ClientUsageIdentity, ObservedUsageEntry, UsageReport } from "../usage";
 import { AuthBrokerUnservedProviderError, type RemoteAuthCredentialStore } from "./remote-store";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Providers whose logins never reach the broker: their refresh token is bound to a key that stays on this machine. */
 const DEVICE_BOUND_PROVIDERS: readonly string[] = authProviders()
@@ -119,13 +120,17 @@ export class HybridAuthCredentialStore implements AuthCredentialStore, Credentia
 			const { providers, credentials } = this.#local.readBrokerLocalSnapshot(DEVICE_BOUND_PROVIDERS);
 			this.#routes = providers;
 			const rows = this.#broker.listAuthCredentials().filter(row => !providers.has(row.provider));
-			for (const row of credentials) rows.push(toHybridRow(row));
+			each(credentials, row => {
+				rows.push(toHybridRow(row));
+			});
 			return rows;
 		}
 		const rows = this.#broker.listAuthCredentials().filter(row => !this.#localProviders.has(row.provider));
-		for (const local of this.#localProviders) {
-			for (const row of this.#local.listAuthCredentials(local)) rows.push(toHybridRow(row));
-		}
+		each(this.#localProviders, local => {
+			each(this.#local.listAuthCredentials(local), row => {
+				rows.push(toHybridRow(row));
+			});
+		});
 		return rows;
 	}
 
@@ -140,9 +145,11 @@ export class HybridAuthCredentialStore implements AuthCredentialStore, Credentia
 		const broker = await this.#broker.listDisabledCredentials(provider, signal);
 		if (provider !== undefined) return broker;
 		const summaries = broker.filter(summary => !this.#localProviders.has(summary.provider));
-		for (const local of this.#localProviders) {
-			for (const summary of await this.#local.listDisabledCredentials(local)) summaries.push(toHybridRow(summary));
-		}
+		await eachAsync(this.#localProviders, async local => {
+			each(await this.#local.listDisabledCredentials(local), summary => {
+				summaries.push(toHybridRow(summary));
+			});
+		});
 		return summaries;
 	}
 
@@ -327,7 +334,9 @@ export class HybridAuthCredentialStore implements AuthCredentialStore, Credentia
 		const blocks = this.#broker.listCredentialBlocks(credentialIds.filter(id => !isLocalId(id)));
 		const localIds = credentialIds.filter(isLocalId).map(id => -id);
 		if (localIds.length > 0) {
-			for (const block of this.#local.listCredentialBlocks(localIds)) blocks.push(toHybridBlock(block));
+			each(this.#local.listCredentialBlocks(localIds), block => {
+				blocks.push(toHybridBlock(block));
+			});
 		}
 		return blocks;
 	}

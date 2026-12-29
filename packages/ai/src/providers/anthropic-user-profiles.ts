@@ -1,3 +1,4 @@
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 import { type } from "@oh-my-pi/omptype";
 import { resolveAnthropicApiVersion } from "@oh-my-pi/pi-catalog/compat/anthropic";
 import { AnthropicHttpClient, type AnthropicClientOptions, type AnthropicRequestOptions } from "./anthropic-client";
@@ -160,16 +161,19 @@ export class AnthropicUserProfilesClient {
 	}
 
 	/** Fetch all pages in cursor order, without buffering the complete list. */
-	async *iterateUserProfilePages(
+	iterateUserProfilePages(
 		params: ListUserProfilesParams = {},
 		options?: UserProfileRequestOptions,
 	): AsyncGenerator<UserProfilePage> {
 		let page = params.page;
-		do {
+		let done = false;
+		return generateAsync<UserProfilePage>(async () => {
+			if (done) return end();
 			const result = await this.listUserProfiles({ ...params, page }, options);
-			yield result;
 			page = result.next_page ?? undefined;
-		} while (page !== undefined);
+			done = page === undefined;
+			return emit(result);
+		});
 	}
 
 	getUserProfile(id: string, options?: UserProfileRequestOptions): Promise<UserProfile> {

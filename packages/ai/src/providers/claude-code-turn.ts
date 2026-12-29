@@ -17,6 +17,7 @@
  */
 import type { Message } from "../types";
 import { applyClaudeToolPrefix } from "./anthropic-identity";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `x-claude-code-request-class`: an agent-loop turn, or a side query (title, summary, side question). */
 export type ClaudeCodeRequestClass = "main" | "auxiliary";
@@ -71,21 +72,21 @@ export function resolveClaudeCodeTurn(
 	let prompt: { timestamp: number; origin: NonNullable<ClaudeCodeTurn["turnOrigin"]> } | undefined;
 	let previousRequestId: string | undefined;
 	let previousMessageId: string | undefined;
-	for (const message of messages) {
+	each(messages, message => {
 		if (message.role === "assistant") {
-			if (message.stopReason === "error") continue;
+			if (message.stopReason === "error") return;
 			if (message.requestId && REQUEST_ID_PATTERN.test(message.requestId)) previousRequestId = message.requestId;
 			if (message.responseId && MESSAGE_ID_PATTERN.test(message.responseId)) {
 				previousMessageId = message.responseId;
 			}
-			continue;
+			return;
 		}
 		const origin = promptOrigin(message);
-		if (!origin) continue;
+		if (!origin) return;
 		turnIndex++;
 		if (origin === "human") promptIndex++;
 		prompt = { timestamp: message.timestamp, origin };
-	}
+	});
 	return {
 		requestClass: "main",
 		...(prompt && {
@@ -150,21 +151,27 @@ function toolsUsedHeader(messages: readonly Message[]): string {
 	const seen = new Set<string>();
 	const entries: string[] = [];
 	let bytes = 2;
-	for (const message of messages) {
-		if (message.role !== "assistant") continue;
-		for (const block of message.content) {
-			if (block.type !== "toolCall") continue;
-			const name = applyClaudeToolPrefix(block.name);
-			if (seen.has(name) || Buffer.byteLength(name) > TOOLS_USED_MAX_NAME_BYTES) continue;
-			const entry = JSON.stringify({ name });
-			const entryBytes = Buffer.byteLength(entry) + (entries.length > 0 ? 1 : 0);
-			if (entries.length === TOOLS_USED_MAX_ENTRIES || bytes + entryBytes > TOOLS_USED_MAX_BYTES) {
-				return `[${entries.join(",")}]`;
+	{
+		const walked1 = first(messages, (message): Returned<string> | undefined => {
+			if (message.role !== "assistant") return;
+			{
+				const walked = first(message.content, (block): Returned<string> | undefined => {
+					if (block.type !== "toolCall") return;
+					const name = applyClaudeToolPrefix(block.name);
+					if (seen.has(name) || Buffer.byteLength(name) > TOOLS_USED_MAX_NAME_BYTES) return;
+					const entry = JSON.stringify({ name });
+					const entryBytes = Buffer.byteLength(entry) + (entries.length > 0 ? 1 : 0);
+					if (entries.length === TOOLS_USED_MAX_ENTRIES || bytes + entryBytes > TOOLS_USED_MAX_BYTES) {
+						return returning(`[${entries.join(",")}]`);
+					}
+					seen.add(name);
+					entries.push(entry);
+					bytes += entryBytes;
+				});
+				if (walked) return walked;
 			}
-			seen.add(name);
-			entries.push(entry);
-			bytes += entryBytes;
-		}
+		});
+		if (walked1) return walked1.value;
 	}
 	return `[${entries.join(",")}]`;
 }

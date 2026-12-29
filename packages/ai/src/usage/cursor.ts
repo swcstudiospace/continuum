@@ -20,6 +20,7 @@ import type {
 } from "../usage";
 import { isRecord } from "../utils";
 import { DAY_MS, parseIsoTimestamp, usageStatus } from "./shared";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 function parseTimestamp(value: unknown): number | undefined {
 	const numeric = toNumber(value);
@@ -98,19 +99,25 @@ function parseCursorCurrentPeriodUsage(payload: unknown, fallbackResetsAt?: numb
 
 function deriveResetsAt(payload: Record<string, unknown>): number | undefined {
 	const endKeys = ["billingCycleEnd", "endOfMonth", "resetsAt", "nextReset"];
-	for (const key of endKeys) {
-		const parsed = parseTimestamp(payload[key]);
-		if (parsed !== undefined) return parsed;
+	{
+		const walked = first(endKeys, (key): Returned<number | undefined> | undefined => {
+			const parsed = parseTimestamp(payload[key]);
+			if (parsed !== undefined) return returning(parsed);
+		});
+		if (walked) return walked.value;
 	}
 
 	const startKeys = ["startOfMonth", "billingCycleStart", "startOfBillingCycle"];
-	for (const key of startKeys) {
-		const parsed = parseTimestamp(payload[key]);
-		if (parsed !== undefined) {
-			const date = new Date(parsed);
-			date.setUTCMonth(date.getUTCMonth() + 1);
-			return date.getTime();
-		}
+	{
+		const walked1 = first(startKeys, (key): Returned<number | undefined> | undefined => {
+			const parsed = parseTimestamp(payload[key]);
+			if (parsed !== undefined) {
+				const date = new Date(parsed);
+				date.setUTCMonth(date.getUTCMonth() + 1);
+				return returning(date.getTime());
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -438,8 +445,8 @@ export function parseCursorUsage(payload: unknown, fetchedAt = Date.now()): Usag
 		...(resetsAt !== undefined ? { resetsAt } : {}),
 	};
 
-	for (const [key, value] of Object.entries(payload)) {
-		if (!isRecord(value)) continue;
+	each(Object.entries(payload), ([key, value]) => {
+		if (!isRecord(value)) return;
 
 		// used can be: numRequests, used, amountUsed, usdUsed
 		const usedVal =
@@ -452,7 +459,7 @@ export function parseCursorUsage(payload: unknown, fetchedAt = Date.now()): Usag
 			toNumber(value.amountLimit) ??
 			toNumber(value.usdLimit);
 
-		if (usedVal === undefined) continue;
+		if (usedVal === undefined) return;
 
 		const isUsd =
 			key === "planUsage" ||
@@ -495,7 +502,7 @@ export function parseCursorUsage(payload: unknown, fetchedAt = Date.now()): Usag
 			amount,
 			...(amount.usedFraction !== undefined ? { status: usageStatus(amount.usedFraction) } : {}),
 		});
-	}
+	});
 
 	if (limits.length === 0) {
 		return null;

@@ -26,6 +26,7 @@ import agentDefinition from "./antigravity-cli-agent.md" with { type: "text" };
 import requestTemplate from "./antigravity-cli-request.md" with { type: "text" };
 import { emptyUsage, ImageApiError, validateImageInput } from "./shared";
 import type { GeneratedImage, ImageGenerationOptions, ImageGenerationRequest, ImageGenerationResult } from "./types";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const AGENT_NAME = "omp-image";
 
@@ -43,7 +44,9 @@ export async function generateAntigravityCliImage(
 	request: ImageGenerationRequest,
 	options: ImageGenerationOptions,
 ): Promise<ImageGenerationResult> {
-	for (const image of request.inputImages ?? []) validateImageInput(image);
+	each(request.inputImages ?? [], image => {
+		validateImageInput(image);
+	});
 	return withAuth(options.apiKey, apiKey => runImageSession(model, apiKey, request, options.signal), {
 		signal: options.signal,
 	});
@@ -134,10 +137,10 @@ async function readImages(directory: string): Promise<GeneratedImage[]> {
 		throw error;
 	}
 	const images: GeneratedImage[] = [];
-	for (const name of names) {
+	await eachAsync(names, async name => {
 		const bytes = await Bun.file(path.join(directory, name)).bytes();
 		const metadata = parseImageMetadata(bytes);
 		if (metadata) images.push({ data: bytes.toBase64(), mimeType: metadata.mimeType });
-	}
+	});
 	return images;
 }

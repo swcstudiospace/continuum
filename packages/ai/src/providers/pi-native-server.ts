@@ -31,6 +31,7 @@ import { WIRE_OPTION_KEYS } from "../auth-gateway/caller-options";
 import type { AuthGatewayStreamControl } from "../auth-gateway/types";
 import * as AIError from "../error";
 import type { AssistantMessageEventStream, Context, SimpleStreamOptions } from "../types";
+import { BREAK, each, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface PiNativeParsedRequest {
 	modelId: string;
@@ -90,13 +91,13 @@ export function parseRequest(body: unknown, _headers?: Headers): PiNativeParsedR
 	const rawOpts = obj.options;
 	if (typeof rawOpts === "object" && rawOpts !== null && !Array.isArray(rawOpts)) {
 		const optsBag = options as Record<string, unknown>;
-		for (const [k, v] of Object.entries(rawOpts)) {
-			if (v === undefined || v === null) continue;
+		each(Object.entries(rawOpts), ([k, v]) => {
+			if (v === undefined || v === null) return;
 			// Server-owned and unknown keys are dropped rather than rejected, so
 			// clients can forward `SimpleStreamOptions` from older or newer omp builds.
-			if (!WIRE_OPTION_KEYS.has(k)) continue;
+			if (!WIRE_OPTION_KEYS.has(k)) return;
 			optsBag[k] = v;
-		}
+		});
 	}
 
 	// `stream` defaults to true — pi-native clients overwhelmingly stream, and
@@ -175,10 +176,13 @@ export function encodeStream(
 						stopKeepalive();
 					}
 				}, STREAM_KEEPALIVE_INTERVAL_MS);
-				for await (const event of events) {
-					if (cancelled) return;
-					controller.enqueue(SSE_ENCODER.encode(`data: ${JSON.stringify(event)}\n\n`));
-					if (event.type === "done" || event.type === "error") break;
+				{
+					const walked = await forAwait(events, async event => {
+						if (cancelled) return returning(undefined);
+						controller.enqueue(SSE_ENCODER.encode(`data: ${JSON.stringify(event)}\n\n`));
+						if (event.type === "done" || event.type === "error") return BREAK;
+					});
+					if (walked !== undefined && walked !== BREAK) return walked.value;
 				}
 				if (!cancelled) {
 					controller.enqueue(SSE_DONE);

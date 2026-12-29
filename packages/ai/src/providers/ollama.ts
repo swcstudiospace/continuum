@@ -35,6 +35,16 @@ import { withDefusedToolMarkup } from "../utils/tool-markup-defuse";
 import { transformMessages } from "./transform-messages";
 import { joinTextWithImagePlaceholder, partitionVisionContent } from "./vision-guard";
 import { failStream } from "./assistant-stream";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export interface OllamaChatOptions extends StreamOptions {
 	reasoning?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -168,10 +178,13 @@ function selectToolsForToolChoice(tools: Tool[] | undefined, toolChoice: ToolCho
 	if (!toolName || !tools) {
 		return tools;
 	}
-	for (const tool of tools) {
-		if (tool.name === toolName) {
-			return [tool];
-		}
+	{
+		const walked = first(tools, (tool): Returned<Tool[] | undefined> | undefined => {
+			if (tool.name === toolName) {
+				return returning([tool]);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return [];
 }
@@ -218,14 +231,14 @@ function convertMessage(
 	const text: string[] = [];
 	const thinking: string[] = [];
 	const toolCalls: NonNullable<OllamaMessage["tool_calls"]> = [];
-	for (const block of message.content) {
+	each(message.content, block => {
 		if (block.type === "text") {
 			text.push(block.text);
-			continue;
+			return;
 		}
 		if (block.type === "thinking") {
 			thinking.push(block.thinking);
-			continue;
+			return;
 		}
 		if (block.type === "toolCall") {
 			toolCalls.push({
@@ -236,7 +249,7 @@ function convertMessage(
 				},
 			});
 		}
-	}
+	});
 	return {
 		role: "assistant",
 		content: text.join("\n"),
@@ -293,11 +306,19 @@ function convertMessages(model: Model<"ollama-chat">, context: Context): OllamaM
 	// request can actually produce output; the static system-prompt prefix stays
 	// on `system` for prefix caching. (#7465)
 	if (!converted.some(m => m.role === "user")) {
-		for (let i = converted.length - 1; i >= systemPrompts.length; i--) {
-			if (converted[i].role === "system") {
-				converted[i].role = "user";
-				break;
-			}
+		{
+			let i = converted.length - 1;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i >= systemPrompts.length)) return BREAK;
+				if (converted[i].role === "system") {
+					converted[i].role = "user";
+					return BREAK;
+				}
+
+				i--;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	}
 	return converted;
@@ -562,18 +583,20 @@ const streamOllamaOnce = (
 		 * A chunk's structured `tool_calls` stand over calls healed from its text.
 		 */
 		const applyHealing = (events: readonly InbandScanEvent[], chunkHasToolCalls = false): void => {
-			for (const event of events) {
+			each(events, event => {
 				if (event.type === "text") appendVisibleText(event.text);
 				else if (event.type === "thinkingDelta") thinkingStream.push("inline", event.delta);
 				else if (event.type === "thinkingEnd") thinkingStream.endInline();
 				else if (event.type === "toolEnd" && !chunkHasToolCalls) emitHealedToolCall(event.name, event.arguments);
-			}
+			});
 		};
 		/** The scanner's tail, then each refused call as a failed one unless the turn made a real call. */
 		const finishHealing = (): void => {
 			applyHealing(streamMarkupHealing.flush());
 			const madeCall = output.content.some(block => block.type === "toolCall");
-			for (const call of streamMarkupHealing.refused(madeCall)) emitHealedToolCall(call.name, call.arguments);
+			each(streamMarkupHealing.refused(madeCall), call => {
+				emitHealedToolCall(call.name, call.arguments);
+			});
 		};
 		try {
 			const apiKey = options.apiKey || getEnvApiKey(model.provider);
@@ -638,7 +661,7 @@ const streamOllamaOnce = (
 				});
 			}
 			stream.push({ type: "start", partial: output });
-			for await (const chunk of readJsonl<OllamaChatChunk>(response.body)) {
+			await forAwait(readJsonl<OllamaChatChunk>(response.body), async chunk => {
 				// Once HTTP 200 has started, Ollama reports failures as NDJSON error records.
 				if (chunk.error) {
 					throw new AIError.ProviderResponseError(`Ollama stream error: ${chunk.error}`, {
@@ -654,7 +677,7 @@ const streamOllamaOnce = (
 					thinkingStream.boundary();
 					endActiveThinkingBlock();
 					endActiveTextBlock();
-					for (const call of structuredCalls) {
+					each(structuredCalls, call => {
 						const name = call.function?.name ?? "unknown_tool";
 						const rawArgs = call.function?.arguments;
 						const partialJson = typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs ?? {});
@@ -678,15 +701,15 @@ const streamOllamaOnce = (
 						if (!firstTokenTime) {
 							firstTokenTime = performance.now();
 						}
-					}
+					});
 				}
 				if (chunk.done) {
 					finishHealing();
 					endActiveThinkingBlock();
 					endActiveTextBlock();
-					for (const index of activeToolIndices) {
+					each(activeToolIndices, index => {
 						endToolCallBlock(stream, output, index);
-					}
+					});
 					activeToolIndices.clear();
 					output.stopReason = mapDoneReason(chunk.done_reason, output);
 					if (healedToolCallEmitted && output.stopReason === "stop") {
@@ -705,12 +728,14 @@ const streamOllamaOnce = (
 					output.usage.totalTokens = output.usage.input + output.usage.output + output.usage.cacheRead;
 					calculateCost(model, output.usage, output.timestamp);
 				}
-			}
+			});
 			finishHealing();
 			if (healedToolCallEmitted && output.stopReason === "stop") output.stopReason = "toolUse";
 			endActiveThinkingBlock();
 			endActiveTextBlock();
-			for (const index of activeToolIndices) endToolCallBlock(stream, output, index);
+			each(activeToolIndices, index => {
+				endToolCallBlock(stream, output, index);
+			});
 			if (output.stopReason === "length" && !hasVisibleAssistantContent(output)) {
 				output.stopReason = "error";
 				output.errorMessage = EMPTY_OLLAMA_LENGTH_COMPLETION_MESSAGE;
@@ -739,11 +764,11 @@ const streamOllamaOnce = (
 			stream.push({ type: "done", reason: doneReason, message: output });
 			stream.end();
 		} catch (error) {
-			for (const block of output.content) {
+			each(output.content, block => {
 				if (block.type === "toolCall") {
 					clearStreamingPartialJson(block);
 				}
-			}
+			});
 			const result = await AIError.finalize(error, {
 				api: model.api,
 				provider: model.provider,

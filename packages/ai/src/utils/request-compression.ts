@@ -7,6 +7,7 @@ import {
 } from "@oh-my-pi/pi-catalog/compat/request-compression";
 import { $flag, logger } from "@oh-my-pi/pi-utils";
 import type { FetchImpl, Model } from "../types";
+import { type Returned, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 // Lazy loader: keeps node:zlib off CLI startup until a request body is actually gzip-compressed.
 let gzipFn: ((buf: Zlib.InputType, options?: Zlib.ZlibOptions) => Promise<Buffer>) | undefined;
@@ -63,8 +64,11 @@ function hasContentEncoding(headers: RequestHeaders): boolean {
 	if (!headers) return false;
 	if (headers instanceof Headers) return headers.has("content-encoding");
 	if (Array.isArray(headers)) return headers.some(([name]) => name.toLowerCase() === "content-encoding");
-	for (const name in headers) {
-		if (name.toLowerCase() === "content-encoding") return true;
+	{
+		const walked = first(forInKeys(headers), (name): Returned<boolean> | undefined => {
+			if (name.toLowerCase() === "content-encoding") return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }

@@ -102,6 +102,7 @@ import { withResponseCredential } from "./utils/provider-response";
 import { withThinkingLoopGuard } from "./utils/thinking-loop";
 import { withDefusedToolMarkup } from "./utils/tool-markup-defuse";
 import { withTransportFetch } from "./utils/transport-fetch";
+import { type Returned, BREAK, each, first, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 function isGoogleVertexAuthenticatedModel(model: Model<Api>): boolean {
 	return (
@@ -215,11 +216,14 @@ export function providerHasInFlightLimit(provider: string, limits: Record<string
 /** The bearer an explicit `Authorization` header carries, without the scheme; undefined when absent or empty. */
 function authorizationBearer(headers: Record<string, string> | undefined): string | undefined {
 	if (!headers) return undefined;
-	for (const [key, value] of Object.entries(headers)) {
-		if (key.toLowerCase() !== "authorization") continue;
-		const trimmed = value.trim();
-		if (!trimmed) return undefined;
-		return /^bearer\s+/i.test(trimmed) ? trimmed.replace(/^bearer\s+/i, "") : trimmed;
+	{
+		const walked = first(Object.entries(headers), ([key, value]): Returned<string | undefined> | undefined => {
+			if (key.toLowerCase() !== "authorization") return;
+			const trimmed = value.trim();
+			if (!trimmed) return returning(undefined);
+			return returning(/^bearer\s+/i.test(trimmed) ? trimmed.replace(/^bearer\s+/i, "") : trimmed);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -294,14 +298,14 @@ function acquireLocalSlot(lane: string, provider: string, limit: number, signal?
 /** Start every waiting request of `lane` that fits under its own limit, in arrival order. */
 function grantLocalSlots(lane: string, slots: LocalSlots): void {
 	const waiting: LocalSlots["waiting"] = [];
-	for (const waiter of slots.waiting) {
+	each(slots.waiting, waiter => {
 		if (slots.running < waiter.limit) {
 			slots.running++;
 			waiter.grant();
 		} else {
 			waiting.push(waiter);
 		}
-	}
+	});
 	slots.waiting = waiting;
 	if (slots.running === 0 && waiting.length === 0) localSlots.delete(lane);
 }
@@ -400,16 +404,19 @@ function withProviderInFlightLimit<
 			options?.beforeDispatch?.();
 			const inner = healLeakedThinking(model, context, dispatch(true));
 			let terminalEvent: AssistantMessageEvent | undefined;
-			for await (const event of inner) {
-				if (event.type === "done" || event.type === "error") {
-					terminalEvent = event;
-					break;
-				}
-				outer.push(event);
-				if (outer.done) {
-					releaseOnce();
-					return;
-				}
+			{
+				const walked1 = await forAwait(inner, async event => {
+					if (event.type === "done" || event.type === "error") {
+						terminalEvent = event;
+						return BREAK;
+					}
+					outer.push(event);
+					if (outer.done) {
+						releaseOnce();
+						return returning(undefined);
+					}
+				});
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
 			const result = await inner.result();
 			// Releasing the slot is part of request completion: publishing the
@@ -520,9 +527,12 @@ function withResolvedModelHeaders<TApi extends Api>(
 	void (async () => {
 		try {
 			const inner = run(await withResolvedHeaders(model, signal));
-			for await (const event of inner) {
-				outer.push(event);
-				if (outer.done) return;
+			{
+				const walked2 = await forAwait(inner, async event => {
+					outer.push(event);
+					if (outer.done) return returning(undefined);
+				});
+				if (walked2) return walked2.value;
 			}
 			if (!outer.done) outer.end(await inner.result());
 		} catch (error) {
@@ -756,8 +766,7 @@ function streamDispatch<TApi extends Api>(
  * them as they arrive keeps the event queue from retaining the whole response.
  */
 async function finalMessage(response: AssistantMessageEventStream): Promise<AssistantMessage> {
-	for await (const _event of response) {
-	}
+	await forAwait(response, async _event => {});
 	return response.result();
 }
 
@@ -833,9 +842,9 @@ function contextualizeAuthRetryError(model: Model<Api>, error: unknown): unknown
 }
 
 function emitBufferedEvents(stream: AssistantMessageEventStream, events: AssistantMessageEvent[]): void {
-	for (const event of events) {
+	each(events, event => {
 		stream.push(event);
-	}
+	});
 }
 function withInferenceSessionId(options?: SimpleStreamOptions): SimpleStreamOptions {
 	if (options?.sessionId) return options;
@@ -994,38 +1003,44 @@ function streamSimpleRequest<TApi extends Api>(
 					...(withheldTier ? { serviceTier: undefined } : {}),
 				};
 				const inner = streamSimpleRequest(model, context, attemptOptions);
-				for await (const event of inner) {
-					if (credentialId !== undefined) {
-						if ("partial" in event) event.partial.credentialId = credentialId;
-						else if (event.type === "done") event.message.credentialId = credentialId;
-						else event.error.credentialId = credentialId;
-					}
-					if (event.type === "done") tagWithheldTier(event.message);
-					if (!emittedReplayUnsafeEvent && event.type === "start") {
-						bufferedEvents.push(event);
-						continue;
-					}
-					if (
-						!emittedReplayUnsafeEvent &&
-						event.type === "error" &&
-						event.error.errorRequiresCompaction !== true &&
-						isRetryableUpstreamError(
-							model,
-							event.error,
-							extractStatusFromAssistantError(event.error),
-							event.error.errorMessage,
-						)
-					) {
-						return {
-							error: contextualizeAuthRetryError(model, createAssistantAuthError(event.error)),
-							bufferedEvents,
-							terminalEvent: event,
-						};
-					}
-					flushBuffered();
-					emittedReplayUnsafeEvent = true;
-					outer.push(event);
-					if (outer.done) return undefined;
+				{
+					const walked3 = await forAwait(
+						inner,
+						async (event): Promise<Returned<AuthRetryFailure | undefined> | undefined> => {
+							if (credentialId !== undefined) {
+								if ("partial" in event) event.partial.credentialId = credentialId;
+								else if (event.type === "done") event.message.credentialId = credentialId;
+								else event.error.credentialId = credentialId;
+							}
+							if (event.type === "done") tagWithheldTier(event.message);
+							if (!emittedReplayUnsafeEvent && event.type === "start") {
+								bufferedEvents.push(event);
+								return;
+							}
+							if (
+								!emittedReplayUnsafeEvent &&
+								event.type === "error" &&
+								event.error.errorRequiresCompaction !== true &&
+								isRetryableUpstreamError(
+									model,
+									event.error,
+									extractStatusFromAssistantError(event.error),
+									event.error.errorMessage,
+								)
+							) {
+								return returning({
+									error: contextualizeAuthRetryError(model, createAssistantAuthError(event.error)),
+									bufferedEvents,
+									terminalEvent: event,
+								});
+							}
+							flushBuffered();
+							emittedReplayUnsafeEvent = true;
+							outer.push(event);
+							if (outer.done) return returning(undefined);
+						},
+					);
+					if (walked3) return walked3.value;
 				}
 				flushBuffered();
 				if (!outer.done) {
@@ -1094,28 +1109,31 @@ function streamSimpleRequest<TApi extends Api>(
 			let failure = await runAttempt(initial);
 			if (!failure) return;
 			let reportedFailure = failure;
-			while (true) {
-				// Caller aborted between attempts: don't mint a fresh token or fire
-				// another doomed request — emit the captured failure instead.
-				if (signal?.aborted) break;
-				let nextResolved: ApiKeyResolution;
-				const nextKey = await resolveNextAuthRetryKey(
-					retryState,
-					apiKeyResolver,
-					failure.error,
-					signal,
-					resolved => {
-						nextResolved = resolved;
-					},
-				);
-				if (nextKey === undefined) break;
-				const next = await runAttempt(nextResolved);
-				if (!next) return;
-				reportedFailure =
-					preferAuthRetryError(reportedFailure.error, next.error) === reportedFailure.error
-						? reportedFailure
-						: next;
-				failure = next;
+			{
+				const walked4 = await unfoldAsync(async () => {
+					// Caller aborted between attempts: don't mint a fresh token or fire
+					// another doomed request — emit the captured failure instead.
+					if (signal?.aborted) return BREAK;
+					let nextResolved: ApiKeyResolution;
+					const nextKey = await resolveNextAuthRetryKey(
+						retryState,
+						apiKeyResolver,
+						failure!.error,
+						signal,
+						resolved => {
+							nextResolved = resolved;
+						},
+					);
+					if (nextKey === undefined) return BREAK;
+					const next = await runAttempt(nextResolved);
+					if (!next) return returning(undefined);
+					reportedFailure =
+						preferAuthRetryError(reportedFailure.error, next.error) === reportedFailure.error
+							? reportedFailure
+							: next;
+					failure = next;
+				});
+				if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 			}
 			emitFailure(reportedFailure);
 		})();

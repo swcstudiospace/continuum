@@ -30,6 +30,7 @@ import type {
 } from "../usage";
 import { isRecord } from "../utils";
 import { DAY_MS, HOUR_MS, parseIsoTimestamp, usageStatus, WEEK_MS } from "./shared";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "xai-oauth";
 const BILLING_SOURCE = "cli-chat-proxy.grok.com/v1/billing";
@@ -148,14 +149,14 @@ function parseWeeklyBillingConfig(raw: Record<string, unknown>): XaiWeeklyBillin
 	const productUsage: XaiProductUsage[] = [];
 	if (raw.productUsage !== undefined) {
 		if (!Array.isArray(raw.productUsage)) return null;
-		for (const item of raw.productUsage) {
-			if (!isRecord(item)) continue;
+		each(raw.productUsage, item => {
+			if (!isRecord(item)) return;
 			const product = typeof item.product === "string" ? item.product.trim() : "";
 			const usagePercent =
 				item.usagePercent === undefined || item.usagePercent === null ? 0 : parsePercent(item.usagePercent);
-			if (!product || usagePercent === undefined) continue;
+			if (!product || usagePercent === undefined) return;
 			productUsage.push({ product, usagePercent });
-		}
+		});
 	}
 
 	return {
@@ -253,10 +254,10 @@ function buildLimits(config: XaiBillingConfig, accountId: string | undefined): U
 			},
 		];
 
-		for (const item of config.productUsage) {
+		each(config.productUsage, item => {
 			const amount = buildPercentAmount(item.usagePercent);
 			const slug = slugify(item.product);
-			if (!slug) continue;
+			if (!slug) return;
 			limits.push({
 				id: `${PROVIDER_ID}:product:${slug}:1w`,
 				label: `${item.product === "GrokBuild" ? "Grok Build" : item.product === "Api" ? "API" : item.product} (Weekly)`,
@@ -265,7 +266,7 @@ function buildLimits(config: XaiBillingConfig, accountId: string | undefined): U
 				amount,
 				status: usageStatus(amount.usedFraction ?? 0),
 			});
-		}
+		});
 		const onDemand = buildOnDemandLimit(config.onDemandCap, config.onDemandUsed, accountId);
 		if (onDemand) limits.push(onDemand);
 		return limits;

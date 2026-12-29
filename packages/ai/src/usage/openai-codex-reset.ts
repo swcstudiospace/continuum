@@ -23,6 +23,7 @@ import { USER_AGENT } from "@oh-my-pi/pi-utils";
 import type { FetchImpl } from "../types";
 import { isRecord } from "../utils";
 import { normalizeCodexBaseUrl } from "./openai-codex-base-url";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const RESET_CREDITS_PATH = "wham/rate-limit-reset-credits";
 const RESET_CREDITS_CONSUME_PATH = "wham/rate-limit-reset-credits/consume";
@@ -159,18 +160,18 @@ export function pickSoonestExpiringCredit(credits: readonly CodexResetCredit[]):
 	let best: CodexResetCredit | undefined;
 	let bestExpiry = Number.POSITIVE_INFINITY;
 	let undated: CodexResetCredit | undefined;
-	for (const credit of credits) {
-		if ((credit.status ?? "available") !== "available") continue;
+	each(credits, credit => {
+		if ((credit.status ?? "available") !== "available") return;
 		const expiry = credit.expiresAt ? Date.parse(credit.expiresAt) : Number.NaN;
 		if (Number.isNaN(expiry)) {
 			undated ??= credit;
-			continue;
+			return;
 		}
 		if (expiry < bestExpiry) {
 			best = credit;
 			bestExpiry = expiry;
 		}
-	}
+	});
 	return best ?? undated ?? credits[0];
 }
 

@@ -39,6 +39,7 @@ import { isAnthropicServerToolHistoryBlock, THINKING_BINDING_CONTROLS_BETA } fro
  */
 
 import type { AuthGatewayStreamControl, AuthGatewayParsedRequest as ParsedRequest } from "../auth-gateway/types";
+import { type Break, BREAK, each, first, forAwait, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { ParsedRequest };
 
@@ -106,16 +107,16 @@ function toolResultPartsFromBlocks(
 	if (content === undefined) return [];
 	if (typeof content === "string") return [{ type: "text", text: content }];
 	const out: (TextContent | ImageContentPart)[] = [];
-	for (const block of content) {
+	each(content, block => {
 		if (block.type === "text") {
 			out.push({ type: "text", text: block.text });
-			continue;
+			return;
 		}
 		// block.type === "image" — schema only accepts base64 sources.
 		if (block.source.type === "base64") {
 			out.push({ type: "image", data: block.source.data, mimeType: block.source.media_type });
 		}
-	}
+	});
 	return out;
 }
 
@@ -134,7 +135,7 @@ function walkUserContent(
 		flush();
 		return messages;
 	}
-	for (const block of blocks) {
+	each(blocks, block => {
 		if (block.type === "text") {
 			userParts.push({ type: "text", text: block.text });
 		} else if (block.type === "image") {
@@ -179,7 +180,7 @@ function walkUserContent(
 			warnUnknownBlockType("user", unknown.type);
 			userParts.push({ type: "text", text: describeUnknownBlock(unknown) });
 		}
-	}
+	});
 	flush();
 	return messages;
 }
@@ -192,7 +193,7 @@ function walkAssistantContent(
 		if (blocks.length > 0) out.push({ type: "text", text: blocks });
 		return out;
 	}
-	for (const block of blocks) {
+	each(blocks, block => {
 		switch (block.type) {
 			case "text":
 				out.push({ type: "text", text: block.text });
@@ -242,7 +243,7 @@ function walkAssistantContent(
 				break;
 			}
 		}
-	}
+	});
 	return out;
 }
 
@@ -300,16 +301,22 @@ function deriveCacheRetention(data: {
 		else strongest ??= "short";
 	};
 	if (Array.isArray(data.system)) {
-		for (const block of data.system) visit(readCacheControl(block));
+		each(data.system, block => {
+			visit(readCacheControl(block));
+		});
 	}
-	for (const message of data.messages) {
-		if (message === null || typeof message !== "object") continue;
+	each(data.messages, message => {
+		if (message === null || typeof message !== "object") return;
 		const content = (message as { content?: unknown }).content;
-		if (!Array.isArray(content)) continue;
-		for (const block of content) visit(readCacheControl(block));
-	}
+		if (!Array.isArray(content)) return;
+		each(content, block => {
+			visit(readCacheControl(block));
+		});
+	});
 	if (data.tools) {
-		for (const tool of data.tools) visit(readCacheControl(tool));
+		each(data.tools, tool => {
+			visit(readCacheControl(tool));
+		});
 	}
 	return strongest;
 }
@@ -325,7 +332,7 @@ function walkSystemMessage(message: AnthropicMessage, timestamp: number): Develo
 	if (typeof message.content === "string") {
 		if (message.content.length > 0) text.push({ type: "text", text: message.content });
 	} else {
-		for (const block of message.content) {
+		each(message.content, block => {
 			if (block.type === "text") {
 				if (block.text.length > 0) text.push({ type: "text", text: block.text });
 			} else if (
@@ -335,7 +342,7 @@ function walkSystemMessage(message: AnthropicMessage, timestamp: number): Develo
 			) {
 				toolChanges.push({ type: block.type, name: block.tool.name });
 			}
-		}
+		});
 	}
 	const payload: AnthropicMessagePayload = {
 		type: "anthropicMessage",
@@ -398,9 +405,11 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 
 	const now = Date.now();
 	const messages: Message[] = [];
-	for (const message of data.messages as AnthropicMessage[]) {
+	each(data.messages as AnthropicMessage[], message => {
 		if (message.role === "user") {
-			for (const m of walkUserContent(message.content, now)) messages.push(m);
+			each(walkUserContent(message.content, now), m => {
+				messages.push(m);
+			});
 		} else if (message.role === "system") {
 			messages.push(walkSystemMessage(message, now));
 		} else {
@@ -420,7 +429,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 			};
 			messages.push(assistant);
 		}
-	}
+	});
 
 	const options: ParsedRequest["options"] = {
 		maxOutputTokens: data.max_tokens,
@@ -567,34 +576,34 @@ function mapStopReasonOut(reason: StopReason, hasToolUse: boolean): "end_turn" |
 function collapseFallbackSegmentsKeepFirst(content: AssistantMessage["content"]): AssistantMessage["content"] {
 	let firstReasoningSegment = -1;
 	let segment = 0;
-	for (const block of content) {
+	first(content, block => {
 		if (block.type === "fallback") segment++;
 		else if (block.type === "thinking" || block.type === "redactedThinking") {
 			firstReasoningSegment = segment;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	if (firstReasoningSegment === -1) {
 		return content.filter(block => block.type !== "fallback");
 	}
 	const collapsed: AssistantMessage["content"] = [];
 	segment = 0;
-	for (const block of content) {
+	each(content, block => {
 		if (block.type === "fallback") {
 			segment++;
-			continue;
+			return;
 		}
 		if ((block.type === "thinking" || block.type === "redactedThinking") && segment !== firstReasoningSegment) {
-			continue;
+			return;
 		}
 		collapsed.push(block);
-	}
+	});
 	return collapsed;
 }
 
 function encodeContentBlocks(message: AssistantMessage): Record<string, unknown>[] {
 	const blocks: Record<string, unknown>[] = [];
-	for (const c of collapseFallbackSegmentsKeepFirst(message.content)) {
+	each(collapseFallbackSegmentsKeepFirst(message.content), c => {
 		switch (c.type) {
 			case "text":
 				blocks.push({ type: "text", text: c.text });
@@ -618,7 +627,7 @@ function encodeContentBlocks(message: AssistantMessage): Record<string, unknown>
 				blocks.push({ type: "tool_use", id: c.id, name: c.name, input: c.arguments ?? {} });
 				break;
 		}
-	}
+	});
 	return blocks;
 }
 
@@ -740,9 +749,9 @@ export function encodeStream(
 			let suppressLaterReasoning = false;
 			const wireIndex = (contentIndex: number): number => {
 				let shift = 0;
-				for (const index of suppressed) {
+				each(suppressed, index => {
 					if (index < contentIndex) shift++;
-				}
+				});
 				return contentIndex - shift;
 			};
 
@@ -774,34 +783,40 @@ export function encodeStream(
 			let nextContentIndexToInspect = 0;
 			const emitServerToolBlocksBefore = (message: AssistantMessage, beforeIndex: number) => {
 				const limit = Math.min(beforeIndex, message.content.length);
-				while (nextContentIndexToInspect < limit) {
-					const contentIndex = nextContentIndexToInspect++;
-					const content = message.content[contentIndex];
-					if (content?.type === "fallback") {
-						// Never on the wire, so keep the numbering dense. Latch the
-						// collapse only when the client already has this turn's first
-						// chain: what follows would be a second one.
-						suppressed.add(contentIndex);
-						if (reasoningSeen) suppressLaterReasoning = true;
-						continue;
-					}
-					if (content?.type === "redactedThinking") {
-						// Redacted reasoning has no stream event, so it never reaches
-						// the client; account for its index like any other hole.
-						suppressed.add(contentIndex);
-						continue;
-					}
-					if (content?.type !== "anthropicServerTool") continue;
-					ensureStart(message);
-					const index = wireIndex(contentIndex);
-					controller.enqueue(
-						sseFrame("content_block_start", {
-							type: "content_block_start",
-							index,
-							content_block: content.block,
-						}),
-					);
-					controller.enqueue(sseFrame("content_block_stop", { type: "content_block_stop", index }));
+				{
+					const spin = (budget: number): Break | undefined => {
+						if (!(nextContentIndexToInspect < limit)) return BREAK;
+						const contentIndex = nextContentIndexToInspect++;
+						const content = message.content[contentIndex];
+						if (content?.type === "fallback") {
+							// Never on the wire, so keep the numbering dense. Latch the
+							// collapse only when the client already has this turn's first
+							// chain: what follows would be a second one.
+							suppressed.add(contentIndex);
+							if (reasoningSeen) suppressLaterReasoning = true;
+							return budget === 0 ? undefined : spin(budget - 1);
+						}
+						if (content?.type === "redactedThinking") {
+							// Redacted reasoning has no stream event, so it never reaches
+							// the client; account for its index like any other hole.
+							suppressed.add(contentIndex);
+							return budget === 0 ? undefined : spin(budget - 1);
+						}
+						if (content?.type !== "anthropicServerTool") return budget === 0 ? undefined : spin(budget - 1);
+						ensureStart(message);
+						const index = wireIndex(contentIndex);
+						controller.enqueue(
+							sseFrame("content_block_start", {
+								type: "content_block_start",
+								index,
+								content_block: content.block,
+							}),
+						);
+						controller.enqueue(sseFrame("content_block_stop", { type: "content_block_stop", index }));
+
+						return budget === 0 ? undefined : spin(budget - 1);
+					};
+					unfold(() => spin(64));
 				}
 			};
 
@@ -830,170 +845,177 @@ export function encodeStream(
 					controller.close();
 					return;
 				}
-				for await (const ev of events) {
-					if (cancelled) return;
-					switch (ev.type) {
-						case "start":
-							ensureStart(ev.partial);
-							break;
-						case "text_start": {
-							emitServerToolBlocksBefore(ev.partial, ev.contentIndex);
-							ensureStart(ev.partial);
-							const index = wireIndex(ev.contentIndex);
-							open.set(ev.contentIndex, { index, kind: "text" });
-							controller.enqueue(
-								sseFrame("content_block_start", {
-									type: "content_block_start",
-									index,
-									content_block: { type: "text", text: "" },
-								}),
-							);
-							break;
-						}
-						case "text_delta":
-							controller.enqueue(
-								sseFrame("content_block_delta", {
-									type: "content_block_delta",
-									index: wireIndex(ev.contentIndex),
-									delta: { type: "text_delta", text: ev.delta },
-								}),
-							);
-							break;
-						case "text_end":
-							closeBlock(ev.contentIndex);
-							break;
-						case "thinking_start": {
-							emitServerToolBlocksBefore(ev.partial, ev.contentIndex);
-							ensureStart(ev.partial);
-							if (suppressLaterReasoning) {
-								// A later segment's reasoning is a second signed
-								// chain; drop the whole block — start, deltas,
-								// signature and stop — and account for its index
-								// so later blocks stay densely numbered.
-								suppressed.add(ev.contentIndex);
+				{
+					const walked = await forAwait(events, async ev => {
+						if (cancelled) return returning(undefined);
+						switch (ev.type) {
+							case "start":
+								ensureStart(ev.partial);
+								break;
+							case "text_start": {
+								emitServerToolBlocksBefore(ev.partial, ev.contentIndex);
+								ensureStart(ev.partial);
+								const index = wireIndex(ev.contentIndex);
+								open.set(ev.contentIndex, { index, kind: "text" });
+								controller.enqueue(
+									sseFrame("content_block_start", {
+										type: "content_block_start",
+										index,
+										content_block: { type: "text", text: "" },
+									}),
+								);
 								break;
 							}
-							reasoningSeen = true;
-							const index = wireIndex(ev.contentIndex);
-							open.set(ev.contentIndex, { index, kind: "thinking" });
-							controller.enqueue(
-								sseFrame("content_block_start", {
-									type: "content_block_start",
-									index,
-									content_block: { type: "thinking", thinking: "" },
-								}),
-							);
-							break;
-						}
-						case "thinking_delta":
-							if (suppressed.has(ev.contentIndex)) break;
-							controller.enqueue(
-								sseFrame("content_block_delta", {
-									type: "content_block_delta",
-									index: wireIndex(ev.contentIndex),
-									delta: { type: "thinking_delta", thinking: ev.delta },
-								}),
-							);
-							break;
-						case "thinking_end": {
-							if (suppressed.has(ev.contentIndex)) break;
-							const c = ev.partial.content[ev.contentIndex];
-							if (c?.type === "thinking" && c.thinkingSignature) {
+							case "text_delta":
 								controller.enqueue(
 									sseFrame("content_block_delta", {
 										type: "content_block_delta",
 										index: wireIndex(ev.contentIndex),
-										delta: { type: "signature_delta", signature: c.thinkingSignature },
+										delta: { type: "text_delta", text: ev.delta },
 									}),
 								);
-							}
-							closeBlock(ev.contentIndex);
-							break;
-						}
-						case "toolcall_start": {
-							emitServerToolBlocksBefore(ev.partial, ev.contentIndex);
-							ensureStart(ev.partial);
-							const tc = ev.partial.content[ev.contentIndex] as ToolCall | undefined;
-							if (tc && !isClientToolUse(tc)) {
-								// Cursor's exec channel already ran this call and
-								// buffered its result. Streaming it would invite the
-								// client to repeat a committed side effect and answer
-								// a tool it never declared, so drop the whole block —
-								// start, deltas and stop — from the wire.
-								suppressed.add(ev.contentIndex);
+								break;
+							case "text_end":
+								closeBlock(ev.contentIndex);
+								break;
+							case "thinking_start": {
+								emitServerToolBlocksBefore(ev.partial, ev.contentIndex);
+								ensureStart(ev.partial);
+								if (suppressLaterReasoning) {
+									// A later segment's reasoning is a second signed
+									// chain; drop the whole block — start, deltas,
+									// signature and stop — and account for its index
+									// so later blocks stay densely numbered.
+									suppressed.add(ev.contentIndex);
+									break;
+								}
+								reasoningSeen = true;
+								const index = wireIndex(ev.contentIndex);
+								open.set(ev.contentIndex, { index, kind: "thinking" });
+								controller.enqueue(
+									sseFrame("content_block_start", {
+										type: "content_block_start",
+										index,
+										content_block: { type: "thinking", thinking: "" },
+									}),
+								);
 								break;
 							}
-							const index = wireIndex(ev.contentIndex);
-							open.set(ev.contentIndex, { index, kind: "tool_use" });
-							controller.enqueue(
-								sseFrame("content_block_start", {
-									type: "content_block_start",
-									index,
-									content_block: {
-										type: "tool_use",
-										id: tc?.id ?? "",
-										name: tc?.name ?? "",
-										input: {},
-									},
-								}),
-							);
-							break;
+							case "thinking_delta":
+								if (suppressed.has(ev.contentIndex)) break;
+								controller.enqueue(
+									sseFrame("content_block_delta", {
+										type: "content_block_delta",
+										index: wireIndex(ev.contentIndex),
+										delta: { type: "thinking_delta", thinking: ev.delta },
+									}),
+								);
+								break;
+							case "thinking_end": {
+								if (suppressed.has(ev.contentIndex)) break;
+								const c = ev.partial.content[ev.contentIndex];
+								if (c?.type === "thinking" && c.thinkingSignature) {
+									controller.enqueue(
+										sseFrame("content_block_delta", {
+											type: "content_block_delta",
+											index: wireIndex(ev.contentIndex),
+											delta: { type: "signature_delta", signature: c.thinkingSignature },
+										}),
+									);
+								}
+								closeBlock(ev.contentIndex);
+								break;
+							}
+							case "toolcall_start": {
+								emitServerToolBlocksBefore(ev.partial, ev.contentIndex);
+								ensureStart(ev.partial);
+								const tc = ev.partial.content[ev.contentIndex] as ToolCall | undefined;
+								if (tc && !isClientToolUse(tc)) {
+									// Cursor's exec channel already ran this call and
+									// buffered its result. Streaming it would invite the
+									// client to repeat a committed side effect and answer
+									// a tool it never declared, so drop the whole block —
+									// start, deltas and stop — from the wire.
+									suppressed.add(ev.contentIndex);
+									break;
+								}
+								const index = wireIndex(ev.contentIndex);
+								open.set(ev.contentIndex, { index, kind: "tool_use" });
+								controller.enqueue(
+									sseFrame("content_block_start", {
+										type: "content_block_start",
+										index,
+										content_block: {
+											type: "tool_use",
+											id: tc?.id ?? "",
+											name: tc?.name ?? "",
+											input: {},
+										},
+									}),
+								);
+								break;
+							}
+							case "toolcall_delta":
+								if (suppressed.has(ev.contentIndex)) break;
+								controller.enqueue(
+									sseFrame("content_block_delta", {
+										type: "content_block_delta",
+										index: wireIndex(ev.contentIndex),
+										delta: { type: "input_json_delta", partial_json: ev.delta },
+									}),
+								);
+								break;
+							case "toolcall_end":
+								closeBlock(ev.contentIndex);
+								break;
+							case "done": {
+								each(Array.from(open.keys()), idx => {
+									closeBlock(idx);
+								});
+								emitServerToolBlocksBefore(ev.message, ev.message.content.length);
+								controller.enqueue(
+									sseFrame("message_delta", {
+										type: "message_delta",
+										// TODO: surface matched stop sequence once pi-ai
+										// propagates it on the `done` event.
+										delta: {
+											// A call Cursor resolved after it opened (an MCP
+											// frame answered by a local handler) already
+											// streamed; the client still must not be told to
+											// run it, so it does not terminate the turn with
+											// `tool_use` either.
+											stop_reason: mapStopReasonOut(ev.reason, ev.message.content.some(isClientToolUse)),
+											stop_sequence: null,
+										},
+										...(bindingControlsRequested
+											? { input_transformations: ev.message.inputTransformations ?? [] }
+											: {}),
+										usage: encodeUsage(ev.message),
+									}),
+								);
+								controller.enqueue(sseFrame("message_stop", { type: "message_stop" }));
+								controller.close();
+								return returning(undefined);
+							}
+							case "error": {
+								const msg = ev.error.errorMessage ?? "stream error";
+								controller.enqueue(
+									sseFrame("error", { type: "error", error: { type: "api_error", message: msg } }),
+								);
+								controller.close();
+								return returning(undefined);
+							}
 						}
-						case "toolcall_delta":
-							if (suppressed.has(ev.contentIndex)) break;
-							controller.enqueue(
-								sseFrame("content_block_delta", {
-									type: "content_block_delta",
-									index: wireIndex(ev.contentIndex),
-									delta: { type: "input_json_delta", partial_json: ev.delta },
-								}),
-							);
-							break;
-						case "toolcall_end":
-							closeBlock(ev.contentIndex);
-							break;
-						case "done": {
-							for (const idx of Array.from(open.keys())) closeBlock(idx);
-							emitServerToolBlocksBefore(ev.message, ev.message.content.length);
-							controller.enqueue(
-								sseFrame("message_delta", {
-									type: "message_delta",
-									// TODO: surface matched stop sequence once pi-ai
-									// propagates it on the `done` event.
-									delta: {
-										// A call Cursor resolved after it opened (an MCP
-										// frame answered by a local handler) already
-										// streamed; the client still must not be told to
-										// run it, so it does not terminate the turn with
-										// `tool_use` either.
-										stop_reason: mapStopReasonOut(ev.reason, ev.message.content.some(isClientToolUse)),
-										stop_sequence: null,
-									},
-									...(bindingControlsRequested
-										? { input_transformations: ev.message.inputTransformations ?? [] }
-										: {}),
-									usage: encodeUsage(ev.message),
-								}),
-							);
-							controller.enqueue(sseFrame("message_stop", { type: "message_stop" }));
-							controller.close();
-							return;
-						}
-						case "error": {
-							const msg = ev.error.errorMessage ?? "stream error";
-							controller.enqueue(
-								sseFrame("error", { type: "error", error: { type: "api_error", message: msg } }),
-							);
-							controller.close();
-							return;
-						}
-					}
+					});
+					if (walked) return walked.value;
 				}
 				// Stream ended without an explicit done: emit a complete envelope
 				// (message_start + message_delta carrying a stop_reason) so strict
 				// clients don't reject the response as a protocol error.
 				ensureStart(undefined);
-				for (const idx of Array.from(open.keys())) closeBlock(idx);
+				each(Array.from(open.keys()), idx => {
+					closeBlock(idx);
+				});
 				controller.enqueue(
 					sseFrame("message_delta", {
 						type: "message_delta",

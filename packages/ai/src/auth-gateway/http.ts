@@ -11,6 +11,16 @@ import { getInstallId } from "@oh-my-pi/pi-utils";
 import { extractClaudeMetadataSessionId } from "../providers/anthropic-identity";
 import type { Api, Model, ServiceTier } from "../types";
 import type { ClientUsageIdentity } from "../usage";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const JSON_HEADERS = {
 	"Content-Type": "application/json",
@@ -169,21 +179,27 @@ export function hasMisplacedBearer(req: Request, url: URL, tokens: ReadonlySet<s
 	const location = url.pathname + url.search;
 	const decodedLocation = decodeUrlLeniently(location);
 	const headers = req.headers;
-	for (const token of tokens) {
-		if (location.includes(token) || decodedLocation.includes(token)) return true;
-		for (const [name, value] of headers) {
-			if (
-				(PASSTHROUGH_HEADER_NAMES[name] ||
-					name.startsWith("x-stainless-") ||
-					name.startsWith("x-omp-") ||
-					name === "x-forwarded-for" ||
-					name === "x-real-ip" ||
-					name === "forwarded") &&
-				value.includes(token)
-			) {
-				return true;
+	{
+		const walked1 = first(tokens, (token): Returned<boolean> | undefined => {
+			if (location.includes(token) || decodedLocation.includes(token)) return returning(true);
+			{
+				const walked = first(headers, ([name, value]): Returned<boolean> | undefined => {
+					if (
+						(PASSTHROUGH_HEADER_NAMES[name] ||
+							name.startsWith("x-stainless-") ||
+							name.startsWith("x-omp-") ||
+							name === "x-forwarded-for" ||
+							name === "x-real-ip" ||
+							name === "forwarded") &&
+						value.includes(token)
+					) {
+						return returning(true);
+					}
+				});
+				if (walked) return walked;
 			}
-		}
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -199,11 +215,22 @@ export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
 	}
 	const len = Math.max(a.length, b.length);
 	let diff = a.length ^ b.length;
-	for (let i = 0; i < len; i++) {
-		// Out-of-range reads return undefined → coerce to 0 via `| 0`.
-		const av = (i < a.length ? a[i] : 0) | 0;
-		const bv = (i < b.length ? b[i] : 0) | 0;
-		diff |= av ^ bv;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < len)) return BREAK;
+			// Out-of-range reads return undefined → coerce to 0 via `| 0`.
+			const av = (i < a.length ? a[i] : 0) | 0;
+			const bv = (i < b.length ? b[i] : 0) | 0;
+			diff |= av ^ bv;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return diff === 0;
 }
@@ -226,10 +253,10 @@ export function isAuthorized(req: Request, tokens: ReadonlySet<string>): boolean
 	// Iterate every allowed token regardless of early hits so the result
 	// timing reflects the full set, not the position of the match.
 	let ok = false;
-	for (const tok of tokens) {
+	each(tokens, tok => {
 		const expected = TOKEN_ENCODER.encode(tok);
 		if (timingSafeEqual(presented, expected)) ok = true;
-	}
+	});
 	return ok;
 }
 
@@ -335,9 +362,15 @@ function readBodyCacheKey(body: unknown): string | undefined {
 	const metadata = root.metadata;
 	if (metadata === null || typeof metadata !== "object") return undefined;
 	const meta = metadata as Record<string, unknown>;
-	for (const field of ["prompt_cache_key", "session_id", "conversation_id"] as const) {
-		const v = meta[field];
-		if (typeof v === "string" && v.length > 0) return v;
+	{
+		const walked2 = first(
+			["prompt_cache_key", "session_id", "conversation_id"] as const,
+			(field): Returned<string | undefined> | undefined => {
+				const v = meta[field];
+				if (typeof v === "string" && v.length > 0) return returning(v);
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	// Claude Code nests its session id inside the `user_id` JSON string.
 	return extractClaudeMetadataSessionId(meta.user_id);
@@ -363,9 +396,12 @@ export function resolvePromptCacheKey(body: unknown, headers?: Headers): string 
 	const fromBody = readBodyCacheKey(body);
 	if (fromBody) return fromBody;
 	if (!headers) return undefined;
-	for (const name of CACHE_KEY_HEADERS) {
-		const v = headers.get(name);
-		if (v && v.length > 0) return v;
+	{
+		const walked3 = first(CACHE_KEY_HEADERS, (name): Returned<string | undefined> | undefined => {
+			const v = headers.get(name);
+			if (v && v.length > 0) return returning(v);
+		});
+		if (walked3) return walked3.value;
 	}
 	return undefined;
 }
@@ -417,7 +453,9 @@ export function corsHeaders(req: Request): Record<string, string> {
 export function withCors(response: Response, req: Request): Response {
 	const headers = new Headers(response.headers);
 	const cors = corsHeaders(req);
-	for (const k in cors) headers.set(k, cors[k]);
+	each(forInKeys(cors), k => {
+		headers.set(k, cors[k]);
+	});
 	return new Response(response.body, {
 		status: response.status,
 		statusText: response.statusText,

@@ -18,6 +18,7 @@ import * as nativeSchemeCallback from "./native-scheme-callback";
 import type { NativeSchemeCallbackReceiver } from "./native-scheme-callback";
 import templateHtml from "./oauth.html" with { type: "text" };
 import type { OAuthController, OAuthCredentials } from "./types";
+import { type Returned, first, forInKeys, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_TIMEOUT = 300_000;
 const DEFAULT_HOSTNAME = "localhost";
@@ -92,12 +93,18 @@ function ipv6LoopbackAvailable(): boolean {
 		// Android denies getifaddrs (EACCES) to apps; assume no IPv6 loopback (issue #16127).
 		return false;
 	}
-	for (const name in interfaces) {
-		const addresses = interfaces[name];
-		if (!addresses) continue;
-		for (const address of addresses) {
-			if (address.internal && address.family === "IPv6") return true;
-		}
+	{
+		const walked1 = first(forInKeys(interfaces), (name): Returned<boolean> | undefined => {
+			const addresses = interfaces[name];
+			if (!addresses) return;
+			{
+				const walked = first(addresses, (address): Returned<boolean> | undefined => {
+					if (address.internal && address.family === "IPv6") return returning(true);
+				});
+				if (walked) return walked;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -564,36 +571,43 @@ export abstract class OAuthCallbackFlow {
 		// "port in use" ConfigurationError. Detecting the missing stack up front
 		// lets the IPv4 listener serve alone (issue #8814).
 		const dualStack = ipv6LoopbackAvailable();
-		for (let attempt = 0; ; attempt++) {
-			const primary = this.#serve(IPV4_LOOPBACK, port, expectedState);
-			const boundPort = primary.port;
-			// A non-TCP endpoint has no port for the companion to target;
-			// #resolveServerPort reports that case precisely.
-			if (typeof boundPort !== "number") return primary;
-			if (!dualStack) return primary;
-			let companion: Bun.Server<unknown>;
-			try {
-				companion = this.#serve(IPV6_LOOPBACK, boundPort, expectedState);
-			} catch (cause) {
-				if (!isAddressInUse(cause)) return primary;
-				void primary.stop(true);
-				// A pinned port has no alternative, so surface it as in use and let
-				// the caller apply its fallback or diagnostic policy. A random port
-				// can just be redrawn, since only that one number clashed.
-				if (port !== 0 || attempt >= IPV6_COMPANION_ATTEMPTS) throw cause;
-				continue;
-			}
-			// One server to callers. The IPv4 listener stays authoritative for
-			// `port` because the companion was bound to the port it resolved.
-			return {
-				get port() {
-					return primary.port;
-				},
-				stop: (closeActiveConnections?: boolean) => {
-					void companion.stop(closeActiveConnections);
-					return primary.stop(closeActiveConnections);
-				},
+		{
+			let attempt = 0;
+			const spin = (budget: number): Returned<CallbackServer> | undefined => {
+				const primary = this.#serve(IPV4_LOOPBACK, port, expectedState);
+				const boundPort = primary.port;
+				// A non-TCP endpoint has no port for the companion to target;
+				// #resolveServerPort reports that case precisely.
+				if (typeof boundPort !== "number") return returning(primary);
+				if (!dualStack) return returning(primary);
+				let companion: Bun.Server<unknown>;
+				try {
+					companion = this.#serve(IPV6_LOOPBACK, boundPort, expectedState);
+				} catch (cause) {
+					if (!isAddressInUse(cause)) return returning(primary);
+					void primary.stop(true);
+					// A pinned port has no alternative, so surface it as in use and let
+					// the caller apply its fallback or diagnostic policy. A random port
+					// can just be redrawn, since only that one number clashed.
+					if (port !== 0 || attempt >= IPV6_COMPANION_ATTEMPTS) throw cause;
+					{
+						attempt++;
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+				}
+				// One server to callers. The IPv4 listener stays authoritative for
+				// `port` because the companion was bound to the port it resolved.
+				return returning({
+					get port() {
+						return primary.port;
+					},
+					stop: (closeActiveConnections?: boolean) => {
+						void companion.stop(closeActiveConnections);
+						return primary.stop(closeActiveConnections);
+					},
+				});
 			};
+			return unfold(() => spin(64)).value;
 		}
 	}
 
@@ -716,26 +730,28 @@ export abstract class OAuthCallbackFlow {
 		if (this.ctrl.onManualCodeInput) {
 			const requestManualInput = this.ctrl.onManualCodeInput;
 			const manualPromise = (async (): Promise<CallbackResult> => {
-				while (true) {
-					const result = await Promise.race([
-						callbackPromise,
-						requestManualInput(signal).then((input): CallbackResult | null => {
-							const parsed = parseCallbackInput(input);
-							// A pasted redirect with our state and an `error` (consent denied on a
-							// remote host) ends the login like the HTTP callback; others are ignored.
-							if (parsed.error && (!expectedState || stateMatches(parsed.state ?? "", expectedState))) {
-								throw new AIError.OAuthError(`Authorization failed: ${parsed.error}`, {
-									kind: "device-auth",
-									code: parsed.error,
-								});
-							}
-							if (!parsed.code) return null;
-							if (expectedState && parsed.state && !stateMatches(parsed.state, expectedState)) return null;
-							return { code: parsed.code, state: parsed.state ?? "" };
-						}),
-					]);
-					if (result) return result;
-				}
+				return (
+					await unfoldAsync(async (): Promise<Returned<CallbackResult> | undefined> => {
+						const result = await Promise.race([
+							callbackPromise,
+							requestManualInput(signal).then((input): CallbackResult | null => {
+								const parsed = parseCallbackInput(input);
+								// A pasted redirect with our state and an `error` (consent denied on a
+								// remote host) ends the login like the HTTP callback; others are ignored.
+								if (parsed.error && (!expectedState || stateMatches(parsed.state ?? "", expectedState))) {
+									throw new AIError.OAuthError(`Authorization failed: ${parsed.error}`, {
+										kind: "device-auth",
+										code: parsed.error,
+									});
+								}
+								if (!parsed.code) return null;
+								if (expectedState && parsed.state && !stateMatches(parsed.state, expectedState)) return null;
+								return { code: parsed.code, state: parsed.state ?? "" };
+							}),
+						]);
+						if (result) return returning(result);
+					})
+				).value;
 			})();
 			candidates.push(manualPromise);
 		}

@@ -22,6 +22,7 @@ import {
 	tunnelRequestFrames,
 	tunnelResponseTail,
 } from "../src/providers/delta-tunnel-frame";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const OUT_DIR = path.join(import.meta.dir, "../test/fixtures/tunnel-vectors");
 const ENCODER = new TextEncoder();
@@ -43,15 +44,30 @@ const WORDS =
 	);
 function prose(length: number): string {
 	let text = "";
-	while (text.length < length) {
-		text += WORDS[between(0, WORDS.length)];
-		text += random() < 0.12 ? ".\n" : " ";
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(text.length < length)) return BREAK;
+			text += WORDS[between(0, WORDS.length)];
+			text += random() < 0.12 ? ".\n" : " ";
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return text.slice(0, length);
 }
 function randomBytes(length: number): Uint8Array {
 	const bytes = new Uint8Array(length);
-	for (let index = 0; index < length; index++) bytes[index] = between(0, 256);
+	{
+		let index = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(index < length)) return BREAK;
+			bytes[index] = between(0, 256);
+			index++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return bytes;
 }
 function opaque(length: number): string {
@@ -104,10 +120,10 @@ function toolResult(call: Message, content: Block["content"]): Message {
 function marked(messages: Message[]): Message[] {
 	const out = messages.map(message => ({ role: message.role, content: message.content.map(block => ({ ...block })) }));
 	const users = out.flatMap((message, index) => (message.role === "user" ? [index] : []));
-	for (const index of users.slice(-2)) {
+	each(users.slice(-2), index => {
 		const content = out[index].content;
 		content[content.length - 1].cache_control = { type: "ephemeral" };
-	}
+	});
 	return out;
 }
 function requestBody(messages: Message[]): Uint8Array {
@@ -128,14 +144,21 @@ function sseResponse(message: Message): Uint8Array {
 		const text =
 			typeof block.thinking === "string" ? block.thinking : typeof block.text === "string" ? block.text : "";
 		event("content_block_start", { type: "content_block_start", index, content_block: { type: block.type } });
-		for (let offset = 0; offset < text.length;) {
-			const size = between(6, 30);
-			event("content_block_delta", {
-				type: "content_block_delta",
-				index,
-				delta: { text: text.slice(offset, offset + size) },
-			});
-			offset += size;
+		{
+			let offset = 0;
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(offset < text.length)) return BREAK;
+				const size = between(6, 30);
+				event("content_block_delta", {
+					type: "content_block_delta",
+					index,
+					delta: { text: text.slice(offset, offset + size) },
+				});
+				offset += size;
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		if (typeof block.signature === "string") {
 			event("content_block_delta", {
@@ -220,9 +243,20 @@ function addCase(input: CaseInput): void {
 
 // A five-turn conversation is the anchor every delta case starts from.
 const history: Message[] = [{ role: "user", content: [{ type: "text", text: prose(500) }] }];
-for (let turn = 0; turn < 4; turn++) {
-	const call = assistantMessage();
-	history.push(call, toolResult(call, prose(between(1500, 4500))));
+{
+	let cursor = 0;
+	const spin4 = (turn: number, budget4: number): Break | undefined => {
+		if (!(turn < 4)) return BREAK;
+		const call = assistantMessage();
+		history.push(call, toolResult(call, prose(between(1500, 4500))));
+
+		if (budget4 === 0) {
+			cursor = turn + 1;
+			return;
+		}
+		return spin4(turn + 1, budget4 - 1);
+	};
+	unfold(() => spin4(cursor, 64));
 }
 const reply = assistantMessage();
 const replySse = sseResponse(reply);
@@ -460,6 +494,8 @@ const manifest = {
 	control,
 };
 
-for (const [name, bytes] of files) await Bun.write(path.join(OUT_DIR, name), bytes);
+await eachAsync(files, async ([name, bytes]) => {
+	await Bun.write(path.join(OUT_DIR, name), bytes);
+});
 await Bun.write(path.join(OUT_DIR, "manifest.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
 console.log(`wrote ${files.size + 1} files to ${OUT_DIR}`);

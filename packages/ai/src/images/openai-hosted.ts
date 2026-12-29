@@ -22,6 +22,7 @@ import {
 } from "./shared";
 import codexFormatDirective from "./codex-format-directive.md" with { type: "text" };
 import type { GeneratedImage, ImageGenerationOptions, ImageGenerationRequest, ImageGenerationResult } from "./types";
+import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 const IMAGE_SYSTEM_INSTRUCTION =
@@ -91,7 +92,7 @@ async function headers(
 function collectResponse(response: HostedResponse): ImageGenerationResult {
 	const images: GeneratedImage[] = [];
 	const texts: string[] = [];
-	for (const output of response.output ?? []) {
+	each(response.output ?? [], output => {
 		if (output.type === "image_generation_call" && output.result) {
 			images.push({
 				data: output.result,
@@ -101,12 +102,12 @@ function collectResponse(response: HostedResponse): ImageGenerationResult {
 			});
 		}
 		if (output.type === "message") {
-			for (const part of output.content ?? []) {
+			each(output.content ?? [], part => {
 				if (part.type === "output_text" && part.text) texts.push(part.text);
 				if (part.type === "refusal" && part.refusal) texts.push(part.refusal);
-			}
+			});
 		}
-	}
+	});
 	const text = texts.join("\n").trim();
 	const model = response.tools?.find(tool => tool.type === "image_generation")?.model;
 	return {
@@ -123,7 +124,7 @@ async function parseSse(response: Response, signal?: AbortSignal): Promise<Image
 	}
 	const fallbackOutput: HostedOutput[] = [];
 	let completed: HostedResponse | undefined;
-	for await (const event of readSseJson<HostedEvent>(response.body, signal)) {
+	await forAwait(readSseJson<HostedEvent>(response.body, signal), async event => {
 		if (event.type === "error") {
 			throw new AIError.ProviderResponseError(
 				event.error?.message ?? event.message ?? "OpenAI image request failed",
@@ -136,7 +137,7 @@ async function parseSse(response: Response, signal?: AbortSignal): Promise<Image
 		if ((event.type === "response.completed" || event.type === "response.done") && event.response) {
 			completed = event.response;
 		}
-	}
+	});
 	return collectResponse(completed?.output?.length ? completed : { ...completed, output: fallbackOutput });
 }
 
@@ -174,9 +175,9 @@ export async function generateHostedImage(
 	const stream = carrier.api === "openai-codex-responses";
 	const inputText = stream ? withCodexFormatDirective(request) : request.prompt;
 	const content: Array<Record<string, unknown>> = [{ type: "input_text", text: inputText }];
-	for (const image of request.inputImages ?? []) {
+	each(request.inputImages ?? [], image => {
 		content.push({ type: "input_image", detail: "auto", image_url: toDataUrl(image) });
-	}
+	});
 	const size = resolveOpenAIImageSize(request.aspectRatio, request.imageSize);
 	const tool = {
 		type: "image_generation",

@@ -2,6 +2,7 @@ import { stringifyJson as stringifyJsonValue } from "@oh-my-pi/pi-utils";
 import type { AssistantMessage, Message, ToolCall, ToolResultMessage } from "../types";
 import { buildArgShapes, type ToolArgShape } from "./coercion";
 import type { DialectRenderOptions, DialectToolResult } from "./types";
+import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export function renderToolResponseResults(results: readonly DialectToolResult[]): string {
 	return results.map(result => `<tool_response>\n${result.text}\n</tool_response>`).join("\n");
@@ -28,9 +29,9 @@ export function stringifyJson(value: unknown): string {
  */
 export function pyCall(name: string, args: Record<string, unknown>): string {
 	let kwargs = "";
-	for (const key in args) {
+	each(forInKeys(args), key => {
 		kwargs += `${kwargs ? ", " : ""}${key}=${pyArgValue(args[key])}`;
-	}
+	});
 	return `${name}(${kwargs})`;
 }
 
@@ -56,9 +57,9 @@ export function pyValue(value: unknown): string {
 	if (typeof value === "object") {
 		const record = value as Record<string, unknown>;
 		let entries = "";
-		for (const key in record) {
+		each(forInKeys(record), key => {
 			entries += `${entries ? ", " : ""}${pyString(key)}: ${pyValue(record[key])}`;
-		}
+		});
 		return `{${entries}}`;
 	}
 	return pyString(String(value));
@@ -81,12 +82,12 @@ export function escapeXmlAttr(value: string): string {
 /** Render one Anthropic-style `<invoke>`; declared string args stay raw, everything else is JSON. */
 export function renderInvoke(call: ToolCall, shape: ToolArgShape | undefined): string {
 	let body = `<invoke name="${escapeXmlAttr(call.name)}">`;
-	for (const key in call.arguments) {
+	each(forInKeys(call.arguments), key => {
 		const value = call.arguments[key];
 		const isString = shape?.stringArgs.has(key) === true;
 		const rendered = isString && typeof value === "string" ? value : stringifyJson(value);
 		body += `<parameter name="${escapeXmlAttr(key)}">${rendered}</parameter>`;
-	}
+	});
 	return `${body}</invoke>`;
 }
 
@@ -125,26 +126,33 @@ export function renderChatMlTranscript(
 ): string {
 	if (messages.length === 0) return "";
 	let out = config.bos ?? "";
-	for (let i = 0; i < messages.length;) {
-		const message = messages[i]!;
-		if (message.role === "assistant") {
-			const parts = assistantTranscriptParts(message);
-			out += chatMlTurn(
-				"assistant",
-				`${config.renderThinking(parts.thinking)}${parts.text}${config.renderCalls(parts.toolCalls, options)}`,
-			);
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const message = messages[i]!;
+			if (message.role === "assistant") {
+				const parts = assistantTranscriptParts(message);
+				out += chatMlTurn(
+					"assistant",
+					`${config.renderThinking(parts.thinking)}${parts.text}${config.renderCalls(parts.toolCalls, options)}`,
+				);
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			if (message.role === "toolResult") {
+				const run = collectToolResultRun(messages, i);
+				out += chatMlTurn(config.toolResultRole, config.renderResultsBody(run.results, options));
+				i = run.next;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const role = message.role === "developer" ? "system" : message.role;
+			out += chatMlTurn(role, messageContentText(message.content));
 			i++;
-			continue;
-		}
-		if (message.role === "toolResult") {
-			const run = collectToolResultRun(messages, i);
-			out += chatMlTurn(config.toolResultRole, config.renderResultsBody(run.results, options));
-			i = run.next;
-			continue;
-		}
-		const role = message.role === "developer" ? "system" : message.role;
-		out += chatMlTurn(role, messageContentText(message.content));
-		i++;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return out;
 }
@@ -155,26 +163,33 @@ export function renderLegacyTextTranscript(
 	config: LegacyTextTranscriptConfig,
 ): string {
 	let out = "";
-	for (let i = 0; i < messages.length;) {
-		const message = messages[i]!;
-		if (message.role === "assistant") {
-			const parts = assistantTranscriptParts(message);
-			out = appendLegacySegment(
-				out,
-				`Assistant: ${config.renderThinking(parts.thinking)}${parts.text}${config.renderCalls(parts.toolCalls, options)}`,
-			);
+	{
+		let i = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const message = messages[i]!;
+			if (message.role === "assistant") {
+				const parts = assistantTranscriptParts(message);
+				out = appendLegacySegment(
+					out,
+					`Assistant: ${config.renderThinking(parts.thinking)}${parts.text}${config.renderCalls(parts.toolCalls, options)}`,
+				);
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			if (message.role === "toolResult") {
+				const run = collectToolResultRun(messages, i);
+				out = appendLegacySegment(out, `Human: ${config.renderResults(run.results, options)}`);
+				i = run.next;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			const text = messageContentText(message.content);
+			out = message.role === "developer" ? appendLegacyPlain(out, text) : appendLegacySegment(out, `Human: ${text}`);
 			i++;
-			continue;
-		}
-		if (message.role === "toolResult") {
-			const run = collectToolResultRun(messages, i);
-			out = appendLegacySegment(out, `Human: ${config.renderResults(run.results, options)}`);
-			i = run.next;
-			continue;
-		}
-		const text = messageContentText(message.content);
-		out = message.role === "developer" ? appendLegacyPlain(out, text) : appendLegacySegment(out, `Human: ${text}`);
-		i++;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return out;
 }
@@ -183,11 +198,11 @@ export function assistantTranscriptParts(message: AssistantMessage): AssistantTr
 	let text = "";
 	const thinking: string[] = [];
 	const toolCalls: ToolCall[] = [];
-	for (const block of message.content) {
+	each(message.content, block => {
 		if (block.type === "text") text += block.text;
 		else if (block.type === "thinking") thinking.push(block.thinking);
 		else if (block.type === "toolCall") toolCalls.push(block);
-	}
+	});
 	return { text, thinking: thinking.join("\n"), toolCalls };
 }
 
@@ -197,9 +212,15 @@ export function collectToolResultRun(
 ): { readonly results: readonly DialectToolResult[]; readonly next: number } {
 	const results: DialectToolResult[] = [];
 	let next = start;
-	while (next < messages.length && messages[next]!.role === "toolResult") {
-		results.push(toolResultToDialectResult(messages[next] as ToolResultMessage, results.length));
-		next++;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(next < messages.length && messages[next]!.role === "toolResult")) return BREAK;
+			results.push(toolResultToDialectResult(messages[next] as ToolResultMessage, results.length));
+			next++;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return { results, next };
 }
@@ -219,10 +240,10 @@ export function messageContentText(
 ): string {
 	if (typeof content === "string") return content;
 	let text = "";
-	for (const block of content) {
+	each(content, block => {
 		if (block.type === "text" && block.text !== undefined) text += block.text;
 		else if (block.type === "image") text += block.mimeType ? `[Image: ${block.mimeType}]` : "[Image]";
-	}
+	});
 	return text;
 }
 
@@ -232,31 +253,54 @@ function isAsciiWhitespace(code: number): boolean {
 
 function trimAsciiStart(text: string, start: number, end: number): number {
 	let cursor = start;
-	while (cursor < end && isAsciiWhitespace(text.charCodeAt(cursor))) cursor++;
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(cursor < end && isAsciiWhitespace(text.charCodeAt(cursor)))) return BREAK;
+			cursor++;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	return cursor;
 }
 
 function trimAsciiEnd(text: string, start: number, end: number): number {
 	let cursor = end;
-	while (cursor > start && isAsciiWhitespace(text.charCodeAt(cursor - 1))) cursor--;
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(cursor > start && isAsciiWhitespace(text.charCodeAt(cursor - 1)))) return BREAK;
+			cursor--;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	return cursor;
 }
 
 function findDelimitedThinkingClose(open: string, close: string, text: string, start: number, end: number): number {
 	let depth = 1;
 	let cursor = start;
-	while (cursor < end) {
-		const nextClose = text.indexOf(close, cursor);
-		if (nextClose < 0 || nextClose >= end) return -1;
-		const nextOpen = text.indexOf(open, cursor);
-		if (nextOpen >= 0 && nextOpen < nextClose) {
-			depth++;
-			cursor = nextOpen + open.length;
-			continue;
+	{
+		const spin6 = (budget6: number): Returned<number> | Break | undefined => {
+			if (!(cursor < end)) return BREAK;
+			const nextClose = text.indexOf(close, cursor);
+			if (nextClose < 0 || nextClose >= end) return returning(-1);
+			const nextOpen = text.indexOf(open, cursor);
+			if (nextOpen >= 0 && nextOpen < nextClose) {
+				depth++;
+				cursor = nextOpen + open.length;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+			depth--;
+			if (depth === 0) return returning(nextClose);
+			cursor = nextClose + close.length;
+
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		{
+			const walked = unfold(() => spin6(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		depth--;
-		if (depth === 0) return nextClose;
-		cursor = nextClose + close.length;
 	}
 	return -1;
 }
@@ -267,16 +311,25 @@ function unwrapDelimitedThinking(open: string, close: string, text: string): str
 	if (cursor >= end || !text.startsWith(open, cursor)) return text;
 
 	const segments: string[] = [];
-	while (cursor < end) {
-		if (!text.startsWith(open, cursor)) return text;
-		const innerStart = cursor + open.length;
-		const innerEnd = findDelimitedThinkingClose(open, close, text, innerStart, end);
-		if (innerEnd < 0) return text;
+	{
+		const spin7 = (budget7: number): Returned<string> | Break | undefined => {
+			if (!(cursor < end)) return BREAK;
+			if (!text.startsWith(open, cursor)) return returning(text);
+			const innerStart = cursor + open.length;
+			const innerEnd = findDelimitedThinkingClose(open, close, text, innerStart, end);
+			if (innerEnd < 0) return returning(text);
 
-		const trimmedInnerEnd = trimAsciiEnd(text, innerStart, innerEnd);
-		const trimmedInnerStart = trimAsciiStart(text, innerStart, trimmedInnerEnd);
-		segments.push(unwrapDelimitedThinking(open, close, text.slice(trimmedInnerStart, trimmedInnerEnd)));
-		cursor = trimAsciiStart(text, innerEnd + close.length, end);
+			const trimmedInnerEnd = trimAsciiEnd(text, innerStart, innerEnd);
+			const trimmedInnerStart = trimAsciiStart(text, innerStart, trimmedInnerEnd);
+			segments.push(unwrapDelimitedThinking(open, close, text.slice(trimmedInnerStart, trimmedInnerEnd)));
+			cursor = trimAsciiStart(text, innerEnd + close.length, end);
+
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin7(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return segments.join("\n");
 }

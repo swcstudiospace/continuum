@@ -13,6 +13,8 @@
  * Google Generative AI unsupported schema fields.
  * Stripped during normalizeSchemaForGoogle.
  */
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+
 export const UNSUPPORTED_SCHEMA_FIELDS: Record<string, true> = {
 	$schema: true,
 	$id: true,
@@ -193,12 +195,12 @@ export const ALL_TYPE_SPECIFIC_SCHEMA_KEYS: Record<string, true> = buildAllTypeS
 
 function buildAllTypeSpecificSchemaKeys(): Record<string, true> {
 	const all: Record<string, true> = {};
-	for (const type in TYPE_SPECIFIC_SCHEMA_KEYS) {
+	each(forInKeys(TYPE_SPECIFIC_SCHEMA_KEYS), type => {
 		const typeKeys = TYPE_SPECIFIC_SCHEMA_KEYS[type];
-		for (const key in typeKeys) {
+		each(forInKeys(typeKeys), key => {
 			all[key] = true;
-		}
-	}
+		});
+	});
 	return all;
 }
 

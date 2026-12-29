@@ -3,6 +3,7 @@ import type { CapturedHttpErrorResponse } from "../utils/http-inspector";
 import { isOpenAIRequestValidationError } from "./openai-request-error";
 import type { OpenAIStrictToolsScope } from "./openai-shared";
 import { declaredToolDefinitions, planToolChanges, type ToolTurn } from "../utils/tool-changes";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Session-latch key for a model scope whose endpoint rejected `additional_tools` items. */
 export function additionalToolsScopeKey(scope: OpenAIStrictToolsScope): string {
@@ -28,9 +29,12 @@ export function isAdditionalToolsRejection(
 	if (!isOpenAIRequestValidationError(error, captured)) return false;
 	const text = `${error instanceof Error ? error.message : ""}\n${captured?.bodyText ?? ""}`;
 	let namesPosition = false;
-	for (const match of text.matchAll(/\binput\[(\d+)\]/gi)) {
-		namesPosition = true;
-		if (isCarried(input[Number(match[1])])) return true;
+	{
+		const walked = first(text.matchAll(/\binput\[(\d+)\]/gi), (match): Returned<boolean> | undefined => {
+			namesPosition = true;
+			if (isCarried(input[Number(match[1])])) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return !namesPosition && /additional_tools/i.test(text);
 }
@@ -89,16 +93,32 @@ export function planResponsesToolControls(
 	if (plan.steps.length === 0) return { context: { ...context, tools }, record };
 	const messages: Message[] = [];
 	let sent = 0;
-	for (const { index, added } of plan.steps) {
-		for (; sent < index; sent++) messages.push(context.messages[sent]!);
+	each(plan.steps, ({ index, added }) => {
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(sent < index)) return BREAK;
+				messages.push(context.messages[sent]!);
+				sent++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		messages.push({
 			role: "developer",
 			content: "",
 			additionalTools: added.map(({ name, definition }) => definition ?? definitions.get(name)!),
 			timestamp: 0,
 		});
+	});
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(sent < end)) return BREAK;
+			messages.push(context.messages[sent]!);
+			sent++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
-	for (; sent < end; sent++) messages.push(context.messages[sent]!);
 	return { context: { ...context, tools, messages }, record };
 }
 

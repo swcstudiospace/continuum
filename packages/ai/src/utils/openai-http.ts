@@ -14,6 +14,8 @@
  *   captured response body for the strict-tools fallback and the responses
  *   chain-state detectors, which regex over `error.message`.
  */
+import { emit } from "@oh-my-pi/pi-continuum/generate";
+import { mapStream } from "@oh-my-pi/pi-utils/stream";
 import {
 	type FetchRetry,
 	fetchWithRetry,
@@ -178,24 +180,22 @@ export async function postOpenAIStream<TEvent>(init: OpenAIStreamRequestInit): P
  * it is classified the same way and then dropped — every consumer here already
  * ignored a string chunk, the completions loop by its `typeof !== "object"` test.
  */
-async function* decodeStream<TEvent>(
+function decodeStream<TEvent>(
 	body: ReadableStream<Uint8Array>,
 	signal: AbortSignal | undefined,
 	onSseEvent: SseEventObserver | undefined,
 	onDoneSentinel: (() => void) | undefined,
 ): AsyncGenerator<TEvent> {
-	for await (const frame of readSseJsonOrText<TEvent>(body, signal, onSseEvent, onDoneSentinel)) {
-		if (typeof frame === "string") {
-			const inBand = AIError.createInBandProviderErrorFromText(frame);
-			if (inBand) throw inBand;
-			// Not a recognisable throttle: reproduce the exact strict-parse failure the
-			// previous reader raised, so genuinely malformed payloads stay equally
-			// loud. A frame that parses again was a JSON string, not a malformed one.
-			JSON.parse(frame);
-			continue;
-		}
-		yield frame;
-	}
+	return mapStream(readSseJsonOrText<TEvent>(body, signal, onSseEvent, onDoneSentinel), frame => {
+		if (typeof frame !== "string") return emit(frame as TEvent);
+		const inBand = AIError.createInBandProviderErrorFromText(frame);
+		if (inBand) throw inBand;
+		// Not a recognisable throttle: reproduce the exact strict-parse failure the
+		// previous reader raised, so genuinely malformed payloads stay equally
+		// loud. A frame that parses again was a JSON string, not a malformed one.
+		JSON.parse(frame);
+		return undefined;
+	});
 }
 
 /**

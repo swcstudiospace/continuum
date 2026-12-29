@@ -1,6 +1,7 @@
 import { FencedThinkingScanner } from "./fenced-thinking";
 import { literalOpeners } from "./markup";
 import type { InbandScanEvent, InbandScanner } from "./types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type Tag = {
 	readonly open: string;
@@ -49,7 +50,9 @@ const BOUNDARY_LEAD_CODES = [...IMPLIED_OPEN_DELIMITERS.map(delimiter => delimit
  * any code past the table — is skipped without comparing.
  */
 const BOUNDARY_LEAD = new Uint8Array(Math.max(...BOUNDARY_LEAD_CODES) + 1);
-for (const code of BOUNDARY_LEAD_CODES) BOUNDARY_LEAD[code] = 1;
+each(BOUNDARY_LEAD_CODES, code => {
+	BOUNDARY_LEAD[code] = 1;
+});
 
 export interface ThinkingInbandScannerOptions {
 	/**
@@ -116,58 +119,62 @@ export class ThinkingInbandScanner implements InbandScanner {
 
 	#consume(final: boolean): InbandScanEvent[] {
 		const events: InbandScanEvent[] = [];
-		for (;;) {
-			if (this.#fenced) {
-				// Run even with an empty buffer so a held partial close flushes on final.
-				const result = this.#fenced.feed(this.#buffer, final);
-				this.#buffer = result.closed ? result.rest : "";
-				this.#emitThinking(result.thinking, events);
-				if (result.closed || final) {
-					this.#fenced = undefined;
-					this.#endThinking(events);
-					continue;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (this.#fenced) {
+					// Run even with an empty buffer so a held partial close flushes on final.
+					const result = this.#fenced.feed(this.#buffer, final);
+					this.#buffer = result.closed ? result.rest : "";
+					this.#emitThinking(result.thinking, events);
+					if (result.closed || final) {
+						this.#fenced = undefined;
+						this.#endThinking(events);
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+					return BREAK;
 				}
-				break;
-			}
-			if (this.#buffer.length === 0) {
-				if (final && this.#pendingReply !== undefined) {
-					if (this.#pendingBareFence) this.#commitCode(events);
-					else this.#recoverReply(events);
-					continue;
+				if (this.#buffer.length === 0) {
+					if (final && this.#pendingReply !== undefined) {
+						if (this.#pendingBareFence) this.#commitCode(events);
+						else this.#recoverReply(events);
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+					return BREAK;
 				}
-				break;
-			}
-			if (this.#codeTicks > 0) {
-				if (this.#codeFenced ? this.#scanFenceLine(final, events) : this.#scanInline(final, events)) continue;
-				break;
-			}
+				if (this.#codeTicks > 0) {
+					if (this.#codeFenced ? this.#scanFenceLine(final, events) : this.#scanInline(final, events))
+						return budget === 0 ? undefined : spin(budget - 1);
+					return BREAK;
+				}
 
-			const hit = scanProse(this.#buffer, final, this.#closeTag, this.#impliedOpen, this.#escaped);
-			if (hit.kind === "close") {
-				this.#closeThinking(hit.index, events);
-				continue;
-			}
-			if (hit.kind === "impliedClose") {
-				this.#emitText(this.#buffer.slice(0, hit.index), events);
-				this.#buffer = this.#buffer.slice(hit.index + hit.tag.close.length);
-				this.#lineIndent = 0;
-				this.#escaped = false;
-				events.push({ type: "impliedThinkingEnd" });
-				continue;
-			}
-			if (hit.kind === "tag") {
-				this.#emitText(this.#buffer.slice(0, hit.index), events);
-				this.#buffer = this.#buffer.slice(hit.index + hit.tag.open.length);
-				this.#closeTag = hit.tag.close;
-				this.#thinking = "";
-				this.#lineIndent = 0;
-				this.#escaped = false;
-				if (hit.tag.fenced) this.#fenced = new FencedThinkingScanner();
-				events.push({ type: "thinkingStart" });
-				continue;
-			}
-			if (this.#advance(hit, events)) continue;
-			break;
+				const hit = scanProse(this.#buffer, final, this.#closeTag, this.#impliedOpen, this.#escaped);
+				if (hit.kind === "close") {
+					this.#closeThinking(hit.index, events);
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				if (hit.kind === "impliedClose") {
+					this.#emitText(this.#buffer.slice(0, hit.index), events);
+					this.#buffer = this.#buffer.slice(hit.index + hit.tag.close.length);
+					this.#lineIndent = 0;
+					this.#escaped = false;
+					events.push({ type: "impliedThinkingEnd" });
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				if (hit.kind === "tag") {
+					this.#emitText(this.#buffer.slice(0, hit.index), events);
+					this.#buffer = this.#buffer.slice(hit.index + hit.tag.open.length);
+					this.#closeTag = hit.tag.close;
+					this.#thinking = "";
+					this.#lineIndent = 0;
+					this.#escaped = false;
+					if (hit.tag.fenced) this.#fenced = new FencedThinkingScanner();
+					events.push({ type: "thinkingStart" });
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				if (this.#advance(hit, events)) return budget === 0 ? undefined : spin(budget - 1);
+				return BREAK;
+			};
+			unfold(() => spin(64));
 		}
 		return events;
 	}
@@ -199,79 +206,93 @@ export class ThinkingInbandScanner implements InbandScanner {
 	 */
 	#scanInline(final: boolean, events: InbandScanEvent[]): boolean {
 		let indent = this.#lineIndent;
-		for (let i = 0; i < this.#buffer.length; i++) {
-			const c = this.#buffer[i];
-			if (indent >= 0) {
-				if (c === " " || c === "\t") {
-					indent += c === " " ? 1 : 4;
-					continue;
-				}
-				if (
-					c === "\n" ||
-					this.#buffer.startsWith("\r\n", i) ||
-					(indent <= 3 && matchesAt(BLOCK_START, this.#buffer, i))
-				) {
-					this.#takeCode(i, events);
-					this.#codeTicks = 0;
-					return true;
-				}
-				if (indent <= 3 && c === "|") {
-					const firstEnd = this.#buffer.indexOf("\n", i);
-					const secondEnd = firstEnd < 0 ? -1 : this.#buffer.indexOf("\n", firstEnd + 1);
-					if (secondEnd < 0 && !final) {
-						this.#takeCode(i, events);
-						this.#waiting = "newline";
-						return false;
+		{
+			let i = 0;
+			const spin2 = (budget2: number): Returned<boolean> | Break | undefined => {
+				if (!(i < this.#buffer.length)) return BREAK;
+				const c = this.#buffer[i];
+				if (indent >= 0) {
+					if (c === " " || c === "\t") {
+						indent += c === " " ? 1 : 4;
+						{
+							i++;
+							return budget2 === 0 ? undefined : spin2(budget2 - 1);
+						}
 					}
 					if (
-						firstEnd >= 0 &&
-						TABLE_DELIMITER.test(this.#buffer.slice(firstEnd + 1, secondEnd < 0 ? undefined : secondEnd))
+						c === "\n" ||
+						this.#buffer.startsWith("\r\n", i) ||
+						(indent <= 3 && matchesAt(BLOCK_START, this.#buffer, i))
 					) {
 						this.#takeCode(i, events);
 						this.#codeTicks = 0;
-						return true;
+						return returning(true);
+					}
+					if (indent <= 3 && c === "|") {
+						const firstEnd = this.#buffer.indexOf("\n", i);
+						const secondEnd = firstEnd < 0 ? -1 : this.#buffer.indexOf("\n", firstEnd + 1);
+						if (secondEnd < 0 && !final) {
+							this.#takeCode(i, events);
+							this.#waiting = "newline";
+							return returning(false);
+						}
+						if (
+							firstEnd >= 0 &&
+							TABLE_DELIMITER.test(this.#buffer.slice(firstEnd + 1, secondEnd < 0 ? undefined : secondEnd))
+						) {
+							this.#takeCode(i, events);
+							this.#codeTicks = 0;
+							return returning(true);
+						}
+					}
+					if (!final && matchesAt(PARTIAL_BLOCK_START, this.#buffer, i)) {
+						this.#takeCode(i, events);
+						return returning(false);
 					}
 				}
-				if (!final && matchesAt(PARTIAL_BLOCK_START, this.#buffer, i)) {
+				if (c === "`") {
+					const run = backtickRun(this.#buffer, i);
+					if (!final && i + run === this.#buffer.length) {
+						this.#takeCode(i, events);
+						this.#waiting = "ticks";
+						return returning(false);
+					}
+					if (run === this.#codeTicks) {
+						this.#takeCode(i + run, events);
+						this.#commitCode(events);
+						return returning(true);
+					}
+					i += run - 1;
+				} else if (c === "\n" && this.#pendingReply !== undefined) {
 					this.#takeCode(i, events);
-					return false;
+					this.#recoverReply(events);
+					return returning(true);
+				} else if (c === this.#closeTag[0] && this.#pendingReply === undefined) {
+					if (this.#buffer.startsWith(this.#closeTag, i)) {
+						if (indent >= 0) return returning(this.#closeThinking(i, events));
+						this.#takeCode(i, events);
+						this.#buffer = this.#buffer.slice(this.#closeTag.length);
+						this.#pendingReply = "";
+						return returning(true);
+					}
+					if (
+						!final &&
+						this.#buffer.length - i < this.#closeTag.length &&
+						this.#closeTag.startsWith(this.#buffer.slice(i))
+					) {
+						this.#takeCode(i, events);
+						return returning(false);
+					}
 				}
+				indent = c === "\n" ? 0 : -1;
+
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			{
+				const walked = unfold(() => spin2(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
-			if (c === "`") {
-				const run = backtickRun(this.#buffer, i);
-				if (!final && i + run === this.#buffer.length) {
-					this.#takeCode(i, events);
-					this.#waiting = "ticks";
-					return false;
-				}
-				if (run === this.#codeTicks) {
-					this.#takeCode(i + run, events);
-					this.#commitCode(events);
-					return true;
-				}
-				i += run - 1;
-			} else if (c === "\n" && this.#pendingReply !== undefined) {
-				this.#takeCode(i, events);
-				this.#recoverReply(events);
-				return true;
-			} else if (c === this.#closeTag[0] && this.#pendingReply === undefined) {
-				if (this.#buffer.startsWith(this.#closeTag, i)) {
-					if (indent >= 0) return this.#closeThinking(i, events);
-					this.#takeCode(i, events);
-					this.#buffer = this.#buffer.slice(this.#closeTag.length);
-					this.#pendingReply = "";
-					return true;
-				}
-				if (
-					!final &&
-					this.#buffer.length - i < this.#closeTag.length &&
-					this.#closeTag.startsWith(this.#buffer.slice(i))
-				) {
-					this.#takeCode(i, events);
-					return false;
-				}
-			}
-			indent = c === "\n" ? 0 : -1;
 		}
 		this.#takeCode(this.#buffer.length, events);
 		return final;
@@ -410,7 +431,14 @@ type SharedHit = Extract<ProseHit, { readonly kind: "code" | "hold" | "none" }>;
 /** An odd backslash run escapes the next punctuation in prose (not inside code). */
 function escapedAt(text: string, at: number, prior: boolean): boolean {
 	let start = at;
-	while (start > 0 && text[start - 1] === "\\") start--;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(start > 0 && text[start - 1] === "\\")) return BREAK;
+			start--;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	return ((at - start) % 2 === 1) !== (start === 0 && prior);
 }
 
@@ -418,35 +446,67 @@ function escapedAt(text: string, at: number, prior: boolean): boolean {
 function scanProse(buffer: string, final: boolean, close: string, impliedOpen: boolean, escaped: boolean): ProseHit {
 	const delimiters = impliedOpen ? IMPLIED_OPEN_DELIMITERS : OPENS;
 	const holdFrom = final ? buffer.length : buffer.length - MAX_DELIMITER_LENGTH + 1;
-	for (let i = 0; i < buffer.length; i++) {
-		const code = buffer.charCodeAt(i);
-		if (code >= BOUNDARY_LEAD.length || BOUNDARY_LEAD[code] === 0) continue;
-		if (code === BACKTICK && escapedAt(buffer, i, escaped)) continue;
-		if (close) {
-			if (buffer.startsWith(close, i)) return { kind: "close", index: i };
-			if (!final && buffer.length - i < close.length && close.startsWith(buffer.slice(i))) {
-				return { kind: "hold", index: i };
+	{
+		let cursor = 0;
+		const spin4 = (i: number, budget4: number): Returned<ProseHit> | Break | undefined => {
+			if (!(i < buffer.length)) return BREAK;
+			const code = buffer.charCodeAt(i);
+			if (code >= BOUNDARY_LEAD.length || BOUNDARY_LEAD[code] === 0) {
+				if (budget4 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
 			}
-		} else {
-			for (const tag of TAGS) {
-				if (buffer.startsWith(tag.open, i)) return { kind: "tag", index: i, tag };
+			if (code === BACKTICK && escapedAt(buffer, i, escaped)) {
+				if (budget4 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
 			}
-			if (impliedOpen) {
-				for (const tag of IMPLIED_OPEN_TAGS) {
-					if (buffer.startsWith(tag.close, i)) return { kind: "impliedClose", index: i, tag };
+			if (close) {
+				if (buffer.startsWith(close, i)) return returning({ kind: "close", index: i });
+				if (!final && buffer.length - i < close.length && close.startsWith(buffer.slice(i))) {
+					return returning({ kind: "hold", index: i });
+				}
+			} else {
+				{
+					const walked1 = first(TAGS, (tag): Returned<ProseHit> | undefined => {
+						if (buffer.startsWith(tag.open, i)) return returning({ kind: "tag", index: i, tag });
+					});
+					if (walked1) return walked1;
+				}
+				if (impliedOpen) {
+					{
+						const walked2 = first(IMPLIED_OPEN_TAGS, (tag): Returned<ProseHit> | undefined => {
+							if (buffer.startsWith(tag.close, i)) return returning({ kind: "impliedClose", index: i, tag });
+						});
+						if (walked2) return walked2;
+					}
+				}
+				if (i >= holdFrom) {
+					const rest = buffer.slice(i);
+					if (delimiters.some(delimiter => delimiter.length > rest.length && delimiter.startsWith(rest))) {
+						return returning({ kind: "hold", index: i });
+					}
 				}
 			}
-			if (i >= holdFrom) {
-				const rest = buffer.slice(i);
-				if (delimiters.some(delimiter => delimiter.length > rest.length && delimiter.startsWith(rest))) {
-					return { kind: "hold", index: i };
-				}
+			if (code === BACKTICK) {
+				const ticks = backtickRun(buffer, i);
+				if (!final && i + ticks === buffer.length) return returning({ kind: "hold", index: i });
+				return returning({ kind: "code", index: i, ticks });
 			}
-		}
-		if (code === BACKTICK) {
-			const ticks = backtickRun(buffer, i);
-			if (!final && i + ticks === buffer.length) return { kind: "hold", index: i };
-			return { kind: "code", index: i, ticks };
+
+			if (budget4 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin4(cursor, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
 	}
 	return { kind: "none" };
@@ -455,7 +515,14 @@ function scanProse(buffer: string, final: boolean, close: string, impliedOpen: b
 /** Length of the maximal backtick run beginning at `from`. */
 function backtickRun(buffer: string, from: number): number {
 	let end = from;
-	while (end < buffer.length && buffer[end] === "`") end++;
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(end < buffer.length && buffer[end] === "`")) return BREAK;
+			end++;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	return end - from;
 }
 
@@ -489,15 +556,41 @@ function matchesAt(re: RegExp, text: string, at: number): boolean {
 function trailingLineIndent(text: string, prior: number): number {
 	const lastNl = text.lastIndexOf("\n");
 	let indent = lastNl === -1 ? prior : 0;
-	for (let i = lastNl + 1; i < text.length; i++) {
-		if (indent === -1) break;
-		indent = text[i] === " " ? indent + 1 : text[i] === "\t" ? indent + 4 : -1;
+	{
+		let cursor2 = lastNl + 1;
+		const spin6 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			if (indent === -1) return BREAK;
+			indent = text[i] === " " ? indent + 1 : text[i] === "\t" ? indent + 4 : -1;
+
+			if (budget6 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor2, 64));
 	}
 	return indent;
 }
 
 /** True when `text` is non-empty and every character is a backtick. */
 function isAllBackticks(text: string): boolean {
-	for (let i = 0; i < text.length; i++) if (text[i] !== "`") return false;
+	{
+		let cursor3 = 0;
+		const spin7 = (i: number, budget7: number): Returned<boolean> | Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			if (text[i] !== "`") return returning(false);
+			if (budget7 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin7(i + 1, budget7 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin7(cursor3, 64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+		}
+	}
 	return text.length > 0;
 }

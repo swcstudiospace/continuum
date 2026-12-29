@@ -21,6 +21,7 @@
  */
 import { logger, readLines } from "@oh-my-pi/pi-utils";
 import { MAX_SPOTLIGHT_BODY_BYTES } from "@oh-my-pi/pi-wire";
+import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Request ids are opaque to the transport: echoed back as received. */
 type StdioId = string | number;
@@ -53,9 +54,9 @@ export async function serveAuthGatewayStdio(opts: AuthGatewayStdioOptions): Prom
 	opts.write(`${JSON.stringify({ ready: true, version: opts.version })}\n`);
 	const inFlight = new Set<Promise<void>>();
 	const decoder = new TextDecoder();
-	for await (const line of readLines(opts.input)) {
+	await forAwait(readLines(opts.input), async line => {
 		const text = decoder.decode(line).trim();
-		if (!text) continue;
+		if (!text) return;
 		const request = parseRequest(text);
 		if ("error" in request) {
 			send({
@@ -66,7 +67,7 @@ export async function serveAuthGatewayStdio(opts: AuthGatewayStdioOptions): Prom
 						? { error: "payload_too_large", message: request.error }
 						: { error: { message: request.error, type: "invalid_request_error" } },
 			});
-			continue;
+			return;
 		}
 		const answered = opts
 			.route(request.req)
@@ -84,7 +85,7 @@ export async function serveAuthGatewayStdio(opts: AuthGatewayStdioOptions): Prom
 			);
 		inFlight.add(answered);
 		void answered.finally(() => inFlight.delete(answered));
-	}
+	});
 	await Promise.all(inFlight);
 }
 

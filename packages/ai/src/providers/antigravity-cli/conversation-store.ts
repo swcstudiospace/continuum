@@ -6,6 +6,16 @@ import * as path from "node:path";
 import { isEnoent, isRecord, openSqliteReader } from "@oh-my-pi/pi-utils";
 import type { AntigravityCliCheckpoint } from "../../types";
 import type { Ledger, LedgerEntry } from "./reconcile";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -41,19 +51,19 @@ export async function sweepConversations(root: string, now = Date.now()): Promis
 		if (!isEnoent(error)) throw error;
 	}
 	await Bun.write(marker, "");
-	for (const account of await fs.readdir(root, { withFileTypes: true })) {
-		if (!account.isDirectory()) continue;
+	await eachAsync(await fs.readdir(root, { withFileTypes: true }), async account => {
+		if (!account.isDirectory()) return;
 		const geminiDir = path.join(root, account.name);
 		let files: string[];
 		try {
 			files = await fs.readdir(path.join(geminiDir, "antigravity-cli", "conversations"));
 		} catch (error) {
-			if (isEnoent(error)) continue;
+			if (isEnoent(error)) return;
 			throw error;
 		}
-		for (const file of files) {
+		await eachAsync(files, async file => {
 			const id = file.endsWith(".db") ? file.slice(0, -3) : undefined;
-			if (!id || !UUID.test(id)) continue;
+			if (!id || !UUID.test(id)) return;
 			const store = conversationStorePath(geminiDir, id);
 			const touched = await Promise.all(
 				["", "-wal", ".ledger"].map(suffix =>
@@ -64,8 +74,8 @@ export async function sweepConversations(root: string, now = Date.now()): Promis
 				),
 			);
 			if (now - Math.max(...touched) >= CONVERSATION_TTL_MS) await deleteConversation(geminiDir, id);
-		}
-	}
+		});
+	});
 }
 
 /**
@@ -189,7 +199,9 @@ export function forkConversation(
 		}
 		return forkId;
 	} catch (error) {
-		for (const suffix of ["", "-wal", "-shm", ".checkpoints"]) rmSync(`${target}${suffix}`, { force: true });
+		each(["", "-wal", "-shm", ".checkpoints"], suffix => {
+			rmSync(`${target}${suffix}`, { force: true });
+		});
 		throw error;
 	}
 }
@@ -205,9 +217,12 @@ export function locateConversation(geminiDir: string, id: string): string | unde
 		if (isEnoent(error)) return undefined;
 		throw error;
 	}
-	for (const account of accounts) {
-		const dir = path.join(root, account);
-		if (existsSync(conversationStorePath(dir, id))) return dir;
+	{
+		const walked = first(accounts, (account): Returned<string | undefined> | undefined => {
+			const dir = path.join(root, account);
+			if (existsSync(conversationStorePath(dir, id))) return returning(dir);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -237,20 +252,22 @@ export function readLedger(geminiDir: string, id: string): Ledger | undefined {
 	}
 	let ledger: Ledger | undefined;
 	let ownerSessionId: string | undefined;
-	for (const line of records.split("\n")) {
-		if (!line) continue;
+	first(records.split("\n"), line => {
+		if (!line) return;
 		let record: unknown;
 		try {
 			record = JSON.parse(line);
 		} catch {
-			continue;
+			return;
 		}
-		if (!isRecord(record) || !Array.isArray(record.entries)) break;
+		if (!isRecord(record) || !Array.isArray(record.entries)) return BREAK;
 		const entries = ledger?.entries ?? [];
 		const at = record.at;
-		if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0 || at > entries.length) break;
+		if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0 || at > entries.length) return BREAK;
 		entries.length = at;
-		for (const entry of record.entries as LedgerEntry[]) entries.push(entry);
+		each(record.entries as LedgerEntry[], entry => {
+			entries.push(entry);
+		});
 		if (typeof record.sessionId === "string" && record.sessionId.length > 0) ownerSessionId = record.sessionId;
 		else if (at === 0) ownerSessionId = undefined;
 		ledger = {
@@ -258,7 +275,7 @@ export function readLedger(geminiDir: string, id: string): Ledger | undefined {
 			pendingToolCallId: typeof record.pending === "string" ? record.pending : undefined,
 			...(ownerSessionId !== undefined ? { ownerSessionId } : {}),
 		};
-	}
+	});
 	return ledger;
 }
 
@@ -305,25 +322,44 @@ function recordedFingerprint(store: string, checkpoint: AntigravityCliCheckpoint
 		return undefined;
 	}
 	const lines = records.split("\n");
-	for (let index = lines.length - 1; index >= 0; index--) {
-		try {
-			const record: unknown = JSON.parse(lines[index]!);
-			if (
-				!isRecord(record) ||
-				record.digest !== digest ||
-				!isRecord(record.checkpoint) ||
-				typeof record.fingerprint !== "string" ||
-				!record.fingerprint.startsWith(FINGERPRINT_PREFIX)
-			)
-				continue;
-			if (
-				record.checkpoint.steps === checkpoint.steps &&
-				record.checkpoint.generations === checkpoint.generations &&
-				record.checkpoint.executions === checkpoint.executions
-			)
-				return record.fingerprint;
-		} catch {
-			/* An incomplete trailing record is not a checkpoint. */
+	{
+		let cursor = lines.length - 1;
+		const spin = (index: number, budget: number): Returned<string | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			try {
+				const record: unknown = JSON.parse(lines[index]!);
+				if (
+					!isRecord(record) ||
+					record.digest !== digest ||
+					!isRecord(record.checkpoint) ||
+					typeof record.fingerprint !== "string" ||
+					!record.fingerprint.startsWith(FINGERPRINT_PREFIX)
+				) {
+					if (budget === 0) {
+						cursor = index - 1;
+						return;
+					}
+					return spin(index - 1, budget - 1);
+				}
+				if (
+					record.checkpoint.steps === checkpoint.steps &&
+					record.checkpoint.generations === checkpoint.generations &&
+					record.checkpoint.executions === checkpoint.executions
+				)
+					return returning(record.fingerprint);
+			} catch {
+				/* An incomplete trailing record is not a checkpoint. */
+			}
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return undefined;
@@ -337,28 +373,31 @@ function prefixFingerprint(db: Database, checkpoint: AntigravityCliCheckpoint): 
 		["gen_metadata", checkpoint.generations],
 		["executor_metadata", checkpoint.executions],
 	] as const;
-	for (const [table, end] of tables) {
+	each(tables, ([table, end]) => {
 		hash.update(table);
 		// agy compacts generation blobs in place after recording later generations.
 		const columns = table === "gen_metadata" ? "idx" : "*";
-		for (const row of db
-			.query<Record<string, unknown>, [number]>(`SELECT ${columns} FROM ${table} WHERE idx < ? ORDER BY idx`)
-			.iterate(end)) {
-			for (const key of Object.keys(row).sort()) {
-				hash.update(JSON.stringify(key));
-				const value = row[key];
-				if (value instanceof Uint8Array) {
-					// Native steps contain protobuf blobs: hash bytes directly, not a huge JSON byte dictionary.
-					hash.update(`blob:${value.byteLength}:`);
-					hash.update(value);
-				} else {
-					const text = value === null ? "null" : String(value);
-					hash.update(`${typeof value}:${text.length}:${text}`);
-				}
-			}
-			hash.update("\n");
-		}
-	}
+		each(
+			db
+				.query<Record<string, unknown>, [number]>(`SELECT ${columns} FROM ${table} WHERE idx < ? ORDER BY idx`)
+				.iterate(end),
+			row => {
+				each(Object.keys(row).sort(), key => {
+					hash.update(JSON.stringify(key));
+					const value = row[key];
+					if (value instanceof Uint8Array) {
+						// Native steps contain protobuf blobs: hash bytes directly, not a huge JSON byte dictionary.
+						hash.update(`blob:${value.byteLength}:`);
+						hash.update(value);
+					} else {
+						const text = value === null ? "null" : String(value);
+						hash.update(`${typeof value}:${text.length}:${text}`);
+					}
+				});
+				hash.update("\n");
+			},
+		);
+	});
 	return FINGERPRINT_PREFIX + hash.digest("hex");
 }
 

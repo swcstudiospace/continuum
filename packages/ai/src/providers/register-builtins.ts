@@ -16,6 +16,7 @@ import {
 } from "../utils/idle-iterator";
 import type * as BedrockProvider from "./amazon-bedrock";
 import type * as CursorProvider from "./cursor";
+import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 type ProviderStream<TApi extends Api> = (
 	model: Model<TApi>,
@@ -153,9 +154,9 @@ function forwardStream<TApi extends Api>(
 				localWork: localWorkSource,
 			});
 
-			for await (const event of watchedSource) {
+			await forAwait(watchedSource, async event => {
 				target.push(event);
-			}
+			});
 			if (hasFinalResult(source)) {
 				target.end(await source.result());
 			} else {
