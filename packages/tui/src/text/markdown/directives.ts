@@ -11,6 +11,7 @@ import {
 	type TokenizerAndRendererExtension,
 	type TokenizerThis,
 } from "@oh-my-pi/pi-utils/marked";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A rich block's canonical name (aliases resolved). */
 export type DirectiveName =
@@ -182,8 +183,38 @@ interface Extent {
  * innermost opened with fewer; -1 when none.
  */
 function closedIndex(open: readonly number[], colons: number): number {
-	for (let i = open.length - 1; i >= 0; i--) if (open[i] === colons) return i;
-	for (let i = open.length - 1; i >= 0; i--) if (open[i]! < colons) return i;
+	{
+		let cursor = open.length - 1;
+		const spin = (i: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (open[i] === colons) return returning(i);
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
+	{
+		let cursor2 = open.length - 1;
+		const spin2 = (i: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (open[i]! < colons) return returning(i);
+			if (budget2 === 0) {
+				cursor2 = i - 1;
+				return;
+			}
+			return spin2(i - 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
+	}
 	return -1;
 }
 
@@ -196,27 +227,36 @@ function closedIndex(open: readonly number[], colons: number): number {
 function directiveExtent(src: string, pos: number, colons: number): Extent {
 	const open = [colons];
 	let fence: Fence | undefined;
-	while (pos < src.length) {
-		const end = lineEnd(src, pos);
-		const line = src.slice(pos, end);
-		const next = nextLine(src, end);
-		if (fence) {
-			if (closesFence(line, fence)) fence = undefined;
-		} else {
-			const lead = LEAD.exec(line)?.[1];
-			if (lead === ":") {
-				const closer = CLOSER.exec(line);
-				if (closer) {
-					const at = closedIndex(open, closer[1]!.length);
-					if (at === 0) return { bodyEnd: pos, end: next, closed: true };
-					if (at > 0) open.length = at;
-				} else {
-					const opener = OPENER.exec(line);
-					if (opener) open.push(opener[1]!.length);
-				}
-			} else if (lead === "`" || lead === "~") fence = fenceOpener(line);
+	{
+		const spin3 = (budget3: number): Returned<Extent> | Break | undefined => {
+			if (!(pos < src.length)) return BREAK;
+			const end = lineEnd(src, pos);
+			const line = src.slice(pos, end);
+			const next = nextLine(src, end);
+			if (fence) {
+				if (closesFence(line, fence)) fence = undefined;
+			} else {
+				const lead = LEAD.exec(line)?.[1];
+				if (lead === ":") {
+					const closer = CLOSER.exec(line);
+					if (closer) {
+						const at = closedIndex(open, closer[1]!.length);
+						if (at === 0) return returning({ bodyEnd: pos, end: next, closed: true });
+						if (at > 0) open.length = at;
+					} else {
+						const opener = OPENER.exec(line);
+						if (opener) open.push(opener[1]!.length);
+					}
+				} else if (lead === "`" || lead === "~") fence = fenceOpener(line);
+			}
+			pos = next;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin3(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		pos = next;
 	}
 	return { bodyEnd: src.length, end: src.length, closed: false };
 }
@@ -295,21 +335,33 @@ function implicitGroup(lexer: Lexer, src: string, first: DirectiveToken): Direct
 	const members: Token[] = [first];
 	let end = first.raw.length;
 	let last = first;
-	while (last.closed) {
-		let pos = end;
-		while (pos < src.length) {
-			const lineStop = lineEnd(src, pos);
-			if (src.slice(pos, lineStop).trim() !== "") break;
-			pos = nextLine(src, lineStop);
-		}
-		if (pos >= src.length) break;
-		const opener = openerAt(src.slice(pos));
-		if (opener?.name !== first.name) break;
-		const next = directiveFrom(lexer, src.slice(pos), opener);
-		if (pos > end) members.push({ type: "space", raw: src.slice(end, pos) });
-		members.push(next);
-		end = pos + next.raw.length;
-		last = next;
+	{
+		const spin5 = (budget4: number): Break | undefined => {
+			if (!last.closed) return BREAK;
+			let pos = end;
+			{
+				const spin4 = (budget5: number): Break | undefined => {
+					if (!(pos < src.length)) return BREAK;
+					const lineStop = lineEnd(src, pos);
+					if (src.slice(pos, lineStop).trim() !== "") return BREAK;
+					pos = nextLine(src, lineStop);
+
+					return budget5 === 0 ? undefined : spin4(budget5 - 1);
+				};
+				unfold(() => spin4(64));
+			}
+			if (pos >= src.length) return BREAK;
+			const opener = openerAt(src.slice(pos));
+			if (opener?.name !== first.name) return BREAK;
+			const next = directiveFrom(lexer, src.slice(pos), opener);
+			if (pos > end) members.push({ type: "space", raw: src.slice(end, pos) });
+			members.push(next);
+			end = pos + next.raw.length;
+			last = next;
+
+			return budget4 === 0 ? undefined : spin5(budget4 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return {
 		type: "directive",
@@ -330,8 +382,17 @@ export const directiveExtension: TokenizerAndRendererExtension = {
 	childTokens: ["titleTokens", "tokens"],
 	start(src) {
 		OPENERS.lastIndex = 0;
-		for (let match = OPENERS.exec(src); match; match = OPENERS.exec(src)) {
-			if (directiveName(match[1]!)) return match.index;
+		{
+			let match = OPENERS.exec(src);
+			{
+				const walked3 = unfold(() => {
+					if (!match) return BREAK;
+					if (directiveName(match[1]!)) return returning(match.index);
+
+					match = OPENERS.exec(src);
+				});
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+			}
 		}
 		return undefined;
 	},
@@ -403,33 +464,48 @@ export const detailsExtension: TokenizerAndRendererExtension = {
 		let fence: Fence | undefined;
 		// The rest of the opener (or summary) line is body text, never a fence.
 		let lineStart = false;
-		while (pos < src.length) {
-			const line = src.slice(pos, stop);
-			const opened = fence || !lineStart ? undefined : fenceOpener(line);
-			if (fence) {
-				if (closesFence(line, fence)) fence = undefined;
-			} else if (opened) {
-				fence = opened;
-			} else {
-				DETAILS_TAG.lastIndex = 0;
-				for (let tag = DETAILS_TAG.exec(line); tag; tag = DETAILS_TAG.exec(line)) {
-					depth += tag[1] ? -1 : 1;
-					if (depth === 0) {
-						const end = nextLine(src, stop);
-						return makeDirective(
-							this.lexer,
-							"details",
-							src.slice(0, end),
-							title,
-							src.slice(bodyStart, pos + tag.index),
-							true,
-						);
+		{
+			const walked5 = unfold(() => {
+				if (!(pos < src.length)) return BREAK;
+				const line = src.slice(pos, stop);
+				const opened = fence || !lineStart ? undefined : fenceOpener(line);
+				if (fence) {
+					if (closesFence(line, fence)) fence = undefined;
+				} else if (opened) {
+					fence = opened;
+				} else {
+					DETAILS_TAG.lastIndex = 0;
+					{
+						let tag = DETAILS_TAG.exec(line);
+						{
+							const walked4 = unfold(() => {
+								if (!tag) return BREAK;
+								depth += tag[1] ? -1 : 1;
+								if (depth === 0) {
+									const end = nextLine(src, stop);
+									return returning(
+										makeDirective(
+											this.lexer,
+											"details",
+											src.slice(0, end),
+											title,
+											src.slice(bodyStart, pos + tag.index),
+											true,
+										),
+									);
+								}
+
+								tag = DETAILS_TAG.exec(line);
+							});
+							if (walked4 !== undefined && walked4 !== BREAK) return walked4;
+						}
 					}
 				}
-			}
-			pos = nextLine(src, stop);
-			stop = lineEnd(src, pos);
-			lineStart = true;
+				pos = nextLine(src, stop);
+				stop = lineEnd(src, pos);
+				lineStart = true;
+			});
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
 		}
 		return makeDirective(this.lexer, "details", src, title, src.slice(bodyStart), false);
 	},

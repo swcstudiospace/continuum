@@ -17,6 +17,7 @@
  */
 
 import { isJudgmentApi } from "@oh-my-pi/pi-ai";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Purpose of the `model_usage` entry carrying the billed usage of a discarded assistant turn. */
 const DISCARDED_TURN_PURPOSE = "discarded-turn";
@@ -37,9 +38,11 @@ const SIDE_CHANNEL_CATEGORIES: Record<string, readonly string[]> = {
 };
 
 const CATEGORY_BY_PURPOSE = new Map<string, string>();
-for (const category in SIDE_CHANNEL_CATEGORIES) {
-	for (const purpose of SIDE_CHANNEL_CATEGORIES[category]) CATEGORY_BY_PURPOSE.set(purpose, category);
-}
+each(forInKeys(SIDE_CHANNEL_CATEGORIES), category => {
+	each(SIDE_CHANNEL_CATEGORIES[category], purpose => {
+		CATEGORY_BY_PURPOSE.set(purpose, category);
+	});
+});
 
 /**
  * Side-channel category of a row from its stored `purpose`, or `null` when the

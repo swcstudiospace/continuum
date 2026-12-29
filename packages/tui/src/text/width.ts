@@ -24,6 +24,7 @@ import { DEFAULT_TAB_WIDTH } from "@oh-my-pi/pi-utils";
 import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
 import { escapeLength } from "@oh-my-pi/pi-utils/ansi-escape";
 import { SgrState, tokens } from "./ansi";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Cells one tab occupies. */
 export const TAB_WIDTH = DEFAULT_TAB_WIDTH;
@@ -90,10 +91,10 @@ function sizedWidth(span: string): number {
 	if (split < 0) return 0;
 	let scale = 1;
 	let declared: number | undefined;
-	for (const field of body.slice(0, split).split(":")) {
+	each(body.slice(0, split).split(":"), field => {
 		if (field.startsWith("s=")) scale = Number(field.slice(2)) || 1;
 		else if (field.startsWith("w=")) declared = Number(field.slice(2));
-	}
+	});
 	const payload = body.slice(split + 1);
 	return scale * (declared !== undefined && Number.isFinite(declared) ? declared : visibleWidth(payload));
 }
@@ -112,24 +113,54 @@ export function visibleWidth(text: string): number {
  */
 function narrowWidth(text: string): number | undefined {
 	if (NARROW_TEXT.test(text)) return text.length;
-	let width = 0;
-	let start = 0;
-	for (let i = text.indexOf("\x1b"); i !== -1; i = text.indexOf("\x1b", i)) {
-		const length = text.startsWith(OSC66, i) ? 0 : escapeLength(text, i);
-		if (length === 0) return undefined;
-		if (i > start) {
-			const run = text.slice(start, i);
-			if (!NARROW_TEXT.test(run)) return undefined;
-			width += run.length;
-		}
-		i += length;
-		start = i;
-	}
-	if (start === 0) return undefined;
-	const run = text.slice(start);
-	if (!NARROW_TEXT.test(run)) return undefined;
-	return width + run.length;
+	const first = text.indexOf("\x1b");
+	return first === -1 ? undefined : narrowStyled(text, first, 0, 0);
 }
+
+/**
+ * {@link narrowWidth} from the escape at `at`: `width` cells end at `start`. Recursion bounded by
+ * the call stack, so long rows hand back to {@link unfold}'s driver every {@link NARROW_BUDGET} escapes.
+ */
+function narrowStyled(
+	text: string,
+	at: number,
+	start: number,
+	width: number,
+	budget = NARROW_BUDGET,
+): number | undefined {
+	const length = text.startsWith(OSC66, at) ? 0 : escapeLength(text, at);
+	if (length === 0) return undefined;
+	if (at > start) {
+		const run = text.slice(start, at);
+		if (!NARROW_TEXT.test(run)) return undefined;
+		width += run.length;
+	}
+	const end = at + length;
+	const next = text.indexOf("\x1b", end);
+	if (next === -1) {
+		const run = text.slice(end);
+		return NARROW_TEXT.test(run) ? width + run.length : undefined;
+	}
+	if (budget > 0) return narrowStyled(text, next, end, width, budget - 1);
+	let cursor = next;
+	let from = end;
+	let cells = width;
+	return unfold<{ readonly width: number | undefined }>(() => {
+		const escaped = text.startsWith(OSC66, cursor) ? 0 : escapeLength(text, cursor);
+		if (escaped === 0) return { width: undefined };
+		const run = text.slice(from, cursor);
+		if (!NARROW_TEXT.test(run)) return { width: undefined };
+		cells += run.length;
+		from = cursor + escaped;
+		cursor = text.indexOf("\x1b", from);
+		if (cursor !== -1) return undefined;
+		const tail = text.slice(from);
+		return { width: NARROW_TEXT.test(tail) ? cells + tail.length : undefined };
+	}).width;
+}
+
+/** Escapes one recursion covers: more than a styled terminal row usually holds. */
+const NARROW_BUDGET = 128;
 
 /** One grapheme, or one escape sequence, of styled text. */
 export interface Piece {
@@ -142,20 +173,32 @@ export interface Piece {
 /** Split styled text into escape sequences (OSC 66 spans whole, sized) and graphemes. */
 export function pieces(text: string): Piece[] {
 	const out: Piece[] = [];
-	for (const token of tokens(text)) {
+	each(tokens(text), token => {
 		if (token.escape) {
 			const sized = token.text.startsWith(OSC66);
 			out.push({ text: token.text, width: sized ? sizedWidth(token.text) : 0, escape: !sized });
-			continue;
+			return;
 		}
 		if (NARROW_TEXT.test(token.text)) {
-			for (let i = 0; i < token.text.length; i++) out.push({ text: token.text[i]!, width: 1, escape: false });
-			continue;
+			{
+				let cursor = 0;
+				const spin2 = (i: number, budget2: number): Break | undefined => {
+					if (!(i < token.text.length)) return BREAK;
+					out.push({ text: token.text[i]!, width: 1, escape: false });
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor, 64));
+			}
+			return;
 		}
-		for (const { segment } of segmentGraphemes(token.text)) {
+		each(segmentGraphemes(token.text), ({ segment }) => {
 			out.push({ text: segment, width: visibleWidth(segment), escape: false });
-		}
-	}
+		});
+	});
 	return out;
 }
 
@@ -216,35 +259,54 @@ function keepBackground(text: string, cut: string, ellipsis: string): string {
  * escape-heavy rows and long clusters. A fitting row must still come back whole.
  */
 function truncationInput(text: string, cells: number): string {
-	for (let limit = (cells + 2) * 4; limit < text.length; limit *= 2) {
-		let prefix = text.slice(0, limit);
-		if (NARROW_TEXT.test(prefix)) return prefix;
+	{
+		let limit = (cells + 2) * 4;
+		const spin4 = (budget3: number): Returned<string> | Break | undefined => {
+			if (!(limit < text.length)) return BREAK;
+			let prefix = text.slice(0, limit);
+			if (NARROW_TEXT.test(prefix)) return returning(prefix);
 
-		// Leave tab straddles and DCS passthrough (doubled ESCs) to the native parser.
-		if (prefix.includes("\t") || prefix.includes("\x1bP")) return text;
-		let start = 0;
-		for (let i = prefix.indexOf("\x1b"); i !== -1; i = prefix.indexOf("\x1b", start)) {
-			const length = escapeLength(prefix, i);
-			if (!length) {
-				// An unfinished OSC, for example, would count its payload as plain text.
-				prefix = prefix.slice(0, i);
-				start = i;
-				break;
+			// Leave tab straddles and DCS passthrough (doubled ESCs) to the native parser.
+			if (prefix.includes("\t") || prefix.includes("\x1bP")) return returning(text);
+			let start = 0;
+			{
+				let i = prefix.indexOf("\x1b");
+				const spin3 = (budget4: number): Break | undefined => {
+					if (!(i !== -1)) return BREAK;
+					const length = escapeLength(prefix, i);
+					if (!length) {
+						// An unfinished OSC, for example, would count its payload as plain text.
+						prefix = prefix.slice(0, i);
+						start = i;
+						return BREAK;
+					}
+					start = i + length;
+
+					i = prefix.indexOf("\x1b", start);
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				unfold(() => spin3(64));
 			}
-			start = i + length;
-		}
-		if (start < prefix.length) {
-			// The last grapheme may still grow. Exclude a dangling high surrogate
-			// first: its completed code point may extend the preceding cluster.
-			const tail = prefix.slice(start);
-			if (NARROW_TEXT.test(tail)) prefix = prefix.slice(0, -1);
-			else {
-				const run = /[\ud800-\udbff]$/.test(tail) ? tail.slice(0, -1) : tail;
-				const last = segmentGraphemes(run).containing(run.length - 1);
-				prefix = prefix.slice(0, start + (last?.index ?? 0));
+			if (start < prefix.length) {
+				// The last grapheme may still grow. Exclude a dangling high surrogate
+				// first: its completed code point may extend the preceding cluster.
+				const tail = prefix.slice(start);
+				if (NARROW_TEXT.test(tail)) prefix = prefix.slice(0, -1);
+				else {
+					const run = /[\ud800-\udbff]$/.test(tail) ? tail.slice(0, -1) : tail;
+					const last = segmentGraphemes(run).containing(run.length - 1);
+					prefix = prefix.slice(0, start + (last?.index ?? 0));
+				}
 			}
+			if (nativeVisibleWidth(prefix, TAB_WIDTH) > cells) return returning(prefix);
+
+			limit *= 2;
+			return budget3 === 0 ? undefined : spin4(budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		if (nativeVisibleWidth(prefix, TAB_WIDTH) > cells) return prefix;
 	}
 	return text;
 }
@@ -360,24 +422,40 @@ export function wrapChars(text: string, width: number): string[] {
 	if (text === "") return [""];
 	const rows: string[] = [];
 	const cells = width >>> 0; // Match the native slicer's unsigned column count.
-	for (const line of text.split("\n")) {
+	each(text.split("\n"), line => {
 		const narrow = narrowWidth(line);
 		const lineWidth = narrow ?? nativeVisibleWidth(line, TAB_WIDTH);
 		if (lineWidth === 0) {
 			rows.push(line);
-			continue;
+			return;
 		}
 		// Only unstyled narrow text has one cell per code unit. Slice it without rescanning the line for each row.
 		if (narrow === line.length && cells > 0) {
-			for (let column = 0; column < line.length; column += cells) rows.push(line.slice(column, column + cells));
-			continue;
+			{
+				let column = 0;
+				const spin5 = (budget5: number): Break | undefined => {
+					if (!(column < line.length)) return BREAK;
+					rows.push(line.slice(column, column + cells));
+					column += cells;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				};
+				unfold(() => spin5(64));
+			}
+			return;
 		}
-		for (let column = 0; column < lineWidth;) {
-			let slice = sliceCells(line, column, width, true);
-			if (slice.width === 0) slice = sliceCells(line, column, width, false);
-			rows.push(slice.text);
-			column += Math.max(1, slice.width);
+		{
+			let column = 0;
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(column < lineWidth)) return BREAK;
+				let slice = sliceCells(line, column, width, true);
+				if (slice.width === 0) slice = sliceCells(line, column, width, false);
+				rows.push(slice.text);
+				column += Math.max(1, slice.width);
+
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
 		}
-	}
+	});
 	return rows;
 }

@@ -15,6 +15,7 @@
  * cuts a block's head away leaves the image out ({@link dropCutImages}).
  */
 import { hasGraphics } from "../output/ansi";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A reserved image row. */
 export const RESERVED_ROW = "\x1b[0m";
@@ -69,15 +70,23 @@ export function dropCutImages(
 	reach = 0,
 	onCut?: (row: number, original: string) => void,
 ): void {
-	for (let row = start; row < end; row++) {
-		const anchor = ANCHOR.exec(rows[row]!);
-		if (anchor && row - Number(anchor[1]) < start - reach) {
-			const original = rows[row]!;
-			const replacement = original.replace(ANCHORED_IMAGE, RESERVED_ROW);
-			if (replacement !== original) {
-				rows[row] = replacement;
-				onCut?.(row, original);
+	{
+		let row = start;
+		const spin = (budget: number): Break | undefined => {
+			if (!(row < end)) return BREAK;
+			const anchor = ANCHOR.exec(rows[row]!);
+			if (anchor && row - Number(anchor[1]) < start - reach) {
+				const original = rows[row]!;
+				const replacement = original.replace(ANCHORED_IMAGE, RESERVED_ROW);
+				if (replacement !== original) {
+					rows[row] = replacement;
+					onCut?.(row, original);
+				}
 			}
-		}
+
+			row++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }

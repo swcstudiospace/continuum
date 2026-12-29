@@ -12,6 +12,15 @@ import { Markdown } from "../../components/transcript/Markdown";
 import { Badges, CodeBlock, InvalidArg, Note, Output, ResultImages, ResultText } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { argsDigest, detailsRecord, isRecord, normalizeWs, num, str, truncate } from "../util";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 interface EvalCell {
 	lang: string;
@@ -44,29 +53,54 @@ function evalLangAlias(token: string | undefined): string | null {
 function tokenizeCellAttrs(input: string): string[] {
 	const tokens: string[] = [];
 	let i = 0;
-	while (i < input.length) {
-		while (i < input.length && /\s/.test(input[i])) i++;
-		if (i >= input.length) break;
-		let tok = "";
-		while (i < input.length && !/\s/.test(input[i])) {
-			const ch = input[i];
-			if (ch === '"' || ch === "'") {
-				tok += ch;
-				i++;
-				while (i < input.length && input[i] !== ch) {
-					tok += input[i];
+	{
+		const spin4 = (budget: number): Break | undefined => {
+			if (!(i < input.length)) return BREAK;
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(i < input.length && /\s/.test(input[i]))) return BREAK;
 					i++;
-				}
-				if (i < input.length) {
-					tok += input[i];
-					i++;
-				}
-			} else {
-				tok += ch;
-				i++;
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
 			}
-		}
-		tokens.push(tok);
+			if (i >= input.length) return BREAK;
+			let tok = "";
+			{
+				const spin3 = (budget3: number): Break | undefined => {
+					if (!(i < input.length && !/\s/.test(input[i]))) return BREAK;
+					const ch = input[i];
+					if (ch === '"' || ch === "'") {
+						tok += ch;
+						i++;
+						{
+							const spin2 = (budget4: number): Break | undefined => {
+								if (!(i < input.length && input[i] !== ch)) return BREAK;
+								tok += input[i];
+								i++;
+
+								return budget4 === 0 ? undefined : spin2(budget4 - 1);
+							};
+							unfold(() => spin2(64));
+						}
+						if (i < input.length) {
+							tok += input[i];
+							i++;
+						}
+					} else {
+						tok += ch;
+						i++;
+					}
+
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				unfold(() => spin3(64));
+			}
+			tokens.push(tok);
+
+			return budget === 0 ? undefined : spin4(budget - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return tokens;
 }
@@ -84,72 +118,105 @@ function parseEvalCellsCell(text: string): EvalCell[] {
 	if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
 	const cells: EvalCell[] = [];
 	let i = 0;
-	while (i < lines.length && lines[i].trim() === "") i++;
-	while (i < lines.length) {
-		const m = CELL.exec(lines[i]);
-		if (!m) {
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(i < lines.length && lines[i].trim() === "")) return BREAK;
 			i++;
-			continue;
-		}
-		const tokens = tokenizeCellAttrs(m[1] ?? "");
-		let lang: string | null = null;
-		let title = "";
-		const attrs: string[] = [];
-		let bareReset = false;
-		const titleParts: string[] = [];
-		for (const tok of tokens) {
-			if (RST_KEYS.includes(tok.toLowerCase())) {
-				bareReset = true;
-				continue;
-			}
-			const am = ATTR.exec(tok);
-			if (am && tok.includes(":")) {
-				const key = am[1].toLowerCase();
-				const value = am[2] ?? am[3] ?? am[4] ?? "";
-				const lc = evalLangAlias(key);
-				if (lc) {
-					if (!lang) lang = lc;
-					if (!title && value) title = value;
-					continue;
-				}
-				if (ID_KEYS.includes(key)) {
-					if (!title) title = value;
-					continue;
-				}
-				if (T_KEYS.includes(key)) {
-					attrs.push(`t=${value}`);
-					continue;
-				}
-				if (RST_KEYS.includes(key)) attrs.push("rst");
-				continue;
-			}
-			const lc = evalLangAlias(tok);
-			if (lc && !lang) {
-				lang = lc;
-				continue;
-			}
-			if (DUR.test(tok)) {
-				attrs.push(`t=${tok}`);
-				continue;
-			}
-			titleParts.push(tok);
-		}
-		if (!title && titleParts.length > 0) title = titleParts.join(" ");
-		if (bareReset) attrs.push("rst");
-		i++;
-		const codeLines: string[] = [];
-		while (i < lines.length) {
-			if (END.test(lines[i])) {
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
+	{
+		const spin9 = (budget6: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const m = CELL.exec(lines[i]);
+			if (!m) {
 				i++;
-				break;
+				return budget6 === 0 ? undefined : spin9(budget6 - 1);
 			}
-			if (CELL.test(lines[i])) break;
-			codeLines.push(lines[i]);
+			const tokens = tokenizeCellAttrs(m[1] ?? "");
+			let lang: string | null = null;
+			let title = "";
+			const attrs: string[] = [];
+			let bareReset = false;
+			const titleParts: string[] = [];
+			each(tokens, tok => {
+				if (RST_KEYS.includes(tok.toLowerCase())) {
+					bareReset = true;
+					return;
+				}
+				const am = ATTR.exec(tok);
+				if (am && tok.includes(":")) {
+					const key = am[1].toLowerCase();
+					const value = am[2] ?? am[3] ?? am[4] ?? "";
+					const lc = evalLangAlias(key);
+					if (lc) {
+						if (!lang) lang = lc;
+						if (!title && value) title = value;
+						return;
+					}
+					if (ID_KEYS.includes(key)) {
+						if (!title) title = value;
+						return;
+					}
+					if (T_KEYS.includes(key)) {
+						attrs.push(`t=${value}`);
+						return;
+					}
+					if (RST_KEYS.includes(key)) attrs.push("rst");
+					return;
+				}
+				const lc = evalLangAlias(tok);
+				if (lc && !lang) {
+					lang = lc;
+					return;
+				}
+				if (DUR.test(tok)) {
+					attrs.push(`t=${tok}`);
+					return;
+				}
+				titleParts.push(tok);
+			});
+			if (!title && titleParts.length > 0) title = titleParts.join(" ");
+			if (bareReset) attrs.push("rst");
 			i++;
-		}
-		while (codeLines.length > 0 && codeLines[codeLines.length - 1].trim() === "") codeLines.pop();
-		cells.push({ lang: lang ?? "py", title, attrs, code: codeLines.join("\n") });
-		while (i < lines.length && lines[i].trim() === "") i++;
+			const codeLines: string[] = [];
+			{
+				const spin6 = (budget7: number): Break | undefined => {
+					if (!(i < lines.length)) return BREAK;
+					if (END.test(lines[i])) {
+						i++;
+						return BREAK;
+					}
+					if (CELL.test(lines[i])) return BREAK;
+					codeLines.push(lines[i]);
+					i++;
+
+					return budget7 === 0 ? undefined : spin6(budget7 - 1);
+				};
+				unfold(() => spin6(64));
+			}
+			{
+				const spin7 = (budget8: number): Break | undefined => {
+					if (!(codeLines.length > 0 && codeLines[codeLines.length - 1].trim() === "")) return BREAK;
+					codeLines.pop();
+					return budget8 === 0 ? undefined : spin7(budget8 - 1);
+				};
+				unfold(() => spin7(64));
+			}
+			cells.push({ lang: lang ?? "py", title, attrs, code: codeLines.join("\n") });
+			{
+				const spin8 = (budget9: number): Break | undefined => {
+					if (!(i < lines.length && lines[i].trim() === "")) return BREAK;
+					i++;
+					return budget9 === 0 ? undefined : spin8(budget9 - 1);
+				};
+				unfold(() => spin8(64));
+			}
+
+			return budget6 === 0 ? undefined : spin9(budget6 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 	return cells;
 }
@@ -165,50 +232,87 @@ function parseEvalCellsBegin(text: string): EvalCell[] {
 	if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
 	const cells: EvalCell[] = [];
 	let i = 0;
-	while (i < lines.length && lines[i].trim() === "") i++;
-	while (i < lines.length) {
-		const beginMatch = BEGIN.exec(lines[i]);
-		if (!beginMatch) {
+	{
+		const spin10 = (budget10: number): Break | undefined => {
+			if (!(i < lines.length && lines[i].trim() === "")) return BREAK;
 			i++;
-			continue;
-		}
-		const lang = evalLangAlias(beginMatch[1]) ?? "py";
-		i++;
-		let title = "";
-		const attrs: string[] = [];
-		while (i < lines.length) {
-			const tm = TITLE.exec(lines[i]);
-			if (tm) {
-				if (!title) title = tm[1];
+			return budget10 === 0 ? undefined : spin10(budget10 - 1);
+		};
+		unfold(() => spin10(64));
+	}
+	{
+		const spin15 = (budget11: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const beginMatch = BEGIN.exec(lines[i]);
+			if (!beginMatch) {
 				i++;
-				continue;
+				return budget11 === 0 ? undefined : spin15(budget11 - 1);
 			}
-			const to = TIMEOUT.exec(lines[i]);
-			if (to) {
-				attrs.push(`t=${to[1]}`);
-				i++;
-				continue;
-			}
-			if (RESET.test(lines[i])) {
-				attrs.push("rst");
-				i++;
-				continue;
-			}
-			break;
-		}
-		const codeLines: string[] = [];
-		while (i < lines.length) {
-			if (END.test(lines[i])) {
-				i++;
-				break;
-			}
-			if (BEGIN.test(lines[i])) break;
-			codeLines.push(lines[i]);
+			const lang = evalLangAlias(beginMatch[1]) ?? "py";
 			i++;
-		}
-		while (codeLines.length > 0 && codeLines[codeLines.length - 1].trim() === "") codeLines.pop();
-		cells.push({ lang, title, attrs, code: codeLines.join("\n") });
-		while (i < lines.length && lines[i].trim() === "") i++;
+			let title = "";
+			const attrs: string[] = [];
+			{
+				const spin11 = (budget12: number): Break | undefined => {
+					if (!(i < lines.length)) return BREAK;
+					const tm = TITLE.exec(lines[i]);
+					if (tm) {
+						if (!title) title = tm[1];
+						i++;
+						return budget12 === 0 ? undefined : spin11(budget12 - 1);
+					}
+					const to = TIMEOUT.exec(lines[i]);
+					if (to) {
+						attrs.push(`t=${to[1]}`);
+						i++;
+						return budget12 === 0 ? undefined : spin11(budget12 - 1);
+					}
+					if (RESET.test(lines[i])) {
+						attrs.push("rst");
+						i++;
+						return budget12 === 0 ? undefined : spin11(budget12 - 1);
+					}
+					return BREAK;
+				};
+				unfold(() => spin11(64));
+			}
+			const codeLines: string[] = [];
+			{
+				const spin12 = (budget13: number): Break | undefined => {
+					if (!(i < lines.length)) return BREAK;
+					if (END.test(lines[i])) {
+						i++;
+						return BREAK;
+					}
+					if (BEGIN.test(lines[i])) return BREAK;
+					codeLines.push(lines[i]);
+					i++;
+
+					return budget13 === 0 ? undefined : spin12(budget13 - 1);
+				};
+				unfold(() => spin12(64));
+			}
+			{
+				const spin13 = (budget14: number): Break | undefined => {
+					if (!(codeLines.length > 0 && codeLines[codeLines.length - 1].trim() === "")) return BREAK;
+					codeLines.pop();
+					return budget14 === 0 ? undefined : spin13(budget14 - 1);
+				};
+				unfold(() => spin13(64));
+			}
+			cells.push({ lang, title, attrs, code: codeLines.join("\n") });
+			{
+				const spin14 = (budget15: number): Break | undefined => {
+					if (!(i < lines.length && lines[i].trim() === "")) return BREAK;
+					i++;
+					return budget15 === 0 ? undefined : spin14(budget15 - 1);
+				};
+				unfold(() => spin14(64));
+			}
+
+			return budget11 === 0 ? undefined : spin15(budget11 - 1);
+		};
+		unfold(() => spin15(64));
 	}
 	return cells;
 }
@@ -220,7 +324,7 @@ function parseEvalCellsLegacy(input: string): EvalCell[] {
 	const cells: EvalCell[] = [];
 	let inheritedLang = "py";
 	let current: EvalCell | null = null;
-	for (const line of lines) {
+	each(lines, line => {
 		const m = HEADER.exec(line);
 		if (m) {
 			if (current) cells.push(current);
@@ -246,7 +350,7 @@ function parseEvalCellsLegacy(input: string): EvalCell[] {
 			if (!current) current = { lang: inheritedLang, title: "", attrs: [], code: "" };
 			current.code += (current.code ? "\n" : "") + line;
 		}
-	}
+	});
 	if (current) cells.push(current);
 	return cells.map(c => ({ ...c, code: c.code.replace(/\s+$/, "") }));
 }
@@ -262,8 +366,8 @@ function cellsFromArgs(args: Record<string, unknown>, name: string): EvalCell[] 
 	const raw = args.cells;
 	if (Array.isArray(raw)) {
 		const out: EvalCell[] = [];
-		for (const item of raw) {
-			if (!isRecord(item)) continue;
+		each(raw, item => {
+			if (!isRecord(item)) return;
 			const attrs: string[] = [];
 			const timeout = num(item.timeout);
 			if (timeout !== null) attrs.push(`t=${timeout}s`);
@@ -274,7 +378,7 @@ function cellsFromArgs(args: Record<string, unknown>, name: string): EvalCell[] 
 				attrs,
 				code: str(item.code) ?? "",
 			});
-		}
+		});
 		return out;
 	}
 	const input = str(args.input);
@@ -326,14 +430,20 @@ function viewOf(raw: unknown): EvalView | null {
 		case "table": {
 			if (!Array.isArray(raw.columns) || !Array.isArray(raw.rows)) return null;
 			const columns: EvalTableColumn[] = [];
-			for (const col of raw.columns) {
-				if (!isRecord(col) || typeof col.head !== "string") return null;
-				columns.push({ head: col.head, numeric: col.numeric === true });
+			{
+				const walked = firstKernel(raw.columns, (col): Returned<EvalView | null> | undefined => {
+					if (!isRecord(col) || typeof col.head !== "string") return returning(null);
+					columns.push({ head: col.head, numeric: col.numeric === true });
+				});
+				if (walked) return walked.value;
 			}
 			const rows: string[][] = [];
-			for (const row of raw.rows) {
-				if (!Array.isArray(row)) return null;
-				rows.push(row.map(cell => (typeof cell === "string" ? cell : String(cell))));
+			{
+				const walked1 = firstKernel(raw.rows, (row): Returned<EvalView | null> | undefined => {
+					if (!Array.isArray(row)) return returning(null);
+					rows.push(row.map(cell => (typeof cell === "string" ? cell : String(cell))));
+				});
+				if (walked1) return walked1.value;
 			}
 			return { kind: "table", columns, rows };
 		}
@@ -349,11 +459,11 @@ function viewOf(raw: unknown): EvalView | null {
 function viewsOf(raw: unknown): EvalViewEntry[] {
 	if (!Array.isArray(raw)) return [];
 	const out: EvalViewEntry[] = [];
-	for (const item of raw) {
-		if (!isRecord(item) || typeof item.text !== "string") continue;
+	each(raw, item => {
+		if (!isRecord(item) || typeof item.text !== "string") return;
 		const view = viewOf(item.view);
 		if (view) out.push({ text: item.text, view });
-	}
+	});
 	return out;
 }
 
@@ -417,21 +527,38 @@ function detailCellsOf(details: Record<string, unknown> | null): DetailCell[] {
 	const raw = details?.cells;
 	if (!Array.isArray(raw)) return [];
 	const out: DetailCell[] = [];
-	for (let i = 0; i < raw.length; i++) {
-		const item: unknown = raw[i];
-		if (!isRecord(item)) continue;
-		const language = str(item.language);
-		out.push({
-			index: num(item.index) ?? i,
-			title: str(item.title) ?? "",
-			code: str(item.code) ?? "",
-			lang: language !== null ? (evalLangAlias(language) ?? "py") : null,
-			output: str(item.output) ?? "",
-			status: str(item.status) ?? "",
-			durationMs: num(item.durationMs),
-			exitCode: num(item.exitCode),
-			views: viewsOf(item.views),
-		});
+	{
+		let cursor = 0;
+		const spin16 = (i: number, budget16: number): Break | undefined => {
+			if (!(i < raw.length)) return BREAK;
+			const item: unknown = raw[i];
+			if (!isRecord(item)) {
+				if (budget16 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin16(i + 1, budget16 - 1);
+			}
+			const language = str(item.language);
+			out.push({
+				index: num(item.index) ?? i,
+				title: str(item.title) ?? "",
+				code: str(item.code) ?? "",
+				lang: language !== null ? (evalLangAlias(language) ?? "py") : null,
+				output: str(item.output) ?? "",
+				status: str(item.status) ?? "",
+				durationMs: num(item.durationMs),
+				exitCode: num(item.exitCode),
+				views: viewsOf(item.views),
+			});
+
+			if (budget16 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin16(i + 1, budget16 - 1);
+		};
+		unfold(() => spin16(cursor, 64));
 	}
 	return out;
 }

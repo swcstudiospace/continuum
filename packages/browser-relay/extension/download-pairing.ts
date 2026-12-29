@@ -3,6 +3,8 @@
  * the report, so one unpaired for longer never got an item (Chrome refused the download) and must not take a later
  * download's.
  */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export const DOWNLOAD_PAIRING_MS = 5_000;
 
 /**
@@ -40,6 +42,12 @@ export class DownloadPairing {
 	/** Reports are bounded by age alone: dropping a recent one would shift every later pairing of its URL. */
 	#dropAgedReports(): void {
 		const oldest = this.#now() - DOWNLOAD_PAIRING_MS;
-		while (this.#reports.length > 0 && this.#reports[0]!.at < oldest) this.#reports.shift();
+		{
+const spin = (budget: number): Break | undefined => {
+if (!(this.#reports.length > 0 && this.#reports[0]!.at < oldest)) return BREAK; this.#reports.shift();
+return budget === 0 ? undefined : spin(budget - 1);
+};
+unfold(() => spin(64));
+}
 	}
 }

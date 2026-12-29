@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { type BenchmarkAggregate, readBenchmarkSnapshot } from "./benchmarks";
 import { readJobResult } from "./runner";
+import { BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type RunStatus = "running" | "complete" | "failed" | "cancelled";
 
@@ -153,16 +154,26 @@ function isBusyLock(err: unknown): boolean {
  */
 function enableWal(db: Database): void {
 	const attempts = 10;
-	for (let attempt = 1; attempt <= attempts; attempt++) {
-		try {
-			db.run("PRAGMA journal_mode = WAL");
-			return;
-		} catch (err) {
-			if (attempt < attempts && isBusyLock(err)) {
-				Bun.sleepSync(100);
-				continue;
-			}
-			throw err;
+	{
+		let attempt = 1;
+		{
+			const walked = unfold(() => {
+				if (!(attempt <= attempts)) return BREAK;
+				try {
+					db.run("PRAGMA journal_mode = WAL");
+					return returning(undefined);
+				} catch (err) {
+					if (attempt < attempts && isBusyLock(err)) {
+						Bun.sleepSync(100);
+						{
+							attempt++;
+							return;
+						}
+					}
+					throw err;
+				}
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 }
@@ -327,8 +338,8 @@ export class RunStore {
 			(this.#db.query("SELECT job_name FROM runs").all() as Array<{ job_name: string }>).map(r => r.job_name),
 		);
 		let added = 0;
-		for (const e of entries) {
-			if (!e.isDirectory() || NON_JOB_DIRS.has(e.name) || known.has(e.name)) continue;
+		each(entries, e => {
+			if (!e.isDirectory() || NON_JOB_DIRS.has(e.name) || known.has(e.name)) return;
 			const jobDir = path.join(this.jobsDir, e.name);
 			const meta = readHarborConfig(jobDir);
 			const createdAt = dirCreatedAt(jobDir);
@@ -340,7 +351,7 @@ export class RunStore {
 				.run(e.name, meta.dataset, meta.agent, meta.models, createdAt);
 			this.syncRun(e.name);
 			added++;
-		}
+		});
 		return added;
 	}
 
@@ -388,7 +399,7 @@ export class RunStore {
 				).map(row => [row.name, row]),
 			);
 			const seen = new Set<string>();
-			for (const trace of snapshot.traces) {
+			each(snapshot.traces, trace => {
 				seen.add(trace.name);
 				const prev = current.get(trace.name);
 				// Live running-trial cost/duration DO persist (the run-detail
@@ -410,7 +421,7 @@ export class RunStore {
 					!costMoved &&
 					!durationMoved &&
 					!heartbeatDue;
-				if (same) continue;
+				if (same) return;
 				upsert.run(
 					jobName,
 					trace.name,
@@ -423,7 +434,7 @@ export class RunStore {
 					trace.tracePath,
 					now,
 				);
-			}
+			});
 			// Prune only names that disappeared (known from the diff above),
 			// with a fixed-shape statement per count handled by Bun's cache.
 			// Never prune from an empty snapshot: readTrials returns [] on
@@ -493,7 +504,7 @@ export class RunStore {
 			job_name: string;
 		}>;
 		const out: RunRow[] = [];
-		for (const { job_name } of active) {
+		each(active, ({ job_name }) => {
 			// A pid-owning run whose runner died without markExit (manager
 			// restart) loses its pid here; syncRun's disk inference then decides
 			// the real status — the workload may have completed, or may still be
@@ -504,7 +515,7 @@ export class RunStore {
 			}
 			const synced = this.syncRun(job_name);
 			if (synced) out.push(synced);
-		}
+		});
 		return out;
 	}
 
@@ -515,7 +526,9 @@ export class RunStore {
 	 */
 	syncAll(): void {
 		const rows = this.#db.query("SELECT job_name FROM runs").all() as Array<{ job_name: string }>;
-		for (const { job_name } of rows) this.syncRun(job_name);
+		each(rows, ({ job_name }) => {
+			this.syncRun(job_name);
+		});
 	}
 
 	getRun(jobName: string): RunRow | null {
@@ -612,11 +625,11 @@ const JOB_DIR_STALE_MS = 30 * 60 * 1000;
 /** Newest mtime across the job dir and its result.json (cheap freshness probe). */
 function jobDirMtime(dir: string): number {
 	let newest = 0;
-	for (const p of [dir, path.join(dir, "result.json")]) {
+	each([dir, path.join(dir, "result.json")], p => {
 		try {
 			newest = Math.max(newest, fs.statSync(p).mtimeMs);
 		} catch {}
-	}
+	});
 	return Math.round(newest) || Date.now();
 }
 

@@ -9,6 +9,7 @@ import { getDashboardStats, getTotalMessageCount, syncAllSessions } from "./aggr
 import { closeDb } from "./db";
 import { refreshRollups } from "./rollup";
 import { formatStatsDashboardUrl, startServer } from "./server";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export {
 	getDashboardStats,
@@ -92,20 +93,20 @@ export async function printStatsSummary(): Promise<void> {
 
 	if (byModel.length > 0) {
 		console.log(chalk.bold("\nBy Model (API-equivalent estimates):"));
-		for (const m of byModel.slice(0, 10)) {
+		each(byModel.slice(0, 10), m => {
 			console.log(
 				`  ${m.model}: ${formatNumber(m.totalRequests)} reqs, ${formatCost(m.totalCost, m.unpricedRequests)}, ${formatPercent(m.cacheRate)} cache rate, ${formatPercent(m.cacheSavings)} cache savings`,
 			);
-		}
+		});
 	}
 
 	if (byFolder.length > 0) {
 		console.log(chalk.bold("\nBy Folder (API-equivalent estimates):"));
-		for (const f of byFolder.slice(0, 10)) {
+		each(byFolder.slice(0, 10), f => {
 			console.log(
 				`  ${f.folder}: ${formatNumber(f.totalRequests)} reqs, ${formatCost(f.totalCost, f.unpricedRequests)}`,
 			);
-		}
+		});
 	}
 
 	console.log("");

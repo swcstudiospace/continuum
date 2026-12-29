@@ -10,6 +10,7 @@
  */
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 // ── api types (mirrors server modules) ──────────────────────────────────────
 
@@ -379,21 +380,23 @@ function computeTaskStats(
 	tasks: string[],
 ): Map<string, TaskStat> {
 	const stats = new Map<string, TaskStat>();
-	for (const task of tasks) stats.set(task, { passes: 0, decided: 0, passedBy: [] });
-	for (const arm of arms) {
+	each(tasks, task => {
+		stats.set(task, { passes: 0, decided: 0, passedBy: [] });
+	});
+	each(arms, arm => {
 		const cells = matrix[arm.arm] ?? {};
-		for (const task of tasks) {
+		each(tasks, task => {
 			const status = cells[task]?.status;
-			if (!isDecided(status)) continue;
+			if (!isDecided(status)) return;
 			const stat = stats.get(task);
-			if (!stat) continue;
+			if (!stat) return;
 			stat.decided++;
 			if (status === "pass") {
 				stat.passes++;
 				stat.passedBy.push(armName(arm));
 			}
-		}
-	}
+		});
+	});
 	return stats;
 }
 
@@ -418,17 +421,17 @@ function headToHead(
 	let armWins = 0;
 	let bothPass = 0;
 	let bothFail = 0;
-	for (const task of tasks) {
+	each(tasks, task => {
 		const f = focusCells[task]?.status;
 		const o = cells[task]?.status;
-		if (!isDecided(f) || !isDecided(o)) continue;
+		if (!isDecided(f) || !isDecided(o)) return;
 		const fPass = f === "pass";
 		const oPass = o === "pass";
 		if (fPass && oPass) bothPass++;
 		else if (fPass) focusWins++;
 		else if (oPass) armWins++;
 		else bothFail++;
-	}
+	});
 	return { arm, focusWins, armWins, bothPass, bothFail, shared: focusWins + armWins + bothPass + bothFail };
 }
 
@@ -450,12 +453,12 @@ function metricBars(
 	projected: (proj: ArmProjection) => number,
 ): MetricBar[] {
 	const bars: MetricBar[] = [];
-	for (const arm of arms) {
+	each(arms, arm => {
 		const proj = arm.run.status === "running" ? arm.projected : null;
 		const value = proj ? projected(proj) : actual(arm);
-		if (value === null) continue;
+		if (value === null) return;
 		bars.push({ key: arm.arm, label: armName(arm), role: arm.run.role, projected: proj !== null, value });
-	}
+	});
 	return bars;
 }
 
@@ -590,26 +593,29 @@ function placeLabels(
 ): Map<string, { lx: number; ly: number; anchor: "start" | "middle" | "end" }> {
 	const placed: LabelBox[] = pts.map(p => ({ x: p.px - 6, y: p.py - 6, w: 12, h: 12 }));
 	const out = new Map<string, { lx: number; ly: number; anchor: "start" | "middle" | "end" }>();
-	for (const p of [...pts].sort((a, b) => a.py - b.py)) {
-		const w = p.label.length * 5.8 + 4;
-		const h = 11;
-		const candidates: Array<{ lx: number; ly: number; anchor: "start" | "middle" | "end"; box: LabelBox }> = [
-			{ lx: p.px + 8, ly: p.py + 3, anchor: "start", box: { x: p.px + 8, y: p.py - 5.5, w, h } },
-			{ lx: p.px - 8, ly: p.py + 3, anchor: "end", box: { x: p.px - 8 - w, y: p.py - 5.5, w, h } },
-			{ lx: p.px, ly: p.py - 9, anchor: "middle", box: { x: p.px - w / 2, y: p.py - 17, w, h } },
-			{ lx: p.px, ly: p.py + 15, anchor: "middle", box: { x: p.px - w / 2, y: p.py + 7, w, h } },
-		];
-		let chosen = candidates[0];
-		for (const c of candidates) {
-			if (c.box.x < plot.x0 || c.box.x + c.box.w > plot.x1 || c.box.y < plot.y0 || c.box.y + c.box.h > plot.y1)
-				continue;
-			if (placed.some(b => boxesOverlap(b, c.box))) continue;
-			chosen = c;
-			break;
-		}
-		placed.push(chosen.box);
-		out.set(p.key, chosen);
-	}
+	each(
+		[...pts].sort((a, b) => a.py - b.py),
+		p => {
+			const w = p.label.length * 5.8 + 4;
+			const h = 11;
+			const candidates: Array<{ lx: number; ly: number; anchor: "start" | "middle" | "end"; box: LabelBox }> = [
+				{ lx: p.px + 8, ly: p.py + 3, anchor: "start", box: { x: p.px + 8, y: p.py - 5.5, w, h } },
+				{ lx: p.px - 8, ly: p.py + 3, anchor: "end", box: { x: p.px - 8 - w, y: p.py - 5.5, w, h } },
+				{ lx: p.px, ly: p.py - 9, anchor: "middle", box: { x: p.px - w / 2, y: p.py - 17, w, h } },
+				{ lx: p.px, ly: p.py + 15, anchor: "middle", box: { x: p.px - w / 2, y: p.py + 7, w, h } },
+			];
+			let chosen = candidates[0];
+			first(candidates, c => {
+				if (c.box.x < plot.x0 || c.box.x + c.box.w > plot.x1 || c.box.y < plot.y0 || c.box.y + c.box.h > plot.y1)
+					return;
+				if (placed.some(b => boxesOverlap(b, c.box))) return;
+				chosen = c;
+				return BREAK;
+			});
+			placed.push(chosen.box);
+			out.set(p.key, chosen);
+		},
+	);
 	return out;
 }
 
@@ -752,8 +758,8 @@ const CELL_CLASS: Record<string, string> = {
  */
 function pickReferenceArm(arms: ArmSummary[]): ArmSummary | null {
 	let ref: ArmSummary | null = null;
-	for (const a of arms) {
-		if (a.run.role !== "baseline" || a.passPct === null) continue;
+	each(arms, a => {
+		if (a.run.role !== "baseline" || a.passPct === null) return;
 		if (
 			ref === null ||
 			a.passPct > (ref.passPct ?? -1) ||
@@ -761,7 +767,7 @@ function pickReferenceArm(arms: ArmSummary[]): ArmSummary | null {
 		) {
 			ref = a;
 		}
-	}
+	});
 	return ref;
 }
 
@@ -1226,17 +1232,17 @@ function FocusPanel({
 		.sort((a, b) => b.armWins - b.focusWins - (a.armWins - a.focusWins));
 	const fumbles: Array<{ task: string; passedBy: string[] }> = [];
 	const uniques: string[] = [];
-	for (const task of tasks) {
+	each(tasks, task => {
 		const own = focusCells[task]?.status;
-		if (!isDecided(own)) continue;
+		if (!isDecided(own)) return;
 		const stat = taskStats.get(task);
-		if (!stat) continue;
+		if (!stat) return;
 		if (own === "pass") {
 			if (stat.passes === 1 && stat.decided > 1) uniques.push(task);
 		} else if (stat.passes > 0) {
 			fumbles.push({ task, passedBy: stat.passedBy });
 		}
-	}
+	});
 	return (
 		<section className="mb-6 rounded-lg border border-sky-500/25 bg-zinc-900/60 p-4">
 			<div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -1526,13 +1532,13 @@ function ExperimentPage({ id }: { id: string }) {
 		p => p.meanTrialMs / 60000,
 	);
 	const scatterPts: ScatterPt[] = [];
-	for (const a of arms) {
+	each(arms, a => {
 		const proj = a.run.status === "running" ? a.projected : null;
 		const cost = proj ? proj.costPerTask : a.costPerTask;
 		const pass = proj ? proj.passPct : a.passPct;
-		if (cost === null || pass === null) continue;
+		if (cost === null || pass === null) return;
 		scatterPts.push({ key: a.arm, label: armName(a), role: a.run.role, projected: proj !== null, cost, pass });
-	}
+	});
 	const anchorPass = anchor?.passPct ?? anchor?.projected?.passPct ?? null;
 	const anchorCost = anchor?.costPerTask ?? anchor?.projected?.costPerTask ?? null;
 	const anchorTimeMs = anchor?.meanTrialMs ?? anchor?.projected?.meanTrialMs ?? null;

@@ -6,6 +6,7 @@
  * band's intensity over it; the caller styles the tiers.
  */
 import { pieces } from "./width";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How a tier styles its run of text. */
 export type TierStyle = (text: string) => string;
@@ -60,15 +61,26 @@ export function shimmerText(text: string, now: number, mode: ShimmerMode, tiers:
 	let out = "";
 	let run = "";
 	let runTier: keyof ShimmerTiers | undefined;
-	for (let i = 0; i < total; i++) {
-		const lit = intensity(i);
-		const tier: keyof ShimmerTiers = lit >= HIGH ? "high" : lit >= MID ? "mid" : "low";
-		if (tier !== runTier && run !== "") {
-			out += tiers[runTier!](run);
-			run = "";
-		}
-		runTier = tier;
-		run += graphemes[i]!;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < total)) return BREAK;
+			const lit = intensity(i);
+			const tier: keyof ShimmerTiers = lit >= HIGH ? "high" : lit >= MID ? "mid" : "low";
+			if (tier !== runTier && run !== "") {
+				out += tiers[runTier!](run);
+				run = "";
+			}
+			runTier = tier;
+			run += graphemes[i]!;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (run !== "" && runTier) out += tiers[runTier](run);
 	return out;

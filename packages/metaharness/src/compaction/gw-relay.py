@@ -8,12 +8,12 @@ the container. Usage: gw-relay.py SOCKET PORT
 import socket
 import sys
 import threading
+from collections import deque
 
 
 def pump(src: socket.socket, dst: socket.socket) -> None:
     try:
-        while data := src.recv(65536):
-            dst.sendall(data)
+        deque(map(dst.sendall, iter(lambda: src.recv(65536), b"")), maxlen=0)
     except OSError:
         pass
     try:
@@ -39,9 +39,14 @@ def handle(client: socket.socket, path: str) -> None:
 def main() -> None:
     path, port = sys.argv[1], int(sys.argv[2])
     server = socket.create_server(("127.0.0.1", port))
-    while True:
-        client, _ = server.accept()
-        threading.Thread(target=handle, args=(client, path), daemon=True).start()
+    # `accept` never returns None, so this serves until the process is killed.
+    deque(
+        (
+            threading.Thread(target=handle, args=(client, path), daemon=True).start()
+            for client, _ in iter(server.accept, None)
+        ),
+        maxlen=0,
+    )
 
 
 if __name__ == "__main__":

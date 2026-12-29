@@ -49,6 +49,7 @@ import type {
 	ToolUsageStats,
 	UsageAttributionTotals,
 } from "./types";
+import { BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -314,17 +315,17 @@ export function ensureRollupSchema(database: Database): void {
 			// Triggers must not use `OR IGNORE`: a trigger statement inherits the
 			// outer statement's conflict policy, and the UPSERTs in
 			// `insertMessageStats` would turn a duplicate dirty mark into a failed ingest.
-			for (const table of ["messages", "tool_calls"] as const) {
+			each(["messages", "tool_calls"] as const, table => {
 				const triggers = {
 					insert: `AFTER INSERT ON ${table} BEGIN ${markDirty("NEW", table)} END`,
 					delete: `AFTER DELETE ON ${table} BEGIN ${markDirty("OLD", table)} END`,
 					update: `AFTER UPDATE ON ${table} BEGIN ${markDirty("OLD", table)} ${markDirty("NEW", table)} END`,
 				};
-				for (const [event, body] of Object.entries(triggers)) {
+				each(Object.entries(triggers), ([event, body]) => {
 					database.run(`DROP TRIGGER IF EXISTS rollup_dirty_${table}_${event}`);
 					database.run(`CREATE TRIGGER rollup_dirty_${table}_${event} ${body}`);
-				}
-			}
+				});
+			});
 			database
 				.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
 				.run(TRIGGER_VERSION_KEY, TRIGGER_VERSION);
@@ -415,13 +416,13 @@ export function refreshRollupBatch(limit: number): number {
 			GROUP BY t.tool_name, t.model, t.provider
 		`);
 		const clean = database.query("DELETE FROM rollup_dirty WHERE bucket = ?");
-		for (const { bucket } of buckets) {
+		each(buckets, ({ bucket }) => {
 			clearMessages.run(bucket);
 			clearTools.run(bucket);
 			fillMessages.run(bucket);
 			fillTools.run(bucket);
 			clean.run(bucket);
-		}
+		});
 
 		const agentBuckets = database
 			.query("SELECT bucket FROM tool_agent_dirty ORDER BY bucket DESC LIMIT ?")
@@ -434,11 +435,11 @@ export function refreshRollupBatch(limit: number): number {
 			GROUP BY agent_type
 		`);
 		const cleanAgent = database.query("DELETE FROM tool_agent_dirty WHERE bucket = ?");
-		for (const { bucket } of agentBuckets) {
+		each(agentBuckets, ({ bucket }) => {
 			clearAgent.run(bucket);
 			fillAgent.run(bucket);
 			cleanAgent.run(bucket);
-		}
+		});
 
 		// Transcripts are cheap (indexed by session_file); roll many per hour-batch.
 		const sessions = database
@@ -452,11 +453,11 @@ export function refreshRollupBatch(limit: number): number {
 			GROUP BY m.session_file
 		`);
 		const cleanSession = database.query("DELETE FROM session_dirty WHERE session_file = ?");
-		for (const { session_file } of sessions) {
+		each(sessions, ({ session_file }) => {
 			clearSession.run(session_file);
 			fillSession.run(session_file);
 			cleanSession.run(session_file);
-		}
+		});
 		return buckets.length + agentBuckets.length + sessions.length;
 	});
 	return run.immediate();
@@ -477,15 +478,19 @@ export interface RefreshOptions {
  */
 export async function refreshRollups(opts?: RefreshOptions): Promise<void> {
 	let batch = 4;
-	while (!opts?.signal?.aborted) {
-		const started = performance.now();
-		const done = refreshRollupBatch(batch);
-		if (done === 0) return;
-		const elapsed = performance.now() - started;
-		if (elapsed < REFRESH_TARGET_MS / 2) batch = Math.min(REFRESH_MAX_BATCH, batch * 2);
-		else if (elapsed > REFRESH_TARGET_MS * 2) batch = Math.max(1, Math.floor(batch / 2));
-		if (opts?.onProgress) opts.onProgress(getRollupStatus().dirtyHours);
-		await Bun.sleep(0);
+	{
+		const walked = await unfoldAsync(async () => {
+			if (opts?.signal?.aborted) return BREAK;
+			const started = performance.now();
+			const done = refreshRollupBatch(batch);
+			if (done === 0) return returning(undefined);
+			const elapsed = performance.now() - started;
+			if (elapsed < REFRESH_TARGET_MS / 2) batch = Math.min(REFRESH_MAX_BATCH, batch * 2);
+			else if (elapsed > REFRESH_TARGET_MS * 2) batch = Math.max(1, Math.floor(batch / 2));
+			if (opts?.onProgress) opts.onProgress(getRollupStatus().dirtyHours);
+			await Bun.sleep(0);
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 }
 
@@ -784,7 +789,7 @@ export function getUsageAttribution(
 	});
 	const byAgentType = new Map<AgentType, AgentTypeStats>();
 	const bySideChannel = new Map<string, SideChannelStats>();
-	for (const row of rows) {
+	each(rows, row => {
 		const category = sideChannelCategory(row.purpose);
 		let totals: UsageAttributionTotals;
 		if (category === null) {
@@ -811,7 +816,7 @@ export function getUsageAttribution(
 		totals.totalCacheReadTokens += row.cache_read_tokens ?? 0;
 		totals.totalCacheWriteTokens += row.cache_write_tokens ?? 0;
 		totals.totalCost += row.cost_total ?? 0;
-	}
+	});
 	return {
 		byAgentType: [...byAgentType.values()],
 		bySideChannel: [...bySideChannel.values()].sort((a, b) => b.totalRequests - a.totalRequests),
@@ -1240,14 +1245,18 @@ export function getContextFactSeries(database: Database, { cutoff, bucketMs }: R
 			 FROM (${tools.sql}) f GROUP BY 1, 2`,
 		)
 		.all(...tools.params) as Row[];
-	for (const row of toolRows) point(row.bucket, row.agent_type).resultChars += row.n ?? 0;
+	each(toolRows, row => {
+		point(row.bucket, row.agent_type).resultChars += row.n ?? 0;
+	});
 	const messageRows = database
 		.query(
 			`SELECT ${epochBucket(bucketMs)} AS bucket, f.agent_type AS agent_type, SUM(f.output_tokens) AS n
 			 FROM (${messages.sql}) f GROUP BY 1, 2`,
 		)
 		.all(...messages.params) as Row[];
-	for (const row of messageRows) point(row.bucket, row.agent_type).outputTokens += row.n ?? 0;
+	each(messageRows, row => {
+		point(row.bucket, row.agent_type).outputTokens += row.n ?? 0;
+	});
 	return [...points.values()].sort((a, b) => a.bucket - b.bucket);
 }
 

@@ -33,6 +33,8 @@
  */
 
 /** A tracked read of a reactive value. */
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export type Accessor<T> = () => T;
 
 /** A value, or an accessor that yields it (a reactive binding when passed as a prop or child). */
@@ -94,12 +96,36 @@ export class Owner {
 		const owned = this.owned;
 		if (owned) {
 			this.owned = null;
-			for (let i = owned.length - 1; i >= 0; i--) owned[i]!.dispose();
+			{
+				let cursor = owned.length - 1;
+				const spin = (i: number, budget: number): Break | undefined => {
+					if (!(i >= 0)) return BREAK;
+					owned[i]!.dispose();
+					if (budget === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin(i - 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
+			}
 		}
 		const cleanups = this.cleanups;
 		if (cleanups) {
 			this.cleanups = null;
-			for (let i = cleanups.length - 1; i >= 0; i--) cleanups[i]!();
+			{
+				let cursor2 = cleanups.length - 1;
+				const spin2 = (i: number, budget2: number): Break | undefined => {
+					if (!(i >= 0)) return BREAK;
+					cleanups[i]!();
+					if (budget2 === 0) {
+						cursor2 = i - 1;
+						return;
+					}
+					return spin2(i - 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor2, 64));
+			}
 		}
 	}
 
@@ -143,13 +169,18 @@ function markStale(node: Computation<unknown>, state: State): void {
 	if (node.state === CLEAN && node.isEffect) pendingEffects.push(node);
 	node.state = state;
 	const observers = node.observers;
-	if (observers) for (const observer of observers) markStale(observer, CHECK);
+	if (observers)
+		each(observers, observer => {
+			markStale(observer, CHECK);
+		});
 }
 
 function notify(source: Source): void {
 	const observers = source.observers;
 	if (!observers) return;
-	for (const observer of observers) markStale(observer, DIRTY);
+	each(observers, observer => {
+		markStale(observer, DIRTY);
+	});
 	if (batchDepth === 0) flush();
 }
 
@@ -159,18 +190,35 @@ function flush(): void {
 	let errors: unknown[] | undefined;
 	try {
 		// Writes during a run append behind the rest of the current wave.
-		for (let i = 0; i < pendingEffects.length; i++) {
-			if (i === MAX_FLUSH_RUNS) {
-				throw new Error("reactive flush did not settle: an effect keeps writing a signal it reads");
-			}
-			const effect = pendingEffects[i]!;
-			if (effect.disposed) continue;
-			// Keep draining: a dequeued effect left unrun stays stale, and no later write re-queues it.
-			try {
-				effect.refresh();
-			} catch (error) {
-				(errors ??= []).push(error);
-			}
+		{
+			let cursor3 = 0;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < pendingEffects.length)) return BREAK;
+				if (i === MAX_FLUSH_RUNS) {
+					throw new Error("reactive flush did not settle: an effect keeps writing a signal it reads");
+				}
+				const effect = pendingEffects[i]!;
+				if (effect.disposed) {
+					if (budget3 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				}
+				// Keep draining: a dequeued effect left unrun stays stale, and no later write re-queues it.
+				try {
+					effect.refresh();
+				} catch (error) {
+					(errors ??= []).push(error);
+				}
+
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 	} finally {
 		pendingEffects.length = 0;
@@ -241,13 +289,16 @@ class Computation<T> extends Owner implements Observable {
 		// Disposed while stale: an observer still holding it pulls the last value, never a new run.
 		if (this.state === CLEAN || this.disposed) return;
 		if (this.state === CHECK) {
-			for (const source of this.sources ?? []) {
-				if (!source.state) continue;
-				source.refresh();
-				// A source refresh may dispose this (an owner pulling it removes an entry): stop checking
-				// the stale source list and never run a dead computation.
-				if (this.disposed) return;
-				if ((this.state as State) === DIRTY) break;
+			{
+				const walked = first(this.sources ?? [], source => {
+					if (!source.state) return;
+					source.refresh();
+					// A source refresh may dispose this (an owner pulling it removes an entry): stop checking
+					// the stale source list and never run a dead computation.
+					if (this.disposed) return returning(undefined);
+					if ((this.state as State) === DIRTY) return BREAK;
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 			if (this.state === CHECK) {
 				this.state = CLEAN;
@@ -311,7 +362,9 @@ class Computation<T> extends Owner implements Observable {
 		}
 		// Observers mid-check rerun; a clean observer is the one pulling this value right now.
 		if (changed && this.observers) {
-			for (const observer of this.observers) if (observer.state === CHECK) observer.state = DIRTY;
+			each(this.observers, observer => {
+				if (observer.state === CHECK) observer.state = DIRTY;
+			});
 		}
 	}
 
@@ -324,21 +377,24 @@ class Computation<T> extends Owner implements Observable {
 		const self = this as Computation<unknown>;
 		const previous = this.sources;
 		const kept = ++stampClock;
-		if (previous) for (const source of previous) source.stamp = kept;
+		if (previous)
+			each(previous, source => {
+				source.stamp = kept;
+			});
 		const seen = ++stampClock;
 		let length = 0;
-		for (const source of next) {
+		each(next, source => {
 			const stamp = source.stamp;
-			if (stamp === seen) continue;
+			if (stamp === seen) return;
 			if (stamp !== kept) (source.observers ??= new Set()).add(self);
 			source.stamp = seen;
 			next[length++] = source;
-		}
+		});
 		next.length = length;
 		if (previous) {
-			for (const source of previous) {
+			each(previous, source => {
 				if (source.stamp !== seen) source.observers?.delete(self);
-			}
+			});
 		}
 		this.sources = next;
 	}
@@ -351,7 +407,9 @@ class Computation<T> extends Owner implements Observable {
 		try {
 			super.dispose();
 		} finally {
-			for (const source of this.sources ?? []) source.observers?.delete(this as Computation<unknown>);
+			each(this.sources ?? [], source => {
+				source.observers?.delete(this as Computation<unknown>);
+			});
 			this.sources = null;
 		}
 	}
@@ -484,8 +542,19 @@ export function createContext<T>(defaultValue: T, name = "context"): Context<T> 
 
 /** The nearest provided value of `context`, else its default. */
 export function useContext<T>(context: Context<T>): T {
-	for (let owner = currentOwner; owner; owner = owner.owner) {
-		if (owner.context?.has(context.id)) return owner.context.get(context.id) as T;
+	{
+		let owner = currentOwner;
+		const spin4 = (budget4: number): Returned<T> | Break | undefined => {
+			if (!owner) return BREAK;
+			if (owner.context?.has(context.id)) return returning(owner.context.get(context.id) as T);
+
+			owner = owner.owner;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return context.defaultValue;
 }

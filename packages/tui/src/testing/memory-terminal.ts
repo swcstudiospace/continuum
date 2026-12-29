@@ -12,6 +12,7 @@
  * ```
  */
 import type { TerminalDriverOptions } from "../driver";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type Listener = (...args: never[]) => void;
 
@@ -32,7 +33,9 @@ export class Emitter {
 		return this;
 	}
 	emit(event: string, ...args: unknown[]): void {
-		for (const listener of this.#listeners.get(event) ?? []) (listener as (...values: unknown[]) => void)(...args);
+		each(this.#listeners.get(event) ?? [], listener => {
+			(listener as (...values: unknown[]) => void)(...args);
+		});
 	}
 }
 
@@ -111,8 +114,16 @@ export function memoryTerminal(init: MemoryTerminalInit): MemoryTerminal {
 				init.onWrite?.(data);
 				// Answer after the write returns, as a terminal would.
 				let replies = "";
-				for (let at = data.indexOf(DA1_QUERY); at !== -1; at = data.indexOf(DA1_QUERY, at + 1))
-					replies += "\x1b[?62c";
+				{
+					let at = data.indexOf(DA1_QUERY);
+					const spin = (budget: number): Break | undefined => {
+						if (!(at !== -1)) return BREAK;
+						replies += "\x1b[?62c";
+						at = data.indexOf(DA1_QUERY, at + 1);
+						return budget === 0 ? undefined : spin(budget - 1);
+					};
+					unfold(() => spin(64));
+				}
 				if (data.includes(CURSOR_QUERY)) {
 					const cursor = init.cursor?.();
 					replies += `\x1b[${(cursor?.y ?? 0) + 1};${(cursor?.x ?? 0) + 1}R`;

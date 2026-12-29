@@ -26,6 +26,16 @@ import type { TspJsonProps } from "@oh-my-pi/pi-wire";
 import type { Theme } from "../../theme/contract";
 import { replaceTabs, truncate, visibleWidth } from "../../text/width";
 import { type Block, definePainter } from "../paint";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Characters a container's one-line form may take to stay on its entry's row. */
 const INLINE = 60;
@@ -145,18 +155,35 @@ class Line {
 		if (!isContainer(value)) this.push(...scalar(value));
 		else if (Array.isArray(value)) {
 			this.push("[", "muted");
-			for (let i = 0; i < value.length; i++) {
-				if (i > 0) this.push(", ", "muted");
-				if (!this.whole(value[i])) return false;
+			{
+				let cursor = 0;
+				const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+					if (!(i < value.length)) return BREAK;
+					if (i > 0) this.push(", ", "muted");
+					if (!this.whole(value[i])) return returning(false);
+
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				};
+				{
+					const walked = unfold(() => spin(cursor, 64));
+					if (walked !== undefined && walked !== BREAK) return walked.value;
+				}
 			}
 			this.push("]", "muted");
 		} else {
 			this.push("{", "muted");
 			let first = true;
-			for (const key in value) {
-				this.push(`${first ? "" : ", "}${inlineKey(key)}: `, "muted");
-				first = false;
-				if (!this.whole(value[key])) return false;
+			{
+				const walked1 = firstKernel(forInKeys(value), (key): Returned<boolean> | undefined => {
+					this.push(`${first ? "" : ", "}${inlineKey(key)}: `, "muted");
+					first = false;
+					if (!this.whole(value[key])) return returning(false);
+				});
+				if (walked1) return walked1.value;
 			}
 			this.push("}", "muted");
 		}
@@ -175,7 +202,10 @@ class Line {
 	nested(value: unknown): void {
 		if (isContainer(value)) {
 			const inner = new Line(NESTED);
-			if (inner.whole(value)) for (const [text, style] of inner.runs) this.push(text, style);
+			if (inner.whole(value))
+				each(inner.runs, ([text, style]) => {
+					this.push(text, style);
+				});
 			else this.push(Array.isArray(value) ? "[…]" : "{…}", "muted");
 		} else if (typeof value === "string") this.push(JSON.stringify(truncate(value, PREVIEW_STRING)), "syntaxString");
 		else this.push(...scalar(value));
@@ -191,20 +221,31 @@ class Line {
 		}
 		this.push("{", "muted");
 		let i = 0;
-		for (const key in value) {
-			if (!this.more(i++)) break;
+		firstKernel(forInKeys(value), key => {
+			if (!this.more(i++)) return BREAK;
 			this.push(`${inlineKey(key)}: `, "muted");
 			this.nested(value[key]);
-		}
+		});
 		this.push("}", "muted");
 	}
 
 	/** Appends `items[lo..hi]` as a preview's list: `[a, b, …]`. */
 	list(items: readonly unknown[], lo: number, hi: number): void {
 		this.push("[", "muted");
-		for (let i = lo; i < hi; i++) {
-			if (!this.more(i - lo)) break;
-			this.nested(items[i]);
+		{
+			let cursor2 = lo;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < hi)) return BREAK;
+				if (!this.more(i - lo)) return BREAK;
+				this.nested(items[i]);
+
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		this.push("]", "muted");
 	}
@@ -217,7 +258,19 @@ class Line {
 	bools(items: readonly unknown[], lo: number, hi: number): void {
 		const start = this.#len;
 		let trues = 0;
-		for (let i = lo; i < hi; i++) if (items[i] === true) trues++;
+		{
+			let cursor3 = lo;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < hi)) return BREAK;
+				if (items[i] === true) trues++;
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
+		}
 		const falses = hi - lo - trues;
 		if (trues > 0) {
 			this.push(`${trues} `, "dim");
@@ -233,44 +286,80 @@ class Line {
 		this.push(" · ", "muted");
 		this.push(String(rare), "syntaxKeyword");
 		this.push(" at", "dim");
-		for (let i = lo; i < hi;) {
-			if (items[i] !== rare) {
-				i++;
-				continue;
+		{
+			let i = lo;
+			{
+				const walked2 = unfold(() => {
+					if (!(i < hi)) return BREAK;
+					if (items[i] !== rare) {
+						i++;
+						return;
+					}
+					let end = i + 1;
+					{
+						const spin4 = (budget4: number): Break | undefined => {
+							if (!(end < hi && items[end] === rare)) return BREAK;
+							end++;
+							return budget4 === 0 ? undefined : spin4(budget4 - 1);
+						};
+						unfold(() => spin4(64));
+					}
+					if (this.#len - start > PREVIEW) {
+						this.push(" …", "muted");
+						return returning(undefined);
+					}
+					this.push(end - i > 1 ? ` ${i}‥${end - 1}` : ` ${i}`, "dim");
+					i = end;
+				});
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 			}
-			let end = i + 1;
-			while (end < hi && items[end] === rare) end++;
-			if (this.#len - start > PREVIEW) {
-				this.push(" …", "muted");
-				return;
-			}
-			this.push(end - i > 1 ? ` ${i}‥${end - 1}` : ` ${i}`, "dim");
-			i = end;
 		}
 	}
 
 	/** Appends `cells[lo..hi]`, numbers right-aligned and the rest left-aligned to `width`. */
 	cells(cells: readonly Cell[], lo: number, hi: number, width: number): void {
-		for (let i = lo; i < hi; i++) {
-			const cell = cells[i]!;
-			const pad = " ".repeat(width - cell.width);
-			if (i > lo) this.push(" ");
-			if (cell.style === "syntaxNumber") {
-				this.push(pad);
-				this.push(cell.text, cell.style);
-			} else {
-				this.push(cell.text, cell.style);
-				if (i < hi - 1) this.push(pad);
-			}
+		{
+			let cursor4 = lo;
+			const spin5 = (i: number, budget5: number): Break | undefined => {
+				if (!(i < hi)) return BREAK;
+				const cell = cells[i]!;
+				const pad = " ".repeat(width - cell.width);
+				if (i > lo) this.push(" ");
+				if (cell.style === "syntaxNumber") {
+					this.push(pad);
+					this.push(cell.text, cell.style);
+				} else {
+					this.push(cell.text, cell.style);
+					if (i < hi - 1) this.push(pad);
+				}
+
+				if (budget5 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor4, 64));
 		}
 	}
 
 	/** Appends `■` per `true` and `□` per `false` of `items[lo..hi]`, in groups of {@link GROUP}. */
 	strip(items: readonly unknown[], lo: number, hi: number): void {
-		for (let i = lo; i < hi; i++) {
-			if (i > lo && (i - lo) % GROUP === 0) this.push(" ");
-			if (items[i] === true) this.push("■", "syntaxKeyword");
-			else this.push("□", "dim");
+		{
+			let cursor5 = lo;
+			const spin6 = (i: number, budget6: number): Break | undefined => {
+				if (!(i < hi)) return BREAK;
+				if (i > lo && (i - lo) % GROUP === 0) this.push(" ");
+				if (items[i] === true) this.push("■", "syntaxKeyword");
+				else this.push("□", "dim");
+
+				if (budget6 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin6(i + 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor5, 64));
 		}
 	}
 }
@@ -309,13 +398,17 @@ function layoutOf(items: readonly unknown[]): Layout {
 	if (strips(items)) return { kind: "strip" };
 	const cells: Cell[] = [];
 	let widest = 0;
-	for (const item of items) {
-		if (isContainer(item) || (typeof item === "string" && item.includes("\n"))) return { kind: "items" };
-		const [text, style] = scalar(item);
-		const width = visibleWidth(text);
-		if (width > WIDE) return { kind: "items" };
-		widest = Math.max(widest, width);
-		cells.push({ text, style, width });
+	{
+		const walked3 = firstKernel(items, (item): Returned<Layout> | undefined => {
+			if (isContainer(item) || (typeof item === "string" && item.includes("\n")))
+				return returning({ kind: "items" });
+			const [text, style] = scalar(item);
+			const width = visibleWidth(text);
+			if (width > WIDE) return returning({ kind: "items" });
+			widest = Math.max(widest, width);
+			cells.push({ text, style, width });
+		});
+		if (walked3) return walked3.value;
 	}
 	return { kind: "packed", cells, width: widest, per: widest <= NARROW ? 10 : 5 };
 }
@@ -323,7 +416,14 @@ function layoutOf(items: readonly unknown[]): Layout {
 /** The smallest power of ten that splits `n` items into at most {@link FAN} ranges. */
 function bucket(n: number): number {
 	let size = 1;
-	while (Math.ceil(n / size) > FAN) size *= 10;
+	{
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(Math.ceil(n / size) > FAN)) return BREAK;
+			size *= 10;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
+	}
 	return size;
 }
 
@@ -339,7 +439,9 @@ function entries(
 		return arrayEntries({ items: value, layout: layoutOf(value), digits, level, bounds });
 	}
 	const out: Entry[] = [];
-	for (const key in value) if (!hidden?.includes(key)) out.push(entry([key, "muted"], value[key], level, bounds));
+	each(forInKeys(value), key => {
+		if (!hidden?.includes(key)) out.push(entry([key, "muted"], value[key], level, bounds));
+	});
 	return out;
 }
 
@@ -376,18 +478,29 @@ function arrayEntries(a: ArrayRows): Entry[] {
 	const unit = a.layout.kind === "packed" ? a.layout.per : a.layout.kind === "strip" ? STRIP : 1;
 	if (Math.ceil(n / unit) > SPLIT) return ranges(a);
 	const out: Entry[] = [];
-	for (let start = 0; start < n; start += unit) {
-		const index = String(start).padStart(a.digits);
-		if (a.layout.kind === "items") {
-			out.push(entry([index, "dim"], a.items[start], a.level, a.bounds));
-			continue;
-		}
-		const end = Math.min(start + unit, n);
-		const line = new Line();
-		line.push(`${index}  `, "dim");
-		if (a.layout.kind === "packed") line.cells(a.layout.cells, start, end, a.layout.width);
-		else line.strip(a.items, start, end);
-		out.push({ runs: line.runs });
+	{
+		let start = 0;
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(start < n)) return BREAK;
+			const index = String(start).padStart(a.digits);
+			if (a.layout.kind === "items") {
+				out.push(entry([index, "dim"], a.items[start], a.level, a.bounds));
+				{
+					start += unit;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+			}
+			const end = Math.min(start + unit, n);
+			const line = new Line();
+			line.push(`${index}  `, "dim");
+			if (a.layout.kind === "packed") line.cells(a.layout.cells, start, end, a.layout.width);
+			else line.strip(a.items, start, end);
+			out.push({ runs: line.runs });
+
+			start += unit;
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	return out;
 }
@@ -399,13 +512,21 @@ function ranges(a: ArrayRows): Entry[] {
 	const from = String(Math.floor((n - 1) / size) * size).length;
 	const to = String(n - 1).length;
 	const out: Entry[] = [];
-	for (let start = 0; start < n; start += size) {
-		const end = Math.min(start + size, n);
-		const preview = new Line(PREVIEW);
-		if (a.layout.kind === "strip") preview.bools(a.items, start, end);
-		else preview.list(a.items, start, end);
-		const label = `${String(start).padStart(from)}‥${String(end - 1).padEnd(to)}  `;
-		out.push({ runs: [[label, "dim"], ...preview.runs] });
+	{
+		let start = 0;
+		const spin9 = (budget9: number): Break | undefined => {
+			if (!(start < n)) return BREAK;
+			const end = Math.min(start + size, n);
+			const preview = new Line(PREVIEW);
+			if (a.layout.kind === "strip") preview.bools(a.items, start, end);
+			else preview.list(a.items, start, end);
+			const label = `${String(start).padStart(from)}‥${String(end - 1).padEnd(to)}  `;
+			out.push({ runs: [[label, "dim"], ...preview.runs] });
+
+			start += size;
+			return budget9 === 0 ? undefined : spin9(budget9 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 	return out;
 }
@@ -431,8 +552,19 @@ export function jsonLines(value: unknown, limits: JsonLimits = {}): JsonLayout {
 			const rest = entry.text.lines.length - 1;
 			const shown = Math.min(rest, Math.max(0, max - lines.length - 1));
 			const pad: Lead = [...below, entry.text.indent];
-			for (let i = 1; i <= shown; i++)
-				lines.push({ lead: pad, runs: [[textLine(entry.text.lines[i]!, bounds.scalar), "syntaxString"]] });
+			{
+				let cursor6 = 1;
+				const spin10 = (i: number, budget10: number): Break | undefined => {
+					if (!(i <= shown)) return BREAK;
+					lines.push({ lead: pad, runs: [[textLine(entry.text!.lines[i]!, bounds.scalar), "syntaxString"]] });
+					if (budget10 === 0) {
+						cursor6 = i + 1;
+						return;
+					}
+					return spin10(i + 1, budget10 - 1);
+				};
+				unfold(() => spin10(cursor6, 64));
+			}
 			if (shown < rest) {
 				cut = true;
 				lines.push({ lead: pad, runs: [[`…(${rest - shown} more lines)"`, "dim"]] });
@@ -470,8 +602,12 @@ export function jsonRows(theme: Theme, value: unknown, limits?: JsonLimits): { r
 	};
 	const rows = lines.map(({ lead, runs }) => {
 		let row = "";
-		for (const part of lead) row += typeof part === "number" ? " ".repeat(part) : glyphs[part];
-		for (const [text, style] of runs) row += style === undefined ? text : theme.fg(style, text);
+		each(lead, part => {
+			row += typeof part === "number" ? " ".repeat(part) : glyphs[part];
+		});
+		each(runs, ([text, style]) => {
+			row += style === undefined ? text : theme.fg(style, text);
+		});
 		return row;
 	});
 	return { rows, cut };

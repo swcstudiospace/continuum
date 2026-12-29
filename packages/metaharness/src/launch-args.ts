@@ -7,6 +7,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { BenchmarkKind, RunRole } from "./store";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
 
@@ -70,7 +71,9 @@ export function harborRunnerArgs(
 	if (request.attempts !== undefined) argv.push("--attempts", String(request.attempts));
 	if (request.timeoutMultiplier !== undefined) argv.push("--timeout-multiplier", String(request.timeoutMultiplier));
 	if (request.webSearch) argv.push("--web-search");
-	for (const task of request.include ?? []) argv.push("--include", task);
+	each(request.include ?? [], task => {
+		argv.push("--include", task);
+	});
 	if (request.prewalk) {
 		argv.push("--agent-arg", "--prewalk");
 		if (request.prewalk.into) {
@@ -80,10 +83,10 @@ export function harborRunnerArgs(
 		}
 	}
 	if (request.prebuiltBinaries) {
-		for (const name of ["omp-linux-arm64", "omp-linux-x64"]) {
+		each(["omp-linux-arm64", "omp-linux-x64"], name => {
 			const binary = path.join(REPO_ROOT, "packages", "coding-agent", "dist", name);
 			if (fs.existsSync(binary)) argv.push("--binary", binary);
-		}
+		});
 	}
 	argv.push(...(request.extraArgs ?? []));
 	return argv;

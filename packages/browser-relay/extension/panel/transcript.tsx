@@ -7,6 +7,7 @@ import { ThinkingBlock } from "@oh-my-pi/collab-web/src/components/transcript/Th
 import type { Notice } from "@oh-my-pi/collab-web/src/lib/client";
 import { messageText } from "@oh-my-pi/collab-web/src/lib/format";
 import { ToolView } from "@oh-my-pi/collab-web/src/tool-render";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 import type { ImageContent, SessionEntry } from "@oh-my-pi/pi-wire";
 import { compactionLabel } from "../../../coding-agent/src/session/compaction/labels";
 import { portableCompactionSymbols } from "../../../coding-agent/src/session/compaction/portable-symbols";
@@ -243,9 +244,9 @@ const COPY_GLYPH =
  * direct children, which `StreamingMarkdown` counts.
  */
 function dressCodeBlocks(root: HTMLElement): void {
-	for (const pre of root.querySelectorAll<HTMLPreElement>("pre:not([data-pn])")) {
+	each(root.querySelectorAll<HTMLPreElement>("pre:not([data-pn])"), pre => {
 		const code = pre.querySelector("code");
-		if (code === null) continue;
+		if (code === null) return;
 		pre.dataset.pn = "";
 		const language = /(?:^|\s)language-(\S+)/.exec(code.className)?.[1] ?? "";
 		// A zero-height sticky row carries the button, so it rides along the top of the viewport over a long block.
@@ -264,7 +265,7 @@ function dressCodeBlocks(root: HTMLElement): void {
 		scroller.className = "pn-code-scroll";
 		scroller.append(...pre.childNodes);
 		pre.append(head, label, scroller);
-	}
+	});
 }
 
 const Reply = memo(function Reply(props: {
@@ -483,14 +484,15 @@ function useCompactionProgress(notices: readonly Notice[], entries: readonly Ses
 			if (latest?.compaction === "running") setRun({ label: latest.message, startedAt: latest.at, finishedAt: null });
 			return;
 		}
-		for (const notice of notices) {
-			if (notice.id <= seenNotice.current) continue;
+		const seen = seenNotice.current;
+		each(notices, notice => {
+			if (notice.id <= seen) return;
 			if (notice.compaction === "running") setRun({ label: notice.message, startedAt: notice.at, finishedAt: null });
 			else if (notice.compaction === "ended") {
 				if (notice.level !== "info") setRun(null); // The toast reports the failure or warning, not 100% success.
 				else setRun(current => ({ label: notice.message, startedAt: current?.startedAt ?? notice.at, finishedAt: notice.at }));
 			}
-		}
+		});
 		if (last !== undefined) seenNotice.current = last.id;
 	}, [notices]);
 
@@ -627,15 +629,8 @@ export function Transcript(props: TranscriptProps): ReactNode {
 		}
 	};
 
-	let latestReply = -1;
-	for (let i = visible.length - 1; i >= 0; i--) {
-		const item = visible[i];
-		if (item.kind === "user") break;
-		if (item.kind === "reply") {
-			latestReply = i;
-			break;
-		}
-	}
+	const turnEdge = visible.findLastIndex(item => item.kind === "user" || item.kind === "reply");
+	const latestReply = visible[turnEdge]?.kind === "reply" ? turnEdge : -1;
 	const liveGroup = working ? visible.length - 1 : -1;
 	const isEmpty = items.length === 0 && !working && compaction === null;
 	let prompt = "";
@@ -749,22 +744,16 @@ export function Transcript(props: TranscriptProps): ReactNode {
 
 /** Every screenshot of the latest turn with what omp did on it, for GIF export. */
 export function latestRunShots(items: readonly TimelineItem[]): { image: ImageContent; step: Step }[] {
-	let from = 0;
-	for (let i = items.length - 1; i >= 0; i--) {
-		if (items[i].kind === "user") {
-			from = i + 1;
-			break;
-		}
-	}
+	const from = items.findLastIndex(item => item.kind === "user") + 1;
 	const shots: { image: ImageContent; step: Step }[] = [];
-	for (const item of items.slice(from)) {
-		if (item.kind !== "steps") continue;
-		for (const row of item.rows) {
-			if (!isStep(row)) continue;
+	each(items.slice(from), item => {
+		if (item.kind !== "steps") return;
+		each(item.rows, row => {
+			if (!isStep(row)) return;
 			const images = resultImages(row.result);
 			const image = images[images.length - 1];
 			if (image !== undefined) shots.push({ image, step: row });
-		}
-	}
+		});
+	});
 	return shots;
 }

@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { isEnoent } from "@oh-my-pi/pi-utils";
 import { $ } from "bun";
 import type { TbTask } from "./types";
+import { type Returned, each, eachAsync, firstAsync, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 interface TaskFilter {
 	include?: string[];
@@ -21,9 +22,12 @@ async function validateTasksDir(tasksDir: string): Promise<string> {
 	const absolute = path.resolve(tasksDir);
 	try {
 		const entries = await fs.readdir(absolute, { withFileTypes: true });
-		for (const entry of entries) {
-			if (!entry.isDirectory()) continue;
-			if (await Bun.file(path.join(absolute, entry.name, "task.toml")).exists()) return absolute;
+		{
+			const walked = await firstAsync(entries, async (entry): Promise<Returned<string> | undefined> => {
+				if (!entry.isDirectory()) return;
+				if (await Bun.file(path.join(absolute, entry.name, "task.toml")).exists()) return returning(absolute);
+			});
+			if (walked) return walked.value;
 		}
 	} catch (error) {
 		if (isEnoent(error)) throw new Error(`Terminal-Bench tasks directory does not exist: ${absolute}`);
@@ -84,7 +88,9 @@ function asNumber(value: unknown, fallback: number): number {
 function stringRecord(value: unknown): Record<string, string> {
 	const source = asRecord(value);
 	const result: Record<string, string> = {};
-	for (const key in source) result[key] = String(source[key]);
+	each(forInKeys(source), key => {
+		result[key] = String(source[key]);
+	});
 	return result;
 }
 
@@ -103,43 +109,46 @@ export async function loadTasks(tasksDir: string, filter?: TaskFilter): Promise<
 	const includePatterns = (filter?.include ?? []).map(globPattern);
 	const excludePatterns = (filter?.exclude ?? []).map(globPattern);
 
-	for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-		if (!entry.isDirectory()) continue;
-		if (excludePatterns.some(pattern => pattern.test(entry.name))) continue;
-		if (includePatterns.length > 0 && !includePatterns.some(pattern => pattern.test(entry.name))) continue;
-		const dir = path.join(absoluteTasksDir, entry.name);
-		let taskToml: string;
-		try {
-			taskToml = await Bun.file(path.join(dir, "task.toml")).text();
-		} catch (error) {
-			if (isEnoent(error)) continue;
-			throw error;
-		}
+	await eachAsync(
+		entries.sort((left, right) => left.name.localeCompare(right.name)),
+		async entry => {
+			if (!entry.isDirectory()) return;
+			if (excludePatterns.some(pattern => pattern.test(entry.name))) return;
+			if (includePatterns.length > 0 && !includePatterns.some(pattern => pattern.test(entry.name))) return;
+			const dir = path.join(absoluteTasksDir, entry.name);
+			let taskToml: string;
+			try {
+				taskToml = await Bun.file(path.join(dir, "task.toml")).text();
+			} catch (error) {
+				if (isEnoent(error)) return;
+				throw error;
+			}
 
-		const parsed = asRecord(Bun.TOML.parse(taskToml));
-		const environment = asRecord(parsed.environment);
-		const image = environment.docker_image;
-		if (typeof image !== "string" || image.length === 0) continue;
-		const agent = asRecord(parsed.agent);
-		const verifier = asRecord(parsed.verifier);
-		const metadata = asRecord(parsed.metadata);
+			const parsed = asRecord(Bun.TOML.parse(taskToml));
+			const environment = asRecord(parsed.environment);
+			const image = environment.docker_image;
+			if (typeof image !== "string" || image.length === 0) return;
+			const agent = asRecord(parsed.agent);
+			const verifier = asRecord(parsed.verifier);
+			const metadata = asRecord(parsed.metadata);
 
-		tasks.push({
-			name: entry.name,
-			dir,
-			instruction: await Bun.file(path.join(dir, "instruction.md")).text(),
-			image,
-			cpus: asNumber(environment.cpus, 0),
-			memoryMb: asNumber(environment.memory_mb, 0),
-			agentTimeoutSec: asNumber(agent.timeout_sec, 900),
-			verifierTimeoutSec: asNumber(verifier.timeout_sec, 900),
-			environmentEnv: stringRecord(environment.env),
-			verifierEnv: stringRecord(verifier.env),
-			difficulty:
-				metadata.difficulty === undefined || metadata.difficulty === null ? "" : String(metadata.difficulty),
-			category: metadata.category === undefined || metadata.category === null ? "" : String(metadata.category),
-		});
-	}
+			tasks.push({
+				name: entry.name,
+				dir,
+				instruction: await Bun.file(path.join(dir, "instruction.md")).text(),
+				image,
+				cpus: asNumber(environment.cpus, 0),
+				memoryMb: asNumber(environment.memory_mb, 0),
+				agentTimeoutSec: asNumber(agent.timeout_sec, 900),
+				verifierTimeoutSec: asNumber(verifier.timeout_sec, 900),
+				environmentEnv: stringRecord(environment.env),
+				verifierEnv: stringRecord(verifier.env),
+				difficulty:
+					metadata.difficulty === undefined || metadata.difficulty === null ? "" : String(metadata.difficulty),
+				category: metadata.category === undefined || metadata.category === null ? "" : String(metadata.category),
+			});
+		},
+	);
 
 	return tasks;
 }

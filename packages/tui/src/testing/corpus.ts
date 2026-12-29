@@ -7,6 +7,7 @@ import { type PaintEnvironment, paintNode, type StaticEnvironment, staticEnviron
 import { loadThemeSync } from "../theme/loader";
 import { setCurrentTheme } from "../theme/runtime";
 import "../term/painters";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Fixed test clock (ms since epoch) for deterministic spinner/elapsed rendering. */
 export const CORPUS_NOW = 1_700_000_000_000;
@@ -25,11 +26,11 @@ function clean(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(clean);
 	if (value && typeof value === "object") {
 		const out: Record<string, unknown> = {};
-		for (const key of Object.keys(value).sort()) {
+		each(Object.keys(value).sort(), key => {
 			const v = (value as Record<string, unknown>)[key];
-			if (v === undefined || typeof v === "function") continue;
+			if (v === undefined || typeof v === "function") return;
 			out[key] = clean(v);
-		}
+		});
 		return out;
 	}
 	return value;
@@ -69,13 +70,16 @@ export function firstDiff(expected: unknown, actual: unknown, at = "$"): string 
 	}
 	if (Array.isArray(expected) !== Array.isArray(actual)) return `${at}: array vs object`;
 	const keys = new Set([...Object.keys(expected as object), ...Object.keys(actual as object)]);
-	for (const key of keys) {
-		const diff = firstDiff(
-			(expected as Record<string, unknown>)[key],
-			(actual as Record<string, unknown>)[key],
-			`${at}.${key}`,
-		);
-		if (diff) return diff;
+	{
+		const walked = first(keys, (key): Returned<string | null> | undefined => {
+			const diff = firstDiff(
+				(expected as Record<string, unknown>)[key],
+				(actual as Record<string, unknown>)[key],
+				`${at}.${key}`,
+			);
+			if (diff) return returning(diff);
+		});
+		if (walked) return walked.value;
 	}
 	return null;
 }

@@ -5,6 +5,7 @@
 
 import { seededRandom } from "@oh-my-pi/pi-utils/seeded-random";
 import type { SpotlightEstimate } from "./shared-types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const BOOTSTRAP_RESAMPLES = 1000;
 /** Fewest sessions an interval is drawn from. */
@@ -28,9 +29,20 @@ export function bootstrapInterval(
 ): Pick<SpotlightEstimate, "lo" | "hi"> {
 	const random = seededRandom(Bun.hash.crc32(key));
 	const samples: number[] = [];
-	for (let r = 0; r < BOOTSTRAP_RESAMPLES; r++) {
-		const sample = resample(random);
-		if (sample !== null && Number.isFinite(sample)) samples.push(sample);
+	{
+		let cursor = 0;
+		const spin = (r: number, budget: number): Break | undefined => {
+			if (!(r < BOOTSTRAP_RESAMPLES)) return BREAK;
+			const sample = resample(random);
+			if (sample !== null && Number.isFinite(sample)) samples.push(sample);
+
+			if (budget === 0) {
+				cursor = r + 1;
+				return;
+			}
+			return spin(r + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return percentileInterval(samples);
 }
@@ -50,7 +62,19 @@ export function percentileInterval(samples: number[] | Float64Array): Pick<Spotl
  */
 export function bootstrapRounds(key: string, round: (random: () => number, r: number) => void): void {
 	const random = seededRandom(Bun.hash.crc32(key));
-	for (let r = 0; r < BOOTSTRAP_RESAMPLES; r++) round(random, r);
+	{
+		let cursor2 = 0;
+		const spin2 = (r: number, budget2: number): Break | undefined => {
+			if (!(r < BOOTSTRAP_RESAMPLES)) return BREAK;
+			round(random, r);
+			if (budget2 === 0) {
+				cursor2 = r + 1;
+				return;
+			}
+			return spin2(r + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
+	}
 }
 
 /** One statistic's samples for {@link bootstrapRounds}. */
@@ -62,10 +86,10 @@ export function jointSamples(): Float64Array {
 export function bootstrapRatio(pairs: readonly (readonly [number, number])[], key: string): SpotlightEstimate {
 	let num = 0;
 	let den = 0;
-	for (const [a, b] of pairs) {
+	each(pairs, ([a, b]) => {
 		num += a;
 		den += b;
-	}
+	});
 	const value = pairs.length > 0 && den > 0 ? num / den : null;
 	if (value === null || pairs.length < BOOTSTRAP_MIN_SESSIONS) return { value, lo: null, hi: null };
 	return {
@@ -73,10 +97,21 @@ export function bootstrapRatio(pairs: readonly (readonly [number, number])[], ke
 		...bootstrapInterval(key, random => {
 			let sampleNum = 0;
 			let sampleDen = 0;
-			for (let i = 0; i < pairs.length; i++) {
-				const [a, b] = pairs[Math.floor(random() * pairs.length)];
-				sampleNum += a;
-				sampleDen += b;
+			{
+				let cursor3 = 0;
+				const spin3 = (i: number, budget3: number): Break | undefined => {
+					if (!(i < pairs.length)) return BREAK;
+					const [a, b] = pairs[Math.floor(random() * pairs.length)];
+					sampleNum += a;
+					sampleDen += b;
+
+					if (budget3 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				};
+				unfold(() => spin3(cursor3, 64));
 			}
 			return sampleDen > 0 ? sampleNum / sampleDen : null;
 		}),

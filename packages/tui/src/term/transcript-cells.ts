@@ -3,6 +3,7 @@ import { holdsImage } from "../driver/images/anchor";
 import { KITTY_PLACEHOLDER } from "../driver/images/kitty";
 import { sgrParams, SgrState, stripEscapes, tokens } from "../text/ansi";
 import { pieces, visibleWidth } from "../text/width";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface TranscriptCell {
 	readonly start: number;
@@ -38,18 +39,18 @@ export function transcriptLine(row: string): TranscriptLine {
 	const cells: TranscriptCell[] = [];
 	const append = (run: string): void => {
 		// Segment the visible text, not the SGR runs: a style boundary can even fall inside a grapheme.
-		for (const piece of pieces(run)) {
+		each(pieces(run), piece => {
 			const start = text.length;
 			text += piece.text;
 			cells.push({ start, end: text.length, col, width: piece.width });
 			col += piece.width;
-		}
+		});
 	};
 	if (isTranscriptImage(row)) return { text, cells };
 	if (!row.includes("\x1b]66;")) append(stripEscapes(row));
 	else {
 		let run = "";
-		for (const token of tokens(row)) {
+		each(tokens(row), token => {
 			if (!token.escape) run += token.text;
 			else if (token.text.startsWith("\x1b]66;")) {
 				append(run);
@@ -60,7 +61,7 @@ export function transcriptLine(row: string): TranscriptLine {
 				cells.push({ start, end: text.length, col, width });
 				col += width;
 			}
-		}
+		});
 		append(run);
 	}
 	return { text, cells };
@@ -76,13 +77,13 @@ export function styleTranscriptCells(row: string, start: number, end: number, st
 	const sgr = new SgrState();
 	let out = "";
 	let offset = 0;
-	for (const token of tokens(row)) {
+	each(tokens(row), token => {
 		const sized = token.escape && token.text.startsWith("\x1b]66;");
 		if (token.escape && !sized) {
 			out += token.text;
 			const params = sgrParams(token.text);
 			if (params !== undefined) sgr.apply(params);
-			continue;
+			return;
 		}
 		const length = sized ? sizedPayload(token.text).length : token.text.length;
 		const from = Math.max(0, left.start - offset);
@@ -91,6 +92,6 @@ export function styleTranscriptCells(row: string, start: number, end: number, st
 		if (from >= to) out += token.text;
 		else if (sized) out += style(token.text) + sgr.open();
 		else out += token.text.slice(0, from) + style(token.text.slice(from, to)) + sgr.open() + token.text.slice(to);
-	}
+	});
 	return out;
 }

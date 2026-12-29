@@ -3,6 +3,7 @@ import { formatCompact, formatInteger } from "../data/formatters";
 import type { SpotlightDashboardStats } from "../types";
 import { Badge, Card } from "../ui";
 import { foldTools, formatShare } from "./meta";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const SHAPED_COLOR = "var(--spot-applied)";
 const UNSHAPED_COLOR = "var(--spot-unshaped)";
@@ -13,10 +14,10 @@ export function Coverage({ stats, stale }: { stats: SpotlightDashboardStats; sta
 	const { listed, rest } = foldTools(rows);
 	let shaped = 0;
 	let unshaped = 0;
-	for (const row of rows) {
+	each(rows, row => {
 		if (row.shaped) shaped += row.share;
 		else unshaped += row.share;
-	}
+	});
 	const items = listed.map(row => ({
 		key: row.tool,
 		label: (
@@ -34,11 +35,11 @@ export function Coverage({ stats, stale }: { stats: SpotlightDashboardStats; sta
 		let share = 0;
 		let tokens = 0;
 		let calls = 0;
-		for (const row of rest) {
+		each(rest, row => {
 			share += row.share;
 			tokens += row.tokens;
 			calls += row.calls;
-		}
+		});
 		items.push({
 			key: "\u0000rest",
 			label: (

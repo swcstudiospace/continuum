@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge, Badges, Kv, KvGrid, PathText, ResultImages, ResultText } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, languageFromPath, num, shortenPath, str } from "../util";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Fields of `ReadToolDetails` the web view surfaces (untrusted wire JSON). */
 interface ReadDetails {
@@ -34,11 +35,22 @@ const SEL_CHUNK_RE = /^(raw|conflicts|\d+(?:[-+]\d*)?(?:,\d+(?:[-+]\d*)?)*)$/i;
 function splitPathSel(rawPath: string): { path: string; sel: string | null } {
 	let path = rawPath;
 	const chunks: string[] = [];
-	for (let i = 0; i < 2; i++) {
-		const idx = path.lastIndexOf(":");
-		if (idx <= 0 || !SEL_CHUNK_RE.test(path.slice(idx + 1))) break;
-		chunks.unshift(path.slice(idx + 1));
-		path = path.slice(0, idx);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < 2)) return BREAK;
+			const idx = path.lastIndexOf(":");
+			if (idx <= 0 || !SEL_CHUNK_RE.test(path.slice(idx + 1))) return BREAK;
+			chunks.unshift(path.slice(idx + 1));
+			path = path.slice(0, idx);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return { path, sel: chunks.length > 0 ? chunks.join(":") : null };
 }

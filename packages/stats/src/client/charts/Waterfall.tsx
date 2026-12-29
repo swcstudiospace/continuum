@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface WaterfallStep {
 	key: string;
@@ -46,10 +47,10 @@ export function Waterfall({ steps, format }: WaterfallProps) {
 	});
 	let lo = 0;
 	let hi = 0;
-	for (const step of placed) {
+	each(placed, step => {
 		lo = Math.min(lo, step.from, step.to);
 		hi = Math.max(hi, step.from, step.to);
-	}
+	});
 	const span = hi - lo || 1;
 	const pct = (v: number) => ((v - lo) / span) * 100;
 

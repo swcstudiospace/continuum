@@ -24,6 +24,7 @@ import {
 	subagentTranscriptJsonl,
 } from "./fixture";
 import { parsePortFlag, startLocalRelay } from "./local-relay";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const STEP_INTERVAL_MS = 40;
 const TICK_INTERVAL_MS = 2_000;
@@ -77,7 +78,9 @@ function sendFrame(frame: HostFrame, targetPeer = 0): void {
 
 function buildState(): SessionState {
 	const participants: SessionState["participants"] = [{ name: HOST_DISPLAY_NAME, role: "host" }];
-	for (const name of peers.values()) participants.push({ name, role: "guest" });
+	each(peers.values(), name => {
+		participants.push({ name, role: "guest" });
+	});
 	const tokens = 51_000 + entries.length * 120;
 	return {
 		isStreaming: streaming,
@@ -310,9 +313,9 @@ const tickInterval: Timer = setInterval(() => {
 	tick++;
 	sendFrame({ t: "bus", channel: "task:subagent:progress", data: makeProbeProgress(tick) });
 	const now = Date.now();
-	for (const agent of agents) {
+	each(agents, agent => {
 		if (agent.status === "running") agent.lastActivity = now;
-	}
+	});
 	if (tick % AGENTS_SNAPSHOT_EVERY === 0) {
 		sendFrame({ t: "agents", agents: agents.map(agent => ({ ...agent })) });
 	}

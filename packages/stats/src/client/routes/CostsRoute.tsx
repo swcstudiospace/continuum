@@ -26,6 +26,7 @@ import {
 	Table,
 	TableSkeleton,
 } from "../ui";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface CostsRouteProps {
 	active: boolean;
@@ -214,11 +215,11 @@ function buildCostsView(data: CostDashboardStats, range: TimeRange): CostsView {
 	// Colors follow request rank (shared with the Models page); the top models by
 	// cost can include ranks that wrap onto the same hue, so recolor repeats.
 	const used = new Set<string>();
-	for (const s of modelSeries) {
-		if (s.key === "__other__") continue;
+	each(modelSeries, s => {
+		if (s.key === "__other__") return;
 		if (used.has(s.color)) s.color = SERIES_COLORS.find(c => !used.has(c)) ?? s.color;
 		used.add(s.color);
-	}
+	});
 	return {
 		summary,
 		swatches: new Map(modelSeries.filter(s => s.key !== "__other__").map(s => [s.key, s.color])),
@@ -418,6 +419,8 @@ function formatUnitCost(value: number): string {
 
 function sum(values: readonly (number | null)[]): number {
 	let total = 0;
-	for (const v of values) total += v ?? 0;
+	each(values, v => {
+		total += v ?? 0;
+	});
 	return total;
 }

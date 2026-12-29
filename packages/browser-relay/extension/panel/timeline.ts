@@ -18,6 +18,7 @@ import { compactionEntryLabel, compactionMarkerLabel } from "../../../coding-age
 import { describeStep, type StepDescription } from "./describe";
 import type { PanelSnapshot } from "./session";
 import { parsePrompt, type TabRef } from "./tab-context";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One tool call in a step group. */
 export interface Step {
@@ -70,10 +71,11 @@ function splitContent(content: string | readonly (TextContent | ImageContent)[])
 	if (typeof content === "string") return { text: content, images: [] };
 	const texts: string[] = [];
 	const images: ImageContent[] = [];
-	for (const block of content) {
+	each(content, (block) => {
 		if (block.type === "text") texts.push(block.text);
 		else if (block.type === "image") images.push(block);
-	}
+	
+});
 	return { text: texts.join("\n"), images };
 }
 
@@ -261,15 +263,18 @@ export interface TimelineBase {
 export function buildCommitted(snapshot: Pick<PanelSnapshot, "entries" | "activeTools">): TimelineBase {
 	const results = new Map<string, ToolResultMessage>();
 	const committed = new Set<string>();
-	for (const entry of snapshot.entries) {
-		if (entry.type !== "message") continue;
+	each(snapshot.entries, (entry) => {
+		if (entry.type !== "message") return;
 		if (entry.message.role === "toolResult") results.set(entry.message.toolCallId, entry.message);
 		else if (entry.message.role === "assistant") {
-			for (const block of entry.message.content) if (block.type === "toolCall") committed.add(block.id);
+			each(entry.message.content, (block) => { if (block.type === "toolCall") committed.add(block.id);
+});
 		}
-	}
+	
+});
 	const builder = new Builder(results, snapshot.activeTools);
-	for (const entry of snapshot.entries) builder.entry(entry);
+	each(snapshot.entries, (entry) => { builder.entry(entry);
+});
 	return { builder, committed };
 }
 
@@ -284,23 +289,26 @@ export function buildTimeline(
 	const ghost =
 		stream !== null && !(snapshot.streamDone && calls.length > 0 && calls.every(call => base.committed.has(call.id)));
 	const known = new Set(base.committed);
-	if (ghost) for (const call of calls) known.add(call.id);
+	if (ghost) each(calls, (call) => { known.add(call.id);
+});
 	const early = [...snapshot.activeTools.values()].filter(tool => !known.has(tool.toolCallId));
 	if (!ghost && early.length === 0) return base.builder.items;
 	const builder = base.builder.fork();
 	if (ghost && stream !== null) builder.assistant(stream, "stream", !snapshot.streamDone);
 	// Tools that started before their call block reached us.
-	for (const tool of early) builder.step(tool.toolCallId, tool.toolName, tool.args, tool.intent, true);
+	each(early, (tool) => { builder.step(tool.toolCallId, tool.toolName, tool.args, tool.intent, true);
+});
 	return builder.items;
 }
 
 /** The live verb for the working row and the page tag: the newest running tool, else what the model is doing. */
 export function liveVerb(snapshot: Pick<PanelSnapshot, "activeTools" | "stream" | "streamDone" | "uiRequest">): string {
 	if (snapshot.uiRequest !== null) return "Waiting for your answer";
-	let newest: ActiveTool | null = null;
-	for (const tool of snapshot.activeTools.values()) {
+	let newest = null as ActiveTool | null;
+	each(snapshot.activeTools.values(), (tool) => {
 		if (newest === null || tool.startedAt >= newest.startedAt) newest = tool;
-	}
+	
+});
 	if (newest !== null) return describeStep(newest.toolName, newest.args, newest.intent).live;
 	const stream = snapshot.stream;
 	if (stream !== null && !snapshot.streamDone) {
@@ -320,19 +328,37 @@ export function workingLabel(
 	snapshot: Pick<PanelSnapshot, "activeTools" | "stream" | "streamDone" | "uiRequest">,
 ): string | null {
 	if (snapshot.uiRequest === null) {
-		for (let i = items.length - 1; i >= 0; i--) {
+		{
+let cursor = items.length - 1;
+const spin = (i: number, budget: number): Returned<string | null> | Break | undefined => {
+if (!(i >= 0)) return BREAK;
 			const item = items[i];
-			if (item.kind !== "steps") continue;
-			if (item.running) return null;
-			break;
-		}
+			if (item.kind !== "steps") {
+if (budget === 0) {
+cursor = i - 1;
+return;
+}
+return spin(i - 1, budget - 1);
+}
+			if (item.running) return returning(null);
+			return BREAK;
+		
+};
+{
+const walked = unfold(() => spin(cursor, 64));
+if (walked !== undefined && walked !== BREAK) return walked.value;
+}
+}
 	}
 	return liveVerb(snapshot);
 }
 
 /** What the user last typed in this conversation (without the tab context block), from any participant. */
 export function lastUserPrompt(entries: readonly SessionEntry[]): string | null {
-	for (let i = entries.length - 1; i >= 0; i--) {
+	{
+let cursor2 = entries.length - 1;
+const spin2 = (i: number, budget2: number): Returned<string | null> | Break | undefined => {
+if (!(i >= 0)) return BREAK;
 		const entry = entries[i];
 		const content =
 			entry.type === "message" && entry.message.role === "user"
@@ -340,10 +366,27 @@ export function lastUserPrompt(entries: readonly SessionEntry[]): string | null 
 				: entry.type === "custom_message" && entry.customType === COLLAB_PROMPT_MESSAGE_TYPE
 					? entry.content
 					: null;
-		if (content === null) continue;
+		if (content === null) {
+if (budget2 === 0) {
+cursor2 = i - 1;
+return;
+}
+return spin2(i - 1, budget2 - 1);
+}
 		const text = parsePrompt(splitContent(content).text).text;
-		if (text !== "") return text;
-	}
+		if (text !== "") return returning(text);
+	
+if (budget2 === 0) {
+cursor2 = i - 1;
+return;
+}
+return spin2(i - 1, budget2 - 1);
+};
+{
+const walked1 = unfold(() => spin2(cursor2, 64));
+if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+}
+}
 	return null;
 }
 
@@ -371,7 +414,7 @@ export function imageSrc(image: ImageContent): string {
 /** The conversation as Markdown: prompts, replies, and one line per step. */
 export function transcriptMarkdown(items: readonly TimelineItem[]): string {
 	const out: string[] = [];
-	for (const item of items) {
+	each(items, (item) => {
 		switch (item.kind) {
 			case "user": {
 				const tabs = item.tabs.map(tab => `> Tab: [${tab.title || tab.url}](${tab.url})`);
@@ -398,6 +441,7 @@ export function transcriptMarkdown(items: readonly TimelineItem[]): string {
 			default:
 				break;
 		}
-	}
+	
+});
 	return `${out.filter(part => part !== "").join("\n\n")}\n`;
 }

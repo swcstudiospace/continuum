@@ -4,6 +4,7 @@ import type { Tone } from "../parts";
 import { Badge, InvalidArg, Kv, KvGrid, Output, PathText, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, normalizeWs, num, resultTextOf, str, truncate } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `file:line:col [severity] message` — the diagnostics line format the tool emits. */
 const DIAG_RE = /^(.*):(\d+):(\d+)\s+\[(\w+)\]\s*(.*)$/;
@@ -35,19 +36,19 @@ interface LocRow {
 
 function parseDiagnostics(text: string): DiagRow[] {
 	const rows: DiagRow[] = [];
-	for (const raw of text.split("\n")) {
+	each(text.split("\n"), raw => {
 		const m = raw.trim().match(DIAG_RE);
 		if (m) rows.push({ file: m[1], line: m[2], col: m[3], severity: m[4].toLowerCase(), message: normalizeWs(m[5]) });
-	}
+	});
 	return rows;
 }
 
 function parseLocations(text: string): LocRow[] {
 	const rows: LocRow[] = [];
-	for (const raw of text.split("\n")) {
+	each(text.split("\n"), raw => {
 		const m = raw.trim().match(LOC_RE);
 		if (m) rows.push({ file: m[1], line: m[2], col: m[3] });
-	}
+	});
 	return rows;
 }
 

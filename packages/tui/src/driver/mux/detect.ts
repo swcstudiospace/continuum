@@ -8,6 +8,8 @@
  * outer applications (Orca) rank last so a multiplexer running inside them wins.
  */
 
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+
 export type Env = Readonly<Record<string, string | undefined>>;
 
 /** Every multiplexer (or pane host) the driver recognizes. */
@@ -52,7 +54,12 @@ function multiplexerForTerm(env: Env): "tmux" | "screen" | null {
  * markers first, then the `TERM` fallback, then Orca.
  */
 export function classifyMultiplexer(env: Env): MultiplexerId | null {
-	for (const id of PRECEDENCE) if (SESSION_MARKERS[id](env)) return id;
+	{
+		const walked = first(PRECEDENCE, (id): Returned<MultiplexerId | null> | undefined => {
+			if (SESSION_MARKERS[id](env)) return returning(id);
+		});
+		if (walked) return walked.value;
+	}
 	const family = multiplexerForTerm(env);
 	if (family) return family;
 	if (SESSION_MARKERS.orca(env)) return "orca";

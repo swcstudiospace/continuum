@@ -1,5 +1,6 @@
 /** Prompt images: decode what the user pasted, dropped or captured, cap its size, and encode it for the wire. */
 import type { ImageContent } from "@oh-my-pi/pi-wire";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Longest edge sent to the model; larger images are scaled down (models downsample past this anyway). */
 const MAX_EDGE = 1568;
@@ -22,14 +23,30 @@ export class NotAnImageError extends Error {
 function toBase64(bytes: Uint8Array): string {
 	let binary = "";
 	const chunk = 0x8000;
-	for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+	{
+let i = 0;
+const spin = (budget: number): Break | undefined => {
+if (!(i < bytes.length)) return BREAK; binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+i += chunk;
+return budget === 0 ? undefined : spin(budget - 1);
+};
+unfold(() => spin(64));
+}
 	return btoa(binary);
 }
 
 function fromBase64(data: string): Uint8Array<ArrayBuffer> {
 	const binary = atob(data);
 	const bytes = new Uint8Array(binary.length);
-	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	{
+let i = 0;
+const spin2 = (budget2: number): Break | undefined => {
+if (!(i < binary.length)) return BREAK; bytes[i] = binary.charCodeAt(i);
+i++;
+return budget2 === 0 ? undefined : spin2(budget2 - 1);
+};
+unfold(() => spin2(64));
+}
 	return bytes;
 }
 

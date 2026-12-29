@@ -3,6 +3,7 @@
  * tokens, for facts where only some of the text is styled (a struck price).
  */
 import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * `parts` joined by `sep`, all in the `tone` tokens; a part's own tokens
@@ -26,9 +27,9 @@ export function joinText(parts: readonly TspText[], sep: string, tone?: string):
 			return;
 		}
 		run = undefined;
-		for (const span of part) {
+		each(part, span => {
 			out.push(tone === undefined ? span : { ...span, s: span.s ? `${tone} ${span.s}` : tone });
-		}
+		});
 	});
 	return out;
 }

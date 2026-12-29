@@ -44,6 +44,7 @@ import {
 	Table,
 	TableSkeleton,
 } from "../ui";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ModelsRouteProps {
 	active: boolean;
@@ -277,13 +278,13 @@ function buildModelsView(data: ModelDashboardStats, range: TimeRange): ModelsVie
 	let failedRequests = 0;
 	let totalCost = 0;
 	let unpricedRequests = 0;
-	for (const m of models) {
+	each(models, m => {
 		if (!top || m.totalRequests > top.totalRequests) top = m;
 		totalRequests += m.totalRequests;
 		failedRequests += m.failedRequests;
 		totalCost += m.totalCost;
 		unpricedRequests += m.unpricedRequests;
-	}
+	});
 
 	return {
 		models,
@@ -308,7 +309,9 @@ function buildModelsView(data: ModelDashboardStats, range: TimeRange): ModelsVie
 /** Model name, qualified by provider only when the same model id is served by several. */
 function modelLabels(models: readonly ModelStats[]): Map<string, string> {
 	const providersPerModel = new Map<string, number>();
-	for (const m of models) providersPerModel.set(m.model, (providersPerModel.get(m.model) ?? 0) + 1);
+	each(models, m => {
+		providersPerModel.set(m.model, (providersPerModel.get(m.model) ?? 0) + 1);
+	});
 	return new Map(
 		models.map(m => [
 			modelKey(m.model, m.provider),
@@ -581,6 +584,8 @@ function bucketName(bucketMs: number): string {
 
 function sumValues(values: readonly (number | null)[]): number {
 	let total = 0;
-	for (const v of values) total += v ?? 0;
+	each(values, v => {
+		total += v ?? 0;
+	});
 	return total;
 }

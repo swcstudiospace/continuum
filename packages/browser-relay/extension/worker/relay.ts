@@ -34,6 +34,7 @@ import {
 import { RelayCalls } from "./calls";
 import { ensureBrowserSession, ensureInstanceId } from "./identity";
 import { snapshot } from "./tabs";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * The omp version that installed this script, declared by the line the installer puts above it
@@ -157,10 +158,11 @@ async function buildHello(origin: Link): Promise<ExtToRelayMessage> {
 		chrome.debugger.getTargets(),
 	]);
 	const snapshots: TabSnapshot[] = [];
-	for (const tab of tabs) {
+	each(tabs, (tab) => {
 		const snap = snapshot(tab);
 		if (snap) snapshots.push(snap);
-	}
+	
+});
 	// `attached` is true for DevTools or another extension too; only our own attachment answers a command.
 	const owned = await ownedDebuggerTabs(targets, (tabId) =>
 		chrome.debugger.sendCommand({ tabId }, "Target.getTargetInfo"),
@@ -241,7 +243,8 @@ const chatLinks = new Set<(message: ExtToRelayMessage) => void>();
 /** Forward browser lifecycle events to each bridge tracking this Chrome profile. */
 export function broadcastRelayEvent(message: ExtToRelayMessage): void {
 	post(message);
-	for (const send of chatLinks) send(message);
+	each(chatLinks, (send) => { send(message);
+});
 }
 
 /** Bind browser traffic to an already-open chat port, independently of the discovery relay. */

@@ -14,6 +14,7 @@ import type { NotifyProtocol } from "./caps/identity";
 import { sendDesktopNotification, shouldDeliverDesktopNotification } from "./desktop-notify";
 import type { Env } from "./mux/detect";
 import { routeMultiplexerNotification } from "./mux/notify";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * A structured notification. OSC 99 carries every field once the terminal
@@ -115,7 +116,7 @@ function chunkUtf8(payload: string): string[] {
 	let start = 0;
 	let index = 0;
 	let bytes = 0;
-	for (const char of payload) {
+	each(payload, char => {
 		const size = Buffer.byteLength(char, "utf8");
 		if (bytes > 0 && bytes + size > OSC99_MAX_PAYLOAD_BYTES) {
 			chunks.push(payload.slice(start, index));
@@ -124,7 +125,7 @@ function chunkUtf8(payload: string): string[] {
 		}
 		bytes += size;
 		index += char.length;
-	}
+	});
 	chunks.push(payload.slice(start));
 	return chunks;
 }
@@ -138,9 +139,20 @@ function osc99Chunk(meta: readonly string[], payload: string): string {
 function osc99Payload(meta: readonly string[], payload: string, hold: boolean): string {
 	const chunks = chunkUtf8(payload);
 	let out = "";
-	for (let i = 0; i < chunks.length; i++) {
-		const open = hold || i < chunks.length - 1;
-		out += osc99Chunk(open ? [...meta, "d=0"] : meta, chunks[i]!);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < chunks.length)) return BREAK;
+			const open = hold || i < chunks.length - 1;
+			out += osc99Chunk(open ? [...meta, "d=0"] : meta, chunks[i]!);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return out;
 }
@@ -168,7 +180,9 @@ function formatOsc99(n: TerminalNotification): string {
 	const meta = [`i=${id}`, `f=${base64(OSC99_APP_NAME)}`];
 	if (n.actions) meta.push(`a=${OSC99_ACTIONS[n.actions]}`);
 	if (n.urgency) meta.push(`u=${OSC99_URGENCY[n.urgency]}`);
-	for (const type of n.type === undefined ? [] : [n.type].flat()) meta.push(`t=${base64(type)}`);
+	each(n.type === undefined ? [] : [n.type].flat(), type => {
+		meta.push(`t=${base64(type)}`);
+	});
 	if (n.iconName) meta.push(`n=${base64(n.iconName)}`);
 	if (n.sound) meta.push(`s=${base64(n.sound)}`);
 	if (n.expiresMs !== undefined && Number.isFinite(n.expiresMs)) {

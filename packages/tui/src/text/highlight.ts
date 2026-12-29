@@ -15,6 +15,7 @@ import { LRUCache } from "@oh-my-pi/pi-utils/lru";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import type { Theme } from "../theme/contract";
 import { sgrParams, tokens } from "./ansi";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Theme keys of the token classes, in sentinel order (`38;5;<index + 1>`). */
 const TOKEN_KEYS = [
@@ -68,25 +69,24 @@ class SpanReader {
 	#lines: HighlightedLine[] = [[]];
 
 	read(colored: string): void {
-		for (const token of tokens(colored)) {
+		each(tokens(colored), token => {
 			if (token.escape) {
 				const params = sgrParams(token.text);
-				if (params === undefined) continue;
+				if (params === undefined) return;
 				const match = /^38;5;(\d+)$/.exec(params);
 				this.#token = match === null ? undefined : TOKEN_KEYS[Number(match[1]) - 1];
-				continue;
+				return;
 			}
 			const parts = token.text.split("\n");
-			for (let i = 0; i < parts.length; i++) {
+			each(parts, (text, i) => {
 				if (i > 0) this.#lines.push([]);
-				const text = parts[i]!;
-				if (text === "") continue;
+				if (text === "") return;
 				const line = this.#lines[this.#lines.length - 1]!;
 				const last = line[line.length - 1];
 				if (last !== undefined && last.s === this.#token) last.t += text;
 				else line.push(this.#token === undefined ? { t: text } : { t: text, s: this.#token });
-			}
-		}
+			});
+		});
 	}
 
 	/** The complete lines read so far (all but the open last one), removed from the reader. */
@@ -131,7 +131,9 @@ function uncachedSpans(code: string, lang: string): HighlightedLine[] {
 /** Spans as a styled terminal string. */
 export function renderSpans(spans: readonly TspSpan[], theme: Theme): string {
 	let out = "";
-	for (const span of spans) out += span.s === undefined ? span.t : theme.style(span.s, span.t);
+	each(spans, span => {
+		out += span.s === undefined ? span.t : theme.style(span.s, span.t);
+	});
 	return out;
 }
 
@@ -161,7 +163,9 @@ function highlightCache(theme: HighlightingTheme): LRUCache<string, readonly str
 			maxSize: HIGHLIGHT_CACHE_SIZE,
 			sizeCalculation: (rows, key) => {
 				let size = HIGHLIGHT_ENTRY_OVERHEAD + key.length;
-				for (const row of rows) size += row.length;
+				each(rows, row => {
+					size += row.length;
+				});
 				return size;
 			},
 		});
@@ -213,17 +217,38 @@ function sourceSlot(header: string, code: string): { key: string; block: SourceB
 	let key = "";
 	let block: SourceBlock | undefined;
 	let oldest = Infinity;
-	for (let slot = 0; slot < SLOTS_PER_HEADER; slot++) {
-		const slotKey = `${slot}${header}`;
-		const candidate = sourceBlocks.peek(slotKey);
-		if (candidate?.text === code) return { key: slotKey, block: candidate };
-		if (candidate && candidate.end > (block?.end ?? 0) && code.startsWith(candidate.text.slice(0, candidate.end))) {
-			key = slotKey;
-			block = candidate;
-		} else if (!block && (candidate?.lastUsed ?? 0) < oldest) {
-			// No reusable prefix yet: prefer an empty slot, then the least recently used one.
-			key = slotKey;
-			oldest = candidate?.lastUsed ?? 0;
+	{
+		let cursor2 = 0;
+		const spin2 = (
+			slot: number,
+			budget2: number,
+		): Returned<{ key: string; block: SourceBlock | undefined }> | Break | undefined => {
+			if (!(slot < SLOTS_PER_HEADER)) return BREAK;
+			const slotKey = `${slot}${header}`;
+			const candidate = sourceBlocks.peek(slotKey);
+			if (candidate?.text === code) return returning({ key: slotKey, block: candidate });
+			if (
+				candidate &&
+				candidate.end > (block?.end ?? 0) &&
+				code.startsWith(candidate.text.slice(0, candidate.end))
+			) {
+				key = slotKey;
+				block = candidate;
+			} else if (!block && (candidate?.lastUsed ?? 0) < oldest) {
+				// No reusable prefix yet: prefer an empty slot, then the least recently used one.
+				key = slotKey;
+				oldest = candidate?.lastUsed ?? 0;
+			}
+
+			if (budget2 === 0) {
+				cursor2 = slot + 1;
+				return;
+			}
+			return spin2(slot + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return { key, block };
@@ -255,10 +280,10 @@ function mapCachedBlock<T>(
 		const tail = delta.pop()!;
 		const complete = block?.complete ?? delta;
 		let completeSize = block?.completeSize ?? 0;
-		for (const row of delta) {
+		each(delta, row => {
 			if (block) complete.push(row);
 			completeSize += rowSize(row);
-		}
+		});
 		block = { text: code, end, stream, complete, completeSize, tail, lastUsed: ++blockAccess };
 		sourceBlocks.set(key, block);
 	}
@@ -266,7 +291,16 @@ function mapCachedBlock<T>(
 	const count = block.complete.length;
 	const rows: T[] = [];
 	rows.length = count + 1;
-	for (let i = 0; i < count; i++) rows[i] = map(block.complete[i]!);
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < count)) return BREAK;
+			rows[i] = map(block.complete[i]!);
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	rows[count] = map(block.tail);
 	return rows;
 }

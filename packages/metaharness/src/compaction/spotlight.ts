@@ -10,6 +10,7 @@
 import { SpotlightClient } from "@oh-my-pi/pi-coding-agent/spotlight/client";
 import { BRIEF_CHARS, type KeepScorer } from "./fresh";
 import probes from "./prompts/spotlight-keep.json" with { type: "json" };
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Spotlight's per-question prompt cap is 32,768 tokens; stay well under it for the item briefs. */
 const ITEMS_CHAR_BUDGET = 80_000;
@@ -32,7 +33,9 @@ export function spotlightKeepScorer(opts: { log: (line: string) => void }): Keep
 			});
 			const scores = candidates.map((_, index) => {
 				let best = 0;
-				for (const id in reply.scores) best = Math.max(best, reply.scores[id]![index] ?? 0);
+				each(forInKeys(reply.scores), id => {
+					best = Math.max(best, reply.scores[id]![index] ?? 0);
+				});
 				return best;
 			});
 			opts.log(

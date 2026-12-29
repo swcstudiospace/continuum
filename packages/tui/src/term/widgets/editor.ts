@@ -35,6 +35,7 @@ import { caretCell, caretOf, type EditorProps, graphemes, lastLayout, offsetAt, 
 import { type WidgetAction, widgetActionOf, widgetKeyMatches } from "../keymap";
 import { defineWidget, type Widget, type WidgetContext } from "../widgets";
 import { stripControl } from "../../text/sanitize";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // ─── Text positions ─────────────────────────────────────────────────────────
 
@@ -44,7 +45,9 @@ export function previousBoundary(text: string, offset: number): number {
 	// A grapheme cluster is short; look back far enough to cover the longest emoji sequences.
 	const from = Math.max(0, offset - 64);
 	let boundary = from;
-	for (const g of graphemes(text, from, offset)) boundary = g.at;
+	each(graphemes(text, from, offset), g => {
+		boundary = g.at;
+	});
 	return boundary;
 }
 
@@ -71,18 +74,31 @@ function wordBoundary(text: string, offset: number, step: -1 | 1): number {
 	if (edge === offset) return Math.max(0, Math.min(text.length, offset + step));
 	const gs = graphemes(text, left ? edge : offset, left ? offset : edge);
 	let i = left ? gs.length - 1 : 0;
-	while (gs[i] && wordClass(gs[i]!.text) === "blank") i += step;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(gs[i] && wordClass(gs[i]!.text) === "blank")) return BREAK;
+			i += step;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	if (!gs[i]) return edge;
 	const kind = wordClass(gs[i]!.text);
 	i += step;
-	while (kind !== "other" && gs[i]) {
-		const g = gs[i]!.text;
-		if (wordClass(g) !== kind) {
-			if (kind !== "word" || !/^['’‐‑-]/u.test(g) || !gs[i + step] || wordClass(gs[i + step]!.text) !== "word")
-				break;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(kind !== "other" && gs[i])) return BREAK;
+			const g = gs[i]!.text;
+			if (wordClass(g) !== kind) {
+				if (kind !== "word" || !/^['’‐‑-]/u.test(g) || !gs[i + step] || wordClass(gs[i + step]!.text) !== "word")
+					return BREAK;
+				i += step;
+			}
 			i += step;
-		}
-		i += step;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	const last = gs[i - step]!;
 	return left ? last.at : last.at + last.text.length;

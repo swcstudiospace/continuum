@@ -8,6 +8,7 @@ import type { SelectionMotion } from "./backend";
 import { plainTranscriptText, styleTranscriptCells, transcriptLine } from "./transcript-cells";
 import type { TranscriptDocument } from "./transcript-document";
 import { TranscriptWheel } from "./transcript-wheel";
+import { type Break, BREAK, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface PointerWindow {
 	readonly doc: TranscriptDocument;
@@ -54,17 +55,17 @@ function wordAt(text: string, offset: number): [number, number] {
 	let previousWord = false;
 	let previousJoiner = false;
 	words ??= new Intl.Segmenter(undefined, { granularity: "word" });
-	for (const part of words.segment(text)) {
+	firstKernel(words.segment(text), part => {
 		const joiner = part.segment.length === 1 && JOINERS.includes(part.segment);
 		const word = !!part.isWordLike || joiner;
 		if (!(previousWord && word && (previousJoiner || joiner))) {
-			if (end > offset) break;
+			if (end > offset) return BREAK;
 			start = part.index;
 		}
 		end = part.index + part.segment.length;
 		previousWord = word;
 		previousJoiner = joiner;
-	}
+	});
 	return [start, end];
 }
 
@@ -150,28 +151,46 @@ export class TranscriptPointer {
 		if (this.#edge && previous?.top !== view.top) this.#extend(this.#edge);
 		const bounds = this.#bounds();
 		if (bounds) {
-			for (
-				let row = Math.max(bounds.first, view.top);
-				row <= Math.min(bounds.last, view.top + view.content - 1);
-				row++
-			) {
-				const y = row - view.top;
-				rows[y] = styleTranscriptCells(
-					rows[y]!,
-					row === bounds.first ? bounds.start : 0,
-					row === bounds.last ? bounds.end : view.width,
-					inverse,
-				);
+			{
+				let cursor = Math.max(bounds.first, view.top);
+				const spin = (row: number, budget: number): Break | undefined => {
+					if (!(row <= Math.min(bounds.last, view.top + view.content - 1))) return BREAK;
+					const y = row - view.top;
+					rows[y] = styleTranscriptCells(
+						rows[y]!,
+						row === bounds.first ? bounds.start : 0,
+						row === bounds.last ? bounds.end : view.width,
+						inverse,
+					);
+
+					if (budget === 0) {
+						cursor = row + 1;
+						return;
+					}
+					return spin(row + 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 		}
 		if (!view.scrollbar) return;
 		const { start, size } = thumb(view);
 		const track = theme.fg("dim", "│");
 		const handle = theme.fg(this.#grab === undefined ? "muted" : "accent", this.#grab === undefined ? "┃" : "█");
-		for (let y = 0; y < view.rows; y++) {
-			// Padding a continuation row would overwrite cells occupied by the scaled heading above.
-			if (coveredCells(rows, y) > 0) continue;
-			rows[y] = withImageGutter(rows[y]!, view.width, y >= start && y < start + size ? handle : track);
+		{
+			let y = 0;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(y < view.rows)) return BREAK;
+				// Padding a continuation row would overwrite cells occupied by the scaled heading above.
+				if (coveredCells(rows, y) > 0) {
+					y++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+				rows[y] = withImageGutter(rows[y]!, view.width, y >= start && y < start + size ? handle : track);
+
+				y++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 	}
 
@@ -214,17 +233,36 @@ export class TranscriptPointer {
 		const bounds = this.#bounds(doc);
 		if (!bounds) return false;
 		const lines: string[] = [];
-		for (let row = bounds.first; row <= bounds.last; row++) {
-			const raw = doc.line(row);
-			if (row !== bounds.first && row !== bounds.last) {
-				lines.push(plainTranscriptText(raw).trimEnd());
-				continue;
-			}
-			const { text, cells } = transcriptLine(raw);
-			const left =
-				row === bounds.first ? (cells.find(cell => cell.col + cell.width > bounds.start)?.start ?? text.length) : 0;
-			const right = row === bounds.last ? (cells.findLast(cell => cell.col < bounds.end)?.end ?? 0) : text.length;
-			lines.push(text.slice(left, right).trimEnd());
+		{
+			let cursor2 = bounds.first;
+			const spin3 = (row: number, budget3: number): Break | undefined => {
+				if (!(row <= bounds.last)) return BREAK;
+				const raw = doc.line(row);
+				if (row !== bounds.first && row !== bounds.last) {
+					lines.push(plainTranscriptText(raw).trimEnd());
+					{
+						if (budget3 === 0) {
+							cursor2 = row + 1;
+							return;
+						}
+						return spin3(row + 1, budget3 - 1);
+					}
+				}
+				const { text, cells } = transcriptLine(raw);
+				const left =
+					row === bounds.first
+						? (cells.find(cell => cell.col + cell.width > bounds.start)?.start ?? text.length)
+						: 0;
+				const right = row === bounds.last ? (cells.findLast(cell => cell.col < bounds.end)?.end ?? 0) : text.length;
+				lines.push(text.slice(left, right).trimEnd());
+
+				if (budget3 === 0) {
+					cursor2 = row + 1;
+					return;
+				}
+				return spin3(row + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
 		const text = lines.join("\n");
 		if (!text) return false;

@@ -13,6 +13,7 @@ import { formatDurationMs, formatInteger } from "../data/formatters";
 import type { TraceMarker, TraceSpan, TraceSpanKind, TraceTrack } from "../types";
 import { buildTicks, formatOffset, type TraceScale } from "./time-scale";
 import { type TraceTheme, useTraceTheme } from "./trace-colors";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface TimelineViewport {
 	u0: number;
@@ -89,15 +90,24 @@ interface TimelineLayout {
 function buildLayout(tracks: TraceTrack[], collapsed: ReadonlySet<string>): TimelineLayout {
 	const byId = new Map(tracks.map(track => [track.id, track]));
 	const hasChildren = new Set<string>();
-	for (const track of tracks) {
+	each(tracks, track => {
 		if (track.parentId) hasChildren.add(track.parentId);
-	}
+	});
 
 	const isHidden = (track: TraceTrack): boolean => {
 		let parentId = track.parentId;
-		while (parentId) {
-			if (collapsed.has(parentId)) return true;
-			parentId = byId.get(parentId)?.parentId ?? null;
+		{
+			const spin = (budget: number): Returned<boolean> | Break | undefined => {
+				if (!parentId) return BREAK;
+				if (collapsed.has(parentId)) return returning(true);
+				parentId = byId.get(parentId)?.parentId ?? null;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return false;
 	};
@@ -105,8 +115,8 @@ function buildLayout(tracks: TraceTrack[], collapsed: ReadonlySet<string>): Time
 	const blocks: TrackBlock[] = [];
 	const lanes: LaneRow[] = [];
 	let y = RULER_H + 6;
-	for (const track of tracks) {
-		if (isHidden(track)) continue;
+	each(tracks, track => {
+		if (isHidden(track)) return;
 		const depth = track.id === "main" ? 0 : track.id.split("/").length;
 		const byKind: Record<TraceSpanKind, TraceSpan[]> = {
 			turn: [],
@@ -115,7 +125,9 @@ function buildLayout(tracks: TraceTrack[], collapsed: ReadonlySet<string>): Time
 			subagent: [],
 			background: [],
 		};
-		for (const span of track.spans) byKind[span.kind].push(span);
+		each(track.spans, span => {
+			byKind[span.kind].push(span);
+		});
 		const block: TrackBlock = {
 			track,
 			depth,
@@ -127,20 +139,20 @@ function buildLayout(tracks: TraceTrack[], collapsed: ReadonlySet<string>): Time
 			y1: y,
 		};
 		y += HEADER_H;
-		for (const { kind, label } of LANE_ORDER) {
+		each(LANE_ORDER, ({ kind, label }) => {
 			const spans = byKind[kind];
 			// Main always shows the core lanes; optional lanes appear when populated.
 			const isCore = kind === "turn" || kind === "model" || kind === "tool";
-			if (spans.length === 0 && !(track.id === "main" && isCore)) continue;
+			if (spans.length === 0 && !(track.id === "main" && isCore)) return;
 			const lane: LaneRow = { track, kind, label, y, spans };
 			block.lanes.push(lane);
 			lanes.push(lane);
 			y += LANE_H + LANE_GAP;
-		}
+		});
 		block.y1 = y - LANE_GAP;
 		blocks.push(block);
 		y += TRACK_GAP;
-	}
+	});
 	return { blocks, lanes, totalHeight: Math.max(y, RULER_H + 48) };
 }
 
@@ -162,12 +174,20 @@ export function buildLaneAxes(
 		const endU = new Float64Array(n);
 		const maxEndU = new Float64Array(n);
 		let maxEnd = Number.NEGATIVE_INFINITY;
-		for (let i = 0; i < n; i++) {
-			const span = lane.spans[i];
-			startU[i] = scale.toU(span.start);
-			endU[i] = scale.toU(span.end);
-			maxEnd = Math.max(maxEnd, endU[i]);
-			maxEndU[i] = maxEnd;
+		{
+			let i = 0;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i < n)) return BREAK;
+				const span = lane.spans[i];
+				startU[i] = scale.toU(span.start);
+				endU[i] = scale.toU(span.end);
+				maxEnd = Math.max(maxEnd, endU[i]);
+				maxEndU[i] = maxEnd;
+
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return { startU, endU, maxEndU };
 	});
@@ -177,10 +197,16 @@ export function buildLaneAxes(
 export function firstVisible(maxEndU: Float64Array, u0: number): number {
 	let lo = 0;
 	let hi = maxEndU.length;
-	while (lo < hi) {
-		const mid = (lo + hi) >>> 1;
-		if (maxEndU[mid] < u0) lo = mid + 1;
-		else hi = mid;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(lo < hi)) return BREAK;
+			const mid = (lo + hi) >>> 1;
+			if (maxEndU[mid] < u0) lo = mid + 1;
+			else hi = mid;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return lo;
 }
@@ -347,9 +373,23 @@ export function TimelineCanvas({
 		const y = clientY - rect.top;
 		const hits = hitsRef.current;
 		// Last drawn wins (topmost).
-		for (let i = hits.length - 1; i >= 0; i--) {
-			const hit = hits[i];
-			if (x >= hit.x && x <= hit.x + hit.w && y >= hit.y && y <= hit.y + hit.h) return hit;
+		{
+			let cursor = hits.length - 1;
+			const spin4 = (i: number, budget4: number): Returned<Hit | null> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const hit = hits[i];
+				if (x >= hit.x && x <= hit.x + hit.w && y >= hit.y && y <= hit.y + hit.h) return returning(hit);
+
+				if (budget4 === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin4(i - 1, budget4 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin4(cursor, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		return null;
 	}, []);
@@ -409,19 +449,22 @@ export function TimelineCanvas({
 		(direction: 1 | -1) => {
 			const selectedId = selected?.span.id;
 			if (!selectedId) return;
-			for (const lane of layout.lanes) {
-				const index = lane.spans.findIndex(span => span.id === selectedId);
-				if (index === -1) continue;
-				const next = lane.spans[index + direction];
-				if (!next) return;
-				onSelect(next.id);
-				// Center offscreen selections.
-				const u = scale.toU(next.start);
-				if (u < viewport.u0 || u > viewport.u1) {
-					const span = viewport.u1 - viewport.u0;
-					onViewportChange(clampViewport(u - span / 2, u + span / 2));
-				}
-				return;
+			{
+				const walked2 = first(layout.lanes, lane => {
+					const index = lane.spans.findIndex(span => span.id === selectedId);
+					if (index === -1) return;
+					const next = lane.spans[index + direction];
+					if (!next) return returning(undefined);
+					onSelect(next.id);
+					// Center offscreen selections.
+					const u = scale.toU(next.start);
+					if (u < viewport.u0 || u > viewport.u1) {
+						const span = viewport.u1 - viewport.u0;
+						onViewportChange(clampViewport(u - span / 2, u + span / 2));
+					}
+					return returning(undefined);
+				});
+				if (walked2) return walked2.value;
 			}
 		},
 		[selected, layout, onSelect, scale, viewport, onViewportChange, clampViewport],
@@ -648,36 +691,53 @@ function drawScene(
 	const toX = (u: number) => ((u - u0) / uSpan) * width;
 
 	// Turn bands: alternating fill between turn boundaries per track.
-	for (const block of layout.blocks) {
+	each(layout.blocks, block => {
 		const turnSpans = block.turnSpans;
-		for (let i = 0; i < turnSpans.length; i++) {
-			const bandStart = toX(scale.toU(turnSpans[i].start));
-			const bandEnd = i + 1 < turnSpans.length ? toX(scale.toU(turnSpans[i + 1].start)) : width;
-			if (bandEnd < 0 || bandStart > width) continue;
-			if (i % 2 === 1) {
-				ctx.fillStyle = colors.turnBand;
-				ctx.fillRect(
-					Math.max(0, bandStart),
-					block.y0,
-					Math.min(width, bandEnd) - Math.max(0, bandStart),
-					block.y1 - block.y0,
-				);
-			}
-			if (bandStart >= 0 && bandStart <= width) {
-				ctx.strokeStyle = colors.grid;
-				ctx.beginPath();
-				ctx.moveTo(Math.round(bandStart) + 0.5, block.y0);
-				ctx.lineTo(Math.round(bandStart) + 0.5, block.y1);
-				ctx.stroke();
-			}
+		{
+			let cursor2 = 0;
+			const spin5 = (i: number, budget5: number): Break | undefined => {
+				if (!(i < turnSpans.length)) return BREAK;
+				const bandStart = toX(scale.toU(turnSpans[i].start));
+				const bandEnd = i + 1 < turnSpans.length ? toX(scale.toU(turnSpans[i + 1].start)) : width;
+				if (bandEnd < 0 || bandStart > width) {
+					if (budget5 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin5(i + 1, budget5 - 1);
+				}
+				if (i % 2 === 1) {
+					ctx.fillStyle = colors.turnBand;
+					ctx.fillRect(
+						Math.max(0, bandStart),
+						block.y0,
+						Math.min(width, bandEnd) - Math.max(0, bandStart),
+						block.y1 - block.y0,
+					);
+				}
+				if (bandStart >= 0 && bandStart <= width) {
+					ctx.strokeStyle = colors.grid;
+					ctx.beginPath();
+					ctx.moveTo(Math.round(bandStart) + 0.5, block.y0);
+					ctx.lineTo(Math.round(bandStart) + 0.5, block.y1);
+					ctx.stroke();
+				}
+
+				if (budget5 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor2, 64));
 		}
-	}
+	});
 
 	// Idle-gap bridges and the ruler share the mono label font.
 	ctx.font = `9px ${colors.fontMono}`;
-	for (const gap of scale.gaps) {
+	each(scale.gaps, gap => {
 		const x = toX(gap.uMid);
-		if (x < -24 || x > width + 24) continue;
+		if (x < -24 || x > width + 24) return;
 		ctx.save();
 		ctx.strokeStyle = colors.grid;
 		ctx.setLineDash([2, 4]);
@@ -690,10 +750,10 @@ function drawScene(
 		ctx.textAlign = "center";
 		ctx.fillText(`⋯ ${formatDurationMs(gap.t1 - gap.t0)}`, x, RULER_H - 4);
 		ctx.textAlign = "left";
-	}
+	});
 
 	// Ruler: major ticks get a full-height gridline, minors stay in the ruler.
-	for (const tick of buildTicks(scale, u0, u1, width)) {
+	each(buildTicks(scale, u0, u1, width), tick => {
 		const x = Math.round(toX(tick.u)) + 0.5;
 		ctx.strokeStyle = colors.grid;
 		ctx.beginPath();
@@ -713,7 +773,7 @@ function drawScene(
 			ctx.fillText(tick.label, x + 3, RULER_H - 10);
 			ctx.globalAlpha = 1;
 		}
-	}
+	});
 	ctx.strokeStyle = colors.grid;
 	ctx.beginPath();
 	ctx.moveTo(0, RULER_H + 0.5);
@@ -722,82 +782,110 @@ function drawScene(
 
 	// Spans per lane. Labels are the only text from here on.
 	ctx.font = `10px ${colors.fontSans}`;
-	for (let laneIndex = 0; laneIndex < layout.lanes.length; laneIndex++) {
-		const lane = layout.lanes[laneIndex];
-		const { startU, endU, maxEndU } = laneAxes[laneIndex];
-		const isTurnLane = lane.kind === "turn";
-		for (let i = firstVisible(maxEndU, u0); i < lane.spans.length; i++) {
-			const uStart = startU[i];
-			if (uStart > u1) break; // spans sorted by start
-			const uEnd = endU[i];
-			if (uEnd < u0) continue;
-			const span = lane.spans[i];
-			const x = toX(uStart);
-			const w = Math.max(MIN_SPAN_PX, toX(uEnd) - x);
-			const y = lane.y;
-			const alpha = matchIds === null || matchIds.has(span.id) ? 1 : DIM_ALPHA;
-			const color = colors.category[span.kind];
+	{
+		let cursor3 = 0;
+		const spin7 = (laneIndex: number, budget6: number): Break | undefined => {
+			if (!(laneIndex < layout.lanes.length)) return BREAK;
+			const lane = layout.lanes[laneIndex];
+			const { startU, endU, maxEndU } = laneAxes[laneIndex];
+			const isTurnLane = lane.kind === "turn";
+			{
+				let cursor4 = firstVisible(maxEndU, u0);
+				const spin6 = (i: number, budget7: number): Break | undefined => {
+					if (!(i < lane.spans.length)) return BREAK;
+					const uStart = startU[i];
+					if (uStart > u1) return BREAK; // spans sorted by start
+					const uEnd = endU[i];
+					if (uEnd < u0) {
+						if (budget7 === 0) {
+							cursor4 = i + 1;
+							return;
+						}
+						return spin6(i + 1, budget7 - 1);
+					}
+					const span = lane.spans[i];
+					const x = toX(uStart);
+					const w = Math.max(MIN_SPAN_PX, toX(uEnd) - x);
+					const y = lane.y;
+					const alpha = matchIds === null || matchIds.has(span.id) ? 1 : DIM_ALPHA;
+					const color = colors.category[span.kind];
 
-			ctx.globalAlpha = alpha;
-			if (isTurnLane) {
-				// Turn ranges read as context, not work: soft fill + solid start cap.
-				ctx.fillStyle = color;
-				ctx.globalAlpha = alpha * 0.23;
-				spanPath(ctx, x, y, w, LANE_H);
-				ctx.fill();
-				ctx.globalAlpha = alpha;
-				ctx.fillStyle = color;
-				ctx.fillRect(x, y, 2, LANE_H);
-			} else {
-				ctx.fillStyle = color;
-				spanPath(ctx, x, y, w, LANE_H);
-				ctx.fill();
-			}
-			if (span.isError) {
-				ctx.fillStyle = colors.errorSoft;
-				spanPath(ctx, x, y, w, LANE_H);
-				ctx.fill();
-				ctx.fillStyle = colors.error;
-				ctx.fillRect(x, y, 2, LANE_H);
-			}
-			if (span.kind === "model" && typeof span.ttft === "number" && span.ttft > 0 && w > 20) {
-				const ttftX = toX(scale.toU(span.start + span.ttft));
-				if (ttftX > x + 1 && ttftX < x + w - 1) {
-					ctx.fillStyle = "rgba(0,0,0,0.5)";
-					ctx.fillRect(ttftX, y + 3, 1, LANE_H - 6);
-				}
-			}
-			if (span.unterminated) {
-				ctx.save();
-				ctx.strokeStyle = colors.tick;
-				ctx.setLineDash([2, 2]);
-				ctx.beginPath();
-				ctx.moveTo(x + w - 0.5, y);
-				ctx.lineTo(x + w - 0.5, y + LANE_H);
-				ctx.stroke();
-				ctx.restore();
-			}
-			if (w > LABEL_MIN_PX) {
-				ctx.save();
-				ctx.beginPath();
-				ctx.rect(x + 3, y, w - 6, LANE_H);
-				ctx.clip();
-				ctx.fillStyle = isTurnLane ? colors.tick : colors.spanText;
-				ctx.fillText(span.label, x + 5, y + LANE_H - 5);
-				ctx.restore();
-			}
-			ctx.globalAlpha = 1;
+					ctx.globalAlpha = alpha;
+					if (isTurnLane) {
+						// Turn ranges read as context, not work: soft fill + solid start cap.
+						ctx.fillStyle = color;
+						ctx.globalAlpha = alpha * 0.23;
+						spanPath(ctx, x, y, w, LANE_H);
+						ctx.fill();
+						ctx.globalAlpha = alpha;
+						ctx.fillStyle = color;
+						ctx.fillRect(x, y, 2, LANE_H);
+					} else {
+						ctx.fillStyle = color;
+						spanPath(ctx, x, y, w, LANE_H);
+						ctx.fill();
+					}
+					if (span.isError) {
+						ctx.fillStyle = colors.errorSoft;
+						spanPath(ctx, x, y, w, LANE_H);
+						ctx.fill();
+						ctx.fillStyle = colors.error;
+						ctx.fillRect(x, y, 2, LANE_H);
+					}
+					if (span.kind === "model" && typeof span.ttft === "number" && span.ttft > 0 && w > 20) {
+						const ttftX = toX(scale.toU(span.start + span.ttft));
+						if (ttftX > x + 1 && ttftX < x + w - 1) {
+							ctx.fillStyle = "rgba(0,0,0,0.5)";
+							ctx.fillRect(ttftX, y + 3, 1, LANE_H - 6);
+						}
+					}
+					if (span.unterminated) {
+						ctx.save();
+						ctx.strokeStyle = colors.tick;
+						ctx.setLineDash([2, 2]);
+						ctx.beginPath();
+						ctx.moveTo(x + w - 0.5, y);
+						ctx.lineTo(x + w - 0.5, y + LANE_H);
+						ctx.stroke();
+						ctx.restore();
+					}
+					if (w > LABEL_MIN_PX) {
+						ctx.save();
+						ctx.beginPath();
+						ctx.rect(x + 3, y, w - 6, LANE_H);
+						ctx.clip();
+						ctx.fillStyle = isTurnLane ? colors.tick : colors.spanText;
+						ctx.fillText(span.label, x + 5, y + LANE_H - 5);
+						ctx.restore();
+					}
+					ctx.globalAlpha = 1;
 
-			const hitW = Math.max(w, HIT_SLOP_PX);
-			nextHits.push({ kind: "span", x: x - (hitW - w) / 2, y, w: hitW, h: LANE_H, span, track: lane.track });
-		}
+					const hitW = Math.max(w, HIT_SLOP_PX);
+					nextHits.push({ kind: "span", x: x - (hitW - w) / 2, y, w: hitW, h: LANE_H, span, track: lane.track });
+
+					if (budget7 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin6(i + 1, budget7 - 1);
+				};
+				unfold(() => spin6(cursor4, 64));
+			}
+
+			if (budget6 === 0) {
+				cursor3 = laneIndex + 1;
+				return;
+			}
+			return spin7(laneIndex + 1, budget6 - 1);
+		};
+		unfold(() => spin7(cursor3, 64));
 	}
 
 	// Markers: diamonds on track header rows.
-	for (const block of layout.blocks) {
-		for (const marker of block.track.markers) {
+	each(layout.blocks, block => {
+		each(block.track.markers, marker => {
 			const x = toX(scale.toU(marker.time));
-			if (x < -6 || x > width + 6) continue;
+			if (x < -6 || x > width + 6) return;
 			const cy = block.headerY + HEADER_H / 2;
 			ctx.fillStyle = colors.marker;
 			ctx.beginPath();
@@ -808,8 +896,8 @@ function drawScene(
 			ctx.closePath();
 			ctx.fill();
 			nextHits.push({ kind: "marker", x: x - 5, y: cy - 5, w: 10, h: 10, marker, track: block.track });
-		}
-	}
+		});
+	});
 
 	return nextHits;
 }

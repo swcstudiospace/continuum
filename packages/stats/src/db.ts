@@ -36,6 +36,8 @@ import type {
 	UserMessageLink,
 	UserMessageStats,
 } from "./types";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 type UsageCost = Usage["cost"];
 type CostTokens = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "orchestration" | "cttl">;
@@ -487,24 +489,27 @@ function initializeStatsDatabase(database: Database): void {
 		database.run("ALTER TABLE spotlight_results ADD COLUMN holdout INTEGER NOT NULL DEFAULT 0");
 	}
 	// Filled for existing rows by the `spotlight_v4_needs` re-parse; until then plain sizes are estimated.
-	for (const [column, type] of [
-		["plain_chars", "INTEGER"],
-		["plain_tokens", "INTEGER"],
-		["capped_tokens", "INTEGER"],
-		["score_free", "INTEGER NOT NULL DEFAULT 0"],
-		["heat", "TEXT"],
-		["kept", "TEXT"],
-		// No read was gated before this existed: the default is exact.
-		["gated", "INTEGER NOT NULL DEFAULT 0"],
-		// Failed calls by cause (JSON); shape entries before pi journaled it leave it NULL.
-		["sp_failure_causes", "TEXT"],
-		// A `;`/`,` list read's windows (JSON); NULL for a single-window original, which the columns above describe.
-		["windows", "TEXT"],
-	] as const) {
-		if (!spotlightResultColumns.some(existing => existing.name === column)) {
-			database.run(`ALTER TABLE spotlight_results ADD COLUMN ${column} ${type}`);
-		}
-	}
+	each(
+		[
+			["plain_chars", "INTEGER"],
+			["plain_tokens", "INTEGER"],
+			["capped_tokens", "INTEGER"],
+			["score_free", "INTEGER NOT NULL DEFAULT 0"],
+			["heat", "TEXT"],
+			["kept", "TEXT"],
+			// No read was gated before this existed: the default is exact.
+			["gated", "INTEGER NOT NULL DEFAULT 0"],
+			// Failed calls by cause (JSON); shape entries before pi journaled it leave it NULL.
+			["sp_failure_causes", "TEXT"],
+			// A `;`/`,` list read's windows (JSON); NULL for a single-window original, which the columns above describe.
+			["windows", "TEXT"],
+		] as const,
+		([column, type]) => {
+			if (!spotlightResultColumns.some(existing => existing.name === column)) {
+				database.run(`ALTER TABLE spotlight_results ADD COLUMN ${column} ${type}`);
+			}
+		},
+	);
 	// pi's read mark went with its former edit gate.
 	if (spotlightResultColumns.some(column => column.name === "edit_likely")) {
 		database.run("ALTER TABLE spotlight_results DROP COLUMN edit_likely");
@@ -673,11 +678,14 @@ function getCatalogCost(provider: string, modelId: string): ModelCost | null {
 		: provider === "openai-codex"
 			? [["openai", modelId] as const]
 			: [];
-	for (const [fallbackProvider, fallbackId] of fallbacks) {
-		const fallbackCost = getBundledModelCost(fallbackProvider, fallbackId);
-		if (fallbackCost && hasBillableCost(fallbackCost)) {
-			return fallbackCost;
-		}
+	{
+		const walked = first(fallbacks, ([fallbackProvider, fallbackId]): Returned<ModelCost | null> | undefined => {
+			const fallbackCost = getBundledModelCost(fallbackProvider, fallbackId);
+			if (fallbackCost && hasBillableCost(fallbackCost)) {
+				return returning(fallbackCost);
+			}
+		});
+		if (walked) return walked.value;
 	}
 
 	return null;
@@ -815,7 +823,7 @@ function backfillMissingCatalogCosts(database: Database): void {
 	`);
 
 	const applyBackfill = database.transaction(() => {
-		for (const row of rows) {
+		each(rows, row => {
 			// A stored zero cannot distinguish missing historical prices from an
 			// explicitly free request. Never reprice recorded recurring-tariff
 			// usage: a zero ingested for such a card is permanent, because this
@@ -824,7 +832,7 @@ function backfillMissingCatalogCosts(database: Database): void {
 			// `resolveStoredCost` as absence rather than as a synthesized zero.
 			// Dated rate cards need the row's timestamp to pick their card.
 			const schedule = getCatalogCost(row.provider, row.model)?.timeBased;
-			if (schedule && (hasRecurringTariff(schedule) || !hasRequestTimestamp(row.timestamp))) continue;
+			if (schedule && (hasRecurringTariff(schedule) || !hasRequestTimestamp(row.timestamp))) return;
 			const cost = calculateCatalogCost(
 				row.provider,
 				row.model,
@@ -837,10 +845,10 @@ function backfillMissingCatalogCosts(database: Database): void {
 				row.timestamp,
 			);
 
-			if (!cost || cost.total === 0) continue;
+			if (!cost || cost.total === 0) return;
 
 			update.run(cost.input, cost.output, cost.cacheRead, cost.cacheWrite, cost.total, row.id);
-		}
+		});
 		markRan.run(CATALOG_COST_BACKFILL_KEY, VERSION);
 	});
 
@@ -863,7 +871,7 @@ function backfillNoCacheInputCosts(database: Database): void {
 
 	const update = database.query("UPDATE messages SET cost_no_cache_input = ? WHERE id = ?");
 	const applyBackfill = database.transaction(() => {
-		for (const row of rows) {
+		each(rows, row => {
 			const cost = calculateNoCacheInputCost(
 				row.provider,
 				row.model,
@@ -876,7 +884,7 @@ function backfillNoCacheInputCosts(database: Database): void {
 				row.timestamp,
 			);
 			update.run(cost ?? 0, row.id);
-		}
+		});
 		markComplete.run(NO_CACHE_INPUT_BACKFILL_KEY, BACKFILL_COMPLETE);
 	});
 	applyBackfill();
@@ -922,22 +930,28 @@ export async function replayInheritedPrefixes(): Promise<void> {
 		.map(offset => offset.session_file);
 	const fileById = new Map<string, string>();
 	const forks: { sessionFile: string; parentSession?: string }[] = [];
-	for (let start = 0; start < files.length; start += INHERITED_PREFIX_SCAN_FILES) {
-		const batch = files.slice(start, start + INHERITED_PREFIX_SCAN_FILES);
-		const headers = await Promise.all(batch.map(readResetFork));
-		headers.forEach((header, index) => {
-			if (!header) return;
-			if (header.id !== undefined) fileById.set(header.id, batch[index]);
-			if (header.resetFork) forks.push({ sessionFile: batch[index], parentSession: header.parentSession });
+	{
+		let start = 0;
+		await unfoldAsync(async () => {
+			if (!(start < files.length)) return BREAK;
+			const batch = files.slice(start, start + INHERITED_PREFIX_SCAN_FILES);
+			const headers = await Promise.all(batch.map(readResetFork));
+			headers.forEach((header, index) => {
+				if (!header) return;
+				if (header.id !== undefined) fileById.set(header.id, batch[index]);
+				if (header.resetFork) forks.push({ sessionFile: batch[index], parentSession: header.parentSession });
+			});
+
+			start += INHERITED_PREFIX_SCAN_FILES;
 		});
 	}
 	const dropCursor = database.query("DELETE FROM file_offsets WHERE session_file = ?");
 	database.transaction(() => {
-		for (const { sessionFile, parentSession } of forks) {
+		each(forks, ({ sessionFile, parentSession }) => {
 			dropCursor.run(sessionFile);
 			// A fork names its parent by session id; a branch, by file.
 			if (parentSession !== undefined) dropCursor.run(fileById.get(parentSession) ?? parentSession);
-		}
+		});
 		database
 			.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
 			.run(INHERITED_PREFIX_REPLAY_KEY, BACKFILL_COMPLETE);
@@ -957,12 +971,12 @@ function dropSpotlightArms(database: Database): void {
 	database.transaction(() => {
 		const legacy = "SELECT session_file FROM spotlight_sessions WHERE arm <> 'vylv5'";
 		// `spotlight_sessions` (first in the list) goes last: the other deletes select through it.
-		for (const table of SPOTLIGHT_TABLES.toReversed()) {
+		each(SPOTLIGHT_TABLES.toReversed(), table => {
 			database.run(`DELETE FROM ${table} WHERE session_file IN (${legacy})`);
-		}
-		for (const column of ["arm", "find_ranker", "source"]) {
+		});
+		each(["arm", "find_ranker", "source"], column => {
 			database.run(`ALTER TABLE spotlight_sessions DROP COLUMN ${column}`);
-		}
+		});
 		database.run("ALTER TABLE spotlight_sessions RENAME COLUMN assigned_at TO marked_at");
 		database.run("ALTER TABLE spotlight_results DROP COLUMN arm");
 		// The retired guard-rail comparison cached its history reference here.
@@ -1036,7 +1050,9 @@ export function getFileOffsets(sessionFiles: string[]): Map<string, FileOffset> 
 			`SELECT session_file, offset, last_modified, parser_state FROM file_offsets WHERE session_file IN (${placeholders})`,
 		)
 		.all(...sessionFiles);
-	for (const row of rows) offsets.set(row.session_file, decodeFileOffset(row));
+	each(rows, row => {
+		offsets.set(row.session_file, decodeFileOffset(row));
+	});
 	return offsets;
 }
 
@@ -1089,11 +1105,23 @@ export interface ParsedSession {
 	replay: boolean;
 }
 
-function* parsedRows<T>(
+/** Chains one row kind across a batch of results without copying the rows. */
+function parsedRows<T>(
 	results: ParseSessionResult[],
 	select: (result: ParseSessionResult) => Iterable<T>,
 ): Generator<T> {
-	for (const result of results) yield* select(result);
+	let next = 0;
+	let rows: Iterator<T> | undefined;
+	return generate(() => {
+		if (!rows) {
+			if (next >= results.length) return end();
+			rows = select(results[next++]!)[Symbol.iterator]();
+		}
+		const row = rows.next();
+		if (!row.done) return emit(row.value);
+		rows = undefined;
+		return undefined;
+	});
 }
 
 function isValidAiuNano(value: unknown): value is number {
@@ -1119,9 +1147,9 @@ export function applySessionParseResults(sessions: ParsedSession[]): {
 		let reconcile = false;
 		let changes = 0;
 		const writes: ParseSessionResult[] = [];
-		for (const { sessionFile, result, rebuild, replay } of sessions) {
+		each(sessions, ({ sessionFile, result, rebuild, replay }) => {
 			const parserState = result.parserState;
-			if (!parserState) continue;
+			if (!parserState) return;
 			let rows = result;
 			if (result.reset || rebuild || replay) {
 				const messages = database
@@ -1201,27 +1229,27 @@ export function applySessionParseResults(sessions: ParsedSession[]): {
 					// Repair stale owners without invalidating IDs of records still present in the transcript.
 					if (absentMessages.size > 0 || absentUsers.size > 0 || absentTools.size > 0) {
 						reconcile = true;
-						for (const id of absentMessages) {
+						each(absentMessages, id => {
 							changes += database
 								.query("DELETE FROM messages WHERE session_file = ? AND entry_id = ?")
 								.run(sessionFile, id).changes;
-						}
-						for (const id of absentUsers) {
+						});
+						each(absentUsers, id => {
 							changes += database
 								.query("DELETE FROM user_messages WHERE session_file = ? AND entry_id = ?")
 								.run(sessionFile, id).changes;
-						}
-						for (const id of absentTools) {
+						});
+						each(absentTools, id => {
 							changes += database
 								.query("DELETE FROM tool_calls WHERE session_file = ? AND tool_call_id = ?")
 								.run(sessionFile, id).changes;
-						}
+						});
 					}
 				}
 				if (replace) {
-					for (const table of SPOTLIGHT_TABLES) {
+					each(SPOTLIGHT_TABLES, table => {
 						changes += database.query(`DELETE FROM ${table} WHERE session_file = ?`).run(sessionFile).changes;
-					}
+					});
 					const parsedApprovalIds = new Set(result.toolApprovals.map(row => row.toolCallId));
 					const storedApprovals = database
 						.query<{ tool_call_id: string }, [string]>(
@@ -1245,17 +1273,17 @@ export function applySessionParseResults(sessions: ParsedSession[]): {
 						"SELECT entry_id, timestamp, tokens_before, tokens_after FROM snapcompact_compactions WHERE session_file = ?",
 					)
 					.all(sessionFile);
-				for (const stored of storedCompactions) {
+				each(storedCompactions, stored => {
 					const parsed = parsedCompactions.get(stored.entry_id);
 					if (parsed?.timestamp !== stored.timestamp) {
 						reconcile = true;
 					} else if (parsed.tokensBefore === stored.tokens_before && parsed.tokensAfter === stored.tokens_after) {
-						continue;
+						return;
 					}
 					changes += database
 						.query("DELETE FROM snapcompact_compactions WHERE session_file = ? AND entry_id = ?")
 						.run(sessionFile, stored.entry_id).changes;
-				}
+				});
 				if (replace) {
 					if (messages.length > 0) {
 						changes += database.query("DELETE FROM messages WHERE session_file = ?").run(sessionFile).changes;
@@ -1274,7 +1302,7 @@ export function applySessionParseResults(sessions: ParsedSession[]): {
 			const count = rows.stats.length + rows.userStats.length;
 			processed += count;
 			if (count > 0) files++;
-		}
+		});
 		// Remove replaced rows before choosing new fork owners, then write each table once per batch.
 		changes +=
 			insertMessageStats(parsedRows(writes, result => result.stats)) +
@@ -1291,11 +1319,11 @@ export function applySessionParseResults(sessions: ParsedSession[]): {
 			updateSpotlightCallResults(parsedRows(writes, result => result.spotlight.callResults)) +
 			insertSpotlightRequests(parsedRows(writes, result => result.spotlight.requests)) +
 			upsertSpotlightNeeds(parsedRows(writes, result => result.spotlight.needs));
-		for (const { sessionFile, result } of sessions) {
+		each(sessions, ({ sessionFile, result }) => {
 			if (result.parserState) {
 				setFileOffset(sessionFile, result.newOffset, result.parserState.mtimeMs, result.parserState);
 			}
-		}
+		});
 		if (reconcile) {
 			database.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('session_reconciliation', 'pending')").run();
 		}
@@ -1392,7 +1420,7 @@ export function insertMessageStats(stats: Iterable<MessageStatsInput>): number {
 			service_tier = excluded.service_tier`,
 	});
 	return atomically(db, () => {
-		for (const s of stats) {
+		each(stats, s => {
 			const { cost, unpriced } = resolveStoredCost(s);
 			const noCacheInputCost = calculateNoCacheInputCost(s.provider, s.model, s.usage, s.timestamp) ?? 0;
 			const reportedNano = s.usage.aiu?.nano;
@@ -1431,7 +1459,7 @@ export function insertMessageStats(stats: Iterable<MessageStatsInput>): number {
 					s.purpose ?? null,
 				],
 			);
-		}
+		});
 		return writer.finish();
 	});
 }
@@ -1731,11 +1759,11 @@ function backfillAgentType(database: Database): void {
 	const update = database.query("UPDATE messages SET agent_type = ? WHERE session_file = ?");
 	const markComplete = database.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
 	const apply = database.transaction(() => {
-		for (const { session_file } of sessionFiles) {
+		each(sessionFiles, ({ session_file }) => {
 			const agentType = classifyAgentType(session_file);
 			// Rows already default to 'main'; only the nested transcripts move.
 			if (agentType !== "main") update.run(agentType, session_file);
-		}
+		});
 		markComplete.run(AGENT_TYPE_BACKFILL_KEY, BACKFILL_COMPLETE);
 	});
 	apply();
@@ -1831,15 +1859,18 @@ export function markSessionBackfillsComplete(): void {
 	if (!db) return;
 	const markComplete = db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
 	const apply = db.transaction(() => {
-		for (const key of [
-			USER_MESSAGES_BACKFILL_KEY,
-			TOOL_CALLS_BACKFILL_KEY,
-			PRIORITY_PREMIUM_REQUESTS_BACKFILL_KEY,
-			COST_REINGEST_BACKFILL_KEY,
-			COST_UNPRICED_BACKFILL_KEY,
-		]) {
-			markComplete.run(key, BACKFILL_COMPLETE);
-		}
+		each(
+			[
+				USER_MESSAGES_BACKFILL_KEY,
+				TOOL_CALLS_BACKFILL_KEY,
+				PRIORITY_PREMIUM_REQUESTS_BACKFILL_KEY,
+				COST_REINGEST_BACKFILL_KEY,
+				COST_UNPRICED_BACKFILL_KEY,
+			],
+			key => {
+				markComplete.run(key, BACKFILL_COMPLETE);
+			},
+		);
 	});
 	apply();
 }
@@ -1876,7 +1907,7 @@ export function insertUserMessageStats(stats: Iterable<UserMessageStats>): numbe
 		identity: ["entry_id", "timestamp"],
 	});
 	return atomically(db, () => {
-		for (const s of stats) {
+		each(stats, s => {
 			writer.add(
 				s.sessionFile,
 				[s.entryId, s.timestamp],
@@ -1899,7 +1930,7 @@ export function insertUserMessageStats(stats: Iterable<UserMessageStats>): numbe
 					s.proseHash,
 				],
 			);
-		}
+		});
 		return writer.finish();
 	});
 }
@@ -1923,10 +1954,10 @@ export function updateUserMessageLinks(links: Iterable<UserMessageLink>): number
 
 	let updated = 0;
 	atomically(db, () => {
-		for (const link of links) {
+		each(links, link => {
 			const result = stmt.run(link.model, link.provider, link.sessionFile, link.entryId);
 			if (result.changes > 0) updated++;
-		}
+		});
 	});
 	return updated;
 }
@@ -2085,7 +2116,9 @@ export function upsertFrustrationVerdicts(verdicts: readonly FrustrationVerdict[
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 	);
 	database.transaction(() => {
-		for (const v of verdicts) stmt.run(v.proseHash, v.pAnnoyed, v.pAngry, v.target, v.judge, v.judgedAt);
+		each(verdicts, v => {
+			stmt.run(v.proseHash, v.pAnnoyed, v.pAngry, v.target, v.judge, v.judgedAt);
+		});
 	})();
 }
 
@@ -2121,7 +2154,7 @@ export function insertToolCalls(calls: Iterable<ToolCallStats>): number {
 		identity: ["entry_id", "timestamp", "tool_call_id"],
 	});
 	return atomically(db, () => {
-		for (const c of calls) {
+		each(calls, c => {
 			writer.add(
 				c.sessionFile,
 				[c.entryId, c.timestamp, c.toolCallId],
@@ -2141,7 +2174,7 @@ export function insertToolCalls(calls: Iterable<ToolCallStats>): number {
 					c.isError === undefined ? null : c.isError ? 1 : 0,
 				],
 			);
-		}
+		});
 		return writer.finish();
 	});
 }
@@ -2164,10 +2197,10 @@ export function updateToolResults(links: Iterable<ToolResultLink>): number {
 
 	let updated = 0;
 	atomically(db, () => {
-		for (const link of links) {
+		each(links, link => {
 			const result = stmt.run(link.resultChars, link.isError ? 1 : 0, link.sessionFile, link.toolCallId);
 			updated += result.changes;
-		}
+		});
 	});
 	return updated;
 }
@@ -2185,13 +2218,13 @@ export function insertSnapcompactCompactions(rows: Iterable<SnapcompactCompactio
 		identity: ["entry_id", "timestamp"],
 	});
 	return atomically(db, () => {
-		for (const row of rows) {
+		each(rows, row => {
 			writer.add(
 				row.sessionFile,
 				[row.entryId, row.timestamp],
 				[row.sessionFile, row.entryId, row.folder, row.timestamp, row.tokensBefore, row.tokensAfter],
 			);
-		}
+		});
 		return writer.finish();
 	});
 }
@@ -2243,7 +2276,7 @@ export function upsertToolApprovals(rows: Iterable<ToolApprovalStats>): number {
 	);
 	const ownerByCallId = new Map<string, string>();
 	return atomically(db, () => {
-		for (const row of rows) {
+		each(rows, row => {
 			let owner = ownerByCallId.get(row.toolCallId);
 			if (owner === undefined) {
 				owner = findOwner.get(row.toolCallId)?.session_file ?? row.sessionFile;
@@ -2266,7 +2299,7 @@ export function upsertToolApprovals(rows: Iterable<ToolApprovalStats>): number {
 					row.resolveReason ?? null,
 				],
 			);
-		}
+		});
 		return writer.finish();
 	});
 }
@@ -2289,9 +2322,9 @@ export function insertSpotlightSessions(rows: Iterable<SpotlightSessionRow>): nu
 	`);
 	let changes = 0;
 	atomically(db, () => {
-		for (const r of rows) {
+		each(rows, r => {
 			changes += stmt.run(r.sessionFile, r.folder, r.markedAt, r.cwd, r.title).changes;
-		}
+		});
 	});
 	return changes;
 }
@@ -2301,7 +2334,9 @@ export function updateSpotlightTitles(rows: Iterable<{ sessionFile: string; titl
 	const stmt = db.query("UPDATE spotlight_sessions SET title = ? WHERE session_file = ?");
 	let changes = 0;
 	atomically(db, () => {
-		for (const r of rows) changes += stmt.run(r.title, r.sessionFile).changes;
+		each(rows, r => {
+			changes += stmt.run(r.title, r.sessionFile).changes;
+		});
 	});
 	return changes;
 }
@@ -2365,7 +2400,7 @@ export function upsertSpotlightShapes(rows: Iterable<SpotlightShapeRow>): number
 			gated = MAX(spotlight_results.gated, excluded.gated)`,
 	});
 	return atomically(db, () => {
-		for (const r of rows) {
+		each(rows, r => {
 			const o = r.original;
 			writer.add(
 				r.sessionFile,
@@ -2405,7 +2440,7 @@ export function upsertSpotlightShapes(rows: Iterable<SpotlightShapeRow>): number
 					o && o.windows.length > 1 ? JSON.stringify(o.windows) : null,
 				],
 			);
-		}
+		});
 		return writer.finish();
 	});
 }
@@ -2438,8 +2473,8 @@ export function upsertSpotlightNeeds(rows: Iterable<SpotlightNeedRow>): number {
 	};
 	let changes = 0;
 	atomically(database, () => {
-		for (const r of rows) {
-			if (claimed.get(r.toolCallId, r.sessionFile)) continue;
+		each(rows, r => {
+			if (claimed.get(r.toolCallId, r.sessionFile)) return;
 			const old = stored.get(r.sessionFile, r.toolCallId);
 			changes += write.run(
 				r.sessionFile,
@@ -2450,7 +2485,7 @@ export function upsertSpotlightNeeds(rows: Iterable<SpotlightNeedRow>): number {
 				JSON.stringify(mergeRanges([...ranges(old?.reread), ...r.reread])),
 				JSON.stringify(mergeRanges([...ranges(old?.edit), ...r.edit])),
 			).changes;
-		}
+		});
 	});
 	return changes;
 }
@@ -2476,7 +2511,7 @@ export function insertSpotlightCalls(rows: Iterable<SpotlightCallRow>): number {
 		identity: ["entry_id", "timestamp", "tool_call_id"],
 	});
 	return atomically(db, () => {
-		for (const r of rows) {
+		each(rows, r => {
 			writer.add(
 				r.sessionFile,
 				[r.entryId, r.timestamp, r.toolCallId],
@@ -2493,7 +2528,7 @@ export function insertSpotlightCalls(rows: Iterable<SpotlightCallRow>): number {
 					r.argTokens ? JSON.stringify(r.argTokens) : null,
 				],
 			);
-		}
+		});
 		return writer.finish();
 	});
 }
@@ -2507,9 +2542,9 @@ export function updateSpotlightCallResults(links: Iterable<SpotlightCallResultLi
 	`);
 	let changes = 0;
 	atomically(db, () => {
-		for (const l of links) {
+		each(links, l => {
 			changes += stmt.run(l.resultChars, JSON.stringify(l.artifacts), l.sessionFile, l.toolCallId).changes;
-		}
+		});
 	});
 	return changes;
 }
@@ -2524,8 +2559,9 @@ export function insertSpotlightRequests(rows: Iterable<SpotlightRequestRow>): nu
 		identity: ["entry_id", "timestamp"],
 	});
 	return atomically(db, () => {
-		for (const r of rows)
+		each(rows, r => {
 			writer.add(r.sessionFile, [r.entryId, r.timestamp], [r.sessionFile, r.entryId, r.timestamp]);
+		});
 		return writer.finish();
 	});
 }

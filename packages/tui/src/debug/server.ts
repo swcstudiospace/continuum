@@ -24,6 +24,16 @@ import { type PaintEnvironment, staticEnvironment } from "../term/paint";
 import { widgetFor, widgetState } from "../term/widgets";
 import { describeTree } from "../testing/corpus";
 import type { Theme } from "../theme/contract";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** One node of a `tree` response. */
 export interface DebugTreeNode {
@@ -176,25 +186,52 @@ function encodeChord(token: string): string {
 function parseKeyTokens(source: string): string[] {
 	let offset = 0;
 	const sequences: string[] = [];
-	while (offset < source.length) {
-		while (/\s/.test(source[offset] ?? "")) offset++;
-		if (offset >= source.length) break;
-		const quote = source[offset];
-		if (quote === "'" || quote === '"') {
-			offset++;
-			let literal = "";
-			while (offset < source.length && source[offset] !== quote) {
-				if (source[offset] === "\\" && offset + 1 < source.length) offset++;
-				literal += source[offset++];
+	{
+		const spin4 = (budget: number): Break | undefined => {
+			if (!(offset < source.length)) return BREAK;
+			{
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!/\s/.test(source[offset] ?? "")) return BREAK;
+						offset++;
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				if (offset >= source.length) return BREAK;
+				const quote = source[offset];
+				if (quote === "'" || quote === '"') {
+					offset++;
+					let literal = "";
+					{
+						const spin2 = (budget3: number): Break | undefined => {
+							if (!(offset < source.length && source[offset] !== quote)) return BREAK;
+							if (source[offset] === "\\" && offset + 1 < source.length) offset++;
+							literal += source[offset++];
+
+							return budget3 === 0 ? undefined : spin2(budget3 - 1);
+						};
+						unfold(() => spin2(64));
+					}
+					if (source[offset] !== quote) throw new Error("unterminated quoted key literal");
+					offset++;
+					sequences.push(...Array.from(literal));
+					return budget === 0 ? undefined : spin4(budget - 1);
+				}
+				const start = offset;
+				{
+					const spin3 = (budget4: number): Break | undefined => {
+						if (!(offset < source.length && !/\s/.test(source[offset] ?? ""))) return BREAK;
+						offset++;
+						return budget4 === 0 ? undefined : spin3(budget4 - 1);
+					};
+					unfold(() => spin3(64));
+				}
+				sequences.push(encodeChord(source.slice(start, offset)));
 			}
-			if (source[offset] !== quote) throw new Error("unterminated quoted key literal");
-			offset++;
-			sequences.push(...Array.from(literal));
-			continue;
-		}
-		const start = offset;
-		while (offset < source.length && !/\s/.test(source[offset] ?? "")) offset++;
-		sequences.push(encodeChord(source.slice(start, offset)));
+			return budget === 0 ? undefined : spin4(budget - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return sequences;
 }
@@ -230,7 +267,9 @@ function mouseSequence(x: number, y: number, action: string): string {
 function wireProps(node: UiNode): Record<string, unknown> {
 	const props: Record<string, unknown> = { ...node.props() };
 	delete props.term;
-	for (const name in props) if (typeof props[name] === "function") delete props[name];
+	each(forInKeys(props), name => {
+		if (typeof props[name] === "function") delete props[name];
+	});
 	return props;
 }
 
@@ -304,7 +343,9 @@ export class DebugServer {
 		const server = this.#server;
 		this.#server = undefined;
 		this.#listening = undefined;
-		for (const connection of this.#connections) connection.destroy();
+		each(this.#connections, connection => {
+			connection.destroy();
+		});
 		this.#connections.clear();
 		this.#decoder.clear();
 		void server?.close().catch(() => {});
@@ -316,7 +357,10 @@ export class DebugServer {
 		if (!history || written !== history.id) return;
 		const rows = history.rows.map(row => Bun.stripANSI(row));
 		if (history.kind === "replay") this.#history = rows;
-		else for (const row of rows) this.#history.push(row);
+		else
+			each(rows, row => {
+				this.#history.push(row);
+			});
 	}
 
 	#accept(connection: IpcConnection): void {
@@ -437,7 +481,9 @@ export class DebugServer {
 			case "keys": {
 				if (typeof request.keys !== "string") throw new Error("keys must be a string");
 				const sequences = parseKeyTokens(request.keys);
-				for (const sequence of sequences) this.#inject(sequence);
+				each(sequences, sequence => {
+					this.#inject(sequence);
+				});
 				return { ok: true, injected: sequences.length };
 			}
 			case "bytes":
@@ -471,16 +517,22 @@ export class DebugServer {
 	/** `node`'s region and keypath (`dock:0/editor`), or null when it is not mounted. */
 	#keypath(target: DebugTarget, node: UiNode): string | null {
 		const { surface } = target;
-		for (const [region, roots] of [
-			["main", surface.main()],
-			["dock", surface.dock()],
-			["layer", surface.layer()],
-		] as const) {
-			const path = pathTo(roots, node);
-			if (path.length === 0) continue;
-			const top = roots.indexOf(path[0]!);
-			const rest = keypathOf(path);
-			return `${region}:${path[0]!.key() ?? top}${rest ? `/${rest}` : ""}`;
+		{
+			const walked = first(
+				[
+					["main", surface.main()],
+					["dock", surface.dock()],
+					["layer", surface.layer()],
+				] as const,
+				([region, roots]): Returned<string | null> | undefined => {
+					const path = pathTo(roots, node);
+					if (path.length === 0) return;
+					const top = roots.indexOf(path[0]!);
+					const rest = keypathOf(path);
+					return returning(`${region}:${path[0]!.key() ?? top}${rest ? `/${rest}` : ""}`);
+				},
+			);
+			if (walked) return walked.value;
 		}
 		return null;
 	}
@@ -534,7 +586,9 @@ export class DebugServer {
 			if (node === focused || widgetFor(node) !== undefined) {
 				const key = node.key();
 				const state: Record<string, unknown> = {};
-				for (const [name, value] of widgetState(node)) state[name] = value();
+				each(widgetState(node), ([name, value]) => {
+					state[name] = value();
+				});
 				values[key === undefined ? `${node.kind}[${path}]` : `${node.kind}#${key}`] = {
 					...(node === focused ? { focused: true } : {}),
 					props: wireProps(node),
@@ -546,15 +600,18 @@ export class DebugServer {
 			});
 		};
 		const { surface } = target;
-		for (const [region, roots] of [
-			["main", surface.main()],
-			["dock", surface.dock()],
-			["layer", surface.layer()],
-		] as const) {
-			roots.forEach((node, index) => {
-				visit(node, `${region}:${index}`);
-			});
-		}
+		each(
+			[
+				["main", surface.main()],
+				["dock", surface.dock()],
+				["layer", surface.layer()],
+			] as const,
+			([region, roots]) => {
+				roots.forEach((node, index) => {
+					visit(node, `${region}:${index}`);
+				});
+			},
+		);
 		return values;
 	}
 

@@ -6,6 +6,7 @@
 
 import { format } from "@oh-my-pi/pi-utils/dates";
 import type { TimeRange } from "../types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -77,21 +78,30 @@ export function bucketAxis(
 		first = align(now - span);
 	} else {
 		first = last;
-		for (const ts of dataTimestamps) if (ts < first) first = ts;
+		each(dataTimestamps, ts => {
+			if (ts < first) first = ts;
+		});
 		first = align(first);
 	}
 	first = Math.max(first, align(last - (MAX_BUCKETS - 1) * bucketMs));
 	const buckets: number[] = [];
-	for (let t = first; t <= last;) {
-		buckets.push(t);
-		if (daily) {
-			const next = new Date(t);
-			next.setDate(next.getDate() + 1);
-			// Re-align: on a day whose midnight DST skips, `t` is 01:00 and would carry forward.
-			t = next.setHours(0, 0, 0, 0);
-		} else {
-			t += bucketMs;
-		}
+	{
+		let t = first;
+		const spin = (budget: number): Break | undefined => {
+			if (!(t <= last)) return BREAK;
+			buckets.push(t);
+			if (daily) {
+				const next = new Date(t);
+				next.setDate(next.getDate() + 1);
+				// Re-align: on a day whose midnight DST skips, `t` is 01:00 and would carry forward.
+				t = next.setHours(0, 0, 0, 0);
+			} else {
+				t += bucketMs;
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return buckets;
 }

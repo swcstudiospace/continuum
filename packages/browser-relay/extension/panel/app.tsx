@@ -4,6 +4,7 @@
  */
 import { OmpMark } from "@oh-my-pi/collab-web/src/components/shell/OmpMark";
 import type { Notice } from "@oh-my-pi/collab-web/src/lib/client";
+import { each, first } from "@oh-my-pi/pi-continuum/unfold";
 import { errorMessage, isRecord } from "@oh-my-pi/pi-utils/type-guards";
 import { ImagePlus, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -131,14 +132,18 @@ function replyAfter(session: PanelSession, from: number): Promise<string> {
 			}
 			if (!sawWork) return;
 			let text = "";
-			for (const entry of snapshot.entries.slice(from)) {
-				if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+			const failed = first(snapshot.entries.slice(from), entry => {
+				if (entry.type !== "message" || entry.message.role !== "assistant") return;
 				const message = entry.message;
-				if (message.stopReason === "error" || message.stopReason === "aborted")
-					return finish(() => reject(new Error(message.errorMessage ?? "The turn was stopped")));
-				for (const block of message.content)
+				if (message.stopReason === "error" || message.stopReason === "aborted") {
+					finish(() => reject(new Error(message.errorMessage ?? "The turn was stopped")));
+					return true;
+				}
+				each(message.content, block => {
 					if (block.type === "text" && block.text.trim() !== "") text = block.text;
-			}
+				});
+			});
+			if (failed) return;
 			// The turn's entries can land a beat after `working` clears; wait for them.
 			if (text !== "") finish(() => resolve(text));
 		};
@@ -335,14 +340,14 @@ export function App({ worker, windowId }: { worker: WorkerClient; windowId: numb
 			const raw: unknown = stored[CONVERSATIONS_KEY];
 			if (!isRecord(raw)) return;
 			const restored: Record<string, Conversation> = {};
-			for (const id in raw) {
+			each(Object.keys(raw), id => {
 				const value = raw[id];
-				if (!isRecord(value) || !Array.isArray(value.tabIds)) continue;
+				if (!isRecord(value) || !Array.isArray(value.tabIds)) return;
 				restored[id] = {
 					tabIds: value.tabIds.filter((tabId): tabId is number => typeof tabId === "number"),
 					groupId: typeof value.groupId === "number" ? value.groupId : undefined,
 				};
-			}
+			});
 			setConversations(current => ({ ...restored, ...current }));
 		});
 	}, []);
@@ -356,10 +361,10 @@ export function App({ worker, windowId }: { worker: WorkerClient; windowId: numb
 	// ---- sessions ----
 	const idleTabs = useCallback(
 		(tabIds: readonly number[]): void => {
-			for (const tabId of tabIds) {
-				if (!sentActivity.current.delete(tabId)) continue;
+			each(tabIds, tabId => {
+				if (!sentActivity.current.delete(tabId)) return;
 				void worker.request("setActivity", { tabId, activity: { state: "idle" } }).catch(() => undefined);
-			}
+			});
 		},
 		[worker],
 	);
@@ -625,13 +630,13 @@ export function App({ worker, windowId }: { worker: WorkerClient; windowId: numb
 				? { state: "working", session: title, label: verb, canStop: !readOnly }
 				: { state: "idle" };
 		const key = JSON.stringify(activity);
-		for (const tabId of conversation?.tabIds ?? []) {
+		each(conversation?.tabIds ?? [], tabId => {
 			if (sentActivity.current.get(tabId) === key || (activity.state === "idle" && !sentActivity.current.has(tabId)))
-				continue;
+				return;
 			if (activity.state === "idle") sentActivity.current.delete(tabId);
 			else sentActivity.current.set(tabId, key);
 			void worker.request("setActivity", { tabId, activity }).catch(() => undefined);
-		}
+		});
 	}, [worker, session, conversation, working, waiting, verb, readOnly, title]);
 
 	// ---- sending ----

@@ -14,9 +14,9 @@ const result = await Bun.build({
 
 if (!result.success) {
 	console.error("Build failed");
-	for (const message of result.logs) {
+	result.logs.forEach(message => {
 		console.error(message);
-	}
+	});
 	process.exit(1);
 }
 

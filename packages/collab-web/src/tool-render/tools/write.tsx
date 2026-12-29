@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge, Badges, CodeBlock, InvalidArg, Note, Output, PathText, ResultText } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, languageFromPath, str } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Subset of the write tool's `details` payload the web renderer surfaces. */
 interface WriteDiagnostics {
@@ -17,7 +18,9 @@ function diagnosticsOf(details: Record<string, unknown> | null): WriteDiagnostic
 	const d = details.diagnostics;
 	const messages: string[] = [];
 	if (Array.isArray(d.messages)) {
-		for (const m of d.messages) if (typeof m === "string") messages.push(m);
+		each(d.messages, m => {
+			if (typeof m === "string") messages.push(m);
+		});
 	}
 	const summary = str(d.summary);
 	if (messages.length === 0 && !summary) return null;

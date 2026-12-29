@@ -31,6 +31,7 @@ import { parseArgs } from "node:util";
 import { type Api, AuthStorage, completeSimple, type Model, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
 import { resolveBundledModelSpec } from "@oh-my-pi/pi-catalog/models";
 import { getAgentDbPath } from "@oh-my-pi/pi-utils";
+import { type Returned, BREAK, each, iterateAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_TINY = "openrouter/inclusionai/ling-2.6-flash";
 const DEFAULT_SYNTH = "openrouter/openai/gpt-oss-120b";
@@ -92,7 +93,7 @@ type LogItem =
 function groupItems(entries: TraceEntry[]): LogItem[] {
 	const items: LogItem[] = [];
 	let current: Extract<LogItem, { kind: "turn" }> | undefined;
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (entry.kind === "assistant") {
 			current = { kind: "turn", model: entry.model, text: entry.text, tools: entry.tools, results: [] };
 			items.push(current);
@@ -102,7 +103,7 @@ function groupItems(entries: TraceEntry[]): LogItem[] {
 		} else {
 			items.push({ kind: "notice", text: entry.text });
 		}
-	}
+	});
 	return items;
 }
 
@@ -128,30 +129,38 @@ async function openModel(modelSpec: string, storage: AuthStorage): Promise<Opene
 /** One retried oneshot text completion. Throws after `attempts` failures. */
 async function ask(opened: OpenedModel, system: string, user: string, maxTokens: number): Promise<string> {
 	let lastError = "";
-	for (let attempt = 0; attempt < 4; attempt++) {
-		const response = await completeSimple(
-			opened.model,
-			{
-				systemPrompt: [system],
-				messages: [{ role: "user", content: [{ type: "text", text: user }], timestamp: Date.now() }],
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < 4,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<string> | undefined> => {
+				const response = await completeSimple(
+					opened.model,
+					{
+						systemPrompt: [system],
+						messages: [{ role: "user", content: [{ type: "text", text: user }], timestamp: Date.now() }],
+					},
+					{ apiKey: opened.apiKey, temperature: 0, maxTokens },
+				);
+				opened.usage.calls++;
+				opened.usage.input += response.usage.input + response.usage.cacheRead;
+				opened.usage.output += response.usage.output;
+				if (response.stopReason === "error" || response.stopReason === "aborted") {
+					lastError = response.errorMessage ?? response.stopReason;
+					await Bun.sleep(1000 * (attempt + 1));
+					return;
+				}
+				const text = response.content
+					.filter(content => content.type === "text")
+					.map(content => content.text)
+					.join("")
+					.trim();
+				if (text) return returning(text);
+				lastError = "model returned no text";
 			},
-			{ apiKey: opened.apiKey, temperature: 0, maxTokens },
 		);
-		opened.usage.calls++;
-		opened.usage.input += response.usage.input + response.usage.cacheRead;
-		opened.usage.output += response.usage.output;
-		if (response.stopReason === "error" || response.stopReason === "aborted") {
-			lastError = response.errorMessage ?? response.stopReason;
-			await Bun.sleep(1000 * (attempt + 1));
-			continue;
-		}
-		const text = response.content
-			.filter(content => content.type === "text")
-			.map(content => content.text)
-			.join("")
-			.trim();
-		if (text) return text;
-		lastError = "model returned no text";
+		if (walked) return walked.value;
 	}
 	throw new Error(`completion failed on ${opened.spec}: ${lastError}`);
 }
@@ -201,10 +210,11 @@ async function mapPool<T, R>(items: T[], limit: number, worker: (item: T, index:
 	const results = new Array<R>(items.length);
 	let next = 0;
 	const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
-		while (next < items.length) {
+		await unfoldAsync(async () => {
+			if (!(next < items.length)) return BREAK;
 			const index = next++;
 			results[index] = await worker(items[index], index);
-		}
+		});
 	});
 	await Promise.all(lanes);
 	return results;
@@ -216,7 +226,9 @@ async function mapPool<T, R>(items: T[], limit: number, worker: (item: T, index:
 function toolsLine(tools: string[]): string {
 	if (tools.length === 0) return "prose only (no tool calls)";
 	const counts = new Map<string, number>();
-	for (const tool of tools) counts.set(tool, (counts.get(tool) ?? 0) + 1);
+	each(tools, tool => {
+		counts.set(tool, (counts.get(tool) ?? 0) + 1);
+	});
 	const named = [...counts.entries()].map(([tool, n]) => (n > 1 ? `\`${tool}\` ×${n}` : `\`${tool}\``));
 	return `tools called: ${named.join(", ")}`;
 }

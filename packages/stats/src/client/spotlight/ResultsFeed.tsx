@@ -13,6 +13,7 @@ import type { SpotlightRecoveryKind, SpotlightResultRow } from "../types";
 import { Badge, Card, type Column, Drawer, KeyValues, Table } from "../ui";
 import { KindBadge } from "./chips";
 import { formatSignedCompact, RECOVERY_KIND, RECOVERY_KINDS, toolIcon } from "./meta";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function rowKey(row: SpotlightResultRow): string {
 	return `${row.sessionFile}\u0000${row.toolCallId}`;
@@ -50,7 +51,9 @@ function ShrinkCell({ row }: { row: SpotlightResultRow }) {
 
 function kindCounts(row: SpotlightResultRow): [SpotlightRecoveryKind, number][] {
 	const counts = new Map<SpotlightRecoveryKind, number>();
-	for (const r of row.recoveries) counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1);
+	each(row.recoveries, r => {
+		counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1);
+	});
 	return RECOVERY_KINDS.flatMap(kind => {
 		const count = counts.get(kind);
 		return count ? [[kind, count]] : [];

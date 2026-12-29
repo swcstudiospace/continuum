@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge, Badges, InvalidArg, Kv, KvGrid, Note, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, num, replaceTabs, resultTextOf, str, truncate } from "../util";
+import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
 
 function getDomain(url: string): string {
 	try {
@@ -38,12 +39,12 @@ function excerptLines(snippet: unknown): string[] {
 	const text = str(snippet);
 	if (!text) return [];
 	const lines: string[] = [];
-	for (const raw of text.split(/\r?\n/)) {
+	first(text.split(/\r?\n/), raw => {
 		const line = normalizeWs(replaceTabs(raw));
-		if (!/[\p{L}\p{N}]/u.test(line)) continue;
+		if (!/[\p{L}\p{N}]/u.test(line)) return;
 		lines.push(truncate(line, EXCERPT_LINE_CHARS));
-		if (lines.length === EXCERPT_LINES) break;
-	}
+		if (lines.length === EXCERPT_LINES) return BREAK;
+	});
 	return lines;
 }
 

@@ -3,6 +3,16 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { $which, logger } from "@oh-my-pi/pi-utils";
 import { $ } from "bun";
+import {
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	iterateAsync,
+	returning,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Upper bound on the identity probe. A live dashboard ingests on its main thread
@@ -77,24 +87,24 @@ async function probeStatsDashboard(port: number, hostname: string): Promise<Stat
 
 async function findLinuxPortHolder(port: number): Promise<PortHolder | null> {
 	const socketInodes = new Set<string>();
-	for (const tablePath of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+	await eachAsync(["/proc/net/tcp", "/proc/net/tcp6"], async tablePath => {
 		let table: string;
 		try {
 			table = await Bun.file(tablePath).text();
 		} catch {
-			continue;
+			return;
 		}
 
-		for (const line of table.split("\n").slice(1)) {
+		each(table.split("\n").slice(1), line => {
 			const fields = line.trim().split(/\s+/);
 			const localAddress = fields[1];
 			const state = fields[3];
 			const inode = fields[9];
-			if (!localAddress || state !== "0A" || !inode) continue;
+			if (!localAddress || state !== "0A" || !inode) return;
 			const encodedPort = localAddress.slice(localAddress.lastIndexOf(":") + 1);
 			if (Number.parseInt(encodedPort, 16) === port) socketInodes.add(inode);
-		}
-	}
+		});
+	});
 	if (socketInodes.size === 0) return null;
 
 	let processes: Dirent[];
@@ -104,42 +114,45 @@ async function findLinuxPortHolder(port: number): Promise<PortHolder | null> {
 		return null;
 	}
 
-	for (const entry of processes) {
-		if (!entry.isDirectory() || !/^\d+$/.test(entry.name)) continue;
-		const pid = Number.parseInt(entry.name, 10);
-		let descriptors: string[];
-		try {
-			descriptors = await fs.readdir(`/proc/${pid}/fd`);
-		} catch {
-			continue;
-		}
-
-		let ownsSocket = false;
-		for (const descriptor of descriptors) {
+	{
+		const walked = await firstAsync(processes, async (entry): Promise<Returned<PortHolder | null> | undefined> => {
+			if (!entry.isDirectory() || !/^\d+$/.test(entry.name)) return;
+			const pid = Number.parseInt(entry.name, 10);
+			let descriptors: string[];
 			try {
-				const target = await fs.readlink(`/proc/${pid}/fd/${descriptor}`);
-				const match = /^socket:\[(\d+)]$/.exec(target);
-				if (match?.[1] && socketInodes.has(match[1])) {
-					ownsSocket = true;
-					break;
-				}
+				descriptors = await fs.readdir(`/proc/${pid}/fd`);
+			} catch {
+				return;
+			}
+
+			let ownsSocket = false;
+			await firstAsync(descriptors, async descriptor => {
+				try {
+					const target = await fs.readlink(`/proc/${pid}/fd/${descriptor}`);
+					const match = /^socket:\[(\d+)]$/.exec(target);
+					if (match?.[1] && socketInodes.has(match[1])) {
+						ownsSocket = true;
+						return BREAK;
+					}
+				} catch {}
+			});
+			if (!ownsSocket) return;
+
+			let commandLine = "";
+			try {
+				const rawCommandLine = await Bun.file(`/proc/${pid}/cmdline`).text();
+				commandLine = rawCommandLine.split("\0").filter(Boolean).join(" ");
 			} catch {}
-		}
-		if (!ownsSocket) continue;
 
-		let commandLine = "";
-		try {
-			const rawCommandLine = await Bun.file(`/proc/${pid}/cmdline`).text();
-			commandLine = rawCommandLine.split("\0").filter(Boolean).join(" ");
-		} catch {}
-
-		try {
-			const executable = await fs.readlink(`/proc/${pid}/exe`);
-			return { pid, image: path.basename(executable), commandLine };
-		} catch {
-			const executable = commandLine.split(" ", 1)[0];
-			return { pid, image: executable ? path.basename(executable) : "unknown", commandLine };
-		}
+			try {
+				const executable = await fs.readlink(`/proc/${pid}/exe`);
+				return returning({ pid, image: path.basename(executable), commandLine });
+			} catch {
+				const executable = commandLine.split(" ", 1)[0];
+				return returning({ pid, image: executable ? path.basename(executable) : "unknown", commandLine });
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return null;
 }
@@ -154,15 +167,15 @@ async function findMacPortHolder(port: number): Promise<PortHolder | null> {
 
 	let pid: number | null = null;
 	let image = "unknown";
-	for (const line of result.text().split("\n")) {
+	first(result.text().split("\n"), line => {
 		if (line.startsWith("p")) {
 			const parsed = Number.parseInt(line.slice(1), 10);
 			pid = Number.isSafeInteger(parsed) ? parsed : null;
 		} else if (line.startsWith("c") && pid !== null) {
 			image = line.slice(1) || "unknown";
-			break;
+			return BREAK;
 		}
-	}
+	});
 	if (pid === null) return null;
 
 	const ps = $which("ps");
@@ -179,19 +192,19 @@ async function findWindowsPortHolder(port: number): Promise<PortHolder | null> {
 	if (result.exitCode !== 0) return null;
 
 	let pid: number | null = null;
-	for (const line of result.text().split("\n")) {
+	first(result.text().split("\n"), line => {
 		const fields = line.trim().split(/\s+/);
-		if (fields[0]?.toUpperCase() !== "TCP" || fields[3]?.toUpperCase() !== "LISTENING") continue;
+		if (fields[0]?.toUpperCase() !== "TCP" || fields[3]?.toUpperCase() !== "LISTENING") return;
 		const localAddress = fields[1];
 		if (!localAddress || Number.parseInt(localAddress.slice(localAddress.lastIndexOf(":") + 1), 10) !== port) {
-			continue;
+			return;
 		}
 		const parsed = Number.parseInt(fields[4] ?? "", 10);
 		if (Number.isSafeInteger(parsed)) {
 			pid = parsed;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	if (pid === null) return null;
 
 	let image = "unknown";
@@ -227,14 +240,22 @@ async function terminatePortHolder(holder: PortHolder): Promise<void> {
 		throw new Error(`Failed to stop ${holder.image} (PID ${holder.pid})`, { cause: error });
 	}
 
-	for (let attempt = 0; attempt < PROCESS_EXIT_POLLS; attempt++) {
-		await Bun.sleep(PROCESS_EXIT_POLL_MS);
-		try {
-			process.kill(holder.pid, 0);
-		} catch (error) {
-			if (error instanceof Error && "code" in error && error.code === "ESRCH") return;
-			throw new Error(`Failed to inspect ${holder.image} (PID ${holder.pid})`, { cause: error });
-		}
+	{
+		const walked1 = await iterateAsync(
+			0 as number,
+			attempt => attempt < PROCESS_EXIT_POLLS,
+			attempt => attempt + 1,
+			async () => {
+				await Bun.sleep(PROCESS_EXIT_POLL_MS);
+				try {
+					process.kill(holder.pid, 0);
+				} catch (error) {
+					if (error instanceof Error && "code" in error && error.code === "ESRCH") return returning(undefined);
+					throw new Error(`Failed to inspect ${holder.image} (PID ${holder.pid})`, { cause: error });
+				}
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 
 	try {

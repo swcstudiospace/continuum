@@ -4,6 +4,7 @@
  * ones nobody owns.
  */
 import { parseColorSpec, type Rgb } from "../caps/color";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type TerminalReply =
 	/** DA1 `CSI ? attrs c`: the sentinel every probe batch ends with. */
@@ -122,10 +123,10 @@ function csiReply(seq: string, cprPending: boolean): TerminalReply | null {
 /** OSC 99 `k=v:k=v` section (single-letter keys; anything else is ignored). */
 function osc99Fields(section: string): Map<string, string> {
 	const fields = new Map<string, string>();
-	for (const part of section.split(":")) {
-		if (part.indexOf("=") !== 1) continue;
+	each(section.split(":"), part => {
+		if (part.indexOf("=") !== 1) return;
 		fields.set(part[0]!, part.slice(2));
-	}
+	});
 	return fields;
 }
 

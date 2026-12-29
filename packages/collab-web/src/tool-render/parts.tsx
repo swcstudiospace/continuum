@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 import type { ToolRenderHost, ToolResultImage, ToolResultLike } from "./types";
 import { getHljs, replaceTabs, resultImagesOf, resultTextOf, shortenPath, stripAnsi } from "./util";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type Tone = "accent" | "ok" | "err" | "warn";
 
@@ -182,7 +183,16 @@ function openImage(img: ToolResultImage): void {
 	try {
 		const bin = atob(img.data);
 		const bytes = new Uint8Array(bin.length);
-		for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+		{
+			let i = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i < bin.length)) return BREAK;
+				bytes[i] = bin.charCodeAt(i);
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		const url = URL.createObjectURL(new Blob([bytes], { type: img.mimeType }));
 		window.open(url, "_blank", "noopener");
 		setTimeout(() => URL.revokeObjectURL(url), 60_000);

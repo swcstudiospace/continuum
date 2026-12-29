@@ -7,6 +7,7 @@ import { useQuery } from "../data/query";
 import type { SpotlightDashboardStats, SpotlightSessionContext, SpotlightSessionSummary } from "../types";
 import { Badge, Card, ChartSkeleton, EmptyState, ErrorState } from "../ui";
 import { formatShare, formatSignedCompact, formatSignedCost } from "./meta";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface CompoundingProps {
 	stats: SpotlightDashboardStats;
@@ -50,10 +51,10 @@ export function Compounding({ stats, active, stale }: CompoundingProps) {
 		if (!points) return null;
 		let gap = 0;
 		let without = 0;
-		for (const p of points) {
+		each(points, p => {
 			gap += p.withoutTokens - p.contextTokens;
 			without += p.withoutTokens;
-		}
+		});
 		return without > 0 ? { share: gap / without, tokens: gap } : null;
 	}, [points]);
 

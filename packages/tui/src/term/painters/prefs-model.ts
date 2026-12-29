@@ -7,6 +7,16 @@
 import type { TspPrefsControl, TspPrefsProps, TspPrefsRow, TspSpan } from "@oh-my-pi/pi-wire";
 import type { UiNode } from "../../node";
 import type { Theme } from "../../theme/contract";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal-only facts a program may put on a `prefs` node's `term` prop. */
 export type PrefsTerm = {
@@ -79,14 +89,17 @@ export function prefsItems(props: TspPrefsProps, term: PrefsTerm | undefined, th
 	const items: PrefsItem[] = [];
 	if (isSearching(props)) {
 		const rows = new Map<string, { row: TspPrefsRow; page?: string }>();
-		for (const section of props.sections)
-			for (const row of section.rows) rows.set(row.id, { row, page: section.page });
+		each(props.sections, section => {
+			each(section.rows, row => {
+				rows.set(row.id, { row, page: section.page });
+			});
+		});
 		const order = term?.order ?? [...rows.keys()];
 		let page: string | undefined;
 		let first = true;
-		for (const id of order) {
+		each(order, id => {
 			const entry = rows.get(id);
-			if (!entry) continue;
+			if (!entry) return;
 			if (first || entry.page !== page) {
 				first = false;
 				page = entry.page;
@@ -95,39 +108,62 @@ export function prefsItems(props: TspPrefsProps, term: PrefsTerm | undefined, th
 				items.push({ heading: true, id: `__tab:${page}`, label: `${icon} ${meta?.label ?? page ?? ""}` });
 			}
 			items.push({ heading: false, id, label: entry.row.label, row: entry.row, page: entry.page });
-		}
+		});
 		return items;
 	}
 	const headless = term?.headless;
-	for (const section of props.sections) {
-		if (section.rows.length === 0) continue;
+	each(props.sections, section => {
+		if (section.rows.length === 0) return;
 		if (!headless?.includes(section.id))
 			items.push({ heading: true, id: `__heading:${section.id}`, label: section.title });
-		for (const row of section.rows) items.push({ heading: false, id: row.id, label: row.label, row });
-	}
+		each(section.rows, row => {
+			items.push({ heading: false, id: row.id, label: row.label, row });
+		});
+	});
 	return items;
 }
 
 /** Runs of rows under each heading (the leading rows without one form a nameless run). */
 export function prefsRuns(items: readonly PrefsItem[], props: TspPrefsProps): PrefsRun[] {
 	const sectionOf = new Map<string, string>();
-	for (const section of props.sections) for (const row of section.rows) sectionOf.set(row.id, section.id);
+	each(props.sections, section => {
+		each(section.rows, row => {
+			sectionOf.set(row.id, section.id);
+		});
+	});
 	const runs: { name: string; section: string; first: number; last: number }[] = [];
 	let current: (typeof runs)[number] | undefined;
-	for (let i = 0; i < items.length; i++) {
-		const item = items[i]!;
-		if (item.heading) {
-			current = { name: item.label, section: "", first: -1, last: -1 };
-			runs.push(current);
-			continue;
-		}
-		if (!current) {
-			current = { name: "", section: "", first: i, last: i };
-			runs.push(current);
-		}
-		if (current.first < 0) current.first = i;
-		if (!current.section) current.section = sectionOf.get(item.id) ?? "";
-		current.last = i;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < items.length)) return BREAK;
+			const item = items[i]!;
+			if (item.heading) {
+				current = { name: item.label, section: "", first: -1, last: -1 };
+				runs.push(current);
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			if (!current) {
+				current = { name: "", section: "", first: i, last: i };
+				runs.push(current);
+			}
+			if (current.first < 0) current.first = i;
+			if (!current.section) current.section = sectionOf.get(item.id) ?? "";
+			current.last = i;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return runs.filter(run => run.first >= 0);
 }
@@ -152,13 +188,38 @@ export function selectedRow(
 
 /** Index of the run holding item `index`. */
 export function runAt(runs: readonly PrefsRun[], index: number): number {
-	for (let i = runs.length - 1; i >= 0; i--) if (runs[i]!.first <= index) return i;
+	{
+		let cursor2 = runs.length - 1;
+		const spin2 = (i: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (runs[i]!.first <= index) return returning(i);
+			if (budget2 === 0) {
+				cursor2 = i - 1;
+				return;
+			}
+			return spin2(i - 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return 0;
 }
 
 /** The row `id` of any section: lets the painter and the widget resolve the row being edited. */
 export function findPrefsRow(props: TspPrefsProps, id: string): TspPrefsRow | undefined {
-	for (const section of props.sections) for (const row of section.rows) if (row.id === id) return row;
+	{
+		const walked2 = firstKernel(props.sections, (section): Returned<TspPrefsRow | undefined> | undefined => {
+			{
+				const walked1 = firstKernel(section.rows, (row): Returned<TspPrefsRow | undefined> | undefined => {
+					if (row.id === id) return returning(row);
+				});
+				if (walked1) return walked1;
+			}
+		});
+		if (walked2) return walked2.value;
+	}
 	return undefined;
 }
 
@@ -201,7 +262,9 @@ export function menuOptions(control: TspPrefsControl): { value: string; label: s
 	if (control.k === "choice") return control.options.map(option => ({ ...option }));
 	if (control.k !== "number" || !control.labels) return [];
 	const steps: { value: string; label: string }[] = [];
-	for (const value in control.labels) steps.push({ value, label: control.labels[value]! });
+	each(forInKeys(control.labels), value => {
+		steps.push({ value, label: control.labels![value]! });
+	});
 	// Object keys put integer-like keys first; steps read low to high.
 	return steps.sort((a, b) => Number(a.value) - Number(b.value));
 }

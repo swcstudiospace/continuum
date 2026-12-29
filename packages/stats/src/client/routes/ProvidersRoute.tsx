@@ -44,6 +44,7 @@ import {
 	TableSkeleton,
 } from "../ui";
 import "./providers.css";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ProvidersRouteProps {
 	active: boolean;
@@ -106,13 +107,13 @@ export function ProvidersRoute({ active, range }: ProvidersRouteProps) {
 			points.map(p => p.timestamp),
 		);
 		const totals = { requests: 0, failed: 0, tokens: 0, cost: 0, unpriced: 0 };
-		for (const p of providers) {
+		each(providers, p => {
 			totals.requests += p.totalRequests;
 			totals.failed += p.failedRequests;
 			totals.tokens += p.totalTokens;
 			totals.cost += p.totalCost;
 			totals.unpriced += p.unpricedRequests;
-		}
+		});
 		// Zero slots become gaps so the tooltip lists only providers active in that bucket.
 		const pivot = (value: (p: (typeof points)[number]) => number) =>
 			pivotSeries(points, { buckets, key: p => p.provider, value, limit: TOP_PROVIDERS, colors }).map(s => ({
@@ -305,11 +306,11 @@ function ProviderTotalsTable({
 		let maxRequests = 0;
 		let maxTokens = 0;
 		let grandTokens = 0;
-		for (const p of providers) {
+		each(providers, p => {
 			maxRequests = Math.max(maxRequests, p.totalRequests);
 			maxTokens = Math.max(maxTokens, p.totalTokens);
 			grandTokens += p.totalTokens;
-		}
+		});
 		return [
 			{
 				key: "provider",
@@ -489,14 +490,26 @@ function PeakHoursCard({
 		const tokens = Array.from({ length: 24 }, () => 0);
 		const output = Array.from({ length: 24 }, () => 0);
 		const requests = Array.from({ length: 24 }, () => 0);
-		for (const point of hourly) {
-			if (current !== ALL_PROVIDERS && point.provider !== current) continue;
+		each(hourly, point => {
+			if (current !== ALL_PROVIDERS && point.provider !== current) return;
 			tokens[point.hour] += point.totalTokens;
 			output[point.hour] += point.outputTokens;
 			requests[point.hour] += point.requests;
-		}
+		});
 		let peak = 0;
-		for (let hour = 1; hour < 24; hour++) if (tokens[hour] > tokens[peak]) peak = hour;
+		{
+			let cursor = 1;
+			const spin = (hour: number, budget: number): Break | undefined => {
+				if (!(hour < 24)) return BREAK;
+				if (tokens[hour] > tokens[peak]) peak = hour;
+				if (budget === 0) {
+					cursor = hour + 1;
+					return;
+				}
+				return spin(hour + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 		const hasData = tokens[peak] > 0;
 		const series: ChartSeries[] = [
 			{
@@ -762,16 +775,16 @@ function WindowUtilizationCard({
 	// Distinct accounts can share a label (one email in two orgs): number the repeats.
 	const names = useMemo(() => {
 		const keysByLabel = new Map<string, string[]>();
-		for (const s of providerSeries) {
+		each(providerSeries, s => {
 			const keys = keysByLabel.get(s.accountLabel) ?? [];
 			if (!keys.includes(s.accountKey)) keys.push(s.accountKey);
 			keysByLabel.set(s.accountLabel, keys);
-		}
+		});
 		const out = new Map<string, string>();
-		for (const [label, keys] of keysByLabel) {
+		each(keysByLabel, ([label, keys]) => {
 			keys.sort();
 			keys.forEach((key, i) => out.set(key, keys.length > 1 ? `${label} #${i + 1}` : label));
-		}
+		});
 		return out;
 	}, [providerSeries]);
 
@@ -788,14 +801,15 @@ function WindowUtilizationCard({
 		const colorOf = new Map(chart.series.map(s => [s.key, s.color]));
 		return providerSeries
 			.map(series => {
-				let latest: AccountRow["latest"] = null;
+				// Assigned inside the walk, which TypeScript's narrowing does not follow.
+				let latest = null as AccountRow["latest"];
 				let peak: number | null = null;
-				for (const p of series.points) {
-					if (p.usedFraction === null) continue;
+				each(series.points, p => {
+					if (p.usedFraction === null) return;
 					peak = Math.max(peak ?? 0, p.usedFraction);
 					if (!latest || p.timestamp >= latest.timestamp)
 						latest = { fraction: p.usedFraction, exhausted: p.exhausted, timestamp: p.timestamp };
-				}
+				});
 				const color = series.windowKey === selected?.windowKey ? (colorOf.get(series.accountKey) ?? null) : null;
 				const name = names.get(series.accountKey) ?? series.accountLabel;
 				return { series, name, color, latest, peak, samples: series.points.length };
@@ -938,12 +952,12 @@ interface UtilizationChart {
 function buildUtilization(accounts: UsageWindowSeries[], names: ReadonlyMap<string, string>): UtilizationChart {
 	let first = Number.POSITIVE_INFINITY;
 	let last = Number.NEGATIVE_INFINITY;
-	for (const s of accounts) {
-		for (const p of s.points) {
+	each(accounts, s => {
+		each(s.points, p => {
 			if (p.timestamp < first) first = p.timestamp;
 			if (p.timestamp > last) last = p.timestamp;
-		}
-	}
+		});
+	});
 	if (!(last >= first))
 		return { buckets: [], bucketMs: HOUR_MS, first: 0, last: 0, max: 0, series: [], exhausted: [] };
 
@@ -959,25 +973,33 @@ function buildUtilization(accounts: UsageWindowSeries[], names: ReadonlyMap<stri
 		// Last reading in each bucket, then hold it forward across short silences.
 		const values: (number | null)[] = buckets.map(() => null);
 		const readAt: number[] = buckets.map(() => 0);
-		for (const p of account.points) {
+		each(account.points, p => {
 			// Floor search: day buckets start at local midnight, so they are not uniform.
 			const i = bucketAt(buckets, p.timestamp);
-			if (i < 0) continue;
+			if (i < 0) return;
 			if (p.exhausted && !exhausted[i].includes(nameOf(account))) exhausted[i].push(nameOf(account));
-			if (p.usedFraction === null || p.timestamp < readAt[i]) continue;
+			if (p.usedFraction === null || p.timestamp < readAt[i]) return;
 			values[i] = p.usedFraction;
 			readAt[i] = p.timestamp;
 			max = Math.max(max, p.usedFraction);
-		}
+		});
 		let held: number | null = null;
 		let heldAt = 0;
-		for (let i = 0; i < buckets.length; i++) {
-			if (values[i] !== null) {
-				held = values[i];
-				heldAt = readAt[i];
-			} else if (held !== null && buckets[i] - heldAt <= MAX_HOLD_MS) {
-				values[i] = held;
-			}
+		{
+			let i = 0;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i < buckets.length)) return BREAK;
+				if (values[i] !== null) {
+					held = values[i];
+					heldAt = readAt[i];
+				} else if (held !== null && buckets[i] - heldAt <= MAX_HOLD_MS) {
+					values[i] = held;
+				}
+
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return {
 			key: account.accountKey,

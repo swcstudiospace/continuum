@@ -15,6 +15,7 @@ import type { Tone } from "../parts";
 import { Badge, Badges, Kv, KvGrid, Note, ResultText } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, str, truncate } from "../util";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 type ResolveKind = "apply" | "discard" | "propose";
 
@@ -85,8 +86,8 @@ function Body(props: ToolRenderProps): ReactNode {
 	const card = cardModel(props);
 	const extraRows: ReactNode[] = [];
 	if (card.extra) {
-		for (const k in card.extra) {
-			const v = card.extra[k];
+		each(forInKeys(card.extra), k => {
+			const v = card.extra![k];
 			let text: string;
 			if (typeof v === "string") text = v;
 			else {
@@ -101,7 +102,7 @@ function Body(props: ToolRenderProps): ReactNode {
 					{truncate(normalizeWs(text), 200)}
 				</Kv>,
 			);
-		}
+		});
 	}
 	return (
 		<>

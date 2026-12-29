@@ -19,6 +19,7 @@ import {
 } from "./reactive";
 import { jsx } from "./element";
 import type { JSXNode } from "./types";
+import { type Break, BREAK, each as eachKernel, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A child that is either a node, or a function building it from the narrowed value. */
 type Branch<T> = JSXNode | ((value: T) => JSXNode);
@@ -78,9 +79,18 @@ export function Switch(props: { fallback?: JSXNode; children: JSXNode }): JSXNod
 	const cases = (Array.isArray(props.children) ? props.children.flat(Infinity) : [props.children]).filter(isMatch);
 	const selected = structural(
 		() => {
-			for (let i = 0; i < cases.length; i++) {
-				const value = cases[i]!.when();
-				if (value) return { index: i, value };
+			{
+				let i = 0;
+				{
+					const walked = unfold(() => {
+						if (!(i < cases.length)) return BREAK;
+						const value = cases[i]!.when();
+						if (value) return returning({ index: i, value });
+
+						i++;
+					});
+					if (walked !== undefined && walked !== BREAK) return walked.value;
+				}
 			}
 			return { index: -1, value: undefined };
 		},
@@ -120,35 +130,58 @@ export function For<T>(props: {
 }): JSXNode {
 	let entries: Mapped<T>[] = [];
 	onCleanup(() => {
-		for (const entry of entries) entry.dispose();
+		eachKernel(entries, entry => {
+			entry.dispose();
+		});
 		entries = [];
 	});
 	const mapped = structural(() => {
 		const items = read(props.each) ?? [];
 		return untrack(() => {
 			const pool = new Map<T, Mapped<T>[]>();
-			for (const entry of entries) {
+			eachKernel(entries, entry => {
 				const list = pool.get(entry.item);
 				if (list) list.push(entry);
 				else pool.set(entry.item, [entry]);
-			}
+			});
 			const next: Mapped<T>[] = [];
-			for (let i = 0; i < items.length; i++) {
-				const item = items[i]!;
-				const reused = pool.get(item)?.shift();
-				if (reused) {
-					reused.index(i);
-					next.push(reused);
-					continue;
-				}
-				next.push(
-					createRoot(dispose => {
-						const index = signal(i);
-						return { item, node: stable(props.children(item, index)), index: index.set, dispose };
-					}),
-				);
+			{
+				let cursor = 0;
+				const spin = (i: number, budget: number): Break | undefined => {
+					if (!(i < items.length)) return BREAK;
+					const item = items[i]!;
+					const reused = pool.get(item)?.shift();
+					if (reused) {
+						reused.index(i);
+						next.push(reused);
+						{
+							if (budget === 0) {
+								cursor = i + 1;
+								return;
+							}
+							return spin(i + 1, budget - 1);
+						}
+					}
+					next.push(
+						createRoot(dispose => {
+							const index = signal(i);
+							return { item, node: stable(props.children(item, index)), index: index.set, dispose };
+						}),
+					);
+
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
-			for (const list of pool.values()) for (const entry of list) entry.dispose();
+			eachKernel(pool.values(), list => {
+				eachKernel(list, entry => {
+					entry.dispose();
+				});
+			});
 			entries = next;
 			return next.map(entry => entry.node);
 		});
@@ -171,21 +204,48 @@ export function Index<T>(props: {
 }): JSXNode {
 	let entries: { node: JSXNode; item: (value: T) => void; dispose: () => void }[] = [];
 	onCleanup(() => {
-		for (const entry of entries) entry.dispose();
+		eachKernel(entries, entry => {
+			entry.dispose();
+		});
 		entries = [];
 	});
 	const mapped = structural(() => {
 		const items = read(props.each) ?? [];
 		return untrack(() => {
-			for (let i = 0; i < Math.min(items.length, entries.length); i++) entries[i]!.item(items[i]!);
-			for (const entry of entries.splice(items.length)) entry.dispose();
-			for (let i = entries.length; i < items.length; i++) {
-				entries.push(
-					createRoot(dispose => {
-						const item = signal<T>(items[i]!);
-						return { node: stable(props.children(item, i)), item: item.set, dispose };
-					}),
-				);
+			{
+				let cursor2 = 0;
+				const spin2 = (i: number, budget2: number): Break | undefined => {
+					if (!(i < Math.min(items.length, entries.length))) return BREAK;
+					entries[i]!.item(items[i]!);
+					if (budget2 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor2, 64));
+			}
+			eachKernel(entries.splice(items.length), entry => {
+				entry.dispose();
+			});
+			{
+				let cursor3 = entries.length;
+				const spin3 = (i: number, budget3: number): Break | undefined => {
+					if (!(i < items.length)) return BREAK;
+					entries.push(
+						createRoot(dispose => {
+							const item = signal<T>(items[i]!);
+							return { node: stable(props.children(item, i)), item: item.set, dispose };
+						}),
+					);
+
+					if (budget3 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				};
+				unfold(() => spin3(cursor3, 64));
 			}
 			return entries.map(entry => entry.node);
 		});

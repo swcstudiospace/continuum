@@ -26,6 +26,7 @@
 import { type Clock, systemClock } from "./clock";
 import { TSP_OPENERS } from "./tsp";
 import { isWin32RecordHead, readWin32PasteRecord } from "./win32";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface TokenSink {
 	/** One complete sequence: a single character, an escape sequence, or an unterminated head flushed on timeout. */
@@ -148,13 +149,24 @@ function continuesString(data: string): boolean {
  */
 function isMultilineBurst(text: string): boolean {
 	let breaks = 0;
-	for (let i = 0; i < text.length; i++) {
-		const code = text.charCodeAt(i);
-		if (code === 0x0d) {
-			breaks++;
-			if (text.charCodeAt(i + 1) === 0x0a) i++;
-		} else if (code === 0x0a) breaks++;
-		else if (breaks >= 2) return true;
+	{
+		let i = 0;
+		const spin = (budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const code = text.charCodeAt(i);
+			if (code === 0x0d) {
+				breaks++;
+				if (text.charCodeAt(i + 1) === 0x0a) i++;
+			} else if (code === 0x0a) breaks++;
+			else if (breaks >= 2) return returning(true);
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
@@ -397,20 +409,30 @@ export class InputTokenizer {
 			if (/[A-E]/.test(buf[k + 1]!)) return { kind: "complete", end: k + 2 };
 			k++;
 		}
-		for (; k < n; k++) {
-			const code = buf.charCodeAt(k);
-			if (code >= 0x40 && code <= 0x7e) return { kind: "complete", end: k + 1 };
-			if (code === 0x24) {
-				// `$` is DECRPM's intermediate (`CSI ? Ps ; Pm $ y`) or rxvt's Shift suffix (`CSI 2 $`);
-				// only DECRPM carries two parameters, so a bare `$` ends the key without waiting.
-				if (!buf.slice(i + 2, k).includes(";")) return { kind: "complete", end: k + 1 };
-				if (k + 1 >= n) return PARTIAL;
-				const following = buf.charCodeAt(k + 1);
-				return { kind: "complete", end: following >= 0x40 && following <= 0x7e ? k + 2 : k + 1 };
+		{
+			const spin2 = (budget2: number): Returned<Match> | Break | undefined => {
+				if (!(k < n)) return BREAK;
+				const code = buf.charCodeAt(k);
+				if (code >= 0x40 && code <= 0x7e) return returning({ kind: "complete", end: k + 1 });
+				if (code === 0x24) {
+					// `$` is DECRPM's intermediate (`CSI ? Ps ; Pm $ y`) or rxvt's Shift suffix (`CSI 2 $`);
+					// only DECRPM carries two parameters, so a bare `$` ends the key without waiting.
+					if (!buf.slice(i + 2, k).includes(";")) return returning({ kind: "complete", end: k + 1 });
+					if (k + 1 >= n) return returning(PARTIAL);
+					const following = buf.charCodeAt(k + 1);
+					return returning({ kind: "complete", end: following >= 0x40 && following <= 0x7e ? k + 2 : k + 1 });
+				}
+				if (code < 0x20 || code > 0x3f) return returning({ kind: "complete", end: k });
+				// Malformed run without a final byte: cut it so one read stays bounded.
+				if (k - i >= this.#maxCsi) return returning({ kind: "complete", end: k });
+
+				k++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin2(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
-			if (code < 0x20 || code > 0x3f) return { kind: "complete", end: k };
-			// Malformed run without a final byte: cut it so one read stays bounded.
-			if (k - i >= this.#maxCsi) return { kind: "complete", end: k };
 		}
 		return PARTIAL;
 	}
@@ -418,20 +440,15 @@ export class InputTokenizer {
 	#matchString(buf: string, i: number): Match {
 		const n = buf.length;
 		let k = i === 0 ? Math.max(2, this.#hint) : i + 2;
-		for (;;) {
-			const bel = buf.indexOf("\x07", k);
-			const esc = buf.indexOf(ESC, k);
-			if (bel >= 0 && (esc < 0 || bel < esc)) return { kind: "complete", end: bel + 1 };
-			if (esc < 0) {
-				k = n;
-				break;
-			}
-			if (esc + 1 >= n) {
-				k = esc;
-				break;
-			}
-			if (buf[esc + 1] === "\\") return { kind: "complete", end: esc + 2 };
-			return { kind: "unterminated", end: esc };
+		const bel = buf.indexOf("\x07", k);
+		const esc = buf.indexOf(ESC, k);
+		if (bel >= 0 && (esc < 0 || bel < esc)) return { kind: "complete", end: bel + 1 };
+		if (esc < 0) {
+			k = n;
+		} else if (esc + 1 >= n) {
+			k = esc;
+		} else {
+			return buf[esc + 1] === "\\" ? { kind: "complete", end: esc + 2 } : { kind: "unterminated", end: esc };
 		}
 		// Relative to the head, which the partial becomes once the buffer is trimmed to it.
 		this.#hint = k - i;
@@ -448,56 +465,60 @@ export class InputTokenizer {
 		let i = 0;
 		/** An Enter was delivered in this pass: the next key waits a turn (see {@link #pause}). */
 		let entered = false;
-		while (i < n) {
-			// The terminal's own messages (frame acks) are no keys: they pass, the wait starts at the next key.
-			if (entered && !TSP_OPENERS.some(opener => buf.startsWith(opener, i))) {
-				if (this.#pause()) break;
-				entered = false;
-			}
-			const code = buf.charCodeAt(i);
-			if (code !== 0x1b) {
-				let end = i + 1;
-				if (code >= 0xd800 && code <= 0xdbff) {
-					if (end >= n && !force) break;
-					end = Math.min(n, i + 2);
+		{
+			const walked3 = unfold(() => {
+				if (!(i < n)) return BREAK;
+				// The terminal's own messages (frame acks) are no keys: they pass, the wait starts at the next key.
+				if (entered && !TSP_OPENERS.some(opener => buf.startsWith(opener, i))) {
+					if (this.#pause()) return BREAK;
+					entered = false;
 				}
-				this.#emitText(buf.slice(i, end));
-				i = end;
-				entered = code === 0x0d || code === 0x0a;
-				continue;
-			}
-			const match = this.#match(buf, i);
-			if (match.kind === "complete") {
-				const seq = buf.slice(i, match.end);
-				if (seq === PASTE_START) {
-					this.#consumed();
-					this.#buf = "";
-					this.#hint = 0;
-					this.#startPaste(buf.slice(match.end));
+				const code = buf.charCodeAt(i);
+				if (code !== 0x1b) {
+					let end = i + 1;
+					if (code >= 0xd800 && code <= 0xdbff) {
+						if (end >= n && !force) return BREAK;
+						end = Math.min(n, i + 2);
+					}
+					this.#emitText(buf.slice(i, end));
+					i = end;
+					entered = code === 0x0d || code === 0x0a;
 					return;
 				}
-				this.#emitSequence(seq);
-				i = match.end;
-				if (KITTY_ENTER.test(seq)) entered = true;
-				continue;
-			}
-			if (match.kind === "lone") {
-				this.#emitSequence(ESC);
-				i++;
-				continue;
-			}
-			if (match.kind === "unterminated") {
-				i = this.#resolveStringHead(buf, i, match.end);
-				continue;
-			}
-			if (match.kind === "overflow") {
-				// Torn protocol data: drop it and swallow everything up to its own terminator.
-				this.#discard = buf.endsWith(ESC) ? "esc" : "body";
-				i = n;
-				break;
-			}
-			if (!force) break;
-			i = this.#forceHead(buf, i);
+				const match = this.#match(buf, i);
+				if (match.kind === "complete") {
+					const seq = buf.slice(i, match.end);
+					if (seq === PASTE_START) {
+						this.#consumed();
+						this.#buf = "";
+						this.#hint = 0;
+						this.#startPaste(buf.slice(match.end));
+						return returning(undefined);
+					}
+					this.#emitSequence(seq);
+					i = match.end;
+					if (KITTY_ENTER.test(seq)) entered = true;
+					return;
+				}
+				if (match.kind === "lone") {
+					this.#emitSequence(ESC);
+					i++;
+					return;
+				}
+				if (match.kind === "unterminated") {
+					i = this.#resolveStringHead(buf, i, match.end);
+					return;
+				}
+				if (match.kind === "overflow") {
+					// Torn protocol data: drop it and swallow everything up to its own terminator.
+					this.#discard = buf.endsWith(ESC) ? "esc" : "body";
+					i = n;
+					return BREAK;
+				}
+				if (!force) return BREAK;
+				i = this.#forceHead(buf, i);
+			});
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
 		if (i > 0) {
 			this.#consumed();
@@ -532,13 +553,22 @@ export class InputTokenizer {
 		if (!reads) return;
 		this.#waiting = null;
 		this.#scan(false);
-		for (let i = 0; i < reads.length; i++) {
-			// Another Enter in the rest: the remaining reads wait behind it in turn.
-			if (this.#waiting) {
-				(this.#waiting as string[]).push(...reads.slice(i));
-				return;
+		{
+			let i = 0;
+			{
+				const walked4 = unfold(() => {
+					if (!(i < reads.length)) return BREAK;
+					// Another Enter in the rest: the remaining reads wait behind it in turn.
+					if (this.#waiting) {
+						(this.#waiting as string[]).push(...reads.slice(i));
+						return returning(undefined);
+					}
+					this.process(reads[i]!);
+
+					i++;
+				});
+				if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 			}
-			this.process(reads[i]!);
 		}
 	}
 
@@ -638,12 +668,25 @@ export class InputTokenizer {
 		this.#hint = 0;
 		if (!str) return;
 		let payload = head;
-		for (let s = str.suspects.length - 1; s >= 0; s--) {
-			const suspect = str.suspects[s]!;
-			payload = payload.slice(0, suspect.at) + payload.slice(suspect.at + suspect.text.length);
+		{
+			let cursor = str.suspects.length - 1;
+			const spin4 = (s: number, budget4: number): Break | undefined => {
+				if (!(s >= 0)) return BREAK;
+				const suspect = str.suspects[s]!;
+				payload = payload.slice(0, suspect.at) + payload.slice(suspect.at + suspect.text.length);
+
+				if (budget4 === 0) {
+					cursor = s - 1;
+					return;
+				}
+				return spin4(s - 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor, 64));
 		}
 		if (dormant && !str.resumed) this.#dormant = { head: payload, until: this.#clock.now() + this.#stringDormantMs };
-		for (const suspect of str.suspects) this.#emitSequence(suspect.text);
+		each(str.suspects, suspect => {
+			this.#emitSequence(suspect.text);
+		});
 	}
 
 	#feedDiscard(data: string): string | null {
@@ -654,26 +697,31 @@ export class InputTokenizer {
 				return data.slice(1);
 			}
 		}
-		for (;;) {
-			const bel = data.indexOf("\x07", from);
-			const esc = data.indexOf(ESC, from);
-			if (bel >= 0 && (esc < 0 || bel < esc)) {
-				this.#discard = null;
-				return data.slice(bel + 1);
-			}
-			if (esc < 0) {
-				this.#discard = "body";
-				return null;
-			}
-			if (esc + 1 >= data.length) {
-				this.#discard = "esc";
-				return null;
-			}
-			if (data[esc + 1] === "\\") {
-				this.#discard = null;
-				return data.slice(esc + 2);
-			}
-			from = esc + 1;
+		{
+			const spin5 = (budget5: number): Returned<string | null> | undefined => {
+				const bel = data.indexOf("\x07", from);
+				const esc = data.indexOf(ESC, from);
+				if (bel >= 0 && (esc < 0 || bel < esc)) {
+					this.#discard = null;
+					return returning(data.slice(bel + 1));
+				}
+				if (esc < 0) {
+					this.#discard = "body";
+					return returning(null);
+				}
+				if (esc + 1 >= data.length) {
+					this.#discard = "esc";
+					return returning(null);
+				}
+				if (data[esc + 1] === "\\") {
+					this.#discard = null;
+					return returning(data.slice(esc + 2));
+				}
+				from = esc + 1;
+
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			return unfold(() => spin5(64)).value;
 		}
 	}
 
@@ -782,50 +830,54 @@ export class InputTokenizer {
 		this.#dropTail = "";
 		let body = false;
 		let i = 0;
-		while (i < text.length) {
-			const k = text.indexOf(ESC, i);
-			if (k < 0) {
-				body = true;
-				break;
-			}
-			if (k > i) body = true;
-			if (text.startsWith(PASTE_END, k)) {
-				this.#endDrop(text.slice(k + PASTE_END.length));
-				return;
-			}
-			const opener = TSP_OPENERS.find(prefix => text.startsWith(prefix, k));
-			if (opener) {
-				// A terminal message keeps flowing during a drop; an end marker inside it still ends the paste.
-				const stringEnd = this.#stringEnd(text, k + opener.length);
-				const marker = text.indexOf(PASTE_END, k);
-				if (marker >= 0 && (stringEnd < 0 || marker < stringEnd)) {
-					this.#endDrop(text.slice(marker + PASTE_END.length));
+		{
+			const walked5 = unfold(() => {
+				if (!(i < text.length)) return BREAK;
+				const k = text.indexOf(ESC, i);
+				if (k < 0) {
+					body = true;
+					return BREAK;
+				}
+				if (k > i) body = true;
+				if (text.startsWith(PASTE_END, k)) {
+					this.#endDrop(text.slice(k + PASTE_END.length));
+					return returning(undefined);
+				}
+				const opener = TSP_OPENERS.find(prefix => text.startsWith(prefix, k));
+				if (opener) {
+					// A terminal message keeps flowing during a drop; an end marker inside it still ends the paste.
+					const stringEnd = this.#stringEnd(text, k + opener.length);
+					const marker = text.indexOf(PASTE_END, k);
+					if (marker >= 0 && (stringEnd < 0 || marker < stringEnd)) {
+						this.#endDrop(text.slice(marker + PASTE_END.length));
+						return returning(undefined);
+					}
+					if (stringEnd < 0) {
+						// Bounded like the normal path: a head past maxString is torn protocol data, so it is dropped, not held.
+						// Only a partial end marker at its tail can still end the drop, so that tail is kept.
+						if (text.length - k > this.#maxString) {
+							const tail = text.slice(text.lastIndexOf(ESC));
+							this.#dropTail = PASTE_END.startsWith(tail) ? tail : "";
+							body = true;
+							return BREAK;
+						}
+						this.#dropTail = text.slice(k);
+						return BREAK;
+					}
+					this.#emitSequence(text.slice(k, stringEnd));
+					i = stringEnd;
 					return;
 				}
-				if (stringEnd < 0) {
-					// Bounded like the normal path: a head past maxString is torn protocol data, so it is dropped, not held.
-					// Only a partial end marker at its tail can still end the drop, so that tail is kept.
-					if (text.length - k > this.#maxString) {
-						const tail = text.slice(text.lastIndexOf(ESC));
-						this.#dropTail = PASTE_END.startsWith(tail) ? tail : "";
-						body = true;
-						break;
-					}
-					this.#dropTail = text.slice(k);
-					break;
+				// Hold a partial end marker or terminal-message opener until the next read decides it.
+				const tail = text.slice(k);
+				if (PASTE_END.startsWith(tail) || TSP_OPENERS.some(prefix => prefix.startsWith(tail))) {
+					this.#dropTail = tail;
+					return BREAK;
 				}
-				this.#emitSequence(text.slice(k, stringEnd));
-				i = stringEnd;
-				continue;
-			}
-			// Hold a partial end marker or terminal-message opener until the next read decides it.
-			const tail = text.slice(k);
-			if (PASTE_END.startsWith(tail) || TSP_OPENERS.some(prefix => prefix.startsWith(tail))) {
-				this.#dropTail = tail;
-				break;
-			}
-			body = true;
-			i = k + 1;
+				body = true;
+				i = k + 1;
+			});
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
 		}
 		// Only discarded body bytes extend the lost-marker watchdog; terminal messages do not.
 		if (body) this.#armPasteWatchdog();
@@ -852,59 +904,63 @@ export class InputTokenizer {
 			grew = true;
 		};
 		let i = 0;
-		while (i < text.length) {
-			const k = text.indexOf(ESC, i);
-			if (k < 0) {
-				add(text.slice(i));
-				break;
-			}
-			add(text.slice(i, k));
-			if (text.startsWith(PASTE_END, k)) {
-				this.#endPaste(text.slice(k + PASTE_END.length));
-				return;
-			}
-			if (text.startsWith(PASTE_START, k)) {
-				i = k + PASTE_START.length;
-				continue;
-			}
-			const opener = TSP_OPENERS.find(prefix => text.startsWith(prefix, k));
-			if (opener) {
-				// Terminal messages keep flowing while a paste is open; route them out of its content.
-				const end = this.#stringEnd(text, k + opener.length);
-				// An end marker inside a terminal message still ends the paste, as it does in a drop.
-				const marker = text.indexOf(PASTE_END, k);
-				if (marker >= 0 && (end < 0 || marker < end)) {
-					this.#endPaste(text.slice(marker + PASTE_END.length));
+		{
+			const walked6 = unfold(() => {
+				if (!(i < text.length)) return BREAK;
+				const k = text.indexOf(ESC, i);
+				if (k < 0) {
+					add(text.slice(i));
+					return BREAK;
+				}
+				add(text.slice(i, k));
+				if (text.startsWith(PASTE_END, k)) {
+					this.#endPaste(text.slice(k + PASTE_END.length));
+					return returning(undefined);
+				}
+				if (text.startsWith(PASTE_START, k)) {
+					i = k + PASTE_START.length;
 					return;
 				}
-				if (end < 0) {
-					paste.pending = text.slice(k);
-					break;
+				const opener = TSP_OPENERS.find(prefix => text.startsWith(prefix, k));
+				if (opener) {
+					// Terminal messages keep flowing while a paste is open; route them out of its content.
+					const end = this.#stringEnd(text, k + opener.length);
+					// An end marker inside a terminal message still ends the paste, as it does in a drop.
+					const marker = text.indexOf(PASTE_END, k);
+					if (marker >= 0 && (end < 0 || marker < end)) {
+						this.#endPaste(text.slice(marker + PASTE_END.length));
+						return returning(undefined);
+					}
+					if (end < 0) {
+						paste.pending = text.slice(k);
+						return BREAK;
+					}
+					this.#emitSequence(text.slice(k, end));
+					i = end;
+					return;
 				}
-				this.#emitSequence(text.slice(k, end));
-				i = end;
-				continue;
-			}
-			const record = this.win32 ? readWin32PasteRecord(text, k) : null;
-			if (record) {
-				if (record.text) {
-					// A repeat count never carries the paste far past its byte cap.
-					const room = (this.#pasteByteLimit - paste.bytes) / Buffer.byteLength(record.text, "utf8");
-					add(record.text.repeat(Math.min(record.repeat, Math.max(1, Math.ceil(room)))));
+				const record = this.win32 ? readWin32PasteRecord(text, k) : null;
+				if (record) {
+					if (record.text) {
+						// A repeat count never carries the paste far past its byte cap.
+						const room = (this.#pasteByteLimit - paste.bytes) / Buffer.byteLength(record.text, "utf8");
+						add(record.text.repeat(Math.min(record.repeat, Math.max(1, Math.ceil(room)))));
+					}
+					i = record.end;
+					return;
 				}
-				i = record.end;
-				continue;
-			}
-			const tail = text.slice(k);
-			if (
-				[PASTE_END, PASTE_START, ...TSP_OPENERS].some(prefix => prefix.startsWith(tail)) ||
-				(this.win32 && isWin32RecordHead(tail))
-			) {
-				paste.pending = tail;
-				break;
-			}
-			add(ESC);
-			i = k + 1;
+				const tail = text.slice(k);
+				if (
+					[PASTE_END, PASTE_START, ...TSP_OPENERS].some(prefix => prefix.startsWith(tail)) ||
+					(this.win32 && isWin32RecordHead(tail))
+				) {
+					paste.pending = tail;
+					return BREAK;
+				}
+				add(ESC);
+				i = k + 1;
+			});
+			if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
 		}
 		if (paste.bytes > this.#pasteByteLimit) {
 			// What the paste held open at the cap (a partial end marker or TSP head) is searched by the drop.

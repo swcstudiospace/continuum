@@ -15,6 +15,7 @@ import { format } from "@oh-my-pi/pi-utils/dates";
 import { getTimeRangeConfig } from "./aggregator";
 import { initDb } from "./db";
 import type { GainDashboardStats, GainSourceTotals, GainTimeSeriesPoint } from "./shared-types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const BYTES_PER_TOKEN_ESTIMATE = 4;
 const SQLITE_VARIABLE_CHUNK_SIZE = 500;
@@ -78,9 +79,12 @@ export function normalizeProjectPath(p: string): string | null {
 		/^(.+)-worktrees\/[^/]+(?:\/.*)?$/u,
 		/^(.+)\.wt\/[^/]+(?:\/.*)?$/u,
 	];
-	for (const pattern of worktreePatterns) {
-		const match = clean.match(pattern);
-		if (match?.[1]) return canonicalProjectPath(match[1]);
+	{
+		const walked = first(worktreePatterns, (pattern): Returned<string | null> | undefined => {
+			const match = clean.match(pattern);
+			if (match?.[1]) return returning(canonicalProjectPath(match[1]));
+		});
+		if (walked) return walked.value;
 	}
 
 	return clean;
@@ -93,10 +97,10 @@ export function normalizeProjectPath(p: string): string | null {
  */
 export function dedupeProjects(rawPaths: Set<string>): string[] {
 	const normalized = new Set<string>();
-	for (const p of rawPaths) {
+	each(rawPaths, p => {
 		const n = normalizeProjectPath(p);
 		if (n) normalized.add(n);
-	}
+	});
 	const sorted = Array.from(normalized).sort();
 	return sorted.filter(p => {
 		return !sorted.some(
@@ -133,21 +137,29 @@ async function readProjectsBySession(sessions: readonly string[]): Promise<Map<s
 	if (uniqueSessions.length === 0) return projectsBySession;
 
 	const database = await initDb();
-	for (let i = 0; i < uniqueSessions.length; i += SQLITE_VARIABLE_CHUNK_SIZE) {
-		const chunk = uniqueSessions.slice(i, i + SQLITE_VARIABLE_CHUNK_SIZE);
-		const placeholders = chunk.map(() => "?").join(",");
-		const rows = database
-			.prepare(`SELECT DISTINCT session_file, folder FROM messages WHERE session_file IN (${placeholders})`)
-			.all(...chunk) as Array<{ session_file: string; folder: string }>;
-		for (const row of rows) {
-			if (!row.folder) continue;
-			let projects = projectsBySession.get(row.session_file);
-			if (!projects) {
-				projects = new Set<string>();
-				projectsBySession.set(row.session_file, projects);
-			}
-			projects.add(row.folder);
-		}
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < uniqueSessions.length)) return BREAK;
+			const chunk = uniqueSessions.slice(i, i + SQLITE_VARIABLE_CHUNK_SIZE);
+			const placeholders = chunk.map(() => "?").join(",");
+			const rows = database
+				.prepare(`SELECT DISTINCT session_file, folder FROM messages WHERE session_file IN (${placeholders})`)
+				.all(...chunk) as Array<{ session_file: string; folder: string }>;
+			each(rows, row => {
+				if (!row.folder) return;
+				let projects = projectsBySession.get(row.session_file);
+				if (!projects) {
+					projects = new Set<string>();
+					projectsBySession.set(row.session_file, projects);
+				}
+				projects.add(row.folder);
+			});
+
+			i += SQLITE_VARIABLE_CHUNK_SIZE;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return projectsBySession;
 }
@@ -192,30 +204,32 @@ async function readSnapcompactRecords(cutoff: number | null, project: string | n
 	const filtered = cutoff === null ? parsed : parsed.filter(rec => rec.ts >= cutoff);
 	const seen = new Set<string>();
 	const deduped: SnapcompactRecord[] = [];
-	for (const rec of filtered) {
+	each(filtered, rec => {
 		const key = `${rec.session}:${rec.toolCallId}`;
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		deduped.push(rec);
-	}
+	});
 	const projectsBySession = await readProjectsBySession(deduped.map(rec => rec.session));
 	const projects = new Set<string>();
 	const records: SnapcompactRecord[] = [];
-	for (const rec of deduped) {
+	each(deduped, rec => {
 		const sessionProjects = projectsBySession.get(rec.session);
 		if (sessionProjects) {
-			for (const sessionProject of sessionProjects) projects.add(sessionProject);
+			each(sessionProjects, sessionProject => {
+				projects.add(sessionProject);
+			});
 		}
 		if (project !== null) {
 			if (
 				!sessionProjects ||
 				!Array.from(sessionProjects).some(sessionProject => matchesProject(sessionProject, project))
 			) {
-				continue;
+				return;
 			}
 		}
 		records.push(rec);
-	}
+	});
 
 	return { records, projects };
 }
@@ -285,22 +299,22 @@ export async function getGainDashboardStats(
 	};
 
 	// The journal records no original size, so imaged tool results leave reductionPercent null.
-	for (const rec of toolResultSets.records) {
+	each(toolResultSets.records, rec => {
 		toolResults.savedTokens += rec.savedTokens;
 		toolResults.savedBytes += rec.savedTokens * BYTES_PER_TOKEN_ESTIMATE;
 		toolResults.hits += 1;
 		bucketFor(rec.ts).snapcompact += rec.savedTokens;
-	}
+	});
 
 	// A compaction whose estimate did not shrink kept nothing out of context.
-	for (const row of compactionSets.rows) {
+	each(compactionSets.rows, row => {
 		const saved = Math.max(0, row.tokens_before - row.tokens_after);
 		compaction.savedTokens += saved;
 		compaction.savedBytes += saved * BYTES_PER_TOKEN_ESTIMATE;
 		compaction.originalBytes += row.tokens_before * BYTES_PER_TOKEN_ESTIMATE;
 		compaction.hits += 1;
 		bucketFor(row.timestamp).compaction += saved;
-	}
+	});
 	compaction.outputBytes = compaction.originalBytes - compaction.savedBytes;
 	compaction.reductionPercent = compaction.originalBytes > 0 ? compaction.savedBytes / compaction.originalBytes : null;
 

@@ -10,6 +10,7 @@
 import type { SessionEntry } from "@oh-my-pi/pi-wire";
 import type { TranscriptResult } from "./client";
 import { parseJsonl } from "./jsonl";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What one transcript poll round decided (pure; the drawer's effect executes it). */
 export type TranscriptPollDecision =
@@ -26,10 +27,10 @@ export function decideTranscriptPoll(reply: TranscriptResult | null, carry: stri
 	if (reply.kind === "error") return { action: "stop", message: reply.message };
 	const parsed = parseJsonl(reply.text, carry);
 	const fresh: SessionEntry[] = [];
-	for (const item of parsed.items) {
-		if (typeof item !== "object" || item === null) continue;
-		if ("type" in item && item.type === "session") continue;
+	each(parsed.items, item => {
+		if (typeof item !== "object" || item === null) return;
+		if ("type" in item && item.type === "session") return;
 		fresh.push(item as SessionEntry);
-	}
+	});
 	return { action: "advance", newSize: reply.newSize, carry: parsed.carry, fresh };
 }

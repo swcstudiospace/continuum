@@ -22,6 +22,7 @@ import { type Theme, themeCacheId } from "../theme/contract";
 import { highlightCode } from "./highlight";
 import { languageFromPath } from "./lang";
 import { replaceTabs, spaces, TAB_WIDTH, visibleWidth, widthEpoch, wrap } from "./width";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type Marker = "+" | "-" | " ";
 
@@ -60,7 +61,9 @@ function showIndent(text: string): string {
 	const indent = LEADING_INDENT.exec(text)?.[0];
 	if (indent === undefined) return replaceTabs(text);
 	let shown = "";
-	for (const char of indent) shown += char === "\t" ? TAB_MARKER : `${DIM}·${DIM_OFF}`;
+	each(indent, char => {
+		shown += char === "\t" ? TAB_MARKER : `${DIM}·${DIM_OFF}`;
+	});
 	return `${shown}${replaceTabs(text.slice(indent.length))}`;
 }
 
@@ -79,19 +82,45 @@ function withinWordBudget(a: string, b: string): boolean {
 	if (a.length + b.length <= WORD_EDIT_BUDGET) return true;
 	const end = Math.min(a.length, b.length);
 	let start = 0;
-	while (start < end && a.charCodeAt(start) === b.charCodeAt(start)) start++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(start < end && a.charCodeAt(start) === b.charCodeAt(start))) return BREAK;
+			start++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	let suffix = 0;
-	while (suffix < end - start && a.charCodeAt(a.length - 1 - suffix) === b.charCodeAt(b.length - 1 - suffix)) {
-		suffix++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(suffix < end - start && a.charCodeAt(a.length - 1 - suffix) === b.charCodeAt(b.length - 1 - suffix)))
+				return BREAK;
+			suffix++;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	if (a.length + b.length - 2 * (start + suffix) <= WORD_EDIT_BUDGET) return true;
 	let left = WORD_EDIT_BUDGET;
-	for (const text of [a, b]) {
-		const tokens = /\w+|\S/gu;
-		const middle = text.slice(start, text.length - suffix);
-		while (tokens.test(middle)) {
-			if (--left < 0) return false;
-		}
+	{
+		const walked1 = first([a, b], (text): Returned<boolean> | undefined => {
+			const tokens = /\w+|\S/gu;
+			const middle = text.slice(start, text.length - suffix);
+			{
+				const spin3 = (budget3: number): Returned<boolean> | Break | undefined => {
+					if (!tokens.test(middle)) return BREAK;
+					if (--left < 0) return returning(false);
+
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				{
+					const walked = unfold(() => spin3(64));
+					if (walked !== undefined && walked !== BREAK) return walked;
+				}
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return true;
 }
@@ -105,25 +134,62 @@ function projectWordRuns(text: string, runs: readonly WordRun[]): WordRun[] {
 	const projected: WordRun[] = [];
 	let offset = 0;
 	let plainStart = 0;
-	for (const run of runs) {
-		const value = run.text.trim();
-		if (!value) continue;
-		while (/\s/.test(text.charAt(offset))) offset++;
-		const start = offset;
-		if (text.startsWith(value, offset)) {
-			offset += value.length;
-		} else {
-			for (let i = 0; i < value.length; i++) {
-				if (/\s/.test(value[i]!)) continue;
-				while (/\s/.test(text.charAt(offset))) offset++;
-				if (text[offset++] !== value[i]) return plainRun(text);
+	{
+		const walked3 = first(runs, (run): Returned<WordRun[]> | undefined => {
+			const value = run.text.trim();
+			if (!value) return;
+			{
+				const spin4 = (budget4: number): Break | undefined => {
+					if (!/\s/.test(text.charAt(offset))) return BREAK;
+					offset++;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				};
+				unfold(() => spin4(64));
 			}
-		}
-		if (run.changed) {
-			if (plainStart < start) projected.push({ text: text.slice(plainStart, start), changed: false });
-			projected.push({ text: text.slice(start, offset), changed: true });
-			plainStart = offset;
-		}
+			const start = offset;
+			if (text.startsWith(value, offset)) {
+				offset += value.length;
+			} else {
+				{
+					let cursor = 0;
+					const spin6 = (i: number, budget5: number): Returned<WordRun[]> | Break | undefined => {
+						if (!(i < value.length)) return BREAK;
+						if (/\s/.test(value[i]!)) {
+							if (budget5 === 0) {
+								cursor = i + 1;
+								return;
+							}
+							return spin6(i + 1, budget5 - 1);
+						}
+						{
+							const spin5 = (budget6: number): Break | undefined => {
+								if (!/\s/.test(text.charAt(offset))) return BREAK;
+								offset++;
+								return budget6 === 0 ? undefined : spin5(budget6 - 1);
+							};
+							unfold(() => spin5(64));
+						}
+						if (text[offset++] !== value[i]) return returning(plainRun(text));
+
+						if (budget5 === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin6(i + 1, budget5 - 1);
+					};
+					{
+						const walked2 = unfold(() => spin6(cursor, 64));
+						if (walked2 !== undefined && walked2 !== BREAK) return walked2;
+					}
+				}
+			}
+			if (run.changed) {
+				if (plainStart < start) projected.push({ text: text.slice(plainStart, start), changed: false });
+				projected.push({ text: text.slice(start, offset), changed: true });
+				plainStart = offset;
+			}
+		});
+		if (walked3) return walked3.value;
 	}
 	if (/\S/.test(text.slice(offset))) return plainRun(text);
 	if (plainStart < text.length) projected.push({ text: text.slice(plainStart), changed: false });
@@ -132,9 +198,12 @@ function projectWordRuns(text: string, runs: readonly WordRun[]): WordRun[] {
 
 function exactRuns(text: string, runs: WordRun[]): WordRun[] {
 	let offset = 0;
-	for (const run of runs) {
-		if (!text.startsWith(run.text, offset)) return projectWordRuns(text, runs);
-		offset += run.text.length;
+	{
+		const walked4 = first(runs, (run): Returned<WordRun[]> | undefined => {
+			if (!text.startsWith(run.text, offset)) return returning(projectWordRuns(text, runs));
+			offset += run.text.length;
+		});
+		if (walked4) return walked4.value;
 	}
 	return offset === text.length ? runs : projectWordRuns(text, runs);
 }
@@ -163,12 +232,12 @@ export function changedWordRuns(
 	const after: WordRun[] = [];
 	let firstRemoved = true;
 	let firstAdded = true;
-	for (const part of diffWords(removed, added)) {
+	each(diffWords(removed, added), part => {
 		if (!part.added && !part.removed) {
 			const keep = { text: part.value, changed: false };
 			before.push(keep);
 			after.push(keep);
-			continue;
+			return;
 		}
 		const side = part.removed ? before : after;
 		let value = part.value;
@@ -180,7 +249,7 @@ export function changedWordRuns(
 		if (value) side.push({ text: value, changed: true });
 		if (part.removed) firstRemoved = false;
 		else firstAdded = false;
-	}
+	});
 	const result = { removed: exactRuns(removed, before), added: exactRuns(added, after) };
 	if (cacheKey !== undefined) wordRunCache.set(cacheKey, result);
 	return result;
@@ -188,7 +257,9 @@ export function changedWordRuns(
 
 function renderWordRuns(runs: readonly WordRun[], theme: Theme): string {
 	let text = "";
-	for (const run of runs) text += run.changed ? theme.style("inverse", run.text) : run.text;
+	each(runs, run => {
+		text += run.changed ? theme.style("inverse", run.text) : run.text;
+	});
 	return showIndent(text);
 }
 
@@ -246,39 +317,63 @@ function renderParsedRows(
 	};
 
 	const out: string[] = [];
-	for (let i = 0; i < rows.length;) {
-		const row = rows[i];
-		if (row === undefined) {
-			previous = "";
-			const raw = rawLines[i]!;
-			out.push(theme.fg("toolDiffContext", isGap(raw) ? "…" : replaceTabs(raw)));
-			i++;
-			continue;
-		}
-		if (row.marker === " ") {
-			const content = highlighted.get(i);
-			out.push(
-				theme.fg(
-					"toolDiffContext",
-					gutter(" ", row.number, content === undefined ? showIndent(row.content) : replaceTabs(content)),
-				),
-			);
-			i++;
-			continue;
-		}
-		const removed: DiffRow[] = [];
-		while (i < rows.length && rows[i]?.marker === "-") removed.push(rows[i++]!);
-		const added: DiffRow[] = [];
-		while (i < rows.length && rows[i]?.marker === "+") added.push(rows[i++]!);
-		if (removed.length === 1 && added.length === 1) {
-			const runs = changedWordRuns(removed[0]!.content, added[0]!.content);
-			out.push(theme.fg("toolDiffRemoved", gutter("-", removed[0]!.number, renderWordRuns(runs.removed, theme))));
-			out.push(theme.fg("toolDiffAdded", gutter("+", added[0]!.number, renderWordRuns(runs.added, theme))));
-			continue;
-		}
-		for (const line of removed)
-			out.push(theme.fg("toolDiffRemoved", gutter("-", line.number, showIndent(line.content))));
-		for (const line of added) out.push(theme.fg("toolDiffAdded", gutter("+", line.number, showIndent(line.content))));
+	{
+		let i = 0;
+		const spin9 = (budget7: number): Break | undefined => {
+			if (!(i < rows.length)) return BREAK;
+			const row = rows[i];
+			if (row === undefined) {
+				previous = "";
+				const raw = rawLines[i]!;
+				out.push(theme.fg("toolDiffContext", isGap(raw) ? "…" : replaceTabs(raw)));
+				i++;
+				return budget7 === 0 ? undefined : spin9(budget7 - 1);
+			}
+			if (row.marker === " ") {
+				const content = highlighted.get(i);
+				out.push(
+					theme.fg(
+						"toolDiffContext",
+						gutter(" ", row.number, content === undefined ? showIndent(row.content) : replaceTabs(content)),
+					),
+				);
+				i++;
+				return budget7 === 0 ? undefined : spin9(budget7 - 1);
+			}
+			const removed: DiffRow[] = [];
+			{
+				const spin7 = (budget8: number): Break | undefined => {
+					if (!(i < rows.length && rows[i]?.marker === "-")) return BREAK;
+					removed.push(rows[i++]!);
+					return budget8 === 0 ? undefined : spin7(budget8 - 1);
+				};
+				unfold(() => spin7(64));
+			}
+			const added: DiffRow[] = [];
+			{
+				const spin8 = (budget9: number): Break | undefined => {
+					if (!(i < rows.length && rows[i]?.marker === "+")) return BREAK;
+					added.push(rows[i++]!);
+					return budget9 === 0 ? undefined : spin8(budget9 - 1);
+				};
+				unfold(() => spin8(64));
+			}
+			if (removed.length === 1 && added.length === 1) {
+				const runs = changedWordRuns(removed[0]!.content, added[0]!.content);
+				out.push(theme.fg("toolDiffRemoved", gutter("-", removed[0]!.number, renderWordRuns(runs.removed, theme))));
+				out.push(theme.fg("toolDiffAdded", gutter("+", added[0]!.number, renderWordRuns(runs.added, theme))));
+				return budget7 === 0 ? undefined : spin9(budget7 - 1);
+			}
+			each(removed, line => {
+				out.push(theme.fg("toolDiffRemoved", gutter("-", line.number, showIndent(line.content))));
+			});
+			each(added, line => {
+				out.push(theme.fg("toolDiffAdded", gutter("+", line.number, showIndent(line.content))));
+			});
+
+			return budget7 === 0 ? undefined : spin9(budget7 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 	return out;
 }
@@ -290,7 +385,9 @@ export function renderDiff(text: string, options: DiffRenderOptions): string[] {
 	const rows = lines.map(parseRow);
 	// At least 3 digits, so a streaming diff keeps its gutter as it passes line 100.
 	let numberWidth = 3;
-	for (const row of rows) if (row !== undefined) numberWidth = Math.max(numberWidth, row.number.length);
+	each(rows, row => {
+		if (row !== undefined) numberWidth = Math.max(numberWidth, row.number.length);
+	});
 	const lang = options.lang ?? (options.path === undefined ? undefined : languageFromPath(options.path));
 	return renderParsedRows(rows, lines, numberWidth, lang, theme);
 }
@@ -353,11 +450,11 @@ export function parseCompactDiff(text: string): TspDiffHunk[] {
 		lines = [];
 		changed = false;
 	};
-	for (const line of sanitizeText(text).split("\n")) {
+	each(sanitizeText(text).split("\n"), line => {
 		const row = parseRow(line);
 		if (row === undefined || isCollapseMarker(row)) {
 			if (isGap(line)) close();
-			continue;
+			return;
 		}
 		const number = Number.parseInt(row.number, 10);
 		const expected = row.marker === "+" ? nextNew : nextOld;
@@ -374,7 +471,7 @@ export function parseCompactDiff(text: string): TspDiffHunk[] {
 		if (row.marker !== "-") nextNew++;
 		changed ||= row.marker !== " ";
 		lines.push(`${row.marker}${row.content}`);
-	}
+	});
 	close();
 	return hunks;
 }
@@ -385,30 +482,30 @@ const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 export function parseUnifiedDiff(text: string): TspDiffHunk[] {
 	const hunks: TspDiffHunk[] = [];
 	let current: { oldStart: number; newStart: number; lines: string[] } | undefined;
-	for (const line of text.split("\n")) {
+	each(text.split("\n"), line => {
 		const header = HUNK_HEADER.exec(line);
 		if (header !== null) {
 			current = { oldStart: Number(header[1]), newStart: Number(header[2]), lines: [] };
 			hunks.push(current);
-			continue;
+			return;
 		}
-		if (current === undefined || line.startsWith("\\")) continue;
+		if (current === undefined || line.startsWith("\\")) return;
 		const marker = line[0];
 		if (marker === "+" || marker === "-" || marker === " ") current.lines.push(line);
 		else if (line === "") current.lines.push(" ");
 		else current = undefined;
-	}
+	});
 	return hunks;
 }
 
 /** Hunks as omp compact diff text (removed rows numbered old, added and context rows by their side), `…` between hunks. */
 export function compactDiffText(hunks: readonly TspDiffHunk[]): string {
 	const out: string[] = [];
-	for (const hunk of hunks) {
+	each(hunks, hunk => {
 		if (out.length > 0) out.push("…");
 		let oldLine = hunk.oldStart;
 		let newLine = hunk.newStart;
-		for (const line of hunk.lines) {
+		each(hunk.lines, line => {
 			const marker = line[0] === "+" || line[0] === "-" ? line[0] : " ";
 			const content = line.slice(1);
 			if (marker === "+") out.push(`+${newLine++}|${content}`);
@@ -417,8 +514,8 @@ export function compactDiffText(hunks: readonly TspDiffHunk[]): string {
 				out.push(` ${oldLine++}|${content}`);
 				newLine++;
 			}
-		}
-	}
+		});
+	});
 	return out.join("\n");
 }
 
@@ -427,18 +524,20 @@ const hunkRowCache = new LRUCache<string, readonly string[]>({
 	maxSize: 4 * 1024 * 1024,
 	sizeCalculation: (rows, key) => {
 		let size = key.length;
-		for (const row of rows) size += row.length;
+		each(rows, row => {
+			size += row.length;
+		});
 		return Math.max(1, size);
 	},
 });
 
 function hunkNumberWidth(hunks: readonly TspDiffHunk[]): number {
 	let maxNum = 999;
-	for (const hunk of hunks) {
-		if (Math.max(hunk.oldStart, hunk.newStart) + hunk.lines.length <= maxNum) continue;
+	each(hunks, hunk => {
+		if (Math.max(hunk.oldStart, hunk.newStart) + hunk.lines.length <= maxNum) return;
 		let oldLine = hunk.oldStart;
 		let newLine = hunk.newStart;
-		for (const line of hunk.lines) {
+		each(hunk.lines, line => {
 			const marker = line[0] === "+" || line[0] === "-" ? line[0] : " ";
 			if (marker === "+") {
 				if (newLine > maxNum) maxNum = newLine;
@@ -451,8 +550,8 @@ function hunkNumberWidth(hunks: readonly TspDiffHunk[]): number {
 				oldLine++;
 				newLine++;
 			}
-		}
-	}
+		});
+	});
 	return maxNum <= 999 ? 3 : String(maxNum).length;
 }
 
@@ -461,14 +560,14 @@ function renderSingleHunk(hunk: TspDiffHunk, numberWidth: number, lang: string |
 	let newLine = hunk.newStart;
 	const rows: DiffRow[] = [];
 	const rawLines: string[] = [];
-	for (const line of hunk.lines) {
+	each(hunk.lines, line => {
 		const marker: Marker = line[0] === "+" || line[0] === "-" ? line[0] : " ";
 		const content = sanitizeText(line.slice(1));
 		const number =
 			marker === "+" ? String(newLine++) : marker === "-" ? String(oldLine++) : (newLine++, String(oldLine++));
 		rows.push({ marker, number, content });
 		rawLines.push(content);
-	}
+	});
 	return renderParsedRows(rows, rawLines, numberWidth, lang, theme);
 }
 
@@ -482,24 +581,30 @@ export function renderDiffHunks(hunks: readonly TspDiffHunk[], width: number, op
 	const epoch = widthEpoch();
 	const out: string[] = [];
 	let gapRows: readonly string[] | undefined;
-	for (const hunk of hunks) {
+	each(hunks, hunk => {
 		if (out.length > 0) {
 			gapRows ??= wrapDiffRow(theme.fg("toolDiffContext", "…"), width);
-			for (const row of gapRows) out.push(row);
+			each(gapRows, row => {
+				out.push(row);
+			});
 		}
-		if (hunk.lines.length === 0) continue;
+		if (hunk.lines.length === 0) return;
 		const cacheKey = `${themeId}|${lang ?? ""}|${width}|${numberWidth}|${epoch}|${hunk.oldStart}|${hunk.newStart}\0${JSON.stringify(hunk.lines)}`;
 		let wrapped = hunkRowCache.get(cacheKey);
 		if (!wrapped) {
 			const rendered = renderSingleHunk(hunk, numberWidth, lang, theme);
 			const lines: string[] = [];
-			for (const row of rendered) {
-				for (const w of wrapDiffRow(row, width)) lines.push(w);
-			}
+			each(rendered, row => {
+				each(wrapDiffRow(row, width), w => {
+					lines.push(w);
+				});
+			});
 			wrapped = lines;
 			hunkRowCache.set(cacheKey, wrapped);
 		}
-		for (const row of wrapped) out.push(row);
-	}
+		each(wrapped, row => {
+			out.push(row);
+		});
+	});
 	return out;
 }

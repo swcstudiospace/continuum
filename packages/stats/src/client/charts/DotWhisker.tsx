@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { niceScale } from "./Chart";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One estimate on a row: a point and its interval. */
 export interface DotWhiskerMark {
@@ -62,14 +63,16 @@ export function DotWhisker({ rows, guides, band, format, formatTick }: DotWhiske
 		max = Math.max(max, v);
 		min = Math.min(min, v);
 	};
-	for (const row of rows) {
-		for (const mark of row.marks) {
+	each(rows, row => {
+		each(row.marks, mark => {
 			extend(mark.value);
 			extend(mark.lo);
 			extend(mark.hi);
-		}
-	}
-	for (const guide of guides ?? []) extend(guide.value);
+		});
+	});
+	each(guides ?? [], guide => {
+		extend(guide.value);
+	});
 	if (band) {
 		extend(band.lo);
 		extend(band.hi);

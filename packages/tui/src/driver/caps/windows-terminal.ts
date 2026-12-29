@@ -13,6 +13,7 @@ import * as path from "node:path";
 import { isEnoent, logger } from "@oh-my-pi/pi-utils";
 import type { Env } from "../mux/detect";
 import { isWsl } from "./env";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** WT's default font size in points. */
 const DEFAULT_FONT_SIZE_PT = 12;
@@ -63,11 +64,14 @@ function findProfile(settings: Json, profileId: string | undefined): Json | unde
  * `font.<key>`; only a layer without one reads the legacy key.
  */
 function fontProperty(layers: readonly (Json | undefined)[], key: string, legacyKey?: string): unknown {
-	for (const layer of layers) {
-		if (layer === undefined) continue;
-		const font = asObject(layer.font);
-		const value = font !== undefined ? font[key] : legacyKey !== undefined ? layer[legacyKey] : undefined;
-		if (value !== undefined) return value;
+	{
+		const walked = first(layers, (layer): Returned<unknown> | undefined => {
+			if (layer === undefined) return;
+			const font = asObject(layer.font);
+			const value = font !== undefined ? font[key] : legacyKey !== undefined ? layer[legacyKey] : undefined;
+			if (value !== undefined) return returning(value);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -152,12 +156,16 @@ async function driveMount(drive: string, io: WtSettingsIo): Promise<string> {
 	const upper = drive.toUpperCase();
 	try {
 		const mounts = await io.readText("/proc/mounts");
-		for (const line of mounts.split("\n")) {
-			const [source, target, type, options] = line.split(" ").map(decodeMountField);
-			if (target === undefined || (type !== "9p" && type !== "drvfs")) continue;
-			const opts = (options ?? "").toUpperCase();
-			const src = (source ?? "").toUpperCase();
-			if (opts.includes(`PATH=${upper}:\\`) || src === `${upper}:\\` || src === `${upper}:`) return target;
+		{
+			const walked1 = first(mounts.split("\n"), (line): Returned<string> | undefined => {
+				const [source, target, type, options] = line.split(" ").map(decodeMountField);
+				if (target === undefined || (type !== "9p" && type !== "drvfs")) return;
+				const opts = (options ?? "").toUpperCase();
+				const src = (source ?? "").toUpperCase();
+				if (opts.includes(`PATH=${upper}:\\`) || src === `${upper}:\\` || src === `${upper}:`)
+					return returning(target);
+			});
+			if (walked1) return walked1.value;
 		}
 	} catch (error) {
 		if (!isEnoent(error)) logger.debug("pi-tui: reading /proc/mounts failed", { error: String(error) });
@@ -197,10 +205,10 @@ async function wslLocalAppDataDirs(env: Env, io: WtSettingsIo): Promise<LocalApp
 	// WSL appends the Windows user's PATH, which names their own profile: the
 	// reliable account when the Linux and Windows user names differ.
 	const fromPath = new Set<string>();
-	for (const entry of (env.PATH ?? "").split(":")) {
+	each((env.PATH ?? "").split(":"), entry => {
 		const match = PATH_LOCAL_APPDATA_RE.exec(entry);
 		if (match !== null) fromPath.add(match[1]);
-	}
+	});
 	if (fromPath.size > 0) return { dirs: [...fromPath], guessed: false };
 	const users = path.posix.join(await driveMount("C", io), "Users");
 	let names: string[];
@@ -288,11 +296,11 @@ export async function windowsTerminalCellAspect(
 		);
 		const parsed: ParsedSettings[] = [];
 		const accounts = new Set<string>();
-		for (const entry of read) {
-			if (entry.parsed === null) continue;
+		each(read, entry => {
+			if (entry.parsed === null) return;
 			parsed.push(entry.parsed);
 			accounts.add(entry.local);
-		}
+		});
 		if (parsed.length === 0) return null;
 		if (guessed && accounts.size > 1) {
 			logger.debug("pi-tui: Windows Terminal settings found under several Windows accounts; ignoring them", {

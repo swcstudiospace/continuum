@@ -4,6 +4,7 @@
  * `ESC ] 877 ; tsp ; … BEL|ST` framing. The body stays encoded.
  */
 import { TSP_APC_ID } from "@oh-my-pi/pi-wire";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface TspMessage {
 	readonly verb: string;
@@ -35,13 +36,18 @@ export function parseTspMessage(seq: string): TspMessage | null {
 	const params: Record<string, string> = {};
 	let rest = verbEnd < 0 ? "" : inner.slice(verbEnd + 1);
 	// `key=value` segments precede the body; the body is whatever follows the last of them.
-	for (;;) {
-		const semi = rest.indexOf(";");
-		if (semi < 0) break;
-		const segment = /^([A-Za-z_][\w-]*)=([^;]*)$/.exec(rest.slice(0, semi));
-		if (!segment) break;
-		params[segment[1]!] = segment[2]!;
-		rest = rest.slice(semi + 1);
+	{
+		const spin = (budget: number): Break | undefined => {
+			const semi = rest.indexOf(";");
+			if (semi < 0) return BREAK;
+			const segment = /^([A-Za-z_][\w-]*)=([^;]*)$/.exec(rest.slice(0, semi));
+			if (!segment) return BREAK;
+			params[segment[1]!] = segment[2]!;
+			rest = rest.slice(semi + 1);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return { verb, params, body: rest };
 }

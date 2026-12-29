@@ -9,6 +9,7 @@ import { widgetKeyMatches, widgetKeys } from "./keymap";
 import { type PaintEnvironment, paintNode } from "./paint";
 import { plainTranscriptText, styleTranscriptCells, transcriptLine } from "./transcript-cells";
 import { type WidgetContext, widgetFor } from "./widgets";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface Anchor {
 	readonly node: UiNode;
@@ -124,15 +125,23 @@ export class TranscriptSearch {
 	/** Reuse immutable painted blocks: on a caret blink, only their identities and separators are checked. */
 	#index(nodes: readonly UiNode[], rowsAt: (i: number) => readonly string[], sizeAt: (i: number) => number): boolean {
 		let changed = nodes !== this.#nodes;
-		for (let i = 0; i < nodes.length; i++) {
-			const rows = rowsAt(i);
-			const lead = sizeAt(i) - rows.length;
-			if (rows !== this.#blocks[i]?.rows) {
-				this.#blocks[i] = { rows, plain: rows.map(plainTranscriptText) };
-				changed = true;
-			}
-			if (this.#leads[i] !== lead) changed = true;
-			this.#leads[i] = lead;
+		{
+			let i = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i < nodes.length)) return BREAK;
+				const rows = rowsAt(i);
+				const lead = sizeAt(i) - rows.length;
+				if (rows !== this.#blocks[i]?.rows) {
+					this.#blocks[i] = { rows, plain: rows.map(plainTranscriptText) };
+					changed = true;
+				}
+				if (this.#leads[i] !== lead) changed = true;
+				this.#leads[i] = lead;
+
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		if (!changed) return false;
 		this.#blocks.length = this.#leads.length = nodes.length;
@@ -141,17 +150,39 @@ export class TranscriptSearch {
 		this.#source = [];
 		const lines: string[] = [];
 		let offset = 0;
-		for (let i = 0; i < nodes.length; i++) {
-			const node = nodes[i]!;
-			const { rows, plain } = this.#blocks[i]!;
-			const lead = this.#leads[i]!;
-			this.#base.set(node, lines.length);
-			for (let row = 0; row < lead + rows.length; row++) {
-				const text = row < lead ? "" : plain[row - lead]!;
-				lines.push(text);
-				this.#source.push({ node, row, start: offset, length: text.length });
-				offset += text.length + 1;
-			}
+		{
+			let cursor = 0;
+			const spin3 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < nodes.length)) return BREAK;
+				const node = nodes[i]!;
+				const { rows, plain } = this.#blocks[i]!;
+				const lead = this.#leads[i]!;
+				this.#base.set(node, lines.length);
+				{
+					let cursor2 = 0;
+					const spin2 = (row: number, budget3: number): Break | undefined => {
+						if (!(row < lead + rows.length)) return BREAK;
+						const text = row < lead ? "" : plain[row - lead]!;
+						lines.push(text);
+						this.#source.push({ node, row, start: offset, length: text.length });
+						offset += text.length + 1;
+
+						if (budget3 === 0) {
+							cursor2 = row + 1;
+							return;
+						}
+						return spin2(row + 1, budget3 - 1);
+					};
+					unfold(() => spin2(cursor2, 64));
+				}
+
+				if (budget2 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget2 - 1);
+			};
+			unfold(() => spin3(cursor, 64));
 		}
 		this.#corpus = lines.join("\n");
 		return true;
@@ -170,24 +201,38 @@ export class TranscriptSearch {
 			"giu",
 		);
 		let row = 0;
-		for (const match of this.#corpus.matchAll(expression)) {
+		each(this.#corpus.matchAll(expression), match => {
 			const from = match.index;
 			const to = from + match[0].length;
-			while (row + 1 < this.#source.length && this.#source[row + 1]!.start <= from) row++;
+			{
+				const spin4 = (budget4: number): Break | undefined => {
+					if (!(row + 1 < this.#source.length && this.#source[row + 1]!.start <= from)) return BREAK;
+					row++;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				};
+				unfold(() => spin4(64));
+			}
 			const first = row;
-			for (; row < this.#source.length; row++) {
-				const line = this.#source[row]!;
-				const start = Math.max(from - line.start, 0);
-				const end = Math.min(to - line.start, line.length);
-				if (end > start) {
-					let marks = this.#marks.get(row);
-					if (!marks) this.#marks.set(row, (marks = []));
-					marks.push({ from: start, to: end, match: this.#matches.length });
-				}
-				if (line.start + line.length >= to) break;
+			{
+				const spin5 = (budget5: number): Break | undefined => {
+					if (!(row < this.#source.length)) return BREAK;
+					const line = this.#source[row]!;
+					const start = Math.max(from - line.start, 0);
+					const end = Math.min(to - line.start, line.length);
+					if (end > start) {
+						let marks = this.#marks.get(row);
+						if (!marks) this.#marks.set(row, (marks = []));
+						marks.push({ from: start, to: end, match: this.#matches.length });
+					}
+					if (line.start + line.length >= to) return BREAK;
+
+					row++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				};
+				unfold(() => spin5(64));
 			}
 			this.#matches.push({ first, last: row, col: from - this.#source[first]!.start });
-		}
+		});
 	}
 
 	get selectedAnchor(): Anchor | undefined {
@@ -243,15 +288,29 @@ export class TranscriptSearch {
 		const { cells } = transcriptLine(raw);
 		let cell = 0;
 		let out = raw;
-		for (const mark of marks) {
-			while (cell < cells.length && cells[cell]!.end <= mark.from) cell++;
+		firstKernel(marks, mark => {
+			{
+				const spin6 = (budget6: number): Break | undefined => {
+					if (!(cell < cells.length && cells[cell]!.end <= mark.from)) return BREAK;
+					cell++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				};
+				unfold(() => spin6(64));
+			}
 			const first = cells[cell];
-			if (!first) break;
+			if (!first) return BREAK;
 			let last = first;
-			while (cell + 1 < cells.length && cells[cell + 1]!.start < mark.to) last = cells[++cell]!;
+			{
+				const spin7 = (budget7: number): Break | undefined => {
+					if (!(cell + 1 < cells.length && cells[cell + 1]!.start < mark.to)) return BREAK;
+					last = cells[++cell]!;
+					return budget7 === 0 ? undefined : spin7(budget7 - 1);
+				};
+				unfold(() => spin7(64));
+			}
 			const style = mark.match === this.#selected ? currentMatch : otherMatch;
 			out = styleTranscriptCells(out, first.col, last.col + last.width, style);
-		}
+		});
 		return out;
 	}
 

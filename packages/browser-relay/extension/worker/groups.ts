@@ -3,6 +3,8 @@
  */
 
 /** Title of the relay's omp tab group; mirrored to session storage so a restarted service worker can still dissolve it. */
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+
 let relayGroupTitle: string | null = null;
 
 /**
@@ -37,17 +39,18 @@ async function loadRelayGroupTitle(): Promise<string | null> {
  */
 async function groupableByWindow(tabIds: number[]): Promise<Map<number, [number, ...number[]]>> {
 	const byWindow = new Map<number, [number, ...number[]]>();
-	for (const tabId of tabIds) {
+	await eachAsync(tabIds, async (tabId) => {
 		try {
 			const tab = await chrome.tabs.get(tabId);
-			if (tab.pinned || tab.id === undefined) continue;
+			if (tab.pinned || tab.id === undefined) return;
 			const bucket = byWindow.get(tab.windowId);
 			if (bucket) bucket.push(tab.id);
 			else if ((await chrome.windows.get(tab.windowId)).type === "normal") byWindow.set(tab.windowId, [tab.id]);
 		} catch {
 			// Tab or window already closed.
 		}
-	}
+	
+});
 	return byWindow;
 }
 
@@ -68,24 +71,27 @@ export async function groupRelayTabs(
 	relayGroupTitle = title;
 	void chrome.storage.session.set({ ompGroupTitle: title });
 	const grouped: Record<string, number> = {};
-	for (const [windowId, ids] of await groupableByWindow(tabIds)) {
+	await eachAsync(await groupableByWindow(tabIds), async ([windowId, ids]) => {
 		const existing = await chrome.tabGroups.query({ title, windowId });
 		let groupId: number;
 		if (existing[0]) {
 			groupId = existing[0].id;
 			// Heal duplicate same-title groups left behind by older races.
-			for (const dupe of existing.slice(1)) {
+			await eachAsync(existing.slice(1), async (dupe) => {
 				const dupeTabs = await chrome.tabs.query({ groupId: dupe.id });
 				const dupeIds = dupeTabs.map(tab => tab.id).filter(id => id !== undefined);
 				if (isNonEmpty(dupeIds)) await chrome.tabs.group({ tabIds: dupeIds, groupId });
-			}
+			
+});
 			await chrome.tabs.group({ tabIds: ids, groupId });
 		} else {
 			groupId = await chrome.tabs.group({ tabIds: ids, createProperties: { windowId } });
 		}
 		await chrome.tabGroups.update(groupId, { title, color });
-		for (const id of ids) grouped[String(id)] = groupId;
-	}
+		each(ids, (id) => { grouped[String(id)] = groupId;
+});
+	
+});
 	return { grouped };
 }
 
@@ -94,11 +100,12 @@ export async function restoreRelayGroups(): Promise<void> {
 	const title = await loadRelayGroupTitle();
 	if (!title) return;
 	const groups = await chrome.tabGroups.query({ title }).catch(() => []);
-	for (const group of groups) {
+	await eachAsync(groups, async (group) => {
 		const tabs = await chrome.tabs.query({ groupId: group.id }).catch(() => []);
 		const ids = tabs.map(tab => tab.id).filter(id => id !== undefined);
 		if (isNonEmpty(ids)) await chrome.tabs.ungroup(ids).catch(() => {});
-	}
+	
+});
 }
 
 /**

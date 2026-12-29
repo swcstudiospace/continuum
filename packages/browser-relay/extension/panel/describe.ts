@@ -7,6 +7,7 @@ import { INTENT_FIELD, toolIntentLabel } from "@oh-my-pi/pi-wire";
 import { patchInputPaths } from "@oh-my-pi/pi-utils/edit-input-paths";
 import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
 import { hostOf } from "./tab-context";
+import { type Break, type Returned, BREAK, each, first as firstKernel, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Which glyph a step row shows. */
 export type StepIcon =
@@ -59,10 +60,14 @@ function basename(path: string): string {
 }
 
 function field(args: Record<string, unknown>, ...keys: string[]): string | null {
-	for (const key of keys) {
+	{
+const walked = firstKernel(keys, (key): Returned<string | null> | undefined => {
 		const value = args[key];
-		if (typeof value === "string" && value.trim() !== "") return value;
-	}
+		if (typeof value === "string" && value.trim() !== "") return returning(value);
+	
+});
+if (walked) return walked.value;
+}
 	return null;
 }
 
@@ -118,17 +123,31 @@ const ACTION =
 function argsSource(code: string, from: number): string {
 	let depth = 1;
 	let quote: string | null = null;
-	for (let i = from; i < code.length; i++) {
+	{
+let i = from;
+const spin = (budget: number): Returned<string> | Break | undefined => {
+if (!(i < code.length)) return BREAK;
 		const ch = code[i];
 		if (quote !== null) {
 			if (ch === "\\") i++;
 			else if (ch === quote) quote = null;
-			continue;
+			{
+i++;
+return budget === 0 ? undefined : spin(budget - 1);
+}
 		}
 		if (ch === '"' || ch === "'" || ch === "`") quote = ch;
 		else if (ch === "(") depth++;
-		else if (ch === ")" && --depth === 0) return code.slice(from, i);
-	}
+		else if (ch === ")" && --depth === 0) return returning(code.slice(from, i));
+	
+i++;
+return budget === 0 ? undefined : spin(budget - 1);
+};
+{
+const walked1 = unfold(() => spin(64));
+if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+}
+}
 	return code.slice(from);
 }
 
@@ -136,7 +155,7 @@ function browserCalls(code: string): BrowserCall[] {
 	// Only code that talks to a tab: `browser.open`, `tab.…`, `page.…`.
 	if (!/\b(?:browser|tab|page)\b/.test(code)) return [];
 	const calls: BrowserCall[] = [];
-	for (const match of code.matchAll(CALL)) {
+	each(code.matchAll(CALL), (match) => {
 		const method = match[2];
 		const before = code.slice(Math.max(0, match.index - 24), match.index);
 		// `text`, `run`, `open`, `close`, `type` are common words; require a tab-ish receiver for the ambiguous ones.
@@ -145,19 +164,20 @@ function browserCalls(code: string): BrowserCall[] {
 			!/\bbrowser\s*$/.test(before) &&
 			!/\b(?:tab|page)\w*\s*$/.test(before)
 		)
-			continue;
+			return;
 		if (
 			match[1] === undefined &&
 			(method === "text" || method === "run" || method === "type" || method === "select" || method === "check") &&
 			!/(?:\btab\w*|\bpage\w*|\bframe\w*|\))\s*$/i.test(before)
 		)
-			continue;
+			return;
 		calls.push({
 			method,
 			args: argsSource(code, match.index + match[0].length),
 			handle: match[1] === undefined ? null : match[1].replace(/^["'`]|["'`]$/g, ""),
 		});
-	}
+	
+});
 	return calls;
 }
 
@@ -165,17 +185,34 @@ function browserCalls(code: string): BrowserCall[] {
 function literalArg(args: string, index = 0): string | null {
 	let position = 0;
 	let depth = 0;
-	for (let i = 0; i < args.length; i++) {
+	{
+let i = 0;
+const spin3 = (budget2: number): Returned<string | null> | Break | undefined => {
+if (!(i < args.length)) return BREAK;
 		const ch = args[i];
 		if (ch === '"' || ch === "'" || ch === "`") {
 			let end = i + 1;
-			while (end < args.length && args[end] !== ch) end += args[end] === "\\" ? 2 : 1;
-			if (depth === 0 && position === index) return args.slice(i + 1, end).replace(/\\(.)/g, "$1");
+			{
+const spin2 = (budget3: number): Break | undefined => {
+if (!(end < args.length && args[end] !== ch)) return BREAK; end += args[end] === "\\" ? 2 : 1;
+return budget3 === 0 ? undefined : spin2(budget3 - 1);
+};
+unfold(() => spin2(64));
+}
+			if (depth === 0 && position === index) return returning(args.slice(i + 1, end).replace(/\\(.)/g, "$1"));
 			i = end;
 		} else if (ch === "(" || ch === "[" || ch === "{") depth++;
 		else if (ch === ")" || ch === "]" || ch === "}") depth--;
 		else if (ch === "," && depth === 0) position++;
-	}
+	
+i++;
+return budget2 === 0 ? undefined : spin3(budget2 - 1);
+};
+{
+const walked2 = unfold(() => spin3(64));
+if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+}
+}
 	return null;
 }
 

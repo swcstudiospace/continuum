@@ -1,3 +1,5 @@
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 interface TeachElement {
 	readonly localName: string;
 	readonly id: string;
@@ -137,7 +139,10 @@ export function selectorFor(
 	};
 	let tail = "";
 	let fallback: string | undefined;
-	for (let node: TeachElement | null = element; node; node = node.parentElement) {
+	{
+let node: TeachElement | null = element;
+const spin3 = (budget: number): Returned<string | undefined> | Break | undefined => {
+if (!node) return BREAK;
 		let selector: string | undefined;
 		if (node.id) {
 			const id = `#${escape(node.id)}`;
@@ -145,29 +150,54 @@ export function selectorFor(
 		}
 		const tag = escape(node.localName);
 		if (!selector) {
-			for (const attr of SELECTOR_ATTRIBUTES) {
-				const value = node.getAttribute(attr);
-				if (!value) continue;
+			first(SELECTOR_ATTRIBUTES, (attr) => {
+				const value = node!.getAttribute(attr);
+				if (!value) return;
 				const byAttribute = `${tag}[${attr}="${escape(value)}"]`;
-				if (unique(byAttribute, node)) {
+				if (unique(byAttribute, node!)) {
 					selector = byAttribute;
-					break;
+					return BREAK;
 				}
-			}
+			
+});
 		}
-		if (selector) return selector + tail;
+		if (selector) return returning(selector + tail);
 		let index = 1;
 		let repeated = false;
-		for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+		{
+let sibling = node.previousElementSibling;
+const spin = (budget2: number): Break | undefined => {
+if (!sibling) return BREAK;
 			++index;
-			repeated ||= sibling.localName === node.localName;
-		}
-		for (let sibling = node.nextElementSibling; sibling && !repeated; sibling = sibling.nextElementSibling) {
-			repeated = sibling.localName === node.localName;
-		}
+			repeated ||= sibling.localName === node!.localName;
+		
+sibling = sibling.previousElementSibling;
+return budget2 === 0 ? undefined : spin(budget2 - 1);
+};
+unfold(() => spin(64));
+}
+		{
+let sibling = node.nextElementSibling;
+const spin2 = (budget3: number): Break | undefined => {
+if (!(sibling && !repeated)) return BREAK;
+			repeated = sibling.localName === node!.localName;
+		
+sibling = sibling.nextElementSibling;
+return budget3 === 0 ? undefined : spin2(budget3 - 1);
+};
+unfold(() => spin2(64));
+}
 		const part = repeated ? `${tag}:nth-child(${index})` : tag;
 		if (fallback === undefined && unique(part + tail, element)) fallback = part + tail;
 		tail = ` > ${part}${tail}`;
-	}
+	
+node = node.parentElement;
+return budget === 0 ? undefined : spin3(budget - 1);
+};
+{
+const walked = unfold(() => spin3(64));
+if (walked !== undefined && walked !== BREAK) return walked.value;
+}
+}
 	return fallback;
 }

@@ -7,6 +7,7 @@
  * so the samples taken during a block name the code that caused it.
  */
 import { profile, type SamplingProfileStackTraces, samplingProfilerStackTraces, startSamplingProfiler } from "bun:jsc";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // Exported by bun:jsc at runtime but not yet declared by bun-types.
 declare module "bun:jsc" {
@@ -89,8 +90,11 @@ const SAMPLE_INTERVAL_US = 10_000;
 export function createJscLoopSampler(): LoopSampler | null {
 	const env = Bun.env.PI_LOOP_SAMPLER;
 	if (env === "0" || env === "false") return null;
-	for (const arg of process.execArgv) {
-		if (arg.startsWith("--cpu-prof")) return null;
+	{
+		const walked = first(process.execArgv, (arg): Returned<LoopSampler | null> | undefined => {
+			if (arg.startsWith("--cpu-prof")) return returning(null);
+		});
+		if (walked) return walked.value;
 	}
 	let running = false;
 	return {
@@ -154,12 +158,12 @@ function shortenPath(url: string): string {
 function hottestLine(stat: FrameStat): number {
 	let line = stat.frame.line;
 	let best = 0;
-	for (const [candidate, count] of stat.lines) {
+	each(stat.lines, ([candidate, count]) => {
 		if (count > best) {
 			best = count;
 			line = candidate;
 		}
-	}
+	});
 	return line;
 }
 
@@ -183,53 +187,81 @@ export function summarizeBlock(samples: readonly LoopSample[], blockedMs: number
 	const stats = new Map<string, Map<string, FrameStat>>();
 	const seen = new Set<FrameStat>();
 	let windowSize = 0;
-	for (let i = samples.length - 1; i >= 0; i--) {
-		const sample = samples[i]!;
-		if (sample.atMs < windowStart) break;
-		windowSize++;
-		seen.clear();
-		const frames = sample.frames;
-		let cause: FrameStat | undefined;
-		let fallback: FrameStat | undefined;
-		for (let j = 0; j < frames.length; j++) {
-			const frame = frames[j]!;
-			let byName = stats.get(frame.url);
-			if (!byName) {
-				byName = new Map();
-				stats.set(frame.url, byName);
+	{
+		let cursor = samples.length - 1;
+		const spin2 = (i: number, budget: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const sample = samples[i]!;
+			if (sample.atMs < windowStart) return BREAK;
+			windowSize++;
+			seen.clear();
+			const frames = sample.frames;
+			let cause: FrameStat | undefined;
+			let fallback: FrameStat | undefined;
+			{
+				let cursor2 = 0;
+				const spin = (j: number, budget2: number): Break | undefined => {
+					if (!(j < frames.length)) return BREAK;
+					const frame = frames[j]!;
+					let byName = stats.get(frame.url);
+					if (!byName) {
+						byName = new Map();
+						stats.set(frame.url, byName);
+					}
+					let stat = byName.get(frame.name);
+					if (!stat) {
+						stat = { frame, presence: 0, innermost: 0, depthSum: 0, lines: new Map() };
+						byName.set(frame.name, stat);
+					}
+					if (!cause && !isNativeFrame(frame)) cause = stat;
+					if (!fallback && frame.name !== "") fallback = stat;
+					// Recursion: a function counts once per sample, at its innermost occurrence.
+					if (seen.has(stat)) {
+						if (budget2 === 0) {
+							cursor2 = j + 1;
+							return;
+						}
+						return spin(j + 1, budget2 - 1);
+					}
+					seen.add(stat);
+					stat.presence++;
+					stat.depthSum += frames.length - 1 - j;
+					stat.lines.set(frame.line, (stat.lines.get(frame.line) ?? 0) + 1);
+
+					if (budget2 === 0) {
+						cursor2 = j + 1;
+						return;
+					}
+					return spin(j + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
 			}
-			let stat = byName.get(frame.name);
-			if (!stat) {
-				stat = { frame, presence: 0, innermost: 0, depthSum: 0, lines: new Map() };
-				byName.set(frame.name, stat);
+			const chosen = cause ?? fallback;
+			if (chosen) chosen.innermost++;
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
 			}
-			if (!cause && !isNativeFrame(frame)) cause = stat;
-			if (!fallback && frame.name !== "") fallback = stat;
-			// Recursion: a function counts once per sample, at its innermost occurrence.
-			if (seen.has(stat)) continue;
-			seen.add(stat);
-			stat.presence++;
-			stat.depthSum += frames.length - 1 - j;
-			stat.lines.set(frame.line, (stat.lines.get(frame.line) ?? 0) + 1);
-		}
-		const chosen = cause ?? fallback;
-		if (chosen) chosen.innermost++;
+			return spin2(i - 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 
 	let cause: FrameStat | undefined;
-	for (const byName of stats.values()) {
-		for (const stat of byName.values()) {
+	each(stats.values(), byName => {
+		each(byName.values(), stat => {
 			if (stat.innermost > (cause?.innermost ?? 0)) cause = stat;
-		}
-	}
+		});
+	});
 	if (!cause) return undefined;
 
 	const callers: FrameStat[] = [];
-	for (const byName of stats.values()) {
-		for (const stat of byName.values()) {
+	each(stats.values(), byName => {
+		each(byName.values(), stat => {
 			if (stat !== cause && !isNativeFrame(stat.frame) && stat.presence * 2 >= windowSize) callers.push(stat);
-		}
-	}
+		});
+	});
 	callers.sort((a, b) => a.depthSum / a.presence - b.depthSum / b.presence);
 	// Keep the entry point plus the callers nearest the cause: the entry says
 	// which subsystem ran, the inner callers say what it was doing.

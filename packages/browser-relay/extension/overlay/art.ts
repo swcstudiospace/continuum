@@ -5,6 +5,7 @@
  */
 import type { OverlayAppearance } from "../messages";
 import art from "./cursor-art.generated.json" with { type: "json" };
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const ART = art;
 
@@ -118,13 +119,15 @@ export const GRIP_HEIGHT = 26 + 4 * GRIP_STRIDE;
 /** Light the rim pixels Grip has closed over and not yet let go of, in every pose. */
 export function paintGrip(ctx: CanvasRenderingContext2D, mid: readonly string[], closed: number, live: number): void {
 	ctx.clearRect(0, 0, GRIP_WIDTH, GRIP_HEIGHT);
-	for (const [pose, rim] of (ART.grip as RimPixel[][]).entries()) {
-		for (const [x, y, close, grain, shade] of rim) {
-			if (close > closed || grain >= live) continue;
+	each((ART.grip as RimPixel[][]).entries(), ([pose, rim]) => {
+		each(rim, ([x, y, close, grain, shade]) => {
+			if (close > closed || grain >= live) return;
 			ctx.fillStyle = mid[shade]!;
 			ctx.fillRect(x + 2, pose * GRIP_STRIDE + y + 2, 1, 1);
-		}
-	}
+		
+});
+	
+});
 }
 
 /** The same three keycaps for all keyboard input. The struck cap never encodes the actual key. */
@@ -147,9 +150,12 @@ export function signalPainter(appearance: OverlayAppearance) {
 		if (!resize) ctx.clearRect(0, 0, width, height);
 
 		// Paint all outlines first so neighbouring cells can't cover each other's faces.
-		for (const edge of [1, 0]) {
+		each([1, 0], (edge) => {
 			if (keys) {
-				for (let i = 0; i < 3; i++) {
+				{
+let cursor = 0;
+const spin = (i: number, budget: number): Break | undefined => {
+if (!(i < 3)) return BREAK;
 					const x = 1 + 6 * i;
 					const y = i === strike ? 2 : 1;
 					ctx.fillStyle = edge ? OUTLINE : heat(i / 2);
@@ -158,22 +164,42 @@ export function signalPainter(appearance: OverlayAppearance) {
 						ctx.fillStyle = paper;
 						ctx.fillRect(x, y, 4, 4);
 					}
-				}
+				
+if (budget === 0) {
+cursor = i + 1;
+return;
+}
+return spin(i + 1, budget - 1);
+};
+unfold(() => spin(cursor, 64));
+}
 			} else {
 				// A wheel report has no direction. Kick both chevrons out together.
 				const inset = strike === null ? 2 : 1;
 				const side = 1 + 2 * edge;
-				for (let x = 0; x < 7; x++) {
+				{
+let cursor2 = 0;
+const spin2 = (x: number, budget2: number): Break | undefined => {
+if (!(x < 7)) return BREAK;
 					const y = inset + Math.abs(x - 3);
 					const length = x === 0 || x === 6 ? side : side + 1;
 					ctx.fillStyle = edge ? OUTLINE : strike === null ? paper : heat(x / 6);
 					ctx.fillRect(2 + x - edge, y - edge, side, length);
 					ctx.fillStyle = edge ? OUTLINE : strike === null ? paper : heat(1 - x / 6);
 					ctx.fillRect(2 + x - edge, 15 - y + edge - length, side, length);
-				}
+				
+if (budget2 === 0) {
+cursor2 = x + 1;
+return;
+}
+return spin2(x + 1, budget2 - 1);
+};
+unfold(() => spin2(cursor2, 64));
+}
 				ctx.fillStyle = edge ? OUTLINE : center;
 				ctx.fillRect(4 - edge, 7 - edge, 3 + 2 * edge, side);
 			}
-		}
+		
+});
 	};
 }

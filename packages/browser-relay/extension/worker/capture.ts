@@ -5,6 +5,7 @@
 import type { ImageContent } from "@oh-my-pi/pi-wire";
 import type { Capture, PickResult, Rect, Size } from "../messages";
 import { overlay } from "./overlay-host";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A PNG with its pixel size. */
 export interface Png {
@@ -16,9 +17,20 @@ export interface Png {
 /** Base64 of `bytes`, in slices small enough for `String.fromCharCode`'s argument limit. */
 function toBase64(bytes: Uint8Array): string {
 	let binary = "";
-	for (let start = 0; start < bytes.length; start += 0x8000) {
+	{
+let cursor = 0;
+const spin = (start: number, budget: number): Break | undefined => {
+if (!(start < bytes.length)) return BREAK;
 		binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
-	}
+	
+if (budget === 0) {
+cursor = start + 0x8000;
+return;
+}
+return spin(start + 0x8000, budget - 1);
+};
+unfold(() => spin(cursor, 64));
+}
 	return btoa(binary);
 }
 

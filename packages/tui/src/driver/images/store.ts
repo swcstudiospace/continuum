@@ -60,6 +60,16 @@ import {
 	kittyVirtualPlace,
 } from "./kitty";
 import { type SixelEncoder, sixelBackground } from "./sixel";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Images drawn at once unless configured otherwise. */
 export const DEFAULT_IMAGE_BUDGET = 8;
@@ -314,18 +324,35 @@ export class TerminalImages {
 		const budget = this.#capabilities().images === "iterm" ? 0 : this.#budget;
 		let changed = false;
 		batch(() => {
-			for (let index = 0; index < referenced.length; index++) {
-				const entry = referenced[index]!;
-				const live = budget <= 0 || index < budget;
-				if (entry.live.peek() === live) continue;
-				entry.live.set(live);
-				changed = true;
+			{
+				let cursor = 0;
+				const spin = (index: number, budget2: number): Break | undefined => {
+					if (!(index < referenced.length)) return BREAK;
+					const entry = referenced[index]!;
+					const live = budget <= 0 || index < budget;
+					if (entry.live.peek() === live) {
+						if (budget2 === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget2 - 1);
+					}
+					entry.live.set(live);
+					changed = true;
+
+					if (budget2 === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 		});
 		const multiplexer = this.#capabilities().multiplexer;
-		for (const entry of referenced) {
+		each(referenced, entry => {
 			if (!entry.live.peek() && entry.held.size > 0) this.#free(entry, multiplexer);
-		}
+		});
 		return changed;
 	}
 
@@ -348,32 +375,32 @@ export class TerminalImages {
 			const ordered = [...this.#entries.values()].sort((a, b) => a.seq - b.seq);
 			const drawn = kittyReferences(rows);
 			if (drawn.size > 0) {
-				for (const entry of ordered) {
+				each(ordered, entry => {
 					const placements = drawn.get(entry.id);
-					if (!placements || entry.refs === 0 || !entry.live.peek()) continue;
+					if (!placements || entry.refs === 0 || !entry.live.peek()) return;
 					const data = this.#kittyData(entry, false);
-					if (!data) continue;
+					if (!data) return;
 					if (!entry.held.has(screen)) {
 						uploads += this.#transmit(entry, data, multiplexer);
 						entry.held.add(screen);
 					}
 					const virtual = entry.virtual[screen];
-					for (const [box, slot] of entry.slots) {
-						if (virtual.has(slot) || !placements.has(slot + 1)) continue;
+					each(entry.slots, ([box, slot]) => {
+						if (virtual.has(slot) || !placements.has(slot + 1)) return;
 						const [columns, rows] = box.split("x").map(Number) as [number, number];
-						if (!kittyPlaceholdersFit(columns, rows)) continue;
+						if (!kittyPlaceholdersFit(columns, rows)) return;
 						commands += kittyVirtualPlace({ id: entry.id, placement: slot + 1, columns, rows }, multiplexer);
 						virtual.add(slot);
-					}
-				}
+					});
+				});
 			}
 			this.#trimResidents(ordered, multiplexer);
 			commands += this.#queued[screen];
 			this.#queued[screen] = "";
 		}
-		for (const [key, entry] of this.#entries) {
+		each(this.#entries, ([key, entry]) => {
 			if (entry.refs === 0 && entry.held.size === 0) this.#entries.delete(key);
-		}
+		});
 		// A delete may name an id transmitted again here (same key, new pixels): keep it first.
 		return deletes ? { uploads: "", commands: deletes + uploads + commands } : { uploads, commands };
 	}
@@ -381,10 +408,10 @@ export class TerminalImages {
 	/** The alternate screen was entered: its image store starts empty. */
 	enteredAlternate(): void {
 		this.#queued.alternate = "";
-		for (const entry of this.#entries.values()) {
+		each(this.#entries.values(), entry => {
 			entry.held.delete("alternate");
 			entry.virtual.alternate.clear();
-		}
+		});
 	}
 
 	/**
@@ -399,11 +426,11 @@ export class TerminalImages {
 		if (this.#capabilities().images !== "kitty") return;
 		const multiplexer = this.#capabilities().multiplexer;
 		let out = kittyDeleteAll(multiplexer);
-		for (const entry of this.#entries.values()) {
+		each(this.#entries.values(), entry => {
 			if (entry.held.has("main")) out += kittyDelete(entry.id, multiplexer);
 			entry.held.delete("main");
 			entry.virtual.main.clear();
-		}
+		});
 		this.#queued.main += out;
 	}
 
@@ -413,9 +440,9 @@ export class TerminalImages {
 	 */
 	reset(): void {
 		const multiplexer = this.#capabilities().multiplexer;
-		for (const entry of this.#entries.values()) {
+		each(this.#entries.values(), entry => {
 			if (entry.held.size > 0) this.#free(entry, multiplexer);
-		}
+		});
 	}
 
 	/**
@@ -432,7 +459,10 @@ export class TerminalImages {
 
 	/** Resolves once every SIXEL encode, PNG conversion and image file lookup started so far has finished. */
 	async whenEncoded(): Promise<void> {
-		while (this.#encoding.size > 0) await Promise.allSettled(this.#encoding);
+		await unfoldAsync(async () => {
+			if (!(this.#encoding.size > 0)) return BREAK;
+			await Promise.allSettled(this.#encoding);
+		});
 	}
 
 	/**
@@ -492,10 +522,17 @@ export class TerminalImages {
 
 	#allocateId(): number {
 		const used = new Set<number>();
-		for (const entry of this.#entries.values()) used.add(entry.id);
-		for (;;) {
-			const id = this.#idBase + (this.#idNext++ % ID_RANGE);
-			if (!used.has(id)) return id;
+		each(this.#entries.values(), entry => {
+			used.add(entry.id);
+		});
+		{
+			const spin2 = (budget3: number): Returned<number> | undefined => {
+				const id = this.#idBase + (this.#idNext++ % ID_RANGE);
+				if (!used.has(id)) return returning(id);
+
+				return budget3 === 0 ? undefined : spin2(budget3 - 1);
+			};
+			return unfold(() => spin2(64)).value;
 		}
 	}
 
@@ -532,7 +569,9 @@ export class TerminalImages {
 	}
 
 	#free(entry: Entry, multiplexer: TerminalCapabilities["multiplexer"]): void {
-		for (const screen of entry.held) this.#queued[screen] += kittyDelete(entry.id, multiplexer);
+		each(entry.held, screen => {
+			this.#queued[screen] += kittyDelete(entry.id, multiplexer);
+		});
 		entry.held.clear();
 		entry.virtual.main.clear();
 		entry.virtual.alternate.clear();
@@ -617,12 +656,14 @@ export class TerminalImages {
 	#trimResidents(ordered: readonly Entry[], multiplexer: TerminalCapabilities["multiplexer"]): void {
 		if (this.#budget <= 0) return;
 		let resident = 0;
-		for (const entry of ordered) if (entry.held.size > 0) resident++;
-		for (const entry of ordered) {
-			if (resident <= this.#budget) break;
-			if (entry.held.size === 0 || (entry.refs > 0 && entry.live.peek())) continue;
+		each(ordered, entry => {
+			if (entry.held.size > 0) resident++;
+		});
+		first(ordered, entry => {
+			if (resident <= this.#budget) return BREAK;
+			if (entry.held.size === 0 || (entry.refs > 0 && entry.live.peek())) return;
 			this.#free(entry, multiplexer);
 			resident--;
-		}
+		});
 	}
 }

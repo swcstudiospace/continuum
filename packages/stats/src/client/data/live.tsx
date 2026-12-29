@@ -11,6 +11,7 @@
 import { type ReactNode, useEffect, useSyncExternalStore } from "react";
 import * as api from "../api";
 import type { LiveStatus, LiveSyncStatus } from "../types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Ingest status shown by the chrome. */
 export interface LiveStatusView {
@@ -54,7 +55,9 @@ function subscribe(listener: () => void): () => void {
 }
 
 function emit(): void {
-	for (const listener of listeners) listener();
+	each(listeners, listener => {
+		listener();
+	});
 }
 
 function sameSync(a: LiveSyncStatus, b: LiveSyncStatus): boolean {

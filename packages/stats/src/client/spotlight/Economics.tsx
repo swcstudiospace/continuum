@@ -2,6 +2,7 @@ import { formatCompact, formatCost, formatInteger } from "../data/formatters";
 import type { SpotlightCutEconomics, SpotlightDashboardStats } from "../types";
 import { Card } from "../ui";
 import { foldTools, formatSignedCost, OTHER_TOOLS, toolIcon, toolsBySaving } from "./meta";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface EconomicsProps {
 	stats: SpotlightDashboardStats;
@@ -44,7 +45,7 @@ function otherCell(cells: readonly SpotlightCutEconomics[]): SpotlightCutEconomi
 		extraTurnsPer100Cuts: 0,
 		netUsdPer100Cuts: 0,
 	};
-	for (const cell of cells) {
+	each(cells, cell => {
 		sum.cuts += cell.cuts;
 		sum.savedTokens += cell.savedTokens;
 		sum.recoveredTokens += cell.recoveredTokens;
@@ -53,7 +54,7 @@ function otherCell(cells: readonly SpotlightCutEconomics[]): SpotlightCutEconomi
 		sum.recoveryUsd += cell.recoveryUsd;
 		sum.turnUsd += cell.turnUsd;
 		sum.netUsd += cell.netUsd;
-	}
+	});
 	if (sum.cuts > 0) {
 		sum.extraTurnsPer100Cuts = (sum.extraTurns * 100) / sum.cuts;
 		sum.netUsdPer100Cuts = (sum.netUsd * 100) / sum.cuts;
@@ -74,7 +75,9 @@ export function Economics({ stats, stale }: EconomicsProps) {
 	if (other) cells.set(OTHER_TOOLS, other);
 	const tools = rest.length > 0 ? [...listed, OTHER_TOOLS] : listed;
 	let maxAbs = 0;
-	for (const cell of cells.values()) if (cell.cuts > 0) maxAbs = Math.max(maxAbs, Math.abs(cell.netUsdPer100Cuts));
+	each(cells.values(), cell => {
+		if (cell.cuts > 0) maxAbs = Math.max(maxAbs, Math.abs(cell.netUsdPer100Cuts));
+	});
 
 	return (
 		<Card

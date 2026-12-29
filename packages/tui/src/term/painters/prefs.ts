@@ -45,6 +45,7 @@ import {
 import { styledText } from "./layout";
 import { keyCapsFor } from "./picker";
 import { type TabStripItem, tabBar } from "./tabs";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Role of the child previewing the status line (drawn under the Appearance rows). */
 export const PREFS_PREVIEW_ROLE = "omp.prefs.preview.status";
@@ -125,14 +126,31 @@ export function scrolled(
 		thumbEnd = thumbStart + size;
 	}
 	const out: string[] = [];
-	for (let row = 0; row < height; row++) {
-		const cut = truncate(rows[row] ?? "", content);
-		if (!bar) {
-			out.push(cut);
-			continue;
-		}
-		const glyph = row >= thumbStart && row < thumbEnd ? theme.fg("accent", "█") : theme.fg(track, "│");
-		out.push(`${cut}${spaces(content - visibleWidth(cut))}${glyph}`);
+	{
+		let cursor2 = 0;
+		const spin = (row: number, budget2: number): Break | undefined => {
+			if (!(row < height)) return BREAK;
+			const cut = truncate(rows[row] ?? "", content);
+			if (!bar) {
+				out.push(cut);
+				{
+					if (budget2 === 0) {
+						cursor2 = row + 1;
+						return;
+					}
+					return spin(row + 1, budget2 - 1);
+				}
+			}
+			const glyph = row >= thumbStart && row < thumbEnd ? theme.fg("accent", "█") : theme.fg(track, "│");
+			out.push(`${cut}${spaces(content - visibleWidth(cut))}${glyph}`);
+
+			if (budget2 === 0) {
+				cursor2 = row + 1;
+				return;
+			}
+			return spin(row + 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	return out;
 }
@@ -173,36 +191,49 @@ export function selectList(
 	let labelColumn = MENU_LABEL_COLUMN;
 	if (column) {
 		let widest = 0;
-		for (const option of options) widest = Math.max(widest, visibleWidth(singleLine(option.label)) + 2);
+		each(options, option => {
+			widest = Math.max(widest, visibleWidth(singleLine(option.label)) + 2);
+		});
 		labelColumn = Math.max(column.min, Math.min(column.max, widest));
 	}
 	const rows: string[] = [];
-	for (let i = first; i < first + budget && i < options.length; i++) {
-		const option = options[i]!;
-		const isSelected = i === selected;
-		const prefix = isSelected ? `${cursor} ` : spaces(visibleWidth(cursor) + 1);
-		const prefixWidth = visibleWidth(prefix);
-		const label = singleLine(option.label);
-		const detail = option.detail ? singleLine(option.detail) : "";
-		let row: string | undefined;
-		if (detail && rowWidth > 40) {
-			const columnWidth = Math.max(1, Math.min(labelColumn, rowWidth - prefixWidth - 4));
-			const shown = truncate(label, Math.max(1, columnWidth - 2), "");
-			const gap = spaces(Math.max(1, columnWidth - visibleWidth(shown)));
-			const room = rowWidth - (prefixWidth + visibleWidth(shown) + gap.length) - 2;
-			if (room > 10) {
-				const cut = truncate(detail, room, "");
-				row = isSelected
-					? theme.fg("accent", `${prefix}${shown}${gap}${cut}`)
-					: prefix + shown + theme.fg("muted", gap + cut);
+	{
+		let cursor3 = first;
+		const spin2 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < first + budget && i < options.length)) return BREAK;
+			const option = options[i]!;
+			const isSelected = i === selected;
+			const prefix = isSelected ? `${cursor} ` : spaces(visibleWidth(cursor) + 1);
+			const prefixWidth = visibleWidth(prefix);
+			const label = singleLine(option.label);
+			const detail = option.detail ? singleLine(option.detail) : "";
+			let row: string | undefined;
+			if (detail && rowWidth > 40) {
+				const columnWidth = Math.max(1, Math.min(labelColumn, rowWidth - prefixWidth - 4));
+				const shown = truncate(label, Math.max(1, columnWidth - 2), "");
+				const gap = spaces(Math.max(1, columnWidth - visibleWidth(shown)));
+				const room = rowWidth - (prefixWidth + visibleWidth(shown) + gap.length) - 2;
+				if (room > 10) {
+					const cut = truncate(detail, room, "");
+					row = isSelected
+						? theme.fg("accent", `${prefix}${shown}${gap}${cut}`)
+						: prefix + shown + theme.fg("muted", gap + cut);
+				}
 			}
-		}
-		if (row === undefined) {
-			const shown = truncate(label, rowWidth - prefixWidth - 2, "");
-			row = isSelected ? theme.fg("accent", `${prefix}${shown}`) : prefix + shown;
-		}
-		if (hover === i && !isSelected) row = theme.bg("selectedBg", row);
-		rows.push(row);
+			if (row === undefined) {
+				const shown = truncate(label, rowWidth - prefixWidth - 2, "");
+				row = isSelected ? theme.fg("accent", `${prefix}${shown}`) : prefix + shown;
+			}
+			if (hover === i && !isSelected) row = theme.bg("selectedBg", row);
+			rows.push(row);
+
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget3 - 1);
+		};
+		unfold(() => spin2(cursor3, 64));
 	}
 	const out = scrolled(theme, rows, options.length, first, width, rows.length, "muted");
 	if (overflow) out.push(theme.fg("muted", truncate("  Type to search", Math.max(1, width - 2), "")));
@@ -256,10 +287,29 @@ export function inputLine(text: string, cursor: number, width: number, prompt = 
 	let start = 0;
 	const widthOf = (from: number, to: number): number => {
 		let cells = 0;
-		for (let i = from; i < to; i++) cells += visibleWidth(graphemes[i]!.segment);
+		{
+			let cursor4 = from;
+			const spin3 = (i: number, budget4: number): Break | undefined => {
+				if (!(i < to)) return BREAK;
+				cells += visibleWidth(graphemes[i]!.segment);
+				if (budget4 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget4 - 1);
+			};
+			unfold(() => spin3(cursor4, 64));
+		}
 		return cells;
 	};
-	while (start < caret && widthOf(start, caret + 1) > room) start++;
+	{
+		const spin4 = (budget5: number): Break | undefined => {
+			if (!(start < caret && widthOf(start, caret + 1) > room)) return BREAK;
+			start++;
+			return budget5 === 0 ? undefined : spin4(budget5 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	const before = graphemes
 		.slice(start, caret)
 		.map(g => g.segment)
@@ -370,11 +420,11 @@ function itemRow(
 function labelColumn(items: readonly PrefsItem[], theme: Theme): number {
 	const warn = theme.symbols.symbol("status.warning");
 	let widest = 0;
-	for (const item of items) {
-		if (item.heading) continue;
+	each(items, item => {
+		if (item.heading) return;
 		const mark = item.row!.warning && warn ? ` ${warn}` : "";
 		widest = Math.max(widest, visibleWidth(item.label + mark));
-	}
+	});
 	return Math.min(30, widest);
 }
 
@@ -414,22 +464,40 @@ function settingsList(
 	const active = runs[runAt(runs, selected)];
 	const headingIndex = sectionFocus && active?.name ? active.first - 1 : -1;
 	const itemRows: string[] = [];
-	for (let i = start; i < start + height; i++) {
-		const item = items[i]!;
-		itemRows.push(
-			itemRow(theme, item, term, {
-				selected: i === selected && !sectionFocus,
-				labelWidth,
-				width: rowWidth,
-				dimmed: false,
-				headingCursor: i === headingIndex,
-				hovered: item.id === hover,
-			}),
-		);
-		geometry.hit.push(item.heading ? undefined : item.id);
+	{
+		let cursor5 = start;
+		const spin5 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < start + height)) return BREAK;
+			const item = items[i]!;
+			itemRows.push(
+				itemRow(theme, item, term, {
+					selected: i === selected && !sectionFocus,
+					labelWidth,
+					width: rowWidth,
+					dimmed: false,
+					headingCursor: i === headingIndex,
+					hovered: item.id === hover,
+				}),
+			);
+			geometry.hit.push(item.heading ? undefined : item.id);
+
+			if (budget6 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget6 - 1);
+		};
+		unfold(() => spin5(cursor5, 64));
 	}
 	rows.push(...scrolled(theme, itemRows, items.length, start, width, height));
-	while (rows.length < maxVisible) rows.push("");
+	{
+		const spin6 = (budget7: number): Break | undefined => {
+			if (!(rows.length < maxVisible)) return BREAK;
+			rows.push("");
+			return budget7 === 0 ? undefined : spin6(budget7 - 1);
+		};
+		unfold(() => spin6(64));
+	}
 	return geometry;
 }
 
@@ -446,7 +514,9 @@ function splitList(
 ): ListGeometry | null {
 	const names = runs.map(run => run.name || "Other");
 	let nameWidth = 0;
-	for (const name of names) nameWidth = Math.max(nameWidth, visibleWidth(name));
+	each(names, name => {
+		nameWidth = Math.max(nameWidth, visibleWidth(name));
+	});
 	const sidebar = term?.sidebar ?? Math.min(22, nameWidth) + 4;
 	const paneWidth = width - sidebar - 2;
 	if (paneWidth < 60) return null;
@@ -468,28 +538,56 @@ function splitList(
 	const rowWidth = Math.max(0, paneWidth - (items.length > height ? 1 : 0));
 	const itemRows: string[] = [];
 	const geometry: ListGeometry = { rows: [], hit: [], sidebarHit: [], sidebar };
-	for (let r = 0; r < height; r++) {
-		const index = start + r;
-		const item = items[index];
-		if (!item) break;
-		itemRows.push(
-			itemRow(theme, item, term, {
-				selected: index === selected && !sectionFocus,
-				labelWidth,
-				width: rowWidth,
-				dimmed: index < activeStart || index > active.last,
-				headingCursor: false,
-				hovered: item.id === hover,
-			}),
-		);
-		geometry.hit[r] = item.heading ? undefined : item.id;
+	{
+		let r = 0;
+		const spin7 = (budget8: number): Break | undefined => {
+			if (!(r < height)) return BREAK;
+			const index = start + r;
+			const item = items[index];
+			if (!item) return BREAK;
+			itemRows.push(
+				itemRow(theme, item, term, {
+					selected: index === selected && !sectionFocus,
+					labelWidth,
+					width: rowWidth,
+					dimmed: index < activeStart || index > active.last,
+					headingCursor: false,
+					hovered: item.id === hover,
+				}),
+			);
+			geometry.hit[r] = item.heading ? undefined : item.id;
+
+			r++;
+			return budget8 === 0 ? undefined : spin7(budget8 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	const pane = scrolled(theme, itemRows, items.length, start, paneWidth, height);
-	for (let i = 0; i < runs.length; i++) geometry.sidebarHit[i] = items[runs[i]!.first]?.id;
+	{
+		let i = 0;
+		const spin8 = (budget9: number): Break | undefined => {
+			if (!(i < runs.length)) return BREAK;
+			geometry.sidebarHit[i] = items[runs[i]!.first]?.id;
+			i++;
+			return budget9 === 0 ? undefined : spin8(budget9 - 1);
+		};
+		unfold(() => spin8(64));
+	}
 	const separator = theme.fg("dim", "│ ");
 	const total = Math.max(maxVisible, sideRows.length);
-	for (let i = 0; i < total; i++) {
-		geometry.rows.push(truncate((sideRows[i] ?? spaces(sidebar)) + separator + (pane[i] ?? ""), width));
+	{
+		let cursor6 = 0;
+		const spin9 = (i: number, budget10: number): Break | undefined => {
+			if (!(i < total)) return BREAK;
+			geometry.rows.push(truncate((sideRows[i] ?? spaces(sidebar)) + separator + (pane[i] ?? ""), width));
+
+			if (budget10 === 0) {
+				cursor6 = i + 1;
+				return;
+			}
+			return spin9(i + 1, budget10 - 1);
+		};
+		unfold(() => spin9(cursor6, 64));
 	}
 	return geometry;
 }
@@ -505,16 +603,27 @@ export function descriptionRows(
 	if (row) {
 		if (row.warning) {
 			const warn = theme.symbols.symbol("status.warning");
-			for (const line of wrap(`${warn ? `${warn} ` : ""}${row.warning}`, width - 4))
+			each(wrap(`${warn ? `${warn} ` : ""}${row.warning}`, width - 4), line => {
 				out.push(theme.fg("warning", `  ${line}`));
+			});
 		}
-		if (hint) for (const line of wrap(hint, width - 4)) out.push(theme.fg("dim", `  ${line}`));
+		if (hint)
+			each(wrap(hint, width - 4), line => {
+				out.push(theme.fg("dim", `  ${line}`));
+			});
 		if (out.length > 3) {
 			out.length = 3;
 			out[2] = truncate(`${out[2]}…`, width);
 		}
 	}
-	while (out.length < 3) out.push("");
+	{
+		const spin10 = (budget11: number): Break | undefined => {
+			if (!(out.length < 3)) return BREAK;
+			out.push("");
+			return budget11 === 0 ? undefined : spin10(budget11 - 1);
+		};
+		unfold(() => spin10(64));
+	}
 	return ["", ...out];
 }
 
@@ -677,17 +786,17 @@ function stripTabs(props: TspPrefsProps, theme: Theme): TabStripItem[] {
 	};
 	if (!isSearching(props)) return props.pages.map(page => tab(page));
 	const counts = new Map<string, number>();
-	for (const section of props.sections) {
-		if (!section.page) continue;
+	each(props.sections, section => {
+		if (!section.page) return;
 		counts.set(section.page, (counts.get(section.page) ?? 0) + section.rows.length);
-	}
+	});
 	const matched: TabStripItem[] = [];
-	for (const [id, count] of counts) {
+	each(counts, ([id, count]) => {
 		const page = props.pages.find(candidate => candidate.id === id);
-		if (!page) continue;
+		if (!page) return;
 		const icon = pageIcon(theme, page.icon);
 		matched.push(tab(page, ` (${count})`, `${icon} ${count}`));
-	}
+	});
 	const rest = props.pages.filter(page => !counts.has(page.id)).map(page => ({ ...tab(page), muted: true }));
 	return [...matched, ...rest];
 }
@@ -696,7 +805,9 @@ function stripTabs(props: TspPrefsProps, theme: Theme): TabStripItem[] {
 
 function searchBanner(theme: Theme, props: TspPrefsProps, cursor: number | undefined, width: number): string {
 	let count = 0;
-	for (const section of props.sections) count += section.rows.length;
+	each(props.sections, section => {
+		count += section.rows.length;
+	});
 	const icon = theme.symbols.icon("search");
 	const countText = count === 1 ? "1 match" : `${count} matches`;
 	const prefix = ` ${theme.fg("accent", icon)} `;
@@ -775,40 +886,87 @@ function paintWindow(node: UiNode, cx: PaintContext): Block {
 				control.k === "multi"
 					? control.options.map(option => option.value)
 					: menuOptions(control).map(o => o.value);
-			for (let i = 0; i < (editor.optionCount ?? 0); i++) {
-				const value = options[(editor.firstOption ?? 0) + i];
-				if (value === undefined) continue;
-				hits.push({
-					row: contentTop + editor.optionsAt + i,
-					col: 2,
-					width: inner,
-					height: 1,
-					node,
-					item: `opt:${value}`,
-				});
+			{
+				let cursor7 = 0;
+				const spin11 = (i: number, budget12: number): Break | undefined => {
+					if (!(i < (editor.optionCount ?? 0))) return BREAK;
+					const value = options[(editor.firstOption ?? 0) + i];
+					if (value === undefined) {
+						if (budget12 === 0) {
+							cursor7 = i + 1;
+							return;
+						}
+						return spin11(i + 1, budget12 - 1);
+					}
+					hits.push({
+						row: contentTop + editor.optionsAt! + i,
+						col: 2,
+						width: inner,
+						height: 1,
+						node,
+						item: `opt:${value}`,
+					});
+
+					if (budget12 === 0) {
+						cursor7 = i + 1;
+						return;
+					}
+					return spin11(i + 1, budget12 - 1);
+				};
+				unfold(() => spin11(cursor7, 64));
 			}
 		}
 	} else if (term?.body && !searching) {
 		const body = cx.paint(term.body, inner);
 		content = [...body.rows];
-		for (const hit of body.hits ?? []) hits.push({ ...hit, row: hit.row + contentTop, col: hit.col + 2 });
+		each(body.hits ?? [], hit => {
+			hits.push({ ...hit, row: hit.row + contentTop, col: hit.col + 2 });
+		});
 	} else {
 		const hover = nodeState(node, PREFS_HOVER, () => undefined as string | undefined)();
 		const list = settingsList(theme, props, term, items, selectedId, inner, maxVisible, hover);
 		content = list.rows;
 		hits.push({ row: contentTop, col: 2, width: inner, height: contentRows, node, item: "content" });
 		if (list.sidebar > 0) {
-			for (let i = 0; i < list.sidebarHit.length; i++) {
-				const id = list.sidebarHit[i];
-				if (id !== undefined)
-					hits.push({ row: contentTop + i, col: 2, width: list.sidebar, height: 1, node, item: `jump:${id}` });
+			{
+				let cursor8 = 0;
+				const spin12 = (i: number, budget13: number): Break | undefined => {
+					if (!(i < list.sidebarHit.length)) return BREAK;
+					const id = list.sidebarHit[i];
+					if (id !== undefined)
+						hits.push({ row: contentTop + i, col: 2, width: list.sidebar, height: 1, node, item: `jump:${id}` });
+
+					if (budget13 === 0) {
+						cursor8 = i + 1;
+						return;
+					}
+					return spin12(i + 1, budget13 - 1);
+				};
+				unfold(() => spin12(cursor8, 64));
 			}
 		}
-		for (let i = 0; i < list.hit.length; i++) {
-			const id = list.hit[i];
-			if (id === undefined) continue;
-			const left = list.sidebar > 0 ? list.sidebar : 0;
-			hits.push({ row: contentTop + i, col: 2 + left, width: inner - left, height: 1, node, item: `row:${id}` });
+		{
+			let cursor9 = 0;
+			const spin13 = (i: number, budget14: number): Break | undefined => {
+				if (!(i < list.hit.length)) return BREAK;
+				const id = list.hit[i];
+				if (id === undefined) {
+					if (budget14 === 0) {
+						cursor9 = i + 1;
+						return;
+					}
+					return spin13(i + 1, budget14 - 1);
+				}
+				const left = list.sidebar > 0 ? list.sidebar : 0;
+				hits.push({ row: contentTop + i, col: 2 + left, width: inner - left, height: 1, node, item: `row:${id}` });
+
+				if (budget14 === 0) {
+					cursor9 = i + 1;
+					return;
+				}
+				return spin13(i + 1, budget14 - 1);
+			};
+			unfold(() => spin13(cursor9, 64));
 		}
 		if (items.length > 0) {
 			const selectedItem = items.find(item => !item.heading && item.id === selectedId);
@@ -818,8 +976,10 @@ function paintWindow(node: UiNode, cx: PaintContext): Block {
 	}
 
 	const rows: string[] = [frameTop(theme, width, term?.title ?? props.title)];
-	for (const line of strip.rows) rows.push(frameRow(theme, line, width));
-	for (const zone of strip.zones)
+	each(strip.rows, line => {
+		rows.push(frameRow(theme, line, width));
+	});
+	each(strip.zones, zone => {
 		hits.push({
 			row: 1 + zone.row,
 			col: 2 + zone.start,
@@ -828,14 +988,29 @@ function paintWindow(node: UiNode, cx: PaintContext): Block {
 			node,
 			item: `tab:${zone.id}`,
 		});
+	});
 	rows.push(frameRule(theme, width, theme.symbols.box.teeRight, theme.symbols.box.teeLeft));
 	if (searching) {
 		const field = searchNode?.props();
 		const cursor = field && "cursor" in field && typeof field.cursor === "number" ? field.cursor : undefined;
 		rows.push(frameRow(theme, searchBanner(theme, props, cursor, inner), width));
 	}
-	for (let i = 0; i < contentRows; i++) rows.push(frameRow(theme, content[i] ?? "", width));
-	for (const line of previewRows) rows.push(frameRow(theme, line, width));
+	{
+		let cursor10 = 0;
+		const spin14 = (i: number, budget15: number): Break | undefined => {
+			if (!(i < contentRows)) return BREAK;
+			rows.push(frameRow(theme, content[i] ?? "", width));
+			if (budget15 === 0) {
+				cursor10 = i + 1;
+				return;
+			}
+			return spin14(i + 1, budget15 - 1);
+		};
+		unfold(() => spin14(cursor10, 64));
+	}
+	each(previewRows, line => {
+		rows.push(frameRow(theme, line, width));
+	});
 	rows.push(frameRule(theme, width, theme.symbols.box.teeRight, theme.symbols.box.teeLeft));
 	rows.push(frameRow(theme, theme.fg("dim", footerHint(theme, props, term, runs)), width));
 	rows.push(frameRule(theme, width, theme.symbols.box.bottomLeft, theme.symbols.box.bottomRight));

@@ -4,6 +4,7 @@
  */
 import { parseJsonStringArray } from "@oh-my-pi/pi-utils/json";
 import type { ToolResultImage, ToolResultLike } from "./types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -32,12 +33,15 @@ export function display(value: unknown): string {
 
 /** Replace `/Users/<x>` / `/home/<x>` prefix with `~` for display. */
 export function shortenPath(p: string): string {
-	for (const prefix of ["/Users/", "/home/"]) {
-		if (p.startsWith(prefix)) {
-			const rest = p.slice(prefix.length);
-			const slash = rest.indexOf("/");
-			return slash < 0 ? "~" : `~${rest.slice(slash)}`;
-		}
+	{
+		const walked = first(["/Users/", "/home/"], (prefix): Returned<string> | undefined => {
+			if (p.startsWith(prefix)) {
+				const rest = p.slice(prefix.length);
+				const slash = rest.indexOf("/");
+				return returning(slash < 0 ? "~" : `~${rest.slice(slash)}`);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return p;
 }
@@ -136,23 +140,23 @@ export function languageFromPath(filePath: string): string | null {
 export function resultTextOf(result: ToolResultLike | undefined): string {
 	if (!result) return "";
 	const parts: string[] = [];
-	for (const block of result.content) {
+	each(result.content, block => {
 		if (block.type === "text" && typeof (block as { text?: unknown }).text === "string") {
 			parts.push((block as { text: string }).text);
 		}
-	}
+	});
 	return parts.join("\n");
 }
 
 export function resultImagesOf(result: ToolResultLike | undefined): ToolResultImage[] {
 	if (!result) return [];
 	const images: ToolResultImage[] = [];
-	for (const block of result.content) {
+	each(result.content, block => {
 		const img = block as Partial<ToolResultImage>;
 		if (block.type === "image" && typeof img.data === "string" && typeof img.mimeType === "string") {
 			images.push(img as ToolResultImage);
 		}
-	}
+	});
 	return images;
 }
 

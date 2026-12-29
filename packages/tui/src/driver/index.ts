@@ -34,6 +34,7 @@ import { sendNotification, type TerminalNotification } from "./notify";
 import { createProcessInput, type ProcessInputOptions } from "./process";
 import { claimTerminal, releaseTerminal } from "./session";
 import { type Signal, signal } from "../reactive";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a hangup raised on a lost terminal may take to reach its handler before the process quits itself. */
 const HANGUP_GRACE_MS = 1000;
@@ -174,7 +175,9 @@ export function createTerminalDriver(
 	// one, and one unsubscribed before its turn is skipped. A key that opens a page (Esc Esc's
 	// rewind) starts that page's backend mid-dispatch; a live Set would hand it the same key.
 	const deliver = (event: InputEvent): void => {
-		for (const listener of Array.from(inputListeners)) if (inputListeners.has(listener)) listener(event);
+		each(Array.from(inputListeners), listener => {
+			if (inputListeners.has(listener)) listener(event);
+		});
 	};
 	terminal.onInput(deliver);
 	const resizeListeners = new Set<(columns: number, rows: number) => void>();
@@ -234,7 +237,9 @@ export function createTerminalDriver(
 		} catch {
 			// The terminal is gone; nothing to restore.
 		}
-		for (const listener of disconnectListeners) listener(reason);
+		each(disconnectListeners, listener => {
+			listener(reason);
+		});
 		if (!ownsProcessTerminal) return;
 		if (process.platform === "win32") {
 			void postmortem.quit(129, { drainStdout: false });
@@ -312,7 +317,9 @@ export function createTerminalDriver(
 	};
 
 	const emitResize = (): void => {
-		for (const listener of resizeListeners) listener(terminal.columns, terminal.rows);
+		each(resizeListeners, listener => {
+			listener(terminal.columns, terminal.rows);
+		});
 	};
 	const writer = new FrameWriter({
 		sink,
@@ -356,7 +363,10 @@ export function createTerminalDriver(
 		images,
 		canReplay: () => replayListeners.size > 0,
 		onInvalidate: (request, cause) => {
-			if (request === "replay") for (const listener of replayListeners) listener(cause);
+			if (request === "replay")
+				each(replayListeners, listener => {
+					listener(cause);
+				});
 			emitResize();
 		},
 	});
@@ -364,7 +374,9 @@ export function createTerminalDriver(
 	terminal.onResize((columns, rows) => {
 		screenRows.set(rows);
 		writer.resize(columns, rows);
-		for (const listener of resizeListeners) listener(columns, rows);
+		each(resizeListeners, listener => {
+			listener(columns, rows);
+		});
 	});
 	terminal.onCapabilities(next => capabilities.set(next));
 	terminal.onDisconnect(reason => disconnected(reason));
@@ -422,17 +434,25 @@ export function createTerminalDriver(
 		if (stream) {
 			let lastPending = stream.pending();
 			let lastProgressAt = performance.now();
-			while (!flushed && !restoredNow) {
-				await waitBounded(200, pending);
-				if (flushed || restoredNow) break;
-				const currentPending = stream.pending();
-				if (currentPending < lastPending) {
-					lastPending = currentPending;
-					lastProgressAt = performance.now();
-				} else if (performance.now() - lastProgressAt >= 3000) {
-					break;
-				}
-			}
+			// Each wait's callback arms the next timer directly: no extra microtasks between waits.
+			const { promise: settled, resolve, reject } = Promise.withResolvers<void>();
+			const poll = (): void => {
+				if (flushed || restoredNow) return resolve();
+				waitBounded(200, pending)
+					.then(() => {
+						const currentPending = stream.pending();
+						if (currentPending < lastPending) {
+							lastPending = currentPending;
+							lastProgressAt = performance.now();
+						} else if (performance.now() - lastProgressAt >= 3000) {
+							return resolve();
+						}
+						poll();
+					})
+					.catch(reject);
+			};
+			poll();
+			await settled;
 		} else {
 			await waitBounded(1000, pending);
 		}

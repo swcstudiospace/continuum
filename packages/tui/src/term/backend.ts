@@ -77,6 +77,15 @@ import { TranscriptSearch } from "./transcript-search";
 import { TranscriptPointer } from "./transcript-pointer";
 import { type WidgetContext, widgetContext, widgetFor } from "./widgets";
 import "./painters";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Tick of a block drawing smooth motion (a shimmer sweep), ms. */
 const SMOOTH_TICK_MS = 1000 / 20;
@@ -341,25 +350,42 @@ function composite(
 	width: number,
 	fullscreenSession: boolean,
 ): void {
-	for (let i = 0; i < block.rows.length; i++) {
-		const target = top + i;
-		if (target < 0 || target >= rows.length) continue;
-		const base = padTo(rows[target] ?? "", width);
-		const cell = block.rows[i]!;
-		const cellWidth = visibleWidth(cell);
-		const before = padTo(base, left);
-		const afterStart = left + cellWidth;
-		// The tail keeps the base row's cells right of the overlay.
-		let after = "";
-		if (afterStart < width) {
-			const full = padTo(base, width);
-			// Placeholder colors and diacritics are image coordinates, not decoration.
-			after =
-				fullscreenSession && full.includes(KITTY_PLACEHOLDER)
-					? sliceColumns(full, afterStart, width)
-					: sliceAfter(full, afterStart);
-		}
-		rows[target] = `${before}\x1b[0m${cell}\x1b[0m${after}`;
+	{
+		let cursor2 = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < block.rows.length)) return BREAK;
+			const target = top + i;
+			if (target < 0 || target >= rows.length) {
+				if (budget === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const base = padTo(rows[target] ?? "", width);
+			const cell = block.rows[i]!;
+			const cellWidth = visibleWidth(cell);
+			const before = padTo(base, left);
+			const afterStart = left + cellWidth;
+			// The tail keeps the base row's cells right of the overlay.
+			let after = "";
+			if (afterStart < width) {
+				const full = padTo(base, width);
+				// Placeholder colors and diacritics are image coordinates, not decoration.
+				after =
+					fullscreenSession && full.includes(KITTY_PLACEHOLDER)
+						? sliceColumns(full, afterStart, width)
+						: sliceAfter(full, afterStart);
+			}
+			rows[target] = `${before}\x1b[0m${cell}\x1b[0m${after}`;
+
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 }
 
@@ -367,18 +393,31 @@ function sliceAfter(text: string, column: number): string {
 	// Re-measured by the writer; styles of the cut prefix are reset above.
 	let col = 0;
 	let index = 0;
-	for (const { segment } of segmentGraphemes(Bun.stripANSI(text))) {
-		if (col >= column) break;
+	firstKernel(segmentGraphemes(Bun.stripANSI(text)), ({ segment }) => {
+		if (col >= column) return BREAK;
 		col += Bun.stringWidth(segment);
 		index += segment.length;
-	}
+	});
 	return Bun.stripANSI(text).slice(index);
 }
 
 /** Whether `rows` start with the `count` rows of `emitted` in history. */
 function startsWith(rows: readonly string[], emitted: readonly string[], count: number): boolean {
 	if (rows !== emitted) {
-		for (let i = 0, n = Math.min(count, rows.length); i < n; i++) if (rows[i] !== emitted[i]) return false;
+		{
+			const n = Math.min(count, rows.length);
+			let i = 0;
+			const spin2 = (budget2: number): Returned<boolean> | Break | undefined => {
+				if (!(i < n)) return BREAK;
+				if (rows[i] !== emitted[i]) return returning(false);
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			{
+				const walked = unfold(() => spin2(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
+		}
 	}
 	// The one row a head may take back: the separator after its stable blocks, once its tail draws nothing
 	// (a reference definition).
@@ -405,21 +444,57 @@ function remapEmitted(
 	count: number,
 ): { readonly count: number; readonly exact: boolean } {
 	let history = "";
-	for (let i = 0; i < count; i++) history += content(emitted[i]!);
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < count)) return BREAK;
+			history += content(emitted[i]!);
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
+	}
 	let matched = 0;
 	let mapped = 0;
-	for (let row = 0; row < rows.length && matched < history.length; row++) {
-		const own = content(rows[row]!);
-		if (!history.startsWith(own, matched)) break;
-		matched += own.length;
-		mapped = row + 1;
+	{
+		let cursor4 = 0;
+		const spin4 = (row: number, budget4: number): Break | undefined => {
+			if (!(row < rows.length && matched < history.length)) return BREAK;
+			const own = content(rows[row]!);
+			if (!history.startsWith(own, matched)) return BREAK;
+			matched += own.length;
+			mapped = row + 1;
+
+			if (budget4 === 0) {
+				cursor4 = row + 1;
+				return;
+			}
+			return spin4(row + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 	// Content-free rows that ended the old prefix (a separator, a border) went with it.
 	let trailing = 0;
-	while (trailing < count && content(emitted[count - 1 - trailing]!) === "") trailing++;
-	while (trailing > 0 && mapped < rows.length && content(rows[mapped]!) === "") {
-		mapped++;
-		trailing--;
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(trailing < count && content(emitted[count - 1 - trailing]!) === "")) return BREAK;
+			trailing++;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(trailing > 0 && mapped < rows.length && content(rows[mapped]!) === "")) return BREAK;
+			mapped++;
+			trailing--;
+
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return { count: mapped, exact: matched === history.length };
 }
@@ -430,33 +505,72 @@ function remapReadingRow(before: readonly string[], row: number, after: readonly
 	let prefix = "";
 	let point = 0;
 	let gap = 0;
-	for (let i = 0; i <= row; i++) {
-		const text = ink(before[i]!);
-		if (text) {
-			point = prefix.length;
-			prefix += text;
-			gap = 0;
-		} else gap++;
+	{
+		let cursor5 = 0;
+		const spin7 = (i: number, budget7: number): Break | undefined => {
+			if (!(i <= row)) return BREAK;
+			const text = ink(before[i]!);
+			if (text) {
+				point = prefix.length;
+				prefix += text;
+				gap = 0;
+			} else gap++;
+
+			if (budget7 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin7(i + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor5, 64));
 	}
 	if (!prefix) return undefined;
 	let matched = 0;
 	let mapped: number | undefined;
-	for (let i = 0; i < after.length; i++) {
-		const text = ink(after[i]!);
-		const next = matched + text.length;
-		if (!prefix.startsWith(next <= prefix.length ? text : text.slice(0, prefix.length - matched), matched))
-			return undefined;
-		if (mapped === undefined && next > point) mapped = i;
-		if (next >= prefix.length) {
-			if (!gap) return mapped;
-			// Use the end of the preceding text, not its first wrapped row, to locate the gap.
-			if (next !== prefix.length || i + gap >= after.length) return undefined;
-			for (let j = 1; j <= gap; j++) {
-				if (ink(after[i + j]!)) return undefined;
+	{
+		let cursor6 = 0;
+		const spin9 = (i: number, budget8: number): Returned<number | undefined> | Break | undefined => {
+			if (!(i < after.length)) return BREAK;
+			const text = ink(after[i]!);
+			const next = matched + text.length;
+			if (!prefix.startsWith(next <= prefix.length ? text : text.slice(0, prefix.length - matched), matched))
+				return returning(undefined);
+			if (mapped === undefined && next > point) mapped = i;
+			if (next >= prefix.length) {
+				if (!gap) return returning(mapped);
+				// Use the end of the preceding text, not its first wrapped row, to locate the gap.
+				if (next !== prefix.length || i + gap >= after.length) return returning(undefined);
+				{
+					let cursor7 = 1;
+					const spin8 = (j: number, budget9: number): Returned<number | undefined> | Break | undefined => {
+						if (!(j <= gap)) return BREAK;
+						if (ink(after[i + j]!)) return returning(undefined);
+
+						if (budget9 === 0) {
+							cursor7 = j + 1;
+							return;
+						}
+						return spin8(j + 1, budget9 - 1);
+					};
+					{
+						const walked1 = unfold(() => spin8(cursor7, 64));
+						if (walked1 !== undefined && walked1 !== BREAK) return walked1;
+					}
+				}
+				return returning(i + gap);
 			}
-			return i + gap;
+			matched = next;
+
+			if (budget8 === 0) {
+				cursor6 = i + 1;
+				return;
+			}
+			return spin9(i + 1, budget8 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin9(cursor6, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		matched = next;
 	}
 	return undefined;
 }
@@ -484,10 +598,16 @@ function placeReadingAnchor(
 function lowerBound(values: readonly number[], value: number): number {
 	let lo = 0;
 	let hi = values.length;
-	while (lo < hi) {
-		const mid = (lo + hi) >>> 1;
-		if (values[mid]! < value) lo = mid + 1;
-		else hi = mid;
+	{
+		const spin10 = (budget10: number): Break | undefined => {
+			if (!(lo < hi)) return BREAK;
+			const mid = (lo + hi) >>> 1;
+			if (values[mid]! < value) lo = mid + 1;
+			else hi = mid;
+
+			return budget10 === 0 ? undefined : spin10(budget10 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 	return lo;
 }
@@ -495,7 +615,9 @@ function lowerBound(values: readonly number[], value: number): number {
 /** Drop a fitted dock block's caches together with the child blocks it composes. */
 function releasePaintTree(node: UiNode): void {
 	releasePaintCache(node);
-	for (const child of node.children()) releasePaintTree(child);
+	each(node.children(), child => {
+		releasePaintTree(child);
+	});
 }
 
 /** See the module docs. */
@@ -587,7 +709,19 @@ export class TermBackend {
 			computed(() => {
 				const main = options.surface.main();
 				const out: number[] = [];
-				for (let i = 0; i < main.length; i++) if (!isSettled(main[i]!)) out.push(i);
+				{
+					let cursor8 = 0;
+					const spin11 = (i: number, budget11: number): Break | undefined => {
+						if (!(i < main.length)) return BREAK;
+						if (!isSettled(main[i]!)) out.push(i);
+						if (budget11 === 0) {
+							cursor8 = i + 1;
+							return;
+						}
+						return spin11(i + 1, budget11 - 1);
+					};
+					unfold(() => spin11(cursor8, 64));
+				}
 				return out;
 			}),
 		);
@@ -653,7 +787,9 @@ export class TermBackend {
 		this.#frame = undefined;
 		this.#tick = undefined;
 		this.#frameRequested = false;
-		for (const off of this.#unsubscribe.splice(0)) off();
+		each(this.#unsubscribe.splice(0), off => {
+			off();
+		});
 		this.#disposeWatch?.();
 		this.#disposeWatch = undefined;
 	}
@@ -719,12 +855,19 @@ export class TermBackend {
 			const step = by === "next-prompt" ? 1 : -1;
 			let index = main.indexOf(top.node);
 			if (step > 0 || top.row === 0) index += step;
-			for (; index >= 0 && index < main.length; index += step) {
-				const node = main[index]!;
-				if (!this.#options.isPrompt(node)) continue;
-				this.#anchor = { node, row: 0 };
-				this.requestRender();
-				break;
+			{
+				const spin12 = (budget12: number): Break | undefined => {
+					if (!(index >= 0 && index < main.length)) return BREAK;
+					const node = main[index]!;
+					if (!this.#options.isPrompt!(node)) {
+						index += step;
+						return budget12 === 0 ? undefined : spin12(budget12 - 1);
+					}
+					this.#anchor = { node, row: 0 };
+					this.requestRender();
+					return BREAK;
+				};
+				unfold(() => spin12(64));
 			}
 			return true;
 		}
@@ -856,7 +999,19 @@ export class TermBackend {
 		this.#lastFrame = performance.now();
 		let plan = this.#composeWatched();
 		// An image budget change after painting means the rows it painted are stale.
-		for (let pass = 0; pass < 3 && this.#driver.images?.settle(); pass++) plan = this.#composeWatched();
+		{
+			let cursor9 = 0;
+			const spin13 = (pass: number, budget13: number): Break | undefined => {
+				if (!(pass < 3 && this.#driver.images?.settle())) return BREAK;
+				plan = this.#composeWatched();
+				if (budget13 === 0) {
+					cursor9 = pass + 1;
+					return;
+				}
+				return spin13(pass + 1, budget13 - 1);
+			};
+			unfold(() => spin13(cursor9, 64));
+		}
 		const written = this.#driver.present(plan);
 		// A frame whose history the driver did not write was not drawn inline either: the screen is as it was.
 		if (!plan.history || written === plan.history.id) this.#pin = this.#nextPin;
@@ -864,13 +1019,18 @@ export class TermBackend {
 		if (pending && written === pending.history.id) {
 			const replay = pending.history.kind === "replay";
 			if (pending.remarked) this.#marked = new WeakSet();
-			if (pending.marked) for (const key of pending.marked.keys()) this.#marked.add(key);
+			if (pending.marked)
+				each(pending.marked.keys(), key => {
+					this.#marked.add(key);
+				});
 			if (replay) this.#withContent.clear();
-			for (const node of pending.content) this.#withContent.add(node);
-			for (const node of pending.nodes) {
+			each(pending.content, node => {
+				this.#withContent.add(node);
+			});
+			each(pending.nodes, node => {
 				this.#committed.add(node);
 				this.#emitted.delete(node);
-			}
+			});
 			const head = pending.head;
 			if (head) {
 				this.#emitted.set(head.node, {
@@ -952,28 +1112,42 @@ export class TermBackend {
 		const blocks = nodes.map(node => this.#paint(node, width, this.#dockFit.get(node)?.height));
 		let total = blocks.reduce((sum, block) => sum + block.rows.length, 0);
 		const fittable = (candidate: Block) => Boolean(candidate.covering || candidate.fittable);
-		for (let i = 0; i < blocks.length; i++) {
-			const node = nodes[i]!;
-			const block = blocks[i]!;
-			const fit = this.#dockFit.get(node);
-			// A block that is no longer fittable still drops a height remembered from when it was.
-			if (!fittable(block) && fit === undefined) continue;
-			// 0 when the rest of the dock fills the screen: a painter must draw nothing rather than a clipped row.
-			const room = Math.max(0, height - (total - block.rows.length));
-			if (fit === undefined ? block.rows.length <= room : room === fit.height && block === fit.block) continue;
-			let next = block;
-			if (fit !== undefined) {
-				releasePaintTree(node);
-				next = this.#paint(node, width);
-				this.#dockFit.delete(node);
-			}
-			if (fittable(next) && next.rows.length > room) {
-				releasePaintTree(node);
-				next = this.#paint(node, width, room);
-				this.#dockFit.set(node, { height: room, block: next });
-			}
-			total += next.rows.length - block.rows.length;
-			blocks[i] = next;
+		{
+			let i = 0;
+			const spin14 = (budget14: number): Break | undefined => {
+				if (!(i < blocks.length)) return BREAK;
+				const node = nodes[i]!;
+				const block = blocks[i]!;
+				const fit = this.#dockFit.get(node);
+				// A block that is no longer fittable still drops a height remembered from when it was.
+				if (!fittable(block) && fit === undefined) {
+					i++;
+					return budget14 === 0 ? undefined : spin14(budget14 - 1);
+				}
+				// 0 when the rest of the dock fills the screen: a painter must draw nothing rather than a clipped row.
+				const room = Math.max(0, height - (total - block.rows.length));
+				if (fit === undefined ? block.rows.length <= room : room === fit.height && block === fit.block) {
+					i++;
+					return budget14 === 0 ? undefined : spin14(budget14 - 1);
+				}
+				let next = block;
+				if (fit !== undefined) {
+					releasePaintTree(node);
+					next = this.#paint(node, width);
+					this.#dockFit.delete(node);
+				}
+				if (fittable(next) && next.rows.length > room) {
+					releasePaintTree(node);
+					next = this.#paint(node, width, room);
+					this.#dockFit.set(node, { height: room, block: next });
+				}
+				total += next.rows.length - block.rows.length;
+				blocks[i] = next;
+
+				i++;
+				return budget14 === 0 ? undefined : spin14(budget14 - 1);
+			};
+			unfold(() => spin14(64));
 		}
 		return blocks;
 	}
@@ -991,14 +1165,35 @@ export class TermBackend {
 	#checkFrontier(main: readonly UiNode[]): number {
 		if (main === this.#frontierChecked) return this.#frontierStart;
 		let start = 0;
-		while (start < main.length && this.#committed.has(main[start]!)) start++;
+		{
+			const spin15 = (budget15: number): Break | undefined => {
+				if (!(start < main.length && this.#committed.has(main[start]!))) return BREAK;
+				start++;
+				return budget15 === 0 ? undefined : spin15(budget15 - 1);
+			};
+			unfold(() => spin15(64));
+		}
 		this.#frontierChecked = main;
 		this.#frontierStart = start;
 		let stray = false;
-		for (let i = start; i < main.length; i++) if (this.#committed.delete(main[i]!)) stray = true;
+		{
+			let cursor10 = start;
+			const spin16 = (i: number, budget16: number): Break | undefined => {
+				if (!(i < main.length)) return BREAK;
+				if (this.#committed.delete(main[i]!)) stray = true;
+				if (budget16 === 0) {
+					cursor10 = i + 1;
+					return;
+				}
+				return spin16(i + 1, budget16 - 1);
+			};
+			unfold(() => spin16(cursor10, 64));
+		}
 		// History holds them in the order they were committed (the set's order).
 		let i = 0;
-		for (const node of this.#committed) if (main[i++] !== node) stray = true;
+		each(this.#committed, node => {
+			if (main[i++] !== node) stray = true;
+		});
 		if (stray) this.#requestReplay();
 		return start;
 	}
@@ -1009,34 +1204,37 @@ export class TermBackend {
 	 * viewport continues: it is replayed.
 	 */
 	#checkEmitted(main: readonly UiNode[], start: number, width: number, rowWise: boolean): void {
-		for (const [node, emitted] of this.#emitted) {
-			// Its rows in history follow the committed ones: anything else (removed, or a block inserted
-			// above it) puts history out of order.
-			if (main[start] !== node) {
-				this.#requestReplay();
-				return;
-			}
-			const block = this.#paint(node, width);
-			if (block === emitted.verified) continue;
-			if (emitted.width !== width) {
-				// A resize the driver does not replay (or not yet): history keeps the width it was written at,
-				// and the record stays the one of that width (a burst back to it maps nothing).
-				if (emitted.mapped?.width === width && emitted.mapped.block === block) continue;
-				const mapped = remapEmitted(block.rows, emitted.rows, emitted.count);
-				// Whole blocks went to history when the driver keeps it at its width: they map exactly, or the
-				// block changed and history no longer holds what the viewport continues.
-				if (!mapped.exact && !rowWise) {
+		{
+			const walked3 = firstKernel(this.#emitted, ([node, emitted]) => {
+				// Its rows in history follow the committed ones: anything else (removed, or a block inserted
+				// above it) puts history out of order.
+				if (main[start] !== node) {
 					this.#requestReplay();
+					return returning(undefined);
+				}
+				const block = this.#paint(node, width);
+				if (block === emitted.verified) return;
+				if (emitted.width !== width) {
+					// A resize the driver does not replay (or not yet): history keeps the width it was written at,
+					// and the record stays the one of that width (a burst back to it maps nothing).
+					if (emitted.mapped?.width === width && emitted.mapped.block === block) return;
+					const mapped = remapEmitted(block.rows, emitted.rows, emitted.count);
+					// Whole blocks went to history when the driver keeps it at its width: they map exactly, or the
+					// block changed and history no longer holds what the viewport continues.
+					if (!mapped.exact && !rowWise) {
+						this.#requestReplay();
+						return returning(undefined);
+					}
+					emitted.mapped = { width, block, count: mapped.count };
 					return;
 				}
-				emitted.mapped = { width, block, count: mapped.count };
-				continue;
-			}
-			if (!startsWith(block.rows, emitted.rows, emitted.count)) {
-				this.#requestReplay();
-				return;
-			}
-			emitted.verified = block;
+				if (!startsWith(block.rows, emitted.rows, emitted.count)) {
+					this.#requestReplay();
+					return returning(undefined);
+				}
+				emitted.verified = block;
+			});
+			if (walked3) return walked3.value;
 		}
 	}
 
@@ -1060,9 +1258,20 @@ export class TermBackend {
 		const hi = lowerBound(unsettled, first + count);
 		// Active blocks with rows, newest first; one more than fit is enough to know a summary is due.
 		const active: number[] = [];
-		for (let u = hi - 1; u >= lo && active.length <= capacity; u--) {
-			const i = unsettled[u]! - first;
-			if (shownRows(i) > 0) active.push(i);
+		{
+			let cursor11 = hi - 1;
+			const spin17 = (u: number, budget17: number): Break | undefined => {
+				if (!(u >= lo && active.length <= capacity)) return BREAK;
+				const i = unsettled[u]! - first;
+				if (shownRows(i) > 0) active.push(i);
+
+				if (budget17 === 0) {
+					cursor11 = u - 1;
+					return;
+				}
+				return spin17(u - 1, budget17 - 1);
+			};
+			unfold(() => spin17(cursor11, 64));
 		}
 		let summary = 0;
 		if (active.length > capacity) {
@@ -1071,31 +1280,57 @@ export class TermBackend {
 			const oldest = active[capacity - 2] ?? count;
 			active.length = capacity - 1;
 			let u = lowerBound(unsettled, first + oldest) - 1;
-			for (let painted = 0; u >= lo && painted < Math.max(capacity, 16); u--, painted++) {
-				if (shownRows(unsettled[u]! - first) > 0) summary++;
+			{
+				let painted = 0;
+				const spin18 = (budget18: number): Break | undefined => {
+					if (!(u >= lo && painted < Math.max(capacity, 16))) return BREAK;
+					if (shownRows(unsettled[u]! - first) > 0) summary++;
+
+					(u--, painted++);
+					return budget18 === 0 ? undefined : spin18(budget18 - 1);
+				};
+				unfold(() => spin18(64));
 			}
 			summary += u - lo + 1;
 		}
 		let left = capacity - (summary > 0 ? 1 : 0);
 		let owed = active.length;
-		for (let i = count - 1, k = 0; i >= live && left > 0; i--) {
-			const kept = k < active.length && active[k] === i;
-			if (kept) {
-				k++;
-				owed--;
-			}
-			const room = left - owed;
-			if (room <= 0) {
-				// Only the rows owed to older active blocks are left: go straight to the next one.
-				if (k >= active.length) break;
-				i = active[k]! + 1;
-				continue;
-			}
-			if (!kept && !isSettled(main[first + i]!)) continue;
-			const rows = shownRows(i);
-			if (rows === 0) continue;
-			shown[i] = Math.min(rows, room);
-			left -= shown[i]!;
+		{
+			let i = count - 1,
+				k = 0;
+			const spin19 = (budget19: number): Break | undefined => {
+				if (!(i >= live && left > 0)) return BREAK;
+				const kept = k < active.length && active[k] === i;
+				if (kept) {
+					k++;
+					owed--;
+				}
+				const room = left - owed;
+				if (room <= 0) {
+					// Only the rows owed to older active blocks are left: go straight to the next one.
+					if (k >= active.length) return BREAK;
+					i = active[k]! + 1;
+					{
+						i--;
+						return budget19 === 0 ? undefined : spin19(budget19 - 1);
+					}
+				}
+				if (!kept && !isSettled(main[first + i]!)) {
+					i--;
+					return budget19 === 0 ? undefined : spin19(budget19 - 1);
+				}
+				const rows = shownRows(i);
+				if (rows === 0) {
+					i--;
+					return budget19 === 0 ? undefined : spin19(budget19 - 1);
+				}
+				shown[i] = Math.min(rows, room);
+				left -= shown[i]!;
+
+				i--;
+				return budget19 === 0 ? undefined : spin19(budget19 - 1);
+			};
+			unfold(() => spin19(64));
 		}
 		return summary;
 	}
@@ -1105,7 +1340,7 @@ export class TermBackend {
 		const height = Math.max(1, this.#driver.rows);
 		const flush = this.#flushing;
 		const hits: { hit: Hit; top: number; left: number }[] = [];
-		let cursor: Cell | null = null;
+		let cursor = null as Cell | null;
 
 		// The shutdown flush writes the transcript inline: transient layers are no part of it.
 		const layer = flush ? [] : this.#surface.layer();
@@ -1119,7 +1354,14 @@ export class TermBackend {
 			const overlayCols = node.kind === "overlay" ? overlayWidth(node, width) : width;
 			const block = this.#paint(node, overlayCols);
 			const anchor = layerAnchor(node);
-			while (rows.length < Math.min(height, block.rows.length)) rows.unshift("");
+			{
+				const spin20 = (budget20: number): Break | undefined => {
+					if (!(rows.length < Math.min(height, block.rows.length))) return BREAK;
+					rows.unshift("");
+					return budget20 === 0 ? undefined : spin20(budget20 - 1);
+				};
+				unfold(() => spin20(64));
+			}
 			const top =
 				anchor === "top"
 					? 0
@@ -1143,7 +1385,9 @@ export class TermBackend {
 			composite(rows, block, top, left, width, fullscreenSession);
 			restore?.();
 			if (block.cursor) cursor = { row: top + block.cursor.row, col: left + block.cursor.col };
-			for (const hit of block.hits ?? []) hits.push({ hit, top, left });
+			each(block.hits ?? [], hit => {
+				hits.push({ hit, top, left });
+			});
 		};
 		const fullscreenAt = layer.findLastIndex(isFullscreen);
 		const screen = this.#options.screen?.() ?? "inline";
@@ -1152,11 +1396,22 @@ export class TermBackend {
 			this.#leavePointerWindow();
 			const block = this.#paint(layer[fullscreenAt]!, width, height);
 			const rows = block.rows.slice(0, height);
-			while (rows.length < height) rows.push("");
+			{
+				const spin21 = (budget21: number): Break | undefined => {
+					if (!(rows.length < height)) return BREAK;
+					rows.push("");
+					return budget21 === 0 ? undefined : spin21(budget21 - 1);
+				};
+				unfold(() => spin21(64));
+			}
 			cursor = block.cursor ?? null;
-			for (const hit of block.hits ?? []) hits.push({ hit, top: 0, left: 0 });
+			each(block.hits ?? [], hit => {
+				hits.push({ hit, top: 0, left: 0 });
+			});
 			// Sheets opened over a fullscreen layer (a help sheet over an app) draw on top of it.
-			for (const node of layer.slice(fullscreenAt + 1)) place(rows, node);
+			each(layer.slice(fullscreenAt + 1), node => {
+				place(rows, node);
+			});
 			this.#hits = hits;
 			// The normal screen stays as it was under the alternate one: the viewport keeps its place.
 			this.#nextPin = this.#pin;
@@ -1169,7 +1424,9 @@ export class TermBackend {
 			if (modal) this.#pointer?.blur();
 			const session = this.#composeSession(width, height, hits, !modal);
 			cursor = session.cursor;
-			for (const node of layer) place(session.rows, node);
+			each(layer, node => {
+				place(session.rows, node);
+			});
 			this.#hits = hits;
 			// The normal screen stays as it was under the alternate one.
 			this.#nextPin = this.#pin;
@@ -1185,11 +1442,11 @@ export class TermBackend {
 		let dockRows = 0;
 		/** Dock rows drawn over the transcript (a completion popup): they take no room from `main`. */
 		let covering = 0;
-		for (const block of this.#paintDock(width, height)) {
+		each(this.#paintDock(width, height), block => {
 			dock.push({ block, top: dockRows, left: 0 });
 			dockRows += block.rows.length;
 			covering += Math.min(block.covering ?? 0, block.rows.length);
-		}
+		});
 
 		// The committed prefix of main stays in history; the rest is live.
 		const main = this.#surface.main();
@@ -1229,23 +1486,54 @@ export class TermBackend {
 			this.#committed = new Set(main.slice(0, start));
 			ledger = [];
 			remark = this.#options.replayHistoryMarks?.() ?? true;
-			for (let i = 0; i < start; i++) {
-				const node = main[i]!;
-				const block = this.#paint(node, width);
-				ledgerBlocks.push(block);
-				if (block.rows.length === 0) continue;
-				if (ledgerLast) for (let n = separator(ledgerLast, node); n > 0; n--) ledger.push("");
-				const mark = block.historyMark;
-				if (remark && mark && mark.row < block.rows.length && !ledgerMarks?.has(mark.key)) {
-					(ledgerMarks ??= new Map()).set(mark.key, {
-						row: ledger.length + mark.row,
-						before: mark.before,
-						after: mark.after,
+			{
+				let cursor12 = 0;
+				const spin23 = (i: number, budget22: number): Break | undefined => {
+					if (!(i < start)) return BREAK;
+					const node = main[i]!;
+					const block = this.#paint(node, width);
+					ledgerBlocks.push(block);
+					if (block.rows.length === 0) {
+						if (budget22 === 0) {
+							cursor12 = i + 1;
+							return;
+						}
+						return spin23(i + 1, budget22 - 1);
+					}
+					if (ledgerLast) {
+						let cursor13 = separator(ledgerLast, node);
+						const spin22 = (n: number, budget23: number): Break | undefined => {
+							if (!(n > 0)) return BREAK;
+							ledger!.push("");
+							if (budget23 === 0) {
+								cursor13 = n - 1;
+								return;
+							}
+							return spin22(n - 1, budget23 - 1);
+						};
+						unfold(() => spin22(cursor13, 64));
+					}
+					const mark = block.historyMark;
+					if (remark && mark && mark.row < block.rows.length && !ledgerMarks?.has(mark.key)) {
+						(ledgerMarks ??= new Map()).set(mark.key, {
+							row: ledger!.length + mark.row,
+							before: mark.before,
+							after: mark.after,
+						});
+					}
+					each(block.rows, row => {
+						ledger!.push(row);
 					});
-				}
-				for (const row of block.rows) ledger.push(row);
-				ledgerContent.push(node);
-				ledgerLast = node;
+					ledgerContent.push(node);
+					ledgerLast = node;
+
+					if (budget22 === 0) {
+						cursor12 = i + 1;
+						return;
+					}
+					return spin23(i + 1, budget22 - 1);
+				};
+				unfold(() => spin23(cursor12, 64));
 			}
 		}
 		const pending = this.#pending;
@@ -1259,8 +1547,19 @@ export class TermBackend {
 				? (pending.last ?? (pending.history.kind === "replay" ? undefined : this.#historyTail))
 				: this.#historyTail;
 		if (pending) {
-			for (let i = 0; i < pending.nodes.length; i++) {
-				if (pending.blocks[i]!.rows.length > 0) aboveLive = pending.nodes[i];
+			{
+				let cursor14 = 0;
+				const spin24 = (i: number, budget24: number): Break | undefined => {
+					if (!(i < pending.nodes.length)) return BREAK;
+					if (pending.blocks[i]!.rows.length > 0) aboveLive = pending.nodes[i];
+
+					if (budget24 === 0) {
+						cursor14 = i + 1;
+						return;
+					}
+					return spin24(i + 1, budget24 - 1);
+				};
+				unfold(() => spin24(cursor14, 64));
 			}
 			first += pending.nodes.length;
 		}
@@ -1299,11 +1598,22 @@ export class TermBackend {
 				const written = pendingHead?.node === node || this.#emitted.has(node);
 				if (blockAt(i).rows.length > 0 && skipAt(i) === 0 && !written) {
 					let above = aboveLive;
-					for (let j = i - 1; j >= 0; j--) {
-						if (blockAt(j).rows.length > 0) {
-							above = main[first + j];
-							break;
-						}
+					{
+						let cursor15 = i - 1;
+						const spin25 = (j: number, budget25: number): Break | undefined => {
+							if (!(j >= 0)) return BREAK;
+							if (blockAt(j).rows.length > 0) {
+								above = main[first + j];
+								return BREAK;
+							}
+
+							if (budget25 === 0) {
+								cursor15 = j - 1;
+								return;
+							}
+							return spin25(j - 1, budget25 - 1);
+						};
+						unfold(() => spin25(cursor15, 64));
 					}
 					if (above) lead = separator(above, main[first + i]!);
 				}
@@ -1321,12 +1631,21 @@ export class TermBackend {
 		// exactly when `i <= boundary`: retirement asks nothing else of the blocks above it.
 		// The shutdown flush retires every live block, settled or not (frozen as it is now).
 		let boundary = flush ? count - 1 : -1;
-		for (let i = count - 1, rows = 0; !flush && i >= 0; i--) {
-			rows += shownRows(i);
-			if (rows > capacity) {
-				boundary = i;
-				break;
-			}
+		{
+			let i = count - 1,
+				rows = 0;
+			const spin26 = (budget26: number): Break | undefined => {
+				if (!(!flush && i >= 0)) return BREAK;
+				rows += shownRows(i);
+				if (rows > capacity) {
+					boundary = i;
+					return BREAK;
+				}
+
+				i--;
+				return budget26 === 0 ? undefined : spin26(budget26 - 1);
+			};
+			unfold(() => spin26(64));
 		}
 		// Retire the settled prefix only while the live tail does not fit.
 		let live = 0;
@@ -1366,7 +1685,19 @@ export class TermBackend {
 						after: mark.after,
 					});
 				}
-				for (let i = from; i < to; i++) rows.push(block.rows[i]!);
+				{
+					let cursor16 = from;
+					const spin27 = (i: number, budget27: number): Break | undefined => {
+						if (!(i < to)) return BREAK;
+						rows.push(block.rows[i]!);
+						if (budget27 === 0) {
+							cursor16 = i + 1;
+							return;
+						}
+						return spin27(i + 1, budget27 - 1);
+					};
+					unfold(() => spin27(cursor16, 64));
+				}
 			};
 			/** Move the rest of block `live` into history: it is committed with the batch. */
 			const retireWhole = (): void => {
@@ -1378,7 +1709,19 @@ export class TermBackend {
 					content.push(node);
 					// The separator may depend on whether the block above retires (it just did, in this batch).
 					leads[live] = undefined;
-					for (let i = leadAt(live); i > 0; i--) rows.push("");
+					{
+						let cursor17 = leadAt(live);
+						const spin28 = (i: number, budget28: number): Break | undefined => {
+							if (!(i > 0)) return BREAK;
+							rows.push("");
+							if (budget28 === 0) {
+								cursor17 = i - 1;
+								return;
+							}
+							return spin28(i - 1, budget28 - 1);
+						};
+						unfold(() => spin28(cursor17, 64));
+					}
 					appendRows(block, skip, block.rows.length);
 					if (skip > 0) carriedEnd = rows.length;
 				}
@@ -1387,7 +1730,14 @@ export class TermBackend {
 				live++;
 			};
 			// Settled blocks whose every row must leave retire whole; the shutdown flush retires everything.
-			while (live < count && (flush || (live < boundary && final(live)))) retireWhole();
+			{
+				const spin29 = (budget29: number): Break | undefined => {
+					if (!(live < count && (flush || (live < boundary && final(live))))) return BREAK;
+					retireWhole();
+					return budget29 === 0 ? undefined : spin29(budget29 - 1);
+				};
+				unfold(() => spin29(64));
+			}
 			leads[live] = undefined;
 			// The block the room ends in gives up only the rows that would scroll away: all of a settled
 			// block's rows are final, a streaming one offers its stable head. The rest stays live (a
@@ -1403,7 +1753,19 @@ export class TermBackend {
 				const stable = settled ? block.rows.length : block.stable;
 				if (stable !== undefined && stable > skip) {
 					let liveRows = 0;
-					for (let i = live; i < count; i++) liveRows += shownRows(i);
+					{
+						let cursor18 = live;
+						const spin30 = (i: number, budget30: number): Break | undefined => {
+							if (!(i < count)) return BREAK;
+							liveRows += shownRows(i);
+							if (budget30 === 0) {
+								cursor18 = i + 1;
+								return;
+							}
+							return spin30(i + 1, budget30 - 1);
+						};
+						unfold(() => spin30(cursor18, 64));
+					}
 					// Only the pressure: the separator written with the first rows relieves it too (it may
 					// alone; the block's rows then stay live).
 					const lead = leadAt(live);
@@ -1411,7 +1773,19 @@ export class TermBackend {
 					const take = overflow === 0 ? 0 : rowWise ? Math.min(stable - skip, overflow) : stable - skip;
 					if (settled && skip + take >= block.rows.length) retireWhole();
 					else if (take > 0 || lead > 0) {
-						for (let i = lead; i > 0; i--) rows.push("");
+						{
+							let cursor19 = lead;
+							const spin31 = (i: number, budget31: number): Break | undefined => {
+								if (!(i > 0)) return BREAK;
+								rows.push("");
+								if (budget31 === 0) {
+									cursor19 = i - 1;
+									return;
+								}
+								return spin31(i - 1, budget31 - 1);
+							};
+							unfold(() => spin31(cursor19, 64));
+						}
 						const stop = Math.min(skip + take, block.rows.length);
 						appendRows(block, skip, stop);
 						if (skip > 0) carriedEnd = rows.length;
@@ -1467,9 +1841,25 @@ export class TermBackend {
 		if (capacity > 0 && live < count) {
 			let from = count;
 			let used = 0;
-			while (from > live && used < capacity) used += shownRows(--from);
+			{
+				const spin32 = (budget32: number): Break | undefined => {
+					if (!(from > live && used < capacity)) return BREAK;
+					used += shownRows(--from);
+					return budget32 === 0 ? undefined : spin32(budget32 - 1);
+				};
+				unfold(() => spin32(64));
+			}
 			if (used <= capacity && from === live) {
-				for (let i = live; i < count; i++) shown[i] = shownRows(i);
+				{
+					let i = live;
+					const spin33 = (budget33: number): Break | undefined => {
+						if (!(i < count)) return BREAK;
+						shown[i] = shownRows(i);
+						i++;
+						return budget33 === 0 ? undefined : spin33(budget33 - 1);
+					};
+					unfold(() => spin33(64));
+				}
 			} else {
 				summary = this.#allocate(main, first, live, count, capacity, shownRows, shown);
 			}
@@ -1481,31 +1871,70 @@ export class TermBackend {
 			const theme = this.#options.theme();
 			viewport.push(truncate(theme.fg("dim", `⋯ ${summary} more running`), width, ""));
 		}
-		for (let i = live; i < count; i++) {
-			const rows = shown[i] ?? 0;
-			if (rows <= 0) continue;
-			let block = blockAt(i);
-			// The first block row shown: past the rows in history, and past what the allocation cuts.
-			let from = skipAt(i);
-			const content = block.rows.length - from;
-			let lead = 0;
-			if (rows >= content) lead = rows - content;
-			else if (from === 0) {
-				// Less room than the block takes: painted at that height (a tool's compact look), else its tail.
-				block = this.#paint(main[first + i]!, width, rows);
-				from = Math.max(0, block.rows.length - rows);
-			} else from = block.rows.length - rows;
-			for (; lead > 0; lead--) viewport.push("");
-			const start = viewport.length;
-			const top = start - from;
-			for (let row = from; row < block.rows.length; row++) viewport.push(block.rows[row]!);
-			// Block rows above `from` sit right above it only when they are in history and the block opens the
-			// viewport; how many are still on screen is known once the viewport is placed (below).
-			if (start === 0 && from === skipAt(i)) joinedEnd = viewport.length;
-			else dropCutImages(viewport, start);
-			if (block.cursor && block.cursor.row >= from && this.#surface.focused())
-				cursor = { row: top + block.cursor.row, col: block.cursor.col };
-			for (const hit of block.hits ?? []) if (hit.row >= from) hits.push({ hit, top, left: 0 });
+		{
+			let cursor20 = live;
+			const spin36 = (i: number, budget34: number): Break | undefined => {
+				if (!(i < count)) return BREAK;
+				const rows = shown[i] ?? 0;
+				if (rows <= 0) {
+					if (budget34 === 0) {
+						cursor20 = i + 1;
+						return;
+					}
+					return spin36(i + 1, budget34 - 1);
+				}
+				let block = blockAt(i);
+				// The first block row shown: past the rows in history, and past what the allocation cuts.
+				let from = skipAt(i);
+				const content = block.rows.length - from;
+				let lead = 0;
+				if (rows >= content) lead = rows - content;
+				else if (from === 0) {
+					// Less room than the block takes: painted at that height (a tool's compact look), else its tail.
+					block = this.#paint(main[first + i]!, width, rows);
+					from = Math.max(0, block.rows.length - rows);
+				} else from = block.rows.length - rows;
+				{
+					const spin34 = (budget35: number): Break | undefined => {
+						if (!(lead > 0)) return BREAK;
+						viewport.push("");
+						lead--;
+						return budget35 === 0 ? undefined : spin34(budget35 - 1);
+					};
+					unfold(() => spin34(64));
+				}
+				const start = viewport.length;
+				const top = start - from;
+				{
+					let cursor21 = from;
+					const spin35 = (row: number, budget36: number): Break | undefined => {
+						if (!(row < block.rows.length)) return BREAK;
+						viewport.push(block.rows[row]!);
+						if (budget36 === 0) {
+							cursor21 = row + 1;
+							return;
+						}
+						return spin35(row + 1, budget36 - 1);
+					};
+					unfold(() => spin35(cursor21, 64));
+				}
+				// Block rows above `from` sit right above it only when they are in history and the block opens the
+				// viewport; how many are still on screen is known once the viewport is placed (below).
+				if (start === 0 && from === skipAt(i)) joinedEnd = viewport.length;
+				else dropCutImages(viewport, start);
+				if (block.cursor && block.cursor.row >= from && this.#surface.focused())
+					cursor = { row: top + block.cursor.row, col: block.cursor.col };
+				each(block.hits ?? [], hit => {
+					if (hit.row >= from) hits.push({ hit, top, left: 0 });
+				});
+
+				if (budget34 === 0) {
+					cursor20 = i + 1;
+					return;
+				}
+				return spin36(i + 1, budget34 - 1);
+			};
+			unfold(() => spin36(cursor20, 64));
 		}
 		const clipped = Math.max(0, viewport.length - capacity);
 		if (clipped > 0) {
@@ -1513,7 +1942,9 @@ export class TermBackend {
 			dropCutImages(viewport, 0);
 			joinedEnd = 0;
 			if (cursor) cursor = cursor.row >= clipped ? { row: cursor.row - clipped, col: cursor.col } : null;
-			for (const entry of hits) (entry as { top: number }).top -= clipped;
+			each(hits, entry => {
+				(entry as { top: number }).top -= clipped;
+			});
 		}
 		// Once the viewport reached the bottom of the screen it keeps its height there when its content
 		// shrinks: blank rows between the live main rows and the dock (no live rows: retirement and
@@ -1547,7 +1978,14 @@ export class TermBackend {
 					this.#unpin = true;
 					this.requestRender();
 				}
-				while (viewport.length + dockRows < hold) viewport.push("");
+				{
+					const spin37 = (budget37: number): Break | undefined => {
+						if (!(viewport.length + dockRows < hold)) return BREAK;
+						viewport.push("");
+						return budget37 === 0 ? undefined : spin37(budget37 - 1);
+					};
+					unfold(() => spin37(64));
+				}
 			}
 			// The rows from the viewport's top down: a shrunk viewport keeps its top (only a held dock pads it down).
 			const held = !fresh && pin.bottom ? Math.min(height, pin.span - written) : 0;
@@ -1567,23 +2005,37 @@ export class TermBackend {
 			if (joinedEnd > 0) dropCutImages(viewport, 0, joinedEnd, screenAbove(this.#nextPin, width, height));
 		} else if (joinedEnd > 0) dropCutImages(viewport, 0, joinedEnd);
 		const dockTop = viewport.length;
-		for (const placed of dock) {
+		each(dock, placed => {
 			viewport.push(...placed.block.rows);
 			if (placed.block.cursor)
 				cursor = { row: dockTop + placed.top + placed.block.cursor.row, col: placed.block.cursor.col };
-			for (const hit of placed.block.hits ?? []) hits.push({ hit, top: dockTop + placed.top, left: 0 });
-		}
+			each(placed.block.hits ?? [], hit => {
+				hits.push({ hit, top: dockTop + placed.top, left: 0 });
+			});
+		});
 		// Covering dock rows hide the live rows they draw over (still live: they come back when it closes).
 		const hidden = covering > 0 ? Math.min(dockTop, viewport.length - height) : 0;
 		if (hidden > 0) {
 			viewport.splice(0, hidden);
 			dropCutImages(viewport, 0, dockTop - hidden);
 			if (cursor) cursor = cursor.row >= hidden ? { row: cursor.row - hidden, col: cursor.col } : null;
-			for (const entry of hits) (entry as { top: number }).top -= hidden;
+			each(hits, entry => {
+				(entry as { top: number }).top -= hidden;
+			});
 		}
 
-		if (layer.length > 0) for (; free > 0; free--) viewport.push("");
-		for (const node of layer) place(viewport, node);
+		if (layer.length > 0) {
+			const spin38 = (budget38: number): Break | undefined => {
+				if (!(free > 0)) return BREAK;
+				viewport.push("");
+				free--;
+				return budget38 === 0 ? undefined : spin38(budget38 - 1);
+			};
+			unfold(() => spin38(64));
+		}
+		each(layer, node => {
+			place(viewport, node);
+		});
 		this.#hits = hits;
 		return { ...(history ? { history } : {}), viewport, cursor };
 	}
@@ -1661,25 +2113,34 @@ export class TermBackend {
 		hits: { hit: Hit; top: number; left: number }[],
 		wheel: boolean,
 	): { rows: string[]; cursor: Cell | null } {
-		let cursor: Cell | null = null;
+		let cursor = null as Cell | null;
 		const search = this.#search;
 		const dock: Placed[] = [];
 		let dockRows = search ? 1 : 0;
-		for (const block of search ? [] : this.#paintDock(screenWidth, height)) {
+		each(search ? [] : this.#paintDock(screenWidth, height), block => {
 			// Inline dock painters include breathing room between the ledger and controls.
 			// On the fixed screen give leading, purely decorative blank rows back to the transcript.
 			let skip = 0;
 			if (!dockRows && block.rows[0] === "" && !block.covering && !block.rows.some(holdsImage)) {
-				while (
-					block.rows[skip] === "" &&
-					block.cursor?.row !== skip &&
-					!block.hits?.some(hit => hit.row <= skip && skip < hit.row + hit.height)
-				)
-					skip++;
+				{
+					const spin39 = (budget39: number): Break | undefined => {
+						if (
+							!(
+								block.rows[skip] === "" &&
+								block.cursor?.row !== skip &&
+								!block.hits?.some(hit => hit.row <= skip && skip < hit.row + hit.height)
+							)
+						)
+							return BREAK;
+						skip++;
+						return budget39 === 0 ? undefined : spin39(budget39 - 1);
+					};
+					unfold(() => spin39(64));
+				}
 			}
 			dock.push({ block, top: dockRows - skip, left: 0 });
 			dockRows += block.rows.length - skip;
-		}
+		});
 		const room = Math.max(0, height - dockRows);
 		const main = this.#surface.main();
 		const lane = screenWidth > 1 && (this.#options.scrollbar?.() ?? true);
@@ -1712,37 +2173,72 @@ export class TermBackend {
 		const indicator = below > 0 && !lane && room > 1;
 		const content = indicator ? room - 1 : room;
 		const window: string[] = [];
-		for (let i = index; i < main.length && window.length < content; i++) {
-			const rows = size(i);
-			if (rows === 0) continue;
-			const node = main[i]!;
-			const block = this.#paint(node, width);
-			const lead = rows - block.rows.length;
-			// Window row of the block's first row (negative: cut above the window).
-			const top = window.length + lead - (i === index ? skip : 0);
-			for (let r = i === index ? skip : 0; r < rows && window.length < content; r++) {
-				const raw = r < lead ? "" : block.rows[r - lead]!;
-				window.push(search ? search.highlight(node, r, raw) : raw);
-			}
-			if (this.#options.images) {
-				const from = Math.max(0, -top);
-				const to = Math.min(block.rows.length, content - top);
-				clipViewportImages(window, top + from, block.rows, from, to, this.#options.images.rasterCell().h);
-			}
-			if (block.cursor && this.#surface.focused()) {
-				const row = top + block.cursor.row;
-				if (row >= 0 && row < window.length) cursor = { row, col: block.cursor.col };
-			}
-			for (const hit of block.hits ?? []) {
-				if (top + hit.row >= 0 && top + hit.row + hit.height <= window.length) hits.push({ hit, top, left: 0 });
-			}
+		{
+			let cursor22 = index;
+			const spin41 = (i: number, budget40: number): Break | undefined => {
+				if (!(i < main.length && window.length < content)) return BREAK;
+				const rows = size(i);
+				if (rows === 0) {
+					if (budget40 === 0) {
+						cursor22 = i + 1;
+						return;
+					}
+					return spin41(i + 1, budget40 - 1);
+				}
+				const node = main[i]!;
+				const block = this.#paint(node, width);
+				const lead = rows - block.rows.length;
+				// Window row of the block's first row (negative: cut above the window).
+				const top = window.length + lead - (i === index ? skip : 0);
+				{
+					let cursor23 = i === index ? skip : 0;
+					const spin40 = (r: number, budget41: number): Break | undefined => {
+						if (!(r < rows && window.length < content)) return BREAK;
+						const raw = r < lead ? "" : block.rows[r - lead]!;
+						window.push(search ? search.highlight(node, r, raw) : raw);
+
+						if (budget41 === 0) {
+							cursor23 = r + 1;
+							return;
+						}
+						return spin40(r + 1, budget41 - 1);
+					};
+					unfold(() => spin40(cursor23, 64));
+				}
+				if (this.#options.images) {
+					const from = Math.max(0, -top);
+					const to = Math.min(block.rows.length, content - top);
+					clipViewportImages(window, top + from, block.rows, from, to, this.#options.images.rasterCell().h);
+				}
+				if (block.cursor && this.#surface.focused()) {
+					const row = top + block.cursor.row;
+					if (row >= 0 && row < window.length) cursor = { row, col: block.cursor.col };
+				}
+				each(block.hits ?? [], hit => {
+					if (top + hit.row >= 0 && top + hit.row + hit.height <= window.length) hits.push({ hit, top, left: 0 });
+				});
+
+				if (budget40 === 0) {
+					cursor22 = i + 1;
+					return;
+				}
+				return spin41(i + 1, budget40 - 1);
+			};
+			unfold(() => spin41(cursor22, 64));
 		}
 		dropCutImages(window, 0);
 		if (indicator) {
 			const theme = this.#options.theme();
 			window.push(truncate(theme.fg("dim", `↓ ${below} ${below === 1 ? "line" : "lines"} below`), width, ""));
 		}
-		while (window.length < room) window.push("");
+		{
+			const spin42 = (budget42: number): Break | undefined => {
+				if (!(window.length < room)) return BREAK;
+				window.push("");
+				return budget42 === 0 ? undefined : spin42(budget42 - 1);
+			};
+			unfold(() => spin42(64));
+		}
 		this.#window = {
 			top: index < main.length ? { node: main[index]!, row: skip } : undefined,
 			rows: room,
@@ -1769,20 +2265,35 @@ export class TermBackend {
 			return { rows, cursor: { row: room, col: bar.col } };
 		}
 		const dockTop = rows.length;
-		for (const placed of dock) {
-			for (let row = Math.max(0, -placed.top); row < placed.block.rows.length; row++)
-				rows.push(placed.block.rows[row]!);
+		each(dock, placed => {
+			{
+				let cursor24 = Math.max(0, -placed.top);
+				const spin43 = (row: number, budget43: number): Break | undefined => {
+					if (!(row < placed.block.rows.length)) return BREAK;
+					rows.push(placed.block.rows[row]!);
+					if (budget43 === 0) {
+						cursor24 = row + 1;
+						return;
+					}
+					return spin43(row + 1, budget43 - 1);
+				};
+				unfold(() => spin43(cursor24, 64));
+			}
 			if (placed.block.cursor)
 				cursor = { row: dockTop + placed.top + placed.block.cursor.row, col: placed.block.cursor.col };
-			for (const hit of placed.block.hits ?? []) hits.push({ hit, top: dockTop + placed.top, left: 0 });
-		}
+			each(placed.block.hits ?? [], hit => {
+				hits.push({ hit, top: dockTop + placed.top, left: 0 });
+			});
+		});
 		// A dock taller than the screen keeps its bottom rows (the editor).
 		const over = rows.length - height;
 		if (over > 0) {
 			rows.splice(0, over);
 			dropCutImages(rows, 0);
 			if (cursor) cursor = cursor.row >= over ? { row: cursor.row - over, col: cursor.col } : null;
-			for (const entry of hits) entry.top -= over;
+			each(hits, entry => {
+				entry.top -= over;
+			});
 		}
 		return { rows, cursor };
 	}
@@ -1879,27 +2390,42 @@ export class TermBackend {
 		const firstHit = cover ? cover.firstHit : 0;
 		// Unfocused, only wheel reports reach here and no motion follows, so a hover they set would stick.
 		if (this.#pointerFocused || !this.#window) this.#trackHover(viewportRow, mouse.col, firstHit);
-		for (let i = this.#hits.length - 1; i >= firstHit; i--) {
-			const { hit, top, left } = this.#hits[i]!;
-			const row = viewportRow - top - hit.row;
-			const col = mouse.col - left - hit.col;
-			if (row < 0 || col < 0 || row >= hit.height || col >= hit.width) continue;
-			const path = pathTo(this.#regions(), hit.node);
-			if (path.length === 0) continue;
-			const widget = widgetFor(hit.node);
-			if (widget?.mouse?.(hit.node, mouse, { row, col }, this.#widgetContext(path), hit)) {
-				if (mouse.action === "press" && mouse.button === "left") pointer?.reset();
-				return;
-			}
-			if (mouse.action === "press" && mouse.button === "left" && hit.act) {
-				pointer?.reset();
-				bubbleEvent(path, { type: "action", key: keypathOf(path), act: hit.act, mods: mouse.mods });
-				return;
-			}
-			if (mouse.action === "press" && mouse.button === "left" && hit.item !== undefined) {
-				pointer?.reset();
-				bubbleEvent(path, { type: "select", key: keypathOf(path), item: hit.item });
-				return;
+		{
+			let i = this.#hits.length - 1;
+			{
+				const walked4 = unfold(() => {
+					if (!(i >= firstHit)) return BREAK;
+					const { hit, top, left } = this.#hits[i]!;
+					const row = viewportRow - top - hit.row;
+					const col = mouse.col - left - hit.col;
+					if (row < 0 || col < 0 || row >= hit.height || col >= hit.width) {
+						i--;
+						return;
+					}
+					const path = pathTo(this.#regions(), hit.node);
+					if (path.length === 0) {
+						i--;
+						return;
+					}
+					const widget = widgetFor(hit.node);
+					if (widget?.mouse?.(hit.node, mouse, { row, col }, this.#widgetContext(path), hit)) {
+						if (mouse.action === "press" && mouse.button === "left") pointer?.reset();
+						return returning(undefined);
+					}
+					if (mouse.action === "press" && mouse.button === "left" && hit.act) {
+						pointer?.reset();
+						bubbleEvent(path, { type: "action", key: keypathOf(path), act: hit.act, mods: mouse.mods });
+						return returning(undefined);
+					}
+					if (mouse.action === "press" && mouse.button === "left" && hit.item !== undefined) {
+						pointer?.reset();
+						bubbleEvent(path, { type: "select", key: keypathOf(path), item: hit.item });
+						return returning(undefined);
+					}
+
+					i--;
+				});
+				if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 			}
 		}
 		if (pointer && !cover) {
@@ -1909,18 +2435,29 @@ export class TermBackend {
 
 	/** Point the hover state at the topmost hit under the pointer (painters band it via `cx.hovered`). */
 	#trackHover(viewportRow: number, column: number, firstHit: number): void {
-		let next: PointerHover | null = null;
-		for (let i = this.#hits.length - 1; i >= firstHit; i--) {
-			const { hit, top, left } = this.#hits[i]!;
-			const row = viewportRow - top - hit.row;
-			const col = column - left - hit.col;
-			if (row < 0 || col < 0 || row >= hit.height || col >= hit.width) continue;
-			next = {
-				node: hit.node,
-				...(hit.item === undefined ? {} : { item: hit.item }),
-				...(hit.act === undefined ? {} : { act: hit.act }),
+		let next = null as PointerHover | null;
+		{
+			let cursor25 = this.#hits.length - 1;
+			const spin44 = (i: number, budget44: number): Break | undefined => {
+				if (!(i >= firstHit)) return BREAK;
+				const { hit, top, left } = this.#hits[i]!;
+				const row = viewportRow - top - hit.row;
+				const col = column - left - hit.col;
+				if (row < 0 || col < 0 || row >= hit.height || col >= hit.width) {
+					if (budget44 === 0) {
+						cursor25 = i - 1;
+						return;
+					}
+					return spin44(i - 1, budget44 - 1);
+				}
+				next = {
+					node: hit.node,
+					...(hit.item === undefined ? {} : { item: hit.item }),
+					...(hit.act === undefined ? {} : { act: hit.act }),
+				};
+				return BREAK;
 			};
-			break;
+			unfold(() => spin44(cursor25, 64));
 		}
 		const current = this.#hover.peek();
 		if (current?.node === next?.node && current?.item === next?.item && current?.act === next?.act) return;

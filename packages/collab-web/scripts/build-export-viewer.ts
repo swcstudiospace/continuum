@@ -8,6 +8,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { exportThemeStyles, webExportThemeVars } from "../../coding-agent/src/export/html/web-palette";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const collabDir = path.join(import.meta.dir, "..");
 const agentDir = path.join(collabDir, "../coding-agent");
@@ -55,11 +56,11 @@ export async function buildExportViewer(options: ExportViewerBuildOptions = {}):
 
 	let js = "";
 	let css = "";
-	for (const artifact of result.outputs) {
+	await eachAsync(result.outputs, async artifact => {
 		if (artifact.path.endsWith(".css")) css += await artifact.text();
 		else if (artifact.path.endsWith(".js")) js += await artifact.text();
 		else throw new Error(`Unexpected external export viewer asset: ${artifact.path}`);
-	}
+	});
 	if (!js) throw new Error("Export viewer bundle produced no JavaScript");
 
 	const [shell, templateCss, shareLoader, templateJs] = await Promise.all(
@@ -113,11 +114,11 @@ export async function buildExportViewer(options: ExportViewerBuildOptions = {}):
 	await Bun.write(path.join(outDir, metadata.file), bytes);
 	await Bun.write(metadataPath, `${JSON.stringify(metadata, null, "\t")}\n`);
 	// Only discard our obsolete content-addressed files, never other build outputs.
-	for (const entry of await fs.readdir(outDir, { withFileTypes: true })) {
+	await eachAsync(await fs.readdir(outDir, { withFileTypes: true }), async entry => {
 		if (entry.isFile() && /^export-viewer-[a-f0-9]{64}\.js$/.test(entry.name) && entry.name !== metadata.file) {
 			await fs.unlink(path.join(outDir, entry.name));
 		}
-	}
+	});
 	return metadata;
 }
 

@@ -18,6 +18,7 @@ import { TimelineCanvas, type TimelineViewport } from "./TimelineCanvas";
 import { TranscriptList } from "./TranscriptList";
 import { CATEGORY_VARS } from "./trace-colors";
 import { type AxisMode, buildScale } from "./time-scale";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface TraceViewProps {
 	file: string;
@@ -121,10 +122,10 @@ export function SessionTraceView({
 		setSearch("");
 		setViewport(null);
 		const deep = new Set<string>();
-		for (const track of trace.tracks) {
+		each(trace.tracks, track => {
 			const depth = track.id === "main" ? 0 : track.id.split("/").length;
 			if (depth >= 1) deep.add(track.id);
-		}
+		});
 		setCollapsed(deep);
 	}, [trace]);
 
@@ -150,9 +151,11 @@ export function SessionTraceView({
 
 	const allSpans = useMemo(() => {
 		const spans: Array<{ span: TraceSpan; track: TraceTrack }> = [];
-		for (const track of tracks) {
-			for (const span of track.spans) spans.push({ span, track });
-		}
+		each(tracks, track => {
+			each(track.spans, span => {
+				spans.push({ span, track });
+			});
+		});
 		spans.sort((a, b) => a.span.start - b.span.start);
 		return spans;
 	}, [tracks]);
@@ -234,9 +237,15 @@ export function SessionTraceView({
 			setCollapsed(current => {
 				const next = new Set(current);
 				let cursor = child;
-				while (cursor?.parentId) {
-					next.delete(cursor.parentId);
-					cursor = tracks.find(track => track.id === cursor?.parentId);
+				{
+					const spin = (budget: number): Break | undefined => {
+						if (!cursor?.parentId) return BREAK;
+						next.delete(cursor.parentId);
+						cursor = tracks.find(track => track.id === cursor?.parentId);
+
+						return budget === 0 ? undefined : spin(budget - 1);
+					};
+					unfold(() => spin(64));
 				}
 				return next;
 			});
@@ -252,9 +261,9 @@ export function SessionTraceView({
 				return;
 			}
 			const all = new Set<string>();
-			for (const track of tracks) {
+			each(tracks, track => {
 				if (track.id !== "main") all.add(track.id);
-			}
+			});
 			setCollapsed(all);
 		},
 		[tracks],

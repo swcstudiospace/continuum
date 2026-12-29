@@ -11,6 +11,7 @@ import type {
 } from "../types";
 import { buildColorLookup, modelKey, SERIES_COLORS } from "./colors";
 import { isUnpricedMessage } from "./formatters";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Fixed display order of the agent types in a token share. */
 const AGENT_TYPE_ORDER: AgentType[] = ["main", "subagent", "advisor"];
@@ -59,27 +60,29 @@ function segmentAmounts(stat: UsageAttributionTotals) {
 /** One segment per agent type present in the data, ordered main -> subagents -> advisor. */
 function agentSegments(stats: readonly AgentTypeStats[]): TokenShareSegment[] {
 	const byType = new Map<AgentType, AgentTypeStats>();
-	for (const stat of stats) byType.set(stat.agentType, stat);
+	each(stats, stat => {
+		byType.set(stat.agentType, stat);
+	});
 	const segments: TokenShareSegment[] = [];
-	for (const agentType of AGENT_TYPE_ORDER) {
+	each(AGENT_TYPE_ORDER, agentType => {
 		const stat = byType.get(agentType);
 		if (stat) segments.push({ kind: "agent", agentType, key: `agent:${agentType}`, ...segmentAmounts(stat) });
-	}
+	});
 	return segments;
 }
 
 /** One segment per category served by decision models (`decision`) or by language models, largest first. */
 function sideChannelSegments(stats: readonly SideChannelStats[], decision: boolean): TokenShareSegment[] {
 	const segments: Extract<TokenShareSegment, { kind: "sideChannel" }>[] = [];
-	for (const stat of stats) {
-		if (stat.decision !== decision) continue;
+	each(stats, stat => {
+		if (stat.decision !== decision) return;
 		segments.push({
 			kind: "sideChannel",
 			category: stat.category,
 			key: `side:${stat.category}`,
 			...segmentAmounts(stat),
 		});
-	}
+	});
 	return segments.sort((a, b) => b.tokens - a.tokens || a.category.localeCompare(b.category));
 }
 
@@ -88,13 +91,15 @@ function shareView(segments: TokenShareSegment[], palette: readonly string[]): T
 	let totalTokens = 0;
 	let totalCost = 0;
 	const categories: { key: string; weight: number }[] = [];
-	for (const segment of segments) {
+	each(segments, segment => {
 		totalTokens += segment.tokens;
 		totalCost += segment.cost;
 		if (segment.kind === "sideChannel") categories.push({ key: segment.category, weight: segment.tokens });
-	}
+	});
 	if (totalTokens > 0) {
-		for (const segment of segments) segment.share = segment.tokens / totalTokens;
+		each(segments, segment => {
+			segment.share = segment.tokens / totalTokens;
+		});
 	}
 	return { totalTokens, totalCost, segments, categoryColors: buildColorLookup(categories, palette) };
 }
@@ -207,7 +212,7 @@ export function buildCostSummary(costSeries: readonly CostTimeSeriesPoint[]): Co
 		topModel: null,
 	};
 	const byKey = new Map<string, CostModelRow>();
-	for (const point of costSeries) {
+	each(costSeries, point => {
 		const key = modelKey(point.model, point.provider);
 		let row = byKey.get(key);
 		if (!row) {
@@ -230,13 +235,15 @@ export function buildCostSummary(costSeries: readonly CostTimeSeriesPoint[]): Co
 		addCostPoint(summary, point);
 		row.cost += point.cost;
 		summary.totalCost += point.cost;
-	}
+	});
 
 	summary.avgDailyCost = summary.activeDays > 0 ? summary.totalCost / summary.activeDays : 0;
 	summary.models = [...byKey.values()].sort(
 		(a, b) => b.cost - a.cost || b.requests - a.requests || a.key.localeCompare(b.key),
 	);
-	for (const row of summary.models) row.share = summary.totalCost > 0 ? row.cost / summary.totalCost : 0;
+	each(summary.models, row => {
+		row.share = summary.totalCost > 0 ? row.cost / summary.totalCost : 0;
+	});
 	const top = summary.models[0];
 	summary.topModel = top !== undefined && top.cost > 0 ? top : null;
 	return summary;
@@ -263,7 +270,7 @@ export function buildModelPerformanceLookup(
 	points: readonly ModelPerformancePoint[],
 ): Map<string, ModelPerformanceDataPoint[]> {
 	const byKey = new Map<string, ModelPerformanceDataPoint[]>();
-	for (const point of points) {
+	each(points, point => {
 		const key = modelKey(point.model, point.provider);
 		let series = byKey.get(key);
 		if (!series) {
@@ -276,8 +283,10 @@ export function buildModelPerformanceLookup(
 			avgTokensPerSecond: point.avgTokensPerSecond,
 			requests: point.requests,
 		});
-	}
-	for (const series of byKey.values()) series.sort((a, b) => a.timestamp - b.timestamp);
+	});
+	each(byKey.values(), series => {
+		series.sort((a, b) => a.timestamp - b.timestamp);
+	});
 	return byKey;
 }
 
@@ -298,7 +307,7 @@ export function buildFolderRows(folders: readonly FolderStats[]): FolderTableVie
 	let cacheRead = 0;
 	let maxRequests = 0;
 	let maxCost = 0;
-	for (const f of folders) {
+	each(folders, f => {
 		totalRequests += f.totalRequests;
 		failedRequests += f.failedRequests;
 		totalCost += f.totalCost;
@@ -308,7 +317,7 @@ export function buildFolderRows(folders: readonly FolderStats[]): FolderTableVie
 		cacheRead += f.totalCacheReadTokens;
 		if (f.totalRequests > maxRequests) maxRequests = f.totalRequests;
 		if (f.totalCost > maxCost) maxCost = f.totalCost;
-	}
+	});
 
 	let temporaryCount = 0;
 	const rows = folders.map(f => {
@@ -356,11 +365,11 @@ export function buildToolRows(tools: ToolUsageStats[]): ToolRowView[] {
 	let calls = 0;
 	let tokens = 0;
 	let cost = 0;
-	for (const t of tools) {
+	each(tools, t => {
 		calls += t.calls;
 		tokens += t.totalTokensShare;
 		cost += t.costShare;
-	}
+	});
 	return tools.map(t => ({
 		...t,
 		errorRate: t.calls > 0 ? t.errors / t.calls : 0,
@@ -412,7 +421,7 @@ export function summarizeRequests(rows: readonly MessageStats[]): RequestLogSumm
 	let newest: number | null = null;
 	const durations: number[] = [];
 	const ttfts: number[] = [];
-	for (const row of rows) {
+	each(rows, row => {
 		const status = requestStatus(row);
 		if (status === "failed") failed++;
 		else if (status === "aborted") aborted++;
@@ -423,7 +432,7 @@ export function summarizeRequests(rows: readonly MessageStats[]): RequestLogSumm
 		if (row.ttft !== null) ttfts.push(row.ttft);
 		if (oldest === null || row.timestamp < oldest) oldest = row.timestamp;
 		if (newest === null || row.timestamp > newest) newest = row.timestamp;
-	}
+	});
 	durations.sort((a, b) => a - b);
 	ttfts.sort((a, b) => a - b);
 	return {
@@ -486,7 +495,7 @@ export interface ErrorGroupView {
 /** Group failures by `errorSignature`; most frequent first, then most recent. */
 export function groupErrorsBySignature(rows: readonly MessageStats[]): ErrorGroupView[] {
 	const groups = new Map<string, ErrorGroupView & { byModel: Map<string, ErrorGroupModel> }>();
-	for (const row of rows) {
+	each(rows, row => {
 		const signature = errorSignature(row.errorMessage);
 		let group = groups.get(signature);
 		if (!group) {
@@ -511,7 +520,7 @@ export function groupErrorsBySignature(rows: readonly MessageStats[]): ErrorGrou
 		const model = group.byModel.get(key);
 		if (model) model.count++;
 		else group.byModel.set(key, { model: row.model, provider: row.provider, count: 1 });
-	}
+	});
 	return [...groups.values()]
 		.map(({ byModel, ...group }) => ({
 			...group,

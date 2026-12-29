@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Badge, Badges, InvalidArg, ResultImages, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, display, isRecord, normalizeWs, num, resultTextOf, shortenPath, str, truncate } from "../util";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Values safe to show unquoted in a `NAME=value` shell prefix. */
 const SHELL_SAFE = /^[\w@%+=:,./-]+$/;
@@ -13,10 +14,10 @@ const RAW_OUTPUT_NOTICE = /\[raw output: ([^\]\s]+)\]/;
 
 function envPrefix(env: Record<string, unknown>): string {
 	const parts: string[] = [];
-	for (const k in env) {
+	each(forInKeys(env), k => {
 		const v = display(env[k]);
 		parts.push(`${k}=${SHELL_SAFE.test(v) ? v : JSON.stringify(v)}`);
-	}
+	});
 	return parts.join(" ");
 }
 

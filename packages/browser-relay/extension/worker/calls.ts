@@ -3,6 +3,7 @@
  * epoch, answered within the same epoch.
  */
 import type { ExtToRelayMessage, PanelCall, RelayToExtMessage } from "../../../coding-agent/src/tools/browser/relay/protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long the relay may take to answer a call before it fails. */
 export const RELAY_CALL_TIMEOUT_MS = 15_000;
@@ -51,10 +52,11 @@ export class RelayCalls {
 
 	/** Fail every pending call: the epoch they went out on ended, so no answer can come. */
 	failAll(reason: string): void {
-		for (const pending of this.#pending.values()) {
+		each(this.#pending.values(), (pending) => {
 			clearTimeout(pending.timer);
 			pending.reject(new Error(reason));
-		}
+		
+});
 		this.#pending.clear();
 	}
 }

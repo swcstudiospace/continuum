@@ -50,6 +50,7 @@ import {
 	traceFingerprintForEtag,
 	TracePathError,
 } from "./trace";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const CLIENT_DIR = path.join(import.meta.dir, "client");
 const STATIC_DIR = path.join(import.meta.dir, "..", "dist", "client");
@@ -81,10 +82,10 @@ async function getEmbeddedClientFiles(): Promise<Map<string, Blob>> {
 
 	// Keep bundled assets in memory so OS temporary-file cleanup cannot break a live dashboard.
 	embeddedClientFilesPromise = new Bun.Archive(archive).files().then(files => {
-		for (const [name, file] of files) {
+		each(files, ([name, file]) => {
 			// Archive entries are untyped blobs; infer MIME types just as disk-backed Bun files do.
 			files.set(name, new File([file], name, { type: Bun.file(name).type }));
-		}
+		});
 		return files;
 	});
 
@@ -103,23 +104,23 @@ async function getLatestMtime(dir: string): Promise<number> {
 		throw err;
 	}
 
-	const promises = [];
-	for (const entry of entries) {
+	const promises: Promise<number>[] = [];
+	each(entries, entry => {
 		const fullPath = path.join(dir, entry.name);
 		if (entry.isDirectory()) {
 			promises.push(getLatestMtime(fullPath));
 		} else if (entry.isFile()) {
 			promises.push(fs.stat(fullPath).then(stats => stats.mtimeMs));
 		}
-	}
+	});
 
 	let latest = 0;
 	await Promise.allSettled(promises).then(results => {
-		for (const result of results) {
+		each(results, result => {
 			if (result.status === "fulfilled") {
 				latest = Math.max(latest, result.value);
 			}
-		}
+		});
 	});
 	return latest;
 }
@@ -491,14 +492,14 @@ function isRebindSafeHost(hostname: string, allowed: AllowedHosts): boolean {
 function readAllowedHosts(bindHostname: string): AllowedHosts {
 	// The operator chose the bind name, and the printed URL and the reuse probe both use it.
 	const allowed: AllowedHosts = { exact: new Set([normalizeHostName(bindHostname)]), suffixes: [] };
-	for (const entry of (process.env[STATS_ALLOWED_HOSTS_ENV] ?? "").split(",")) {
+	each((process.env[STATS_ALLOWED_HOSTS_ENV] ?? "").split(","), entry => {
 		const name = normalizeHostName(entry);
 		if (name.startsWith("*.")) {
 			if (name.length > 2) allowed.suffixes.push(name.slice(1));
 		} else if (name) {
 			allowed.exact.add(name);
 		}
-	}
+	});
 	return allowed;
 }
 
@@ -549,9 +550,9 @@ function createDashboardServer(port: number, hostname: string): Server<undefined
 
 				// Add the dashboard identity header to all responses.
 				const headers = new Headers(response.headers);
-				for (const key in dashboardHeaders) {
+				each(forInKeys(dashboardHeaders), key => {
 					headers.set(key, dashboardHeaders[key]);
-				}
+				});
 
 				return new Response(response.body, {
 					status: response.status,
@@ -671,7 +672,9 @@ export async function startServer(
 			port: boundPort,
 			reused: false,
 			stop: () => {
-				for (const key of keys) activeServers.delete(key);
+				each(keys, key => {
+					activeServers.delete(key);
+				});
 				server.stop(true);
 				if (stopped) return;
 				stopped = true;
@@ -683,7 +686,9 @@ export async function startServer(
 				}
 			},
 		};
-		for (const key of keys) activeServers.set(key, handle);
+		each(keys, key => {
+			activeServers.set(key, handle);
+		});
 		return handle;
 	};
 

@@ -9,6 +9,7 @@ import { resolveToolRenderer } from "./registry";
 import type { ToolRenderHost, ToolRenderProps, ToolResultLike } from "./types";
 import { isRecord, replaceTabs, stripAnsi } from "./util";
 import "./tool-render.css";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ToolViewProps {
 	name: string;
@@ -31,9 +32,9 @@ function normalizeArgs(raw: unknown): { args: Record<string, unknown>; intent: s
 	const intent = typeof rawIntent === "string" ? rawIntent.trim() : undefined;
 	if (!(INTENT_FIELD in raw)) return { args: raw, intent };
 	const args: Record<string, unknown> = {};
-	for (const k in raw) {
+	each(forInKeys(raw), k => {
 		if (k !== INTENT_FIELD) args[k] = raw[k];
-	}
+	});
 	return { args, intent };
 }
 
@@ -52,11 +53,11 @@ function toolCommandRecords(result: ToolResultLike | undefined): ToolCommandReco
 	const raw = result.details.toolCommands;
 	if (!Array.isArray(raw)) return [];
 	const records: ToolCommandRecord[] = [];
-	for (const item of raw) {
-		if (!isRecord(item)) continue;
+	each(raw, item => {
+		if (!isRecord(item)) return;
 		const { tool, mode, exitCode } = item;
-		if (typeof tool !== "string" || typeof exitCode !== "number") continue;
-		if (mode !== "help" && mode !== "execute") continue;
+		if (typeof tool !== "string" || typeof exitCode !== "number") return;
+		if (mode !== "help" && mode !== "execute") return;
 		records.push({
 			tool,
 			mode,
@@ -64,7 +65,7 @@ function toolCommandRecords(result: ToolResultLike | undefined): ToolCommandReco
 			args: isRecord(item.args) ? item.args : undefined,
 			inner: item.inner,
 		});
-	}
+	});
 	return records;
 }
 

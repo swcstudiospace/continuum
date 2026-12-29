@@ -28,6 +28,7 @@ import {
 	percentileInterval,
 } from "./spotlight-bootstrap";
 import { mergeRanges, windowRanges } from "./spotlight-ingest";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const CHARS_PER_TOKEN = 4;
 /** Holdouts per tool below which its baseline is too thin to trust. */
@@ -52,7 +53,9 @@ const NO_ESTIMATE: SpotlightEstimate = { value: null, lo: null, hi: null };
 /** Recovered tokens of a cut: every recovery attributed to it. */
 function recoveredTokens(call: Call): number {
 	let tokens = 0;
-	for (const recovered of call.recoveredBy) tokens += recovered.tokens;
+	each(call.recoveredBy, recovered => {
+		tokens += recovered.tokens;
+	});
 	return tokens;
 }
 
@@ -188,7 +191,9 @@ function addResult(cells: ToolCells, { call, result, tool }: Evaluated): void {
  */
 export function holdoutBaselines(evaluated: readonly Evaluated[]): (tool: SpotlightTool, capped: boolean) => number {
 	const cells: ToolCells = new Map();
-	for (const item of evaluated) addResult(cells, item);
+	each(evaluated, item => {
+		addResult(cells, item);
+	});
 	return (tool, capped) => {
 		const c = cells.get(tool);
 		return c ? cutRate(c.cuts, c.holdouts, c.baseline, c.cappedCuts, c.cappedHoldouts, c.cappedBaseline, capped) : 0;
@@ -208,7 +213,7 @@ export function emptyAdjusted(): SpotlightAdjusted {
 /** Excess per tool of summed cells: max(0, recovered − what its cuts get fetched back anyway, by capped side). */
 function excessOf(cells: ToolCells): Map<SpotlightTool, number> {
 	const excess = new Map<SpotlightTool, number>();
-	for (const [tool, c] of cells) {
+	each(cells, ([tool, c]) => {
 		const expected = expectedRecovered(
 			c.cuts,
 			c.holdouts,
@@ -218,13 +223,13 @@ function excessOf(cells: ToolCells): Map<SpotlightTool, number> {
 			c.cappedBaseline,
 		);
 		excess.set(tool, Math.max(0, c.recovered - expected));
-	}
+	});
 	return excess;
 }
 
 /** Add `cells` into `into`, tool by tool. */
 function addCells(into: ToolCells, cells: ToolCells): void {
-	for (const [tool, cell] of cells) {
+	each(cells, ([tool, cell]) => {
 		const sum = toolCell(into, tool);
 		sum.cuts += cell.cuts;
 		sum.recovered += cell.recovered;
@@ -233,18 +238,22 @@ function addCells(into: ToolCells, cells: ToolCells): void {
 		sum.cappedCuts += cell.cappedCuts;
 		sum.cappedHoldouts += cell.cappedHoldouts;
 		sum.cappedBaseline += cell.cappedBaseline;
-	}
+	});
 }
 
 function sumOf(values: Iterable<number>): number {
 	let sum = 0;
-	for (const value of values) sum += value;
+	each(values, value => {
+		sum += value;
+	});
 	return sum;
 }
 
 function recoveredOf(cells: ToolCells): number {
 	let recovered = 0;
-	for (const cell of cells.values()) recovered += cell.recovered;
+	each(cells.values(), cell => {
+		recovered += cell.recovered;
+	});
 	return recovered;
 }
 
@@ -262,14 +271,18 @@ export function computeAdjusted(
 	tools: readonly SpotlightTool[],
 ): SpotlightAdjusted {
 	const sessions = new Map<string, AdjustedSession>();
-	for (const entry of money) sessions.set(entry.sessionFile, { money: entry, tools: new Map() });
-	for (const item of evaluated) {
+	each(money, entry => {
+		sessions.set(entry.sessionFile, { money: entry, tools: new Map() });
+	});
+	each(evaluated, item => {
 		const session = sessions.get(item.analysis.session.session_file);
 		if (session) addResult(session.tools, item);
-	}
+	});
 	const list = [...sessions.values()];
 	const totals: ToolCells = new Map();
-	for (const session of list) addCells(totals, session.tools);
+	each(list, session => {
+		addCells(totals, session.tools);
+	});
 	const excess = excessOf(totals);
 	const excessTotal = sumOf(excess.values());
 	const recoveredTotal = recoveredOf(totals);
@@ -280,10 +293,10 @@ export function computeAdjusted(
 	const byTool: SpotlightAdjustedTool[] = tools.map((tool, k) => {
 		const cell = totals.get(tool) ?? emptyToolCell();
 		const pairs: [number, number][] = [];
-		for (const session of list) {
+		each(list, session => {
 			const own = session.tools.get(tool);
 			if (own && own.holdouts > 0) pairs.push([own.baseline, own.holdouts]);
-		}
+		});
 		return {
 			tool,
 			cuts: cell.cuts,
@@ -323,7 +336,7 @@ function adjustedIntervals(list: readonly AdjustedSession[], tools: readonly Spo
 	const starts = new Uint32Array(list.length + 1);
 	list.forEach((session, i) => {
 		starts[i] = runs.length;
-		for (const [tool, cell] of session.tools) {
+		each(session.tools, ([tool, cell]) => {
 			let index = toolIndex.get(tool);
 			if (index === undefined) {
 				index = toolIndex.size;
@@ -339,7 +352,7 @@ function adjustedIntervals(list: readonly AdjustedSession[], tools: readonly Spo
 				cell.cappedHoldouts,
 				cell.cappedBaseline,
 			);
-		}
+		});
 	});
 	starts[list.length] = runs.length;
 	const toolSlot = tools.map(tool => toolIndex.get(tool) ?? -1);
@@ -357,39 +370,84 @@ function adjustedIntervals(list: readonly AdjustedSession[], tools: readonly Spo
 		let savedUsd = 0;
 		let recoveryUsd = 0;
 		let spotlightUsd = 0;
-		for (let i = 0; i < list.length; i++) {
-			const pick = Math.floor(random() * list.length);
-			const money = list[pick].money;
-			saved += money.savedTokens;
-			savedUsd += money.savedUsd;
-			recoveryUsd += money.recoveryUsd;
-			spotlightUsd += money.spotlightUsd;
-			for (let at = starts[pick]; at < starts[pick + 1]; at += RUN_FIELDS) {
-				const cell = runs[at] * CELL_FIELDS;
-				for (let f = 0; f < CELL_FIELDS; f++) cells[cell + f] += runs[at + 1 + f];
-			}
+		{
+			let cursor = 0;
+			const spin3 = (i: number, budget: number): Break | undefined => {
+				if (!(i < list.length)) return BREAK;
+				const pick = Math.floor(random() * list.length);
+				const money = list[pick].money;
+				saved += money.savedTokens;
+				savedUsd += money.savedUsd;
+				recoveryUsd += money.recoveryUsd;
+				spotlightUsd += money.spotlightUsd;
+				{
+					let at = starts[pick];
+					const spin2 = (budget2: number): Break | undefined => {
+						if (!(at < starts[pick + 1])) return BREAK;
+						const cell = runs[at] * CELL_FIELDS;
+						{
+							let f = 0;
+							const spin = (budget3: number): Break | undefined => {
+								if (!(f < CELL_FIELDS)) return BREAK;
+								cells[cell + f] += runs[at + 1 + f];
+								f++;
+								return budget3 === 0 ? undefined : spin(budget3 - 1);
+							};
+							unfold(() => spin(64));
+						}
+
+						at += RUN_FIELDS;
+						return budget2 === 0 ? undefined : spin2(budget2 - 1);
+					};
+					unfold(() => spin2(64));
+				}
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget - 1);
+			};
+			unfold(() => spin3(cursor, 64));
 		}
 		let sum = 0;
 		let recovered = 0;
-		for (let t = 0; t < toolIndex.size; t++) {
-			const c = t * CELL_FIELDS;
-			const expected = expectedRecovered(
-				cells[c],
-				cells[c + 2],
-				cells[c + 3],
-				cells[c + 4],
-				cells[c + 5],
-				cells[c + 6],
-			);
-			const toolSum = Math.max(0, cells[c + 1] - expected);
-			toolExcess[t] = toolSum;
-			sum += toolSum;
-			recovered += cells[c + 1];
+		{
+			let t = 0;
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(t < toolIndex.size)) return BREAK;
+				const c = t * CELL_FIELDS;
+				const expected = expectedRecovered(
+					cells[c],
+					cells[c + 2],
+					cells[c + 3],
+					cells[c + 4],
+					cells[c + 5],
+					cells[c + 6],
+				);
+				const toolSum = Math.max(0, cells[c + 1] - expected);
+				toolExcess[t] = toolSum;
+				sum += toolSum;
+				recovered += cells[c + 1];
+
+				t++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		total[r] = sum;
 		net[r] = saved - sum;
 		netUsd[r] = savedUsd - recoveryUsd * (recovered > 0 ? sum / recovered : 0) - spotlightUsd;
-		for (let k = 0; k < toolSlot.length; k++) excess[k][r] = toolSlot[k] < 0 ? 0 : toolExcess[toolSlot[k]];
+		{
+			let k = 0;
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(k < toolSlot.length)) return BREAK;
+				excess[k][r] = toolSlot[k] < 0 ? 0 : toolExcess[toolSlot[k]];
+				k++;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
+		}
 	});
 	return {
 		total: percentileInterval(total),
@@ -435,7 +493,9 @@ interface RankingSums {
 /** A mask over positions 1..n of the given 1-based ranges (index = position). */
 function lineMask(n: number, ranges: readonly [number, number][]): Uint8Array {
 	const mask = new Uint8Array(n + 1);
-	for (const [a, b] of ranges) mask.fill(1, Math.max(1, a), Math.min(n, b) + 1);
+	each(ranges, ([a, b]) => {
+		mask.fill(1, Math.max(1, a), Math.min(n, b) + 1);
+	});
 	return mask;
 }
 
@@ -488,25 +548,54 @@ export function computeRanking(evaluated: readonly Evaluated[]): SpotlightRankin
 	const sources = { reread: 0, edit: 0 };
 	const positionSum = new Float64Array(POSITION_LABELS.length);
 	const positionLines = new Float64Array(POSITION_LABELS.length);
-	for (const { result, analysis } of evaluated) {
+	each(evaluated, ({ result, analysis }) => {
 		const group = rankingGroup(result);
-		for (const unit of rankingUnits(result)) {
+		each(rankingUnits(result), unit => {
 			const n = unit.lines;
 			if ((result.shortened || result.holdout) && !result.scoreFree && n >= POSITION_MIN_LINES) {
 				const m = Math.min(n, HEAT_LINES);
-				for (let i = 0; i < Math.min(m, unit.heat.length); i++) {
-					const c = unit.heat.charCodeAt(i);
-					if (c < 48 || c > 57) continue;
-					const slot = i === 0 ? 0 : i <= 2 ? 1 : 2 + Math.min(9, Math.floor((10 * i) / m));
-					positionSum[slot] += c - 48;
-					positionLines[slot]++;
+				{
+					let cursor2 = 0;
+					const spin6 = (i: number, budget6: number): Break | undefined => {
+						if (!(i < Math.min(m, unit.heat.length))) return BREAK;
+						const c = unit.heat.charCodeAt(i);
+						if (c < 48 || c > 57) {
+							if (budget6 === 0) {
+								cursor2 = i + 1;
+								return;
+							}
+							return spin6(i + 1, budget6 - 1);
+						}
+						const slot = i === 0 ? 0 : i <= 2 ? 1 : 2 + Math.min(9, Math.floor((10 * i) / m));
+						positionSum[slot] += c - 48;
+						positionLines[slot]++;
+
+						if (budget6 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin6(i + 1, budget6 - 1);
+					};
+					unfold(() => spin6(cursor2, 64));
 				}
 			}
-			if (result.tool !== "read" || n <= 0 || !unit.needs || !group) continue;
+			if (result.tool !== "read" || n <= 0 || !unit.needs || !group) return;
 			const needed = lineMask(n, mergeRanges([...unit.needs.reread, ...unit.needs.edit]));
 			let neededCount = 0;
-			for (let p = 1; p <= n; p++) neededCount += needed[p];
-			if (neededCount === 0) continue;
+			{
+				let cursor3 = 1;
+				const spin7 = (p: number, budget7: number): Break | undefined => {
+					if (!(p <= n)) return BREAK;
+					neededCount += needed[p];
+					if (budget7 === 0) {
+						cursor3 = p + 1;
+						return;
+					}
+					return spin7(p + 1, budget7 - 1);
+				};
+				unfold(() => spin7(cursor3, 64));
+			}
+			if (neededCount === 0) return;
 			if (unit.needs.reread.some(([a, b]) => a <= n && b >= 1)) sources.reread++;
 			if (unit.needs.edit.some(([a, b]) => a <= n && b >= 1)) sources.edit++;
 
@@ -536,32 +625,67 @@ export function computeRanking(evaluated: readonly Evaluated[]): SpotlightRankin
 			const kept = lineMask(n, unit.kept);
 			let keptCount = 0;
 			let neededKept = 0;
-			for (let p = 1; p <= n; p++) {
-				keptCount += kept[p];
-				neededKept += kept[p] & needed[p];
+			{
+				let cursor4 = 1;
+				const spin8 = (p: number, budget8: number): Break | undefined => {
+					if (!(p <= n)) return BREAK;
+					keptCount += kept[p];
+					neededKept += kept[p] & needed[p];
+
+					if (budget8 === 0) {
+						cursor4 = p + 1;
+						return;
+					}
+					return spin8(p + 1, budget8 - 1);
+				};
+				unfold(() => spin8(cursor4, 64));
 			}
 			sums.keptObserved += neededKept;
 			sums.keptExpected += (neededCount * keptCount) / n;
 
-			if (group === "scoreFree") continue;
+			if (group === "scoreFree") return;
 			const m = Math.min(n, HEAT_LINES);
 			const all = new Float64Array(10);
 			const need = new Float64Array(10);
-			for (let i = 0; i < m; i++) {
-				const d = heatDigit(unit.heat, i);
-				all[d]++;
-				need[d] += needed[i + 1];
+			{
+				let cursor5 = 0;
+				const spin9 = (i: number, budget9: number): Break | undefined => {
+					if (!(i < m)) return BREAK;
+					const d = heatDigit(unit.heat, i);
+					all[d]++;
+					need[d] += needed[i + 1];
+
+					if (budget9 === 0) {
+						cursor5 = i + 1;
+						return;
+					}
+					return spin9(i + 1, budget9 - 1);
+				};
+				unfold(() => spin9(cursor5, 64));
 			}
 			let neededIn = 0;
-			for (const count of need) neededIn += count;
+			each(need, count => {
+				neededIn += count;
+			});
 			const unneededIn = m - neededIn;
 			if (neededIn > 0 && unneededIn > 0) {
 				let below = 0;
 				let concordant = 0;
-				for (let d = 0; d < 10; d++) {
-					const unneeded = all[d] - need[d];
-					concordant += need[d] * below + 0.5 * need[d] * unneeded;
-					below += unneeded;
+				{
+					let cursor6 = 0;
+					const spin10 = (d: number, budget10: number): Break | undefined => {
+						if (!(d < 10)) return BREAK;
+						const unneeded = all[d] - need[d];
+						concordant += need[d] * below + 0.5 * need[d] * unneeded;
+						below += unneeded;
+
+						if (budget10 === 0) {
+							cursor6 = d + 1;
+							return;
+						}
+						return spin10(d + 1, budget10 - 1);
+					};
+					unfold(() => spin10(cursor6, 64));
 				}
 				sums.aucSum += concordant / (neededIn * unneededIn);
 				sums.aucCount++;
@@ -571,16 +695,27 @@ export function computeRanking(evaluated: readonly Evaluated[]): SpotlightRankin
 				const k = Math.ceil(TOP_SHARE * m);
 				let remaining = k;
 				let observed = 0;
-				for (let d = 9; d >= 0 && remaining > 0; d--) {
-					const take = Math.min(remaining, all[d]);
-					if (take > 0) observed += (take * need[d]) / all[d];
-					remaining -= take;
+				{
+					let cursor7 = 9;
+					const spin11 = (d: number, budget11: number): Break | undefined => {
+						if (!(d >= 0 && remaining > 0)) return BREAK;
+						const take = Math.min(remaining, all[d]);
+						if (take > 0) observed += (take * need[d]) / all[d];
+						remaining -= take;
+
+						if (budget11 === 0) {
+							cursor7 = d - 1;
+							return;
+						}
+						return spin11(d - 1, budget11 - 1);
+					};
+					unfold(() => spin11(cursor7, 64));
 				}
 				sums.topObserved += observed;
 				sums.topExpected += (k * neededIn) / m;
 			}
-		}
-	}
+		});
+	});
 
 	const out: SpotlightRankingCell[] = RANKING_GROUPS.map(group => {
 		const sessions = [...(cells.get(group)?.values() ?? [])];
@@ -650,9 +785,11 @@ export function computeSteps(
 	const cuts = evaluated.filter(item => item.result.shortened);
 	const combos = new Map<string, number>();
 	const comboOf = (item: Evaluated) => `${item.tool}\0${item.result.steps.join("+") || "none"}`;
-	for (const item of cuts) combos.set(comboOf(item), (combos.get(comboOf(item)) ?? 0) + 1);
+	each(cuts, item => {
+		combos.set(comboOf(item), (combos.get(comboOf(item)) ?? 0) + 1);
+	});
 	const cells = new Map<string, StepSums>();
-	for (const item of cuts) {
+	each(cuts, item => {
 		const combo = comboOf(item);
 		const steps = (combos.get(combo) ?? 0) >= MIN_STEP_CUTS ? combo.slice(item.tool.length + 1) : "other";
 		const size = sizeBin(item.result.savedTokens);
@@ -682,7 +819,7 @@ export function computeSteps(
 			pair[1]++;
 			cell.fetchBacks.set(file, pair);
 		}
-	}
+	});
 	const toolIndex = new Map(tools.map((tool, index) => [tool, index]));
 	const toolOrder = (tool: SpotlightTool) => toolIndex.get(tool) ?? tools.length;
 	const comboCuts = (cell: StepSums) =>
@@ -725,13 +862,15 @@ export function computeSteps(
  */
 export function cutRecoveryTurns(analysis: SessionAnalysis): Map<string, Call[]> {
 	const byEntry = new Map<string, Call[]>();
-	for (const call of analysis.calls) {
-		if (!call.entryId || !call.recovery?.source.result?.shortened) continue;
+	each(analysis.calls, call => {
+		if (!call.entryId || !call.recovery?.source.result?.shortened) return;
 		const calls = byEntry.get(call.entryId);
 		if (calls) calls.push(call);
 		else byEntry.set(call.entryId, [call]);
-	}
-	for (const [entryId, calls] of byEntry) if (calls.length !== calls[0].callsInTurn) byEntry.delete(entryId);
+	});
+	each(byEntry, ([entryId, calls]) => {
+		if (calls.length !== calls[0].callsInTurn) byEntry.delete(entryId);
+	});
 	return byEntry;
 }
 
@@ -741,20 +880,22 @@ export function cutRecoveryTurns(analysis: SessionAnalysis): Map<string, Call[]>
  */
 export function computeTimeCost(active: readonly SessionAnalysis[], cutoff: number): SpotlightTimeCost {
 	const cell: SpotlightTimeCost = { agentMs: 0, fetchBackTurns: 0, fetchBackMs: 0, shapeMs: 0, share: null };
-	for (const analysis of active) {
+	each(active, analysis => {
 		const requests = new Map(analysis.requests.map(request => [request.entryId, request]));
-		for (const request of analysis.requests) if (request.timestamp >= cutoff) cell.agentMs += request.durationMs;
-		for (const call of analysis.calls) {
+		each(analysis.requests, request => {
+			if (request.timestamp >= cutoff) cell.agentMs += request.durationMs;
+		});
+		each(analysis.calls, call => {
 			const result = call.result;
 			if (result && result.timestamp >= cutoff) cell.shapeMs += result.shapeMs ?? 0;
-		}
-		for (const entryId of cutRecoveryTurns(analysis).keys()) {
+		});
+		each(cutRecoveryTurns(analysis).keys(), entryId => {
 			const request = requests.get(entryId);
-			if (!request || request.timestamp < cutoff) continue;
+			if (!request || request.timestamp < cutoff) return;
 			cell.fetchBackTurns++;
 			cell.fetchBackMs += request.durationMs;
-		}
-	}
+		});
+	});
 	cell.share = cell.agentMs > 0 ? (cell.fetchBackMs + cell.shapeMs) / cell.agentMs : null;
 	return cell;
 }
@@ -774,16 +915,18 @@ export function computeCoverage(
 		 FROM tool_calls WHERE session_file = ? AND timestamp >= ? GROUP BY tool_name`,
 	);
 	const byTool = new Map<string, { calls: number; chars: number }>();
-	for (const analysis of active) {
-		for (const row of query.all(analysis.session.session_file, Math.max(cutoff, analysis.session.marked_at))) {
+	each(active, analysis => {
+		each(query.all(analysis.session.session_file, Math.max(cutoff, analysis.session.marked_at)), row => {
 			const entry = byTool.get(row.tool_name) ?? { calls: 0, chars: 0 };
 			entry.calls += row.calls;
 			entry.chars += row.chars;
 			byTool.set(row.tool_name, entry);
-		}
-	}
+		});
+	});
 	let total = 0;
-	for (const entry of byTool.values()) total += entry.chars;
+	each(byTool.values(), entry => {
+		total += entry.chars;
+	});
 	return [...byTool]
 		.map(([tool, entry]) => ({
 			tool,

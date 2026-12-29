@@ -37,6 +37,7 @@ import { importRoomKey } from "./codec";
 import { compactionNotice } from "./compaction";
 import { COLLAB_PROTO, encodeBase64Url, parseCollabLink } from "./link";
 import { CollabSocket } from "./socket";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 export type ConnectionPhase = "connecting" | "waiting" | "live" | "reconnecting" | "ended";
 
@@ -353,10 +354,10 @@ export class GuestClient {
 		this.#phase = "ended";
 		this.#endedReason = reason;
 		this.#pendingSnapshot = null;
-		for (const [, pending] of this.#pendingTranscripts) {
+		each(this.#pendingTranscripts, ([, pending]) => {
 			clearTimeout(pending.timer);
 			pending.resolve(null);
-		}
+		});
 		this.#pendingTranscripts.clear();
 		this.#clearUiRequests();
 		this.#commit();
@@ -589,24 +590,26 @@ export class GuestClient {
 			return;
 		}
 		const listed = new Set<string>();
-		for (const agent of this.#agents) listed.add(agent.id);
+		each(this.#agents, agent => {
+			listed.add(agent.id);
+		});
 		const previouslyUnlisted = this.#unlistedBusIds;
 		const unlisted = new Set<string>();
 		const prune = <V>(map: ReadonlyMap<string, V>): ReadonlyMap<string, V> => {
 			let kept: Map<string, V> | null = null;
-			for (const [id, value] of map) {
+			each(map, ([id, value]) => {
 				const drop = !listed.has(id) && previouslyUnlisted.has(id);
 				if (!listed.has(id) && !drop) unlisted.add(id);
 				if (drop && kept === null) {
 					kept = new Map();
-					for (const [keptId, keptValue] of map) {
-						if (keptId === id) break;
-						kept.set(keptId, keptValue);
-					}
+					first(map, ([keptId, keptValue]) => {
+						if (keptId === id) return BREAK;
+						kept!.set(keptId, keptValue);
+					});
 				} else if (!drop && kept !== null) {
 					kept.set(id, value);
 				}
-			}
+			});
 			return kept ?? map;
 		};
 		this.#progress = prune(this.#progress);
@@ -749,6 +752,8 @@ export class GuestClient {
 			this.#cancelFrameCommit = null;
 		}
 		this.#snapshot = this.#buildSnapshot();
-		for (const listener of this.#listeners) listener();
+		each(this.#listeners, listener => {
+			listener();
+		});
 	}
 }

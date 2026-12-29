@@ -4,6 +4,7 @@ import type { Tone } from "../parts";
 import { Badge, Badges, Note, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, str, truncate } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface IrcReceipt {
 	to: string;
@@ -28,13 +29,13 @@ interface IrcPeer {
 function parseReceipts(value: unknown): IrcReceipt[] {
 	if (!Array.isArray(value)) return [];
 	const out: IrcReceipt[] = [];
-	for (const item of value) {
-		if (!isRecord(item)) continue;
+	each(value, item => {
+		if (!isRecord(item)) return;
 		const to = str(item.to);
 		const outcome = str(item.outcome);
-		if (to === null || outcome === null) continue;
+		if (to === null || outcome === null) return;
 		out.push({ to, outcome, error: str(item.error) ?? undefined });
-	}
+	});
 	return out;
 }
 
@@ -49,10 +50,10 @@ function parseMsg(value: unknown): IrcMsg | null {
 function parseInbox(value: unknown): IrcMsg[] {
 	if (!Array.isArray(value)) return [];
 	const out: IrcMsg[] = [];
-	for (const item of value) {
+	each(value, item => {
 		const msg = parseMsg(item);
 		if (msg) out.push(msg);
-	}
+	});
 	return out;
 }
 
@@ -61,10 +62,10 @@ const PEER_STATUS_ORDER: Record<string, number> = { running: 0, idle: 1, parked:
 function parsePeers(value: unknown): IrcPeer[] {
 	if (!Array.isArray(value)) return [];
 	const out: IrcPeer[] = [];
-	for (const item of value) {
-		if (!isRecord(item)) continue;
+	each(value, item => {
+		if (!isRecord(item)) return;
 		const id = str(item.id);
-		if (id === null) continue;
+		if (id === null) return;
 		out.push({
 			id,
 			kind: str(item.kind) ?? "?",
@@ -72,7 +73,7 @@ function parsePeers(value: unknown): IrcPeer[] {
 			parentId: str(item.parentId) ?? undefined,
 			unread: typeof item.unread === "number" && Number.isFinite(item.unread) ? item.unread : 0,
 		});
-	}
+	});
 	return out.sort((a, b) => (PEER_STATUS_ORDER[a.status] ?? 9) - (PEER_STATUS_ORDER[b.status] ?? 9));
 }
 
@@ -161,7 +162,9 @@ function Summary({ args, result }: ToolRenderProps): ReactNode {
 	if (op === "list") {
 		const peers = d ? parsePeers(d.peers) : [];
 		let unread = 0;
-		for (const peer of peers) unread += peer.unread;
+		each(peers, peer => {
+			unread += peer.unread;
+		});
 		return (
 			<>
 				{opBadge} {d && <span className="tv-muted">{peers.length === 1 ? "1 peer" : `${peers.length} peers`}</span>}

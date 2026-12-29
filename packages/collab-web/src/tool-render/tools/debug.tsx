@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge, CodeBlock, Kv, KvGrid, PathText, ResultText } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, display, isRecord, normalizeWs, num, str, truncate } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Session snapshot the TUI renders as its "Session" section (details.snapshot). */
 interface SessionSnapshot {
@@ -146,15 +147,15 @@ function Body(props: ToolRenderProps): ReactNode {
 			</Kv>,
 		);
 	}
-	for (const [key, label] of SCALAR_ARGS) {
+	each(SCALAR_ARGS, ([key, label]) => {
 		const value = args[key];
-		if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") continue;
+		if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return;
 		argRows.push(
 			<Kv key={key} k={label}>
 				{truncate(display(value), 120)}
 			</Kv>,
 		);
-	}
+	});
 
 	let customArgsJson = "";
 	if (isRecord(args.arguments)) {

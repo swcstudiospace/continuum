@@ -5,6 +5,7 @@ import type { TabNavigation, TabSnapshot } from "../../../coding-agent/src/tools
 import type { Size, TabContext } from "../messages";
 import { ungroupRelayTab } from "./groups";
 import { pageTargetId } from "./identity";
+import { returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const REMOVE_TAB_ATTEMPTS = 3;
 const REMOVE_TAB_RETRY_MS = 500;
@@ -60,19 +61,24 @@ export async function tabContext(tabId: number): Promise<TabContext> {
  */
 export async function removeTab(tabId: number): Promise<void> {
 	await ungroupRelayTab(tabId);
-	for (let attempt = 1; ; attempt++) {
+	{
+let attempt = 1;
+return (await unfoldAsync(async () => {
 		try {
 			await chrome.tabs.remove(tabId);
-			return;
+			return returning(undefined);
 		} catch (error) {
 			// Already closed: the close the relay asked for has happened.
-			if (/No tab with id/.test(String(error))) return;
+			if (/No tab with id/.test(String(error))) return returning(undefined);
 			if (attempt >= REMOVE_TAB_ATTEMPTS) throw error;
 			const pause = Promise.withResolvers<void>();
 			setTimeout(pause.resolve, REMOVE_TAB_RETRY_MS);
 			await pause.promise;
 		}
-	}
+	
+attempt++;
+})).value;
+}
 }
 
 /**

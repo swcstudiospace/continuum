@@ -10,6 +10,7 @@ import { type Block, definePainter, EMPTY_BLOCK, type PaintContext } from "../pa
 import { bodyRows, borderOf, boxRows, disclosed } from "./card";
 import { styledText } from "./layout";
 import { spinnerIndex } from "./spinner";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The status glyph of a tool head: the spinner while it works (still at a 0 spinner interval). */
 function statusGlyph(cx: PaintContext, status: TspCardStatus, tone: TspTone | undefined): string {
@@ -39,8 +40,9 @@ function toolHead(cx: PaintContext, props: TspToolProps & { tone?: TspTone }): s
 	if (target) line += ` ${theme.style("muted", target.replace(/[\r\n]+/g, " "))}`;
 	const meta = (props.meta ?? []).map(item => styledText(theme, item)).filter(item => item.length > 0);
 	if (meta.length > 0) line += ` ${theme.style("dim", meta.join(theme.symbols.symbol("sep.dot")))}`;
-	for (const badge of props.badges ?? [])
+	each(props.badges ?? [], badge => {
 		line += ` ${theme.style(badge.tone ?? "muted", `${theme.symbols.symbol("format.bracketLeft")}${badge.text}${theme.symbols.symbol("format.bracketRight")}`)}`;
+	});
 	const note = styledText(theme, props.note);
 	if (note) line += ` ${theme.style("dim", note)}`;
 	if (props.exit !== undefined && props.exit !== null && props.exit !== 0)
@@ -61,8 +63,9 @@ definePainter("tool", (node, cx): Block => {
 	const collapsed = props.collapsed === true;
 	if (props.frame === "inline") {
 		const rows = [truncate(head, cx.width, theme.symbols.ellipsis)];
-		for (const row of disclosed(theme, bodyRows(node, cx, cx.width - 2), collapsed, props.preview))
+		each(disclosed(theme, bodyRows(node, cx, cx.width - 2), collapsed, props.preview), row => {
 			rows.push(truncate(`  ${row}`, cx.width, ""));
+		});
 		return { rows };
 	}
 	const body = disclosed(theme, bodyRows(node, cx, cx.width - 4), collapsed, props.preview);

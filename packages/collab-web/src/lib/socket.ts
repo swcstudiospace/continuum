@@ -10,6 +10,7 @@ import type { GuestFrame, HostFrame, RelayControlMessage } from "@oh-my-pi/pi-wi
 import { RelayRetry } from "@oh-my-pi/pi-wire/relay-retry";
 import { open, seal } from "./codec";
 import { packEnvelope, unpackEnvelope } from "./link";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const RELAY_CLOSE_REASONS: Record<number, string> = {
 	4001: "room closed",
@@ -114,7 +115,9 @@ export class CollabSocket {
 		ws.onopen = () => {
 			if (this.#ws !== ws) return;
 			if (!this.#retryMissingRoom) this.#attempt = 0;
-			for (const envelope of this.#pendingSends) ws.send(envelope);
+			each(this.#pendingSends, envelope => {
+				ws.send(envelope);
+			});
 			this.#pendingSends.length = 0;
 			this.onOpen?.();
 		};

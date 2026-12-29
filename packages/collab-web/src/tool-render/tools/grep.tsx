@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge, Badges, InvalidArg, Note, ResultText } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, num, resultTextOf, scopePaths, shortenPath, str } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Grep scope: current `path` (string, delimited, or JSON array) or legacy `paths`; defaults to workspace root. */
 function pathsOf(args: Record<string, unknown>): string[] {
@@ -48,9 +49,9 @@ function Body({ args, result }: ToolRenderProps): ReactNode {
 	const error = str(details?.error);
 	const missing: string[] = [];
 	if (details && Array.isArray(details.missingPaths)) {
-		for (const p of details.missingPaths) {
+		each(details.missingPaths, p => {
 			if (typeof p === "string") missing.push(shortenPath(p));
-		}
+		});
 	}
 	const badges = argBadges(args);
 	if (matchCount !== null) badges.push(`${matchCount} ${matchCount === 1 ? "match" : "matches"}`);
