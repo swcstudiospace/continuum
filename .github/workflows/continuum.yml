@@ -55,6 +55,8 @@ jobs:
            run: bun run ci:check:full
          - name: Build collab web
            run: bun run collab:web:build
+         - name: Web component tests (Rstest)
+           run: bun run --cwd=packages/collab-web test:rstest
 
    natives:
       name: Native addon (bazel)
