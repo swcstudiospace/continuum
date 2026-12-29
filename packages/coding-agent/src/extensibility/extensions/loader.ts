@@ -23,6 +23,7 @@ import { type ExtensionModule, extensionModuleCapability } from "../../capabilit
 import { type Hook, hookCapability } from "../../capability/hook";
 import { isServiceTierFamily, isServiceTierForFamily } from "../../config/service-tier";
 import { loadCapability } from "../../discovery";
+import { CONFIG_ROOT_PROVIDERS } from "../../discovery/builtin";
 import { getExtensionNameFromPath } from "../../discovery/helpers";
 import type { ExecOptions } from "../../exec/exec";
 import { execCommand } from "../../exec/exec";
@@ -891,15 +892,15 @@ export async function discoverExtensionPaths(
 
 	const ambient = options.ambient !== false;
 	if (ambient) {
-		// 1. Discover extension modules via capability API (native .continuum/.pi only).
-		// Scope the load to the native provider — the extension-module capability
+		// 1. Discover extension modules via capability API (.continuum, .omp and .pi only).
+		// Scope the load to those folder dialects — the extension-module capability
 		// also has claude/codex/opencode providers, and their items were
 		// discarded here anyway (see #4198). The provider filter skips the walk
 		// entirely instead of running three foreign directory scans and dropping
 		// the results.
 		const discovered = await loadCapability<ExtensionModule>(extensionModuleCapability.id, {
 			...loadOptions,
-			providers: ["native"],
+			providers: [...CONFIG_ROOT_PROVIDERS],
 		});
 		await eachAsync(discovered.items, async ext => {
 			await addPath(ext.path);
