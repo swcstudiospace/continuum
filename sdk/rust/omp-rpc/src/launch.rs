@@ -69,11 +69,11 @@ impl LaunchOptions {
 			("--provider-session-id", &self.provider_session_id),
 			("--session-id", &self.session_id),
 		];
-		for (flag, value) in values {
+		IntoIterator::into_iter(values).for_each(|(flag, value)| {
 			if let Some(value) = value {
 				process.args([flag, value.as_str()]);
 			}
-		}
+		});
 		if let Some(dir) = &self.session_dir {
 			process.arg("--session-dir").arg(dir);
 		}

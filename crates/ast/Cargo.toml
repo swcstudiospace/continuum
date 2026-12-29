@@ -18,6 +18,7 @@ default = ["wasm"]
 wasm = ["tree-sitter/wasm"]
 
 [dependencies]
+omp-continuum.workspace = true
 anyhow.workspace = true
 ast-grep-core.workspace = true
 futures.workspace = true

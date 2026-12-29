@@ -431,7 +431,7 @@ class RustEmitter {
 			)
 			.join("");
 		const shadows = plans
-			.map(plan => `\t\t\t\t${str(plan.field.key)} if self.${plan.name}.is_some() => continue,\n`)
+			.map(plan => `\t\t\t\t${str(plan.field.key)} if self.${plan.name}.is_some() => return Ok(()),\n`)
 			.join("");
 		const skip = plans.length === 0 ? "" : `\t\t\tmatch key.as_str() {\n${shadows}\t\t\t\t_ => {}\n\t\t\t}\n`;
 		const reads = plans.map(plan => `\t\t\t${plan.name}: take(&mut extra, ${str(plan.field.key)}),\n`).join("");
@@ -448,9 +448,10 @@ class RustEmitter {
 			`impl Serialize for ${def.name} {`,
 			"\tfn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {",
 			"\t\tlet mut map = serializer.serialize_map(None)?;",
-			`${writes}\t\tfor (key, value) in &self.extra {`,
+			`${writes}\t\tIntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {`,
 			`${skip}\t\t\tmap.serialize_entry(key, value)?;`,
-			"\t\t}",
+			"\t\t\tOk(())",
+			"\t\t})?;",
 			"\t\tmap.end()",
 			"\t}",
 			"}",
@@ -693,9 +694,9 @@ class RustEmitter {
 			"fn serialize_tagged<T: Serialize, S: Serializer>(member: &T, tags: &[(&str, &str)], serializer: S) -> Result<S::Ok, S::Error> {",
 			"\tlet mut value = serde_json::to_value(member).map_err(serde::ser::Error::custom)?;",
 			"\tif let Value::Object(map) = &mut value {",
-			"\t\tfor (key, tag) in tags {",
+			"\t\tIntoIterator::into_iter(tags).for_each(|(key, tag)| {",
 			"\t\t\tmap.insert((*key).to_owned(), Value::String((*tag).to_owned()));",
-			"\t\t}",
+			"\t\t});",
 			"\t}",
 			"\tvalue.serialize(serializer)",
 			"}",

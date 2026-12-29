@@ -21,13 +21,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "omp-continuum"
+version = "19.8.15"
+dependencies = [
+ "pin-project-lite",
+]
+
+[[package]]
 name = "omp-rpc"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "omp-continuum",
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "pin-project-lite"
+version = "0.2.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "proc-macro2"

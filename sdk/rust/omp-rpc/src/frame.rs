@@ -134,20 +134,24 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 		return None;
 	}
 	let mut out = Vec::with_capacity(quads.len() * 3);
-	for (position, quad) in quads.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(quads.iter().enumerate(), |(position, quad)| -> Option<std::ops::ControlFlow<_>> {
 		let padding = quad.iter().rev().take_while(|&&byte| byte == b'=').count();
 		if padding > 2 || (padding > 0 && position + 1 != quads.len()) {
-			return None;
+			return Some(std::ops::ControlFlow::Break(None));
 		}
 		let mut bits = 0u32;
-		for &byte in &quad[..4 - padding] {
+		IntoIterator::into_iter(&quad[..4 - padding]).try_for_each(|&byte| -> Option<()> {
 			bits = bits << 6 | sextet(byte)?;
-		}
+			Some(())
+		})?;
 		bits <<= 6 * padding as u32;
 		if bits & ((1 << (8 * padding)) - 1) != 0 {
-			return None;
+			return Some(std::ops::ControlFlow::Break(None));
 		}
 		out.extend_from_slice(&[(bits >> 16) as u8, (bits >> 8) as u8, bits as u8][..3 - padding]);
+		Some(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Some(out)
 }

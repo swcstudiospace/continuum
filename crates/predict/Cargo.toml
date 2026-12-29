@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+omp-continuum.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 serde.workspace = true
