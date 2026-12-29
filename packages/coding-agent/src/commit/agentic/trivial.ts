@@ -1,4 +1,5 @@
 import type { CommitType } from "../../commit/types";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface TrivialChangeResult {
 	isTrivial: true;
@@ -31,21 +32,27 @@ export function detectTrivialChange(diff: string): TrivialChangeResult | null {
 }
 
 function isOnlyWhitespace(lines: string[]): boolean {
-	for (const line of lines) {
-		const content = line.slice(1);
-		if (content.trim().length > 0 && !WHITESPACE_ONLY_PATTERN.test(line)) {
-			return false;
-		}
+	{
+		const walked = first(lines, (line): Returned<boolean> | undefined => {
+			const content = line.slice(1);
+			if (content.trim().length > 0 && !WHITESPACE_ONLY_PATTERN.test(line)) {
+				return returning(false);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
 
 function isOnlyImports(lines: string[]): boolean {
-	for (const line of lines) {
-		if (EMPTY_LINE_PATTERN.test(line)) continue;
-		if (!IMPORT_LINE_PATTERN.test(line)) {
-			return false;
-		}
+	{
+		const walked1 = first(lines, (line): Returned<boolean> | undefined => {
+			if (EMPTY_LINE_PATTERN.test(line)) return;
+			if (!IMPORT_LINE_PATTERN.test(line)) {
+				return returning(false);
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return true;
 }

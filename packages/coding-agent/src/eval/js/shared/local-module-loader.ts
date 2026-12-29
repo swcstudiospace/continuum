@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as vm from "node:vm";
 import { collectModuleSourceSpecifiers, stripTypeScriptSyntax } from "./rewrite-imports";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface LocalModuleEntry {
 	version: number;
@@ -111,12 +112,12 @@ export class LocalModuleLoader {
 		});
 		const moduleDir = path.dirname(modulePath);
 		const localDeps = new Set<string>();
-		for (const specifier of await collectModuleSourceSpecifiers(stripped)) {
+		each(await collectModuleSourceSpecifiers(stripped), specifier => {
 			const resolved = resolveImportSpecifier(moduleDir, specifier, this.#packageRoot);
 			if (isLocalPathSpecifier(specifier) && isManagedLocalModulePath(resolved)) {
 				localDeps.add(resolved);
 			}
-		}
+		});
 		this.#setModuleDependencies(modulePath, localDeps);
 		this.#moduleMtimes.set(modulePath, fs.statSync(modulePath).mtimeMs);
 		const version = this.#moduleVersions.get(modulePath) ?? 1;
@@ -222,16 +223,25 @@ export class LocalModuleLoader {
 	#invalidateFailedLoad(rootPath: string): void {
 		const stack = [rootPath];
 		const seen = new Set<string>();
-		while (stack.length > 0) {
-			const current = stack.pop();
-			if (current === undefined || seen.has(current)) continue;
-			seen.add(current);
-			const entry = this.#moduleEntries.get(current);
-			if (entry && entry.module.status === "evaluated") continue;
-			this.#moduleEntries.delete(current);
-			this.#moduleBuilds.delete(current);
-			const deps = this.#moduleDeps.get(current);
-			if (deps) for (const dep of deps) stack.push(dep);
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(stack.length > 0)) return BREAK;
+				const current = stack.pop();
+				if (current === undefined || seen.has(current)) return budget === 0 ? undefined : spin(budget - 1);
+				seen.add(current);
+				const entry = this.#moduleEntries.get(current);
+				if (entry && entry.module.status === "evaluated") return budget === 0 ? undefined : spin(budget - 1);
+				this.#moduleEntries.delete(current);
+				this.#moduleBuilds.delete(current);
+				const deps = this.#moduleDeps.get(current);
+				if (deps)
+					each(deps, dep => {
+						stack.push(dep);
+					});
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	}
 
@@ -244,9 +254,9 @@ export class LocalModuleLoader {
 			const module = new vm.SyntheticModule(
 				exportNames,
 				function () {
-					for (const name of exportNames) {
+					each(exportNames, name => {
 						this.setExport(name, namespace[name as keyof typeof namespace]);
-					}
+					});
 				},
 				{ context: this.#context, identifier: target },
 			);
@@ -267,21 +277,21 @@ export class LocalModuleLoader {
 
 	#refreshTrackedLocalModules(): void {
 		const changed: string[] = [];
-		for (const [modulePath, previousMtime] of this.#moduleMtimes.entries()) {
+		each(this.#moduleMtimes.entries(), ([modulePath, previousMtime]) => {
 			let nextMtime: number | undefined;
 			try {
 				nextMtime = fs.statSync(modulePath).mtimeMs;
 			} catch {
 				nextMtime = undefined;
 			}
-			if (nextMtime === previousMtime) continue;
+			if (nextMtime === previousMtime) return;
 			if (nextMtime === undefined) this.#moduleMtimes.delete(modulePath);
 			else this.#moduleMtimes.set(modulePath, nextMtime);
 			changed.push(modulePath);
-		}
-		for (const modulePath of changed) {
+		});
+		each(changed, modulePath => {
 			this.#invalidateModuleAndParents(modulePath, new Set());
-		}
+		});
 	}
 
 	#invalidateModuleAndParents(modulePath: string, seen: Set<string>): void {
@@ -291,25 +301,27 @@ export class LocalModuleLoader {
 		this.#moduleBuilds.delete(modulePath);
 		this.#moduleVersions.set(modulePath, (this.#moduleVersions.get(modulePath) ?? 1) + 1);
 		const parents = [...(this.#moduleParents.get(modulePath) ?? [])];
-		for (const parent of parents) this.#invalidateModuleAndParents(parent, seen);
+		each(parents, parent => {
+			this.#invalidateModuleAndParents(parent, seen);
+		});
 	}
 
 	#setModuleDependencies(modulePath: string, deps: Set<string>): void {
 		const previousDeps = this.#moduleDeps.get(modulePath);
 		if (previousDeps) {
-			for (const dep of previousDeps) {
+			each(previousDeps, dep => {
 				const parents = this.#moduleParents.get(dep);
-				if (!parents) continue;
+				if (!parents) return;
 				parents.delete(modulePath);
 				if (parents.size === 0) this.#moduleParents.delete(dep);
-			}
+			});
 		}
 		this.#moduleDeps.set(modulePath, new Set(deps));
-		for (const dep of deps) {
+		each(deps, dep => {
 			const parents = this.#moduleParents.get(dep) ?? new Set<string>();
 			parents.add(modulePath);
 			this.#moduleParents.set(dep, parents);
-		}
+		});
 	}
 }
 
@@ -408,14 +420,26 @@ function resolveBareSpecifierWithinProject(source: string, baseDir: string): str
 	const packageName = source.startsWith("@") ? segments.slice(0, 2) : segments.slice(0, 1);
 	const target = path.resolve(resolved);
 	let ancestor = path.resolve(baseDir);
-	for (;;) {
-		if (fs.existsSync(path.join(ancestor, "node_modules", ...packageName))) return resolved;
-		const parent = path.dirname(ancestor);
-		if (parent !== ancestor && fs.existsSync(path.join(ancestor, "package.json")) && pathIsWithin(ancestor, target)) {
-			return resolved;
+	{
+		const spin2 = (budget2: number): Returned<string> | Break | undefined => {
+			if (fs.existsSync(path.join(ancestor, "node_modules", ...packageName))) return returning(resolved);
+			const parent = path.dirname(ancestor);
+			if (
+				parent !== ancestor &&
+				fs.existsSync(path.join(ancestor, "package.json")) &&
+				pathIsWithin(ancestor, target)
+			) {
+				return returning(resolved);
+			}
+			if (parent === ancestor) return BREAK;
+			ancestor = parent;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (parent === ancestor) break;
-		ancestor = parent;
 	}
 	throw new Error(
 		`Refusing package ${JSON.stringify(source)} resolved outside the importing project's ancestry: ${resolved}`,
@@ -427,12 +451,17 @@ function findInstalledPackageDir(source: string, baseDir: string): string | unde
 	const segments = source.split("/");
 	const packageName = source.startsWith("@") ? segments.slice(0, 2) : segments.slice(0, 1);
 	let ancestor = path.resolve(baseDir);
-	for (;;) {
-		const candidate = path.join(ancestor, "node_modules", ...packageName);
-		if (fs.existsSync(path.join(candidate, "package.json"))) return candidate;
-		const parent = path.dirname(ancestor);
-		if (parent === ancestor) return undefined;
-		ancestor = parent;
+	{
+		const spin3 = (budget3: number): Returned<string | undefined> | undefined => {
+			const candidate = path.join(ancestor, "node_modules", ...packageName);
+			if (fs.existsSync(path.join(candidate, "package.json"))) return returning(candidate);
+			const parent = path.dirname(ancestor);
+			if (parent === ancestor) return returning(undefined);
+			ancestor = parent;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		return unfold(() => spin3(64)).value;
 	}
 }
 

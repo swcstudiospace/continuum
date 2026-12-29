@@ -17,6 +17,7 @@
  */
 
 import type { SearchSource } from "./types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One free-text token of the query (everything that is not a recognized directive). */
 export interface QueryTerm {
@@ -164,44 +165,68 @@ function tokenize(raw: string): RawToken[] {
 	const tokens: RawToken[] = [];
 	const n = raw.length;
 	let i = 0;
-	while (i < n) {
-		const ch = raw[i];
-		if (WHITESPACE.test(ch)) {
-			i++;
-			continue;
-		}
-		if (isQuote(ch)) {
-			let j = i + 1;
-			let buf = "";
-			while (j < n && !isQuote(raw[j])) {
-				buf += raw[j];
-				j++;
+	{
+		const spin4 = (budget: number): Break | undefined => {
+			if (!(i < n)) return BREAK;
+			const ch = raw[i];
+			if (WHITESPACE.test(ch)) {
+				i++;
+				return budget === 0 ? undefined : spin4(budget - 1);
 			}
-			if (buf.trim().length > 0) tokens.push({ text: buf.trim(), quoted: true });
-			i = j + 1;
-			continue;
-		}
-		// Bare word; a quote directly after `name:` swallows the quoted span
-		// into the same token (`intitle:"budget tips"`).
-		let buf = "";
-		let quotedValue = false;
-		while (i < n && !WHITESPACE.test(raw[i])) {
-			const c = raw[i];
-			if (isQuote(c) && buf.endsWith(":")) {
+			if (isQuote(ch)) {
 				let j = i + 1;
-				while (j < n && !isQuote(raw[j])) {
-					buf += raw[j];
-					j++;
+				let buf = "";
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!(j < n && !isQuote(raw[j]))) return BREAK;
+						buf += raw[j];
+						j++;
+
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
 				}
-				quotedValue = true;
+				if (buf.trim().length > 0) tokens.push({ text: buf.trim(), quoted: true });
 				i = j + 1;
-				continue;
+				return budget === 0 ? undefined : spin4(budget - 1);
 			}
-			if (isQuote(c)) break; // `foo"bar` — stop the word, let the quote start a phrase
-			buf += c;
-			i++;
-		}
-		if (buf.length > 0) tokens.push({ text: buf, quoted: false, quotedValue });
+			// Bare word; a quote directly after `name:` swallows the quoted span
+			// into the same token (`intitle:"budget tips"`).
+			let buf = "";
+			let quotedValue = false;
+			{
+				const spin3 = (budget3: number): Break | undefined => {
+					if (!(i < n && !WHITESPACE.test(raw[i]))) return BREAK;
+					const c = raw[i];
+					if (isQuote(c) && buf.endsWith(":")) {
+						let j = i + 1;
+						{
+							const spin2 = (budget4: number): Break | undefined => {
+								if (!(j < n && !isQuote(raw[j]))) return BREAK;
+								buf += raw[j];
+								j++;
+
+								return budget4 === 0 ? undefined : spin2(budget4 - 1);
+							};
+							unfold(() => spin2(64));
+						}
+						quotedValue = true;
+						i = j + 1;
+						return budget3 === 0 ? undefined : spin3(budget3 - 1);
+					}
+					if (isQuote(c)) return BREAK; // `foo"bar` — stop the word, let the quote start a phrase
+					buf += c;
+					i++;
+
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				unfold(() => spin3(64));
+			}
+			if (buf.length > 0) tokens.push({ text: buf, quoted: false, quotedValue });
+
+			return budget === 0 ? undefined : spin4(budget - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return splitParens(tokens);
 }
@@ -212,32 +237,56 @@ function tokenize(raw: string): RawToken[] {
  */
 function splitParens(tokens: RawToken[]): RawToken[] {
 	const out: RawToken[] = [];
-	for (const tok of tokens) {
+	each(tokens, tok => {
 		if (tok.quoted || tok.quotedValue) {
 			out.push(tok);
-			continue;
+			return;
 		}
 		let text = tok.text;
-		while (text.startsWith("(")) {
-			out.push({ text: "(", quoted: false });
-			text = text.slice(1);
+		{
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!text.startsWith("(")) return BREAK;
+				out.push({ text: "(", quoted: false });
+				text = text.slice(1);
+
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 		let trailing = 0;
-		while (text.endsWith(")")) {
-			// Only strip parens that do not close an opener inside the word.
-			const body = text.slice(0, -1);
-			let depth = 0;
-			for (const c of body) {
-				if (c === "(") depth++;
-				else if (c === ")") depth--;
-			}
-			if (depth > 0) break;
-			text = body;
-			trailing++;
+		{
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!text.endsWith(")")) return BREAK;
+				// Only strip parens that do not close an opener inside the word.
+				const body = text.slice(0, -1);
+				let depth = 0;
+				each(body, c => {
+					if (c === "(") depth++;
+					else if (c === ")") depth--;
+				});
+				if (depth > 0) return BREAK;
+				text = body;
+				trailing++;
+
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
 		}
 		if (text.length > 0) out.push({ text, quoted: false });
-		for (let k = 0; k < trailing; k++) out.push({ text: ")", quoted: false });
-	}
+		{
+			let cursor = 0;
+			const spin7 = (k: number, budget7: number): Break | undefined => {
+				if (!(k < trailing)) return BREAK;
+				out.push({ text: ")", quoted: false });
+				if (budget7 === 0) {
+					cursor = k + 1;
+					return;
+				}
+				return spin7(k + 1, budget7 - 1);
+			};
+			unfold(() => spin7(cursor, 64));
+		}
+	});
 	return out;
 }
 
@@ -433,131 +482,184 @@ export function parseSearchQuery(raw: string): StructuredQuery {
 		q.terms.push(term);
 	};
 
-	for (let idx = 0; idx < tokens.length; idx++) {
-		const tok = tokens[idx];
+	{
+		let idx = 0;
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(idx < tokens.length)) return BREAK;
+			const tok = tokens[idx];
 
-		if (tok.quoted) {
-			pushTerm(tok.text, true);
-			continue;
-		}
-
-		// Boolean operators and grouping parens.
-		if (tok.text === "(" || tok.text === ")") continue;
-		if (tok.text === "OR" || tok.text === "|" || tok.text === "||") {
-			orPending = true;
-			q.hasDirectives = true;
-			continue;
-		}
-		if (tok.text === "AND" || tok.text === "&&") {
-			q.hasDirectives = true;
-			continue;
-		}
-		if (tok.text === "NOT" || tok.text === "!") {
-			negateNext = true;
-			q.hasDirectives = true;
-			continue;
-		}
-		if (tok.text === "-" || tok.text === "+") {
-			// The tokenizer splits `-"exact phrase"` into `-` + phrase; carry the negation over.
-			if (tok.text === "-" && tokens[idx + 1]?.quoted) negateNext = true;
-			continue;
-		}
-
-		const match = DIRECTIVE_PATTERN.exec(tok.text);
-		const name = match?.[2].toLowerCase();
-		const allMatch = name ? ALL_MODES[name] : undefined;
-		const field = name ? DIRECTIVE_FIELDS[name] : undefined;
-
-		if (match && allMatch) {
-			allMode = allMatch;
-			q.hasDirectives = true;
-			// `allintitle:budget tips` — inline value plus every following term.
-			const inline = match[3].trim();
-			if (inline) pushConstraint(allMatch, inline, match[1] === "-");
-			orPending = false;
-			lastWasTerm = false;
-			continue;
-		}
-
-		if (match && field) {
-			let value = match[3].trim();
-			// `site: example.com` — lenient: adopt the next plain token as the value.
-			if (!value) {
-				const next = tokens[idx + 1];
-				if (next && (next.quoted || !isReservedToken(next.text))) {
-					// In prose such as "Agent host: tgrep" or "Retry after: 5 seconds" the next word is
-					// not a value for the directive, so both words stay search terms.
-					const fits =
-						field === "site"
-							? looksLikeSite(next.text)
-							: (field !== "before" && field !== "after") || parseDateValue(next.text) !== undefined;
-					if (!fits) {
-						pushTerm(tok.text, false);
-						continue;
-					}
-					value = next.text.trim();
+			if (tok.quoted) {
+				pushTerm(tok.text, true);
+				{
 					idx++;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
 				}
 			}
-			if (!value) {
-				q.hasDirectives = true;
-				continue;
-			}
-			const negated = match[1] === "-" || negateNext;
-			negateNext = false;
-			switch (field) {
-				case "before":
-				case "after": {
-					const iso = parseDateValue(value);
-					if (!iso) {
-						pushTerm(tok.text, false);
-						continue;
-					}
-					if (field === "before") q.before = iso;
-					else q.after = iso;
-					q.hasDirectives = true;
-					orPending = false;
-					lastWasTerm = false;
-					break;
-				}
-				case "lang":
-					q.lang = value.toLowerCase();
-					q.hasDirectives = true;
-					orPending = false;
-					lastWasTerm = false;
-					break;
-				default:
-					pushConstraint(field, value, negated);
-			}
-			continue;
-		}
 
-		// Plain term with optional +/- prefix.
-		let text = tok.text;
-		if (text.startsWith("-") && text.length > 1) {
-			negateNext = true;
-			q.hasDirectives = true;
-			text = text.replace(/^-+/, "");
-			if (!text) continue;
-			// `-site:x` arrives pre-split only when written `- site:x`; re-check directive.
-			const negMatch = DIRECTIVE_PATTERN.exec(text);
-			const negName = negMatch?.[2].toLowerCase();
-			const negField = negName ? DIRECTIVE_FIELDS[negName] : undefined;
-			if (negMatch && negField && negField !== "before" && negField !== "after" && negField !== "lang") {
+			// Boolean operators and grouping parens.
+			if (tok.text === "(" || tok.text === ")") {
+				idx++;
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			}
+			if (tok.text === "OR" || tok.text === "|" || tok.text === "||") {
+				orPending = true;
+				q.hasDirectives = true;
+				{
+					idx++;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+			}
+			if (tok.text === "AND" || tok.text === "&&") {
+				q.hasDirectives = true;
+				{
+					idx++;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+			}
+			if (tok.text === "NOT" || tok.text === "!") {
+				negateNext = true;
+				q.hasDirectives = true;
+				{
+					idx++;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+			}
+			if (tok.text === "-" || tok.text === "+") {
+				// The tokenizer splits `-"exact phrase"` into `-` + phrase; carry the negation over.
+				if (tok.text === "-" && tokens[idx + 1]?.quoted) negateNext = true;
+				{
+					idx++;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+			}
+
+			const match = DIRECTIVE_PATTERN.exec(tok.text);
+			const name = match?.[2].toLowerCase();
+			const allMatch = name ? ALL_MODES[name] : undefined;
+			const field = name ? DIRECTIVE_FIELDS[name] : undefined;
+
+			if (match && allMatch) {
+				allMode = allMatch;
+				q.hasDirectives = true;
+				// `allintitle:budget tips` — inline value plus every following term.
+				const inline = match[3].trim();
+				if (inline) pushConstraint(allMatch, inline, match[1] === "-");
+				orPending = false;
+				lastWasTerm = false;
+				{
+					idx++;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+			}
+
+			if (match && field) {
+				let value = match[3].trim();
+				// `site: example.com` — lenient: adopt the next plain token as the value.
+				if (!value) {
+					const next = tokens[idx + 1];
+					if (next && (next.quoted || !isReservedToken(next.text))) {
+						// In prose such as "Agent host: tgrep" or "Retry after: 5 seconds" the next word is
+						// not a value for the directive, so both words stay search terms.
+						const fits =
+							field === "site"
+								? looksLikeSite(next.text)
+								: (field !== "before" && field !== "after") || parseDateValue(next.text) !== undefined;
+						if (!fits) {
+							pushTerm(tok.text, false);
+							{
+								idx++;
+								return budget8 === 0 ? undefined : spin8(budget8 - 1);
+							}
+						}
+						value = next.text.trim();
+						idx++;
+					}
+				}
+				if (!value) {
+					q.hasDirectives = true;
+					{
+						idx++;
+						return budget8 === 0 ? undefined : spin8(budget8 - 1);
+					}
+				}
+				const negated = match[1] === "-" || negateNext;
 				negateNext = false;
-				pushConstraint(negField, negMatch[3].trim(), true);
-				continue;
+				switch (field) {
+					case "before":
+					case "after": {
+						const iso = parseDateValue(value);
+						if (!iso) {
+							pushTerm(tok.text, false);
+							{
+								idx++;
+								return budget8 === 0 ? undefined : spin8(budget8 - 1);
+							}
+						}
+						if (field === "before") q.before = iso;
+						else q.after = iso;
+						q.hasDirectives = true;
+						orPending = false;
+						lastWasTerm = false;
+						break;
+					}
+					case "lang":
+						q.lang = value.toLowerCase();
+						q.hasDirectives = true;
+						orPending = false;
+						lastWasTerm = false;
+						break;
+					default:
+						pushConstraint(field, value, negated);
+				}
+				{
+					idx++;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+			}
+
+			// Plain term with optional +/- prefix.
+			let text = tok.text;
+			if (text.startsWith("-") && text.length > 1) {
+				negateNext = true;
+				q.hasDirectives = true;
+				text = text.replace(/^-+/, "");
+				if (!text) {
+					idx++;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+				// `-site:x` arrives pre-split only when written `- site:x`; re-check directive.
+				const negMatch = DIRECTIVE_PATTERN.exec(text);
+				const negName = negMatch?.[2].toLowerCase();
+				const negField = negName ? DIRECTIVE_FIELDS[negName] : undefined;
+				if (negMatch && negField && negField !== "before" && negField !== "after" && negField !== "lang") {
+					negateNext = false;
+					pushConstraint(negField, negMatch[3].trim(), true);
+					{
+						idx++;
+						return budget8 === 0 ? undefined : spin8(budget8 - 1);
+					}
+				}
+				pushTerm(text, false);
+				{
+					idx++;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+			}
+			if (text.startsWith("+") && text.length > 1) {
+				// Legacy Google `+term`: verbatim/required — treat as an exact phrase.
+				pushTerm(text.slice(1), true);
+				q.hasDirectives = true;
+				{
+					idx++;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
 			}
 			pushTerm(text, false);
-			continue;
-		}
-		if (text.startsWith("+") && text.length > 1) {
-			// Legacy Google `+term`: verbatim/required — treat as an exact phrase.
-			pushTerm(text.slice(1), true);
-			q.hasDirectives = true;
-			continue;
-		}
-		pushTerm(text, false);
+
+			idx++;
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 
 	q.text = renderTerms(q.terms, { phrases: true, negation: true, or: true });
@@ -583,22 +685,40 @@ function quoteValue(value: string): string {
 /** Render the free-text terms per the target syntax. */
 function renderTerms(terms: readonly QueryTerm[], syntax: QuerySyntax): string {
 	const parts: string[] = [];
-	for (let i = 0; i < terms.length; i++) {
-		const term = terms[i];
-		if (term.group !== undefined && syntax.or) {
-			const members: string[] = [];
-			let j = i;
-			for (; j < terms.length && terms[j].group === term.group; j++) {
-				const rendered = renderTerm(terms[j], syntax);
-				if (rendered) members.push(rendered);
+	{
+		let i = 0;
+		const spin10 = (budget9: number): Break | undefined => {
+			if (!(i < terms.length)) return BREAK;
+			const term = terms[i];
+			if (term.group !== undefined && syntax.or) {
+				const members: string[] = [];
+				let j = i;
+				{
+					const spin9 = (budget10: number): Break | undefined => {
+						if (!(j < terms.length && terms[j].group === term.group)) return BREAK;
+						const rendered = renderTerm(terms[j], syntax);
+						if (rendered) members.push(rendered);
+
+						j++;
+						return budget10 === 0 ? undefined : spin9(budget10 - 1);
+					};
+					unfold(() => spin9(64));
+				}
+				i = j - 1;
+				if (members.length > 1) parts.push(`(${members.join(" OR ")})`);
+				else if (members.length === 1) parts.push(members[0]);
+				{
+					i++;
+					return budget9 === 0 ? undefined : spin10(budget9 - 1);
+				}
 			}
-			i = j - 1;
-			if (members.length > 1) parts.push(`(${members.join(" OR ")})`);
-			else if (members.length === 1) parts.push(members[0]);
-			continue;
-		}
-		const rendered = renderTerm(term, syntax);
-		if (rendered) parts.push(rendered);
+			const rendered = renderTerm(term, syntax);
+			if (rendered) parts.push(rendered);
+
+			i++;
+			return budget9 === 0 ? undefined : spin10(budget9 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 	return parts.join(" ");
 }
@@ -771,8 +891,11 @@ function sourceTime(source: SearchSource): number | undefined {
  * is {@link applyQueryConstraints}.
  */
 export function matchesQueryConstraints(source: SearchSource, q: StructuredQuery): boolean {
-	for (const dim of constraintDimensions(q)) {
-		if (!dim.pred(source)) return false;
+	{
+		const walked = first(constraintDimensions(q), (dim): Returned<boolean> | undefined => {
+			if (!dim.pred(source)) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -880,12 +1003,12 @@ export function applyQueryConstraints(sources: readonly SearchSource[], q: Struc
 	let current = [...sources];
 	const dropped: string[] = [];
 	if (current.length === 0) return { sources: current, dropped };
-	for (const dim of constraintDimensions(q)) {
+	first(constraintDimensions(q), dim => {
 		const kept = current.filter(dim.pred);
 		if (kept.length > 0 || dim.scope) current = kept;
 		else dropped.push(dim.label);
-		if (current.length === 0) break;
-	}
+		if (current.length === 0) return BREAK;
+	});
 	return { sources: current, dropped };
 }
 

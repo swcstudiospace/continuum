@@ -19,6 +19,7 @@ import { openDaemonTouch } from "../daemon/touch-client";
 import { getFileChangePrivacy } from "../exec/file-change-privacy";
 import type { ToolSession } from "../tools";
 import type { FileChange } from "../tools/file-changes";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Send a filtered native snapshot to the eval card and the same session's change journal. */
 export function recordEvalChange(
@@ -73,7 +74,9 @@ export async function openCellTouchLog(
 	const drain = (what: string, run: () => Promise<ShellFileChange[]>) =>
 		(queue = queue.then(async () => {
 			try {
-				for (const change of await run()) recordEvalChange(change, session, onFileChange);
+				each(await run(), change => {
+					recordEvalChange(change, session, onFileChange);
+				});
 			} catch (error) {
 				logger.warn(what, { stepId, error: String(error) });
 			}

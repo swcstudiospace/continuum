@@ -9,6 +9,7 @@ import { SearchProvider } from "./base";
 import type { LoadedHtmlPage } from "./browser-page";
 import { browserFetch } from "./browser-page";
 import { classifyProviderHttpError, normalizeSearchText, uniqueResultSources, withHardTimeout } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Ecosia serves a server-rendered Vue/Nuxt results page (no `__NUXT_DATA__`
@@ -65,20 +66,20 @@ function resolveResultUrl(href: string): string | undefined {
 function parseHtmlResults(html: string): ParsedResult[] {
 	const { document } = parseHTML(html);
 	const results: ParsedResult[] = [];
-	for (const article of document.querySelectorAll('article[data-test-id="organic-result"]')) {
+	each(document.querySelectorAll('article[data-test-id="organic-result"]'), article => {
 		const heading = article.querySelector('[data-test-id="result-title"]');
 		const href = heading?.closest("a")?.getAttribute("href");
-		if (!heading || !href) continue;
+		if (!heading || !href) return;
 		const url = resolveResultUrl(href);
-		if (!url) continue;
+		if (!url) return;
 		const title = normalizeSearchText(heading.textContent) ?? "";
-		if (!title) continue;
+		if (!title) return;
 		const description =
 			article.querySelector('[data-test-id="web-result-description"]') ??
 			article.querySelector('[data-test-id="result-description"]');
 		const snippet = normalizeSearchText(description?.textContent);
 		results.push({ title, url, snippet });
-	}
+	});
 	return results;
 }
 

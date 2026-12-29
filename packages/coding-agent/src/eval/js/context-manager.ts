@@ -64,6 +64,16 @@ import {
 	type WorkerOutbound,
 	type WorkerOutboxMessage,
 } from "./worker-protocol";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export { rewriteImports, wrapCode } from "./shared/rewrite-imports";
 
@@ -303,7 +313,9 @@ export async function invokeJsTool(
 		pending.aborted = true;
 		pending.settled = true;
 		const error = abortReasonError(options.signal?.reason, "Tool invocation aborted");
-		for (const call of pending.toolCalls.values()) call.controller.abort(error);
+		each(pending.toolCalls.values(), call => {
+			call.controller.abort(error);
+		});
 		reject(error);
 	};
 	if (options.signal?.aborted) onAbort();
@@ -332,8 +344,18 @@ export async function invokeJsTool(
 
 /** A retained (or starting) VM can still run timers that write its original workspace. */
 export function hasVmContextOwnedBy(owner: string): boolean {
-	for (const vm of sessions.values()) if (vm.ownerIds.has(owner)) return true;
-	for (const startup of startingSessions.values()) if (startup.ownerIds.has(owner)) return true;
+	{
+		const walked = firstKernel(sessions.values(), (vm): Returned<boolean> | undefined => {
+			if (vm.ownerIds.has(owner)) return returning(true);
+		});
+		if (walked) return walked.value;
+	}
+	{
+		const walked1 = firstKernel(startingSessions.values(), (startup): Returned<boolean> | undefined => {
+			if (startup.ownerIds.has(owner)) return returning(true);
+		});
+		if (walked1) return walked1.value;
+	}
 	return false;
 }
 
@@ -355,10 +377,10 @@ export async function disposeAllVmContexts(): Promise<void> {
 	startingSessions.clear();
 	const started = await Promise.allSettled(pending);
 	const all = Array.from(sessions.values());
-	for (const result of started) {
-		if (result.status !== "fulfilled") continue;
+	each(started, result => {
+		if (result.status !== "fulfilled") return;
 		if (!all.includes(result.value)) all.push(result.value);
-	}
+	});
 	sessions.clear();
 	// After the await: a worker that died while startups settled marked its key lost.
 	lostSessions.clear();
@@ -373,40 +395,40 @@ export async function disposeAllVmContexts(): Promise<void> {
 export async function disposeVmContextsByOwner(ownerId: string, options?: DisposeByOwnerOptions): Promise<void> {
 	const keepSessionId = options?.keepSessionId;
 	const toKill: JsSession[] = [];
-	for (const session of Array.from(sessions.values())) {
-		if (!session.ownerIds.has(ownerId) || session.sessionId === keepSessionId) continue;
+	each(Array.from(sessions.values()), session => {
+		if (!session.ownerIds.has(ownerId) || session.sessionId === keepSessionId) return;
 		if (session.ownerIds.size === 1) {
 			toKill.push(session);
-			continue;
+			return;
 		}
 		session.ownerIds.delete(ownerId);
-	}
+	});
 	const startingToKill: StartingJsSession[] = [];
-	for (const [sessionKey, starting] of Array.from(startingSessions.entries())) {
-		if (sessions.has(sessionKey) || !starting.ownerIds.has(ownerId) || starting.sessionId === keepSessionId) continue;
+	each(Array.from(startingSessions.entries()), ([sessionKey, starting]) => {
+		if (sessions.has(sessionKey) || !starting.ownerIds.has(ownerId) || starting.sessionId === keepSessionId) return;
 		if (starting.ownerIds.size === 1) {
 			startingSessions.delete(sessionKey);
 			startingToKill.push(starting);
-			continue;
+			return;
 		}
 		starting.ownerIds.delete(ownerId);
-	}
-	for (const [sessionKey, ownerIds] of lostSessions) {
+	});
+	each(lostSessions, ([sessionKey, ownerIds]) => {
 		if (ownerIds.delete(ownerId) && ownerIds.size === 0) lostSessions.delete(sessionKey);
-	}
-	for (const session of toKill) {
-		if (sessions.get(session.sessionKey) !== session) continue;
+	});
+	each(toKill, session => {
+		if (sessions.get(session.sessionKey) !== session) return;
 		sessions.delete(session.sessionKey);
 		// The owner may return to this session id (switch back): its next cell must hear the VM state is gone.
 		lostSessions.set(session.sessionKey, new Set(session.ownerIds));
-	}
+	});
 	const started = await Promise.allSettled(startingToKill.map(starting => starting.promise));
-	for (const result of started) {
-		if (result.status !== "fulfilled") continue;
+	each(started, result => {
+		if (result.status !== "fulfilled") return;
 		const session = result.value;
 		if (sessions.get(session.sessionKey) === session) sessions.delete(session.sessionKey);
 		toKill.push(session);
-	}
+	});
 	await Promise.all(
 		toKill.map(session => killSession(session, new ToolError("JS context disposed"), { force: false })),
 	);
@@ -484,12 +506,16 @@ async function smokeTrackedWrite(session: JsSession): Promise<void> {
 		conn.on("error", () => conn.destroy());
 		conn.on("data", (chunk: Buffer) => {
 			pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-			while (pending.length >= 4) {
-				const end = 4 + pending.readUInt32LE();
-				if (pending.length < end) return;
-				if (pending.subarray(4, end).includes("tracked.txt")) reported.push(fs.readFileSync(target, "utf8"));
-				pending = pending.subarray(end);
-				conn.write(Uint8Array.of(1));
+			{
+				const walked2 = unfold(() => {
+					if (!(pending.length >= 4)) return BREAK;
+					const end = 4 + pending.readUInt32LE();
+					if (pending.length < end) return returning(undefined);
+					if (pending.subarray(4, end).includes("tracked.txt")) reported.push(fs.readFileSync(target, "utf8"));
+					pending = pending.subarray(end);
+					conn.write(Uint8Array.of(1));
+				});
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 			}
 		});
 	});
@@ -595,7 +621,9 @@ async function runOnce(
 		pending.unwound = Promise.withResolvers<void>();
 		// The worker already finished the run; only its host calls were left.
 		if (pending.heldResult) pending.unwound.resolve();
-		for (const call of pending.toolCalls.values()) call.controller.abort(abortError);
+		each(pending.toolCalls.values(), call => {
+			call.controller.abort(abortError);
+		});
 		// A critical host phase ignores its abort once started (isolation
 		// worktree setup, merge/cherry-pick). Settling the cell now would
 		// return it on top of a git operation still in progress, so wait
@@ -689,10 +717,10 @@ async function acquireSession(
 		// Init headroom is the fixed infrastructure floor; the caller's per-cell timeout
 		// dominates when larger so users can grant more by raising `timeout` on a cell.
 		const readyTimeoutMs = Math.max(WORKER_INIT_TIMEOUT_MS, timeoutMs ?? 0);
-		while (true) {
+		await unfoldAsync(async () => {
 			try {
 				await initWorker(session, snapshot, readyTimeoutMs);
-				break;
+				return BREAK;
 			} catch (error) {
 				// Runtime crash/load failures surface asynchronously via the runtime's
 				// error callback, after the synchronous spawn try/catch has returned.
@@ -713,7 +741,7 @@ async function acquireSession(
 				session.worker = workerFactories.spawnWorker();
 				session.state = "alive";
 			}
-		}
+		});
 		session.ownerIds = new Set(startingSession.ownerIds);
 		session.hasFallbackOwner = startingSession.hasFallbackOwner;
 		// Publish only while this startup still owns the key: owner disposal or
@@ -950,9 +978,9 @@ async function stopAbortedRun(
 	if (pending.settled || session.state === "dead") return;
 	const { error, during } = stop;
 	const unwound = pending.unwound?.promise;
-	for (const id of pending.toolCalls.keys()) {
+	each(pending.toolCalls.keys(), id => {
 		safeSend(session, { type: "tool-reply", id, reply: { ok: false, error: evalErrorPayload(error) } });
-	}
+	});
 	if (stop.awaitingHost && unwound) {
 		const grace = Promise.withResolvers<boolean>();
 		const timer = setTimeout(() => grace.resolve(false), RUN_UNWIND_GRACE_MS);
@@ -980,31 +1008,35 @@ async function killSessionFor(session: JsSession, error: Error, options: { force
 async function killSession(session: JsSession, error: Error, options: { force: boolean }): Promise<void> {
 	if (session.state === "dead") return;
 	session.state = "dead";
-	for (const toolSession of session.stateSessions) {
+	each(session.stateSessions, toolSession => {
 		updateEvalState(toolSession, { language: "js", kernelId: session.kernelId, alive: false });
-	}
+	});
 	// This kill is the sole settler of every run from here on. Mark them all before a single tool
 	// controller is aborted: an aborted bridge call's `finally` runs during the drain below, and an
 	// unmarked run would let it release a worker success the runtime never got to stand behind —
 	// reporting a cell whose host work was cut short as having completed. `aborted` also keeps a
 	// late `result` frame out of `settlePending`. Neither blocks text or display frames, so the
 	// output the runtime sent before it stopped still reaches the run.
-	for (const pending of session.pending.values()) pending.aborted = true;
+	each(session.pending.values(), pending => {
+		pending.aborted = true;
+	});
 	// Stop delegated host work at once; the runtime itself goes next.
-	for (const pending of session.pending.values()) {
-		for (const call of pending.toolCalls.values()) call.controller.abort(error);
-	}
+	each(session.pending.values(), pending => {
+		each(pending.toolCalls.values(), call => {
+			call.controller.abort(error);
+		});
+	});
 	// Settle the runs only once the runtime is gone and everything it sent before has been handled:
 	// a cell's last output (often the only clue why it was killed) belongs to the cancelled run, and
 	// the caller reads that output as soon as the run settles.
 	if (options.force || !(await session.worker.close().catch(() => false))) {
 		await session.worker.terminate().catch(() => undefined);
 	}
-	for (const pending of session.pending.values()) {
-		if (pending.settled) continue;
+	each(session.pending.values(), pending => {
+		if (pending.settled) return;
 		pending.settled = true;
 		pending.reject(error);
-	}
+	});
 	session.pending.clear();
 }
 
@@ -1166,7 +1198,9 @@ function spawnJsProcess(sessionId?: string): JsEvalWorkerHandle {
 function wrapBunWorker(worker: Worker, outbox: MessagePort): JsEvalWorkerHandle {
 	const handlers = new Set<(msg: WorkerOutbound) => void>();
 	const deliver = (data: unknown): void => {
-		for (const handler of handlers) handler(data as WorkerOutbound);
+		each(handlers, handler => {
+			handler(data as WorkerOutbound);
+		});
 	};
 	outbox.on("message", deliver);
 	// The Worker itself decides process lifetime; the port never adds to it.
@@ -1224,8 +1258,16 @@ function wrapBunWorker(worker: Worker, outbox: MessagePort): JsEvalWorkerHandle 
 			if (!outboxOpen) return;
 			outboxOpen = false;
 			const { receiveMessageOnPort } = workerThreads();
-			for (let received = receiveMessageOnPort(outbox); received; received = receiveMessageOnPort(outbox)) {
-				deliver(received.message);
+			{
+				let received = receiveMessageOnPort(outbox);
+				const spin = (budget: number): Break | undefined => {
+					if (!received) return BREAK;
+					deliver(received.message);
+
+					received = receiveMessageOnPort(outbox);
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 			outbox.close();
 		},

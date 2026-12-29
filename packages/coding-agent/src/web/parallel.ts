@@ -1,6 +1,7 @@
 import { getEnvApiKey } from "@oh-my-pi/pi-ai";
 import type { AgentStorageApi } from "../session/agent-storage";
 import { findCredential } from "./search/providers/utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const PARALLEL_API_URL = "https://api.parallel.ai";
 export const PARALLEL_SEARCH_URL = `${PARALLEL_API_URL}/v1/search`;
@@ -118,17 +119,17 @@ function parseWarnings(payload: unknown): string[] {
 	if (!Array.isArray(payload)) return [];
 
 	const warnings: string[] = [];
-	for (const item of payload) {
+	each(payload, item => {
 		if (typeof item === "string") {
 			warnings.push(item);
-			continue;
+			return;
 		}
-		if (!isObject(item)) continue;
+		if (!isObject(item)) return;
 		const message = getString(item, "message") ?? getString(item, "warning");
 		if (message) {
 			warnings.push(message);
 		}
-	}
+	});
 	return warnings;
 }
 
@@ -136,13 +137,13 @@ function parseUsageItems(payload: unknown): ParallelUsageItem[] {
 	if (!Array.isArray(payload)) return [];
 
 	const usageItems: ParallelUsageItem[] = [];
-	for (const item of payload) {
-		if (!isObject(item)) continue;
+	each(payload, item => {
+		if (!isObject(item)) return;
 		usageItems.push({
 			name: getString(item, "name"),
 			count: getNumber(item, "count"),
 		});
-	}
+	});
 	return usageItems;
 }
 
@@ -158,9 +159,9 @@ export function parseParallelSearchPayload(
 	const rawResults = getObjectArray(payload, "results");
 	const sources: ParallelSearchSource[] = [];
 
-	for (const item of rawResults) {
+	each(rawResults, item => {
 		const url = getString(item, "url");
-		if (!url) continue;
+		if (!url) return;
 
 		const excerpts = getStringArray(item, "excerpts");
 		const snippet = excerpts.length > 0 ? excerpts.join("\n\n") : undefined;
@@ -171,7 +172,7 @@ export function parseParallelSearchPayload(
 			publishedDate: getString(item, "publish_date"),
 			excerpts,
 		});
-	}
+	});
 
 	const parseMetadata = options?.parseMetadata ?? true;
 

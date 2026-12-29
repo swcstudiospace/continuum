@@ -7,6 +7,8 @@ if "__omp_prelude_loaded__" not in globals():
     import asyncio, collections.abc, inspect, os, json, math, re, time, types, typing
     # Private aliases: cell code may rebind `asyncio`/`inspect` in the shared namespace.
     import asyncio as _omp_asyncio, inspect as _omp_inspect
+    from collections import deque as _omp_deque
+    from functools import reduce as _omp_reduce
     from urllib.parse import unquote
 
 
@@ -232,11 +234,11 @@ if "__omp_prelude_loaded__" not in globals():
         results: list[dict] = []
         not_found: list[str] = []
 
-        for output_id in ids:
+        def _select_output(output_id):
             output_path = Path(artifacts_dir) / f"{output_id}.md"
             if not output_path.exists():
                 not_found.append(output_id)
-                continue
+                return
 
             raw_content = output_path.read_text(encoding="utf-8")
             raw_lines = raw_content.splitlines()
@@ -316,6 +318,8 @@ if "__omp_prelude_loaded__" not in globals():
             else:
                 results.append({"id": output_id, "content": selected_content})
 
+        _omp_deque(map(_select_output, ids), maxlen=0)
+
         # Handle not found
         if not_found:
             available = sorted([f.stem for f in Path(artifacts_dir).glob("*.md")])
@@ -341,9 +345,7 @@ if "__omp_prelude_loaded__" not in globals():
             _emit_status("output", count=len(results), total_chars=total_chars)
             return results
 
-        combined_output: list[dict] = []
-        for r in results:
-            combined_output.append({"id": r["id"], "content": r["content"]})
+        combined_output: list[dict] = [{"id": r["id"], "content": r["content"]} for r in results]
         total_chars = sum(len(r["content"]) for r in combined_output)
         _emit_status("output", count=len(combined_output), total_chars=total_chars)
         return combined_output
@@ -359,49 +361,28 @@ if "__omp_prelude_loaded__" not in globals():
         if not query:
             return data
 
-        # Parse query into tokens
-        tokens = []
-        current_token = ""
-        i = 0
-        while i < len(query):
-            ch = query[i]
-            if ch == ".":
-                if current_token:
-                    tokens.append(("key", current_token))
-                    current_token = ""
-            elif ch == "[":
-                if current_token:
-                    tokens.append(("key", current_token))
-                    current_token = ""
-                # Find matching ]
-                j = i + 1
-                while j < len(query) and query[j] != "]":
-                    j += 1
-                bracket_content = query[i + 1 : j]
-                if bracket_content.startswith('"') and bracket_content.endswith('"'):
-                    tokens.append(("key", bracket_content[1:-1]))
-                else:
-                    tokens.append(("index", int(bracket_content)))
-                i = j
-            else:
-                current_token += ch
-            i += 1
-        if current_token:
-            tokens.append(("key", current_token))
+        # Parse query into tokens: `[...]` (an unclosed one runs to the end) or a bare key.
+        def _token(match):
+            bracket_content = match[1]
+            if bracket_content is None:
+                return ("key", match[0])
+            if bracket_content.startswith('"') and bracket_content.endswith('"'):
+                return ("key", bracket_content[1:-1])
+            return ("index", int(bracket_content))
 
-        # Apply tokens
-        current = data
-        for token_type, value in tokens:
+        tokens = [_token(match) for match in re.finditer(r"\[([^\]]*)\]?|[^.\[]+", query)]
+
+        # Apply tokens. A miss yields None, which every later token also misses.
+        def _step(current, token):
+            token_type, value = token
             if token_type == "index":
                 if not isinstance(current, list) or value >= len(current):
                     return None
-                current = current[value]
-            elif token_type == "key":
-                if not isinstance(current, dict) or value not in current:
-                    return None
-                current = current[value]
+            elif not isinstance(current, dict) or value not in current:
+                return None
+            return current[value]
 
-        return current
+        return _omp_reduce(_step, tokens, data)
 
     def _tool_proxy_from_env() -> tuple[str, str, str]:
         base = os.environ.get("PI_TOOL_BRIDGE_URL")
@@ -480,10 +461,11 @@ if "__omp_prelude_loaded__" not in globals():
         images = value.get("images")
         if not isinstance(images, list) or not images:
             return value
-        shown = 0
-        for image in images:
-            if isinstance(image, dict) and isinstance(image.get("data"), str) and _emit_image(image):
-                shown += 1
+        shown = sum(
+            1
+            for image in images
+            if isinstance(image, dict) and isinstance(image.get("data"), str) and _emit_image(image)
+        )
         if shown == 0:
             return value
         surfaced = {key: item for key, item in value.items() if key != "images"}
@@ -614,14 +596,14 @@ if "__omp_prelude_loaded__" not in globals():
             hints = getattr(fn, "__annotations__", {})
         properties = {}
         required = []
-        for parameter in signature.parameters.values():
+        def _add_parameter(parameter):
             if parameter.kind is _omp_inspect.Parameter.POSITIONAL_ONLY:
                 raise TypeError("tool parameters must be keyword-capable")
             if parameter.kind in (
                 _omp_inspect.Parameter.VAR_POSITIONAL,
                 _omp_inspect.Parameter.VAR_KEYWORD,
             ):
-                continue
+                return
             schema = _annotation_schema(hints.get(parameter.name, parameter.annotation))
             if parameter.default is _omp_inspect.Parameter.empty:
                 required.append(parameter.name)
@@ -633,6 +615,8 @@ if "__omp_prelude_loaded__" not in globals():
                 else:
                     schema = {**schema, "default": parameter.default}
             properties[parameter.name] = schema
+
+        _omp_deque(map(_add_parameter, signature.parameters.values()), maxlen=0)
         return {
             "type": "object",
             "properties": properties,
@@ -856,20 +840,18 @@ if "__omp_prelude_loaded__" not in globals():
             AgentHandle(item.removeprefix("agent://"), "task") if isinstance(item, str) and item else item
             for item in items
         ]
-        for handle in items:
-            if not isinstance(handle, _Handle):
-                raise TypeError("wait() expects agent or completion handles")
-        results = [None] * len(items)
-        pending = []
-        pending_indexes = []
-        for index, handle in enumerate(items):
-            if handle._error is not _HANDLE_UNSET:
-                results[index] = handle._error
-            elif handle._result is not _HANDLE_UNSET:
-                results[index] = handle._result
-            else:
-                pending.append({"kind": handle.kind, "id": handle.id})
-                pending_indexes.append(index)
+        if any(not isinstance(handle, _Handle) for handle in items):
+            raise TypeError("wait() expects agent or completion handles")
+        results = [
+            handle._error if handle._error is not _HANDLE_UNSET else handle._result
+            for handle in items
+        ]
+        pending_indexes = [
+            index
+            for index, handle in enumerate(items)
+            if handle._error is _HANDLE_UNSET and handle._result is _HANDLE_UNSET
+        ]
+        pending = [{"kind": items[index].kind, "id": items[index].id} for index in pending_indexes]
         if pending:
             args = {"items": pending}
             if timeout is not None:
@@ -880,25 +862,23 @@ if "__omp_prelude_loaded__" not in globals():
             snapshots = response.get("items", []) if isinstance(response, dict) else []
             if len(snapshots) != len(pending):
                 raise RuntimeError("wait() returned an incomplete handle result")
-            timeout_error = None
-            for index, handle, snapshot in zip(
-                pending_indexes,
-                (items[index] for index in pending_indexes),
-                snapshots,
-            ):
+            timeout_errors = []
+
+            def _settle(index, snapshot):
                 try:
-                    results[index] = _handle_value(handle, snapshot)
+                    results[index] = _handle_value(items[index], snapshot)
                 except TimeoutError as error:
-                    if timeout_error is None:
-                        timeout_error = error
+                    timeout_errors.append(error)
                 except Exception as error:
                     results[index] = error
-            if timeout_error is not None:
-                raise timeout_error
+
+            _omp_deque(map(_settle, pending_indexes, snapshots), maxlen=0)
+            if timeout_errors:
+                raise timeout_errors[0]
         if raise_errors:
-            for result in results:
-                if isinstance(result, Exception):
-                    raise result
+            failed = next((result for result in results if isinstance(result, Exception)), None)
+            if failed is not None:
+                raise failed
         return results
 
     # Async in the JS prelude; the runner drops a stray `await` on direct calls.
@@ -955,6 +935,29 @@ if "__omp_prelude_loaded__" not in globals():
                 return f"<judgment {self.key!r} error={self.error!r}>"
             return f"<judgment {self.key!r} {self.answers!r}>"
 
+    class _DrainBatches:
+        """Async iterator over non-empty ``drain()`` batches; the deadline starts at the first pull."""
+
+        def __init__(self, batch, timeout):
+            self._batch = batch
+            self._timeout = timeout
+            self._deadline = None
+            self._started = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if not self._started:
+                self._started = True
+                if self._timeout is not None:
+                    self._deadline = time.monotonic() + float(self._timeout)
+            remaining = None if self._deadline is None else max(0.0, self._deadline - time.monotonic())
+            items = await self._batch.drain(remaining)
+            if not items:
+                raise StopAsyncIteration
+            return items
+
     class JudgmentBatch:
         """Host-owned bulk judgment run. Pull settled items with ``await drain()`` across as many cells as needed."""
 
@@ -981,16 +984,9 @@ if "__omp_prelude_loaded__" not in globals():
             items = result.get("items", []) if isinstance(result, dict) else []
             return [(item.get("key"), JudgmentItem(item)) for item in items]
 
-        async def drain_iter(self, timeout=None):
+        def drain_iter(self, timeout=None):
             """Yield ``(key, JudgmentItem)`` as items settle until ``timeout`` seconds elapse or the run completes."""
-            deadline = None if timeout is None else time.monotonic() + float(timeout)
-            while True:
-                remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
-                items = await self.drain(remaining)
-                if not items:
-                    return
-                for entry in items:
-                    yield entry
+            return (entry async for items in _DrainBatches(self, timeout) for entry in items)
 
         def results(self):
             """``{key: answers}`` for every item judged so far."""
@@ -1057,12 +1053,13 @@ if "__omp_prelude_loaded__" not in globals():
             if not isinstance(images, dict):
                 raise TypeError("judge_batch() images must be a dict keyed by input key")
             item_keys = {item["key"] for item in items}
-            for key in images:
-                if key not in item_keys:
-                    raise ValueError(f"images contains unknown input key {json.dumps(key)}")
-            for item in items:
-                if item["key"] in images:
-                    item["images"] = images[item["key"]]
+            unknown = next(((key,) for key in images if key not in item_keys), None)
+            if unknown is not None:
+                raise ValueError(f"images contains unknown input key {json.dumps(unknown[0])}")
+            items = [
+                {**item, "images": images[item["key"]]} if item["key"] in images else item
+                for item in items
+            ]
         args = {"op": "create", "items": items, "questions": questions}
         if concurrency is not None:
             args["concurrency"] = int(concurrency)

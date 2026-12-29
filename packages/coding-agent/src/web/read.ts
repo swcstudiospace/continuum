@@ -9,6 +9,7 @@ import {
 import { ToolAbortError } from "../tools/tool-errors";
 import { browse } from "./browse";
 import { HttpSession } from "./http-session";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Default cookie jar for reads without an explicit session or transport. */
 export const sharedHttpSession = new HttpSession((input, init) => fetch(input, init));
@@ -59,7 +60,8 @@ export async function readUrl(url: string, options: ReadOptions): Promise<ReadOu
 	let step = reader.open(url);
 	let source: ReaderResponse | undefined;
 	let pageStatus: number | undefined;
-	while (step.kind !== "done") {
+	await unfoldAsync(async () => {
+		if (!(step.kind !== "done")) return BREAK;
 		if (signal?.aborted) throw new ToolAbortError();
 		const target = step.url;
 		if (!target) throw new Error(`Web reader ${step.kind} step is missing its URL`);
@@ -72,7 +74,9 @@ export async function readUrl(url: string, options: ReadOptions): Promise<ReadOu
 			let requestHeaders = step.headers;
 			if (initial && callerHeaders.entries().next().done !== true) {
 				const merged = new Headers(step.headers?.map(({ name, value }) => [name, value]));
-				for (const [name, value] of callerHeaders) merged.set(name, value);
+				each(callerHeaders, ([name, value]) => {
+					merged.set(name, value);
+				});
 				requestHeaders = Array.from(merged, ([name, value]) => ({ name, value }));
 			}
 			const cap = maxBytes === undefined ? step.maxBytes : Math.min(step.maxBytes ?? maxBytes, maxBytes);
@@ -94,7 +98,7 @@ export async function readUrl(url: string, options: ReadOptions): Promise<ReadOu
 		// that never loaded the page (status 0), whose failure the reader already notes.
 		if (step.purpose !== "remote" && !(step.kind === "browse" && response.status === 0)) source = response;
 		step = await reader.resolve(response);
-	}
+	});
 	if (!step.output) throw new Error("Web reader done step is missing its output");
 	return {
 		...step.output,

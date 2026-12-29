@@ -78,12 +78,12 @@ function install(getRoute) {
 	activeRoute = getRoute;
 	if (installed) return;
 	installed = true;
-	for (const name in FS_TARGETS) {
+	Object.keys(FS_TARGETS).forEach(name => {
 		const directoryOp = name === "rm" || name === "rmdir" || name === "rename" || name === "cp";
 		wrap(fs, name, FS_TARGETS[name], directoryOp);
 		wrap(fs, `${name}Sync`, FS_TARGETS[name], directoryOp);
 		wrap(fs.promises, name, FS_TARGETS[name], directoryOp);
-	}
+	});
 	wrap(fs, "createWriteStream", args => (writes(streamFlags(args[1])) ? first(args) : []));
 	if (typeof Bun !== "undefined") {
 		wrap(Bun, "write", args => [bunPath(args[0])]);
@@ -102,7 +102,7 @@ function wrapBunFiles() {
 	const base = Object.getPrototypeOf(Bun.file("."));
 	const layer = Object.create(base);
 	const methods = ["write", "writer", "delete", "unlink"].filter(name => typeof base[name] === "function");
-	for (const name of methods) wrap(layer, name, (_args, self) => [bunPath(self)]);
+	methods.forEach(name => wrap(layer, name, (_args, self) => [bunPath(self)]));
 	if (methods.every(name => Reflect.set(base, name, layer[name]))) return;
 	const open = Bun.file;
 	Bun.file = function file(...args) {
@@ -199,6 +199,19 @@ function physical(dir) {
 	return fs.realpathSync.native(nativePath(dir), { encoding: FOLD_CASE ? "utf8" : "latin1" });
 }
 
+/** Runs `step` up to 2^`depth` times, until it returns something other than `undefined`. */
+function span(step, depth) {
+	if (depth === 0) return step();
+	const value = span(step, depth - 1);
+	return value !== undefined ? value : span(step, depth - 1);
+}
+
+/** Calls `step` until it returns something other than `undefined`; the stack grows only logarithmically. */
+function until(step, depth = 0) {
+	const value = span(step, depth);
+	return value !== undefined ? value : until(step, depth + 1);
+}
+
 function eligibleDirectory(dir) {
 	let eligible = directories.get(dir);
 	if (eligible !== undefined) return eligible;
@@ -208,23 +221,16 @@ function eligibleDirectory(dir) {
 		return false;
 	}
 	const visited = [];
-	for (;;) {
+	eligible = until(() => {
 		visited.push(dir);
 		const marker = fs.statSync(nativePath(path.join(dir, ".git")), { throwIfNoEntry: false });
-		if (marker && (marker.isDirectory() || marker.isFile())) {
-			eligible = true;
-			break;
-		}
+		if (marker && (marker.isDirectory() || marker.isFile())) return true;
 		const parent = path.dirname(dir);
-		if (parent === dir) {
-			eligible = false;
-			break;
-		}
+		if (parent === dir) return false;
 		dir = parent;
-		eligible = directories.get(dir);
-		if (eligible !== undefined) break;
-	}
-	for (let i = visited.length - 1; i >= 0; i--) rememberDirectory(visited[i], eligible);
+		return directories.get(dir);
+	});
+	visited.reverse().forEach(seenDir => rememberDirectory(seenDir, eligible));
 	return eligible;
 }
 
@@ -238,7 +244,7 @@ function candidateParent(file, directoryOp) {
 		if (entry && !entry.isFile()) return null;
 		const immediate = path.dirname(file);
 		let dir = immediate;
-		for (;;) {
+		return until(() => {
 			let real;
 			try {
 				real = physical(dir);
@@ -254,11 +260,11 @@ function candidateParent(file, directoryOp) {
 				const parent = path.dirname(dir);
 				if (parent === dir) return null;
 				dir = parent;
-				continue;
+				return undefined;
 			}
 			if (!eligibleDirectory(real)) return false;
 			return dir === immediate && (!directoryOp || entry) ? real : null;
-		}
+		});
 	} catch {
 		// Inaccessible path, marker or parent. Never turn uncertainty into a negative cache entry.
 		return null;
@@ -288,9 +294,10 @@ function logTargets(sock, id, targets, sync, directoryOp) {
 			forgetPolicy();
 		}
 		if (routeFailed) return;
-		for (const target of targets) {
+		// `true` stops the walk.
+		targets.some(target => {
 			const file = hostPath(target);
-			if (file === undefined) continue;
+			if (file === undefined) return false;
 			const skip = skipped(file);
 			if (POLICY_FILE.test(file) && (!skip || !skipped(path.dirname(file)))) {
 				// Re-report each rule edit, even in a previously ignored directory. File-only
@@ -298,11 +305,11 @@ function logTargets(sock, id, targets, sync, directoryOp) {
 				policyChanged = true;
 				forgetPolicy();
 			}
-			if (skip) continue;
+			if (skip) return false;
 			const parent = candidateParent(file, directoryOp);
-			if (parent === false) continue;
+			if (parent === false) return false;
 			const key = !sync && parent !== null ? path.join(parent, path.basename(file)) : undefined;
-			if (key !== undefined && seen.has(key)) continue;
+			if (key !== undefined && seen.has(key)) return false;
 			const ack = report(sock, id, file);
 			if (ack === 3 && parent !== null) {
 				// A symlinked parent might have been retargeted while awaiting the host.
@@ -314,9 +321,10 @@ function logTargets(sock, id, targets, sync, directoryOp) {
 			} else if (ack === 1 && key !== undefined) seen.add(key);
 			else if (ack === 2) {
 				routeFailed = true;
-				break;
+				return true;
 			}
-		}
+			return false;
+		});
 	} catch {
 		// Best effort: an operation must not fail because reporting did.
 	} finally {
@@ -385,12 +393,13 @@ function report(sock, id, file) {
  */
 function waitPast(word, state, timeoutMs) {
 	const deadline = performance.now() + timeoutMs;
-	for (;;) {
+	return until(() => {
 		if (Atomics.load(word, 0) !== state) return true;
 		const left = deadline - performance.now();
 		if (left <= 0) return false;
 		Atomics.wait(word, 0, state, left);
-	}
+		return undefined;
+	});
 }
 
 // POSIX keys map each filesystem byte to one character. `/`, `.` and `..` still work

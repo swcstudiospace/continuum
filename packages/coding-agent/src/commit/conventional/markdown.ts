@@ -2,6 +2,15 @@ import { isRecord } from "@oh-my-pi/pi-utils";
 import type { CommitType, ConventionalAnalysis, ConventionalCommit, ConventionalDetail } from "../types";
 import { canonicalCommitType, coerceCommitType, conventionalAnalysis, conventionalCommit } from "./commit-types";
 import { codePointLength, sliceCodePoints } from "./text";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const PREFIX_RE = /^\s*(?:#+\s*)?(?<type>[a-z][a-z0-9-]*)(?:\((?<scope>[^)]+)\))?!?\s*:\s*(?<summary>.+?)\s*$/i;
 const ISSUE_RE = /#\d+(?:\s*-\s*#?\d+)?/g;
@@ -41,8 +50,12 @@ export function stripTypePrefix(text: string, commitType?: string, scope?: strin
 	if (commitType !== undefined) {
 		const trimmed = text.trim();
 		const prefixes = scope ? [`${commitType}(${scope}): `, `${commitType}: `] : [`${commitType}: `];
-		for (const prefix of prefixes) {
-			if (trimmed.toLowerCase().startsWith(prefix.toLowerCase())) return trimmed.slice(prefix.length).trim();
+		{
+			const walked = firstKernel(prefixes, (prefix): Returned<string> | undefined => {
+				if (trimmed.toLowerCase().startsWith(prefix.toLowerCase()))
+					return returning(trimmed.slice(prefix.length).trim());
+			});
+			if (walked) return walked.value;
 		}
 		const parsed = trimmed.match(/^([a-z][a-z0-9-]*)(?:\(([^)]*)\))?:\s+(.*)$/i);
 		return parsed?.[1]?.toLowerCase() === commitType.toLowerCase() ? (parsed[3]?.trim() ?? "") : trimmed;
@@ -64,18 +77,18 @@ export function fallbackSummary(
 	const commitType = canonicalCommitType(options.commitType ?? "chore") ?? "chore";
 	let candidate = "";
 	let needsVerb = false;
-	for (const detail of details) {
+	firstKernel(details, detail => {
 		candidate = stripTypePrefix(
 			String(detail)
 				.replace(/^[-*•–+\s]+/, "")
 				.trim(),
 		);
-		if (!candidate) continue;
+		if (!candidate) return;
 		const stripped = stripLeadingTypeWord(candidate, commitType);
 		candidate = stripped.text;
 		needsVerb = stripped.needsVerb;
-		break;
-	}
+		return BREAK;
+	});
 	if (!candidate) {
 		const area = primaryStatSubject(stat) ?? primaryStatSubject(diff);
 		candidate = !area || area.toLowerCase() === "files" ? "Updated files" : `Updated ${area}`;
@@ -100,9 +113,12 @@ export function parseSummaryMarkdown(text: string): string {
 	if (!text.trim()) return "";
 	const json = tryJson(text);
 	if (isRecord(json)) {
-		for (const key of ["summary", "title", "message"]) {
-			const value = json[key];
-			if (typeof value === "string" && value.trim()) return stripTypePrefix(value);
+		{
+			const walked1 = firstKernel(["summary", "title", "message"], (key): Returned<string> | undefined => {
+				const value = json[key];
+				if (typeof value === "string" && value.trim()) return returning(stripTypePrefix(value));
+			});
+			if (walked1) return walked1.value;
 		}
 	}
 	const cleaned = cleanMarkdownText(text);
@@ -126,37 +142,50 @@ export function parseConventionalAnalysisMarkdown(
 	const lines = cleanMarkdownText(text).split(/\r?\n/);
 	let heading: { index: number; type: CommitType; scope: string | null; summary: string } | undefined;
 	let coerced: typeof heading;
-	for (let index = 0; index < Math.min(5, lines.length); index += 1) {
-		const line = lines[index] ?? "";
-		const candidate = stripHeadingMarkers(line);
-		const parsed = parseHeadingLine(candidate, false);
-		if (parsed) {
-			heading = { index, ...parsed };
-			break;
-		}
-		if (!coerced && line.trim().startsWith("#")) {
-			const fallback = parseHeadingLine(candidate, true);
-			if (fallback) coerced = { index, ...fallback };
-		}
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < Math.min(5, lines.length))) return BREAK;
+			const line = lines[index] ?? "";
+			const candidate = stripHeadingMarkers(line);
+			const parsed = parseHeadingLine(candidate, false);
+			if (parsed) {
+				heading = { index, ...parsed };
+				return BREAK;
+			}
+			if (!coerced && line.trim().startsWith("#")) {
+				const fallback = parseHeadingLine(candidate, true);
+				if (fallback) coerced = { index, ...fallback };
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	heading ??= coerced;
 	if (!heading) throw new Error("Markdown analysis type(scope): summary heading not found");
 	const detailTexts: string[] = [];
 	const issueRefs: string[] = [];
-	for (const line of lines.slice(heading.index + 1)) {
+	each(lines.slice(heading.index + 1), line => {
 		const stripped = line.trim();
-		if (!stripped) continue;
+		if (!stripped) return;
 		const lower = stripped.toLowerCase();
 		if (lower.startsWith("fixes:") || lower.startsWith("closes:") || lower.startsWith("resolves:")) {
 			const separator = stripped.indexOf(":");
-			for (const ref of stripped.slice(separator + 1).split(",")) if (ref.trim()) issueRefs.push(ref.trim());
-			continue;
+			each(stripped.slice(separator + 1).split(","), ref => {
+				if (ref.trim()) issueRefs.push(ref.trim());
+			});
+			return;
 		}
 		const bullet = stripBullet(stripped);
-		if (!bullet) continue;
+		if (!bullet) return;
 		detailTexts.push(ensureSentence(bullet));
 		issueRefs.push(...(bullet.match(ISSUE_RE) ?? []));
-	}
+	});
 	return conventionalAnalysis({
 		type: heading.type,
 		scope: heading.scope,
@@ -198,10 +227,10 @@ export function analysisFromMapping(
 	const summary = stripTypePrefix(String(payload.summary ?? "")) || undefined;
 	const rawDetails = payload.details ?? payload.body ?? [];
 	const details: ConventionalDetail[] = [];
-	for (const item of iterable(rawDetails)) {
+	each(iterable(rawDetails), item => {
 		const detail = coerceDetail(item);
 		if (detail) details.push(detail);
-	}
+	});
 	const issueRefs = iterable(payload.issue_refs ?? payload.issues ?? [])
 		.map(item => String(item).trim())
 		.filter(Boolean);
@@ -218,9 +247,9 @@ export function parseFileObservationsMarkdown(text: string): Array<{ path: strin
 	const files: Array<{ path: string; observations: string[] }> = [];
 	let currentPath: string | undefined;
 	let observations: string[] = [];
-	for (const line of cleanMarkdownText(text).split(/\r?\n/)) {
+	each(cleanMarkdownText(text).split(/\r?\n/), line => {
 		const stripped = line.trim();
-		if (!stripped) continue;
+		if (!stripped) return;
 		const heading = stripped.match(/^(?:#+\s*)?(?:file\s*[:=-]\s*)?`?([^`]+?)`?\s*:??$/i);
 		const bullet = stripBullet(stripped);
 		const candidate = heading?.[1] ?? "";
@@ -231,7 +260,7 @@ export function parseFileObservationsMarkdown(text: string): Array<{ path: strin
 		} else if (bullet && currentPath !== undefined) {
 			observations.push(stripTrailingPeriod(bullet));
 		}
-	}
+	});
 	if (currentPath !== undefined) files.push({ path: currentPath, observations });
 	return files;
 }
@@ -299,10 +328,13 @@ function iterable(value: unknown): unknown[] {
 function stripLeadingTypeWord(text: string, commitType: CommitType): { text: string; needsVerb: boolean } {
 	const cleaned = text.trim().replace(/\.+$/g, "");
 	const variants = [commitType, `${commitType}ed`, `${commitType}d`].sort((left, right) => right.length - left.length);
-	for (const variant of variants) {
-		if (cleaned.toLowerCase().startsWith(`${variant.toLowerCase()} `)) {
-			return { text: cleaned.slice(variant.length).trim(), needsVerb: true };
-		}
+	{
+		const walked2 = firstKernel(variants, (variant): Returned<{ text: string; needsVerb: boolean }> | undefined => {
+			if (cleaned.toLowerCase().startsWith(`${variant.toLowerCase()} `)) {
+				return returning({ text: cleaned.slice(variant.length).trim(), needsVerb: true });
+			}
+		});
+		if (walked2) return walked2.value;
 	}
 	return { text: cleaned, needsVerb: false };
 }
@@ -316,10 +348,13 @@ function startsWithPastTense(text: string): boolean {
 }
 
 function primaryStatSubject(text: string): string | null {
-	for (const line of text.split(/\r?\n/)) {
-		const stripped = line.trim();
-		if (!stripped) continue;
-		return stripped.split("|", 1)[0]?.trim() || "files";
+	{
+		const walked3 = firstKernel(text.split(/\r?\n/), (line): Returned<string | null> | undefined => {
+			const stripped = line.trim();
+			if (!stripped) return;
+			return returning(stripped.split("|", 1)[0]?.trim() || "files");
+		});
+		if (walked3) return walked3.value;
 	}
 	return null;
 }
@@ -339,11 +374,14 @@ function tryJson(text: string): unknown {
 				? normalized.slice(arrayStart, arrayEnd + 1)
 				: normalized;
 	const candidates = extracted === cleaned ? [extracted] : [extracted, cleaned];
-	for (const candidate of candidates) {
-		if (!candidate || (candidate[0] !== "[" && candidate[0] !== "{")) continue;
-		try {
-			return JSON.parse(candidate);
-		} catch {}
+	{
+		const walked4 = firstKernel(candidates, (candidate): Returned<unknown> | undefined => {
+			if (!candidate || (candidate[0] !== "[" && candidate[0] !== "{")) return;
+			try {
+				return returning(JSON.parse(candidate));
+			} catch {}
+		});
+		if (walked4) return walked4.value;
 	}
 	return null;
 }
@@ -370,8 +408,11 @@ function cleanMarkdownText(text: string): string {
 
 function stripBullet(line: string): string | null {
 	const stripped = line.trimStart();
-	for (const glyph of ["- ", "* ", "• ", "– ", "+ "]) {
-		if (stripped.startsWith(glyph)) return stripped.slice(glyph.length).trim() || null;
+	{
+		const walked5 = firstKernel(["- ", "* ", "• ", "– ", "+ "], (glyph): Returned<string | null> | undefined => {
+			if (stripped.startsWith(glyph)) return returning(stripped.slice(glyph.length).trim() || null);
+		});
+		if (walked5) return walked5.value;
 	}
 	return stripped.match(/^\s*\d+[.)]\s+(?<text>.+)$/)?.groups?.text?.trim() ?? null;
 }
@@ -408,12 +449,20 @@ function stripWrappingQuotes(text: string): string {
 function normalizeEscapedWhitespace(text: string): string {
 	if (!text.includes("\\")) return text;
 	const parts = text.split("`");
-	for (let index = 0; index < parts.length; index += 2) {
-		parts[index] = (parts[index] ?? "")
-			.replaceAll("\\r\\n", "\n")
-			.replaceAll("\\n", "\n")
-			.replaceAll("\\r", "\n")
-			.replaceAll("\\t", "\t");
+	{
+		let index = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(index < parts.length)) return BREAK;
+			parts[index] = (parts[index] ?? "")
+				.replaceAll("\\r\\n", "\n")
+				.replaceAll("\\n", "\n")
+				.replaceAll("\\r", "\n")
+				.replaceAll("\\t", "\t");
+
+			index += 2;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return parts.join("`");
 }
@@ -443,11 +492,11 @@ function stripHeadingMarkers(text: string): string {
 		.trim()
 		.replace(/^#+\s*/, "")
 		.trim();
-	for (const marker of ["**", "*", "__", "_"]) {
+	each(["**", "*", "__", "_"], marker => {
 		if (stripped.startsWith(marker) && stripped.endsWith(marker) && stripped.length > marker.length * 2) {
 			stripped = stripped.slice(marker.length, -marker.length).trim();
 		}
-	}
+	});
 	return stripped;
 }
 
@@ -505,11 +554,11 @@ function truncateSummary(text: string, limit: number): string {
 function dedupe(values: Iterable<string>): string[] {
 	const seen = new Set<string>();
 	const result: string[] = [];
-	for (const value of values) {
+	each(values, value => {
 		const key = value.trim().toLowerCase();
-		if (!key || seen.has(key)) continue;
+		if (!key || seen.has(key)) return;
 		seen.add(key);
 		result.push(value.trim());
-	}
+	});
 	return result;
 }

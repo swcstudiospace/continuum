@@ -2,6 +2,7 @@ import type { EvalStatusEvent, EvalView } from "../tools/details/eval";
 import { isRecord, logger, readLines, Snowflake } from "@oh-my-pi/pi-utils";
 import type { Subprocess } from "bun";
 import { type EvalDisplayOutput, evalImageMetadata } from "./types";
+import { BREAK, each, forAwait, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type KernelRuntimeEnv = Record<string, string | null>;
 
@@ -558,8 +559,8 @@ export abstract class BaseKernel<TExecuteOptions extends KernelExecuteOptions = 
 		const pending = Array.from(this.#pending.values());
 		this.#pending.clear();
 		const kernelKilledDefault = options?.kernelKilled ?? false;
-		for (const entry of pending) {
-			if (entry.settled) continue;
+		each(pending, entry => {
+			if (entry.settled) return;
 			entry.settled = true;
 			entry.cleanup?.();
 			void entry.options?.onChunk?.(`[kernel] ${reason}\n`);
@@ -573,7 +574,7 @@ export abstract class BaseKernel<TExecuteOptions extends KernelExecuteOptions = 
 				kernelKilled: entry.kernelKilled || kernelKilledDefault,
 				requestWritten: entry.requestWritten,
 			});
-		}
+		});
 	}
 
 	async #writeLine(line: string, onWriteFailed?: (err: unknown) => void): Promise<void> {
@@ -599,9 +600,9 @@ export abstract class BaseKernel<TExecuteOptions extends KernelExecuteOptions = 
 		const decoder = new TextDecoder();
 		const loop = async () => {
 			try {
-				for await (const bytes of readLines(stream)) {
+				await forAwait(readLines(stream), async bytes => {
 					const line = decoder.decode(bytes);
-					if (!line.trim()) continue;
+					if (!line.trim()) return;
 					let frame: Frame;
 					try {
 						frame = JSON.parse(line) as Frame;
@@ -610,13 +611,13 @@ export abstract class BaseKernel<TExecuteOptions extends KernelExecuteOptions = 
 							line: line.slice(0, 200),
 							error: err instanceof Error ? err.message : String(err),
 						});
-						continue;
+						return;
 					}
 					if (this.#options.traceIpc) {
 						logger.debug(`${this.#options.languageName}Kernel recv`, { type: frame.type, id: frame.id });
 					}
 					await this.#handleFrame(frame);
-				}
+				});
 			} catch (err) {
 				logger.warn(`${this.#options.languageName} kernel reader failed`, {
 					error: err instanceof Error ? err.message : String(err),
@@ -631,15 +632,15 @@ export abstract class BaseKernel<TExecuteOptions extends KernelExecuteOptions = 
 		const decoder = new TextDecoder();
 		const loop = async () => {
 			try {
-				while (true) {
+				await unfoldAsync(async () => {
 					const { done, value } = await reader.read();
-					if (done) break;
+					if (done) return BREAK;
 					const text = decoder.decode(value, { stream: true });
 					if (text.trim()) {
 						logger.warn(`${this.#options.languageName} runner stderr`, { text });
 						this.#stderrTail = (this.#stderrTail + text).slice(-STDERR_TAIL_CHARS);
 					}
-				}
+				});
 			} catch {
 				/* ignore */
 			} finally {
@@ -782,7 +783,9 @@ export abstract class BaseKernel<TExecuteOptions extends KernelExecuteOptions = 
 				throw new Error(`${label} failed: ${reason}`);
 			}
 		} finally {
-			for (const cleanup of cleanups) cleanup();
+			each(cleanups, cleanup => {
+				cleanup();
+			});
 		}
 	}
 

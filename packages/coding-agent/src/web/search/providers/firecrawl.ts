@@ -13,6 +13,7 @@ import { clampNumResults } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_NUM_RESULTS = 10;
 const MAX_NUM_RESULTS = 100;
@@ -177,14 +178,14 @@ export async function searchFirecrawl(params: SearchParams): Promise<SearchRespo
 
 	const sources: SearchSource[] = [];
 
-	for (const result of getWebResults(data)) {
-		if (!result.url) continue;
+	each(getWebResults(data), result => {
+		if (!result.url) return;
 		sources.push({
 			title: result.title ?? result.url,
 			url: result.url,
 			snippet: result.description ?? result.snippet ?? result.markdown ?? undefined,
 		});
-	}
+	});
 
 	return {
 		provider: "firecrawl",

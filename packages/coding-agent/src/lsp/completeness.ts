@@ -11,6 +11,7 @@ import { foreignCheckout, realPathOf } from "./client";
 import type { Location, LspClient } from "./types";
 import { uriToFile } from "./uri";
 import { readLocationContext } from "./utils";
+import { type Break, BREAK, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const TEXT_CHECK_MAX_MATCHES = 2_000;
 const TEXT_CHECK_TIMEOUT_MS = 3_000;
@@ -60,16 +61,27 @@ export async function missingOccurrencesNote(
 		const realRoot = checkout ?? (await realPathOf(root));
 		const resolvedUris = new Map<string, string>();
 		const covered = new Set<string>();
-		for (const location of locations) {
+		await eachAsync(locations, async location => {
 			let file = resolvedUris.get(location.uri);
 			if (file === undefined) {
 				file = await realPathOf(uriToFile(location.uri));
 				resolvedUris.set(location.uri, file);
 			}
-			for (let line = location.range.start.line; line <= location.range.end.line; line++) {
-				covered.add(`${file}:${line + 1}`);
+			{
+				let cursor = location.range.start.line;
+				const spin = (line: number, budget: number): Break | undefined => {
+					if (!(line <= location.range.end.line)) return BREAK;
+					covered.add(`${file}:${line + 1}`);
+
+					if (budget === 0) {
+						cursor = line + 1;
+						return;
+					}
+					return spin(line + 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
-		}
+		});
 		missing = matches.filter(match => !covered.has(`${path.resolve(realRoot, match.path)}:${match.lineNumber}`));
 	}
 	if (missing.length === 0) return undefined;
@@ -89,9 +101,9 @@ export async function missingOccurrencesNote(
 export async function locationsNotMentioning(locations: readonly Location[], name: string): Promise<Location[]> {
 	const pattern = wordPattern(name);
 	const misses: Location[] = [];
-	for (const location of locations) {
+	await eachAsync(locations, async location => {
 		const [line] = await readLocationContext(uriToFile(location.uri), location.range.start.line + 1, 0);
 		if (line !== undefined && !pattern.test(line)) misses.push(location);
-	}
+	});
 	return misses;
 }

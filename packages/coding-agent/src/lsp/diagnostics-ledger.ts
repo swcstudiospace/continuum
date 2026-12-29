@@ -2,6 +2,7 @@ import type { FileDiagnosticsResult } from "../tools/details/lsp";
 import type { ToolSession } from "../tools";
 import { getToolConversationState } from "../tools/tool-state";
 import { summarizeDiagnosticMessages } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DIAGNOSTIC_LOCATION_PREFIX_RE = /^.*?:\d+:\d+\s+/;
 
@@ -17,13 +18,13 @@ export class DiagnosticsLedger {
 		const currentIdentities = new Set<string>();
 		const fresh: string[] = [];
 
-		for (const message of result.messages) {
+		each(result.messages, message => {
 			const identity = diagnosticIdentity(message);
 			currentIdentities.add(identity);
 			if (!previous?.has(identity)) {
 				fresh.push(message);
 			}
-		}
+		});
 
 		if (currentIdentities.size === 0) {
 			this.#seen.delete(absPath);

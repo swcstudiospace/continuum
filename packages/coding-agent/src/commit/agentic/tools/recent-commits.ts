@@ -1,6 +1,7 @@
 import { type } from "@oh-my-pi/omptype";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import type { CustomTool } from "../../../extensibility/custom-tools/types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const recentCommitsSchema = type({
 	"count?": type("1 <= number <= 50").describe("commit count"),
@@ -41,7 +42,7 @@ export function createRecentCommitsTool(cwd: string): CustomTool<typeof recentCo
 			let scopeCount = 0;
 			let lowercaseCount = 0;
 
-			for (const subject of commits) {
+			each(commits, subject => {
 				const summary = extractSummary(subject);
 				const scope = extractScope(subject);
 				if (scope) {
@@ -56,7 +57,7 @@ export function createRecentCommitsTool(cwd: string): CustomTool<typeof recentCo
 					verbs[firstWord] = (verbs[firstWord] ?? 0) + 1;
 				}
 				lengths.push(summary.length);
-			}
+			});
 
 			const min = lengths.length > 0 ? Math.min(...lengths) : 0;
 			const max = lengths.length > 0 ? Math.max(...lengths) : 0;

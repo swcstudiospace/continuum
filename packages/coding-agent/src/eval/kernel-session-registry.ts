@@ -13,6 +13,7 @@ import {
 	settleSessionReset,
 	waitForPromiseWithCancellation,
 } from "./executor-base";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface KernelSessionRegistryOptions {
 	sessionId?: string;
@@ -335,34 +336,51 @@ export function createKernelSessionRegistry<
 		servedKernelIds.clear();
 		if (descriptor.clearResetsOnDisposeAll) resettingSessions.clear();
 		const all = [...sessions.entries()];
-		for (const [id, session] of all) {
+		each(all, ([id, session]) => {
 			descriptor.invalidateSession?.(session);
 			if (sessions.get(id) === session) sessions.delete(id);
-		}
+		});
 		const shutdowns = all.map(([, session]) => settleShutdown(session, false));
 		const started = await Promise.allSettled(pending);
-		for (const result of started) {
-			if (result.status !== "fulfilled") continue;
-			if (all.some(([, session]) => session === result.value)) continue;
+		each(started, result => {
+			if (result.status !== "fulfilled") return;
+			if (all.some(([, session]) => session === result.value)) return;
 			const session = result.value;
 			all.push([session.sessionKey, session]);
 			descriptor.invalidateSession?.(session);
 			if (sessions.get(session.sessionKey) === session) sessions.delete(session.sessionKey);
 			shutdowns.push(settleShutdown(session, false));
-		}
+		});
 		const results = await Promise.all(shutdowns);
-		for (let i = 0; i < all.length; i += 1) {
-			const [id, session] = all[i];
-			const result = results[i];
-			if (result.status === "fulfilled" && result.value?.confirmed !== false) continue;
-			const reason = result.status === "rejected" ? result.reason : "not confirmed";
-			logger.warn(`${descriptor.languageLabel} kernel shutdown not confirmed`, {
-				kernelSessionId: session.sessionId,
-				sessionKey: id,
-				cwd: session.cwd,
-				reason,
-			});
-			if (!sessions.has(id)) sessions.set(id, session);
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < all.length)) return BREAK;
+				const [id, session] = all[i];
+				const result = results[i];
+				if (result.status === "fulfilled" && result.value?.confirmed !== false) {
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+				const reason = result.status === "rejected" ? result.reason : "not confirmed";
+				logger.warn(`${descriptor.languageLabel} kernel shutdown not confirmed`, {
+					kernelSessionId: session.sessionId,
+					sessionKey: id,
+					cwd: session.cwd,
+					reason,
+				});
+				if (!sessions.has(id)) sessions.set(id, session);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 
@@ -370,55 +388,72 @@ export function createKernelSessionRegistry<
 		const keepSessionId = options?.keepSessionId;
 		const toShutdown: TSession[] = [];
 		const startingToShutdown: StartingKernelSession<TSession>[] = [];
-		for (const session of Array.from(sessions.values())) {
-			if (!session.ownerIds.has(ownerId) || session.sessionId === keepSessionId) continue;
+		each(Array.from(sessions.values()), session => {
+			if (!session.ownerIds.has(ownerId) || session.sessionId === keepSessionId) return;
 			if (session.ownerIds.size === 1) {
 				toShutdown.push(session);
-				continue;
+				return;
 			}
 			session.ownerIds.delete(ownerId);
-		}
-		for (const [sessionKey, starting] of Array.from(startingSessions.entries())) {
+		});
+		each(Array.from(startingSessions.entries()), ([sessionKey, starting]) => {
 			if (sessions.has(sessionKey) || !starting.ownerIds.has(ownerId) || starting.sessionId === keepSessionId) {
-				continue;
+				return;
 			}
 			if (starting.ownerIds.size === 1) {
 				startingSessions.delete(sessionKey);
 				startingToShutdown.push(starting);
-				continue;
+				return;
 			}
 			starting.ownerIds.delete(ownerId);
-		}
-		for (const session of toShutdown) {
+		});
+		each(toShutdown, session => {
 			descriptor.invalidateSession?.(session);
 			if (sessions.get(session.sessionKey) === session) sessions.delete(session.sessionKey);
-		}
+		});
 		const shutdowns = toShutdown.map(session => settleShutdown(session, false));
 		const started = await Promise.allSettled(startingToShutdown.map(starting => starting.promise));
-		for (const result of started) {
-			if (result.status !== "fulfilled") continue;
+		each(started, result => {
+			if (result.status !== "fulfilled") return;
 			const session = result.value;
 			descriptor.invalidateSession?.(session);
 			if (sessions.get(session.sessionKey) === session) sessions.delete(session.sessionKey);
 			toShutdown.push(session);
 			shutdowns.push(settleShutdown(session, false));
-		}
+		});
 		const results = await Promise.all(shutdowns);
-		for (let i = 0; i < toShutdown.length; i += 1) {
-			const session = toShutdown[i];
-			const result = results[i];
-			if (result.status === "fulfilled" && result.value?.confirmed !== false) {
-				session.ownerIds.delete(ownerId);
-				continue;
-			}
-			const reason = result.status === "rejected" ? result.reason : "not confirmed";
-			logger.warn(`${descriptor.languageLabel} kernel shutdown not confirmed`, {
-				kernelSessionId: session.sessionId,
-				sessionKey: session.sessionKey,
-				cwd: session.cwd,
-				reason,
-			});
-			if (!sessions.has(session.sessionKey)) sessions.set(session.sessionKey, session);
+		{
+			let cursor2 = 0;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < toShutdown.length)) return BREAK;
+				const session = toShutdown[i];
+				const result = results[i];
+				if (result.status === "fulfilled" && result.value?.confirmed !== false) {
+					session.ownerIds.delete(ownerId);
+					{
+						if (budget2 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin2(i + 1, budget2 - 1);
+					}
+				}
+				const reason = result.status === "rejected" ? result.reason : "not confirmed";
+				logger.warn(`${descriptor.languageLabel} kernel shutdown not confirmed`, {
+					kernelSessionId: session.sessionId,
+					sessionKey: session.sessionKey,
+					cwd: session.cwd,
+					reason,
+				});
+				if (!sessions.has(session.sessionKey)) sessions.set(session.sessionKey, session);
+
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 	}
 
@@ -431,9 +466,9 @@ export function createKernelSessionRegistry<
 
 	function liveKernelsOwnedBy(ownerId: string): TKernel[] {
 		const kernels: TKernel[] = [];
-		for (const session of sessions.values()) {
+		each(sessions.values(), session => {
 			if (session.ownerIds.has(ownerId) && session.kernel.isAlive()) kernels.push(session.kernel);
-		}
+		});
 		return kernels;
 	}
 

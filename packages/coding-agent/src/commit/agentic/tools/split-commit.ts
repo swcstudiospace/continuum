@@ -14,6 +14,7 @@ import { validateScope } from "../../../commit/analysis/validation";
 import { normalizeDetails } from "../../../commit/utils";
 import type { CustomTool } from "../../../extensibility/custom-tools/types";
 import { commitTypeSchema, detailSchema } from "./schemas.js";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const fileChangeSchema = type({ path: "string", kind: "'all'" })
 	.or({ path: "string", kind: "'indices'", indices: "number[]" })
@@ -114,32 +115,32 @@ export function createSplitCommitTool(
 				};
 			});
 
-			for (const commit of commits) {
+			each(commits, commit => {
 				const seen = new Set<string>();
-				for (const change of commit.changes) {
+				each(commit.changes, change => {
 					const file = change.path;
 					if (!stagedSet.has(file) && !changelogSet.has(file)) {
 						errors.push(`File not staged: ${file}`);
-						continue;
+						return;
 					}
 					if (seen.has(file)) {
 						errors.push(`File listed multiple times in commit ${commit.summary}: ${file}`);
-						continue;
+						return;
 					}
 					if (usedFiles.has(file)) {
 						errors.push(`File appears in multiple commits: ${file}`);
-						continue;
+						return;
 					}
 					seen.add(file);
 					usedFiles.add(file);
-				}
-			}
+				});
+			});
 
-			for (const file of stagedFiles) {
+			each(stagedFiles, file => {
 				if (!usedFiles.has(file)) {
 					errors.push(`Staged file missing from split plan: ${file}`);
 				}
-			}
+			});
 
 			const dependencyCheck = computeDependencyOrder(commits);
 			if ("error" in dependencyCheck) {
@@ -190,30 +191,30 @@ function validateHunkSelectors(
 		errors.push(`${prefix}: no files specified`);
 		return { errors, warnings };
 	}
-	for (const change of changes) {
+	each(changes, change => {
 		if (change.kind === "indices") {
 			const invalid =
 				change.indices?.filter(value => !Number.isFinite(value) || Math.floor(value) !== value || value < 1) ?? [];
 			if (invalid.length > 0) {
 				errors.push(`${prefix}: invalid hunk indices for ${change.path}`);
 			}
-			continue;
+			return;
 		}
 		if (change.kind === "lines") {
 			const { start, end } = change;
 			if (typeof start !== "number" || typeof end !== "number" || !Number.isFinite(start) || !Number.isFinite(end)) {
 				errors.push(`${prefix}: invalid line range for ${change.path}`);
-				continue;
+				return;
 			}
 			if (Math.floor(start) !== start || Math.floor(end) !== end || start < 1 || end < start) {
 				errors.push(`${prefix}: invalid line range for ${change.path}`);
 			}
 		}
-	}
+	});
 	if (errors.length === 0) {
-		for (const error of vcs.validateHunkSelections(rawDiff, changes)) {
+		each(vcs.validateHunkSelections(rawDiff, changes), error => {
 			errors.push(`${prefix}: ${error.message}`);
-		}
+		});
 	}
 	return { errors, warnings };
 }
@@ -221,18 +222,18 @@ function validateHunkSelectors(
 function validateDependencies(commitIndex: number, dependencies: number[], totalCommits: number): string[] {
 	const errors: string[] = [];
 	const prefix = `Commit ${commitIndex + 1}`;
-	for (const dependency of dependencies) {
+	each(dependencies, dependency => {
 		if (!Number.isFinite(dependency) || Math.floor(dependency) !== dependency) {
 			errors.push(`${prefix}: dependency index must be an integer`);
-			continue;
+			return;
 		}
 		if (dependency === commitIndex) {
 			errors.push(`${prefix}: cannot depend on itself`);
-			continue;
+			return;
 		}
 		if (dependency < 0 || dependency >= totalCommits) {
 			errors.push(`${prefix}: dependency index out of range (${dependency})`);
 		}
-	}
+	});
 	return errors;
 }

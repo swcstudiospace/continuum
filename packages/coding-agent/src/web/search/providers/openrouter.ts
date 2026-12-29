@@ -6,6 +6,7 @@ import { SearchProviderError } from "../../../web/search/types";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_NUM_RESULTS = 5;
 
@@ -148,17 +149,17 @@ function parseResponse(response: OpenRouterResponse, modelId: string): SearchRes
 	const sources: SearchSource[] = [];
 	const citations: SearchCitation[] = [];
 	const seenUrls = new Set<string>();
-	for (const annotation of message?.annotations ?? []) {
+	each(message?.annotations ?? [], annotation => {
 		const citation = annotation.url_citation;
-		if (!citation) continue;
+		if (!citation) return;
 		const url = citation.url?.trim();
-		if (!url || seenUrls.has(url)) continue;
+		if (!url || seenUrls.has(url)) return;
 		seenUrls.add(url);
 		const title = citation.title?.trim() || url;
 		const citedText = citation.content?.trim() || undefined;
 		sources.push({ title, url, snippet: citedText });
 		citations.push({ title, url, citedText });
-	}
+	});
 
 	return {
 		provider: "openrouter",

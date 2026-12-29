@@ -14,6 +14,7 @@ import type { ToolSession } from "../tools";
 import { ToolError } from "../tools/tool-errors";
 import type { FileChange } from "../tools/file-changes";
 import { type CellTouchLog, recordEvalChange } from "./touch-log";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Synthetic bridge name reserved for the `write` helper across both runtimes. */
 export const EVAL_WRITE_BRIDGE_NAME = "__write__";
@@ -45,7 +46,9 @@ export async function runEvalWrite(
 			: undefined;
 	await Bun.write(file, content);
 	if (snapshot) {
-		for (const change of await snapshot.close()) recordEvalChange(change, session, onFileChange);
+		each(await snapshot.close(), change => {
+			recordEvalChange(change, session, onFileChange);
+		});
 	}
 	return file;
 }

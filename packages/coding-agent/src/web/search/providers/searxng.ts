@@ -56,6 +56,7 @@ import {
 	cfgSearxngSafesearch,
 	cfgSearxngToken,
 } from "../../settings";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_NUM_RESULTS = 10;
 const MAX_NUM_RESULTS = 20;
@@ -182,11 +183,11 @@ async function fetchEngineNameMap(
 		if (!response.ok) return null;
 		const config = (await response.json()) as SearXNGConfig;
 		const map = new Map<string, string>();
-		for (const engine of config.engines ?? []) {
-			if (!engine.name) continue;
+		each(config.engines ?? [], engine => {
+			if (!engine.name) return;
 			map.set(engine.name.toLowerCase(), engine.name);
 			if (engine.shortcut) map.set(engine.shortcut.toLowerCase(), engine.name);
-		}
+		});
 		return map.size ? map : null;
 	} catch {
 		return null;
@@ -258,12 +259,12 @@ function extractAnswerText(answer: unknown): string | undefined {
 
 	if (Array.isArray(record.translations)) {
 		const translations: string[] = [];
-		for (const item of record.translations) {
-			if (!item || typeof item !== "object") continue;
+		first(record.translations, item => {
+			if (!item || typeof item !== "object") return;
 			const text = (item as Record<string, unknown>).text;
 			if (typeof text === "string" && text.trim()) translations.push(text.trim());
-			if (translations.length === 3) break;
-		}
+			if (translations.length === 3) return BREAK;
+		});
 		if (translations.length) return translations.join("\n");
 	}
 
@@ -294,11 +295,11 @@ function extractAnswerText(answer: unknown): string | undefined {
 
 function formatAnswers(answers: unknown[] | undefined): string | undefined {
 	const texts: string[] = [];
-	for (const answer of answers ?? []) {
+	first(answers ?? [], answer => {
 		const text = extractAnswerText(answer);
 		if (text) texts.push(text);
-		if (texts.length === 3) break;
-	}
+		if (texts.length === 3) return BREAK;
+	});
 	return texts.length ? texts.join("\n\n") : undefined;
 }
 
@@ -457,8 +458,8 @@ export async function searchSearXNG(params: {
 
 	const sources: SearchSource[] = [];
 
-	for (const result of response.results ?? []) {
-		if (!result.url) continue;
+	each(response.results ?? [], result => {
+		if (!result.url) return;
 		const publishedDate = result.publishedDate ?? result.published_date;
 		sources.push({
 			title: result.title ?? result.url,
@@ -467,7 +468,7 @@ export async function searchSearXNG(params: {
 			publishedDate: publishedDate ?? undefined,
 			ageSeconds: dateToAgeSeconds(publishedDate),
 		});
-	}
+	});
 
 	const limitedSources = sources.slice(0, numResults);
 	if (limitedSources.length === 0 && response.unresponsive_engines?.length) {

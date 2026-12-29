@@ -11,6 +11,7 @@
  */
 
 import type { SplitCommitPlan } from "./state";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Lock file basename -> ordered sibling manifests. Order matters: the first
@@ -60,15 +61,15 @@ export function assignLockFilesToPlan(plan: SplitCommitPlan, stagedFiles: readon
 
 	const planned = new Set(plan.commits.flatMap(commit => commit.changes.map(change => change.path)));
 	const orphanedLockFiles: string[] = [];
-	for (const file of stagedFiles) {
-		if (planned.has(file)) continue;
+	each(stagedFiles, file => {
+		if (planned.has(file)) return;
 		const parts = file.split("/");
 		const basename = parts[parts.length - 1];
 		if (EXCLUDED_LOCK_FILES.has(basename)) orphanedLockFiles.push(file);
-	}
+	});
 	if (orphanedLockFiles.length === 0) return;
 
-	for (const lockFile of orphanedLockFiles) {
+	each(orphanedLockFiles, lockFile => {
 		const parts = lockFile.split("/");
 		const basename = parts[parts.length - 1];
 		const dir = parts.slice(0, -1).join("/");
@@ -76,31 +77,71 @@ export function assignLockFilesToPlan(plan: SplitCommitPlan, stagedFiles: readon
 		const targetIndex = findManifestCommitIndex(plan, dir, manifests);
 		plan.commits[targetIndex].changes.push({ path: lockFile, kind: "all" });
 		planned.add(lockFile);
-	}
+	});
 }
 
 function findManifestCommitIndex(plan: SplitCommitPlan, lockDir: string, manifests: readonly string[]): number {
 	// Prefer a manifest in the same directory as the lock file — the strongest
 	// semantic signal (e.g. workspace-crate `Cargo.toml` next to `Cargo.lock`).
-	for (const manifestName of manifests) {
-		for (let i = 0; i < plan.commits.length; i++) {
-			for (const change of plan.commits[i].changes) {
-				const parts = change.path.split("/");
-				const basename = parts[parts.length - 1];
-				const dir = parts.slice(0, -1).join("/");
-				if (basename === manifestName && dir === lockDir) return i;
+	{
+		const walked2 = first(manifests, (manifestName): Returned<number> | undefined => {
+			{
+				let cursor = 0;
+				const spin = (i: number, budget: number): Returned<number> | Break | undefined => {
+					if (!(i < plan.commits.length)) return BREAK;
+					{
+						const walked = first(plan.commits[i].changes, (change): Returned<number> | undefined => {
+							const parts = change.path.split("/");
+							const basename = parts[parts.length - 1];
+							const dir = parts.slice(0, -1).join("/");
+							if (basename === manifestName && dir === lockDir) return returning(i);
+						});
+						if (walked) return walked;
+					}
+
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				};
+				{
+					const walked1 = unfold(() => spin(cursor, 64));
+					if (walked1 !== undefined && walked1 !== BREAK) return walked1;
+				}
 			}
-		}
+		});
+		if (walked2) return walked2.value;
 	}
 	// Fall back to any matching manifest — a monorepo may lock at repo root
 	// while the manifest sits under a subpath.
-	for (const manifestName of manifests) {
-		for (let i = 0; i < plan.commits.length; i++) {
-			for (const change of plan.commits[i].changes) {
-				const parts = change.path.split("/");
-				if (parts[parts.length - 1] === manifestName) return i;
+	{
+		const walked5 = first(manifests, (manifestName): Returned<number> | undefined => {
+			{
+				let cursor2 = 0;
+				const spin2 = (i: number, budget2: number): Returned<number> | Break | undefined => {
+					if (!(i < plan.commits.length)) return BREAK;
+					{
+						const walked3 = first(plan.commits[i].changes, (change): Returned<number> | undefined => {
+							const parts = change.path.split("/");
+							if (parts[parts.length - 1] === manifestName) return returning(i);
+						});
+						if (walked3) return walked3;
+					}
+
+					if (budget2 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				};
+				{
+					const walked4 = unfold(() => spin2(cursor2, 64));
+					if (walked4 !== undefined && walked4 !== BREAK) return walked4;
+				}
 			}
-		}
+		});
+		if (walked5) return walked5.value;
 	}
 	// Nothing matched: attach to the last commit so the file still ships.
 	return plan.commits.length - 1;

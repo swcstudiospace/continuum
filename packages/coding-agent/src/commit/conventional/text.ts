@@ -1,10 +1,20 @@
 /** Count Unicode scalar values, matching Python string length semantics. */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export function codePointLength(text: string): number {
 	let length = 0;
-	for (let index = 0; index < text.length; length += 1) {
-		const codePoint = text.codePointAt(index);
-		if (codePoint === undefined) break;
-		index += codePoint > 0xffff ? 2 : 1;
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < text.length)) return BREAK;
+			const codePoint = text.codePointAt(index);
+			if (codePoint === undefined) return BREAK;
+			index += codePoint > 0xffff ? 2 : 1;
+
+			length += 1;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return length;
 }
@@ -16,16 +26,23 @@ export function sliceCodePoints(text: string, start: number, end?: number): stri
 	let ordinal = 0;
 	let startOffset = text.length;
 	let endOffset = text.length;
-	for (let index = 0; index < text.length;) {
-		if (ordinal === normalizedStart) startOffset = index;
-		if (ordinal === normalizedEnd) {
-			endOffset = index;
-			break;
-		}
-		const codePoint = text.codePointAt(index);
-		if (codePoint === undefined) break;
-		index += codePoint > 0xffff ? 2 : 1;
-		ordinal += 1;
+	{
+		let index = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(index < text.length)) return BREAK;
+			if (ordinal === normalizedStart) startOffset = index;
+			if (ordinal === normalizedEnd) {
+				endOffset = index;
+				return BREAK;
+			}
+			const codePoint = text.codePointAt(index);
+			if (codePoint === undefined) return BREAK;
+			index += codePoint > 0xffff ? 2 : 1;
+			ordinal += 1;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	if (normalizedStart === ordinal) startOffset = text.length;
 	return text.slice(startOffset, endOffset);

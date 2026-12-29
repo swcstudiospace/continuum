@@ -12,6 +12,7 @@ import {
 	type WorkerInbound,
 	type WorkerOutbound,
 } from "./worker-protocol";
+import { each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 interface PendingTool {
 	resolve(value: unknown): void;
@@ -101,10 +102,10 @@ function foldFloatingRejections(active: ActiveRun, result: RunResult, hooks: Run
 		folded = { type: "result", runId: active.runId, ok: false, error };
 		reported = rejections.slice(1);
 	}
-	for (const reason of reported) {
+	each(reported, reason => {
 		const payload = evalErrorPayload(reason);
 		hooks.onText(`[unhandled rejection] ${payload.name ?? "Error"}: ${payload.message}\n`);
-	}
+	});
 	return folded;
 }
 
@@ -187,26 +188,26 @@ export class WorkerCore {
 			// that owns the floating promise.
 			let owner: ActiveRun | undefined;
 			let ownerIndex = -1;
-			for (const run of this.#runs.values()) {
+			each(this.#runs.values(), run => {
 				const index = stack.lastIndexOf(run.filename);
 				if (index > ownerIndex) {
 					ownerIndex = index;
 					owner = run;
 				}
-			}
+			});
 			if (owner) {
 				owner.floatingRejections.push(reason);
 				return true;
 			}
 			let recent: string | undefined;
 			let recentIndex = -1;
-			for (const filename of this.#recentCellFiles) {
+			each(this.#recentCellFiles, filename => {
 				const index = stack.lastIndexOf(filename);
 				if (index > recentIndex) {
 					recentIndex = index;
 					recent = filename;
 				}
-			}
+			});
 			if (recent) {
 				const payload = evalErrorPayload(reason);
 				if (this.#lateRejections.length < LATE_REJECTION_NOTICES_MAX) {
@@ -304,15 +305,18 @@ export class WorkerCore {
 		// would silently redirect that cell's `process.cwd()`, relative fs access,
 		// and child spawns, so keep it in place; this run still resolves against
 		// its own virtual cwd, and the next cell to start alone lands the move.
-		for (const runId of this.#runs.keys()) {
-			if (runId === currentRunId) continue;
-			this.#transport.send({
-				type: "log",
-				level: "warn",
-				msg: "JS eval subprocess kept its process cwd: other cells are mid-run",
-				meta: { cwd },
+		{
+			const walked = first(this.#runs.keys(), runId => {
+				if (runId === currentRunId) return;
+				this.#transport.send({
+					type: "log",
+					level: "warn",
+					msg: "JS eval subprocess kept its process cwd: other cells are mid-run",
+					meta: { cwd },
+				});
+				return returning(undefined);
 			});
-			return;
+			if (walked) return walked.value;
 		}
 		try {
 			this.#options.chdir(cwd);
@@ -342,7 +346,9 @@ export class WorkerCore {
 			onDisplay: output => this.#transport.send({ type: "display", runId, output }),
 			callTool: (name, args, signal) => this.#callTool(active, name, args, signal),
 		};
-		for (const notice of this.#lateRejections.splice(0)) hooks.onText(notice);
+		each(this.#lateRejections.splice(0), notice => {
+			hooks.onText(notice);
+		});
 		if (this.#omittedLateRejections > 0) {
 			hooks.onText(`[+${this.#omittedLateRejections} more late rejections]\n`);
 			this.#omittedLateRejections = 0;
@@ -397,9 +403,9 @@ export class WorkerCore {
 			const rawRegistry = runtime.getGlobal("__omp_tools__");
 			const tools = new Map<string, KernelToolSpec>();
 			if (rawRegistry instanceof Map) {
-				for (const [name, value] of rawRegistry) {
+				each(rawRegistry, ([name, value]) => {
 					if (typeof name === "string" && isKernelToolSpec(value)) tools.set(name, value);
-				}
+				});
 			}
 
 			let envelope: Record<string, unknown>;
@@ -502,9 +508,9 @@ export class WorkerCore {
 
 	/** Fails pending tool calls, forgets runs, and disposes the runtime: what closing and disposing share. */
 	#releaseRuntime(): void {
-		for (const pending of this.#pendingTools.values()) {
+		each(this.#pendingTools.values(), pending => {
 			pending.reject(new ToolError("JS worker closed"));
-		}
+		});
 		this.#pendingTools.clear();
 		this.#runs.clear();
 		this.#runtime?.dispose?.();

@@ -31,8 +31,10 @@ descriptor (``dir_fd``).
 Python 2 imports this module too: keep to syntax both understand.
 """
 
+import collections
 import errno
 import io
+import itertools
 import os
 import re
 import stat
@@ -114,6 +116,11 @@ _AUDITED = {
     "os.link": lambda args: ((args[1], args[3]),),
     "shutil.rmtree": lambda args: ((args[0], _optional(args, 1)),),
 }
+
+
+def _unfold(step):
+    """Call `step` until it returns something other than None, and return that."""
+    return next(result for result in (step() for _ in itertools.count()) if result is not None)
 
 
 def _arg(args, kwargs, index, name, default=None):
@@ -203,8 +210,8 @@ def install():
     else:
         import shutil
 
-        for owner, name, targets in _WRAPPED + ((shutil, "rmtree", _removed),):
-            _wrap(owner, name, targets)
+        wrapped = _WRAPPED + ((shutil, "rmtree", _removed),)
+        collections.deque((_wrap(*entry) for entry in wrapped), maxlen=0)
     if hasattr(os, "register_at_fork"):
         os.register_at_fork(after_in_child=_after_fork)
 
@@ -261,8 +268,9 @@ def _log_targets(directory_op, targets, *args):
             with _lock:
                 sync = os.environ.get(_SYNC_ENV) == "1"
                 try:
-                    for path, dir_fd in found:
-                        _touch(channel, route, path, dir_fd, sync, directory_op)
+                    collections.deque(
+                        (_touch(channel, route, path, dir_fd, sync, directory_op) for path, dir_fd in found), maxlen=0
+                    )
                 finally:
                     # Even a rename's second target was evaluated under pre-mutation rules.
                     if _channel is not None and _channel.policy_changed:
@@ -301,27 +309,29 @@ def _eligible_directory(directories, directory):
     if _SKIPPED_PART.search(directory):
         _remember_directory(directories, directory, False)
         return False
-    visited = []
-    while True:
-        visited.append(directory)
+    visited = [directory]
+
+    def climb():
+        current = visited[-1]
         try:
-            mode = os.stat(os.path.join(directory, ".git")).st_mode
+            mode = os.stat(os.path.join(current, ".git")).st_mode
             if stat.S_ISDIR(mode) or stat.S_ISREG(mode):
-                eligible = True
-                break
+                return True
         except OSError as error:
             if error.errno != errno.ENOENT:
                 raise
-        parent = os.path.dirname(directory)
-        if parent == directory:
-            eligible = False
-            break
-        directory = parent
-        eligible = directories.get(directory)
-        if eligible is not None:
-            break
-    for ancestor in reversed(visited):
-        _remember_directory(directories, ancestor, eligible)
+        parent = os.path.dirname(current)
+        if parent == current:
+            return False
+        known = directories.get(parent)
+        if known is None:
+            visited.append(parent)
+        return known
+
+    eligible = _unfold(climb)
+    collections.deque(
+        (_remember_directory(directories, ancestor, eligible) for ancestor in reversed(visited)), maxlen=0
+    )
     return eligible
 
 
@@ -345,23 +355,29 @@ def _candidate_parent(directories, path, directory_op):
                 return None if _eligible_directory(directories, _physical(path)) else False
             if not stat.S_ISREG(mode):
                 return None
-        immediate = directory = os.path.dirname(path)
-        while True:
+        immediate = os.path.dirname(path)
+        pending = [immediate]
+
+        def climb():
+            # The answer is wrapped in a tuple: None is one of the answers, and means "keep climbing" bare.
+            directory = pending[0]
             try:
                 real = _physical(directory)
             except OSError as error:
                 # Missing parents may be created by the writer. Never learn a parent hint
                 # for the existing ancestor in place of the actual, missing immediate parent.
                 if error.errno != errno.ENOENT or os.path.basename(directory) == ".." or _mode(directory) is not None:
-                    return None
+                    return (None,)
                 parent = os.path.dirname(directory)
                 if parent == directory:
-                    return None
-                directory = parent
-                continue
+                    return (None,)
+                pending[0] = parent
+                return None
             if not _eligible_directory(directories, real):
-                return False
-            return real if directory == immediate and (not directory_op or mode is not None) else None
+                return (False,)
+            return (real if directory == immediate and (not directory_op or mode is not None) else None,)
+
+        return _unfold(climb)[0]
     except OSError:
         return None
 
@@ -535,19 +551,21 @@ if os.name == "nt":
     def _connect(path, deadline):
         """Open the pipe without letting a busy or missing daemon stall writes."""
         conn = None
+
+        def attempt():
+            try:
+                return io.open(path, "r+b", buffering=0)
+            except (IOError, OSError) as error:
+                retry = getattr(error, "winerror", None) == _PIPE_BUSY or error.errno in (
+                    errno.ENOENT,
+                    errno.EINVAL,
+                )
+                if not retry:
+                    raise
+                _pause(deadline)
+
         try:
-            while True:
-                try:
-                    conn = io.open(path, "r+b", buffering=0)
-                    break
-                except (IOError, OSError) as error:
-                    retry = getattr(error, "winerror", None) == _PIPE_BUSY or error.errno in (
-                        errno.ENOENT,
-                        errno.EINVAL,
-                    )
-                    if not retry:
-                        raise
-                    _pause(deadline)
+            conn = _unfold(attempt)
             handle = msvcrt.get_osfhandle(conn.fileno())
             if not _set_pipe_mode(handle, ctypes.byref(_PIPE_NOWAIT), None, None):
                 raise ctypes.WinError(ctypes.get_last_error())
@@ -560,22 +578,32 @@ if os.name == "nt":
         """Poll the nonblocking pipe until the ACK arrives or the deadline expires."""
         handle = msvcrt.get_osfhandle(conn.fileno())
         count = wintypes.DWORD()
-        while frame:
-            if not _write_pipe(handle, frame, len(frame), ctypes.byref(count), None):
+        pending = [frame]
+
+        def write():
+            chunk = pending[0]
+            if not chunk:
+                return True
+            if not _write_pipe(handle, chunk, len(chunk), ctypes.byref(count), None):
                 raise ctypes.WinError(ctypes.get_last_error())
-            if count.value == len(frame):
-                break
+            if count.value == len(chunk):
+                return True
             if count.value:
-                frame = frame[count.value :]
+                pending[0] = chunk[count.value :]
             _pause(deadline)
+
+        _unfold(write)
         ack = ctypes.create_string_buffer(1)
-        while True:
+
+        def read():
             if _read_pipe(handle, ack, 1, ctypes.byref(count), None):
                 return ack[0] if count.value else b""
             error = ctypes.get_last_error()
             if error != _NO_PIPE_DATA:
                 raise ctypes.WinError(error)
             _pause(deadline)
+
+        return _unfold(read)
 
 else:
     _clock = getattr(time, "monotonic", time.time)
@@ -607,13 +635,20 @@ else:
 
     def _send(conn, frame, deadline):
         """Send `frame` and return the ACK byte, or empty bytes on EOF."""
-        while frame:
+        pending = [frame]
+
+        def write():
+            chunk = pending[0]
+            if not chunk:
+                return True
             conn.settimeout(_remaining(deadline))
-            sent = conn.send(frame)
-            if sent == len(frame):
-                break
+            sent = conn.send(chunk)
+            if sent == len(chunk):
+                return True
             if not sent:
                 raise IOError("touch relay disconnected")
-            frame = memoryview(frame)[sent:]
+            pending[0] = memoryview(chunk)[sent:]
+
+        _unfold(write)
         conn.settimeout(_remaining(deadline))
         return conn.recv(1)

@@ -11,6 +11,17 @@
  */
 
 /** What a number measures; values of one dimension share an axis after unit normalization. */
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	iterate,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+
 export type Dimension = "count" | "percent" | "duration" | "bytes" | "currency" | "ratio" | "fraction" | "rate";
 
 /**
@@ -339,7 +350,12 @@ const STATUS_WORD = new RegExp(
  */
 export function cellStatus(text: string): Status | undefined {
 	const trimmed = plainCell(text).text.trim();
-	for (const [mark, status] of STATUS_MARKS) if (mark.test(trimmed)) return status;
+	{
+		const walked = firstKernel(STATUS_MARKS, ([mark, status]): Returned<Status | undefined> | undefined => {
+			if (mark.test(trimmed)) return returning(status);
+		});
+		if (walked) return walked.value;
+	}
 	const word = STATUS_WORD.exec(trimmed.replace(/^\d+\s+/, ""));
 	return word ? STATUS_WORDS[word[0].toLowerCase()] : undefined;
 }
@@ -683,27 +699,33 @@ function readItems(
 	const separators: string[] = [];
 	let end = 0;
 	let at = 0;
-	while (items.length < max) {
-		ITEM.lastIndex = at;
-		const match = ITEM.exec(text);
-		if (!match?.groups) break;
-		const { approx, sign, cur, num } = match.groups;
-		// A word that is no unit (`214 / 72 cumulative`, `4 hooks`) ends the item at its number.
-		const unit = match.groups.unit ?? "";
-		const noun = unit !== "" && !knownUnit(unit) && !unit.includes("/");
-		items.push({
-			value: toNumber(num!) * (sign === "-" || sign === "−" ? -1 : 1),
-			unit: noun ? "" : unit,
-			approx: approx !== undefined,
-			signed: sign !== undefined,
-			currency: cur ?? "",
-		});
-		end = at = noun ? at + match[0].indexOf(num!) + num!.length : ITEM.lastIndex;
-		if (noun) break;
-		separator.lastIndex = at;
-		if (!separator.test(text)) break;
-		separators.push(text.slice(at, separator.lastIndex));
-		at = separator.lastIndex;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(items.length < max)) return BREAK;
+			ITEM.lastIndex = at;
+			const match = ITEM.exec(text);
+			if (!match?.groups) return BREAK;
+			const { approx, sign, cur, num } = match.groups;
+			// A word that is no unit (`214 / 72 cumulative`, `4 hooks`) ends the item at its number.
+			const unit = match.groups.unit ?? "";
+			const noun = unit !== "" && !knownUnit(unit) && !unit.includes("/");
+			items.push({
+				value: toNumber(num!) * (sign === "-" || sign === "−" ? -1 : 1),
+				unit: noun ? "" : unit,
+				approx: approx !== undefined,
+				signed: sign !== undefined,
+				currency: cur ?? "",
+			});
+			end = at = noun ? at + match[0].indexOf(num!) + num!.length : ITEM.lastIndex;
+			if (noun) return BREAK;
+			separator.lastIndex = at;
+			if (!separator.test(text)) return BREAK;
+			separators.push(text.slice(at, separator.lastIndex));
+			at = separator.lastIndex;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return items.length >= 2 ? { items, separators: separators.slice(0, items.length - 1), end } : undefined;
 }
@@ -719,32 +741,46 @@ function itemUnits(items: readonly Item[]): { dim: Dimension; factors: number[];
 	let axisUnit: string | undefined;
 	const written: (number | undefined)[] = [];
 	const carried: (number | undefined)[] = [];
-	for (const item of items) {
-		const known = item.unit ? knownUnit(item.unit) : undefined;
-		// Money keeps its symbol; only a magnitude (`$1.2k`) may follow it.
-		if (item.currency && known && known[0] !== "count") return undefined;
-		const itemDim: Dimension | undefined = item.currency
-			? "currency"
-			: item.unit
-				? (known?.[0] ?? "rate")
-				: undefined;
-		if (itemDim && dim && itemDim !== dim) return undefined;
-		dim ??= itemDim;
-		// Currency symbols and arbitrary rates have no normalization between them.
-		if (itemDim === "currency" || itemDim === "rate") {
-			const unit = item.currency || item.unit;
-			if (axisUnit && unit !== axisUnit) return undefined;
-			axisUnit = unit;
-		}
-		// An item's own unit or currency scales it alone (`$627 + $1.48k`); only a physical unit carries back to
-		// bare items before it (`3.2 + 9.8 s`), never a magnitude (`5 + 4k`) or a currency sign.
-		written.push(item.unit || item.currency ? (known?.[1] ?? 1) : undefined);
-		carried.push(item.unit && !item.currency && known && known[0] !== "count" ? known[1] : undefined);
+	{
+		const walked1 = firstKernel(
+			items,
+			(item): Returned<{ dim: Dimension; factors: number[]; unit: string } | undefined> | undefined => {
+				const known = item.unit ? knownUnit(item.unit) : undefined;
+				// Money keeps its symbol; only a magnitude (`$1.2k`) may follow it.
+				if (item.currency && known && known[0] !== "count") return returning(undefined);
+				const itemDim: Dimension | undefined = item.currency
+					? "currency"
+					: item.unit
+						? (known?.[0] ?? "rate")
+						: undefined;
+				if (itemDim && dim && itemDim !== dim) return returning(undefined);
+				dim ??= itemDim;
+				// Currency symbols and arbitrary rates have no normalization between them.
+				if (itemDim === "currency" || itemDim === "rate") {
+					const unit = item.currency || item.unit;
+					if (axisUnit && unit !== axisUnit) return returning(undefined);
+					axisUnit = unit;
+				}
+				// An item's own unit or currency scales it alone (`$627 + $1.48k`); only a physical unit carries back to
+				// bare items before it (`3.2 + 9.8 s`), never a magnitude (`5 + 4k`) or a currency sign.
+				written.push(item.unit || item.currency ? (known?.[1] ?? 1) : undefined);
+				carried.push(item.unit && !item.currency && known && known[0] !== "count" ? known[1] : undefined);
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	const factors: number[] = [];
-	for (let at = items.length - 1; at >= 0; at--)
-		factors[at] =
-			written[at] ?? (items[at + 1]?.unit || items[at + 1]?.currency ? carried[at + 1] : factors[at + 1]) ?? 1;
+	{
+		let at = items.length - 1;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(at >= 0)) return BREAK;
+			factors[at] =
+				written[at] ?? (items[at + 1]?.unit || items[at + 1]?.currency ? carried[at + 1] : factors[at + 1]) ?? 1;
+			at--;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	const lead = items.find(item => item.currency) ?? items.find(item => item.unit);
 	return { dim: dim ?? "count", factors, unit: lead?.currency || lead?.unit || "" };
 }
@@ -896,11 +932,14 @@ export function analyzeTable(header: readonly string[], rows: readonly (readonly
 	const specs = named.map((parts, index) => {
 		if (!parts) return false;
 		let total: number | undefined;
-		for (const cells of raw) {
-			const cell = cells[index];
-			if (!isNumber(cell) || cell.denominator === undefined) continue;
-			if (total !== undefined && cell.denominator !== total) return true;
-			total = cell.denominator;
+		{
+			const walked2 = firstKernel(raw, cells => {
+				const cell = cells[index];
+				if (!isNumber(cell) || cell.denominator === undefined) return;
+				if (total !== undefined && cell.denominator !== total) return returning(true);
+				total = cell.denominator;
+			});
+			if (walked2) return walked2.value;
 		}
 		return false;
 	});
@@ -985,25 +1024,46 @@ export function analyzeTable(header: readonly string[], rows: readonly (readonly
 			const total = column.cells[row];
 			if (column.role !== "measure" || !isNumber(total) || total.value <= 0) return false;
 			let sum = 0;
-			for (let above = row - 1; above >= 0; above--) {
-				const cell = column.cells[above];
-				if (!isNumber(cell) || cell.dim !== total.dim) return false;
-				sum += cell.value;
-				if (above < row - 1 && Math.abs(sum - total.value) <= total.value * APPROX_TOTAL) return true;
+			{
+				let above = row - 1;
+				{
+					const walked3 = unfold(() => {
+						if (!(above >= 0)) return BREAK;
+						const cell = column.cells[above];
+						if (!isNumber(cell) || cell.dim !== total.dim) return returning(false);
+						sum += cell.value;
+						if (above < row - 1 && Math.abs(sum - total.value) <= total.value * APPROX_TOTAL)
+							return returning(true);
+
+						above--;
+					});
+					if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+				}
 			}
 			return false;
 		});
 	// A summary closes (or opens) the table, after any other summary rows; one amid the data only shares a
 	// name with one (a `net` suite, a `Totals by agent` query) unless its name is the bare summary word or
 	// its figure adds up the rows above it.
-	for (let row = 0; row < rows.length; row++) {
-		const summarizes =
-			summary[row] &&
-			(summary.slice(row + 1).every(Boolean) ||
-				summary.slice(0, row).every(Boolean) ||
-				BARE_TOTAL.test(names[row]!) ||
-				sumsAbove(row));
-		(summarizes ? totals : data).push(row);
+	{
+		let cursor = 0;
+		const spin3 = (row: number, budget3: number): Break | undefined => {
+			if (!(row < rows.length)) return BREAK;
+			const summarizes =
+				summary[row] &&
+				(summary.slice(row + 1).every(Boolean) ||
+					summary.slice(0, row).every(Boolean) ||
+					BARE_TOTAL.test(names[row]!) ||
+					sumsAbove(row));
+			(summarizes ? totals : data).push(row);
+
+			if (budget3 === 0) {
+				cursor = row + 1;
+				return;
+			}
+			return spin3(row + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor, 64));
 	}
 	const finished = keepSweeps(draft.map(column => finishColumn(column, data)));
 	const restated = restatedColumns(
@@ -1116,28 +1176,28 @@ function restatedColumns(measures: readonly TableColumn[], rows: readonly number
 		const sum = rows.reduce((total, row) => total + (plainValue(column, row)?.value ?? 0), 0);
 		return sum >= 97 && sum <= 103;
 	};
-	for (const [at, a] of measures.entries()) {
-		for (const b of measures.slice(at + 1)) {
-			if (restated.has(a.index) || restated.has(b.index) || !proportional(a, b, rows)) continue;
+	each(measures.entries(), ([at, a]) => {
+		each(measures.slice(at + 1), b => {
+			if (restated.has(a.index) || restated.has(b.index) || !proportional(a, b, rows)) return;
 			const bolder = emphasized(b, rows) > emphasized(a, rows);
 			if ((share(b) && !share(a)) || bolder) restated.set(a.index, b.index);
 			else restated.set(b.index, a.index);
-		}
-	}
-	for (const column of measures) {
-		if (restated.has(column.index)) continue;
+		});
+	});
+	each(measures, column => {
+		if (restated.has(column.index)) return;
 		const source = measures.find(other => other !== column && runningTotal(column, other, rows));
 		if (source) restated.set(column.index, source.index);
-	}
+	});
 	const kept = measures.filter(column => !restated.has(column.index));
-	for (const ratio of kept) {
-		if (restated.has(ratio.index)) continue;
+	each(kept, ratio => {
+		if (restated.has(ratio.index)) return;
 		const terms = kept.filter(column => column !== ratio && !restated.has(column.index));
 		const over = terms
 			.flatMap(a => terms.map(b => [a, b] as const))
 			.find(([a, b]) => a !== b && quotient(ratio, a, b, rows));
 		if (over) restated.set(ratio.index, over[0].index);
-	}
+	});
 	return restated;
 }
 
@@ -1161,15 +1221,18 @@ function quotient(ratio: TableColumn, a: TableColumn, b: TableColumn, rows: read
 	if ((ratio.dim !== "count" && ratio.dim !== "ratio") || a.dim !== b.dim || a.unit !== b.unit) return false;
 	let tight = 0;
 	const matched: (readonly [number, number, number])[] = [];
-	for (const row of rows) {
-		const [r, x, y] = [plainValue(ratio, row), plainValue(a, row), plainValue(b, row)];
-		if (!r || !x || !y) continue;
-		if (x.value <= 0 || y.value <= 0 || r.value <= 0) return false;
-		const exact = x.value / y.value;
-		const slack = writtenSlack(r) + exact * (writtenSlack(x) / x.value + writtenSlack(y) / y.value) + 1e-9 * exact;
-		if (Math.abs(r.value - exact) > slack) return false;
-		if (slack <= LOOSE_QUOTIENT * exact) tight++;
-		matched.push([r.value, x.value, y.value]);
+	{
+		const walked4 = firstKernel(rows, (row): Returned<boolean> | undefined => {
+			const [r, x, y] = [plainValue(ratio, row), plainValue(a, row), plainValue(b, row)];
+			if (!r || !x || !y) return;
+			if (x.value <= 0 || y.value <= 0 || r.value <= 0) return returning(false);
+			const exact = x.value / y.value;
+			const slack = writtenSlack(r) + exact * (writtenSlack(x) / x.value + writtenSlack(y) / y.value) + 1e-9 * exact;
+			if (Math.abs(r.value - exact) > slack) return returning(false);
+			if (slack <= LOOSE_QUOTIENT * exact) tight++;
+			matched.push([r.value, x.value, y.value]);
+		});
+		if (walked4) return walked4.value;
 	}
 	if (tight < 3) return false;
 	if (ratio.dim !== a.dim) return true;
@@ -1203,12 +1266,15 @@ function proportional(a: TableColumn, b: TableColumn, rows: readonly number[]): 
 	let low = 0;
 	let high = Number.POSITIVE_INFINITY;
 	let tight = 0;
-	for (const [x, y] of pairs) {
-		const [sx, sy] = [writtenSlack(x), writtenSlack(y)];
-		if (sx >= x.value) return false;
-		low = Math.max(low, (y.value - sy) / (x.value + sx));
-		high = Math.min(high, (y.value + sy) / (x.value - sx));
-		if (sx / x.value + sy / y.value <= TIGHT) tight++;
+	{
+		const walked5 = firstKernel(pairs, ([x, y]): Returned<boolean> | undefined => {
+			const [sx, sy] = [writtenSlack(x), writtenSlack(y)];
+			if (sx >= x.value) return returning(false);
+			low = Math.max(low, (y.value - sy) / (x.value + sx));
+			high = Math.min(high, (y.value + sy) / (x.value - sx));
+			if (sx / x.value + sy / y.value <= TIGHT) tight++;
+		});
+		if (walked5) return walked5.value;
 	}
 	return low <= high * (1 + 1e-9) && tight >= 3;
 }
@@ -1246,13 +1312,13 @@ function findComposition(measures: readonly TableColumn[], rows: readonly number
 		)
 		.slice(0, MAX_COMPOSED);
 	const sums = new Map<number, readonly TableColumn[]>();
-	for (const whole of pool) {
+	each(pool, whole => {
 		const others = pool.filter(column => column !== whole && column.dim === whole.dim);
-		for (const subset of subsets(others, 2, MAX_PARTS)) {
-			if (sums.has(whole.index)) break;
+		firstKernel(subsets(others, 2, MAX_PARTS), subset => {
+			if (sums.has(whole.index)) return BREAK;
 			if (adds(whole, subset, rows, true)) sums.set(whole.index, subset);
-		}
-	}
+		});
+	});
 	if (sums.size > 0) {
 		// Rounding tolerance can admit both A ≈ B + C and B ≈ A + C; neither is a usable composition.
 		const active = new Set<number>();
@@ -1299,7 +1365,19 @@ function subsets<T>(items: readonly T[], min: number, max: number): T[][] {
 	const grow = (start: number, picked: T[]) => {
 		if (picked.length >= min) out.push(picked);
 		if (picked.length === max) return;
-		for (let at = start; at < items.length; at++) grow(at + 1, [...picked, items[at]!]);
+		{
+			let cursor2 = start;
+			const spin4 = (at: number, budget4: number): Break | undefined => {
+				if (!(at < items.length)) return BREAK;
+				grow(at + 1, [...picked, items[at]!]);
+				if (budget4 === 0) {
+					cursor2 = at + 1;
+					return;
+				}
+				return spin4(at + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor2, 64));
+		}
 	};
 	grow(0, []);
 	return out.sort((a, b) => a.length - b.length);
@@ -1313,19 +1391,22 @@ function adds(whole: TableColumn, parts: readonly TableColumn[], rows: readonly 
 	let held = 0;
 	let short = false;
 	const used = new Set<TableColumn>();
-	for (const row of rows) {
-		const total = plainValue(whole, row);
-		const cells = parts.map(part => plainValue(part, row));
-		if (!total || cells.some(cell => !cell)) continue;
-		held++;
-		const sum = cells.reduce((acc, cell) => acc + cell!.value, 0);
-		const slack =
-			writtenSlack(total) + cells.reduce((acc, cell) => acc + writtenSlack(cell!), 0) + 1e-9 * total.value;
-		if (exact ? Math.abs(sum - total.value) > slack : sum > total.value + slack) return false;
-		if (sum < total.value - slack) short = true;
-		cells.forEach((cell, at) => {
-			if (cell!.value > 0) used.add(parts[at]!);
+	{
+		const walked6 = firstKernel(rows, (row): Returned<boolean> | undefined => {
+			const total = plainValue(whole, row);
+			const cells = parts.map(part => plainValue(part, row));
+			if (!total || cells.some(cell => !cell)) return;
+			held++;
+			const sum = cells.reduce((acc, cell) => acc + cell!.value, 0);
+			const slack =
+				writtenSlack(total) + cells.reduce((acc, cell) => acc + writtenSlack(cell!), 0) + 1e-9 * total.value;
+			if (exact ? Math.abs(sum - total.value) > slack : sum > total.value + slack) return returning(false);
+			if (sum < total.value - slack) short = true;
+			cells.forEach((cell, at) => {
+				if (cell!.value > 0) used.add(parts[at]!);
+			});
 		});
+		if (walked6) return walked6.value;
 	}
 	return held >= 3 && used.size === parts.length && (exact || short);
 }
@@ -1342,16 +1423,44 @@ function unstack(
 	headers: readonly string[],
 	rows: readonly (readonly string[])[],
 ): { width: number; rows: string[][] } | undefined {
-	for (let width = 2; width * 2 <= headers.length; width++) {
-		if (headers.length % width !== 0 || !headers.slice(0, width).some(Boolean)) continue;
-		if (!headers.every((name, at) => name === headers[at % width])) continue;
-		const stacked: string[][] = [];
-		for (let start = 0; start < headers.length; start += width)
-			for (const row of rows) {
-				const block = headers.slice(0, width).map((_, at) => row[start + at] ?? "");
-				if (block.some(cell => plainCell(cell).text)) stacked.push(block);
+	{
+		let cursor3 = 2;
+		const spin5 = (
+			width: number,
+			budget5: number,
+		): Returned<{ width: number; rows: string[][] } | undefined> | Break | undefined => {
+			if (!(width * 2 <= headers.length)) return BREAK;
+			if (headers.length % width !== 0 || !headers.slice(0, width).some(Boolean)) {
+				if (budget5 === 0) {
+					cursor3 = width + 1;
+					return;
+				}
+				return spin5(width + 1, budget5 - 1);
 			}
-		return { width, rows: stacked };
+			if (!headers.every((name, at) => name === headers[at % width])) {
+				if (budget5 === 0) {
+					cursor3 = width + 1;
+					return;
+				}
+				return spin5(width + 1, budget5 - 1);
+			}
+			const stacked: string[][] = [];
+			iterate(
+				0,
+				start => start < headers.length,
+				start => start + width,
+				start =>
+					each(rows, row => {
+						const block = headers.slice(0, width).map((_, at) => row[start + at] ?? "");
+						if (block.some(cell => plainCell(cell).text)) stacked.push(block);
+					}),
+			);
+			return returning({ width, rows: stacked });
+		};
+		{
+			const walked7 = unfold(() => spin5(cursor3, 64));
+			if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
+		}
 	}
 	return undefined;
 }
@@ -1427,7 +1536,9 @@ function fillDown(columns: DraftColumn[]): DraftColumn[] {
 		const blank = (cell: Cell) => cell.kind === "missing" && cell.text === "";
 		if (cells.length < 3 || blank(cells[0]!) || !cells.some(blank)) return column;
 		const filled: Cell[] = [];
-		for (const cell of cells) filled.push(blank(cell) ? filled.at(-1)! : cell);
+		each(cells, cell => {
+			filled.push(blank(cell) ? filled.at(-1)! : cell);
+		});
 		return { ...column, cells: filled };
 	});
 }
@@ -1443,9 +1554,16 @@ const PART_WORD = /\p{L}/u;
 /** Whether the header names different quantities, not repetitions or quantiles of one quantity. */
 function namesParts(header: string): boolean {
 	if (header.includes("÷")) return true;
-	for (const [, left, slash, right] of header.matchAll(PART_NAMES)) {
-		if (knownUnit(right!)?.[0] === "duration" || (QUANTILE_PART.test(left!) && QUANTILE_PART.test(right!))) continue;
-		if (slash !== "/" || (PART_WORD.test(left!) && PART_WORD.test(right!))) return true;
+	{
+		const walked8 = firstKernel(
+			header.matchAll(PART_NAMES),
+			([, left, slash, right]): Returned<boolean> | undefined => {
+				if (knownUnit(right!)?.[0] === "duration" || (QUANTILE_PART.test(left!) && QUANTILE_PART.test(right!)))
+					return;
+				if (slash !== "/" || (PART_WORD.test(left!) && PART_WORD.test(right!))) return returning(true);
+			},
+		);
+		if (walked8) return walked8.value;
 	}
 	return false;
 }
@@ -1539,13 +1657,15 @@ function readColumn(
 	const temporalShare = present.filter(cell => cell.kind === "date" || cell.kind === "time").length / total;
 
 	const dims = new Map<Dimension, NumberCell[]>();
-	for (const cell of numbers) {
+	each(numbers, cell => {
 		const same = dims.get(cell.dim);
 		if (same) same.push(cell);
 		else dims.set(cell.dim, [cell]);
-	}
+	});
 	let dominant: NumberCell[] = [];
-	for (const group of dims.values()) if (group.length > dominant.length) dominant = group;
+	each(dims.values(), group => {
+		if (group.length > dominant.length) dominant = group;
+	});
 	const dim = dominant[0]?.dim;
 	const mixed = numbers.length > 0 && dominant.length / numbers.length < 0.8;
 	const scored = numbers.filter(cell => cell.dim === "percent" && cell.denominator !== undefined).length;
@@ -1630,14 +1750,14 @@ function readColumn(
 /** Keep configured inputs available as names or axes only when another column reports a result. */
 function readControls(columns: DraftColumn[]): DraftColumn[] {
 	const roles = new Map<number, "label" | "sequence">();
-	for (const column of columns) {
-		if (column.role !== "measure") continue;
+	each(columns, column => {
+		if (column.role !== "measure") return;
 		const workloadSize =
 			/^size$/i.test(column.header) &&
 			(column.index === 0 ||
 				columns.some(other => other.index < column.index && WORKLOAD_NAME.test(other.header))) &&
 			columns.some(other => other.role === "measure" && WORKLOAD_RESULT.test(other.header));
-		if (!workloadSize && !CONTROL_HEADER.test(column.header)) continue;
+		if (!workloadSize && !CONTROL_HEADER.test(column.header)) return;
 		const cells = column.cells.filter(isNumber);
 		if (
 			!cells.every(
@@ -1649,12 +1769,12 @@ function readControls(columns: DraftColumn[]): DraftColumn[] {
 					Number.isInteger(cell.value),
 			)
 		)
-			continue;
+			return;
 		const values = cells.map(cell => cell.value);
 		const ordered = isMonotonic(values);
 		if (ordered || new Set(values).size <= MAX_CONTROL_LEVELS)
 			roles.set(column.index, ordered && !/^you want$/i.test(column.header) ? "sequence" : "label");
-	}
+	});
 	if (!roles.size || !columns.some(column => column.role === "measure" && !roles.has(column.index))) return columns;
 	return columns.map(column => {
 		const role = roles.get(column.index);
@@ -1704,7 +1824,9 @@ function otherNouns(cells: Cell[], header: string): Cell[] {
 		return word?.toLowerCase().replace(/e?s$/, "");
 	});
 	const tally = new Map<string, number>();
-	for (const noun of nouns) if (noun) tally.set(noun, (tally.get(noun) ?? 0) + 1);
+	each(nouns, noun => {
+		if (noun) tally.set(noun, (tally.get(noun) ?? 0) + 1);
+	});
 	const [main, count] = [...tally].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
 	if (count < 2 || count * 2 <= cells.filter(isNumber).length) return cells;
 	const named = header.toLowerCase();
@@ -1801,13 +1923,13 @@ function resolveClock(cells: Cell[]): Cell[] {
 function finishColumn(column: DraftColumn, rows: readonly number[]): TableColumn {
 	const values = new Set<number>();
 	let count = 0;
-	for (const row of rows) {
+	each(rows, row => {
 		const cell = column.cells[row];
 		if (cell && isNumber(cell)) {
 			values.add(cell.value);
 			count++;
 		}
-	}
+	});
 	return { ...column, constant: count > 0 && values.size <= 1 };
 }
 
@@ -1825,14 +1947,17 @@ function tilesSpans(cells: readonly Cell[]): boolean {
 	if (cells.length < MIN_TILES) return false;
 	let end: number | undefined;
 	let ranged = false;
-	for (const cell of cells) {
-		const span = SPAN.exec(cell.text.replace(MARKS, "").trim());
-		if (!span) return false;
-		const first = Number(span[1]);
-		const last = span[2] === undefined ? first : Number(span[2]);
-		if (last < first || (end !== undefined && first !== end + 1)) return false;
-		ranged ||= last > first;
-		end = last;
+	{
+		const walked9 = firstKernel(cells, (cell): Returned<boolean> | undefined => {
+			const span = SPAN.exec(cell.text.replace(MARKS, "").trim());
+			if (!span) return returning(false);
+			const first = Number(span[1]);
+			const last = span[2] === undefined ? first : Number(span[2]);
+			if (last < first || (end !== undefined && first !== end + 1)) return returning(false);
+			ranged ||= last > first;
+			end = last;
+		});
+		if (walked9) return walked9.value;
 	}
 	return ranged;
 }
@@ -1841,9 +1966,23 @@ function tilesSpans(cells: readonly Cell[]): boolean {
 export function isMonotonic(values: readonly number[]): boolean {
 	if (values.length < 2) return false;
 	const up = values[1]! > values[0]!;
-	for (let at = 1; at < values.length; at++) {
-		const step = values[at]! - values[at - 1]!;
-		if (step === 0 || step > 0 !== up) return false;
+	{
+		let cursor4 = 1;
+		const spin6 = (at: number, budget6: number): Returned<boolean> | Break | undefined => {
+			if (!(at < values.length)) return BREAK;
+			const step = values[at]! - values[at - 1]!;
+			if (step === 0 || step > 0 !== up) return returning(false);
+
+			if (budget6 === 0) {
+				cursor4 = at + 1;
+				return;
+			}
+			return spin6(at + 1, budget6 - 1);
+		};
+		{
+			const walked10 = unfold(() => spin6(cursor4, 64));
+			if (walked10 !== undefined && walked10 !== BREAK) return walked10.value;
+		}
 	}
 	return true;
 }

@@ -6,6 +6,7 @@ import { extractScopeCandidates } from "../../../commit/conventional/scope";
 import type { CustomTool } from "../../../extensibility/custom-tools/types";
 import { renderStat } from "../../utils";
 import { EXCLUDED_LOCK_FILES } from "../lock-files";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function isExcludedFile(path: string): boolean {
 	const basename = path.split("/").pop() ?? path;
@@ -15,13 +16,13 @@ function isExcludedFile(path: string): boolean {
 function filterExcludedFiles(files: string[]): { filtered: string[]; excluded: string[] } {
 	const filtered: string[] = [];
 	const excluded: string[] = [];
-	for (const file of files) {
+	each(files, file => {
 		if (isExcludedFile(file)) {
 			excluded.push(file);
 		} else {
 			filtered.push(file);
 		}
-	}
+	});
 	return { filtered, excluded };
 }
 

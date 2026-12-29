@@ -5,6 +5,7 @@ import evalStateContextPrompt from "../prompts/system/eval-state-context.md" wit
 import type { CustomMessage } from "../session/messages";
 import type { ToolSession } from "../tools";
 import { defaultEvalSessionId } from "./session-id";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * `customType` of the hidden eval runtime snapshot `AgentSession` appends after the
@@ -116,13 +117,19 @@ function touchBucket(sessionId: string): EvalSessionBucket {
 		registry.delete(sessionId);
 		registry.set(sessionId, bucket);
 	}
-	while (registry.size > MAX_SESSION_BUCKETS) {
-		const stale = Array.from(registry.entries()).find(
-			([candidateId, candidate]) =>
-				candidateId !== sessionId && Array.from(candidate.runtimes.values()).every(runtime => !runtime.alive),
-		);
-		if (!stale) break;
-		registry.delete(stale[0]);
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(registry.size > MAX_SESSION_BUCKETS)) return BREAK;
+			const stale = Array.from(registry.entries()).find(
+				([candidateId, candidate]) =>
+					candidateId !== sessionId && Array.from(candidate.runtimes.values()).every(runtime => !runtime.alive),
+			);
+			if (!stale) return BREAK;
+			registry.delete(stale[0]);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return bucket;
 }
@@ -143,8 +150,14 @@ function runtimeEntryByKernel(
 	language: EvalStateLanguage,
 	kernelId: string,
 ): [string, MutableEvalRuntimeState] | undefined {
-	for (const entry of bucket.runtimes) {
-		if (entry[1].language === language && entry[1].kernelId === kernelId) return entry;
+	{
+		const walked = first(
+			bucket.runtimes,
+			(entry): Returned<[string, MutableEvalRuntimeState] | undefined> | undefined => {
+				if (entry[1].language === language && entry[1].kernelId === kernelId) return returning(entry);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -154,9 +167,9 @@ function newestRuntime(
 	predicate: (runtime: MutableEvalRuntimeState) => boolean,
 ): [string, MutableEvalRuntimeState] | undefined {
 	let selected: [string, MutableEvalRuntimeState] | undefined;
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (predicate(entry[1]) && (!selected || entry[1].updatedAt > selected[1].updatedAt)) selected = entry;
-	}
+	});
 	return selected;
 }
 
@@ -165,9 +178,9 @@ function newestRuntimeValue(
 	predicate: (runtime: MutableEvalRuntimeState) => boolean,
 ): MutableEvalRuntimeState | undefined {
 	let selected: MutableEvalRuntimeState | undefined;
-	for (const runtime of runtimes) {
+	each(runtimes, runtime => {
 		if (predicate(runtime) && (!selected || runtime.updatedAt > selected.updatedAt)) selected = runtime;
-	}
+	});
 	return selected;
 }
 
@@ -289,20 +302,20 @@ export function getEvalState(session: ToolSession): EvalStateSnapshot | undefine
 		runtime => runtime.language === "js" || runtime.cwd === cwd,
 	);
 	const byConfig = new Map<string, MutableEvalRuntimeState[]>();
-	for (const runtime of relevant) {
+	each(relevant, runtime => {
 		const group = byConfig.get(runtime.configKey);
 		if (group) group.push(runtime);
 		else byConfig.set(runtime.configKey, [runtime]);
-	}
+	});
 	const visible: MutableEvalRuntimeState[] = [];
-	for (const runtimes of byConfig.values()) {
+	each(byConfig.values(), runtimes => {
 		const selected =
 			newestRuntimeValue(runtimes, runtime => !runtime.shared && runtime.ownerIds.has(ownerId) && runtime.alive) ??
 			newestRuntimeValue(runtimes, runtime => runtime.shared && runtime.alive) ??
 			newestRuntimeValue(runtimes, runtime => !runtime.shared && runtime.ownerIds.has(ownerId)) ??
 			newestRuntimeValue(runtimes, runtime => runtime.shared);
 		if (selected) visible.push(selected);
-	}
+	});
 	const runtimes = visible
 		.sort((left, right) => left.language.localeCompare(right.language) || left.updatedAt - right.updatedAt)
 		.map(cloneRuntime);
@@ -328,7 +341,9 @@ function formatRuntime(runtime: EvalRuntimeState, index: number, languageCount: 
 	const lines = [`- ${label}: ${status}; ${metadata.join("; ")}`];
 	if (runtime.loadedPaths.length > 0) {
 		lines.push("  Successfully loaded scripts (newest last):");
-		for (const loadedPath of runtime.loadedPaths) lines.push(`  - ${safeField(loadedPath)}`);
+		each(runtime.loadedPaths, loadedPath => {
+			lines.push(`  - ${safeField(loadedPath)}`);
+		});
 		if (runtime.loadedPathsOmitted > 0) lines.push(`  - … ${runtime.loadedPathsOmitted} older path(s) omitted`);
 	}
 	return lines;
@@ -349,14 +364,16 @@ export function formatEvalStateContext(
 	let stateSummary: string | undefined;
 	if (snapshot) {
 		const languageCounts: Record<EvalStateLanguage, number> = { python: 0, js: 0 };
-		for (const runtime of snapshot.runtimes) languageCounts[runtime.language]++;
+		each(snapshot.runtimes, runtime => {
+			languageCounts[runtime.language]++;
+		});
 		const languageIndexes: Record<EvalStateLanguage, number> = { python: 0, js: 0 };
 		const lines: string[] = [];
-		for (const runtime of snapshot.runtimes) {
+		each(snapshot.runtimes, runtime => {
 			const index = languageIndexes[runtime.language];
 			lines.push(...formatRuntime(runtime, index, languageCounts[runtime.language]));
 			languageIndexes[runtime.language]++;
-		}
+		});
 		stateSummary = `Current host registry:\n${lines.join("\n")}`;
 	}
 	return prompt.render(evalStateContextPrompt, { stateSummary }).trim();

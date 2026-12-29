@@ -9,6 +9,7 @@ import {
 	resolveApproval,
 	resolveApprovalFromContext,
 } from "../tools/approval";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Host context supplied when an eval prelude calls back out of its language VM. */
 export interface EvalPreludeContext {
@@ -130,9 +131,9 @@ export interface HostEvalPreludeDefinition extends EvalPreludeDefinition {
  */
 export function getEnabledEvalPreludes(definitions: readonly EvalPreludeDefinition[]): EvalPreludeDefinition[] {
 	const enabledByName = new Map<string, EvalPreludeDefinition>();
-	for (const definition of definitions) {
+	each(definitions, definition => {
 		if (definition.enabled?.() !== false) enabledByName.set(definition.name, definition);
-	}
+	});
 	return Array.from(enabledByName.values());
 }
 
@@ -175,13 +176,13 @@ const STRINGS_AND_COMMENTS = {
 export function noteEvalPreludesNamed(code: string, language: "py" | "js", session: ToolSession): void {
 	if (!session.noteEvalPreludeCall) return;
 	const bare = code.replace(STRINGS_AND_COMMENTS[language], '""');
-	for (const definition of getEnabledEvalPreludes(session.getEvalPreludes?.() ?? [])) {
-		if (!hasEvalPreludeGuide(definition)) continue;
+	each(getEnabledEvalPreludes(session.getEvalPreludes?.() ?? []), definition => {
+		if (!hasEvalPreludeGuide(definition)) return;
 		const named =
 			new RegExp(`(?<![\\w$./-])(?:globalThis\\s*\\.\\s*)?${definition.name}(?![\\w$/-]|\\s*:)`).test(bare) ||
 			new RegExp(`\\{[^{}]*\\b${definition.name}\\s*[:,}=][^{}]*\\}\\s*=\\s*globalThis\\b`).test(bare);
-		if (named) session.noteEvalPreludeCall(definition.name);
-	}
+		if (named) session.noteEvalPreludeCall!(definition.name);
+	});
 }
 
 async function approvePreludeInvocation(

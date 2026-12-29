@@ -13,6 +13,7 @@ import { dateToAgeSeconds } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
+import { type Returned, each, first, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const ZAI_MCP_URL = "https://api.z.ai/api/mcp/web_search_prime/mcp";
 const ZAI_TOOL_NAME = "web_search_prime";
@@ -91,17 +92,17 @@ function asString(value: unknown): string | null {
 
 function parseZaiMcpResponse(rawText: string): unknown {
 	const parsedMessages: unknown[] = [];
-	for (const line of rawText.split("\n")) {
+	each(rawText.split("\n"), line => {
 		const trimmed = line.trim();
-		if (!trimmed.startsWith("data:")) continue;
+		if (!trimmed.startsWith("data:")) return;
 		const data = trimmed.slice(5).trim();
-		if (!data) continue;
+		if (!data) return;
 		try {
 			parsedMessages.push(JSON.parse(data));
 		} catch {
 			// Ignore non-JSON data events.
 		}
-	}
+	});
 
 	if (parsedMessages.length === 0) {
 		try {
@@ -282,29 +283,37 @@ async function callZaiSearch(apiKey: string, params: ZaiSearchParams): Promise<u
 	];
 
 	let lastError: unknown;
-	for (let i = 0; i < attempts.length; i++) {
-		try {
-			return await callZaiTool(apiKey, attempts[i], params.signal, fetchImpl, params.timeoutMs);
-		} catch (error) {
-			lastError = error;
-			const isLastAttempt = i === attempts.length - 1;
-			if (isLastAttempt) {
-				throw error;
-			}
-			if (!(error instanceof SearchProviderError)) {
-				throw error;
-			}
-			const message = error.message.toLowerCase();
-			const looksLikeArgError =
-				error.status === 400 ||
-				message.includes("invalid") ||
-				message.includes("argument") ||
-				message.includes("search_query") ||
-				message.includes("query");
-			if (!looksLikeArgError) {
-				throw error;
-			}
-		}
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			i => i < attempts.length,
+			i => i + 1,
+			async (i: number): Promise<Returned<unknown> | undefined> => {
+				try {
+					return returning(await callZaiTool(apiKey, attempts[i], params.signal, fetchImpl, params.timeoutMs));
+				} catch (error) {
+					lastError = error;
+					const isLastAttempt = i === attempts.length - 1;
+					if (isLastAttempt) {
+						throw error;
+					}
+					if (!(error instanceof SearchProviderError)) {
+						throw error;
+					}
+					const message = error.message.toLowerCase();
+					const looksLikeArgError =
+						error.status === 400 ||
+						message.includes("invalid") ||
+						message.includes("argument") ||
+						message.includes("search_query") ||
+						message.includes("query");
+					if (!looksLikeArgError) {
+						throw error;
+					}
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	throw lastError ?? new SearchProviderError("zai", "Z.AI search failed", 500);
@@ -341,9 +350,9 @@ function parseSearchPayload(rawResult: unknown): {
 
 		const content = rawResult.content;
 		if (Array.isArray(content)) {
-			for (const part of content) {
+			each(content, part => {
 				const text = isRecord(part) ? asString(part.text) : null;
-				if (!text) continue;
+				if (!text) return;
 				try {
 					let parsed: unknown = JSON.parse(text);
 					if (typeof parsed === "string") {
@@ -359,20 +368,34 @@ function parseSearchPayload(rawResult: unknown): {
 					// Non-JSON content is preserved as answer text.
 					textParts.push(text);
 				}
-			}
+			});
 		}
 	}
 
-	for (const candidate of candidates) {
-		const results = getSearchResults(candidate);
-		if (results.length > 0) {
-			const obj = isRecord(candidate) ? (candidate as ZaiWebSearchResponse) : null;
-			return {
-				results,
-				answer: textParts.length > 0 ? textParts.join("\n\n") : undefined,
-				requestId: obj?.request_id ?? obj?.requestId ?? obj?.id,
-			};
-		}
+	{
+		const walked1 = first(
+			candidates,
+			(
+				candidate,
+			):
+				| Returned<{
+						results: ZaiSearchResult[];
+						answer?: string;
+						requestId?: string;
+				  }>
+				| undefined => {
+				const results = getSearchResults(candidate);
+				if (results.length > 0) {
+					const obj = isRecord(candidate) ? (candidate as ZaiWebSearchResponse) : null;
+					return returning({
+						results,
+						answer: textParts.length > 0 ? textParts.join("\n\n") : undefined,
+						requestId: obj?.request_id ?? obj?.requestId ?? obj?.id,
+					});
+				}
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 
 	return {
@@ -383,9 +406,9 @@ function parseSearchPayload(rawResult: unknown): {
 
 function toSources(results: ZaiSearchResult[]): SearchSource[] {
 	const sources: SearchSource[] = [];
-	for (const result of results) {
+	each(results, result => {
 		const url = asString(result.link) ?? asString(result.url);
-		if (!url) continue;
+		if (!url) return;
 
 		const publishedDate = asString(result.publish_date) ?? asString(result.publishedDate);
 		sources.push({
@@ -396,7 +419,7 @@ function toSources(results: ZaiSearchResult[]): SearchSource[] {
 			ageSeconds: dateToAgeSeconds(publishedDate),
 			author: asString(result.media) ?? undefined,
 		});
-	}
+	});
 	return sources;
 }
 

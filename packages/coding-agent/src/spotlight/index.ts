@@ -38,6 +38,7 @@ import {
 	SPOTLIGHT_FULL_OUTPUT_MAX_BYTES,
 	shapesItself,
 } from "./types";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One tool result to shape, and the command/code/`read <path>` that produced it. */
 export interface ShapeRequest extends Omit<ShapeInput, "cwd"> {
@@ -185,7 +186,7 @@ export async function shapeToolBlocks(
 		if (context) syncSeen(state, context);
 		const cuts = noteCall(state, ctx, call.tool, call.command ?? "", toolCallId);
 		const shapedBlocks: ShapedBlock[] = [];
-		for (const [i, block] of blocks.entries()) {
+		await eachAsync(blocks.entries(), async ([i, block]) => {
 			const tokens = plainTokens[i];
 			try {
 				const shaped = await shapeBlock(
@@ -204,8 +205,10 @@ export async function shapeToolBlocks(
 			} catch (caught) {
 				failed(caught);
 			}
-		}
-		for (const shaped of shapedBlocks) shaped.settle();
+		});
+		each(shapedBlocks, shaped => {
+			shaped.settle();
+		});
 	} catch (caught) {
 		failed(caught);
 	}
@@ -236,9 +239,11 @@ export async function shapeToolBlocks(
 	const steps = [...new Set(outcomes.flatMap(outcome => outcome?.steps ?? []).filter(step => step !== "none"))];
 	if (!steps.length) steps.push("none");
 	const stats: Record<string, number> = {};
-	for (const outcome of outcomes) {
-		for (const [key, value] of Object.entries(outcome?.stats ?? {})) stats[key] = (stats[key] ?? 0) + value;
-	}
+	each(outcomes, outcome => {
+		each(Object.entries(outcome?.stats ?? {}), ([key, value]) => {
+			stats[key] = (stats[key] ?? 0) + value;
+		});
+	});
 	const traceFields = {
 		...(callCapped
 			? { cappedChars: cappedText.length, cappedTokens: first?.outTokens ?? countTokens(cappedText) }
@@ -279,7 +284,10 @@ export async function shapeToolBlocks(
 			}
 		}
 	}
-	if (cut && !holdout) for (const [i, cutHere] of cutAt.entries()) if (cutHere) texts[i] = shapedTexts[i];
+	if (cut && !holdout)
+		each(cutAt.entries(), ([i, cutHere]) => {
+			if (cutHere) texts[i] = shapedTexts[i];
+		});
 	return { texts, spotlight };
 }
 
@@ -327,7 +335,7 @@ async function originalOf(
 	const kept: boolean[] = [];
 	const why: string[] = [];
 	let at = 0;
-	for (const [i, trace] of traces.entries()) {
+	each(traces.entries(), ([i, trace]) => {
 		const read = inputs[i].read;
 		const lines = trace.kept.length;
 		windows.push({
@@ -342,9 +350,9 @@ async function originalOf(
 		kept.push(...trace.kept);
 		why.push(...trace.why);
 		at += lines;
-	}
+	});
 	const map: (number | [number, number] | null)[] = [null];
-	for (const piece of layout) {
+	each(layout, piece => {
 		const entries =
 			typeof piece === "number"
 				? (traces[piece].map ?? []).map(entry =>
@@ -357,7 +365,7 @@ async function originalOf(
 				: piece.split("\n").map(() => null);
 		map[map.length - 1] = entries[0] ?? map[map.length - 1];
 		map.push(...entries.slice(1));
-	}
+	});
 	const texts = inputs.map(input => (input.read ? input.read.lines.join("\n") : input.text));
 	const tool = inputs[0].tool;
 	const url =
@@ -444,7 +452,9 @@ export async function shapeToolParts<TDetails>(
 ): Promise<{ results: AgentToolResult<TDetails>[]; spotlight?: SpotlightDetails }> {
 	if (!shapingExperiment(session)?.shapesTool(call.tool)) return { results: parts.map(part => part.result) };
 	const plains: AgentToolResult<TDetails>[] = [];
-	for (const part of parts) plains.push(await plainResult(part.result, part.plain, call.tool));
+	await eachAsync(parts, async part => {
+		plains.push(await plainResult(part.result, part.plain, call.tool));
+	});
 	const blocks = parts.map((part, i) => ({
 		...part.request,
 		text: joinedText(part.result) ?? "",
@@ -482,9 +492,9 @@ async function plainResult<TDetails>(
 /** `result` with its text blocks replaced by one block of `text`, its other blocks after it. */
 function withShapedText<TDetails>(result: AgentToolResult<TDetails>, text: string): AgentToolResult<TDetails> {
 	const content: UserContentBlock[] = [{ type: "text", text }];
-	for (const block of result.content) {
+	each(result.content, block => {
 		if (block.type !== "text") content.push(block);
-	}
+	});
 	return { ...result, content };
 }
 
@@ -570,22 +580,22 @@ export async function shapeCalledTool(session: ToolSession, call: CalledToolResu
 function withText(content: readonly UserContentBlock[], text: string): UserContentBlock[] {
 	const out: UserContentBlock[] = [];
 	let placed = false;
-	for (const block of content) {
+	each(content, block => {
 		if (block.type !== "text") out.push(block);
 		else if (!placed) {
 			out.push({ type: "text", text });
 			placed = true;
 		}
-	}
+	});
 	return out;
 }
 
 /** A result's text blocks joined, or undefined when it has none. */
 function joinedText(result: AgentToolResult<unknown>): string | undefined {
 	const texts: string[] = [];
-	for (const block of result.content) {
+	each(result.content, block => {
 		if (block.type === "text") texts.push(block.text);
-	}
+	});
 	return texts.length > 0 ? texts.join("\n") : undefined;
 }
 

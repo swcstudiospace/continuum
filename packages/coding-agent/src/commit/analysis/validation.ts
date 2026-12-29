@@ -1,4 +1,5 @@
 import type { ConventionalAnalysis } from "../../commit/types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ValidationResult {
 	valid: boolean;
@@ -29,10 +30,10 @@ export function validateScope(scope: string | null): ValidationResult {
 	if (segments.length > 2) {
 		errors.push("Scope may contain at most two segments");
 	}
-	for (const segment of segments) {
+	each(segments, segment => {
 		if (!segment) {
 			errors.push("Scope segments cannot be empty");
-			continue;
+			return;
 		}
 		if (segment !== segment.toLowerCase()) {
 			errors.push("Scope must be lowercase");
@@ -40,7 +41,7 @@ export function validateScope(scope: string | null): ValidationResult {
 		if (!/^[a-z0-9][a-z0-9-_]*$/.test(segment)) {
 			errors.push(`Scope segment has invalid characters: ${segment}`);
 		}
-	}
+	});
 	return { valid: errors.length === 0, errors };
 }
 
@@ -50,10 +51,10 @@ export function validateAnalysis(analysis: ConventionalAnalysis): ValidationResu
 	if (!scopeResult.valid) {
 		errors.push(...scopeResult.errors);
 	}
-	for (const detail of analysis.details) {
+	each(analysis.details, detail => {
 		if (!detail.text.trim()) {
 			errors.push("Detail text is empty");
-			continue;
+			return;
 		}
 		if (!detail.text.trim().endsWith(".")) {
 			errors.push(`Detail must end with a period: ${detail.text}`);
@@ -61,6 +62,6 @@ export function validateAnalysis(analysis: ConventionalAnalysis): ValidationResu
 		if (detail.text.length > 120) {
 			errors.push(`Detail exceeds 120 characters: ${detail.text}`);
 		}
-	}
+	});
 	return { valid: errors.length === 0, errors };
 }

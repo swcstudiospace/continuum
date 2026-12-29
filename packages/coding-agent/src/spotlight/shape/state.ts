@@ -3,6 +3,7 @@ import type { Message } from "@oh-my-pi/pi-ai";
 import { messageTexts } from "../context";
 import type { CallContext, ShapedTool } from "../types";
 import { identifiers, norm, pairKey, WITNESS_CHARS, words } from "./lines";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What of the model's context a result's lines are checked against before they collapse as shown before. */
 export interface Seen {
@@ -95,18 +96,22 @@ type KeyedMessage = Message & { [kSeenKeys]?: SeenMessage };
 
 function seenKeys(text: string, out: SeenKeys = { lines: [], pairs: [] }): SeenKeys {
 	let prev: string | undefined;
-	for (const line of text.split("\n")) {
+	each(text.split("\n"), line => {
 		const key = norm(line);
 		if (key.length >= WITNESS_CHARS) out.lines.push(key);
 		if (prev !== undefined) out.pairs.push(pairKey(prev, key));
 		prev = key;
-	}
+	});
 	return out;
 }
 
 function addKeys(seen: Seen, keys: SeenKeys): void {
-	for (const key of keys.lines) seen.lines.add(key);
-	for (const pair of keys.pairs) seen.pairs.add(pair);
+	each(keys.lines, key => {
+		seen.lines.add(key);
+	});
+	each(keys.pairs, pair => {
+		seen.pairs.add(pair);
+	});
 }
 
 /** Extend the seen index on append. A shortened or rewritten prefix invalidates the index, even in the same array. */
@@ -120,30 +125,45 @@ export function syncSeen(state: ShapeState, messages: readonly Message[]): void 
 	) {
 		context = state.context = emptyContext();
 	}
-	for (let i = context.messages.length; i < messages.length; i++) {
-		const message: KeyedMessage = messages[i];
-		const version = messageEstimateVersion(message);
-		let keys = message[kSeenKeys];
-		if (!keys || keys.version !== version) {
-			keys = { message, version, lines: [], pairs: [] };
-			for (const text of messageTexts(message)) seenKeys(text, keys);
-			if (Object.isExtensible(message))
-				Object.defineProperty(message, kSeenKeys, { value: keys, configurable: true });
-		}
-		context.messages.push(keys);
-		addKeys(context, keys);
-		if (message.role === "toolResult") context.results.add(message.toolCallId);
-		else if (message.role === "assistant") {
-			for (const block of message.content) if (block.type === "toolCall") context.calls.add(block.id);
-		}
+	{
+		let cursor = context.messages.length;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const message: KeyedMessage = messages[i];
+			const version = messageEstimateVersion(message);
+			let keys = message[kSeenKeys];
+			if (!keys || keys.version !== version) {
+				keys = { message, version, lines: [], pairs: [] };
+				each(messageTexts(message), text => {
+					seenKeys(text, keys);
+				});
+				if (Object.isExtensible(message))
+					Object.defineProperty(message, kSeenKeys, { value: keys, configurable: true });
+			}
+			context.messages.push(keys);
+			addKeys(context, keys);
+			if (message.role === "toolResult") context.results.add(message.toolCallId);
+			else if (message.role === "assistant") {
+				each(message.content, block => {
+					if (block.type === "toolCall") context.calls.add(block.id);
+				});
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	state.provisional.lines.clear();
 	state.provisional.pairs.clear();
-	for (const [id, keys] of state.pending) {
+	each(state.pending, ([id, keys]) => {
 		if (context.results.has(id) || !context.calls.has(id)) state.pending.delete(id);
 		else addKeys(state.provisional, keys);
-	}
+	});
 }
 
 function addSeen(state: ShapeState, text: string, toolCallId: string | undefined): SeenKeys {
@@ -153,15 +173,23 @@ function addSeen(state: ShapeState, text: string, toolCallId: string | undefined
 	const pending = state.pending.get(toolCallId);
 	if (!pending) state.pending.set(toolCallId, keys);
 	else {
-		for (const key of keys.lines) pending.lines.push(key);
-		for (const pair of keys.pairs) pending.pairs.push(pair);
+		each(keys.lines, key => {
+			pending.lines.push(key);
+		});
+		each(keys.pairs, pair => {
+			pending.pairs.push(pair);
+		});
 	}
 	return keys;
 }
 
 function addConversation(state: ShapeState, text: string): void {
-	for (const id of identifiers(text)) state.names.add(id);
-	for (const w of words(text)) state.words.add(w);
+	each(identifiers(text), id => {
+		state.names.add(id);
+	});
+	each(words(text), w => {
+		state.words.add(w);
+	});
 }
 
 /**
@@ -204,7 +232,9 @@ export function noteCall(
 		addConversation(state, ctx.said);
 	}
 	if (ctx.intent) addConversation(state, ctx.intent);
-	for (const c of ctx.commands) addConversation(state, c);
+	each(ctx.commands, c => {
+		addConversation(state, c);
+	});
 	const source = command || ctx.source;
 	addConversation(state, source);
 	const wrote = emptySeen();
@@ -223,5 +253,8 @@ export function noteCall(
 /** Records a result of call `toolCallId` as the agent is shown it. */
 export function noteShown(state: ShapeState, text: string, toolCallId?: string): void {
 	const shown = addSeen(state, text, toolCallId);
-	if (state.hidden.size) for (const key of shown.lines) state.hidden.delete(key);
+	if (state.hidden.size)
+		each(shown.lines, key => {
+			state.hidden.delete(key);
+		});
 }

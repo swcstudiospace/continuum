@@ -16,6 +16,7 @@ import { clampNumResults } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Reasoning effort for xAI search and X reads: both are latency-sensitive, so
@@ -109,11 +110,11 @@ const MAX_DOMAIN_FILTERS = 5;
 /** Bare hosts of `site:` values (`github.com/anthropics` → `github.com`), deduped, capped at 5; path parts are enforced by the central constraint filter. */
 function domainFilterList(sites: readonly string[]): string[] {
 	const hosts = new Set<string>();
-	for (const site of sites) {
+	first(sites, site => {
 		const slash = site.indexOf("/");
 		hosts.add(slash === -1 ? site : site.slice(0, slash));
-		if (hosts.size === MAX_DOMAIN_FILTERS) break;
-	}
+		if (hosts.size === MAX_DOMAIN_FILTERS) return BREAK;
+	});
 	return [...hosts];
 }
 
@@ -141,18 +142,18 @@ function xSiteHandle(site: string): string | undefined {
 function xHandleFilter(parsed: StructuredQuery): { allowed: string[]; excluded: string[] } {
 	const allowed = new Set<string>();
 	const excluded = new Set<string>();
-	for (const term of parsed.terms) {
+	each(parsed.terms, term => {
 		const handle = term.phrase ? undefined : FROM_PATTERN.exec(term.text)?.[1];
 		if (handle) (term.negated ? excluded : allowed).add(handle);
-	}
-	for (const site of parsed.sites) {
+	});
+	each(parsed.sites, site => {
 		const handle = xSiteHandle(site);
 		if (handle) allowed.add(handle);
-	}
-	for (const site of parsed.excludedSites) {
+	});
+	each(parsed.excludedSites, site => {
 		const handle = xSiteHandle(site);
 		if (handle) excluded.add(handle);
-	}
+	});
 	return {
 		allowed: [...allowed].slice(0, MAX_X_HANDLES),
 		excluded: allowed.size > 0 ? [] : [...excluded].slice(0, MAX_X_HANDLES),
@@ -354,9 +355,9 @@ function collectAnnotationSources(
 	contentText?: string | null,
 ): void {
 	if (!Array.isArray(annotations)) return;
-	for (const annotation of annotations) {
-		if (!annotation || typeof annotation !== "object") continue;
-		if (annotation.type !== "url_citation" || typeof annotation.url !== "string") continue;
+	each(annotations, annotation => {
+		if (!annotation || typeof annotation !== "object") return;
+		if (annotation.type !== "url_citation" || typeof annotation.url !== "string") return;
 		addCitationSource(
 			sources,
 			citations,
@@ -368,7 +369,7 @@ function collectAnnotationSources(
 				annotation.text ??
 				extractSnippetAround(contentText, annotation.start_index, annotation.end_index),
 		);
-	}
+	});
 }
 
 function collectWebSearchSources(
@@ -378,15 +379,15 @@ function collectWebSearchSources(
 	seenUrls: Set<string>,
 ): void {
 	if (item.type !== "web_search_call") return;
-	for (const group of [item.action?.sources, item.sources, item.results]) {
-		if (!Array.isArray(group)) continue;
-		for (const source of group) {
-			if (!source || typeof source !== "object") continue;
+	each([item.action?.sources, item.sources, item.results], group => {
+		if (!Array.isArray(group)) return;
+		each(group, source => {
+			if (!source || typeof source !== "object") return;
 			const url = source.url ?? source.source_website_url;
-			if (typeof url !== "string") continue;
+			if (typeof url !== "string") return;
 			addCitationSource(sources, citations, seenUrls, url, source.title ?? source.caption);
-		}
-	}
+		});
+	});
 }
 
 /** Final answer text of a Responses reply, without relay narration or commentary-phase messages. */
@@ -399,35 +400,35 @@ export function parseXAIAnswer(response: XAIResponsesResponse): string | undefin
 	// message/citation/length heuristic; keep commentary positions so removing
 	// one cannot promote preceding unphased narration into a final answer.
 	const messages: Array<{ texts: string[]; hasCitations: boolean; phase: XAIResponseOutputItem["phase"] }> = [];
-	for (const item of output) {
-		if (!item || typeof item !== "object" || (item.type != null && item.type !== "message")) continue;
+	each(output, item => {
+		if (!item || typeof item !== "object" || (item.type != null && item.type !== "message")) return;
 		const content = Array.isArray(item.content) ? item.content : null;
-		if (content === null && item.type == null) continue;
+		if (content === null && item.type == null) return;
 		// Relays cast external JSON into the typed interface; normalize the
 		// phase to a recognized value so "" or unknown strings cannot strand a
 		// message outside both the final_answer branch and the unphased
 		// heuristic.
 		const phase = item.phase === "commentary" || item.phase === "final_answer" ? item.phase : null;
 		const entry = { texts: [] as string[], hasCitations: false, phase };
-		for (const part of content ?? []) {
-			if (!part || typeof part !== "object") continue;
+		each(content ?? [], part => {
+			if (!part || typeof part !== "object") return;
 			const text = (part.output_text ?? part.text)?.trim();
 			if (text) entry.texts.push(text);
-			for (const annotation of Array.isArray(part.annotations) ? part.annotations : []) {
+			first(Array.isArray(part.annotations) ? part.annotations : [], annotation => {
 				if (annotation?.type === "url_citation" && typeof annotation.url === "string" && annotation.url.trim()) {
 					entry.hasCitations = true;
-					break;
+					return BREAK;
 				}
-			}
-		}
-		for (const annotation of Array.isArray(item.annotations) ? item.annotations : []) {
+			});
+		});
+		first(Array.isArray(item.annotations) ? item.annotations : [], annotation => {
 			if (annotation?.type === "url_citation" && typeof annotation.url === "string" && annotation.url.trim()) {
 				entry.hasCitations = true;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		messages.push(entry);
-	}
+	});
 	const hasFinalAnswerContent = messages.some(m => m.phase === "final_answer" && m.texts.length > 0);
 	if (!hasFinalAnswerContent) {
 		// A tagged-but-empty final is authoritative: the relay uses the phase
@@ -493,24 +494,24 @@ function parseResponse(
 
 	collectAnnotationSources(response.annotations, sources, citations, seenUrls);
 	const output = Array.isArray(response.output) ? response.output : [];
-	for (const item of output) {
-		if (!item || typeof item !== "object") continue;
+	each(output, item => {
+		if (!item || typeof item !== "object") return;
 		collectAnnotationSources(item.annotations, sources, citations, seenUrls);
 		const content = Array.isArray(item.content) ? item.content : [];
-		for (const part of content) {
-			if (!part || typeof part !== "object") continue;
+		each(content, part => {
+			if (!part || typeof part !== "object") return;
 			collectAnnotationSources(part.annotations, sources, citations, seenUrls, part.output_text ?? part.text);
-		}
-	}
-	for (const item of output) {
-		if (!item || typeof item !== "object") continue;
+		});
+	});
+	each(output, item => {
+		if (!item || typeof item !== "object") return;
 		collectWebSearchSources(item, sources, citations, seenUrls);
-	}
+	});
 	const topLevelCitations = Array.isArray(response.citations) ? response.citations : [];
-	for (const url of topLevelCitations) {
-		if (typeof url !== "string") continue;
+	each(topLevelCitations, url => {
+		if (typeof url !== "string") return;
 		addCitationSource(sources, citations, seenUrls, url);
-	}
+	});
 	const limited = applyResultCap(sources, citations, resultCap);
 
 	return {

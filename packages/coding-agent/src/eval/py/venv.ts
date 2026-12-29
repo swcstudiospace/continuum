@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { $which, $whichAll, isEnoent, type RuntimeInstallPhase, withFileLock } from "@oh-my-pi/pi-utils";
 import { $ } from "bun";
+import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Python executables found on `PATH`, with Windows `WindowsApps` execution aliases last. That folder holds
@@ -39,9 +40,15 @@ async function systemPython(options: ManagedVenvOptions): Promise<string> {
 	const probe =
 		"import sys; lo,hi=(tuple(map(int,v.split('.'))) for v in sys.argv[1:]); sys.exit(0 if lo <= sys.version_info[:2] < hi else 1)";
 	// The version probe also rejects the Store's installer stub, which exits non-zero.
-	for (const python of new Set(systemPythonCandidates())) {
-		const check = await $`${python} -c ${probe} ${min} ${below}`.quiet().nothrow();
-		if (check.exitCode === 0) return python;
+	{
+		const walked = await firstAsync(
+			new Set(systemPythonCandidates()),
+			async (python): Promise<Returned<string> | undefined> => {
+				const check = await $`${python} -c ${probe} ${min} ${below}`.quiet().nothrow();
+				if (check.exitCode === 0) return returning(python);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	throw new Error(`${options.label} needs \`uv\` or Python ${min}–<${below} on PATH`);
 }

@@ -5,6 +5,7 @@
 import * as path from "node:path";
 import { logger } from "@oh-my-pi/pi-utils";
 import type { Diagnostic, DiagnosticSeverity, LinterClient, ServerConfig } from "../../lsp/types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * A single diagnostic from Biome's `--reporter=json` output (Biome 2.x).
@@ -116,11 +117,11 @@ export class BiomeClient implements LinterClient {
 		// patch releases. Track whether any diagnostic carried a usable location
 		// so a schema drift surfaces as a warning instead of a silent empty list.
 		let sawUsableLocation = false;
-		for (const diag of emitted) {
+		each(emitted, diag => {
 			const location = diag.location;
-			if (!location?.path) continue;
+			if (!location?.path) return;
 			sawUsableLocation = true;
-			if (path.resolve(this.#cwd, location.path) !== target) continue;
+			if (path.resolve(this.#cwd, location.path) !== target) return;
 
 			// Biome positions are 1-indexed; LSP ranges are 0-indexed.
 			const start = location.start;
@@ -137,7 +138,7 @@ export class BiomeClient implements LinterClient {
 				source: "biome",
 				code: diag.category,
 			});
-		}
+		});
 
 		if (emitted.length > 0 && !sawUsableLocation) {
 			warnBiomeOnce(

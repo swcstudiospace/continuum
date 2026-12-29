@@ -58,6 +58,15 @@ import {
 	targetStanding,
 } from "./chart-plan";
 import { cellStatus, type Dimension, type Status } from "./table-data";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const WIDTH = 720;
 const PAD = 12;
@@ -409,7 +418,14 @@ function titleLines(title: string, width: number): { content: string; start: num
 	const size = LABEL_SIZE * SEMIBOLD_WIDTH;
 	if (measure(title, size) <= width) return [{ content: title, start: 0, kept: title.length }];
 	let at = title.lastIndexOf(" ");
-	while (at > 0 && measure(title.slice(0, at), size) > width) at = title.lastIndexOf(" ", at - 1);
+	{
+		const spin = (budget2: number): Break | undefined => {
+			if (!(at > 0 && measure(title.slice(0, at), size) > width)) return BREAK;
+			at = title.lastIndexOf(" ", at - 1);
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		unfold(() => spin(64));
+	}
 	if (at <= 0) {
 		const content = fitText(title, width, size);
 		return [{ content, start: 0, kept: content.endsWith("…") ? content.length - 1 : content.length }];
@@ -676,11 +692,11 @@ function drawBars(spec: ChartSpec): Layer {
 			return ink;
 		}
 		if (tracks) ink = Math.min(ink, left);
-		for (const entry of series) {
+		each(series, entry => {
 			const point = entry.points[at];
 			if (!point) {
 				if (entry.notes[at]) ink = Math.min(ink, left + 4);
-				continue;
+				return;
 			}
 			const end = scale.at(point.value);
 			ink = Math.min(
@@ -688,11 +704,13 @@ function drawBars(spec: ChartSpec): Layer {
 				scale.log ? Math.min(left - 1, markLeft(scale, point, logRadius)) : Math.min(zero, end),
 				whiskerLeft(scale, point),
 			);
-		}
+		});
 		const point = series[0]!.points[at];
 		if (signedFigures && point && point.value < 0) {
 			const x = scale.at(point.value) - 6;
-			for (const line of signedFigures[at]!) if (line) ink = Math.min(ink, x - measure(line, figureSize(at)));
+			each(signedFigures[at]!, line => {
+				if (line) ink = Math.min(ink, x - measure(line, figureSize(at)));
+			});
 		}
 		return ink;
 	});
@@ -703,7 +721,9 @@ function drawBars(spec: ChartSpec): Layer {
 	const tops = rowTops(spec, top, rowHeight);
 	const gridTop = top;
 	const gridBottom = tops.at(-1)!;
-	for (const at of highlighted(spec)) parts.push(band(PAD - 4, tops[at]!, WIDTH - 2 * PAD + 8, rowHeight));
+	each(highlighted(spec), at => {
+		parts.push(band(PAD - 4, tops[at]!, WIDTH - 2 * PAD + 8, rowHeight));
+	});
 	parts.push(drawValueAxis(scale, series[0]!, gridTop, gridBottom));
 	parts.push(categoryLabels(spec, tops, rowHeight, strong, labels));
 	// Reference rules run under the marks and their figures; their labels sit above the plot.
@@ -865,14 +885,14 @@ function drawBars(spec: ChartSpec): Layer {
 					? right + 8
 					: Math.max(end, zero, reference?.at[at] ?? zero) + (scale.log ? 10 : 6);
 			const lines = signedFigures?.[at] ?? [fitCategoryText(label, right + valueWidth - tagged - x, figureSize(at))];
-			for (const [index, line] of lines.entries()) {
+			each(lines.entries(), ([index, line]) => {
 				parts.push(
 					text(x, middle + (index - (lines.length - 1) / 2) * 12, line, {
 						...style,
 						anchor: negative ? "end" : undefined,
 					}),
 				);
-			}
+			});
 			if (best && !negative)
 				parts.push(
 					bestTag(x + Math.max(...lines.map(line => measure(line, figureSize(at)))) + 6, middle, TICK_SIZE),
@@ -881,7 +901,7 @@ function drawBars(spec: ChartSpec): Layer {
 	});
 	if (diverging && !scale.log) parts.push(line(zero, gridTop - 4, zero, gridBottom + 4, "fg", 1.25, 0.6));
 	if (reference) parts.push(reference.body);
-	for (const [at, note] of callouts) {
+	each(callouts, ([at, note]) => {
 		const middle = tops[at]! + rowHeight / 2;
 		const point = series[0]!.points[at];
 		const reach = paired
@@ -892,7 +912,7 @@ function drawBars(spec: ChartSpec): Layer {
 					measure(figures[at]!, figureSize(at))
 				: right + 8 + (single ? measure(figures[at]!, figureSize(at)) : 0);
 		parts.push(callout(reach + 6, middle, WIDTH - PAD - calloutWidth + 18, note));
-	}
+	});
 	// A toned end is keyed by the colors its dots take (better, worse, unmoved), not one the chart never draws.
 	const endTones = toned
 		? (["success", "error", "muted"] as const).filter(color =>
@@ -1032,14 +1052,14 @@ function drawDots(spec: ChartSpec): Layer {
 		const ranged = present.length > 1 && present.some(({ point }) => point.upper !== undefined);
 		const thin = ranged ? Math.min(radius, 3.5) : radius;
 		let ink = note ? Math.min(rule, left + 4) : rule;
-		for (const { entry, index, point } of present) {
+		each(present, ({ entry, index, point }) => {
 			const size = point.upper === undefined ? radius : thin;
 			const from = scale.at(point.value);
 			const to = scale.at(point.upper ?? point.value);
 			ink = Math.min(ink, whiskerLeft(scale, point), markLeft(scale, point, size));
 			if (best(at, index, entry))
 				ink = Math.min(ink, from === to ? from - radius - 3.875 : markLeft(scale, point, size + 2.5, true));
-		}
+		});
 		// Best and bolded figures first, then the row's extremes, then the rest: each above its dot or below it.
 		const boxes: {
 			from: number;
@@ -1054,23 +1074,26 @@ function drawDots(spec: ChartSpec): Layer {
 			const lowest = Math.min(...present.map(({ point }) => point.value));
 			const rank = ({ entry, index, point }: (typeof present)[number]) =>
 				best(at, index, entry) || point.emphasis ? 0 : point.value === highest || point.value === lowest ? 1 : 2;
-			for (const item of present.toSorted((a, b) => rank(a) - rank(b))) {
-				const label = figureOf(item.point);
-				const x = (scale.at(item.point.value) + scale.at(item.point.upper ?? item.point.value)) / 2;
-				const strong = rank(item) === 0;
-				const half = measure(label, 10 * (strong ? SEMIBOLD_WIDTH : 1)) / 2 + 2;
-				const from = Math.max(left - 6, Math.min(x - half, WIDTH - PAD - 2 * half));
-				const to = from + 2 * half;
-				const clears = (level: number) =>
-					boxes.every(box => box.level !== level || box.to <= from || box.from >= to);
-				const level = clears(-1) ? -1 : clears(1) ? 1 : undefined;
-				if (level === undefined) continue;
-				const tone = spec.baseline
-					? moveTone(item.entry.polarity ?? spec.categoryPolarity?.[at], item.point.value)
-					: undefined;
-				boxes.push({ from, to, level, label, strong, tone });
-				if (label) ink = Math.min(ink, from + 2);
-			}
+			each(
+				present.toSorted((a, b) => rank(a) - rank(b)),
+				item => {
+					const label = figureOf(item.point);
+					const x = (scale.at(item.point.value) + scale.at(item.point.upper ?? item.point.value)) / 2;
+					const strong = rank(item) === 0;
+					const half = measure(label, 10 * (strong ? SEMIBOLD_WIDTH : 1)) / 2 + 2;
+					const from = Math.max(left - 6, Math.min(x - half, WIDTH - PAD - 2 * half));
+					const to = from + 2 * half;
+					const clears = (level: number) =>
+						boxes.every(box => box.level !== level || box.to <= from || box.from >= to);
+					const level = clears(-1) ? -1 : clears(1) ? 1 : undefined;
+					if (level === undefined) return;
+					const tone = spec.baseline
+						? moveTone(item.entry.polarity ?? spec.categoryPolarity?.[at], item.point.value)
+						: undefined;
+					boxes.push({ from, to, level, label, strong, tone });
+					if (label) ink = Math.min(ink, from + 2);
+				},
+			);
 		}
 		return { present, note, ranged, thin, boxes, ink };
 	});
@@ -1110,7 +1133,7 @@ function drawDots(spec: ChartSpec): Layer {
 				);
 			}
 		});
-		for (const { from, to, level, label, strong, tone } of boxes)
+		each(boxes, ({ from, to, level, label, strong, tone }) => {
 			parts.push(
 				text((from + to) / 2, y + level * ((ranged ? thin + 6 : radius + 7) + spread), label, {
 					size: 10,
@@ -1119,6 +1142,7 @@ function drawDots(spec: ChartSpec): Layer {
 					anchor: "middle",
 				}),
 			);
+		});
 	});
 	// The success ring is keyed where any dot wears one.
 	const ringed = categories.some((_, at) =>
@@ -1210,7 +1234,7 @@ function drawRange(spec: ChartSpec): Layer {
 	const parts: string[] = [];
 	const notes: string[] = [];
 	let y = 0;
-	for (const members of bands) {
+	each(bands, members => {
 		const entries = members.map(index => series[index]!);
 		const marks = references.filter(mark => members.includes(mark.series ?? 0));
 		const values = [
@@ -1247,25 +1271,27 @@ function drawRange(spec: ChartSpec): Layer {
 		const rule = valueAxisInk(scale, left, right, marks);
 		const labels = refitValueLabels(spec, column, strong, at => {
 			let ink = Math.min(rule, groupInk?.[at] ?? Infinity);
-			for (const index of members) {
+			each(members, index => {
 				const entry = series[index]!;
 				const point = entry.points[at];
 				if (!point) {
 					if (entry.notes[at]) ink = Math.min(ink, left + 4);
-					continue;
+					return;
 				}
 				const from = scale.at(point.value);
 				const to = scale.at(point.upper ?? point.value);
 				ink = Math.min(ink, to - from < bar ? (from + to) / 2 - radius : from);
 				const central = index === 0 ? estimate?.points[at] : undefined;
 				if (central) ink = Math.min(ink, scale.at(central.value) - 1);
-			}
+			});
 			return ink;
 		});
 		const rowHeight = fittedLabelRow(labels, row);
 		const tops = rowTops(spec, y, rowHeight);
 		const bottom = tops.at(-1)!;
-		for (const at of highlighted(spec)) parts.push(band(PAD - 4, tops[at]!, WIDTH - 2 * PAD + 8, rowHeight));
+		each(highlighted(spec), at => {
+			parts.push(band(PAD - 4, tops[at]!, WIDTH - 2 * PAD + 8, rowHeight));
+		});
 		parts.push(drawValueAxis(scale, entries[0]!, y, bottom));
 		parts.push(categoryLabels(spec, tops, rowHeight, strong, labels));
 		parts.push(referenceLines(marks, scale, left, right, y, bottom));
@@ -1288,13 +1314,13 @@ function drawRange(spec: ChartSpec): Layer {
 			notes.push(known[0]! >= 1 ? `${b} ÷ ${a}` : `${a} ÷ ${b}`);
 		}
 		// The reference row's middle as a dashed rule through its group.
-		for (const index of lone ? (spec.reference ?? []) : []) {
+		each(lone ? (spec.reference ?? []) : [], index => {
 			const point = lone?.points[index];
-			if (!point) continue;
+			if (!point) return;
 			const [first, last] = groupSpan(spec, index);
 			const x = scale.at(intervalMiddle(point));
 			parts.push(referenceRule(x, tops[first]! + 2, x, tops[last]! + rowHeight - 2));
-		}
+		});
 		categories.forEach((_, at) => {
 			const rowTop = tops[at]!;
 			const middle = rowTop + rowHeight / 2;
@@ -1367,7 +1393,7 @@ function drawRange(spec: ChartSpec): Layer {
 			);
 		});
 		y = bottom + 20 + (titled ? 12 : 0);
-	}
+	});
 	// Colors need a key once several series share a band, or an estimate tick stands beside the intervals.
 	const legend: LegendItem[] =
 		(series.length < 2 && !estimate) || (titled && bands.every(members => members.length === 1))
@@ -1398,10 +1424,10 @@ function valueAxisInk(
 	marks: readonly Extract<ChartAnnotation, { kind: "reference" }>[] = [],
 ): number {
 	let ink = !scale.log && scale.ticks.includes(0) ? scale.at(0) - 0.5 : Infinity;
-	for (const mark of marks) {
+	each(marks, mark => {
 		const x = referenceX(scale, mark.value, left, right);
 		if (x !== undefined) ink = Math.min(ink, x - 0.5);
-	}
+	});
 	return ink;
 }
 
@@ -1415,9 +1441,9 @@ function referenceLines(
 	bottom: number,
 ): string {
 	const parts: string[] = [];
-	for (const mark of marks) {
+	each(marks, mark => {
 		const x = referenceX(scale, mark.value, left, right);
-		if (x === undefined) continue;
+		if (x === undefined) return;
 		parts.push(referenceRule(x, top - 2, x, bottom));
 		const label = clip(mark.label, MAX_CALLOUT_CHARS);
 		const half = measure(label, 10) / 2;
@@ -1428,7 +1454,7 @@ function referenceLines(
 				anchor: "middle",
 			}),
 		);
-	}
+	});
 	return parts.join("");
 }
 
@@ -1495,7 +1521,19 @@ function drawLadder(spec: ChartSpec): Layer {
 		const marks = first!.marks;
 		if (marks.length < lead.length) return -1;
 		let gap = Infinity;
-		for (let slot = 1; slot < marks.length; slot++) gap = Math.min(gap, marks[slot]!.x - marks[slot - 1]!.x);
+		{
+			let cursor = 1;
+			const spin2 = (slot: number, budget3: number): Break | undefined => {
+				if (!(slot < marks.length)) return BREAK;
+				gap = Math.min(gap, marks[slot]!.x - marks[slot - 1]!.x);
+				if (budget3 === 0) {
+					cursor = slot + 1;
+					return;
+				}
+				return spin2(slot + 1, budget3 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
+		}
 		return gap;
 	});
 	const room = Math.max(...lead.map(index => measure(clip(series[index]!.name, 8), 10))) + 4;
@@ -1504,19 +1542,25 @@ function drawLadder(spec: ChartSpec): Layer {
 	// Quantile names over the chosen row's marks, each where it clears the one before.
 	const names: { x: number; name: string; half: number }[] = [];
 	let clear = -Infinity;
-	for (const { index, x } of rows[named]![0]!.marks) {
+	each(rows[named]![0]!.marks, ({ index, x }) => {
 		const name = clip(series[index]!.name, 8);
 		const half = measure(name, 10) / 2;
-		if (x - half < clear) continue;
+		if (x - half < clear) return;
 		names.push({ x, name, half });
 		clear = x + half + 4;
-	}
+	});
 	const rule = valueAxisInk(scale, left, right);
 	const labels = refitValueLabels(spec, column, strong, at => {
 		let ink = rule;
-		if (at === named) for (const { x, half } of names) ink = Math.min(ink, x - half);
-		for (const { marks, middle } of rows[at]!)
-			for (const [slot, { x }] of marks.entries()) ink = Math.min(ink, x - (slot === middle ? radius + 0.75 : 1));
+		if (at === named)
+			each(names, ({ x, half }) => {
+				ink = Math.min(ink, x - half);
+			});
+		each(rows[at]!, ({ marks, middle }) => {
+			each(marks.entries(), ([slot, { x }]) => {
+				ink = Math.min(ink, x - (slot === middle ? radius + 0.75 : 1));
+			});
+		});
 		return ink;
 	});
 	const rowHeight = fittedLabelRow(
@@ -1560,8 +1604,9 @@ function drawLadder(spec: ChartSpec): Layer {
 				}),
 			);
 			if (at !== named || slot !== 0) return;
-			for (const { name, x } of names)
+			each(names, ({ name, x }) => {
 				parts.push(text(x, y - thick / 2 - 8, name, { size: 10, fill: "muted", anchor: "middle" }));
+			});
 		});
 	});
 	return {
@@ -1603,8 +1648,9 @@ function drawHistogram(spec: ChartSpec): Layer {
 	const inner = single ? binWidth - 3 : binWidth * (1 - BIN_GAP);
 	const columnWidth = inner / series.length;
 	const parts: string[] = [];
-	for (const at of highlighted(spec))
+	each(highlighted(spec), at => {
 		parts.push(band(left + at * binWidth, plotTop - 16, binWidth, plotBottom - plotTop + 36));
+	});
 	scale.ticks.forEach(tick => {
 		const y = scale.at(tick);
 		parts.push(tick === 0 ? line(left, y, right, y, "border", 1) : rule(left, y, right, y));
@@ -1696,7 +1742,7 @@ function drawStacked(spec: ChartSpec): Layer {
 	const bands = stackBands(spec, normalized ? ends.map(end => (end > 0 ? 100 : 0)) : ends);
 	const parts: string[] = [];
 	let top = 0;
-	for (const stack of bands) {
+	each(bands, stack => {
 		const [first, last] = stack.rows;
 		const view: ChartSpec = {
 			...spec,
@@ -1721,52 +1767,71 @@ function drawStacked(spec: ChartSpec): Layer {
 		const rowHeight = fittedLabelRow(labels, row);
 		const tops = rowTops(view, top, rowHeight);
 		const bottom = tops.at(-1)!;
-		for (const at of local(highlighted(spec))) parts.push(band(PAD - 4, tops[at]!, WIDTH - 2 * PAD + 8, rowHeight));
+		each(local(highlighted(spec)), at => {
+			parts.push(band(PAD - 4, tops[at]!, WIDTH - 2 * PAD + 8, rowHeight));
+		});
 		parts.push(
 			drawValueAxis(scale, normalized ? { ...series[0]!, dim: "percent", unit: "" } : series[0]!, top, bottom),
 		);
 		parts.push(categoryLabels(view, tops, rowHeight, bandStrong, labels));
-		for (let at = first; at < last; at++) {
-			const y = tops[at - first]! + (rowHeight - barHeight) / 2;
-			const end = ends[at]!;
-			// A mix places each part at its percent of the row's total.
-			const place = (value: number) => scale.at(normalized ? (100 * value) / end : value);
-			// A row holding none of the parts (cells in another unit, status words) draws nothing but its note.
-			if (end === 0) {
-				const note = series.map(entry => entry.notes[at]).find(Boolean);
-				if (note) parts.push(noteText(left + 4, y + barHeight / 2, clip(note, 24)));
-				continue;
-			}
-			let sum = 0;
-			series.forEach((entry, index) => {
-				const point = entry.points[at];
-				if (!point || point.value <= 0) return;
-				const from = place(sum);
-				sum += point.value;
-				// Segments part with a sliver of the surface behind them.
-				const width = Math.max(1, place(sum) - from - 1.5);
-				const opacity = (emphasized && !point.emphasis ? RECEDE : 1) * shades[index]!;
-				parts.push(rect(from, y, width, barHeight, colors[index]!, opacity));
-				// A mix prints each part's percent inside it, a sum each part's figure (on bars thick enough to
-				// hold one), in ink to read on the solid color (plain text on a faint one); a part filling the
-				// whole bar says so by its length alone.
-				const label = normalized ? percentText((100 * point.value) / end) : barHeight >= 14 ? point.text : "";
-				const style = { size: TICK_SIZE, fill: "fg", anchor: "middle", weight: 600 } as const;
-				if (label && point.value < end && measure(label, TICK_SIZE) * SEMIBOLD_WIDTH + 10 <= width)
-					parts.push((opacity >= INK_LEVEL ? ink : text)(from + width / 2, y + barHeight / 2, label, style));
-			});
-			if (end > sums[at]!) parts.push(rect(place(sum), y, place(end) - place(sum), barHeight, "border", 0.5));
-			const bold = whole?.points[at]?.emphasis;
-			parts.push(
-				text(place(end) + 6, y + barHeight / 2, totals[at]!, {
-					size: TICK_SIZE,
-					fill: bold ? "fg" : "muted",
-					weight: bold ? 600 : undefined,
-				}),
-			);
+		{
+			let cursor2 = first;
+			const spin3 = (at: number, budget4: number): Break | undefined => {
+				if (!(at < last)) return BREAK;
+				const y = tops[at - first]! + (rowHeight - barHeight) / 2;
+				const end = ends[at]!;
+				// A mix places each part at its percent of the row's total.
+				const place = (value: number) => scale.at(normalized ? (100 * value) / end : value);
+				// A row holding none of the parts (cells in another unit, status words) draws nothing but its note.
+				if (end === 0) {
+					const note = series.map(entry => entry.notes[at]).find(Boolean);
+					if (note) parts.push(noteText(left + 4, y + barHeight / 2, clip(note, 24)));
+					{
+						if (budget4 === 0) {
+							cursor2 = at + 1;
+							return;
+						}
+						return spin3(at + 1, budget4 - 1);
+					}
+				}
+				let sum = 0;
+				series.forEach((entry, index) => {
+					const point = entry.points[at];
+					if (!point || point.value <= 0) return;
+					const from = place(sum);
+					sum += point.value;
+					// Segments part with a sliver of the surface behind them.
+					const width = Math.max(1, place(sum) - from - 1.5);
+					const opacity = (emphasized && !point.emphasis ? RECEDE : 1) * shades[index]!;
+					parts.push(rect(from, y, width, barHeight, colors[index]!, opacity));
+					// A mix prints each part's percent inside it, a sum each part's figure (on bars thick enough to
+					// hold one), in ink to read on the solid color (plain text on a faint one); a part filling the
+					// whole bar says so by its length alone.
+					const label = normalized ? percentText((100 * point.value) / end) : barHeight >= 14 ? point.text : "";
+					const style = { size: TICK_SIZE, fill: "fg", anchor: "middle", weight: 600 } as const;
+					if (label && point.value < end && measure(label, TICK_SIZE) * SEMIBOLD_WIDTH + 10 <= width)
+						parts.push((opacity >= INK_LEVEL ? ink : text)(from + width / 2, y + barHeight / 2, label, style));
+				});
+				if (end > sums[at]!) parts.push(rect(place(sum), y, place(end) - place(sum), barHeight, "border", 0.5));
+				const bold = whole?.points[at]?.emphasis;
+				parts.push(
+					text(place(end) + 6, y + barHeight / 2, totals[at]!, {
+						size: TICK_SIZE,
+						fill: bold ? "fg" : "muted",
+						weight: bold ? 600 : undefined,
+					}),
+				);
+
+				if (budget4 === 0) {
+					cursor2 = at + 1;
+					return;
+				}
+				return spin3(at + 1, budget4 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
 		top = bottom + 26;
-	}
+	});
 	const legend: LegendItem[] = series.map((entry, at) => ({
 		name: entry.name,
 		color: colors[at]!,
@@ -1975,7 +2040,7 @@ function strongCategories(spec: ChartSpec): Set<number> {
 /** Callout text per category from {@link ChartSpec.annotations} (the first per category wins). */
 function calloutTexts(spec: ChartSpec): Map<number, string> {
 	const texts = new Map<number, string>();
-	for (const mark of spec.annotations ?? [])
+	each(spec.annotations ?? [], mark => {
 		if (
 			mark.kind === "callout" &&
 			mark.category >= 0 &&
@@ -1983,6 +2048,7 @@ function calloutTexts(spec: ChartSpec): Map<number, string> {
 			!texts.has(mark.category)
 		)
 			texts.set(mark.category, clip(mark.text, MAX_CALLOUT_CHARS));
+	});
 	return texts;
 }
 
@@ -2378,14 +2444,16 @@ function drawTimeline(spec: ChartSpec): Layer {
 	// Stretches: named groups as one, loose rows on their own.
 	const stretches: Stretch[] = [];
 	let row = 0;
-	for (const group of spec.groups ?? [{ name: "", members: categories }]) {
+	each(spec.groups ?? [{ name: "", members: categories }], group => {
 		const first = row;
 		row += group.members.length;
 		if (group.name && group.members.length > 1) {
 			const value = sizes.slice(first, row).reduce((sum, size) => sum + size, 0);
 			stretches.push({ first, last: row - 1, name: group.name, value, figure: format(value), group: true });
-		} else
-			for (let index = first; index < row; index++)
+		} else {
+			let cursor3 = first;
+			const spin4 = (index: number, budget5: number): Break | undefined => {
+				if (!(index < row)) return BREAK;
 				stretches.push({
 					first: index,
 					last: index,
@@ -2394,7 +2462,15 @@ function drawTimeline(spec: ChartSpec): Layer {
 					figure: pointText(entry, index),
 					group: false,
 				});
-	}
+				if (budget5 === 0) {
+					cursor3 = index + 1;
+					return;
+				}
+				return spin4(index + 1, budget5 - 1);
+			};
+			unfold(() => spin4(cursor3, 64));
+		}
+	});
 	const total = sizes.reduce((sum, size) => sum + size, 0) || 1;
 	const share = (stretch: Stretch) => {
 		const percent = (100 * stretch.value) / total;
@@ -2420,7 +2496,7 @@ function drawTimeline(spec: ChartSpec): Layer {
 	// Axis over the strip: tick labels and short ticks, the strip itself the baseline.
 	const unit = duration ? (to >= 7200 ? 3600 : to >= 120 ? 60 : 1) : 1;
 	const step = niceStep(span / unit / 5) * unit;
-	for (const tick of stepTicks(Math.ceil(from / step) * step, to + 1e-9, step)) {
+	each(stepTicks(Math.ceil(from / step) * step, to + 1e-9, step), tick => {
 		const x = at(tick);
 		const label = formatValue(Number(tick.toPrecision(12)), entry.dim, entry.unit, to);
 		parts.push(rule(x, 12, x, stripTop - 2));
@@ -2429,7 +2505,7 @@ function drawTimeline(spec: ChartSpec): Layer {
 		parts.push(
 			text(edge ? x - 1 : x, 5, label, { size: TICK_SIZE, fill: "muted", anchor: edge ? "start" : "middle" }),
 		);
-	}
+	});
 	// Segments: leading stretches in the lead color, the rest alternating grays — or, where none leads (an
 	// even run), every stretch in alternating strengths of the lead color; a sliver parts neighbours.
 	const even = leading.size === 0;
@@ -2438,13 +2514,24 @@ function drawTimeline(spec: ChartSpec): Layer {
 		if (leading.has(stretch)) return [SERIES[0], 1];
 		return even ? [SERIES[0], odd ? 0.7 : 1] : ["muted", odd ? 0.3 : 0.5];
 	};
-	for (const stretch of stretches) {
-		for (let member = stretch.first; member <= stretch.last; member++) {
-			const x0 = at(starts[member]!);
-			const width = Math.max(1, at(ends[member]!) - x0 - (sizes[member]! > 0 ? 1 : 0));
-			parts.push(rect(x0, stripTop, width, STRIP, ...fill(stretch), 2));
+	each(stretches, stretch => {
+		{
+			let cursor4 = stretch.first;
+			const spin5 = (member: number, budget6: number): Break | undefined => {
+				if (!(member <= stretch.last)) return BREAK;
+				const x0 = at(starts[member]!);
+				const width = Math.max(1, at(ends[member]!) - x0 - (sizes[member]! > 0 ? 1 : 0));
+				parts.push(rect(x0, stripTop, width, STRIP, ...fill(stretch), 2));
+
+				if (budget6 === 0) {
+					cursor4 = member + 1;
+					return;
+				}
+				return spin5(member + 1, budget6 - 1);
+			};
+			unfold(() => spin5(cursor4, 64));
 		}
-	}
+	});
 	parts.push(text(at(to) + 8, middle, endText, { size: TICK_SIZE, fill: "fg", weight: 600 }));
 
 	// Names inside their segments where they fit (with the figure and share, or less); the rest go to lanes.
@@ -2455,7 +2542,7 @@ function drawTimeline(spec: ChartSpec): Layer {
 		parts.push(lead || even ? ink(x0 + 5, middle, content, style) : text(x0 + 5, middle, content, style));
 	};
 	const pending: Stretch[] = [];
-	for (const stretch of stretches) {
+	each(stretches, stretch => {
 		const lead = leading.has(stretch);
 		const [x0, x1] = [at(starts[stretch.first]!), at(ends[stretch.last]!)];
 		const named = `${stretch.name} ${stretch.figure}`;
@@ -2463,35 +2550,62 @@ function drawTimeline(spec: ChartSpec): Layer {
 		const size = lead ? TICK_SIZE + 1 : TICK_SIZE;
 		if (stretch.group) {
 			const members: [number, string][] = [];
-			for (let member = stretch.first; member <= stretch.last; member++) {
-				const name = fit(at(starts[member]!), at(ends[member]!), [memberName(spec, member)], lead, 10);
-				if (name) members.push([member, name]);
+			{
+				let cursor5 = stretch.first;
+				const spin6 = (member: number, budget7: number): Break | undefined => {
+					if (!(member <= stretch.last)) return BREAK;
+					const name = fit(at(starts[member]!), at(ends[member]!), [memberName(spec, member)], lead, 10);
+					if (name) members.push([member, name]);
+
+					if (budget7 === 0) {
+						cursor5 = member + 1;
+						return;
+					}
+					return spin6(member + 1, budget7 - 1);
+				};
+				unfold(() => spin6(cursor5, 64));
 			}
 			// A group naming at most one member inside is better named itself, where its name fits.
 			const own = members.length <= 1 ? fit(x0, x1, options, lead, size) : undefined;
 			if (own) {
 				// The slivers between its members close behind the group's name.
-				for (let member = stretch.first; member < stretch.last; member++)
-					parts.push(rect(at(ends[member]!) - 1, middle - 8, 1, 16, ...fill(stretch), 0));
+				{
+					let cursor6 = stretch.first;
+					const spin7 = (member: number, budget8: number): Break | undefined => {
+						if (!(member < stretch.last)) return BREAK;
+						parts.push(rect(at(ends[member]!) - 1, middle - 8, 1, 16, ...fill(stretch), 0));
+						if (budget8 === 0) {
+							cursor6 = member + 1;
+							return;
+						}
+						return spin7(member + 1, budget8 - 1);
+					};
+					unfold(() => spin7(cursor6, 64));
+				}
 				inside(x0, own, lead, size);
 			} else {
-				for (const [member, name] of members) inside(at(starts[member]!), name, lead, 10);
+				each(members, ([member, name]) => {
+					inside(at(starts[member]!), name, lead, 10);
+				});
 				pending.push(stretch);
 			}
-			continue;
+			return;
 		}
 		const own = fit(x0, x1, options, lead, size);
 		if (own) inside(x0, own, lead, size);
 		else pending.push(stretch);
-	}
+	});
 
 	// Groups span a bracket under their rows, whether or not their name finds a lane.
-	for (const stretch of stretches.filter(stretch => stretch.group)) {
-		const [x0, x1] = [at(starts[stretch.first]!), at(ends[stretch.last]!)];
-		parts.push(
-			line(x0 + 1, stripBottom + 4, x1 - 1, stripBottom + 4, leading.has(stretch) ? SERIES[0] : "muted", 1.5),
-		);
-	}
+	each(
+		stretches.filter(stretch => stretch.group),
+		stretch => {
+			const [x0, x1] = [at(starts[stretch.first]!), at(ends[stretch.last]!)];
+			parts.push(
+				line(x0 + 1, stripBottom + 4, x1 - 1, stripBottom + 4, leading.has(stretch) ? SERIES[0] : "muted", 1.5),
+			);
+		},
+	);
 	const labels = placeLanes(
 		pending.map(stretch => {
 			const lead = leading.has(stretch);
@@ -2511,7 +2625,7 @@ function drawTimeline(spec: ChartSpec): Layer {
 		total,
 	);
 	let lanes = 0;
-	for (const { item, lane, x0, name, figure } of labels) {
+	each(labels, ({ item, lane, x0, name, figure }) => {
 		lanes = Math.max(lanes, lane + 1);
 		const y = stripBottom + LANE * (lane + 1);
 		parts.push(line(item.leader, stripBottom + (item.group ? 5 : 1), item.leader, y - 6, "muted", 1, 0.7));
@@ -2523,7 +2637,7 @@ function drawTimeline(spec: ChartSpec): Layer {
 					fill: "muted",
 				}),
 			);
-	}
+	});
 	const notes = spec.x ? [`at ${spec.x.name}`] : ["end to end, in table order"];
 	return { height: stripBottom + LANE * lanes + (lanes ? 8 : 4), body: parts.join(""), notes };
 }
@@ -2571,11 +2685,11 @@ function placeLanes(items: readonly LaneItem[], total: number): LaneLabel[] {
 	const attempts = orders.flatMap(order =>
 		[false, true].flatMap(terse => [false, true].map(inward => ({ order, terse, inward }))),
 	);
-	for (const { order, terse, inward } of attempts) {
+	each(attempts, ({ order, terse, inward }) => {
 		const placed: LaneLabel[] = [];
-		for (const item of order) {
+		each(order, item => {
 			const variants = terse && !first.has(item) ? item.variants.filter(([, figure]) => !figure) : item.variants;
-			for (const [name, figure] of variants) {
+			firstKernel(variants, ([name, figure]) => {
 				const width =
 					measure(name, TICK_SIZE) * (item.lead ? SEMIBOLD_WIDTH : 1) +
 					(figure ? 6 + measure(figure, TICK_SIZE) : 0);
@@ -2585,24 +2699,35 @@ function placeLanes(items: readonly LaneItem[], total: number): LaneLabel[] {
 				);
 				if (inward && item.leader > WIDTH / 2) anchors.reverse();
 				let label: LaneLabel | undefined;
-				for (let lane = 0; lane < MAX_LANES && !label; lane++) {
-					const x0 = anchors.find(start =>
-						placed.every(other =>
-							other.lane === lane
-								? start + width + 8 < other.x0 || start - 8 > other.x1
-								: other.lane < lane
-									? item.leader < other.x0 - 3 || item.leader > other.x1 + 3
-									: other.item.leader < start - 3 || other.item.leader > start + width + 3,
-						),
-					);
-					if (x0 !== undefined) label = { item, lane, x0, x1: x0 + width, name, figure };
+				{
+					let cursor7 = 0;
+					const spin8 = (lane: number, budget9: number): Break | undefined => {
+						if (!(lane < MAX_LANES && !label)) return BREAK;
+						const x0 = anchors.find(start =>
+							placed.every(other =>
+								other.lane === lane
+									? start + width + 8 < other.x0 || start - 8 > other.x1
+									: other.lane < lane
+										? item.leader < other.x0 - 3 || item.leader > other.x1 + 3
+										: other.item.leader < start - 3 || other.item.leader > start + width + 3,
+							),
+						);
+						if (x0 !== undefined) label = { item, lane, x0, x1: x0 + width, name, figure };
+
+						if (budget9 === 0) {
+							cursor7 = lane + 1;
+							return;
+						}
+						return spin8(lane + 1, budget9 - 1);
+					};
+					unfold(() => spin8(cursor7, 64));
 				}
 				if (label) {
 					placed.push(label);
-					break;
+					return BREAK;
 				}
-			}
-		}
+			});
+		});
 		const score = [
 			placed.length,
 			placed.reduce((sum, label) => sum + label.item.value, 0),
@@ -2613,16 +2738,19 @@ function placeLanes(items: readonly LaneItem[], total: number): LaneLabel[] {
 			best = placed;
 			bestScore = score;
 		}
-	}
+	});
 	return best;
 }
 
 /** A grouped category's own name: its member name, or the group's where the group alone names it. */
 function memberName(spec: ChartSpec, at: number): string {
 	let first = 0;
-	for (const group of spec.groups ?? []) {
-		if (at < first + group.members.length) return group.members[at - first] || group.name;
-		first += group.members.length;
+	{
+		const walked = firstKernel(spec.groups ?? [], (group): Returned<string> | undefined => {
+			if (at < first + group.members.length) return returning(group.members[at - first] || group.name);
+			first += group.members.length;
+		});
+		if (walked) return walked.value;
 	}
 	return spec.categories[at] ?? "";
 }
@@ -2726,11 +2854,22 @@ function drawSankey(spec: ChartSpec): Layer {
 			const room = side.gutter - measure(totalText, LABEL_SIZE) * SEMIBOLD_WIDTH - 4;
 			let name = fitText(node.name, room, LABEL_SIZE);
 			if (name !== node.name) {
-				for (let chars = name.length; chars >= 7; chars--) {
-					const candidate = clipMiddle(node.name, chars);
-					if (measure(candidate, LABEL_SIZE) > room) continue;
-					name = candidate;
-					break;
+				{
+					let cursor8 = name.length;
+					const spin9 = (chars: number, budget10: number): Break | undefined => {
+						if (!(chars >= 7)) return BREAK;
+						const candidate = clipMiddle(node.name, chars);
+						if (measure(candidate, LABEL_SIZE) > room) {
+							if (budget10 === 0) {
+								cursor8 = chars - 1;
+								return;
+							}
+							return spin9(chars - 1, budget10 - 1);
+						}
+						name = candidate;
+						return BREAK;
+					};
+					unfold(() => spin9(cursor8, 64));
 				}
 			}
 			labels.push(
@@ -2743,15 +2882,15 @@ function drawSankey(spec: ChartSpec): Layer {
 		});
 	};
 	const arrivals = targets.map(() => ({ size: 0, color: "muted" }));
-	for (const { source, target } of flows) {
+	each(flows, ({ source, target }) => {
 		const arrival = arrivals[target]!;
 		if (arrival.size++ === 0) arrival.color = colors[source]!;
 		else arrival.color = "muted";
-	}
+	});
 	const starts = position(left, false, at => colors[at]!);
 	const ends = position(right, true, at => outcomes?.get(targets[at]!.name) ?? arrivals[at]!.color);
 	const ribbons: string[] = [];
-	for (const { source, target, point } of flows) {
+	each(flows, ({ source, target, point }) => {
 		const height = heightOf(point.value);
 		const start = starts[source]!;
 		const end = ends[target]!;
@@ -2768,7 +2907,7 @@ function drawSankey(spec: ChartSpec): Layer {
 		// Near the attachment the ribbon is nearly horizontal. Tiny joins keep their number in the tooltip.
 		if (arrivals[target]!.size > 1 && height >= TICK_SIZE - 1 && measure(value, TICK_SIZE) <= (x1 - x0) / 5)
 			labels.push(text(x1 - 7, end + height / 2, value, { size: TICK_SIZE, fill: "fg", anchor: "end" }));
-	}
+	});
 	return {
 		height: top + span,
 		body: headers.join("") + ribbons.join("") + nodes.join("") + labels.join(""),
@@ -2806,7 +2945,9 @@ function drawCalendar(spec: ChartSpec): Layer {
 	const weeklyFigures = step >= 25;
 	const high = peak === undefined ? 0 : entry.points[peak]!.value;
 	let low = high;
-	for (const point of entry.points) if (point && point.value > 0) low = Math.min(low, point.value);
+	each(entry.points, point => {
+		if (point && point.value > 0) low = Math.min(low, point.value);
+	});
 	if (low === high) low = 0;
 	const ramp =
 		high > 0
@@ -2825,94 +2966,133 @@ function drawCalendar(spec: ChartSpec): Layer {
 	let top = 18;
 	let bottom = 0;
 	let at = 0;
-	for (let band = 0; band < weeks;) {
-		for (const [weekday, label] of [
-			[0, "Mon"],
-			[2, "Wed"],
-			[4, "Fri"],
-		] as const)
-			parts.push(text(left - 8, top + weekday * step + size / 2, label, { ...monthStyle, anchor: "end" }));
+	{
+		let band = 0;
+		const spin12 = (budget11: number): Break | undefined => {
+			if (!(band < weeks)) return BREAK;
+			each(
+				[
+					[0, "Mon"],
+					[2, "Wed"],
+					[4, "Fri"],
+				] as const,
+				([weekday, label]) => {
+					parts.push(text(left - 8, top + weekday * step + size / 2, label, { ...monthStyle, anchor: "end" }));
+				},
+			);
 
-		let previousMonth = -1;
-		let lastLabel: { readonly x: number; readonly name: string } | undefined;
-		if (multiYear) {
-			const year = new Date(Math.max(start + band * 7, first) * CALENDAR_DAY_MS).getUTCFullYear();
-			parts.push(text(left - 8, top - 13, String(year), { ...monthStyle, anchor: "end" }));
-		}
-		const end = Math.min(band + across, weeks);
-		for (let week = band; week < end; week++) {
-			const monday = start + week * 7;
-			const x = left + (week - band) * step;
-			// A transition within the week labels that column, not the following Monday.
-			const date = new Date(Math.min(monday + 6, last) * CALENDAR_DAY_MS);
-			const month = date.getUTCMonth();
-			if (month !== previousMonth) {
-				const name = CALENDAR_MONTHS[month]!;
-				const labelX = Math.min(x, WIDTH - PAD - measure(name, TICK_SIZE));
-				// A partial first month yields to the next start when their weeks are too close.
-				if (lastLabel && lastLabel.x + measure(lastLabel.name, TICK_SIZE) + 4 <= labelX)
-					parts.push(text(lastLabel.x, top - 13, lastLabel.name, monthStyle));
-				lastLabel = { x: labelX, name };
-				previousMonth = month;
+			let previousMonth = -1;
+			let lastLabel: { readonly x: number; readonly name: string } | undefined;
+			if (multiYear) {
+				const year = new Date(Math.max(start + band * 7, first) * CALENDAR_DAY_MS).getUTCFullYear();
+				parts.push(text(left - 8, top - 13, String(year), { ...monthStyle, anchor: "end" }));
 			}
-			let sum = 0;
-			let measured = false;
-			let hasPeak = false;
-			for (let weekday = 0; weekday < 7; weekday++) {
-				const day = monday + weekday;
-				if (day < first || day > last) continue;
-				const y = top + weekday * step;
-				const written = day === days[at];
-				const point = written ? entry.points[at] : undefined;
-				const isPeak = written && at === peak;
-				const note = written ? entry.notes[at] : undefined;
-				if (written) at++;
-				let mark: string;
-				if (!point) mark = outline(x, y, size, size, "border", 1);
-				else {
-					measured = true;
-					sum += point.value;
-					if (point.value === 0) mark = rect(x, y, size, size, "border", CALENDAR_ZERO_OPACITY, corner);
-					else {
-						const level = Math.round(4 * ((point.value - low) / (high - low)));
-						mark = rect(x, y, size, size, "accent", rampOpacity(level), corner);
+			const end = Math.min(band + across, weeks);
+			{
+				let cursor9 = band;
+				const spin11 = (week: number, budget12: number): Break | undefined => {
+					if (!(week < end)) return BREAK;
+					const monday = start + week * 7;
+					const x = left + (week - band) * step;
+					// A transition within the week labels that column, not the following Monday.
+					const date = new Date(Math.min(monday + 6, last) * CALENDAR_DAY_MS);
+					const month = date.getUTCMonth();
+					if (month !== previousMonth) {
+						const name = CALENDAR_MONTHS[month]!;
+						const labelX = Math.min(x, WIDTH - PAD - measure(name, TICK_SIZE));
+						// A partial first month yields to the next start when their weeks are too close.
+						if (lastLabel && lastLabel.x + measure(lastLabel.name, TICK_SIZE) + 4 <= labelX)
+							parts.push(text(lastLabel.x, top - 13, lastLabel.name, monthStyle));
+						lastLabel = { x: labelX, name };
+						previousMonth = month;
 					}
-					if (isPeak) {
-						hasPeak = true;
-						mark += outline(x, y, size, size, "fg");
+					let sum = 0;
+					let measured = false;
+					let hasPeak = false;
+					{
+						let cursor10 = 0;
+						const spin10 = (weekday: number, budget13: number): Break | undefined => {
+							if (!(weekday < 7)) return BREAK;
+							const day = monday + weekday;
+							if (day < first || day > last) {
+								if (budget13 === 0) {
+									cursor10 = weekday + 1;
+									return;
+								}
+								return spin10(weekday + 1, budget13 - 1);
+							}
+							const y = top + weekday * step;
+							const written = day === days[at];
+							const point = written ? entry.points[at] : undefined;
+							const isPeak = written && at === peak;
+							const note = written ? entry.notes[at] : undefined;
+							if (written) at++;
+							let mark: string;
+							if (!point) mark = outline(x, y, size, size, "border", 1);
+							else {
+								measured = true;
+								sum += point.value;
+								if (point.value === 0) mark = rect(x, y, size, size, "border", CALENDAR_ZERO_OPACITY, corner);
+								else {
+									const level = Math.round(4 * ((point.value - low) / (high - low)));
+									mark = rect(x, y, size, size, "accent", rampOpacity(level), corner);
+								}
+								if (isPeak) {
+									hasPeak = true;
+									mark += outline(x, y, size, size, "fg");
+								}
+							}
+							const iso = new Date(day * CALENDAR_DAY_MS).toISOString().slice(0, 10);
+							parts.push(`<g><title>${iso}: ${escapeXml(point?.text ?? note ?? "no data")}</title>${mark}</g>`);
+
+							if (budget13 === 0) {
+								cursor10 = weekday + 1;
+								return;
+							}
+							return spin10(weekday + 1, budget13 - 1);
+						};
+						unfold(() => spin10(cursor10, 64));
 					}
+					if (weeklyFigures && measured) {
+						const figure = fitText(formatValue(sum, "count", ""), step - 3, 10);
+						parts.push(
+							text(x + size / 2, top + 7 * step + 10, figure, {
+								size: 10,
+								fill: hasPeak ? "fg" : "muted",
+								weight: hasPeak ? 600 : undefined,
+								anchor: "middle",
+							}),
+						);
+					}
+
+					if (budget12 === 0) {
+						cursor9 = week + 1;
+						return;
+					}
+					return spin11(week + 1, budget12 - 1);
+				};
+				unfold(() => spin11(cursor9, 64));
+			}
+			if (lastLabel) parts.push(text(lastLabel.x, top - 13, lastLabel.name, monthStyle));
+			if (weeklyFigures)
+				parts.push(text(left - 8, top + 7 * step + 10, "week", { size: 10, fill: "muted", anchor: "end" }));
+			band = end;
+			bottom = top + 7 * step + (weeklyFigures ? 18 : 0);
+			top = bottom + 21;
+
+			// A table with dates years apart must not expand into thousands of empty cells.
+			if (band < weeks) {
+				const skip = Math.floor((days[at]! - (start + band * 7)) / (across * 7)) * across;
+				if (skip > 0) {
+					parts.push(text(left, top - 6, `${skip} weeks without rows omitted`, monthStyle));
+					band += skip;
+					top += 22;
 				}
-				const iso = new Date(day * CALENDAR_DAY_MS).toISOString().slice(0, 10);
-				parts.push(`<g><title>${iso}: ${escapeXml(point?.text ?? note ?? "no data")}</title>${mark}</g>`);
 			}
-			if (weeklyFigures && measured) {
-				const figure = fitText(formatValue(sum, "count", ""), step - 3, 10);
-				parts.push(
-					text(x + size / 2, top + 7 * step + 10, figure, {
-						size: 10,
-						fill: hasPeak ? "fg" : "muted",
-						weight: hasPeak ? 600 : undefined,
-						anchor: "middle",
-					}),
-				);
-			}
-		}
-		if (lastLabel) parts.push(text(lastLabel.x, top - 13, lastLabel.name, monthStyle));
-		if (weeklyFigures)
-			parts.push(text(left - 8, top + 7 * step + 10, "week", { size: 10, fill: "muted", anchor: "end" }));
-		band = end;
-		bottom = top + 7 * step + (weeklyFigures ? 18 : 0);
-		top = bottom + 21;
 
-		// A table with dates years apart must not expand into thousands of empty cells.
-		if (band < weeks) {
-			const skip = Math.floor((days[at]! - (start + band * 7)) / (across * 7)) * across;
-			if (skip > 0) {
-				parts.push(text(left, top - 6, `${skip} weeks without rows omitted`, monthStyle));
-				band += skip;
-				top += 22;
-			}
-		}
+			return budget11 === 0 ? undefined : spin12(budget11 - 1);
+		};
+		unfold(() => spin12(64));
 	}
 	if (sideKey) {
 		const y = 18 + 6 * step;
@@ -2982,7 +3162,9 @@ function drawGrid(spec: ChartSpec, style: "heat" | "bars"): Layer {
 	const byRow = spec.categories.map((_, row) =>
 		shade(series.flatMap(entry => (entry.points[row] ? [entry.points[row]!.value] : []))),
 	);
-	for (const at of highlighted(spec)) parts.push(band(PAD - 4, tops[at]!, WIDTH - 2 * PAD + 8, rowHeight));
+	each(highlighted(spec), at => {
+		parts.push(band(PAD - 4, tops[at]!, WIDTH - 2 * PAD + 8, rowHeight));
+	});
 	parts.push(categoryLabels(spec, tops, rowHeight, strong, layout));
 	// Whether any column printed factors of a reference row, which the header then names.
 	let factorNoted = false;
@@ -3073,7 +3255,9 @@ function drawGrid(spec: ChartSpec, style: "heat" | "bars"): Layer {
 		if (reference) parts.push(reference.body);
 	});
 	if (!heat) {
-		for (const { x } of columns.slice(1)) parts.push(rule(x - 3, top, x - 3, bottom));
+		each(columns.slice(1), ({ x }) => {
+			parts.push(rule(x - 3, top, x - 3, bottom));
+		});
 		// Factors name what they are factors of, where every group compares with a row of one name (`vs bash`).
 		const bases = new Set((spec.reference ?? []).map(at => clip(memberName(spec, at), 24)));
 		const versus = factorNoted && bases.size === 1 ? [`vs ${[...bases][0]}`] : [];
@@ -3151,21 +3335,23 @@ function drawScorecard(spec: ChartSpec): Layer {
 	const rowHeight = 36;
 	const { tops, bottom, parts } = rowFrame(spec, top, rowHeight);
 	parts.push(rule(PAD, top, WIDTH - PAD, top));
-	for (const y of tops.slice(0, -1)) parts.push(rule(PAD, y + rowHeight, WIDTH - PAD, y + rowHeight));
+	each(tops.slice(0, -1), y => {
+		parts.push(rule(PAD, y + rowHeight, WIDTH - PAD, y + rowHeight));
+	});
 	parts.push(categoryLabels(spec, tops, rowHeight, strong, layout));
 
 	const logarithmic: string[] = [];
-	for (const [index, entry] of series.entries()) {
+	each(series.entries(), ([index, entry]) => {
 		const { x, width, lines } = columns[index]!;
-		for (const [at, content] of lines.entries()) {
+		each(lines.entries(), ([at, content]) => {
 			const y = 6 + (headerLines - lines.length + at) * 13;
 			parts.push(text(x, y, content, { size: TICK_SIZE, fill: "muted" }));
-		}
+		});
 		const values = entry.points.flatMap(point => (point ? [point.value] : []));
 		const scale = scorecardScale(values);
 		if (scale.log) logarithmic.push(entry.name);
 		const base = scale.log ? 0 : width * scale.at(0);
-		for (const [row, point] of entry.points.entries()) {
+		each(entry.points.entries(), ([row, point]) => {
 			const y = tops[row]! + 13;
 			if (!point) {
 				const note = entry.notes[row];
@@ -3174,7 +3360,7 @@ function drawScorecard(spec: ChartSpec): Layer {
 						? noteText(x, y, fitText(note, width, TICK_SIZE))
 						: text(x, y, "—", { size: TICK_SIZE, fill: "muted" }),
 				);
-				continue;
+				return;
 			}
 			const best = entry.best === row;
 			const bold = best || point.emphasis;
@@ -3187,8 +3373,8 @@ function drawScorecard(spec: ChartSpec): Layer {
 				text(x, y, value, { fill: "fg", weight: bold ? 600 : undefined }),
 			);
 			if (best) parts.push(dot(x - 6, y, 2.8, "success"));
-		}
-	}
+		});
+	});
 	const notes = ["bars scaled per column"];
 	if (logarithmic.length) notes.push(`log: ${logarithmic.join(", ")}`);
 	return { height: bottom, body: parts.join(""), notes };
@@ -3319,22 +3505,29 @@ function spread(
 	floors: readonly number[] = [],
 ): number[] | undefined {
 	const pinned = rooms.map(() => false);
-	for (;;) {
-		let rest = total;
-		let free = 0;
-		rooms.forEach((room, at) => {
-			if (pinned[at]) rest -= floors[at]!;
-			else {
-				rest -= room;
-				free++;
-			}
-		});
-		if (!free) return undefined;
-		const share = rest / free;
-		if (share < least) return undefined;
-		const tight = rooms.flatMap((room, at) => (!pinned[at] && room + share < (floors[at] ?? 0) ? [at] : []));
-		if (!tight.length) return rooms.map((room, at) => (pinned[at] ? floors[at]! : room + share));
-		for (const at of tight) pinned[at] = true;
+	{
+		const spin13 = (budget14: number): Returned<number[] | undefined> | undefined => {
+			let rest = total;
+			let free = 0;
+			rooms.forEach((room, at) => {
+				if (pinned[at]) rest -= floors[at]!;
+				else {
+					rest -= room;
+					free++;
+				}
+			});
+			if (!free) return returning(undefined);
+			const share = rest / free;
+			if (share < least) return returning(undefined);
+			const tight = rooms.flatMap((room, at) => (!pinned[at] && room + share < (floors[at] ?? 0) ? [at] : []));
+			if (!tight.length) return returning(rooms.map((room, at) => (pinned[at] ? floors[at]! : room + share)));
+			each(tight, at => {
+				pinned[at] = true;
+			});
+
+			return budget14 === 0 ? undefined : spin13(budget14 - 1);
+		};
+		return unfold(() => spin13(64)).value;
 	}
 }
 
@@ -3342,10 +3535,13 @@ function spread(
 function cap(widths: readonly number[], total: number): number {
 	const sorted = widths.toSorted((a, b) => a - b);
 	let rest = total;
-	for (const [at, width] of sorted.entries()) {
-		const even = rest / (sorted.length - at);
-		if (width > even) return even;
-		rest -= width;
+	{
+		const walked1 = firstKernel(sorted.entries(), ([at, width]): Returned<number> | undefined => {
+			const even = rest / (sorted.length - at);
+			if (width > even) return returning(even);
+			rest -= width;
+		});
+		if (walked1) return walked1.value;
 	}
 	return Infinity;
 }
@@ -3504,23 +3700,37 @@ function drawChange(spec: ChartSpec): Layer {
 		];
 		const scale = valueScale([...percents, ...reach], left, right, { zero: true });
 		x = factor => scale.at((factor - 1) * 100);
-		for (const tick of scale.ticks)
+		each(scale.ticks, tick => {
 			ticks.set(tick / 100 + 1, tick === 0 ? "0%" : `${tick > 0 ? "+" : "−"}${compact(Math.abs(tick))}%`);
+		});
 	} else {
 		const at = (log: number) => left + ((log - low) / (high - low)) * (right - left);
 		x = factor => at(factor > 0 ? Math.log10(factor) : low);
 		const logs = new Set([0, low, high]);
-		for (let power = Math.ceil(low); power <= Math.floor(high); power++) logs.add(power);
-		for (const log of logs)
+		{
+			let cursor11 = Math.ceil(low);
+			const spin14 = (power: number, budget15: number): Break | undefined => {
+				if (!(power <= Math.floor(high))) return BREAK;
+				logs.add(power);
+				if (budget15 === 0) {
+					cursor11 = power + 1;
+					return;
+				}
+				return spin14(power + 1, budget15 - 1);
+			};
+			unfold(() => spin14(cursor11, 64));
+		}
+		each(logs, log => {
 			ticks.set(10 ** log, log === 0 ? "1×" : `${compactFactor(10 ** Math.abs(log))}× ${log < 0 ? "less" : "more"}`);
+		});
 	}
 	const zero = x(1);
 	const labels = refitValueLabels(spec, column, strong, at => {
 		let ink = zero - 0.75;
-		for (const entry of series) {
+		each(series, entry => {
 			const point = entry.points[at];
 			if (point) ink = Math.min(ink, x(point.value));
-		}
+		});
 		return ink;
 	});
 	const rowHeight = fittedLabelRow(labels, metrics.row);
@@ -3542,7 +3752,9 @@ function drawChange(spec: ChartSpec): Layer {
 	);
 
 	const emphasized = points.some(point => point.emphasis);
-	for (const at of highlighted(spec)) parts.push(band(PAD - 4, tops[at]!, WIDTH - 2 * PAD + 8, rowHeight));
+	each(highlighted(spec), at => {
+		parts.push(band(PAD - 4, tops[at]!, WIDTH - 2 * PAD + 8, rowHeight));
+	});
 	parts.push(categoryLabels(spec, tops, rowHeight, strong, labels));
 	categories.forEach((_, row) => {
 		const rowTop = tops[row]!;
@@ -3727,7 +3939,7 @@ function drawSlope(spec: ChartSpec): Layer {
 	// Lines first, emphasized ones last so they cross over the rest; dots over every line.
 	const order = categories.map((_, at) => at).sort((a, b) => Number(strong.has(a)) - Number(strong.has(b)));
 	const dots: string[] = [];
-	for (const at of order) {
+	each(order, at => {
 		const width = strong.has(at) ? 3 : 2.25;
 		series.forEach((entry, index) => {
 			const point = entry.points[at];
@@ -3738,18 +3950,18 @@ function drawSlope(spec: ChartSpec): Layer {
 			if (before) parts.push(line(xs[index - 1]!, scale.at(before.value), x, y, color, width, 0.85));
 			dots.push(index === 0 ? ring(x, y, 3.5, toned ? "muted" : own(at)) : dot(x, y, 3.5, color));
 		});
-	}
+	});
 	parts.push(...dots);
 	// Middle stages print their figures small, above their dots.
-	for (const [index, entry] of series.entries()) {
-		if (index === 0 || index === series.length - 1) continue;
+	each(series.entries(), ([index, entry]) => {
+		if (index === 0 || index === series.length - 1) return;
 		// Figures whose dots nearly meet join one label over the topmost, top to bottom (`17.10 ms · 16.02 ms`):
 		// pushed apart, the lower would sit on the lines.
 		const labels: StageLabel[] = [];
 		const natural = labelsAt(entry)
 			.map(label => ({ ...label, y: scale.at(entry.points[label.names[0]!]!.value) - 9 }))
 			.sort((a, b) => a.y - b.y);
-		for (const label of natural) {
+		each(natural, label => {
 			const above = labels.at(-1);
 			if (above && label.y - above.y < 11)
 				labels[labels.length - 1] = {
@@ -3758,16 +3970,19 @@ function drawSlope(spec: ChartSpec): Layer {
 					names: [...above.names, ...label.names],
 				};
 			else labels.push(label);
-		}
-		for (const label of spreadApart(labels, plotTop - 8, plotBottom, 11))
+		});
+		each(spreadApart(labels, plotTop - 8, plotBottom, 11), label => {
 			parts.push(text(xs[index]!, label.y, label.text, { size: 10, fill: "muted", anchor: "middle" }));
-	}
+		});
+	});
 	const place = (labels: StageLabel[], entry: ChartSeries) => {
-		for (const label of labels) label.y = scale.at(entry.points[label.names[0]!]!.value);
+		each(labels, label => {
+			label.y = scale.at(entry.points[label.names[0]!]!.value);
+		});
 		return spreadApart(labels, plotTop - 6, plotBottom + 6, TICK_SIZE + 3);
 	};
 	const nameColor = (names: readonly number[]) => (toned || names.length > 1 ? "fg" : own(names[0]!));
-	for (const label of place(lefts, first)) {
+	each(place(lefts, first), label => {
 		const figureWidth = measure(label.text, TICK_SIZE);
 		parts.push(text(x0 - 12, label.y, label.text, { size: TICK_SIZE, fill: "muted", anchor: "end" }));
 		parts.push(
@@ -3778,8 +3993,8 @@ function drawSlope(spec: ChartSpec): Layer {
 				weight: label.names.some(at => strong.has(at)) ? 600 : undefined,
 			}),
 		);
-	}
-	for (const label of place(rights, last)) {
+	});
+	each(place(rights, last), label => {
 		const net = netOf(label.names);
 		const tone = label.names.every(at => netTone[at] === netTone[label.names[0]!])
 			? netTone[label.names[0]!]
@@ -3804,7 +4019,7 @@ function drawSlope(spec: ChartSpec): Layer {
 					weight: tone ? 600 : undefined,
 				}),
 			);
-	}
+	});
 	const polarity = last.polarity ?? first.polarity;
 	return {
 		height: plotBottom + 10,
@@ -4052,16 +4267,18 @@ function drawTreemap(spec: ChartSpec): Layer {
 	const entry = spec.series[0]!;
 	const tiles: TreemapTile[] = [];
 	let total = 0;
-	for (const [at, point] of entry.points.entries()) {
-		if (!point || point.value <= 0) continue;
+	each(entry.points.entries(), ([at, point]) => {
+		if (!point || point.value <= 0) return;
 		total += point.value;
 		tiles.push({ point, name: spec.categories[at]!, area: point.value });
-	}
+	});
 	tiles.sort((a, b) => b.area - a.area);
 	const height = Math.min(400, 280 + 6 * tiles.length);
 	const right = WIDTH - PAD;
 	const plotArea = (right - PAD) * height;
-	for (const tile of tiles) tile.area = (tile.area / total) * plotArea;
+	each(tiles, tile => {
+		tile.area = (tile.area / total) * plotArea;
+	});
 
 	const marks: string[] = [];
 	const labels: string[] = [];
@@ -4069,40 +4286,65 @@ function drawTreemap(spec: ChartSpec): Layer {
 	let x = PAD;
 	let y = 0;
 	let hue = 0;
-	for (let start = 0; start < tiles.length && x < right && y < height;) {
-		const across = right - x <= height - y;
-		const side = across ? right - x : height - y;
-		const span = across ? height - y : right - x;
-		// Reuse the strip only while adding the next tile makes its worst aspect ratio better.
-		const largest = tiles[start]!.area;
-		let area = largest;
-		let aspect = stripAspect(side, area, largest, largest);
-		let end = start + 1;
-		for (; end < tiles.length; end++) {
-			const next = tiles[end]!.area;
-			const extended = stripAspect(side, area + next, largest, next);
-			if (extended > aspect) break;
-			area += next;
-			aspect = extended;
-		}
-		const breadth = end === tiles.length ? span : Math.min(span, area / side);
-		if (breadth <= 0) break;
-		let offset = across ? x : y;
-		const edge = across ? right : height;
-		for (let at = start; at < end; at++) {
-			const tile = tiles[at]!;
-			const length = at === end - 1 ? edge - offset : Math.min(edge - offset, tile.area / breadth);
-			const [tx, ty] = across ? [offset, y] : [x, offset];
-			const [w, h] = across ? [length, breadth] : [breadth, length];
-			const color = isRemainder(tile.name) ? "border" : SERIES[hue++ % SERIES.length]!;
-			marks.push(rect(tx, ty, w, h, color, 1, 4));
-			const share = percentText((tile.point.value / total) * 100);
-			labels.push(treemapLabel(tile, share, entry.dim === "percent", tx, ty, w, h, color, shown));
-			offset += length;
-		}
-		if (across) y += breadth;
-		else x += breadth;
-		start = end;
+	{
+		let start = 0;
+		const spin17 = (budget16: number): Break | undefined => {
+			if (!(start < tiles.length && x < right && y < height)) return BREAK;
+			const across = right - x <= height - y;
+			const side = across ? right - x : height - y;
+			const span = across ? height - y : right - x;
+			// Reuse the strip only while adding the next tile makes its worst aspect ratio better.
+			const largest = tiles[start]!.area;
+			let area = largest;
+			let aspect = stripAspect(side, area, largest, largest);
+			let end = start + 1;
+			{
+				const spin15 = (budget17: number): Break | undefined => {
+					if (!(end < tiles.length)) return BREAK;
+					const next = tiles[end]!.area;
+					const extended = stripAspect(side, area + next, largest, next);
+					if (extended > aspect) return BREAK;
+					area += next;
+					aspect = extended;
+
+					end++;
+					return budget17 === 0 ? undefined : spin15(budget17 - 1);
+				};
+				unfold(() => spin15(64));
+			}
+			const breadth = end === tiles.length ? span : Math.min(span, area / side);
+			if (breadth <= 0) return BREAK;
+			let offset = across ? x : y;
+			const edge = across ? right : height;
+			{
+				let cursor12 = start;
+				const spin16 = (at: number, budget18: number): Break | undefined => {
+					if (!(at < end)) return BREAK;
+					const tile = tiles[at]!;
+					const length = at === end - 1 ? edge - offset : Math.min(edge - offset, tile.area / breadth);
+					const [tx, ty] = across ? [offset, y] : [x, offset];
+					const [w, h] = across ? [length, breadth] : [breadth, length];
+					const color = isRemainder(tile.name) ? "border" : SERIES[hue++ % SERIES.length]!;
+					marks.push(rect(tx, ty, w, h, color, 1, 4));
+					const share = percentText((tile.point.value / total) * 100);
+					labels.push(treemapLabel(tile, share, entry.dim === "percent", tx, ty, w, h, color, shown));
+					offset += length;
+
+					if (budget18 === 0) {
+						cursor12 = at + 1;
+						return;
+					}
+					return spin16(at + 1, budget18 - 1);
+				};
+				unfold(() => spin16(cursor12, 64));
+			}
+			if (across) y += breadth;
+			else x += breadth;
+			start = end;
+
+			return budget16 === 0 ? undefined : spin17(budget16 - 1);
+		};
+		unfold(() => spin17(64));
 	}
 	// Stroke the shared seams instead of subtracting a fixed gap from each dimension: small tiles keep their share of area.
 	const body = `<g stroke="${token("surface")}" stroke-width="2">${marks.join("")}</g>${labels.join("")}`;
@@ -4157,12 +4399,40 @@ function treemapName(name: string, room: number, size: number, shown: Set<string
 	};
 	const short = fitCategoryText(leaf, room, size);
 	if (take(short)) return short;
-	for (let at = parts.length - 2; at >= 0; at--) {
-		const tail = parts.slice(at).join("/");
-		if (take(tail)) return tail;
-		for (let chars = Math.min(tail.length - 1, Math.ceil(room / (size * 0.28))); chars >= 3; chars--) {
-			const both = clipMiddle(tail, chars);
-			if (take(both)) return both;
+	{
+		let cursor13 = parts.length - 2;
+		const spin19 = (at: number, budget19: number): Returned<string> | Break | undefined => {
+			if (!(at >= 0)) return BREAK;
+			const tail = parts.slice(at).join("/");
+			if (take(tail)) return returning(tail);
+			{
+				let cursor14 = Math.min(tail.length - 1, Math.ceil(room / (size * 0.28)));
+				const spin18 = (chars: number, budget20: number): Returned<string> | Break | undefined => {
+					if (!(chars >= 3)) return BREAK;
+					const both = clipMiddle(tail, chars);
+					if (take(both)) return returning(both);
+
+					if (budget20 === 0) {
+						cursor14 = chars - 1;
+						return;
+					}
+					return spin18(chars - 1, budget20 - 1);
+				};
+				{
+					const walked2 = unfold(() => spin18(cursor14, 64));
+					if (walked2 !== undefined && walked2 !== BREAK) return walked2;
+				}
+			}
+
+			if (budget19 === 0) {
+				cursor13 = at - 1;
+				return;
+			}
+			return spin19(at - 1, budget19 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin19(cursor13, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
 	}
 	return "";
@@ -4262,16 +4532,16 @@ function drawLine(spec: ChartSpec): Layer {
 				parts.push(text(left - 8, y, format(tick), { size: TICK_SIZE, fill: "muted", anchor: "end" }));
 		});
 		const ends: EndLabel[] = [];
-		for (const index of panel) {
+		each(panel, index => {
 			const entry = series[index]!;
 			const color = SERIES[index % SERIES.length]!;
 			// Runs of consecutive samples; a gap in the table breaks the line.
 			const runs: [number, number][][] = [[]];
-			for (const at of order) {
+			each(order, at => {
 				const point = entry.points[at];
 				if (point) runs.at(-1)!.push([xAt(at), scale.at(point.value)]);
 				else if (runs.at(-1)!.length > 0) runs.push([]);
-			}
+			});
 			// The area reads as an amount, so it shades only down to a zero baseline, never to a cut-off axis.
 			if (panel.length === 1 && scale.ticks[0] === 0) {
 				// The fade's id names its color, so two charts inlined in one page agree on it.
@@ -4281,18 +4551,18 @@ function drawLine(spec: ChartSpec): Layer {
 					`<stop offset="1" stop-color="${token(color)}" stop-opacity="0"/>`,
 					"</linearGradient></defs>",
 				);
-				for (const run of runs) {
-					if (run.length < 2) continue;
+				each(runs, run => {
+					if (run.length < 2) return;
 					const floor = `L${num(run.at(-1)![0])} ${num(plotBottom)}L${num(run[0]![0])} ${num(plotBottom)}Z`;
 					parts.push(`<path d="${smoothPath(run)}${floor}" fill="url(#fade-${color})"/>`);
-				}
+				});
 			}
-			for (const run of runs) {
-				if (run.length < 2) continue;
+			each(runs, run => {
+				if (run.length < 2) return;
 				parts.push(
 					`<path d="${smoothPath(run)}" fill="none" stroke="${token(color)}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>`,
 				);
-			}
+			});
 			const last = lasts[index]!;
 			entry.points.forEach((point, at) => {
 				if (!point || !(dotted || point.emphasis || at === last)) return;
@@ -4307,9 +4577,9 @@ function drawLine(spec: ChartSpec): Layer {
 					color,
 					name: direct ? entry.name : undefined,
 				});
-			for (const mark of callouts) {
+			each(callouts, mark => {
 				const point = (mark.series ?? 0) === index ? entry.points[mark.category] : undefined;
-				if (!point) continue;
+				if (!point) return;
 				const label = clip(mark.text, MAX_CALLOUT_CHARS);
 				const half = (measure(label, TICK_SIZE) * SEMIBOLD_WIDTH) / 2;
 				const px = xAt(mark.category);
@@ -4323,14 +4593,14 @@ function drawLine(spec: ChartSpec): Layer {
 						weight: 600,
 					}),
 				);
-			}
-		}
-		for (const mark of panelIndex === 0 ? references : []) {
+			});
+		});
+		each(panelIndex === 0 ? references : [], mark => {
 			const y = scale.at(mark.value);
-			if (y < plotTop - 0.5 || y > plotBottom + 0.5) continue;
+			if (y < plotTop - 0.5 || y > plotBottom + 0.5) return;
 			parts.push(referenceRule(left, y, right, y));
 			parts.push(text(right, y - 7, clip(mark.label, MAX_CALLOUT_CHARS), { size: 10, fill: "fg", anchor: "end" }));
-		}
+		});
 		parts.push(spreadLabels(ends, plotTop - 4, plotBottom + 4));
 		top = plotBottom + 22;
 	});
@@ -4341,11 +4611,11 @@ function drawLine(spec: ChartSpec): Layer {
 	const labels = categories.map(name => wrapHeader(name, Math.max(slot, 60) - 6, TICK_SIZE));
 	let drawnEnd = Number.NEGATIVE_INFINITY;
 	let wrapped = false;
-	for (const at of order) {
+	each(order, at => {
 		const lines = labels[at]!;
 		const width = Math.max(...lines.map(label => measure(label, TICK_SIZE)));
 		const center = Math.min(Math.max(xAt(at), left + width / 2), WIDTH - PAD - width / 2);
-		if (center - width / 2 < drawnEnd + 8) continue;
+		if (center - width / 2 < drawnEnd + 8) return;
 		lines.forEach((label, line) =>
 			parts.push(
 				text(center, plotBottom + 14 + line * 12, label, { size: TICK_SIZE, fill: "muted", anchor: "middle" }),
@@ -4353,7 +4623,7 @@ function drawLine(spec: ChartSpec): Layer {
 		);
 		wrapped ||= lines.length > 1;
 		drawnEnd = center + width / 2;
-	}
+	});
 	return {
 		height: plotBottom + (wrapped ? 36 : 24),
 		body: parts.join(""),
@@ -4374,16 +4644,21 @@ function magnitudePanels(series: readonly ChartSeries[]): number[][] {
 	const peaks = series.map(entry => Math.max(0, ...entry.points.map(point => (point ? Math.abs(point.value) : 0))));
 	const panels: number[][] = [];
 	let panelPeak = 0;
-	for (const index of series.map((_, at) => at).sort((a, b) => peaks[b]! - peaks[a]!)) {
-		const peak = peaks[index]!;
-		if (panels.length > 0 && (peak === 0 || panelPeak < peak * SPLIT_SPREAD)) {
-			panels.at(-1)!.push(index);
-		} else {
-			panels.push([index]);
-			panelPeak = peak;
-		}
-	}
-	for (const panel of panels) panel.sort((a, b) => a - b);
+	each(
+		series.map((_, at) => at).sort((a, b) => peaks[b]! - peaks[a]!),
+		index => {
+			const peak = peaks[index]!;
+			if (panels.length > 0 && (peak === 0 || panelPeak < peak * SPLIT_SPREAD)) {
+				panels.at(-1)!.push(index);
+			} else {
+				panels.push([index]);
+				panelPeak = peak;
+			}
+		},
+	);
+	each(panels, panel => {
+		panel.sort((a, b) => a - b);
+	});
 	return panels.sort((a, b) => a[0]! - b[0]!);
 }
 
@@ -4397,25 +4672,60 @@ function smoothPath(points: readonly (readonly [number, number])[]): string {
 	let path = `M${num(points[0]![0])} ${num(points[0]![1])}`;
 	if (n < 3) return n === 2 ? `${path}L${num(points[1]![0])} ${num(points[1]![1])}` : path;
 	const secants: number[] = [];
-	for (let at = 0; at < n - 1; at++) {
-		const h = points[at + 1]![0] - points[at]![0];
-		secants.push(h === 0 ? 0 : (points[at + 1]![1] - points[at]![1]) / h);
+	{
+		let cursor15 = 0;
+		const spin20 = (at: number, budget21: number): Break | undefined => {
+			if (!(at < n - 1)) return BREAK;
+			const h = points[at + 1]![0] - points[at]![0];
+			secants.push(h === 0 ? 0 : (points[at + 1]![1] - points[at]![1]) / h);
+
+			if (budget21 === 0) {
+				cursor15 = at + 1;
+				return;
+			}
+			return spin20(at + 1, budget21 - 1);
+		};
+		unfold(() => spin20(cursor15, 64));
 	}
 	const tangents: number[] = [0];
-	for (let at = 1; at < n - 1; at++) {
-		const h0 = points[at]![0] - points[at - 1]![0];
-		const h1 = points[at + 1]![0] - points[at]![0];
-		const [s0, s1] = [secants[at - 1]!, secants[at]!];
-		const weighted = (s0 * h1 + s1 * h0) / (h0 + h1 || 1);
-		tangents.push((Math.sign(s0) + Math.sign(s1)) * Math.min(Math.abs(s0), Math.abs(s1), 0.5 * Math.abs(weighted)));
+	{
+		let cursor16 = 1;
+		const spin21 = (at: number, budget22: number): Break | undefined => {
+			if (!(at < n - 1)) return BREAK;
+			const h0 = points[at]![0] - points[at - 1]![0];
+			const h1 = points[at + 1]![0] - points[at]![0];
+			const [s0, s1] = [secants[at - 1]!, secants[at]!];
+			const weighted = (s0 * h1 + s1 * h0) / (h0 + h1 || 1);
+			tangents.push(
+				(Math.sign(s0) + Math.sign(s1)) * Math.min(Math.abs(s0), Math.abs(s1), 0.5 * Math.abs(weighted)),
+			);
+
+			if (budget22 === 0) {
+				cursor16 = at + 1;
+				return;
+			}
+			return spin21(at + 1, budget22 - 1);
+		};
+		unfold(() => spin21(cursor16, 64));
 	}
 	tangents[0] = (3 * secants[0]! - tangents[1]!) / 2;
 	tangents.push((3 * secants[n - 2]! - tangents[n - 2]!) / 2);
-	for (let at = 0; at < n - 1; at++) {
-		const [x0, y0] = points[at]!;
-		const [x1, y1] = points[at + 1]!;
-		const third = (x1 - x0) / 3;
-		path += `C${num(x0 + third)} ${num(y0 + third * tangents[at]!)} ${num(x1 - third)} ${num(y1 - third * tangents[at + 1]!)} ${num(x1)} ${num(y1)}`;
+	{
+		let cursor17 = 0;
+		const spin22 = (at: number, budget23: number): Break | undefined => {
+			if (!(at < n - 1)) return BREAK;
+			const [x0, y0] = points[at]!;
+			const [x1, y1] = points[at + 1]!;
+			const third = (x1 - x0) / 3;
+			path += `C${num(x0 + third)} ${num(y0 + third * tangents[at]!)} ${num(x1 - third)} ${num(y1 - third * tangents[at + 1]!)} ${num(x1)} ${num(y1)}`;
+
+			if (budget23 === 0) {
+				cursor17 = at + 1;
+				return;
+			}
+			return spin22(at + 1, budget23 - 1);
+		};
+		unfold(() => spin22(cursor17, 64));
 	}
 	return path;
 }
@@ -4423,10 +4733,27 @@ function smoothPath(points: readonly (readonly [number, number])[]): string {
 /** `items` sorted by `y` and nudged at least `gap` apart, kept between `top` and `bottom` where they fit. */
 function spreadApart<T extends { y: number }>(items: T[], top: number, bottom: number, gap: number): T[] {
 	items.sort((a, b) => a.y - b.y);
-	for (let at = 1; at < items.length; at++) items[at]!.y = Math.max(items[at]!.y, items[at - 1]!.y + gap);
-	for (let at = items.length - 1; at >= 0; at--) {
-		const limit = at === items.length - 1 ? bottom : items[at + 1]!.y - gap;
-		items[at]!.y = Math.max(top, Math.min(items[at]!.y, limit));
+	{
+		let at = 1;
+		const spin23 = (budget24: number): Break | undefined => {
+			if (!(at < items.length)) return BREAK;
+			items[at]!.y = Math.max(items[at]!.y, items[at - 1]!.y + gap);
+			at++;
+			return budget24 === 0 ? undefined : spin23(budget24 - 1);
+		};
+		unfold(() => spin23(64));
+	}
+	{
+		let at = items.length - 1;
+		const spin24 = (budget25: number): Break | undefined => {
+			if (!(at >= 0)) return BREAK;
+			const limit = at === items.length - 1 ? bottom : items[at + 1]!.y - gap;
+			items[at]!.y = Math.max(top, Math.min(items[at]!.y, limit));
+
+			at--;
+			return budget25 === 0 ? undefined : spin24(budget25 - 1);
+		};
+		unfold(() => spin24(64));
 	}
 	return items;
 }
@@ -4492,18 +4819,13 @@ function drawScatter(spec: ChartSpec): Layer {
 		return group.members.map(() => color);
 	});
 	const taken: Box[] = [];
-	for (const {
-		at,
-		x,
-		y,
-		point: { emphasis: bold },
-	} of marks) {
+	each(marks, ({ at, x, y, point: { emphasis: bold } }) => {
 		const featured = focus.has(at);
 		if (featured) dots.push(ring(x, y, 8.5, "accent"));
 		dots.push(dot(x, y, bold ? 5.5 : 4, colors?.[at] ?? SERIES[0], !emphasized || featured || bold ? 0.9 : RECEDE));
 		const radius = featured ? 10 : bold ? 7 : 6;
 		taken.push({ x0: x - radius, x1: x + radius, y0: y - radius, y1: y + radius });
-	}
+	});
 	if (xs.polarity && entry.polarity) {
 		const dx = xs.polarity === "lower" ? 1 : -1;
 		const dy = entry.polarity === "higher" ? 1 : -1;
@@ -4536,112 +4858,141 @@ function drawScatter(spec: ChartSpec): Layer {
 	const names = clipNames(spec.categories, 36);
 	let plotBottom = bottom;
 	const priority = (mark: (typeof marks)[number]) => Number(focus.has(mark.at)) * 2 + Number(mark.point.emphasis);
-	for (const { at, x, y, value, point } of marks.toSorted((a, b) => priority(b) - priority(a))) {
-		const featured = focus.has(at);
-		const strong = point.emphasis || featured;
-		const nameSize = TICK_SIZE * (strong ? SEMIBOLD_WIDTH : 1);
-		const name = fitText(names[at]!, 226, nameSize);
-		const nameWidth = measure(name, nameSize) + 4;
-		const figures = `${xs.texts[at] || formatValue(value, xs.dim, xs.unit)} · ${point.text}`;
-		const figureWidth = measure(figures, TICK_SIZE) + 4;
-		const withFigures = Math.max(nameWidth, figureWidth);
-		const place = (box: Box, detail: boolean) => {
-			taken.push(box);
-			const endX = Math.max(box.x0, Math.min(box.x1, x));
-			const endY = Math.max(box.y0, Math.min(box.y1, y));
-			if (Math.hypot(endX - x, endY - y) > 10) leaders.push(line(x, y, endX, endY, "muted", 0.8, 0.75));
-			labels.push(
-				text(box.x0 + 2, box.y0 + 7, name, {
-					size: TICK_SIZE,
-					fill: featured ? "accent" : strong || !emphasized ? "fg" : "muted",
-					weight: strong ? 600 : undefined,
-				}),
-			);
-			if (detail) labels.push(text(box.x0 + 2, box.y0 + 20, figures, { size: TICK_SIZE, fill: "muted" }));
-		};
-		// Try the eight sides around the dot, from nearest to farthest, preferring room for both figures.
-		const dx = x < (left + right) / 2 ? 1 : -1;
-		const dy = y < (top + bottom) / 2 ? 1 : -1;
-		const sides: [number, number][] = [
-			[dx, 0],
-			[dx, dy],
-			[-dx, 0],
-			[-dx, dy],
-			[0, dy],
-			[dx, -dy],
-			[-dx, -dy],
-			[0, -dy],
-		];
-		let placed = false;
-		near: for (const detail of [true, false]) {
-			if (detail && withFigures > 230) continue;
-			const width = detail ? withFigures : nameWidth;
-			const height = detail ? 27 : 14;
-			for (const gap of [8, 16, 28, 44, 64]) {
-				for (const [sideX, sideY] of sides) {
-					const x0 = sideX > 0 ? x + gap : sideX < 0 ? x - gap - width : x - width / 2;
-					const y0 = sideY > 0 ? y + gap : sideY < 0 ? y - gap - height : y - 7;
-					const box = { x0, x1: x0 + width, y0, y1: y0 + height };
-					if (box.y1 > bottom || !fits(box)) continue;
-					place(box, detail);
-					placed = true;
-					break near;
-				}
+	each(
+		marks.toSorted((a, b) => priority(b) - priority(a)),
+		({ at, x, y, value, point }) => {
+			const featured = focus.has(at);
+			const strong = point.emphasis || featured;
+			const nameSize = TICK_SIZE * (strong ? SEMIBOLD_WIDTH : 1);
+			const name = fitText(names[at]!, 226, nameSize);
+			const nameWidth = measure(name, nameSize) + 4;
+			const figures = `${xs.texts[at] || formatValue(value, xs.dim, xs.unit)} · ${point.text}`;
+			const figureWidth = measure(figures, TICK_SIZE) + 4;
+			const withFigures = Math.max(nameWidth, figureWidth);
+			const place = (box: Box, detail: boolean) => {
+				taken.push(box);
+				const endX = Math.max(box.x0, Math.min(box.x1, x));
+				const endY = Math.max(box.y0, Math.min(box.y1, y));
+				if (Math.hypot(endX - x, endY - y) > 10) leaders.push(line(x, y, endX, endY, "muted", 0.8, 0.75));
+				labels.push(
+					text(box.x0 + 2, box.y0 + 7, name, {
+						size: TICK_SIZE,
+						fill: featured ? "accent" : strong || !emphasized ? "fg" : "muted",
+						weight: strong ? 600 : undefined,
+					}),
+				);
+				if (detail) labels.push(text(box.x0 + 2, box.y0 + 20, figures, { size: TICK_SIZE, fill: "muted" }));
+			};
+			// Try the eight sides around the dot, from nearest to farthest, preferring room for both figures.
+			const dx = x < (left + right) / 2 ? 1 : -1;
+			const dy = y < (top + bottom) / 2 ? 1 : -1;
+			const sides: [number, number][] = [
+				[dx, 0],
+				[dx, dy],
+				[-dx, 0],
+				[-dx, dy],
+				[0, dy],
+				[dx, -dy],
+				[-dx, -dy],
+				[0, -dy],
+			];
+			const placed = firstKernel([true, false], detail => {
+				if (detail && withFigures > 230) return;
+				const width = detail ? withFigures : nameWidth;
+				const height = detail ? 27 : 14;
+				return firstKernel([8, 16, 28, 44, 64], gap =>
+					firstKernel(sides, ([sideX, sideY]) => {
+						const x0 = sideX > 0 ? x + gap : sideX < 0 ? x - gap - width : x - width / 2;
+						const y0 = sideY > 0 ? y + gap : sideY < 0 ? y - gap - height : y - 7;
+						const box = { x0, x1: x0 + width, y0, y1: y0 + height };
+						if (box.y1 > bottom || !fits(box)) return;
+						place(box, detail);
+						return true;
+					}),
+				);
+			});
+			if (placed) return;
+			// In a dense cluster, find the nearest free name slot instead of hiding one of the alternatives.
+			// If the plot is packed, give the labels another row without changing the axes' scales.
+			let closest: Box | undefined;
+			let distance = Number.POSITIVE_INFINITY;
+			{
+				let cursor18 = top;
+				const spin26 = (y0: number, budget26: number): Break | undefined => {
+					if (!(y0 + 14 <= plotBottom)) return BREAK;
+					{
+						let cursor19 = left;
+						const spin25 = (x0: number, budget27: number): Break | undefined => {
+							if (!(x0 + nameWidth <= right)) return BREAK;
+							const cost = Math.abs(x0 + nameWidth / 2 - x) + Math.abs(y0 + 7 - y);
+							if (cost >= distance) {
+								if (budget27 === 0) {
+									cursor19 = x0 + 14;
+									return;
+								}
+								return spin25(x0 + 14, budget27 - 1);
+							}
+							const box = { x0, x1: x0 + nameWidth, y0, y1: y0 + 14 };
+							if (fits(box)) {
+								closest = box;
+								distance = cost;
+							}
+
+							if (budget27 === 0) {
+								cursor19 = x0 + 14;
+								return;
+							}
+							return spin25(x0 + 14, budget27 - 1);
+						};
+						unfold(() => spin25(cursor19, 64));
+					}
+
+					if (budget26 === 0) {
+						cursor18 = y0 + 14;
+						return;
+					}
+					return spin26(y0 + 14, budget26 - 1);
+				};
+				unfold(() => spin26(cursor18, 64));
 			}
-		}
-		if (placed) continue;
-		// In a dense cluster, find the nearest free name slot instead of hiding one of the alternatives.
-		// If the plot is packed, give the labels another row without changing the axes' scales.
-		let closest: Box | undefined;
-		let distance = Number.POSITIVE_INFINITY;
-		for (let y0 = top; y0 + 14 <= plotBottom; y0 += 14) {
-			for (let x0 = left; x0 + nameWidth <= right; x0 += 14) {
-				const cost = Math.abs(x0 + nameWidth / 2 - x) + Math.abs(y0 + 7 - y);
-				if (cost >= distance) continue;
-				const box = { x0, x1: x0 + nameWidth, y0, y1: y0 + 14 };
-				if (fits(box)) {
-					closest = box;
-					distance = cost;
-				}
+			if (!closest) {
+				const x0 = Math.max(left, Math.min(right - nameWidth, x - nameWidth / 2));
+				closest = { x0, x1: x0 + nameWidth, y0: plotBottom, y1: plotBottom + 14 };
+				plotBottom += 14;
 			}
-		}
-		if (!closest) {
-			const x0 = Math.max(left, Math.min(right - nameWidth, x - nameWidth / 2));
-			closest = { x0, x1: x0 + nameWidth, y0: plotBottom, y1: plotBottom + 14 };
-			plotBottom += 14;
-		}
-		place(closest, false);
-	}
+			place(closest, false);
+		},
+	);
 
 	const axisTitle = (axis: Pick<ChartSeries, "name" | "dim" | "unit">, log: boolean) => {
 		const details = [axis.dim === "rate" && axis.unit, log && "log"].filter(Boolean);
 		return fitText(details.length ? `${axis.name} (${details.join(", ")})` : axis.name, right - left, TICK_SIZE);
 	};
 	parts.push(text(PAD, 7, axisTitle(entry, yScale.log), { size: TICK_SIZE, fill: "muted" }));
-	for (const tick of yScale.ticks) {
+	each(yScale.ticks, tick => {
 		const y = yAt(tick);
 		parts.push(
 			rule(left, y, right, y),
 			text(left - 8, y, yFormat(tick), { size: TICK_SIZE, fill: "muted", anchor: "end" }),
 		);
-	}
-	for (const tick of xScale.ticks) {
+	});
+	each(xScale.ticks, tick => {
 		const x = xAt(tick);
 		parts.push(
 			rule(x, top, x, plotBottom),
 			text(x, plotBottom + 12, xFormat(tick), { size: TICK_SIZE, fill: "muted", anchor: "middle" }),
 		);
-	}
+	});
 	parts.push(
 		text(right, plotBottom + 28, axisTitle(xs, xScale.log), { size: TICK_SIZE, fill: "muted", anchor: "end" }),
 	);
 	let height = plotBottom + 36;
-	for (const [at, name] of spec.categories.entries()) {
-		if (Number.isFinite(xs.values[at]) && entry.points[at]) continue;
+	each(spec.categories.entries(), ([at, name]) => {
+		if (Number.isFinite(xs.values[at]) && entry.points[at]) return;
 		const xNote = xs.notes?.[at];
 		const yNote = entry.notes[at];
 		const note = xNote && yNote && xNote !== yNote ? `${xNote} · ${yNote}` : (xNote ?? yNote);
-		if (!note) continue;
+		if (!note) return;
 		height += 15;
 		labels.push(
 			text(PAD, height - 7, fitText(`${name}: ${note}`, WIDTH - 2 * PAD, TICK_SIZE), {
@@ -4649,7 +5000,7 @@ function drawScatter(spec: ChartSpec): Layer {
 				fill: "error",
 			}),
 		);
-	}
+	});
 	return { height, body: parts.join("") + leaders.join("") + dots.join("") + labels.join(""), legend };
 }
 
@@ -4684,7 +5035,16 @@ function valueScale(
 		const high = Math.ceil(Math.log10(max));
 		const ticks: number[] = [];
 		const stride = Math.max(1, Math.ceil((high - low) / 6));
-		for (let power = low; power <= high; power += stride) ticks.push(10 ** power);
+		{
+			let power = low;
+			const spin27 = (budget28: number): Break | undefined => {
+				if (!(power <= high)) return BREAK;
+				ticks.push(10 ** power);
+				power += stride;
+				return budget28 === 0 ? undefined : spin27(budget28 - 1);
+			};
+			unfold(() => spin27(64));
+		}
 		const span = high - low || 1;
 		return {
 			at: value => from + ((Math.log10(Math.max(value, 10 ** low)) - low) / span) * (to - from),
@@ -4728,19 +5088,19 @@ function logSpread(values: readonly number[]): boolean {
  */
 function linearTicks(min: number, max: number, integral: boolean): { low: number; high: number; step: number } {
 	let best: { low: number; high: number; step: number; cost: number } | undefined;
-	for (const intervals of [4, 5, 3, 6]) {
+	each([4, 5, 3, 6], intervals => {
 		const step = niceStep((max - min) / intervals);
-		if (integral && !Number.isInteger(step)) continue;
+		if (integral && !Number.isInteger(step)) return;
 		const low = Math.floor(min / step) * step;
 		const high = Math.ceil(max / step) * step;
 		const count = Math.round((high - low) / step);
-		if (count < 2 || count > 7) continue;
+		if (count < 2 || count > 7) return;
 		const waste = (high - low - (max - min)) / (high - low || 1);
 		// Steps of 2.5 tick at `7.5`: a last resort beside the rounder 1, 2 and 5.
 		const quarter = Math.abs(step / 10 ** Math.floor(Math.log10(step)) - 2.5) < 1e-9;
 		const cost = waste + 0.03 * Math.max(0, Math.abs(count - 4.5) - 0.5) + (quarter ? 0.08 : 0);
 		if (!best || cost < best.cost - 1e-9) best = { low, high, step, cost };
-	}
+	});
 	if (best) return best;
 	const step = integral ? Math.max(1, Math.ceil(niceStep((max - min) / 4))) : niceStep((max - min) / 4);
 	return { low: Math.floor(min / step) * step, high: Math.ceil(max / step) * step, step };
@@ -4771,11 +5131,22 @@ function spanScale(
 	const fine = Math.log10(max / min) <= FINE_DECADES;
 	const steps = fine ? [1, 2, 5] : [1];
 	const grid: number[] = [];
-	for (let power = Math.floor(Math.log10(min)); power <= Math.ceil(Math.log10(max)); power++)
-		for (const step of steps) {
-			const tick = Number((step * 10 ** power).toPrecision(6));
-			if (dim !== "duration" || tick < 1 || tick > CLOCK_TICKS.at(-1)!) grid.push(tick);
-		}
+	{
+		let cursor20 = Math.floor(Math.log10(min));
+		const spin28 = (power: number, budget29: number): Break | undefined => {
+			if (!(power <= Math.ceil(Math.log10(max)))) return BREAK;
+			each(steps, step => {
+				const tick = Number((step * 10 ** power).toPrecision(6));
+				if (dim !== "duration" || tick < 1 || tick > CLOCK_TICKS.at(-1)!) grid.push(tick);
+			});
+			if (budget29 === 0) {
+				cursor20 = power + 1;
+				return;
+			}
+			return spin28(power + 1, budget29 - 1);
+		};
+		unfold(() => spin28(cursor20, 64));
+	}
 	if (dim === "duration") grid.push(...(fine ? CLOCK_TICKS : CLOCK_TICKS.filter((_, at) => at % 3 === 0)));
 	grid.sort((a, b) => a - b);
 	const low = Math.max(...grid.filter(tick => tick <= min * (1 + 1e-9)));
@@ -4805,12 +5176,23 @@ function outlierTier(values: readonly number[], restSpread = LOG_SPREAD): Tier |
 	const most = Math.floor(values.length * MAX_TIER_SHARE);
 	let best: Tier | undefined;
 	let gap = TIER_GAP;
-	for (let k = 1; k <= most && k + MIN_BELOW_TIER <= sorted.length; k++) {
-		const ratio = sorted[k - 1]! / sorted[k]!;
-		if (ratio >= gap) {
-			gap = ratio;
-			best = { rest: sorted[k]!, low: sorted[k - 1]!, high: sorted[0]! };
-		}
+	{
+		let cursor21 = 1;
+		const spin29 = (k: number, budget30: number): Break | undefined => {
+			if (!(k <= most && k + MIN_BELOW_TIER <= sorted.length)) return BREAK;
+			const ratio = sorted[k - 1]! / sorted[k]!;
+			if (ratio >= gap) {
+				gap = ratio;
+				best = { rest: sorted[k]!, low: sorted[k - 1]!, high: sorted[0]! };
+			}
+
+			if (budget30 === 0) {
+				cursor21 = k + 1;
+				return;
+			}
+			return spin29(k + 1, budget30 - 1);
+		};
+		unfold(() => spin29(cursor21, 64));
 	}
 	if (!best || best.rest / sorted.at(-1)! >= restSpread) return undefined;
 	return best;
@@ -4922,7 +5304,19 @@ function niceStep(raw: number): number {
  */
 function stepTicks(first: number, last: number, step: number): number[] {
 	const ticks: number[] = [];
-	for (let at = 0; at <= (last - first) / step; at++) ticks.push(first + at * step);
+	{
+		let cursor22 = 0;
+		const spin30 = (at: number, budget31: number): Break | undefined => {
+			if (!(at <= (last - first) / step)) return BREAK;
+			ticks.push(first + at * step);
+			if (budget31 === 0) {
+				cursor22 = at + 1;
+				return;
+			}
+			return spin30(at + 1, budget31 - 1);
+		};
+		unfold(() => spin30(cursor22, 64));
+	}
 	return ticks;
 }
 
@@ -4963,15 +5357,17 @@ function drawHorizontalAxis(ticks: HorizontalTick[], top: number, bottom: number
 	place(ticks.find(tick => tick.baseline));
 	place(ticks[0]);
 	place(ticks.at(-1));
-	for (const tick of ticks) place(tick);
+	each(ticks, tick => {
+		place(tick);
+	});
 
 	const parts: string[] = [];
-	for (const tick of ticks) {
+	each(ticks, tick => {
 		if (tick.baseline) parts.push(line(tick.x, top, tick.x, bottom, "border", 1));
 		else if (!tick.label || labelled.has(tick)) parts.push(rule(tick.x, top, tick.x, bottom));
 		if (labelled.has(tick))
 			parts.push(text(tick.x, bottom + 12, tick.label, { size: TICK_SIZE, fill: "muted", anchor: "middle" }));
-	}
+	});
 	if (cut !== undefined) parts.push(breakMark(cut, bottom + 12, 5, "muted"));
 	return parts.join("");
 }
@@ -4979,13 +5375,22 @@ function drawHorizontalAxis(ticks: HorizontalTick[], top: number, bottom: number
 /** Each row's first group reference rule, including the stroke, or infinity if none crosses it. */
 function groupReferenceInk(spec: ChartSpec, entry: ChartSeries, xOf: (point: ChartPoint) => number): number[] {
 	const ink = spec.categories.map(() => Infinity);
-	for (const index of spec.reference ?? []) {
+	each(spec.reference ?? [], index => {
 		const point = entry.points[index];
-		if (!point) continue;
+		if (!point) return;
 		const [first, last] = groupSpan(spec, index);
 		const x = xOf(point) - 0.5;
-		for (let at = first; at <= last; at++) ink[at] = Math.min(ink[at]!, x);
-	}
+		{
+			let at = first;
+			const spin31 = (budget32: number): Break | undefined => {
+				if (!(at <= last)) return BREAK;
+				ink[at] = Math.min(ink[at]!, x);
+				at++;
+				return budget32 === 0 ? undefined : spin31(budget32 - 1);
+			};
+			unfold(() => spin31(64));
+		}
+	});
 	return ink;
 }
 
@@ -5021,24 +5426,27 @@ function referenceRules(
 ): { readonly body: string; readonly at: readonly (number | undefined)[] } {
 	const parts: string[] = [];
 	const xs: (number | undefined)[] = spec.categories.map(() => undefined);
-	for (const index of spec.reference ?? []) {
+	each(spec.reference ?? [], index => {
 		const point = entry.points[index];
-		if (!point) continue;
+		if (!point) return;
 		const [first, last] = groupSpan(spec, index);
 		const x = at(point.value);
 		xs.fill(x, first, last + 1);
 		parts.push(referenceRule(x, tops[first]! + 2, x, tops[last]! + rowHeight - 2));
-	}
+	});
 	return { body: parts.join(""), at: xs };
 }
 
 /** First and last category index of the group holding category `at`; every category without groups. */
 function groupSpan(spec: ChartSpec, at: number): [number, number] {
 	let first = 0;
-	for (const group of spec.groups ?? []) {
-		const last = first + group.members.length - 1;
-		if (at <= last) return [first, last];
-		first = last + 1;
+	{
+		const walked4 = firstKernel(spec.groups ?? [], (group): Returned<[number, number]> | undefined => {
+			const last = first + group.members.length - 1;
+			if (at <= last) return returning([first, last]);
+			first = last + 1;
+		});
+		if (walked4) return walked4.value;
 	}
 	return [0, spec.categories.length - 1];
 }
@@ -5098,7 +5506,16 @@ function drawRamp(ramp: RampKey, x: number, y: number): string {
 	}
 	parts.push(text(x, y, ramp.low, { size: 10, fill: "muted" }));
 	let at = x + measure(ramp.low, 10) + 6;
-	for (let step = 0; step < 5; step++, at += 13) parts.push(rect(at, y - 5, 11, 10, ramp.color, rampOpacity(step), 2));
+	{
+		let step = 0;
+		const spin32 = (budget33: number): Break | undefined => {
+			if (!(step < 5)) return BREAK;
+			parts.push(rect(at, y - 5, 11, 10, ramp.color, rampOpacity(step), 2));
+			(step++, (at += 13));
+			return budget33 === 0 ? undefined : spin32(budget33 - 1);
+		};
+		unfold(() => spin32(64));
+	}
 	parts.push(text(at + 4, y, ramp.high, { size: 10, fill: "muted" }));
 	return parts.join("");
 }
@@ -5134,26 +5551,55 @@ function labelLines(names: readonly string[], wrap: boolean): string[][] {
 function wrapLabel(name: string, width: number, size: number, fit = fitText, wordsOnly = fit !== fitText): string[] {
 	let best: { lines: string[]; cost: number } | undefined;
 	let aside: { lines: string[]; cost: number } | undefined;
-	for (let at = 1; at < name.length; at++) {
-		const [before, after] = [name[at - 1]!, name[at]!];
-		const space = before === " ";
-		if (!space) {
-			if (wordsOnly) continue;
-			const camel = /[a-z]/.test(before) && /[A-Z]/.test(after);
-			if (!camel && !"/._-,:+".includes(before) && after !== "(") continue;
-		}
-		const first = name.slice(0, at).trimEnd();
-		const second = name.slice(at).trimStart();
-		const firstWidth = measure(first, size);
-		if (!first || !second || (firstWidth > width && (!wordsOnly || first.includes(" ")))) continue;
-		// The longer line sets the cost (a first line filled as far as it goes where the rest overflows anyway);
-		// a break inside an identifier costs a little, so words part at spaces where they can.
-		const secondWidth = measure(second, size);
-		const cost = Math.max(firstWidth, secondWidth) + (space ? 0 : 8);
-		if (firstWidth <= width && second.startsWith("(") && secondWidth <= width && (!aside || cost < aside.cost))
-			aside = { lines: [first, second], cost };
-		if (!best || cost < best.cost)
-			best = { lines: [firstWidth <= width ? first : fit(first, width, size), fit(second, width, size)], cost };
+	{
+		let cursor23 = 1;
+		const spin33 = (at: number, budget34: number): Break | undefined => {
+			if (!(at < name.length)) return BREAK;
+			const [before, after] = [name[at - 1]!, name[at]!];
+			const space = before === " ";
+			if (!space) {
+				if (wordsOnly) {
+					if (budget34 === 0) {
+						cursor23 = at + 1;
+						return;
+					}
+					return spin33(at + 1, budget34 - 1);
+				}
+				const camel = /[a-z]/.test(before) && /[A-Z]/.test(after);
+				if (!camel && !"/._-,:+".includes(before) && after !== "(") {
+					if (budget34 === 0) {
+						cursor23 = at + 1;
+						return;
+					}
+					return spin33(at + 1, budget34 - 1);
+				}
+			}
+			const first = name.slice(0, at).trimEnd();
+			const second = name.slice(at).trimStart();
+			const firstWidth = measure(first, size);
+			if (!first || !second || (firstWidth > width && (!wordsOnly || first.includes(" ")))) {
+				if (budget34 === 0) {
+					cursor23 = at + 1;
+					return;
+				}
+				return spin33(at + 1, budget34 - 1);
+			}
+			// The longer line sets the cost (a first line filled as far as it goes where the rest overflows anyway);
+			// a break inside an identifier costs a little, so words part at spaces where they can.
+			const secondWidth = measure(second, size);
+			const cost = Math.max(firstWidth, secondWidth) + (space ? 0 : 8);
+			if (firstWidth <= width && second.startsWith("(") && secondWidth <= width && (!aside || cost < aside.cost))
+				aside = { lines: [first, second], cost };
+			if (!best || cost < best.cost)
+				best = { lines: [firstWidth <= width ? first : fit(first, width, size), fit(second, width, size)], cost };
+
+			if (budget34 === 0) {
+				cursor23 = at + 1;
+				return;
+			}
+			return spin33(at + 1, budget34 - 1);
+		};
+		unfold(() => spin33(cursor23, 64));
 	}
 	return (aside ?? best)?.lines ?? [fit(name, width, size)];
 }
@@ -5220,15 +5666,23 @@ function categoryLabels(
 	let at = 0;
 	groups.forEach((group, index) => {
 		parts.push(labelText(PAD, middle(at), heads[index]!, { fill: "fg", weight: 600 }));
-		for (const end = at + group.members.length; at < end; at++)
-			parts.push(
-				badge(memberX, at) +
-					labelText(memberX + badges, middle(at), lines[at]!, {
-						size: compact?.has(at) ? WRAP_SIZE : undefined,
-						fill: "fg",
-						weight: strong.has(at) ? 600 : undefined,
-					}),
-			);
+		{
+			const end = at + group.members.length;
+			const spin34 = (budget35: number): Break | undefined => {
+				if (!(at < end)) return BREAK;
+				parts.push(
+					badge(memberX, at) +
+						labelText(memberX + badges, middle(at), lines[at]!, {
+							size: compact?.has(at) ? WRAP_SIZE : undefined,
+							fill: "fg",
+							weight: strong.has(at) ? 600 : undefined,
+						}),
+				);
+				at++;
+				return budget35 === 0 ? undefined : spin34(budget35 - 1);
+			};
+			unfold(() => spin34(64));
+		}
 	});
 	return parts.join("");
 }
@@ -5332,7 +5786,9 @@ function rowFrame(
 ): { tops: number[]; bottom: number; parts: string[] } {
 	const tops = rowTops(layout, top, rowHeight);
 	const parts: string[] = [];
-	for (const at of highlighted(spec)) parts.push(band(PAD - 4, tops[at]!, WIDTH - 2 * PAD + 8, rowHeight));
+	each(highlighted(spec), at => {
+		parts.push(band(PAD - 4, tops[at]!, WIDTH - 2 * PAD + 8, rowHeight));
+	});
 	return { tops, bottom: tops.at(-1)!, parts };
 }
 
@@ -5343,7 +5799,16 @@ function rowTops(spec: ChartSpec, top: number, rowHeight: number): number[] {
 	let y = top;
 	sizes.forEach((size, index) => {
 		if (index > 0) y += GROUP_GAP;
-		for (let at = 0; at < size; at++, y += rowHeight) tops.push(y);
+		{
+			let at = 0;
+			const spin35 = (budget36: number): Break | undefined => {
+				if (!(at < size)) return BREAK;
+				tops.push(y);
+				(at++, (y += rowHeight));
+				return budget36 === 0 ? undefined : spin35(budget36 - 1);
+			};
+			unfold(() => spin35(64));
+		}
 	});
 	tops.push(y);
 	return tops;
@@ -5378,10 +5843,12 @@ function categoryLayout(
 	const sizeAt = (at: number) =>
 		(lines[at]!.length > 1 ? WRAP_SIZE : LABEL_SIZE) * (strong.has(at) ? SEMIBOLD_WIDTH : 1);
 	let widest = 0;
-	for (const [at, name] of lines.entries()) {
+	each(lines.entries(), ([at, name]) => {
 		const size = sizeAt(at);
-		for (const line of name) widest = Math.max(widest, measure(line, size));
-	}
+		each(name, line => {
+			widest = Math.max(widest, measure(line, size));
+		});
+	});
 
 	const headNames = groups?.map(group => group.name) ?? [];
 	const clipped = groups && !scorecard && !wrap ? clipNames(headNames, groupChars(groups)) : headNames;
@@ -5409,21 +5876,31 @@ function categoryLayout(
 		const memberRoom = budget - gap - headWidth;
 		if (widest > memberRoom) {
 			widest = 0;
-			for (const [at, name] of lines.entries()) {
+			each(lines.entries(), ([at, name]) => {
 				if (names) {
 					const fitted = scorecardLabel(names[at]!, memberRoom, strong.has(at));
 					lines[at] = fitted;
 					const size = sizeAt(at);
-					for (const line of fitted) widest = Math.max(widest, measure(line, size));
+					each(fitted, line => {
+						widest = Math.max(widest, measure(line, size));
+					});
 				} else {
 					const size = sizeAt(at);
-					for (let line = 0; line < name.length; line++) {
-						const fitted = fitCategoryText(name[line]!, memberRoom, size);
-						name[line] = fitted;
-						widest = Math.max(widest, measure(fitted, size));
+					{
+						let line = 0;
+						const spin36 = (budget37: number): Break | undefined => {
+							if (!(line < name.length)) return BREAK;
+							const fitted = fitCategoryText(name[line]!, memberRoom, size);
+							name[line] = fitted;
+							widest = Math.max(widest, measure(fitted, size));
+
+							line++;
+							return budget37 === 0 ? undefined : spin36(budget37 - 1);
+						};
+						unfold(() => spin36(64));
 					}
 				}
-			}
+			});
 		}
 	}
 	const memberOffset = headWidth + gap;
@@ -5482,9 +5959,23 @@ function refitValueLabels(
 function fitRowName(name: string, width: number, size: number): string {
 	const fitted = fitCategoryText(name, width, size);
 	if (fitted === name || !/[/_.:-]/.test(name) || /\s/.test(name)) return fitted;
-	for (let chars = fitted.length; chars >= 7; chars--) {
-		const both = clipMiddle(name, chars);
-		if (measure(both, size) <= width) return both;
+	{
+		let cursor24 = fitted.length;
+		const spin37 = (chars: number, budget38: number): Returned<string> | Break | undefined => {
+			if (!(chars >= 7)) return BREAK;
+			const both = clipMiddle(name, chars);
+			if (measure(both, size) <= width) return returning(both);
+
+			if (budget38 === 0) {
+				cursor24 = chars - 1;
+				return;
+			}
+			return spin37(chars - 1, budget38 - 1);
+		};
+		{
+			const walked5 = unfold(() => spin37(cursor24, 64));
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
+		}
 	}
 	return fitted;
 }
@@ -5504,17 +5995,45 @@ function scorecardLabel(name: string, width: number, bold: boolean): string[] {
 		if (measure(content, size) <= room) return content;
 		const tail = /\s(\S+)$/.exec(content)?.[1];
 		if (tail) {
-			for (let chars = content.length - 1; chars >= 7; chars--) {
-				const both = clipMiddle(content, chars);
-				if (both.endsWith(tail) && measure(both, size) <= room) return both;
+			{
+				let cursor25 = content.length - 1;
+				const spin38 = (chars: number, budget39: number): Returned<string> | Break | undefined => {
+					if (!(chars >= 7)) return BREAK;
+					const both = clipMiddle(content, chars);
+					if (both.endsWith(tail) && measure(both, size) <= room) return returning(both);
+
+					if (budget39 === 0) {
+						cursor25 = chars - 1;
+						return;
+					}
+					return spin38(chars - 1, budget39 - 1);
+				};
+				{
+					const walked6 = unfold(() => spin38(cursor25, 64));
+					if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
+				}
 			}
 			if (measure(`… ${tail}`, size) <= room) return `… ${tail}`;
 			if (measure(tail, size) <= room) return tail;
 		}
 		const token = tail ?? content;
-		for (let chars = token.length - 1; chars >= 3; chars--) {
-			const both = clipMiddle(token, chars);
-			if (measure(both, size) <= room) return both;
+		{
+			let cursor26 = token.length - 1;
+			const spin39 = (chars: number, budget40: number): Returned<string> | Break | undefined => {
+				if (!(chars >= 3)) return BREAK;
+				const both = clipMiddle(token, chars);
+				if (measure(both, size) <= room) return returning(both);
+
+				if (budget40 === 0) {
+					cursor26 = chars - 1;
+					return;
+				}
+				return spin39(chars - 1, budget40 - 1);
+			};
+			{
+				const walked7 = unfold(() => spin39(cursor26, 64));
+				if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
+			}
 		}
 		return room >= size ? "…" : "";
 	};
@@ -5566,7 +6085,14 @@ function tickUnit(series: ChartSeries, values: readonly number[]): number {
 	if (!binaryBytes(series)) return 1;
 	const max = Math.max(0, ...values.map(Math.abs));
 	let unit = 1;
-	while (unit * 1024 <= max) unit *= 1024;
+	{
+		const spin40 = (budget41: number): Break | undefined => {
+			if (!(unit * 1024 <= max)) return BREAK;
+			unit *= 1024;
+			return budget41 === 0 ? undefined : spin40(budget41 - 1);
+		};
+		unfold(() => spin40(64));
+	}
 	return unit;
 }
 
@@ -5600,9 +6126,23 @@ function durationMagnitude(ticks: readonly number[], magnitude: number): number 
 		});
 	const own = DURATION_UNITS.indexOf(durationUnit(magnitude));
 	// Down to seconds at most (smaller units only ever read sub-second axes); where no unit reads clean, the own one.
-	for (let index = own; index >= 3; index--) {
-		const [seconds, , from] = DURATION_UNITS[index]!;
-		if (clean(seconds)) return Math.max(seconds, from);
+	{
+		let cursor27 = own;
+		const spin41 = (index: number, budget42: number): Returned<number> | Break | undefined => {
+			if (!(index >= 3)) return BREAK;
+			const [seconds, , from] = DURATION_UNITS[index]!;
+			if (clean(seconds)) return returning(Math.max(seconds, from));
+
+			if (budget42 === 0) {
+				cursor27 = index - 1;
+				return;
+			}
+			return spin41(index - 1, budget42 - 1);
+		};
+		{
+			const walked8 = unfold(() => spin41(cursor27, 64));
+			if (walked8 !== undefined && walked8 !== BREAK) return walked8.value;
+		}
 	}
 	return magnitude;
 }
@@ -5638,7 +6178,14 @@ export function formatValue(value: number, dim: Dimension, unit: string, magnitu
 			const base = binary ? 1024 : 1000;
 			const units = binary ? ["B", "KiB", "MiB", "GiB", "TiB"] : ["B", "KB", "MB", "GB", "TB"];
 			let index = 0;
-			while (magnitude >= base ** (index + 1) && index < units.length - 1) index++;
+			{
+				const spin42 = (budget43: number): Break | undefined => {
+					if (!(magnitude >= base ** (index + 1) && index < units.length - 1)) return BREAK;
+					index++;
+					return budget43 === 0 ? undefined : spin42(budget43 - 1);
+				};
+				unfold(() => spin42(64));
+			}
 			return `${compact(value / base ** index)} ${units[index]}`;
 		}
 		default:
@@ -5683,10 +6230,10 @@ const ASCII_ADVANCE = [
  */
 function measure(content: string, size: number): number {
 	let em = 0;
-	for (const char of content) {
+	each(content, char => {
 		const code = char.codePointAt(0)!;
 		em += ASCII_ADVANCE[code - 0x20] ?? (code >= 0x1100 ? 1 : 0.7);
-	}
+	});
 	return em * size;
 }
 
@@ -5697,7 +6244,14 @@ function clip(content: string, chars: number): string {
 /** `content` clipped to fit `width` user units at `size` (an em scale; pass the semibold width for bold text). */
 function fitText(content: string, width: number, size: number): string {
 	let chars = content.length;
-	while (chars > 1 && measure(clip(content, chars), size) > width) chars--;
+	{
+		const spin43 = (budget44: number): Break | undefined => {
+			if (!(chars > 1 && measure(clip(content, chars), size) > width)) return BREAK;
+			chars--;
+			return budget44 === 0 ? undefined : spin43(budget44 - 1);
+		};
+		unfold(() => spin43(64));
+	}
 	return clip(content, chars);
 }
 

@@ -7,6 +7,7 @@ import { MAX_SPOTLIGHT_BODY_BYTES, STENCIL_CLIENT_HEADER, STENCIL_SESSION_HEADER
 import type { AgentStorageApi } from "../session/agent-storage";
 import { StencilCredential } from "../stencil/credential";
 import type { SpotlightThinking } from "./types";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The access endpoint does not wait for a model. */
 const ACCESS_TIMEOUT_MS = 5_000;
@@ -410,7 +411,9 @@ export class SpotlightClient {
 	): Promise<SpotlightReply> {
 		if (!this.#allowRequest()) throw new SpotlightError("spotlight: disabled by model policy", 0, "policy");
 		const questions: Record<string, { probe: string }> = {};
-		for (const id in request.questions) questions[id] = { probe: request.questions[id] };
+		each(forInKeys(request.questions), id => {
+			questions[id] = { probe: request.questions[id] };
+		});
 		const json = JSON.stringify({
 			model: this.model,
 			state: request.state,
@@ -571,13 +574,13 @@ function parseReply(text: string, questions: string[], items: number): Pick<Spot
 		throw new SpotlightError("spotlight: reply is not JSON", 200, "bad_reply");
 	}
 	const scores: Record<string, number[]> = {};
-	for (const id of questions) {
+	each(questions, id => {
 		const values = parsed.answers?.[id]?.scores;
 		if (!Array.isArray(values) || values.length !== items || !values.every(v => typeof v === "number")) {
 			throw new SpotlightError(`spotlight: question ${id} did not score all ${items} items`, 200, "bad_reply");
 		}
 		scores[id] = values;
-	}
+	});
 	const tokens = parsed.usage?.input_tokens;
 	return { scores, inputTokens: typeof tokens === "number" ? tokens : 0 };
 }

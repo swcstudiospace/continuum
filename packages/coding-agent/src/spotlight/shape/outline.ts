@@ -11,6 +11,17 @@ import { fileLines, readTargets, resolveTarget, SOURCE_PATH } from "./command";
 import { bump, noteRank, noteWhy, type Origin, type Run, scoreLines, shifted, spanShares } from "./run";
 import { type LineRun, renderFolds, type SourcePeak, type View } from "./view";
 import { peakLines, scoreOrder } from "./window";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Outline knobs, tuned by replaying outlined reads against later recoveries and their turn cost. */
 const MIN_WINDOW = 200;
@@ -44,11 +55,11 @@ const BLOCK_NAME =
 /** Indentation width: a space counts 1, a tab 4. */
 function indentOf(line: string): number {
 	let n = 0;
-	for (const ch of line) {
+	firstKernel(line, ch => {
 		if (ch === " ") n++;
 		else if (ch === "\t") n += 4;
-		else break;
-	}
+		else return BREAK;
+	});
 	return n;
 }
 
@@ -64,11 +75,31 @@ interface Signature extends LineRun {
 /** Find the name above a closing multi-line signature or the brace below a C declaration. */
 function signatureStart(lines: readonly string[], ind: readonly number[], head: number): number {
 	if (!/^\s*(?:[)\]]|\{\s*$)/.test(lines[head]) || BLOCK_NAME.test(lines[head])) return head;
-	for (let k = head - 1; k >= Math.max(0, head - SIGNATURE_LINES); k--) {
-		if (!lines[k].trim() || ind[k] > ind[head]) continue;
-		if (ind[k] < ind[head]) break;
-		if (BLOCK_NAME.test(lines[k])) return k;
-		if (!/^\s*[)\]]/.test(lines[k])) break;
+	{
+		let cursor2 = head - 1;
+		const spin = (k: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(k >= Math.max(0, head - SIGNATURE_LINES))) return BREAK;
+			if (!lines[k].trim() || ind[k] > ind[head]) {
+				if (budget2 === 0) {
+					cursor2 = k - 1;
+					return;
+				}
+				return spin(k - 1, budget2 - 1);
+			}
+			if (ind[k] < ind[head]) return BREAK;
+			if (BLOCK_NAME.test(lines[k])) return returning(k);
+			if (!/^\s*[)\]]/.test(lines[k])) return BREAK;
+
+			if (budget2 === 0) {
+				cursor2 = k - 1;
+				return;
+			}
+			return spin(k - 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return head;
 }
@@ -77,17 +108,32 @@ function signatureStart(lines: readonly string[], ind: readonly number[], head: 
 function enclosingSignature(signatures: readonly Signature[], line: number): Signature | undefined {
 	let lo = 0,
 		hi = signatures.length;
-	while (lo < hi) {
-		const mid = (lo + hi) >>> 1;
-		if (signatures[mid].to <= line) lo = mid + 1;
-		else hi = mid;
+	{
+		const spin2 = (budget3: number): Break | undefined => {
+			if (!(lo < hi)) return BREAK;
+			const mid = (lo + hi) >>> 1;
+			if (signatures[mid].to <= line) lo = mid + 1;
+			else hi = mid;
+
+			return budget3 === 0 ? undefined : spin2(budget3 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	const next = signatures[lo];
 	if (next && next.from <= line) return next;
 	let found = signatures[lo - 1];
-	while (found && line > found.end) {
-		if (!found.parent) return undefined;
-		found = found.parent;
+	{
+		const spin3 = (budget4: number): Returned<Signature | undefined> | Break | undefined => {
+			if (!(found && line > found.end)) return BREAK;
+			if (!found.parent) return returning(undefined);
+			found = found.parent;
+
+			return budget4 === 0 ? undefined : spin3(budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return found;
 }
@@ -102,48 +148,93 @@ function foldBlocks(lines: readonly string[], signatures: Signature[]): FoldBloc
 	const ind = lines.map(indentOf);
 	const build = (from: number, to: number, parentIndent: number, parent?: Signature): FoldBlock[] => {
 		const out: FoldBlock[] = [];
-		for (let i = from; i <= to; i++) {
-			if (blank[i] || ind[i] <= parentIndent - 1) continue;
-			let j = i + 1;
-			while (j <= to && blank[j]) j++;
-			if (j > to || ind[j] <= ind[i]) continue;
-			let end = j;
-			for (let k = j; k <= to; k++) {
-				if (blank[k]) continue;
-				if (ind[k] > ind[i]) end = k;
-				else break;
-			}
-			let bodyFrom = i + 1;
-			const first = lines[j]?.trim() ?? "";
-			if (/^[rRuUbB]{0,2}("""|''')/.test(first)) {
-				const at = first.search(/("""|''')/);
-				const quote = first.slice(at, at + 3);
-				let close = j;
-				if (first.indexOf(quote) === first.lastIndexOf(quote)) {
-					close = j + 1;
-					while (close < end && !lines[close].includes(quote)) close++;
+		{
+			let i = from;
+			const spin7 = (budget5: number): Break | undefined => {
+				if (!(i <= to)) return BREAK;
+				if (blank[i] || ind[i] <= parentIndent - 1) {
+					i++;
+					return budget5 === 0 ? undefined : spin7(budget5 - 1);
 				}
-				bodyFrom = close - j + 1 <= 3 ? close + 1 : j + 1;
-			}
-			const start = signatureStart(lines, ind, i);
-			const name = BLOCK_NAME.exec(lines[start])?.slice(1).find(Boolean) ?? "";
-			let owner = parent;
-			const header = lines[start].trimStart();
-			const declaration =
-				/\b(?:def|fn|func|function|class|struct|interface|trait|enum)\b|=>/.test(header) ||
-				(header.includes("(") &&
-					!/^(?:\}\s*)?(?:if|for|while|switch|catch|with|match|else|elif|except|return|throw|raise|yield|case|let|const|var)\b/.test(
-						header,
-					));
-			if (name && declaration) {
-				owner = { from: start, to: i, end, parent };
-				signatures.push(owner);
-			}
-			const children = build(bodyFrom, end, ind[i] + 1, owner);
-			if (end - bodyFrom + 1 >= MIN_FOLD) {
-				out.push({ head: i, from: bodyFrom, to: end, children, name });
-			} else out.push(...children);
-			i = end;
+				let j = i + 1;
+				{
+					const spin4 = (budget6: number): Break | undefined => {
+						if (!(j <= to && blank[j])) return BREAK;
+						j++;
+						return budget6 === 0 ? undefined : spin4(budget6 - 1);
+					};
+					unfold(() => spin4(64));
+				}
+				if (j > to || ind[j] <= ind[i]) {
+					i++;
+					return budget5 === 0 ? undefined : spin7(budget5 - 1);
+				}
+				let end = j;
+				{
+					let cursor3 = j;
+					const spin5 = (k: number, budget7: number): Break | undefined => {
+						if (!(k <= to)) return BREAK;
+						if (blank[k]) {
+							if (budget7 === 0) {
+								cursor3 = k + 1;
+								return;
+							}
+							return spin5(k + 1, budget7 - 1);
+						}
+						if (ind[k] > ind[i]) end = k;
+						else return BREAK;
+
+						if (budget7 === 0) {
+							cursor3 = k + 1;
+							return;
+						}
+						return spin5(k + 1, budget7 - 1);
+					};
+					unfold(() => spin5(cursor3, 64));
+				}
+				let bodyFrom = i + 1;
+				const first = lines[j]?.trim() ?? "";
+				if (/^[rRuUbB]{0,2}("""|''')/.test(first)) {
+					const at = first.search(/("""|''')/);
+					const quote = first.slice(at, at + 3);
+					let close = j;
+					if (first.indexOf(quote) === first.lastIndexOf(quote)) {
+						close = j + 1;
+						{
+							const spin6 = (budget8: number): Break | undefined => {
+								if (!(close < end && !lines[close].includes(quote))) return BREAK;
+								close++;
+								return budget8 === 0 ? undefined : spin6(budget8 - 1);
+							};
+							unfold(() => spin6(64));
+						}
+					}
+					bodyFrom = close - j + 1 <= 3 ? close + 1 : j + 1;
+				}
+				const start = signatureStart(lines, ind, i);
+				const name = BLOCK_NAME.exec(lines[start])?.slice(1).find(Boolean) ?? "";
+				let owner = parent;
+				const header = lines[start].trimStart();
+				const declaration =
+					/\b(?:def|fn|func|function|class|struct|interface|trait|enum)\b|=>/.test(header) ||
+					(header.includes("(") &&
+						!/^(?:\}\s*)?(?:if|for|while|switch|catch|with|match|else|elif|except|return|throw|raise|yield|case|let|const|var)\b/.test(
+							header,
+						));
+				if (name && declaration) {
+					owner = { from: start, to: i, end, parent };
+					signatures.push(owner);
+				}
+				const children = build(bodyFrom, end, ind[i] + 1, owner);
+				if (end - bodyFrom + 1 >= MIN_FOLD) {
+					out.push({ head: i, from: bodyFrom, to: end, children, name });
+				} else out.push(...children);
+				i = end;
+
+				i++;
+				return budget5 === 0 ? undefined : spin7(budget5 - 1);
+			};
+			unfold(() => spin7(64));
 		}
 		return out;
 	};
@@ -157,18 +248,43 @@ function foldBlocks(lines: readonly string[], signatures: Signature[]): FoldBloc
 function hotRun(content: readonly string[], scores: readonly (number | null)[], b: FoldBlock): LineRun | undefined {
 	let hot = -1;
 	let top = Number.NEGATIVE_INFINITY;
-	for (let i = b.from; i <= b.to; i++) {
-		const s = scores[i] ?? null;
-		if (s !== null && s > top) {
-			top = s;
-			hot = i;
-		}
+	{
+		let cursor4 = b.from;
+		const spin8 = (i: number, budget9: number): Break | undefined => {
+			if (!(i <= b.to)) return BREAK;
+			const s = scores[i] ?? null;
+			if (s !== null && s > top) {
+				top = s;
+				hot = i;
+			}
+
+			if (budget9 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin8(i + 1, budget9 - 1);
+		};
+		unfold(() => spin8(cursor4, 64));
 	}
 	if (hot < 0) return undefined;
 	let from = hot;
-	while (from > Math.max(b.from, hot - HOT_REACH) && content[from - 1].trim() !== "") from--;
+	{
+		const spin9 = (budget10: number): Break | undefined => {
+			if (!(from > Math.max(b.from, hot - HOT_REACH) && content[from - 1].trim() !== "")) return BREAK;
+			from--;
+			return budget10 === 0 ? undefined : spin9(budget10 - 1);
+		};
+		unfold(() => spin9(64));
+	}
 	let to = hot;
-	while (to < Math.min(b.to, hot + HOT_REACH) && content[to + 1].trim() !== "") to++;
+	{
+		const spin10 = (budget11: number): Break | undefined => {
+			if (!(to < Math.min(b.to, hot + HOT_REACH) && content[to + 1].trim() !== "")) return BREAK;
+			to++;
+			return budget11 === 0 ? undefined : spin10(budget11 - 1);
+		};
+		unfold(() => spin10(64));
+	}
 	return { from, to };
 }
 
@@ -202,23 +318,32 @@ export async function outlineWindow(
 	const target = TARGET_SHARE * n;
 	// Unfold largest first: containers over OPEN_ALWAYS lines always open one level; others while the outline stays
 	// under twice the target (then the target).
-	for (;;) {
-		const candidates = [...folded].filter(b => b.children.length).sort((a, b) => size(b) - size(a));
-		let opened = false;
-		for (const b of candidates) {
-			const after = visible + (size(b) - 1) - b.children.reduce((s, c) => s + size(c) - 1, 0);
-			if (after > (visible < target ? 2 * target : target) && size(b) <= OPEN_ALWAYS) continue;
-			folded.delete(b);
-			for (const c of b.children) folded.add(c);
-			visible = after;
-			opened = true;
-			break;
-		}
-		if (!opened) break;
+	{
+		const spin11 = (budget12: number): Break | undefined => {
+			const candidates = [...folded].filter(b => b.children.length).sort((a, b) => size(b) - size(a));
+			let opened = false;
+			firstKernel(candidates, b => {
+				const after = visible + (size(b) - 1) - b.children.reduce((s, c) => s + size(c) - 1, 0);
+				if (after > (visible < target ? 2 * target : target) && size(b) <= OPEN_ALWAYS) return;
+				folded.delete(b);
+				each(b.children, c => {
+					folded.add(c);
+				});
+				visible = after;
+				opened = true;
+				return BREAK;
+			});
+			if (!opened) return BREAK;
+
+			return budget12 === 0 ? undefined : spin11(budget12 - 1);
+		};
+		unfold(() => spin11(64));
 	}
 	const leaves = [...folded];
 	const score = new Map<FoldBlock, number>();
-	for (const b of leaves) if (b.name.length >= MIN_NAME && run.state.names.has(b.name)) score.set(b, 2);
+	each(leaves, b => {
+		if (b.name.length >= MIN_NAME && run.state.names.has(b.name)) score.set(b, 2);
+	});
 	const named = new Set(score.keys());
 	let share: Map<FoldBlock, number> | undefined;
 	let scores: (number | null)[] | null = null;
@@ -233,61 +358,112 @@ export async function outlineWindow(
 			);
 			share = new Map(leaves.map((b, k) => [b, shares[k]]));
 		}
-		for (const b of leaves) if (!score.has(b)) score.set(b, share?.get(b) ?? 0);
+		each(leaves, b => {
+			if (!score.has(b)) score.set(b, share?.get(b) ?? 0);
+		});
 	}
 	const budget = Math.floor(KEEP_SHARE * n);
 	const why = Array.from<SpotlightReason>({ length: n }).fill("s");
-	for (const b of leaves) why.fill("f", b.from, b.to + 1);
+	each(leaves, b => {
+		why.fill("f", b.from, b.to + 1);
+	});
 	let kept = 0;
 	const reveal = (from: number, to: number, reason: SpotlightReason) => {
-		for (let i = from; i <= to; i++) {
-			if (why[i] !== "f") continue;
-			why[i] = reason;
-			kept++;
+		{
+			let i = from;
+			const spin12 = (budget13: number): Break | undefined => {
+				if (!(i <= to)) return BREAK;
+				if (why[i] !== "f") {
+					i++;
+					return budget13 === 0 ? undefined : spin12(budget13 - 1);
+				}
+				why[i] = reason;
+				kept++;
+
+				i++;
+				return budget13 === 0 ? undefined : spin12(budget13 - 1);
+			};
+			unfold(() => spin12(64));
 		}
 	};
 	let lastBody: FoldBlock | undefined;
 	const ranked = leaves.sort((a, b) => (score.get(b) ?? 0) - (score.get(a) ?? 0) || a.from - b.from);
-	for (const b of ranked) {
-		if (!named.has(b)) break;
+	firstKernel(ranked, b => {
+		if (!named.has(b)) return BREAK;
 		if (kept + size(b) <= budget) {
 			reveal(b.from, b.to, "n");
 		}
-	}
+	});
 	// Buy peaks at source coordinates, before any marker can stand in for the line that earned the score.
 	const peaks: SourcePeak[] = [];
 	let rescuedBody = false;
 	if (scores) {
-		for (const line of peakLines(content, undefined, scores, scoreOrder(scores))) {
+		each(peakLines(content, undefined, scores, scoreOrder(scores)), line => {
 			const sig = enclosingSignature(signatures, line);
 			const head = sig?.from ?? line;
 			const headEnd = sig?.to ?? line;
 			const lo = Math.max(0, line - 1);
 			const hi = Math.min(n - 1, line + 1);
 			let cost = 0;
-			for (let i = head; i <= headEnd; i++) if (why[i] === "f") cost++;
-			for (let i = lo; i <= hi; i++) if ((i < head || i > headEnd) && why[i] === "f") cost++;
-			if (kept + cost > budget) continue;
+			{
+				let cursor5 = head;
+				const spin13 = (i: number, budget14: number): Break | undefined => {
+					if (!(i <= headEnd)) return BREAK;
+					if (why[i] === "f") cost++;
+					if (budget14 === 0) {
+						cursor5 = i + 1;
+						return;
+					}
+					return spin13(i + 1, budget14 - 1);
+				};
+				unfold(() => spin13(cursor5, 64));
+			}
+			{
+				let cursor6 = lo;
+				const spin14 = (i: number, budget15: number): Break | undefined => {
+					if (!(i <= hi)) return BREAK;
+					if ((i < head || i > headEnd) && why[i] === "f") cost++;
+					if (budget15 === 0) {
+						cursor6 = i + 1;
+						return;
+					}
+					return spin14(i + 1, budget15 - 1);
+				};
+				unfold(() => spin14(cursor6, 64));
+			}
+			if (kept + cost > budget) return;
 			if (why[line] === "f") rescuedBody = true;
 			if (sig) reveal(head, headEnd, "s");
 			reveal(lo, hi, "c");
 			if (why[line] === "c") why[line] = "a";
 			peaks.push({ line, head, headEnd, score: scores[line] ?? 0 });
-		}
+		});
 	}
 	// An interior peak asks for an excerpt; a peak on a declaration may justify opening the whole body.
 	const centers = new Set(peaks.map(p => p.line));
-	for (const b of ranked) {
-		if ((score.get(b) ?? 0) < KEEP_CUT) break;
-		if (named.has(b)) continue;
+	firstKernel(ranked, b => {
+		if ((score.get(b) ?? 0) < KEEP_CUT) return BREAK;
+		if (named.has(b)) return;
 		let cost = 0;
-		if (rescuedBody && !centers.has(b.head)) continue;
-		for (let i = b.from; i <= b.to; i++) if (why[i] === "f") cost++;
-		if (kept + cost > budget) continue;
+		if (rescuedBody && !centers.has(b.head)) return;
+		{
+			let cursor7 = b.from;
+			const spin15 = (i: number, budget16: number): Break | undefined => {
+				if (!(i <= b.to)) return BREAK;
+				if (why[i] === "f") cost++;
+				if (budget16 === 0) {
+					cursor7 = i + 1;
+					return;
+				}
+				return spin15(i + 1, budget16 - 1);
+			};
+			unfold(() => spin15(cursor7, 64));
+		}
+		if (kept + cost > budget) return;
 		reveal(b.from, b.to, "a");
 		why.fill("a", b.from, b.to + 1);
 		lastBody = b;
-	}
+	});
 	const best = ranked.find(b => !named.has(b));
 	const hot =
 		best && size(best) > budget && scores && (score.get(best) ?? 0) >= KEEP_CUT
@@ -296,29 +472,54 @@ export async function outlineWindow(
 	const keepHot = hot && kept + size(hot) <= budget ? hot : undefined;
 	if (keepHot) {
 		reveal(keepHot.from, keepHot.to, "a");
-		for (let i = keepHot.from; i <= keepHot.to; i++) if (why[i] === "c") why[i] = "a";
+		{
+			let i = keepHot.from;
+			const spin16 = (budget17: number): Break | undefined => {
+				if (!(i <= keepHot.to)) return BREAK;
+				if (why[i] === "c") why[i] = "a";
+				i++;
+				return budget17 === 0 ? undefined : spin16(budget17 - 1);
+			};
+			unfold(() => spin16(64));
+		}
 	}
 	const spans: LineRun[] = [];
 	let hidden = 0;
-	for (let i = 0; i < n;) {
-		if (why[i] !== "f") {
-			i++;
-			continue;
-		}
-		let j = i + 1;
-		while (j < n && why[j] === "f") j++;
-		if (j - i < 2) reveal(i, j - 1, "c");
-		else {
-			spans.push({ from: i, to: j - 1 });
-			hidden += j - i;
-		}
-		i = j;
+	{
+		let i = 0;
+		const spin18 = (budget18: number): Break | undefined => {
+			if (!(i < n)) return BREAK;
+			if (why[i] !== "f") {
+				i++;
+				return budget18 === 0 ? undefined : spin18(budget18 - 1);
+			}
+			let j = i + 1;
+			{
+				const spin17 = (budget19: number): Break | undefined => {
+					if (!(j < n && why[j] === "f")) return BREAK;
+					j++;
+					return budget19 === 0 ? undefined : spin17(budget19 - 1);
+				};
+				unfold(() => spin17(64));
+			}
+			if (j - i < 2) reveal(i, j - 1, "c");
+			else {
+				spans.push({ from: i, to: j - 1 });
+				hidden += j - i;
+			}
+			i = j;
+
+			return budget18 === 0 ? undefined : spin18(budget18 - 1);
+		};
+		unfold(() => spin18(64));
 	}
 	if (hidden < MIN_HIDDEN * n) return undefined;
 	noteWhy(run, origin, why);
 	if (share) {
 		const values = Array.from<number>({ length: n }).fill(0);
-		for (const [b, s] of share) values.fill(s, b.head, b.to + 1);
+		each(share, ([b, s]) => {
+			values.fill(s, b.head, b.to + 1);
+		});
 		const lastPeak = peaks.findLast(p => why[p.line] === "a");
 		const last = lastBody ?? keepHot ?? (lastPeak && { from: lastPeak.line, to: lastPeak.line });
 		noteRank(run, origin, {
@@ -357,20 +558,20 @@ function trackWindowRecovery(run: Run, abs: string, first: number, count: number
 	const pending = run.folds.get(abs);
 	if (!saved && !pending) return false;
 	let found = false;
-	for (const spans of [saved, pending]) {
-		if (!spans) continue;
-		for (const [a, b] of spans) {
+	each([saved, pending], spans => {
+		if (!spans) return;
+		each(spans, ([a, b]) => {
 			const lo = Math.max(first, a);
 			const hi = Math.min(last, b);
-			if (lo > hi) continue;
+			if (lo > hi) return;
 			const byPath = (run.recoveries ??= new Map());
 			const range = { first: lo, last: hi, row: row + lo - first };
 			const ranges = byPath.get(abs);
 			if (ranges) ranges.push(range);
 			else byPath.set(abs, [range]);
 			found = true;
-		}
-	}
+		});
+	});
 	if (found) bump(run, "outlineRecoveries");
 	return found;
 }
@@ -397,44 +598,75 @@ export async function trackReadRecovery(run: Run): Promise<boolean> {
  */
 export function settleFoldRecovery(run: Run, kept?: readonly boolean[]): void {
 	if (!run.recoveries) return;
-	for (const [abs, ranges] of run.recoveries) {
+	each(run.recoveries, ([abs, ranges]) => {
 		const folded = run.state.folded.get(abs);
-		if (!folded?.length) continue;
+		if (!folded?.length) return;
 		const shown: [number, number][] = [];
-		for (const { first, last, row } of ranges) {
+		each(ranges, ({ first, last, row }) => {
 			if (!kept) {
 				shown.push([first, last]);
-				continue;
+				return;
 			}
 			let line = first;
-			while (line <= last) {
-				if (!kept[row + line - first]) {
-					line++;
-					continue;
-				}
-				const start = line++;
-				while (line <= last && kept[row + line - first]) line++;
-				shown.push([start, line - 1]);
+			{
+				const spin20 = (budget20: number): Break | undefined => {
+					if (!(line <= last)) return BREAK;
+					if (!kept[row + line - first]) {
+						line++;
+						return budget20 === 0 ? undefined : spin20(budget20 - 1);
+					}
+					const start = line++;
+					{
+						const spin19 = (budget21: number): Break | undefined => {
+							if (!(line <= last && kept[row + line - first])) return BREAK;
+							line++;
+							return budget21 === 0 ? undefined : spin19(budget21 - 1);
+						};
+						unfold(() => spin19(64));
+					}
+					shown.push([start, line - 1]);
+
+					return budget20 === 0 ? undefined : spin20(budget20 - 1);
+				};
+				unfold(() => spin20(64));
 			}
-		}
-		if (!shown.length) continue;
+		});
+		if (!shown.length) return;
 		shown.sort((a, b) => a[0] - b[0]);
 		folded.sort((a, b) => a[0] - b[0]);
 		const left: [number, number][] = [];
 		let i = 0;
-		for (const [first, last] of folded) {
-			while (i < shown.length && shown[i][1] < first) i++;
+		each(folded, ([first, last]) => {
+			{
+				const spin21 = (budget22: number): Break | undefined => {
+					if (!(i < shown.length && shown[i][1] < first)) return BREAK;
+					i++;
+					return budget22 === 0 ? undefined : spin21(budget22 - 1);
+				};
+				unfold(() => spin21(64));
+			}
 			let start = first;
-			for (let j = i; start <= last && j < shown.length && shown[j][0] <= last; j++) {
-				const [a, b] = shown[j];
-				if (a > start) left.push([start, a - 1]);
-				start = Math.max(start, b + 1);
+			{
+				let cursor8 = i;
+				const spin22 = (j: number, budget23: number): Break | undefined => {
+					if (!(start <= last && j < shown.length && shown[j][0] <= last)) return BREAK;
+					const [a, b] = shown[j];
+					if (a > start) left.push([start, a - 1]);
+					start = Math.max(start, b + 1);
+
+					if (budget23 === 0) {
+						cursor8 = j + 1;
+						return;
+					}
+					return spin22(j + 1, budget23 - 1);
+				};
+				unfold(() => spin22(cursor8, 64));
 			}
 			if (start <= last) left.push([start, last]);
-		}
+		});
 		if (left.length) run.state.folded.set(abs, left);
 		else run.state.folded.delete(abs);
-	}
+	});
 }
 
 function rememberFolds(run: Run, abs: string, folded: [number, number][]): void {
@@ -484,74 +716,90 @@ async function codeWindows(command: string, output: string, cwd: string): Promis
 	const targets = readTargets(command).filter(t => /[*?[]/.test(t.arg) || SOURCE_PATH.test(t.arg));
 	let cursor = 0;
 	let row = 0;
-	for (const t of targets) {
-		for (const abs of await resolveTarget(t, cwd)) {
-			if (!SOURCE_PATH.test(abs)) continue;
+	await eachAsync(targets, async t => {
+		await eachAsync(await resolveTarget(t, cwd), async abs => {
+			if (!SOURCE_PATH.test(abs)) return;
 			const lines = await fileLines(abs);
-			if (!lines) continue;
-			for (const [a, b] of t.ranges ?? [[1, lines.length]]) {
+			if (!lines) return;
+			each(t.ranges ?? [[1, lines.length]], ([a, b]) => {
 				const lo = Math.max(1, a);
 				const hi = Math.min(lines.length, b);
-				if (hi < lo) continue;
+				if (hi < lo) return;
 				const content: string[] = lines.slice(lo - 1, hi);
 				const shown = t.numbered ? content.map((l, i) => `${String(lo + i).padStart(6)}\t${l}`) : content;
 				const block = shown.join("\n");
 				// A partial-line substring isn't the file row. In particular a blank row must match a printed newline.
 				let at = output.indexOf(block, cursor);
-				while (at >= 0 && at < output.length) {
-					const end = at + block.length;
-					if ((!at || output[at - 1] === "\n") && (end === output.length || output[end] === "\n")) break;
-					const newline = output.indexOf("\n", at);
-					at = newline < 0 ? -1 : output.indexOf(block, newline + 1);
+				{
+					const spin23 = (budget24: number): Break | undefined => {
+						if (!(at >= 0 && at < output.length)) return BREAK;
+						const end = at + block.length;
+						if ((!at || output[at - 1] === "\n") && (end === output.length || output[end] === "\n")) return BREAK;
+						const newline = output.indexOf("\n", at);
+						at = newline < 0 ? -1 : output.indexOf(block, newline + 1);
+
+						return budget24 === 0 ? undefined : spin23(budget24 - 1);
+					};
+					unfold(() => spin23(64));
 				}
-				if (at < 0 || at >= output.length) continue;
+				if (at < 0 || at >= output.length) return;
 				row += countNewlines(output.slice(cursor, at));
 				out.push({ abs, first: lo, content, shown, row, at, len: block.length });
 				cursor = at + block.length + 1;
 				row += shown.length;
-			}
-		}
-	}
+			});
+		});
+	});
 	if (/\b(grep|rg)\b[^|\n]*\s-[A-Za-z]*[ABC]\s*\d+/.test(command) || /\b(grep|rg)\b[^|\n]*--context/.test(command)) {
 		const single = /\b(?:grep|rg)\b[^|;&\n]*\s([\w./-]+\.\w+)\s*(?:$|[;|&\n])/.exec(command)?.[1];
 		const lines = output.split("\n");
 		const starts: number[] = [];
 		let offset = 0;
-		for (const l of lines) {
+		each(lines, l => {
 			starts.push(offset);
 			offset += l.length + 1;
-		}
+		});
 		const parse = (l: string) =>
 			/^([\w./@+-]+\.\w+)[:-](\d+)[:-](.*)$/.exec(l) ?? (single ? /^()(\d+)[:-](.*)$/.exec(l) : null);
-		for (let i = 0; i < lines.length;) {
-			const m = parse(lines[i]);
-			if (!m) {
-				i++;
-				continue;
-			}
-			const file = m[1] || single || "";
-			let j = i + 1;
-			let next = Number(m[2]) + 1;
-			while (j < lines.length) {
-				const m2 = parse(lines[j]);
-				if (!m2 || (m2[1] || single) !== file || Number(m2[2]) !== next) break;
-				next++;
-				j++;
-			}
-			if (SOURCE_PATH.test(file)) {
-				const shown = lines.slice(i, j);
-				const resolved = await resolveTarget({ arg: file, numbered: false, cds: [] }, cwd);
-				out.push({
-					abs: resolved[0] ?? file,
-					first: Number(m[2]),
-					row: i,
-					content: shown.map(l => parse(l)?.[3] ?? ""),
-					shown,
-					at: starts[i],
-					len: shown.join("\n").length,
-				});
-			}
-			i = j;
+		{
+			let i = 0;
+			await unfoldAsync(async () => {
+				if (!(i < lines.length)) return BREAK;
+				const m = parse(lines[i]);
+				if (!m) {
+					i++;
+					return;
+				}
+				const file = m[1] || single || "";
+				let j = i + 1;
+				let next = Number(m[2]) + 1;
+				{
+					const spin24 = (budget25: number): Break | undefined => {
+						if (!(j < lines.length)) return BREAK;
+						const m2 = parse(lines[j]);
+						if (!m2 || (m2[1] || single) !== file || Number(m2[2]) !== next) return BREAK;
+						next++;
+						j++;
+
+						return budget25 === 0 ? undefined : spin24(budget25 - 1);
+					};
+					unfold(() => spin24(64));
+				}
+				if (SOURCE_PATH.test(file)) {
+					const shown = lines.slice(i, j);
+					const resolved = await resolveTarget({ arg: file, numbered: false, cds: [] }, cwd);
+					out.push({
+						abs: resolved[0] ?? file,
+						first: Number(m[2]),
+						row: i,
+						content: shown.map(l => parse(l)?.[3] ?? ""),
+						shown,
+						at: starts[i],
+						len: shown.join("\n").length,
+					});
+				}
+				i = j;
+			});
 		}
 	}
 	return out.sort((a, b) => a.at - b.at);
@@ -571,21 +819,22 @@ export async function outlineBash(
 	let scores: (number | null)[] | undefined;
 	let outlined = false;
 	let recovery = false;
-	for (const w of windows) {
-		if (w.at < pos) continue;
+	await eachAsync(windows, async w => {
+		if (w.at < pos) return;
 		if (trackWindowRecovery(run, w.abs, w.first, w.content.length, w.row)) {
 			recovery = true;
-			continue;
+			return;
 		}
 		// The output is the result's own text (outlining runs first), so a window's lines are base lines from its row.
 		const origin = output === run.input.text ? shifted(w.row) : null;
 		const o = await outlineWindow(run, w.content, w.shown, w.first, origin);
-		if (!o) continue;
+		if (!o) return;
 		rememberFolds(run, w.abs, o.folded);
 		const prefix = output.slice(pos, w.at);
 		nextRow += countNewlines(prefix);
-		for (const p of o.view.peaks ?? [])
+		each(o.view.peaks ?? [], p => {
 			peaks.push({ line: nextRow + p.line, head: nextRow + p.head, headEnd: nextRow + p.headEnd, score: p.score });
+		});
 		if (w.at === 0 && o.view.scores) {
 			if (w.len === output.length) scores = o.view.scores;
 			else if (w.len + 1 === output.length && output.endsWith("\n")) scores = [...o.view.scores, null];
@@ -594,7 +843,7 @@ export async function outlineBash(
 		nextRow += o.view.lines.length - 1;
 		pos = w.at + w.len;
 		outlined = true;
-	}
+	});
 	if (!outlined) return { recovery };
 	return { text: text + output.slice(pos), peaks: peaks.sort((a, b) => b.score - a.score), scores, recovery };
 }

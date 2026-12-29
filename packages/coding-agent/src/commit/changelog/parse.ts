@@ -1,4 +1,5 @@
 import type { UnreleasedSection } from "../../commit/types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const UNRELEASED_PATTERN = /^##\s+\[?Unreleased\]?/i;
 const SECTION_PATTERN = /^###\s+(.*)$/;
@@ -11,34 +12,45 @@ export function parseUnreleasedSection(content: string): UnreleasedSection {
 	}
 
 	let endIndex = lines.length;
-	for (let i = startIndex + 1; i < lines.length; i += 1) {
-		if (lines[i]?.startsWith("## ")) {
-			endIndex = i;
-			break;
-		}
+	{
+		let cursor = startIndex + 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			if (lines[i]?.startsWith("## ")) {
+				endIndex = i;
+				return BREAK;
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	const sectionLines = lines.slice(startIndex + 1, endIndex);
 	const entries: Record<string, string[]> = {};
 	let currentSection: string | null = null;
-	for (const line of sectionLines) {
+	each(sectionLines, line => {
 		const sectionMatch = line.match(SECTION_PATTERN);
 		if (sectionMatch) {
 			currentSection = sectionMatch[1]?.trim() || null;
 			if (currentSection) {
 				entries[currentSection] = entries[currentSection] ?? [];
 			}
-			continue;
+			return;
 		}
 
-		if (!currentSection) continue;
+		if (!currentSection) return;
 		const trimmed = line.trim();
-		if (!trimmed.startsWith("-")) continue;
+		if (!trimmed.startsWith("-")) return;
 		const entry = trimmed.replace(/^[-*]\s*/, "");
 		if (entry) {
 			entries[currentSection]?.push(entry);
 		}
-	}
+	});
 
 	return { startLine: startIndex, endLine: endIndex, entries };
 }

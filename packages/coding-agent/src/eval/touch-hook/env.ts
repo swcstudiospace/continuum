@@ -12,6 +12,7 @@
  * No host-only imports: the JS eval worker uses this too.
  */
 import * as path from "node:path";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `"1"` in eval cells: the host may flush mid-run, so clients must not dedupe repeated paths. */
 export const TOUCH_SYNC_ENV = "PI_TOUCH_SYNC";
@@ -36,7 +37,7 @@ function ownedPreload(file: string, current: string): boolean {
 /** Replace the flags we emitted without splitting a user's quoted Node option into words. */
 function nodePreloads(options: string, file: string): string {
 	const kept: string[] = [];
-	for (const [word] of options.matchAll(/(?:[^\s"]|"(?:\\.|[^"\\])*")+/g)) {
+	each(options.matchAll(/(?:[^\s"]|"(?:\\.|[^"\\])*")+/g), ([word]) => {
 		if (kept.at(-1) === "--require" && word.endsWith(`${TOUCH_PRELOAD}"`)) {
 			// Only our JSON-quoted canonical spelling is ours to rewrite.
 			let parsed: unknown;
@@ -47,11 +48,11 @@ function nodePreloads(options: string, file: string): string {
 			}
 			if (typeof parsed === "string" && ownedPreload(parsed, file)) {
 				kept.pop();
-				continue;
+				return;
 			}
 		}
 		kept.push(word);
-	}
+	});
 	kept.push("--require", JSON.stringify(file));
 	return kept.join(" ");
 }

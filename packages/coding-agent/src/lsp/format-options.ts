@@ -15,6 +15,7 @@
  *      a 2/4-space convention.
  */
 import { getEditorConfigFormatting } from "@oh-my-pi/pi-utils";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Subset of the LSP `FormattingOptions` we send. */
 export interface LspFormattingOptions {
@@ -63,14 +64,14 @@ export function detectIndentFromContent(content: string): DetectedIndent {
 	// Indent increase (in spaces) → number of lines that stepped in by it.
 	const steps = new Map<number, number>();
 
-	for (const line of content.split("\n")) {
+	each(content.split("\n"), line => {
 		const body = line.trim();
 		// Blank/whitespace-only lines carry no indent signal.
-		if (body.length === 0) continue;
+		if (body.length === 0) return;
 
 		if (inBlockComment) {
 			if (body.includes("*/")) inBlockComment = false;
-			continue;
+			return;
 		}
 		// The opener line itself is indented like code; only its continuations are skipped.
 		if (body.startsWith("/*") && !body.includes("*/", 2)) inBlockComment = true;
@@ -79,20 +80,27 @@ export function detectIndentFromContent(content: string): DetectedIndent {
 		// display concern, leave it to caller defaults / editorconfig.
 		if (line[0] === "\t") {
 			insertSpaces ??= false;
-			continue;
+			return;
 		}
 
 		// Space-indented (or unindented): count leading spaces, stopping at the
 		// first tab to avoid mixing.
 		let width = 0;
-		while (line[width] === " ") width++;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(line[width] === " ")) return BREAK;
+				width++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		if (width > 0) insertSpaces ??= true;
 		if (width > prevWidth) {
 			const step = width - prevWidth;
 			steps.set(step, (steps.get(step) ?? 0) + 1);
 		}
 		prevWidth = width;
-	}
+	});
 
 	const result: DetectedIndent = {};
 	if (insertSpaces !== undefined) result.insertSpaces = insertSpaces;
@@ -107,12 +115,12 @@ export function detectIndentFromContent(content: string): DetectedIndent {
 function mostFrequentStep(steps: Map<number, number>): number {
 	let best = 0;
 	let bestCount = 0;
-	for (const [step, count] of steps) {
+	each(steps, ([step, count]) => {
 		if (count > bestCount || (count === bestCount && step < best)) {
 			best = step;
 			bestCount = count;
 		}
-	}
+	});
 	return best;
 }
 

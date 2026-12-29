@@ -5,6 +5,7 @@ import { clampNumResults } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { withHardTimeout } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Credential-free engines the Public Web aggregate fans out to. Order is the
@@ -76,12 +77,12 @@ function dedupKey(rawUrl: string): string {
 
 /** Merge one engine's ranked sources into the accumulator map. */
 function mergeSources(merged: Map<string, MergedSource>, sources: readonly SearchSource[]): void {
-	for (const [rank, source] of sources.entries()) {
+	each(sources.entries(), ([rank, source]) => {
 		const key = dedupKey(source.url);
 		const existing = merged.get(key);
 		if (!existing) {
 			merged.set(key, { source: { ...source }, engines: 1, bestRank: rank, order: merged.size });
-			continue;
+			return;
 		}
 		existing.engines += 1;
 		if (rank < existing.bestRank) {
@@ -95,7 +96,7 @@ function mergeSources(merged: Map<string, MergedSource>, sources: readonly Searc
 		}
 		existing.source.publishedDate ??= source.publishedDate;
 		existing.source.ageSeconds ??= source.ageSeconds;
-	}
+	});
 }
 
 /**
@@ -156,9 +157,9 @@ export async function searchPublicWeb(
 	// Merge in engine-priority order (not settlement order) so ranking
 	// tiebreaks stay deterministic.
 	const merged = new Map<string, MergedSource>();
-	for (const response of responses) {
+	each(responses, response => {
 		if (response) mergeSources(merged, response.sources);
-	}
+	});
 
 	if (merged.size === 0 && failures.length === engineIds.length) {
 		throw new SearchProviderError(

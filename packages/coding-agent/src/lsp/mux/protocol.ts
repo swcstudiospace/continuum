@@ -12,6 +12,7 @@
 import type { UnitScope } from "../../daemon/daemon-types";
 import { stableStringifyJson } from "@oh-my-pi/pi-utils";
 import { TOOL_TIMEOUTS } from "../../tools/tool-timeouts";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Daemon unit kind and `call` module name. */
 export const LSP_MODULE_KIND = "lsp";
@@ -137,20 +138,20 @@ export function diffServerIdentity(a: LspServerParams, b: LspServerParams): Pick
 	const keys: string[] = [];
 	if (stableStringifyJson(a.args) !== stableStringifyJson(b.args)) fields.push("args");
 	if (a.cwd !== b.cwd) fields.push("cwd");
-	for (const field of ["env", "initializationOptions"] as const) {
+	each(["env", "initializationOptions"] as const, field => {
 		const before = keys.length;
 		diffKeyPaths(a[field] ?? {}, b[field] ?? {}, field, keys);
 		if (keys.length > before) fields.push(field);
-	}
+	});
 	return { fields, keys };
 }
 
 /** Push to `out` every key path under `prefix` where `a` and `b` differ; arrays and scalars compare whole. */
 function diffKeyPaths(a: unknown, b: unknown, prefix: string, out: string[]): void {
 	if (isPlainObject(a) && isPlainObject(b)) {
-		for (const key of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
+		each([...new Set([...Object.keys(a), ...Object.keys(b)])].sort(), key => {
 			diffKeyPaths(a[key], b[key], `${prefix}.${key}`, out);
-		}
+		});
 	} else if (a === undefined || b === undefined ? a !== b : stableStringifyJson(a) !== stableStringifyJson(b)) {
 		out.push(prefix);
 	}

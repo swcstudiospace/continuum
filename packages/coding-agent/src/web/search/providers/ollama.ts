@@ -13,6 +13,7 @@ import { clampNumResults } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, normalizeSearchText, readLimitedText, withHardTimeout } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type SearchParamsWithFetch = SearchParams & { fetch?: FetchImpl };
 
@@ -74,15 +75,15 @@ function toSearchSources(response: OllamaSearchResponse, numResults: number): Se
 	const sources: SearchSource[] = [];
 	if (!Array.isArray(response.results)) return sources;
 
-	for (const value of response.results) {
-		if (typeof value !== "object" || value === null) continue;
+	each(response.results, value => {
+		if (typeof value !== "object" || value === null) return;
 		const result = value as OllamaSearchResult;
 		const url = asString(result.url);
-		if (!url) continue;
+		if (!url) return;
 		const title = asString(result.title) ?? url;
 		const snippet = asString(result.content);
 		sources.push({ title, url, snippet, publishedDate: undefined, ageSeconds: undefined });
-	}
+	});
 
 	return sources.slice(0, numResults);
 }

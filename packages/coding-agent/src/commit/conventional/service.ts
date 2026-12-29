@@ -22,6 +22,7 @@ import {
 	OmpCommitInference,
 } from "./inference";
 import { detectRepositoryContext, formatRepositoryContext } from "./repo-context";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options for generating a conventional message from the staged tree. */
 export interface GenerateGitCommitOptions {
@@ -128,16 +129,16 @@ async function collectGenerationContext(cwd: string, signal?: AbortSignal): Prom
 		projectNames(cwd),
 	]);
 	const scopeCounts = new Map<string, number>();
-	for (const subject of subjects) {
+	each(subjects, subject => {
 		const colon = subject.indexOf(":");
-		if (colon < 0) continue;
+		if (colon < 0) return;
 		const prefix = subject.slice(0, colon);
 		const start = prefix.indexOf("(");
 		const end = prefix.indexOf(")", start + 1);
-		if (start < 0 || end < 0 || start >= end) continue;
+		if (start < 0 || end < 0 || start >= end) return;
 		const scope = prefix.slice(start + 1, end);
 		scopeCounts.set(scope, (scopeCounts.get(scope) ?? 0) + 1);
-	}
+	});
 	const commonScopes = [...scopeCounts]
 		.sort((left, right) => right[1] - left[1])
 		.slice(0, 10)
@@ -157,10 +158,10 @@ async function projectNames(cwd: string): Promise<string[]> {
 	try {
 		const entries = await fs.readdir(root, { withFileTypes: true });
 		const packages: string[] = [];
-		for (const entry of entries) {
-			if (!entry.isDirectory()) continue;
+		await eachAsync(entries, async entry => {
+			if (!entry.isDirectory()) return;
 			if (await Bun.file(path.join(root, entry.name, "__init__.py")).exists()) packages.push(entry.name);
-		}
+		});
 		if (packages.length === 1 && packages[0]) names.push(packages[0]);
 	} catch {}
 	return [...new Set(names)];

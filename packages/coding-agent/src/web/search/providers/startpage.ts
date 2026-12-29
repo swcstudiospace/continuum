@@ -9,6 +9,7 @@ import { SearchProvider } from "./base";
 import type { LoadedHtmlPage } from "./browser-page";
 import { browserFetch } from "./browser-page";
 import { classifyProviderHttpError, normalizeSearchText, uniqueResultSources, withHardTimeout } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Startpage proxies Google's index behind a privacy frontend and serves fully
@@ -69,10 +70,10 @@ function parseSearchFormInputs(html: string): Record<string, string> | undefined
 	const form = document.querySelector('form[action="/sp/search"]');
 	if (!form) return undefined;
 	const inputs: Record<string, string> = {};
-	for (const input of form.querySelectorAll('input[type="hidden"]')) {
+	each(form.querySelectorAll('input[type="hidden"]'), input => {
 		const name = input.getAttribute("name");
 		if (name) inputs[name] = input.getAttribute("value") ?? "";
-	}
+	});
 	return inputs.sc ? inputs : undefined;
 }
 
@@ -103,16 +104,16 @@ function sanitizeResultUrl(href: string | null | undefined): string | undefined 
 function parseHtmlResults(html: string): ParsedResult[] {
 	const { document } = parseHTML(html);
 	const results: ParsedResult[] = [];
-	for (const block of document.querySelectorAll("div.result")) {
+	each(document.querySelectorAll("div.result"), block => {
 		const anchor = block.querySelector("a.result-link");
-		if (!anchor) continue;
+		if (!anchor) return;
 		const url = sanitizeResultUrl(anchor.getAttribute("href"));
-		if (!url) continue;
+		if (!url) return;
 		const title = normalizeText(anchor.querySelector("h2, h3")?.textContent ?? anchor.textContent);
-		if (!title) continue;
+		if (!title) return;
 		const snippet = normalizeText(block.querySelector("p.description")?.textContent);
 		results.push({ title, url, snippet: snippet || undefined });
-	}
+	});
 	return results;
 }
 

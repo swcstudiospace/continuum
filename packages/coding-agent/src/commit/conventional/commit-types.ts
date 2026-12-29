@@ -7,6 +7,7 @@ import type {
 	ConventionalDetail,
 } from "../types";
 import commitTypesResource from "./resources/commit_types.json" with { type: "json" };
+import { BREAK, each, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Conventional commit types in llm-git's canonical classification order. */
 export const COMMIT_TYPE_ORDER: readonly CommitType[] = [
@@ -59,10 +60,13 @@ const COMMIT_TYPE_SET: Record<string, true> = {
 	wip: true,
 };
 const TYPE_ALIASES = new Map<string, CommitType>();
-for (const entry of commitTypesResource.types) {
-	if (!isCommitType(entry.name)) continue;
-	for (const alias of entry.aliases) TYPE_ALIASES.set(alias.toLowerCase(), entry.name);
-}
+each(commitTypesResource.types, entry => {
+	const { name } = entry;
+	if (!isCommitType(name)) return;
+	each(entry.aliases, alias => {
+		TYPE_ALIASES.set(alias.toLowerCase(), name);
+	});
+});
 
 const CHANGELOG_CATEGORY_BY_NAME: Record<string, ChangelogCategory> = {
 	"breaking changes": "Breaking Changes",
@@ -100,23 +104,23 @@ export function coerceOptionalScope(raw: unknown): string | null {
 	const trimmed = String(raw).trim();
 	if (!trimmed || NULL_SCOPE_MARKERS[trimmed.toLowerCase()]) return null;
 	const segments: string[] = [];
-	for (const segment of trimmed.replaceAll("\\", "/").toLowerCase().split("/")) {
+	first(trimmed.replaceAll("\\", "/").toLowerCase().split("/"), segment => {
 		const cleaned = sanitizeScopeSegment(segment);
 		if (cleaned) segments.push(cleaned);
-		if (segments.length === 2) break;
-	}
+		if (segments.length === 2) return BREAK;
+	});
 	return segments.length > 0 ? segments.join("/") : null;
 }
 
 /** Render the configured commit-type vocabulary injected into analysis prompts. */
 export function formatTypesDescription(): string {
 	const lines: string[] = [];
-	for (const entry of commitTypesResource.types) {
-		if (!isCommitType(entry.name)) continue;
+	each(commitTypesResource.types, entry => {
+		if (!isCommitType(entry.name)) return;
 		let line = `- ${entry.name}: ${entry.description}`.trimEnd();
 		if (entry.hint) line += ` (${entry.hint})`;
 		lines.push(line);
-	}
+	});
 	const classifierHint = commitTypesResource.classifier_hint.trim();
 	if (classifierHint) lines.push(classifierHint);
 	return lines.join("\n");
@@ -165,7 +169,7 @@ export function conventionalCommit(input: {
 function sanitizeScopeSegment(segment: string): string | null {
 	const out: string[] = [];
 	let lastWasSeparator = false;
-	for (const char of segment.trim()) {
+	each(segment.trim(), char => {
 		if (/^[a-z0-9]$/.test(char)) {
 			out.push(char);
 			lastWasSeparator = false;
@@ -178,7 +182,7 @@ function sanitizeScopeSegment(segment: string): string | null {
 			out.push("-");
 			lastWasSeparator = true;
 		}
-	}
+	});
 	const cleaned = out.join("").replace(/^[-_]+|[-_]+$/g, "");
 	return cleaned || null;
 }
@@ -186,19 +190,19 @@ function sanitizeScopeSegment(segment: string): string | null {
 function normalizeDetails(value: unknown): ConventionalDetail[] {
 	const values = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
 	const details: ConventionalDetail[] = [];
-	for (const item of values) {
+	each(values, item => {
 		if (typeof item === "string") {
 			if (item) details.push({ text: item, userVisible: false });
-			continue;
+			return;
 		}
-		if (!isRecord(item) || item.text === null || item.text === undefined) continue;
+		if (!isRecord(item) || item.text === null || item.text === undefined) return;
 		const text = String(item.text);
-		if (!text) continue;
+		if (!text) return;
 		const category =
 			typeof item.changelog_category === "string" ? changelogCategory(item.changelog_category) : undefined;
 		const userVisible = typeof item.user_visible === "boolean" ? item.user_visible : false;
 		details.push({ text, changelogCategory: userVisible ? category : undefined, userVisible });
-	}
+	});
 	return details;
 }
 
@@ -225,11 +229,11 @@ function stringsFrom(value: unknown): string[] {
 	if (Array.isArray(value)) return value.flatMap(stringsFrom);
 	if (isRecord(value)) {
 		const strings: string[] = [];
-		for (const key in value) {
+		each(forInKeys(value), key => {
 			const inner = value[key];
 			const innerValues = stringsFrom(inner);
 			strings.push(...(innerValues.length === 0 ? [key] : innerValues.map(item => `${key}: ${item}`)));
-		}
+		});
 		return strings;
 	}
 	return [String(value)];

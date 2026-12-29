@@ -4,6 +4,8 @@
  */
 
 /** A gap the line cap left (`…[+N chars: line K]`). A Git path can have a second one, around the changed directory. */
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const CAPPED = / …\[\+[\d,]+ chars: line \d+\]/;
 /** How far past the last match a capped line's original is looked for. */
 const CAP_SCAN = 4_096;
@@ -23,10 +25,16 @@ export function lineIndex(base: readonly string[]): Map<string, number[]> {
 function firstFrom(hits: readonly number[], from: number): number {
 	let lo = 0;
 	let hi = hits.length;
-	while (lo < hi) {
-		const mid = (lo + hi) >> 1;
-		if (hits[mid] < from) lo = mid + 1;
-		else hi = mid;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(lo < hi)) return BREAK;
+			const mid = (lo + hi) >> 1;
+			if (hits[mid] < from) lo = mid + 1;
+			else hi = mid;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return lo < hits.length ? hits[lo] : -1;
 }
@@ -44,7 +52,22 @@ export function matchLine(base: readonly string[], index: Map<string, number[]>,
 	// The gaps' counts are not compared: hidden text may have been normalized (e.g. NumPy scalars) before capping.
 	const original = new RegExp(`^${shown.map(part => RegExp.escape(part)).join(".+")}$`, "s");
 	const end = Math.min(base.length, from + CAP_SCAN);
-	for (let j = from; j < end; j++) if (original.test(base[j])) return j;
+	{
+		let cursor2 = from;
+		const spin2 = (j: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(j < end)) return BREAK;
+			if (original.test(base[j])) return returning(j);
+			if (budget2 === 0) {
+				cursor2 = j + 1;
+				return;
+			}
+			return spin2(j + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return -1;
 }
 
@@ -60,11 +83,22 @@ export function alignLines(
 ): (number | null)[] {
 	const out = Array.from<number | null>({ length: lines.length }).fill(null);
 	let cursor = 0;
-	for (let i = 0; i < lines.length; i++) {
-		const at = matchLine(base, index, lines[i], cursor);
-		if (at < 0) continue;
-		out[i] = at;
-		cursor = at + 1;
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const at = matchLine(base, index, lines[i], cursor);
+			if (at < 0) {
+				i++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			out[i] = at;
+			cursor = at + 1;
+
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return out;
 }

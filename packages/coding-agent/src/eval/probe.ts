@@ -19,6 +19,7 @@
  */
 
 import { Process } from "@oh-my-pi/pi-natives";
+import { type Break, type Returned, BREAK, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Wall-clock ceiling for a runtime-availability probe when no smaller bound is supplied. */
 export const DEFAULT_PROBE_TIMEOUT_MS = 10_000;
@@ -162,35 +163,43 @@ export async function probeCandidates(
 	const deadline = Date.now() + bound;
 	const failures: string[] = [];
 	let timedOut = false;
-	for (let index = 0; index < candidates.length; index++) {
-		const candidate = candidates[index];
-		if (signal?.aborted) return { ok: false, aborted: true, failures };
-		const remaining = deadline - Date.now();
-		if (remaining <= 0) {
-			// Discovery budget exhausted by earlier candidates; stop rather than
-			// let each remaining candidate spend the full timeout again.
-			failures.push(`${candidate.label} (probe budget exhausted)`);
-			timedOut = true;
-			break;
-		}
-		try {
-			const probe = await runBoundedProbe(candidate.command, {
-				cwd,
-				env: candidate.env,
-				signal,
-				timeoutMs: remaining,
-			});
-			if (probe.exitCode === 0) return { ok: true, index };
-			if (probe.aborted) return { ok: false, aborted: true, failures };
-			if (probe.timedOut) timedOut = true;
-			failures.push(
-				probe.timedOut
-					? `${candidate.label} (probe timed out)`
-					: `${candidate.label} (${describeProbeExit(candidate, probe.exitCode)})`,
-			);
-		} catch (err) {
-			failures.push(`${candidate.label} (${err instanceof Error ? err.message : String(err)})`);
-		}
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			index => index < candidates.length,
+			index => index + 1,
+			async (index: number): Promise<Returned<CandidateProbeResult> | Break | undefined> => {
+				const candidate = candidates[index];
+				if (signal?.aborted) return returning({ ok: false, aborted: true, failures });
+				const remaining = deadline - Date.now();
+				if (remaining <= 0) {
+					// Discovery budget exhausted by earlier candidates; stop rather than
+					// let each remaining candidate spend the full timeout again.
+					failures.push(`${candidate.label} (probe budget exhausted)`);
+					timedOut = true;
+					return BREAK;
+				}
+				try {
+					const probe = await runBoundedProbe(candidate.command, {
+						cwd,
+						env: candidate.env,
+						signal,
+						timeoutMs: remaining,
+					});
+					if (probe.exitCode === 0) return returning({ ok: true, index });
+					if (probe.aborted) return returning({ ok: false, aborted: true, failures });
+					if (probe.timedOut) timedOut = true;
+					failures.push(
+						probe.timedOut
+							? `${candidate.label} (probe timed out)`
+							: `${candidate.label} (${describeProbeExit(candidate, probe.exitCode)})`,
+					);
+				} catch (err) {
+					failures.push(`${candidate.label} (${err instanceof Error ? err.message : String(err)})`);
+				}
+			},
+		);
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 	return { ok: false, aborted: false, ...(timedOut ? { timedOut: true } : {}), failures };
 }

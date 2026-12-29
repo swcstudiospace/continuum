@@ -29,6 +29,7 @@ import { type FileDiagnosticsResult, FileFormatResult } from "../tools/details/l
 import { notifyFileSaved, splitServers, syncFileContent } from "./servers";
 import { FileChangeType, type LspClient, type ServerConfig } from "./types";
 import { summarizeDiagnosticMessages } from "./utils";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const TSSERVER_REQUEST_COMMAND = "typescript.tsserverRequest";
 
@@ -244,21 +245,23 @@ function mergeDiagnostics(
 	let hasUnsupported = false;
 	const unreported = new Set<string>();
 
-	for (const result of results) {
-		if (!result) continue;
+	each(results, result => {
+		if (!result) return;
 		hasResults = true;
 		if (result.server) {
-			for (const server of result.server.split(",")) {
+			each(result.server.split(","), server => {
 				const trimmed = server.trim();
 				if (trimmed) {
 					servers.add(trimmed);
 				}
-			}
+			});
 		}
 		if (result.messages.length > 0) {
 			messages.push(...result.messages);
 		}
-		for (const server of result.unreported ?? []) unreported.add(server);
+		each(result.unreported ?? [], server => {
+			unreported.add(server);
+		});
 		if (result.formatter !== undefined) {
 			hasFormatter = true;
 			if (result.formatter === FileFormatResult.FORMATTED) {
@@ -269,7 +272,7 @@ function mergeDiagnostics(
 				hasUnsupported = true;
 			}
 		}
-	}
+	});
 
 	if (!hasResults && !hasFormatter) {
 		return undefined;
@@ -687,7 +690,7 @@ async function flushWritethroughBatch(
 	const results: Array<FileDiagnosticsResult | undefined> = [];
 	const finalContents = new Map<string, string>();
 	let requestedFormatted = false;
-	for (const entry of batch) {
+	await eachAsync(batch, async entry => {
 		const bundle = getDeferred?.(entry.dst);
 		let content: string;
 		try {
@@ -695,7 +698,7 @@ async function flushWritethroughBatch(
 		} catch (error) {
 			if (isEnoent(error)) {
 				bundle?.finalize(undefined);
-				continue;
+				return;
 			}
 			// A brokered write may deny read-back even after the write succeeds.
 			// Keep the committed request content as the source for diagnostics.
@@ -728,7 +731,7 @@ async function flushWritethroughBatch(
 		}
 		bundle?.finalize(diag.diagnostics);
 		results.push(diag.diagnostics);
-	}
+	});
 	const finalContent = requestedDst
 		? (finalContents.get(requestedDst) ?? batch.find(entry => entry.dst === requestedDst)?.content ?? "")
 		: "";
