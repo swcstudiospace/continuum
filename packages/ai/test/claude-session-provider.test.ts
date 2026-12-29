@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
 import { unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 import { isBuiltinApi } from "../src/api-registry";
@@ -160,6 +163,15 @@ function baseOptions(bridge: FakeBridge, extra: Partial<ClaudeSessionOptions> = 
 	};
 }
 
+/** Wrap a FakeBridge fetch, recording the Authorization header it receives. */
+function capturingFetch(bridge: FakeBridge, seen: { authorization?: string }): typeof fetch {
+	return (async (input: string | URL | Request, init?: RequestInit) => {
+		const headers = (init?.headers ?? {}) as Record<string, string>;
+		if (headers.Authorization) seen.authorization = headers.Authorization;
+		return bridge.fetch(input, init);
+	}) as typeof fetch;
+}
+
 /** Wait until the fake bridge holds at least `count` dispatches. */
 async function waitForDispatches(bridge: FakeBridge, count: number): Promise<void> {
 	let attempts = 0;
@@ -282,6 +294,65 @@ describe("claude-session provider", () => {
 		} finally {
 			if (saved !== undefined) process.env.CLAUDE_SESSION_BRIDGE_TOKEN = saved;
 		}
+	});
+
+	it("resolves the bridge token from bridgeTokenFile, read at runtime", async () => {
+		const bridge = new FakeBridge();
+		const tokenFile = join(mkdtempSync(join(tmpdir(), "claude-session-token-")), "continuum-token");
+		writeFileSync(tokenFile, "file-token\n");
+		const seen: { authorization?: string } = {};
+		const options = baseOptions(bridge, { fetch: capturingFetch(bridge, seen), bridgeTokenFile: tokenFile });
+		delete options.bridgeToken;
+		const stream = streamClaudeSession(model, userContext("Say hello", 1), {
+			...options,
+			recordBinding: () => "entry-1",
+		});
+		const dispatch = await provisionedDispatch(bridge);
+		bridge.seatCreatesSpaceTask(dispatch.dispatch_id, "161", "000-000-145");
+		bridge.seatCompletes(dispatch.dispatch_id, "Hello from the seat.");
+		const result = await stream.result();
+		expect(result.stopReason).toBe("stop");
+		expect(seen.authorization).toBe("Bearer file-token");
+	});
+
+	it("resolves the bridge token from CLAUDE_SESSION_BRIDGE_TOKEN_FILE", async () => {
+		const bridge = new FakeBridge();
+		const tokenFile = join(mkdtempSync(join(tmpdir(), "claude-session-token-")), "continuum-token");
+		writeFileSync(tokenFile, "env-file-token\n");
+		const seen: { authorization?: string } = {};
+		const options = baseOptions(bridge, { fetch: capturingFetch(bridge, seen) });
+		delete options.bridgeToken;
+		const savedFile = process.env.CLAUDE_SESSION_BRIDGE_TOKEN_FILE;
+		const savedToken = process.env.CLAUDE_SESSION_BRIDGE_TOKEN;
+		process.env.CLAUDE_SESSION_BRIDGE_TOKEN_FILE = tokenFile;
+		delete process.env.CLAUDE_SESSION_BRIDGE_TOKEN;
+		try {
+			const stream = streamClaudeSession(model, userContext("Say hello", 1), {
+				...options,
+				recordBinding: () => "entry-1",
+			});
+			const dispatch = await provisionedDispatch(bridge);
+			bridge.seatCreatesSpaceTask(dispatch.dispatch_id, "161", "000-000-145");
+			bridge.seatCompletes(dispatch.dispatch_id, "Hello from the seat.");
+			const result = await stream.result();
+			expect(result.stopReason).toBe("stop");
+			expect(seen.authorization).toBe("Bearer env-file-token");
+		} finally {
+			if (savedFile !== undefined) process.env.CLAUDE_SESSION_BRIDGE_TOKEN_FILE = savedFile;
+			else delete process.env.CLAUDE_SESSION_BRIDGE_TOKEN_FILE;
+			if (savedToken !== undefined) process.env.CLAUDE_SESSION_BRIDGE_TOKEN = savedToken;
+		}
+	});
+
+	it("fails named at PROVISION when the named token file cannot be read", async () => {
+		const bridge = new FakeBridge();
+		const options = baseOptions(bridge, { bridgeTokenFile: "/nonexistent/continuum-token" });
+		delete options.bridgeToken;
+		const stream = streamClaudeSession(model, userContext("Say hello", 1), options);
+		const result = await stream.result();
+		expect(result.stopReason).toBe("error");
+		expect(result.errorMessage).toContain("bridge_token_file_unreadable");
+		expect(bridge.dispatches).toHaveLength(0);
 	});
 
 	it("fails named at CREATE_SPACE_TASK on timeout and cancels the dispatch", async () => {
