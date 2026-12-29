@@ -36,6 +36,14 @@
  * `disabled "<reason>"`, so it is registered but turned off for general
  * selection; a host starts it by direct reference after opting the id back in
  * (`setUnpausedProviders`). Enablement is the PR-3 flip.
+ *
+ * Timeout ownership: the waits are seat-speed (a Muse session claims and
+ * works the dispatch), so the provider handles its own timeouts — the stage
+ * deadlines plus the caller's abort — and registers with
+ * PROVIDER_HANDLED_STREAM_TIMEOUTS so the shared stream watchdogs do not
+ * race it (hello-world attempts 1–2, W2 record: the shared first-event
+ * watchdog does not count a `start` event as progress, and a seat round
+ * trip legitimately takes minutes).
  */
 
 import { createHash, randomUUID } from "node:crypto";
