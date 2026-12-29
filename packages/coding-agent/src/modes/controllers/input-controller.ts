@@ -2174,15 +2174,7 @@ export class InputController {
 				// (a user-role `message_start` event) leaves any draft the user has
 				// typed since queuing intact. Same protection as #783, applied to
 				// the streaming/queue path.
-				await this.#promptSteer(
-					text,
-					richText,
-					images,
-					inputImageLinks,
-					() => {},
-					undefined,
-					inputAudios,
-				);
+				await this.#promptSteer(text, richText, images, inputImageLinks, () => {}, undefined, inputAudios);
 				this.ctx.updatePendingMessagesDisplay();
 				return;
 			}
