@@ -18,6 +18,7 @@
 //
 // Usage: bun tools/pack-hf.ts
 
+import { each, eachAsync } from "../../../packages/continuum/src/unfold";
 import { byteLevelBytes, writeUtok1 } from "./utok1";
 
 /** tiktoken `o200k_base` pattern (openai_public.py), joined as the tokenizer.json `Split` regex spells it. */
@@ -152,13 +153,13 @@ async function pack(family: Family): Promise<void> {
 		"ByteLevel must not add a prefix space or split again",
 	);
 
-	for (const token of tj.added_tokens) {
+	each(tj.added_tokens, token => {
 		check(token.id >= family.vocab, family, `added token ${token.content} (id ${token.id}) inside the base vocab`);
-	}
+	});
 
 	const byRank: Uint8Array[] = new Array(family.vocab);
 	const reachable = new Set<string>();
-	for (const key in model.vocab) {
+	each(Object.keys(model.vocab), key => {
 		const rank = model.vocab[key]!;
 		check(Number.isInteger(rank) && rank >= 0 && rank < family.vocab, family, `rank ${rank} out of range`);
 		check(byRank[rank] === undefined, family, `duplicate rank ${rank}`);
@@ -166,13 +167,14 @@ async function pack(family: Family): Promise<void> {
 		check(bytes !== undefined, family, `rank ${rank}: '${key}' has a char outside the GPT-2 byte alphabet`);
 		byRank[rank] = bytes;
 		if ([...key].length === 1) reachable.add(key);
-	}
-	for (let rank = 0; rank < family.vocab; rank++) check(byRank[rank] !== undefined, family, `missing rank ${rank}`);
+	});
+	const gap = byRank.findIndex(bytes => bytes === undefined);
+	check(gap < 0, family, `missing rank ${gap}`);
 
 	// Rank merging is HF's merge order only when the list never revisits a lower-ranked result, and every
 	// entry the whole-piece lookup can return must be one HF can build.
 	let previous = -1;
-	for (const merge of model.merges) {
+	each(model.merges, merge => {
 		// The byte-level alphabet maps space to Ġ, so a string merge holds exactly one separator.
 		const [left, right, ...extra] = typeof merge === "string" ? merge.split(" ") : merge;
 		check(left !== undefined && right !== undefined && extra.length === 0, family, `malformed merge ${merge}`);
@@ -181,7 +183,7 @@ async function pack(family: Family): Promise<void> {
 		check(result >= previous, family, `merge ${merge} (rank ${result}) runs after rank ${previous}`);
 		previous = result;
 		reachable.add(left + right);
-	}
+	});
 	check(reachable.size === family.vocab, family, `${family.vocab - reachable.size} vocab entries no merge builds`);
 
 	const size = await writeUtok1(Bun.fileURLToPath(new URL(`../data/${family.name}.bin.zst`, import.meta.url)), byRank);
@@ -190,4 +192,4 @@ async function pack(family: Family): Promise<void> {
 	);
 }
 
-for (const family of FAMILIES) await pack(family);
+await eachAsync(FAMILIES, pack);

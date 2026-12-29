@@ -14,6 +14,7 @@
 //
 // Run: bun tools/pack-qwen.ts
 
+import { each } from "../../../packages/continuum/src/unfold";
 import { byteLevelBytes, writeUtok1 } from "./utok1";
 
 const SRC = new URL("cache/qwen3.8.tokenizer.json", import.meta.url).pathname;
@@ -32,32 +33,31 @@ const merges: (string | [string, string])[] = model.merges;
 
 // Merge-reachable token strings.
 const reachable = new Set<string>();
-for (const m of merges) {
+each(merges, m => {
 	const [a, b] = typeof m === "string" ? [m.slice(0, m.indexOf(" ")), m.slice(m.indexOf(" ") + 1)] : m;
 	reachable.add(a + b);
-}
+});
 
 // rank -> raw bytes (empty for merge-unreachable multi-char entries).
 const entries: (Uint8Array | null)[] = new Array(Object.keys(vocab).length).fill(null);
 let dead = 0;
-for (const tok in vocab) {
+each(Object.keys(vocab), tok => {
 	const rank = vocab[tok];
 	if (entries[rank] !== null) throw new Error(`duplicate rank ${rank}`);
 	if ([...tok].length > 1 && !reachable.has(tok)) {
 		dead++;
 		entries[rank] = new Uint8Array(0);
-		continue;
+		return;
 	}
 	const bytes = byteLevelBytes(tok);
 	if (bytes === undefined) throw new Error(`non-alphabet char in vocab entry ${rank}: ${tok}`);
 	entries[rank] = bytes;
-}
+});
 
 // Assertions: size + rank contiguity (no null slot).
 if (entries.length !== VOCAB_SIZE) throw new Error(`vocab size ${entries.length}, expected ${VOCAB_SIZE}`);
-for (let r = 0; r < entries.length; r++) {
-	if (entries[r] === null) throw new Error(`rank gap at ${r}: ranks not contiguous`);
-}
+const gap = entries.indexOf(null);
+if (gap >= 0) throw new Error(`rank gap at ${gap}: ranks not contiguous`);
 
 const size = await writeUtok1(OUT, entries as Uint8Array[]);
 console.log(`qwen3: ${entries.length} entries (${dead} dead slots emptied), raw ${size.raw} B -> ${size.zst} B zstd`);

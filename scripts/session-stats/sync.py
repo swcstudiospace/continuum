@@ -27,6 +27,7 @@ Run:
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import queue
@@ -35,7 +36,7 @@ import sqlite3
 import sys
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, deque
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -224,8 +225,7 @@ def batch_count_tokens(strings: list[str]) -> list[int]:
     nonempty = [strings[i] for i in nonempty_idx]
     encoded = enc.encode_ordinary_batch(nonempty, num_threads=4)
     out = [0] * len(strings)
-    for i, e in zip(nonempty_idx, encoded):
-        out[i] = len(e)
+    deque(map(out.__setitem__, nonempty_idx, map(len, encoded)), maxlen=0)
     return out
 
 
@@ -338,14 +338,17 @@ def parse_hashline_input(input_str: str) -> list[EditSection]:
         s.payload_blocks.append([])
         return len(s.payload_blocks) - 1
 
-    for raw_line in input_str.split("\n"):
+
+    def consume(raw_line: str) -> bool | None:
+        """Parse one line; a true return stops at the patch envelope end."""
+        nonlocal cur, cur_format, cur_grammar, open_idx
         line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
         trimmed_end = line.rstrip()
 
         if trimmed_end in _HASHLINE_ENVELOPE_MARKERS:
             if trimmed_end != "*** Begin Patch":
-                break
-            continue
+                return True
+            return
 
         # Headers — `¶` (verb/sigil eras) first, then legacy `§`.
         new_header = _HEADER_NEW_RE.match(line)
@@ -356,21 +359,18 @@ def parse_hashline_input(input_str: str) -> list[EditSection]:
             cur_format = "hash"
             cur_grammar = None
             open_idx = None
-            continue
+            return
         if line.startswith("§"):
             if cur is not None:
                 sections.append(cur)
-            prefix_end = 0
-            while prefix_end < len(line) and line[prefix_end] == "§":
-                prefix_end += 1
-            cur = EditSection(target_file=line[prefix_end:].strip())
+            cur = EditSection(target_file=line.lstrip("§").strip())
             cur_format = "legacy"
             cur_grammar = None
             open_idx = None
-            continue
+            return
 
         if cur is None:
-            continue
+            return
 
         if cur_format == "hash":
             # Verb-based v4 ops; tried only while the grammar is undecided or
@@ -389,7 +389,7 @@ def parse_hashline_input(input_str: str) -> list[EditSection]:
                     cur.touch(b)
                     cur.op_count += 1
                     open_idx = open_new(cur)
-                    continue
+                    return
                 m = _VERB_DELETE_RE.match(line)
                 if m:
                     cur_grammar = "verb"
@@ -403,7 +403,7 @@ def parse_hashline_input(input_str: str) -> list[EditSection]:
                     cur.touch(b)
                     cur.op_count += 1
                     open_idx = None  # delete carries no body
-                    continue
+                    return
                 m = _VERB_INSERT_RE.match(line)
                 if m:
                     cur_grammar = "verb"
@@ -413,12 +413,12 @@ def parse_hashline_input(input_str: str) -> list[EditSection]:
                         cur.touch(int(anchor))
                     cur.op_count += 1
                     open_idx = open_new(cur)
-                    continue
+                    return
             if cur_grammar == "verb":
                 # Body rows are `+TEXT` (`+` alone = blank line); skip stray rows.
                 if open_idx is not None and line.startswith("+"):
                     cur.payload_blocks[open_idx].append(line[1:])
-                continue
+                return
 
             # Sigil/colon ops (historical corpus); body rows are bare lines.
             ins = _OP_INSERT_HL_RE.match(line)
@@ -436,7 +436,7 @@ def parse_hashline_input(input_str: str) -> list[EditSection]:
                 cur.op_count += 1
                 if inline:
                     cur.payload_blocks[open_idx].append(inline)
-                continue
+                return
 
             rng = _OP_RANGE_HL_RE.match(line)
             if rng:
@@ -461,12 +461,12 @@ def parse_hashline_input(input_str: str) -> list[EditSection]:
                 if sigil == "!":
                     # Delete op: payload forbidden by the production parser; close.
                     open_idx = None
-                    continue
+                    return
                 # sigil == ":" — replace.
                 open_idx = open_new(cur)
                 if inline:
                     cur.payload_blocks[open_idx].append(inline)
-                continue
+                return
         else:
             op_match = _LEGACY_OP_RE.match(line)
             if op_match:
@@ -481,25 +481,25 @@ def parse_hashline_input(input_str: str) -> list[EditSection]:
                         cur.touch(line_no)
                     open_idx = open_new(cur)
                     cur.op_count += 1
-                    continue
+                    return
                 if op == "≔":
                     size, lines = _parse_legacy_range(body)
                     cur.deleted_lines += size
                     if lines is not None:
                         cur.touch(lines[0])
                         cur.touch(lines[1])
-                    for part in body.strip().split(".."):
-                        t = part.strip()
-                        if t:
-                            cur.op_anchors.append(t)
+                    cur.op_anchors.extend(
+                        t for t in (part.strip() for part in body.strip().split("..")) if t
+                    )
                     cur.op_count += 1
                     open_idx = open_new(cur)
-                    continue
+                    return
 
         if open_idx is not None:
             cur.payload_blocks[open_idx].append(line)
-        elif not line.strip():
-            continue
+        return None
+
+    next(filter(None, map(consume, input_str.split("\n"))), None)
 
     if cur is not None:
         sections.append(cur)
@@ -513,18 +513,31 @@ def find_longest_repeat(block: list[str], min_len: int = 4) -> tuple[int, int] |
     if n < 2 * min_len:
         return None
     best: tuple[int, int] | None = None
-    for i in range(n - min_len + 1):
-        for j in range(i + min_len, n - min_len + 1):
-            k = 0
-            while i + k < j and j + k < n and block[i + k] == block[j + k]:
-                k += 1
-            if k < min_len:
-                continue
-            meaningful = sum(1 for s in block[i : i + k] if len(s.strip()) >= 4)
-            if meaningful < max((k + 1) // 2, 2):
-                continue
-            if best is None or k > best[1]:
-                best = (i, k)
+
+    def visit_pair(i: int, j: int) -> None:
+        nonlocal best
+        # Most pairs differ on the first line, where no repeat can start.
+        if block[i] != block[j]:
+            return
+        k = next(
+            itertools.filterfalse(
+                lambda k: i + k < j and j + k < n and block[i + k] == block[j + k],
+                itertools.count(1),
+            )
+        )
+        if k < min_len:
+            return
+        meaningful = sum(1 for s in block[i : i + k] if len(s.strip()) >= 4)
+        if meaningful < max((k + 1) // 2, 2):
+            return
+        if best is None or k > best[1]:
+            best = (i, k)
+
+    def visit_start(i: int) -> None:
+        starts = range(i + min_len, n - min_len + 1)
+        deque(map(visit_pair, itertools.repeat(i), starts), maxlen=0)
+
+    deque(map(visit_start, range(n - min_len + 1)), maxlen=0)
     return best
 
 
@@ -532,15 +545,14 @@ def duplicated_anchors(sections: list[EditSection]) -> list[list]:
     """Returns [[anchor, count, target_file], ...] for anchors referenced
     by >= 2 ops within one section. Skips BOF/EOF/* anchors."""
     out: list[list] = []
-    for sec in sections:
-        counts: dict[str, int] = defaultdict(int)
-        for a in sec.op_anchors:
-            if a in ("BOF", "EOF") or "*" in a:
-                continue
-            counts[a] += 1
-        for anchor, c in counts.items():
-            if c >= 2:
-                out.append([anchor, c, sec.target_file])
+
+    def add_section(sec: EditSection) -> None:
+        counts = Counter(
+            a for a in sec.op_anchors if not (a in ("BOF", "EOF") or "*" in a)
+        )
+        out.extend([anchor, c, sec.target_file] for anchor, c in counts.items() if c >= 2)
+
+    deque(map(add_section, sections), maxlen=0)
     out.sort(key=lambda r: -r[1])
     return out
 
@@ -561,27 +573,24 @@ _RE_FAILURE_HEAD = re.compile(
 def looks_successful(text: str) -> bool:
     if not text:
         return False
-    head = ""
-    for ln in text.split("\n"):
-        if ln.strip():
-            head = ln
-            break
+    head = next((ln for ln in text.split("\n") if ln.strip()), "")
     if not head:
         return False
     return _RE_FAILURE_HEAD.match(head.lstrip()) is None
 
 
 def extract_warnings(text: str) -> list[str]:
-    out: list[str] = []
-    for ln in text.split("\n"):
-        t = ln.lstrip()
-        if t.startswith("Auto-rebased anchor"):
-            out.append("auto-rebased")
-        elif t.startswith("Auto-absorbed"):
-            out.append("auto-absorbed")
-        elif t.startswith("Auto-dropped"):
-            out.append("auto-dropped")
-    return out
+    lines = (ln.lstrip() for ln in text.split("\n"))
+    return [
+        label
+        for t in lines
+        for prefix, label in (
+            ("Auto-rebased anchor", "auto-rebased"),
+            ("Auto-absorbed", "auto-absorbed"),
+            ("Auto-dropped", "auto-dropped"),
+        )
+        if t.startswith(prefix)
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -602,14 +611,11 @@ def parse_iso_ms(s: str | None) -> int:
 
 
 def join_text(items) -> str:
-    parts: list[str] = []
-    for it in items or []:
-        if not isinstance(it, dict):
-            continue
-        t = it.get("text")
-        if isinstance(t, str) and t:
-            parts.append(t)
-    return "\n".join(parts)
+    return "\n".join(
+        t
+        for it in items or []
+        if isinstance(it, dict) and isinstance(t := it.get("text"), str) and t
+    )
 
 
 def session_meta_from_path(path: Path) -> tuple[str, bool, str | None, str | None]:
@@ -684,19 +690,23 @@ def backfill_session_headers(conn: sqlite3.Connection) -> None:
         "SELECT session_file FROM ss_sessions WHERE session_uuid IS NULL"
     ).fetchall()
     updates = []
-    for (session_file,) in rows:
+
+    def backfill(row: tuple) -> None:
+        (session_file,) = row
         meta = {"session_uuid": None, "version": None, "title": None, "cwd": None, "started_at": None}
+
+        def apply_line(seq: int, raw: bytes) -> None:
+            try:
+                _apply_header_event(meta, json.loads(raw), seq)
+            except json.JSONDecodeError:
+                return
+
         try:
             with open(session_file, "rb") as f:
-                for seq, raw in enumerate(f):
-                    if seq > 1:
-                        break
-                    try:
-                        _apply_header_event(meta, json.loads(raw), seq)
-                    except json.JSONDecodeError:
-                        continue
+                header = itertools.islice(f, 2)
+                deque(map(apply_line, itertools.count(), header), maxlen=0)
         except OSError:
-            continue
+            return
         if meta["session_uuid"] is not None:
             updates.append(
                 (
@@ -708,6 +718,8 @@ def backfill_session_headers(conn: sqlite3.Connection) -> None:
                     session_file,
                 )
             )
+
+    deque(map(backfill, rows), maxlen=0)
     conn.executemany(
         "UPDATE ss_sessions SET session_uuid=?, version=?, title=COALESCE(?, title), "
         "cwd=?, started_at=COALESCE(started_at, ?) WHERE session_file=?",
@@ -750,42 +762,46 @@ def parse_file(
 
     seq = starting_seq
     offset = starting_offset
+
+    def ingest_line(raw: bytes) -> None:
+        nonlocal seq, offset
+        offset += len(raw)
+        if not raw.strip():
+            seq += 1
+            return
+        try:
+            ev = json.loads(raw)
+        except json.JSONDecodeError:
+            seq += 1
+            return
+        # A `\uD83D` escape without its pair decodes to a lone surrogate, which
+        # SQLite's UTF-8 encoding rejects; only such lines pay for the scrub.
+        if b"\\ud" in raw or b"\\uD" in raw:
+            ev = _scrub_surrogates(ev)
+
+        kind = ev.get("type")
+        ts = parse_iso_ms(ev.get("timestamp"))
+        entry_id = ev.get("id")
+
+        if kind in ("title", "session") and seq <= 1:
+            _apply_header_event(rec.session_meta, ev, seq)
+        elif kind == "message":
+            msg = ev.get("message") or {}
+            role = msg.get("role")
+            content = msg.get("content")
+            if role == "assistant" and isinstance(content, list):
+                _ingest_assistant(rec, path, seq, entry_id, ts, msg, content)
+            elif role == "toolResult":
+                _ingest_tool_result(rec, path, seq, entry_id, ts, msg)
+            elif role == "user" and isinstance(content, list):
+                _ingest_user(rec, path, seq, entry_id, ts, content)
+        seq += 1
+
     try:
         with path.open("rb") as f:
             if starting_offset:
                 f.seek(starting_offset)
-            for raw in f:
-                offset += len(raw)
-                if not raw.strip():
-                    seq += 1
-                    continue
-                try:
-                    ev = json.loads(raw)
-                except json.JSONDecodeError:
-                    seq += 1
-                    continue
-                # A `\uD83D` escape without its pair decodes to a lone surrogate, which
-                # SQLite's UTF-8 encoding rejects; only such lines pay for the scrub.
-                if b"\\ud" in raw or b"\\uD" in raw:
-                    ev = _scrub_surrogates(ev)
-
-                kind = ev.get("type")
-                ts = parse_iso_ms(ev.get("timestamp"))
-                entry_id = ev.get("id")
-
-                if kind in ("title", "session") and seq <= 1:
-                    _apply_header_event(rec.session_meta, ev, seq)
-                elif kind == "message":
-                    msg = ev.get("message") or {}
-                    role = msg.get("role")
-                    content = msg.get("content")
-                    if role == "assistant" and isinstance(content, list):
-                        _ingest_assistant(rec, path, seq, entry_id, ts, msg, content)
-                    elif role == "toolResult":
-                        _ingest_tool_result(rec, path, seq, entry_id, ts, msg)
-                    elif role == "user" and isinstance(content, list):
-                        _ingest_user(rec, path, seq, entry_id, ts, content)
-                seq += 1
+            deque(map(ingest_line, f), maxlen=0)
     except OSError as e:
         print(f"!! {path}: {e}", file=sys.stderr)
         return None
@@ -797,8 +813,12 @@ def parse_file(
     if rec.pending_tokens:
         texts = [p[2] for p in rec.pending_tokens]
         tokens = batch_count_tokens(texts)
-        for (row, field_idx, _), n in zip(rec.pending_tokens, tokens):
+
+        def assign(pending: tuple, n: int) -> None:
+            row, field_idx, _ = pending
             row[field_idx] = n
+
+        deque(map(assign, rec.pending_tokens, tokens), maxlen=0)
         rec.pending_tokens.clear()
     return rec
 
@@ -826,9 +846,10 @@ def _ingest_assistant(rec, path, seq, entry_id, ts, msg, content) -> None:
 
     text_parts: list[str] = []
     thinking_parts: list[str] = []
-    for it in content:
+
+    def ingest_item(it) -> None:
         if not isinstance(it, dict):
-            continue
+            return
         t = it.get("type")
         if t == "toolCall":
             call_id = it.get("id") or ""
@@ -869,6 +890,8 @@ def _ingest_assistant(rec, path, seq, entry_id, ts, msg, content) -> None:
             v = it.get("text")
             if isinstance(v, str) and v:
                 text_parts.append(v)
+
+    deque(map(ingest_item, content), maxlen=0)
 
     text_blob = "\n".join(text_parts) if text_parts else None
     thinking_blob = "\n".join(thinking_parts) if thinking_parts else None
@@ -924,17 +947,15 @@ def _ingest_edit_call(rec, sf, seq, ts, call_id, arg_obj, arg_json) -> None:
         return
 
     sections = parse_hashline_input(input_str)
-    for idx, sec in enumerate(sections):
-        repeat = None
-        repeat_block_idx: int | None = None
-        for bi, block in enumerate(sec.payload_blocks):
-            r = find_longest_repeat(block, 4)
-            if r is None:
-                continue
-            start_i, k = r
-            if repeat is None or k > repeat[1]:
-                repeat = (start_i, k)
-                repeat_block_idx = bi
+
+    def add_section(idx: int, sec: EditSection) -> None:
+        repeats = map(find_longest_repeat, sec.payload_blocks, itertools.repeat(4))
+        # max keeps the first of equally long repeats.
+        repeat, repeat_block_idx = max(
+            ((r, bi) for bi, r in enumerate(repeats) if r is not None),
+            key=lambda found: found[0][1],
+            default=(None, None),
+        )
         if repeat is not None and repeat_block_idx is not None:
             blk = sec.payload_blocks[repeat_block_idx]
             sample_line = blk[repeat[0]] if repeat[0] < len(blk) else ""
@@ -968,6 +989,8 @@ def _ingest_edit_call(rec, sf, seq, ts, call_id, arg_obj, arg_json) -> None:
                 EDIT_PARSER_VERSION,
             )
         )
+
+    deque(map(add_section, itertools.count(), sections), maxlen=0)
 
 
 def _ingest_tool_result(rec, path, seq, entry_id, ts, msg) -> None:
@@ -1032,15 +1055,23 @@ def write_records(conn: sqlite3.Connection, rec: SessionRecords, now_ms: int) ->
     cur.execute("BEGIN IMMEDIATE")
     try:
         if rec.full_rebuild:
-            for tbl in (
+            tables = (
                 "ss_tool_calls",
                 "ss_tool_results",
                 "ss_assistant_msgs",
                 "ss_user_msgs",
                 "ss_edit_calls",
                 "ss_edit_sections",
-            ):
-                cur.execute(f"DELETE FROM {tbl} WHERE session_file = ?", (sf,))
+            )
+            deque(
+                map(
+                    lambda tbl: cur.execute(
+                        f"DELETE FROM {tbl} WHERE session_file = ?", (sf,)
+                    ),
+                    tables,
+                ),
+                maxlen=0,
+            )
 
         if rec.tool_calls:
             cur.executemany(
@@ -1240,12 +1271,15 @@ def main() -> int:
     print(f"-> on-disk sessions:     {len(files)}", file=sys.stderr)
 
     work: list[tuple[Path, bool, int, int]] = []
-    for p in files:
+
+    def plan(p: Path) -> None:
         decision = decide_action(p, state, args.full)
         if decision is None:
-            continue
+            return
         full_rebuild, start_off, start_seq = decision
         work.append((p, full_rebuild, start_off, start_seq))
+
+    deque(map(plan, files), maxlen=0)
 
     print(f"-> dirty:                {len(work)}", file=sys.stderr)
     if not work:
@@ -1258,10 +1292,9 @@ def main() -> int:
         n = 0
         t0 = time.monotonic()
         last_log = t0
-        while True:
-            rec = out_q.get()
-            if rec is None:
-                break
+
+        def write_one(rec: SessionRecords) -> None:
+            nonlocal n, last_log
             try:
                 write_records(conn, rec, now_ms)
             except Exception as e:
@@ -1278,6 +1311,8 @@ def main() -> int:
                     file=sys.stderr,
                 )
                 last_log = now
+
+        deque(map(write_one, iter(out_q.get, None)), maxlen=0)
         rate = n / max(time.monotonic() - t0, 1e-6)
         print(f"-> wrote {n} files total ({rate:.1f} files/s)", file=sys.stderr)
 
@@ -1287,14 +1322,17 @@ def main() -> int:
     t0 = time.monotonic()
     with ProcessPoolExecutor(max_workers=args.workers) as ex:
         futures = [ex.submit(_parse_worker, item) for item in work]
-        for fut in as_completed(futures):
+
+        def collect(fut) -> None:
             try:
                 rec = fut.result()
             except Exception as e:
                 print(f"!! parse failed: {e}", file=sys.stderr)
-                continue
+                return
             if rec is not None:
                 out_q.put(rec)
+
+        deque(map(collect, as_completed(futures)), maxlen=0)
 
     out_q.put(None)
     writer_thread.join()

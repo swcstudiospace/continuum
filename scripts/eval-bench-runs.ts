@@ -10,6 +10,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface ReportRow {
 	file: string;
@@ -59,21 +60,29 @@ const args = process.argv.slice(2);
 const dirs: string[] = [];
 type OutputFormat = "table" | "md" | "csv" | "json";
 type SortKey = "sep" | "model" | "task" | "edit" | "tokens";
-let format: OutputFormat = "table";
+let format = "table" as OutputFormat;
 let sortBy: SortKey = "sep";
 let aggregate = false;
 
-for (let i = 0; i < args.length; i++) {
-	const a = args[i];
-	if (a === "--format") {
-		format = args[++i] as OutputFormat;
-	} else if (a === "--sort") {
-		sortBy = args[++i] as SortKey;
-	} else if (a === "--aggregate") {
-		aggregate = true;
-	} else if (!a.startsWith("--")) {
-		dirs.push(a);
-	}
+{
+	let i = 0;
+	const spin = (budget: number): Break | undefined => {
+		if (!(i < args.length)) return BREAK;
+		const a = args[i];
+		if (a === "--format") {
+			format = args[++i] as OutputFormat;
+		} else if (a === "--sort") {
+			sortBy = args[++i] as SortKey;
+		} else if (a === "--aggregate") {
+			aggregate = true;
+		} else if (!a.startsWith("--")) {
+			dirs.push(a);
+		}
+
+		i++;
+		return budget === 0 ? undefined : spin(budget - 1);
+	};
+	unfold(() => spin(64));
 }
 
 if (dirs.length === 0) {
@@ -244,17 +253,17 @@ const sorted = sortRows(rows, sortBy);
 
 function mergeRows(input: ReportRow[]): ReportRow[] {
 	const groups = new Map<string, ReportRow[]>();
-	for (const r of input) {
+	each(input, r => {
 		const key = `${r.sepSlug}::${r.model}`;
 		const list = groups.get(key);
 		if (list) list.push(r);
 		else groups.set(key, [r]);
-	}
+	});
 	const out: ReportRow[] = [];
-	for (const [, list] of groups) {
+	each(groups, ([, list]) => {
 		if (list.length === 1) {
 			out.push(list[0]);
-			continue;
+			return;
 		}
 		const totalRuns = sumField(list, r => r.totalRuns);
 		const successfulRuns = sumField(list, r => r.successfulRuns);
@@ -308,7 +317,7 @@ function mergeRows(input: ReportRow[]): ReportRow[] {
 			editTotal,
 			writeTotal,
 		});
-	}
+	});
 	return out;
 }
 
@@ -345,9 +354,9 @@ if (format === "csv") {
 		"readTotal",
 	];
 	console.log(cols.join(","));
-	for (const r of sorted) {
+	each(sorted, r => {
 		console.log(cols.map(c => JSON.stringify(r[c] ?? "")).join(","));
-	}
+	});
 	process.exit(0);
 }
 
@@ -384,7 +393,9 @@ if (format === "md") {
 	const out: string[] = [];
 	out.push(`| ${headers.join(" | ")} |`);
 	out.push(`|${align.map(a => `${a}`).join("|")}|`);
-	for (const row of data) out.push(`| ${row.join(" | ")} |`);
+	each(data, row => {
+		out.push(`| ${row.join(" | ")} |`);
+	});
 	console.log(out.join("\n"));
 	console.log();
 	groupAggregates(sorted, "md");
@@ -396,21 +407,23 @@ const widths = headers.map((h, i) => Math.max(h.length, ...data.map(r => r[i].le
 const fmtRow = (row: string[]) => row.map((c, i) => c.padEnd(widths[i])).join("  ");
 console.log(fmtRow(headers));
 console.log(widths.map(w => "-".repeat(w)).join("  "));
-for (const row of data) console.log(fmtRow(row));
+each(data, row => {
+	console.log(fmtRow(row));
+});
 
 groupAggregates(sorted, "table");
 
 function groupAggregates(rows: ReportRow[], fmt: "md" | "table"): void {
 	const bySep = new Map<string, ReportRow[]>();
 	const byModel = new Map<string, ReportRow[]>();
-	for (const r of rows) {
+	each(rows, r => {
 		(bySep.get(r.sepSlug) ?? bySep.set(r.sepSlug, []).get(r.sepSlug)!).push(r);
 		(byModel.get(r.model) ?? byModel.set(r.model, []).get(r.model)!).push(r);
-	}
+	});
 
 	const sepHeaders = ["sep", "task ✓ (avg)", "edit ✓ (avg)", "patch fail (sum)", "tok/run (avg)"];
 	const sepData: string[][] = [];
-	for (const [slug, list] of bySep) {
+	each(bySep, ([slug, list]) => {
 		sepData.push([
 			SEPARATOR_DISPLAY[slug] ?? slug,
 			fmtPct(avg(list, r => r.taskSuccessPct)),
@@ -418,11 +431,11 @@ function groupAggregates(rows: ReportRow[], fmt: "md" | "table"): void {
 			`${sum(list, r => r.patchFailures)}/${sum(list, r => r.patchAttempts)}`,
 			fmtNum(Math.round(avg(list, r => r.totalTokensAvg))),
 		]);
-	}
+	});
 
 	const modelHeaders = ["model", "task ✓ (avg)", "edit ✓ (avg)", "patch fail (sum)", "tok/run (avg)"];
 	const modelData: string[][] = [];
-	for (const [model, list] of byModel) {
+	each(byModel, ([model, list]) => {
 		modelData.push([
 			shortModel(model),
 			fmtPct(avg(list, r => r.taskSuccessPct)),
@@ -430,7 +443,7 @@ function groupAggregates(rows: ReportRow[], fmt: "md" | "table"): void {
 			`${sum(list, r => r.patchFailures)}/${sum(list, r => r.patchAttempts)}`,
 			fmtNum(Math.round(avg(list, r => r.totalTokensAvg))),
 		]);
-	}
+	});
 
 	if (fmt === "md") {
 		console.log("### Per separator (avg across models)\n");
@@ -455,12 +468,16 @@ function sum(list: ReportRow[], pick: (r: ReportRow) => number): number {
 function printMd(headers: string[], data: string[][]): void {
 	console.log(`| ${headers.join(" | ")} |`);
 	console.log(`|${headers.map(() => "---").join("|")}|`);
-	for (const r of data) console.log(`| ${r.join(" | ")} |`);
+	each(data, r => {
+		console.log(`| ${r.join(" | ")} |`);
+	});
 }
 function printTable(headers: string[], data: string[][]): void {
 	const widths = headers.map((h, i) => Math.max(h.length, ...data.map(r => r[i].length)));
 	const row = (r: string[]) => r.map((c, i) => c.padEnd(widths[i])).join("  ");
 	console.log(row(headers));
 	console.log(widths.map(w => "-".repeat(w)).join("  "));
-	for (const r of data) console.log(row(r));
+	each(data, r => {
+		console.log(row(r));
+	});
 }

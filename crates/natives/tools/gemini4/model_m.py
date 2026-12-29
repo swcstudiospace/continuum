@@ -15,6 +15,8 @@ score: single characters are never merge products, so their score never decides 
 
 import json
 import sys
+from collections import deque
+from itertools import starmap
 from pathlib import Path
 
 import sentencepiece
@@ -70,26 +72,28 @@ def proto(additions=(), scores=None, deletions=None, chars=None):
     proto.CopyFrom(src)
     del proto.pieces[:]
     have = set()
-    for i, p in enumerate(src.pieces):
+
+    def keep(i, p):
         if i in absent or (p.type == NORMAL and (p.piece in byte_only or hb._mixed_upper(p.piece))):
-            continue
+            return
         if p.type == 4 and hb.SPECIAL_TEXT.fullmatch(p.piece):
-            continue  # control spellings are ordinary text in Gemini 4
+            return  # control spellings are ordinary text in Gemini 4
         proto.pieces.append(p)
         if p.piece in scores:
             proto.pieces[-1].score = scores[p.piece]
         have.add(p.piece)
+
+    deque(starmap(keep, enumerate(src.pieces)), maxlen=0)
     floor = min(p.score for p in proto.pieces if p.type == NORMAL) - 1
-    for ch in sorted(single - {c.replace("▁", " ") for c in have}):
-        piece = ch.replace(" ", "▁")
-        if piece not in have:
-            proto.pieces.add(piece=piece, score=floor, type=NORMAL)
-            have.add(piece)
-    for surface, score in additions:
+
+    def add(surface, score):
         piece = surface.replace(" ", "▁")
         if piece not in have:
             proto.pieces.add(piece=piece, score=score, type=NORMAL)
             have.add(piece)
+
+    deque((add(ch, floor) for ch in sorted(single - {c.replace("▁", " ") for c in have})), maxlen=0)
+    deque(starmap(add, additions), maxlen=0)
     return proto
 
 

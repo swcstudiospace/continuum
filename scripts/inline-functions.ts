@@ -81,6 +81,16 @@ import type {
 	Statement,
 } from "ts-morph";
 import { IndentationText, Node, Project, SyntaxKind, VariableDeclarationKind } from "ts-morph";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -184,7 +194,14 @@ function isLiteralExpr(node: Node): boolean {
 
 function unwrapParens(node: Node): Node {
 	let n = node;
-	while (Node.isParenthesizedExpression(n)) n = n.getExpression();
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!Node.isParenthesizedExpression(n)) return BREAK;
+			n = n.getExpression();
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return n;
 }
 
@@ -296,13 +313,22 @@ function subText(node: Node, edits: readonly Edit[]): string {
 	const end = node.getEnd();
 	const local = edits.filter(e => e.start >= start && e.end <= end).sort((a, b) => b.start - a.start);
 	let text = node.getText();
-	for (const e of local) text = text.slice(0, e.start - start) + e.text + text.slice(e.end - start);
+	each(local, e => {
+		text = text.slice(0, e.start - start) + e.text + text.slice(e.end - start);
+	});
 	return text;
 }
 
 function logicalPrec(node: Node): number {
 	let n: Node = node;
-	while (Node.isParenthesizedExpression(n)) n = n.getExpression();
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!Node.isParenthesizedExpression(n)) return BREAK;
+			n = n.getExpression();
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	if (Node.isBinaryExpression(n)) {
 		const op = n.getOperatorToken().getText();
 		if (op === "||") return PREC_OR;
@@ -314,7 +340,14 @@ function logicalPrec(node: Node): number {
 /** Negated, param-substituted text of `expr` (its logical complement), prettified. */
 function negate(expr: Expression, edits: readonly Edit[]): NegatedExpr {
 	let e: Expression = expr;
-	while (Node.isParenthesizedExpression(e)) e = e.getExpression();
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!Node.isParenthesizedExpression(e)) return BREAK;
+			e = e.getExpression();
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 
 	if (Node.isPrefixUnaryExpression(e) && e.getOperatorToken() === SyntaxKind.ExclamationToken) {
 		const operand = e.getOperand();
@@ -392,7 +425,9 @@ function collectBindingNames(nameNode: Node, into: Set<string>): void {
 		into.add(nameNode.getText());
 		return;
 	}
-	for (const id of nameNode.getDescendantsOfKind(SyntaxKind.Identifier)) into.add(id.getText());
+	each(nameNode.getDescendantsOfKind(SyntaxKind.Identifier), id => {
+		into.add(id.getText());
+	});
 }
 
 /** Identifier used purely as a name (member, property key) — not a value reference. */
@@ -419,45 +454,56 @@ function isTypePositioned(id: Identifier): boolean {
 function computeFreeNames(fn: FunctionDeclaration, paramNames: readonly string[]): Set<string> {
 	const body = fn.getBodyOrThrow();
 	const local = new Set<string>(paramNames);
-	for (const v of body.getDescendantsOfKind(SyntaxKind.VariableDeclaration))
+	each(body.getDescendantsOfKind(SyntaxKind.VariableDeclaration), v => {
 		collectBindingNames(v.getNameNode(), local);
-	for (const f of body.getDescendantsOfKind(SyntaxKind.FunctionDeclaration)) {
+	});
+	each(body.getDescendantsOfKind(SyntaxKind.FunctionDeclaration), f => {
 		const n = f.getName();
 		if (n) local.add(n);
-		for (const p of f.getParameters()) collectBindingNames(p.getNameNode(), local);
-	}
-	for (const f of body.getDescendantsOfKind(SyntaxKind.ArrowFunction)) {
-		for (const p of f.getParameters()) collectBindingNames(p.getNameNode(), local);
-	}
-	for (const f of body.getDescendantsOfKind(SyntaxKind.FunctionExpression)) {
-		for (const p of f.getParameters()) collectBindingNames(p.getNameNode(), local);
-	}
-	for (const c of body.getDescendantsOfKind(SyntaxKind.ClassDeclaration)) {
+		each(f.getParameters(), p => {
+			collectBindingNames(p.getNameNode(), local);
+		});
+	});
+	each(body.getDescendantsOfKind(SyntaxKind.ArrowFunction), f => {
+		each(f.getParameters(), p => {
+			collectBindingNames(p.getNameNode(), local);
+		});
+	});
+	each(body.getDescendantsOfKind(SyntaxKind.FunctionExpression), f => {
+		each(f.getParameters(), p => {
+			collectBindingNames(p.getNameNode(), local);
+		});
+	});
+	each(body.getDescendantsOfKind(SyntaxKind.ClassDeclaration), c => {
 		const n = c.getName();
 		if (n) local.add(n);
-	}
-	for (const c of body.getDescendantsOfKind(SyntaxKind.CatchClause)) {
+	});
+	each(body.getDescendantsOfKind(SyntaxKind.CatchClause), c => {
 		const v = c.getVariableDeclaration();
 		if (v) collectBindingNames(v.getNameNode(), local);
-	}
+	});
 
 	const free = new Set<string>();
-	for (const id of body.getDescendantsOfKind(SyntaxKind.Identifier)) {
-		if (isNameOnly(id)) continue;
+	each(body.getDescendantsOfKind(SyntaxKind.Identifier), id => {
+		if (isNameOnly(id)) return;
 		const t = id.getText();
 		if (!local.has(t)) free.add(t);
-	}
+	});
 	return free;
 }
 
 /** Names introduced by `node`'s own scope frame (not nested ones). */
 function declaredNamesInScope(node: Node): Set<string> {
 	const names = new Set<string>();
-	for (const p of scopeParameters(node)) collectBindingNames(p.getNameNode(), names);
+	each(scopeParameters(node), p => {
+		collectBindingNames(p.getNameNode(), names);
+	});
 	if (Node.isBlock(node) || Node.isCaseClause(node) || Node.isDefaultClause(node) || Node.isModuleBlock(node)) {
-		for (const stmt of node.getStatements()) {
+		each(node.getStatements(), stmt => {
 			if (Node.isVariableStatement(stmt)) {
-				for (const d of stmt.getDeclarations()) collectBindingNames(d.getNameNode(), names);
+				each(stmt.getDeclarations(), d => {
+					collectBindingNames(d.getNameNode(), names);
+				});
 			} else if (Node.isFunctionDeclaration(stmt)) {
 				const n = stmt.getName();
 				if (n) names.add(n);
@@ -465,7 +511,7 @@ function declaredNamesInScope(node: Node): Set<string> {
 				const n = stmt.getName();
 				if (n) names.add(n);
 			}
-		}
+		});
 	}
 	if (Node.isCatchClause(node)) {
 		const v = node.getVariableDeclaration();
@@ -474,13 +520,17 @@ function declaredNamesInScope(node: Node): Set<string> {
 	if (Node.isForStatement(node)) {
 		const init = node.getInitializer();
 		if (init && Node.isVariableDeclarationList(init)) {
-			for (const d of init.getDeclarations()) collectBindingNames(d.getNameNode(), names);
+			each(init.getDeclarations(), d => {
+				collectBindingNames(d.getNameNode(), names);
+			});
 		}
 	}
 	if (Node.isForInStatement(node) || Node.isForOfStatement(node)) {
 		const init = node.getInitializer();
 		if (Node.isVariableDeclarationList(init)) {
-			for (const d of init.getDeclarations()) collectBindingNames(d.getNameNode(), names);
+			each(init.getDeclarations(), d => {
+				collectBindingNames(d.getNameNode(), names);
+			});
 		}
 	}
 	return names;
@@ -489,20 +539,39 @@ function declaredNamesInScope(node: Node): Set<string> {
 /** Is a free body name shadowed by an intermediate scope between the call and the module root? */
 function callSiteShadows(call: CallExpression, freeNames: Set<string>): boolean {
 	let cur: Node | undefined = call.getParent();
-	while (cur && !Node.isSourceFile(cur)) {
-		for (const name of declaredNamesInScope(cur)) {
-			if (freeNames.has(name)) return true;
+	{
+		const spin4 = (budget4: number): Returned<boolean> | Break | undefined => {
+			if (!(cur && !Node.isSourceFile(cur))) return BREAK;
+			{
+				const walked = firstKernel(declaredNamesInScope(cur), (name): Returned<boolean> | undefined => {
+					if (freeNames.has(name)) return returning(true);
+				});
+				if (walked) return walked;
+			}
+			cur = cur.getParent();
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		cur = cur.getParent();
 	}
 	return false;
 }
 
 function freshName(base: string, taken: Set<string>): string {
 	if (!taken.has(base)) return base;
-	for (let i = 2; ; i++) {
-		const candidate = `${base}_${i}`;
-		if (!taken.has(candidate)) return candidate;
+	{
+		let i = 2;
+		const spin5 = (budget5: number): Returned<string> | undefined => {
+			const candidate = `${base}_${i}`;
+			if (!taken.has(candidate)) return returning(candidate);
+
+			i++;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		return unfold(() => spin5(64)).value;
 	}
 }
 
@@ -547,25 +616,43 @@ function jumpEscapes(jump: Node, root: Statement, isBreak: boolean): boolean {
 	const label = Node.isBreakStatement(jump) || Node.isContinueStatement(jump) ? jump.getLabel() : undefined;
 	if (label) {
 		let a: Node | undefined = jump.getParent();
-		while (a && a !== boundary) {
-			if (Node.isLabeledStatement(a) && a.getLabel().getText() === label.getText()) return false;
-			a = a.getParent();
+		{
+			const spin6 = (budget6: number): Returned<boolean> | Break | undefined => {
+				if (!(a && a !== boundary)) return BREAK;
+				if (Node.isLabeledStatement(a) && a.getLabel().getText() === label.getText()) return returning(false);
+				a = a.getParent();
+
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin6(64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 		return true;
 	}
 	let a: Node | undefined = jump.getParent();
-	while (a && a !== boundary) {
-		if (
-			Node.isForStatement(a) ||
-			Node.isForInStatement(a) ||
-			Node.isForOfStatement(a) ||
-			Node.isWhileStatement(a) ||
-			Node.isDoStatement(a)
-		) {
-			return false;
+	{
+		const spin7 = (budget7: number): Returned<boolean> | Break | undefined => {
+			if (!(a && a !== boundary)) return BREAK;
+			if (
+				Node.isForStatement(a) ||
+				Node.isForInStatement(a) ||
+				Node.isForOfStatement(a) ||
+				Node.isWhileStatement(a) ||
+				Node.isDoStatement(a)
+			) {
+				return returning(false);
+			}
+			if (isBreak && Node.isSwitchStatement(a)) return returning(false);
+			a = a.getParent();
+
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin7(64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
-		if (isBreak && Node.isSwitchStatement(a)) return false;
-		a = a.getParent();
 	}
 	return true;
 }
@@ -609,56 +696,90 @@ function analyze(fn: FunctionDeclaration, opts: Options): Candidate | null {
 
 	// Parameters: simple identifiers only, no default values.
 	const params: ParamInfo[] = [];
-	for (const p of fn.getParameters()) {
-		if (p.isRestParameter()) return skip(opts, name, "rest parameter");
-		if (p.getInitializer()) return skip(opts, name, "parameter has a default value");
-		const nameNode = p.getNameNode();
-		if (!Node.isIdentifier(nameNode)) return skip(opts, name, "destructured parameter");
-		if (nameNode.getText() === "this") return skip(opts, name, "`this` parameter");
-		params.push({ name: nameNode.getText(), param: p, refs: [] });
+	{
+		const walked4 = firstKernel(fn.getParameters(), (p): Returned<Candidate | null> | undefined => {
+			if (p.isRestParameter()) return returning(skip(opts, name, "rest parameter"));
+			if (p.getInitializer()) return returning(skip(opts, name, "parameter has a default value"));
+			const nameNode = p.getNameNode();
+			if (!Node.isIdentifier(nameNode)) return returning(skip(opts, name, "destructured parameter"));
+			if (nameNode.getText() === "this") return returning(skip(opts, name, "`this` parameter"));
+			params.push({ name: nameNode.getText(), param: p, refs: [] });
+		});
+		if (walked4) return walked4.value;
 	}
 
 	// `this` / `super` / `arguments` would change meaning after inlining.
 	if (body.getFirstDescendantByKind(SyntaxKind.ThisKeyword)) return skip(opts, name, "uses `this`");
 	if (body.getFirstDescendantByKind(SyntaxKind.SuperKeyword)) return skip(opts, name, "uses `super`");
-	for (const id of body.getDescendantsOfKind(SyntaxKind.Identifier)) {
-		if (id.getText() === "arguments" && !isNameOnly(id)) return skip(opts, name, "uses `arguments`");
+	{
+		const walked5 = firstKernel(
+			body.getDescendantsOfKind(SyntaxKind.Identifier),
+			(id): Returned<Candidate | null> | undefined => {
+				if (id.getText() === "arguments" && !isNameOnly(id)) return returning(skip(opts, name, "uses `arguments`"));
+			},
+		);
+		if (walked5) return walked5.value;
 	}
 
 	// A function-scoped `var` (including `for (var ...)`) hoists to the *caller's*
 	// function after inlining, not the vanished helper — a scope/hoisting change.
-	for (const list of body.getDescendantsOfKind(SyntaxKind.VariableDeclarationList)) {
-		if (list.getDeclarationKind() === VariableDeclarationKind.Var && nearestFunction(list) === fn) {
-			return skip(opts, name, "uses a function-scoped `var`");
-		}
+	{
+		const walked6 = firstKernel(
+			body.getDescendantsOfKind(SyntaxKind.VariableDeclarationList),
+			(list): Returned<Candidate | null> | undefined => {
+				if (list.getDeclarationKind() === VariableDeclarationKind.Var && nearestFunction(list) === fn) {
+					return returning(skip(opts, name, "uses a function-scoped `var`"));
+				}
+			},
+		);
+		if (walked6) return walked6.value;
 	}
 
 	// Recursion (conservative: a call to the helper's own name).
-	for (const c of body.getDescendantsOfKind(SyntaxKind.CallExpression)) {
-		const callee = c.getExpression();
-		if (Node.isIdentifier(callee) && callee.getText() === name) return skip(opts, name, "recursive");
+	{
+		const walked7 = firstKernel(
+			body.getDescendantsOfKind(SyntaxKind.CallExpression),
+			(c): Returned<Candidate | null> | undefined => {
+				const callee = c.getExpression();
+				if (Node.isIdentifier(callee) && callee.getText() === name) return returning(skip(opts, name, "recursive"));
+			},
+		);
+		if (walked7) return walked7.value;
 	}
 
 	// Parameter references, scoped to the body; reject parameter writes.
 	const bodyStart = body.getStart();
 	const bodyEnd = body.getEnd();
-	for (const pi of params) {
-		for (const ref of pi.param.findReferencesAsNodes()) {
-			if (Node.isIdentifier(ref) && ref.getStart() >= bodyStart && ref.getEnd() <= bodyEnd) pi.refs.push(ref);
-		}
-		for (const ref of pi.refs) {
-			if (isWriteTarget(ref)) return skip(opts, name, `writes parameter \`${pi.name}\``);
-		}
+	{
+		const walked9 = firstKernel(params, (pi): Returned<Candidate | null> | undefined => {
+			each(pi.param.findReferencesAsNodes(), ref => {
+				if (Node.isIdentifier(ref) && ref.getStart() >= bodyStart && ref.getEnd() <= bodyEnd) pi.refs.push(ref);
+			});
+			{
+				const walked8 = firstKernel(pi.refs, (ref): Returned<Candidate | null> | undefined => {
+					if (isWriteTarget(ref)) return returning(skip(opts, name, `writes parameter \`${pi.name}\``));
+				});
+				if (walked8) return walked8;
+			}
+		});
+		if (walked9) return walked9.value;
 	}
 
 	// Partition: leading guard clauses, then tail.
 	const stmts = body.getStatements();
 	const guards: Expression[] = [];
 	let i = 0;
-	for (; i < stmts.length; i++) {
-		const cond = asGuard(stmts[i]);
-		if (!cond) break;
-		guards.push(cond);
+	{
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(i < stmts.length)) return BREAK;
+			const cond = asGuard(stmts[i]);
+			if (!cond) return BREAK;
+			guards.push(cond);
+
+			i++;
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	const tail = stmts.slice(i);
 	if (tail.length === 0) return skip(opts, name, "no tail statements");
@@ -667,39 +788,70 @@ function analyze(fn: FunctionDeclaration, opts: Options): Candidate | null {
 	}
 
 	// The tail must not escape the (about-to-vanish) helper frame.
-	for (const t of tail) {
-		for (const ret of t.getDescendantsOfKind(SyntaxKind.ReturnStatement)) {
-			if (nearestFunction(ret) === fn) return skip(opts, name, "tail contains a return");
-		}
-		if (Node.isReturnStatement(t) && nearestFunction(t) === fn) return skip(opts, name, "tail contains a return");
-		for (const br of t.getDescendantsOfKind(SyntaxKind.BreakStatement)) {
-			if (jumpEscapes(br, t, true)) return skip(opts, name, "tail break escapes the helper");
-		}
-		for (const co of t.getDescendantsOfKind(SyntaxKind.ContinueStatement)) {
-			if (jumpEscapes(co, t, false)) return skip(opts, name, "tail continue escapes the helper");
-		}
+	{
+		const walked13 = firstKernel(tail, (t): Returned<Candidate | null> | undefined => {
+			{
+				const walked10 = firstKernel(
+					t.getDescendantsOfKind(SyntaxKind.ReturnStatement),
+					(ret): Returned<Candidate | null> | undefined => {
+						if (nearestFunction(ret) === fn) return returning(skip(opts, name, "tail contains a return"));
+					},
+				);
+				if (walked10) return walked10;
+			}
+			if (Node.isReturnStatement(t) && nearestFunction(t) === fn)
+				return returning(skip(opts, name, "tail contains a return"));
+			{
+				const walked11 = firstKernel(
+					t.getDescendantsOfKind(SyntaxKind.BreakStatement),
+					(br): Returned<Candidate | null> | undefined => {
+						if (jumpEscapes(br, t, true)) return returning(skip(opts, name, "tail break escapes the helper"));
+					},
+				);
+				if (walked11) return walked11;
+			}
+			{
+				const walked12 = firstKernel(
+					t.getDescendantsOfKind(SyntaxKind.ContinueStatement),
+					(co): Returned<Candidate | null> | undefined => {
+						if (jumpEscapes(co, t, false)) return returning(skip(opts, name, "tail continue escapes the helper"));
+					},
+				);
+				if (walked12) return walked12;
+			}
+		});
+		if (walked13) return walked13.value;
 	}
 
 	// A top-level `function`/`class` declaration in the tail changes scope/hoisting
 	// when moved: guarded inlining buries it in a new `if` block, guardless inlining
 	// drops it into the caller block where it can collide. Skip rather than rewrite.
-	for (const t of tail) {
-		if (Node.isFunctionDeclaration(t) || Node.isClassDeclaration(t)) {
-			return skip(opts, name, "tail declares a local function/class");
-		}
+	{
+		const walked14 = firstKernel(tail, (t): Returned<Candidate | null> | undefined => {
+			if (Node.isFunctionDeclaration(t) || Node.isClassDeclaration(t)) {
+				return returning(skip(opts, name, "tail declares a local function/class"));
+			}
+		});
+		if (walked14) return walked14.value;
 	}
 
 	// Guardless inlining splices direct tail statements into the caller block, where
 	// a destructured local could redeclare a caller binding. The rename pass only
 	// handles identifier names, so skip non-identifier bindings rather than risk it.
 	if (guards.length === 0) {
-		for (const t of tail) {
-			if (!Node.isVariableStatement(t)) continue;
-			for (const d of t.getDeclarations()) {
-				if (!Node.isIdentifier(d.getNameNode())) {
-					return skip(opts, name, "guardless tail has a destructured local");
+		{
+			const walked16 = firstKernel(tail, (t): Returned<Candidate | null> | undefined => {
+				if (!Node.isVariableStatement(t)) return;
+				{
+					const walked15 = firstKernel(t.getDeclarations(), (d): Returned<Candidate | null> | undefined => {
+						if (!Node.isIdentifier(d.getNameNode())) {
+							return returning(skip(opts, name, "guardless tail has a destructured local"));
+						}
+					});
+					if (walked15) return walked15;
 				}
-			}
+			});
+			if (walked16) return walked16.value;
 		}
 	}
 
@@ -707,20 +859,23 @@ function analyze(fn: FunctionDeclaration, opts: Options): Candidate | null {
 	const sourceFile = fn.getSourceFile();
 	const nameNode = fn.getNameNode();
 	const callSites: CallSite[] = [];
-	for (const ref of fn.findReferencesAsNodes()) {
-		if (ref === nameNode) continue;
-		if (ref.getSourceFile() !== sourceFile) return skip(opts, name, "referenced in another file");
-		if (!Node.isIdentifier(ref)) return skip(opts, name, "referenced as a non-identifier");
-		const parent = ref.getParent();
-		if (!Node.isCallExpression(parent) || parent.getExpression() !== ref) {
-			return skip(opts, name, "referenced as a value, not a direct call");
-		}
-		const stmt = parent.getParent();
-		if (!stmt || !Node.isExpressionStatement(stmt)) return skip(opts, name, "call result is used");
-		const args = parent.getArguments();
-		if (args.some(a => Node.isSpreadElement(a))) return skip(opts, name, "call uses spread args");
-		if (args.length > params.length) return skip(opts, name, "call passes more args than params");
-		callSites.push({ stmt, call: parent });
+	{
+		const walked17 = firstKernel(fn.findReferencesAsNodes(), (ref): Returned<Candidate | null> | undefined => {
+			if (ref === nameNode) return;
+			if (ref.getSourceFile() !== sourceFile) return returning(skip(opts, name, "referenced in another file"));
+			if (!Node.isIdentifier(ref)) return returning(skip(opts, name, "referenced as a non-identifier"));
+			const parent = ref.getParent();
+			if (!Node.isCallExpression(parent) || parent.getExpression() !== ref) {
+				return returning(skip(opts, name, "referenced as a value, not a direct call"));
+			}
+			const stmt = parent.getParent();
+			if (!stmt || !Node.isExpressionStatement(stmt)) return returning(skip(opts, name, "call result is used"));
+			const args = parent.getArguments();
+			if (args.some(a => Node.isSpreadElement(a))) return returning(skip(opts, name, "call uses spread args"));
+			if (args.length > params.length) return returning(skip(opts, name, "call passes more args than params"));
+			callSites.push({ stmt, call: parent });
+		});
+		if (walked17) return walked17.value;
 	}
 	if (callSites.length === 0) return skip(opts, name, "no call sites");
 
@@ -728,8 +883,12 @@ function analyze(fn: FunctionDeclaration, opts: Options): Candidate | null {
 		fn,
 		params.map(p => p.name),
 	);
-	for (const cs of callSites) {
-		if (callSiteShadows(cs.call, freeNames)) return skip(opts, name, "would shadow a free identifier at a call site");
+	{
+		const walked18 = firstKernel(callSites, (cs): Returned<Candidate | null> | undefined => {
+			if (callSiteShadows(cs.call, freeNames))
+				return returning(skip(opts, name, "would shadow a free identifier at a call site"));
+		});
+		if (walked18) return walked18.value;
 	}
 
 	return { fn, name, params, guards, tail, freeNames, callSites };
@@ -737,10 +896,10 @@ function analyze(fn: FunctionDeclaration, opts: Options): Candidate | null {
 
 export function collectCandidates(sourceFile: SourceFile, opts: Options): Candidate[] {
 	const out: Candidate[] = [];
-	for (const fn of sourceFile.getFunctions()) {
+	each(sourceFile.getFunctions(), fn => {
 		const c = analyze(fn, opts);
 		if (c) out.push(c);
-	}
+	});
 	return out;
 }
 
@@ -776,9 +935,9 @@ function reservedFor(call: CallExpression, reserved: Map<Node, Set<string>>): Se
 		set = new Set<string>();
 		// Only real value references (and bindings) can collide; member names,
 		// property keys, and type names share no scope with our locals/temps.
-		for (const id of key.getDescendantsOfKind(SyntaxKind.Identifier)) {
-			if (!isNameOnly(id) && !isTypePositioned(id)) set.add(id.getText());
-		}
+		each(key.getDescendantsOfKind(SyntaxKind.Identifier), id => {
+			if (!isNameOnly(id) && !isTypePositioned(id)) set!.add(id.getText());
+		});
 		reserved.set(key, set);
 	}
 	return set;
@@ -795,30 +954,30 @@ function renameCollidingLocals(candidate: Candidate, call: CallExpression, reser
 	const taken = reservedFor(call, reserved);
 	const lo = candidate.tail[0].getStart();
 	const hi = candidate.tail[candidate.tail.length - 1].getEnd();
-	for (const t of candidate.tail) {
-		if (!Node.isVariableStatement(t)) continue;
-		for (const v of t.getDeclarations()) {
+	each(candidate.tail, t => {
+		if (!Node.isVariableStatement(t)) return;
+		each(t.getDeclarations(), v => {
 			const nameNode = v.getNameNode();
-			if (!Node.isIdentifier(nameNode)) continue;
+			if (!Node.isIdentifier(nameNode)) return;
 			const original = nameNode.getText();
 			if (!taken.has(original)) {
 				taken.add(original);
-				continue;
+				return;
 			}
 			const fresh = freshName(original, taken);
 			taken.add(fresh);
 			// Rename the declaration itself plus every in-tail reference; dedupe by
 			// position since findReferences may or may not include the declaration.
 			const seen = new Set<number>();
-			for (const ref of [nameNode, ...v.findReferencesAsNodes()]) {
-				if (!Node.isIdentifier(ref)) continue;
+			each([nameNode, ...v.findReferencesAsNodes()], ref => {
+				if (!Node.isIdentifier(ref)) return;
 				const start = ref.getStart();
-				if (start < lo || ref.getEnd() > hi || seen.has(start)) continue;
+				if (start < lo || ref.getEnd() > hi || seen.has(start)) return;
 				seen.add(start);
 				edits.push({ start, end: ref.getEnd(), text: editTextFor(ref, fresh) });
-			}
-		}
-	}
+			});
+		});
+	});
 	return edits;
 }
 
@@ -845,47 +1004,78 @@ function buildReplacement(
 	const substByParam = new Map<string, string>();
 	const reservedNames = reservedFor(call, reserved);
 
-	for (let i = 0; i < candidate.params.length; i++) {
-		const pi = candidate.params[i];
-		const uses = pi.refs.length;
-		const argNode: Node | undefined = i < args.length ? args[i] : undefined;
+	{
+		let cursor = 0;
+		const spin9 = (i: number, budget9: number): Break | undefined => {
+			if (!(i < candidate.params.length)) return BREAK;
+			const pi = candidate.params[i];
+			const uses = pi.refs.length;
+			const argNode: Node | undefined = i < args.length ? args[i] : undefined;
 
-		if (uses === 0) {
-			if (argNode === undefined) continue;
-			if (!isPureExpr(argNode, strict)) {
-				// Side-effecting and unused: evaluate it for the effect, in order.
-				prefix.push(asExprStatement(argNode));
-			} else if (strict && !isLiteralExpr(unwrapParens(argNode))) {
-				// Strict exactness: a read can still throw (TDZ) or trigger a getter,
-				// so preserve it; only literals are safe to drop entirely.
-				prefix.push(asExprStatement(argNode));
+			if (uses === 0) {
+				if (argNode === undefined) {
+					if (budget9 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin9(i + 1, budget9 - 1);
+				}
+				if (!isPureExpr(argNode, strict)) {
+					// Side-effecting and unused: evaluate it for the effect, in order.
+					prefix.push(asExprStatement(argNode));
+				} else if (strict && !isLiteralExpr(unwrapParens(argNode))) {
+					// Strict exactness: a read can still throw (TDZ) or trigger a getter,
+					// so preserve it; only literals are safe to drop entirely.
+					prefix.push(asExprStatement(argNode));
+				}
+				{
+					if (budget9 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin9(i + 1, budget9 - 1);
+				}
 			}
-			continue;
-		}
-		if (argNode === undefined) {
-			substByParam.set(pi.name, "undefined");
-			continue;
-		}
-		// In strict mode every used argument is snapshotted (hoisted) left-to-right,
-		// reproducing JS call semantics exactly — including reads of values a later
-		// argument mutates. Otherwise hoist only when correctness/readability needs it.
-		const hoist = strict || !isPureExpr(argNode, strict) || (uses >= 2 && !isDuplicable(argNode, strict));
-		if (hoist) {
-			const temp = freshName(`__inl_${pi.name}`, reservedNames);
-			reservedNames.add(temp);
-			prefix.push(`const ${temp} = ${argNode.getText()};`);
-			substByParam.set(pi.name, temp);
-		} else {
-			substByParam.set(pi.name, argNeedsParens(argNode) ? `(${argNode.getText()})` : argNode.getText());
-		}
+			if (argNode === undefined) {
+				substByParam.set(pi.name, "undefined");
+				{
+					if (budget9 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin9(i + 1, budget9 - 1);
+				}
+			}
+			// In strict mode every used argument is snapshotted (hoisted) left-to-right,
+			// reproducing JS call semantics exactly — including reads of values a later
+			// argument mutates. Otherwise hoist only when correctness/readability needs it.
+			const hoist = strict || !isPureExpr(argNode, strict) || (uses >= 2 && !isDuplicable(argNode, strict));
+			if (hoist) {
+				const temp = freshName(`__inl_${pi.name}`, reservedNames);
+				reservedNames.add(temp);
+				prefix.push(`const ${temp} = ${argNode.getText()};`);
+				substByParam.set(pi.name, temp);
+			} else {
+				substByParam.set(pi.name, argNeedsParens(argNode) ? `(${argNode.getText()})` : argNode.getText());
+			}
+
+			if (budget9 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin9(i + 1, budget9 - 1);
+		};
+		unfold(() => spin9(cursor, 64));
 	}
 
 	const paramEdits: Edit[] = [];
-	for (const pi of candidate.params) {
+	each(candidate.params, pi => {
 		const t = substByParam.get(pi.name);
-		if (t === undefined) continue;
-		for (const r of pi.refs) paramEdits.push({ start: r.getStart(), end: r.getEnd(), text: editTextFor(r, t) });
-	}
+		if (t === undefined) return;
+		each(pi.refs, r => {
+			paramEdits.push({ start: r.getStart(), end: r.getEnd(), text: editTextFor(r, t) });
+		});
+	});
 
 	if (candidate.guards.length > 0) {
 		return {
@@ -908,7 +1098,9 @@ function applyReplacement(stmt: Statement, repl: Replacement): void {
 			stmt.remove();
 			// Normalize indentation structurally (AST-aware, so template/string/comment
 			// interiors are never touched) — keeps output correct without a formatter.
-			for (const node of inserted) node.formatText();
+			each(inserted, node => {
+				node.formatText();
+			});
 			return;
 		}
 		// Insert an empty wrapper, then fill its block so ts-morph indents the tail
@@ -920,7 +1112,9 @@ function applyReplacement(stmt: Statement, repl: Replacement): void {
 			if (Node.isBlock(then)) then.insertStatements(0, repl.tail);
 		}
 		stmt.remove();
-		for (const node of inserted) node.formatText();
+		each(inserted, node => {
+			node.formatText();
+		});
 		return;
 	}
 	// Rare fallback: the call is not in a statemented parent (e.g. a brace-less
@@ -941,19 +1135,32 @@ function inlineCandidate(candidate: Candidate, strict: boolean): void {
 	}));
 	// Apply bottom-up so earlier call sites keep their positions.
 	plans.sort((a, b) => b.stmt.getStart() - a.stmt.getStart());
-	for (const plan of plans) applyReplacement(plan.stmt, plan.repl);
+	each(plans, plan => {
+		applyReplacement(plan.stmt, plan.repl);
+	});
 	candidate.fn.remove();
 }
 
 /** Inline every qualifying function, re-collecting after each so chained helpers resolve. */
 function inlineFile(sourceFile: SourceFile, opts: Options): string[] {
 	const inlined: string[] = [];
-	for (let round = 0; round < 100_000; round++) {
-		const candidates = collectCandidates(sourceFile, opts);
-		if (candidates.length === 0) break;
-		const next = candidates[0];
-		inlineCandidate(next, opts.strictEffects);
-		inlined.push(next.name);
+	{
+		let cursor2 = 0;
+		const spin10 = (round: number, budget10: number): Break | undefined => {
+			if (!(round < 100_000)) return BREAK;
+			const candidates = collectCandidates(sourceFile, opts);
+			if (candidates.length === 0) return BREAK;
+			const next = candidates[0];
+			inlineCandidate(next, opts.strictEffects);
+			inlined.push(next.name);
+
+			if (budget10 === 0) {
+				cursor2 = round + 1;
+				return;
+			}
+			return spin10(round + 1, budget10 - 1);
+		};
+		unfold(() => spin10(cursor2, 64));
 	}
 	return inlined;
 }
@@ -1017,7 +1224,7 @@ async function main(): Promise<void> {
 	const write = values.write;
 	const format = !values["no-format"];
 
-	for (const file of positionals) {
+	await eachAsync(positionals, async file => {
 		const abs = path.resolve(file);
 		const project = new Project({
 			manipulationSettings: { indentationText: IndentationText.Tab },
@@ -1029,15 +1236,17 @@ async function main(): Promise<void> {
 		if (values.list) {
 			const candidates = collectCandidates(sourceFile, opts);
 			console.log(`${file}: ${candidates.length} inlinable function(s)`);
-			for (const c of candidates) console.log(`  ${c.name} (${c.callSites.length} call site(s))`);
-			continue;
+			each(candidates, c => {
+				console.log(`  ${c.name} (${c.callSites.length} call site(s))`);
+			});
+			return;
 		}
 
 		const inlined = inlineFile(sourceFile, opts);
 		const updated = sourceFile.getFullText();
 		if (updated === original) {
 			console.log(`${file}: nothing to inline`);
-			continue;
+			return;
 		}
 		console.log(`${file}: inlined ${inlined.length} function(s): ${inlined.join(", ")}`);
 		if (write) {
@@ -1046,7 +1255,7 @@ async function main(): Promise<void> {
 		} else {
 			await showDiff(abs, updated);
 		}
-	}
+	});
 }
 
 if (import.meta.main) await main();

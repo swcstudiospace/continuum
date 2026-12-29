@@ -9,11 +9,13 @@ Offline: python3 hydrogen_boundaries.py --verify [FIXTURE]
 """
 
 import argparse
+import itertools
 import json
 import os
 import re
 import threading
 import unicodedata
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
@@ -78,7 +80,8 @@ def cached() -> dict:
     out = {}
     if not CACHE.exists():
         return out
-    for line in _lines():
+
+    def load(line):
         rec = json.loads(line)
         raw = rec['response']
         if rec['status'] == 200 and 'error' not in raw:
@@ -87,6 +90,8 @@ def cached() -> dict:
                                 'provider': raw['provider'], 'created': raw.get('created'), 'cost': u.get('cost') or 0}
         else:
             out[rec['text']] = {'status': rec['status'], 'error': raw.get('error')}
+
+    deque(map(load, _lines()), maxlen=0)
     return out
 
 
@@ -158,13 +163,9 @@ def _mixed_upper(piece: str) -> bool:
 
 def case_split(text: str) -> list:
     """Pre-split between a lowercase and an uppercase letter (YouTube=2, getElementById=4, McKinsey=2)."""
-    out, start = [], 0
-    for i in range(1, len(text)):
-        if unicodedata.category(text[i - 1]) == 'Ll' and unicodedata.category(text[i]) == 'Lu':
-            out.append(text[start:i])
-            start = i
-    out.append(text[start:])
-    return out
+    cuts = [i for i in range(1, len(text))
+            if unicodedata.category(text[i - 1]) == 'Ll' and unicodedata.category(text[i]) == 'Lu']
+    return [text[a:b] for a, b in zip([0, *cuts], [*cuts, len(text)])]
 
 
 @lru_cache(maxsize=1)
@@ -186,9 +187,12 @@ def _sp(case=False, specials=False):
     if case or specials:
         proto = type(proto)()
         proto.CopyFrom(_proto())
-        for p in proto.pieces:  # type 4 user-defined, 1 normal
+
+        def mark(p):  # type 4 user-defined, 1 normal
             if (specials and p.type == 4 and SPECIAL_TEXT.fullmatch(p.piece)) or (case and p.type == 1 and _mixed_upper(p.piece)):
                 p.type = 5
+
+        deque(map(mark, proto.pieces), maxlen=0)
     return sentencepiece.SentencePieceProcessor(model_proto=proto.SerializeToString())
 
 
@@ -205,16 +209,18 @@ def segments(text: str, *, crlf='runs', marker='bytes', case='split'):
     """
     parts = [MARKER if marker == 'bytes' else '', r'(?:\r\n)+' if crlf == 'runs' else '']
     pattern = '|'.join(x for x in parts if x)
-    for seg in re.split(f'({pattern})', text) if pattern else [text]:
+
+    def expand(seg):
         if not seg:
-            continue
+            return ()
         if marker == 'bytes' and seg == MARKER:
-            yield 3, None
-        elif crlf == 'runs' and seg.startswith('\r\n'):
-            yield -(-len(seg) // (2 * RUN)), None
-        else:
-            for x in case_split(seg) if case == 'split' else [seg]:
-                yield None, x
+            return ((3, None),)
+        if crlf == 'runs' and seg.startswith('\r\n'):
+            return ((-(-len(seg) // (2 * RUN)), None),)
+        return ((None, x) for x in (case_split(seg) if case == 'split' else [seg]))
+
+    split = re.split(f'({pattern})', text) if pattern else [text]
+    yield from itertools.chain.from_iterable(map(expand, split))
 
 
 def count_with(sp, text: str, **rules) -> int:
@@ -248,32 +254,39 @@ def verify(path=FIXTURE):
     """Replay the fixture offline: rule witnesses and holdout scores. Exits non-zero on any drift."""
     fx = json.loads(Path(path).read_text(encoding='utf-8'))
     rows = {r['name']: r for r in fx['rows']}
-    bad = []
-    for r in fx['rows']:
-        if r['status'] == 200 and r.get('model', MODEL) != MODEL:
-            bad.append(f'{r["name"]}: model {r["model"]}')
-    for rule in fx['rules']:
-        for w in rule['witnesses']:
-            r = rows[w['row']]
-            got = content(r) if r['status'] == 200 else f'HTTP {r["status"]}'
-            if got != w['measured']:
-                bad.append(f'{rule["id"]}/{w["row"]}: measured {got} != {w["measured"]}')
-                continue
-            if 'rule' in w:
-                pred = estimate(r['text'], **w['rule']['variant'])
-                if pred != w['rule']['predicts'] or (rule['status'] == 'verified' and pred != got):
-                    bad.append(f'{rule["id"]}/{w["row"]}: rule predicts {pred}, stored {w["rule"]["predicts"]}, measured {got}')
-            for comp in w.get('competitors', []):
-                pred = estimate(r['text'], **comp['variant']) if 'variant' in comp else comp['predicts']
-                if pred != comp['predicts'] or (rule['status'] == 'verified' and pred == got):
-                    bad.append(f'{rule["id"]}/{w["row"]}: competitor {comp["name"]} predicts {pred}, stored {comp["predicts"]}, measured {got}')
+    bad = [f'{r["name"]}: model {r["model"]}' for r in fx['rows']
+           if r['status'] == 200 and r.get('model', MODEL) != MODEL]
+
+    def check_witness(rule, w):
+        r = rows[w['row']]
+        got = content(r) if r['status'] == 200 else f'HTTP {r["status"]}'
+        if got != w['measured']:
+            bad.append(f'{rule["id"]}/{w["row"]}: measured {got} != {w["measured"]}')
+            return
+        if 'rule' in w:
+            pred = estimate(r['text'], **w['rule']['variant'])
+            if pred != w['rule']['predicts'] or (rule['status'] == 'verified' and pred != got):
+                bad.append(f'{rule["id"]}/{w["row"]}: rule predicts {pred}, stored {w["rule"]["predicts"]}, measured {got}')
+
+        def check_competitor(comp):
+            pred = estimate(r['text'], **comp['variant']) if 'variant' in comp else comp['predicts']
+            if pred != comp['predicts'] or (rule['status'] == 'verified' and pred == got):
+                bad.append(f'{rule["id"]}/{w["row"]}: competitor {comp["name"]} predicts {pred}, stored {comp["predicts"]}, measured {got}')
+
+        deque(map(check_competitor, w.get('competitors', [])), maxlen=0)
+
+    witnesses = ((rule, w) for rule in fx['rules'] for w in rule['witnesses'])
+    deque(itertools.starmap(check_witness, witnesses), maxlen=0)
     hold = [r for r in fx['rows'] if r['split'] == 'holdout' and r['status'] == 200]
-    for name, count in (('rawGemma3', gemma3), ('preprocessGemma3', lambda t: gemma3(preprocess(t))), ('estimate', estimate)):
+
+    def check_holdout(name, count):
         got = score(hold, count)
         if got != fx['holdout'][name]:
             bad.append(f'holdout {name}: {got} != {fx["holdout"][name]}')
-    for line in bad:
-        print('FAIL', line)
+
+    counters = (('rawGemma3', gemma3), ('preprocessGemma3', lambda t: gemma3(preprocess(t))), ('estimate', estimate))
+    deque(itertools.starmap(check_holdout, counters), maxlen=0)
+    deque((print('FAIL', line) for line in bad), maxlen=0)
     n = sum(len(rule['witnesses']) for rule in fx['rules'])
     print(f'{len(fx["rows"])} rows, {len(fx["rules"])} rules, {n} witnesses, holdout {len(hold)}: '
           + ('ok' if not bad else f'{len(bad)} failures'))

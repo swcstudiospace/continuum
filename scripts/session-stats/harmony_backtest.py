@@ -16,8 +16,9 @@ import json
 import re
 import sqlite3
 import sys
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
+from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
@@ -214,11 +215,8 @@ def sha16(text: str) -> str:
 
 def is_inside_fenced_block(text: str, pos: int) -> bool:
     """Best-effort Markdown fence context used to avoid doc/test false positives."""
-    in_fence = False
-    for line in text[:pos].splitlines():
-        if FENCE_RE.match(line):
-            in_fence = not in_fence
-    return in_fence
+    fences = sum(1 for line in text[:pos].splitlines() if FENCE_RE.match(line))
+    return fences % 2 == 1
 
 
 def ascii_ratio(text: str) -> float:
@@ -251,14 +249,14 @@ def marker_evidence_for(
     window16 = text[max(0, start - 16) : min(len(text), end + 16)]
     window200 = text[start : min(len(text), start + 200)]
 
-    for c in CHANNEL_WORD_RE.finditer(
-        text[max(0, start - 64) : min(len(text), end + 16)]
+    window_start = max(0, start - 64)
+    if any(
+        window_start + c.start() <= start < window_start + c.end()
+        for c in CHANNEL_WORD_RE.finditer(
+            text[window_start : min(len(text), end + 16)]
+        )
     ):
-        absolute_start = max(0, start - 64) + c.start()
-        absolute_end = max(0, start - 64) + c.end()
-        if absolute_start <= start < absolute_end:
-            ev.classes.add("C")
-            break
+        ev.classes.add("C")
 
     if GLITCH_RE.search(window16):
         ev.classes.add("G")
@@ -287,22 +285,23 @@ def detect_signals(
     signals: list[Signal] = []
     marker_evidence: list[MarkerEvidence] = []
 
-    for h in HARMONY_RE.finditer(text):
-        if respect_fences and is_inside_fenced_block(text, h.start()):
-            continue
-        signals.append(Signal("H", h.start(), h.end(), h.group(0)))
+    signals.extend(
+        Signal("H", h.start(), h.end(), h.group(0))
+        for h in HARMONY_RE.finditer(text)
+        if not (respect_fences and is_inside_fenced_block(text, h.start()))
+    )
 
-    for marker in MARKER_RE.finditer(text):
+    def visit_marker(marker: re.Match[str]) -> None:
         ev = marker_evidence_for(
             text, marker, parsed_end, respect_fences, include_nullish
         )
         if ev is None:
-            continue
+            return
         marker_evidence.append(ev)
-        if strategy == "marker":
+        if strategy == "marker" or len(ev.classes) > 1:
             signals.append(Signal(ev.label, ev.start, ev.end, text[ev.start : ev.end]))
-        elif len(ev.classes) > 1:
-            signals.append(Signal(ev.label, ev.start, ev.end, text[ev.start : ev.end]))
+
+    deque(map(visit_marker, MARKER_RE.finditer(text)), maxlen=0)
 
     if strategy == "tail":
         signals = [s for s in signals if s.cls == "H" or "T" in s.cls.split("+")]
@@ -321,18 +320,12 @@ def complete_json_end(raw: str) -> tuple[bool, int, str]:
 
 
 def line_spans(text: str) -> list[tuple[str, int, int]]:
-    out: list[tuple[str, int, int]] = []
-    pos = 0
-    for raw in text.splitlines(keepends=True):
-        start = pos
-        pos += len(raw)
-        out.append((raw.rstrip("\r\n"), start, pos))
-    if text and (text.endswith("\n") or text.endswith("\r")):
-        return out
-    if not text:
-        return []
     # splitlines(keepends=True) already includes the final unterminated line.
-    return out
+    raws = text.splitlines(keepends=True)
+    return [
+        (raw.rstrip("\r\n"), end - len(raw), end)
+        for raw, end in zip(raws, accumulate(map(len, raws)))
+    ]
 
 
 def parse_legacy_diff_boundary(text: str, *, loose_tail: bool = False) -> EditBoundary:
@@ -356,7 +349,10 @@ def parse_legacy_diff_boundary(text: str, *, loose_tail: bool = False) -> EditBo
         r"^\s*-(?P<range>[1-9][0-9]*[A-Za-z]{2}(?:\.\.[1-9][0-9]*[A-Za-z]{2})?)\s*$"
     )
 
-    for line, _start, end in line_spans(text):
+    def consume(span: tuple[str, int, int]) -> bool:
+        """Feed one line; True ends the parse."""
+        nonlocal cur, parsed_end, line_no, in_payload
+        line, _start, end = span
         line_no += 1
         if (
             loose_tail
@@ -364,23 +360,23 @@ def parse_legacy_diff_boundary(text: str, *, loose_tail: bool = False) -> EditBo
             and cur is not None
             and cur.op_count > 0
         ):
-            break
+            return True
 
         if line.startswith("---"):
             target = line[3:].strip()
             if not target:
-                break
+                return True
             cur = EditSection(target_file=target)
             sections.append(cur)
             parsed_end = end
             in_payload = False
-            continue
+            return False
 
         if cur is None:
             if not line.strip():
                 parsed_end = end
-                continue
-            break
+                return False
+            return True
 
         if line.startswith("+++") or line.startswith("@@"):
             if line.startswith("@@"):
@@ -389,7 +385,7 @@ def parse_legacy_diff_boundary(text: str, *, loose_tail: bool = False) -> EditBo
             else:
                 in_payload = False
             parsed_end = end
-            continue
+            return False
 
         dele = old_delete.match(line)
         if dele:
@@ -397,7 +393,7 @@ def parse_legacy_diff_boundary(text: str, *, loose_tail: bool = False) -> EditBo
             cur.deleted_lines += range_deleted_lines(dele.group("range"))
             parsed_end = end
             in_payload = False
-            continue
+            return False
 
         repl = old_replace.match(line)
         if repl:
@@ -408,13 +404,13 @@ def parse_legacy_diff_boundary(text: str, *, loose_tail: bool = False) -> EditBo
                 cur.payload_lines += 1
             parsed_end = end
             in_payload = True
-            continue
+            return False
 
         if line.startswith("+") and not line.startswith("+++"):
             cur.payload_lines += 1
             parsed_end = end
             in_payload = True
-            continue
+            return False
 
         if in_payload and (
             line.startswith("-") or line.startswith(" ") or line.startswith("\\")
@@ -422,18 +418,20 @@ def parse_legacy_diff_boundary(text: str, *, loose_tail: bool = False) -> EditBo
             if line.startswith("-") and not line.startswith("---"):
                 cur.deleted_lines += 1
             parsed_end = end
-            continue
+            return False
 
         if in_payload:
             cur.payload_lines += 1
             parsed_end = end
-            continue
+            return False
 
         if not line.strip():
             parsed_end = end
-            continue
+            return False
 
-        break
+        return True
+
+    any(map(consume, line_spans(text)))
 
     return EditBoundary(
         ok=parsed_end > 0 and bool(sections),
@@ -495,33 +493,37 @@ def parse_edit_boundary(text: str, *, legacy_loose_tail: bool = False) -> EditBo
     legacy_payload_blockers = {"«", "»", "≔", "§"}
     new_payload_blockers = ("¶",)
 
-    for line, _start, end in line_spans(text):
+    def consume(span: tuple[str, int, int]) -> bool:
+        """Feed one line; True ends the parse."""
+        nonlocal cur, cur_format, parsed_end, line_no
+        nonlocal needs_payload, payload_allowed, saw_required_payload, seen_content
+        line, _start, end = span
         line_no += 1
         stripped = line.strip()
 
         if not seen_content and not stripped:
             parsed_end = end
-            continue
+            return False
         seen_content = True
 
         if BEGIN_PATCH_RE.match(line):
             if needs_payload and not saw_required_payload:
-                break
+                return True
             parsed_end = end
             payload_allowed = False
-            continue
+            return False
 
         if END_PATCH_RE.match(line):
             if needs_payload and not saw_required_payload:
-                break
+                return True
             parsed_end = end
             payload_allowed = False
-            continue
+            return False
 
         header = HEADER_RE.match(line)
         if header:
             if needs_payload and not saw_required_payload:
-                break
+                return True
             if header.group("hl_new") is not None:
                 target = header.group("hl_new").strip()
                 cur_format = "new"
@@ -537,10 +539,10 @@ def parse_edit_boundary(text: str, *, legacy_loose_tail: bool = False) -> EditBo
             needs_payload = False
             payload_allowed = False
             saw_required_payload = False
-            continue
+            return False
 
         if cur is None:
-            break
+            return True
 
         if cur_format == "new":
             # New format: payload lines are anything that does not start a new
@@ -552,12 +554,12 @@ def parse_edit_boundary(text: str, *, legacy_loose_tail: bool = False) -> EditBo
                 if not NEW_INSERT_RE.match(line) and not NEW_RANGE_RE.match(line):
                     cur.payload_lines += 1
                     parsed_end = end
-                    continue
+                    return False
 
             if not stripped:
                 parsed_end = end
                 payload_allowed = False
-                continue
+                return False
 
             ins = NEW_INSERT_RE.match(line)
             if ins:
@@ -566,7 +568,7 @@ def parse_edit_boundary(text: str, *, legacy_loose_tail: bool = False) -> EditBo
                     cur.payload_lines += 1
                 parsed_end = end
                 payload_allowed = True
-                continue
+                return False
 
             rng = NEW_RANGE_RE.match(line)
             if rng:
@@ -581,9 +583,9 @@ def parse_edit_boundary(text: str, *, legacy_loose_tail: bool = False) -> EditBo
                 # `!` deletes do not accept payload; `:` replaces may carry
                 # subsequent payload lines.
                 payload_allowed = sigil == ":"
-                continue
+                return False
 
-            break
+            return True
 
         # Legacy hashline state machine (preserved verbatim for §«»≔ corpus).
         if payload_allowed and line[:1] not in legacy_payload_blockers:
@@ -591,19 +593,19 @@ def parse_edit_boundary(text: str, *, legacy_loose_tail: bool = False) -> EditBo
             parsed_end = end
             saw_required_payload = True
             needs_payload = False
-            continue
+            return False
 
         if not stripped:
             if needs_payload and not saw_required_payload:
-                break
+                return True
             parsed_end = end
             payload_allowed = False
             needs_payload = False
             saw_required_payload = False
-            continue
+            return False
 
         if needs_payload and not saw_required_payload:
-            break
+            return True
 
         ins = LEGACY_INSERT_RE.match(line)
         if ins:
@@ -612,7 +614,7 @@ def parse_edit_boundary(text: str, *, legacy_loose_tail: bool = False) -> EditBo
             payload_allowed = True
             saw_required_payload = False
             # Not complete until at least one payload line appears.
-            continue
+            return False
 
         repl = LEGACY_REPLACE_RE.match(line)
         if repl:
@@ -622,10 +624,11 @@ def parse_edit_boundary(text: str, *, legacy_loose_tail: bool = False) -> EditBo
             needs_payload = False
             payload_allowed = True
             saw_required_payload = False
-            continue
+            return False
 
-        break
+        return True
 
+    any(map(consume, line_spans(text)))
     reason = "ok" if parsed_end > 0 and sections else "no-complete-edit-prefix"
     if needs_payload and not saw_required_payload:
         reason = "insert-missing-payload"
@@ -887,37 +890,31 @@ def scan_assistant(
         WHERE {where}
         ORDER BY timestamp, session_file, seq
     """
-    out: list[TextBacktest] = []
-    for row in conn.execute(sql, params):
-        if row["text_blob"]:
-            out.append(
-                evaluate_text_row(
-                    row,
-                    "assistant_text",
-                    row["text_blob"],
-                    args.strategy,
-                    not args.no_fence_context,
-                    args.include_nullish,
-                )
-            )
-        if row["thinking_blob"]:
-            out.append(
-                evaluate_text_row(
-                    row,
-                    "assistant_thinking",
-                    row["thinking_blob"],
-                    args.strategy,
-                    not args.no_fence_context,
-                    args.include_nullish,
-                )
-            )
-    return out
+    surfaces = (
+        ("assistant_text", "text_blob"),
+        ("assistant_thinking", "thinking_blob"),
+    )
+    return [
+        evaluate_text_row(
+            row,
+            surface,
+            row[column],
+            args.strategy,
+            not args.no_fence_context,
+            args.include_nullish,
+        )
+        for row in conn.execute(sql, params)
+        for surface, column in surfaces
+        if row[column]
+    ]
 
 
 def print_counter(title: str, counter: Counter[str]) -> None:
     print(title)
-    for key, value in counter.most_common():
-        print(f"  {key:<32} {value:>6}")
+    deque(
+        (print(f"  {key:<32} {value:>6}") for key, value in counter.most_common()),
+        maxlen=0,
+    )
 
 
 def print_tool_summary(results: list[ToolBacktest]) -> None:
@@ -931,12 +928,9 @@ def print_tool_summary(results: list[ToolBacktest]) -> None:
         "\nby model/action:",
         Counter(f"{r.model or '<unknown>'}:{r.action}" for r in results),
     )
-    signal_counter: Counter[str] = Counter()
-    for r in results:
-        if r.signals:
-            signal_counter.update(r.signals)
-        else:
-            signal_counter["none"] += 1
+    signal_counter: Counter[str] = Counter(
+        signal for r in results for signal in (r.signals or ("none",))
+    )
     print_counter("\nby signal:", signal_counter)
 
     edit_results = [r for r in results if r.tool_name == "edit"]
@@ -1000,7 +994,7 @@ def print_examples(results: list[ToolBacktest], show: int) -> None:
     sanitize_examples = [
         r for r in results if r.tool_name == "edit" and r.action == "sanitize_tail"
     ]
-    for r in sanitize_examples[:show]:
+    def print_sanitized(r: ToolBacktest) -> None:
         print(
             f"\n[id={r.row_id} seq={r.seq} model={r.model} signals={signal_summary(r.signals)}]"
         )
@@ -1013,9 +1007,11 @@ def print_examples(results: list[ToolBacktest], show: int) -> None:
         print(f"last clean lines: {r.clean_preview}")
         print(f"removed preview:  {r.removed_preview}")
 
+    deque(map(print_sanitized, sanitize_examples[:show]), maxlen=0)
+
     print(f"\n=== abort_replay examples (up to {show}) ===")
     abort_examples = [r for r in results if r.action == "abort_replay"]
-    for r in abort_examples[:show]:
+    def print_aborted(r: ToolBacktest) -> None:
         print(
             f"\n[id={r.row_id} tool={r.tool_name} surface={r.surface} seq={r.seq} model={r.model} signals={signal_summary(r.signals)}]"
         )
@@ -1026,6 +1022,8 @@ def print_examples(results: list[ToolBacktest], show: int) -> None:
                 f"ops={r.edit_ops} payload={r.edit_payload_lines} files={', '.join(r.edit_files) if r.edit_files else '<none>'}"
             )
         print(f"context: {r.context_preview}")
+
+    deque(map(print_aborted, abort_examples[:show]), maxlen=0)
 
 
 def write_json_report(

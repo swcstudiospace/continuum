@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { countTokens, Encoding } from "@oh-my-pi/pi-natives";
 import { isRecord } from "@oh-my-pi/pi-utils";
+import { each, eachAsync } from "../../../../packages/continuum/src/unfold";
 
 const fixtures = path.resolve(import.meta.dir, "../../fixtures");
 const reference = path.join(fixtures, "gemini4-openrouter.json");
@@ -92,12 +93,12 @@ async function record(destination: string, probeFile = reference): Promise<void>
 	const report: Evidence = { model, endpoint, provider, rows };
 	const out = await fs.open(destination, "wx");
 	try {
-		for (const { name, text } of probes) {
+		await eachAsync(probes, async ({ name, text }) => {
 			const usage = await measure(report, text);
 			rows.push({ name, text, ...usage });
 			await Bun.write(destination, `${JSON.stringify(report, null, 2)}\n`);
 			console.log(`${name}: ${usage.prompt} prompt tokens; $${usage.cost}`);
-		}
+		});
 	} finally {
 		await out.close();
 		if (!rows.length) await fs.unlink(destination);
@@ -110,34 +111,35 @@ function compareSplits(anchor: Reading, probes: Reading[], comparisonModel: stri
 	if (anchor.comparisonPrompt === undefined) throw new Error("Missing comparison-model anchor");
 	let paired = 0;
 	let matches = 0;
-	for (const row of probes) {
-		if (row.comparisonPrompt === undefined) continue;
+	const anchorComparison = anchor.comparisonPrompt;
+	each(probes, row => {
+		if (row.comparisonPrompt === undefined) return;
 		paired++;
-		if (row.prompt - anchor.prompt === row.comparisonPrompt - anchor.comparisonPrompt) matches++;
-	}
+		if (row.prompt - anchor.prompt === row.comparisonPrompt - anchorComparison) matches++;
+	});
 	console.log(`${comparisonModel}: ${matches}/${paired} non-anchor prompt deltas match`);
 	const encodings: Record<string, Encoding> = Encoding;
 	console.log("split\tencoding\texact\tMAE\tmax under\tmax over");
-	for (const [split, rows] of groups) {
-		for (const key in encodings) {
+	groups.forEach((rows, split) => {
+		each(Object.keys(encodings), key => {
 			const encoding = encodings[key];
 			const offset = countTokens(anchor.text, encoding);
 			let exact = 0;
 			let absolute = 0;
 			let under = 0;
 			let over = 0;
-			for (const row of rows) {
+			each(rows, row => {
 				const error = countTokens(row.text, encoding) - offset - (row.prompt - anchor.prompt);
 				if (error === 0) exact++;
 				absolute += Math.abs(error);
 				under = Math.max(under, -error);
 				over = Math.max(over, error);
-			}
+			});
 			console.log(
 				[split, encoding, `${exact}/${rows.length}`, (absolute / rows.length).toFixed(2), under, over].join("\t"),
 			);
-		}
-	}
+		});
+	});
 }
 
 async function compare(file: string): Promise<void> {
@@ -169,16 +171,16 @@ async function compare(file: string): Promise<void> {
 		new Bun.CryptoHasher("sha256").update(sourceBytes).digest("hex") === source.sha256;
 	const sourceText = sameSource ? new TextDecoder().decode(sourceBytes) : undefined;
 	const encodings: Record<string, Encoding> = Encoding;
-	for (const key in encodings) {
+	each(Object.keys(encodings), key => {
 		const enc = encodings[key];
 		const offset = countTokens(anchor.text, enc);
 		let exact = 0;
 		let error = 0;
-		for (const row of holdout.rows) {
+		each(holdout.rows, row => {
 			const delta = Math.abs(countTokens(row.text, enc) - row.tokens);
 			if (delta === 0) exact++;
 			error += delta;
-		}
+		});
 		console.log(
 			[
 				enc,
@@ -190,7 +192,7 @@ async function compare(file: string): Promise<void> {
 					: countTokens(sourceText, enc) - offset - (source.promptTokens - anchor.prompt),
 			].join("\t"),
 		);
-	}
+	});
 }
 
 if (import.meta.main) {

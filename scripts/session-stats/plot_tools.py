@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import sqlite3
 import sys
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -126,11 +127,15 @@ def fetch_daily(conn: sqlite3.Connection, tools: list[str]) -> dict:
         }
         for t in tools
     }
-    for tool, bucket_ms, calls, args, results in rows:
+
+    def fill(row: tuple) -> None:
+        tool, bucket_ms, calls, args, results = row
         i = idx[bucket_ms]
         per_tool[tool]["calls"][i] = calls
         per_tool[tool]["args"][i] = args
         per_tool[tool]["results"][i] = results
+
+    deque(map(fill, rows), maxlen=0)
 
     dates = np.array(
         [datetime.fromtimestamp(d / 1000, tz=timezone.utc) for d in day_axis]
@@ -153,21 +158,29 @@ def fetch_per_call(conn: sqlite3.Connection, tools: list[str]) -> dict[str, dict
         WHERE {norm} IN ({placeholders})
     """
     by_tool: dict[str, list[tuple[int, int]]] = {t: [] for t in tools}
-    for tool, ts, total in conn.execute(sql, tuple(tools)):
+
+    def add_row(row: tuple) -> None:
+        tool, ts, total = row
         by_tool[tool].append((ts, total))
 
+    deque(map(add_row, conn.execute(sql, tuple(tools))), maxlen=0)
+
     out: dict[str, dict] = {}
-    for t, rows in by_tool.items():
+
+    def add_tool(entry: tuple) -> None:
+        t, rows = entry
         if not rows:
             out[t] = {
                 "ts": np.array([], dtype=np.int64),
                 "tok": np.array([], dtype=np.int64),
             }
-            continue
+            return
         ts = np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows))
         tok = np.fromiter((r[1] for r in rows), dtype=np.int64, count=len(rows))
         order = np.argsort(ts)
         out[t] = {"ts": ts[order], "tok": tok[order]}
+
+    deque(map(add_tool, by_tool.items()), maxlen=0)
     return out
 
 
@@ -218,10 +231,13 @@ def weekly_median(ts_ms: np.ndarray, tok: np.ndarray) -> tuple[np.ndarray, np.nd
     p50 = np.full(weeks.size, np.nan)
     order = np.searchsorted(week_idx, weeks)
     order = np.append(order, ts_ms.size)
-    for i in range(weeks.size):
+
+    def fill(i: int) -> None:
         lo, hi = order[i], order[i + 1]
         if hi > lo:
             p50[i] = np.percentile(tok[lo:hi], 50)
+
+    deque(map(fill, range(weeks.size)), maxlen=0)
     week_dates = np.array(
         [
             datetime.fromtimestamp(int(w) * WEEK_MS / 1000, tz=timezone.utc)
@@ -254,10 +270,13 @@ def panel_call_counts(
     ax: plt.Axes, daily: dict, tools: list[str], colors: dict
 ) -> None:
     dates = daily["dates"]
-    for t in tools:
+
+    def plot_tool(t: str) -> None:
         ax.plot(
             dates, smooth(daily[t]["calls"]), label=t, color=colors[t], linewidth=1.6
         )
+
+    deque(map(plot_tool, tools), maxlen=0)
     ax.set_title("Daily call count (7d MA)")
     ax.set_ylabel("calls / day")
     ax.legend(loc="upper left", frameon=False, ncol=2, fontsize=9)
@@ -268,12 +287,15 @@ def panel_mean_per_call(
     ax: plt.Axes, daily: dict, tools: list[str], colors: dict
 ) -> None:
     dates = daily["dates"]
-    for t in tools:
+
+    def plot_tool(t: str) -> None:
         totals = daily[t]["args"] + daily[t]["results"]
         calls = daily[t]["calls"].astype(float)
         with np.errstate(divide="ignore", invalid="ignore"):
             mean = np.where(calls > 0, totals / calls, np.nan)
         ax.plot(dates, smooth_nan(mean), label=t, color=colors[t], linewidth=1.6)
+
+    deque(map(plot_tool, tools), maxlen=0)
     ax.set_title("Mean tokens per call (7d MA)")
     ax.set_ylabel("tokens / call")
     ax.set_yscale("log")
@@ -284,9 +306,12 @@ def panel_mean_per_call(
 
 def panel_cumulative(ax: plt.Axes, daily: dict, tools: list[str], colors: dict) -> None:
     dates = daily["dates"]
-    for t in tools:
+
+    def plot_tool(t: str) -> None:
         totals = daily[t]["args"] + daily[t]["results"]
         ax.plot(dates, np.cumsum(totals), label=t, color=colors[t], linewidth=1.6)
+
+    deque(map(plot_tool, tools), maxlen=0)
     ax.set_title("Cumulative tokens")
     ax.set_ylabel("tokens (total)")
     ax.yaxis.set_major_formatter(plt.FuncFormatter(millions))
@@ -297,11 +322,14 @@ def panel_cumulative(ax: plt.Axes, daily: dict, tools: list[str], colors: dict) 
 def panel_weekly_median(
     ax: plt.Axes, per_call: dict, tools: list[str], colors: dict
 ) -> None:
-    for t in tools:
+
+    def plot_tool(t: str) -> None:
         w, p50 = weekly_median(per_call[t]["ts"], per_call[t]["tok"])
         if w.size == 0:
-            continue
+            return
         ax.plot(w, p50, label=t, color=colors[t], linewidth=1.7)
+
+    deque(map(plot_tool, tools), maxlen=0)
     ax.set_title("Weekly median tokens / call")
     ax.set_ylabel("tokens / call (p50)")
     ax.set_yscale("log")
@@ -320,10 +348,11 @@ def panel_histogram(
         return
     hi = max(all_tok.max(), 10)
     bins = np.logspace(0, np.log10(hi), 60)
-    for t in tools:
+
+    def plot_tool(t: str) -> None:
         tok = per_call[t]["tok"]
         if tok.size == 0:
-            continue
+            return
         p50 = int(np.percentile(tok, 50))
         p99 = int(np.percentile(tok, 99))
         ax.hist(
@@ -334,6 +363,8 @@ def panel_histogram(
             color=colors[t],
             label=f"{t} (n={tok.size:,}, p50={p50}, p99={p99})",
         )
+
+    deque(map(plot_tool, tools), maxlen=0)
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xlabel("tokens / call")
@@ -407,7 +438,8 @@ def main() -> int:
         ("per-call-median", panel_weekly_median, per_call),
         ("per-call-histogram", panel_histogram, per_call),
     )
-    for name, fn, src in panels:
+    def save_panel(panel: tuple) -> None:
+        name, fn, src = panel
         f2, ax = plt.subplots(figsize=(11, 5))
         fn(ax, src, tools, colors)
         f2.tight_layout()
@@ -416,13 +448,16 @@ def main() -> int:
         plt.close(f2)
         print(f"wrote {p}")
 
+    deque(map(save_panel, panels), maxlen=0)
+
     # Summary.
     print()
     print("totals over the window:")
     header = f"  {'tool':<14} {'calls':>9}  {'total':>14}  {'p50':>6}  {'p90':>7}  {'p99':>8}  {'max':>9}"
     print(header)
     print("  " + "-" * (len(header) - 2))
-    for t in tools:
+
+    def print_totals(t: str) -> None:
         a = int(daily[t]["args"].sum())
         r = int(daily[t]["results"].sum())
         c = int(daily[t]["calls"].sum())
@@ -437,6 +472,8 @@ def main() -> int:
         print(
             f"  {t:<14} {c:>9,}  {a + r:>14,}  {p50:>6,}  {p90:>7,}  {p99:>8,}  {mx:>9,}"
         )
+
+    deque(map(print_totals, tools), maxlen=0)
     return 0
 
 

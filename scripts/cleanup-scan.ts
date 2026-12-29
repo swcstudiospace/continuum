@@ -17,6 +17,18 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { ts } from "@ts-morph/common";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forAwait,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_PKGS = ["coding-agent", "ai", "catalog", "utils"];
 const EXCLUDE = /(-gen\/|\/vendor\/|\.d\.ts$|\.test\.ts$|__tests__\/|\/fixtures\/|\/snapshots\/)/;
@@ -50,10 +62,10 @@ interface CloneRegion {
 }
 
 const args = new Map<string, string>();
-for (const a of Bun.argv.slice(2)) {
+each(Bun.argv.slice(2), a => {
 	const m = a.match(/^--([^=]+)(?:=(.*))?$/);
 	if (m) args.set(m[1], m[2] ?? "true");
-}
+});
 const asJson = args.get("json") === "true";
 const top = Number(args.get("top") ?? 20);
 const pkgArg = args.get("pkg");
@@ -83,35 +95,41 @@ function parseFile(rel: string, pkg: string, text: string): FileInfo {
 		deepImports: 0,
 		checks: { asCasts: 0, optChain: 0, coalesce: 0, typeofNarrow: 0, isArray: 0 },
 	};
-	for (const line of info.lines) if (line.trim().length > 0) info.loc++;
+	each(info.lines, line => {
+		if (line.trim().length > 0) info.loc++;
+	});
 
 	const hasExport = (node: ts.HasModifiers): boolean =>
 		!!ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
 
-	for (const stmt of sf.statements) {
+	each(sf.statements, stmt => {
 		if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
 			if (stmt.moduleSpecifier.text.startsWith("../../..")) info.deepImports++;
-			continue;
+			return;
 		}
 		if (ts.isExportDeclaration(stmt)) {
 			const spec = stmt.moduleSpecifier;
 			if (spec && ts.isStringLiteral(spec) && spec.text.startsWith(".")) {
 				if (!stmt.exportClause) info.exportStar.push(spec.text);
 				else if (ts.isNamedExports(stmt.exportClause))
-					for (const el of stmt.exportClause.elements)
+					each(stmt.exportClause.elements, el => {
 						info.namedReexports.push({ name: el.name.text, from: spec.text });
+					});
 			} else if (!spec && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
-				for (const el of stmt.exportClause.elements) info.exportedNames.push(el.name.text);
+				each(stmt.exportClause.elements, el => {
+					info.exportedNames.push(el.name.text);
+				});
 			}
-			continue;
+			return;
 		}
 		if (ts.isClassDeclaration(stmt)) {
 			let methods = 0;
-			for (const m of stmt.members)
+			each(stmt.members, m => {
 				if (ts.isMethodDeclaration(m) || ts.isGetAccessor(m) || ts.isSetAccessor(m)) methods++;
+			});
 			info.classes.push({ name: stmt.name?.text ?? "<anon>", methods });
 			if (stmt.name && hasExport(stmt)) info.exportedNames.push(stmt.name.text);
-			continue;
+			return;
 		}
 		if (
 			(ts.isFunctionDeclaration(stmt) ||
@@ -124,13 +142,14 @@ function parseFile(rel: string, pkg: string, text: string): FileInfo {
 			ts.isIdentifier(stmt.name)
 		) {
 			info.exportedNames.push(stmt.name.text);
-			continue;
+			return;
 		}
 		if (ts.isVariableStatement(stmt) && hasExport(stmt)) {
-			for (const decl of stmt.declarationList.declarations)
+			each(stmt.declarationList.declarations, decl => {
 				if (ts.isIdentifier(decl.name)) info.exportedNames.push(decl.name.text);
+			});
 		}
-	}
+	});
 
 	const t = text;
 	info.checks.asCasts = (t.match(/\sas\s+(any|unknown|[A-Z][\w.]*)/g) ?? []).length;
@@ -145,30 +164,59 @@ function parseFile(rel: string, pkg: string, text: string): FileInfo {
 function significantLines(info: FileInfo): [string, number][] {
 	const out: [string, number][] = [];
 	let inBlock = false;
-	for (let i = 0; i < info.lines.length; i++) {
-		let line = info.lines[i];
-		if (inBlock) {
-			const end = line.indexOf("*/");
-			if (end === -1) continue;
-			line = line.slice(end + 2);
-			inBlock = false;
-		}
-		const blockStart = line.indexOf("/*");
-		if (blockStart !== -1 && !line.includes("*/", blockStart)) {
-			line = line.slice(0, blockStart);
-			inBlock = true;
-		}
-		line = line
-			.replace(/(^|\s)\/\/.*$/, "$1")
-			.trim()
-			.replace(/`(?:[^`\\]|\\.)*`/g, '"S"')
-			.replace(/"(?:[^"\\]|\\.)*"/g, '"S"')
-			.replace(/'(?:[^'\\]|\\.)*'/g, '"S"')
-			.replace(/\b\d[\d._]*\b/g, "0")
-			.replace(/\s+/g, " ");
-		if (line.length < 6) continue;
-		if (/^(import\b|export \{[^}]*\} from|export \* from)/.test(line)) continue;
-		out.push([line, i + 1]);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < info.lines.length)) return BREAK;
+			let line = info.lines[i];
+			if (inBlock) {
+				const end = line.indexOf("*/");
+				if (end === -1) {
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+				line = line.slice(end + 2);
+				inBlock = false;
+			}
+			const blockStart = line.indexOf("/*");
+			if (blockStart !== -1 && !line.includes("*/", blockStart)) {
+				line = line.slice(0, blockStart);
+				inBlock = true;
+			}
+			line = line
+				.replace(/(^|\s)\/\/.*$/, "$1")
+				.trim()
+				.replace(/`(?:[^`\\]|\\.)*`/g, '"S"')
+				.replace(/"(?:[^"\\]|\\.)*"/g, '"S"')
+				.replace(/'(?:[^'\\]|\\.)*'/g, '"S"')
+				.replace(/\b\d[\d._]*\b/g, "0")
+				.replace(/\s+/g, " ");
+			if (line.length < 6) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			if (/^(import\b|export \{[^}]*\} from|export \* from)/.test(line)) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			out.push([line, i + 1]);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return out;
 }
@@ -195,36 +243,60 @@ function detectClones(files: FileInfo[]): { regions: CloneRegion[]; sigLines: nu
 	const sig = files.map(significantLines);
 	const byHash = new Map<number | bigint, number[]>(); // encoded position = fileIdx * 2^24 + windowIdx
 	const POS = 1 << 24;
-	for (let f = 0; f < files.length; f++) {
-		const s = sig[f];
-		for (let i = 0; i + CLONE_WINDOW <= s.length; i++) {
-			const h = Bun.hash(
-				s
-					.slice(i, i + CLONE_WINDOW)
-					.map(x => x[0])
-					.join("\n"),
-			);
-			let list = byHash.get(h);
-			if (!list) {
-				list = [];
-				byHash.set(h, list);
+	{
+		let cursor2 = 0;
+		const spin3 = (f: number, budget2: number): Break | undefined => {
+			if (!(f < files.length)) return BREAK;
+			const s = sig[f];
+			{
+				let cursor3 = 0;
+				const spin2 = (i: number, budget3: number): Break | undefined => {
+					if (!(i + CLONE_WINDOW <= s.length)) return BREAK;
+					const h = Bun.hash(
+						s
+							.slice(i, i + CLONE_WINDOW)
+							.map(x => x[0])
+							.join("\n"),
+					);
+					let list = byHash.get(h);
+					if (!list) {
+						list = [];
+						byHash.set(h, list);
+					}
+					list.push(f * POS + i);
+
+					if (budget3 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget3 - 1);
+				};
+				unfold(() => spin2(cursor3, 64));
 			}
-			list.push(f * POS + i);
-		}
+
+			if (budget2 === 0) {
+				cursor2 = f + 1;
+				return;
+			}
+			return spin3(f + 1, budget2 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	const uf = new UnionFind();
 	const matched = new Set<number>();
-	for (const list of byHash.values()) {
-		if (list.length < 2) continue;
-		for (const pos of list) {
+	each(byHash.values(), list => {
+		if (list.length < 2) return;
+		each(list, pos => {
 			matched.add(pos);
 			uf.union(list[0], pos);
-		}
-	}
-	for (const pos of matched) if (matched.has(pos + 1)) uf.union(pos, pos + 1);
+		});
+	});
+	each(matched, pos => {
+		if (matched.has(pos + 1)) uf.union(pos, pos + 1);
+	});
 
 	const clusters = new Map<number, number[]>();
-	for (const pos of matched) {
+	each(matched, pos => {
 		const root = uf.find(pos);
 		let list = clusters.get(root);
 		if (!list) {
@@ -232,13 +304,13 @@ function detectClones(files: FileInfo[]): { regions: CloneRegion[]; sigLines: nu
 			clusters.set(root, list);
 		}
 		list.push(pos);
-	}
+	});
 
 	const results: { regions: CloneRegion[]; sigLines: number }[] = [];
-	for (const positions of clusters.values()) {
+	each(clusters.values(), positions => {
 		// Merge window positions into per-file line intervals.
 		const perFile = new Map<number, number[]>();
-		for (const pos of positions) {
+		each(positions, pos => {
 			const f = Math.floor(pos / POS);
 			let list = perFile.get(f);
 			if (!list) {
@@ -246,10 +318,10 @@ function detectClones(files: FileInfo[]): { regions: CloneRegion[]; sigLines: nu
 				perFile.set(f, list);
 			}
 			list.push(pos % POS);
-		}
+		});
 		const regions: CloneRegion[] = [];
 		let sigLines = 0;
-		for (const [f, idxs] of perFile) {
+		each(perFile, ([f, idxs]) => {
 			idxs.sort((a, b) => a - b);
 			let start = idxs[0];
 			let prev = idxs[0];
@@ -258,27 +330,44 @@ function detectClones(files: FileInfo[]): { regions: CloneRegion[]; sigLines: nu
 				regions.push({ rel: files[f].rel, startLine: s[start][1], endLine: s[endIdx + CLONE_WINDOW - 1][1] });
 				sigLines += endIdx + CLONE_WINDOW - start;
 			};
-			for (let k = 1; k < idxs.length; k++) {
-				if (idxs[k] > prev + CLONE_WINDOW) {
-					flush(prev);
-					start = idxs[k];
-				}
-				prev = idxs[k];
+			{
+				let cursor4 = 1;
+				const spin4 = (k: number, budget4: number): Break | undefined => {
+					if (!(k < idxs.length)) return BREAK;
+					if (idxs[k] > prev + CLONE_WINDOW) {
+						flush(prev);
+						start = idxs[k];
+					}
+					prev = idxs[k];
+
+					if (budget4 === 0) {
+						cursor4 = k + 1;
+						return;
+					}
+					return spin4(k + 1, budget4 - 1);
+				};
+				unfold(() => spin4(cursor4, 64));
 			}
 			flush(prev);
-		}
-		if (regions.length < 2) continue;
+		});
+		if (regions.length < 2) return;
 		results.push({ regions, sigLines });
-	}
+	});
 	return results.sort((a, b) => b.sigLines - a.sigLines);
 }
 
 /** Resolve a relative re-export specifier to a repo-relative .ts path. */
 function resolveSpecifier(fromRel: string, spec: string, known: Set<string>): string | null {
 	const base = path.join(path.dirname(fromRel), spec);
-	for (const cand of [base, `${base}.ts`, path.join(base, "index.ts")]) {
-		const norm = cand.replaceAll("\\", "/");
-		if (known.has(norm)) return norm;
+	{
+		const walked = first(
+			[base, `${base}.ts`, path.join(base, "index.ts")],
+			(cand): Returned<string | null> | undefined => {
+				const norm = cand.replaceAll("\\", "/");
+				if (known.has(norm)) return returning(norm);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return null;
 }
@@ -291,48 +380,62 @@ function resolveSpecifier(fromRel: string, spec: string, known: Set<string>): st
 async function computePublicSurface(pkgs: string[], byRel: Map<string, FileInfo>) {
 	const barrelFiles = new Set<string>();
 	const barrelNames = new Map<string, Set<string>>(); // file → names made public via named re-export
-	for (const pkg of pkgs) {
+	await eachAsync(pkgs, async pkg => {
 		let exportsMap: Record<string, unknown>;
 		try {
 			const pkgJson: { exports?: Record<string, unknown> } = await Bun.file(`packages/${pkg}/package.json`).json();
 			exportsMap = pkgJson.exports ?? {};
 		} catch {
-			continue;
+			return;
 		}
 		const queue: string[] = [];
-		for (const key in exportsMap) {
-			if (key.includes("*")) continue;
+		each(forInKeys(exportsMap), key => {
+			if (key.includes("*")) return;
 			const value = exportsMap[key];
 			let target: string | undefined;
 			if (typeof value === "string") target = value;
 			else if (value && typeof value === "object" && "import" in value && typeof value.import === "string")
 				target = value.import;
-			if (!target?.endsWith(".ts")) continue;
+			if (!target?.endsWith(".ts")) return;
 			const rel = path.join("packages", pkg, target).replaceAll("\\", "/");
 			if (byRel.has(rel)) queue.push(rel);
-		}
+		});
 		const known = new Set(byRel.keys());
-		for (let rel = queue.pop(); rel !== undefined; rel = queue.pop()) {
-			if (barrelFiles.has(rel)) continue;
-			barrelFiles.add(rel);
-			const info = byRel.get(rel);
-			if (!info) continue;
-			for (const spec of info.exportStar) {
-				const target = resolveSpecifier(rel, spec, known);
-				if (target) queue.push(target);
-			}
-			for (const re of info.namedReexports) {
-				const target = resolveSpecifier(rel, re.from, known);
-				if (!target) continue;
-				let names = barrelNames.get(target);
-				if (!names) {
-					names = new Set();
-					barrelNames.set(target, names);
+		{
+			let rel = queue.pop();
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(rel !== undefined)) return BREAK;
+				if (barrelFiles.has(rel)) {
+					rel = queue.pop();
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
 				}
-				names.add(re.name);
-			}
+				barrelFiles.add(rel);
+				const info = byRel.get(rel);
+				if (!info) {
+					rel = queue.pop();
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
+				each(info.exportStar, spec => {
+					const target = resolveSpecifier(rel!, spec, known);
+					if (target) queue.push(target);
+				});
+				each(info.namedReexports, re => {
+					const target = resolveSpecifier(rel!, re.from, known);
+					if (!target) return;
+					let names = barrelNames.get(target);
+					if (!names) {
+						names = new Set();
+						barrelNames.set(target, names);
+					}
+					names.add(re.name);
+				});
+
+				rel = queue.pop();
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
-	}
+	});
 	return { barrelFiles, barrelNames };
 }
 
@@ -346,22 +449,22 @@ async function main() {
 	const corpusIdents = new Map<string, Set<string>>(); // identifier → referencing rel paths
 	const glob = new Bun.Glob("**/*.ts");
 	const corpusRoots = ["packages", "scripts"];
-	for (const root of corpusRoots) {
-		for await (const p of glob.scan({ cwd: root, onlyFiles: true })) {
+	await eachAsync(corpusRoots, async root => {
+		await forAwait(glob.scan({ cwd: root, onlyFiles: true }), async p => {
 			const rel = `${root}/${p}`.replaceAll("\\", "/");
-			if (rel.includes("node_modules/") || /(-gen\/|\/vendor\/)/.test(rel)) continue;
+			if (rel.includes("node_modules/") || /(-gen\/|\/vendor\/)/.test(rel)) return;
 			const text = await Bun.file(rel).text();
 			const isTest = /(\.test\.ts$|__tests__\/)/.test(rel);
-			for (const m of text.matchAll(/[A-Za-z_$][A-Za-z0-9_$]*/g)) {
+			each(text.matchAll(/[A-Za-z_$][A-Za-z0-9_$]*/g), m => {
 				const name = m[0];
-				if (name.length < 3) continue;
+				if (name.length < 3) return;
 				let set = corpusIdents.get(name);
 				if (!set) {
 					set = new Set();
 					corpusIdents.set(name, set);
 				}
 				set.add(isTest ? `test:${rel}` : rel);
-			}
+			});
 			const inScope = !EXCLUDE.test(rel) && pkgs.some(pkg => rel.startsWith(`packages/${pkg}/src/`));
 			if (inScope) {
 				const pkg = rel.split("/")[1];
@@ -369,8 +472,8 @@ async function main() {
 				scanFiles.push(info);
 				byRel.set(rel, info);
 			}
-		}
-	}
+		});
+	});
 
 	const { barrelFiles, barrelNames } = await computePublicSurface(pkgs, byRel);
 
@@ -414,21 +517,21 @@ async function main() {
 		tier: "barrel-public" | "wildcard-only";
 		testOnly: boolean;
 	}[] = [];
-	for (const f of scanFiles) {
+	each(scanFiles, f => {
 		const publicNames = barrelNames.get(f.rel);
-		for (const name of f.exportedNames) {
+		each(f.exportedNames, name => {
 			const refs = corpusIdents.get(name);
-			if (!refs) continue;
+			if (!refs) return;
 			const others = [...refs].filter(r => r !== f.rel && r !== `test:${f.rel}`);
-			if (others.some(r => !r.startsWith("test:"))) continue;
+			if (others.some(r => !r.startsWith("test:"))) return;
 			deadExports.push({
 				file: f.rel,
 				name,
 				tier: barrelFiles.has(f.rel) || publicNames?.has(name) ? "barrel-public" : "wildcard-only",
 				testOnly: others.length > 0,
 			});
-		}
-	}
+		});
+	});
 	deadExports.sort((a, b) => a.file.localeCompare(b.file) || a.name.localeCompare(b.name));
 
 	// Deep imports.
@@ -458,34 +561,42 @@ async function main() {
 	const lines: string[] = [];
 	lines.push(`# cleanup-scan — packages: ${pkgs.join(", ")} (${scanFiles.length} files)`);
 	lines.push("\n## God-object candidates (LOC ≥ 800, ranked by size × structure)");
-	for (const g of godObjects) {
+	each(godObjects, g => {
 		const cls = g.classes.map(c => `${c.name}:${c.methods}m`).join(" ");
 		lines.push(
 			`- ${g.file} — ${g.loc} loc, ${g.exports} exports, ${g.topLevelStatements} top-level stmts${cls ? `, big classes: ${cls}` : ""}`,
 		);
-	}
+	});
 	lines.push("\n## Clone clusters (normalized, ≥2 regions; savings ≈ dup lines × (regions−1))");
-	for (const c of clones) {
+	each(clones, c => {
 		lines.push(`- ~${c.duplicatedSigLines} dup lines across ${c.regions.length} regions:`);
-		for (const r of c.regions.slice(0, 6)) lines.push(`    ${r}`);
+		each(c.regions.slice(0, 6), r => {
+			lines.push(`    ${r}`);
+		});
 		if (c.regions.length > 6) lines.push(`    … ${c.regions.length - 6} more`);
-	}
+	});
 	lines.push("\n## Junk drawers (domain-less names; sanctioned central utils are fine — judge contents)");
-	for (const j of junkDrawers) lines.push(`- ${j.file} — ${j.loc} loc, ${j.exports} exports`);
+	each(junkDrawers, j => {
+		lines.push(`- ${j.file} — ${j.loc} loc, ${j.exports} exports`);
+	});
 	lines.push(
 		"\n## Dead-export candidates (zero non-test refs in repo — CANDIDATES ONLY, prove with lsp + barrel trace)",
 	);
 	lines.push("   barrel-public = re-exported via explicit entry point: PROTECTED, do not delete.");
 	lines.push("   wildcard-only = deep-importable only: deletable if lsp references confirms.");
-	for (const d of deadExports)
+	each(deadExports, d => {
 		lines.push(`- [${d.tier}]${d.testOnly ? "[test-only-refs]" : ""} ${d.file} → ${d.name}`);
+	});
 	lines.push("\n## Deep relative imports (../../.. — module likely lives in the wrong place)");
-	for (const d of deepImports) lines.push(`- ${d.file} — ${d.count} imports`);
+	each(deepImports, d => {
+		lines.push(`- ${d.file} — ${d.count} imports`);
+	});
 	lines.push("\n## Defensive-check density (as-casts + ?. + ?? + typeof-narrow + isArray per 100 loc)");
-	for (const c of checkDensity)
+	each(checkDensity, c => {
 		lines.push(
 			`- ${c.file} — ${c.per100}/100loc (as:${c.asCasts} ?.:${c.optChain} ??:${c.coalesce} typeof:${c.typeofNarrow} isArr:${c.isArray}, ${c.loc} loc)`,
 		);
+	});
 	console.log(lines.join("\n"));
 }
 

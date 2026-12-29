@@ -45,6 +45,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { detectHostMusl, resolveLocalHostAddon } from "./host-detect";
 import { hasVersionStampSlot, nativesPackageVersion, stampNativeVersion } from "./stamp-native-version";
+import { type Break, BREAK, each, eachAsync, forAwait, iterateAsync, unfold } from "../packages/continuum/src/unfold";
 
 const repoRoot = path.join(import.meta.dir, "..");
 
@@ -105,7 +106,7 @@ export function hostTargetName(host: HostInfo): string {
 /** Expand pseudo-targets and map names to //:natives-* labels (deduplicated). */
 export function resolveTargetLabels(names: string[], host: HostInfo): string[] {
 	const labels: string[] = [];
-	for (const name of names) {
+	each(names, name => {
 		const resolved = name === "host" ? hostTargetName(host) : name;
 		if (!(resolved in AGGREGATE_TARGETS) && !(resolved in ADDON_OUTPUTS)) {
 			const known = [...Object.keys(ADDON_OUTPUTS), ...Object.keys(AGGREGATE_TARGETS), "host"].join(", ");
@@ -113,20 +114,20 @@ export function resolveTargetLabels(names: string[], host: HostInfo): string[] {
 		}
 		const label = `//:natives-${resolved}`;
 		if (!labels.includes(label)) labels.push(label);
-	}
+	});
 	return labels;
 }
 
 /** Addon targets a request expands to: pseudo-target `host` and aggregates resolved, deduplicated. */
 export function resolveTargetMembers(names: string[], host: HostInfo): string[] {
 	const members: string[] = [];
-	for (const name of names) {
+	each(names, name => {
 		const resolved = name === "host" ? hostTargetName(host) : name;
-		for (const member of AGGREGATE_TARGETS[resolved] ?? [resolved]) {
+		each(AGGREGATE_TARGETS[resolved] ?? [resolved], member => {
 			if (!(member in ADDON_OUTPUTS)) throw new Error(`Unknown native target "${name}"`);
 			if (!members.includes(member)) members.push(member);
-		}
-	}
+		});
+	});
 	return members;
 }
 
@@ -163,11 +164,11 @@ export function hostProbeFilename(names: string[], host: HostInfo): string | nul
 /** Parse `bazel cquery --output=files` stdout into deduplicated .node paths. */
 export function parseBazelFilesOutput(output: string): string[] {
 	const files: string[] = [];
-	for (const line of output.split("\n")) {
+	each(output.split("\n"), line => {
 		const trimmed = line.trim();
-		if (!trimmed.endsWith(".node")) continue;
+		if (!trimmed.endsWith(".node")) return;
 		if (!files.includes(trimmed)) files.push(trimmed);
-	}
+	});
 	return files;
 }
 
@@ -185,26 +186,37 @@ export function parseCliArgs(argv: string[]): CliOptions {
 	let dest: string | null = null;
 	let source: string | null = null;
 	const bazelArgs: string[] = [];
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
-		if (arg === "--") {
-			bazelArgs.push(...argv.slice(i + 1));
-			break;
-		}
-		if (arg === "--dest" || arg === "--source") {
-			const value = argv[++i];
-			if (!value) throw new Error(`${arg} requires a directory argument`);
-			if (arg === "--dest") {
-				dest = value;
-			} else {
-				source = value;
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i];
+			if (arg === "--") {
+				bazelArgs.push(...argv.slice(i + 1));
+				return BREAK;
 			}
-			continue;
-		}
-		if (arg.startsWith("-")) {
-			throw new Error(`Unknown flag ${arg} (extra bazel args go after \`--\`)`);
-		}
-		targets.push(arg);
+			if (arg === "--dest" || arg === "--source") {
+				const value = argv[++i];
+				if (!value) throw new Error(`${arg} requires a directory argument`);
+				if (arg === "--dest") {
+					dest = value;
+				} else {
+					source = value;
+				}
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (arg.startsWith("-")) {
+				throw new Error(`Unknown flag ${arg} (extra bazel args go after \`--\`)`);
+			}
+			targets.push(arg);
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (targets.length === 0) {
 		throw new Error(
@@ -233,14 +245,14 @@ async function runBazel(
 	const decoder = new TextDecoder();
 	let tail = "";
 	const pumpStderr = (async () => {
-		for await (const chunk of proc.stderr) {
+		await forAwait(proc.stderr, async chunk => {
 			const text = decoder.decode(chunk, { stream: true });
 			process.stderr.write(text);
 			tail = (tail + text)
 				.split("\n")
 				.slice(-STDERR_TAIL_LINES - 1)
 				.join("\n");
-		}
+		});
 	})();
 	const stdoutText = stdout === "pipe" ? await new Response(proc.stdout as ReadableStream).text() : "";
 	const exitCode = await proc.exited;
@@ -393,35 +405,62 @@ export async function elfDynamic(file: string): Promise<ElfDynamic | null> {
 			};
 		};
 		const image: ElfDynamic = { needed: [], exports: [] };
-		for (let index = 0; index < shnum; index++) {
-			const table = section(index);
-			if (table.type !== SHT_DYNAMIC && table.type !== SHT_DYNSYM) continue;
-			const strings = section(table.link);
-			const [entries, names] = await Promise.all([
-				read(table.offset, table.size),
-				read(strings.offset, strings.size),
-			]);
-			const name = (start: number) => names.toString("latin1", start, names.indexOf(0, start));
-			if (table.type === SHT_DYNAMIC) {
-				for (let at = 0; at + 16 <= entries.length; at += 16) {
-					const tag = entries.readBigUInt64LE(at);
-					if (tag === DT_NULL) break;
-					if (tag === DT_NEEDED) image.needed.push(name(Number(entries.readBigUInt64LE(at + 8))));
+		await iterateAsync(
+			0 as number,
+			index => index < shnum,
+			index => index + 1,
+			async (index: number) => {
+				const table = section(index);
+				if (table.type !== SHT_DYNAMIC && table.type !== SHT_DYNSYM) return;
+				const strings = section(table.link);
+				const [entries, names] = await Promise.all([
+					read(table.offset, table.size),
+					read(strings.offset, strings.size),
+				]);
+				const name = (start: number) => names.toString("latin1", start, names.indexOf(0, start));
+				if (table.type === SHT_DYNAMIC) {
+					{
+						let cursor = 0;
+						const spin2 = (at: number, budget2: number): Break | undefined => {
+							if (!(at + 16 <= entries.length)) return BREAK;
+							const tag = entries.readBigUInt64LE(at);
+							if (tag === DT_NULL) return BREAK;
+							if (tag === DT_NEEDED) image.needed.push(name(Number(entries.readBigUInt64LE(at + 8))));
+
+							if (budget2 === 0) {
+								cursor = at + 16;
+								return;
+							}
+							return spin2(at + 16, budget2 - 1);
+						};
+						unfold(() => spin2(cursor, 64));
+					}
+					return;
 				}
-				continue;
-			}
-			// Elf64_Sym entries after the null one: st_name, st_info, st_other, st_shndx, …
-			for (let at = 24; at + 24 <= entries.length; at += 24) {
-				const visibility = entries.readUInt8(at + 5) & 3;
-				if (
-					entries.readUInt16LE(at + 6) !== 0 &&
-					entries.readUInt8(at + 4) >> 4 !== STB_LOCAL &&
-					(visibility === STV_DEFAULT || visibility === STV_PROTECTED)
-				) {
-					image.exports.push(name(entries.readUInt32LE(at)));
+				// Elf64_Sym entries after the null one: st_name, st_info, st_other, st_shndx, …
+				{
+					let cursor2 = 24;
+					const spin3 = (at: number, budget3: number): Break | undefined => {
+						if (!(at + 24 <= entries.length)) return BREAK;
+						const visibility = entries.readUInt8(at + 5) & 3;
+						if (
+							entries.readUInt16LE(at + 6) !== 0 &&
+							entries.readUInt8(at + 4) >> 4 !== STB_LOCAL &&
+							(visibility === STV_DEFAULT || visibility === STV_PROTECTED)
+						) {
+							image.exports.push(name(entries.readUInt32LE(at)));
+						}
+
+						if (budget3 === 0) {
+							cursor2 = at + 24;
+							return;
+						}
+						return spin3(at + 24, budget3 - 1);
+					};
+					unfold(() => spin3(cursor2, 64));
 				}
-			}
-		}
+			},
+		);
 		return image;
 	} finally {
 		await handle.close();
@@ -568,7 +607,7 @@ async function main(): Promise<void> {
 	}
 
 	const seen = new Map<string, string>();
-	for (const output of outputs) {
+	each(outputs, output => {
 		const base = path.basename(output);
 		const prior = seen.get(base);
 		if (prior) {
@@ -581,11 +620,11 @@ async function main(): Promise<void> {
 			process.exit(1);
 		}
 		seen.set(base, output);
-	}
+	});
 	await fs.mkdir(destDir, { recursive: true });
 	const probeFilename = hostProbeFilename(options.targets, host);
 	const version = await nativesPackageVersion();
-	for (const output of outputs) {
+	await eachAsync(outputs, async output => {
 		const absolute = path.isAbsolute(output) ? output : path.join(repoRoot, output);
 		const destPath = path.join(destDir, path.basename(output));
 		const stamped = await installAddon(absolute, destPath, version, options.source !== undefined);
@@ -598,7 +637,7 @@ async function main(): Promise<void> {
 		if (probeFilename && path.basename(output) === probeFilename) {
 			await verifyHostAddonLoads(destPath, undefined, stamped ? version : undefined);
 		}
-	}
+	});
 }
 
 if (import.meta.main) {

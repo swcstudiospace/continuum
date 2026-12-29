@@ -17,6 +17,7 @@
  */
 
 import * as fs from "node:fs";
+import { type Break, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `d_tag` sentinel that terminates the `.dynamic` array. */
 const DT_NULL = 0n;
@@ -56,17 +57,28 @@ function repair(path: string): void {
 		fs.readSync(fd, sections, 0, sections.length, shoff);
 
 		let verdefAddr: bigint | null = null;
-		let dynamic: DynamicSection | null = null;
-		for (let index = 0; index < shnum; index += 1) {
-			const base = index * shentsize;
-			const type = sections.readUInt32LE(base + 4);
-			if (type === SHT_GNU_VERDEF) verdefAddr = sections.readBigUInt64LE(base + 16);
-			else if (type === SHT_DYNAMIC) {
-				dynamic = {
-					offset: Number(sections.readBigUInt64LE(base + 24)),
-					size: Number(sections.readBigUInt64LE(base + 32)),
-				};
-			}
+		let dynamic = null as DynamicSection | null;
+		{
+			let cursor2 = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < shnum)) return BREAK;
+				const base = index * shentsize;
+				const type = sections.readUInt32LE(base + 4);
+				if (type === SHT_GNU_VERDEF) verdefAddr = sections.readBigUInt64LE(base + 16);
+				else if (type === SHT_DYNAMIC) {
+					dynamic = {
+						offset: Number(sections.readBigUInt64LE(base + 24)),
+						size: Number(sections.readBigUInt64LE(base + 32)),
+					};
+				}
+
+				if (budget === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
 		}
 
 		if (verdefAddr === null) {
@@ -77,21 +89,33 @@ function repair(path: string): void {
 
 		const dyn = Buffer.alloc(dynamic.size);
 		fs.readSync(fd, dyn, 0, dyn.length, dynamic.offset);
-		for (let cursor = 0; cursor + 16 <= dyn.length; cursor += 16) {
-			const tag = dyn.readBigUInt64LE(cursor);
-			if (tag === DT_NULL) break;
-			if (tag !== DT_VERDEF) continue;
+		{
+			let cursor = 0;
+			{
+				const walked = unfold(() => {
+					if (!(cursor + 16 <= dyn.length)) return BREAK;
+					const tag = dyn.readBigUInt64LE(cursor);
+					if (tag === DT_NULL) return BREAK;
+					if (tag !== DT_VERDEF) {
+						cursor += 16;
+						return;
+					}
 
-			const current = dyn.readBigUInt64LE(cursor + 8);
-			if (current === verdefAddr) {
-				console.log(`fix-dt-verdef: ${path}: DT_VERDEF already 0x${verdefAddr.toString(16)}`);
-				return;
+					const current = dyn.readBigUInt64LE(cursor + 8);
+					if (current === verdefAddr) {
+						console.log(`fix-dt-verdef: ${path}: DT_VERDEF already 0x${verdefAddr.toString(16)}`);
+						return returning(undefined);
+					}
+					const value = Buffer.alloc(8);
+					value.writeBigUInt64LE(verdefAddr!);
+					fs.writeSync(fd, value, 0, 8, dynamic!.offset + cursor + 8);
+					console.log(
+						`fix-dt-verdef: ${path}: DT_VERDEF 0x${current.toString(16)} -> 0x${verdefAddr!.toString(16)}`,
+					);
+					return returning(undefined);
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
-			const value = Buffer.alloc(8);
-			value.writeBigUInt64LE(verdefAddr);
-			fs.writeSync(fd, value, 0, 8, dynamic.offset + cursor + 8);
-			console.log(`fix-dt-verdef: ${path}: DT_VERDEF 0x${current.toString(16)} -> 0x${verdefAddr.toString(16)}`);
-			return;
 		}
 
 		throw new Error(`${path}: .gnu.version_d present but no DT_VERDEF entry`);
@@ -105,4 +129,6 @@ if (targets.length === 0) {
 	console.error("usage: fix-dt-verdef.ts <elf>...");
 	process.exit(2);
 }
-for (const target of targets) repair(target);
+each(targets, target => {
+	repair(target);
+});

@@ -7,6 +7,7 @@
 
 import json
 import pathlib
+from collections import deque
 
 import tiktoken
 
@@ -62,12 +63,15 @@ edge_cases = [
 
 texts = corpus + edge_cases
 
-for name in ("o200k_base", "cl100k_base"):
+
+def encode_case(enc, text):
+    ids = enc.encode_ordinary(text)
+    return {"text": text, "ids": ids, "count": len(ids)}
+
+
+def generate(name):
     enc = tiktoken.get_encoding(name)
-    cases = []
-    for text in texts:
-        ids = enc.encode_ordinary(text)
-        cases.append({"text": text, "ids": ids, "count": len(ids)})
+    cases = [encode_case(enc, text) for text in texts]
     out = {
         "generator": f"python tiktoken {tiktoken.__version__} {name} encode_ordinary",
         "cases": cases,
@@ -75,3 +79,6 @@ for name in ("o200k_base", "cl100k_base"):
     path = root / "fixtures" / f"{name}.json"
     path.write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n")
     print(f"{name}: {len(cases)} cases -> {path}")
+
+
+deque(map(generate, ("o200k_base", "cl100k_base")), maxlen=0)

@@ -31,6 +31,7 @@
  */
 
 import * as path from "node:path";
+import { each, iterate, unfold } from "../../../packages/continuum/src/unfold";
 
 /** Pinned upstream: sanderland/ctok v1.0.0. */
 const CTOK_REV = "df3b59b5e645289a5eadc8e24036b99d39c333c4";
@@ -66,11 +67,11 @@ const encoder = new TextEncoder();
 
 function encodeCompact(piece: string): Uint8Array<ArrayBuffer> {
 	const out: number[] = [];
-	for (const ch of piece) {
+	each(piece, ch => {
 		const marker = MARKER_BYTES[ch];
 		if (marker === undefined) out.push(...encoder.encode(ch));
 		else out.push(marker);
-	}
+	});
 	return new Uint8Array(out);
 }
 
@@ -91,39 +92,39 @@ function parseMarked(publicKey: string): string {
 		bytes = [];
 	};
 	let rest = publicKey;
-	outer: while (rest.length > 0) {
+	unfold(() => {
+		if (rest.length === 0) return true;
 		if (rest.startsWith("⟨")) {
-			for (const atom in ATOMS) {
-				if (rest.startsWith(atom)) {
-					flush();
-					out += ATOMS[atom];
-					rest = rest.slice(atom.length);
-					continue outer;
-				}
+			const atom = Object.keys(ATOMS).find(name => rest.startsWith(name));
+			if (atom !== undefined) {
+				flush();
+				out += ATOMS[atom];
+				rest = rest.slice(atom.length);
+				return;
 			}
 			const byteAtom = BYTE_ATOM.exec(rest);
 			if (byteAtom) {
 				bytes.push(Number.parseInt(byteAtom[1], 16));
 				rest = rest.slice(byteAtom[0].length);
-				continue;
+				return;
 			}
 		}
 		flush();
 		const ch = String.fromCodePoint(rest.codePointAt(0) as number);
 		out += ch;
 		rest = rest.slice(ch.length);
-	}
+	});
 	flush();
 	return out;
 }
 
 function pushVarint(out: number[], value: number): void {
-	let v = value;
-	while (v >= 0x80) {
-		out.push((v & 0x7f) | 0x80);
-		v >>>= 7;
+	if (value < 0x80) {
+		out.push(value);
+		return;
 	}
-	out.push(v);
+	out.push((value & 0x7f) | 0x80);
+	pushVarint(out, value >>> 7);
 }
 
 interface UpstreamDoc {
@@ -139,13 +140,13 @@ async function generate(src: string, dst: string): Promise<void> {
 
 	const pieces = new Set<string>();
 	const byteTokens: string[] = [];
-	for (const group in doc.tokens) {
+	each(Object.keys(doc.tokens), group => {
 		const entries = doc.tokens[group];
 		if (group === "bytes_fallback") {
 			byteTokens.push(...Object.keys(entries));
-			continue;
+			return;
 		}
-		for (const key in entries) {
+		each(Object.keys(entries), key => {
 			const parsed = parseMarked(key);
 			if (group === "contractions") {
 				// The file stores `'t`; the encoder writes `'t⟨eow⟩` (ctok's
@@ -153,8 +154,8 @@ async function generate(src: string, dst: string): Promise<void> {
 				pieces.add(parsed + EOW);
 			}
 			pieces.add(parsed);
-		}
-	}
+		});
+	});
 
 	const sorted = [...pieces].map(encodeCompact).sort(Buffer.compare);
 
@@ -166,20 +167,29 @@ async function generate(src: string, dst: string): Promise<void> {
 	out.push(byteTokens.length & 0xff, byteTokens.length >>> 8);
 	const n = sorted.length;
 	out.push(n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff);
-	for (const hex of byteTokens) {
+	each(byteTokens, hex => {
 		out.push(hex.length / 2);
-		for (let i = 0; i < hex.length; i += 2) out.push(Number.parseInt(hex.slice(i, i + 2), 16));
-	}
+		iterate(
+			0,
+			i => i < hex.length,
+			i => i + 2,
+			i => {
+				out.push(Number.parseInt(hex.slice(i, i + 2), 16));
+			},
+		);
+	});
 	let prev = new Uint8Array(0);
-	for (const piece of sorted) {
-		let shared = 0;
-		const max = Math.min(prev.length, piece.length);
-		while (shared < max && prev[shared] === piece[shared]) shared++;
+	each(sorted, piece => {
+		// Past the end of `prev` the lookup is `undefined`, which ends the shared prefix.
+		const differs = piece.findIndex((byte, i) => prev[i] !== byte);
+		const shared = differs < 0 ? piece.length : differs;
 		pushVarint(out, shared);
 		pushVarint(out, piece.length - shared);
-		for (let i = shared; i < piece.length; i++) out.push(piece[i]);
+		piece.subarray(shared).forEach(byte => {
+			out.push(byte);
+		});
 		prev = piece;
-	}
+	});
 
 	const dstPath = path.join(DATA_DIR, dst);
 	await Bun.write(dstPath, new Uint8Array(out));

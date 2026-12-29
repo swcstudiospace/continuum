@@ -32,7 +32,8 @@ import heapq
 import json
 import sys
 import time
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
+from itertools import count as naturals, starmap
 
 from additions import SCORES, billed, holdouts, load_additions, model, model_m, hb  # noqa: F401  (hb re-exported)
 from sentencepiece import sentencepiece_model_pb2
@@ -43,30 +44,41 @@ SHORT = 64  # texts up to this many characters are scored in the first phase
 NORMAL, USER_DEFINED = 1, 4
 
 
+def unfold(step):
+    """Calls `step` until it returns something other than None."""
+    return next(r for r in (step() for _ in naturals()) if r is not None)
+
+
 class Bpe:
     def __init__(self, sp):
         proto = sentencepiece_model_pb2.ModelProto.FromString(sp.serialized_model_proto())
         self.score: dict[str, float] = {}
         self.atomic: dict[str, set[int]] = {}  # first char -> lengths of user-defined pieces
-        for p in proto.pieces:
+
+        def add(p):
             if p.type == NORMAL:
                 self.score[p.piece] = p.score
             elif p.type == USER_DEFINED:
                 self.atomic.setdefault(p.piece[0], set()).add(len(p.piece))
+
+        deque(map(add, proto.pieces), maxlen=0)
         self.lengths = {c: sorted(v, reverse=True) for c, v in self.atomic.items()}
         self.user = {p.piece for p in proto.pieces if p.type == USER_DEFINED}
 
     def symbols(self, text: str) -> list[str]:
+        if self.lengths.keys().isdisjoint(text):
+            return list(text)
         out, i = [], 0
-        while i < len(text):
-            for n in self.lengths.get(text[i], ()):
-                if text[i:i + n] in self.user:
-                    out.append(text[i:i + n])
-                    i += n
-                    break
-            else:
-                out.append(text[i])
-                i += 1
+
+        def take():
+            nonlocal i
+            if i >= len(text):
+                return True
+            n = next((n for n in self.lengths.get(text[i], ()) if text[i:i + n] in self.user), 1)
+            out.append(text[i:i + n])
+            i += n
+
+        unfold(take)
         return out
 
     def pieces(self, seg: str) -> list[str]:
@@ -88,12 +100,10 @@ class Bpe:
             if s is not None:
                 heapq.heappush(heap, (-s, i, sym[i] + sym[nxt[i]]))
 
-        for i in range(n - 1):
-            offer(i)
-        while heap:
-            _, i, merged = heapq.heappop(heap)
+        def merge(entry):
+            _, i, merged = entry
             if not alive[i] or nxt[i] >= n or sym[i] + sym[nxt[i]] != merged:
-                continue
+                return
             j = nxt[i]
             sym[i] = merged
             alive[j] = False
@@ -102,31 +112,32 @@ class Bpe:
                 prv[nxt[j]] = i
             offer(prv[i])
             offer(i)
+
+        deque(map(offer, range(n - 1)), maxlen=0)
+        deque(map(merge, iter(lambda: heapq.heappop(heap) if heap else None, None)), maxlen=0)
         return [sym[i] for i in range(n) if alive[i]]
 
     def count(self, text: str) -> int:
-        total = 0
-        for n, seg in hb.segments(hb.preprocess(text)):
+
+        def cost(n, seg):
             if seg is None:
-                total += n
-                continue
-            for p in self.pieces(seg):
-                total += 1 if (p in self.score or p in self.user) else len(p.encode())
-        return total
+                return n
+            return sum(1 if (p in self.score or p in self.user) else len(p.encode()) for p in self.pieces(seg))
+
+        return sum(starmap(cost, hb.segments(hb.preprocess(text))))
 
 
 def substrings(bpe: Bpe, text: str) -> set[str]:
     """Normal pieces (length >= 2) occurring in `text`'s SentencePiece segments."""
-    out = set()
-    for _, seg in hb.segments(hb.preprocess(text)):
-        if seg is None:
-            continue
-        s = seg.replace(" ", "\u2581")
-        for i in range(len(s)):
-            for j in range(i + 2, min(len(s), i + MAX_PIECE) + 1):
-                if s[i:j] in bpe.score:
-                    out.add(s[i:j])
-    return out
+    return {
+        piece
+        for _, seg in hb.segments(hb.preprocess(text))
+        if seg is not None
+        for s in (seg.replace(" ", "\u2581"),)
+        for i in range(len(s))
+        for j in range(i + 2, min(len(s), i + MAX_PIECE) + 1)
+        if (piece := s[i:j]) in bpe.score
+    }
 
 
 def fit(args) -> None:
@@ -138,9 +149,7 @@ def fit(args) -> None:
     err = [bpe.count(t) - n for t, n in rows]
     has = [substrings(bpe, t) for t, _ in rows]
     index = defaultdict(list)
-    for k, ps in enumerate(has):
-        for p in ps:
-            index[p].append(k)
+    deque((index[p].append(k) for k, ps in enumerate(has) for p in ps), maxlen=0)
     hold = [row for rows_ in holdouts().values() for row in rows_]
     hold_abs = lambda: sum(abs(bpe.count(t) - n) for t, n in hold)
     print(f"billed {len(rows)}: exact {err.count(0)}, abs {sum(map(abs, err))}; holdout abs {hold_abs()}")
@@ -158,31 +167,41 @@ def fit(args) -> None:
     def save():
         SCORES.write_text(json.dumps(overrides, ensure_ascii=False, indent=1))
 
-    for surface in list(overrides):
+    def revalidate(surface):
         q = surface.replace(" ", "\u2581")
         if q not in base.score:  # the piece left the vocabulary
             del overrides[surface]
-            continue
+            return
         g, new = gain(q, base.score[q])  # revert to the unfitted score
         if g < args.min_gain:
             bpe.score[q] = base.score[q]
             del overrides[surface]
-            for k, e in new.items():
-                err[k] = e
+            deque(map(err.__setitem__, new.keys(), new.values()), maxlen=0)
+
+    deque(map(revalidate, list(overrides)), maxlen=0)
     print(f"kept {len(overrides)} existing overrides")
 
     targets = [k for k, e in enumerate(err) if 0 < abs(e) <= args.max_err and len(rows[k][0]) <= 64]
     candidates = Counter()
-    for k in targets:
+
+    def search(k):
         t, n = rows[k]
         levels = sorted({bpe.score[r] for r in has[k]})
-        for q in has[k]:
+
+        def move(q):
             old = bpe.score[q]
-            for v in {x + d for x in levels for d in (0.25, -0.25)} - {old}:
+
+            def attempt(v):
                 bpe.score[q] = v
                 if bpe.count(t) == n:
                     candidates[(q, v)] += 1
+
+            deque(map(attempt, {x + d for x in levels for d in (0.25, -0.25)} - {old}), maxlen=0)
             bpe.score[q] = old
+
+        deque(map(move, has[k]), maxlen=0)
+
+    deque(map(search, targets), maxlen=0)
     plausible = [(q, v) for (q, v), fixed in candidates.most_common()
                  if fixed >= args.min_gain and len(index[q]) <= args.max_texts]
     print(f"{len(targets)} miscounted short texts -> {len(candidates)} candidate moves, "
@@ -190,23 +209,30 @@ def fit(args) -> None:
 
     accepted = 0
     deadline = time.monotonic() + 60 * args.minutes
-    for q, v in plausible:
+
+    def consider(candidate) -> bool:
+        """Accepts the move when it pays off; True once the time budget is spent."""
+        nonlocal accepted
+        q, v = candidate
         if time.monotonic() > deadline:
             print("time budget reached")
-            break
+            return True
         g_short, new = gain(q, v, short[q])
         if g_short > -args.min_gain:
-            continue
+            return False
         g_long, new_long = gain(q, v, long_[q])
         if g_short + g_long > -args.min_gain:
-            continue
+            return False
         bpe.score[q] = v
         overrides[q.replace("\u2581", " ")] = v
         accepted += 1
-        for k, e in (new | new_long).items():
-            err[k] = e
+        changed = new | new_long
+        deque(map(err.__setitem__, changed.keys(), changed.values()), maxlen=0)
         if accepted % 50 == 0:
             save()
+        return False
+
+    any(map(consider, plausible))
     save()
     print(f"accepted {accepted} moves ({len(overrides)} overrides total); billed exact {err.count(0)}, "
           f"abs {sum(map(abs, err))}; holdout abs {hold_abs()}")
@@ -218,8 +244,7 @@ def parity(_args) -> None:
     rows = billed() + [row for rows_ in holdouts().values() for row in rows_]
     bad = [(t, model_m.count(sp, t), bpe.count(t)) for t, _ in rows if model_m.count(sp, t) != bpe.count(t)]
     print(f"parity {len(rows) - len(bad)}/{len(rows)}")
-    for t, a, b in bad[:15]:
-        print(f"  model_m {a} python {b}  {t[:70]!r}")
+    deque((print(f"  model_m {a} python {b}  {t[:70]!r}") for t, a, b in bad[:15]), maxlen=0)
     if bad:
         sys.exit(1)
 

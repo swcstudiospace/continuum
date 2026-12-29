@@ -15,6 +15,7 @@
  */
 
 import * as path from "node:path";
+import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ChecksumEntry {
 	name: string;
@@ -38,9 +39,9 @@ async function main(): Promise<void> {
 	const entries = await Promise.all(
 		assetPaths.map(async assetPath => {
 			const hasher = new Bun.CryptoHasher("sha256");
-			for await (const chunk of Bun.file(assetPath).stream()) {
+			await forAwait(Bun.file(assetPath).stream(), async chunk => {
 				hasher.update(chunk);
-			}
+			});
 			return { name: path.basename(assetPath), sha256: hasher.digest("hex") };
 		}),
 	);

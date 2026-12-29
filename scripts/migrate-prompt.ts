@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { compile } from "../packages/utils/src/template";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type Scope = { name: string; parent?: Scope };
 type Tag = { content: string; start: number; triple: boolean };
@@ -21,28 +22,39 @@ function splitWords(source: string): string[] {
 	let quote = "";
 	let parens = 0;
 	let brackets = 0;
-	for (let index = 0; index < source.length; index++) {
-		const char = source[index];
-		if (quote) {
-			if (char === "\\") index++;
-			else if (char === quote) quote = "";
-			continue;
-		}
-		if (char === '"' || char === "'") {
-			if (start < 0) start = index;
-			quote = char;
-		} else if (char === "(") {
-			if (start < 0) start = index;
-			parens++;
-		} else if (char === ")") parens--;
-		else if (char === "[") {
-			if (start < 0) start = index;
-			brackets++;
-		} else if (char === "]") brackets--;
-		else if (/\s/.test(char) && parens === 0 && brackets === 0) {
-			if (start >= 0) words.push(source.slice(start, index));
-			start = -1;
-		} else if (start < 0) start = index;
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < source.length)) return BREAK;
+			const char = source[index];
+			if (quote) {
+				if (char === "\\") index++;
+				else if (char === quote) quote = "";
+				{
+					index++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (char === '"' || char === "'") {
+				if (start < 0) start = index;
+				quote = char;
+			} else if (char === "(") {
+				if (start < 0) start = index;
+				parens++;
+			} else if (char === ")") parens--;
+			else if (char === "[") {
+				if (start < 0) start = index;
+				brackets++;
+			} else if (char === "]") brackets--;
+			else if (/\s/.test(char) && parens === 0 && brackets === 0) {
+				if (start >= 0) words.push(source.slice(start, index));
+				start = -1;
+			} else if (start < 0) start = index;
+
+			index++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (start >= 0) words.push(source.slice(start));
 	return words;
@@ -51,38 +63,52 @@ function splitWords(source: string): string[] {
 function scan(source: string): Array<string | Tag> {
 	const parts: Array<string | Tag> = [];
 	let cursor = 0;
-	while (cursor < source.length) {
-		const start = source.indexOf("{{", cursor);
-		if (start < 0) {
-			parts.push(source.slice(cursor));
-			break;
-		}
-		if (start > cursor) parts.push(source.slice(cursor, start));
-		if (source.startsWith("{{!--", start)) {
-			const end = source.indexOf("--}}", start + 6);
-			if (end < 0) throw new MigrationError(source, start, "unclosed Handlebars comment");
-			parts.push({ content: `!${source.slice(start + 6, end)}`, start, triple: false });
-			cursor = end + 4;
-			continue;
-		}
-		const triple = source.startsWith("{{{", start);
-		const close = triple ? "}}}" : "}}";
-		let end = start + (triple ? 3 : 2);
-		let quote = "";
-		let parens = 0;
-		for (; end <= source.length - close.length; end++) {
-			const char = source[end];
-			if (quote) {
-				if (char === "\\") end++;
-				else if (char === quote) quote = "";
-			} else if (char === '"' || char === "'") quote = char;
-			else if (char === "(") parens++;
-			else if (char === ")") parens--;
-			else if (parens === 0 && source.startsWith(close, end)) break;
-		}
-		if (end > source.length - close.length) throw new MigrationError(source, start, "unclosed Handlebars expression");
-		parts.push({ content: source.slice(start + (triple ? 3 : 2), end).trim(), start, triple });
-		cursor = end + close.length;
+	{
+		const spin3 = (budget2: number): Break | undefined => {
+			if (!(cursor < source.length)) return BREAK;
+			const start = source.indexOf("{{", cursor);
+			if (start < 0) {
+				parts.push(source.slice(cursor));
+				return BREAK;
+			}
+			if (start > cursor) parts.push(source.slice(cursor, start));
+			if (source.startsWith("{{!--", start)) {
+				const end = source.indexOf("--}}", start + 6);
+				if (end < 0) throw new MigrationError(source, start, "unclosed Handlebars comment");
+				parts.push({ content: `!${source.slice(start + 6, end)}`, start, triple: false });
+				cursor = end + 4;
+				return budget2 === 0 ? undefined : spin3(budget2 - 1);
+			}
+			const triple = source.startsWith("{{{", start);
+			const close = triple ? "}}}" : "}}";
+			let end = start + (triple ? 3 : 2);
+			let quote = "";
+			let parens = 0;
+			{
+				const spin2 = (budget3: number): Break | undefined => {
+					if (!(end <= source.length - close.length)) return BREAK;
+					const char = source[end];
+					if (quote) {
+						if (char === "\\") end++;
+						else if (char === quote) quote = "";
+					} else if (char === '"' || char === "'") quote = char;
+					else if (char === "(") parens++;
+					else if (char === ")") parens--;
+					else if (parens === 0 && source.startsWith(close, end)) return BREAK;
+
+					end++;
+					return budget3 === 0 ? undefined : spin2(budget3 - 1);
+				};
+				unfold(() => spin2(64));
+			}
+			if (end > source.length - close.length)
+				throw new MigrationError(source, start, "unclosed Handlebars expression");
+			parts.push({ content: source.slice(start + (triple ? 3 : 2), end).trim(), start, triple });
+			cursor = end + close.length;
+
+			return budget2 === 0 ? undefined : spin3(budget2 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return parts;
 }
@@ -96,9 +122,15 @@ function valuePath(value: string, scope: Scope | undefined, predicate: boolean):
 		return value === "null" || value === "undefined" ? "none" : value;
 	let target = scope;
 	let path = value;
-	while (path.startsWith("../")) {
-		target = target?.parent;
-		path = path.slice(3);
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!path.startsWith("../")) return BREAK;
+			target = target?.parent;
+			path = path.slice(3);
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	if (path.startsWith("@root.")) {
 		target = undefined;
@@ -168,7 +200,19 @@ function nextLoopName(collection: string, used: Set<string>): string {
 			? terminal.slice(0, -1)
 			: "item";
 	let result = /^[A-Za-z_$]/.test(base) && base !== "this" ? base : "item";
-	for (let suffix = 2; used.has(result); suffix++) result = `${base}${suffix}`;
+	{
+		let cursor2 = 2;
+		const spin5 = (suffix: number, budget5: number): Break | undefined => {
+			if (!used.has(result)) return BREAK;
+			result = `${base}${suffix}`;
+			if (budget5 === 0) {
+				cursor2 = suffix + 1;
+				return;
+			}
+			return spin5(suffix + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor2, 64));
+	}
 	used.add(result);
 	return result;
 }
@@ -182,15 +226,15 @@ function migrate(source: string): string {
 	const blocks: Block[] = [];
 	let scope: Scope | undefined;
 	let output = "";
-	for (const part of scan(source)) {
+	each(scan(source), part => {
 		if (typeof part === "string") {
 			output += part;
-			continue;
+			return;
 		}
 		const { content } = part;
 		if (content.startsWith("!")) {
 			output += `{#${content.slice(1)}#}`;
-			continue;
+			return;
 		}
 		if (content.startsWith("#")) {
 			const [kind, ...args] = splitWords(content.slice(1));
@@ -217,7 +261,7 @@ function migrate(source: string): string {
 				}
 				output += `{% if ${kind === "unless" ? `not ${test}` : test} %}`;
 				blocks.push({ kind, tag: part });
-				continue;
+				return;
 			}
 			if (kind === "each") {
 				if (args.length !== 1)
@@ -226,7 +270,7 @@ function migrate(source: string): string {
 				output += `{% for ${name} in ${convertExpression(source, scope, part, args[0])} %}`;
 				blocks.push({ kind, tag: part, scope });
 				scope = { name, parent: scope };
-				continue;
+				return;
 			}
 			throw new MigrationError(source, part.start, `unsupported block helper '${kind}'`);
 		}
@@ -243,7 +287,7 @@ function migrate(source: string): string {
 			)
 				output += `{% elif ${condition(source, scope, part, suffix.slice(3))} %}`;
 			else throw new MigrationError(source, part.start, "unsupported else branch");
-			continue;
+			return;
 		}
 		if (content.startsWith("/")) {
 			const kind = content.slice(1).trim();
@@ -252,12 +296,12 @@ function migrate(source: string): string {
 				throw new MigrationError(source, part.start, `mismatched closing block '${kind}'`);
 			output += kind === "each" ? "{% endfor %}" : "{% endif %}";
 			if (kind === "each") scope = current.scope;
-			continue;
+			return;
 		}
 		if (content.startsWith(">") || content.startsWith("^"))
 			throw new MigrationError(source, part.start, "partials and inverted blocks are not supported");
 		output += `{{ ${convertExpression(source, scope, part, content)} }}`;
-	}
+	});
 	if (blocks.length) {
 		const block = blocks.at(-1)!;
 		throw new MigrationError(source, block.tag.start, `unclosed block '${block.kind}'`);

@@ -38,6 +38,18 @@ import { $ } from "bun";
 import { LEAF_TARGETS } from "../packages/natives/scripts/gen-npm-packages.ts";
 import { compareVersions } from "../packages/utils/src/version.ts";
 import { packages } from "./ci-release-publish.ts";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	firstAsync,
+	iterateAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const MIN_NPM = "11.16.0";
@@ -84,41 +96,49 @@ interface Options {
 
 function parseArgs(argv: readonly string[]): Options {
 	const opts: Options = { list: false, dryRun: false, force: false, workflow: DEFAULT_WORKFLOW };
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
-		switch (arg) {
-			case "-h":
-			case "--help":
-				printUsageAndExit();
-				break;
-			case "--list":
-				opts.list = true;
-				break;
-			case "--dry-run":
-				opts.dryRun = true;
-				break;
-			case "--force":
-				opts.force = true;
-				break;
-			case "--repo":
-				opts.repo = argv[++i];
-				break;
-			case "--workflow":
-			case "--file":
-				opts.workflow = argv[++i];
-				break;
-			case "--only":
-				opts.only = new Set(
-					(argv[++i] ?? "")
-						.split(",")
-						.map(s => s.trim())
-						.filter(Boolean),
-				);
-				break;
-			default:
-				console.error(`Unknown argument: ${arg}`);
-				printUsageAndExit(1);
-		}
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i];
+			switch (arg) {
+				case "-h":
+				case "--help":
+					printUsageAndExit();
+					break;
+				case "--list":
+					opts.list = true;
+					break;
+				case "--dry-run":
+					opts.dryRun = true;
+					break;
+				case "--force":
+					opts.force = true;
+					break;
+				case "--repo":
+					opts.repo = argv[++i];
+					break;
+				case "--workflow":
+				case "--file":
+					opts.workflow = argv[++i];
+					break;
+				case "--only":
+					opts.only = new Set(
+						(argv[++i] ?? "")
+							.split(",")
+							.map(s => s.trim())
+							.filter(Boolean),
+					);
+					break;
+				default:
+					console.error(`Unknown argument: ${arg}`);
+					printUsageAndExit(1);
+			}
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return opts;
 }
@@ -159,9 +179,9 @@ async function collectTargets(): Promise<{ names: string[]; repoFromManifest: st
 	const seen = new Set<string>();
 	const names: string[] = [];
 	let repoFromManifest: string | null = null;
-	for (const pkg of packages) {
+	await eachAsync(packages, async pkg => {
 		const manifest = (await Bun.file(path.join(repoRoot, pkg.dir, "package.json")).json()) as ManifestShape;
-		if (manifest.private) continue;
+		if (manifest.private) return;
 		repoFromManifest ??= parseRepo(manifest.repository);
 		if (typeof manifest.name === "string" && !seen.has(manifest.name)) {
 			seen.add(manifest.name);
@@ -170,15 +190,15 @@ async function collectTargets(): Promise<{ names: string[]; repoFromManifest: st
 		// Native leaves are generated per platform at release time; each is its
 		// own published package and needs its own trusted-publisher link.
 		if (pkg.kind === "native") {
-			for (const target of LEAF_TARGETS) {
+			each(LEAF_TARGETS, target => {
 				const leaf = `@oh-my-pi/pi-natives-${target.tag}`;
 				if (!seen.has(leaf)) {
 					seen.add(leaf);
 					names.push(leaf);
 				}
-			}
+			});
 		}
-	}
+	});
 	return { names, repoFromManifest };
 }
 
@@ -210,16 +230,18 @@ function extractIds(jsonish: string): string[] {
 	try {
 		const parsed = JSON.parse(jsonish) as unknown;
 		const items = Array.isArray(parsed) ? parsed : [parsed];
-		for (const item of items) {
+		each(items, item => {
 			const id = (item as { id?: unknown }).id;
 			if (typeof id === "string") ids.push(id);
-		}
+		});
 		if (ids.length > 0) return ids;
 	} catch {
 		// npm prints one JSON object per config (not a single array) when several
 		// exist; fall back to scraping ids out of the concatenated output.
 	}
-	for (const match of jsonish.matchAll(/"id"\s*:\s*"([^"]+)"/g)) ids.push(match[1]);
+	each(jsonish.matchAll(/"id"\s*:\s*"([^"]+)"/g), match => {
+		ids.push(match[1]);
+	});
 	return ids;
 }
 
@@ -230,9 +252,17 @@ async function packageExists(name: string): Promise<boolean> {
 }
 
 async function waitForPackageExists(name: string): Promise<boolean> {
-	for (let attempt = 0; attempt < 6; attempt++) {
-		if (await packageExists(name)) return true;
-		await Bun.sleep(1000 * (attempt + 1));
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < 6,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<boolean> | undefined> => {
+				if (await packageExists(name)) return returning(true);
+				await Bun.sleep(1000 * (attempt + 1));
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -242,8 +272,11 @@ function nativeLeafName(tag: string): string {
 }
 
 function nativeLeafTargetForPackage(name: string): NativeLeafTarget | null {
-	for (const target of LEAF_TARGETS) {
-		if (nativeLeafName(target.tag) === name) return target;
+	{
+		const walked1 = firstKernel(LEAF_TARGETS, (target): Returned<NativeLeafTarget | null> | undefined => {
+			if (nativeLeafName(target.tag) === name) return returning(target);
+		});
+		if (walked1) return walked1.value;
 	}
 	return null;
 }
@@ -343,13 +376,13 @@ async function main(): Promise<void> {
 
 	if (opts.dryRun) {
 		console.log(`Would configure trust for ${targets.length} package(s) → repo ${repo}, workflow ${workflow}:\n`);
-		for (const name of targets) {
+		each(targets, name => {
 			const target = nativeLeafTargetForPackage(name);
 			if (target) console.log(`  if missing: npm publish ${name}@${PLACEHOLDER_VERSION} placeholder`);
 			console.log(
 				`  npm trust github ${name} --repo ${repo} --file ${workflow} --env ${RELEASE_ENVIRONMENT} --allow-publish --yes`,
 			);
-		}
+		});
 		return;
 	}
 
@@ -361,14 +394,14 @@ async function main(): Promise<void> {
 	console.log(`Logged in as ${whoami.stdout.toString().trim()} → repo ${repo}, workflow ${workflow}\n`);
 
 	if (opts.list) {
-		for (const name of targets) {
+		await eachAsync(targets, async name => {
 			if (!(await packageExists(name))) {
 				console.log(`- ${name}: not published yet`);
-				continue;
+				return;
 			}
 			console.log(`# ${name}`);
 			await npmInteractive(["trust", "list", name]);
-		}
+		});
 		return;
 	}
 
@@ -380,13 +413,13 @@ async function main(): Promise<void> {
 	const outcomes = new Map<string, Outcome>();
 	let bootstrapped = 0;
 	let first = true;
-	for (const name of targets) {
+	await eachAsync(targets, async name => {
 		if (!(await packageExists(name))) {
 			const target = nativeLeafTargetForPackage(name);
 			if (!target) {
 				outcomes.set(name, "missing");
 				console.log(`- ${name}: not published yet — create it first, then re-run.`);
-				continue;
+				return;
 			}
 			if (shouldThrottle(first)) await Bun.sleep(2000);
 			first = false;
@@ -394,12 +427,12 @@ async function main(): Promise<void> {
 			if (!(await publishNativeLeafPlaceholder(name, target, repo))) {
 				outcomes.set(name, "failed");
 				console.error(`- ${name}: failed to publish placeholder.`);
-				continue;
+				return;
 			}
 			if (!(await waitForPackageExists(name))) {
 				outcomes.set(name, "failed");
 				console.error(`- ${name}: placeholder published, but npm view did not observe it yet.`);
-				continue;
+				return;
 			}
 			bootstrapped++;
 		}
@@ -413,22 +446,22 @@ async function main(): Promise<void> {
 		if (existing.hasConfig && !opts.force) {
 			outcomes.set(name, "already");
 			console.log(`- ${name}: already configured (use --force to replace).`);
-			continue;
+			return;
 		}
 
 		let replaced = false;
 		if (existing.hasConfig && opts.force) {
 			let revokedAll = true;
-			for (const id of existing.ids) {
+			await firstAsync(existing.ids, async id => {
 				if ((await npmInteractive(["trust", "revoke", name, "--id", id])) !== 0) {
 					revokedAll = false;
-					break;
+					return BREAK;
 				}
-			}
+			});
 			if (!revokedAll) {
 				outcomes.set(name, "failed");
 				console.error(`- ${name}: failed to revoke existing config.`);
-				continue;
+				return;
 			}
 			replaced = true;
 		}
@@ -447,7 +480,7 @@ async function main(): Promise<void> {
 			"--yes",
 		]);
 		outcomes.set(name, code === 0 ? (replaced ? "replaced" : "configured") : "failed");
-	}
+	});
 
 	printSummary(outcomes, bootstrapped);
 	const failed = [...outcomes.values()].filter(o => o === "failed").length;
@@ -456,7 +489,9 @@ async function main(): Promise<void> {
 
 function printSummary(outcomes: ReadonlyMap<string, Outcome>, bootstrapped: number): void {
 	const counts: Record<Outcome, number> = { configured: 0, already: 0, replaced: 0, missing: 0, failed: 0 };
-	for (const outcome of outcomes.values()) counts[outcome]++;
+	each(outcomes.values(), outcome => {
+		counts[outcome]++;
+	});
 	console.log("\nSummary:");
 	if (bootstrapped) console.log(`  bootstrapped: ${bootstrapped} placeholder package(s)`);
 	console.log(`  configured:   ${counts.configured}`);

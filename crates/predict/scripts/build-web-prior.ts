@@ -30,6 +30,7 @@
 //   dictionary-only blob                  '\n'-terminated, byte order: lowercase dictionary words outside the vocabulary
 
 import * as path from "node:path";
+import { each } from "../../../packages/continuum/src/unfold";
 
 const root = path.resolve(import.meta.dir, "..");
 const NORVIG = "https://norvig.com/ngrams";
@@ -62,25 +63,27 @@ function byteOrder(a: string, b: string): number {
 
 // Unigrams: lowercase, word-like, merged; rank by count.
 const merged = new Map<string, number>();
-for (const line of unigramsText.split("\n")) {
+each(unigramsText.split("\n"), line => {
 	const tab = line.indexOf("\t");
-	if (tab <= 0) continue;
+	if (tab <= 0) return;
 	const word = line.slice(0, tab).toLowerCase();
 	if (WORD.test(word)) merged.set(word, (merged.get(word) ?? 0) + Number(line.slice(tab + 1)));
-}
+});
 const ranked = [...merged.keys()].sort((a, b) => merged.get(b)! - merged.get(a)!);
 const words = ranked.slice(0, vocabSize).sort(byteOrder);
 const idOf = new Map<string, number>();
-for (let i = 0; i < words.length; i++) idOf.set(words[i]!, i);
+each(words, (word, i) => {
+	idOf.set(word, i);
+});
 
 // Bigrams: merge case variants; the sentence-start total covers every Norvig follower.
 const BOS = words.length;
 const pairs = new Map<number, number>();
 let bosTotal = 0;
-for (const line of bigramsText.split("\n")) {
+each(bigramsText.split("\n"), line => {
 	const tab = line.indexOf("\t");
 	const space = line.indexOf(" ");
-	if (tab <= 0 || space <= 0 || space > tab) continue;
+	if (tab <= 0 || space <= 0 || space > tab) return;
 	const rawLeft = line.slice(0, space);
 	const right = line.slice(space + 1, tab).toLowerCase();
 	const count = Number(line.slice(tab + 1));
@@ -88,18 +91,17 @@ for (const line of bigramsText.split("\n")) {
 	if (bos && merged.has(right)) bosTotal += count;
 	const v = bos ? BOS : idOf.get(rawLeft.toLowerCase());
 	const w = idOf.get(right);
-	if (v === undefined || w === undefined) continue;
+	if (v === undefined || w === undefined) return;
 	const key = v * 2 ** 24 + w;
 	pairs.set(key, (pairs.get(key) ?? 0) + count);
-}
+});
 const keys = [...pairs.keys()].sort((a, b) => a - b);
 const contexts: number[] = [];
 const followers: number[] = [];
 const deltas = new Uint32Array(keys.length);
 const bigramCounts = new Float32Array(keys.length);
 let previous = -1;
-for (let i = 0; i < keys.length; i++) {
-	const key = keys[i]!;
+each(keys, (key, i) => {
 	const w = key % 2 ** 24;
 	const v = (key - w) / 2 ** 24;
 	if (v !== contexts.at(-1)) {
@@ -111,16 +113,18 @@ for (let i = 0; i < keys.length; i++) {
 	deltas[i] = w - previous;
 	previous = w;
 	bigramCounts[i] = pairs.get(key)!;
-}
+});
 
 // Dictionary membership: flags for vocabulary words, a sorted list for the rest.
 const dict = new Set<string>();
-for (const line of (await Bun.file(dictPath).text()).split("\n")) {
+each((await Bun.file(dictPath).text()).split("\n"), line => {
 	const word = line.trim().toLowerCase();
 	if (word && WORD.test(word)) dict.add(word);
-}
+});
 const inDict = new Uint8Array(Math.ceil(words.length / 8));
-for (let i = 0; i < words.length; i++) if (dict.has(words[i]!)) inDict[i >> 3]! |= 1 << (i & 7);
+each(words, (word, i) => {
+	if (dict.has(word)) inDict[i >> 3]! |= 1 << (i & 7);
+});
 const dictOnly = [...dict].filter(word => !idOf.has(word)).sort(byteOrder);
 
 const wordsBlob = encoder.encode(words.map(word => `${word}\n`).join(""));

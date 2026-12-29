@@ -32,8 +32,9 @@ import math
 import re
 import sqlite3
 import sys
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import datetime, timezone
+from itertools import product, starmap
 from pathlib import Path
 from typing import NamedTuple
 
@@ -159,38 +160,46 @@ def merge(ivs: list[tuple[int, int]]) -> list[tuple[int, int]]:
         return []
     ivs = sorted(ivs)
     out = [ivs[0]]
-    for s, e in ivs[1:]:
+
+    def absorb(s: int, e: int) -> None:
         ls, le = out[-1]
         if s <= le + 1:
             out[-1] = (ls, max(le, e))
         else:
             out.append((s, e))
+
+    deque(starmap(absorb, ivs[1:]), maxlen=0)
     return out
 
 
 def contained(s: int, e: int, ivs: list[tuple[int, int]]) -> bool:
-    for ls, le in ivs:
-        if ls <= s and le >= e:
-            return True
-    return False
+    return any(ls <= s and le >= e for ls, le in ivs)
 
 
 def subtract(s: int, e: int, ivs: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """Return [s,e] minus the union of `ivs` as a list of remaining intervals."""
     out = [(s, e)]
-    for ls, le in ivs:
-        new = []
-        for a, b in out:
+
+    def cut(iv: tuple[int, int]) -> bool:
+        """Remove one interval from `out`; True once nothing remains."""
+        nonlocal out
+        ls, le = iv
+        new: list[tuple[int, int]] = []
+
+        def split(a: int, b: int) -> None:
             if le < a or ls > b:
                 new.append((a, b))
-                continue
+                return
             if ls > a:
                 new.append((a, ls - 1))
             if le < b:
                 new.append((le + 1, b))
+
+        deque(starmap(split, out), maxlen=0)
         out = new
-        if not out:
-            break
+        return not out
+
+    any(map(cut, ivs))
     return out
 
 
@@ -229,28 +238,31 @@ def fetch_reads(conn: sqlite3.Connection, since_ms: int) -> list[tuple[str, Read
         WHERE c.tool_name = 'read' AND c.timestamp >= ?
         ORDER BY c.session_file, c.seq
     """
-    out: list[tuple[str, ReadCall]] = []
-    for session, seq, arg_json, tokens, tail in conn.execute(sql, (since_ms,)):
+    def to_read(row) -> tuple[str, ReadCall] | None:
+        session, seq, arg_json, tokens, tail = row
         base, intent = parse_args(arg_json)
         if not base or base.endswith("/") or "://" in base:
-            continue
+            return None
         actual_a, actual_b, file_total, was_trunc = parse_footer(tail)
-        out.append(
-            (
-                session,
-                ReadCall(
-                    seq,
-                    intent,
-                    base,
-                    actual_a,
-                    actual_b,
-                    file_total,
-                    int(tokens),
-                    was_trunc,
-                ),
-            )
+        return (
+            session,
+            ReadCall(
+                seq,
+                intent,
+                base,
+                actual_a,
+                actual_b,
+                file_total,
+                int(tokens),
+                was_trunc,
+            ),
         )
-    return out
+
+    return [
+        read
+        for read in map(to_read, conn.execute(sql, (since_ms,)))
+        if read is not None
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -278,7 +290,7 @@ def aggregate_files(reads: list[tuple[str, ReadCall]]) -> dict[str, FileStats]:
     by_file_max_end: dict[str, int] = {}
     by_file_tok_lines: dict[str, list[tuple[int, int]]] = defaultdict(list)
 
-    for _session, rc in reads:
+    def observe(_session: str, rc: ReadCall) -> None:
         if rc.file_total:
             prev = by_file_total_lines.get(rc.base, 0)
             if rc.file_total > prev:
@@ -296,9 +308,11 @@ def aggregate_files(reads: list[tuple[str, ReadCall]]) -> dict[str, FileStats]:
             if n > 0:
                 by_file_tok_lines[rc.base].append((rc.tokens, n))
 
-    out: dict[str, FileStats] = {}
+    deque(starmap(observe, reads), maxlen=0)
+
     files = set(by_file_total_lines) | set(by_file_max_end) | set(by_file_tok_lines)
-    for f in files:
+
+    def stats_for(f: str) -> FileStats:
         size = by_file_total_lines.get(f) or by_file_max_end.get(f, 1)
         tok_lines = by_file_tok_lines.get(f, [])
         if tok_lines:
@@ -307,10 +321,11 @@ def aggregate_files(reads: list[tuple[str, ReadCall]]) -> dict[str, FileStats]:
             tpl = tot_tok / max(tot_ln, 1)
         else:
             tpl = FALLBACK_TPL
-        out[f] = FileStats(
+        return FileStats(
             size_lines=size, tokens_per_line=tpl, bytes_per_line=max(8.0, tpl * 4.0)
         )
-    return out
+
+    return {f: stats_for(f) for f in files}
 
 
 # --------------------------------------------------------------------------- #
@@ -321,8 +336,9 @@ def group_pairs(
     reads: list[tuple[str, ReadCall]],
 ) -> dict[tuple[str, str], list[ReadCall]]:
     by_pair: dict[tuple[str, str], list[ReadCall]] = defaultdict(list)
-    for session, rc in reads:
-        by_pair[(session, rc.base)].append(rc)
+    deque(
+        (by_pair[(session, rc.base)].append(rc) for session, rc in reads), maxlen=0
+    )
     # Already sorted by session, seq from the SQL.
     return by_pair
 
@@ -396,13 +412,9 @@ def chunk_range(s: int, e: int, fs: FileStats, cfg: Config) -> list[tuple[int, i
     max_per_call = cfg.line_cap
     if fs.bytes_per_line > 0:
         max_per_call = min(max_per_call, max(1, int(cfg.byte_cap / fs.bytes_per_line)))
-    out: list[tuple[int, int]] = []
-    cur = s
-    while cur <= e:
-        end = min(cur + max_per_call - 1, e)
-        out.append((cur, end))
-        cur = end + 1
-    return out
+    return [
+        (cur, min(cur + max_per_call - 1, e)) for cur in range(s, e + 1, max_per_call)
+    ]
 
 
 def replay_pair(reads: list[ReadCall], fs: FileStats, cfg: Config) -> tuple[float, int]:
@@ -423,7 +435,8 @@ def replay_pair(reads: list[ReadCall], fs: FileStats, cfg: Config) -> tuple[floa
     observed_needed: list[tuple[int, int]] = []
     total = 0.0
     kept = 0
-    for rc in reads:
+    def replay(rc: ReadCall) -> None:
+        nonlocal covered, total, kept
         if (
             rc.actual_a is not None
             and rc.actual_b is not None
@@ -432,27 +445,37 @@ def replay_pair(reads: list[ReadCall], fs: FileStats, cfg: Config) -> tuple[floa
             observed_needed.append((rc.actual_a, rc.actual_b))
         ret = effective_returned(rc, fs, cfg)
         if ret is None:
-            continue
+            return
         s, e = ret
         if contained(s, e, covered):
-            continue
+            return
         total += cost_of_chunk(s, e, fs, rc.intent.kind, cfg)
         total += ROUNDTRIP_OVERHEAD
         kept += 1
         covered.append((s, e))
         covered = merge(covered)
+
+    deque(map(replay, reads), maxlen=0)
     # Shortfall: lines the agent originally read that sim never delivered.
-    observed_needed = merge(observed_needed)
-    gaps: list[tuple[int, int]] = []
-    for need_s, need_e in observed_needed:
-        gaps.extend(subtract(need_s, need_e, covered))
-    for gap_s, gap_e in gaps:
-        for cs, ce in chunk_range(gap_s, gap_e, fs, cfg):
-            total += cost_of_chunk(cs, ce, fs, "range", cfg)
-            total += ROUNDTRIP_OVERHEAD
-            kept += 1
-            covered.append((cs, ce))
+    gaps = [
+        gap
+        for need_s, need_e in merge(observed_needed)
+        for gap in subtract(need_s, need_e, covered)
+    ]
+
+    def charge_chunk(cs: int, ce: int) -> None:
+        nonlocal total, kept
+        total += cost_of_chunk(cs, ce, fs, "range", cfg)
+        total += ROUNDTRIP_OVERHEAD
+        kept += 1
+        covered.append((cs, ce))
+
+    def fill_gap(gap_s: int, gap_e: int) -> None:
+        nonlocal covered
+        deque(starmap(charge_chunk, chunk_range(gap_s, gap_e, fs, cfg)), maxlen=0)
         covered = merge(covered)
+
+    deque(starmap(fill_gap, gaps), maxlen=0)
     return total, kept
 
 
@@ -461,13 +484,17 @@ def simulate(
 ) -> tuple[float, int]:
     grand = 0.0
     kept = 0
-    for (_session, base), reads in by_pair.items():
+    def add_pair(key: tuple[str, str], reads: list[ReadCall]) -> None:
+        nonlocal grand, kept
+        _session, base = key
         fs = files.get(base) or FileStats(
             size_lines=1, tokens_per_line=FALLBACK_TPL, bytes_per_line=FALLBACK_BPL
         )
         t, k = replay_pair(reads, fs, cfg)
         grand += t
         kept += k
+
+    deque(starmap(add_pair, by_pair.items()), maxlen=0)
     return grand, kept
 
 
@@ -488,14 +515,19 @@ def sweep(by_pair: dict, files: dict[str, FileStats]) -> dict:
 
     grid_tokens = np.zeros((len(defaults), len(line_caps)))
     grid_calls = np.zeros((len(defaults), len(line_caps)), dtype=np.int64)
-    for i, D in enumerate(defaults):
-        for j, L in enumerate(line_caps):
-            cfg = Config(
-                default_page=D, line_cap=L, byte_cap=CURRENT_BYTE_CAP, summarize_min=0
-            )
-            t, k = simulate(by_pair, files, cfg)
-            grid_tokens[i, j] = t
-            grid_calls[i, j] = k
+    def fill_cell(row: tuple[int, int], col: tuple[int, int]) -> None:
+        (i, D), (j, L) = row, col
+        cfg = Config(
+            default_page=D, line_cap=L, byte_cap=CURRENT_BYTE_CAP, summarize_min=0
+        )
+        t, k = simulate(by_pair, files, cfg)
+        grid_tokens[i, j] = t
+        grid_calls[i, j] = k
+
+    deque(
+        starmap(fill_cell, product(enumerate(defaults), enumerate(line_caps))),
+        maxlen=0,
+    )
 
     # Best (D, L) for fixed summarize_min=0.
     flat = np.argmin(grid_tokens)
@@ -503,16 +535,22 @@ def sweep(by_pair: dict, files: dict[str, FileStats]) -> dict:
     best_DL = (defaults[i_best], line_caps[j_best])
 
     # Sweep summarize_min at best (D, L).
-    sm_tokens = []
-    for sm in summary_thresholds:
-        cfg = Config(
-            default_page=best_DL[0],
-            line_cap=best_DL[1],
-            byte_cap=CURRENT_BYTE_CAP,
-            summarize_min=sm,
+    sm_tokens = [
+        (
+            sm,
+            *simulate(
+                by_pair,
+                files,
+                Config(
+                    default_page=best_DL[0],
+                    line_cap=best_DL[1],
+                    byte_cap=CURRENT_BYTE_CAP,
+                    summarize_min=sm,
+                ),
+            ),
         )
-        t, k = simulate(by_pair, files, cfg)
-        sm_tokens.append((sm, t, k))
+        for sm in summary_thresholds
+    ]
     best_sm = min(sm_tokens, key=lambda x: x[1])
 
     # Sweep byte_cap at best (D, L, summarize_min).
@@ -525,16 +563,22 @@ def sweep(by_pair: dict, files: dict[str, FileStats]) -> dict:
         150 * 1024,
         200 * 1024,
     ]
-    bc_tokens = []
-    for bc in byte_caps:
-        cfg = Config(
-            default_page=best_DL[0],
-            line_cap=best_DL[1],
-            byte_cap=bc,
-            summarize_min=best_sm[0],
+    bc_tokens = [
+        (
+            bc,
+            *simulate(
+                by_pair,
+                files,
+                Config(
+                    default_page=best_DL[0],
+                    line_cap=best_DL[1],
+                    byte_cap=bc,
+                    summarize_min=best_sm[0],
+                ),
+            ),
         )
-        t, k = simulate(by_pair, files, cfg)
-        bc_tokens.append((bc, t, k))
+        for bc in byte_caps
+    ]
     best_bc = min(bc_tokens, key=lambda x: x[1])
 
     # Final combined config (D, L, summarize_min, byte_cap) — should be the
@@ -592,8 +636,8 @@ def plot(result: dict, baseline_sim: float, observed: int, out_path: Path) -> No
     ax.set_xlabel("line cap (L)")
     ax.set_ylabel("default page (D)")
     ax.set_title("simulated read tokens / baseline\n(green = cheaper, red = more)")
-    for i in range(grid.shape[0]):
-        for j in range(grid.shape[1]):
+    deque(
+        (
             ax.text(
                 j,
                 i,
@@ -603,6 +647,11 @@ def plot(result: dict, baseline_sim: float, observed: int, out_path: Path) -> No
                 color="black",
                 fontsize=8,
             )
+            for i in range(grid.shape[0])
+            for j in range(grid.shape[1])
+        ),
+        maxlen=0,
+    )
     fig.colorbar(im, ax=ax, fraction=0.05)
     # Highlight current and best.
     cur_i = (
@@ -683,15 +732,20 @@ def plot(result: dict, baseline_sim: float, observed: int, out_path: Path) -> No
         edgecolor="#111",
         linewidth=0.5,
     )
-    for bar, y in zip(bars, ys):
-        ax.text(
-            bar.get_x() + bar.get_width() / 2,
-            y + 0.005,
-            f"{(y - 1) * 100:+.1f}%",
-            ha="center",
-            va="bottom",
-            fontsize=9,
-        )
+    deque(
+        (
+            ax.text(
+                bar.get_x() + bar.get_width() / 2,
+                y + 0.005,
+                f"{(y - 1) * 100:+.1f}%",
+                ha="center",
+                va="bottom",
+                fontsize=9,
+            )
+            for bar, y in zip(bars, ys)
+        ),
+        maxlen=0,
+    )
     ax.axhline(1.0, color="#9ca3af", linestyle="--", linewidth=1.0)
     ax.set_ylabel("simulated tokens / baseline")
     ax.set_xlabel("summarize files ≥ N lines")
@@ -774,11 +828,13 @@ def report(
     print(f"\nsimulated read tokens (× of baseline) by (D, L):")
     header = "  D \\ L     " + "  ".join(f"{L:>6}" for L in line_caps)
     print(header)
-    for i, D in enumerate(defaults):
+    def print_grid_row(i: int, D: int) -> None:
         row = "  ".join(
             f"{grid[i, j] / baseline_sim:>6.2f}" for j in range(len(line_caps))
         )
         print(f"  D={D:<6}  {row}")
+
+    deque(starmap(print_grid_row, enumerate(defaults)), maxlen=0)
     print(
         f"\nbest (D, L) = {result['best_DL']} → "
         f"{grid[defaults.index(result['best_DL'][0]), line_caps.index(result['best_DL'][1])]:,.0f} tokens"
@@ -788,9 +844,11 @@ def report(
     # Summarizer threshold sweep at best (D, L).
     print(f"\nsummarizer threshold sweep at best (D, L) = {result['best_DL']}:")
     print(f"  {'min_file_lines':<16} {'tokens':>12}  {'vs baseline':>12}")
-    for sm, t, k in result["summary_sweep"]:
+    def print_summary_row(sm: int, t: float, _k: int) -> None:
         label = "off" if sm == -1 else ("always" if sm == 0 else f">={sm}")
         print(f"  {label:<16} {t:>12,.0f}  {fmt_pct(t / baseline_sim - 1):>12}")
+
+    deque(starmap(print_summary_row, result["summary_sweep"]), maxlen=0)
     print(
         f"\nbest summarize_min = {result['best_summary'][0]} → "
         f"{result['best_summary'][1]:,.0f} tokens  "
@@ -800,10 +858,15 @@ def report(
     # Byte cap sweep at (best D, L, summarize_min).
     print(f"\nbyte cap sweep at best (D, L, summarize_min):")
     print(f"  {'byte_cap':<10} {'tokens':>12}  {'vs baseline':>12}")
-    for bc, t, k in result["byte_cap_sweep"]:
-        print(
-            f"  {bc // 1024:>4} KB    {t:>12,.0f}  {fmt_pct(t / baseline_sim - 1):>12}"
-        )
+    deque(
+        (
+            print(
+                f"  {bc // 1024:>4} KB    {t:>12,.0f}  {fmt_pct(t / baseline_sim - 1):>12}"
+            )
+            for bc, t, _k in result["byte_cap_sweep"]
+        ),
+        maxlen=0,
+    )
     print(
         f"\nbest byte_cap = {result['best_byte_cap'][0] // 1024} KB → "
         f"{result['best_byte_cap'][1]:,.0f} tokens  "

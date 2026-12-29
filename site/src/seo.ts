@@ -54,11 +54,10 @@ export function decodeEntities(text: string): string {
 
 /** Length after React's attribute escaping (`&` → `&amp;`, `'` → `&#x27;`, …). */
 function escapedLength(text: string): number {
-	let len = 0;
-	for (const ch of text) {
-		len += ch === "&" ? 5 : ch === "<" || ch === ">" ? 4 : ch === '"' || ch === "'" ? 6 : 1;
-	}
-	return len;
+	return Array.from(text).reduce(
+		(len, ch) => len + (ch === "&" ? 5 : ch === "<" || ch === ">" ? 4 : ch === '"' || ch === "'" ? 6 : 1),
+		0,
+	);
 }
 
 /* Cut at a word boundary so the escaped meta content is ≤ max chars,
@@ -67,14 +66,14 @@ function escapedLength(text: string): number {
 export function truncateDescription(text: string, max = 155): string {
 	const clean = text.replace(/\s+/g, " ").trim();
 	if (escapedLength(clean) <= max) return clean;
-	let end = max;
-	for (;;) {
+	const shorten = (end: number): string => {
 		const cut = clean.lastIndexOf(" ", end);
 		const candidate = cut <= 0 ? clean.slice(0, end) : clean.slice(0, cut);
 		if (escapedLength(candidate) + 1 <= max) return `${candidate}…`;
-		end = cut > 0 ? cut - 1 : end - 8;
-		if (end <= 0) return "…";
-	}
+		const next = cut > 0 ? cut - 1 : end - 8;
+		return next <= 0 ? "…" : shorten(next);
+	};
+	return shorten(max);
 }
 
 /** Text of the page's first rendered paragraph: the first `<p>` after the `<h1>`. */
@@ -102,10 +101,8 @@ const INLINE_SEO_PATTERNS = [
 
 /** Remove the in-tree <Seo/> tags from a prerendered body fragment. */
 export function stripInlineSeo(html: string): string {
-	let out = html;
-	for (const pattern of INLINE_SEO_PATTERNS) {
+	return INLINE_SEO_PATTERNS.reduce((out, pattern) => {
 		pattern.lastIndex = 0;
-		out = out.replace(pattern, "");
-	}
-	return out;
+		return out.replace(pattern, "");
+	}, html);
 }

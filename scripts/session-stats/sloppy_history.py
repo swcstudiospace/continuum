@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import deque
 
 _START = re.compile(r"(?:[ \t]*\r?\n)*@@:open(?= |\r?\n|\Z)")
 # Use the same verb buckets as historical transcripts for cross-version comparisons.
@@ -31,7 +32,9 @@ def _has_path(raw: str) -> bool:
 def colon_sloppy_verbs(inp: str) -> list[str]:
     verbs: list[str] = []
     in_file = finding = False
-    for raw in inp.split("\n"):
+
+    def visit(raw: str) -> None:
+        nonlocal in_file, finding
         row = raw.removesuffix("\r")
         if row.startswith("@@:open ") or row == "@@:open":
             in_file = _has_path(row[8:])
@@ -41,4 +44,6 @@ def colon_sloppy_verbs(inp: str) -> list[str]:
         elif finding and (verb := _ACTIONS.get(row)) is not None:
             verbs.append(verb)
             finding = False
+
+    deque(map(visit, inp.split("\n")), maxlen=0)
     return verbs
