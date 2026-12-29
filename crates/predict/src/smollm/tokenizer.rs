@@ -33,18 +33,25 @@ enum Class {
 /// [`Class`] of every ASCII byte; `None` for the bytes of a multi-byte char,
 /// which is classified from its scalar.
 static CLASSES: [Option<Class>; 256] = {
-	let mut table = [None; 256];
-	let mut byte = 0;
-	while byte < 0x80 {
-		table[byte] = Some(match byte as u8 {
+	/// Classifies the bytes in `start..end`, halving so the depth stays small.
+	const fn classify(table: &mut [Option<Class>; 256], start: usize, end: usize) {
+		if end - start > 1 {
+			let middle = start + (end - start) / 2;
+			classify(table, start, middle);
+			classify(table, middle, end);
+			return;
+		}
+		table[start] = Some(match start as u8 {
 			b' ' => Class::Blank,
 			b'\t'..=b'\r' => Class::Space,
 			b'0'..=b'9' => Class::Number,
 			b'A'..=b'Z' | b'a'..=b'z' => Class::Letter,
 			_ => Class::Other,
 		});
-		byte += 1;
 	}
+
+	let mut table = [None; 256];
+	classify(&mut table, 0, 0x80);
 	table
 };
 
@@ -78,11 +85,16 @@ fn classify(text: &str, at: usize) -> Option<(Class, usize)> {
 /// End of the run of `class` chars starting at `at`.
 #[inline]
 fn run_end(text: &str, mut at: usize, class: Class) -> usize {
-	while let Some((found, len)) = classify(text, at)
-		&& found == class
-	{
-		at += len;
-	}
+	omp_continuum::unfold(|| {
+		if let Some((found, len)) = classify(text, at)
+			&& found == class
+		{
+			at += len;
+			None
+		} else {
+			Some(())
+		}
+	});
 	at
 }
 
@@ -94,41 +106,49 @@ fn run_end(text: &str, mut at: usize, class: Class) -> usize {
 fn pre_tokenize(text: &str) -> Vec<(usize, usize)> {
 	let mut spans = Vec::new();
 	let mut at = 0;
-	while let Some((class, len)) = classify(text, at) {
-		let start = at;
-		at += len;
-		match class {
-			Class::Number => {},
-			Class::Letter => at = run_end(text, at, Class::Letter),
-			Class::Other => {
-				let rest = &text.as_bytes()[start..];
-				at = match CONTRACTIONS.iter().find(|suffix| rest.starts_with(suffix)) {
-					Some(suffix) => start + suffix.len(),
-					None => run_end(text, at, Class::Other),
-				};
-			},
-			Class::Blank | Class::Space => {
-				let next = classify(text, at).map(|(next, _)| next);
-				if class == Class::Blank
-					&& let Some(word @ (Class::Letter | Class::Other)) = next
-				{
-					at = run_end(text, at, word);
-				} else {
-					let mut last = start;
-					while let Some((Class::Blank | Class::Space, len)) = classify(text, at) {
-						last = at;
-						at += len;
+	omp_continuum::unfold(|| match classify(text, at) {
+		Some((class, len)) => {
+			let start = at;
+			at += len;
+			match class {
+				Class::Number => {},
+				Class::Letter => at = run_end(text, at, Class::Letter),
+				Class::Other => {
+					let rest = &text.as_bytes()[start..];
+					at = match CONTRACTIONS.iter().find(|suffix| rest.starts_with(suffix)) {
+						Some(suffix) => start + suffix.len(),
+						None => run_end(text, at, Class::Other),
+					};
+				},
+				Class::Blank | Class::Space => {
+					let next = classify(text, at).map(|(next, _)| next);
+					if class == Class::Blank
+						&& let Some(word @ (Class::Letter | Class::Other)) = next
+					{
+						at = run_end(text, at, word);
+					} else {
+						let mut last = start;
+						omp_continuum::unfold(|| match classify(text, at) {
+							Some((Class::Blank | Class::Space, len)) => {
+								last = at;
+								at += len;
+								None
+							},
+							_ => Some(()),
+						});
+						let word_follows =
+							matches!(classify(text, at), Some((Class::Letter | Class::Other, _)));
+						if word_follows && last > start {
+							at = last;
+						}
 					}
-					let word_follows =
-						matches!(classify(text, at), Some((Class::Letter | Class::Other, _)));
-					if word_follows && last > start {
-						at = last;
-					}
-				}
-			},
-		}
-		spans.push((start, at));
-	}
+				},
+			}
+			spans.push((start, at));
+			None
+		},
+		_ => Some(()),
+	});
 	spans
 }
 
@@ -206,7 +226,7 @@ struct AddedTokenJson {
 fn byte_chars() -> [char; 256] {
 	let mut table = ['\0'; 256];
 	let mut next = 256u32;
-	for byte in 0..=255u8 {
+	(0..=255u8).for_each(|byte| {
 		let printable = matches!(byte, b'!'..=b'~' | 0xA1..=0xAC | 0xAE..=0xFF);
 		let code = if printable {
 			u32::from(byte)
@@ -216,7 +236,7 @@ fn byte_chars() -> [char; 256] {
 			code
 		};
 		table[usize::from(byte)] = char::from_u32(code).unwrap_or('\0');
-	}
+	});
 	table
 }
 
@@ -354,20 +374,20 @@ impl Tokenizer {
 		// Final source text per id: added tokens override their vocab entry and
 		// are literal, vocab entries are byte-level encoded.
 		let mut sources: Vec<Option<(&str, bool)>> = vec![None; size];
-		for (text, &id) in &model.vocab {
+		IntoIterator::into_iter(&model.vocab).for_each(|(text, &id)| {
 			sources[id as usize] = Some((text, true));
-		}
+		});
 		let mut special = vec![false; size];
-		for token in &json.added_tokens {
+		IntoIterator::into_iter(&json.added_tokens).for_each(|token| {
 			sources[token.id as usize] = Some((&token.content, false));
 			special[token.id as usize] = token.special;
-		}
+		});
 		let mut token_bytes = TokenBytes::default();
 		token_bytes
 			.bytes
 			.reserve(sources.iter().flatten().map(|(text, _)| text.len()).sum());
 		token_bytes.ends.reserve(size);
-		for source in sources {
+		IntoIterator::into_iter(sources).for_each(|source| {
 			match source {
 				Some((text, true)) if text.chars().all(|c| char_to_byte.contains_key(&c)) => {
 					token_bytes.push(text.chars().map(|c| char_to_byte[&c]));
@@ -376,30 +396,35 @@ impl Tokenizer {
 				Some((text, _)) => token_bytes.push(text.bytes()),
 				None => token_bytes.push([]),
 			}
-		}
+		});
 		let token_bytes = Arc::new(token_bytes);
 
 		let mut byte_ids = [None; 256];
-		for (byte, c) in chars.iter().enumerate() {
+		chars.iter().enumerate().for_each(|(byte, c)| {
 			let mut buf = [0u8; char::MAX_LEN_UTF8];
 			byte_ids[byte] = model.vocab.get(&*c.encode_utf8(&mut buf)).copied();
-		}
+		});
 		ensure!(byte_ids.iter().flatten().count() >= 128, "vocab is not byte-level");
 
 		let mut merges = HashMap::with_capacity(model.merges.len());
-		for (rank, merge) in model.merges.iter().enumerate() {
-			let (left, right) = match merge {
-				MergeJson::Joined(joined) => joined.split_once(' ').context("malformed merge")?,
-				MergeJson::Pair([left, right]) => (left.as_str(), right.as_str()),
-			};
-			let id = |text: &str| model.vocab.get(text).copied();
-			let (Some(l), Some(r), Some(merged)) =
-				(id(left), id(right), id(&format!("{left}{right}")))
-			else {
-				bail!("merge {left:?} {right:?} references unknown tokens");
-			};
-			merges.entry((l, r)).or_insert((rank as u32, merged));
-		}
+		model
+			.merges
+			.iter()
+			.enumerate()
+			.try_for_each(|(rank, merge)| -> anyhow::Result<()> {
+				let (left, right) = match merge {
+					MergeJson::Joined(joined) => joined.split_once(' ').context("malformed merge")?,
+					MergeJson::Pair([left, right]) => (left.as_str(), right.as_str()),
+				};
+				let id = |text: &str| model.vocab.get(text).copied();
+				let (Some(l), Some(r), Some(merged)) =
+					(id(left), id(right), id(&format!("{left}{right}")))
+				else {
+					bail!("merge {left:?} {right:?} references unknown tokens");
+				};
+				merges.entry((l, r)).or_insert((rank as u32, merged));
+				Ok(())
+			})?;
 
 		Ok(Self { byte_ids, merges, token_bytes, special })
 	}
@@ -423,9 +448,9 @@ impl Tokenizer {
 	/// Tokenize `text` (no special tokens are added or matched).
 	pub fn encode(&self, text: &str) -> Encoding {
 		let mut out = Encoding::default();
-		for (start, end) in pre_tokenize(text) {
+		IntoIterator::into_iter(pre_tokenize(text)).for_each(|(start, end)| {
 			self.bpe(text.as_bytes(), start, end, &mut out);
-		}
+		});
 		out
 	}
 
@@ -436,7 +461,7 @@ impl Tokenizer {
 		let mut symbols: Vec<(u32, usize, usize)> = (start..end)
 			.filter_map(|at| self.byte_ids[usize::from(bytes[at])].map(|id| (id, at, at + 1)))
 			.collect();
-		loop {
+		omp_continuum::unfold(|| {
 			let best = symbols
 				.array_windows()
 				.enumerate()
@@ -447,14 +472,17 @@ impl Tokenizer {
 						.map(|&(rank, id)| (rank, i, id))
 				})
 				.min_by_key(|&(rank, i, _)| (rank, i));
-			let Some((_, i, id)) = best else { break };
+			let Some((_, i, id)) = best else {
+				return Some(());
+			};
 			symbols[i] = (id, symbols[i].1, symbols[i + 1].2);
 			symbols.remove(i + 1);
-		}
-		for (id, from, to) in symbols {
+			None
+		});
+		IntoIterator::into_iter(symbols).for_each(|(id, from, to)| {
 			out.ids.push(id);
 			out.offsets.push((from, to));
-		}
+		});
 	}
 }
 

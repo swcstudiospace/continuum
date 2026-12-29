@@ -162,13 +162,13 @@ impl LlamaConfig {
 			.collect();
 		let count = self.max_position_embeddings * half;
 		let (mut cos, mut sin) = (Vec::with_capacity(count), Vec::with_capacity(count));
-		for pos in 0..self.max_position_embeddings {
-			for f in &inv_freq {
+		(0..self.max_position_embeddings).for_each(|pos| {
+			IntoIterator::into_iter(&inv_freq).for_each(|f| {
 				let angle = pos as f64 * f;
 				cos.push(angle.cos() as f32);
 				sin.push(angle.sin() as f32);
-			}
-		}
+			});
+		});
 		(cos, sin)
 	}
 }
@@ -287,19 +287,23 @@ impl<R: Read + Seek> LlamaWeights<R> {
 		let mut bytes = vec![0u8; rows * row_bytes];
 		let mut scratch = Vec::new();
 		let mut at = 0;
-		for (&part, (name, rows, _)) in parts.iter().zip(shapes) {
-			let name = format!("blk.{layer}.{name}.weight");
-			let permuted = matches!(part, Proj::Q | Proj::K);
-			let out = &mut bytes[at..at + rows * row_bytes];
-			if permuted {
-				scratch.resize(out.len(), 0);
-				self.file.q8_0_into(&name, rows, cols, &mut scratch)?;
-				unpermute_rows(&scratch, out, row_bytes, head_dim);
-			} else {
-				self.file.q8_0_into(&name, rows, cols, out)?;
-			}
-			at += rows * row_bytes;
-		}
+		parts
+			.iter()
+			.zip(shapes)
+			.try_for_each(|(&part, (name, rows, _))| -> anyhow::Result<()> {
+				let name = format!("blk.{layer}.{name}.weight");
+				let permuted = matches!(part, Proj::Q | Proj::K);
+				let out = &mut bytes[at..at + rows * row_bytes];
+				if permuted {
+					scratch.resize(out.len(), 0);
+					self.file.q8_0_into(&name, rows, cols, &mut scratch)?;
+					unpermute_rows(&scratch, out, row_bytes, head_dim);
+				} else {
+					self.file.q8_0_into(&name, rows, cols, out)?;
+				}
+				at += rows * row_bytes;
+				Ok(())
+			})?;
 		Ok(Q8Blocks { rows, cols, bytes })
 	}
 }
@@ -311,16 +315,18 @@ impl<R: Read + Seek> LlamaWeights<R> {
 fn unpermute_rows(file: &[u8], out: &mut [u8], row_bytes: usize, head_dim: usize) {
 	let half = head_dim / 2;
 	let head_bytes = head_dim * row_bytes;
-	for (src, dst) in file
+	file
 		.chunks_exact(head_bytes)
 		.zip(out.chunks_exact_mut(head_bytes))
-	{
-		for (r, row) in src.chunks_exact(row_bytes).enumerate() {
-			let (i, j) = (r / 2, r % 2);
-			let to = (j * half + i) * row_bytes;
-			dst[to..to + row_bytes].copy_from_slice(row);
-		}
-	}
+		.for_each(|(src, dst)| {
+			src.chunks_exact(row_bytes)
+				.enumerate()
+				.for_each(|(r, row)| {
+					let (i, j) = (r / 2, r % 2);
+					let to = (j * half + i) * row_bytes;
+					dst[to..to + row_bytes].copy_from_slice(row);
+				});
+		});
 }
 
 #[cfg(test)]

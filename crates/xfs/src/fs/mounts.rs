@@ -349,7 +349,10 @@ fn unescape_octal(field: &str) -> String {
 	let bytes = field.as_bytes();
 	let mut out = Vec::with_capacity(bytes.len());
 	let mut i = 0;
-	while i < bytes.len() {
+	omp_continuum::unfold(|| {
+		if i >= bytes.len() {
+			return Some(());
+		}
 		if bytes[i] == b'\\'
 			&& let Some(digits) = bytes.get(i + 1..i + 4)
 			&& let Ok(text) = std::str::from_utf8(digits)
@@ -361,7 +364,8 @@ fn unescape_octal(field: &str) -> String {
 			out.push(bytes[i]);
 			i += 1;
 		}
-	}
+		None
+	});
 	String::from_utf8_lossy_owned(out)
 }
 

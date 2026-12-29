@@ -218,33 +218,37 @@ impl Layout {
 
 	fn text(&mut self, text: &str) {
 		let mut chars = text.chars().peekable();
-		while let Some(c) = chars.next() {
-			if matches!(c, ' ' | '\n' | '\t' | '\r') {
-				self.space = !self.line.is_empty();
-				continue;
-			}
-			if c.is_ascii_control() || is_invisible(c) {
-				continue;
-			}
-			// A joiner that joins nothing (at a heading's edge) is dropped,
-			// as in Markdown.
-			if c == '\u{200D}'
-				&& (self.space
-					|| self.line.is_empty()
-					|| self.line.ends_with(' ')
-					|| chars
-						.peek()
-						.is_none_or(|&next| matches!(next, ' ' | '\n' | '\t' | '\r')))
-			{
-				continue;
-			}
-			self.flush_space();
-			if c == '\u{ad}' {
-				self.soft_hyphen();
-			} else {
-				self.push(if c == '\u{a0}' { ' ' } else { c });
-			}
-		}
+		omp_continuum::unfold(|| match chars.next() {
+			Some(c) => {
+				if matches!(c, ' ' | '\n' | '\t' | '\r') {
+					self.space = !self.line.is_empty();
+					return None;
+				}
+				if c.is_ascii_control() || is_invisible(c) {
+					return None;
+				}
+				// A joiner that joins nothing (at a heading's edge) is dropped,
+				// as in Markdown.
+				if c == '\u{200D}'
+					&& (self.space
+						|| self.line.is_empty()
+						|| self.line.ends_with(' ')
+						|| chars
+							.peek()
+							.is_none_or(|&next| matches!(next, ' ' | '\n' | '\t' | '\r')))
+				{
+					return None;
+				}
+				self.flush_space();
+				if c == '\u{ad}' {
+					self.soft_hyphen();
+				} else {
+					self.push(if c == '\u{a0}' { ' ' } else { c });
+				}
+				None
+			},
+			_ => Some(()),
+		});
 	}
 
 	fn literal_newline(&mut self) {
@@ -255,22 +259,22 @@ impl Layout {
 
 	fn literal(&mut self, text: &str) {
 		self.flush_space();
-		for c in text.chars() {
+		text.chars().for_each(|c| {
 			match c {
 				'\n' => self.literal_newline(),
 				// The browser's last predefined tab stop is column 176.
 				'\t' if self.length >= 176 => self.literal_newline(),
 				'\t' => {
-					for _ in 0..8 - self.length % 8 {
+					(0..8 - self.length % 8).for_each(|_| {
 						self.push(' ');
-					}
+					});
 				},
 				'\u{ad}' => {},
 				'\u{a0}' => self.push(' '),
 				c if !c.is_ascii_control() && !is_invisible(c) => self.push(c),
 				_ => {},
 			}
-		}
+		});
 	}
 
 	fn separator(&mut self) {
@@ -313,17 +317,23 @@ fn selected_nodes<'a>(
 ) -> impl Iterator<Item = (usize, &'a Node)> {
 	let mut i = range.start;
 	std::iter::from_fn(move || {
-		while i < range.end {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if i >= range.end {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let index = i;
 			let node = &nodes[index];
 			if !dropped.get(index).copied().unwrap_or(false) {
 				i += 1;
-				return Some((index, node));
+				return Some(std::ops::ControlFlow::Break(Some((index, node))));
 			}
 			i = match node {
 				Node::Text(_) => i + 1,
 				Node::Tag(tag) => tag.children.end,
 			};
+			None
+		}) {
+			return value;
 		}
 		None
 	})
@@ -475,13 +485,16 @@ impl Reader<'_> {
 			std::mem::replace(&mut self.parent, parent_tag.map_or("", |tag| tag.name()));
 		let mut previous: Option<&Node> = None;
 		let mut i = range.start;
-		while i < range.end {
+		omp_continuum::unfold(|| {
+			if i >= range.end {
+				return Some(());
+			}
 			if self.is_skipped(i) {
 				i = match &dom[i] {
 					Node::Text(_) => i + 1,
 					Node::Tag(tag) => tag.children.end,
 				};
-				continue;
+				return None;
 			}
 			let node = &dom[i];
 			if let Node::Tag(tag) = node
@@ -491,7 +504,7 @@ impl Reader<'_> {
 					|| (self.pre_code && tag.name() != "code" && !contains_code(dom, self.dropped, tag)))
 			{
 				i = tag.children.end;
-				continue;
+				return None;
 			}
 			if !self.pre
 				&& !self.layout.space
@@ -540,7 +553,7 @@ impl Reader<'_> {
 							self.layout.text(&label);
 							self.layout.boundary(0);
 						}
-						continue;
+						return None;
 					}
 					if self.pre_code && tag.name() == "code" {
 						self.pre_code = false;
@@ -551,7 +564,8 @@ impl Reader<'_> {
 					}
 				},
 			}
-		}
+			None
+		});
 		self.parent = previous_parent;
 	}
 
@@ -628,9 +642,9 @@ impl Reader<'_> {
 				self
 					.layout
 					.style(align(tag, Style { align: Align::Center, ..old }));
-				for _ in 0..width {
+				(0..width).for_each(|_| {
 					self.layout.push('_');
-				}
+				});
 				self.layout.boundary(usize::from(!self.pre));
 				self.layout.style(old);
 				return;
@@ -859,20 +873,23 @@ impl Reader<'_> {
 	fn inner(&self, tag: &Element) -> String {
 		let mut text = String::new();
 		let mut i = tag.children.start;
-		while i < tag.children.end {
+		omp_continuum::unfold(|| {
+			if i >= tag.children.end {
+				return Some(());
+			}
 			if self.is_skipped(i) {
 				i = match &self.dom[i] {
 					Node::Text(_) => i + 1,
 					Node::Tag(el) => el.children.end,
 				};
-				continue;
+				return None;
 			}
 			match &self.dom[i] {
 				Node::Text(raw) => text.push_str(raw),
 				Node::Tag(el) => match el.name() {
 					"script" | "style" | "head" | "option" | "td" | "th" | "tr" => {
 						i = el.children.end;
-						continue;
+						return None;
 					},
 					"br" => text.push('\n'),
 					"img" => text.push_str(attr(el, "alt")),
@@ -880,7 +897,8 @@ impl Reader<'_> {
 				},
 			}
 			i += 1;
-		}
+			None
+		});
 		text
 	}
 }

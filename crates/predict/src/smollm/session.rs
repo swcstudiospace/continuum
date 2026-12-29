@@ -136,17 +136,23 @@ impl Rows for Session {
 		}
 		// Re-enter the branch: restore path tokens from their snapshots.
 		let base = self.prefix.len();
-		while from + 1 < full.len() && from >= base {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(from + 1 < full.len() && from >= base) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let Some(row) = self.kv.get(&full[base..=from]) else {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			};
 			if let Err(error) = self.model.restore(from, row) {
 				self.cached.clear();
-				return Err(error);
+				return Some(std::ops::ControlFlow::Break(Err(error)));
 			}
 			self.cached.truncate(from);
 			self.cached.push(full[from]);
 			from += 1;
+			None
+		}) {
+			return value;
 		}
 		let keep = from.max(base - 1);
 		let rows = self.extend(from, &full[from..], keep - from)?;
@@ -154,14 +160,17 @@ impl Rows for Session {
 			self.kv.insert(path.to_vec(), self.model.last_kv()?);
 		}
 		let mut last = None;
-		for (k, row) in rows.chunks_exact(self.vocab).enumerate() {
-			let end = keep + k + 1;
-			let row: Arc<[f32]> = row.into();
-			self
-				.memo
-				.insert(full[self.prefix.len()..end].to_vec(), row.clone());
-			last = Some(row);
-		}
+		rows
+			.chunks_exact(self.vocab)
+			.enumerate()
+			.for_each(|(k, row)| {
+				let end = keep + k + 1;
+				let row: Arc<[f32]> = row.into();
+				self
+					.memo
+					.insert(full[self.prefix.len()..end].to_vec(), row.clone());
+				last = Some(row);
+			});
 		last.ok_or_else(|| anyhow::anyhow!("decoder returned no rows"))
 	}
 }

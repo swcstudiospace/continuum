@@ -31,17 +31,18 @@ fn open(url: &Url, context: &Context) -> Option<Action> {
 	let mut project_path = String::new();
 	let mut depth = 0;
 	let mut has_route = false;
-	for part in parts.by_ref() {
+	let _ = IntoIterator::into_iter(parts.by_ref()).try_for_each(|part| {
 		if part == "-" {
 			has_route = true;
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		if depth > 0 {
 			project_path.push_str("%2F");
 		}
 		project_path.push_str(&segment(part));
 		depth += 1;
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if depth < 2 {
 		return None;
 	}
@@ -51,12 +52,12 @@ fn open(url: &Url, context: &Context) -> Option<Action> {
 		Some(match kind {
 			"blob" | "tree" => {
 				let mut path = String::new();
-				for part in parts {
+				IntoIterator::into_iter(parts).for_each(|part| {
 					if !path.is_empty() {
 						path.push('/');
 					}
 					path.push_str(part);
-				}
+				});
 				match kind {
 					"tree" => Route::Tree { reference: arg.to_owned(), path },
 					_ if !path.is_empty() => Route::Blob { reference: arg.to_owned(), path },
@@ -209,25 +210,24 @@ fn repository_page(route: Route, project: u64, context: &Context) -> Option<Acti
 fn tree(entries: &[Value], reference: &str, directory: &str) -> Option<Action> {
 	let title = format!("Directory: {directory}");
 	let mut md = format!("# {title}\n\n**Ref:** {reference}\n\n");
-	for (kind, section, icon, suffix) in
-		[("tree", "Directories", "📁", "/"), ("blob", "Files", "📄", "")]
-	{
-		let names = entries
-			.iter()
-			.filter(|entry| str_of(entry, "type") == Some(kind))
-			.filter_map(|entry| str_of(entry, "name"));
-		let count = names.clone().count();
-		if count == 0 {
-			continue;
-		}
-		let _ = write!(md, "## {section} ({count})\n\n");
-		for name in names {
-			let _ = writeln!(md, "- {icon} {name}{suffix}");
-		}
-		if kind == "tree" {
-			md.push('\n');
-		}
-	}
+	IntoIterator::into_iter([("tree", "Directories", "📁", "/"), ("blob", "Files", "📄", "")])
+		.for_each(|(kind, section, icon, suffix)| {
+			let names = entries
+				.iter()
+				.filter(|entry| str_of(entry, "type") == Some(kind))
+				.filter_map(|entry| str_of(entry, "name"));
+			let count = names.clone().count();
+			if count == 0 {
+				return;
+			}
+			let _ = write!(md, "## {section} ({count})\n\n");
+			IntoIterator::into_iter(names).for_each(|name| {
+				let _ = writeln!(md, "- {icon} {name}{suffix}");
+			});
+			if kind == "tree" {
+				md.push('\n');
+			}
+		});
 	Done::new(md, "gitlab-tree")
 		.title(title)
 		.note("Fetched directory tree via GitLab API")
@@ -287,9 +287,9 @@ fn discussion(item: &Value, id: i64, merge_request: bool) -> Option<Action> {
 		.filter_map(|assignee| str_of(assignee, "name"));
 	if let Some(name) = assignees.next() {
 		let _ = write!(md, "**Assignees:** {name}");
-		for name in assignees {
+		IntoIterator::into_iter(assignees).for_each(|name| {
 			let _ = write!(md, ", {name}");
-		}
+		});
 		md.push('\n');
 	}
 	md.push_str("\n---\n\n## Description\n\n");

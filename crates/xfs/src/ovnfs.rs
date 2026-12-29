@@ -248,15 +248,22 @@ async fn call<R: DeserializeOwned>(socket: &Path, dir: &Path, op: Op<'_>) -> Opt
 		return None;
 	}
 	send(&mut stream, &Request { id: REQUEST_ID, op }).await?;
-	loop {
-		receive(&mut stream, &mut buf).await?;
-		// Events and other requests' frames carry no id of ours.
-		let envelope: Envelope = serde_json::from_slice(&buf).ok()?;
-		if envelope.id == Some(REQUEST_ID) {
-			let reply: Reply<R> = serde_json::from_slice(&buf).ok()?;
-			return reply.ok;
+	omp_continuum::drive((&mut stream, &mut buf), |(stream, buf)| async move {
+		if receive(stream, buf).await.is_none() {
+			return std::ops::ControlFlow::Break(None);
 		}
-	}
+		// Events and other requests' frames carry no id of ours.
+		let ours = match serde_json::from_slice::<Envelope>(buf) {
+			Ok(envelope) => envelope.id == Some(REQUEST_ID),
+			Err(_) => return std::ops::ControlFlow::Break(None),
+		};
+		if ours {
+			let reply = serde_json::from_slice::<Reply<R>>(buf).ok();
+			return std::ops::ControlFlow::Break(reply.and_then(|reply| reply.ok));
+		}
+		std::ops::ControlFlow::Continue((stream, buf))
+	})
+	.await
 }
 
 /// Without Unix sockets there is no daemon to ask.

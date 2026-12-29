@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{
-	Selection, Tree, apply_with_backup, backup_allows, drop_siblings, end, outermost,
+	Selection, Tree, apply_with_backup, backup_allows, child_indices, drop_siblings, end, outermost,
 	prune_with_backup, raw_len, rules, text_len, walk,
 };
 use crate::{
@@ -71,10 +71,13 @@ fn mark_hidden(
 	let mut index = range.start;
 	let mut pre_end = 0;
 	let mut source_targets = HashSet::new();
-	while index < range.end {
+	omp_continuum::unfold(|| {
+		if index >= range.end {
+			return Some(());
+		}
 		if dropped[index] {
 			index = end(nodes, index);
-			continue;
+			return None;
 		}
 		if let Node::Tag(tag) = &nodes[index] {
 			if (is_hidden(tag, hidden)
@@ -86,7 +89,7 @@ fn mark_hidden(
 			{
 				dropped[index] = true;
 				index = tag.children.end;
-				continue;
+				return None;
 			}
 			if hidden == Hidden::Drop {
 				if index < pre_end && matches!(tag.name(), "a" | "button") {
@@ -104,14 +107,12 @@ fn mark_hidden(
 			if tag.name() == "head" {
 				// The text writer displays toolbar links and refresh notices.
 				// Other head contents never contribute to the page body.
-				let mut child = tag.children.start;
-				while child < tag.children.end {
+				child_indices(nodes, tag.children.clone()).for_each(|child| {
 					if !matches!(&nodes[child], Node::Tag(tag) if matches!(tag.name(), "link" | "meta"))
 					{
 						dropped[child] = true;
 					}
-					child = end(nodes, child);
-				}
+				});
 			}
 			if matches!(hidden, Hidden::Drop)
 				&& tag.name() == "details"
@@ -121,7 +122,7 @@ fn mark_hidden(
 			{
 				dropped[index] = true;
 				index = tag.children.end;
-				continue;
+				return None;
 			}
 			if matches!(hidden, Hidden::Drop)
 				&& tag.name() == "details"
@@ -131,20 +132,19 @@ fn mark_hidden(
 				// A closed details element exposes only its first summary. Its own
 				// visibility and that of the summary still obey ordinary HTML
 				// rules.
-				let mut child = tag.children.start;
 				let mut summary = false;
-				while child < tag.children.end {
+				child_indices(nodes, tag.children.clone()).for_each(|child| {
 					if !summary && matches!(&nodes[child], Node::Tag(tag) if tag.name() == "summary") {
 						summary = true;
 					} else {
 						dropped[child] = true;
 					}
-					child = end(nodes, child);
-				}
+				});
 			}
 		}
 		index += 1;
-	}
+		None
+	});
 }
 
 /// A collapsed part of a source listing is content when a visible control in
@@ -215,14 +215,17 @@ fn expand_collapsed(tree: &Tree, dropped: &mut [bool]) {
 	// The toggle is the element just before in the markup, shown or not.
 	let markup = vec![false; nodes.len()];
 	let mut index = 0;
-	while index < nodes.len() {
+	omp_continuum::unfold(|| {
+		if index >= nodes.len() {
+			return Some(());
+		}
 		let Node::Tag(tag) = &nodes[index] else {
 			index += 1;
-			continue;
+			return None;
 		};
 		if !dropped[index] {
 			index += 1;
-			continue;
+			return None;
 		}
 		let toggled = tag.attr("id").is_some_and(|id| controlled.contains(id))
 			|| previous_element(tree, &markup, tag)
@@ -233,7 +236,8 @@ fn expand_collapsed(tree: &Tree, dropped: &mut [bool]) {
 			mark_hidden(nodes, Hidden::Drop, true, dropped, tag.children.clone());
 		}
 		index = tag.children.end;
-	}
+		None
+	});
 }
 
 /// See [`expand_collapsed`].
@@ -318,14 +322,10 @@ fn is_collapsed_panel(tag: &Element) -> bool {
 fn holds_prose(nodes: &[Node], details: &Element) -> bool {
 	let mut summary = false;
 	let mut count = LinkCount::default();
-	let mut child = details.children.start;
-	while child < details.children.end {
-		match &nodes[child] {
-			Node::Tag(tag) if !summary && tag.name() == "summary" => summary = true,
-			_ => count.add(nodes, &[], child..end(nodes, child), false),
-		}
-		child = end(nodes, child);
-	}
+	child_indices(nodes, details.children.clone()).for_each(|child| match &nodes[child] {
+		Node::Tag(tag) if !summary && tag.name() == "summary" => summary = true,
+		_ => count.add(nodes, &[], child..end(nodes, child), false),
+	});
 	count.text > 0 && 2 * count.link < count.text
 }
 
@@ -346,11 +346,9 @@ impl LinkCount {
 	}
 
 	fn add(&mut self, nodes: &[Node], dropped: &[bool], range: Range<usize>, in_link: bool) {
-		let mut index = range.start;
-		while index < range.end {
+		child_indices(nodes, range).for_each(|index| {
 			if dropped.get(index).copied().unwrap_or(false) {
-				index = end(nodes, index);
-				continue;
+				return;
 			}
 			match &nodes[index] {
 				Node::Text(text) => {
@@ -366,8 +364,7 @@ impl LinkCount {
 				},
 				Node::Tag(_) => {},
 			}
-			index = end(nodes, index);
-		}
+		});
 	}
 }
 
@@ -493,20 +490,23 @@ fn restore_bylines(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) {
 			_ => None,
 		})
 		.collect();
-	for index in marked {
+	IntoIterator::into_iter(marked).for_each(|index| {
 		let shown = std::iter::successors(Some(index), |&index| tree.parent(index))
 			.all(|index| !dropped[index]);
 		let Some(line) = tree.parent(index) else {
-			continue;
+			return;
 		};
 		if shown {
-			continue;
+			return;
 		}
 		let mut trial = dropped.to_vec();
 		tree.restore(&mut trial, controlled, line);
 		let range = tree.range(line);
 		let mut inner = range.start + 1;
-		while inner < range.end {
+		omp_continuum::unfold(|| {
+			if inner >= range.end {
+				return Some(());
+			}
 			if let Node::Tag(tag) = &nodes[inner]
 				&& is_chrome(tree, tag)
 			{
@@ -515,12 +515,13 @@ fn restore_bylines(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) {
 			} else {
 				inner += 1;
 			}
-		}
+			None
+		});
 		let text = text_len(nodes, &trial, range.start + 1..range.end);
 		if (1..=BYLINE_MAX_CHARS).contains(&text) {
 			dropped.copy_from_slice(&trial);
 		}
-	}
+	});
 }
 
 /// An element marked as a post's author or publication time.
@@ -577,7 +578,7 @@ fn restore_footnotes(
 			.then_some(index)
 		})
 		.collect();
-	for index in notes {
+	IntoIterator::into_iter(notes).for_each(|index| {
 		let shown_now = std::iter::successors(Some(index), |&index| tree.parent(index))
 			.all(|index| !dropped[index]);
 		let shown_before = std::iter::successors(Some(index), |&index| tree.parent(index))
@@ -585,7 +586,7 @@ fn restore_footnotes(
 		if !shown_now && shown_before {
 			tree.restore(dropped, controlled, index);
 		}
-	}
+	});
 }
 
 /// A label is at most this long.
@@ -611,31 +612,31 @@ fn drop_orphan_labels(tree: &Tree, dropped: &mut [bool]) {
 			} else {
 				&["button", "form", "input", "select", "textarea", "a"]
 			};
-			let mut others = 0;
-			let mut child = parent.children.start;
-			while child < parent.children.end {
-				match &nodes[child] {
-					Node::Text(text) if !text.trim().is_empty() => return None,
-					Node::Tag(other) if child != index => {
-						let control = kinds.contains(&other.name())
-							|| nodes[other.children.clone()].iter().any(
-								|node| matches!(node, Node::Tag(inner) if kinds.contains(&inner.name())),
-							);
-						if !control || text_len(nodes, dropped, tree.range(child)) > 0 {
-							return None;
-						}
-						others += 1;
-					},
-					_ => {},
-				}
-				child = end(nodes, child);
-			}
+			let others = child_indices(nodes, parent.children.clone()).try_fold(
+				0,
+				|others, child| -> Option<usize> {
+					match &nodes[child] {
+						Node::Text(text) if !text.trim().is_empty() => None,
+						Node::Tag(other) if child != index => {
+							let control = kinds.contains(&other.name())
+								|| nodes[other.children.clone()].iter().any(
+									|node| matches!(node, Node::Tag(inner) if kinds.contains(&inner.name())),
+								);
+							if !control || text_len(nodes, dropped, tree.range(child)) > 0 {
+								return None;
+							}
+							Some(others + 1)
+						},
+						_ => Some(others),
+					}
+				},
+			)?;
 			(others > 0).then_some(index)
 		})
 		.collect();
-	for index in orphans {
+	IntoIterator::into_iter(orphans).for_each(|index| {
 		dropped[index] = true;
-	}
+	});
 }
 
 /// Pipeline step 3: drop landmarks with the one-seventh guard, which a page
@@ -652,9 +653,9 @@ fn drop_landmarks(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) {
 	}
 	let allowed = backup_allows(nodes, dropped, all.clone(), &removed) || {
 		let mut trial = dropped.to_vec();
-		for &index in &removed {
+		IntoIterator::into_iter(&removed).for_each(|&index| {
 			trial[index] = true;
-		}
+		});
 		let main_survives = walk(nodes, &trial, all).any(|(_, node)| {
 			matches!(node, Node::Tag(tag)
 				if (tag.name() == "main" || has_role(tag, &["main"]))
@@ -667,9 +668,9 @@ fn drop_landmarks(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) {
 		main_survives && text > 0 && 2 * link >= text
 	};
 	if allowed {
-		for index in removed {
+		IntoIterator::into_iter(removed).for_each(|index| {
 			dropped[index] = true;
-		}
+		});
 	}
 }
 
@@ -702,8 +703,8 @@ const RAIL_MAX_CHARS: usize = 2000;
 fn drop_repeated_rails(tree: &Tree, dropped: &mut [bool]) {
 	let nodes = tree.nodes;
 	let mut rails: HashMap<String, Vec<usize>> = HashMap::new();
-	for (index, node) in walk(nodes, dropped, 0..nodes.len()) {
-		let Node::Tag(tag) = node else { continue };
+	IntoIterator::into_iter(walk(nodes, dropped, 0..nodes.len())).for_each(|(index, node)| {
+		let Node::Tag(tag) = node else { return };
 		if matches!(
 			tag.name(),
 			"html" | "body" | "pre" | "code" | "table" | "thead" | "tbody" | "tr" | "td" | "th"
@@ -717,13 +718,13 @@ fn drop_repeated_rails(tree: &Tree, dropped: &mut [bool]) {
 					matches!(parent.name(), "pre" | "code" | "table")
 						|| has_role(parent, &["table", "grid", "treegrid"])
 				}) {
-			continue;
+			return;
 		}
 		let Some(text) = label(nodes, dropped, tag.children.clone(), RAIL_MAX_CHARS) else {
-			continue;
+			return;
 		};
 		if text.chars().count() < RAIL_MIN_CHARS {
-			continue;
+			return;
 		}
 		let mut labels = 0;
 		let short = walk(nodes, dropped, tag.children.clone()).all(|(_, node)| match node {
@@ -736,9 +737,9 @@ fn drop_repeated_rails(tree: &Tree, dropped: &mut [bool]) {
 		if short && labels >= RAIL_MIN_LABELS {
 			rails.entry(text).or_default().push(index);
 		}
-	}
+	});
 	let mut blocks = Vec::new();
-	for copies in rails.values() {
+	rails.values().for_each(|copies| {
 		let outer: Vec<usize> = copies
 			.iter()
 			.copied()
@@ -751,7 +752,7 @@ fn drop_repeated_rails(tree: &Tree, dropped: &mut [bool]) {
 		if outer.len() >= 2 {
 			blocks.extend(outer);
 		}
-	}
+	});
 	blocks.sort_unstable();
 	apply_with_backup(nodes, dropped, 0..nodes.len(), &blocks);
 }
@@ -828,21 +829,27 @@ fn teaser_block(tree: &Tree, controlled: &[bool], heading: usize) -> Option<usiz
 	let heading_len = LinkCount::of(nodes, controlled, tree.range(heading)).text;
 	let mut block = None;
 	let mut current = tree.parent(heading);
-	while let Some(parent) = current {
-		let Some(tag) = tree.tag(parent) else { break };
-		if matches!(tag.name(), "html" | "body" | "main" | "article") {
-			break;
-		}
-		let count = LinkCount::of(nodes, controlled, tag.children.clone());
-		let other = count.text.saturating_sub(heading_len);
-		if count.text >= TEASER_MAX_CHARS
-			|| (other > TEASER_LABEL_MAX_CHARS && 2 * count.link < other)
-		{
-			break;
-		}
-		block = Some(parent);
-		current = tree.parent(parent);
-	}
+	omp_continuum::unfold(|| match current {
+		Some(parent) => {
+			let Some(tag) = tree.tag(parent) else {
+				return Some(());
+			};
+			if matches!(tag.name(), "html" | "body" | "main" | "article") {
+				return Some(());
+			}
+			let count = LinkCount::of(nodes, controlled, tag.children.clone());
+			let other = count.text.saturating_sub(heading_len);
+			if count.text >= TEASER_MAX_CHARS
+				|| (other > TEASER_LABEL_MAX_CHARS && 2 * count.link < other)
+			{
+				return Some(());
+			}
+			block = Some(parent);
+			current = tree.parent(parent);
+			None
+		},
+		_ => Some(()),
+	});
 	block
 }
 
@@ -875,19 +882,25 @@ fn section_block(tree: &Tree, dropped: &[bool], heading: &Element) -> Option<usi
 	let nodes = tree.nodes;
 	let mut block = None;
 	let mut current = tree.parent(heading.index());
-	while let Some(parent) = current {
-		let Some(tag) = tree.tag(parent) else { break };
-		if matches!(tag.name(), "html" | "body" | "main" | "article")
-			|| text_len(nodes, dropped, tag.children.clone()) >= TEASER_MAX_CHARS
-			|| walk(nodes, dropped, tag.children.clone()).any(|(index, node)| {
-				index != heading.index()
-					&& matches!(node, Node::Tag(other) if other.name() == heading.name())
-			}) {
-			break;
-		}
-		block = Some(parent);
-		current = tree.parent(parent);
-	}
+	omp_continuum::unfold(|| match current {
+		Some(parent) => {
+			let Some(tag) = tree.tag(parent) else {
+				return Some(());
+			};
+			if matches!(tag.name(), "html" | "body" | "main" | "article")
+				|| text_len(nodes, dropped, tag.children.clone()) >= TEASER_MAX_CHARS
+				|| walk(nodes, dropped, tag.children.clone()).any(|(index, node)| {
+					index != heading.index()
+						&& matches!(node, Node::Tag(other) if other.name() == heading.name())
+				}) {
+				return Some(());
+			}
+			block = Some(parent);
+			current = tree.parent(parent);
+			None
+		},
+		_ => Some(()),
+	});
 	block
 }
 
@@ -898,14 +911,14 @@ fn section_block(tree: &Tree, dropped: &[bool], heading: &Element) -> Option<usi
 fn drop_teasers(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) {
 	let nodes = tree.nodes;
 	let mut blocks: Vec<usize> = Vec::new();
-	for (index, node) in walk(nodes, dropped, 0..nodes.len()) {
-		let Node::Tag(heading) = node else { continue };
+	IntoIterator::into_iter(walk(nodes, dropped, 0..nodes.len())).for_each(|(index, node)| {
+		let Node::Tag(heading) = node else { return };
 		let block = if is_teaser_heading(nodes, heading) {
 			teaser_block(tree, controlled, index)
 		} else if is_view_all_heading(tree, heading) {
 			section_block(tree, dropped, heading)
 		} else {
-			continue;
+			return;
 		};
 		if let Some(block) = block
 			&& !blocks.iter().any(|&kept| tree.range(kept).contains(&block))
@@ -913,7 +926,7 @@ fn drop_teasers(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) {
 			blocks.retain(|&kept| !tree.range(block).contains(&kept));
 			blocks.push(block);
 		}
-	}
+	});
 	apply_with_backup(nodes, dropped, 0..nodes.len(), &blocks);
 }
 
@@ -923,10 +936,10 @@ fn drop_teasers(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) {
 fn drop_contents_lists(tree: &Tree, dropped: &mut [bool]) {
 	let nodes = tree.nodes;
 	let mut anchors: HashSet<&str> = HashSet::new();
-	for node in nodes {
-		let Node::Tag(heading) = node else { continue };
+	IntoIterator::into_iter(nodes).for_each(|node| {
+		let Node::Tag(heading) = node else { return };
 		if !is_heading(heading.name()) {
-			continue;
+			return;
 		}
 		// A heading is reached by its own id, an id inside it, or the id of
 		// the section it opens.
@@ -950,13 +963,16 @@ fn drop_contents_lists(tree: &Tree, dropped: &mut [bool]) {
 		{
 			anchors.insert(id);
 		}
-	}
+	});
 	let mut blocks = Vec::new();
 	let mut index = 0;
-	while index < nodes.len() {
+	omp_continuum::unfold(|| {
+		if index >= nodes.len() {
+			return Some(());
+		}
 		if dropped[index] {
 			index = end(nodes, index);
-			continue;
+			return None;
 		}
 		match &nodes[index] {
 			Node::Tag(list) if is_contents_list(tree, dropped, list, &anchors) => {
@@ -965,7 +981,8 @@ fn drop_contents_lists(tree: &Tree, dropped: &mut [bool]) {
 			},
 			_ => index += 1,
 		}
-	}
+		None
+	});
 	// A wrapper climbed from one list may hold a later one.
 	blocks.sort_unstable();
 	blocks.dedup();
@@ -1005,21 +1022,27 @@ fn is_contents_list(
 		return false;
 	}
 	let mut links = 0;
-	for (_, node) in walk(nodes, dropped, list.children.clone()) {
-		if let Node::Tag(tag) = node
-			&& tag.name() == "a"
-		{
-			let Some(target) = tag
-				.attr("href")
-				.and_then(|href| href.trim().strip_prefix('#'))
-			else {
-				return false;
-			};
-			if !anchors.contains(target) {
-				return false;
-			}
-			links += 1;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(walk(nodes, dropped, list.children.clone())).try_for_each(
+			|(_, node)| {
+				if let Node::Tag(tag) = node
+					&& tag.name() == "a"
+				{
+					let Some(target) = tag
+						.attr("href")
+						.and_then(|href| href.trim().strip_prefix('#'))
+					else {
+						return std::ops::ControlFlow::Break(false);
+					};
+					if !anchors.contains(target) {
+						return std::ops::ControlFlow::Break(false);
+					}
+					links += 1;
+				}
+				std::ops::ControlFlow::Continue(())
+			},
+		) {
+		return value;
 	}
 	let count = LinkCount::of(nodes, dropped, list.children.clone());
 	links >= CONTENTS_MIN_LINKS
@@ -1031,18 +1054,24 @@ fn is_contents_list(
 fn contents_block(tree: &Tree, dropped: &[bool], list: usize) -> usize {
 	let nodes = tree.nodes;
 	let mut block = list;
-	while let Some(parent) = tree.parent(block) {
-		let Some(tag) = tree.tag(parent) else { break };
-		if !matches!(tag.name(), "details" | "nav" | "div" | "section" | "aside") {
-			break;
-		}
-		let total = LinkCount::of(nodes, dropped, tag.children.clone()).text;
-		let own = LinkCount::of(nodes, dropped, tree.range(block)).text;
-		if total - own > CONTENTS_LABEL_MAX_CHARS {
-			break;
-		}
-		block = parent;
-	}
+	omp_continuum::unfold(|| match tree.parent(block) {
+		Some(parent) => {
+			let Some(tag) = tree.tag(parent) else {
+				return Some(());
+			};
+			if !matches!(tag.name(), "details" | "nav" | "div" | "section" | "aside") {
+				return Some(());
+			}
+			let total = LinkCount::of(nodes, dropped, tag.children.clone()).text;
+			let own = LinkCount::of(nodes, dropped, tree.range(block)).text;
+			if total - own > CONTENTS_LABEL_MAX_CHARS {
+				return Some(());
+			}
+			block = parent;
+			None
+		},
+		_ => Some(()),
+	});
 	block
 }
 
@@ -1059,15 +1088,10 @@ fn introduced_by_sentence(tree: &Tree, dropped: &[bool], tag: &Element) -> bool 
 fn previous_element<'a>(tree: &Tree<'a>, dropped: &[bool], tag: &Element) -> Option<&'a Element> {
 	let nodes = tree.nodes;
 	let parent = tree.parent(tag.index()).and_then(|index| tree.tag(index))?;
-	let mut previous = None;
-	let mut sibling = parent.children.start;
-	while sibling < tag.index() {
-		if !dropped[sibling] && matches!(nodes[sibling], Node::Tag(_)) {
-			previous = Some(sibling);
-		}
-		sibling = end(nodes, sibling);
-	}
-	previous.and_then(|index| tree.tag(index))
+	child_indices(nodes, parent.children.start..tag.index())
+		.filter(|&sibling| !dropped[sibling] && matches!(nodes[sibling], Node::Tag(_)))
+		.last()
+		.and_then(|index| tree.tag(index))
 }
 
 /// A static copy of an app shell holds at least this much text.
@@ -1084,15 +1108,15 @@ fn restore_noscript(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) {
 	if text_len(nodes, dropped, 0..nodes.len()) >= EMPTY_MAX_CHARS {
 		return;
 	}
-	for (index, node) in nodes.iter().enumerate() {
-		let Node::Tag(tag) = node else { continue };
+	nodes.iter().enumerate().for_each(|(index, node)| {
+		let Node::Tag(tag) = node else { return };
 		if tag.name() != "noscript"
 			|| tree
 				.parent(index)
 				.and_then(|parent| tree.tag(parent))
 				.is_none_or(|parent| parent.name() != "body")
 		{
-			continue;
+			return;
 		}
 		let inner = &nodes[tag.children.clone()];
 		let has = |names: &[&str]| {
@@ -1108,7 +1132,7 @@ fn restore_noscript(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) {
 			source[index] = false;
 			tree.restore(dropped, &source, index);
 		}
-	}
+	});
 }
 
 /// A content region must hold this share of the remaining text.
@@ -1173,14 +1197,9 @@ fn is_callout(tree: &Tree, aside: &Element) -> bool {
 	let Some(parent) = tree.parent(aside.index()).and_then(|index| tree.tag(index)) else {
 		return false;
 	};
-	let mut paragraphs = 0;
-	let mut child = parent.children.start;
-	while child < parent.children.end {
-		if matches!(&nodes[child], Node::Tag(tag) if tag.name() == "p") {
-			paragraphs += 1;
-		}
-		child = end(nodes, child);
-	}
+	let paragraphs = child_indices(nodes, parent.children.clone())
+		.filter(|&child| matches!(&nodes[child], Node::Tag(tag) if tag.name() == "p"))
+		.count();
 	let count = LinkCount::of(nodes, &[], aside.children.clone());
 	paragraphs >= PROSE_SIBLING_PARAGRAPHS && count.text > 0 && 2 * count.link < count.text
 }
@@ -1236,13 +1255,13 @@ fn drop_controls(tree: &Tree, dropped: &mut [bool]) {
 		})
 		.collect();
 	prompts.extend(feedback_prompts(nodes, dropped, FEEDBACK_PROMPTS));
-	for index in prompts {
+	IntoIterator::into_iter(prompts).for_each(|index| {
 		let block = prompt_block(tree, dropped, index);
 		dropped[block] = true;
-	}
+	});
 	// A taxonomy row goes as one line: the block around its label, not the
 	// post footer that also names the author.
-	for index in feedback_prompts(nodes, dropped, TAXONOMY_LABELS) {
+	IntoIterator::into_iter(feedback_prompts(nodes, dropped, TAXONOMY_LABELS)).for_each(|index| {
 		let line = std::iter::successors(Some(index), |&index| tree.parent(index))
 			.find(|&index| {
 				tree
@@ -1252,16 +1271,16 @@ fn drop_controls(tree: &Tree, dropped: &mut [bool]) {
 			.filter(|&line| text_len(nodes, dropped, tree.range(line)) <= FEEDBACK_MAX_CHARS)
 			.unwrap_or(index);
 		dropped[line] = true;
-	}
+	});
 	let pagers: Vec<usize> = walk(nodes, dropped, 0..nodes.len())
 		.filter_map(|(index, node)| match node {
 			Node::Tag(tag) if tag.name() == "a" => labelled_pager(tree, index),
 			_ => None,
 		})
 		.collect();
-	for index in pagers {
+	IntoIterator::into_iter(pagers).for_each(|index| {
 		dropped[index] = true;
-	}
+	});
 	if let Some(bar) = promo_bar(tree, dropped) {
 		dropped[bar] = true;
 	}
@@ -1326,19 +1345,25 @@ fn drop_field_labels(tree: &Tree, dropped: &mut [bool]) {
 		})
 		.map(|(index, _)| index)
 		.collect();
-	for field in fields {
+	IntoIterator::into_iter(fields).for_each(|field| {
 		let mut holder = field;
-		while let Some(parent) = tree.parent(holder) {
-			let Some(tag) = tree.tag(parent) else { break };
-			if matches!(tag.name(), "html" | "body")
-				|| text_len(nodes, dropped, tag.children.clone()) > 0
-			{
-				break;
-			}
-			holder = parent;
-		}
+		omp_continuum::unfold(|| match tree.parent(holder) {
+			Some(parent) => {
+				let Some(tag) = tree.tag(parent) else {
+					return Some(());
+				};
+				if matches!(tag.name(), "html" | "body")
+					|| text_len(nodes, dropped, tag.children.clone()) > 0
+				{
+					return Some(());
+				}
+				holder = parent;
+				None
+			},
+			_ => Some(()),
+		});
 		let Some(holder_tag) = tree.tag(holder) else {
-			continue;
+			return;
 		};
 		if let Some(previous) = previous_element(tree, dropped, holder_tag)
 			&& label(nodes, dropped, previous.children.clone(), FIELD_LABEL_MAX_CHARS)
@@ -1346,7 +1371,7 @@ fn drop_field_labels(tree: &Tree, dropped: &mut [bool]) {
 		{
 			dropped[previous.index()] = true;
 		}
-	}
+	});
 }
 
 /// A paragraph at least this long is running prose.
@@ -1398,8 +1423,8 @@ const FEEDBACK_MAX_CHARS: usize = 200;
 /// page helpful? Yes No").
 fn feedback_prompts(nodes: &[Node], dropped: &[bool], openings: &[&str]) -> Vec<usize> {
 	let mut found: Vec<usize> = Vec::new();
-	for (index, node) in walk(nodes, dropped, 0..nodes.len()) {
-		let Node::Tag(tag) = node else { continue };
+	IntoIterator::into_iter(walk(nodes, dropped, 0..nodes.len())).for_each(|(index, node)| {
+		let Node::Tag(tag) = node else { return };
 		if label(nodes, dropped, tag.children.clone(), FEEDBACK_MAX_CHARS).is_some_and(|text| {
 			openings
 				.iter()
@@ -1409,7 +1434,7 @@ fn feedback_prompts(nodes: &[Node], dropped: &[bool], openings: &[&str]) -> Vec<
 			found.retain(|&outer| end(nodes, outer) <= index);
 			found.push(index);
 		}
-	}
+	});
 	found
 }
 
@@ -1463,15 +1488,12 @@ fn controls(
 	if !in_article {
 		drop_link_runs(nodes, dropped, range.clone());
 	}
-	let mut index = range.start;
-	while index < range.end {
+	child_indices(nodes, range).for_each(|index| {
 		if dropped[index] {
-			index = end(nodes, index);
-			continue;
+			return;
 		}
 		let Node::Tag(tag) = &nodes[index] else {
-			index += 1;
-			continue;
+			return;
 		};
 		if values.contains(&index) {
 			// A labelled select states a value; the writers show its option.
@@ -1483,8 +1505,7 @@ fn controls(
 			let label = label || is_heading(tag.name()) || matches!(tag.name(), "summary" | "dt");
 			controls(tree, dropped, tag.children.clone(), label, values);
 		}
-		index = tag.children.end;
-	}
+	});
 }
 
 /// Buttons can be the visible labels of list entries, or words embedded in
@@ -1620,26 +1641,22 @@ fn is_control(nodes: &[Node], tag: &Element, label: bool) -> bool {
 /// content and stay. Tabs made of buttons, links or form fields are controls.
 fn is_label_tablist(nodes: &[Node], list: &Element) -> bool {
 	let mut tabs = 0;
-	let mut child = list.children.start;
-	while child < list.children.end {
-		match &nodes[child] {
-			Node::Text(text) if text.trim().is_empty() => {},
-			Node::Tag(tab) if has_role(tab, &["tab"]) => {
-				if matches!(tab.name(), "a" | "button" | "input")
-					|| nodes[tab.children.clone()].iter().any(|node| {
-						matches!(node, Node::Tag(inner)
-						if matches!(inner.name(), "a" | "button" | "input" | "label" | "select")
-							|| has_role(inner, &["tabpanel"]))
-					}) {
-					return false;
-				}
-				tabs += 1;
-			},
-			_ => return false,
-		}
-		child = end(nodes, child);
-	}
-	tabs > 0
+	child_indices(nodes, list.children.clone()).all(|child| match &nodes[child] {
+		Node::Text(text) if text.trim().is_empty() => true,
+		Node::Tag(tab) if has_role(tab, &["tab"]) => {
+			if matches!(tab.name(), "a" | "button" | "input")
+				|| nodes[tab.children.clone()].iter().any(|node| {
+					matches!(node, Node::Tag(inner)
+					if matches!(inner.name(), "a" | "button" | "input" | "label" | "select")
+						|| has_role(inner, &["tabpanel"]))
+				}) {
+				return false;
+			}
+			tabs += 1;
+			true
+		},
+		_ => false,
+	}) && tabs > 0
 }
 
 /// Glyphs heading permalinks show (`¶`, `#`, `§`, a link emoji), or nothing.
@@ -1719,18 +1736,25 @@ fn plain_label(nodes: &[Node], range: Range<usize>, limit: usize) -> Option<Stri
 fn collapse<'a>(texts: impl Iterator<Item = &'a str>, limit: usize) -> Option<String> {
 	let mut out = String::new();
 	let mut chars = 0;
-	for text in texts {
-		for word in text.split_whitespace() {
-			if !out.is_empty() {
-				out.push(' ');
-				chars += 1;
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(texts).try_for_each(|text| {
+			if let std::ops::ControlFlow::Break(value) = text.split_whitespace().try_for_each(|word| {
+				if !out.is_empty() {
+					out.push(' ');
+					chars += 1;
+				}
+				out.push_str(word);
+				chars += word.chars().count();
+				if chars > limit {
+					return std::ops::ControlFlow::Break(None);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return std::ops::ControlFlow::Break(value);
 			}
-			out.push_str(word);
-			chars += word.chars().count();
-			if chars > limit {
-				return None;
-			}
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Some(out)
 }
@@ -1871,27 +1895,32 @@ fn is_sign_in(nodes: &[Node], tag: &Element) -> bool {
 fn prompt_block(tree: &Tree, dropped: &[bool], control: usize) -> usize {
 	let nodes = tree.nodes;
 	let mut block = control;
-	while let Some(parent) = tree.parent(block) {
-		let Some(tag) = tree.tag(parent) else { break };
-		if matches!(tag.name(), "html" | "body" | "main" | "article")
-			|| is_landmark(tree, tag)
-			|| has_role(tag, &["main"])
-			|| text_len(nodes, dropped, tag.children.clone()) > PROMPT_MAX_CHARS
-			|| walk(nodes, dropped, tag.children.clone()).any(|(index, node)| {
-				matches!(node, Node::Tag(paragraph)
+	omp_continuum::unfold(|| match tree.parent(block) {
+		Some(parent) => {
+			let Some(tag) = tree.tag(parent) else {
+				return Some(());
+			};
+			if matches!(tag.name(), "html" | "body" | "main" | "article")
+				|| is_landmark(tree, tag)
+				|| has_role(tag, &["main"])
+				|| text_len(nodes, dropped, tag.children.clone()) > PROMPT_MAX_CHARS
+				|| walk(nodes, dropped, tag.children.clone()).any(|(index, node)| {
+					matches!(node, Node::Tag(paragraph)
 					if paragraph.name() == "p"
 						&& !tree.range(index).contains(&control)
 						&& text_len(nodes, dropped, paragraph.children.clone())
 							>= PROSE_PARAGRAPH_MIN_CHARS)
-			})
-			|| nodes[tag.children.clone()]
-				.iter()
-				.any(|node| matches!(node, Node::Tag(tag) if matches!(tag.name(), "h1" | "h2" | "h3")))
-		{
-			break;
-		}
-		block = parent;
-	}
+				})
+				|| nodes[tag.children.clone()].iter().any(
+					|node| matches!(node, Node::Tag(tag) if matches!(tag.name(), "h1" | "h2" | "h3")),
+				) {
+				return Some(());
+			}
+			block = parent;
+			None
+		},
+		_ => Some(()),
+	});
 	block
 }
 
@@ -1917,23 +1946,22 @@ fn drop_link_runs(nodes: &[Node], dropped: &mut [bool], range: Range<usize>) {
 		/// Every link's own text is bracketed (`[ date ] [ thread ]`).
 		bracketed: bool,
 	}
-	const fn finish(nodes: &[Node], dropped: &mut [bool], run: &mut Option<Run>) {
+	fn finish(nodes: &[Node], dropped: &mut [bool], run: &mut Option<Run>) {
 		if let Some(run) = run.take()
 			&& run.links >= BAR_MIN_LINKS
 			&& (run.bar || run.bracketed)
 		{
-			let mut index = run.start;
-			while index < run.end {
-				dropped[index] = true;
-				index = end(nodes, index);
-			}
+			child_indices(nodes, run.start..run.end).for_each(|index| dropped[index] = true);
 		}
 	}
 
 	let mut run: Option<Run> = None;
 	let mut lead = None;
 	let mut index = range.start;
-	while index < range.end {
+	omp_continuum::unfold(|| {
+		if index >= range.end {
+			return Some(());
+		}
 		let next = end(nodes, index);
 		match &nodes[index] {
 			_ if dropped[index] => {
@@ -1989,7 +2017,8 @@ fn drop_link_runs(nodes: &[Node], dropped: &mut [bool], range: Range<usize>) {
 			},
 		}
 		index = next;
-	}
+		None
+	});
 	finish(nodes, dropped, &mut run);
 }
 
@@ -2008,15 +2037,22 @@ fn token_words(token: &str) -> impl Iterator<Item = &str> {
 	let word = |byte: u8| byte.is_ascii_alphanumeric() || byte >= 0x80;
 	let mut at = 0;
 	std::iter::from_fn(move || {
-		while at < bytes.len() && !word(bytes[at]) {
+		omp_continuum::unfold(|| {
+			if at >= bytes.len() || word(bytes[at]) {
+				return Some(());
+			}
 			at += 1;
-		}
+			None
+		});
 		if at == bytes.len() {
 			return None;
 		}
 		let start = at;
 		at += 1;
-		while at < bytes.len() && word(bytes[at]) {
+		omp_continuum::unfold(|| {
+			if !(at < bytes.len() && word(bytes[at])) {
+				return Some(());
+			}
 			let (previous, current) = (bytes[at - 1], bytes[at]);
 			if (previous.is_ascii_alphabetic() && current.is_ascii_digit())
 				|| (previous.is_ascii_digit() && current.is_ascii_alphabetic())
@@ -2025,10 +2061,11 @@ fn token_words(token: &str) -> impl Iterator<Item = &str> {
 					&& current.is_ascii_uppercase()
 					&& bytes.get(at + 1).is_some_and(u8::is_ascii_lowercase))
 			{
-				break;
+				return Some(());
 			}
 			at += 1;
-		}
+			None
+		});
 		Some(&token[start..at])
 	})
 }
@@ -2086,10 +2123,13 @@ fn narrow_to_region(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) -> O
 	let holds = |region: usize| heading.is_some_and(|heading| tree.range(region).contains(&heading));
 	let mut region: Option<usize> = None;
 	let mut index = 0;
-	while index < nodes.len() {
+	omp_continuum::unfold(|| {
+		if index >= nodes.len() {
+			return Some(());
+		}
 		if dropped[index] {
 			index = end(nodes, index);
-			continue;
+			return None;
 		}
 		match &nodes[index] {
 			Node::Tag(tag) if is_region(tag) => {
@@ -2107,22 +2147,27 @@ fn narrow_to_region(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) -> O
 			},
 			_ => index += 1,
 		}
-	}
+		None
+	});
 	let found = region?;
 	let mut child = found;
-	while let Some(parent) = tree.parent(child) {
-		let Some(tag) = tree.tag(parent) else { break };
-		let mut sibling = tag.children.start;
-		while sibling < tag.children.end {
-			if sibling != child
-				&& !matches!(&nodes[sibling], Node::Tag(aside) if is_data_aside(tree, controlled, aside))
-			{
-				dropped[sibling] = true;
-			}
-			sibling = end(nodes, sibling);
-		}
-		child = parent;
-	}
+	omp_continuum::unfold(|| match tree.parent(child) {
+		Some(parent) => {
+			let Some(tag) = tree.tag(parent) else {
+				return Some(());
+			};
+			child_indices(nodes, tag.children.clone()).for_each(|sibling| {
+				if sibling != child
+					&& !matches!(&nodes[sibling], Node::Tag(aside) if is_data_aside(tree, controlled, aside))
+				{
+					dropped[sibling] = true;
+				}
+			});
+			child = parent;
+			None
+		},
+		_ => Some(()),
+	});
 	drop_siblings(nodes, dropped, all, child);
 	Some(found)
 }
@@ -2143,14 +2188,8 @@ fn card_block(nodes: &[Node], node: &Node) -> bool {
 
 /// Whether an element has a non-blank text node among its own children.
 fn direct_text(nodes: &[Node], tag: &Element) -> bool {
-	let mut child = tag.children.start;
-	while child < tag.children.end {
-		if matches!(&nodes[child], Node::Text(text) if !text.trim().is_empty()) {
-			return true;
-		}
-		child = end(nodes, child);
-	}
-	false
+	child_indices(nodes, tag.children.clone())
+		.any(|child| matches!(&nodes[child], Node::Text(text) if !text.trim().is_empty()))
 }
 
 /// Pipeline step 8: drop blocks after the last paragraph, preformatted block
@@ -2181,49 +2220,53 @@ fn drop_trailing_links(tree: &Tree, dropped: &mut [bool], region: Option<usize>)
 	// ancestor inside the range, in document order.
 	let mut trailing = Vec::new();
 	let mut child = last;
-	while child != range.start {
-		let Some(parent) = tree.parent(child) else {
-			break;
-		};
-		let Some(tag) = tree.tag(parent) else { break };
-		let mut sibling = end(nodes, child);
-		while sibling < tag.children.end {
-			if !dropped[sibling] && matches!(nodes[sibling], Node::Tag(_)) {
-				trailing.push(sibling);
-			}
-			sibling = end(nodes, sibling);
+	omp_continuum::unfold(|| {
+		if child == range.start {
+			return Some(());
 		}
+		let Some(parent) = tree.parent(child) else {
+			return Some(());
+		};
+		let Some(tag) = tree.tag(parent) else {
+			return Some(());
+		};
+		trailing.extend(
+			child_indices(nodes, end(nodes, child)..tag.children.end)
+				.filter(|&sibling| !dropped[sibling] && matches!(nodes[sibling], Node::Tag(_))),
+		);
 		child = parent;
-	}
+		None
+	});
 	let mut removed = Vec::new();
-	for block in trailing {
+	let _ = IntoIterator::into_iter(trailing).try_for_each(|block| {
 		let range = tree.range(block);
 		if walk(nodes, dropped, range.clone())
 			.any(|(_, node)| matches!(node, Node::Tag(tag) if is_heading(tag.name())))
 		{
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		// Cards (a link holding a title and a description) are an index of
 		// the page's own sections, not a row of tags.
 		if walk(nodes, dropped, range.clone()).any(
 			|(_, node)| matches!(node, Node::Tag(tag) if tag.name() == "a" && is_card(nodes, dropped, tag)),
 		) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let count = LinkCount::of(nodes, dropped, range);
 		if count.text > 0 && 2 * count.link >= count.text {
 			removed.push(block);
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	let total = raw_len(nodes, dropped, 0..nodes.len());
 	let lost = removed
 		.iter()
 		.map(|&block| raw_len(nodes, dropped, tree.range(block)))
 		.sum::<usize>();
 	if total - lost > total / 7 {
-		for block in removed {
+		IntoIterator::into_iter(removed).for_each(|block| {
 			dropped[block] = true;
-		}
+		});
 	}
 }
 
@@ -2241,15 +2284,21 @@ fn is_link_menu(tree: &Tree, dropped: &[bool], list: &Element) -> bool {
 	}
 	let mut items = 0;
 	let mut index = list.children.start;
-	while index < list.children.end {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if index >= list.children.end {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let next = end(nodes, index);
 		match &nodes[index] {
 			_ if dropped[index] => {},
 			Node::Text(text) if text.trim().is_empty() => {},
 			Node::Tag(item) if item.name() == "li" && is_link_item(nodes, dropped, item) => items += 1,
-			_ => return false,
+			_ => return Some(std::ops::ControlFlow::Break(false)),
 		}
 		index = next;
+		None
+	}) {
+		return value;
 	}
 	if items < MENU_MIN_ITEMS {
 		return false;
@@ -2263,19 +2312,19 @@ fn is_link_menu(tree: &Tree, dropped: &[bool], list: &Element) -> bool {
 /// A list item holding exactly one link with a short label and nothing else.
 fn is_link_item(nodes: &[Node], dropped: &[bool], item: &Element) -> bool {
 	let mut link = None;
-	let mut index = item.children.start;
-	while index < item.children.end {
-		match &nodes[index] {
-			_ if dropped[index] => {},
-			Node::Text(text) if text.trim().is_empty() => {},
-			Node::Tag(tag) if tag.name() == "a" && link.is_none() => link = Some(tag),
-			_ => return false,
-		}
-		index = end(nodes, index);
-	}
-	link.is_some_and(|link| {
-		(1..=MENU_LABEL_MAX_CHARS).contains(&text_len(nodes, dropped, link.children.clone()))
-	})
+	let only_link = child_indices(nodes, item.children.clone()).all(|index| match &nodes[index] {
+		_ if dropped[index] => true,
+		Node::Text(text) if text.trim().is_empty() => true,
+		Node::Tag(tag) if tag.name() == "a" && link.is_none() => {
+			link = Some(tag);
+			true
+		},
+		_ => false,
+	});
+	only_link
+		&& link.is_some_and(|link| {
+			(1..=MENU_LABEL_MAX_CHARS).contains(&text_len(nodes, dropped, link.children.clone()))
+		})
 }
 
 /// Class and id words naming page chrome.
@@ -2382,15 +2431,19 @@ fn names_chrome(tag: &Element) -> bool {
 		}
 		let mut version = false;
 		let mut badge = false;
-		for word in token_words(token) {
-			if CHROME_WORDS
-				.iter()
-				.any(|chrome| word.eq_ignore_ascii_case(chrome))
-			{
-				return true;
-			}
-			version |= word.eq_ignore_ascii_case("version");
-			badge |= word.eq_ignore_ascii_case("badge");
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(token_words(token))
+			.try_for_each(|word| {
+				if CHROME_WORDS
+					.iter()
+					.any(|chrome| word.eq_ignore_ascii_case(chrome))
+				{
+					return std::ops::ControlFlow::Break(true);
+				}
+				version |= word.eq_ignore_ascii_case("version");
+				badge |= word.eq_ignore_ascii_case("badge");
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		version && badge
 	})
@@ -2412,22 +2465,28 @@ fn hidden_by_class(tree: &Tree, tag: &Element) -> bool {
 		let mut hides = false;
 		let mut before = "";
 		let mut previous = "";
-		for word in token_words(token) {
-			print |= word.eq_ignore_ascii_case("print");
-			hides |= ["none", "hidden", "hide", "no"]
-				.iter()
-				.any(|hide| word.eq_ignore_ascii_case(hide));
-			let pair = |first: &str, second: &str| {
-				previous.eq_ignore_ascii_case(first) && word.eq_ignore_ascii_case(second)
-			};
-			if pair("visually", "hidden")
-				|| pair("screen", "reader")
-				|| (pair("sr", "only") && !before.eq_ignore_ascii_case("not"))
-			{
-				return !shown_responsively(tag) && !spells_out_glyph(tree, tag);
-			}
-			before = previous;
-			previous = word;
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(token_words(token))
+			.try_for_each(|word| {
+				print |= word.eq_ignore_ascii_case("print");
+				hides |= ["none", "hidden", "hide", "no"]
+					.iter()
+					.any(|hide| word.eq_ignore_ascii_case(hide));
+				let pair = |first: &str, second: &str| {
+					previous.eq_ignore_ascii_case(first) && word.eq_ignore_ascii_case(second)
+				};
+				if pair("visually", "hidden")
+					|| pair("screen", "reader")
+					|| (pair("sr", "only") && !before.eq_ignore_ascii_case("not"))
+				{
+					return std::ops::ControlFlow::Break(
+						!shown_responsively(tag) && !spells_out_glyph(tree, tag),
+					);
+				}
+				before = previous;
+				previous = word;
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		let lower = |prefix: &str| {
 			token
@@ -2464,20 +2523,14 @@ fn spells_out_glyph(tree: &Tree, tag: &Element) -> bool {
 	let Some(parent) = tree.parent(tag.index()).and_then(|index| tree.tag(index)) else {
 		return false;
 	};
-	let mut sibling = parent.children.start;
-	while sibling < parent.children.end {
-		if let Node::Tag(glyph) = &nodes[sibling]
-			&& sibling != tag.index()
-			&& glyph
-				.attr("aria-hidden")
-				.is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
-			&& LinkCount::of(nodes, &[], glyph.children.clone()).text > 0
-		{
-			return true;
-		}
-		sibling = end(nodes, sibling);
-	}
-	false
+	child_indices(nodes, parent.children.clone()).any(|sibling| {
+		matches!(&nodes[sibling], Node::Tag(glyph)
+			if sibling != tag.index()
+				&& glyph
+					.attr("aria-hidden")
+					.is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+				&& LinkCount::of(nodes, &[], glyph.children.clone()).text > 0)
+	})
 }
 
 /// Whether a chrome-named block wraps the content itself (`flex-wrap-footer`
@@ -2509,7 +2562,7 @@ fn named_heading(nodes: &[Node], dropped: &[bool], title: Option<&str>) -> Optio
 	let title = title?;
 	let limit = title.chars().count();
 	let mut named: Option<(usize, usize)> = None;
-	for (index, node) in walk(nodes, dropped, 0..nodes.len()) {
+	IntoIterator::into_iter(walk(nodes, dropped, 0..nodes.len())).for_each(|(index, node)| {
 		if let Node::Tag(tag) = node
 			&& tag.name() == "h1"
 			&& let Some(text) = label(nodes, dropped, tag.children.clone(), limit)
@@ -2519,7 +2572,7 @@ fn named_heading(nodes: &[Node], dropped: &[bool], title: Option<&str>) -> Optio
 		{
 			named = Some((index, text.len()));
 		}
-	}
+	});
 	named.map(|(index, _)| index)
 }
 
@@ -2605,9 +2658,9 @@ fn restore_lead(tree: &Tree, dropped: &mut [bool], source: &[bool], heading: usi
 		})
 		.take(LEAD_MAX_PARAGRAPHS)
 		.collect();
-	for &index in &lead {
+	IntoIterator::into_iter(&lead).for_each(|&index| {
 		tree.restore(dropped, source, index);
-	}
+	});
 	!lead.is_empty()
 }
 
@@ -2627,7 +2680,10 @@ fn restore_hero(tree: &Tree, dropped: &mut [bool], source: &[bool], heading: usi
 	};
 	let mut restored = 0;
 	let mut sibling = end(nodes, heading);
-	while sibling < parent.children.end && restored < HERO_MAX_BLOCKS {
+	omp_continuum::unfold(|| {
+		if !(sibling < parent.children.end && restored < HERO_MAX_BLOCKS) {
+			return Some(());
+		}
 		let next = end(nodes, sibling);
 		if !source[sibling]
 			&& let Node::Tag(block) = &nodes[sibling]
@@ -2649,7 +2705,8 @@ fn restore_hero(tree: &Tree, dropped: &mut [bool], source: &[bool], heading: usi
 			}
 		}
 		sibling = next;
-	}
+		None
+	});
 }
 
 /// Whether short text reads as a date: a four-digit year with a month name or
@@ -2728,21 +2785,24 @@ fn element_with_text(nodes: &[Node], source: &[bool], text: &str) -> Option<usiz
 	let limit = text.chars().count();
 	let mut found: Option<(usize, usize)> = None;
 	let mut index = 0;
-	while index < nodes.len() {
+	omp_continuum::unfold(|| {
+		if index >= nodes.len() {
+			return Some(());
+		}
 		if found.is_some_and(|(_, bound)| index >= bound) {
-			break;
+			return Some(());
 		}
 		if source[index] {
 			index = end(nodes, index);
-			continue;
+			return None;
 		}
 		let Node::Tag(tag) = &nodes[index] else {
 			index += 1;
-			continue;
+			return None;
 		};
 		if matches!(tag.name(), "head" | "title" | "script" | "style" | "svg" | "a") {
 			index = tag.children.end;
-			continue;
+			return None;
 		}
 		if !matches!(tag.name(), "html" | "body")
 			&& label(nodes, source, tag.children.clone(), limit).is_some_and(|label| label == text)
@@ -2751,6 +2811,7 @@ fn element_with_text(nodes: &[Node], source: &[bool], text: &str) -> Option<usiz
 			found = Some((index, bound));
 		}
 		index += 1;
-	}
+		None
+	});
 	found.map(|(index, _)| index)
 }

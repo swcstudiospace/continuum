@@ -149,13 +149,12 @@ pub fn detect_indent_char(text: &str) -> char {
 }
 
 const fn gcd(left: usize, right: usize) -> usize {
-	let (mut high, mut low) = (left, right);
-	while low != 0 {
-		let remainder = high % low;
-		high = low;
-		low = remainder;
+	// Euclid's recursion depth is logarithmic in the operands.
+	if right == 0 {
+		left
+	} else {
+		gcd(right, left % right)
 	}
-	high
 }
 
 /// Indentation statistics of a text block, used to re-indent replacements.
@@ -192,9 +191,9 @@ fn build_indent_profile(text: &str) -> IndentProfile<'_> {
 	let mut non_empty_count = 0;
 	let mut unit = 0;
 
-	for line in &lines {
+	IntoIterator::into_iter(&lines).for_each(|line| {
 		if !is_non_empty_line(line) {
-			continue;
+			return;
 		}
 		non_empty_count += 1;
 		let indent = get_leading_whitespace(line);
@@ -217,20 +216,20 @@ fn build_indent_profile(text: &str) -> IndentProfile<'_> {
 				_ => {},
 			}
 		}
-	}
+	});
 
 	if space_only && non_empty_count > 0 {
 		let mut current = 0;
-		for count in indent_counts {
+		IntoIterator::into_iter(indent_counts).for_each(|count| {
 			if count == 0 {
-				continue;
+				return;
 			}
 			current = if current == 0 {
 				count
 			} else {
 				gcd(current, count)
 			};
-		}
+		});
 		unit = current;
 	}
 	if tab_only && non_empty_count > 0 {
@@ -246,7 +245,7 @@ pub fn convert_leading_tabs_to_spaces(text: &str, spaces_per_tab: usize) -> Stri
 		return text.to_owned();
 	}
 	let mut out = String::with_capacity(text.len());
-	for line in xutf::lines_str(text, LineEnds::Lf) {
+	IntoIterator::into_iter(xutf::lines_str(text, LineEnds::Lf)).for_each(|line| {
 		let full = line.with_end();
 		let content = full.strip_suffix('\n').unwrap_or(full);
 		let trimmed = js_trim_start(content);
@@ -260,7 +259,7 @@ pub fn convert_leading_tabs_to_spaces(text: &str, spaces_per_tab: usize) -> Stri
 		} else {
 			out.push_str(full);
 		}
-	}
+	});
 	out
 }
 
@@ -287,12 +286,12 @@ pub fn normalize_unicode(text: &str) -> String {
 		return trimmed.to_owned();
 	}
 	let mut out = String::with_capacity(trimmed.len());
-	for ch in trimmed.chars() {
-		match replace_unicode_character(ch) {
+	trimmed
+		.chars()
+		.for_each(|ch| match replace_unicode_character(ch) {
 			Some(replacement) => out.push_str(replacement),
 			None => out.push(ch),
-		}
-	}
+		});
 	out.into_nfc()
 }
 
@@ -305,7 +304,7 @@ pub fn normalize_for_fuzzy(line: &str) -> String {
 	}
 	let mut out = String::with_capacity(trimmed.len());
 	let mut in_space = false;
-	for ch in trimmed.chars() {
+	trimmed.chars().for_each(|ch| {
 		let mapped = match ch {
 			'"' | '\u{201E}' | '\u{201F}' | '\u{AB}' | '\u{BB}' => '"',
 			'\'' | '\u{201A}' | '\u{201B}' | '`' | '\u{B4}' => '\'',
@@ -315,14 +314,14 @@ pub fn normalize_for_fuzzy(line: &str) -> String {
 		};
 		if mapped == ' ' {
 			if in_space {
-				continue;
+				return;
 			}
 			in_space = true;
 		} else {
 			in_space = false;
 		}
 		out.push(mapped);
-	}
+	});
 	out
 }
 
@@ -345,18 +344,25 @@ fn maybe_convert_tab_indentation(
 	if !actual.space_only || !old.tab_only || !new.tab_only || actual.unit == 0 {
 		return None;
 	}
-	for (old_line, actual_line) in old.lines.iter().zip(&actual.lines) {
-		if !is_non_empty_line(old_line) || !is_non_empty_line(actual_line) {
-			continue;
-		}
-		let old_indent = get_leading_whitespace(old_line);
-		if old_indent.is_empty() {
-			continue;
-		}
-		let actual_indent = get_leading_whitespace(actual_line);
-		if actual_indent.len() != old_indent.len() * actual.unit {
-			return None;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		old.lines
+			.iter()
+			.zip(&actual.lines)
+			.try_for_each(|(old_line, actual_line)| {
+				if !is_non_empty_line(old_line) || !is_non_empty_line(actual_line) {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let old_indent = get_leading_whitespace(old_line);
+				if old_indent.is_empty() {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let actual_indent = get_leading_whitespace(actual_line);
+				if actual_indent.len() != old_indent.len() * actual.unit {
+					return std::ops::ControlFlow::Break(None);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+		return value;
 	}
 	Some(convert_leading_tabs_to_spaces(new_text, actual.unit))
 }
@@ -366,17 +372,24 @@ fn compute_uniform_indent_delta(
 	actual: &IndentProfile<'_>,
 ) -> Option<isize> {
 	let mut delta: Option<isize> = None;
-	for (old_line, actual_line) in old.lines.iter().zip(&actual.lines) {
-		if !is_non_empty_line(old_line) || !is_non_empty_line(actual_line) {
-			continue;
-		}
-		let current = count_leading_whitespace(actual_line) as isize
-			- count_leading_whitespace(old_line) as isize;
-		match delta {
-			None => delta = Some(current),
-			Some(existing) if existing != current => return None,
-			_ => {},
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		old.lines
+			.iter()
+			.zip(&actual.lines)
+			.try_for_each(|(old_line, actual_line)| {
+				if !is_non_empty_line(old_line) || !is_non_empty_line(actual_line) {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let current = count_leading_whitespace(actual_line) as isize
+					- count_leading_whitespace(old_line) as isize;
+				match delta {
+					None => delta = Some(current),
+					Some(existing) if existing != current => return std::ops::ControlFlow::Break(None),
+					_ => {},
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+		return value;
 	}
 	delta
 }

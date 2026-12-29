@@ -69,23 +69,25 @@ fn summary(name: &str, gem: &Value) -> Done {
 		let _ = writeln!(md, "**Authors:** {authors}");
 	}
 
-	for (key, heading) in [("runtime", "Runtime"), ("development", "Development")] {
-		let dependencies = gem
-			.get("dependencies")
-			.map_or(&[][..], |deps| arr_of(deps, key));
-		if dependencies.is_empty() {
-			continue;
-		}
-		let _ = write!(md, "\n## {heading} Dependencies\n\n");
-		for dependency in dependencies {
-			let _ = writeln!(
-				md,
-				"- {} {}",
-				str_of(dependency, "name").unwrap_or(""),
-				str_of(dependency, "requirements").unwrap_or("")
-			);
-		}
-	}
+	IntoIterator::into_iter([("runtime", "Runtime"), ("development", "Development")]).for_each(
+		|(key, heading)| {
+			let dependencies = gem
+				.get("dependencies")
+				.map_or(&[][..], |deps| arr_of(deps, key));
+			if dependencies.is_empty() {
+				return;
+			}
+			let _ = write!(md, "\n## {heading} Dependencies\n\n");
+			IntoIterator::into_iter(dependencies).for_each(|dependency| {
+				let _ = writeln!(
+					md,
+					"- {} {}",
+					str_of(dependency, "name").unwrap_or(""),
+					str_of(dependency, "requirements").unwrap_or("")
+				);
+			});
+		},
+	);
 
 	Done::new(md, METHOD)
 		.title(str_of(gem, "name").unwrap_or(name))

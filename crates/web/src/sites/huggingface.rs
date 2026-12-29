@@ -132,13 +132,14 @@ fn repo_summary(data: &Value, kind: Repo) -> Option<(String, String)> {
 					list(&mut md, "Language", arr_of(card, "language").iter().filter_map(Value::as_str));
 				}
 			}
-			for (key, label) in match kind {
+			IntoIterator::into_iter(match kind {
 				Repo::Model { .. } => &[("datasets", "Datasets"), ("metrics", "Metrics")][..],
 				Repo::Dataset => &[("task_categories", "Tasks"), ("size_categories", "Size")],
 				Repo::Space => &[],
-			} {
+			})
+			.for_each(|(key, label)| {
 				list(&mut md, label, arr_of(card, key).iter().filter_map(Value::as_str));
-			}
+			});
 			if matches!(kind, Repo::Space) {
 				field(&mut md, "App File", str_of(card, "app_file"));
 			}
@@ -158,11 +159,14 @@ fn user(id: String) -> Option<Action> {
 		let title = str_of(&data, "user").unwrap_or(&id);
 		let mut md = format!("# {title}\n\n");
 		field(&mut md, "Name", str_of(&data, "fullname"));
-		for (key, label) in
-			[("numModels", "Models"), ("numDatasets", "Datasets"), ("numSpaces", "Spaces")]
-		{
+		IntoIterator::into_iter([
+			("numModels", "Models"),
+			("numDatasets", "Datasets"),
+			("numSpaces", "Spaces"),
+		])
+		.for_each(|(key, label)| {
 			count(&mut md, &data, key, label);
-		}
+		});
 		list(
 			&mut md,
 			"Organizations",
@@ -195,9 +199,9 @@ fn count(md: &mut String, data: &Value, key: &str, label: &str) {
 fn list<'a>(md: &mut String, label: &str, mut values: impl Iterator<Item = &'a str>) {
 	if let Some(first) = values.next() {
 		let _ = write!(md, "**{label}:** {first}");
-		for other in values {
+		IntoIterator::into_iter(values).for_each(|other| {
 			let _ = write!(md, ", {other}");
-		}
+		});
 		md.push('\n');
 	}
 }

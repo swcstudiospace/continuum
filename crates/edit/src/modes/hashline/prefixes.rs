@@ -100,9 +100,13 @@ pub fn is_read_metadata_line(line: &str) -> bool {
 
 /// Strip repeated numbered prefixes without copying the intermediate rows.
 fn strip_leading_hashline_prefixes(mut line: &str) -> String {
-	while let Some(prefix) = split_line_prefix(line) {
-		line = prefix.body;
-	}
+	omp_continuum::unfold(|| match split_line_prefix(line) {
+		Some(prefix) => {
+			line = prefix.body;
+			None
+		},
+		_ => Some(()),
+	});
 	line.to_owned()
 }
 
@@ -124,14 +128,14 @@ struct LinePrefixStats {
 
 fn collect_line_prefix_stats(lines: &[String]) -> LinePrefixStats {
 	let mut stats = LinePrefixStats::default();
-	for line in lines {
+	IntoIterator::into_iter(lines).for_each(|line| {
 		if line.is_empty() || is_read_metadata_line(line) {
-			continue;
+			return;
 		}
 		stats.non_empty += 1;
 		if is_numbered_file_header(line) {
 			stats.header_count += 1;
-			continue;
+			return;
 		}
 		if let Some(prefix) = split_line_prefix(line) {
 			stats.hash_prefix_count += 1;
@@ -140,7 +144,7 @@ fn collect_line_prefix_stats(lines: &[String]) -> LinePrefixStats {
 		if line.starts_with('+') && !line.starts_with("++") {
 			stats.diff_plus_count += 1;
 		}
-	}
+	});
 	stats
 }
 
@@ -189,20 +193,24 @@ pub fn strip_new_line_prefixes(lines: &[String]) -> Vec<String> {
 /// an edit preview, which is not a file's content either way.
 fn numbers_count_up_by_one(lines: &[String]) -> bool {
 	let mut previous: Option<u64> = None;
-	for line in lines {
-		if line.is_empty() || is_read_metadata_line(line) || is_numbered_file_header(line) {
-			previous = None;
-			continue;
-		}
-		let Some(number) =
-			split_line_prefix(line).and_then(|prefix| prefix.number.parse::<u64>().ok())
-		else {
-			return false;
-		};
-		if previous.is_some_and(|previous| previous.checked_add(1) != Some(number)) {
-			return false;
-		}
-		previous = Some(number);
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(lines).try_for_each(|line| {
+			if line.is_empty() || is_read_metadata_line(line) || is_numbered_file_header(line) {
+				previous = None;
+				return std::ops::ControlFlow::Continue(());
+			}
+			let Some(number) =
+				split_line_prefix(line).and_then(|prefix| prefix.number.parse::<u64>().ok())
+			else {
+				return std::ops::ControlFlow::Break(false);
+			};
+			if previous.is_some_and(|previous| previous.checked_add(1) != Some(number)) {
+				return std::ops::ControlFlow::Break(false);
+			}
+			previous = Some(number);
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	true
 }

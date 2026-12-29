@@ -95,9 +95,9 @@ fn summary(fallback: &str, data: &Value, version: &str) -> String {
 		.and_then(Value::as_object);
 	if let Some(links) = links.filter(|links| !links.is_empty()) {
 		md.push_str("## Links\n\n");
-		for (key, value) in links {
+		IntoIterator::into_iter(links).for_each(|(key, value)| {
 			let _ = writeln!(md, "- **{key}:** {}", value.as_str().unwrap_or_default());
-		}
+		});
 		md.push('\n');
 	}
 	md
@@ -111,7 +111,7 @@ fn dependencies(reply: &Fetched, version: &str) -> Option<String> {
 		return None;
 	}
 	let mut md = format!("## Dependencies ({version})\n\n");
-	for (name, info) in requirements {
+	IntoIterator::into_iter(requirements).for_each(|(name, info)| {
 		let requirement = info
 			.get("requirement")
 			.and_then(Value::as_str)
@@ -126,7 +126,7 @@ fn dependencies(reply: &Fetched, version: &str) -> Option<String> {
 			""
 		};
 		let _ = writeln!(md, "- {name}: {requirement}{optional}");
-	}
+	});
 	md.push('\n');
 	Some(md)
 }
@@ -134,12 +134,12 @@ fn dependencies(reply: &Fetched, version: &str) -> Option<String> {
 /// Recent releases of the package record.
 fn recent(releases: &[Value]) -> String {
 	let mut md = String::from("## Recent Releases\n\n");
-	for release in releases.iter().take(RELEASES) {
+	releases.iter().take(RELEASES).for_each(|release| {
 		let date = str_of(release, "inserted_at")
 			.and_then(iso_date)
 			.unwrap_or_default();
 		let _ = writeln!(md, "- **{}** ({date})", str_of(release, "version").unwrap_or_default());
-	}
+	});
 	md
 }
 

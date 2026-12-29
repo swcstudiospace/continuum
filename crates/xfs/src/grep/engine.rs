@@ -236,7 +236,10 @@ fn sanitize_braces(pattern: &str) -> Cow<'_, str> {
 	let mut out = String::with_capacity(pattern.len() + 8);
 	let mut modified = false;
 	let mut i = 0;
-	while i < bytes.len() {
+	omp_continuum::unfold(|| {
+		if i >= bytes.len() {
+			return Some(());
+		}
 		match bytes[i] {
 			b'\\' if i + 1 < bytes.len() => {
 				let ch = next_char(pattern, i + 1);
@@ -270,7 +273,8 @@ fn sanitize_braces(pattern: &str) -> Cow<'_, str> {
 				i += ch.len_utf8();
 			},
 		}
-	}
+		None
+	});
 	if modified {
 		Cow::Owned(out)
 	} else {
@@ -287,13 +291,16 @@ fn escape_unescaped_parentheses(pattern: &str) -> Cow<'_, str> {
 	let mut out = String::with_capacity(pattern.len() + 4);
 	let mut modified = false;
 	let mut i = 0;
-	while i < bytes.len() {
+	omp_continuum::unfold(|| {
+		if i >= bytes.len() {
+			return Some(());
+		}
 		if bytes[i] == b'\\' && i + 1 < bytes.len() {
 			let ch = next_char(pattern, i + 1);
 			out.push('\\');
 			out.push(ch);
 			i += 1 + ch.len_utf8();
-			continue;
+			return None;
 		}
 		let ch = next_char(pattern, i);
 		if matches!(ch, '(' | ')') {
@@ -302,7 +309,8 @@ fn escape_unescaped_parentheses(pattern: &str) -> Cow<'_, str> {
 		}
 		out.push(ch);
 		i += ch.len_utf8();
-	}
+		None
+	});
 	if modified {
 		Cow::Owned(out)
 	} else {

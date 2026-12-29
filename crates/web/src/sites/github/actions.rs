@@ -31,7 +31,7 @@ pub(super) fn run(context: &Context, repo: Repo<'_>, id: u64) -> Option<Action> 
 				if let Some(data) = reply.json_value().filter(Value::is_object) {
 					let jobs = arr_of(&data, "jobs");
 					let _ = write!(md, "## Jobs ({})\n\n", jobs.len());
-					for job in jobs {
+					IntoIterator::into_iter(jobs).for_each(|job| {
 						md.push_str("### ");
 						write_cell(&mut md, str_of(job, "name").unwrap_or_default());
 						md.push_str(" — ");
@@ -45,7 +45,7 @@ pub(super) fn run(context: &Context, repo: Repo<'_>, id: u64) -> Option<Action> 
 						if job["conclusion"] != "success" {
 							write_steps(&mut md, arr_of(job, "steps"));
 						}
-					}
+					});
 				}
 				api_done(md, "github-actions-run").finish()
 			},
@@ -174,7 +174,7 @@ fn write_steps(md: &mut String, steps: &[Value]) {
 		"| # | Step | Status | Conclusion | Duration \
 		 |\n|---|------|--------|------------|----------|\n",
 	);
-	for step in steps {
+	IntoIterator::into_iter(steps).for_each(|step| {
 		let _ = write!(md, "| {} | ", u64_of(step, "number").unwrap_or(0));
 		write_cell(md, str_of(step, "name").unwrap_or_default());
 		let _ = write!(
@@ -189,19 +189,19 @@ fn write_steps(md: &mut String, steps: &[Value]) {
 			md.push('-');
 		}
 		md.push_str(" |\n");
-	}
+	});
 	md.push('\n');
 }
 
 fn write_cell(md: &mut String, text: &str) {
-	for part in text.split_inclusive('|') {
+	text.split_inclusive('|').for_each(|part| {
 		if let Some(part) = part.strip_suffix('|') {
 			md.push_str(part);
 			md.push_str("\\|");
 		} else {
 			md.push_str(part);
 		}
-	}
+	});
 }
 
 fn write_logs(md: &mut String, logs: &str) {
@@ -210,10 +210,10 @@ fn write_logs(md: &mut String, logs: &str) {
 	});
 	let logs = logs.strip_prefix('\u{feff}').unwrap_or(logs);
 	let mut start = 0;
-	for hit in PREFIX.find_iter(logs) {
+	IntoIterator::into_iter(PREFIX.find_iter(logs)).for_each(|hit| {
 		md.push_str(&logs[start..hit.start()]);
 		start = hit.end();
-	}
+	});
 	md.push_str(&logs[start..]);
 }
 

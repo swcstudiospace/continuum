@@ -47,23 +47,23 @@ pub(super) fn list(
 	// SAFETY: `stream` is a valid directory stream; the duplicate shares the
 	// original's offset, so rewind before reading.
 	unsafe { libc::rewinddir(stream) };
-	loop {
+	omp_continuum::unfold(|| {
 		// SAFETY: `stream` is a valid directory stream.
 		let entry = unsafe { libc::readdir(stream) };
 		if entry.is_null() {
-			break;
+			return Some(());
 		}
 		// SAFETY: `readdir` returned a valid entry whose name is NUL-terminated.
 		let cname = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
 		let name = cname.to_bytes();
 		if name.is_empty() || is_dot_or_dot_dot(name) {
-			continue;
+			return None;
 		}
 		let Ok(st) = fstatat(dir, cname.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) else {
-			continue;
+			return None;
 		};
 		let Some(file_type) = type_of_mode(st.st_mode) else {
-			continue;
+			return None;
 		};
 		let (size, mtime) = match detail {
 			Detail::Minimal => (None, None),
@@ -73,7 +73,8 @@ pub(super) fn list(
 			),
 		};
 		out.push(name, file_type, size, mtime, 0);
-	}
+		None
+	});
 	// SAFETY: `stream` is valid and closed exactly once (closing `dup`).
 	unsafe { libc::closedir(stream) };
 	Ok(())
@@ -81,17 +82,18 @@ pub(super) fn list(
 
 fn fstatat(dir: RawFd, path: *const c_char, flags: c_int) -> io::Result<libc::stat> {
 	let mut st = MaybeUninit::<libc::stat>::uninit();
-	loop {
+	return omp_continuum::unfold(|| {
 		// SAFETY: `path` is NUL-terminated and `st` is a valid out-pointer.
 		if unsafe { libc::fstatat(dir, path, st.as_mut_ptr(), flags) } == 0 {
 			// SAFETY: `fstatat` succeeded and filled `st`.
-			return Ok(unsafe { st.assume_init() });
+			return Some(Ok(unsafe { st.assume_init() }));
 		}
 		let err = io::Error::last_os_error();
 		if err.kind() != io::ErrorKind::Interrupted {
-			return Err(err);
+			return Some(Err(err));
 		}
-	}
+		None
+	});
 }
 
 pub(super) fn stat_path(path: *const c_char, follow: bool) -> io::Result<FileInfo> {

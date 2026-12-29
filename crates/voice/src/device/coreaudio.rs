@@ -583,7 +583,7 @@ impl Device {
 			}
 		}
 
-		for _ in 0..BUFFER_COUNT {
+		(0..BUFFER_COUNT).try_for_each(|_| -> VoiceResult<()> {
 			let mut buffer = ptr::null_mut();
 			// SAFETY: `queue` is live and `buffer` points to writable storage for
 			// the result.
@@ -600,7 +600,8 @@ impl Device {
 			if status != 0 {
 				return Err(dispose_failed_start(queue, "buffer enqueue", status));
 			}
-		}
+			Ok(())
+		})?;
 
 		// SAFETY: `queue` is live and null requests immediate start.
 		let status = unsafe { AudioQueueStart(queue, ptr::null()) };

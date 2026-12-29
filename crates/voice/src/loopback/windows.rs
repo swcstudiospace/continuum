@@ -76,31 +76,41 @@ pub(super) fn capture(c: &mut Capture<'_>) -> VoiceResult<()> {
 		// Loopback delivers no packets while nothing plays: place each packet by
 		// its QPC time so silent stretches stay in the export.
 		c.start_clock(Instant::now());
-		while c.active()? {
-			if source.GetNextPacketSize().map_err(failed)? == 0 {
-				c.pause();
-				continue;
-			}
-			let (mut data, mut frames, mut flags, mut qpc) = (ptr::null_mut(), 0, 0, 0u64);
-			source
-				.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&raw mut qpc))
-				.map_err(failed)?;
-			let silence = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
-			if frames > max_frames || (!silence && frames > 0 && data.is_null()) {
-				let _ = source.ReleaseBuffer(frames);
-				return Err("WASAPI returned an invalid system-output packet".into());
-			}
-			let bytes = frames as usize * FRAME;
-			// QPC position is in 100 ns units.
-			c.place(qpc as f64 / 1e7, frames as usize, Instant::now());
-			if silence {
-				c.silence(bytes);
-			} else if bytes != 0 {
-				// WASAPI guarantees one contiguous packet until ReleaseBuffer,
-				// with the sample layout supplied to Initialize above.
-				c.push(slice::from_raw_parts(data, bytes));
-			}
-			source.ReleaseBuffer(frames).map_err(failed)?;
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> VoiceResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if !(c.active()?) {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				if source.GetNextPacketSize().map_err(failed)? == 0 {
+					c.pause();
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let (mut data, mut frames, mut flags, mut qpc) = (ptr::null_mut(), 0, 0, 0u64);
+				source
+					.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&raw mut qpc))
+					.map_err(failed)?;
+				let silence = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
+				if frames > max_frames || (!silence && frames > 0 && data.is_null()) {
+					let _ = source.ReleaseBuffer(frames);
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						"WASAPI returned an invalid system-output packet".into(),
+					))));
+				}
+				let bytes = frames as usize * FRAME;
+				// QPC position is in 100 ns units.
+				c.place(qpc as f64 / 1e7, frames as usize, Instant::now());
+				if silence {
+					c.silence(bytes);
+				} else if bytes != 0 {
+					// WASAPI guarantees one contiguous packet until ReleaseBuffer,
+					// with the sample layout supplied to Initialize above.
+					c.push(slice::from_raw_parts(data, bytes));
+				}
+				source.ReleaseBuffer(frames).map_err(failed)?;
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 	}
 	c.pad_until(Instant::now());

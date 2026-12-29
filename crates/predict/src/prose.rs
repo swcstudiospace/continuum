@@ -97,19 +97,27 @@ fn tag_name_end(text: &[u8], at: usize) -> Option<usize> {
 		return None;
 	}
 	let mut end = at + 1;
-	while text
-		.get(end)
-		.is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'-')
-	{
+	omp_continuum::unfold(|| {
+		if !(text
+			.get(end)
+			.is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'-'))
+		{
+			return Some(());
+		}
 		end += 1;
-	}
+		None
+	});
 	Some(end)
 }
 
 fn backtick_run_end(text: &[u8], mut i: usize) -> usize {
-	while text.get(i) == Some(&b'`') {
+	omp_continuum::unfold(|| {
+		if text.get(i) != Some(&b'`') {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	i
 }
 
@@ -117,18 +125,24 @@ fn backtick_run_end(text: &[u8], mut i: usize) -> usize {
 /// bytes.
 fn find_backtick_close(text: &[u8], from: usize, run: usize, masked: &[bool]) -> Option<usize> {
 	let mut k = from;
-	while k < text.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if k >= text.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if masked[k] {
 			k += 1;
 		} else if text[k] == b'`' {
 			let end = backtick_run_end(text, k);
 			if end - k == run {
-				return Some(end);
+				return Some(std::ops::ControlFlow::Break(Some(end)));
 			}
 			k = end;
 		} else {
 			k += 1;
 		}
+		None
+	}) {
+		return value;
 	}
 	None
 }
@@ -137,19 +151,23 @@ fn find_backtick_close(text: &[u8], from: usize, run: usize, masked: &[bool]) ->
 /// quotes.
 fn find_tag_end(text: &[u8], from: usize) -> Option<usize> {
 	let mut quote = 0u8;
-	for (k, &b) in text.iter().enumerate().skip(from) {
-		if quote != 0 {
-			if b == quote {
-				quote = 0;
+	if let std::ops::ControlFlow::Break(value) =
+		text.iter().enumerate().skip(from).try_for_each(|(k, &b)| {
+			if quote != 0 {
+				if b == quote {
+					quote = 0;
+				}
+				return std::ops::ControlFlow::Continue(());
 			}
-			continue;
-		}
-		match b {
-			b'"' | b'\'' => quote = b,
-			b'>' => return Some(k),
-			b'<' => return None,
-			_ => {},
-		}
+			match b {
+				b'"' | b'\'' => quote = b,
+				b'>' => return std::ops::ControlFlow::Break(Some(k)),
+				b'<' => return std::ops::ControlFlow::Break(None),
+				_ => {},
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
@@ -159,10 +177,13 @@ fn find_tag_end(text: &[u8], from: usize) -> Option<usize> {
 fn find_matching_close(text: &[u8], start: usize, name: &[u8], masked: &[bool]) -> Option<usize> {
 	let mut depth = 1usize;
 	let mut k = start;
-	while k < text.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if k >= text.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if masked[k] || text[k] != b'<' {
 			k += 1;
-			continue;
+			return None;
 		}
 		let mut m = k + 1;
 		let closing = text.get(m) == Some(&b'/');
@@ -171,23 +192,26 @@ fn find_matching_close(text: &[u8], start: usize, name: &[u8], masked: &[bool]) 
 		}
 		let Some(name_end) = tag_name_end(text, m) else {
 			k += 1;
-			continue;
+			return None;
 		};
 		let Some(gt) = find_tag_end(text, name_end) else {
 			k += 1;
-			continue;
+			return None;
 		};
 		if text[m..name_end].eq_ignore_ascii_case(name) {
 			if closing {
 				depth -= 1;
 				if depth == 0 {
-					return Some(gt + 1);
+					return Some(std::ops::ControlFlow::Break(Some(gt + 1)));
 				}
 			} else if text[gt - 1] != b'/' {
 				depth += 1;
 			}
 		}
 		k = gt + 1;
+		None
+	}) {
+		return value;
 	}
 	None
 }
@@ -244,7 +268,7 @@ pub fn mask_non_prose(text: &str) -> Cow<'_, str> {
 	let mut fence_char = 0u8;
 	let mut fence_len = 0usize;
 	let mut line_start = 0usize;
-	loop {
+	omp_continuum::unfold(|| {
 		let nl = bytes[line_start..]
 			.iter()
 			.position(|&b| b == b'\n')
@@ -271,17 +295,21 @@ pub fn mask_non_prose(text: &str) -> Cow<'_, str> {
 			}
 		}
 		if nl == n {
-			break;
+			return Some(());
 		}
 		line_start = nl + 1;
-	}
+		None
+	});
 
 	// Phase 2: inline code spans and HTML/XML over the rest.
 	let mut i = 0usize;
-	while i < n {
+	omp_continuum::unfold(|| {
+		if i >= n {
+			return Some(());
+		}
 		if masked[i] {
 			i += 1;
-			continue;
+			return None;
 		}
 		match bytes[i] {
 			b'`' => {
@@ -299,14 +327,15 @@ pub fn mask_non_prose(text: &str) -> Cow<'_, str> {
 			},
 			_ => i += 1,
 		}
-	}
+		None
+	});
 
 	let mut out = bytes.to_vec();
-	for (byte, &hidden) in out.iter_mut().zip(&masked) {
+	out.iter_mut().zip(&masked).for_each(|(byte, &hidden)| {
 		if hidden && *byte != b'\n' {
 			*byte = b' ';
 		}
-	}
+	});
 	// Masked regions start and end at ASCII delimiters, so every multi-byte
 	// character is replaced whole and the result stays UTF-8.
 	Cow::Owned(String::from_utf8_lossy_owned(out))
@@ -323,9 +352,9 @@ pub fn prose_fraction(text: &str) -> f64 {
 	let masked_bytes = masked.as_bytes();
 	let mut total = 0usize;
 	let mut prose = 0usize;
-	for (offset, c) in text.char_indices() {
+	text.char_indices().for_each(|(offset, c)| {
 		if is_js_space(c) {
-			continue;
+			return;
 		}
 		let units = c.len_utf16();
 		total += units;
@@ -335,7 +364,7 @@ pub fn prose_fraction(text: &str) -> f64 {
 		if !hidden {
 			prose += units;
 		}
-	}
+	});
 	if total == 0 {
 		0.0
 	} else {
@@ -351,11 +380,14 @@ fn looks_typed(prompt: &str, max: usize) -> bool {
 		return false;
 	}
 	let mut lines = 0usize;
-	for line in prompt.split('\n') {
+	if let std::ops::ControlFlow::Break(value) = prompt.split('\n').try_for_each(|line| {
 		lines += 1;
 		if lines > 25 || utf16_len(line) > 600 {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if prompt.trim_start_matches(is_js_space).starts_with('/') {
 		return false;
@@ -388,20 +420,19 @@ pub struct ProseWord {
 fn word_spans(line: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
 	let mut chars = line.char_indices().peekable();
 	std::iter::from_fn(move || {
-		let start = loop {
-			let (at, c) = chars.next()?;
-			if is_word_char(c) {
-				break at;
-			}
-		};
+		let (start, _) = chars.find(|&(_, c)| is_word_char(c))?;
 		let mut end = line.len();
-		while let Some(&(at, c)) = chars.peek() {
-			if !is_word_char(c) {
-				end = at;
-				break;
-			}
-			chars.next();
-		}
+		omp_continuum::unfold(|| match chars.peek() {
+			Some(&(at, c)) => {
+				if !is_word_char(c) {
+					end = at;
+					return Some(());
+				}
+				chars.next();
+				None
+			},
+			_ => Some(()),
+		});
 		Some((start, end))
 	})
 }
@@ -423,14 +454,17 @@ fn is_prose_word(line: &str, masked_line: &str, start: usize, end: usize) -> boo
 		.map_or(line.len(), |at| end + at);
 	let token = &line[token_start..token_end];
 	let mut previous_lower = false;
-	for c in token.chars() {
+	if let std::ops::ControlFlow::Break(value) = token.chars().try_for_each(|c| {
 		if CODEISH.contains(&c) || c.is_ascii_digit() {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		}
 		if previous_lower && c.is_uppercase() {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		}
 		previous_lower = c.is_lowercase();
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	!line.trim_start_matches(is_js_space).starts_with('/')
 		&& !line.starts_with("->")
@@ -446,21 +480,21 @@ pub fn prose_words(prompt: &str) -> Vec<ProseWord> {
 	}
 	let full_mask = mask_non_prose(prompt);
 	let mut line_start = 0usize;
-	for line in prompt.split('\n') {
+	prompt.split('\n').for_each(|line| {
 		if utf16_len(line) <= MAX_LINE {
 			let masked_line = mask_non_prose(line);
-			for (start, end) in word_spans(line) {
+			IntoIterator::into_iter(word_spans(line)).for_each(|(start, end)| {
 				if !is_prose_word(line, &masked_line, start, end) {
-					continue;
+					return;
 				}
 				if is_blank(&full_mask[line_start + start..line_start + end]) {
-					continue;
+					return;
 				}
 				out.push(ProseWord { start: line_start + start, end: line_start + end });
-			}
+			});
 		}
 		line_start += line.len() + 1;
-	}
+	});
 	out
 }
 

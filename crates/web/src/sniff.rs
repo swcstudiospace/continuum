@@ -97,16 +97,16 @@ fn sample_looks_binary(bytes: &[u8], encoding: Option<&'static Encoding>) -> boo
 		return false;
 	}
 	let (mut chars, mut replacements) = (0, 0);
-	for chunk in bytes.utf8_chunks() {
-		for c in chunk.valid().chars() {
+	IntoIterator::into_iter(bytes.utf8_chunks()).for_each(|chunk| {
+		chunk.valid().chars().for_each(|c| {
 			chars += 1;
 			replacements += usize::from(c == '\u{fffd}');
-		}
+		});
 		if !chunk.invalid().is_empty() {
 			chars += 1;
 			replacements += 1;
 		}
-	}
+	});
 	replacements >= 3 && replacements * 100 > chars
 }
 
@@ -180,19 +180,20 @@ pub fn classify(content_type: Option<&str>, url: &Url, prefix: &[u8]) -> Kind {
 	};
 	let mut leading = sample.trim_ascii_start();
 	let xml = starts(leading, b"<?xml");
-	loop {
+	omp_continuum::unfold(|| {
 		let end = if leading.starts_with(b"<!--") {
 			b"-->".as_slice()
 		} else if leading.starts_with(b"<?") {
 			b"?>"
 		} else {
-			break;
+			return Some(());
 		};
 		let Some(index) = memchr::memmem::find(leading, end) else {
-			break;
+			return Some(());
 		};
 		leading = leading[index + end.len()..].trim_ascii_start();
-	}
+		None
+	});
 	let xml_mime = one_of(media, &["application/xml", "text/xml"]) || ends(media, "+xml");
 	if (blob || svg || !xml_mime) && html_prefix(leading) {
 		return Kind::Html;

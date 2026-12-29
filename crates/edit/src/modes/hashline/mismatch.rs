@@ -141,13 +141,15 @@ pub fn format_mismatch_message(details: &MismatchDetails) -> String {
 				format_moves(&details.moved_anchors)
 			));
 		}
-		for (label, anchors) in
-			[("Changed", &details.changed_anchors), ("Removed", &details.removed_anchors)]
-		{
+		IntoIterator::into_iter([
+			("Changed", &details.changed_anchors),
+			("Removed", &details.removed_anchors),
+		])
+		.for_each(|(label, anchors)| {
 			if !anchors.is_empty() {
 				lines.push(format_estimates(label, &details.expected_file_hash, anchors));
 			}
-		}
+		});
 		lines
 	} else {
 		let mut lines = vec![if details.expected_file_hash.is_empty() {
@@ -166,12 +168,12 @@ pub fn format_mismatch_message(details: &MismatchDetails) -> String {
 		// checkout) doesn't follow the suggestion into a wrong-tree write.
 		// One path is the common case; show all so the model can pick the
 		// right one when more than one file shares the tag.
-		for origin in &details.tag_origin_paths {
+		IntoIterator::into_iter(&details.tag_origin_paths).for_each(|origin| {
 			lines.push(format!(
 				"Hash #{} was issued in this session for {origin}.",
 				details.expected_file_hash
 			));
-		}
+		});
 		lines.push(current_tag_advice(&details.actual_file_hash, offer_resend));
 		lines
 	};

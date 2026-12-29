@@ -97,37 +97,50 @@ pub(super) async fn open_child(fs: &Fs, parent: &Path, name: &[u8]) -> io::Resul
 }
 
 pub(super) async fn list(fs: &Fs, dir: &Path, detail: Detail, out: &mut Listing) -> io::Result<()> {
-	for entry in fs.read_dir(dir).await? {
-		let entry = entry?;
+	let entries = fs.read_dir(dir).await?;
+	let detail = &detail;
+	omp_continuum::drive((entries, out), |(mut entries, out)| async move {
+		let Some(entry) = entries.next() else {
+			return std::ops::ControlFlow::Break(Ok(()));
+		};
+		let entry = match entry {
+			Ok(entry) => entry,
+			Err(err) => return std::ops::ControlFlow::Break(Err(err)),
+		};
 		let name = entry.file_name();
 		if matches!(name.as_encoded_bytes(), b"." | b"..") {
-			continue;
+			return std::ops::ControlFlow::Continue((entries, out));
 		}
 		if is_invalid_name(&name) {
-			return Err(io::Error::new(
+			return std::ops::ControlFlow::Break(Err(io::Error::new(
 				io::ErrorKind::InvalidData,
 				format!("filesystem returned invalid directory entry name {}", name.display()),
-			));
+			)));
 		}
 		let file_type = match entry.file_type_async().await {
 			Ok(file_type) => file_type,
-			Err(err) if is_skippable(&err) => continue,
-			Err(err) => return Err(err),
+			Err(err) if is_skippable(&err) => {
+				return std::ops::ControlFlow::Continue((entries, out));
+			},
+			Err(err) => return std::ops::ControlFlow::Break(Err(err)),
 		};
 		let Some(file_type) = type_of(file_type) else {
-			continue;
+			return std::ops::ControlFlow::Continue((entries, out));
 		};
 		let (size, mtime) = match detail {
 			Detail::Minimal => (None, None),
 			Detail::Full => match entry.metadata_async().await {
 				Ok(meta) => ((file_type == FileType::File).then(|| meta.len()), mtime_of(&meta)),
-				Err(err) if is_skippable(&err) => continue,
-				Err(err) => return Err(err),
+				Err(err) if is_skippable(&err) => {
+					return std::ops::ControlFlow::Continue((entries, out));
+				},
+				Err(err) => return std::ops::ControlFlow::Break(Err(err)),
 			},
 		};
 		out.push(name.as_encoded_bytes(), file_type, size, mtime, 0);
-	}
-	Ok(())
+		std::ops::ControlFlow::Continue((entries, out))
+	})
+	.await
 }
 
 /// Opens the regular file at `path`, following symlinks. The type is checked

@@ -82,22 +82,22 @@ pub fn normalize_text(source: &str) -> NormalizedText {
 	let mut text = String::with_capacity(source.len());
 	let mut starts = Vec::with_capacity(source.len());
 	let mut ends = Vec::with_capacity(source.len());
-	for (start, character) in source.char_indices() {
+	source.char_indices().for_each(|(start, character)| {
 		let end = start + character.len_utf8();
 		if character.is_ascii_whitespace() {
-			continue;
+			return;
 		}
 		if character.is_ascii() {
 			text.push(character);
 			starts.push(start);
 			ends.push(end);
-			continue;
+			return;
 		}
 		let normalized = normalize_unicode(character.encode_utf8(&mut [0; 4]));
 		text.push_str(&normalized);
 		starts.extend(iter::repeat_n(start, normalized.len()));
 		ends.extend(iter::repeat_n(end, normalized.len()));
-	}
+	});
 	NormalizedText { text, starts, ends }
 }
 
@@ -157,16 +157,15 @@ fn parse_pattern(pattern: &str, operation_number: usize) -> Result<ParsedPattern
 		}
 	};
 	let mut index = 0;
-	while index < pattern.len() {
+	if omp_continuum::unfold(|| {
+		if index >= pattern.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let rest = &pattern[index..];
 		if rest.starts_with(GAP) {
 			flush(&mut tokens, &mut literal);
 			if matches!(tokens.last(), Some(PatternToken::Gap { .. })) {
-				return Err(EditError::matched(format!(
-					"Operation {operation_number} has adjacent {GAP}: as an omission it takes one \
-					 ellipsis, and as literal text (such as a `{GAP}{GAP}`) it is not in the file as \
-					 typed."
-				)));
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			let line_start = pattern[..index].rfind('\n').map_or(0, |at| at + 1);
 			let line_end = pattern[index + GAP.len()..]
@@ -183,24 +182,39 @@ fn parse_pattern(pattern: &str, operation_number: usize) -> Result<ParsedPattern
 			});
 			capture_count += 1;
 			index += GAP.len();
-			continue;
+			return None;
 		}
 		let character = rest.chars().next().expect("non-empty suffix");
 		literal.push(character);
 		index += character.len_utf8();
+		None
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return Err(EditError::matched(format!(
+			"Operation {operation_number} has adjacent {GAP}: as an omission it takes one ellipsis, \
+			 and as literal text (such as a `{GAP}{GAP}`) it is not in the file as typed."
+		)));
 	}
 	flush(&mut tokens, &mut literal);
 
 	let mut stripped_leading = 0;
-	while matches!(tokens.first(), Some(PatternToken::Gap { .. })) {
+	omp_continuum::unfold(|| {
+		if !(matches!(tokens.first(), Some(PatternToken::Gap { .. }))) {
+			return Some(());
+		}
 		tokens.remove(0);
 		stripped_leading += 1;
-	}
+		None
+	});
 	let mut stripped_trailing = 0;
-	while matches!(tokens.last(), Some(PatternToken::Gap { .. })) {
+	omp_continuum::unfold(|| {
+		if !(matches!(tokens.last(), Some(PatternToken::Gap { .. }))) {
+			return Some(());
+		}
 		tokens.pop();
 		stripped_trailing += 1;
-	}
+		None
+	});
 	let edge_gaps = EdgeGaps { leading: stripped_leading > 0, trailing: stripped_trailing > 0 };
 	// An edge gap spans nothing inside the match: the newline joining a
 	// whole-line `…` to its neighbour belongs to the gap, not the anchor, and
@@ -217,11 +231,11 @@ fn parse_pattern(pattern: &str, operation_number: usize) -> Result<ParsedPattern
 	{
 		*text = rest.strip_suffix('\r').unwrap_or(rest).to_owned();
 	}
-	for token in &mut tokens {
+	IntoIterator::into_iter(&mut tokens).for_each(|token| {
 		if let PatternToken::Gap { capture_index, .. } = token {
 			*capture_index -= stripped_leading;
 		}
-	}
+	});
 	let literals = tokens
 		.iter()
 		.filter_map(|token| match token {
@@ -249,9 +263,12 @@ fn exact_occurrences(content: &str, pattern: &str) -> Vec<Occurrence> {
 	}
 	let mut result = Vec::new();
 	let mut from = 0;
-	while from <= content.len().saturating_sub(pattern.len()) {
+	omp_continuum::unfold(|| {
+		if from > content.len().saturating_sub(pattern.len()) {
+			return Some(());
+		}
 		let Some(relative) = content[from..].find(pattern) else {
-			break;
+			return Some(());
 		};
 		let start = from + relative;
 		result.push(Occurrence {
@@ -261,7 +278,8 @@ fn exact_occurrences(content: &str, pattern: &str) -> Vec<Occurrence> {
 			punctuation_edits: 0,
 		});
 		from = start + content[start..].chars().next().map_or(1, char::len_utf8);
-	}
+		None
+	});
 	result
 }
 
@@ -294,15 +312,19 @@ fn differs_by_one_punctuation_insertion(left: &str, right: &str) -> bool {
 	};
 	let mut short_index = 0;
 	let mut inserted = None;
-	for character in longer {
-		if shorter.get(short_index) == Some(character) {
-			short_index += 1;
-			continue;
-		}
-		if inserted.is_some() {
-			return false;
-		}
-		inserted = Some(*character);
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(longer).try_for_each(|character| {
+			if shorter.get(short_index) == Some(character) {
+				short_index += 1;
+				return std::ops::ControlFlow::Continue(());
+			}
+			if inserted.is_some() {
+				return std::ops::ControlFlow::Break(false);
+			}
+			inserted = Some(*character);
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	inserted.is_some_and(|character| !matches!(character, '{' | '}' | '(' | ')' | '[' | ']'))
 }
@@ -333,18 +355,21 @@ fn fuzzy_occurrences(
 	let structural = operator_signature(pattern);
 	let words = word_signature(pattern);
 	let mut starts = BTreeSet::new();
-	for offset in offsets {
+	IntoIterator::into_iter(offsets).for_each(|offset| {
 		if !pattern.is_char_boundary(offset) || !pattern.is_char_boundary(offset + seed_length) {
-			continue;
+			return;
 		}
 		let seed = &pattern[offset..offset + seed_length];
 		let mut from = 0;
-		while from <= content.len().saturating_sub(seed.len()) {
+		omp_continuum::unfold(|| {
+			if from > content.len().saturating_sub(seed.len()) {
+				return Some(());
+			}
 			let Some(relative) = content[from..].find(seed) else {
-				break;
+				return Some(());
 			};
 			let found = from + relative;
-			for delta in -(limit as isize)..=limit as isize {
+			(-(limit as isize)..=limit as isize).for_each(|delta| {
 				let start = found as isize - offset as isize + delta;
 				if start >= 0
 					&& (start as usize) < content.len()
@@ -352,10 +377,11 @@ fn fuzzy_occurrences(
 				{
 					starts.insert(start as usize);
 				}
-			}
+			});
 			from = found + seed.chars().next().map_or(1, char::len_utf8);
-		}
-	}
+			None
+		});
+	});
 	// Same work-limit exception as the TypeScript implementation.
 	if starts.is_empty() && content.len() <= 10_000 {
 		starts.extend(content.char_indices().map(|(index, _)| index));
@@ -363,58 +389,61 @@ fn fuzzy_occurrences(
 	let pattern_chars: Vec<char> = pattern.chars().collect();
 	let mut candidate_chars = Vec::new();
 	let mut raw = Vec::new();
-	for start in starts {
+	IntoIterator::into_iter(starts).for_each(|start| {
 		let mut best: Option<Occurrence> = None;
-		for length in pattern.len().saturating_sub(limit).max(1)..=pattern.len() + limit {
-			// Only a distance within `limit` that beats the best so far counts.
-			let max = match best {
-				Some(current) if current.distance == 0 => break,
-				Some(current) => limit.min(current.distance - 1),
-				None => limit,
-			};
-			let end = start + length;
-			if end > content.len() || !content.is_char_boundary(end) {
-				continue;
-			}
-			let span = source_start(normalized, start, source.len())
-				..source_end(normalized, end, source.len());
-			if source[span].bytes().filter(|byte| *byte == b'\n').count() > max_breaks {
-				continue;
-			}
-			let candidate = &content[start..end];
-			if word_signature(candidate) != words {
-				continue;
-			}
-			let signature = operator_signature(candidate);
-			let punctuation_edits = usize::from(signature != structural);
-			if punctuation_edits != 0
-				&& (!allow_punctuation
-					|| !differs_by_one_punctuation_insertion(&structural, &signature))
-			{
-				continue;
-			}
-			candidate_chars.clear();
-			candidate_chars.extend(candidate.chars());
-			let Some(distance) = levenshtein_within(&pattern_chars, &candidate_chars, max) else {
-				continue;
-			};
-			best = Some(Occurrence { start, end, distance, punctuation_edits });
-		}
+		let _ = (pattern.len().saturating_sub(limit).max(1)..=pattern.len() + limit).try_for_each(
+			|length| {
+				// Only a distance within `limit` that beats the best so far counts.
+				let max = match best {
+					Some(current) if current.distance == 0 => return std::ops::ControlFlow::Break(()),
+					Some(current) => limit.min(current.distance - 1),
+					None => limit,
+				};
+				let end = start + length;
+				if end > content.len() || !content.is_char_boundary(end) {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let span = source_start(normalized, start, source.len())
+					..source_end(normalized, end, source.len());
+				if source[span].bytes().filter(|byte| *byte == b'\n').count() > max_breaks {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let candidate = &content[start..end];
+				if word_signature(candidate) != words {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let signature = operator_signature(candidate);
+				let punctuation_edits = usize::from(signature != structural);
+				if punctuation_edits != 0
+					&& (!allow_punctuation
+						|| !differs_by_one_punctuation_insertion(&structural, &signature))
+				{
+					return std::ops::ControlFlow::Continue(());
+				}
+				candidate_chars.clear();
+				candidate_chars.extend(candidate.chars());
+				let Some(distance) = levenshtein_within(&pattern_chars, &candidate_chars, max) else {
+					return std::ops::ControlFlow::Continue(());
+				};
+				best = Some(Occurrence { start, end, distance, punctuation_edits });
+				std::ops::ControlFlow::Continue(())
+			},
+		);
 		if let Some(best) = best {
 			raw.push(best);
 		}
-	}
+	});
 	raw.sort_by_key(|entry| (entry.distance, entry.start));
 	let mut distinct: Vec<Occurrence> = Vec::new();
-	for candidate in raw {
+	IntoIterator::into_iter(raw).for_each(|candidate| {
 		if distinct
 			.iter()
 			.any(|kept| candidate.start < kept.end && candidate.end > kept.start)
 		{
-			continue;
+			return;
 		}
 		distinct.push(candidate);
-	}
+	});
 	distinct.sort_by_key(|entry| entry.start);
 	distinct
 }
@@ -482,38 +511,45 @@ fn collect_candidates(
 		.filter_map(|(index, token)| matches!(token, PatternToken::Literal { .. }).then_some(index))
 		.collect::<Vec<_>>();
 	let mut occurrences = HashMap::new();
-	for index in &literal_indices {
-		let PatternToken::Literal { text, normalized: needle } = &pattern.tokens[*index] else {
-			unreachable!()
-		};
-		let mut values = match mode {
-			MatchMode::Raw => exact_occurrences(content, text),
-			MatchMode::Normalized => exact_occurrences(&normalized.text, needle),
-			MatchMode::Fuzzy => fuzzy_occurrences(
-				normalized,
-				content,
-				needle,
-				text.matches('\n').count(),
-				allow_punctuation,
-			),
-		};
-		if mode != MatchMode::Raw
-			&& text
-				.trim_ascii_start()
-				.strip_prefix('*')
-				.is_some_and(|rest| rest.starts_with([' ', '\t']))
-		{
-			values.retain(|occurrence| {
-				!starts_in_comment_opener(
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&literal_indices)
+		.try_for_each(|index| {
+			let PatternToken::Literal { text, normalized: needle } = &pattern.tokens[*index] else {
+				unreachable!()
+			};
+			let mut values = match mode {
+				MatchMode::Raw => exact_occurrences(content, text),
+				MatchMode::Normalized => exact_occurrences(&normalized.text, needle),
+				MatchMode::Fuzzy => fuzzy_occurrences(
+					normalized,
 					content,
-					source_start(normalized, occurrence.start, content.len()),
-				)
-			});
-		}
-		if values.is_empty() {
-			return CandidateResult { candidates: Vec::new(), overflow: false };
-		}
-		occurrences.insert(*index, values);
+					needle,
+					text.matches('\n').count(),
+					allow_punctuation,
+				),
+			};
+			if mode != MatchMode::Raw
+				&& text
+					.trim_ascii_start()
+					.strip_prefix('*')
+					.is_some_and(|rest| rest.starts_with([' ', '\t']))
+			{
+				values.retain(|occurrence| {
+					!starts_in_comment_opener(
+						content,
+						source_start(normalized, occurrence.start, content.len()),
+					)
+				});
+			}
+			if values.is_empty() {
+				return std::ops::ControlFlow::Break(CandidateResult {
+					candidates: Vec::new(),
+					overflow:   false,
+				});
+			}
+			occurrences.insert(*index, values);
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	struct Search<'a> {
 		content:           &'a str,
@@ -634,19 +670,28 @@ fn collect_candidates(
 					.filter(|token| matches!(token, PatternToken::Gap { .. }))
 					.count();
 				let mut captures = vec![String::new(); capture_count];
-				for (token_index, token) in self.pattern.tokens.iter().enumerate() {
-					let PatternToken::Gap { capture_index, .. } = token else {
-						continue;
-					};
-					let (Some(before_index), Some(after_index)) = (
-						preceding_literal(&self.pattern.tokens, token_index),
-						following_literal(&self.pattern.tokens, token_index + 1),
-					) else {
-						return;
-					};
-					let capture_start = self.source_end(self.chosen[&before_index].end);
-					let capture_end = self.source_start(self.chosen[&after_index].start);
-					self.content[capture_start..capture_end].clone_into(&mut captures[*capture_index]);
+				if let std::ops::ControlFlow::Break(value) = self
+					.pattern
+					.tokens
+					.iter()
+					.enumerate()
+					.try_for_each(|(token_index, token)| {
+						let PatternToken::Gap { capture_index, .. } = token else {
+							return std::ops::ControlFlow::Continue(());
+						};
+						let (Some(before_index), Some(after_index)) = (
+							preceding_literal(&self.pattern.tokens, token_index),
+							following_literal(&self.pattern.tokens, token_index + 1),
+						) else {
+							return std::ops::ControlFlow::Break(());
+						};
+						let capture_start = self.source_end(self.chosen[&before_index].end);
+						let capture_end = self.source_start(self.chosen[&after_index].start);
+						self.content[capture_start..capture_end]
+							.clone_into(&mut captures[*capture_index]);
+						std::ops::ControlFlow::Continue(())
+					}) {
+					return value;
 				}
 				let candidate = Candidate {
 					start,
@@ -680,38 +725,42 @@ fn collect_candidates(
 			let has_gap = gap_tokens
 				.iter()
 				.any(|token| matches!(token, PatternToken::Gap { .. }));
-			for occurrence in self.occurrences[&token_index].iter().copied() {
-				if let Some(previous) = previous
-					&& (if has_gap {
-						occurrence.start < previous.end
-					} else {
-						occurrence.start != previous.end
-					}) {
-					continue;
-				}
-				if let Some(previous) = previous
-					&& gap_tokens
-						.iter()
-						.any(|token| matches!(token, PatternToken::Gap { line_bounded: true, .. }))
-					&& self.content[self.source_end(previous.end)..self.source_start(occurrence.start)]
-						.contains('\n')
-				{
-					continue;
-				}
-				if self.strict_blocks
-					&& let Some(previous) = previous
-					&& let Some(block) = gap_tokens.iter().find_map(|token| match token {
-						PatternToken::Gap { block, .. } => *block,
-						PatternToken::Literal { .. } => None,
-					})
-					&& !self.closes_block(token_index, block, previous, occurrence)
-				{
-					continue;
-				}
-				self.chosen.insert(token_index, occurrence);
-				self.visit(position + 1);
-				self.chosen.remove(&token_index);
-			}
+			self.occurrences[&token_index]
+				.iter()
+				.copied()
+				.for_each(|occurrence| {
+					if let Some(previous) = previous
+						&& (if has_gap {
+							occurrence.start < previous.end
+						} else {
+							occurrence.start != previous.end
+						}) {
+						return;
+					}
+					if let Some(previous) = previous
+						&& gap_tokens
+							.iter()
+							.any(|token| matches!(token, PatternToken::Gap { line_bounded: true, .. }))
+						&& self.content
+							[self.source_end(previous.end)..self.source_start(occurrence.start)]
+							.contains('\n')
+					{
+						return;
+					}
+					if self.strict_blocks
+						&& let Some(previous) = previous
+						&& let Some(block) = gap_tokens.iter().find_map(|token| match token {
+							PatternToken::Gap { block, .. } => *block,
+							PatternToken::Literal { .. } => None,
+						})
+						&& !self.closes_block(token_index, block, previous, occurrence)
+					{
+						return;
+					}
+					self.chosen.insert(token_index, occurrence);
+					self.visit(position + 1);
+					self.chosen.remove(&token_index);
+				});
 		}
 	}
 	let mut search = Search {
@@ -911,7 +960,7 @@ fn closest_fragment(content: &str, pattern: &str) -> (String, usize, f64) {
 	};
 	let mut ranked = Vec::new();
 	let mut offset = 0;
-	for line in content.split('\n') {
+	content.split('\n').for_each(|line| {
 		let normalized = normalize_text(line);
 		if !normalized.text.is_empty() {
 			let score = score_candidate(&normalized.text);
@@ -920,13 +969,13 @@ fn closest_fragment(content: &str, pattern: &str) -> (String, usize, f64) {
 			ranked.truncate(3);
 		}
 		offset += line.len() + 1;
-	}
+	});
 	let Some(first) = ranked.first() else {
 		return (pattern.to_owned(), 0, 1.0);
 	};
 	let mut best = (first.0.to_owned(), first.1, first.3);
 	if pattern.len() <= 160 {
-		for (line, line_offset, normalized, _) in ranked {
+		IntoIterator::into_iter(ranked).for_each(|(line, line_offset, normalized, _)| {
 			let width = pattern.len().min(normalized.text.len());
 			// The tail window only adds coverage when `len - width` lands on a
 			// char boundary (e.g. width 0 appends `len`); `char_indices` already
@@ -934,25 +983,25 @@ fn closest_fragment(content: &str, pattern: &str) -> (String, usize, f64) {
 			// inside multibyte chars (e.g. CJK) and panics.
 			let tail = normalized.text.len().saturating_sub(width);
 			let tail = normalized.text.is_char_boundary(tail).then_some(tail);
-			for start in normalized
+			normalized
 				.text
 				.char_indices()
 				.map(|(index, _)| index)
 				.chain(tail)
-			{
-				let end = start + width;
-				if end > normalized.text.len() || !normalized.text.is_char_boundary(end) {
-					continue;
-				}
-				let score = score_candidate(&normalized.text[start..end]);
-				if score >= best.2 {
-					continue;
-				}
-				let raw_start = source_start(&normalized, start, 0);
-				let raw_end = source_end(&normalized, end, line.len());
-				best = (line[raw_start..raw_end].to_owned(), line_offset + raw_start, score);
-			}
-		}
+				.for_each(|start| {
+					let end = start + width;
+					if end > normalized.text.len() || !normalized.text.is_char_boundary(end) {
+						return;
+					}
+					let score = score_candidate(&normalized.text[start..end]);
+					if score >= best.2 {
+						return;
+					}
+					let raw_start = source_start(&normalized, start, 0);
+					let raw_end = source_end(&normalized, end, line.len());
+					best = (line[raw_start..raw_end].to_owned(), line_offset + raw_start, score);
+				});
+		});
 	}
 	best
 }
@@ -972,12 +1021,12 @@ fn closest_lines(content: &str, pattern: &str) -> (String, usize, f64) {
 		.collect();
 	let mut lines = Vec::new();
 	let mut offset = 0;
-	for line in content.split('\n') {
+	content.split('\n').for_each(|line| {
 		let normalized = normalize_text(line);
 		let chars: Vec<char> = normalized.text.chars().collect();
 		lines.push((offset, line, normalized, chars));
 		offset += line.len() + 1;
-	}
+	});
 	let score = |index: usize, text: &[char]| {
 		let longest = wanted[index].len().max(text.len()).max(1);
 		distances[index].distance(text) as f64 / longest as f64
@@ -985,33 +1034,40 @@ fn closest_lines(content: &str, pattern: &str) -> (String, usize, f64) {
 	let last = wanted.len() - 1;
 	let mut best: Option<(usize, usize, f64)> = None;
 	let mut tied = false;
-	'runs: for run in lines.windows(wanted.len()) {
+	lines.windows(wanted.len()).for_each(|run| {
 		let mut total = 0.0;
 		let mut start = run[0].0;
 		let mut end = run[last].0 + run[last].1.len();
-		for (index, (line_start, line, normalized, chars)) in run.iter().enumerate() {
-			let mut line_score = score(index, chars);
-			let extra = chars.len().saturating_sub(wanted[index].len());
-			if extra > 0 && index == 0 {
-				let part = score(index, &chars[extra..]);
-				if part < line_score {
-					line_score = part;
-					let skipped = chars[..extra].iter().map(|ch| ch.len_utf8()).sum();
-					start = line_start + source_start(normalized, skipped, 0);
-				}
-			} else if extra > 0 && index == last {
-				let kept = &chars[..wanted[index].len()];
-				let part = score(index, kept);
-				if part < line_score {
-					line_score = part;
-					let kept = kept.iter().map(|ch| ch.len_utf8()).sum();
-					end = line_start + source_end(normalized, kept, line.len());
-				}
-			}
-			if line_score >= 0.35 {
-				continue 'runs;
-			}
-			total += line_score;
+		let scored =
+			run.iter()
+				.enumerate()
+				.try_for_each(|(index, (line_start, line, normalized, chars))| {
+					let mut line_score = score(index, chars);
+					let extra = chars.len().saturating_sub(wanted[index].len());
+					if extra > 0 && index == 0 {
+						let part = score(index, &chars[extra..]);
+						if part < line_score {
+							line_score = part;
+							let skipped = chars[..extra].iter().map(|ch| ch.len_utf8()).sum();
+							start = line_start + source_start(normalized, skipped, 0);
+						}
+					} else if extra > 0 && index == last {
+						let kept = &chars[..wanted[index].len()];
+						let part = score(index, kept);
+						if part < line_score {
+							line_score = part;
+							let kept = kept.iter().map(|ch| ch.len_utf8()).sum();
+							end = line_start + source_end(normalized, kept, line.len());
+						}
+					}
+					if line_score >= 0.35 {
+						return std::ops::ControlFlow::Break(());
+					}
+					total += line_score;
+					std::ops::ControlFlow::Continue(())
+				});
+		if scored.is_break() {
+			return;
 		}
 		match best {
 			Some((.., lowest)) if total > lowest => {},
@@ -1021,7 +1077,7 @@ fn closest_lines(content: &str, pattern: &str) -> (String, usize, f64) {
 				tied = false;
 			},
 		}
-	}
+	});
 	match best {
 		Some((start, end, total)) if !tied => {
 			(content[start..end].to_owned(), start, total / wanted.len() as f64)
@@ -1150,68 +1206,72 @@ fn locate(
 					&& visible_identifier(closer)
 					&& exact_occurrences(&normalized.text, closer).len() == 1
 		);
-	for strict_blocks in [true, false] {
-		if strict_blocks && !has_block {
-			continue;
-		}
-		let collect = |mode, allow_punctuation| {
-			collect_candidates(content, normalized, pattern, mode, allow_punctuation, strict_blocks)
-		};
-		let raw = collect(MatchMode::Raw, false);
-		if raw.overflow {
-			return Err(too_broad());
-		}
-		if raw.candidates.is_empty()
-			&& !short_block
-			&& let Some(fallback) = &pattern.literal_fallback
-		{
-			let exact = exact_occurrences(&normalized.text, fallback);
-			if !exact.is_empty() && (operation.all || exact.len() == 1) {
-				let candidates = exact
-					.into_iter()
-					.map(|occurrence| {
-						let match_start = source_start(normalized, occurrence.start, 0);
-						let match_end = source_end(normalized, occurrence.end, content.len());
-						Candidate {
-							start:        match_start,
-							end:          match_end,
-							captures:     Vec::new(),
-							tuple:        vec![occurrence.start],
-							literal_gaps: true,
-							fuzzy:        false,
-						}
-					})
-					.collect::<Vec<_>>();
-				return resolve_candidates(
-					haystack,
-					pattern,
-					operation,
-					operation_number,
-					path,
-					candidates,
-				);
+	if let std::ops::ControlFlow::Break(Some(value)) = IntoIterator::into_iter([true, false])
+		.try_for_each(|strict_blocks| {
+			if strict_blocks && !has_block {
+				return std::ops::ControlFlow::Continue(());
 			}
-		}
-		result = if raw.candidates.is_empty() {
-			collect(MatchMode::Normalized, false)
-		} else {
-			raw
-		};
-		if result.candidates.is_empty() && !result.overflow {
-			result = collect(MatchMode::Fuzzy, false);
-			if result.candidates.is_empty() && !result.overflow && !operation.all {
-				let punctuation = collect(MatchMode::Fuzzy, true);
-				if !punctuation.overflow && punctuation.candidates.len() == 1 {
-					result = punctuation;
+			let collect = |mode, allow_punctuation| {
+				collect_candidates(content, normalized, pattern, mode, allow_punctuation, strict_blocks)
+			};
+			let raw = collect(MatchMode::Raw, false);
+			if raw.overflow {
+				return std::ops::ControlFlow::Break(Some(Err(too_broad())));
+			}
+			if raw.candidates.is_empty()
+				&& !short_block
+				&& let Some(fallback) = &pattern.literal_fallback
+			{
+				let exact = exact_occurrences(&normalized.text, fallback);
+				if !exact.is_empty() && (operation.all || exact.len() == 1) {
+					let candidates = exact
+						.into_iter()
+						.map(|occurrence| {
+							let match_start = source_start(normalized, occurrence.start, 0);
+							let match_end = source_end(normalized, occurrence.end, content.len());
+							Candidate {
+								start:        match_start,
+								end:          match_end,
+								captures:     Vec::new(),
+								tuple:        vec![occurrence.start],
+								literal_gaps: true,
+								fuzzy:        false,
+							}
+						})
+						.collect::<Vec<_>>();
+					return std::ops::ControlFlow::Break(Some(resolve_candidates(
+						haystack,
+						pattern,
+						operation,
+						operation_number,
+						path,
+						candidates,
+					)));
 				}
 			}
-		}
-		if result.overflow {
-			return Err(too_broad());
-		}
-		if (short_block && !unique_closer) || !result.candidates.is_empty() {
-			break;
-		}
+			result = if raw.candidates.is_empty() {
+				collect(MatchMode::Normalized, false)
+			} else {
+				raw
+			};
+			if result.candidates.is_empty() && !result.overflow {
+				result = collect(MatchMode::Fuzzy, false);
+				if result.candidates.is_empty() && !result.overflow && !operation.all {
+					let punctuation = collect(MatchMode::Fuzzy, true);
+					if !punctuation.overflow && punctuation.candidates.len() == 1 {
+						result = punctuation;
+					}
+				}
+			}
+			if result.overflow {
+				return std::ops::ControlFlow::Break(Some(Err(too_broad())));
+			}
+			if (short_block && !unique_closer) || !result.candidates.is_empty() {
+				return std::ops::ControlFlow::Break(None);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	resolve_candidates(haystack, pattern, operation, operation_number, path, result.candidates)
 }
@@ -1411,7 +1471,10 @@ fn render_rewrite(
 	let mut rendered = String::new();
 	let mut marker = 0;
 	let mut index = 0;
-	while index < rewrite.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if index >= rewrite.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if rewrite[index..].starts_with(GAP) {
 			let line_start = rewrite[..index].rfind('\n').map_or(0, |at| at + 1);
 			let line_end = rewrite[index + GAP.len()..]
@@ -1420,11 +1483,11 @@ fn render_rewrite(
 			let line = &rewrite[line_start..line_end];
 			if marker >= captures.len() {
 				if line.trim() == GAP {
-					return Err(EditError::matched(format!(
+					return Some(std::ops::ControlFlow::Break(Err(EditError::matched(format!(
 						"Operation {operation_number}: the new side has a whole-line {GAP} with no \
 						 old-side gap to re-emit. Spell out the elided lines or include a matching gap \
 						 on the old side."
-					)));
+					)))));
 				}
 				rendered.push_str(GAP);
 			} else {
@@ -1439,11 +1502,14 @@ fn render_rewrite(
 				}
 			}
 			index += GAP.len();
-			continue;
+			return None;
 		}
 		let character = rewrite[index..].chars().next().expect("non-empty suffix");
 		rendered.push(character);
 		index += character.len_utf8();
+		None
+	}) {
+		return value;
 	}
 	Ok(rendered)
 }
@@ -1674,7 +1740,7 @@ fn plan_operations(
 	// Every operation of the pass locates in the same text: normalize it once.
 	let haystack = Haystack::new(content, noop.pass.streaming(), written);
 	let mut plan = Plan::default();
-	for &index in indices {
+	IntoIterator::into_iter(indices).for_each(|&index| {
 		let number = index + 1;
 		let mut operation = Cow::Borrowed(&operations[index]);
 		let mut located = locate_operation(&haystack, &operation, number, path);
@@ -1696,7 +1762,7 @@ fn plan_operations(
 					Some(message) => plan.applied.push((number, message)),
 					None => plan.rejected.push((number, error)),
 				}
-				continue;
+				return;
 			},
 		};
 		let (edits, last_match) = (plan.edits.len(), plan.last_match);
@@ -1707,7 +1773,7 @@ fn plan_operations(
 			plan.last_match = last_match;
 			plan.rejected.push((number, error));
 		}
-	}
+	});
 	plan
 }
 
@@ -1737,12 +1803,15 @@ fn diff_unprefixed(operation: &Operation) -> Option<Operation> {
 	// some by `marker`.
 	let shaped = |text: &str, marker: u8| {
 		let mut marked = false;
-		for row in text.split('\n') {
+		if let std::ops::ControlFlow::Break(value) = text.split('\n').try_for_each(|row| {
 			match row.as_bytes().first() {
 				None | Some(b' ') => {},
 				Some(&byte) if byte == marker => marked = true,
-				Some(_) => return None,
+				Some(_) => return std::ops::ControlFlow::Break(None),
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Some(marked)
 	};
@@ -1843,7 +1912,7 @@ fn plan_operation(
 	match &operation.rewrite {
 		OperationRewrite::Insert { text, at } => {
 			let body = text.strip_suffix('\n').unwrap_or(text);
-			for candidate in &candidates {
+			IntoIterator::into_iter(&candidates).for_each(|candidate| {
 				let offset = insertion_offset(content, candidate, *at);
 				let replacement = match at {
 					Placement::Before => format!("{body}\n"),
@@ -1856,7 +1925,7 @@ fn plan_operation(
 					operation_number: number,
 				});
 				plan.last_match = candidate.start;
-			}
+			});
 		},
 		OperationRewrite::Explicit { text } => {
 			let mut changes = 0;
@@ -1868,57 +1937,60 @@ fn plan_operation(
 			// A rewrite restating its Find asks for no change: a lenient match
 			// must not be rewritten to the Find's spelling.
 			let restates = !operation.delete && *text == operation.pattern_text;
-			for candidate in &candidates {
-				let replacement = if !candidate.literal_gaps && text.contains(GAP) {
-					render_rewrite(text, &candidate.captures, pattern.edge_gaps, number)?
-				} else {
-					text.clone()
-				};
-				let (start, end) = if operation.delete {
-					full_line_deletion(content, candidate.start, candidate.end)
-				} else {
-					let mut start = candidate.start;
-					// If the old side starts at the first visible character, an
-					// indented new side states the line's indentation rather than
-					// appending to it.
-					if replacement.starts_with([' ', '\t']) && !pattern.edge_gaps.leading {
-						let line = content[..start].rfind('\n').map_or(0, |at| at + 1);
-						if content[line..start]
-							.bytes()
-							.all(|b| matches!(b, b' ' | b'\t'))
-							&& (!operation.pattern_text.starts_with([' ', '\t'])
-								|| !content[start..candidate.end].starts_with([' ', '\t']))
-						{
-							start = line;
+			IntoIterator::into_iter(&candidates).try_for_each(
+				|candidate| -> Result<(), EditError> {
+					let replacement = if !candidate.literal_gaps && text.contains(GAP) {
+						render_rewrite(text, &candidate.captures, pattern.edge_gaps, number)?
+					} else {
+						text.clone()
+					};
+					let (start, end) = if operation.delete {
+						full_line_deletion(content, candidate.start, candidate.end)
+					} else {
+						let mut start = candidate.start;
+						// If the old side starts at the first visible character, an
+						// indented new side states the line's indentation rather than
+						// appending to it.
+						if replacement.starts_with([' ', '\t']) && !pattern.edge_gaps.leading {
+							let line = content[..start].rfind('\n').map_or(0, |at| at + 1);
+							if content[line..start]
+								.bytes()
+								.all(|b| matches!(b, b' ' | b'\t'))
+								&& (!operation.pattern_text.starts_with([' ', '\t'])
+									|| !content[start..candidate.end].starts_with([' ', '\t']))
+							{
+								start = line;
+							}
+						}
+						(start, candidate.end)
+					};
+					plan.last_match = candidate.start;
+					if restates || content[start..end] == replacement {
+						return Ok(());
+					}
+					plan
+						.edits
+						.push(PlannedEdit { start, end, replacement, operation_number: number });
+					changes += 1;
+					if !operation.delete
+						&& !operation.all
+						&& noop.pass == ApplyPass::Stage
+						&& !covers_whole_lines(content, candidate.start, candidate.end)
+					{
+						partial_lines.push(line_number_at(content, candidate.start).to_string());
+					}
+					if operation.delete && noop.pass == ApplyPass::Stage {
+						let whole = (start == 0 || content.as_bytes()[start - 1] == b'\n')
+							&& (end == content.len() || content.as_bytes()[end - 1] == b'\n');
+						if whole {
+							deleted_lines += content[candidate.start..candidate.end].split('\n').count();
+						} else {
+							trimmed_lines.push(line_number_at(content, start).to_string());
 						}
 					}
-					(start, candidate.end)
-				};
-				plan.last_match = candidate.start;
-				if restates || content[start..end] == replacement {
-					continue;
-				}
-				plan
-					.edits
-					.push(PlannedEdit { start, end, replacement, operation_number: number });
-				changes += 1;
-				if !operation.delete
-					&& !operation.all
-					&& noop.pass == ApplyPass::Stage
-					&& !covers_whole_lines(content, candidate.start, candidate.end)
-				{
-					partial_lines.push(line_number_at(content, candidate.start).to_string());
-				}
-				if operation.delete && noop.pass == ApplyPass::Stage {
-					let whole = (start == 0 || content.as_bytes()[start - 1] == b'\n')
-						&& (end == content.len() || content.as_bytes()[end - 1] == b'\n');
-					if whole {
-						deleted_lines += content[candidate.start..candidate.end].split('\n').count();
-					} else {
-						trimmed_lines.push(line_number_at(content, start).to_string());
-					}
-				}
-			}
+					Ok(())
+				},
+			)?;
 			if deleted_lines > 0 {
 				plan.notes.push((
 					number,
@@ -1988,36 +2060,39 @@ fn merge_edits<'a>(
 	deferred: &BTreeMap<usize, usize>,
 ) -> Result<Vec<Cow<'a, PlannedEdit>>, (usize, usize)> {
 	let mut planned = HashMap::<usize, usize>::new();
-	for edit in edits {
+	IntoIterator::into_iter(edits).for_each(|edit| {
 		*planned.entry(edit.operation_number).or_default() += 1;
-	}
+	});
 	// An operation with several edits (every match) is not one
 	// replacement a deletion can absorb: it waits and applies to the result.
 	let lone = |edit: &PlannedEdit| planned[&edit.operation_number] == 1;
 	let mut merged: Vec<Cow<'a, PlannedEdit>> = Vec::new();
-	for current in edits
+	if let std::ops::ControlFlow::Break(value) = edits
 		.iter()
 		.filter(|edit| !deferred.contains_key(&edit.operation_number))
-	{
-		let Some(previous) = merged.last_mut() else {
-			merged.push(Cow::Borrowed(current));
-			continue;
-		};
-		let overlaps = current.start < previous.end
-			|| current.start == previous.start
-				&& current.end == current.start
-				&& previous.end == previous.start;
-		if !overlaps {
-			merged.push(Cow::Borrowed(current));
-			continue;
-		}
-		let absorb = lone(previous) && lone(current);
-		if let Some(reconciled) = reconcile_overlap(content, previous, current, absorb) {
-			*previous = Cow::Owned(reconciled);
-		} else if previous.operation_number != current.operation_number {
-			let (left, right) = (previous.operation_number, current.operation_number);
-			return Err((left.min(right), left.max(right)));
-		}
+		.try_for_each(|current| {
+			let Some(previous) = merged.last_mut() else {
+				merged.push(Cow::Borrowed(current));
+				return std::ops::ControlFlow::Continue(());
+			};
+			let overlaps = current.start < previous.end
+				|| current.start == previous.start
+					&& current.end == current.start
+					&& previous.end == previous.start;
+			if !overlaps {
+				merged.push(Cow::Borrowed(current));
+				return std::ops::ControlFlow::Continue(());
+			}
+			let absorb = lone(previous) && lone(current);
+			if let Some(reconciled) = reconcile_overlap(content, previous, current, absorb) {
+				*previous = Cow::Owned(reconciled);
+			} else if previous.operation_number != current.operation_number {
+				let (left, right) = (previous.operation_number, current.operation_number);
+				return std::ops::ControlFlow::Break(Err((left.min(right), left.max(right))));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(merged)
 }
@@ -2042,12 +2117,12 @@ pub(super) fn join_failures(failures: impl IntoIterator<Item = EditError>) -> Op
 	let mut failures = failures.into_iter();
 	let first = failures.next()?;
 	let mut messages = vec![first.to_string()];
-	for failure in failures {
+	IntoIterator::into_iter(failures).for_each(|failure| {
 		let message = failure.to_string();
 		if !messages.contains(&message) {
 			messages.push(message);
 		}
-	}
+	});
 	Some(remessage(first, |_| messages.join("\n\n")))
 }
 
@@ -2105,23 +2180,27 @@ fn apply_operations(
 	// Spans of `text` the passes so far wrote, which withheld operations
 	// must not match.
 	let mut written = Vec::<Range<usize>>::new();
-	while !pending.is_empty() {
-		let mut plan = plan_operations(&text, &operations, &pending, context.path, &noop, &written);
-		for (number, error) in plan.rejected.drain(..) {
-			rejected.insert(number, (error, overlapped.get(&number).copied()));
+	omp_continuum::unfold(|| {
+		if pending.is_empty() {
+			return Some(());
 		}
+		let mut plan = plan_operations(&text, &operations, &pending, context.path, &noop, &written);
+		plan.rejected.drain(..).for_each(|(number, error)| {
+			rejected.insert(number, (error, overlapped.get(&number).copied()));
+		});
 		already.extend(plan.applied.drain(..));
 		last_match.get_or_insert(plan.last_match);
 		plan.edits.sort_by_key(|edit| (edit.start, edit.end));
 		let mut deferred = BTreeMap::new();
-		let merged = loop {
+		let merged = omp_continuum::unfold(|| {
 			match merge_edits(&text, &plan.edits, &deferred) {
-				Ok(merged) => break merged,
+				Ok(merged) => return Some(merged),
 				Err((earlier, later)) => {
 					deferred.insert(later, earlier);
 				},
 			}
-		};
+			None
+		});
 		let growth =
 			|edit: &PlannedEdit| edit.replacement.len() as isize - (edit.end - edit.start) as isize;
 		let shift = |at: usize| {
@@ -2137,15 +2216,15 @@ fn apply_operations(
 			.map(|range| shift(range.start)..shift(range.end))
 			.collect::<Vec<_>>();
 		let mut delta = 0isize;
-		for edit in &merged {
+		IntoIterator::into_iter(&merged).for_each(|edit| {
 			let start = edit.start.saturating_add_signed(delta);
 			moved.push(start..start + edit.replacement.len());
 			delta += growth(edit);
-		}
+		});
 		written = moved;
-		for edit in merged.iter().rev() {
+		merged.iter().rev().for_each(|edit| {
 			text.replace_range(edit.start..edit.end, &edit.replacement);
-		}
+		});
 		let applied =
 			|number: &usize| !deferred.contains_key(number) && !rejected.contains_key(number);
 		notes.extend(plan.notes.into_iter().filter(|(number, _)| applied(number)));
@@ -2157,11 +2236,12 @@ fn apply_operations(
 		);
 		pending = deferred.keys().map(|number| number - 1).collect();
 		overlapped = deferred;
-	}
+		None
+	});
 	if text == content {
-		for (number, message) in already {
+		IntoIterator::into_iter(already).for_each(|(number, message)| {
 			rejected.insert(number, (EditError::rejected(Rejection::NoChange, message), None));
-		}
+		});
 		let error = join_failures(
 			rejected
 				.into_iter()

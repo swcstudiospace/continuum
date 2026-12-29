@@ -443,17 +443,21 @@ impl Store {
 				.map(|(key, entry)| key.len() + entry.value.len())
 				.sum();
 		}
-		while self.bytes + size > CACHE_TOTAL_MAX_BYTES {
+		omp_continuum::unfold(|| {
+			if self.bytes + size <= CACHE_TOTAL_MAX_BYTES {
+				return Some(());
+			}
 			let Some(oldest) = self
 				.entries
 				.iter()
 				.min_by_key(|(_, entry)| entry.used)
 				.map(|(key, _)| key.clone())
 			else {
-				break;
+				return Some(());
 			};
 			self.remove(&oldest);
-		}
+			None
+		});
 		self.tick += 1;
 		self.bytes += size;
 		self.entries.insert(key.to_owned(), Entry {
@@ -757,13 +761,13 @@ pub fn strs_of<'a>(value: &'a Value, key: &str) -> Vec<&'a str> {
 /// Percent-encode a path segment or query value.
 pub fn segment(text: &str) -> String {
 	let mut out = String::with_capacity(text.len());
-	for byte in text.bytes() {
+	text.bytes().for_each(|byte| {
 		if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
 			out.push(byte as char);
 		} else {
 			let _ = write!(out, "%{byte:02X}");
 		}
-	}
+	});
 	out
 }
 

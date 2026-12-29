@@ -114,13 +114,13 @@ pub fn split_addressable_file_lines(text: &str) -> Vec<&str> {
 /// Format every LF-delimited row, including a terminal blank sentinel.
 pub fn format_numbered_lines(text: &str, start_line: u32) -> String {
 	let mut output = String::with_capacity(text.len());
-	for (index, line) in text.split('\n').enumerate() {
+	text.split('\n').enumerate().for_each(|(index, line)| {
 		if index > 0 {
 			output.push('\n');
 		}
 		let number = start_line.saturating_add(u32::try_from(index).unwrap_or(u32::MAX));
 		write_numbered_line(&mut output, number, line);
-	}
+	});
 	output
 }
 /// Compute the normalized four-hex content tag.

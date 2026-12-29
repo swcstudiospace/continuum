@@ -81,13 +81,13 @@ fn summary(slug: &str, game: &Value) -> Done {
 /// Trimmed unique names, in first-seen order.
 fn collect_names<'a>(values: impl Iterator<Item = Option<&'a str>>) -> Vec<String> {
 	let mut names: Vec<String> = Vec::new();
-	for value in values {
+	IntoIterator::into_iter(values).for_each(|value| {
 		if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty())
 			&& !names.iter().any(|name| name == value)
 		{
 			names.push(value.to_owned());
 		}
-	}
+	});
 	names
 }
 

@@ -65,16 +65,17 @@ fn target(url: &Url) -> Option<Target<'_>> {
 	if first == "search" {
 		let mut query = None;
 		let mut filter = None;
-		for (key, value) in url.query_pairs() {
+		let _ = IntoIterator::into_iter(url.query_pairs()).try_for_each(|(key, value)| {
 			match key.as_ref() {
 				"q" if query.is_none() => query = Some(value),
 				"f" if filter.is_none() => filter = Some(value),
 				_ => (),
 			}
 			if query.is_some() && filter.is_some() {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		let query = query.filter(|q| !q.trim().is_empty())?;
 		return Some(match filter.as_deref() {
 			Some("user") => Target::Users(query),
@@ -143,27 +144,36 @@ fn system_prompt(target: &Target<'_>) -> Option<String> {
 	};
 	let mut out = String::with_capacity(PROMPT.len());
 	let mut enabled = true;
-	for line in PROMPT.split_inclusive('\n') {
-		let marker = line.trim_end();
-		if let Some(condition) = marker
-			.strip_prefix("{{#if ")
-			.and_then(|s| s.strip_suffix("}}"))
-		{
-			enabled = condition == block;
-		} else if marker == "{{/if}}" {
-			enabled = true;
-		} else if enabled {
-			let mut rest = line;
-			while let Some((literal, helper)) = rest.split_once("{{jsonStringify ") {
-				out.push_str(literal);
-				let (key, tail) = helper.split_once("}}")?;
-				let (_, value) = fields.iter().flatten().find(|(field, _)| *field == key)?;
-				out.push_str(&serde_json::to_string(value).ok()?);
-				rest = tail;
+	PROMPT
+		.split_inclusive('\n')
+		.try_for_each(|line| -> Option<()> {
+			let marker = line.trim_end();
+			if let Some(condition) = marker
+				.strip_prefix("{{#if ")
+				.and_then(|s| s.strip_suffix("}}"))
+			{
+				enabled = condition == block;
+			} else if marker == "{{/if}}" {
+				enabled = true;
+			} else if enabled {
+				let mut rest = line;
+				omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+					match rest.split_once("{{jsonStringify ") {
+						Some((literal, helper)) => {
+							out.push_str(literal);
+							let (key, tail) = helper.split_once("}}")?;
+							let (_, value) = fields.iter().flatten().find(|(field, _)| *field == key)?;
+							out.push_str(&serde_json::to_string(value).ok()?);
+							rest = tail;
+							Some(std::ops::ControlFlow::Continue(()))
+						},
+						_ => Some(std::ops::ControlFlow::Break(())),
+					}
+				})?;
+				out.push_str(rest);
 			}
-			out.push_str(rest);
-		}
-	}
+			Some(())
+		})?;
 	out.truncate(out.trim_end().len());
 	Some(out)
 }
@@ -192,19 +202,24 @@ fn open(url: &Url, context: &Context) -> Option<Action> {
 		"max_turns": 2,
 		"reasoning": { "effort": "low" },
 	});
-	let mut request = Fetch::post_json(format!("{}/responses", base.trim_end_matches('/')), &body)
+	let request = Fetch::post_json(format!("{}/responses", base.trim_end_matches('/')), &body)
 		.bearer(Some(key));
-	for (name, value) in context.settings_with_prefix("x.header.") {
-		if name.eq_ignore_ascii_case("authorization") || name.eq_ignore_ascii_case("content-type") {
-			continue;
-		}
-		if name.eq_ignore_ascii_case("accept") {
-			request
-				.headers
-				.retain(|(k, _)| !k.eq_ignore_ascii_case("accept"));
-		}
-		request = request.header(name, value);
-	}
+	let request =
+		context
+			.settings_with_prefix("x.header.")
+			.fold(request, |mut request, (name, value)| {
+				if name.eq_ignore_ascii_case("authorization")
+					|| name.eq_ignore_ascii_case("content-type")
+				{
+					return request;
+				}
+				if name.eq_ignore_ascii_case("accept") {
+					request
+						.headers
+						.retain(|(k, _)| !k.eq_ignore_ascii_case("accept"));
+				}
+				request.header(name, value)
+			});
 	fetch(request, |reply, context| {
 		if reply.truncated || !reply.ok() {
 			return None;
@@ -278,7 +293,7 @@ fn answer(response: &Value) -> Option<String> {
 	}
 
 	let mut out = String::new();
-	for item in messages {
+	IntoIterator::into_iter(messages).for_each(|item| {
 		let phase = phase(item);
 		let keep = if phased {
 			phase == Some("final_answer")
@@ -292,14 +307,14 @@ fn answer(response: &Value) -> Option<String> {
 						>= 300)
 		};
 		if keep {
-			for text in texts(item) {
+			IntoIterator::into_iter(texts(item)).for_each(|text| {
 				if !out.is_empty() {
 					out.push('\n');
 				}
 				out.push_str(text);
-			}
+			});
 		}
-	}
+	});
 	(!out.is_empty()).then_some(out)
 }
 

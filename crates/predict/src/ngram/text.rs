@@ -50,13 +50,16 @@ const fn is_soft_wrap(c: char) -> bool {
 
 fn classify_gap(gap: &str) -> Gap {
 	let mut kind = Gap::Join;
-	for c in gap.chars() {
+	if let std::ops::ControlFlow::Break(value) = gap.chars().try_for_each(|c| {
 		match c {
 			' ' | '\t' | ',' | ';' | '-' | '\u{2013}' | '\u{2014}' => {},
 			'\n' | '.' | '!' | '?' | ':' => kind = Gap::Stop,
 			c if is_soft_wrap(c) => {},
-			_ => return Gap::Break,
+			_ => return std::ops::ControlFlow::Break(Gap::Break),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	kind
 }
@@ -65,12 +68,17 @@ fn classify_gap(gap: &str) -> Gap {
 /// at most [`MAX_GAP`] of them.
 fn gap_start(text: &str, end: usize) -> usize {
 	let mut at = end;
-	for (steps, (i, c)) in text[..end].char_indices().rev().enumerate() {
-		if steps >= MAX_GAP || is_word_code(c) {
-			break;
-		}
-		at = i;
-	}
+	let _ = text[..end]
+		.char_indices()
+		.rev()
+		.enumerate()
+		.try_for_each(|(steps, (i, c))| {
+			if steps >= MAX_GAP || is_word_code(c) {
+				return std::ops::ControlFlow::Break(());
+			}
+			at = i;
+			std::ops::ControlFlow::Continue(())
+		});
 	at
 }
 
@@ -78,12 +86,13 @@ fn gap_start(text: &str, end: usize) -> usize {
 /// or `None` when the token looks like code (glued to a symbol, camelCase).
 fn word_ending_at(text: &str, end: usize, out: &mut String) -> Option<usize> {
 	let mut start = end;
-	for (i, c) in text[..end].char_indices().rev() {
+	let _ = text[..end].char_indices().rev().try_for_each(|(i, c)| {
 		if !is_word_code(c) {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		start = i;
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if start == end {
 		return None;
 	}
@@ -101,9 +110,9 @@ fn word_ending_at(text: &str, end: usize, out: &mut String) -> Option<usize> {
 		return None;
 	}
 	out.clear();
-	for c in word.chars() {
+	word.chars().for_each(|c| {
 		out.extend(c.to_lowercase());
-	}
+	});
 	Some(start)
 }
 
@@ -143,9 +152,9 @@ pub fn context_before(text: &str, end: usize, u: &mut String, v: &mut String) ->
 /// Lowercase `text` into `out`.
 pub fn lowercase_into(text: &str, out: &mut String) {
 	out.clear();
-	for c in text.chars() {
+	text.chars().for_each(|c| {
 		out.extend(c.to_lowercase());
-	}
+	});
 }
 
 /// Case "tail" of a surface form: the word with its first letter lowercased.

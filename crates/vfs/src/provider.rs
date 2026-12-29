@@ -142,18 +142,29 @@ pub trait FileSystem: Send + Sync + fmt::Debug + 'static {
 			return Err(not_a_directory());
 		}
 		let entries = self.read_dir(path).await?.collect::<io::Result<Vec<_>>>()?;
-		for entry in entries {
+		omp_continuum::drive(entries.into_iter(), |mut entries| async move {
+			let Some(entry) = entries.next() else {
+				return std::ops::ControlFlow::Break(Ok::<_, io::Error>(()));
+			};
 			let child = entry.path();
 			let is_dir = match entry.known_file_type() {
 				Some(file_type) => file_type.is_dir(),
-				None => self.symlink_metadata(&child).await?.is_dir(),
+				None => match self.symlink_metadata(&child).await {
+					Ok(metadata) => metadata.is_dir(),
+					Err(err) => return std::ops::ControlFlow::Break(Err(err)),
+				},
 			};
-			if is_dir {
-				self.remove_dir_all(&child).await?;
+			let removed = if is_dir {
+				self.remove_dir_all(&child).await
 			} else {
-				self.remove_file(&child).await?;
+				self.remove_file(&child).await
+			};
+			match removed {
+				Ok(()) => std::ops::ControlFlow::Continue(entries),
+				Err(err) => std::ops::ControlFlow::Break(Err(err)),
 			}
-		}
+		})
+		.await?;
 		self.remove_dir(path).await
 	}
 
@@ -177,18 +188,23 @@ pub trait FileSystem: Send + Sync + fmt::Debug + 'static {
 		let target = self
 			.open(to, OpenOptions::new().write(true).create(true).truncate(true))
 			.await?;
-		let mut chunk = vec![0; COPY_CHUNK];
-		let mut copied = 0u64;
-		loop {
-			let n = match source.read_async(&mut chunk).await {
-				Ok(0) => break,
+		let (reader, writer) = (&source, &target);
+		let state = (vec![0; COPY_CHUNK], 0u64);
+		let copied = omp_continuum::drive(state, |(mut chunk, copied)| async move {
+			let n = match reader.read_async(&mut chunk).await {
+				Ok(0) => return std::ops::ControlFlow::Break(Ok::<_, io::Error>(copied)),
 				Ok(n) => n,
-				Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-				Err(err) => return Err(err),
+				Err(err) if err.kind() == io::ErrorKind::Interrupted => {
+					return std::ops::ControlFlow::Continue((chunk, copied));
+				},
+				Err(err) => return std::ops::ControlFlow::Break(Err(err)),
 			};
-			target.write_all_async(&chunk[..n]).await?;
-			copied += n as u64;
-		}
+			if let Err(err) = writer.write_all_async(&chunk[..n]).await {
+				return std::ops::ControlFlow::Break(Err(err));
+			}
+			std::ops::ControlFlow::Continue((chunk, copied + n as u64))
+		})
+		.await?;
 		target.close_async().await?;
 		source.close_async().await?;
 		match self.set_permissions(to, metadata.permissions()).await {

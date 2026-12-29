@@ -185,60 +185,73 @@ impl State {
 	fn add(&mut self, path: PathBuf, root: u32, top: bool, announce: bool) -> io::Result<()> {
 		let recursive = self.roots[root as usize].recursive;
 		let mut stack = vec![(path, top, true)];
-		while let Some((path, top, listed)) = stack.pop() {
-			let follow = top || self.follow_links;
-			let metadata = if follow {
-				fs::metadata(&path)
-			} else {
-				fs::symlink_metadata(&path)
-			};
-			let bytes = path.as_os_str().as_bytes();
-			let opened = metadata.and_then(|metadata| {
-				let is_dir = metadata.is_dir();
-				self
-					.open(bytes, root, is_dir, follow)
-					.map(|fd| (fd, is_dir))
-			});
-			let (fd, is_dir) = match opened {
-				Ok(opened) => opened,
-				Err(error) if top || is_limit(&error) => return Err(error),
-				Err(_) => continue,
-			};
-			if !(is_dir && listed) {
-				continue;
-			}
-			let names = list(&path);
-			for name in &names {
-				let entry = PathBuf::from(OsStr::from_bytes(&join(bytes, name)));
-				let kind = fs::symlink_metadata(&entry).map(|metadata| metadata.file_type());
-				let Ok(kind) = kind else {
-					continue;
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match stack.pop() {
+			Some((path, top, listed)) => {
+				let follow = top || self.follow_links;
+				let metadata = if follow {
+					fs::metadata(&path)
+				} else {
+					fs::symlink_metadata(&path)
 				};
-				let is_dir = kind.is_dir()
-					|| (kind.is_symlink()
-						&& self.follow_links
-						&& fs::metadata(&entry).is_ok_and(|target| target.is_dir()));
-				if announce {
-					let kind = if kind.is_symlink() {
-						Flags::IS_SYMLINK
-					} else if is_dir {
-						Flags::IS_DIR
-					} else {
-						Flags::IS_FILE
-					};
+				let bytes = path.as_os_str().as_bytes();
+				let opened = metadata.and_then(|metadata| {
+					let is_dir = metadata.is_dir();
 					self
-						.emitter
-						.push(root, entry.as_os_str().as_bytes(), Flags::CREATED | kind, 0, 0);
+						.open(bytes, root, is_dir, follow)
+						.map(|fd| (fd, is_dir))
+				});
+				let (fd, is_dir) = match opened {
+					Ok(opened) => opened,
+					Err(error) if top || is_limit(&error) => {
+						return Some(std::ops::ControlFlow::Break(Err(error)));
+					},
+					Err(_) => return None,
+				};
+				if !(is_dir && listed) {
+					return None;
 				}
-				// A directory below a flat root, or one the hook prunes, is
-				// watched as an entry: its own changes, not its entries.
-				let listed =
-					is_dir && recursive && self.descend.as_mut().is_none_or(|descend| descend(&entry));
-				stack.push((entry, false, listed));
-			}
-			if let Some(watched) = self.watched.get_mut(&fd) {
-				watched.entries = Some(names);
-			}
+				let names = list(&path);
+				IntoIterator::into_iter(&names).for_each(|name| {
+					let entry = PathBuf::from(OsStr::from_bytes(&join(bytes, name)));
+					let kind = fs::symlink_metadata(&entry).map(|metadata| metadata.file_type());
+					let Ok(kind) = kind else {
+						return;
+					};
+					let is_dir = kind.is_dir()
+						|| (kind.is_symlink()
+							&& self.follow_links
+							&& fs::metadata(&entry).is_ok_and(|target| target.is_dir()));
+					if announce {
+						let kind = if kind.is_symlink() {
+							Flags::IS_SYMLINK
+						} else if is_dir {
+							Flags::IS_DIR
+						} else {
+							Flags::IS_FILE
+						};
+						self.emitter.push(
+							root,
+							entry.as_os_str().as_bytes(),
+							Flags::CREATED | kind,
+							0,
+							0,
+						);
+					}
+					// A directory below a flat root, or one the hook prunes, is
+					// watched as an entry: its own changes, not its entries.
+					let listed = is_dir
+						&& recursive
+						&& self.descend.as_mut().is_none_or(|descend| descend(&entry));
+					stack.push((entry, false, listed));
+				});
+				if let Some(watched) = self.watched.get_mut(&fd) {
+					watched.entries = Some(names);
+				}
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -294,30 +307,34 @@ impl State {
 
 	/// Watches the missing roots that exist again and reports them created.
 	fn restore(&mut self) -> io::Result<()> {
-		for root in 0..self.roots.len() as u32 {
-			if !self.roots[root as usize].missing {
-				continue;
-			}
-			let path = self.roots[root as usize].path.clone();
-			let Ok(metadata) = fs::metadata(&path) else {
-				continue;
-			};
-			match self.add(path.clone(), root, true, true) {
-				Ok(()) => {
-					self.roots[root as usize].missing = false;
-					self.missing -= 1;
-					let kind = if metadata.is_dir() {
-						Flags::IS_DIR
-					} else {
-						Flags::IS_FILE
-					};
-					self
-						.emitter
-						.push(root, path.as_os_str().as_bytes(), Flags::CREATED | kind, 0, 0);
-				},
-				Err(error) if is_limit(&error) => return Err(error),
-				Err(_) => {},
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			(0..self.roots.len() as u32).try_for_each(|root| {
+				if !self.roots[root as usize].missing {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let path = self.roots[root as usize].path.clone();
+				let Ok(metadata) = fs::metadata(&path) else {
+					return std::ops::ControlFlow::Continue(());
+				};
+				match self.add(path.clone(), root, true, true) {
+					Ok(()) => {
+						self.roots[root as usize].missing = false;
+						self.missing -= 1;
+						let kind = if metadata.is_dir() {
+							Flags::IS_DIR
+						} else {
+							Flags::IS_FILE
+						};
+						self
+							.emitter
+							.push(root, path.as_os_str().as_bytes(), Flags::CREATED | kind, 0, 0);
+					},
+					Err(error) if is_limit(&error) => return std::ops::ControlFlow::Break(Err(error)),
+					Err(_) => {},
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -334,9 +351,9 @@ impl State {
 		let (dir, root) = (watched.path.clone(), watched.root);
 		let now = list(path_of(&dir));
 		watched.entries = Some(now.clone());
-		for name in &before {
+		IntoIterator::into_iter(&before).for_each(|name| {
 			if now.binary_search(name).is_ok() {
-				continue;
+				return;
 			}
 			let path = join(&dir, name);
 			// Its own removal may have been reported already.
@@ -349,38 +366,46 @@ impl State {
 				self.emitter.push(root, &path, Flags::REMOVED | kind, 0, 0);
 			}
 			self.forget(&path);
-		}
+		});
 		let recursive = self.roots[root as usize].recursive;
-		for name in &now {
-			if before.binary_search(name).is_ok() {
-				continue;
-			}
-			let path = join(&dir, name);
-			let entry = PathBuf::from(OsStr::from_bytes(&path));
-			let Ok(metadata) = fs::symlink_metadata(&entry) else {
-				continue;
-			};
-			let kind = if metadata.file_type().is_symlink() {
-				Flags::IS_SYMLINK
-			} else if metadata.is_dir() {
-				Flags::IS_DIR
-			} else {
-				Flags::IS_FILE
-			};
-			self.emitter.push(root, &path, Flags::CREATED | kind, 0, 0);
-			let is_dir = metadata.is_dir()
-				|| (self.follow_links && fs::metadata(&entry).is_ok_and(|target| target.is_dir()));
-			if is_dir && recursive && self.descend.as_mut().is_none_or(|descend| descend(&entry)) {
-				match self.add(entry, root, false, true) {
-					Err(error) if is_limit(&error) => return Err(error),
-					_ => {},
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(&now).try_for_each(|name| {
+				if before.binary_search(name).is_ok() {
+					return std::ops::ControlFlow::Continue(());
 				}
-			} else {
-				match self.open(&path, root, is_dir, self.follow_links) {
-					Err(error) if is_limit(&error) => return Err(error),
-					_ => {},
+				let path = join(&dir, name);
+				let entry = PathBuf::from(OsStr::from_bytes(&path));
+				let Ok(metadata) = fs::symlink_metadata(&entry) else {
+					return std::ops::ControlFlow::Continue(());
+				};
+				let kind = if metadata.file_type().is_symlink() {
+					Flags::IS_SYMLINK
+				} else if metadata.is_dir() {
+					Flags::IS_DIR
+				} else {
+					Flags::IS_FILE
+				};
+				self.emitter.push(root, &path, Flags::CREATED | kind, 0, 0);
+				let is_dir = metadata.is_dir()
+					|| (self.follow_links && fs::metadata(&entry).is_ok_and(|target| target.is_dir()));
+				if is_dir && recursive && self.descend.as_mut().is_none_or(|descend| descend(&entry)) {
+					match self.add(entry, root, false, true) {
+						Err(error) if is_limit(&error) => {
+							return std::ops::ControlFlow::Break(Err(error));
+						},
+						_ => {},
+					}
+				} else {
+					match self.open(&path, root, is_dir, self.follow_links) {
+						Err(error) if is_limit(&error) => {
+							return std::ops::ControlFlow::Break(Err(error));
+						},
+						_ => {},
+					}
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -455,7 +480,7 @@ impl State {
 			tv_nsec: timeout.subsec_nanos().into(),
 		});
 		let limit = timeout.as_ref().map_or(ptr::null(), ptr::from_ref);
-		loop {
+		return omp_continuum::unfold(|| {
 			// SAFETY: `events` is writable for `EVENTS` records; `limit` is
 			// null or points at a live `timespec`.
 			let taken = unsafe {
@@ -470,55 +495,66 @@ impl State {
 			};
 			if taken < 0 {
 				if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-					continue;
+					return None;
 				}
-				return None;
+				return Some(None);
 			}
 			let taken = taken as usize;
 			let stopped = events[..taken]
 				.iter()
 				.any(|event| event.filter == libc::EVFILT_READ);
-			return (!stopped).then_some(taken);
-		}
+			return Some((!stopped).then_some(taken));
+		});
 	}
 
 	fn run(mut self) {
 		let mut events = [blank(); EVENTS];
-		loop {
+		return omp_continuum::unfold(|| {
 			let recheck = (self.missing > 0).then_some(MISSING_ROOT_RECHECK);
 			let Some(mut taken) = self.take(&mut events, recheck) else {
-				return;
+				return Some(());
 			};
 			if taken > 0 {
 				if !self.timing.no_defer && self.pause() {
-					return;
+					return Some(());
 				}
 				// What the first call took, then whatever else is queued.
-				while taken > 0 {
-					for event in &events[..taken] {
-						if let Err(error) = self.handle(event.ident as RawFd, event.fflags) {
-							self.emitter.fail(error);
-							return;
-						}
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+					if !(taken > 0) {
+						return Some(std::ops::ControlFlow::Continue(()));
+					}
+					if let std::ops::ControlFlow::Break(value) =
+						IntoIterator::into_iter(&events[..taken]).try_for_each(|event| {
+							if let Err(error) = self.handle(event.ident as RawFd, event.fflags) {
+								self.emitter.fail(error);
+								return std::ops::ControlFlow::Break(());
+							}
+							std::ops::ControlFlow::Continue(())
+						}) {
+						return Some(std::ops::ControlFlow::Break(value));
 					}
 					match self.take(&mut events, Some(Duration::ZERO)) {
 						Some(more) => taken = more,
-						None => return,
+						None => return Some(std::ops::ControlFlow::Break(())),
 					}
+					None
+				}) {
+					return Some(value);
 				}
 				self.emitter.flush();
 				if self.timing.no_defer && self.pause() {
-					return;
+					return Some(());
 				}
 			}
 			if self.missing > 0 {
 				if let Err(error) = self.restore() {
 					self.emitter.fail(error);
-					return;
+					return Some(());
 				}
 				self.emitter.flush();
 			}
-		}
+			None
+		});
 	}
 }
 
@@ -573,16 +609,29 @@ impl Kqueue {
 			emitter,
 		};
 		state.register(state.wake.as_raw_fd(), libc::EVFILT_READ, 0)?;
-		for root in 0..state.roots.len() as u32 {
-			let path = state.roots[root as usize].path.clone();
-			match state.add(path, root, true, false) {
-				Ok(()) => {},
-				Err(error) if is_limit(&error) => return Err(error),
-				Err(error) if error.kind() == io::ErrorKind::NotFound && timing.await_missing => {
-					state.lose(root)?;
-				},
-				Err(error) => return Err(missing_root(&state.roots[root as usize].path, &error)),
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			0..state.roots.len() as u32,
+			|root| -> io::Result<std::ops::ControlFlow<_>> {
+				let path = state.roots[root as usize].path.clone();
+				match state.add(path, root, true, false) {
+					Ok(()) => {},
+					Err(error) if is_limit(&error) => {
+						return Ok(std::ops::ControlFlow::Break(Err(error)));
+					},
+					Err(error) if error.kind() == io::ErrorKind::NotFound && timing.await_missing => {
+						state.lose(root)?;
+					},
+					Err(error) => {
+						return Ok(std::ops::ControlFlow::Break(Err(missing_root(
+							&state.roots[root as usize].path,
+							&error,
+						))));
+					},
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		let thread = thread::Builder::new()
 			.name("omp-watch".into())

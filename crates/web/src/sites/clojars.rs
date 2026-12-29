@@ -96,9 +96,9 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 		}
 		if !dependencies.is_empty() {
 			md.push_str("\n## Dependencies\n\n");
-			for dependency in &dependencies {
+			IntoIterator::into_iter(&dependencies).for_each(|dependency| {
 				let _ = writeln!(md, "- {dependency}");
-			}
+			});
 		}
 		Done::new(md, METHOD)
 			.title(display)
@@ -112,13 +112,13 @@ fn format_licenses(value: Option<&Value>) -> Vec<String> {
 		return Vec::new();
 	};
 	let mut out = Vec::new();
-	for entry in entries {
+	IntoIterator::into_iter(entries).for_each(|entry| {
 		if let Some(text) = entry.as_str() {
 			let text = text.trim();
 			if !text.is_empty() {
 				out.push(text.to_owned());
 			}
-			continue;
+			return;
 		}
 		if entry.is_object() {
 			match (str_of(entry, "name"), str_of(entry, "url")) {
@@ -128,7 +128,7 @@ fn format_licenses(value: Option<&Value>) -> Vec<String> {
 				(None, None) => {},
 			}
 		}
-	}
+	});
 	out
 }
 
@@ -138,13 +138,13 @@ fn format_dependencies(value: Option<&Value>) -> Vec<String> {
 		return out;
 	};
 	if let Some(entries) = value.as_array() {
-		for entry in entries {
+		IntoIterator::into_iter(entries).for_each(|entry| {
 			if let Some(text) = entry.as_str() {
 				let text = text.trim();
 				if !text.is_empty() {
 					out.push(text.to_owned());
 				}
-				continue;
+				return;
 			}
 			if let Some(pair) = entry.as_array() {
 				let name = pair
@@ -165,7 +165,7 @@ fn format_dependencies(value: Option<&Value>) -> Vec<String> {
 						},
 					);
 				}
-				continue;
+				return;
 			}
 			if entry.is_object() {
 				let name = ["name", "artifact", "jar_name"]
@@ -178,11 +178,11 @@ fn format_dependencies(value: Option<&Value>) -> Vec<String> {
 					});
 				}
 			}
-		}
+		});
 		return out;
 	}
 	if let Some(map) = value.as_object() {
-		for (name, version) in map {
+		IntoIterator::into_iter(map).for_each(|(name, version)| {
 			match version
 				.as_str()
 				.map(str::trim)
@@ -192,7 +192,7 @@ fn format_dependencies(value: Option<&Value>) -> Vec<String> {
 				None if !name.trim().is_empty() => out.push(name.clone()),
 				None => {},
 			}
-		}
+		});
 	}
 	out
 }

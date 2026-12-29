@@ -301,11 +301,15 @@ impl ReceiveStats {
 		if let Some((previous_arrival, previous_timestamp)) = previous {
 			let gap = arrival.saturating_duration_since(previous_arrival);
 			self.max_arrival_gap = self.max_arrival_gap.max(gap);
-			for (count, threshold) in self.arrival_gaps.iter_mut().zip(ARRIVAL_GAP_THRESHOLDS) {
-				if gap > threshold {
-					*count += 1;
-				}
-			}
+			self
+				.arrival_gaps
+				.iter_mut()
+				.zip(ARRIVAL_GAP_THRESHOLDS)
+				.for_each(|(count, threshold)| {
+					if gap > threshold {
+						*count += 1;
+					}
+				});
 			let arrival_delta = gap.as_secs_f64() * f64::from(OUTPUT_SAMPLE_RATE);
 			let timestamp_delta = f64::from(timestamp.wrapping_sub(previous_timestamp) as i32);
 			let transit_change = (arrival_delta - timestamp_delta).abs();
@@ -344,9 +348,9 @@ impl DepthTargetTracker {
 		if second.saturating_sub(self.second) >= ARRIVAL_PEAK_WINDOW_SECS as u64 {
 			self.peaks = [Duration::ZERO; ARRIVAL_PEAK_WINDOW_SECS];
 		} else {
-			for expired in self.second + 1..=second {
+			(self.second + 1..=second).for_each(|expired| {
 				self.peaks[(expired % ARRIVAL_PEAK_WINDOW_SECS as u64) as usize] = Duration::ZERO;
-			}
+			});
 		}
 		self.second = self.second.max(second);
 		let mut peak = gap.unwrap_or_default();
@@ -754,13 +758,15 @@ impl LivePeerCore {
 		opening: oneshot::Receiver<VoiceResult<(CaptureStream, SampleSource)>>,
 	) -> VoiceResult<(CaptureStream, SampleSource)> {
 		let mut signal_rx = self.signal_tx.subscribe();
-		let closed = async {
-			while !matches!(*signal_rx.borrow_and_update(), PeerSignal::Closed) {
-				if signal_rx.changed().await.is_err() {
-					break;
-				}
+		let closed = omp_continuum::drive(&mut signal_rx, |signal_rx| async move {
+			if matches!(*signal_rx.borrow_and_update(), PeerSignal::Closed) {
+				return std::ops::ControlFlow::Break(());
 			}
-		};
+			if signal_rx.changed().await.is_err() {
+				return std::ops::ControlFlow::Break(());
+			}
+			std::ops::ControlFlow::Continue(signal_rx)
+		});
 		tokio::select! {
 			biased;
 			() = closed => Err("Native live WebRTC peer was closed while opening the microphone".to_owned()),
@@ -790,23 +796,25 @@ impl LivePeerCore {
 	/// failure, close, or timeout.
 	pub async fn wait_for_open(&self, timeout_ms: u32) -> VoiceResult<()> {
 		let mut signal_rx = self.signal_tx.subscribe();
-		let wait = async {
-			loop {
-				let signal = signal_rx.borrow().clone();
-				match signal {
-					PeerSignal::Open => return Ok(()),
-					PeerSignal::Failed(message) => return Err(message),
-					PeerSignal::Closed => {
-						return Err("Native live WebRTC peer closed before opening".to_owned());
-					},
-					PeerSignal::Connecting => {},
-				}
-				signal_rx
-					.changed()
-					.await
-					.map_err(|_| "Native live WebRTC peer stopped before opening".to_owned())?;
+		let wait = omp_continuum::drive(&mut signal_rx, |signal_rx| async move {
+			let signal = signal_rx.borrow().clone();
+			match signal {
+				PeerSignal::Open => return std::ops::ControlFlow::Break(Ok(())),
+				PeerSignal::Failed(message) => return std::ops::ControlFlow::Break(Err(message)),
+				PeerSignal::Closed => {
+					return std::ops::ControlFlow::Break(Err(
+						"Native live WebRTC peer closed before opening".to_owned(),
+					));
+				},
+				PeerSignal::Connecting => {},
 			}
-		};
+			if signal_rx.changed().await.is_err() {
+				return std::ops::ControlFlow::Break(Err(
+					"Native live WebRTC peer stopped before opening".to_owned(),
+				));
+			}
+			std::ops::ControlFlow::Continue(signal_rx)
+		});
 		tokio::time::timeout(Duration::from_millis(u64::from(timeout_ms)), wait)
 			.await
 			.map_err(|_| "Timed out waiting for the live data channel to open".to_owned())?
@@ -854,11 +862,16 @@ impl LivePeerCore {
 	pub async fn close(&self) {
 		if self.closing.swap(true, Ordering::AcqRel) {
 			let mut signal_rx = self.signal_tx.subscribe();
-			while !matches!(*signal_rx.borrow(), PeerSignal::Closed) {
-				if signal_rx.changed().await.is_err() {
-					break;
+			omp_continuum::drive(&mut signal_rx, |signal_rx| async move {
+				if matches!(*signal_rx.borrow(), PeerSignal::Closed) {
+					return std::ops::ControlFlow::Break(());
 				}
-			}
+				if signal_rx.changed().await.is_err() {
+					return std::ops::ControlFlow::Break(());
+				}
+				std::ops::ControlFlow::Continue(signal_rx)
+			})
+			.await;
 			return;
 		}
 
@@ -986,9 +999,14 @@ impl PeerConnectionEventHandler for PeerEvents {
 }
 
 async fn run_data_channel(data_channel: Arc<dyn DataChannel>, core: Weak<LivePeerCore>) {
-	while let Some(event) = data_channel.poll().await {
-		let Some(core) = core.upgrade() else {
-			return;
+	let (channel, peer) = (&data_channel, &core);
+	omp_continuum::drive((), |()| async move {
+		let Some(event) = channel.poll().await else {
+			return std::ops::ControlFlow::Break(());
+		};
+		// A dropped core stays dropped, so the failure report below is skipped.
+		let Some(core) = peer.upgrade() else {
+			return std::ops::ControlFlow::Break(());
 		};
 		match event {
 			DataChannelEvent::OnOpen => core.mark_open(),
@@ -1002,10 +1020,12 @@ async fn run_data_channel(data_channel: Arc<dyn DataChannel>, core: Weak<LivePee
 			DataChannelEvent::OnError => {
 				core.report_failure("Live data channel failed".to_owned());
 			},
-			DataChannelEvent::OnClose => break,
+			DataChannelEvent::OnClose => return std::ops::ControlFlow::Break(()),
 			_ => {},
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	})
+	.await;
 	if let Some(core) = core.upgrade() {
 		core.report_failure("Live data channel closed unexpectedly".to_owned());
 	}
@@ -1022,14 +1042,15 @@ async fn run_input_audio(
 	core: Weak<LivePeerCore>,
 	stats: Arc<LiveStatsShared>,
 ) {
-	let mut payload_type = None;
-	loop {
+	let (track, sender, core, stats) = (&track, &sender, &core, &stats);
+	let (commands, packets) = (&commands, &packets);
+	omp_continuum::drive(None, |mut payload_type: Option<PayloadType>| async move {
 		tokio::select! {
 			biased;
 			command = commands.recv_async() => match command {
 				Ok(InputCommand::Connected) => {
 					if payload_type.is_some() {
-						continue;
+						return std::ops::ControlFlow::Continue(payload_type);
 					}
 					match negotiated_payload_type(sender.as_ref()).await {
 						Ok(negotiated) => payload_type = Some(negotiated),
@@ -1037,18 +1058,18 @@ async fn run_input_audio(
 							if let Some(core) = core.upgrade() {
 								core.report_failure(error);
 							}
-							return;
+							return std::ops::ControlFlow::Break(());
 						},
 					}
 				},
-				Ok(InputCommand::Close) | Err(_) => return,
+				Ok(InputCommand::Close) | Err(_) => return std::ops::ControlFlow::Break(()),
 			},
 			packet = packets.recv_async() => {
 				let Ok(packet) = packet else {
-					return;
+					return std::ops::ControlFlow::Break(());
 				};
 				let Some(payload_type) = payload_type else {
-					continue;
+					return std::ops::ControlFlow::Continue(payload_type);
 				};
 				let sample = Sample {
 					data: packet,
@@ -1059,12 +1080,14 @@ async fn run_input_audio(
 					if let Some(core) = core.upgrade() {
 						core.report_failure(format!("Failed to send live microphone audio: {error}"));
 					}
-					return;
+					return std::ops::ControlFlow::Break(());
 				}
 				stats.mic_frames_sent.fetch_add(1, Ordering::Relaxed);
 			},
 		}
-	}
+		std::ops::ControlFlow::Continue(payload_type)
+	})
+	.await;
 }
 
 /// The payload type the answer assigned to Opus on the microphone sender.
@@ -1115,22 +1138,25 @@ async fn receive_output_audio(
 	};
 	let mut depth = DepthTargetTracker::new(stats.target.clone(), Instant::now());
 
-	loop {
+	let mut output = output;
+	let (track, core, stats) = (&track, &core, &stats);
+	let state = (&mut decoder, &mut depth, &mut output);
+	omp_continuum::drive(state, |(decoder, depth, output)| async move {
 		let packet = match track.poll().await {
 			Some(TrackRemoteEvent::OnRtpPacket(packet)) => packet,
 			Some(TrackRemoteEvent::OnError) => {
 				if let Some(core) = core.upgrade() {
 					core.report_failure("Live remote audio track failed".to_owned());
 				}
-				return;
+				return std::ops::ControlFlow::Break(());
 			},
 			Some(TrackRemoteEvent::OnEnded) | None => {
 				if let Some(core) = core.upgrade() {
 					core.report_failure("Live remote audio track ended".to_owned());
 				}
-				return;
+				return std::ops::ControlFlow::Break(());
 			},
-			Some(_) => continue,
+			Some(_) => return std::ops::ControlFlow::Continue((decoder, depth, output)),
 		};
 		let arrival = Instant::now();
 		let gap = decoder
@@ -1142,20 +1168,21 @@ async fn receive_output_audio(
 			if let Some(dump) = &output.dump {
 				dump.push(samples);
 			}
-			write_output(&output.playback, samples, &core)
+			write_output(&output.playback, samples, core)
 		});
 		*stats.receive.lock() = decoder.stats;
 		match decoded {
-			Ok(true) => {},
-			Ok(false) => return,
+			Ok(true) => std::ops::ControlFlow::Continue((decoder, depth, output)),
+			Ok(false) => std::ops::ControlFlow::Break(()),
 			Err(error) => {
 				if let Some(core) = core.upgrade() {
 					core.report_failure(error);
 				}
-				return;
+				std::ops::ControlFlow::Break(())
 			},
 		}
-	}
+	})
+	.await;
 }
 
 /// Opus decode state for the remote track: conceals sequence gaps, drops
@@ -1242,7 +1269,7 @@ impl OutputDecoder {
 		} else {
 			concealed
 		};
-		for _ in 0..plc_frames {
+		if let std::ops::ControlFlow::Break(value) = (0..plc_frames).try_for_each(|_| {
 			if let Ok(samples) = self
 				.decoder
 				.decode_float(&[], &mut self.decoded[..frame], false)
@@ -1250,9 +1277,12 @@ impl OutputDecoder {
 				self.stats.plc_frames += 1;
 				self.stats.concealed_samples += samples as u64;
 				if !emit(&self.decoded[..samples]) {
-					return false;
+					return std::ops::ControlFlow::Break(false);
 				}
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		if let Some(payload) = next
 			&& let Ok(samples) = self

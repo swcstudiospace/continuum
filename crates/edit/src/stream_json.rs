@@ -210,7 +210,7 @@ impl<'a> RepairParser<'a> {
 		let first = *self.bytes.get(self.pos)?;
 		match first {
 			b'{' => self.object(),
-			b'[' => self.array(),
+			b'[' => Some(self.array()),
 			b'"' => self.string().map(|string| string.json),
 			b'-' | b'0'..=b'9' => self.atom(),
 			b't' | b'f' | b'n' => self.atom(),
@@ -223,21 +223,21 @@ impl<'a> RepairParser<'a> {
 		let mut output = String::from("{");
 		let mut first = true;
 
-		loop {
+		omp_continuum::try_unfold(|| {
 			self.whitespace();
 			match self.bytes.get(self.pos).copied() {
 				None => {
 					output.push('}');
-					return Some(output);
+					return Some(std::ops::ControlFlow::Break(std::mem::take(&mut output)));
 				},
 				Some(b'}') => {
 					self.pos += 1;
 					output.push('}');
-					return Some(output);
+					return Some(std::ops::ControlFlow::Break(std::mem::take(&mut output)));
 				},
 				Some(b',') => {
 					self.pos += 1;
-					continue;
+					return Some(std::ops::ControlFlow::Continue(()));
 				},
 				Some(b'"') => {},
 				Some(_) => return None,
@@ -246,18 +246,18 @@ impl<'a> RepairParser<'a> {
 			let key = self.string()?;
 			if !key.complete {
 				output.push('}');
-				return Some(output);
+				return Some(std::ops::ControlFlow::Break(std::mem::take(&mut output)));
 			}
 			self.whitespace();
 			if self.bytes.get(self.pos) != Some(&b':') {
 				output.push('}');
-				return Some(output);
+				return Some(std::ops::ControlFlow::Break(std::mem::take(&mut output)));
 			}
 			self.pos += 1;
 			self.whitespace();
 			let Some(value) = self.value() else {
 				output.push('}');
-				return Some(output);
+				return Some(std::ops::ControlFlow::Break(std::mem::take(&mut output)));
 			};
 
 			if !first {
@@ -270,51 +270,50 @@ impl<'a> RepairParser<'a> {
 
 			self.whitespace();
 			match self.bytes.get(self.pos).copied() {
-				None => {
-					output.push('}');
-					return Some(output);
+				Some(b',') => {
+					self.pos += 1;
+					Some(std::ops::ControlFlow::Continue(()))
 				},
-				Some(b',') => self.pos += 1,
 				Some(b'}') => {
 					self.pos += 1;
 					output.push('}');
-					return Some(output);
+					Some(std::ops::ControlFlow::Break(std::mem::take(&mut output)))
 				},
-				Some(_) => {
+				_ => {
 					output.push('}');
-					return Some(output);
+					Some(std::ops::ControlFlow::Break(std::mem::take(&mut output)))
 				},
 			}
-		}
+		})
 	}
 
-	fn array(&mut self) -> Option<String> {
+	fn array(&mut self) -> String {
 		self.pos += 1;
 		let mut output = String::from("[");
 		let mut first = true;
 
-		loop {
+		omp_continuum::unfold(|| {
 			self.whitespace();
 			match self.bytes.get(self.pos).copied() {
 				None => {
 					output.push(']');
-					return Some(output);
+					return Some(());
 				},
 				Some(b']') => {
 					self.pos += 1;
 					output.push(']');
-					return Some(output);
+					return Some(());
 				},
 				Some(b',') => {
 					self.pos += 1;
-					continue;
+					return None;
 				},
 				Some(_) => {},
 			}
 
 			let Some(value) = self.value() else {
 				output.push(']');
-				return Some(output);
+				return Some(());
 			};
 			if !first {
 				output.push(',');
@@ -326,30 +325,36 @@ impl<'a> RepairParser<'a> {
 			match self.bytes.get(self.pos).copied() {
 				None => {
 					output.push(']');
-					return Some(output);
+					return Some(());
 				},
 				Some(b',') => self.pos += 1,
 				Some(b']') => {
 					self.pos += 1;
 					output.push(']');
-					return Some(output);
+					return Some(());
 				},
 				Some(_) => {
 					output.push(']');
-					return Some(output);
+					return Some(());
 				},
 			}
-		}
+			None
+		});
+		output
 	}
 
 	fn atom(&mut self) -> Option<String> {
 		let start = self.pos;
-		while let Some(byte) = self.bytes.get(self.pos).copied() {
-			if matches!(byte, b',' | b'}' | b']') || byte.is_ascii_whitespace() {
-				break;
-			}
-			self.pos += 1;
-		}
+		omp_continuum::unfold(|| match self.bytes.get(self.pos).copied() {
+			Some(byte) => {
+				if matches!(byte, b',' | b'}' | b']') || byte.is_ascii_whitespace() {
+					return Some(());
+				}
+				self.pos += 1;
+				None
+			},
+			_ => Some(()),
+		});
 		let token = &self.source[start..self.pos];
 		if serde_json::from_str::<serde_json::Value>(token).is_ok() {
 			return Some(token.to_owned());
@@ -368,25 +373,41 @@ impl<'a> RepairParser<'a> {
 		self.pos += 1;
 		let mut output = String::from("\"");
 
-		while let Some(byte) = self.bytes.get(self.pos).copied() {
+		omp_continuum::try_unfold(|| {
+			let Some(byte) = self.bytes.get(self.pos).copied() else {
+				output.push('"');
+				return Some(std::ops::ControlFlow::Break(RepairedString {
+					json:     std::mem::take(&mut output),
+					complete: false,
+				}));
+			};
 			match byte {
 				b'"' => {
 					self.pos += 1;
 					output.push('"');
-					return Some(RepairedString { json: output, complete: true });
+					return Some(std::ops::ControlFlow::Break(RepairedString {
+						json:     std::mem::take(&mut output),
+						complete: true,
+					}));
 				},
 				b'\\' => {
 					let escape_start = self.pos;
 					let Some(escape) = self.bytes.get(self.pos + 1).copied() else {
 						self.pos = self.bytes.len();
 						output.push('"');
-						return Some(RepairedString { json: output, complete: false });
+						return Some(std::ops::ControlFlow::Break(RepairedString {
+							json:     std::mem::take(&mut output),
+							complete: false,
+						}));
 					};
 					if escape == b'u' {
 						let Some(unit) = self.unicode_unit(self.pos) else {
 							self.pos = self.bytes.len();
 							output.push('"');
-							return Some(RepairedString { json: output, complete: false });
+							return Some(std::ops::ControlFlow::Break(RepairedString {
+								json:     std::mem::take(&mut output),
+								complete: false,
+							}));
 						};
 						if (0xd800..=0xdbff).contains(&unit) {
 							let low_start = self.pos + 6;
@@ -398,7 +419,10 @@ impl<'a> RepairParser<'a> {
 							{
 								self.pos = self.bytes.len();
 								output.push('"');
-								return Some(RepairedString { json: output, complete: false });
+								return Some(std::ops::ControlFlow::Break(RepairedString {
+									json:     std::mem::take(&mut output),
+									complete: false,
+								}));
 							}
 							if self.bytes.get(low_start..low_start + 2) != Some(b"\\u") {
 								return None;
@@ -409,14 +433,14 @@ impl<'a> RepairParser<'a> {
 							}
 							output.push_str(&self.source[escape_start..low_start + 6]);
 							self.pos = low_start + 6;
-							continue;
+							return Some(std::ops::ControlFlow::Continue(()));
 						}
 						if (0xdc00..=0xdfff).contains(&unit) {
 							return None;
 						}
 						output.push_str(&self.source[escape_start..escape_start + 6]);
 						self.pos += 6;
-						continue;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
 					if !matches!(escape, b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') {
 						return None;
@@ -436,10 +460,8 @@ impl<'a> RepairParser<'a> {
 					self.pos += ch.len_utf8();
 				},
 			}
-		}
-
-		output.push('"');
-		Some(RepairedString { json: output, complete: false })
+			Some(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	fn unicode_unit(&self, start: usize) -> Option<u16> {
@@ -452,13 +474,17 @@ impl<'a> RepairParser<'a> {
 	}
 
 	fn whitespace(&mut self) {
-		while self
-			.bytes
-			.get(self.pos)
-			.is_some_and(u8::is_ascii_whitespace)
-		{
+		omp_continuum::unfold(|| {
+			if !(self
+				.bytes
+				.get(self.pos)
+				.is_some_and(u8::is_ascii_whitespace))
+			{
+				return Some(());
+			}
 			self.pos += 1;
-		}
+			None
+		});
 	}
 }
 
@@ -484,32 +510,38 @@ fn find_edits_array(text: &str) -> (bool, Option<usize>) {
 	let mut object_depth = 0_u32;
 	let mut array_depth = 0_u32;
 
-	while pos < bytes.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if pos >= bytes.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		match bytes[pos] {
 			b'"' => {
 				let start = pos;
 				let Some(end) = scan_json_string_end(bytes, pos) else {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				};
 				pos = end;
 				if object_depth != 1 || array_depth != 0 {
-					continue;
+					return None;
 				}
 				// Only a key (a string followed by `:`) can be `edits`; values,
 				// however long, are never decoded.
 				let mut after = skip_ascii_whitespace(bytes, end);
 				if bytes.get(after) != Some(&b':') {
-					continue;
+					return None;
 				}
 				let raw = &text[start..end];
 				let is_edits = raw == "\"edits\""
 					|| (raw.contains('\\')
 						&& serde_json::from_str::<String>(raw).is_ok_and(|key| key == "edits"));
 				if !is_edits {
-					continue;
+					return None;
 				}
 				after = skip_ascii_whitespace(bytes, after + 1);
-				return (true, (bytes.get(after) == Some(&b'[')).then_some(after));
+				return Some(std::ops::ControlFlow::Break((
+					true,
+					(bytes.get(after) == Some(&b'[')).then_some(after),
+				)));
 			},
 			b'{' => {
 				object_depth += 1;
@@ -529,6 +561,9 @@ fn find_edits_array(text: &str) -> (bool, Option<usize>) {
 			},
 			_ => pos += 1,
 		}
+		None
+	}) {
+		return value;
 	}
 
 	(false, None)
@@ -539,30 +574,36 @@ fn edit_object_closed_flags(text: &str, list_start: usize) -> Vec<bool> {
 	let mut flags = Vec::new();
 	let mut pos = list_start + 1;
 
-	while pos < bytes.len() {
+	omp_continuum::unfold(|| {
+		if pos >= bytes.len() {
+			return Some(());
+		}
 		pos = skip_ascii_whitespace(bytes, pos);
 		if matches!(bytes.get(pos), Some(b',')) {
 			pos += 1;
-			continue;
+			return None;
 		}
 		if matches!(bytes.get(pos), Some(b']')) {
-			break;
+			return Some(());
 		}
 		if bytes.get(pos) != Some(&b'{') {
 			pos += 1;
-			continue;
+			return None;
 		}
 
 		let mut object_depth = 1_u32;
 		let mut array_depth = 0_u32;
 		pos += 1;
 		let mut is_closed = false;
-		while pos < bytes.len() {
+		omp_continuum::unfold(|| {
+			if pos >= bytes.len() {
+				return Some(());
+			}
 			match bytes[pos] {
 				b'"' => {
 					let Some(end) = scan_json_string_end(bytes, pos) else {
 						pos = bytes.len();
-						break;
+						return Some(());
 					};
 					pos = end;
 				},
@@ -575,7 +616,7 @@ fn edit_object_closed_flags(text: &str, list_start: usize) -> Vec<bool> {
 					pos += 1;
 					if object_depth == 0 {
 						is_closed = true;
-						break;
+						return Some(());
 					}
 				},
 				b'[' => {
@@ -588,13 +629,15 @@ fn edit_object_closed_flags(text: &str, list_start: usize) -> Vec<bool> {
 				},
 				_ => pos += 1,
 			}
-		}
+			None
+		});
 		let _ = array_depth;
 		flags.push(is_closed);
 		if !is_closed {
-			break;
+			return Some(());
 		}
-	}
+		None
+	});
 
 	flags
 }
@@ -602,23 +645,34 @@ fn edit_object_closed_flags(text: &str, list_start: usize) -> Vec<bool> {
 fn scan_json_string_end(bytes: &[u8], start: usize) -> Option<usize> {
 	let mut pos = start + 1;
 	let mut escaped = false;
-	while let Some(byte) = bytes.get(pos).copied() {
-		if escaped {
-			escaped = false;
-		} else if byte == b'\\' {
-			escaped = true;
-		} else if byte == b'"' {
-			return Some(pos + 1);
-		}
-		pos += 1;
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match bytes.get(pos).copied() {
+			Some(byte) => {
+				if escaped {
+					escaped = false;
+				} else if byte == b'\\' {
+					escaped = true;
+				} else if byte == b'"' {
+					return Some(std::ops::ControlFlow::Break(Some(pos + 1)));
+				}
+				pos += 1;
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	None
 }
 
 fn skip_ascii_whitespace(bytes: &[u8], mut pos: usize) -> usize {
-	while bytes.get(pos).is_some_and(u8::is_ascii_whitespace) {
+	omp_continuum::unfold(|| {
+		if !(bytes.get(pos).is_some_and(u8::is_ascii_whitespace)) {
+			return Some(());
+		}
 		pos += 1;
-	}
+		None
+	});
 	pos
 }
 

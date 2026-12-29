@@ -71,10 +71,10 @@ struct OpenGraph<'a> {
 impl<'a> OpenGraph<'a> {
 	fn from_nodes(nodes: &'a [Node]) -> Self {
 		let mut graph = Self::default();
-		for node in nodes {
-			let Node::Tag(tag) = node else { continue };
+		IntoIterator::into_iter(nodes).for_each(|node| {
+			let Node::Tag(tag) = node else { return };
 			if tag.name() != "meta" {
-				continue;
+				return;
 			}
 			let field = match tag.attr("property").or_else(|| tag.attr("name")) {
 				Some("og:title") => &mut graph.title,
@@ -85,12 +85,12 @@ impl<'a> OpenGraph<'a> {
 				Some("music:musician") => &mut graph.musician,
 				Some("music:release_date") => &mut graph.release_date,
 				Some("twitter:audio:artist_name") => &mut graph.artist,
-				_ => continue,
+				_ => return,
 			};
 			if let Some(content) = tag.attr("content") {
 				*field = Some(content).filter(|s| !s.is_empty());
 			}
-		}
+		});
 		graph
 	}
 }

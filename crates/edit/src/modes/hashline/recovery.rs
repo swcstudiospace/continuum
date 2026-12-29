@@ -79,7 +79,7 @@ struct UnchangedRun {
 fn unchanged_runs(previous: &str, current: &str) -> (Vec<UnchangedRun>, u32) {
 	let mut runs = Vec::new();
 	let (mut old, mut new) = (1_u32, 1_u32);
-	for run in stencil_diff::line_runs(previous, current) {
+	IntoIterator::into_iter(stencil_diff::line_runs(previous, current)).for_each(|run| {
 		if run.added {
 			new += run.count;
 		} else if run.removed {
@@ -89,7 +89,7 @@ fn unchanged_runs(previous: &str, current: &str) -> (Vec<UnchangedRun>, u32) {
 			old += run.count;
 			new += run.count;
 		}
-	}
+	});
 	(runs, new - 1)
 }
 
@@ -179,11 +179,11 @@ pub(crate) fn relocate_lines(previous: &str, current: &str, lines: &[u32]) -> Ve
 fn duplicated_values(lines: &[&str]) -> HashSet<String> {
 	let mut seen = HashSet::new();
 	let mut duplicated = HashSet::new();
-	for line in lines {
+	IntoIterator::into_iter(lines).for_each(|line| {
 		if !seen.insert(*line) {
 			duplicated.insert((*line).to_owned());
 		}
-	}
+	});
 	duplicated
 }
 
@@ -197,15 +197,17 @@ fn anchor_neighbors(anchor_lines: &HashSet<u32>, line_count: usize) -> HashMap<u
 	let mut sorted: Vec<_> = anchor_lines.iter().copied().collect();
 	sorted.sort_unstable();
 	let mut neighbors = HashMap::new();
-	for run in sorted.chunk_by(|&previous, &next| next == previous + 1) {
-		let start = run[0];
-		let end = run[run.len() - 1];
-		let before = (start > 1).then_some(start - 1);
-		let after = ((end as usize) < line_count).then_some(end + 1);
-		for &line in run {
-			neighbors.insert(line, Neighbors { before, after });
-		}
-	}
+	IntoIterator::into_iter(sorted.chunk_by(|&previous, &next| next == previous + 1)).for_each(
+		|run| {
+			let start = run[0];
+			let end = run[run.len() - 1];
+			let before = (start > 1).then_some(start - 1);
+			let after = ((end as usize) < line_count).then_some(end + 1);
+			IntoIterator::into_iter(run).for_each(|&line| {
+				neighbors.insert(line, Neighbors { before, after });
+			});
+		},
+	);
 	neighbors
 }
 
@@ -224,53 +226,59 @@ fn validate_context(
 		.collect();
 	let previous_duplicates = duplicated_values(&previous_lines);
 	let current_duplicates = duplicated_values(&current_lines);
-	for (line, neighbors) in anchor_neighbors(&anchors, previous_lines.len()) {
-		let Some(&mapped) = line_map.get(&line) else {
-			return false;
-		};
-		let previous_value = previous_lines
-			.get((line - 1) as usize)
-			.copied()
-			.unwrap_or("");
-		let current_value = current_lines
-			.get((mapped - 1) as usize)
-			.copied()
-			.unwrap_or("");
-		if !previous_duplicates.contains(previous_value)
-			&& !current_duplicates.contains(current_value)
-		{
-			let offset = i64::from(mapped) - i64::from(line);
-			let after_matches = neighbors.after.is_some_and(|after| {
-				line_map
-					.get(&after)
-					.is_some_and(|&value| i64::from(value) == i64::from(after) + offset)
-			});
-			let before_matches = neighbors.before.is_some_and(|before| {
-				line_map
-					.get(&before)
-					.is_some_and(|&value| i64::from(value) == i64::from(before) + offset)
-			});
-			if !after_matches && !before_matches {
-				return false;
-			}
-		} else {
-			let mut checked = false;
-			if let Some(before) = neighbors.before {
-				checked = true;
-				if line_map.get(&before).copied() != mapped.checked_sub(line - before) {
-					return false;
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(anchor_neighbors(&anchors, previous_lines.len())).try_for_each(
+			|(line, neighbors)| {
+				let Some(&mapped) = line_map.get(&line) else {
+					return std::ops::ControlFlow::Break(false);
+				};
+				let previous_value = previous_lines
+					.get((line - 1) as usize)
+					.copied()
+					.unwrap_or("");
+				let current_value = current_lines
+					.get((mapped - 1) as usize)
+					.copied()
+					.unwrap_or("");
+				if !previous_duplicates.contains(previous_value)
+					&& !current_duplicates.contains(current_value)
+				{
+					let offset = i64::from(mapped) - i64::from(line);
+					let after_matches = neighbors.after.is_some_and(|after| {
+						line_map
+							.get(&after)
+							.is_some_and(|&value| i64::from(value) == i64::from(after) + offset)
+					});
+					let before_matches = neighbors.before.is_some_and(|before| {
+						line_map
+							.get(&before)
+							.is_some_and(|&value| i64::from(value) == i64::from(before) + offset)
+					});
+					if !after_matches && !before_matches {
+						return std::ops::ControlFlow::Break(false);
+					}
+				} else {
+					let mut checked = false;
+					if let Some(before) = neighbors.before {
+						checked = true;
+						if line_map.get(&before).copied() != mapped.checked_sub(line - before) {
+							return std::ops::ControlFlow::Break(false);
+						}
+					}
+					if let Some(after) = neighbors.after {
+						checked = true;
+						if line_map.get(&after).copied() != Some(mapped + (after - line)) {
+							return std::ops::ControlFlow::Break(false);
+						}
+					}
+					if !checked {
+						return std::ops::ControlFlow::Break(false);
+					}
 				}
-			}
-			if let Some(after) = neighbors.after {
-				checked = true;
-				if line_map.get(&after).copied() != Some(mapped + (after - line)) {
-					return false;
-				}
-			}
-			if !checked {
-				return false;
-			}
-		}
+				std::ops::ControlFlow::Continue(())
+			},
+		) {
+		return value;
 	}
 	true
 }
@@ -288,7 +296,7 @@ fn remap_edits(previous: &str, current: &str, edits: &[Edit]) -> Option<(Vec<Edi
 	}
 	let mut offsets = Vec::new();
 	let mut remapped = Vec::with_capacity(edits.len());
-	for edit in edits {
+	IntoIterator::into_iter(edits).try_for_each(|edit| -> Option<()> {
 		let mapped = match edit {
 			Edit::Delete { anchor, line_num, index, old_assertion } => Edit::Delete {
 				anchor:        Anchor { line: map_line(&line_map, anchor.line, &mut offsets)? },
@@ -307,9 +315,10 @@ fn remap_edits(previous: &str, current: &str, edits: &[Edit]) -> Option<(Vec<Edi
 			Edit::Cut { range, register, line_num, index } => {
 				let start = map_line(&line_map, range.start.line, &mut offsets)?;
 				let mut end = start;
-				for line in range.start.line + 1..=range.end.line {
+				(range.start.line + 1..=range.end.line).try_for_each(|line| -> Option<()> {
 					end = map_line(&line_map, line, &mut offsets)?;
-				}
+					Some(())
+				})?;
 				Edit::Cut {
 					range:    ParsedRange { start: Anchor { line: start }, end: Anchor { line: end } },
 					register: register.clone(),
@@ -326,9 +335,10 @@ fn remap_edits(previous: &str, current: &str, edits: &[Edit]) -> Option<(Vec<Edi
 					PasteTarget::Span { range } => {
 						let start = map_line(&line_map, range.start.line, &mut offsets)?;
 						let mut end = start;
-						for line in range.start.line + 1..=range.end.line {
+						(range.start.line + 1..=range.end.line).try_for_each(|line| -> Option<()> {
 							end = map_line(&line_map, line, &mut offsets)?;
-						}
+							Some(())
+						})?;
 						PasteTarget::Span {
 							range: ParsedRange {
 								start: Anchor { line: start },
@@ -381,7 +391,8 @@ fn remap_edits(previous: &str, current: &str, edits: &[Edit]) -> Option<(Vec<Edi
 			},
 		};
 		remapped.push(mapped);
-	}
+		Some(())
+	})?;
 	let (&first, rest) = offsets.split_first()?;
 	if rest.iter().any(|offset| *offset != first) {
 		return None;
@@ -428,25 +439,37 @@ fn context_preserved(
 	let previous_lines = previous.split('\n').collect::<Vec<_>>();
 	let current_lines = current.split('\n').collect::<Vec<_>>();
 	let mut checked = HashSet::new();
-	for (authored, remapped) in authored.iter().zip(remapped) {
-		// The offset is uniform across a remapped patch, so the endpoints of a
-		// span pin the interior: parsing every line of a wide CUT would not.
-		let authored = edit_anchors(authored);
-		let remapped = edit_anchors(remapped);
-		let edges = [(authored.first(), remapped.first()), (authored.last(), remapped.last())];
-		for (authored, remapped) in edges {
-			let (Some(authored), Some(remapped)) = (authored, remapped) else {
-				continue;
-			};
-			if !checked.insert((authored.line, remapped.line)) {
-				continue;
-			}
-			if enclosing_context(&previous_lines, path, authored.line)
-				!= enclosing_context(&current_lines, path, remapped.line)
-			{
-				return false;
-			}
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		authored
+			.iter()
+			.zip(remapped)
+			.try_for_each(|(authored, remapped)| {
+				// The offset is uniform across a remapped patch, so the endpoints
+				// of a span pin the interior: parsing every line of a wide CUT
+				// would not.
+				let authored = edit_anchors(authored);
+				let remapped = edit_anchors(remapped);
+				let edges = [(authored.first(), remapped.first()), (authored.last(), remapped.last())];
+				if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(edges)
+					.try_for_each(|(authored, remapped)| {
+						let (Some(authored), Some(remapped)) = (authored, remapped) else {
+							return std::ops::ControlFlow::Continue(());
+						};
+						if !checked.insert((authored.line, remapped.line)) {
+							return std::ops::ControlFlow::Continue(());
+						}
+						if enclosing_context(&previous_lines, path, authored.line)
+							!= enclosing_context(&current_lines, path, remapped.line)
+						{
+							return std::ops::ControlFlow::Break(false);
+						}
+						std::ops::ControlFlow::Continue(())
+					}) {
+					return std::ops::ControlFlow::Break(value);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+		return value;
 	}
 	true
 }
@@ -522,16 +545,20 @@ fn kept_share(
 fn aimed_at_authored_lines(current: &str, authored: &[Edit], offset: i64) -> bool {
 	let mut groups = Vec::new();
 	let mut start = 0;
-	while start < authored.len() {
+	omp_continuum::unfold(|| {
+		if start >= authored.len() {
+			return Some(());
+		}
 		let Some(group) = replacement_group(authored, start) else {
 			start += 1;
-			continue;
+			return None;
 		};
 		start = group.delete_indices.last().copied().unwrap_or(start) + 1;
 		if group.payload.iter().any(|row| !row.trim().is_empty()) {
 			groups.push((group.payload, group.start..=group.end));
 		}
-	}
+		None
+	});
 	// Shifted inserts and cuts carry no body: skip the file split for them.
 	if groups.is_empty() {
 		return false;
@@ -549,31 +576,35 @@ fn aimed_at_authored_lines(current: &str, authored: &[Edit], offset: i64) -> boo
 			.collect::<Vec<_>>()
 	};
 	let mut budget = KEPT_SHARE_BUDGET;
-	for (payload, range) in &groups {
-		let body = payload
-			.iter()
-			.map(|row| row.trim())
-			.filter(|row| !row.is_empty())
-			.collect::<Vec<_>>();
-		let target = window(range, offset);
-		// A target with no identifying line gives nothing to tell the two
-		// readings apart.
-		if !target.iter().any(|line| identifies(line)) {
-			continue;
-		}
-		let verbatim = body.iter().copied().collect::<HashSet<_>>();
-		let Some(kept) = kept_share(&window(range, 0), &body, &verbatim, &mut budget) else {
-			return false;
-		};
-		if kept < AUTHORED_LINES_FLOOR {
-			continue;
-		}
-		let Some(target_kept) = kept_share(&target, &body, &verbatim, &mut budget) else {
-			return false;
-		};
-		if kept > target_kept + AUTHORED_LINES_MARGIN {
-			return true;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&groups).try_for_each(|(payload, range)| {
+			let body = payload
+				.iter()
+				.map(|row| row.trim())
+				.filter(|row| !row.is_empty())
+				.collect::<Vec<_>>();
+			let target = window(range, offset);
+			// A target with no identifying line gives nothing to tell the two
+			// readings apart.
+			if !target.iter().any(|line| identifies(line)) {
+				return std::ops::ControlFlow::Continue(());
+			}
+			let verbatim = body.iter().copied().collect::<HashSet<_>>();
+			let Some(kept) = kept_share(&window(range, 0), &body, &verbatim, &mut budget) else {
+				return std::ops::ControlFlow::Break(false);
+			};
+			if kept < AUTHORED_LINES_FLOOR {
+				return std::ops::ControlFlow::Continue(());
+			}
+			let Some(target_kept) = kept_share(&target, &body, &verbatim, &mut budget) else {
+				return std::ops::ControlFlow::Break(false);
+			};
+			if kept > target_kept + AUTHORED_LINES_MARGIN {
+				return std::ops::ControlFlow::Break(true);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	false
 }

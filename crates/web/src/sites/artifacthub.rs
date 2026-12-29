@@ -133,14 +133,14 @@ fn summary(package: &Value, repository: &Value, kind_label: &str) -> String {
 	let links = arr_of(package, "links");
 	if !links.is_empty() {
 		md.push_str("\n## Links\n\n");
-		for link in links {
+		IntoIterator::into_iter(links).for_each(|link| {
 			let _ = writeln!(
 				md,
 				"- [{}]({})",
 				str_of(link, "name").unwrap_or_default(),
 				str_of(link, "url").unwrap_or_default()
 			);
-		}
+		});
 	}
 
 	if let Some(install) = str_of(package, "install") {
@@ -150,10 +150,10 @@ fn summary(package: &Value, repository: &Value, kind_label: &str) -> String {
 	let versions = arr_of(package, "available_versions");
 	if !versions.is_empty() {
 		md.push_str("\n## Recent Versions\n\n");
-		for version in versions.iter().take(RECENT_VERSIONS) {
+		versions.iter().take(RECENT_VERSIONS).for_each(|version| {
 			let date = u64_of(version, "ts").map_or_else(String::new, |ts| unix_date(ts as i64));
 			let _ = writeln!(md, "- **{}** ({date})", str_of(version, "version").unwrap_or("?"));
-		}
+		});
 	}
 
 	if let Some(readme) = str_of(package, "readme") {

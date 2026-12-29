@@ -284,12 +284,11 @@ impl Fs {
 			return;
 		}
 		if omp_vfs::is_virtual_path(root) {
-			for segment in rel
-				.split(|&b| b == b'/')
+			rel.split(|&b| b == b'/')
 				.filter(|segment| !segment.is_empty())
-			{
-				*out = omp_vfs::child_path(out, &os_name(segment));
-			}
+				.for_each(|segment| {
+					*out = omp_vfs::child_path(out, &os_name(segment));
+				});
 		} else {
 			out.push(os_name(rel));
 		}
@@ -370,15 +369,22 @@ impl File {
 					self.pos = 0;
 				}
 				let window = Fill::new(buf, self.size, limit);
-				while let Some(end) = window.next(buf) {
+				let window = &window;
+				omp_continuum::drive((&mut *buf, file), |(buf, file)| async move {
+					let Some(end) = window.next(buf) else {
+						return std::ops::ControlFlow::Break(Ok(()));
+					};
 					let len = buf.len();
 					buf.resize(end, 0);
 					let read = file.read_async(&mut buf[len..]).await;
 					buf.truncate(len + *read.as_ref().unwrap_or(&0));
-					if !Fill::more(read)? {
-						break;
+					match Fill::more(read) {
+						Ok(true) => std::ops::ControlFlow::Continue((buf, file)),
+						Ok(false) => std::ops::ControlFlow::Break(Ok(())),
+						Err(err) => std::ops::ControlFlow::Break(Err::<(), io::Error>(err)),
 					}
-				}
+				})
+				.await?;
 				self.pos = buf.len() as u64;
 				Ok(())
 			},
@@ -447,11 +453,17 @@ fn fill(
 	mut read: impl FnMut(&mut Vec<u8>, usize) -> io::Result<usize>,
 ) -> io::Result<()> {
 	let window = Fill::new(buf, size, limit);
-	while let Some(end) = window.next(buf) {
-		if !Fill::more(read(buf, end))? {
-			break;
+	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		match window.next(buf) {
+			Some(end) => {
+				if !Fill::more(read(buf, end))? {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+			_ => Ok(std::ops::ControlFlow::Break(())),
 		}
-	}
+	})?;
 	Ok(())
 }
 

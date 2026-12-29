@@ -61,9 +61,9 @@ struct Tasks(Vec<AbortHandle>);
 
 impl Drop for Tasks {
 	fn drop(&mut self) {
-		for task in &self.0 {
+		IntoIterator::into_iter(&self.0).for_each(|task| {
 			task.abort();
-		}
+		});
 	}
 }
 
@@ -93,16 +93,16 @@ where
 	tasks.push(
 		tokio::spawn(async move {
 			let mut inputs = pin!(inputs);
-			let mut seq = 0;
-			loop {
+			let state = (inputs.as_mut(), &permits, &failed, &jobs, 0);
+			omp_continuum::drive(state, |(mut inputs, permits, failed, jobs, seq)| async move {
 				// Take the slot before pulling the input, so a lazy producer
 				// (a walk) never runs further ahead than the window.
-				let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {
-					return;
+				let Ok(permit) = Arc::clone(permits).acquire_owned().await else {
+					return std::ops::ControlFlow::Break(());
 				};
 				let item = match AssertUnwindSafe(inputs.next()).catch_unwind().await {
 					Ok(Some(item)) => item,
-					Ok(None) => return,
+					Ok(None) => return std::ops::ControlFlow::Break(()),
 					// The input's panic takes the next output's turn, so the
 					// consumer resumes it after every output before it rather
 					// than seeing the outputs end early.
@@ -112,23 +112,23 @@ where
 						if let Some(failed) = failed.upgrade() {
 							let _ = failed.send(Done { seq, output: Err(panic), permit });
 						}
-						return;
+						return std::ops::ControlFlow::Break(());
 					},
 				};
 				if jobs.send_async(Job { seq, item, permit }).await.is_err() {
-					return;
+					return std::ops::ControlFlow::Break(());
 				}
-				seq += 1;
-			}
+				std::ops::ControlFlow::Continue((inputs, permits, failed, jobs, seq + 1))
+			})
+			.await;
 		})
 		.abort_handle(),
 	);
 	let work = Arc::new(work);
-	for state in states {
+	IntoIterator::into_iter(states).for_each(|state| {
 		let (queue, results, work) = (queue.clone(), results.clone(), Arc::clone(&work));
 		tasks.push(
 			tokio::spawn(async move {
-				let mut state = Some(state);
 				// flume 0.12's `recv_async` can lose a wakeup: a worker woken
 				// for a job another worker took misses a job sent while it
 				// re-registers to wait (zesterer/flume#177). This pool's jobs
@@ -144,31 +144,33 @@ where
 				// The queue ends by closing (the feeder returns and drops
 				// `jobs`), and flume rechecks for a closed queue after a worker
 				// registers to wait, so the end is never missed.
-				while let Ok(Job { seq, item, permit }) = queue.recv_async().await {
-					let current = state
-						.take()
-						.expect("a worker gets its state back after every job");
-					let output = match AssertUnwindSafe(work(current, item)).catch_unwind().await {
-						Ok((next, output)) => {
-							state = Some(next);
-							Ok(output)
-						},
-						Err(panic) => Err(panic),
+				let state = (state, &queue, &results, &work);
+				omp_continuum::drive(state, |(current, queue, results, work)| async move {
+					let Ok(Job { seq, item, permit }) = queue.recv_async().await else {
+						return std::ops::ControlFlow::Break(());
 					};
-					let panicked = output.is_err();
-					if results
+					let (next, output) = match AssertUnwindSafe(work(current, item)).catch_unwind().await
+					{
+						Ok((next, output)) => (Some(next), Ok(output)),
+						Err(panic) => (None, Err(panic)),
+					};
+					let sent = results
 						.send_async(Done { seq, output, permit })
 						.await
-						.is_err()
-						|| panicked
-					{
-						return;
+						.is_ok();
+					// A panicked job took the worker's state with it.
+					match next {
+						Some(next) if sent => {
+							std::ops::ControlFlow::Continue((next, queue, results, work))
+						},
+						_ => std::ops::ControlFlow::Break(()),
 					}
-				}
+				})
+				.await;
 			})
 			.abort_handle(),
 		);
-	}
+	});
 	Tasks(tasks)
 }
 
@@ -306,11 +308,18 @@ where
 				*state = Some(next);
 				Some(output)
 			},
-			Phase::Pooled { pool, ready } => loop {
-				if let Some(output) = ready.next() {
-					return Some(output);
-				}
-				*ready = pool.next().await?.into_iter();
+			Phase::Pooled { pool, ready } => {
+				omp_continuum::drive((pool, ready), |(pool, ready)| async move {
+					if let Some(output) = ready.next() {
+						return std::ops::ControlFlow::Break(Some(output));
+					}
+					let Some(chunk) = pool.next().await else {
+						return std::ops::ControlFlow::Break(None);
+					};
+					*ready = chunk.into_iter();
+					std::ops::ControlFlow::Continue((pool, ready))
+				})
+				.await
 			},
 			Phase::Switching => unreachable!("the pool start completes before the next item"),
 		}
@@ -352,16 +361,20 @@ where
 			workers,
 			workers * 2,
 			move || carried.take().unwrap_or_else(&mut init),
-			move |mut state: S, chunk: Vec<I>| {
+			move |state: S, chunk: Vec<I>| {
 				let work = Arc::clone(&work);
 				async move {
-					let mut outputs = Vec::with_capacity(chunk.len());
-					for item in chunk {
+					let outputs = Vec::with_capacity(chunk.len());
+					let run = (chunk.into_iter(), state, outputs, &work);
+					omp_continuum::drive(run, |(mut items, state, mut outputs, work)| async move {
+						let Some(item) = items.next() else {
+							return std::ops::ControlFlow::Break((state, outputs));
+						};
 						let (next, output) = work(state, item).await;
-						state = next;
 						outputs.push(output);
-					}
-					(state, outputs)
+						std::ops::ControlFlow::Continue((items, next, outputs, work))
+					})
+					.await
 				}
 			},
 		);
@@ -389,9 +402,13 @@ impl<O: 'static> Ordered<O> {
 	/// Whether the next output has finished (or the run is over), so the
 	/// next poll yields without waiting.
 	pub fn ready(&mut self) -> bool {
-		while let Ok(Done { seq, output, permit }) = self.arrived.try_recv() {
-			self.stash(seq, output, permit);
-		}
+		omp_continuum::unfold(|| match self.arrived.try_recv() {
+			Ok(Done { seq, output, permit }) => {
+				self.stash(seq, output, permit);
+				None
+			},
+			_ => Some(()),
+		});
 		self.pending.front().is_some_and(Option::is_some) || self.arrived.is_disconnected()
 	}
 
@@ -413,19 +430,20 @@ impl<O: 'static> Stream for Ordered<O> {
 
 	fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<O>> {
 		let this = &mut *self;
-		loop {
+		omp_continuum::unfold(|| {
 			if this.pending.front().is_some_and(Option::is_some) {
 				let (output, permit) = this.pending.pop_front().flatten().expect("checked above");
 				drop(permit);
 				this.next += 1;
-				return Poll::Ready(Some(unwrap_output(output)));
+				return Some(Poll::Ready(Some(unwrap_output(output))));
 			}
 			match this.outputs.poll_next_unpin(cx) {
 				Poll::Ready(Some(Done { seq, output, permit })) => this.stash(seq, output, permit),
-				Poll::Ready(None) => return Poll::Ready(None),
-				Poll::Pending => return Poll::Pending,
+				Poll::Ready(None) => return Some(Poll::Ready(None)),
+				Poll::Pending => return Some(Poll::Pending),
 			}
-		}
+			None
+		})
 	}
 }
 

@@ -108,14 +108,18 @@ impl Tokenizer {
 		// in the rows of a large chunk.
 		let mut tokens = Vec::new();
 		let mut start = 0;
-		while let Some(offset) = self.buffer[start..].find('\n') {
-			let end = start + offset;
-			let line = &self.buffer[start..end];
-			let line = line.strip_suffix('\r').unwrap_or(line);
-			tokens.push(classify_line(line, self.next_line_num));
-			self.next_line_num = self.next_line_num.saturating_add(1);
-			start = end + 1;
-		}
+		omp_continuum::unfold(|| match self.buffer[start..].find('\n') {
+			Some(offset) => {
+				let end = start + offset;
+				let line = &self.buffer[start..end];
+				let line = line.strip_suffix('\r').unwrap_or(line);
+				tokens.push(classify_line(line, self.next_line_num));
+				self.next_line_num = self.next_line_num.saturating_add(1);
+				start = end + 1;
+				None
+			},
+			_ => Some(()),
+		});
 		self.buffer.drain(..start);
 		Ok(tokens)
 	}
@@ -343,9 +347,13 @@ fn parse_number_prefix(raw: &str) -> Option<(u32, usize)> {
 		return None;
 	}
 	let mut end = 1;
-	while end < bytes.len() && bytes[end].is_ascii_digit() {
+	omp_continuum::unfold(|| {
+		if !(end < bytes.len() && bytes[end].is_ascii_digit()) {
+			return Some(());
+		}
 		end += 1;
-	}
+		None
+	});
 	Some((raw[..end].parse().ok()?, end))
 }
 
@@ -354,20 +362,28 @@ fn parse_range(raw: &str, allow_single: bool) -> Option<(ParsedRange, usize, boo
 	let (start, used) = parse_number_prefix(&raw[leading..])?;
 	let mut cursor = leading + used;
 	let mut saw_non_ws = false;
-	while cursor < raw.len() {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		if cursor >= raw.len() {
+			return Some(std::ops::ControlFlow::Break(()));
+		}
 		let ch = raw[cursor..].chars().next()?;
 		if ch.is_whitespace() || matches!(ch, '-' | '.' | '=' | '…') {
 			saw_non_ws |= !ch.is_whitespace();
 			cursor += ch.len_utf8();
 		} else {
-			break;
+			return Some(std::ops::ControlFlow::Break(()));
 		}
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
 	if let Some((end, count)) = parse_number_prefix(&raw[cursor..]) {
 		cursor += count;
-		while cursor < raw.len() && raw.as_bytes()[cursor].is_ascii_whitespace() {
+		omp_continuum::unfold(|| {
+			if !(cursor < raw.len() && raw.as_bytes()[cursor].is_ascii_whitespace()) {
+				return Some(());
+			}
 			cursor += 1;
-		}
+			None
+		});
 		return Some((
 			ParsedRange { start: Anchor { line: start }, end: Anchor { line: end } },
 			cursor,
@@ -549,13 +565,16 @@ fn unquote_path(raw: &str) -> Option<String> {
 /// path would aim the edit at a file named after the surrounding noise.
 pub fn header_path_has_orphan_bracket(path: &str) -> bool {
 	let mut depth = 0u32;
-	for byte in path.bytes() {
+	if let std::ops::ControlFlow::Break(value) = path.bytes().try_for_each(|byte| {
 		match byte {
 			b'[' => depth += 1,
-			b']' if depth == 0 => return true,
+			b']' if depth == 0 => return std::ops::ControlFlow::Break(true),
 			b']' => depth -= 1,
 			_ => {},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }

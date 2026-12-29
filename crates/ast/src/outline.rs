@@ -153,9 +153,9 @@ pub fn outline(source: &str, lang: SupportLang) -> Vec<Item> {
 	let bytes = source.as_bytes();
 	let mut items = Vec::new();
 	let mut cursor = root.walk();
-	for node in root.named_children(&mut cursor) {
+	IntoIterator::into_iter(root.named_children(&mut cursor)).for_each(|node| {
 		collect_items(node, bytes, lang, &mut items);
-	}
+	});
 	items
 }
 
@@ -178,15 +178,15 @@ fn collect_items(node: Node<'_>, source: &[u8], lang: SupportLang, items: &mut V
 			items.push(item);
 			return;
 		}
-		for declaration in declarations {
+		IntoIterator::into_iter(declarations).for_each(|declaration| {
 			let start = items.len();
 			collect_items(declaration, source, lang, items);
-			for item in &mut items[start..] {
+			IntoIterator::into_iter(&mut items[start..]).for_each(|item| {
 				item.is_exported = true;
 				item.entry.signature = signature(node, declaration, source);
 				item.entry.range = range(node);
-			}
-		}
+			});
+		});
 		return;
 	}
 	if matches!(kind, "decorated_definition" | "template_declaration" | "attributed_declaration")
@@ -196,9 +196,9 @@ fn collect_items(node: Node<'_>, source: &[u8], lang: SupportLang, items: &mut V
 	{
 		let start = items.len();
 		collect_items(definition, source, lang, items);
-		for item in &mut items[start..] {
+		IntoIterator::into_iter(&mut items[start..]).for_each(|item| {
 			item.entry.range = range(node);
-		}
+		});
 		return;
 	}
 	if kind == "expression_statement"
@@ -344,10 +344,16 @@ fn exported_by_convention(node: Node<'_>, name: &str, source: &[u8], lang: Suppo
 
 /// What an import imports from: its source/path field, else its text.
 fn import_name(node: Node<'_>, source: &[u8]) -> String {
-	for field in ["source", "path", "argument", "module_name", "name"] {
-		if let Some(child) = node.child_by_field_name(field) {
-			return text(child, source);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(["source", "path", "argument", "module_name", "name"]).try_for_each(
+			|field| {
+				if let Some(child) = node.child_by_field_name(field) {
+					return std::ops::ControlFlow::Break(text(child, source));
+				}
+				std::ops::ControlFlow::Continue(())
+			},
+		) {
+		return value;
 	}
 	first_line(node, source)
 }
@@ -355,18 +361,29 @@ fn import_name(node: Node<'_>, source: &[u8]) -> String {
 /// A declaration's name: its `name` field, or a declarator's, or an impl's
 /// type.
 fn entry_name(node: Node<'_>, source: &[u8]) -> Option<String> {
-	for field in ["name", "declarator", "left", "pattern", "type"] {
-		let Some(mut child) = node.child_by_field_name(field) else {
-			continue;
-		};
-		// `int *f(void)`: the name sits inside nested declarators.
-		while let Some(inner) = child
-			.child_by_field_name("declarator")
-			.or_else(|| child.child_by_field_name("name"))
-		{
-			child = inner;
-		}
-		return Some(text(child, source));
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(["name", "declarator", "left", "pattern", "type"]).try_for_each(
+			|field| {
+				let Some(mut child) = node.child_by_field_name(field) else {
+					return std::ops::ControlFlow::Continue(());
+				};
+				// `int *f(void)`: the name sits inside nested declarators.
+				omp_continuum::unfold(|| {
+					match child
+						.child_by_field_name("declarator")
+						.or_else(|| child.child_by_field_name("name"))
+					{
+						Some(inner) => {
+							child = inner;
+							None
+						},
+						_ => Some(()),
+					}
+				});
+				std::ops::ControlFlow::Break(Some(text(child, source)))
+			},
+		) {
+		return value;
 	}
 	let mut cursor = node.walk();
 	let declarator = node
@@ -392,16 +409,16 @@ fn members(node: Node<'_>, source: &[u8], lang: SupportLang) -> Vec<Member> {
 	};
 	let mut members = Vec::new();
 	let mut cursor = body.walk();
-	for child in body.named_children(&mut cursor) {
+	IntoIterator::into_iter(body.named_children(&mut cursor)).for_each(|child| {
 		let child = match child.kind() {
 			"decorated_definition" => child.child_by_field_name("definition").unwrap_or(child),
 			_ => child,
 		};
 		let Some(symbol) = member_symbol(child.kind()) else {
-			continue;
+			return;
 		};
 		let Some(name) = entry_name(child, source) else {
-			continue;
+			return;
 		};
 		let symbol = if symbol == SymbolType::Method
 			&& matches!(name.as_str(), "constructor" | "__init__" | "new" | "init")
@@ -421,7 +438,7 @@ fn members(node: Node<'_>, source: &[u8], lang: SupportLang) -> Vec<Member> {
 				ast_kind: child.kind().to_owned(),
 			},
 		});
-	}
+	});
 	members
 }
 

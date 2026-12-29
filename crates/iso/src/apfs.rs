@@ -77,33 +77,32 @@ mod imp {
 				.map_err(|err| IsoError::other(format!("create {}: {err}", merged.display())))?;
 		}
 
-		let result = (|| {
-			for entry in fs::read_dir(&lower)
-				.map_err(|err| IsoError::other(format!("read_dir {}: {err}", lower.display())))?
-			{
-				let entry = entry.map_err(|err| {
-					IsoError::other(format!("dir entry in {}: {err}", lower.display()))
-				})?;
-				if skip.contains(&entry.file_name().as_os_str()) {
-					continue;
-				}
-				// `clonefile` only accepts regular files, directories, and
-				// symlinks as a top-level source (EINVAL otherwise). Sockets,
-				// fifos, and devices are process-owned ephemera — skip them, as
-				// the recursive walkers on other platforms do.
-				let file_type = entry.file_type().map_err(|err| {
-					IsoError::other(format!("file_type {}: {err}", entry.path().display()))
-				})?;
-				if !(file_type.is_file() || file_type.is_dir() || file_type.is_symlink()) {
-					continue;
-				}
-				let src = entry.path();
-				let dst = merged.join(entry.file_name());
-				cow::clonefile(&src, &dst, CLONE_NOFOLLOW)
-					.map_err(|err| clone_error(&src, &dst, &err))?;
-			}
-			Ok(())
-		})();
+		let result = fs::read_dir(&lower)
+			.map_err(|err| IsoError::other(format!("read_dir {}: {err}", lower.display())))
+			.and_then(|mut entries| {
+				entries.try_for_each(|entry| -> IsoResult<()> {
+					let entry = entry.map_err(|err| {
+						IsoError::other(format!("dir entry in {}: {err}", lower.display()))
+					})?;
+					if skip.contains(&entry.file_name().as_os_str()) {
+						return Ok(());
+					}
+					// `clonefile` only accepts regular files, directories, and
+					// symlinks as a top-level source (EINVAL otherwise). Sockets,
+					// fifos, and devices are process-owned ephemera — skip them, as
+					// the recursive walkers on other platforms do.
+					let file_type = entry.file_type().map_err(|err| {
+						IsoError::other(format!("file_type {}: {err}", entry.path().display()))
+					})?;
+					if !(file_type.is_file() || file_type.is_dir() || file_type.is_symlink()) {
+						return Ok(());
+					}
+					let src = entry.path();
+					let dst = merged.join(entry.file_name());
+					cow::clonefile(&src, &dst, CLONE_NOFOLLOW)
+						.map_err(|err| clone_error(&src, &dst, &err))
+				})
+			});
 		if result.is_err() {
 			let _ = fs::remove_dir_all(merged);
 		}

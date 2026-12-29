@@ -124,13 +124,16 @@ fn quote_bare_metavars(pattern: &str) -> String {
 	let mut out = String::with_capacity(pattern.len() + 4);
 	let mut in_string = false;
 	let mut index = 0;
-	while index < bytes.len() {
+	omp_continuum::unfold(|| {
+		if index >= bytes.len() {
+			return Some(());
+		}
 		let byte = bytes[index];
 		if byte == b'"' && (index == 0 || bytes[index - 1] != b'\\') {
 			in_string = !in_string;
 			out.push('"');
 			index += 1;
-			continue;
+			return None;
 		}
 		if byte == b'$' && !in_string {
 			// Consume `$`, an optional `$$` ellipsis, then the identifier.
@@ -139,30 +142,38 @@ fn quote_bare_metavars(pattern: &str) -> String {
 			if bytes[index..].starts_with(b"$$") {
 				index += 2;
 			}
-			while index < bytes.len() && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
-			{
+			omp_continuum::unfold(|| {
+				if !(index < bytes.len()
+					&& (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_'))
+				{
+					return Some(());
+				}
 				index += 1;
-			}
+				None
+			});
 			out.push('"');
 			out.push_str(&pattern[start..index]);
 			out.push('"');
-			continue;
+			return None;
 		}
 		// Copy this byte's full UTF-8 char so multi-byte content is preserved.
 		let char_end = next_char_boundary(bytes, index);
 		out.push_str(&pattern[index..char_end]);
 		index = char_end;
-	}
+		None
+	});
 	out
 }
 
 /// Byte index of the end of the UTF-8 character starting at `index`.
 const fn next_char_boundary(bytes: &[u8], index: usize) -> usize {
-	let mut end = index + 1;
-	while end < bytes.len() && (bytes[end] & 0b1100_0000) == 0b1000_0000 {
-		end += 1;
+	let end = index + 1;
+	if end < bytes.len() && (bytes[end] & 0b1100_0000) == 0b1000_0000 {
+		// At most three continuation bytes follow a lead byte.
+		next_char_boundary(bytes, end)
+	} else {
+		end
 	}
-	end
 }
 
 /// `content` with `edits` applied; byte-identical edits count once.
@@ -190,31 +201,46 @@ pub fn apply_edits<'e>(
 	});
 	let mut prev_end = 0usize;
 	let mut capacity = content.len();
-	for edit in &sorted {
+	if IntoIterator::into_iter(&sorted).try_for_each(|edit| {
 		if edit.position < prev_end {
-			return Err(anyhow!(
-				"Overlapping replacements detected; refine pattern to avoid ambiguous edits"
-			));
+			return std::ops::ControlFlow::Break(());
 		}
 		prev_end = edit.position.saturating_add(edit.deleted_length);
 		capacity = (capacity + edit.inserted_text.len()).saturating_sub(edit.deleted_length);
+		std::ops::ControlFlow::Continue(())
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return Err(anyhow!(
+			"Overlapping replacements detected; refine pattern to avoid ambiguous edits"
+		));
 	}
 
 	// Edits are sorted and disjoint: copy the gaps and replacements forward
 	// once instead of shifting the tail of the string for every edit.
 	let mut output = String::with_capacity(capacity);
 	let mut copied = 0;
-	for edit in sorted {
-		let start = edit.position;
-		let end = edit.position.saturating_add(edit.deleted_length);
-		if end > content.len() || !content.is_char_boundary(start) || !content.is_char_boundary(end) {
-			return Err(anyhow!("Computed edit range is out of bounds"));
-		}
-		let replacement = std::str::from_utf8(&edit.inserted_text)
-			.map_err(|err| anyhow!("Replacement text is not valid UTF-8: {err}"))?;
-		output.push_str(&content[copied..start]);
-		output.push_str(replacement);
-		copied = end;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(sorted),
+		|edit| -> Result<std::ops::ControlFlow<_>> {
+			let start = edit.position;
+			let end = edit.position.saturating_add(edit.deleted_length);
+			if end > content.len()
+				|| !content.is_char_boundary(start)
+				|| !content.is_char_boundary(end)
+			{
+				return Ok(std::ops::ControlFlow::Break(Err(anyhow!(
+					"Computed edit range is out of bounds"
+				))));
+			}
+			let replacement = std::str::from_utf8(&edit.inserted_text)
+				.map_err(|err| anyhow!("Replacement text is not valid UTF-8: {err}"))?;
+			output.push_str(&content[copied..start]);
+			output.push_str(replacement);
+			copied = end;
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	output.push_str(&content[copied..]);
 	Ok(output)

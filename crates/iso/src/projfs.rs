@@ -559,7 +559,10 @@ mod imp {
 			}
 		}
 
-		while enumeration.cursor < enumeration.entries.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(enumeration.cursor < enumeration.entries.len()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let entry = &enumeration.entries[enumeration.cursor];
 			let matched = if let Some(expression) = &enumeration.search_expression {
 				unsafe {
@@ -593,16 +596,19 @@ mod imp {
 				};
 				if is_failed(hr) {
 					if win32_from_hresult(hr) == Some(ERROR_INSUFFICIENT_BUFFER) {
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
-					return hr;
+					return Some(std::ops::ControlFlow::Break(hr));
 				}
 			}
 
 			enumeration.cursor += 1;
 			if callback_data.Flags & PRJ_CB_DATA_FLAG_ENUM_RETURN_SINGLE_ENTRY != 0 {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
+			None
+		}) {
+			return value;
 		}
 
 		0
@@ -691,10 +697,13 @@ mod imp {
 		let mut aligned_buffer = AlignedBuffer::new(context.api.clone(), aligned_ptr, chunk_size);
 
 		let mut written = 0usize;
-		while written < length as usize {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(written < length as usize) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let to_read = usize::min(aligned_buffer.len(), length as usize - written);
 			if let Err(err) = file.read_exact(&mut aligned_buffer.as_mut_slice()[..to_read]) {
-				return io_error_to_hresult(&err);
+				return Some(std::ops::ControlFlow::Break(io_error_to_hresult(&err)));
 			}
 
 			let hr = unsafe {
@@ -707,10 +716,13 @@ mod imp {
 				)
 			};
 			if is_failed(hr) {
-				return hr;
+				return Some(std::ops::ControlFlow::Break(hr));
 			}
 
 			written += to_read;
+			None
+		}) {
+			return value;
 		}
 
 		0
@@ -764,31 +776,34 @@ mod imp {
 	) -> io::Result<Vec<DirectoryEntry>> {
 		let source_dir = context.lower_root.join(relative_path);
 		let mut entries = Vec::new();
-		for entry in fs::read_dir(&source_dir)? {
-			let entry = entry?;
-			let path = entry.path();
-			// Not `DirEntry::metadata`: on Windows that is the FindNextFileW
-			// record, whose size and write time NTFS updates lazily while
-			// a writer holds the file open. The placeholder's FileSize
-			// bounds what hydration serves, so a lower-root file written
-			// during enumeration would project truncated; opening the
-			// path reads the live values.
-			let metadata = fs::symlink_metadata(&path)?;
-			let symlink_target = symlink_target_wide(&path, &metadata)?;
-			let name = entry.file_name();
-			let mut name_wide = to_wide(name.as_os_str());
-			if name_wide.is_empty() {
-				continue;
-			}
-			entries.push(DirectoryEntry {
-				name_wide: {
-					name_wide.shrink_to_fit();
-					name_wide
-				},
-				basic_info: to_basic_info(&metadata),
-				symlink_target,
-			});
-		}
+		IntoIterator::into_iter(fs::read_dir(&source_dir)?).try_for_each(
+			|entry| -> io::Result<()> {
+				let entry = entry?;
+				let path = entry.path();
+				// Not `DirEntry::metadata`: on Windows that is the FindNextFileW
+				// record, whose size and write time NTFS updates lazily while
+				// a writer holds the file open. The placeholder's FileSize
+				// bounds what hydration serves, so a lower-root file written
+				// during enumeration would project truncated; opening the
+				// path reads the live values.
+				let metadata = fs::symlink_metadata(&path)?;
+				let symlink_target = symlink_target_wide(&path, &metadata)?;
+				let name = entry.file_name();
+				let mut name_wide = to_wide(name.as_os_str());
+				if name_wide.is_empty() {
+					return Ok(());
+				}
+				entries.push(DirectoryEntry {
+					name_wide: {
+						name_wide.shrink_to_fit();
+						name_wide
+					},
+					basic_info: to_basic_info(&metadata),
+					symlink_target,
+				});
+				Ok(())
+			},
+		)?;
 
 		entries.sort_by(|left, right| {
 			let compare = unsafe {
@@ -838,9 +853,13 @@ mod imp {
 
 		let mut len = 0usize;
 		unsafe {
-			while *value.add(len) != 0 {
+			omp_continuum::unfold(|| {
+				if !(*value.add(len) != 0) {
+					return Some(());
+				}
 				len += 1;
-			}
+				None
+			});
 			std::slice::from_raw_parts(value, len).to_vec()
 		}
 	}

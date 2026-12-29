@@ -219,7 +219,7 @@ impl EnvSink for tokio::process::Command {
 /// `GIT_CONFIG` redirects `git config` and no other command, so config listed
 /// under it would not be the config the next command runs with.
 fn apply_env(cmd: &mut impl EnvSink) {
-	for stripped in [
+	IntoIterator::into_iter([
 		"GIT_CONFIG",
 		"GIT_DIR",
 		"GIT_COMMON_DIR",
@@ -231,9 +231,10 @@ fn apply_env(cmd: &mut impl EnvSink) {
 		"GIT_GLOB_PATHSPECS",
 		"GIT_NOGLOB_PATHSPECS",
 		"GIT_ICASE_PATHSPECS",
-	] {
+	])
+	.for_each(|stripped| {
 		cmd.unset(stripped);
-	}
+	});
 	if let Some(lc_all) = std::env::var_os("LC_ALL") {
 		let lc_all = lc_all.to_string_lossy().into_owned();
 		if is_utf8_locale(&lc_all) {
@@ -508,9 +509,9 @@ fn run_sync_impl(
 	apply_env(&mut cmd);
 	detach_from_terminal(&mut cmd);
 	if let Some(write) = write {
-		for (key, value) in write.env {
+		IntoIterator::into_iter(write.env).for_each(|(key, value)| {
 			cmd.env(key, value);
-		}
+		});
 	} else {
 		deny_lazy_fetch(&mut cmd);
 	}
@@ -553,31 +554,36 @@ fn wait_sync(
 	timeout: Duration,
 ) -> Result<CliOutput> {
 	let deadline = std::time::Instant::now() + timeout;
-	let status = loop {
+	let status = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 		match child.try_wait()? {
-			Some(status) => break Some(status),
+			Some(status) => return Ok(std::ops::ControlFlow::Break(Some(status))),
 			None if std::time::Instant::now() >= deadline => {
 				let _ = child.kill();
 				let _ = child.wait();
-				break None;
+				return Ok(std::ops::ControlFlow::Break(None));
 			},
 			None => std::thread::sleep(Duration::from_millis(10)),
 		}
-	};
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	// Git exiting does not imply EOF: descendants can retain either pipe. Give
 	// both readers one bounded grace period, then collect their current buffers.
 	// Collection closes each capture; polling readers notice it even without
 	// EOF.
 	let readers = [stdout, stderr];
 	let drain_deadline = std::time::Instant::now() + DRAIN_GRACE;
-	while readers
-		.iter()
-		.flatten()
-		.any(|reader| !reader.thread.is_finished())
-		&& std::time::Instant::now() < drain_deadline
-	{
+	omp_continuum::unfold(|| {
+		if !(readers
+			.iter()
+			.flatten()
+			.any(|reader| !reader.thread.is_finished())
+			&& std::time::Instant::now() < drain_deadline)
+		{
+			return Some(());
+		}
 		std::thread::sleep(Duration::from_millis(10));
-	}
+		None
+	});
 	let [stdout, stderr] = readers.map(|reader| {
 		reader.map_or_default(|reader| {
 			if reader.thread.is_finished() {
@@ -626,22 +632,26 @@ fn read_capped_sync(
 	output: &Mutex<OutputCapture>,
 ) {
 	let mut buf = [0u8; 8 * 1024];
-	while !output.lock().unwrap().closed {
+	omp_continuum::unfold(|| {
+		if output.lock().unwrap().closed {
+			return Some(());
+		}
 		match sync_pipe_ready(&stream) {
 			Ok(true) => {},
-			Ok(false) => continue,
-			Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-			Err(_) => break,
+			Ok(false) => return None,
+			Err(err) if err.kind() == std::io::ErrorKind::Interrupted => return None,
+			Err(_) => return Some(()),
 		}
 		let n = match stream.read(&mut buf) {
-			Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-			Ok(0) | Err(_) => break,
+			Err(err) if err.kind() == std::io::ErrorKind::Interrupted => return None,
+			Ok(0) | Err(_) => return Some(()),
 			Ok(n) => n,
 		};
 		if !output.lock().unwrap().append(&buf[..n], limit) {
-			break;
+			return Some(());
 		}
-	}
+		None
+	});
 }
 
 /// Only this thread reads the pipe, so readable bytes cannot be consumed
@@ -705,16 +715,18 @@ async fn read_capped(
 	output: Arc<Mutex<OutputCapture>>,
 ) -> Result<()> {
 	let mut buf = [0u8; 8 * 1024];
-	loop {
-		let n = stream.read(&mut buf).await.map_err(Error::Io)?;
-		if n == 0 {
-			break;
+	let output = &output;
+	omp_continuum::drive((&mut stream, &mut buf), |(stream, buf)| async move {
+		let n = match stream.read(buf).await {
+			Ok(n) => n,
+			Err(err) => return std::ops::ControlFlow::Break(Err(Error::Io(err))),
+		};
+		if n == 0 || !output.lock().unwrap().append(&buf[..n], OUTPUT_LIMIT_BYTES) {
+			return std::ops::ControlFlow::Break(Ok(()));
 		}
-		if !output.lock().unwrap().append(&buf[..n], OUTPUT_LIMIT_BYTES) {
-			break;
-		}
-	}
-	Ok(())
+		std::ops::ControlFlow::Continue((stream, buf))
+	})
+	.await
 }
 
 /// SIGTERM, grace period, then SIGKILL.

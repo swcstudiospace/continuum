@@ -61,19 +61,23 @@ const fn block_mode(mode: Option<BlockMode>) -> (BlockOp, BlockOpKind) {
 
 fn find_next_block(anchor_line: u32, lines: &[&str], path: &str, text: &str) -> Option<BlockSpan> {
 	let last = (lines.len() as u32).min(anchor_line.saturating_add(BLOCK_SUGGESTION_SCAN_LIMIT));
-	for line in anchor_line.saturating_add(1)..=last {
-		if lines
-			.get((line - 1) as usize)
-			.is_none_or(|value| value.trim().is_empty())
-		{
-			continue;
-		}
-		if let Some(span) = native_block_resolver(path, text, line)
-			&& span.start == line
-			&& span.end > line
-		{
-			return Some(span);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		(anchor_line.saturating_add(1)..=last).try_for_each(|line| {
+			if lines
+				.get((line - 1) as usize)
+				.is_none_or(|value| value.trim().is_empty())
+			{
+				return std::ops::ControlFlow::Continue(());
+			}
+			if let Some(span) = native_block_resolver(path, text, line)
+				&& span.start == line
+				&& span.end > line
+			{
+				return std::ops::ControlFlow::Break(Some(span));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
@@ -87,20 +91,23 @@ fn find_enclosing_block(
 	let first = anchor_line
 		.saturating_sub(BLOCK_SUGGESTION_SCAN_LIMIT)
 		.max(1);
-	for line in (first..anchor_line).rev() {
+	if let std::ops::ControlFlow::Break(value) = (first..anchor_line).rev().try_for_each(|line| {
 		if lines
 			.get((line - 1) as usize)
 			.is_none_or(|value| value.trim().is_empty())
 		{
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if let Some(span) = native_block_resolver(path, text, line)
 			&& span.start == line
 			&& span.end >= anchor_line
 			&& span.end > line
 		{
-			return Some(span);
+			return std::ops::ControlFlow::Break(Some(span));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	None
 }
@@ -120,183 +127,187 @@ pub fn resolve_block_edits<'e>(
 	let lines: Vec<&str> = text.split('\n').collect();
 	let mut resolved = Vec::new();
 	let mut synth_index = 0;
-	for edit in edits {
-		let Edit::Block { anchor, payloads, mode, register, line_num, .. } = edit else {
-			resolved.push(edit.clone());
-			continue;
-		};
-		let (message_op, result_op) = block_mode(*mode);
-		let Some(span) = native_block_resolver(path, text, anchor.line) else {
-			if matches!(mode, Some(BlockMode::InsertAfter | BlockMode::PasteAfter)) {
-				let is_closer = lines
-					.get((anchor.line.saturating_sub(1)) as usize)
-					.is_some_and(|line| is_structural_closer(line));
-				if *mode == Some(BlockMode::PasteAfter) {
-					on_warning(if is_closer {
-						paste_after_block_closer_lowered_warning(anchor.line)
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(edits).try_for_each(|edit| {
+			let Edit::Block { anchor, payloads, mode, register, line_num, .. } = edit else {
+				resolved.push(edit.clone());
+				return std::ops::ControlFlow::Continue(());
+			};
+			let (message_op, result_op) = block_mode(*mode);
+			let Some(span) = native_block_resolver(path, text, anchor.line) else {
+				if matches!(mode, Some(BlockMode::InsertAfter | BlockMode::PasteAfter)) {
+					let is_closer = lines
+						.get((anchor.line.saturating_sub(1)) as usize)
+						.is_some_and(|line| is_structural_closer(line));
+					if *mode == Some(BlockMode::PasteAfter) {
+						on_warning(if is_closer {
+							paste_after_block_closer_lowered_warning(anchor.line)
+						} else {
+							paste_after_block_unresolved_lowered_warning(anchor.line)
+						});
+						resolved.push(Edit::Paste {
+							at:          PasteTarget::Gap { cursor: Cursor::AfterAnchor(*anchor) },
+							register:    register.clone(),
+							line_num:    *line_num,
+							index:       synth_index,
+							block_start: None,
+						});
+						synth_index += 1;
 					} else {
-						paste_after_block_unresolved_lowered_warning(anchor.line)
-					});
+						on_warning(if is_closer {
+							insert_after_block_closer_lowered_warning(anchor.line)
+						} else {
+							insert_after_block_unresolved_lowered_warning(anchor.line)
+						});
+						IntoIterator::into_iter(payloads).for_each(|payload| {
+							resolved.push(Edit::Insert {
+								cursor:      Cursor::AfterAnchor(*anchor),
+								text:        payload.clone(),
+								line_num:    *line_num,
+								index:       synth_index,
+								replacement: false,
+								block_start: None,
+							});
+							synth_index += 1;
+						});
+					}
+					return std::ops::ControlFlow::Continue(());
+				}
+				if on_unresolved == Unresolved::Drop {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let next = lines
+					.get((anchor.line.saturating_sub(1)) as usize)
+					.is_some_and(|line| line.trim().is_empty())
+					.then(|| find_next_block(anchor.line, &lines, path, text))
+					.flatten();
+				let enclosing = next
+					.is_none()
+					.then(|| find_enclosing_block(anchor.line, &lines, path, text))
+					.flatten();
+				let suggestions =
+					BlockDiagnosticSuggestions { next_block: next, enclosing_block: enclosing };
+				let range_op = if message_op == BlockOp::Cut {
+					AbsoluteRangeOp::Cut
+				} else {
+					AbsoluteRangeOp::Replace
+				};
+				return std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+					"line {line_num}: {}",
+					block_unresolved_message(
+						anchor.line,
+						range_op,
+						Some(&lines),
+						&suggestions,
+						register.as_deref(),
+						block_coverage(path),
+					)
+				))));
+			};
+			if span.start == span.end {
+				if on_unresolved == Unresolved::Drop {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let enclosing = find_enclosing_block(anchor.line, &lines, path, text);
+				return std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+					"line {line_num}: {}",
+					block_single_line_message(anchor.line, message_op, enclosing)
+				))));
+			}
+			on_resolved(BlockResolution {
+				anchor_line: anchor.line,
+				start:       span.start,
+				end:         span.end,
+				op:          result_op,
+			});
+			match mode {
+				Some(BlockMode::PasteAfter) => {
 					resolved.push(Edit::Paste {
-						at:          PasteTarget::Gap { cursor: Cursor::AfterAnchor(*anchor) },
+						at:          PasteTarget::Gap {
+							cursor: Cursor::AfterAnchor(Anchor { line: span.end }),
+						},
+						register:    register.clone(),
+						line_num:    *line_num,
+						index:       synth_index,
+						block_start: Some(span.start),
+					});
+					synth_index += 1;
+				},
+				Some(BlockMode::Cut) => {
+					resolved.push(Edit::Cut {
+						range:    ParsedRange {
+							start: Anchor { line: span.start },
+							end:   Anchor { line: span.end },
+						},
+						register: register.clone(),
+						line_num: *line_num,
+						index:    synth_index,
+					});
+					synth_index += 1;
+					(span.start..=span.end).for_each(|line| {
+						resolved.push(Edit::Delete {
+							anchor:        Anchor { line },
+							line_num:      *line_num,
+							index:         synth_index,
+							old_assertion: None,
+						});
+						synth_index += 1;
+					});
+				},
+				Some(BlockMode::InsertAfter) => {
+					IntoIterator::into_iter(payloads).for_each(|payload| {
+						resolved.push(Edit::Insert {
+							cursor:      Cursor::AfterAnchor(Anchor { line: span.end }),
+							text:        payload.clone(),
+							line_num:    *line_num,
+							index:       synth_index,
+							replacement: false,
+							block_start: Some(span.start),
+						});
+						synth_index += 1;
+					});
+				},
+				None if register.is_some() => {
+					resolved.push(Edit::Paste {
+						at:          PasteTarget::Span {
+							range: ParsedRange {
+								start: Anchor { line: span.start },
+								end:   Anchor { line: span.end },
+							},
+						},
 						register:    register.clone(),
 						line_num:    *line_num,
 						index:       synth_index,
 						block_start: None,
 					});
 					synth_index += 1;
-				} else {
-					on_warning(if is_closer {
-						insert_after_block_closer_lowered_warning(anchor.line)
-					} else {
-						insert_after_block_unresolved_lowered_warning(anchor.line)
-					});
-					for payload in payloads {
+				},
+				None => {
+					IntoIterator::into_iter(payloads).for_each(|payload| {
 						resolved.push(Edit::Insert {
-							cursor:      Cursor::AfterAnchor(*anchor),
+							cursor:      Cursor::BeforeAnchor(Anchor { line: span.start }),
 							text:        payload.clone(),
 							line_num:    *line_num,
 							index:       synth_index,
-							replacement: false,
+							replacement: true,
 							block_start: None,
 						});
 						synth_index += 1;
-					}
-				}
-				continue;
+					});
+					(span.start..=span.end).for_each(|line| {
+						resolved.push(Edit::Delete {
+							anchor:        Anchor { line },
+							line_num:      *line_num,
+							index:         synth_index,
+							old_assertion: None,
+						});
+						synth_index += 1;
+					});
+				},
 			}
-			if on_unresolved == Unresolved::Drop {
-				continue;
-			}
-			let next = lines
-				.get((anchor.line.saturating_sub(1)) as usize)
-				.is_some_and(|line| line.trim().is_empty())
-				.then(|| find_next_block(anchor.line, &lines, path, text))
-				.flatten();
-			let enclosing = next
-				.is_none()
-				.then(|| find_enclosing_block(anchor.line, &lines, path, text))
-				.flatten();
-			let suggestions =
-				BlockDiagnosticSuggestions { next_block: next, enclosing_block: enclosing };
-			let range_op = if message_op == BlockOp::Cut {
-				AbsoluteRangeOp::Cut
-			} else {
-				AbsoluteRangeOp::Replace
-			};
-			return Err(EditError::apply(format!(
-				"line {line_num}: {}",
-				block_unresolved_message(
-					anchor.line,
-					range_op,
-					Some(&lines),
-					&suggestions,
-					register.as_deref(),
-					block_coverage(path),
-				)
-			)));
-		};
-		if span.start == span.end {
-			if on_unresolved == Unresolved::Drop {
-				continue;
-			}
-			let enclosing = find_enclosing_block(anchor.line, &lines, path, text);
-			return Err(EditError::apply(format!(
-				"line {line_num}: {}",
-				block_single_line_message(anchor.line, message_op, enclosing)
-			)));
-		}
-		on_resolved(BlockResolution {
-			anchor_line: anchor.line,
-			start:       span.start,
-			end:         span.end,
-			op:          result_op,
-		});
-		match mode {
-			Some(BlockMode::PasteAfter) => {
-				resolved.push(Edit::Paste {
-					at:          PasteTarget::Gap {
-						cursor: Cursor::AfterAnchor(Anchor { line: span.end }),
-					},
-					register:    register.clone(),
-					line_num:    *line_num,
-					index:       synth_index,
-					block_start: Some(span.start),
-				});
-				synth_index += 1;
-			},
-			Some(BlockMode::Cut) => {
-				resolved.push(Edit::Cut {
-					range:    ParsedRange {
-						start: Anchor { line: span.start },
-						end:   Anchor { line: span.end },
-					},
-					register: register.clone(),
-					line_num: *line_num,
-					index:    synth_index,
-				});
-				synth_index += 1;
-				for line in span.start..=span.end {
-					resolved.push(Edit::Delete {
-						anchor:        Anchor { line },
-						line_num:      *line_num,
-						index:         synth_index,
-						old_assertion: None,
-					});
-					synth_index += 1;
-				}
-			},
-			Some(BlockMode::InsertAfter) => {
-				for payload in payloads {
-					resolved.push(Edit::Insert {
-						cursor:      Cursor::AfterAnchor(Anchor { line: span.end }),
-						text:        payload.clone(),
-						line_num:    *line_num,
-						index:       synth_index,
-						replacement: false,
-						block_start: Some(span.start),
-					});
-					synth_index += 1;
-				}
-			},
-			None if register.is_some() => {
-				resolved.push(Edit::Paste {
-					at:          PasteTarget::Span {
-						range: ParsedRange {
-							start: Anchor { line: span.start },
-							end:   Anchor { line: span.end },
-						},
-					},
-					register:    register.clone(),
-					line_num:    *line_num,
-					index:       synth_index,
-					block_start: None,
-				});
-				synth_index += 1;
-			},
-			None => {
-				for payload in payloads {
-					resolved.push(Edit::Insert {
-						cursor:      Cursor::BeforeAnchor(Anchor { line: span.start }),
-						text:        payload.clone(),
-						line_num:    *line_num,
-						index:       synth_index,
-						replacement: true,
-						block_start: None,
-					});
-					synth_index += 1;
-				}
-				for line in span.start..=span.end {
-					resolved.push(Edit::Delete {
-						anchor:        Anchor { line },
-						line_num:      *line_num,
-						index:         synth_index,
-						old_assertion: None,
-					});
-					synth_index += 1;
-				}
-			},
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(Cow::Owned(resolved))
 }

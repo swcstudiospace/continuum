@@ -187,15 +187,15 @@ pub fn encode_segment(name: &OsStr) -> Cow<'_, OsStr> {
 	}
 	let mut out = OsString::with_capacity(bytes.len() + 8);
 	let mut start = 0;
-	for (i, &byte) in bytes.iter().enumerate() {
+	bytes.iter().enumerate().for_each(|(i, &byte)| {
 		if !needs_escape(byte) {
-			continue;
+			return;
 		}
 		out.push(subslice(name, start, i));
 		let escape = [b'%', HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 0xf)]];
 		out.push(std::str::from_utf8(&escape).unwrap_or_default());
 		start = i + 1;
-	}
+	});
 	out.push(subslice(name, start, bytes.len()));
 	Cow::Owned(out)
 }
@@ -209,7 +209,10 @@ pub fn decode_segment(segment: &OsStr) -> Cow<'_, OsStr> {
 	}
 	let mut out = Vec::with_capacity(bytes.len());
 	let mut i = 0;
-	while i < bytes.len() {
+	omp_continuum::unfold(|| {
+		if i >= bytes.len() {
+			return Some(());
+		}
 		if bytes[i] == b'%'
 			&& let (Some(high), Some(low)) = (
 				bytes.get(i + 1).copied().and_then(hex_value),
@@ -221,7 +224,8 @@ pub fn decode_segment(segment: &OsStr) -> Cow<'_, OsStr> {
 			out.push(bytes[i]);
 			i += 1;
 		}
-	}
+		None
+	});
 	Cow::Owned(os_from_bytes(out))
 }
 
@@ -277,7 +281,7 @@ pub fn join_path(base: &Path, rel: &Path) -> PathBuf {
 		return out.into();
 	}
 	let mut spelled = OsString::with_capacity(rel.as_os_str().len());
-	for component in rel.components() {
+	IntoIterator::into_iter(rel.components()).for_each(|component| {
 		if !spelled.is_empty() {
 			spelled.push("/");
 		}
@@ -285,7 +289,7 @@ pub fn join_path(base: &Path, rel: &Path) -> PathBuf {
 			Component::Normal(name) => spelled.push(encode_segment(name)),
 			other => spelled.push(other.as_os_str()),
 		}
-	}
+	});
 	if ends_with_separator(rel) && !spelled.is_empty() {
 		spelled.push("/");
 	}
@@ -349,9 +353,13 @@ pub fn parent_path(path: &Path) -> Option<&Path> {
 	};
 	let bytes = path.as_os_str().as_encoded_bytes();
 	let mut end = bytes.len();
-	while end > root && bytes[end - 1] == b'/' {
+	omp_continuum::unfold(|| {
+		if !(end > root && bytes[end - 1] == b'/') {
+			return Some(());
+		}
 		end -= 1;
-	}
+		None
+	});
 	if end == root {
 		return None;
 	}
@@ -359,9 +367,13 @@ pub fn parent_path(path: &Path) -> Option<&Path> {
 		return Some(subpath(path, root));
 	};
 	let mut parent_end = root + slash;
-	while parent_end > root && bytes[parent_end - 1] == b'/' {
+	omp_continuum::unfold(|| {
+		if !(parent_end > root && bytes[parent_end - 1] == b'/') {
+			return Some(());
+		}
 		parent_end -= 1;
-	}
+		None
+	});
 	Some(subpath(path, parent_end))
 }
 
@@ -442,12 +454,12 @@ pub fn relative_path(path: &Path, base: &Path) -> Option<PathBuf> {
 				.iter()
 				.map(|_| OsStr::new(".."))
 				.chain(path_segments[common..].iter().copied());
-			for part in parts {
+			IntoIterator::into_iter(parts).for_each(|part| {
 				if !out.is_empty() {
 					out.push("/");
 				}
 				out.push(part);
-			}
+			});
 			if out.is_empty() {
 				out.push(".");
 			}
@@ -465,7 +477,7 @@ pub fn relative_path(path: &Path, base: &Path) -> Option<PathBuf> {
 pub fn normalize_lexically(path: &Path) -> PathBuf {
 	if let Some(root) = url_root_len(path) {
 		let mut segments: Vec<&OsStr> = Vec::new();
-		for seg in url_segments(path, root) {
+		IntoIterator::into_iter(url_segments(path, root)).for_each(|seg| {
 			match seg.as_encoded_bytes() {
 				b"." => {},
 				b".." => {
@@ -473,37 +485,35 @@ pub fn normalize_lexically(path: &Path) -> PathBuf {
 				},
 				_ => segments.push(seg),
 			}
-		}
+		});
 		let mut out = OsString::from(subpath(path, root).as_os_str());
-		for (i, seg) in segments.iter().enumerate() {
+		segments.iter().enumerate().for_each(|(i, seg)| {
 			if i > 0 {
 				out.push("/");
 			}
 			out.push(seg);
-		}
+		});
 		return out.into();
 	}
 
 	let mut out = PathBuf::new();
 	let mut normal_depth = 0usize;
-	for component in path.components() {
-		match component {
-			Component::Prefix(_) | Component::RootDir => out.push(component.as_os_str()),
-			Component::CurDir => {},
-			Component::ParentDir => {
-				if normal_depth > 0 {
-					out.pop();
-					normal_depth -= 1;
-				} else if !out.has_root() {
-					out.push("..");
-				}
-			},
-			Component::Normal(name) => {
-				out.push(name);
-				normal_depth += 1;
-			},
-		}
-	}
+	IntoIterator::into_iter(path.components()).for_each(|component| match component {
+		Component::Prefix(_) | Component::RootDir => out.push(component.as_os_str()),
+		Component::CurDir => {},
+		Component::ParentDir => {
+			if normal_depth > 0 {
+				out.pop();
+				normal_depth -= 1;
+			} else if !out.has_root() {
+				out.push("..");
+			}
+		},
+		Component::Normal(name) => {
+			out.push(name);
+			normal_depth += 1;
+		},
+	});
 	if out.is_empty() {
 		out.push(".");
 	}
@@ -525,21 +535,21 @@ pub(crate) fn parts(path: &Path) -> Vec<Part> {
 	let mut out = Vec::new();
 	if let Some(root) = url_root_len(path) {
 		out.push(Part::Root(subpath(path, root).to_path_buf()));
-		for seg in url_segments(path, root) {
+		IntoIterator::into_iter(url_segments(path, root)).for_each(|seg| {
 			out.push(match seg.as_encoded_bytes() {
 				b"." => Part::Cur,
 				b".." => Part::Parent,
 				_ => Part::Normal(seg.to_os_string()),
 			});
-		}
+		});
 		return out;
 	}
 	let mut root: Option<PathBuf> = None;
-	for component in path.components() {
+	IntoIterator::into_iter(path.components()).for_each(|component| {
 		match component {
 			Component::Prefix(_) | Component::RootDir => {
 				root.get_or_insert_default().push(component.as_os_str());
-				continue;
+				return;
 			},
 			_ => {},
 		}
@@ -550,9 +560,9 @@ pub(crate) fn parts(path: &Path) -> Vec<Part> {
 			Component::CurDir => Part::Cur,
 			Component::ParentDir => Part::Parent,
 			Component::Normal(name) => Part::Normal(name.to_os_string()),
-			Component::Prefix(_) | Component::RootDir => continue,
+			Component::Prefix(_) | Component::RootDir => return,
 		});
-	}
+	});
 	if let Some(root) = root {
 		out.push(Part::Root(root));
 	}
@@ -585,18 +595,18 @@ impl PathBuilder {
 	pub(crate) fn to_path(&self) -> PathBuf {
 		if self.url {
 			let mut out = self.root.clone().map_or_default(PathBuf::into_os_string);
-			for (i, seg) in self.segments.iter().enumerate() {
+			self.segments.iter().enumerate().for_each(|(i, seg)| {
 				if i > 0 {
 					out.push("/");
 				}
 				out.push(seg);
-			}
+			});
 			return out.into();
 		}
 		let mut out = self.root.clone().unwrap_or_default();
-		for seg in &self.segments {
+		IntoIterator::into_iter(&self.segments).for_each(|seg| {
 			out.push(seg);
-		}
+		});
 		out
 	}
 }

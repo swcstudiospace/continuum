@@ -36,12 +36,12 @@ pub fn engine_for(
 /// keep `\r` via `split('\n')`.
 pub(crate) fn added_lines<'a>(rows: impl Iterator<Item = &'a str>) -> Option<String> {
 	let mut out = None::<String>;
-	for line in rows {
+	IntoIterator::into_iter(rows).for_each(|line| {
 		let Some(added) = line.strip_prefix('+') else {
-			continue;
+			return;
 		};
 		if line.starts_with("+++ ") {
-			continue;
+			return;
 		}
 		match &mut out {
 			Some(out) => {
@@ -50,6 +50,6 @@ pub(crate) fn added_lines<'a>(rows: impl Iterator<Item = &'a str>) -> Option<Str
 			},
 			None => out = Some(added.to_owned()),
 		}
-	}
+	});
 	out
 }

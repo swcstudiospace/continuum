@@ -133,18 +133,26 @@ fn referenced_entities(entity: &Value) -> Vec<String> {
 	let Some(claims) = entity.get("claims").and_then(Value::as_object) else {
 		return ids;
 	};
-	for claims in claims.values() {
-		for claim in claims.as_array().into_iter().flatten() {
+	if claims.values().try_for_each(|claims| {
+		if IntoIterator::into_iter(claims.as_array().into_iter().flatten()).try_for_each(|claim| {
 			let Some(id) = wikibase_id(claim) else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			if !ids.iter().any(|seen| seen.as_str() == id) {
 				ids.push(id.to_owned());
 			}
 			if ids.len() == RESOLVED_ENTITIES {
-				return ids;
+				return std::ops::ControlFlow::Break(());
 			}
+			std::ops::ControlFlow::Continue(())
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return std::ops::ControlFlow::Break(());
 		}
+		std::ops::ControlFlow::Continue(())
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return ids;
 	}
 	ids
 }
@@ -241,11 +249,11 @@ fn render(qid: &str, entity: &Value, labels: &HashMap<String, String>) -> String
 	{
 		md.push_str("## Properties\n\n");
 		let mut lines = Vec::new();
-		for (property, claims) in claims {
+		IntoIterator::into_iter(claims).for_each(|(property, claims)| {
 			let mut values: Vec<String> = Vec::new();
-			for claim in claims.as_array().into_iter().flatten() {
+			IntoIterator::into_iter(claims.as_array().into_iter().flatten()).for_each(|claim| {
 				if claim.get("rank").and_then(Value::as_str) == Some("deprecated") {
-					continue;
+					return;
 				}
 				if let Some(value) = claim_value(claim, labels)
 					&& !value.is_empty()
@@ -253,9 +261,9 @@ fn render(qid: &str, entity: &Value, labels: &HashMap<String, String>) -> String
 				{
 					values.push(value);
 				}
-			}
+			});
 			if values.is_empty() {
-				continue;
+				return;
 			}
 			let shown = values
 				.iter()
@@ -269,7 +277,7 @@ fn render(qid: &str, entity: &Value, labels: &HashMap<String, String>) -> String
 				Default::default()
 			};
 			lines.push(format!("- **{}:** {shown}{overflow}", prop_label(property)));
-		}
+		});
 		lines.sort_by(|a, b| match (known(a), known(b)) {
 			(true, false) => Ordering::Less,
 			(false, true) => Ordering::Greater,

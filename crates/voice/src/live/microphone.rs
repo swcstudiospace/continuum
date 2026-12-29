@@ -193,7 +193,10 @@ impl MicPipeline {
 			self.levels = LevelWindow::default();
 		}
 		let mut offset = 0;
-		while offset < self.processed.len() {
+		omp_continuum::try_unfold(|| -> VoiceResult<std::ops::ControlFlow<_>> {
+			if offset >= self.processed.len() {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let take = (MIC_FRAME_SAMPLES - self.frame.len()).min(self.processed.len() - offset);
 			self
 				.frame
@@ -211,7 +214,8 @@ impl MicPipeline {
 				send(&self.encoded[..length]);
 				self.frame.clear();
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		self.stats.echo_return_loss_enhancement_db = self.processor.echo_return_loss_enhancement_db();
 		Ok(())
 	}
@@ -277,7 +281,10 @@ impl<S: MicSink> MicWorker<S> {
 	fn run(mut self, stop: &AtomicBool) {
 		let mut last_capture: Option<Instant> = None;
 		let mut seen_dropped = self.capture_dropped.load(Ordering::Relaxed);
-		while !stop.load(Ordering::Acquire) {
+		let _ = omp_continuum::unfold(|| {
+			if stop.load(Ordering::Acquire) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let pipeline = &mut self.pipeline;
 			self.reference.drain(|samples| pipeline.render(samples));
 			let mut failure = None;
@@ -304,13 +311,14 @@ impl<S: MicSink> MicWorker<S> {
 			self.sink.stats(self.pipeline.stats());
 			if let Some(error) = failure {
 				self.sink.failed(error);
-				return;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			if received == Err(SampleWait::Closed) {
 				self.sink.ended();
-				return;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
-		}
+			None
+		});
 	}
 }
 

@@ -119,28 +119,43 @@ impl Q8 {
 		// Lane-wise accumulators keep the reduction order fixed per lane, so
 		// the compiler vectorizes without reassociating float adds.
 		let mut acc = [0f32; 8];
-		for ((q, x), &scale) in quants.iter().zip(xs).zip(scales) {
-			let mut block = [0f32; 8];
-			for (qc, xc) in q.as_chunks::<8>().0.iter().zip(x.as_chunks::<8>().0) {
-				for k in 0..8 {
-					block[k] += f32::from(qc[k]) * xc[k];
-				}
-			}
-			for k in 0..8 {
-				acc[k] += scale * block[k];
-			}
-		}
+		quants
+			.iter()
+			.zip(xs)
+			.zip(scales)
+			.for_each(|((q, x), &scale)| {
+				let mut block = [0f32; 8];
+				q.as_chunks::<8>()
+					.0
+					.iter()
+					.zip(x.as_chunks::<8>().0)
+					.for_each(|(qc, xc)| {
+						(0..8).for_each(|k| {
+							block[k] += f32::from(qc[k]) * xc[k];
+						});
+					});
+				(0..8).for_each(|k| {
+					acc[k] += scale * block[k];
+				});
+			});
 		acc.iter().sum()
 	}
 
 	fn dequantize_row(&self, j: usize, out: &mut [f32]) {
 		let per = self.blocks_per_row();
-		for (b, chunk) in out.as_chunks_mut::<BLOCK>().0.iter_mut().enumerate() {
-			let scale = self.scales[j * per + b];
-			for (o, &q) in chunk.iter_mut().zip(&self.quants[j * per + b]) {
-				*o = f32::from(q) * scale;
-			}
-		}
+		out.as_chunks_mut::<BLOCK>()
+			.0
+			.iter_mut()
+			.enumerate()
+			.for_each(|(b, chunk)| {
+				let scale = self.scales[j * per + b];
+				chunk
+					.iter_mut()
+					.zip(&self.quants[j * per + b])
+					.for_each(|(o, &q)| {
+						*o = f32::from(q) * scale;
+					});
+			});
 	}
 }
 
@@ -152,11 +167,15 @@ impl Q8 {
 )]
 fn dot_f32(a: &[f32], b: &[f32]) -> f32 {
 	let mut acc = [0f32; 8];
-	for (x, y) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0) {
-		for k in 0..8 {
-			acc[k] += x[k] * y[k];
-		}
-	}
+	a.as_chunks::<8>()
+		.0
+		.iter()
+		.zip(b.as_chunks::<8>().0)
+		.for_each(|(x, y)| {
+			(0..8).for_each(|k| {
+				acc[k] += x[k] * y[k];
+			});
+		});
 	acc.iter().sum()
 }
 
@@ -173,13 +192,13 @@ fn dot4(a: &[f32], b: [&[f32]; 4]) -> [f32; 4] {
 	let b = b.map(|row| row.as_chunks::<8>().0);
 	assert!(b.iter().all(|row| row.len() == a.len()));
 	let mut acc = [[0f32; 8]; 4];
-	for (i, x) in a.iter().enumerate() {
-		for (acc, row) in acc.iter_mut().zip(&b) {
-			for k in 0..8 {
+	a.iter().enumerate().for_each(|(i, x)| {
+		acc.iter_mut().zip(&b).for_each(|(acc, row)| {
+			(0..8).for_each(|k| {
 				acc[k] += x[k] * row[i][k];
-			}
-		}
-	}
+			});
+		});
+	});
 	acc.map(|lanes| lane_sum(&lanes))
 }
 
@@ -213,16 +232,20 @@ fn row_times(
 	let weights = &mut scratch[..cols];
 	w.dequantize_row(j, weights);
 	let mut l = 0;
-	while l + 4 <= n {
-		let values = kernel::dot4(isa, weights, [token(l), token(l + 1), token(l + 2), token(l + 3)]);
-		for (t, value) in values.into_iter().enumerate() {
-			emit(l + t, value);
+	omp_continuum::unfold(|| {
+		if l + 4 > n {
+			return Some(());
 		}
+		let values = kernel::dot4(isa, weights, [token(l), token(l + 1), token(l + 2), token(l + 3)]);
+		values.into_iter().enumerate().for_each(|(t, value)| {
+			emit(l + t, value);
+		});
 		l += 4;
-	}
-	for l in l..n {
+		None
+	});
+	(l..n).for_each(|l| {
 		emit(l, kernel::dot_f32(isa, weights, token(l)));
-	}
+	});
 }
 
 /// Contiguous share `tid` of `0..total` split `threads` ways.
@@ -255,7 +278,10 @@ impl Barrier {
 			return;
 		}
 		let mut spins = 0u32;
-		while self.generation.load(Ordering::Acquire) == generation {
+		omp_continuum::unfold(|| {
+			if self.generation.load(Ordering::Acquire) != generation {
+				return Some(());
+			}
 			if spins < 1 << 14 {
 				spins += 1;
 				std::hint::spin_loop();
@@ -263,7 +289,8 @@ impl Barrier {
 				// A preempted worker: stop burning its core.
 				std::thread::yield_now();
 			}
-		}
+			None
+		});
 	}
 }
 
@@ -352,9 +379,9 @@ pub struct CpuLlama {
 fn rms_norm(x: &[f32], weight: &[f32], eps: f32, out: &mut [f32]) {
 	let mean = x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32;
 	let inv = 1.0 / (mean + eps).sqrt();
-	for ((d, &v), &w) in out.iter_mut().zip(x).zip(weight) {
+	out.iter_mut().zip(x).zip(weight).for_each(|((d, &v), &w)| {
 		*d = v * inv * w;
-	}
+	});
 }
 
 /// Non-interleaved `RoPE` (`x·cos + rotate_half(x)·sin`) on every head of one
@@ -365,14 +392,14 @@ fn rms_norm(x: &[f32], weight: &[f32], eps: f32, out: &mut [f32]) {
 )]
 fn rope(x: &mut [f32], head_dim: usize, cos: &[f32], sin: &[f32]) {
 	let half = head_dim / 2;
-	for head in x.chunks_mut(head_dim) {
+	x.chunks_mut(head_dim).for_each(|head| {
 		let (a, b) = head.split_at_mut(half);
-		for i in 0..half {
+		(0..half).for_each(|i| {
 			let (x1, x2) = (a[i], b[i]);
 			a[i] = x1 * cos[i] - x2 * sin[i];
 			b[i] = x1 * sin[i] + x2 * cos[i];
-		}
-	}
+		});
+	});
 }
 
 /// Dimensions of one forward pass.
@@ -418,7 +445,7 @@ impl CpuLlama {
 		let c = &config;
 		let embed = Q8::new(&weights.embedding()?);
 		let mut layers = Vec::with_capacity(c.num_hidden_layers);
-		for i in 0..c.num_hidden_layers {
+		(0..c.num_hidden_layers).try_for_each(|i| -> anyhow::Result<()> {
 			let (attn_norm, mlp_norm) = weights.norms(i)?;
 			let mut project = |parts: &[Proj]| weights.stacked(i, parts).map(|m| Q8::new(&m));
 			layers.push(Layer {
@@ -430,7 +457,8 @@ impl CpuLlama {
 				up: project(&[Proj::Up])?,
 				down: project(&[Proj::Down])?,
 			});
-		}
+			Ok(())
+		})?;
 		let norm = weights.output_norm()?;
 		let (cos, sin) = c.rope_tables();
 		// Batch-1 mat-vecs saturate memory bandwidth well before all cores,
@@ -467,10 +495,13 @@ impl CpuLlama {
 		let threads = self.threads;
 
 		let mut x = vec![0f32; n * hidden];
-		for (row, &token) in x.chunks_mut(hidden).zip(tokens) {
-			anyhow::ensure!((token as usize) < vocab, "token {token} out of range");
-			self.weights.embed.dequantize_row(token as usize, row);
-		}
+		x.chunks_mut(hidden)
+			.zip(tokens)
+			.try_for_each(|(row, &token)| -> anyhow::Result<()> {
+				anyhow::ensure!((token as usize) < vocab, "token {token} out of range");
+				self.weights.embed.dequantize_row(token as usize, row);
+				Ok(())
+			})?;
 		let mut h = vec![0f32; n * hidden];
 		let mut qkv = vec![0f32; n * (hidden + 2 * kv_width)];
 		let mut attended = vec![0f32; n * hidden];
@@ -478,9 +509,13 @@ impl CpuLlama {
 		let mut act = vec![0f32; n * inter];
 		let mut logits = vec![0f32; kept * vocab];
 		let mut partial = vec![0f32; threads * kept * 2];
-		for cache in self.keys.iter_mut().chain(self.values.iter_mut()) {
-			cache.resize((pos + n) * kv_width, 0.0);
-		}
+		self
+			.keys
+			.iter_mut()
+			.chain(self.values.iter_mut())
+			.for_each(|cache| {
+				cache.resize((pos + n) * kv_width, 0.0);
+			});
 		let buffers = Buffers {
 			x:        Shared::new(&mut x),
 			h:        Shared::new(&mut h),
@@ -525,16 +560,16 @@ impl Weights {
 
 		// `out[l][j] = w_j · input[l]` for this worker's rows of `w`.
 		let matmul = |w: &Q8, input: &Shared<'_>, out: &Shared<'_>, row: &mut [f32]| {
-			for j in share(w.rows, tid, threads) {
+			IntoIterator::into_iter(share(w.rows, tid, threads)).for_each(|j| {
 				row_times(isa, w, j, input, n, row, |l, value| {
 					// SAFETY: element (l, j) belongs to this worker's rows.
 					unsafe { out.set(l * w.rows + j, value) }
 				});
-			}
+			});
 		};
 
-		for (index, layer) in self.layers.iter().enumerate() {
-			for l in my_tokens.clone() {
+		self.layers.iter().enumerate().for_each(|(index, layer)| {
+			IntoIterator::into_iter(my_tokens.clone()).for_each(|l| {
 				// SAFETY: token rows are this worker's in this step.
 				unsafe {
 					rms_norm(
@@ -544,11 +579,11 @@ impl Weights {
 						b.h.get_mut(l * hidden..(l + 1) * hidden),
 					);
 				};
-			}
+			});
 			barrier.wait();
 			matmul(&layer.qkv, &b.h, &b.qkv, &mut row);
 			barrier.wait();
-			for l in my_tokens.clone() {
+			IntoIterator::into_iter(my_tokens.clone()).for_each(|l| {
 				let at = (pos + l) * half;
 				// SAFETY: token rows are this worker's in this step, and so are
 				// the KV positions they fill.
@@ -565,10 +600,10 @@ impl Weights {
 				rope(k, head_dim, &self.cos[at..at + half], &self.sin[at..at + half]);
 				keys.copy_from_slice(k);
 				values.copy_from_slice(v);
-			}
+			});
 			barrier.wait();
 			let mut scores = Vec::new();
-			for slot in share(n * heads, tid, threads) {
+			IntoIterator::into_iter(share(n * heads, tid, threads)).for_each(|slot| {
 				let (l, head) = (slot / heads, slot % heads);
 				let visible = pos + l + 1;
 				let offset = (head / group) * head_dim;
@@ -591,74 +626,79 @@ impl Weights {
 				);
 				let max = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
 				let mut sum = 0f32;
-				for s in &mut scores {
+				IntoIterator::into_iter(&mut scores).for_each(|s| {
 					*s = (*s - max).exp();
 					sum += *s;
-				}
+				});
 				out.fill(0.0);
 				#[allow(
 					clippy::suboptimal_flops,
 					reason = "mul_add is a libm call without target FMA (x86-64-v2 builds)"
 				)]
-				for (&p, v) in scores.iter().zip(values.chunks_exact(kv_width)) {
-					let w = p / sum;
-					for (o, &vv) in out.iter_mut().zip(&v[offset..offset + head_dim]) {
-						*o += w * vv;
-					}
-				}
-			}
+				scores
+					.iter()
+					.zip(values.chunks_exact(kv_width))
+					.for_each(|(&p, v)| {
+						let w = p / sum;
+						out.iter_mut()
+							.zip(&v[offset..offset + head_dim])
+							.for_each(|(o, &vv)| {
+								*o += w * vv;
+							});
+					});
+			});
 			barrier.wait();
 			matmul(&layer.out, &b.attended, &b.proj, &mut row);
 			barrier.wait();
-			for l in my_tokens.clone() {
+			IntoIterator::into_iter(my_tokens.clone()).for_each(|l| {
 				let token = l * hidden..(l + 1) * hidden;
 				// SAFETY: token rows are this worker's in this step.
 				let (x, proj, h) = unsafe {
 					(b.x.get_mut(token.clone()), b.proj.get(token.clone()), b.h.get_mut(token))
 				};
-				for (a, p) in x.iter_mut().zip(proj) {
+				x.iter_mut().zip(proj).for_each(|(a, p)| {
 					*a += p;
-				}
+				});
 				rms_norm(x, &layer.mlp_norm, eps, h);
-			}
+			});
 			barrier.wait();
 			// SwiGLU with gate and up rows side by side, so each worker
 			// finishes its activations without another step.
 			let (gate_row, up_row) = row.split_at_mut(hidden);
-			for i in share(inter, tid, threads) {
+			IntoIterator::into_iter(share(inter, tid, threads)).for_each(|i| {
 				row_times(isa, &layer.gate, i, &b.h, n, gate_row, |l, value| gates[l] = value);
 				row_times(isa, &layer.up, i, &b.h, n, up_row, |l, u| {
 					let g = gates[l];
 					// SAFETY: activation (l, i) belongs to this worker's rows.
 					unsafe { b.act.set(l * inter + i, g / (1.0 + (-g).exp()) * u) };
 				});
-			}
+			});
 			barrier.wait();
 			matmul(&layer.down, &b.act, &b.proj, &mut row);
 			barrier.wait();
-			for l in my_tokens.clone() {
+			IntoIterator::into_iter(my_tokens.clone()).for_each(|l| {
 				let token = l * hidden..(l + 1) * hidden;
 				// SAFETY: token rows are this worker's in this step (and in the
 				// next layer's first step, so no barrier is needed here).
 				let (x, proj) = unsafe { (b.x.get_mut(token.clone()), b.proj.get(token)) };
-				for (a, p) in x.iter_mut().zip(proj) {
+				x.iter_mut().zip(proj).for_each(|(a, p)| {
 					*a += p;
-				}
-			}
-		}
+				});
+			});
+		});
 
 		let kept = n - keep_from;
-		for l in my_tokens.filter(|&l| l >= keep_from) {
+		IntoIterator::into_iter(my_tokens.filter(|&l| l >= keep_from)).for_each(|l| {
 			let (src, dst) =
 				(l * hidden..(l + 1) * hidden, (l - keep_from) * hidden..(l - keep_from + 1) * hidden);
 			// SAFETY: token rows are this worker's in this step; `h` rows of
 			// kept tokens are rewritten by their own worker.
 			unsafe { rms_norm(b.x.get(src), &self.norm, eps, b.h.get_mut(dst)) };
-		}
+		});
 		barrier.wait();
 		// LM head over this worker's vocab rows, with a partial log-sum-exp.
 		let rows = share(vocab, tid, threads);
-		for l in 0..kept {
+		(0..kept).for_each(|l| {
 			// SAFETY: normalized rows were written before the barrier; the
 			// logits slice and partial slot are this worker's.
 			let (h, out, part) = unsafe {
@@ -670,15 +710,15 @@ impl Weights {
 						.get_mut((tid * kept + l) * 2..(tid * kept + l) * 2 + 2),
 				)
 			};
-			for (o, j) in out.iter_mut().zip(rows.clone()) {
+			out.iter_mut().zip(rows.clone()).for_each(|(o, j)| {
 				*o = kernel::q8_dot(isa, &self.embed, j, h);
-			}
+			});
 			let max = out.iter().copied().fold(f32::NEG_INFINITY, f32::max);
 			part[0] = max;
 			part[1] = out.iter().map(|&v| (v - max).exp()).sum();
-		}
+		});
 		barrier.wait();
-		for l in 0..kept {
+		(0..kept).for_each(|l| {
 			// SAFETY: every worker's partials were written before the barrier.
 			let parts = unsafe { b.partial.get(0..threads * kept * 2) };
 			let slots =
@@ -696,10 +736,10 @@ impl Weights {
 				b.logits
 					.get_mut(l * vocab + rows.start..l * vocab + rows.end)
 			};
-			for v in out {
+			IntoIterator::into_iter(out).for_each(|v| {
 				*v -= log_z;
-			}
-		}
+			});
+		});
 	}
 }
 
@@ -718,10 +758,14 @@ impl Decoder for CpuLlama {
 		let width = c.num_key_value_heads * c.head_dim();
 		let at = (self.len - 1) * width..self.len * width;
 		let mut row = Vec::with_capacity(2 * width * self.keys.len());
-		for (keys, values) in self.keys.iter().zip(&self.values) {
-			row.extend_from_slice(&keys[at.clone()]);
-			row.extend_from_slice(&values[at.clone()]);
-		}
+		self
+			.keys
+			.iter()
+			.zip(&self.values)
+			.for_each(|(keys, values)| {
+				row.extend_from_slice(&keys[at.clone()]);
+				row.extend_from_slice(&values[at.clone()]);
+			});
 		Ok(KvRow::Host(row.into()))
 	}
 
@@ -737,17 +781,17 @@ impl Decoder for CpuLlama {
 		let c = &self.weights.config;
 		let width = c.num_key_value_heads * c.head_dim();
 		anyhow::ensure!(row.len() == 2 * width * self.keys.len(), "KV row of another model");
-		for ((keys, values), layer) in self
+		self
 			.keys
 			.iter_mut()
 			.zip(&mut self.values)
 			.zip(row.chunks_exact(2 * width))
-		{
-			keys.resize((at + 1) * width, 0.0);
-			values.resize((at + 1) * width, 0.0);
-			keys[at * width..].copy_from_slice(&layer[..width]);
-			values[at * width..].copy_from_slice(&layer[width..]);
-		}
+			.for_each(|((keys, values), layer)| {
+				keys.resize((at + 1) * width, 0.0);
+				values.resize((at + 1) * width, 0.0);
+				keys[at * width..].copy_from_slice(&layer[..width]);
+				values[at * width..].copy_from_slice(&layer[width..]);
+			});
 		self.len = at + 1;
 		Ok(())
 	}

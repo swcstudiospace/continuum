@@ -106,11 +106,11 @@ impl Cabal {
 			("Homepage", &self.homepage),
 			("Bug Reports", &self.bug_reports),
 		];
-		for (label, value) in lines {
+		IntoIterator::into_iter(lines).for_each(|(label, value)| {
 			if let Some(value) = non_empty(value.as_deref()) {
 				let _ = writeln!(md, "**{label}:** {value}");
 			}
-		}
+		});
 		if let Some(description) = non_empty(self.description.as_deref()) {
 			let _ = write!(md, "\n## Description\n\n{description}\n");
 		}
@@ -124,19 +124,31 @@ impl Cabal {
 fn field(content: &str, name: &str) -> Option<String> {
 	let lower = content.to_ascii_lowercase();
 	let mut offset = 0;
-	while let Some(found) = lower[offset..].find(name) {
-		let start = offset + found;
-		let at_line_start = start == 0 || content.as_bytes()[start - 1] == b'\n';
-		let after = content.get(start + name.len()..)?;
-		if at_line_start && let Some(rest) = after.strip_prefix(':') {
-			let line = rest
-				.trim_start()
-				.split(['\n', '\r'])
-				.next()
-				.unwrap_or_default();
-			return Some(line.trim().to_owned());
-		}
-		offset = start + name.len();
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match lower[offset..].find(name) {
+				Some(found) => {
+					let start = offset + found;
+					let at_line_start = start == 0 || content.as_bytes()[start - 1] == b'\n';
+					let after = content.get(start + name.len()..)?;
+					if at_line_start && let Some(rest) = after.strip_prefix(':') {
+						let line = rest
+							.trim_start()
+							.split(['\n', '\r'])
+							.next()
+							.unwrap_or_default();
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(
+							line.trim().to_owned(),
+						))));
+					}
+					offset = start + name.len();
+					Some(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	None
 }
@@ -148,12 +160,13 @@ fn description(content: &str) -> Option<String> {
 		.iter()
 		.position(|line| line.to_ascii_lowercase().starts_with("description:"))?;
 	let mut chunks = vec![lines[start].get("description:".len()..)?.trim().to_owned()];
-	for line in &lines[start + 1..] {
+	let _ = IntoIterator::into_iter(&lines[start + 1..]).try_for_each(|line| {
 		if !line.starts_with("  ") {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		chunks.push(line.trim().to_owned());
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	let text = chunks.join("\n");
 	let text = text.trim();
 	(!text.is_empty()).then(|| text.to_owned())
@@ -188,11 +201,14 @@ fn version_parts(version: &str) -> (Vec<&str>, Option<Vec<&str>>) {
 /// Compare dot-separated numeric segments; missing or malformed ones count as
 /// 0.
 fn compare_core(a: &[&str], b: &[&str]) -> Ordering {
-	for index in 0..a.len().max(b.len()) {
+	if let std::ops::ControlFlow::Break(value) = (0..a.len().max(b.len())).try_for_each(|index| {
 		let order = compare_digits(digits(a.get(index).copied()), digits(b.get(index).copied()));
 		if order != Ordering::Equal {
-			return order;
+			return std::ops::ControlFlow::Break(order);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ordering::Equal
 }
@@ -204,21 +220,25 @@ fn compare_prerelease(a: Option<&[&str]>, b: Option<&[&str]>) -> Ordering {
 		(None, Some(_)) => Ordering::Greater,
 		(Some(_), None) => Ordering::Less,
 		(Some(a), Some(b)) => {
-			for index in 0..a.len().max(b.len()) {
-				let order = match (a.get(index), b.get(index)) {
-					(Some(left), Some(right)) => match (is_digits(left), is_digits(right)) {
-						(true, true) => compare_digits(left, right),
-						(false, false) => left.cmp(right),
-						(true, false) => Ordering::Less,
-						(false, true) => Ordering::Greater,
-					},
-					(None, Some(_)) => return Ordering::Less,
-					(Some(_), None) => return Ordering::Greater,
-					(None, None) => Ordering::Equal,
-				};
-				if order != Ordering::Equal {
-					return order;
-				}
+			if let std::ops::ControlFlow::Break(value) =
+				(0..a.len().max(b.len())).try_for_each(|index| {
+					let order = match (a.get(index), b.get(index)) {
+						(Some(left), Some(right)) => match (is_digits(left), is_digits(right)) {
+							(true, true) => compare_digits(left, right),
+							(false, false) => left.cmp(right),
+							(true, false) => Ordering::Less,
+							(false, true) => Ordering::Greater,
+						},
+						(None, Some(_)) => return std::ops::ControlFlow::Break(Ordering::Less),
+						(Some(_), None) => return std::ops::ControlFlow::Break(Ordering::Greater),
+						(None, None) => Ordering::Equal,
+					};
+					if order != Ordering::Equal {
+						return std::ops::ControlFlow::Break(order);
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			Ordering::Equal
 		},

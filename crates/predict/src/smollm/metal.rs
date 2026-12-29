@@ -107,7 +107,7 @@ impl MetalLlama {
 		let lookup = embed.dequantize_f16(device)?;
 		let head = QMatMul::from_qtensor(embed)?;
 		let mut layers = Vec::with_capacity(c.num_hidden_layers);
-		for i in 0..c.num_hidden_layers {
+		(0..c.num_hidden_layers).try_for_each(|i| -> anyhow::Result<()> {
 			let (attn_norm, mlp_norm) = weights.norms(i)?;
 			let mut project = |parts: &[Proj]| -> anyhow::Result<QMatMul> {
 				Ok(QMatMul::from_qtensor(upload(weights.stacked(i, parts)?)?)?)
@@ -120,7 +120,8 @@ impl MetalLlama {
 				gate_up:   project(&[Proj::Gate, Proj::Up])?,
 				down:      project(&[Proj::Down])?,
 			});
-		}
+			Ok(())
+		})?;
 		let norm = dense(weights.output_norm()?, &[h])?;
 		let (cos, sin) = c.rope_tables();
 		let half = c.head_dim() / 2;
@@ -165,7 +166,7 @@ impl MetalLlama {
 		// explicit causal mask over [cached | new] (broadcast over heads).
 		let mask = if n > 8 {
 			let mut rows = Vec::with_capacity(n * total);
-			for i in 0..n {
+			(0..n).for_each(|i| {
 				rows.extend((0..total).map(|j| {
 					if j <= pos + i {
 						0.0f32
@@ -173,7 +174,7 @@ impl MetalLlama {
 						f32::NEG_INFINITY
 					}
 				}));
-			}
+			});
 			Some(
 				Tensor::from_vec(rows, (1, 1, n, total), &self.device)?
 					.broadcast_as((1, heads, n, total))?,
@@ -183,73 +184,83 @@ impl MetalLlama {
 		};
 
 		let ids = Tensor::new(tokens, &self.device)?;
-		let mut x = self.embed.index_select(&ids, 0)?.to_dtype(DType::F32)?;
+		let x = self.embed.index_select(&ids, 0)?.to_dtype(DType::F32)?;
 		let eps = c.rms_norm_eps as f32;
 		let hidden = c.hidden_size;
 		let kv_width = kv_heads * head_dim;
 		let mut fresh = Vec::with_capacity(2 * self.layers.len());
-		for (index, layer) in self.layers.iter().enumerate() {
-			let h = rms_norm(&x, &layer.attn_norm, eps)?;
-			let qkv = project(&layer.qkv, &h)?;
-			// `[1, n, heads, head_dim]` views of the fused projection.
-			let split = |start: usize, width: usize, count: usize| -> candle_core::Result<Tensor> {
-				qkv.narrow(1, start, width)?
-					.reshape((1, n, count, head_dim))
-			};
-			let q =
-				candle_nn::rotary_emb::rope_thd(&split(0, hidden, heads)?.contiguous()?, &cos, &sin)?;
-			let k = candle_nn::rotary_emb::rope_thd(
-				&split(hidden, kv_width, kv_heads)?.contiguous()?,
-				&cos,
-				&sin,
-			)?;
-			let v = split(hidden + kv_width, kv_width, kv_heads)?;
-			let (key_cache, value_cache) = (&self.cache.keys[index], &self.cache.values[index]);
-			let (k, v) = (k.transpose(1, 2)?.contiguous()?, v.transpose(1, 2)?.contiguous()?);
-			key_cache.slice_set(&k, 2, pos)?;
-			value_cache.slice_set(&v, 2, pos)?;
-			fresh.push(k);
-			fresh.push(v);
+		let x =
+			self
+				.layers
+				.iter()
+				.enumerate()
+				.try_fold(x, |x, (index, layer)| -> anyhow::Result<_> {
+					let h = rms_norm(&x, &layer.attn_norm, eps)?;
+					let qkv = project(&layer.qkv, &h)?;
+					// `[1, n, heads, head_dim]` views of the fused projection.
+					let split =
+						|start: usize, width: usize, count: usize| -> candle_core::Result<Tensor> {
+							qkv.narrow(1, start, width)?
+								.reshape((1, n, count, head_dim))
+						};
+					let q = candle_nn::rotary_emb::rope_thd(
+						&split(0, hidden, heads)?.contiguous()?,
+						&cos,
+						&sin,
+					)?;
+					let k = candle_nn::rotary_emb::rope_thd(
+						&split(hidden, kv_width, kv_heads)?.contiguous()?,
+						&cos,
+						&sin,
+					)?;
+					let v = split(hidden + kv_width, kv_width, kv_heads)?;
+					let (key_cache, value_cache) = (&self.cache.keys[index], &self.cache.values[index]);
+					let (k, v) = (k.transpose(1, 2)?.contiguous()?, v.transpose(1, 2)?.contiguous()?);
+					key_cache.slice_set(&k, 2, pos)?;
+					value_cache.slice_set(&v, 2, pos)?;
+					fresh.push(k);
+					fresh.push(v);
 
-			let attended = if let Some(mask) = &mask {
-				let keys = key_cache.narrow(2, 0, total)?;
-				let values = value_cache.narrow(2, 0, total)?;
-				let q = q.transpose(1, 2)?.contiguous()?;
-				candle_nn::ops::sdpa(&q, &keys, &values, Some(mask), false, scale as f32, 1.0)?
-					.transpose(1, 2)?
-					.reshape((n, hidden))?
-			} else {
-				// Up to 8 queries: one fused vector-attention call each, over
-				// the keys it may see (the vector kernel takes no mask). Each
-				// query gets its own buffer: candle 0.9 passes the kernel an
-				// element offset where Metal expects bytes.
-				let mut rows = Vec::with_capacity(n);
-				for l in 0..n {
-					let visible = pos + l + 1;
-					let q = q.narrow(1, l, 1)?.reshape((1, heads, 1, head_dim))?;
-					let q = if l == 0 { q } else { q.affine(1.0, 0.0)? };
-					let keys = key_cache.narrow(2, 0, visible)?;
-					let values = value_cache.narrow(2, 0, visible)?;
-					rows.push(
-						candle_nn::ops::sdpa(&q, &keys, &values, None, false, scale as f32, 1.0)?
-							.reshape((1, hidden))?,
-					);
-				}
-				if n == 1 {
-					rows.swap_remove(0)
-				} else {
-					Tensor::cat(&rows, 0)?
-				}
-			};
-			x = (x + project(&layer.out, &attended)?)?;
+					let attended = if let Some(mask) = &mask {
+						let keys = key_cache.narrow(2, 0, total)?;
+						let values = value_cache.narrow(2, 0, total)?;
+						let q = q.transpose(1, 2)?.contiguous()?;
+						candle_nn::ops::sdpa(&q, &keys, &values, Some(mask), false, scale as f32, 1.0)?
+							.transpose(1, 2)?
+							.reshape((n, hidden))?
+					} else {
+						// Up to 8 queries: one fused vector-attention call each, over
+						// the keys it may see (the vector kernel takes no mask). Each
+						// query gets its own buffer: candle 0.9 passes the kernel an
+						// element offset where Metal expects bytes.
+						let mut rows = Vec::with_capacity(n);
+						(0..n).try_for_each(|l| -> anyhow::Result<()> {
+							let visible = pos + l + 1;
+							let q = q.narrow(1, l, 1)?.reshape((1, heads, 1, head_dim))?;
+							let q = if l == 0 { q } else { q.affine(1.0, 0.0)? };
+							let keys = key_cache.narrow(2, 0, visible)?;
+							let values = value_cache.narrow(2, 0, visible)?;
+							rows.push(
+								candle_nn::ops::sdpa(&q, &keys, &values, None, false, scale as f32, 1.0)?
+									.reshape((1, hidden))?,
+							);
+							Ok(())
+						})?;
+						if n == 1 {
+							rows.swap_remove(0)
+						} else {
+							Tensor::cat(&rows, 0)?
+						}
+					};
+					let x = (x + project(&layer.out, &attended)?)?;
 
-			let h = rms_norm(&x, &layer.mlp_norm, eps)?;
-			let gate_up = project(&layer.gate_up, &h)?;
-			let inter = c.intermediate_size;
-			let act = (candle_nn::ops::silu(&gate_up.narrow(1, 0, inter)?)?
-				* gate_up.narrow(1, inter, inter)?)?;
-			x = (x + project(&layer.down, &act.contiguous()?)?)?;
-		}
+					let h = rms_norm(&x, &layer.mlp_norm, eps)?;
+					let gate_up = project(&layer.gate_up, &h)?;
+					let inter = c.intermediate_size;
+					let act = (candle_nn::ops::silu(&gate_up.narrow(1, 0, inter)?)?
+						* gate_up.narrow(1, inter, inter)?)?;
+					Ok((x + project(&layer.down, &act.contiguous()?)?)?)
+				})?;
 		self.len = total;
 		self.fresh = fresh;
 
@@ -304,16 +315,17 @@ impl Decoder for MetalLlama {
 		if at + 1 > self.cache.capacity {
 			self.cache.grow(at + 1, at)?;
 		}
-		for ((keys, values), pair) in self
+		self
 			.cache
 			.keys
 			.iter()
 			.zip(&self.cache.values)
 			.zip(rows.as_chunks::<2>().0)
-		{
-			keys.slice_set(&pair[0], 2, at)?;
-			values.slice_set(&pair[1], 2, at)?;
-		}
+			.try_for_each(|((keys, values), pair)| -> anyhow::Result<()> {
+				keys.slice_set(&pair[0], 2, at)?;
+				values.slice_set(&pair[1], 2, at)?;
+				Ok(())
+			})?;
 		self.len = at + 1;
 		self.fresh.clone_from(rows);
 		Ok(())
@@ -335,24 +347,30 @@ impl KvCache {
 		let shape = (1, config.num_key_value_heads, capacity, config.head_dim());
 		let mut keys = Vec::with_capacity(config.num_hidden_layers);
 		let mut values = Vec::with_capacity(config.num_hidden_layers);
-		for _ in 0..config.num_hidden_layers {
+		(0..config.num_hidden_layers).try_for_each(|_| -> anyhow::Result<()> {
 			keys.push(Tensor::zeros(shape, DType::F32, device)?);
 			values.push(Tensor::zeros(shape, DType::F32, device)?);
-		}
+			Ok(())
+		})?;
 		Ok(Self { keys, values, capacity })
 	}
 
 	/// Reallocate to hold at least `needed` tokens, keeping the first `keep`.
 	fn grow(&mut self, needed: usize, keep: usize) -> anyhow::Result<()> {
 		let capacity = needed.next_power_of_two();
-		for tensor in self.keys.iter_mut().chain(self.values.iter_mut()) {
-			let (b, h, _, d) = tensor.dims4()?;
-			let grown = Tensor::zeros((b, h, capacity, d), tensor.dtype(), tensor.device())?;
-			if keep > 0 {
-				grown.slice_set(&tensor.narrow(2, 0, keep)?.contiguous()?, 2, 0)?;
-			}
-			*tensor = grown;
-		}
+		self
+			.keys
+			.iter_mut()
+			.chain(self.values.iter_mut())
+			.try_for_each(|tensor| -> anyhow::Result<()> {
+				let (b, h, _, d) = tensor.dims4()?;
+				let grown = Tensor::zeros((b, h, capacity, d), tensor.dtype(), tensor.device())?;
+				if keep > 0 {
+					grown.slice_set(&tensor.narrow(2, 0, keep)?.contiguous()?, 2, 0)?;
+				}
+				*tensor = grown;
+				Ok(())
+			})?;
 		self.capacity = capacity;
 		Ok(())
 	}

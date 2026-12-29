@@ -92,7 +92,10 @@ impl Rules {
 	fn parse_filtered(mut data: &[u8], mut keep: impl FnMut(&str) -> bool) -> Self {
 		let mut out = Self::default();
 		let mut first = true;
-		while !data.is_empty() {
+		omp_continuum::unfold(|| {
+			if data.is_empty() {
+				return Some(());
+			}
 			let raw = match memchr::memchr(b'\n', data) {
 				Some(i) => {
 					let line = &data[..i];
@@ -102,20 +105,21 @@ impl Rules {
 				None => std::mem::take(&mut data),
 			};
 			let Ok(mut line) = std::str::from_utf8(raw) else {
-				continue;
+				return None;
 			};
 			if first {
 				line = line.trim_start_matches('\u{feff}');
 				first = false;
 			}
 			if !keep(line) {
-				continue;
+				return None;
 			}
 			if let Some(rule) = parse_rule(line) {
 				out.anchored |= !rule.glob.basename_only();
 				out.rules.push(rule);
 			}
-		}
+			None
+		});
 		out
 	}
 
@@ -123,17 +127,23 @@ impl Rules {
 	pub async fn read(fs: &omp_vfs::Fs, path: &Path) -> io::Result<Self> {
 		const CHUNK: usize = 64 << 10;
 		let file = fs.open(path).await?;
-		let mut data = Vec::new();
-		while (data.len() as u64) < MAX_IGNORE_BYTES {
+		let file = &file;
+		let data = omp_continuum::drive(Vec::new(), |mut data: Vec<u8>| async move {
 			let len = data.len();
+			if len as u64 >= MAX_IGNORE_BYTES {
+				return std::ops::ControlFlow::Break(Ok::<_, io::Error>(data));
+			}
 			let room = usize::try_from(MAX_IGNORE_BYTES - len as u64).map_or(CHUNK, |r| r.min(CHUNK));
 			data.resize(len + room, 0);
 			let read = file.read_async(&mut data[len..]).await;
 			data.truncate(len + read.as_ref().copied().unwrap_or(0));
-			if read? == 0 {
-				break;
+			match read {
+				Ok(0) => std::ops::ControlFlow::Break(Ok(data)),
+				Ok(_) => std::ops::ControlFlow::Continue(data),
+				Err(err) => std::ops::ControlFlow::Break(Err(err)),
 			}
-		}
+		})
+		.await?;
 		Ok(Self::parse(&data))
 	}
 
@@ -146,17 +156,20 @@ impl Rules {
 	/// rule file's directory, `/`-separated.
 	pub fn matched(&self, path: &[u8], is_dir: bool) -> Match {
 		let base = memchr::memrchr(b'/', path).map_or(path, |i| &path[i + 1..]);
-		for rule in self.rules.iter().rev() {
+		if let std::ops::ControlFlow::Break(value) = self.rules.iter().rev().try_for_each(|rule| {
 			if rule.dir_only && !is_dir {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if rule.glob.is_match_base(path, base) {
-				return if rule.whitelist {
+				return std::ops::ControlFlow::Break(if rule.whitelist {
 					Match::Whitelist
 				} else {
 					Match::Ignore
-				};
+				});
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Match::None
 	}
@@ -184,14 +197,15 @@ impl Rules {
 	/// `matched_path_or_any_parents`).
 	pub fn matched_path_or_parents(&self, mut path: &[u8], is_dir: bool) -> Match {
 		let mut is_dir = is_dir;
-		loop {
+		omp_continuum::unfold(|| {
 			let m = self.matched(path, is_dir);
 			if m != Match::None || path.is_empty() {
-				return m;
+				return Some(m);
 			}
 			path = &path[..memchr::memrchr(b'/', path).unwrap_or(0)];
 			is_dir = true;
-		}
+			None
+		})
 	}
 }
 
@@ -247,11 +261,14 @@ fn trim_trailing_unescaped_spaces(line: &str) -> &str {
 	let bytes = line.as_bytes();
 	let mut last_space = None;
 	let mut i = 0;
-	while i < bytes.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= bytes.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		match bytes[i] {
 			b'\\' => {
 				if i + 1 >= bytes.len() {
-					return line;
+					return Some(std::ops::ControlFlow::Break(line));
 				}
 				i += 2;
 				last_space = None;
@@ -265,6 +282,9 @@ fn trim_trailing_unescaped_spaces(line: &str) -> &str {
 				i += 1;
 			},
 		}
+		None
+	}) {
+		return value;
 	}
 	&line[..last_space.unwrap_or(line.len())]
 }
@@ -431,13 +451,17 @@ impl DirIgnores {
 		stamped: bool,
 	) -> Self {
 		let mut out = Self::default();
-		let mut buf = Vec::new();
-		for (k, name) in Self::source_names(names, sources) {
+		let buf = Vec::new();
+		let state = (Self::source_names(names, sources), session, out, buf);
+		out = omp_continuum::drive(state, |(mut pending, session, mut out, mut buf)| async move {
+			let Some((k, name)) = pending.next() else {
+				return std::ops::ControlFlow::Break(out);
+			};
 			let opened = if k != EXCLUDE {
 				session.open_file_at(dir, name.as_bytes()).await
 			} else if names.has(HAS_GIT_FILE) {
 				let Some(path) = linked_exclude(session, abs, &mut buf).await else {
-					continue;
+					return std::ops::ControlFlow::Continue((pending, session, out, buf));
 				};
 				let opened = session.open_file(&path).await;
 				out.linked_exclude = Some(path);
@@ -446,13 +470,15 @@ impl DirIgnores {
 				open_exclude(session, dir).await
 			};
 			let Ok(stamp) = read_opened(opened, &mut buf).await else {
-				continue;
+				return std::ops::ControlFlow::Continue((pending, session, out, buf));
 			};
 			if stamped {
 				out.stamps[k] = stamp;
 			}
 			out.files[k] = non_empty(Rules::parse(&buf));
-		}
+			std::ops::ControlFlow::Continue((pending, session, out, buf))
+		})
+		.await;
 		out
 	}
 
@@ -519,12 +545,16 @@ impl Drop for Frame {
 	/// cannot overflow the stack.
 	fn drop(&mut self) {
 		let mut next = self.parent.take();
-		while let Some(parent) = next {
+		omp_continuum::unfold(|| {
+			let Some(parent) = next.take() else {
+				return Some(());
+			};
 			next = match Arc::try_unwrap(parent) {
 				Ok(mut frame) => frame.parent.take(),
 				Err(_) => None,
 			};
-		}
+			None
+		});
 	}
 }
 
@@ -632,18 +662,22 @@ impl Ignorer {
 		let mut found = [Match::None; 4];
 		let mut saw_git = false;
 		let mut f = Some(frame);
-		while let Some(cur) = f.filter(|f| f.chain_has_matchers) {
-			for (k, slot) in found.iter_mut().enumerate() {
-				if *slot != Match::None || (k == EXCLUDE && (!frame.any_git || saw_git)) {
-					continue;
-				}
-				if let Some(rules) = &cur.files[k] {
-					*slot = rules.matched(cur.rel_path(rules, rel, scratch), is_dir);
-				}
-			}
-			saw_git |= cur.has_git;
-			f = cur.parent.as_deref();
-		}
+		omp_continuum::unfold(|| match f.filter(|f| f.chain_has_matchers) {
+			Some(cur) => {
+				found.iter_mut().enumerate().for_each(|(k, slot)| {
+					if *slot != Match::None || (k == EXCLUDE && (!frame.any_git || saw_git)) {
+						return;
+					}
+					if let Some(rules) = &cur.files[k] {
+						*slot = rules.matched(cur.rel_path(rules, rel, scratch), is_dir);
+					}
+				});
+				saw_git |= cur.has_git;
+				f = cur.parent.as_deref();
+				None
+			},
+			_ => Some(()),
+		});
 		if let Some(m) = found.into_iter().find(|m| *m != Match::None) {
 			return m == Match::Ignore;
 		}
@@ -679,16 +713,21 @@ impl Ignorer {
 /// holds no rule.
 async fn global_excludes(session: &mut Session, buf: &mut Vec<u8>) -> Option<Rules> {
 	let GitConfigs { configs, home, fallback } = git_configs();
-	let mut excludes = None;
-	for config in configs.into_iter().flatten() {
+	let home = home.as_deref();
+	let state = (configs.into_iter().flatten(), &mut *session, &mut *buf);
+	let excludes = omp_continuum::drive(state, |(mut configs, session, buf)| async move {
+		let Some(config) = configs.next() else {
+			return std::ops::ControlFlow::Break(None);
+		};
 		let opened = session.open_file(&config).await;
 		if read_opened(opened, buf).await.is_ok()
-			&& let Some(path) = parse_excludes_file(buf, home.as_deref())
+			&& let Some(path) = parse_excludes_file(buf, home)
 		{
-			excludes = Some(path);
-			break;
+			return std::ops::ControlFlow::Break(Some(path));
 		}
-	}
+		std::ops::ControlFlow::Continue((configs, session, buf))
+	})
+	.await;
 	let opened = session.open_file(&excludes.or(fallback)?).await;
 	read_opened(opened, buf).await.ok()?;
 	Some(Rules::parse(buf)).filter(|rules| !rules.is_empty())
@@ -704,16 +743,19 @@ fn match_spelling(path: &Path) -> Cow<'_, [u8]> {
 		}
 		let start = scheme.len() + 3;
 		let mut out = bytes[..start].to_vec();
-		for (i, segment) in bytes[start..].split(|&b| b == b'/').enumerate() {
-			if i > 0 {
-				out.push(b'/');
-			}
-			// SAFETY: `segment` lies between ASCII `/` bytes (or the ASCII
-			// `scheme://` prefix and the end) of `path`'s encoded bytes, which are
-			// valid `OsStr` split points.
-			let segment = unsafe { OsStr::from_encoded_bytes_unchecked(segment) };
-			out.extend_from_slice(omp_vfs::decode_segment(segment).as_encoded_bytes());
-		}
+		bytes[start..]
+			.split(|&b| b == b'/')
+			.enumerate()
+			.for_each(|(i, segment)| {
+				if i > 0 {
+					out.push(b'/');
+				}
+				// SAFETY: `segment` lies between ASCII `/` bytes (or the ASCII
+				// `scheme://` prefix and the end) of `path`'s encoded bytes, which
+				// are valid `OsStr` split points.
+				let segment = unsafe { OsStr::from_encoded_bytes_unchecked(segment) };
+				out.extend_from_slice(omp_vfs::decode_segment(segment).as_encoded_bytes());
+			});
 		return Cow::Owned(out);
 	}
 	if cfg!(windows) && bytes.contains(&b'\\') {
@@ -748,37 +790,45 @@ async fn ancestor_frames(
 	}
 	// (ancestor, root relative to it).
 	let mut ancestors: Vec<(&Path, Vec<u8>)> = Vec::new();
-	let mut up: Vec<u8> = Vec::new();
-	let mut repo = None;
-	// The repository root's `.git` is a file (see `linked_exclude`).
-	let mut linked = false;
-	let mut cur = root;
-	while let Some(parent) = omp_vfs::parent_path(cur) {
-		let Some(name) = omp_vfs::file_name(cur) else {
-			break;
-		};
-		let mut next = name.as_encoded_bytes().to_vec();
-		if !up.is_empty() {
-			next.push(b'/');
-			next.extend_from_slice(&up);
-		}
-		up = next;
-		ancestors.push((parent, up.clone()));
-		if sources.vcs && repo.is_none() {
-			let git = stat(session, parent, ".git").await;
-			if git.is_some() || stat(session, parent, ".jj").await.is_some() {
-				linked = git.is_some_and(|info| info.file_type == Some(FileType::File));
-				repo = Some(ancestors.len() - 1);
-				// Only the custom file applies above the repository.
-				if sources.custom.is_none() {
-					break;
+	let up: Vec<u8> = Vec::new();
+	// `linked`: the repository root's `.git` is a file (see `linked_exclude`).
+	let climb = (root, &mut *session, &mut ancestors, up, None::<usize>, false);
+	let (repo, linked) = omp_continuum::drive(
+		climb,
+		|(cur, session, ancestors, mut up, mut repo, mut linked)| async move {
+			let Some(parent) = omp_vfs::parent_path(cur) else {
+				return std::ops::ControlFlow::Break((repo, linked));
+			};
+			let Some(name) = omp_vfs::file_name(cur) else {
+				return std::ops::ControlFlow::Break((repo, linked));
+			};
+			let mut next = name.as_encoded_bytes().to_vec();
+			if !up.is_empty() {
+				next.push(b'/');
+				next.extend_from_slice(&up);
+			}
+			up = next;
+			ancestors.push((parent, up.clone()));
+			if sources.vcs && repo.is_none() {
+				let git = stat(session, parent, ".git").await;
+				if git.is_some() || stat(session, parent, ".jj").await.is_some() {
+					linked = git.is_some_and(|info| info.file_type == Some(FileType::File));
+					repo = Some(ancestors.len() - 1);
+					// Only the custom file applies above the repository.
+					if sources.custom.is_none() {
+						return std::ops::ControlFlow::Break((repo, linked));
+					}
 				}
 			}
-		}
-		cur = parent;
-	}
-	let mut frame: Option<Arc<Frame>> = None;
-	for (i, (dir, up)) in ancestors.iter().enumerate().rev() {
+			std::ops::ControlFlow::Continue((parent, session, ancestors, up, repo, linked))
+		},
+	)
+	.await;
+	let descend = (ancestors.iter().enumerate().rev(), session, buf, None::<Arc<Frame>>);
+	omp_continuum::drive(descend, |(mut pending, session, buf, mut frame)| async move {
+		let Some((i, (dir, up))) = pending.next() else {
+			return std::ops::ControlFlow::Break(frame);
+		};
 		let has_git = repo == Some(i);
 		let vcs = repo.is_some_and(|repo| i <= repo);
 		let mut files: [Option<Arc<Rules>>; 4] = Default::default();
@@ -786,26 +836,33 @@ async fn ancestor_frames(
 			let path = omp_vfs::join_path(dir, Path::new(custom));
 			files[0] = load_ancestor(session, &path, up, buf).await;
 		}
-		for k in 1..SOURCES.len() {
+		let rest = (1..SOURCES.len(), files, &mut *session, &mut *buf);
+		let files = omp_continuum::drive(rest, |(mut kinds, mut files, session, buf)| async move {
+			let Some(k) = kinds.next() else {
+				return std::ops::ControlFlow::Break(files);
+			};
 			if !vcs || (k == EXCLUDE && !has_git) {
-				continue;
+				return std::ops::ControlFlow::Continue((kinds, files, session, buf));
 			}
 			let path = if k == EXCLUDE && linked {
 				let Some(path) = linked_exclude(session, dir, buf).await else {
-					continue;
+					return std::ops::ControlFlow::Continue((kinds, files, session, buf));
 				};
 				path
 			} else {
 				omp_vfs::join_path(dir, Path::new(SOURCES[k]))
 			};
 			files[k] = load_ancestor(session, &path, up, buf).await;
-		}
+			std::ops::ControlFlow::Continue((kinds, files, session, buf))
+		})
+		.await;
 		if has_git || files.iter().any(Option::is_some) {
 			let up = up.as_slice().into();
 			frame = Some(Arc::new(Frame::new(frame, files, has_git, Box::default(), up)));
 		}
-	}
-	frame
+		std::ops::ControlFlow::Continue((pending, session, buf, frame))
+	})
+	.await
 }
 
 /// Reads and compiles the rule file at `path` of an ancestor (see
@@ -877,9 +934,13 @@ fn parse_excludes_file(data: &[u8], home: Option<&Path>) -> Option<PathBuf> {
 	const KEY: &[u8] = b"excludesfile";
 	let is_space = |b: u8| matches!(b, b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ');
 	let skip_space = |mut i: usize| {
-		while data.get(i).is_some_and(|&b| is_space(b)) {
+		omp_continuum::unfold(|| {
+			if !(data.get(i).is_some_and(|&b| is_space(b))) {
+				return Some(());
+			}
 			i += 1;
-		}
+			None
+		});
 		i
 	};
 	let ends_line = |i: usize| {
@@ -892,11 +953,18 @@ fn parse_excludes_file(data: &[u8], home: Option<&Path>) -> Option<PathBuf> {
 	};
 	let capture_at = |start: usize| {
 		let mut end = start;
-		while data.get(end).is_some_and(|&b| !is_space(b)) {
+		if omp_continuum::unfold(|| {
+			if data.get(end).is_none_or(|&b| is_space(b)) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			end += 1;
 			if tail_matches(end) {
-				return Some(&data[start..end]);
+				return Some(std::ops::ControlFlow::Break(()));
 			}
+			None
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return Some(&data[start..end]);
 		}
 		None
 	};

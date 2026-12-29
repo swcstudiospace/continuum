@@ -165,14 +165,17 @@ fn noscript(nodes: &[dom::Node], base: Option<&Url>) -> Option<String> {
 	let mask = select::full(nodes, Hidden::All).dropped;
 	let mut best: Option<(usize, Range<usize>)> = None;
 	let mut i = range.start;
-	while i < range.end {
+	omp_continuum::unfold(|| {
+		if i >= range.end {
+			return Some(());
+		}
 		let dom::Node::Tag(tag) = &nodes[i] else {
 			i += 1;
-			continue;
+			return None;
 		};
 		if tag.name() != "noscript" {
 			i += 1;
-			continue;
+			return None;
 		}
 		let text = visible_in(nodes, tag.children.clone(), &mask);
 		let chars = text.chars().count();
@@ -183,7 +186,8 @@ fn noscript(nodes: &[dom::Node], base: Option<&Url>) -> Option<String> {
 			best = Some((chars, tag.children.clone()));
 		}
 		i = tag.children.end;
-	}
+		None
+	});
 	let (_, root) = best?;
 	let selection = select::Selection { root, dropped: mask, recoverable_only: false };
 	let markdown = write::markdown::write(nodes, &selection, base, true);
@@ -212,9 +216,9 @@ fn with_faq(mut content: String, facts: &Facts, visible: &str, format: Format) -
 		return content;
 	}
 	let mut section = "Frequently asked questions".to_owned();
-	for (question, answer) in &missing {
+	IntoIterator::into_iter(&missing).for_each(|(question, answer)| {
 		let _ = write!(section, "\n\n{question}\n\n   {answer}");
-	}
+	});
 	let trimmed = content.trim_end().len();
 	content.truncate(trimmed);
 	if !content.is_empty() {
@@ -228,12 +232,12 @@ fn with_faq(mut content: String, facts: &Facts, visible: &str, format: Format) -
 /// Whitespace-collapsed `text`.
 fn collapse(text: &str) -> String {
 	let mut out = String::with_capacity(text.len());
-	for word in text.split_whitespace() {
+	text.split_whitespace().for_each(|word| {
 		if !out.is_empty() {
 			out.push(' ');
 		}
 		out.push_str(word);
-	}
+	});
 	out
 }
 
@@ -262,7 +266,7 @@ fn is_faq_heading(text: &str) -> bool {
 /// and code marks or escapes, whitespace-collapsed.
 fn plain_line(line: &str) -> String {
 	let mut text = line.trim_start().trim_start_matches('#').trim_start();
-	loop {
+	omp_continuum::unfold(|| {
 		let rest = text
 			.strip_prefix("> ")
 			.or_else(|| {
@@ -281,26 +285,32 @@ fn plain_line(line: &str) -> String {
 			});
 		match rest {
 			Some(rest) => text = rest.trim_start(),
-			None => break,
+			None => return Some(()),
 		}
-	}
+		None
+	});
 	let mut out = String::with_capacity(text.len());
 	let mut chars = text.chars().peekable();
-	while let Some(c) = chars.next() {
-		match c {
-			'\\' => out.extend(chars.next()),
-			']' if chars.peek() == Some(&'(') => {
-				for c in chars.by_ref() {
-					if c == ')' {
-						break;
-					}
-				}
-			},
-			'!' if chars.peek() == Some(&'[') => {},
-			'[' | ']' | '*' | '`' => {},
-			c => out.push(c),
-		}
-	}
+	omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
+			match c {
+				'\\' => out.extend(chars.next()),
+				']' if chars.peek() == Some(&'(') => {
+					let _ = IntoIterator::into_iter(chars.by_ref()).try_for_each(|c| {
+						if c == ')' {
+							return std::ops::ControlFlow::Break(());
+						}
+						std::ops::ControlFlow::Continue(())
+					});
+				},
+				'!' if chars.peek() == Some(&'[') => {},
+				'[' | ']' | '*' | '`' => {},
+				c => out.push(c),
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	collapse(&out)
 }
 
@@ -317,7 +327,7 @@ fn merge_faq(content: String, visible: &str, entries: &[(String, String)]) -> St
 	let lines: Vec<&str> = content.lines().collect();
 	let mut code = vec![false; lines.len()];
 	let mut fence: Option<char> = None;
-	for (index, line) in lines.iter().enumerate() {
+	lines.iter().enumerate().for_each(|(index, line)| {
 		let trimmed = line.trim_start();
 		let marker = if trimmed.starts_with("```") {
 			Some('`')
@@ -338,7 +348,7 @@ fn merge_faq(content: String, visible: &str, entries: &[(String, String)]) -> St
 			(Some(_), _) => code[index] = true,
 			(None, None) => {},
 		}
-	}
+	});
 	let headings: Vec<Option<(usize, &str)>> = lines
 		.iter()
 		.zip(&code)
@@ -362,14 +372,14 @@ fn merge_faq(content: String, visible: &str, entries: &[(String, String)]) -> St
 	let mut names: Vec<Option<&str>> = vec![None; lines.len()];
 	let mut fills: Vec<Option<&str>> = vec![None; lines.len()];
 	let mut missing = Vec::new();
-	for (question, answer) in entries {
+	IntoIterator::into_iter(entries).for_each(|(question, answer)| {
 		if shown(answer.as_str()) {
 			if !shown(question.as_str())
 				&& let Some(index) = (0..lines.len()).find(|&i| !code[i] && plains[i] == *answer)
 			{
 				names[index].get_or_insert(question.as_str());
 			}
-			continue;
+			return;
 		}
 		if let Some(at) = (0..lines.len()).find(|&i| headings[i].is_some() && plains[i] == *question)
 		{
@@ -379,21 +389,21 @@ fn merge_faq(content: String, visible: &str, entries: &[(String, String)]) -> St
 				.peekable();
 			if body.peek().is_none() {
 				fills[at].get_or_insert(answer.as_str());
-				continue;
+				return;
 			}
 			if body.all(|i| answer.contains(plains[i].as_str())) {
-				continue;
+				return;
 			}
 		}
 		missing.push((question.clone(), answer.clone()));
-	}
+	});
 	if missing.is_empty() && names.iter().chain(&fills).all(Option::is_none) {
 		return content;
 	}
 	let block = |level: usize| embedded::faq_markdown(&missing, level.min(6));
 	let mut out = String::with_capacity(content.len() + 1024);
 	let mut current = 1;
-	for (index, line) in lines.iter().enumerate() {
+	lines.iter().enumerate().for_each(|(index, line)| {
 		if let Some((level, end)) = section
 			&& end == index
 			&& !missing.is_empty()
@@ -412,7 +422,7 @@ fn merge_faq(content: String, visible: &str, entries: &[(String, String)]) -> St
 		if let Some(answer) = fills[index] {
 			let _ = write!(out, "\n{answer}\n");
 		}
-	}
+	});
 	if !missing.is_empty() {
 		match section {
 			Some((level, end)) if end == lines.len() => {
@@ -439,22 +449,25 @@ fn visible_text(nodes: &[dom::Node], selection: &select::Selection) -> String {
 fn visible_in(nodes: &[dom::Node], root: Range<usize>, dropped: &[bool]) -> String {
 	let mut out = String::new();
 	let mut push = |text: &str| {
-		for word in text.split_whitespace() {
+		text.split_whitespace().for_each(|word| {
 			if !out.is_empty() {
 				out.push(' ');
 			}
 			out.push_str(word);
-		}
+		});
 	};
 	let end = root.end.min(nodes.len());
 	let mut i = root.start;
-	while i < end {
+	omp_continuum::unfold(|| {
+		if i >= end {
+			return Some(());
+		}
 		if dropped.get(i).copied().unwrap_or(false) {
 			i = match &nodes[i] {
 				dom::Node::Tag(tag) => tag.children.end,
 				dom::Node::Text(_) => i + 1,
 			};
-			continue;
+			return None;
 		}
 		match &nodes[i] {
 			dom::Node::Text(text) => {
@@ -474,7 +487,8 @@ fn visible_in(nodes: &[dom::Node], root: Range<usize>, dropped: &[bool]) -> Stri
 				},
 			},
 		}
-	}
+		None
+	});
 	out
 }
 

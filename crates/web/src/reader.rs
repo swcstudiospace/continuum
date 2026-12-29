@@ -1208,14 +1208,18 @@ impl Reader {
 	/// Ask the next remote reader that can serve `url`; the fallback once none
 	/// is left.
 	fn remote(&mut self, url: Url, fallback: Output, reason: String, tried: bool) -> Step {
-		while let Some(backend) = self.options.remote.get(self.remote) {
+		let next = omp_continuum::unfold(|| {
+			let Some(backend) = self.options.remote.get(self.remote) else {
+				return Some(None);
+			};
 			let index = self.remote;
 			self.remote += 1;
-			if let Some(request) = remote::request(backend, &url) {
-				self.pending =
-					Pending::Remote { backend: index, url, fallback: Box::new(fallback), reason };
-				return Step::fetch(request);
-			}
+			remote::request(backend, &url).map(|request| Some((index, request)))
+		});
+		if let Some((index, request)) = next {
+			self.pending =
+				Pending::Remote { backend: index, url, fallback: Box::new(fallback), reason };
+			return Step::fetch(request);
 		}
 		if tried {
 			return Step::Done(with_note(fallback, "No remote reader returned the page".to_owned()));
@@ -1334,9 +1338,9 @@ fn front_matter(facts: &facts::Facts) -> String {
 		("canonical", canonical),
 	];
 	let mut out = String::new();
-	for (key, value) in fields {
+	IntoIterator::into_iter(fields).for_each(|(key, value)| {
 		let Some(value) = value else {
-			continue;
+			return;
 		};
 		if out.is_empty() {
 			out.push_str("---\n");
@@ -1345,7 +1349,7 @@ fn front_matter(facts: &facts::Facts) -> String {
 		out.push_str(": ");
 		yaml_scalar(&mut out, value);
 		out.push('\n');
-	}
+	});
 	if !out.is_empty() {
 		out.push_str("---\n\n");
 	}
@@ -1368,18 +1372,16 @@ fn yaml_scalar(out: &mut String, value: &str) {
 		return;
 	}
 	out.push('"');
-	for c in value.chars() {
-		match c {
-			'"' => out.push_str("\\\""),
-			'\\' => out.push_str("\\\\"),
-			'\n' => out.push_str("\\n"),
-			'\t' => out.push_str("\\t"),
-			c if c.is_control() => {
-				let _ = std::fmt::Write::write_fmt(out, format_args!("\\u{:04x}", c as u32));
-			},
-			c => out.push(c),
-		}
-	}
+	value.chars().for_each(|c| match c {
+		'"' => out.push_str("\\\""),
+		'\\' => out.push_str("\\\\"),
+		'\n' => out.push_str("\\n"),
+		'\t' => out.push_str("\\t"),
+		c if c.is_control() => {
+			let _ = std::fmt::Write::write_fmt(out, format_args!("\\u{:04x}", c as u32));
+		},
+		c => out.push(c),
+	});
 	out.push('"');
 }
 

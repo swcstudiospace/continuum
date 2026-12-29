@@ -100,7 +100,7 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 			let channels = channel_summaries(channels_map);
 			if !channels.is_empty() {
 				md.push_str("## Channels\n\n");
-				for (name, summary) in &channels {
+				IntoIterator::into_iter(&channels).for_each(|(name, summary)| {
 					let _ = write!(md, "- {name}");
 					if let Some(version) = &summary.version {
 						let _ = write!(md, ": {version}");
@@ -109,7 +109,7 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 						let _ = write!(md, " ({})", summary.architectures.join(", "));
 					}
 					md.push('\n');
-				}
+				});
 				md.push('\n');
 			}
 
@@ -185,9 +185,9 @@ struct ChannelSummary {
 
 fn channel_summaries(entries: &[Value]) -> Vec<(String, ChannelSummary)> {
 	let mut channels: Vec<(String, ChannelSummary)> = Vec::new();
-	for entry in entries {
+	IntoIterator::into_iter(entries).for_each(|entry| {
 		let Some(name) = entry.get("channel").and_then(channel_name) else {
-			continue;
+			return;
 		};
 		let index = if let Some(index) = channels.iter().position(|(existing, _)| *existing == name) {
 			index
@@ -209,7 +209,7 @@ fn channel_summaries(entries: &[Value]) -> Vec<(String, ChannelSummary)> {
 		{
 			summary.architectures.push(architecture.to_owned());
 		}
-	}
+	});
 	channels.sort_by(|(left, _), (right, _)| left.cmp(right));
 	channels
 }

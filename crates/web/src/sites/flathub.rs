@@ -72,11 +72,11 @@ fn summary(app_id: &str, app: &Value) -> (String, String) {
 	let categories = arr_of(app, "categories");
 	if !categories.is_empty() {
 		md.push_str("\n## Categories\n\n");
-		for category in categories {
+		IntoIterator::into_iter(categories).for_each(|category| {
 			if let Some(category) = category.as_str() {
 				let _ = writeln!(md, "- {category}");
 			}
-		}
+		});
 	}
 
 	if let Some(description) = str_of(app, "description").map(|html| html_to_markdown(html, None)) {
@@ -89,32 +89,32 @@ fn summary(app_id: &str, app: &Value) -> (String, String) {
 	let permissions = permissions(app);
 	if !permissions.is_empty() {
 		md.push_str("\n## Permissions\n\n");
-		for permission in &permissions {
+		IntoIterator::into_iter(&permissions).for_each(|permission| {
 			let _ = writeln!(md, "- {permission}");
-		}
+		});
 	}
 
 	let screenshots = arr_of(app, "screenshots");
 	if !screenshots.is_empty() {
 		md.push_str("\n## Screenshots\n\n");
-		for screenshot in screenshots.iter().take(SCREENSHOTS) {
+		screenshots.iter().take(SCREENSHOTS).for_each(|screenshot| {
 			let Some(source) =
 				best_screenshot(arr_of(screenshot, "sizes")).filter(|source| !source.is_empty())
 			else {
-				continue;
+				return;
 			};
 			let _ = write!(md, "- {source}");
 			if let Some(caption) = str_of(screenshot, "caption") {
 				let _ = write!(md, " - {caption}");
 			}
 			md.push('\n');
-		}
+		});
 	}
 
 	let releases = arr_of(app, "releases");
 	if !releases.is_empty() {
 		md.push_str("\n## Releases\n\n");
-		for release in releases.iter().take(RELEASES) {
+		releases.iter().take(RELEASES).for_each(|release| {
 			let _ = write!(md, "- **{}**", str_of(release, "version").unwrap_or("unknown"));
 			if let Some(date) = release_date(release) {
 				let _ = write!(md, " ({date})");
@@ -134,7 +134,7 @@ fn summary(app_id: &str, app: &Value) -> (String, String) {
 					let _ = writeln!(md, "  - {description}");
 				}
 			}
-		}
+		});
 	}
 
 	(name, md)
@@ -166,38 +166,38 @@ fn installs(app: &Value) -> Option<f64> {
 /// keys.
 fn permissions(app: &Value) -> Vec<String> {
 	let mut out: Vec<String> = Vec::new();
-	for value in string_list(app.get("permissions")) {
+	IntoIterator::into_iter(string_list(app.get("permissions"))).for_each(|value| {
 		if !out.contains(&value) {
 			out.push(value);
 		}
-	}
+	});
 	let Some(metadata) = app.get("metadata").and_then(Value::as_object) else {
 		return out;
 	};
-	for (key, value) in metadata {
+	IntoIterator::into_iter(metadata).for_each(|(key, value)| {
 		if !key.to_lowercase().contains("permission") {
-			continue;
+			return;
 		}
 		let list = string_list(Some(value));
 		if !list.is_empty() {
-			for value in list {
+			IntoIterator::into_iter(list).for_each(|value| {
 				if !out.contains(&value) {
 					out.push(value);
 				}
-			}
-			continue;
+			});
+			return;
 		}
 		let scalar = match value {
 			Value::String(text) => text.clone(),
 			Value::Number(number) => number.to_string(),
 			Value::Bool(flag) => flag.to_string(),
-			_ => continue,
+			_ => return,
 		};
 		let entry = format!("{key}: {scalar}");
 		if !out.contains(&entry) {
 			out.push(entry);
 		}
-	}
+	});
 	out
 }
 
@@ -247,13 +247,13 @@ fn best_screenshot(sizes: &[Value]) -> Option<String> {
 	let first = sizes.first()?;
 	let mut best = first;
 	let mut best_area = screenshot_area(first);
-	for size in sizes {
+	IntoIterator::into_iter(sizes).for_each(|size| {
 		let area = screenshot_area(size);
 		if area > best_area {
 			best = size;
 			best_area = area;
 		}
-	}
+	});
 	best
 		.get("src")
 		.and_then(Value::as_str)
@@ -293,17 +293,17 @@ fn number(value: Option<&Value>) -> f64 {
 fn one_line(text: &str) -> String {
 	let mut out = String::with_capacity(text.len());
 	let mut newline = false;
-	for ch in text.chars() {
+	text.chars().for_each(|ch| {
 		if ch == '\n' {
 			newline = true;
-			continue;
+			return;
 		}
 		if newline {
 			out.push(' ');
 			newline = false;
 		}
 		out.push(ch);
-	}
+	});
 	out.trim().to_owned()
 }
 

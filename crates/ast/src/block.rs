@@ -51,10 +51,14 @@ pub struct BlockRange {
 /// or the line is blank / whitespace-only — there is no block to resolve there.
 fn first_content_column(code: &str, row: usize) -> Option<usize> {
 	let line = code.split('\n').nth(row)?;
-	for (col, byte) in line.bytes().enumerate() {
-		if byte != b' ' && byte != b'\t' {
-			return Some(col);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		line.bytes().enumerate().try_for_each(|(col, byte)| {
+			if byte != b' ' && byte != b'\t' {
+				return std::ops::ControlFlow::Break(Some(col));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
@@ -143,18 +147,22 @@ fn resolve_block(
 	// exactly where its first statement does, so adopting it would swallow
 	// every following sibling statement.
 	let mut node = leaf;
-	while let Some(parent) = node.parent() {
-		if parent.id() == root.id() {
-			break;
-		}
-		if parent.start_position().row != row {
-			break;
-		}
-		if is_statement_sequence(parent, node) {
-			break;
-		}
-		node = parent;
-	}
+	omp_continuum::unfold(|| match node.parent() {
+		Some(parent) => {
+			if parent.id() == root.id() {
+				return Some(());
+			}
+			if parent.start_position().row != row {
+				return Some(());
+			}
+			if is_statement_sequence(parent, node) {
+				return Some(());
+			}
+			node = parent;
+			None
+		},
+		_ => Some(()),
+	});
 	// Refuse degenerate error-recovery spans: a missing brace can make
 	// tree-sitter wrap a huge region in an ERROR node. Checking only the
 	// resolved node's subtree (not the whole file) keeps an unrelated syntax
@@ -204,14 +212,23 @@ fn block_end(node: Node<'_>, code: &str) -> Option<(u32, usize)> {
 	}
 	if is_first_outer_attribute(node) {
 		let mut next = node.next_named_sibling();
-		while let Some(sibling) = next {
-			if sibling.has_error() {
-				return None;
-			}
-			if !sibling.is_extra() && sibling.kind() != "attribute_item" {
-				return Some((node_content_end_line(sibling), sibling.end_byte()));
-			}
-			next = sibling.next_named_sibling();
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match next {
+			Some(sibling) => {
+				if sibling.has_error() {
+					return Some(std::ops::ControlFlow::Break(None));
+				}
+				if !sibling.is_extra() && sibling.kind() != "attribute_item" {
+					return Some(std::ops::ControlFlow::Break(Some((
+						node_content_end_line(sibling),
+						sibling.end_byte(),
+					))));
+				}
+				next = sibling.next_named_sibling();
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 	}
 	Some((node_start_line(node), node.end_byte()))
@@ -237,15 +254,21 @@ fn is_doc_comment(node: Node<'_>, code: &str) -> bool {
 fn is_first_doc_comment(node: Node<'_>, code: &str) -> bool {
 	let mut below = node;
 	let mut prev = node.prev_named_sibling();
-	while let Some(sibling) = prev {
-		if !sibling.is_extra() || node_content_end_line(sibling) + 1 < node_start_line(below) {
-			return true;
-		}
-		if is_doc_comment(sibling, code) {
-			return false;
-		}
-		below = sibling;
-		prev = sibling.prev_named_sibling();
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match prev {
+		Some(sibling) => {
+			if !sibling.is_extra() || node_content_end_line(sibling) + 1 < node_start_line(below) {
+				return Some(std::ops::ControlFlow::Break(true));
+			}
+			if is_doc_comment(sibling, code) {
+				return Some(std::ops::ControlFlow::Break(false));
+			}
+			below = sibling;
+			prev = sibling.prev_named_sibling();
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	true
 }
@@ -257,18 +280,27 @@ fn is_first_doc_comment(node: Node<'_>, code: &str) -> bool {
 fn documented_item_end(node: Node<'_>) -> Option<(u32, usize)> {
 	let mut above = node;
 	let mut next = node.next_named_sibling();
-	while let Some(sibling) = next {
-		if node_start_line(sibling) > node_content_end_line(above) + 1 {
-			break;
-		}
-		if !sibling.is_extra() {
-			if sibling.has_error() {
-				return None;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match next {
+		Some(sibling) => {
+			if node_start_line(sibling) > node_content_end_line(above) + 1 {
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-			return Some((node_content_end_line(sibling), sibling.end_byte()));
-		}
-		above = sibling;
-		next = sibling.next_named_sibling();
+			if !sibling.is_extra() {
+				if sibling.has_error() {
+					return Some(std::ops::ControlFlow::Break(None));
+				}
+				return Some(std::ops::ControlFlow::Break(Some((
+					node_content_end_line(sibling),
+					sibling.end_byte(),
+				))));
+			}
+			above = sibling;
+			next = sibling.next_named_sibling();
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Some((node_content_end_line(node), node.end_byte()))
 }
@@ -285,14 +317,20 @@ fn is_outer_attribute(node: Node<'_>) -> bool {
 /// (an earlier item, an inner attribute, the container's opening line) does.
 fn is_first_outer_attribute(node: Node<'_>) -> bool {
 	let mut prev = node.prev_named_sibling();
-	while let Some(sibling) = prev {
-		if is_outer_attribute(sibling) {
-			return false;
-		}
-		if !sibling.is_extra() {
-			return true;
-		}
-		prev = sibling.prev_named_sibling();
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match prev {
+		Some(sibling) => {
+			if is_outer_attribute(sibling) {
+				return Some(std::ops::ControlFlow::Break(false));
+			}
+			if !sibling.is_extra() {
+				return Some(std::ops::ControlFlow::Break(true));
+			}
+			prev = sibling.prev_named_sibling();
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	true
 }
@@ -335,10 +373,14 @@ fn is_statement_sequence(parent: Node<'_>, node: Node<'_>) -> bool {
 	let end_row = node.end_position().row;
 	let mut next = node.next_named_sibling();
 	let mut skipped_extra = false;
-	while let Some(sibling) = next.filter(|s| s.is_extra()) {
-		skipped_extra = true;
-		next = sibling.next_named_sibling();
-	}
+	omp_continuum::unfold(|| match next.filter(|s| s.is_extra()) {
+		Some(sibling) => {
+			skipped_extra = true;
+			next = sibling.next_named_sibling();
+			None
+		},
+		_ => Some(()),
+	});
 	match next {
 		Some(next) => {
 			let next_start = next.start_position();
@@ -378,15 +420,15 @@ fn normalize_ranges(mut ranges: Vec<LineRange>) -> Vec<LineRange> {
 			.then(a.end_line.cmp(&b.end_line))
 	});
 	let mut merged: Vec<LineRange> = Vec::with_capacity(ranges.len());
-	for range in ranges {
+	IntoIterator::into_iter(ranges).for_each(|range| {
 		if let Some(last) = merged.last_mut()
 			&& range.start_line <= last.end_line.saturating_add(1)
 		{
 			last.end_line = last.end_line.max(range.end_line);
-			continue;
+			return;
 		}
 		merged.push(range);
-	}
+	});
 	merged
 }
 
@@ -448,12 +490,13 @@ fn collect_boundaries(cursor: &mut TreeCursor<'_>, merged: &[LineRange], out: &m
 		}
 	}
 	if cursor.goto_first_child() {
-		loop {
+		omp_continuum::unfold(|| {
 			collect_boundaries(cursor, merged, out);
 			if !cursor.goto_next_sibling() {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		cursor.goto_parent();
 	}
 }
@@ -566,19 +609,23 @@ pub fn node_chain_at(options: BlockRangeOptions) -> Result<Option<Vec<NodeSpan>>
 	};
 	let mut chain = Vec::new();
 	let mut node = Some(leaf);
-	while let Some(current) = node {
-		if current.id() == root.id() {
-			break;
-		}
-		if current.is_named() && !current.is_error() && !current.is_missing() {
-			chain.push(NodeSpan {
-				start_line: node_start_line(current),
-				end_line:   node_content_end_line(current),
-				kind:       current.kind().to_string(),
-			});
-		}
-		node = current.parent();
-	}
+	omp_continuum::unfold(|| match node {
+		Some(current) => {
+			if current.id() == root.id() {
+				return Some(());
+			}
+			if current.is_named() && !current.is_error() && !current.is_missing() {
+				chain.push(NodeSpan {
+					start_line: node_start_line(current),
+					end_line:   node_content_end_line(current),
+					kind:       current.kind().to_string(),
+				});
+			}
+			node = current.parent();
+			None
+		},
+		_ => Some(()),
+	});
 	Ok(Some(chain))
 }
 

@@ -100,7 +100,7 @@ fn cache_key(krate: &str, version: &str, now_ms: u64) -> (String, u64) {
 fn sanitize_cache_segment(value: &str) -> String {
 	let mut out = String::with_capacity(value.len());
 	let mut replacing = false;
-	for byte in value.bytes() {
+	value.bytes().for_each(|byte| {
 		if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-') {
 			out.push(char::from(byte));
 			replacing = false;
@@ -108,7 +108,7 @@ fn sanitize_cache_segment(value: &str) -> String {
 			out.push('_');
 			replacing = true;
 		}
-	}
+	});
 	out
 }
 
@@ -125,28 +125,35 @@ fn lookup<'a>(index: &'a Index, id: &Value) -> Option<&'a Value> {
 	// numbers.
 	let mut digits = [0; 20];
 	let mut start = digits.len();
-	loop {
+	omp_continuum::unfold(|| {
 		start -= 1;
 		digits[start] = b'0' + (n % 10) as u8;
 		n /= 10;
 		if n == 0 {
-			break;
+			return Some(());
 		}
-	}
+		None
+	});
 	index.get(str::from_utf8(&digits[start..]).ok()?)
 }
 
 fn finish(target: &Target, data: &Value, note: &'static str) -> Option<Action> {
 	let index = data_index(data)?;
 	let mut module = lookup(index, &data["root"])?;
-	for segment in target.modules.iter().skip(1) {
-		module = arr_of(&module["inner"]["module"], "items")
-			.iter()
-			.filter_map(|id| lookup(index, id))
-			.find(|item| {
-				item["name"].as_str() == Some(segment.as_str()) && item["inner"].get("module").is_some()
-			})?;
-	}
+	target
+		.modules
+		.iter()
+		.skip(1)
+		.try_for_each(|segment| -> Option<()> {
+			module = arr_of(&module["inner"]["module"], "items")
+				.iter()
+				.filter_map(|id| lookup(index, id))
+				.find(|item| {
+					item["name"].as_str() == Some(segment.as_str())
+						&& item["inner"].get("module").is_some()
+				})?;
+			Some(())
+		})?;
 	let version = data["crate_version"].as_str().filter(|v| !v.is_empty());
 	let markdown = if let Some(name) = target.item.as_deref() {
 		let item = arr_of(&module["inner"]["module"], "items")

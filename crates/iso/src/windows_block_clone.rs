@@ -141,10 +141,11 @@ mod imp {
 	fn remove_entry(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
 		let file_type = meta.file_type();
 		if file_type.is_dir() && !file_type.is_symlink() {
-			for entry in fs::read_dir(path)? {
+			IntoIterator::into_iter(fs::read_dir(path)?).try_for_each(|entry| -> io::Result<()> {
 				let entry = entry?;
 				remove_entry(&entry.path(), &entry.metadata()?)?;
-			}
+				Ok(())
+			})?;
 			clear_readonly(path, meta);
 			fs::remove_dir(path)
 		} else {

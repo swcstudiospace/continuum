@@ -87,11 +87,11 @@ fn summary(
 		.filter(|urls| !urls.is_empty())
 	{
 		md.push_str("\n**Project URLs:**\n");
-		for (label, url) in urls {
+		IntoIterator::into_iter(urls).for_each(|(label, url)| {
 			if let Some(url) = url.as_str() {
 				let _ = writeln!(md, "- {label}: {url}");
 			}
-		}
+		});
 	}
 	if let Some(keywords) = str_of(info, "keywords") {
 		let _ = write!(md, "\n**Keywords:** {keywords}\n");
@@ -101,9 +101,9 @@ fn summary(
 	let dependencies = strs_of(data, "requires_dist");
 	if !dependencies.is_empty() {
 		md.push_str("\n## Dependencies\n\n");
-		for dependency in dependencies {
+		IntoIterator::into_iter(dependencies).for_each(|dependency| {
 			let _ = writeln!(md, "- {dependency}");
-		}
+		});
 	}
 
 	if let Some(description) = str_of(info, "description") {

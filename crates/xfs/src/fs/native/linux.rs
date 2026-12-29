@@ -102,22 +102,23 @@ struct Statx {
 const _: () = assert!(size_of::<Statx>() == 256);
 
 pub(super) fn openat(dir: RawFd, path: *const c_char, flags: c_int) -> io::Result<OwnedFd> {
-	loop {
+	omp_continuum::unfold(|| {
 		let extra = NOATIME.load(Ordering::Relaxed);
 		// SAFETY: `path` is a NUL-terminated string the caller keeps alive; the
 		// flags never include `O_CREAT`, so no mode argument is read.
 		let fd = unsafe { libc::openat(dir, path, flags | extra) };
 		if fd >= 0 {
 			// SAFETY: `openat` returned a fresh descriptor this call owns.
-			return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
+			return Some(Ok(unsafe { OwnedFd::from_raw_fd(fd) }));
 		}
 		let err = io::Error::last_os_error();
 		match err.raw_os_error() {
 			Some(libc::EINTR) => {},
 			Some(libc::EPERM) if extra != 0 => NOATIME.store(0, Ordering::Relaxed),
-			_ => return Err(err),
+			_ => return Some(Err(err)),
 		}
-	}
+		None
+	})
 }
 
 /// Reads every entry of `dir` into `out`.
@@ -129,7 +130,7 @@ pub(super) fn list(
 	out: &mut Listing,
 ) -> io::Result<()> {
 	let buf = aligned_buf(&mut s.buf, LIST_BUF);
-	loop {
+	omp_continuum::unfold(|| {
 		// SAFETY: `buf` is writable for its whole length.
 		let n = unsafe {
 			libc::syscall(libc::SYS_getdents64, c_long::from(dir), buf.as_mut_ptr(), buf.len())
@@ -137,40 +138,43 @@ pub(super) fn list(
 		if n < 0 {
 			let err = io::Error::last_os_error();
 			if err.kind() == io::ErrorKind::Interrupted {
-				continue;
+				return None;
 			}
-			return Err(err);
+			return Some(Err(err));
 		}
 		let n = n as usize;
 		if n == 0 {
-			return Ok(());
+			return Some(Ok(()));
 		}
 		let mut next = 0i64;
 		let mut off = 0;
-		while off + DIRENT_NAME <= n {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if off + DIRENT_NAME > n {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let rec = &buf[off..n];
 			let reclen = le16(rec, DIRENT_RECLEN) as usize;
 			if reclen < DIRENT_NAME || reclen > rec.len() {
-				return Err(io::Error::from_raw_os_error(libc::EIO));
+				return Some(std::ops::ControlFlow::Break(Err(io::Error::from_raw_os_error(
+					libc::EIO,
+				))));
 			}
 			let rec = &rec[..reclen];
 			off += reclen;
 			next = le64(rec, DIRENT_OFF) as i64;
 			if le64(rec, DIRENT_INO) == 0 {
-				continue;
+				return None;
 			}
 			let raw = &rec[DIRENT_NAME..];
-			let Some(nul) = memchr::memchr(0, raw) else {
-				continue;
-			};
+			let nul = memchr::memchr(0, raw)?;
 			let name = &raw[..nul];
 			if name.is_empty() || is_dot_or_dot_dot(name) {
-				continue;
+				return None;
 			}
 			let dt = rec[DIRENT_TYPE];
 			let listed = type_of_dt(dt);
 			if listed.is_none() && dt != libc::DT_UNKNOWN {
-				continue;
+				return None;
 			}
 			match listed {
 				Some(file_type) if detail == Detail::Minimal => {
@@ -178,12 +182,13 @@ pub(super) fn list(
 				},
 				_ => {
 					// The name is NUL-terminated in place.
-					let Some((file_type, size, mtime)) = stat_entry(dir, raw.as_ptr().cast()) else {
-						continue;
-					};
+					let (file_type, size, mtime) = stat_entry(dir, raw.as_ptr().cast())?;
 					out.push(name, file_type, size, Some(mtime), 0);
 				},
 			}
+			None
+		}) {
+			return Some(value);
 		}
 		// The kernel stores the directory position after the batch in the last
 		// entry's d_off. ext4 (htree), Btrfs, tmpfs, and overlayfs move it to
@@ -191,9 +196,10 @@ pub(super) fn list(
 		// was returned, so the confirming empty call can be skipped. A batch cut
 		// short (buffer full, signal pending) carries the next real position.
 		if next == i64::from(i32::MAX) || next == i64::MAX {
-			return Ok(());
+			return Some(Ok(()));
 		}
-	}
+		None
+	})
 }
 
 /// `statx`, or `None` once the kernel or a seccomp policy has rejected it.
@@ -202,7 +208,7 @@ fn statx(dir: RawFd, path: *const c_char, flags: c_int, mask: c_uint) -> Option<
 		return None;
 	}
 	let mut stx = MaybeUninit::<Statx>::zeroed();
-	loop {
+	omp_continuum::unfold(|| {
 		// SAFETY: `path` is NUL-terminated and `stx` is a valid out-pointer of
 		// the kernel's `struct statx` size.
 		let r = unsafe {
@@ -217,7 +223,7 @@ fn statx(dir: RawFd, path: *const c_char, flags: c_int, mask: c_uint) -> Option<
 		};
 		if r == 0 {
 			// SAFETY: zero-initialized plain data the kernel filled.
-			return Some(Ok(unsafe { stx.assume_init() }));
+			return Some(Some(Ok(unsafe { stx.assume_init() })));
 		}
 		let err = io::Error::last_os_error();
 		match err.raw_os_error() {
@@ -226,27 +232,29 @@ fn statx(dir: RawFd, path: *const c_char, flags: c_int, mask: c_uint) -> Option<
 			// reject it with EPERM. fstatat answers the same.
 			Some(libc::ENOSYS | libc::EPERM) => {
 				NO_STATX.store(true, Ordering::Relaxed);
-				return None;
+				return Some(None);
 			},
-			_ => return Some(Err(err)),
+			_ => return Some(Some(Err(err))),
 		}
-	}
+		None
+	})
 }
 
 /// `fstatat`, retrying `EINTR`.
 fn fstatat(dir: RawFd, path: *const c_char, flags: c_int) -> io::Result<libc::stat> {
 	let mut st = MaybeUninit::<libc::stat>::uninit();
-	loop {
+	omp_continuum::unfold(|| {
 		// SAFETY: `path` is NUL-terminated and `st` is a valid out-pointer.
 		if unsafe { libc::fstatat(dir, path, st.as_mut_ptr(), flags) } == 0 {
 			// SAFETY: `fstatat` succeeded and filled `st`.
-			return Ok(unsafe { st.assume_init() });
+			return Some(Ok(unsafe { st.assume_init() }));
 		}
 		let err = io::Error::last_os_error();
 		if err.kind() != io::ErrorKind::Interrupted {
-			return Err(err);
+			return Some(Err(err));
 		}
-	}
+		None
+	})
 }
 
 /// Type, regular-file size, and mtime of `name` in `dir`, not following

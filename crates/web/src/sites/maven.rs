@@ -89,9 +89,9 @@ fn document(doc: &Value, group: &str, artifact: &str, version: Option<&str>) -> 
 		.collect();
 	if !extensions.is_empty() {
 		md.push_str("\n## Available Extensions\n\n");
-		for extension in extensions {
+		IntoIterator::into_iter(extensions).for_each(|extension| {
 			let _ = writeln!(md, "- {extension}");
-		}
+		});
 	}
 
 	let _ = write!(

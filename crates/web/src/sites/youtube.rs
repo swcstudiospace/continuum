@@ -158,7 +158,7 @@ fn caption_url(track: &Value, automatic: bool) -> Option<Url> {
 	// values.
 	let mut query = form_urlencoded::Serializer::new(String::new());
 	let mut found = false;
-	for (key, value) in url.query_pairs() {
+	IntoIterator::into_iter(url.query_pairs()).for_each(|(key, value)| {
 		if key == "fmt" {
 			if !found {
 				query.append_pair("fmt", "json3");
@@ -167,7 +167,7 @@ fn caption_url(track: &Value, automatic: bool) -> Option<Url> {
 		} else {
 			query.append_pair(&key, &value);
 		}
-	}
+	});
 	if !found {
 		query.append_pair("fmt", "json3");
 	}
@@ -213,11 +213,15 @@ fn summary(id: &str, canonical: Url, details: &Value, uploaded: Option<&str>) ->
 fn description_cut(text: &str) -> usize {
 	if text.len() > DESCRIPTION_LIMIT {
 		let mut units = 0;
-		for (index, ch) in text.char_indices() {
-			units += ch.len_utf16();
-			if units > DESCRIPTION_LIMIT {
-				return index;
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			text.char_indices().try_for_each(|(index, ch)| {
+				units += ch.len_utf16();
+				if units > DESCRIPTION_LIMIT {
+					return std::ops::ControlFlow::Break(index);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 	}
 	text.len()
@@ -230,21 +234,26 @@ fn captions(
 	mut next: usize,
 ) -> Option<Action> {
 	// Try manually authored English tracks in order before automatic ones.
-	let url = 'find: loop {
-		for track in &tracks[next..] {
+	let found = omp_continuum::unfold(|| {
+		let url = tracks[next..].iter().find_map(|track| {
 			next += 1;
-			if let Some(url) = caption_url(track, automatic) {
-				break 'find url;
-			}
+			caption_url(track, automatic)
+		});
+		if url.is_some() {
+			return Some(url);
 		}
 		if automatic {
-			done
-				.markdown
-				.push_str("---\n\n*No transcript available for this video.*\n");
-			return done.note("No subtitles/captions available").finish();
+			return Some(None);
 		}
 		automatic = true;
 		next = 0;
+		None
+	});
+	let Some(url) = found else {
+		done
+			.markdown
+			.push_str("---\n\n*No transcript available for this video.*\n");
+		return done.note("No subtitles/captions available").finish();
 	};
 	fetch(Fetch::get(url).accept_json(), move |reply, _| {
 		let data = json_reply(&reply);
@@ -266,13 +275,13 @@ fn transcript(data: &Value) -> String {
 	let mut out = String::new();
 	let mut previous = String::new();
 	let mut line = String::new();
-	for event in arr_of(data, "events") {
+	IntoIterator::into_iter(arr_of(data, "events")).for_each(|event| {
 		line.clear();
 		let mut space = false;
 		let segments = arr_of(event, "segs")
 			.iter()
 			.filter_map(|seg| seg.get("utf8")?.as_str());
-		for ch in segments.flat_map(str::chars) {
+		IntoIterator::into_iter(segments.flat_map(str::chars)).for_each(|ch| {
 			// ECMAScript `\s` includes BOM but not NEL.
 			if (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}' {
 				space = !line.is_empty();
@@ -283,7 +292,7 @@ fn transcript(data: &Value) -> String {
 				}
 				line.push(ch);
 			}
-		}
+		});
 		if !line.is_empty() && line != previous {
 			if !out.is_empty() {
 				out.push(' ');
@@ -291,7 +300,7 @@ fn transcript(data: &Value) -> String {
 			out.push_str(&line);
 			std::mem::swap(&mut line, &mut previous);
 		}
-	}
+	});
 	out
 }
 

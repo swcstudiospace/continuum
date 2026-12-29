@@ -567,9 +567,12 @@ fn pulse_playback_loop(
 	samples: usize,
 ) -> Result<(), String> {
 	let mut buffer = vec![0.0_f32; samples];
-	while !stop.load(Ordering::Acquire) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if stop.load(Ordering::Acquire) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if !fill_if_armed(gate, fill, &mut buffer) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let mut error = 0;
 		// SAFETY: stream is open and buffer contains exactly the supplied byte
@@ -585,8 +588,14 @@ fn pulse_playback_loop(
 		if status < 0 {
 			// SAFETY: stream is still open and exclusively owned by this thread.
 			unsafe { (api.simple_free)(stream.0) };
-			return Err(format!("PulseAudio playback failed: {}", api.error(error)));
+			return Some(std::ops::ControlFlow::Break(Err(format!(
+				"PulseAudio playback failed: {}",
+				api.error(error)
+			))));
 		}
+		None
+	}) {
+		return value;
 	}
 	// SAFETY: stream is still open and exclusively owned by this thread.
 	unsafe { (api.simple_free)(stream.0) };
@@ -602,7 +611,10 @@ fn pulse_capture_loop(
 	samples: usize,
 ) -> Result<(), String> {
 	let mut buffer = vec![0.0_f32; samples];
-	while !stop.load(Ordering::Acquire) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if stop.load(Ordering::Acquire) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let mut error = 0;
 		// SAFETY: stream is open and buffer has writable storage for the supplied
 		// byte count.
@@ -617,11 +629,17 @@ fn pulse_capture_loop(
 		if status < 0 {
 			// SAFETY: stream is still open and exclusively owned by this thread.
 			unsafe { (api.simple_free)(stream.0) };
-			return Err(format!("PulseAudio capture failed: {}", api.error(error)));
+			return Some(std::ops::ControlFlow::Break(Err(format!(
+				"PulseAudio capture failed: {}",
+				api.error(error)
+			))));
 		}
 		if !sink_if_armed(gate, sink, &buffer) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
+		None
+	}) {
+		return value;
 	}
 	// SAFETY: stream is still open and exclusively owned by this thread.
 	unsafe { (api.simple_free)(stream.0) };
@@ -671,18 +689,24 @@ fn alsa_playback_loop(
 	timeout_ms: c_int,
 ) -> Result<(), String> {
 	let mut buffer = vec![0.0_f32; samples];
-	while !stop.load(Ordering::Acquire) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if stop.load(Ordering::Acquire) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if !fill_if_armed(gate, fill, &mut buffer) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let mut offset = 0;
-		while offset < samples && !stop.load(Ordering::Acquire) {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if offset >= samples || stop.load(Ordering::Acquire) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let Ok(frames) = c_long::try_from(samples - offset) else {
-				return close_alsa_with_error(
+				return Some(std::ops::ControlFlow::Break(close_alsa_with_error(
 					api,
 					stream,
 					"audio period exceeds ALSA frame range".to_owned(),
-				);
+				)));
 			};
 			// SAFETY: stream is open and the remaining buffer contains frames of
 			// mono f32 audio.
@@ -691,39 +715,49 @@ fn alsa_playback_loop(
 			};
 			if status == -c_long::from(libc::EAGAIN) {
 				if let Err(error) = wait_for_alsa(api, stream, timeout_ms) {
-					return close_alsa_with_error(api, stream, error);
+					return Some(std::ops::ControlFlow::Break(close_alsa_with_error(
+						api, stream, error,
+					)));
 				}
 			} else if status < 0 {
 				let Ok(error) = c_int::try_from(status) else {
-					return close_alsa_with_error(
+					return Some(std::ops::ControlFlow::Break(close_alsa_with_error(
 						api,
 						stream,
 						format!("ALSA returned an invalid status: {status}"),
-					);
+					)));
 				};
 				if let Err(error) = recover_alsa(api, stream, error, "ALSA playback recovery failed") {
-					return close_alsa_with_error(api, stream, error);
+					return Some(std::ops::ControlFlow::Break(close_alsa_with_error(
+						api, stream, error,
+					)));
 				}
 			} else if status > 0 {
 				let Ok(written) = usize::try_from(status) else {
-					return close_alsa_with_error(
+					return Some(std::ops::ControlFlow::Break(close_alsa_with_error(
 						api,
 						stream,
 						format!("ALSA returned an invalid frame count: {status}"),
-					);
+					)));
 				};
 				if written > samples - offset {
 					// SAFETY: stream is still open and exclusively owned by this
 					// thread.
 					unsafe { (api.pcm_close)(stream.0) };
-					return Err(format!(
+					return Some(std::ops::ControlFlow::Break(Err(format!(
 						"ALSA wrote {written} frames after receiving {}",
 						samples - offset
-					));
+					))));
 				}
 				offset += written;
 			}
+			None
+		}) {
+			return Some(std::ops::ControlFlow::Break(value));
 		}
+		None
+	}) {
+		return value;
 	}
 	// SAFETY: stream is still open and exclusively owned by this thread.
 	unsafe { (api.pcm_close)(stream.0) };
@@ -747,47 +781,55 @@ fn alsa_capture_loop(
 			"audio period exceeds ALSA frame range".to_owned(),
 		);
 	};
-	while !stop.load(Ordering::Acquire) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if stop.load(Ordering::Acquire) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		// SAFETY: stream is open and buffer has writable storage for frames mono
 		// f32 frames.
 		let status = unsafe { (api.pcm_readi)(stream.0, buffer.as_mut_ptr().cast(), frames) };
 		if status == -c_long::from(libc::EAGAIN) {
 			if let Err(error) = wait_for_alsa(api, stream, timeout_ms) {
-				return close_alsa_with_error(api, stream, error);
+				return Some(std::ops::ControlFlow::Break(close_alsa_with_error(api, stream, error)));
 			}
-			continue;
+			return None;
 		}
 		if status < 0 {
 			let Ok(error) = c_int::try_from(status) else {
-				return close_alsa_with_error(
+				return Some(std::ops::ControlFlow::Break(close_alsa_with_error(
 					api,
 					stream,
 					format!("ALSA returned an invalid status: {status}"),
-				);
+				)));
 			};
 			if let Err(error) = recover_alsa(api, stream, error, "ALSA capture recovery failed") {
-				return close_alsa_with_error(api, stream, error);
+				return Some(std::ops::ControlFlow::Break(close_alsa_with_error(api, stream, error)));
 			}
-			continue;
+			return None;
 		}
 		if status > 0 {
 			let Ok(captured) = usize::try_from(status) else {
-				return close_alsa_with_error(
+				return Some(std::ops::ControlFlow::Break(close_alsa_with_error(
 					api,
 					stream,
 					format!("ALSA returned an invalid frame count: {status}"),
-				);
+				)));
 			};
 			if captured > samples {
 				// SAFETY: stream is still open and exclusively owned by this
 				// thread.
 				unsafe { (api.pcm_close)(stream.0) };
-				return Err(format!("ALSA captured {captured} frames into a {samples}-frame buffer"));
+				return Some(std::ops::ControlFlow::Break(Err(format!(
+					"ALSA captured {captured} frames into a {samples}-frame buffer"
+				))));
 			}
 			if !sink_if_armed(gate, sink, &buffer[..captured]) {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 		}
+		None
+	}) {
+		return value;
 	}
 	// SAFETY: stream is still open and exclusively owned by this thread.
 	unsafe { (api.pcm_close)(stream.0) };

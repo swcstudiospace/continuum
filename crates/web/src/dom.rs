@@ -98,24 +98,32 @@ impl Tree {
 	fn close(&mut self, index: usize) {
 		self.last_was_text = false;
 		let end = self.nodes.len();
-		for i in self.open.drain(index..) {
+		self.open.drain(index..).for_each(|i| {
 			if let Node::Tag(el) = &mut self.nodes[i] {
 				el.children.end = end;
 			}
-		}
+		});
 	}
 
 	fn find_open(&self, matches: &[&str], scope: &[&str]) -> Option<usize> {
-		for (i, node) in self.open.iter().enumerate().rev() {
-			let Node::Tag(el) = &self.nodes[*node] else {
-				unreachable!()
-			};
-			if matches.contains(&el.name()) {
-				return Some(i);
-			}
-			if scope.contains(&el.name()) {
-				break;
-			}
+		if let std::ops::ControlFlow::Break(Some(value)) = self
+			.open
+			.iter()
+			.enumerate()
+			.rev()
+			.try_for_each(|(i, node)| {
+				let Node::Tag(el) = &self.nodes[*node] else {
+					unreachable!()
+				};
+				if matches.contains(&el.name()) {
+					return std::ops::ControlFlow::Break(Some(Some(i)));
+				}
+				if scope.contains(&el.name()) {
+					return std::ops::ControlFlow::Break(None);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		None
 	}
@@ -175,9 +183,13 @@ impl Tree {
 			_ => None,
 		};
 		if let Some((matches, scope)) = implicit {
-			while let Some(i) = self.find_open(matches, scope) {
-				self.close(i);
-			}
+			omp_continuum::unfold(|| match self.find_open(matches, scope) {
+				Some(i) => {
+					self.close(i);
+					None
+				},
+				_ => Some(()),
+			});
 		}
 		let i = self.nodes.len();
 		let void = tag.self_closing
@@ -278,7 +290,7 @@ fn tokenize(source: StrTendril) -> Vec<Node> {
 /// belongs.
 fn splice_streamed(nodes: Vec<Node>, boundaries: &[Range<usize>]) -> Vec<Node> {
 	let mut segments: HashMap<&str, usize> = HashMap::new();
-	for (index, node) in nodes.iter().enumerate() {
+	nodes.iter().enumerate().for_each(|(index, node)| {
 		if let Node::Tag(tag) = node
 			&& tag.name() == "div"
 			&& tag.has_attr("hidden")
@@ -286,13 +298,13 @@ fn splice_streamed(nodes: Vec<Node>, boundaries: &[Range<usize>]) -> Vec<Node> {
 		{
 			segments.insert(id, index);
 		}
-	}
+	});
 	if segments.is_empty() {
 		return nodes;
 	}
 	let mut swaps: HashMap<usize, (usize, usize)> = HashMap::new();
 	let mut moved: HashSet<usize> = HashSet::new();
-	for boundary in boundaries {
+	IntoIterator::into_iter(boundaries).for_each(|boundary| {
 		if let Some(Node::Tag(template)) = nodes.get(boundary.start)
 			&& template.name() == "template"
 			&& let Some(id) = template.attr("id").and_then(|id| id.strip_prefix("B:"))
@@ -302,7 +314,7 @@ fn splice_streamed(nodes: Vec<Node>, boundaries: &[Range<usize>]) -> Vec<Node> {
 			swaps.insert(boundary.start, (boundary.end, segment));
 			moved.insert(segment);
 		}
-	}
+	});
 	if swaps.is_empty() {
 		return nodes;
 	}
@@ -323,14 +335,17 @@ fn copy_spliced(
 	out: &mut Vec<Node>,
 ) {
 	let mut index = range.start;
-	while index < range.end {
+	omp_continuum::unfold(|| {
+		if index >= range.end {
+			return Some(());
+		}
 		if let Some(&(stop, segment)) = swaps.get(&index) {
 			if let Some(Node::Tag(tag)) = &old[segment] {
 				let children = tag.children.clone();
 				copy_spliced(old, children, swaps, moved, out);
 			}
 			index = stop.max(index + 1);
-			continue;
+			return None;
 		}
 		match old[index].take() {
 			Some(Node::Text(text)) => {
@@ -344,7 +359,7 @@ fn copy_spliced(
 					// later boundary can still read their range.
 					old[index] = Some(Node::Tag(tag));
 					index = children.end;
-					continue;
+					return None;
 				}
 				let at = out.len();
 				tag.children = at + 1..at + 1;
@@ -358,7 +373,8 @@ fn copy_spliced(
 			},
 			None => index += 1,
 		}
-	}
+		None
+	});
 }
 
 /// Parse HTML verbatim into a `Send + Sync` preorder node arena.
@@ -384,10 +400,10 @@ pub fn parse_stdin(html: &str) -> Result<Vec<Node>, String> {
 		.and_then(|n| n.checked_add(1))
 		.ok_or_else(|| "HTML input exceeds tokenizer capacity".to_owned())?;
 	let mut source = StrTendril::with_capacity(capacity);
-	for line in html.split_terminator('\n') {
+	html.split_terminator('\n').for_each(|line| {
 		source.push_slice(line.trim_ascii_end());
 		source.push_char('\n');
-	}
+	});
 	Ok(tokenize(source))
 }
 

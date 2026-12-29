@@ -178,9 +178,9 @@ fn for_frames(pending: &mut Vec<f32>, mut samples: &[f32], mut frame: impl FnMut
 		pending.clear();
 	}
 	let (frames, remainder) = samples.as_chunks::<PROCESSING_FRAME_SAMPLES>();
-	for whole in frames {
+	IntoIterator::into_iter(frames).for_each(|whole| {
 		frame(whole);
-	}
+	});
 	pending.extend_from_slice(remainder);
 }
 

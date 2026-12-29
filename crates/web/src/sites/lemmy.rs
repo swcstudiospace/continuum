@@ -109,12 +109,12 @@ fn render(post_data: &Value, comments_data: &Value) -> Option<Action> {
 fn render_thread(comments: &[Value], ids: &[u64], parent: u64, depth: usize) -> String {
 	let indent = "  ".repeat(depth);
 	let mut out = String::new();
-	for view in comments {
+	IntoIterator::into_iter(comments).for_each(|view| {
 		let Some(comment) = view.get("comment") else {
-			continue;
+			return;
 		};
 		if resolve_parent(comment, ids) != parent {
-			continue;
+			return;
 		}
 		let author = match view.get("creator") {
 			Some(creator) if str_of(creator, "name").is_some() => author_label(creator),
@@ -131,14 +131,14 @@ fn render_thread(comments: &[Value], ids: &[u64], parent: u64, depth: usize) -> 
 			.unwrap_or_default()
 			.trim();
 		if !content.is_empty() {
-			for line in content.lines() {
+			content.lines().for_each(|line| {
 				let _ = writeln!(out, "{indent}  {line}");
-			}
+			});
 		}
 		let id = u64_of(comment, "id").unwrap_or(u64::MAX);
 		out.push_str(&render_thread(comments, ids, id, depth + 1));
 		out.push('\n');
-	}
+	});
 	out
 }
 

@@ -76,7 +76,10 @@ fn escape_literal_braces(pattern: &str) -> String {
 	let mut open: Vec<(usize, bool)> = Vec::new();
 	let mut literal: Vec<usize> = Vec::new();
 	let mut i = 0;
-	while i < bytes.len() {
+	omp_continuum::unfold(|| {
+		if i >= bytes.len() {
+			return Some(());
+		}
 		match bytes[i] {
 			b'[' => {
 				let mut j = i + 1;
@@ -105,18 +108,19 @@ fn escape_literal_braces(pattern: &str) -> String {
 			_ => {},
 		}
 		i += 1;
-	}
+		None
+	});
 	if literal.is_empty() {
 		return pattern.to_owned();
 	}
 	literal.sort_unstable();
 	let mut out = String::with_capacity(pattern.len() + literal.len());
 	let mut last = 0;
-	for at in literal {
+	IntoIterator::into_iter(literal).for_each(|at| {
 		out.push_str(&pattern[last..at]);
 		out.push('\\');
 		last = at;
-	}
+	});
 	out.push_str(&pattern[last..]);
 	out
 }
@@ -164,11 +168,11 @@ impl Selector {
 	/// left after trimming.
 	pub fn exclude<P: AsRef<str>>(patterns: &[P]) -> Result<Option<Self>, PatternError> {
 		let mut globs = Vec::new();
-		for pattern in patterns {
+		IntoIterator::into_iter(patterns).try_for_each(|pattern| -> Result<(), PatternError> {
 			let pattern = pattern.as_ref().trim().replace('\\', "/");
 			let pattern = pattern.trim_end_matches('/');
 			if pattern.is_empty() {
-				continue;
+				return Ok(());
 			}
 			let built: Cow<'_, str> = match pattern.strip_prefix('/') {
 				Some(anchored) => Cow::Borrowed(anchored),
@@ -180,7 +184,8 @@ impl Selector {
 				None => Cow::Owned(build_pattern(pattern, true)),
 			};
 			globs.push(Glob::new(&built)?);
-		}
+			Ok(())
+		})?;
 		if globs.is_empty() {
 			return Ok(None);
 		}
@@ -380,22 +385,28 @@ fn wanted(filter: Option<FileType>, entry: &Entry<'_>) -> bool {
 /// dropped.
 async fn resolve_links(fs: &Fs, root: &Path, filter: FileType, order: &mut Vec<Entry<'_>>) {
 	let mut session = fs.session();
-	let mut kept = Vec::with_capacity(order.len());
-	for mut entry in order.drain(..) {
+	let kept = Vec::with_capacity(order.len());
+	let state = (order.drain(..), &mut session, kept);
+	let kept = omp_continuum::drive(state, |(mut entries, session, mut kept)| async move {
+		let Some(mut entry) = entries.next() else {
+			return std::ops::ControlFlow::Break(kept);
+		};
 		if entry.file_type == FileType::Symlink {
 			let abs = fs.join(root, entry.path);
 			let Ok(info) = session.stat(&abs, true).await else {
-				continue;
+				return std::ops::ControlFlow::Continue((entries, session, kept));
 			};
 			if info.file_type != Some(filter) {
-				continue;
+				return std::ops::ControlFlow::Continue((entries, session, kept));
 			}
 			entry.file_type = filter;
 			entry.size = (filter == FileType::File).then_some(info.size);
 			entry.mtime = Some(info.stamp.mtime);
 		}
 		kept.push(entry);
-	}
+		std::ops::ControlFlow::Continue((entries, session, kept))
+	})
+	.await;
 	*order = kept;
 }
 

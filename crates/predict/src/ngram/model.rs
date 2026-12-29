@@ -133,22 +133,26 @@ impl Session {
 		if capacity == 0 {
 			return;
 		}
-		for &id in &words {
+		IntoIterator::into_iter(&words).for_each(|&id| {
 			*self.counts.entry(id).or_default() += 1;
-		}
+		});
 		self.prompts.push_back(words);
-		while self.prompts.len() > capacity {
+		omp_continuum::unfold(|| {
+			if self.prompts.len() <= capacity {
+				return Some(());
+			}
 			if let Some(old) = self.prompts.pop_front() {
-				for id in old {
+				IntoIterator::into_iter(old).for_each(|id| {
 					if let Some(count) = self.counts.get_mut(&id) {
 						*count -= 1;
 						if *count == 0 {
 							self.counts.remove(&id);
 						}
 					}
-				}
+				});
 			}
-		}
+			None
+		});
 		self.resort(vocab);
 	}
 
@@ -172,11 +176,11 @@ impl Session {
 	}
 
 	fn remap(&mut self, remap: &[u32], vocab: &Vocab) {
-		for prompt in &mut self.prompts {
-			for id in prompt.iter_mut() {
+		IntoIterator::into_iter(&mut self.prompts).for_each(|prompt| {
+			prompt.iter_mut().for_each(|id| {
 				*id = remap[*id as usize];
-			}
-		}
+			});
+		});
 		self.counts = self
 			.counts
 			.iter()
@@ -262,19 +266,19 @@ impl Model {
 		let mut web_id = vec![NONE; n];
 		let mut web_to_id = vec![NONE; web.len()];
 		let mut flags = vec![0u8; n];
-		for (w, slot) in web_to_id.iter_mut().enumerate() {
+		web_to_id.iter_mut().enumerate().for_each(|(w, slot)| {
 			if let Some(id) = vocab.find(web.words.get(w)) {
 				*slot = id;
 				web_id[id as usize] = w as u32;
 			}
-		}
-		for id in 0..n as u32 {
+		});
+		(0..n as u32).for_each(|id| {
 			let wid = web_id[id as usize];
 			let web_ref = (wid != NONE).then_some(wid as usize);
 			if web.trusted(vocab.word(id), web_ref) {
 				flags[id as usize] = TRUSTED;
 			}
-		}
+		});
 		let bos = vocab.find(BOS).unwrap_or(NONE);
 		let mut model = Self {
 			params,
@@ -379,9 +383,9 @@ impl Model {
 	/// Refill the session cache from restored prompts (oldest first).
 	pub fn restore_session(&mut self, prompts: Vec<Vec<u32>>) {
 		let mut session = Session::default();
-		for prompt in prompts {
+		IntoIterator::into_iter(prompts).for_each(|prompt| {
 			session.push(prompt, self.params.session_prompts, &self.vocab);
-		}
+		});
 		self.session = session;
 	}
 
@@ -399,7 +403,7 @@ impl Model {
 		let mut found = std::mem::take(&mut self.scratch.found);
 		found.clear();
 		self.collect_slips(id, &mut found);
-		for &other in &found {
+		IntoIterator::into_iter(&found).for_each(|&other| {
 			if trusted {
 				if !self.trusted(other) && self.vocab.word(other).chars().count() >= HYGIENE_MIN_CHARS {
 					self.flags[id as usize] |= WATCH;
@@ -407,7 +411,7 @@ impl Model {
 			} else if self.trusted(other) {
 				self.flags[other as usize] |= WATCH;
 			}
-		}
+		});
 		self.scratch.found = found;
 	}
 
@@ -436,11 +440,11 @@ impl Model {
 		let hit = found
 			.iter()
 			.any(|&other| self.trusted(other) && f64::from(self.raw[other as usize]) >= floor);
-		for &other in &found {
+		IntoIterator::into_iter(&found).for_each(|&other| {
 			if self.trusted(other) {
 				self.flags[other as usize] |= WATCH;
 			}
-		}
+		});
 		self.scratch.found = found;
 		if hit {
 			self.flags[id as usize] |= SHADOWED;
@@ -477,27 +481,27 @@ impl Model {
 			})
 			.collect();
 		self.scratch.found = found;
-		for other in neighbours {
+		IntoIterator::into_iter(neighbours).for_each(|other| {
 			self.refresh_shadow(other);
-		}
+		});
 	}
 
 	/// Recompute every hygiene flag (after a restore).
 	pub fn sweep_hygiene(&mut self) {
-		for id in 0..self.vocab.len() as u32 {
+		(0..self.vocab.len() as u32).for_each(|id| {
 			self.flags[id as usize] &= TRUSTED;
-		}
+		});
 		if !self.params.canonicalize {
 			return;
 		}
-		for id in 0..self.vocab.len() as u32 {
+		(0..self.vocab.len() as u32).for_each(|id| {
 			if !self.trusted(id)
 				&& self.raw[id as usize] > 0
 				&& self.vocab.word(id).chars().count() >= HYGIENE_MIN_CHARS
 			{
 				self.refresh_shadow(id);
 			}
-		}
+		});
 	}
 
 	/// The real spelling a rare misspelling should count toward: a personal
@@ -566,7 +570,7 @@ impl Model {
 		}
 		self.scratch.folds.clear();
 		let mut session = Vec::new();
-		for word in &words {
+		IntoIterator::into_iter(&words).for_each(|word| {
 			let surface = &prompt[word.start..word.end];
 			let mut u = std::mem::take(&mut self.scratch.u);
 			let mut v = std::mem::take(&mut self.scratch.v);
@@ -598,7 +602,7 @@ impl Model {
 				}
 				session.push(target);
 			}
-		}
+		});
 		if learnable {
 			let capacity = self.params.session_prompts;
 			let mut current = std::mem::take(&mut self.session);
@@ -687,9 +691,9 @@ impl Model {
 		let n = vocab.len();
 		let permute = |values: &mut Vec<_>, fill| {
 			let mut next = vec![fill; n];
-			for (old, value) in values.iter().enumerate() {
+			values.iter().enumerate().for_each(|(old, value)| {
 				next[remap[old] as usize] = *value;
-			}
+			});
 			*values = next;
 		};
 		permute(&mut self.raw, 0);
@@ -697,21 +701,21 @@ impl Model {
 		permute(&mut self.ctx_slot, NONE);
 		let mut count = vec![0.0f32; n];
 		let mut flags = vec![0u8; n];
-		for old in 0..remap.len() {
+		(0..remap.len()).for_each(|old| {
 			count[remap[old] as usize] = self.count[old];
 			flags[remap[old] as usize] = self.flags[old];
-		}
+		});
 		self.count = count;
 		self.flags = flags;
-		for (w, id) in self.web_to_id.iter_mut().enumerate() {
+		self.web_to_id.iter_mut().enumerate().for_each(|(w, id)| {
 			if *id != NONE {
 				*id = remap[*id as usize];
 			}
 			debug_assert!(*id == NONE || self.web_id[*id as usize] == w as u32);
-		}
+		});
 		self.bos = remap[self.bos as usize];
 		let mut order = Vec::new();
-		for list in &mut self.followers {
+		IntoIterator::into_iter(&mut self.followers).for_each(|list| {
 			order.clear();
 			order.extend(
 				list
@@ -723,24 +727,24 @@ impl Model {
 			order.sort_unstable_by_key(|&(id, _)| id);
 			list.ids.clear();
 			list.counts.clear();
-			for &(id, count) in &order {
+			IntoIterator::into_iter(&order).for_each(|&(id, count)| {
 				list.ids.push(id);
 				list.counts.push(count);
-			}
-		}
+			});
+		});
 		let mut pairs = IdTable::with_capacity(self.pairs.len());
-		for (key, pair) in self.pairs.iter() {
+		self.pairs.iter().for_each(|(key, pair)| {
 			let (u, v) = ((key >> 32) as usize, (key & 0xffff_ffff) as usize);
 			*pairs
 				.entry(u64::from(remap[u]) << 32 | u64::from(remap[v]))
 				.0 = pair;
-		}
+		});
 		self.pairs = pairs;
 		let mut tri = IdTable::with_capacity(self.tri.len());
-		for (key, count) in self.tri.iter() {
+		self.tri.iter().for_each(|(key, count)| {
 			let w = (key & 0xffff_ffff) as usize;
 			*tri.entry(key & !0xffff_ffff | u64::from(remap[w])).0 = count;
-		}
+		});
 		self.tri = tri;
 		self.tails = std::mem::take(&mut self.tails)
 			.into_iter()
@@ -763,26 +767,30 @@ impl Model {
 		let (mut totals, mut types) = (Vec::new(), Vec::new());
 		let kept = self.tri.iter().filter(|&(_, count)| count >= 1.0).count();
 		let mut tri = IdTable::with_capacity(kept);
-		for (key, count) in self.tri.iter().filter(|&(_, count)| count >= 1.0) {
-			let pair = (key >> 32) as usize;
-			if renumber[pair] == NONE {
-				renumber[pair] = totals.len() as u32;
-				totals.push(self.pair_total[pair]);
-				types.push(self.pair_types[pair]);
-			}
-			*tri
-				.entry(u64::from(renumber[pair]) << 32 | (key & 0xffff_ffff))
-				.0 = count;
-		}
+		self
+			.tri
+			.iter()
+			.filter(|&(_, count)| count >= 1.0)
+			.for_each(|(key, count)| {
+				let pair = (key >> 32) as usize;
+				if renumber[pair] == NONE {
+					renumber[pair] = totals.len() as u32;
+					totals.push(self.pair_total[pair]);
+					types.push(self.pair_types[pair]);
+				}
+				*tri
+					.entry(u64::from(renumber[pair]) << 32 | (key & 0xffff_ffff))
+					.0 = count;
+			});
 		self.tri = tri;
 		self.pair_total = totals;
 		self.pair_types = types;
 		let mut pairs = IdTable::with_capacity(self.pair_total.len());
-		for (key, pair) in self.pairs.iter() {
+		self.pairs.iter().for_each(|(key, pair)| {
 			if renumber[pair as usize] != NONE {
 				*pairs.entry(key).0 = renumber[pair as usize];
 			}
-		}
+		});
 		self.pairs = pairs;
 		self.version += 1;
 	}
@@ -794,12 +802,12 @@ impl Model {
 		let mut other = 0.0f64;
 		let mut compatible = 0.0f64;
 		if let Some(tails) = self.tails.get(&id) {
-			for (tail, n) in tails {
+			IntoIterator::into_iter(tails).for_each(|(tail, n)| {
 				other += f64::from(*n);
 				if tail.starts_with(tail_prefix) {
 					compatible += f64::from(*n);
 				}
-			}
+			});
 		}
 		if plain {
 			compatible += count - other;
@@ -825,12 +833,12 @@ impl Model {
 			if best.is_some() {
 				best_count -= tails.iter().map(|(_, n)| f64::from(*n)).sum::<f64>();
 			}
-			for (tail, n) in tails {
+			IntoIterator::into_iter(tails).for_each(|(tail, n)| {
 				if f64::from(*n) > best_count && tail.starts_with(tail_prefix) {
 					best = Some(tail);
 					best_count = f64::from(*n);
 				}
-			}
+			});
 		}
 		if let Some(form) = best {
 			return form.chars().skip(k).collect();

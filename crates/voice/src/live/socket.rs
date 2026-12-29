@@ -300,9 +300,12 @@ impl SpeakerQueue {
 		};
 		// The renderer finishes the chunk it holds after a clear, so a 120 ms
 		// packet must not be one chunk.
-		for chunk in self.decoded[..samples].chunks(OUTPUT_FRAME_SAMPLES) {
-			self.playback.write(chunk)?;
-		}
+		self.decoded[..samples]
+			.chunks(OUTPUT_FRAME_SAMPLES)
+			.try_for_each(|chunk| -> VoiceResult<()> {
+				self.playback.write(chunk)?;
+				Ok(())
+			})?;
 		Ok(())
 	}
 

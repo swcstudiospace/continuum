@@ -59,11 +59,8 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 			{
 				Some(text) => {
 					notes.push(format!("Fetched raw source from {source}"));
-					let mut done = Done::new(text, METHOD);
-					for note in notes {
-						done = done.note(note);
-					}
-					done.finish()
+					let done = Done::new(text, METHOD);
+					notes.into_iter().fold(done, Done::note).finish()
 				},
 				None => finish(content, notes),
 			}
@@ -77,11 +74,8 @@ fn finish(mut content: String, mut notes: Vec<String>) -> Option<Action> {
 		"No content extracted from Read the Docs page".clone_into(&mut content);
 		notes.push("Failed to extract content".to_owned());
 	}
-	let mut done = Done::new(content, METHOD);
-	for note in notes {
-		done = done.note(note);
-	}
-	done.finish()
+	let done = Done::new(content, METHOD);
+	notes.into_iter().fold(done, Done::note).finish()
 }
 
 /// The child node range of the element (or text) at `index`.
@@ -158,7 +152,10 @@ fn removed(tag: &Element) -> bool {
 /// Re-serialize the main content so the Markdown renderer sees only it.
 fn serialize(nodes: &[Node], range: Range<usize>, out: &mut String) {
 	let mut index = range.start;
-	while index < range.end {
+	omp_continuum::unfold(|| {
+		if index >= range.end {
+			return Some(());
+		}
 		match &nodes[index] {
 			Node::Text(text) => {
 				escape(text, out);
@@ -167,35 +164,34 @@ fn serialize(nodes: &[Node], range: Range<usize>, out: &mut String) {
 			Node::Tag(tag) => {
 				if removed(tag) {
 					index = tag.children.end;
-					continue;
+					return None;
 				}
 				let _ = write!(out, "<{}", tag.name());
-				for key in KEPT_ATTRS {
+				IntoIterator::into_iter(KEPT_ATTRS).for_each(|key| {
 					if let Some(value) = tag.attr(key) {
 						let _ = write!(out, " {key}=\"");
 						escape(value, out);
 						out.push('"');
 					}
-				}
+				});
 				out.push('>');
 				serialize(nodes, tag.children.clone(), out);
 				let _ = write!(out, "</{}>", tag.name());
 				index = tag.children.end;
 			},
 		}
-	}
+		None
+	});
 }
 
 fn escape(text: &str, out: &mut String) {
-	for character in text.chars() {
-		match character {
-			'&' => out.push_str("&amp;"),
-			'<' => out.push_str("&lt;"),
-			'>' => out.push_str("&gt;"),
-			'"' => out.push_str("&quot;"),
-			other => out.push(other),
-		}
-	}
+	text.chars().for_each(|character| match character {
+		'&' => out.push_str("&amp;"),
+		'<' => out.push_str("&lt;"),
+		'>' => out.push_str("&gt;"),
+		'"' => out.push_str("&quot;"),
+		other => out.push(other),
+	});
 }
 
 /// The raw-source URL of the page's own Edit link, when its repo ref matches
@@ -203,48 +199,51 @@ fn escape(text: &str, out: &mut String) {
 fn edit_source(nodes: &[Node], final_path: &str, notes: &mut Vec<String>) -> Option<String> {
 	let version = version_slug(final_path);
 	let page = doc_path(final_path.split('/').skip(3), Extension::Html);
-	for node in nodes {
-		let Node::Tag(tag) = node else {
-			continue;
-		};
-		if tag.name() != "a" {
-			continue;
-		}
-		let Some(href) = tag.attr("href") else {
-			continue;
-		};
-		if !(href.contains("github.com") || href.contains("gitlab.com")) {
-			continue;
-		}
-		let mut text = String::new();
-		push_text(nodes, tag.children.clone(), &mut text);
-		if !text.to_lowercase().contains("edit") {
-			continue;
-		}
-		// A body link can say "edit" too and point at any repository; only the
-		// page's own Edit link names the file the page was built from.
-		let Some((reference, file)) = source_link(href) else {
-			continue;
-		};
-		if !builds_page(&doc_path(file.split('/'), Extension::Source), &page) {
-			continue;
-		}
-		let matches_version = version
-			.as_deref()
-			.is_some_and(|slug| matches!(slug, "latest" | "stable") || slug == reference);
-		if !matches_version {
-			notes.push(format!(
-				"Skipped raw source from {href}: repository ref does not match documentation version \
-				 {}",
-				version.as_deref().unwrap_or("(unknown)")
-			));
-			continue;
-		}
-		return Some(
-			href
-				.replacen("/blob/", "/raw/", 1)
-				.replacen("/edit/", "/raw/", 1),
-		);
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(nodes).try_for_each(|node| {
+			let Node::Tag(tag) = node else {
+				return std::ops::ControlFlow::Continue(());
+			};
+			if tag.name() != "a" {
+				return std::ops::ControlFlow::Continue(());
+			}
+			let Some(href) = tag.attr("href") else {
+				return std::ops::ControlFlow::Continue(());
+			};
+			if !(href.contains("github.com") || href.contains("gitlab.com")) {
+				return std::ops::ControlFlow::Continue(());
+			}
+			let mut text = String::new();
+			push_text(nodes, tag.children.clone(), &mut text);
+			if !text.to_lowercase().contains("edit") {
+				return std::ops::ControlFlow::Continue(());
+			}
+			// A body link can say "edit" too and point at any repository; only the
+			// page's own Edit link names the file the page was built from.
+			let Some((reference, file)) = source_link(href) else {
+				return std::ops::ControlFlow::Continue(());
+			};
+			if !builds_page(&doc_path(file.split('/'), Extension::Source), &page) {
+				return std::ops::ControlFlow::Continue(());
+			}
+			let matches_version = version
+				.as_deref()
+				.is_some_and(|slug| matches!(slug, "latest" | "stable") || slug == reference);
+			if !matches_version {
+				notes.push(format!(
+					"Skipped raw source from {href}: repository ref does not match documentation \
+					 version {}",
+					version.as_deref().unwrap_or("(unknown)")
+				));
+				return std::ops::ControlFlow::Continue(());
+			}
+			std::ops::ControlFlow::Break(Some(
+				href
+					.replacen("/blob/", "/raw/", 1)
+					.replacen("/edit/", "/raw/", 1),
+			))
+		}) {
+		return value;
 	}
 	None
 }
@@ -264,7 +263,10 @@ fn source_link(href: &str) -> Option<(&str, &str)> {
 
 fn push_text(nodes: &[Node], range: Range<usize>, out: &mut String) {
 	let mut index = range.start;
-	while index < range.end {
+	omp_continuum::unfold(|| {
+		if index >= range.end {
+			return Some(());
+		}
 		match &nodes[index] {
 			Node::Text(text) => {
 				out.push_str(text);
@@ -275,7 +277,8 @@ fn push_text(nodes: &[Node], range: Range<usize>, out: &mut String) {
 				index = tag.children.end;
 			},
 		}
-	}
+		None
+	});
 }
 
 /// The requested docs version is the second path segment (`/<lang>/<slug>/…`).
@@ -323,15 +326,19 @@ fn doc_path<'a>(segments: impl Iterator<Item = &'a str>, extension: Extension) -
 fn strip_extension(segment: &str, extension: Extension) -> String {
 	match extension {
 		Extension::Html => {
-			for suffix in [".html", ".htm"] {
-				if let Some(head) = segment
-					.len()
-					.checked_sub(suffix.len())
-					.map(|length| &segment[..length])
-					&& segment[head.len()..].eq_ignore_ascii_case(suffix)
-				{
-					return head.to_owned();
-				}
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([".html", ".htm"])
+				.try_for_each(|suffix| {
+					if let Some(head) = segment
+						.len()
+						.checked_sub(suffix.len())
+						.map(|length| &segment[..length])
+						&& segment[head.len()..].eq_ignore_ascii_case(suffix)
+					{
+						return std::ops::ControlFlow::Break(head.to_owned());
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			segment.to_owned()
 		},

@@ -107,12 +107,12 @@ pub fn copy_dir_contents(
 ) -> IsoResult<()> {
 	let entries = fs::read_dir(src)
 		.map_err(|err| IsoError::other(format!("read_dir {}: {err}", src.display())))?;
-	for entry in entries {
+	IntoIterator::into_iter(entries).try_for_each(|entry| -> IsoResult<()> {
 		let entry =
 			entry.map_err(|err| IsoError::other(format!("dir entry in {}: {err}", src.display())))?;
 		let name = entry.file_name();
 		if skip.contains(&name.as_os_str()) {
-			continue;
+			return Ok(());
 		}
 		let src_path = entry.path();
 		let file_type = entry
@@ -129,6 +129,7 @@ pub fn copy_dir_contents(
 		} else {
 			copy.file(&src_path, &dst_path, file_type)?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }

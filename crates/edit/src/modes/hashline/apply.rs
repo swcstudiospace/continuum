@@ -122,12 +122,20 @@ fn out_of_range(line: u32, count: usize) -> EditError {
 }
 
 fn validate_bounds(edits: &[Edit], lines: &[&str]) -> Result<(), EditError> {
-	for edit in edits {
-		for anchor in anchors(edit) {
-			if anchor.line < 1 || anchor.line as usize > lines.len() {
-				return Err(out_of_range(anchor.line, lines.len()));
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(edits).try_for_each(|edit| {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(anchors(edit))
+				.try_for_each(|anchor| {
+					if anchor.line < 1 || anchor.line as usize > lines.len() {
+						return std::ops::ControlFlow::Break(Err(out_of_range(anchor.line, lines.len())));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return std::ops::ControlFlow::Break(value);
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(())
 }
@@ -154,31 +162,38 @@ pub(super) fn replacement_group(edits: &[Edit], start: usize) -> Option<Replacem
 	let mut insert_indices = Vec::new();
 	let mut payload = Vec::new();
 	let mut i = start;
-	while let Some(Edit::Insert {
-		cursor: Cursor::BeforeAnchor(anchor),
-		text,
-		line_num,
-		replacement: true,
-		..
-	}) = edits.get(i)
-	{
-		if anchor.line != anchor_line || *line_num != op_line {
-			break;
-		}
-		insert_indices.push(i);
-		payload.push(text.clone());
-		i += 1;
-	}
+	omp_continuum::unfold(|| match edits.get(i) {
+		Some(Edit::Insert {
+			cursor: Cursor::BeforeAnchor(anchor),
+			text,
+			line_num,
+			replacement: true,
+			..
+		}) => {
+			if anchor.line != anchor_line || *line_num != op_line {
+				return Some(());
+			}
+			insert_indices.push(i);
+			payload.push(text.clone());
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	let mut delete_indices = Vec::new();
 	let mut expected = anchor_line;
-	while let Some(Edit::Delete { anchor, line_num, .. }) = edits.get(i) {
-		if anchor.line != expected || *line_num != op_line {
-			break;
-		}
-		delete_indices.push(i);
-		expected += 1;
-		i += 1;
-	}
+	omp_continuum::unfold(|| match edits.get(i) {
+		Some(Edit::Delete { anchor, line_num, .. }) => {
+			if anchor.line != expected || *line_num != op_line {
+				return Some(());
+			}
+			delete_indices.push(i);
+			expected += 1;
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	if delete_indices.is_empty() {
 		return None;
 	}
@@ -225,7 +240,7 @@ fn duplicate_trailing(group: &ReplacementGroup, edits: &[Edit], lines: &[&str]) 
 /// How many of `rows`' first rows restate the lines just above line `start`.
 fn restated_above(rows: &[String], start: u32, lines: &[&str]) -> usize {
 	let max = rows.len().min(start.saturating_sub(1) as usize);
-	for count in (1..=max).rev() {
+	if let std::ops::ControlFlow::Break(value) = (1..=max).rev().try_for_each(|count| {
 		let source_start = start as usize - 1 - count;
 		let candidate = &rows[..count];
 		if candidate
@@ -234,22 +249,28 @@ fn restated_above(rows: &[String], start: u32, lines: &[&str]) -> usize {
 			.all(|(a, b)| a == b)
 			&& candidate.iter().any(|line| has_content(line))
 		{
-			return count;
+			return std::ops::ControlFlow::Break(count);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	0
 }
 /// How many of `rows`' last rows restate the lines just below line `end`.
 fn restated_below(rows: &[String], end: u32, lines: &[&str]) -> usize {
 	let max = rows.len().min(lines.len().saturating_sub(end as usize));
-	for count in (1..=max).rev() {
+	if let std::ops::ControlFlow::Break(value) = (1..=max).rev().try_for_each(|count| {
 		let payload = &rows[rows.len() - count..];
 		let source = &lines[end as usize..end as usize + count];
 		if payload.iter().zip(source).all(|(a, b)| a == b)
 			&& payload.iter().any(|line| has_content(line))
 		{
-			return count;
+			return std::ops::ControlFlow::Break(count);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	0
 }
@@ -424,10 +445,13 @@ fn classify_echoes(
 	let mut ambiguities = Vec::new();
 	let mut accepted = Vec::new();
 	let mut i = 0;
-	while i < edits.len() {
+	omp_continuum::unfold(|| {
+		if i >= edits.len() {
+			return Some(());
+		}
 		let Some(group) = replacement_group(edits, i) else {
 			i += 1;
-			continue;
+			return None;
 		};
 		i = group.delete_indices.last().copied().unwrap() + 1;
 		let leading = duplicate_leading(&group, edits, lines);
@@ -467,7 +491,7 @@ fn classify_echoes(
 			}
 		}
 		if drop_l == 0 && drop_t == 0 {
-			continue;
+			return None;
 		}
 		if drop_is_noop(&group, lines, drop_l, drop_t)
 			|| (authored_parses
@@ -476,7 +500,7 @@ fn classify_echoes(
 					&materialize(lines, &without_echo(edits, &group, drop_l, drop_t)).0,
 				)) {
 			accepted.push(group.start);
-			continue;
+			return None;
 		}
 		// A body that restates the neighbour more than once keeps a copy once
 		// one is set aside; record the too-short shape that copy exposes.
@@ -500,28 +524,37 @@ fn classify_echoes(
 			ambiguity.repeated = true;
 			ambiguities.push(ambiguity);
 		}
-	}
+		None
+	});
 	(ambiguities, accepted)
 }
 
 fn indent_columns(line: &str) -> usize {
 	let mut column = 0;
-	for byte in line.bytes() {
+	let _ = line.bytes().try_for_each(|byte| {
 		match byte {
 			b' ' => column += 1,
 			b'\t' => column += 4 - column % 4,
-			_ => break,
+			_ => return std::ops::ControlFlow::Break(()),
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	column
 }
 fn nearest_content<'a>(lines: &[&'a str], start: isize, step: isize) -> Option<&'a str> {
 	let mut index = start;
-	while index >= 0 && (index as usize) < lines.len() {
+	if omp_continuum::unfold(|| {
+		if !(index >= 0 && (index as usize) < lines.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if has_content(lines[index as usize]) {
-			return Some(lines[index as usize]);
+			return Some(std::ops::ControlFlow::Break(()));
 		}
 		index += step;
+		None
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return Some(lines[index as usize]);
 	}
 	None
 }
@@ -547,14 +580,18 @@ fn source_deleted(edits: &[Edit], line: u32) -> bool {
 fn effective_trailing(group: &ReplacementGroup, edits: &[Edit], lines: &[&str]) -> u32 {
 	let mut line = group.end;
 	let mut survivor = group.end + 1;
-	while line > group.start
-		&& survivor as usize <= lines.len()
-		&& !source_deleted(edits, survivor)
-		&& lines[(line - 1) as usize] == lines[(survivor - 1) as usize]
-	{
+	omp_continuum::unfold(|| {
+		if !(line > group.start
+			&& survivor as usize <= lines.len()
+			&& !source_deleted(edits, survivor)
+			&& lines[(line - 1) as usize] == lines[(survivor - 1) as usize])
+		{
+			return Some(());
+		}
 		line -= 1;
 		survivor += 1;
-	}
+		None
+	});
 	line
 }
 fn essential(lines: &[&str], path: &str, line: u32) -> bool {
@@ -633,18 +670,18 @@ fn group_variants(
 	let trailing_drops: Vec<_> = if drop_k > 0 { vec![0, drop_k] } else { vec![0] };
 	let mut variants = Vec::new();
 	let mut ambiguous = None;
-	for drop_l in leading_drops {
-		for &drop_t in &trailing_drops {
+	IntoIterator::into_iter(leading_drops).for_each(|drop_l| {
+		IntoIterator::into_iter(&trailing_drops).for_each(|&drop_t| {
 			let dropped = drop_l + drop_t;
 			if dropped >= inserts.len() {
-				continue;
+				return;
 			}
 			let payload = &group.payload[drop_l..group.payload.len() - drop_t];
 			let Some(lead) = payload_edge(payload, true) else {
-				continue;
+				return;
 			};
 			let Some(trail) = payload_edge(payload, false) else {
-				continue;
+				return;
 			};
 			let first = lines.get((group.start - 1) as usize).copied().unwrap_or("");
 			let last = lines.get((trailing - 1) as usize).copied().unwrap_or("");
@@ -709,15 +746,15 @@ fn group_variants(
 					ambiguous = Some(Undecided::Placement);
 				}
 			}
-			for (before, after, kept) in plans {
+			IntoIterator::into_iter(plans).for_each(|(before, after, kept)| {
 				if kept == 0 && dropped == 0 {
-					continue;
+					return;
 				}
 				if kept > 0
 					&& group.delete_indices.len() > 1
 					&& payload.len() > group.delete_indices.len()
 				{
-					continue;
+					return;
 				}
 				let mut kept_inserts = inserts[drop_l..inserts.len() - drop_t].to_vec();
 				if let Some(line) = before {
@@ -726,11 +763,11 @@ fn group_variants(
 					} else {
 						Cursor::BeforeAnchor(Anchor { line: line + 1 })
 					};
-					for edit in &mut kept_inserts {
+					IntoIterator::into_iter(&mut kept_inserts).for_each(|edit| {
 						if let Edit::Insert { cursor: target, .. } = edit {
 							*target = cursor;
 						}
-					}
+					});
 				}
 				let mut result = kept_inserts;
 				result.extend(deletes.iter().filter(|edit| !matches!(edit, Edit::Delete { anchor, .. } if Some(anchor.line) == before || Some(anchor.line) == after)).cloned());
@@ -742,9 +779,9 @@ fn group_variants(
 					drop_l,
 					drop_t,
 				});
-			}
-		}
-	}
+			});
+		});
+	});
 	variants.sort_by_key(|variant| (variant.kept, variant.dropped));
 	(variants, ambiguous)
 }
@@ -763,11 +800,14 @@ fn splice_variants(
 		.collect();
 	let mut out = Vec::new();
 	let mut i = 0;
-	while i < edits.len() {
+	omp_continuum::unfold(|| {
+		if i >= edits.len() {
+			return Some(());
+		}
 		let Some(group) = replacement_group(edits, i) else {
 			out.push(with_index(&edits[i], i as u32));
 			i += 1;
-			continue;
+			return None;
 		};
 		if let Some(variant) = chosen.get(&group.insert_indices[0]) {
 			out.extend(variant.edits.clone());
@@ -781,7 +821,8 @@ fn splice_variants(
 			);
 		}
 		i = group.delete_indices.last().copied().unwrap() + 1;
-	}
+		None
+	});
 	out
 }
 
@@ -814,12 +855,15 @@ fn boundary_fix_rejection(
 	let mut groups = Vec::new();
 	let mut ambiguous = None;
 	let mut i = 0;
-	while i < edits.len() {
+	omp_continuum::unfold(|| {
+		if i >= edits.len() {
+			return Some(());
+		}
 		if let Some(group) = replacement_group(edits, i) {
 			i = group.delete_indices.last().copied().unwrap() + 1;
 			// The body restates a neighbour as content (see `classify_echoes`).
 			if literal.contains(&group.start) {
-				continue;
+				return None;
 			}
 			let (variants, group_ambiguity) = group_variants(&group, edits, lines, path);
 			if let Some(kind) = group_ambiguity
@@ -833,7 +877,8 @@ fn boundary_fix_rejection(
 		} else {
 			i += 1;
 		}
-	}
+		None
+	});
 	let undecided = |reason: Option<Undecided>| {
 		ambiguous.map(|(start, end, kind)| {
 			undecided_error(start, end, reason.unwrap_or(kind), first_error_line(path, authored))
@@ -850,48 +895,52 @@ fn boundary_fix_rejection(
 		dropped: usize,
 	}
 	let mut combos = vec![Combo { choices: Vec::new(), touched: 0, kept: 0, dropped: 0 }];
-	for (_, variants) in &groups {
+	IntoIterator::into_iter(&groups).for_each(|(_, variants)| {
 		let mut next = Vec::new();
-		for combo in &combos {
+		IntoIterator::into_iter(&combos).for_each(|combo| {
 			let mut none = combo.clone();
 			none.choices.push(None);
 			next.push(none);
-			for (index, variant) in variants.iter().enumerate() {
+			variants.iter().enumerate().for_each(|(index, variant)| {
 				let mut one = combo.clone();
 				one.choices.push(Some(index));
 				one.touched += 1;
 				one.kept += variant.kept;
 				one.dropped += variant.dropped;
 				next.push(one);
-			}
-		}
+			});
+		});
 		next.sort_by_key(|combo| (combo.touched, combo.kept, combo.dropped));
 		next.truncate(512);
 		combos = next;
-	}
+	});
 	combos.retain(|combo| combo.touched > 0);
 	combos.sort_by_key(|combo| (combo.touched, combo.kept, combo.dropped));
 	let mut best: Option<(Combo, String)> = None;
-	for combo in combos {
+	if IntoIterator::into_iter(combos).try_for_each(|combo| {
 		if best.as_ref().is_some_and(|(value, _)| {
 			(combo.touched, combo.kept, combo.dropped) > (value.touched, value.kept, value.dropped)
 		}) {
-			break;
+			return std::ops::ControlFlow::Break(None);
 		}
 		let candidate = splice_variants(edits, &groups, &combo.choices);
 		let text = materialize(lines, &candidate).0;
 		if text == authored || !parses_cleanly(Some(path), &text) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if let Some((_, best_text)) = &best {
 			if *best_text != text {
 				// Two fixes parse differently: placement, not the body, is in
 				// question.
-				return undecided(Some(Undecided::Placement));
+				return std::ops::ControlFlow::Break(Some(()));
 			}
 		} else {
 			best = Some((combo, text));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) == std::ops::ControlFlow::Break(Some(()))
+	{
+		return undecided(Some(Undecided::Placement));
 	}
 	let Some((combo, _)) = best else {
 		return undecided(None);
@@ -934,14 +983,18 @@ fn body_indent(rows: &[&str]) -> Option<String> {
 		return None;
 	}
 	let mut target = leading_indent(non_blank[0]).to_owned();
-	for row in non_blank {
-		let indent = leading_indent(row);
-		if indent.starts_with(&target) {
-		} else if target.starts_with(indent) {
-			indent.clone_into(&mut target);
-		} else {
-			return None;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(non_blank).try_for_each(|row| {
+			let indent = leading_indent(row);
+			if indent.starts_with(&target) {
+			} else if target.starts_with(indent) {
+				indent.clone_into(&mut target);
+			} else {
+				return std::ops::ControlFlow::Break(None);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Some(target)
 }
@@ -954,10 +1007,13 @@ fn body_relocatable(rows: &[&str], path: &str) -> bool {
 		return false;
 	};
 	let mut line = 1_usize;
-	while line <= last {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if line > last {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if !has_content(rows[line - 1]) {
 			line += 1;
-			continue;
+			return None;
 		}
 		let end = node_chain(rows, path, line as u32)
 			.into_iter()
@@ -966,12 +1022,15 @@ fn body_relocatable(rows: &[&str], path: &str) -> bool {
 			.max()
 			.unwrap_or(0) as usize;
 		if end == 0 {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
 		if end >= last {
-			return end > line;
+			return Some(std::ops::ControlFlow::Break(end > line));
 		}
 		line = end + 1;
+		None
+	}) {
+		return value;
 	}
 	false
 }
@@ -983,7 +1042,7 @@ fn body_relocatable(rows: &[&str], path: &str) -> bool {
 /// landing; gap inserts never move.
 fn landing_rejection(edits: &[Edit], lines: &[&str], path: &str) -> Option<EditError> {
 	let mut groups: Vec<((u32, u32), InsertGroup)> = Vec::new();
-	for (index, edit) in edits.iter().enumerate() {
+	edits.iter().enumerate().for_each(|(index, edit)| {
 		if let Edit::Insert {
 			cursor: Cursor::AfterAnchor(anchor),
 			line_num,
@@ -1003,7 +1062,7 @@ fn landing_rejection(edits: &[Edit], lines: &[&str], path: &str) -> Option<EditE
 				}));
 			}
 		}
-	}
+	});
 	let targeted: HashSet<u32> = edits
 		.iter()
 		.flat_map(anchors)
@@ -1011,117 +1070,138 @@ fn landing_rejection(edits: &[Edit], lines: &[&str], path: &str) -> Option<EditE
 		.collect();
 	let parses_at = |group: &InsertGroup, landing: u32| {
 		let mut trial = edits.to_vec();
-		for &index in &group.members {
+		IntoIterator::into_iter(&group.members).for_each(|&index| {
 			if let Edit::Insert { cursor, .. } = &mut trial[index] {
 				*cursor = Cursor::AfterAnchor(Anchor { line: landing });
 			}
-		}
+		});
 		parses_cleanly(Some(path), &materialize(lines, &trial).0)
 	};
 	let rejected =
 		|message: String| Some(EditError::rejected(Rejection::AmbiguousBoundary, message));
-	for (_, group) in &groups {
-		let rows: Vec<_> = group
-			.members
-			.iter()
-			.filter_map(|&index| {
-				if let Edit::Insert { text, .. } = &edits[index] {
-					Some(text.as_str())
-				} else {
-					None
-				}
-			})
-			.collect();
-		let Some(target) = body_indent(&rows) else {
-			continue;
-		};
-		let anchor_text = lines
-			.get((group.anchor - 1) as usize)
-			.copied()
-			.unwrap_or("");
-		if has_content(anchor_text) && indent_deeper(leading_indent(anchor_text), &target) {
-			let mut landing = group.anchor;
-			let mut crossed = 0;
-			let mut blocked = false;
-			for line in group.anchor + 1..=lines.len() as u32 {
-				let text = &lines[(line - 1) as usize];
-				if !has_content(text) {
-					continue;
-				}
-				if !is_structural_closer(text) || !leading_indent(text).starts_with(&target) {
-					break;
-				}
-				if targeted.contains(&line) {
-					blocked = true;
-					break;
-				}
-				landing = line;
-				crossed += 1;
-				if leading_indent(text).len() == target.len() {
-					break;
-				}
-			}
-			if !blocked && landing != group.anchor && parses_at(group, landing) {
-				return rejected(after_insert_landing_message(group.anchor, landing, crossed));
-			}
-		}
-		if let Some(block_start) = group.block_start {
-			if is_structural_closer(anchor_text) && indent_deeper(&target, leading_indent(anchor_text))
-			{
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&groups).try_for_each(|(_, group)| {
+			let rows: Vec<_> = group
+				.members
+				.iter()
+				.filter_map(|&index| {
+					if let Edit::Insert { text, .. } = &edits[index] {
+						Some(text.as_str())
+					} else {
+						None
+					}
+				})
+				.collect();
+			let Some(target) = body_indent(&rows) else {
+				return std::ops::ControlFlow::Continue(());
+			};
+			let anchor_text = lines
+				.get((group.anchor - 1) as usize)
+				.copied()
+				.unwrap_or("");
+			if has_content(anchor_text) && indent_deeper(leading_indent(anchor_text), &target) {
 				let mut landing = group.anchor;
+				let mut crossed = 0;
 				let mut blocked = false;
-				for line in (block_start + 1..=group.anchor).rev() {
+				let _ = (group.anchor + 1..=lines.len() as u32).try_for_each(|line| {
 					let text = &lines[(line - 1) as usize];
 					if !has_content(text) {
-						landing = line - 1;
-						continue;
+						return std::ops::ControlFlow::Continue(());
 					}
-					if !is_structural_closer(text) || !indent_deeper(&target, leading_indent(text)) {
-						break;
+					if !is_structural_closer(text) || !leading_indent(text).starts_with(&target) {
+						return std::ops::ControlFlow::Break(());
 					}
-					if line != group.anchor && targeted.contains(&line) {
+					if targeted.contains(&line) {
 						blocked = true;
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
-					landing = line - 1;
-				}
+					landing = line;
+					crossed += 1;
+					if leading_indent(text).len() == target.len() {
+						return std::ops::ControlFlow::Break(());
+					}
+					std::ops::ControlFlow::Continue(())
+				});
 				if !blocked && landing != group.anchor && parses_at(group, landing) {
-					return rejected(block_insert_landing_message(block_start, group.anchor, landing));
+					return std::ops::ControlFlow::Break(rejected(after_insert_landing_message(
+						group.anchor,
+						landing,
+						crossed,
+					)));
 				}
 			}
-		} else {
-			let target_cols = indent_columns(&target);
-			if target_cols < indent_columns(anchor_text) {
-				let chain = node_chain(lines, path, group.anchor);
-				if chain
-					.iter()
-					.any(|node| node.start_line == group.anchor && node.end_line > group.anchor)
-					&& body_relocatable(&rows, path)
+			if let Some(block_start) = group.block_start {
+				if is_structural_closer(anchor_text)
+					&& indent_deeper(&target, leading_indent(anchor_text))
 				{
-					let mut candidates: Vec<_> = chain
-						.into_iter()
-						.filter(|node| {
-							node.end_line > group.anchor
-								&& indent_columns(lines[(node.start_line - 1) as usize]) <= target_cols
-						})
-						.map(|node| node.end_line)
-						.collect();
-					candidates.sort_unstable();
-					candidates.dedup();
-					for landing in candidates {
-						if targeted
-							.iter()
-							.any(|line| *line > group.anchor && *line <= landing)
-						{
-							break;
+					let mut landing = group.anchor;
+					let mut blocked = false;
+					let _ = (block_start + 1..=group.anchor).rev().try_for_each(|line| {
+						let text = &lines[(line - 1) as usize];
+						if !has_content(text) {
+							landing = line - 1;
+							return std::ops::ControlFlow::Continue(());
 						}
-						if parses_at(group, landing) {
-							return rejected(after_insert_opener_message(group.anchor, landing));
+						if !is_structural_closer(text) || !indent_deeper(&target, leading_indent(text)) {
+							return std::ops::ControlFlow::Break(());
+						}
+						if line != group.anchor && targeted.contains(&line) {
+							blocked = true;
+							return std::ops::ControlFlow::Break(());
+						}
+						landing = line - 1;
+						std::ops::ControlFlow::Continue(())
+					});
+					if !blocked && landing != group.anchor && parses_at(group, landing) {
+						return std::ops::ControlFlow::Break(rejected(block_insert_landing_message(
+							block_start,
+							group.anchor,
+							landing,
+						)));
+					}
+				}
+			} else {
+				let target_cols = indent_columns(&target);
+				if target_cols < indent_columns(anchor_text) {
+					let chain = node_chain(lines, path, group.anchor);
+					if chain
+						.iter()
+						.any(|node| node.start_line == group.anchor && node.end_line > group.anchor)
+						&& body_relocatable(&rows, path)
+					{
+						let mut candidates: Vec<_> = chain
+							.into_iter()
+							.filter(|node| {
+								node.end_line > group.anchor
+									&& indent_columns(lines[(node.start_line - 1) as usize]) <= target_cols
+							})
+							.map(|node| node.end_line)
+							.collect();
+						candidates.sort_unstable();
+						candidates.dedup();
+						if let std::ops::ControlFlow::Break(Some(value)) =
+							IntoIterator::into_iter(candidates).try_for_each(|landing| {
+								if targeted
+									.iter()
+									.any(|line| *line > group.anchor && *line <= landing)
+								{
+									return std::ops::ControlFlow::Break(None);
+								}
+								if parses_at(group, landing) {
+									return std::ops::ControlFlow::Break(Some(rejected(
+										after_insert_opener_message(group.anchor, landing),
+									)));
+								}
+								std::ops::ControlFlow::Continue(())
+							}) {
+							return std::ops::ControlFlow::Break(value);
 						}
 					}
 				}
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
@@ -1158,15 +1238,15 @@ fn render(
 	let mut bof = Vec::new();
 	let mut eof = Vec::new();
 	let mut anchored: Vec<(u32, Slot, &str)> = Vec::new();
-	for edit in edits {
+	IntoIterator::into_iter(edits).for_each(|edit| {
 		let entry = match edit {
 			Edit::Insert { cursor: Cursor::Bof, text, .. } => {
 				bof.push(text.as_str());
-				continue;
+				return;
 			},
 			Edit::Insert { cursor: Cursor::Eof, text, .. } => {
 				eof.push(text.as_str());
-				continue;
+				return;
 			},
 			Edit::Insert { cursor: Cursor::AfterAnchor(anchor), text, .. } => {
 				(anchor.line, Slot::After, text.as_str())
@@ -1180,10 +1260,10 @@ fn render(
 				(anchor.line, slot, text.as_str())
 			},
 			Edit::Delete { anchor, .. } => (anchor.line, Slot::Delete, ""),
-			_ => continue,
+			_ => return,
 		};
 		anchored.push(entry);
-	}
+	});
 	// Stable: edits on one line keep their op order.
 	anchored.sort_by_key(|&(line, ..)| line);
 
@@ -1192,7 +1272,7 @@ fn render(
 	let mut lines: Vec<&str> =
 		Vec::with_capacity(original.len() + anchored.len() + bof.len() + eof.len());
 	let mut copied = 0;
-	for group in anchored.chunk_by(|left, right| left.0 == right.0) {
+	IntoIterator::into_iter(anchored.chunk_by(|left, right| left.0 == right.0)).for_each(|group| {
 		let line = group[0].0;
 		let index = (line - 1) as usize;
 		let end = index.min(original.len());
@@ -1215,7 +1295,7 @@ fn render(
 		}
 		copied = index + 1;
 		first.get_or_insert(line);
-	}
+	});
 	if let Some(rest) = original.get(copied..) {
 		lines.extend_from_slice(rest);
 	}
@@ -1227,9 +1307,9 @@ fn render(
 			lines.splice(0..0, bof);
 		}
 		if let Some(spans) = spans.as_deref_mut() {
-			for span in spans.iter_mut() {
+			spans.iter_mut().for_each(|span| {
 				*span = (span.0 + count, span.1 + count);
-			}
+			});
 			spans.push((1, count));
 		}
 		first = Some(1);
@@ -1277,14 +1357,24 @@ pub fn apply_edits(
 			clipboard_warnings.push(warning);
 		})?;
 	let mut target = Vec::new();
-	for edit in concrete.into_owned() {
-		match edit {
-			Edit::Block { .. } => return Err(EditError::apply(UNRESOLVED_BLOCK_INTERNAL)),
-			Edit::Cut { .. } | Edit::Paste { .. } => {
-				return Err(EditError::apply(UNRESOLVED_CLIPBOARD_INTERNAL));
-			},
-			_ => target.push(edit),
-		}
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(concrete.into_owned())
+		.try_for_each(|edit| {
+			match edit {
+				Edit::Block { .. } => {
+					return std::ops::ControlFlow::Break(Err(EditError::apply(
+						UNRESOLVED_BLOCK_INTERNAL,
+					)));
+				},
+				Edit::Cut { .. } | Edit::Paste { .. } => {
+					return std::ops::ControlFlow::Break(Err(EditError::apply(
+						UNRESOLVED_CLIPBOARD_INTERNAL,
+					)));
+				},
+				_ => target.push(edit),
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	if let Some(phantom) = phantom_line(&lines) {
 		// A range may end on the empty row after the trailing newline (it ends
@@ -1297,9 +1387,9 @@ pub fn apply_edits(
 		}
 		target.retain(|edit| !matches!(edit, Edit::Delete { anchor, .. } if anchor.line == phantom));
 	}
-	for (index, edit) in target.iter_mut().enumerate() {
+	target.iter_mut().enumerate().for_each(|(index, edit)| {
 		set_index(edit, index as u32);
-	}
+	});
 	validate_bounds(&target, &lines)?;
 	let mut warnings = clipboard_warnings;
 	let mut changed = Vec::new();
@@ -1363,14 +1453,17 @@ fn echo_outcome(
 	literal: &[u32],
 ) -> Option<EditError> {
 	let mut i = 0;
-	while i < edits.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= edits.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let Some(group) = replacement_group(edits, i) else {
 			i += 1;
-			continue;
+			return None;
 		};
 		i = group.delete_indices.last().copied().unwrap() + 1;
 		if literal.contains(&group.start) {
-			continue;
+			return None;
 		}
 		let range_len = group.delete_indices.len();
 		let leading = duplicate_leading(&group, edits, lines);
@@ -1388,7 +1481,7 @@ fn echo_outcome(
 					|| annotation_echo(lines, path, group.end + 1, group.end + trailing as u32))
 		};
 		if !echo {
-			continue;
+			return None;
 		}
 		let (mut above, mut below) = restated_edges(&group.payload, lines, group.start, group.end);
 		if leading == 0 {
@@ -1399,10 +1492,10 @@ fn echo_outcome(
 		}
 		let supplied = group.payload.len().saturating_sub(above + below);
 		if above == 0 && below == 0 && supplied >= range_len {
-			continue;
+			return None;
 		}
 		let (start, end) = (group.start, group.end);
-		return Some(EditError::rejected(
+		Some(std::ops::ControlFlow::Break(Some(EditError::rejected(
 			Rejection::AmbiguousBoundary,
 			boundary_echo_outcome_message(
 				start,
@@ -1411,7 +1504,9 @@ fn echo_outcome(
 				(below > 0).then(|| (end + 1, end + below as u32)),
 				(supplied < range_len).then(|| (start + supplied as u32, end)),
 			),
-		));
+		))))
+	}) {
+		return value;
 	}
 	None
 }

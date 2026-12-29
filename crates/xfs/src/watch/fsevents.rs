@@ -201,22 +201,23 @@ impl Context {
 	/// canonical prefix: the deepest root above `path` that covers it.
 	fn locate(&self, path: &[u8]) -> Option<(u32, usize)> {
 		let mut candidate = path;
-		loop {
+		return omp_continuum::unfold(|| {
 			if let Some(&root) = self.prefixes.get(candidate) {
 				let below = &path[candidate.len()..];
 				let below = below.strip_prefix(b"/").unwrap_or(below);
 				// A flat root covers itself and its entries.
 				let covered = self.roots[root as usize].recursive || !below.contains(&b'/');
 				if covered {
-					return Some((root, candidate.len()));
+					return Some(Some((root, candidate.len())));
 				}
 			}
 			candidate = match candidate.iter().rposition(|&byte| byte == b'/') {
 				Some(0) if candidate.len() > 1 => &candidate[..1],
-				Some(0) | None => return None,
+				Some(0) | None => return Some(None),
 				Some(slash) => &candidate[..slash],
 			};
-		}
+			None
+		});
 	}
 
 	/// Handles a delivery of extended events: `paths` is a `CFArray` with one
@@ -227,19 +228,19 @@ impl Context {
 		};
 		let (path_key, id_key) = (keys.path.0, keys.file_id.0);
 		let mut scratch = std::mem::take(&mut self.scratch);
-		for (index, &native) in flags.iter().enumerate() {
+		flags.iter().enumerate().for_each(|(index, &native)| {
 			// SAFETY: `paths` holds `flags.len()` dictionaries, valid for this
 			// call; a dictionary's values are a CFString and a CFNumber, and the
 			// keys are live CFStrings.
 			let (path, number) = unsafe {
 				let entry = CFArrayGetValueAtIndex(paths, index as CFIndex);
 				if entry.is_null() {
-					continue;
+					return;
 				}
 				(CFDictionaryGetValue(entry, path_key), CFDictionaryGetValue(entry, id_key))
 			};
 			if path.is_null() {
-				continue;
+				return;
 			}
 			let mut id = 0i64;
 			if !number.is_null() {
@@ -257,7 +258,7 @@ impl Context {
 			if converted && let Ok(path) = CStr::from_bytes_until_nul(&scratch) {
 				self.event(path, native, id as u64);
 			}
-		}
+		});
 		self.scratch = scratch;
 	}
 
@@ -266,9 +267,13 @@ impl Context {
 			return;
 		}
 		let mut bytes = path.to_bytes();
-		while bytes.len() > 1 && bytes.ends_with(b"/") {
+		omp_continuum::unfold(|| {
+			if !(bytes.len() > 1 && bytes.ends_with(b"/")) {
+				return Some(());
+			}
 			bytes = &bytes[..bytes.len() - 1];
-		}
+			None
+		});
 		let Some((root, prefix)) = self.locate(bytes) else {
 			return;
 		};
@@ -322,9 +327,9 @@ fn canonicalize(path: &Path, lenient: bool) -> io::Result<PathBuf> {
 	};
 	let mut rest = Vec::new();
 	let mut current = path;
-	loop {
+	let found = omp_continuum::unfold(|| {
 		let (Some(parent), Some(name)) = (current.parent(), current.file_name()) else {
-			return Err(error);
+			return Some(None);
 		};
 		rest.push(name);
 		let above = if parent.as_os_str().is_empty() {
@@ -334,10 +339,12 @@ fn canonicalize(path: &Path, lenient: bool) -> io::Result<PathBuf> {
 		};
 		if let Ok(mut base) = fs::canonicalize(above) {
 			base.extend(rest.iter().rev());
-			return Ok(base);
+			return Some(Some(base));
 		}
 		current = parent;
-	}
+		None
+	});
+	found.ok_or(error)
 }
 
 /// Whether `path` names anything, without following a final symlink.
@@ -372,10 +379,10 @@ extern "C" fn on_events(
 			// SAFETY: without `UseCFTypes`, `paths` is an array of `count` C
 			// strings, valid for this call.
 			let paths = unsafe { slice::from_raw_parts(paths.cast::<*const c_char>(), count) };
-			for (&path, &native) in paths.iter().zip(flags) {
+			paths.iter().zip(flags).for_each(|(&path, &native)| {
 				// SAFETY: as above; each path is NUL-terminated.
 				context.event(unsafe { CStr::from_ptr(path) }, native, 0);
-			}
+			});
 		}
 		context.emitter.flush();
 	}));
@@ -409,29 +416,35 @@ impl Stream {
 		let mut infos = Vec::with_capacity(roots.len());
 		let mut prefixes = HashMap::with_capacity(roots.len());
 		let mut strings = Vec::with_capacity(roots.len());
-		for (index, root) in roots.iter().enumerate() {
-			let canonical = canonicalize(&root.path, timing.await_missing)
-				.map_err(|error| missing_root(&root.path, &error))?;
-			let bytes = canonical.as_os_str().as_bytes();
-			let string = cf_string(bytes);
-			if string.is_null() {
-				return Err(io::Error::new(
-					io::ErrorKind::InvalidInput,
-					format!("{}: path is not valid UTF-8", root.path.display()),
-				));
-			}
-			strings.push(Cf(string));
-			// Two names of one directory: the recursive one covers both.
-			let slot = prefixes
-				.entry(Box::<[u8]>::from(bytes))
-				.or_insert(index as u32);
-			if root.recursive {
-				*slot = index as u32;
-			}
-			infos.push(RootInfo {
-				path:      root.path.as_os_str().as_bytes().into(),
-				recursive: root.recursive,
-			});
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			roots.iter().enumerate(),
+			|(index, root)| -> io::Result<std::ops::ControlFlow<_>> {
+				let canonical = canonicalize(&root.path, timing.await_missing)
+					.map_err(|error| missing_root(&root.path, &error))?;
+				let bytes = canonical.as_os_str().as_bytes();
+				let string = cf_string(bytes);
+				if string.is_null() {
+					return Ok(std::ops::ControlFlow::Break(Err(io::Error::new(
+						io::ErrorKind::InvalidInput,
+						format!("{}: path is not valid UTF-8", root.path.display()),
+					))));
+				}
+				strings.push(Cf(string));
+				// Two names of one directory: the recursive one covers both.
+				let slot = prefixes
+					.entry(Box::<[u8]>::from(bytes))
+					.or_insert(index as u32);
+				if root.recursive {
+					*slot = index as u32;
+				}
+				infos.push(RootInfo {
+					path:      root.path.as_os_str().as_bytes().into(),
+					recursive: root.recursive,
+				});
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		if strings.is_empty() {
 			return Ok(Self {
@@ -458,11 +471,11 @@ impl Stream {
 		let keys = if file_ids {
 			let (path, file_id) = (cf_string(b"path"), cf_string(b"fileID"));
 			if path.is_null() || file_id.is_null() {
-				for key in [path, file_id] {
+				IntoIterator::into_iter([path, file_id]).for_each(|key| {
 					if !key.is_null() {
 						drop(Cf(key));
 					}
-				}
+				});
 				return Err(io::Error::other("CFStringCreateWithBytes failed"));
 			}
 			Some(ExtendedKeys { path: Cf(path), file_id: Cf(file_id) })

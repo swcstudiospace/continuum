@@ -111,10 +111,10 @@ fn join_path<'a>(mut parts: impl Iterator<Item = &'a str>) -> String {
 		return String::new();
 	};
 	let mut path = first.to_owned();
-	for part in parts {
+	IntoIterator::into_iter(parts).for_each(|part| {
 		path.push('/');
 		path.push_str(part);
-	}
+	});
 	path
 }
 
@@ -165,14 +165,14 @@ fn repository(context: &Context, endpoint: String) -> Option<Action> {
 					&& let Some(tree) = data["tree"].as_array()
 				{
 					md.push_str("## Files\n\n```\n");
-					for item in tree.iter().take(100) {
+					tree.iter().take(100).for_each(|item| {
 						let prefix = if item["type"] == "tree" {
 							"[dir] "
 						} else {
 							"      "
 						};
 						let _ = writeln!(md, "{prefix}{}", str_of(item, "path").unwrap_or_default());
-					}
+					});
 					if tree.len() > 100 {
 						let _ = writeln!(md, "[…{} files elided…]", tree.len() - 100);
 					}
@@ -273,7 +273,7 @@ impl Tree {
 				self.name, self.reference
 			);
 			let mut readme = None;
-			for item in items {
+			items.iter().try_for_each(|item| -> Option<()> {
 				let name = str_of(item, "name")?;
 				let prefix = if item["type"] == "dir" {
 					"[dir] "
@@ -290,7 +290,8 @@ impl Tree {
 					}
 				}
 				md.push('\n');
-			}
+				Some(())
+			})?;
 			md.push_str("```\n\n");
 			let Some(readme) = readme else {
 				return api_done(md, "github-tree").finish();

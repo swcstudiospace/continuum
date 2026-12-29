@@ -654,19 +654,23 @@ fn worker_thread<S: Stream>(
 		.send(Ok(Arc::clone(&event)))
 		.map_err(|_| format!("WASAPI {} startup receiver was dropped", S::NAME))?;
 
-	loop {
-		match S::RUN(&stream, &stop, &mut callback) {
-			Ok(()) => return Ok(()),
-			Err(RunError::Other(error)) => return Err(error),
+	let mut stream = Some(stream);
+	omp_continuum::try_unfold(|| -> VoiceResult<std::ops::ControlFlow<_>> {
+		// No stream: a stop arrived while the device was being reopened.
+		let Some(active) = &stream else {
+			return Ok(std::ops::ControlFlow::Break(Ok(())));
+		};
+		match S::RUN(active, &stop, &mut callback) {
+			Ok(()) => Ok(std::ops::ControlFlow::Break(Ok(()))),
+			Err(RunError::Other(error)) => Ok(std::ops::ControlFlow::Break(Err(error))),
 			Err(RunError::DeviceInvalidated) => {
-				drop(stream);
-				let Some(reopened) = reopen::<S>(config, endpoint, &event, &stop)? else {
-					return Ok(());
-				};
-				stream = reopened;
+				// Release the invalidated stream before opening its successor.
+				stream = None;
+				stream = reopen::<S>(config, endpoint, &event, &stop)?;
+				Ok(std::ops::ControlFlow::Continue(()))
 			},
 		}
-	}
+	})?
 }
 
 fn run_playback(
@@ -674,13 +678,13 @@ fn run_playback(
 	stop: &AtomicBool,
 	fill: &mut PlaybackFill,
 ) -> Result<(), RunError> {
-	loop {
+	return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RunError> {
 		if stop.load(Ordering::Acquire) {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(Ok(())));
 		}
 		let event_signaled = wait_for_event(stream.base.event_handle()).map_err(RunError::Other)?;
 		if stop.load(Ordering::Acquire) {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(Ok(())));
 		}
 
 		let mut padding = 0;
@@ -693,7 +697,7 @@ fn run_playback(
 		};
 		check_run_hresult(hr, "IAudioClient::GetCurrentPadding")?;
 		if !event_signaled {
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let max_padding = stream
 			.period_frames
@@ -703,7 +707,7 @@ fn run_playback(
 			.checked_add(stream.period_frames)
 			.is_none_or(|queued| queued > max_padding)
 		{
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 
 		let frames = stream.period_frames;
@@ -722,7 +726,9 @@ fn run_playback(
 					AUDCLNT_BUFFERFLAGS_SILENT as u32,
 				)
 			};
-			return Err(RunError::Other("IAudioRenderClient::GetBuffer returned null".to_owned()));
+			return Ok(std::ops::ControlFlow::Break(Err(RunError::Other(
+				"IAudioRenderClient::GetBuffer returned null".to_owned(),
+			))));
 		}
 		if stop.load(Ordering::Acquire) {
 			// SAFETY: release balances the successful acquisition; silent
@@ -735,7 +741,7 @@ fn run_playback(
 				)
 			};
 			check_run_hresult(hr, "IAudioRenderClient::ReleaseBuffer")?;
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(Ok(())));
 		}
 
 		// SAFETY: WASAPI returned exactly `frames` writable mono IEEE-float
@@ -747,7 +753,8 @@ fn run_playback(
 		let hr =
 			unsafe { (stream.render.vtable().release_buffer)(stream.render.as_void(), frames, 0) };
 		check_run_hresult(hr, "IAudioRenderClient::ReleaseBuffer")?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 fn run_capture(
@@ -756,93 +763,103 @@ fn run_capture(
 	sink: &mut CaptureSink,
 ) -> Result<(), RunError> {
 	let silent = vec![0.0_f32; stream.base.buffer_size as usize];
-	'events: loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RunError> {
 		if stop.load(Ordering::Acquire) {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		wait_for_event(stream.base.event_handle()).map_err(RunError::Other)?;
 		if stop.load(Ordering::Acquire) {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 
-		loop {
-			if stop.load(Ordering::Acquire) {
-				break 'events;
-			}
-			let mut packet_size = 0;
-			// SAFETY: the capture service is live and the output pointer is valid.
-			let hr = unsafe {
-				(stream.capture.vtable().get_next_packet_size)(
-					stream.capture.as_void(),
-					&mut packet_size,
-				)
-			};
-			check_run_hresult(hr, "IAudioCaptureClient::GetNextPacketSize")?;
-			if packet_size == 0 {
-				break;
-			}
+		// Drains the packets of this event: `Break(Continue)` waits for the
+		// next event, `Break(Break)` ends the capture.
+		omp_continuum::try_unfold(
+			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<()>>, RunError> {
+				if stop.load(Ordering::Acquire) {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
+				}
+				let mut packet_size = 0;
+				// SAFETY: the capture service is live and the output pointer is
+				// valid.
+				let hr = unsafe {
+					(stream.capture.vtable().get_next_packet_size)(
+						stream.capture.as_void(),
+						&mut packet_size,
+					)
+				};
+				check_run_hresult(hr, "IAudioCaptureClient::GetNextPacketSize")?;
+				if packet_size == 0 {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
 
-			let mut data = null_mut();
-			let mut frames = 0;
-			let mut flags = 0;
-			// SAFETY: all outputs are valid and device/QPC positions are optional.
-			let hr = unsafe {
-				(stream.capture.vtable().get_buffer)(
-					stream.capture.as_void(),
-					&mut data,
-					&mut frames,
-					&mut flags,
-					null_mut(),
-					null_mut(),
-				)
-			};
-			check_run_hresult(hr, "IAudioCaptureClient::GetBuffer")?;
+				let mut data = null_mut();
+				let mut frames = 0;
+				let mut flags = 0;
+				// SAFETY: all outputs are valid and device/QPC positions are
+				// optional.
+				let hr = unsafe {
+					(stream.capture.vtable().get_buffer)(
+						stream.capture.as_void(),
+						&mut data,
+						&mut frames,
+						&mut flags,
+						null_mut(),
+						null_mut(),
+					)
+				};
+				check_run_hresult(hr, "IAudioCaptureClient::GetBuffer")?;
 
-			if stop.load(Ordering::Acquire) {
+				if stop.load(Ordering::Acquire) {
+					// SAFETY: release balances the successful buffer acquisition.
+					let hr = unsafe {
+						(stream.capture.vtable().release_buffer)(stream.capture.as_void(), frames)
+					};
+					check_run_hresult(hr, "IAudioCaptureClient::ReleaseBuffer")?;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
+				}
+
+				if frames != 0 {
+					if flags & AUDCLNT_BUFFERFLAGS_SILENT as u32 != 0 {
+						let Some(samples) = silent.get(..frames as usize) else {
+							// SAFETY: release balances the successful buffer
+							// acquisition.
+							let _ = unsafe {
+								(stream.capture.vtable().release_buffer)(stream.capture.as_void(), frames)
+							};
+							return Err(RunError::Other(
+								"WASAPI capture packet exceeds the endpoint buffer".to_owned(),
+							));
+						};
+						sink(samples);
+					} else {
+						if data.is_null() {
+							// SAFETY: release balances the successful buffer
+							// acquisition.
+							let _ = unsafe {
+								(stream.capture.vtable().release_buffer)(stream.capture.as_void(), frames)
+							};
+							return Err(RunError::Other(
+								"IAudioCaptureClient::GetBuffer returned null".to_owned(),
+							));
+						}
+						// SAFETY: WASAPI returned `frames` readable mono IEEE-float
+						// samples for the format used to initialize this client.
+						let samples =
+							unsafe { slice::from_raw_parts(data.cast::<f32>(), frames as usize) };
+						sink(samples);
+					}
+				}
+
 				// SAFETY: release balances the successful buffer acquisition.
 				let hr = unsafe {
 					(stream.capture.vtable().release_buffer)(stream.capture.as_void(), frames)
 				};
 				check_run_hresult(hr, "IAudioCaptureClient::ReleaseBuffer")?;
-				break 'events;
-			}
-
-			if frames != 0 {
-				if flags & AUDCLNT_BUFFERFLAGS_SILENT as u32 != 0 {
-					let Some(samples) = silent.get(..frames as usize) else {
-						// SAFETY: release balances the successful buffer acquisition.
-						let _ = unsafe {
-							(stream.capture.vtable().release_buffer)(stream.capture.as_void(), frames)
-						};
-						return Err(RunError::Other(
-							"WASAPI capture packet exceeds the endpoint buffer".to_owned(),
-						));
-					};
-					sink(samples);
-				} else {
-					if data.is_null() {
-						// SAFETY: release balances the successful buffer acquisition.
-						let _ = unsafe {
-							(stream.capture.vtable().release_buffer)(stream.capture.as_void(), frames)
-						};
-						return Err(RunError::Other(
-							"IAudioCaptureClient::GetBuffer returned null".to_owned(),
-						));
-					}
-					// SAFETY: WASAPI returned `frames` readable mono IEEE-float
-					// samples for the format used to initialize this client.
-					let samples = unsafe { slice::from_raw_parts(data.cast::<f32>(), frames as usize) };
-					sink(samples);
-				}
-			}
-
-			// SAFETY: release balances the successful buffer acquisition.
-			let hr =
-				unsafe { (stream.capture.vtable().release_buffer)(stream.capture.as_void(), frames) };
-			check_run_hresult(hr, "IAudioCaptureClient::ReleaseBuffer")?;
-		}
-	}
-	Ok(())
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)
+	})
 }
 
 // We deliberately omit `IMMNotificationClient`: a live endpoint stays selected
@@ -856,20 +873,23 @@ fn reopen<S: Stream>(
 	stop: &AtomicBool,
 ) -> VoiceResult<Option<S>> {
 	let mut last_error = "endpoint remained unavailable".to_owned();
-	for attempt in 0..REOPEN_ATTEMPTS {
+	if let std::ops::ControlFlow::Break(value) = (0..REOPEN_ATTEMPTS).try_for_each(|attempt| {
 		if stop.load(Ordering::Acquire) {
-			return Ok(None);
+			return std::ops::ControlFlow::Break(Ok(None));
 		}
 		if attempt != 0 {
 			thread::sleep(REOPEN_BACKOFF);
 			if stop.load(Ordering::Acquire) {
-				return Ok(None);
+				return std::ops::ControlFlow::Break(Ok(None));
 			}
 		}
 		match S::open(config, endpoint, Some(Arc::clone(event))) {
-			Ok(stream) => return Ok(Some(stream)),
+			Ok(stream) => return std::ops::ControlFlow::Break(Ok(Some(stream))),
 			Err(error) => last_error = error,
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Err(format!(
 		"WASAPI {} endpoint recovery failed after {REOPEN_ATTEMPTS} attempts: {last_error}",
@@ -955,13 +975,14 @@ fn enumerate_endpoints(kind: DeviceKind) -> VoiceResult<Vec<AudioDevice>> {
 			.EnumAudioEndpoints(data_flow, DEVICE_STATE_ACTIVE)
 			.map_err(failed)?;
 		let mut devices = Vec::new();
-		for index in 0..collection.GetCount().map_err(failed)? {
+		(0..collection.GetCount().map_err(failed)?).try_for_each(|index| -> VoiceResult<()> {
 			let device = collection.Item(index).map_err(failed)?;
 			let id = device.GetId().map(take_wide).map_err(failed)?;
 			let name = friendly_name(&device).unwrap_or_else(|_| id.clone());
 			let is_default = default_id.as_deref() == Some(id.as_str());
 			devices.push(AudioDevice { id, name, is_default });
-		}
+			Ok(())
+		})?;
 		Ok(devices)
 	}
 }

@@ -39,23 +39,27 @@ fn parse(mut args: impl Iterator<Item = String>) -> Args {
 		root:        PathBuf::new(),
 	};
 	let mut operands = Vec::new();
-	while let Some(arg) = args.next() {
-		let mut value = || {
-			args
-				.next()
-				.and_then(|v| v.parse().ok())
-				.expect("flag value")
-		};
-		match arg.as_str() {
-			"-F" => parsed.literal = true,
-			"-i" => parsed.ignore_case = true,
-			"-sort" => parsed.sort = true,
-			"-cache" => parsed.walk.cache = true,
-			"-m" => parsed.max = Some(value()),
-			"-workers" => parsed.walk.workers = Some(value() as usize),
-			_ => operands.push(arg),
-		}
-	}
+	omp_continuum::unfold(|| match args.next() {
+		Some(arg) => {
+			let mut value = || {
+				args
+					.next()
+					.and_then(|v| v.parse().ok())
+					.expect("flag value")
+			};
+			match arg.as_str() {
+				"-F" => parsed.literal = true,
+				"-i" => parsed.ignore_case = true,
+				"-sort" => parsed.sort = true,
+				"-cache" => parsed.walk.cache = true,
+				"-m" => parsed.max = Some(value()),
+				"-workers" => parsed.walk.workers = Some(value() as usize),
+				_ => operands.push(arg),
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	let [pattern, root] = <[String; 2]>::try_from(operands).expect("PATTERN ROOT");
 	parsed.pattern = pattern;
 	parsed.root = PathBuf::from(root);
@@ -70,11 +74,12 @@ async fn bench(summary: &str, run: impl AsyncFn()) {
 		.and_then(|v| v.parse().ok())
 		.unwrap_or(10);
 	let mut times = Vec::with_capacity(runs.max(1));
-	for _ in 0..runs.max(1) {
+	omp_continuum::for_each_async(0..runs.max(1), async |_| {
 		let start = Instant::now();
 		run().await;
 		times.push(start.elapsed().as_secs_f64() * 1e3);
-	}
+	})
+	.await;
 	times.sort_by(f64::total_cmp);
 	println!(
 		"median={:.3}ms min={:.3}ms runs={} {summary}",

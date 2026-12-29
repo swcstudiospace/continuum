@@ -338,22 +338,20 @@ impl Captures {
 	pub fn of(matched: &NodeMatch<'_, StrDoc<SupportLang>>) -> Self {
 		let env = matched.get_env();
 		let mut captures = Self::default();
-		for variable in env.get_matched_variables() {
-			match variable {
-				MetaVariable::Capture(name, _) => {
-					if let Some(node) = env.get_match(&name) {
-						captures.single.insert(name, Capture::of(node));
-					}
-				},
-				MetaVariable::MultiCapture(name) => {
-					let nodes = env.get_multiple_matches(&name);
-					captures
-						.multi
-						.insert(name, nodes.iter().map(Capture::of).collect());
-				},
-				_ => {},
-			}
-		}
+		IntoIterator::into_iter(env.get_matched_variables()).for_each(|variable| match variable {
+			MetaVariable::Capture(name, _) => {
+				if let Some(node) = env.get_match(&name) {
+					captures.single.insert(name, Capture::of(node));
+				}
+			},
+			MetaVariable::MultiCapture(name) => {
+				let nodes = env.get_multiple_matches(&name);
+				captures
+					.multi
+					.insert(name, nodes.iter().map(Capture::of).collect());
+			},
+			_ => {},
+		});
 		captures
 	}
 }
@@ -454,11 +452,11 @@ impl Stream for Finder {
 
 	fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
 		let this = self.get_mut();
-		loop {
+		omp_continuum::unfold(|| {
 			let scanned = match this.tasks.as_mut().poll_next(cx) {
-				Poll::Pending => return Poll::Pending,
-				Poll::Ready(None) => return Poll::Ready(None),
-				Poll::Ready(Some(Err(error))) => return Poll::Ready(Some(Err(error))),
+				Poll::Pending => return Some(Poll::Pending),
+				Poll::Ready(None) => return Some(Poll::Ready(None)),
+				Poll::Ready(Some(Err(error))) => return Some(Poll::Ready(Some(Err(error)))),
 				Poll::Ready(Some(Ok(scanned))) => scanned,
 			};
 			let Scanned { candidate, warnings, parsed } = scanned;
@@ -466,15 +464,16 @@ impl Stream for Finder {
 			if let Some((language, source, matches)) = parsed
 				&& !matches.is_empty()
 			{
-				return Poll::Ready(Some(Ok(FileMatches {
+				return Some(Poll::Ready(Some(Ok(FileMatches {
 					path: candidate.path,
 					display: candidate.display,
 					language,
 					source,
 					matches,
-				})));
+				}))));
 			}
-		}
+			None
+		})
 	}
 }
 
@@ -486,13 +485,17 @@ pub fn find(fs: &Fs, candidates: Vec<Candidate>, query: &Query<'_>) -> Finder {
 	let captures = query.captures;
 	let job = move |ast: &Ast, patterns: &[&Pattern], halt: &HaltFlag| -> Result<_, Error> {
 		let mut matches = Vec::new();
-		for pattern in patterns {
+		IntoIterator::into_iter(patterns).try_for_each(|pattern| -> Result<(), Error> {
 			check(halt)?;
-			for matched in ast.root().find_all((*pattern).clone()) {
-				check(halt)?;
-				matches.push(Match::of(&matched, captures));
-			}
-		}
+			IntoIterator::into_iter(ast.root().find_all((*pattern).clone())).try_for_each(
+				|matched| -> Result<(), Error> {
+					check(halt)?;
+					matches.push(Match::of(&matched, captures));
+					Ok(())
+				},
+			)?;
+			Ok(())
+		})?;
 		matches.sort_by_key(|matched| matched.span);
 		Ok(matches)
 	};
@@ -578,13 +581,17 @@ pub async fn find_page(
 	let captures = query.captures;
 	let job = move |ast: &Ast, patterns: &[&Pattern], halt: &HaltFlag| -> Result<_, Error> {
 		let mut local = Window::new(page);
-		for pattern in patterns {
+		IntoIterator::into_iter(patterns).try_for_each(|pattern| -> Result<(), Error> {
 			check(halt)?;
-			for matched in ast.root().find_all((*pattern).clone()) {
-				check(halt)?;
-				local.offer(0, &matched, captures);
-			}
-		}
+			IntoIterator::into_iter(ast.root().find_all((*pattern).clone())).try_for_each(
+				|matched| -> Result<(), Error> {
+					check(halt)?;
+					local.offer(0, &matched, captures);
+					Ok(())
+				},
+			)?;
+			Ok(())
+		})?;
 		Ok(local)
 	};
 	let report = scan(fs, candidates, query, job, |candidate, _, _, local| {
@@ -638,7 +645,7 @@ pub fn find_source(
 	load_grammar(language)?;
 	let mut warnings = Vec::new();
 	let mut patterns = Vec::with_capacity(query.patterns.len());
-	for pattern in query.patterns {
+	IntoIterator::into_iter(query.patterns).try_for_each(|pattern| -> Result<(), Error> {
 		check(cancel)?;
 		match ops::compile_pattern(pattern, query.selector, &query.strictness, language) {
 			Ok(compiled) => {
@@ -647,7 +654,8 @@ pub fn find_source(
 			},
 			Err(err) => warnings.push(format!("{pattern}: {err}")),
 		}
-	}
+		Ok(())
+	})?;
 
 	let mut window = Window::new(page);
 	if !patterns.is_empty() {
@@ -655,13 +663,17 @@ pub fn find_source(
 		if has_parse_error(&ast) {
 			warnings.push("parse error (syntax tree contains error nodes)".to_string());
 		}
-		for pattern in &patterns {
+		IntoIterator::into_iter(&patterns).try_for_each(|pattern| -> Result<(), Error> {
 			check(cancel)?;
-			for matched in ast.root().find_all(pattern.clone()) {
-				check(cancel)?;
-				window.offer(0, &matched, query.captures);
-			}
-		}
+			IntoIterator::into_iter(ast.root().find_all(pattern.clone())).try_for_each(
+				|matched| -> Result<(), Error> {
+					check(cancel)?;
+					window.offer(0, &matched, query.captures);
+					Ok(())
+				},
+			)?;
+			Ok(())
+		})?;
 	}
 	let total_matches = window.total;
 	let (retained, limit_reached) = window.into_page();
@@ -781,32 +793,43 @@ pub async fn rewrite(
 	let warnings = &mut report.warnings;
 
 	let mut rules = Vec::with_capacity(rewrite.rules.len());
-	for (pattern, template) in rewrite.rules {
-		let by_lang =
-			compile_for(pattern, &prepared.languages, rewrite.selector, &rewrite.strictness, warnings);
-		// A pattern that parses in no discovered language is a genuine pattern
-		// error; failing in only some languages of a mixed tree is expected
-		// and surfaces per skipped file below.
-		if !prepared.languages.is_empty() && by_lang.values().all(Result::is_err) {
-			let mut errors = by_lang
-				.iter()
-				.filter_map(|(key, result)| Some((key, result.as_ref().err()?)));
-			if rewrite.fail_on_parse_error {
-				let (_, err) = errors
-					.next()
-					.expect("compile failure recorded for every language");
-				return Err(Error::Invalid(format!("{pattern}: {err}")));
-			}
-			for (key, err) in errors {
-				warnings.push(if prepared.languages.len() > 1 {
-					format!("{pattern} ({key}): {err}")
-				} else {
-					format!("{pattern}: {err}")
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(rewrite.rules).try_for_each(|(pattern, template)| {
+			let by_lang = compile_for(
+				pattern,
+				&prepared.languages,
+				rewrite.selector,
+				&rewrite.strictness,
+				warnings,
+			);
+			// A pattern that parses in no discovered language is a genuine pattern
+			// error; failing in only some languages of a mixed tree is expected
+			// and surfaces per skipped file below.
+			if !prepared.languages.is_empty() && by_lang.values().all(Result::is_err) {
+				let mut errors = by_lang
+					.iter()
+					.filter_map(|(key, result)| Some((key, result.as_ref().err()?)));
+				if rewrite.fail_on_parse_error {
+					let (_, err) = errors
+						.next()
+						.expect("compile failure recorded for every language");
+					return std::ops::ControlFlow::Break(Err(Error::Invalid(format!(
+						"{pattern}: {err}"
+					))));
+				}
+				IntoIterator::into_iter(errors).for_each(|(key, err)| {
+					warnings.push(if prepared.languages.len() > 1 {
+						format!("{pattern} ({key}): {err}")
+					} else {
+						format!("{pattern}: {err}")
+					});
 				});
+				return std::ops::ControlFlow::Continue(());
 			}
-			continue;
-		}
-		rules.push(CompiledRule { pattern: pattern.clone(), template: template.clone(), by_lang });
+			rules.push(CompiledRule { pattern: pattern.clone(), template: template.clone(), by_lang });
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	let rules: Arc<[CompiledRule]> = rules.into();
 	// Compile diagnostics precede file diagnostics.
@@ -824,7 +847,7 @@ pub async fn rewrite(
 			halt: halt.clone(),
 		});
 		let (workers, window) = pool();
-		let mut tasks = pin!(exec::ordered(
+		let tasks = pin!(exec::ordered(
 			stream::iter(prepared.files),
 			workers,
 			window,
@@ -834,15 +857,15 @@ pub async fn rewrite(
 				async move { ((), job.run(resolved).await) }
 			},
 		));
-		while let Some(rewritten) = tasks.next().await {
+		let apply = |rewritten: Result<Rewritten, Error>| -> Result<ControlFlow<()>, Error> {
 			let Rewritten { candidate, warnings: found, step } = rewritten?;
 			warnings.extend(found);
 			let fail = rewrite.fail_on_parse_error;
 			let (language, source, mut staged) = match step {
-				Step::Unchanged => continue,
+				Step::Unchanged => return Ok(ControlFlow::Continue(())),
 				Step::Skip(issue) => {
 					skip(fail, warnings, issue)?;
-					continue;
+					return Ok(ControlFlow::Continue(()));
 				},
 				Step::Staged { language, source, staged } => (language, source, staged),
 			};
@@ -856,13 +879,13 @@ pub async fn rewrite(
 			limit_reached |= staged.limit_reached;
 			if staged.changes.is_empty() {
 				if staged.limit_reached {
-					break;
+					return Ok(ControlFlow::Break(()));
 				}
-				continue;
+				return Ok(ControlFlow::Continue(()));
 			}
 			if files.len() >= rewrite.max_files {
 				limit_reached = true;
-				break;
+				return Ok(ControlFlow::Break(()));
 			}
 			total += staged.changes.len();
 			let content = match rewrite.mode {
@@ -878,21 +901,40 @@ pub async fn rewrite(
 				content,
 			});
 			if staged.limit_reached {
-				break;
+				return Ok(ControlFlow::Break(()));
 			}
-		}
+			Ok(ControlFlow::Continue(()))
+		};
+		omp_continuum::drive((tasks, apply), |(mut tasks, mut apply)| async move {
+			let Some(rewritten) = tasks.next().await else {
+				return ControlFlow::Break(Ok(()));
+			};
+			match apply(rewritten) {
+				Ok(ControlFlow::Continue(())) => ControlFlow::Continue((tasks, apply)),
+				Ok(ControlFlow::Break(())) => ControlFlow::Break(Ok::<(), Error>(())),
+				Err(error) => ControlFlow::Break(Err(error)),
+			}
+		})
+		.await?;
 	}
 
 	if rewrite.mode == Mode::Write {
-		for file in &files {
+		omp_continuum::drive(files.iter(), |mut pending| async move {
+			let Some(file) = pending.next() else {
+				return ControlFlow::Break(Ok(()));
+			};
 			if let Some(content) = &file.content
 				&& *content != file.source
+				&& let Err(err) = fs.write(&file.path, content).await
 			{
-				fs.write(&file.path, content).await.map_err(|err| {
-					Error::Invalid(format!("Failed to write {}: {err}", file.path.display()))
-				})?;
+				return ControlFlow::Break(Err(Error::Invalid(format!(
+					"Failed to write {}: {err}",
+					file.path.display()
+				))));
 			}
-		}
+			ControlFlow::Continue(pending)
+		})
+		.await?;
 	}
 	Ok(Edited { files, limit_reached, report })
 }
@@ -946,16 +988,20 @@ impl RewriteJob {
 		};
 		let key = language.canonical_name();
 		let mut runnable = Vec::new();
-		for rule in self.rules.iter() {
-			check(&self.halt)?;
-			match rule.by_lang.get(key) {
-				Some(Ok(pattern)) => runnable.push((rule.template.as_str(), pattern)),
-				Some(Err(error)) => {
-					warnings.push(format!("{}: {}: {error}", rule.pattern, candidate.display));
-				},
-				None => {},
-			}
-		}
+		self
+			.rules
+			.iter()
+			.try_for_each(|rule| -> Result<(), Error> {
+				check(&self.halt)?;
+				match rule.by_lang.get(key) {
+					Some(Ok(pattern)) => runnable.push((rule.template.as_str(), pattern)),
+					Some(Err(error)) => {
+						warnings.push(format!("{}: {}: {error}", rule.pattern, candidate.display));
+					},
+					None => {},
+				}
+				Ok(())
+			})?;
 		if runnable.is_empty() {
 			return Ok(Step::Unchanged);
 		}
@@ -1020,18 +1066,26 @@ pub fn rewrite_source(
 	load_grammar(language)?;
 	let mut warnings = Vec::new();
 	let mut rules = Vec::with_capacity(rewrite.rules.len());
-	for (pattern, template) in rewrite.rules {
-		check(cancel)?;
-		match ops::compile_pattern(pattern, rewrite.selector, &rewrite.strictness, language) {
-			Ok(compiled) => {
-				warnings.extend(error_node_warning(pattern, &compiled, language));
-				rules.push((template.as_str(), compiled));
-			},
-			Err(err) if rewrite.fail_on_parse_error => {
-				return Err(Error::Invalid(format!("{pattern}: {err}")));
-			},
-			Err(err) => warnings.push(format!("{pattern}: {err}")),
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(rewrite.rules),
+		|(pattern, template)| -> Result<std::ops::ControlFlow<_>, Error> {
+			check(cancel)?;
+			match ops::compile_pattern(pattern, rewrite.selector, &rewrite.strictness, language) {
+				Ok(compiled) => {
+					warnings.extend(error_node_warning(pattern, &compiled, language));
+					rules.push((template.as_str(), compiled));
+				},
+				Err(err) if rewrite.fail_on_parse_error => {
+					return Ok(std::ops::ControlFlow::Break(Err(Error::Invalid(format!(
+						"{pattern}: {err}"
+					)))));
+				},
+				Err(err) => warnings.push(format!("{pattern}: {err}")),
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	let unchanged = |warnings: Vec<String>| SourceEdit {
 		changes: Vec::new(),
@@ -1080,7 +1134,7 @@ fn resolve(candidates: Vec<Candidate>, lang: Option<&str>) -> Prepared {
 	let mut languages = BTreeMap::new();
 	let mut missing_grammars = BTreeSet::new();
 	let mut installed = HashMap::new();
-	for candidate in candidates {
+	IntoIterator::into_iter(candidates).for_each(|candidate| {
 		match ops::resolve_language(lang, &candidate.path) {
 			Ok(language) => {
 				let available = *installed.entry(language).or_insert_with(|| {
@@ -1090,7 +1144,7 @@ fn resolve(candidates: Vec<Candidate>, lang: Option<&str>) -> Prepared {
 				});
 				if !available {
 					missing_grammars.insert(language.canonical_name());
-					continue;
+					return;
 				}
 				languages
 					.entry(language.canonical_name())
@@ -1099,7 +1153,7 @@ fn resolve(candidates: Vec<Candidate>, lang: Option<&str>) -> Prepared {
 			},
 			Err(err) => files.push(Resolved { candidate, language: Err(err.to_string()) }),
 		}
-	}
+	});
 	Prepared { files, languages, missing_grammars }
 }
 
@@ -1113,12 +1167,12 @@ fn compile_for(
 	warnings: &mut Vec<String>,
 ) -> BTreeMap<&'static str, Result<Pattern, String>> {
 	let mut compiled = BTreeMap::new();
-	for (&key, &language) in languages {
+	IntoIterator::into_iter(languages).for_each(|(&key, &language)| {
 		let result = ops::compile_pattern(pattern, selector, strictness, language)
 			.inspect(|compiled| warnings.extend(error_node_warning(pattern, compiled, language)))
 			.map_err(|err| err.to_string());
 		compiled.insert(key, result);
-	}
+	});
 	compiled
 }
 
@@ -1145,11 +1199,11 @@ fn compile_query(
 ) -> (Vec<CompiledPattern>, Vec<String>) {
 	let mut warnings = Vec::new();
 	let mut compiled = Vec::with_capacity(query.patterns.len());
-	for pattern in query.patterns {
+	IntoIterator::into_iter(query.patterns).for_each(|pattern| {
 		let by_lang =
 			compile_for(pattern, languages, query.selector, &query.strictness, &mut warnings);
 		compiled.push(CompiledPattern { pattern: pattern.clone(), by_lang });
-	}
+	});
 	warnings.sort();
 	(compiled, warnings)
 }
@@ -1183,32 +1237,32 @@ where
 	let language = match language {
 		Ok(language) => language,
 		Err(error) => {
-			for pattern in compiled.iter() {
+			compiled.iter().for_each(|pattern| {
 				warnings.push(format!("{}: {}: {error}", pattern.pattern, candidate.display));
-			}
+			});
 			return Ok(Scanned { candidate, warnings, parsed: None });
 		},
 	};
 	let source = match fs.read_to_string(&candidate.path).await {
 		Ok(source) => source,
 		Err(err) => {
-			for pattern in compiled.iter() {
+			compiled.iter().for_each(|pattern| {
 				warnings.push(format!("{}: {}: {err}", pattern.pattern, candidate.display));
-			}
+			});
 			return Ok(Scanned { candidate, warnings, parsed: None });
 		},
 	};
 	let key = language.canonical_name();
 	let mut runnable = Vec::new();
-	for pattern in compiled.iter() {
-		match pattern.by_lang.get(key) {
+	compiled
+		.iter()
+		.for_each(|pattern| match pattern.by_lang.get(key) {
 			Some(Ok(compiled)) => runnable.push(compiled),
 			Some(Err(error)) => {
 				warnings.push(format!("{}: {}: {error}", pattern.pattern, candidate.display));
 			},
 			None => {},
-		}
-	}
+		});
 	if runnable.is_empty() {
 		return Ok(Scanned { candidate, warnings, parsed: None });
 	}
@@ -1247,7 +1301,7 @@ where
 	let (workers, window) = pool();
 	let scan_fs = fs.clone();
 	let scan_halt = halt.clone();
-	let mut tasks = pin!(exec::ordered(
+	let tasks = pin!(exec::ordered(
 		stream::iter(prepared.files),
 		workers,
 		window,
@@ -1263,16 +1317,25 @@ where
 			async move { ((), task.await) }
 		},
 	));
-	while let Some(scanned) = tasks.next().await {
+	let apply = |scanned: Result<Scanned<T>, Error>| -> Result<ControlFlow<()>, Error> {
 		let Scanned { candidate, warnings: found, parsed } = scanned?;
 		warnings.extend(found);
 		let Some((language, source, output)) = parsed else {
-			continue;
+			return Ok(ControlFlow::Continue(()));
 		};
-		if visit(candidate, language, source, output)?.is_break() {
-			break;
+		visit(candidate, language, source, output)
+	};
+	omp_continuum::drive((tasks, apply), |(mut tasks, mut apply)| async move {
+		let Some(scanned) = tasks.next().await else {
+			return ControlFlow::Break(Ok(()));
+		};
+		match apply(scanned) {
+			Ok(ControlFlow::Continue(())) => ControlFlow::Continue((tasks, apply)),
+			Ok(ControlFlow::Break(())) => ControlFlow::Break(Ok::<(), Error>(())),
+			Err(error) => ControlFlow::Break(Err(error)),
 		}
-	}
+	})
+	.await?;
 	Ok(Report {
 		files_searched,
 		warnings,
@@ -1305,52 +1368,67 @@ fn stage(
 	// Kept spans by start; disjoint, so only the nearest earlier start can
 	// overlap a new span.
 	let mut kept = BTreeMap::new();
-	'rules: for &(template, pattern) in rules {
-		for matched in ast.root().find_all(pattern.clone()) {
-			check(halt)?;
-			let edit = matched.replace_by(template);
-			if !seen.insert((edit.position, edit.deleted_length, edit.inserted_text.clone())) {
-				continue;
-			}
-			let end = edit.position + edit.deleted_length;
-			let overlaps = kept
-				.range(..end)
-				.next_back()
-				.is_some_and(|(_, &kept_end)| kept_end > edit.position);
-			if overlaps && skip_overlaps {
-				continue;
-			}
-			if staged.changes.len() >= budget {
-				staged.limit_reached = true;
-				break 'rules;
-			}
-			if overlaps {
-				// Raised while staging, so a preview reports the overlap a
-				// write would hit instead of queueing an apply that fails.
-				return Err(Error::Invalid(match display {
-					Some(display) => format!(
-						"{display}: overlapping replacements detected; refine pattern to avoid \
-						 ambiguous edits"
-					),
-					None => "Overlapping replacements detected; refine pattern to avoid ambiguous edits"
-						.to_owned(),
-				}));
-			}
-			let after = String::from_utf8(edit.inserted_text.clone()).map_err(|err| {
-				Error::Invalid(match display {
-					Some(display) => format!("{display}: replacement text is not valid UTF-8: {err}"),
-					None => format!("replacement text is not valid UTF-8: {err}"),
-				})
-			})?;
-			kept.insert(edit.position, end);
-			staged.changes.push(Change {
-				span: Span::of(matched.get_node()),
-				before: matched.text().into_owned(),
-				after,
-				deleted_length: edit.deleted_length,
-			});
-			staged.edits.push(edit);
-		}
+	// Breaks with `Ok` once the budget is spent, with `Err` on failure.
+	let flow = rules.iter().try_for_each(|&(template, pattern)| {
+		ast.root().find_all(pattern.clone()).try_for_each(
+			|matched| -> ControlFlow<Result<(), Error>> {
+				if let Err(error) = check(halt) {
+					return ControlFlow::Break(Err(error));
+				}
+				let edit = matched.replace_by(template);
+				if !seen.insert((edit.position, edit.deleted_length, edit.inserted_text.clone())) {
+					return ControlFlow::Continue(());
+				}
+				let end = edit.position + edit.deleted_length;
+				let overlaps = kept
+					.range(..end)
+					.next_back()
+					.is_some_and(|(_, &kept_end)| kept_end > edit.position);
+				if overlaps && skip_overlaps {
+					return ControlFlow::Continue(());
+				}
+				if staged.changes.len() >= budget {
+					staged.limit_reached = true;
+					return ControlFlow::Break(Ok(()));
+				}
+				if overlaps {
+					// Raised while staging, so a preview reports the overlap a
+					// write would hit instead of queueing an apply that fails.
+					return ControlFlow::Break(Err(Error::Invalid(match display {
+						Some(display) => format!(
+							"{display}: overlapping replacements detected; refine pattern to avoid \
+							 ambiguous edits"
+						),
+						None => "Overlapping replacements detected; refine pattern to avoid ambiguous \
+						         edits"
+							.to_owned(),
+					})));
+				}
+				let after = match String::from_utf8(edit.inserted_text.clone()) {
+					Ok(after) => after,
+					Err(err) => {
+						return ControlFlow::Break(Err(Error::Invalid(match display {
+							Some(display) => {
+								format!("{display}: replacement text is not valid UTF-8: {err}")
+							},
+							None => format!("replacement text is not valid UTF-8: {err}"),
+						})));
+					},
+				};
+				kept.insert(edit.position, end);
+				staged.changes.push(Change {
+					span: Span::of(matched.get_node()),
+					before: matched.text().into_owned(),
+					after,
+					deleted_length: edit.deleted_length,
+				});
+				staged.edits.push(edit);
+				ControlFlow::Continue(())
+			},
+		)
+	});
+	if let ControlFlow::Break(Err(error)) = flow {
+		return Err(error);
 	}
 	Ok(staged)
 }
@@ -1386,7 +1464,7 @@ fn error_node_warning(pattern: &str, compiled: &Pattern, language: SupportLang) 
 		// pattern is still used for matching.
 		let mut preview = String::new();
 		let mut width = 0;
-		for ch in pattern.chars() {
+		let _ = pattern.chars().try_for_each(|ch| {
 			let escaped = ch.is_control() || (ch.is_whitespace() && ch != ' ');
 			let char_width = if escaped {
 				ch.escape_unicode().count()
@@ -1395,7 +1473,7 @@ fn error_node_warning(pattern: &str, compiled: &Pattern, language: SupportLang) 
 			};
 			if width + char_width > 48 {
 				preview.push('…');
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			if escaped {
 				preview.extend(ch.escape_unicode());
@@ -1403,7 +1481,8 @@ fn error_node_warning(pattern: &str, compiled: &Pattern, language: SupportLang) 
 				preview.push(ch);
 			}
 			width += char_width;
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		format!(
 			"{preview}: pattern is not valid {} on its own (contains an ERROR node); matches may be \
 			 missing or unexpected",
@@ -1477,13 +1556,13 @@ impl Window {
 	/// match `other` retained that ranks here enters, and its count is added.
 	fn absorb(&mut self, file: usize, other: Self) {
 		self.total += other.total;
-		for mut retained in other.heap {
+		IntoIterator::into_iter(other.heap).for_each(|mut retained| {
 			retained.key.file = file;
 			retained.key.sequence += self.sequence;
 			if self.admits(&retained.key) {
 				self.retain(retained);
 			}
-		}
+		});
 		self.sequence += other.sequence;
 	}
 

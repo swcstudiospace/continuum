@@ -342,18 +342,19 @@ pub fn canonical_key(absolute: &Path) -> PathBuf {
 fn physical_path(path: &Path) -> Option<PathBuf> {
 	let mut existing = path;
 	let mut tail = Vec::new();
-	loop {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		if let Ok(real) = std::fs::canonicalize(existing) {
 			let mut real = strip_windows_verbatim_path(real);
 			real.extend(tail.iter().rev());
-			return Some(real);
+			return Some(std::ops::ControlFlow::Break(Some(real)));
 		}
 		if std::fs::symlink_metadata(existing).is_ok() {
-			return None;
+			return Some(std::ops::ControlFlow::Break(None));
 		}
 		tail.push(existing.file_name()?);
 		existing = existing.parent()?;
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 fn expand_path(value: &str, home: &Path) -> String {
@@ -500,15 +501,13 @@ fn lexical_absolute(path: &Path, cwd: &Path) -> PathBuf {
 
 fn lexical_normalize(path: &Path) -> PathBuf {
 	let mut out = PathBuf::new();
-	for component in path.components() {
-		match component {
-			Component::CurDir => {},
-			Component::ParentDir => {
-				out.pop();
-			},
-			other => out.push(other.as_os_str()),
-		}
-	}
+	IntoIterator::into_iter(path.components()).for_each(|component| match component {
+		Component::CurDir => {},
+		Component::ParentDir => {
+			out.pop();
+		},
+		other => out.push(other.as_os_str()),
+	});
 	out
 }
 
@@ -547,7 +546,7 @@ impl RecoveryGlob {
 
 fn escape_glob_metachars(value: &str) -> String {
 	let mut out = String::with_capacity(value.len());
-	for c in value.chars() {
+	value.chars().for_each(|c| {
 		if matches!(c, '*' | '?' | '[' | '{') {
 			out.push('[');
 			out.push(c);
@@ -555,7 +554,7 @@ fn escape_glob_metachars(value: &str) -> String {
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out
 }
 
@@ -614,15 +613,21 @@ const TOOLS: [&str; 19] = [
 
 /// Strips `words` off the front of `s`, whitespace between them.
 fn phrase<'a>(mut s: &'a str, words: &[&str]) -> Option<&'a str> {
-	for (index, word) in words.iter().enumerate() {
-		if index > 0 {
-			let rest = s.trim_start();
-			if rest.len() == s.len() {
-				return None;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		words.iter().enumerate(),
+		|(index, word)| -> Option<std::ops::ControlFlow<_>> {
+			if index > 0 {
+				let rest = s.trim_start();
+				if rest.len() == s.len() {
+					return Some(std::ops::ControlFlow::Break(None));
+				}
+				s = rest;
 			}
-			s = rest;
-		}
-		s = keyword(s, word)?;
+			s = keyword(s, word)?;
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Some(s)
 }
@@ -654,14 +659,21 @@ fn do_not_edit(rest: &str) -> Option<&str> {
 	let line = rest.split('\n').next().unwrap_or(rest);
 	// Use the last valid ending whose `do` begins on this line.
 	let mut limit = line.len();
-	while let Some(at) = rfind_ignore_ascii_case_str(&line[..limit], "do") {
-		if starts_word(&line[..at])
-			&& let Some(after) = phrase(&rest[at..], &["do", "not", "edit"])
-			&& ends_word(after)
-		{
-			return Some(after);
-		}
-		limit = at;
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match rfind_ignore_ascii_case_str(&line[..limit], "do") {
+			Some(at) => {
+				if starts_word(&line[..at])
+					&& let Some(after) = phrase(&rest[at..], &["do", "not", "edit"])
+					&& ends_word(after)
+				{
+					return Some(std::ops::ControlFlow::Break(Some(after)));
+				}
+				limit = at;
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	None
 }
@@ -755,43 +767,48 @@ fn leading_comment_text(content: &str, styles: &[&str]) -> String {
 	let mut started = false;
 	let mut slash_block = false;
 	let mut html_block = false;
-	for (index, line) in content.lines().take(40).enumerate() {
-		let line = line.trim();
-		if index == 0 && line.starts_with("#!") {
-			continue;
-		}
-		if slash_block {
-			result.push(line);
-			slash_block = !line.contains("*/");
-			continue;
-		}
-		if html_block {
-			result.push(line);
-			html_block = !line.contains("-->");
-			continue;
-		}
-		if line.is_empty() {
-			if started {
-				result.push("");
+	let _ = content
+		.lines()
+		.take(40)
+		.enumerate()
+		.try_for_each(|(index, line)| {
+			let line = line.trim();
+			if index == 0 && line.starts_with("#!") {
+				return std::ops::ControlFlow::Continue(());
 			}
-			continue;
-		}
-		let accepted = (styles.contains(&"slash") && line.starts_with("//"))
-			|| (styles.contains(&"hash") && line.starts_with('#'))
-			|| (styles.contains(&"sql") && line.starts_with("--"))
-			|| (styles.contains(&"html") && line.starts_with("<!--"));
-		if !(accepted || (styles.contains(&"slash") && line.starts_with("/*"))) {
-			break;
-		}
-		started = true;
-		result.push(line);
-		if styles.contains(&"slash") && line.starts_with("/*") {
-			slash_block = !line.contains("*/");
-		}
-		if styles.contains(&"html") && line.starts_with("<!--") {
-			html_block = !line.contains("-->");
-		}
-	}
+			if slash_block {
+				result.push(line);
+				slash_block = !line.contains("*/");
+				return std::ops::ControlFlow::Continue(());
+			}
+			if html_block {
+				result.push(line);
+				html_block = !line.contains("-->");
+				return std::ops::ControlFlow::Continue(());
+			}
+			if line.is_empty() {
+				if started {
+					result.push("");
+				}
+				return std::ops::ControlFlow::Continue(());
+			}
+			let accepted = (styles.contains(&"slash") && line.starts_with("//"))
+				|| (styles.contains(&"hash") && line.starts_with('#'))
+				|| (styles.contains(&"sql") && line.starts_with("--"))
+				|| (styles.contains(&"html") && line.starts_with("<!--"));
+			if !(accepted || (styles.contains(&"slash") && line.starts_with("/*"))) {
+				return std::ops::ControlFlow::Break(());
+			}
+			started = true;
+			result.push(line);
+			if styles.contains(&"slash") && line.starts_with("/*") {
+				slash_block = !line.contains("*/");
+			}
+			if styles.contains(&"html") && line.starts_with("<!--") {
+				html_block = !line.contains("-->");
+			}
+			std::ops::ControlFlow::Continue(())
+		});
 	result.join("\n")
 }
 

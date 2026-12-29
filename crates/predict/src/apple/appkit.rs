@@ -26,12 +26,12 @@ static SPELLING_THREAD: LazyLock<flume::Sender<Job>> = LazyLock::new(|| {
 	std::thread::Builder::new()
 		.name("pi-native-spelling".into())
 		.spawn(move || {
-			while let Ok(job) = receiver.recv() {
+			receiver.iter().for_each(|job| {
 				// A spawned thread has no autorelease pool: without one per job,
 				// every autoreleased AppKit/XPC object a spelling call
 				// creates lives until exit.
 				objc2::rc::autoreleasepool(|_| job());
-			}
+			});
 		})
 		.expect("failed to spawn the native spelling thread");
 	sender

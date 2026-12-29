@@ -51,13 +51,16 @@ fn markdown(vuln: &Value) -> String {
 	if !aliases.is_empty() {
 		let _ = writeln!(md, "**Aliases:** {}", aliases.join(", "));
 	}
-	for (label, key) in
-		[("Published", "published"), ("Modified", "modified"), ("Withdrawn", "withdrawn")]
-	{
+	IntoIterator::into_iter([
+		("Published", "published"),
+		("Modified", "modified"),
+		("Withdrawn", "withdrawn"),
+	])
+	.for_each(|(label, key)| {
 		if let Some(date) = str_of(vuln, key).and_then(iso_date) {
 			let _ = writeln!(md, "**{label}:** {date}");
 		}
-	}
+	});
 	let severities = severity_list(vuln);
 	if !severities.is_empty() {
 		let formatted = severities
@@ -76,9 +79,9 @@ fn markdown(vuln: &Value) -> String {
 	let affected = arr_of(vuln, "affected");
 	if !affected.is_empty() {
 		md.push_str("## Affected Packages\n\n");
-		for entry in affected {
+		IntoIterator::into_iter(affected).for_each(|entry| {
 			let Some(package) = entry.get("package") else {
-				continue;
+				return;
 			};
 			let _ = write!(
 				md,
@@ -86,20 +89,21 @@ fn markdown(vuln: &Value) -> String {
 				str_of(package, "ecosystem").unwrap_or("?"),
 				str_of(package, "name").unwrap_or("?")
 			);
-			for range in arr_of(entry, "ranges") {
+			IntoIterator::into_iter(arr_of(entry, "ranges")).for_each(|range| {
 				let mut parts: Vec<String> = Vec::new();
-				for event in arr_of(range, "events") {
-					for (label, key) in [
+				IntoIterator::into_iter(arr_of(range, "events")).for_each(|event| {
+					IntoIterator::into_iter([
 						("introduced", "introduced"),
 						("fixed", "fixed"),
 						("last_affected", "last_affected"),
 						("limit", "limit"),
-					] {
+					])
+					.for_each(|(label, key)| {
 						if let Some(value) = str_of(event, key) {
 							parts.push(format!("{label}: {value}"));
 						}
-					}
-				}
+					});
+				});
 				if !parts.is_empty() {
 					let _ = writeln!(
 						md,
@@ -108,7 +112,7 @@ fn markdown(vuln: &Value) -> String {
 						parts.join(" → ")
 					);
 				}
-			}
+			});
 			let versions = strs_of(entry, "versions");
 			if !versions.is_empty() {
 				let listed = if versions.len() > MAX_VERSIONS {
@@ -119,27 +123,27 @@ fn markdown(vuln: &Value) -> String {
 				let _ = writeln!(md, "- **Versions:** {listed}");
 			}
 			md.push('\n');
-		}
+		});
 	}
 
 	let references = arr_of(vuln, "references");
 	if !references.is_empty() {
 		md.push_str("## References\n\n");
-		for reference in references {
+		IntoIterator::into_iter(references).for_each(|reference| {
 			let _ = writeln!(
 				md,
 				"- [{}]({})",
 				str_of(reference, "type").unwrap_or("?"),
 				str_of(reference, "url").unwrap_or_default()
 			);
-		}
+		});
 		md.push('\n');
 	}
 
 	let credits = arr_of(vuln, "credits");
 	if !credits.is_empty() {
 		md.push_str("## Credits\n\n");
-		for credit in credits {
+		IntoIterator::into_iter(credits).for_each(|credit| {
 			let name = str_of(credit, "name").unwrap_or_default();
 			match str_of(credit, "type") {
 				Some(kind) => {
@@ -149,7 +153,7 @@ fn markdown(vuln: &Value) -> String {
 					let _ = writeln!(md, "- {name}");
 				},
 			}
-		}
+		});
 	}
 	md
 }

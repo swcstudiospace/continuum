@@ -93,14 +93,14 @@ fn thread(handle: &str, rkey: &str) -> Option<Action> {
 			let replies = arr_of(thread, "replies");
 			if !replies.is_empty() {
 				md.push_str("\n---\n\n## Replies\n\n");
-				for reply in replies
+				replies
 					.iter()
 					.filter_map(|reply| reply.get("post"))
 					.take(REPLIES)
-				{
-					md.push_str(&format_post(reply, false));
-					md.push_str("\n---\n\n");
-				}
+					.for_each(|reply| {
+						md.push_str(&format_post(reply, false));
+						md.push_str("\n---\n\n");
+					});
 			}
 			Done::new(md, METHOD)
 				.title("Bluesky Post")
@@ -165,11 +165,11 @@ fn format_post(post: &Value, quote: bool) -> String {
 		} else if kind == Some("app.bsky.embed.images#view") {
 			if let Some(images) = embed.get("images").and_then(Value::as_array) {
 				let _ = write!(md, "\n🖼️ {} image(s)", images.len());
-				for image in images {
+				IntoIterator::into_iter(images).for_each(|image| {
 					if let Some(alt) = str_of(image, "alt") {
 						let _ = write!(md, "\n- Alt: \"{alt}\"");
 					}
-				}
+				});
 				md.push('\n');
 			}
 		} else if matches!(

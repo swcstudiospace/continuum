@@ -202,7 +202,7 @@ impl ModeEngine for SloppyEngine {
 		let multi_file = sections.len() > 1;
 		let mut staged = Vec::with_capacity(sections.len());
 		let mut unchanged = Vec::new();
-		for section in sections {
+		IntoIterator::into_iter(sections).try_for_each(|section| -> Result<(), EditError> {
 			let read = files.read(&section.path).map_err(|error| {
 				// An unresolved internal URL stays typed so the host can
 				// resolve it and retry.
@@ -257,7 +257,8 @@ impl ModeEngine for SloppyEngine {
 				},
 			};
 			staged.push(file);
-		}
+			Ok(())
+		})?;
 		let changed = staged.iter().any(|file| file.op != FileOp::Noop);
 		match join_failures(unchanged) {
 			// No file changed: the call fails with every file's rejections.

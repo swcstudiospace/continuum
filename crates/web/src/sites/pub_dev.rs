@@ -122,18 +122,21 @@ fn summary(data: &Value, pubspec: &Value, version: &str) -> String {
 	{
 		let _ = writeln!(md, "## Dependencies ({})", dependencies.len());
 		md.push('\n');
-		for (dependency, constraint) in dependencies.iter().take(MAX_DEPENDENCIES) {
-			let text = match constraint {
-				Value::String(text) => text.as_str(),
-				Value::Null | Value::Object(_) | Value::Array(_) => "complex",
-				_ => "",
-			};
-			let _ = write!(md, "- {dependency}");
-			if !text.is_empty() {
-				let _ = write!(md, ": {text}");
-			}
-			md.push('\n');
-		}
+		dependencies
+			.iter()
+			.take(MAX_DEPENDENCIES)
+			.for_each(|(dependency, constraint)| {
+				let text = match constraint {
+					Value::String(text) => text.as_str(),
+					Value::Null | Value::Object(_) | Value::Array(_) => "complex",
+					_ => "",
+				};
+				let _ = write!(md, "- {dependency}");
+				if !text.is_empty() {
+					let _ = write!(md, ": {text}");
+				}
+				md.push('\n');
+			});
 		if dependencies.len() > MAX_DEPENDENCIES {
 			let _ =
 				write!(md, "\n[…{} dependencies elided…]\n", dependencies.len() - MAX_DEPENDENCIES);

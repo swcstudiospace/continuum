@@ -117,16 +117,23 @@ impl ModeEngine for ReplaceEngine {
 		if streaming && !args.has_edits && args.new_string.is_none() {
 			return Vec::new();
 		}
-		for entry in &entries {
-			let Some(old_string) = entry.old_string else {
-				return Vec::new();
-			};
-			if entry.new_string.is_none() {
-				return Vec::new();
-			}
-			if old_string.is_empty() {
-				return vec![Self::preview_error(path, "oldText must not be empty.")];
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(&entries).try_for_each(|entry| {
+				let Some(old_string) = entry.old_string else {
+					return std::ops::ControlFlow::Break(Vec::new());
+				};
+				if entry.new_string.is_none() {
+					return std::ops::ControlFlow::Break(Vec::new());
+				}
+				if old_string.is_empty() {
+					return std::ops::ControlFlow::Break(vec![Self::preview_error(
+						path,
+						"oldText must not be empty.",
+					)]);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		let read = match files.read(path) {
 			Ok(read) => read,
@@ -136,19 +143,28 @@ impl ModeEngine for ReplaceEngine {
 		let before = read.text.as_str();
 		// Owned only once a replacement lands.
 		let mut after: Option<String> = None;
-		for entry in entries {
-			let old_string = entry.old_string.unwrap_or_default();
-			let new_string = entry.new_string.unwrap_or_default();
-			match self.replace(
-				after.as_deref().unwrap_or(before),
-				old_string,
-				new_string,
-				entry.replace_all.unwrap_or(false),
-				&display,
-			) {
-				Ok(result) => after = Some(result.content),
-				Err(error) => return vec![Self::preview_error(&display, error.to_string())],
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(entries).try_for_each(|entry| {
+				let old_string = entry.old_string.unwrap_or_default();
+				let new_string = entry.new_string.unwrap_or_default();
+				match self.replace(
+					after.as_deref().unwrap_or(before),
+					old_string,
+					new_string,
+					entry.replace_all.unwrap_or(false),
+					&display,
+				) {
+					Ok(result) => after = Some(result.content),
+					Err(error) => {
+						return std::ops::ControlFlow::Break(vec![Self::preview_error(
+							&display,
+							error.to_string(),
+						)]);
+					},
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		let after = after.as_deref().unwrap_or(before);
 		if before == after {
@@ -195,7 +211,7 @@ impl ModeEngine for ReplaceEngine {
 		let read = files.read(path)?;
 		let display = read.resolved.display.clone();
 		let mut after: Option<String> = None;
-		for entry in entries {
+		IntoIterator::into_iter(entries).try_for_each(|entry| -> Result<(), EditError> {
 			let old_string = entry.old_string.unwrap_or_default();
 			let new_string = entry.new_string.unwrap_or_default();
 			let current = after.as_deref().unwrap_or(&read.text);
@@ -210,7 +226,8 @@ impl ModeEngine for ReplaceEngine {
 					)?
 					.content,
 			);
-		}
+			Ok(())
+		})?;
 		let after = after.unwrap_or_else(|| read.text.clone());
 		if read.text == after {
 			return Err(EditError::rejected(

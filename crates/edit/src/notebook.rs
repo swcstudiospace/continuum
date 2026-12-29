@@ -164,16 +164,23 @@ fn validate_notebook<'a>(
 		.get("cells")
 		.and_then(Value::as_array)
 		.ok_or_else(|| NotebookError::MissingCells { display: display.to_owned() })?;
-	for (index, cell) in cells.iter().enumerate() {
-		let valid = cell
-			.as_object()
-			.and_then(|cell| cell.get("cell_type"))
-			.and_then(Value::as_str)
-			.and_then(NotebookCellType::parse)
-			.is_some();
-		if !valid {
-			return Err(NotebookError::InvalidCell { index, display: display.to_owned() });
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		cells.iter().enumerate().try_for_each(|(index, cell)| {
+			let valid = cell
+				.as_object()
+				.and_then(|cell| cell.get("cell_type"))
+				.and_then(Value::as_str)
+				.and_then(NotebookCellType::parse)
+				.is_some();
+			if !valid {
+				return std::ops::ControlFlow::Break(Err(NotebookError::InvalidCell {
+					index,
+					display: display.to_owned(),
+				}));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(object)
 }
@@ -221,21 +228,27 @@ pub fn parse_notebook_editable_text(
 		text.split('\n').collect()
 	};
 
-	for line in lines {
-		if let Some((cell_type, cell_index)) = parse_cell_marker(line) {
-			if let Some((cell_type, cell_index, source_lines)) = current.take() {
-				cells.push(ParsedVirtualCell {
-					cell_type,
-					cell_index,
-					source: source_lines.join("\n"),
-				});
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(lines).try_for_each(|line| {
+			if let Some((cell_type, cell_index)) = parse_cell_marker(line) {
+				if let Some((cell_type, cell_index, source_lines)) = current.take() {
+					cells.push(ParsedVirtualCell {
+						cell_type,
+						cell_index,
+						source: source_lines.join("\n"),
+					});
+				}
+				current = Some((cell_type, cell_index, Vec::new()));
+			} else if let Some((_, _, source_lines)) = current.as_mut() {
+				source_lines.push(unescape_marker_like_line(line));
+			} else {
+				return std::ops::ControlFlow::Break(Err(NotebookError::InvalidEditableText {
+					display: display.to_owned(),
+				}));
 			}
-			current = Some((cell_type, cell_index, Vec::new()));
-		} else if let Some((_, _, source_lines)) = current.as_mut() {
-			source_lines.push(unescape_marker_like_line(line));
-		} else {
-			return Err(NotebookError::InvalidEditableText { display: display.to_owned() });
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	if let Some((cell_type, cell_index, source_lines)) = current {
 		cells.push(ParsedVirtualCell { cell_type, cell_index, source: source_lines.join("\n") });
@@ -299,7 +312,7 @@ pub fn apply_notebook_editable_text(
 	let mut used_original_cells = HashSet::new();
 	let mut next_cells = Vec::with_capacity(parsed_cells.len());
 
-	for parsed in parsed_cells {
+	IntoIterator::into_iter(parsed_cells).for_each(|parsed| {
 		let original = parsed
 			.cell_index
 			.filter(|index| *index < original_cells.len() && used_original_cells.insert(*index))
@@ -342,19 +355,20 @@ pub fn apply_notebook_editable_text(
 						.filter_map(|cell| Uuid::try_parse(cell.get("id")?.as_str()?).ok())
 						.collect::<HashSet<_>>()
 				});
-				let id = loop {
+				let id = omp_continuum::unfold(|| {
 					// A new identity is needed even after an unrelated cell was
 					// deleted in an earlier save.
 					let candidate = Uuid::new_v4();
 					if used_cell_ids.insert(candidate) {
-						break candidate.simple().to_string();
+						return Some(candidate.simple().to_string());
 					}
-				};
+					None
+				});
 				cell["id"] = Value::String(id);
 			}
 			next_cells.push(cell);
 		}
-	}
+	});
 
 	object.insert("cells".into(), Value::Array(next_cells));
 	Ok(Value::Object(object))
@@ -407,9 +421,13 @@ fn js_number_to_string(number: &serde_json::Number) -> String {
 		- i32::try_from(leading_zeros).expect("short float mantissa")
 		+ explicit_exponent;
 	digits.drain(..leading_zeros);
-	while digits.len() > 1 && digits.ends_with('0') {
+	omp_continuum::unfold(|| {
+		if !(digits.len() > 1 && digits.ends_with('0')) {
+			return Some(());
+		}
 		digits.pop();
-	}
+		None
+	});
 	if digits.is_empty() {
 		digits.push('0');
 		decimal_position = 1;
@@ -453,20 +471,19 @@ fn js_number_to_string(number: &serde_json::Number) -> String {
 
 fn write_json_string(output: &mut String, value: &str) {
 	output.push('"');
-	for character in value.chars() {
-		match character {
-			'"' => output.push_str("\\\""),
-			'\\' => output.push_str("\\\\"),
-			'\u{0008}' => output.push_str("\\b"),
-			'\u{000c}' => output.push_str("\\f"),
-			'\n' => output.push_str("\\n"),
-			'\r' => output.push_str("\\r"),
-			'\t' => output.push_str("\\t"),
-			'\u{0000}'..='\u{001f}' => write!(output, "\\u{:04x}", u32::from(character))
-				.expect("writing to String cannot fail"),
-			_ => output.push(character),
-		}
-	}
+	value.chars().for_each(|character| match character {
+		'"' => output.push_str("\\\""),
+		'\\' => output.push_str("\\\\"),
+		'\u{0008}' => output.push_str("\\b"),
+		'\u{000c}' => output.push_str("\\f"),
+		'\n' => output.push_str("\\n"),
+		'\r' => output.push_str("\\r"),
+		'\t' => output.push_str("\\t"),
+		'\u{0000}'..='\u{001f}' => {
+			write!(output, "\\u{:04x}", u32::from(character)).expect("writing to String cannot fail");
+		},
+		_ => output.push(character),
+	});
 	output.push('"');
 }
 
@@ -486,14 +503,14 @@ fn write_json_value(output: &mut String, value: &Value, depth: usize) {
 				return;
 			}
 			output.push_str("[\n");
-			for (index, value) in values.iter().enumerate() {
+			values.iter().enumerate().for_each(|(index, value)| {
 				write_indent(output, depth + 1);
 				write_json_value(output, value, depth + 1);
 				if index + 1 != values.len() {
 					output.push(',');
 				}
 				output.push('\n');
-			}
+			});
 			write_indent(output, depth);
 			output.push(']');
 		},
@@ -503,7 +520,7 @@ fn write_json_value(output: &mut String, value: &Value, depth: usize) {
 				return;
 			}
 			output.push_str("{\n");
-			for (index, (key, value)) in values.iter().enumerate() {
+			values.iter().enumerate().for_each(|(index, (key, value))| {
 				write_indent(output, depth + 1);
 				write_json_string(output, key);
 				output.push_str(": ");
@@ -512,7 +529,7 @@ fn write_json_value(output: &mut String, value: &Value, depth: usize) {
 					output.push(',');
 				}
 				output.push('\n');
-			}
+			});
 			write_indent(output, depth);
 			output.push('}');
 		},

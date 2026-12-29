@@ -186,106 +186,113 @@ impl GitRepo {
 		// Read only for a moved path: the parent commit holds the blob a
 		// staged `git mv` left under the new path.
 		let mut parent_tree = None;
-		for patch in selection.iter().chain(&hook_patches) {
-			let paths = [patch.old_path.as_deref(), patch.new_path.as_deref()];
-			if paths.iter().flatten().any(|path| kept.contains(path)) {
-				continue;
-			}
-			let options = ApplyOptions { cached: true, ..Default::default() };
-			let patches = std::slice::from_ref(patch);
-			match apply_patches_to_map(repo, &mut state, patches, &options) {
-				Ok(()) => continue,
-				Err(Error::PatchFailed { .. } | Error::Conflict { .. }) => {},
-				Err(err) => return Err(err),
-			}
-			// The selected change may already be staged. Test its reverse on
-			// just the affected entries without changing the real update.
-			let mut affected = paths
-				.into_iter()
-				.flatten()
-				.filter_map(|path| {
-					state
-						.get_key_value(path)
-						.map(|(path, entry)| (path.clone(), entry.clone()))
-				})
-				.collect();
-			let reverse = ApplyOptions { reverse: true, ..options };
-			match apply_patches_to_map(repo, &mut affected, patches, &reverse) {
-				Ok(()) => continue,
-				Err(Error::PatchFailed { .. } | Error::Conflict { .. }) => {},
-				Err(err) => return Err(err),
-			}
-			// A staged `git mv` of a selected path fails both tests: the
-			// forward patch sees the entry already at the new path, the
-			// reverse does not find the edited content there. If the index
-			// staged only the rename, adopting the committed blob loses no
-			// staged edits. Per-path selections emit deletions and additions
-			// separately, so match a selected deletion to a unique removed
-			// parent entry and a unique added index entry with its blob and mode.
-			// Otherwise keep the staged destination as-is (issue #20298).
-			let original = &*original_index.get_or_insert_with(|| index_state_map(&index));
-			let is_same_path_conflict = patch.old_path.is_some() && patch.old_path == patch.new_path;
-			if !is_same_path_conflict
-				&& let Some(new_path) = patch.new_path.as_deref()
-				&& let Some(parent) = parent_commit
-				&& let Some(staged) = original.get(new_path)
-				&& !staged.intent_to_add
-				&& state.get(new_path) == Some(staged)
-			{
-				if parent_tree.is_none() {
-					let tree = super::mutate::commit_tree(repo, &parent)?;
-					parent_tree = Some(tree_map(repo, tree)?);
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			selection.iter().chain(&hook_patches),
+			|patch| -> Result<std::ops::ControlFlow<_>> {
+				let paths = [patch.old_path.as_deref(), patch.new_path.as_deref()];
+				if paths.iter().flatten().any(|path| kept.contains(path)) {
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-				let old_tree = parent_tree.as_ref().expect("parent tree loaded");
-				let own_old = patch.old_path.as_deref();
-				let matches_staged =
-					|entry: &FileEntry| entry.id == staged.id && entry.mode == staged.mode;
-				let mut deleted = old_tree
-					.iter()
-					.filter(|(path, entry)| !original.contains_key(*path) && matches_staged(entry));
-				let renamed = !old_tree.contains_key(new_path)
-					&& deleted.next().is_some_and(|(source, _)| match own_old {
-						Some(old) => old == source.as_str(),
-						None => selection.iter().any(|other| {
-							other.new_path.is_none() && other.old_path.as_ref() == Some(source)
-						}),
+				let options = ApplyOptions { cached: true, ..Default::default() };
+				let patches = std::slice::from_ref(patch);
+				match apply_patches_to_map(repo, &mut state, patches, &options) {
+					Ok(()) => return Ok(std::ops::ControlFlow::Continue(())),
+					Err(Error::PatchFailed { .. } | Error::Conflict { .. }) => {},
+					Err(err) => return Ok(std::ops::ControlFlow::Break(Err(err))),
+				}
+				// The selected change may already be staged. Test its reverse on
+				// just the affected entries without changing the real update.
+				let mut affected = paths
+					.into_iter()
+					.flatten()
+					.filter_map(|path| {
+						state
+							.get_key_value(path)
+							.map(|(path, entry)| (path.clone(), entry.clone()))
 					})
-					&& deleted.next().is_none()
-					&& !original.iter().any(|(path, entry)| {
-						path != new_path
-							&& !entry.intent_to_add
-							&& matches_staged(entry)
-							&& !old_tree.contains_key(path)
-					});
-				if renamed {
-					// Text patches carry no `index` line, so the committed blob
-					// is reconstructed by applying the patch to its parent
-					// preimage; this yields the same blob the commit tree holds.
-					let committed = (|| {
-						let mut probe = BTreeMap::new();
-						if let Some(old_path) = patch.old_path.as_deref()
-							&& let Some(base) = old_tree.get(old_path)
-						{
-							probe.insert(old_path.to_owned(), base.clone());
+					.collect();
+				let reverse = ApplyOptions { reverse: true, ..options };
+				match apply_patches_to_map(repo, &mut affected, patches, &reverse) {
+					Ok(()) => return Ok(std::ops::ControlFlow::Continue(())),
+					Err(Error::PatchFailed { .. } | Error::Conflict { .. }) => {},
+					Err(err) => return Ok(std::ops::ControlFlow::Break(Err(err))),
+				}
+				// A staged `git mv` of a selected path fails both tests: the
+				// forward patch sees the entry already at the new path, the
+				// reverse does not find the edited content there. If the index
+				// staged only the rename, adopting the committed blob loses no
+				// staged edits. Per-path selections emit deletions and additions
+				// separately, so match a selected deletion to a unique removed
+				// parent entry and a unique added index entry with its blob and
+				// mode. Otherwise keep the staged destination as-is (issue #20298).
+				let original = &*original_index.get_or_insert_with(|| index_state_map(&index));
+				let is_same_path_conflict =
+					patch.old_path.is_some() && patch.old_path == patch.new_path;
+				if !is_same_path_conflict
+					&& let Some(new_path) = patch.new_path.as_deref()
+					&& let Some(parent) = parent_commit
+					&& let Some(staged) = original.get(new_path)
+					&& !staged.intent_to_add
+					&& state.get(new_path) == Some(staged)
+				{
+					if parent_tree.is_none() {
+						let tree = super::mutate::commit_tree(repo, &parent)?;
+						parent_tree = Some(tree_map(repo, tree)?);
+					}
+					let old_tree = parent_tree.as_ref().expect("parent tree loaded");
+					let own_old = patch.old_path.as_deref();
+					let matches_staged =
+						|entry: &FileEntry| entry.id == staged.id && entry.mode == staged.mode;
+					let mut deleted = old_tree
+						.iter()
+						.filter(|(path, entry)| !original.contains_key(*path) && matches_staged(entry));
+					let renamed = !old_tree.contains_key(new_path)
+						&& deleted.next().is_some_and(|(source, _)| match own_old {
+							Some(old) => old == source.as_str(),
+							None => selection.iter().any(|other| {
+								other.new_path.is_none() && other.old_path.as_ref() == Some(source)
+							}),
+						})
+						&& deleted.next().is_none()
+						&& !original.iter().any(|(path, entry)| {
+							path != new_path
+								&& !entry.intent_to_add
+								&& matches_staged(entry)
+								&& !old_tree.contains_key(path)
+						});
+					if renamed {
+						// Text patches carry no `index` line, so the committed blob
+						// is reconstructed by applying the patch to its parent
+						// preimage; this yields the same blob the commit tree holds.
+						let committed = (|| {
+							let mut probe = BTreeMap::new();
+							if let Some(old_path) = patch.old_path.as_deref()
+								&& let Some(base) = old_tree.get(old_path)
+							{
+								probe.insert(old_path.to_owned(), base.clone());
+							}
+							let forward = ApplyOptions { cached: true, ..Default::default() };
+							apply_patches_to_map(repo, &mut probe, std::slice::from_ref(patch), &forward)?;
+							Ok::<_, Error>(
+								patch
+									.new_path
+									.as_deref()
+									.and_then(|path| probe.get(path).cloned()),
+							)
+						})()
+						.ok()
+						.flatten();
+						if let Some(entry) = committed {
+							state.insert(new_path.to_owned(), entry);
+							return Ok(std::ops::ControlFlow::Continue(()));
 						}
-						let forward = ApplyOptions { cached: true, ..Default::default() };
-						apply_patches_to_map(repo, &mut probe, std::slice::from_ref(patch), &forward)?;
-						Ok::<_, Error>(
-							patch
-								.new_path
-								.as_deref()
-								.and_then(|path| probe.get(path).cloned()),
-						)
-					})()
-					.ok()
-					.flatten();
-					if let Some(entry) = committed {
-						state.insert(new_path.to_owned(), entry);
-						continue;
 					}
 				}
-			}
-			kept.extend(paths.into_iter().flatten());
+				kept.extend(paths.into_iter().flatten());
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		let notes = kept
 			.into_iter()
@@ -313,46 +320,50 @@ impl GitRepo {
 		};
 		let files = parse_patch(raw_diff).map_err(ApplyFailure::into_error)?;
 		let mut by_path = BTreeMap::new();
-		for file in &files {
+		IntoIterator::into_iter(&files).for_each(|file| {
 			if let Some(path) = file.new_path.as_ref().or(file.old_path.as_ref()) {
 				by_path.insert(path.as_str(), file);
 			}
-		}
+		});
 		let mut parts = Vec::with_capacity(selections.len());
-		for selection in selections {
-			let Some(file) = by_path.get(selection.path.as_str()) else {
-				return Err(Error::PatchFailed {
-					message: format!("No diff found for {}", selection.path),
-				});
-			};
-			if !file.binary.is_empty() {
-				if !matches!(selection.hunks, HunkSpec::All) {
-					return Err(Error::PatchFailed {
-						message: format!("Cannot select hunks for binary file {}", selection.path),
-					});
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(selections).try_for_each(|selection| {
+				let Some(file) = by_path.get(selection.path.as_str()) else {
+					return std::ops::ControlFlow::Break(Err(Error::PatchFailed {
+						message: format!("No diff found for {}", selection.path),
+					}));
+				};
+				if !file.binary.is_empty() {
+					if !matches!(selection.hunks, HunkSpec::All) {
+						return std::ops::ControlFlow::Break(Err(Error::PatchFailed {
+							message: format!("Cannot select hunks for binary file {}", selection.path),
+						}));
+					}
+					parts.push(file.raw.clone());
+					return std::ops::ControlFlow::Continue(());
 				}
-				parts.push(file.raw.clone());
-				continue;
-			}
-			if matches!(selection.hunks, HunkSpec::All) {
-				parts.push(file.raw.clone());
-				continue;
-			}
-			let selected = select_hunks(file, &selection.hunks);
-			if selected.is_empty() {
-				return Err(Error::PatchFailed {
-					message: format!("No hunks selected for {}", selection.path),
-				});
-			}
-			let header = extract_file_header(&file.raw);
-			let mut part = header.to_owned();
-			for hunk in selected {
-				if !part.ends_with('\n') {
-					part.push('\n');
+				if matches!(selection.hunks, HunkSpec::All) {
+					parts.push(file.raw.clone());
+					return std::ops::ControlFlow::Continue(());
 				}
-				part.push_str(&hunk.raw);
-			}
-			parts.push(part);
+				let selected = select_hunks(file, &selection.hunks);
+				if selected.is_empty() {
+					return std::ops::ControlFlow::Break(Err(Error::PatchFailed {
+						message: format!("No hunks selected for {}", selection.path),
+					}));
+				}
+				let header = extract_file_header(&file.raw);
+				let mut part = header.to_owned();
+				IntoIterator::into_iter(selected).for_each(|hunk| {
+					if !part.ends_with('\n') {
+						part.push('\n');
+					}
+					part.push_str(&hunk.raw);
+				});
+				parts.push(part);
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		let patch = join_patches(&parts);
 		self.apply_patch(&patch, &ApplyOptions {
@@ -437,7 +448,7 @@ impl GitRepo {
 				.map_err(|err| Error::backend("git cherry-pick HEAD tree", err))?
 				.edit()
 				.map_err(|err| Error::backend("git cherry-pick edit tree", err))?;
-			for path in &unstaged {
+			IntoIterator::into_iter(&unstaged).try_for_each(|path| -> Result<()> {
 				let mode = head_map.get(path).map_or(Mode::FILE, |entry| entry.mode);
 				match read_worktree_entry(self, &mut filter, path, mode)? {
 					Some((bytes, mode)) => {
@@ -455,7 +466,8 @@ impl GitRepo {
 							.map_err(|err| Error::backend("git cherry-pick edit tree", err))?;
 					},
 				}
-			}
+				Ok(())
+			})?;
 			let local_tree = editor
 				.write()
 				.map_err(|err| Error::backend("git cherry-pick write tree", err))?
@@ -554,9 +566,10 @@ impl GitRepo {
 		)?;
 		write_worktree_map(self, &repo, &mut filter, &tracked_worktree, &head_map)?;
 		write_index_map(&repo, &head_map)?;
-		for path in untracked.keys() {
+		untracked.keys().try_for_each(|path| -> Result<()> {
 			remove_worktree_path(self, path)?;
-		}
+			Ok(())
+		})?;
 		Ok(true)
 	}
 
@@ -626,15 +639,19 @@ impl GitRepo {
 		} else {
 			BTreeMap::new()
 		};
-		for path in untracked.keys() {
+		if let std::ops::ControlFlow::Break(value) = untracked.keys().try_for_each(|path| {
 			if self.root().join(path).symlink_metadata().is_ok() {
-				return Ok(false);
+				return std::ops::ControlFlow::Break(Ok(false));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		write_worktree_map(self, &repo, &mut filter, &current_worktree, &merged_worktree)?;
-		for (path, entry) in &untracked {
+		IntoIterator::into_iter(&untracked).try_for_each(|(path, entry)| -> Result<()> {
 			write_worktree_entry(self, &repo, &mut filter, path, entry)?;
-		}
+			Ok(())
+		})?;
 		if let Some(merged_index) = merged_index {
 			write_index_map(&repo, &merged_index)?;
 		}
@@ -650,12 +667,12 @@ pub fn join_patches(parts: &[String]) -> String {
 		.map(|part| part.len() + usize::from(!part.ends_with('\n')))
 		.sum();
 	let mut joined = String::with_capacity(capacity);
-	for part in parts {
+	IntoIterator::into_iter(parts).for_each(|part| {
 		joined.push_str(part);
 		if !part.ends_with('\n') {
 			joined.push('\n');
 		}
-	}
+	});
 	joined
 }
 
@@ -668,18 +685,18 @@ pub fn validate_hunk_selections(
 		return Vec::new();
 	};
 	let mut by_path = BTreeMap::new();
-	for file in &files {
+	IntoIterator::into_iter(&files).for_each(|file| {
 		if let Some(path) = file.new_path.as_ref().or(file.old_path.as_ref()) {
 			by_path.insert(path.as_str(), file);
 		}
-	}
+	});
 	let mut errors = Vec::new();
-	for selection in selections {
+	IntoIterator::into_iter(selections).for_each(|selection| {
 		let Some(file) = by_path.get(selection.path.as_str()) else {
-			continue;
+			return;
 		};
 		if matches!(selection.hunks, HunkSpec::All) {
-			continue;
+			return;
 		}
 		if !file.binary.is_empty() {
 			errors.push(HunkSelectionError {
@@ -692,7 +709,7 @@ pub fn validate_hunk_selections(
 				message: format!("No hunks selected for {}", selection.path),
 			});
 		}
-	}
+	});
 	errors
 }
 
@@ -706,10 +723,13 @@ fn parse_patch(text: &str) -> std::result::Result<Vec<FilePatch>, ApplyFailure> 
 		return Err(ApplyFailure::Invalid("patch has no diff --git header".into()));
 	}
 	let mut files = Vec::with_capacity(starts.len());
-	for (position, start) in starts.iter().copied().enumerate() {
-		let end = starts.get(position + 1).copied().unwrap_or(text.len());
-		files.push(parse_file_patch(&text[start..end])?);
-	}
+	starts.iter().copied().enumerate().try_for_each(
+		|(position, start)| -> std::result::Result<(), ApplyFailure> {
+			let end = starts.get(position + 1).copied().unwrap_or(text.len());
+			files.push(parse_file_patch(&text[start..end])?);
+			Ok(())
+		},
+	)?;
 	Ok(files)
 }
 
@@ -744,7 +764,10 @@ fn parse_file_patch(raw: &str) -> std::result::Result<FilePatch, ApplyFailure> {
 	// confirms them; binary and mode-only patches have no such records.
 	let mut paths_confirmed = !ambiguous_header;
 	let mut index = 1;
-	while index < lines.len() {
+	omp_continuum::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<_>, ApplyFailure> {
+		if index >= lines.len() {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		let line = lines[index].trim_end_matches('\n');
 		if let Some(value) = line.strip_prefix("old mode ") {
 			patch.old_mode = parse_mode(value);
@@ -782,34 +805,43 @@ fn parse_file_patch(raw: &str) -> std::result::Result<FilePatch, ApplyFailure> {
 			let (hunk, next) = parse_hunk(&lines, index)?;
 			patch.hunks.push(hunk);
 			index = next;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		} else if line == "GIT binary patch" {
 			index += 1;
-			while index < lines.len() {
+			omp_continuum::unfold(|| {
+				if index >= lines.len() {
+					return Some(());
+				}
 				let header = lines[index].trim_end_matches('\n');
 				let Some((kind, size)) = parse_binary_header(header) else {
-					break;
+					return Some(());
 				};
 				index += 1;
 				let mut encoded = Vec::new();
-				while index < lines.len() {
+				omp_continuum::unfold(|| {
+					if index >= lines.len() {
+						return Some(());
+					}
 					let data = lines[index].trim_end_matches('\n');
 					if data.is_empty() {
 						index += 1;
-						break;
+						return Some(());
 					}
 					if parse_binary_header(data).is_some() {
-						break;
+						return Some(());
 					}
 					encoded.push(data.to_owned());
 					index += 1;
-				}
+					None
+				});
 				patch.binary.push(BinaryBlock { kind, size, encoded });
-			}
-			continue;
+				None
+			});
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		index += 1;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if !paths_confirmed {
 		return Err(ApplyFailure::Invalid(
 			"diff --git header paths are ambiguous and no ---/+++/rename record confirms them".into(),
@@ -885,10 +917,10 @@ pub(super) fn split_unquoted_paths(paths: &str) -> Option<(String, String)> {
 	let mut same_path = None;
 	let mut only = None;
 	let mut candidates = 0;
-	for (space, _) in paths.match_indices(' ') {
+	IntoIterator::into_iter(paths.match_indices(' ')).for_each(|(space, _)| {
 		let (old_token, new_token) = (&paths[..space], &paths[space + 1..]);
 		if new_token.len() <= "b/".len() || !new_token.starts_with("b/") {
-			continue;
+			return;
 		}
 		candidates += 1;
 		only = Some((old_token, new_token));
@@ -899,7 +931,7 @@ pub(super) fn split_unquoted_paths(paths: &str) -> Option<(String, String)> {
 		{
 			same_path = Some((old.to_owned(), new.to_owned()));
 		}
-	}
+	});
 	if let Some(split) = same_path {
 		return Some(split);
 	}
@@ -917,16 +949,21 @@ fn parse_quoted_path(quoted: &str) -> std::result::Result<(String, &str), ApplyF
 	let bytes = quoted.as_bytes();
 	let mut decoded = Vec::new();
 	let mut index = 0;
-	while index < bytes.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if index >= bytes.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		match bytes[index] {
 			b'"' => {
 				let path = String::from_utf8_lossy(&decoded).into_owned();
-				return Ok((path, &quoted[index + 1..]));
+				return Some(std::ops::ControlFlow::Break(Ok((path, &quoted[index + 1..]))));
 			},
 			b'\\' => {
 				index += 1;
 				let Some(escape) = bytes.get(index).copied() else {
-					return Err(ApplyFailure::Invalid("unterminated escape in quoted path".into()));
+					return Some(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid(
+						"unterminated escape in quoted path".into(),
+					))));
 				};
 				index += 1;
 				// Git's unquote_c_style accepts only a first octal digit 0-3
@@ -943,31 +980,35 @@ fn parse_quoted_path(quoted: &str) -> std::result::Result<(String, &str), ApplyF
 					b'\\' => b'\\',
 					octet @ b'0'..=b'7' => {
 						if octet > b'3' {
-							return Err(ApplyFailure::Invalid(
+							return Some(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid(
 								"invalid octal escape in quoted path".into(),
-							));
+							))));
 						}
 						let mut value = u32::from(octet - b'0');
-						for _ in 0..2 {
+						if (0..2).try_for_each(|_| {
 							let Some(next) = bytes
 								.get(index)
 								.copied()
 								.filter(|next| matches!(next, b'0'..=b'7'))
 							else {
-								return Err(ApplyFailure::Invalid(
-									"invalid octal escape in quoted path".into(),
-								));
+								return std::ops::ControlFlow::Break(());
 							};
 							value = (value << 3) | u32::from(next - b'0');
 							index += 1;
+							std::ops::ControlFlow::Continue(())
+						}) == std::ops::ControlFlow::Break(())
+						{
+							return Some(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid(
+								"invalid octal escape in quoted path".into(),
+							))));
 						}
 						value as u8
 					},
 					_ => {
-						return Err(ApplyFailure::Invalid(format!(
+						return Some(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid(format!(
 							"invalid escape \\{} in quoted path",
 							escape as char
-						)));
+						)))));
 					},
 				};
 				decoded.push(byte);
@@ -977,6 +1018,9 @@ fn parse_quoted_path(quoted: &str) -> std::result::Result<(String, &str), ApplyF
 				index += 1;
 			},
 		}
+		None
+	}) {
+		return value;
 	}
 	Err(ApplyFailure::Invalid("unterminated quoted path".into()))
 }
@@ -1002,27 +1046,25 @@ pub(super) fn path_needs_quoting(path: &str) -> bool {
 pub(super) fn write_quoted_path(out: &mut String, prefix: &str, path: &str) {
 	out.push('"');
 	out.push_str(prefix);
-	for character in path.chars() {
-		match character {
-			'"' => out.push_str("\\\""),
-			'\\' => out.push_str("\\\\"),
-			'\u{7}' => out.push_str("\\a"),
-			'\u{8}' => out.push_str("\\b"),
-			'\u{c}' => out.push_str("\\f"),
-			'\n' => out.push_str("\\n"),
-			'\r' => out.push_str("\\r"),
-			'\t' => out.push_str("\\t"),
-			'\u{b}' => out.push_str("\\v"),
-			character if (character as u32) < 0x20 || character as u32 == 0x7f => {
-				let byte = character as u8;
-				out.push('\\');
-				out.push((b'0' + (byte >> 6)) as char);
-				out.push((b'0' + ((byte >> 3) & 7)) as char);
-				out.push((b'0' + (byte & 7)) as char);
-			},
-			character => out.push(character),
-		}
-	}
+	path.chars().for_each(|character| match character {
+		'"' => out.push_str("\\\""),
+		'\\' => out.push_str("\\\\"),
+		'\u{7}' => out.push_str("\\a"),
+		'\u{8}' => out.push_str("\\b"),
+		'\u{c}' => out.push_str("\\f"),
+		'\n' => out.push_str("\\n"),
+		'\r' => out.push_str("\\r"),
+		'\t' => out.push_str("\\t"),
+		'\u{b}' => out.push_str("\\v"),
+		character if (character as u32) < 0x20 || character as u32 == 0x7f => {
+			let byte = character as u8;
+			out.push('\\');
+			out.push((b'0' + (byte >> 6)) as char);
+			out.push((b'0' + ((byte >> 3) & 7)) as char);
+			out.push((b'0' + (byte & 7)) as char);
+		},
+		character => out.push(character),
+	});
 	out.push('"');
 }
 
@@ -1055,27 +1097,35 @@ fn parse_hunk(lines: &[&str], start: usize) -> std::result::Result<(Hunk, usize)
 	let mut body: Vec<HunkLine> = Vec::new();
 	let mut raw = String::from(lines[start]);
 	let mut index = start + 1;
-	while index < lines.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if index >= lines.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let line = lines[index];
 		let bare = line.trim_end_matches('\n');
 		if bare.starts_with("@@") || bare.starts_with("diff --git ") || bare == "GIT binary patch" {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let Some(kind @ (b' ' | b'+' | b'-')) = bare.as_bytes().first().copied() else {
 			if bare == "\\ No newline at end of file" {
 				let Some(previous) = body.last_mut() else {
-					return Err(ApplyFailure::Invalid("orphan no-newline marker".into()));
+					return Some(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid(
+						"orphan no-newline marker".into(),
+					))));
 				};
 				previous.no_newline = true;
 				raw.push_str(line);
 				index += 1;
-				continue;
+				return None;
 			}
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		};
 		body.push(HunkLine { kind, data: bare.as_bytes()[1..].to_vec(), no_newline: false });
 		raw.push_str(line);
 		index += 1;
+		None
+	}) {
+		return value;
 	}
 	let actual_old = body.iter().filter(|line| line.kind != b'+').count();
 	let actual_new = body.iter().filter(|line| line.kind != b'-').count();
@@ -1156,112 +1206,123 @@ fn apply_patches_to_map(
 	patches: &[FilePatch],
 	options: &ApplyOptions,
 ) -> Result<()> {
-	for patch in patches {
-		let (source_path, target_path, source_mode, target_mode) =
-			patch_sides(patch, options.reverse);
-		// A create patch may land on an intent-to-add entry: git treats the
-		// promised path as absent and stages the real content over it.
-		if source_path.is_none()
-			&& target_path
-				.and_then(|path| state.get(path))
-				.is_some_and(|entry| !entry.intent_to_add)
-		{
-			return Err(Error::PatchFailed {
-				message: format!("{} already exists", target_path.unwrap_or_default()),
-			});
-		}
-		let source = source_path.and_then(|path| state.get(path).cloned());
-		if source_path.is_some() && source.is_none() {
-			return Err(Error::PatchFailed {
-				message: format!("{} does not exist", source_path.unwrap_or_default()),
-			});
-		}
-		if source_mode.is_some_and(|mode| source.as_ref().is_some_and(|entry| entry.mode != mode)) {
-			return Err(Error::PatchFailed {
-				message: format!("mode does not match for {}", source_path.unwrap_or_default()),
-			});
-		}
-		if source
-			.as_ref()
-			.is_some_and(|entry| entry.mode == Mode::COMMIT)
-			|| target_mode == Some(Mode::COMMIT)
-		{
-			let (preimage, postimage) = if options.reverse {
-				(b'+', b'-')
-			} else {
-				(b'-', b'+')
-			};
-			// `git apply` reads a gitlink preimage only from the index; worktree
-			// application drops gitlink hunks, so any directory stands for the old
-			// commit. A pure rename has no hunk and keeps the source commit.
-			let changed = !patch.hunks.is_empty();
-			if options.cached
-				&& changed
-				&& let Some(entry) = &source
-				&& entry.id != gitlink_id(patch, preimage)?
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(patches),
+		|patch| -> Result<std::ops::ControlFlow<_>> {
+			let (source_path, target_path, source_mode, target_mode) =
+				patch_sides(patch, options.reverse);
+			// A create patch may land on an intent-to-add entry: git treats the
+			// promised path as absent and stages the real content over it.
+			if source_path.is_none()
+				&& target_path
+					.and_then(|path| state.get(path))
+					.is_some_and(|entry| !entry.intent_to_add)
 			{
-				return Err(Error::PatchFailed {
-					message: format!("gitlink does not match for {}", source_path.unwrap_or_default()),
-				});
+				return Ok(std::ops::ControlFlow::Break(Err(Error::PatchFailed {
+					message: format!("{} already exists", target_path.unwrap_or_default()),
+				})));
 			}
+			let source = source_path.and_then(|path| state.get(path).cloned());
+			if source_path.is_some() && source.is_none() {
+				return Ok(std::ops::ControlFlow::Break(Err(Error::PatchFailed {
+					message: format!("{} does not exist", source_path.unwrap_or_default()),
+				})));
+			}
+			if source_mode.is_some_and(|mode| source.as_ref().is_some_and(|entry| entry.mode != mode))
+			{
+				return Ok(std::ops::ControlFlow::Break(Err(Error::PatchFailed {
+					message: format!("mode does not match for {}", source_path.unwrap_or_default()),
+				})));
+			}
+			if source
+				.as_ref()
+				.is_some_and(|entry| entry.mode == Mode::COMMIT)
+				|| target_mode == Some(Mode::COMMIT)
+			{
+				let (preimage, postimage) = if options.reverse {
+					(b'+', b'-')
+				} else {
+					(b'-', b'+')
+				};
+				// `git apply` reads a gitlink preimage only from the index;
+				// worktree application drops gitlink hunks, so any directory stands
+				// for the old commit. A pure rename has no hunk and keeps the
+				// source commit.
+				let changed = !patch.hunks.is_empty();
+				if options.cached
+					&& changed
+					&& let Some(entry) = &source
+					&& entry.id != gitlink_id(patch, preimage)?
+				{
+					return Ok(std::ops::ControlFlow::Break(Err(Error::PatchFailed {
+						message: format!(
+							"gitlink does not match for {}",
+							source_path.unwrap_or_default()
+						),
+					})));
+				}
+				if let Some(path) = target_path {
+					validate_repo_path(path).map_err(ApplyFailure::into_error)?;
+					let id = match &source {
+						Some(entry) if !changed => entry.id,
+						_ => gitlink_id(patch, postimage)?,
+					};
+					state.insert(path.to_owned(), FileEntry::new(id, Mode::COMMIT));
+				}
+				if let Some(path) = source_path
+					&& target_path != Some(path)
+				{
+					state.remove(path);
+				}
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			// A literal binary block does not look at the bytes it replaces.
+			// Direct applies refuse it unless those bytes are the blob the patch
+			// was built from, so a newer commit or staged copy is not overwritten.
+			// Three-way is left alone: a delta that fails to apply still merges
+			// from the recorded blob.
+			if !options.three_way {
+				ensure_binary_preimage(
+					repo,
+					patch,
+					source.as_ref().map(|entry| entry.id),
+					options.reverse,
+				)
+				.map_err(ApplyFailure::into_error)?;
+			}
+			let source_bytes = match source.as_ref() {
+				Some(entry) => blob_bytes(repo, entry.id)?,
+				None => Vec::new(),
+			};
+			let direct = apply_file_bytes(patch, &source_bytes, options.reverse);
+			let bytes = match direct {
+				Ok(bytes) => bytes,
+				Err(ApplyFailure::Context(_)) if options.three_way => {
+					merge_patch_bytes(repo, patch, source.as_ref(), options.reverse)?
+				},
+				Err(err) => return Ok(std::ops::ControlFlow::Break(Err(err.into_error()))),
+			};
 			if let Some(path) = target_path {
 				validate_repo_path(path).map_err(ApplyFailure::into_error)?;
-				let id = match &source {
-					Some(entry) if !changed => entry.id,
-					_ => gitlink_id(patch, postimage)?,
-				};
-				state.insert(path.to_owned(), FileEntry::new(id, Mode::COMMIT));
+				let id = repo
+					.write_blob(&bytes)
+					.map_err(|err| Error::backend("git apply write blob", err))?
+					.detach();
+				let mode = target_mode
+					.or_else(|| source.as_ref().map(|entry| entry.mode))
+					.or(source_mode)
+					.unwrap_or(Mode::FILE);
+				state.insert(path.to_owned(), FileEntry::new(id, mode));
 			}
 			if let Some(path) = source_path
 				&& target_path != Some(path)
 			{
 				state.remove(path);
 			}
-			continue;
-		}
-		// A literal binary block does not look at the bytes it replaces. Direct
-		// applies refuse it unless those bytes are the blob the patch was built
-		// from, so a newer commit or staged copy is not overwritten. Three-way is
-		// left alone: a delta that fails to apply still merges from the recorded
-		// blob.
-		if !options.three_way {
-			ensure_binary_preimage(
-				repo,
-				patch,
-				source.as_ref().map(|entry| entry.id),
-				options.reverse,
-			)
-			.map_err(ApplyFailure::into_error)?;
-		}
-		let source_bytes = match source.as_ref() {
-			Some(entry) => blob_bytes(repo, entry.id)?,
-			None => Vec::new(),
-		};
-		let direct = apply_file_bytes(patch, &source_bytes, options.reverse);
-		let bytes = match direct {
-			Ok(bytes) => bytes,
-			Err(ApplyFailure::Context(_)) if options.three_way => {
-				merge_patch_bytes(repo, patch, source.as_ref(), options.reverse)?
-			},
-			Err(err) => return Err(err.into_error()),
-		};
-		if let Some(path) = target_path {
-			validate_repo_path(path).map_err(ApplyFailure::into_error)?;
-			let id = repo
-				.write_blob(&bytes)
-				.map_err(|err| Error::backend("git apply write blob", err))?
-				.detach();
-			let mode = target_mode
-				.or_else(|| source.as_ref().map(|entry| entry.mode))
-				.or(source_mode)
-				.unwrap_or(Mode::FILE);
-			state.insert(path.to_owned(), FileEntry::new(id, mode));
-		}
-		if let Some(path) = source_path
-			&& target_path != Some(path)
-		{
-			state.remove(path);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(())
 }
@@ -1276,30 +1337,34 @@ fn reject_file_directory_conflicts(
 	patches: &[FilePatch],
 	reverse: bool,
 ) -> Result<()> {
-	for patch in patches {
-		let Some(path) = patch_sides(patch, reverse).1 else {
-			continue;
-		};
-		if !state.contains_key(path) {
-			continue;
-		}
-		let conflict = path
-			.match_indices('/')
-			.map(|(at, _)| &path[..at])
-			.find(|dir| state.contains_key(*dir))
-			.or_else(|| {
-				let prefix = format!("{path}/");
-				state
-					.range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
-					.next()
-					.is_some_and(|(child, _)| child.starts_with(&prefix))
-					.then_some(path)
-			});
-		if let Some(conflict) = conflict {
-			return Err(Error::PatchFailed {
-				message: format!("'{conflict}' appears as both a file and as a directory"),
-			});
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(patches).try_for_each(|patch| {
+			let Some(path) = patch_sides(patch, reverse).1 else {
+				return std::ops::ControlFlow::Continue(());
+			};
+			if !state.contains_key(path) {
+				return std::ops::ControlFlow::Continue(());
+			}
+			let conflict = path
+				.match_indices('/')
+				.map(|(at, _)| &path[..at])
+				.find(|dir| state.contains_key(*dir))
+				.or_else(|| {
+					let prefix = format!("{path}/");
+					state
+						.range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
+						.next()
+						.is_some_and(|(child, _)| child.starts_with(&prefix))
+						.then_some(path)
+				});
+			if let Some(conflict) = conflict {
+				return std::ops::ControlFlow::Break(Err(Error::PatchFailed {
+					message: format!("'{conflict}' appears as both a file and as a directory"),
+				}));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(())
 }
@@ -1412,50 +1477,58 @@ fn apply_file_bytes(
 	let mut head: Vec<Line<'_>> = Vec::with_capacity(source_lines.len());
 	let mut tail = 0;
 	let mut offset: isize = 0;
-	for hunk in &patch.hunks {
-		let (start, count, replacement, expected) = hunk_sides(hunk, reverse);
-		let position = if count == 0 {
-			start as isize
-		} else {
-			start.saturating_sub(1) as isize
-		} + offset;
-		if position < 0 {
-			return Err(ApplyFailure::Context("hunk position precedes file".into()));
-		}
-		let position = position as usize;
-		let applies = if position >= head.len() {
-			let from = tail + (position - head.len());
-			let end = from.saturating_add(expected.len());
-			let applies = source_lines.get(from..end) == Some(&expected[..]);
-			if applies {
-				head.extend_from_slice(&source_lines[tail..from]);
-				head.extend_from_slice(&replacement);
-				tail = end;
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&patch.hunks).try_for_each(|hunk| {
+			let (start, count, replacement, expected) = hunk_sides(hunk, reverse);
+			let position = if count == 0 {
+				start as isize
+			} else {
+				start.saturating_sub(1) as isize
+			} + offset;
+			if position < 0 {
+				return std::ops::ControlFlow::Break(Err(ApplyFailure::Context(
+					"hunk position precedes file".into(),
+				)));
 			}
-			applies
-		} else {
-			head.extend_from_slice(&source_lines[tail..]);
-			tail = source_lines.len();
-			let range = position..position + expected.len();
-			let applies = head.get(range.clone()) == Some(&expected[..]);
-			if applies {
-				head.splice(range, replacement.iter().copied());
+			let position = position as usize;
+			let applies = if position >= head.len() {
+				let from = tail + (position - head.len());
+				let end = from.saturating_add(expected.len());
+				let applies = source_lines.get(from..end) == Some(&expected[..]);
+				if applies {
+					head.extend_from_slice(&source_lines[tail..from]);
+					head.extend_from_slice(&replacement);
+					tail = end;
+				}
+				applies
+			} else {
+				head.extend_from_slice(&source_lines[tail..]);
+				tail = source_lines.len();
+				let range = position..position + expected.len();
+				let applies = head.get(range.clone()) == Some(&expected[..]);
+				if applies {
+					head.splice(range, replacement.iter().copied());
+				}
+				applies
+			};
+			if !applies {
+				return std::ops::ControlFlow::Break(Err(ApplyFailure::Context(format!(
+					"hunk at line {start} does not apply"
+				))));
 			}
-			applies
-		};
-		if !applies {
-			return Err(ApplyFailure::Context(format!("hunk at line {start} does not apply")));
-		}
-		offset += replacement.len() as isize - expected.len() as isize;
+			offset += replacement.len() as isize - expected.len() as isize;
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	head.extend_from_slice(&source_lines[tail..]);
 	let mut out = Vec::with_capacity(source.len());
-	for line in head {
+	IntoIterator::into_iter(head).for_each(|line| {
 		out.extend_from_slice(line.data);
 		if line.newline {
 			out.push(b'\n');
 		}
-	}
+	});
 	Ok(out)
 }
 
@@ -1470,7 +1543,7 @@ struct Line<'a> {
 fn hunk_sides(hunk: &Hunk, reverse: bool) -> (usize, usize, Vec<Line<'_>>, Vec<Line<'_>>) {
 	let mut old = Vec::new();
 	let mut new = Vec::new();
-	for line in &hunk.lines {
+	IntoIterator::into_iter(&hunk.lines).for_each(|line| {
 		let content = Line { data: &line.data, newline: !line.no_newline };
 		if line.kind != b'+' {
 			old.push(content);
@@ -1478,7 +1551,7 @@ fn hunk_sides(hunk: &Hunk, reverse: bool) -> (usize, usize, Vec<Line<'_>>, Vec<L
 		if line.kind != b'-' {
 			new.push(content);
 		}
-	}
+	});
 	if reverse {
 		(hunk.new_start, hunk.new_count, old, new)
 	} else {
@@ -1489,15 +1562,19 @@ fn hunk_sides(hunk: &Hunk, reverse: bool) -> (usize, usize, Vec<Line<'_>>, Vec<L
 fn split_lines(bytes: &[u8]) -> Vec<Line<'_>> {
 	let mut lines = Vec::new();
 	let mut rest = bytes;
-	while !rest.is_empty() {
+	omp_continuum::unfold(|| {
+		if rest.is_empty() {
+			return Some(());
+		}
 		if let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
 			lines.push(Line { data: &rest[..end], newline: true });
 			rest = &rest[end + 1..];
 		} else {
 			lines.push(Line { data: rest, newline: false });
-			break;
+			return Some(());
 		}
-	}
+		None
+	});
 	lines
 }
 
@@ -1506,35 +1583,60 @@ fn decode_binary_block(
 	base: &[u8],
 ) -> std::result::Result<Vec<u8>, ApplyFailure> {
 	let mut compressed = Vec::new();
-	for line in &block.encoded {
-		let bytes = line.as_bytes();
-		let Some(prefix) = bytes.first().copied() else {
-			return Err(ApplyFailure::Invalid("empty binary data line".into()));
-		};
-		let decoded_len = match prefix {
-			b'A'..=b'Z' => usize::from(prefix - b'A' + 1),
-			b'a'..=b'z' => usize::from(prefix - b'a' + 27),
-			_ => return Err(ApplyFailure::Invalid("invalid binary line length".into())),
-		};
-		let mut decoded = Vec::with_capacity((bytes.len().saturating_sub(1) / 5) * 4);
-		for chunk in bytes[1..].chunks(5) {
-			if chunk.len() != 5 {
-				return Err(ApplyFailure::Invalid("truncated base85 group".into()));
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(&block.encoded),
+		|line| -> std::result::Result<std::ops::ControlFlow<_>, ApplyFailure> {
+			let bytes = line.as_bytes();
+			let Some(prefix) = bytes.first().copied() else {
+				return Ok(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid(
+					"empty binary data line".into(),
+				))));
+			};
+			let decoded_len = match prefix {
+				b'A'..=b'Z' => usize::from(prefix - b'A' + 1),
+				b'a'..=b'z' => usize::from(prefix - b'a' + 27),
+				_ => {
+					return Ok(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid(
+						"invalid binary line length".into(),
+					))));
+				},
+			};
+			let mut decoded = Vec::with_capacity((bytes.len().saturating_sub(1) / 5) * 4);
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+				bytes[1..].chunks(5),
+				|chunk| -> std::result::Result<std::ops::ControlFlow<_>, ApplyFailure> {
+					if chunk.len() != 5 {
+						return Ok(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid(
+							"truncated base85 group".into(),
+						))));
+					}
+					let mut value = 0_u32;
+					IntoIterator::into_iter(chunk).try_for_each(
+						|byte| -> std::result::Result<(), ApplyFailure> {
+							let digit = u32::from(decode_base85(*byte)?);
+							value = value
+								.checked_mul(85)
+								.and_then(|value| value.checked_add(digit))
+								.ok_or_else(|| ApplyFailure::Invalid("base85 overflow".into()))?;
+							Ok(())
+						},
+					)?;
+					decoded.extend_from_slice(&value.to_be_bytes());
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				return Ok(std::ops::ControlFlow::Break(value));
 			}
-			let mut value = 0_u32;
-			for byte in chunk {
-				let digit = u32::from(decode_base85(*byte)?);
-				value = value
-					.checked_mul(85)
-					.and_then(|value| value.checked_add(digit))
-					.ok_or_else(|| ApplyFailure::Invalid("base85 overflow".into()))?;
+			if decoded_len > decoded.len() {
+				return Ok(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid(
+					"binary line length exceeds payload".into(),
+				))));
 			}
-			decoded.extend_from_slice(&value.to_be_bytes());
-		}
-		if decoded_len > decoded.len() {
-			return Err(ApplyFailure::Invalid("binary line length exceeds payload".into()));
-		}
-		compressed.extend_from_slice(&decoded[..decoded_len]);
+			compressed.extend_from_slice(&decoded[..decoded_len]);
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	let inflate_size = block.size;
 	let mut inflated = vec![0; inflate_size];
@@ -1577,13 +1679,16 @@ fn apply_git_delta(base: &[u8], delta: &[u8]) -> std::result::Result<Vec<u8>, Ap
 		return Err(ApplyFailure::Context("binary delta base size mismatch".into()));
 	}
 	let mut result = Vec::with_capacity(result_size);
-	while cursor < delta.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ApplyFailure> {
+		if cursor >= delta.len() {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+		}
 		let command = delta[cursor];
 		cursor += 1;
 		if command & 0x80 != 0 {
 			let mut offset = 0_usize;
 			let mut size = 0_usize;
-			for bit in 0..4 {
+			(0..4).try_for_each(|bit| -> std::result::Result<(), ApplyFailure> {
 				if command & (1 << bit) != 0 {
 					offset |= usize::from(
 						*delta
@@ -1592,8 +1697,9 @@ fn apply_git_delta(base: &[u8], delta: &[u8]) -> std::result::Result<Vec<u8>, Ap
 					) << (8 * bit);
 					cursor += 1;
 				}
-			}
-			for bit in 0..3 {
+				Ok(())
+			})?;
+			(0..3).try_for_each(|bit| -> std::result::Result<(), ApplyFailure> {
 				if command & (1 << (4 + bit)) != 0 {
 					size |= usize::from(
 						*delta
@@ -1602,7 +1708,8 @@ fn apply_git_delta(base: &[u8], delta: &[u8]) -> std::result::Result<Vec<u8>, Ap
 					) << (8 * bit);
 					cursor += 1;
 				}
-			}
+				Ok(())
+			})?;
 			if size == 0 {
 				size = 0x1_0000;
 			}
@@ -1625,8 +1732,11 @@ fn apply_git_delta(base: &[u8], delta: &[u8]) -> std::result::Result<Vec<u8>, Ap
 			);
 			cursor = end;
 		} else {
-			return Err(ApplyFailure::Invalid("invalid zero delta opcode".into()));
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid("invalid zero delta opcode".into())))));
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	if result.len() != result_size {
 		return Err(ApplyFailure::Invalid("delta result length mismatch".into()));
@@ -1637,7 +1747,7 @@ fn apply_git_delta(base: &[u8], delta: &[u8]) -> std::result::Result<Vec<u8>, Ap
 fn read_delta_varint(data: &[u8], cursor: &mut usize) -> std::result::Result<usize, ApplyFailure> {
 	let mut value = 0_usize;
 	let mut shift = 0;
-	loop {
+	omp_continuum::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<_>, ApplyFailure> {
 		let byte = *data
 			.get(*cursor)
 			.ok_or_else(|| ApplyFailure::Invalid("truncated delta header".into()))?;
@@ -1646,13 +1756,16 @@ fn read_delta_varint(data: &[u8], cursor: &mut usize) -> std::result::Result<usi
 			.checked_shl(shift)
 			.ok_or_else(|| ApplyFailure::Invalid("delta varint overflow".into()))?;
 		if byte & 0x80 == 0 {
-			return Ok(value);
+			return Ok(std::ops::ControlFlow::Break(Ok(value)));
 		}
 		shift += 7;
 		if shift >= usize::BITS {
-			return Err(ApplyFailure::Invalid("delta varint overflow".into()));
+			return Ok(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid(
+				"delta varint overflow".into(),
+			))));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 fn merge_patch_bytes(
@@ -1828,7 +1941,7 @@ fn index_map_at(
 
 fn index_state_map(index: &gix::index::State) -> BTreeMap<String, FileEntry> {
 	let mut map = BTreeMap::new();
-	for entry in index.entries() {
+	IntoIterator::into_iter(index.entries()).for_each(|entry| {
 		if entry.stage() == gix::index::entry::Stage::Unconflicted {
 			let path = entry.path(index);
 			map.insert(path.to_str_lossy().into_owned(), FileEntry {
@@ -1837,7 +1950,7 @@ fn index_state_map(index: &gix::index::State) -> BTreeMap<String, FileEntry> {
 				intent_to_add: entry.flags.contains(Flags::INTENT_TO_ADD),
 			});
 		}
-	}
+	});
 	map
 }
 
@@ -1846,10 +1959,10 @@ fn tree_map(repo: &gix::Repository, tree: gix::ObjectId) -> Result<BTreeMap<Stri
 		.index_from_tree(&tree)
 		.map_err(|err| Error::backend("git read tree", err))?;
 	let mut map = BTreeMap::new();
-	for entry in index.entries() {
+	IntoIterator::into_iter(index.entries()).for_each(|entry| {
 		let path = entry.path(&index);
 		map.insert(path.to_str_lossy().into_owned(), FileEntry::new(entry.id, entry.mode));
-	}
+	});
 	Ok(map)
 }
 
@@ -1868,13 +1981,13 @@ fn patch_worktree_map(
 ) -> Result<BTreeMap<String, FileEntry>> {
 	let index = index_map(gix_repo)?;
 	let mut state = BTreeMap::new();
-	for patch in patches {
+	IntoIterator::into_iter(patches).try_for_each(|patch| -> Result<()> {
 		let (source, target, source_mode, target_mode) = patch_sides(patch, reverse);
 		let Some(path) = source.or(target) else {
-			continue;
+			return Ok(());
 		};
 		if state.contains_key(path) {
-			continue;
+			return Ok(());
 		}
 		if source == Some(path)
 			&& fs::symlink_metadata(repo.root().join(path)).is_ok_and(|metadata| metadata.is_dir())
@@ -1883,7 +1996,7 @@ fn patch_worktree_map(
 			// `apply_patches_to_map`).
 			let id = gix::ObjectId::null(gix_repo.object_hash());
 			state.insert(path.to_owned(), FileEntry::new(id, Mode::COMMIT));
-			continue;
+			return Ok(());
 		}
 		let mode = index
 			.get(path)
@@ -1898,7 +2011,8 @@ fn patch_worktree_map(
 				.detach();
 			state.insert(path.to_owned(), FileEntry::new(id, mode));
 		}
-	}
+		Ok(())
+	})?;
 	Ok(state)
 }
 
@@ -1937,7 +2051,7 @@ fn tracked_worktree_map(
 	index: &BTreeMap<String, FileEntry>,
 ) -> Result<BTreeMap<String, FileEntry>> {
 	let mut map = BTreeMap::new();
-	for (path, entry) in index {
+	IntoIterator::into_iter(index).try_for_each(|(path, entry)| -> Result<()> {
 		if let Some((bytes, mode)) = read_worktree_entry(repo, filter, path, entry.mode)? {
 			let id = gix_repo
 				.write_blob(bytes)
@@ -1945,7 +2059,8 @@ fn tracked_worktree_map(
 				.detach();
 			map.insert(path.clone(), FileEntry::new(id, mode));
 		}
-	}
+		Ok(())
+	})?;
 	Ok(map)
 }
 
@@ -1956,9 +2071,9 @@ fn untracked_worktree_map(
 	index: &BTreeMap<String, FileEntry>,
 ) -> Result<BTreeMap<String, FileEntry>> {
 	let mut walk_index = load_index_or_head(gix_repo, "git read index for untracked files")?;
-	for entry in walk_index.entries_mut() {
+	IntoIterator::into_iter(walk_index.entries_mut()).for_each(|entry| {
 		entry.flags.insert(Flags::UPTODATE);
-	}
+	});
 	let options = gix_repo
 		.dirwalk_options()
 		.map_err(|err| Error::backend("git untracked options", err))?;
@@ -1971,18 +2086,18 @@ fn untracked_worktree_map(
 		)
 		.map_err(|err| Error::backend("git untracked walk", err))?;
 	let mut map = BTreeMap::new();
-	for item in walk {
+	IntoIterator::into_iter(walk).try_for_each(|item| -> Result<()> {
 		let item = item.map_err(|err| Error::backend("git untracked walk", err))?;
 		if item.entry.status != gix::dir::entry::Status::Untracked
 			|| !matches!(
 				item.entry.disk_kind,
 				Some(gix::dir::entry::Kind::File | gix::dir::entry::Kind::Symlink)
 			) {
-			continue;
+			return Ok(());
 		}
 		let path = item.entry.rela_path.to_str_lossy().into_owned();
 		if index.contains_key(&path) {
-			continue;
+			return Ok(());
 		}
 		if let Some((bytes, mode)) = read_worktree_entry(repo, filter, &path, Mode::FILE)? {
 			let id = gix_repo
@@ -1991,7 +2106,8 @@ fn untracked_worktree_map(
 				.detach();
 			map.insert(path, FileEntry::new(id, mode));
 		}
-	}
+		Ok(())
+	})?;
 	Ok(map)
 }
 
@@ -2073,7 +2189,7 @@ fn prepare_index_map(
 	lock: gix::lock::File,
 ) -> Result<gix::lock::File> {
 	let mut state = gix::index::State::new(repo.object_hash());
-	for (path, entry) in map {
+	IntoIterator::into_iter(map).try_for_each(|(path, entry)| -> Result<()> {
 		validate_repo_path(path).map_err(ApplyFailure::into_error)?;
 		let rela_path = BStr::new(path.as_bytes());
 		let unchanged = previous.and_then(|index| {
@@ -2103,7 +2219,8 @@ fn prepare_index_map(
 			None => (Stat::default(), Flags::empty()),
 		};
 		state.dangerously_push_entry(stat, entry.id, flags, entry.mode, rela_path);
-	}
+		Ok(())
+	})?;
 	state.sort_entries();
 	let mut index = gix::index::File::from_state(
 		state,
@@ -2121,12 +2238,13 @@ fn write_tree_map(
 	let mut editor = empty
 		.edit()
 		.map_err(|err| Error::backend("git edit tree", err))?;
-	for (path, entry) in map {
+	IntoIterator::into_iter(map).try_for_each(|(path, entry)| -> Result<()> {
 		validate_repo_path(path).map_err(ApplyFailure::into_error)?;
 		editor
 			.upsert(path.as_str(), entry_kind(entry.mode), entry.id)
 			.map_err(|err| Error::backend("git edit tree", err))?;
-	}
+		Ok(())
+	})?;
 	editor
 		.write()
 		.map(|id| id.detach())
@@ -2153,7 +2271,7 @@ fn write_patch_worktree(
 	reverse: bool,
 	state: &BTreeMap<String, FileEntry>,
 ) -> Result<()> {
-	for patch in patches {
+	IntoIterator::into_iter(patches).try_for_each(|patch| -> Result<()> {
 		let (source, target, ..) = patch_sides(patch, reverse);
 		if let Some(source) = source
 			&& target != Some(source)
@@ -2174,7 +2292,8 @@ fn write_patch_worktree(
 				write_worktree_entry(repo, gix_repo, filter, target, entry)?;
 			}
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -2185,16 +2304,18 @@ fn write_worktree_map(
 	previous: &BTreeMap<String, FileEntry>,
 	next: &BTreeMap<String, FileEntry>,
 ) -> Result<()> {
-	for path in previous.keys() {
+	previous.keys().try_for_each(|path| -> Result<()> {
 		if !next.contains_key(path) {
 			remove_worktree_path(repo, path)?;
 		}
-	}
-	for (path, entry) in next {
+		Ok(())
+	})?;
+	IntoIterator::into_iter(next).try_for_each(|(path, entry)| -> Result<()> {
 		if previous.get(path) != Some(entry) || !repo.root().join(path).exists() {
 			write_worktree_entry(repo, gix_repo, filter, path, entry)?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -2249,10 +2370,10 @@ fn unstaged_changed_paths(
 			.untracked_files(gix::status::UntrackedFiles::Files)
 			.into_iter(patterns)
 			.map_err(|err| Error::backend("git cherry-pick status", err))?;
-		for item in iter {
+		IntoIterator::into_iter(iter).try_for_each(|item| -> Result<()> {
 			let item = item.map_err(|err| Error::backend("git cherry-pick status", err))?;
 			let gix::status::Item::IndexWorktree(change) = item else {
-				continue;
+				return Ok(());
 			};
 			use gix::status::index_worktree;
 			let (path, edited) = match change {
@@ -2270,18 +2391,19 @@ fn unstaged_changed_paths(
 					(entry.rela_path, false)
 				},
 				index_worktree::Item::Rewrite { dirwalk_entry, .. } => (dirwalk_entry.rela_path, false),
-				_ => continue,
+				_ => return Ok(()),
 			};
 			let path = path.to_str_lossy().into_owned();
 			if !changed.contains(&path) {
-				continue;
+				return Ok(());
 			}
 			if edited {
 				unstaged.insert(path);
 			} else {
 				blocked.insert(path);
 			}
-		}
+			Ok(())
+		})?;
 	}
 	if blocked.is_empty() {
 		Ok(unstaged)
@@ -2303,19 +2425,20 @@ fn checkout_changed_paths(
 	changed: &BTreeSet<String>,
 	unstaged: &BTreeSet<String>,
 ) -> Result<()> {
-	for path in changed {
+	IntoIterator::into_iter(changed).try_for_each(|path| -> Result<()> {
 		// A gitlink changes the index, not the initialized submodule directory.
 		match worktree.get(path) {
 			Some(entry) if entry.mode == Mode::COMMIT => {},
 			Some(entry) => write_worktree_entry(repo, gix_repo, filter, path, entry)?,
 			None => remove_worktree_path(repo, path)?,
 		}
-	}
+		Ok(())
+	})?;
 	let mut index = load_index_or_head(gix_repo, "git cherry-pick index")?;
 	index.remove_entries(|_, path, _| changed.contains(path.to_str_lossy().as_ref()));
-	for path in changed {
+	IntoIterator::into_iter(changed).try_for_each(|path| -> Result<()> {
 		let Some(entry) = merged.get(path) else {
-			continue;
+			return Ok(());
 		};
 		let stat = if entry.mode == Mode::COMMIT || unstaged.contains(path) {
 			Stat::default()
@@ -2330,7 +2453,8 @@ fn checkout_changed_paths(
 			entry.mode,
 			BStr::new(path.as_bytes()),
 		);
-	}
+		Ok(())
+	})?;
 	index.sort_entries();
 	index.remove_tree();
 	index
@@ -2364,30 +2488,44 @@ pub(super) fn write_worktree_blob(
 ) -> Result<()> {
 	let mut absolute = root.to_path_buf();
 	let mut components = Path::new(path).components().peekable();
-	while let Some(component) = components.next() {
-		absolute.push(component);
-		let exists = match fs::symlink_metadata(&absolute) {
-			Ok(metadata) if metadata.file_type().is_symlink() => {
-				// Windows directory symlinks are removed as directories.
-				#[cfg(windows)]
-				let is_dir_link =
-					std::os::windows::fs::FileTypeExt::is_symlink_dir(&metadata.file_type());
-				#[cfg(not(windows))]
-				let is_dir_link = false;
-				if is_dir_link {
-					fs::remove_dir(&absolute)?;
-				} else {
-					fs::remove_file(&absolute)?;
-				}
-				false
-			},
-			Ok(_) => true,
-			Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
-			Err(err) => return Err(err.into()),
-		};
-		if !exists && components.peek().is_some() {
-			fs::create_dir(&absolute)?;
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match components.next() {
+				Some(component) => {
+					absolute.push(component);
+					let exists = match fs::symlink_metadata(&absolute) {
+						Ok(metadata) if metadata.file_type().is_symlink() => {
+							// Windows directory symlinks are removed as directories.
+							#[cfg(windows)]
+							let is_dir_link =
+								std::os::windows::fs::FileTypeExt::is_symlink_dir(&metadata.file_type());
+							#[cfg(not(windows))]
+							let is_dir_link = false;
+							if is_dir_link {
+								fs::remove_dir(&absolute)?;
+							} else {
+								fs::remove_file(&absolute)?;
+							}
+							false
+						},
+						Ok(_) => true,
+						Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+						Err(err) => {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								err.into(),
+							))));
+						},
+					};
+					if !exists && components.peek().is_some() {
+						fs::create_dir(&absolute)?;
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	if mode == Mode::SYMLINK {
 		#[cfg(unix)]
@@ -2440,15 +2578,19 @@ fn remove_worktree_path(repo: &GitRepo, path: &str) -> Result<()> {
 		}
 	}
 	let mut directory = absolute.parent();
-	while let Some(current) = directory {
-		if current == repo.root() {
-			break;
-		}
-		match fs::remove_dir(current) {
-			Ok(()) => directory = current.parent(),
-			Err(_) => break,
-		}
-	}
+	omp_continuum::unfold(|| match directory {
+		Some(current) => {
+			if current == repo.root() {
+				return Some(());
+			}
+			match fs::remove_dir(current) {
+				Ok(()) => directory = current.parent(),
+				Err(_) => return Some(()),
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	Ok(())
 }
 
@@ -2460,14 +2602,20 @@ pub(super) fn worktree_leaf(root: &Path, path: &str) -> Result<Option<PathBuf>> 
 	let mut parent = root.to_path_buf();
 	let mut components = Path::new(path).components();
 	components.next_back();
-	for component in components {
-		parent.push(component);
-		match fs::symlink_metadata(&parent) {
-			Ok(metadata) if metadata.is_dir() => {},
-			Ok(_) => return Ok(None),
-			Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-			Err(err) => return Err(err.into()),
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(components).try_for_each(|component| {
+			parent.push(component);
+			match fs::symlink_metadata(&parent) {
+				Ok(metadata) if metadata.is_dir() => {},
+				Ok(_) => return std::ops::ControlFlow::Break(Ok(None)),
+				Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+					return std::ops::ControlFlow::Break(Ok(None));
+				},
+				Err(err) => return std::ops::ControlFlow::Break(Err(err.into())),
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(Some(absolute))
 }

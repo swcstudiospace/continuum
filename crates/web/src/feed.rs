@@ -100,114 +100,127 @@ pub fn to_markdown(xml: &str, max_items: usize) -> Option<String> {
 	let mut entry = None;
 	let mut entries = String::new();
 	let mut capture: Option<(Field, usize, String)> = None;
-	loop {
-		match reader.read_event().ok()? {
-			Event::Start(tag) => {
-				if level == 0 && std::mem::replace(&mut seen_root, true) {
-					return None;
-				}
-				level += 1;
-				let local_name = tag.local_name();
-				let name = local_name.as_ref();
-				match (level, name) {
-					(1, b"rss") => rss = true,
-					(1, b"feed") => {
-						feed = Some(Kind::Atom);
-						scope = Some((1, b"entry".as_slice()));
-					},
-					(1, _) => return None,
-					(2, b"channel") if rss && feed.is_none() => {
-						feed = Some(Kind::Rss);
-						scope = Some((2, b"item".as_slice()));
-					},
-					_ => {},
-				}
-				if let Some((depth, entry_tag)) = scope {
-					let kind = feed?;
-					if level == depth + 1 && name == entry_tag && count < max_items {
-						entry = Some(Entry::default());
-					} else if level == depth + 1 && name == b"title" && title.is_none() {
-						capture = Some((Field::Title, level, String::new()));
-					} else if level == depth + 2
-						&& let Some(item) = entry.as_mut()
-						&& let Some(key) = field_name(name, kind)
-						&& field(item, key).is_none()
-					{
-						if kind == Kind::Atom && name == b"link" {
-							let href = match tag.try_get_attribute("href").ok()? {
-								Some(href) => href
-									.decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
-									.ok()?
-									.into_owned(),
-								None => String::new(),
-							};
-							item.link = Some(href);
-						} else {
-							capture = Some((key, level, String::new()));
+	match omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match reader.read_event().ok()? {
+				Event::Start(tag) => {
+					if level == 0 && std::mem::replace(&mut seen_root, true) {
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+					}
+					level += 1;
+					let local_name = tag.local_name();
+					let name = local_name.as_ref();
+					match (level, name) {
+						(1, b"rss") => rss = true,
+						(1, b"feed") => {
+							feed = Some(Kind::Atom);
+							scope = Some((1, b"entry".as_slice()));
+						},
+						(1, _) => {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						},
+						(2, b"channel") if rss && feed.is_none() => {
+							feed = Some(Kind::Rss);
+							scope = Some((2, b"item".as_slice()));
+						},
+						_ => {},
+					}
+					if let Some((depth, entry_tag)) = scope {
+						let kind = feed?;
+						if level == depth + 1 && name == entry_tag && count < max_items {
+							entry = Some(Entry::default());
+						} else if level == depth + 1 && name == b"title" && title.is_none() {
+							capture = Some((Field::Title, level, String::new()));
+						} else if level == depth + 2
+							&& let Some(item) = entry.as_mut()
+							&& let Some(key) = field_name(name, kind)
+							&& field(item, key).is_none()
+						{
+							if kind == Kind::Atom && name == b"link" {
+								let href = match tag.try_get_attribute("href").ok()? {
+									Some(href) => href
+										.decoded_and_normalized_value(
+											XmlVersion::Implicit1_0,
+											reader.decoder(),
+										)
+										.ok()?
+										.into_owned(),
+									None => String::new(),
+								};
+								item.link = Some(href);
+							} else {
+								capture = Some((key, level, String::new()));
+							}
 						}
 					}
-				}
-			},
-			Event::End(_) => {
-				if capture
-					.as_ref()
-					.is_some_and(|(_, depth, _)| *depth == level)
-				{
-					let (key, _, text) = capture.take().unwrap();
-					let slot = match entry.as_mut() {
-						Some(item) => field(item, key),
-						None => &mut title,
-					};
-					*slot = Some(clean(&text));
-				}
-				if let Some((depth, _)) = scope {
-					if level == depth + 1
-						&& let Some(item) = entry.take()
+				},
+				Event::End(_) => {
+					if capture
+						.as_ref()
+						.is_some_and(|(_, depth, _)| *depth == level)
 					{
-						write_entry(&mut entries, item);
-						count += 1;
+						let (key, _, text) = capture.take().unwrap();
+						let slot = match entry.as_mut() {
+							Some(item) => field(item, key),
+							None => &mut title,
+						};
+						*slot = Some(clean(&text));
 					}
-					if level == depth {
-						scope = None;
-					}
-				}
-				level = level.checked_sub(1)?;
-			},
-			Event::Text(text) => {
-				if let Some((_, _, field)) = capture.as_mut() {
-					field.push_str(text.decode().ok()?.as_ref());
-				} else if level == 0 && !text.iter().all(|byte| byte.is_ascii_whitespace()) {
-					return None;
-				}
-			},
-			Event::CData(text) => {
-				if let Some((_, _, field)) = capture.as_mut() {
-					field.push_str(text.decode().ok()?.as_ref());
-				} else if level == 0 {
-					return None;
-				}
-			},
-			Event::GeneralRef(reference) => {
-				if let Some((_, _, field)) = capture.as_mut() {
-					if let Some(value) = reference.resolve_char_ref().ok()? {
-						field.push(value);
-					} else {
-						let reference = reference.decode().ok()?;
-						if let Some(value) = quick_xml::escape::resolve_xml_entity(&reference) {
-							field.push_str(value);
-						} else {
-							field.push('&');
-							field.push_str(&reference);
-							field.push(';');
+					if let Some((depth, _)) = scope {
+						if level == depth + 1
+							&& let Some(item) = entry.take()
+						{
+							write_entry(&mut entries, item);
+							count += 1;
+						}
+						if level == depth {
+							scope = None;
 						}
 					}
-				} else if level == 0 {
-					return None;
-				}
-			},
-			Event::Eof => break,
-			_ => {},
-		}
+					level = level.checked_sub(1)?;
+				},
+				Event::Text(text) => {
+					if let Some((_, _, field)) = capture.as_mut() {
+						field.push_str(text.decode().ok()?.as_ref());
+					} else if level == 0 && !text.iter().all(|byte| byte.is_ascii_whitespace()) {
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+					}
+				},
+				Event::CData(text) => {
+					if let Some((_, _, field)) = capture.as_mut() {
+						field.push_str(text.decode().ok()?.as_ref());
+					} else if level == 0 {
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+					}
+				},
+				Event::GeneralRef(reference) => {
+					if let Some((_, _, field)) = capture.as_mut() {
+						if let Some(value) = reference.resolve_char_ref().ok()? {
+							field.push(value);
+						} else {
+							let reference = reference.decode().ok()?;
+							if let Some(value) = quick_xml::escape::resolve_xml_entity(&reference) {
+								field.push_str(value);
+							} else {
+								field.push('&');
+								field.push_str(&reference);
+								field.push(';');
+							}
+						}
+					} else if level == 0 {
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+					}
+				},
+				Event::Eof => {
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				},
+				_ => {},
+			}
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	if level != 0 {
 		return None;

@@ -174,7 +174,7 @@ impl GitRepo {
 			requested = remap_composed_index_paths(self.root(), &index, requested);
 		}
 		let mut selected = collect_stage_paths(self, &requested, all)?;
-		for entry in index.entries() {
+		IntoIterator::into_iter(index.entries()).for_each(|entry| {
 			let path = entry.path(&index).to_str_lossy().into_owned();
 			if (all
 				|| requested
@@ -184,7 +184,7 @@ impl GitRepo {
 			{
 				selected.insert(path);
 			}
-		}
+		});
 		index.remove_entries(|_, path, _| {
 			let path = path.to_str_lossy();
 			(all
@@ -200,7 +200,7 @@ impl GitRepo {
 		// removing entries path by path rescans the whole index each time.
 		let mut replaced = std::collections::HashSet::<BString>::new();
 		let mut staged = Vec::new();
-		for path in selected {
+		IntoIterator::into_iter(selected).try_for_each(|path| -> Result<()> {
 			match stage_one(self.root(), &mut filter, &filter_index, &path, staging_started)? {
 				Staged::Entry(entry) => {
 					replaced.insert(path.into());
@@ -211,19 +211,20 @@ impl GitRepo {
 				},
 				Staged::Kept => {},
 			}
-		}
+			Ok(())
+		})?;
 		index.remove_entries(|_, path, _| replaced.contains(path));
 		// A kept entry's stat as new as the old index is racy: only that
 		// index's timestamp makes git re-check the file's content, and the
 		// index written here is newer, so the stat is dropped to keep the
 		// check (git smudges such entries when it writes an index).
 		let racy_from = index.timestamp();
-		for entry in index.entries_mut() {
+		IntoIterator::into_iter(index.entries_mut()).for_each(|entry| {
 			if entry.stat.is_racy(racy_from, Default::default()) {
 				entry.stat = gix::index::entry::Stat::default();
 			}
-		}
-		for entry in staged {
+		});
+		IntoIterator::into_iter(staged).for_each(|entry| {
 			index.dangerously_push_entry(
 				entry.stat,
 				entry.id,
@@ -231,7 +232,7 @@ impl GitRepo {
 				entry.mode,
 				entry.path.as_bstr(),
 			);
-		}
+		});
 		index.sort_entries();
 		write_index_to_lock(&index, lock, INDEX_WRITE, "git add")?
 			.commit()
@@ -790,14 +791,21 @@ impl GitRepo {
 		// of the restriction set. A literally empty string is rejected the way
 		// git rejects it instead of silently widening to the whole worktree.
 		let mut paths = BTreeSet::new();
-		for raw in &options.paths {
-			if raw.is_empty() {
-				return Err(Error::backend("git clean", "empty string is not a valid pathspec"));
-			}
-			let normalized = normalize_stage_path(raw);
-			if !normalized.is_empty() {
-				paths.insert(normalized);
-			}
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&options.paths)
+			.try_for_each(|raw| {
+				if raw.is_empty() {
+					return std::ops::ControlFlow::Break(Err(Error::backend(
+						"git clean",
+						"empty string is not a valid pathspec",
+					)));
+				}
+				let normalized = normalize_stage_path(raw);
+				if !normalized.is_empty() {
+					paths.insert(normalized);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 
 		// Fresh open: the cached handle snapshots config, so a
@@ -832,13 +840,13 @@ impl GitRepo {
 			)
 			.map_err(|e| Error::backend("git clean", e))?;
 
-		for item in iter {
+		IntoIterator::into_iter(iter).try_for_each(|item| -> Result<()> {
 			let item = item.map_err(|e| Error::backend("git clean", e))?;
 			let gix::status::index_worktree::Item::DirectoryContents { entry, .. } = item else {
-				continue;
+				return Ok(());
 			};
 			if entry.disk_kind == Some(gix::dir::entry::Kind::Repository) {
-				continue;
+				return Ok(());
 			}
 			let wanted = if options.ignored_only {
 				matches!(entry.status, gix::dir::entry::Status::Ignored(_))
@@ -849,12 +857,13 @@ impl GitRepo {
 				entry.status == gix::dir::entry::Status::Untracked
 			};
 			if !wanted {
-				continue;
+				return Ok(());
 			}
 			let full = self.root().join(entry.rela_path.to_str_lossy().as_ref());
 			remove(&full)?;
 			prune_empty_parents(self.root(), full.parent(), &paths)?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -1010,11 +1019,9 @@ impl GitRepo {
 		};
 		let mut clone_error = None;
 		if let Some(preferred) = preferred {
-			for kind in omp_iso::clone_candidates(preferred) {
+			let cloned = IntoIterator::into_iter(omp_iso::clone_candidates(preferred)).find(|&kind| {
 				match self.worktree_add_cloned(path, id, &head, kind, options.keep_changes) {
-					Ok(()) => {
-						return Ok(WorktreeAddResult { cloned_with: Some(kind), clone_error });
-					},
+					Ok(()) => return true,
 					Err(CloneAttemptError::Unavailable(reason)) => {
 						cleanup_worktree_add(path, &self.info().common_dir);
 						if matches!(options.clone, WorktreeClone::Prefer(_)) {
@@ -1026,6 +1033,10 @@ impl GitRepo {
 						cleanup_worktree_add(path, &self.info().common_dir);
 					},
 				}
+				false
+			});
+			if let Some(kind) = cloned {
+				return Ok(WorktreeAddResult { cloned_with: Some(kind), clone_error });
 			}
 		}
 
@@ -1053,11 +1064,11 @@ impl GitRepo {
 			}
 		};
 		add(canonical_target(path)?);
-		for worktree in self.worktrees()? {
+		IntoIterator::into_iter(self.worktrees()?).for_each(|worktree| {
 			if let Ok(canonical) = fs::canonicalize(&worktree.path) {
 				add(canonical);
 			}
-		}
+		});
 		Ok(holes)
 	}
 
@@ -1095,9 +1106,14 @@ impl GitRepo {
 			None => BTreeSet::new(),
 		};
 
-		for relative in dirty_tracked.iter().chain(&untracked).chain(&staged) {
-			copy_worktree_path(self.root(), path, relative.as_bstr())?;
-		}
+		dirty_tracked
+			.iter()
+			.chain(&untracked)
+			.chain(&staged)
+			.try_for_each(|relative| -> Result<()> {
+				copy_worktree_path(self.root(), path, relative.as_bstr())?;
+				Ok(())
+			})?;
 		let Some(mut index) = source_index else {
 			return Ok(());
 		};
@@ -1120,12 +1136,18 @@ impl GitRepo {
 		keep_changes: bool,
 	) -> std::result::Result<(), CloneAttemptError> {
 		let repo = self.gix()?;
-		for key in ["core.sparseCheckout", "core.splitIndex"] {
-			if repo.config_snapshot().string(key).is_some_and(|value| {
-				!matches!(value.to_str_lossy().as_ref(), "false" | "no" | "off" | "0")
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(["core.sparseCheckout", "core.splitIndex"]).try_for_each(|key| {
+				if repo.config_snapshot().string(key).is_some_and(|value| {
+					!matches!(value.to_str_lossy().as_ref(), "false" | "no" | "off" | "0")
+				}) {
+					return std::ops::ControlFlow::Break(Err(
+						Error::backend("git worktree add", format!("{key} is enabled")).into(),
+					));
+				}
+				std::ops::ControlFlow::Continue(())
 			}) {
-				return Err(Error::backend("git worktree add", format!("{key} is enabled")).into());
-			}
+			return value;
 		}
 		let source_index = self.info().git_dir.join("index");
 		if !source_index.is_file() {
@@ -1160,16 +1182,19 @@ impl GitRepo {
 			// Environment artifacts are never portable, but tracked edits
 			// beneath an excluded directory still belong to the user.
 			if !excluded.is_empty() {
-				for entry in current.entries() {
-					let relative = entry.path(&current);
-					if relative
-						.to_path_lossy()
-						.ancestors()
-						.any(|parent| excluded.contains(parent))
-					{
-						copy_worktree_path(self.root(), path, relative)?;
-					}
-				}
+				IntoIterator::into_iter(current.entries()).try_for_each(
+					|entry| -> std::result::Result<(), CloneAttemptError> {
+						let relative = entry.path(&current);
+						if relative
+							.to_path_lossy()
+							.ancestors()
+							.any(|parent| excluded.contains(parent))
+						{
+							copy_worktree_path(self.root(), path, relative)?;
+						}
+						Ok(())
+					},
+				)?;
 			}
 			// The clone already mirrors the source's live tree and the copied
 			// index carries its staged state. Only the stat cache is stale
@@ -1220,31 +1245,40 @@ impl GitRepo {
 		// a symlinked ancestor the entry may lie outside the clone: leave it,
 		// and gix replaces that ancestor with a directory on write.
 		let mut open = HashSet::new();
-		for relative in &delete {
-			let full = path.join(relative.to_path_lossy());
-			if !unlock_parents(path, &full, &mut open)? {
-				continue;
-			}
-			match fs::remove_file(&full) {
-				Ok(()) => prune_empty_parents(path, full.parent(), &BTreeSet::new())?,
-				Err(err) if err.kind() == std::io::ErrorKind::NotFound => {},
-				Err(err) => return Err(err.into()),
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(&delete),
+			|relative| -> std::result::Result<std::ops::ControlFlow<_>, CloneAttemptError> {
+				let full = path.join(relative.to_path_lossy());
+				if !unlock_parents(path, &full, &mut open)? {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				match fs::remove_file(&full) {
+					Ok(()) => prune_empty_parents(path, full.parent(), &BTreeSet::new())?,
+					Err(err) if err.kind() == std::io::ErrorKind::NotFound => {},
+					Err(err) => return Ok(std::ops::ControlFlow::Break(Err(err.into()))),
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		// gix overwrites an existing file in place, which a read-only copy
 		// refuses, and clears a colliding directory with a plain
 		// `remove_dir_all`, which a read-only subtree refuses. Clear each target
 		// first so gix creates it fresh, as git's checkout does; submodule
 		// checkouts stay.
-		for relative in &write {
-			let gitlink = target
-				.entry_by_path(relative.as_bstr())
-				.is_some_and(|entry| entry.mode == gix::index::entry::Mode::COMMIT);
-			let full = path.join(relative.to_path_lossy());
-			if !gitlink && unlock_parents(path, &full, &mut open)? {
-				force_remove(path, &full)?;
-			}
-		}
+		IntoIterator::into_iter(&write).try_for_each(
+			|relative| -> std::result::Result<(), CloneAttemptError> {
+				let gitlink = target
+					.entry_by_path(relative.as_bstr())
+					.is_some_and(|entry| entry.mode == gix::index::entry::Mode::COMMIT);
+				let full = path.join(relative.to_path_lossy());
+				if !gitlink && unlock_parents(path, &full, &mut open)? {
+					force_remove(path, &full)?;
+				}
+				Ok(())
+			},
+		)?;
 
 		// `remove_entries` keeps the path backing even when it drops every
 		// entry, and gix's checkout asserts the two are empty together; a
@@ -1289,20 +1323,23 @@ impl GitRepo {
 			Some(changed)
 		};
 
-		for (entry, entry_path) in target.entries_mut_with_paths() {
-			if let Some(written) = changed
-				.as_ref()
-				.and_then(|changed| changed.entry_by_path(entry_path))
-			{
-				entry.stat = written.stat;
-			} else {
-				let metadata = gix::index::fs::Metadata::from_path_no_follow(
-					&path.join(entry_path.to_path_lossy()),
-				)?;
-				entry.stat = gix::index::entry::Stat::from_fs(&metadata)
-					.map_err(|err| Error::backend("git worktree add", err))?;
-			}
-		}
+		IntoIterator::into_iter(target.entries_mut_with_paths()).try_for_each(
+			|(entry, entry_path)| -> std::result::Result<(), CloneAttemptError> {
+				if let Some(written) = changed
+					.as_ref()
+					.and_then(|changed| changed.entry_by_path(entry_path))
+				{
+					entry.stat = written.stat;
+				} else {
+					let metadata = gix::index::fs::Metadata::from_path_no_follow(
+						&path.join(entry_path.to_path_lossy()),
+					)?;
+					entry.stat = gix::index::entry::Stat::from_fs(&metadata)
+						.map_err(|err| Error::backend("git worktree add", err))?;
+				}
+				Ok(())
+			},
+		)?;
 		target
 			.write(INDEX_WRITE)
 			.map_err(|err| Error::backend("git worktree add", err))?;
@@ -1377,12 +1414,13 @@ impl GitRepo {
 		let Ok(entries) = fs::read_dir(&root) else {
 			return Ok(());
 		};
-		for entry in entries {
+		IntoIterator::into_iter(entries).try_for_each(|entry| -> Result<()> {
 			let entry = entry?;
 			if worktree_entry_is_dead(&entry.path()) {
 				fs::remove_dir_all(entry.path())?;
 			}
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 }
@@ -1620,10 +1658,10 @@ fn sign_commit(
 		"-S".to_owned(),
 		tree.to_hex().to_string(),
 	];
-	for parent in parents {
+	IntoIterator::into_iter(parents).for_each(|parent| {
 		args.push("-p".to_owned());
 		args.push(parent.to_hex().to_string());
-	}
+	});
 	// Raw `<seconds> <offset>` dates need the `@` marker: without it git falls
 	// back to its approximate-date parser, which rejects timestamps under
 	// nine digits.
@@ -1737,18 +1775,18 @@ pub fn detach_git_dir(
 	fs::create_dir_all(&objects_info)?;
 	let mut alternates = vec![source_common.join("objects")];
 	if let Ok(chained) = fs::read_to_string(source_common.join("objects/info/alternates")) {
-		for line in chained
+		chained
 			.lines()
 			.map(str::trim)
 			.filter(|line| !line.is_empty())
-		{
-			let path = Path::new(line);
-			alternates.push(if path.is_absolute() {
-				path.to_owned()
-			} else {
-				source_common.join("objects").join(path)
+			.for_each(|line| {
+				let path = Path::new(line);
+				alternates.push(if path.is_absolute() {
+					path.to_owned()
+				} else {
+					source_common.join("objects").join(path)
+				});
 			});
-		}
 	}
 	let alternate_text = alternates
 		.iter()
@@ -1757,15 +1795,17 @@ pub fn detach_git_dir(
 		.join("\n")
 		+ "\n";
 	fs::write(objects_info.join("alternates"), alternate_text)?;
-	for (name, id) in refs {
+	IntoIterator::into_iter(refs).try_for_each(|(name, id)| -> Result<()> {
 		write_loose_ref(&git_entry, &name, id)?;
-	}
+		Ok(())
+	})?;
 	if let Some(head) = head {
 		fs::write(git_entry.join("HEAD"), head)?;
 	}
-	for (key, value) in config_values {
+	IntoIterator::into_iter(config_values).try_for_each(|(key, value)| -> Result<()> {
 		set_config_file(&git_entry.join("config"), key, &value)?;
-	}
+		Ok(())
+	})?;
 	if let Some(bytes) = shallow {
 		fs::write(git_entry.join("shallow"), bytes)?;
 	}
@@ -1773,9 +1813,10 @@ pub fn detach_git_dir(
 		fs::create_dir_all(git_entry.join("info"))?;
 		fs::write(git_entry.join("info/sparse-checkout"), bytes)?;
 	}
-	for (name, bytes) in shared {
+	IntoIterator::into_iter(shared).try_for_each(|(name, bytes)| -> Result<()> {
 		fs::write(git_entry.join(name), bytes)?;
-	}
+		Ok(())
+	})?;
 	if let Some(bytes) = index {
 		fs::write(git_entry.join("index"), bytes)?;
 	} else if let Ok(detached) = GitRepo::require(worktree_root)
@@ -1839,27 +1880,27 @@ fn mark_skipped_like(index: &mut gix::index::State, shared: &gix::index::State) 
 
 	let mut files = HashSet::new();
 	let mut dirs = Vec::new();
-	for entry in shared
+	shared
 		.entries()
 		.iter()
 		.filter(|entry| entry.flags.contains(Flags::SKIP_WORKTREE))
-	{
-		let path = entry.path(shared);
-		if entry.mode == Mode::DIR {
-			// Sparse-directory paths end in `/`, keeping prefix matching on
-			// component boundaries.
-			debug_assert!(path.ends_with(b"/"));
-			dirs.push(path);
-		} else {
-			files.insert(path);
-		}
-	}
+		.for_each(|entry| {
+			let path = entry.path(shared);
+			if entry.mode == Mode::DIR {
+				// Sparse-directory paths end in `/`, keeping prefix matching on
+				// component boundaries.
+				debug_assert!(path.ends_with(b"/"));
+				dirs.push(path);
+			} else {
+				files.insert(path);
+			}
+		});
 	if files.is_empty() && dirs.is_empty() {
 		return;
 	}
 	// Sparse directories are maximal excluded subtrees, so they are sorted and
 	// never nested: only the last dir <= path can contain `path`.
-	for (entry, path) in index.entries_mut_with_paths() {
+	IntoIterator::into_iter(index.entries_mut_with_paths()).for_each(|(entry, path)| {
 		let enclosing = dirs
 			.partition_point(|dir| *dir <= path)
 			.checked_sub(1)
@@ -1867,7 +1908,7 @@ fn mark_skipped_like(index: &mut gix::index::State, shared: &gix::index::State) 
 		if files.contains(path) || enclosing.is_some_and(|dir| path.starts_with(dir)) {
 			entry.flags.insert(Flags::EXTENDED | Flags::SKIP_WORKTREE);
 		}
-	}
+	});
 }
 
 pub(super) fn commit_tree(
@@ -1934,9 +1975,13 @@ fn collect_stage_paths(
 fn normalize_stage_path(path: &str) -> String {
 	let normalized = path.replace('\\', "/");
 	let mut relative = normalized.as_str();
-	while let Some(stripped) = relative.strip_prefix("./") {
-		relative = stripped;
-	}
+	omp_continuum::unfold(|| match relative.strip_prefix("./") {
+		Some(stripped) => {
+			relative = stripped;
+			None
+		},
+		_ => Some(()),
+	});
 	if relative == "." {
 		String::new()
 	} else {
@@ -1956,25 +2001,29 @@ fn remap_composed_index_paths(
 	let mut exact = BTreeSet::new();
 	let mut by_composed = BTreeMap::new();
 	let mut dir_by_composed: BTreeMap<String, String> = BTreeMap::new();
-	for entry in index.entries() {
+	IntoIterator::into_iter(index.entries()).for_each(|entry| {
 		let Ok(name) = entry.path(index).to_str() else {
-			continue;
+			return;
 		};
 		exact.insert(name.to_owned());
 		by_composed
 			.entry(precomposed(name).into_owned())
 			.or_insert_with(|| name.to_owned());
 		let mut start = 0;
-		while let Some(slash) = name[start..].find('/') {
-			let dir = &name[..start + slash];
-			if !dir.is_empty() {
-				dir_by_composed
-					.entry(precomposed(dir).into_owned())
-					.or_insert_with(|| dir.to_owned());
-			}
-			start += slash + 1;
-		}
-	}
+		omp_continuum::unfold(|| match name[start..].find('/') {
+			Some(slash) => {
+				let dir = &name[..start + slash];
+				if !dir.is_empty() {
+					dir_by_composed
+						.entry(precomposed(dir).into_owned())
+						.or_insert_with(|| dir.to_owned());
+				}
+				start += slash + 1;
+				None
+			},
+			_ => Some(()),
+		});
+	});
 	selected
 		.into_iter()
 		.map(|path| {
@@ -2098,7 +2147,7 @@ fn copy_index_paths(dest: &mut gix::index::File, source: &gix::index::File, file
 			.iter()
 			.any(|wanted| path_matches(&path.to_str_lossy(), wanted))
 	});
-	for entry in source.entries() {
+	IntoIterator::into_iter(source.entries()).for_each(|entry| {
 		let path = entry.path(source);
 		if all
 			|| files
@@ -2107,7 +2156,7 @@ fn copy_index_paths(dest: &mut gix::index::File, source: &gix::index::File, file
 		{
 			dest.dangerously_push_entry(entry.stat, entry.id, entry.flags, entry.mode, path);
 		}
-	}
+	});
 	dest.sort_entries();
 }
 
@@ -2121,11 +2170,11 @@ struct TreeNode {
 /// A tree can store only stage 0; dropping stages 1-3 deletes that path.
 pub(super) fn reject_unmerged_index(index: &gix::index::File, context: &'static str) -> Result<()> {
 	let mut paths = BTreeSet::new();
-	for entry in index.entries() {
+	IntoIterator::into_iter(index.entries()).for_each(|entry| {
 		if entry.stage() != gix::index::entry::Stage::Unconflicted {
 			paths.insert(entry.path(index).to_str_lossy().into_owned());
 		}
-	}
+	});
 	if paths.is_empty() {
 		return Ok(());
 	}
@@ -2146,24 +2195,24 @@ fn write_index_tree(
 	// stages and delete it from the tree. `git write-tree` refuses instead.
 	reject_unmerged_index(index, "git write-tree")?;
 	let mut root = TreeNode::default();
-	for entry in index
+	index
 		.entries()
 		.iter()
 		.filter(|e| e.stage() == gix::index::entry::Stage::Unconflicted)
-	{
-		let path = entry.path(index).as_bytes();
-		if entry.mode == gix::index::entry::Mode::DIR {
-			// A sparse-directory entry already carries the collapsed subtree
-			// object for its path (which ends in `/`). Insert that tree id as a
-			// single directory entry instead of expanding every out-of-cone
-			// leaf: expanding re-serializes the whole excluded tree on every
-			// commit and splits the path into an empty trailing filename.
-			let collapsed = path.strip_suffix(b"/").unwrap_or(path);
-			insert_tree_entry(&mut root, collapsed, entry.mode, entry.id);
-		} else {
-			insert_tree_entry(&mut root, path, entry.mode, entry.id);
-		}
-	}
+		.for_each(|entry| {
+			let path = entry.path(index).as_bytes();
+			if entry.mode == gix::index::entry::Mode::DIR {
+				// A sparse-directory entry already carries the collapsed subtree
+				// object for its path (which ends in `/`). Insert that tree id as a
+				// single directory entry instead of expanding every out-of-cone
+				// leaf: expanding re-serializes the whole excluded tree on every
+				// commit and splits the path into an empty trailing filename.
+				let collapsed = path.strip_suffix(b"/").unwrap_or(path);
+				insert_tree_entry(&mut root, collapsed, entry.mode, entry.id);
+			} else {
+				insert_tree_entry(&mut root, path, entry.mode, entry.id);
+			}
+		});
 	write_tree_node(repo, root)
 }
 
@@ -2174,10 +2223,9 @@ fn insert_tree_entry(
 	id: gix::hash::ObjectId,
 ) {
 	let parts: Vec<&[u8]> = path.split(|b| *b == b'/').collect();
-	let mut node = root;
-	for part in &parts[..parts.len().saturating_sub(1)] {
-		node = node.dirs.entry(BString::from(*part)).or_default();
-	}
+	let node = parts[..parts.len().saturating_sub(1)]
+		.iter()
+		.fold(root, |node, part| node.dirs.entry(BString::from(*part)).or_default());
 	if let Some(name) = parts.last() {
 		node.files.push((BString::from(*name), mode, id));
 	}
@@ -2185,18 +2233,20 @@ fn insert_tree_entry(
 
 fn write_tree_node(repo: &gix::Repository, node: TreeNode) -> Result<gix::hash::ObjectId> {
 	let mut entries = Vec::with_capacity(node.files.len() + node.dirs.len());
-	for (name, mode, oid) in node.files {
+	IntoIterator::into_iter(node.files).try_for_each(|(name, mode, oid)| -> Result<()> {
 		let mode = gix::objs::tree::EntryMode::try_from(mode.bits())
 			.map_err(|m| Error::backend("git write-tree", format!("invalid mode {m:o}")))?;
 		entries.push(gix::objs::tree::Entry { mode, filename: name, oid });
-	}
-	for (name, child) in node.dirs {
+		Ok(())
+	})?;
+	IntoIterator::into_iter(node.dirs).try_for_each(|(name, child)| -> Result<()> {
 		entries.push(gix::objs::tree::Entry {
 			mode:     gix::objs::tree::EntryKind::Tree.into(),
 			filename: name,
 			oid:      write_tree_node(repo, child)?,
 		});
-	}
+		Ok(())
+	})?;
 	entries.sort();
 	repo
 		.write_object(&gix::objs::Tree { entries })
@@ -2236,14 +2286,14 @@ fn checkout_tree(
 		return Err(Error::Conflict { paths: conflicts });
 	}
 	let mut collisions = Vec::new();
-	for entry in target.entries() {
+	IntoIterator::into_iter(target.entries()).for_each(|entry| {
 		let path = entry.path(&target).to_str_lossy().into_owned();
 		if current.entry_by_path(path.as_bytes().as_bstr()).is_none()
 			&& fs::symlink_metadata(owner.root().join(&path)).is_ok()
 		{
 			collisions.push(path);
 		}
-	}
+	});
 	if !collisions.is_empty() {
 		return Err(Error::Conflict { paths: collisions });
 	}
@@ -2252,7 +2302,7 @@ fn checkout_tree(
 		.iter()
 		.map(|e| e.path(&target).to_str_lossy().into_owned())
 		.collect();
-	for entry in current.entries() {
+	IntoIterator::into_iter(current.entries()).try_for_each(|entry| -> Result<()> {
 		let path = entry.path(&current).to_str_lossy();
 		if !target_paths.contains(path.as_ref())
 			&& let Some(full) = worktree_leaf(owner.root(), &path)?
@@ -2260,7 +2310,8 @@ fn checkout_tree(
 		{
 			fs::remove_file(full)?;
 		}
-	}
+		Ok(())
+	})?;
 	let mut opts = repo
 		.checkout_options(gix::worktree::stack::state::attributes::Source::IdMapping)
 		.map_err(|e| Error::backend("git checkout", e))?;
@@ -2294,16 +2345,17 @@ fn checkout_conflicts(
 ) -> Result<Vec<String>> {
 	let mut conflicts = Vec::new();
 	let mut filter = WorktreeFilter::staging(repo, "git checkout")?;
-	for entry in current.entries() {
+	IntoIterator::into_iter(current.entries()).try_for_each(|entry| -> Result<()> {
 		let path = entry.path(current).to_str_lossy().into_owned();
 		let target_entry = target.entry_by_path(path.as_bytes().as_bstr());
 		if target_entry.is_some_and(|e| e.id == entry.id && e.mode == entry.mode) {
-			continue;
+			return Ok(());
 		}
 		if worktree_id(repo, &mut filter, root, &path, entry.mode)? != Some(entry.id) {
 			conflicts.push(path);
 		}
-	}
+		Ok(())
+	})?;
 	conflicts.sort();
 	conflicts.dedup();
 	Ok(conflicts)
@@ -2370,7 +2422,7 @@ fn restore_index_paths(
 	files: &[String],
 ) -> Result<()> {
 	let mut filter = WorktreeFilter::staging(repo, "git restore")?;
-	for entry in index.entries() {
+	IntoIterator::into_iter(index.entries()).try_for_each(|entry| -> Result<()> {
 		let path = entry.path(index).to_str_lossy();
 		if files.is_empty() || files.iter().any(|wanted| path_matches(&path, wanted)) {
 			let object = repo
@@ -2381,7 +2433,8 @@ fn restore_index_paths(
 				.map_err(|e| Error::backend("git restore", e))?;
 			write_worktree_blob(root, &mut filter, &path, entry.mode, blob.take_data())?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -2413,7 +2466,7 @@ fn set_config_file(path: &Path, key: &str, value: &str) -> Result<()> {
 /// that exist on only one side.
 fn index_diff_paths(left: &gix::index::File, right: &gix::index::File) -> BTreeSet<BString> {
 	let mut paths = BTreeSet::new();
-	for entry in left.entries() {
+	IntoIterator::into_iter(left.entries()).for_each(|entry| {
 		let entry_path = entry.path(left);
 		if right
 			.entry_by_path(entry_path)
@@ -2421,13 +2474,13 @@ fn index_diff_paths(left: &gix::index::File, right: &gix::index::File) -> BTreeS
 		{
 			paths.insert(entry_path.to_owned());
 		}
-	}
-	for entry in right.entries() {
+	});
+	IntoIterator::into_iter(right.entries()).for_each(|entry| {
 		let entry_path = entry.path(right);
 		if left.entry_by_path(entry_path).is_none() {
 			paths.insert(entry_path.to_owned());
 		}
-	}
+	});
 	paths
 }
 
@@ -2438,18 +2491,21 @@ fn refresh_clean_index_stats(
 	root: &Path,
 	dirty: &BTreeSet<BString>,
 ) -> Result<()> {
-	for (entry, entry_path) in index.entries_mut_with_paths() {
-		if dirty.contains(entry_path) {
-			continue;
-		}
-		let Ok(metadata) =
-			gix::index::fs::Metadata::from_path_no_follow(&root.join(entry_path.to_path_lossy()))
-		else {
-			continue;
-		};
-		entry.stat = gix::index::entry::Stat::from_fs(&metadata)
-			.map_err(|err| Error::backend("git worktree add", err))?;
-	}
+	IntoIterator::into_iter(index.entries_mut_with_paths()).try_for_each(
+		|(entry, entry_path)| -> Result<()> {
+			if dirty.contains(entry_path) {
+				return Ok(());
+			}
+			let Ok(metadata) =
+				gix::index::fs::Metadata::from_path_no_follow(&root.join(entry_path.to_path_lossy()))
+			else {
+				return Ok(());
+			};
+			entry.stat = gix::index::entry::Stat::from_fs(&metadata)
+				.map_err(|err| Error::backend("git worktree add", err))?;
+			Ok(())
+		},
+	)?;
 	Ok(())
 }
 
@@ -2463,10 +2519,10 @@ fn collect_clone_reconciliation_paths(
 		.map_err(|err| Error::backend("git worktree add", err))?;
 	let mut dirty_tracked = BTreeSet::new();
 	let mut untracked = BTreeSet::new();
-	for item in iter {
+	IntoIterator::into_iter(iter).try_for_each(|item| -> Result<()> {
 		let item = item.map_err(|err| Error::backend("git worktree add", err))?;
 		let gix::status::Item::IndexWorktree(change) = item else {
-			continue;
+			return Ok(());
 		};
 		use gix::status::index_worktree;
 		match change {
@@ -2499,7 +2555,8 @@ fn collect_clone_reconciliation_paths(
 			},
 			_ => {},
 		}
-	}
+		Ok(())
+	})?;
 	Ok((dirty_tracked, untracked))
 }
 
@@ -2509,24 +2566,25 @@ fn canonical_target(path: &Path) -> Result<PathBuf> {
 	let absolute = std::path::absolute(path)?;
 	let mut existing = absolute.as_path();
 	let mut rest = Vec::new();
-	loop {
+	omp_continuum::unfold(|| {
 		match fs::canonicalize(existing) {
 			Ok(canonical) => {
-				return Ok(rest
+				return Some(Ok(rest
 					.iter()
 					.rev()
-					.fold(canonical, |acc, part| acc.join(part)));
+					.fold(canonical, |acc, part| acc.join(part))));
 			},
 			Err(err) if err.kind() == io::ErrorKind::NotFound => {
 				let (Some(parent), Some(name)) = (existing.parent(), existing.file_name()) else {
-					return Err(err.into());
+					return Some(Err(err.into()));
 				};
 				rest.push(name.to_os_string());
 				existing = parent;
 			},
-			Err(err) => return Err(err.into()),
+			Err(err) => return Some(Err(err.into())),
 		}
-	}
+		None
+	})
 }
 
 /// Clone `source` into `target`, leaving out each path in `holes` (relative
@@ -2545,10 +2603,10 @@ fn clone_tree_with_holes(
 	}
 	let mut nested: BTreeMap<&OsStr, Vec<PathBuf>> = BTreeMap::new();
 	let mut whole: HashSet<&OsStr> = HashSet::new();
-	for hole in holes {
+	IntoIterator::into_iter(holes).for_each(|hole| {
 		let mut components = hole.components();
 		let Some(std::path::Component::Normal(first)) = components.next() else {
-			continue;
+			return;
 		};
 		if !skip.contains(&first) {
 			skip.push(first);
@@ -2559,15 +2617,16 @@ fn clone_tree_with_holes(
 		} else {
 			nested.entry(first).or_default().push(rest.to_path_buf());
 		}
-	}
+	});
 	backend.clone_tree(source, target, &skip)?;
-	for (name, rest) in nested {
+	IntoIterator::into_iter(nested).try_for_each(|(name, rest)| -> omp_iso::IsoResult<()> {
 		let src = source.join(name);
 		if whole.contains(name) || !fs::symlink_metadata(&src).is_ok_and(|meta| meta.is_dir()) {
-			continue;
+			return Ok(());
 		}
 		clone_tree_with_holes(backend, &src, &target.join(name), &rest, false)?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -2589,44 +2648,51 @@ fn prune_nonrelocatable_clone_dirs(
 ) -> Result<BTreeSet<PathBuf>> {
 	let mut excluded = BTreeSet::new();
 	let mut pending = vec![root.to_path_buf()];
-	while let Some(dir) = pending.pop() {
-		let marked = dir.join("pyvenv.cfg").is_file() || dir.join("CMakeCache.txt").is_file();
-		if marked && dir != root {
-			force_remove(root, &dir)?;
-			excluded.insert(
-				dir.strip_prefix(root)
-					.expect("cloned directory is under root")
-					.to_path_buf(),
-			);
-			continue;
-		}
-		for entry in fs::read_dir(&dir)? {
-			let entry = entry?;
-			if entry.file_name() == ".git" {
-				continue;
-			}
-			let file_type = entry.file_type()?;
-			if marked {
-				force_remove(root, &entry.path())?;
-			} else if file_type.is_dir() {
-				pending.push(entry.path());
-			} else if is_dotenv(&entry.file_name()) {
-				let path = entry.path();
-				let relative = path.strip_prefix(root).expect("cloned entry is under root");
-				let tracked = gix::path::into_bstr(relative).is_ok_and(|key| {
-					index
-						.entry_by_path(&gix::path::to_unix_separators_on_windows(key))
-						.is_some()
-				});
-				if !tracked {
-					force_remove(root, &path)?;
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
+		match pending.pop() {
+			Some(dir) => {
+				let marked = dir.join("pyvenv.cfg").is_file() || dir.join("CMakeCache.txt").is_file();
+				if marked && dir != root {
+					force_remove(root, &dir)?;
+					excluded.insert(
+						dir.strip_prefix(root)
+							.expect("cloned directory is under root")
+							.to_path_buf(),
+					);
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-			}
+				IntoIterator::into_iter(fs::read_dir(&dir)?).try_for_each(|entry| -> Result<()> {
+					let entry = entry?;
+					if entry.file_name() == ".git" {
+						return Ok(());
+					}
+					let file_type = entry.file_type()?;
+					if marked {
+						force_remove(root, &entry.path())?;
+					} else if file_type.is_dir() {
+						pending.push(entry.path());
+					} else if is_dotenv(&entry.file_name()) {
+						let path = entry.path();
+						let relative = path.strip_prefix(root).expect("cloned entry is under root");
+						let tracked = gix::path::into_bstr(relative).is_ok_and(|key| {
+							index
+								.entry_by_path(&gix::path::to_unix_separators_on_windows(key))
+								.is_some()
+						});
+						if !tracked {
+							force_remove(root, &path)?;
+						}
+					}
+					Ok(())
+				})?;
+				if marked {
+					excluded.insert(PathBuf::new());
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+			_ => Ok(std::ops::ControlFlow::Break(())),
 		}
-		if marked {
-			excluded.insert(PathBuf::new());
-		}
-	}
+	})?;
 	Ok(excluded)
 }
 
@@ -2676,11 +2742,15 @@ fn git_metadata_path(path: &Path) -> Cow<'_, str> {
 fn with_causes(err: &dyn std::error::Error) -> String {
 	let mut message = err.to_string();
 	let mut cause = err.source();
-	while let Some(err) = cause {
-		message.push_str(": ");
-		message.push_str(&err.to_string());
-		cause = err.source();
-	}
+	omp_continuum::unfold(|| match cause {
+		Some(err) => {
+			message.push_str(": ");
+			message.push_str(&err.to_string());
+			cause = err.source();
+			None
+		},
+		_ => Some(()),
+	});
 	message
 }
 
@@ -2701,16 +2771,26 @@ fn register_worktree(path: &Path, common: &Path, head: &str) -> Result<PathBuf> 
 /// handled. Returns false, without touching anything further, at the first
 /// ancestor that is missing or not a real directory.
 fn unlock_parents(root: &Path, path: &Path, open: &mut HashSet<PathBuf>) -> Result<bool> {
+	#[expect(
+		clippy::needless_collect,
+		reason = "the walk reads `open`, which the unlock pass below mutates, and runs in reverse"
+	)]
 	let pending: Vec<_> = path
 		.ancestors()
 		.skip(1)
 		.take_while(|dir| dir.starts_with(root) && !open.contains(*dir))
 		.collect();
-	for dir in pending.into_iter().rev() {
-		if !unlock_dir(dir)? {
-			return Ok(false);
-		}
-		open.insert(dir.to_path_buf());
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		pending.into_iter().rev(),
+		|dir| -> Result<std::ops::ControlFlow<_>> {
+			if !unlock_dir(dir)? {
+				return Ok(std::ops::ControlFlow::Break(Ok(false)));
+			}
+			open.insert(dir.to_path_buf());
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(true)
 }
@@ -2734,12 +2814,13 @@ fn force_remove(root: &Path, path: &Path) -> Result<()> {
 /// [`unlock_dir`] `dir` and every directory below it, never entering symlinks.
 fn unlock_tree(dir: &Path) -> Result<()> {
 	if unlock_dir(dir)? {
-		for entry in fs::read_dir(dir)? {
+		IntoIterator::into_iter(fs::read_dir(dir)?).try_for_each(|entry| -> Result<()> {
 			let entry = entry?;
 			if entry.file_type()?.is_dir() {
 				unlock_tree(&entry.path())?;
 			}
-		}
+			Ok(())
+		})?;
 	}
 	Ok(())
 }
@@ -2805,37 +2886,43 @@ fn prune_empty_parents(
 	mut parent: Option<&Path>,
 	scope: &BTreeSet<String>,
 ) -> Result<()> {
-	while let Some(dir) = parent {
-		if dir == root {
-			break;
-		}
-		if !scope.is_empty() {
-			let Ok(rel) = dir.strip_prefix(root) else {
-				break;
-			};
-			let rel = rel.to_string_lossy().replace('\\', "/");
-			let in_scope = scope.iter().any(|p| {
-				*p == rel
-					|| rel
-						.strip_prefix(p.as_str())
-						.is_some_and(|r| r.starts_with('/'))
-			});
-			if !in_scope {
-				break;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match parent {
+		Some(dir) => {
+			if dir == root {
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-		}
-		match fs::remove_dir(dir) {
-			Ok(()) => parent = dir.parent(),
-			Err(err)
-				if matches!(
-					err.kind(),
-					std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
-				) =>
-			{
-				break;
-			},
-			Err(err) => return Err(err.into()),
-		}
+			if !scope.is_empty() {
+				let Ok(rel) = dir.strip_prefix(root) else {
+					return Some(std::ops::ControlFlow::Continue(()));
+				};
+				let rel = rel.to_string_lossy().replace('\\', "/");
+				let in_scope = scope.iter().any(|p| {
+					*p == rel
+						|| rel
+							.strip_prefix(p.as_str())
+							.is_some_and(|r| r.starts_with('/'))
+				});
+				if !in_scope {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+			}
+			match fs::remove_dir(dir) {
+				Ok(()) => parent = dir.parent(),
+				Err(err)
+					if matches!(
+						err.kind(),
+						std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+					) =>
+				{
+					return Some(std::ops::ControlFlow::Continue(()));
+				},
+				Err(err) => return Some(std::ops::ControlFlow::Break(Err(err.into()))),
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Ok(())
 }
@@ -2848,10 +2935,14 @@ fn worktree_admin_name(common: &Path, path: &Path) -> String {
 		.unwrap_or("worktree");
 	let mut name = base.to_owned();
 	let mut n = 1;
-	while common.join("worktrees").join(&name).exists() {
+	omp_continuum::unfold(|| {
+		if !(common.join("worktrees").join(&name).exists()) {
+			return Some(());
+		}
 		name = format!("{base}{n}");
 		n += 1;
-	}
+		None
+	});
 	name
 }
 
@@ -2880,11 +2971,17 @@ fn tracked_worktree_dirty(repo: &GitRepo) -> Result<bool> {
 	let gix = repo.gix()?;
 	let index = load_index_or_head(&gix, "git worktree remove")?;
 	let mut filter = WorktreeFilter::staging(&gix, "git worktree remove")?;
-	for entry in index.entries() {
-		let path = entry.path(&index).to_str_lossy();
-		if worktree_id(&gix, &mut filter, repo.root(), &path, entry.mode)? != Some(entry.id) {
-			return Ok(true);
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(index.entries()),
+		|entry| -> Result<std::ops::ControlFlow<_>> {
+			let path = entry.path(&index).to_str_lossy();
+			if worktree_id(&gix, &mut filter, repo.root(), &path, entry.mode)? != Some(entry.id) {
+				return Ok(std::ops::ControlFlow::Break(Ok(true)));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(false)
 }
@@ -2897,13 +2994,14 @@ fn snapshot_refs(repo: &gix::Repository) -> Result<Vec<(String, gix::hash::Objec
 		.all()
 		.map_err(|e| Error::backend("git detach", e))?;
 	let mut out = Vec::new();
-	for reference in iter {
+	IntoIterator::into_iter(iter).try_for_each(|reference| -> Result<()> {
 		let mut reference = reference.map_err(|e| Error::backend("git detach", e))?;
 		let name = reference.name().as_bstr().to_str_lossy().into_owned();
 		if let Ok(id) = reference.peel_to_id() {
 			out.push((name, id.detach()));
 		}
-	}
+		Ok(())
+	})?;
 	Ok(out)
 }
 
@@ -2912,13 +3010,14 @@ fn copy_named_files(dir: &Path, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> 
 	let Ok(entries) = fs::read_dir(dir) else {
 		return Ok(out);
 	};
-	for entry in entries {
+	IntoIterator::into_iter(entries).try_for_each(|entry| -> Result<()> {
 		let entry = entry?;
 		let name = entry.file_name().to_string_lossy().into_owned();
 		if name.starts_with(prefix) {
 			out.push((name, fs::read(entry.path())?));
 		}
-	}
+		Ok(())
+	})?;
 	Ok(out)
 }
 

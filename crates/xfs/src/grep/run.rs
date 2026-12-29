@@ -110,15 +110,11 @@ struct Scratch {
 /// Appends `matches` to `out` with `path` attached (cloned for all but the
 /// last).
 fn attach(path: String, matches: impl Iterator<Item = Match>, out: &mut Vec<Match>) {
-	let mut matches = matches.peekable();
-	while let Some(mut m) = matches.next() {
-		if matches.peek().is_none() {
-			m.path = path;
-			out.push(m);
-			return;
-		}
-		m.path.clone_from(&path);
-		out.push(m);
+	let start = out.len();
+	out.extend(matches);
+	if let Some((last, rest)) = out[start..].split_last_mut() {
+		rest.iter_mut().for_each(|m| m.path.clone_from(&path));
+		last.path = path;
 	}
 }
 
@@ -144,7 +140,10 @@ fn batches(mode: Mode, path: &str, matches: Vec<Match>, count: u64) -> Vec<Vec<M
 	}
 	let mut out = Vec::new();
 	let mut rest = matches.into_iter().peekable();
-	while rest.peek().is_some() {
+	omp_continuum::unfold(|| {
+		if rest.peek().is_none() {
+			return Some(());
+		}
 		out.push(
 			rest
 				.by_ref()
@@ -155,7 +154,8 @@ fn batches(mode: Mode, path: &str, matches: Vec<Match>, count: u64) -> Vec<Vec<M
 				})
 				.collect(),
 		);
-	}
+		None
+	});
 	out
 }
 
@@ -267,12 +267,17 @@ async fn file_root<M: Matcher + Sync>(
 		binary_matches: Vec::new(),
 	};
 	if let Some(sink) = sink {
-		for batch in batches(opts.mode, &path, matches, outcome.count) {
-			sink
-				.send(batch)
-				.await
-				.map_err(|_| GrepError::Sink(SINK_CLOSED.to_owned()))?;
-		}
+		let pending = batches(opts.mode, &path, matches, outcome.count).into_iter();
+		omp_continuum::drive(pending, |mut pending| async move {
+			let Some(batch) = pending.next() else {
+				return std::ops::ControlFlow::Break(Ok(()));
+			};
+			match sink.send(batch).await {
+				Ok(()) => std::ops::ControlFlow::Continue(pending),
+				Err(_) => std::ops::ControlFlow::Break(Err(GrepError::Sink(SINK_CLOSED.to_owned()))),
+			}
+		})
+		.await?;
 		return Ok(result);
 	}
 	if opts.mode == Mode::Content {
@@ -443,7 +448,7 @@ fn aggregate(
 	};
 	let mut skipped = 0u64;
 	let mut emitted = 0u64;
-	for hit in hits {
+	IntoIterator::into_iter(hits).for_each(|hit| {
 		let file_start = result.total_matches;
 		result.files_with_matches += 1;
 		result.total_matches = result.total_matches.saturating_add(hit.count);
@@ -475,12 +480,12 @@ fn aggregate(
 				let skip = offset.saturating_sub(file_start).min(hit.count);
 				let available = hit.count - skip;
 				if available == 0 {
-					continue;
+					return;
 				}
 				let remaining = max_count.map_or(available, |max| max.saturating_sub(emitted));
 				if remaining == 0 {
 					result.limit_reached = true;
-					continue;
+					return;
 				}
 				result
 					.matches
@@ -494,11 +499,11 @@ fn aggregate(
 			Mode::FilesWithMatches => {
 				if skipped < offset {
 					skipped += 1;
-					continue;
+					return;
 				}
 				if max_count.is_some_and(|max| emitted >= max) {
 					result.limit_reached = true;
-					continue;
+					return;
 				}
 				result
 					.matches
@@ -506,7 +511,7 @@ fn aggregate(
 				emitted += 1;
 			},
 		}
-	}
+	});
 	if max_count.is_some_and(|max| emitted >= max) {
 		result.limit_reached = true;
 	}
@@ -818,17 +823,20 @@ async fn search_directory<M: Matcher + Sync>(
 	dir: Option<&Dir>,
 	candidates: Vec<Candidate>,
 ) -> Found {
-	let mut found = Found::default();
-	for candidate in candidates {
+	let pending = (candidates.into_iter(), scratch, session, worker, Found::default());
+	omp_continuum::drive(pending, |(mut pending, scratch, session, worker, mut found)| async move {
+		let Some(candidate) = pending.next() else {
+			return std::ops::ControlFlow::Break(found);
+		};
 		if shared.halted() {
-			break;
+			return std::ops::ControlFlow::Break(found);
 		}
 		let opened = match dir {
 			Some(dir) => session.open_file_at(dir, candidate.name()).await,
 			None => session.open_file(worker.abs_rel(&candidate.rel)).await,
 		};
 		let Ok((mut file, info)) = opened else {
-			continue;
+			return std::ops::ControlFlow::Continue((pending, scratch, session, worker, found));
 		};
 		let mut oversized = info.size > MAX_FILE_BYTES;
 		let limit = if oversized {
@@ -838,7 +846,7 @@ async fn search_directory<M: Matcher + Sync>(
 		};
 		if file.read_into(&mut scratch.buf, limit).await.is_err() {
 			found.oversized += u64::from(oversized);
-			continue;
+			return std::ops::ControlFlow::Continue((pending, scratch, session, worker, found));
 		}
 		drop(file);
 		if scratch.buf.len() as u64 > MAX_FILE_BYTES {
@@ -862,8 +870,9 @@ async fn search_directory<M: Matcher + Sync>(
 				oversized,
 			});
 		}
-	}
-	found
+		std::ops::ControlFlow::Continue((pending, scratch, session, worker, found))
+	})
+	.await
 }
 
 /// Searches every candidate of one walk, each directory's files on the
@@ -879,31 +888,72 @@ async fn unbounded(
 		walk::walk_sink(&shared.fs, &shared.root, &wopts, SearchSink { shared: Arc::clone(&shared) })
 			.await
 			.map_err(GrepError::Walk)?;
-	let (mut searched, mut oversized, mut binary) = (0, 0, Vec::new());
-	let mut hits = Vec::new();
+	let (mut searched, mut oversized, mut binary) = (0_u64, 0_u64, Vec::<String>::new());
+	let mut hits = Vec::<FileHit>::new();
 	let mut streamed = GrepResult::default();
-	while let Some(batch) = walked.next().await {
-		for found in batch.items {
-			searched += found.searched;
-			oversized += found.oversized;
-			binary.extend(found.binary);
-			let Some(sink) = &sink else {
-				hits.extend(found.hits);
-				continue;
+	let state = (
+		&mut walked,
+		sink.as_ref(),
+		&*shared,
+		&mut searched,
+		&mut oversized,
+		&mut binary,
+		&mut hits,
+		&mut streamed,
+	);
+	omp_continuum::drive(
+		state,
+		|(walked, sink, shared, searched, oversized, binary, hits, streamed)| async move {
+			let Some(batch) = walked.next().await else {
+				return std::ops::ControlFlow::Break(Ok(()));
 			};
-			for hit in found.hits {
-				streamed.files_with_matches += 1;
-				streamed.total_matches += hit.count;
-				streamed.limit_reached |= hit.limit_reached;
-				for batch in batches(shared.mode, &hit.path, hit.matches, hit.count) {
-					sink
-						.send(batch)
-						.await
-						.map_err(|_| GrepError::Sink(SINK_CLOSED.to_owned()))?;
+			// Draining `pending` tallies every directory of the batch; it only
+			// yields sink batches when there is a sink.
+			let pending = batch
+				.items
+				.into_iter()
+				.flat_map(|found: Found| {
+					*searched += found.searched;
+					*oversized += found.oversized;
+					binary.extend(found.binary);
+					if sink.is_some() {
+						found.hits
+					} else {
+						hits.extend(found.hits);
+						Vec::new()
+					}
+				})
+				.flat_map(|hit: FileHit| {
+					streamed.files_with_matches += 1;
+					streamed.total_matches += hit.count;
+					streamed.limit_reached |= hit.limit_reached;
+					batches(shared.mode, &hit.path, hit.matches, hit.count)
+				});
+			let sent = omp_continuum::drive(pending, |mut pending| async move {
+				let Some(batch) = pending.next() else {
+					return std::ops::ControlFlow::Break(Ok(()));
+				};
+				// Only a sink makes `pending` yield.
+				let delivered = match sink {
+					Some(sink) => sink.send(batch).await.is_ok(),
+					None => false,
+				};
+				if delivered {
+					std::ops::ControlFlow::Continue(pending)
+				} else {
+					std::ops::ControlFlow::Break(Err(GrepError::Sink(SINK_CLOSED.to_owned())))
 				}
+			})
+			.await;
+			match sent {
+				Ok(()) => std::ops::ControlFlow::Continue((
+					walked, sink, shared, searched, oversized, binary, hits, streamed,
+				)),
+				Err(err) => std::ops::ControlFlow::Break(Err(err)),
 			}
-		}
-	}
+		},
+	)
+	.await?;
 	if sink.is_some() {
 		streamed.files_searched = searched;
 		streamed.skipped_oversized = oversized;
@@ -951,19 +1001,26 @@ fn search_in_order(
 		move |mut state, group: Vec<Vec<u8>>| {
 			let shared = Arc::clone(&pool);
 			async move {
-				let mut outcomes = Vec::with_capacity(group.len());
-				for rel in group {
-					if shared.halted() {
-						outcomes.push((rel, Outcome::Skipped));
-						continue;
-					}
-					let (scratch, session) = &mut state;
-					let outcome = with_search!(&shared, |search| search_candidate(
-						&search, &shared, scratch, session, &rel, prefix
-					)
-					.await);
-					outcomes.push((rel, outcome));
-				}
+				let outcomes = Vec::with_capacity(group.len());
+				let run = (group.into_iter(), &mut state, outcomes, &shared);
+				let outcomes =
+					omp_continuum::drive(run, |(mut rels, state, mut outcomes, shared)| async move {
+						let Some(rel) = rels.next() else {
+							return std::ops::ControlFlow::Break(outcomes);
+						};
+						if shared.halted() {
+							outcomes.push((rel, Outcome::Skipped));
+						} else {
+							let (scratch, session) = &mut *state;
+							let outcome = with_search!(shared, |search| search_candidate(
+								&search, shared, scratch, session, &rel, prefix
+							)
+							.await);
+							outcomes.push((rel, outcome));
+						}
+						std::ops::ControlFlow::Continue((rels, state, outcomes, shared))
+					})
+					.await;
 				(state, outcomes)
 			}
 		},
@@ -983,12 +1040,13 @@ fn candidates(
 	stream::unfold(
 		(tree, shared, failure, abs_root),
 		|(mut tree, shared, failure, abs_root)| async move {
-			loop {
+			let walk = (&mut tree, &shared, &failure, &abs_root);
+			let found = omp_continuum::drive(walk, |(tree, shared, failure, abs_root)| async move {
 				if shared.halted() {
-					return None;
+					return std::ops::ControlFlow::Break(None);
 				}
 				let step = match tree.next().await {
-					None => return None,
+					None => return std::ops::ControlFlow::Break(None),
 					Some(Event::Entry(entry)) => match entry.file_type {
 						FileType::Dir if shared.filter.prunes_dir(entry.path) => Step::Prune,
 						FileType::File if shared.filter.keeps_file(entry.path, entry.name()) => {
@@ -996,19 +1054,22 @@ fn candidates(
 						},
 						_ => Step::Other,
 					},
-					Some(Event::Error(failed)) if failed.path == abs_root => {
+					Some(Event::Error(failed)) if failed.path == *abs_root => {
 						let error = io::Error::new(failed.error.kind(), failed.error.to_string());
 						*failure.lock() = Some(WalkError::Root { path: shared.root.clone(), error });
-						return None;
+						return std::ops::ControlFlow::Break(None);
 					},
 					Some(Event::Error(_)) => Step::Other,
 				};
 				match step {
 					Step::Prune => tree.skip_dir(),
-					Step::Candidate(rel) => return Some((rel, (tree, shared, failure, abs_root))),
+					Step::Candidate(rel) => return std::ops::ControlFlow::Break(Some(rel)),
 					Step::Other => {},
 				}
-			}
+				std::ops::ControlFlow::Continue((tree, shared, failure, abs_root))
+			})
+			.await;
+			found.map(|rel| (rel, (tree, shared, failure, abs_root)))
 		},
 	)
 }
@@ -1059,11 +1120,16 @@ async fn budgeted(
 	let failure = Arc::new(Mutex::new(None));
 	let walked = candidates(tree, Arc::clone(&shared), Arc::clone(&failure));
 	let mut results = search_in_order(&shared, walked, workers, window, false);
-	while let Some((rel, outcome)) = results.next().await {
+	omp_continuum::drive((&mut results, &mut budget), |(results, budget)| async move {
+		let Some((rel, outcome)) = results.next().await else {
+			return std::ops::ControlFlow::Break(());
+		};
 		if budget.take(rel, outcome) {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue((results, budget))
+	})
+	.await;
 	drop(results);
 	if !budget.settled
 		&& let Some(error) = failure.lock().take()
@@ -1073,11 +1139,16 @@ async fn budgeted(
 	let deferred = std::mem::take(&mut budget.deferred);
 	if !budget.settled && !deferred.is_empty() {
 		let mut results = search_in_order(&shared, stream::iter(deferred), workers, window, true);
-		while let Some((rel, outcome)) = results.next().await {
+		omp_continuum::drive((&mut results, &mut budget), |(results, budget)| async move {
+			let Some((rel, outcome)) = results.next().await else {
+				return std::ops::ControlFlow::Break(());
+			};
 			if budget.take(rel, outcome) {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue((results, budget))
+		})
+		.await;
 	}
 	Ok(aggregate(budget.hits, &shared.opts, budget.searched, budget.oversized, budget.binary))
 }

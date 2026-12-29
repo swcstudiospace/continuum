@@ -135,20 +135,23 @@ fn seed_dirty_state(lower: &Path, merged: &Path) -> IsoResult<()> {
 	}
 
 	let untracked = git_capture(lower, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-	for path_bytes in untracked.split(|b| *b == 0) {
-		if path_bytes.is_empty() {
-			continue;
-		}
-		let rel = std::str::from_utf8(path_bytes)
-			.map_err(|err| IsoError::other(format!("untracked path is not valid UTF-8: {err}")))?;
-		let src = lower.join(rel);
-		let dst = merged.join(rel);
-		if let Some(parent) = dst.parent() {
-			std::fs::create_dir_all(parent)
-				.map_err(|err| IsoError::other(format!("create {}: {err}", parent.display())))?;
-		}
-		copy_path(&src, &dst)?;
-	}
+	untracked
+		.split(|b| *b == 0)
+		.try_for_each(|path_bytes| -> IsoResult<()> {
+			if path_bytes.is_empty() {
+				return Ok(());
+			}
+			let rel = std::str::from_utf8(path_bytes)
+				.map_err(|err| IsoError::other(format!("untracked path is not valid UTF-8: {err}")))?;
+			let src = lower.join(rel);
+			let dst = merged.join(rel);
+			if let Some(parent) = dst.parent() {
+				std::fs::create_dir_all(parent)
+					.map_err(|err| IsoError::other(format!("create {}: {err}", parent.display())))?;
+			}
+			copy_path(&src, &dst)?;
+			Ok(())
+		})?;
 
 	Ok(())
 }
@@ -225,10 +228,10 @@ fn run_program(
 ) -> IsoResult<Output> {
 	let label = || {
 		let mut label = String::from("git");
-		for arg in args {
+		IntoIterator::into_iter(args).for_each(|arg| {
 			label.push(' ');
 			label.push_str(&arg.as_ref().to_string_lossy());
-		}
+		});
 		label
 	};
 	let mut child = Command::new(program)
@@ -257,23 +260,30 @@ fn run_program(
 		IsoError::other(format!("{}: start pipe threads: {err}", label()))
 	})?;
 	let started = Instant::now();
-	let status = loop {
+	let status = match omp_continuum::unfold(|| {
 		match child.try_wait() {
-			Ok(Some(status)) => break status,
+			Ok(Some(status)) => return Some(std::ops::ControlFlow::Continue(status)),
 			Ok(None) if started.elapsed() < limits.exit => thread::sleep(EXIT_POLL),
 			Ok(None) => {
 				reap(&mut child);
-				return Err(IsoError::other(format!(
+				return Some(std::ops::ControlFlow::Break(Err(IsoError::other(format!(
 					"{} did not exit within {:?}; killed it",
 					label(),
 					limits.exit
-				)));
+				)))));
 			},
 			Err(err) => {
 				reap(&mut child);
-				return Err(IsoError::other(format!("wait {}: {err}", label())));
+				return Some(std::ops::ControlFlow::Break(Err(IsoError::other(format!(
+					"wait {}: {err}",
+					label()
+				)))));
 			},
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	};
 	let deadline = Instant::now() + limits.drain;
 	let stdout = pipes.stdout.collect(deadline);
@@ -349,17 +359,18 @@ impl Drain {
 			thread::Builder::new().name(name.into()).spawn(move || {
 				let _done = done;
 				let mut buf = [0u8; 8 * 1024];
-				loop {
+				omp_continuum::unfold(|| {
 					match stream.read(&mut buf) {
-						Ok(0) => break,
+						Ok(0) => return Some(()),
 						Ok(n) => sink
 							.lock()
 							.unwrap_or_else(PoisonError::into_inner)
 							.extend_from_slice(&buf[..n]),
 						Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
-						Err(_) => break,
+						Err(_) => return Some(()),
 					}
-				}
+					None
+				});
 			})?;
 		}
 		Ok(Self { bytes, eof })

@@ -314,13 +314,17 @@ impl Cache {
 		if let Some(previous) = self.entries.remove(&key) {
 			self.retained_bytes -= previous.cost;
 		}
-		while self.entries.len() >= self.max_entries
-			|| self.retained_bytes + cost > self.max_retained_bytes
-		{
-			if !self.evict_oldest() {
-				break;
+		omp_continuum::unfold(|| {
+			if !(self.entries.len() >= self.max_entries
+				|| self.retained_bytes + cost > self.max_retained_bytes)
+			{
+				return Some(());
 			}
-		}
+			if !self.evict_oldest() {
+				return Some(());
+			}
+			None
+		});
 		self.retained_bytes += cost;
 		self.entries.insert(key, Entry {
 			source: Arc::from(code),
@@ -350,9 +354,9 @@ impl Cache {
 			return;
 		}
 		let mut released: Option<Key> = None;
-		for (other, entry) in &mut self.entries {
+		IntoIterator::into_iter(&mut self.entries).for_each(|(other, entry)| {
 			if *other == key || other.lang != key.lang {
-				continue;
+				return;
 			}
 			if let Some(index) = entry
 				.bindings
@@ -369,7 +373,7 @@ impl Cache {
 					}
 				}
 			}
-		}
+		});
 		if let Some(dead) = released.and_then(|dead| self.entries.remove(&dead)) {
 			self.retained_bytes -= dead.cost;
 			self.superseded += 1;
@@ -446,14 +450,14 @@ fn lock() -> MutexGuard<'static, Cache> {
 /// Position after `text` when it starts at `start`; columns are bytes.
 fn advance(start: Point, text: &[u8]) -> Point {
 	let mut point = start;
-	for &byte in text {
+	IntoIterator::into_iter(text).for_each(|&byte| {
 		if byte == b'\n' {
 			point.row += 1;
 			point.column = 0;
 		} else {
 			point.column += 1;
 		}
-	}
+	});
 	point
 }
 
@@ -474,9 +478,13 @@ fn input_edit(old: &str, new: &str) -> InputEdit {
 		.zip(new_bytes[prefix..].iter().rev())
 		.take_while(|(a, b)| a == b)
 		.count();
-	while !old.is_char_boundary(old.len() - suffix) || !new.is_char_boundary(new.len() - suffix) {
+	omp_continuum::unfold(|| {
+		if !(!old.is_char_boundary(old.len() - suffix) || !new.is_char_boundary(new.len() - suffix)) {
+			return Some(());
+		}
 		suffix -= 1;
-	}
+		None
+	});
 	let (old_end, new_end) = (old.len() - suffix, new.len() - suffix);
 	let start_position = advance(Point::new(0, 0), &old_bytes[..prefix]);
 	InputEdit {

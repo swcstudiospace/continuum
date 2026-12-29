@@ -54,12 +54,13 @@ pub(crate) fn park_on<F: Future>(fut: F) -> F::Output {
 	let mut fut = pin!(fut);
 	let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
 	let mut cx = Context::from_waker(&waker);
-	loop {
+	omp_continuum::unfold(|| {
 		if let Poll::Ready(output) = fut.as_mut().poll(&mut cx) {
-			return output;
+			return Some(output);
 		}
 		thread::park();
-	}
+		None
+	})
 }
 
 /// Runs blocking host I/O for an async caller on the runtime's blocking pool,
@@ -174,15 +175,17 @@ impl CloseTracker {
 	}
 
 	pub(crate) async fn drain(&self) -> io::Result<()> {
-		loop {
+		omp_continuum::drive((), |()| async move {
 			let notified = self.idle.notified();
 			let mut notified = pin!(notified);
 			notified.as_mut().enable();
 			if let Some(result) = self.take_if_idle() {
-				return result;
+				return std::ops::ControlFlow::Break(result);
 			}
 			notified.await;
-		}
+			std::ops::ControlFlow::Continue(())
+		})
+		.await
 	}
 
 	pub(crate) fn drain_blocking(&self, fallback: Option<&Handle>) -> io::Result<()> {

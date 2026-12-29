@@ -98,9 +98,9 @@ fn render(pkg: &Value, fallback: &str, weekly: Option<u64>) -> String {
 		.filter(|deps| !deps.is_empty())
 	{
 		md.push_str("\n## Dependencies\n\n");
-		for (dependency, version) in dependencies {
+		IntoIterator::into_iter(dependencies).for_each(|(dependency, version)| {
 			let _ = writeln!(md, "- {dependency}: {}", version.as_str().unwrap_or_default());
-		}
+		});
 	}
 	if let Some(readme) = str_of(pkg, "readme") {
 		let _ = write!(md, "\n---\n\n## README\n\n{readme}\n");

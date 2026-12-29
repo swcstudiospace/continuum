@@ -122,16 +122,17 @@ impl Cache {
 	/// Empties shards, starting after the one just written, until the cache
 	/// fits its budget again.
 	fn evict(&self, written: usize) {
-		for offset in 1..=SHARDS {
+		let _ = (1..=SHARDS).try_for_each(|offset| {
 			if self.bytes.load(Ordering::Relaxed) <= self.max_bytes {
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
 			let freed: i64 = {
 				let mut shard = self.shards[(written + offset) % SHARDS].write();
 				shard.drain().map(|(_, dir)| dir.size).sum()
 			};
 			self.bytes.fetch_sub(freed, Ordering::Relaxed);
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 
 	/// The cached listing of the directory at `abs` if it is still current,
@@ -161,35 +162,46 @@ impl Cache {
 			},
 		}
 		if let Some(ignores) = ignores {
-			for (index, name) in DirIgnores::source_names(dir.names, CACHED_SOURCES) {
-				let path = match &ignores.linked_exclude {
-					Some(linked) if index == EXCLUDE => linked.as_path(),
-					_ => {
-						scratch.clear();
-						scratch.extend_from_slice(key);
-						if !scratch.last().is_some_and(|&b| is_separator(b)) {
-							scratch.push(super::SEP);
-						}
-						let start = scratch.len();
-						scratch.extend_from_slice(name.as_bytes());
-						for byte in &mut scratch[start..] {
-							if *byte == b'/' {
-								*byte = super::SEP;
+			let state =
+				(DirIgnores::source_names(dir.names, CACHED_SOURCES), &mut *session, &mut *scratch);
+			let unchanged =
+				omp_continuum::drive(state, |(mut pending, session, scratch)| async move {
+					let Some((index, name)) = pending.next() else {
+						return std::ops::ControlFlow::Break(true);
+					};
+					let path = match &ignores.linked_exclude {
+						Some(linked) if index == EXCLUDE => linked.as_path(),
+						_ => {
+							scratch.clear();
+							scratch.extend_from_slice(key);
+							if !scratch.last().is_some_and(|&b| is_separator(b)) {
+								scratch.push(super::SEP);
 							}
-						}
-						// SAFETY: `scratch` joins an encoded path, an ASCII
-						// separator, and an ASCII name, which is valid encoded
-						// `OsStr` data.
-						Path::new(unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(scratch) })
-					},
-				};
-				let stamp = session
-					.stat(path, true)
-					.await
-					.map_or_default(|info| info.stamp);
-				if stamp != ignores.stamps[index] {
-					return None;
-				}
+							let start = scratch.len();
+							scratch.extend_from_slice(name.as_bytes());
+							IntoIterator::into_iter(&mut scratch[start..]).for_each(|byte| {
+								if *byte == b'/' {
+									*byte = super::SEP;
+								}
+							});
+							// SAFETY: `scratch` joins an encoded path, an ASCII
+							// separator, and an ASCII name, which is valid encoded
+							// `OsStr` data.
+							Path::new(unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(scratch) })
+						},
+					};
+					let stamp = session
+						.stat(path, true)
+						.await
+						.map_or_default(|info| info.stamp);
+					if stamp != ignores.stamps[index] {
+						return std::ops::ControlFlow::Break(false);
+					}
+					std::ops::ControlFlow::Continue((pending, session, scratch))
+				})
+				.await;
+			if !unchanged {
+				return None;
 			}
 		}
 		Some(dir)
@@ -217,11 +229,11 @@ impl Cache {
 			return;
 		}
 		let mut listing = listing.clone();
-		for record in &mut listing.records {
+		IntoIterator::into_iter(&mut listing.records).for_each(|record| {
 			record.size = None;
 			record.mtime = None;
 			record.children = 0;
-		}
+		});
 		let key = abs.as_os_str().as_encoded_bytes();
 		let size = i64::try_from(key.len() + listing.heap_size())
 			.unwrap_or(i64::MAX - ENTRY_OVERHEAD)

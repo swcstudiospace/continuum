@@ -105,7 +105,7 @@ fn summary(name: &str, krate: &Value, versions: &[Value]) -> String {
 
 	if !versions.is_empty() {
 		md.push_str("\n## Recent Versions\n\n");
-		for version in versions.iter().take(RECENT_VERSIONS) {
+		versions.iter().take(RECENT_VERSIONS).for_each(|version| {
 			let _ = writeln!(
 				md,
 				"- **{}** ({}) - {} downloads",
@@ -115,7 +115,7 @@ fn summary(name: &str, krate: &Value, versions: &[Value]) -> String {
 					.unwrap_or("unknown date"),
 				format_number(u64_of(version, "downloads").unwrap_or(0) as f64)
 			);
-		}
+		});
 	}
 	md
 }

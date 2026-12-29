@@ -45,7 +45,7 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 		let stories = reply.json_value()?;
 		let stories = stories.as_array()?;
 		let mut md = format!("# {title}\n\n");
-		for story in stories.iter().take(LISTING_SIZE) {
+		stories.iter().take(LISTING_SIZE).for_each(|story| {
 			let _ = write!(
 				md,
 				"- **{}** ({} pts, {} comments)\n  by {}",
@@ -65,7 +65,7 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 			let _ =
 				writeln!(md, "  https://lobste.rs/s/{}", str_of(story, "short_id").unwrap_or_default());
 			md.push('\n');
-		}
+		});
 		Done::new(md, METHOD).title(title).note(NOTE).finish()
 	})
 }
@@ -109,10 +109,10 @@ fn story_page(story: &Value) -> Option<Action> {
 
 /// Comments, one `###` block per comment, nested by `indent_level`.
 fn render_comments(comments: &[Value], out: &mut String) {
-	for comment in comments {
+	IntoIterator::into_iter(comments).for_each(|comment| {
 		let level = u64_of(comment, "indent_level").unwrap_or(0);
 		if level >= MAX_DEPTH {
-			continue;
+			return;
 		}
 		let indent = "  ".repeat(level as usize);
 		let _ = write!(
@@ -125,16 +125,16 @@ fn render_comments(comments: &[Value], out: &mut String) {
 			.get("comment")
 			.and_then(Value::as_str)
 			.unwrap_or_default();
-		for line in text.split('\n') {
+		text.split('\n').for_each(|line| {
 			let _ = writeln!(out, "{indent}{line}");
-		}
+		});
 		out.push('\n');
 		let children = arr_of(comment, "comments");
 		if !children.is_empty() {
 			render_comments(children, out);
 		}
 		let _ = write!(out, "{indent}---\n\n");
-	}
+	});
 }
 
 #[cfg(test)]

@@ -113,9 +113,9 @@ fn build(plugin: &Value, update: Option<&Value>, id: &str) -> Option<Action> {
 	compatibility.sort();
 	if !compatibility.is_empty() {
 		md.push_str("\n## IDE Compatibility\n\n");
-		for (product, version) in &compatibility {
+		IntoIterator::into_iter(&compatibility).for_each(|(product, version)| {
 			let _ = writeln!(md, "- {product}: {version}");
-		}
+		});
 	}
 
 	Done::new(md, METHOD).title(name).note(NOTE).finish()

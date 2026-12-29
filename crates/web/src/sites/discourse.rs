@@ -109,14 +109,18 @@ fn markdown(topic: &Value, title: &str, requested: Option<&Value>) -> String {
 	let mut md = format!("# {title}\n\n");
 
 	let mut separator = "";
-	for (key, label) in
-		[("id", "Topic ID"), ("posts_count", "Posts"), ("views", "Views"), ("like_count", "Likes")]
-	{
+	IntoIterator::into_iter([
+		("id", "Topic ID"),
+		("posts_count", "Posts"),
+		("views", "Views"),
+		("like_count", "Likes"),
+	])
+	.for_each(|(key, label)| {
 		if let Some(n) = u64_of(topic, key) {
 			let _ = write!(md, "{separator}**{label}:** {n}");
 			separator = " | ";
 		}
-	}
+	});
 	if !separator.is_empty() {
 		md.push('\n');
 	}
@@ -143,9 +147,9 @@ fn markdown(topic: &Value, title: &str, requested: Option<&Value>) -> String {
 	let mut tags = arr_of(topic, "tags").iter().filter_map(Value::as_str);
 	if let Some(first) = tags.next() {
 		let _ = write!(md, "**Tags:** {first}");
-		for tag in tags {
+		IntoIterator::into_iter(tags).for_each(|tag| {
 			let _ = write!(md, ", {tag}");
-		}
+		});
 		md.push('\n');
 	}
 	let created_by = topic
@@ -179,7 +183,7 @@ fn markdown(topic: &Value, title: &str, requested: Option<&Value>) -> String {
 	if posts.peek().is_some() {
 		md.push_str("## Posts\n\n");
 	}
-	for post in posts {
+	IntoIterator::into_iter(posts).for_each(|post| {
 		let label = u64_of(post, "post_number")
 			.or_else(|| u64_of(post, "id"))
 			.unwrap_or(0);
@@ -196,7 +200,7 @@ fn markdown(topic: &Value, title: &str, requested: Option<&Value>) -> String {
 			body.as_ref()
 		};
 		let _ = write!(md, "{text}\n\n---\n\n");
-	}
+	});
 	md
 }
 

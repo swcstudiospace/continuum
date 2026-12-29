@@ -186,17 +186,18 @@ pub fn wait_readable(
 	fd: std::os::fd::BorrowedFd<'_>,
 	is_cancelled: impl Fn() -> bool,
 ) -> io::Result<()> {
-	loop {
+	omp_continuum::unfold(|| {
 		if is_cancelled() {
-			return Err(crate::cancelled());
+			return Some(Err(crate::cancelled()));
 		}
 		match readable_within(fd, POLL_SLICE) {
-			Ok(true) => return Ok(()),
+			Ok(true) => return Some(Ok(())),
 			Ok(false) => {},
 			Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-			Err(error) => return Err(error),
+			Err(error) => return Some(Err(error)),
 		}
-	}
+		None
+	})
 }
 
 /// Waits until a read of the Windows pipe `file` would not block, checking
@@ -223,9 +224,9 @@ pub fn wait_pipe_readable(file: &std::fs::File, is_cancelled: impl Fn() -> bool)
 	use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 
 	let mut pause = Duration::from_millis(1);
-	loop {
+	return omp_continuum::unfold(|| {
 		if is_cancelled() {
-			return Err(crate::cancelled());
+			return Some(Err(crate::cancelled()));
 		}
 		let mut available = 0u32;
 		// SAFETY: `file` owns the handle for the whole call, and only
@@ -241,11 +242,12 @@ pub fn wait_pipe_readable(file: &std::fs::File, is_cancelled: impl Fn() -> bool)
 			)
 		};
 		if ready == 0 || available > 0 {
-			return Ok(());
+			return Some(Ok(()));
 		}
 		std::thread::sleep(pause);
 		pause = (pause * 2).min(POLL_SLICE);
-	}
+		None
+	});
 }
 
 /// Waits up to `timeout` for a read of `fd` not to block; `false` once
@@ -377,17 +379,17 @@ pub(crate) fn read_to_end_sized(
 			.map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
 	}
 	let start = buf.len();
-	loop {
+	omp_continuum::unfold(|| {
 		if buf.len() == buf.capacity() {
 			// A full buffer may sit exactly at EOF: probe before growing it.
 			let mut probe = [0; 32];
 			match reader.read(&mut probe) {
-				Ok(0) => return Ok(buf.len() - start),
+				Ok(0) => return Some(Ok(buf.len() - start)),
 				Ok(n) => buf.extend_from_slice(&probe[..n]),
 				Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-				Err(error) => return Err(error),
+				Err(error) => return Some(Err(error)),
 			}
-			continue;
+			return None;
 		}
 		let filled = buf.len();
 		let step = (buf.capacity() - filled).min(READ_STEP);
@@ -395,16 +397,17 @@ pub(crate) fn read_to_end_sized(
 		match reader.read(&mut buf[filled..]) {
 			Ok(0) => {
 				buf.truncate(filled);
-				return Ok(filled - start);
+				return Some(Ok(filled - start));
 			},
 			Ok(n) => buf.truncate(filled + n),
 			Err(error) if error.kind() == io::ErrorKind::Interrupted => buf.truncate(filled),
 			Err(error) => {
 				buf.truncate(filled);
-				return Err(error);
+				return Some(Err(error));
 			},
 		}
-	}
+		None
+	})
 }
 
 /// A host file whose reads first check the opening facade's cancellation, so
@@ -548,29 +551,37 @@ pub(crate) const fn host(file: &std::fs::File) -> &std::fs::File {
 
 async fn read_to_end_handle(handle: &dyn FileHandle, buf: &mut Vec<u8>) -> io::Result<usize> {
 	let start = buf.len();
-	let mut chunk = vec![0; COPY_CHUNK];
-	loop {
+	let chunk = vec![0; COPY_CHUNK];
+	omp_continuum::drive((buf, chunk), |(buf, mut chunk)| async move {
 		match handle.read(&mut chunk).await {
-			Ok(0) => return Ok(buf.len() - start),
+			Ok(0) => return std::ops::ControlFlow::Break(Ok(buf.len() - start)),
 			Ok(n) => buf.extend_from_slice(&chunk[..n]),
 			Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
-			Err(err) => return Err(err),
+			Err(err) => return std::ops::ControlFlow::Break(Err(err)),
 		}
-	}
+		std::ops::ControlFlow::Continue((buf, chunk))
+	})
+	.await
 }
 
-async fn write_all_handle(handle: &dyn FileHandle, mut buf: &[u8]) -> io::Result<()> {
-	while !buf.is_empty() {
-		match handle.write(buf).await {
-			Ok(0) => {
-				return Err(io::Error::new(io::ErrorKind::WriteZero, "failed to write whole buffer"));
-			},
-			Ok(n) => buf = &buf[n..],
-			Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
-			Err(err) => return Err(err),
+async fn write_all_handle(handle: &dyn FileHandle, buf: &[u8]) -> io::Result<()> {
+	omp_continuum::drive(buf, |buf| async move {
+		if buf.is_empty() {
+			return std::ops::ControlFlow::Break(Ok(()));
 		}
-	}
-	Ok(())
+		match handle.write(buf).await {
+			Ok(0) => std::ops::ControlFlow::Break(Err(io::Error::new(
+				io::ErrorKind::WriteZero,
+				"failed to write whole buffer",
+			))),
+			Ok(n) => std::ops::ControlFlow::Continue(&buf[n..]),
+			Err(err) if err.kind() == io::ErrorKind::Interrupted => {
+				std::ops::ControlFlow::Continue(buf)
+			},
+			Err(err) => std::ops::ControlFlow::Break(Err(err)),
+		}
+	})
+	.await
 }
 
 pub(crate) fn append_utf8(buf: &mut String, bytes: Vec<u8>) -> io::Result<usize> {

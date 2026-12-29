@@ -145,12 +145,12 @@ fn escape(pattern: &str) -> String {
 	}
 
 	let mut quoted = String::with_capacity(pattern.len());
-	for c in pattern.chars() {
+	pattern.chars().for_each(|c| {
 		if is_meta_character(c) {
 			quoted.push('\\');
 		}
 		quoted.push(c);
-	}
+	});
 	quoted
 }
 
@@ -158,12 +158,18 @@ fn escape(pattern: &str) -> String {
 /// characters), which disables smart-case folding.
 fn has_uppercase_literal(pattern: &str) -> bool {
 	let mut chars = pattern.chars();
-	while let Some(c) = chars.next() {
-		if c == '\\' {
-			chars.next();
-		} else if c.is_uppercase() {
-			return true;
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
+			if c == '\\' {
+				chars.next();
+			} else if c.is_uppercase() {
+				return Some(std::ops::ControlFlow::Break(true));
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -271,7 +277,7 @@ impl Code {
 		// SAFETY: with at least one name, the name table is a valid array of
 		// `name_count * size` bytes, as reported by PCRE2.
 		let table = unsafe { slice::from_raw_parts(self.raw_name_table()?, name_count * size) };
-		for i in 0..name_count {
+		(0..name_count).for_each(|i| {
 			let entry = &table[i * size..(i + 1) * size];
 			// Each entry is two big-endian index bytes, the name, and a NUL.
 			let name = &entry[2..];
@@ -282,7 +288,7 @@ impl Code {
 			let index = (entry[0] as usize) << 8 | (entry[1] as usize);
 			names[index] =
 				Some(String::from_utf8(name[..nulat].to_vec()).expect("valid UTF-8 for capture name"));
-		}
+		});
 		Ok(names)
 	}
 
@@ -673,13 +679,13 @@ impl RegexMatcherBuilder {
 	/// reports a compile error.
 	pub fn build_many<P: AsRef<str>>(&self, patterns: &[P]) -> Result<RegexMatcher, Error> {
 		let mut pats = Vec::with_capacity(patterns.len());
-		for p in patterns {
+		IntoIterator::into_iter(patterns).for_each(|p| {
 			pats.push(if self.fixed_strings {
 				format!("(?:{})", escape(p.as_ref()))
 			} else {
 				format!("(?:{})", p.as_ref())
 			});
-		}
+		});
 		let mut singlepat = if patterns.is_empty() {
 			// A pattern that can never match anything.
 			r"[^\S\s]".to_string()
@@ -729,11 +735,11 @@ impl RegexMatcherBuilder {
 		let capture_names = code.capture_names()?;
 		let capture_count = code.capture_count()?;
 		let mut names = HashMap::new();
-		for (i, name) in capture_names.iter().enumerate() {
+		capture_names.iter().enumerate().for_each(|(i, name)| {
 			if let Some(name) = name {
 				names.insert(name.clone(), i);
 			}
-		}
+		});
 		Ok(RegexMatcher { capture_names: names, capture_count, pool: MatchDataPool::new(code) })
 	}
 

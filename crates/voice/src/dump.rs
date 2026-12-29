@@ -38,12 +38,12 @@ impl SampleTap {
 	/// Queue samples for the consumer. Never blocks or allocates; samples
 	/// that find no free buffer are dropped and counted.
 	pub fn push(&self, samples: &[f32]) {
-		for chunk in samples.chunks(TAP_BUFFER_SAMPLES) {
+		samples.chunks(TAP_BUFFER_SAMPLES).for_each(|chunk| {
 			let Ok(mut buffer) = self.free.try_recv() else {
 				self
 					.dropped
 					.fetch_add(chunk.len() as u64, Ordering::Relaxed);
-				continue;
+				return;
 			};
 			buffer.clear();
 			buffer.extend_from_slice(chunk);
@@ -52,7 +52,7 @@ impl SampleTap {
 					.dropped
 					.fetch_add(chunk.len() as u64, Ordering::Relaxed);
 			}
-		}
+		});
 	}
 }
 
@@ -93,22 +93,23 @@ impl SampleSource {
 	/// Hand every buffer queued right now to `handle`, oldest first; stops
 	/// after one pool's worth so a running producer cannot keep it busy.
 	pub fn drain(&self, mut handle: impl FnMut(&[f32])) {
-		for _ in 0..TAP_BUFFERS {
+		let _ = (0..TAP_BUFFERS).try_for_each(|_| {
 			let Ok(buffer) = self.filled.try_recv() else {
-				return;
+				return std::ops::ControlFlow::Break(());
 			};
 			handle(&buffer);
 			let _ = self.free.try_send(buffer);
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 }
 
 /// A tap and its source. `dropped` counts samples the tap had no room for.
 pub fn sample_channel(dropped: Arc<AtomicU64>) -> (SampleTap, SampleSource) {
 	let (free_tx, free_rx) = flume::bounded(TAP_BUFFERS);
-	for _ in 0..TAP_BUFFERS {
+	(0..TAP_BUFFERS).for_each(|_| {
 		let _ = free_tx.send(Vec::with_capacity(TAP_BUFFER_SAMPLES));
-	}
+	});
 	let (filled_tx, filled_rx) = flume::bounded(TAP_BUFFERS);
 	(SampleTap { free: free_rx, filled: filled_tx, dropped }, SampleSource {
 		filled: filled_rx,
@@ -180,7 +181,10 @@ struct DumpWriter {
 
 impl DumpWriter {
 	fn run(mut self) {
-		while !self.stop.load(Ordering::Acquire) {
+		omp_continuum::unfold(|| {
+			if self.stop.load(Ordering::Acquire) {
+				return Some(());
+			}
 			let mut received = None;
 			let bytes = &mut self.bytes;
 			match self
@@ -193,17 +197,18 @@ impl DumpWriter {
 					}
 				},
 				Err(SampleWait::Timeout) => {},
-				Err(SampleWait::Closed) => break,
+				Err(SampleWait::Closed) => return Some(()),
 			}
-		}
+			None
+		});
 		// Only what was queued at stop: a still-running producer refills
 		// recycled buffers and would keep the drain going forever.
 		let mut pending = Vec::new();
 		self.source.drain(|samples| pending.push(samples.to_vec()));
-		for samples in pending {
+		IntoIterator::into_iter(pending).for_each(|samples| {
 			let len = encode_pcm(&mut self.bytes, &samples);
 			self.append(len);
-		}
+		});
 		if !self.failed {
 			let _ = self
 				.file
@@ -233,10 +238,10 @@ impl DumpWriter {
 /// sample count.
 fn encode_pcm(bytes: &mut Vec<u8>, samples: &[f32]) -> usize {
 	bytes.clear();
-	for &sample in samples {
+	IntoIterator::into_iter(samples).for_each(|&sample| {
 		let pcm = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
 		bytes.extend_from_slice(&pcm.to_le_bytes());
-	}
+	});
 	samples.len()
 }
 

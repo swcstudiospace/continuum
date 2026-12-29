@@ -105,16 +105,16 @@ fn story(item: &Value) -> Option<(String, String)> {
 	if comments.peek().is_some() {
 		out.push_str("---\n\n## Comments\n\n");
 	}
-	for comment in comments {
+	IntoIterator::into_iter(comments).for_each(|comment| {
 		write_comment(&mut out, comment, "");
-		for reply in arr_of(comment, "children")
+		arr_of(comment, "children")
 			.iter()
 			.filter(|c| visible(c))
 			.take(REPLIES)
-		{
-			write_comment(&mut out, reply, "  ");
-		}
-	}
+			.for_each(|reply| {
+				write_comment(&mut out, reply, "  ");
+			});
+	});
 	Some((title, out))
 }
 
@@ -122,9 +122,9 @@ fn write_comment(out: &mut String, comment: &Value, indent: &str) {
 	let author = str_of(comment, "author").unwrap_or("[deleted]");
 	let _ = writeln!(out, "{indent}**{author}** ({})", time(comment));
 	let text = str_of(comment, "text").map_or_default(|html| html_to_markdown(html, None));
-	for line in text.lines() {
+	text.lines().for_each(|line| {
 		let _ = writeln!(out, "{indent}{line}");
-	}
+	});
 	out.push('\n');
 }
 
@@ -153,9 +153,9 @@ fn listing(list: &'static str, title: &'static str, note: &'static str) -> Optio
 			let hits = arr_of(&data, "hits");
 			let mut out = format!("# {title}\n\n");
 			let mut rank = 0;
-			for id in &ids {
+			IntoIterator::into_iter(&ids).for_each(|id| {
 				let Some(hit) = hits.iter().find(|hit| u64_of(hit, "objectID") == Some(*id)) else {
-					continue;
+					return;
 				};
 				rank += 1;
 				let _ = writeln!(out, "{rank}. **{}**", str_of(hit, "title").unwrap_or("(untitled)"));
@@ -173,7 +173,7 @@ fn listing(list: &'static str, title: &'static str, note: &'static str) -> Optio
 					let _ = write!(out, " | {comments} comments");
 				}
 				let _ = write!(out, "\n   https://news.ycombinator.com/item?id={id}\n\n");
-			}
+			});
 			if rank == 0 {
 				return None;
 			}

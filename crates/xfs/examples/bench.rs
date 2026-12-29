@@ -36,29 +36,27 @@ fn parse() -> Args {
 	let root = PathBuf::from(argv.next().expect("root"));
 	let mut args =
 		Args { mode, root, opts: walk::Options::default(), sorted: false, iters: 10, list: false };
-	for arg in argv {
-		match arg.as_str() {
-			"--hidden" => args.opts.hidden = true,
-			"--gitignore" => args.opts.gitignore = true,
-			"--skip-git" => args.opts.skip_git = true,
-			"--skip-nm" => args.opts.skip_node_modules = true,
-			"--detail=min" => args.opts.detail = Detail::Minimal,
-			"--detail=full" => args.opts.detail = Detail::Full,
-			"--cache" => args.opts.cache = true,
-			"--sorted" => args.sorted = true,
-			"--list" => args.list = true,
-			"--order=path" | "--order=unordered" => {},
-			other => {
-				if let Some(n) = other.strip_prefix("--iters=") {
-					args.iters = n.parse().expect("--iters=N");
-				} else if let Some(n) = other.strip_prefix("--workers=") {
-					args.opts.workers = Some(n.parse().expect("--workers=N"));
-				} else {
-					panic!("unknown flag {other}");
-				}
-			},
-		}
-	}
+	IntoIterator::into_iter(argv).for_each(|arg| match arg.as_str() {
+		"--hidden" => args.opts.hidden = true,
+		"--gitignore" => args.opts.gitignore = true,
+		"--skip-git" => args.opts.skip_git = true,
+		"--skip-nm" => args.opts.skip_node_modules = true,
+		"--detail=min" => args.opts.detail = Detail::Minimal,
+		"--detail=full" => args.opts.detail = Detail::Full,
+		"--cache" => args.opts.cache = true,
+		"--sorted" => args.sorted = true,
+		"--list" => args.list = true,
+		"--order=path" | "--order=unordered" => {},
+		other => {
+			if let Some(n) = other.strip_prefix("--iters=") {
+				args.iters = n.parse().expect("--iters=N");
+			} else if let Some(n) = other.strip_prefix("--workers=") {
+				args.opts.workers = Some(n.parse().expect("--workers=N"));
+			} else {
+				panic!("unknown flag {other}");
+			}
+		},
+	});
 	args
 }
 
@@ -96,12 +94,17 @@ async fn parallel(args: &Args, mut list: Option<&mut Vec<String>>) -> usize {
 	.await
 	.expect("walk");
 	let mut files = 0;
-	while let Some(batch) = walked.next().await {
-		files += batch.items.len();
-		if let Some(list) = &mut list {
-			list.extend(batch.items.into_iter().flatten());
-		}
-	}
+	omp_continuum::unfold_async(async || match walked.next().await {
+		Some(batch) => {
+			files += batch.items.len();
+			if let Some(list) = &mut list {
+				list.extend(batch.items.into_iter().flatten());
+			}
+			std::ops::ControlFlow::Continue(())
+		},
+		_ => std::ops::ControlFlow::Break(()),
+	})
+	.await;
 	files
 }
 
@@ -119,16 +122,21 @@ async fn tree(args: &Args, mut list: Option<&mut Vec<String>>) -> usize {
 		.await
 		.expect("tree");
 	let mut files = 0;
-	while let Some(event) = tree.next().await {
-		if let walk::Event::Entry(entry) = event
-			&& entry.file_type == FileType::File
-		{
-			files += 1;
-			if let Some(list) = &mut list {
-				list.push(String::from_utf8_lossy(entry.path).into_owned());
+	omp_continuum::unfold_async(async || match tree.next().await {
+		Some(event) => {
+			if let walk::Event::Entry(entry) = event
+				&& entry.file_type == FileType::File
+			{
+				files += 1;
+				if let Some(list) = &mut list {
+					list.push(String::from_utf8_lossy(entry.path).into_owned());
+				}
 			}
-		}
-	}
+			std::ops::ControlFlow::Continue(())
+		},
+		_ => std::ops::ControlFlow::Break(()),
+	})
+	.await;
 	files
 }
 
@@ -151,18 +159,19 @@ async fn main() {
 		let mut paths = Vec::new();
 		run(&args, Some(&mut paths)).await;
 		paths.sort_unstable();
-		for path in paths {
+		IntoIterator::into_iter(paths).for_each(|path| {
 			println!("{path}");
-		}
+		});
 		return;
 	}
 	let files = run(&args, None).await;
 	let mut timings = Vec::with_capacity(args.iters);
-	for _ in 0..args.iters {
+	omp_continuum::for_each_async(0..args.iters, async |_| {
 		let started = Instant::now();
 		black_box(run(&args, None).await);
 		timings.push(started.elapsed());
-	}
+	})
+	.await;
 	timings.sort_unstable();
 	let ms = |d: Duration| d.as_secs_f64() * 1000.0;
 	println!(

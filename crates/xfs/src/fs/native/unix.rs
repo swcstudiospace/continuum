@@ -82,19 +82,20 @@ pub(super) const fn nanos(sec: i64, nsec: i64) -> i64 {
 #[allow(dead_code, reason = "Linux opens through its own O_NOATIME-aware wrapper")]
 pub(super) fn openat_plain(dir: RawFd, path: *const c_char, flags: c_int) -> io::Result<OwnedFd> {
 	use std::os::fd::FromRawFd;
-	loop {
+	omp_continuum::unfold(|| {
 		// SAFETY: `path` is a NUL-terminated string the caller keeps alive; the
 		// flags never include `O_CREAT`, so no mode argument is read.
 		let fd = unsafe { libc::openat(dir, path, flags) };
 		if fd >= 0 {
 			// SAFETY: `openat` returned a fresh descriptor this call owns.
-			return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
+			return Some(Ok(unsafe { OwnedFd::from_raw_fd(fd) }));
 		}
 		let err = io::Error::last_os_error();
 		if err.kind() != io::ErrorKind::Interrupted {
-			return Err(err);
+			return Some(Err(err));
 		}
-	}
+		None
+	})
 }
 
 pub(crate) fn open_dir(s: &mut Scratch, path: &Path) -> io::Result<Handle> {

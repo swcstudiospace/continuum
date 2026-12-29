@@ -150,13 +150,14 @@ fn utf16_len(text: &str) -> usize {
 fn context_tail(before: &str, units: usize) -> &str {
 	let mut count = 0;
 	let mut start = before.len();
-	for (at, c) in before.char_indices().rev() {
+	let _ = before.char_indices().rev().try_for_each(|(at, c)| {
 		count += c.len_utf16();
 		if count > units {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		start = at;
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if start == 0 {
 		return before;
 	}
@@ -193,9 +194,9 @@ fn context_window(before: &str) -> &str {
 	let mut units = 0;
 	let mut after_space = false;
 	let mut anchor = None;
-	for (at, c) in before.char_indices() {
+	let _ = before.char_indices().try_for_each(|(at, c)| {
 		if units > hi {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		let space = is_js_space(c);
 		if units >= lo && after_space && !space && is_anchor(&before[at..]) {
@@ -203,7 +204,8 @@ fn context_window(before: &str) -> &str {
 		}
 		after_space = space;
 		units += c.len_utf16();
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	anchor.map_or_else(|| context_tail(before, CONTEXT_UNITS), |at| &before[at..])
 }
 
@@ -252,11 +254,15 @@ impl Memory {
 		self.units += utf16_len(prompt) + 2;
 		self.recent.push_back(prompt.to_owned());
 		if self.units > MEMORY_MAX_UNITS {
-			while self.units > MEMORY_UNITS && self.recent.len() > 1 {
+			omp_continuum::unfold(|| {
+				if !(self.units > MEMORY_UNITS && self.recent.len() > 1) {
+					return Some(());
+				}
 				if let Some(old) = self.recent.pop_front() {
 					self.units -= utf16_len(&old) + 2;
 				}
-			}
+				None
+			});
 		}
 		self.dirty = true;
 	}
@@ -264,10 +270,10 @@ impl Memory {
 	/// The window, each prompt followed by a blank line.
 	fn text(&self) -> String {
 		let mut text = String::with_capacity(self.units * 2);
-		for prompt in &self.recent {
+		IntoIterator::into_iter(&self.recent).for_each(|prompt| {
 			text.push_str(prompt);
 			text.push_str("\n\n");
-		}
+		});
 		text
 	}
 }
@@ -345,9 +351,9 @@ impl SmolLm {
 					"unknown smollm state version {}",
 					state.version
 				);
-				for prompt in state.recent {
+				IntoIterator::into_iter(state.recent).for_each(|prompt| {
 					memory.remember(&prompt);
-				}
+				});
 			},
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
 			Err(error) => return Err(error).context("read smollm memory.json"),

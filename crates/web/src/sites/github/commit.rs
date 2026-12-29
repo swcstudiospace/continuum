@@ -53,9 +53,9 @@ pub(super) fn read(context: &Context, repo: Repo<'_>, reference: &str) -> Option
 			.filter_map(|v| str_of(v, "sha"));
 		if let Some(first) = parents.next() {
 			let _ = write!(md, "Parents: {}", short(first, 12));
-			for parent in parents {
+			IntoIterator::into_iter(parents).for_each(|parent| {
 				let _ = write!(md, ", {}", short(parent, 12));
-			}
+			});
 			md.push('\n');
 		}
 		let body = body.trim();
@@ -64,7 +64,7 @@ pub(super) fn read(context: &Context, repo: Repo<'_>, reference: &str) -> Option
 		}
 		if !files.is_empty() {
 			let _ = write!(md, "\n---\n\n## Files ({})\n\n", files.len());
-			for file in files {
+			files.iter().try_for_each(|file| -> Option<()> {
 				md.push_str("### ");
 				if let Some(previous) = str_of(file, "previous_filename") {
 					let _ = write!(md, "{previous} → ");
@@ -82,7 +82,8 @@ pub(super) fn read(context: &Context, repo: Repo<'_>, reference: &str) -> Option
 				} else {
 					md.push_str("*No textual diff (binary or too large).*\n\n");
 				}
-			}
+				Some(())
+			})?;
 		}
 		api_done(md, "github-commit").finish()
 	})

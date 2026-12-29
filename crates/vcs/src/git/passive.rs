@@ -112,9 +112,9 @@ impl GitRepo {
 			.filter(|(section, _)| lfs_extension || section.meta().source.kind() == Kind::Repository)
 			.map(|(_, id)| id)
 			.collect();
-		for id in untrusted {
+		IntoIterator::into_iter(untrusted).for_each(|id| {
 			config.remove_section_by_id(id);
-		}
+		});
 		config
 			.commit()
 			.map_err(|err| Error::backend("git open", err))?;
@@ -167,18 +167,18 @@ impl Walk {
 		// Git never folds a submodule into a sparse directory entry, but a
 		// crafted index can.
 		let mut complete = !index.is_sparse();
-		for entry in index.entries() {
+		IntoIterator::into_iter(index.entries()).try_for_each(|entry| -> Result<()> {
 			if entry.mode != gix::index::entry::Mode::COMMIT {
-				continue;
+				return Ok(());
 			}
 			let Ok(path) = gix::path::from_bstr(entry.path(&index)) else {
 				complete = false;
-				continue;
+				return Ok(());
 			};
 			let path = repo.root().join(path);
 			// Not checked out: status does not enter it.
 			if path.join(".git").symlink_metadata().is_err() {
-				continue;
+				return Ok(());
 			}
 			complete &= match GitRepo::discover(&path) {
 				Ok(Some(submodule))
@@ -188,7 +188,8 @@ impl Walk {
 				},
 				_ => false,
 			};
-		}
+			Ok(())
+		})?;
 		Ok(complete)
 	}
 }
@@ -198,37 +199,42 @@ impl CheckoutConfig {
 	fn parse(listing: &str) -> Self {
 		let mut config = Self::default();
 		let mut fields = listing.split('\0');
-		while let (Some(scope), Some(entry)) = (fields.next(), fields.next()) {
-			let from_repository = !matches!(scope, "system" | "global" | "command");
-			let (key, value) = entry
-				.split_once('\n')
-				.map_or((entry, None), |(key, value)| (key, Some(value)));
-			if key == "core.fsmonitor" {
-				// Anything but the switch for git's own daemon. Releases before
-				// 2.36 run even the other boolean words as commands. The value may
-				// be relative (`.git/hooks/…`), so a hook from the user's config is
-				// the repository's program too.
-				config.fsmonitor_hook |= value.is_some_and(|value| !value.eq_ignore_ascii_case("true"));
-			} else if key == "core.worktree" {
-				config.worktree = value.map(str::to_owned);
-			} else if key.starts_with("lfs.") {
-				config.lfs_extension |= from_repository;
-			} else if let Some((driver, setting)) = key
-				.strip_prefix("filter.")
-				.and_then(|key| key.rsplit_once('.'))
-				&& matches!(setting, "clean" | "process" | "required")
-			{
-				let filter = config
-					.filters
-					.entry((driver.to_owned(), setting.to_owned()))
-					.or_default();
-				if from_repository {
-					filter.from_repository = true;
-				} else {
-					filter.trusted = Some(value.map_or_default(|value| format!("={value}")));
+		omp_continuum::unfold(|| match (fields.next(), fields.next()) {
+			(Some(scope), Some(entry)) => {
+				let from_repository = !matches!(scope, "system" | "global" | "command");
+				let (key, value) = entry
+					.split_once('\n')
+					.map_or((entry, None), |(key, value)| (key, Some(value)));
+				if key == "core.fsmonitor" {
+					// Anything but the switch for git's own daemon. Releases before
+					// 2.36 run even the other boolean words as commands. The value
+					// may be relative (`.git/hooks/…`), so a hook from the user's
+					// config is the repository's program too.
+					config.fsmonitor_hook |=
+						value.is_some_and(|value| !value.eq_ignore_ascii_case("true"));
+				} else if key == "core.worktree" {
+					config.worktree = value.map(str::to_owned);
+				} else if key.starts_with("lfs.") {
+					config.lfs_extension |= from_repository;
+				} else if let Some((driver, setting)) = key
+					.strip_prefix("filter.")
+					.and_then(|key| key.rsplit_once('.'))
+					&& matches!(setting, "clean" | "process" | "required")
+				{
+					let filter = config
+						.filters
+						.entry((driver.to_owned(), setting.to_owned()))
+						.or_default();
+					if from_repository {
+						filter.from_repository = true;
+					} else {
+						filter.trusted = Some(value.map_or_default(|value| format!("={value}")));
+					}
 				}
-			}
-		}
+				None
+			},
+			_ => Some(()),
+		});
 		config
 	}
 
@@ -255,25 +261,31 @@ fn shared_overrides(configs: &[CheckoutConfig]) -> Option<Vec<String>> {
 		.filter(|(_, filter)| lfs_extension || filter.from_repository)
 		.map(|(key, _)| key)
 		.collect();
-	for key in overridden {
-		let (driver, setting) = key;
-		// `-c` ends the key at the first `=`, and a name that is not UTF-8 was
-		// not captured intact: the override would miss the driver.
-		if driver.contains(['=', char::REPLACEMENT_CHARACTER]) {
-			return None;
-		}
-		let trusted = if lfs_extension {
-			None
-		} else {
-			let mut values = configs.iter().map(|config| config.trusted(key));
-			let first = values.next()?;
-			if !values.all(|value| value == first) {
-				return None;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(overridden),
+		|key| -> Option<std::ops::ControlFlow<_>> {
+			let (driver, setting) = key;
+			// `-c` ends the key at the first `=`, and a name that is not UTF-8 was
+			// not captured intact: the override would miss the driver.
+			if driver.contains(['=', char::REPLACEMENT_CHARACTER]) {
+				return Some(std::ops::ControlFlow::Break(None));
 			}
-			first
-		};
-		let off = if setting == "required" { "=false" } else { "=" };
-		out.push(format!("filter.{driver}.{setting}{}", trusted.unwrap_or(off)));
+			let trusted = if lfs_extension {
+				None
+			} else {
+				let mut values = configs.iter().map(|config| config.trusted(key));
+				let first = values.next()?;
+				if !values.all(|value| value == first) {
+					return Some(std::ops::ControlFlow::Break(None));
+				}
+				first
+			};
+			let off = if setting == "required" { "=false" } else { "=" };
+			out.push(format!("filter.{driver}.{setting}{}", trusted.unwrap_or(off)));
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Some(out)
 }

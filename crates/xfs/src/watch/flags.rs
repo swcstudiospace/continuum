@@ -170,12 +170,15 @@ impl fmt::Debug for Flags {
 		if self.is_empty() {
 			return f.write_str("NoOp");
 		}
-		for (index, name) in self.names().enumerate() {
-			if index > 0 {
-				f.write_str("|")?;
-			}
-			f.write_str(name)?;
-		}
+		IntoIterator::into_iter(self.names().enumerate()).try_for_each(
+			|(index, name)| -> Result<(), std::fmt::Error> {
+				if index > 0 {
+					f.write_str("|")?;
+				}
+				f.write_str(name)?;
+				Ok(())
+			},
+		)?;
 		Ok(())
 	}
 }

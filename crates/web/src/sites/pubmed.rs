@@ -59,13 +59,10 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 							notes.push("Fetched via NCBI E-utilities".to_owned());
 						}
 						let abstract_text = abstract_text.as_deref().filter(|text| !text.is_empty());
-						let mut done =
+						let done =
 							Done::new(article_markdown(&pmid, &article, abstract_text, &mesh), METHOD)
 								.title(title);
-						for note in notes {
-							done = done.note(note);
-						}
-						done.finish()
+						notes.into_iter().fold(done, Done::note).finish()
 					})
 				}),
 			)
@@ -141,9 +138,9 @@ fn article_markdown(
 
 	if !mesh.is_empty() {
 		md.push_str("\n## MeSH Terms\n\n");
-		for term in mesh {
+		IntoIterator::into_iter(mesh).for_each(|term| {
 			let _ = writeln!(md, "- {term}");
-		}
+		});
 	}
 	md
 }
@@ -152,13 +149,13 @@ fn article_markdown(
 fn ids(article: &Value) -> (Option<String>, Option<String>) {
 	let mut doi = None;
 	let mut pmcid = None;
-	for id in arr_of(article, "articleids") {
+	IntoIterator::into_iter(arr_of(article, "articleids")).for_each(|id| {
 		match str_of(id, "idtype") {
 			Some("doi") => doi = str_of(id, "value").map(str::to_owned),
 			Some("pmc") => pmcid = str_of(id, "value").map(str::to_owned),
 			_ => {},
 		}
-	}
+	});
 	if doi.is_none() {
 		doi = str_of(article, "elocationid").map(str::to_owned);
 	}

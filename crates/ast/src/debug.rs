@@ -40,12 +40,13 @@ fn dump_cursor(cursor: &mut TreeCursor<'_>, named_only: bool, depth: usize, out:
 	let (start, end) = (node.start_position(), node.end_position());
 	let _ = writeln!(out, " ({},{})-({},{})", start.row, start.column, end.row, end.column);
 	if cursor.goto_first_child() {
-		loop {
+		omp_continuum::unfold(|| {
 			dump_cursor(cursor, named_only, depth + 1, out);
 			if !cursor.goto_next_sibling() {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		cursor.goto_parent();
 	}
 }
@@ -60,11 +61,16 @@ pub fn dump_pattern(pattern: &str, lang: SupportLang) -> String {
 	let processed = lang.pre_process_pattern(pattern);
 	let root = lang.ast_grep(&*processed);
 	let mut node = root.root().get_inner_node();
-	while node.child_count() == 1
-		&& let Some(child) = node.child(0)
-	{
-		node = child;
-	}
+	omp_continuum::unfold(|| {
+		if node.child_count() == 1
+			&& let Some(child) = node.child(0)
+		{
+			node = child;
+			None
+		} else {
+			Some(())
+		}
+	});
 	let source = processed.as_bytes();
 	let mut out = String::new();
 	dump_pattern_node(node, source, lang, 0, &mut out);
@@ -108,9 +114,9 @@ fn dump_pattern_node(
 		},
 	}
 	let mut cursor = node.walk();
-	for child in node.children(&mut cursor) {
+	IntoIterator::into_iter(node.children(&mut cursor)).for_each(|child| {
 		dump_pattern_node(child, source, lang, depth + 1, out);
-	}
+	});
 }
 
 #[cfg(test)]

@@ -78,40 +78,40 @@ fn streaming_diff(
 	}
 	let mut rows = Vec::new();
 	let mut first = None;
-	for group in resolved.chunk_by(|a, b| a.line_num() == b.line_num()) {
-		let mut deletes = Vec::new();
-		let mut inserts = Vec::new();
-		let mut insert_base = None;
-		for edit in group {
-			match edit {
+	IntoIterator::into_iter(resolved.chunk_by(|a, b| a.line_num() == b.line_num())).for_each(
+		|group| {
+			let mut deletes = Vec::new();
+			let mut inserts = Vec::new();
+			let mut insert_base = None;
+			IntoIterator::into_iter(group).for_each(|edit| match edit {
 				Edit::Delete { anchor, .. } => deletes.push(anchor.line),
 				Edit::Insert { cursor, text, .. } => {
 					insert_base.get_or_insert_with(|| cursor_line(*cursor, file_lines.len()));
 					inserts.push(text.as_str());
 				},
 				Edit::Cut { .. } | Edit::Paste { .. } | Edit::Block { .. } => {},
-			}
-		}
-		deletes.sort_unstable();
-		for line in &deletes {
-			first.get_or_insert(*line);
-			let content = usize::try_from(*line)
-				.ok()
-				.and_then(|value| value.checked_sub(1))
-				.and_then(|value| file_lines.get(value))
-				.copied()
-				.unwrap_or("");
-			rows.push(format!("-{line}|{content}"));
-		}
-		let mut line = insert_base
-			.or_else(|| deletes.first().copied())
-			.unwrap_or(1);
-		for text in inserts {
-			first.get_or_insert(line);
-			rows.push(format!("+{line}|{text}"));
-			line = line.saturating_add(1);
-		}
-	}
+			});
+			deletes.sort_unstable();
+			IntoIterator::into_iter(&deletes).for_each(|line| {
+				first.get_or_insert(*line);
+				let content = usize::try_from(*line)
+					.ok()
+					.and_then(|value| value.checked_sub(1))
+					.and_then(|value| file_lines.get(value))
+					.copied()
+					.unwrap_or("");
+				rows.push(format!("-{line}|{content}"));
+			});
+			let mut line = insert_base
+				.or_else(|| deletes.first().copied())
+				.unwrap_or(1);
+			IntoIterator::into_iter(inserts).for_each(|text| {
+				first.get_or_insert(line);
+				rows.push(format!("+{line}|{text}"));
+				line = line.saturating_add(1);
+			});
+		},
+	);
 	if rows.is_empty() {
 		Err(format!("No changes would be made to {}.", section.path))
 	} else {
@@ -239,13 +239,18 @@ pub fn preview_patch(
 	let count = patch.sections.len() - usize::from(trailing_incomplete);
 	let mut clipboard = store.start_clipboard_batch();
 	let mut previews = Vec::new();
-	for (index, section) in patch.sections.iter().take(count).enumerate() {
-		let preview = preview_section(section, streaming, files, store, &mut clipboard);
-		if preview.error.is_some() && (streaming || count > 1) && index + 1 == count {
-			continue;
-		}
-		previews.push(preview);
-	}
+	patch
+		.sections
+		.iter()
+		.take(count)
+		.enumerate()
+		.for_each(|(index, section)| {
+			let preview = preview_section(section, streaming, files, store, &mut clipboard);
+			if preview.error.is_some() && (streaming || count > 1) && index + 1 == count {
+				return;
+			}
+			previews.push(preview);
+		});
 	previews
 }
 

@@ -189,19 +189,17 @@ impl PatchSection {
 	/// Collect concrete anchor lines in ascending order without duplicates.
 	pub fn collect_anchor_lines(&self) -> Result<Vec<u32>, EditError> {
 		let mut lines = Vec::new();
-		for edit in self.edits()? {
-			match edit {
-				Edit::Delete { anchor, .. } | Edit::Block { anchor, .. } => lines.push(anchor.line),
-				Edit::Cut { range, .. } | Edit::Paste { at: PasteTarget::Span { range }, .. } => {
-					lines.extend(range.start.line..=range.end.line);
-				},
-				Edit::Paste { at: PasteTarget::Gap { cursor }, .. } | Edit::Insert { cursor, .. } => {
-					if let Cursor::BeforeAnchor(anchor) | Cursor::AfterAnchor(anchor) = cursor {
-						lines.push(anchor.line);
-					}
-				},
-			}
-		}
+		IntoIterator::into_iter(self.edits()?).for_each(|edit| match edit {
+			Edit::Delete { anchor, .. } | Edit::Block { anchor, .. } => lines.push(anchor.line),
+			Edit::Cut { range, .. } | Edit::Paste { at: PasteTarget::Span { range }, .. } => {
+				lines.extend(range.start.line..=range.end.line);
+			},
+			Edit::Paste { at: PasteTarget::Gap { cursor }, .. } | Edit::Insert { cursor, .. } => {
+				if let Cursor::BeforeAnchor(anchor) | Cursor::AfterAnchor(anchor) = cursor {
+					lines.push(anchor.line);
+				}
+			},
+		});
 		lines.sort_unstable();
 		lines.dedup();
 		Ok(lines)
@@ -305,15 +303,13 @@ fn normalize_hashline_path(raw: &str, cwd: Option<&Path>) -> String {
 fn lexical_normalize(path: &Path) -> PathBuf {
 	use std::path::Component;
 	let mut normalized = PathBuf::new();
-	for component in path.components() {
-		match component {
-			Component::CurDir => {},
-			Component::ParentDir => {
-				normalized.pop();
-			},
-			other => normalized.push(other.as_os_str()),
-		}
-	}
+	IntoIterator::into_iter(path.components()).for_each(|component| match component {
+		Component::CurDir => {},
+		Component::ParentDir => {
+			normalized.pop();
+		},
+		other => normalized.push(other.as_os_str()),
+	});
 	normalized
 }
 
@@ -388,35 +384,41 @@ fn recover_header(line: &str, cwd: Option<&Path>) -> Option<RawSection> {
 /// the tokenizer to classify.
 fn unbracket_envelope_markers(line: &str) -> &str {
 	let mut rest = line;
-	loop {
+	omp_continuum::unfold(|| {
 		let Some(inner) = rest.strip_prefix('[').map(str::trim_start) else {
-			return rest;
+			return Some(rest);
 		};
 		let Some(marker) = ENVELOPE_MARKERS
 			.iter()
 			.find(|marker| inner.starts_with(**marker))
 		else {
-			return rest;
+			return Some(rest);
 		};
 		let tail = inner[marker.len()..].trim_start();
 		let tail = tail.strip_prefix(']').unwrap_or(tail).trim_start();
 		if tail.is_empty() {
-			return marker;
+			return Some(*marker);
 		}
 		rest = tail;
-	}
+		None
+	})
 }
 
 fn strip_leading_blanks(input: &str) -> String {
 	let input = input.strip_prefix('\u{feff}').unwrap_or(input);
 	let tokenizer = Tokenizer::new();
 	let mut lines: Vec<&str> = input.split('\n').collect();
-	while lines.first().is_some_and(|line| {
-		let clean = unbracket_envelope_markers(line.trim_end_matches('\r'));
-		clean.trim().is_empty() || matches!(tokenizer.tokenize(clean, 0), Token::EnvelopeBegin { .. })
-	}) {
+	omp_continuum::unfold(|| {
+		if !(lines.first().is_some_and(|line| {
+			let clean = unbracket_envelope_markers(line.trim_end_matches('\r'));
+			clean.trim().is_empty()
+				|| matches!(tokenizer.tokenize(clean, 0), Token::EnvelopeBegin { .. })
+		})) {
+			return Some(());
+		}
 		lines.remove(0);
-	}
+		None
+	});
 	lines.join("\n")
 }
 
@@ -450,31 +452,43 @@ fn split_raw_sections(
 	let mut sections = Vec::new();
 	let mut current: Option<RawSection> = None;
 	let mut body = Vec::new();
-	for line in lines {
-		let clean = unbracket_envelope_markers(line.trim_end());
-		match tokenizer.tokenize(clean, 0) {
-			Token::EnvelopeEnd { .. } | Token::Abort { .. } => break,
-			Token::EnvelopeBegin { .. } => continue,
-			_ => {},
-		}
-		if clean.starts_with('[')
-			&& let Some(header) = parse_header_line(clean, options.cwd)?
-		{
-			flush_section(&mut sections, &mut current, &mut body);
-			current = Some(header);
-			continue;
-		}
-		body.push(line.to_string());
-	}
+	let _ = omp_continuum::try_each(
+		IntoIterator::into_iter(lines),
+		|line| -> Result<std::ops::ControlFlow<_>, EditError> {
+			let clean = unbracket_envelope_markers(line.trim_end());
+			match tokenizer.tokenize(clean, 0) {
+				Token::EnvelopeEnd { .. } | Token::Abort { .. } => {
+					return Ok(std::ops::ControlFlow::Break(()));
+				},
+				Token::EnvelopeBegin { .. } => return Ok(std::ops::ControlFlow::Continue(())),
+				_ => {},
+			}
+			if clean.starts_with('[')
+				&& let Some(header) = parse_header_line(clean, options.cwd)?
+			{
+				flush_section(&mut sections, &mut current, &mut body);
+				current = Some(header);
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			body.push(line.to_string());
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)?;
 	flush_section(&mut sections, &mut current, &mut body);
 	Ok(sections)
 }
 fn normalize_fallback(input: &str, options: &SplitOptions<'_>) -> Result<String, EditError> {
 	let stripped = input.strip_prefix('\u{feff}').unwrap_or(input);
-	for line in stripped.lines() {
-		if parse_header_line(line, options.cwd)?.is_some() {
-			return Ok(input.to_string());
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		stripped.lines(),
+		|line| -> Result<std::ops::ControlFlow<_>, EditError> {
+			if parse_header_line(line, options.cwd)?.is_some() {
+				return Ok(std::ops::ControlFlow::Break(Ok(input.to_string())));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	let Some(path) = options.path else {
 		return Ok(input.to_string());
@@ -507,44 +521,48 @@ fn merge_same_path_sections(sections: Vec<RawSection>) -> Result<Vec<RawSection>
 	let mut result: Vec<RawSection> = Vec::new();
 	let mut positions = HashMap::<String, usize>::new();
 	let mut previous: Option<String> = None;
-	for section in sections {
-		if let Some(&index) = positions.get(&section.path) {
-			let existing = &mut result[index];
-			if let (Some(first), Some(second)) = (&existing.file_hash, &section.file_hash)
-				&& first != second
-			{
-				return Err(EditError::parse(format!(
-					"Conflicting hashline snapshot tags for {}: #{first} and #{second}. Re-read the \
-					 file and retry with one current header.",
-					section.path
-				)));
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(sections).try_for_each(|section| {
+			if let Some(&index) = positions.get(&section.path) {
+				let existing = &mut result[index];
+				if let (Some(first), Some(second)) = (&existing.file_hash, &section.file_hash)
+					&& first != second
+				{
+					return std::ops::ControlFlow::Break(Err(EditError::parse(format!(
+						"Conflicting hashline snapshot tags for {}: #{first} and #{second}. Re-read the \
+						 file and retry with one current header.",
+						section.path
+					))));
+				}
+				if existing.file_hash.is_none() {
+					existing.file_hash = section.file_hash;
+				}
+				// A placeholder never borrows another header's tag: the merged
+				// section stays untagged, so it gets the current-tag reply.
+				if section.placeholder || existing.placeholder {
+					existing.placeholder = true;
+					existing.file_hash = None;
+				}
+				if previous.as_deref() != Some(&section.path) {
+					existing.interleaved = true;
+				}
+				// Merging drops this section's header; the boundary keeps the
+				// parser from reading its rows as the previous hunk's body.
+				let boundary = existing.diff.matches('\n').count() + 2;
+				existing
+					.boundaries
+					.push(u32::try_from(boundary).unwrap_or(u32::MAX));
+				existing.diff.push('\n');
+				existing.diff.push_str(&section.diff);
+				previous = Some(section.path);
+				return std::ops::ControlFlow::Continue(());
 			}
-			if existing.file_hash.is_none() {
-				existing.file_hash = section.file_hash;
-			}
-			// A placeholder never borrows another header's tag: the merged
-			// section stays untagged, so it gets the current-tag reply.
-			if section.placeholder || existing.placeholder {
-				existing.placeholder = true;
-				existing.file_hash = None;
-			}
-			if previous.as_deref() != Some(&section.path) {
-				existing.interleaved = true;
-			}
-			// Merging drops this section's header; the boundary keeps the
-			// parser from reading its rows as the previous hunk's body.
-			let boundary = existing.diff.matches('\n').count() + 2;
-			existing
-				.boundaries
-				.push(u32::try_from(boundary).unwrap_or(u32::MAX));
-			existing.diff.push('\n');
-			existing.diff.push_str(&section.diff);
-			previous = Some(section.path);
-			continue;
-		}
-		positions.insert(section.path.clone(), result.len());
-		previous = Some(section.path.clone());
-		result.push(section);
+			positions.insert(section.path.clone(), result.len());
+			previous = Some(section.path.clone());
+			result.push(section);
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(result)
 }

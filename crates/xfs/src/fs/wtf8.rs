@@ -5,20 +5,18 @@
 
 /// Appends UTF-16 `src` to `dst` as WTF-8.
 pub(crate) fn push_wtf8(dst: &mut Vec<u8>, src: impl IntoIterator<Item = u16>) {
-	for unit in char::decode_utf16(src) {
-		match unit {
-			Ok(c) if c.is_ascii() => dst.push(c as u8),
-			Ok(c) => dst.extend_from_slice(c.encode_utf8(&mut [0; char::MAX_LEN_UTF8]).as_bytes()),
-			Err(err) => {
-				let c = err.unpaired_surrogate();
-				dst.extend_from_slice(&[
-					0xe0 | (c >> 12) as u8,
-					0x80 | ((c >> 6) & 0x3f) as u8,
-					0x80 | (c & 0x3f) as u8,
-				]);
-			},
-		}
-	}
+	IntoIterator::into_iter(char::decode_utf16(src)).for_each(|unit| match unit {
+		Ok(c) if c.is_ascii() => dst.push(c as u8),
+		Ok(c) => dst.extend_from_slice(c.encode_utf8(&mut [0; char::MAX_LEN_UTF8]).as_bytes()),
+		Err(err) => {
+			let c = err.unpaired_surrogate();
+			dst.extend_from_slice(&[
+				0xe0 | (c >> 12) as u8,
+				0x80 | ((c >> 6) & 0x3f) as u8,
+				0x80 | (c & 0x3f) as u8,
+			]);
+		},
+	});
 }
 
 /// Appends WTF-8 `src` to `dst` as UTF-16, mapping `/` to `\` so
@@ -27,7 +25,10 @@ pub(crate) fn push_wtf8(dst: &mut Vec<u8>, src: impl IntoIterator<Item = u16>) {
 pub(crate) fn push_wide(dst: &mut Vec<u16>, src: &[u8]) {
 	const REPLACEMENT: u16 = 0xfffd;
 	let mut i = 0;
-	while i < src.len() {
+	omp_continuum::unfold(|| {
+		if !(i < src.len()) {
+			return Some(());
+		}
 		let b = src[i];
 		if b < 0x80 {
 			dst.push(if b == b'/' {
@@ -36,7 +37,7 @@ pub(crate) fn push_wide(dst: &mut Vec<u16>, src: &[u8]) {
 				u16::from(b)
 			});
 			i += 1;
-			continue;
+			return None;
 		}
 		let (len, init) = match b {
 			0xc0..=0xdf => (2, b & 0x1f),
@@ -48,7 +49,7 @@ pub(crate) fn push_wide(dst: &mut Vec<u16>, src: &[u8]) {
 		if len == 0 || !tail.is_some_and(|tail| tail.iter().all(|&c| c & 0xc0 == 0x80)) {
 			dst.push(REPLACEMENT);
 			i += 1;
-			continue;
+			return None;
 		}
 		let cp = tail
 			.unwrap_or_default()
@@ -64,7 +65,8 @@ pub(crate) fn push_wide(dst: &mut Vec<u16>, src: &[u8]) {
 			},
 			_ => dst.push(REPLACEMENT),
 		}
-	}
+		None
+	});
 }
 
 #[cfg(test)]
