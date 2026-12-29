@@ -21,6 +21,7 @@
 
 ### Changed
 
+- `--license` and SARIF exports name Continuum instead of Omp.
 - `continuum update` and the startup update notice no longer check upstream releases; update a source checkout with `git pull && bun setup`.
 
 - The harness is now Continuum throughout: help, errors, prompts and tips use the name and `continuum` commands.

@@ -1,10 +1,10 @@
-PI-NATIVES THIRD-PARTY NOTICES
-==============================
+Continuum NATIVES THIRD-PARTY NOTICES
+=====================================
 
-Third-party code, data, and fonts compiled into the pi_natives Node-API addon:
-the @oh-my-pi/pi-natives package, its per-platform @oh-my-pi/pi-natives-*
-packages, and the copy embedded in the omp executable. Each license below
-governs only the material it names.
+Third-party code, data, and fonts compiled into the continuum_natives Node-API
+addon: the @swcstudio/continuum-natives package, its per-platform
+@swcstudio/continuum-natives-* packages, and the copy embedded in the continuum
+executable. Each license below governs only the material it names.
 
 VENDORED SOURCE AND DATA
 ========================
