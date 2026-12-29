@@ -24,6 +24,7 @@ import { getModelMatchPreferences, resolveModelRoleValue } from "../config/model
 import type { Settings } from "../config/settings";
 import speechRewritePrompt from "../prompts/system/speech-rewrite.md" with { type: "text" };
 import { journalCompletion, type ModelUsageLedger } from "../session/model-usage-journal";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const SYSTEM_PROMPT = prompt.render(speechRewritePrompt);
 // Rewrite budget: a paragraph in, a spoken paragraph (usually shorter) out.
@@ -165,12 +166,17 @@ export class BlockAccumulator {
 	push(delta: string): string[] {
 		const out: string[] = [];
 		let text = this.#partial + delta;
-		for (;;) {
-			const nl = text.indexOf("\n");
-			if (nl === -1) break;
-			const line = text.slice(0, nl);
-			text = text.slice(nl + 1);
-			this.#consumeLine(line, out);
+		{
+			const spin = (budget: number): Break | undefined => {
+				const nl = text.indexOf("\n");
+				if (nl === -1) return BREAK;
+				const line = text.slice(0, nl);
+				text = text.slice(nl + 1);
+				this.#consumeLine(line, out);
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		this.#partial = text;
 		return out;

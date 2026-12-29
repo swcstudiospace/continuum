@@ -47,6 +47,7 @@ import {
 
 import { pingJudgmentDaemon } from "../daemon/modules/judgment";
 import { initializeJudgmentCache } from "./cache-schema";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const NO_LOCK_WAIT = "PRAGMA busy_timeout = 0";
 let maintenancePinged = false;
@@ -194,10 +195,10 @@ export class JudgmentCache {
 				const state = this.#state.get(stateId);
 				const modelId = state && this.#models.find(model);
 				if (!state || modelId == null) return;
-				for (const name in questions) {
+				each(forInKeys(questions), name => {
 					const row = answer.get(state.id, modelId, ...questionKey(name, questions[name]));
 					if (row) answers[name] = JSON.parse(row.answer);
-				}
+				});
 			},
 		);
 		this.#insertState = db.prepare(
@@ -271,7 +272,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
 						this.#insertState.get(cached.stateId, Bun.zstdCompressSync(cached.state, { level: 3 }), now)!;
 					const modelId = this.#models.intern(model);
 					const results: number[] = [];
-					for (const name in questions) {
+					each(forInKeys(questions), name => {
 						const row = this.#upsertAnswer.get(
 							state.id,
 							modelId,
@@ -280,7 +281,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
 							now,
 						);
 						if (row) results.push(row.id);
-					}
+					});
 					this.#insertUsage.run(
 						state.id,
 						JSON.stringify(results),

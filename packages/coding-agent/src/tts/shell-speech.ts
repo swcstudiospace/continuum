@@ -43,6 +43,8 @@ import { type VocalizerPlayer, vocalizer } from "./vocalizer";
 import { decodeWav } from "./wav";
 
 import { cfgSpeechEnabled, cfgTtsLocalSpeed, cfgTtsLocalVoice } from "./settings";
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { type Returned, each, firstAsync, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Words per minute `say` speaks at when given no `-r`; a rate scales against it. */
 const SAY_DEFAULT_RATE = 175;
@@ -146,14 +148,14 @@ export class ShellSpeechHost {
 		const sessionProvider = this.#session.getSessionProvider?.();
 		const backends: SpeechBackend[] = [];
 		if (modelRegistry) {
-			for (const { model } of resolveSpeechCandidates(settings, modelRegistry, false)) {
-				if (offline && model.provider !== sessionProvider) continue;
+			each(resolveSpeechCandidates(settings, modelRegistry, false), ({ model }) => {
+				if (offline && model.provider !== sessionProvider) return;
 				if (model.api === "local-inference") {
 					if (isTtsLocalModelKey(model.id)) backends.push({ kind: "local", modelKey: model.id });
 				} else if (isSpeechApi(model.api) && speechModelSupportsFormat(model, "wav")) {
 					backends.push({ kind: "cloud", model, registry: modelRegistry });
 				}
-			}
+			});
 		}
 		// Like the vocalizer: the bundled local model when the role resolves nothing.
 		if (backends.length === 0 && (!offline || sessionProvider === "local")) {
@@ -177,25 +179,31 @@ export class ShellSpeechHost {
 		if (id !== undefined) this.#speaking.set(id, abort);
 		try {
 			const failures: string[] = [];
-			for (const backend of backends) {
-				let chunks: AsyncIterable<PcmChunk>;
-				if (backend.kind === "local") {
-					chunks = this.#synthesizeLocal(backend.modelKey, request, abort.signal);
-				} else {
-					try {
-						chunks = await this.#synthesizeCloud(backend.model, backend.registry, request, abort.signal);
-					} catch (error) {
-						if (abort.signal.aborted) throw error;
-						if (error instanceof MissingApiKeyError || error instanceof ProviderHttpError) {
-							failures.push(`${backend.model.provider}/${backend.model.id}: ${error.message}`);
-							continue;
+			{
+				const walked = await firstAsync(
+					backends,
+					async (backend): Promise<Returned<ShellSpeechResponse> | undefined> => {
+						let chunks: AsyncIterable<PcmChunk>;
+						if (backend.kind === "local") {
+							chunks = this.#synthesizeLocal(backend.modelKey, request, abort.signal);
+						} else {
+							try {
+								chunks = await this.#synthesizeCloud(backend.model, backend.registry, request, abort.signal);
+							} catch (error) {
+								if (abort.signal.aborted) throw error;
+								if (error instanceof MissingApiKeyError || error instanceof ProviderHttpError) {
+									failures.push(`${backend.model.provider}/${backend.model.id}: ${error.message}`);
+									return;
+								}
+								throw error;
+							}
 						}
-						throw error;
-					}
-				}
-				if (request.capture === true) return await this.#capture(chunks);
-				await this.#play(chunks, abort.signal);
-				return { configured: true };
+						if (request.capture === true) return returning(await this.#capture(chunks));
+						await this.#play(chunks, abort.signal);
+						return returning({ configured: true });
+					},
+				);
+				if (walked) return walked.value;
 			}
 			throw new Error(`Speech synthesis failed for every candidate: ${failures.join("; ")}`);
 		} finally {
@@ -222,16 +230,26 @@ export class ShellSpeechHost {
 				? resolveTtsSpeed(request.rate / SAY_DEFAULT_RATE)
 				: cfgTtsLocalSpeed.get(settings);
 		const stream = this.#services.synthesizeStream(modelKey, { voice, speed, signal });
-		for (const segment of segments) stream.push(segment);
+		each(segments, segment => {
+			stream.push(segment);
+		});
 		stream.end();
 		let synthesized = false;
-		for await (const chunk of stream.chunks) {
-			synthesized = true;
-			yield chunk;
-		}
-		if (!synthesized && !signal.aborted) {
-			throw new Error(`Local TTS model "${modelKey}" produced no audio`);
-		}
+		const chunks = stream.chunks[Symbol.asyncIterator]();
+		yield* generateAsync<PcmChunk>(
+			async () => {
+				const next = await chunks.next();
+				if (!next.done) {
+					synthesized = true;
+					return emit(next.value);
+				}
+				if (!synthesized && !signal.aborted) {
+					throw new Error(`Local TTS model "${modelKey}" produced no audio`);
+				}
+				return end();
+			},
+			() => chunks.return?.(),
+		);
 	}
 
 	/** Synthesize `request.text` with a cloud speech model, as one chunk. */
@@ -271,17 +289,17 @@ export class ShellSpeechHost {
 		const parts: Float32Array[] = [];
 		let total = 0;
 		let sampleRate = SILENT_SAMPLE_RATE;
-		for await (const chunk of chunks) {
+		await forAwait(chunks, async chunk => {
 			parts.push(chunk.pcm);
 			total += chunk.pcm.length;
 			sampleRate = chunk.sampleRate;
-		}
+		});
 		const samples = new Float32Array(total);
 		let offset = 0;
-		for (const part of parts) {
+		each(parts, part => {
 			samples.set(part, offset);
 			offset += part.length;
-		}
+		});
 		return { configured: true, samples, sampleRate };
 	}
 
@@ -293,13 +311,16 @@ export class ShellSpeechHost {
 		signal.addEventListener("abort", stop, { once: true });
 		try {
 			let started = false;
-			for await (const chunk of chunks) {
-				if (signal.aborted) return;
-				if (!started) {
-					player.start(chunk.sampleRate);
-					started = true;
-				}
-				player.write(chunk.pcm);
+			{
+				const walked1 = await forAwait(chunks, async chunk => {
+					if (signal.aborted) return returning(undefined);
+					if (!started) {
+						player.start(chunk.sampleRate);
+						started = true;
+					}
+					player.write(chunk.pcm);
+				});
+				if (walked1) return walked1.value;
 			}
 			if (started && !signal.aborted) await player.end();
 		} catch (error) {

@@ -17,6 +17,7 @@ import {
 	graceMsFromEnv,
 	type UnitPolicy,
 } from "../protocol";
+import { each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const POLICY: UnitPolicy = { hold: "leases", idleMs: 0, onIdle: "stop", restart: "no", survive: "none" };
 const ACK_TIMEOUT_MS = 30_000;
@@ -102,9 +103,9 @@ function movePaths(value: unknown): value is ProjectPathMove[] {
 
 /** Never start undo while another recipient's freeze is still in flight. */
 async function allReplies(work: Iterable<Promise<void>>): Promise<void> {
-	for (const result of await Promise.allSettled(work)) {
+	each(await Promise.allSettled(work), result => {
 		if (result.status === "rejected") throw result.reason;
-	}
+	});
 }
 
 /**
@@ -158,7 +159,7 @@ export class SessionLeasesModule implements DaemonModule {
 		}
 		const now = Date.now();
 		const claims = isRecord(saved) && Array.isArray(saved.claims) ? saved.claims : [];
-		for (const claim of claims) {
+		each(claims, claim => {
 			if (
 				!isRecord(claim) ||
 				!nonempty(claim.key) ||
@@ -169,7 +170,7 @@ export class SessionLeasesModule implements DaemonModule {
 				(claim.startedAt !== undefined && typeof claim.startedAt !== "number") ||
 				(claim.session !== undefined && !sessionInfo(claim.session, claim.key))
 			) {
-				continue;
+				return;
 			}
 			this.#claims.set(claim.key, {
 				owner: undefined,
@@ -180,20 +181,20 @@ export class SessionLeasesModule implements DaemonModule {
 				refs: 0,
 				session: claim.session,
 			});
-		}
+		});
 	}
 
 	/** Hand every live claim to the next daemon image as an orphan its process can take back. */
 	async dispose(): Promise<void> {
 		if (!this.#stateFile) return;
 		const until = Date.now() + this.#graceMs;
-		const claims = [];
-		for (const key of this.#claims.keys()) {
+		const claims: unknown[] = [];
+		each(this.#claims.keys(), key => {
 			const lease = this.#lease(key);
-			if (!lease) continue;
+			if (!lease) return;
 			const { pid, startedAt, profile, session } = lease;
 			claims.push({ key, pid, startedAt, profile, session, until: lease.until ?? until });
-		}
+		});
 		if (claims.length) await Bun.write(this.#stateFile, JSON.stringify({ claims }));
 	}
 
@@ -222,7 +223,12 @@ export class SessionLeasesModule implements DaemonModule {
 			ready: Promise.resolve(),
 			exited: exit.promise,
 			busy: () => {
-				for (const listener of this.#listeners.values()) if (listener.pending.size) return true;
+				{
+					const walked = first(this.#listeners.values(), listener => {
+						if (listener.pending.size) return returning(true);
+					});
+					if (walked) return walked.value;
+				}
 				return false;
 			},
 			attach: (tunnel, channel) => {
@@ -246,14 +252,16 @@ export class SessionLeasesModule implements DaemonModule {
 						this.#lostListener(listener);
 					},
 				);
-				for (const move of this.#moves.values()) {
+				each(this.#moves.values(), move => {
 					if (move.orphan && move.phase !== "publishing" && move.participants.has(listener.client.connectionId)) {
 						void this.#recover(move);
 					}
-				}
+				});
 			},
 			stop: async reason => {
-				for (const tunnel of tunnels) tunnel.close();
+				each(tunnels, tunnel => {
+					tunnel.close();
+				});
 				exit.resolve({ reason });
 			},
 		};
@@ -315,10 +323,10 @@ export class SessionLeasesModule implements DaemonModule {
 				this.#moves.set(move.token, move);
 				this.#fences.set(profile, move);
 				const owners: SessionOwnerInfo[] = [];
-				for (const key of this.#claims.keys()) {
+				each(this.#claims.keys(), key => {
 					const session = this.#lease(key)?.session;
 					if (session) owners.push(session);
-				}
+				});
 				return { token: move.token, owners };
 			}
 			if (typeof key !== "string") throw new Error("Invalid session lease key");
@@ -401,10 +409,10 @@ export class SessionLeasesModule implements DaemonModule {
 			case "endMove":
 				if (move.phase === "committed") {
 					if (move.failure) throw this.#phaseError(move);
-					for (const p of move.participants.values()) {
+					each(move.participants.values(), p => {
 						if (!p.adopted)
 							throw new Error("Cannot thaw: committed move paths have not been adopted by every writer");
-					}
+					});
 				} else {
 					// The coordinator confirmed no publication or a successful rollback. Even if it
 					// disconnects while awaiting thaw, recovery now knows the old paths are safe.
@@ -468,7 +476,7 @@ export class SessionLeasesModule implements DaemonModule {
 	async #freeze(move: Move, ids: string[]): Promise<void> {
 		try {
 			const sends = new Map<string, Set<string>>();
-			for (const id of ids) {
+			each(ids, id => {
 				const key = `session:${id}`;
 				const lease = this.#lease(key);
 				if (lease && lease.profile !== move.profile) {
@@ -481,21 +489,23 @@ export class SessionLeasesModule implements DaemonModule {
 					move.reserved.add(key);
 				}
 				// Unclaimed ids are fenced even against other profiles; the coordinator can hold its own temporary keys.
-				if (!lease || (lease.owner === move.coordinator && !lease.session)) continue;
+				if (!lease || (lease.owner === move.coordinator && !lease.session)) return;
 				// An orphan's writer is reconnecting: it cannot ACK a freeze.
 				if (!lease.session || lease.owner === undefined || !this.#listeners.get(lease.owner)?.tunnel) {
 					throw new Error(`Cannot freeze session ${id}: writer has no move listener`);
 				}
-				if (move.participants.get(lease.owner)?.ids.has(id)) continue;
+				if (move.participants.get(lease.owner)?.ids.has(id)) return;
 				let batch = sends.get(lease.owner);
 				if (!batch) sends.set(lease.owner, (batch = new Set()));
 				batch.add(id);
-			}
+			});
 			await allReplies(
 				Array.from(sends, async ([owner, batch]) => {
 					let p = move.participants.get(owner);
 					if (!p) move.participants.set(owner, (p = { ids: new Set(), adopted: false }));
-					for (const id of batch) p.ids.add(id);
+					each(batch, id => {
+						p.ids.add(id);
+					});
 					await this.#notify(owner, { phase: "freeze", token: move.token, ids: [...batch] });
 				}),
 			);
@@ -525,9 +535,9 @@ export class SessionLeasesModule implements DaemonModule {
 					throw error;
 				}
 				p.adopted = true;
-				for (const id of p.ids) {
+				each(p.ids, id => {
 					const lease = this.#claims.get(`session:${id}`);
-					if (lease?.owner !== owner || !lease.session) continue;
+					if (lease?.owner !== owner || !lease.session) return;
 					const s = lease.session;
 					lease.session = {
 						id: s.id,
@@ -535,7 +545,7 @@ export class SessionLeasesModule implements DaemonModule {
 						cwd: s.cwd && remapMovePath(s.cwd, paths),
 						directories: s.directories?.map(d => remapMovePath(d, paths)),
 					};
-				}
+				});
 			}),
 		);
 	}
@@ -555,7 +565,9 @@ export class SessionLeasesModule implements DaemonModule {
 
 	async #finish(move: Move): Promise<void> {
 		await this.#thaw(move);
-		for (const key of move.reserved) this.#reservations.delete(key);
+		each(move.reserved, key => {
+			this.#reservations.delete(key);
+		});
 		this.#fences.delete(move.profile);
 		this.#moves.delete(move.token);
 	}
@@ -579,10 +591,12 @@ export class SessionLeasesModule implements DaemonModule {
 	}
 
 	#lostListener(listener: Listener): void {
-		for (const settle of listener.pending.values()) settle("writer disconnected");
-		for (const move of this.#moves.values()) {
+		each(listener.pending.values(), settle => {
+			settle("writer disconnected");
+		});
+		each(this.#moves.values(), move => {
 			if (move.participants.has(listener.client.connectionId)) this.#participantLost(move, listener.client);
-		}
+		});
 	}
 
 	#participantLost(move: Move, client: ModuleClient): void {
@@ -602,14 +616,16 @@ export class SessionLeasesModule implements DaemonModule {
 		if (listener) {
 			this.#listeners.delete(owner);
 			if (listener.invitation) this.#invitations.delete(listener.invitation);
-			for (const settle of listener.pending.values()) settle("writer disconnected");
+			each(listener.pending.values(), settle => {
+				settle("writer disconnected");
+			});
 			const tunnel = listener.tunnel;
 			listener.tunnel = undefined;
 			tunnel?.close();
 		}
 		// A live process gets its claims back on a new connection (`resumed`); an exited one never comes back.
 		const until = Date.now() + this.#graceMs;
-		for (const [key, lease] of this.#claims) {
+		each(this.#claims, ([key, lease]) => {
 			if (lease.owner !== owner) {
 				this.#lease(key);
 			} else if (isSameProcess(lease.pid, lease.startedAt)) {
@@ -618,8 +634,8 @@ export class SessionLeasesModule implements DaemonModule {
 			} else {
 				this.#claims.delete(key);
 			}
-		}
-		for (const move of this.#moves.values()) {
+		});
+		each(this.#moves.values(), move => {
 			const participant = move.participants.get(owner);
 			if (participant) {
 				move.participants.delete(owner);
@@ -631,7 +647,7 @@ export class SessionLeasesModule implements DaemonModule {
 			}
 			if (move.coordinator === owner) move.orphan = true;
 			if (move.orphan && (move.coordinator === owner || participant)) void this.#recover(move);
-		}
+		});
 	}
 }
 

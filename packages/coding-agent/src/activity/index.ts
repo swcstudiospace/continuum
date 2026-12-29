@@ -3,6 +3,16 @@ import type { Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import type { TranscriptFileIdentity } from "@oh-my-pi/pi-wire";
 import type { AgentActivityRow, AgentActivityQuery } from "../modes/view-model/overlays/agent-activity";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 export type {
 	AgentActivityRow,
 	AgentActivityQuery,
@@ -77,10 +87,10 @@ function textContent(content: unknown): string {
 	if (typeof content === "string") return activityOneLine(content);
 	if (!Array.isArray(content)) return "";
 	const parts: string[] = [];
-	for (const blockValue of content) {
+	each(content, blockValue => {
 		const block = recordOf(blockValue);
 		if (block?.type === "text" && typeof block.text === "string") parts.push(block.text);
-	}
+	});
 	return activityOneLine(parts.join(" "));
 }
 
@@ -107,8 +117,22 @@ function sameRow(a: AgentActivityRow, b: AgentActivityRow): boolean {
 function sameRows(current: readonly AgentActivityRow[] | undefined, next: readonly AgentActivityRow[]): boolean {
 	if (!current) return next.length === 0;
 	if (current.length !== next.length) return false;
-	for (let index = 0; index < next.length; index++) {
-		if (!sameRow(current[index]!, next[index]!)) return false;
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(index < next.length)) return BREAK;
+			if (!sameRow(current[index]!, next[index]!)) return returning(false);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return true;
 }
@@ -116,7 +140,12 @@ function sameRows(current: readonly AgentActivityRow[] | undefined, next: readon
 function sameSet<T>(a: ReadonlySet<T> | undefined, b: ReadonlySet<T> | undefined): boolean {
 	if (a === b) return true;
 	if (!a || !b || a.size !== b.size) return false;
-	for (const value of a) if (!b.has(value)) return false;
+	{
+		const walked1 = first(a, (value): Returned<boolean> | undefined => {
+			if (!b.has(value)) return returning(false);
+		});
+		if (walked1) return walked1.value;
+	}
 	return true;
 }
 
@@ -135,11 +164,11 @@ function searchTextOf(row: AgentActivityRow): string {
 function toolBlocks(content: unknown): Array<{ id: string; name: string; args: unknown }> {
 	if (!Array.isArray(content)) return [];
 	const calls: Array<{ id: string; name: string; args: unknown }> = [];
-	for (const blockValue of content) {
+	each(content, blockValue => {
 		const block = recordOf(blockValue);
-		if (block?.type !== "toolCall" || typeof block.id !== "string" || typeof block.name !== "string") continue;
+		if (block?.type !== "toolCall" || typeof block.id !== "string" || typeof block.name !== "string") return;
 		calls.push({ id: block.id, name: block.name, args: block.arguments });
-	}
+	});
 	return calls;
 }
 
@@ -161,15 +190,27 @@ function trimRows(state: TranscriptState): void {
 	if (state.rows.length <= MAX_ROWS_PER_AGENT) return;
 	state.rows.splice(0, state.rows.length - MAX_ROWS_PER_AGENT);
 	const retained = new Set(state.rows.map(row => row.id));
-	for (const [toolCallId, row] of state.toolRows) {
+	each(state.toolRows, ([toolCallId, row]) => {
 		if (!retained.has(row.id)) state.toolRows.delete(toolCallId);
-	}
+	});
 }
 
 /** Row position by id, rebuilt after {@link trimRows} reorders the rows. */
 function rowIndex(rows: readonly AgentActivityRow[]): Map<string, number> {
 	const index = new Map<string, number>();
-	for (let position = 0; position < rows.length; position++) index.set(rows[position]!.id, position);
+	{
+		let cursor2 = 0;
+		const spin2 = (position: number, budget2: number): Break | undefined => {
+			if (!(position < rows.length)) return BREAK;
+			index.set(rows[position]!.id, position);
+			if (budget2 === 0) {
+				cursor2 = position + 1;
+				return;
+			}
+			return spin2(position + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
+	}
 	return index;
 }
 
@@ -311,20 +352,20 @@ export class AgentActivityIndex {
 		const search = query.search?.trim().toLowerCase();
 		const rows: AgentActivityRow[] = [];
 		const ids = new Set([...this.#states.keys(), ...this.#liveRows.keys()]);
-		for (const agentId of ids) {
-			if (query.agentIds && !query.agentIds.has(agentId)) continue;
-			for (const row of this.#mergedRows(agentId).slice(-MAX_ROWS_PER_AGENT)) {
-				if (query.kinds && !query.kinds.has(row.kind)) continue;
+		each(ids, agentId => {
+			if (query.agentIds && !query.agentIds.has(agentId)) return;
+			each(this.#mergedRows(agentId).slice(-MAX_ROWS_PER_AGENT), row => {
+				if (query.kinds && !query.kinds.has(row.kind)) return;
 				if (query.before) {
 					const afterCursor =
 						row.timestamp > query.before.timestamp ||
 						(row.timestamp === query.before.timestamp && row.id >= query.before.id);
-					if (afterCursor) continue;
+					if (afterCursor) return;
 				}
-				if (search && !searchTextOf(row).includes(search)) continue;
+				if (search && !searchTextOf(row).includes(search)) return;
 				rows.push(row);
-			}
-		}
+			});
+		});
 		rows.sort(compareActivityRows);
 		const limit = Math.max(0, Math.min(MAX_QUERY_LIMIT, query.limit ?? DEFAULT_QUERY_LIMIT));
 		const result = rows.slice(-limit);
@@ -400,47 +441,54 @@ export class AgentActivityIndex {
 			if (!end) return;
 			seekTail(state, end);
 		}
-		for (let startOvers = 0; ; startOvers++) {
-			// Each read names the file its offset came from, also at byte 0, so the host starts it over when the
-			// transcript is now another file. Only an offset that ends a whole record read also asks the host to check
-			// a record still ends there; a tail read starts inside a record on purpose. Each reply is compared with
-			// `from`, the offset its own request sent.
-			const from = state.offset;
-			const file = state.file;
-			const atRecordStart = from > 0 && !state.midLine && state.pending === "";
-			let result: AgentActivityTranscript | null | undefined;
-			try {
-				result = await this.#remote?.readTranscript(agentId, from, { atRecordStart, file });
-			} catch {
-				return;
-			}
-			if (!result || result.error) return;
-			// The host's start-over answer names no file; its answer for an empty transcript, at byte 0 too, names one.
-			const startedOver = (file !== undefined || atRecordStart) && result.newSize === 0 && !result.file;
-			// An unread tail is read once the transcript ends past it (from byte 0, any end will do): a transcript that
-			// ends at or before it had none of it read. Any other offset is read up to an end that is not below it.
-			const taken =
-				!startedOver && (state.unreadTail ? from === 0 || result.newSize > from : result.newSize >= from);
-			if (taken) {
-				if (result.newSize === from && !result.text) return;
-				this.#consume(agentId, state, result.text);
-				state.offset = result.newSize;
-				state.unreadTail = false;
-				state.file = result.file;
-				return;
-			}
-			if (startOvers === MAX_START_OVERS) return;
-			// A start-over found the transcript rewritten, not emptied: probe its end, so the rewritten transcript is
-			// read from the same bounded tail as a first read, not from its first byte. Any other reply found the end
-			// itself, lower each time.
-			const end = startedOver ? await this.#remoteEnd(agentId) : result;
-			if (!end) return;
-			const hadRows = state.rows.length > 0;
-			state.rows = [];
-			state.toolRows.clear();
-			seekTail(state, end);
-			// The replaced transcript's rows are gone even if the new tail yields none.
-			if (hadRows) this.#notify();
+		{
+			let startOvers = 0;
+			return (
+				await unfoldAsync(async () => {
+					// Each read names the file its offset came from, also at byte 0, so the host starts it over when the
+					// transcript is now another file. Only an offset that ends a whole record read also asks the host to check
+					// a record still ends there; a tail read starts inside a record on purpose. Each reply is compared with
+					// `from`, the offset its own request sent.
+					const from = state.offset;
+					const file = state.file;
+					const atRecordStart = from > 0 && !state.midLine && state.pending === "";
+					let result: AgentActivityTranscript | null | undefined;
+					try {
+						result = await this.#remote?.readTranscript(agentId, from, { atRecordStart, file });
+					} catch {
+						return returning(undefined);
+					}
+					if (!result || result.error) return returning(undefined);
+					// The host's start-over answer names no file; its answer for an empty transcript, at byte 0 too, names one.
+					const startedOver = (file !== undefined || atRecordStart) && result.newSize === 0 && !result.file;
+					// An unread tail is read once the transcript ends past it (from byte 0, any end will do): a transcript that
+					// ends at or before it had none of it read. Any other offset is read up to an end that is not below it.
+					const taken =
+						!startedOver && (state.unreadTail ? from === 0 || result.newSize > from : result.newSize >= from);
+					if (taken) {
+						if (result.newSize === from && !result.text) return returning(undefined);
+						this.#consume(agentId, state, result.text);
+						state.offset = result.newSize;
+						state.unreadTail = false;
+						state.file = result.file;
+						return returning(undefined);
+					}
+					if (startOvers === MAX_START_OVERS) return returning(undefined);
+					// A start-over found the transcript rewritten, not emptied: probe its end, so the rewritten transcript is
+					// read from the same bounded tail as a first read, not from its first byte. Any other reply found the end
+					// itself, lower each time.
+					const end = startedOver ? await this.#remoteEnd(agentId) : result;
+					if (!end) return returning(undefined);
+					const hadRows = state.rows.length > 0;
+					state.rows = [];
+					state.toolRows.clear();
+					seekTail(state, end);
+					// The replaced transcript's rows are gone even if the new tail yields none.
+					if (hadRows) this.#notify();
+
+					startOvers++;
+				})
+			).value;
 		}
 	}
 
@@ -468,17 +516,18 @@ export class AgentActivityIndex {
 		state.pending = complete ? "" : (lines.pop() ?? "");
 		let changed = false;
 		let index = rowIndex(state.rows);
-		for (const line of lines) {
-			if (!line.trim()) continue;
+		each(lines, line => {
+			if (!line.trim()) return;
 			let entry: Record<string, unknown> | undefined;
 			try {
 				entry = recordOf(JSON.parse(line));
 			} catch {
-				continue;
+				return;
 			}
-			if (entry?.type !== "message" || typeof entry.id !== "string") continue;
+			if (entry?.type !== "message" || typeof entry.id !== "string") return;
+			const entryId = entry.id;
 			const message = recordOf(entry.message) as ActivityMessage | undefined;
-			if (!message) continue;
+			if (!message) return;
 			const timestamp = timestampOf(message.timestamp, timestampOf(entry.timestamp, Date.now()));
 			if (message.role === "assistant") {
 				const response = textContent(message.content);
@@ -496,7 +545,7 @@ export class AgentActivityIndex {
 					});
 					changed = true;
 				}
-				for (const call of toolBlocks(message.content)) {
+				each(toolBlocks(message.content), call => {
 					const row: AgentActivityRow = {
 						id: `${agentId}:tool:${call.id}`,
 						agentId,
@@ -505,7 +554,7 @@ export class AgentActivityIndex {
 						title: call.name,
 						...toolCallSummary(call.name, call.args),
 						status: "pending",
-						entryId: entry.id,
+						entryId,
 						toolCallId: call.id,
 						toolName: call.name,
 						source: "transcript",
@@ -513,24 +562,24 @@ export class AgentActivityIndex {
 					state.toolRows.set(call.id, row);
 					upsertRow(state.rows, index, row);
 					changed = true;
-				}
+				});
 				// A backlog may hold far more rows than are kept: trim as it grows, not once at the end.
 				if (state.rows.length >= MAX_ROWS_PER_AGENT * 2) {
 					trimRows(state);
 					index = rowIndex(state.rows);
 				}
-				continue;
+				return;
 			}
 			if (message.role === "toolResult" && typeof message.toolCallId === "string") {
 				const row = state.toolRows.get(message.toolCallId);
-				if (!row) continue;
+				if (!row) return;
 				row.status = message.isError ? "error" : "success";
 				row.timestamp = Math.max(row.timestamp, timestamp);
 				if (!index.has(row.id)) upsertRow(state.rows, index, row);
 				state.toolRows.delete(message.toolCallId);
 				changed = true;
 			}
-		}
+		});
 		if (!changed) return;
 		trimRows(state);
 		this.#notify();
@@ -538,6 +587,8 @@ export class AgentActivityIndex {
 
 	#notify(): void {
 		this.#revision++;
-		for (const listener of this.#listeners) listener();
+		each(this.#listeners, listener => {
+			listener();
+		});
 	}
 }

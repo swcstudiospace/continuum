@@ -13,6 +13,7 @@ import { readFile } from "../capability/fs";
 import { type MCPServer, mcpCapability } from "../capability/mcp";
 import type { LoadContext, LoadResult, SourceMeta } from "../capability/types";
 import { createSourceMeta, expandEnvVarsDeep, parseMcpPlatforms, parseRequestIdFormat } from "./helpers";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "mcp-json";
 const DISPLAY_NAME = "MCP Config";
@@ -62,7 +63,7 @@ function transformMCPConfig(config: MCPConfigFile, source: SourceMeta): MCPServe
 	const servers: MCPServer[] = [];
 
 	if (config.mcpServers) {
-		for (const [name, serverConfig] of Object.entries(config.mcpServers)) {
+		each(Object.entries(config.mcpServers), ([name, serverConfig]) => {
 			// Runtime type validation for user-controlled JSON values
 			let enabled: boolean | undefined;
 			if (serverConfig.enabled !== undefined) {
@@ -136,7 +137,7 @@ function transformMCPConfig(config: MCPConfigFile, source: SourceMeta): MCPServe
 			if (server.auth) server.auth = expandEnvVarsDeep(server.auth);
 			if (server.oauth) server.oauth = expandEnvVarsDeep(server.oauth);
 			servers.push(server);
-		}
+		});
 	}
 
 	return servers;

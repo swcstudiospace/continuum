@@ -8,6 +8,7 @@ import { CONNECTION_URL_PASSWORD_RE, CREDENTIAL_PATTERNS, SECRET_ENV_PATTERNS } 
 import { sanitizeSecretFriendlyName, secretEntriesNeedPlaceholderKey } from "./placeholder";
 import { compileSecretRegex } from "./regex";
 import { regexHasUnresolvableShortMatchFallback } from "./replacement";
+import { type Break, type Returned, BREAK, each, iterateAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const PLACEHOLDER_KEY_RE = /^[A-Za-z0-9_-]{43}$/;
 const cachedPlaceholderKeys = new Map<string, string>();
@@ -130,16 +131,24 @@ export function getSecretPlaceholderKeySync(keyDir?: string): string {
 async function readPlaceholderKeyFile(keyPath: string, retry: boolean): Promise<string | undefined> {
 	const attempts = retry ? 50 : 1;
 	let invalidValue: string | undefined;
-	for (let attempt = 0; attempt < attempts; attempt++) {
-		if (attempt > 0) await Bun.sleep(10);
-		try {
-			const value = (await Bun.file(keyPath).text()).trim();
-			if (PLACEHOLDER_KEY_RE.test(value)) return value;
-			if (value.length > 0) invalidValue = value;
-		} catch (err) {
-			if (isEnoent(err)) return undefined;
-			throw err;
-		}
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < attempts,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<string | undefined> | undefined> => {
+				if (attempt > 0) await Bun.sleep(10);
+				try {
+					const value = (await Bun.file(keyPath).text()).trim();
+					if (PLACEHOLDER_KEY_RE.test(value)) return returning(value);
+					if (value.length > 0) invalidValue = value;
+				} catch (err) {
+					if (isEnoent(err)) return returning(undefined);
+					throw err;
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	if (invalidValue !== undefined) {
 		throw new Error(`secret placeholder key at ${keyPath} is invalid`);
@@ -192,18 +201,18 @@ const MIN_ENV_VALUE_LENGTH = 8;
 export function collectEnvSecrets(): SecretEntry[] {
 	const entries: SecretEntry[] = [];
 	const seen = new Set<string>();
-	for (const [name, value] of Object.entries(process.env)) {
-		if (!value || value.length < MIN_ENV_VALUE_LENGTH) continue;
-		if (!SECRET_ENV_PATTERNS.test(name)) continue;
-		if (seen.has(value)) continue;
+	each(Object.entries(process.env), ([name, value]) => {
+		if (!value || value.length < MIN_ENV_VALUE_LENGTH) return;
+		if (!SECRET_ENV_PATTERNS.test(name)) return;
+		if (seen.has(value)) return;
 		seen.add(value);
 		entries.push({ type: "plain", content: value, mode: "obfuscate" });
-	}
+	});
 	// Second pass: extract passwords embedded in connection-URL values
 	// (e.g. scheme://user:password@host) regardless of the variable name.
-	for (const [, value] of Object.entries(process.env)) {
+	each(Object.entries(process.env), ([, value]) => {
 		const match = CONNECTION_URL_PASSWORD_RE.exec(value ?? "");
-		if (!match) continue;
+		if (!match) return;
 		const password = match[1];
 		if (password.length >= MIN_ENV_VALUE_LENGTH && !seen.has(password)) {
 			seen.add(password);
@@ -218,7 +227,7 @@ export function collectEnvSecrets(): SecretEntry[] {
 		} catch {
 			// Malformed percent-encoding — the raw password is already registered.
 		}
-	}
+	});
 	return entries;
 }
 
@@ -282,7 +291,9 @@ export async function buildSecretObfuscator({
 
 	if (entries.length === 0 && !namedSecrets?.length) return undefined;
 	const obfuscator = new SecretObfuscator(entries, placeholderKey ?? (() => getSecretPlaceholderKeySync(keyDir)));
-	for (const entry of namedSecrets ?? []) obfuscator.registerNamedSecret(entry.id, entry.value, entry);
+	each(namedSecrets ?? [], entry => {
+		obfuscator.registerNamedSecret(entry.id, entry.value, entry);
+	});
 	return obfuscator;
 }
 
@@ -295,18 +306,35 @@ async function loadSecretsFile(filePath: string): Promise<SecretEntry[]> {
 			return [];
 		}
 		const entries: SecretEntry[] = [];
-		for (let i = 0; i < raw.length; i++) {
-			const entry = raw[i];
-			if (!validateEntry(entry, filePath, i)) continue;
-			const friendlyName = loadFriendlyName(entry, filePath, i);
-			entries.push({
-				type: entry.type,
-				content: entry.content,
-				mode: entry.mode ?? "obfuscate",
-				replacement: entry.replacement,
-				flags: entry.flags,
-				friendlyName,
-			});
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < raw.length)) return BREAK;
+				const entry = raw[i];
+				if (!validateEntry(entry, filePath, i)) {
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+				const friendlyName = loadFriendlyName(entry, filePath, i);
+				entries.push({
+					type: entry.type,
+					content: entry.content,
+					mode: entry.mode ?? "obfuscate",
+					replacement: entry.replacement,
+					flags: entry.flags,
+					friendlyName,
+				});
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		return entries;
 	} catch (err) {

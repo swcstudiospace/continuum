@@ -32,6 +32,7 @@ import {
 import { resolveContainedPath } from "./contained-path";
 import { compareSkillOrder, createSourceMeta, listClaudePluginRoots, mergeLoadResults } from "./helpers";
 import { listOmpExtensionRoots } from "./omp-extension-roots";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "agent-plugins";
 const DISPLAY_NAME = "Agent Plugins";
@@ -64,20 +65,20 @@ async function listCandidateRoots(ctx: LoadContext): Promise<CandidateRoot[]> {
 	]);
 	const seen = new Set<string>();
 	const candidates: CandidateRoot[] = [];
-	for (const root of marketplace.roots) {
-		if (seen.has(root.path)) continue;
+	each(marketplace.roots, root => {
+		if (seen.has(root.path)) return;
 		seen.add(root.path);
 		candidates.push({
 			path: root.path,
 			level: root.scope,
 			instanceKey: root.marketplace === "__local__" ? `dir:${root.path}` : `${root.id}#${root.scope}`,
 		});
-	}
-	for (const root of extensionRoots) {
-		if (seen.has(root.path)) continue;
+	});
+	each(extensionRoots, root => {
+		if (seen.has(root.path)) return;
 		seen.add(root.path);
 		candidates.push({ path: root.path, level: root.level, instanceKey: `ext:${root.path}` });
-	}
+	});
 	return candidates;
 }
 
@@ -280,7 +281,7 @@ async function loadPluginMCPServers(
 		await fs.mkdir(pluginData, { recursive: true });
 	}
 
-	for (const server of result.servers) {
+	each(result.servers, server => {
 		items.push({
 			// Namespace by plugin name so servers from different plugins cannot
 			// collide in the capability registry (matches claude-plugins).
@@ -300,7 +301,7 @@ async function loadPluginMCPServers(
 			...(server.url !== undefined && { headerPolicy: "origin-locked" as const }),
 			_source: createSourceMeta(PROVIDER_ID, mcpPath, candidate.level),
 		});
-	}
+	});
 	return { items, warnings };
 }
 

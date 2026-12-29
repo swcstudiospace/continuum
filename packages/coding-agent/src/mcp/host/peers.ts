@@ -35,6 +35,7 @@ import type {
 import { SseUpstream } from "./sse-upstream";
 import { StdioUpstream, type StdioUpstreamState } from "./stdio-upstream";
 import { MCP_LEGACY_TTL_MS } from "./store";
+import { type Returned, BREAK, each, first, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 type Upstream = StdioUpstream | HttpUpstream | SseUpstream;
 
@@ -295,20 +296,24 @@ function collectParamHeaders(
 ): boolean {
 	const properties = schema.properties;
 	if (!isRecord(properties)) return true;
-	for (const key in properties) {
-		const property = properties[key];
-		if (!isRecord(property)) continue;
-		const propertyPath = [...path, key];
-		if (Object.hasOwn(property, PARAM_HEADER_KEY)) {
-			const name = property[PARAM_HEADER_KEY];
-			if (typeof name !== "string" || !HTTP_TOKEN.test(name)) return false;
-			if (typeof property.type !== "string" || !Object.hasOwn(HEADER_PARAM_TYPES, property.type)) return false;
-			const lower = name.toLowerCase();
-			if (names.has(lower)) return false;
-			names.add(lower);
-			found.push({ name, path: propertyPath });
-		}
-		if (!collectParamHeaders(property, propertyPath, found, names)) return false;
+	{
+		const walked = first(forInKeys(properties), (key): Returned<boolean> | undefined => {
+			const property = properties[key];
+			if (!isRecord(property)) return;
+			const propertyPath = [...path, key];
+			if (Object.hasOwn(property, PARAM_HEADER_KEY)) {
+				const name = property[PARAM_HEADER_KEY];
+				if (typeof name !== "string" || !HTTP_TOKEN.test(name)) return returning(false);
+				if (typeof property.type !== "string" || !Object.hasOwn(HEADER_PARAM_TYPES, property.type))
+					return returning(false);
+				const lower = name.toLowerCase();
+				if (names.has(lower)) return returning(false);
+				names.add(lower);
+				found.push({ name, path: propertyPath });
+			}
+			if (!collectParamHeaders(property, propertyPath, found, names)) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -354,15 +359,21 @@ const SUBSCHEMA_MAP_KEYWORDS: Record<string, true> = {
 function countParamHeaders(schema: unknown): number {
 	if (!isRecord(schema)) return 0;
 	let count = Object.hasOwn(schema, PARAM_HEADER_KEY) ? 1 : 0;
-	for (const key in schema) {
+	each(forInKeys(schema), key => {
 		const value = schema[key];
 		if (Object.hasOwn(SUBSCHEMA_MAP_KEYWORDS, key)) {
-			if (isRecord(value)) for (const name in value) count += countParamHeaders(value[name]);
+			if (isRecord(value))
+				each(forInKeys(value), name => {
+					count += countParamHeaders(value[name]);
+				});
 		} else if (key === "then" || Object.hasOwn(SUBSCHEMA_KEYWORDS, key)) {
-			if (Array.isArray(value)) for (const entry of value) count += countParamHeaders(entry);
+			if (Array.isArray(value))
+				each(value, entry => {
+					count += countParamHeaders(entry);
+				});
 			else count += countParamHeaders(value);
 		}
-	}
+	});
 	return count;
 }
 
@@ -417,7 +428,9 @@ class ModernPeer implements McpPeer {
 		this.closed = wire.closed;
 		wire.onNotification = (method, params) => this.#onNotification(method, params);
 		void wire.closed.then(() => {
-			for (const listen of this.#listens.values()) listen.close();
+			each(this.#listens.values(), listen => {
+				listen.close();
+			});
 		});
 		if (wire.upstream instanceof HttpUpstream) {
 			wire.upstream.requestHeaders = (method, params) => this.#mcpParamHeaders(method, params);
@@ -478,16 +491,16 @@ class ModernPeer implements McpPeer {
 		if (firstPage) this.#paramHeaders.clear();
 		if (!Array.isArray(result.tools)) return result;
 		const admitted: unknown[] = [];
-		for (const tool of result.tools) {
+		each(result.tools, tool => {
 			if (!isRecord(tool) || typeof tool.name !== "string") {
 				admitted.push(tool);
-				continue;
+				return;
 			}
 			const headers = paramHeadersOf(tool.inputSchema);
 			this.#paramHeaders.set(tool.name, headers ?? []);
 			if (headers) admitted.push(tool);
 			else logger.warn("Dropped an MCP tool with an invalid x-mcp-header annotation", { tool: tool.name });
-		}
+		});
 		return admitted.length === result.tools.length ? result : { ...result, tools: admitted };
 	}
 
@@ -528,7 +541,7 @@ class ModernPeer implements McpPeer {
 
 	async #fetchTools(meta: Record<string, unknown>, signal: AbortSignal): Promise<void> {
 		let cursor: string | undefined;
-		do {
+		await unfoldAsync(async () => {
 			const result = await this.#wire.call(
 				"tools/list",
 				cursor === undefined ? { _meta: meta } : { cursor, _meta: meta },
@@ -536,7 +549,9 @@ class ModernPeer implements McpPeer {
 			);
 			this.#admitTools(result, cursor === undefined);
 			cursor = typeof result.nextCursor === "string" ? result.nextCursor : undefined;
-		} while (cursor !== undefined);
+
+			if (!(cursor !== undefined)) return BREAK;
+		});
 	}
 
 	#mcpParamHeaders(method: string, params: Record<string, unknown>): Record<string, string> | undefined {
@@ -544,9 +559,11 @@ class ModernPeer implements McpPeer {
 		const annotations = this.#paramHeaders.get(params.name);
 		if (!annotations || annotations.length === 0) return undefined;
 		const headers: Record<string, string> = {};
-		for (const annotation of annotations) {
+		each(annotations, annotation => {
 			let value: unknown = params.arguments;
-			for (const key of annotation.path) value = isRecord(value) ? value[key] : undefined;
+			each(annotation.path, key => {
+				value = isRecord(value) ? value[key] : undefined;
+			});
 			// Absent and null arguments have no header.
 			if (
 				typeof value === "string" ||
@@ -555,7 +572,7 @@ class ModernPeer implements McpPeer {
 			) {
 				headers[`Mcp-Param-${annotation.name}`] = encodeMcpHeaderValue(value);
 			}
-		}
+		});
 		return headers;
 	}
 
@@ -671,11 +688,15 @@ class LegacyPeer implements McpPeer {
 		this.#wire = wire;
 		this.#session = session;
 		this.closed = wire.closed;
-		for (const notification of earlier) this.#onNotification(notification.method, notification.params);
+		each(earlier, notification => {
+			this.#onNotification(notification.method, notification.params);
+		});
 		wire.onNotification = (method, params) => this.#onNotification(method, params);
 		void wire.closed.then(() => {
 			this.#subscribed.clear();
-			for (const listen of this.#listens) listen.end();
+			each(this.#listens, listen => {
+				listen.end();
+			});
 		});
 	}
 
@@ -693,10 +714,12 @@ class LegacyPeer implements McpPeer {
 				if (this.#backlog.length > LEGACY_NOTIFICATION_BACKLOG) this.#backlog.shift();
 				return;
 			}
-			for (const listen of this.#listens) this.#deliver(listen, method, params);
+			each(this.#listens, listen => {
+				this.#deliver(listen, method, params);
+			});
 			return;
 		}
-		for (const listen of this.#listens) {
+		each(this.#listens, listen => {
 			const wanted =
 				method === MCPNotificationMethods.TOOLS_LIST_CHANGED
 					? listen.acknowledged.toolsListChanged
@@ -706,7 +729,7 @@ class LegacyPeer implements McpPeer {
 							? listen.acknowledged.resourcesListChanged
 							: typeof params.uri === "string" && listen.uris.has(params.uri);
 			if (wanted) this.#deliver(listen, method, params);
-		}
+		});
 	}
 
 	/** One subscription's failing sink must not cost the others their notification. */
@@ -732,11 +755,11 @@ class LegacyPeer implements McpPeer {
 		if (isRecord(_meta)) {
 			const meta: Record<string, unknown> = {};
 			let kept = false;
-			for (const key in _meta) {
-				if (key.startsWith(RESERVED_META_PREFIX)) continue;
+			each(forInKeys(_meta), key => {
+				if (key.startsWith(RESERVED_META_PREFIX)) return;
 				meta[key] = _meta[key];
 				kept = true;
-			}
+			});
 			if (kept) legacyParams._meta = meta;
 		}
 
@@ -773,26 +796,32 @@ class LegacyPeer implements McpPeer {
 
 		// Acknowledged only once the server accepted every URI; until then `signal` can still call it off.
 		const holds: [string, UriHold][] = [];
-		for (const uri of uris) holds.push([uri, this.#hold(uri)]);
+		each(uris, uri => {
+			holds.push([uri, this.#hold(uri)]);
+		});
 		try {
 			await this.#wire.untilAborted(Promise.all(holds.map(([, hold]) => hold.ready)), signal);
 		} catch (error) {
-			for (const [uri, hold] of holds) this.#release(uri, hold);
+			each(holds, ([uri, hold]) => {
+				this.#release(uri, hold);
+			});
 			throw error;
 		}
 
 		const ended = Promise.withResolvers<void>();
 		const listen: LegacyListen = { acknowledged, uris, sink, end: ended.resolve };
 		this.#listens.add(listen);
-		for (const notification of this.#backlog.splice(0)) {
+		each(this.#backlog.splice(0), notification => {
 			this.#deliver(listen, notification.method, notification.params);
-		}
+		});
 		return {
 			acknowledged,
 			ended: ended.promise,
 			close: () => {
 				if (!this.#listens.delete(listen)) return;
-				for (const [uri, hold] of holds) this.#release(uri, hold);
+				each(holds, ([uri, hold]) => {
+					this.#release(uri, hold);
+				});
 				ended.resolve();
 			},
 		};
@@ -1117,25 +1146,25 @@ export const mcpUpstreams: McpUpstreams = {
 			const peer = new ModernPeer(wire, spec.timeoutMs);
 			upstream.adopt(child, position);
 			// The sessions that owned these streams are gone; the unit opens its own again.
-			for (const id of Array.isArray(saved.listens) ? saved.listens : []) {
+			each(Array.isArray(saved.listens) ? saved.listens : [], id => {
 				if (typeof id === "string" || typeof id === "number") {
 					wire.notify("notifications/cancelled", { requestId: id, reason: "Subscriber went away" });
 				}
-			}
+			});
 			return peer;
 		}
 		upstream.onRequest = legacyRequestHandler(deps);
 		const earlier: ServerNotification[] = [];
-		for (const entry of Array.isArray(saved.backlog) ? saved.backlog : []) {
+		each(Array.isArray(saved.backlog) ? saved.backlog : [], entry => {
 			if (isRecord(entry) && typeof entry.method === "string" && isRecord(entry.params)) {
 				earlier.push({ method: entry.method, params: entry.params });
 			}
-		}
+		});
 		const peer = new LegacyPeer(wire, session, earlier);
 		upstream.adopt(child, position);
-		for (const uri of Array.isArray(saved.subscribed) ? saved.subscribed : []) {
+		each(Array.isArray(saved.subscribed) ? saved.subscribed : [], uri => {
 			if (typeof uri === "string") void wire.call("resources/unsubscribe", { uri }).catch(() => {});
-		}
+		});
 		return peer;
 	},
 };

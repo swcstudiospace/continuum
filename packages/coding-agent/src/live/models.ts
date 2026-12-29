@@ -8,6 +8,7 @@ import { STENCIL_LIVE_MODEL } from "./public-protocol";
 import type { LiveRoute } from "./routes";
 import type { LiveProvider } from "./transport";
 import { STENCIL_VOICE_MODEL } from "./voice-protocol";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A voice model as the settings and the call panel show it. */
 interface LiveVoiceModelInfo {
@@ -64,10 +65,10 @@ export function liveModelPickerItems(
 	accounts: { readonly codex: boolean; readonly stencil: boolean },
 ): TspPickerItem[] {
 	const items: TspPickerItem[] = [];
-	for (const id in LIVE_VOICE_MODELS) {
-		if (!isLiveVoiceModel(id)) continue;
+	each(forInKeys(LIVE_VOICE_MODELS), id => {
+		if (!isLiveVoiceModel(id)) return;
 		const { provider, label, account, manner, brand } = LIVE_VOICE_MODELS[id];
-		if (provider === "codex" && !accounts.codex) continue;
+		if (provider === "codex" && !accounts.codex) return;
 		const blocked =
 			provider === "stencil" && !accounts.stencil
 				? "Needs a Stencil account: /login stencil"
@@ -81,6 +82,6 @@ export function liveModelPickerItems(
 			mark: { text: label.slice(0, 2), icon: `provider:${brand}` },
 			...(blocked ? { disabled: blocked } : {}),
 		});
-	}
+	});
 	return items;
 }

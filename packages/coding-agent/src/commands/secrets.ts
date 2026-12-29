@@ -4,6 +4,7 @@ import { secretsHelp } from "../cli/command-help";
 import { isUnsafeSecretName } from "../secrets/detect";
 import { normalizeSecretId } from "../secrets/id";
 import { SecretStoreError, UserSecretStore } from "../secrets/store";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const USAGE =
 	"Use `omp secrets [list]`, `omp secrets add <name> [--stdin]`, `omp secrets rm <name>`, or `omp secrets rename <old> <new>`. Secret values are never accepted as arguments.";
@@ -97,8 +98,9 @@ export default class Secrets extends Command {
 		try {
 			if (action === "list") {
 				process.stdout.write(`${store.encrypted ? "storage: OS keychain" : UNENCRYPTED_NOTICE}\n`);
-				for (const row of store.listMeta())
+				each(store.listMeta(), row => {
 					process.stdout.write(`${row.id}\t${new Date(row.updatedAt).toISOString()}\n`);
+				});
 			} else if (adding) {
 				store.set(id!, value!);
 				if (!store.encrypted) process.stderr.write(`Warning: ${UNENCRYPTED_NOTICE}\n`);

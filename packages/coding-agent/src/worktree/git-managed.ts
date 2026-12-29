@@ -8,6 +8,7 @@ import { hasLiveIsolationOwner, ISOLATION_OWNER_FILE, readRetainedMountBackend }
 import { releaseOvnfsCheckout } from "../ovnfs/task-record";
 import type { ManagedWorktree } from "./backend";
 import { OVNFS_RECORD_DIR } from "./ovnfs-records";
+import { type Returned, BREAK, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 type WorktreeKind = Exclude<ManagedWorktree["kind"], "ovnfs">;
 const TASK_ISOLATION_MOUNT_DIRS = ["m", "merged"] as const;
@@ -39,17 +40,23 @@ interface DiskEntry {
 async function stopRetainedMount(dir: string): Promise<boolean> {
 	const backend = await readRetainedMountBackend(dir);
 	if (backend === undefined) return false;
-	for (const name of TASK_ISOLATION_MOUNT_DIRS) {
-		const candidate = path.join(dir, name);
-		if (
-			await fs
-				.stat(candidate)
-				.then(stat => stat.isDirectory())
-				.catch(() => false)
-		) {
-			await natives.isoStop(backend, candidate);
-			return true;
-		}
+	{
+		const walked = await firstAsync(
+			TASK_ISOLATION_MOUNT_DIRS,
+			async (name): Promise<Returned<boolean> | undefined> => {
+				const candidate = path.join(dir, name);
+				if (
+					await fs
+						.stat(candidate)
+						.then(stat => stat.isDirectory())
+						.catch(() => false)
+				) {
+					await natives.isoStop(backend, candidate);
+					return returning(true);
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -81,16 +88,16 @@ async function scanWorktrees(): Promise<DiskEntry[]> {
 	}
 
 	const entries: DiskEntry[] = [];
-	for (const name of topLevel) {
-		if (name === OVNFS_RECORD_DIR) continue;
+	await eachAsync(topLevel, async name => {
+		if (name === OVNFS_RECORD_DIR) return;
 		const dir = path.join(root, name);
 		const stat = await fs.stat(dir).catch(() => null);
-		if (!stat?.isDirectory()) continue;
+		if (!stat?.isDirectory()) return;
 
 		const direct = await classifyDir(dir);
 		if (direct) {
 			entries.push(direct);
-			continue;
+			return;
 		}
 
 		// Legacy nesting: ~/.omp/wt/<encoded-project>/<branch-or-id>
@@ -98,19 +105,19 @@ async function scanWorktrees(): Promise<DiskEntry[]> {
 		try {
 			children = await fs.readdir(dir);
 		} catch {
-			continue;
+			return;
 		}
 		let nested = 0;
-		for (const child of children) {
+		await eachAsync(children, async child => {
 			const childDir = path.join(dir, child);
 			const childStat = await fs.stat(childDir).catch(() => null);
-			if (!childStat?.isDirectory()) continue;
+			if (!childStat?.isDirectory()) return;
 			const childClassified = await classifyDir(childDir);
 			if (childClassified) {
 				entries.push(childClassified);
 				nested += 1;
 			}
-		}
+		});
 		if (nested === 0) {
 			entries.push({
 				path: dir,
@@ -118,7 +125,7 @@ async function scanWorktrees(): Promise<DiskEntry[]> {
 				orphanReason: children.length === 0 ? "empty directory" : "no recognizable worktree contents",
 			});
 		}
-	}
+	});
 	return entries;
 }
 
@@ -135,13 +142,13 @@ async function classifyDir(dir: string): Promise<DiskEntry | null> {
 	// during the window between marker creation and mount materialisation.
 	let isIsolation = await Bun.file(path.join(dir, ISOLATION_OWNER_FILE)).exists();
 	if (!isIsolation) {
-		for (const mountDir of TASK_ISOLATION_MOUNT_DIRS) {
+		await firstAsync(TASK_ISOLATION_MOUNT_DIRS, async mountDir => {
 			const mountStat = await fs.stat(path.join(dir, mountDir)).catch(() => null);
 			if (mountStat?.isDirectory()) {
 				isIsolation = true;
-				break;
+				return BREAK;
 			}
-		}
+		});
 	}
 	if (!isIsolation) return null;
 	const live = await hasLiveIsolationOwner(dir);

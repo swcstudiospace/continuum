@@ -4,6 +4,18 @@ import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { $which, isRecord, ptree, sanitizeText } from "@oh-my-pi/pi-utils";
 import { CLEANSE_PARSER_KINDS, CleanseStreamParser, type CleanseParserKind, parseCleanseDiagnostics } from "./parsers";
 import type { CleanseCheckResult, CleanseDiagnostic, CleanseDiagnosticReport, SkippedCleanseCheck } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forAwait,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const IGNORED_DIRECTORIES: Record<string, true> = {
 	".git": true,
@@ -179,11 +191,25 @@ function createSuite(
 			// file a formatter is still rewriting.
 			const mutating = active.filter(plan => plan.mutates);
 			const mutatingChecks: CleanseCheckResult[] = [];
-			for (const plan of mutating) mutatingChecks.push(await execute(plan));
+			await eachAsync(mutating, async plan => {
+				mutatingChecks.push(await execute(plan));
+			});
 			if (events?.onDiagnostics) {
-				for (let index = 0; index < mutating.length; index += 1) {
-					const check = mutatingChecks[index];
-					if (check.diagnostics.length > 0) events.onDiagnostics(toDescriptor(mutating[index]), check.diagnostics);
+				{
+					let cursor = 0;
+					const spin = (index: number, budget: number): Break | undefined => {
+						if (!(index < mutating.length)) return BREAK;
+						const check = mutatingChecks[index];
+						if (check.diagnostics.length > 0)
+							events.onDiagnostics!(toDescriptor(mutating[index]), check.diagnostics);
+
+						if (budget === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget - 1);
+					};
+					unfold(() => spin(cursor, 64));
 				}
 			}
 			const parallelChecks = await Promise.all(
@@ -227,18 +253,18 @@ export async function buildCustomCleanseSuite(
 	const files = await listProjectFiles(resolvedCwd);
 	const plans: CheckerPlan[] = [];
 	const skipped: SkippedCleanseCheck[] = [];
-	for (const [index, spec] of specs.entries()) {
+	await eachAsync(specs.entries(), async ([index, spec]) => {
 		const [binary, ...args] = spec.command;
 		const label = spec.label.trim() || `custom checker ${index + 1}`;
 		const language = spec.language?.trim() || "Custom";
 		if (!binary) {
 			skipped.push({ label, language, reason: "empty command" });
-			continue;
+			return;
 		}
 		const root = normalizeCustomRoot(resolvedCwd, spec.cwd);
 		if (root === undefined) {
 			skipped.push({ label, language, reason: `working directory escapes the project: ${spec.cwd}` });
-			continue;
+			return;
 		}
 		let executable: string | undefined;
 		if (/[\\/]/.test(binary)) {
@@ -249,7 +275,7 @@ export async function buildCustomCleanseSuite(
 		}
 		if (!executable) {
 			skipped.push({ label, language, reason: `executable not found: ${binary}` });
-			continue;
+			return;
 		}
 		plans.push({
 			id: `custom-${index + 1}`,
@@ -262,7 +288,7 @@ export async function buildCustomCleanseSuite(
 			command: formatCommand([path.basename(executable), ...args]),
 			mutates: false,
 		});
-	}
+	});
 	return createSuite(resolvedCwd, plans, skipped, new Set(files));
 }
 
@@ -284,11 +310,11 @@ async function listProjectFiles(cwd: string): Promise<string[]> {
 		return normalizeFiles([...tracked, ...untracked]);
 	} catch {
 		const files: string[] = [];
-		for await (const entry of new Bun.Glob("**/*").scan({ cwd, absolute: false, dot: true, onlyFiles: true })) {
+		await forAwait(new Bun.Glob("**/*").scan({ cwd, absolute: false, dot: true, onlyFiles: true }), async entry => {
 			const normalized = entry.split(path.sep).join("/");
-			if (hasIgnoredDirectory(normalized)) continue;
+			if (hasIgnoredDirectory(normalized)) return;
 			files.push(normalized);
-		}
+		});
 		return normalizeFiles(files);
 	}
 }
@@ -296,27 +322,30 @@ async function listProjectFiles(cwd: string): Promise<string[]> {
 function normalizeFiles(files: string[]): string[] {
 	const seen = new Set<string>();
 	const normalized: string[] = [];
-	for (const file of files) {
+	each(files, file => {
 		const value = file.replaceAll("\\", "/").replace(/^\.\//, "");
-		if (!value || hasIgnoredDirectory(value) || seen.has(value)) continue;
+		if (!value || hasIgnoredDirectory(value) || seen.has(value)) return;
 		seen.add(value);
 		normalized.push(value);
-	}
+	});
 	return normalized.sort();
 }
 function hasIgnoredDirectory(file: string): boolean {
-	for (const segment of file.split("/")) {
-		if (IGNORED_DIRECTORIES[segment] || segment.startsWith("bazel-")) return true;
+	{
+		const walked = first(file.split("/"), (segment): Returned<boolean> | undefined => {
+			if (IGNORED_DIRECTORIES[segment] || segment.startsWith("bazel-")) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
 
 function markerRoots(files: readonly string[], matches: (file: string, basename: string) => boolean): string[] {
 	const roots: string[] = [];
-	for (const file of files) {
-		if (!matches(file, path.posix.basename(file))) continue;
+	each(files, file => {
+		if (!matches(file, path.posix.basename(file))) return;
 		roots.push(path.posix.dirname(file));
-	}
+	});
 	return topmostRoots(roots);
 }
 
@@ -327,10 +356,10 @@ function topmostRoots(roots: readonly string[]): string[] {
 			left.localeCompare(right),
 	);
 	const selected: string[] = [];
-	for (const root of sorted) {
-		if (selected.some(parent => root === parent || (parent === "." ? true : root.startsWith(`${parent}/`)))) continue;
+	each(sorted, root => {
+		if (selected.some(parent => root === parent || (parent === "." ? true : root.startsWith(`${parent}/`)))) return;
 		selected.push(root);
-	}
+	});
 	return selected;
 }
 
@@ -350,22 +379,31 @@ function resolveBinary(projectCwd: string, root: string, names: readonly string[
 	const cwd = path.resolve(projectCwd, root);
 	const searchDirectories: string[] = [];
 	let current = cwd;
-	while (true) {
-		searchDirectories.push(
-			path.join(current, "node_modules", ".bin"),
-			path.join(current, ".venv", process.platform === "win32" ? "Scripts" : "bin"),
-			path.join(current, "venv", process.platform === "win32" ? "Scripts" : "bin"),
-			path.join(current, "vendor", "bin"),
-		);
-		if (current === projectCwd) break;
-		const parent = path.dirname(current);
-		if (parent === current || (!parent.startsWith(`${projectCwd}${path.sep}`) && parent !== projectCwd)) break;
-		current = parent;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			searchDirectories.push(
+				path.join(current, "node_modules", ".bin"),
+				path.join(current, ".venv", process.platform === "win32" ? "Scripts" : "bin"),
+				path.join(current, "venv", process.platform === "win32" ? "Scripts" : "bin"),
+				path.join(current, "vendor", "bin"),
+			);
+			if (current === projectCwd) return BREAK;
+			const parent = path.dirname(current);
+			if (parent === current || (!parent.startsWith(`${projectCwd}${path.sep}`) && parent !== projectCwd))
+				return BREAK;
+			current = parent;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	const searchPath = [...new Set(searchDirectories), Bun.env.PATH ?? ""].filter(Boolean).join(path.delimiter);
-	for (const name of names) {
-		const executable = $which(name, { cwd, PATH: searchPath });
-		if (executable) return executable;
+	{
+		const walked1 = first(names, (name): Returned<string | undefined> | undefined => {
+			const executable = $which(name, { cwd, PATH: searchPath });
+			if (executable) return returning(executable);
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -402,7 +440,7 @@ function formatCommand(argv: readonly string[]): string {
 }
 
 async function discoverRust(state: DiscoveryState): Promise<void> {
-	for (const root of rootsForBasenames(state.files, { "Cargo.toml": true })) {
+	await eachAsync(rootsForBasenames(state.files, { "Cargo.toml": true }), async root => {
 		const cargo = resolveBinary(state.projectCwd, root, ["cargo"]);
 		if (!cargo) {
 			addPlan(state, {
@@ -414,7 +452,7 @@ async function discoverRust(state: DiscoveryState): Promise<void> {
 				args: [],
 				parser: "rust",
 			});
-			continue;
+			return;
 		}
 		let packages: string[];
 		try {
@@ -425,7 +463,7 @@ async function discoverRust(state: DiscoveryState): Promise<void> {
 				language: "Rust",
 				reason: `cargo metadata failed: ${error instanceof Error ? error.message : String(error)}`,
 			});
-			continue;
+			return;
 		}
 		if (packages.length === 0) {
 			state.skipped.push({
@@ -433,7 +471,7 @@ async function discoverRust(state: DiscoveryState): Promise<void> {
 				language: "Rust",
 				reason: "no first-party workspace packages found",
 			});
-			continue;
+			return;
 		}
 		const packageArgs = packages.flatMap(packageName => ["--package", packageName]);
 		addPlan(state, {
@@ -473,7 +511,7 @@ async function discoverRust(state: DiscoveryState): Promise<void> {
 				parser: "rust-test",
 			});
 		}
-	}
+	});
 }
 
 async function cargoWorkspacePackages(state: DiscoveryState, root: string, cargo: string): Promise<string[]> {
@@ -502,26 +540,26 @@ async function cargoWorkspacePackages(state: DiscoveryState, root: string, cargo
 	if (!isRecord(parsed)) throw new Error("metadata root is not an object");
 	const workspaceMembers = new Set<string>();
 	if (Array.isArray(parsed.workspace_members)) {
-		for (const member of parsed.workspace_members) {
+		each(parsed.workspace_members, member => {
 			if (typeof member === "string") workspaceMembers.add(member);
-		}
+		});
 	}
 	const allowedFiles = new Set(state.files);
 	const packages: string[] = [];
 	if (!Array.isArray(parsed.packages)) return packages;
-	for (const value of parsed.packages) {
-		if (!isRecord(value) || typeof value.id !== "string" || !workspaceMembers.has(value.id)) continue;
-		if (typeof value.name !== "string" || typeof value.manifest_path !== "string") continue;
+	each(parsed.packages, value => {
+		if (!isRecord(value) || typeof value.id !== "string" || !workspaceMembers.has(value.id)) return;
+		if (typeof value.name !== "string" || typeof value.manifest_path !== "string") return;
 		const relativeManifest = path.relative(state.projectCwd, value.manifest_path).split(path.sep).join("/");
 		if (allowedFiles.has(relativeManifest)) packages.push(value.name);
-	}
+	});
 	return [...new Set(packages)].sort();
 }
 
 function discoverGo(state: DiscoveryState): void {
 	const workRoots = rootsForBasenames(state.files, { "go.work": true });
 	const roots = workRoots.length > 0 ? workRoots : rootsForBasenames(state.files, { "go.mod": true });
-	for (const root of roots) {
+	each(roots, root => {
 		const prefix = root === "." ? "" : `${root}/`;
 		addPlan(state, {
 			id: "go-vet",
@@ -553,8 +591,8 @@ function discoverGo(state: DiscoveryState): void {
 				parser: "go-test",
 			});
 		}
-	}
-	for (const root of rootsForPattern(state.files, /(?:^|\/)\.golangci\.(?:ya?ml|toml|json)$/)) {
+	});
+	each(rootsForPattern(state.files, /(?:^|\/)\.golangci\.(?:ya?ml|toml|json)$/), root => {
 		addPlan(state, {
 			id: "golangci",
 			label: "golangci-lint",
@@ -564,7 +602,7 @@ function discoverGo(state: DiscoveryState): void {
 			args: ["run"],
 			parser: "golangci",
 		});
-	}
+	});
 }
 
 async function discoverPython(state: DiscoveryState): Promise<void> {
@@ -576,7 +614,7 @@ async function discoverPython(state: DiscoveryState): Promise<void> {
 		"setup.cfg": true,
 		"tox.ini": true,
 	});
-	for (const root of roots.length > 0 ? roots : ["."]) {
+	each(roots.length > 0 ? roots : ["."], root => {
 		addPlan(state, {
 			id: "ruff",
 			label: "ruff",
@@ -597,8 +635,8 @@ async function discoverPython(state: DiscoveryState): Promise<void> {
 				parser: "generic",
 			});
 		}
-	}
-	for (const root of rootsForBasenames(state.files, { "pyrightconfig.json": true })) {
+	});
+	each(rootsForBasenames(state.files, { "pyrightconfig.json": true }), root => {
 		addPlan(state, {
 			id: "pyright",
 			label: "pyright",
@@ -608,10 +646,10 @@ async function discoverPython(state: DiscoveryState): Promise<void> {
 			args: ["--outputjson"],
 			parser: "pyright",
 		});
-	}
+	});
 	const pyprojectRoots = rootsForBasenames(state.files, { "pyproject.toml": true });
 	const pyprojectContent = new Map<string, string>();
-	for (const root of pyprojectRoots) {
+	await eachAsync(pyprojectRoots, async root => {
 		const file = root === "." ? "pyproject.toml" : `${root}/pyproject.toml`;
 		pyprojectContent.set(
 			root,
@@ -619,12 +657,12 @@ async function discoverPython(state: DiscoveryState): Promise<void> {
 				.text()
 				.catch(() => ""),
 		);
-	}
+	});
 	const withSection = (section: string): string[] =>
 		pyprojectRoots.filter(root => pyprojectContent.get(root)?.includes(section) === true);
 	const toolRoots = (basenames: Record<string, true>, section: string): string[] =>
 		topmostRoots([...rootsForBasenames(state.files, basenames), ...withSection(section)]);
-	for (const root of toolRoots({ "mypy.ini": true, ".mypy.ini": true }, "[tool.mypy")) {
+	each(toolRoots({ "mypy.ini": true, ".mypy.ini": true }, "[tool.mypy"), root => {
 		addPlan(state, {
 			id: "mypy",
 			label: "mypy",
@@ -634,8 +672,8 @@ async function discoverPython(state: DiscoveryState): Promise<void> {
 			args: ["--no-error-summary", "--no-pretty", "."],
 			parser: "mypy",
 		});
-	}
-	for (const root of toolRoots({ ".pylintrc": true, pylintrc: true }, "[tool.pylint")) {
+	});
+	each(toolRoots({ ".pylintrc": true, pylintrc: true }, "[tool.pylint"), root => {
 		addPlan(state, {
 			id: "pylint",
 			label: "pylint",
@@ -645,8 +683,8 @@ async function discoverPython(state: DiscoveryState): Promise<void> {
 			args: ["--output-format=json", "--recursive=y", "."],
 			parser: "pylint",
 		});
-	}
-	for (const root of rootsForBasenames(state.files, { ".flake8": true })) {
+	});
+	each(rootsForBasenames(state.files, { ".flake8": true }), root => {
 		addPlan(state, {
 			id: "flake8",
 			label: "flake8",
@@ -656,8 +694,8 @@ async function discoverPython(state: DiscoveryState): Promise<void> {
 			args: ["."],
 			parser: "flake8",
 		});
-	}
-	for (const root of toolRoots({ "ty.toml": true }, "[tool.ty")) {
+	});
+	each(toolRoots({ "ty.toml": true }, "[tool.ty"), root => {
 		addPlan(state, {
 			id: "ty",
 			label: "ty check",
@@ -667,12 +705,12 @@ async function discoverPython(state: DiscoveryState): Promise<void> {
 			args: ["check", "--output-format", "concise"],
 			parser: "ty",
 		});
-	}
+	});
 }
 
 async function discoverJavaScript(state: DiscoveryState): Promise<void> {
 	if (!containsExtension(state.files, [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"])) return;
-	for (const root of rootsForBasenames(state.files, { "biome.json": true, "biome.jsonc": true })) {
+	each(rootsForBasenames(state.files, { "biome.json": true, "biome.jsonc": true }), root => {
 		addPlan(state, {
 			id: "biome",
 			label: "biome check",
@@ -682,10 +720,10 @@ async function discoverJavaScript(state: DiscoveryState): Promise<void> {
 			args: ["check", ".", "--reporter=json"],
 			parser: "biome",
 		});
-	}
+	});
 	const eslintConfig =
 		/(?:^|\/)(?:eslint\.config\.(?:js|mjs|cjs|ts|mts|cts)|\.eslintrc(?:\.(?:js|cjs|json|yaml|yml))?)$/;
-	for (const root of rootsForPattern(state.files, eslintConfig)) {
+	each(rootsForPattern(state.files, eslintConfig), root => {
 		addPlan(state, {
 			id: "eslint",
 			label: "eslint",
@@ -695,8 +733,8 @@ async function discoverJavaScript(state: DiscoveryState): Promise<void> {
 			args: [".", "--format=json"],
 			parser: "eslint",
 		});
-	}
-	for (const root of rootsForBasenames(state.files, { "tsconfig.json": true })) {
+	});
+	each(rootsForBasenames(state.files, { "tsconfig.json": true }), root => {
 		const prefix = root === "." ? "" : `${root}/`;
 		const hasVue = state.files.some(file => file.startsWith(prefix) && file.endsWith(".vue"));
 		addPlan(state, {
@@ -708,8 +746,8 @@ async function discoverJavaScript(state: DiscoveryState): Promise<void> {
 			args: ["--noEmit", "--pretty", "false"],
 			parser: "generic",
 		});
-	}
-	for (const root of rootsForBasenames(state.files, { ".oxlintrc.json": true })) {
+	});
+	each(rootsForBasenames(state.files, { ".oxlintrc.json": true }), root => {
 		addPlan(state, {
 			id: "oxlint",
 			label: "oxlint",
@@ -719,8 +757,8 @@ async function discoverJavaScript(state: DiscoveryState): Promise<void> {
 			args: ["--format=unix"],
 			parser: "oxlint",
 		});
-	}
-	for (const root of rootsForBasenames(state.files, { "deno.json": true, "deno.jsonc": true })) {
+	});
+	each(rootsForBasenames(state.files, { "deno.json": true, "deno.jsonc": true }), root => {
 		addPlan(state, {
 			id: "deno-lint",
 			label: "deno lint",
@@ -730,10 +768,10 @@ async function discoverJavaScript(state: DiscoveryState): Promise<void> {
 			args: ["lint", "--json"],
 			parser: "deno-lint",
 		});
-	}
+	});
 	const stylelintConfig =
 		/(?:^|\/)(?:\.stylelintrc(?:\.(?:json|ya?ml|js|cjs|mjs))?|stylelint\.config\.(?:js|cjs|mjs|ts))$/;
-	for (const root of rootsForPattern(state.files, stylelintConfig)) {
+	each(rootsForPattern(state.files, stylelintConfig), root => {
 		addPlan(state, {
 			id: "stylelint",
 			label: "stylelint",
@@ -743,28 +781,28 @@ async function discoverJavaScript(state: DiscoveryState): Promise<void> {
 			args: ["**/*.{css,scss,sass,less}", "--formatter", "json", "--allow-empty-input"],
 			parser: "stylelint",
 		});
-	}
+	});
 	if (state.includeTests) await discoverPackageTests(state);
 }
 
 async function discoverPackageTests(state: DiscoveryState): Promise<void> {
 	const candidates: Array<{ root: string; manager: string }> = [];
-	for (const file of state.files) {
-		if (path.posix.basename(file) !== "package.json") continue;
+	await eachAsync(state.files, async file => {
+		if (path.posix.basename(file) !== "package.json") return;
 		let manifest: unknown;
 		try {
 			manifest = await Bun.file(path.resolve(state.projectCwd, file)).json();
 		} catch {
-			continue;
+			return;
 		}
-		if (!isRecord(manifest) || !isRecord(manifest.scripts)) continue;
+		if (!isRecord(manifest) || !isRecord(manifest.scripts)) return;
 		const testScript = manifest.scripts.test;
 		if (
 			typeof testScript !== "string" ||
 			!testScript.trim() ||
 			testScript.toLowerCase().includes("no test specified")
 		) {
-			continue;
+			return;
 		}
 		const root = path.posix.dirname(file);
 		let manager =
@@ -777,10 +815,10 @@ async function discoverPackageTests(state: DiscoveryState): Promise<void> {
 			else manager = "npm";
 		}
 		candidates.push({ root, manager });
-	}
+	});
 	const selectedRoots = new Set(topmostRoots(candidates.map(candidate => candidate.root)));
-	for (const candidate of candidates) {
-		if (!selectedRoots.has(candidate.root)) continue;
+	each(candidates, candidate => {
+		if (!selectedRoots.has(candidate.root)) return;
 		addPlan(state, {
 			id: `${candidate.manager}-test`,
 			label: `${candidate.manager} test`,
@@ -790,12 +828,12 @@ async function discoverPackageTests(state: DiscoveryState): Promise<void> {
 			args: ["run", "test"],
 			parser: "generic",
 		});
-	}
+	});
 }
 
 function discoverRuby(state: DiscoveryState): void {
 	if (!containsExtension(state.files, [".rb", ".rake"])) return;
-	for (const root of rootsForBasenames(state.files, { ".rubocop.yml": true, ".rubocop.yaml": true })) {
+	each(rootsForBasenames(state.files, { ".rubocop.yml": true, ".rubocop.yaml": true }), root => {
 		addPlan(state, {
 			id: "rubocop",
 			label: "rubocop",
@@ -805,9 +843,9 @@ function discoverRuby(state: DiscoveryState): void {
 			args: ["--format", "json", "--force-exclusion"],
 			parser: "rubocop",
 		});
-	}
+	});
 	if (state.includeTests) {
-		for (const root of rootsForPattern(state.files, /(?:^|\/)(?:\.rspec|Gemfile)$/)) {
+		each(rootsForPattern(state.files, /(?:^|\/)(?:\.rspec|Gemfile)$/), root => {
 			addPlan(state, {
 				id: "rspec",
 				label: "RSpec",
@@ -817,13 +855,13 @@ function discoverRuby(state: DiscoveryState): void {
 				args: ["--format", "progress"],
 				parser: "generic",
 			});
-		}
+		});
 	}
 }
 
 function discoverPhp(state: DiscoveryState): void {
 	if (!containsExtension(state.files, [".php"])) return;
-	for (const root of rootsForPattern(state.files, /(?:^|\/)phpstan\.neon(?:\.dist)?$/)) {
+	each(rootsForPattern(state.files, /(?:^|\/)phpstan\.neon(?:\.dist)?$/), root => {
 		addPlan(state, {
 			id: "phpstan",
 			label: "PHPStan",
@@ -833,8 +871,8 @@ function discoverPhp(state: DiscoveryState): void {
 			args: ["analyse", "--error-format=json", "--no-progress"],
 			parser: "phpstan",
 		});
-	}
-	for (const root of rootsForPattern(state.files, /(?:^|\/)psalm(?:\.xml|\.xml\.dist)$/)) {
+	});
+	each(rootsForPattern(state.files, /(?:^|\/)psalm(?:\.xml|\.xml\.dist)$/), root => {
 		addPlan(state, {
 			id: "psalm",
 			label: "Psalm",
@@ -844,9 +882,9 @@ function discoverPhp(state: DiscoveryState): void {
 			args: ["--output-format=json", "--no-progress"],
 			parser: "psalm",
 		});
-	}
+	});
 	if (state.includeTests) {
-		for (const root of rootsForPattern(state.files, /(?:^|\/)phpunit\.xml(?:\.dist)?$/)) {
+		each(rootsForPattern(state.files, /(?:^|\/)phpunit\.xml(?:\.dist)?$/), root => {
 			addPlan(state, {
 				id: "phpunit",
 				label: "PHPUnit",
@@ -856,7 +894,7 @@ function discoverPhp(state: DiscoveryState): void {
 				args: [],
 				parser: "generic",
 			});
-		}
+		});
 	}
 }
 
@@ -864,7 +902,7 @@ function discoverSwift(state: DiscoveryState): void {
 	if (!containsExtension(state.files, [".swift"])) return;
 	const configured = rootsForBasenames(state.files, { ".swiftlint.yml": true });
 	const roots = configured.length > 0 ? configured : rootsForBasenames(state.files, { "Package.swift": true });
-	for (const root of roots) {
+	each(roots, root => {
 		addPlan(state, {
 			id: "swiftlint",
 			label: "SwiftLint",
@@ -885,12 +923,12 @@ function discoverSwift(state: DiscoveryState): void {
 				parser: "generic",
 			});
 		}
-	}
+	});
 }
 
 function discoverDart(state: DiscoveryState): void {
 	if (!containsExtension(state.files, [".dart"])) return;
-	for (const root of rootsForBasenames(state.files, { "pubspec.yaml": true })) {
+	each(rootsForBasenames(state.files, { "pubspec.yaml": true }), root => {
 		addPlan(state, {
 			id: "dart-analyze",
 			label: "dart analyze",
@@ -911,12 +949,12 @@ function discoverDart(state: DiscoveryState): void {
 				parser: "generic",
 			});
 		}
-	}
+	});
 }
 
 function discoverElixir(state: DiscoveryState): void {
 	if (!containsExtension(state.files, [".ex", ".exs"])) return;
-	for (const root of rootsForBasenames(state.files, { ".credo.exs": true })) {
+	each(rootsForBasenames(state.files, { ".credo.exs": true }), root => {
 		addPlan(state, {
 			id: "credo",
 			label: "Credo",
@@ -926,9 +964,9 @@ function discoverElixir(state: DiscoveryState): void {
 			args: ["credo", "--format=json"],
 			parser: "credo",
 		});
-	}
+	});
 	if (state.includeTests) {
-		for (const root of rootsForBasenames(state.files, { "mix.exs": true })) {
+		each(rootsForBasenames(state.files, { "mix.exs": true }), root => {
 			addPlan(state, {
 				id: "mix-test",
 				label: "mix test",
@@ -938,31 +976,39 @@ function discoverElixir(state: DiscoveryState): void {
 				args: ["test"],
 				parser: "generic",
 			});
-		}
+		});
 	}
 }
 
 function discoverShell(state: DiscoveryState): void {
 	const shellFiles = state.files.filter(file => /\.(?:sh|bash|ksh|zsh)$/.test(file));
 	if (shellFiles.length === 0) return;
-	for (let index = 0; index < shellFiles.length; index += SHELLCHECK_BATCH_SIZE) {
-		const batch = shellFiles.slice(index, index + SHELLCHECK_BATCH_SIZE);
-		addPlan(state, {
-			id: `shellcheck-${Math.floor(index / SHELLCHECK_BATCH_SIZE) + 1}`,
-			label: "ShellCheck",
-			language: "Shell",
-			root: ".",
-			binaries: ["shellcheck"],
-			args: ["--format=json1", ...batch],
-			parser: "shellcheck",
-		});
+	{
+		let index = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(index < shellFiles.length)) return BREAK;
+			const batch = shellFiles.slice(index, index + SHELLCHECK_BATCH_SIZE);
+			addPlan(state, {
+				id: `shellcheck-${Math.floor(index / SHELLCHECK_BATCH_SIZE) + 1}`,
+				label: "ShellCheck",
+				language: "Shell",
+				root: ".",
+				binaries: ["shellcheck"],
+				args: ["--format=json1", ...batch],
+				parser: "shellcheck",
+			});
+
+			index += SHELLCHECK_BATCH_SIZE;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 }
 
 function discoverHaskell(state: DiscoveryState): void {
 	if (!containsExtension(state.files, [".hs", ".lhs"])) return;
 	const roots = rootsForPattern(state.files, /(?:^|\/)(?:\.hlint\.yaml|stack\.yaml|cabal\.project|[^/]+\.cabal)$/);
-	for (const root of roots.length > 0 ? roots : ["."]) {
+	each(roots.length > 0 ? roots : ["."], root => {
 		addPlan(state, {
 			id: "hlint",
 			label: "HLint",
@@ -985,14 +1031,14 @@ function discoverHaskell(state: DiscoveryState): void {
 				parser: "generic",
 			});
 		}
-	}
+	});
 }
 
 function discoverTerraform(state: DiscoveryState): void {
 	if (!containsExtension(state.files, [".tf"])) return;
 	const configured = rootsForBasenames(state.files, { ".tflint.hcl": true });
 	const roots = configured.length > 0 ? configured : rootsForPattern(state.files, /\.tf$/);
-	for (const root of roots) {
+	each(roots, root => {
 		addPlan(state, {
 			id: "tflint",
 			label: "TFLint",
@@ -1011,13 +1057,13 @@ function discoverTerraform(state: DiscoveryState): void {
 			args: ["validate", "-json"],
 			parser: "terraform",
 		});
-	}
+	});
 }
 
 function discoverLua(state: DiscoveryState): void {
 	if (!containsExtension(state.files, [".lua"])) return;
 	const configured = rootsForBasenames(state.files, { ".luacheckrc": true });
-	for (const root of configured.length > 0 ? configured : ["."]) {
+	each(configured.length > 0 ? configured : ["."], root => {
 		addPlan(state, {
 			id: "luacheck",
 			label: "Luacheck",
@@ -1027,7 +1073,7 @@ function discoverLua(state: DiscoveryState): void {
 			args: ["."],
 			parser: "generic",
 		});
-	}
+	});
 	if (state.includeTests && state.files.some(file => /(?:^|\/)(?:spec|test)\/.*_spec\.lua$/.test(file))) {
 		addPlan(state, {
 			id: "busted",
@@ -1043,7 +1089,7 @@ function discoverLua(state: DiscoveryState): void {
 
 function discoverCpp(state: DiscoveryState): void {
 	if (!containsExtension(state.files, [".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"])) return;
-	for (const root of rootsForBasenames(state.files, { "compile_commands.json": true })) {
+	each(rootsForBasenames(state.files, { "compile_commands.json": true }), root => {
 		addPlan(state, {
 			id: "clang-tidy",
 			label: "clang-tidy",
@@ -1053,14 +1099,14 @@ function discoverCpp(state: DiscoveryState): void {
 			args: ["-quiet", "-p", path.resolve(state.projectCwd, root)],
 			parser: "generic",
 		});
-	}
+	});
 }
 
 function discoverDotnet(state: DiscoveryState): void {
 	if (!containsExtension(state.files, [".cs", ".fs", ".vb"])) return;
 	const solutions = rootsForPattern(state.files, /\.(?:sln|slnx)$/i);
 	const roots = solutions.length > 0 ? solutions : rootsForPattern(state.files, /\.(?:csproj|fsproj|vbproj)$/i);
-	for (const root of roots) {
+	each(roots, root => {
 		addPlan(state, {
 			id: "dotnet-build",
 			label: "dotnet build",
@@ -1081,12 +1127,12 @@ function discoverDotnet(state: DiscoveryState): void {
 				parser: "generic",
 			});
 		}
-	}
+	});
 }
 
 function discoverZig(state: DiscoveryState): void {
 	if (!containsExtension(state.files, [".zig"])) return;
-	for (const root of rootsForBasenames(state.files, { "build.zig": true })) {
+	each(rootsForBasenames(state.files, { "build.zig": true }), root => {
 		addPlan(state, {
 			id: "zig-build",
 			label: "zig build",
@@ -1107,7 +1153,7 @@ function discoverZig(state: DiscoveryState): void {
 				parser: "generic",
 			});
 		}
-	}
+	});
 }
 
 function discoverJvm(state: DiscoveryState): void {
@@ -1118,7 +1164,7 @@ function discoverJvm(state: DiscoveryState): void {
 		"settings.gradle": true,
 		"settings.gradle.kts": true,
 	});
-	for (const root of gradleRoots) {
+	each(gradleRoots, root => {
 		const unixWrapper = path.posix.join(root, "gradlew");
 		const windowsWrapper = path.posix.join(root, "gradlew.bat");
 		const wrapper = state.files.includes(unixWrapper)
@@ -1148,8 +1194,8 @@ function discoverJvm(state: DiscoveryState): void {
 				parser: "generic",
 			});
 		}
-	}
-	for (const root of rootsForBasenames(state.files, { "pom.xml": true })) {
+	});
+	each(rootsForBasenames(state.files, { "pom.xml": true }), root => {
 		const unixWrapper = path.posix.join(root, "mvnw");
 		const windowsWrapper = path.posix.join(root, "mvnw.cmd");
 		const wrapper = state.files.includes(unixWrapper)
@@ -1179,16 +1225,16 @@ function discoverJvm(state: DiscoveryState): void {
 				parser: "generic",
 			});
 		}
-	}
+	});
 }
 
 function discoverGitHubActions(state: DiscoveryState): void {
 	const roots = new Set<string>();
-	for (const file of state.files) {
+	each(state.files, file => {
 		const match = /^(?:(.*)\/)?\.github\/workflows\/[^/]+\.ya?ml$/.exec(file);
 		if (match) roots.add(match[1] ?? ".");
-	}
-	for (const root of topmostRoots([...roots])) {
+	});
+	each(topmostRoots([...roots]), root => {
 		addPlan(state, {
 			id: "actionlint",
 			label: "actionlint",
@@ -1199,7 +1245,7 @@ function discoverGitHubActions(state: DiscoveryState): void {
 			parser: "actionlint",
 			optional: true,
 		});
-	}
+	});
 }
 
 interface RunCheckerOptions {
@@ -1254,11 +1300,12 @@ async function runChecker(
 						// Parses only output completed since the previous tick; torn
 						// trailing lines and open JSON documents wait for the next one.
 						const partial = new CleanseStreamParser(plan.parser, context);
-						while (running) {
+						await unfoldAsync(async () => {
+							if (!running) return BREAK;
 							await Bun.sleep(flushMs);
-							if (!running) break;
+							if (!running) return BREAK;
 							emit(inProject(partial.push(takeUnread(stdout), takeUnread(stderr))));
-						}
+						});
 					})()
 				: undefined;
 		let exitCode: number | null;
@@ -1299,10 +1346,10 @@ interface OutputAccumulator {
 async function pumpStream(stream: ReadableStream<Uint8Array> | undefined, into: OutputAccumulator): Promise<void> {
 	if (!stream) return;
 	const decoder = new TextDecoder();
-	for await (const chunk of stream) {
+	await forAwait(stream, async chunk => {
 		const text = decoder.decode(chunk, { stream: true });
 		if (text) into.chunks.push(text);
-	}
+	});
 	const tail = decoder.decode();
 	if (tail) into.chunks.push(tail);
 }
@@ -1343,12 +1390,12 @@ function checkerFailureDiagnostic(
 function deduplicateProjectDiagnostics(diagnostics: CleanseDiagnostic[]): CleanseDiagnostic[] {
 	const seen = new Set<string>();
 	const unique: CleanseDiagnostic[] = [];
-	for (const diagnostic of diagnostics) {
+	each(diagnostics, diagnostic => {
 		const key = diagnosticKey(diagnostic);
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		unique.push(diagnostic);
-	}
+	});
 	return unique.sort(
 		(left, right) =>
 			(left.file ?? "").localeCompare(right.file ?? "") ||

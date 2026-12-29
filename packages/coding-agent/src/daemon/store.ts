@@ -16,6 +16,7 @@ import {
 	type UnitScope,
 	type UnitSnapshot,
 } from "./protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const SCHEMA_VERSION = 1;
 
@@ -114,7 +115,9 @@ function migrate(db: Database): void {
 
 function serializeEnv(env: Record<string, string>): string {
 	const sorted: Record<string, string> = {};
-	for (const name of Object.keys(env).sort()) sorted[name] = env[name];
+	each(Object.keys(env).sort(), name => {
+		sorted[name] = env[name];
+	});
 	return JSON.stringify(sorted);
 }
 
@@ -142,11 +145,11 @@ function decodeRow(row: UnitRow, env: Record<string, string> | undefined): Store
 
 function readUnits(db: Database): StoredUnit[] {
 	const envs = new Map<string, Record<string, string>>();
-	for (const row of db.query<EnvRow, []>("SELECT hash, env FROM envs").all()) {
+	each(db.query<EnvRow, []>("SELECT hash, env FROM envs").all(), row => {
 		envs.set(row.hash, JSON.parse(row.env) as Record<string, string>);
-	}
+	});
 	const units: StoredUnit[] = [];
-	for (const row of db.query<UnitRow, []>("SELECT * FROM units").all()) {
+	each(db.query<UnitRow, []>("SELECT * FROM units").all(), row => {
 		try {
 			units.push(decodeRow(row, row.env_hash === null ? undefined : envs.get(row.env_hash)));
 		} catch (error) {
@@ -155,7 +158,7 @@ function readUnits(db: Database): StoredUnit[] {
 				error: error instanceof Error ? error.message : String(error),
 			});
 		}
-	}
+	});
 	return units;
 }
 

@@ -19,6 +19,7 @@ import assignmentPrompt from "./prompts/assignment.md" with { type: "text" };
 import discoveryPrompt from "./prompts/discovery.md" with { type: "text" };
 import followUpPrompt from "./prompts/follow-up.md" with { type: "text" };
 import type { CleanseAgentOutcome, CleanseAssignment, CleanseDiagnostic, CleanseLoopResult } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_DIAGNOSTIC_MESSAGE = 4_000;
 
@@ -224,14 +225,14 @@ export async function createCleanseAgentRuntime(options: {
 function parseDiscoverySpecs(data: unknown): CustomCleanseCheckerSpec[] {
 	if (!isRecord(data) || !Array.isArray(data.checkers)) return [];
 	const specs: CustomCleanseCheckerSpec[] = [];
-	for (const value of data.checkers) {
+	each(data.checkers, value => {
 		const checker = DiscoveredChecker(value);
-		if (checker instanceof type.errors) continue;
+		if (checker instanceof type.errors) return;
 		const label = checker.label.trim();
 		const command = checker.command.filter(part => part.length > 0);
-		if (!label || command.length === 0) continue;
+		if (!label || command.length === 0) return;
 		specs.push({ ...checker, label, command });
-	}
+	});
 	return specs;
 }
 
@@ -273,21 +274,21 @@ function formatDiagnostics(diagnostics: readonly CleanseDiagnostic[]): string {
 function formatCheckerCommands(checkers: readonly CleanseCheckerDescriptor[]): string {
 	const seen = new Set<string>();
 	const lines: string[] = [];
-	for (const checker of checkers) {
+	each(checkers, checker => {
 		const key = `${checker.cwd}\u0000${checker.command}`;
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		lines.push(`- [${checker.cwd}] ${checker.command}`);
-	}
+	});
 	return lines.join("\n") || "- No command metadata available.";
 }
 
 function formatPeerAssignments(current: CleanseAssignment, peers: readonly CleanseAssignment[]): string {
 	const lines: string[] = [];
-	for (const assignment of peers) {
-		if (assignment.index === current.index) continue;
+	each(peers, assignment => {
+		if (assignment.index === current.index) return;
 		const files = assignment.groups.map(group => group.file ?? "<project-level>").join(", ");
 		lines.push(`- Worker ${assignment.index + 1}: ${files}`);
-	}
+	});
 	return lines.join("\n") || "- None.";
 }

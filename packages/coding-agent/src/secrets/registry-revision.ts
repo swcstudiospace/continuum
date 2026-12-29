@@ -5,6 +5,8 @@
  * can never leave a stale result in place — there is no separate invalidation
  * step to forget.
  */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export class RegistryRevision {
 	value = 0;
 
@@ -71,7 +73,9 @@ export class TrackedMap<K, V> implements ReadonlyMap<K, V> {
 	}
 
 	forEach(callback: (value: V, key: K, map: ReadonlyMap<K, V>) => void, thisArg?: unknown): void {
-		for (const [key, value] of this.#map) callback.call(thisArg, value, key, this);
+		each(this.#map, ([key, value]) => {
+			callback.call(thisArg, value, key, this);
+		});
 	}
 
 	[Symbol.iterator](): MapIterator<[K, V]> {

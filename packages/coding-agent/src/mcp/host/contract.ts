@@ -27,6 +27,7 @@ import type { UnitPolicy } from "../../daemon/daemon-types";
 import { stableStringifyJson } from "@oh-my-pi/pi-utils";
 import { MCPTransportError } from "../errors";
 import type { JsonRpcError, MCPRequestIdFormat } from "../types";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Daemon unit kind and `call` module name. */
 export const MCP_MODULE_KIND = "mcp";
@@ -114,7 +115,9 @@ function sha256(parts: unknown): string {
 
 function lowercaseKeys(headers: Record<string, string>): Record<string, string> {
 	const result: Record<string, string> = {};
-	for (const name in headers) result[name.toLowerCase()] = headers[name];
+	each(forInKeys(headers), name => {
+		result[name.toLowerCase()] = headers[name];
+	});
 	return result;
 }
 
@@ -144,9 +147,9 @@ export function mcpIdentity(spec: McpServerSpec): string {
 		]);
 	}
 	const inherited: Record<string, string> = {};
-	for (const name in spec.spawnEnv) {
+	each(forInKeys(spec.spawnEnv), name => {
 		if (!Object.hasOwn(spec.env, name) && CREDENTIAL_ENV.test(name)) inherited[name] = spec.spawnEnv[name];
-	}
+	});
 	return sha256(["stdio", spec.command, spec.args, spec.cwd, spec.env, inherited, spec.requestIdFormat ?? ""]);
 }
 

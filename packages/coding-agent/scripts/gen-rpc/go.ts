@@ -29,6 +29,7 @@ import {
 	type WireType,
 } from "./model";
 import type { RpcWireCommand } from "../../src/modes/rpc/wire";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 type ObjectDef = Extract<WireDef, { kind: "object" }>;
 
@@ -181,20 +182,20 @@ function alignRows(rows: { doc?: string; cells: string[] }[], indent: string): s
 		const widths = Array.from({ length: columns }, (_, index) =>
 			Math.max(...block.map(cells => cells[index].length)),
 		);
-		for (const cells of block) {
+		each(block, cells => {
 			out.push(
 				`${indent}${cells.map((cell, index) => (index === columns - 1 ? cell : cell.padEnd(widths[index]))).join(" ")}\n`,
 			);
-		}
+		});
 		block = [];
 	};
-	for (const row of rows) {
+	each(rows, row => {
 		if (row.doc) {
 			flush();
 			out.push(comment(row.doc, indent));
 		}
 		block.push(row.cells);
-	}
+	});
 	flush();
 	return out.join("");
 }
@@ -224,7 +225,9 @@ class GoEmitter {
 
 	constructor(model: WireModel) {
 		this.#model = model;
-		for (const name of RUNTIME_NAMES) this.#claim(name, "runtime.go");
+		each(RUNTIME_NAMES, name => {
+			this.#claim(name, "runtime.go");
+		});
 	}
 
 	#def(name: string): WireDef {
@@ -251,35 +254,53 @@ class GoEmitter {
 	/** Union variants on `property`, flattening nested unions whose variants keep distinct values. */
 	#dispatchVariants(name: string, property: string): Variant[] | undefined {
 		const variants: Variant[] = [];
-		for (const member of unionMembers(this.#def(name)) ?? []) {
-			if (this.#isUnion(member)) {
-				const inner = this.#dispatchVariants(member, property);
-				const flat =
-					inner?.every(variant => variant.values.length === 1) &&
-					inner.every(variant => !this.#isUnion(variant.type) || this.#decodable(variant.type));
-				if (inner && flat) {
-					variants.push(...inner);
-					continue;
-				}
-				const values = new Set<string>();
-				for (const leaf of unionLeaves(this.#model, member)) {
-					const value = constantOf(this.#def(leaf), property);
-					if (value === undefined) return undefined;
-					values.add(value);
-				}
-				variants.push({ type: member, values: [...values] });
-				continue;
-			}
-			const value = constantOf(this.#def(member), property);
-			if (value === undefined) return undefined;
-			variants.push({ type: member, values: [value] });
+		{
+			const walked1 = first(
+				unionMembers(this.#def(name)) ?? [],
+				(member): Returned<Variant[] | undefined> | undefined => {
+					if (this.#isUnion(member)) {
+						const inner = this.#dispatchVariants(member, property);
+						const flat =
+							inner?.every(variant => variant.values.length === 1) &&
+							inner.every(variant => !this.#isUnion(variant.type) || this.#decodable(variant.type));
+						if (inner && flat) {
+							variants.push(...inner);
+							return;
+						}
+						const values = new Set<string>();
+						{
+							const walked = first(
+								unionLeaves(this.#model, member),
+								(leaf): Returned<Variant[] | undefined> | undefined => {
+									const value = constantOf(this.#def(leaf), property);
+									if (value === undefined) return returning(undefined);
+									values.add(value);
+								},
+							);
+							if (walked) return walked;
+						}
+						variants.push({ type: member, values: [...values] });
+						return;
+					}
+					const value = constantOf(this.#def(member), property);
+					if (value === undefined) return returning(undefined);
+					variants.push({ type: member, values: [value] });
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		const seen = new Set<string>();
-		for (const variant of variants) {
-			for (const value of variant.values) {
-				if (seen.has(value)) return undefined;
-				seen.add(value);
-			}
+		{
+			const walked3 = first(variants, (variant): Returned<Variant[] | undefined> | undefined => {
+				{
+					const walked2 = first(variant.values, (value): Returned<Variant[] | undefined> | undefined => {
+						if (seen.has(value)) return returning(undefined);
+						seen.add(value);
+					});
+					if (walked2) return walked2;
+				}
+			});
+			if (walked3) return walked3.value;
 		}
 		return variants;
 	}
@@ -548,7 +569,7 @@ class GoEmitter {
 		const decode: string[] = [];
 		const constants: string[] = [];
 		const fieldNames = new Set<string>();
-		for (const field of def.fields) {
+		each(def.fields, field => {
 			if (field.required && field.type.kind === "literal") {
 				const value = field.type.value;
 				if (typeof value === "number")
@@ -557,7 +578,7 @@ class GoEmitter {
 				decode.push(
 					`\td.constant(${goString(field.key)}, ${typeof value === "string" ? goString(value) : value})\n`,
 				);
-				continue;
+				return;
 			}
 			const name = pascal(field.key);
 			if (fieldNames.has(name) || (def.open && name === "Extra")) {
@@ -586,7 +607,7 @@ class GoEmitter {
 						: `\td.${plan.decoder}(${args})\n`,
 				);
 			}
-		}
+		});
 		if (def.open) {
 			fields.push({
 				doc: "Extra holds undeclared keys and declared keys whose value did not decode (that field stays zero).\nEncoding writes them back, over a declared field with the same key.",
@@ -640,11 +661,11 @@ class GoEmitter {
 			const def = this.#def(command.params);
 			if (def.kind !== "object") throw new Error(`${command.name}: params must be an object`);
 			const visible = def.fields.filter(field => !command.clientOmit.includes(field.key));
-			for (const field of def.fields) {
+			each(def.fields, field => {
 				if (command.clientOmit.includes(field.key) && field.required) {
 					throw new Error(`${command.name}.${field.key}: a required parameter cannot be client-omitted`);
 				}
-			}
+			});
 			if (visible.length > 0) {
 				const struct = `${method}Command`;
 				this.#claim(struct, `parameters of ${command.name}`);
@@ -707,21 +728,18 @@ class GoEmitter {
 	/** Definitions with a Go counterpart: reachable from frames, inbound frames, results, and parameter fields. */
 	#reachable(): Set<string> {
 		const reach = new WireReach(name => this.#def(name));
-		for (const root of [
-			this.#model.serverFrame,
-			this.#model.notification,
-			this.#model.sessionEvent,
-			this.#model.inbound,
-		]) {
+		each([this.#model.serverFrame, this.#model.notification, this.#model.sessionEvent, this.#model.inbound], root => {
 			reach.def(root);
-		}
-		for (const command of this.#model.commands) {
+		});
+		each(this.#model.commands, command => {
 			if (command.result) reach.def(command.result);
-			if (!command.params) continue;
+			if (!command.params) return;
 			const def = this.#def(command.params);
-			if (def.kind !== "object") continue;
-			for (const field of def.fields) if (!command.clientOmit.includes(field.key)) reach.type(field.type);
-		}
+			if (def.kind !== "object") return;
+			each(def.fields, field => {
+				if (!command.clientOmit.includes(field.key)) reach.type(field.type);
+			});
+		});
 		return reach.reached;
 	}
 
@@ -733,15 +751,15 @@ class GoEmitter {
 		};
 		const reached = this.#reachable();
 		// A union learns it must hold UnknownNotification from a fallback field that may come later.
-		for (const name of reached) {
+		each(reached, name => {
 			const def = this.#def(name);
-			if (def.kind !== "object") continue;
-			for (const field of def.fields) {
+			if (def.kind !== "object") return;
+			each(def.fields, field => {
 				if (field.unknownFallback && field.type.kind === "ref") this.#fallbackProperty(field.type.name);
-			}
-		}
-		for (const [name, def] of this.#model.defs) {
-			if (!reached.has(name)) continue;
+			});
+		});
+		each(this.#model.defs, ([name, def]) => {
+			if (!reached.has(name)) return;
 			if (def.kind === "object") blocks.push(this.#objectBlock(def));
 			else if (def.type.kind === "enum") blocks.push(this.#enumBlock(name, def.doc, def.type.values));
 			else if (unionMembers(def)) {
@@ -751,12 +769,12 @@ class GoEmitter {
 				this.#kindUnion(def.type, { name, doc: def.doc });
 			} else throw new Error(`${name}: unsupported alias for Go`);
 			takePending();
-		}
+		});
 		const methods = new Set<string>();
-		for (const command of this.#model.commands) {
+		each(this.#model.commands, command => {
 			blocks.push(this.#commandBlock(command, methods));
 			takePending();
-		}
+		});
 		const imports = ['"context"', '"encoding/json"', ...(this.#usesTime ? ['"time"'] : [])];
 		const header = [
 			"// Code generated by bun run gen:rpc; DO NOT EDIT.\n",

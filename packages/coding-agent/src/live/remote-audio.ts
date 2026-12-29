@@ -8,6 +8,7 @@
  */
 import { nativeTspConnection } from "@oh-my-pi/pi-tui";
 import type { TspAudioEndpoint, TspEvent, TspQuery, TspReply } from "@oh-my-pi/pi-wire";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** TSP feature both sides list for remote live audio. */
 export const LIVE_AUDIO_FEATURE = "live-audio";
@@ -184,7 +185,9 @@ export class TspRemoteAudio implements RemoteAudioEndpoints {
 		this.#detach?.();
 		const lost = [...this.#pending.values()];
 		this.#pending.clear();
-		for (const pending of lost) pending.reject(new Error("The terminal connection changed"));
+		each(lost, pending => {
+			pending.reject(new Error("The terminal connection changed"));
+		});
 		this.#attached = link;
 		const offEvent = link.onEvent(event => this.#handleEvent(event));
 		const offReply = link.onReply(reply => this.#handleReply(reply));

@@ -39,6 +39,7 @@ import {
 	writeSkillsManifest,
 } from "./manifest";
 import { readTar } from "./tar";
+import { BREAK, each, eachAsync, firstAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `1.2.3`, `v1.2.3`, `1.2.3-beta.1+build` — an exact version rather than a range or tag. */
 const EXACT_VERSION_RE = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/;
@@ -69,10 +70,10 @@ export function resolveSkillVersion(packument: SkillPackument, request: string):
 	} else if (Object.hasOwn(packument.distTags, request)) {
 		version = packument.distTags[request]!;
 	} else {
-		for (const candidate in packument.versions) {
-			if (packument.versions[candidate]!.yanked || !Bun.semver.satisfies(candidate, request)) continue;
+		each(forInKeys(packument.versions), candidate => {
+			if (packument.versions[candidate]!.yanked || !Bun.semver.satisfies(candidate, request)) return;
 			if (version === undefined || Bun.semver.order(candidate, version) > 0) version = candidate;
-		}
+		});
 		if (version === undefined) throw new Error(`No non-yanked version of ${id} matches "${request}"`);
 	}
 	const summary = packument.versions[version];
@@ -124,12 +125,12 @@ export async function storeSkillVersion(
 	await fs.mkdir(parent, { recursive: true });
 	const staging = await fs.mkdtemp(path.join(parent, `.${pkg.version}.tmp-`));
 	try {
-		for (const entry of entries) {
+		await eachAsync(entries, async entry => {
 			const target = path.join(staging, ...entry.path.split("/"));
 			await fs.mkdir(path.dirname(target), { recursive: true });
 			await fs.writeFile(target, entry.content, { flag: "wx" });
 			await fs.chmod(target, entry.executable ? 0o755 : 0o644);
-		}
+		});
 		await fs.writeFile(path.join(staging, STORE_INTEGRITY_FILE), `${pkg.integrity}\n`);
 		// A leftover copy without a matching marker is partial or tampered: replace it.
 		await fs.rm(dir, { recursive: true, force: true });
@@ -168,24 +169,26 @@ async function pruneReleased(
 	const locks: SkillsLock[] = [current];
 	if (otherLockPath && otherLockPath !== currentPaths.lock) locks.push(await readSkillsLock(otherLockPath));
 	const referenced = new Set<string>();
-	for (const lock of locks) {
-		for (const id in lock.skills) referenced.add(`${id}@${lock.skills[id]!.version}`);
-	}
-	for (const { id, version } of released) {
-		if (referenced.has(`${id}@${version}`)) continue;
+	each(locks, lock => {
+		each(forInKeys(lock.skills), id => {
+			referenced.add(`${id}@${lock.skills[id]!.version}`);
+		});
+	});
+	await eachAsync(released, async ({ id, version }) => {
+		if (referenced.has(`${id}@${version}`)) return;
 		const parsed = parseSkillId(id);
-		if (!parsed) continue;
+		if (!parsed) return;
 		const dir = getSkillStorePath(parsed.scope, parsed.name, version);
 		await fs.rm(dir, { recursive: true, force: true });
 		// Drop now-empty `name/` and `@scope/` dirs; ENOTEMPTY means siblings remain.
-		for (const emptyCandidate of [path.dirname(dir), path.dirname(path.dirname(dir))]) {
+		await firstAsync([path.dirname(dir), path.dirname(path.dirname(dir))], async emptyCandidate => {
 			try {
 				await fs.rmdir(emptyCandidate);
 			} catch {
-				break;
+				return BREAK;
 			}
-		}
-	}
+		});
+	});
 }
 
 // ─── Install / update / uninstall ─────────────────────────────────────────────
@@ -235,7 +238,9 @@ interface InstallState {
 /** Human-readable listing of the files a script-bearing version ships. */
 export function formatScriptApproval(request: ScriptApprovalRequest): string {
 	const lines = [`${request.id}@${request.version} ships scripts:`];
-	for (const file of request.files) lines.push(`  ${file.path}${file.executable ? " (executable)" : ""}`);
+	each(request.files, file => {
+		lines.push(`  ${file.path}${file.executable ? " (executable)" : ""}`);
+	});
 	return lines.join("\n");
 }
 
@@ -257,7 +262,9 @@ function planFromResolution(
 	resolution: SkillResolution,
 	hooks: SkillInstallHooks,
 ): PlannedInstall {
-	for (const warning of resolution.warnings) hooks.warn(warning);
+	each(resolution.warnings, warning => {
+		hooks.warn(warning);
+	});
 	return {
 		scope,
 		name,
@@ -283,7 +290,7 @@ async function applyPlans(
 	hooks: SkillInstallHooks,
 ): Promise<SkillChange[]> {
 	const work: Array<{ plan: PlannedInstall; stored: boolean }> = [];
-	for (const plan of plans) {
+	await eachAsync(plans, async plan => {
 		const locked = state.lock.skills[plan.id];
 		if (locked?.version === plan.version && locked.integrity !== plan.integrity) {
 			throw new Error(
@@ -292,7 +299,7 @@ async function applyPlans(
 		}
 		const stored =
 			(await readStoredIntegrity(getSkillStorePath(plan.scope, plan.name, plan.version))) === plan.integrity;
-		if (stored && locked?.version === plan.version && state.manifest.skills[plan.id] === plan.range) continue;
+		if (stored && locked?.version === plan.version && state.manifest.skills[plan.id] === plan.range) return;
 		if (!stored && plan.hasScripts && !state.yes) {
 			const manifest: SkillVersionManifest = await client.version(plan.scope, plan.name, plan.version);
 			const files = manifest.files.filter(file => file.executable || file.path.startsWith("scripts/"));
@@ -301,16 +308,16 @@ async function applyPlans(
 			}
 		}
 		work.push({ plan, stored });
-	}
+	});
 	if (work.length === 0) return [];
 
-	for (const { plan, stored } of work) {
+	await eachAsync(work, async ({ plan, stored }) => {
 		if (!stored) await storeSkillVersion(client, plan);
-	}
+	});
 
 	const changes: SkillChange[] = [];
 	const released: Array<{ id: string; version: string }> = [];
-	for (const { plan, stored } of work) {
+	each(work, ({ plan, stored }) => {
 		const previous = state.lock.skills[plan.id];
 		if (previous && previous.version !== plan.version) released.push({ id: plan.id, version: previous.version });
 		state.manifest.skills[plan.id] = plan.range;
@@ -326,7 +333,7 @@ async function applyPlans(
 			range: plan.range,
 			restored: !stored && previous?.version === plan.version,
 		});
-	}
+	});
 	await writeSkillsManifest(state.paths.manifest, state.manifest);
 	await writeSkillsLock(state.paths.lock, state.lock);
 	await pruneReleased(released, state.cwd, state.lock, state.paths);
@@ -356,7 +363,7 @@ export async function installSkillPackages(
 	const [manifest, lock] = await Promise.all([readSkillsManifest(paths.manifest), readSkillsLock(paths.lock)]);
 	const plans: PlannedInstall[] = [];
 
-	for (const spec of opts.specs) {
+	await eachAsync(opts.specs, async spec => {
 		const parsed = parseSkillSpec(spec);
 		if (!parsed) throw new Error(`Invalid skill spec "${spec}": expected @scope/name[@version|range|tag]`);
 		const packument = await fetchPackument(client, parsed.scope, parsed.name);
@@ -368,10 +375,10 @@ export async function installSkillPackages(
 		const resolution = resolveSkillVersion(packument, parsed.range ?? "latest");
 		const range = parsed.range ?? `^${resolution.version}`;
 		plans.push(planFromResolution(parsed.scope, parsed.name, range, resolution, hooks));
-	}
+	});
 
 	if (opts.specs.length === 0) {
-		for (const id in manifest.skills) {
+		await eachAsync(forInKeys(manifest.skills), async id => {
 			const parsed = parseSkillId(id)!;
 			const range = manifest.skills[id]!;
 			const locked = lock.skills[id];
@@ -380,13 +387,15 @@ export async function installSkillPackages(
 				plans.push(
 					planFromResolution(parsed.scope, parsed.name, range, resolveSkillVersion(packument, range), hooks),
 				);
-				continue;
+				return;
 			}
 			const stored = await readStoredIntegrity(getSkillStorePath(parsed.scope, parsed.name, locked.version));
-			if (stored === locked.integrity) continue;
+			if (stored === locked.integrity) return;
 			// Restore the exact locked version; applyPlans rejects registry bytes that differ from the lock.
 			const summary = await client.version(parsed.scope, parsed.name, locked.version);
-			for (const warning of versionWarnings(id, summary)) hooks.warn(warning);
+			each(versionWarnings(id, summary), warning => {
+				hooks.warn(warning);
+			});
 			plans.push({
 				scope: parsed.scope,
 				name: parsed.name,
@@ -396,7 +405,7 @@ export async function installSkillPackages(
 				integrity: summary.integrity,
 				hasScripts: summary.hasScripts,
 			});
-		}
+		});
 	}
 
 	return applyPlans(client, plans, { paths, manifest, lock, cwd: opts.cwd, yes: opts.yes }, hooks);
@@ -424,14 +433,14 @@ export async function updateSkillPackages(
 	const [manifest, lock] = await Promise.all([readSkillsManifest(paths.manifest), readSkillsLock(paths.lock)]);
 	const ids = opts.names.length > 0 ? opts.names : Object.keys(manifest.skills);
 	const plans: PlannedInstall[] = [];
-	for (const id of ids) {
+	await eachAsync(ids, async id => {
 		const parsed = parseSkillId(id);
 		if (!parsed) throw new Error(`Invalid skill name "${id}": expected @scope/name`);
 		const range = manifest.skills[id];
 		if (range === undefined) throw new Error(`${id} is not listed in ${paths.manifest}`);
 		const packument = await fetchPackument(client, parsed.scope, parsed.name);
 		plans.push(planFromResolution(parsed.scope, parsed.name, range, resolveSkillVersion(packument, range), hooks));
-	}
+	});
 	return applyPlans(client, plans, { paths, manifest, lock, cwd: opts.cwd, yes: opts.yes === true }, hooks);
 }
 
@@ -444,18 +453,18 @@ export async function uninstallSkillPackages(opts: {
 	const paths = await getSkillsInstallPaths(opts);
 	const [manifest, lock] = await Promise.all([readSkillsManifest(paths.manifest), readSkillsLock(paths.lock)]);
 	const released: Array<{ id: string; version: string }> = [];
-	for (const id of opts.names) {
+	each(opts.names, id => {
 		if (!parseSkillId(id)) throw new Error(`Invalid skill name "${id}": expected @scope/name`);
 		if (!Object.hasOwn(manifest.skills, id) && !Object.hasOwn(lock.skills, id)) {
 			throw new Error(`${id} is not installed (${paths.manifest})`);
 		}
-	}
-	for (const id of opts.names) {
+	});
+	each(opts.names, id => {
 		const locked = lock.skills[id];
 		if (locked) released.push({ id, version: locked.version });
 		delete manifest.skills[id];
 		delete lock.skills[id];
-	}
+	});
 	await writeSkillsManifest(paths.manifest, manifest);
 	await writeSkillsLock(paths.lock, lock);
 	await pruneReleased(released, opts.cwd, lock, paths);
@@ -481,10 +490,10 @@ export async function listInstalledSkills(cwd: string): Promise<InstalledSkillIn
 	if (project && project.lock !== global.lock) sources.push({ scope: "project", paths: project });
 	sources.push({ scope: "user", paths: global });
 	const out: InstalledSkillInfo[] = [];
-	for (const { scope, paths } of sources) {
+	await eachAsync(sources, async ({ scope, paths }) => {
 		const [manifest, lock] = await Promise.all([readSkillsManifest(paths.manifest), readSkillsLock(paths.lock)]);
 		const ids = new Set([...Object.keys(manifest.skills), ...Object.keys(lock.skills)]);
-		for (const id of [...ids].sort()) {
+		await eachAsync([...ids].sort(), async id => {
 			const locked = lock.skills[id];
 			const parsed = parseSkillId(id)!;
 			const stored =
@@ -492,8 +501,8 @@ export async function listInstalledSkills(cwd: string): Promise<InstalledSkillIn
 				(await readStoredIntegrity(getSkillStorePath(parsed.scope, parsed.name, locked.version))) ===
 					locked.integrity;
 			out.push({ id, range: manifest.skills[id], version: locked?.version, scope, stored });
-		}
-	}
+		});
+	});
 	return out;
 }
 
@@ -520,7 +529,7 @@ function ago(timestampMs: number): string {
 export function formatSkillSearch(response: SkillSearchResponse, paint: SkillOutputPaint = PLAIN_PAINT): string {
 	if (response.hits.length === 0) return "No skills found.";
 	const lines: string[] = [];
-	for (const hit of response.hits) {
+	each(response.hits, hit => {
 		lines.push(`${paint.name(formatSkillId(hit.scope, hit.name))} ${hit.version}`);
 		if (hit.description) lines.push(`  ${hit.description}`);
 		const meta = [
@@ -531,7 +540,7 @@ export function formatSkillSearch(response: SkillSearchResponse, paint: SkillOut
 		if (hit.keywords.length > 0) meta.push(hit.keywords.join(", "));
 		lines.push(`  ${paint.dim(meta.join(" · "))}`);
 		if (hit.deprecated) lines.push(`  ${paint.warn(`deprecated: ${hit.deprecated}`)}`);
-	}
+	});
 	const shown = (response.page - 1) * response.perPage + response.hits.length;
 	if (response.total > shown) lines.push(paint.dim(`… ${response.total - shown} more (page ${response.page})`));
 	return lines.join("\n");
@@ -559,7 +568,9 @@ export function formatSkillInfo(
 	if (packument.homepage) lines.push(`homepage: ${packument.homepage}`);
 
 	const tags: string[] = [];
-	for (const tag in packument.distTags) tags.push(`${tag}: ${packument.distTags[tag]}`);
+	each(forInKeys(packument.distTags), tag => {
+		tags.push(`${tag}: ${packument.distTags[tag]}`);
+	});
 	if (tags.length > 0) lines.push(`dist-tags: ${tags.join(", ")}`);
 
 	const versions = Object.keys(packument.versions).sort((a, b) => Bun.semver.order(b, a));
@@ -672,7 +683,9 @@ export function updateSkills(opts: { names: string[]; global: boolean; cwd: stri
 export async function uninstallSkills(opts: { names: string[]; global: boolean; cwd: string }): Promise<number> {
 	try {
 		const removed = await uninstallSkillPackages(opts);
-		for (const id of removed) process.stdout.write(`- ${ANSI_PAINT.name(id)}\n`);
+		each(removed, id => {
+			process.stdout.write(`- ${ANSI_PAINT.name(id)}\n`);
+		});
 		return 0;
 	} catch (error) {
 		process.stderr.write(`${chalk.red("error")} ${errorMessage(error)}\n`);

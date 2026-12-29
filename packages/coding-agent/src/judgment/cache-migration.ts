@@ -17,6 +17,7 @@ import {
 	workerBatch,
 } from "./cache-prune";
 import { hasLegacyJudgmentTables, initializeJudgmentCache, JUDGMENT_SAMPLE_INDEX_SQL } from "./cache-schema";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const ANSWER_JOINS = `FROM oracle o
  JOIN judgment_state s ON s.hash=unhex(o.state)
@@ -37,8 +38,9 @@ function copyStates(db: Database, selection: string, last: number): void {
 		`SELECT id,state,created_at FROM states s WHERE ${selection} AND NOT EXISTS (SELECT 1 FROM judgment_state WHERE hash=unhex(s.id))`,
 	);
 	const insert = db.query("INSERT INTO judgment_state(hash,content,created_at) VALUES(unhex(?),?,?)");
-	for (const state of states.iterate(last))
+	each(states.iterate(last), state => {
 		insert.run(state.id, Bun.zstdCompressSync(state.state, { level: 3 }), state.created_at);
+	});
 }
 
 /** Runs under BEGIN IMMEDIATE; deleting each source batch commits its resume point with the copy. */
@@ -105,7 +107,10 @@ export async function migrateJudgmentCache(dbPath: string): Promise<void> {
 	using db = new Database(dbPath, { readwrite: true, create: false });
 	await workerBatch(() => initializeJudgmentCache(db));
 	const batch = db.transaction(() => drainBatch(db));
-	while (await workerBatch(batch.immediate)) await Bun.sleep(0);
+	await unfoldAsync(async () => {
+		if (!(await workerBatch(batch.immediate))) return BREAK;
+		await Bun.sleep(0);
+	});
 
 	await workerBatch(() => db.run(JUDGMENT_SAMPLE_INDEX_SQL));
 	await pruneJudgmentCache(db);

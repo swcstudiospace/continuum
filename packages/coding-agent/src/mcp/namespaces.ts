@@ -1,5 +1,6 @@
 import { logger } from "@oh-my-pi/pi-utils";
 import { mcpToolNameParts } from "./tool-names";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Python keywords: never usable as a method or group name as-is. */
 export const PYTHON_KEYWORDS: ReadonlySet<string> = new Set(
@@ -69,13 +70,13 @@ function candidatePrefix(name: string, names: ReadonlySet<string>): string | und
 function groupMembers<T>(members: MCPTreeMember<T>[]): { root: MCPTreeMember<T>[]; groups: MCPTreeGroup<T>[] } {
 	const names = new Set(members.map(member => member.name));
 	const buckets = new Map<string, MCPTreeMember<T>[]>();
-	for (const member of members) {
+	each(members, member => {
 		const prefix = candidatePrefix(member.name, names);
-		if (prefix === undefined) continue;
+		if (prefix === undefined) return;
 		const bucket = buckets.get(prefix);
 		if (bucket) bucket.push(member);
 		else buckets.set(prefix, [member]);
-	}
+	});
 	const kept = [...buckets].filter(([, bucket]) => bucket.length >= MIN_GROUP_MEMBERS);
 	const covered = kept.reduce((sum, [, bucket]) => sum + bucket.length, 0);
 	if (kept.length < MIN_GROUPS || covered < members.length * MIN_GROUP_COVERAGE) {
@@ -83,7 +84,9 @@ function groupMembers<T>(members: MCPTreeMember<T>[]): { root: MCPTreeMember<T>[
 	}
 	const grouped = new Set<MCPTreeMember<T>>();
 	const groups = kept.map(([prefix, bucket]) => {
-		for (const member of bucket) grouped.add(member);
+		each(bucket, member => {
+			grouped.add(member);
+		});
 		return {
 			name: prefix,
 			members: bucket
@@ -101,9 +104,9 @@ export function buildMCPServerTrees<T extends { readonly name: string }>(
 ): MCPServerTree<T>[] {
 	const byBase = new Map<string, { servers: Set<string>; members: Map<string, T> }>();
 	const sorted = [...tools].sort(byName);
-	for (const tool of sorted) {
+	each(sorted, tool => {
 		const route = mcpToolRoute(tool);
-		if (!route) continue;
+		if (!route) return;
 		const parts = mcpToolNameParts(route.server, route.tool);
 		let entry = byBase.get(parts.server);
 		if (!entry) {
@@ -118,12 +121,12 @@ export function buildMCPServerTrees<T extends { readonly name: string }>(
 				kept: existing.name,
 				dropped: tool.name,
 			});
-			continue;
+			return;
 		}
 		entry.members.set(parts.tool, tool);
-	}
+	});
 	const trees: MCPServerTree<T>[] = [];
-	for (const [base, entry] of byBase) {
+	each(byBase, ([base, entry]) => {
 		const members = [...entry.members].map(([name, tool]) => ({ name, tool })).sort(byName);
 		const split =
 			options.groupAbove > 0 && members.length > options.groupAbove
@@ -136,7 +139,7 @@ export function buildMCPServerTrees<T extends { readonly name: string }>(
 			groups: split.groups,
 			size: members.length,
 		});
-	}
+	});
 	return trees.sort((a, b) => (a.base < b.base ? -1 : a.base > b.base ? 1 : 0));
 }
 
@@ -144,10 +147,12 @@ export function buildMCPServerTrees<T extends { readonly name: string }>(
 export function namespacedMCPToolNames(tools: readonly { readonly name: string }[], threshold: number): Set<string> {
 	const names = new Set<string>();
 	if (threshold <= 0) return names;
-	for (const tree of buildMCPServerTrees(tools, { groupAbove: 0 })) {
-		if (tree.size <= threshold) continue;
-		for (const member of tree.members) names.add(member.tool.name);
-	}
+	each(buildMCPServerTrees(tools, { groupAbove: 0 }), tree => {
+		if (tree.size <= threshold) return;
+		each(tree.members, member => {
+			names.add(member.tool.name);
+		});
+	});
 	return names;
 }
 

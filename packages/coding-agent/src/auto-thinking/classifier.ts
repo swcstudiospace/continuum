@@ -25,6 +25,7 @@ import { clampAutoThinkingEffort } from "../thinking/levels";
 import { preprocessTinyMessage } from "../tiny/message-preproc";
 
 import { cfgProvidersAutoThinkingMaxEffort } from "../session/settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type Level = "low" | "medium" | "high" | "xhigh" | "max";
 type Bucket = "trivial" | "moderate" | "hard";
@@ -90,11 +91,11 @@ function filterSupportedLevels(
 	const supported = getSupportedEfforts(model);
 	const criteria: Record<string, string | null> = {};
 	const levels: Level[] = [];
-	for (const [label, rubric] of Object.entries(question.criteria)) {
-		if (!isLevel(label) || !supported.includes(LEVEL_EFFORT[label])) continue;
+	each(Object.entries(question.criteria), ([label, rubric]) => {
+		if (!isLevel(label) || !supported.includes(LEVEL_EFFORT[label])) return;
 		criteria[label] = rubric;
 		levels.push(label);
-	}
+	});
 	return { question: { ...question, criteria }, levels };
 }
 

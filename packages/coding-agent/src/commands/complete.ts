@@ -12,6 +12,7 @@ import { type GeneratedProvider, getBundledModels, getBundledProviders } from "@
 import { Command } from "@oh-my-pi/pi-utils/cli";
 import { completeHelp as commandHelp } from "../cli/command-help";
 import { SessionManager } from "../session/session-manager";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export default class Complete extends Command {
 	static hidden = commandHelp.hidden;
@@ -38,19 +39,19 @@ function completeModels(prefix: string): void {
 	const needle = prefix.toLowerCase();
 	const seen = new Set<string>();
 	const lines: string[] = [];
-	for (const provider of getBundledProviders()) {
-		for (const model of getBundledModels(provider as GeneratedProvider)) {
+	each(getBundledProviders(), provider => {
+		each(getBundledModels(provider as GeneratedProvider), model => {
 			// Offer both the fully-qualified `provider/id` and the bare `id`
 			// (matches the fuzzy resolution `--model` accepts).
 			const candidates = [`${model.provider}/${model.id}`, model.id];
-			for (const candidate of candidates) {
-				if (seen.has(candidate)) continue;
+			each(candidates, candidate => {
+				if (seen.has(candidate)) return;
 				seen.add(candidate);
-				if (needle && !candidate.toLowerCase().includes(needle)) continue;
+				if (needle && !candidate.toLowerCase().includes(needle)) return;
 				lines.push(`${candidate}\t${model.provider}`);
-			}
-		}
-	}
+			});
+		});
+	});
 	lines.sort();
 	if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
 }
@@ -58,10 +59,10 @@ function completeModels(prefix: string): void {
 async function completeSessions(prefix: string): Promise<void> {
 	const sessions = await SessionManager.list(process.cwd());
 	const lines: string[] = [];
-	for (const session of sessions) {
-		if (prefix && !session.id.startsWith(prefix)) continue;
+	each(sessions, session => {
+		if (prefix && !session.id.startsWith(prefix)) return;
 		const label = clean(session.title ?? session.firstMessage ?? "").slice(0, 72);
 		lines.push(`${session.id}\t${label}`);
-	}
+	});
 	if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
 }

@@ -11,6 +11,7 @@ import { ConcatSink, ptree } from "@oh-my-pi/pi-utils";
 import { buildRemoteCommand, ensureConnection, ensureHostInfo, type SSHConnectionTarget } from "./connection-manager";
 import { quotePosixArgument } from "../utils/shell-quote";
 import { wrapInPosixShell } from "./utils";
+import { type Break, BREAK, forAwait, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Per-operation timeout for remote transfers (matches the ssh tool's grep window). */
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -388,26 +389,37 @@ export async function listRemoteDir(
 	using child = await spawnSshCommand(target, `${shell} -s`, opts, new TextEncoder().encode(script));
 	const buffer = new ConcatSink();
 	let size = 0;
-	for await (const chunk of child.proc.stdout) {
+	await forAwait(child.proc.stdout, async chunk => {
 		size += chunk.length;
 		if (size > DIRECTORY_MAX_BYTES) {
 			throw new Error("ssh://: directory listing exceeds the 1 MiB limit; use a narrower directory scope");
 		}
 		buffer.append(chunk);
-	}
+	});
 	await child.exitedCleanly;
 	const fields = new TextDecoder("utf-8", { fatal: true }).decode(buffer.flush()).split("\0");
 	if (fields.pop() !== "" || fields.length % 2 !== 0) {
 		throw new Error("ssh://: malformed directory listing (expected NUL-delimited type/name pairs)");
 	}
 	const entries: ShellFsDirEntry[] = [];
-	for (let index = 0; index < fields.length; index += 2) {
-		const fileType = fields[index];
-		const name = fields[index + 1];
-		if (!REMOTE_FILE_TYPES.has(fileType) || !name || name.includes("/") || name === "." || name === "..") {
-			throw new Error("ssh://: invalid directory entry");
-		}
-		entries.push({ name, fileType: fileType as ShellFsFileType });
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < fields.length)) return BREAK;
+			const fileType = fields[index];
+			const name = fields[index + 1];
+			if (!REMOTE_FILE_TYPES.has(fileType) || !name || name.includes("/") || name === "." || name === "..") {
+				throw new Error("ssh://: invalid directory entry");
+			}
+			entries.push({ name, fileType: fileType as ShellFsFileType });
+
+			if (budget === 0) {
+				cursor = index + 2;
+				return;
+			}
+			return spin(index + 2, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	// JS sort is the order contract (mirrors buildDirectoryResource): dirs first, then by name.
 	entries.sort(

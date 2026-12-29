@@ -1,5 +1,6 @@
 import { resolveCatalogAxis } from "@oh-my-pi/pi-catalog/compat/resolve";
 import { LIVE_MODEL } from "./protocol";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `live.voice` suggestions: session IDs labelled with the names Codex shows. */
 export const LIVE_VOICE_OPTIONS = [
@@ -52,8 +53,11 @@ export function matchLiveVoice(requested: string, voices: readonly LiveVoice[]):
 		"voiceFallbackIds",
 	);
 	if (Array.isArray(fallbackIds)) {
-		for (const id of fallbackIds) {
-			if (typeof id === "string" && same(id)) return id;
+		{
+			const walked = first(fallbackIds, (id): Returned<string> | undefined => {
+				if (typeof id === "string" && same(id)) return returning(id);
+			});
+			if (walked) return walked.value;
 		}
 	}
 	const available = voices.map(entry =>

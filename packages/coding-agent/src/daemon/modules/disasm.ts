@@ -33,6 +33,7 @@ import { lineReader } from "../../utils/line-reader";
 import type { DaemonModule, ModuleContext, ModuleTunnel, ModuleUnit } from "../module";
 import { unitLogDir } from "../paths";
 import type { UnitPolicy } from "../protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a unit whose open failed keeps answering with the failure before it exits. */
 const OPEN_FAILED_LINGER_MS = 10_000;
@@ -217,7 +218,9 @@ class DisasmUnit implements ModuleUnit {
 	async #finish(exitCode: number | undefined, reason: string): Promise<void> {
 		this.#finished = true;
 		await Promise.all(this.#inflight);
-		for (const session of this.#tunnels) session.tunnel.close();
+		each(this.#tunnels, session => {
+			session.tunnel.close();
+		});
 		this.#tunnels.clear();
 		this.#exit.resolve({ exitCode, reason });
 	}
@@ -291,13 +294,17 @@ class DisasmUnit implements ModuleUnit {
 		this.#tunnels.delete(session);
 		// The daemon is going away with this unit snapshotted: leave the worker as it is.
 		if (disposing) return;
-		for (const controller of session.calls.values()) controller.abort();
+		each(session.calls.values(), controller => {
+			controller.abort();
+		});
 		if (this.#abandonedWhileOpening()) {
 			void this.stop("abandoned while opening");
 			return;
 		}
 		if (session.leases.size === 0) return;
-		for (const lease of session.leases) this.#references.delete(lease);
+		each(session.leases, lease => {
+			this.#references.delete(lease);
+		});
 		session.leases.clear();
 		this.#saveOnRelease = true;
 		this.#context.changed(this.#unitId);

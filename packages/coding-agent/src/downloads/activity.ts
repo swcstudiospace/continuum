@@ -17,6 +17,8 @@
  */
 
 /** What a {@link DownloadActivity}'s `loaded` and `total` count. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export type DownloadUnit = "bytes" | "steps";
 
 /** Snapshot of one download, install or optimization pass. */
@@ -63,7 +65,9 @@ const listeners = new Set<Listener>();
 let nextId = 1;
 
 function emit(activity: DownloadActivity): void {
-	for (const listener of listeners) listener({ ...activity });
+	each(listeners, listener => {
+		listener({ ...activity });
+	});
 }
 
 /** Subscribe to every download's updates; returns the unsubscribe function. */

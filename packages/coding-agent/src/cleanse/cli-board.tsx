@@ -17,6 +17,7 @@ import { createLiveBoard, type LiveBoardOutput } from "../modes/view-model/chrom
 import { CleanseLive, CleanseLogLine, CleanseRun } from "../ui/overlays/panels/cleanse-panel";
 import { printRows } from "../ui/print-rows";
 import { truncateToWidth } from "../utils/text-width";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const ERROR_WIDTH = 300;
 
@@ -38,11 +39,16 @@ export function createCleanseStatusBoard(
 	let printed = -1;
 	/** Print the log entries the run added since the last call, permanently. */
 	const settle = (): void => {
-		for (const entry of untrack(run.log$)) {
-			if (entry.id <= printed) continue;
+		each(untrack(run.log$), entry => {
+			if (entry.id <= printed) return;
 			printed = entry.id;
-			for (const row of printRows(() => <CleanseLogLine entry={entry} />, outputWidth(output))) board.log(row);
-		}
+			each(
+				printRows(() => <CleanseLogLine entry={entry} />, outputWidth(output)),
+				row => {
+					board.log(row);
+				},
+			);
+		});
 		board.repaint();
 	};
 

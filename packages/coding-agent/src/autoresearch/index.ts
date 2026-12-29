@@ -27,6 +27,7 @@ import { createRunExperimentTool } from "./tools/run-experiment";
 import { createUpdateNotesTool } from "./tools/update-notes";
 import type { AutoresearchRuntime, PendingRunSummary } from "./types";
 import type { ExperimentResult } from "./tool-details";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const EXPERIMENT_TOOL_NAMES = ["init_experiment", "run_experiment", "log_experiment", "update_notes"];
 const EXPERIMENT_TOOLS = new Set(EXPERIMENT_TOOL_NAMES);
@@ -453,7 +454,7 @@ const LEGACY_ARTIFACTS = [
 ];
 
 function removeLegacyArtifacts(workDir: string): void {
-	for (const name of LEGACY_ARTIFACTS) {
+	each(LEGACY_ARTIFACTS, name => {
 		const target = path.join(workDir, name);
 		try {
 			fs.rmSync(target, { recursive: true, force: true });
@@ -463,7 +464,7 @@ function removeLegacyArtifacts(workDir: string): void {
 				error: err instanceof Error ? err.message : String(err),
 			});
 		}
-	}
+	});
 }
 
 /** Put the pending run's summary on `runtime`, keeping the last duration and ASI when it has none; returns it. */
@@ -509,15 +510,15 @@ function bestKeptResult(
 	direction: "lower" | "higher",
 ): ExperimentResult | null {
 	let best: ExperimentResult | null = null;
-	for (const result of results) {
-		if (result.segment !== segment || result.status !== "keep" || result.flagged) continue;
+	each(results, result => {
+		if (result.segment !== segment || result.status !== "keep" || result.flagged) return;
 		if (!best) {
 			best = result;
-			continue;
+			return;
 		}
 		const better = direction === "lower" ? result.metric < best.metric : result.metric > best.metric;
 		if (better) best = result;
-	}
+	});
 	return best;
 }
 

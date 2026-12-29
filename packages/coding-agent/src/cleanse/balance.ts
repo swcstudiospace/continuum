@@ -1,4 +1,5 @@
 import type { CleanseDiagnostic, CleanseFileIssues, CleanseSeverity } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const SEVERITY_WEIGHT: Record<CleanseSeverity, number> = {
 	error: 5,
@@ -18,12 +19,12 @@ export function diagnosticWeight(diagnostic: CleanseDiagnostic): number {
 /** Group diagnostics by file while keeping project-level failures together. */
 export function groupDiagnosticsByFile(diagnostics: readonly CleanseDiagnostic[]): CleanseFileIssues[] {
 	const groups = new Map<string, CleanseDiagnostic[]>();
-	for (const diagnostic of diagnostics) {
+	each(diagnostics, diagnostic => {
 		const key = diagnostic.file ?? "";
 		const existing = groups.get(key);
 		if (existing) existing.push(diagnostic);
 		else groups.set(key, [diagnostic]);
-	}
+	});
 	return [...groups.entries()]
 		.map(([file, entries]) => ({
 			file: file || undefined,

@@ -4,6 +4,7 @@ import type { SecretObfuscator } from "../secrets/obfuscator";
 import { MODEL_MENTION_TAG_RE } from "../session/model-mention-syntax";
 import { richTextFromProviderText } from "./format";
 import { type MentionChipHost, mentionAtomRanges, type RichTextAtomRange, richTextFromRanges } from "./parse";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const VISION_MARKER = /\[(Image|Video|Audio) #([1-9]\d*)(?:,([^\]\n]*))?\](?: attachment:\/\/\2)?/g;
 const XML_VISION_TAG = /<(IMG|VID|AUD)\s+id="([1-9]\d*)"([^>]*)\/>/g;
@@ -39,13 +40,13 @@ type Media = Extract<RichTextAtom, { type: "image" | "video" | "audio" }>;
 /** Read old attachment markers without creating any new legacy text. */
 export function legacyVisionRanges(text: string, count = Infinity): (RichTextAtomRange & { atom: Media })[] {
 	const ranges: (RichTextAtomRange & { atom: Media })[] = [];
-	for (const match of text.matchAll(VISION_MARKER)) {
+	each(text.matchAll(VISION_MARKER), match => {
 		const n = Number(match[2]);
-		if (!Number.isSafeInteger(n) || (match[1] !== "Audio" && n > count)) continue;
+		if (!Number.isSafeInteger(n) || (match[1] !== "Audio" && n > count)) return;
 		const to = match.index + match[0].length;
 		if (match[1] === "Audio") {
 			ranges.push({ from: match.index, to, matchEnd: to, atom: { type: "audio", n } });
-			continue;
+			return;
 		}
 		const dims = parseDims(match[3]);
 		ranges.push({
@@ -54,21 +55,21 @@ export function legacyVisionRanges(text: string, count = Infinity): (RichTextAto
 			matchEnd: to,
 			atom: { type: match[1] === "Image" ? "image" : "video", n, ...(dims ? { dims } : {}) },
 		});
-	}
-	for (const match of text.matchAll(XML_VISION_TAG)) {
+	});
+	each(text.matchAll(XML_VISION_TAG), match => {
 		const kind = match[1];
 		const n = Number(match[2]);
-		if (!Number.isSafeInteger(n) || (kind !== "AUD" && n > count)) continue;
+		if (!Number.isSafeInteger(n) || (kind !== "AUD" && n > count)) return;
 		let dims: { w: number; h: number } | undefined;
 		let duration: number | undefined;
 		let link: string | undefined;
-		for (const attr of (match[3] ?? "").matchAll(XML_ATTR)) {
+		each((match[3] ?? "").matchAll(XML_ATTR), attr => {
 			if (attr[1] === "size") dims = parseDims(attr[2]);
 			else if (attr[1] === "duration") {
 				const parsed = Number.parseFloat(attr[2] ?? "");
 				if (Number.isFinite(parsed) && parsed > 0) duration = parsed;
 			} else if (attr[1] === "path" && attr[2]) link = unescapeXml(attr[2]);
-		}
+		});
 		const to = match.index + match[0].length;
 		ranges.push({
 			from: match.index,
@@ -89,7 +90,7 @@ export function legacyVisionRanges(text: string, count = Infinity): (RichTextAto
 							...(link ? { link } : {}),
 						},
 		});
-	}
+	});
 	ranges.sort((a, b) => a.from - b.from || b.to - a.to);
 	return ranges;
 }
@@ -99,37 +100,38 @@ export function legacyTextToRichText(text: string, host: LegacyAtomHost = {}): r
 	const masked = richTextFromProviderText(text, host.obfuscator, undefined, host.keepMath);
 	if (typeof masked === "string") return parseLegacyText(masked, host);
 	const converted: RichText[] = [];
-	for (const part of flattenRichText(masked))
+	each(flattenRichText(masked), part => {
 		converted.push(typeof part === "string" ? parseLegacyText(part, host) : part);
+	});
 	return flattenRichText(converted);
 }
 
 function parseLegacyText(text: string, host: LegacyAtomHost): readonly RichTextPart[] {
 	const ranges = mentionAtomRanges(text, host.mentionHost);
-	for (const range of legacyVisionRanges(text, host.imageCount)) {
+	each(legacyVisionRanges(text, host.imageCount), range => {
 		const link = host.imageLinks?.[range.atom.n - 1];
 		ranges.push(link ? { ...range, atom: { ...range.atom, link } } : range);
-	}
+	});
 	const add = (match: RegExpExecArray, atom: RichTextAtom, leading = "") => {
 		const to = match.index + match[0].length;
 		ranges.push({ from: match.index + leading.length, to, matchEnd: to, atom });
 	};
-	for (const match of text.matchAll(MODEL_MENTION_TAG_RE)) {
+	each(text.matchAll(MODEL_MENTION_TAG_RE), match => {
 		const agent = match[1]!;
 		const name = unescapeXml(match[2]!);
 		add(match, { type: "model", agent, name, selector: host.selectorFor?.(agent) ?? "" });
-	}
-	for (const match of text.matchAll(SKILL_GLYPH)) {
+	});
+	each(text.matchAll(SKILL_GLYPH), match => {
 		const name = match[1]!;
 		const path = host.skillPath?.(name);
 		add(match, { type: "skill", name, ...(path ? { path } : {}) });
-	}
+	});
 	if (host.skillPath && text.includes("/skill:"))
-		for (const match of text.matchAll(SKILL_TOKEN_SCAN)) {
+		each(text.matchAll(SKILL_TOKEN_SCAN), match => {
 			const name = match[2]!;
-			const path = host.skillPath(name);
+			const path = host.skillPath!(name);
 			if (path) add(match, { type: "skill", name, path }, match[1]);
-		}
+		});
 	ranges.sort((a, b) => a.from - b.from || b.to - a.to);
 	return richTextFromRanges(text, ranges);
 }

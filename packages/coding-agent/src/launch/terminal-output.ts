@@ -14,6 +14,7 @@
  */
 import { type BufferCell, type BufferLine, Terminal } from "@oh-my-pi/pi-utils/vterm";
 import { DAEMON_PTY_COLUMNS, DAEMON_PTY_ROWS } from "../daemon/protocol";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Characters replayed per terminal write, and the scrollback rows the terminal
@@ -71,20 +72,27 @@ function styledRow(line: BufferLine, cell: BufferCell): string {
 	let rendered = "";
 	let pending = "";
 	let style: string | undefined;
-	for (let column = 0; column < line.length;) {
-		if (!line.getCell(column, cell)) break;
-		const chars = cell.getChars() || " ";
-		const next = cellStyle(cell);
-		if (next !== style) {
-			pending += `\x1b[0m${next}`;
-			style = next;
-		}
-		pending += chars;
-		if (chars !== " ") {
-			rendered += pending;
-			pending = "";
-		}
-		column += Math.max(1, cell.getWidth());
+	{
+		let column = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(column < line.length)) return BREAK;
+			if (!line.getCell(column, cell)) return BREAK;
+			const chars = cell.getChars() || " ";
+			const next = cellStyle(cell);
+			if (next !== style) {
+				pending += `\x1b[0m${next}`;
+				style = next;
+			}
+			pending += chars;
+			if (chars !== " ") {
+				rendered += pending;
+				pending = "";
+			}
+			column += Math.max(1, cell.getWidth());
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return rendered;
 }
@@ -139,7 +147,15 @@ class RowSink {
 			this.#blankRows++;
 			return;
 		}
-		for (; this.#blankRows > 0; this.#blankRows--) this.styled.push(undefined);
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.#blankRows > 0)) return BREAK;
+				this.styled.push(undefined);
+				this.#blankRows--;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		this.styled.push(row);
 		// Trim in batches so a long tail does not shift the window on every row.
 		if (!head && this.styled.length >= 2 * rows) this.styled.splice(0, this.styled.length - rows);
@@ -157,7 +173,15 @@ class RowSink {
 		}
 		const { head, lines } = this.options;
 		if (head && this.lines.length >= lines) return;
-		for (; this.#blankLines > 0; this.#blankLines--) this.lines.push("");
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(this.#blankLines > 0)) return BREAK;
+				this.lines.push("");
+				this.#blankLines--;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
+		}
 		this.lines.push(line);
 		if (!head && this.lines.length >= 2 * lines) this.lines.splice(0, this.lines.length - lines);
 	}
@@ -190,12 +214,31 @@ export class TerminalReplay {
 
 	write(output: string): void {
 		const normal = this.#terminal.buffer.normal;
-		for (let start = 0; start < output.length;) {
-			const end = chunkEnd(output, start);
-			this.#terminal.write(output.slice(start, end));
-			start = end;
-			for (let row = 0; row < normal.baseY; row++) this.#sink.take(normal.getLine(row)!);
-			this.#terminal.discardScrollback();
+		{
+			let start = 0;
+			const spin5 = (budget4: number): Break | undefined => {
+				if (!(start < output.length)) return BREAK;
+				const end = chunkEnd(output, start);
+				this.#terminal.write(output.slice(start, end));
+				start = end;
+				{
+					let cursor = 0;
+					const spin4 = (row: number, budget5: number): Break | undefined => {
+						if (!(row < normal.baseY)) return BREAK;
+						this.#sink.take(normal.getLine(row)!);
+						if (budget5 === 0) {
+							cursor = row + 1;
+							return;
+						}
+						return spin4(row + 1, budget5 - 1);
+					};
+					unfold(() => spin4(cursor, 64));
+				}
+				this.#terminal.discardScrollback();
+
+				return budget4 === 0 ? undefined : spin5(budget4 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 	}
 
@@ -204,7 +247,19 @@ export class TerminalReplay {
 		const sink = this.#sink;
 		const screen = this.#terminal.buffer.active;
 		const tail = sink.fork();
-		for (let row = screen.baseY; row < screen.length; row++) tail.take(screen.getLine(row)!);
+		{
+			let cursor2 = screen.baseY;
+			const spin6 = (row: number, budget6: number): Break | undefined => {
+				if (!(row < screen.length)) return BREAK;
+				tail.take(screen.getLine(row)!);
+				if (budget6 === 0) {
+					cursor2 = row + 1;
+					return;
+				}
+				return spin6(row + 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor2, 64));
+		}
 		tail.end();
 		const { head, lines: lineLimit, rows: rowLimit } = sink.options;
 		const lines = [...sink.lines, ...tail.lines];

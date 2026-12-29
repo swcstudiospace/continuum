@@ -15,6 +15,7 @@ import { aggregatePerfDir } from "../../perf/aggregate";
 import { daemonClient } from "../client";
 import type { DaemonModule } from "../module";
 import { DAEMON_DIR_ENV } from "../protocol";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Module kind and `caps` key. */
 export const PERF_KIND = "perf";
@@ -38,7 +39,7 @@ function noUnits(): never {
 /** Drain every known directory; a run already in progress absorbs the request. */
 function aggregate(): void {
 	running ??= (async () => {
-		for (const dir of perfDirs) {
+		await eachAsync(perfDirs, async dir => {
 			try {
 				const result = await aggregatePerfDir(dir);
 				if (result.drained > 0 || result.skipped > 0)
@@ -46,7 +47,7 @@ function aggregate(): void {
 			} catch (error) {
 				logger.warn("perf: aggregating sampling WALs failed", { dir, error: String(error) });
 			}
-		}
+		});
 	})().finally(() => {
 		running = undefined;
 	});

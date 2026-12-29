@@ -27,6 +27,7 @@ import { createLiveBoard, type LiveBoardOutput } from "../modes/view-model/chrom
 import { printRows } from "../ui/print-rows";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import type { IfBenchSummary } from "./runner";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const LADDER_WIDTH = 28;
 
@@ -87,7 +88,12 @@ export function createIfBenchBoard(
 		output,
 	);
 	const print = (spans: TspSpan[]): void => {
-		for (const row of printRows(() => <text wrap="word" spans={spans} />, outputWidth(output))) board.log(row);
+		each(
+			printRows(() => <text wrap="word" spans={spans} />, outputWidth(output)),
+			row => {
+				board.log(row);
+			},
+		);
 	};
 
 	return {
@@ -127,7 +133,10 @@ export function createIfBenchBoard(
 		modelFinished(report) {
 			rows.delete(report.label);
 			print(verdictSpans(report, meta));
-			if (report.failure) for (const line of failureDetail(report)) print(line);
+			if (report.failure)
+				each(failureDetail(report), line => {
+					print(line);
+				});
 		},
 		close: board.close,
 	};

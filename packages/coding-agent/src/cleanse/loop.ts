@@ -8,6 +8,7 @@ import type {
 	CleanseFileIssues,
 	CleanseLoopResult,
 } from "./types";
+import { type Break, BREAK, each, first, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Runtime seams for one streaming diagnose-while-dispatching pass plus verification. */
 export interface CleanseLoopDependencies {
@@ -105,13 +106,15 @@ export async function runCleanseLoop(
 
 	const enqueue = (diagnostics: readonly CleanseDiagnostic[]): void => {
 		const touched = new Set<OwnerEntry>();
-		for (const diagnostic of diagnostics) {
+		each(diagnostics, diagnostic => {
 			const key = diagnosticKey(diagnostic);
-			if (seen.has(key)) continue;
+			if (seen.has(key)) return;
 			seen.add(key);
 			route(diagnostic, touched);
-		}
-		for (const entry of touched) trySend(entry);
+		});
+		each(touched, entry => {
+			trySend(entry);
+		});
 	};
 
 	/** Steer held diagnostics into the owning worker's chat, one batch in flight per worker. */
@@ -132,8 +135,12 @@ export async function runCleanseLoop(
 				if (entry.released) {
 					// Owner finished while the send was in flight; requeue for a fresh worker.
 					const touched = new Set<OwnerEntry>();
-					for (const diagnostic of batch) route(diagnostic, touched);
-					for (const late of touched) trySend(late);
+					each(batch, diagnostic => {
+						route(diagnostic, touched);
+					});
+					each(touched, late => {
+						trySend(late);
+					});
 					pump();
 				} else {
 					// Retried at the next enqueue touch or requeued when the owner releases.
@@ -151,12 +158,12 @@ export async function runCleanseLoop(
 		const budget = totalWeight / maxAgents;
 		const batch: CleanseFileIssues[] = [];
 		let weight = 0;
-		for (const group of groups) {
-			if (batch.length > 0 && weight >= budget) break;
+		first(groups, group => {
+			if (batch.length > 0 && weight >= budget) return BREAK;
 			batch.push(group);
 			weight += group.weight;
 			pending.delete(group.file ?? "");
-		}
+		});
 		return batch;
 	};
 
@@ -169,7 +176,9 @@ export async function runCleanseLoop(
 			weight: groups.reduce((sum, group) => sum + group.weight, 0),
 		};
 		const entry: OwnerEntry = { worker, held: [], sending: false, released: false };
-		for (const group of groups) owned.set(group.file ?? "", entry);
+		each(groups, group => {
+			owned.set(group.file ?? "", entry);
+		});
 		const peers = [...inFlight.values()].map(flight => flight.assignment);
 		const done = dependencies
 			.dispatch(assignment, worker, peers, signal)
@@ -188,13 +197,19 @@ export async function runCleanseLoop(
 			.then(() => {
 				inFlight.delete(worker);
 				entry.released = true;
-				for (const group of groups) owned.delete(group.file ?? "");
+				each(groups, group => {
+					owned.delete(group.file ?? "");
+				});
 				// Undelivered late diagnostics may already be fixed; a follow-up
 				// worker verifies and no-ops if so.
 				const leftovers = entry.held.splice(0);
 				const touched = new Set<OwnerEntry>();
-				for (const diagnostic of leftovers) route(diagnostic, touched);
-				for (const late of touched) trySend(late);
+				each(leftovers, diagnostic => {
+					route(diagnostic, touched);
+				});
+				each(touched, late => {
+					trySend(late);
+				});
 				pump();
 			});
 		inFlight.set(worker, { assignment, done });
@@ -202,8 +217,14 @@ export async function runCleanseLoop(
 
 	const pump = (): void => {
 		if (signal?.aborted || dispatchFailure) return;
-		while (pending.size > 0 && inFlight.size < maxAgents) {
-			launch(takeBatch());
+		{
+			const spin = (budget2: number): Break | undefined => {
+				if (!(pending.size > 0 && inFlight.size < maxAgents)) return BREAK;
+				launch(takeBatch());
+
+				return budget2 === 0 ? undefined : spin(budget2 - 1);
+			};
+			unfold(() => spin(64));
 		}
 	};
 
@@ -232,13 +253,14 @@ export async function runCleanseLoop(
 		inFlight.size > 0 ||
 		followUps.size > 0 ||
 		(pending.size > 0 && !signal?.aborted && !collectFailure && !dispatchFailure);
-	while (draining()) {
+	await unfoldAsync(async () => {
+		if (!draining()) return BREAK;
 		if (inFlight.size === 0 && followUps.size === 0) {
 			pump();
-			if (inFlight.size === 0) break;
+			if (inFlight.size === 0) return BREAK;
 		}
 		await Promise.race([...followUps, ...[...inFlight.values()].map(flight => flight.done)]);
-	}
+	});
 	if (collectFailure) throw collectFailure;
 	if (dispatchFailure && !signal?.aborted) throw dispatchFailure;
 

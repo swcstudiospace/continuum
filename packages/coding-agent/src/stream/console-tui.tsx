@@ -14,6 +14,7 @@ import { formatKeyHint, formatKeyHints } from "../ui/keys/hints";
 import { applyEdit, type LineValue } from "../ui/overlays/panels/common";
 import { replaceTabs } from "../utils/text-width";
 import type { StreamConsoleEvent, StreamMuxHost } from "./streamer";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const HISTORY_LIMIT = 50;
 /** Rows the console takes besides the log: header, details, input, hints. */
@@ -46,7 +47,19 @@ function formatLinkEvent(event: Extract<StreamConsoleEvent, { t: "link" }>): str
 
 function stableNameHash(name: string): number {
 	let hash = 0;
-	for (let index = 0; index < name.length; index += 1) hash = (hash * 31 + name.charCodeAt(index)) >>> 0;
+	{
+		let cursor2 = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < name.length)) return BREAK;
+			hash = (hash * 31 + name.charCodeAt(index)) >>> 0;
+			if (budget === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
+	}
 	return hash;
 }
 
@@ -82,7 +95,9 @@ class StreamConsole {
 		this.#host = host;
 		this.title = signal(info.title);
 		this.#unsubscribe = info.subscribe(event => this.#accept(event));
-		for (const event of info.initialEvents) this.#accept(event);
+		each(info.initialEvents, event => {
+			this.#accept(event);
+		});
 	}
 
 	/** Settles when the user quits or the stream ends. */

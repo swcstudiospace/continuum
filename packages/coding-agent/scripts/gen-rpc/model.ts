@@ -6,6 +6,7 @@
  * proven sufficient for generators written in other languages.
  */
 import type { RpcWireBundle, RpcWireCommand } from "../../src/modes/rpc/wire";
+import { type Returned, BREAK, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A wire type reference or inline shape. */
 export type WireType =
@@ -117,7 +118,7 @@ function parseDef(name: string, schema: JsonSchema): WireDef {
 	if (schema.type === "object" && properties && Object.keys(properties).length > 0) {
 		const required = new Set((schema.required ?? []) as string[]);
 		const fields: WireField[] = [];
-		for (const key in properties) {
+		each(forInKeys(properties), key => {
 			const property = properties[key];
 			fields.push({
 				key,
@@ -129,7 +130,7 @@ function parseDef(name: string, schema: JsonSchema): WireDef {
 				unknownFallback: property["x-unknown-fallback"] === true,
 				scalarOrArray: property["x-scalar-or-array"] === true,
 			});
-		}
+		});
 		return { name, doc, kind: "object", fields, open: schema["x-open"] === true };
 	}
 	return { name, doc, kind: "alias", type: parseType(schema, name) };
@@ -138,7 +139,9 @@ function parseDef(name: string, schema: JsonSchema): WireDef {
 /** Builds the emitter model; throws on schema constructs no emitter supports. */
 export function buildWireModel(bundle: RpcWireBundle): WireModel {
 	const defs = new Map<string, WireDef>();
-	for (const name in bundle.$defs) defs.set(name, parseDef(name, bundle.$defs[name]));
+	each(forInKeys(bundle.$defs), name => {
+		defs.set(name, parseDef(name, bundle.$defs[name]));
+	});
 	return {
 		defs,
 		commands: bundle["x-rpc"].commands,
@@ -160,9 +163,12 @@ export function constantOf(def: WireDef | undefined, property: string): string |
 export function unionMembers(def: WireDef | undefined): string[] | undefined {
 	if (def?.kind !== "alias" || def.type.kind !== "union") return undefined;
 	const names: string[] = [];
-	for (const member of def.type.members) {
-		if (member.kind !== "ref") return undefined;
-		names.push(member.name);
+	{
+		const walked = first(def.type.members, (member): Returned<string[] | undefined> | undefined => {
+			if (member.kind !== "ref") return returning(undefined);
+			names.push(member.name);
+		});
+		if (walked) return walked.value;
 	}
 	return names;
 }
@@ -181,22 +187,28 @@ export function unionLeaves(model: WireModel, name: string): string[] {
 export function unionDispatch(model: WireModel, name: string): WireDispatch | undefined {
 	const members = unionMembers(model.defs.get(name));
 	if (!members) return undefined;
-	for (const property of ["type", "role", "method", "stage", "kind"]) {
-		const cases = new Map<string, string>();
-		let routes = true;
-		for (const member of members) {
-			for (const leaf of unionLeaves(model, member)) {
-				const value = constantOf(model.defs.get(leaf), property);
-				const routed = value === undefined ? undefined : cases.get(value);
-				if (value === undefined || (routed !== undefined && routed !== member)) {
-					routes = false;
-					break;
-				}
-				cases.set(value, member);
-			}
-			if (!routes) break;
-		}
-		if (routes) return { property, cases };
+	{
+		const walked1 = first(
+			["type", "role", "method", "stage", "kind"],
+			(property): Returned<WireDispatch | undefined> | undefined => {
+				const cases = new Map<string, string>();
+				let routes = true;
+				first(members, member => {
+					first(unionLeaves(model, member), leaf => {
+						const value = constantOf(model.defs.get(leaf), property);
+						const routed = value === undefined ? undefined : cases.get(value);
+						if (value === undefined || (routed !== undefined && routed !== member)) {
+							routes = false;
+							return BREAK;
+						}
+						cases.set(value, member);
+					});
+					if (!routes) return BREAK;
+				});
+				if (routes) return returning({ property, cases });
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -230,7 +242,10 @@ export class WireReach {
 	/** Visit what `name`'s fields (or aliased type) reference without marking `name` itself. */
 	fields(name: string): void {
 		const def = this.#lookup(name);
-		if (def.kind === "object") for (const field of def.fields) this.type(field.type);
+		if (def.kind === "object")
+			each(def.fields, field => {
+				this.type(field.type);
+			});
 		else this.type(def.type);
 	}
 
@@ -247,7 +262,9 @@ export class WireReach {
 				this.type(type.values);
 				break;
 			case "union":
-				for (const member of type.members) this.type(member);
+				each(type.members, member => {
+					this.type(member);
+				});
 				break;
 		}
 	}

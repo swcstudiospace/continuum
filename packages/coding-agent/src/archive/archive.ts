@@ -32,6 +32,7 @@ import {
 	transcriptMatches,
 	transcriptSessionIds,
 } from "../session/transcript-index";
+import { type Break, BREAK, each, forAwait, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A listed session. Times are ISO-8601. */
 export interface ArchiveSession {
@@ -130,7 +131,9 @@ export function listing<T>(
 	shown = records.length,
 ): string {
 	const lines = records.length === 0 ? [none] : [header];
-	for (const record of records.slice(0, shown)) lines.push(...render(record));
+	each(records.slice(0, shown), record => {
+		lines.push(...render(record));
+	});
 	if (records.length > shown) lines.push(`… ${records.length - shown} more in the returned records`);
 	return lines.join("\n");
 }
@@ -183,10 +186,10 @@ export async function archiveSearch(query: string, scope: ArchiveScope): Promise
 		// The session line already shows the title.
 		const shown = hit.matches.filter(match => match.source !== "title");
 		const lines = [sessionLine(hit, scope.cwd)];
-		for (const match of shown.slice(0, SEARCH_MATCH_LINES)) {
+		each(shown.slice(0, SEARCH_MATCH_LINES), match => {
 			const width = match.source === "recap" ? TRUNCATE_LENGTHS.RECAP : PROMPT_PREVIEW_WIDTH;
 			lines.push(`  ${match.source}: ${previewLine(match.text, width)}`);
-		}
+		});
 		if (shown.length > SEARCH_MATCH_LINES) lines.push(`  … ${shown.length - SEARCH_MATCH_LINES} more`);
 		return lines;
 	});
@@ -202,22 +205,24 @@ async function searchSessions(words: WordQuery, { cwd, window, limit }: ArchiveS
 		if (found) found.push(match);
 		else matches.set(session, [match]);
 	};
-	for (const [session, title] of listSessionTitles()) {
+	each(listSessionTitles(), ([session, title]) => {
 		if (words.test(title)) add(session, { source: "title", text: title, at: null });
-	}
-	for (const recap of listSessionRecaps({ cwd, window }).map(toArchiveRecap)) {
+	});
+	each(listSessionRecaps({ cwd, window }).map(toArchiveRecap), recap => {
 		if (words.test(recap.text)) add(recap.session, { source: "recap", text: recap.text, at: recap.at });
-	}
+	});
 	const ids = transcriptSessionIds(words, cwd, window);
-	for (const session of matches.keys()) ids.add(session);
+	each(matches.keys(), session => {
+		ids.add(session);
+	});
 	// The index knows every synced session's file; a directory scan would cost more than the search.
 	const files = indexedSessionFiles(ids, cwd);
 	if (files.length === 0) return [];
 	const sessions = await sessionsWithRecaps(await listRecentSessions({ limit, files, window }));
 	const listed = sessions.map(session => session.id);
-	for (const match of transcriptMatches(words, listed, SEARCH_MESSAGE_MATCHES, window)) {
+	each(transcriptMatches(words, listed, SEARCH_MESSAGE_MATCHES, window), match => {
 		add(match.sessionId, { source: match.role, text: match.snippet, at: new Date(match.at).toISOString() });
-	}
+	});
 	return sessions.map(session => ({ ...session, matches: matches.get(session.id) ?? [] }));
 }
 
@@ -338,13 +343,21 @@ async function countSessionMessages(file: string, size: number, mtimeMs: number)
 	let count = 0;
 	// The previous chunk's last bytes, so a record line split across chunks still matches once.
 	let carry: Buffer = Buffer.from("\n");
-	for await (const chunk of Bun.file(file).stream()) {
+	await forAwait(Bun.file(file).stream(), async chunk => {
 		const window = Buffer.concat([carry, chunk]);
-		for (let at = window.indexOf(MESSAGE_RECORD_LINE); at !== -1; at = window.indexOf(MESSAGE_RECORD_LINE, at + 1)) {
-			count++;
+		{
+			let at = window.indexOf(MESSAGE_RECORD_LINE);
+			const spin = (budget: number): Break | undefined => {
+				if (!(at !== -1)) return BREAK;
+				count++;
+
+				at = window.indexOf(MESSAGE_RECORD_LINE, at + 1);
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		carry = window.subarray(Math.max(0, window.length - (MESSAGE_RECORD_LINE.length - 1)));
-	}
+	});
 	messageCountCache.set(file, { size, mtimeMs, count });
 	return count;
 }
@@ -370,9 +383,9 @@ async function withExactMessageCounts(sessions: SessionInfo[]): Promise<SessionI
 async function sessionsWithRecaps(sessions: SessionInfo[]): Promise<ArchiveSession[]> {
 	const counted = await withExactMessageCounts(sessions);
 	const latest = new Map<string, string>();
-	for (const row of listSessionRecaps({ sessionIds: counted.map(session => session.id) })) {
+	each(listSessionRecaps({ sessionIds: counted.map(session => session.id) }), row => {
 		if (!latest.has(row.sessionId)) latest.set(row.sessionId, row.recap);
-	}
+	});
 	return counted.map(session => toArchiveSession(session, latest.get(session.id)));
 }
 

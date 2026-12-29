@@ -1,4 +1,6 @@
 import { escapeXmlAttribute } from "@oh-my-pi/pi-utils";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const KINDS = "IMG|VID|AUD|ATT|MDL|SEC";
 const NUMBER = "[1-9][0-9]*";
@@ -46,22 +48,22 @@ export function formatWireXmlTag(
 	body?: string,
 ): string {
 	let head = `<${tag}`;
-	for (const [key, value] of Object.entries(attrs)) {
-		if (value === undefined) continue;
+	each(Object.entries(attrs), ([key, value]) => {
+		if (value === undefined) return;
 		const inline = value.replace(/[\r\n]+/g, " ");
 		head += ` ${key}="${escapeXmlAttribute(inline)}"`;
-	}
+	});
 	return body === undefined ? `${head}/>` : `${head}>\n${body}\n</${tag}>`;
 }
 
 /** Find bare `$$IMG1$$` / `$$VID1$$` / `$$ATT1$$` / `$$MDL1$$` / `$$SEC1$$` references in text. */
-export function* scanWireReferences(text: string): IterableIterator<WireReference> {
-	if (!text.includes("$$")) return;
-	for (const match of text.matchAll(REFERENCE_RE)) {
+export function scanWireReferences(text: string): IterableIterator<WireReference> {
+	const matches = text.includes("$$") ? text.matchAll(REFERENCE_RE) : [];
+	return flatMapLazy(matches, (match): WireReference[] => {
 		const kind = match[1];
 		if (kind !== "IMG" && kind !== "VID" && kind !== "AUD" && kind !== "ATT" && kind !== "MDL" && kind !== "SEC")
-			continue;
+			return [];
 		const n = Number(match[2]);
-		if (Number.isSafeInteger(n)) yield { kind, n, token: match[0], index: match.index };
-	}
+		return Number.isSafeInteger(n) ? [{ kind, n, token: match[0], index: match.index }] : [];
+	});
 }

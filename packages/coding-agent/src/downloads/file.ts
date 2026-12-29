@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import { fetchWithRetry, ptree } from "@oh-my-pi/pi-utils";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const TOOL_DOWNLOAD_TIMEOUT_MS = 120_000;
 
@@ -42,14 +43,14 @@ async function writeResponseBody(
 	let completed = false;
 
 	try {
-		while (true) {
+		await unfoldAsync(async () => {
 			const { done, value } = await readBodyChunk(reader, signal);
-			if (done) break;
+			if (done) return BREAK;
 			if (value) {
 				await sink.write(value);
 				onChunk?.(value.byteLength);
 			}
-		}
+		});
 		await sink.end();
 		completed = true;
 	} finally {

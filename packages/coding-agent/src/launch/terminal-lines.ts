@@ -17,6 +17,8 @@
  */
 
 /** Columns a line holds before it wraps onto a new one. */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const MAX_LINE_CHARS = 64 * 1024;
 /** Payload an OSC/DCS/APC string may carry before it counts as garbage and output resumes. */
 const MAX_STRING_CHARS = 4 * 1024;
@@ -55,74 +57,86 @@ export class TerminalLines {
 	write(output: string): string {
 		let ended = "";
 		let index = 0;
-		while (index < output.length) {
-			if (this.#state === "ground") {
-				CONTROL.lastIndex = index;
-				const control = CONTROL.exec(output);
-				const end = control ? control.index : output.length;
-				while (index < end) {
-					if (this.#column >= MAX_LINE_CHARS) ended += this.#end();
-					const stop = Math.min(end, index + MAX_LINE_CHARS - this.#column);
-					this.#print(output.slice(index, stop));
-					index = stop;
-				}
-				if (!control) break;
-				const code = output.charCodeAt(index++);
-				if (code === LF || code === VT || code === FF) ended += this.#end();
-				else if (code === CR) this.#column = 0;
-				else if (code === BS) this.#column = Math.max(0, this.#column - 1);
-				else if (code === ESC) this.#state = "escape";
-				continue;
-			}
-			const code = output.charCodeAt(index);
-			switch (this.#state) {
-				case "escape":
-					index++;
-					this.#state = "ground";
-					if (code === 0x5b) {
-						this.#state = "csi";
-						this.#params = "";
-					} else if (code === 0x5d || code === 0x50 || code === 0x5f || code === 0x5e || code === 0x58) {
-						this.#state = "string";
-						this.#stringChars = 0;
-						this.#stringEscape = false;
-					} else if (code >= 0x20 && code <= 0x2f) this.#state = "intermediate";
-					// NEL ends the line; RIS resets the terminal, the line with it.
-					else if (code === 0x45) ended += this.#end();
-					else if (code === 0x63) this.#clear();
-					// A control aborts the escape and takes effect itself.
-					else if (code < 0x20) index--;
-					break;
-				case "intermediate":
-					index++;
-					if (code < 0x20) {
-						this.#state = "ground";
-						index--;
-					} else if (code > 0x2f) this.#state = "ground";
-					break;
-				case "csi":
-				case "csi-ignore":
-					index++;
-					if (code >= 0x40 && code <= 0x7e) {
-						if (this.#state === "csi") ended += this.#dispatch(this.#params, code);
-						this.#state = "ground";
-					} else if (code >= 0x30 && code <= 0x3f && this.#state === "csi") {
-						this.#params += output[index - 1];
-						if (this.#params.length > MAX_CSI_CHARS) this.#state = "csi-ignore";
-					} else if (code >= 0x20 && code <= 0x3f) this.#state = "csi-ignore";
-					else {
-						// A control or stray byte aborts the sequence; the control takes effect.
-						this.#state = "ground";
-						if (code < 0x20) index--;
+		{
+			const spin2 = (budget: number): Break | undefined => {
+				if (!(index < output.length)) return BREAK;
+				if (this.#state === "ground") {
+					CONTROL.lastIndex = index;
+					const control = CONTROL.exec(output);
+					const end = control ? control.index : output.length;
+					{
+						const spin = (budget2: number): Break | undefined => {
+							if (!(index < end)) return BREAK;
+							if (this.#column >= MAX_LINE_CHARS) ended += this.#end();
+							const stop = Math.min(end, index + MAX_LINE_CHARS - this.#column);
+							this.#print(output.slice(index, stop));
+							index = stop;
+
+							return budget2 === 0 ? undefined : spin(budget2 - 1);
+						};
+						unfold(() => spin(64));
 					}
-					break;
-				case "string":
-					index++;
-					if (code === BEL || (this.#stringEscape && code === 0x5c)) this.#state = "ground";
-					else if (++this.#stringChars > MAX_STRING_CHARS) this.#state = "ground";
-					else this.#stringEscape = code === ESC;
-					break;
-			}
+					if (!control) return BREAK;
+					const code = output.charCodeAt(index++);
+					if (code === LF || code === VT || code === FF) ended += this.#end();
+					else if (code === CR) this.#column = 0;
+					else if (code === BS) this.#column = Math.max(0, this.#column - 1);
+					else if (code === ESC) this.#state = "escape";
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+				const code = output.charCodeAt(index);
+				switch (this.#state) {
+					case "escape":
+						index++;
+						this.#state = "ground";
+						if (code === 0x5b) {
+							this.#state = "csi";
+							this.#params = "";
+						} else if (code === 0x5d || code === 0x50 || code === 0x5f || code === 0x5e || code === 0x58) {
+							this.#state = "string";
+							this.#stringChars = 0;
+							this.#stringEscape = false;
+						} else if (code >= 0x20 && code <= 0x2f) this.#state = "intermediate";
+						// NEL ends the line; RIS resets the terminal, the line with it.
+						else if (code === 0x45) ended += this.#end();
+						else if (code === 0x63) this.#clear();
+						// A control aborts the escape and takes effect itself.
+						else if (code < 0x20) index--;
+						break;
+					case "intermediate":
+						index++;
+						if (code < 0x20) {
+							this.#state = "ground";
+							index--;
+						} else if (code > 0x2f) this.#state = "ground";
+						break;
+					case "csi":
+					case "csi-ignore":
+						index++;
+						if (code >= 0x40 && code <= 0x7e) {
+							if (this.#state === "csi") ended += this.#dispatch(this.#params, code);
+							this.#state = "ground";
+						} else if (code >= 0x30 && code <= 0x3f && this.#state === "csi") {
+							this.#params += output[index - 1];
+							if (this.#params.length > MAX_CSI_CHARS) this.#state = "csi-ignore";
+						} else if (code >= 0x20 && code <= 0x3f) this.#state = "csi-ignore";
+						else {
+							// A control or stray byte aborts the sequence; the control takes effect.
+							this.#state = "ground";
+							if (code < 0x20) index--;
+						}
+						break;
+					case "string":
+						index++;
+						if (code === BEL || (this.#stringEscape && code === 0x5c)) this.#state = "ground";
+						else if (++this.#stringChars > MAX_STRING_CHARS) this.#state = "ground";
+						else this.#stringEscape = code === ESC;
+						break;
+				}
+
+				return budget === 0 ? undefined : spin2(budget - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return ended;
 	}

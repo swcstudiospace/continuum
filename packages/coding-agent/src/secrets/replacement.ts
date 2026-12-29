@@ -1,4 +1,5 @@
 import { advanceRegexAfterEmptyMatch } from "./regex";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Deterministic replacement generation
@@ -23,10 +24,21 @@ export function generateDeterministicReplacement(secret: string): string {
 	const hash = BigInt(Bun.hash(secret));
 	const chars = secret.length === 1 ? ["Z"] : ["Z", "Z"];
 	let h = hash;
-	for (let i = chars.length; i < secret.length; i++) {
-		h = h ^ (BigInt(i + 1) * 0x9e3779b97f4a7c15n);
-		const idx = Number((h < 0n ? -h : h) % BigInt(REPLACEMENT_CHARS.length));
-		chars.push(REPLACEMENT_CHARS[idx]);
+	{
+		let cursor = chars.length;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < secret.length)) return BREAK;
+			h = h ^ (BigInt(i + 1) * 0x9e3779b97f4a7c15n);
+			const idx = Number((h < 0n ? -h : h) % BigInt(REPLACEMENT_CHARS.length));
+			chars.push(REPLACEMENT_CHARS[idx]);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return chars.join("");
 }
@@ -86,17 +98,28 @@ export function regexRematchesInContext(candidate: string, regex: RegExp, ctx: R
 	const spanStart = ctx.start;
 	const spanEnd = spanStart + candidate.length;
 	regex.lastIndex = Math.max(0, spanStart - REGEX_REMATCH_BACKSCAN);
-	for (let m = regex.exec(probe); m !== null; m = regex.exec(probe)) {
-		const matchStart = m.index;
-		const matchEnd = m.index + m[0].length;
-		// Matches arrive in increasing position; once one starts at or past the
-		// span's end it cannot cover the candidate, and neither can any later one.
-		if (matchStart >= spanEnd) break;
-		// A match overlapping the candidate's own bytes means those bytes get
-		// re-redacted on a later pass — not a fixed point.
-		if (matchEnd > spanStart) return true;
-		// Zero-width matches do not advance lastIndex; step past to avoid a loop.
-		if (m[0].length === 0) advanceRegexAfterEmptyMatch(regex, probe);
+	{
+		let m = regex.exec(probe);
+		const spin2 = (budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(m !== null)) return BREAK;
+			const matchStart = m.index;
+			const matchEnd = m.index + m[0].length;
+			// Matches arrive in increasing position; once one starts at or past the
+			// span's end it cannot cover the candidate, and neither can any later one.
+			if (matchStart >= spanEnd) return BREAK;
+			// A match overlapping the candidate's own bytes means those bytes get
+			// re-redacted on a later pass — not a fixed point.
+			if (matchEnd > spanStart) return returning(true);
+			// Zero-width matches do not advance lastIndex; step past to avoid a loop.
+			if (m[0].length === 0) advanceRegexAfterEmptyMatch(regex, probe);
+
+			m = regex.exec(probe);
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
@@ -140,20 +163,40 @@ export function findNonMatchingReplacement(
 	// first (covers the common case cheaply), then fall back to full-width same-byte
 	// candidates for a regex that only rejects a lone perturbed byte in context.
 	const baseline = NONMATCHING_REPLACEMENT_CHARS[0].repeat(len);
-	for (let position = 0; position < len; position++) {
-		for (const ch of NONMATCHING_REPLACEMENT_CHARS) {
-			const candidate = `${baseline.slice(0, position)}${ch}${baseline.slice(position + 1)}`;
-			if (candidate === value) continue;
-			if (!regexRematchesInContext(candidate, regex, context)) return candidate;
+	{
+		let cursor2 = 0;
+		const spin3 = (position: number, budget3: number): Returned<string | undefined> | Break | undefined => {
+			if (!(position < len)) return BREAK;
+			{
+				const walked1 = first(NONMATCHING_REPLACEMENT_CHARS, (ch): Returned<string | undefined> | undefined => {
+					const candidate = `${baseline.slice(0, position)}${ch}${baseline.slice(position + 1)}`;
+					if (candidate === value) return;
+					if (!regexRematchesInContext(candidate, regex, context)) return returning(candidate);
+				});
+				if (walked1) return walked1;
+			}
+
+			if (budget3 === 0) {
+				cursor2 = position + 1;
+				return;
+			}
+			return spin3(position + 1, budget3 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin3(cursor2, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
 	}
 	// If the regex can still match around a lone punctuation byte (for example
 	// `[A-Za-z0-9].*` matching the `AAAA` tail of `!AAAA`), try full-width
 	// same-byte fallbacks like `!!!!!`, `_____`, etc. before giving up.
-	for (const ch of NONMATCHING_REPLACEMENT_CHARS) {
-		const candidate = ch.repeat(len);
-		if (candidate === value) continue;
-		if (!regexRematchesInContext(candidate, regex, context)) return candidate;
+	{
+		const walked3 = first(NONMATCHING_REPLACEMENT_CHARS, (ch): Returned<string | undefined> | undefined => {
+			const candidate = ch.repeat(len);
+			if (candidate === value) return;
+			if (!regexRematchesInContext(candidate, regex, context)) return returning(candidate);
+		});
+		if (walked3) return walked3.value;
 	}
 	return findWhitespaceFallbackReplacement(value, regex, context);
 }
@@ -176,16 +219,39 @@ function findWhitespaceFallbackReplacement(
 ): string | undefined {
 	const len = value.length;
 	const filler = NONMATCHING_REPLACEMENT_CHARS[0];
-	for (const ws of WHITESPACE_REPLACEMENT_CHARS) {
-		const full = ws.repeat(len);
-		if (full !== value) {
-			if (!regexRematchesInContext(full, regex, context)) return full;
-		}
-		for (let pos = 0; pos < len; pos++) {
-			const candidate = `${filler.repeat(pos)}${ws}${filler.repeat(len - pos - 1)}`;
-			if (candidate === value) continue;
-			if (!regexRematchesInContext(candidate, regex, context)) return candidate;
-		}
+	{
+		const walked5 = first(WHITESPACE_REPLACEMENT_CHARS, (ws): Returned<string | undefined> | undefined => {
+			const full = ws.repeat(len);
+			if (full !== value) {
+				if (!regexRematchesInContext(full, regex, context)) return returning(full);
+			}
+			{
+				let cursor3 = 0;
+				const spin4 = (pos: number, budget4: number): Returned<string | undefined> | Break | undefined => {
+					if (!(pos < len)) return BREAK;
+					const candidate = `${filler.repeat(pos)}${ws}${filler.repeat(len - pos - 1)}`;
+					if (candidate === value) {
+						if (budget4 === 0) {
+							cursor3 = pos + 1;
+							return;
+						}
+						return spin4(pos + 1, budget4 - 1);
+					}
+					if (!regexRematchesInContext(candidate, regex, context)) return returning(candidate);
+
+					if (budget4 === 0) {
+						cursor3 = pos + 1;
+						return;
+					}
+					return spin4(pos + 1, budget4 - 1);
+				};
+				{
+					const walked4 = unfold(() => spin4(cursor3, 64));
+					if (walked4 !== undefined && walked4 !== BREAK) return walked4;
+				}
+			}
+		});
+		if (walked5) return walked5.value;
 	}
 	return undefined;
 }

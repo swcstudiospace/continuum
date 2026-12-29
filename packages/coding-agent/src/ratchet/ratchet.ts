@@ -16,6 +16,16 @@ import { calculateUsageCost } from "@oh-my-pi/pi-catalog/models";
 import type { ModelCost, Usage } from "@oh-my-pi/pi-catalog/types";
 import { isEnoent, isRecord, pathExists } from "@oh-my-pi/pi-utils";
 import { seededRandom } from "@oh-my-pi/pi-utils/seeded-random";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export const RATCHET_ROOT = path.join(".omp", "ratchet");
 export const RATCHET_STAGES = ["inputs", "grader", "plan"] as const;
@@ -205,11 +215,11 @@ export async function initFlow(cwd: string, flow: string, options: InitOptions):
 	if (cases.length === 0) throw new RatchetError("init() needs at least one cases path");
 	if (harness.length === 0) throw new RatchetError("init() needs at least one harness path (runner and grader)");
 	if (change.length === 0) throw new RatchetError("init() needs at least one change path (the surface being tuned)");
-	for (const file of [...cases, ...harness]) {
+	await eachAsync([...cases, ...harness], async file => {
 		if (!(await pathExists(path.join(cwd, file)))) throw new RatchetError(`Path does not exist: ${file}`);
-	}
+	});
 	const flowRel = toPosix(path.relative(cwd, dir));
-	for (const target of change) {
+	each(change, target => {
 		const frozen = [...cases, ...harness, ...offLimits, flowRel].find(
 			other => target === other || target.startsWith(`${other}/`) || other.startsWith(`${target}/`),
 		);
@@ -218,7 +228,7 @@ export async function initFlow(cwd: string, flow: string, options: InitOptions):
 				`Change path ${target} overlaps ${frozen}; cases, harness, off-limits, and flow state must stay out of the tuned surface`,
 			);
 		}
-	}
+	});
 	const existing = await loadState(cwd, flow);
 	const state: RatchetState = existing ?? {
 		version: 1,
@@ -303,23 +313,31 @@ export function splitCases(
 	}
 	const random = seededRandom(seed);
 	const byTag = new Map<string, string[]>();
-	for (const id of ids.sort()) {
+	each(ids.sort(), id => {
 		const tag = cases[id] ?? "";
 		const bucket = byTag.get(tag) ?? [];
 		bucket.push(id);
 		byTag.set(tag, bucket);
-	}
+	});
 	const train: string[] = [];
 	const test: string[] = [];
-	for (const bucket of byTag.values()) {
-		for (let index = bucket.length - 1; index > 0; index--) {
-			const swap = Math.floor(random() * (index + 1));
-			[bucket[index], bucket[swap]] = [bucket[swap]!, bucket[index]!];
+	each(byTag.values(), bucket => {
+		{
+			let index = bucket.length - 1;
+			const spin = (budget: number): Break | undefined => {
+				if (!(index > 0)) return BREAK;
+				const swap = Math.floor(random() * (index + 1));
+				[bucket[index], bucket[swap]] = [bucket[swap]!, bucket[index]!];
+
+				index--;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		const testCount = Math.round(bucket.length * testFraction);
 		test.push(...bucket.slice(0, testCount));
 		train.push(...bucket.slice(testCount));
-	}
+	});
 	// Tiny tag buckets can round to an empty side; move one case so both splits exist.
 	if (test.length === 0) test.push(train.pop()!);
 	if (train.length === 0) train.push(test.pop()!);
@@ -346,18 +364,18 @@ async function listFiles(absolute: string): Promise<string[]> {
 
 async function hashPaths(cwd: string, paths: readonly string[]): Promise<string> {
 	const hasher = new Bun.CryptoHasher("sha256");
-	for (const rel of [...paths].sort()) {
+	await eachAsync([...paths].sort(), async rel => {
 		const absolute = path.join(cwd, rel);
 		if (!(await pathExists(absolute))) {
 			hasher.update(`missing:${rel}\0`);
-			continue;
+			return;
 		}
-		for (const file of await listFiles(absolute)) {
+		await eachAsync(await listFiles(absolute), async file => {
 			hasher.update(`${toPosix(path.relative(cwd, file))}\0`);
 			hasher.update(new Uint8Array(await Bun.file(file).arrayBuffer()));
 			hasher.update("\0");
-		}
-	}
+		});
+	});
 	return hasher.digest("hex");
 }
 
@@ -398,11 +416,11 @@ export type ApprovalStatus = Record<RatchetStage, "missing" | "stale" | "current
 
 export async function approvalStatus(cwd: string, state: RatchetState): Promise<ApprovalStatus> {
 	const status = {} as ApprovalStatus;
-	for (const stage of RATCHET_STAGES) {
+	await eachAsync(RATCHET_STAGES, async stage => {
 		const recorded = state.approvals[stage];
 		if (!recorded) {
 			status[stage] = "missing";
-			continue;
+			return;
 		}
 		let digest: string | undefined;
 		try {
@@ -411,7 +429,7 @@ export async function approvalStatus(cwd: string, state: RatchetState): Promise<
 			if (!(err instanceof RatchetError)) throw err;
 		}
 		status[stage] = digest === recorded.sha ? "current" : "stale";
-	}
+	});
 	return status;
 }
 
@@ -488,9 +506,12 @@ async function readVariant(dir: string, variant: string): Promise<VariantData> {
 }
 
 function firstNumber(record: Record<string, unknown>, keys: readonly string[]): number | undefined {
-	for (const key of keys) {
-		const value = record[key];
-		if (typeof value === "number" && Number.isFinite(value)) return value;
+	{
+		const walked = first(keys, (key): Returned<number | undefined> | undefined => {
+			const value = record[key];
+			if (typeof value === "number" && Number.isFinite(value)) return returning(value);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -536,42 +557,48 @@ function priceFor(state: RatchetState, lookup: PriceLookup, model: string): Mode
 function rowCost(state: RatchetState, lookup: PriceLookup, row: ResultRow, unpriced: Set<string>): number | undefined {
 	if (typeof row.cost_usd === "number" && Number.isFinite(row.cost_usd)) return row.cost_usd;
 	let total = 0;
-	for (const [modelKey, usageKey] of [
-		["model", "usage"],
-		["judge_model", "judge_usage"],
-	] as const) {
-		const model = row[modelKey];
-		const usage = normalizeUsage(row[usageKey]);
-		if (usage === undefined) {
-			if (modelKey === "model") return undefined;
-			continue;
-		}
-		if (typeof model !== "string") return undefined;
-		const cost = priceFor(state, lookup, model);
-		if (!cost) {
-			unpriced.add(model);
-			return undefined;
-		}
-		total += calculateUsageCost(cost, usage).total;
+	{
+		const walked1 = first(
+			[
+				["model", "usage"],
+				["judge_model", "judge_usage"],
+			] as const,
+			([modelKey, usageKey]): Returned<number | undefined> | undefined => {
+				const model = row[modelKey];
+				const usage = normalizeUsage(row[usageKey]);
+				if (usage === undefined) {
+					if (modelKey === "model") return returning(undefined);
+					return;
+				}
+				if (typeof model !== "string") return returning(undefined);
+				const cost = priceFor(state, lookup, model);
+				if (!cost) {
+					unpriced.add(model);
+					return returning(undefined);
+				}
+				total += calculateUsageCost(cost, usage).total;
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return total;
 }
 
 function rowMetrics(row: ResultRow, cost: number | undefined, includeGrade = true): Map<string, number> {
 	const metrics = new Map<string, number>();
-	for (const [key, value] of Object.entries(row)) {
-		if (key === "rep" || key === "cost_usd") continue;
+	each(Object.entries(row), ([key, value]) => {
+		if (key === "rep" || key === "cost_usd") return;
 		if (typeof value === "number" && Number.isFinite(value)) metrics.set(key, value);
-	}
+	});
 	if (includeGrade && row.status !== "truncated") {
 		const grade = row.grade;
 		if (typeof grade === "boolean") metrics.set("score", grade ? 1 : 0);
 		else if (typeof grade === "number" && Number.isFinite(grade)) metrics.set("score", grade);
 		else if (isRecord(grade)) {
-			for (const [key, value] of Object.entries(grade)) {
+			each(Object.entries(grade), ([key, value]) => {
 				if (typeof value === "boolean") metrics.set(key, value ? 1 : 0);
 				else if (typeof value === "number" && Number.isFinite(value)) metrics.set(key, value);
-			}
+			});
 		}
 	}
 	if (cost !== undefined) metrics.set("cost_usd", cost);
@@ -585,27 +612,27 @@ function caseMeans(rows: readonly ResultRow[], costs: readonly (number | undefin
 	const sums = new Map<string, Map<string, { sum: number; count: number }>>();
 	rows.forEach((row, index) => {
 		const perCase = sums.get(row.prompt_id) ?? new Map<string, { sum: number; count: number }>();
-		for (const [metric, value] of rowMetrics(row, costs[index])) {
+		each(rowMetrics(row, costs[index]), ([metric, value]) => {
 			const entry = perCase.get(metric) ?? { sum: 0, count: 0 };
 			entry.sum += value;
 			entry.count += 1;
 			perCase.set(metric, entry);
-		}
+		});
 		sums.set(row.prompt_id, perCase);
 	});
 	const means: CaseMeans = new Map();
-	for (const [id, perCase] of sums) {
+	each(sums, ([id, perCase]) => {
 		means.set(id, new Map([...perCase].map(([metric, entry]) => [metric, entry.sum / entry.count])));
-	}
+	});
 	return means;
 }
 
 function summarize(means: CaseMeans, ids: readonly string[], metric: string): SplitSummary {
 	const values: number[] = [];
-	for (const id of ids) {
+	each(ids, id => {
 		const value = means.get(id)?.get(metric);
 		if (value !== undefined) values.push(value);
-	}
+	});
 	return meanAndHalf(values);
 }
 
@@ -617,11 +644,11 @@ function paired(
 	direction: Direction,
 ): PairedDelta {
 	const diffs: number[] = [];
-	for (const id of ids) {
+	each(ids, id => {
 		const a = candidate.get(id)?.get(metric);
 		const b = reference.get(id)?.get(metric);
 		if (a !== undefined && b !== undefined) diffs.push(a - b);
-	}
+	});
 	const summary = meanAndHalf(diffs);
 	let verdict: Verdict = "flat";
 	if (summary.mean !== null && summary.half !== null) {
@@ -691,16 +718,18 @@ export function renderStatusTable(state: RatchetState): string {
 	if (!goal || state.rounds.length === 0) return "(no rounds gated yet)";
 	const metrics = [goal.target, ...goal.hold.filter(metric => metric !== "cost_usd"), "cost_usd"];
 	const header = ["round", "variant", "change", "decision"];
-	for (const metric of metrics) header.push(`train ${metric}`, `test ${metric}`);
+	each(metrics, metric => {
+		header.push(`train ${metric}`, `test ${metric}`);
+	});
 	const lines = [`| ${header.join(" | ")} |`, `|${header.map(() => "---").join("|")}|`];
-	for (const round of state.rounds) {
+	each(state.rounds, round => {
 		const best = state.best?.variant === round.variant ? " ★" : "";
 		const cells = [String(round.round), round.variant + best, round.change.replaceAll("|", "\\|"), round.decision];
-		for (const metric of metrics) {
+		each(metrics, metric => {
 			cells.push(formatSummary(round.train[metric], metric), formatSummary(round.test[metric], metric));
-		}
+		});
 		lines.push(`| ${cells.join(" | ")} |`);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -753,11 +782,11 @@ export async function gateVariant(
 	const slotKey = (row: ResultRow) => `${row.prompt_id}#${row.rep}`;
 	const resultSlots = new Set<string>();
 	const duplicates = new Set<string>();
-	for (const row of data.rows) {
+	each(data.rows, row => {
 		const key = slotKey(row);
 		if (resultSlots.has(key)) duplicates.add(key);
 		resultSlots.add(key);
-	}
+	});
 	if (duplicates.size > 0) {
 		throw new RatchetError(
 			`${variant}/results.jsonl has duplicate (case, rep) rows (${[...duplicates].slice(0, 10).join(", ")}); keep one row per slot and re-gate`,
@@ -766,14 +795,31 @@ export async function gateVariant(
 	const errorSlots = new Set(data.errors.map(slotKey));
 	const missing: string[] = [];
 	const erroredOnly: string[] = [];
-	for (const id of splitIds) {
-		for (let rep = 0; rep < reps; rep++) {
-			const key = `${id}#${rep}`;
-			if (resultSlots.has(key)) continue;
-			if (errorSlots.has(key)) erroredOnly.push(key);
-			else missing.push(key);
+	each(splitIds, id => {
+		{
+			let cursor = 0;
+			const spin2 = (rep: number, budget2: number): Break | undefined => {
+				if (!(rep < reps)) return BREAK;
+				const key = `${id}#${rep}`;
+				if (resultSlots.has(key)) {
+					if (budget2 === 0) {
+						cursor = rep + 1;
+						return;
+					}
+					return spin2(rep + 1, budget2 - 1);
+				}
+				if (errorSlots.has(key)) erroredOnly.push(key);
+				else missing.push(key);
+
+				if (budget2 === 0) {
+					cursor = rep + 1;
+					return;
+				}
+				return spin2(rep + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
-	}
+	});
 	if (missing.length > 0) {
 		const shown = missing.slice(0, 10).join(", ");
 		throw new RatchetError(
@@ -811,10 +857,10 @@ export async function gateVariant(
 	const metrics = [...new Set([goal.target, ...goal.hold, "cost_usd"])];
 	const train: Record<string, SplitSummary> = {};
 	const test: Record<string, SplitSummary> = {};
-	for (const metric of metrics) {
+	each(metrics, metric => {
 		train[metric] = summarize(means, state.train_ids, metric);
 		test[metric] = summarize(means, state.test_ids, metric);
-	}
+	});
 	const truncated = scored.filter(row => row.status === "truncated").length;
 	if (truncated > 0) warnings.push(`${truncated} truncated rows excluded from quality means`);
 	if (data.errors.length > 0) warnings.push(`${data.errors.length} infra error rows recorded in errors.jsonl`);
@@ -893,13 +939,13 @@ export async function gateVariant(
 				referenceRows,
 				referenceRows.map(row => rowCost(state, lookup, row, new Set())),
 			);
-			for (const metric of metrics) {
+			each(metrics, metric => {
 				const direction = metricDirection(goal, metric);
 				deltas[metric] = {
 					train: paired(means, referenceMeans, state.train_ids, metric, direction),
 					test: paired(means, referenceMeans, state.test_ids, metric, direction),
 				};
-			}
+			});
 			const unpaired = goal.hold.filter(
 				metric => !measured(deltas[metric]!.train) || !measured(deltas[metric]!.test),
 			);
@@ -999,15 +1045,19 @@ export async function trainView(
 		})
 		.map(file => toPosix(path.relative(cwd, path.join(dir, variant, "traces", file))));
 	const history: TrainView["history"] = {};
-	for (const id of state.train_ids) history[id] = {};
-	for (const round of state.rounds) {
+	each(state.train_ids, id => {
+		history[id] = {};
+	});
+	await eachAsync(state.rounds, async round => {
 		const roundData = await readVariant(dir, round.variant);
 		const roundRows = roundData.rows.filter(row => trainIds.has(row.prompt_id));
 		const means = caseMeans(
 			roundRows,
 			roundRows.map(row => rowCost(state, lookup, row, new Set())),
 		);
-		for (const id of state.train_ids) history[id]![round.variant] = means.get(id)?.get(state.goal.target) ?? null;
-	}
+		each(state.train_ids, id => {
+			history[id]![round.variant] = means.get(id)?.get(state.goal!.target) ?? null;
+		});
+	});
 	return { variant, rows, traces, history };
 }

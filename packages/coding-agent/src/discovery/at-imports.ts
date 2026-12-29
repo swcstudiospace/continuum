@@ -33,6 +33,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { logger } from "@oh-my-pi/pi-utils";
 import { readFile } from "../capability/fs";
+import { type Break, BREAK, each, eachAsync, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Maximum number of recursive `@`-import hops. Matches Claude Code's documented cap. */
 export const MAX_AT_IMPORT_DEPTH = 5;
@@ -106,13 +107,13 @@ async function expand(
 
 	const segments = splitMarkdownSegments(content);
 	const out: string[] = [];
-	for (const segment of segments) {
+	await eachAsync(segments, async segment => {
 		if (segment.kind === "code") {
 			out.push(segment.text);
-			continue;
+			return;
 		}
 		out.push(await expandTextSegment(segment.text, baseDir, chain, expansion));
-	}
+	});
 	return out.join("");
 }
 
@@ -123,8 +124,14 @@ async function expandTextSegment(
 	expansion: Expansion,
 ): Promise<string> {
 	const lines = text.split("\n");
-	for (let i = 0; i < lines.length; i++) {
-		lines[i] = await expandLine(lines[i], baseDir, chain, expansion);
+	{
+		let i = 0;
+		await unfoldAsync(async () => {
+			if (!(i < lines.length)) return BREAK;
+			lines[i] = await expandLine(lines[i], baseDir, chain, expansion);
+
+			i++;
+		});
 	}
 	return lines.join("\n");
 }
@@ -138,33 +145,33 @@ async function expandLine(
 	if (!line.includes("@")) return line;
 
 	const matches: Array<{ start: number; end: number; importPath: string }> = [];
-	for (const m of line.matchAll(AT_IMPORT_REGEX)) {
+	each(line.matchAll(AT_IMPORT_REGEX), m => {
 		const matchIndex = m.index ?? 0;
 		const leading = m[1];
 		const rawToken = m[2];
 		const atPos = matchIndex + leading.length;
-		if (isInsideInlineCode(line, atPos)) continue;
+		if (isInsideInlineCode(line, atPos)) return;
 
 		const trimmedToken = rawToken.replace(TRAILING_PUNCT, "");
-		if (trimmedToken.length === 0) continue;
+		if (trimmedToken.length === 0) return;
 
 		matches.push({
 			start: atPos,
 			end: atPos + 1 + trimmedToken.length,
 			importPath: trimmedToken.replace(/\\ /g, " "),
 		});
-	}
+	});
 
 	if (matches.length === 0) return line;
 
 	const parts: string[] = [];
 	let cursor = 0;
-	for (const m of matches) {
+	await eachAsync(matches, async m => {
 		parts.push(line.slice(cursor, m.start));
 		const expanded = await resolveAndExpand(m.importPath, baseDir, chain, expansion);
 		parts.push(expanded ?? line.slice(m.start, m.end));
 		cursor = m.end;
-	}
+	});
 	parts.push(line.slice(cursor));
 	return parts.join("");
 }
@@ -231,42 +238,67 @@ function splitMarkdownSegments(content: string): MarkdownSegment[] {
 		buffer = [];
 	};
 
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i];
-		const isLast = i === lines.length - 1;
-		// Re-attach each line's trailing newline so adjacent segments
-		// concatenate without losing the boundary `\n`.
-		const lineText = isLast ? line : `${line}\n`;
-		const fence = matchFence(line);
+	{
+		let cursor2 = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const line = lines[i];
+			const isLast = i === lines.length - 1;
+			// Re-attach each line's trailing newline so adjacent segments
+			// concatenate without losing the boundary `\n`.
+			const lineText = isLast ? line : `${line}\n`;
+			const fence = matchFence(line);
 
-		if (fence && bufferKind === "text") {
-			flush();
-			bufferKind = "code";
-			buffer.push(lineText);
-			fenceChar = fence.char;
-			fenceLen = fence.len;
-		} else if (fence && bufferKind === "code" && fence.char === fenceChar && fence.len >= fenceLen) {
-			buffer.push(lineText);
-			flush();
-			bufferKind = "text";
-			fenceChar = "";
-			fenceLen = 0;
-		} else {
-			buffer.push(lineText);
-		}
+			if (fence && bufferKind === "text") {
+				flush();
+				bufferKind = "code";
+				buffer.push(lineText);
+				fenceChar = fence.char;
+				fenceLen = fence.len;
+			} else if (fence && bufferKind === "code" && fence.char === fenceChar && fence.len >= fenceLen) {
+				buffer.push(lineText);
+				flush();
+				bufferKind = "text";
+				fenceChar = "";
+				fenceLen = 0;
+			} else {
+				buffer.push(lineText);
+			}
 
-		if (isLast) flush();
+			if (isLast) flush();
+
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	return segments;
 }
 
 function matchFence(line: string): { char: string; len: number } | null {
 	let i = 0;
-	while (i < line.length && (line[i] === " " || line[i] === "\t")) i++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < line.length && (line[i] === " " || line[i] === "\t"))) return BREAK;
+			i++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	const char = line[i];
 	if (char !== "`" && char !== "~") return null;
 	let len = 0;
-	while (i + len < line.length && line[i + len] === char) len++;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i + len < line.length && line[i + len] === char)) return BREAK;
+			len++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	if (len < 3) return null;
 	return { char, len };
 }
@@ -280,13 +312,26 @@ function matchFence(line: string): { char: string; len: number } | null {
 function isInsideInlineCode(line: string, position: number): boolean {
 	let inSpan = false;
 	let i = 0;
-	while (i < position && i < line.length) {
-		if (line[i] === "`") {
-			while (i < line.length && line[i] === "`") i++;
-			inSpan = !inSpan;
-		} else {
-			i++;
-		}
+	{
+		const spin5 = (budget4: number): Break | undefined => {
+			if (!(i < position && i < line.length)) return BREAK;
+			if (line[i] === "`") {
+				{
+					const spin4 = (budget5: number): Break | undefined => {
+						if (!(i < line.length && line[i] === "`")) return BREAK;
+						i++;
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
+					};
+					unfold(() => spin4(64));
+				}
+				inSpan = !inSpan;
+			} else {
+				i++;
+			}
+
+			return budget4 === 0 ? undefined : spin5(budget4 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return inSpan;
 }

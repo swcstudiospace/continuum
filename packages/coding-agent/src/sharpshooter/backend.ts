@@ -17,6 +17,7 @@ import { startSharpshooterScheduler } from "./scheduler";
 import { SHARPSHOOTER_MEMORY_FILES } from "./types";
 
 import { cfgSharpshooterInjectionTokenLimit, cfgSharpshooterIntervalMinutes } from "./settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface SharpshooterSessionResources {
 	unsubscribe: () => void;
@@ -125,7 +126,9 @@ export const sharpshooterBackend: MemoryBackend = {
 		const parts = [
 			"Project decision memory (sharpshooter). These are friction-earned decisions; follow them unless the user overrides.",
 		];
-		for (const file of populated) parts.push(`## ${file.name.slice(0, -3)}\n\n${file.content.trim()}`);
+		each(populated, file => {
+			parts.push(`## ${file.name.slice(0, -3)}\n\n${file.content.trim()}`);
+		});
 		return truncateApproxTokens(parts.join("\n\n"), cfgSharpshooterInjectionTokenLimit.get(settings));
 	},
 
@@ -181,9 +184,13 @@ export const sharpshooterBackend: MemoryBackend = {
 		]);
 		const queueDepth = sessions.reduce((sum, group) => sum + group.deltas.length, 0);
 		const lines = ["# Sharpshooter Memory Stats", "", "## Files"];
-		for (const file of files) lines.push(`- ${file.name}: ${file.lines} lines, ${file.bytes} bytes`);
+		each(files, file => {
+			lines.push(`- ${file.name}: ${file.lines} lines, ${file.bytes} bytes`);
+		});
 		lines.push("", "## Queue", `- Total: ${queueDepth} deltas across ${sessions.length} sessions`);
-		for (const group of sessions) lines.push(`- ${group.sessionId}: ${group.deltas.length} deltas`);
+		each(sessions, group => {
+			lines.push(`- ${group.sessionId}: ${group.deltas.length} deltas`);
+		});
 		lines.push("", "## Consolidation");
 		if (state.lastResult) {
 			lines.push(
@@ -226,14 +233,14 @@ export const sharpshooterBackend: MemoryBackend = {
 		const sessions = await listSharpshooterDeltas(agentDir, cwd);
 		if (sessions.length === 0) return "Queue is empty.";
 		const lines = ["# Pending Sharpshooter Deltas"];
-		for (const group of sessions) {
+		each(sessions, group => {
 			lines.push("", `## Session ${group.sessionId}`);
-			for (const { delta } of group.deltas) {
+			each(group.deltas, ({ delta }) => {
 				lines.push(
 					`- \`${delta.kind}\` ${delta.statement} _(friction: corrective=${delta.friction.corrective}, regression=${delta.friction.regression}, subtle=${delta.friction.subtle})_`,
 				);
-			}
-		}
+			});
+		});
 		return lines.join("\n");
 	},
 
@@ -245,11 +252,11 @@ export const sharpshooterBackend: MemoryBackend = {
 		if (!needle) return { backend: "sharpshooter", query, count: 0, items: [] };
 		const files = await readMemoryFiles(agentDir, cwd);
 		const items: MemoryBackendSearchItem[] = [];
-		for (const file of files) {
-			for (const line of file.content.split(/\r?\n/)) {
+		each(files, file => {
+			each(file.content.split(/\r?\n/), line => {
 				if (line.toLowerCase().includes(needle)) items.push({ content: line, source: file.name });
-			}
-		}
+			});
+		});
 		const limit = Math.max(0, options?.limit ?? items.length);
 		const limited = items.slice(0, limit);
 		return { backend: "sharpshooter", query, count: limited.length, items: limited };

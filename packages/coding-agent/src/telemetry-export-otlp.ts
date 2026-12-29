@@ -44,6 +44,7 @@ import { MeterProvider, PeriodicExportingMetricReader } from "@opentelemetry/sdk
 import { BatchSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import type { TelemetryModelPricingResolver, TelemetrySignalConfig } from "./telemetry-export";
 import { withJudgmentAttributes } from "./telemetry-judgment";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Periodic flush interval. A long-lived `omp` process (the ACP server is
@@ -161,11 +162,17 @@ export function createTelemetryExportConfig(
  * so an unparsable span-specific limit still leaves the general one in effect.
  */
 function spanAttributeValueLengthLimit(): number | undefined {
-	for (const name of ["OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT", "OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT"]) {
-		const raw = $otelEnv(name)?.trim();
-		if (!raw) continue;
-		const limit = Number(raw);
-		if (Number.isInteger(limit) && limit >= 0) return limit;
+	{
+		const walked = first(
+			["OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT", "OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT"],
+			(name): Returned<number | undefined> | undefined => {
+				const raw = $otelEnv(name)?.trim();
+				if (!raw) return;
+				const limit = Number(raw);
+				if (Number.isInteger(limit) && limit >= 0) return returning(limit);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -341,24 +348,24 @@ class AgentMetricRecorder {
 		if (summary.stepCount > 0) this.#steps.add(summary.stepCount, runAttrs);
 		if (summary.chats.totalLatencyMs > 0) this.#chatDurationMs.record(summary.chats.totalLatencyMs, runAttrs);
 
-		for (const reason in summary.chats.byStopReason) {
+		each(forInKeys(summary.chats.byStopReason), reason => {
 			const count = summary.chats.byStopReason[reason];
 			if (count > 0)
 				this.#chatCalls.add(count, metricAttributes({ ...runAttrs, "gen_ai.response.finish_reason": reason }));
-		}
-		for (const toolName in summary.tools.byName) {
+		});
+		each(forInKeys(summary.tools.byName), toolName => {
 			const counters = summary.tools.byName[toolName];
 			const toolAttrs = metricAttributes({ ...runAttrs, "gen_ai.tool.name": toolName });
 			if (counters.totalLatencyMs > 0) this.#toolDurationMs.record(counters.totalLatencyMs, toolAttrs);
-			for (const status of TOOL_STATUSES) {
+			each(TOOL_STATUSES, status => {
 				const count = counters[status];
 				if (count > 0) this.#toolCalls.add(count, metricAttributes({ ...toolAttrs, "omp.tool.status": status }));
-			}
-		}
-		for (const errorType in summary.errors.byType) {
+			});
+		});
+		each(forInKeys(summary.errors.byType), errorType => {
 			const count = summary.errors.byType[errorType];
 			if (count > 0) this.#errors.add(count, metricAttributes({ ...runAttrs, "error.type": errorType }));
-		}
+		});
 	}
 
 	#recordToken(value: number | undefined, baseAttrs: Attributes, tokenType: string): void {
@@ -369,16 +376,16 @@ class AgentMetricRecorder {
 
 function metricAttributes(fields: Readonly<Record<string, unknown>>): Attributes {
 	const out: Attributes = {};
-	for (const key in fields) {
+	each(forInKeys(fields), key => {
 		const value = fields[key];
-		if (value === undefined || value === null) continue;
+		if (value === undefined || value === null) return;
 		if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
 			out[key] = value;
-			continue;
+			return;
 		}
 		const text = String(value);
 		if (text.length > 0) out[key] = text;
-	}
+	});
 	return out;
 }
 
@@ -468,10 +475,10 @@ function parseOtelLogLevel(raw: string | undefined): OtelLogLevel {
 function logAttributesFromContext(input: Record<string, unknown> | undefined): Attributes {
 	const out: Attributes = { "process.pid": process.pid };
 	if (!input) return out;
-	for (const key in input) {
+	each(forInKeys(input), key => {
 		const attr = logAttributeValue(input[key]);
 		if (attr !== undefined) out[key] = attr;
-	}
+	});
 	return out;
 }
 

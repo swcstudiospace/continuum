@@ -31,6 +31,7 @@ import { NO_ACTIVE_SESSION_ERROR, openActiveSession } from "../storage";
 import type { AutoresearchToolFactoryOptions } from "../types";
 import type { ASIData, RunDetails, RunExperimentProgressDetails } from "../tool-details";
 import { DEFAULT_HARNESS_COMMAND, HARNESS_FILENAME } from "../tool-details";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const runExperimentSchema = type({
 	"timeout_seconds?": type("number").describe("timeout in seconds (default 600)"),
@@ -307,8 +308,16 @@ async function executeProcess(opts: {
 				logSink.write(chunk);
 				scanner.append(chunk);
 				totalBytes += Buffer.byteLength(chunk, "utf-8");
-				for (let index = chunk.indexOf("\n"); index !== -1; index = chunk.indexOf("\n", index + 1)) {
-					newlineCount += 1;
+				{
+					let index = chunk.indexOf("\n");
+					const spin = (budget: number): Break | undefined => {
+						if (!(index !== -1)) return BREAK;
+						newlineCount += 1;
+
+						index = chunk.indexOf("\n", index + 1);
+						return budget === 0 ? undefined : spin(budget - 1);
+					};
+					unfold(() => spin(64));
 				}
 			},
 		});

@@ -42,6 +42,7 @@ import {
 	type TinyTitleLocalModelSpec,
 } from "./models";
 import { TINY_WORKER_MODEL_ENV, type TinyWorkerRequest, type TinyWorkerResponse } from "./title-protocol";
+import { type Returned, forAwait, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const STOP_DECODE_WINDOW_TOKENS = 32;
 
@@ -157,31 +158,41 @@ class OnnxModel {
 			});
 		}
 		let cudaDiagnostics: string | null = null;
-		for (let i = 0; i < devices.length; i += 1) {
-			const device = devices[i]!;
-			try {
-				const generator = await transformers.pipeline("text-generation", this.#spec.repo, {
-					device,
-					dtype: this.#dtypeOverride ?? this.#spec.dtype,
-					progress_callback: info => sendProgress(reply, requestId, this.#modelKey, info),
-				});
-				return { generator, device };
-			} catch (error) {
-				const deviceDiagnostics = await formatOnnxRuntimeCudaDiagnostics(transformers, device, error);
-				if (deviceDiagnostics) cudaDiagnostics = deviceDiagnostics;
-				if (i === devices.length - 1) {
-					if (cudaDiagnostics) throw new Error(`${errorText(error)}\n${cudaDiagnostics}`);
-					throw error;
-				}
-				const meta: Record<string, unknown> = {
-					modelKey: this.#modelKey,
-					device,
-					fallbackDevice: devices[i + 1],
-					error: errorMessage(error),
-				};
-				if (deviceDiagnostics) meta.cudaDiagnostics = deviceDiagnostics;
-				logger.warn("tiny-model: accelerated device failed; falling back", meta);
-			}
+		{
+			const walked = await iterateAsync(
+				0 as number,
+				i => i < devices.length,
+				i => i + 1,
+				async (
+					i: number,
+				): Promise<Returned<{ generator: TextGenerationPipeline; device: TinyOnnxDevice }> | undefined> => {
+					const device = devices[i]!;
+					try {
+						const generator = await transformers.pipeline("text-generation", this.#spec.repo, {
+							device,
+							dtype: this.#dtypeOverride ?? this.#spec.dtype,
+							progress_callback: info => sendProgress(reply, requestId, this.#modelKey, info),
+						});
+						return returning({ generator, device });
+					} catch (error) {
+						const deviceDiagnostics = await formatOnnxRuntimeCudaDiagnostics(transformers, device, error);
+						if (deviceDiagnostics) cudaDiagnostics = deviceDiagnostics;
+						if (i === devices.length - 1) {
+							if (cudaDiagnostics) throw new Error(`${errorText(error)}\n${cudaDiagnostics}`);
+							throw error;
+						}
+						const meta: Record<string, unknown> = {
+							modelKey: this.#modelKey,
+							device,
+							fallbackDevice: devices[i + 1],
+							error: errorMessage(error),
+						};
+						if (deviceDiagnostics) meta.cudaDiagnostics = deviceDiagnostics;
+						logger.warn("tiny-model: accelerated device failed; falling back", meta);
+					}
+				},
+			);
+			if (walked) return walked.value;
 		}
 		throw new Error("No tiny model devices configured");
 	}
@@ -299,7 +310,9 @@ export async function startTinyWorkerFromEnvironment(): Promise<void> {
 		const run = (): Promise<void> => handle(request as Extract<TinyWorkerRequest, { type: "load" | "chat" }>);
 		queue = queue.then(run, run);
 	});
-	for await (const chunk of Bun.stdin.stream()) feed(chunk);
+	await forAwait(Bun.stdin.stream(), async chunk => {
+		feed(chunk);
+	});
 	// The daemon went away: die without running the onnxruntime finalizer.
 	process.kill(process.pid, "SIGKILL");
 }

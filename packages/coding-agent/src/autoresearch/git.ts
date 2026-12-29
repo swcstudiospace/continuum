@@ -3,6 +3,7 @@ import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { slugify } from "@oh-my-pi/pi-utils";
 import type { ExtensionAPI } from "../extensibility/extensions";
 import { normalizePathSpec } from "./helpers";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const AUTORESEARCH_BRANCH_PREFIX = "autoresearch/";
 const BRANCH_NAME_MAX_LENGTH = 48;
@@ -100,11 +101,11 @@ export async function ensureAutoresearchBranch(
 
 export function parseWorkDirDirtyPaths(statusOutput: string, workDirPrefix: string): string[] {
 	const relativePaths: string[] = [];
-	for (const dirtyPath of parseDirtyPaths(statusOutput)) {
+	each(parseDirtyPaths(statusOutput), dirtyPath => {
 		const relativePath = relativizeGitPathToWorkDir(dirtyPath, workDirPrefix);
-		if (relativePath === null) continue;
+		if (relativePath === null) return;
 		relativePaths.push(relativePath);
-	}
+	});
 	return relativePaths;
 }
 
@@ -142,37 +143,43 @@ export function parseDirtyPaths(statusOutput: string): string[] {
 function parseDirtyPathsNul(statusOutput: string): string[] {
 	const unsafePaths = new Set<string>();
 	let index = 0;
-	while (index + 3 <= statusOutput.length) {
-		const statusToken = statusOutput.slice(index, index + 3);
-		index += 3;
-		const pathEnd = statusOutput.indexOf("\0", index);
-		if (pathEnd < 0) break;
-		const firstPath = statusOutput.slice(index, pathEnd);
-		index = pathEnd + 1;
-		addDirtyPath(unsafePaths, firstPath);
-		if (isRenameOrCopy(statusToken)) {
-			const secondPathEnd = statusOutput.indexOf("\0", index);
-			if (secondPathEnd < 0) break;
-			const secondPath = statusOutput.slice(index, secondPathEnd);
-			index = secondPathEnd + 1;
-			addDirtyPath(unsafePaths, secondPath);
-		}
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(index + 3 <= statusOutput.length)) return BREAK;
+			const statusToken = statusOutput.slice(index, index + 3);
+			index += 3;
+			const pathEnd = statusOutput.indexOf("\0", index);
+			if (pathEnd < 0) return BREAK;
+			const firstPath = statusOutput.slice(index, pathEnd);
+			index = pathEnd + 1;
+			addDirtyPath(unsafePaths, firstPath);
+			if (isRenameOrCopy(statusToken)) {
+				const secondPathEnd = statusOutput.indexOf("\0", index);
+				if (secondPathEnd < 0) return BREAK;
+				const secondPath = statusOutput.slice(index, secondPathEnd);
+				index = secondPathEnd + 1;
+				addDirtyPath(unsafePaths, secondPath);
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return [...unsafePaths];
 }
 
 function parseDirtyPathsLines(statusOutput: string): string[] {
 	const unsafePaths = new Set<string>();
-	for (const line of statusOutput.split("\n")) {
+	each(statusOutput.split("\n"), line => {
 		const trimmedLine = line.trimEnd();
-		if (trimmedLine.length < 4) continue;
+		if (trimmedLine.length < 4) return;
 		const rawPath = trimmedLine.slice(3).trim();
-		if (rawPath.length === 0) continue;
+		if (rawPath.length === 0) return;
 		const renameParts = rawPath.split(" -> ");
-		for (const renamePart of renameParts) {
+		each(renameParts, renamePart => {
 			addDirtyPath(unsafePaths, renamePart);
-		}
-	}
+		});
+	});
 	return [...unsafePaths];
 }
 
@@ -189,10 +196,11 @@ async function allocateBranchName(repository: VcsGitRepo, goal: string | null): 
 	const baseName = `${AUTORESEARCH_BRANCH_PREFIX}${goalSlug}-${currentDateStamp()}`;
 	let candidate = baseName;
 	let suffix = 2;
-	while (await repository.refExists(`refs/heads/${candidate}`)) {
+	await unfoldAsync(async () => {
+		if (!(await repository.refExists(`refs/heads/${candidate}`))) return BREAK;
 		candidate = `${baseName}-${suffix}`;
 		suffix += 1;
-	}
+	});
 	return candidate;
 }
 
@@ -217,10 +225,10 @@ function isRenameOrCopy(statusToken: string): boolean {
 
 function collectRelativeDirtyPaths(statusOutput: string, workDirPrefix: string): string[] {
 	const dirtyPaths: string[] = [];
-	for (const dirtyPath of parseDirtyPaths(statusOutput)) {
+	each(parseDirtyPaths(statusOutput), dirtyPath => {
 		const relativePath = relativizeGitPathToWorkDir(dirtyPath, workDirPrefix);
 		dirtyPaths.push(relativePath ?? normalizeStatusPath(dirtyPath));
-	}
+	});
 	return dirtyPaths;
 }
 
@@ -245,22 +253,28 @@ function parseDirtyPathsNulWithStatus(statusOutput: string): DirtyPathEntry[] {
 	const seen = new Set<string>();
 	const results: DirtyPathEntry[] = [];
 	let index = 0;
-	while (index + 3 <= statusOutput.length) {
-		const statusToken = statusOutput.slice(index, index + 3);
-		index += 3;
-		const pathEnd = statusOutput.indexOf("\0", index);
-		if (pathEnd < 0) break;
-		const firstPath = statusOutput.slice(index, pathEnd);
-		index = pathEnd + 1;
-		const untracked = statusToken.trim().startsWith("??");
-		addDirtyPathEntry(seen, results, firstPath, untracked);
-		if (isRenameOrCopy(statusToken)) {
-			const secondPathEnd = statusOutput.indexOf("\0", index);
-			if (secondPathEnd < 0) break;
-			const secondPath = statusOutput.slice(index, secondPathEnd);
-			index = secondPathEnd + 1;
-			addDirtyPathEntry(seen, results, secondPath, false);
-		}
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(index + 3 <= statusOutput.length)) return BREAK;
+			const statusToken = statusOutput.slice(index, index + 3);
+			index += 3;
+			const pathEnd = statusOutput.indexOf("\0", index);
+			if (pathEnd < 0) return BREAK;
+			const firstPath = statusOutput.slice(index, pathEnd);
+			index = pathEnd + 1;
+			const untracked = statusToken.trim().startsWith("??");
+			addDirtyPathEntry(seen, results, firstPath, untracked);
+			if (isRenameOrCopy(statusToken)) {
+				const secondPathEnd = statusOutput.indexOf("\0", index);
+				if (secondPathEnd < 0) return BREAK;
+				const secondPath = statusOutput.slice(index, secondPathEnd);
+				index = secondPathEnd + 1;
+				addDirtyPathEntry(seen, results, secondPath, false);
+			}
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return results;
 }
@@ -268,18 +282,18 @@ function parseDirtyPathsNulWithStatus(statusOutput: string): DirtyPathEntry[] {
 function parseDirtyPathsLinesWithStatus(statusOutput: string): DirtyPathEntry[] {
 	const seen = new Set<string>();
 	const results: DirtyPathEntry[] = [];
-	for (const line of statusOutput.split("\n")) {
+	each(statusOutput.split("\n"), line => {
 		const trimmedLine = line.trimEnd();
-		if (trimmedLine.length < 4) continue;
+		if (trimmedLine.length < 4) return;
 		const statusToken = trimmedLine.slice(0, 3);
 		const rawPath = trimmedLine.slice(3).trim();
-		if (rawPath.length === 0) continue;
+		if (rawPath.length === 0) return;
 		const untracked = statusToken.trim().startsWith("??");
 		const renameParts = rawPath.split(" -> ");
-		for (const renamePart of renameParts) {
+		each(renameParts, renamePart => {
 			addDirtyPathEntry(seen, results, renamePart, untracked);
-		}
-	}
+		});
+	});
 	return results;
 }
 
@@ -292,11 +306,11 @@ function addDirtyPathEntry(seen: Set<string>, results: DirtyPathEntry[], rawPath
 
 export function parseWorkDirDirtyPathsWithStatus(statusOutput: string, workDirPrefix: string): DirtyPathEntry[] {
 	const results: DirtyPathEntry[] = [];
-	for (const entry of parseDirtyPathsWithStatus(statusOutput)) {
+	each(parseDirtyPathsWithStatus(statusOutput), entry => {
 		const relativePath = relativizeGitPathToWorkDir(entry.path, workDirPrefix);
-		if (relativePath === null) continue;
+		if (relativePath === null) return;
 		results.push({ path: relativePath, untracked: entry.untracked });
-	}
+	});
 	return results;
 }
 
@@ -308,13 +322,13 @@ export function computeRunModifiedPaths(
 	const preRunSet = new Set(preRunDirtyPaths);
 	const tracked: string[] = [];
 	const untracked: string[] = [];
-	for (const entry of parseWorkDirDirtyPathsWithStatus(currentStatusOutput, workDirPrefix)) {
-		if (preRunSet.has(entry.path)) continue;
+	each(parseWorkDirDirtyPathsWithStatus(currentStatusOutput, workDirPrefix), entry => {
+		if (preRunSet.has(entry.path)) return;
 		if (entry.untracked) {
 			untracked.push(entry.path);
 		} else {
 			tracked.push(entry.path);
 		}
-	}
+	});
 	return { tracked, untracked };
 }

@@ -1,4 +1,5 @@
 import { cleanTinyMessage, isPreformattedChatContext, stripChatScaffolding } from "./message-preproc";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Greeting / acknowledgement / filler tokens. A first user message composed
@@ -277,7 +278,7 @@ function reconcileTitleCasing(title: string, sourceText: string): string {
 	const distinctive = new Map<string, string>();
 	const acronyms = new Map<string, string>();
 	const shouty = isShoutySource(sourceText);
-	for (const [token] of sourceText.matchAll(TITLE_WORD)) {
+	each(sourceText.matchAll(TITLE_WORD), ([token]) => {
 		verbatim.add(token);
 		if (isDistinctiveCasing(token)) {
 			const lower = token.toLowerCase();
@@ -286,7 +287,7 @@ function reconcileTitleCasing(title: string, sourceText: string): string {
 			const lower = token.toLowerCase();
 			if (!acronyms.has(lower)) acronyms.set(lower, token);
 		}
-	}
+	});
 	return title.replace(TITLE_WORD, token => {
 		if (verbatim.has(token)) return token;
 		const lower = token.toLowerCase();
@@ -348,13 +349,16 @@ function isTitleCasedArtifact(token: string): boolean {
  *  so we don't re-shout emphatic prose the model correctly de-shouted. */
 function isShoutySource(sourceText: string): boolean {
 	let run = 0;
-	for (const [token] of sourceText.matchAll(TITLE_WORD)) {
-		if (isAllCapsWord(token)) {
-			run += 1;
-			if (run >= 2) return true;
-		} else {
-			run = 0;
-		}
+	{
+		const walked = first(sourceText.matchAll(TITLE_WORD), ([token]): Returned<boolean> | undefined => {
+			if (isAllCapsWord(token)) {
+				run += 1;
+				if (run >= 2) return returning(true);
+			} else {
+				run = 0;
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }

@@ -29,6 +29,7 @@ import type { JsonRpcError, JsonRpcMessage, MCPRequestOptions, MCPTransport } fr
 import type { McpRemoteSpec } from "./contract";
 import { type MCPFetchInit, mcpFetch, withoutHeader } from "./header-policy";
 import { answerServerRequest, jsonRpcErrorOf } from "./stdio-upstream";
+import { type Returned, BREAK, each, first, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Which Streamable HTTP binding an {@link HttpUpstream} speaks. */
 export type HttpUpstreamMode = "modern" | "legacy";
@@ -325,10 +326,10 @@ export class HttpUpstream implements MCPTransport {
 
 	async #readSSEStream(body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<void> {
 		try {
-			for await (const message of readSseJson<JsonRpcMessage>(body, signal)) {
-				if (!this.#connected) break;
+			await forAwait(readSseJson<JsonRpcMessage>(body, signal), async message => {
+				if (!this.#connected) return BREAK;
 				this.#dispatchSSEMessage(message);
-			}
+			});
 		} catch (error) {
 			if (error instanceof Error && error.name !== "AbortError") {
 				logger.debug("HTTP SSE stream error", { url: this.#spec.url, error: error.message });
@@ -346,43 +347,54 @@ export class HttpUpstream implements MCPTransport {
 		const resume: SSEResumeState = { lastEventId: null, retryMs: DEFAULT_SSE_RETRY_MS };
 		let body: ReadableStream<Uint8Array> | null = initialBody;
 		let idleReconnects = 0;
-		while (this.#connected && !signal.aborted) {
-			try {
-				for await (const event of readSseEvents(body, signal)) {
-					// An event with an id or data shows the stream is live, a polling server's priming
-					// `id:` with empty data included; a bare `retry:` does not.
-					if (event.id !== undefined || event.data !== "") idleReconnects = 0;
-					if (event.id !== undefined) resume.lastEventId = event.id || null;
-					if (event.retry !== undefined) resume.retryMs = event.retry;
-					if (event.data === "") continue;
-					if (!this.#connected) return;
-					for (const message of sseJsonRpcMessages(event.data)) {
-						this.#dispatchSSEMessage(message);
-					}
-				}
-			} catch (error) {
-				if (signal.aborted) return;
-				logger.debug("HTTP SSE stream error", {
-					url: this.#spec.url,
-					error: error instanceof Error ? error.message : String(error),
-				});
-			}
-			body = null;
-			while (this.#connected && !signal.aborted && idleReconnects < MAX_IDLE_SSE_RECONNECTS) {
-				idleReconnects++;
+		{
+			const walked2 = await unfoldAsync(async () => {
+				if (!(this.#connected && !signal.aborted)) return BREAK;
 				try {
-					body = await this.#reopenSSEListener(resume, signal);
-					if (body === null) return; // The endpoint no longer offers a GET listener.
-					break;
+					{
+						const walked = await forAwait(readSseEvents(body!, signal), async event => {
+							// An event with an id or data shows the stream is live, a polling server's priming
+							// `id:` with empty data included; a bare `retry:` does not.
+							if (event.id !== undefined || event.data !== "") idleReconnects = 0;
+							if (event.id !== undefined) resume.lastEventId = event.id || null;
+							if (event.retry !== undefined) resume.retryMs = event.retry;
+							if (event.data === "") return;
+							if (!this.#connected) return returning(undefined);
+							each(sseJsonRpcMessages(event.data), message => {
+								this.#dispatchSSEMessage(message);
+							});
+						});
+						if (walked) return walked;
+					}
 				} catch (error) {
-					if (signal.aborted) return;
-					logger.debug("HTTP SSE listener reconnect failed", {
+					if (signal.aborted) return returning(undefined);
+					logger.debug("HTTP SSE stream error", {
 						url: this.#spec.url,
 						error: error instanceof Error ? error.message : String(error),
 					});
 				}
-			}
-			if (body === null) return;
+				body = null;
+				{
+					const walked1 = await unfoldAsync(async () => {
+						if (!(this.#connected && !signal.aborted && idleReconnects < MAX_IDLE_SSE_RECONNECTS)) return BREAK;
+						idleReconnects++;
+						try {
+							body = await this.#reopenSSEListener(resume, signal);
+							if (body === null) return returning(undefined); // The endpoint no longer offers a GET listener.
+							return BREAK;
+						} catch (error) {
+							if (signal.aborted) return returning(undefined);
+							logger.debug("HTTP SSE listener reconnect failed", {
+								url: this.#spec.url,
+								error: error instanceof Error ? error.message : String(error),
+							});
+						}
+					});
+					if (walked1 !== undefined && walked1 !== BREAK) return walked1;
+				}
+				if (body === null) return returning(undefined);
+			});
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
 		// Shutdown may land between accepting a replacement body and starting its reader.
 		await body?.cancel().catch(() => {});
@@ -449,7 +461,9 @@ export class HttpUpstream implements MCPTransport {
 	/** Route a message (or batch) that is not the awaited response. */
 	#dispatchSSEMessage(message: unknown): void {
 		if (Array.isArray(message)) {
-			for (const entry of message) this.#dispatchSSEMessage(entry);
+			each(message, entry => {
+				this.#dispatchSSEMessage(entry);
+			});
 			return;
 		}
 		if (!isRecord(message) || typeof message.method !== "string") return;
@@ -645,17 +659,26 @@ export class HttpUpstream implements MCPTransport {
 			});
 		}
 		try {
-			for await (const event of readSseEvents(body, signal)) {
-				for (const message of sseJsonRpcMessages(event.data)) {
-					if (typeof message.method === "string" || message.id !== expectedId) {
-						this.#dispatchSSEMessage(message);
-						continue;
-					}
-					if (message.error === undefined) return message.result as T;
-					const rpc = jsonRpcErrorOf(message.error);
-					if (!rpc) throw new SyntaxError("Malformed JSON-RPC error response");
-					throw createMCPJsonRpcError("http", rpc, traceId);
-				}
+			{
+				const walked4 = await forAwait(
+					readSseEvents(body, signal),
+					async (event): Promise<Returned<T> | undefined> => {
+						{
+							const walked3 = first(sseJsonRpcMessages(event.data), (message): Returned<T> | undefined => {
+								if (typeof message.method === "string" || message.id !== expectedId) {
+									this.#dispatchSSEMessage(message);
+									return;
+								}
+								if (message.error === undefined) return returning(message.result as T);
+								const rpc = jsonRpcErrorOf(message.error);
+								if (!rpc) throw new SyntaxError("Malformed JSON-RPC error response");
+								throw createMCPJsonRpcError("http", rpc, traceId);
+							});
+							if (walked3) return walked3;
+						}
+					},
+				);
+				if (walked4) return walked4.value;
 			}
 		} finally {
 			await body.cancel().catch(() => {});
@@ -706,67 +729,71 @@ export class HttpUpstream implements MCPTransport {
 		const drain = async (): Promise<void> => {
 			let current: ReadableStream<Uint8Array> = firstBody;
 			try {
-				for (;;) {
-					try {
-						for await (const event of readSseEvents(current, signal)) {
-							if (event.id !== undefined) resume.lastEventId = event.id || null;
-							if (event.retry !== undefined) resume.retryMs = event.retry;
-							for (const message of sseJsonRpcMessages(event.data)) {
-								if (
-									!captured &&
-									message.id === expectedId &&
-									typeof message.method !== "string" &&
-									("result" in message || "error" in message)
-								) {
-									captured = true;
-									// The same batch may hold notifications after this response.
-									this.#progressCallbacks.delete(expectedId);
-									releaseCaller?.();
-									if (message.error === undefined) {
-										resolve(message.result as T);
-										continue;
-									}
-									const rpc = jsonRpcErrorOf(message.error);
-									reject(
-										rpc
-											? createMCPJsonRpcError("http", rpc, traceId)
-											: new MCPTransportError({
-													transport: "http",
-													stage: "decode",
-													failure: "malformed_response",
-													message: "Malformed JSON-RPC error response",
-													retryable: false,
-													traceId,
-												}),
-									);
-									continue;
-								}
-								if (!this.#connected) continue;
-								this.#dispatchSSEMessage(message);
+				{
+					return (
+						await unfoldAsync(async () => {
+							try {
+								await forAwait(readSseEvents(current, signal), async event => {
+									if (event.id !== undefined) resume.lastEventId = event.id || null;
+									if (event.retry !== undefined) resume.retryMs = event.retry;
+									each(sseJsonRpcMessages(event.data), message => {
+										if (
+											!captured &&
+											message.id === expectedId &&
+											typeof message.method !== "string" &&
+											("result" in message || "error" in message)
+										) {
+											captured = true;
+											// The same batch may hold notifications after this response.
+											this.#progressCallbacks.delete(expectedId);
+											releaseCaller?.();
+											if (message.error === undefined) {
+												resolve(message.result as T);
+												return;
+											}
+											const rpc = jsonRpcErrorOf(message.error);
+											reject(
+												rpc
+													? createMCPJsonRpcError("http", rpc, traceId)
+													: new MCPTransportError({
+															transport: "http",
+															stage: "decode",
+															failure: "malformed_response",
+															message: "Malformed JSON-RPC error response",
+															retryable: false,
+															traceId,
+														}),
+											);
+											return;
+										}
+										if (!this.#connected) return;
+										this.#dispatchSSEMessage(message);
+									});
+								});
+							} catch (error) {
+								// An abrupt drop is as resumable as a server-initiated close once an event ID exists.
+								if (captured) return returning(undefined);
+								if (signal.aborted || resume.lastEventId === null) throw error;
+								logger.debug("MCP SSE response stream dropped; resuming", {
+									url: this.#spec.url,
+									error: error instanceof Error ? error.message : String(error),
+								});
 							}
-						}
-					} catch (error) {
-						// An abrupt drop is as resumable as a server-initiated close once an event ID exists.
-						if (captured) return;
-						if (signal.aborted || resume.lastEventId === null) throw error;
-						logger.debug("MCP SSE response stream dropped; resuming", {
-							url: this.#spec.url,
-							error: error instanceof Error ? error.message : String(error),
-						});
-					}
-					if (captured) return;
-					if (signal.aborted) throw abortError(signal);
-					if (resume.lastEventId === null) {
-						throw new MCPTransportError({
-							transport: "http",
-							stage: "receive",
-							failure: "eof",
-							message: `No response received for request ID ${expectedId}`,
-							retryable: false,
-							traceId,
-						});
-					}
-					current = await this.#fetchSSEResume(resume, signal);
+							if (captured) return returning(undefined);
+							if (signal.aborted) throw abortError(signal);
+							if (resume.lastEventId === null) {
+								throw new MCPTransportError({
+									transport: "http",
+									stage: "receive",
+									failure: "eof",
+									message: `No response received for request ID ${expectedId}`,
+									retryable: false,
+									traceId,
+								});
+							}
+							current = await this.#fetchSSEResume(resume, signal);
+						})
+					).value;
 				}
 			} catch (error) {
 				if (captured) return;
@@ -903,9 +930,11 @@ export class HttpUpstream implements MCPTransport {
 		// Aborting is only the cancellation request. Wait until fetches and body
 		// readers have observed it before teardown closes sockets underneath
 		// still-running continuations.
-		while (this.#activeFetches.size > 0 || this.#activeRequests.size > 0 || this.#backgroundDrains.size > 0) {
+		await unfoldAsync(async () => {
+			if (!(this.#activeFetches.size > 0 || this.#activeRequests.size > 0 || this.#backgroundDrains.size > 0))
+				return BREAK;
 			await Promise.allSettled([...this.#activeFetches, ...this.#activeRequests, ...this.#backgroundDrains]);
-		}
+		});
 
 		if (this.#sessionId) {
 			try {

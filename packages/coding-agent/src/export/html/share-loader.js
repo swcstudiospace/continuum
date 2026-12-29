@@ -17,14 +17,12 @@
 
       function decodeBase64(text) {
         var binary = atob(text);
-        var bytes = new Uint8Array(binary.length);
-        for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        return bytes;
+        return Uint8Array.from(binary, function(c) { return c.charCodeAt(0); });
       }
 
       function decodeBase64Url(text) {
         var b64 = text.replace(/-/g, '+').replace(/_/g, '/');
-        while (b64.length % 4) b64 += '=';
+        b64 += '='.repeat((4 - (b64.length % 4)) % 4);
         return decodeBase64(b64);
       }
 

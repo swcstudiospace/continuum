@@ -42,6 +42,7 @@ import {
 	type TinyWorkerResponse,
 } from "./title-protocol";
 import { cfgProvidersTinyModelDevice, cfgProvidersTinyModelDtype } from "../session/settings";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const TITLE_PREFILL = "<title>";
 const TITLE_CLOSE = "</title>";
@@ -439,7 +440,9 @@ export class TinyTitleClient {
 	async terminate(): Promise<void> {
 		const workers = [...this.#workers.values()];
 		this.#workers.clear();
-		for (const pending of this.#pending.values()) this.#fail(pending, undefined);
+		each(this.#pending.values(), pending => {
+			this.#fail(pending, undefined);
+		});
 		this.#pending.clear();
 		this.#downloads.failAllOpen("tiny worker terminated");
 		await Promise.all(workers.map(worker => worker.connection.close()));
@@ -501,8 +504,11 @@ export class TinyTitleClient {
 	}
 
 	#hasPending(modelKey: TinyLocalModelKey): boolean {
-		for (const pending of this.#pending.values()) {
-			if (pending.modelKey === modelKey) return true;
+		{
+			const walked = first(this.#pending.values(), (pending): Returned<boolean> | undefined => {
+				if (pending.modelKey === modelKey) return returning(true);
+			});
+			if (walked) return walked.value;
 		}
 		return false;
 	}
@@ -523,7 +529,9 @@ export class TinyTitleClient {
 
 	#emitProgress(event: TinyTitleProgressEvent, error?: string): void {
 		this.#downloads.observe(event, error);
-		for (const listener of this.#progressListeners) listener(event);
+		each(this.#progressListeners, listener => {
+			listener(event);
+		});
 	}
 
 	/** Forget the model's connection and fail every request still in flight for it. Returns how many failed. */
@@ -534,12 +542,12 @@ export class TinyTitleClient {
 			void worker.connection.close();
 		}
 		let failed = 0;
-		for (const [id, pending] of this.#pending) {
-			if (pending.modelKey !== modelKey) continue;
+		each(this.#pending, ([id, pending]) => {
+			if (pending.modelKey !== modelKey) return;
 			this.#pending.delete(id);
 			this.#fail(pending, error);
 			failed += 1;
-		}
+		});
 		return failed;
 	}
 

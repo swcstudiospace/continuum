@@ -17,6 +17,7 @@ import { appendSharpshooterDelta } from "./queue";
 import type { SharpshooterDelta, SharpshooterDeltaKind, SharpshooterDeltaSource, SharpshooterFriction } from "./types";
 
 import { cfgSharpshooterMinPromptLength, cfgSharpshooterModel } from "./settings";
+import { type Break, BREAK, first, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const SHARPSHOOTER_DELTA_KINDS = {
 	architecture_decision: true,
@@ -125,11 +126,22 @@ export function buildSharpshooterEnvelope(
 		if (index >= 0) currentUserIndex = index;
 	} else {
 		currentUserIndex = -1;
-		for (let index = messages.length - 1; index >= 0; index--) {
-			if (messages[index]?.role === "user") {
-				currentUserIndex = index;
-				break;
-			}
+		{
+			let cursor = messages.length - 1;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				if (messages[index]?.role === "user") {
+					currentUserIndex = index;
+					return BREAK;
+				}
+
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		if (currentUserIndex < 0) return undefined;
 	}
@@ -143,18 +155,35 @@ export function buildSharpshooterEnvelope(
 	let assistantContext: string | undefined;
 	let foundPreviousHuman = false;
 	let foundAssistantContext = false;
-	for (let index = currentUserIndex - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (!message) continue;
-		if (!foundPreviousHuman && message.role === "user") {
-			foundPreviousHuman = true;
-			previousHuman = cleanEnvelopeContext(visibleMessageText(message), 400);
-		}
-		if (!foundAssistantContext && message.role === "assistant") {
-			foundAssistantContext = true;
-			assistantContext = cleanEnvelopeContext(visibleMessageText(message), 800);
-		}
-		if (foundPreviousHuman && foundAssistantContext) break;
+	{
+		let cursor2 = currentUserIndex - 1;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = messages[index];
+			if (!message) {
+				if (budget2 === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget2 - 1);
+			}
+			if (!foundPreviousHuman && message.role === "user") {
+				foundPreviousHuman = true;
+				previousHuman = cleanEnvelopeContext(visibleMessageText(message), 400);
+			}
+			if (!foundAssistantContext && message.role === "assistant") {
+				foundAssistantContext = true;
+				assistantContext = cleanEnvelopeContext(visibleMessageText(message), 800);
+			}
+			if (foundPreviousHuman && foundAssistantContext) return BREAK;
+
+			if (budget2 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin2(index - 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 
 	return {
@@ -214,9 +243,9 @@ export function maybeStartSharpshooterExtraction(options: {
 		// Count user-perceived characters, not UTF-16 units: `.length` reports 2 for "👍".
 		const minLength = Math.max(MIN_PROMPT_LENGTH_FLOOR, cfgSharpshooterMinPromptLength.get(options.settings));
 		let characters = 0;
-		for (const _grapheme of segmentGraphemes(trimmedPrompt)) {
-			if (++characters >= minLength) break;
-		}
+		first(segmentGraphemes(trimmedPrompt), _grapheme => {
+			if (++characters >= minLength) return BREAK;
+		});
 		if (characters < minLength) return;
 
 		const run = runSharpshooterExtraction(options, envelope)
@@ -278,19 +307,25 @@ async function runSharpshooterExtraction(
 		throw new Error(response.errorMessage || "Sharpshooter extraction model error");
 	}
 
-	for (const block of response.content) {
-		if (block.type !== "toolCall" || block.name !== recordDeltasTool.name) continue;
-		const args = block.arguments;
-		if (!args || typeof args !== "object" || !("deltas" in args) || !Array.isArray(args.deltas)) {
-			logger.debug("Sharpshooter extraction rejected malformed record_deltas call");
-			continue;
-		}
-		for (const candidate of args.deltas) {
-			const delta = admitDelta(candidate, envelope.prompt, session.sessionId);
-			if (!delta) continue;
-			if (session.isDisposed) return;
-			await appendSharpshooterDelta(agentDir, session.sessionManager.getCwd(), delta);
-		}
+	{
+		const walked1 = await firstAsync(response.content, async block => {
+			if (block.type !== "toolCall" || block.name !== recordDeltasTool.name) return;
+			const args = block.arguments;
+			if (!args || typeof args !== "object" || !("deltas" in args) || !Array.isArray(args.deltas)) {
+				logger.debug("Sharpshooter extraction rejected malformed record_deltas call");
+				return;
+			}
+			{
+				const walked = await firstAsync(args.deltas, async candidate => {
+					const delta = admitDelta(candidate, envelope.prompt, session.sessionId);
+					if (!delta) return;
+					if (session.isDisposed) return returning(undefined);
+					await appendSharpshooterDelta(agentDir, session.sessionManager.getCwd(), delta);
+				});
+				if (walked) return walked;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 }
 

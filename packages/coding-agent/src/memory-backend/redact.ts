@@ -8,6 +8,8 @@
 
 // Fixed-prefix provider tokens. Each is anchored on a literal, so it matches in one
 // pass with no backtracking.
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const PATTERNS = [
 	/(?:AKIA|ASIA)[A-Z0-9]{16}/g,
 	// Common provider token prefixes (GitHub, npm, Slack, Google).
@@ -37,9 +39,12 @@ const isTokenChar = (code: number) =>
 	(code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || isDelimiter(code);
 
 function keywordStart(input: string, delimiter: number): number {
-	for (const keyword of KEYWORDS) {
-		const start = delimiter - keyword.length;
-		if (start >= 0 && input.startsWith(keyword, start)) return start;
+	{
+		const walked = first(KEYWORDS, (keyword): Returned<number> | undefined => {
+			const start = delimiter - keyword.length;
+			if (start >= 0 && input.startsWith(keyword, start)) return returning(start);
+		});
+		if (walked) return walked.value;
 	}
 	return -1;
 }
@@ -59,48 +64,87 @@ function redactKeywordSecrets(input: string): string {
 	let out = "";
 	let copied = 0;
 	let index = 0;
-	while (index < input.length) {
-		if (!isTokenChar(input.charCodeAt(index))) {
-			index++;
-			continue;
-		}
+	{
+		const spin4 = (budget: number): Break | undefined => {
+			if (!(index < input.length)) return BREAK;
+			{
+				if (!isTokenChar(input.charCodeAt(index))) {
+					index++;
+					return budget === 0 ? undefined : spin4(budget - 1);
+				}
 
-		const runStart = index;
-		const starts: number[] = [runStart];
-		const credential: boolean[] = [];
-		let length = 0;
-		let letter = false;
-		let digit = false;
-		while (index < input.length && isTokenChar(input.charCodeAt(index))) {
-			const current = input.charCodeAt(index);
-			if (isDelimiter(current)) {
+				const runStart = index;
+				const starts: number[] = [runStart];
+				const credential: boolean[] = [];
+				let length = 0;
+				let letter = false;
+				let digit = false;
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!(index < input.length && isTokenChar(input.charCodeAt(index)))) return BREAK;
+						const current = input.charCodeAt(index);
+						if (isDelimiter(current)) {
+							credential.push(isCredentialSegment(length, letter, digit));
+							starts.push(index + 1);
+							length = 0;
+							letter = false;
+							digit = false;
+						} else {
+							length++;
+							if (current >= 48 && current <= 57) digit = true;
+							else letter = true;
+						}
+						index++;
+
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
 				credential.push(isCredentialSegment(length, letter, digit));
-				starts.push(index + 1);
-				length = 0;
-				letter = false;
-				digit = false;
-			} else {
-				length++;
-				if (current >= 48 && current <= 57) digit = true;
-				else letter = true;
+				const runEnd = index;
+
+				// suffix[k] answers "does any segment from k onwards look like a credential".
+				const suffix: boolean[] = Array.from({ length: credential.length + 1 }, () => false);
+				{
+					let k = credential.length - 1;
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!(k >= 0)) return BREAK;
+						suffix[k] = suffix[k + 1] || credential[k]!;
+						k--;
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
+				}
+
+				{
+					let cursor = 1;
+					const spin3 = (k: number, budget4: number): Break | undefined => {
+						if (!(k < starts.length)) return BREAK;
+						if (!suffix[k]) {
+							if (budget4 === 0) {
+								cursor = k + 1;
+								return;
+							}
+							return spin3(k + 1, budget4 - 1);
+						}
+						const start = keywordStart(input, starts[k]! - 1);
+						if (start < 0 || start < copied || start < runStart) {
+							if (budget4 === 0) {
+								cursor = k + 1;
+								return;
+							}
+							return spin3(k + 1, budget4 - 1);
+						}
+						out += `${input.slice(copied, start)}[REDACTED]`;
+						copied = runEnd;
+						return BREAK;
+					};
+					unfold(() => spin3(cursor, 64));
+				}
 			}
-			index++;
-		}
-		credential.push(isCredentialSegment(length, letter, digit));
-		const runEnd = index;
-
-		// suffix[k] answers "does any segment from k onwards look like a credential".
-		const suffix: boolean[] = Array.from({ length: credential.length + 1 }, () => false);
-		for (let k = credential.length - 1; k >= 0; k--) suffix[k] = suffix[k + 1] || credential[k]!;
-
-		for (let k = 1; k < starts.length; k++) {
-			if (!suffix[k]) continue;
-			const start = keywordStart(input, starts[k]! - 1);
-			if (start < 0 || start < copied || start < runStart) continue;
-			out += `${input.slice(copied, start)}[REDACTED]`;
-			copied = runEnd;
-			break;
-		}
+			return budget === 0 ? undefined : spin4(budget - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return copied === 0 ? input : out + input.slice(copied);
 }
@@ -119,32 +163,62 @@ function redactJwts(input: string): string {
 	let out = "";
 	let copied = 0;
 	let dot = input.indexOf(".");
-	while (dot > 0) {
-		let start = dot;
-		while (start > copied && isTokenChar(input.charCodeAt(start - 1))) start--;
-		let middle = dot + 1;
-		while (middle < input.length && isTokenChar(input.charCodeAt(middle))) middle++;
-		let end = middle + 1;
-		while (end < input.length && isTokenChar(input.charCodeAt(end))) end++;
-		const looksLikeJwt =
-			dot - start >= MIN_JWT_SEGMENT &&
-			input.charCodeAt(middle) === 46 &&
-			middle - dot - 1 >= MIN_JWT_SEGMENT &&
-			end - middle - 1 >= MIN_JWT_SEGMENT;
-		if (looksLikeJwt) {
-			out += `${input.slice(copied, start)}[REDACTED]`;
-			copied = end;
-			dot = input.indexOf(".", end);
-			continue;
-		}
-		dot = input.indexOf(".", dot + 1);
+	{
+		const spin8 = (budget5: number): Break | undefined => {
+			if (!(dot > 0)) return BREAK;
+			{
+				let start = dot;
+				{
+					const spin5 = (budget6: number): Break | undefined => {
+						if (!(start > copied && isTokenChar(input.charCodeAt(start - 1)))) return BREAK;
+						start--;
+						return budget6 === 0 ? undefined : spin5(budget6 - 1);
+					};
+					unfold(() => spin5(64));
+				}
+				let middle = dot + 1;
+				{
+					const spin6 = (budget7: number): Break | undefined => {
+						if (!(middle < input.length && isTokenChar(input.charCodeAt(middle)))) return BREAK;
+						middle++;
+						return budget7 === 0 ? undefined : spin6(budget7 - 1);
+					};
+					unfold(() => spin6(64));
+				}
+				let end = middle + 1;
+				{
+					const spin7 = (budget8: number): Break | undefined => {
+						if (!(end < input.length && isTokenChar(input.charCodeAt(end)))) return BREAK;
+						end++;
+						return budget8 === 0 ? undefined : spin7(budget8 - 1);
+					};
+					unfold(() => spin7(64));
+				}
+				const looksLikeJwt =
+					dot - start >= MIN_JWT_SEGMENT &&
+					input.charCodeAt(middle) === 46 &&
+					middle - dot - 1 >= MIN_JWT_SEGMENT &&
+					end - middle - 1 >= MIN_JWT_SEGMENT;
+				if (looksLikeJwt) {
+					out += `${input.slice(copied, start)}[REDACTED]`;
+					copied = end;
+					dot = input.indexOf(".", end);
+					return budget5 === 0 ? undefined : spin8(budget5 - 1);
+				}
+				dot = input.indexOf(".", dot + 1);
+			}
+			return budget5 === 0 ? undefined : spin8(budget5 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	return copied === 0 ? input : out + input.slice(copied);
 }
 
 export function redactMemorySecrets(input: string): string {
 	let out = redactJwts(redactKeywordSecrets(input));
-	for (const pattern of PATTERNS) out = out.replace(pattern, "[REDACTED]");
+	each(PATTERNS, pattern => {
+		out = out.replace(pattern, "[REDACTED]");
+	});
 	return out;
 }
 
@@ -183,12 +257,12 @@ function redactNested(value: unknown): unknown {
 	if (!value || typeof value !== "object") return value;
 	const source = value as Record<string, unknown>;
 	let out: Record<string, unknown> | undefined;
-	for (const [key, item] of Object.entries(source)) {
+	each(Object.entries(source), ([key, item]) => {
 		const next = redactNested(item);
-		if (next === item) continue;
+		if (next === item) return;
 		out ??= { ...source };
 		out[key] = next;
-	}
+	});
 	return out ?? value;
 }
 
@@ -199,14 +273,14 @@ function redactNested(value: unknown): unknown {
 export function redactMemoryTextFields<T extends object>(value: T): T {
 	const source = value as Record<string, unknown>;
 	let out: Record<string, unknown> | undefined;
-	for (const field of TEXT_FIELDS) {
+	each(TEXT_FIELDS, field => {
 		const text = source[field];
-		if (typeof text !== "string") continue;
+		if (typeof text !== "string") return;
 		const clean = redactMemorySecrets(text);
-		if (clean === text) continue;
+		if (clean === text) return;
 		out ??= { ...source };
 		out[field] = clean;
-	}
+	});
 	if ("metadata" in source) {
 		const metadata = redactNested(source.metadata);
 		if (metadata !== source.metadata) {

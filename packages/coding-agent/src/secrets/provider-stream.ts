@@ -14,6 +14,7 @@ import { obfuscateMessages, transformAssistantReplayText, transformNativeReplayT
 import type { JsonValue, SecretObfuscator } from "./obfuscator";
 import { mapJsonStrings } from "./placeholder-scan";
 import { canonicalizeSecretWireReferences } from "./wire-aliases";
+import { type Break, type Returned, BREAK, each, forAwait, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type Block = AssistantMessage["content"][number];
 type DeltaEvent = Extract<AssistantMessageEvent, { delta: string }>;
@@ -112,16 +113,19 @@ export function obfuscateProviderStream(
 	const projector = new StreamProjector(obfuscator, out, canonicalize);
 	void (async () => {
 		try {
-			for await (const event of inner) {
-				if (event.type === "done") {
-					out.push({ ...event, message: projector.finish(event.message) });
-					return;
-				}
-				if (event.type === "error") {
-					out.push({ ...event, error: projector.finish(event.error) });
-					return;
-				}
-				projector.push(event);
+			{
+				const walked = await forAwait(inner, async event => {
+					if (event.type === "done") {
+						out.push({ ...event, message: projector.finish(event.message) });
+						return returning(undefined);
+					}
+					if (event.type === "error") {
+						out.push({ ...event, error: projector.finish(event.error) });
+						return returning(undefined);
+					}
+					projector.push(event);
+				});
+				if (walked) return walked.value;
 			}
 			out.end(projector.finish(await inner.result()));
 		} catch (error) {
@@ -235,9 +239,11 @@ class StreamProjector {
 	 */
 	#discardFrom(length: number): void {
 		if (this.#lastIndex < length) return;
-		for (const map of [this.#complete, this.#pending, this.#live]) {
-			for (const index of map.keys()) if (index >= length) map.delete(index);
-		}
+		each([this.#complete, this.#pending, this.#live], map => {
+			each(map.keys(), index => {
+				if (index >= length) map.delete(index);
+			});
+		});
 		this.#lastIndex = length - 1;
 	}
 
@@ -329,43 +335,71 @@ class StreamProjector {
 		// future block is already present by the time we read the start event.
 		const content: Block[] = [];
 		const count = Math.min(message.content.length, this.#lastIndex + 1);
-		for (let index = 0; index < count; index++) {
-			const completed = this.#complete.get(index) ?? this.#live.get(index)?.block;
-			if (completed !== undefined) {
-				content.push(completed);
-				continue;
-			}
-			const block = message.content[index];
-			switch (block.type) {
-				case "text":
-					content.push({ type: "text", text: "" });
-					break;
-				case "thinking":
-					content.push({
-						type: "thinking",
-						thinking: "",
-						summary: block.summary,
-						narration: block.narration,
-						titles: block.titles,
-					});
-					break;
-				case "toolCall":
-					content.push(pendingCall(block, {}));
-					break;
-				default:
-					content.push(block);
-			}
+		{
+			let cursor = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < count)) return BREAK;
+				const completed = this.#complete.get(index) ?? this.#live.get(index)?.block;
+				if (completed !== undefined) {
+					content.push(completed);
+					{
+						if (budget === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget - 1);
+					}
+				}
+				const block = message.content[index];
+				switch (block.type) {
+					case "text":
+						content.push({ type: "text", text: "" });
+						break;
+					case "thinking":
+						content.push({
+							type: "thinking",
+							thinking: "",
+							summary: block.summary,
+							narration: block.narration,
+							titles: block.titles,
+						});
+						break;
+					case "toolCall":
+						content.push(pendingCall(block, {}));
+						break;
+					default:
+						content.push(block);
+				}
+
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		const masked = this.#mask(message, content);
 		// Masking drops a call's raw streamed JSON. A call still streaming carries the redacted prefix
 		// sent so far instead: consumers read a call without one as holding its final arguments.
 		let streaming: Block[] | undefined;
-		for (let index = 0; index < masked.content.length; index++) {
-			const block = masked.content[index];
-			if (block?.type !== "toolCall" || this.#complete.has(index)) continue;
-			const call = { ...block };
-			setStreamingPartialJson(call, this.#live.get(index)?.sent ?? "");
-			(streaming ??= masked.content.slice())[index] = call;
+		{
+			let index = 0;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(index < masked.content.length)) return BREAK;
+				const block = masked.content[index];
+				if (block?.type !== "toolCall" || this.#complete.has(index)) {
+					index++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+				const call = { ...block };
+				setStreamingPartialJson(call, this.#live.get(index)?.sent ?? "");
+				(streaming ??= masked.content.slice())[index] = call;
+
+				index++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return streaming ? { ...masked, content: streaming } : masked;
 	}
@@ -427,9 +461,9 @@ class StreamProjector {
 		const result = this.obfuscator.withOutputRedaction(() =>
 			maskAssistantMessage(this.obfuscator, message, this.canonicalize),
 		);
-		for (const [index, type] of this.#pending) {
+		each(this.#pending, ([index, type]) => {
 			this.#emitDelta(type, index, result, false, this.#live.get(index)?.sent ?? "");
-		}
+		});
 		return result;
 	}
 }
@@ -493,45 +527,83 @@ function redactJsonPrefix(
 	let json = "";
 	const objects: boolean[] = [];
 	let key = false;
-	for (let at = 0; at < raw.length; at++) {
-		const char = raw[at]!;
-		if (char !== '"') {
-			if (char === " " || char === "\n" || char === "\r" || char === "\t") continue;
-			if (char === "{" || char === "[") {
-				objects.push(char === "{");
-				key = char === "{";
-			} else if (char === "}" || char === "]") {
-				objects.pop();
-			} else if (char === ",") {
-				key = objects.at(-1) === true;
-			} else if (char === ":") {
-				key = false;
+	{
+		let at = 0;
+		const spin3 = (budget3: number): Returned<{ json: string; open?: OpenJsonString }> | Break | undefined => {
+			if (!(at < raw.length)) return BREAK;
+			const char = raw[at]!;
+			if (char !== '"') {
+				if (char === " " || char === "\n" || char === "\r" || char === "\t") {
+					at++;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
+				if (char === "{" || char === "[") {
+					objects.push(char === "{");
+					key = char === "{";
+				} else if (char === "}" || char === "]") {
+					objects.pop();
+				} else if (char === ",") {
+					key = objects.at(-1) === true;
+				} else if (char === ":") {
+					key = false;
+				}
+				json += char;
+				{
+					at++;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
 			}
-			json += char;
-			continue;
+			const close = jsonStringEnd(raw, at);
+			if (close === -1) {
+				const value = decodeOpenJsonString(raw.slice(at + 1));
+				if (value === undefined) return BREAK;
+				if (key) return returning({ json: json + JSON.stringify(value).slice(0, -1) });
+				const cut = cutAt(value, open?.at === at ? open.cut : 0);
+				return returning({
+					json: json + JSON.stringify(redact(value.slice(0, cut))).slice(0, -1),
+					open: { at, cut },
+				});
+			}
+			const value = tryParseJson<string>(raw.slice(at, close + 1));
+			if (typeof value !== "string") return BREAK;
+			json += JSON.stringify(key ? value : redact(value));
+			at = close;
+
+			at++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		const close = jsonStringEnd(raw, at);
-		if (close === -1) {
-			const value = decodeOpenJsonString(raw.slice(at + 1));
-			if (value === undefined) break;
-			if (key) return { json: json + JSON.stringify(value).slice(0, -1) };
-			const cut = cutAt(value, open?.at === at ? open.cut : 0);
-			return { json: json + JSON.stringify(redact(value.slice(0, cut))).slice(0, -1), open: { at, cut } };
-		}
-		const value = tryParseJson<string>(raw.slice(at, close + 1));
-		if (typeof value !== "string") break;
-		json += JSON.stringify(key ? value : redact(value));
-		at = close;
 	}
 	return { json };
 }
 
 /** Index of the quote closing the JSON string opened at `at`; -1 while it is open. */
 function jsonStringEnd(raw: string, at: number): number {
-	for (let quote = raw.indexOf('"', at + 1); quote !== -1; quote = raw.indexOf('"', quote + 1)) {
-		let slashes = 0;
-		while (raw[quote - 1 - slashes] === "\\") slashes++;
-		if (slashes % 2 === 0) return quote;
+	{
+		let quote = raw.indexOf('"', at + 1);
+		const spin5 = (budget4: number): Returned<number> | Break | undefined => {
+			if (!(quote !== -1)) return BREAK;
+			let slashes = 0;
+			{
+				const spin4 = (budget5: number): Break | undefined => {
+					if (!(raw[quote - 1 - slashes] === "\\")) return BREAK;
+					slashes++;
+					return budget5 === 0 ? undefined : spin4(budget5 - 1);
+				};
+				unfold(() => spin4(64));
+			}
+			if (slashes % 2 === 0) return returning(quote);
+
+			quote = raw.indexOf('"', quote + 1);
+			return budget4 === 0 ? undefined : spin5(budget4 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin5(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return -1;
 }
@@ -541,7 +613,14 @@ function decodeOpenJsonString(body: string): string | undefined {
 	const escape = /\\(?:u[0-9a-fA-F]{0,3})?$/.exec(body);
 	if (escape) {
 		let slashes = 0;
-		while (body[escape.index - 1 - slashes] === "\\") slashes++;
+		{
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(body[escape.index - 1 - slashes] === "\\")) return BREAK;
+				slashes++;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
+		}
 		if (slashes % 2 === 0) body = body.slice(0, escape.index);
 	}
 	const value = tryParseJson<string>(`"${body}"`);
@@ -567,87 +646,96 @@ export function maskAssistantMessage(
 		const redact = (text: string): string => obfuscator.obfuscate(normalize(text));
 		const redactData = <T>(value: T): T => mapJsonStrings(value as JsonValue, redact) as T;
 		let result = message;
-		for (let index = 0; index < message.content.length; index++) {
-			const block = message.content[index];
-			let projected = block;
-			switch (block.type) {
-				case "thinking": {
-					const signature = block.thinkingSignature;
-					if (!signature || signaturesWithoutDetails.get(block) === signature) break;
-					const envelope = parseReasoningDetailsSignature(signature);
-					if (!envelope?.reasoningDetails) {
-						signaturesWithoutDetails.set(block, signature);
+		{
+			let index = 0;
+			const spin7 = (budget7: number): Break | undefined => {
+				if (!(index < message.content.length)) return BREAK;
+				const block = message.content[index];
+				let projected = block;
+				switch (block.type) {
+					case "thinking": {
+						const signature = block.thinkingSignature;
+						if (!signature || signaturesWithoutDetails.get(block) === signature) break;
+						const envelope = parseReasoningDetailsSignature(signature);
+						if (!envelope?.reasoningDetails) {
+							signaturesWithoutDetails.set(block, signature);
+							break;
+						}
+						// Signed bytes: an alias in them is already redacted, so only a real secret voids the envelope.
+						if (
+							envelope.reasoningDetails.some(detail =>
+								detail.type === "reasoning.text"
+									? maskTextFields(detail, ["text"], mask) !== detail
+									: detail.type === "reasoning.summary" &&
+										maskTextFields(detail, ["summary"], mask) !== detail,
+							)
+						) {
+							projected = { ...block, thinkingSignature: envelope.field };
+						}
 						break;
 					}
-					// Signed bytes: an alias in them is already redacted, so only a real secret voids the envelope.
-					if (
-						envelope.reasoningDetails.some(detail =>
-							detail.type === "reasoning.text"
-								? maskTextFields(detail, ["text"], mask) !== detail
-								: detail.type === "reasoning.summary" && maskTextFields(detail, ["summary"], mask) !== detail,
-						)
-					) {
-						projected = { ...block, thinkingSignature: envelope.field };
-					}
-					break;
-				}
-				case "toolCall": {
-					let { providerMetadata } = block;
-					if (providerMetadata?.type === "computer") {
-						const actions = mapChanged(providerMetadata.actions, action =>
-							action.type === "type" ? maskTextFields(action, ["text"], redact) : action,
-						);
-						const pendingSafetyChecks = mapChanged(providerMetadata.pendingSafetyChecks, check =>
-							maskTextFields(check, ["message"], redact),
-						);
-						if (
-							actions !== providerMetadata.actions ||
-							pendingSafetyChecks !== providerMetadata.pendingSafetyChecks
-						) {
-							providerMetadata = { ...providerMetadata, actions, pendingSafetyChecks };
+					case "toolCall": {
+						let { providerMetadata } = block;
+						if (providerMetadata?.type === "computer") {
+							const actions = mapChanged(providerMetadata.actions, action =>
+								action.type === "type" ? maskTextFields(action, ["text"], redact) : action,
+							);
+							const pendingSafetyChecks = mapChanged(providerMetadata.pendingSafetyChecks, check =>
+								maskTextFields(check, ["message"], redact),
+							);
+							if (
+								actions !== providerMetadata.actions ||
+								pendingSafetyChecks !== providerMetadata.pendingSafetyChecks
+							) {
+								providerMetadata = { ...providerMetadata, actions, pendingSafetyChecks };
+							}
 						}
+						const source = raw.content[index];
+						// Owned-tool syntax can carry a JSON-escaped copy that a literal
+						// scan cannot match. A rewritten call cannot reuse that syntax.
+						const rawBlock =
+							source?.type === "toolCall" && source.arguments !== block.arguments ? undefined : block.rawBlock;
+						if (
+							getStreamingPartialJson(block) !== undefined ||
+							providerMetadata !== block.providerMetadata ||
+							rawBlock !== block.rawBlock
+						) {
+							projected = { ...block, providerMetadata, rawBlock };
+							clearStreamingPartialJson(projected);
+						}
+						break;
 					}
-					const source = raw.content[index];
-					// Owned-tool syntax can carry a JSON-escaped copy that a literal
-					// scan cannot match. A rewritten call cannot reuse that syntax.
-					const rawBlock =
-						source?.type === "toolCall" && source.arguments !== block.arguments ? undefined : block.rawBlock;
-					if (
-						getStreamingPartialJson(block) !== undefined ||
-						providerMetadata !== block.providerMetadata ||
-						rawBlock !== block.rawBlock
-					) {
-						projected = { ...block, providerMetadata, rawBlock };
-						clearStreamingPartialJson(projected);
+					case "anthropicServerTool": {
+						const native = block.block;
+						if (native.type === "server_tool_use") {
+							const input = redactData(native.input);
+							if (input !== native.input) projected = { ...block, block: { ...native, input } };
+						} else {
+							const content = Array.isArray(native.content)
+								? mapChanged(native.content, item => maskTextFields(item, ["text", "title", "url"], redact))
+								: typeof native.content === "string"
+									? redact(native.content)
+									: maskTextFields(native.content, ["message"], redact);
+							if (content !== native.content) projected = { ...block, block: { ...native, content } };
+						}
+						break;
 					}
-					break;
-				}
-				case "anthropicServerTool": {
-					const native = block.block;
-					if (native.type === "server_tool_use") {
-						const input = redactData(native.input);
-						if (input !== native.input) projected = { ...block, block: { ...native, input } };
-					} else {
-						const content = Array.isArray(native.content)
-							? mapChanged(native.content, item => maskTextFields(item, ["text", "title", "url"], redact))
-							: typeof native.content === "string"
-								? redact(native.content)
-								: maskTextFields(native.content, ["message"], redact);
-						if (content !== native.content) projected = { ...block, block: { ...native, content } };
+					case "image": {
+						const url = block.url === undefined ? undefined : redact(block.url);
+						const providerFile = maskTextFields(block.providerFile, ["uri"], redact);
+						if (url !== block.url || providerFile !== block.providerFile)
+							projected = { ...block, url, providerFile };
 					}
-					break;
 				}
-				case "image": {
-					const url = block.url === undefined ? undefined : redact(block.url);
-					const providerFile = maskTextFields(block.providerFile, ["uri"], redact);
-					if (url !== block.url || providerFile !== block.providerFile)
-						projected = { ...block, url, providerFile };
+				if (projected !== block) {
+					if (result === message) result = { ...message, content: message.content.slice() };
+					result.content[index] = projected;
 				}
-			}
-			if (projected !== block) {
-				if (result === message) result = { ...message, content: message.content.slice() };
-				result.content[index] = projected;
-			}
+
+				index++;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			unfold(() => spin7(64));
 		}
 		let { providerPayload, fallbackCreditHandle, stopDetails } = result;
 		// These payloads retain a byte-exact second copy of the output. If it
@@ -716,22 +804,30 @@ export function maskAssistantMessage(
 function maskTextFields<T>(value: T, keys: readonly string[], mask: (text: string) => string): T {
 	if (!isRecord(value)) return value;
 	let result: Record<string, unknown> | undefined;
-	for (const key of keys) {
+	each(keys, key => {
 		const text = value[key];
-		if (typeof text !== "string") continue;
+		if (typeof text !== "string") return;
 		const projected = mask(text);
-		if (projected === text) continue;
+		if (projected === text) return;
 		(result ??= { ...value })[key] = projected;
-	}
+	});
 	return (result as T | undefined) ?? value;
 }
 
 function mapChanged<T>(items: T[], project: (item: T) => T): T[] {
 	let result: T[] | undefined;
-	for (let index = 0; index < items.length; index++) {
-		const item = items[index];
-		const next = project(item);
-		if (next !== item) (result ??= items.slice())[index] = next;
+	{
+		let index = 0;
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(index < items.length)) return BREAK;
+			const item = items[index];
+			const next = project(item);
+			if (next !== item) (result ??= items.slice())[index] = next;
+
+			index++;
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	return result ?? items;
 }

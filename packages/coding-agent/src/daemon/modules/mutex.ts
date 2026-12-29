@@ -24,6 +24,7 @@ import { lineReader } from "../../irc/mesh-protocol";
 import { daemonClient, openTunnel } from "../client";
 import type { DaemonModule, ModuleTunnel, ModuleUnit } from "../module";
 import { type DaemonClient, type DaemonTunnel, GLOBAL_SCOPE, type UnitPolicy } from "../protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Unit kind and `caps` key. */
 export const MUTEX_KIND = "mutex";
@@ -81,7 +82,9 @@ class MutexUnit implements ModuleUnit {
 			() => {
 				this.#tunnels.delete(tunnel);
 				// Deleting the current Map entry while iterating is safe.
-				for (const key of this.#queues.keys()) this.#leave(key, tunnel);
+				each(this.#queues.keys(), key => {
+					this.#leave(key, tunnel);
+				});
 			},
 		);
 	}
@@ -108,7 +111,9 @@ class MutexUnit implements ModuleUnit {
 
 	async stop(reason: string): Promise<void> {
 		this.#queues.clear();
-		for (const tunnel of this.#tunnels) tunnel.close();
+		each(this.#tunnels, tunnel => {
+			tunnel.close();
+		});
 		this.#tunnels.clear();
 		this.#exit.resolve({ reason });
 	}
@@ -274,7 +279,9 @@ export class DaemonMutex {
 		link.offReconnect();
 		link.tunnel.close();
 		if (link.lease) void link.daemon.release(link.lease).catch(() => {});
-		for (const settle of this.#waiting.values()) settle(false);
+		each(this.#waiting.values(), settle => {
+			settle(false);
+		});
 	}
 }
 

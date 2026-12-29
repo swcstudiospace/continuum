@@ -14,6 +14,7 @@ import { openTernPage, type TernPage } from "../tools/browser/tern/user-page";
 import { copyToClipboard } from "../utils/clipboard";
 import { openPath } from "../utils/open";
 import { usageError, usageHelp } from "./usage";
+import { type Break, type Returned, BREAK, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `o2ctl mcp` usage lines, without the `usage:` lead. */
 export const MCP_USAGE: readonly string[] = [
@@ -84,53 +85,81 @@ function parseMount(argv: readonly string[], request: ShellCommandRequest): Moun
 	let noInstructions = false;
 	let stdin = false;
 	let command: string[] | undefined;
-	for (let i = 0; i < rest.length; i++) {
-		const arg = rest[i];
-		if (arg === "--") {
-			command = rest.slice(i + 1);
-			if (command.length === 0) return "`--` must be followed by the server command";
-			break;
+	{
+		let i = 0;
+		const spin = (budget: number): Returned<MountRequest | string> | Break | undefined => {
+			if (!(i < rest.length)) return BREAK;
+			const arg = rest[i];
+			if (arg === "--") {
+				command = rest.slice(i + 1);
+				if (command.length === 0) return returning("`--` must be followed by the server command");
+				return BREAK;
+			}
+			if (arg === "-") {
+				if (stdin) return returning("duplicate `-`");
+				stdin = true;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (arg === "--replace") {
+				replace = true;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (arg === "--no-instructions") {
+				noInstructions = true;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
+			const flag = eq === -1 ? arg : arg.slice(0, eq);
+			if (!Object.hasOwn(VALUE_FLAGS, flag)) {
+				return returning(
+					arg.startsWith("-")
+						? `mcp mount: unknown option \`${arg}\``
+						: `mcp mount: unexpected argument \`${arg}\``,
+				);
+			}
+			const value = eq === -1 ? rest[++i] : arg.slice(eq + 1);
+			if (value === undefined) return returning(`${flag} takes a value`);
+			if (flag === "--env") {
+				const split = value.indexOf("=");
+				const key = split === -1 ? "" : value.slice(0, split);
+				if (!ENV_NAME.test(key)) return returning(`--env takes KEY=VALUE, got \`${value}\``);
+				env[key] = value.slice(split + 1);
+				envSeen = true;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (flag === "--header") {
+				const split = value.indexOf(":");
+				const key = split === -1 ? "" : value.slice(0, split).trim();
+				if (!HEADER_NAME.test(key)) return returning(`--header takes 'Key: Value', got \`${value}\``);
+				headers[key] = value.slice(split + 1).trim();
+				headerSeen = true;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (single.has(flag)) return returning(`duplicate ${flag}`);
+			single.set(flag, value);
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (arg === "-") {
-			if (stdin) return "duplicate `-`";
-			stdin = true;
-			continue;
-		}
-		if (arg === "--replace") {
-			replace = true;
-			continue;
-		}
-		if (arg === "--no-instructions") {
-			noInstructions = true;
-			continue;
-		}
-		const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
-		const flag = eq === -1 ? arg : arg.slice(0, eq);
-		if (!Object.hasOwn(VALUE_FLAGS, flag)) {
-			return arg.startsWith("-")
-				? `mcp mount: unknown option \`${arg}\``
-				: `mcp mount: unexpected argument \`${arg}\``;
-		}
-		const value = eq === -1 ? rest[++i] : arg.slice(eq + 1);
-		if (value === undefined) return `${flag} takes a value`;
-		if (flag === "--env") {
-			const split = value.indexOf("=");
-			const key = split === -1 ? "" : value.slice(0, split);
-			if (!ENV_NAME.test(key)) return `--env takes KEY=VALUE, got \`${value}\``;
-			env[key] = value.slice(split + 1);
-			envSeen = true;
-			continue;
-		}
-		if (flag === "--header") {
-			const split = value.indexOf(":");
-			const key = split === -1 ? "" : value.slice(0, split).trim();
-			if (!HEADER_NAME.test(key)) return `--header takes 'Key: Value', got \`${value}\``;
-			headers[key] = value.slice(split + 1).trim();
-			headerSeen = true;
-			continue;
-		}
-		if (single.has(flag)) return `duplicate ${flag}`;
-		single.set(flag, value);
 	}
 
 	const url = single.get("--url");
@@ -175,8 +204,12 @@ function parseMount(argv: readonly string[], request: ShellCommandRequest): Moun
 		if (transport !== "http" && transport !== "sse") return "--transport takes http or sse";
 		const token = single.get("--token");
 		if (token !== undefined) {
-			for (const key in headers) {
-				if (key.toLowerCase() === "authorization") return "--token conflicts with an Authorization --header";
+			{
+				const walked1 = first(forInKeys(headers), (key): Returned<MountRequest | string> | undefined => {
+					if (key.toLowerCase() === "authorization")
+						return returning("--token conflicts with an Authorization --header");
+				});
+				if (walked1) return walked1.value;
 			}
 			headers.Authorization = `Bearer ${token}`;
 		}

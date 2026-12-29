@@ -18,6 +18,7 @@ import { ensureManagedVenv } from "../eval/py/venv";
 import { workerEnvFromParent } from "../subprocess/worker-client";
 import { downloadFile } from "../downloads/file";
 import { ghidraHostSupported, ghidraNativesPlatform } from "./platform";
+import { type Returned, firstAsync, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Pinned release whose PyGhidra and Java APIs are supported by the worker. */
 export const GHIDRA_RELEASE = {
@@ -80,7 +81,9 @@ export async function hasDecompilerNatives(installDir: string): Promise<boolean>
 async function verifyChecksum(file: string, expected: string, label: string): Promise<void> {
 	status = `verifying ${label} download`;
 	const hasher = new Bun.CryptoHasher("sha256");
-	for await (const chunk of Bun.file(file).stream()) hasher.update(chunk);
+	await forAwait(Bun.file(file).stream(), async chunk => {
+		hasher.update(chunk);
+	});
 	if (hasher.digest("hex") !== expected.toLowerCase()) {
 		await fs.rm(file, { force: true });
 		throw new DisasmUnavailableError(`${label} download checksum mismatch`);
@@ -176,9 +179,15 @@ export async function ensureGhidraInstall(configured: string | undefined, javaHo
 		}
 		const environment = $env.GHIDRA_INSTALL_DIR?.trim();
 		if (environment && (await isGhidraInstall(environment))) return path.resolve(environment);
-		for (const prefix of ["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"]) {
-			const dir = path.join(prefix, "opt", "ghidra", "libexec");
-			if (await isGhidraInstall(dir)) return dir;
+		{
+			const walked = await firstAsync(
+				["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"],
+				async (prefix): Promise<Returned<string> | undefined> => {
+					const dir = path.join(prefix, "opt", "ghidra", "libexec");
+					if (await isGhidraInstall(dir)) return returning(dir);
+				},
+			);
+			if (walked) return walked.value;
 		}
 		if (!ghidraHostSupported())
 			throw new DisasmUnavailableError(`Ghidra does not support ${process.platform}/${process.arch}`);
@@ -224,11 +233,17 @@ async function isSuitableJdk(home: string): Promise<boolean> {
 async function managedJdk(jdkRoot: string): Promise<string | undefined> {
 	const directories = await fs.readdir(jdkRoot, { withFileTypes: true });
 	directories.sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
-	for (const directory of directories) {
-		if (!directory.isDirectory()) continue;
-		const dir = path.join(jdkRoot, directory.name);
-		if ((await Bun.file(path.join(dir, READY_MARKER)).exists()) && (await isSuitableJdk(jdkHome(dir))))
-			return jdkHome(dir);
+	{
+		const walked1 = await firstAsync(
+			directories,
+			async (directory): Promise<Returned<string | undefined> | undefined> => {
+				if (!directory.isDirectory()) return;
+				const dir = path.join(jdkRoot, directory.name);
+				if ((await Bun.file(path.join(dir, READY_MARKER)).exists()) && (await isSuitableJdk(jdkHome(dir))))
+					return returning(jdkHome(dir));
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }

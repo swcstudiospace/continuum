@@ -18,6 +18,7 @@ import {
 } from "../../irc/mesh-protocol";
 import type { DaemonModule, ModuleTunnel, ModuleUnit } from "../module";
 import type { UnitPolicy } from "../protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a forwarded send waits for the recipient's receipt. */
 const RECEIPT_TIMEOUT_MS = 30_000;
@@ -77,11 +78,11 @@ class RoomUnit implements ModuleUnit {
 			() => {
 				if (this.#members.get(pid) !== member) return;
 				this.#members.delete(pid);
-				for (const [id, forward] of this.#forwards) {
+				each(this.#forwards, ([id, forward]) => {
 					if (forward.toPid === pid)
 						this.#settle(id, { to: forward.to, outcome: "failed", error: `Instance ${pid} left.` });
 					else if (forward.originPid === pid) this.#drop(id);
-				}
+				});
 				this.#broadcastRoster();
 			},
 		);
@@ -91,12 +92,14 @@ class RoomUnit implements ModuleUnit {
 	#onMessage(member: Member, message: MeshUp): void {
 		if (this.#members.get(member.pid) !== member) return;
 		switch (message.t) {
-			case "state":
-				member.peer = { ...message.state, pid: member.pid };
-				for (const other of this.#members.values()) {
-					if (other !== member) emit(other.tunnel, { t: "peer", peer: member.peer });
-				}
+			case "state": {
+				const peer = { ...message.state, pid: member.pid };
+				member.peer = peer;
+				each(this.#members.values(), other => {
+					if (other !== member) emit(other.tunnel, { t: "peer", peer });
+				});
 				return;
+			}
 			case "send": {
 				const target = this.#members.get(message.toPid);
 				const to = message.to;
@@ -164,13 +167,19 @@ class RoomUnit implements ModuleUnit {
 
 	#broadcastRoster(): void {
 		const peers = [...this.#members.values()].flatMap(member => (member.peer ? [member.peer] : []));
-		for (const member of this.#members.values()) emit(member.tunnel, { t: "roster", peers });
+		each(this.#members.values(), member => {
+			emit(member.tunnel, { t: "roster", peers });
+		});
 	}
 
 	async stop(reason: string): Promise<void> {
 		// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot: the loop body may add or remove forwards
-		for (const id of [...this.#forwards.keys()]) this.#drop(id);
-		for (const member of this.#members.values()) member.tunnel.close();
+		each([...this.#forwards.keys()], id => {
+			this.#drop(id);
+		});
+		each(this.#members.values(), member => {
+			member.tunnel.close();
+		});
 		this.#members.clear();
 		this.#exit.resolve({ reason });
 	}

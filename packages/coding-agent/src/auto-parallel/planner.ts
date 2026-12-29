@@ -18,6 +18,7 @@ import { hasNativeJudge, judgeNatively, type NativeJudgmentDeps } from "../judgm
 import questionFile from "../prompts/judge/auto-parallel.json" with { type: "json" };
 import { cleanTinyMessage } from "../tiny/message-preproc";
 import guide from "./judge-guide.md" with { type: "text" };
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const QUESTIONS = judgeQuestions(questionFile);
 
@@ -70,7 +71,7 @@ const FENCE = /^\s*(`{3,}|~{3,})/;
 export function segmentRequest(request: string): string[] {
 	const items: { lines: string[]; nestAt: number }[] = [];
 	let fence: string | undefined;
-	for (const line of request.split("\n")) {
+	each(request.split("\n"), line => {
 		const open = items.at(-1);
 		const mark = FENCE.exec(line)?.[1];
 		if (fence !== undefined || mark !== undefined) {
@@ -79,14 +80,14 @@ export function segmentRequest(request: string): string[] {
 			else if (mark?.startsWith(fence)) fence = undefined;
 			if (open) open.lines.push(line);
 			else items.push({ lines: [line], nestAt: Infinity });
-			continue;
+			return;
 		}
 		const text = line.trim();
-		if (!text) continue;
+		if (!text) return;
 		const indent = line.length - line.trimStart().length;
 		if (open && indent >= open.nestAt) {
 			open.lines.push(text);
-			continue;
+			return;
 		}
 		const marker = LIST_MARKER.exec(line)?.[0];
 		items.push(
@@ -94,16 +95,33 @@ export function segmentRequest(request: string): string[] {
 				? { lines: [line.slice(marker.length).trim()], nestAt: marker.length }
 				: { lines: [text], nestAt: Infinity },
 		);
-	}
+	});
 	return items.map(item => item.lines.join("\n"));
 }
 
 /** One role question per item and one coupling question per pair, keyed `role_<n>` and `coupled_<a>_<b>` (1-based). */
 function buildQuestions(count: number): Questions {
 	const questions: Questions = {};
-	for (let a = 1; a <= count; a++) {
-		questions[`role_${a}`] = renderQuestion(QUESTIONS.role, { item: a });
-		for (let b = a + 1; b <= count; b++) questions[`coupled_${a}_${b}`] = renderQuestion(QUESTIONS.coupled, { a, b });
+	{
+		let a = 1;
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(a <= count)) return BREAK;
+			questions[`role_${a}`] = renderQuestion(QUESTIONS.role, { item: a });
+			{
+				let b = a + 1;
+				const spin = (budget2: number): Break | undefined => {
+					if (!(b <= count)) return BREAK;
+					questions[`coupled_${a}_${b}`] = renderQuestion(QUESTIONS.coupled, { a, b });
+					b++;
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+
+			a++;
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return questions;
 }
@@ -138,19 +156,62 @@ function coupledOf(answers: Readonly<Record<string, Answer>>, a: number, b: numb
 export function planFromAnswers(items: string[], answers: Readonly<Record<string, Answer>>): ParallelPlan {
 	const roles = items.map((_, item) => roleOf(answers, item));
 	const component = items.map((_, item) => item);
-	for (let a = 0; a < items.length; a++) {
-		for (let b = a + 1; b < items.length; b++) {
-			if (roles[a] !== "task" || roles[b] !== "task" || coupledOf(answers, a, b) < COUPLED_AT) continue;
-			const from = component[b];
-			const to = component[a];
-			if (from === to) continue;
-			for (let item = 0; item < component.length; item++) if (component[item] === from) component[item] = to;
-		}
+	{
+		let cursor = 0;
+		const spin5 = (a: number, budget3: number): Break | undefined => {
+			if (!(a < items.length)) return BREAK;
+			{
+				let cursor2 = a + 1;
+				const spin4 = (b: number, budget4: number): Break | undefined => {
+					if (!(b < items.length)) return BREAK;
+					if (roles[a] !== "task" || roles[b] !== "task" || coupledOf(answers, a, b) < COUPLED_AT) {
+						if (budget4 === 0) {
+							cursor2 = b + 1;
+							return;
+						}
+						return spin4(b + 1, budget4 - 1);
+					}
+					const from = component[b];
+					const to = component[a];
+					if (from === to) {
+						if (budget4 === 0) {
+							cursor2 = b + 1;
+							return;
+						}
+						return spin4(b + 1, budget4 - 1);
+					}
+					{
+						let item = 0;
+						const spin3 = (budget5: number): Break | undefined => {
+							if (!(item < component.length)) return BREAK;
+							if (component[item] === from) component[item] = to;
+							item++;
+							return budget5 === 0 ? undefined : spin3(budget5 - 1);
+						};
+						unfold(() => spin3(64));
+					}
+
+					if (budget4 === 0) {
+						cursor2 = b + 1;
+						return;
+					}
+					return spin4(b + 1, budget4 - 1);
+				};
+				unfold(() => spin4(cursor2, 64));
+			}
+
+			if (budget3 === 0) {
+				cursor = a + 1;
+				return;
+			}
+			return spin5(a + 1, budget3 - 1);
+		};
+		unfold(() => spin5(cursor, 64));
 	}
 	const context: number[] = [];
 	const wrapup: number[] = [];
 	const subtasks = new Map<number, number[]>();
-	for (const [item, role] of roles.entries()) {
+	each(roles.entries(), ([item, role]) => {
 		if (role === "context") context.push(item);
 		else if (role === "wrapup") wrapup.push(item);
 		else {
@@ -158,7 +219,7 @@ export function planFromAnswers(items: string[], answers: Readonly<Record<string
 			if (subtask) subtask.push(item);
 			else subtasks.set(component[item], [item]);
 		}
-	}
+	});
 	return { items, context, wrapup, subtasks: [...subtasks.values()] };
 }
 

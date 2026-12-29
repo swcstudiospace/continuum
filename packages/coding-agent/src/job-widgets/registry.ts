@@ -13,6 +13,7 @@ import { JobWidgetRuntime, sampleLines } from "./runtime";
 import { jobDisplayLabel } from "../async/job-label";
 import { type JobWidgetSpec, jobWidgetSkip, validateJobWidgetSpec } from "./spec";
 import type { JobWidgetBrief, JobWidgetRegistry } from "./types";
+import { type Returned, BREAK, each, first, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Tunables; the defaults are the product behavior, tests shrink the clocks. */
 export interface JobWidgetsOptions {
@@ -184,7 +185,9 @@ export class JobWidgets implements JobWidgetRegistry {
 
 	dispose(): void {
 		this.#disposed = true;
-		for (const entry of this.#entries.values()) entry.request?.abort();
+		each(this.#entries.values(), entry => {
+			entry.request?.abort();
+		});
 		this.#disposal.abort();
 		this.#entries.clear();
 		this.#listeners.clear();
@@ -320,33 +323,41 @@ export class JobWidgets implements JobWidgetRegistry {
 		const stated = [brief.command, brief.task, brief.intent, brief.watch, brief.stage].filter(Boolean).join("\n");
 		let installable: JobWidgetRuntime | undefined;
 		try {
-			for (let round = 0; round < 2 && !installable; round++) {
-				const answer = await author(request, controller.signal);
-				if (controller.signal.aborted || !this.#enabled()) return;
-				if (answer === undefined) {
-					entry.authorUnavailable = true;
-					break;
-				}
-				const skip = jobWidgetSkip(answer);
-				if (skip !== undefined) {
-					logger.debug("Job widget declined", { jobId: entry.job.id, reason: skip });
-					entry.skippedWatch = brief.watch ?? "";
-					break;
-				}
-				const checked = validateJobWidgetSpec(answer, sampleLines(samples), stated);
-				let errors: string[];
-				if (checked.ok) {
-					// The samples are a few lines; what else a loose rule matches shows only on the whole output.
-					const candidate = this.#build(entry.job, checked.spec);
-					errors = candidate.problems();
-					if (errors.length === 0) installable = candidate;
-				} else {
-					errors = checked.errors;
-				}
-				if (errors.length > 0) {
-					logger.debug("Job widget spec rejected", { jobId: entry.job.id, errors });
-					request.rejected = { answer: JSON.stringify(answer), errors };
-				}
+			{
+				const walked = await iterateAsync(
+					0 as number,
+					round => round < 2 && !installable,
+					round => round + 1,
+					async () => {
+						const answer = await author(request, controller.signal);
+						if (controller.signal.aborted || !this.#enabled()) return returning(undefined);
+						if (answer === undefined) {
+							entry.authorUnavailable = true;
+							return BREAK;
+						}
+						const skip = jobWidgetSkip(answer);
+						if (skip !== undefined) {
+							logger.debug("Job widget declined", { jobId: entry.job.id, reason: skip });
+							entry.skippedWatch = brief.watch ?? "";
+							return BREAK;
+						}
+						const checked = validateJobWidgetSpec(answer, sampleLines(samples), stated);
+						let errors: string[];
+						if (checked.ok) {
+							// The samples are a few lines; what else a loose rule matches shows only on the whole output.
+							const candidate = this.#build(entry.job, checked.spec);
+							errors = candidate.problems();
+							if (errors.length === 0) installable = candidate;
+						} else {
+							errors = checked.errors;
+						}
+						if (errors.length > 0) {
+							logger.debug("Job widget spec rejected", { jobId: entry.job.id, errors });
+							request.rejected = { answer: JSON.stringify(answer), errors };
+						}
+					},
+				);
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		} catch (error) {
 			if (!controller.signal.aborted) {
@@ -398,18 +409,23 @@ export class JobWidgets implements JobWidgetRegistry {
 	}
 
 	#notify(): void {
-		for (const listener of this.#listeners) {
+		each(this.#listeners, listener => {
 			try {
 				listener();
 			} catch (error) {
 				logger.warn("Job widget listener failed", { error: String(error) });
 			}
-		}
+		});
 	}
 
 	/** Shown widgets whose views can still change. */
 	#hasLiveWidgets(): boolean {
-		for (const entry of this.#entries.values()) if (entry.shown && !entry.frozen) return true;
+		{
+			const walked1 = first(this.#entries.values(), (entry): Returned<boolean> | undefined => {
+				if (entry.shown && !entry.frozen) return returning(true);
+			});
+			if (walked1) return walked1.value;
+		}
 		return false;
 	}
 
@@ -426,15 +442,17 @@ export class JobWidgets implements JobWidgetRegistry {
 
 	#tick(): void {
 		if (!this.#enabled()) {
-			for (const entry of this.#entries.values()) entry.request?.abort();
+			each(this.#entries.values(), entry => {
+				entry.request?.abort();
+			});
 			this.#syncTimer();
 			return;
 		}
 		let changed = false;
-		for (const entry of this.#entries.values()) {
-			if (!entry.shown || entry.frozen) continue;
+		each(this.#entries.values(), entry => {
+			if (!entry.shown || entry.frozen) return;
 			if (this.#refresh(entry, true)) changed = true;
-		}
+		});
 		if (changed) this.#notify();
 		this.#syncTimer();
 	}

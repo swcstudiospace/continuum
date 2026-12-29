@@ -54,6 +54,7 @@ import { SessionManager } from "../src/session/session-manager";
 import { preprocessTinyMessage } from "../src/tiny/message-preproc";
 import { normalizeGeneratedTitle } from "../src/tiny/text";
 import { shutdownTinyTitleClient } from "../src/tiny/title-client";
+import { type Break, BREAK, each, eachAsync, firstAsync, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The fork's title request when `--prompt` names none. */
 const DEFAULT_PROMPT = path.join(import.meta.dir, "bench-title-fork.md");
@@ -228,16 +229,16 @@ function parseArgs(argv: string[]): Config {
 /** Map session id → top-level session file under every project directory. */
 async function indexSessionFiles(sessionsDir: string): Promise<Map<string, string>> {
 	const index = new Map<string, string>();
-	for (const project of await fs.readdir(sessionsDir, { withFileTypes: true })) {
-		if (!project.isDirectory()) continue;
+	await eachAsync(await fs.readdir(sessionsDir, { withFileTypes: true }), async project => {
+		if (!project.isDirectory()) return;
 		const projectDir = path.join(sessionsDir, project.name);
-		for (const name of await fs.readdir(projectDir)) {
-			if (name.startsWith(".") || !name.endsWith(".jsonl")) continue;
+		each(await fs.readdir(projectDir), name => {
+			if (name.startsWith(".") || !name.endsWith(".jsonl")) return;
 			const sep = name.lastIndexOf("_");
-			if (sep <= 0) continue;
+			if (sep <= 0) return;
 			index.set(name.slice(sep + 1, -".jsonl".length), path.join(projectDir, name));
-		}
-	}
+		});
+	});
 	return index;
 }
 
@@ -252,7 +253,7 @@ async function readSampleEntry(sessionId: string, file: string): Promise<SampleE
 	if (header?.type !== "session" || header.parentSession) return undefined;
 	const recorded: SampleEntry["recorded"] = { title: header.title, titleSource: header.titleSource };
 	let firstPrompt: string | undefined;
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (entry.type === "model_change") recorded.model ??= entry.model;
 		else if (entry.type === "thinking_level_change")
 			recorded.thinking ??= entry.configured ?? entry.thinkingLevel ?? undefined;
@@ -273,7 +274,7 @@ async function readSampleEntry(sessionId: string, file: string): Promise<SampleE
 							.join("\n")
 			).trim();
 		}
-	}
+	});
 	if (!firstPrompt) return undefined;
 	return { sessionId, file, cwd: header.cwd, prompt: firstPrompt, recorded };
 }
@@ -292,16 +293,24 @@ async function drawSample(config: Config): Promise<SampleEntry[]> {
 	} finally {
 		db.close();
 	}
-	for (let i = ids.length - 1; i > 0; i--) {
-		const j = Math.floor(Math.random() * (i + 1));
-		[ids[i], ids[j]] = [ids[j]!, ids[i]!];
+	{
+		let i = ids.length - 1;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i > 0)) return BREAK;
+			const j = Math.floor(Math.random() * (i + 1));
+			[ids[i], ids[j]] = [ids[j]!, ids[i]!];
+
+			i--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	const sample: SampleEntry[] = [];
-	for (const id of ids) {
-		if (sample.length >= config.count) break;
+	await firstAsync(ids, async id => {
+		if (sample.length >= config.count) return BREAK;
 		const entry = await readSampleEntry(id, index.get(id)!).catch(() => undefined);
 		if (entry) sample.push(entry);
-	}
+	});
 	return sample;
 }
 
@@ -345,14 +354,14 @@ function snapshotMain(
 	let thinkingBlocks = 0;
 	let thinkingChars = 0;
 	let redactedThinkingBlocks = 0;
-	for (const block of partial.content) {
+	each(partial.content, block => {
 		if (block.type === "thinking") {
 			thinkingBlocks++;
 			thinkingChars += block.thinking.length;
 		} else if (block.type === "redactedThinking") {
 			redactedThinkingBlocks++;
 		}
-	}
+	});
 	return {
 		forkAtMs,
 		firstBlock,
@@ -615,14 +624,15 @@ async function runPending(
 	let next = 0;
 	let finished = 0;
 	const worker = async (): Promise<void> => {
-		while (next < pending.length) {
+		await unfoldAsync(async () => {
+			if (!(next < pending.length)) return BREAK;
 			const entry = pending[next++]!;
 			let record: RunRecord;
 			try {
 				record = await run(entry);
 			} catch (err) {
 				console.error(`[${entry.sessionId}] setup failed: ${errorText(err)}`);
-				continue;
+				return;
 			}
 			await fs.appendFile(resultsPath, `${JSON.stringify(record)}\n`);
 			finished++;
@@ -630,7 +640,7 @@ async function runPending(
 				? `${record.fork.title ?? `∅ ${record.fork.error ?? record.fork.reply.slice(0, 60)}`}`
 				: `ERROR ${record.error}`;
 			console.info(`[${finished}/${pending.length}] ${record.model} · ${outcome}`);
-		}
+		});
 	};
 	await Promise.all(Array.from({ length: Math.max(1, config.concurrency) }, worker));
 }
@@ -655,7 +665,7 @@ function oneLine(text: string, max: number): string {
 }
 
 function printReport(records: RunRecord[], glyphs?: string): void {
-	for (const record of records) {
+	each(records, record => {
 		const { main, fork } = record;
 		const lane = record.lane ?? "fork";
 		const timing = !fork
@@ -671,7 +681,7 @@ function printReport(records: RunRecord[], glyphs?: string): void {
 			`  baseline       : ${record.baseline.title ?? `∅${record.baseline.error ? ` ${record.baseline.error}` : ""}`} (${seconds(record.baseline.ms)})`,
 		);
 		if (fork) console.info(`  ${lane.padEnd(15)}: ${fork.title ?? `∅ ${oneLine(fork.error ?? fork.reply, 80)}`}`);
-	}
+	});
 
 	// Card-form titles: what a pile card shows (glyph or emoji + code) and how well codes tell sessions apart.
 	const cards = records.map(record => parseCardTitle(record.fork?.reply, record.fork?.title));
@@ -679,13 +689,15 @@ function printReport(records: RunRecord[], glyphs?: string): void {
 	if (carded.length > 0) {
 		const glyph = glyphLookup(glyphs);
 		console.info("\nCards:");
-		for (const card of carded) {
+		each(carded, card => {
 			const nf = card.nf === undefined ? "" : ` ${glyph(card.nf) ?? "✗"} ${card.nf}`;
 			console.info(`  ${card.emoji} ${card.code.padEnd(6)} │ ${card.title}${nf ? `  ·${nf}` : ""}`);
-		}
+		});
 		const codes = new Set(carded.map(card => card.code));
 		const emoji = new Map<string, number>();
-		for (const card of carded) emoji.set(card.emoji, (emoji.get(card.emoji) ?? 0) + 1);
+		each(carded, card => {
+			emoji.set(card.emoji, (emoji.get(card.emoji) ?? 0) + 1);
+		});
 		const top = [...emoji].sort((a, b) => b[1] - a[1]).slice(0, 5);
 		const named = carded.filter(card => card.nf);
 		const real = glyphs ? `${named.filter(card => glyph(card.nf!)).length}/${named.length} nf names exist · ` : "";
@@ -695,7 +707,9 @@ function printReport(records: RunRecord[], glyphs?: string): void {
 			`  card form ${carded.length}/${answered.length} · ${codes.size} distinct codes · code length ${Math.min(...lengths)}-${Math.max(...lengths)} · ${real}emoji: ${top.map(([e, n]) => `${e}×${n}`).join(" ")}`,
 		);
 		const off = answered.filter(record => !parseCardTitle(record.fork?.reply, record.fork?.title));
-		for (const record of off) console.info(`  off-form: ${oneLine(record.fork!.reply, 120)}`);
+		each(off, record => {
+			console.info(`  off-form: ${oneLine(record.fork!.reply, 120)}`);
+		});
 	}
 
 	const requested = records.filter(record => record.fork && !record.fork.error);

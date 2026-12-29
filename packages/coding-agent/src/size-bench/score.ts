@@ -1,4 +1,5 @@
 import probesData from "./probes.json";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One Wikidata founding-year probe stratified by Wikipedia sitelink tier (1=head .. 6=frontier). */
 export interface FactProbe {
@@ -230,9 +231,20 @@ export function summarizeSizeBench(
 	const medianYearError = wrongErrors.length > 0 ? wrongErrors[Math.floor(wrongErrors.length / 2)]! : null;
 
 	const tierAccuracy: Array<number | null> = [];
-	for (let tier = 1; tier <= 6; tier++) {
-		const inTier = validFacts.filter(item => item.tier === tier);
-		tierAccuracy.push(inTier.length > 0 ? inTier.filter(item => item.correct).length / inTier.length : null);
+	{
+		let cursor = 1;
+		const spin = (tier: number, budget: number): Break | undefined => {
+			if (!(tier <= 6)) return BREAK;
+			const inTier = validFacts.filter(item => item.tier === tier);
+			tierAccuracy.push(inTier.length > 0 ? inTier.filter(item => item.correct).length / inTier.length : null);
+
+			if (budget === 0) {
+				cursor = tier + 1;
+				return;
+			}
+			return spin(tier + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	const verbatimAnswered = validVerbatims.length;

@@ -13,6 +13,7 @@
  */
 import type { AgentStatus } from "../registry/agent-hub-types";
 import type { IrcDeliveryReceipt } from "./irc-types";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Daemon module kind and `caps` key. */
 export const AGENT_MESH_KIND = "agents";
@@ -73,15 +74,26 @@ export function lineReader(onMessage: (message: unknown) => void): (chunk: Uint8
 	let buffered = "";
 	return chunk => {
 		buffered += decoder.decode(chunk, { stream: true });
-		for (let newline = buffered.indexOf("\n"); newline >= 0; newline = buffered.indexOf("\n")) {
-			const line = buffered.slice(0, newline).trim();
-			buffered = buffered.slice(newline + 1);
-			if (!line) continue;
-			try {
-				onMessage(JSON.parse(line));
-			} catch {
-				// Malformed line from a mismatched build: skip it.
-			}
+		{
+			let newline = buffered.indexOf("\n");
+			const spin = (budget: number): Break | undefined => {
+				if (!(newline >= 0)) return BREAK;
+				const line = buffered.slice(0, newline).trim();
+				buffered = buffered.slice(newline + 1);
+				if (!line) {
+					newline = buffered.indexOf("\n");
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				try {
+					onMessage(JSON.parse(line));
+				} catch {
+					// Malformed line from a mismatched build: skip it.
+				}
+
+				newline = buffered.indexOf("\n");
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	};
 }

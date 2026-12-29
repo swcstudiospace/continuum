@@ -22,6 +22,15 @@ import {
 } from "./contracts";
 import { exportSecurityBundleToSarif } from "./sarif";
 import type { SecurityStore } from "./store";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	iterateAsync,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * ChatGPT's Codex Security cloud control plane. This authenticated web-app
@@ -198,35 +207,43 @@ export class CodexSecurityCloudClient {
 
 	async #request(pathname: string, options: CloudRequestOptions = {}): Promise<JsonObject> {
 		const url = new URL(`${this.#baseUrl}/${pathname.replace(/^\//, "")}`);
-		for (const [key, value] of Object.entries(options.query ?? {})) {
+		each(Object.entries(options.query ?? {}), ([key, value]) => {
 			if (value !== undefined) url.searchParams.set(key, String(value));
-		}
+		});
 		let rejectedAccessToken: string | undefined;
-		for (let attempt = 0; attempt < 2; attempt += 1) {
-			const access = await resolveExactSecurityOAuthAccess(this.#authStorage, this.#account, {
-				forceRefresh: attempt > 0,
-				refreshReason: attempt > 0 ? "auth-recovery" : undefined,
-				rejectedAccessToken,
-				signal: options.signal,
-			});
-			rejectedAccessToken = access.accessToken;
-			const body = typeof options.body === "function" ? options.body(access.accessToken) : options.body;
-			const headers: Record<string, string> = {
-				Accept: "application/json",
-				Authorization: `Bearer ${access.accessToken}`,
-			};
-			const accountId = access.accountId ?? this.#account.accountId;
-			if (accountId) headers["ChatGPT-Account-Id"] = accountId;
-			if (body) headers["Content-Type"] = "application/json";
-			const response = await this.#fetch(url, {
-				method: options.method ?? "GET",
-				headers,
-				body: body ? JSON.stringify(body) : undefined,
-				signal: options.signal,
-			});
-			if (response.status === 401 && attempt === 0) continue;
-			if (!response.ok) throw new CodexSecurityCloudHttpError(response.status, url.pathname);
-			return object(await response.json());
+		{
+			const walked = await iterateAsync(
+				0 as number,
+				attempt => attempt < 2,
+				attempt => attempt + 1,
+				async (attempt: number): Promise<Returned<JsonObject> | undefined> => {
+					const access = await resolveExactSecurityOAuthAccess(this.#authStorage, this.#account, {
+						forceRefresh: attempt > 0,
+						refreshReason: attempt > 0 ? "auth-recovery" : undefined,
+						rejectedAccessToken,
+						signal: options.signal,
+					});
+					rejectedAccessToken = access.accessToken;
+					const body = typeof options.body === "function" ? options.body(access.accessToken) : options.body;
+					const headers: Record<string, string> = {
+						Accept: "application/json",
+						Authorization: `Bearer ${access.accessToken}`,
+					};
+					const accountId = access.accountId ?? this.#account.accountId;
+					if (accountId) headers["ChatGPT-Account-Id"] = accountId;
+					if (body) headers["Content-Type"] = "application/json";
+					const response = await this.#fetch(url, {
+						method: options.method ?? "GET",
+						headers,
+						body: body ? JSON.stringify(body) : undefined,
+						signal: options.signal,
+					});
+					if (response.status === 401 && attempt === 0) return;
+					if (!response.ok) throw new CodexSecurityCloudHttpError(response.status, url.pathname);
+					return returning(object(await response.json()));
+				},
+			);
+			if (walked) return walked.value;
 		}
 		throw new Error("Codex Security cloud authentication refresh failed");
 	}
@@ -248,22 +265,31 @@ export class CodexSecurityCloudClient {
 	async listAllConfigurations(signal?: AbortSignal): Promise<CodexSecurityCloudConfiguration[]> {
 		const configurations: CodexSecurityCloudConfiguration[] = [];
 		let cursor: string | undefined;
-		do {
+		await unfoldAsync(async () => {
 			const page = await this.listConfigurations({ limit: 500, cursor, signal });
 			configurations.push(...page.items);
 			cursor = page.nextCursor;
-		} while (cursor);
+
+			if (!cursor) return BREAK;
+		});
 		return configurations;
 	}
 
 	async getConfiguration(configurationId: string, signal?: AbortSignal): Promise<CodexSecurityCloudConfiguration> {
 		let cursor: string | undefined;
-		do {
-			const page = await this.listConfigurations({ limit: 500, cursor, signal });
-			const found = page.items.find(item => item.id === configurationId || item.sourceId === configurationId);
-			if (found) return found;
-			cursor = page.nextCursor;
-		} while (cursor);
+		{
+			const walked1 = await unfoldAsync(
+				async (): Promise<Returned<CodexSecurityCloudConfiguration> | Break | undefined> => {
+					const page = await this.listConfigurations({ limit: 500, cursor, signal });
+					const found = page.items.find(item => item.id === configurationId || item.sourceId === configurationId);
+					if (found) return returning(found);
+					cursor = page.nextCursor;
+
+					if (!cursor) return BREAK;
+				},
+			);
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 		throw new Error(`Unknown Codex Security cloud configuration: ${configurationId}`);
 	}
 
@@ -336,7 +362,7 @@ export class CodexSecurityCloudClient {
 	): Promise<JsonObject[]> {
 		const summaries: JsonObject[] = [];
 		let cursor: string | undefined;
-		do {
+		await unfoldAsync(async () => {
 			const page = await this.#request("scan-findings", {
 				query: {
 					repo: repositoryUrl,
@@ -348,7 +374,9 @@ export class CodexSecurityCloudClient {
 			});
 			if (Array.isArray(page.items)) summaries.push(...page.items.map(object));
 			cursor = optionalString(page.next_cursor);
-		} while (cursor);
+
+			if (!cursor) return BREAK;
+		});
 		const configurationIds = new Set([configuration.id, configuration.sourceId].filter((id): id is string => !!id));
 		const attributed = (item: JsonObject): boolean => {
 			const configuredScanId = optionalString(item.configured_scan_id);
@@ -356,17 +384,22 @@ export class CodexSecurityCloudClient {
 		};
 		const selected = summaries.filter(attributed);
 		const details: JsonObject[] = [];
-		for (let index = 0; index < selected.length; index += 8) {
-			const batch = selected.slice(index, index + 8);
-			details.push(
-				...(await Promise.all(
-					batch.map(item => {
-						const id = requiredString(item.hid ?? item.id, "finding id");
-						return this.#request(`scan-findings/${encodeURIComponent(id)}`, { signal });
-					}),
-				)),
-			);
-		}
+		await iterateAsync(
+			0 as number,
+			index => index < selected.length,
+			index => index + 8,
+			async (index: number) => {
+				const batch = selected.slice(index, index + 8);
+				details.push(
+					...(await Promise.all(
+						batch.map(item => {
+							const id = requiredString(item.hid ?? item.id, "finding id");
+							return this.#request(`scan-findings/${encodeURIComponent(id)}`, { signal });
+						}),
+					)),
+				);
+			},
+		);
 		// The list request is scoped only by repository URL; a summary may omit its
 		// configuration id, so re-verify attribution on each detail response before import.
 		return details.filter(attributed);
@@ -422,11 +455,11 @@ function locationsAndEvidence(
 		location?: SecurityLocation;
 		kind: SecurityEvidence["kind"];
 	}> = [];
-	for (const [index, value] of relevantLines.entries()) {
+	each(relevantLines.entries(), ([index, value]) => {
 		const line = optionalObject(value);
 		const sourcePath = normalizePath(line.path);
 		const startLine = positiveInteger(line.start_line_number);
-		if (!sourcePath || !startLine) continue;
+		if (!sourcePath || !startLine) return;
 		const location: SecurityLocation = { path: sourcePath, startLine };
 		const endLine = positiveInteger(line.end_line_number);
 		if (endLine && endLine >= startLine) location.endLine = endLine;
@@ -440,12 +473,12 @@ function locationsAndEvidence(
 		const excerpt = text(line.content);
 		if (excerpt) entry.excerpt = excerpt;
 		evidenceInputs.push(entry);
-	}
+	});
 	if (locations.length === 0 && Array.isArray(commit.files_involved)) {
-		for (const value of commit.files_involved) {
+		each(commit.files_involved, value => {
 			const sourcePath = normalizePath(value);
 			if (sourcePath) locations.push({ path: sourcePath, startLine: 1, role: "cloud-file" });
-		}
+		});
 	}
 	if (locations.length === 0)
 		throw new Error("Codex Security cloud finding has no usable repository-relative location");
@@ -487,13 +520,16 @@ function normalizeFinding(
 	const createdAt = optionalString(raw.created_at) ?? importedAt;
 	const producer = { ...CLOUD_PRODUCER };
 	const sourceIds: Record<string, string> = { cloudConfigurationId: configuration.id, cloudFindingId: cloudId };
-	for (const [key, value] of [
-		["cloudSourceFindingId", raw.id],
-		["cloudScanId", raw.scan_id],
-		["cloudJobId", raw.job_id],
-	] as const) {
-		if (typeof value === "string" && value.length > 0) sourceIds[key] = value;
-	}
+	each(
+		[
+			["cloudSourceFindingId", raw.id],
+			["cloudScanId", raw.scan_id],
+			["cloudJobId", raw.job_id],
+		] as const,
+		([key, value]) => {
+			if (typeof value === "string" && value.length > 0) sourceIds[key] = value;
+		},
+	);
 	const upstream: NonNullable<SecurityProvenance["upstream"]> = { repository: configuration.repositoryUrl };
 	const revision = optionalString(commit.commit_hash);
 	if (revision) upstream.revision = revision;
@@ -606,7 +642,9 @@ function reportForCloudBundle(
 		"## Findings",
 		"",
 	];
-	for (const finding of findings) lines.push(`- **${finding.severity.level}** ${finding.title} (${finding.id})`);
+	each(findings, finding => {
+		lines.push(`- **${finding.severity.level}** ${finding.title} (${finding.id})`);
+	});
 	return `${lines.join("\n")}\n`;
 }
 

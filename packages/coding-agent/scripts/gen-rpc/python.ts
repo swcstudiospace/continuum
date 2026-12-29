@@ -26,6 +26,7 @@ import {
 	type WireType,
 } from "./model";
 import type { RpcWireCommand } from "../../src/modes/rpc/wire";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface PythonBinding {
 	/** `Def.key` → Python attribute name, where snake_case would break the public API. */
@@ -185,13 +186,15 @@ class PythonEmitter {
 	#reachableDefs(): Set<string> {
 		const reach = new WireReach(name => this.#def(name));
 		reach.def(this.#model.notification);
-		for (const name of this.#binding.extraDefs) reach.def(name);
-		for (const command of this.#model.commands) {
+		each(this.#binding.extraDefs, name => {
+			reach.def(name);
+		});
+		each(this.#model.commands, command => {
 			if (command.params) reach.fields(command.params);
-			if (!command.result) continue;
+			if (!command.result) return;
 			if (command.unwrap) reach.fields(command.result);
 			else reach.def(command.result);
-		}
+		});
 		return reach.reached;
 	}
 
@@ -386,7 +389,7 @@ class PythonEmitter {
 	#emitDataclass(def: Extract<WireDef, { kind: "object" }>, base?: string): string {
 		this.#exports.push(def.name);
 		const lines: string[] = [];
-		for (const field of def.fields) {
+		each(def.fields, field => {
 			const name = this.#fieldName(def.name, field.key);
 			const { annotation } = this.#fieldDecoder(def.name, field);
 			const fieldDoc = docstring(field.doc, "    ");
@@ -400,7 +403,7 @@ class PythonEmitter {
 				const optional = annotation.split(" | ").includes("None") ? annotation : `${annotation} | None`;
 				lines.push(`    ${name}: ${optional} = None\n${fieldDoc}`);
 			}
-		}
+		});
 		// Required fields come first in omptype's emission, so defaults never precede them; kw_only keeps
 		// construction independent of declaration order anyway.
 		return `@dataclass(slots=True, frozen=True, kw_only=True)\nclass ${def.name}${base ? `(${base})` : ""}:\n${docstring(def.doc, "    ")}${lines.join("")}`;
@@ -425,7 +428,7 @@ class PythonEmitter {
 		this.#exports.push(`parse_${snake(def.name)}`);
 		const checks: string[] = [];
 		const args: string[] = [];
-		for (const field of def.fields) {
+		each(def.fields, field => {
 			const name = this.#fieldName(def.name, field.key);
 			const { decoder } = this.#fieldDecoder(def.name, field);
 			if (field.required && field.type.kind === "literal") {
@@ -443,7 +446,7 @@ class PythonEmitter {
 				this.#runtime.add("optional");
 				args.push(`        ${name}=optional(payload, ${pyString(field.key)}, ${decoder}, path),\n`);
 			}
-		}
+		});
 		return `def parse_${snake(def.name)}(value: object, path: str = ${pyString(def.name)}) -> ${def.name}:\n    payload = expect_object(value, path)\n${checks.join("")}    return ${def.name}(\n${args.join("")}    )\n`;
 	}
 
@@ -462,18 +465,18 @@ class PythonEmitter {
 		const merged = new Map<string, WireField>();
 		const presence = new Map<string, number>();
 		const discriminator = this.#binding.flatten[name].discriminator;
-		for (const leaf of leaves) {
+		each(leaves, leaf => {
 			if (leaf.kind !== "object") throw new Error(`${name}: flattened member ${leaf.name} is not an object`);
-			for (const field of leaf.fields) {
+			each(leaf.fields, field => {
 				presence.set(field.key, (presence.get(field.key) ?? 0) + (field.required ? 1 : 0));
 				const known = merged.get(field.key);
-				if (field.key === discriminator) continue;
+				if (field.key === discriminator) return;
 				if (known && JSON.stringify(known.type) !== JSON.stringify(field.type)) {
 					throw new Error(`${name}.${field.key}: variants disagree on the type`);
 				}
 				if (!known) merged.set(field.key, { ...field, required: false, hasDefault: false });
-			}
-		}
+			});
+		});
 		const methods = leaves.map(leaf => constantOf(leaf, discriminator) ?? "");
 		this.#flattenMethods.set(name, methods);
 		const alias = this.#binding.flatten[name].methodAlias;
@@ -481,9 +484,9 @@ class PythonEmitter {
 		const fields: WireField[] = [
 			{ key: discriminator, type: { kind: "ref", name: alias }, required: true, hasDefault: false },
 		];
-		for (const [key, field] of merged) {
+		each(merged, ([key, field]) => {
 			fields.push({ ...field, required: presence.get(key) === leaves.length });
-		}
+		});
 		const def = this.#def(name);
 		return { name, doc: def.doc, kind: "object", fields, open: false };
 	}
@@ -498,7 +501,7 @@ class PythonEmitter {
 		let keywordOnly = false;
 		const body: string[] = [];
 		const ordered = [...fields.filter(field => field.required), ...fields.filter(field => !field.required)];
-		for (const field of ordered) {
+		each(ordered, field => {
 			const name = this.#fieldName(command.params ?? "", field.key);
 			const isPath = this.#binding.pathParams.includes(`${command.name}.${field.key}`);
 			let annotation = this.#paramAnnotation(field.type, `${command.name}.${field.key}`);
@@ -520,7 +523,7 @@ class PythonEmitter {
 				signature.push(`${name}: ${annotation} | None = None`);
 				body.push(`        if ${name} is not None:\n            params[${pyString(field.key)}] = ${value}\n`);
 			}
-		}
+		});
 		const timeout = command.timeoutMs === null ? "" : `, timeout=${command.timeoutMs / 1000}`;
 		const call = `self._command(${pyString(command.name)}, params${timeout})`;
 		const { returns, statement } = this.#commandResult(command, call);
@@ -603,14 +606,14 @@ class PythonEmitter {
 		const unionOrder: string[] = [];
 		const visitUnion = (name: string): void => {
 			if (unionOrder.includes(name)) return;
-			for (const member of unionMembers(this.#def(name)) ?? []) {
+			each(unionMembers(this.#def(name)) ?? [], member => {
 				if (unionMembers(this.#def(member)) && !(member in this.#binding.flatten)) visitUnion(member);
-			}
+			});
 			unionOrder.push(name);
 		};
 
-		for (const name of this.#model.defs.keys()) {
-			if (!this.#emitted.has(name)) continue;
+		each(this.#model.defs.keys(), name => {
+			if (!this.#emitted.has(name)) return;
 			const def = this.#def(name);
 			if (name in this.#binding.flatten) {
 				const binding = this.#binding.flatten[name];
@@ -624,25 +627,25 @@ class PythonEmitter {
 				);
 				classes.push(this.#emitDataclass(flat, binding.base));
 				parsers.push(this.#parseFunction(flat));
-				continue;
+				return;
 			}
 			if (this.#isEnum(def)) {
 				enums.push(this.#emitEnum(def, def.type.kind === "enum" ? def.type.values : []));
-				continue;
+				return;
 			}
 			if (def.kind === "object" && def.open) {
 				dicts.push(this.#emitTypedDict(def));
 				openDecoders.push(this.#openDecoder(name));
-				continue;
+				return;
 			}
 			if (def.kind === "object") {
 				classes.push(this.#emitDataclass(def));
 				parsers.push(this.#parseFunction(def));
-				continue;
+				return;
 			}
 			if (unionMembers(def)) {
 				visitUnion(name);
-				continue;
+				return;
 			}
 			// A plain JSON-shaped alias (e.g. `MessageContent`) only types open records, which are
 			// never decoded field by field, so it needs an annotation but no decoder.
@@ -650,9 +653,9 @@ class PythonEmitter {
 				`${name}: TypeAlias = ${this.#annotation(def.type, "dict")}\n${docstring(def.doc, "").trimEnd()}`,
 			);
 			this.#exports.push(name);
-		}
+		});
 
-		for (const name of unionOrder) {
+		each(unionOrder, name => {
 			const def = this.#def(name);
 			const members = unionMembers(def) ?? [];
 			const isNotification = name === this.#model.notification;
@@ -662,7 +665,7 @@ class PythonEmitter {
 			this.#exports.push(name);
 			if (this.#isOpen(name)) {
 				openDecoders.push(this.#openDecoder(name));
-				continue;
+				return;
 			}
 			const dispatch = unionDispatch(this.#model, name);
 			if (!dispatch) throw new Error(`${name}: union has no discriminator`);
@@ -697,7 +700,7 @@ class PythonEmitter {
 					`def parse_${snake(name)}(value: object, path: str = ${pyString(name)}) -> ${name}:\n    return dispatch(${pyString(dispatch.property)}, ${constant})(value, path)\n`,
 				);
 			}
-		}
+		});
 
 		const client = this.#emitClient();
 		const typingImports = [...this.#typing].sort();
@@ -742,12 +745,12 @@ class PythonEmitter {
 		this.#typing.add("Mapping");
 		this.#runtime.add("JsonObject");
 		const methods: string[] = [];
-		for (const command of this.#model.commands) {
-			if (this.#binding.handwrittenCommands.includes(command.name)) continue;
+		each(this.#model.commands, command => {
+			if (this.#binding.handwrittenCommands.includes(command.name)) return;
 			methods.push(this.#commandMethod(command));
-		}
+		});
 		const frames = new Map<string, { className: string; doc?: string }>();
-		for (const member of unionLeavesForListeners(this.#model, this.#model.notification, this.#binding)) {
+		each(unionLeavesForListeners(this.#model, this.#model.notification, this.#binding), member => {
 			const def = this.#def(member);
 			const frameType =
 				member in this.#binding.flatten
@@ -755,9 +758,10 @@ class PythonEmitter {
 					: constantOf(def, "type");
 			if (!frameType) throw new Error(`${member}: frame without a constant type`);
 			frames.set(frameType, { className: member, doc: def.doc });
-		}
-		for (const [frameType, { className, doc }] of frames)
+		});
+		each(frames, ([frameType, { className, doc }]) => {
 			methods.push(this.#listenerMethod(frameType, className, doc));
+		});
 		return [
 			"class WireClient:",
 			docstring(

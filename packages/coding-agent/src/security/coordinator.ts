@@ -44,6 +44,7 @@ import { SecurityStore, writeSecurityBundleToDirectory } from "./store";
 import { cfgRetryFallbackChains, cfgRetryModelFallback, cfgRetryUsageAwareFallback } from "../session/settings";
 import { cfgSecurityEnabled } from "../tools/settings";
 import { cfgTaskAgentModelOverrides, cfgTaskAgentPrewalk } from "../task/settings";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const SECURITY_SESSION_TOOLS = ["read", "grep", "glob", "lsp", "ast_grep", "task", "security_publish"];
 const SECURITY_WORKFLOW_FINGERPRINT = createSecurityWorkflowFingerprint([
@@ -410,11 +411,11 @@ export class SecurityCoordinator {
 
 	async #recoverInterruptedOperations(): Promise<void> {
 		const store = await this.#openStore(this.#host.cwd);
-		for (const summary of await store.listScans()) {
+		await eachAsync(await store.listScans(), async summary => {
 			const bundle = await store.getBundle(summary.id);
-			if (!bundle) continue;
+			if (!bundle) return;
 			const operationId = operationIdFromBundle(bundle);
-			if (!operationId || this.#operations.has(operationId) || ACTIVE_SECURITY_OPERATIONS.has(operationId)) continue;
+			if (!operationId || this.#operations.has(operationId) || ACTIVE_SECURITY_OPERATIONS.has(operationId)) return;
 			if (bundle.scan.status === "running" || bundle.scan.status === "planned") {
 				const message = "Security scan was interrupted by a process restart";
 				bundle.scan.status = "failed";
@@ -438,7 +439,7 @@ export class SecurityCoordinator {
 			};
 			if (bundle.scan.error !== undefined) snapshot.error = bundle.scan.error;
 			this.#operations.set(operationId, { snapshot, promise: Promise.resolve() });
-		}
+		});
 	}
 
 	async preflight(input: SecurityPreflightInput = {}): Promise<SecurityScanPlan> {

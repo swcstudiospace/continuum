@@ -7,6 +7,7 @@ import { envPassthroughKey, resolveExplicitPythonRuntime, settingsPythonEnv } fr
 import type { ToolSession } from "../tools";
 import { ensureGhidraInstall, ensureJdk, ensurePyGhidraVenv } from "./install";
 import { cfgGhidraInstallDir, cfgGhidraPython } from "./settings";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 interface GhidraInstallation {
 	javaHome: string;
@@ -78,10 +79,10 @@ async function resolveRuntime(
 		if (!interpreter) throw new DisasmUnavailableError("Ghidra unavailable: no PyGhidra interpreter was installed");
 		const candidate = resolveExplicitPythonRuntime(interpreter, cwd, baseEnv);
 		const env: Record<string, string> = {};
-		for (const key in candidate.env) {
+		each(forInKeys(candidate.env), key => {
 			const value = candidate.env[key];
 			if (typeof value === "string") env[key] = value;
-		}
+		});
 		env.PYTHONUNBUFFERED = "1";
 		env.PYTHONIOENCODING = "utf-8";
 		env.GHIDRA_INSTALL_DIR = installed.installDir;

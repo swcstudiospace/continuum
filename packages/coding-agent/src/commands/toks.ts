@@ -9,6 +9,7 @@ import { formatBytes, pluralize } from "@oh-my-pi/pi-utils";
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { Args, CliUsageError, Command, Flags } from "@oh-my-pi/pi-utils/cli";
 import { toksHelp as commandHelp } from "../cli/command-help";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Display name and served model lines per native encoding; `Record` keeps it exhaustive. */
 const ENCODINGS: Record<natives.Encoding, { name: string; models: string }> = {
@@ -46,9 +47,20 @@ async function resolveInput(input: string): Promise<{ source: Source; text: stri
 /** Unicode scalar count: UTF-16 length minus the trailing half of each surrogate pair. */
 function countChars(text: string): number {
 	let low = 0;
-	for (let i = 0; i < text.length; i++) {
-		const code = text.charCodeAt(i);
-		if (code >= 0xdc00 && code <= 0xdfff) low++;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const code = text.charCodeAt(i);
+			if (code >= 0xdc00 && code <= 0xdfff) low++;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return text.length - low;
 }
@@ -56,7 +68,16 @@ function countChars(text: string): number {
 function countLines(text: string): number {
 	if (text.length === 0) return 0;
 	let lines = 0;
-	for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) lines++;
+	{
+		let i = text.indexOf("\n");
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i !== -1)) return BREAK;
+			lines++;
+			i = text.indexOf("\n", i + 1);
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return text.endsWith("\n") ? lines : lines + 1;
 }
 
@@ -113,7 +134,7 @@ export default class Toks extends Command {
 				`${"encoding".padEnd(18)}${"models".padEnd(modelsWidth)}${"tokens".padStart(10)}${"chars/tok".padStart(11)}${"vs o200k".padStart(10)}`,
 			),
 		];
-		for (const row of rows) {
+		each(rows, row => {
 			const ratio = row.tokens > 0 ? (chars / row.tokens).toFixed(2) : "—";
 			const delta =
 				row.encoding === natives.Encoding.O200kBase || baseline === 0
@@ -122,7 +143,7 @@ export default class Toks extends Command {
 			out.push(
 				`${row.name.padEnd(18)}${chalk.dim(row.models.padEnd(modelsWidth))}${chalk.bold(int(row.tokens).padStart(10))}${ratio.padStart(11)}${delta.padStart(10)}`,
 			);
-		}
+		});
 		process.stdout.write(`${out.join("\n")}\n`);
 	}
 }

@@ -71,6 +71,18 @@ import type {
 	MCPToolDefinition,
 } from "./types";
 import { MCPNotificationMethods } from "./types";
+import {
+	type Break,
+	BREAK,
+	drain,
+	each,
+	eachAsync,
+	forInKeys,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type McpCatalogChangeEvent = { serverName: string; kind: "resources" | "prompts" };
 export type MCPConfigLoader = (cwd: string, options?: LoadMCPConfigsOptions) => Promise<LoadMCPConfigsResult>;
@@ -88,18 +100,18 @@ function commandValues(config: MCPServerConfig): string[] {
 	const values: string[] = [];
 	if (config.type === "http" || config.type === "sse") {
 		if (!config.headers || config.headerPolicy === "origin-locked") return values;
-		for (const key in config.headers) {
-			const value = config.headers[key];
+		each(forInKeys(config.headers), key => {
+			const value = config.headers![key];
 			if (isCommandConfigValue(value)) values.push(value);
-		}
+		});
 		return values;
 	}
 	if (!config.env || config.envPolicy === "literal") return values;
 	const literalKeys = new Set(config.envLiteralKeys);
-	for (const key in config.env) {
-		const value = config.env[key];
+	each(forInKeys(config.env), key => {
+		const value = config.env![key];
 		if (!literalKeys.has(key) && isCommandConfigValue(value)) values.push(value);
-	}
+	});
 	return values;
 }
 
@@ -109,7 +121,9 @@ function commandValues(config: MCPServerConfig): string[] {
  * (e.g. an OAuth2 `client_credentials` grant) must not resend an expired one.
  */
 function invalidateCommandValues(config: MCPServerConfig): void {
-	for (const value of commandValues(config)) invalidateCommandConfig(value);
+	each(commandValues(config), value => {
+		invalidateCommandConfig(value);
+	});
 }
 
 /** Abort of one server's connect, tied to the manager's own. */
@@ -589,7 +603,9 @@ export class MCPManager implements MCPManagerApi {
 	 */
 	setCwd(cwd: string): void {
 		this.cwd = cwd;
-		for (const connection of this.#connections.values()) connection.transport.setRoots();
+		each(this.#connections.values(), connection => {
+			connection.transport.setRoots();
+		});
 	}
 
 	/**
@@ -622,13 +638,13 @@ export class MCPManager implements MCPManagerApi {
 		} else if (event.type === "connected") {
 			this.#startupFailures.delete(event.serverName);
 		}
-		for (const listener of this.#connectionStatusListeners) {
+		each(this.#connectionStatusListeners, listener => {
 			try {
 				listener(event);
 			} catch (error) {
 				logger.debug("MCP connection status listener threw", { error });
 			}
-		}
+		});
 	}
 
 	/**
@@ -648,13 +664,13 @@ export class MCPManager implements MCPManagerApi {
 	}
 
 	#emitCatalogChange(event: McpCatalogChangeEvent): void {
-		for (const listener of this.#catalogChangeListeners) {
+		each(this.#catalogChangeListeners, listener => {
 			try {
 				listener(event);
 			} catch (error) {
 				logger.debug("MCP catalog change listener threw", { error });
 			}
-		}
+		});
 	}
 
 	/**
@@ -686,13 +702,13 @@ export class MCPManager implements MCPManagerApi {
 
 	#emitToolsChanged(): void {
 		this.#toolViewsRevision++;
-		for (const listener of this.#toolsChangedListeners) {
+		each(this.#toolsChangedListeners, listener => {
 			try {
 				listener();
 			} catch (error) {
 				logger.debug("MCP tools changed listener threw", { error });
 			}
-		}
+		});
 	}
 
 	/**
@@ -726,7 +742,7 @@ export class MCPManager implements MCPManagerApi {
 		// Drain startup-buffered notifications into the first attaching listener.
 		if (wasEmpty && this.#pendingNotifications.length > 0) {
 			const pending = this.#pendingNotifications.splice(0);
-			for (const frame of pending) {
+			each(pending, frame => {
 				try {
 					listener(frame.server, frame.method, frame.params);
 				} catch (error) {
@@ -736,7 +752,7 @@ export class MCPManager implements MCPManagerApi {
 						error,
 					});
 				}
-			}
+			});
 		}
 
 		return () => {
@@ -786,29 +802,25 @@ export class MCPManager implements MCPManagerApi {
 			return this.#ownerToolsRun;
 		}
 		let settled = false;
-		const run = (async () => {
+		// One handler call per turn of the recursion; a failed call is superseded by one queued while it ran.
+		// A handler that throws synchronously rejects in this turn, so callers see the outcome without delay.
+		const call = async (): Promise<void> => {
+			this.#ownerToolsDirty = false;
+			let failure: unknown;
+			let failed = false;
 			try {
-				// A failed call must not swallow a call queued while it ran.
-				let failure: unknown;
-				let failed = false;
-				do {
-					this.#ownerToolsDirty = false;
-					try {
-						await this.#onToolsChanged?.(this.getTools());
-						failed = false;
-					} catch (error) {
-						failure = error;
-						failed = true;
-					}
-				} while (this.#ownerToolsDirty);
-				if (failed) throw failure;
-			} finally {
-				settled = true;
-				this.#ownerToolsRun = undefined;
+				await this.#onToolsChanged?.(this.getTools());
+			} catch (error) {
+				failure = error;
+				failed = true;
 			}
-		})();
-		// The first handler call starts synchronously above; a synchronous throw
-		// settles the run before this line, so only publish it while pending.
+			if (this.#ownerToolsDirty) return call();
+			// Freed in the turn that finds nothing queued, so no call can join a run that stopped looking.
+			settled = true;
+			this.#ownerToolsRun = undefined;
+			if (failed) throw failure;
+		};
+		const run = call();
 		if (!settled) this.#ownerToolsRun = run;
 		return run;
 	}
@@ -826,11 +838,11 @@ export class MCPManager implements MCPManagerApi {
 	setOnPromptsChanged(handler: (serverName: string) => void): void {
 		this.#onPromptsChanged = handler;
 		// Fire immediately for servers that already have prompts loaded
-		for (const [name, connection] of this.#connections) {
+		each(this.#connections, ([name, connection]) => {
 			if (connection.prompts?.length) {
 				handler(name);
 			}
-		}
+		});
 	}
 
 	#subscribeAndTrack(name: string, connection: MCPServerConnection, uris: string[], notificationEpoch: number): void {
@@ -870,24 +882,24 @@ export class MCPManager implements MCPManagerApi {
 
 		if (enabled) {
 			// Subscribe to all connected servers that support it
-			for (const [name, connection] of this.#connections) {
+			each(this.#connections, ([name, connection]) => {
 				if (connection.capabilities.resources?.subscribe && connection.resources) {
 					const uris = connection.resources.map(r => r.uri);
 					this.#subscribeAndTrack(name, connection, uris, notificationEpoch);
 				}
-			}
+			});
 			return;
 		}
 
 		// Unsubscribe from all servers
-		for (const [name, connection] of this.#connections) {
+		each(this.#connections, ([name, connection]) => {
 			const uris = this.#subscribedResources.get(name);
 			if (uris && uris.size > 0) {
 				void unsubscribeFromResources(connection, Array.from(uris)).catch(error => {
 					logger.debug("Failed to unsubscribe MCP resources", { path: `mcp:${name}`, error });
 				});
 			}
-		}
+		});
 		this.#subscribedResources.clear();
 	}
 
@@ -952,16 +964,22 @@ export class MCPManager implements MCPManagerApi {
 	async #withMounts(configs: Record<string, MCPServerConfig>): Promise<Record<string, MCPServerConfig>> {
 		if (this.#mounts.size === 0) return configs;
 		const merged = { ...configs };
-		for (const [name, mount] of this.#mounts) {
-			if (name in configs) {
-				logger.warn("MCP config now defines a mounted server; the config entry replaces the mount", {
-					path: `mcp:${name}`,
-				});
-				await this.#forgetMount(name);
-				continue;
-			}
-			merged[name] = mount.config;
-		}
+		const mounts = this.#mounts[Symbol.iterator]();
+		// Mounts without a conflict are copied in one turn; only dropping one waits.
+		await unfoldAsync(() =>
+			unfold<Break | Promise<void>>(() => {
+				const next = mounts.next();
+				if (next.done) return BREAK;
+				const [name, mount] = next.value;
+				if (name in configs) {
+					logger.warn("MCP config now defines a mounted server; the config entry replaces the mount", {
+						path: `mcp:${name}`,
+					});
+					return this.#forgetMount(name);
+				}
+				merged[name] = mount.config;
+			}),
+		);
 		return merged;
 	}
 
@@ -980,10 +998,10 @@ export class MCPManager implements MCPManagerApi {
 		applyExaApiKeyEnv(loaded.exaApiKeys);
 		this.#builtinDrops.clear();
 		const dropped = loaded.dropped ?? {};
-		for (const name in dropped) {
+		each(forInKeys(dropped), name => {
 			const drop = dropped[name];
 			if (drop) this.#builtinDrops.set(name, drop);
-		}
+		});
 		return loaded;
 	}
 
@@ -1027,26 +1045,28 @@ export class MCPManager implements MCPManagerApi {
 		// Every server whose resolution depends on the flag: project-level ones
 		// known now, plus project-level ones the enabled load resolves.
 		const affected = new Set<string>();
-		for (const name of this.getAllServerNames()) {
+		each(this.getAllServerNames(), name => {
 			if (this.getSource(name)?.level === "project") affected.add(name);
-		}
-		for (const name in loaded.sources) {
+		});
+		each(forInKeys(loaded.sources), name => {
 			if (loaded.sources[name]?.level === "project") affected.add(name);
-		}
-		for (const name of this.#mounts.keys()) affected.delete(name);
+		});
+		each(this.#mounts.keys(), name => {
+			affected.delete(name);
+		});
 		if (affected.size === 0) return;
 		await Promise.all([...affected].map(name => this.disconnectServer(name)));
 		const configs: Record<string, MCPServerConfig> = {};
 		const sources: Record<string, SourceMeta> = {};
 		let reconnect = false;
-		for (const name of affected) {
+		each(affected, name => {
 			const config = loaded.configs[name];
-			if (!config) continue;
+			if (!config) return;
 			configs[name] = config;
 			reconnect = true;
 			const source = loaded.sources[name];
 			if (source) sources[name] = source;
-		}
+		});
 		if (!reconnect) return;
 		await this.connectServers(configs, sources, options.onStatus, options.startupTimeoutMs);
 	}
@@ -1064,13 +1084,13 @@ export class MCPManager implements MCPManagerApi {
 		});
 		const browserConfigs: Record<string, MCPServerConfig> = {};
 		const browserSources: Record<string, SourceMeta> = {};
-		for (const name in loaded.configs) {
+		each(forInKeys(loaded.configs), name => {
 			const config = loaded.configs[name];
-			if (!config || this.#mounts.has(name) || !isBrowserMCPServer(name, config)) continue;
+			if (!config || this.#mounts.has(name) || !isBrowserMCPServer(name, config)) return;
 			browserConfigs[name] = config;
 			const source = loaded.sources[name];
 			if (source) browserSources[name] = source;
-		}
+		});
 
 		if (!enabled) {
 			await this.connectServers(browserConfigs, browserSources, options?.onStatus, options?.startupTimeoutMs);
@@ -1079,10 +1099,12 @@ export class MCPManager implements MCPManagerApi {
 		}
 
 		const names = new Set<string>();
-		for (const name in browserConfigs) names.add(name);
-		for (const [name, config] of this.#serverConfigs) {
+		each(forInKeys(browserConfigs), name => {
+			names.add(name);
+		});
+		each(this.#serverConfigs, ([name, config]) => {
 			if (!this.#mounts.has(name) && isBrowserMCPServer(name, config)) names.add(name);
-		}
+		});
 		await Promise.all([...names].map(name => this.disconnectServer(name)));
 		this.#discoverOptions = { ...options, filterBrowser: true };
 	}
@@ -1127,7 +1149,7 @@ export class MCPManager implements MCPManagerApi {
 		// Prepare connection tasks
 		const connectionTasks: ConnectionTask[] = [];
 
-		for (const [name, config] of Object.entries(configs)) {
+		each(Object.entries(configs), ([name, config]) => {
 			this.#startupServers.add(name);
 			// Connecting a server by name (`/mcp enable`) ends its built-in drop.
 			this.#builtinDrops.delete(name);
@@ -1142,7 +1164,7 @@ export class MCPManager implements MCPManagerApi {
 			// Skip if already connected
 			if (this.#connections.has(name)) {
 				connectedServers.add(name);
-				continue;
+				return;
 			}
 
 			if (
@@ -1150,7 +1172,7 @@ export class MCPManager implements MCPManagerApi {
 				this.#pendingToolLoads.has(name) ||
 				this.#pendingReconnections.has(name)
 			) {
-				continue;
+				return;
 			}
 
 			statusServerNames.push(name);
@@ -1162,7 +1184,7 @@ export class MCPManager implements MCPManagerApi {
 				errors.set(name, message);
 				validationFailures.push({ name, message });
 				reportedErrors.add(name);
-				continue;
+				return;
 			}
 
 			// Save config early so reconnection works even if the initial connect times out.
@@ -1302,14 +1324,14 @@ export class MCPManager implements MCPManagerApi {
 					if (!retrying) release();
 				});
 			this.#startupUpdates.set(name, startupUpdate);
-		}
+		});
 
 		// Notify about servers we're connecting to, including configs that fail fast.
 		if (statusServerNames.length > 0) {
 			notify({ type: "connecting", serverNames: statusServerNames });
-			for (const { name, message } of validationFailures) {
+			each(validationFailures, ({ name, message }) => {
 				notify(createMcpStartupFailure(name, message, sources[name]));
-			}
+			});
 		}
 
 		if (connectionTasks.length > 0) {
@@ -1324,24 +1346,24 @@ export class MCPManager implements MCPManagerApi {
 			// connect finishes, or logs the failure after `allowBackgroundLogging`
 			// flips below. A server the host already knows answers from its store
 			// well inside the window; an unknown one has nothing to publish yet.
-			for (const task of connectionTasks) {
+			each(connectionTasks, task => {
 				const { name } = task;
 				if (task.tracked.status === "fulfilled") {
 					const value = task.tracked.value;
-					if (!value) continue;
+					if (!value) return;
 					const { connection, serverTools } = value;
 					connectedServers.add(name);
 					// The startup update publishes them too; a disconnect in between already dropped the server.
 					if (this.#connections.get(name) === connection) this.#publishServerTools(name, connection, serverTools);
 				} else if (task.tracked.status === "rejected") {
 					// disconnectAll aborted this handshake inside the startup window: torn down, not failed.
-					if (isAbortedHandshake(task.connectSignal, task.tracked.reason)) continue;
+					if (isAbortedHandshake(task.connectSignal, task.tracked.reason)) return;
 					const message =
 						task.tracked.reason instanceof Error ? task.tracked.reason.message : String(task.tracked.reason);
 					errors.set(name, message);
 					reportedErrors.add(name);
 				}
-			}
+			});
 		}
 
 		allowBackgroundLogging = true;
@@ -1363,16 +1385,19 @@ export class MCPManager implements MCPManagerApi {
 	#replaceServerTools(name: string, tools: CustomTool<TSchema, MCPToolDetails>[]): void {
 		this.#tools = this.#tools.filter(t => t.mcpServerName !== name);
 		this.#tools.push(...tools);
-		if (this.#startupOwned.has(name)) for (const tool of tools) this.#startupTools.set(tool.name, name);
+		if (this.#startupOwned.has(name))
+			each(tools, tool => {
+				this.#startupTools.set(tool.name, name);
+			});
 		// Stable sort by name so reconnect order does not perturb the array.
 		// See `sortMCPToolsByName` for the cache-stability rationale.
 		sortMCPToolsByName(this.#tools);
 		const scoped = this.#scopedTools.get(name);
 		if (scoped) {
 			const present = new Set(tools.map(tool => tool.mcpToolName));
-			for (const toolName of scoped.keys()) {
+			each(scoped.keys(), toolName => {
 				if (!present.has(toolName)) scoped.delete(toolName);
-			}
+			});
 			if (scoped.size === 0) this.#scopedTools.delete(name);
 		}
 		this.#emitToolsChanged();
@@ -1409,11 +1434,11 @@ export class MCPManager implements MCPManagerApi {
 		if (!scoped) return;
 		if (scope !== OWNER_TOOL_SCOPE && (open === undefined || this.#toolScopes.get(scope) !== open)) return;
 		let granted = false;
-		for (const { scopes } of scoped.values()) {
-			if (scopes.has(scope)) continue;
+		each(scoped.values(), ({ scopes }) => {
+			if (scopes.has(scope)) return;
 			scopes.add(scope);
 			granted = true;
-		}
+		});
 		if (!granted) return;
 		this.#toolViewsRevision++;
 		if (scope === OWNER_TOOL_SCOPE) {
@@ -1427,23 +1452,23 @@ export class MCPManager implements MCPManagerApi {
 		if (this.#toolScopes.has(scope)) return false;
 		this.#toolScopes.set(scope, this.#nextToolScopeOpen++);
 		if (seed === null) return true;
-		for (const scoped of this.#scopedTools.values()) {
-			for (const { scopes } of scoped.values()) {
+		each(this.#scopedTools.values(), scoped => {
+			each(scoped.values(), ({ scopes }) => {
 				if (scopes.has(seed)) scopes.add(scope);
-			}
-		}
+			});
+		});
 		return true;
 	}
 
 	closeToolScope(scope: MCPToolScope): MCPToolGrant[] {
 		this.#toolScopes.delete(scope);
 		const grants: MCPToolGrant[] = [];
-		for (const [server, scoped] of this.#scopedTools) {
+		each(this.#scopedTools, ([server, scoped]) => {
 			// An entry left with no scope stays: the tool is then seen by no view, where an absent one is seen by all.
-			for (const [tool, { id, scopes }] of scoped) {
+			each(scoped, ([tool, { id, scopes }]) => {
 				if (scopes.delete(scope)) grants.push({ server, tool, entry: id, issuer: this.#owner });
-			}
-		}
+			});
+		});
 		if (grants.length > 0) this.#toolViewsRevision++;
 		return grants;
 	}
@@ -1452,15 +1477,15 @@ export class MCPManager implements MCPManagerApi {
 		// Only the owner's view or one open now takes grants.
 		if (scope !== OWNER_TOOL_SCOPE && !this.#toolScopes.has(scope)) return;
 		let granted = false;
-		for (const { server, tool, entry, issuer } of tools) {
+		each(tools, ({ server, tool, entry, issuer }) => {
 			// Only a grant this manager issued: another manager numbers its entries from zero too.
-			if (issuer !== this.#owner) continue;
+			if (issuer !== this.#owner) return;
 			// Only onto the entry the grant was made on: a tool of that name added again since is another's.
 			const mounted = this.#scopedTools.get(server)?.get(tool);
-			if (mounted?.id !== entry || mounted.scopes.has(scope)) continue;
+			if (mounted?.id !== entry || mounted.scopes.has(scope)) return;
 			mounted.scopes.add(scope);
 			granted = true;
-		}
+		});
 		if (granted) this.#toolViewsRevision++;
 	}
 
@@ -1475,10 +1500,10 @@ export class MCPManager implements MCPManagerApi {
 	#scopeAddedTools(name: string, tools: readonly CustomTool<TSchema, MCPToolDetails>[]): void {
 		const previous = new Set(this.#tools.filter(tool => tool.mcpServerName === name).map(tool => tool.mcpToolName));
 		const scoped = this.#scopedTools.get(name) ?? new Map<string, ScopedToolEntry>();
-		for (const tool of tools) {
-			if (tool.mcpToolName === undefined || previous.has(tool.mcpToolName)) continue;
+		each(tools, tool => {
+			if (tool.mcpToolName === undefined || previous.has(tool.mcpToolName)) return;
 			scoped.set(tool.mcpToolName, { id: this.#nextScopedToolEntry++, scopes: new Set() });
-		}
+		});
 		if (scoped.size > 0) this.#scopedTools.set(name, scoped);
 	}
 
@@ -1554,7 +1579,7 @@ export class MCPManager implements MCPManagerApi {
 			return;
 		}
 
-		for (const listener of this.#notificationListeners) {
+		each(this.#notificationListeners, listener => {
 			try {
 				listener(serverName, method, params);
 			} catch (error) {
@@ -1564,7 +1589,7 @@ export class MCPManager implements MCPManagerApi {
 					error,
 				});
 			}
-		}
+		});
 	}
 
 	getTools(scope: MCPToolScope = OWNER_TOOL_SCOPE): CustomTool<TSchema, MCPToolDetails>[] {
@@ -1588,7 +1613,9 @@ export class MCPManager implements MCPManagerApi {
 	/** End `name`'s startup claim and forget its tools. */
 	#endStartup(name: string): void {
 		this.#startupOwned.delete(name);
-		for (const [tool, server] of this.#startupTools) if (server === name) this.#startupTools.delete(tool);
+		each(this.#startupTools, ([tool, server]) => {
+			if (server === name) this.#startupTools.delete(tool);
+		});
 	}
 
 	/**
@@ -1599,26 +1626,28 @@ export class MCPManager implements MCPManagerApi {
 	 */
 	async waitForStartup(timeoutMs: number): Promise<MCPStartupStatus> {
 		const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
-		for (;;) {
-			const pending = [
-				...this.#startupUpdates.values(),
-				...this.#pendingReconnections.values(),
-				...this.#pendingReloads.values(),
-			];
-			if (pending.length === 0 || Date.now() >= deadline) break;
+		{
+			await unfoldAsync(async () => {
+				const pending = [
+					...this.#startupUpdates.values(),
+					...this.#pendingReconnections.values(),
+					...this.#pendingReloads.values(),
+				];
+				if (pending.length === 0 || Date.now() >= deadline) return BREAK;
 
-			const { promise, resolve } = Promise.withResolvers<void>();
-			const remaining = deadline - Date.now();
-			const timer = remaining === Infinity ? undefined : setTimeout(resolve, Math.min(remaining, 2_147_483_647));
-			try {
-				await Promise.race([Promise.allSettled(pending), promise]);
-			} finally {
-				clearTimeout(timer);
-			}
+				const { promise, resolve } = Promise.withResolvers<void>();
+				const remaining = deadline - Date.now();
+				const timer = remaining === Infinity ? undefined : setTimeout(resolve, Math.min(remaining, 2_147_483_647));
+				try {
+					await Promise.race([Promise.allSettled(pending), promise]);
+				} finally {
+					clearTimeout(timer);
+				}
+			});
 		}
 
 		const status: MCPStartupStatus = { connected: [], pending: [], failed: [] };
-		for (const name of this.#startupServers) {
+		each(this.#startupServers, name => {
 			if (
 				this.#startupUpdates.has(name) ||
 				this.#pendingToolLoads.has(name) ||
@@ -1635,7 +1664,7 @@ export class MCPManager implements MCPManagerApi {
 					error: this.#startupFailures.get(name) ?? "Connection closed before tools became available",
 				});
 			}
-		}
+		});
 		return status;
 	}
 
@@ -1757,14 +1786,22 @@ export class MCPManager implements MCPManagerApi {
 		// A settling tool load can arm a reconnect (startup-timeout retry), so
 		// drain in passes until no work remains. Bounded so a reconnect storm
 		// cannot spin this forever.
-		for (let pass = 0; pass < 8; pass++) {
-			const pending: Promise<unknown>[] = [
-				...this.#pendingConnections.values(),
-				...this.#pendingToolLoads.values(),
-				...this.#pendingReconnections.values(),
-			];
-			if (pending.length === 0) return;
-			await Promise.allSettled(pending);
+		{
+			const walked = await iterateAsync(
+				0 as number,
+				pass => pass < 8,
+				pass => pass + 1,
+				async () => {
+					const pending: Promise<unknown>[] = [
+						...this.#pendingConnections.values(),
+						...this.#pendingToolLoads.values(),
+						...this.#pendingReconnections.values(),
+					];
+					if (pending.length === 0) return returning(undefined);
+					await Promise.allSettled(pending);
+				},
+			);
+			if (walked) return walked.value;
 		}
 	}
 
@@ -2085,15 +2122,15 @@ export class MCPManager implements MCPManagerApi {
 		const pendingToolLoads = new Map(this.#pendingToolLoads);
 		const promises = Array.from(this.#connections, ([name, connection]) => this.#discardConnection(name, connection));
 		await Promise.allSettled(promises);
-		for (const [name, promise] of pendingConnections) {
+		each(pendingConnections, ([name, promise]) => {
 			if (this.#pendingConnections.get(name) === promise) this.#pendingConnections.delete(name);
-		}
-		for (const [name, promise] of pendingToolLoads) {
+		});
+		each(pendingToolLoads, ([name, promise]) => {
 			if (this.#pendingToolLoads.get(name) === promise) this.#pendingToolLoads.delete(name);
-		}
-		for (const name of new Set([...pendingConnections.keys(), ...pendingToolLoads.keys()])) {
+		});
+		each(new Set([...pendingConnections.keys(), ...pendingToolLoads.keys()]), name => {
 			this.#emitDisconnectedIfIdle(name);
-		}
+		});
 		this.#startupUpdates.clear();
 		this.#startupOwned.clear();
 		this.#startupTools.clear();
@@ -2104,7 +2141,9 @@ export class MCPManager implements MCPManagerApi {
 		this.#sources.clear();
 		this.#builtinDrops.clear();
 		// The next connect (`/mcp reload` rediscovery) runs every `!command` again.
-		for (const config of this.#serverConfigs.values()) invalidateCommandValues(config);
+		each(this.#serverConfigs.values(), config => {
+			invalidateCommandValues(config);
+		});
 		this.#serverConfigs.clear();
 		this.#callProvokedToolRefreshes.clear();
 		this.#scopedTools.clear();
@@ -2499,27 +2538,29 @@ export class MCPManager implements MCPManagerApi {
 			return existing.promise;
 		}
 		if (!this.#connections.has(name)) return Promise.resolve();
-		const entry = { dirty: false, promise: Promise.resolve() };
-		entry.promise = (async () => {
-			try {
-				// A failed pass must not swallow a refresh queued while it ran.
-				let failure: unknown;
-				let failed = false;
-				do {
-					entry.dirty = false;
-					try {
-						await this.#refreshServerToolsOnce(name);
-						failed = false;
-					} catch (error) {
-						failure = error;
-						failed = true;
-					}
-				} while (entry.dirty);
-				if (failed) throw failure;
-			} finally {
+		const entry = { dirty: true, promise: Promise.resolve() };
+		// A failed pass must not swallow a refresh queued while it ran.
+		let failure: unknown;
+		let failed = false;
+		// The entry is dropped in the turn that finds it clean, so no refresh can join a run that stopped looking.
+		entry.promise = drain(
+			() => entry.dirty,
+			async () => {
+				entry.dirty = false;
+				try {
+					await this.#refreshServerToolsOnce(name);
+					failed = false;
+				} catch (error) {
+					failure = error;
+					failed = true;
+				}
+			},
+			() => {
 				if (this.#toolRefreshes.get(name) === entry) this.#toolRefreshes.delete(name);
-			}
-		})();
+			},
+		).then(() => {
+			if (failed) throw failure;
+		});
 		this.#toolRefreshes.set(name, entry);
 		return entry.promise;
 	}
@@ -2743,11 +2784,11 @@ export class MCPManager implements MCPManagerApi {
 	 */
 	getServerInstructions(): Map<string, string> {
 		const instructions: [string, string][] = [];
-		for (const [name, connection] of this.#connections) {
+		each(this.#connections, ([name, connection]) => {
 			if (connection.config.instructions !== false && connection.instructions) {
 				instructions.push([name, connection.instructions]);
 			}
-		}
+		});
 		instructions.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
 		return new Map(instructions);
 	}
@@ -2888,18 +2929,18 @@ export class MCPManager implements MCPManagerApi {
 				// property, not mutate the prototype chain.
 				const nextEnv: Record<string, string> = Object.create(null);
 				const literalKeys = new Set(resolved.envLiteralKeys);
-				for (const [key, value] of Object.entries(resolved.env)) {
+				await eachAsync(Object.entries(resolved.env), async ([key, value]) => {
 					// Provider-expanded keys are final package data: keep them
 					// verbatim (including empties) so they are never reinterpreted
 					// as a bare env name or !command.
 					if (literalKeys.has(key)) {
 						nextEnv[key] = value;
-						continue;
+						return;
 					}
 					// A `!command` keeps running (shared, capped at 10 s); only this connect stops waiting.
 					const resolvedValue = await untilAborted(signal, () => resolveConfigValue(value));
 					if (resolvedValue) nextEnv[key] = resolvedValue;
-				}
+				});
 				resolved = { ...resolved, env: nextEnv };
 			}
 		} else {
@@ -2907,10 +2948,10 @@ export class MCPManager implements MCPManagerApi {
 			// values: no placeholder or environment-variable expansion.
 			if (resolved.headers && resolved.headerPolicy !== "origin-locked") {
 				const nextHeaders: Record<string, string> = {};
-				for (const [key, value] of Object.entries(resolved.headers)) {
+				await eachAsync(Object.entries(resolved.headers), async ([key, value]) => {
 					const resolvedValue = await untilAborted(signal, () => resolveConfigValue(value));
 					if (resolvedValue) nextHeaders[key] = resolvedValue;
-				}
+				});
 				resolved = { ...resolved, headers: nextHeaders };
 			}
 		}

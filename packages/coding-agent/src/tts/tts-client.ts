@@ -3,6 +3,8 @@ import { type ModelWorkerMessage, type ModelWorkerSender, ModelWorkerHost } from
 import { SMOKE_TEST_TIMEOUT_MS } from "../subprocess/worker-client";
 import { getTtsLocalModelSpec, isTtsLocalModelKey, type TtsLocalModelKey } from "./models";
 import type { TtsProgressEvent, TtsWorkerInbound, TtsWorkerOutbound } from "./tts-protocol";
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Decoded PCM returned by a local synthesis request. */
 export interface TtsAudio {
@@ -92,29 +94,25 @@ export class AudioChunkChannel {
 		if (this.#settled) return;
 		this.#settled = true;
 		this.#error = error;
-		for (const waiter of this.#waiters) {
+		each(this.#waiters, waiter => {
 			if (error) waiter.reject(error);
 			else waiter.resolve({ value: undefined, done: true });
-		}
+		});
 		this.#waiters = [];
 		this.#onSettle?.();
 	}
 
-	async *iterator(): AsyncIterableIterator<TtsAudioChunk> {
-		while (true) {
+	iterator(): AsyncIterableIterator<TtsAudioChunk> {
+		return generateAsync(async () => {
 			const buffered = this.#queue.shift();
-			if (buffered) {
-				yield buffered;
-				continue;
-			}
+			if (buffered) return emit(buffered);
 			if (this.#error) throw this.#error;
-			if (this.#settled) return;
+			if (this.#settled) return end();
 			const { promise, resolve, reject } = Promise.withResolvers<IteratorResult<TtsAudioChunk>>();
 			this.#waiters.push({ resolve, reject });
 			const result = await promise;
-			if (result.done) return;
-			yield result.value;
-		}
+			return result.done ? end() : emit(result.value);
+		});
 	}
 }
 

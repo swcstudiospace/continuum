@@ -24,6 +24,7 @@ import { settings } from "../config/settings";
 import { slashCommandFrontmatterDisplay } from "../extensibility/inventory/inspector-model";
 import { cfgCommandsEnableOpencodeProject } from "../extensibility/settings";
 import { createSourceMeta, getProjectPath, loadFilesFromDir, scanSkillsFromDir } from "./helpers";
+import { type Returned, each, eachAsync, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "opencode";
 const DISPLAY_NAME = "OpenCode";
@@ -76,7 +77,7 @@ async function substituteConfigVars(text: string, configPath: string): Promise<s
 	const configDir = path.dirname(configPath);
 	let out = "";
 	let cursor = 0;
-	for (const match of fileMatches) {
+	await eachAsync(fileMatches, async match => {
 		const token = match[0];
 		const index = match.index ?? 0;
 		out += envExpanded.slice(cursor, index);
@@ -86,7 +87,7 @@ async function substituteConfigVars(text: string, configPath: string): Promise<s
 		const lineStart = envExpanded.lastIndexOf("\n", index - 1) + 1;
 		if (envExpanded.slice(lineStart, index).trimStart().startsWith("//")) {
 			out += token;
-			continue;
+			return;
 		}
 
 		let filePath = token.slice("{file:".length, -1);
@@ -96,11 +97,11 @@ async function substituteConfigVars(text: string, configPath: string): Promise<s
 		const fileContent = await readFile(resolved);
 		if (fileContent === null) {
 			logger.warn("OpenCode config references a missing file", { configPath, path: resolved });
-			continue;
+			return;
 		}
 		// JSON-escape so multi-line/quoted contents stay valid inside the string literal.
 		out += JSON.stringify(fileContent.trim()).slice(1, -1);
-	}
+	});
 	out += envExpanded.slice(cursor);
 	return out;
 }
@@ -146,8 +147,11 @@ interface OpenCodeMCPConfig {
 
 function stringArray(value: unknown): string[] | undefined {
 	if (!Array.isArray(value)) return undefined;
-	for (const item of value) {
-		if (typeof item !== "string") return undefined;
+	{
+		const walked = first(value, (item): Returned<string[] | undefined> | undefined => {
+			if (typeof item !== "string") return returning(undefined);
+		});
+		if (walked) return walked.value;
 	}
 	return value;
 }
@@ -156,9 +160,15 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
 
 	const record: Record<string, string> = {};
-	for (const [key, item] of Object.entries(value)) {
-		if (typeof item !== "string") return undefined;
-		record[key] = item;
+	{
+		const walked1 = first(
+			Object.entries(value),
+			([key, item]): Returned<Record<string, string> | undefined> | undefined => {
+				if (typeof item !== "string") return returning(undefined);
+				record[key] = item;
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return record;
 }
@@ -207,9 +217,9 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 	const mergedByName = new Map<string, Record<string, unknown>>();
 	const sourceByName = new Map<string, string>();
 
-	for (const configPath of getConfigPaths(ctx)) {
+	await eachAsync(getConfigPaths(ctx), async configPath => {
 		const config = await loadJsonConfig(configPath);
-		if (!config || !isRecord(config.mcp)) continue;
+		if (!config || !isRecord(config.mcp)) return;
 
 		// OpenCode v2 nests servers under mcp.servers; older configs use mcp directly.
 		// A flat server named "servers" still has a command or URL of its own.
@@ -221,24 +231,24 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 			typeof servers.url !== "string"
 				? servers
 				: config.mcp;
-		for (const name in serverConfigs) {
+		each(forInKeys(serverConfigs), name => {
 			const raw = serverConfigs[name];
 			if (!isRecord(raw)) {
 				warnings.push(`Invalid MCP config for "${name}" in ${configPath}`);
-				continue;
+				return;
 			}
 			const previous = mergedByName.get(name);
 			mergedByName.set(name, previous ? mergeConfigRecords(previous, raw) : raw);
 			sourceByName.set(name, configPath);
-		}
-	}
+		});
+	});
 
 	const items: MCPServer[] = [];
-	for (const [name, config] of mergedByName) {
+	each(mergedByName, ([name, config]) => {
 		const serverConfig = config as OpenCodeMCPConfig;
 		const configPath = sourceByName.get(name)!;
 		items.push(buildMCPServer(name, serverConfig, configPath));
-	}
+	});
 
 	return { items, warnings };
 }
@@ -246,11 +256,11 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 /** Deep-merge two OpenCode config records; `override` wins, nested records recurse. */
 function mergeConfigRecords(base: Record<string, unknown>, override: Record<string, unknown>): Record<string, unknown> {
 	const result: Record<string, unknown> = { ...base };
-	for (const key in override) {
+	each(forInKeys(override), key => {
 		const value = override[key];
 		const existing = result[key];
 		result[key] = isRecord(existing) && isRecord(value) ? mergeConfigRecords(existing, value) : value;
-	}
+	});
 	return result;
 }
 

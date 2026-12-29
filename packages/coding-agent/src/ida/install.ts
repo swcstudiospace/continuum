@@ -9,6 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { $env, logger } from "@oh-my-pi/pi-utils";
 import { cfgIdaInstallDir } from "./settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const IDALIB =
 	process.platform === "darwin" ? "libidalib.dylib" : process.platform === "win32" ? "idalib.dll" : "libidalib.so";
@@ -26,7 +27,7 @@ function configuredInstallDirs(): string[] {
 			: path.join(os.homedir(), ".idapro"),
 	);
 	const dirs: string[] = [];
-	for (const userDir of userDirs) {
+	each(userDirs, userDir => {
 		try {
 			const config: { Paths?: { "ida-install-dir"?: unknown } } = JSON.parse(
 				fs.readFileSync(path.join(userDir, "ida-config.json"), "utf8"),
@@ -36,7 +37,7 @@ function configuredInstallDirs(): string[] {
 		} catch {
 			// Missing or malformed config: idalib ignores it too.
 		}
-	}
+	});
 	return dirs;
 }
 

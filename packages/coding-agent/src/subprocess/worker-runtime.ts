@@ -10,6 +10,7 @@ import {
 	runAsBun,
 } from "@oh-my-pi/pi-utils";
 import type { ProgressInfo } from "./transformers-types";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Child-side scaffolding shared by the ONNX inference worker bodies
@@ -178,13 +179,13 @@ function shouldInstallOnnxRuntimeCudaProviders(device: string | undefined): bool
 
 async function missingOnnxRuntimeCudaProviderFiles(binDir: string): Promise<string[]> {
 	const missing: string[] = [];
-	for (const file of ONNX_RUNTIME_CUDA_PROVIDER_FILES) {
+	await eachAsync(ONNX_RUNTIME_CUDA_PROVIDER_FILES, async file => {
 		try {
 			await fsp.access(path.join(binDir, file));
 		} catch {
 			missing.push(file);
 		}
-	}
+	});
 	return missing;
 }
 

@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { getAgentDir } from "@oh-my-pi/pi-utils";
 import { assertBunCanImport } from "../extensibility/module-path";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface CustomShareResult {
 	/** URL to display/open (optional - script may handle everything itself) */
@@ -31,11 +32,14 @@ const SHARE_SCRIPT_CANDIDATES = ["share.ts", "share.js", "share.mjs"];
 export function getCustomSharePath(): string | null {
 	const agentDir = getAgentDir();
 
-	for (const candidate of SHARE_SCRIPT_CANDIDATES) {
-		const scriptPath = path.join(agentDir, candidate);
-		if (fs.existsSync(scriptPath)) {
-			return scriptPath;
-		}
+	{
+		const walked = first(SHARE_SCRIPT_CANDIDATES, (candidate): Returned<string | null> | undefined => {
+			const scriptPath = path.join(agentDir, candidate);
+			if (fs.existsSync(scriptPath)) {
+				return returning(scriptPath);
+			}
+		});
+		if (walked) return walked.value;
 	}
 
 	return null;

@@ -4,6 +4,7 @@
  * its curated voices, and the speaking-rate calibration.
  */
 import type { PinnedHubFile } from "../downloads/pinned-hub-files";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A selectable voice: a stable id (the `tts.localVoice` value) plus a display label. */
 export interface TtsLocalVoiceSpec {
@@ -259,11 +260,25 @@ export function ttsDurationDelta(spec: TtsLocalModelSpec, speed: number): number
 	if (!first || !last) return 0;
 	if (speed <= first[0]) return first[1];
 	if (speed >= last[0]) return last[1];
-	for (let i = 1; i < curve.length; i++) {
-		const [hiSpeed, hiDelta] = curve[i]!;
-		if (speed > hiSpeed) continue;
-		const [loSpeed, loDelta] = curve[i - 1]!;
-		return loDelta + ((speed - loSpeed) / (hiSpeed - loSpeed)) * (hiDelta - loDelta);
+	{
+		let cursor = 1;
+		const spin = (i: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(i < curve.length)) return BREAK;
+			const [hiSpeed, hiDelta] = curve[i]!;
+			if (speed > hiSpeed) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const [loSpeed, loDelta] = curve[i - 1]!;
+			return returning(loDelta + ((speed - loSpeed) / (hiSpeed - loSpeed)) * (hiDelta - loDelta));
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return last[1];
 }

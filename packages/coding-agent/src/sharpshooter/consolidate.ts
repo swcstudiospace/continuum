@@ -31,6 +31,7 @@ import {
 } from "./types";
 
 import { cfgSharpshooterIntervalMinutes } from "./settings";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROJECT_DOC_TOKEN_LIMIT = 6000;
 
@@ -310,12 +311,12 @@ async function readCurrentMemoryFiles(agentDir: string, cwd: string): Promise<Re
 
 async function readProjectDocs(cwd: string): Promise<string> {
 	const blocks: string[] = [];
-	for (const name of ["AGENTS.md", "CLAUDE.md"]) {
+	await eachAsync(["AGENTS.md", "CLAUDE.md"], async name => {
 		const content = await Bun.file(path.join(cwd, name))
 			.text()
 			.catch(() => "");
 		if (content.trim()) blocks.push(`--- ${name} ---\n${content.trim()}`);
-	}
+	});
 	return truncateApproxTokens(blocks.join("\n\n"), PROJECT_DOC_TOKEN_LIMIT);
 }
 
@@ -338,7 +339,7 @@ function parseReplacementFiles(
 
 	const seen = new Set<SharpshooterMemoryFile>();
 	const files: ReplacementFile[] = [];
-	for (const item of args.files) {
+	each(args.files, item => {
 		if (!item || typeof item !== "object" || !("name" in item) || !("content" in item)) {
 			throw new Error("replace_memory_files contains an invalid file entry");
 		}
@@ -351,14 +352,25 @@ function parseReplacementFiles(
 		seen.add(name);
 		const redacted = redactSecrets(rawContent);
 		let lines = redacted.length > 0 ? 1 : 0;
-		for (let index = 0; index + 1 < redacted.length; index++) {
-			if (redacted.charCodeAt(index) === 10) lines += 1;
+		{
+			let cursor = 0;
+			const spin = (index: number, budget2: number): Break | undefined => {
+				if (!(index + 1 < redacted.length)) return BREAK;
+				if (redacted.charCodeAt(index) === 10) lines += 1;
+
+				if (budget2 === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget2 - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		if (lines > SHARPSHOOTER_MAX_FILE_LINES) {
 			throw new Error(`${name} exceeds the ${SHARPSHOOTER_MAX_FILE_LINES}-line limit`);
 		}
 		files.push({ name, content: redacted });
-	}
+	});
 	const totalChars = files.reduce((sum, file) => sum + file.content.trim().length, 0);
 	if (totalChars === 0 && SHARPSHOOTER_MEMORY_FILES.some(name => currentFiles[name].trim().length > 0)) {
 		throw new Error("replace_memory_files returned all-empty content; refusing to wipe memory files");
@@ -377,7 +389,9 @@ async function applyReplacementFiles(bankDir: string, files: readonly Replacemen
 	}));
 	try {
 		await Promise.all(staged.map(file => Bun.write(file.tempPath, file.content)));
-		for (const file of staged) await fs.rename(file.tempPath, path.join(bankDir, file.name));
+		await eachAsync(staged, async file => {
+			await fs.rename(file.tempPath, path.join(bankDir, file.name));
+		});
 	} finally {
 		await Promise.all(staged.map(file => fs.rm(file.tempPath, { force: true }).catch(() => {})));
 	}

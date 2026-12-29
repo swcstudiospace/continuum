@@ -26,6 +26,7 @@ import {
 	loadFilesFromDir,
 	scanSkillsFromDir,
 } from "./helpers";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "claude";
 const DISPLAY_NAME = "Claude Code";
@@ -46,29 +47,55 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 	const contents = await Promise.all(candidates.map(candidate => readFile(candidate)));
 
 	// The first file that declares servers wins.
-	for (let i = 0; i < candidates.length; i++) {
-		const content = contents[i];
-		if (!content) continue;
-		const json = tryParseJson<{ mcpServers?: Record<string, unknown> }>(content);
-		if (!json?.mcpServers) continue;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<LoadResult<MCPServer>> | Break | undefined => {
+			if (!(i < candidates.length)) return BREAK;
+			const content = contents[i];
+			if (!content) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const json = tryParseJson<{ mcpServers?: Record<string, unknown> }>(content);
+			if (!json?.mcpServers) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
 
-		const mcpServers = expandEnvVarsDeep(json.mcpServers);
-		const items = Object.entries(mcpServers).map(([name, config]): MCPServer => {
-			const serverConfig = config as Record<string, unknown>;
-			return {
-				name,
-				enabled: typeof serverConfig.enabled === "boolean" ? serverConfig.enabled : undefined,
-				timeout: typeof serverConfig.timeout === "number" ? serverConfig.timeout : undefined,
-				command: serverConfig.command as string | undefined,
-				args: serverConfig.args as string[] | undefined,
-				env: serverConfig.env as Record<string, string> | undefined,
-				url: serverConfig.url as string | undefined,
-				headers: serverConfig.headers as Record<string, string> | undefined,
-				transport: serverConfig.type as "stdio" | "sse" | "http" | undefined,
-				_source: createSourceMeta(PROVIDER_ID, candidates[i], "project"),
-			};
-		});
-		if (items.length > 0) return { items, warnings: [] };
+			const mcpServers = expandEnvVarsDeep(json.mcpServers);
+			const items = Object.entries(mcpServers).map(([name, config]): MCPServer => {
+				const serverConfig = config as Record<string, unknown>;
+				return {
+					name,
+					enabled: typeof serverConfig.enabled === "boolean" ? serverConfig.enabled : undefined,
+					timeout: typeof serverConfig.timeout === "number" ? serverConfig.timeout : undefined,
+					command: serverConfig.command as string | undefined,
+					args: serverConfig.args as string[] | undefined,
+					env: serverConfig.env as Record<string, string> | undefined,
+					url: serverConfig.url as string | undefined,
+					headers: serverConfig.headers as Record<string, string> | undefined,
+					transport: serverConfig.type as "stdio" | "sse" | "http" | undefined,
+					_source: createSourceMeta(PROVIDER_ID, candidates[i], "project"),
+				};
+			});
+			if (items.length > 0) return returning({ items, warnings: [] });
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 
 	return { items: [], warnings: [] };
@@ -110,14 +137,14 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 
 	const items: Skill[] = [];
 	const warnings: string[] = [];
-	for (const projectResult of await Promise.allSettled(projectScans)) {
+	each(await Promise.allSettled(projectScans), projectResult => {
 		if (projectResult.status === "fulfilled") {
 			items.push(...projectResult.value.items);
 			warnings.push(...(projectResult.value.warnings ?? []));
 		} else if (!isMissingDirectoryError(projectResult.reason)) {
 			warnings.push(`Failed to scan Claude project skills: ${String(projectResult.reason)}`);
 		}
-	}
+	});
 
 	return { items, warnings };
 }
@@ -147,16 +174,16 @@ function addClaudeCommandNamespaceAliases(commands: SlashCommand[], commandsDir:
 	const nestedCommands: SlashCommand[] = [];
 	const aliases: SlashCommand[] = [];
 
-	for (const command of commands) {
+	each(commands, command => {
 		const relativeName = getClaudeRelativeCommandName(commandsDir, command.path);
 		if (!/[\\/]/.test(relativeName)) {
 			rootCommands.push(command);
-			continue;
+			return;
 		}
 
 		nestedCommands.push(command);
 		aliases.push({ ...command, name: relativeName.replace(/[\\/]+/g, ":") });
-	}
+	});
 
 	return nestedCommands.length === 0 ? commands : [...rootCommands, ...nestedCommands, ...aliases];
 }

@@ -8,6 +8,7 @@ import type { FetchImpl } from "@oh-my-pi/pi-ai";
 import { isRecord, logger, readSseEvents } from "@oh-my-pi/pi-utils";
 import { redactUrlForLog } from "../utils/redact-url";
 import type { JsonRpcResponse } from "./types";
+import { type Break, type Returned, BREAK, first, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Hard ceiling on a single MCP HTTP request when the caller provides no signal. */
 const MCP_DEFAULT_TIMEOUT_MS = 60_000;
@@ -85,9 +86,12 @@ export async function readMcpJsonRpcResponse(
 	};
 	const selectResponse = (payload: unknown): JsonRpcResponse | null => {
 		if (!Array.isArray(payload)) return selectMessage(payload);
-		for (const message of payload) {
-			const matched = selectMessage(message);
-			if (matched) return matched;
+		{
+			const walked = first(payload, (message): Returned<JsonRpcResponse | null> | undefined => {
+				const matched = selectMessage(message);
+				if (matched) return returning(matched);
+			});
+			if (walked) return walked.value;
 		}
 		return null;
 	};
@@ -95,15 +99,21 @@ export async function readMcpJsonRpcResponse(
 	signal?.throwIfAborted();
 	if (response.headers.get("Content-Type")?.toLowerCase().includes("text/event-stream")) {
 		if (!response.body) throw new Error("MCP SSE response did not include a body");
-		for await (const event of readSseEvents(response.body, signal)) {
-			if (event.data === "") continue;
-			if (event.data === "[DONE]") break;
-			const payload: unknown = JSON.parse(event.data);
-			const matched = selectResponse(payload);
-			if (matched) {
-				signal?.throwIfAborted();
-				return matched;
-			}
+		{
+			const walked1 = await forAwait(
+				readSseEvents(response.body, signal),
+				async (event): Promise<Returned<JsonRpcResponse> | Break | undefined> => {
+					if (event.data === "") return;
+					if (event.data === "[DONE]") return BREAK;
+					const payload: unknown = JSON.parse(event.data);
+					const matched = selectResponse(payload);
+					if (matched) {
+						signal?.throwIfAborted();
+						return returning(matched);
+					}
+				},
+			);
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	} else {
 		const payload: unknown = await response.json();

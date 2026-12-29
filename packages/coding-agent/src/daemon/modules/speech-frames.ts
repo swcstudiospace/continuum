@@ -13,6 +13,18 @@
  */
 import { startParentWatchdog } from "../../subprocess/parent-watchdog";
 import type { WorkerSpawnCommand } from "../../subprocess/worker-client";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export const FRAME_JSON = 0;
 export const FRAME_PCM = 1;
@@ -86,12 +98,15 @@ export function encodeFrame(header: object, payload?: Uint8Array): Uint8Array {
 /** Encode a protocol message; its (single) `Float32Array` field travels as the PCM payload. */
 export function encodeMessage(message: object): Uint8Array {
 	const fields = message as Record<string, unknown>;
-	for (const field in fields) {
-		const value = fields[field];
-		if (!(value instanceof Float32Array)) continue;
-		const header: Record<string, unknown> = { ...fields, [PCM_FIELD]: field };
-		delete header[field];
-		return encodeFrame(header, samplesToLittleEndian(value));
+	{
+		const walked = first(forInKeys(fields), (field): Returned<Uint8Array> | undefined => {
+			const value = fields[field];
+			if (!(value instanceof Float32Array)) return;
+			const header: Record<string, unknown> = { ...fields, [PCM_FIELD]: field };
+			delete header[field];
+			return returning(encodeFrame(header, samplesToLittleEndian(value)));
+		});
+		if (walked) return walked.value;
 	}
 	return encodeFrame(message);
 }
@@ -110,7 +125,19 @@ function samplesToLittleEndian(samples: Float32Array): Uint8Array {
 	if (HOST_LITTLE_ENDIAN) return new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
 	const bytes = new Uint8Array(samples.byteLength);
 	const view = new DataView(bytes.buffer);
-	for (let i = 0; i < samples.length; i++) view.setFloat32(i * 4, samples[i]!, true);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < samples.length)) return BREAK;
+			view.setFloat32(i * 4, samples[i]!, true);
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
 	return bytes;
 }
 
@@ -123,7 +150,16 @@ function samplesFromLittleEndian(bytes: Uint8Array): Float32Array {
 	}
 	const samples = new Float32Array(count);
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-	for (let i = 0; i < count; i++) samples[i] = view.getFloat32(i * 4, true);
+	{
+		let i = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < count)) return BREAK;
+			samples[i] = view.getFloat32(i * 4, true);
+			i++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return samples;
 }
 
@@ -137,15 +173,21 @@ export class FrameDecoder {
 		this.#append(chunk);
 		let offset = 0;
 		const view = new DataView(this.#buffer.buffer, this.#buffer.byteOffset, this.#length);
-		while (this.#length - offset >= 4) {
-			const size = view.getUint32(offset, true);
-			if (size < 1) throw new Error("speech frame: empty frame");
-			if (size > MAX_FRAME_BYTES) throw new Error(`speech frame: ${size} bytes exceeds the frame limit`);
-			if (this.#length - offset - 4 < size) break;
-			const type = this.#buffer[offset + 4];
-			const body = this.#buffer.subarray(offset + FRAME_PREFIX_BYTES, offset + 4 + size);
-			offset += 4 + size;
-			onFrame(parseBody(type, body));
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(this.#length - offset >= 4)) return BREAK;
+				const size = view.getUint32(offset, true);
+				if (size < 1) throw new Error("speech frame: empty frame");
+				if (size > MAX_FRAME_BYTES) throw new Error(`speech frame: ${size} bytes exceeds the frame limit`);
+				if (this.#length - offset - 4 < size) return BREAK;
+				const type = this.#buffer[offset + 4];
+				const body = this.#buffer.subarray(offset + FRAME_PREFIX_BYTES, offset + 4 + size);
+				offset += 4 + size;
+				onFrame(parseBody(type, body));
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		if (offset > 0) {
 			this.#buffer.copyWithin(0, offset, this.#length);
@@ -233,24 +275,35 @@ export class FrameWriter {
 	}
 
 	async #pump(): Promise<void> {
-		while (this.#blocked && !this.#closed) {
+		await unfoldAsync(async () => {
+			// `close` already released the waiters.
+			if (this.#closed) return BREAK;
 			try {
 				await this.#sink.drained();
 			} catch {
 				this.close();
-				return;
+				return BREAK;
 			}
-			if (this.#closed) return;
+			if (this.#closed) return BREAK;
 			this.#blocked = false;
-			while (this.#queue.length > 0) {
-				const frame = this.#queue.shift()!;
-				if (!this.#sink.send(frame)) {
-					this.#blocked = true;
-					break;
-				}
+			{
+				const spin4 = (budget4: number): Break | undefined => {
+					if (!(this.#queue.length > 0)) return BREAK;
+					const frame = this.#queue.shift()!;
+					if (!this.#sink.send(frame)) {
+						this.#blocked = true;
+						return BREAK;
+					}
+
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				};
+				unfold(() => spin4(64));
 			}
-		}
-		this.#release();
+			if (this.#blocked) return;
+			// In the turn that unblocked: a later write may block again and start the next pump.
+			this.#release();
+			return BREAK;
+		});
 	}
 
 	#release(): void {
@@ -351,12 +404,14 @@ export async function runFramedStdioWorker<In, Out extends { type: string }>(
 
 	const decoder = new FrameDecoder();
 	try {
-		for await (const chunk of Bun.stdin.stream()) {
+		await forAwait(Bun.stdin.stream(), async chunk => {
 			decoder.push(chunk, frame => {
 				const message = decodeMessage<In>(frame);
-				for (const handler of handlers) handler(message);
+				each(handlers, handler => {
+					handler(message);
+				});
 			});
-		}
+		});
 	} finally {
 		process.kill(process.pid, "SIGKILL");
 	}

@@ -1,4 +1,5 @@
 import type { MCPPromptArgument } from "./types";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const ARGUMENT_NAME_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
@@ -23,7 +24,7 @@ export function mapPromptArguments(
 	const declaredNames = new Set(slots);
 	const named: Record<string, string> = Object.create(null);
 	const positional: string[] = [];
-	for (const token of tokens) {
+	each(tokens, token => {
 		const eqIdx = token.indexOf("=");
 		const key = eqIdx > 0 ? token.slice(0, eqIdx) : undefined;
 		if (key !== undefined && (declaredNames.has(key) || ARGUMENT_NAME_RE.test(key))) {
@@ -31,19 +32,25 @@ export function mapPromptArguments(
 		} else if (token) {
 			positional.push(token);
 		}
-	}
+	});
 
 	let slot = 0;
-	for (const value of positional) {
+	first(positional, value => {
 		let name = slots[slot];
-		while (name !== undefined && Object.hasOwn(named, name)) {
-			slot += 1;
-			name = slots[slot];
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(name !== undefined && Object.hasOwn(named, name))) return BREAK;
+				slot += 1;
+				name = slots[slot];
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
-		if (name === undefined) break;
+		if (name === undefined) return BREAK;
 		named[name] = value;
 		slot += 1;
-	}
+	});
 	return { ...named };
 }
 

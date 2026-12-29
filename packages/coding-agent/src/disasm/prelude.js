@@ -10,9 +10,8 @@
 	const options = (value, allowed) => {
 		if (!value || typeof value !== "object" || Array.isArray(value))
 			throw new TypeError("dsm options must be an object");
-		for (const key of Object.keys(value)) {
-			if (!allowed.includes(key)) throw new TypeError(`Unknown dsm option: ${key}`);
-		}
+		const unknown = Object.keys(value).find(key => !allowed.includes(key));
+		if (unknown !== undefined) throw new TypeError(`Unknown dsm option: ${unknown}`);
 		return value;
 	};
 	class Database {

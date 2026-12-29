@@ -9,6 +9,7 @@ import { Database } from "bun:sqlite";
 import { formatDuration, formatPercent, getPerfDir, isRecord } from "@oh-my-pi/pi-utils";
 import { aggregatePerfDir, perfDbPath } from "./aggregate";
 import { OTHER_STACK } from "./protocol";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Default and largest report span, in days (the store keeps 30). */
 export const PERF_REPORT_DAYS = 7;
@@ -179,13 +180,20 @@ function queryReport(db: Database, days: number, now: number): PerfReport | unde
 	}));
 	let totalMs = 0;
 	let freezes = 0;
-	for (const ms of durations) {
+	each(durations, ms => {
 		totalMs += ms;
 		if (ms >= FREEZE_MS) freezes++;
 		let bucket = 0;
-		while (bucket + 1 < buckets.length && ms >= buckets[bucket + 1]!.minMs) bucket++;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(bucket + 1 < buckets.length && ms >= buckets[bucket + 1]!.minMs)) return BREAK;
+				bucket++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		buckets[bucket]!.count++;
-	}
+	});
 	const main = threads.find(row => row.thread === "main");
 	return {
 		days,
@@ -266,14 +274,14 @@ function summarizeStacks(rows: Iterable<StackTime>): StackSummary {
 	const seen = new Set<FrameTime>();
 	const chain: FrameTime[] = [];
 	const tokens: string[] = [];
-	for (const { thread, stack, us } of rows) {
+	each(rows, ({ thread, stack, us }) => {
 		const ms = us / 1e3;
-		if (ms <= 0) continue;
+		if (ms <= 0) return;
 		chain.length = 0;
 		let own: FrameTime | undefined;
 		let dep: FrameTime | undefined;
-		for (const frame of stack.split(";")) {
-			if (!frame || frame === "…") continue;
+		each(stack.split(";"), frame => {
+			if (!frame || frame === "…") return;
 			const key = `${thread}\0${frame}`;
 			let stat = functions.get(key);
 			if (!stat) {
@@ -283,9 +291,9 @@ function summarizeStacks(rows: Iterable<StackTime>): StackSummary {
 			chain.push(stat);
 			if (stat.info.tier === "own") own = stat;
 			else if (stat.info.tier === "dep") dep = stat;
-		}
+		});
 		const leaf = chain.at(-1);
-		if (!leaf) continue;
+		if (!leaf) return;
 		const owner = own ?? dep ?? leaf;
 		owner.ownMs += ms;
 		const via = leaf.info.tier === "dep" ? leaf.info.file.slice("node_modules/".length) : leaf.info.token;
@@ -297,45 +305,45 @@ function summarizeStacks(rows: Iterable<StackTime>): StackSummary {
 		seen.clear();
 		tokens.length = 0;
 		let previous: FrameTime | undefined;
-		for (const stat of chain) {
+		each(chain, stat => {
 			// A recursive call still accounts for just one sample of inclusive time.
 			if (!seen.has(stat)) {
 				seen.add(stat);
 				stat.totalMs += ms;
 			}
-			if (own && stat.info.tier !== "own") continue;
+			if (own && stat.info.tier !== "own") return;
 			if (stat !== previous) tokens.push(stat.info.token);
 			previous = stat;
-		}
+		});
 		let path = compressedPath(tokens);
 		if (own && own !== leaf) path += ` → ${via}`;
 		const key = `${thread}\0${path}`;
 		const pathRow = paths.get(key);
 		if (pathRow) pathRow.ms += ms;
 		else paths.set(key, { thread, path, ms });
-	}
+	});
 
 	const ranked = Array.from(functions.values()).sort((a, b) => b.ownMs - a.ownMs);
 	const files = new Map<string, PerfFileStats>();
-	for (const stat of ranked) {
-		if (!stat.ownMs) break;
+	firstKernel(ranked, stat => {
+		if (!stat.ownMs) return BREAK;
 		const file = stat.info.file;
 		const key = `${stat.thread}\0${file}`;
 		const entry = files.get(key);
 		if (entry) entry.ownMs += stat.ownMs;
 		else files.set(key, { file, thread: stat.thread, ownMs: stat.ownMs, topFrame: stat.frame });
-	}
+	});
 	const eaters = ranked.slice(0, TOP_EATERS).filter(row => row.ownMs >= 1);
-	for (const eater of eaters) {
-		if (!eater.leaves) continue;
+	each(eaters, eater => {
+		if (!eater.leaves) return;
 		let max = 0;
-		for (const [label, ms] of eater.leaves) {
+		each(eater.leaves, ([label, ms]) => {
 			if (ms > max && ms >= eater.ownMs * MIN_VIA_SHARE) {
 				eater.via = label;
 				max = ms;
 			}
-		}
-	}
+		});
+	});
 	return {
 		eaters,
 		byTotal: ranked
@@ -400,46 +408,46 @@ export function renderPerfReportMarkdown(report: PerfReport | undefined, enabled
 	if (!report) return emptyPerfReportText(enabled);
 	const lines = [`**CPU sampling** · ${perfSummaryLine(report)}`, "", "### Threads", ""];
 	lines.push("| Thread | Windows | Sampled | Busy |", "|---|---:|---:|---:|");
-	for (const thread of report.threads) {
+	each(report.threads, thread => {
 		lines.push(
 			`| ${thread.thread} | ${thread.windows} | ${formatDuration(thread.sampledMs)} | ${formatPercent(busyShare(thread))} |`,
 		);
-	}
+	});
 	lines.push("", "### Top CPU eaters (attributed)", "");
 	if (report.eaters.length === 0) lines.push("_No CPU time recorded._");
 	else {
 		lines.push("| Callsite | Via | Thread | Own | Total | Share |", "|---|---|---|---:|---:|---:|");
-		for (const eater of report.eaters) {
+		each(report.eaters, eater => {
 			lines.push(
 				`| ${eater.frame.replaceAll("|", "\\|")} | ${(eater.via ?? "—").replaceAll("|", "\\|")} | ${eater.thread} | ${formatDuration(eater.ownMs)} | ${formatDuration(eater.totalMs)} | ${formatPercent(threadBusyShare(report, eater.thread, eater.ownMs))} |`,
 			);
-		}
+		});
 	}
 	if (report.files.length > 0) {
 		lines.push("", "### By file", "", "| File | Thread | Own | Share |", "|---|---|---:|---:|");
-		for (const file of report.files) {
+		each(report.files, file => {
 			lines.push(
 				`| ${file.file.replaceAll("|", "\\|")} | ${file.thread} | ${formatDuration(file.ownMs)} | ${formatPercent(threadBusyShare(report, file.thread, file.ownMs))} |`,
 			);
-		}
+		});
 	}
 	if (report.hotPaths.length > 0) {
 		lines.push("", "### Hot paths", "", "| Path | Thread | Time | Share |", "|---|---|---:|---:|");
-		for (const hotPath of report.hotPaths) {
+		each(report.hotPaths, hotPath => {
 			lines.push(
 				`| ${hotPath.path.replaceAll("|", "\\|")} | ${hotPath.thread} | ${formatDuration(hotPath.ms)} | ${formatPercent(threadBusyShare(report, hotPath.thread, hotPath.ms))} |`,
 			);
-		}
+		});
 	}
 	lines.push("", "### Worst stalls", "");
 	if (report.stalls.worst.length === 0) lines.push("_No stalls recorded._");
 	else {
 		lines.push("| When | Thread | Duration | Cause |", "|---|---|---:|---|");
-		for (const stall of report.stalls.worst) {
+		each(report.stalls.worst, stall => {
 			lines.push(
 				`| ${stallTime(stall.at)} | ${stall.thread} | ${formatDuration(stall.ms)} | ${stall.cause.replaceAll("|", "\\|")} |`,
 			);
-		}
+		});
 		lines.push("", `Stall durations: ${report.stalls.buckets.map(b => `${b.label} ${b.count}`).join(" · ")}`);
 	}
 	return lines.join("\n");

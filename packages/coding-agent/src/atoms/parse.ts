@@ -3,6 +3,7 @@ import { mentionedPrelude } from "../eval/mentionable-preludes";
 import { allowsSkillTokens, isLocalExecutionDraft, SKILL_TOKEN_RE } from "../extensibility/skill-tokens";
 import { MODEL_MENTION_RE, resolveModelMentionToken, trimTokenPunctuation } from "../session/model-mention-syntax";
 import { splitCardTitle } from "../utils/title-card";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type SecretAtom = Extract<RichTextAtom, { type: "secret" }>;
 type ModelAtom = Extract<RichTextAtom, { type: "model" }>;
@@ -127,13 +128,13 @@ export function mentionAtomRanges(
 ): RichTextAtomRange[] {
 	const ranges: RichTextAtomRange[] = [];
 	if (!text.includes("://") || isLocalExecutionDraft(text)) return ranges;
-	for (const match of text.matchAll(MENTION_URL_RE)) {
+	each(text.matchAll(MENTION_URL_RE), match => {
 		const url = trimTokenPunctuation(match[2]!);
 		const atom = resolve ? resolve(url) : mentionAtom(url, host);
-		if (!atom) continue;
+		if (!atom) return;
 		const from = match.index + match[1]!.length;
 		ranges.push({ from, to: from + url.length, matchEnd: match.index + match[0].length, atom });
-	}
+	});
 	return ranges;
 }
 
@@ -144,29 +145,31 @@ export function typedRichTextRanges(text: string, options: ParseTypedRichTextOpt
 		ranges.push({ from: match.index + match[1]!.length, to: matchEnd - suffix.length, matchEnd, atom });
 	};
 	if (options.resolveSecret && text.includes("@s:")) {
-		for (const match of text.matchAll(SECRET_MENTION_SCAN)) {
+		each(text.matchAll(SECRET_MENTION_SCAN), match => {
 			const id = match[2]!;
-			const result = options.resolveSecret(id);
+			const result = options.resolveSecret!(id);
 			if (result) add(match, result === true ? { type: "secret", id } : result);
-		}
+		});
 	}
 	if (options.resolveSkill && text.includes("/skill:") && allowsSkillTokens(text)) {
-		for (const match of text.matchAll(SKILL_TOKEN_SCAN)) {
+		each(text.matchAll(SKILL_TOKEN_SCAN), match => {
 			const name = match[2]!;
-			const path = options.resolveSkill(name);
+			const path = options.resolveSkill!(name);
 			if (path) add(match, { type: "skill", name, path });
-		}
+		});
 	}
 	if (options.resolveModel && text.includes("^") && !isLocalExecutionDraft(text)) {
-		for (const match of text.matchAll(MODEL_MENTION_RE)) {
-			const model = resolveModelMentionToken(match[2]!, options.resolveModel);
+		each(text.matchAll(MODEL_MENTION_RE), match => {
+			const model = resolveModelMentionToken(match[2]!, options.resolveModel!);
 			if (model) add(match, { type: "model", ...model.value }, model.suffix);
-		}
+		});
 	}
 	// Prefer the earliest complete token, including when a URL contains another trigger.
 	ranges.sort((a, b) => a.from - b.from || b.to - a.to);
 	let count = 0;
-	for (const range of ranges) if (count === 0 || range.from >= ranges[count - 1]!.to) ranges[count++] = range;
+	each(ranges, range => {
+		if (count === 0 || range.from >= ranges[count - 1]!.to) ranges[count++] = range;
+	});
 	ranges.length = count;
 	return ranges;
 }
@@ -174,12 +177,12 @@ export function typedRichTextRanges(text: string, options: ParseTypedRichTextOpt
 export function richTextFromRanges(text: string, ranges: readonly RichTextAtomRange[]): readonly RichTextPart[] {
 	const parts: RichTextPart[] = [];
 	let at = 0;
-	for (const { from, to, atom } of ranges) {
-		if (from < at) continue;
+	each(ranges, ({ from, to, atom }) => {
+		if (from < at) return;
 		if (at < from) parts.push(text.slice(at, from));
 		parts.push(atom);
 		at = to;
-	}
+	});
 	if (at < text.length) parts.push(text.slice(at));
 	return parts;
 }

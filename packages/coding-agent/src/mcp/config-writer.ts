@@ -12,6 +12,7 @@ import { invalidate as invalidateFsCache } from "../capability/fs";
 
 import { validateServerConfig } from "./config";
 import { MCP_CONFIG_SCHEMA_URL, type MCPConfigFile, type MCPServerConfig } from "./types";
+import { BREAK, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 function withSchema(config: MCPConfigFile): MCPConfigFile {
 	return {
@@ -313,17 +314,17 @@ export async function setMcpServerEnabled(options: SetMcpServerEnabledOptions): 
 	const candidatePaths = [...new Set([sourcePath, projectPath, userPath].filter(path => path !== undefined))];
 	let updatedInConfig = false;
 
-	for (const filePath of candidatePaths) {
+	await firstAsync(candidatePaths, async filePath => {
 		const config = await readMCPConfigFile(filePath);
 		const server = config.mcpServers?.[name];
-		if (server === undefined) continue;
+		if (server === undefined) return;
 		// The entry's `enabled: true` does not outrank its `platforms`; the user allowlist below does.
-		if (enabled && Array.isArray(server.platforms) && !server.platforms.includes(process.platform)) break;
+		if (enabled && Array.isArray(server.platforms) && !server.platforms.includes(process.platform)) return BREAK;
 
 		await updateMCPServer(filePath, name, { ...server, enabled });
 		updatedInConfig = true;
-		break;
-	}
+		return BREAK;
+	});
 
 	if (enabled) {
 		// Either we just wrote `enabled: true` on a writable source, or the

@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { CONFIG_DIR_NAME, getAgentDir, getProjectDir, isProjectTrusted } from "@oh-my-pi/pi-utils";
 import { expandTilde } from "./tools/path-utils";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export * from "./config/config-file";
 
@@ -21,11 +22,20 @@ export * from "./config/config-file";
  */
 export function walkUpForPackageDir(startDir: string): string | undefined {
 	let dir = startDir;
-	while (dir !== path.dirname(dir)) {
-		if (fs.existsSync(path.join(dir, "package.json"))) {
-			return dir;
+	{
+		const spin = (budget: number): Returned<string | undefined> | Break | undefined => {
+			if (!(dir !== path.dirname(dir))) return BREAK;
+			if (fs.existsSync(path.join(dir, "package.json"))) {
+				return returning(dir);
+			}
+			dir = path.dirname(dir);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		dir = path.dirname(dir);
 	}
 	return undefined;
 }
@@ -141,11 +151,14 @@ export function getConfigDirPaths(subpath: string, options: GetConfigDirsOptions
 export function findConfigFile(subpath: string, options: GetConfigDirsOptions = {}): string | undefined {
 	const dirs = getConfigDirs("", { ...options, existingOnly: false });
 
-	for (const { path: base } of dirs) {
-		const filePath = path.join(base, subpath);
-		if (fs.existsSync(filePath)) {
-			return filePath;
-		}
+	{
+		const walked1 = first(dirs, ({ path: base }): Returned<string | undefined> | undefined => {
+			const filePath = path.join(base, subpath);
+			if (fs.existsSync(filePath)) {
+				return returning(filePath);
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 
 	return undefined;
@@ -162,13 +175,18 @@ export function findConfigFile(subpath: string, options: GetConfigDirsOptions = 
 export function findAllNearestProjectConfigDirs(subpath: string, cwd: string = getProjectDir()): ConfigDirEntry[] {
 	if (!isProjectTrusted()) return [];
 	let currentDir = cwd;
-	while (true) {
-		const candidate = path.join(currentDir, CONFIG_DIR_NAME, subpath);
-		try {
-			if (fs.statSync(candidate).isDirectory()) return [{ path: candidate, level: "project" }];
-		} catch {}
-		const parentDir = path.dirname(currentDir);
-		if (parentDir === currentDir) return [];
-		currentDir = parentDir;
+	{
+		const spin2 = (budget2: number): Returned<ConfigDirEntry[]> | undefined => {
+			const candidate = path.join(currentDir, CONFIG_DIR_NAME, subpath);
+			try {
+				if (fs.statSync(candidate).isDirectory()) return returning([{ path: candidate, level: "project" }]);
+			} catch {}
+			const parentDir = path.dirname(currentDir);
+			if (parentDir === currentDir) return returning([]);
+			currentDir = parentDir;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		return unfold(() => spin2(64)).value;
 	}
 }

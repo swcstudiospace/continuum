@@ -23,6 +23,7 @@ import {
 	type McpStdioSpec,
 	type McpUpstreamExit,
 } from "./contract";
+import { type Returned, each, first, firstAsync, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Inputs that decide how a stdio server's command is launched. */
 export interface ResolveStdioSpawnOptions {
@@ -42,8 +43,11 @@ function getCaseInsensitiveEnv(env: Record<string, string | undefined>, name: st
 	const direct = env[name];
 	if (direct !== undefined) return direct;
 	const normalized = name.toLowerCase();
-	for (const key in env) {
-		if (key.toLowerCase() === normalized) return env[key];
+	{
+		const walked = first(forInKeys(env), (key): Returned<string | undefined> | undefined => {
+			if (key.toLowerCase() === normalized) return returning(env[key]);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -52,11 +56,11 @@ function getWindowsPathExt(env: Record<string, string | undefined>): string[] {
 	const raw = getCaseInsensitiveEnv(env, "PATHEXT");
 	if (!raw) return DEFAULT_WINDOWS_PATHEXT;
 	const extensions: string[] = [];
-	for (const part of raw.split(";")) {
+	each(raw.split(";"), part => {
 		const trimmed = part.trim();
-		if (!trimmed) continue;
+		if (!trimmed) return;
 		extensions.push(trimmed.startsWith(".") ? trimmed : `.${trimmed}`);
-	}
+	});
 	return extensions.length > 0 ? extensions : DEFAULT_WINDOWS_PATHEXT;
 }
 
@@ -90,10 +94,16 @@ async function resolveWindowsCommandPath(
 	const candidates = hasExt ? [command] : extensions.map(ext => `${command}${ext}`);
 
 	if (hasPathSegment(command)) {
-		for (const candidate of candidates) {
-			signal?.throwIfAborted();
-			const resolved = path.isAbsolute(candidate) ? candidate : path.resolve(cwd, candidate);
-			if (await fileExists(resolved)) return resolved;
+		{
+			const walked1 = await firstAsync(
+				candidates,
+				async (candidate): Promise<Returned<string | null> | undefined> => {
+					signal?.throwIfAborted();
+					const resolved = path.isAbsolute(candidate) ? candidate : path.resolve(cwd, candidate);
+					if (await fileExists(resolved)) return returning(resolved);
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return hasExt ? command : null;
 	}
@@ -104,16 +114,25 @@ async function resolveWindowsCommandPath(
 	const searchDirs = [cwd];
 	const pathValue = getCaseInsensitiveEnv(env, "PATH");
 	if (pathValue) {
-		for (const dir of pathValue.split(";")) {
+		each(pathValue.split(";"), dir => {
 			if (dir) searchDirs.push(dir);
-		}
+		});
 	}
-	for (const dir of searchDirs) {
-		for (const candidate of candidates) {
-			signal?.throwIfAborted();
-			const resolved = path.join(dir, candidate);
-			if (await fileExists(resolved)) return resolved;
-		}
+	{
+		const walked3 = await firstAsync(searchDirs, async (dir): Promise<Returned<string | null> | undefined> => {
+			{
+				const walked2 = await firstAsync(
+					candidates,
+					async (candidate): Promise<Returned<string | null> | undefined> => {
+						signal?.throwIfAborted();
+						const resolved = path.join(dir, candidate);
+						if (await fileExists(resolved)) return returning(resolved);
+					},
+				);
+				if (walked2) return walked2;
+			}
+		});
+		if (walked3) return walked3.value;
 	}
 	return hasExt ? command : null;
 }
@@ -200,11 +219,11 @@ export async function resolveStdioSpawnCommand(
 	const npmShimCommand = await resolveWindowsNpmShimCommand(resolved, args, options.cwd);
 	if (npmShimCommand) return npmShimCommand;
 	if (isWindowsBatchCommand(resolved)) {
-		for (const token of [resolved, ...args]) {
+		each([resolved, ...args], token => {
 			if (/[\0\r\n]/.test(token)) {
 				throw new Error("Windows batch MCP command and arguments cannot contain NUL, CR, or LF characters");
 			}
-		}
+		});
 	}
 	return [resolved, ...args];
 }
@@ -397,7 +416,9 @@ export class StdioUpstream implements MCPTransport {
 			this.#stderr = joined.subarray(Math.max(0, joined.length - MCP_STDERR_TAIL_BYTES));
 		});
 		child.onStdout(chunk => {
-			for (const line of this.#decoder.push(chunk)) this.#onLine(line);
+			each(this.#decoder.push(chunk), line => {
+				this.#onLine(line);
+			});
 		});
 	}
 
@@ -411,7 +432,9 @@ export class StdioUpstream implements MCPTransport {
 			return;
 		}
 		if (Array.isArray(message)) {
-			for (const entry of message) this.#onMessage(entry);
+			each(message, entry => {
+				this.#onMessage(entry);
+			});
 		} else {
 			this.#onMessage(message);
 		}
@@ -478,7 +501,9 @@ export class StdioUpstream implements MCPTransport {
 					code: exit.exitCode ?? exit.signal,
 				});
 		// Every pending request was written to the child, so none may be replayed.
-		for (const pending of this.#pending.values()) pending.reject(error);
+		each(this.#pending.values(), pending => {
+			pending.reject(error);
+		});
 		this.#exit.resolve({ code: exit.exitCode, signal: exit.signal, stderr: this.stderrTail() });
 		const onClose = this.onClose;
 		this.onClose = undefined;
@@ -573,7 +598,9 @@ export class StdioUpstream implements MCPTransport {
 				message: "Transport closed",
 				retryable: false,
 			});
-			for (const pending of this.#pending.values()) pending.reject(error);
+			each(this.#pending.values(), pending => {
+				pending.reject(error);
+			});
 			child.closeInput();
 		}
 		const terminate = setTimeout(() => child.kill(), SHUTDOWN_STEP_MS);

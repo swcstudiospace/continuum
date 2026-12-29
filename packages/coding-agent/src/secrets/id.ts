@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const SECRET_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
@@ -18,10 +19,16 @@ export function normalizeSecretId(raw: string): string | undefined {
 
 /** Allocate an opaque ID so session-only values need not have user-visible names. */
 export function generateEphemeralSecretId(existing?: ReadonlySet<string>): string {
-	let id: string;
-	do {
-		const suffix = randomBytes(5).readUIntBE(0, 5).toString(36).slice(-6).padStart(6, "0");
-		id = `e-${suffix}`;
-	} while (existing?.has(id));
+	let id!: string;
+	{
+		const spin = (budget: number): Break | undefined => {
+			const suffix = randomBytes(5).readUIntBE(0, 5).toString(36).slice(-6).padStart(6, "0");
+			id = `e-${suffix}`;
+
+			if (!existing?.has(id)) return BREAK;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return id;
 }

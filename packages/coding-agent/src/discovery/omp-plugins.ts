@@ -43,6 +43,7 @@ import {
 } from "./helpers";
 import { listOmpExtensionRoots, type OmpExtensionRoot } from "./omp-extension-roots";
 import { resolvePluginStdioPaths } from "./substitute-plugin-root";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "omp-plugins";
 const DISPLAY_NAME = "OMP Extension Packages";
@@ -154,11 +155,11 @@ const HOOK_TYPES: ReadonlyArray<"pre" | "post"> = ["pre", "post"];
 async function loadHooks(ctx: LoadContext): Promise<LoadResult<Hook>> {
 	const roots = await allowedRoots(ctx, "other");
 	const tasks: Array<{ root: OmpExtensionRoot; hookType: "pre" | "post" }> = [];
-	for (const root of roots) {
-		for (const hookType of HOOK_TYPES) {
+	each(roots, root => {
+		each(HOOK_TYPES, hookType => {
 			tasks.push({ root, hookType });
-		}
-	}
+		});
+	});
 	const results = await Promise.all(
 		tasks.map(({ root, hookType }) =>
 			loadFilesFromDir<Hook>(ctx, path.join(root.path, "hooks", hookType), PROVIDER_ID, root.level, {
@@ -204,17 +205,34 @@ async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
 				.map(e => path.join(toolsDir, e.name, "index.ts"));
 			const indexContents = await Promise.all(indexCandidates.map(p => readFile(p)));
 			const indexItems: CustomTool[] = [];
-			for (let i = 0; i < indexCandidates.length; i++) {
-				if (indexContents[i] === null) continue;
-				const indexPath = indexCandidates[i];
-				const toolName = path.basename(path.dirname(indexPath));
-				indexItems.push({
-					name: toolName,
-					path: indexPath,
-					description: `${toolName} custom tool`,
-					level: root.level,
-					_source: createSourceMeta(PROVIDER_ID, indexPath, root.level),
-				});
+			{
+				let cursor = 0;
+				const spin = (i: number, budget: number): Break | undefined => {
+					if (!(i < indexCandidates.length)) return BREAK;
+					if (indexContents[i] === null) {
+						if (budget === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin(i + 1, budget - 1);
+					}
+					const indexPath = indexCandidates[i];
+					const toolName = path.basename(path.dirname(indexPath));
+					indexItems.push({
+						name: toolName,
+						path: indexPath,
+						description: `${toolName} custom tool`,
+						level: root.level,
+						_source: createSourceMeta(PROVIDER_ID, indexPath, root.level),
+					});
+
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 
 			return { filesResult, indexItems };
@@ -223,10 +241,10 @@ async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
 
 	const items: CustomTool[] = [];
 	const warnings: string[] = [];
-	for (const { filesResult, indexItems } of perRoot) {
+	each(perRoot, ({ filesResult, indexItems }) => {
 		items.push(...filesResult.items, ...indexItems);
 		if (filesResult.warnings) warnings.push(...filesResult.warnings);
-	}
+	});
 	return { items, warnings };
 }
 
@@ -259,80 +277,109 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 	const warnings: string[] = [];
 
 	const tasks: Array<{ root: OmpExtensionRoot; mcpPath: string }> = [];
-	for (const root of roots) {
-		for (const filename of MCP_FILENAMES) {
+	each(roots, root => {
+		each(MCP_FILENAMES, filename => {
 			tasks.push({ root, mcpPath: path.join(root.path, filename) });
-		}
-	}
+		});
+	});
 	const contents = await Promise.all(tasks.map(({ mcpPath }) => readFile(mcpPath)));
 
-	for (let i = 0; i < tasks.length; i++) {
-		const raw = contents[i];
-		if (raw === null) continue;
-		const { root, mcpPath } = tasks[i];
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < tasks.length)) return BREAK;
+			const raw = contents[i];
+			if (raw === null) {
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			}
+			const { root, mcpPath } = tasks[i];
 
-		const parsed = tryParseJson<{ mcpServers?: Record<string, unknown> }>(raw);
-		if (!parsed) {
-			warnings.push(`[omp-plugins] Invalid JSON in ${mcpPath}`);
-			logger.warn(`[omp-plugins] Invalid JSON in ${mcpPath}`);
-			continue;
-		}
-		const servers = expandEnvVarsDeep(parsed.mcpServers, {
-			CLAUDE_PLUGIN_ROOT: root.path,
-			OMP_PLUGIN_ROOT: root.path,
-		});
-		if (!servers || typeof servers !== "object" || Array.isArray(servers)) continue;
-
-		for (const [serverName, serverCfg] of Object.entries(servers)) {
-			if (!serverCfg || typeof serverCfg !== "object" || Array.isArray(serverCfg)) continue;
-			const cfg = serverCfg as RawMcpServer;
-			if (typeof cfg.command !== "string" && typeof cfg.url !== "string") {
-				warnings.push(`[omp-plugins] Skipping MCP server "${serverName}" in ${mcpPath}: missing command or url`);
-				continue;
+			const parsed = tryParseJson<{ mcpServers?: Record<string, unknown> }>(raw);
+			if (!parsed) {
+				warnings.push(`[omp-plugins] Invalid JSON in ${mcpPath}`);
+				logger.warn(`[omp-plugins] Invalid JSON in ${mcpPath}`);
+				{
+					if (budget2 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
 			}
-			// Root relative command/cwd at the plugin's config directory, not the
-			// session cwd (MCP stdio spawning resolves relative values there).
-			const rooted = resolvePluginStdioPaths({ command: cfg.command, cwd: cfg.cwd }, root.path);
-			// Report a dropped value, as the native and standalone loaders do: a
-			// typo would otherwise silently revert the id encoding or re-enable
-			// the server's instructions.
-			const requestIdFormat = parseRequestIdFormat(cfg.requestIdFormat);
-			if (requestIdFormat === undefined && cfg.requestIdFormat != null) {
-				logger.warn(
-					`[omp-plugins] MCP server "${serverName}" in ${mcpPath}: invalid requestIdFormat ${JSON.stringify(cfg.requestIdFormat)}, ignoring`,
-				);
-			}
-			const instructions = typeof cfg.instructions === "boolean" ? cfg.instructions : undefined;
-			if (instructions === undefined && cfg.instructions != null) {
-				logger.warn(
-					`[omp-plugins] MCP server "${serverName}" in ${mcpPath}: invalid instructions ${JSON.stringify(cfg.instructions)}, ignoring`,
-				);
-			}
-			const platforms = parseMcpPlatforms(cfg.platforms);
-			if (platforms === undefined && cfg.platforms != null) {
-				logger.warn(
-					`[omp-plugins] MCP server "${serverName}" in ${mcpPath}: invalid platforms ${JSON.stringify(cfg.platforms)}, ignoring`,
-				);
-			}
-			items.push({
-				name: serverName,
-				...(cfg.enabled !== undefined && { enabled: cfg.enabled }),
-				...(cfg.timeout !== undefined && { timeout: cfg.timeout }),
-				...(requestIdFormat !== undefined && { requestIdFormat }),
-				...(instructions !== undefined && { instructions }),
-				...(platforms !== undefined && { platforms }),
-				...(rooted.command !== undefined && { command: rooted.command }),
-				...(cfg.args !== undefined && { args: cfg.args }),
-				...(cfg.env !== undefined && { env: cfg.env }),
-				...(rooted.cwd !== undefined && { cwd: rooted.cwd }),
-				...(cfg.url !== undefined && { url: cfg.url }),
-				...(cfg.headers !== undefined && { headers: cfg.headers }),
-				...(cfg.auth !== undefined && { auth: cfg.auth }),
-				...(cfg.oauth !== undefined && { oauth: cfg.oauth }),
-				...(cfg.type !== undefined && { transport: cfg.type }),
-				_source: createSourceMeta(PROVIDER_ID, mcpPath, root.level),
+			const servers = expandEnvVarsDeep(parsed.mcpServers, {
+				CLAUDE_PLUGIN_ROOT: root.path,
+				OMP_PLUGIN_ROOT: root.path,
 			});
-		}
+			if (!servers || typeof servers !== "object" || Array.isArray(servers)) {
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			}
+
+			each(Object.entries(servers), ([serverName, serverCfg]) => {
+				if (!serverCfg || typeof serverCfg !== "object" || Array.isArray(serverCfg)) return;
+				const cfg = serverCfg as RawMcpServer;
+				if (typeof cfg.command !== "string" && typeof cfg.url !== "string") {
+					warnings.push(`[omp-plugins] Skipping MCP server "${serverName}" in ${mcpPath}: missing command or url`);
+					return;
+				}
+				// Root relative command/cwd at the plugin's config directory, not the
+				// session cwd (MCP stdio spawning resolves relative values there).
+				const rooted = resolvePluginStdioPaths({ command: cfg.command, cwd: cfg.cwd }, root.path);
+				// Report a dropped value, as the native and standalone loaders do: a
+				// typo would otherwise silently revert the id encoding or re-enable
+				// the server's instructions.
+				const requestIdFormat = parseRequestIdFormat(cfg.requestIdFormat);
+				if (requestIdFormat === undefined && cfg.requestIdFormat != null) {
+					logger.warn(
+						`[omp-plugins] MCP server "${serverName}" in ${mcpPath}: invalid requestIdFormat ${JSON.stringify(cfg.requestIdFormat)}, ignoring`,
+					);
+				}
+				const instructions = typeof cfg.instructions === "boolean" ? cfg.instructions : undefined;
+				if (instructions === undefined && cfg.instructions != null) {
+					logger.warn(
+						`[omp-plugins] MCP server "${serverName}" in ${mcpPath}: invalid instructions ${JSON.stringify(cfg.instructions)}, ignoring`,
+					);
+				}
+				const platforms = parseMcpPlatforms(cfg.platforms);
+				if (platforms === undefined && cfg.platforms != null) {
+					logger.warn(
+						`[omp-plugins] MCP server "${serverName}" in ${mcpPath}: invalid platforms ${JSON.stringify(cfg.platforms)}, ignoring`,
+					);
+				}
+				items.push({
+					name: serverName,
+					...(cfg.enabled !== undefined && { enabled: cfg.enabled }),
+					...(cfg.timeout !== undefined && { timeout: cfg.timeout }),
+					...(requestIdFormat !== undefined && { requestIdFormat }),
+					...(instructions !== undefined && { instructions }),
+					...(platforms !== undefined && { platforms }),
+					...(rooted.command !== undefined && { command: rooted.command }),
+					...(cfg.args !== undefined && { args: cfg.args }),
+					...(cfg.env !== undefined && { env: cfg.env }),
+					...(rooted.cwd !== undefined && { cwd: rooted.cwd }),
+					...(cfg.url !== undefined && { url: cfg.url }),
+					...(cfg.headers !== undefined && { headers: cfg.headers }),
+					...(cfg.auth !== undefined && { auth: cfg.auth }),
+					...(cfg.oauth !== undefined && { oauth: cfg.oauth }),
+					...(cfg.type !== undefined && { transport: cfg.type }),
+					_source: createSourceMeta(PROVIDER_ID, mcpPath, root.level),
+				});
+			});
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 
 	return { items, warnings };

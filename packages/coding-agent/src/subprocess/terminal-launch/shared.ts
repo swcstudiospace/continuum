@@ -5,6 +5,7 @@ import {
 	type TerminalLaunchCliRunner,
 	type TerminalLaunchRequest,
 } from "./types";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export const processCli: TerminalLaunchCliRunner = async (argv, cwd, env) => {
 	const result = await ptree.exec([...argv], { cwd, env, allowNonZero: true });
@@ -61,9 +62,12 @@ export function parseJson(request: TerminalLaunchRequest, operation: string, std
 
 export function nestedString(value: unknown, ...keys: string[]): string | undefined {
 	let current: unknown = value;
-	for (const key of keys) {
-		if (typeof current !== "object" || current === null || Array.isArray(current)) return undefined;
-		current = (current as Record<string, unknown>)[key];
+	{
+		const walked = first(keys, (key): Returned<string | undefined> | undefined => {
+			if (typeof current !== "object" || current === null || Array.isArray(current)) return returning(undefined);
+			current = (current as Record<string, unknown>)[key];
+		});
+		if (walked) return walked.value;
 	}
 	return typeof current === "string" && current.trim() ? current : undefined;
 }

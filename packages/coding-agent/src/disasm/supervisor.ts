@@ -18,6 +18,7 @@ import { stageRunnerScript } from "../eval/runner-cache";
 import type { DisasmBackend, WorkerRuntime } from "./backend";
 import type { WorkerState } from "./protocol";
 import { type DatabaseLocation, databaseRef, type FatSelection } from "./store";
+import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a worker gets to answer after an interrupt before it is killed. */
 const INTERRUPT_GRACE_MS = 5_000;
@@ -576,24 +577,28 @@ export class DisasmWorker {
 	/** Connect to the worker's listener and authenticate; retries until it listens, exits, or times out. */
 	async #connect(): Promise<IpcConnection> {
 		const deadline = Date.now() + CONNECT_TIMEOUT_MS;
-		for (;;) {
-			if (this.#gone) throw this.#exitError();
-			const conn = await dial(this.#endpoint);
-			if (conn) {
-				if (this.#gone) {
-					conn.destroy();
-					throw this.#exitError();
-				}
-				this.#attach(conn);
-				return conn;
-			}
-			if (Date.now() > deadline) {
-				await this.kill();
-				throw new ToolError(
-					`${this.#backend.label} worker for ${this.id} did not accept a connection within ${CONNECT_TIMEOUT_MS / 1000}s; see ${this.#logPath}`,
-				);
-			}
-			await Bun.sleep(CONNECT_RETRY_MS);
+		{
+			return (
+				await unfoldAsync(async (): Promise<Returned<IpcConnection> | undefined> => {
+					if (this.#gone) throw this.#exitError();
+					const conn = await dial(this.#endpoint);
+					if (conn) {
+						if (this.#gone) {
+							conn.destroy();
+							throw this.#exitError();
+						}
+						this.#attach(conn);
+						return returning(conn);
+					}
+					if (Date.now() > deadline) {
+						await this.kill();
+						throw new ToolError(
+							`${this.#backend.label} worker for ${this.id} did not accept a connection within ${CONNECT_TIMEOUT_MS / 1000}s; see ${this.#logPath}`,
+						);
+					}
+					await Bun.sleep(CONNECT_RETRY_MS);
+				})
+			).value;
 		}
 	}
 
@@ -609,7 +614,9 @@ export class DisasmWorker {
 				// (its answers are lost) and reconnect.
 				logger.warn(`${this.#backend.label} worker connection dropped`, { id: this.id, reason });
 				const error = new ToolError(`${this.#backend.label} worker connection for ${this.id} dropped`);
-				for (const entry of this.#pending.values()) entry.reject(error);
+				each(this.#pending.values(), entry => {
+					entry.reject(error);
+				});
 				this.#pending.clear();
 				this.#connection = this.#connect();
 				this.#connection.catch(() => undefined);
@@ -732,7 +739,9 @@ export class DisasmWorker {
 		drain.cancel();
 		this.#logTail = await logTail(this.#logPath);
 		const error = this.#exitError();
-		for (const entry of this.#pending.values()) entry.reject(error);
+		each(this.#pending.values(), entry => {
+			entry.reject(error);
+		});
 		this.#pending.clear();
 		void this.#connection.then(
 			conn => conn.destroy(),

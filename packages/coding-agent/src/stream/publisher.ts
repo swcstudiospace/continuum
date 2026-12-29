@@ -6,6 +6,7 @@ import { STREAM_FLUSH_INTERVAL_MS, type StreamFrameSource, StreamPaintEncoder, s
 import { streamSocketEndpoint } from "./paths";
 import { STREAM_LOCAL_PROTO, type StreamSessionFrame, type StreamStreamerFrame } from "./protocol";
 import type { StreamRedactor } from "./redactor";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const CONNECT_TIMEOUT_MS = 500;
 const QUIET_CONNECT_ERRORS: Record<string, true> = {
@@ -211,7 +212,9 @@ export class StreamPublisher {
 		publisher.#unsubscribePaint = publisher.#frames.onFrame(observe);
 		const seed = seedFrame(publisher.#frames);
 		if (seed) observe(seed);
-		for (const frame of opened.takeQueuedFrames()) publisher.#handleFrame(frame);
+		each(opened.takeQueuedFrames(), frame => {
+			publisher.#handleFrame(frame);
+		});
 		return publisher;
 	}
 
@@ -256,7 +259,9 @@ export class StreamPublisher {
 
 	#flush(): void {
 		if (this.#disposed) return;
-		for (const frame of this.#encoder.drain({ screen: !this.#backpressured })) this.#write(frame);
+		each(this.#encoder.drain({ screen: !this.#backpressured }), frame => {
+			this.#write(frame);
+		});
 	}
 
 	#handleDrain(): void {

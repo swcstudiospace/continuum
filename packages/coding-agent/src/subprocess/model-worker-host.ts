@@ -15,6 +15,7 @@ import { type DaemonClient, type DaemonTunnel, GLOBAL_SCOPE } from "../daemon/pr
 import { ModelDownloadActivity, type ModelLoadProgressEvent } from "../downloads/model-downloads";
 import { tinyWorkerEnv } from "../tiny/title-client";
 import { resolveWorkerSpawnCmd } from "./worker-client";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Client-side plumbing for the warm model workers (speech-to-text and
@@ -128,7 +129,9 @@ export class ModelWorkerHost<
 
 	emitProgress(event: Progress, error?: string): void {
 		this.#downloads.observe(event, error);
-		for (const listener of this.#progressListeners) listener(event);
+		each(this.#progressListeners, listener => {
+			listener(event);
+		});
 	}
 
 	/**
@@ -351,10 +354,10 @@ export class ModelWorkerHost<
 
 	/** Emit an error progress event for and settle every pending request, then fail streams. */
 	#failAll(error: Error, terminated: boolean): void {
-		for (const request of this.pending.values()) {
+		each(this.pending.values(), request => {
 			if (request.kind === "ping") {
 				(request as PingRequest).reject(error);
-				continue;
+				return;
 			}
 			const modelRequest = request as Request | ModelDownloadRequest<Key>;
 			this.emitProgress({ modelKey: modelRequest.modelKey, status: "error" } as Progress, error.message);
@@ -365,7 +368,7 @@ export class ModelWorkerHost<
 			} else {
 				this.#options.failRequest(modelRequest as Request, error, terminated);
 			}
-		}
+		});
 		this.pending.clear();
 		this.#options.failStreams?.(error);
 		this.#downloads.failAllOpen(error.message);

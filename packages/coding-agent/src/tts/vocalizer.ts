@@ -56,6 +56,7 @@ import { createStreamingPlayer, DUCK_GAIN } from "./streaming-player";
 import { type TtsStreamHandle, ttsClient } from "./tts-client";
 
 import { cfgSpeechCloud, cfgSpeechEnabled, cfgSpeechEnhanced, cfgSpeechSpeed, cfgSpeechVoice } from "./settings";
+import { BREAK, each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Quiet time on the delta stream before the buffered partial is spoken. */
 const IDLE_FLUSH_MS = 1000;
@@ -289,9 +290,13 @@ export class Vocalizer {
 		this.#enhanced = null;
 		this.#speakable = null;
 		this.#handle = null;
-		for (const abort of this.#liveAborts) abort.abort();
+		each(this.#liveAborts, abort => {
+			abort.abort();
+		});
 		this.#liveAborts.clear();
-		for (const player of this.#livePlayers) player.stop();
+		each(this.#livePlayers, player => {
+			player.stop();
+		});
 		this.#livePlayers.clear();
 	}
 
@@ -307,13 +312,17 @@ export class Vocalizer {
 	/** Lower the volume while the user is speaking (push-to-talk), so speech doesn't drown them out. */
 	duck(): void {
 		this.#ducked = true;
-		for (const player of this.#livePlayers) player.setGain(DUCK_GAIN);
+		each(this.#livePlayers, player => {
+			player.setGain(DUCK_GAIN);
+		});
 	}
 
 	/** Restore full volume once the user stops speaking. */
 	unduck(): void {
 		this.#ducked = false;
-		for (const player of this.#livePlayers) player.setGain(1);
+		each(this.#livePlayers, player => {
+			player.setGain(1);
+		});
 	}
 
 	/** Resolve once the playback chain has drained (tests / shutdown). */
@@ -326,7 +335,7 @@ export class Vocalizer {
 	#pushEnhanced(text: string): void {
 		if (!this.#enhanced) this.#enhanced = this.#newEnhancedUtterance();
 		const utterance = this.#enhanced;
-		for (const block of utterance.blocks.push(text)) {
+		each(utterance.blocks.push(text), block => {
 			utterance.pending.push(block);
 			utterance.pendingChars += block.length;
 			// The first rewrite dispatches immediately for fast first audio;
@@ -334,7 +343,7 @@ export class Vocalizer {
 			if (!utterance.dispatchedFirst || utterance.pendingChars >= COALESCE_MIN_CHARS) {
 				this.#dispatchPending(utterance);
 			}
-		}
+		});
 		this.#armIdle(() => {
 			if (this.#enhanced !== utterance) return;
 			const partial = utterance.blocks.flushPartial();
@@ -385,7 +394,9 @@ export class Vocalizer {
 			const segments = utterance.speakable.push(spoken.endsWith("\n") ? spoken : `${spoken}\n`);
 			if (segments.length === 0) return;
 			if (!utterance.handle) utterance.handle = this.#openSession(utterance.abort);
-			for (const segment of segments) utterance.handle.push(segment);
+			each(segments, segment => {
+				utterance.handle!.push(segment);
+			});
 		});
 	}
 
@@ -426,7 +437,9 @@ export class Vocalizer {
 			this.#liveAborts.add(abort);
 			this.#handle = this.#openSession(abort);
 		}
-		for (const segment of segments) this.#handle.push(segment);
+		each(segments, segment => {
+			this.#handle!.push(segment);
+		});
 	}
 
 	/**
@@ -498,14 +511,14 @@ export class Vocalizer {
 	async #play(handle: TtsStreamHandle, player: VocalizerPlayer, signal: AbortSignal): Promise<void> {
 		let started = false;
 		try {
-			for await (const chunk of handle.chunks) {
-				if (signal.aborted) break;
+			await forAwait(handle.chunks, async chunk => {
+				if (signal.aborted) return BREAK;
 				if (!started) {
 					player.start(chunk.sampleRate);
 					started = true;
 				}
 				player.write(chunk.pcm);
-			}
+			});
 			if (started && !signal.aborted) {
 				await player.end();
 				return;

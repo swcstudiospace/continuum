@@ -20,6 +20,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const PLAYWRIGHT_TAG = "v1.61.0";
 const RAW_BASE = `https://raw.githubusercontent.com/microsoft/playwright/${PLAYWRIGHT_TAG}/packages`;
@@ -182,22 +183,22 @@ async function main(): Promise<void> {
 	const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "omp-aria-"));
 	try {
 		// Fetch pinned upstream sources into the temp dir.
-		for (const [src, dst] of VENDOR_FILES) {
+		await eachAsync(VENDOR_FILES, async ([src, dst]) => {
 			const url = `${RAW_BASE}/${src}`;
 			const res = await fetch(url);
 			if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
 			let source = await res.text();
 			if (dst === "injected/ariaSnapshot.ts") {
-				for (const [anchor, matches, replacement] of REF_IDENTITY_EDITS) {
+				each(REF_IDENTITY_EDITS, ([anchor, matches, replacement]) => {
 					const found = source.split(anchor).length - 1;
 					if (found !== matches) {
 						throw new Error(`${src}: ${JSON.stringify(anchor)} found ${found} times, expected ${matches}`);
 					}
 					source = source.replaceAll(anchor, replacement);
-				}
+				});
 			}
 			await Bun.write(path.join(tmp, dst), source);
-		}
+		});
 		const entry = path.join(tmp, "entry.ts");
 		await Bun.write(entry, ENTRY_SOURCE);
 
@@ -226,7 +227,9 @@ async function main(): Promise<void> {
 			plugins: [aliasPlugin],
 		});
 		if (!result.success) {
-			for (const log of result.logs) console.error(log);
+			each(result.logs, log => {
+				console.error(log);
+			});
 			throw new Error("aria snapshot bundle failed");
 		}
 		const code = await result.outputs[0].text();

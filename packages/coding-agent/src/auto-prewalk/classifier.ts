@@ -13,6 +13,7 @@ import { hasNativeJudge, judgeNatively, type NativeJudgmentDeps } from "../judgm
 import questionFile from "../prompts/judge/auto-prewalk.json" with { type: "json" };
 import { preprocessTinyMessage } from "../tiny/message-preproc";
 import { isLowSignalTitleInput } from "../tiny/text";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type PrewalkRoute = "prewalk" | "primary" | "direct";
 
@@ -60,14 +61,25 @@ function userRequestText(message: AgentMessage): string | undefined {
 function buildState(input: AutoPrewalkInput): Record<string, string> {
 	const state: Record<string, string> = { request: preprocessTinyMessage(input.request) };
 	let response: string | undefined;
-	for (let index = input.history.length - 1; index >= 0; index--) {
-		const message = input.history[index]!;
-		response ??= assistantText(message);
-		const request = userRequestText(message);
-		if (request && !isLowSignalTitleInput(request)) {
-			state.previous_request = preprocessTinyMessage(request);
-			break;
-		}
+	{
+		let cursor = input.history.length - 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = input.history[index]!;
+			response ??= assistantText(message);
+			const request = userRequestText(message);
+			if (request && !isLowSignalTitleInput(request)) {
+				state.previous_request = preprocessTinyMessage(request);
+				return BREAK;
+			}
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (response) state.previous_response = preprocessTinyMessage(response);
 	return state;

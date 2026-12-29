@@ -61,6 +61,7 @@ import type {
 	DapWriteMemoryArguments,
 	DapWriteMemoryResponse,
 } from "./types";
+import { type Break, BREAK, each, eachAsync, forAwait, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface DapSession {
 	id: string;
@@ -198,12 +199,18 @@ function truncateOutput(session: DapSession, output: string): void {
 	// the total exceeded the cap could retain far less than the cap (e.g.
 	// [120KB, 10KB] would keep only 10KB). Recomputing one big string's byte
 	// length per 1KB trim iteration was O(n^2) inside the event dispatch loop.
-	while (session.outputChunks.length > 1) {
-		const frontBytes = Buffer.byteLength(session.outputChunks[0], "utf-8");
-		if (session.outputBufferedBytes - frontBytes < MAX_OUTPUT_BYTES) break;
-		session.outputChunks.shift();
-		session.outputBufferedBytes -= frontBytes;
-		session.outputTruncated = true;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(session.outputChunks.length > 1)) return BREAK;
+			const frontBytes = Buffer.byteLength(session.outputChunks[0], "utf-8");
+			if (session.outputBufferedBytes - frontBytes < MAX_OUTPUT_BYTES) return BREAK;
+			session.outputChunks.shift();
+			session.outputBufferedBytes -= frontBytes;
+			session.outputTruncated = true;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (session.outputBufferedBytes > MAX_OUTPUT_BYTES) {
 		// Byte-slice the front chunk's head so exactly the cap remains (a torn
@@ -233,9 +240,9 @@ function truncateOutput(session: DapSession, output: string): void {
 async function drainTerminalStdout(stream: ReadableStream<Uint8Array>, session: DapSession): Promise<void> {
 	const decoder = new TextDecoder();
 	try {
-		for await (const chunk of stream) {
+		await forAwait(stream, async chunk => {
 			truncateOutput(session, decoder.decode(chunk, { stream: true }));
-		}
+		});
 		truncateOutput(session, decoder.decode());
 	} catch {
 		// Child killed or pipe closed mid-stream; nothing more to surface.
@@ -244,9 +251,9 @@ async function drainTerminalStdout(stream: ReadableStream<Uint8Array>, session: 
 
 function summarizeBreakpointCount(breakpoints: Map<string, DapBreakpointRecord[]>): number {
 	let total = 0;
-	for (const entries of breakpoints.values()) {
+	each(breakpoints.values(), entries => {
 		total += entries.length;
-	}
+	});
 	return total;
 }
 
@@ -470,7 +477,9 @@ export class DapSessionManager {
 		const sessions = this.#getTreeSessions(origin).filter(
 			session => session.status !== "terminated" && session.client.isAlive(),
 		);
-		for (const session of sessions) prepare(session);
+		each(sessions, session => {
+			prepare(session);
+		});
 		await this.#serializeBreakpointMutation(
 			origin,
 			async () => {
@@ -951,7 +960,7 @@ export class DapSessionManager {
 		const targets = this.#liveTreeSessions(anchor);
 		const merged: DapThread[] = [];
 		const seen = new Set<string>();
-		for (const target of targets) {
+		await eachAsync(targets, async target => {
 			let threads: DapThread[];
 			try {
 				const response = await this.#sendRequestWithConfig<DapThreadsResponse>(
@@ -970,20 +979,20 @@ export class DapSessionManager {
 					debugSessionId: target.id,
 					error: toErrorMessage(error),
 				});
-				continue;
+				return;
 			}
 			target.threads = threads;
 			// DAP thread IDs are scoped per client session, so identical IDs from
 			// different sessions (e.g. two identical worker scripts) are distinct
 			// live threads and MUST be preserved; only collapse an exact repeat
 			// within a single session's response.
-			for (const thread of threads) {
+			each(threads, thread => {
 				const key = `${target.id}\0${thread.id}`;
-				if (seen.has(key)) continue;
+				if (seen.has(key)) return;
 				seen.add(key);
 				merged.push(thread);
-			}
-		}
+			});
+		});
 		return { snapshot: buildSummary(anchor), threads: merged };
 	}
 
@@ -1093,12 +1102,12 @@ export class DapSessionManager {
 	async #terminateSessionTree(session: DapSession, signal?: AbortSignal, timeoutMs: number = 30_000): Promise<void> {
 		session.status = "terminated";
 		try {
-			for (const childId of Array.from(session.childSessionIds)) {
+			await eachAsync(Array.from(session.childSessionIds), async childId => {
 				const child = this.#sessions.get(childId);
 				if (child) {
 					await this.#terminateSessionTree(child, signal, timeoutMs);
 				}
-			}
+			});
 			if (session.capabilities?.supportsTerminateRequest) {
 				await session.client.sendRequest("terminate", undefined, signal, timeoutMs).catch(() => undefined);
 			}
@@ -1119,19 +1128,19 @@ export class DapSessionManager {
 	}
 
 	async #runCleanupLoop(): Promise<void> {
-		for await (const _ of timers.setInterval(CLEANUP_INTERVAL_MS, null, { ref: false })) {
+		await forAwait(timers.setInterval(CLEANUP_INTERVAL_MS, null, { ref: false }), async _ => {
 			try {
 				this.#cleanupIdleSessions();
 			} catch (error) {
 				logger.error("DAP idle session cleanup failed", { error: toErrorMessage(error) });
 			}
-		}
+		});
 	}
 
 	#cleanupIdleSessions(): void {
 		if (this.#sessions.size === 0) return;
 		const now = Date.now();
-		for (const session of this.#sessions.values()) {
+		each(this.#sessions.values(), session => {
 			if (
 				session.status === "terminated" ||
 				now - session.lastUsedAt > IDLE_TIMEOUT_MS ||
@@ -1139,7 +1148,7 @@ export class DapSessionManager {
 			) {
 				this.#disposeSession(session);
 			}
-		}
+		});
 	}
 
 	async #startChildSession(
@@ -1196,7 +1205,7 @@ export class DapSessionManager {
 		timeoutMs: number = 30_000,
 	): Promise<void> {
 		const root = this.#getRootSession(session);
-		for (const [sourcePath, entries] of root.breakpoints) {
+		await eachAsync(root.breakpoints, async ([sourcePath, entries]) => {
 			try {
 				const response = await session.client.sendRequest<{ breakpoints?: DapBreakpoint[] }>(
 					"setBreakpoints",
@@ -1218,7 +1227,7 @@ export class DapSessionManager {
 					error: toErrorMessage(error),
 				});
 			}
-		}
+		});
 		if (root.functionBreakpoints.length > 0) {
 			try {
 				const response = await session.client.sendRequest<{ breakpoints?: DapBreakpoint[] }>(
@@ -1275,11 +1284,11 @@ export class DapSessionManager {
 	}
 
 	async #ensureLaunchSlot(): Promise<void> {
-		for (const session of Array.from(this.#sessions.values())) {
+		each(Array.from(this.#sessions.values()), session => {
 			if (session.status === "terminated" || !session.client.isAlive()) {
 				this.#disposeSession(session);
 			}
-		}
+		});
 		const root = Array.from(this.#sessions.values()).find(session => !session.parentSessionId);
 		if (!root) return;
 		throw new Error(`Debug session ${root.id} is still active. Terminate it before launching another.`);
@@ -1753,10 +1762,16 @@ export class DapSessionManager {
 
 	#getRootSession(session: DapSession): DapSession {
 		let root = session;
-		while (root.parentSessionId) {
-			const parent = this.#sessions.get(root.parentSessionId);
-			if (!parent) break;
-			root = parent;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!root.parentSessionId) return BREAK;
+				const parent = this.#sessions.get(root.parentSessionId);
+				if (!parent) return BREAK;
+				root = parent;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return root;
 	}
@@ -1764,14 +1779,20 @@ export class DapSessionManager {
 	#getTreeSessions(session: DapSession): DapSession[] {
 		const sessions: DapSession[] = [];
 		const pending = [this.#getRootSession(session)];
-		while (pending.length > 0) {
-			const current = pending.pop();
-			if (!current) continue;
-			sessions.push(current);
-			for (const childId of current.childSessionIds) {
-				const child = this.#sessions.get(childId);
-				if (child) pending.push(child);
-			}
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(pending.length > 0)) return BREAK;
+				const current = pending.pop();
+				if (!current) return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				sessions.push(current);
+				each(current.childSessionIds, childId => {
+					const child = this.#sessions.get(childId);
+					if (child) pending.push(child);
+				});
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		return sessions;
 	}
@@ -1792,9 +1813,15 @@ export class DapSessionManager {
 	#touchSessionAndAncestors(session: DapSession): void {
 		const now = Date.now();
 		let current: DapSession | undefined = session;
-		while (current) {
-			current.lastUsedAt = now;
-			current = current.parentSessionId ? this.#sessions.get(current.parentSessionId) : undefined;
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!current) return BREAK;
+				current.lastUsedAt = now;
+				current = current.parentSessionId ? this.#sessions.get(current.parentSessionId) : undefined;
+
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 	}
 
@@ -1814,19 +1841,19 @@ export class DapSessionManager {
 
 	#resolveTreeOutcome(session: DapSession): void {
 		const rootId = this.#getRootSession(session).id;
-		for (const waiter of Array.from(this.#treeOutcomeWaiters)) {
+		each(Array.from(this.#treeOutcomeWaiters), waiter => {
 			if (waiter.rootSessionId === rootId) {
 				waiter.resolve(undefined);
 			}
-		}
+		});
 	}
 
 	#disposeSession(session: DapSession): void {
 		if (!this.#sessions.has(session.id)) return;
-		for (const childId of Array.from(session.childSessionIds)) {
+		each(Array.from(session.childSessionIds), childId => {
 			const child = this.#sessions.get(childId);
 			if (child) this.#disposeSession(child);
-		}
+		});
 		this.#sessions.delete(session.id);
 		if (session.parentSessionId) {
 			this.#sessions.get(session.parentSessionId)?.childSessionIds.delete(session.id);

@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 // Replaced, not cleared, by `clearCache`: a read in flight across a clear writes to the map it
 // started with, so it cannot republish bytes read before the clear.
@@ -69,15 +70,17 @@ export async function readDirEntries(dirPath: string): Promise<fs.Dirent[]> {
  */
 export async function findRepoRoot(startDir: string): Promise<string | null> {
 	let current = resolvePath(startDir);
-	while (true) {
-		const entries = await readDirEntries(current);
-		if (entries.some(e => e.name === ".git")) {
-			return current;
-		}
-		const parent = path.dirname(current);
-		if (parent === current) return null;
-		current = parent;
-	}
+	return (
+		await unfoldAsync(async (): Promise<Returned<string | null> | undefined> => {
+			const entries = await readDirEntries(current);
+			if (entries.some(e => e.name === ".git")) {
+				return returning(current);
+			}
+			const parent = path.dirname(current);
+			if (parent === current) return returning(null);
+			current = parent;
+		})
+	).value;
 }
 
 export function cacheStats(): { content: number; dir: number } {

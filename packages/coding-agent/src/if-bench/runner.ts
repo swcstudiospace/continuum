@@ -33,6 +33,7 @@ import { applyActions, initialArray, makeActions } from "./actions";
 import type { IfBenchFailure, IfBenchObserver } from "../modes/view-model/apps/if-bench-board";
 import type { CatPlacement } from "./protocol";
 import { assessResponse, buildSystemPrompt, buildTurnPrompt } from "./protocol";
+import { type Returned, BREAK, each, forAwait, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Outcome of one turn: what was asked, what came back, and how it scored. */
 export interface IfBenchTurnRecord {
@@ -190,64 +191,71 @@ async function runTarget(target: BenchTarget, options: IfBenchRunOptions): Promi
 	let cumulativeActions = 0;
 
 	try {
-		for (let turn = 1; turn <= options.maxTurns; turn += 1) {
-			const actions: Action[] = makeActions(options.arrayLength, cumulativeActions, turn);
-			const turnPrompt = buildTurnPrompt({
-				turn,
-				start: turn === 1 ? state : undefined,
-				actions,
-				nyaMax: options.nyaMax,
-			});
-			messages.push({
-				role: "user",
-				content: turnPrompt.content,
-				timestamp: Date.now(),
-				attribution: "user",
-			});
-			options.observer?.turnStarted?.(label, turn, actions.length);
-
-			const expected = applyActions(state, actions);
-			const outcome = await requestTurnWithRefusalRetry(model, context, providerSessionState, target, options);
-			cumulativeActions += actions.length;
-			const assessment = outcome.error
-				? { passed: false, failure: "provider" as IfBenchFailure }
-				: assessResponse(outcome.text, expected, options.nyaMax);
-			const record: IfBenchTurnRecord = {
-				turn,
-				actions: actions.length,
-				cumulativeActions,
-				placement: turnPrompt.placement,
-				durationMs: outcome.durationMs,
-				outputTokens: outcome.message?.usage.output ?? 0,
-				cost: outcome.message?.usage.cost?.total ?? 0,
-				passed: assessment.passed,
-				failure: assessment.failure,
-				expected,
-				response: outcome.error ?? outcome.text,
-			};
-			report.turns.push(record);
-			report.durationMs += record.durationMs;
-			report.outputTokens += record.outputTokens;
-			report.cost += record.cost;
-			options.observer?.turnFinished?.(label, record);
-
-			if (!record.passed) {
-				report.failure = {
+		await iterateAsync(
+			1 as number,
+			turn => turn <= options.maxTurns,
+			turn => turn + 1,
+			async (turn: number) => {
+				const actions: Action[] = makeActions(options.arrayLength, cumulativeActions, turn);
+				const turnPrompt = buildTurnPrompt({
 					turn,
-					kind: record.failure ?? "format",
-					detail: record.response,
+					start: turn === 1 ? state : undefined,
+					actions,
+					nyaMax: options.nyaMax,
+				});
+				messages.push({
+					role: "user",
+					content: turnPrompt.content,
+					timestamp: Date.now(),
+					attribution: "user",
+				});
+				options.observer?.turnStarted?.(label, turn, actions.length);
+
+				const expected = applyActions(state, actions);
+				const outcome = await requestTurnWithRefusalRetry(model, context, providerSessionState, target, options);
+				cumulativeActions += actions.length;
+				const assessment = outcome.error
+					? { passed: false, failure: "provider" as IfBenchFailure }
+					: assessResponse(outcome.text, expected, options.nyaMax);
+				const record: IfBenchTurnRecord = {
+					turn,
+					actions: actions.length,
+					cumulativeActions,
+					placement: turnPrompt.placement,
+					durationMs: outcome.durationMs,
+					outputTokens: outcome.message?.usage.output ?? 0,
+					cost: outcome.message?.usage.cost?.total ?? 0,
+					passed: assessment.passed,
+					failure: assessment.failure,
+					expected,
+					response: outcome.error ?? outcome.text,
 				};
-				break;
-			}
-			report.turnsPassed = turn;
-			report.actionsPassed = cumulativeActions;
-			state = expected;
-			// Replay the model's own reply as history: state lives in that text, and
-			// the provider payload keeps transport-native chaining intact.
-			if (outcome.message) messages.push(outcome.message);
-		}
+				report.turns.push(record);
+				report.durationMs += record.durationMs;
+				report.outputTokens += record.outputTokens;
+				report.cost += record.cost;
+				options.observer?.turnFinished?.(label, record);
+
+				if (!record.passed) {
+					report.failure = {
+						turn,
+						kind: record.failure ?? "format",
+						detail: record.response,
+					};
+					return BREAK;
+				}
+				report.turnsPassed = turn;
+				report.actionsPassed = cumulativeActions;
+				state = expected;
+				// Replay the model's own reply as history: state lives in that text, and
+				// the provider payload keeps transport-native chaining intact.
+				if (outcome.message) messages.push(outcome.message);
+			},
+		);
 	} finally {
-		for (const state of providerSessionState.values()) state.close();
+		each(providerSessionState.values(), state => {
+			state.close();
+		});
 		providerSessionState.clear();
 	}
 
@@ -272,13 +280,21 @@ async function requestTurnWithRefusalRetry(
 	options: IfBenchRunOptions,
 ): Promise<TurnOutcome> {
 	let outcome: TurnOutcome = { text: "", error: "request failed", durationMs: 0 };
-	for (let attempt = 1; attempt <= REFUSAL_MAX_ATTEMPTS; attempt += 1) {
-		if (attempt > 1) await (options.sleep ?? Bun.sleep)(REFUSAL_BACKOFF_MS[attempt - 1] ?? 180_000);
-		const sessionId = options.randomSessionId();
-		const apiKey = options.runtime.modelRegistry.resolver(model, sessionId);
-		outcome = await requestTurn(model, context, sessionId, apiKey, providerSessionState, target, options);
-		if (!isCyberRefusal(outcome.error) || attempt === REFUSAL_MAX_ATTEMPTS) return outcome;
-		logger.debug("if-bench: cyber refusal, retrying", { attempt, error: outcome.error });
+	{
+		const walked = await iterateAsync(
+			1 as number,
+			attempt => attempt <= REFUSAL_MAX_ATTEMPTS,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<TurnOutcome> | undefined> => {
+				if (attempt > 1) await (options.sleep ?? Bun.sleep)(REFUSAL_BACKOFF_MS[attempt - 1] ?? 180_000);
+				const sessionId = options.randomSessionId();
+				const apiKey = options.runtime.modelRegistry.resolver(model, sessionId);
+				outcome = await requestTurn(model, context, sessionId, apiKey, providerSessionState, target, options);
+				if (!isCyberRefusal(outcome.error) || attempt === REFUSAL_MAX_ATTEMPTS) return returning(outcome);
+				logger.debug("if-bench: cyber refusal, retrying", { attempt, error: outcome.error });
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return outcome;
 }
@@ -312,11 +328,18 @@ async function requestTurn(
 			providerSessionState,
 		});
 		let message: AssistantMessage | undefined;
-		for await (const event of stream) {
-			if (event.type === "error") {
-				return { text: "", error: event.error.errorMessage ?? "request failed", durationMs: elapsed() };
-			}
-			if (event.type === "done") message = event.message;
+		{
+			const walked1 = await forAwait(stream, async (event): Promise<Returned<TurnOutcome> | undefined> => {
+				if (event.type === "error") {
+					return returning({
+						text: "",
+						error: event.error.errorMessage ?? "request failed",
+						durationMs: elapsed(),
+					});
+				}
+				if (event.type === "done") message = event.message;
+			});
+			if (walked1) return walked1.value;
 		}
 		message ??= await stream.result();
 		if (message.stopReason === "error" || message.errorMessage) {

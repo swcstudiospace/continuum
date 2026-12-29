@@ -12,6 +12,7 @@ import { registerCustomApi } from "@oh-my-pi/pi-ai/api-registry";
 import { isTinyLocalModelKey } from "./models";
 import { tinyModelClient } from "./title-client";
 import type { TinyChatMessage } from "./title-protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const LOCAL_INFERENCE_API = "local-inference";
 const LOCAL_INFERENCE_SOURCE = "omp/local-inference";
@@ -45,18 +46,18 @@ function createAssistantMessage(model: Model<Api>): AssistantMessage {
 function textFromContent(content: string | readonly { type: string; text?: string }[]): string {
 	if (typeof content === "string") return content;
 	let text = "";
-	for (const block of content) {
+	each(content, block => {
 		if (block.type === "text" && block.text !== undefined) text += block.text;
-	}
+	});
 	return text;
 }
 
 function messageText(message: Message): string {
 	if (message.role === "assistant") {
 		let text = "";
-		for (const block of message.content) {
+		each(message.content, block => {
 			if (block.type === "text") text += block.text;
-		}
+		});
 		return text;
 	}
 	return textFromContent(message.content);
@@ -71,23 +72,25 @@ function joinTurnText(left: string, right: string): string {
 /** Convert unified conversation context into the tiny worker's chat format. */
 export function buildLocalInferenceMessages(context: Context): TinyChatMessage[] {
 	const messages: TinyChatMessage[] = [];
-	for (const content of context.systemPrompt ?? []) messages.push({ role: "system", content });
+	each(context.systemPrompt ?? [], content => {
+		messages.push({ role: "system", content });
+	});
 
 	let pendingAssistant = "";
-	for (const message of context.messages) {
+	each(context.messages, message => {
 		const content = messageText(message);
 		if (message.role === "assistant") {
 			pendingAssistant = joinTurnText(pendingAssistant, content);
-			continue;
+			return;
 		}
 		if (message.role === "developer") {
 			messages.push({ role: "system", content });
-			continue;
+			return;
 		}
 		const userContent = joinTurnText(pendingAssistant, content);
 		pendingAssistant = "";
 		if (userContent) messages.push({ role: "user", content: userContent });
-	}
+	});
 	if (pendingAssistant) messages.push({ role: "user", content: pendingAssistant });
 	return messages;
 }

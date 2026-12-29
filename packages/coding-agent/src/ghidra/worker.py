@@ -13,7 +13,9 @@ connection for `_ORPHAN_S` the worker saves and exits.
 
 import _thread
 import ast
+import collections
 import io
+import itertools
 import json
 import os
 import queue
@@ -130,9 +132,13 @@ def _program():
     return PROGRAM
 
 
+def unfold(step):
+    """Call `step` until it returns something other than None, and return that."""
+    return next(r for r in (step() for _ in itertools.count()) if r is not None)
+
+
 def _iter(iterator):
-    while iterator.hasNext():
-        yield iterator.next()
+    yield from (iterator.next() for _ in itertools.takewhile(lambda _: iterator.hasNext(), itertools.count()))
 
 
 def _text(lines):
@@ -163,9 +169,11 @@ def resolve(t):
         s = t.strip()
         if s[:2].lower() != "0x":
             table = program.getSymbolTable()
-            for name in (s, "_" + s):
-                for symbol in table.getGlobalSymbols(name):
-                    return int(symbol.getAddress().getOffset())
+            found = next(
+                (symbol for name in (s, "_" + s) for symbol in table.getGlobalSymbols(name)), None
+            )
+            if found is not None:
+                return int(found.getAddress().getOffset())
             raise LookupError(f"unknown symbol or address: {s}")
         try:
             ea = int(s, 16)
@@ -257,10 +265,12 @@ def _xrefs_from(t):
         (ins.getAddress() for ins in _iter(program.getListing().getInstructions(f.getBody(), True)))
         if f is not None else (address,)
     )
-    for source in sources:
-        for ref in program.getReferenceManager().getReferencesFrom(source):
-            if ref.getReferenceType() != RefType.FALL_THROUGH:
-                yield ref
+    yield from (
+        ref
+        for source in sources
+        for ref in program.getReferenceManager().getReferencesFrom(source)
+        if ref.getReferenceType() != RefType.FALL_THROUGH
+    )
 
 
 def xrefs_to(t):
@@ -305,47 +315,52 @@ def _funcs():
 def functions(pattern=None):
     """[(ea, name)] of all functions, optionally filtered by case-insensitive regex."""
     rx = _regex(pattern)
-    out = []
-    for f in _funcs():
-        name = str(f.getName())
-        if rx is None or rx.search(name):
-            out.append((int(f.getEntryPoint().getOffset()), name))
-    return out
+    return [
+        (int(f.getEntryPoint().getOffset()), name)
+        for f in _funcs()
+        for name in (str(f.getName()),)
+        if rx is None or rx.search(name)
+    ]
 
 
 def strings(pattern=None):
     """[(ea, text)] of all defined strings, optionally filtered by case-insensitive regex."""
     rx = _regex(pattern)
-    out = []
-    for data in _iter(DefinedStringIterator.forProgram(_program())):
-        value = StringDataInstance.getStringDataInstance(data).getStringValue()
-        if value is None:
-            continue
-        text = str(value)
-        if rx is None or rx.search(text):
-            out.append((int(data.getAddress().getOffset()), text))
-    return out
+    return [
+        (int(data.getAddress().getOffset()), text)
+        for data in _iter(DefinedStringIterator.forProgram(_program()))
+        for value in (StringDataInstance.getStringDataInstance(data).getStringValue(),)
+        if value is not None
+        for text in (str(value),)
+        if rx is None or rx.search(text)
+    ]
 
 
 def imports(pattern=None):
     """[(ea or None, library, name)] of all imports, regex-filtered on \"library!name\"."""
     rx = _regex(pattern)
-    out = []
     program = _program()
     manager = program.getExternalManager()
     refs = program.getReferenceManager()
-    for library in manager.getExternalLibraryNames():
-        for location in _iter(manager.getExternalLocations(library)):
-            name = str(location.getLabel())
-            lib = str(library)
-            if rx is not None and not rx.search(f"{lib}!{name}"):
-                continue
-            ea = None
-            for ref in _iter(refs.getReferencesTo(location.getExternalSpaceAddress())):
-                ea = int(ref.getFromAddress().getOffset())
-                break
-            out.append((ea, lib, name))
-    return out
+
+    def entry(library, location):
+        name = str(location.getLabel())
+        lib = str(library)
+        if rx is not None and not rx.search(f"{lib}!{name}"):
+            return None
+        ea = next(
+            (int(ref.getFromAddress().getOffset()) for ref in _iter(refs.getReferencesTo(location.getExternalSpaceAddress()))),
+            None,
+        )
+        return ea, lib, name
+
+    return [
+        item
+        for library in manager.getExternalLibraryNames()
+        for location in _iter(manager.getExternalLocations(library))
+        for item in (entry(library, location),)
+        if item is not None
+    ]
 
 
 def read_bytes(t, size):
@@ -357,13 +372,14 @@ def hexdump(t, size=64):
     """Classic 16-bytes-per-line hex dump at the target."""
     ea = resolve(t)
     data = read_bytes(ea, size)
-    lines = []
-    for off in range(0, len(data), 16):
+
+    def line(off):
         chunk = data[off:off + 16]
         hexpart = " ".join(f"{b:02x}" for b in chunk)
         ascii_part = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
-        lines.append(f"0x{ea + off:x}  {hexpart:<47}  |{ascii_part}|")
-    return _text(lines)
+        return f"0x{ea + off:x}  {hexpart:<47}  |{ascii_part}|"
+
+    return _text([line(off) for off in range(0, len(data), 16)])
 
 
 def rename(t, name):
@@ -487,21 +503,28 @@ def _view_overview():
         f"md5 {program.getExecutableMD5()} sha256 {program.getExecutableSHA256()}",
         f"segments ({len(blocks)}):",
     ]
-    for block in blocks:
+
+    def segment_line(block):
         perm = "".join(c if enabled else "-" for c, enabled in (
             ("r", block.isRead()), ("w", block.isWrite()), ("x", block.isExecute()),
         ))
-        lines.append(f"  {block.getName()} 0x{int(block.getStart().getOffset()):x}-0x{int(block.getEnd().getOffset()) + 1:x} {perm} ")
+        return f"  {block.getName()} 0x{int(block.getStart().getOffset()):x}-0x{int(block.getEnd().getOffset()) + 1:x} {perm} "
+
+    lines.extend(segment_line(block) for block in blocks)
     lines.append(f"entry points ({len(entries)}):")
-    for address in entries[:_OVERVIEW_ENTRY_LIMIT]:
-        ea = int(address.getOffset())
-        lines.append(f"  0x{ea:x} {name_of(ea)}")
+    lines.extend(
+        f"  0x{ea:x} {name_of(ea)}"
+        for address in entries[:_OVERVIEW_ENTRY_LIMIT]
+        for ea in (int(address.getOffset()),)
+    )
     if len(entries) > _OVERVIEW_ENTRY_LIMIT:
         lines.append(f"  … {len(entries) - _OVERVIEW_ENTRY_LIMIT} more (:exports)")
     lines.append(f"counts: {len(funcs)} functions, {len(imports())} imports, {len(entries)} exports, {len(strings())} strings")
     lines.append(f"functions ({len(funcs)}):")
-    for f in funcs:
-        lines.append(f"  0x{int(f.getEntryPoint().getOffset()):x}  {int(f.getBody().getNumAddresses()):>6}  {f.getName()}")
+    lines.extend(
+        f"  0x{int(f.getEntryPoint().getOffset()):x}  {int(f.getBody().getNumAddresses()):>6}  {f.getName()}"
+        for f in funcs
+    )
     return _text(lines)
 
 
@@ -521,8 +544,7 @@ def _view_xrefs(target):
     ea = resolve(target)
     refs = xrefs_to(ea)
     lines = [f"xrefs to {name_of(ea)} (0x{ea:x}): {len(refs)}"]
-    for ref in refs:
-        lines.append(f"0x{ref['from']:x}  {ref['type']}  in {ref['func'] or '-'}")
+    lines.extend(f"0x{ref['from']:x}  {ref['type']}  in {ref['func'] or '-'}" for ref in refs)
     return _text(lines)
 
 
@@ -555,12 +577,19 @@ def _seed_objc_types(program):
     types = program.getDataTypeManager()
     category = Objc2Constants.CATEGORY_PATH
     added = False
+
+    def add_type(spec):
+        nonlocal added
+        name, base = spec
+        if types.getDataType(category, name) is None:
+            pointer = PointerDataType(base, program.getDefaultPointerSize())
+            types.addDataType(TypedefDataType(category, name, pointer), DataTypeConflictHandler.DEFAULT_HANDLER)
+            added = True
+
     with pyghidra.transaction(program, "omp: Objective-C types"):
-        for name, base in (("ID", VoidDataType.dataType), ("SEL", CharDataType.dataType)):
-            if types.getDataType(category, name) is None:
-                pointer = PointerDataType(base, program.getDefaultPointerSize())
-                types.addDataType(TypedefDataType(category, name, pointer), DataTypeConflictHandler.DEFAULT_HANDLER)
-                added = True
+        collections.deque(
+            map(add_type, (("ID", VoidDataType.dataType), ("SEL", CharDataType.dataType))), maxlen=0
+        )
     return added
 
 
@@ -577,20 +606,23 @@ def _repair_objc_retain(program):
     FunctionUpdateType = jpype.JClass("ghidra.program.model.listing.Function$FunctionUpdateType")
     List = jpype.JClass("java.util.List")
     pointer = PointerDataType(VoidDataType.dataType, program.getDefaultPointerSize())
+
+    def repair(function):
+        match = re.fullmatch(r"_objc_retain_x([0-9]+)", str(function.getName()))
+        if (match is None or function.getCallFixup() is None or
+                function.getSignatureSource() == SourceType.USER_DEFINED):
+            return
+        input_register = program.getRegister("x" + match.group(1))
+        if input_register is None:
+            return
+        function.setCallFixup(None)
+        parameter = ParameterImpl("object", pointer, VariableStorage(program, input_register), program)
+        result = ReturnParameterImpl(pointer, VariableStorage(program, output), program)
+        function.updateFunction("default", result, List.of(parameter),
+                                FunctionUpdateType.CUSTOM_STORAGE, True, SourceType.ANALYSIS)
+
     with pyghidra.transaction(program, "omp: Objective-C retain registers"):
-        for function in _iter(program.getFunctionManager().getFunctions(True)):
-            match = re.fullmatch(r"_objc_retain_x([0-9]+)", str(function.getName()))
-            if (match is None or function.getCallFixup() is None or
-                    function.getSignatureSource() == SourceType.USER_DEFINED):
-                continue
-            input_register = program.getRegister("x" + match.group(1))
-            if input_register is None:
-                continue
-            function.setCallFixup(None)
-            parameter = ParameterImpl("object", pointer, VariableStorage(program, input_register), program)
-            result = ReturnParameterImpl(pointer, VariableStorage(program, output), program)
-            function.updateFunction("default", result, List.of(parameter),
-                                    FunctionUpdateType.CUSTOM_STORAGE, True, SourceType.ANALYSIS)
+        collections.deque(map(repair, _iter(program.getFunctionManager().getFunctions(True))), maxlen=0)
 
 
 def _rpc_open(params):
@@ -608,11 +640,14 @@ def _rpc_open(params):
     # The omp daemon already holds its OS database lock, so only stale project locks
     # can remain here (e.g. after a worker crash).
     lock_path = str(ProjectLocator(project_directory, "omp").getProjectLockFile())
-    for stale in (lock_path, lock_path + "~"):
+
+    def remove_stale(stale):
         try:
             os.unlink(stale)
         except FileNotFoundError:
             pass
+
+    collections.deque(map(remove_stale, (lock_path, lock_path + "~")), maxlen=0)
     PROJECT = pyghidra.open_project(project_directory, "omp", create=True)
     if PROJECT.getProjectData().getFile("/" + name) is None:
         with pyghidra.program_loader().project(PROJECT).source(binary).projectFolderPath("/").name(name).load() as results:
@@ -786,49 +821,58 @@ _disconnected_at = time.monotonic()
 
 def _accept_connections():
     """Serve one daemon connection at a time; a new connection replaces the previous one."""
-    while True:
+    def step():
         try:
             conn, _ = _listener.accept()
         except OSError:
             traceback.print_exc()
-            return
+            return True
         threading.Thread(target=_read_requests, args=(conn,), name="omp-ghidra-conn", daemon=True).start()
+
+    unfold(step)
 
 
 def _read_requests(conn):
-    global _interrupt_pending, _conn, _disconnected_at
+    global _conn, _disconnected_at
     authenticated = False
-    try:
-        for line in conn.makefile("r", encoding="utf-8", newline="\n"):
-            try:
-                frame = json.loads(line)
-            except ValueError:
-                frame = None
-            if not authenticated:
-                if not isinstance(frame, dict) or frame.get("token") != _TOKEN:
-                    break
-                authenticated = True
-                with _conn_lock:
-                    previous, _conn = _conn, conn
-                if previous is not None:
+
+    def receive(line):
+        """Handle one frame; True drops the connection."""
+        global _interrupt_pending, _conn
+        nonlocal authenticated
+        try:
+            frame = json.loads(line)
+        except ValueError:
+            frame = None
+        if not authenticated:
+            if not isinstance(frame, dict) or frame.get("token") != _TOKEN:
+                return True
+            authenticated = True
+            with _conn_lock:
+                previous, _conn = _conn, conn
+            if previous is not None:
+                try:
+                    previous.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            return False
+        if isinstance(frame, dict) and "interrupt" in frame:
+            with _running_lock:
+                if not _interrupt_pending and _running_id is not None and _running_id == frame["interrupt"]:
+                    _interrupt_pending = True
                     try:
-                        previous.shutdown(socket.SHUT_RDWR)
-                    except OSError:
-                        pass
-                continue
-            if isinstance(frame, dict) and "interrupt" in frame:
-                with _running_lock:
-                    if not _interrupt_pending and _running_id is not None and _running_id == frame["interrupt"]:
-                        _interrupt_pending = True
-                        try:
-                            if MONITOR is not None:
-                                MONITOR.cancel()
-                        except Exception:
-                            traceback.print_exc()
-                        finally:
-                            _thread.interrupt_main()
-                continue
-            _requests.put(line)
+                        if MONITOR is not None:
+                            MONITOR.cancel()
+                    except Exception:
+                        traceback.print_exc()
+                    finally:
+                        _thread.interrupt_main()
+            return False
+        _requests.put(line)
+        return False
+
+    try:
+        any(map(receive, conn.makefile("r", encoding="utf-8", newline="\n")))
     except OSError:
         pass
     with _conn_lock:
@@ -840,9 +884,11 @@ def _read_requests(conn):
 
 def _run(req_id, handler, params):
     """Run a request and absorb any scheduled interrupt before writing its response."""
-    global _running_id, _interrupt_pending
     ok, value, started, finished, delivered = False, None, False, False, False
-    while True:
+
+    def attempt():
+        global _running_id, _interrupt_pending
+        nonlocal ok, value, started, finished, delivered
         try:
             if not started:
                 started = True
@@ -863,13 +909,14 @@ def _run(req_id, handler, params):
                 pending = _interrupt_pending and not delivered
                 _interrupt_pending = False
             deadline = time.monotonic() + _INTERRUPT_ABSORB_S if pending else 0
-            while time.monotonic() < deadline:
-                pass
+            unfold(lambda: None if time.monotonic() < deadline else True)
             return ok, value
         except KeyboardInterrupt as e:
             delivered = True
             if not ok:
                 value = e
+
+    return unfold(attempt)
 
 
 def _close(save):
@@ -947,20 +994,22 @@ def main():
     # Ghidra uses monitor cancellation plus a frame-triggered Python interrupt on
     # every platform: POSIX signals alone cannot cancel JVM analysis/decompilation.
     threading.Thread(target=_accept_connections, name="omp-ghidra-accept", daemon=True).start()
-    while not _terminate:
+    def step():
         try:
+            if _terminate:
+                return True
             try:
                 line = _requests.get(timeout=1)
             except queue.Empty:
                 with _conn_lock:
                     orphaned = _conn is None and time.monotonic() - _disconnected_at > _ORPHAN_S
-                if orphaned:
-                    break
-                continue
+                return True if orphaned else None
             if line.strip():
                 _handle(line)
         except KeyboardInterrupt:
-            continue
+            return None
+
+    unfold(step)
     _close_and_exit(True)
 
 

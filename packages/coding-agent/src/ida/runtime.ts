@@ -6,6 +6,7 @@ import { envPassthroughKey, type PythonRuntime } from "../eval/py/runtime";
 import type { ToolSession } from "../tools";
 import { cfgIdaInstall } from "./install";
 import { cfgIdaPython } from "./settings";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROBE =
 	"import importlib.util as u,sys;sys.exit(0 if u.find_spec('ida_domain') and u.find_spec('idapro') else 3)";
@@ -51,10 +52,10 @@ async function probeCandidate(candidate: PythonRuntime): Promise<boolean> {
 
 function buildRuntime(candidate: PythonRuntime, installDir: string): WorkerRuntime {
 	const env: Record<string, string> = {};
-	for (const key in candidate.env) {
+	each(forInKeys(candidate.env), key => {
 		const value = candidate.env[key];
 		if (typeof value === "string") env[key] = value;
-	}
+	});
 	Object.assign(env, { PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8", IDADIR: installDir });
 	if ($env.IDAUSR) env.IDAUSR = $env.IDAUSR;
 	return { pythonPath: candidate.pythonPath, env };

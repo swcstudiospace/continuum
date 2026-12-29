@@ -33,6 +33,7 @@ import type { ExtensionRootMode, LoadContext } from "../capability/types";
 import { getEnabledPlugins } from "../extensibility/plugins/loader";
 import { expandTilde } from "../tools/path-utils";
 import { listClaudePluginRoots } from "./helpers";
+import { type Break, type Returned, BREAK, each, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A resolved extension package directory wired into the discovery surfaces. */
 export interface OmpExtensionRoot {
@@ -141,11 +142,13 @@ export function injectOmpExtensionCliRoots(
 		};
 	});
 	const merged = new Map<string, InjectedRoot>();
-	for (const root of injectedCliRoots) merged.set(root.path, root);
-	for (const { path: resolved, relativePath } of expanded) {
+	each(injectedCliRoots, root => {
+		merged.set(root.path, root);
+	});
+	each(expanded, ({ path: resolved, relativePath }) => {
 		// CLI scope mirrors how `--extension` is treated elsewhere — user-level overrides win.
 		if (!merged.has(resolved)) merged.set(resolved, { path: resolved, relativePath, level: "user" });
-	}
+	});
 	injectedCliRoots = [...merged.values()];
 }
 
@@ -192,20 +195,23 @@ interface YamlExtensions {
  * `config.yml` before `config.yaml` selection.
  */
 async function readYamlExtensions(scopeDir: string, filenames: readonly string[]): Promise<YamlExtensions> {
-	for (const filename of filenames) {
-		const content = await readFile(path.join(scopeDir, filename));
-		if (content === null) continue;
-		let parsed: unknown;
-		try {
-			parsed = YAML.parse(content);
-		} catch {
-			return { exists: true, entries: null };
-		}
-		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-			return { exists: true, entries: null };
-		}
-		const raw = "extensions" in parsed ? parsed.extensions : undefined;
-		return { exists: true, entries: readExtensionsArray(raw) };
+	{
+		const walked = await firstAsync(filenames, async (filename): Promise<Returned<YamlExtensions> | undefined> => {
+			const content = await readFile(path.join(scopeDir, filename));
+			if (content === null) return;
+			let parsed: unknown;
+			try {
+				parsed = YAML.parse(content);
+			} catch {
+				return returning({ exists: true, entries: null });
+			}
+			if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+				return returning({ exists: true, entries: null });
+			}
+			const raw = "extensions" in parsed ? parsed.extensions : undefined;
+			return returning({ exists: true, entries: readExtensionsArray(raw) });
+		});
+		if (walked) return walked.value;
 	}
 	return { exists: false, entries: null };
 }
@@ -328,18 +334,35 @@ export async function listOmpExtensionRoots(ctx: LoadContext): Promise<OmpExtens
 	// First-seen-wins dedup preserves invocation/CLI > configured settings > installed precedence.
 	const seen = new Set<string>();
 	const unique: InjectedRoot[] = [];
-	for (const candidate of candidates) {
-		if (seen.has(candidate.path)) continue;
+	each(candidates, candidate => {
+		if (seen.has(candidate.path)) return;
 		seen.add(candidate.path);
 		unique.push(candidate);
-	}
+	});
 
 	const directoryFlags = await Promise.all(unique.map(c => isDirectory(c.path)));
 	const roots: OmpExtensionRoot[] = [];
-	for (let i = 0; i < unique.length; i++) {
-		if (!directoryFlags[i]) continue;
-		const { path: p, level } = unique[i];
-		roots.push({ path: p, level, name: path.basename(p) });
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < unique.length)) return BREAK;
+			if (!directoryFlags[i]) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const { path: p, level } = unique[i];
+			roots.push({ path: p, level, name: path.basename(p) });
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return roots;
 }

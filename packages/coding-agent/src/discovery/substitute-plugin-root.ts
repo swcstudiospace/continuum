@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Recursively substitute ${CLAUDE_PLUGIN_ROOT} and ${OMP_PLUGIN_ROOT}
@@ -17,14 +18,14 @@ export function substitutePluginRoot<T>(value: T, rootPath: string): T {
 	}
 	if (value && typeof value === "object") {
 		const result: Record<string, unknown> = Object.create(null);
-		for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+		each(Object.entries(value as Record<string, unknown>), ([k, v]) => {
 			Object.defineProperty(result, k, {
 				value: substitutePluginRoot(v, rootPath),
 				enumerable: true,
 				writable: true,
 				configurable: true,
 			});
-		}
+		});
 		return result as T;
 	}
 	return value;

@@ -27,6 +27,7 @@ import {
 	type MeshUp,
 	type PeerAddress,
 } from "./mesh-protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Wakes one remote instance may cause here per {@link WAKE_WINDOW_MS}; beyond it, sends are refused. */
 const WAKE_BUDGET = 20;
@@ -65,10 +66,10 @@ export class WakeBudget {
 	 * within the window. A peer it never answered keeps its count.
 	 */
 	attended(now = Date.now()): void {
-		for (const [pid, at] of this.#sentTo) {
+		each(this.#sentTo, ([pid, at]) => {
 			if (now - at < WAKE_WINDOW_MS) this.#wakes.delete(pid);
 			else this.#sentTo.delete(pid);
-		}
+		});
 	}
 }
 
@@ -179,7 +180,9 @@ export class AgentMesh {
 	/** Leave the room and dispose subscriptions and pending deliveries. */
 	stop(): void {
 		this.#lifetime.abort();
-		for (const unsubscribe of this.#unsubscribeSession) unsubscribe();
+		each(this.#unsubscribeSession, unsubscribe => {
+			unsubscribe();
+		});
 		this.#unsubscribeReconnect?.();
 		this.#unsubscribeRegistry?.();
 		this.#tunnel?.close();
@@ -192,10 +195,10 @@ export class AgentMesh {
 		const lease = this.#lease;
 		this.#lease = undefined;
 		if (lease) void this.#client?.release(lease).catch(() => {});
-		for (const pending of this.#pending.values()) {
+		each(this.#pending.values(), pending => {
 			clearTimeout(pending.timer);
 			pending.resolve({ to: "", outcome: "failed", error: "Agent mesh connection closed." });
-		}
+		});
 		this.#pending.clear();
 	}
 
@@ -284,11 +287,11 @@ export class AgentMesh {
 		const sessionFile = sessionManager.getSessionFile() ?? null;
 		const agents: MeshSubagent[] = [];
 		if (sessionFile) {
-			for (const ref of registry.list()) {
+			each(registry.list(), ref => {
 				if (ref.kind === "sub" && ref.sessionFile && sessionFileBelongsToRoot(ref.sessionFile, sessionFile)) {
 					agents.push({ id: ref.id, status: ref.status, sessionFile: ref.sessionFile });
 				}
-			}
+			});
 		}
 		this.#emit({
 			t: "state",

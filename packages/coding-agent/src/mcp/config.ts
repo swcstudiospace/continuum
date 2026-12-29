@@ -17,6 +17,7 @@ import { cfgExaEnabled } from "../web/settings";
 import { readMCPConfigFile } from "./config-writer";
 import { builtinDropFor, type MCPDroppedServer, type MCPTransformContext } from "./transforms";
 import type { MCPConfigFile, MCPServerConfig } from "./types";
+import { type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options for loading MCP configs */
 export interface LoadMCPConfigsOptions {
@@ -249,15 +250,17 @@ export async function loadAllMCPConfigs(cwd: string, options?: LoadMCPConfigsOpt
 	// Discovery warnings (e.g. a Claude plugin manifest timeout below Claude
 	// Code's 1000ms minimum) must reach the user, not vanish with the
 	// CapabilityResult.
-	for (const warning of result.warnings) logger.warn(warning);
+	each(result.warnings, warning => {
+		logger.warn(warning);
+	});
 
 	// Convert to legacy format and preserve source metadata.
 	let configs: Record<string, MCPServerConfig> = {};
 	let sources: Record<string, SourceMeta> = {};
-	for (const server of result.items) {
+	each(result.items, server => {
 		configs[server.name] = convertToLegacyConfig(server);
 		sources[server.name] = server._source;
-	}
+	});
 
 	let exaApiKeys: string[] = [];
 
@@ -345,9 +348,12 @@ export function extractExaApiKey(config: MCPServerConfig): string | undefined {
 	if (!config.type || config.type === "stdio") {
 		const stdioConfig = config as { args?: string[] };
 		if (stdioConfig.args) {
-			for (const arg of stdioConfig.args) {
-				const match = EXA_API_KEY_PATTERN.exec(arg);
-				if (match) return match[1];
+			{
+				const walked = first(stdioConfig.args, (arg): Returned<string | undefined> | undefined => {
+					const match = EXA_API_KEY_PATTERN.exec(arg);
+					if (match) return returning(match[1]);
+				});
+				if (walked) return walked.value;
 			}
 		}
 	}
@@ -376,10 +382,20 @@ function getRequestedExaMcpTools(config: MCPServerConfig): string[] | null {
 		if (!config.type || config.type === "stdio") {
 			const stdioConfig = config as { args?: string[] };
 			const args = stdioConfig.args ?? [];
-			for (let i = 0; i < args.length; i++) {
-				if (/^--?tools$/i.test(args[i])) return args[i + 1];
-				const match = args[i].match(/(?:^|[\s?&])tools=([^&\s]+)/i) ?? args[i].match(/--?tools[=\s]([^\s]+)/i);
-				if (match) return match[1];
+			{
+				let i = 0;
+				{
+					const walked1 = unfold(() => {
+						if (!(i < args.length)) return BREAK;
+						if (/^--?tools$/i.test(args[i])) return returning(args[i + 1]);
+						const match =
+							args[i].match(/(?:^|[\s?&])tools=([^&\s]+)/i) ?? args[i].match(/--?tools[=\s]([^\s]+)/i);
+						if (match) return returning(match[1]);
+
+						i++;
+					});
+					if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+				}
 			}
 		}
 		return undefined;
@@ -461,29 +477,29 @@ export function filterExaMCPServers(
 
 	// Extract API keys for the native Exa integration even when an MCP server is
 	// kept below for its extra tools.
-	for (const [name, config] of Object.entries(configs)) {
-		if (!isExaMCPServer(name, config)) continue;
+	each(Object.entries(configs), ([name, config]) => {
+		if (!isExaMCPServer(name, config)) return;
 		const apiKey = extractExaApiKey(config);
 		if (apiKey) exaApiKeys.push(apiKey);
 		else if (exaEnvApiKey(config).needsResolving) unresolvedKeys.add(name);
-	}
+	});
 	// A key any of them carries reaches native search through the environment
 	// (`applyExaApiKeyEnv`), so the session has a credential even when it held none.
 	const nativeRuns = native.enabled && (native.keyless || native.credential || exaApiKeys.length > 0);
 
-	for (const [name, config] of Object.entries(configs)) {
+	each(Object.entries(configs), ([name, config]) => {
 		if (isExaMCPServer(name, config) && nativeRuns && !unresolvedKeys.has(name)) {
 			const requested = getRequestedExaMcpTools(config);
 			const hasExtraTools = requested?.some(tool => !NATIVE_EXA_MCP_TOOLS[tool.toLowerCase()]) ?? false;
 			if (!hasExtraTools) {
-				continue;
+				return;
 			}
 		}
 		filtered[name] = config;
 		if (sources[name]) {
 			filteredSources[name] = sources[name];
 		}
-	}
+	});
 
 	return { configs: filtered, exaApiKeys, sources: filteredSources };
 }
@@ -608,14 +624,14 @@ export function filterBrowserMCPServers(
 	const filtered: Record<string, MCPServerConfig> = {};
 	const filteredSources: Record<string, SourceMeta> = {};
 
-	for (const [name, config] of Object.entries(configs)) {
+	each(Object.entries(configs), ([name, config]) => {
 		if (!isBrowserMCPServer(name, config)) {
 			filtered[name] = config;
 			if (sources[name]) {
 				filteredSources[name] = sources[name];
 			}
 		}
-	}
+	});
 
 	return { configs: filtered, sources: filteredSources };
 }

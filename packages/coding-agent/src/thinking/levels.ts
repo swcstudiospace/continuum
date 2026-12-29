@@ -11,6 +11,7 @@ import {
 } from "@oh-my-pi/pi-catalog/model-thinking";
 import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
 import type { Model } from "@oh-my-pi/pi-catalog/types";
+import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Metadata used to render thinking selector values in the coding-agent UI.
@@ -337,10 +338,10 @@ export function clampAutoThinkingEffort(
 	if (pool.length === 0) return undefined;
 	const requestedIndex = THINKING_EFFORTS.indexOf(effort);
 	let chosen = pool[0];
-	for (const candidate of pool) {
-		if (THINKING_EFFORTS.indexOf(candidate) > requestedIndex) break;
+	first(pool, candidate => {
+		if (THINKING_EFFORTS.indexOf(candidate) > requestedIndex) return BREAK;
 		chosen = candidate;
-	}
+	});
 	return chosen;
 }
 

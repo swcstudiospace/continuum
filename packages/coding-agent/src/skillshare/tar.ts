@@ -14,6 +14,8 @@
  * rejected. Gzip is handled by callers (`Bun.gzipSync` / `Bun.gunzipSync`).
  */
 
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface TarEntry {
 	/** POSIX path relative to the archive root; no `.`/`..` segments, no leading `/`. */
 	path: string;
@@ -36,17 +38,31 @@ export function assertTarPath(path: string): void {
 	if (path.includes("\0")) throw new Error(`tar: entry path contains NUL: ${JSON.stringify(path)}`);
 	if (path.includes("\\")) throw new Error(`tar: entry path contains a backslash: ${path}`);
 	if (path.startsWith("/")) throw new Error(`tar: absolute entry path: ${path}`);
-	for (const segment of path.split("/")) {
+	each(path.split("/"), segment => {
 		if (segment === "" || segment === "." || segment === "..") {
 			throw new Error(`tar: entry path is not normalized: ${path}`);
 		}
-	}
+	});
 }
 
 function compareBytes(a: Uint8Array, b: Uint8Array): number {
 	const length = Math.min(a.length, b.length);
-	for (let i = 0; i < length; i++) {
-		if (a[i] !== b[i]) return a[i] - b[i];
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(i < length)) return BREAK;
+			if (a[i] !== b[i]) return returning(a[i] - b[i]);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return a.length - b.length;
 }
@@ -58,9 +74,26 @@ function splitPath(path: string, bytes: Uint8Array): { name: Uint8Array; prefix:
 		throw new Error(`tar: path exceeds ${TAR_PATH_MAX} bytes: ${path}`);
 	}
 	// Smallest prefix that still leaves the name within 100 bytes.
-	for (let slash = bytes.length - NAME_MAX - 1; slash <= PREFIX_MAX; slash++) {
-		if (slash > 0 && bytes[slash] === 0x2f) {
-			return { prefix: bytes.subarray(0, slash), name: bytes.subarray(slash + 1) };
+	{
+		let cursor2 = bytes.length - NAME_MAX - 1;
+		const spin2 = (
+			slash: number,
+			budget2: number,
+		): Returned<{ name: Uint8Array; prefix: Uint8Array }> | Break | undefined => {
+			if (!(slash <= PREFIX_MAX)) return BREAK;
+			if (slash > 0 && bytes[slash] === 0x2f) {
+				return returning({ prefix: bytes.subarray(0, slash), name: bytes.subarray(slash + 1) });
+			}
+
+			if (budget2 === 0) {
+				cursor2 = slash + 1;
+				return;
+			}
+			return spin2(slash + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	throw new Error(`tar: path cannot be split into ustar prefix/name fields: ${path}`);
@@ -75,7 +108,19 @@ function writeOctal(header: Uint8Array, offset: number, width: number, value: nu
 
 function checksum(header: Uint8Array): number {
 	let sum = 0;
-	for (let i = 0; i < BLOCK; i++) sum += i >= 148 && i < 156 ? 0x20 : header[i];
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < BLOCK)) return BREAK;
+			sum += i >= 148 && i < 156 ? 0x20 : header[i];
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
+	}
 	return sum;
 }
 
@@ -88,16 +133,27 @@ export function writeTar(entries: TarEntry[]): Uint8Array<ArrayBuffer> {
 	encoded.sort((a, b) => compareBytes(a.pathBytes, b.pathBytes));
 
 	let total = BLOCK * 2;
-	for (let i = 0; i < encoded.length; i++) {
-		if (i > 0 && compareBytes(encoded[i - 1].pathBytes, encoded[i].pathBytes) === 0) {
-			throw new Error(`tar: duplicate entry path: ${encoded[i].entry.path}`);
-		}
-		total += BLOCK + Math.ceil(encoded[i].entry.content.length / BLOCK) * BLOCK;
+	{
+		let cursor4 = 0;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < encoded.length)) return BREAK;
+			if (i > 0 && compareBytes(encoded[i - 1].pathBytes, encoded[i].pathBytes) === 0) {
+				throw new Error(`tar: duplicate entry path: ${encoded[i].entry.path}`);
+			}
+			total += BLOCK + Math.ceil(encoded[i].entry.content.length / BLOCK) * BLOCK;
+
+			if (budget4 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 
 	const out = new Uint8Array(total);
 	let offset = 0;
-	for (const { entry, pathBytes } of encoded) {
+	each(encoded, ({ entry, pathBytes }) => {
 		const header = out.subarray(offset, offset + BLOCK);
 		const { name, prefix } = splitPath(entry.path, pathBytes);
 		header.set(name, 0);
@@ -117,7 +173,7 @@ export function writeTar(entries: TarEntry[]): Uint8Array<ArrayBuffer> {
 		offset += BLOCK;
 		out.set(entry.content, offset);
 		offset += Math.ceil(entry.content.length / BLOCK) * BLOCK;
-	}
+	});
 	return out;
 }
 
@@ -131,10 +187,10 @@ function readOctal(block: Uint8Array, offset: number, width: number, label: stri
 	const field = block.subarray(offset, offset + width);
 	if (field[0] & 0x80) throw new Error(`tar: base-256 ${label} fields are not supported`);
 	let text = "";
-	for (const byte of field) {
-		if (byte === 0) break;
+	first(field, byte => {
+		if (byte === 0) return BREAK;
 		text += String.fromCharCode(byte);
-	}
+	});
 	text = text.trim();
 	if (text === "") return 0;
 	if (!/^[0-7]+$/.test(text)) throw new Error(`tar: invalid ${label} field ${JSON.stringify(text)}`);
@@ -142,7 +198,12 @@ function readOctal(block: Uint8Array, offset: number, width: number, label: stri
 }
 
 function isZeroBlock(block: Uint8Array): boolean {
-	for (const byte of block) if (byte !== 0) return false;
+	{
+		const walked2 = first(block, (byte): Returned<boolean> | undefined => {
+			if (byte !== 0) return returning(false);
+		});
+		if (walked2) return walked2.value;
+	}
 	return true;
 }
 
@@ -150,26 +211,40 @@ function isZeroBlock(block: Uint8Array): boolean {
 function paxPath(body: Uint8Array): string | undefined {
 	let path: string | undefined;
 	let offset = 0;
-	while (offset < body.length) {
-		if (body[offset] === 0) break;
-		const space = body.indexOf(0x20, offset);
-		if (space === -1) throw new Error("tar: malformed PAX record");
-		const length = Number.parseInt(decoder.decode(body.subarray(offset, space)), 10);
-		if (!Number.isSafeInteger(length) || length <= space - offset + 1 || offset + length > body.length) {
-			throw new Error("tar: malformed PAX record length");
-		}
-		const record = decoder.decode(body.subarray(space + 1, offset + length - 1));
-		const equals = record.indexOf("=");
-		if (equals === -1) throw new Error("tar: malformed PAX record");
-		if (record.slice(0, equals) === "path") path = record.slice(equals + 1);
-		offset += length;
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(offset < body.length)) return BREAK;
+			{
+				if (body[offset] === 0) return BREAK;
+				const space = body.indexOf(0x20, offset);
+				if (space === -1) throw new Error("tar: malformed PAX record");
+				const length = Number.parseInt(decoder.decode(body.subarray(offset, space)), 10);
+				if (!Number.isSafeInteger(length) || length <= space - offset + 1 || offset + length > body.length) {
+					throw new Error("tar: malformed PAX record length");
+				}
+				const record = decoder.decode(body.subarray(space + 1, offset + length - 1));
+				const equals = record.indexOf("=");
+				if (equals === -1) throw new Error("tar: malformed PAX record");
+				if (record.slice(0, equals) === "path") path = record.slice(equals + 1);
+				offset += length;
+			}
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return path;
 }
 
 function normalizeReadPath(raw: string): string {
 	let path = raw;
-	while (path.startsWith("./")) path = path.slice(2);
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!path.startsWith("./")) return BREAK;
+			path = path.slice(2);
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
+	}
 	assertTarPath(path);
 	return path;
 }
@@ -181,52 +256,58 @@ export function readTar(bytes: Uint8Array): TarEntry[] {
 	let offset = 0;
 	let pendingPath: string | undefined;
 
-	while (offset + BLOCK <= bytes.length) {
-		const header = bytes.subarray(offset, offset + BLOCK);
-		if (isZeroBlock(header)) break;
-		const stored = readOctal(header, 148, 8, "checksum");
-		if (stored !== checksum(header)) throw new Error(`tar: header checksum mismatch at offset ${offset}`);
+	{
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(offset + BLOCK <= bytes.length)) return BREAK;
+			const header = bytes.subarray(offset, offset + BLOCK);
+			if (isZeroBlock(header)) return BREAK;
+			const stored = readOctal(header, 148, 8, "checksum");
+			if (stored !== checksum(header)) throw new Error(`tar: header checksum mismatch at offset ${offset}`);
 
-		const size = readOctal(header, 124, 12, "size");
-		const dataStart = offset + BLOCK;
-		const dataEnd = dataStart + size;
-		if (dataEnd > bytes.length) throw new Error("tar: truncated archive");
-		const body = bytes.subarray(dataStart, dataEnd);
-		offset = dataStart + Math.ceil(size / BLOCK) * BLOCK;
+			const size = readOctal(header, 124, 12, "size");
+			const dataStart = offset + BLOCK;
+			const dataEnd = dataStart + size;
+			if (dataEnd > bytes.length) throw new Error("tar: truncated archive");
+			const body = bytes.subarray(dataStart, dataEnd);
+			offset = dataStart + Math.ceil(size / BLOCK) * BLOCK;
 
-		const type = String.fromCharCode(header[156]);
-		if (type === "x") {
-			pendingPath = paxPath(body) ?? pendingPath;
-			continue;
-		}
-		if (type === "g") continue;
-		if (type === "L") {
-			const end = body.indexOf(0);
-			pendingPath = decoder.decode(end === -1 ? body : body.subarray(0, end));
-			continue;
-		}
+			const type = String.fromCharCode(header[156]);
+			if (type === "x") {
+				pendingPath = paxPath(body) ?? pendingPath;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			}
+			if (type === "g") return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			if (type === "L") {
+				const end = body.indexOf(0);
+				pendingPath = decoder.decode(end === -1 ? body : body.subarray(0, end));
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			}
 
-		let path = pendingPath;
-		pendingPath = undefined;
-		if (path === undefined) {
-			const name = readString(header, 0, NAME_MAX);
-			const magic = readString(header, 257, 6);
-			const prefix = magic === "ustar" ? readString(header, 345, PREFIX_MAX) : "";
-			path = prefix ? `${prefix}/${name}` : name;
-		}
+			let path = pendingPath;
+			pendingPath = undefined;
+			if (path === undefined) {
+				const name = readString(header, 0, NAME_MAX);
+				const magic = readString(header, 257, 6);
+				const prefix = magic === "ustar" ? readString(header, 345, PREFIX_MAX) : "";
+				path = prefix ? `${prefix}/${name}` : name;
+			}
 
-		if (type === "5") continue;
-		if (type !== "0" && type !== "\0" && type !== "7") {
-			const kind = type === "2" ? "symlink" : type === "1" ? "hard link" : `type ${JSON.stringify(type)}`;
-			throw new Error(`tar: unsupported entry (${kind}): ${path}`);
-		}
-		if (path.endsWith("/")) throw new Error(`tar: file entry with directory path: ${path}`);
+			if (type === "5") return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			if (type !== "0" && type !== "\0" && type !== "7") {
+				const kind = type === "2" ? "symlink" : type === "1" ? "hard link" : `type ${JSON.stringify(type)}`;
+				throw new Error(`tar: unsupported entry (${kind}): ${path}`);
+			}
+			if (path.endsWith("/")) throw new Error(`tar: file entry with directory path: ${path}`);
 
-		const normalized = normalizeReadPath(path);
-		if (seen.has(normalized)) throw new Error(`tar: duplicate entry path: ${normalized}`);
-		seen.add(normalized);
-		const mode = readOctal(header, 100, 8, "mode");
-		entries.push({ path: normalized, content: body.slice(), executable: (mode & 0o111) !== 0 });
+			const normalized = normalizeReadPath(path);
+			if (seen.has(normalized)) throw new Error(`tar: duplicate entry path: ${normalized}`);
+			seen.add(normalized);
+			const mode = readOctal(header, 100, 8, "mode");
+			entries.push({ path: normalized, content: body.slice(), executable: (mode & 0o111) !== 0 });
+
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return entries;
 }

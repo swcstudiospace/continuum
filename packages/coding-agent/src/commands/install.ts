@@ -24,6 +24,7 @@ import { Args, Command, Flags } from "@oh-my-pi/pi-utils/cli";
 import { installHelp as commandHelp } from "../cli/command-help";
 import { type PluginAction, type PluginCommandArgs, runPluginCommand } from "../cli/plugin-cli";
 import { initTheme } from "../ui/theme/service";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Heuristic used to decide whether `omp install <target>` should `link` a
@@ -76,10 +77,10 @@ export default class Install extends Command {
 		// preserves user-supplied order so progress output reads naturally.
 		const localPaths: string[] = [];
 		const remoteSpecs: string[] = [];
-		for (const target of targets) {
+		each(targets, target => {
 			if (looksLikeLocalPath(target)) localPaths.push(target);
 			else remoteSpecs.push(target);
-		}
+		});
 
 		const baseFlags: PluginCommandArgs["flags"] = {
 			json: flags.json,
@@ -88,13 +89,13 @@ export default class Install extends Command {
 			scope: flags.scope as "user" | "project" | undefined,
 		};
 
-		for (const localPath of localPaths) {
+		await eachAsync(localPaths, async localPath => {
 			await runPluginCommand({
 				action: "link" satisfies PluginAction,
 				args: [localPath],
 				flags: baseFlags,
 			});
-		}
+		});
 
 		if (remoteSpecs.length > 0) {
 			await runPluginCommand({

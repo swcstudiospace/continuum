@@ -9,6 +9,7 @@ import { LineMatcher } from "@oh-my-pi/pi-natives";
 import type { TspTone } from "@oh-my-pi/pi-wire";
 import { isRecord, truncate } from "@oh-my-pi/pi-utils";
 import { TOOL_CALL_MARK, TOOLS_SOURCE_ID } from "./types";
+import { type Break, BREAK, each, first as firstKernel, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How a field's values reduce to one number. */
 export type JobWidgetAgg = "last" | "first" | "min" | "max" | "mean" | "sum" | "count" | "rate" | "delta" | "change";
@@ -269,16 +270,18 @@ export function ruleReadsSource(from: string, id: string): boolean {
 /** Named groups a Rust pattern declares, in pattern order. */
 export function patternGroupNames(pattern: string): Set<string> {
 	const names = new Set<string>();
-	for (const match of pattern.matchAll(NAMED_GROUP)) names.add(match[1]);
+	each(pattern.matchAll(NAMED_GROUP), match => {
+		names.add(match[1]);
+	});
 	return names;
 }
 
 /** The fields a rule feeds: one per named group but `key`, then its `count`. */
 export function ruleFields(rule: JobWidgetRule): JobWidgetRuleField[] {
 	const fields: JobWidgetRuleField[] = [];
-	for (const group of patternGroupNames(rule.match)) {
+	each(patternGroupNames(rule.match), group => {
 		if (group !== rule.key) fields.push({ field: group, text: group === rule.text, count: false });
-	}
+	});
 	if (rule.count !== undefined) fields.push({ field: rule.count, text: false, count: true });
 	return fields;
 }
@@ -363,10 +366,16 @@ function checkStatedNumbers(
 ): void {
 	const stated = new Set<number>();
 	const collect = (text: string): void => {
-		for (const match of text.matchAll(WRITTEN_NUMBER)) stated.add(parseWidgetValue(match[0]));
+		each(text.matchAll(WRITTEN_NUMBER), match => {
+			stated.add(parseWidgetValue(match[0]));
+		});
 	};
 	collect(brief);
-	for (const sample of samples) for (const line of sample.lines) collect(line);
+	each(samples, sample => {
+		each(sample.lines, line => {
+			collect(line);
+		});
+	});
 	spec.blocks.forEach((block, index) => {
 		const where = `blocks[${index}] (${block.kind})`;
 		if (
@@ -413,51 +422,62 @@ function dryRun(
 	/** Numeric feeds still missing an unscaled percentage capture. */
 	const unprovenPercentages = new Map<string, Set<number>>();
 	spec.rules.forEach((rule, index) => {
-		for (const { field, text, count } of ruleFields(rule)) {
-			if (text) continue;
+		each(ruleFields(rule), ({ field, text, count }) => {
+			if (text) return;
 			// A match count is never a percentage, whether or not the samples hit it.
 			if (count) {
 				percentages.set(field, false);
-				continue;
+				return;
 			}
 			const feeds = unprovenPercentages.get(field) ?? new Set<number>();
 			feeds.add(index);
 			unprovenPercentages.set(field, feeds);
-		}
+		});
 	});
 	/** Field → its first capture that held no number. */
 	const words = new Map<string, string>();
-	for (const sample of samples) {
-		if (!sample.lines.some(line => line.trim().length > 0)) continue;
+	each(samples, sample => {
+		if (!sample.lines.some(line => line.trim().length > 0)) return;
 		seen = true;
 		const hits = matcher.matchLines(sample.lines.join("\n"));
 		let offset = 0;
-		for (let hit = 0; hit < hits.rules.length; hit++) {
-			const index = hits.rules[hit];
-			const rule = spec.rules[index];
-			const names = groups[index];
-			const line = sample.lines[hits.lines[hit]];
-			if (ruleReadsSource(rule.from, sample.id)) {
-				matches += 1;
-				if (sample.id === TOOLS_SOURCE_ID && line.startsWith(TOOL_CALL_MARK)) marked.add(index);
-				names.forEach((field, position) => {
-					const at = offset + position * 2;
-					if (field === rule.key || field === rule.text || hits.spans[at] < 0) return;
-					const captured = line.slice(hits.spans[at], hits.spans[at + 1]);
-					if (Number.isFinite(parseWidgetValue(captured))) {
-						numbers.add(field);
-						const percentage = (rule.scale ?? 1) === 1 && isPercentCapture(captured, line, hits.spans[at + 1]);
-						percentages.set(field, percentages.get(field) !== false && percentage);
-						if (percentage) unprovenPercentages.get(field)?.delete(index);
-					} else if (!words.has(field)) words.set(field, captured);
-				});
-			}
-			offset += names.length * 2;
+		{
+			let cursor = 0;
+			const spin = (hit: number, budget: number): Break | undefined => {
+				if (!(hit < hits.rules.length)) return BREAK;
+				const index = hits.rules[hit];
+				const rule = spec.rules[index];
+				const names = groups[index];
+				const line = sample.lines[hits.lines[hit]];
+				if (ruleReadsSource(rule.from, sample.id)) {
+					matches += 1;
+					if (sample.id === TOOLS_SOURCE_ID && line.startsWith(TOOL_CALL_MARK)) marked.add(index);
+					names.forEach((field, position) => {
+						const at = offset + position * 2;
+						if (field === rule.key || field === rule.text || hits.spans[at] < 0) return;
+						const captured = line.slice(hits.spans[at], hits.spans[at + 1]);
+						if (Number.isFinite(parseWidgetValue(captured))) {
+							numbers.add(field);
+							const percentage = (rule.scale ?? 1) === 1 && isPercentCapture(captured, line, hits.spans[at + 1]);
+							percentages.set(field, percentages.get(field) !== false && percentage);
+							if (percentage) unprovenPercentages.get(field)?.delete(index);
+						} else if (!words.has(field)) words.set(field, captured);
+					});
+				}
+				offset += names.length * 2;
+
+				if (budget === 0) {
+					cursor = hit + 1;
+					return;
+				}
+				return spin(hit + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
-	}
-	for (const [field, feeds] of unprovenPercentages) {
+	});
+	each(unprovenPercentages, ([field, feeds]) => {
 		if (feeds.size > 0) percentages.set(field, false);
-	}
+	});
 	if (seen && matches === 0) {
 		const wildcardMissesTools =
 			samples.some(sample => sample.id === TOOLS_SOURCE_ID) && spec.rules.some(rule => rule.from.endsWith("*"));
@@ -465,18 +485,18 @@ function dryRun(
 			`no rule matches any sample line; copy the exact text of lines that carry the numbers${wildcardMissesTools ? ` (a wildcard \`from\` never reads \`${TOOLS_SOURCE_ID}\`: name it)` : ""}`,
 		);
 	}
-	for (const index of marked) {
+	each(marked, index => {
 		errors.push(
 			`rules[${index}]: matches \`${TOOL_CALL_MARK}<tool-name> <intent>\` lines, which are omp's markers of the subagent's tool calls, not its output; match the literal text of the result lines that report progress, or skip if none do`,
 		);
-	}
-	for (const [field, where] of numeric) {
+	});
+	each(numeric, ([field, where]) => {
 		const word = words.get(field);
-		if (word === undefined || numbers.has(field)) continue;
+		if (word === undefined || numbers.has(field)) return;
 		errors.push(
 			`${where}: field "${field}" needs numbers, but its group captured "${truncate(word, 40)}" in the samples; capture only the digits`,
 		);
-	}
+	});
 	return percentages;
 }
 
@@ -489,15 +509,15 @@ interface FieldFeed {
 
 function fieldFeeds(spec: JobWidgetSpec): Map<string, FieldFeed> {
 	const fields = new Map<string, FieldFeed>();
-	for (const rule of spec.rules) {
-		for (const { field, text, count } of ruleFields(rule)) {
+	each(spec.rules, rule => {
+		each(ruleFields(rule), ({ field, text, count }) => {
 			const feed = fields.get(field) ?? { value: false, text: false, keyGroups: new Set<string>() };
 			feed.value ||= !text && !count;
 			feed.text ||= text;
 			if (rule.key !== undefined) feed.keyGroups.add(rule.key);
 			fields.set(field, feed);
-		}
-	}
+		});
+	});
 	return fields;
 }
 
@@ -528,11 +548,11 @@ function checkReferences(spec: JobWidgetSpec, errors: string[]): Map<string, str
 		const where = `rules[${index}]`;
 		const groups = patternGroupNames(rule.match);
 		if (rule.text !== undefined && rule.text === rule.key) errors.push(`${where}.text: the key group is not a field`);
-		for (const group of groups) {
+		each(groups, group => {
 			if (group !== rule.key && !FIELD_NAME.test(group)) {
 				errors.push(`${where}.match: group "${group}" names a field, so it must match ${FIELD_NAME.source}`);
 			}
-		}
+		});
 		if (ruleFields(rule).length === 0) {
 			errors.push(`${where}: feeds no field; name a group (?P<field>…) besides the key, or set \`count\``);
 		}
@@ -751,11 +771,12 @@ function parseBlock(value: unknown, where: string, errors: string[]): JobWidgetB
 			if (!isRecord(value.tones)) errors.push(`${where}.tones: expected an object of status substring → tone`);
 			else {
 				let count = 0;
-				for (const status in value.tones) {
-					const tone = value.tones[status];
+				const rawTones = value.tones;
+				firstKernel(forInKeys(rawTones), status => {
+					const tone = rawTones[status];
 					if (++count > MAX_GRID_TONES) {
 						errors.push(`${where}.tones: at most ${MAX_GRID_TONES} entries`);
-						break;
+						return BREAK;
 					}
 					if (status.trim().length === 0) {
 						// An empty status would match every cell, colouring any text as a status.
@@ -765,7 +786,7 @@ function parseBlock(value: unknown, where: string, errors: string[]): JobWidgetB
 					} else {
 						errors.push(`${where}.tones.${status}: expected one of ${JOB_WIDGET_TONES.join(", ")}`);
 					}
-				}
+				});
 			}
 			block = { kind: "grid", field: field(), label: label(), tones };
 			break;

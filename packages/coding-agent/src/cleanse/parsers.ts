@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { isRecord, sanitizeText } from "@oh-my-pi/pi-utils";
 import type { CleanseDiagnostic, CleanseSeverity } from "./types";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Machine and fallback output formats understood by cleanse. */
 export const CLEANSE_PARSER_KINDS = [
@@ -207,32 +208,55 @@ class StreamCutter {
 	 */
 	#scan(text: string): number {
 		let cut = 0;
-		for (let index = 0; index < text.length; index += 1) {
-			const char = text[index];
-			if (!this.#inDocument) {
-				if (char === "\n") {
-					cut = index + 1;
-					this.#lineHasText = false;
-				} else if (!this.#lineHasText && (char === "{" || char === "[")) {
-					this.#inDocument = true;
-					this.#depth = 1;
-					this.#inString = false;
-					this.#escaped = false;
-				} else if (char !== " " && char !== "\t" && char !== "\r") {
-					this.#lineHasText = true;
+		{
+			let cursor = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < text.length)) return BREAK;
+				const char = text[index];
+				if (!this.#inDocument) {
+					if (char === "\n") {
+						cut = index + 1;
+						this.#lineHasText = false;
+					} else if (!this.#lineHasText && (char === "{" || char === "[")) {
+						this.#inDocument = true;
+						this.#depth = 1;
+						this.#inString = false;
+						this.#escaped = false;
+					} else if (char !== " " && char !== "\t" && char !== "\r") {
+						this.#lineHasText = true;
+					}
+					{
+						if (budget === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget - 1);
+					}
 				}
-				continue;
-			}
-			if (this.#inString) {
-				if (this.#escaped) this.#escaped = false;
-				else if (char === "\\") this.#escaped = true;
-				else if (char === '"') this.#inString = false;
-				continue;
-			}
-			if (char === '"') this.#inString = true;
-			else if (char === "{" || char === "[") this.#depth += 1;
-			else if (char === "}" || char === "]") this.#depth -= 1;
-			if (this.#depth === 0) this.#inDocument = false;
+				if (this.#inString) {
+					if (this.#escaped) this.#escaped = false;
+					else if (char === "\\") this.#escaped = true;
+					else if (char === '"') this.#inString = false;
+					{
+						if (budget === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget - 1);
+					}
+				}
+				if (char === '"') this.#inString = true;
+				else if (char === "{" || char === "[") this.#depth += 1;
+				else if (char === "}" || char === "]") this.#depth -= 1;
+				if (this.#depth === 0) this.#inDocument = false;
+
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		return cut;
 	}
@@ -393,31 +417,66 @@ function parseJsonValues(text: string): unknown[] {
 	let depth = 0;
 	let inString = false;
 	let escaped = false;
-	for (let index = 0; index < sanitized.length; index += 1) {
-		const char = sanitized[index];
-		if (start < 0) {
-			if (char !== "{" && char !== "[") continue;
-			start = index;
-			depth = 1;
-			inString = false;
-			escaped = false;
-			continue;
-		}
-		if (inString) {
-			if (escaped) escaped = false;
-			else if (char === "\\") escaped = true;
-			else if (char === '"') inString = false;
-			continue;
-		}
-		if (char === '"') inString = true;
-		else if (char === "{" || char === "[") depth += 1;
-		else if (char === "}" || char === "]") depth -= 1;
-		if (depth !== 0) continue;
-		try {
-			const parsed: unknown = JSON.parse(sanitized.slice(start, index + 1));
-			values.push(parsed);
-		} catch {}
-		start = -1;
+	{
+		let cursor2 = 0;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < sanitized.length)) return BREAK;
+			const char = sanitized[index];
+			if (start < 0) {
+				if (char !== "{" && char !== "[") {
+					if (budget2 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+				start = index;
+				depth = 1;
+				inString = false;
+				escaped = false;
+				{
+					if (budget2 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+			}
+			if (inString) {
+				if (escaped) escaped = false;
+				else if (char === "\\") escaped = true;
+				else if (char === '"') inString = false;
+				{
+					if (budget2 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+			}
+			if (char === '"') inString = true;
+			else if (char === "{" || char === "[") depth += 1;
+			else if (char === "}" || char === "]") depth -= 1;
+			if (depth !== 0) {
+				if (budget2 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			}
+			try {
+				const parsed: unknown = JSON.parse(sanitized.slice(start, index + 1));
+				values.push(parsed);
+			} catch {}
+			start = -1;
+
+			if (budget2 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return values;
 }
@@ -433,16 +492,16 @@ function lineMatchDiagnostics(
 	fields: (match: RegExpExecArray) => Omit<DiagnosticFields, "file" | "line" | "column">,
 ): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const line of sanitizeText(`${input.stdout}\n${input.stderr}`).split("\n")) {
+	each(sanitizeText(`${input.stdout}\n${input.stderr}`).split("\n"), line => {
 		const match = pattern.exec(line.trim());
-		if (!match) continue;
+		if (!match) return;
 		addDiagnostic(diagnostics, input, {
 			file: match[1],
 			line: Number.parseInt(match[2], 10),
 			column: Number.parseInt(match[3], 10),
 			...fields(match),
 		});
-	}
+	});
 	return diagnostics;
 }
 
@@ -456,11 +515,11 @@ function jsonListDiagnostics(
 	fields: (record: Record<string, unknown> | undefined) => DiagnosticFields,
 ): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const root of allJsonValues(input)) {
-		for (const value of toArray(key === undefined ? root : toRecord(root)?.[key])) {
+	each(allJsonValues(input), root => {
+		each(toArray(key === undefined ? root : toRecord(root)?.[key]), value => {
 			addDiagnostic(diagnostics, input, fields(toRecord(value)));
-		}
-	}
+		});
+	});
 	return diagnostics;
 }
 
@@ -481,12 +540,12 @@ function rangeLocation(
 
 function parseRust(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const value of parseJsonValues(input.stdout)) {
+	each(parseJsonValues(input.stdout), value => {
 		const envelope = toRecord(value);
-		if (stringField(envelope, "reason") !== "compiler-message") continue;
+		if (stringField(envelope, "reason") !== "compiler-message") return;
 		const message = nestedRecord(envelope, "message");
 		const level = stringField(message, "level");
-		if (level !== "error" && level !== "warning") continue;
+		if (level !== "error" && level !== "warning") return;
 		const spans = toArray(message?.spans)
 			.map(toRecord)
 			.filter(entry => entry !== undefined);
@@ -503,16 +562,16 @@ function parseRust(input: CleanseParserInput): CleanseDiagnostic[] {
 			message: stringField(message, "message"),
 			suggestion: stringField(primary, "suggested_replacement"),
 		});
-	}
+	});
 	return diagnostics;
 }
 
 function parseRustTest(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics = parseRust(input);
 	const text = `${input.stdout}\n${input.stderr}`;
-	for (const line of text.split("\n")) {
+	each(text.split("\n"), line => {
 		const panic = /thread '([^']+)' panicked at (.*?):(\d+):(\d+):/.exec(line);
-		if (!panic) continue;
+		if (!panic) return;
 		addDiagnostic(diagnostics, input, {
 			file: panic[2],
 			line: Number.parseInt(panic[3], 10),
@@ -521,7 +580,7 @@ function parseRustTest(input: CleanseParserInput): CleanseDiagnostic[] {
 			code: "test-failure",
 			message: `test ${panic[1]} panicked`,
 		});
-	}
+	});
 	return diagnostics;
 }
 
@@ -529,7 +588,9 @@ function parseGo(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
 	const visit = (value: unknown, analyzer?: string): void => {
 		if (Array.isArray(value)) {
-			for (const child of value) visit(child, analyzer);
+			each(value, child => {
+				visit(child, analyzer);
+			});
 			return;
 		}
 		const record = toRecord(value);
@@ -548,21 +609,25 @@ function parseGo(input: CleanseParserInput): CleanseDiagnostic[] {
 			}
 			return;
 		}
-		for (const key in record) visit(record[key], key);
+		each(forInKeys(record), key => {
+			visit(record[key], key);
+		});
 	};
-	for (const value of allJsonValues(input)) visit(value);
+	each(allJsonValues(input), value => {
+		visit(value);
+	});
 	return diagnostics;
 }
 
 function parseGoTest(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const value of parseJsonValues(input.stdout)) {
+	each(parseJsonValues(input.stdout), value => {
 		const event = toRecord(value);
 		const output = stringField(event, "Output");
 		if (output) {
-			for (const line of output.split("\n")) {
+			each(output.split("\n"), line => {
 				const location = /^\s*(?:\.\/)?(.+?\.go):(\d+)(?::(\d+))?:\s*(.+?)\s*$/.exec(line);
-				if (!location) continue;
+				if (!location) return;
 				addDiagnostic(diagnostics, input, {
 					file: location[1],
 					line: Number.parseInt(location[2], 10),
@@ -571,7 +636,7 @@ function parseGoTest(input: CleanseParserInput): CleanseDiagnostic[] {
 					code: "test-failure",
 					message: location[4],
 				});
-			}
+			});
 		}
 		const testName = stringField(event, "Test");
 		if (stringField(event, "Action") === "fail" && testName) {
@@ -581,13 +646,13 @@ function parseGoTest(input: CleanseParserInput): CleanseDiagnostic[] {
 				message: `test ${testName} failed`,
 			});
 		}
-	}
+	});
 	return diagnostics;
 }
 
 function parseStaticcheck(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const value of allJsonValues(input)) {
+	each(allJsonValues(input), value => {
 		const record = toRecord(value);
 		const location = nestedRecord(record, "location");
 		const end = nestedRecord(record, "end");
@@ -601,7 +666,7 @@ function parseStaticcheck(input: CleanseParserInput): CleanseDiagnostic[] {
 			severity: stringField(record, "severity") ?? "warning",
 			message: stringField(record, "message"),
 		});
-	}
+	});
 	return diagnostics;
 }
 
@@ -684,10 +749,10 @@ function zeroBased(value: number | undefined): number | undefined {
 
 function parseEslint(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const root of allJsonValues(input)) {
-		for (const fileValue of toArray(root)) {
+	each(allJsonValues(input), root => {
+		each(toArray(root), fileValue => {
 			const file = toRecord(fileValue);
-			for (const messageValue of toArray(file?.messages)) {
+			each(toArray(file?.messages), messageValue => {
 				const message = toRecord(messageValue);
 				const fix = nestedRecord(message, "fix");
 				addDiagnostic(diagnostics, input, {
@@ -701,9 +766,9 @@ function parseEslint(input: CleanseParserInput): CleanseDiagnostic[] {
 					message: stringField(message, "message"),
 					suggestion: fix ? "automatic fix available" : undefined,
 				});
-			}
-		}
-	}
+			});
+		});
+	});
 	return diagnostics;
 }
 
@@ -729,10 +794,10 @@ function parseUnixFormat(input: CleanseParserInput): CleanseDiagnostic[] {
 
 function parseDenoLint(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const root of allJsonValues(input)) {
+	each(allJsonValues(input), root => {
 		const record = toRecord(root);
-		if (!record) continue;
-		for (const value of toArray(record.diagnostics)) {
+		if (!record) return;
+		each(toArray(record.diagnostics), value => {
 			const entry = toRecord(value);
 			const range = nestedRecord(entry, "range");
 			const start = nestedRecord(range, "start");
@@ -748,27 +813,27 @@ function parseDenoLint(input: CleanseParserInput): CleanseDiagnostic[] {
 				message: stringField(entry, "message"),
 				suggestion: stringField(entry, "hint"),
 			});
-		}
-		for (const value of toArray(record.errors)) {
+		});
+		each(toArray(record.errors), value => {
 			const entry = toRecord(value);
 			addDiagnostic(diagnostics, input, {
 				file: stringField(entry, "file_path"),
 				severity: "error",
 				message: stringField(entry, "message"),
 			});
-		}
-	}
+		});
+	});
 	return diagnostics;
 }
 
 function parseStylelint(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const root of allJsonValues(input)) {
-		for (const value of toArray(root)) {
+	each(allJsonValues(input), root => {
+		each(toArray(root), value => {
 			const record = toRecord(value);
 			const source = stringField(record, "source");
-			if (!source) continue;
-			for (const warning of toArray(record?.warnings)) {
+			if (!source) return;
+			each(toArray(record?.warnings), warning => {
 				const entry = toRecord(warning);
 				addDiagnostic(diagnostics, input, {
 					file: source,
@@ -780,19 +845,19 @@ function parseStylelint(input: CleanseParserInput): CleanseDiagnostic[] {
 					severity: stringField(entry, "severity"),
 					message: stringField(entry, "text"),
 				});
-			}
-		}
-	}
+			});
+		});
+	});
 	return diagnostics;
 }
 
 function parseRubocop(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const rootValue of allJsonValues(input)) {
+	each(allJsonValues(input), rootValue => {
 		const root = toRecord(rootValue);
-		for (const fileValue of toArray(root?.files)) {
+		each(toArray(root?.files), fileValue => {
 			const file = toRecord(fileValue);
-			for (const offenseValue of toArray(file?.offenses)) {
+			each(toArray(file?.offenses), offenseValue => {
 				const offense = toRecord(offenseValue);
 				const location = nestedRecord(offense, "location");
 				addDiagnostic(diagnostics, input, {
@@ -806,21 +871,21 @@ function parseRubocop(input: CleanseParserInput): CleanseDiagnostic[] {
 					message: stringField(offense, "message"),
 					suggestion: offense?.corrected === true ? "automatic correction available" : undefined,
 				});
-			}
-		}
-	}
+			});
+		});
+	});
 	return diagnostics;
 }
 
 function parsePhpstan(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const rootValue of allJsonValues(input)) {
+	each(allJsonValues(input), rootValue => {
 		const root = toRecord(rootValue);
 		const files = toRecord(root?.files);
 		if (files) {
-			for (const fileName in files) {
+			each(forInKeys(files), fileName => {
 				const file = toRecord(files[fileName]);
-				for (const messageValue of toArray(file?.messages)) {
+				each(toArray(file?.messages), messageValue => {
 					const message = toRecord(messageValue);
 					addDiagnostic(diagnostics, input, {
 						file: fileName,
@@ -829,13 +894,13 @@ function parsePhpstan(input: CleanseParserInput): CleanseDiagnostic[] {
 						severity: "error",
 						message: stringField(message, "message"),
 					});
-				}
-			}
+				});
+			});
 		}
-		for (const error of toArray(root?.errors)) {
+		each(toArray(root?.errors), error => {
 			if (typeof error === "string") addDiagnostic(diagnostics, input, { severity: "error", message: error });
-		}
-	}
+		});
+	});
 	return diagnostics;
 }
 
@@ -868,9 +933,9 @@ function parseSwiftlint(input: CleanseParserInput): CleanseDiagnostic[] {
 
 function parseDart(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const line of sanitizeText(`${input.stdout}\n${input.stderr}`).split("\n")) {
+	each(sanitizeText(`${input.stdout}\n${input.stderr}`).split("\n"), line => {
 		const fields = line.split("|");
-		if (fields.length < 8) continue;
+		if (fields.length < 8) return;
 		addDiagnostic(diagnostics, input, {
 			severity: fields[0],
 			code: fields[2],
@@ -879,7 +944,7 @@ function parseDart(input: CleanseParserInput): CleanseDiagnostic[] {
 			column: Number.parseInt(fields[5], 10),
 			message: fields.slice(7).join("|"),
 		});
-	}
+	});
 	return diagnostics;
 }
 
@@ -896,10 +961,10 @@ function parseCredo(input: CleanseParserInput): CleanseDiagnostic[] {
 
 function parseShellcheck(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const rootValue of allJsonValues(input)) {
+	each(allJsonValues(input), rootValue => {
 		const rootRecord = toRecord(rootValue);
 		const values = Array.isArray(rootValue) ? rootValue : toArray(rootRecord?.comments);
-		for (const value of values) {
+		each(values, value => {
 			const record = toRecord(value);
 			const code = numberField(record, "code");
 			addDiagnostic(diagnostics, input, {
@@ -913,8 +978,8 @@ function parseShellcheck(input: CleanseParserInput): CleanseDiagnostic[] {
 				message: stringField(record, "message"),
 				suggestion: record?.fix ? "automatic fix available" : undefined,
 			});
-		}
-	}
+		});
+	});
 	return diagnostics;
 }
 
@@ -942,9 +1007,9 @@ function parseTerraform(input: CleanseParserInput): CleanseDiagnostic[] {
 
 function parseTflint(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
-	for (const rootValue of allJsonValues(input)) {
+	each(allJsonValues(input), rootValue => {
 		const root = toRecord(rootValue);
-		for (const value of toArray(root?.issues)) {
+		each(toArray(root?.issues), value => {
 			const record = toRecord(value);
 			const rule = nestedRecord(record, "rule");
 			addDiagnostic(diagnostics, input, {
@@ -953,15 +1018,15 @@ function parseTflint(input: CleanseParserInput): CleanseDiagnostic[] {
 				severity: stringField(rule, "severity"),
 				message: stringField(record, "message"),
 			});
-		}
-		for (const errorValue of toArray(root?.errors)) {
+		});
+		each(toArray(root?.errors), errorValue => {
 			const error = toRecord(errorValue);
 			addDiagnostic(diagnostics, input, {
 				severity: "error",
 				message: stringField(error, "message"),
 			});
-		}
-	}
+		});
+	});
 	return diagnostics;
 }
 
@@ -979,9 +1044,9 @@ function parseActionlint(input: CleanseParserInput): CleanseDiagnostic[] {
 function parseGeneric(input: CleanseParserInput): CleanseDiagnostic[] {
 	const diagnostics: CleanseDiagnostic[] = [];
 	const text = sanitizeText(`${input.stdout}\n${input.stderr}`);
-	for (const line of text.split("\n")) {
+	each(text.split("\n"), line => {
 		const trimmed = line.trim();
-		if (!trimmed) continue;
+		if (!trimmed) return;
 		const msvc =
 			/^(.*?)\((\d+),(\d+)\):\s*(error|warning|info)(?:\s+([A-Za-z]+\d+))?:\s*(.*?)(?:\s+\[[^\]]+\])?$/i.exec(
 				trimmed,
@@ -995,10 +1060,10 @@ function parseGeneric(input: CleanseParserInput): CleanseDiagnostic[] {
 				code: msvc[5],
 				message: msvc[6],
 			});
-			continue;
+			return;
 		}
 		const gcc = /^(.*?):(\d+)(?::(\d+))?:\s*(error|warning|info|note)(?:\s*\[([^\]]+)\])?:\s*(.*)$/i.exec(trimmed);
-		if (!gcc) continue;
+		if (!gcc) return;
 		addDiagnostic(diagnostics, input, {
 			file: gcc[1],
 			line: Number.parseInt(gcc[2], 10),
@@ -1007,7 +1072,7 @@ function parseGeneric(input: CleanseParserInput): CleanseDiagnostic[] {
 			code: gcc[5],
 			message: gcc[6],
 		});
-	}
+	});
 	return diagnostics;
 }
 
@@ -1032,7 +1097,7 @@ function parseLocation(value: string): ParsedLocation | undefined {
 function deduplicateDiagnostics(diagnostics: CleanseDiagnostic[]): CleanseDiagnostic[] {
 	const seen = new Set<string>();
 	const unique: CleanseDiagnostic[] = [];
-	for (const diagnostic of diagnostics) {
+	each(diagnostics, diagnostic => {
 		const key = [
 			diagnostic.file ?? "",
 			diagnostic.line ?? "",
@@ -1040,9 +1105,9 @@ function deduplicateDiagnostics(diagnostics: CleanseDiagnostic[]): CleanseDiagno
 			diagnostic.code ?? "",
 			diagnostic.message,
 		].join("\u0000");
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		unique.push(diagnostic);
-	}
+	});
 	return unique;
 }

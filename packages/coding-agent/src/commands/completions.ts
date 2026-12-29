@@ -11,6 +11,7 @@ import { Args, type CliConfig, Command, type CommandCtor } from "@oh-my-pi/pi-ut
 import { completionsHelp as commandHelp } from "../cli/command-help";
 import { buildSpec, generateCompletion, type Shell } from "../cli/completion-gen";
 import { commands } from "../cli-commands";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Entry name of the default command whose flags become top-level completions. */
 const ROOT_COMMAND = "launch";
@@ -21,11 +22,11 @@ export async function generateLiveCompletion(shell: Shell): Promise<string> {
 	const loaded = await Promise.all(commands.map(async entry => ({ entry, Cmd: await entry.load() })));
 	const map = new Map<string, CommandCtor>();
 	const aliasMap = new Map<string, readonly string[]>();
-	for (const { entry, Cmd } of loaded) {
+	each(loaded, ({ entry, Cmd }) => {
 		map.set(entry.name, Cmd);
 		const merged = new Set<string>([...(Cmd.aliases ?? []), ...(entry.aliases ?? [])]);
 		aliasMap.set(entry.name, [...merged]);
-	}
+	});
 
 	const config: CliConfig = { bin: APP_NAME, version: VERSION, commands: map };
 	return generateCompletion(shell, buildSpec(config, ROOT_COMMAND, aliasMap));
@@ -68,13 +69,19 @@ export default class Completions extends Command {
 function writeStdoutFully(text: string): void {
 	const buf = Buffer.from(text, "utf8");
 	let offset = 0;
-	while (offset < buf.length) {
-		try {
-			offset += fs.writeSync(1, buf, offset, buf.length - offset);
-		} catch (err) {
-			if (!(err instanceof Error && "code" in err && err.code === "EAGAIN")) throw err;
-			Bun.sleepSync(1);
-		}
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(offset < buf.length)) return BREAK;
+			try {
+				offset += fs.writeSync(1, buf, offset, buf.length - offset);
+			} catch (err) {
+				if (!(err instanceof Error && "code" in err && err.code === "EAGAIN")) throw err;
+				Bun.sleepSync(1);
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }
 

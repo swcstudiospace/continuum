@@ -11,6 +11,7 @@ import { OmpErrors, type } from "@oh-my-pi/omptype";
 import { getAgentDir, hasFsCode, isEnoent } from "@oh-my-pi/pi-utils";
 import { resolveOrDefaultProjectRegistryPath } from "../discovery/helpers";
 import { replaceFileAtomically } from "../utils/atomic-file";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export const SKILLS_MANIFEST_FILE = "skills.json";
 export const SKILLS_LOCK_FILE = "skills.lock.json";
@@ -127,9 +128,9 @@ function parseJson(text: string, file: string): unknown {
 }
 
 function assertSkillIds(ids: Record<string, unknown>, file: string): void {
-	for (const id in ids) {
+	each(forInKeys(ids), id => {
 		if (!parseSkillId(id)) throw new Error(`${file}: invalid skill id "${id}" (expected @scope/name)`);
-	}
+	});
 }
 
 /** Parse `skills.json` text; throws with the file path on malformed content. */
@@ -147,10 +148,10 @@ export function parseSkillsLock(text: string, file: string): SkillsLock {
 	if (checked instanceof OmpErrors) throw new Error(`${file}: ${checked.summary}`);
 	const skills = checked.skills ?? {};
 	assertSkillIds(skills, file);
-	for (const id in skills) {
+	each(forInKeys(skills), id => {
 		const { version } = skills[id]!;
 		if (!SEMVER_RE.test(version)) throw new Error(`${file}: "${id}" has invalid version "${version}"`);
-	}
+	});
 	return { version: SKILLS_LOCK_VERSION, skills };
 }
 
@@ -177,7 +178,9 @@ export async function readSkillsLock(file: string): Promise<SkillsLock> {
 
 function sortedRecord<T>(record: Record<string, T>): Record<string, T> {
 	const out: Record<string, T> = {};
-	for (const key of Object.keys(record).sort()) out[key] = record[key]!;
+	each(Object.keys(record).sort(), key => {
+		out[key] = record[key]!;
+	});
 	return out;
 }
 
@@ -201,9 +204,9 @@ export function writeSkillsManifest(file: string, manifest: SkillsManifest): Pro
 /** Write `skills.lock.json` with keys sorted for stable diffs. */
 export function writeSkillsLock(file: string, lock: SkillsLock): Promise<void> {
 	const skills: Record<string, SkillsLockEntry> = {};
-	for (const id of Object.keys(lock.skills).sort()) {
+	each(Object.keys(lock.skills).sort(), id => {
 		const { version, integrity, resolved } = lock.skills[id]!;
 		skills[id] = { version, integrity, resolved };
-	}
+	});
 	return writeJsonAtomic(file, { version: SKILLS_LOCK_VERSION, skills });
 }
