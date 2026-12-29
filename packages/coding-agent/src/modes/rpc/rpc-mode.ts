@@ -2471,7 +2471,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					} finally {
 						releaseSettle();
 					}
-					// The prompt a builtin hands back (`/continuum loop 2 /skill:x`) can itself be a skill.
+					// The prompt a builtin hands back (e.g. one returning `/skill:x`) can itself be a skill.
 					if (typedText !== undefined) {
 						// A builtin that changed the transcript reported above; its prompt never lands in another one.
 						if (session.sessionManager.getSessionId() !== transcriptId) return "cancelled";

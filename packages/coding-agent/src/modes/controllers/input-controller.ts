@@ -1958,7 +1958,7 @@ export class InputController {
 					return;
 				}
 				// A returned string is the remaining prompt; history keeps the original
-				// slash command so Up Arrow recalls "/continuum loop 10 fix bug", not "fix bug".
+				// slash command so Up Arrow recalls the full command line, not just its trailing prompt.
 				const remaining = this.#settleSlashCommand(text, slashResult, richText);
 				if (remaining === undefined) return;
 				if (remaining !== text) {

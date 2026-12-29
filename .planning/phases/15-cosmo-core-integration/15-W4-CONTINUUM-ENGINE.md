@@ -145,6 +145,18 @@ surface it touched:
 - **Lint/format:** oxlint 0 errors on both packages (run on the VM —
   the pinned binary SIGILLs on Texas, no AVX2; CI's Lint leg is the
   estate-side evidence); oxfmt clean on all touched files.
+- **CI round (PR #47):** the first run's Lint leg caught one formatting
+  miss (an extra blank line in the gallery fixtures where `LOOP_LIMIT`
+  was removed — fixed), and two test files still asserted the old
+  world where `/continuum loop` was loop mode's live entry:
+  `test/acp-builtins.test.ts` (the ACP case now expects the
+  unknown-subcommand usage error) and
+  `test/slash-commands/retired-commands.test.ts` (now pins that
+  `/continuum` has no `loop` subcommand). Both updated; two stale
+  code comments naming `/continuum loop …` as an example were
+  corrected with them. (A local `/mcp resources` failure in
+  acp-builtins is a Texas-environment artefact — the host has a real
+  MCP server configured; the same test passes on CI's clean runner.)
 
 ## Outcome
 
