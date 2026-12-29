@@ -24,5 +24,4 @@ describe("retired command registrations", () => {
 		expect(names).not.toContain("worktree");
 		expect(names).not.toContain("wt");
 	});
-
 });
