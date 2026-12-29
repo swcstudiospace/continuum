@@ -54,6 +54,51 @@ describe("Cosmo", () => {
 		expect(resumed.cosmo.open("call:a").id).toBe("call:a~3");
 	});
 
+	it("leaves the node unchanged when the record cannot be written", () => {
+		let full = false;
+		const records: TransitionRecord[] = [];
+		const cosmo = new Cosmo("g", record => {
+			if (full) throw new Error("disk full");
+			records.push(record);
+		});
+		const node = cosmo.open("call:a");
+		node.advance("ACTIVATE");
+		full = true;
+		expect(() => node.advance("LAND", undefined, "done")).toThrow("disk full");
+		expect(node.phase).toBe("active");
+		full = false;
+		node.advance("LAND", undefined, "done");
+		expect(records.map(record => record.id)).toEqual(["g/call:a/ACTIVATE/0", "g/call:a/LAND/1"]);
+	});
+
+	it("rebuilds a held node from its history and resumes it where it waited", () => {
+		const first = graph();
+		const waiting = first.cosmo.open("call:a");
+		waiting.advance("ACTIVATE");
+		waiting.advance("GATE");
+		waiting.advance("HOLD");
+
+		const resumed = graph(first.records);
+		const node = resumed.cosmo.node("call:a")!;
+		expect(node.phase).toBe("held");
+		expect(resumed.cosmo.node("call:a")).toBe(node);
+		node.advance("RESUME");
+		expect(node.phase).toBe("gated");
+		expect(resumed.records.map(record => record.id)).toEqual(["g/call:a/RESUME/3"]);
+	});
+
+	it("keeps a landed node terminal and knows only its own graph's nodes", () => {
+		const { records, cosmo } = graph();
+		const node = cosmo.open("call:a");
+		node.advance("ACTIVATE");
+		node.advance("LAND", undefined, "done");
+		expect(cosmo.node("call:a")!.phase).toBe("landed");
+		expect(() => cosmo.node("call:a")!.advance("ACTIVATE")).toThrow("ACTIVATE is not allowed from landed");
+		expect(cosmo.node("call:b")).toBeUndefined();
+		expect(records).toHaveLength(2);
+		expect(graph(records).cosmo.node("call:a")!.phase).toBe("landed");
+	});
+
 	it("projects the latest phase and merged data per node, applying each record once", () => {
 		const { records, cosmo } = graph();
 		const parent = cosmo.open("call:bash");
