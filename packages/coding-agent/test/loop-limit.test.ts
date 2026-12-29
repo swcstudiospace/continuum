@@ -8,16 +8,14 @@ import {
 import type { BuiltinSlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
 import { executeBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
 
-test.each([
-	["10min", undefined, true],
-	["10m fix the tests", "fix the tests", "fix the tests"],
-] as const)("forwards the full /loop residual %s", async (residual, prompt, result) => {
-	const handleLoopCommand = vi.fn(async (_args?: string) => prompt);
-	const clearDraft = vi.fn();
-	const runtime = { ctx: { handleLoopCommand, composer: { clearDraft } } } as unknown as BuiltinSlashCommandRuntime;
-	expect(await executeBuiltinSlashCommand(`/loop ${residual}`, runtime)).toBe(result);
-	expect(handleLoopCommand).toHaveBeenCalledWith(residual);
-	if (prompt) expect(clearDraft).toHaveBeenCalledWith({ recall: false });
+// The /loop registration was retired (Wave 2, owner ruling 2026-12-29): dispatch no longer
+// resolves it, whatever the residual. The parsing units below stay under test because the
+// loop machinery they serve remains until Wave 4.
+test("the retired /loop command no longer dispatches", async () => {
+	const handleLoopCommand = vi.fn(async (_args?: string) => "fix the tests");
+	const runtime = { ctx: { handleLoopCommand, composer: { clearDraft: vi.fn() } } } as unknown as BuiltinSlashCommandRuntime;
+	expect(await executeBuiltinSlashCommand("/loop 10m fix the tests", runtime)).toBe(false);
+	expect(handleLoopCommand).not.toHaveBeenCalled();
 });
 
 const duration = (durationMs: number) => ({ kind: "duration" as const, durationMs });
