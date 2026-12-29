@@ -47,6 +47,7 @@ import type { AnthropicOptions } from "./providers/anthropic";
 import type { AntigravityCliOptions } from "./providers/antigravity-cli";
 import type { AppleFoundationModelsOptions } from "./providers/apple-foundation-models";
 import type { CursorOptions } from "./providers/cursor";
+import type { ClaudeSessionOptions } from "./providers/claude-session";
 import type { DevinOptions } from "./providers/devin";
 import { streamGitLabDuo } from "./providers/gitlab-duo";
 import { type GitLabDuoWorkflowOptions, streamGitLabDuoWorkflow } from "./providers/gitlab-duo-workflow";
@@ -66,6 +67,7 @@ import {
 	streamAppleFoundationModels,
 	streamAzureOpenAIResponses,
 	streamBedrock,
+	streamClaudeSession,
 	streamCursor,
 	streamDevin,
 	streamGoogle,
@@ -664,6 +666,17 @@ function streamDispatch<TApi extends Api>(
 	}
 	if (model.api === "bedrock-converse-stream") {
 		return streamBedrock(model as Model<"bedrock-converse-stream">, context, requestOptions as BedrockOptions);
+	}
+
+	// The Claude Session Provider authenticates to its bridge with the host's
+	// bridge token (ClaudeSessionOptions.bridgeToken /
+	// CLAUDE_SESSION_BRIDGE_TOKEN), not a model API key.
+	if (model.api === "claude-session-agent") {
+		return streamClaudeSession(
+			model as Model<"claude-session-agent">,
+			context,
+			requestOptions as ClaudeSessionOptions,
+		);
 	}
 
 	const { model: providerModel, options: preparedOptions } = prepareProviderRequest(
@@ -2100,6 +2113,25 @@ function mapOptionsForApi<TApi extends Api>(
 				...base,
 				chatModelUid: resolveWireModelId(devinModel, effort),
 				serviceTier: options?.serviceTier,
+			});
+		}
+		case "claude-session-agent": {
+			// The generic simple-options surface does not declare this provider's
+			// fields; forward what a caller attached (stream() callers pass the
+			// full ClaudeSessionOptions and never reach this mapper).
+			const csOptions = options as SimpleStreamOptions & Partial<ClaudeSessionOptions>;
+			return castApi<"claude-session-agent">({
+				...base,
+				taskId: csOptions.taskId,
+				bridgeUrl: csOptions.bridgeUrl,
+				bridgeToken: csOptions.bridgeToken,
+				tier: csOptions.tier,
+				tierReason: csOptions.tierReason,
+				title: csOptions.title,
+				recordBinding: csOptions.recordBinding,
+				pollIntervalMs: csOptions.pollIntervalMs,
+				spaceTaskTimeoutMs: csOptions.spaceTaskTimeoutMs,
+				completionTimeoutMs: csOptions.completionTimeoutMs,
 			});
 		}
 		case "antigravity-acp": {
