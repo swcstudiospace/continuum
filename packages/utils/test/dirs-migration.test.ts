@@ -4,16 +4,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { getBaseConfigRoot, LAYOUT_FILE_NAME, readContinuumLayout } from "@swcstudio/continuum-utils/dirs";
 import {
 	__resetLayoutMigrationForTests,
 	ensureContinuumLayoutMigration,
-	getBaseConfigRoot,
-	LAYOUT_FILE_NAME,
+	MIGRATION_JOURNAL_FILE_NAME,
 	MIGRATION_LOG_FILE_NAME,
 	MIGRATION_STAGING_DIR_NAME,
-	readContinuumLayout,
 	runLayoutMigrationOnce,
-} from "@swcstudio/continuum-utils/dirs";
+} from "@swcstudio/continuum-utils/layout-migration";
 import { snapshotSqliteDatabase } from "@swcstudio/continuum-utils/sqlite-snapshot";
 import { saveEnv } from "./helpers/Uutils2";
 
@@ -282,6 +281,112 @@ describe("layout migration", () => {
 		expect(result.status).toBe("migrated");
 		expect(fs.existsSync(path.join(configRoot, "agent", "agent.db-wal"))).toBe(false);
 		expect(result.conflicts).toContain(path.join("agent", "agent.db-wal"));
+	});
+
+	it("copies what appears while the bulk copy runs", () => {
+		seedLegacyFile("config.yml", "legacy config\n");
+		let ran = false;
+		const result = ensureContinuumLayoutMigration({
+			home,
+			onCopyStart: () => {
+				ran = true;
+				seedLegacyFile(path.join("agent", "sessions", "new.jsonl"), "{}\n");
+			},
+		});
+		expect(ran).toBe(true);
+		expect(result.status).toBe("migrated");
+		expect(fs.readFileSync(path.join(configRoot, "agent", "sessions", "new.jsonl"), "utf8")).toBe("{}\n");
+	});
+
+	it("snapshots a store that carries no database suffix", () => {
+		const store = path.join(legacyRoot, "agent", "Cookies");
+		fs.mkdirSync(path.dirname(store), { recursive: true });
+		const live = new Database(store);
+		live.run("PRAGMA journal_mode = WAL");
+		live.run("CREATE TABLE c (v TEXT)");
+		live.run("INSERT INTO c VALUES ('kept')");
+		fs.chmodSync(store, 0o600);
+		try {
+			expect(ensureContinuumLayoutMigration({ home }).status).toBe("migrated");
+		} finally {
+			live.close();
+		}
+		const copy = path.join(configRoot, "agent", "Cookies");
+		expect(fs.existsSync(`${copy}-wal`)).toBe(false);
+		expect(fs.statSync(copy).mode & 0o777).toBe(0o600);
+		const migrated = new Database(copy, { readonly: true });
+		expect(migrated.query("SELECT v FROM c").all()).toEqual([{ v: "kept" }]);
+		migrated.close();
+	});
+
+	it("aborts rather than copy a live store whose snapshot keeps failing", () => {
+		seedLegacyFile(path.join("agent", "agent.db"), "SQLite format 3\0pages");
+		let attempts = 0;
+		const result = ensureContinuumLayoutMigration({
+			home,
+			snapshotDatabase: () => {
+				attempts++;
+				throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+			},
+		});
+		expect(result.status).toBe("aborted");
+		expect(result.error).toContain("database snapshot failed");
+		expect(attempts).toBe(3);
+		expect(fs.existsSync(path.join(configRoot, LAYOUT_FILE_NAME))).toBe(false);
+		expect(fs.existsSync(path.join(configRoot, "agent", "agent.db"))).toBe(false);
+	});
+
+	it("copies an already damaged store, or a browser profile's, as a file", () => {
+		seedLegacyFile(path.join("agent", "broken.db"), "SQLite format 3\0garbage");
+		seedLegacyFile(path.join("browser-profiles", "p", "History"), "SQLite format 3\0held");
+		const result = ensureContinuumLayoutMigration({
+			home,
+			snapshotDatabase: source => {
+				const code = source.endsWith("broken.db") ? "SQLITE_CORRUPT" : "SQLITE_BUSY";
+				throw Object.assign(new Error(code), { code });
+			},
+		});
+		expect(result.status).toBe("migrated");
+		expect(fs.readFileSync(path.join(configRoot, "agent", "broken.db"), "utf8")).toContain("garbage");
+		expect(fs.readFileSync(path.join(configRoot, "browser-profiles", "p", "History"), "utf8")).toContain("held");
+		expect(readLog()).toContain("database copied as a file");
+	});
+
+	it("takes back what an unfinished attempt promoted before copying again", () => {
+		seedLegacyFile(path.join("agent", "token"), "token-2");
+		fs.mkdirSync(path.join(configRoot, "agent"), { recursive: true });
+		fs.writeFileSync(path.join(configRoot, "agent", "token"), "token-1");
+		fs.writeFileSync(path.join(configRoot, MIGRATION_JOURNAL_FILE_NAME), `${path.join("agent", "token")}\n`);
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("migrated");
+		expect(result.conflicts).toEqual([]);
+		expect(fs.readFileSync(path.join(configRoot, "agent", "token"), "utf8")).toBe("token-2");
+		expect(fs.existsSync(path.join(configRoot, MIGRATION_JOURNAL_FILE_NAME))).toBe(false);
+	});
+
+	it("sets aside a sidecar left in the new root without its database", () => {
+		seedLegacyFile(path.join("agent", "agent.db"), "legacy store");
+		fs.mkdirSync(path.join(configRoot, "agent"), { recursive: true });
+		fs.writeFileSync(path.join(configRoot, "agent", "agent.db-wal"), "stale wal");
+
+		expect(ensureContinuumLayoutMigration({ home }).status).toBe("migrated");
+		expect(fs.existsSync(path.join(configRoot, "agent", "agent.db-wal"))).toBe(false);
+		expect(fs.existsSync(path.join(configRoot, "agent", "agent.db-wal.orphaned"))).toBe(true);
+	});
+
+	it("keeps an outside link's literal target and lets it replace an empty directory", () => {
+		const release = path.join(home, "releases", "v1");
+		fs.mkdirSync(release, { recursive: true });
+		const current = path.join(home, "current");
+		fs.symlinkSync(release, current);
+		seedLegacyFile("config.yml", "x\n");
+		fs.mkdirSync(path.join(legacyRoot, "agent"), { recursive: true });
+		fs.symlinkSync(current, path.join(legacyRoot, "agent", "sessions"));
+		fs.mkdirSync(path.join(configRoot, "agent", "sessions"), { recursive: true });
+
+		expect(ensureContinuumLayoutMigration({ home }).status).toBe("migrated");
+		expect(fs.readlinkSync(path.join(configRoot, "agent", "sessions"))).toBe(current);
 	});
 
 	it("stays on the legacy root while another process holds the migration lease", () => {
