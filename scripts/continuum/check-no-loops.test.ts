@@ -4,7 +4,7 @@ import { rustLoops, scriptLoops, testModulePaths } from "./check-no-loops";
 describe("loop gate", () => {
 	it("finds every TypeScript loop statement and nothing that only looks like one", () => {
 		const source = [
-			'const text = "for (;;) {}"; // while (true)',
+			'const text = "wait for (a) while"; // while (true)',
 			"for (const a of b) {}",
 			"for await (const a of b) {}",
 			"while (x) {}",
@@ -17,6 +17,35 @@ describe("loop gate", () => {
 			[4, "while"],
 			[5, "do…while"],
 		]);
+	});
+
+	it("finds loops in code carried by literals at their line in the file", () => {
+		const source = [
+			"const page = `",
+			"\tconst items = ${JSON.stringify(items)};",
+			"\tfor (const item of items) {}",
+			"`;",
+			'const nested = `run("while (n) { n--; }")`;',
+			'const lines = ["for (let i = 0; i < n; i += 1) {", "}"];',
+			'const python = "import os\\nfor name in os.listdir():\\n    print(name)";',
+		].join("\n");
+		expect(scriptLoops("a.ts", source).map(loop => [loop.line, loop.kind])).toEqual([
+			[3, "for…of"],
+			[5, "while"],
+			[6, "for"],
+			[7, "for"],
+		]);
+	});
+
+	it("leaves prose and generated program text alone", () => {
+		const prose = [
+			'const a = "wait for (a) response while (loading)";',
+			"const b = `while (true) is banned; search for (files in the repo), then do {this}`;",
+			'const c = "For each item, while you wait: nothing";',
+		].join("\n");
+		expect(scriptLoops("a.ts", prose)).toEqual([]);
+		const generator = 'const body = "for (let i = 0; i < n; i++) {}";\nfor (;;) {}';
+		expect(scriptLoops("packages/omptype/src/compile.ts", generator).map(loop => loop.line)).toEqual([2]);
 	});
 
 	it("counts Rust loops but not impl headers, higher-ranked bounds, strings or comments", () => {

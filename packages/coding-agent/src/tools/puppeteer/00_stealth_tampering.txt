@@ -16,9 +16,9 @@ const patchedFns = [
   [window.HTMLCanvasElement?.prototype.toBlob, "toBlob"],
 ];
 
-for (const [fn, name] of patchedFns) {
+patchedFns.forEach(([fn, name]) => {
   patchToString(fn, name);
-}
+});
 
 // Patch Object.getOwnPropertyDescriptor to return native-looking accessor
 // source through the shared Function.prototype.toString registry.

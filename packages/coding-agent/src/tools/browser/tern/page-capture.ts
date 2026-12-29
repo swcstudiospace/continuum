@@ -56,15 +56,14 @@ export const TERN_CAPTURE_INSTALLER = String.raw`function (config) {
 	// This frame's index path from the top ("0", "1.0"; null for the main frame), as the page kit names frames.
 	const framePath = (() => {
 		const parts = [];
-		try {
-			for (let w = window; w !== w.parent; w = w.parent) {
-				let index = -1;
-				for (let i = 0; i < w.parent.length; i++) if (w.parent[i] === w) { index = i; break; }
-				if (index < 0) return null;
-				parts.unshift(index);
-			}
-		} catch { return null; }
-		return parts.length ? parts.join(".") : null;
+		const climb = w => {
+			if (w === w.parent) return parts.length ? parts.join(".") : null;
+			const index = Array.prototype.findIndex.call(w.parent, child => child === w);
+			if (index < 0) return null;
+			parts.unshift(index);
+			return climb(w.parent);
+		};
+		try { return climb(window); } catch { return null; }
 	})();
 	const state = { config, doc, nextId: 1, inflight: 0, bodies: new Map(), reading: new Map(), budget: 0, window: 0, dropped: 0 };
 	Object.defineProperty(globalThis, KEY, { value: state, configurable: true, enumerable: false });
@@ -92,13 +91,13 @@ export const TERN_CAPTURE_INSTALLER = String.raw`function (config) {
 			return json.length > 8192 ? json.slice(0, 8192) + "…" : JSON.parse(json);
 		} catch { return text(value); }
 	};
-	for (const level of ["log", "info", "warn", "error", "debug"]) {
+	["log", "info", "warn", "error", "debug"].forEach(level => {
 		const original = console[level];
 		console[level] = function (...args) {
 			send({ kind: "console", level, text: args.map(text).join(" ").slice(0, 16384), args: args.map(safe) });
 			return original.apply(this, args);
 		};
-	}
+	});
 	addEventListener("error", event => {
 		if (event.target !== window && event.target && event.target.tagName) {
 			const target = event.target;
@@ -131,7 +130,7 @@ export const TERN_CAPTURE_INSTALLER = String.raw`function (config) {
 	const headerRecord = headers => {
 		const out = {};
 		if (headers && typeof headers.forEach === "function") headers.forEach((value, name) => { out[String(name).toLowerCase()] = String(value); });
-		else if (headers && typeof headers === "object") for (const name of Object.keys(headers)) out[name.toLowerCase()] = String(headers[name]);
+		else if (headers && typeof headers === "object") Object.keys(headers).forEach(name => { out[name.toLowerCase()] = String(headers[name]); });
 		return out;
 	};
 	const remember = (id, bytes, contentType, knownSize) => {
@@ -140,12 +139,13 @@ export const TERN_CAPTURE_INSTALLER = String.raw`function (config) {
 		let value;
 		if (textual(contentType)) value = new TextDecoder().decode(capped);
 		else {
+			// Not Array.from: Prototype.js replaces it and ignores the mapping function.
 			let binary = "";
-			for (let index = 0; index < capped.length; index += 0x8000) binary += String.fromCharCode.apply(null, capped.subarray(index, index + 0x8000));
+			new Uint8Array(Math.ceil(capped.length / 0x8000)).forEach((_, index) => { binary += String.fromCharCode.apply(null, capped.subarray(index * 0x8000, (index + 1) * 0x8000)); });
 			value = { base64: btoa(binary) };
 		}
 		state.bodies.set(id, { value, contentType: contentType || "application/octet-stream", truncated: size > LIMIT, bytes: size, isText: textual(contentType) });
-		while (state.bodies.size > 200) state.bodies.delete(state.bodies.keys().next().value);
+		if (state.bodies.size > 200) state.bodies.delete(state.bodies.keys().next().value);
 	};
 	const rememberText = (id, body, contentType) => remember(id, new TextEncoder().encode(body), contentType);
 	// Read a response body incrementally, keeping at most LIMIT (+1 chunk) bytes and cancelling past it.
@@ -156,16 +156,21 @@ export const TERN_CAPTURE_INSTALLER = String.raw`function (config) {
 		const chunks = [];
 		let total = 0;
 		let cut = false;
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			chunks.push(value);
-			total += value.byteLength;
-			if (total > LIMIT) { cut = true; reader.cancel().catch(() => {}); break; }
-		}
+		// Each read is scheduled from the previous one without chaining their promises, so nothing accumulates.
+		await new Promise((resolve, reject) => {
+			const take = ({ done, value }) => {
+				if (done) return resolve();
+				chunks.push(value);
+				total += value.byteLength;
+				if (total > LIMIT) { cut = true; reader.cancel().catch(() => {}); return resolve(); }
+				pump();
+			};
+			const pump = () => { reader.read().then(take).catch(reject); };
+			pump();
+		});
 		const bytes = new Uint8Array(total);
 		let offset = 0;
-		for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+		chunks.forEach(chunk => { bytes.set(chunk, offset); offset += chunk.byteLength; });
 		const declared = Number(response.headers.get("content-length"));
 		remember(id, bytes, contentType, cut && Number.isFinite(declared) ? declared : total);
 	};
@@ -180,11 +185,10 @@ export const TERN_CAPTURE_INSTALLER = String.raw`function (config) {
 		return state.bodies.get(id) || null;
 	};
 	const route = (url, type) => {
-		for (const rule of state.config.routes) {
-			if (rule.resourceTypes && !rule.resourceTypes.includes(type)) continue;
-			try { if (new RegExp(rule.source, rule.flags).test(url)) return rule; } catch {}
-		}
-		return null;
+		return state.config.routes.find(rule => {
+			if (rule.resourceTypes && !rule.resourceTypes.includes(type)) return false;
+			try { return new RegExp(rule.source, rule.flags).test(url); } catch { return false; }
+		}) || null;
 	};
 	const absolute = url => { try { return new URL(String(url), location.href).href; } catch { return String(url); } };
 	const bodySize = body => {
@@ -303,10 +307,10 @@ export const TERN_CAPTURE_INSTALLER = String.raw`function (config) {
 					return;
 				}
 				const headers = {};
-				for (const line of xhr.getAllResponseHeaders().trim().split(/[\r\n]+/)) {
+				xhr.getAllResponseHeaders().trim().split(/[\r\n]+/).forEach(line => {
 					const index = line.indexOf(":");
 					if (index > 0) headers[line.slice(0, index).trim().toLowerCase()] = line.slice(index + 1).trim();
-				}
+				});
 				send({ kind: "response", id, url: xhr.responseURL || info.url, status: xhr.status, statusText: xhr.statusText, headers, durationMs: Date.now() - started, routed: false });
 				try {
 					const type = headers["content-type"];
@@ -335,9 +339,9 @@ export const TERN_CAPTURE_INSTALLER = String.raw`function (config) {
 	if (onLine && onLine.get) {
 		Object.defineProperty(Navigator.prototype, "onLine", { configurable: true, get() { return emulation().offline ? false : onLine.get.call(this); } });
 	}
-	for (const name of ["language", "languages"]) {
+	["language", "languages"].forEach(name => {
 		const descriptor = Object.getOwnPropertyDescriptor(Navigator.prototype, name);
-		if (!descriptor || !descriptor.get) continue;
+		if (!descriptor || !descriptor.get) return;
 		Object.defineProperty(Navigator.prototype, name, {
 			configurable: true,
 			get() {
@@ -346,19 +350,19 @@ export const TERN_CAPTURE_INSTALLER = String.raw`function (config) {
 				return name === "language" ? locale : Object.freeze([locale]);
 			},
 		});
-	}
+	});
 	const localized = locales => (locales === undefined && emulation().locale ? emulation().locale : locales);
-	for (const name of ["DateTimeFormat", "NumberFormat", "Collator", "PluralRules", "RelativeTimeFormat", "ListFormat", "DisplayNames", "Segmenter"]) {
+	["DateTimeFormat", "NumberFormat", "Collator", "PluralRules", "RelativeTimeFormat", "ListFormat", "DisplayNames", "Segmenter"].forEach(name => {
 		const Original = Intl[name];
-		if (typeof Original !== "function") continue;
+		if (typeof Original !== "function") return;
 		const Wrapped = new Proxy(Original, {
 			construct(target, args, newTarget) { args[0] = localized(args[0]); return Reflect.construct(target, args, newTarget); },
 			apply(target, self, args) { args[0] = localized(args[0]); return Reflect.apply(target, self, args); },
 		});
 		Object.defineProperty(Intl, name, { configurable: true, writable: true, value: Wrapped });
-	}
-	for (const [proto, names] of [[Date.prototype, ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]], [Number.prototype, ["toLocaleString"]], [String.prototype, ["localeCompare"]], [Array.prototype, ["toLocaleString"]]]) {
-		for (const name of names) {
+	});
+	[[Date.prototype, ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]], [Number.prototype, ["toLocaleString"]], [String.prototype, ["localeCompare"]], [Array.prototype, ["toLocaleString"]]].forEach(([proto, names]) => {
+		names.forEach(name => {
 			const original = proto[name];
 			const localeIndex = name === "localeCompare" ? 1 : 0;
 			Object.defineProperty(proto, name, {
@@ -366,8 +370,8 @@ export const TERN_CAPTURE_INSTALLER = String.raw`function (config) {
 				writable: true,
 				value: function (...args) { args[localeIndex] = localized(args[localeIndex]); return original.apply(this, args); },
 			});
-		}
-	}
+		});
+	});
 	if (globalThis.Geolocation && Geolocation.prototype) {
 		const proto = Geolocation.prototype;
 		const getCurrentPosition = proto.getCurrentPosition;

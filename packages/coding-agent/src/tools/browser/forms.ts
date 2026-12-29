@@ -50,13 +50,13 @@ export const FORM_SUMMARY_SOURCE = `function (target) {
 	const textOf = (node, skip) => {
 		let out = "";
 		const walk = current => {
-			for (const child of current.childNodes) {
+			current.childNodes.forEach(child => {
 				if (child.nodeType === 3) out += child.data;
 				else if (child.nodeType === 1 && child !== skip && !NOT_TEXT.has(child.localName)) {
 					if (child.localName === "img" && child.alt) out += " " + child.alt + " ";
 					else walk(child);
 				}
-			}
+			});
 		};
 		walk(node);
 		return clip(collapse(out));
@@ -68,6 +68,8 @@ export const FORM_SUMMARY_SOURCE = `function (target) {
 			return false;
 		}
 	};
+	// Spread, not Array.from: a page library's Array.from (Prototype.js) never calls the iterator.
+	const drain = step => [...{ [Symbol.iterator]: () => ({ next: () => ({ done: !step() }) }) }];
 	const selectorOf = el => {
 		if (el.id && unique("#" + CSS.escape(el.id))) return "#" + CSS.escape(el.id);
 		const name = el.getAttribute("name");
@@ -76,17 +78,25 @@ export const FORM_SUMMARY_SOURCE = `function (target) {
 			if (unique(byName)) return byName;
 		}
 		const parts = [];
-		for (let node = el; node && node.nodeType === 1 && node !== doc.documentElement; node = node.parentElement) {
+		let node = el;
+		drain(() => {
+			if (!node || node.nodeType !== 1 || node === doc.documentElement) return false;
 			if (node !== el && node.id && unique("#" + CSS.escape(node.id))) {
 				parts.unshift("#" + CSS.escape(node.id));
-				break;
+				return false;
 			}
 			let index = 1;
-			for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+			let sibling = node.previousElementSibling;
+			drain(() => {
+				if (!sibling) return false;
 				if (sibling.localName === node.localName) index++;
-			}
+				sibling = sibling.previousElementSibling;
+				return true;
+			});
 			parts.unshift(node.localName + ":nth-of-type(" + index + ")");
-		}
+			node = node.parentElement;
+			return true;
+		});
 		return parts.join(" > ");
 	};
 	const attributeText = (el, name) => collapse(el.getAttribute(name) || "");
@@ -109,11 +119,9 @@ export const FORM_SUMMARY_SOURCE = `function (target) {
 		}
 		const labelled = collapse(labels.map(label => textOf(label, el)).join(" "));
 		if (labelled) return clip(labelled);
-		for (const name of ["placeholder", "title"]) {
-			const text = attributeText(el, name);
-			if (text) return clip(text);
-		}
-		return null;
+		let text = "";
+		["placeholder", "title"].some(name => (text = attributeText(el, name)));
+		return text ? clip(text) : null;
 	};
 	const isHidden = el =>
 		typeof el.checkVisibility === "function" ? !el.checkVisibility({ visibilityProperty: true }) : el.getClientRects().length === 0;
@@ -152,19 +160,19 @@ export const FORM_SUMMARY_SOURCE = `function (target) {
 		const hidden = [];
 		const submit = [];
 		const radios = new Map();
-		for (const el of controls) {
+		controls.forEach(el => {
 			const tag = el.localName;
-			if (tag === "fieldset" || tag === "object" || tag === "output") continue;
+			if (tag === "fieldset" || tag === "object" || tag === "output") return;
 			if (tag === "button" || (tag === "input" && ["submit", "image", "reset", "button"].includes(el.type))) {
 				if (kind === "element" ? el.type !== "reset" : isSubmit(el, kind === "loose")) {
 					const text = tag === "button" ? textOf(el) : collapse(el.value || el.getAttribute("alt") || "");
 					submit.push({ selector: selectorOf(el), text: text || labelOf(el) || "" });
 				}
-				continue;
+				return;
 			}
 			if (tag === "input" && el.type === "hidden") {
 				if (el.name) hidden.push({ name: el.name, value: clip(el.value, 200) });
-				continue;
+				return;
 			}
 			const custom = tag.includes("-");
 			const name = (custom ? el.getAttribute("name") : el.name) || null;
@@ -188,7 +196,7 @@ export const FORM_SUMMARY_SOURCE = `function (target) {
 				group.options.push({ value: el.value, label: labelOf(el) || el.value });
 				if (el.checked) group.value = el.value;
 				if (el.required) group.required = true;
-				continue;
+				return;
 			}
 			if (custom) field.value = "value" in el ? valueText(el.value) : null;
 			else if (tag === "select") {
@@ -205,7 +213,7 @@ export const FORM_SUMMARY_SOURCE = `function (target) {
 			if (el.matches(":disabled") || el.getAttribute("aria-disabled") === "true") field.disabled = true;
 			if (isHidden(el)) field.hidden = true;
 			fields.push(field);
-		}
+		});
 		let action = null;
 		let method = null;
 		if (isForm) {
@@ -291,14 +299,21 @@ export async function summarizeForms(
  */
 const FORM_STATE_HELPERS = `
 	const up = node => node.parentElement || (node.parentNode && node.parentNode.host) || null;
-	const hostOf = control => {
-		for (let node = control; node; node = up(node)) if (node.localName && node.localName.includes("-")) return node;
-		return null;
+	const climb = (start, found) => {
+		let node = start;
+		const next = () => {
+			if (!node || found(node)) return { done: true };
+			node = up(node);
+			return { done: false };
+		};
+		// Spread, not Array.from: a page library's Array.from (Prototype.js) never calls the iterator.
+		[...{ [Symbol.iterator]: () => ({ next }) }];
+		return node || null;
 	};
+	const hostOf = control => climb(control, node => node.localName && node.localName.includes("-"));
 	const formOf = (control, host) => {
 		if (control.form && control.form.localName === "form") return control.form;
-		for (let node = host || control; node; node = up(node)) if (node.localName === "form") return node;
-		return null;
+		return climb(host || control, node => node.localName === "form");
 	};
 	const asText = value => {
 		if (value === null || value === undefined) return "";
@@ -320,13 +335,13 @@ const FORM_STATE_HELPERS = `
 		const entries = [];
 		if (form) {
 			try {
-				for (const [name, value] of new FormData(form)) entries.push([name, typeof value === "string" ? value : value.name]);
+				new FormData(form).forEach((value, name) => entries.push([name, typeof value === "string" ? value : value.name]));
 			} catch {}
 		}
 		const hidden = host ? hiddenIn(host) : [];
-		for (const input of hidden) {
+		hidden.forEach(input => {
 			if (!form || input.form !== form) entries.push(["hidden " + (input.name || input.id), input.value]);
-		}
+		});
 		const hasValue = !!host && host !== control && "value" in host;
 		if (hasValue) entries.push([host.localName + ".value", asText(host.value)]);
 		const watched = hidden.map(input => input.name || input.id || "input[type=hidden]");
@@ -421,9 +436,20 @@ const SET_HOST_VALUE = `async function (control, beforeKey, waitMs, requested) {
 	};
 	let result = followed();
 	const deadline = Date.now() + waitMs;
-	while (!result.done && result.state.waits && Date.now() < deadline) {
-		await new Promise(resolve => setTimeout(resolve, 25));
-		result = followed();
+	const pending = () => !result.done && result.state.waits && Date.now() < deadline;
+	if (pending()) {
+		await new Promise((resolve, reject) => {
+			const poll = () => {
+				try {
+					result = followed();
+					if (pending()) setTimeout(poll, 25);
+					else resolve();
+				} catch (error) {
+					reject(error);
+				}
+			};
+			setTimeout(poll, 25);
+		});
 	}
 	return { set: next, state: result.state };
 }`;

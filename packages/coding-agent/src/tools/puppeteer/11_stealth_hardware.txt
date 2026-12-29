@@ -3,7 +3,8 @@ let hardwareConcurrencyProto = Object_getPrototypeOf(navigator);
 let hardwareConcurrencyOwner;
 let hardwareConcurrencyDescriptor;
 
-while (hardwareConcurrencyProto && !hardwareConcurrencyDescriptor) {
+const findHardwareConcurrency = () => {
+	if (!hardwareConcurrencyProto || hardwareConcurrencyDescriptor) return;
 	hardwareConcurrencyDescriptor = Object_getOwnPropertyDescriptor(
 		hardwareConcurrencyProto,
 		hardwareConcurrencyName,
@@ -13,7 +14,9 @@ while (hardwareConcurrencyProto && !hardwareConcurrencyDescriptor) {
 	} else {
 		hardwareConcurrencyProto = Object_getPrototypeOf(hardwareConcurrencyProto);
 	}
-}
+	findHardwareConcurrency();
+};
+findHardwareConcurrency();
 
 const hardwareConcurrencyValue = 8;
 let shouldPatchHardwareConcurrency = false;

@@ -1,4 +1,5 @@
 const iframeWindowProxies = new WeakMap();
+const frameArrayForEach = nativeWindow.Array.prototype.forEach;
 
 const isFrameIndexKey = (key) => {
 	if (typeof key !== "string" || key === "") return false;
@@ -7,12 +8,8 @@ const isFrameIndexKey = (key) => {
 };
 
 const getPropertyDescriptor = (object, key) => {
-	let current = object;
-	while (current) {
-		const descriptor = Object_getOwnPropertyDescriptor(current, key);
-		if (descriptor) return descriptor;
-		current = Object_getPrototypeOf(current);
-	}
+	if (!object) return undefined;
+	return Object_getOwnPropertyDescriptor(object, key) || getPropertyDescriptor(Object_getPrototypeOf(object), key);
 };
 
 const descriptorWithValue = (target, key, value, writable) => {
@@ -91,9 +88,11 @@ const addContentWindowProxy = (iframe) => {
 		ownKeys(target) {
 			const keys = Reflect_ownKeys(target);
 			const filtered = [];
-			for (let index = 0; index < keys.length; index++) {
-				if (!isFrameIndexKey(keys[index])) filtered.push(keys[index]);
-			}
+			Reflect_apply(frameArrayForEach, keys, [
+				(key) => {
+					if (!isFrameIndexKey(key)) filtered[filtered.length] = key;
+				},
+			]);
 			return filtered;
 		},
 	};

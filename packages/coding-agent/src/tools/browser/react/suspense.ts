@@ -39,11 +39,16 @@ const SUSPENSE_SOURCE_SUFFIX = `;
 		return "[Object]";
 	};
 	const value = [];
-	for (const rendererRoots of internals.roots.values()) {
-		for (const root of rendererRoots) {
+	const chunk = new Array(1000).fill(0);
+	const drain = step => {
+		if (!chunk.some(step)) drain(step);
+	};
+	internals.roots.forEach(rendererRoots => {
+		rendererRoots.forEach(root => {
 			const stack = root && root.current ? [root.current] : [];
-			while (stack.length > 0) {
+			drain(() => {
 				const fiber = stack.pop();
+				if (!fiber) return true;
 				if (fiber.tag === 13) {
 					const id = internals.getFiberId(fiber);
 					const dynamic = internals.dynamicSuspenseIds.has(id);
@@ -63,9 +68,10 @@ const SUSPENSE_SOURCE_SUFFIX = `;
 				}
 				if (fiber.sibling) stack.push(fiber.sibling);
 				if (fiber.child) stack.push(fiber.child);
-			}
-		}
-	}
+				return false;
+			});
+		});
+	});
 	return { value };
 })()`;
 

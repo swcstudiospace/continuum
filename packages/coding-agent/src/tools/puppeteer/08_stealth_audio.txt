@@ -33,6 +33,23 @@ if (window.AudioContext) {
 
 if (window.OfflineAudioContext) {
   const OriginalOfflineAudioContext = window.OfflineAudioContext;
+  const Math_log = nativeWindow.Math.log;
+  const jitterProbability = 0.001;
+  const logKeep = Math_log(1 - jitterProbability);
+  // Each sample is jittered with `jitterProbability`. Drawing the geometric gap to the next hit
+  // costs one step per jittered sample instead of one per sample; halving keeps the stack shallow.
+  const jitterRange = (channel, start, end) => {
+    if (end - start > 4096) {
+      const mid = start + Math_floor((end - start) / 2);
+      jitterRange(channel, start, mid);
+      jitterRange(channel, mid, end);
+      return;
+    }
+    const i = start + Math_floor(Math_log(1 - Math_random()) / logKeep);
+    if (i >= end) return;
+    channel[i] += (Math_random() - 0.5) * 1e-8;
+    jitterRange(channel, i + 1, end);
+  };
   const PatchedOfflineAudioContext = class OfflineAudioContext extends OriginalOfflineAudioContext {
     constructor(numberOfChannels, length, sampleRate) {
       super(numberOfChannels, length, sampleRate);
@@ -40,14 +57,13 @@ if (window.OfflineAudioContext) {
       const originalStartRendering = this.startRendering.bind(this);
       const patchedStartRendering = async function startRendering() {
         const buffer = await originalStartRendering();
-        for (let c = 0; c < buffer.numberOfChannels; c++) {
+        const jitterChannel = (c) => {
+          if (!(c < buffer.numberOfChannels)) return;
           const channel = buffer.getChannelData(c);
-          for (let i = 0; i < channel.length; i++) {
-            if (Math_random() < 0.001) {
-              channel[i] += (Math_random() - 0.5) * 1e-8;
-            }
-          }
-        }
+          jitterRange(channel, 0, channel.length);
+          jitterChannel(c + 1);
+        };
+        jitterChannel(0);
         return buffer;
       };
       patchToString(patchedStartRendering, "startRendering");

@@ -54,23 +54,27 @@ export const VITALS_INIT_SOURCE = `(() => {
 		if (entry) state.lcp = round(entry.renderTime || entry.loadTime || entry.startTime || 0);
 	});
 	observe("layout-shift", entries => {
-		for (const entry of entries) {
+		entries.forEach(entry => {
 			if (!entry.hadRecentInput) state.cls = round(state.cls + (entry.value || 0));
-		}
+		});
 	});
 	observe("paint", entries => {
-		for (const entry of entries) {
+		entries.forEach(entry => {
 			if (entry.name === "first-contentful-paint") state.fcp = round(entry.startTime || 0);
-		}
+		});
 	});
 	const recordInput = entries => {
-		for (const entry of entries) state.inp = Math.max(state.inp, round(entry.duration || 0));
+		entries.forEach(entry => {
+			state.inp = Math.max(state.inp, round(entry.duration || 0));
+		});
 	};
 	observe("first-input", recordInput);
 	observe("event", recordInput, { type: "event", buffered: true, durationThreshold: 16 });
 	observe("navigation", () => {});
 	observe("longtask", entries => {
-		for (const entry of entries) state.longTasks = round(state.longTasks + (entry.duration || 0));
+		entries.forEach(entry => {
+			state.longTasks = round(state.longTasks + (entry.duration || 0));
+		});
 	});
 	return state;
 })()`;

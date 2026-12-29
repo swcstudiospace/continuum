@@ -89,32 +89,18 @@ fn ensure_emnapi_link_dir() {
 	} else {
 		"libemnapi-basic-napi-rs.a"
 	};
-	let mut candidates = Vec::with_capacity(4);
-	for node_modules in ["../../node_modules", "../../packages/natives/node_modules"] {
-		candidates.push(
-			manifest
-				.join(node_modules)
-				.join("emnapi")
-				.join("lib")
-				.join(&target),
-		);
-		if target != "wasm32-wasip1" {
-			candidates.push(
-				manifest
-					.join(node_modules)
-					.join("emnapi")
-					.join("lib")
-					.join("wasm32-wasip1"),
-			);
-		}
-	}
-	for candidate in candidates {
-		if candidate.join(archive).is_file() {
-			// SAFETY: build scripts run single-threaded before napi_build reads
-			// the variable synchronously.
-			unsafe { env::set_var("EMNAPI_LINK_DIR", &candidate) };
-			return;
-		}
+	let found = ["../../node_modules", "../../packages/natives/node_modules"]
+		.into_iter()
+		.flat_map(|node_modules| {
+			let lib = manifest.join(node_modules).join("emnapi").join("lib");
+			let fallback = (target != "wasm32-wasip1").then(|| lib.join("wasm32-wasip1"));
+			std::iter::once(lib.join(&target)).chain(fallback)
+		})
+		.find(|candidate| candidate.join(archive).is_file());
+	if let Some(candidate) = found {
+		// SAFETY: build scripts run single-threaded before napi_build reads
+		// the variable synchronously.
+		unsafe { env::set_var("EMNAPI_LINK_DIR", &candidate) };
 	}
 }
 
@@ -124,7 +110,7 @@ fn name_cursor_art_files() {
 	let root =
 		PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR should be set"))
 			.join("../..");
-	for (var, file) in [
+	[
 		(
 			"OMP_CURSOR_ART_RELAY_JSON",
 			"packages/browser-relay/extension/overlay/cursor-art.generated.json",
@@ -137,11 +123,13 @@ fn name_cursor_art_files() {
 			"OMP_CURSOR_ART_PALETTES_JSON",
 			"packages/coding-agent/src/tools/cursor-palettes.generated.json",
 		),
-	] {
+	]
+	.into_iter()
+	.for_each(|(var, file)| {
 		let path = root.join(file);
 		println!("cargo:rerun-if-changed={}", path.display());
 		println!("cargo:rustc-env={var}={}", path.display());
-	}
+	});
 }
 
 /// Builds the Apple Foundation Models bridge dylib through
@@ -158,18 +146,18 @@ fn build_applefm_bridge() {
 	let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR should be set"));
 	let sources = Path::new("src/applefm");
 	let script = sources.join("build-bridge.sh");
-	for file in ["build-bridge.sh", "bridge.swift"] {
-		println!("cargo:rerun-if-changed={}", sources.join(file).display());
-	}
-	for variable in [
+	["build-bridge.sh", "bridge.swift"]
+		.into_iter()
+		.for_each(|file| println!("cargo:rerun-if-changed={}", sources.join(file).display()));
+	[
 		"OMP_APPLEFM_SWIFTC",
 		"OMP_APPLEFM_DISABLE",
 		"OMP_APPLEFM_MODULE_CACHE",
 		"SDKROOT",
 		"DEVELOPER_DIR",
-	] {
-		println!("cargo:rerun-if-env-changed={variable}");
-	}
+	]
+	.into_iter()
+	.for_each(|variable| println!("cargo:rerun-if-env-changed={variable}"));
 	// SDK installs and upgrades change which toolchain is detected. Watch files,
 	// not directories: cargo scans directories recursively.
 	let selected_sdk = Command::new("/usr/bin/xcrun")
@@ -178,16 +166,12 @@ fn build_applefm_bridge() {
 		.ok()
 		.and_then(|output| String::from_utf8(output.stdout).ok())
 		.map(|path| PathBuf::from(path.trim()));
-	for sdk in
-		[Some(PathBuf::from("/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk")), selected_sdk]
-			.into_iter()
-			.flatten()
-	{
-		let settings = sdk.join("SDKSettings.plist");
-		if settings.exists() {
-			println!("cargo:rerun-if-changed={}", settings.display());
-		}
-	}
+	[Some(PathBuf::from("/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk")), selected_sdk]
+		.into_iter()
+		.flatten()
+		.map(|sdk| sdk.join("SDKSettings.plist"))
+		.filter(|settings| settings.exists())
+		.for_each(|settings| println!("cargo:rerun-if-changed={}", settings.display()));
 
 	let architecture = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
 		Ok("aarch64") => "arm64",
@@ -293,9 +277,9 @@ fn build_rust_helper(
 	let rustc = env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
 	let output = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR should be set")).join(name);
 
-	for source in std::iter::once(root).chain(sources.iter().copied()) {
-		println!("cargo:rerun-if-changed={source}");
-	}
+	std::iter::once(root)
+		.chain(sources.iter().copied())
+		.for_each(|source| println!("cargo:rerun-if-changed={source}"));
 	println!("cargo:rerun-if-env-changed=RUSTC_LINKER");
 	let target_linker_variable =
 		format!("CARGO_TARGET_{}_LINKER", target.replace(['-', '.'], "_").to_ascii_uppercase());
@@ -320,13 +304,12 @@ fn build_rust_helper(
 		.arg(&output);
 
 	if let Some(encoded_flags) = env::var_os("CARGO_ENCODED_RUSTFLAGS") {
-		for flag in encoded_flags
-			.to_string_lossy()
-			.split('\u{1f}')
-			.filter(|flag| !flag.is_empty())
-		{
-			command.arg(flag);
-		}
+		command.args(
+			encoded_flags
+				.to_string_lossy()
+				.split('\u{1f}')
+				.filter(|flag| !flag.is_empty()),
+		);
 	}
 	if let Some(linker) = target_linker(&target) {
 		let mut linker_argument = OsString::from("linker=");
@@ -406,9 +389,11 @@ fn build_darwin_native_helper(
 			"-Wl,-adhoc_codesign",
 		])
 		.arg(format!("-mmacosx-version-min={minimum_macos}"));
-	for framework in frameworks {
-		command.arg("-framework").arg(framework);
-	}
+	command.args(
+		frameworks
+			.iter()
+			.flat_map(|framework| ["-framework", framework]),
+	);
 	let result = command
 		.arg(source)
 		.arg("-o")

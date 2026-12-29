@@ -391,8 +391,8 @@ if (navigator.permissions?.query) {
 
 // Remove CDC_ markers from document
 const documentProps = Object_getOwnPropertyNames(document);
-for (const prop of documentProps) {
+documentProps.forEach((prop) => {
 	if (prop.startsWith("cdc_")) {
 		delete document[prop];
 	}
-}
+});

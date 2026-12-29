@@ -261,13 +261,9 @@ const pierceQuery = (root, selector) => {
 	const direct = root.querySelector?.(selector);
 	if (direct) return direct;
 	const nodes = root.querySelectorAll ? Array.from(root.querySelectorAll("*")) : [];
-	for (const node of nodes) {
-		if (node.shadowRoot) {
-			const found = pierceQuery(node.shadowRoot, selector);
-			if (found) return found;
-		}
-	}
-	return null;
+	let found = null;
+	nodes.some(node => node.shadowRoot && (found = pierceQuery(node.shadowRoot, selector)));
+	return found;
 };
 const implicitRole = element => {
 	const tag = element.tagName.toLowerCase();
@@ -332,15 +328,14 @@ const findElement = spec => {
 	if (spec.kind === "aria-ref") {
 		const wanted = spec.value;
 		const scan = root => {
-			for (const el of Array.from(root.querySelectorAll("*"))) {
+			let found = null;
+			Array.from(root.querySelectorAll("*")).some(el => {
 				const issued = el[Symbol.for("omp.ariaRef")];
-				if (issued && issued.ref === wanted && issued.document === document) return el;
-				if (el.shadowRoot) {
-					const found = scan(el.shadowRoot);
-					if (found) return found;
-				}
-			}
-			return null;
+				if (issued && issued.ref === wanted && issued.document === document) found = el;
+				else if (el.shadowRoot) found = scan(el.shadowRoot);
+				return found !== null;
+			});
+			return found;
 		};
 		return scan(document);
 	}
@@ -468,10 +463,10 @@ const RESPONSE_OBSERVER_SCRIPT = String.raw`
 			xhr.addEventListener("loadend", () => {
 				const rawHeaders = xhr.getAllResponseHeaders();
 				const headers = {};
-				for (const line of rawHeaders.trim().split(/[\r\n]+/)) {
+				rawHeaders.trim().split(/[\r\n]+/).forEach(line => {
 					const index = line.indexOf(":");
 					if (index > 0) headers[line.slice(0, index).trim().toLowerCase()] = line.slice(index + 1).trim();
-				}
+				});
 				state.records.push({
 					id: state.nextId++,
 					ts,
@@ -996,12 +991,13 @@ export class CmuxTab implements InProcessRunTab {
 			const args = ${JSON.stringify(args)};
 			const target = document.elementFromPoint(args.x, args.y) || document.body;
 			const button = ({ left: 0, middle: 1, right: 2, back: 3, forward: 4 })[args.button] ?? 0;
-			for (let count = 1; count <= args.clickCount; count++) {
+			// No Array.from map function: Prototype.js replaces Array.from and ignores it.
+			Array.from({ length: args.clickCount }).forEach((_, index) => {
 				const init = {
 					clientX: args.x,
 					clientY: args.y,
 					button,
-					detail: count,
+					detail: index + 1,
 					bubbles: true,
 					cancelable: true,
 					view: window,
@@ -1009,7 +1005,7 @@ export class CmuxTab implements InProcessRunTab {
 				target.dispatchEvent(new MouseEvent("mousedown", { ...init, buttons: 1 << button }));
 				target.dispatchEvent(new MouseEvent("mouseup", init));
 				target.dispatchEvent(new MouseEvent("click", init));
-			}
+			});
 			if (args.clickCount === 2) {
 				target.dispatchEvent(new MouseEvent("dblclick", {
 					clientX: args.x,
@@ -2029,7 +2025,7 @@ export class CmuxTab implements InProcessRunTab {
 					const options = Array.from(element.options);
 					const wanted = [];
 					const missing = [];
-					for (const choice of values) {
+					values.forEach(choice => {
 						const option = choice.kind === "index"
 							? options[choice.value]
 							: (choice.kind !== "label" && options.find(candidate => candidate.value === choice.value)) ||
@@ -2037,11 +2033,11 @@ export class CmuxTab implements InProcessRunTab {
 									candidate.label === choice.value || candidate.text.replace(/\\s+/g, " ").trim() === choice.value));
 						if (option) wanted.push(option);
 						else missing.push(choice.kind === "string" ? choice.value : { [choice.kind]: choice.value });
-					}
+					});
 					// A value that matches nothing leaves the select untouched rather than committing its default option.
 					if (missing.length > 0) throw new Error("No <select> option matches " + missing.map(value => JSON.stringify(value)).join(", "));
-					if (wanted.length === 0) for (const option of options) option.selected = false;
-					else if (element.multiple) for (const option of options) option.selected = wanted.includes(option);
+					if (wanted.length === 0) options.forEach(option => { option.selected = false; });
+					else if (element.multiple) options.forEach(option => { option.selected = wanted.includes(option); });
 					else element.selectedIndex = wanted[0].index;
 					inputEvent(element);
 					// The handlers may have reset the choice or replaced the options.
@@ -2052,22 +2048,22 @@ export class CmuxTab implements InProcessRunTab {
 				}
 				case "uploadFile": {
 					const transfer = new DataTransfer();
-					for (const file of args.files || []) {
+					(args.files || []).forEach(file => {
 						const bytes = Uint8Array.from(atob(file.data), char => char.charCodeAt(0));
 						transfer.items.add(new File([bytes], file.name, { type: file.type || "application/octet-stream" }));
-					}
+					});
 					if (element.tagName === "INPUT" && element.type === "file") {
 						element.files = transfer.files;
 						inputEvent(element);
 						return true;
 					}
-					for (const type of ["dragenter", "dragover", "drop"]) {
+					["dragenter", "dragover", "drop"].forEach(type => {
 						element.dispatchEvent(new DragEvent(type, {
 							bubbles: true,
 							cancelable: true,
 							dataTransfer: transfer,
 						}));
-					}
+					});
 					return true;
 				}
 			}

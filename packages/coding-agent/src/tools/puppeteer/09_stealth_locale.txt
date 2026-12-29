@@ -4,10 +4,7 @@ const languages = Object.freeze([locale, "en"]);
 
 const sameLanguages = (value) => {
   if (!value || value.length !== languages.length) return false;
-  for (let index = 0; index < languages.length; index += 1) {
-    if (value[index] !== languages[index]) return false;
-  }
-  return true;
+  return languages.every((language, index) => value[index] === language);
 };
 
 const navigatorProto = Object_getPrototypeOf(navigator);

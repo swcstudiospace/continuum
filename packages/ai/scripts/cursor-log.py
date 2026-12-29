@@ -12,7 +12,9 @@ import argparse
 import json
 import sys
 import time
+from collections import deque
 from datetime import datetime
+from itertools import repeat
 from pathlib import Path
 
 SKIP_DELTAS = {"tokenDelta", "partialToolCall", "heartbeat", "thinkingDelta"}
@@ -177,7 +179,8 @@ def coalesce_entries(entries: list[dict], verbose: bool = False) -> list[str]:
             text_buffer = ""
             text_ts = 0
 
-    for entry in entries:
+    def consume(entry):
+        nonlocal text_buffer, text_ts
         typ = entry.get("type", "")
         subtype = entry.get("subtype", "")
 
@@ -188,11 +191,11 @@ def coalesce_entries(entries: list[dict], verbose: bool = False) -> list[str]:
                 if not text_buffer:
                     text_ts = entry.get("ts", 0)
                 text_buffer += text
-            continue
+            return
 
         # Skip noise entirely (don't flush for these)
         if is_noise(entry, verbose):
-            continue
+            return
 
         # Real entry - flush text buffer first
         flush_text()
@@ -201,6 +204,7 @@ def coalesce_entries(entries: list[dict], verbose: bool = False) -> list[str]:
         if formatted:
             output.append(formatted)
 
+    deque(map(consume, entries), maxlen=0)
     flush_text()
     return output
 
@@ -211,12 +215,15 @@ def parse_entries(path: Path, last: int = 0) -> list[dict]:
     lines = path.read_text().strip().split("\n")
     if last > 0:
         lines = lines[-last:] if len(lines) > last else lines
-    for line in lines:
+
+    def parse(line):
         if line.strip():
             try:
                 entries.append(json.loads(line))
             except json.JSONDecodeError:
                 print(f"[PARSE ERROR] {line[:100]}", file=sys.stderr)
+
+    deque(map(parse, lines), maxlen=0)
     return entries
 
 
@@ -233,7 +240,9 @@ def process_file(
             f.seek(0, 2)
             buffer = []
             last_emit = time.time()
-            while True:
+
+            def poll(_):
+                nonlocal last_emit
                 line = f.readline()
                 if line and line.strip():
                     try:
@@ -242,16 +251,22 @@ def process_file(
                         pass
                 # Emit buffered entries every 0.5s or when buffer is large
                 if buffer and (time.time() - last_emit > 0.5 or len(buffer) > 50):
-                    for out in coalesce_entries(buffer, verbose):
-                        print(out, flush=True)
-                    buffer = []
+                    deque(
+                        map(
+                            lambda out: print(out, flush=True),
+                            coalesce_entries(buffer, verbose),
+                        ),
+                        maxlen=0,
+                    )
+                    buffer.clear()
                     last_emit = time.time()
                 elif not line:
                     time.sleep(0.05)
+
+            deque(map(poll, repeat(None)), maxlen=0)
     else:
         entries = parse_entries(path, last)
-        for out in coalesce_entries(entries, verbose):
-            print(out)
+        deque(map(print, coalesce_entries(entries, verbose)), maxlen=0)
 
 
 def main():

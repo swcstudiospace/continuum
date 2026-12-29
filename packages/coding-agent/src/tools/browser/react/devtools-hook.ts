@@ -61,10 +61,15 @@ export const REACT_HOOK_INIT_SOURCE = `(() => {
 		if (!previous || fiber.flags !== 0) return true;
 		return fiber.memoizedProps !== previous.memoizedProps || fiber.memoizedState !== previous.memoizedState;
 	};
+	const chunk = new Array(1000).fill(0);
+	const drain = step => {
+		if (!chunk.some(step)) drain(step);
+	};
 	const walkCommit = rootFiber => {
 		const stack = rootFiber ? [rootFiber] : [];
-		while (stack.length > 0) {
+		drain(() => {
 			const fiber = stack.pop();
+			if (!fiber) return true;
 			const id = getFiberId(fiber);
 			if (fiber.tag === 13 && fiber.memoizedState != null) dynamicSuspenseIds.add(id);
 			if (recording.active && didRender(fiber)) {
@@ -79,7 +84,8 @@ export const REACT_HOOK_INIT_SOURCE = `(() => {
 			}
 			if (fiber.sibling) stack.push(fiber.sibling);
 			if (fiber.child) stack.push(fiber.child);
-		}
+			return false;
+		});
 	};
 	const hook = {
 		supportsFiber: true,

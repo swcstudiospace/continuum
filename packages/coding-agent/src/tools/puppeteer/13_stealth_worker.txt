@@ -16,6 +16,7 @@ const patchWorkerConstructor = (name, OriginalWorker) => {
 	}
 
 	const sharedWorkerUrls = name === "SharedWorker" ? new Map() : undefined;
+	const Map_forEach = nativeWindow.Map.prototype.forEach;
 
 	const revokeUrl = (url) => {
 		try {
@@ -42,9 +43,7 @@ const patchWorkerConstructor = (name, OriginalWorker) => {
 		try {
 			window.addEventListener("pagehide", (event) => {
 				if (event && event.persisted) return;
-				for (const url of sharedWorkerUrls.values()) {
-					revokeUrl(url);
-				}
+				Reflect_apply(Map_forEach, sharedWorkerUrls, [revokeUrl]);
 				sharedWorkerUrls.clear();
 			});
 		} catch {}
@@ -128,17 +127,17 @@ const patchWorkerConstructor = (name, OriginalWorker) => {
 				"const nav = self.navigator;",
 				"if (!nav) return;",
 				"const sources = new WeakMap();",
-				"for (let i = 0; i < values.length; i += 1) {",
-				"const prop = values[i][0];",
-				"const value = values[i][1];",
+				"const findOwner = (owner, prop) => owner && !Object.getOwnPropertyDescriptor(owner, prop) ? findOwner(Object.getPrototypeOf(owner), prop) : owner;",
+				"values.forEach((entry) => {",
+				"const prop = entry[0];",
+				"const value = entry[1];",
 				"const getter = Object.getOwnPropertyDescriptor({ get [prop]() { return value; } }, prop).get;",
 				"sources.set(getter, 'function get ' + prop + '() { [native code] }');",
-				"let owner = nav;",
-				"while (owner && !Object.getOwnPropertyDescriptor(owner, prop)) owner = Object.getPrototypeOf(owner);",
-				"if (!owner) { Object.defineProperty(nav, prop, { get: getter, enumerable: true, configurable: true }); continue; }",
+				"const owner = findOwner(nav, prop);",
+				"if (!owner) { Object.defineProperty(nav, prop, { get: getter, enumerable: true, configurable: true }); return; }",
 				"try { Object.defineProperty(owner, prop, { get: getter, enumerable: true, configurable: true }); }",
 				"catch (_) { Object.defineProperty(nav, prop, { get: getter, enumerable: true, configurable: true }); }",
-				"}",
+				"});",
 				"const toString = new Proxy(Function.prototype.toString, { apply: (t, o, a) => sources.get(o) || Reflect.apply(t, o, a) });",
 				"sources.set(toString, 'function toString() { [native code] }');",
 				"Object.defineProperty(Function.prototype, 'toString', { value: toString, writable: true, configurable: true });",
@@ -153,25 +152,21 @@ const patchWorkerConstructor = (name, OriginalWorker) => {
 			if (typeof fn === "function") Reflect_apply(WeakMap_set, nativeSources, [fn, source]);
 			return fn;
 		};
-		const findDescriptor = (prop) => {
-			let owner = nav;
-			while (owner) {
-				const descriptor = getOwnPropertyDescriptor(owner, prop);
-				if (descriptor) return [owner, descriptor];
-				owner = getPrototypeOf(owner);
-			}
-			return [getPrototypeOf(nav) || nav, undefined];
+		const findDescriptor = (prop, owner = nav) => {
+			if (!owner) return [getPrototypeOf(nav) || nav, undefined];
+			const descriptor = getOwnPropertyDescriptor(owner, prop);
+			return descriptor ? [owner, descriptor] : findDescriptor(prop, getPrototypeOf(owner));
 		};
 		let patched = false;
-		for (let i = 0; i < values.length; i += 1) {
-			const prop = values[i][0];
-			const value = values[i][1];
+		values.forEach((entry) => {
+			const prop = entry[0];
+			const value = entry[1];
 			try {
-				if (nav[prop] === value) continue;
+				if (nav[prop] === value) return;
 			} catch (_) {}
 			const getterDescriptor = getOwnPropertyDescriptor({ get [prop]() { return value; } }, prop);
 			const getter = getterDescriptor && getterDescriptor.get;
-			if (typeof getter !== "function") continue;
+			if (typeof getter !== "function") return;
 			rememberNative(getter, "function get " + prop + "() { [native code] }");
 			const found = findDescriptor(prop);
 			const owner = found[0];
@@ -190,7 +185,7 @@ const patchWorkerConstructor = (name, OriginalWorker) => {
 				defineProperty(nav, prop, { get: getter, enumerable: true, configurable: true });
 			}
 			patched = true;
-		}
+		});
 		// A worker can spawn workers of its own; they are separate realms and stay pristine unless
 		// they get this same prelude. SELF_PRELUDE is this source, embedded by the caller.
 		const wrapNestedWorker = (name) => {
@@ -292,9 +287,7 @@ const patchWorkerConstructor = (name, OriginalWorker) => {
 			}
 
 			const wrappedArgs = [wrapped.url];
-			for (let i = 1; i < args.length; i += 1) {
-				wrappedArgs[i] = args[i];
-			}
+			if (args.length === 2) wrappedArgs[1] = args[1];
 
 			try {
 				const worker = Reflect_construct(target, wrappedArgs, newTarget);

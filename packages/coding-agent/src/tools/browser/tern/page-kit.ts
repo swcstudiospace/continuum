@@ -247,26 +247,43 @@ const markElement = el => {
 };
 const inputType = el => String(el.type || el.getAttribute("type") || "text").toLowerCase();
 const composedParent = node => node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
+// Ancestor walks step through this in chunks, so a deep tree cannot exhaust the stack.
+const WALK_CHUNK = Array.from({ length: 1000 });
+// First node passing test on the composed chain from start upwards, or null.
+const findComposed = (start, test) => {
+	let current = start;
+	const stopped = WALK_CHUNK.some(() => {
+		if (!current || test(current)) return true;
+		current = composedParent(current);
+		return false;
+	});
+	return stopped ? current : findComposed(current, test);
+};
+// Visits node and its later siblings. Sibling pointers, because a form control named "childNodes"
+// shadows that property on its form.
+const forEachSibling = (node, visit) => {
+	let current = node;
+	const done = WALK_CHUNK.some(() => {
+		if (!current) return true;
+		visit(current);
+		current = current.nextSibling;
+		return false;
+	});
+	if (!done) forEachSibling(current, visit);
+};
 // Flat-tree ancestry: slotted content renders (and hit-tests) inside its assigned slot's shadow tree.
-const composedContains = (ancestor, descendant) => {
-	for (let current = descendant, depth = 0; current && depth < 256; depth++) {
-		if (current === ancestor) return true;
-		current = current.assignedSlot || composedParent(current);
-	}
-	return false;
+const composedContains = (ancestor, descendant, depth = 0) => {
+	if (!descendant || depth >= 256) return false;
+	if (descendant === ancestor) return true;
+	return composedContains(ancestor, descendant.assignedSlot || composedParent(descendant), depth + 1);
 };
 // An open modal dialog of the element's document that does not hold it leaves it unfocusable under the backdrop.
-const behindModalDialog = el => {
-	for (const dialog of el.ownerDocument.querySelectorAll("dialog:modal")) {
-		if (!composedContains(dialog, el)) return true;
-	}
-	return false;
-};
-const deepActiveElement = () => {
-	let active = document.activeElement;
-	while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
-	return active;
-};
+const behindModalDialog = el =>
+	Array.from(el.ownerDocument.querySelectorAll("dialog:modal")).some(dialog => !composedContains(dialog, el));
+const deepActiveElement = (active = document.activeElement) =>
+	active && active.shadowRoot && active.shadowRoot.activeElement
+		? deepActiveElement(active.shadowRoot.activeElement)
+		: active;
 const describeElement = el => {
 	const id = el.id ? "#" + el.id : "";
 	const classes = Array.from(el.classList || []).slice(0, 2).map(name => "." + name).join("");
@@ -283,11 +300,11 @@ const fireInputChange = el => {
 
 // Pre-order walk of every element, descending into open shadow roots before light children.
 const forEachDeep = (root, visit) => {
-	for (const el of Array.from(root.children || [])) {
+	Array.from(root.children || []).forEach(el => {
 		visit(el);
 		if (el.shadowRoot) forEachDeep(el.shadowRoot, visit);
 		forEachDeep(el, visit);
-	}
+	});
 };
 const deepElements = root => {
 	const out = [];
@@ -300,13 +317,10 @@ const deepQueryAll = (root, selector) => deepElements(root).filter(el => el.matc
 const pierceAll = selector => {
 	const result = [];
 	const collect = root => {
-		const iter = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-		do {
-			const current = iter.currentNode;
+		root.querySelectorAll("*").forEach(current => {
 			if (current.shadowRoot) collect(current.shadowRoot);
-			if (current.nodeType !== Node.ELEMENT_NODE) continue;
-			if (current !== root && current.matches(selector)) result.push(current);
-		} while (iter.nextNode());
+			if (current.matches(selector)) result.push(current);
+		});
 	};
 	collect(document.documentElement);
 	return result;
@@ -324,10 +338,10 @@ const textContentFull = (root, cache) => {
 		if (tag === "select" || tag === "textarea" || (tag === "input" && !TRIVIAL_VALUE_INPUT_TYPES.has(root.type))) {
 			value = root.value;
 		} else {
-			for (let child = root.firstChild; child; child = child.nextSibling) {
+			forEachSibling(root.firstChild, child => {
 				if (child.nodeType === Node.TEXT_NODE) value += child.nodeValue || "";
 				else if (child.nodeType === Node.ELEMENT_NODE) value += textContentFull(child, cache);
-			}
+			});
 			if (root.nodeType === Node.ELEMENT_NODE && root.shadowRoot) value += textContentFull(root.shadowRoot, cache);
 		}
 	}
@@ -336,13 +350,13 @@ const textContentFull = (root, cache) => {
 };
 const textQueryAll = (root, query, cache, out) => {
 	let yielded = false;
-	for (const node of Array.from(root.childNodes)) {
+	Array.from(root.childNodes).forEach(node => {
 		if (node.nodeType === Node.ELEMENT_NODE && textSuitable(node)) {
 			const before = out.length;
 			textQueryAll(node.shadowRoot || node, query, cache, out);
 			if (out.length > before) yielded = true;
 		}
-	}
+	});
 	if (yielded) return;
 	if (root.nodeType === Node.ELEMENT_NODE && textSuitable(root) && textContentFull(root, cache).includes(query)) {
 		out.push(root);
@@ -354,9 +368,7 @@ const textQueryAll = (root, query, cache, out) => {
 // same element again. Take a fresh instance per pass: it caches roles.
 
 const hiddenForA11y = el => {
-	for (let current = el; current; current = composedParent(current)) {
-		if (current.getAttribute && current.getAttribute("aria-hidden") === "true") return true;
-	}
+	if (findComposed(el, node => node.getAttribute && node.getAttribute("aria-hidden") === "true")) return true;
 	if (typeof el.checkVisibility === "function" && !el.checkVisibility()) return true;
 	const style = getComputedStyle(el);
 	return style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse";
@@ -377,12 +389,9 @@ const resolveAll = sel => {
 		}
 		case "xpath": {
 			const result = document.evaluate(sel.query, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
-			const out = [];
-			for (let index = 0; index < result.snapshotLength; index++) {
-				const node = result.snapshotItem(index);
-				if (node && node.nodeType === Node.ELEMENT_NODE) out.push(node);
-			}
-			return out;
+			return Array.from({ length: result.snapshotLength }, (_, index) => result.snapshotItem(index)).filter(
+				node => node && node.nodeType === Node.ELEMENT_NODE,
+			);
 		}
 		case "aria": {
 			const rules = roleRules();
@@ -474,14 +483,10 @@ const sameRect = (a, b) =>
 	Math.abs(a.top - b.top) < 0.5 &&
 	Math.abs(a.width - b.width) < 0.5 &&
 	Math.abs(a.height - b.height) < 0.5;
-const hitTest = (x, y) => {
-	let top = document.elementFromPoint(x, y);
-	for (let depth = 0; top && top.shadowRoot && depth < 16; depth++) {
-		const nested = top.shadowRoot.elementFromPoint(x, y);
-		if (!nested || nested === top) break;
-		top = nested;
-	}
-	return top;
+const hitTest = (x, y, top = document.elementFromPoint(x, y), depth = 0) => {
+	if (!top || !top.shadowRoot || depth >= 16) return top;
+	const nested = top.shadowRoot.elementFromPoint(x, y);
+	return !nested || nested === top ? top : hitTest(x, y, nested, depth + 1);
 };
 const fileInputOf = el => {
 	if (el.localName === "input" && inputType(el) === "file") return el;
@@ -490,10 +495,10 @@ const fileInputOf = el => {
 	}
 	return null;
 };
+const valueDescriptor = proto =>
+	proto ? Object.getOwnPropertyDescriptor(proto, "value") || valueDescriptor(Object.getPrototypeOf(proto)) : undefined;
 const setNativeValue = (el, value) => {
-	let proto = Object.getPrototypeOf(el);
-	let descriptor;
-	while (proto && !(descriptor = Object.getOwnPropertyDescriptor(proto, "value"))) proto = Object.getPrototypeOf(proto);
+	const descriptor = valueDescriptor(Object.getPrototypeOf(el));
 	if (descriptor && descriptor.set) descriptor.set.call(el, value);
 	else el.value = value;
 };
@@ -507,9 +512,9 @@ const selectContents = el => {
 	return range;
 };
 const removeOverlay = id => {
-	for (const el of Array.from(document.querySelectorAll("[" + OVERLAY_ATTR + "]"))) {
+	document.querySelectorAll("[" + OVERLAY_ATTR + "]").forEach(el => {
 		if (el.getAttribute(OVERLAY_ATTR) === id) el.remove();
-	}
+	});
 };
 
 // ---- observe -------------------------------------------------------------------------------
@@ -576,9 +581,9 @@ const flatChildren = el => {
 // The text an element holds directly, not inside its children.
 const ownText = el => {
 	let out = "";
-	for (let child = el.firstChild; child; child = child.nextSibling) {
+	forEachSibling(el.firstChild, child => {
 		if (child.nodeType === Node.TEXT_NODE) out += child.nodeValue || "";
-	}
+	});
 	return normalizeSpace(out);
 };
 const intersectsViewport = el => {
@@ -646,9 +651,9 @@ const observe = opts => {
 		}
 		let descendantInteractive = false;
 		const childInSelect = inSelect || tag === "select";
-		for (const child of flatChildren(el)) {
+		flatChildren(el).forEach(child => {
 			if (visit(child, childInSelect)) descendantInteractive = true;
-		}
+		});
 		if (entry && compact && !entry.name && !descendantInteractive && ["generic", "none", "group"].includes(entry.role)) {
 			entry.drop = true;
 		}
@@ -657,16 +662,16 @@ const observe = opts => {
 	visit(root, false);
 	registry = new Map();
 	const elements = [];
-	for (const entry of collected) {
-		if (entry.drop) continue;
+	collected.forEach(entry => {
+		if (entry.drop) return;
 		const id = elements.length + 1;
 		registry.set(id, entry.el);
 		const out = { id, role: entry.role, states: entry.states };
-		for (const key of ["name", "value", "description", "keyshortcuts"]) {
+		["name", "value", "description", "keyshortcuts"].forEach(key => {
 			if (entry[key] !== undefined) out[key] = entry[key];
-		}
+		});
 		elements.push(out);
-	}
+	});
 	const doc = document.documentElement;
 	return {
 		url: location.href,
@@ -703,14 +708,14 @@ const listFrames = (win, prefix, out) => {
 	} catch {
 		return;
 	}
-	for (let index = 0; index < length; index++) {
+	Array.from({ length }).forEach((_, index) => {
 		let child;
 		try {
 			child = win[index];
 		} catch {
-			continue;
+			return;
 		}
-		if (!child) continue;
+		if (!child) return;
 		const path = prefix ? prefix + "." + index : String(index);
 		let url = null;
 		let sameOrigin = false;
@@ -735,7 +740,7 @@ const listFrames = (win, prefix, out) => {
 			sameOrigin,
 		});
 		listFrames(child, path, out);
-	}
+	});
 };
 const findFramePath = (win, target, prefix) => {
 	let length = 0;
@@ -744,14 +749,14 @@ const findFramePath = (win, target, prefix) => {
 	} catch {
 		return null;
 	}
-	for (let index = 0; index < length; index++) {
+	let found = null;
+	Array.from({ length }).some((_, index) => {
 		const child = win[index];
 		const path = prefix ? prefix + "." + index : String(index);
-		if (child === target) return path;
-		const nested = findFramePath(child, target, path);
-		if (nested) return nested;
-	}
-	return null;
+		found = child === target ? path : findFramePath(child, target, path);
+		return found !== null;
+	});
+	return found;
 };
 
 // ---- kit -----------------------------------------------------------------------------------
@@ -780,7 +785,9 @@ const kit = {
 				const computed = getComputedStyle(el);
 				const props = Array.isArray(arg) ? arg : DEFAULT_STYLES;
 				const out = {};
-				for (const property of props) out[property] = computed.getPropertyValue(property);
+				props.forEach(property => {
+					out[property] = computed.getPropertyValue(property);
+				});
 				return out;
 			}
 			case "visible":
@@ -808,15 +815,13 @@ const kit = {
 		let rect = el.getBoundingClientRect();
 		if (pointer) {
 			await nextFrame();
-			let previous = el.getBoundingClientRect();
-			let stable = false;
-			for (let attempt = 0; attempt < 5 && !stable; attempt++) {
+			const settles = async (previous, attempts) => {
 				await nextFrame();
 				rect = el.getBoundingClientRect();
-				stable = sameRect(previous, rect);
-				previous = rect;
-			}
-			if (!stable) return { ok: false, reason: "unstable", count };
+				if (sameRect(previous, rect)) return true;
+				return attempts > 1 ? settles(rect, attempts - 1) : false;
+			};
+			if (!(await settles(el.getBoundingClientRect(), 5))) return { ok: false, reason: "unstable", count };
 			const style = getComputedStyle(el);
 			const late = hiddenReason(el);
 			if (late) return { ok: false, reason: "hidden", count, detail: late };
@@ -927,7 +932,7 @@ const kit = {
 		const options = Array.from(el.options);
 		const wanted = new Set();
 		const missing = [];
-		for (const choice of values) {
+		values.forEach(choice => {
 			const option = choice.kind === "index"
 				? options[choice.value]
 				: (choice.kind !== "label" && options.find(candidate => candidate.value === choice.value)) ||
@@ -935,13 +940,15 @@ const kit = {
 						candidate.label === choice.value || normalizeSpace(candidate.text) === choice.value));
 			if (option) wanted.add(option);
 			else missing.push(choice.kind === "string" ? choice.value : { [choice.kind]: choice.value });
-		}
+		});
 		// A value that matches nothing leaves the select untouched rather than blanking it.
 		if (missing.length > 0) {
 			throw new Error("No <select> option matches " + missing.map(value => JSON.stringify(value)).join(", "));
 		}
 		if (el.multiple) {
-			for (const option of options) option.selected = wanted.has(option);
+			options.forEach(option => {
+				option.selected = wanted.has(option);
+			});
 		} else {
 			// A single select re-selects its first option the moment none is selected, so pick the
 			// wanted one directly instead of deselecting the others first.
@@ -958,18 +965,18 @@ const kit = {
 	setFiles: (sel, files) => {
 		const el = requireFirst(sel);
 		const transfer = new DataTransfer();
-		for (const file of files) {
+		files.forEach(file => {
 			const bytes = Uint8Array.from(atob(file.data), char => char.charCodeAt(0));
 			transfer.items.add(new File([bytes], file.name, { type: file.type || "application/octet-stream" }));
-		}
+		});
 		if (el.localName === "input" && inputType(el) === "file") {
 			el.files = transfer.files;
 			fireInputChange(el);
 			return;
 		}
-		for (const type of ["dragenter", "dragover", "drop"]) {
+		["dragenter", "dragover", "drop"].forEach(type => {
 			el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }));
-		}
+		});
 	},
 	isFileInput: sel => fileInputOf(requireFirst(sel)) !== null,
 	openChooser: sel => {
@@ -1027,10 +1034,10 @@ const kit = {
 		const snapshot = aria.ariaSnapshot(rootEl, request || {});
 		const hrefs = {};
 		if (urls) {
-			for (const match of snapshot.matchAll(/\[ref=(e\d+)\]/g)) {
+			Array.from(snapshot.matchAll(/\[ref=(e\d+)\]/g)).forEach(match => {
 				const el = aria.resolveAriaRef(match[1]);
 				if (el && el.localName === "a" && typeof el.href === "string" && el.href) hrefs[match[1]] = el.href;
-			}
+			});
 		}
 		return { snapshot, hrefs };
 	},
@@ -1041,15 +1048,15 @@ const kit = {
 		root.setAttribute("data-omp-screenshot-annotations", token);
 		root.setAttribute(OVERLAY_ATTR, token);
 		root.style.cssText = "position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none";
-		for (const target of targets) {
+		targets.forEach(target => {
 			const id = typeof target === "number" ? target : target.id;
 			let box = target;
 			if (typeof target === "number") {
 				const el = registry.get(id);
-				if (!el || !el.isConnected) continue;
+				if (!el || !el.isConnected) return;
 				box = boxOf(el);
 			}
-			if (box.width <= 0 || box.height <= 0) continue;
+			if (box.width <= 0 || box.height <= 0) return;
 			boxes.push({ id, x: box.x, y: box.y, width: box.width, height: box.height });
 			const outline = document.createElement("div");
 			outline.style.cssText =
@@ -1061,7 +1068,7 @@ const kit = {
 				"position:absolute;left:-2px;top:-20px;padding:1px 4px;border:1px solid #111;border-radius:3px;background:#ffeb3b;color:#111;font:700 13px/16px ui-monospace,monospace;white-space:nowrap";
 			outline.appendChild(label);
 			root.appendChild(outline);
-		}
+		});
 		document.documentElement.appendChild(root);
 		return { token, boxes };
 	},
@@ -1072,13 +1079,13 @@ const kit = {
 	markAll: sel => resolveAll(sel).map(markElement),
 	unmark: tokens => {
 		const dropped = new Set([].concat(tokens));
-		for (const el of pierceAll("[" + HANDLE_ATTR + "]")) {
+		pierceAll("[" + HANDLE_ATTR + "]").forEach(el => {
 			const held = (el.getAttribute(HANDLE_ATTR) || "").split(/\s+/).filter(Boolean);
 			const rest = held.filter(value => !dropped.has(value));
-			if (rest.length === held.length) continue;
+			if (rest.length === held.length) return;
 			if (rest.length) el.setAttribute(HANDLE_ATTR, rest.join(" "));
 			else el.removeAttribute(HANDLE_ATTR);
-		}
+		});
 	},
 	frames: () => {
 		const out = [];
@@ -1097,7 +1104,7 @@ const kit = {
 		const owner = frameElementFor(window, child);
 		if (!owner) return null;
 		// Only translations keep frame-local CSS px equal to viewport px; anything else cannot be mapped.
-		for (let node = owner; node; node = composedParent(node)) {
+		findComposed(owner, node => {
 			const style = getComputedStyle(node);
 			const matrix = new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform);
 			const linear = matrix.is2D && matrix.a === 1 && matrix.b === 0 && matrix.c === 0 && matrix.d === 1;
@@ -1105,7 +1112,8 @@ const kit = {
 			if (!linear || extra) {
 				throw new Error("Frame " + index + " sits in a CSS-transformed element (" + (node.localName || "node") + "); input and boxes inside it cannot be mapped to the page");
 			}
-		}
+			return false;
+		});
 		const rect = owner.getBoundingClientRect();
 		const style = getComputedStyle(owner);
 		return {
@@ -1148,19 +1156,16 @@ const FRAME_ANNOUNCE_BODY = String.raw`
 // Child frames announce their index path so omp can address them by name.
 if (window !== window.parent) {
 	const path = [];
+	const climb = win => {
+		if (win === win.parent) return;
+		const parent = win.parent;
+		const found = Array.from({ length: parent.length }).findIndex((_, index) => parent[index] === win);
+		if (found < 0) throw new Error("frame not found in parent");
+		path.unshift(found);
+		climb(parent);
+	};
 	try {
-		for (let win = window; win !== win.parent; win = win.parent) {
-			const parent = win.parent;
-			let found = -1;
-			for (let index = 0; index < parent.length; index++) {
-				if (parent[index] === win) {
-					found = index;
-					break;
-				}
-			}
-			if (found < 0) throw new Error("frame not found in parent");
-			path.unshift(found);
-		}
+		climb(window);
 		const handler = globalThis.webkit && webkit.messageHandlers && webkit.messageHandlers.stencilFrame;
 		if (handler) handler.postMessage(path.join("."));
 	} catch {

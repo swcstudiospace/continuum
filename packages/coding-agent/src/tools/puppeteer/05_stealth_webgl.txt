@@ -45,6 +45,8 @@ const webglFallbackProfiles = {
 };
 const webglFallbackProfile = webglFallbackProfiles[webglPlatformKind] || webglFallbackProfiles.linux;
 const webglContextProfiles = new WeakMap();
+const webglArrayIncludes = nativeWindow.Array.prototype.includes;
+const webglArrayEvery = nativeWindow.Array.prototype.every;
 const webglIsObjectKey = (value) =>
 	(typeof value === "object" && value !== null) || typeof value === "function";
 
@@ -134,32 +136,32 @@ const webglFloatPrecisionTypes = {
 
 const webglClonePrecisionFormat = (result, values) => {
 	const ownKeys = Reflect_ownKeys(result);
-	let hasRangeMin = false;
-	let hasRangeMax = false;
-	let hasPrecision = false;
-	for (let index = 0; index < ownKeys.length; index += 1) {
-		if (ownKeys[index] === "rangeMin") hasRangeMin = true;
-		if (ownKeys[index] === "rangeMax") hasRangeMax = true;
-		if (ownKeys[index] === "precision") hasPrecision = true;
+	if (
+		!Reflect_apply(webglArrayIncludes, ownKeys, ["rangeMin"]) ||
+		!Reflect_apply(webglArrayIncludes, ownKeys, ["rangeMax"]) ||
+		!Reflect_apply(webglArrayIncludes, ownKeys, ["precision"])
+	) {
+		return result;
 	}
-	if (!hasRangeMin || !hasRangeMax || !hasPrecision) return result;
 
 	const clone = Object_create(Object_getPrototypeOf(result));
-	for (let index = 0; index < ownKeys.length; index += 1) {
-		const key = ownKeys[index];
-		const descriptor = Object_getOwnPropertyDescriptor(result, key);
-		if (!descriptor) return result;
-		if (key === "rangeMin" || key === "rangeMax" || key === "precision") {
-			if (!("value" in descriptor)) return result;
-			descriptor.value = values[key];
-		}
-		try {
-			Object_defineProperty(clone, key, descriptor);
-		} catch {
-			return result;
-		}
-	}
-	return clone;
+	const cloned = Reflect_apply(webglArrayEvery, ownKeys, [
+		(key) => {
+			const descriptor = Object_getOwnPropertyDescriptor(result, key);
+			if (!descriptor) return false;
+			if (key === "rangeMin" || key === "rangeMax" || key === "precision") {
+				if (!("value" in descriptor)) return false;
+				descriptor.value = values[key];
+			}
+			try {
+				Object_defineProperty(clone, key, descriptor);
+			} catch {
+				return false;
+			}
+			return true;
+		},
+	]);
+	return cloned ? clone : result;
 };
 
 const webglGetShaderPrecisionFormatHandler = {

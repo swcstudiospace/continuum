@@ -24,36 +24,37 @@ const PDF_VIEWPORT = { width: PDF_PAGE_LONG_SIDE, height: PDF_PAGE_LONG_SIDE, de
 // dimensions, then cross compositor boundaries, or the screenshot can hold only the viewer shell. Capture the
 // viewport: a full-page capture often comes back without the plugin's frame.
 const PDF_SCREENSHOT_CODE = `
-const viewerFrame = await wait(async () => {
-	for (const frame of page.frames()) {
-		try {
-			// A frame the viewer adds can stay without a JavaScript context (its embed's), and an evaluate there never
-			// settles: probe each one briefly, so the next poll reaches the viewer instead of waiting out the render.
-			// Every poll probes afresh: one started before a frame's document can stay pending after the document
-			// loads. The stuck ones (at most one per frame per second of the render's budget) end with the tab.
-			const probe = frame.evaluate(() => {
-				const viewer = document.querySelector("pdf-viewer");
-				const toolbar = viewer?.shadowRoot?.querySelector("viewer-toolbar");
-				const pageLength = toolbar
-					?.shadowRoot?.querySelector("viewer-page-selector")
-					?.shadowRoot?.querySelector("#pagelength")
-					?.textContent;
-				if (Number(pageLength) > 0 && !toolbar?.hasAttribute("loading_")) return true;
+const probeFrame = async frame => {
+	try {
+		// A frame the viewer adds can stay without a JavaScript context (its embed's), and an evaluate there never
+		// settles: probe each one briefly, so the next poll reaches the viewer instead of waiting out the render.
+		// Every poll probes afresh: one started before a frame's document can stay pending after the document
+		// loads. The stuck ones (at most one per frame per second of the render's budget) end with the tab.
+		const probe = frame.evaluate(() => {
+			const viewer = document.querySelector("pdf-viewer");
+			const toolbar = viewer?.shadowRoot?.querySelector("viewer-toolbar");
+			const pageLength = toolbar
+				?.shadowRoot?.querySelector("viewer-page-selector")
+				?.shadowRoot?.querySelector("#pagelength")
+				?.textContent;
+			if (Number(pageLength) > 0 && !toolbar?.hasAttribute("loading_")) return true;
 
-				const plugin = document.querySelector('embed[type="application/x-google-chrome-pdf"]');
-				const sizer = document.querySelector("#sizer");
-				return plugin !== null && sizer !== null && sizer.clientWidth > 0 && sizer.clientHeight > 0;
-			});
-			probe.catch(() => {});
-			const loaded = await Promise.race([probe, Bun.sleep(1000).then(() => false)]);
-			if (loaded) return frame;
-		} catch {}
-	}
+			const plugin = document.querySelector('embed[type="application/x-google-chrome-pdf"]');
+			const sizer = document.querySelector("#sizer");
+			return plugin !== null && sizer !== null && sizer.clientWidth > 0 && sizer.clientHeight > 0;
+		});
+		probe.catch(() => {});
+		const loaded = await Promise.race([probe, Bun.sleep(1000).then(() => false)]);
+		if (loaded) return frame;
+	} catch {}
 	return false;
-});
+};
+const viewerFrame = await wait(() =>
+	page.frames().reduce(async (found, frame) => (await found) || probeFrame(frame), Promise.resolve(false)),
+);
 await page.screenshot({ type: "png" });
 await viewerFrame.evaluate(async () => {
-	for (let frame = 0; frame < 4; frame++) await new Promise(requestAnimationFrame);
+	await [0, 1, 2, 3].reduce(painted => painted.then(() => new Promise(requestAnimationFrame)), Promise.resolve());
 });
 return await tab.screenshot({ silent: true });
 `;

@@ -688,10 +688,7 @@ async function actionableClickPoint(
 const behindModalDialogInPage = new Function(
 	"el",
 	`const contains = ${composedContains.toString()};
-	for (const dialog of el.ownerDocument.querySelectorAll("dialog:modal")) {
-		if (!contains(dialog, el)) return true;
-	}
-	return false;`,
+	return Array.from(el.ownerDocument.querySelectorAll("dialog:modal")).some(dialog => !contains(dialog, el));`,
 ) as (el: unknown) => boolean;
 
 /** Which covers {@link refuseCoveredTarget} refuses, and whether it may scroll to look. */
@@ -1373,13 +1370,14 @@ const PICKER_INPUT_TYPES = Object.keys(PICKER_VALUE_EXAMPLES);
  */
 const FIELD_KEY_EVENTS = `function (key) {
 	const textEntry = ${JSON.stringify(TEXT_ENTRY_INPUT_TYPES)};
-	for (const type of ["keydown", "keyup"]) {
+	["keydown", "keyup"].every(type => {
 		const field =
 			this.namespaceURI === "http://www.w3.org/1999/xhtml" &&
 			(this.localName === "textarea" || (this.localName === "input" && textEntry.includes(this.type)));
-		if (!field || this.getRootNode().activeElement !== this) return;
+		if (!field || this.getRootNode().activeElement !== this) return false;
 		this.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true, composed: true }));
-	}
+		return true;
+	});
 }`;
 
 /**

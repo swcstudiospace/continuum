@@ -59,44 +59,50 @@ const SHOWN_DIALOGS_SOURCE = `(() => {
 			(role ? "[role=" + JSON.stringify(role) + "]" : "");
 		if (unique(doc, own)) return own;
 		const parts = [];
-		for (let node = element; node.parentElement; node = node.parentElement) {
+		// Adds one ancestor step and returns the next node to add, or null once the path is complete.
+		const step = node => {
+			if (!node.parentElement) return null;
 			const nodeId = node.id ? "#" + CSS.escape(node.id) : "";
 			if (nodeId && unique(doc, nodeId)) {
 				parts.unshift(nodeId);
-				break;
+				return null;
 			}
 			const same = Array.from(node.parentElement.children).filter(child => child.localName === node.localName);
 			parts.unshift(same.length > 1 ? node.localName + ":nth-of-type(" + (same.indexOf(node) + 1) + ")" : node.localName);
-		}
+			return node.parentElement;
+		};
+		// Spread drives the climb: no stack growth with depth, and no page-replaceable Array.from or reduce.
+		let node = element;
+		[...{ [Symbol.iterator]: () => ({ next: () => ({ done: !(node = step(node)) }) }) }];
 		return parts.join(" > ");
 	};
 	const found = [];
 	const visit = (doc, frame, depth) => {
-		for (const element of doc.querySelectorAll(SHOWN)) {
-			if (!shown(element)) continue;
+		doc.querySelectorAll(SHOWN).forEach(element => {
+			if (!shown(element)) return;
 			const outer = element.parentElement?.closest(SHOWN);
-			if (outer && shown(outer)) continue;
+			if (outer && shown(outer)) return;
 			if (!element[tag]) Object.defineProperty(element, tag, { value: ids.origin + ":" + ids.next++ });
 			const id = element[tag];
 			const buttons = [];
-			for (const button of element.querySelectorAll(BUTTONS)) {
-				if (!shown(button)) continue;
+			Array.from(element.querySelectorAll(BUTTONS)).some(button => {
+				if (!shown(button)) return false;
 				const label = flat(button.innerText || button.value || button.getAttribute("aria-label") || button.title, 60);
 				if (label && !buttons.includes(label)) buttons.push(label);
-				if (buttons.length >= 10) break;
-			}
+				return buttons.length >= 10;
+			});
 			const dialog = { id, selector: selectorOf(element, doc), text: flat(element.innerText, 1000), buttons };
 			if (frame) dialog.frame = frame;
 			found.push(dialog);
-		}
+		});
 		if (depth >= 3) return;
-		for (const child of doc.querySelectorAll("iframe, frame")) {
+		doc.querySelectorAll("iframe, frame").forEach(child => {
 			let inner = null;
 			try {
 				inner = child.contentDocument;
 			} catch {}
 			if (inner && shown(child)) visit(inner, inner.location.href, depth + 1);
-		}
+		});
 	};
 	visit(document, undefined, 0);
 	return found;

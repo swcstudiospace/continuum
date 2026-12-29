@@ -385,9 +385,9 @@ export class PythonKernel extends BaseKernel {
 
 		const source: string[] = [];
 		if (removedExports.length > 0) {
+			// Runs in the user namespace, where `list` and `map` may be shadowed.
 			source.push(
-				`for __omp_export in ${JSON.stringify(removedExports)}:\n    globals().pop(__omp_export, None)`,
-				'globals().pop("__omp_export", None)',
+				`[*__import__("builtins").map(lambda name: globals().pop(name, None), ${JSON.stringify(removedExports)})].clear()`,
 			);
 		}
 		each(changed, prelude => {
@@ -510,7 +510,7 @@ function buildInitScript(cwd: string, env?: Record<string, string | undefined>):
 		"import os, sys",
 		`__omp_cwd = ${JSON.stringify(cwd)}`,
 		`__omp_env = ${JSON.stringify(envPayload)}`,
-		"for __omp_key, __omp_val in __omp_env.items():\n    os.environ[__omp_key] = __omp_val",
+		"os.environ.update(__omp_env)",
 		"if __omp_cwd not in sys.path:\n    sys.path.insert(0, __omp_cwd)",
 	].join("\n");
 }

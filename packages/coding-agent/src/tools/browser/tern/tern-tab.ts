@@ -337,12 +337,11 @@ const BLANK_URL = "about:blank";
 class UnreachableKitElementError extends ToolError {}
 
 const PDF_VIEWER_URL = "webkit-pdfjs-viewer://pdfjs/web/viewer.html?file=";
-const PDF_BYTES_TO_BASE64 = `bytes => {
-	let binary = "";
-	for (let i = 0; i < bytes.length; i += 0x8000)
-		binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-	return btoa(binary);
-}`;
+const PDF_BYTES_TO_BASE64 = `bytes => btoa(
+	Array.from({ length: Math.ceil(bytes.length / 0x8000) }, (_, i) =>
+		String.fromCharCode(...bytes.subarray(i * 0x8000, (i + 1) * 0x8000)),
+	).join(""),
+)`;
 
 const KIT_CALL =
 	"async function (method, args) { const kit = globalThis.__ompTernKit; if (!kit) return { missing: true }; return { value: await kit[method](...args) }; }";
@@ -3465,13 +3464,10 @@ export class TernTab implements InProcessRunTab {
 			const find = root => {
 				const direct = root.querySelector('[${HANDLE_ATTRIBUTE}~="' + CSS.escape(token) + '"]');
 				if (direct) return direct;
-				for (const node of root.querySelectorAll("*")) {
-					if (node.shadowRoot) {
-						const found = find(node.shadowRoot);
-						if (found) return found;
-					}
-				}
-				return null;
+				let found = null;
+				// findIndex, not some: this runs in the page world and Prototype.js's some() only works on its own arrays.
+				Array.prototype.findIndex.call(root.querySelectorAll("*"), node => node.shadowRoot && (found = find(node.shadowRoot)));
+				return found;
 			};
 			const element = find(document);
 			if (!element) throw new Error("Element handle selector no longer resolves");
@@ -3579,12 +3575,14 @@ export class TernTab implements InProcessRunTab {
 				if (location.href !== viewerUrl) return null;
 				// The frame can finish loading before PDF.js hands the document back from its worker.
 				const deadline = performance.now() + 2000;
-				while (!globalThis.PDFViewerApplication?.pdfDocument) {
-					if (performance.now() >= deadline) return null;
-					const { promise, resolve } = Promise.withResolvers();
-					setTimeout(resolve, 50);
-					await promise;
-				}
+				const { promise, resolve } = Promise.withResolvers();
+				const poll = () => {
+					if (globalThis.PDFViewerApplication?.pdfDocument) resolve(true);
+					else if (performance.now() >= deadline) resolve(false);
+					else setTimeout(poll, 50);
+				};
+				poll();
+				if (!(await promise)) return null;
 				const bytes = await globalThis.PDFViewerApplication.pdfDocument.getData();
 				return (${PDF_BYTES_TO_BASE64})(bytes);
 			}`,
@@ -3657,13 +3655,21 @@ export class TernTab implements InProcessRunTab {
 	/** Whether a full-page resize could move this element or its frame via fixed or sticky positioning. */
 	async #usesViewportPosition(spec: TernSelector, frame: FramePath): Promise<boolean> {
 		const positioned = `element => {
-			for (let node = element; node; ) {
-				const { position } = getComputedStyle(node);
-				if (position === "fixed" || position === "sticky") return true;
-				const root = node.getRootNode();
-				node = node.assignedSlot ?? node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
-			}
-			return false;
+			// Climbs in chunks so a very deep tree cannot exhaust the stack.
+			const climb = start => {
+				let node = start;
+				let found = false;
+				Array.from({ length: 1000 }).some(() => {
+					if (!node) return true;
+					const { position } = getComputedStyle(node);
+					if (position === "fixed" || position === "sticky") return (found = true);
+					const root = node.getRootNode();
+					node = node.assignedSlot ?? node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+					return false;
+				});
+				return found || (!!node && climb(node));
+			};
+			return climb(element);
 		}`;
 		return await this.#onKit(spec, frame, async (kitSpec, kitFrame) => {
 			if (await this.#evaluateOnKitElement(kitSpec, positioned, [], kitFrame, "isolated")) return true;
@@ -3677,14 +3683,12 @@ export class TernTab implements InProcessRunTab {
 						const child = window[index];
 						if (!child) return true;
 						const owner = root => {
-							for (const node of root.querySelectorAll("*")) {
-								if (node.contentWindow === child) return node;
-								if (node.shadowRoot) {
-									const match = owner(node.shadowRoot);
-									if (match) return match;
-								}
-							}
-							return null;
+							let match = null;
+							Array.prototype.some.call(root.querySelectorAll("*"), node => {
+								if (node.contentWindow === child) return (match = node);
+								return node.shadowRoot && (match = owner(node.shadowRoot));
+							});
+							return match;
 						};
 						const element = owner(document);
 						return !element || (${positioned})(element);
