@@ -21,6 +21,7 @@ import {
 } from "@oh-my-pi/pi-tui";
 import type { MouseTracking } from "@oh-my-pi/pi-tui/driver/io";
 import { mountNode, type ViewEntry, ViewList } from "./views";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options of {@link Overlays.show}. */
 export interface OverlayOptions {
@@ -95,10 +96,21 @@ export class Overlays {
 			const holds = entries.map(entry => entry.blockUnderlyingFocus || isModalOverlay(entry.node));
 			const first = holds.indexOf(true);
 			let found: OverlayEntry | undefined;
-			for (let i = entries.length - 1; first >= 0 && i >= first; i--) {
-				const entry = entries[i]!;
-				if (node && (node === entry.node || within(node, entry.node))) break;
-				if (holds[i]) found = entry;
+			{
+				let cursor = entries.length - 1;
+				const spin = (i: number, budget: number): Break | undefined => {
+					if (!(first >= 0 && i >= first)) return BREAK;
+					const entry = entries[i]!;
+					if (node && (node === entry.node || within(node, entry.node))) return BREAK;
+					if (holds[i]) found = entry;
+
+					if (budget === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin(i - 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 			return found;
 		});
@@ -124,12 +136,12 @@ export class Overlays {
 				stopFocus?.();
 				const previous = entry.previous;
 				// A layer that outlives this one inherits its return target, not its disposed focus node.
-				for (const other of this.#list.peek()) {
+				each(this.#list.peek(), other => {
 					const target = other.previous;
 					if (other !== entry && target && (target === view.node || within(target, view.node))) {
 						other.previous = previous;
 					}
-				}
+				});
 				this.#list.remove(entry);
 				if (held) this.#focus.focus(previous && !previous.disposed ? previous : this.#focus.fallback());
 				options?.onClose?.();
@@ -164,7 +176,9 @@ export class Overlays {
 
 	/** Close every overlay, topmost first. */
 	closeAll(): void {
-		for (const entry of this.#list.peek().toReversed()) entry.handle.close();
+		each(this.#list.peek().toReversed(), entry => {
+			entry.handle.close();
+		});
 	}
 }
 
@@ -193,10 +207,19 @@ export function followFocus(
 /** Whether `node` is a descendant of `root` (a node inside an overlay's tree). */
 export function within(node: UiNode, root: UiNode): boolean {
 	const stack = [...root.children()];
-	while (stack.length > 0) {
-		const next = stack.pop()!;
-		if (next === node) return true;
-		stack.push(...next.children());
+	{
+		const spin2 = (budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const next = stack.pop()!;
+			if (next === node) return returning(true);
+			stack.push(...next.children());
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }

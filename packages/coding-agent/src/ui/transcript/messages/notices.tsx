@@ -28,6 +28,7 @@ import type { NotificationRule } from "../../../session/transcript/ttsr-notifica
 import { expandKeyLabel } from "../../keys/hints";
 import { cardExpansion } from "../expansion";
 import { ansiSpans } from "./spans";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type NoticeTone = "info" | "success" | "warning" | "error";
 
@@ -131,11 +132,11 @@ export interface StatusRow {
 /** A block of status rows (background job lines, dispatch breadcrumbs). */
 export function StatusBlock(props: { rows: readonly StatusRow[] }): JSXNode {
 	const groups: { head: StatusRow; body: StatusRow[] }[] = [];
-	for (const row of props.rows) {
+	each(props.rows, row => {
 		const last = groups.at(-1);
 		if (row.native.body && last) last.body.push(row);
 		else groups.push({ head: row, body: [] });
-	}
+	});
 	return (
 		<col role="omp.status-block" term={{ rows: props.rows }}>
 			{groups.map(group => (
@@ -473,7 +474,7 @@ function ttsrBox(rules: readonly NotificationRule[], expanded: boolean): NoticeB
 	const visible = expanded ? rules : rules.slice(0, MAX_COLLAPSED_RULES);
 	const body: string[] = [];
 	let elided = false;
-	for (const rule of visible) {
+	each(visible, rule => {
 		const desc = ruleDescription(rule);
 		let line = bold(rule.name);
 		if (desc) {
@@ -482,7 +483,7 @@ function ttsrBox(rules: readonly NotificationRule[], expanded: boolean): NoticeB
 			line += `: ${italic(newline === -1 ? desc : `${desc.slice(0, newline).trimEnd()}…`)}`;
 		}
 		body.push(line);
-	}
+	});
 	const hidden = rules.length - visible.length;
 	if (hidden > 0) body.push(italic(`… +${hidden} more${expandHint}`));
 	else if (elided) body.push(italic(expandHint));

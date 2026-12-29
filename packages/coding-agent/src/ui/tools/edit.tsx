@@ -52,6 +52,7 @@ import {
 	statsMeta,
 } from "./file-common";
 import { registerToolPresenter } from "./registry";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface EditArgs {
 	readonly path?: unknown;
@@ -222,7 +223,7 @@ function hashlinePath(raw: string): string {
 function hashlineEntries(input: string): FileEntry[] {
 	const entries: FileEntry[] = [];
 	let current: FileEntry | undefined;
-	for (const raw of (input.startsWith("\uFEFF") ? input.slice(1) : input).split("\n")) {
+	each((input.startsWith("\uFEFF") ? input.slice(1) : input).split("\n"), raw => {
 		const line = raw.replace(/\r$/, "");
 		const trimmedEnd = line.trimEnd();
 		if (trimmedEnd.startsWith(HL_FILE_PREFIX)) {
@@ -234,16 +235,16 @@ function hashlineEntries(input: string): FileEntry[] {
 			if (path) {
 				current = { path };
 				entries.push(current);
-				continue;
+				return;
 			}
 		}
-		if (!current) continue;
+		if (!current) return;
 		const trimmed = line.trim();
 		if (trimmed === HL_REM_KEYWORD) current.op = "delete";
 		else if (trimmed.startsWith(`${HL_MOVE_KEYWORD} `))
 			current.rename = hashlinePath(trimmed.slice(HL_MOVE_KEYWORD.length + 1));
 		else if (LINE_OP_HEADER.test(trimmed)) current.hasLineEdits = true;
-	}
+	});
 	return entries;
 }
 
@@ -540,7 +541,7 @@ function callView(args: EditArgs, state: ToolViewState, defaultMode: EditMode | 
 	if (multi) {
 		let added = 0;
 		let removed = 0;
-		for (const preview of multi) {
+		each(multi, preview => {
 			const stats = preview.diff ? diffStats(preview.diff) : undefined;
 			added += stats?.added ?? 0;
 			removed += stats?.removed ?? 0;
@@ -560,7 +561,7 @@ function callView(args: EditArgs, state: ToolViewState, defaultMode: EditMode | 
 					)}
 				</FileSection>,
 			);
-		}
+		});
 		const files = multi.length >= facts.paths.length ? multi.map(preview => preview.path) : facts.paths;
 		head = editHead({ op: facts.op, files, added, removed });
 	} else {

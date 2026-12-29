@@ -13,6 +13,7 @@ import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
 import { fileHref } from "./file-common";
 import { countText, FileRow, inlineErrorView } from "./search-common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The args lsp shows; models may send `null` for an unused optional arg. */
 export interface LspArgs {
@@ -73,18 +74,18 @@ function locationFiles(lines: readonly string[]): LspLocationFile[] {
 	const files = new Map<string, LspLocation[]>();
 	let current: { line: number; column: number; text: string } | undefined;
 	let list: LspLocation[] | undefined;
-	for (const raw of lines) {
+	each(lines, raw => {
 		const location = LOCATION.exec(raw);
 		if (location) {
 			current = { line: Number(location[2]), column: Number(location[3]), text: "" };
 			list = files.get(location[1]!);
 			if (!list) files.set(location[1]!, (list = []));
 			list.push(current);
-			continue;
+			return;
 		}
 		const context = CONTEXT.exec(raw);
 		if (context && current && Number(context[1]) === current.line) current.text = context[2]!;
-	}
+	});
 	return [...files].map(([path, locations]) => ({ path, locations }));
 }
 
@@ -170,15 +171,15 @@ function lspTerm(args: LspArgs | undefined, extra?: Partial<LspTerm>): LspTerm {
 
 function countSpans(counts: Readonly<Record<string, number>>): TspSpan[] {
 	const spans: TspSpan[] = [];
-	for (const severity of ["error", "warning", "info", "hint"]) {
+	each(["error", "warning", "info", "hint"], severity => {
 		const count = counts[severity] ?? 0;
-		if (count === 0) continue;
+		if (count === 0) return;
 		if (spans.length > 0) spans.push({ s: "dim", t: " · " });
 		spans.push({
 			s: SEVERITY_ICON[severity]!.tone,
 			t: countText(count, severity),
 		});
-	}
+	});
 	return spans;
 }
 
@@ -199,7 +200,7 @@ export const lspPresenter: ToolPresenter<LspArgs> = {
 		}
 		const lines = text.split("\n");
 		const diagnostics: LspDiagnostic[] = [];
-		for (const line of lines) {
+		each(lines, line => {
 			const match = DIAGNOSTIC.exec(line.trim());
 			if (match)
 				diagnostics.push({
@@ -207,13 +208,17 @@ export const lspPresenter: ToolPresenter<LspArgs> = {
 					severity: match[2]!.toLowerCase(),
 					message: match[3]!,
 				});
-		}
+		});
 		if (diagnostics.length > 0) {
 			const counts: Record<string, number> = {};
-			for (const diagnostic of diagnostics) counts[diagnostic.severity] = (counts[diagnostic.severity] ?? 0) + 1;
+			each(diagnostics, diagnostic => {
+				counts[diagnostic.severity] = (counts[diagnostic.severity] ?? 0) + 1;
+			});
 			const tone: TspTone | undefined = counts.error ? "error" : counts.warning ? "warning" : undefined;
-			const facts = [];
-			for (const span of countSpans(counts)) if (span.s !== "dim") facts.push(span.t);
+			const facts: string[] = [];
+			each(countSpans(counts), span => {
+				if (span.s !== "dim") facts.push(span.t);
+			});
 			return {
 				head: lspHead(args, [countSpans(counts)]),
 				...(tone ? { tone } : {}),

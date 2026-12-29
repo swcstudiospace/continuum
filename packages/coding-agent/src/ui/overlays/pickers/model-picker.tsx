@@ -59,6 +59,8 @@ import { ModelBrowserState } from "./model-browser-state";
 import { pickerAction } from "./select-sheet";
 import { formatKeyHint } from "../../keys/hints";
 import { bindingGlyph, keyGlyph, selectNavGlyphs } from "../../styles/panels/common";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Catalog access the switcher needs: the browser's reads plus a refresh when stale. */
 export interface ModelPickerRegistry extends ModelBrowserRegistry {
@@ -197,13 +199,17 @@ export async function prewarmModelPicker(prewarm: ModelPickerPrewarm): Promise<v
  * `work` in a fresh turn (the phase before it may have filled the current one),
  * stopping at its next pause once `signal` aborts.
  */
-function* untilAborted(work: SlicedWork, signal: AbortSignal | undefined): SlicedWork {
-	yield END_SLICE;
-	while (!signal?.aborted) {
+function untilAborted(work: SlicedWork, signal: AbortSignal | undefined): SlicedWork {
+	let paused = false;
+	return generate<typeof END_SLICE | void>(() => {
+		if (!paused) {
+			paused = true;
+			return emit(END_SLICE);
+		}
+		if (signal?.aborted) return end();
 		const step = work.next();
-		if (step.done) return;
-		yield step.value;
-	}
+		return step.done ? end() : emit(step.value);
+	});
 }
 
 export function ModelPicker(props: ModelPickerProps): JSXNode {
@@ -231,14 +237,14 @@ export function ModelPicker(props: ModelPickerProps): JSXNode {
 	const isLiteral = (selector: string): boolean => {
 		if (!selectors) {
 			selectors = new Set();
-			for (const item of modelItems.peek()) {
-				selectors.add(item.id.toLowerCase());
-				selectors.add(item.selector.toLowerCase());
-			}
-			for (const model of registry.getAll()) {
-				selectors.add(model.id.toLowerCase());
-				selectors.add(formatModelString(model).toLowerCase());
-			}
+			each(modelItems.peek(), item => {
+				selectors!.add(item.id.toLowerCase());
+				selectors!.add(item.selector.toLowerCase());
+			});
+			each(registry.getAll(), model => {
+				selectors!.add(model.id.toLowerCase());
+				selectors!.add(formatModelString(model).toLowerCase());
+			});
 		}
 		return selectors.has(selector.toLowerCase());
 	};
@@ -309,7 +315,9 @@ export function ModelPicker(props: ModelPickerProps): JSXNode {
 	/** One scope per provider with models, alphabetical. */
 	const scopes = (): TspPickerScope[] => {
 		const counts = new Map<string, number>();
-		for (const item of modelItems()) counts.set(item.provider, (counts.get(item.provider) ?? 0) + 1);
+		each(modelItems(), item => {
+			counts.set(item.provider, (counts.get(item.provider) ?? 0) + 1);
+		});
 		return [...counts.keys()]
 			.sort((a, b) => a.localeCompare(b))
 			.map(provider => ({

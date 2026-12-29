@@ -5,6 +5,7 @@ import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
 import { LRUCache } from "@oh-my-pi/pi-utils/lru";
 import { formatThinkingForDisplay, hasDisplayableThinking } from "../../session/transcript/thinking-display";
 import type { AssistantView } from "../types";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const STREAMING_REVEAL_FRAME_MS = 1000 / 30;
 export const MIN_STEP = 3;
@@ -39,12 +40,12 @@ function segmentFrom(text: string, start: number, clusters: number): { end: numb
 	let count = 0;
 	let lastStart = start;
 	let end = start;
-	for (const seg of segmentGraphemes(start === 0 ? text : text.slice(start))) {
+	first(segmentGraphemes(start === 0 ? text : text.slice(start)), seg => {
 		count += 1;
 		lastStart = start + seg.index;
 		end = lastStart + seg.segment.length;
-		if (count >= clusters) break;
-	}
+		if (count >= clusters) return BREAK;
+	});
 	return { end, lastStart, count };
 }
 
@@ -108,9 +109,20 @@ export function visibleUnits(
 	countOf: GraphemeCounter = (_index, text) => countGraphemes(text),
 ): number {
 	let total = 0;
-	for (let i = 0; i < message.content.length; i++) {
-		const text = revealedText(message.content[i]!, hideThinking, proseOnly);
-		if (text !== undefined) total += countOf(i, text);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < message.content.length)) return BREAK;
+			const text = revealedText(message.content[i]!, hideThinking, proseOnly);
+			if (text !== undefined) total += countOf(i, text);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return total;
 }
@@ -145,10 +157,13 @@ type SnappedBlock = { block: AssistantContentBlock; fields: [string, unknown][] 
  *  a field-identity check, so those snaps compare by value only). */
 function snapBlockFields(content: AssistantMessage["content"]): SnappedBlock[] | undefined {
 	const snapped: SnappedBlock[] = [];
-	for (const block of content) {
-		const fields = Object.entries(block);
-		if (fields.some(([, value]) => typeof value === "object" && value !== null)) return undefined;
-		snapped.push({ block, fields });
+	{
+		const walked = first(content, (block): Returned<SnappedBlock[] | undefined> | undefined => {
+			const fields = Object.entries(block);
+			if (fields.some(([, value]) => typeof value === "object" && value !== null)) return returning(undefined);
+			snapped.push({ block, fields });
+		});
+		if (walked) return walked.value;
 	}
 	return snapped;
 }

@@ -19,6 +19,7 @@ import type { AsyncResultDetails } from "../../ui/transcript/messages/async-card
 import { resolveToCwd, splitPathAndSelPreferringLiteralSync } from "../../tools/path-utils";
 import type { TodoStatus } from "../../tools/details/todo";
 import { canonicalizeMessage } from "../../session/transcript/thinking-display";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface MessageProgress {
 	textEmitted: boolean;
@@ -440,7 +441,7 @@ export function buildUserMessageChunks(
 	if (typeof content === "string") {
 		if (content.length > 0) blocks.push({ type: "text", text: content });
 	} else if (Array.isArray(content)) {
-		for (const item of content) {
+		each(content, item => {
 			const type = getContentType(item);
 			if (type === "text") {
 				const text = extractStringProperty<TextLikeContent>(item, "text");
@@ -451,7 +452,7 @@ export function buildUserMessageChunks(
 				if (data && mimeType)
 					blocks.push({ type: "image", data: resolveImageData?.(data, mimeType) ?? data, mimeType });
 			}
-		}
+		});
 	}
 	const messageId = crypto.randomUUID();
 	return blocks.map(block =>
@@ -511,26 +512,26 @@ function extractTodoPhases(result: unknown): unknown {
 
 function extractTodoEntries(phases: unknown[]): Array<{ content: string; status: TodoStatus }> {
 	const entries: Array<{ content: string; status: TodoStatus }> = [];
-	for (const phase of phases) {
+	each(phases, phase => {
 		if (typeof phase !== "object" || phase === null || !("tasks" in phase)) {
-			continue;
+			return;
 		}
 		const tasks = (phase as { tasks?: unknown }).tasks;
 		if (!Array.isArray(tasks)) {
-			continue;
+			return;
 		}
-		for (const task of tasks) {
+		each(tasks, task => {
 			if (typeof task !== "object" || task === null || !("content" in task)) {
-				continue;
+				return;
 			}
 			const content = (task as { content?: unknown }).content;
 			if (typeof content !== "string" || content.length === 0) {
-				continue;
+				return;
 			}
 			const status = (task as { status?: TodoStatus }).status;
 			entries.push({ content, status: isTodoStatus(status) ? status : "pending" });
-		}
-	}
+		});
+	});
 	return entries;
 }
 
@@ -622,18 +623,18 @@ function buildEvalStartText(args: unknown): string | undefined {
 		return undefined;
 	}
 	const lines: string[] = [];
-	for (const cell of cells) {
+	each(cells, cell => {
 		if (typeof cell !== "object" || cell === null || Array.isArray(cell)) {
-			continue;
+			return;
 		}
 		const language = extractStringProperty<EvalCellLike>(cell, "language") ?? "?";
 		const title = extractStringProperty<EvalCellLike>(cell, "title");
 		const code = extractStringProperty<EvalCellLike>(cell, "code");
 		if (!code) {
-			continue;
+			return;
 		}
 		lines.push(title ? `[${language}] ${title}` : `[${language}]`, code);
-	}
+	});
 	return lines.length > 0 ? limitText(lines.join("\n")) : undefined;
 }
 
@@ -642,16 +643,16 @@ function mergeToolUpdateContent(startContent: ToolCallContent[], resultContent: 
 		return resultContent;
 	}
 	const merged = [...startContent];
-	for (const item of resultContent) {
+	each(resultContent, item => {
 		if (
 			item.type === "content" &&
 			item.content.type === "text" &&
 			hasEquivalentTextContent(merged, item.content.text)
 		) {
-			continue;
+			return;
 		}
 		merged.push(item);
-	}
+	});
 	return merged;
 }
 
@@ -770,7 +771,9 @@ function extractToolLocationsFromResult(result: unknown, cwd?: string): ToolCall
 	const direct = extractToolLocations(details, cwd);
 	const detailsLine = "firstChangedLine" in details ? details.firstChangedLine : undefined;
 	if (typeof detailsLine === "number" && detailsLine > 0) {
-		for (const location of direct) location.line = detailsLine;
+		each(direct, location => {
+			location.line = detailsLine;
+		});
 	}
 	const resolvedFile = existingFileLocationPath(
 		extractStringProperty<ResolvedPathContainer>(details, "resolvedPath"),
@@ -785,21 +788,21 @@ function extractToolLocationsFromResult(result: unknown, cwd?: string): ToolCall
 	}
 	const seen = new Set(direct.map(loc => loc.path));
 	const locations = [...direct];
-	for (const entry of perFile) {
+	each(perFile, entry => {
 		const raw = extractStringProperty<PathContainer>(entry, "path");
-		if (!raw) continue;
+		if (!raw) return;
 		const path = toAcpLocationPath(raw, cwd);
-		if (seen.has(path)) continue;
+		if (seen.has(path)) return;
 		seen.add(path);
 		if (typeof entry === "object" && entry !== null && "firstChangedLine" in entry) {
 			const entryLine = entry.firstChangedLine;
 			if (typeof entryLine === "number" && entryLine > 0) {
 				locations.push({ path, line: entryLine });
-				continue;
+				return;
 			}
 		}
 		locations.push({ path });
-	}
+	});
 	return locations;
 }
 
@@ -811,10 +814,10 @@ function extractDiffToolCallContent(result: unknown): ToolCallContent[] {
 	const blocks: ToolCallContent[] = [];
 	const perFile = (details as { perFileResults?: unknown }).perFileResults;
 	const entries: unknown[] = Array.isArray(perFile) ? perFile : [details];
-	for (const entry of entries) {
+	each(entries, entry => {
 		const block = buildDiffContent(entry);
 		if (block) blocks.push(block);
-	}
+	});
 	return blocks;
 }
 
@@ -878,12 +881,12 @@ function extractStructuredToolCallContent(value: unknown, options: AcpEventMappe
 	}
 
 	const content: ToolCallContent[] = [];
-	for (const block of blocks) {
+	each(blocks, block => {
 		const toolCallContent = toToolCallContent(block, options);
 		if (toolCallContent) {
 			content.push(toolCallContent);
 		}
-	}
+	});
 	return content;
 }
 
@@ -1000,15 +1003,15 @@ function extractDetailsImageToolCallContent(
 	}
 	const seen = new Set(existing.map(imageContentKey).filter((key): key is string => key !== undefined));
 	const content: ToolCallContent[] = [];
-	for (const image of images) {
+	each(images, image => {
 		const toolCallContent = binaryToolCallContent("image", image, options);
 		const key = imageContentKey(toolCallContent);
 		if (!toolCallContent || !key || seen.has(key)) {
-			continue;
+			return;
 		}
 		seen.add(key);
 		content.push(toolCallContent);
-	}
+	});
 	return content;
 }
 

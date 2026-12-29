@@ -22,6 +22,7 @@ import type { OutputMeta } from "../../tools/output-meta-format";
 import { toPathList } from "../../utils/render-utils";
 import { registerToolPresenter } from "./registry";
 import { countText, inlineErrorView, spansText, StatsFoot } from "./search-common";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The args grep shows. */
 export interface GrepArgs {
@@ -90,7 +91,9 @@ function grepHead(args: GrepArgs | undefined, meta?: readonly (TspText | undefin
 	const pattern = args?.pattern;
 	const facts: TspText[] = [];
 	if (meta) {
-		for (const fact of meta) if (fact !== undefined) facts.push(fact);
+		each(meta, fact => {
+			if (fact !== undefined) facts.push(fact);
+		});
 	} else if (args) {
 		const paths = argPaths(args);
 		if (paths.length > 0) facts.push(`in ${paths.join(", ")}`);
@@ -131,23 +134,46 @@ export function parseGrepOutput(text: string): GrepGroup[] {
 	const rows = classifyGroupedLines(lines);
 	const groups: GrepGroup[] = [];
 	let current: GrepGroup | undefined;
-	for (let i = 0; i < lines.length; i++) {
-		const kind = rows[i]!.kind;
-		if (kind !== "content") {
-			current = undefined;
-			if (kind === "file") {
-				current = { path: rows[i]!.path, lines: [] };
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const kind = rows[i]!.kind;
+			if (kind !== "content") {
+				current = undefined;
+				if (kind === "file") {
+					current = { path: rows[i]!.path, lines: [] };
+					groups.push(current);
+				}
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			const row = ROW.exec(lines[i]!);
+			if (!row) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			if (!current) {
+				current = { lines: [] };
 				groups.push(current);
 			}
-			continue;
-		}
-		const row = ROW.exec(lines[i]!);
-		if (!row) continue;
-		if (!current) {
-			current = { lines: [] };
-			groups.push(current);
-		}
-		current.lines.push({ prefix: row[1]!, match: row[2] === "*", line: Number(row[3]), text: row[4]! });
+			current.lines.push({ prefix: row[1]!, match: row[2] === "*", line: Number(row[3]), text: row[4]! });
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return groups.filter(group => group.lines.length > 0);
 }

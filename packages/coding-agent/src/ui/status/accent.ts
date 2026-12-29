@@ -14,19 +14,31 @@
 import { oklchCusp, relativeLuminance } from "@oh-my-pi/pi-utils";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { accentAtHue, DARK_MAX_LIGHTNESS, isHueClear, majorThemeHues } from "../theme/accent-hue";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type Arc = readonly (readonly [number, number])[];
 
 const DARK_ARC: Arc = (() => {
 	const arc: [number, number][] = [];
 	let start = -1;
-	for (let hue = 0; hue <= 360; hue++) {
-		const usable = hue < 360 && oklchCusp(hue).l <= DARK_MAX_LIGHTNESS;
-		if (usable && start < 0) start = hue;
-		else if (!usable && start >= 0) {
-			arc.push([start, hue - 1]);
-			start = -1;
-		}
+	{
+		let cursor = 0;
+		const spin = (hue: number, budget: number): Break | undefined => {
+			if (!(hue <= 360)) return BREAK;
+			const usable = hue < 360 && oklchCusp(hue).l <= DARK_MAX_LIGHTNESS;
+			if (usable && start < 0) start = hue;
+			else if (!usable && start >= 0) {
+				arc.push([start, hue - 1]);
+				start = -1;
+			}
+
+			if (budget === 0) {
+				cursor = hue + 1;
+				return;
+			}
+			return spin(hue + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return arc;
 })();
@@ -34,22 +46,39 @@ const LIGHT_ARC: Arc = [[195, 330]];
 
 function arcSize(arc: Arc): number {
 	let size = 0;
-	for (const [from, to] of arc) size += to - from + 1;
+	each(arc, ([from, to]) => {
+		size += to - from + 1;
+	});
 	return size;
 }
 
 function arcHue(arc: Arc, position: number): number {
 	let rest = position;
-	for (const [from, to] of arc) {
-		if (rest <= to - from) return from + rest;
-		rest -= to - from + 1;
+	{
+		const walked = first(arc, ([from, to]): Returned<number> | undefined => {
+			if (rest <= to - from) return returning(from + rest);
+			rest -= to - from + 1;
+		});
+		if (walked) return walked.value;
 	}
 	return arc[arc.length - 1]?.[1] ?? 0;
 }
 
 function titleHash(title: string): number {
 	let hash = 5381;
-	for (let i = 0; i < title.length; i++) hash = (((hash << 5) + hash) ^ title.charCodeAt(i)) >>> 0;
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < title.length)) return BREAK;
+			hash = (((hash << 5) + hash) ^ title.charCodeAt(i)) >>> 0;
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
+	}
 	return hash;
 }
 
@@ -58,9 +87,23 @@ function clearHue(arc: Arc, position: number, taken: readonly number[]): number 
 	const size = arcSize(arc);
 	const at = (p: number) => arcHue(arc, Math.max(0, Math.min(size - 1, p)));
 	if (isHueClear(at(position), taken)) return at(position);
-	for (let step = 1; step < size; step++) {
-		if (isHueClear(at(position + step), taken)) return at(position + step);
-		if (isHueClear(at(position - step), taken)) return at(position - step);
+	{
+		let cursor3 = 1;
+		const spin3 = (step: number, budget3: number): Returned<number> | Break | undefined => {
+			if (!(step < size)) return BREAK;
+			if (isHueClear(at(position + step), taken)) return returning(at(position + step));
+			if (isHueClear(at(position - step), taken)) return returning(at(position - step));
+
+			if (budget3 === 0) {
+				cursor3 = step + 1;
+				return;
+			}
+			return spin3(step + 1, budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(cursor3, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return at(position);
 }

@@ -1,6 +1,7 @@
 import type { AgentMetricsSummary, AgentRecordLike } from "../../../registry/agent-hub-types";
 import type { ObservableSession } from "../../../task/session-observer-registry";
 import { type AiuTotals, addCallAiu, callAiu } from "../../../session/aiu-billing";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type AgentMetrics = AgentMetricsSummary;
 
@@ -152,9 +153,9 @@ function readMessagesAiu(session: NonNullable<AgentRecordLike["session"]>): AiuT
 	const messages = session.agent?.state?.messages;
 	if (!Array.isArray(messages)) return undefined;
 	const totals: AiuTotals = { nano: 0, unknownCalls: 0 };
-	for (const message of messages) {
+	each(messages, message => {
 		if (message.role === "assistant") addCallAiu(totals, callAiu(message));
-	}
+	});
 	return totals;
 }
 
@@ -187,13 +188,13 @@ function readSessionMetrics(
 		let requests = 0;
 		let tools = 0;
 		let cost = 0;
-		for (const message of messages) {
-			if (message.role !== "assistant") continue;
+		each(messages, message => {
+			if (message.role !== "assistant") return;
 			requests++;
 			tokens += message.usage.input + message.usage.output + message.usage.cacheWrite;
 			tools += message.content.filter(content => content.type === "toolCall").length;
 			cost += message.usage.cost.total;
-		}
+		});
 		return {
 			tokens,
 			requests,
@@ -268,7 +269,7 @@ export function aggregateCost<TRecord extends AgentRecordLike>(args: {
 }): AgentTreeSpend {
 	const total: AgentTreeSpend = { cost: 0, aiu: { nano: 0, unknownCalls: 0 } };
 	const countedSessions = new Set<NonNullable<AgentRecordLike["session"]>>();
-	for (const ref of args.rows) {
+	each(args.rows, ref => {
 		const observed = args.observedById.get(ref.id);
 		const session = hubFallbackStatsSession(ref, observed);
 		let cached = session ? args.sessionCosts.get(session) : undefined;
@@ -290,14 +291,14 @@ export function aggregateCost<TRecord extends AgentRecordLike>(args: {
 		const cost = projectRowMetrics(ref, observed, live, retained, session !== undefined)?.cost;
 		// Same precedence as cost: the live session, then the park-time snapshot, then the retained read.
 		const aiu = live?.aiu ?? ref.history?.directAiu ?? retained?.aiu;
-		if ((cost === undefined && aiu === undefined) || (session && countedSessions.has(session))) continue;
+		if ((cost === undefined && aiu === undefined) || (session && countedSessions.has(session))) return;
 		if (session) countedSessions.add(session);
 		total.cost += finiteMetric(cost);
 		if (aiu) {
 			total.aiu.nano += finiteMetric(aiu.nano);
 			total.aiu.unknownCalls += finiteMetric(aiu.unknownCalls);
 		}
-	}
+	});
 	return total;
 }
 
@@ -324,7 +325,7 @@ export function aggregateMetrics<TRecord extends AgentRecordLike>(args: {
 	};
 	let hasFallbackLiveSessions = false;
 	const countedFallbackSessions = new Set<NonNullable<AgentRecordLike["session"]>>();
-	for (const ref of args.rows) {
+	each(args.rows, ref => {
 		const observed = args.observedById.get(ref.id);
 		const fallbackSession = args.fallbackStatsSession(ref, observed);
 		if (fallbackSession) {
@@ -346,7 +347,7 @@ export function aggregateMetrics<TRecord extends AgentRecordLike>(args: {
 			if (cached.metrics) args.sessionMetrics.set(ref, cached);
 		}
 		const metrics = args.metricsFor(ref, observed);
-		if (!metrics || (fallbackSession && countedFallbackSessions.has(fallbackSession))) continue;
+		if (!metrics || (fallbackSession && countedFallbackSessions.has(fallbackSession))) return;
 		if (fallbackSession) countedFallbackSessions.add(fallbackSession);
 		total.reportedAgents++;
 		total.tokens += finiteMetric(metrics.tokens);
@@ -357,6 +358,6 @@ export function aggregateMetrics<TRecord extends AgentRecordLike>(args: {
 			total.durationMs += finiteMetric(metrics.durationMs);
 			total.activeDurationAgents++;
 		}
-	}
+	});
 	return { metrics: total, hasFallbackLiveSessions };
 }

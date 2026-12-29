@@ -8,6 +8,7 @@
  * index by the number of entries it adds.
  */
 import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Entries the viewer shows at first, and per load-older step, before reading older history. */
 export const LOG_CHUNK = 50;
@@ -194,19 +195,34 @@ export class LogEntries {
 		const out: number[] = [];
 		const low = Math.min(this.#anchor, this.#cursor);
 		const high = Math.max(this.#anchor, this.#cursor);
-		for (let stop = low; stop <= high; stop++) {
-			const row = this.#rows[this.#stops[stop]!];
-			if (row?.kind === "log") out.push(row.logIndex);
+		{
+			let cursor2 = low;
+			const spin = (stop: number, budget: number): Break | undefined => {
+				if (!(stop <= high)) return BREAK;
+				const row = this.#rows[this.#stops[stop]!];
+				if (row?.kind === "log") out.push(row.logIndex);
+
+				if (budget === 0) {
+					cursor2 = stop + 1;
+					return;
+				}
+				return spin(stop + 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
 		}
 		return out;
 	}
 
 	expandSelected(): void {
-		for (const index of this.selected()) this.#expanded.add(index);
+		each(this.selected(), index => {
+			this.#expanded.add(index);
+		});
 	}
 
 	collapseSelected(): void {
-		for (const index of this.selected()) this.#expanded.delete(index);
+		each(this.selected(), index => {
+			this.#expanded.delete(index);
+		});
 	}
 
 	/** Select every shown entry. */
@@ -248,7 +264,19 @@ export class LogEntries {
 		const added = parsed.length > room ? parsed.slice(parsed.length - room) : parsed;
 		if (added.length === 0) return 0;
 		const offset = added.length;
-		for (let i = offset - 1; i >= 0; i--) this.#entries.push(added[i]!);
+		{
+			let cursor3 = offset - 1;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				this.#entries.push(added[i]!);
+				if (budget2 === 0) {
+					cursor3 = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor3, 64));
+		}
 		this.#start += offset;
 		this.#expanded = new Set([...this.#expanded].map(index => index + offset));
 		this.#rebuild(
@@ -270,15 +298,26 @@ export class LogEntries {
 	#rebuild(cursor: CursorToken = this.#cursorToken(), anchor = this.#anchorLogIndex()): void {
 		const query = this.#query.toLowerCase();
 		const visible: number[] = [];
-		for (let i = this.#start; i < this.#entries.length; i++) {
-			if (this.#matches(this.#entryAt(i)!, query)) visible.push(i);
+		{
+			let cursor4 = this.#start;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < this.#entries.length)) return BREAK;
+				if (this.#matches(this.#entryAt(i)!, query)) visible.push(i);
+
+				if (budget3 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor4, 64));
 		}
 		this.#visible = visible;
 		const rows: LogRow[] = [];
 		if (this.#hasOlder(query)) rows.push({ kind: "load-older" });
 		let olderSeen = false;
 		let boundary = false;
-		for (const logIndex of visible) {
+		each(visible, logIndex => {
 			const at = this.#entryAt(logIndex)!.timestampMs;
 			if (at !== undefined) {
 				if (at < this.#options.processStartMs) olderSeen = true;
@@ -288,7 +327,7 @@ export class LogEntries {
 				}
 			}
 			rows.push({ kind: "log", logIndex });
-		}
+		});
 		this.#rows = rows;
 		this.#stops = rows.flatMap((row, index) => (row.kind === "warning" ? [] : [index]));
 		if (this.#stops.length === 0) {
@@ -322,7 +361,22 @@ export class LogEntries {
 
 	#hasOlder(query: string): boolean {
 		if (this.#hasExternalOlder()) return true;
-		for (let i = 0; i < this.#start; i++) if (this.#matches(this.#entryAt(i)!, query)) return true;
+		{
+			let cursor5 = 0;
+			const spin4 = (i: number, budget4: number): Returned<boolean> | Break | undefined => {
+				if (!(i < this.#start)) return BREAK;
+				if (this.#matches(this.#entryAt(i)!, query)) return returning(true);
+				if (budget4 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			};
+			{
+				const walked = unfold(() => spin4(cursor5, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
+		}
 		return false;
 	}
 

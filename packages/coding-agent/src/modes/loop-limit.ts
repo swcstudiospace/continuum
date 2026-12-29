@@ -1,5 +1,6 @@
 import { readShellWord } from "../tools/shell-tokenize";
 import type { LoopConditionConfig, LoopLimitRuntime } from "./view-model/status-line/loop";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type LoopLimitConfig =
 	| {
@@ -119,23 +120,36 @@ function takeLoopCondition(input: string): { condition?: LoopConditionConfig; re
 	let rest = input.trim();
 	let condition: LoopConditionConfig | undefined;
 
-	while (rest.startsWith("--")) {
-		const name = /^(--[a-z][a-z-]*)(?=[\s=]|$)/.exec(rest)?.[1];
-		const until = name === undefined ? undefined : CONDITION_FLAGS[name];
-		if (name === undefined || until === undefined) {
-			return `Unknown /loop flag ${name ?? rest.split(/\s+/, 1)[0]}. ${LOOP_USAGE}`;
-		}
-		if (condition) return "Use only one of --while or --until.";
+	{
+		const spin = (
+			budget: number,
+		): Returned<{ condition?: LoopConditionConfig; rest: string } | string> | Break | undefined => {
+			if (!rest.startsWith("--")) return BREAK;
+			const name = /^(--[a-z][a-z-]*)(?=[\s=]|$)/.exec(rest)?.[1];
+			const until = name === undefined ? undefined : CONDITION_FLAGS[name];
+			if (name === undefined || until === undefined) {
+				return returning(`Unknown /loop flag ${name ?? rest.split(/\s+/, 1)[0]}. ${LOOP_USAGE}`);
+			}
+			if (condition) return returning("Use only one of --while or --until.");
 
-		const afterName = rest.slice(name.length);
-		const valueText = afterName.startsWith("=") ? afterName.slice(1) : afterName;
-		const value = readShellWord(valueText);
-		if (value === "unterminated") return `${name} has an unterminated quote.`;
-		if (value === undefined || !value.value.trim() || valueText.trim().startsWith("-")) {
-			return `${name} needs a shell command. Quote it when it contains spaces: /loop ${name} 'bun test'.`;
+			const afterName = rest.slice(name.length);
+			const valueText = afterName.startsWith("=") ? afterName.slice(1) : afterName;
+			const value = readShellWord(valueText);
+			if (value === "unterminated") return returning(`${name} has an unterminated quote.`);
+			if (value === undefined || !value.value.trim() || valueText.trim().startsWith("-")) {
+				return returning(
+					`${name} needs a shell command. Quote it when it contains spaces: /loop ${name} 'bun test'.`,
+				);
+			}
+			condition = { command: value.value.trim(), until };
+			rest = value.rest;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		condition = { command: value.value.trim(), until };
-		rest = value.rest;
 	}
 
 	return { condition, rest };
@@ -168,18 +182,21 @@ function parseCompoundDuration(token: string): LoopLimitConfig | string | undefi
 	const segments = token.match(/\d+[a-z]+/g);
 	if (!segments) return undefined;
 	let totalMs = 0;
-	for (const segment of segments) {
-		const match = /^(\d+)([a-z]+)$/.exec(segment);
-		if (!match) return LOOP_USAGE;
-		const unitMs = TIME_UNITS_MS.get(match[2]);
-		if (unitMs === undefined) {
-			return "Loop duration unit must be seconds, minutes, or hours.";
-		}
-		const amount = Number(match[1]);
-		if (!Number.isSafeInteger(amount) || amount <= 0) {
-			return "Loop duration must be positive.";
-		}
-		totalMs += amount * unitMs;
+	{
+		const walked1 = first(segments, (segment): Returned<LoopLimitConfig | string | undefined> | undefined => {
+			const match = /^(\d+)([a-z]+)$/.exec(segment);
+			if (!match) return returning(LOOP_USAGE);
+			const unitMs = TIME_UNITS_MS.get(match[2]);
+			if (unitMs === undefined) {
+				return returning("Loop duration unit must be seconds, minutes, or hours.");
+			}
+			const amount = Number(match[1]);
+			if (!Number.isSafeInteger(amount) || amount <= 0) {
+				return returning("Loop duration must be positive.");
+			}
+			totalMs += amount * unitMs;
+		});
+		if (walked1) return walked1.value;
 	}
 	if (totalMs <= 0) return "Loop duration must be positive.";
 	return { kind: "duration", durationMs: totalMs };

@@ -193,6 +193,7 @@ import { cfgTaskAgentModelOverrides } from "../../task/settings";
 import { previewTheme } from "../../ui/theme/service";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { listThemes } from "@oh-my-pi/pi-tui/theme/loader";
+import { type Break, BREAK, each, eachAsync, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** First-use boundary for the provider auth catalog. */
 async function loadProviderAuthUi() {
@@ -236,18 +237,35 @@ function indexBranches(roots: readonly SessionTreeNode[]): BranchIndex {
 	const byId = new Map<string, SessionTreeNode>();
 	const order: SessionTreeNode[] = [];
 	const stack = [...roots];
-	while (stack.length > 0) {
-		const node = stack.pop()!;
-		byId.set(node.entry.id, node);
-		order.push(node);
-		stack.push(...node.children);
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const node = stack.pop()!;
+			byId.set(node.entry.id, node);
+			order.push(node);
+			stack.push(...node.children);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	// Children before parents. A usage record journaled after the turn that goes on is a newer child, yet no
 	// continuation.
 	const carries = new Set<SessionTreeNode>();
-	for (let index = order.length - 1; index >= 0; index--) {
-		const node = order[index]!;
-		if (isTranscriptEntry(node.entry) || node.children.some(child => carries.has(child))) carries.add(node);
+	{
+		let cursor2 = order.length - 1;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const node = order[index]!;
+			if (isTranscriptEntry(node.entry) || node.children.some(child => carries.has(child))) carries.add(node);
+
+			if (budget2 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin2(index - 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return { roots, byId, carries };
 }
@@ -260,13 +278,21 @@ function indexBranches(roots: readonly SessionTreeNode[]): BranchIndex {
 function forkSiblings(index: BranchIndex, entryId: string): SessionTreeNode[] {
 	const siblings: SessionTreeNode[] = [];
 	let node = index.byId.get(entryId);
-	while (node) {
-		const parentId = node.entry.parentId;
-		const parent = parentId === null ? undefined : index.byId.get(parentId);
-		const level = parentId === null ? index.roots : (parent?.children ?? []);
-		for (const child of level) if (child !== node && index.carries.has(child)) siblings.push(child);
-		if (!parent || isTranscriptEntry(parent.entry)) break;
-		node = parent;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!node) return BREAK;
+			const parentId = node.entry.parentId;
+			const parent = parentId === null ? undefined : index.byId.get(parentId);
+			const level = parentId === null ? index.roots : (parent?.children ?? []);
+			each(level, child => {
+				if (child !== node && index.carries.has(child)) siblings.push(child);
+			});
+			if (!parent || isTranscriptEntry(parent.entry)) return BREAK;
+			node = parent;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return siblings;
 }
@@ -280,9 +306,15 @@ function siblingBranchPaths(index: BranchIndex, entryId: string): BranchVariantP
 	return forkSiblings(index, entryId).map(sibling => {
 		const entries: TranscriptEntry[] = [];
 		let node: SessionTreeNode | undefined = sibling;
-		while (node) {
-			if (isTranscriptEntry(node.entry)) entries.push(node.entry);
-			node = node.children.findLast(child => index.carries.has(child));
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!node) return BREAK;
+				if (isTranscriptEntry(node.entry)) entries.push(node.entry);
+				node = node.children.findLast(child => index.carries.has(child));
+
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		return { rootId: sibling.entry.id, entries };
 	});
@@ -291,9 +323,19 @@ function siblingBranchPaths(index: BranchIndex, entryId: string): BranchVariantP
 function treeSize(roots: readonly SessionTreeNode[]): number {
 	let size = 0;
 	const pending = [...roots];
-	for (let node = pending.pop(); node; node = pending.pop()) {
-		size++;
-		for (const child of node.children) pending.push(child);
+	{
+		let node = pending.pop();
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!node) return BREAK;
+			size++;
+			each(node.children, child => {
+				pending.push(child);
+			});
+
+			node = pending.pop();
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return size;
 }
@@ -907,9 +949,9 @@ export class SelectorController {
 		const options: SubmenuOption[] = [
 			{ value: NATIVE_TODO_BACKEND, label: "Native", description: "Keep the todo list in the session only" },
 		];
-		for (const [id, { definition }] of this.ctx.session.extensionRunner?.getTodoBackends() ?? []) {
+		each(this.ctx.session.extensionRunner?.getTodoBackends() ?? [], ([id, { definition }]) => {
 			options.push({ value: id, label: definition.label ?? id, description: definition.description });
-		}
+		});
 		return options;
 	}
 
@@ -1641,12 +1683,12 @@ export class SelectorController {
 			plugin: { name: string; version?: string; description?: string };
 			marketplace: string;
 		}> = [];
-		for (const mkt of marketplaces) {
+		await eachAsync(marketplaces, async mkt => {
 			const plugins = await mgr.listAvailablePlugins(mkt.name);
-			for (const plugin of plugins) {
+			each(plugins, plugin => {
 				allPlugins.push({ plugin, marketplace: mkt.name });
-			}
-		}
+			});
+		});
 
 		this.#showInEditorArea(done =>
 			PluginSelector({
@@ -1839,27 +1881,30 @@ export class SelectorController {
 			let customInstructions: string | undefined;
 			if (!turn && !summarize && cfgBranchSummaryEnabled.get(settings)) {
 				done();
-				while (true) {
-					const choice = await this.ctx.showHookSelector(
-						"Summarize branch?",
-						["No summary", "Summarize", "Summarize with custom prompt"],
-						undefined,
-						{ kind: "user" },
-					);
-					if (choice === undefined) {
-						reopen?.();
-						return;
-					}
-					summarize = choice !== "No summary";
-					if (choice !== "Summarize with custom prompt") break;
-					customInstructions = await this.ctx.showHookEditor(
-						"Custom summarization instructions",
-						undefined,
-						undefined,
-						{ kind: "user" },
-					);
-					// Cancelling the custom prompt returns to the summary choice.
-					if (customInstructions !== undefined) break;
+				{
+					const walked = await unfoldAsync(async () => {
+						const choice = await this.ctx.showHookSelector(
+							"Summarize branch?",
+							["No summary", "Summarize", "Summarize with custom prompt"],
+							undefined,
+							{ kind: "user" },
+						);
+						if (choice === undefined) {
+							reopen?.();
+							return returning(undefined);
+						}
+						summarize = choice !== "No summary";
+						if (choice !== "Summarize with custom prompt") return BREAK;
+						customInstructions = await this.ctx.showHookEditor(
+							"Custom summarization instructions",
+							undefined,
+							undefined,
+							{ kind: "user" },
+						);
+						// Cancelling the custom prompt returns to the summary choice.
+						if (customInstructions !== undefined) return BREAK;
+					});
+					if (walked !== undefined && walked !== BREAK) return walked.value;
 				}
 			}
 
@@ -2140,9 +2185,15 @@ export class SelectorController {
 		// the first entry the rewind drops.
 		let firstDropped: SessionEntry | undefined;
 		let cursor = this.ctx.sessionManager.getEntry(leafId);
-		while (cursor && cursor.id !== targetId) {
-			firstDropped = cursor;
-			cursor = cursor.parentId ? this.ctx.sessionManager.getEntry(cursor.parentId) : undefined;
+		{
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(cursor && cursor.id !== targetId)) return BREAK;
+				firstDropped = cursor;
+				cursor = cursor.parentId ? this.ctx.sessionManager.getEntry(cursor.parentId) : undefined;
+
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
 		}
 		if (!cursor) return undefined;
 		const boundary = rewindsPastTarget ? target : firstDropped;
@@ -2772,12 +2823,12 @@ export class SelectorController {
 		let open = true;
 		const authSession = this.ctx.session;
 		const authStorage = authSession.modelRegistry.authStorage;
-		for (const provider of getOAuthProviders()) {
+		each(getOAuthProviders(), provider => {
 			const stored =
 				mode === "logout"
 					? authStorage.credentials.has(provider.id)
 					: authStorage.keys.source(provider.id) !== undefined;
-			if (!stored) continue;
+			if (!stored) return;
 			authState.set(new Map([...authState.peek(), [provider.id, "checking"]]));
 			void authSession.modelRegistry
 				.getApiKeyForProvider(provider.id, authSession.sessionId)
@@ -2788,7 +2839,7 @@ export class SelectorController {
 				.then(valid => {
 					if (open) authState.set(new Map([...authState.peek(), [provider.id, valid ? "valid" : "invalid"]]));
 				});
-		}
+		});
 		this.#showInEditorArea(done => {
 			const close = () => {
 				open = false;

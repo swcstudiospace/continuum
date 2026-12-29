@@ -2,6 +2,7 @@
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import type { Block, Hit, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { padTo } from "@oh-my-pi/pi-tui/text/width";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Painted children stacked top to bottom, hits and cursor in the stack's coordinates. */
 export interface StackedChildren {
@@ -19,13 +20,18 @@ export function stackChildren(node: UiNode, cx: PaintContext, padRows: boolean):
 	const hits: Hit[] = [];
 	let cursor: Block["cursor"];
 	const children = node.children();
-	for (const child of children) {
+	each(children, child => {
 		const block = cx.paint(child, cx.width, children.length === 1 ? cx.height : undefined);
 		const at = rows.length;
 		if (block.cursor) cursor = { row: block.cursor.row + at, col: block.cursor.col };
-		for (const hit of block.hits ?? []) hits.push({ ...hit, row: hit.row + at });
-		if (padRows) for (const row of block.rows) rows.push(padTo(row, cx.width));
+		each(block.hits ?? [], hit => {
+			hits.push({ ...hit, row: hit.row + at });
+		});
+		if (padRows)
+			each(block.rows, row => {
+				rows.push(padTo(row, cx.width));
+			});
 		else rows.push(...block.rows);
-	}
+	});
 	return { rows, hits, cursor };
 }

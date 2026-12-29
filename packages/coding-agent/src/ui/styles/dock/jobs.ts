@@ -15,6 +15,7 @@ import { formatDuration } from "@oh-my-pi/pi-utils";
 import { type JobLine, type JobLinesModel, jobLinesLayout } from "../../dock/jobs";
 import { termOf } from "../messages/fill";
 import { terminalPaddingX } from "../terminal-padding";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Narrowest tail worth showing after a name. */
 const MIN_TAIL = 8;
@@ -57,10 +58,10 @@ function paintJobs(node: UiNode, cx: PaintContext): Block {
 	const now = cx.now();
 	const rows: string[] = above === "none" ? [""] : [];
 	const hits: Hit[] = [];
-	for (const [index, line] of shown.entries()) {
+	each(shown.entries(), ([index, line]) => {
 		hits.push({ row: rows.length, col: 0, width: cx.width, height: 1, node, act: `jobs.open=${line.id}` });
 		rows.push(`${pad}${jobRow(theme, line, lead(index), content, now)}`);
-	}
+	});
 	if (more > 0) {
 		hits.push({ row: rows.length, col: 0, width: cx.width, height: 1, node, act: "jobs.open" });
 		rows.push(`${pad}${truncate(`${lead(rowCount - 1)}${theme.fg("dim", `+${more} more`)}`, content)}`);

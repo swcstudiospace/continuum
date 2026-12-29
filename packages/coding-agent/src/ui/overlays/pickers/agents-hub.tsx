@@ -52,6 +52,7 @@ import { closeAction, pickerKeys } from "./select-sheet";
 import { appFollowUpKeys, matchesAnyKey, matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { bindingGlyph } from "../../styles/panels/common";
 import { actionKeyId, cancelKbd, confirmKbd } from "../../keys/hints";
+import { BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One agent with its per-agent settings overrides resolved for display. */
 export interface HubAgent {
@@ -269,20 +270,23 @@ export function AgentsHub(props: AgentsHubProps): JSXNode {
 
 	const entries = (): AgentsSidebarEntry[] => {
 		const counts: Record<AgentSource, number> = { project: 0, user: 0, bundled: 0 };
-		for (const agent of allAgents) counts[agent.source]++;
+		each(allAgents, agent => {
+			counts[agent.source]++;
+		});
 		const out: AgentsSidebarEntry[] = [
 			{ id: "all", kind: "all", label: "All agents", annotation: String(allAgents.length) },
 		];
 		const sources = SOURCES.filter(source => counts[source] > 0);
 		if (sources.length > 0) {
 			out.push({ id: "sep:sources", kind: "separator", label: "" });
-			for (const source of sources)
+			each(sources, source => {
 				out.push({
 					id: `source:${source}`,
 					kind: "source",
 					label: SOURCE_LABEL[source],
 					annotation: String(counts[source]),
 				});
+			});
 		}
 		out.push({ id: "sep:actions", kind: "separator", label: "" }, { id: "new", kind: "new", label: "New agent" });
 		return out;
@@ -601,13 +605,23 @@ export function AgentsHub(props: AgentsHubProps): JSXNode {
 			0,
 			sidebar.findIndex(entry => entry.id === activeEntryId),
 		);
-		for (let step = 0; step < count; step++) {
-			index = (index + delta + count) % count;
-			const entry = sidebar[index]!;
-			if (entry.kind === "separator") continue;
-			if (entry.kind === "new") activeEntryId = entry.id;
-			else setScope(entry.id);
-			return;
+		{
+			let step = 0;
+			{
+				const walked = unfold(() => {
+					if (!(step < count)) return BREAK;
+					index = (index + delta + count) % count;
+					const entry = sidebar[index]!;
+					if (entry.kind === "separator") {
+						step++;
+						return;
+					}
+					if (entry.kind === "new") activeEntryId = entry.id;
+					else setScope(entry.id);
+					return returning(undefined);
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 	};
 
@@ -894,7 +908,9 @@ export function AgentsHub(props: AgentsHubProps): JSXNode {
 	const pickerProps = computed((): TspPickerProps => {
 		revision();
 		const counts: Record<AgentSource, number> = { project: 0, user: 0, bundled: 0 };
-		for (const agent of allAgents) counts[agent.source]++;
+		each(allAgents, agent => {
+			counts[agent.source]++;
+		});
 		const scopes: TspPickerScope[] = [
 			{ id: "all", label: "All agents", icon: "users", count: allAgents.length },
 			...SOURCES.map((source): TspPickerScope => ({

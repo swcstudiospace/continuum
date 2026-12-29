@@ -4,6 +4,7 @@ import { padTo, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { GitShortcutGroup } from "../../../apps/git/help";
 import { keyLabel } from "../../../keys/hints";
 import { termOf } from "../../panels/common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 defineRolePainter("col", "omp.app.git.help", (node, cx) => {
 	const theme = cx.theme;
@@ -16,14 +17,14 @@ defineRolePainter("col", "omp.app.git.help", (node, cx) => {
 	const limit = Math.max(1, cx.width - 1);
 	const fit = (text: string): string => ` ${truncate(text, limit, theme.symbols.ellipsis)}`;
 	const rows = [fit(theme.style("strong", "Keyboard shortcuts"))];
-	for (const group of groups) {
+	each(groups, group => {
 		rows.push("");
 		rows.push(fit(theme.fg("muted", group.head)));
-		for (const row of group.rows) {
+		each(group.rows, row => {
 			const keys = theme.fg("accent", row.keys);
 			rows.push(fit(`  ${padTo(keys, keyWidth)}${row.does}`));
-		}
-	}
+		});
+	});
 	rows.push("", fit(theme.fg("dim", `${keyLabel(theme, "escape")} close`)));
 	return { rows };
 });

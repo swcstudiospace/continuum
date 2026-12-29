@@ -141,6 +141,7 @@ import { holdText, SpaceHoldGesture, type SpaceHoldHandler } from "../../config/
 import { MAIN_AGENT_ID } from "../../registry/agent-hub-types";
 import type { CompactionMethod, PendingIdleCompactionReason } from "../../session/compaction/types";
 import { actionKbd, actionKey, formatTooltipKey } from "../keys/hints";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Action prefix of the viewing header's links: `focus:<agent id>` views that agent, the main
@@ -401,12 +402,25 @@ function projectionEdit(previous: string, text: string, before: number, after: n
 	}
 	let from = 0;
 	const max = Math.min(previous.length, text.length);
-	while (from < max && previous[from] === text[from]) from++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(from < max && previous[from] === text[from])) return BREAK;
+			from++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	let oldEnd = previous.length;
 	let newEnd = text.length;
-	while (oldEnd > from && newEnd > from && previous[oldEnd - 1] === text[newEnd - 1]) {
-		oldEnd--;
-		newEnd--;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(oldEnd > from && newEnd > from && previous[oldEnd - 1] === text[newEnd - 1])) return BREAK;
+			oldEnd--;
+			newEnd--;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return { from, to: oldEnd, insert: text.slice(from, newEnd) };
 }
@@ -614,7 +628,9 @@ export class Composer {
 		this.#autocomplete = options.autocomplete;
 		this.#imeSafeCursor = signal(options.imeSafeCursor === true);
 		this.#placeholder.set(options.placeholder);
-		for (const entry of options.history ?? []) this.addToHistory(entry);
+		each(options.history ?? [], entry => {
+			this.addToHistory(entry);
+		});
 		this.#vimOn = signal(options.vim === true);
 		const composer = this;
 		this.#vimLayer = new VimEditor({
@@ -780,13 +796,30 @@ export class Composer {
 			this.pendingImageLinks.splice(0, this.pendingImageLinks.length, ...snapshot.media.links);
 		}
 		if (!document.atoms.length) return { document, cursor };
-		for (let i = document.atoms.length - 1; i >= 0; i--) {
-			const atom = document.atoms[i]!;
-			const image = atom.image as LoadingDraftImage | undefined;
-			if (image?.[kAttachmentResult] !== false) continue;
-			const to = atom.to + (document.text[atom.to] === " " ? 1 : 0);
-			if (cursor > atom.from) cursor -= Math.min(cursor, to) - atom.from;
-			document = document.applyEdit(atom.from, to, "", atom.from).document;
+		{
+			let cursor2 = document.atoms.length - 1;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const atom = document.atoms[i]!;
+				const image = atom.image as LoadingDraftImage | undefined;
+				if (image?.[kAttachmentResult] !== false) {
+					if (budget3 === 0) {
+						cursor2 = i - 1;
+						return;
+					}
+					return spin3(i - 1, budget3 - 1);
+				}
+				const to = atom.to + (document.text[atom.to] === " " ? 1 : 0);
+				if (cursor > atom.from) cursor -= Math.min(cursor, to) - atom.from;
+				document = document.applyEdit(atom.from, to, "", atom.from).document;
+
+				if (budget3 === 0) {
+					cursor2 = i - 1;
+					return;
+				}
+				return spin3(i - 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
 		const sized = document.updateAtom(
 			({ data, image }) => {
@@ -799,14 +832,14 @@ export class Composer {
 			}),
 			this.#symbols,
 		);
-		for (const { data, image } of sized.document.atoms) {
-			if (!image || !isVisionAtom(data)) continue;
+		each(sized.document.atoms, ({ data, image }) => {
+			if (!image || !isVisionAtom(data)) return;
 			const at = data.n - 1;
 			if (this.pendingImages[at] !== image) {
 				this.pendingImages[at] = image;
 				this.pendingImageLinks[at] = data.link;
 			} else if (data.link) this.pendingImageLinks[at] ??= data.link;
-		}
+		});
 		const relabeled = sized.document.relabel(this.#symbols);
 		return { document: relabeled.document, cursor: relabeled.offset(sized.offset(cursor)) };
 	}
@@ -877,7 +910,14 @@ export class Composer {
 		const lines = this.#text().split("\n");
 		let line = 0;
 		let col = this.#cursor();
-		while (line < lines.length - 1 && col > lines[line]!.length) col -= lines[line++]!.length + 1;
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(line < lines.length - 1 && col > lines[line]!.length)) return BREAK;
+				col -= lines[line++]!.length + 1;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
+		}
 		return { lines, line, col, before: lines[line]!.slice(0, col) };
 	}
 
@@ -1028,10 +1068,10 @@ export class Composer {
 		const doc = this.#document.peek();
 		const snapped = doc.snapRange(replaceFrom, replaceTo);
 		let maxN = 0;
-		for (const atom of doc.atoms) {
-			if (atom.from >= snapped.from && atom.to <= snapped.to) continue;
+		each(doc.atoms, atom => {
+			if (atom.from >= snapped.from && atom.to <= snapped.to) return;
 			if (atom.data.type === "paste" && atom.data.n > maxN) maxN = atom.data.n;
-		}
+		});
 		if (maxN === 0) return rich;
 		let changed = false;
 		const nextFor = new Map<number, number>();
@@ -1055,7 +1095,9 @@ export class Composer {
 	/** Attach `content` as a paste chip at the caret. */
 	insertTextAttachment(content: RichText, options?: { wrapped?: boolean }): void {
 		let n = 1;
-		for (const { data } of this.#document.peek().atoms) if (data.type === "paste") n = Math.max(n, data.n + 1);
+		each(this.#document.peek().atoms, ({ data }) => {
+			if (data.type === "paste") n = Math.max(n, data.n + 1);
+		});
 		this.insertRichText([{ type: "paste", n, content, ...(options?.wrapped ? { wrapped: true } : {}) }, " "]);
 	}
 
@@ -1110,12 +1152,29 @@ export class Composer {
 			fail: () => {
 				if (!this.#loads.delete(placeholder)) return;
 				const before = this.#document.peek();
-				for (let i = before.atoms.length - 1; i >= 0; i--) {
-					const atom = before.atoms[i]!;
-					if (atom.audio !== placeholder) continue;
-					const to = atom.to + (this.#text()[atom.to] === " " ? 1 : 0);
-					const cursor = this.#cursor();
-					this.#change(atom.from, to, "", cursor - Math.max(0, Math.min(cursor, to) - atom.from), "history");
+				{
+					let cursor3 = before.atoms.length - 1;
+					const spin5 = (i: number, budget5: number): Break | undefined => {
+						if (!(i >= 0)) return BREAK;
+						const atom = before.atoms[i]!;
+						if (atom.audio !== placeholder) {
+							if (budget5 === 0) {
+								cursor3 = i - 1;
+								return;
+							}
+							return spin5(i - 1, budget5 - 1);
+						}
+						const to = atom.to + (this.#text()[atom.to] === " " ? 1 : 0);
+						const cursor = this.#cursor();
+						this.#change(atom.from, to, "", cursor - Math.max(0, Math.min(cursor, to) - atom.from), "history");
+
+						if (budget5 === 0) {
+							cursor3 = i - 1;
+							return;
+						}
+						return spin5(i - 1, budget5 - 1);
+					};
+					unfold(() => spin5(cursor3, 64));
 				}
 				if (this.pendingAudios.at(-1) === placeholder) {
 					this.pendingAudios.pop();
@@ -1201,12 +1260,29 @@ export class Composer {
 
 	#drop(placeholder: DraftImage): void {
 		const before = this.#document.peek();
-		for (let i = before.atoms.length - 1; i >= 0; i--) {
-			const atom = before.atoms[i]!;
-			if (atom.image !== placeholder) continue;
-			const to = atom.to + (this.#text()[atom.to] === " " ? 1 : 0);
-			const cursor = this.#cursor();
-			this.#change(atom.from, to, "", cursor - Math.max(0, Math.min(cursor, to) - atom.from), "history");
+		{
+			let cursor4 = before.atoms.length - 1;
+			const spin6 = (i: number, budget6: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const atom = before.atoms[i]!;
+				if (atom.image !== placeholder) {
+					if (budget6 === 0) {
+						cursor4 = i - 1;
+						return;
+					}
+					return spin6(i - 1, budget6 - 1);
+				}
+				const to = atom.to + (this.#text()[atom.to] === " " ? 1 : 0);
+				const cursor = this.#cursor();
+				this.#change(atom.from, to, "", cursor - Math.max(0, Math.min(cursor, to) - atom.from), "history");
+
+				if (budget6 === 0) {
+					cursor4 = i - 1;
+					return;
+				}
+				return spin6(i - 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor4, 64));
 		}
 		// Keep indices of any later images stable; unreferenced slots are compacted on submission.
 		if (this.pendingImages.at(-1) === placeholder) {
@@ -1237,7 +1313,10 @@ export class Composer {
 	/** End the wait for the draft's attachments: the held work runs (`run`) or is dropped (a new draft). */
 	#releaseHeld(run: boolean): void {
 		const held = this.#afterLoads.splice(0);
-		if (run) for (const work of held) work();
+		if (run)
+			each(held, work => {
+				work();
+			});
 		this.#attached?.resolve();
 		this.#attached = undefined;
 	}
@@ -1342,27 +1421,34 @@ export class Composer {
 			// Keep UTF-16 offsets while keeping labels out of the token grammar.
 			syntax = "";
 			let at = 0;
-			for (const { from, to } of before.atoms) {
+			each(before.atoms, ({ from, to }) => {
 				syntax += text.slice(at, from) + "\ufffc".repeat(to - from);
 				at = to;
-			}
+			});
 			syntax += text.slice(at);
 		}
 		let document = before;
 		let move = 0;
 		let existing = 0;
-		for (const { from, to, matchEnd, atom } of typedRichTextRanges(syntax, options)) {
-			if (from < start || to > end || (!complete && matchEnd === before.text.length)) continue;
-			while (before.atoms[existing] && before.atoms[existing]!.to <= from) existing++;
+		each(typedRichTextRanges(syntax, options), ({ from, to, matchEnd, atom }) => {
+			if (from < start || to > end || (!complete && matchEnd === before.text.length)) return;
+			{
+				const spin7 = (budget7: number): Break | undefined => {
+					if (!(before.atoms[existing] && before.atoms[existing]!.to <= from)) return BREAK;
+					existing++;
+					return budget7 === 0 ? undefined : spin7(budget7 - 1);
+				};
+				unfold(() => spin7(64));
+			}
 			const position = before.atoms[existing];
-			if (position && position.from < to) continue;
+			if (position && position.from < to) return;
 			const insert = document.insertRichText(from + move, to + move, atom, this.#symbols);
 			const delta = insert.document.text.length - document.text.length;
 			if (cursor >= to + move) cursor += delta;
 			else if (cursor > from + move) cursor = insert.cursor;
 			document = insert.document;
 			move += delta;
-		}
+		});
 		return { document, cursor };
 	}
 
@@ -1811,7 +1897,12 @@ export class Composer {
 	 */
 	#onPaste(paste: PasteEvent): boolean {
 		this.#jump = undefined;
-		for (const handler of this.#pasteHandlers) if (handler(paste, this)) return true;
+		{
+			const walked = first(this.#pasteHandlers, (handler): Returned<boolean> | undefined => {
+				if (handler(paste, this)) return returning(true);
+			});
+			if (walked) return walked.value;
+		}
 		const text = paste.text.replace(/\r\n?/g, "\n");
 		if (!collapsesPaste(text)) return false;
 		this.#closeCompletion();
@@ -2279,7 +2370,19 @@ export class Composer {
 		const before = this.#document.peek();
 		const text = result.lines.join("\n");
 		let cursor = result.cursorCol;
-		for (let i = 0; i < result.cursorLine; i++) cursor += (result.lines[i]?.length ?? 0) + 1;
+		{
+			let cursor5 = 0;
+			const spin8 = (i: number, budget8: number): Break | undefined => {
+				if (!(i < result.cursorLine)) return BREAK;
+				cursor += (result.lines[i]?.length ?? 0) + 1;
+				if (budget8 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin8(i + 1, budget8 - 1);
+			};
+			unfold(() => spin8(cursor5, 64));
+		}
 		const previousCursor = this.#cursor();
 		const { from, to, insert } = projectionEdit(before.text, text, previousCursor, cursor, start);
 		// Completing a textual token must not replace any existing atom, even if an old
@@ -2549,7 +2652,9 @@ export class Composer {
 	}
 
 	#notifyEdit(edit: ComposerEdit): void {
-		for (const listener of this.#editListeners.slice()) listener(edit, this);
+		each(this.#editListeners.slice(), listener => {
+			listener(edit, this);
+		});
 	}
 
 	/** Ctrl+] / Ctrl+Alt+] reads the next printable key as a target, not an insertion. */
@@ -2624,7 +2729,12 @@ export class Composer {
 			this.#closeCompletion();
 		// An open chip preview takes Escape before the app does (Tern overlays never take the keyboard).
 		if (getKeybindings().matches(key, "tui.select.cancel") && this.closeChipPreview()) return true;
-		for (const handler of this.#keyHandlers) if (handler(key, this)) return true;
+		{
+			const walked1 = first(this.#keyHandlers, (handler): Returned<boolean> | undefined => {
+				if (handler(key, this)) return returning(true);
+			});
+			if (walked1) return walked1.value;
+		}
 		return this.handleDraftKey(key);
 	}
 
@@ -3089,8 +3199,9 @@ export class Composer {
 				const sigil = sigilEnd(this.#text());
 				if (sigil > 0) out.push({ from: 0, to: sigil, s: "hide" });
 			} else {
-				for (const d of extra)
+				each(extra, d => {
 					out.push(d.fx ? { from: d.from, to: d.to, s: d.s, fx: d.fx } : { from: d.from, to: d.to, s: d.s });
+				});
 			}
 			return out.length > 0 ? out.sort((a, b) => a.from - b.from) : undefined;
 		});
@@ -3108,7 +3219,7 @@ export class Composer {
 				const from = sigil[1]!.length;
 				out.push({ from, to: from + sigil[2]!.length, s: mode?.excluded ? `${kind}Mode faint` : `${kind}Mode` });
 			}
-			for (const atom of atoms) {
+			each(atoms, atom => {
 				const { from, to, data } = atom;
 				const chip = formatAtomChip(data, this.#symbols);
 				const href = isVisionAtom(data)
@@ -3117,9 +3228,9 @@ export class Composer {
 						? chip.link
 						: chipHref(chip.link?.path, chip.link?.line);
 				out.push({ from, to, s: chip.style, fg: chip.fg, whole: true, ...(href ? { href } : {}) });
-			}
+			});
 			if (kind === "bash" || kind === "python") return out;
-			for (const d of extra) {
+			each(extra, d => {
 				if (d.gradient && d.gradient.stops.length > 0) out.push(...gradientRanges(text, d, d.gradient));
 				else
 					out.push({
@@ -3129,7 +3240,7 @@ export class Composer {
 						...(d.fg ? { fg: d.fg } : {}),
 						...(d.label ? { label: d.label } : {}),
 					});
-			}
+			});
 			return out.sort((a, b) => a.from - b.from);
 		});
 		const visual = computed(() => {
@@ -3377,11 +3488,11 @@ export class Composer {
 
 				// A row's status (agent state, dirty file, PR state) colors its glyph, else its category does.
 				const glyphs: Record<string, TspSpan> = {};
-				for (const item of mentionItems) {
-					if (!item.icon) continue;
+				each(mentionItems, item => {
+					if (!item.icon) return;
 					const tone = item.pickerItem.dot ?? item.pickerItem.tone;
 					glyphs[item.pickerItem.id] = { t: plainLine(item.icon), s: tone ?? MENTION_STYLES[item.category].color };
-				}
+				});
 				const mentionTerm: MentionPopupTerm = { maxLines: this.#autocompleteMaxVisible(), glyphs };
 				const scopeLabel = palette.scopes.find(scope => scope.id === palette.scope)?.label;
 				const typed = this.#mentionQuery(open, palette);

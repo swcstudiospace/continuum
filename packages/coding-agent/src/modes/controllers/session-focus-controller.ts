@@ -12,6 +12,7 @@ import { type AgentViewSession, hasOpenRun, isAgentViewSession } from "../../ses
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { sameMessageContent, sessionMessagePersistenceKey } from "../../session/turn-persistence";
 import type { InteractiveModeContext } from "../types";
+import { each, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Whether a rebuild's own reads of the session already show `event`, the `arrival`-th it emitted. */
 type ShownByRebuild = (event: AgentSessionEvent, arrival: number) => boolean;
@@ -392,13 +393,13 @@ export class SessionFocusController {
 			renew: true,
 			focus: true,
 			onCommit: context => {
-				for (const message of context.messages) {
+				each(context.messages, message => {
 					const key = transcriptKey(message);
 					const colliding = replayed.get(key);
 					if (colliding) colliding.push(message);
 					else replayed.set(key, [message]);
 					if (message.role === "toolResult") resultTools.add(message.toolCallId);
-				}
+				});
 			},
 		});
 		if (generation !== this.#attachGeneration) return undefined;
@@ -412,9 +413,12 @@ export class SessionFocusController {
 		const restored = this.#runSerialized(generation, async () => {
 			if (live?.role === "assistant") await restoreAssistant(live);
 			else this.ctx.eventController.restorePendingReply(target);
-			for (const event of running) {
-				if (generation !== this.#attachGeneration) return;
-				await this.ctx.eventController.handleEvent(event);
+			{
+				const walked = await firstAsync(running, async event => {
+					if (generation !== this.#attachGeneration) return returning(undefined);
+					await this.ctx.eventController.handleEvent(event);
+				});
+				if (walked) return walked.value;
 			}
 		});
 		const shown: ShownByRebuild = (event, arrival) => {

@@ -10,6 +10,7 @@ import type { TspSpan } from "@oh-my-pi/pi-wire";
 import type { SummaryTerm } from "../../transcript/messages/summaries";
 import { expandKeyLabel } from "../../keys/hints";
 import { fillRow, propsOf, termOf } from "./fill";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function dividerRow(cx: PaintContext, term: Partial<SummaryTerm>, expandable: boolean): string {
 	const theme = cx.theme;
@@ -44,6 +45,6 @@ function paintSummary(node: UiNode, cx: PaintContext): Block {
 	return { rows };
 }
 
-for (const role of ["omp.compaction", "omp.handoff", "omp.branch", "omp.task.context"]) {
+each(["omp.compaction", "omp.handoff", "omp.branch", "omp.task.context"], role => {
 	defineRolePainter("section", role, paintSummary);
-}
+});

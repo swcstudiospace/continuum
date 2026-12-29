@@ -18,6 +18,7 @@ import { defaultPresenter } from "./default";
 import { opIcon } from "./eval-status";
 import { type LegacyToolRenderer, legacyParts, legacyView, type ToolRenderPart } from "./legacy";
 import { toolPresenter } from "./registry";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One tool command invocation inside a bash run, as the bash result records it. */
 export interface ToolCommandDispatch {
@@ -175,10 +176,10 @@ function nestedHead(view: ToolView, label: string, dispatch: ToolCommandDispatch
 	if (view.label !== undefined) return view.label;
 	const head = view.head;
 	const spans: TspSpan[] = [{ t: plain(head?.title) ?? label, s: "toolTitle strong" }];
-	for (const detail of [plain(head?.target), ...(head?.meta ?? []).map(plain)]) {
-		if (!detail) continue;
+	each([plain(head?.target), ...(head?.meta ?? []).map(plain)], detail => {
+		if (!detail) return;
 		spans.push({ t: " " }, { t: detail, s: "muted" });
-	}
+	});
 	const exit = head?.exit ?? (dispatch.exitCode !== 0 ? dispatch.exitCode : undefined);
 	if (exit) spans.push({ t: " " }, { t: `exit ${exit}`, s: "error" });
 	const note = plain(head?.note);

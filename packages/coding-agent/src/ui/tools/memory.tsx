@@ -11,6 +11,7 @@ import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import type { ToolPresenter, ToolResult, ToolView } from "./contract";
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal facts of the `memory` look. */
 export type MemoryTerm = {
@@ -51,7 +52,9 @@ const REFLECT_EXPANDED_LINES = 10;
 
 function label(title: string, ...parts: (string | undefined)[]): TspSpan[] {
 	const spans: TspSpan[] = [{ s: "toolTitle strong", t: title }];
-	for (const part of parts) if (part) spans.push({ t: " " }, { s: "muted", t: part });
+	each(parts, part => {
+		if (part) spans.push({ t: " " }, { s: "muted", t: part });
+	});
 	return spans;
 }
 
@@ -78,10 +81,10 @@ function errorView(title: string, result: ToolResult, query: string | undefined)
 
 function retainItems(args: RetainArgs | undefined): string[] {
 	const items: string[] = [];
-	for (const item of args?.items ?? []) {
+	each(args?.items ?? [], item => {
 		const content = item?.content?.trim();
 		if (content) items.push(replaceTabs(content));
-	}
+	});
 	return items;
 }
 
@@ -176,10 +179,30 @@ export const recallPresenter: ToolPresenter<QueryArgs> = {
 function firstLines(text: string, count: number): string {
 	const lines = text.split("\n");
 	let seen = 0;
-	for (let i = 0; i < lines.length; i++) {
-		if (lines[i]!.trim() === "") continue;
-		seen++;
-		if (seen === count) return lines.slice(0, i + 1).join("\n");
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<string> | Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			if (lines[i]!.trim() === "") {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			seen++;
+			if (seen === count) return returning(lines.slice(0, i + 1).join("\n"));
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return text;
 }

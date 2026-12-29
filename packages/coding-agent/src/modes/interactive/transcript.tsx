@@ -102,6 +102,7 @@ import type {
 	TranscriptEntry,
 } from "../types";
 import type { UsageItem } from "../view-model/overlays/usage-row";
+import { type Returned, each, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The view's display flags, as signals every block reads. */
 export interface DisplayFlags {
@@ -293,10 +294,10 @@ export class TranscriptPresenter {
 			return;
 		}
 		batch(() => {
-			for (const id of ids) {
+			each(ids, id => {
 				const revision = this.#idRevisions.get(id);
 				revision?.set(revision.peek() + 1);
-			}
+			});
 		});
 	}
 
@@ -347,15 +348,18 @@ export class TranscriptPresenter {
 	presentationOf(block: Parameters<PresenterFn>[0]): TranscriptPresentation {
 		this.#presentationRevision();
 		this.#revisionOf(block.id);
-		for (const presenter of this.#presenters()) {
-			let answer: TranscriptPresentation | null;
-			try {
-				answer = readTranscriptPresentation(presenter(block));
-			} catch {
-				continue;
-			}
-			if (answer === null) return "full";
-			if (answer !== undefined) return answer;
+		{
+			const walked = firstKernel(this.#presenters(), (presenter): Returned<TranscriptPresentation> | undefined => {
+				let answer: TranscriptPresentation | null;
+				try {
+					answer = readTranscriptPresentation(presenter(block));
+				} catch {
+					return;
+				}
+				if (answer === null) return returning("full");
+				if (answer !== undefined) return returning(answer);
+			});
+			if (walked) return walked.value;
 		}
 		return undefined;
 	}
@@ -940,11 +944,11 @@ export class TranscriptPresenter {
 		if (changes.length === 0) return;
 		const { viewSession, shell } = this.#host;
 		const drawn = new Map<string, EntryTagged>();
-		for (const block of untrack(shell.transcript.blocks)) {
+		each(untrack(shell.transcript.blocks), block => {
 			const match = (block as EntryTagged)[kToolMatch];
 			if (match?.kind === "file-change") drawn.set(match.pending.call!.id, block);
-		}
-		for (const change of changes) {
+		});
+		each(changes, change => {
 			const spec: ToolCallSpec = {
 				name: change.name,
 				args: change.args,
@@ -957,13 +961,13 @@ export class TranscriptPresenter {
 			};
 			// The built-in presenter: the change carries the built-in's details.
 			const previous = drawn.get(change.id);
-			if (previous?.[kToolMatch]?.matches(spec, true)) continue;
+			if (previous?.[kToolMatch]?.matches(spec, true)) return;
 			const pending = this.#presentTool(spec, true, "file-change", previous);
 			if (previous) shell.transcript.remove(previous);
 			pending.setExecutionStarted(change.id, at);
 			pending.updateResult(change.result, false, change.id, at);
 			pending.seal();
-		}
+		});
 	}
 
 	/** The Spotlight notice of call `toolCallId`'s final result, when shaping cut or held it back. */
@@ -1054,14 +1058,17 @@ export class TranscriptPresenter {
 				const entries = group.entries();
 				if (!answers.size) return;
 				const ids = new Set(entries.map(entry => entry.id));
-				for (const [id, memo] of answers)
+				each(answers, ([id, memo]) => {
 					if (!ids.has(id)) {
 						memo.scope.dispose();
 						answers.delete(id);
 					}
+				});
 			});
 			onCleanup(() => {
-				for (const memo of answers.values()) memo.scope.dispose();
+				each(answers.values(), memo => {
+					memo.scope.dispose();
+				});
 			});
 			effect(() => {
 				const value = display.toolOutputExpanded();
@@ -1079,7 +1086,10 @@ export class TranscriptPresenter {
 			const notices = (): JSXNode[] => {
 				const nodes = group.entries().map(read => read.result && this.#spotlightNotice(read.id, read.result));
 				const unattached = group.unattached();
-				if (unattached) for (const [id, result] of unattached) nodes.push(this.#spotlightNotice(id, result));
+				if (unattached)
+					each(unattached, ([id, result]) => {
+						nodes.push(this.#spotlightNotice(id, result));
+					});
 				return nodes;
 			};
 			return [ReadGroupBlock({ group }), notices];
@@ -1104,7 +1114,10 @@ export class TranscriptPresenter {
 		transcript.remember(block, () => {
 			const keys = group.entries().map(read => `read-group:${read.id}`);
 			const unattached = group.unattached();
-			if (unattached) for (const id of unattached.keys()) keys.push(`read-group:${id}`);
+			if (unattached)
+				each(unattached.keys(), id => {
+					keys.push(`read-group:${id}`);
+				});
 			return keys;
 		});
 		return pending;
@@ -1181,7 +1194,9 @@ export class TranscriptPresenter {
 		const runs = this.#pendingRuns;
 		this.#pendingRuns = [];
 		this.#host.pendingShellRuns.clear();
-		for (const pending of runs) this.#mountRun(pending);
+		each(runs, pending => {
+			this.#mountRun(pending);
+		});
 	}
 
 	/** Drop the deferred runs (a session switch). */

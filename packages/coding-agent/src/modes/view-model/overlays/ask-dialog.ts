@@ -1,5 +1,6 @@
 import type { ImageContent } from "@oh-my-pi/pi-ai";
 import { sanitizeCarriageReturns } from "../../../utils/render-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One selectable answer in an ask dialog. */
 export interface ExtensionAskDialogOption {
@@ -79,13 +80,13 @@ export interface AskDialogPrompt {
 export function normalizeDialogQuestions(questions: ExtensionAskDialogQuestion[]): ExtensionAskDialogQuestion[] {
 	if (!Array.isArray(questions)) return [];
 	const out: ExtensionAskDialogQuestion[] = [];
-	for (const entry of questions) {
-		if (!entry || typeof entry !== "object") continue;
+	each(questions, entry => {
+		if (!entry || typeof entry !== "object") return;
 		const q = entry as Partial<ExtensionAskDialogQuestion>;
 		const options: ExtensionAskDialogOption[] = [];
 		if (Array.isArray(q.options)) {
-			for (const opt of q.options) {
-				if (!opt || typeof opt !== "object") continue;
+			each(q.options, opt => {
+				if (!opt || typeof opt !== "object") return;
 				const o = opt as Partial<ExtensionAskDialogOption>;
 				options.push({
 					// The label is a caller-supplied correlation key echoed verbatim
@@ -95,7 +96,7 @@ export function normalizeDialogQuestions(questions: ExtensionAskDialogQuestion[]
 					...(typeof o.description === "string" ? { description: sanitizeCarriageReturns(o.description) } : {}),
 					...(typeof o.preview === "string" ? { preview: sanitizeCarriageReturns(o.preview) } : {}),
 				});
-			}
+			});
 		}
 		out.push({
 			// The id is a caller-supplied correlation key echoed verbatim in
@@ -109,6 +110,6 @@ export function normalizeDialogQuestions(questions: ExtensionAskDialogQuestion[]
 			...(typeof q.multi === "boolean" ? { multi: q.multi } : {}),
 			...(Number.isInteger(q.recommended) ? { recommended: q.recommended } : {}),
 		});
-	}
+	});
 	return out;
 }

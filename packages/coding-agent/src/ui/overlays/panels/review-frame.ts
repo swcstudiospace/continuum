@@ -9,6 +9,7 @@ import { sanitizeText } from "@oh-my-pi/pi-utils";
 import type { Keybinding } from "../../../config/keybindings/app-keybindings";
 import { actionKeyId } from "../../keys/hints";
 import { keyGlyph } from "../../styles/panels/common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const MIN_BODY_ROWS = 3;
 export const MAX_EDITOR_ROWS = 6;
@@ -66,18 +67,18 @@ export function editorRows(
 	const room = Math.max(1, width - 2);
 	const out: { line: string; caret: number }[] = [];
 	let offset = 0;
-	for (const line of text.split("\n")) {
+	each(text.split("\n"), line => {
 		const pieces = line === "" ? [] : wrapLine(line, room);
 		let consumed = 0;
-		for (const piece of pieces.length > 0 ? pieces : [""]) {
+		each(pieces.length > 0 ? pieces : [""], piece => {
 			// Character wrapping consumes consecutive slices; word wrapping can skip whitespace.
 			const start = offset + (wrapLine === wrapChars ? consumed : line.indexOf(piece, consumed));
 			const end = start + piece.length;
 			out.push({ line: piece, caret: cursor >= start && cursor <= end ? cursor - start : -1 });
 			consumed = end - offset;
-		}
+		});
 		offset += line.length + 1;
-	}
+	});
 	let caretRow = out.findIndex(entry => entry.caret >= 0);
 	if (caretRow < 0) caretRow = out.length - 1;
 	const first = Math.max(0, Math.min(caretRow - rows + 1, out.length - rows));

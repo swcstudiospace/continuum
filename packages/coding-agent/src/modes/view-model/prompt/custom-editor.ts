@@ -1,6 +1,14 @@
 import * as url from "node:url";
 import { isAudioPath } from "../../../utils/audio-preview";
 import { isVideoPath } from "../../../utils/video-preview";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const BRACKETED_IMAGE_PATH_REGEX = /\.(?:png|jpe?g|gif|webp)$/i;
 
@@ -92,36 +100,77 @@ function splitPastedPathSegments(payload: string): string[] | undefined {
 	let quote: string | undefined;
 	let escaped = false;
 
-	for (let i = 0; i < payload.length; i++) {
-		const char = payload[i];
-		if (escaped) {
-			segment += char;
-			escaped = false;
-			continue;
-		}
-		if (char === "\\") {
-			segment += char;
-			escaped = true;
-			continue;
-		}
-		if (quote) {
-			segment += char;
-			if (char === quote) quote = undefined;
-			continue;
-		}
-		if (char === '"' || char === "'") {
-			segment += char;
-			quote = char;
-			continue;
-		}
-		if (isPastedPathSeparator(char)) {
-			if (segment) {
-				segments.push(segment);
-				segment = "";
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < payload.length)) return BREAK;
+			const char = payload[i];
+			if (escaped) {
+				segment += char;
+				escaped = false;
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
 			}
-			continue;
-		}
-		segment += char;
+			if (char === "\\") {
+				segment += char;
+				escaped = true;
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			if (quote) {
+				segment += char;
+				if (char === quote) quote = undefined;
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			if (char === '"' || char === "'") {
+				segment += char;
+				quote = char;
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			if (isPastedPathSeparator(char)) {
+				if (segment) {
+					segments.push(segment);
+					segment = "";
+				}
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			segment += char;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	if (escaped || quote) return undefined;
@@ -144,10 +193,13 @@ function extractExplicitPathSegments(payload: string): string[] | undefined {
 	if (!segments) return undefined;
 
 	const paths: string[] = [];
-	for (const segment of segments) {
-		const path = normalizePastedPath(segment);
-		if (!path || !isExplicitPastedPath(path)) return undefined;
-		paths.push(path);
+	{
+		const walked = firstKernel(segments, (segment): Returned<string[] | undefined> | undefined => {
+			const path = normalizePastedPath(segment);
+			if (!path || !isExplicitPastedPath(path)) return returning(undefined);
+			paths.push(path);
+		});
+		if (walked) return walked.value;
 	}
 	return paths;
 }

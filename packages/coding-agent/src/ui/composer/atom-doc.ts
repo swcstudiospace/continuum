@@ -8,6 +8,7 @@ import {
 import type { AudioContent } from "@oh-my-pi/pi-ai";
 import { type AtomSymbols, formatAtomChip, shiftImageAtoms, stripAtomRefs } from "../../atoms";
 import type { DraftImage } from "./attachments";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ComposerClipboard {
 	readonly richText: readonly RichTextPart[];
@@ -66,7 +67,7 @@ export class AtomDocument {
 		let text = "";
 		const atoms: PositionedAtom[] = [];
 		const markdown: MarkdownRange[] = [];
-		for (const part of stripAtomRefs(rich)) {
+		each(stripAtomRefs(rich), part => {
 			if (typeof part === "string") text += part;
 			else if (isRichTextAtom(part)) {
 				const label = formatAtomChip(part, symbols).label;
@@ -86,7 +87,7 @@ export class AtomDocument {
 				markdown.push({ from: text.length, to: text.length + part.data.length });
 				text += part.data;
 			}
-		}
+		});
 		return new AtomDocument(text, atoms, markdown);
 	}
 
@@ -97,9 +98,12 @@ export class AtomDocument {
 
 	clampCursor(next: number, prev: number): number {
 		next = Math.max(0, Math.min(this.text.length, next));
-		for (const atom of this.atoms) {
-			if (next <= atom.from) break;
-			if (next < atom.to) return next < prev ? atom.from : atom.to;
+		{
+			const walked = first(this.atoms, (atom): Returned<number> | Break | undefined => {
+				if (next <= atom.from) return BREAK;
+				if (next < atom.to) return returning(next < prev ? atom.from : atom.to);
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		return next;
 	}
@@ -108,13 +112,13 @@ export class AtomDocument {
 		from = Math.max(0, Math.min(this.text.length, from));
 		to = Math.max(from, Math.min(this.text.length, to));
 		if (from !== to) {
-			for (const atom of this.atoms) {
-				if (atom.from >= to) break;
+			first(this.atoms, atom => {
+				if (atom.from >= to) return BREAK;
 				if (atom.to > from) {
 					from = Math.min(from, atom.from);
 					to = Math.max(to, atom.to);
 				}
-			}
+			});
 		}
 		return { from, to };
 	}
@@ -164,19 +168,29 @@ export class AtomDocument {
 			return { document, cursor: document.clampCursor(newCursor, originalFrom) };
 		}
 		const atoms: PositionedAtom[] = [];
-		for (const atom of this.atoms) if (atom.to <= from) atoms.push(atom);
-		if (incoming) for (const atom of incoming.atoms) atoms.push(shift(atom, from));
-		for (const atom of this.atoms) if (atom.from >= to) atoms.push(shift(atom, delta));
+		each(this.atoms, atom => {
+			if (atom.to <= from) atoms.push(atom);
+		});
+		if (incoming)
+			each(incoming.atoms, atom => {
+				atoms.push(shift(atom, from));
+			});
+		each(this.atoms, atom => {
+			if (atom.from >= to) atoms.push(shift(atom, delta));
+		});
 		const markdown: MarkdownRange[] = [];
-		for (const range of this.markdown) {
-			if (range.from >= from) break;
+		first(this.markdown, range => {
+			if (range.from >= from) return BREAK;
 			markdown.push(range.to <= from ? range : { from: range.from, to: from });
-		}
-		if (incoming) for (const range of incoming.markdown) markdown.push(shift(range, from));
-		for (const range of this.markdown) {
-			if (range.to <= to) continue;
+		});
+		if (incoming)
+			each(incoming.markdown, range => {
+				markdown.push(shift(range, from));
+			});
+		each(this.markdown, range => {
+			if (range.to <= to) return;
 			markdown.push(shift(range.from >= to ? range : { from: to, to: range.to }, delta));
-		}
+		});
 		const document = new AtomDocument(text, atoms, markdown);
 		return { document, cursor: document.clampCursor(newCursor, originalFrom) };
 	}
@@ -192,23 +206,43 @@ export class AtomDocument {
 		let offset = from;
 		let i = 0;
 		let j = 0;
-		while (offset < to) {
-			while (this.atoms[i] && this.atoms[i]!.to <= offset) i++;
-			while (this.markdown[j] && this.markdown[j]!.to <= offset) j++;
-			const atom = this.atoms[i];
-			const md = this.markdown[j];
-			if (atom?.from === offset) {
-				parts.push(atom.data);
-				offset = atom.to;
-			} else if (md && md.from <= offset) {
-				const end = Math.min(md.to, to);
-				parts.push({ type: "md", data: this.text.slice(offset, end) });
-				offset = end;
-			} else {
-				const end = Math.min(atom?.from ?? to, md?.from ?? to, to);
-				parts.push(this.text.slice(offset, end));
-				offset = end;
-			}
+		{
+			const spin3 = (budget: number): Break | undefined => {
+				if (!(offset < to)) return BREAK;
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!(this.atoms[i] && this.atoms[i]!.to <= offset)) return BREAK;
+						i++;
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				{
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!(this.markdown[j] && this.markdown[j]!.to <= offset)) return BREAK;
+						j++;
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
+				}
+				const atom = this.atoms[i];
+				const md = this.markdown[j];
+				if (atom?.from === offset) {
+					parts.push(atom.data);
+					offset = atom.to;
+				} else if (md && md.from <= offset) {
+					const end = Math.min(md.to, to);
+					parts.push({ type: "md", data: this.text.slice(offset, end) });
+					offset = end;
+				} else {
+					const end = Math.min(atom?.from ?? to, md?.from ?? to, to);
+					parts.push(this.text.slice(offset, end));
+					offset = end;
+				}
+
+				return budget === 0 ? undefined : spin3(budget - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		return parts;
 	}
@@ -253,12 +287,26 @@ export class AtomDocument {
 		});
 		const offset = (at: number): number => {
 			let delta = 0;
-			for (let i = 0; i < this.atoms.length; i++) {
-				const old = this.atoms[i]!;
-				const atom = atoms[i]!;
-				if (at <= old.from) break;
-				if (at < old.to) return at - old.from < old.to - at ? atom.from : atom.to;
-				delta = atom.to - old.to;
+			{
+				let cursor2 = 0;
+				const spin4 = (i: number, budget4: number): Returned<number> | Break | undefined => {
+					if (!(i < this.atoms.length)) return BREAK;
+					const old = this.atoms[i]!;
+					const atom = atoms[i]!;
+					if (at <= old.from) return BREAK;
+					if (at < old.to) return returning(at - old.from < old.to - at ? atom.from : atom.to);
+					delta = atom.to - old.to;
+
+					if (budget4 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget4 - 1);
+				};
+				{
+					const walked1 = unfold(() => spin4(cursor2, 64));
+					if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+				}
 			}
 			return at + delta;
 		};

@@ -11,6 +11,7 @@
 import { formatKey, formatKeys, formatKeyTwice, type KeyStyle } from "@oh-my-pi/pi-tui/theme/keys";
 import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
 import tipsText from "./tips.txt" with { type: "text" };
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const NO_TERN = /^\[NO-TERN\]\s*/;
 const NEW = /\s*\[NEW\]\s*$/;
@@ -34,9 +35,23 @@ export function welcomeTip(options: {
 	const tips = options.tern ? LINES.filter(line => !NO_TERN.test(line)) : LINES.map(line => line.replace(NO_TERN, ""));
 	const weights = tips.map(tip => (NEW.test(tip) ? NEW_WEIGHT : 1));
 	let left = options.tipRoll * weights.reduce((sum, weight) => sum + weight, 0);
-	for (let i = 0; i < tips.length; i++) {
-		left -= weights[i]!;
-		if (left < 0) return tips[i];
+	{
+		let cursor2 = 0;
+		const spin = (i: number, budget: number): Returned<string | undefined> | Break | undefined => {
+			if (!(i < tips.length)) return BREAK;
+			left -= weights[i]!;
+			if (left < 0) return returning(tips[i]);
+
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return tips.at(-1);
 }
@@ -82,11 +97,11 @@ export function tipText(tip: string, style: TipKeyStyle): TspText {
 	const body = expandTipKeys(tip.replace(NEW, ""), style);
 	const spans: TspSpan[] = [];
 	let cursor = 0;
-	for (const match of body.matchAll(LINK)) {
+	each(body.matchAll(LINK), match => {
 		if (match.index > cursor) spans.push({ t: body.slice(cursor, match.index) });
 		spans.push({ t: match[1]!, s: "link", href: match[2]! });
 		cursor = match.index + match[0].length;
-	}
+	});
 	if (spans.length === 0) return body;
 	if (cursor < body.length) spans.push({ t: body.slice(cursor) });
 	return spans;

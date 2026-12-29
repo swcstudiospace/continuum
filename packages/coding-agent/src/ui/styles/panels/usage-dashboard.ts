@@ -30,6 +30,7 @@ import {
 } from "../../overlays/panels/usage-dashboard-model";
 import { hangingWrap } from "../tools/frame";
 import { bindingGlyph, boxRows, keyGlyph, selectNavGlyphs, termOf } from "./common";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const CARD_MIN_WIDTH = 32;
 const CARD_GUTTER = 3;
@@ -74,13 +75,15 @@ function cardLines(
 	const pad = Math.max(0, width - 2 - visibleWidth(name) - visibleWidth(accounts));
 	const lines = [`${statusIcon(theme, cardStatus(card))} ${name}${" ".repeat(pad)}${accounts}`];
 	const indented = (color: string, text: string) => `  ${theme.fg(color, truncate(text, width - 2))}`;
-	for (const { account, summary } of card.credits ?? []) {
+	each(card.credits ?? [], ({ account, summary }) => {
 		const owner = card.accounts > 1 ? ` · ${sanitizeDisplayLine(account)}` : "";
-		for (const line of wrap(`${summary.short}${owner}`, content))
+		each(wrap(`${summary.short}${owner}`, content), line => {
 			lines.push(`  ${theme.fg(summary.tone ?? "muted", line)}`);
-	}
-	for (const account of card.daybreakAccounts ?? [])
+		});
+	});
+	each(card.daybreakAccounts ?? [], account => {
 		lines.push(indented("success", `daybreak · ${account.replace(/[\r\n\t]+/g, " ")}`));
+	});
 	const resets = card.resetCredits;
 	if (resets) {
 		let text = `✦ ${resets.bankedCount} reset${resets.bankedCount === 1 ? "" : "s"}`;
@@ -93,44 +96,72 @@ function cardLines(
 			lines.push(indented("dim", `unavailable: ${reason}`));
 		}
 	}
-	for (const account of card.unavailableAccounts) {
+	each(card.unavailableAccounts, account => {
 		const message = card.provider === "google-ai-ultra" ? usageUnavailable(card.provider) : "usage unavailable";
-		for (const line of wrap(sanitizeDisplayLine(`${account} — ${message}`), content))
+		each(wrap(sanitizeDisplayLine(`${account} — ${message}`), content), line => {
 			lines.push(`  ${theme.fg("dim", line)}`);
-	}
+		});
+	});
 	if (card.unlimited) {
 		lines.push(`  ${theme.fg("dim", "no limits")}`);
 		return lines;
 	}
-	for (let index = 0; index < Math.min(card.windows.length, CARD_MAX_WINDOWS); index++) {
-		const row = card.windows[index]!;
-		const labelLines = labels[index]!;
-		let prefix = "";
-		if (geometry.stacked) {
-			for (let line = 0; line < geometry.labelHeights[index]!; line++) lines.push(`  ${labelLines[line] ?? ""}`);
-		} else {
-			const label = labelLines[0] ?? "";
-			prefix = `${label}${" ".repeat(geometry.labelWidth - visibleWidth(label))} `;
-		}
-		let text: string;
-		if (row.fraction === undefined) {
-			text = theme.fg(pressureTone(row.status) ?? "dim", amountText(row.amount, row.status, false));
-		} else {
-			const filled = Math.round(Math.min(Math.max(row.fraction, 0), 1) * geometry.barWidth);
-			const color = row.allowance && isCriticalAllowance(row.allowance) ? "error" : statusColor(row.status);
-			const bar = `${theme.fg(color, "█".repeat(filled))}${theme.fg("dim", "░".repeat(geometry.barWidth - filled))}`;
-			const pct = row.allowance
-				? ""
-				: theme.fg(color, `${Math.max(0, Math.round((1 - row.fraction) * 100))}%`.padStart(PCT_WIDTH));
-			const reset = row.resetMs === undefined ? "" : formatDuration(row.resetMs);
-			text = `${bar}${pct}${geometry.resetWidth > 0 ? ` ${theme.fg("dim", reset.padStart(geometry.resetWidth))}` : ""}`;
-		}
-		const hang = " ".repeat(visibleWidth(prefix));
-		for (const line of hangingWrap(prefix, hang, text, content)) lines.push(`  ${line}`);
-		if (row.allowance) {
-			const color = isCriticalAllowance(row.allowance) ? "error" : statusColor(row.status);
-			for (const line of wrap(formatAllowance(row.allowance)!, content)) lines.push(`  ${theme.fg(color, line)}`);
-		}
+	{
+		let cursor = 0;
+		const spin2 = (index: number, budget: number): Break | undefined => {
+			if (!(index < Math.min(card.windows.length, CARD_MAX_WINDOWS))) return BREAK;
+			const row = card.windows[index]!;
+			const labelLines = labels[index]!;
+			let prefix = "";
+			if (geometry.stacked) {
+				{
+					let cursor2 = 0;
+					const spin = (line: number, budget2: number): Break | undefined => {
+						if (!(line < geometry.labelHeights[index]!)) return BREAK;
+						lines.push(`  ${labelLines[line] ?? ""}`);
+						if (budget2 === 0) {
+							cursor2 = line + 1;
+							return;
+						}
+						return spin(line + 1, budget2 - 1);
+					};
+					unfold(() => spin(cursor2, 64));
+				}
+			} else {
+				const label = labelLines[0] ?? "";
+				prefix = `${label}${" ".repeat(geometry.labelWidth - visibleWidth(label))} `;
+			}
+			let text: string;
+			if (row.fraction === undefined) {
+				text = theme.fg(pressureTone(row.status) ?? "dim", amountText(row.amount, row.status, false));
+			} else {
+				const filled = Math.round(Math.min(Math.max(row.fraction, 0), 1) * geometry.barWidth);
+				const color = row.allowance && isCriticalAllowance(row.allowance) ? "error" : statusColor(row.status);
+				const bar = `${theme.fg(color, "█".repeat(filled))}${theme.fg("dim", "░".repeat(geometry.barWidth - filled))}`;
+				const pct = row.allowance
+					? ""
+					: theme.fg(color, `${Math.max(0, Math.round((1 - row.fraction) * 100))}%`.padStart(PCT_WIDTH));
+				const reset = row.resetMs === undefined ? "" : formatDuration(row.resetMs);
+				text = `${bar}${pct}${geometry.resetWidth > 0 ? ` ${theme.fg("dim", reset.padStart(geometry.resetWidth))}` : ""}`;
+			}
+			const hang = " ".repeat(visibleWidth(prefix));
+			each(hangingWrap(prefix, hang, text, content), line => {
+				lines.push(`  ${line}`);
+			});
+			if (row.allowance) {
+				const color = isCriticalAllowance(row.allowance) ? "error" : statusColor(row.status);
+				each(wrap(formatAllowance(row.allowance)!, content), line => {
+					lines.push(`  ${theme.fg(color, line)}`);
+				});
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	const hidden = card.windows.length - CARD_MAX_WINDOWS;
 	if (hidden > 0) lines.push(`  ${theme.fg("dim", `+${hidden} more`)}`);
@@ -152,54 +183,73 @@ function cardsGrid(theme: Theme, model: UsageDashboardModel, inner: number): str
 	const columns = Math.max(1, Math.floor((inner + CARD_GUTTER) / (CARD_MIN_WIDTH + CARD_GUTTER)));
 	const cardWidth = Math.floor((inner - (columns - 1) * CARD_GUTTER) / columns);
 	const content = Math.max(1, cardWidth - 2);
-	for (let start = 0; start < active.length; start += columns) {
-		const cards = active.slice(start, start + columns);
-		const windows = cards.map(card => card.windows.slice(0, CARD_MAX_WINDOWS));
-		const labels = windows.map(rows =>
-			rows.map(row => {
-				const label = theme.fg("muted", sanitizeDisplayLine(row.label));
-				return row.windowTag ? `${label} ${theme.fg("dim", sanitizeDisplayLine(row.windowTag))}` : label;
-			}),
-		);
-		const labelWidth = Math.max(0, ...labels.flat().map(label => visibleWidth(label)));
-		const resetWidth = Math.max(
-			0,
-			...windows.flat().map(row => (row.resetMs === undefined ? 0 : formatDuration(row.resetMs).length)),
-		);
-		const suffix = PCT_WIDTH + (resetWidth > 0 ? resetWidth + 1 : 0);
-		const inlineBar = content - labelWidth - 1 - suffix;
-		const stacked = inlineBar < CARD_MIN_BAR_WIDTH;
-		const labelLines = labels.map(rows =>
-			rows.map(label => {
-				if (!stacked) return [label];
-				const bounded = truncateMiddle(label, content * CARD_MAX_LABEL_LINES);
-				const wrapped = wrap(bounded, content);
-				if (wrapped.length <= CARD_MAX_LABEL_LINES) return wrapped;
-				// Word wrap can spill onto a third line even when the label fits two: split by columns instead.
-				const head = sliceCells(bounded, 0, content, true);
-				const rest = sliceCells(bounded, head.width, visibleWidth(bounded) - head.width, true);
-				return [head.text, truncateMiddle(rest.text, content)];
-			}),
-		);
-		const geometry: RowGeometry = {
-			labelWidth,
-			resetWidth,
-			barWidth: Math.max(1, stacked ? content - suffix : inlineBar),
-			stacked,
-			labelHeights: Array.from({ length: CARD_MAX_WINDOWS }, (_, index) =>
-				Math.max(0, ...labelLines.map(rows => rows[index]?.length ?? 0)),
-			),
+	{
+		let start = 0;
+		const spin4 = (budget3: number): Break | undefined => {
+			if (!(start < active.length)) return BREAK;
+			const cards = active.slice(start, start + columns);
+			const windows = cards.map(card => card.windows.slice(0, CARD_MAX_WINDOWS));
+			const labels = windows.map(rows =>
+				rows.map(row => {
+					const label = theme.fg("muted", sanitizeDisplayLine(row.label));
+					return row.windowTag ? `${label} ${theme.fg("dim", sanitizeDisplayLine(row.windowTag))}` : label;
+				}),
+			);
+			const labelWidth = Math.max(0, ...labels.flat().map(label => visibleWidth(label)));
+			const resetWidth = Math.max(
+				0,
+				...windows.flat().map(row => (row.resetMs === undefined ? 0 : formatDuration(row.resetMs).length)),
+			);
+			const suffix = PCT_WIDTH + (resetWidth > 0 ? resetWidth + 1 : 0);
+			const inlineBar = content - labelWidth - 1 - suffix;
+			const stacked = inlineBar < CARD_MIN_BAR_WIDTH;
+			const labelLines = labels.map(rows =>
+				rows.map(label => {
+					if (!stacked) return [label];
+					const bounded = truncateMiddle(label, content * CARD_MAX_LABEL_LINES);
+					const wrapped = wrap(bounded, content);
+					if (wrapped.length <= CARD_MAX_LABEL_LINES) return wrapped;
+					// Word wrap can spill onto a third line even when the label fits two: split by columns instead.
+					const head = sliceCells(bounded, 0, content, true);
+					const rest = sliceCells(bounded, head.width, visibleWidth(bounded) - head.width, true);
+					return [head.text, truncateMiddle(rest.text, content)];
+				}),
+			);
+			const geometry: RowGeometry = {
+				labelWidth,
+				resetWidth,
+				barWidth: Math.max(1, stacked ? content - suffix : inlineBar),
+				stacked,
+				labelHeights: Array.from({ length: CARD_MAX_WINDOWS }, (_, index) =>
+					Math.max(0, ...labelLines.map(rows => rows[index]?.length ?? 0)),
+				),
+			};
+			const drawn = cards.map((card, index) => cardLines(theme, card, cardWidth, labelLines[index]!, geometry));
+			const height = Math.max(...drawn.map(card => card.length));
+			{
+				let cursor3 = 0;
+				const spin3 = (line: number, budget4: number): Break | undefined => {
+					if (!(line < height)) return BREAK;
+					const segments = drawn.map(card => {
+						const text = card[line] ?? "";
+						return text + " ".repeat(Math.max(0, cardWidth - visibleWidth(text)));
+					});
+					lines.push(segments.join(" ".repeat(CARD_GUTTER)).trimEnd());
+
+					if (budget4 === 0) {
+						cursor3 = line + 1;
+						return;
+					}
+					return spin3(line + 1, budget4 - 1);
+				};
+				unfold(() => spin3(cursor3, 64));
+			}
+			if (start + columns < active.length) lines.push("");
+
+			start += columns;
+			return budget3 === 0 ? undefined : spin4(budget3 - 1);
 		};
-		const drawn = cards.map((card, index) => cardLines(theme, card, cardWidth, labelLines[index]!, geometry));
-		const height = Math.max(...drawn.map(card => card.length));
-		for (let line = 0; line < height; line++) {
-			const segments = drawn.map(card => {
-				const text = card[line] ?? "";
-				return text + " ".repeat(Math.max(0, cardWidth - visibleWidth(text)));
-			});
-			lines.push(segments.join(" ".repeat(CARD_GUTTER)).trimEnd());
-		}
-		if (start + columns < active.length) lines.push("");
+		unfold(() => spin4(64));
 	}
 	if (idle.length > 0) {
 		if (active.length > 0) lines.push("");
@@ -247,21 +297,54 @@ function calendarLines(theme: Theme, model: UsageDashboardModel, inner: number):
 		"",
 	];
 	let months = " ".repeat(labelWidth);
-	for (let week = 0; week < weeks; week++) {
-		const label = calendar.monthLabels[week];
-		const at = labelWidth + week * 2;
-		if (label && at >= visibleWidth(months)) months = months.padEnd(at) + label;
+	{
+		let cursor4 = 0;
+		const spin5 = (week: number, budget5: number): Break | undefined => {
+			if (!(week < weeks)) return BREAK;
+			const label = calendar.monthLabels[week];
+			const at = labelWidth + week * 2;
+			if (label && at >= visibleWidth(months)) months = months.padEnd(at) + label;
+
+			if (budget5 === 0) {
+				cursor4 = week + 1;
+				return;
+			}
+			return spin5(week + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
 	lines.push(theme.fg("dim", truncate(months, inner)));
-	for (let day = 0; day < 7; day++) {
-		let line = `${theme.fg("dim", DAY_LABELS[day]!)} `;
-		for (let week = 0; week < weeks; week++) {
-			const cell = calendar.cells[day]![week];
-			if (cell === null) line += "  ";
-			else if (cell === 0) line += `${theme.fg("dim", "·")} `;
-			else line += `${ramp[cell - 1]}■\x1b[39m `;
-		}
-		lines.push(line.trimEnd());
+	{
+		let cursor5 = 0;
+		const spin7 = (day: number, budget6: number): Break | undefined => {
+			if (!(day < 7)) return BREAK;
+			let line = `${theme.fg("dim", DAY_LABELS[day]!)} `;
+			{
+				let cursor6 = 0;
+				const spin6 = (week: number, budget7: number): Break | undefined => {
+					if (!(week < weeks)) return BREAK;
+					const cell = calendar.cells[day]![week];
+					if (cell === null) line += "  ";
+					else if (cell === 0) line += `${theme.fg("dim", "·")} `;
+					else line += `${ramp[cell - 1]}■\x1b[39m `;
+
+					if (budget7 === 0) {
+						cursor6 = week + 1;
+						return;
+					}
+					return spin6(week + 1, budget7 - 1);
+				};
+				unfold(() => spin6(cursor6, 64));
+			}
+			lines.push(line.trimEnd());
+
+			if (budget6 === 0) {
+				cursor5 = day + 1;
+				return;
+			}
+			return spin7(day + 1, budget6 - 1);
+		};
+		unfold(() => spin7(cursor5, 64));
 	}
 	return lines;
 }
@@ -297,7 +380,14 @@ defineRolePainter("col", "omp.usage.dashboard", (node, cx): Block => {
 		.filter(Boolean)
 		.join(" · ");
 	const shown = body.slice(model.scroll, model.scroll + bodyRows);
-	while (shown.length < bodyRows) shown.push("");
+	{
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(shown.length < bodyRows)) return BREAK;
+			shown.push("");
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
+	}
 	const content = [checked && theme.fg("dim", checked), ...shown, DIVIDER, theme.fg("dim", hints)];
 	const rows = boxRows(
 		theme,

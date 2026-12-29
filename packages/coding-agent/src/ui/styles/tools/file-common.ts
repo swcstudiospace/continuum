@@ -15,6 +15,7 @@ import { fileUriForTerminal } from "../../../utils/file-links";
 import { imageLinkTarget, READ_IMAGE_ROLE, RESULT_IMAGE_ROLE } from "../../transcript/image-links";
 import { expandHint } from "./frame";
 import { toolProps } from "./look";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Diagnostics shown while collapsed. */
 const COLLAPSED_DIAGNOSTICS = 5;
@@ -73,9 +74,20 @@ export function withoutDrawnPlaceholders(
 ): string {
 	if (drawn === 0 || !placeholders) return text;
 	const lines = text.split("\n");
-	for (let i = Math.min(drawn, placeholders.length) - 1; i >= 0; i--) {
-		const at = lines.lastIndexOf(placeholders[i]!.text);
-		if (at >= 0) lines.splice(at, 1);
+	{
+		let cursor = Math.min(drawn, placeholders.length) - 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const at = lines.lastIndexOf(placeholders[i]!.text);
+			if (at >= 0) lines.splice(at, 1);
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return lines.join("\n");
 }
@@ -99,7 +111,14 @@ export function webLink(cx: Pick<PaintContext, "hyperlinks">, text: string, url:
 /** `dir/` dim, `name` in the file-name color. */
 export function styledPath(theme: Theme, filePath: string): string {
 	let end = filePath.length;
-	while (end > 0 && (filePath[end - 1] === "/" || filePath[end - 1] === "\\")) end--;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(end > 0 && (filePath[end - 1] === "/" || filePath[end - 1] === "\\"))) return BREAK;
+			end--;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	const cut = Math.max(filePath.lastIndexOf("/", end - 1), filePath.lastIndexOf("\\", end - 1)) + 1;
 	const name = theme.fg(FILE_NAME_COLOR, filePath.slice(cut));
 	return cut > 0 ? `${theme.fg("dim", filePath.slice(0, cut))}${name}` : name;
@@ -124,17 +143,19 @@ export function diagnosticsRows(
 	const vertical = tree.symbol("tree.vertical");
 	const byFile = new Map<string, ParsedDiagnostic[]>();
 	const unparsed: string[] = [];
-	for (const message of diag.messages) {
+	each(diag.messages, message => {
 		const parsed = parseDiagnostic(message);
 		if (!parsed) {
 			unparsed.push(message.replaceAll("\t", "   "));
-			continue;
+			return;
 		}
 		const list = byFile.get(parsed.filePath) ?? [];
 		list.push(parsed);
 		byFile.set(parsed.filePath, list);
-	}
-	for (const list of byFile.values()) list.sort((a, b) => diagnosticOrder(a, b) || a.message.localeCompare(b.message));
+	});
+	each(byFile.values(), list => {
+		list.sort((a, b) => diagnosticOrder(a, b) || a.message.localeCompare(b.message));
+	});
 	const icon = diag.errored
 		? theme.fg("error", tree.symbol("status.error"))
 		: theme.fg("warning", tree.symbol("status.warning"));
@@ -150,39 +171,72 @@ export function diagnosticsRows(
 		if (diagIdx === null) return false;
 		return diagIdx === files[fileIdx]![1].length - 1 && fileIdx === files.length - 1 && unparsed.length === 0;
 	};
-	for (let fi = 0; fi < files.length && shown < max; fi++) {
-		const [filePath, list] = files[fi]!;
-		const after = files.slice(fi + 1).reduce((sum, [, d]) => sum + d.length, 0) + unparsed.length;
-		const lastFile = fi === files.length - 1 && unparsed.length === 0 && shown + list.length + after <= max;
-		rows.push(
-			` ${theme.fg("dim", lastFile ? lastGlyph : branchGlyph)} ${theme.fg("muted", langIcon(filePath))} ${styledPath(theme, filePath)}`,
-		);
-		for (let di = 0; di < list.length && shown < max; di++) {
-			const d = list[di]!;
-			const lastVisible = di === list.length - 1 || shown + 1 >= max;
-			const veryLast = treeEnd(fi, di, null);
-			const glyph = lastVisible || veryLast ? lastGlyph : branchGlyph;
-			const branch = lastFile ? `  ${glyph}` : `${vertical} ${glyph}`;
-			const sev =
-				d.severity === "error"
-					? theme.fg("error", tree.symbol("status.error"))
-					: d.severity === "warning"
-						? theme.fg("warning", tree.symbol("status.warning"))
-						: theme.fg("muted", tree.symbol("status.info"));
-			const color = d.severity === "error" ? "error" : d.severity === "warning" ? "warning" : "toolOutput";
-			const code = d.code ? theme.fg("dim", ` (${d.code})`) : "";
+	{
+		let cursor2 = 0;
+		const spin4 = (fi: number, budget3: number): Break | undefined => {
+			if (!(fi < files.length && shown < max)) return BREAK;
+			const [filePath, list] = files[fi]!;
+			const after = files.slice(fi + 1).reduce((sum, [, d]) => sum + d.length, 0) + unparsed.length;
+			const lastFile = fi === files.length - 1 && unparsed.length === 0 && shown + list.length + after <= max;
 			rows.push(
-				` ${theme.fg("dim", branch)} ${sev}${theme.fg("muted", `:${d.line}:${d.col}`)} ${theme.fg(color, d.message)}${code}`,
+				` ${theme.fg("dim", lastFile ? lastGlyph : branchGlyph)} ${theme.fg("muted", langIcon(filePath))} ${styledPath(theme, filePath)}`,
 			);
-			shown++;
-		}
+			{
+				let cursor3 = 0;
+				const spin3 = (di: number, budget4: number): Break | undefined => {
+					if (!(di < list.length && shown < max)) return BREAK;
+					const d = list[di]!;
+					const lastVisible = di === list.length - 1 || shown + 1 >= max;
+					const veryLast = treeEnd(fi, di, null);
+					const glyph = lastVisible || veryLast ? lastGlyph : branchGlyph;
+					const branch = lastFile ? `  ${glyph}` : `${vertical} ${glyph}`;
+					const sev =
+						d.severity === "error"
+							? theme.fg("error", tree.symbol("status.error"))
+							: d.severity === "warning"
+								? theme.fg("warning", tree.symbol("status.warning"))
+								: theme.fg("muted", tree.symbol("status.info"));
+					const color = d.severity === "error" ? "error" : d.severity === "warning" ? "warning" : "toolOutput";
+					const code = d.code ? theme.fg("dim", ` (${d.code})`) : "";
+					rows.push(
+						` ${theme.fg("dim", branch)} ${sev}${theme.fg("muted", `:${d.line}:${d.col}`)} ${theme.fg(color, d.message)}${code}`,
+					);
+					shown++;
+
+					if (budget4 === 0) {
+						cursor3 = di + 1;
+						return;
+					}
+					return spin3(di + 1, budget4 - 1);
+				};
+				unfold(() => spin3(cursor3, 64));
+			}
+
+			if (budget3 === 0) {
+				cursor2 = fi + 1;
+				return;
+			}
+			return spin4(fi + 1, budget3 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
-	for (let ui = 0; ui < unparsed.length && shown < max; ui++) {
-		const message = unparsed[ui]!;
-		const glyph = treeEnd(-1, null, ui) ? lastGlyph : branchGlyph;
-		const color = message.includes("[error]") ? "error" : message.includes("[warning]") ? "warning" : "dim";
-		rows.push(` ${theme.fg("dim", glyph)} ${theme.fg(color, message)}`);
-		shown++;
+	{
+		let cursor4 = 0;
+		const spin5 = (ui: number, budget5: number): Break | undefined => {
+			if (!(ui < unparsed.length && shown < max)) return BREAK;
+			const message = unparsed[ui]!;
+			const glyph = treeEnd(-1, null, ui) ? lastGlyph : branchGlyph;
+			const color = message.includes("[error]") ? "error" : message.includes("[warning]") ? "warning" : "dim";
+			rows.push(` ${theme.fg("dim", glyph)} ${theme.fg(color, message)}`);
+			shown++;
+
+			if (budget5 === 0) {
+				cursor4 = ui + 1;
+				return;
+			}
+			return spin5(ui + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
 	if (total > shown)
 		rows.push(` ${theme.fg("dim", lastGlyph)} ${theme.fg("muted", `… ${total - shown} more`)} ${expandHint(theme)}`);

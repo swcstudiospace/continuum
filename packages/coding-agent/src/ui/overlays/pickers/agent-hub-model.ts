@@ -15,6 +15,7 @@ import { formatCost } from "../../../modes/view-model/overlays/agent-hub-rendere
 import { type AgentRecordLike, type AgentStatus, MAIN_AGENT_ID } from "../../../registry/agent-hub-types";
 import type { ObservableSession } from "../../../task/session-observer-registry";
 import { parseThinkingLevel } from "../../../thinking/levels";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The roster's lifecycle order: live first, killed last. */
 export const STATUS_ORDER: Readonly<Record<AgentStatus, number>> = { running: 0, idle: 1, parked: 2, aborted: 3 };
@@ -215,62 +216,80 @@ export function projectAgentTree<T extends AgentRecordLike>(
 	refs.forEach((ref, index) => order.set(ref.id, index));
 	const parentById = new Map<string, string>();
 	const children = new Map<string, T[]>();
-	for (const ref of refs) {
+	each(refs, ref => {
 		const parent =
 			ref.parentId && ref.parentId !== MAIN_AGENT_ID && order.has(ref.parentId) ? ref.parentId : MAIN_AGENT_ID;
 		parentById.set(ref.id, parent);
 		const siblings = children.get(parent);
 		if (siblings) siblings.push(ref);
 		else children.set(parent, [ref]);
-	}
+	});
 	// A group's place: the earliest row of its subtree (post-order, without recursion).
 	const groupOrder = new Map<string, number>();
 	const done = new Set<string>();
 	const open = new Set<string>();
-	for (const start of refs) {
+	each(refs, start => {
 		const stack: { ref: T; expanded: boolean }[] = [{ ref: start, expanded: false }];
-		while (stack.length > 0) {
-			const { ref, expanded } = stack.pop()!;
-			if (expanded) {
-				const own = order.get(ref.id)!;
-				let at = own;
-				for (const child of children.get(ref.id) ?? []) {
-					if (spawnedWhileOpen(child) && order.get(child.id)! < own) continue;
-					at = Math.min(at, groupOrder.get(child.id) ?? Number.MAX_SAFE_INTEGER);
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(stack.length > 0)) return BREAK;
+				const { ref, expanded } = stack.pop()!;
+				if (expanded) {
+					const own = order.get(ref.id)!;
+					let at = own;
+					each(children.get(ref.id) ?? [], child => {
+						if (spawnedWhileOpen(child) && order.get(child.id)! < own) return;
+						at = Math.min(at, groupOrder.get(child.id) ?? Number.MAX_SAFE_INTEGER);
+					});
+					groupOrder.set(ref.id, at);
+					open.delete(ref.id);
+					done.add(ref.id);
+					return budget === 0 ? undefined : spin(budget - 1);
 				}
-				groupOrder.set(ref.id, at);
-				open.delete(ref.id);
-				done.add(ref.id);
-				continue;
-			}
-			if (done.has(ref.id) || open.has(ref.id)) continue;
-			open.add(ref.id);
-			stack.push({ ref, expanded: true });
-			for (const child of (children.get(ref.id) ?? []).toReversed()) {
-				if (!done.has(child.id) && !open.has(child.id)) stack.push({ ref: child, expanded: false });
-			}
+				if (done.has(ref.id) || open.has(ref.id)) return budget === 0 ? undefined : spin(budget - 1);
+				open.add(ref.id);
+				stack.push({ ref, expanded: true });
+				each((children.get(ref.id) ?? []).toReversed(), child => {
+					if (!done.has(child.id) && !open.has(child.id)) stack.push({ ref: child, expanded: false });
+				});
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
-	}
+	});
 	const lastSiblingById = new Map<string, boolean>();
-	for (const siblings of children.values()) {
+	each(children.values(), siblings => {
 		siblings.sort((a, b) => groupOrder.get(a.id)! - groupOrder.get(b.id)! || order.get(a.id)! - order.get(b.id)!);
 		siblings.forEach((ref, index) => lastSiblingById.set(ref.id, index === siblings.length - 1));
-	}
+	});
 	const rows: T[] = [];
 	const depthById = new Map<string, number>();
 	const visit = (root: T): void => {
 		const stack = [{ ref: root, depth: 0 }];
-		while (stack.length > 0) {
-			const { ref, depth } = stack.pop()!;
-			if (depthById.has(ref.id)) continue;
-			depthById.set(ref.id, depth);
-			rows.push(ref);
-			for (const child of (children.get(ref.id) ?? []).toReversed()) stack.push({ ref: child, depth: depth + 1 });
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(stack.length > 0)) return BREAK;
+				const { ref, depth } = stack.pop()!;
+				if (depthById.has(ref.id)) return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				depthById.set(ref.id, depth);
+				rows.push(ref);
+				each((children.get(ref.id) ?? []).toReversed(), child => {
+					stack.push({ ref: child, depth: depth + 1 });
+				});
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 	};
-	for (const root of children.get(MAIN_AGENT_ID) ?? []) visit(root);
+	each(children.get(MAIN_AGENT_ID) ?? [], root => {
+		visit(root);
+	});
 	// Rows a parent cycle cut off from the top still show, as roots.
-	for (const ref of refs) visit(ref);
+	each(refs, ref => {
+		visit(ref);
+	});
 	return { rows, depthById, parentById, lastSiblingById };
 }
 
@@ -285,13 +304,19 @@ export function treeSegments<T extends AgentRecordLike>(ref: T, tree: AgentTree<
 	const segments = [continuation ? (last ? "    " : "│   ") : last ? "└── " : "├── "];
 	const seen = new Set<string>();
 	let parent = tree.parentById.get(ref.id);
-	while (parent && parent !== MAIN_AGENT_ID && !seen.has(parent)) {
-		const grandparent = tree.parentById.get(parent);
-		// A top-level parent draws no connector: its children hang directly under its glyph.
-		if (!grandparent || grandparent === MAIN_AGENT_ID) break;
-		seen.add(parent);
-		segments.push(tree.lastSiblingById.get(parent) ? "    " : "│   ");
-		parent = grandparent;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(parent && parent !== MAIN_AGENT_ID && !seen.has(parent))) return BREAK;
+			const grandparent = tree.parentById.get(parent);
+			// A top-level parent draws no connector: its children hang directly under its glyph.
+			if (!grandparent || grandparent === MAIN_AGENT_ID) return BREAK;
+			seen.add(parent);
+			segments.push(tree.lastSiblingById.get(parent) ? "    " : "│   ");
+			parent = grandparent;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return segments;
 }

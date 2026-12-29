@@ -11,6 +11,7 @@ import { padTo, spaces, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { TspTone } from "@oh-my-pi/pi-wire";
 import { clip, sceneChildRows, type SceneTerm } from "./scenes";
 import { termOf } from "./wizard";
+import { each as eachKernel } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal facts of one card. */
 export interface ChoiceCardTerm {
@@ -91,11 +92,11 @@ function pairBlock(cards: readonly Card[], width: number, cx: PaintContext): Blo
 function stackBlock(cards: readonly Card[], width: number, cx: PaintContext): Block {
 	const rows: string[] = [];
 	const hits: Hit[] = [];
-	for (const card of cards) {
+	eachKernel(cards, card => {
 		const box = boxed(card, faceRows(card, width - 4, cx), width, cx);
 		hits.push(hit(card, rows.length, 0, width, box.length));
 		rows.push(...box);
-	}
+	});
 	return { rows, hits };
 }
 

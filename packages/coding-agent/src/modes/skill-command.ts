@@ -7,6 +7,7 @@ import { type CustomMessage, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails 
 import type { AgentSession } from "../session/agent-session";
 import type { DroppedPrompt } from "../session/agent-session-types";
 import type { InteractiveModeContext } from "./types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type SkillCommandHost = Pick<
 	InteractiveModeContext,
@@ -69,19 +70,37 @@ export function createSkillPromptMessage(built: BuiltSkillPromptMessage, images?
 	if (images?.length && details.richText) {
 		const slots = new Set<number>();
 		const collect = (parts: readonly RichTextPart[]): void => {
-			for (const part of parts) {
-				if (typeof part === "string") continue;
+			each(parts, part => {
+				if (typeof part === "string") return;
 				if (part.type === "paste") collect(flattenRichText(part.content));
 				else if (part.type === "image" || part.type === "video") slots.add(part.n);
-			}
+			});
 		};
 		collect(details.richText);
 		let richText: RichTextPart[] | undefined;
-		for (let n = 1; n <= images.length; n++) {
-			if (slots.has(n)) continue;
-			richText ??= [...details.richText];
-			if (richText.length) richText.push(" ");
-			richText.push({ type: "image", n });
+		const draft = details.richText;
+		{
+			let cursor = 1;
+			const spin = (n: number, budget: number): Break | undefined => {
+				if (!(n <= images.length)) return BREAK;
+				if (slots.has(n)) {
+					if (budget === 0) {
+						cursor = n + 1;
+						return;
+					}
+					return spin(n + 1, budget - 1);
+				}
+				richText ??= [...draft];
+				if (richText.length) richText.push(" ");
+				richText.push({ type: "image", n });
+
+				if (budget === 0) {
+					cursor = n + 1;
+					return;
+				}
+				return spin(n + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		if (richText) details = { ...details, richText };
 	}

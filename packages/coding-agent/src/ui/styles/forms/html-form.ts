@@ -37,6 +37,7 @@ import { defineAskCardLook, pillChipsLine } from "../panels/ask-dialog";
 import { bindingGlyph, boxRows, termOf } from "../panels/common";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { actionKey, formatKeyHint, formatKeyHints } from "../../keys/hints";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal facts of the dialog card. */
 export type HtmlFormLook = {
@@ -177,21 +178,44 @@ function chipText(theme: Theme, text: string, document?: AtomDocument, from = 0,
 	// A wrapped row or a paged note may start far into the document.
 	let lo = 0;
 	let hi = atoms.length;
-	while (lo < hi) {
-		const mid = (lo + hi) >>> 1;
-		if (atoms[mid]!.to <= from + offset) lo = mid + 1;
-		else hi = mid;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(lo < hi)) return BREAK;
+			const mid = (lo + hi) >>> 1;
+			if (atoms[mid]!.to <= from + offset) lo = mid + 1;
+			else hi = mid;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	let out = "";
-	for (let i = lo; i < atoms.length; i++) {
-		const atom = atoms[i]!;
-		if (atom.from >= to + offset) break;
-		if (atom.data.type !== "image") continue;
-		const start = Math.max(from, atom.from - offset);
-		const end = Math.min(to, atom.to - offset);
-		const color = chipColor("image", atom.data.ref ?? atom.data.n);
-		out += `${text.slice(from, start)}${fgSgr(color, theme.depth)}${theme.style("strong", text.slice(start, end))}\x1b[39m`;
-		from = end;
+	{
+		let cursor2 = lo;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < atoms.length)) return BREAK;
+			const atom = atoms[i]!;
+			if (atom.from >= to + offset) return BREAK;
+			if (atom.data.type !== "image") {
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			}
+			const start = Math.max(from, atom.from - offset);
+			const end = Math.min(to, atom.to - offset);
+			const color = chipColor("image", atom.data.ref ?? atom.data.n);
+			out += `${text.slice(from, start)}${fgSgr(color, theme.depth)}${theme.style("strong", text.slice(start, end))}\x1b[39m`;
+			from = end;
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return out + text.slice(from, to);
 }
@@ -290,9 +314,20 @@ function appendWrappedEditorRows(
 	const rows = textareaRows(layouts, text, editorWrapWidth(width, indent));
 	const caretRow = rowOf(rows, cursor);
 	const caret = { line: lines.length + caretRow, col: indent + caretColumn(text, rows[caretRow]!, cursor) };
-	for (let i = 0; i < rows.length; i++) {
-		const at = i === caretRow && draw ? cursor : undefined;
-		lines.push(gutter + paintEditorRow(theme, text, rows[i]!, at, line.document, line.offset));
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < rows.length)) return BREAK;
+			const at = i === caretRow && draw ? cursor : undefined;
+			lines.push(gutter + paintEditorRow(theme, text, rows[i]!, at, line.document, line.offset));
+
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 	return { end: caret.line + 1, caret };
 }
@@ -333,13 +368,15 @@ export function blockLines(
 			const cols = Math.max(0, ...block.rows.map(row => row.length));
 			const natural = Array.from({ length: cols }, () => 0);
 			const words = Array.from({ length: cols }, () => 1);
-			for (const row of block.rows) {
+			each(block.rows, row => {
 				row.forEach((cell, j) => {
 					const text = spansText(cell);
-					for (const part of text.split("\n")) natural[j] = Math.max(natural[j]!, visibleWidth(part));
+					each(text.split("\n"), part => {
+						natural[j] = Math.max(natural[j]!, visibleWidth(part));
+					});
 					words[j] = Math.max(words[j]!, longestWord(text));
 				});
-			}
+			});
 			const available = width - TABLE_GAP * Math.max(0, cols - 1);
 			const widths =
 				natural.reduce((a, b) => a + b, 0) <= available ? natural : fitColumns(natural, words, available);
@@ -347,7 +384,14 @@ export function blockLines(
 				const cells = widths.map((w, j) => {
 					const text = styled(theme, row[j] ?? [], head ? "text" : "muted");
 					const lines = wrap(head ? theme.style("strong", text) : text, Math.max(1, w));
-					while (lines.length > 1 && lines.at(-1) === "") lines.pop();
+					{
+						const spin4 = (budget4: number): Break | undefined => {
+							if (!(lines.length > 1 && lines.at(-1) === "")) return BREAK;
+							lines.pop();
+							return budget4 === 0 ? undefined : spin4(budget4 - 1);
+						};
+						unfold(() => spin4(64));
+					}
 					return lines;
 				});
 				const height = Math.max(1, ...cells.map(lines => lines.length));
@@ -448,7 +492,10 @@ function foldLines(theme: Theme, model: HtmlFormModel, index: number, width: num
 		const suffix = noteDocument?.atoms.length ? flattenLine(chipText(theme, noteDocument.text, noteDocument)) : note;
 		lines.push(`  ${truncate(pillChipsLine(theme, shown, suffix), inner, "…")}`);
 	}
-	if (error) for (const row of wrap(theme.fg("error", error), inner)) lines.push(`  ${row}`);
+	if (error)
+		each(wrap(theme.fg("error", error), inner), row => {
+			lines.push(`  ${row}`);
+		});
 	return lines;
 }
 
@@ -486,7 +533,7 @@ function optionRows(
 	const answer = model.answer(index);
 	const rows = model.rows(index);
 	const lines = column.lines;
-	for (const row of rows) {
+	each(rows, row => {
 		const selected = view.focused && view.row === row;
 		if (selected) column.focusStart = lines.length;
 		/** The row after the Other box's caret, kept in view while it is edited. */
@@ -551,7 +598,7 @@ function optionRows(
 			column.focusEnd = note.end;
 			column.caret = note.caret;
 		}
-	}
+	});
 }
 
 function dropdownRows(
@@ -583,15 +630,26 @@ function dropdownRows(
 			`${left}${arrow ? `─${arrow}${"─".repeat(Math.max(0, boxWidth - 4))}` : "─".repeat(Math.max(0, boxWidth - 2))}${right}`,
 		);
 	const out = [`  ${edge("╭", up ? "↑" : "", "╮")}`];
-	for (let i = start; i < start + visible; i++) {
-		const selected = i === highlight;
-		const pointer = selected ? "❯ " : "  ";
-		const tick = i === chosen ? theme.fg("success", "✓") : " ";
-		const room = Math.max(1, inside - 4);
-		const marker = markerOf(i);
-		const text = truncate(labelOf(i), Math.max(1, room - visibleWidth(marker)), "…");
-		const body = `${theme.fg(selected ? "accent" : field.options[i]!.disabled ? "dim" : "text", `${pointer}${text}`)}${theme.fg(answer.checked.has(i) ? "success" : "dim", marker)}${" ".repeat(Math.max(0, room - visibleWidth(text) - visibleWidth(marker)))}`;
-		out.push(`  ${theme.fg("accent", "│ ")}${body} ${tick}${theme.fg("accent", " │")}`);
+	{
+		let cursor4 = start;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < start + visible)) return BREAK;
+			const selected = i === highlight;
+			const pointer = selected ? "❯ " : "  ";
+			const tick = i === chosen ? theme.fg("success", "✓") : " ";
+			const room = Math.max(1, inside - 4);
+			const marker = markerOf(i);
+			const text = truncate(labelOf(i), Math.max(1, room - visibleWidth(marker)), "…");
+			const body = `${theme.fg(selected ? "accent" : field.options[i]!.disabled ? "dim" : "text", `${pointer}${text}`)}${theme.fg(answer.checked.has(i) ? "success" : "dim", marker)}${" ".repeat(Math.max(0, room - visibleWidth(text) - visibleWidth(marker)))}`;
+			out.push(`  ${theme.fg("accent", "│ ")}${body} ${tick}${theme.fg("accent", " │")}`);
+
+			if (budget5 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
 	out.push(`  ${edge("╰", down ? "↓" : "", "╯")}`);
 	return out;
@@ -658,29 +716,40 @@ function openFieldLines(
 			const rows = textareaRows(layouts, text, editorWrapWidth(width));
 			const caretRow = rowOf(rows, cursor);
 			const shown = Math.max(4, rows.length);
-			for (let r = 0; r < shown; r++) {
-				const row = rows[r];
-				const onCaret = r === caretRow;
-				let content = row
-					? paintEditorRow(
-							theme,
-							text,
-							row,
-							onCaret && view.focused && view.drawCaret ? cursor : undefined,
-							answer.document,
-						)
-					: theme.fgResolved("text", "");
-				if (onCaret) column.caret = { line: lines.length, col: 4 + (row ? caretColumn(text, row, cursor) : 0) };
-				if (r === 0 && text === "") {
-					// The placeholder sits at the right edge, a cell in from it; it goes when it does not fit.
-					const placeholder = field.placeholder ?? "";
-					const gap = room - 1 - visibleWidth(placeholder);
-					const caret = view.drawCaret ? "▏" : " ";
-					content = theme.fgResolved("text", `${caret}${gap >= 1 ? `${" ".repeat(gap)}${placeholder}` : ""}`);
-				}
-				lines.push(truncate(`  ${bar} ${content}`, width, "…"));
-				// A textarea taller than the box scrolls to the caret's row.
-				if (r === caretRow) column.focusEnd = lines.length;
+			{
+				let cursor5 = 0;
+				const spin6 = (r: number, budget6: number): Break | undefined => {
+					if (!(r < shown)) return BREAK;
+					const row = rows[r];
+					const onCaret = r === caretRow;
+					let content = row
+						? paintEditorRow(
+								theme,
+								text,
+								row,
+								onCaret && view.focused && view.drawCaret ? cursor : undefined,
+								answer.document,
+							)
+						: theme.fgResolved("text", "");
+					if (onCaret) column.caret = { line: lines.length, col: 4 + (row ? caretColumn(text, row, cursor) : 0) };
+					if (r === 0 && text === "") {
+						// The placeholder sits at the right edge, a cell in from it; it goes when it does not fit.
+						const placeholder = field.placeholder ?? "";
+						const gap = room - 1 - visibleWidth(placeholder);
+						const caret = view.drawCaret ? "▏" : " ";
+						content = theme.fgResolved("text", `${caret}${gap >= 1 ? `${" ".repeat(gap)}${placeholder}` : ""}`);
+					}
+					lines.push(truncate(`  ${bar} ${content}`, width, "…"));
+					// A textarea taller than the box scrolls to the caret's row.
+					if (r === caretRow) column.focusEnd = lines.length;
+
+					if (budget6 === 0) {
+						cursor5 = r + 1;
+						return;
+					}
+					return spin6(r + 1, budget6 - 1);
+				};
+				unfold(() => spin6(cursor5, 64));
 			}
 		} else {
 			// Too narrow to leave 3 cells (a wide character and the end caret), the bar gives up its indent.
@@ -711,13 +780,17 @@ function openFieldLines(
 					field.type === "password" ? undefined : answer.document,
 				);
 				column.caret = { line: lines.length + box.caret.row, col: indent + box.caret.col };
-				for (const row of box.rows) lines.push(head + row);
+				each(box.rows, row => {
+					lines.push(head + row);
+				});
 			}
 		}
 		if (error) lines.push(clip(`    ${theme.fg("error", error)}`, width));
 	}
 	if (field.kind === "choice" && error)
-		for (const row of wrap(theme.fg("error", error), Math.max(1, width - 4))) lines.push(`    ${row}`);
+		each(wrap(theme.fg("error", error), Math.max(1, width - 4)), row => {
+			lines.push(`    ${row}`);
+		});
 	column.focusEnd = Math.max(column.focusEnd, column.focusStart + 1);
 }
 
@@ -741,7 +814,7 @@ function buildColumn(
 		if (lines.length > 0 && !tight) lines.push("");
 	};
 	const emitParts = (parts: readonly FormPart[]): void => {
-		for (const { section: s, start, end } of parts) {
+		each(parts, ({ section: s, start, end }) => {
 			const section = model.form.sections[s]!;
 			// A title keeps the block after it under it; a short text block right before a field, that field.
 			let keep: "title" | "caption" | undefined;
@@ -750,47 +823,70 @@ function buildColumn(
 				lines.push(...wrap(theme.style("strong", styled(theme, section.title, "text")), width));
 				keep = "title";
 			}
-			for (let at = start; at < end; at++) {
-				const block = section.blocks[at]!;
-				if (block.kind !== "field") {
-					if (isFoldCaption(section.blocks, at, focused, field => model.questions.get(field))) continue;
-					const rows = blockLines(
-						cx,
-						block,
-						width,
-						look.media?.get(`c${s}.${at}`),
-						pictureRowLimit(look.terminalRows),
-					);
-					part(keep === "title");
-					lines.push(...rows);
-					keep = block.kind === "text" && rows.length <= CAPTION_MAX_ROWS ? "caption" : undefined;
-					continue;
-				}
-				part(keep !== undefined);
-				keep = undefined;
-				const index = model.form.fields.indexOf(block.field);
-				const start = lines.length;
-				if (block.field === focused) openFieldLines(theme, model, index, view, width, column, layouts);
-				else lines.push(...foldLines(theme, model, index, width));
-				column.fields.set(index, { start, end: lines.length });
+			{
+				let cursor6 = start;
+				const spin7 = (at: number, budget7: number): Break | undefined => {
+					if (!(at < end)) return BREAK;
+					const block = section.blocks[at]!;
+					if (block.kind !== "field") {
+						if (isFoldCaption(section.blocks, at, focused, field => model.questions.get(field))) {
+							if (budget7 === 0) {
+								cursor6 = at + 1;
+								return;
+							}
+							return spin7(at + 1, budget7 - 1);
+						}
+						const rows = blockLines(
+							cx,
+							block,
+							width,
+							look.media?.get(`c${s}.${at}`),
+							pictureRowLimit(look.terminalRows),
+						);
+						part(keep === "title");
+						lines.push(...rows);
+						keep = block.kind === "text" && rows.length <= CAPTION_MAX_ROWS ? "caption" : undefined;
+						{
+							if (budget7 === 0) {
+								cursor6 = at + 1;
+								return;
+							}
+							return spin7(at + 1, budget7 - 1);
+						}
+					}
+					part(keep !== undefined);
+					keep = undefined;
+					const index = model.form.fields.indexOf(block.field);
+					const start = lines.length;
+					if (block.field === focused) openFieldLines(theme, model, index, view, width, column, layouts);
+					else lines.push(...foldLines(theme, model, index, width));
+					column.fields.set(index, { start, end: lines.length });
+
+					if (budget7 === 0) {
+						cursor6 = at + 1;
+						return;
+					}
+					return spin7(at + 1, budget7 - 1);
+				};
+				unfold(() => spin7(cursor6, 64));
 			}
-		}
+		});
 	};
 	emitParts(intro);
-	for (const group of groups) {
+	each(groups, group => {
 		if (typeof view.active !== "number" || !group.fields.includes(view.active)) {
-			for (const index of group.fields) {
+			each(group.fields, index => {
 				part();
 				lines.push(...foldLines(theme, model, index, width));
-			}
-			continue;
+			});
+			return;
 		}
 		const before = lines.length;
 		emitParts(group.parts);
 		column.groupEnd = lines.length;
 		// The first group's head is the intro's too.
 		column.groupStart = group.index === 0 || before === 0 ? 0 : before + 1;
-	}
+	});
 	lines.push("");
 	const errors = model.errorCount();
 	const submitFocused = view.active === "submit" && view.focused;
@@ -812,7 +908,16 @@ function buildColumn(
 	// Apply the note at its overlay position before counting rows. The picker itself needs the viewport height.
 	if (column.overlay) {
 		const { at, rows } = column.overlay;
-		for (let i = 0; i < rows.length; i++) lines[at + i] = rows[i]!;
+		{
+			let i = 0;
+			const spin8 = (budget8: number): Break | undefined => {
+				if (!(i < rows.length)) return BREAK;
+				lines[at + i] = rows[i]!;
+				i++;
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			unfold(() => spin8(64));
+		}
 	}
 	return column;
 }
@@ -875,7 +980,9 @@ function tallest(cx: PaintContext, look: HtmlFormLook, width: number, current: V
 		const row = rows.includes(OTHER_ROW) ? OTHER_ROW : (rows[0] ?? 0);
 		views.push({ ...current, active: index, row, dropdown: undefined, note: undefined });
 	});
-	for (const view of views) max = Math.max(max, buildColumn(cx, look, view, width, layouts).lines.length);
+	each(views, view => {
+		max = Math.max(max, buildColumn(cx, look, view, width, layouts).lines.length);
+	});
 	return max;
 }
 
@@ -974,13 +1081,24 @@ function paintHtmlForm(node: UiNode, cx: PaintContext): Block {
 	const scrolls = lines.length > rows;
 	const thumb = scrolls ? Math.max(1, Math.floor((rows * rows) / lines.length)) : 0;
 	const thumbAt = scrolls ? Math.round((offset / Math.max(1, maxOffset)) * (rows - thumb)) : 0;
-	for (let i = 0; i < rows; i++) {
-		const line = lines[offset + i] ?? "";
-		if (!scrolls) content.push(line);
-		else {
-			const bar = i >= thumbAt && i < thumbAt + thumb ? theme.fg("accent", "█") : theme.fg("muted", "│");
-			content.push(`${padTo(truncate(line, inner - 1, ""), inner - 1)}${bar}`);
-		}
+	{
+		let cursor7 = 0;
+		const spin9 = (i: number, budget9: number): Break | undefined => {
+			if (!(i < rows)) return BREAK;
+			const line = lines[offset + i] ?? "";
+			if (!scrolls) content.push(line);
+			else {
+				const bar = i >= thumbAt && i < thumbAt + thumb ? theme.fg("accent", "█") : theme.fg("muted", "│");
+				content.push(`${padTo(truncate(line, inner - 1, ""), inner - 1)}${bar}`);
+			}
+
+			if (budget9 === 0) {
+				cursor7 = i + 1;
+				return;
+			}
+			return spin9(i + 1, budget9 - 1);
+		};
+		unfold(() => spin9(cursor7, 64));
 	}
 	content.push(...skip);
 	const omissions = `${view.note?.omittedBefore ? "‹" : ""}${view.note?.omittedAfter ? "›" : ""}`;

@@ -14,6 +14,7 @@ import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { keyLabel } from "../../keys/hints";
 import { termOf } from "./common";
 import { appInterruptKeys } from "../../../config/keybindings/matchers";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface PauseTerm {
 	readonly since: number;
@@ -61,12 +62,28 @@ defineRolePainter("col", "omp.pause", (node, cx): Block => {
 	const lines: string[] = [];
 	const full: string[] = [];
 	if (sessionLine) full.push(center(sessionLine, width), "");
-	for (let i = 0; i < GLYPH_ROWS; i++) full.push(center(theme.fg("accent", GLYPH), width));
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < GLYPH_ROWS)) return BREAK;
+			full.push(center(theme.fg("accent", GLYPH), width));
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
 	full.push("", center(theme.style("strong", theme.fg("accent", "P A U S E D")), width), "");
 	const factWidth = Math.max(...FACT_LINES.map(visibleWidth));
 	const factLead = " ".repeat(Math.max(0, Math.floor((width - factWidth) / 2)));
-	for (const fact of FACT_LINES) full.push(`${factLead}${theme.fg("muted", fact)}`);
-	for (const line of settlement) full.push(center(line, width));
+	each(FACT_LINES, fact => {
+		full.push(`${factLead}${theme.fg("muted", fact)}`);
+	});
+	each(settlement, line => {
+		full.push(center(line, width));
+	});
 	const resumeHint = `${interrupt} · ${keyLabel(theme, "enter")} · ${keyLabel(theme, "space")} — resume`;
 	full.push(center(clock, width), "", center(theme.fg("dim", resumeHint), width));
 

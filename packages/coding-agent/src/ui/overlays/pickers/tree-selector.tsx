@@ -44,6 +44,7 @@ import { matchesAppInterrupt, matchesSelectCancel, selectKeyId } from "../../../
 import { collectBlocks, type Target, targetCopy, turnPreview } from "./copy-selector";
 import { closeAction, PICKER_KEY, pickerAction } from "./select-sheet";
 import { confirmKbd } from "../../keys/hints";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A persisted session entry as the tree shows it. */
 export type SessionTreeEntry = { id: string; parentId: string | null } & (
@@ -280,11 +281,11 @@ function branchRows(
 	const rows: Row[] = [];
 	const placed = new Set<string>();
 	// A leaf moved back onto a split (the current leaf, with nothing new after it) is that split's row.
-	for (const row of tree ? conversationRows(tree, true) : []) {
+	each(tree ? conversationRows(tree, true) : [], row => {
 		// A split before any entry (several roots) has nothing to switch to; a leaf where branches part (the current
 		// leaf, moved back without a new entry) is that split's row.
 		const node = row.at === undefined ? undefined : nodeById.get(row.at);
-		if (!node || placed.has(node.entry.id)) continue;
+		if (!node || placed.has(node.entry.id)) return;
 		placed.add(node.entry.id);
 		rows.push({
 			node,
@@ -295,7 +296,7 @@ function branchRows(
 			guides: [],
 			branch: row,
 		});
-	}
+	});
 	return rows;
 }
 
@@ -311,26 +312,58 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 	};
 	// Iterative walks throughout: a long linear session nests thousands of entries deep.
 	const parentOf = new Map<string, string | null>();
-	for (const root of props.roots) parentOf.set(root.entry.id, null);
+	each(props.roots, root => {
+		parentOf.set(root.entry.id, null);
+	});
 	const visited: TreeSelectorNode[] = [];
 	const unvisited = [...props.roots];
-	for (let node = unvisited.pop(); node; node = unvisited.pop()) {
-		visited.push(node);
-		for (const child of node.children) {
-			parentOf.set(child.entry.id, node.entry.id);
-			unvisited.push(child);
-		}
+	{
+		let node = unvisited.pop();
+		const spin = (budget: number): Break | undefined => {
+			if (!node) return BREAK;
+			visited.push(node);
+			each(node.children, child => {
+				parentOf.set(child.entry.id, node!.entry.id);
+				unvisited.push(child);
+			});
+
+			node = unvisited.pop();
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	// Entries at and under each node; parents were visited before their children.
 	const sizeOf = new Map<TreeSelectorNode, number>();
-	for (let at = visited.length - 1; at >= 0; at--) {
-		const node = visited[at]!;
-		let size = 1;
-		for (const child of node.children) size += sizeOf.get(child)!;
-		sizeOf.set(node, size);
+	{
+		let cursor2 = visited.length - 1;
+		const spin2 = (at: number, budget2: number): Break | undefined => {
+			if (!(at >= 0)) return BREAK;
+			const node = visited[at]!;
+			let size = 1;
+			each(node.children, child => {
+				size += sizeOf.get(child)!;
+			});
+			sizeOf.set(node, size);
+
+			if (budget2 === 0) {
+				cursor2 = at - 1;
+				return;
+			}
+			return spin2(at - 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	const activePath = new Set<string>();
-	for (let id: string | null | undefined = leafId; id; id = parentOf.get(id)) activePath.add(id);
+	{
+		let id: string | null | undefined = leafId;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!id) return BREAK;
+			activePath.add(id);
+			id = parentOf.get(id);
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	/**
 	 * `nodes` with the branch the line goes on along first: the one holding the current leaf, else the largest (the
 	 * newest of equals), so an abandoned stub, not the line that went on past it, is what nests as a side branch.
@@ -338,9 +371,19 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 	const continuingFirst = (nodes: readonly TreeSelectorNode[]): readonly TreeSelectorNode[] => {
 		if (nodes.length < 2) return nodes;
 		let main = nodes.findIndex(node => activePath.has(node.entry.id));
-		if (main < 0)
-			for (let at = 0; at < nodes.length; at++)
+		if (main < 0) {
+			let cursor3 = 0;
+			const spin4 = (at: number, budget4: number): Break | undefined => {
+				if (!(at < nodes.length)) return BREAK;
 				if (main < 0 || sizeOf.get(nodes[at]!)! >= sizeOf.get(nodes[main]!)!) main = at;
+				if (budget4 === 0) {
+					cursor3 = at + 1;
+					return;
+				}
+				return spin4(at + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor3, 64));
+		}
 		return main === 0 ? nodes : [nodes[main]!, ...nodes.slice(0, main), ...nodes.slice(main + 1)];
 	};
 
@@ -370,9 +413,20 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 			guides: readonly boolean[],
 			siblings = nodes.length,
 		): void => {
-			for (let index = nodes.length - 1; index >= 0; index--) {
-				const lastSibling = index === nodes.length - 1;
-				pending.push({ node: nodes[index]!, depth, parent, siblings, lastSibling, guides });
+			{
+				let cursor4 = nodes.length - 1;
+				const spin5 = (index: number, budget5: number): Break | undefined => {
+					if (!(index >= 0)) return BREAK;
+					const lastSibling = index === nodes.length - 1;
+					pending.push({ node: nodes[index]!, depth, parent, siblings, lastSibling, guides });
+
+					if (budget5 === 0) {
+						cursor4 = index - 1;
+						return;
+					}
+					return spin5(index - 1, budget5 - 1);
+				};
+				unfold(() => spin5(cursor4, 64));
 			}
 		};
 		// Roots never go on from one another: the current leaf's comes first, the rest in order.
@@ -380,31 +434,43 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 		const activeRoot = roots.findIndex(root => activePath.has(root.entry.id));
 		if (activeRoot > 0) roots.unshift(...roots.splice(activeRoot, 1));
 		pushSiblings(roots, 0, undefined, []);
-		for (let row = pending.pop(); row; row = pending.pop()) {
-			if (shown(row.node)) out.push(row);
-			const { node, depth, parent, siblings, lastSibling, guides } = row;
-			// A branch head keeps its fork's guide running down its own branch while siblings follow it:
-			// whatever the filter hides, the rows under it show where they hang.
-			const below = siblings > 1 && depth > 0 ? guides.with(depth - 1, !lastSibling) : guides;
-			const children = continuingFirst(node.children.filter(live));
-			if (children.length > 1) forks.add(node.entry.id);
-			if (roots.length > 1 && parent === undefined) {
-				// Several roots: each one's entries hang under it.
-				pushSiblings(children, depth + 1, node.entry.id, [...below, false]);
-				continue;
-			}
-			// The line goes on at this depth once its side branches are drawn: pushed first, it pops last.
-			if (children[0])
-				pending.push({
-					node: children[0],
-					depth,
-					parent: node.entry.id,
-					siblings: 1,
-					lastSibling: true,
-					guides: below,
-				});
-			if (children.length > 1)
-				pushSiblings(children.slice(1), depth + 1, node.entry.id, [...below, false], children.length);
+		{
+			let row = pending.pop();
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!row) return BREAK;
+				{
+					if (shown(row.node)) out.push(row);
+					const { node, depth, parent, siblings, lastSibling, guides } = row;
+					// A branch head keeps its fork's guide running down its own branch while siblings follow it:
+					// whatever the filter hides, the rows under it show where they hang.
+					const below = siblings > 1 && depth > 0 ? guides.with(depth - 1, !lastSibling) : guides;
+					const children = continuingFirst(node.children.filter(live));
+					if (children.length > 1) forks.add(node.entry.id);
+					if (roots.length > 1 && parent === undefined) {
+						// Several roots: each one's entries hang under it.
+						pushSiblings(children, depth + 1, node.entry.id, [...below, false]);
+						{
+							row = pending.pop();
+							return budget6 === 0 ? undefined : spin6(budget6 - 1);
+						}
+					}
+					// The line goes on at this depth once its side branches are drawn: pushed first, it pops last.
+					if (children[0])
+						pending.push({
+							node: children[0],
+							depth,
+							parent: node.entry.id,
+							siblings: 1,
+							lastSibling: true,
+							guides: below,
+						});
+					if (children.length > 1)
+						pushSiblings(children.slice(1), depth + 1, node.entry.id, [...below, false], children.length);
+				}
+				row = pending.pop();
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
 		}
 		return { rows: out, forks };
 	};
@@ -478,10 +544,22 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 		const shown = new Set<string>();
 		const live = new Set<string>();
 		// Pre-order reversed visits children before their parent: a subtree is live when any row in it shows.
-		for (let at = rows.length - 1; at >= 0; at--) {
-			const node = rows[at]!.node;
-			if (passes(rows[at]!)) shown.add(node.entry.id);
-			if (shown.has(node.entry.id) || node.children.some(child => live.has(child.entry.id))) live.add(node.entry.id);
+		{
+			let cursor5 = rows.length - 1;
+			const spin7 = (at: number, budget7: number): Break | undefined => {
+				if (!(at >= 0)) return BREAK;
+				const node = rows[at]!.node;
+				if (passes(rows[at]!)) shown.add(node.entry.id);
+				if (shown.has(node.entry.id) || node.children.some(child => live.has(child.entry.id)))
+					live.add(node.entry.id);
+
+				if (budget7 === 0) {
+					cursor5 = at - 1;
+					return;
+				}
+				return spin7(at - 1, budget7 - 1);
+			};
+			unfold(() => spin7(cursor5, 64));
 		}
 		return layout(
 			node => live.has(node.entry.id),
@@ -493,7 +571,19 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 	/** The nearest visible row for `id`: itself, else its closest visible ancestor, else the first row. */
 	const nearestVisible = (id: string | null): string | null => {
 		const shown = new Set(visible().map(row => row.node.entry.id));
-		for (let at: string | null | undefined = id; at; at = parentOf.get(at)) if (shown.has(at)) return at;
+		{
+			let at: string | null | undefined = id;
+			const spin8 = (budget8: number): Returned<string | null> | Break | undefined => {
+				if (!at) return BREAK;
+				if (shown.has(at)) return returning(at);
+				at = parentOf.get(at);
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			{
+				const walked = unfold(() => spin8(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
+		}
 		return visible()[0]?.node.entry.id ?? null;
 	};
 	/** The selection the user made; shown as its nearest visible row. */
@@ -514,9 +604,18 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 	};
 	const moveTurn = (direction: -1 | 1): void => {
 		const shown = visible();
-		for (let at = index() + direction; at >= 0 && at < shown.length; at += direction) {
-			const role = messageOf(shown[at]!.node.entry)?.role;
-			if (role === "user" || role === "assistant") return selectAt(at);
+		{
+			let at = index() + direction;
+			{
+				const walked1 = unfold(() => {
+					if (!(at >= 0 && at < shown.length)) return BREAK;
+					const role = messageOf(shown[at]!.node.entry)?.role;
+					if (role === "user" || role === "assistant") return returning(selectAt(at));
+
+					at += direction;
+				});
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 	};
 	/** Re-anchor on what shows after a filter or search change (an empty result keeps the anchor). */
@@ -526,14 +625,34 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 	// Each entry's graph row: the first row (top to bottom) at or under it. A split precedes its branches, so the
 	// entries above a split take it and those below take the end of their branch.
 	const branchRowOf = new Map<string, string>();
-	for (const row of branches)
-		for (let id: string | null | undefined = row.node.entry.id; id && !branchRowOf.has(id); id = parentOf.get(id))
-			branchRowOf.set(id, row.node.entry.id);
+	each(branches, row => {
+		{
+			let id: string | null | undefined = row.node.entry.id;
+			const spin9 = (budget9: number): Break | undefined => {
+				if (!(id && !branchRowOf.has(id))) return BREAK;
+				branchRowOf.set(id, row.node.entry.id);
+				id = parentOf.get(id);
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			unfold(() => spin9(64));
+		}
+	});
 	/** The graph row of `id`'s branch, or of the nearest entry above it on one (bookkeeping no branch carries). */
 	const rowOf = (id: string | null): string | undefined => {
-		for (let at: string | null | undefined = id; at; at = parentOf.get(at)) {
-			const row = branchRowOf.get(at);
-			if (row) return row;
+		{
+			let at: string | null | undefined = id;
+			const spin10 = (budget10: number): Returned<string | undefined> | Break | undefined => {
+				if (!at) return BREAK;
+				const row = branchRowOf.get(at);
+				if (row) return returning(row);
+
+				at = parentOf.get(at);
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin10(64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 		return undefined;
 	};
@@ -593,46 +712,96 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 	const branchTargets = computed(() => {
 		const shown = visible();
 		const visibleIndex = new Map<string, number>();
-		for (let at = 0; at < shown.length; at++) visibleIndex.set(shown[at]!.node.entry.id, at);
+		{
+			let cursor6 = 0;
+			const spin11 = (at: number, budget11: number): Break | undefined => {
+				if (!(at < shown.length)) return BREAK;
+				visibleIndex.set(shown[at]!.node.entry.id, at);
+				if (budget11 === 0) {
+					cursor6 = at + 1;
+					return;
+				}
+				return spin11(at + 1, budget11 - 1);
+			};
+			unfold(() => spin11(cursor6, 64));
+		}
 		// Rows are in pre-order: one bottom-up pass finds every node's first visible row.
 		const firstVisible = new Map<string, TreeSelectorNode>();
-		for (let at = rows.length - 1; at >= 0; at--) {
-			const node = rows[at]!.node;
-			let target = visibleIndex.has(node.entry.id) ? node : undefined;
-			for (const child of target ? [] : orderedChildren(node)) {
-				target = firstVisible.get(child.entry.id);
-				if (target) break;
-			}
-			if (target) firstVisible.set(node.entry.id, target);
+		{
+			let cursor7 = rows.length - 1;
+			const spin12 = (at: number, budget12: number): Break | undefined => {
+				if (!(at >= 0)) return BREAK;
+				const node = rows[at]!.node;
+				let target = visibleIndex.has(node.entry.id) ? node : undefined;
+				first(target ? [] : orderedChildren(node), child => {
+					target = firstVisible.get(child.entry.id);
+					if (target) return BREAK;
+				});
+				if (target) firstVisible.set(node.entry.id, target);
+
+				if (budget12 === 0) {
+					cursor7 = at - 1;
+					return;
+				}
+				return spin12(at - 1, budget12 - 1);
+			};
+			unfold(() => spin12(cursor7, 64));
 		}
 		const byTarget = new Map<string, { heads: string[]; target: TreeSelectorNode }>();
 		const addFork = (branches: readonly TreeSelectorNode[]): void => {
 			if (branches.length < 2) return;
-			for (const branch of branches) {
+			each(branches, branch => {
 				const target = firstVisible.get(branch.entry.id);
-				if (!target) continue;
+				if (!target) return;
 				const existing = byTarget.get(target.entry.id);
 				if (existing) existing.heads.push(branch.entry.id);
 				else byTarget.set(target.entry.id, { heads: [branch.entry.id], target });
-			}
+			});
 		};
 		addFork(continuingFirst(props.roots));
-		for (const row of rows) addFork(orderedChildren(row.node));
+		each(rows, row => {
+			addFork(orderedChildren(row.node));
+		});
 		const ordered = [...byTarget.values()].sort(
 			(a, b) => visibleIndex.get(a.target.entry.id)! - visibleIndex.get(b.target.entry.id)!,
 		);
 		const indexByHead = new Map<string, number>();
-		for (let at = 0; at < ordered.length; at++) for (const head of ordered[at]!.heads) indexByHead.set(head, at);
+		{
+			let cursor8 = 0;
+			const spin13 = (at: number, budget13: number): Break | undefined => {
+				if (!(at < ordered.length)) return BREAK;
+				each(ordered[at]!.heads, head => {
+					indexByHead.set(head, at);
+				});
+				if (budget13 === 0) {
+					cursor8 = at + 1;
+					return;
+				}
+				return spin13(at + 1, budget13 - 1);
+			};
+			unfold(() => spin13(cursor8, 64));
+		}
 		return { targets: ordered.map(entry => entry.target.entry.id), indexByHead };
 	});
 	/** The head of the branch holding `id` at its nearest fork. */
 	const branchHeadOf = (id: string): string | undefined => {
 		let head = id;
-		for (let parent = parentOf.get(head); parent !== undefined; parent = parentOf.get(head)) {
-			const siblings = parent === null ? props.roots.length : (nodeById.get(parent)?.children.length ?? 0);
-			if (siblings > 1) return head;
-			if (parent === null) return undefined;
-			head = parent;
+		{
+			let parent = parentOf.get(head);
+			const spin14 = (budget14: number): Returned<string | undefined> | Break | undefined => {
+				if (!(parent !== undefined)) return BREAK;
+				const siblings = parent === null ? props.roots.length : (nodeById.get(parent)?.children.length ?? 0);
+				if (siblings > 1) return returning(head);
+				if (parent === null) return returning(undefined);
+				head = parent;
+
+				parent = parentOf.get(head);
+				return budget14 === 0 ? undefined : spin14(budget14 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin14(64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+			}
 		}
 		return undefined;
 	};

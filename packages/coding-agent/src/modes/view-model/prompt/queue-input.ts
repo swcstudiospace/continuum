@@ -1,4 +1,12 @@
 import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const QUEUE_PREFIXES: readonly string[] = ["->", "=>"];
 
@@ -98,11 +106,25 @@ function decodeRoman(marker: string): number | undefined {
 	};
 	const upper = marker.toUpperCase();
 	let value = 0;
-	for (let index = 0; index < upper.length; index++) {
-		const current = values[upper[index] ?? ""];
-		if (current === undefined) return undefined;
-		const next = values[upper[index + 1] ?? ""] ?? 0;
-		value += current < next ? -current : current;
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Returned<number | undefined> | Break | undefined => {
+			if (!(index < upper.length)) return BREAK;
+			const current = values[upper[index] ?? ""];
+			if (current === undefined) return returning(undefined);
+			const next = values[upper[index + 1] ?? ""] ?? 0;
+			value += current < next ? -current : current;
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return value;
 }
@@ -110,9 +132,12 @@ function decodeRoman(marker: string): number | undefined {
 function decodeAlpha(marker: string): number | undefined {
 	if (!/^[A-Za-z]+$/.test(marker)) return undefined;
 	let value = 0;
-	for (const char of marker.toUpperCase()) {
-		value = value * 26 + char.charCodeAt(0) - 64;
-		if (!Number.isSafeInteger(value)) return undefined;
+	{
+		const walked1 = firstKernel(marker.toUpperCase(), (char): Returned<number | undefined> | undefined => {
+			value = value * 26 + char.charCodeAt(0) - 64;
+			if (!Number.isSafeInteger(value)) return returning(undefined);
+		});
+		if (walked1) return walked1.value;
 	}
 	return value;
 }
@@ -120,10 +145,24 @@ function decodeAlpha(marker: string): number | undefined {
 function isSequential(markers: readonly string[], decode: (marker: string) => number | undefined): boolean {
 	let previous = decode(markers[0] ?? "");
 	if (previous === undefined) return false;
-	for (let index = 1; index < markers.length; index++) {
-		const current = decode(markers[index] ?? "");
-		if (current === undefined || current !== previous + 1) return false;
-		previous = current;
+	{
+		let cursor2 = 1;
+		const spin2 = (index: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(index < markers.length)) return BREAK;
+			const current = decode(markers[index] ?? "");
+			if (current === undefined || current !== previous! + 1) return returning(false);
+			previous = current;
+
+			if (budget2 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin2(cursor2, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return true;
 }
@@ -149,12 +188,23 @@ function parseEnumeratedList(text: string): EnumeratedList | undefined {
 
 	const items = [first];
 	let offset = 0;
-	for (let lineIndex = 1; lineIndex < lines.length; lineIndex++) {
-		// Past the previous line and its `\n` or `\r\n` break.
-		offset += (lines[lineIndex - 1] ?? "").length;
-		offset += source[offset] === "\r" ? 2 : 1;
-		const item = parseEnumeratedItem(lines[lineIndex] ?? "", lineIndex, offset);
-		if (item?.indent === first.indent) items.push(item);
+	{
+		let cursor3 = 1;
+		const spin3 = (lineIndex: number, budget3: number): Break | undefined => {
+			if (!(lineIndex < lines.length)) return BREAK;
+			// Past the previous line and its `\n` or `\r\n` break.
+			offset += (lines[lineIndex - 1] ?? "").length;
+			offset += source[offset] === "\r" ? 2 : 1;
+			const item = parseEnumeratedItem(lines[lineIndex] ?? "", lineIndex, offset);
+			if (item?.indent === first.indent) items.push(item);
+
+			if (budget3 === 0) {
+				cursor3 = lineIndex + 1;
+				return;
+			}
+			return spin3(lineIndex + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 	if (items.length < 2 || items.some(item => item.punctuation !== first.punctuation) || !isEnumeratedSequence(items)) {
 		return undefined;
@@ -178,7 +228,14 @@ function splitRanges(source: string): QueueRange[] {
 		const body = source.slice(from, end);
 		return { from: from + body.length - body.trimStart().length, to: from + body.trimEnd().length };
 	});
-	while (ranges.length > 0 && ranges.at(-1)!.from >= ranges.at(-1)!.to) ranges.pop();
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(ranges.length > 0 && ranges.at(-1)!.from >= ranges.at(-1)!.to)) return BREAK;
+			ranges.pop();
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	return ranges.length > 0 && ranges.every(range => range.from < range.to) ? ranges : [{ from: 0, to: source.length }];
 }
 
@@ -207,20 +264,26 @@ export function splitQueuedRichText(rich: RichText): readonly (readonly RichText
 		from += leading;
 		to += leading;
 		const segment: RichTextPart[] = [];
-		while (index < parts.length && position < to) {
-			const part = parts[index]!;
-			const spelling = projected[index]!;
-			const end = position + spelling.length;
-			if (end > from) {
-				const start = Math.max(0, from - position);
-				const stop = Math.min(spelling.length, to - position);
-				if (typeof part === "string") segment.push(spelling.slice(start, stop));
-				else if (part.type === "md") segment.push({ type: "md", data: spelling.slice(start, stop) });
-				else segment.push(part);
-			}
-			if (end > to) break;
-			position = end;
-			index++;
+		{
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(index < parts.length && position < to)) return BREAK;
+				const part = parts[index]!;
+				const spelling = projected[index]!;
+				const end = position + spelling.length;
+				if (end > from) {
+					const start = Math.max(0, from - position);
+					const stop = Math.min(spelling.length, to - position);
+					if (typeof part === "string") segment.push(spelling.slice(start, stop));
+					else if (part.type === "md") segment.push({ type: "md", data: spelling.slice(start, stop) });
+					else segment.push(part);
+				}
+				if (end > to) return BREAK;
+				position = end;
+				index++;
+
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 		return segment;
 	});

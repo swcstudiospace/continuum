@@ -15,6 +15,7 @@ import type { DiffDocument, HunkBlock } from "../../../cli/git-tui/model/diff-pa
 import type { FileAssetSide, FileStreamUpdate } from "../../../cli/git-tui/model/state";
 import { type WrapSpan, wrapDiffLine } from "./diff-wrap";
 import { type DiffRow, displayLine } from "./document";
+import { type Break, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How the pane presents the document. */
 export type ViewMode = "split" | "inline" | "hunk" | "file";
@@ -304,8 +305,9 @@ export class DiffPaneModel {
 		const newLines = update.newLines.map(displayLine);
 		streaming.oldLines.splice(update.oldLineOffset, streaming.oldLines.length - update.oldLineOffset, ...oldLines);
 		streaming.newLines.splice(update.newLineOffset, streaming.newLines.length - update.newLineOffset, ...newLines);
-		for (const line of [...oldLines, ...newLines])
+		each([...oldLines, ...newLines], line => {
 			streaming.maxLineWidth = Math.max(streaming.maxLineWidth, line.length);
+		});
 		streaming.stableCommonLines = update.progress.stableCommonLines;
 		batch(() => {
 			this.#streamVersion.update(v => v + 1);
@@ -327,28 +329,46 @@ export class DiffPaneModel {
 		].map(side => ({ ...side, highlighter: new Highlighter(language), out: [] as HighlightedLine[], offset: 0 }));
 		if (!sides[0]!.highlighter.supported) return;
 		const BATCH = 32;
-		while (sides.some(side => side.offset < side.lines.length)) {
-			if (signal.aborted || untrack(this.#doc) !== doc) return;
-			for (const side of sides) {
-				if (side.offset >= side.lines.length) continue;
-				const limit = Math.min(side.lines.length, side.offset + BATCH);
-				let end = side.offset + 1;
-				let chars = side.lines[side.offset]!.length + 1;
-				while (end < limit && chars + side.lines[end]!.length + 1 <= HIGHLIGHT_BATCH_CHARS) {
-					chars += side.lines[end++]!.length + 1;
-				}
-				const final = end === side.lines.length;
-				const chunk = `${side.lines.slice(side.offset, end).join("\n")}${!final || side.endsNewline ? "\n" : ""}`;
-				const lines = side.highlighter.push(chunk);
-				if (!chunk.endsWith("\n")) lines.push(...side.highlighter.finish());
-				for (let index = side.offset; index < end; index++) {
-					side.out[index] = lines[index - side.offset] ?? [{ t: side.lines[index]! }];
-				}
-				side.offset = end;
-			}
-			this.#highlights.set({ old: [...sides[0]!.out], new: [...sides[1]!.out] });
-			onProgress?.();
-			if (sides.some(side => side.offset < side.lines.length)) await Bun.sleep(0);
+		{
+			const walked = await unfoldAsync(async () => {
+				if (!sides.some(side => side.offset < side.lines.length)) return BREAK;
+				if (signal.aborted || untrack(this.#doc) !== doc) return returning(undefined);
+				each(sides, side => {
+					if (side.offset >= side.lines.length) return;
+					const limit = Math.min(side.lines.length, side.offset + BATCH);
+					let end = side.offset + 1;
+					let chars = side.lines[side.offset]!.length + 1;
+					{
+						const spin = (budget: number): Break | undefined => {
+							if (!(end < limit && chars + side.lines[end]!.length + 1 <= HIGHLIGHT_BATCH_CHARS)) return BREAK;
+							chars += side.lines[end++]!.length + 1;
+
+							return budget === 0 ? undefined : spin(budget - 1);
+						};
+						unfold(() => spin(64));
+					}
+					const final = end === side.lines.length;
+					const chunk = `${side.lines.slice(side.offset, end).join("\n")}${!final || side.endsNewline ? "\n" : ""}`;
+					const lines = side.highlighter.push(chunk);
+					if (!chunk.endsWith("\n")) lines.push(...side.highlighter.finish());
+					{
+						let index = side.offset;
+						const spin2 = (budget2: number): Break | undefined => {
+							if (!(index < end)) return BREAK;
+							side.out[index] = lines[index - side.offset] ?? [{ t: side.lines[index]! }];
+
+							index++;
+							return budget2 === 0 ? undefined : spin2(budget2 - 1);
+						};
+						unfold(() => spin2(64));
+					}
+					side.offset = end;
+				});
+				this.#highlights.set({ old: [...sides[0]!.out], new: [...sides[1]!.out] });
+				onProgress?.();
+				if (sides.some(side => side.offset < side.lines.length)) await Bun.sleep(0);
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 
@@ -410,17 +430,20 @@ export class DiffPaneModel {
 			wrap ? wrapDiffLine(text, textWidth, measuredWidth) : [undefined];
 		const lines = (row: DiffRow, rowIndex: number, textWidth: number): void => {
 			if (row.kind === "change") {
-				for (const span of spans(row.oldText, textWidth, row.oldWidth))
+				each(spans(row.oldText, textWidth, row.oldWidth), span => {
 					visuals.push({ t: "line", row, side: "old", span, rowIndex });
-				for (const span of spans(row.newText, textWidth, row.newWidth))
+				});
+				each(spans(row.newText, textWidth, row.newWidth), span => {
 					visuals.push({ t: "line", row, side: "new", span, rowIndex });
+				});
 				return;
 			}
 			const side = row.kind === "del" ? "old" : row.kind === "add" ? "new" : "both";
 			const text = side === "old" ? row.oldText : row.newText;
 			const measuredWidth = side === "old" ? row.oldWidth : row.newWidth;
-			for (const span of spans(text, textWidth, measuredWidth))
+			each(spans(text, textWidth, measuredWidth), span => {
 				visuals.push({ t: "line", row, side, span, rowIndex });
+			});
 		};
 		switch (mode) {
 			case "split": {
@@ -428,8 +451,19 @@ export class DiffPaneModel {
 				doc.rows.forEach((row, rowIndex) => {
 					const old = spans(row.oldText, textWidth, row.oldWidth);
 					const next = row.kind === "context" ? old : spans(row.newText, textWidth, row.newWidth);
-					for (let i = 0; i < Math.max(old.length, next.length); i++)
-						visuals.push({ t: "split", row, oldSpan: old[i], newSpan: next[i], rowIndex });
+					{
+						let cursor2 = 0;
+						const spin3 = (i: number, budget3: number): Break | undefined => {
+							if (!(i < Math.max(old.length, next.length))) return BREAK;
+							visuals.push({ t: "split", row, oldSpan: old[i], newSpan: next[i], rowIndex });
+							if (budget3 === 0) {
+								cursor2 = i + 1;
+								return;
+							}
+							return spin3(i + 1, budget3 - 1);
+						};
+						unfold(() => spin3(cursor2, 64));
+					}
 				});
 				break;
 			}
@@ -442,7 +476,9 @@ export class DiffPaneModel {
 				const textWidth = this.lineTextWidth(width);
 				doc.hunks.forEach((hunk, index) => {
 					visuals.push({ t: "header", hunk: index });
-					for (const row of hunk.rows) lines(row, -1, textWidth);
+					each(hunk.rows, row => {
+						lines(row, -1, textWidth);
+					});
 					visuals.push({ t: "blank" });
 				});
 				break;
@@ -451,8 +487,9 @@ export class DiffPaneModel {
 				const textWidth = this.fileTextWidth(width);
 				doc.fileLines.forEach((line, index) => {
 					const rowIndex = doc.rowIndexByNewLine[index + 1] ?? -1;
-					for (const span of spans(line.text, textWidth, line.width))
+					each(spans(line.text, textWidth, line.width), span => {
 						visuals.push({ t: "file", index, span, rowIndex });
+					});
 				});
 				break;
 			}
@@ -545,12 +582,23 @@ export class DiffPaneModel {
 		const b = anchor === null ? cursor : Math.max(anchor, cursor);
 		let from = Number.POSITIVE_INFINITY;
 		let to = -1;
-		for (let i = a; i <= b; i++) {
-			const index = visualRowIndex(visuals[i]);
-			if (index >= 0) {
-				from = Math.min(from, index);
-				to = Math.max(to, index);
-			}
+		{
+			let cursor3 = a;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i <= b)) return BREAK;
+				const index = visualRowIndex(visuals[i]);
+				if (index >= 0) {
+					from = Math.min(from, index);
+					to = Math.max(to, index);
+				}
+
+				if (budget4 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor3, 64));
 		}
 		return to >= 0 ? { from, to, explicit: anchor !== null } : null;
 	}
@@ -624,11 +672,20 @@ export class DiffPaneModel {
 	#syncHunkToCursor(): void {
 		if (untrack(this.#mode) !== "hunk") return;
 		const visuals = untrack(() => this.layout(this.#width));
-		for (let row = untrack(this.#cursor); row >= 0; row--) {
-			const visual = visuals[row];
-			if (visual?.t === "header") {
-				this.#selectedHunk.set(visual.hunk);
-				return;
+		{
+			let row = untrack(this.#cursor);
+			{
+				const walked1 = unfold(() => {
+					if (!(row >= 0)) return BREAK;
+					const visual = visuals[row];
+					if (visual?.t === "header") {
+						this.#selectedHunk.set(visual.hunk);
+						return returning(undefined);
+					}
+
+					row--;
+				});
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
 		}
 	}

@@ -95,7 +95,15 @@ export class LiveCommandController {
 			await this.stop();
 			return;
 		}
-		while (this.#settling) await this.#settling;
+		await this.#startWhenSettled();
+	}
+
+	/** Claims the slot in the turn that finds no session closing. */
+	async #startWhenSettled(): Promise<void> {
+		if (this.#settling) {
+			await this.#settling;
+			return this.#startWhenSettled();
+		}
 		// Another start may have claimed the slot while the previous session finished closing.
 		if (this.#session) return;
 		// A connect failure was already shown; anything else (factory, mounting) propagates.
@@ -111,7 +119,11 @@ export class LiveCommandController {
 		if (typeof options.sdpOffer !== "string" || !options.sdpOffer.trim()) {
 			throw new Error("startLive requires a non-empty sdpOffer");
 		}
-		while (this.#settling) await this.#settling;
+		// Re-entered after the wait, so the start below claims the slot in the turn that finds it free.
+		if (this.#settling) {
+			await this.#settling;
+			return this.startRemote(options);
+		}
 		const voice = resolveLiveVoice(this.#ctx.settings, options.voice);
 		const outcome = await this.#start(voice, options);
 		if ("error" in outcome) throw outcome.error;

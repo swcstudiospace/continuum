@@ -16,6 +16,7 @@ import { applyEdit } from "../../overlays/panels/common";
 import { editLine, type LineState } from "../../overlays/settings/line-edit";
 import { caretLine, EMPTY_LINE, editMultiline, lineAt } from "./text-edit";
 import { type FileEntry, pathEntries, treeEntries } from "./tree";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Summary length the counter counts down from. */
 export const SUMMARY_LIMIT = 72;
@@ -180,7 +181,9 @@ export class SidebarModel {
 		const state = this.#state();
 		const out: SidebarTarget[] = [];
 		const pushEntries = (files: readonly ChangedFile[], section: string): void => {
-			for (const entry of this.entries(files, section)) out.push({ kind: "entry", key: entryKey(entry), entry });
+			each(this.entries(files, section), entry => {
+				out.push({ kind: "entry", key: entryKey(entry), entry });
+			});
 		};
 		if (state.clean) {
 			pushEntries(state.headCommit?.files ?? [], "commit");
@@ -304,11 +307,22 @@ export class SidebarModel {
 				)
 			: -1;
 		if (start < 0) start = this.#selectedIndex();
-		for (let i = start + direction; i >= 0 && i < targets.length; i += direction) {
-			const target = targets[i]!;
-			if (target.kind === "entry" && target.entry.kind === "file") {
-				this.#select(target);
-				return true;
+		{
+			let i = start + direction;
+			const spin = (budget: number): Returned<boolean> | Break | undefined => {
+				if (!(i >= 0 && i < targets.length)) return BREAK;
+				const target = targets[i]!;
+				if (target.kind === "entry" && target.entry.kind === "file") {
+					this.#select(target);
+					return returning(true);
+				}
+
+				i += direction;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 		return false;
@@ -517,12 +531,21 @@ export class SidebarModel {
 		const targets = untrack(this.targets);
 		const index = targets.findIndex(candidate => candidate.key === target.key);
 		const depth = target.entry.depth ?? 0;
-		for (let i = index - 1; i >= 0; i--) {
-			const candidate = targets[i]!;
-			if (candidate.kind !== "entry") return;
-			if (candidate.entry.kind === "dir" && candidate.entry.depth < depth) {
-				this.#select(candidate);
-				return;
+		{
+			let i = index - 1;
+			{
+				const walked1 = unfold(() => {
+					if (!(i >= 0)) return BREAK;
+					const candidate = targets[i]!;
+					if (candidate.kind !== "entry") return returning(undefined);
+					if (candidate.entry.kind === "dir" && candidate.entry.depth < depth) {
+						this.#select(candidate);
+						return returning(undefined);
+					}
+
+					i--;
+				});
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
 		}
 	}
@@ -780,7 +803,19 @@ export class SidebarModel {
 		}
 		this.#top = Math.max(0, Math.min(this.#top, maxTop));
 		const visible: (PlacedRow | undefined)[] = [];
-		for (let i = 0; i < listHeight; i++) visible.push(list[this.#top + i]);
+		{
+			let cursor2 = 0;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < listHeight)) return BREAK;
+				visible.push(list[this.#top + i]);
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
+		}
 		visible.push(...pinned);
 		this.#visibleRows = visible.slice(0, height);
 		return { rows: this.#visibleRows.map(placed => placed?.row ?? { kind: "blank" }) };
@@ -842,14 +877,14 @@ export class SidebarModel {
 		selectedKey: string | undefined,
 		focused: boolean,
 	): void {
-		for (const entry of this.entries(files, section)) {
+		each(this.entries(files, section), entry => {
 			const key = entryKey(entry);
 			const selected = selectedKey === key;
 			list.push({
 				row: { kind: "entry", entry, selected, highlight: selected && focused },
 				target: { kind: "entry", key, entry },
 			});
-		}
+		});
 	}
 
 	#changeLists(
@@ -903,12 +938,12 @@ export class SidebarModel {
 				target: control("description"),
 			});
 		} else {
-			for (const line of descriptionLines(description, Math.max(1, width - 4))) {
+			each(descriptionLines(description, Math.max(1, width - 4)), line => {
 				rows.push({
 					row: { kind: "description", selected: descriptionSelected, ...line },
 					target: control("description"),
 				});
-			}
+			});
 		}
 		rows.push({ row: { kind: "blank" } });
 		const hasChanges = state.staged.length > 0 || state.unstaged.length > 0 || amend;
@@ -932,18 +967,32 @@ export class SidebarModel {
 			list.push({ row: { kind: "blank" } }, { row: { kind: "note", text: " No commits yet" } });
 			return;
 		}
-		for (const line of Bun.wrapAnsi(head.subject, Math.max(1, width - 2)).split("\n")) {
+		each(Bun.wrapAnsi(head.subject, Math.max(1, width - 2)).split("\n"), line => {
 			list.push({ row: { kind: "subject", text: line } });
-		}
+		});
 		if (head.body) {
 			list.push({ row: { kind: "blank" } });
 			const body = Bun.wrapAnsi(head.body, Math.max(1, width - 2))
 				.split("\n")
 				.slice(0, 8);
-			for (const line of body) list.push({ row: { kind: "body", text: line } });
+			each(body, line => {
+				list.push({ row: { kind: "body", text: line } });
+			});
 		}
 		list.push({ row: { kind: "blank" } });
-		for (let line = 0; line < 3; line++) list.push({ row: { kind: "avatar", email: head.authorEmail, line } });
+		{
+			let cursor3 = 0;
+			const spin3 = (line: number, budget3: number): Break | undefined => {
+				if (!(line < 3)) return BREAK;
+				list.push({ row: { kind: "avatar", email: head.authorEmail, line } });
+				if (budget3 === 0) {
+					cursor3 = line + 1;
+					return;
+				}
+				return spin3(line + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
+		}
 		list.push({ row: { kind: "author", name: head.authorName, email: head.authorEmail } });
 		const when = head.authorDate ? new Date(head.authorDate) : null;
 		if (when && !Number.isNaN(when.getTime())) list.push({ row: { kind: "authored", when: when.toLocaleString() } });
@@ -996,13 +1045,41 @@ function nearestSurvivor(
 		if (candidate.kind !== "entry") return undefined;
 		return after.find(target => target.key === candidate.key);
 	};
-	for (let i = index + 1; i < before.length; i++) {
-		const survivor = survivorAt(i);
-		if (survivor) return survivor;
+	{
+		let cursor4 = index + 1;
+		const spin4 = (i: number, budget4: number): Returned<SidebarTarget | undefined> | Break | undefined => {
+			if (!(i < before.length)) return BREAK;
+			const survivor = survivorAt(i);
+			if (survivor) return returning(survivor);
+
+			if (budget4 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin4(cursor4, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
-	for (let i = index - 1; i >= 0; i--) {
-		const survivor = survivorAt(i);
-		if (survivor) return survivor;
+	{
+		let cursor5 = index - 1;
+		const spin5 = (i: number, budget5: number): Returned<SidebarTarget | undefined> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const survivor = survivorAt(i);
+			if (survivor) return returning(survivor);
+
+			if (budget5 === 0) {
+				cursor5 = i - 1;
+				return;
+			}
+			return spin5(i - 1, budget5 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin5(cursor5, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
 	}
 	return undefined;
 }
@@ -1012,10 +1089,18 @@ function descriptionLines(value: LineState, width: number): { text: string; care
 	const rows: { text: string; caret: number | undefined }[] = [];
 	let offset = 0;
 	let caretRow = 0;
-	for (const line of value.text.split("\n")) {
+	each(value.text.split("\n"), line => {
 		const chunks: string[] = [];
-		for (let start = 0; start < line.length || chunks.length === 0; start += width)
-			chunks.push(line.slice(start, start + width));
+		{
+			let start = 0;
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(start < line.length || chunks.length === 0)) return BREAK;
+				chunks.push(line.slice(start, start + width));
+				start += width;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
+		}
 		chunks.forEach((chunk, index) => {
 			const start = offset + index * width;
 			const last = index === chunks.length - 1;
@@ -1028,7 +1113,7 @@ function descriptionLines(value: LineState, width: number): { text: string; care
 			rows.push({ text: chunk, caret });
 		});
 		offset += line.length + 1;
-	}
+	});
 	if (rows.length <= DESCRIPTION_ROWS) return rows;
 	const top = Math.max(0, Math.min(caretRow - DESCRIPTION_ROWS + 1, rows.length - DESCRIPTION_ROWS));
 	return rows.slice(top, top + DESCRIPTION_ROWS);

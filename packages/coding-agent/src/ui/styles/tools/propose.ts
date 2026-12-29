@@ -5,6 +5,7 @@ import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { wrap } from "@oh-my-pi/pi-tui/text/width";
 import { nodeText, splitLabel, stillMark } from "./agent-common";
 import { defineToolLook, toolProps } from "./look";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function paintPropose(node: UiNode, cx: PaintContext): Block {
 	const props = toolProps(node);
@@ -12,7 +13,9 @@ function paintPropose(node: UiNode, cx: PaintContext): Block {
 	const { title, rest } = splitLabel(props.title);
 	const subject = rest.length > 0 ? `: ${styledText(theme, rest)}` : "";
 	const rows = wrap(`${stillMark(theme, props)} ${theme.fg("accent", title)}${subject}`, cx.width);
-	for (const child of node.children()) rows.push(...wrap(nodeText(theme, child), cx.width));
+	each(node.children(), child => {
+		rows.push(...wrap(nodeText(theme, child), cx.width));
+	});
 	return { rows };
 }
 

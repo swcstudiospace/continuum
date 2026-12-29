@@ -1,6 +1,7 @@
 import { flattenLine, sanitizeText } from "@oh-my-pi/pi-utils";
 import type { ConversationLeaf, ConversationNode, ConversationSplit } from "../../../session/conversation-tree";
 import { layoutForkTree, type SessionFamilyShape } from "./session-families";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A row of a conversation tree drawn as a lane graph: a split (where branches part) or a leaf (where one ends). */
 export interface ConversationRow {
@@ -38,10 +39,10 @@ export function conversationRows(tree: ConversationNode, foldEnds = false): Conv
 				node,
 				ends.flatMap(end => (end.kind === "leaf" ? end.keys : [])),
 			);
-		for (const child of children) {
+		each(children, child => {
 			siblingsOf.set(child, children);
 			collect(child);
-		}
+		});
 	};
 	collect(tree);
 	const layout = layoutForkTree(tree, node => childrenOf.get(node) ?? []);

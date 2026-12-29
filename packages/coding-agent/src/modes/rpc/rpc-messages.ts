@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { isRecord, stringifyJsonLine } from "@oh-my-pi/pi-utils";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_RPC_MESSAGE_PAGE_LIMIT = 100;
 const MAX_RPC_MESSAGE_PAGE_LIMIT = 256;
@@ -110,12 +111,18 @@ export function pageRpcMessages(
 
 	const page: AgentMessage[] = [];
 	let pageBytes = 2;
-	while (offset + page.length < messages.length && page.length < limit) {
-		const message = messages[offset + page.length];
-		const messageBytes = Buffer.byteLength(stringifyJsonLine(message), "utf8") + (page.length === 0 ? 0 : 1);
-		if (page.length > 0 && pageBytes + messageBytes > MAX_RPC_MESSAGE_PAGE_BYTES) break;
-		page.push(message);
-		pageBytes += messageBytes;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(offset + page.length < messages.length && page.length < limit)) return BREAK;
+			const message = messages[offset + page.length];
+			const messageBytes = Buffer.byteLength(stringifyJsonLine(message), "utf8") + (page.length === 0 ? 0 : 1);
+			if (page.length > 0 && pageBytes + messageBytes > MAX_RPC_MESSAGE_PAGE_BYTES) return BREAK;
+			page.push(message);
+			pageBytes += messageBytes;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 
 	const nextOffset = offset + page.length;

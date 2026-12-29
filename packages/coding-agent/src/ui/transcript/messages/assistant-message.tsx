@@ -93,6 +93,7 @@ import type { RequestTrace } from "../../../session/request-trace";
 import { cardExpansion } from "../expansion";
 import { turnHoldEntries } from "./turn-actions";
 import type { FleetView } from "../../fleet/types";
+import { type Break, type Returned, BREAK, each as eachKernel, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Wrapped rows an error keeps while collapsed. */
 export const ERROR_PREVIEW_ROWS = 8;
@@ -198,16 +199,16 @@ export function renderAssistantText(
 	streaming: boolean,
 ): string {
 	let out = text;
-	for (const renderer of renderers) {
+	eachKernel(renderers, renderer => {
 		try {
 			const rendered = renderer({ message, contentIndex, text: out, streaming });
 			if (typeof rendered === "string") out = rendered;
 		} catch (error) {
-			if (failedTextRenderers.has(renderer)) continue;
+			if (failedTextRenderers.has(renderer)) return;
 			failedTextRenderers.add(renderer);
 			logger.warn("Assistant text renderer failed; drawing its input", { error: String(error) });
 		}
-	}
+	});
 	return out;
 }
 
@@ -308,15 +309,29 @@ function thinkingText(block: ThinkingContent & { rawThinking?: string }, proseOn
 export function thinkingTail(message: AssistantMessage): number | undefined {
 	let tail: "text" | "thinking" | undefined;
 	let index = -1;
-	for (let i = 0; i < message.content.length; i++) {
-		const content = message.content[i]!;
-		if (content.type === "toolCall") return undefined;
-		if (hasVisibleText(content)) {
-			tail = "text";
-			index = i;
-		} else if (content.type === "thinking" && canonicalizeMessage(content.thinking)) {
-			tail = "thinking";
-			index = i;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<number | undefined> | Break | undefined => {
+			if (!(i < message.content.length)) return BREAK;
+			const content = message.content[i]!;
+			if (content.type === "toolCall") return returning(undefined);
+			if (hasVisibleText(content)) {
+				tail = "text";
+				index = i;
+			} else if (content.type === "thinking" && canonicalizeMessage(content.thinking)) {
+				tail = "thinking";
+				index = i;
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return tail === "thinking" ? index : undefined;
@@ -451,16 +466,27 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 		const proseOnly = model.proseOnlyThinking ?? true;
 		let tailIndex = -1;
 		let lastVisible = -1;
-		for (let i = displayed.content.length - 1; i >= 0; i--) {
-			const content = displayed.content[i]!;
-			if (hasVisibleText(content) || (content.type === "thinking" && thinkingText(content, proseOnly))) {
-				tailIndex = i;
-				if (lastVisible < 0) lastVisible = i;
-				break;
-			}
-			if (lastVisible < 0 && content.type === "image" && content.data && content.mimeType && showImages) {
-				lastVisible = i;
-			}
+		{
+			let cursor2 = displayed.content.length - 1;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const content = displayed.content[i]!;
+				if (hasVisibleText(content) || (content.type === "thinking" && thinkingText(content, proseOnly))) {
+					tailIndex = i;
+					if (lastVisible < 0) lastVisible = i;
+					return BREAK;
+				}
+				if (lastVisible < 0 && content.type === "image" && content.data && content.mimeType && showImages) {
+					lastVisible = i;
+				}
+
+				if (budget2 === 0) {
+					cursor2 = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		const liveThought = live && tail !== undefined ? (hide ? tail : tailIndex) : -1;
 		const toggles = toggled();
@@ -494,164 +520,219 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 				spaceAfter: lastVisible > last,
 			});
 			if (extensions) {
-				for (const extension of extensions) out.set(`x${extension.contentIndex - offset}`, extension);
+				eachKernel(extensions, extension => {
+					out.set(`x${extension.contentIndex - offset}`, extension);
+				});
 			}
 		};
-		for (let i = 0; i < displayed.content.length; i++) {
-			const content = displayed.content[i]!;
-			const streaming = live && i === tailIndex;
-			if (content.type === "text" && !canonicalizeMessage(content.text)) continue;
-			if (content.type !== "thinking") {
-				finishThinking();
-				hiddenStart = undefined;
-			}
-			if (content.type === "text") {
-				const rendered =
-					textRenderers.length > 0
-						? renderAssistantText(
-								textRenderers,
-								(view ??= structuredClone(current.raw)),
-								offset + i,
-								content.text,
-								streaming,
-							)
-						: content.text;
-				if (model.spoken) {
-					const text = providerDisplayText(rendered.trim(), obfuscator, streaming, wireRefs);
-					out.set(`t${i}`, { kind: "spoken", text: replaceTabs(text) });
-					continue;
-				}
-				let count = 0;
-				const slot = (): string => (count++ === 0 ? `t${i}` : `t${i}.${count - 1}`);
-				const linked = (text: string): string =>
-					links?.size
-						? rewriteLinkDestinations(text, href => {
-								const target = links.get(href);
-								return target === undefined || providerDisplayText(target) !== target ? undefined : target;
-							})
-						: text;
-				const markdown = (text: string, stream: boolean, deferFigures = false, maskTokens = false): void => {
-					const original = text.trim();
-					const source = native && stream ? holdPartialTableRow(text).trim() : original;
-					// Chart or figure generation must not derive an asset or URL from a raw secret token.
-					const segments =
-						!maskTokens && charts && hasChartTable(source) ? splitTableCharts(source, stream) : undefined;
-					if (!segments || segments.length === 1) {
-						const nativeSource = stream ? source : linked(source);
-						const terminalView = providerTextView(original, obfuscator, stream, wireRefs);
-						const nativeView =
-							nativeSource === original
-								? terminalView
-								: providerTextView(nativeSource, obfuscator, stream, wireRefs);
-						const shown = nativeView?.text ?? nativeSource;
-						out.set(slot(), {
-							kind: "text",
-							source: terminalView?.text ?? original,
-							native: stream && !nativeView?.marks.length ? speculativeStreamingSource(shown) : shown,
-							stream,
-							deferFigures,
-							links,
-							marks: nativeView?.marks,
-							termChips: terminalView?.termChips,
-						});
+		{
+			let cursor3 = 0;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < displayed.content.length)) return BREAK;
+				const content = displayed.content[i]!;
+				const streaming = live && i === tailIndex;
+				if (content.type === "text" && !canonicalizeMessage(content.text)) {
+					if (budget3 === 0) {
+						cursor3 = i + 1;
 						return;
 					}
-					// A terminal chart has a different node kind from the prose at its ordinal.
-					for (const [at, segment] of segments.entries()) {
-						if (segment.kind === "chart") {
-							const key = slot();
-							const chart = lookupTableChart(segment.table);
-							if (chart instanceof Promise) awaitChart(chart);
-							if (!native && chart) out.set(`chart:${key}`, { kind: "chart", source: chart });
-							else if (typeof chart === "string")
-								out.set(key, { kind: "text", source: "", native: chartFence(chart), stream: false });
-						} else {
-							const tail = stream && at === segments.length - 1;
-							const prose = segment.text.trim();
-							out.set(slot(), {
-								kind: "text",
-								source: prose,
-								native: native && tail ? speculativeStreamingSource(prose) : linked(prose),
-								stream: tail,
-								deferFigures: deferFigures && at === 0,
-								links,
-							});
+					return spin3(i + 1, budget3 - 1);
+				}
+				if (content.type !== "thinking") {
+					finishThinking();
+					hiddenStart = undefined;
+				}
+				if (content.type === "text") {
+					const rendered =
+						textRenderers.length > 0
+							? renderAssistantText(
+									textRenderers,
+									(view ??= structuredClone(current.raw)),
+									offset + i,
+									content.text,
+									streaming,
+								)
+							: content.text;
+					if (model.spoken) {
+						const text = providerDisplayText(rendered.trim(), obfuscator, streaming, wireRefs);
+						out.set(`t${i}`, { kind: "spoken", text: replaceTabs(text) });
+						{
+							if (budget3 === 0) {
+								cursor3 = i + 1;
+								return;
+							}
+							return spin3(i + 1, budget3 - 1);
 						}
 					}
-				};
-				if (providerTextView(rendered, obfuscator, streaming, wireRefs)) {
-					markdown(rendered, streaming, false, true);
-					continue;
-				}
-				const candidate = mightHaveFigures(rendered, renderSvg, renderEmbeds);
-				// A terminal keeps a streaming reply one run: its figures would commit placeholders to scrollback.
-				if (!candidate || (live && !native)) {
-					markdown(rendered, streaming, candidate);
-					continue;
-				}
-				const text = streaming && renderEmbeds ? holdPartialEmbed(rendered) : rendered;
-				const figures = figureSegments(text, { charts: false, showImages, renderSvg, renderEmbeds });
-				if (figures.every(figure => figure.kind === "md")) {
-					if (text.trim()) markdown(text, streaming);
-					continue;
-				}
-				let pictures: string[] | undefined;
-				for (const [at, figure] of figures.entries()) {
-					const picture = native && figure.kind === "embed" && parseEmbed(figure.html)?.kind === "img";
-					if (!picture) pictures = undefined;
-					if (figure.kind === "md") markdown(figure.text, streaming && at === figures.length - 1);
-					else if (figure.kind === "svg" && !showFigureImages())
-						markdown("SVG figure · `/copy` for source", false);
-					else if (picture) {
-						if (pictures) pictures.push(figure.html);
-						else out.set(`embeds:${slot()}`, { kind: "embeds", html: (pictures = [figure.html]) });
-					} else if (figure.kind !== "chart") out.set(`${figure.kind}:${slot()}`, figure);
-				}
-			} else if (content.type === "thinking") {
-				const ordinal = thinkingIndex++;
-				const text = hide ? undefined : thinkingText(content, proseOnly);
-				if (!hide && !text) continue;
-				const thinkingLive = i === liveThought;
-				let clock = clocks.get(i);
-				if (thinkingLive) {
-					if (clock) clock.tokens = tokens || clock.tokens;
-					else clocks.set(i, (clock = { start: untrack(now), tokens }));
-				} else if (clock && clock.end === undefined) {
-					clock.end = untrack(now);
-				}
-				if (!text) {
-					if (native) {
-						// Keep one live row across adjacent reasoning items without sending a body to Tern.
-						hiddenStart ??= clock?.start;
-						if (thinkingLive && hiddenStart !== undefined)
-							out.set("thinking-status", { kind: "thinkingStatus", start: hiddenStart, tokens });
+					let count = 0;
+					const slot = (): string => (count++ === 0 ? `t${i}` : `t${i}.${count - 1}`);
+					const linked = (text: string): string =>
+						links?.size
+							? rewriteLinkDestinations(text, href => {
+									const target = links.get(href);
+									return target === undefined || providerDisplayText(target) !== target ? undefined : target;
+								})
+							: text;
+					const markdown = (text: string, stream: boolean, deferFigures = false, maskTokens = false): void => {
+						const original = text.trim();
+						const source = native && stream ? holdPartialTableRow(text).trim() : original;
+						// Chart or figure generation must not derive an asset or URL from a raw secret token.
+						const segments =
+							!maskTokens && charts && hasChartTable(source) ? splitTableCharts(source, stream) : undefined;
+						if (!segments || segments.length === 1) {
+							const nativeSource = stream ? source : linked(source);
+							const terminalView = providerTextView(original, obfuscator, stream, wireRefs);
+							const nativeView =
+								nativeSource === original
+									? terminalView
+									: providerTextView(nativeSource, obfuscator, stream, wireRefs);
+							const shown = nativeView?.text ?? nativeSource;
+							out.set(slot(), {
+								kind: "text",
+								source: terminalView?.text ?? original,
+								native: stream && !nativeView?.marks.length ? speculativeStreamingSource(shown) : shown,
+								stream,
+								deferFigures,
+								links,
+								marks: nativeView?.marks,
+								termChips: terminalView?.termChips,
+							});
+							return;
+						}
+						// A terminal chart has a different node kind from the prose at its ordinal.
+						eachKernel(segments.entries(), ([at, segment]) => {
+							if (segment.kind === "chart") {
+								const key = slot();
+								const chart = lookupTableChart(segment.table);
+								if (chart instanceof Promise) awaitChart(chart);
+								if (!native && chart) out.set(`chart:${key}`, { kind: "chart", source: chart });
+								else if (typeof chart === "string")
+									out.set(key, { kind: "text", source: "", native: chartFence(chart), stream: false });
+							} else {
+								const tail = stream && at === segments.length - 1;
+								const prose = segment.text.trim();
+								out.set(slot(), {
+									kind: "text",
+									source: prose,
+									native: native && tail ? speculativeStreamingSource(prose) : linked(prose),
+									stream: tail,
+									deferFigures: deferFigures && at === 0,
+									links,
+								});
+							}
+						});
+					};
+					if (providerTextView(rendered, obfuscator, streaming, wireRefs)) {
+						markdown(rendered, streaming, false, true);
+						{
+							if (budget3 === 0) {
+								cursor3 = i + 1;
+								return;
+							}
+							return spin3(i + 1, budget3 - 1);
+						}
 					}
-					continue;
-				}
-				const took = content.duration ?? (clock?.end === undefined ? undefined : clock.end - clock.start);
-				const count = thinkingLive ? tokens : (clock?.tokens ?? 0);
-				if (!run) {
-					run = { first: i, last: i, text, took, start: clock?.start, tokens: count };
-				} else {
-					run.last = i;
-					run.text += `\n\n${text}`;
-					run.start ??= clock?.start;
-					if (took !== undefined) run.took = (run.took ?? 0) + took;
-					run.tokens = count || run.tokens;
-				}
-				if (thinkingRenderers.length > 0) {
-					(run.extensions ??= []).push({
-						kind: "thinkingExtension",
-						contentIndex: offset + i,
-						thinkingIndex: ordinal,
-						text: providerDisplayText(content.thinking, obfuscator, streaming),
+					const candidate = mightHaveFigures(rendered, renderSvg, renderEmbeds);
+					// A terminal keeps a streaming reply one run: its figures would commit placeholders to scrollback.
+					if (!candidate || (live && !native)) {
+						markdown(rendered, streaming, candidate);
+						{
+							if (budget3 === 0) {
+								cursor3 = i + 1;
+								return;
+							}
+							return spin3(i + 1, budget3 - 1);
+						}
+					}
+					const text = streaming && renderEmbeds ? holdPartialEmbed(rendered) : rendered;
+					const figures = figureSegments(text, { charts: false, showImages, renderSvg, renderEmbeds });
+					if (figures.every(figure => figure.kind === "md")) {
+						if (text.trim()) markdown(text, streaming);
+						{
+							if (budget3 === 0) {
+								cursor3 = i + 1;
+								return;
+							}
+							return spin3(i + 1, budget3 - 1);
+						}
+					}
+					let pictures: string[] | undefined;
+					eachKernel(figures.entries(), ([at, figure]) => {
+						const picture = native && figure.kind === "embed" && parseEmbed(figure.html)?.kind === "img";
+						if (!picture) pictures = undefined;
+						if (figure.kind === "md") markdown(figure.text, streaming && at === figures.length - 1);
+						else if (figure.kind === "svg" && !showFigureImages())
+							markdown("SVG figure · `/copy` for source", false);
+						else if (picture) {
+							if (pictures) pictures.push(figure.html);
+							else out.set(`embeds:${slot()}`, { kind: "embeds", html: (pictures = [figure.html]) });
+						} else if (figure.kind !== "chart") out.set(`${figure.kind}:${slot()}`, figure);
 					});
+				} else if (content.type === "thinking") {
+					const ordinal = thinkingIndex++;
+					const text = hide ? undefined : thinkingText(content, proseOnly);
+					if (!hide && !text) {
+						if (budget3 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
+					const thinkingLive = i === liveThought;
+					let clock = clocks.get(i);
+					if (thinkingLive) {
+						if (clock) clock.tokens = tokens || clock.tokens;
+						else clocks.set(i, (clock = { start: untrack(now), tokens }));
+					} else if (clock && clock.end === undefined) {
+						clock.end = untrack(now);
+					}
+					if (!text) {
+						if (native) {
+							// Keep one live row across adjacent reasoning items without sending a body to Tern.
+							hiddenStart ??= clock?.start;
+							if (thinkingLive && hiddenStart !== undefined)
+								out.set("thinking-status", { kind: "thinkingStatus", start: hiddenStart, tokens });
+						}
+						{
+							if (budget3 === 0) {
+								cursor3 = i + 1;
+								return;
+							}
+							return spin3(i + 1, budget3 - 1);
+						}
+					}
+					const took = content.duration ?? (clock?.end === undefined ? undefined : clock.end - clock.start);
+					const count = thinkingLive ? tokens : (clock?.tokens ?? 0);
+					if (!run) {
+						run = { first: i, last: i, text, took, start: clock?.start, tokens: count };
+					} else {
+						run.last = i;
+						run.text += `\n\n${text}`;
+						run.start ??= clock?.start;
+						if (took !== undefined) run.took = (run.took ?? 0) + took;
+						run.tokens = count || run.tokens;
+					}
+					if (thinkingRenderers.length > 0) {
+						(run.extensions ??= []).push({
+							kind: "thinkingExtension",
+							contentIndex: offset + i,
+							thinkingIndex: ordinal,
+							text: providerDisplayText(content.thinking, obfuscator, streaming),
+						});
+					}
+					// Plain terminals render independent Markdown blocks, with extension output beneath each.
+					if (!native) finishThinking();
+				} else if (content.type === "image" && content.data && content.mimeType && showImages) {
+					out.set(`i${i}`, { kind: "image", image: content, tool: false });
 				}
-				// Plain terminals render independent Markdown blocks, with extension output beneath each.
-				if (!native) finishThinking();
-			} else if (content.type === "image" && content.data && content.mimeType && showImages) {
-				out.set(`i${i}`, { kind: "image", image: content, tool: false });
-			}
+
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 		finishThinking();
 		// What the turn's reads showed the agent: a gallery on a native host, the images inline on a terminal.
@@ -659,11 +740,12 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 		if (toolMedia?.size && showImages && flag(model.showToolResultImages, true)) {
 			if (nativeRendering()) out.set("reads", { kind: "reads", media: toolMedia });
 			else
-				for (const [id, { images, mediaPath }] of toolMedia)
+				eachKernel(toolMedia, ([id, { images, mediaPath }]) => {
 					images.forEach((image, n) => {
 						if (image.data && image.mimeType)
 							out.set(`r${id}:${n}`, { kind: "image", image, tool: true, path: mediaPath });
 					});
+				});
 		}
 		const error = errorPart(displayed, model);
 		if (error) out.set("error", { kind: "error", error });

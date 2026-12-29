@@ -34,6 +34,7 @@ import type { HookLookTerm } from "../../styles/pickers/hook";
 import { editSearchLine, type LineState } from "../settings/line-edit";
 import { menuCoerce, menuMove } from "./menu";
 import { closeAction, PICKER_KEY, pickerAction } from "./select-sheet";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface SearchSelectorProps<T> {
 	readonly title: string;
@@ -105,7 +106,9 @@ export function SearchSelector<T>(props: SearchSelectorProps<T>): JSXNode {
 			seen.set(base, occurrence + 1);
 			return occurrence === 0 ? base : `${base}\u0000${occurrence}`;
 		};
-		for (const entry of before) identity(entry.item);
+		each(before, entry => {
+			identity(entry.item);
+		});
 		const start = catalogue.length;
 		const out = items.map(item => {
 			const key = identity(item);
@@ -155,7 +158,9 @@ export function SearchSelector<T>(props: SearchSelectorProps<T>): JSXNode {
 	};
 	const fetchPage = (query: string, cursor: string | undefined): void => {
 		// A newer query supersedes a search; the unfiltered list keeps loading, as it stands in while one is pending.
-		for (const other of inflight.keys()) if (other !== "" && other !== query) abort(other);
+		each(inflight.keys(), other => {
+			if (other !== "" && other !== query) abort(other);
+		});
 		inflight.get(query)?.controller.abort();
 		const request = { controller: new AbortController(), more: cursor !== undefined };
 		inflight.set(query, request);
@@ -196,7 +201,9 @@ export function SearchSelector<T>(props: SearchSelectorProps<T>): JSXNode {
 	fetchPage("", undefined);
 	onCleanup(() => {
 		clearTimeout(timer);
-		for (const request of inflight.values()) request.controller.abort();
+		each(inflight.values(), request => {
+			request.controller.abort();
+		});
 		inflight.clear();
 	});
 
@@ -217,7 +224,10 @@ export function SearchSelector<T>(props: SearchSelectorProps<T>): JSXNode {
 			listed.add(entry.id);
 			out.push({ id: entry.id, label: entry.item.label, description: entry.item.description, entry });
 		};
-		if (text) for (const entry of direct()) add(entry);
+		if (text)
+			each(direct(), entry => {
+				add(entry);
+			});
 		let entries: readonly Entry<T>[];
 		// Text too short to send counts as no query to the source.
 		const settled = own !== undefined && (own.items.length > 0 || !own.loading || own.error !== undefined);
@@ -229,7 +239,9 @@ export function SearchSelector<T>(props: SearchSelectorProps<T>): JSXNode {
 				? fuzzyFilter(base, text, entry => `${entry.item.label} ${entry.item.description ?? ""}`)
 				: base;
 		}
-		for (const entry of entries) add(entry);
+		each(entries, entry => {
+			add(entry);
+		});
 		const more = own?.next !== undefined && own.items === entries ? own : undefined;
 		if (more && !windowed())
 			out.push({ id: MORE_ID, label: more.loading ? "Loading more…" : "Load more…", disabled: more.loading });
@@ -343,10 +355,10 @@ export function SearchSelector<T>(props: SearchSelectorProps<T>): JSXNode {
 		const { text } = view();
 		if (!text) return undefined;
 		let out: Record<string, [number, number][]> | undefined;
-		for (const row of rows()) {
+		each(rows(), row => {
 			const ranges = row.entry && fuzzyHits(row.entry.plain, text);
 			if (ranges) (out ??= {})[row.id] = ranges;
-		}
+		});
 		return out;
 	});
 	return (

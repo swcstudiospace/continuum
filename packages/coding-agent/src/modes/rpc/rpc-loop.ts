@@ -23,6 +23,7 @@ import {
 } from "../loop-limit";
 import { cfgLoopConditionTimeoutMs, cfgLoopMode } from "../settings";
 import type { LoopConditionConfig, LoopLimitRuntime } from "../view-model/status-line/loop";
+import { BREAK, type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Loop mode as hosts see it; the prompt text stays out of it. */
 export interface RpcLoopState {
@@ -349,43 +350,50 @@ export class RpcLoopController {
 			generation !== this.#generation || session.isDisposed || manager.getSessionId() !== this.#sessionId;
 
 		// Wait, budget, gate. A turn that ran or started while the gate ran may have changed what it checks, so the
-		// whole step runs again, as the TUI defers and re-runs its iteration. It ends in this frame with nothing
-		// running, so nothing can run between it and the count or compaction below.
-		for (;;) {
-			do {
-				await this.#settle();
-				if (stale()) return this.#drop(generation);
-			} while (this.#busy());
+		// whole step runs again, as the TUI defers and re-runs its iteration. The passing step starts the iteration
+		// itself, with nothing running, so nothing can run between the checks and the count or compaction.
+		const gated = await unfoldAsync(async (): Promise<Returned<void | Promise<void>> | undefined> => {
+			await this.#settle();
+			if (stale()) return returning(this.#drop(generation));
+			if (this.#busy()) return;
 
 			// An exhausted budget ends the loop before the condition runs one last time for nothing.
 			if (isLoopLimitExhausted(this.#limit)) {
 				this.#disable({ level: "info", message: LIMIT_REACHED });
-				return this.#drop(generation);
+				return returning(this.#drop(generation));
 			}
 
 			// The `--while`/`--until` gate; a halt never burns an iteration.
-			if (!this.#condition) break;
-			const yields = this.#yields;
-			const controller = new AbortController();
-			this.#conditionAbort = controller;
-			const sessionId = manager.getSessionId();
-			const verdict = await evaluateLoopCondition(this.#condition, {
-				cwd: manager.getCwd(),
-				timeoutMs: cfgLoopConditionTimeoutMs.get(session.settings),
-				signal: controller.signal,
-				sessionId,
-				sessionFile: manager.getSessionFile(),
-				isSessionCurrent: () => manager.getSessionId() === sessionId,
-			}).finally(() => {
-				if (this.#conditionAbort === controller) this.#conditionAbort = undefined;
-			});
-			if (stale() || verdict.kind === "aborted") return this.#drop(generation);
-			if (verdict.kind === "halt" || verdict.kind === "error") {
-				this.#disable({ level: verdict.kind === "halt" ? "info" : "warning", message: verdict.message });
-				return this.#drop(generation);
+			if (this.#condition) {
+				const yields = this.#yields;
+				const controller = new AbortController();
+				this.#conditionAbort = controller;
+				const sessionId = manager.getSessionId();
+				const verdict = await evaluateLoopCondition(this.#condition, {
+					cwd: manager.getCwd(),
+					timeoutMs: cfgLoopConditionTimeoutMs.get(session.settings),
+					signal: controller.signal,
+					sessionId,
+					sessionFile: manager.getSessionFile(),
+					isSessionCurrent: () => manager.getSessionId() === sessionId,
+				}).finally(() => {
+					if (this.#conditionAbort === controller) this.#conditionAbort = undefined;
+				});
+				if (stale() || verdict.kind === "aborted") return returning(this.#drop(generation));
+				if (verdict.kind === "halt" || verdict.kind === "error") {
+					this.#disable({ level: verdict.kind === "halt" ? "info" : "warning", message: verdict.message });
+					return returning(this.#drop(generation));
+				}
+				if (this.#busy() || yields !== this.#yields) return;
 			}
-			if (!this.#busy() && yields === this.#yields) break;
-		}
+			return returning(this.#runIteration(generation, stale));
+		});
+		await gated.value;
+	}
+
+	/** Counts the iteration, runs the between-iteration action and sends the prompt once nothing else runs. */
+	async #runIteration(generation: number, stale: () => boolean): Promise<void> {
+		const session = this.#session;
 
 		// Count the iteration.
 		if (!consumeLoopLimitIteration(this.#limit)) {
@@ -425,28 +433,34 @@ export class RpcLoopController {
 			return this.#drop(generation);
 		}
 		if (!send) return this.#drop(generation);
-		// Checked in this frame, so nothing can run between the check and the send.
-		do {
+		// Checked and sent in one turn, so nothing can run between the check and the send.
+		await unfoldAsync(async () => {
 			await this.#settle();
-			if (stale()) return this.#drop(generation);
-		} while (this.#busy());
-		if (isLoopDurationExpired(this.#limit)) {
-			this.#disable({ level: "info", message: "Loop time limit reached. Loop mode disabled." });
-			return this.#drop(generation);
-		}
+			if (stale()) {
+				this.#drop(generation);
+				return BREAK;
+			}
+			if (this.#busy()) return;
+			if (isLoopDurationExpired(this.#limit)) {
+				this.#disable({ level: "info", message: "Loop time limit reached. Loop mode disabled." });
+				this.#drop(generation);
+				return BREAK;
+			}
 
-		// Admit the turn; the send admits it synchronously, so settle reports see it from here on.
-		this.#iterationScheduled = false;
-		const yields = this.#yields;
-		send().then(
-			dispatched => {
-				if (!dispatched) this.#sendFailed(generation, yields, "it was not sent");
-			},
-			(error: unknown) => {
-				logger.warn("RPC loop prompt failed", { error: String(error) });
-				this.#sendFailed(generation, yields, error instanceof Error ? error.message : String(error));
-			},
-		);
+			// Admit the turn; the send admits it synchronously, so settle reports see it from here on.
+			this.#iterationScheduled = false;
+			const yields = this.#yields;
+			send().then(
+				dispatched => {
+					if (!dispatched) this.#sendFailed(generation, yields, "it was not sent");
+				},
+				(error: unknown) => {
+					logger.warn("RPC loop prompt failed", { error: String(error) });
+					this.#sendFailed(generation, yields, error instanceof Error ? error.message : String(error));
+				},
+			);
+			return BREAK;
+		});
 	}
 
 	/**

@@ -11,6 +11,7 @@ import { formatNumber } from "@oh-my-pi/pi-utils";
 import { type JSXNode, type Reactive, read } from "@oh-my-pi/pi-tui";
 import type { TspPropNode, TspSpan, TspTone } from "@oh-my-pi/pi-wire";
 import type { SpotlightDetails, SpotlightOriginal, SpotlightReason } from "../../../tools/details/spotlight";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The notice's action: open the result's Spotlight sheet. */
 const SPOTLIGHT_ACT = "spotlight";
@@ -59,21 +60,54 @@ function heatCard(original: SpotlightOriginal, heldBack: boolean): TspPropNode {
 	const lines = original.heat.length;
 	const bars = Math.min(CARD_BARS, lines);
 	const series: { value: number; tone?: TspTone }[] = [];
-	for (let bar = 0; bar < bars; bar++) {
-		let value = 0;
-		let best = BAR_TONES.length;
-		for (let line = Math.floor((bar * lines) / bars); line < Math.floor(((bar + 1) * lines) / bars); line++) {
-			value = Math.max(value, heatAt(original.heat, line) ?? 0);
-			const tone = lineTone(original, line);
-			if (tone !== undefined) best = Math.min(best, BAR_TONES.indexOf(tone));
-		}
-		series.push(best < BAR_TONES.length ? { value, tone: BAR_TONES[best] } : { value });
+	{
+		let cursor = 0;
+		const spin2 = (bar: number, budget: number): Break | undefined => {
+			if (!(bar < bars)) return BREAK;
+			let value = 0;
+			let best = BAR_TONES.length;
+			{
+				let cursor2 = Math.floor((bar * lines) / bars);
+				const spin = (line: number, budget2: number): Break | undefined => {
+					if (!(line < Math.floor(((bar + 1) * lines) / bars))) return BREAK;
+					value = Math.max(value, heatAt(original.heat, line) ?? 0);
+					const tone = lineTone(original, line);
+					if (tone !== undefined) best = Math.min(best, BAR_TONES.indexOf(tone));
+
+					if (budget2 === 0) {
+						cursor2 = line + 1;
+						return;
+					}
+					return spin(line + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
+			}
+			series.push(best < BAR_TONES.length ? { value, tone: BAR_TONES[best] } : { value });
+
+			if (budget === 0) {
+				cursor = bar + 1;
+				return;
+			}
+			return spin2(bar + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	let scored = 0;
 	let hot = 0;
-	for (let line = 0; line < (original.why?.length ?? 0); line++) {
-		if (reasonAt(original, line) === "a") scored++;
-		else if (lineTone(original, line) === "error") hot++;
+	{
+		let cursor3 = 0;
+		const spin3 = (line: number, budget3: number): Break | undefined => {
+			if (!(line < (original.why?.length ?? 0))) return BREAK;
+			if (reasonAt(original, line) === "a") scored++;
+			else if (lineTone(original, line) === "error") hot++;
+
+			if (budget3 === 0) {
+				cursor3 = line + 1;
+				return;
+			}
+			return spin3(line + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 	const kept = original.kept.reduce((sum, [from, to]) => sum + to - from + 1, 0);
 	const count = (n: number): string => n.toLocaleString("en-US");

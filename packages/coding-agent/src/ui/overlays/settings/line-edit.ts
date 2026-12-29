@@ -7,6 +7,7 @@ import type { KeyEvent } from "@oh-my-pi/pi-tui";
 import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
 import type { Keybinding } from "../../../config/keybindings/app-keybindings";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A line and its caret. */
 export interface LineState {
@@ -16,22 +17,41 @@ export interface LineState {
 
 function graphemeBefore(text: string, at: number): number {
 	let previous = 0;
-	for (const { index } of segmentGraphemes(text)) {
-		if (index >= at) break;
+	first(segmentGraphemes(text), ({ index }) => {
+		if (index >= at) return BREAK;
 		previous = index;
-	}
+	});
 	return previous;
 }
 
 function graphemeAfter(text: string, at: number): number {
-	for (const { index, segment } of segmentGraphemes(text)) if (index >= at) return index + segment.length;
+	{
+		const walked = first(segmentGraphemes(text), ({ index, segment }): Returned<number> | undefined => {
+			if (index >= at) return returning(index + segment.length);
+		});
+		if (walked) return walked.value;
+	}
 	return text.length;
 }
 
 function wordBefore(text: string, at: number): number {
 	let i = at;
-	while (i > 0 && /\s/.test(text[i - 1]!)) i--;
-	while (i > 0 && !/\s/.test(text[i - 1]!)) i--;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(i > 0 && /\s/.test(text[i - 1]!))) return BREAK;
+			i--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i > 0 && !/\s/.test(text[i - 1]!))) return BREAK;
+			i--;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return i;
 }
 
@@ -47,8 +67,22 @@ function deleteAhead(text: string, cursor: number, to: number): LineState {
 
 function wordAfter(text: string, at: number): number {
 	let i = at;
-	while (i < text.length && /\s/.test(text[i]!)) i++;
-	while (i < text.length && !/\s/.test(text[i]!)) i++;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < text.length && /\s/.test(text[i]!))) return BREAK;
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(i < text.length && !/\s/.test(text[i]!))) return BREAK;
+			i++;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	return i;
 }
 

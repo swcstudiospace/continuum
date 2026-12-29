@@ -23,6 +23,7 @@ import type { CostCapRefusal } from "../../session/cost-gate";
 import { isSessionSettled, type SessionSettleState } from "../../session/session-settle";
 import type { RpcScheduledTurnProbe } from "./rpc-session-settle";
 import type { RpcPromptError, RpcPromptResultFrame, RpcPromptStatus } from "./rpc-types";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A prompt accepted by RPC mode whose `prompt_result` is still owed; see {@link RpcPromptResults.begin}. */
 export interface RpcPromptTicket {
@@ -204,13 +205,13 @@ export class RpcPromptResults {
 	 * interrupted run never publishes an `agent_end` for them.
 	 */
 	abortOpen(): void {
-		for (const [ticket, open] of this.#open) {
+		each(this.#open, ([ticket, open]) => {
 			if (open.waiting) this.#report(ticket, true, { status: "aborted" });
 			// A prompt with no run started since it was accepted was not detached: a
 			// command still running (for example the extension command that made the
 			// change) keeps its ticket for the run it starts in the new session.
 			else if (this.#agentStarts > open.startsAtBegin) open.ownOutcome ??= { status: "aborted" };
-		}
+		});
 	}
 
 	/**
@@ -220,17 +221,17 @@ export class RpcPromptResults {
 	 */
 	withdraw<T>(edit: () => T): T {
 		const queued: [RpcPromptTicket, OpenPrompt][] = [];
-		for (const [ticket, open] of this.#open) {
+		each(this.#open, ([ticket, open]) => {
 			if (open.queuedMessage && this.#isQueued?.(open.queuedMessage)) queued.push([ticket, open]);
-		}
+		});
 		const result = edit();
 		let withdrawn = false;
-		for (const [ticket, open] of queued) {
-			if (this.#isQueued?.(open.queuedMessage!)) continue;
+		each(queued, ([ticket, open]) => {
+			if (this.#isQueued?.(open.queuedMessage!)) return;
 			open.onWithdrawn?.();
 			this.#report(ticket, true, { status: "aborted" });
 			withdrawn = true;
-		}
+		});
 		if (withdrawn) this.#settledWithoutRun?.();
 		return result;
 	}
@@ -248,14 +249,14 @@ export class RpcPromptResults {
 		const outcome = this.#costCapOutcome(this.#refusalAtRunStart) ?? runOutcome(event.messages);
 		// A joined prompt with no message of its own on a queue waits until no steer/follow-up stays queued.
 		const queueDrained = this.#session.queuedMessageCount === 0;
-		for (const [ticket, open] of this.#open) {
+		each(this.#open, ([ticket, open]) => {
 			if (this.#ownsYield(open)) {
 				if (open.waiting) this.#report(ticket, true, outcome);
 				else open.ownOutcome ??= outcome;
 			} else if (open.waiting && !open.queuedMessage && queueDrained) {
 				this.#report(ticket, true, outcome);
 			}
-		}
+		});
 	}
 
 	/**
@@ -303,12 +304,26 @@ function costCapOutcome(refusal: CostCapRefusal): RunOutcome {
 
 /** Outcome of a run, read from its final assistant message. */
 function runOutcome(messages: readonly AgentMessage[]): RunOutcome {
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (message.role !== "assistant") continue;
-		if (message.stopReason === "error") return { status: "error", error: promptError(message) };
-		if (message.stopReason === "aborted") return { status: "aborted" };
-		return { status: "completed" };
+	{
+		let cursor = messages.length - 1;
+		const spin = (index: number, budget: number): Returned<RunOutcome> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = messages[index];
+			if (message.role !== "assistant") {
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			}
+			if (message.stopReason === "error") return returning({ status: "error", error: promptError(message) });
+			if (message.stopReason === "aborted") return returning({ status: "aborted" });
+			return returning({ status: "completed" });
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return { status: "completed" };
 }
@@ -349,15 +364,15 @@ export class RpcExtensionUserMessageTracker {
 	#activePromptScopes = new Set<RpcExtensionUserMessageScope>();
 
 	markAgentMessageTask(): void {
-		for (const scope of this.#activePromptScopes) {
+		each(this.#activePromptScopes, scope => {
 			scope.hasAgentMessageTask = true;
-		}
+		});
 	}
 
 	trackAgentMessageTask(task: Promise<unknown>): void {
-		for (const scope of this.#activePromptScopes) {
+		each(this.#activePromptScopes, scope => {
 			this.#trackAgentMessageTaskForScope(scope, task);
-		}
+		});
 	}
 
 	#trackAgentMessageTaskForScope(scope: RpcExtensionUserMessageScope, task: Promise<unknown>): void {
@@ -374,9 +389,10 @@ export class RpcExtensionUserMessageTracker {
 	}
 
 	async #waitForAgentMessageTasks(scope: RpcExtensionUserMessageScope): Promise<void> {
-		while (scope.pendingAgentMessageTasks.size > 0) {
+		await unfoldAsync(async () => {
+			if (!(scope.pendingAgentMessageTasks.size > 0)) return BREAK;
 			await Promise.allSettled(Array.from(scope.pendingAgentMessageTasks));
-		}
+		});
 	}
 
 	watchPrompt<T>(startPrompt: () => Promise<T>): {

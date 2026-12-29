@@ -19,6 +19,7 @@ import "../../styles/apps/raw-sse/look";
 import { type FullscreenShell, presentFullscreen } from "../fullscreen";
 import { RawSseViewerModel } from "./model";
 import { ActionButton } from "../../overlays/panels/common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The docked bar (see the module docs). */
 export function RawSseViewer(props: { readonly model: RawSseViewerModel }): JSXNode {
@@ -104,13 +105,15 @@ export function RawSseMain(props: { readonly model: RawSseViewerModel }): JSXNod
 		}
 		const theme = currentTheme();
 		let text = "";
-		for (const record of snapshot.records) {
-			for (const line of model.recordLines(record)) text += `${line}\n`;
+		each(snapshot.records, record => {
+			each(model.recordLines(record), line => {
+				text += `${line}\n`;
+			});
 			if (record.kind === "event" && record.truncated) {
 				text += `${theme.fg("warning", `: omp-debug-event-truncated originalChars=${record.originalChars}`)}\n`;
 			}
 			text += "\n";
-		}
+		});
 		return <ansi key="stream" text={text} follow role="omp.debug.stream" max={{ h: 1 }} scroll={model.scroll} />;
 	};
 	return [head, body];

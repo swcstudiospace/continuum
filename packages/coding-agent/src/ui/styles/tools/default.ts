@@ -22,6 +22,7 @@ import { ansiLines } from "@oh-my-pi/pi-tui/term/painters/ansi";
 import { resultPictures } from "./file-common";
 import { EXPANDED_JSON, expandHint, isActive, moreLinesHint, statusGlyph } from "./frame";
 import { defineToolLook, isExpanded, type ToolProps, toolProps } from "./look";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Output lines a collapsed card shows before its hint. */
 const COLLAPSED_LINES = 4;
@@ -88,7 +89,9 @@ function bodyRows(card: DefaultCard, theme: Theme, content: number): string[] {
 	if (card.expanded && card.args !== undefined) {
 		rows.push("", theme.fg("dim", "Args"));
 		const tree = jsonRows(theme, card.args, { ...EXPANDED_JSON, hidden: ["i", "__partialJson"] });
-		for (const row of tree.rows) rows.push(truncate(row, content));
+		each(tree.rows, row => {
+			rows.push(truncate(row, content));
+		});
 		if (tree.cut) rows.push(theme.fg("dim", "…"));
 		rows.push("");
 	}
@@ -98,16 +101,20 @@ function bodyRows(card: DefaultCard, theme: Theme, content: number): string[] {
 		const lines = output.map(line => theme.fg("toolOutput", line));
 		output = undefined;
 		if (card.expanded) {
-			for (const line of lines) rows.push(...wrap(line, content));
+			each(lines, line => {
+				rows.push(...wrap(line, content));
+			});
 			return;
 		}
 		const shown = lines.length > COLLAPSED_LINES ? lines.slice(0, COLLAPSED_LINES) : lines;
-		for (const line of shown) rows.push(truncate(line, content));
+		each(shown, line => {
+			rows.push(truncate(line, content));
+		});
 		rows.push(
 			lines.length > COLLAPSED_LINES ? moreLinesHint(theme, lines.length - COLLAPSED_LINES) : expandHint(theme),
 		);
 	};
-	for (const child of card.body) {
+	each(card.body, child => {
 		const childProps = child.props() as {
 			text?: string;
 			spans?: readonly { t: string }[];
@@ -117,21 +124,21 @@ function bodyRows(card: DefaultCard, theme: Theme, content: number): string[] {
 		};
 		if (child.kind === "ansi") {
 			(output ??= []).push(...ansiLines(childProps.text ?? ""));
-			continue;
+			return;
 		}
 		if (child.kind === "image") {
 			// Without an image protocol the output names the image instead.
 			const size =
 				childProps.w !== undefined && childProps.h !== undefined ? ` ${childProps.w}x${childProps.h}` : "";
 			(output ??= []).push(`[Image: [${childProps.alt ?? "image"}]${size}]`);
-			continue;
+			return;
 		}
 		flush();
 		if (child.kind === "text") {
 			const text = childProps.spans?.map(span => span.t).join("") ?? childProps.text ?? "";
 			rows.push(theme.fg("dim", text));
 		}
-	}
+	});
 	flush();
 	return rows.flatMap(line => (line === "" ? [""] : wrap(line, content)));
 }
@@ -143,8 +150,12 @@ export function defaultCard(theme: Theme, card: DefaultCard, width: number): Blo
 	const pad = tintRow(theme, card.tint, "", width);
 	const title = titleRows(card, theme, content);
 	const rows = [pad];
-	for (const line of title) rows.push(row(line));
-	for (const line of bodyRows(card, theme, content)) rows.push(row(line));
+	each(title, line => {
+		rows.push(row(line));
+	});
+	each(bodyRows(card, theme, content), line => {
+		rows.push(row(line));
+	});
 	rows.push(pad);
 	return { rows, heading: 1 + title.length };
 }

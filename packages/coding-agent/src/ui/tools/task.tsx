@@ -44,6 +44,7 @@ import {
 	taskSummary,
 } from "./task/model";
 import { toolCallDetail } from "./task/rows";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What the task look draws from (`term.task`). */
 export interface TaskTerm {
@@ -115,19 +116,19 @@ function nestedAgents(
 	const snapshots = (source.extractedToolData?.task ?? []).filter(isTaskToolDetails);
 	if (source.inflightTaskDetails) snapshots.push(source.inflightTaskDetails);
 	const out: JSXNode[] = [];
-	for (const details of snapshots) {
+	each(snapshots, details => {
 		if (state.seen.has(details)) {
 			out.push(<NoteText message="↻ nested task cycle" token="dim" />);
-			continue;
+			return;
 		}
 		if (depth >= MAX_NESTED_DEPTH) {
 			out.push(<NoteText message="… nested task depth limit reached" token="dim" />);
-			continue;
+			return;
 		}
 		state.seen.add(details);
 		out.push(...agentNodes(details, state, depth + 1));
 		state.seen.delete(details);
-	}
+	});
 	return out;
 }
 
@@ -286,8 +287,9 @@ function resultAgent(result: SingleResult, state: DescribeState, depth: number):
 function agentNodes(details: TaskToolDetails, state: DescribeState, depth: number): JSXNode[] {
 	const nodes = orderResults(details.results).map(result => resultAgent(result, state, depth));
 	const settled = new Set(details.results.map(result => result.id));
-	for (const progress of orderProgress(details.progress ?? []))
+	each(orderProgress(details.progress ?? []), progress => {
 		if (!settled.has(progress.id)) nodes.push(progressAgent(progress, state, depth));
+	});
 	return nodes;
 }
 

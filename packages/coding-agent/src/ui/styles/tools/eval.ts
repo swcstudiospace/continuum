@@ -31,6 +31,7 @@ import { resultPictures, withoutDrawnPlaceholders } from "./file-common";
 import { codeCellRows } from "./code-cell";
 import { bracketed, COLLAPSED_JSON, EXPANDED_JSON, frameInner, PREVIEW_WINDOW_ROWS, toolIcon } from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Status lines a collapsed cell shows. */
 const COLLAPSED_STATUS = 3;
@@ -69,13 +70,16 @@ function statusEventLines(theme: Theme, event: EvalStatusEvent, expanded: boolea
 	const lines = [line];
 	if (!expanded) return lines;
 	const items = face.items?.names ?? [];
-	for (const name of items.slice(0, STATUS_ITEMS)) lines.push(`   ${theme.fg("dim", replaceTabs(name))}`);
+	each(items.slice(0, STATUS_ITEMS), name => {
+		lines.push(`   ${theme.fg("dim", replaceTabs(name))}`);
+	});
 	const more = (face.items?.more ?? 0) + Math.max(0, items.length - STATUS_ITEMS);
 	if (more > 0) lines.push(`   ${theme.fg("dim", `… ${more} more`)}`);
 	if (face.preview) {
 		const all = face.preview.text.trimEnd().split("\n");
-		for (const row of all.slice(0, STATUS_PREVIEW_ROWS))
+		each(all.slice(0, STATUS_PREVIEW_ROWS), row => {
 			lines.push(`   ${theme.fg("toolOutput", truncate(replaceTabs(sanitizeText(row)), 80))}`);
+		});
 		if (all.length > STATUS_PREVIEW_ROWS)
 			lines.push(`   ${theme.fg("dim", `… ${all.length - STATUS_PREVIEW_ROWS} more lines`)}`);
 	}
@@ -105,7 +109,9 @@ function statusRows(theme: Theme, events: readonly EvalStatusEvent[], expanded: 
 		const lines = statusEventLines(theme, event, expanded);
 		rows.push(`${branch} ${lines[0]}`);
 		const cont = theme.fg("dim", last ? "   " : `${tree.vertical}  `);
-		for (const line of lines.slice(1)) rows.push(`${cont}${line}`);
+		each(lines.slice(1), line => {
+			rows.push(`${cont}${line}`);
+		});
 	});
 	return rows;
 }
@@ -113,10 +119,10 @@ function statusRows(theme: Theme, events: readonly EvalStatusEvent[], expanded: 
 /** Wrap rows at `width` and keep the last `limit` visual rows; the skipped count. */
 function visualTail(lines: readonly string[], limit: number, width: number): { rows: string[]; skipped: number } {
 	const rows: string[] = [];
-	for (const line of lines) {
+	each(lines, line => {
 		const wrapped = wrap(line, Math.max(1, width));
 		rows.push(...(wrapped.length > 0 ? wrapped : [""]));
-	}
+	});
 	if (rows.length <= limit) return { rows, skipped: 0 };
 	return {
 		rows: rows.slice(rows.length - limit),
@@ -143,10 +149,12 @@ function cellOutputRows(
 	);
 	const lines: string[] = [];
 	if (parts.some(part => part.kind === "view")) {
-		for (const part of parts) {
+		each(parts, part => {
 			if (part.kind === "text") {
-				for (const line of part.text.split("\n")) lines.push(style(line));
-				continue;
+				each(part.text.split("\n"), line => {
+					lines.push(style(line));
+				});
+				return;
 			}
 			const view = part.view;
 			if (view.kind === "json") {
@@ -154,8 +162,11 @@ function cellOutputRows(
 				lines.push(...tree.rows);
 				if (tree.cut) lines.push(theme.fg("dim", "…"));
 			} else if (view.kind === "markdown") lines.push(...renderMarkdown(view.text, inner, { theme }));
-		}
-	} else for (const line of output.split("\n")) lines.push(style(line));
+		});
+	} else
+		each(output.split("\n"), line => {
+			lines.push(style(line));
+		});
 	if (expanded) return { rows: lines, hidden: 0 };
 	const tail = visualTail(lines, previewLines, inner);
 	return { rows: tail.rows, hidden: tail.skipped };
@@ -390,7 +401,9 @@ function paintEval(node: UiNode, cx: PaintContext): Block {
 		);
 	}
 	rows.push(...tail.rows);
-	for (const line of [...statusBlock, ...notes]) rows.push(truncate(line, width));
+	each([...statusBlock, ...notes], line => {
+		rows.push(truncate(line, width));
+	});
 	return { rows };
 }
 

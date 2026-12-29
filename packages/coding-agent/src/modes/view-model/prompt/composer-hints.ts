@@ -10,6 +10,7 @@
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import type { KeybindingsManager } from "../../../config/keybindings/keybindings";
 import { formatDoubleTap, formatKeyHint } from "../../../ui/keys/hints";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Stable hint ids; persisted as usage-counter keys, so never rename one. */
 export type ComposerHintId = "agents" | "effort";
@@ -62,10 +63,14 @@ const COMPOSER_HINTS: readonly ComposerHint[] = [
 
 /** The highest-priority applicable, not yet learned hint: the key in accent, the label dim italic (`em`). */
 export function resolveComposerHint(ctx: ComposerHintContext): TspSpan[] | undefined {
-	for (const hint of COMPOSER_HINTS) {
-		if (ctx.uses(hint.id) >= hint.learnedAfter) continue;
-		const resolved = hint.resolve(ctx);
-		if (resolved) return [{ t: resolved.key, s: "accent" }, { t: " " }, { t: resolved.label, s: "dim em" }];
+	{
+		const walked = first(COMPOSER_HINTS, (hint): Returned<TspSpan[] | undefined> | undefined => {
+			if (ctx.uses(hint.id) >= hint.learnedAfter) return;
+			const resolved = hint.resolve(ctx);
+			if (resolved)
+				return returning([{ t: resolved.key, s: "accent" }, { t: " " }, { t: resolved.label, s: "dim em" }]);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

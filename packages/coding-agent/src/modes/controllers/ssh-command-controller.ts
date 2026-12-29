@@ -15,6 +15,7 @@ import { parseCommandArgs } from "../../utils/command-args";
 import type { InteractiveModeContext } from "../types";
 import { groupBySource, readScopeFlag, type ScopeValue, showCommandMessage } from "./command-controller-shared";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export class SSHCommandController {
 	constructor(private ctx: InteractiveModeContext) {}
@@ -87,7 +88,7 @@ export class SSHCommandController {
 		}
 
 		let name: string | undefined;
-		let scope: ScopeValue = "project";
+		let scope = "project" as ScopeValue;
 		let host: string | undefined;
 		let username: string | undefined;
 		let port: number | undefined;
@@ -101,80 +102,84 @@ export class SSHCommandController {
 			i = 1;
 		}
 
-		while (i < tokens.length) {
-			const argToken = tokens[i];
-			if (argToken === "--host") {
-				const value = tokens[i + 1];
-				if (!value) {
-					this.ctx.showError("Missing value for --host.");
+		{
+			const walked = unfold(() => {
+				if (!(i < tokens.length)) return BREAK;
+				const argToken = tokens[i];
+				if (argToken === "--host") {
+					const value = tokens[i + 1];
+					if (!value) {
+						this.ctx.showError("Missing value for --host.");
+						return returning(undefined);
+					}
+					host = value;
+					i += 2;
 					return;
 				}
-				host = value;
-				i += 2;
-				continue;
-			}
-			if (argToken === "--user") {
-				const value = tokens[i + 1];
-				if (!value) {
-					this.ctx.showError("Missing value for --user.");
+				if (argToken === "--user") {
+					const value = tokens[i + 1];
+					if (!value) {
+						this.ctx.showError("Missing value for --user.");
+						return returning(undefined);
+					}
+					username = value;
+					i += 2;
 					return;
 				}
-				username = value;
-				i += 2;
-				continue;
-			}
-			if (argToken === "--port") {
-				const value = tokens[i + 1];
-				if (!value) {
-					this.ctx.showError("Missing value for --port.");
+				if (argToken === "--port") {
+					const value = tokens[i + 1];
+					if (!value) {
+						this.ctx.showError("Missing value for --port.");
+						return returning(undefined);
+					}
+					const parsed = Number.parseInt(value, 10);
+					if (Number.isNaN(parsed) || parsed < 1 || parsed > 65535) {
+						this.ctx.showError("Invalid --port value. Must be an integer between 1 and 65535.");
+						return returning(undefined);
+					}
+					port = parsed;
+					i += 2;
 					return;
 				}
-				const parsed = Number.parseInt(value, 10);
-				if (Number.isNaN(parsed) || parsed < 1 || parsed > 65535) {
-					this.ctx.showError("Invalid --port value. Must be an integer between 1 and 65535.");
+				if (argToken === "--key") {
+					const value = tokens[i + 1];
+					if (!value) {
+						this.ctx.showError("Missing value for --key.");
+						return returning(undefined);
+					}
+					keyPath = value;
+					i += 2;
 					return;
 				}
-				port = parsed;
-				i += 2;
-				continue;
-			}
-			if (argToken === "--key") {
-				const value = tokens[i + 1];
-				if (!value) {
-					this.ctx.showError("Missing value for --key.");
+				if (argToken === "--desc") {
+					const value = tokens[i + 1];
+					if (!value) {
+						this.ctx.showError("Missing value for --desc.");
+						return returning(undefined);
+					}
+					description = value;
+					i += 2;
 					return;
 				}
-				keyPath = value;
-				i += 2;
-				continue;
-			}
-			if (argToken === "--desc") {
-				const value = tokens[i + 1];
-				if (!value) {
-					this.ctx.showError("Missing value for --desc.");
+				if (argToken === "--compat") {
+					compat = true;
+					i += 1;
 					return;
 				}
-				description = value;
-				i += 2;
-				continue;
-			}
-			if (argToken === "--compat") {
-				compat = true;
-				i += 1;
-				continue;
-			}
-			if (argToken === "--scope") {
-				const r = readScopeFlag(tokens[i + 1]);
-				if (!r.ok) {
-					this.ctx.showError(r.error);
+				if (argToken === "--scope") {
+					const r = readScopeFlag(tokens[i + 1]);
+					if (!r.ok) {
+						this.ctx.showError(r.error);
+						return returning(undefined);
+					}
+					scope = r.scope;
+					i += 2;
 					return;
 				}
-				scope = r.scope;
-				i += 2;
-				continue;
-			}
-			this.ctx.showError(`Unknown option: ${argToken}`);
-			return;
+				this.ctx.showError(`Unknown option: ${argToken}`);
+				return returning(undefined);
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 
 		if (!name) {
@@ -280,11 +285,11 @@ export class SSHCommandController {
 				lines.push(
 					currentTheme().fg("accent", "User level") + currentTheme().fg("muted", ` (${shortenPath(userPath)}):`),
 				);
-				for (const name of userHosts) {
+				each(userHosts, name => {
 					const config = userConfig.hosts![name];
 					const details = this.#formatHostDetails(config);
 					lines.push(`  ${currentTheme().fg("accent", name)} ${details}`);
-				}
+				});
 				lines.push("");
 			}
 
@@ -294,32 +299,35 @@ export class SSHCommandController {
 					currentTheme().fg("accent", "Project level") +
 						currentTheme().fg("muted", ` (${shortenPath(projectPath)}):`),
 				);
-				for (const name of projectHosts) {
+				each(projectHosts, name => {
 					const config = projectConfig.hosts![name];
 					const details = this.#formatHostDetails(config);
 					lines.push(`  ${currentTheme().fg("accent", name)} ${details}`);
-				}
+				});
 				lines.push("");
 			}
 
 			// Show discovered hosts (ssh.json/.ssh.json in project root, ~/.ssh/config aliases, etc.)
 			if (discoveredHosts.length > 0) {
-				for (const { providerName, shortPath, items: hosts } of groupBySource(discoveredHosts, h => h._source)) {
-					lines.push(
-						currentTheme().fg("accent", "Discovered") +
-							currentTheme().fg("muted", ` (${providerName}: ${shortPath}):`) +
-							currentTheme().fg("dim", " read-only"),
-					);
-					for (const host of hosts) {
-						const details = this.#formatHostDetails({
-							host: host.host,
-							username: host.username,
-							port: host.port,
+				each(
+					groupBySource(discoveredHosts, h => h._source),
+					({ providerName, shortPath, items: hosts }) => {
+						lines.push(
+							currentTheme().fg("accent", "Discovered") +
+								currentTheme().fg("muted", ` (${providerName}: ${shortPath}):`) +
+								currentTheme().fg("dim", " read-only"),
+						);
+						each(hosts, host => {
+							const details = this.#formatHostDetails({
+								host: host.host,
+								username: host.username,
+								port: host.port,
+							});
+							lines.push(`  ${currentTheme().fg("accent", host.name)} ${details}`);
 						});
-						lines.push(`  ${currentTheme().fg("accent", host.name)} ${details}`);
-					}
-					lines.push("");
-				}
+						lines.push("");
+					},
+				);
 			}
 
 			this.#showReport("Configured SSH Hosts", lines.join("\n"));

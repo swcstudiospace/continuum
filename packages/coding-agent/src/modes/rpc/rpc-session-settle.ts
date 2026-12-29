@@ -183,15 +183,19 @@ export class RpcSessionSettleWatcher {
 			return;
 		}
 		this.#checking = true;
+		await this.#announceWhenSettled();
+	}
+
+	async #announceWhenSettled(): Promise<void> {
+		this.#recheck = false;
+		// Two hops: prompt_result frames for this yield are written one macrotask
+		// after it, and session_settled must follow them.
+		await nextMacrotask();
+		await nextMacrotask();
+		if (this.#recheck) return this.#announceWhenSettled();
 		try {
-			do {
-				this.#recheck = false;
-				// Two hops: prompt_result frames for this yield are written one macrotask
-				// after it, and session_settled must follow them.
-				await nextMacrotask();
-				await nextMacrotask();
-			} while (this.#recheck);
-			// No await from here to the frame, so no hold can open in between.
+			// No await from here on: no hold can open before the frame, and no check can be lost
+			// before `#checking` clears.
 			if (this.#holds > 0 || !this.#active) return;
 			if (this.#session.isSessionTransitioning || !isSessionSettled(this.#session, this.#scheduledTurn)) {
 				this.#armBusyWaits();

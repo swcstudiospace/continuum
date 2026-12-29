@@ -16,6 +16,7 @@ import type { LspDiagnostic, LspLocationFile, LspTerm } from "../../tools/lsp";
 import { expandHint, hangingWrap, spinnerGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
 import { moreItem, pathText, type TreeItem, treeRows } from "./search";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Diagnostics and answer lines listed while collapsed. */
 const COLLAPSED_DIAGNOSTICS = 3;
@@ -93,9 +94,11 @@ function paintLsp(node: UiNode, cx: PaintContext): Block {
 		const hidden = files.length > shown.length || shown.some(file => clamp(file).length < file.locations.length);
 		if (hidden) head += expandHint(theme);
 		let labelWidth = 0;
-		for (const file of shown)
-			for (const location of clamp(file))
+		each(shown, file => {
+			each(clamp(file), location => {
 				labelWidth = Math.max(labelWidth, `${location.line}:${location.column}`.length);
+			});
+		});
 		const items: TreeItem[] = shown.map(file => {
 			const locations = clamp(file);
 			const lang = languageFromPath(file.path);

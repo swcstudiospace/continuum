@@ -60,6 +60,7 @@ import { shortenPath, TRUNCATE_LENGTHS } from "../../../utils/render-utils";
 import { replaceTabs, truncateToWidth } from "../../../utils/text-width";
 import { actionKbd, confirmKbd, formatKeyHint, formatKeyHints, interruptKbd, kbdOf } from "../../keys/hints";
 import { pickerAction } from "./select-sheet";
+import { type Break, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface SessionSelectorProps {
 	readonly sessions: readonly SessionSelectorEntry[];
@@ -146,13 +147,13 @@ function firstLiteralHit(text: string, tokens: string[]): { start: number; end: 
 	const lower = text.toLowerCase();
 	let start = Infinity;
 	let end = 0;
-	for (const token of tokens) {
+	each(tokens, token => {
 		const at = lower.indexOf(token);
 		if (at >= 0 && at < start) {
 			start = at;
 			end = at + token.length;
 		}
-	}
+	});
 	return start === Infinity ? undefined : { start, end };
 }
 
@@ -309,16 +310,16 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 		const view = families();
 		const out = new Map<string, { count: number; newest: SessionSelectorEntry }>();
 		if (!view) return out;
-		for (const [member, root] of view.familyOf) {
+		each(view.familyOf, ([member, root]) => {
 			const session = byPath()(member);
-			if (!session) continue;
+			if (!session) return;
 			const known = out.get(root);
 			if (!known) out.set(root, { count: 1, newest: session });
 			else {
 				known.count++;
 				if (session.modified > known.newest.modified) known.newest = session;
 			}
-		}
+		});
 		return out;
 	});
 	const visible = structural(() => {
@@ -406,11 +407,19 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 		const scan = plan.fuzzyMatches();
 		const firstUntil = performance.now() + FUZZY_SLICE_MS;
 		let stepResult = scan.next();
-		while (!stepResult.done && performance.now() < firstUntil) stepResult = scan.next();
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(!stepResult.done && performance.now() < firstUntil)) return BREAK;
+				stepResult = scan.next();
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		if (stepResult.done) {
+			const rows = stepResult.value;
 			batch(() => {
 				if (nextHistory) history.set(nextHistory);
-				if (stepResult.value.length) fuzzy.set({ search: plan, rows: stepResult.value });
+				if (rows.length) fuzzy.set({ search: plan, rows });
 			});
 			return;
 		}
@@ -419,13 +428,18 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 		const step = (): void => {
 			if (matches() !== plan) return;
 			const until = performance.now() + FUZZY_SLICE_MS;
-			do {
-				const result = scan.next();
-				if (result.done) {
-					if (result.value.length) fuzzy.set({ search: plan, rows: result.value });
-					return;
-				}
-			} while (performance.now() < until);
+			{
+				const walked = unfold(() => {
+					const result = scan.next();
+					if (result.done) {
+						if (result.value.length) fuzzy.set({ search: plan, rows: result.value });
+						return returning(undefined);
+					}
+
+					if (!(performance.now() < until)) return BREAK;
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 			fuzzyTimer = setTimeout(step, 0);
 		};
 		fuzzyTimer = setTimeout(step, 0);
@@ -798,11 +812,11 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 			}
 			const spans: TspSpan[] = [];
 			let pos = 0;
-			for (const [start, end] of ranges) {
+			each(ranges, ([start, end]) => {
 				if (start > pos) spans.push({ t: text.slice(pos, start) });
 				spans.push({ t: text.slice(start, end), s: "accent strong" });
 				pos = end;
-			}
+			});
 			if (pos < text.length) spans.push({ t: text.slice(pos) });
 			const passage: Passage = { text, spans, hits: ranges };
 			cache.set(row.path, passage);
@@ -841,11 +855,11 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 		const out = new Set<string>();
 		if (!view) return out;
 		let previous: string | undefined;
-		for (const row of view.rows) {
+		each(view.rows, row => {
 			const root = view.shapes.has(row.path) ? view.familyOf.get(row.path) : undefined;
 			if (root !== undefined && root !== previous) out.add(row.path);
 			previous = root;
-		}
+		});
 		return out;
 	});
 	/** The window over the list as it is now: a list that shrank under it (deletes) slides it back. */
@@ -998,8 +1012,8 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 		const roots = graphMode() ? [graphRoot()] : nativeRendering() ? [] : [...openFamilies()];
 		if (!load || !view) return;
 		untrack(() => {
-			for (const root of roots) {
-				if (root === undefined) continue;
+			each(roots, root => {
+				if (root === undefined) return;
 				const created = (session: SessionSelectorEntry): number =>
 					session.path === root ? -Infinity : (session.created ?? session.modified).getTime();
 				const paths = [...view.familyOf]
@@ -1008,7 +1022,7 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 					.sort((a, b) => created(a) - created(b))
 					.map(member => member.path);
 				const key = paths.join("\0");
-				if (latestTrees.get(root) === key) continue;
+				if (latestTrees.get(root) === key) return;
 				latestTrees.set(root, key);
 				load(paths).then(
 					tree => {
@@ -1018,7 +1032,7 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 					},
 					err => logger.debug("Family tree unavailable", { root, error: String(err) }),
 				);
-			}
+			});
 		});
 	});
 	const graphShown = computed(() => graphRoot() !== undefined);
@@ -1127,11 +1141,11 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 		const tokens = matches()?.tokens;
 		if (!tokens) return undefined;
 		let out: Record<string, [number, number][]> | undefined;
-		for (const item of items()) {
-			if (typeof item.label !== "string") continue;
+		each(items(), item => {
+			if (typeof item.label !== "string") return;
 			const ranges = tokenHits(item.label, tokens);
 			if (ranges.length) (out ??= {})[item.id] = ranges;
-		}
+		});
 		return out;
 	});
 	/** The family toggle's name for the family rooted at `root`. */

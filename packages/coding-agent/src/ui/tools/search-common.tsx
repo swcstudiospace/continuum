@@ -10,6 +10,7 @@ import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import type { ToolHead, ToolView } from "./contract";
 import { fileHref } from "./file-common";
 import { formatArtifactErrorNotice, formatTruncationMetaNotice, type OutputMeta } from "../../tools/output-meta-format";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `1 match`, `2 matches`. */
 export function countText(count: number, noun: string, plural = `${noun}${noun.endsWith("h") ? "es" : "s"}`): string {
@@ -24,12 +25,12 @@ export function flatText(text: string): string {
 /** Spans as head text: tabs drawn as spaces, neighbors of one style merged; plain text when nothing is styled. */
 export function spansText(spans: Iterable<TspSpan>): TspText {
 	const out: TspSpan[] = [];
-	for (const span of spans) {
+	each(spans, span => {
 		const last = out[out.length - 1];
 		const t = replaceTabs(span.t);
 		if (last && last.s === span.s) out[out.length - 1] = { ...last, t: last.t + t };
 		else out.push({ ...span, t });
-	}
+	});
 	if (out.length === 0) return "";
 	return out.length === 1 && out[0]!.s === undefined ? out[0]!.t : out;
 }

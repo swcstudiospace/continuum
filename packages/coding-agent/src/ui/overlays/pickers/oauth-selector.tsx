@@ -34,6 +34,7 @@ import type { OAuthLookTerm, OAuthRowStatus } from "../../styles/pickers/oauth";
 import { editSearchLine, type LineState } from "../settings/line-edit";
 import { closeAction, PICKER_KEY, pickerAction } from "./select-sheet";
 import { cancelKbd } from "../../keys/hints";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Credential presence and provenance the picker shows. */
 export interface OAuthSelectorAuthSource {
@@ -136,11 +137,11 @@ export function OAuthSelector(props: OAuthSelectorProps): JSXNode {
 		if (!login) return providers();
 		const groups = new Map<string, LoginGroup>();
 		const entries: Entry[] = [];
-		for (const provider of providers()) {
+		each(providers(), provider => {
 			const group = provider.loginGroup;
 			if (!group) {
 				entries.push(provider);
-				continue;
+				return;
 			}
 			let entry = groups.get(group.title);
 			if (!entry) {
@@ -149,10 +150,10 @@ export function OAuthSelector(props: OAuthSelectorProps): JSXNode {
 				entries.push(entry);
 			}
 			entry.members.push(provider);
-		}
-		for (const group of groups.values()) {
+		});
+		each(groups.values(), group => {
 			group.members.sort((a, b) => a.loginGroup!.order - b.loginGroup!.order);
-		}
+		});
 		// A group down to one member (the rest hidden or not yet listed) is no menu: list the member itself.
 		return entries.map(entry => (isGroup(entry) && entry.members.length === 1 ? entry.members[0] : entry));
 	});
@@ -308,7 +309,7 @@ export function OAuthSelector(props: OAuthSelectorProps): JSXNode {
 		const statuses: Record<string, OAuthRowStatus> = {};
 		const sources: Record<string, string> = {};
 		const unavailable: string[] = [];
-		for (const entry of visible()) {
+		each(visible(), entry => {
 			const provider = isGroup(entry) ? lead(entry) : entry;
 			const check = state(provider.id);
 			const status: OAuthRowStatus =
@@ -323,7 +324,7 @@ export function OAuthSelector(props: OAuthSelectorProps): JSXNode {
 			const source = sourceLabel(provider.id);
 			if (source) sources[entry.id] = source;
 			if (!isGroup(entry) && !entry.available) unavailable.push(entry.id);
-		}
+		});
 		const query = search();
 		const empty =
 			providers().length === 0

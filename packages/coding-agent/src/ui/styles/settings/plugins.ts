@@ -14,6 +14,7 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import { keyLabel } from "../../keys/hints";
 import { bindingGlyph } from "../panels/common";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A row of a panel's settings list. */
 export interface PanelSetting {
@@ -73,26 +74,46 @@ function settingsBlock(theme: Theme, block: Extract<PanelBlock, { k: "settings" 
 		const height = Math.min(block.maxVisible, block.rows.length);
 		const start = Math.max(0, Math.min(block.selected - Math.floor(height / 2), block.rows.length - height));
 		let labelWidth = 0;
-		for (const row of block.rows) labelWidth = Math.max(labelWidth, visibleWidth(row.label));
+		each(block.rows, row => {
+			labelWidth = Math.max(labelWidth, visibleWidth(row.label));
+		});
 		labelWidth = Math.min(30, labelWidth);
 		const rowWidth = Math.max(0, width - (block.rows.length > height ? 1 : 0));
 		const rows: string[] = [];
-		for (let i = start; i < start + height; i++) {
-			const row = block.rows[i]!;
-			rows.push(
-				settingRow(theme, {
-					label: row.label,
-					value: row.value,
-					selected: i === block.selected,
-					labelWidth,
-					width: rowWidth,
-					dimmed: false,
-					hovered: false,
-				}),
-			);
+		{
+			let cursor2 = start;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < start + height)) return BREAK;
+				const row = block.rows[i]!;
+				rows.push(
+					settingRow(theme, {
+						label: row.label,
+						value: row.value,
+						selected: i === block.selected,
+						labelWidth,
+						width: rowWidth,
+						dimmed: false,
+						hovered: false,
+					}),
+				);
+
+				if (budget === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
 		}
 		lines.push(...scrolled(theme, rows, block.rows.length, start, width, height));
-		while (lines.length < block.maxVisible) lines.push("");
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(lines.length < block.maxVisible)) return BREAK;
+				lines.push("");
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		const selected = block.rows[block.selected];
 		const description = selected?.description;
 		lines.push(...descriptionRows(theme, selected ? {} : undefined, width, description));
@@ -102,7 +123,14 @@ function settingsBlock(theme: Theme, block: Extract<PanelBlock, { k: "settings" 
 		const hint = `  ${bindingGlyph("tui.select.confirm", "enter", theme)}/${keyLabel(theme, "space")} to change · Type to search · ${bindingGlyph("tui.select.cancel", "escape", theme)} to cancel`;
 		lines.push(truncate(theme.fg("dim", hint), width));
 	}
-	while (lines.length < stable) lines.push("");
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(lines.length < stable)) return BREAK;
+			lines.push("");
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	return lines;
 }
 
@@ -130,7 +158,14 @@ function blockRows(theme: Theme, block: PanelBlock, width: number, cx: PaintCont
 		}
 		case "node": {
 			const rows = [...cx.paint(block.node, width).rows];
-			while (block.height !== undefined && rows.length < block.height) rows.push("");
+			{
+				const spin4 = (budget4: number): Break | undefined => {
+					if (!(block.height !== undefined && rows.length < block.height)) return BREAK;
+					rows.push("");
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				};
+				unfold(() => spin4(64));
+			}
 			return rows;
 		}
 	}
@@ -154,9 +189,11 @@ function panel(node: UiNode, cx: PaintContext): Block {
 	} else top = border(box.topLeft + box.horizontal.repeat(inner) + box.topRight);
 	const rows = [top];
 	const body = Math.max(1, width - 4);
-	for (const block of props.term?.blocks ?? [])
-		for (const line of blockRows(theme, block, body, cx))
+	each(props.term?.blocks ?? [], block => {
+		each(blockRows(theme, block, body, cx), line => {
 			rows.push(`${border(box.vertical)} ${width > 4 ? fit(line, body) : ""} ${border(box.vertical)}`);
+		});
+	});
 	rows.push(border(box.bottomLeft + box.horizontal.repeat(inner) + box.bottomRight));
 	if (width < 4) return { rows: rows.map(row => truncate(row, width, "")) };
 	return { rows };

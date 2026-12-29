@@ -22,6 +22,7 @@ import {
 import { nodeState } from "@oh-my-pi/pi-tui/term/widgets";
 import { spinnerFrame } from "@oh-my-pi/pi-tui/term/painters/spinner";
 import { padTo, truncate } from "@oh-my-pi/pi-tui/text/width";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A provider's credential state as the row shows it. */
 export type OAuthRowStatus = "checking" | "invalid" | "valid" | "none";
@@ -66,35 +67,53 @@ function paintOAuth(node: UiNode, cx: PaintContext): Block {
 	const overflow = entries.length > end - start;
 	const rowWidth = overflow ? inner - 1 : inner;
 	const bar = overflow ? scrollbar(theme, entries.length, start, end - start) : undefined;
-	for (let i = start; i < end; i++) {
-		const entry = entries[i]!;
-		if (entry.kind !== "item") continue;
-		const id = entry.item.id;
-		const name = typeof entry.item.label === "string" ? entry.item.label : entry.item.label.map(s => s.t).join("");
-		const available = !unavailable.has(id);
-		const source = term.sources[id] ? theme.style("muted", ` (${term.sources[id]})`) : "";
-		let state = "";
-		switch (term.statuses[id]) {
-			case "checking":
-				state = theme.style("warning", ` ${spinnerFrame(cx)} checking`) + source;
-				break;
-			case "invalid":
-				state = theme.style("error", ` ${theme.symbols.symbol("status.error")} invalid`) + source;
-				break;
-			case "valid":
-				state = theme.style("success", ` ${theme.symbols.symbol("status.enabled")} logged in`) + source;
-				break;
-		}
-		let line: string;
-		if (id === props.selected) {
-			line = theme.style("accent", pointer(theme, true)) + theme.style(available ? "accent" : "dim", name) + state;
-		} else {
-			line = (available ? `  ${name}` : theme.style("dim", `  ${name}`)) + state;
-			if (id === hover) line = theme.style("selectedBg", line);
-		}
-		line = truncate(line, rowWidth, theme.symbols.ellipsis);
-		hits.push({ row: body.length + 1, col: 2, width: inner, height: 1, node, item: id });
-		body.push(bar ? `${padTo(line, rowWidth)}${bar[i - start]}` : line);
+	{
+		let cursor2 = start;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const entry = entries[i]!;
+			if (entry.kind !== "item") {
+				if (budget === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const id = entry.item.id;
+			const name = typeof entry.item.label === "string" ? entry.item.label : entry.item.label.map(s => s.t).join("");
+			const available = !unavailable.has(id);
+			const source = term.sources[id] ? theme.style("muted", ` (${term.sources[id]})`) : "";
+			let state = "";
+			switch (term.statuses[id]) {
+				case "checking":
+					state = theme.style("warning", ` ${spinnerFrame(cx)} checking`) + source;
+					break;
+				case "invalid":
+					state = theme.style("error", ` ${theme.symbols.symbol("status.error")} invalid`) + source;
+					break;
+				case "valid":
+					state = theme.style("success", ` ${theme.symbols.symbol("status.enabled")} logged in`) + source;
+					break;
+			}
+			let line: string;
+			if (id === props.selected) {
+				line =
+					theme.style("accent", pointer(theme, true)) + theme.style(available ? "accent" : "dim", name) + state;
+			} else {
+				line = (available ? `  ${name}` : theme.style("dim", `  ${name}`)) + state;
+				if (id === hover) line = theme.style("selectedBg", line);
+			}
+			line = truncate(line, rowWidth, theme.symbols.ellipsis);
+			hits.push({ row: body.length + 1, col: 2, width: inner, height: 1, node, item: id });
+			body.push(bar ? `${padTo(line, rowWidth)}${bar[i - start]}` : line);
+
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	if (term.searchLine !== undefined) {
 		const line =

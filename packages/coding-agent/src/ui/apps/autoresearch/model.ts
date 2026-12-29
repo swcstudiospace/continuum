@@ -17,6 +17,7 @@ import type {
 	ExperimentStatus,
 	NumericMetricMap,
 } from "../../../autoresearch/tool-details";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The experiment runtime the dashboard shows. */
 export interface AutoresearchDashboardRuntime {
@@ -46,7 +47,9 @@ export function shouldShowDashboard(runtime: AutoresearchDashboardRuntime): bool
 /** Runs per status. */
 export function statusCounts(results: readonly ExperimentResult[]): Record<ExperimentStatus, number> {
 	const counts: Record<ExperimentStatus, number> = { keep: 0, discard: 0, crash: 0, checks_failed: 0 };
-	for (const result of results) counts[result.status] += 1;
+	each(results, result => {
+		counts[result.status] += 1;
+	});
 	return counts;
 }
 
@@ -160,8 +163,15 @@ export function percentChange(value: number, base: number | null | undefined): s
 /** Fraction digits (0–2) that show every value exactly, so numbers that sit together align. */
 export function fractionDigits(values: readonly number[]): number {
 	let digits = 0;
-	for (const value of values) {
-		while (digits < 2 && Math.abs(Math.round(value * 10 ** digits) - value * 10 ** digits) > 1e-6) digits += 1;
-	}
+	each(values, value => {
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(digits < 2 && Math.abs(Math.round(value * 10 ** digits) - value * 10 ** digits) > 1e-6)) return BREAK;
+				digits += 1;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
+	});
 	return digits;
 }

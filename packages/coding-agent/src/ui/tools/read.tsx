@@ -32,6 +32,7 @@ import { imageSize } from "../transcript/tool-block";
 import { isReadableUrlPath, readUrlPresenter } from "./read-url";
 import { registerToolPresenter } from "./registry";
 import { StatsFoot } from "./search-common";
+import { type Returned, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Read call args. */
 export interface ReadArgs {
@@ -78,8 +79,15 @@ function routedScheme(rawPath: string, details?: ReadToolDetails): { scheme: Rea
 	const url = splitUrlScheme(rawPath);
 	const target = url?.rest ?? "";
 	if (details) {
-		for (const entry of schemes.values())
-			if (details[entry.detailsKey] !== undefined) return { scheme: entry, target };
+		{
+			const walked = firstKernel(
+				schemes.values(),
+				(entry): Returned<{ scheme: ReadScheme; target: string } | undefined> | undefined => {
+					if (details[entry.detailsKey] !== undefined) return returning({ scheme: entry, target });
+				},
+			);
+			if (walked) return walked.value;
+		}
 	}
 	const entry = url ? schemes.get(url.scheme) : undefined;
 	return entry ? { scheme: entry, target } : undefined;

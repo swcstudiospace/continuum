@@ -14,6 +14,7 @@ import { replaceTabs, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import type { DiffBuildOptions, DiffDocument, HunkBlock } from "../../../cli/git-tui/model/diff-pane";
 import { DIFF_CONTEXT_LINES } from "../../../cli/git-tui/model/state";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One aligned row of a {@link DiffDocument}. */
 export type DiffRow = DiffDocument["rows"][number];
@@ -39,7 +40,7 @@ function wordMarks(oldLine: string, newLine: string): { old: Marks; new: Marks }
 		if (last && start <= last[1]) last[1] = Math.max(last[1], end);
 		else ranges.push([start, end]);
 	};
-	for (const part of diffWords(oldLine, newLine)) {
+	each(diffWords(oldLine, newLine), part => {
 		const width = visibleWidth(part.value);
 		if (part.removed) {
 			add(marks.old, oldCol, oldCol + width);
@@ -51,7 +52,7 @@ function wordMarks(oldLine: string, newLine: string): { old: Marks; new: Marks }
 			oldCol += width;
 			newCol += width;
 		}
-	}
+	});
 	return marks;
 }
 
@@ -159,11 +160,11 @@ export function buildDiffDocument(
 		if (!formatting) return false;
 		const squeeze = (lines: string[], indices: readonly number[], skip?: RegExp): string => {
 			let out = "";
-			for (const index of indices) {
+			each(indices, index => {
 				const line = lines[index] ?? "";
-				if (skip?.test(line.trim())) continue;
+				if (skip?.test(line.trim())) return;
 				out += line.replace(/\s+/g, "");
-			}
+			});
 			return out;
 		};
 		if (squeeze(oldLines, dels) === squeeze(newLines, adds)) return true;
@@ -193,9 +194,45 @@ export function buildDiffDocument(
 			deletions += dels.length;
 			additions += adds.length;
 		}
-		for (let i = 0; i < paired; i++) out.push(row(demoted ? "context" : "change", dels[i], adds[i]));
-		for (let i = paired; i < dels.length; i++) out.push(row(demoted ? "context" : "del", dels[i], undefined));
-		for (let i = paired; i < adds.length; i++) out.push(row(demoted ? "context" : "add", undefined, adds[i]));
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < paired)) return BREAK;
+				out.push(row(demoted ? "context" : "change", dels[i], adds[i]));
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
+		{
+			let cursor2 = paired;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < dels.length)) return BREAK;
+				out.push(row(demoted ? "context" : "del", dels[i], undefined));
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
+		}
+		{
+			let cursor3 = paired;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < adds.length)) return BREAK;
+				out.push(row(demoted ? "context" : "add", undefined, adds[i]));
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
+		}
 	};
 
 	/** Aligned rows of one unified hunk. */
@@ -210,9 +247,9 @@ export function buildDiffDocument(
 			dels = [];
 			adds = [];
 		};
-		for (const line of hunk.lines) {
+		each(hunk.lines, line => {
 			const tag = line[0];
-			if (tag === "\\") continue;
+			if (tag === "\\") return;
 			if (tag === "-") {
 				measure(oldShown[oldIndex]);
 				dels.push(oldIndex++);
@@ -225,7 +262,7 @@ export function buildDiffDocument(
 				measure(newShown[newIndex]);
 				out.push(row("context", oldIndex++, newIndex++));
 			}
-		}
+		});
 		flush();
 		return out;
 	};
@@ -242,31 +279,55 @@ export function buildDiffDocument(
 			dels = [];
 			adds = [];
 		};
-		for (const run of streamed.runs) {
-			for (let i = 0; i < run.count; i++) {
-				if (run.removed) {
-					measure(oldShown[oldIndex]);
-					dels.push(oldIndex++);
-				} else if (run.added) {
-					measure(newShown[newIndex]);
-					adds.push(newIndex++);
-				} else {
-					if (i === 0) flush();
-					measure(oldShown[oldIndex]);
-					measure(newShown[newIndex]);
-					rows.push(row("context", oldIndex++, newIndex++));
-				}
+		each(streamed.runs, run => {
+			{
+				let cursor4 = 0;
+				const spin4 = (i: number, budget4: number): Break | undefined => {
+					if (!(i < run.count)) return BREAK;
+					if (run.removed) {
+						measure(oldShown[oldIndex]);
+						dels.push(oldIndex++);
+					} else if (run.added) {
+						measure(newShown[newIndex]);
+						adds.push(newIndex++);
+					} else {
+						if (i === 0) flush();
+						measure(oldShown[oldIndex]);
+						measure(newShown[newIndex]);
+						rows.push(row("context", oldIndex++, newIndex++));
+					}
+
+					if (budget4 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget4 - 1);
+				};
+				unfold(() => spin4(cursor4, 64));
 			}
-		}
+		});
 		flush();
 	} else {
 		// One hunk spanning the whole file aligns every line.
 		const whole = structuredPatchHunks(oldBasis, newBasis, oldLines.length + newLines.length + 1);
-		for (const hunk of whole) rows.push(...hunkRows(hunk, true));
+		each(whole, hunk => {
+			rows.push(...hunkRows(hunk, true));
+		});
 		if (whole.length === 0) {
-			for (let i = 0; i < oldLines.length; i++) {
-				measure(oldShown[i]);
-				rows.push(row("context", i, i));
+			{
+				let cursor5 = 0;
+				const spin5 = (i: number, budget5: number): Break | undefined => {
+					if (!(i < oldLines.length)) return BREAK;
+					measure(oldShown[i]);
+					rows.push(row("context", i, i));
+
+					if (budget5 === 0) {
+						cursor5 = i + 1;
+						return;
+					}
+					return spin5(i + 1, budget5 - 1);
+				};
+				unfold(() => spin5(cursor5, 64));
 			}
 		}
 	}

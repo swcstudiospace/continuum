@@ -12,6 +12,7 @@
 import { argsSummaryChars, visibleArgKeys } from "./args";
 import type { ToolHead, ToolPresenter, ToolView } from "./contract";
 import { resultText } from "./default";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Character budget of the head's args summary. */
 const SUMMARY_CHARS = 160;
@@ -45,7 +46,9 @@ function argsRecord(args: unknown): Record<string, unknown> | undefined {
 
 function argsValue(record: Readonly<Record<string, unknown>>): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
-	for (const key of visibleArgKeys(record)) out[key] = record[key];
+	each(visibleArgKeys(record), key => {
+		out[key] = record[key];
+	});
 	return out;
 }
 

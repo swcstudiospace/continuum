@@ -16,6 +16,7 @@
  */
 import { FG_DEFAULT, fgSgr, type ColorDepth } from "@oh-my-pi/pi-tui/theme/color";
 import { type RGB, rgbToHex } from "@oh-my-pi/pi-utils/color";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How many cell widths a row is tall. */
 export const ASPECT = 2;
@@ -211,72 +212,159 @@ export class CardCanvas {
 		};
 		const lit = (rgb: RGB, floor: number): RGB => mixRgb(surface.shade, rgb, floor + (1 - floor) * light);
 		// The surface, sampled cell by cell: rim, fill, back, pictures, the clearing under letters.
-		for (let y = box.top; y < box.bottom; y++) {
-			for (let x = box.left; x < box.right; x++) {
-				let covered = 0;
-				// The first sample on the card, for an edge its centre misses.
-				let firstX = -1;
-				let firstY = 0;
-				for (let sy = 0; sy < SUB_Y; sy++) {
-					for (let sx = 0; sx < SUB_X; sx++) {
-						const px = x + (sx + 0.5) / SUB_X;
-						const py = (y + (sy + 0.5) / SUB_Y) * ASPECT;
-						if (!locate(px, py)) continue;
-						if (covered++ === 0) {
-							firstX = px;
-							firstY = py;
+		{
+			let y = box.top;
+			const spin4 = (budget: number): Break | undefined => {
+				if (!(y < box.bottom)) return BREAK;
+				{
+					let x = box.left;
+					const spin3 = (budget2: number): Break | undefined => {
+						if (!(x < box.right)) return BREAK;
+						let covered = 0;
+						// The first sample on the card, for an edge its centre misses.
+						let firstX = -1;
+						let firstY = 0;
+						{
+							let cursor = 0;
+							const spin2 = (sy: number, budget3: number): Break | undefined => {
+								if (!(sy < SUB_Y)) return BREAK;
+								{
+									let cursor2 = 0;
+									const spin = (sx: number, budget4: number): Break | undefined => {
+										if (!(sx < SUB_X)) return BREAK;
+										const px = x + (sx + 0.5) / SUB_X;
+										const py = (y + (sy + 0.5) / SUB_Y) * ASPECT;
+										if (!locate(px, py)) {
+											if (budget4 === 0) {
+												cursor2 = sx + 1;
+												return;
+											}
+											return spin(sx + 1, budget4 - 1);
+										}
+										if (covered++ === 0) {
+											firstX = px;
+											firstY = py;
+										}
+
+										if (budget4 === 0) {
+											cursor2 = sx + 1;
+											return;
+										}
+										return spin(sx + 1, budget4 - 1);
+									};
+									unfold(() => spin(cursor2, 64));
+								}
+
+								if (budget3 === 0) {
+									cursor = sy + 1;
+									return;
+								}
+								return spin2(sy + 1, budget3 - 1);
+							};
+							unfold(() => spin2(cursor, 64));
 						}
-					}
+						if (covered === 0) {
+							x++;
+							return budget2 === 0 ? undefined : spin3(budget2 - 1);
+						}
+						if (!locate(x + 0.5, (y + 0.5) * ASPECT)) locate(firstX, firstY);
+						shine(hx, hy, hz, front ? 1 : -1);
+						const tone = surface.dark ? light : 1 - light;
+						const i = Math.min(face.width - 1, Math.max(0, Math.floor(hi)));
+						const j = Math.min(face.height - 1, Math.max(0, Math.floor(hj)));
+						const rim = i === 0 || j === 0 || i === face.width - 1 || j === face.height - 1;
+						const glyph = face.cells[j * face.width + i];
+						let cell: Cell;
+						if (covered < SAMPLES || rim) {
+							const ink = (0.45 + 0.45 * tone) * (covered / SAMPLES);
+							cell = { ch: inkChar(ink, x, y), rgb: lit(surface.rim, 0.45), bold: false };
+						} else if (!front) {
+							cell = { ch: (i + j) % 2 === 0 ? "/" : "\\", rgb: lit(surface.back, 0.35), bold: false };
+						} else if (!glyph) {
+							cell = { ch: inkChar(0.12 * tone ** 2, x, y), rgb: lit(surface.face, 0.3), bold: false };
+						} else {
+							cell = { ch: glyph.letter ? " " : glyph.ch, rgb: lit(glyph.rgb, 0.7), bold: false };
+						}
+						this.#cells[y * this.width + x] = cell;
+
+						x++;
+						return budget2 === 0 ? undefined : spin3(budget2 - 1);
+					};
+					unfold(() => spin3(64));
 				}
-				if (covered === 0) continue;
-				if (!locate(x + 0.5, (y + 0.5) * ASPECT)) locate(firstX, firstY);
-				shine(hx, hy, hz, front ? 1 : -1);
-				const tone = surface.dark ? light : 1 - light;
-				const i = Math.min(face.width - 1, Math.max(0, Math.floor(hi)));
-				const j = Math.min(face.height - 1, Math.max(0, Math.floor(hj)));
-				const rim = i === 0 || j === 0 || i === face.width - 1 || j === face.height - 1;
-				const glyph = face.cells[j * face.width + i];
-				let cell: Cell;
-				if (covered < SAMPLES || rim) {
-					const ink = (0.45 + 0.45 * tone) * (covered / SAMPLES);
-					cell = { ch: inkChar(ink, x, y), rgb: lit(surface.rim, 0.45), bold: false };
-				} else if (!front) {
-					cell = { ch: (i + j) % 2 === 0 ? "/" : "\\", rgb: lit(surface.back, 0.35), bold: false };
-				} else if (!glyph) {
-					cell = { ch: inkChar(0.12 * tone ** 2, x, y), rgb: lit(surface.face, 0.3), bold: false };
-				} else {
-					cell = { ch: glyph.letter ? " " : glyph.ch, rgb: lit(glyph.rgb, 0.7), bold: false };
-				}
-				this.#cells[y * this.width + x] = cell;
-			}
+
+				y++;
+				return budget === 0 ? undefined : spin4(budget - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		// The letters, each drawn whole in the cell its centre projects to (the next free one beside it when
 		// another letter got there first, so a turn never loses one); none on the back.
 		if (reach >= 0) return;
 		const taken = new Uint8Array(this.width * this.height);
-		for (let j = 0; j < face.height; j++) {
-			for (let i = 0; i < face.width; i++) {
-				const glyph = face.cells[j * face.width + i];
-				if (!glyph?.letter || glyph.cont || glyph.ch === " ") continue;
-				const du = (i + 0.5) * scale - a;
-				const dv = (j + 0.5) * ASPECT * scale - b;
-				const px = ox + du * ux + dv * vx;
-				const py = oy + du * uy + dv * vy;
-				const pz = oz + du * uz + dv * vz;
-				const depth = pz - ez;
-				if (depth <= 0) continue;
-				const t = -ez / depth;
-				const y = Math.floor((ey + (py - ey) * t) / ASPECT);
-				const wide = face.cells[j * face.width + i + 1]?.cont === true;
-				const x = this.#free(taken, Math.floor(ex + (px - ex) * t), y, wide ? 2 : 1);
-				if (x === undefined) continue;
-				taken.fill(1, y * this.width + x, y * this.width + x + (wide ? 2 : 1));
-				shine(px, py, pz, 1);
-				const rgb = lit(glyph.rgb, 0.7);
-				this.#cells[y * this.width + x] = { ch: glyph.ch, rgb, bold: glyph.bold === true, wide };
-				if (wide && x + 1 < this.width)
-					this.#cells[y * this.width + x + 1] = { ch: "", rgb, bold: false, cont: true };
-			}
+		{
+			let cursor3 = 0;
+			const spin6 = (j: number, budget5: number): Break | undefined => {
+				if (!(j < face.height)) return BREAK;
+				{
+					let cursor4 = 0;
+					const spin5 = (i: number, budget6: number): Break | undefined => {
+						if (!(i < face.width)) return BREAK;
+						const glyph = face.cells[j * face.width + i];
+						if (!glyph?.letter || glyph.cont || glyph.ch === " ") {
+							if (budget6 === 0) {
+								cursor4 = i + 1;
+								return;
+							}
+							return spin5(i + 1, budget6 - 1);
+						}
+						const du = (i + 0.5) * scale - a;
+						const dv = (j + 0.5) * ASPECT * scale - b;
+						const px = ox + du * ux + dv * vx;
+						const py = oy + du * uy + dv * vy;
+						const pz = oz + du * uz + dv * vz;
+						const depth = pz - ez;
+						if (depth <= 0) {
+							if (budget6 === 0) {
+								cursor4 = i + 1;
+								return;
+							}
+							return spin5(i + 1, budget6 - 1);
+						}
+						const t = -ez / depth;
+						const y = Math.floor((ey + (py - ey) * t) / ASPECT);
+						const wide = face.cells[j * face.width + i + 1]?.cont === true;
+						const x = this.#free(taken, Math.floor(ex + (px - ex) * t), y, wide ? 2 : 1);
+						if (x === undefined) {
+							if (budget6 === 0) {
+								cursor4 = i + 1;
+								return;
+							}
+							return spin5(i + 1, budget6 - 1);
+						}
+						taken.fill(1, y * this.width + x, y * this.width + x + (wide ? 2 : 1));
+						shine(px, py, pz, 1);
+						const rgb = lit(glyph.rgb, 0.7);
+						this.#cells[y * this.width + x] = { ch: glyph.ch, rgb, bold: glyph.bold === true, wide };
+						if (wide && x + 1 < this.width)
+							this.#cells[y * this.width + x + 1] = { ch: "", rgb, bold: false, cont: true };
+
+						if (budget6 === 0) {
+							cursor4 = i + 1;
+							return;
+						}
+						return spin5(i + 1, budget6 - 1);
+					};
+					unfold(() => spin5(cursor4, 64));
+				}
+
+				if (budget5 === 0) {
+					cursor3 = j + 1;
+					return;
+				}
+				return spin6(j + 1, budget5 - 1);
+			};
+			unfold(() => spin6(cursor3, 64));
 		}
 	}
 
@@ -286,11 +374,26 @@ export class CardCanvas {
 	 */
 	#free(taken: Uint8Array, x: number, y: number, span: number): number | undefined {
 		if (y < 0 || y >= this.height) return undefined;
-		for (const at of [x, x + 1, x - 1, x + 2]) {
-			if (at < 0 || at + span > this.width) continue;
-			let clear = true;
-			for (let k = 0; k < span; k++) if (taken[y * this.width + at + k]) clear = false;
-			if (clear) return at;
+		{
+			const walked = first([x, x + 1, x - 1, x + 2], (at): Returned<number | undefined> | undefined => {
+				if (at < 0 || at + span > this.width) return;
+				let clear = true;
+				{
+					let cursor5 = 0;
+					const spin7 = (k: number, budget7: number): Break | undefined => {
+						if (!(k < span)) return BREAK;
+						if (taken[y * this.width + at + k]) clear = false;
+						if (budget7 === 0) {
+							cursor5 = k + 1;
+							return;
+						}
+						return spin7(k + 1, budget7 - 1);
+					};
+					unfold(() => spin7(cursor5, 64));
+				}
+				if (clear) return returning(at);
+			});
+			if (walked) return walked.value;
 		}
 		return undefined;
 	}
@@ -299,24 +402,35 @@ export class CardCanvas {
 	#bounds(origin: Vec3, u: Vec3, v: Vec3, a: number, b: number) {
 		const eye = this.#eye;
 		let [left, right, top, bottom] = [Infinity, -Infinity, Infinity, -Infinity];
-		for (const [su, sv] of [
-			[-a, -b],
-			[a, -b],
-			[a, b],
-			[-a, b],
-		] as const) {
-			const corner: Vec3 = [
-				origin[0] + su * u[0] + sv * v[0],
-				origin[1] + su * u[1] + sv * v[1],
-				origin[2] + su * u[2] + sv * v[2],
-			];
-			const depth = corner[2] - eye[2];
-			// A corner at or behind the eye: anything on the canvas may show the card.
-			if (depth <= 0) return { left: 0, right: this.width, top: 0, bottom: this.height };
-			const t = -eye[2] / depth;
-			const x = eye[0] + (corner[0] - eye[0]) * t;
-			const y = (eye[1] + (corner[1] - eye[1]) * t) / ASPECT;
-			[left, right, top, bottom] = [Math.min(left, x), Math.max(right, x), Math.min(top, y), Math.max(bottom, y)];
+		{
+			const walked1 = first(
+				[
+					[-a, -b],
+					[a, -b],
+					[a, b],
+					[-a, b],
+				] as const,
+				([su, sv]) => {
+					const corner: Vec3 = [
+						origin[0] + su * u[0] + sv * v[0],
+						origin[1] + su * u[1] + sv * v[1],
+						origin[2] + su * u[2] + sv * v[2],
+					];
+					const depth = corner[2] - eye[2];
+					// A corner at or behind the eye: anything on the canvas may show the card.
+					if (depth <= 0) return returning({ left: 0, right: this.width, top: 0, bottom: this.height });
+					const t = -eye[2] / depth;
+					const x = eye[0] + (corner[0] - eye[0]) * t;
+					const y = (eye[1] + (corner[1] - eye[1]) * t) / ASPECT;
+					[left, right, top, bottom] = [
+						Math.min(left, x),
+						Math.max(right, x),
+						Math.min(top, y),
+						Math.max(bottom, y),
+					];
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return {
 			left: Math.max(0, Math.floor(left) - 1),
@@ -329,38 +443,72 @@ export class CardCanvas {
 	/** The canvas as styled rows at `depth`; cells no card covers are blank. */
 	rows(depth: ColorDepth): string[] {
 		const out: string[] = [];
-		for (let y = 0; y < this.height; y++) {
-			let row = "";
-			let color = "";
-			let bold = false;
-			for (let x = 0; x < this.width; x++) {
-				const cell = this.#cells[y * this.width + x];
-				if (!cell) {
-					row += " ";
-					continue;
+		{
+			let cursor6 = 0;
+			const spin9 = (y: number, budget8: number): Break | undefined => {
+				if (!(y < this.height)) return BREAK;
+				let row = "";
+				let color = "";
+				let bold = false;
+				{
+					let cursor7 = 0;
+					const spin8 = (x: number, budget9: number): Break | undefined => {
+						if (!(x < this.width)) return BREAK;
+						const cell = this.#cells[y * this.width + x];
+						if (!cell) {
+							row += " ";
+							{
+								if (budget9 === 0) {
+									cursor7 = x + 1;
+									return;
+								}
+								return spin8(x + 1, budget9 - 1);
+							}
+						}
+						const before = x > 0 ? this.#cells[y * this.width + x - 1] : undefined;
+						// A wide glyph's rest: nothing to write after its glyph, a blank when the glyph did not show.
+						if (cell.cont) {
+							if (!before?.wide) row += " ";
+							{
+								if (budget9 === 0) {
+									cursor7 = x + 1;
+									return;
+								}
+								return spin8(x + 1, budget9 - 1);
+							}
+						}
+						const next = x + 1 < this.width ? this.#cells[y * this.width + x + 1] : undefined;
+						const ch = cell.wide && !next?.cont ? " " : cell.ch;
+						if (cell.bold !== bold) {
+							row += cell.bold ? "\x1b[1m" : "\x1b[22m";
+							bold = cell.bold;
+						}
+						const sgr = rgbSgr(cell.rgb, depth);
+						if (sgr !== color) {
+							row += sgr;
+							color = sgr;
+						}
+						row += ch;
+
+						if (budget9 === 0) {
+							cursor7 = x + 1;
+							return;
+						}
+						return spin8(x + 1, budget9 - 1);
+					};
+					unfold(() => spin8(cursor7, 64));
 				}
-				const before = x > 0 ? this.#cells[y * this.width + x - 1] : undefined;
-				// A wide glyph's rest: nothing to write after its glyph, a blank when the glyph did not show.
-				if (cell.cont) {
-					if (!before?.wide) row += " ";
-					continue;
+				if (bold) row += "\x1b[22m";
+				if (color) row += FG_DEFAULT;
+				out.push(row);
+
+				if (budget8 === 0) {
+					cursor6 = y + 1;
+					return;
 				}
-				const next = x + 1 < this.width ? this.#cells[y * this.width + x + 1] : undefined;
-				const ch = cell.wide && !next?.cont ? " " : cell.ch;
-				if (cell.bold !== bold) {
-					row += cell.bold ? "\x1b[1m" : "\x1b[22m";
-					bold = cell.bold;
-				}
-				const sgr = rgbSgr(cell.rgb, depth);
-				if (sgr !== color) {
-					row += sgr;
-					color = sgr;
-				}
-				row += ch;
-			}
-			if (bold) row += "\x1b[22m";
-			if (color) row += FG_DEFAULT;
-			out.push(row);
+				return spin9(y + 1, budget8 - 1);
+			};
+			unfold(() => spin9(cursor6, 64));
 		}
 		return out;
 	}

@@ -13,13 +13,16 @@ import { type FeedModel, feedModelBadge } from "../../tools/agent-common";
 import { tintRow } from "./default";
 import { isActive, spinnerGlyph } from "./frame";
 import type { ToolProps } from "./look";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The characters of a text, without styles. */
 export function plainText(text: TspText | undefined): string {
 	if (text === undefined) return "";
 	if (typeof text === "string") return text;
 	let out = "";
-	for (const span of text) out += span.t;
+	each(text, span => {
+		out += span.t;
+	});
 	return out;
 }
 
@@ -68,9 +71,11 @@ export function boxTint(props: ToolProps): string {
 export function tintBox(theme: Theme, key: string, width: number, lines: readonly string[]): string[] {
 	const content = Math.max(1, width - 2);
 	const rows = [tintRow(theme, key, "", width)];
-	for (const line of lines) {
-		for (const row of line === "" ? [""] : wrap(line, content)) rows.push(tintRow(theme, key, ` ${row}`, width));
-	}
+	each(lines, line => {
+		each(line === "" ? [""] : wrap(line, content), row => {
+			rows.push(tintRow(theme, key, ` ${row}`, width));
+		});
+	});
 	rows.push(tintRow(theme, key, "", width));
 	return rows;
 }

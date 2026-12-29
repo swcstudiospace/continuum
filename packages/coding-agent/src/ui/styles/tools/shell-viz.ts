@@ -9,6 +9,7 @@ import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import type { ShellVizPresentation, ShellVizRow, ShellVizSegment } from "@oh-my-pi/pi-wire";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Untrusted shell text made safe for one row. */
 export function shellVizText(text: string): string {
@@ -84,13 +85,13 @@ function rowParts(
 	const indent = "  ".repeat(Math.min(row.depth, Math.max(0, Math.floor(width / 4))));
 	const failures = new Set<string>();
 	let body = "";
-	for (const segment of row.segments) {
+	each(row.segments, segment => {
 		const execution = segment.executionNode ?? segment.node ?? row.node;
 		const failed = segment.state === "fail" && execution !== undefined && !failures.has(execution);
 		if (failed && execution !== undefined) failures.add(execution);
 		const mark = failed ? theme.fg("error", "× ") : "";
 		body += `${muted ? faint(mark) : mark}${segmentText(segment, row, presentation, theme)}`;
-	}
+	});
 	const meta = row.meta ? `  ${theme.fg(row.state === "fail" ? "error" : "dim", shellVizText(row.meta))}` : "";
 	const annotations = (row.annotations ?? [])
 		.map(variable => {

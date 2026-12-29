@@ -60,6 +60,8 @@ import type { ConfiguredThinkingLevel } from "../../../utils/render-utils";
 import { editLine, type LineState } from "../settings/line-edit";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { providerIconsRevision } from "../../../config/provider-icons";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The rule between the Recent block and the rest. */
 export const SEPARATOR = Object.freeze({ separator: true as const });
@@ -150,17 +152,20 @@ function samePerf(a: ReadonlyMap<string, ModelBrowserPerf>, b: ReadonlyMap<strin
 	if (a === b) return true;
 	if (a.size !== b.size) return false;
 	const others = b.entries();
-	for (const [key, entry] of a) {
-		const next = others.next();
-		if (next.done) return false;
-		const [otherKey, other] = next.value;
-		if (
-			otherKey !== key ||
-			other.samples !== entry.samples ||
-			!Object.is(other.tps, entry.tps) ||
-			!Object.is(other.ttftMs, entry.ttftMs)
-		)
-			return false;
+	{
+		const walked = first(a, ([key, entry]): Returned<boolean> | undefined => {
+			const next = others.next();
+			if (next.done) return returning(false);
+			const [otherKey, other] = next.value;
+			if (
+				otherKey !== key ||
+				other.samples !== entry.samples ||
+				!Object.is(other.tps, entry.tps) ||
+				!Object.is(other.ttftMs, entry.ttftMs)
+			)
+				return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -454,7 +459,9 @@ export class ModelBrowserState {
 	/** Rows of the scope before the query. */
 	get baseCount(): number {
 		let count = 0;
-		for (const row of this.#items()) if (!isSeparator(row)) count++;
+		each(this.#items(), row => {
+			if (!isSeparator(row)) count++;
+		});
 		return count;
 	}
 
@@ -493,15 +500,26 @@ export class ModelBrowserState {
 		let remaining = Math.max(1, Math.abs(Math.trunc(delta)));
 		const from = this.#selected();
 		let at = from;
-		for (let attempts = 0; attempts < total && remaining > 0; attempts++) {
-			let next = at + direction;
-			if (next < 0 || next >= total) {
-				if (!wrap) break;
-				next = direction > 0 ? 0 : total - 1;
-			}
-			if (next === at) break;
-			at = next;
-			if (!isSeparator(rows[at])) remaining--;
+		{
+			let cursor2 = 0;
+			const spin = (attempts: number, budget: number): Break | undefined => {
+				if (!(attempts < total && remaining > 0)) return BREAK;
+				let next = at + direction;
+				if (next < 0 || next >= total) {
+					if (!wrap) return BREAK;
+					next = direction > 0 ? 0 : total - 1;
+				}
+				if (next === at) return BREAK;
+				at = next;
+				if (!isSeparator(rows[at])) remaining--;
+
+				if (budget === 0) {
+					cursor2 = attempts + 1;
+					return;
+				}
+				return spin(attempts + 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
 		}
 		if (at === from) return;
 		batch(() => {
@@ -719,9 +737,20 @@ export class ModelBrowserState {
 		const start = this.#start();
 		const end = Math.min(start + max, rows.length);
 		const window: (ModelRowView | null)[] = [];
-		for (let i = start; i < end; i++) {
-			const row = rows[i]!;
-			window.push(isSeparator(row) ? null : this.rowView(row));
+		{
+			let cursor3 = start;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < end)) return BREAK;
+				const row = rows[i]!;
+				window.push(isSeparator(row) ? null : this.rowView(row));
+
+				if (budget2 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor3, 64));
 		}
 		const selected = this.selected();
 		const query = this.#line();
@@ -863,13 +892,16 @@ export class ModelBrowserState {
 	 * Builds the picker rows of `catalogue` into the shared row store ahead of
 	 * a picker reading them, a row per step; stops when the inputs move.
 	 */
-	*pickerItemsWork(catalogue: readonly ModelBrowserItem[]): Generator<void, void, undefined> {
-		const store = this.#pickerRowStore();
-		for (const item of catalogue) {
-			if (this.#pickerRowStore() !== store) return;
-			this.#pickerItem(item, store);
-			yield;
-		}
+	pickerItemsWork(catalogue: readonly ModelBrowserItem[]): Generator<void, void, undefined> {
+		const items = catalogue.values();
+		let store: PickerRowStore | undefined;
+		return generate(() => {
+			store ??= this.#pickerRowStore();
+			const next = items.next();
+			if (next.done || this.#pickerRowStore() !== store) return end();
+			this.#pickerItem(next.value, store);
+			return emit(undefined);
+		});
 	}
 
 	#pickerItemsNow(catalogue: readonly ModelBrowserItem[]): PickerCatalogue {
@@ -894,12 +926,20 @@ export class ModelBrowserState {
 				return sent !== row && !Bun.deepEquals(sent, row);
 			});
 			const del: string[] = [];
-			for (const row of base) if (!listed.has(row.id)) del.push(row.id);
-			for (const id of this.#pickerPatched) if (!baseById.has(id) && !listed.has(id)) del.push(id);
+			each(base, row => {
+				if (!listed.has(row.id)) del.push(row.id);
+			});
+			each(this.#pickerPatched, id => {
+				if (!baseById.has(id) && !listed.has(id)) del.push(id);
+			});
 			if (add.length + del.length === 0) return { items: base };
 			if ((add.length + del.length) * 4 <= base.length) {
-				for (const row of add) this.#pickerPatched.add(row.id);
-				for (const id of del) this.#pickerPatched.add(id);
+				each(add, row => {
+					this.#pickerPatched.add(row.id);
+				});
+				each(del, id => {
+					this.#pickerPatched.add(id);
+				});
 				return {
 					items: base,
 					...(add.length > 0 ? { itemsAdd: add } : {}),
@@ -928,11 +968,11 @@ export class ModelBrowserState {
 		const order: (string | TspPickerGroup)[] = [];
 		let count = 0;
 		const push = (rows: readonly BrowserRow[]): void => {
-			for (const row of rows) {
-				if (isSeparator(row)) continue;
+			each(rows, row => {
+				if (isSeparator(row)) return;
 				order.push(row.selector);
 				count++;
-			}
+			});
 		};
 		const recent = split > 0 ? visible.slice(0, split) : [];
 		const rest = split > 0 ? visible.slice(split + 1) : visible;
@@ -943,17 +983,31 @@ export class ModelBrowserState {
 				push(recent);
 			}
 			if (grouping.providers) {
-				for (let start = 0; start < rest.length;) {
-					const provider = (rest[start] as ModelBrowserItem).provider;
-					let end = start + 1;
-					while (end < rest.length && (rest[end] as ModelBrowserItem).provider === provider) end++;
-					order.push({
-						group: `provider:${provider}:${start}`,
-						label: providerDisplayName(provider),
-						count: end - start,
-					});
-					push(rest.slice(start, end));
-					start = end;
+				{
+					let start = 0;
+					const spin4 = (budget3: number): Break | undefined => {
+						if (!(start < rest.length)) return BREAK;
+						const provider = (rest[start] as ModelBrowserItem).provider;
+						let end = start + 1;
+						{
+							const spin3 = (budget4: number): Break | undefined => {
+								if (!(end < rest.length && (rest[end] as ModelBrowserItem).provider === provider)) return BREAK;
+								end++;
+								return budget4 === 0 ? undefined : spin3(budget4 - 1);
+							};
+							unfold(() => spin3(64));
+						}
+						order.push({
+							group: `provider:${provider}:${start}`,
+							label: providerDisplayName(provider),
+							count: end - start,
+						});
+						push(rest.slice(start, end));
+						start = end;
+
+						return budget3 === 0 ? undefined : spin4(budget3 - 1);
+					};
+					unfold(() => spin4(64));
 				}
 			} else {
 				if (recent.length > 0 && rest.length > 0)
@@ -965,14 +1019,14 @@ export class ModelBrowserState {
 		if (query) {
 			hits = {};
 			const scoped = parseProviderScopedQuery(query);
-			for (const row of visible) {
-				if (isSeparator(row)) continue;
+			each(visible, row => {
+				if (isSeparator(row)) return;
 				const ranges =
 					scoped && inProviderScope(scoped, row.provider)
 						? this.#scopedHits(row, scoped.provider, scoped.model)
 						: fuzzyHits(this.pickerLabel(row), query);
-				if (ranges) hits[row.selector] = ranges;
-			}
+				if (ranges) hits![row.selector] = ranges;
+			});
 		}
 		return { order, hits, count };
 	}
@@ -1077,18 +1131,44 @@ export class ModelBrowserState {
 	#stablePrefix(previous: readonly BrowserRow[], previousIndex: number): boolean {
 		const current = this.#visible.peek();
 		let at = 0;
-		for (let i = 0; i <= previousIndex; i++) {
-			const before = previous[i];
-			if (!before || isSeparator(before)) continue;
-			let found: ModelBrowserItem | undefined;
-			while (at < current.length) {
-				const candidate = current[at++];
-				if (candidate && !isSeparator(candidate)) {
-					found = candidate;
-					break;
+		{
+			let cursor4 = 0;
+			const spin6 = (i: number, budget5: number): Returned<boolean> | Break | undefined => {
+				if (!(i <= previousIndex)) return BREAK;
+				const before = previous[i];
+				if (!before || isSeparator(before)) {
+					if (budget5 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin6(i + 1, budget5 - 1);
 				}
+				let found: ModelBrowserItem | undefined;
+				{
+					const spin5 = (budget6: number): Break | undefined => {
+						if (!(at < current.length)) return BREAK;
+						const candidate = current[at++];
+						if (candidate && !isSeparator(candidate)) {
+							found = candidate;
+							return BREAK;
+						}
+
+						return budget6 === 0 ? undefined : spin5(budget6 - 1);
+					};
+					unfold(() => spin5(64));
+				}
+				if (found?.selector !== before.selector) return returning(false);
+
+				if (budget5 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin6(i + 1, budget5 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin6(cursor4, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
-			if (found?.selector !== before.selector) return false;
 		}
 		return true;
 	}
@@ -1106,10 +1186,32 @@ export class ModelBrowserState {
 		if (rows.length === 0) return -1;
 		const clamped = Math.max(0, Math.min(Math.trunc(index), rows.length - 1));
 		if (!isSeparator(rows[clamped])) return clamped;
-		for (let next = clamped + direction; next >= 0 && next < rows.length; next += direction)
-			if (!isSeparator(rows[next])) return next;
-		for (let next = clamped - direction; next >= 0 && next < rows.length; next -= direction)
-			if (!isSeparator(rows[next])) return next;
+		{
+			let next = clamped + direction;
+			const spin7 = (budget7: number): Returned<number> | Break | undefined => {
+				if (!(next >= 0 && next < rows.length)) return BREAK;
+				if (!isSeparator(rows[next])) return returning(next);
+				next += direction;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin7(64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
+		}
+		{
+			let next = clamped - direction;
+			const spin8 = (budget8: number): Returned<number> | Break | undefined => {
+				if (!(next >= 0 && next < rows.length)) return BREAK;
+				if (!isSeparator(rows[next])) return returning(next);
+				next -= direction;
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin8(64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+			}
+		}
 		return clamped;
 	}
 

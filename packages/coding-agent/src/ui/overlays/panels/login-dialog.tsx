@@ -26,6 +26,7 @@ import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { keyHintPlatform } from "@oh-my-pi/pi-tui/theme/keys";
 import { actionKbd, actionKeyId, formatKeyHint, kbdOf } from "../../keys/hints";
 import { bindingGlyph, keyTitle } from "../../styles/panels/common";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `Enter code: ABCD-1234` device instructions: the lead-in and the code. */
 const DEVICE_CODE_INSTRUCTIONS = /^(.*\bcode:?\s+)([A-Za-z0-9][A-Za-z0-9-]{3,})\s*$/s;
@@ -135,9 +136,24 @@ export class LoginDialogState {
 	activeField(): LoginField | undefined {
 		const steps = this.steps();
 		const current = this.field();
-		for (let i = steps.length - 1; i >= 0; i--) {
-			const step = steps[i]!;
-			if (step.kind === "input" && step.answer === undefined && step.field === current) return step.field;
+		{
+			let cursor2 = steps.length - 1;
+			const spin = (i: number, budget: number): Returned<LoginField | undefined> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const step = steps[i]!;
+				if (step.kind === "input" && step.answer === undefined && step.field === current)
+					return returning(step.field);
+
+				if (budget === 0) {
+					cursor2 = i - 1;
+					return;
+				}
+				return spin(i - 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor2, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return undefined;
 	}

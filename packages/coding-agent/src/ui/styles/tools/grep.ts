@@ -15,6 +15,7 @@ import { hangingWrap } from "./frame";
 import { groupedLink } from "./grouped-output";
 import { defineToolLook, toolProps } from "./look";
 import { moreItem, pathText, type SearchHead, searchHeadRows, type TreeItem, treeRows } from "./search";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Rows of output (tree rows, notes, the summary) shown collapsed / expanded. */
 const COLLAPSED_ROWS = 6;
@@ -30,30 +31,76 @@ function groupItem(cx: PaintContext, term: GrepTerm, group: GrepGroup, shown: re
 	const lang = languageFromPath(group.path ?? term.headerlessFile ?? "");
 	const highlight = lang && supportsLanguage(lang);
 	const rows = group.path ? [groupedLink(cx, term.links, owner, pathText(theme, group.path))] : [];
-	for (let i = 0; i < shown.length;) {
-		const index = shown[i]!;
-		let first = index;
-		let last = index;
-		let end = i + 1;
-		let code: string[] | undefined;
-		if (highlight) {
-			while (first > 0 && lines[first - 1]!.line + 1 === lines[first]!.line) first--;
-			for (let j = index + 1; end < shown.length && lines[j]!.line === lines[j - 1]!.line + 1; j++) {
-				if (j === shown[end]) {
-					last = j;
-					end++;
+	{
+		let i = 0;
+		const spin5 = (budget2: number): Break | undefined => {
+			if (!(i < shown.length)) return BREAK;
+			const index = shown[i]!;
+			let first = index;
+			let last = index;
+			let end = i + 1;
+			let code: string[] | undefined;
+			if (highlight) {
+				{
+					const spin = (budget3: number): Break | undefined => {
+						if (!(first > 0 && lines[first - 1]!.line + 1 === lines[first]!.line)) return BREAK;
+						first--;
+						return budget3 === 0 ? undefined : spin(budget3 - 1);
+					};
+					unfold(() => spin(64));
 				}
+				{
+					let cursor = index + 1;
+					const spin2 = (j: number, budget4: number): Break | undefined => {
+						if (!(end < shown.length && lines[j]!.line === lines[j - 1]!.line + 1)) return BREAK;
+						if (j === shown[end]) {
+							last = j;
+							end++;
+						}
+
+						if (budget4 === 0) {
+							cursor = j + 1;
+							return;
+						}
+						return spin2(j + 1, budget4 - 1);
+					};
+					unfold(() => spin2(cursor, 64));
+				}
+				let source = lines[first]!.text;
+				{
+					let cursor2 = first + 1;
+					const spin3 = (j: number, budget5: number): Break | undefined => {
+						if (!(j <= last)) return BREAK;
+						source += `\n${lines[j]!.text}`;
+						if (budget5 === 0) {
+							cursor2 = j + 1;
+							return;
+						}
+						return spin3(j + 1, budget5 - 1);
+					};
+					unfold(() => spin3(cursor2, 64));
+				}
+				code = highlightCode(source, lang, theme);
 			}
-			let source = lines[first]!.text;
-			for (let j = first + 1; j <= last; j++) source += `\n${lines[j]!.text}`;
-			code = highlightCode(source, lang, theme);
-		}
-		for (; i < end; i++) {
-			const j = shown[i]!;
-			const line = lines[j]!;
-			const text = code?.[j - first] ?? theme.fg("muted", line.text);
-			rows.push(groupedLink(cx, term.links, owner, theme.fg("muted", line.prefix) + replaceTabs(text), line.line));
-		}
+			{
+				const spin4 = (budget6: number): Break | undefined => {
+					if (!(i < end)) return BREAK;
+					const j = shown[i]!;
+					const line = lines[j]!;
+					const text = code?.[j - first] ?? theme.fg("muted", line.text);
+					rows.push(
+						groupedLink(cx, term.links, owner, theme.fg("muted", line.prefix) + replaceTabs(text), line.line),
+					);
+
+					i++;
+					return budget6 === 0 ? undefined : spin4(budget6 - 1);
+				};
+				unfold(() => spin4(64));
+			}
+
+			return budget2 === 0 ? undefined : spin5(budget2 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return rows;
 }
@@ -77,7 +124,9 @@ function paintGrep(node: UiNode, cx: PaintContext): Block {
 	if (term.detailed && term.matchCount === 0) meta.push(theme.fg("warning", "0 matches"));
 	else if (plain) meta.push(`${plain.length} items`);
 	else if (term.detailed)
-		for (const fact of props.meta ?? []) if (typeof fact === "string" && !fact.startsWith("in ")) meta.push(fact);
+		each(props.meta ?? [], fact => {
+			if (typeof fact === "string" && !fact.startsWith("in ")) meta.push(fact);
+		});
 	if (truncated) meta.push(theme.fg("warning", "truncated"));
 	const head: SearchHead = {
 		glyph:
@@ -106,7 +155,19 @@ function paintGrep(node: UiNode, cx: PaintContext): Block {
 	if (plain) {
 		const count = !expanded && plain.length > COLLAPSED_ROWS ? COLLAPSED_ROWS - 1 : plain.length;
 		const shown: TreeItem[] = [];
-		for (let i = 0; i < count; i++) shown.push([theme.fg("muted", replaceTabs(plain[i]!))]);
+		{
+			let cursor3 = 0;
+			const spin6 = (i: number, budget7: number): Break | undefined => {
+				if (!(i < count)) return BREAK;
+				shown.push([theme.fg("muted", replaceTabs(plain[i]!))]);
+				if (budget7 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin6(i + 1, budget7 - 1);
+			};
+			unfold(() => spin6(cursor3, 64));
+		}
 		if (count < plain.length) shown.push(moreItem(theme, plain.length - count, "items"));
 		return { rows: [...rows, ...treeRows(theme, shown, cx.width)], heading };
 	}
@@ -119,37 +180,61 @@ function paintGrep(node: UiNode, cx: PaintContext): Block {
 	let shownMatches = 0;
 	let shownLines = 0;
 	let i = 0;
-	for (; i < groups.length; i++) {
-		const group = groups[i]!;
-		const { lines } = group;
-		const matches = marked ? lines.reduce((n, line) => n + Number(line.match), 0) : lines.length;
-		const compact = !expanded && marked;
-		const count = compact ? matches : lines.length;
-		const more = i < groups.length - 1 || shownMatches + matches < total;
-		const room = budget - used - Number(Boolean(group.path));
-		let take = count;
-		let start = 0;
-		if (count + Number(more) > room) {
-			if (!expanded || items.length || room <= 1) break;
-			take = room - 1;
-			// Long leading context must not crowd the first match out of the preview.
-			const firstMatch = lines.findIndex(line => line.match);
-			if (firstMatch >= take) {
-				const lead = Math.min(MATCH_LEAD_ROWS, take - 1);
-				start = Math.max(0, Math.min(firstMatch - lead, count - take));
+	{
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(i < groups.length)) return BREAK;
+			const group = groups[i]!;
+			const { lines } = group;
+			const matches = marked ? lines.reduce((n, line) => n + Number(line.match), 0) : lines.length;
+			const compact = !expanded && marked;
+			const count = compact ? matches : lines.length;
+			const more = i < groups.length - 1 || shownMatches + matches < total;
+			const room = budget - used - Number(Boolean(group.path));
+			let take = count;
+			let start = 0;
+			if (count + Number(more) > room) {
+				if (!expanded || items.length || room <= 1) return BREAK;
+				take = room - 1;
+				// Long leading context must not crowd the first match out of the preview.
+				const firstMatch = lines.findIndex(line => line.match);
+				if (firstMatch >= take) {
+					const lead = Math.min(MATCH_LEAD_ROWS, take - 1);
+					start = Math.max(0, Math.min(firstMatch - lead, count - take));
+				}
 			}
-		}
-		const shown: number[] = [];
-		for (let j = start; j < lines.length && shown.length < take; j++) {
-			if (compact && !lines[j]!.match) continue;
-			shown.push(j);
-			if (!marked || lines[j]!.match) shownMatches++;
-		}
-		shownLines += shown.length;
-		const item = groupItem(cx, term, group, shown);
-		items.push(item);
-		used += item.length;
-		if (take < count) break;
+			const shown: number[] = [];
+			{
+				let cursor4 = start;
+				const spin7 = (j: number, budget9: number): Break | undefined => {
+					if (!(j < lines.length && shown.length < take)) return BREAK;
+					if (compact && !lines[j]!.match) {
+						if (budget9 === 0) {
+							cursor4 = j + 1;
+							return;
+						}
+						return spin7(j + 1, budget9 - 1);
+					}
+					shown.push(j);
+					if (!marked || lines[j]!.match) shownMatches++;
+
+					if (budget9 === 0) {
+						cursor4 = j + 1;
+						return;
+					}
+					return spin7(j + 1, budget9 - 1);
+				};
+				unfold(() => spin7(cursor4, 64));
+			}
+			shownLines += shown.length;
+			const item = groupItem(cx, term, group, shown);
+			items.push(item);
+			used += item.length;
+			if (take < count) return BREAK;
+
+			i++;
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	if (shownMatches < total)
 		items.push(moreItem(theme, total - shownMatches, total - shownMatches === 1 ? "match" : "matches"));

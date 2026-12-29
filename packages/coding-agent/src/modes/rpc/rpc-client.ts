@@ -61,6 +61,7 @@ import type {
 	RpcSubagentSnapshot,
 	RpcSubagentSubscriptionLevel,
 } from "./rpc-types";
+import { BREAK, each, forAwait, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Distributive Omit that works with union types */
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
@@ -452,7 +453,9 @@ export class RpcClient {
 			this.#rejectPromptWaiters(error);
 			const pendingRequests = Array.from(this.#pendingRequests.values());
 			this.#pendingRequests.clear();
-			for (const pendingCall of this.#pendingHostToolCalls.values()) pendingCall.controller.abort(error);
+			each(this.#pendingHostToolCalls.values(), pendingCall => {
+				pendingCall.controller.abort(error);
+			});
 			this.#pendingHostToolCalls.clear();
 
 			try {
@@ -461,25 +464,27 @@ export class RpcClient {
 				// The process may already have exited.
 			}
 			await this.#waitForExit(child);
-			for (const request of pendingRequests) request.reject(error);
+			each(pendingRequests, request => {
+				request.reject(error);
+			});
 		};
 
 		// Process lines in background, intercepting the ready signal.
 		const lines = readJsonl(child.stdout, this.#abortController.signal);
 		void (async () => {
-			for await (const line of lines) {
+			await forAwait(lines, async line => {
 				if (!readySettled && isRecord(line) && line.type === "ready") {
 					protocolV2Supported = supportsRpcProtocolV2(line);
 					this.#supportsBashExcludeFromContext = line.supportsBashExcludeFromContext === true;
 					readySettled = true;
 					readyResolve();
-					continue;
+					return;
 				}
 				if (isRecord(line) && line.type === "rpc_chunk" && !protocolV2Enabled)
 					throw new Error("RPC chunk received before protocol negotiation");
 				const decoded = frameDecoder.push(line);
 				if (decoded) this.#handleLine(decoded);
-			}
+			});
 			// A closed stdout is terminal even if the child remains alive. Startup
 			// failures are reaped by the readyPromise catch below; established
 			// workers are reaped here so pending requests cannot hang indefinitely.
@@ -588,21 +593,23 @@ export class RpcClient {
 		this.#abortController.abort(error);
 		this.#process = null;
 		this.#rejectPromptWaiters(error);
-		for (const request of this.#pendingRequests.values()) request.reject(error);
+		each(this.#pendingRequests.values(), request => {
+			request.reject(error);
+		});
 		this.#pendingRequests.clear();
-		for (const pendingCall of this.#pendingHostToolCalls.values()) {
+		each(this.#pendingHostToolCalls.values(), pendingCall => {
 			pendingCall.controller.abort(error);
-		}
+		});
 		this.#pendingHostToolCalls.clear();
 		return this.#waitForExit(child);
 	}
 
 	/** Fail prompts that were acknowledged but whose `prompt_result` can no longer arrive. */
 	#rejectPromptWaiters(error: Error): void {
-		for (const [id, reject] of this.#promptErrorWaiters) {
+		each(this.#promptErrorWaiters, ([id, reject]) => {
 			// Still-unacknowledged prompts fail through their pending request instead.
 			if (!this.#pendingRequests.has(id)) reject(error);
-		}
+		});
 		this.#promptErrorWaiters.clear();
 		this.#promptResultWaiters.clear();
 	}
@@ -1391,7 +1398,7 @@ export class RpcClient {
 				const seenCursors = new Set<string>();
 				let totalMessages: number | undefined;
 				let cursor: string | undefined;
-				do {
+				await unfoldAsync(async () => {
 					const page = await this.getMessagesPage({ cursor, limit: 256 });
 					if (
 						!Number.isSafeInteger(page.totalMessages) ||
@@ -1404,7 +1411,9 @@ export class RpcClient {
 					cursor = page.nextCursor;
 					if (cursor && seenCursors.has(cursor)) throw new Error("RPC message pagination repeated a cursor");
 					if (cursor) seenCursors.add(cursor);
-				} while (cursor);
+
+					if (!cursor) return BREAK;
+				});
 				if (messages.length !== totalMessages)
 					throw new Error("RPC message pagination ended before the advertised total");
 				return messages;
@@ -1662,9 +1671,9 @@ export class RpcClient {
 		}
 
 		if (isRpcExtensionUiRequest(data)) {
-			for (const listener of this.#extensionUiListeners) {
+			each(this.#extensionUiListeners, listener => {
 				listener(data);
-			}
+			});
 			return;
 		}
 
@@ -1674,88 +1683,94 @@ export class RpcClient {
 		}
 
 		if (isRpcSubagentLifecycleFrame(data)) {
-			for (const listener of this.#subagentLifecycleListeners) {
+			each(this.#subagentLifecycleListeners, listener => {
 				listener(data.payload);
-			}
+			});
 			return;
 		}
 
 		if (isRpcSubagentProgressFrame(data)) {
-			for (const listener of this.#subagentProgressListeners) {
+			each(this.#subagentProgressListeners, listener => {
 				listener(data.payload);
-			}
+			});
 			return;
 		}
 
 		if (isRpcSubagentEventFrame(data)) {
-			for (const listener of this.#subagentEventListeners) {
+			each(this.#subagentEventListeners, listener => {
 				listener(data.payload);
-			}
+			});
 			return;
 		}
 
 		if (isRpcLiveFrame(data)) {
-			for (const listener of this.#liveListeners) {
+			each(this.#liveListeners, listener => {
 				listener(data);
-			}
+			});
 			return;
 		}
 
 		if (isRpcDictationFrame(data)) {
-			for (const listener of this.#dictationListeners) {
+			each(this.#dictationListeners, listener => {
 				listener(data);
-			}
+			});
 			return;
 		}
 
 		if (isRpcSessionSettledFrame(data)) {
-			for (const listener of this.#sessionSettledListeners) {
+			each(this.#sessionSettledListeners, listener => {
 				listener();
-			}
+			});
 			return;
 		}
 
 		if (isRpcPromptResultFrame(data)) {
 			if (data.id !== undefined) this.#promptResultWaiters.get(data.id)?.(data);
-			for (const listener of this.#promptResultListeners) {
+			each(this.#promptResultListeners, listener => {
 				listener(data);
-			}
+			});
 			return;
 		}
 
 		if (isRpcAvailableCommandsUpdateFrame(data)) {
-			for (const listener of this.#availableCommandsUpdateListeners) {
+			each(this.#availableCommandsUpdateListeners, listener => {
 				listener(data.commands);
-			}
+			});
 			return;
 		}
 
 		if (isRpcBtwDeltaFrame(data)) {
-			for (const listener of this.#btwDeltaListeners) listener(data);
+			each(this.#btwDeltaListeners, listener => {
+				listener(data);
+			});
 			return;
 		}
 
 		if (isRpcBtwRecordFrame(data)) {
-			for (const listener of this.#btwRecordListeners) listener(data.record, data.inject);
+			each(this.#btwRecordListeners, listener => {
+				listener(data.record, data.inject);
+			});
 			return;
 		}
 
 		if (isRpcLoopUpdatedFrame(data)) {
-			for (const listener of this.#loopUpdatedListeners) listener(data.loop);
+			each(this.#loopUpdatedListeners, listener => {
+				listener(data.loop);
+			});
 			return;
 		}
 
 		if (!isAgentSessionEvent(data)) return;
 
-		for (const listener of this.#sessionEventListeners) {
+		each(this.#sessionEventListeners, listener => {
 			listener(data);
-		}
+		});
 
 		if (!isAgentEvent(data)) return;
 
-		for (const listener of this.#eventListeners) {
+		each(this.#eventListeners, listener => {
 			listener(data);
-		}
+		});
 	}
 
 	#send(command: RpcCommandBody, timeoutMs = 30_000, id = `req_${++this.#requestId}`): Promise<RpcResponse> {

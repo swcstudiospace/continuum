@@ -15,6 +15,7 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { bindingGlyph, selectNavGlyphs } from "../panels/common";
 import { hangingWrap } from "../tools/frame";
 import { caretField, inlineMarkdown } from "./common";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One visible option. */
 export interface HookLookOption {
@@ -148,7 +149,9 @@ function optionLines(
 			const kept = wrapped.slice(0, descRows);
 			if (wrapped.length > descRows && descRows > 0)
 				kept[descRows - 1] = truncate(wrapped.slice(descRows - 1).join(" "), body, theme.symbols.ellipsis);
-			for (const row of kept) lines.push(`${indent}${row}`);
+			each(kept, row => {
+				lines.push(`${indent}${row}`);
+			});
 		}
 	}
 	return lines;
@@ -186,11 +189,32 @@ function menuWindow(counts: readonly number[], selected: number, budget: number)
 	const before = Math.floor(Math.max(0, budget - Math.min(own, budget)) / 2);
 	let start = at;
 	let rows = 0;
-	while (start > 0 && rows + (counts[start - 1] ?? 0) <= before) rows += counts[--start] ?? 0;
+	{
+		const spin = (budget2: number): Break | undefined => {
+			if (!(start > 0 && rows + (counts[start - 1] ?? 0) <= before)) return BREAK;
+			rows += counts[--start] ?? 0;
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		unfold(() => spin(64));
+	}
 	let used = rows + own;
 	let end = at + 1;
-	while (end < counts.length && used + (counts[end] ?? 0) <= budget) used += counts[end++] ?? 0;
-	while (start > 0 && used + (counts[start - 1] ?? 0) <= budget) used += counts[--start] ?? 0;
+	{
+		const spin2 = (budget3: number): Break | undefined => {
+			if (!(end < counts.length && used + (counts[end] ?? 0) <= budget)) return BREAK;
+			used += counts[end++] ?? 0;
+			return budget3 === 0 ? undefined : spin2(budget3 - 1);
+		};
+		unfold(() => spin2(64));
+	}
+	{
+		const spin3 = (budget4: number): Break | undefined => {
+			if (!(start > 0 && used + (counts[start - 1] ?? 0) <= budget)) return BREAK;
+			used += counts[--start] ?? 0;
+			return budget4 === 0 ? undefined : spin3(budget4 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	return { start, end };
 }
 
@@ -210,15 +234,39 @@ function listRows(theme: Theme, term: HookLookTerm, width: number): { text: stri
 	let descRows = 0;
 	if (compact) {
 		let labelRows = 0;
-		for (let i = start; i < end; i++) labelRows += count(options[i]!, i === term.cursor, 0);
+		{
+			let cursor2 = start;
+			const spin4 = (i: number, budget5: number): Break | undefined => {
+				if (!(i < end)) return BREAK;
+				labelRows += count(options[i]!, i === term.cursor, 0);
+				if (budget5 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget5 - 1);
+			};
+			unfold(() => spin4(cursor2, 64));
+		}
 		descRows = Math.max(0, term.maxVisible - labelRows - 1);
 	}
-	for (let i = start; i < end; i++) {
-		const option = options[i]!;
-		const selected = i === term.cursor;
-		const mode = compact ? (selected ? descRows : 0) : "full";
-		for (const text of optionLines(theme, option, selected, mode, width))
-			rows.push({ text, highlight: selected && !option.disabled });
+	{
+		let cursor3 = start;
+		const spin5 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const option = options[i]!;
+			const selected = i === term.cursor;
+			const mode = compact ? (selected ? descRows : 0) : "full";
+			each(optionLines(theme, option, selected, mode, width), text => {
+				rows.push({ text, highlight: selected && !option.disabled });
+			});
+
+			if (budget6 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget6 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
 	}
 	if (options.length === 0 && !term.status)
 		rows.push({ text: theme.style("dim", `  ${term.empty ?? "No matching options"}`), highlight: false });
@@ -251,16 +299,19 @@ export function paintHookPanel(theme: Theme, width: number, term: HookLookTerm, 
 		const rule = theme.style("border", theme.symbols.box.horizontal.repeat(inner));
 		const v = theme.style("border", theme.symbols.box.vertical);
 		body.push(rule);
-		for (const row of rows)
-			for (const line of lineRows(row.text, inner, true))
+		each(rows, row => {
+			each(lineRows(row.text, inner, true), line => {
 				body.push(`${v}${band(padTo(line, inner - 2), row.highlight)}${v}`);
+			});
+		});
 		body.push(rule);
 	} else {
-		for (const row of rows)
-			for (const line of lineRows(row.text, inner, false)) {
+		each(rows, row => {
+			each(lineRows(row.text, inner, false), line => {
 				const padded = ` ${padTo(line, inner - 2)} `;
 				body.push(row.highlight ? band(padded, true) : ` ${line}`);
-			}
+			});
+		});
 	}
 	body.push("");
 	const help =
@@ -273,13 +324,17 @@ export function paintHookPanel(theme: Theme, width: number, term: HookLookTerm, 
 		// already budgets for the dock; share it between the choices and the plan.
 		const available = Math.min(term.maxVisible - rows.length, (height ?? Infinity) - body.length - 3);
 		const { rows: visible, page, lastPage } = term.detailWindow(inner, Math.max(2, available));
-		for (const row of visible) details.push(theme.style("accent", row));
+		each(visible, row => {
+			details.push(theme.style("accent", row));
+		});
 		if (lastPage > 0) {
 			const keys = `${bindingGlyph("tui.select.pageUp", "pageUp")}/${bindingGlyph("tui.select.pageDown", "pageDown")}`;
 			details.push(theme.style("dim", truncate(`${keys} scroll · ${page + 1}/${lastPage + 1}`, inner)));
 		}
 	} else {
-		for (const line of term.details) details.push(...wrap(theme.style("accent", line), inner));
+		each(term.details, line => {
+			details.push(...wrap(theme.style("accent", line), inner));
+		});
 	}
 	body.splice(1, 0, ...details, "");
 	return [boxTop(theme, width, term.title), ...body.map(row => boxRow(theme, width, row)), boxBottom(theme, width)];

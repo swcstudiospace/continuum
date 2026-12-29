@@ -6,6 +6,7 @@ import { padTo, replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { hsvToRgb } from "@oh-my-pi/pi-utils";
 import type { TspSpan, TspTextProps } from "@oh-my-pi/pi-wire";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const SWEEP_CELLS = 32;
 /** The styling sample shows the bare SGR attributes behind these span tokens. */
@@ -15,9 +16,20 @@ const SWEEP_GAP = `: ${" ".repeat(SWEEP_CELLS)}`;
 /** A hue sweep of background-painted cells. */
 function sweep(cells: number): string {
 	let out = "";
-	for (let i = 0; i < cells; i++) {
-		const { r, g, b } = hsvToRgb({ h: (i / cells) * 360, s: 0.85, v: 1 });
-		out += `\x1b[48;2;${r};${g};${b}m `;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < cells)) return BREAK;
+			const { r, g, b } = hsvToRgb({ h: (i / cells) * 360, s: 0.85, v: 1 });
+			out += `\x1b[48;2;${r};${g};${b}m `;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return `${out}\x1b[0m`;
 }
@@ -25,7 +37,7 @@ function sweep(cells: number): string {
 /** Spans styled by the theme, links as OSC 8. */
 function spanText(theme: Theme, spans: readonly TspSpan[], sample: boolean): string {
 	let out = "";
-	for (const span of spans) {
+	each(spans, span => {
 		let text = span.t;
 		if (sample) {
 			text = text
@@ -34,7 +46,7 @@ function spanText(theme: Theme, spans: readonly TspSpan[], sample: boolean): str
 		}
 		if (span.s) text = theme.style((sample && SAMPLE_TOKENS[span.s]) || span.s, text);
 		out += span.href ? hyperlink(text, span.href) : text;
-	}
+	});
 	return out;
 }
 
@@ -49,13 +61,13 @@ function textRows(node: UiNode, cx: PaintContext): string[] {
 function paintProbe(node: UiNode, cx: PaintContext): Block {
 	const rule = cx.theme.fg("border", cx.theme.symbols.box.horizontal.repeat(cx.width));
 	const rows: string[] = [];
-	for (const child of node.children()) {
+	each(node.children(), child => {
 		const props = child.props() as { hidden?: boolean; text?: string };
 		if (child.kind === "col" && props.hidden) rows.push(rule);
 		else if (child.kind === "text") rows.push(...textRows(child, cx));
 		else if (child.kind === "ansi") rows.push(...(props.text ?? "").split("\n"));
 		else rows.push(...cx.paint(child, cx.width).rows);
-	}
+	});
 	return { rows };
 }
 

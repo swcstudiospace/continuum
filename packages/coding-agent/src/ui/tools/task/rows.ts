@@ -46,6 +46,16 @@ import {
 	yieldRecords,
 } from "./model";
 import { subprocessToolView } from "./subprocess-views";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** A run of text: theme span tokens, and the agent whose name colour it takes. */
 export interface Seg {
@@ -91,7 +101,9 @@ const seg = (t: string, s?: string): Seg => (s ? { t, s } : { t });
 /** Cells a row takes. */
 export function lineWidth(line: Line): number {
 	let width = 0;
-	for (const part of line) width += visibleWidth(part.t);
+	each(line, part => {
+		width += visibleWidth(part.t);
+	});
 	return width;
 }
 
@@ -101,17 +113,17 @@ export function truncLine(line: Line, width: number, ellipsis = "…"): Line {
 	const room = Math.max(0, width - visibleWidth(ellipsis));
 	const out: Seg[] = [];
 	let used = 0;
-	for (const part of line) {
+	first(line, part => {
 		const w = visibleWidth(part.t);
 		if (used + w <= room) {
 			out.push(part);
 			used += w;
-			continue;
+			return;
 		}
 		const cut = truncate(part.t, room - used, "");
 		if (cut) out.push({ ...part, t: cut });
-		break;
-	}
+		return BREAK;
+	});
 	if (ellipsis) out.push(seg(ellipsis));
 	return out;
 }
@@ -120,12 +132,12 @@ export function truncLine(line: Line, width: number, ellipsis = "…"): Line {
 function textLines(text: TspText): Line[] {
 	const spans: readonly TspSpan[] = typeof text === "string" ? [{ t: text }] : text;
 	const lines: Seg[][] = [[]];
-	for (const span of spans) {
+	each(spans, span => {
 		span.t.split("\n").forEach((part, index) => {
 			if (index > 0) lines.push([]);
 			if (part) lines.at(-1)!.push(seg(part, span.s));
 		});
-	}
+	});
 	return lines;
 }
 
@@ -242,15 +254,15 @@ export function callLines(cx: RowContext, args: Partial<TaskParams> | undefined)
 	const bullet = seg(cx.glyph("format.bullet"), "dim");
 	const spawns = requestedSpawns(args);
 	const items = spawns.filter(spawn => spawn.item);
-	for (const spawn of spawns) {
-		if (spawn.item && items.indexOf(spawn) >= COLLAPSED_AGENT_LIMIT) continue;
+	each(spawns, spawn => {
+		if (spawn.item && items.indexOf(spawn) >= COLLAPSED_AGENT_LIMIT) return;
 		const line: Seg[] = [bullet, seg(" "), seg(spawn.name, "accent strong")];
 		const brief = taskFirstLine(spawn.brief);
 		if (brief) line.push(seg(": "), seg(previewLine(brief, 64), "muted"));
 		line.push(...agentTypeBadge(cx, spawn.agent), ...stepsBadge(spawn.steps));
 		if (spawn.item && spawn.isolated) line.push(seg(" [isolated]", "dim"));
 		lines.push(line);
-	}
+	});
 	if (items.length > COLLAPSED_AGENT_LIMIT)
 		lines.push([bullet, seg(" "), seg(moreItems(items.length - COLLAPSED_AGENT_LIMIT, "agent"), "dim")]);
 	return lines;
@@ -264,7 +276,9 @@ function taskSection(task: string, cp: Line, expanded: boolean): Line[] {
 	if (!expanded || !trimmed) return [];
 	const lines: Line[] = [[...cp, seg("Task", "dim")]];
 	const taskLines = trimmed.split("\n");
-	for (const line of taskLines.slice(0, TASK_LINES)) lines.push([...cp, seg("  "), seg(replaceTabs(line), "dim")]);
+	each(taskLines.slice(0, TASK_LINES), line => {
+		lines.push([...cp, seg("  "), seg(replaceTabs(line), "dim")]);
+	});
 	if (taskLines.length > TASK_LINES)
 		lines.push([...cp, seg("  "), seg(moreItems(taskLines.length - TASK_LINES, "line"), "dim")]);
 	return lines;
@@ -293,16 +307,34 @@ function inlineContainer(value: unknown): Seg[] | undefined {
 	const walk = (entry: unknown): boolean => {
 		if (Array.isArray(entry)) {
 			if (!push("[", "muted")) return false;
-			for (let i = 0; i < entry.length; i++) if ((i > 0 && !push(", ", "muted")) || !walk(entry[i])) return false;
+			{
+				let cursor = 0;
+				const spin = (i: number, budget2: number): Returned<boolean> | Break | undefined => {
+					if (!(i < entry.length)) return BREAK;
+					if ((i > 0 && !push(", ", "muted")) || !walk(entry[i])) return returning(false);
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget2 - 1);
+				};
+				{
+					const walked = unfold(() => spin(cursor, 64));
+					if (walked !== undefined && walked !== BREAK) return walked.value;
+				}
+			}
 			return push("]", "muted");
 		}
 		if (entry !== null && typeof entry === "object") {
 			if (!push("{", "muted")) return false;
 			let sep = "";
 			const record = entry as Record<string, unknown>;
-			for (const key in record) {
-				if (!push(`${sep}${key}: `, "muted") || !walk(record[key])) return false;
-				sep = ", ";
+			{
+				const walked1 = first(forInKeys(record), (key): Returned<boolean> | undefined => {
+					if (!push(`${sep}${key}: `, "muted") || !walk(record[key])) return returning(false);
+					sep = ", ";
+				});
+				if (walked1) return walked1.value;
 			}
 			return push("}", "muted");
 		}
@@ -375,16 +407,16 @@ function outputInline(data: unknown): string {
 	const pairs: string[] = [];
 	let width = 0;
 	const record = data as Record<string, unknown>;
-	for (const key in record) {
+	first(forInKeys(record), key => {
 		const pair = `${sanitizeText(key)}=${inlineScalar(record[key], 24)}`;
 		const added = visibleWidth(pair) + (pairs.length > 0 ? 2 : 0);
 		if (width + added > budget && pairs.length > 0) {
 			pairs.push("…");
-			break;
+			return BREAK;
 		}
 		pairs.push(pair);
 		width += added;
-	}
+	});
 	return `${lead}${pairs.join(", ") || "{}"}`;
 }
 
@@ -432,7 +464,9 @@ function outputSection(
 			const tree = jsonTreeLines(cx, parsed);
 			if (tree.lines.length > 0) {
 				if (!warning) lines.push([...cp, seg("Output", "dim")]);
-				for (const line of tree.lines) lines.push([...cp, seg("  "), ...line]);
+				each(tree.lines, line => {
+					lines.push([...cp, seg("  "), ...line]);
+				});
 				if (tree.truncated) lines.push([...cp, seg("  "), seg("…", "dim")]);
 				return lines;
 			}
@@ -441,8 +475,9 @@ function outputSection(
 	if (!warning) lines.push([...cp, seg("Output", "dim")]);
 	const outputLines = text.split("\n");
 	const shown = cx.expanded ? expandedLines : collapsedLines;
-	for (const line of outputLines.slice(0, shown))
+	each(outputLines.slice(0, shown), line => {
 		lines.push([...cp, seg("  "), seg(clip(replaceTabs(line), 70, cx.expanded), "dim")]);
+	});
 	if (outputLines.length > shown)
 		lines.push([...cp, seg("  "), seg(moreItems(outputLines.length - shown, "line"), "dim")]);
 	return lines;
@@ -473,8 +508,9 @@ function reviewRows(cx: RowContext, review: ReviewVerdict, cp: Line): Line[] {
 	if (summary.explanation) {
 		if (cx.expanded) {
 			lines.push([...cp, seg("Summary", "dim")]);
-			for (const line of sanitizeText(summary.explanation).split("\n"))
+			each(sanitizeText(summary.explanation).split("\n"), line => {
 				lines.push([...cp, seg("  "), seg(replaceTabs(line), "dim")]);
+			});
 		} else {
 			const flat = replaceTabs(sanitizeText(summary.explanation)).replace(/[\r\n]+/g, " ");
 			const sentence = flat.split(/[.!?]/)[0]!.trim();
@@ -484,7 +520,9 @@ function reviewRows(cx: RowContext, review: ReviewVerdict, cp: Line): Line[] {
 	if (findings.length === 0) lines.push([...cp, seg("Findings: none", "dim")]);
 	else {
 		const counts: Partial<Record<FindingPriority, number>> = {};
-		for (const finding of findings) counts[finding.priority] = (counts[finding.priority] ?? 0) + 1;
+		each(findings, finding => {
+			counts[finding.priority] = (counts[finding.priority] ?? 0) + 1;
+		});
 		const row: Seg[] = [...cp, seg("Findings:", "dim"), seg(" ")];
 		(Object.keys(PRIORITY) as FindingPriority[]).forEach((label, index) => {
 			const info = PRIORITY[label];
@@ -505,26 +543,38 @@ function findingRows(cx: RowContext, findings: readonly FindingDetails[], cp: Li
 		: [...findings].sort((a, b) => PRIORITY[a.priority].ord - PRIORITY[b.priority].ord);
 	const shown = cx.expanded ? sorted.length : Math.min(3, sorted.length);
 	const lines: Line[] = [];
-	for (let i = 0; i < shown; i++) {
-		const finding = sorted[i]!;
-		const last = i === shown - 1 && (cx.expanded || sorted.length <= 3);
-		const title = replaceTabs(sanitizeText(finding.title.replace(/^\[P\d\]\s*/, ""))).replace(/[\r\n]+/g, " ");
-		const file = sanitizeText(finding.file_path || "<unknown>")
-			.split(/[\\/]/)
-			.pop();
-		lines.push([
-			...cp,
-			seg(cx.glyph(last ? "tree.last" : "tree.branch")),
-			seg(" "),
-			seg(`[${finding.priority}]`, PRIORITY[finding.priority].color),
-			seg(` ${title} `),
-			seg(`${file}:${finding.line_start}`, "dim"),
-		]);
-		if (cx.expanded && finding.body) {
-			const gutter = last ? [seg("   ")] : [seg(cx.glyph("tree.vertical")), seg("  ")];
-			for (const line of sanitizeText(finding.body).split("\n"))
-				lines.push([...cp, ...gutter, seg(replaceTabs(line), "dim")]);
-		}
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < shown)) return BREAK;
+			const finding = sorted[i]!;
+			const last = i === shown - 1 && (cx.expanded || sorted.length <= 3);
+			const title = replaceTabs(sanitizeText(finding.title.replace(/^\[P\d\]\s*/, ""))).replace(/[\r\n]+/g, " ");
+			const file = sanitizeText(finding.file_path || "<unknown>")
+				.split(/[\\/]/)
+				.pop();
+			lines.push([
+				...cp,
+				seg(cx.glyph(last ? "tree.last" : "tree.branch")),
+				seg(" "),
+				seg(`[${finding.priority}]`, PRIORITY[finding.priority].color),
+				seg(` ${title} `),
+				seg(`${file}:${finding.line_start}`, "dim"),
+			]);
+			if (cx.expanded && finding.body) {
+				const gutter = last ? [seg("   ")] : [seg(cx.glyph("tree.vertical")), seg("  ")];
+				each(sanitizeText(finding.body).split("\n"), line => {
+					lines.push([...cp, ...gutter, seg(replaceTabs(line), "dim")]);
+				});
+			}
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget3 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	if (!cx.expanded && findings.length > 3)
 		lines.push([...cp, seg(cx.glyph("tree.last")), seg(" "), seg(moreItems(findings.length - 3, "finding"), "dim")]);
@@ -538,7 +588,7 @@ function typedYieldRows(cx: RowContext, value: unknown, cp: Line): Line[] {
 		.filter(entry => entry.labels.length > 0);
 	const shown = cx.expanded ? typed.length : 3;
 	const lines: Line[] = [];
-	for (const { item, labels } of typed.slice(-shown)) {
+	each(typed.slice(-shown), ({ item, labels }) => {
 		const label = `${Array.isArray(item.type) ? "yield+" : "yield"}[${labels.join(", ")}]`;
 		let preview: string;
 		if (item.data === undefined) preview = "finalize sections";
@@ -553,7 +603,7 @@ function typedYieldRows(cx: RowContext, value: unknown, cp: Line): Line[] {
 			preview = previewLine(sanitizeText(json), 70);
 		}
 		lines.push([...cp, seg(label, "dim"), seg(": "), seg(preview, "dim")]);
-	}
+	});
 	if (typed.length > shown) lines.push([...cp, seg(moreItems(typed.length - shown, "yield"), "dim")]);
 	return lines;
 }
@@ -670,7 +720,7 @@ export function resultRows(
 	let custom = false;
 	const deferred: Line[] = [];
 	const extracted = result.extractedToolData ?? {};
-	for (const tool in extracted) {
+	each(forInKeys(extracted), tool => {
 		const data = extracted[tool]!;
 		if (tool === "yield") {
 			const rows = typedYieldRows(cx, data, cp);
@@ -678,7 +728,7 @@ export function resultRows(
 				custom = true;
 				lines.push(...rows);
 			}
-			continue;
+			return;
 		}
 		if (tool === "task") {
 			if (data.length > 0) {
@@ -688,17 +738,21 @@ export function resultRows(
 					Math.max(0, maxWidth - lineWidth(cp)),
 					nesting,
 				);
-				for (const line of nested) deferred.push([...cp, ...line]);
+				each(nested, line => {
+					deferred.push([...cp, ...line]);
+				});
 			}
-			continue;
+			return;
 		}
 		const view = subprocessToolView(tool);
 		if (view?.final && data.length > 0) {
 			custom = true;
 			lines.push([...cp, seg(`Tool: ${tool}`, "dim")]);
-			for (const line of textLines(view.final(data, cx.expanded))) lines.push([...cp, ...line]);
+			each(textLines(view.final(data, cx.expanded)), line => {
+				lines.push([...cp, ...line]);
+			});
 		}
-	}
+	});
 	if (custom && outcome.missingYield) {
 		lines.push([
 			...cp,
@@ -720,8 +774,9 @@ export function resultRows(
 		]);
 	}
 	if (settledOk) {
-		for (const nested of result.nestedPatchPaths ?? [])
+		each(result.nestedPatchPaths ?? [], nested => {
 			lines.push([...cp, seg(truncate(`Nested patch: ${replaceTabs(shortenPath(nested))}`, ARTIFACT_WIDTH), "dim")]);
+		});
 	}
 	if (result.error && (!success || mergeFailed) && (!aborted || result.error !== result.abortReason)) {
 		lines.push([
@@ -846,26 +901,30 @@ export function progressRows(
 				return lines;
 			}
 		}
-		for (const tool in extracted) {
+		each(forInKeys(extracted), tool => {
 			const data = extracted[tool]!;
 			if (tool === "yield") {
 				lines.push(...typedYieldRows(cx, data, cp));
-				continue;
+				return;
 			}
-			if (tool === "task") continue;
+			if (tool === "task") return;
 			const view = subprocessToolView(tool);
-			if (!view?.inline) continue;
+			if (!view?.inline) return;
 			const shown = cx.expanded ? data.length : 3;
-			for (const item of data.slice(-shown))
-				for (const line of textLines(view.inline(item))) lines.push([...cp, ...line]);
+			each(data.slice(-shown), item => {
+				each(textLines(view.inline!(item)), line => {
+					lines.push([...cp, ...line]);
+				});
+			});
 			if (data.length > shown) lines.push([...cp, seg(moreItems(data.length - shown, "item"), "dim")]);
-		}
+		});
 	}
 	const settledNested = (extracted?.task ?? []).filter(isTaskToolDetails);
 	const snapshots = progress.inflightTaskDetails ? [...settledNested, progress.inflightTaskDetails] : settledNested;
 	if (snapshots.length > 0) {
-		for (const line of nestedTreeLines(cx, snapshots, Math.max(0, maxWidth - lineWidth(cp)), nesting))
+		each(nestedTreeLines(cx, snapshots, Math.max(0, maxWidth - lineWidth(cp)), nesting), line => {
 			lines.push([...cp, ...line]);
+		});
 	}
 	if (cx.expanded && running) {
 		let recent = recentOutputText(progress.recentOutput).split("\n");
@@ -907,14 +966,14 @@ function nestedLines(
 	withProgress: boolean,
 ): Line[] {
 	const lines: Line[] = [];
-	for (const details of snapshots) {
+	each(snapshots, details => {
 		if (nesting.seen.has(details)) {
 			lines.push([seg("… nested task progress already shown", "dim")]);
-			continue;
+			return;
 		}
 		if (nesting.depth >= MAX_NESTED_DEPTH) {
 			lines.push([seg("… nested task depth limit reached", "dim")]);
-			continue;
+			return;
 		}
 		nesting.seen.add(details);
 		const inner: Nesting = { seen: nesting.seen, depth: nesting.depth + 1 };
@@ -940,7 +999,7 @@ function nestedLines(
 				lines.push([...nestedMarkers(cx, true).prefix, seg(" "), seg(moreItems(hidden, "agent"), "dim")]);
 		}
 		nesting.seen.delete(details);
-	}
+	});
 	return lines;
 }
 
@@ -949,7 +1008,9 @@ function nestedLines(
 /** Count of live rows folded above the visible ones, with the tool expansion hint. */
 function hiddenProgressLine(cx: RowContext, hidden: readonly AgentProgress[]): Line {
 	const counts = { completed: 0, running: 0, pending: 0, failed: 0, aborted: 0 };
-	for (const p of hidden) counts[p.status]++;
+	each(hidden, p => {
+		counts[p.status]++;
+	});
 	const parts: Seg[] = [];
 	if (counts.completed > 0) parts.push(seg(`${counts.completed} done`, "dim"));
 	if (counts.running > 0) parts.push(seg(`${counts.running} running`, "dim"));
@@ -1022,16 +1083,22 @@ export function agentLines(
 		const visible = cx.expanded ? ordered : ordered.slice(Math.max(0, ordered.length - COLLAPSED_AGENT_LIMIT));
 		if (visible.length < ordered.length)
 			pushOther(hiddenProgressLine(cx, ordered.slice(0, ordered.length - visible.length)));
-		for (const p of visible) pushLive(p);
+		each(visible, p => {
+			pushLive(p);
+		});
 		return lines;
 	}
 	const ordered = orderResults(details.results);
 	const visible = cx.expanded ? ordered : pickCollapsedResults(ordered);
-	for (const result of visible) pushOther(...resultRows(cx, result, [], [seg("  ")], maxWidth));
+	each(visible, result => {
+		pushOther(...resultRows(cx, result, [], [seg("  ")], maxWidth));
+	});
 	if (visible.length < ordered.length)
 		pushOther([seg(moreItems(ordered.length - visible.length, "agent"), "dim"), seg(" "), expandHint(cx)]);
 	const settled = new Set(details.results.map(result => result.id));
-	for (const p of orderProgress(progress.filter(entry => !settled.has(entry.id)))) pushLive(p);
+	each(orderProgress(progress.filter(entry => !settled.has(entry.id))), p => {
+		pushLive(p);
+	});
 	pushOther(footerLine(cx, tally, details.totalDurationMs));
 	return lines;
 }

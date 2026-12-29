@@ -18,6 +18,7 @@ import {
 } from "../../../debug/raw-sse-buffer";
 import { formatKeyHint } from "../../keys/hints";
 import { ViewerFrameModel } from "../viewer-frame";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `data:` lines up to this long show as captured; longer JSON payloads are pretty-printed over several `data:` lines. */
 const PRETTY_PRINT_DATA_THRESHOLD = 100;
@@ -31,21 +32,23 @@ const WHEEL_ROWS = 3;
  */
 export function expandPrettyDataLines(raw: readonly string[]): string[] {
 	const out: string[] = [];
-	for (const line of raw) {
+	each(raw, line => {
 		const body = line.startsWith("data: ") ? line.slice(6).trim() : "";
 		if (line.length <= PRETTY_PRINT_DATA_THRESHOLD || (body[0] !== "{" && body[0] !== "[")) {
 			out.push(line);
-			continue;
+			return;
 		}
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(body);
 		} catch {
 			out.push(line);
-			continue;
+			return;
 		}
-		for (const pretty of JSON.stringify(parsed, null, 2).split("\n")) out.push(`data: ${pretty}`);
-	}
+		each(JSON.stringify(parsed, null, 2).split("\n"), pretty => {
+			out.push(`data: ${pretty}`);
+		});
+	});
 	return out;
 }
 
@@ -221,15 +224,19 @@ export class RawSseViewerModel {
 				"",
 			);
 		}
-		for (const record of snapshot.records) {
-			for (const line of this.recordLines(record)) lines.push(truncate(line, width));
+		each(snapshot.records, record => {
+			each(this.recordLines(record), line => {
+				lines.push(truncate(line, width));
+			});
 			if (record.kind === "event" && record.truncated) {
 				lines.push(theme.fg("warning", `: omp-debug-event-truncated originalChars=${record.originalChars}`));
 			}
 			lines.push("");
-		}
+		});
 		const first = snapshot.records[0]!.sequence;
-		for (const sequence of this.#pretty.keys()) if (sequence < first) this.#pretty.delete(sequence);
+		each(this.#pretty.keys(), sequence => {
+			if (sequence < first) this.#pretty.delete(sequence);
+		});
 		return lines;
 	}
 

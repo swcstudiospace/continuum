@@ -9,6 +9,7 @@ import { actionKey } from "../../ui/keys/hints";
 import { CleansePanel, CleanseRun } from "../../ui/overlays/panels/cleanse-panel";
 import type { CleanseTargetChoice } from "../view-model/apps/cleanse-picker";
 import type { InteractiveModeContext } from "../types";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface ActiveCleanse {
 	panel: CleanseRun;
@@ -156,24 +157,35 @@ function parseCleanseArgs(args: string): ParsedCleanseArgs {
 	const tokens = args.split(/\s+/).filter(Boolean);
 	const requestParts: string[] = [];
 	const parsed: ParsedCleanseArgs = { all: false, includeTests: false };
-	for (let i = 0; i < tokens.length; i++) {
-		const token = tokens[i] ?? "";
-		if (token === "--all" || token === "-a") {
-			parsed.all = true;
-		} else if (token === "--tests" || token === "-t") {
-			parsed.includeTests = true;
-		} else if (token === "--agents" || token === "-n") {
-			const value = Number(tokens[++i]);
-			if (!Number.isInteger(value) || value <= 0) return { ...parsed, error: CLEANSE_USAGE };
-			parsed.maxAgents = value;
-		} else if (token === "--model" || token === "-m") {
-			const value = tokens[++i];
-			if (!value) return { ...parsed, error: CLEANSE_USAGE };
-			parsed.model = value;
-		} else if (token.startsWith("-") && token.length > 1 && !/^-\d/.test(token)) {
-			return { ...parsed, error: CLEANSE_USAGE };
-		} else {
-			requestParts.push(token);
+	{
+		let i = 0;
+		const spin = (budget: number): Returned<ParsedCleanseArgs> | Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			const token = tokens[i] ?? "";
+			if (token === "--all" || token === "-a") {
+				parsed.all = true;
+			} else if (token === "--tests" || token === "-t") {
+				parsed.includeTests = true;
+			} else if (token === "--agents" || token === "-n") {
+				const value = Number(tokens[++i]);
+				if (!Number.isInteger(value) || value <= 0) return returning({ ...parsed, error: CLEANSE_USAGE });
+				parsed.maxAgents = value;
+			} else if (token === "--model" || token === "-m") {
+				const value = tokens[++i];
+				if (!value) return returning({ ...parsed, error: CLEANSE_USAGE });
+				parsed.model = value;
+			} else if (token.startsWith("-") && token.length > 1 && !/^-\d/.test(token)) {
+				return returning({ ...parsed, error: CLEANSE_USAGE });
+			} else {
+				requestParts.push(token);
+			}
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	parsed.request = requestParts.join(" ") || undefined;

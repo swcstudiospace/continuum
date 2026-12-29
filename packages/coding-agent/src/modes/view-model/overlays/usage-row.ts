@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, Usage } from "@oh-my-pi/pi-ai";
 import { isUserTurnInitiator } from "../../../session/transcript/messages";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Usage facts a reply can show: `turn.*` on the footer under a turn's last answer, `request.*` on each request's row. */
 export const USAGE_ITEMS = [
@@ -24,7 +25,12 @@ export const DEFAULT_USAGE_ITEMS: readonly UsageItem[] = ["turn.time", "turn.tok
 
 /** Whether `items` holds any of `scope`'s facts. */
 export function showsUsage(items: ReadonlySet<UsageItem>, scope: "turn" | "request"): boolean {
-	for (const item of items) if (item.startsWith(`${scope}.`)) return true;
+	{
+		const walked = first(items, (item): Returned<boolean> | undefined => {
+			if (item.startsWith(`${scope}.`)) return returning(true);
+		});
+		if (walked) return walked.value;
+	}
 	return false;
 }
 

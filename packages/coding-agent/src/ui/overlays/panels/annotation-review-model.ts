@@ -30,6 +30,7 @@ import { type AnnotationFrame, annotationFrame, canShowRail, viewportSource } fr
 import { applyEdit, isDownKey, isUpKey, stepChooser } from "./common";
 import { highlightReviewDiff, highlightReviewText } from "./annotation-review-syntax";
 import { selectKeyId } from "../../../config/keybindings/matchers";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const CONTINUE_CODE_REVIEW_ACTION = "Continue with LLM review";
 export const PASTE_CODE_REVIEW_ACTION = "Paste annotations into prompt";
@@ -298,23 +299,23 @@ export class AnnotationReviewModel {
 		this.sourceIndex = Math.min(this.sourceIndex, Math.max(0, this.textLines.length - 1));
 		let dropped = 0;
 		const kept: TextNote[] = [];
-		for (const entry of this.textNotes) {
+		each(this.textNotes, entry => {
 			if (entry.annotation.scope !== "line") {
 				kept.push(entry);
-				continue;
+				return;
 			}
 			const quote = entry.annotation.quote;
 			if (this.textLines[entry.sourceIndex] === quote) {
 				kept.push(entry);
-				continue;
+				return;
 			}
 			const matches = this.textLines.flatMap((line, index) => (line === quote ? [index] : []));
 			if (matches.length === 1) {
 				kept.push({ sourceIndex: matches[0]!, annotation: { ...entry.annotation, line: matches[0]! + 1 } });
-				continue;
+				return;
 			}
 			dropped++;
-		}
+		});
 		this.textNotes = kept;
 		// Older snapshots anchor notes to the old text.
 		this.undoStack = [];
@@ -514,10 +515,18 @@ export class AnnotationReviewModel {
 		const up = isUpKey(id, text);
 		if (up || isDownKey(id, text)) {
 			const step = up ? -1 : 1;
-			for (let index = this.actionIndex + step; index >= 0 && index < this.actions.length; index += step) {
-				if (this.actionDisabled(index)) continue;
-				this.actionIndex = index;
-				break;
+			{
+				let index = this.actionIndex + step;
+				const spin = (budget: number): Break | undefined => {
+					if (!(index >= 0 && index < this.actions.length)) return BREAK;
+					if (this.actionDisabled(index)) {
+						index += step;
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+					this.actionIndex = index;
+					return BREAK;
+				};
+				unfold(() => spin(64));
 			}
 			return;
 		}

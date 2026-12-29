@@ -6,6 +6,7 @@ import { boxBottom, boxRow, boxRule, boxTop, scrollbar } from "@oh-my-pi/pi-tui/
 import { padTo, truncate } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The terminal role of a viewer frame's `canvas`. */
 export const FRAME_ROLE = "omp.viewer.frame";
@@ -27,18 +28,33 @@ export function paintViewerFrame(theme: Theme, layout: ViewerFrameLayout, width:
 	const ellipsis = theme.symbols.ellipsis;
 	const line = (text: string): string => boxRow(theme, width, truncate(text, inner, ellipsis));
 	const rows = [boxTop(theme, width, layout.title)];
-	for (const header of layout.header) rows.push(line(header));
+	each(layout.header, header => {
+		rows.push(line(header));
+	});
 	rows.push(boxRule(theme, width));
 	const total = layout.body.length;
 	const overflow = total > layout.bodyHeight;
 	const bar = overflow ? scrollbar(theme, total, layout.top, layout.bodyHeight) : undefined;
-	for (let i = 0; i < layout.bodyHeight; i++) {
-		const text = layout.body[layout.top + i] ?? "";
-		if (!bar) rows.push(line(text));
-		else rows.push(boxRow(theme, width, `${padTo(truncate(text, inner - 1, ellipsis), inner - 1)}${bar[i]}`));
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < layout.bodyHeight)) return BREAK;
+			const text = layout.body[layout.top + i] ?? "";
+			if (!bar) rows.push(line(text));
+			else rows.push(boxRow(theme, width, `${padTo(truncate(text, inner - 1, ellipsis), inner - 1)}${bar[i]}`));
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	rows.push(boxRule(theme, width));
-	for (const footer of layout.footer) rows.push(line(footer));
+	each(layout.footer, footer => {
+		rows.push(line(footer));
+	});
 	rows.push(boxBottom(theme, width));
 	return rows;
 }

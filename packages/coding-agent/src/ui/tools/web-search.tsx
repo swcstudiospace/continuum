@@ -15,6 +15,7 @@ import type { ToolHead, ToolPresenter, ToolView } from "./contract";
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
 import { flatText } from "./search-common";
+import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The args web search shows. */
 export interface WebSearchArgs {
@@ -110,12 +111,12 @@ const EXCERPT_LINES = PREVIEW_LIMITS.COLLAPSED_LINES;
 function excerptLines(snippet: string | undefined): string[] | undefined {
 	if (!snippet) return undefined;
 	const lines: string[] = [];
-	for (const raw of sanitizeDisplayLines(snippet)) {
+	first(sanitizeDisplayLines(snippet), raw => {
 		const line = raw.replace(/\s+/g, " ").trim();
-		if (!/[\p{L}\p{N}]/u.test(line)) continue;
+		if (!/[\p{L}\p{N}]/u.test(line)) return;
 		lines.push(line);
-		if (lines.length === EXCERPT_LINES) break;
-	}
+		if (lines.length === EXCERPT_LINES) return BREAK;
+	});
 	return lines.length > 0 ? lines : undefined;
 }
 

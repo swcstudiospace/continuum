@@ -2,6 +2,7 @@ import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { ToolCall } from "@oh-my-pi/pi-ai";
 import { isDirective, lexMarkdown } from "@oh-my-pi/pi-tui/text/markdown/lexer";
 import type { Token, Tokens } from "@oh-my-pi/pi-utils/marked";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A runnable command found in the transcript. */
 export interface LastCommand {
@@ -24,17 +25,17 @@ function extractEvalCode(args: unknown): { code: string; language: string } | un
 	const codeBlocks: string[] = [];
 	let language = "python";
 	let languageResolved = false;
-	for (const cell of cells) {
-		if (!cell || typeof cell !== "object") continue;
+	each(cells, cell => {
+		if (!cell || typeof cell !== "object") return;
 		const code = (cell as { code?: unknown }).code;
-		if (typeof code !== "string" || code.length === 0) continue;
+		if (typeof code !== "string" || code.length === 0) return;
 		codeBlocks.push(code);
 		if (!languageResolved) {
 			const lang = (cell as { language?: unknown }).language;
 			language = lang === "js" ? "javascript" : "python";
 			languageResolved = true;
 		}
-	}
+	});
 
 	return codeBlocks.length > 0 ? { code: codeBlocks.join("\n\n"), language } : undefined;
 }
@@ -53,13 +54,47 @@ export function commandFromToolCall(tc: ToolCall): LastCommand | undefined {
 
 /** Walk the transcript backwards for the most recent bash command or eval code. */
 export function extractLastCommand(messages: readonly AgentMessage[]): LastCommand | undefined {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const msg = messages[i];
-		if (msg.role !== "assistant") continue;
-		const toolCalls = msg.content.filter((c): c is ToolCall => c.type === "toolCall");
-		for (let j = toolCalls.length - 1; j >= 0; j--) {
-			const command = commandFromToolCall(toolCalls[j]!);
-			if (command) return command;
+	{
+		let cursor = messages.length - 1;
+		const spin2 = (i: number, budget: number): Returned<LastCommand | undefined> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const msg = messages[i];
+			if (msg.role !== "assistant") {
+				if (budget === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget - 1);
+			}
+			const toolCalls = msg.content.filter((c): c is ToolCall => c.type === "toolCall");
+			{
+				let cursor2 = toolCalls.length - 1;
+				const spin = (j: number, budget2: number): Returned<LastCommand | undefined> | Break | undefined => {
+					if (!(j >= 0)) return BREAK;
+					const command = commandFromToolCall(toolCalls[j]!);
+					if (command) return returning(command);
+
+					if (budget2 === 0) {
+						cursor2 = j - 1;
+						return;
+					}
+					return spin(j - 1, budget2 - 1);
+				};
+				{
+					const walked = unfold(() => spin(cursor2, 64));
+					if (walked !== undefined && walked !== BREAK) return walked;
+				}
+			}
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin2(i - 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return undefined;
@@ -69,9 +104,9 @@ export function extractLastCommand(messages: readonly AgentMessage[]): LastComma
 export function assistantText(msg: AgentMessage): string | undefined {
 	if (msg.role !== "assistant") return undefined;
 	let text = "";
-	for (const content of msg.content) {
+	each(msg.content, content => {
 		if (content.type === "text") text += content.text;
-	}
+	});
 	return text.trim() ? text : undefined;
 }
 
@@ -100,13 +135,13 @@ type TokenWithChildren = Token & { tokens?: Token[]; items?: Token[] };
 function extractCodeBlocks(text: string): CodeBlock[] {
 	const blocks: CodeBlock[] = [];
 	const walk = (tokens: readonly Token[] | undefined): void => {
-		for (const token of tokens ?? []) {
+		each(tokens ?? [], token => {
 			if (token.type === "code") {
 				const code = token as Tokens.Code;
 				if (code.codeBlockStyle !== "indented") blocks.push({ lang: (code.lang ?? "").trim(), code: code.text });
 			} else if (token.type === "list") walk((token as Tokens.List).items);
 			else if (token.type === "list_item" || isDirective(token)) walk(token.tokens);
-		}
+		});
 	};
 	walk(lexMarkdown(text));
 	return blocks;
@@ -114,11 +149,31 @@ function extractCodeBlocks(text: string): CodeBlock[] {
 
 /** Walk the transcript backwards for the most recent fenced assistant code block. */
 export function extractLastCodeBlock(messages: readonly AgentMessage[]): CodeBlock | undefined {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const text = assistantText(messages[i]!);
-		if (!text) continue;
-		const blocks = extractCodeBlocks(text);
-		if (blocks.length > 0) return blocks[blocks.length - 1];
+	{
+		let cursor3 = messages.length - 1;
+		const spin3 = (i: number, budget3: number): Returned<CodeBlock | undefined> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const text = assistantText(messages[i]!);
+			if (!text) {
+				if (budget3 === 0) {
+					cursor3 = i - 1;
+					return;
+				}
+				return spin3(i - 1, budget3 - 1);
+			}
+			const blocks = extractCodeBlocks(text);
+			if (blocks.length > 0) return returning(blocks[blocks.length - 1]);
+
+			if (budget3 === 0) {
+				cursor3 = i - 1;
+				return;
+			}
+			return spin3(i - 1, budget3 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin3(cursor3, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return undefined;
 }
@@ -132,7 +187,7 @@ function extractLinks(text: string): LinkTarget[] {
 	const seen = new Set<string>();
 	const links: LinkTarget[] = [];
 	const walk = (tokens: readonly Token[] | undefined): void => {
-		for (const token of tokens ?? []) {
+		each(tokens ?? [], token => {
 			if (token.type === "link") {
 				const link = token as Tokens.Link;
 				if (/^https?:\/\//i.test(link.href) && !seen.has(link.href)) {
@@ -142,19 +197,25 @@ function extractLinks(text: string): LinkTarget[] {
 						href: link.href,
 					});
 				}
-				continue;
+				return;
 			}
 			if (token.type === "table") {
 				const table = token as Tokens.Table;
-				for (const cell of table.header) walk(cell.tokens);
-				for (const row of table.rows) for (const cell of row) walk(cell.tokens);
-				continue;
+				each(table.header, cell => {
+					walk(cell.tokens);
+				});
+				each(table.rows, row => {
+					each(row, cell => {
+						walk(cell.tokens);
+					});
+				});
+				return;
 			}
 			if (isDirective(token)) walk(token.titleTokens);
 			const node = token as TokenWithChildren;
 			walk(node.items);
 			walk(node.tokens);
-		}
+		});
 	};
 	walk(lexMarkdown(text));
 	return links;
@@ -162,11 +223,31 @@ function extractLinks(text: string): LinkTarget[] {
 
 /** Walk the transcript backwards for the most recent link in an assistant message. */
 export function extractLastLink(messages: readonly AgentMessage[]): LinkTarget | undefined {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const text = assistantText(messages[i]!);
-		if (!text) continue;
-		const links = extractLinks(text);
-		if (links.length > 0) return links[links.length - 1];
+	{
+		let cursor4 = messages.length - 1;
+		const spin4 = (i: number, budget4: number): Returned<LinkTarget | undefined> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const text = assistantText(messages[i]!);
+			if (!text) {
+				if (budget4 === 0) {
+					cursor4 = i - 1;
+					return;
+				}
+				return spin4(i - 1, budget4 - 1);
+			}
+			const links = extractLinks(text);
+			if (links.length > 0) return returning(links[links.length - 1]);
+
+			if (budget4 === 0) {
+				cursor4 = i - 1;
+				return;
+			}
+			return spin4(i - 1, budget4 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin4(cursor4, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
 	}
 	return undefined;
 }

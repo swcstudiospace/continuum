@@ -33,6 +33,15 @@ import {
 import { applyEdit, isDownKey, isUpKey, stepChooser } from "./common";
 import { joinPlanSections, type PlanSection, parsePlanSections, sectionDeletionSpan } from "./plan-sections";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type { PlanReviewAnnotationState, PlanReviewOverlayChoice };
 
@@ -313,14 +322,36 @@ export class PlanReviewModel {
 		if (this.toc.length === 0) return 0;
 		const offset = this.offsetIn({ maxOffset });
 		let current = 0;
-		for (let i = 0; i < this.sections.length; i++) {
-			if ((offsets[i] ?? 0) <= offset) current = i;
-			else break;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < this.sections.length)) return BREAK;
+				if ((offsets[i] ?? 0) <= offset) current = i;
+				else return BREAK;
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		let pos = 0;
-		for (let p = 0; p < this.toc.length; p++) {
-			if (this.toc[p]! <= current) pos = p;
-			else break;
+		{
+			let cursor2 = 0;
+			const spin2 = (p: number, budget2: number): Break | undefined => {
+				if (!(p < this.toc.length)) return BREAK;
+				if (this.toc[p]! <= current) pos = p;
+				else return BREAK;
+
+				if (budget2 === 0) {
+					cursor2 = p + 1;
+					return;
+				}
+				return spin2(p + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		return pos;
 	}
@@ -341,7 +372,9 @@ export class PlanReviewModel {
 
 	commentCount(): number {
 		let count = 0;
-		for (const section of this.sections) count += section.annotations.length;
+		each(this.sections, section => {
+			count += section.annotations.length;
+		});
 		return count;
 	}
 
@@ -379,10 +412,10 @@ export class PlanReviewModel {
 	sectionStarts(): number[] {
 		const starts: number[] = [];
 		let offset = 0;
-		for (const section of this.sections) {
+		each(this.sections, section => {
 			starts.push(offset);
 			offset += section.raw.length;
-		}
+		});
 		return starts;
 	}
 
@@ -390,7 +423,14 @@ export class PlanReviewModel {
 		const stack: { level: number; title: string }[] = [];
 		return this.sections.map(section => {
 			if (section.level < 1) return [];
-			while (stack.length > 0 && stack[stack.length - 1]!.level >= section.level) stack.pop();
+			{
+				const spin3 = (budget3: number): Break | undefined => {
+					if (!(stack.length > 0 && stack[stack.length - 1]!.level >= section.level)) return BREAK;
+					stack.pop();
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				unfold(() => spin3(64));
+			}
 			stack.push(section);
 			return stack.map(entry => entry.title);
 		});
@@ -424,7 +464,7 @@ export class PlanReviewModel {
 		const starts = this.sectionStarts();
 		const comments: DocComment[] = [];
 		this.sections.forEach((section, index) => {
-			for (const annotation of section.annotations) {
+			each(section.annotations, annotation => {
 				const target = annotation.target;
 				const anchor =
 					target.kind === "quote"
@@ -434,7 +474,7 @@ export class PlanReviewModel {
 				if (title && at >= title.start)
 					at = at < title.start + title.line.length ? title.start : at - title.line.length;
 				comments.push({ id: annotation.id, quote: anchor.quote, at, note: annotation.note });
-			}
+			});
 		});
 		return comments;
 	}
@@ -477,13 +517,13 @@ export class PlanReviewModel {
 		const paths = this.#paths();
 		const annotations: PlanReviewAnnotationState["annotations"] = [];
 		this.sections.forEach((section, index) => {
-			for (const annotation of section.annotations) {
+			each(section.annotations, annotation => {
 				annotations.push({
 					section: { index, title: section.title, path: paths[index]!, contentHash: this.#hash(section) },
 					target: { ...annotation.target },
 					note: annotation.note,
 				});
-			}
+			});
 		});
 		return { annotations };
 	}
@@ -495,11 +535,11 @@ export class PlanReviewModel {
 		const starts = this.sectionStarts();
 		const source = this.source();
 		const theme = untrack(this.terminal.theme);
-		for (const entry of state.annotations) {
-			if (!entry?.section || !entry.target || typeof entry.note !== "string") continue;
-			if (typeof entry.section.title !== "string") continue;
+		each(state.annotations, entry => {
+			if (!entry?.section || !entry.target || typeof entry.note !== "string") return;
+			if (typeof entry.section.title !== "string") return;
 			const note = entry.note.trim();
-			if (!note) continue;
+			if (!note) return;
 			const storedIndex = Number.isInteger(entry.section.index) ? entry.section.index : -1;
 			const storedPath = entry.section.path;
 			let candidates: number[];
@@ -527,7 +567,7 @@ export class PlanReviewModel {
 						? [storedIndex]
 						: [];
 			}
-			if (candidates.length === 0) continue;
+			if (candidates.length === 0) return;
 			const index = candidates.reduce((best, candidate) =>
 				Math.abs(candidate - storedIndex) < Math.abs(best - storedIndex) ? candidate : best,
 			);
@@ -535,37 +575,37 @@ export class PlanReviewModel {
 			const target = entry.target;
 			if (target.kind === "section") {
 				if (section.level >= 1) section.annotations.push({ id: this.#newId(), note, target: { kind: "section" } });
-				continue;
+				return;
 			}
 			if (target.kind === "quote") {
-				if (typeof target.quote !== "string" || !target.quote || !Number.isFinite(target.at)) continue;
+				if (typeof target.quote !== "string" || !target.quote || !Number.isFinite(target.at)) return;
 				const stored = starts[index]! + Math.max(0, Math.trunc(target.at));
 				const found = source.startsWith(target.quote, stored)
 					? stored
 					: nearestOccurrence(source, target.quote, stored);
-				if (found < 0) continue;
+				if (found < 0) return;
 				const owner = sectionAt(starts, found);
 				this.sections[owner]!.annotations.push({
 					id: this.#newId(),
 					note,
 					target: { kind: "quote", quote: target.quote, at: found - starts[owner]! },
 				});
-				continue;
+				return;
 			}
-			if (target.kind !== "line" || !Number.isFinite(target.row) || typeof target.context !== "string") continue;
+			if (target.kind !== "line" || !Number.isFinite(target.row) || typeof target.context !== "string") return;
 			const contexts = lineContexts(section.raw, theme);
 			const row = resolveLineRow(
 				target.row,
 				{ text: target.context, truncated: target.contextTruncated === true },
 				contexts,
 			);
-			if (row < 0) continue;
+			if (row < 0) return;
 			section.annotations.push({
 				id: this.#newId(),
 				note,
 				target: { kind: "line", row, context: contexts[row]!.text, contextTruncated: contexts[row]!.truncated },
 			});
-		}
+		});
 	}
 
 	#pushUndo(): void {
@@ -590,22 +630,31 @@ export class PlanReviewModel {
 		let feedback = "Refinement feedback on the plan:\n";
 		if (this.deleted.length > 0) {
 			feedback += "\nRemove these sections:\n";
-			for (const title of this.deleted) feedback += `- ${title}\n`;
+			each(this.deleted, title => {
+				feedback += `- ${title}\n`;
+			});
 		}
-		for (const section of annotated) {
+		each(annotated, section => {
 			feedback += `\n## ${section.title || "Plan preamble"}\n`;
-			for (const annotation of section.annotations) {
+			each(section.annotations, annotation => {
 				const target = annotation.target;
 				if (target.kind === "line") feedback += `> Line: ${target.context}\n`;
 				else if (target.kind === "quote") feedback += `> "${quoteLine(target.quote)}"\n`;
 				if (!annotation.note.includes("\n")) feedback += `- ${annotation.note}\n`;
 				else {
 					let fence = "```";
-					while (annotation.note.includes(fence)) fence += "`";
+					{
+						const spin4 = (budget4: number): Break | undefined => {
+							if (!annotation.note.includes(fence)) return BREAK;
+							fence += "`";
+							return budget4 === 0 ? undefined : spin4(budget4 - 1);
+						};
+						unfold(() => spin4(64));
+					}
 					feedback += `${fence}md\n${annotation.note}\n${fence}\n`;
 				}
-			}
-		}
+			});
+		});
 		this.callbacks.onFeedbackChange?.(feedback);
 	}
 
@@ -628,13 +677,29 @@ export class PlanReviewModel {
 		);
 		const limit = Math.min(previous.length, next.length);
 		let prefix = 0;
-		while (prefix < limit && previous.charCodeAt(prefix) === next.charCodeAt(prefix)) prefix++;
+		{
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(prefix < limit && previous.charCodeAt(prefix) === next.charCodeAt(prefix))) return BREAK;
+				prefix++;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
+		}
 		let suffix = 0;
-		while (
-			suffix < limit - prefix &&
-			previous.charCodeAt(previous.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
-		)
-			suffix++;
+		{
+			const spin6 = (budget6: number): Break | undefined => {
+				if (
+					!(
+						suffix < limit - prefix &&
+						previous.charCodeAt(previous.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
+					)
+				)
+					return BREAK;
+				suffix++;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
+		}
 		const delta = next.length - previous.length;
 		const editEnd = previous.length - suffix;
 		const map = (offset: number): number => (offset <= prefix ? offset : offset >= editEnd ? offset + delta : prefix);
@@ -642,7 +707,7 @@ export class PlanReviewModel {
 		const starts = this.sectionStarts();
 		const paths = this.#paths();
 		const theme = untrack(this.terminal.theme);
-		for (const { annotation, section: old, index } of carried) {
+		each(carried, ({ annotation, section: old, index }) => {
 			const target = annotation.target;
 			if (target.kind === "quote") {
 				const oldAt = oldStarts[index]! + target.at;
@@ -651,7 +716,7 @@ export class PlanReviewModel {
 				const at = found >= 0 ? found : Math.min(map(oldAt), next.length);
 				const owner = sectionAt(starts, at);
 				this.sections[owner]?.annotations.push({ ...annotation, target: { ...target, at: at - starts[owner]! } });
-				continue;
+				return;
 			}
 			const mappedStart = map(oldStarts[index]!);
 			const oldPath = oldPaths[index]!;
@@ -669,7 +734,7 @@ export class PlanReviewModel {
 			});
 			if (owner < 0) owner = sectionAt(starts, mappedStart);
 			const section = this.sections[owner];
-			if (!section) continue;
+			if (!section) return;
 			if (target.kind === "line") {
 				const contexts = lineContexts(section.raw, theme);
 				const row = resolveLineRow(
@@ -687,11 +752,11 @@ export class PlanReviewModel {
 							contextTruncated: contexts[row]!.truncated,
 						},
 					});
-					continue;
+					return;
 				}
 			}
 			section.annotations.push({ ...annotation, target: { kind: "section" } });
-		}
+		});
 	}
 
 	// ─── Options ────────────────────────────────────────────────────────────
@@ -700,7 +765,9 @@ export class PlanReviewModel {
 	entries(): PlanOption[] {
 		const entries: PlanOption[] = [];
 		if (this.hasFeedback && this.refine) entries.push({ kind: "refine", ...this.refine });
-		for (const choice of this.choices) entries.push({ kind: "approve", choice });
+		each(this.choices, choice => {
+			entries.push({ kind: "approve", choice });
+		});
 		if (this.callbacks.onSave) entries.push({ kind: "save" });
 		return entries;
 	}
@@ -716,14 +783,59 @@ export class PlanReviewModel {
 		if (max < 0) return -1;
 		const clamped = Math.max(0, Math.min(index, max));
 		if (!this.isDisabled(clamped)) return clamped;
-		for (let i = clamped + 1; i <= max; i++) if (!this.isDisabled(i)) return i;
-		for (let i = clamped - 1; i >= 0; i--) if (!this.isDisabled(i)) return i;
+		{
+			let cursor3 = clamped + 1;
+			const spin7 = (i: number, budget7: number): Returned<number> | Break | undefined => {
+				if (!(i <= max)) return BREAK;
+				if (!this.isDisabled(i)) return returning(i);
+				if (budget7 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin7(i + 1, budget7 - 1);
+			};
+			{
+				const walked = unfold(() => spin7(cursor3, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
+		}
+		{
+			let cursor4 = clamped - 1;
+			const spin8 = (i: number, budget8: number): Returned<number> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				if (!this.isDisabled(i)) return returning(i);
+				if (budget8 === 0) {
+					cursor4 = i - 1;
+					return;
+				}
+				return spin8(i - 1, budget8 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin8(cursor4, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
+		}
 		return clamped;
 	}
 
 	#firstEnabled(): number {
 		const count = this.entries().length;
-		for (let i = 0; i < count; i++) if (!this.isDisabled(i)) return i;
+		{
+			let cursor5 = 0;
+			const spin9 = (i: number, budget9: number): Returned<number> | Break | undefined => {
+				if (!(i < count)) return BREAK;
+				if (!this.isDisabled(i)) return returning(i);
+				if (budget9 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin9(i + 1, budget9 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin9(cursor5, 64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
+		}
 		return -1;
 	}
 
@@ -731,14 +843,16 @@ export class PlanReviewModel {
 		const max = this.entries().length - 1;
 		if (max < 0) return;
 		let index = this.selected;
-		for (;;) {
-			const next = Math.max(0, Math.min(index + delta, max));
-			if (next === index) return;
-			index = next;
-			if (!this.isDisabled(index)) {
-				this.selected = index;
-				return;
-			}
+		{
+			return unfold(() => {
+				const next = Math.max(0, Math.min(index + delta, max));
+				if (next === index) return returning(undefined);
+				index = next;
+				if (!this.isDisabled(index)) {
+					this.selected = index;
+					return returning(undefined);
+				}
+			}).value;
 		}
 	}
 
@@ -1053,11 +1167,23 @@ export class PlanReviewModel {
 		const span = sectionDeletionSpan(this.sections, index);
 		if (span.length === 0) return;
 		this.#pushUndo();
-		for (const i of span) {
+		each(span, i => {
 			const section = this.sections[i]!;
 			if (section.level >= 1 && section.title) this.deleted.push(section.title);
+		});
+		{
+			let cursor6 = span.length - 1;
+			const spin10 = (i: number, budget10: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				this.sections.splice(span[i]!, 1);
+				if (budget10 === 0) {
+					cursor6 = i - 1;
+					return;
+				}
+				return spin10(i - 1, budget10 - 1);
+			};
+			unfold(() => spin10(cursor6, 64));
 		}
-		for (let i = span.length - 1; i >= 0; i--) this.sections.splice(span[i]!, 1);
 		this.#rebuildToc();
 		this.#planEdited();
 	}
@@ -1179,11 +1305,11 @@ export class PlanReviewModel {
 		if (target.kind === "line" && target.row === anchor.row && target.context === anchor.context) return true;
 		const seen = new Set<number>();
 		const contexts: { text: string; truncated: boolean }[] = [];
-		for (const candidate of anchors) {
-			if (candidate.sectionIndex !== anchor.sectionIndex || seen.has(candidate.row)) continue;
+		each(anchors, candidate => {
+			if (candidate.sectionIndex !== anchor.sectionIndex || seen.has(candidate.row)) return;
 			seen.add(candidate.row);
 			contexts.push({ text: candidate.context, truncated: candidate.contextTruncated });
-		}
+		});
 		const row =
 			target.kind === "quote"
 				? quoteRow(contexts, target.quote)
@@ -1373,17 +1499,20 @@ export class PlanReviewModel {
 	/** Set (blank: delete) note `id`. */
 	setNote(id: string, note: string): void {
 		if (this.committed) return;
-		for (const section of this.sections) {
-			const index = section.annotations.findIndex(annotation => annotation.id === id);
-			if (index < 0) continue;
-			const trimmed = note.trim();
-			if (trimmed === section.annotations[index]!.note) return;
-			this.#pushUndo();
-			if (trimmed) section.annotations[index]!.note = trimmed;
-			else section.annotations.splice(index, 1);
-			this.#feedbackChanged();
-			this.touch();
-			return;
+		{
+			const walked3 = firstKernel(this.sections, section => {
+				const index = section.annotations.findIndex(annotation => annotation.id === id);
+				if (index < 0) return;
+				const trimmed = note.trim();
+				if (trimmed === section.annotations[index]!.note) return returning(undefined);
+				this.#pushUndo();
+				if (trimmed) section.annotations[index]!.note = trimmed;
+				else section.annotations.splice(index, 1);
+				this.#feedbackChanged();
+				this.touch();
+				return returning(undefined);
+			});
+			if (walked3) return walked3.value;
 		}
 	}
 }

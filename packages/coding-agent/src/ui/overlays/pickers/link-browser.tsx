@@ -11,6 +11,7 @@ import { isDirective, lexMarkdown, type Token, type Tokens } from "@oh-my-pi/pi-
 import "../../styles/pickers/link-browser";
 import { type LinkBrowserTerm, linkBrowserMeasure } from "../../styles/pickers/link-browser";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One reply's prose (its text blocks, as the transcript draws them). */
 export interface LinkReply {
@@ -42,24 +43,26 @@ export function extensionLinks(text: string, schemes: readonly string[]): Extens
 	const links: ExtensionLink[] = [];
 	if (schemes.length === 0) return links;
 	const visit = (tokens: readonly Token[] | undefined): void => {
-		for (const token of tokens ?? []) {
+		each(tokens ?? [], token => {
 			if (token.type === "link") {
 				const link = token as Tokens.Link;
 				const colon = link.href.indexOf(":");
 				if (colon > 0 && schemes.includes(link.href.slice(0, colon).toLowerCase()))
 					links.push({ label: link.text, url: link.href });
-				continue;
+				return;
 			}
-			if (token.type === "code" || token.type === "codespan") continue;
+			if (token.type === "code" || token.type === "codespan") return;
 			if (token.type === "table") {
 				const table = token as Tokens.Table;
-				for (const cell of [...table.header, ...table.rows.flat()]) visit(cell.tokens);
-				continue;
+				each([...table.header, ...table.rows.flat()], cell => {
+					visit(cell.tokens);
+				});
+				return;
 			}
 			if (isDirective(token)) visit(token.titleTokens);
 			if ("tokens" in token && Array.isArray(token.tokens)) visit(token.tokens as Token[]);
 			if (token.type === "list") visit((token as Tokens.List).items);
-		}
+		});
 	};
 	visit(lexMarkdown(text));
 	return links;

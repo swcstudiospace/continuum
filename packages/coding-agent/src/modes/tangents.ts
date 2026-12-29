@@ -27,6 +27,7 @@ import type { TangentsModel } from "../ui/dock/tangents";
 import type { TanBody, TanCard, TangentView } from "../ui/fleet/tangent";
 import { trayAgentDetail } from "./tray";
 import { assistantText } from "./view-model/overlays/copy-targets";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Characters of what a tangent thinks or writes its card keeps: about three lines. */
 const STREAM_TAIL_CHARS = 320;
@@ -170,14 +171,16 @@ export class TangentFeed {
 		const jobs = this.#jobs();
 		this.#watchSessions();
 		const runs: { key: string; id?: string; start: number; work: string }[] = [];
-		for (const id of this.#known) {
+		each(this.#known, id => {
 			const job = jobs.get(id);
 			const live = this.#live.get(id);
 			const key = this.#keys.get(id) ?? id;
 			if (job) runs.push({ key, id, start: job.startTime, work: job.request ?? "" });
 			else if (live?.running) runs.push({ key, id, start: live.start, work: this.#asked.get(id)?.text ?? "" });
-		}
-		for (const [key, { work, start }] of this.#dispatches) runs.push({ key, start, work });
+		});
+		each(this.#dispatches, ([key, { work, start }]) => {
+			runs.push({ key, start, work });
+		});
 		runs.sort((a, b) => a.start - b.start);
 		const focus = this.#focus.peek();
 		this.#model.cards.set(
@@ -276,28 +279,30 @@ export class TangentFeed {
 	dispose(): void {
 		clearTimeout(this.#timer);
 		this.#timer = undefined;
-		for (const id of this.#live.keys()) this.#unwatch(id);
+		each(this.#live.keys(), id => {
+			this.#unwatch(id);
+		});
 	}
 
 	/** The running `/tan` jobs by agent; every `/tan` job's agent becomes known. */
 	#jobs(): Map<string, AsyncJob> {
 		const running = new Map<string, AsyncJob>();
-		for (const job of this.#host.jobs()?.getAllJobs() ?? []) {
-			if (job.request === undefined || job.agentId === undefined) continue;
+		each(this.#host.jobs()?.getAllJobs() ?? [], job => {
+			if (job.request === undefined || job.agentId === undefined) return;
 			this.#known.add(job.agentId);
 			if (job.status === "running") running.set(job.agentId, job);
-		}
+		});
 		return running;
 	}
 
 	/** Watch the live session of every known tangent, and let go of sessions that went. */
 	#watchSessions(): void {
 		const registry = AgentRegistry.global();
-		for (const id of this.#known) {
+		each(this.#known, id => {
 			const session = registry.get(id)?.session ?? undefined;
 			if (session) this.#watch(id, session);
 			else this.#unwatch(id);
-		}
+		});
 	}
 
 	#watch(id: string, session: AgentSessionHandle): void {
@@ -319,7 +324,9 @@ export class TangentFeed {
 	#unwatch(id: string): void {
 		const live = this.#live.get(id);
 		if (!live) return;
-		for (const off of live.offs) off();
+		each(live.offs, off => {
+			off();
+		});
 		this.#live.delete(id);
 	}
 

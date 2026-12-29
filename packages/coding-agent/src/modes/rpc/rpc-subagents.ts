@@ -21,6 +21,7 @@ import type {
 	RpcSubagentSnapshot,
 	RpcSubagentSubscriptionLevel,
 } from "./rpc-types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface RpcSubagentTranscriptSelector {
 	subagentId?: string;
@@ -60,10 +61,16 @@ function hasSameOwner(
 function addPruned(set: Set<string>, value: string, maxSize: number): void {
 	set.delete(value);
 	set.add(value);
-	while (set.size > maxSize) {
-		const oldest = set.keys().next();
-		if (oldest.done) break;
-		set.delete(oldest.value);
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(set.size > maxSize)) return BREAK;
+			const oldest = set.keys().next();
+			if (oldest.done) return BREAK;
+			set.delete(oldest.value);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }
 
@@ -132,7 +139,9 @@ export class RpcSubagentRegistry {
 	dispose(): void {
 		this.#eventUnsubscribe?.();
 		this.#eventUnsubscribe = undefined;
-		for (const unsubscribe of this.#unsubscribers) unsubscribe();
+		each(this.#unsubscribers, unsubscribe => {
+			unsubscribe();
+		});
 		this.#unsubscribers = [];
 		this.#observabilityBus = undefined;
 		this.#subagents.clear();
@@ -141,12 +150,12 @@ export class RpcSubagentRegistry {
 	}
 
 	clear(): void {
-		for (const subagentId of this.#subagents.keys()) {
+		each(this.#subagents.keys(), subagentId => {
 			addPruned(this.#staleSubagentIds, subagentId, MAX_RETAINED_TRANSCRIPT_REFERENCES);
-		}
-		for (const subagentId of this.#transcriptSessionFilesBySubagentId.keys()) {
+		});
+		each(this.#transcriptSessionFilesBySubagentId.keys(), subagentId => {
 			addPruned(this.#staleSubagentIds, subagentId, MAX_RETAINED_TRANSCRIPT_REFERENCES);
-		}
+		});
 		this.#subagents.clear();
 		this.#transcriptSessionFilesBySubagentId.clear();
 	}
@@ -176,19 +185,34 @@ export class RpcSubagentRegistry {
 		if (!sessionFile) return;
 		this.#transcriptSessionFilesBySubagentId.delete(subagentId);
 		this.#transcriptSessionFilesBySubagentId.set(subagentId, sessionFile);
-		while (this.#transcriptSessionFilesBySubagentId.size > MAX_RETAINED_TRANSCRIPT_REFERENCES) {
-			const oldest = this.#transcriptSessionFilesBySubagentId.keys().next();
-			if (oldest.done) break;
-			this.#transcriptSessionFilesBySubagentId.delete(oldest.value);
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.#transcriptSessionFilesBySubagentId.size > MAX_RETAINED_TRANSCRIPT_REFERENCES)) return BREAK;
+				const oldest = this.#transcriptSessionFilesBySubagentId.keys().next();
+				if (oldest.done) return BREAK;
+				this.#transcriptSessionFilesBySubagentId.delete(oldest.value);
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 	}
 
 	#hasTranscriptSessionFile(sessionFile: string): boolean {
-		for (const snapshot of this.#subagents.values()) {
-			if (snapshot.sessionFile === sessionFile) return true;
+		{
+			const walked = first(this.#subagents.values(), (snapshot): Returned<boolean> | undefined => {
+				if (snapshot.sessionFile === sessionFile) return returning(true);
+			});
+			if (walked) return walked.value;
 		}
-		for (const transcriptSessionFile of this.#transcriptSessionFilesBySubagentId.values()) {
-			if (transcriptSessionFile === sessionFile) return true;
+		{
+			const walked1 = first(
+				this.#transcriptSessionFilesBySubagentId.values(),
+				(transcriptSessionFile): Returned<boolean> | undefined => {
+					if (transcriptSessionFile === sessionFile) return returning(true);
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return false;
 	}

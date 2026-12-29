@@ -8,6 +8,7 @@ import { type Picture, pictureRows } from "@oh-my-pi/pi-tui/term/painters/image"
 import type { EmbedTerm } from "../../transcript/figures/embed";
 import { paintEmbed } from "../figures/figure";
 import { propsOf, roleOf, termOf } from "./common";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The picture `node` holds once loaded: an image, or a page's captured still. */
 function pictureOf(node: UiNode): Picture | undefined {
@@ -24,11 +25,11 @@ defineRolePainter("col", "omp.btw.figure", (node, cx) => {
 });
 
 function collectPictures(node: UiNode, out: UiNode[]): void {
-	for (const child of node.children()) {
+	each(node.children(), child => {
 		const role = roleOf(child);
 		if (role === "omp.user.images" || role === "omp.btw.figure") out.push(...child.children());
 		else if (child.kind === "col") collectPictures(child, out);
-	}
+	});
 }
 
 /** Appends the pictures under `node` to its painted `rows`, sharing the height left; false when it has none. */
@@ -37,15 +38,15 @@ export function appendPictures(node: UiNode, cx: PaintContext, rows: string[]): 
 	const nodes: UiNode[] = [];
 	collectPictures(node, nodes);
 	const pictures = nodes.filter(image => pictureOf(image) !== undefined);
-	for (const [index, image] of pictures.entries()) {
+	first(pictures.entries(), ([index, image]) => {
 		const room = cx.height === undefined ? undefined : cx.height - rows.length;
-		if (room !== undefined && room < 2) break;
+		if (room !== undefined && room < 2) return BREAK;
 		const share = room === undefined ? undefined : Math.max(1, Math.floor(room / (pictures.length - index)) - 1);
 		const cap = termOf<EmbedTerm>(image).maxRows;
 		const height = share === undefined ? cap : Math.min(share, cap ?? share);
 		const area: PaintContext = height === undefined ? cx : Object.create(cx, { height: { value: height } });
 		const preview = pictureRows(pictureOf(image)!, area, { label: "" });
 		if (preview && preview.state !== "fallback") rows.push("", ...preview.rows);
-	}
+	});
 	return pictures.length > 0;
 }

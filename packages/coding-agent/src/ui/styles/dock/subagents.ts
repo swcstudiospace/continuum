@@ -21,6 +21,7 @@ import { keyLabel } from "../../keys/hints";
 import { type SubagentCall, type SubagentEntry, type SubagentHudModel, subagentLayout } from "../../dock/subagents";
 import { termOf } from "../messages/fill";
 import { styledModelBadge } from "../tools/agent-common";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A running call earns an elapsed marker past this, ms. */
 const ELAPSED_MIN_MS = 5000;
@@ -67,25 +68,30 @@ interface SubagentTreeNode {
 function buildSubagentForest(entries: readonly SubagentEntry[]): SubagentTreeNode[] {
 	const roots: SubagentTreeNode[] = [];
 	const byId = new Map<string, SubagentTreeNode>();
-	for (const entry of entries) {
+	each(entries, entry => {
 		let parent: SubagentTreeNode | undefined;
 		let segmentStart = 0;
-		for (;;) {
-			const separator = entry.id.indexOf(".", segmentStart);
-			const segmentEnd = separator === -1 ? entry.id.length : separator;
-			const id = entry.id.slice(0, segmentEnd);
-			let branch = byId.get(id);
-			if (!branch) {
-				branch = { label: sanitizeText(entry.id.slice(segmentStart, segmentEnd)), children: [] };
-				byId.set(id, branch);
-				(parent ? parent.children : roots).push(branch);
-			}
-			parent = branch;
-			if (separator === -1) break;
-			segmentStart = separator + 1;
+		{
+			const spin = (budget: number): Break | undefined => {
+				const separator = entry.id.indexOf(".", segmentStart);
+				const segmentEnd = separator === -1 ? entry.id.length : separator;
+				const id = entry.id.slice(0, segmentEnd);
+				let branch = byId.get(id);
+				if (!branch) {
+					branch = { label: sanitizeText(entry.id.slice(segmentStart, segmentEnd)), children: [] };
+					byId.set(id, branch);
+					(parent ? parent.children : roots).push(branch);
+				}
+				parent = branch;
+				if (separator === -1) return BREAK;
+				segmentStart = separator + 1;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		if (parent) parent.entry = entry;
-	}
+	});
 	return roots;
 }
 
@@ -97,15 +103,15 @@ function limitSubagentForest(
 	preview: boolean,
 ): void {
 	let visible = 0;
-	for (const branch of nodes) {
-		if (state.items >= limit) break;
+	first(nodes, branch => {
+		if (state.items >= limit) return BREAK;
 		if (branch.entry) {
 			state.items++;
 			if (preview && branch.entry.call?.live && branch.entry.call.startedAt !== undefined) state.live = true;
 		}
 		limitSubagentForest(branch.children, limit, state, preview);
 		if (branch.entry || branch.children.length > 0) nodes[visible++] = branch;
-	}
+	});
 	nodes.length = visible;
 }
 

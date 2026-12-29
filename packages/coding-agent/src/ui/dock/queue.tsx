@@ -19,6 +19,7 @@ import { richTextToSpans } from "../../atoms";
 import "../styles/dock";
 import { kbdKeys } from "@oh-my-pi/pi-tui/theme/keys";
 import { formatTooltipKey } from "../keys/hints";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Queued messages under one heading. */
 export interface QueuedMessageGroup {
@@ -53,7 +54,7 @@ export function QueuedMessages(props: { readonly model: QueueModel }): JSXNode {
 		const key = model.dequeueKey();
 		const title = `Edit  ${formatTooltipKey(key)}`;
 		const pills: JSXNode[] = [];
-		for (const group of groups) {
+		each(groups, group => {
 			const label = QUEUE_LABEL[group.kind];
 			group.messages.forEach((message, index) => {
 				const spans = richTextToSpans(message, lines);
@@ -90,7 +91,7 @@ export function QueuedMessages(props: { readonly model: QueueModel }): JSXNode {
 					</row>,
 				);
 			});
-		}
+		});
 		return (
 			<col
 				role="omp.queue"

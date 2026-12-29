@@ -47,6 +47,7 @@ import { submitCliPrompt } from "./skill-command";
 
 import { cfgPlanDefaultOnStartup, cfgPlanEnabled } from "../plan-mode/settings";
 import { cfgAsyncPrintWake } from "../tools/settings";
+import { BREAK, each, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Options for print mode.
@@ -530,23 +531,23 @@ async function runPrintModeCore(
 		// Refresh is serialized by AgentSession, so turn one sees the final snapshot.
 		await session.refreshMCPTools(options.mcpManager.getTools());
 		const unavailable: string[] = [];
-		for (const name of readiness.pending) {
+		each(readiness.pending, name => {
 			const server = singleLine(name);
 			unavailable.push(server);
-			if (warnedUnavailable.has(server)) continue;
+			if (warnedUnavailable.has(server)) return;
 			warnedUnavailable.add(server);
 			const after = timeoutMs > 0 ? ` after ${timeoutMs}ms` : "";
 			writeStderrLine(`Warning: MCP server "${server}" not ready${after}; its tools are unavailable for this run.`);
-		}
-		for (const { name, error } of readiness.failed) {
+		});
+		each(readiness.failed, ({ name, error }) => {
 			const server = singleLine(name);
 			unavailable.push(server);
-			if (warnedUnavailable.has(server)) continue;
+			if (warnedUnavailable.has(server)) return;
 			warnedUnavailable.add(server);
 			writeStderrLine(
 				`Warning: MCP server "${server}" failed to connect: ${singleLine(error)}; its tools are unavailable for this run.`,
 			);
-		}
+		});
 		return unavailable;
 	};
 	// Readiness is evaluated lazily — before the first model turn, and again
@@ -629,14 +630,14 @@ async function runPrintModeCore(
 	}
 	// Remaining messages are CLI-authored: dispatch the recovery command as
 	// reached, prompt everything else.
-	for (const message of messages) {
-		if (strictMCPFailure || invalidYieldLoop !== undefined) break;
+	await firstAsync(messages, async message => {
+		if (strictMCPFailure || invalidYieldLoop !== undefined) return BREAK;
 		if (await dispatchCliMessage(message)) {
 			readinessDirty = true;
-			continue;
+			return;
 		}
 		await promptTurn(message);
-	}
+	});
 	// A run with no model turn (every input consumed locally, or none) still
 	// reports strict unreadiness: `OMP_MCP_REQUIRE_READY=1 omp -p '/mcp reauth
 	// foo'` that failed to repair its server exits with the strict error, not
@@ -813,13 +814,13 @@ async function runPrintModeCore(
 			// Output text content; narration the provider returned as thinking is part of the reply.
 			// An --output-schema run prints only its result.
 			if (!schemaRun) {
-				for (const content of presentNarrationAsAnswer(assistantMsg).content) {
+				each(presentNarrationAsAnswer(assistantMsg).content, content => {
 					if (content.type === "text") {
 						stdout.writeLine(`${sanitizeText(content.text)}\n`);
 					} else if (printThoughts && content.type === "thinking" && content.thinking.trim().length > 0) {
 						stdout.writeLine(`${sanitizeText(content.thinking)}\n`);
 					}
-				}
+				});
 			}
 		}
 		if (schemaResult !== undefined) stdout.writeLine(`${schemaResult}\n`);

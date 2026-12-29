@@ -45,6 +45,15 @@ import type { ReplayOptions } from "@oh-my-pi/pi-tui/term/backend";
 import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
 import { mountNode, type ViewEntry, ViewList } from "./views";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const replayIdentity = Symbol("transcript.replayIdentity");
 
@@ -229,15 +238,15 @@ export class Transcript {
 
 	#beginRepair(blocks: readonly TranscriptBlock[]): void {
 		const candidates = new Map<string, Set<TranscriptBlock>>();
-		for (const block of blocks) {
+		each(blocks, block => {
 			const keys = block[replayIdentity]?.();
-			if (keys === undefined || block.node.disposed) continue;
-			for (const key of typeof keys === "string" ? [keys] : keys) {
+			if (keys === undefined || block.node.disposed) return;
+			each(typeof keys === "string" ? [keys] : keys, key => {
 				let bucket = candidates.get(key);
 				if (!bucket) candidates.set(key, (bucket = new Set()));
 				bucket.add(block);
-			}
-		}
+			});
+		});
 		this.#repair = { candidates, borrowed: new Set(), finalizers: new Map() };
 	}
 
@@ -263,12 +272,14 @@ export class Transcript {
 				replay();
 			} finally {
 				this.#repair = undefined;
-				for (const block of previous) if (!borrowed.has(block)) block.dispose();
+				each(previous, block => {
+					if (!borrowed.has(block)) block.dispose();
+				});
 				// The replay itself may have removed a row it took back (a displaced todo snapshot).
-				for (const [block, { finish, cancel }] of finalizers) {
+				each(finalizers, ([block, { finish, cancel }]) => {
 					if (block.node.disposed) cancel?.();
 					else finish();
-				}
+				});
 			}
 		});
 	}
@@ -288,13 +299,16 @@ export class Transcript {
 		const repair = this.#repair;
 		const candidates = repair?.candidates.get(key);
 		if (!repair || !candidates) return undefined;
-		for (const block of candidates) {
-			if (repair.borrowed.has(block) || block.node.disposed || !accepts(block)) continue;
-			candidates.delete(block);
-			repair.borrowed.add(block);
-			if (this.#insertionPoint) this.#blocks.insertBefore(this.#insertionPoint, block);
-			else this.#blocks.push(block);
-			return block;
+		{
+			const walked = firstKernel(candidates, (block): Returned<TranscriptBlock | undefined> | undefined => {
+				if (repair.borrowed.has(block) || block.node.disposed || !accepts(block)) return;
+				candidates.delete(block);
+				repair.borrowed.add(block);
+				if (this.#insertionPoint) this.#blocks.insertBefore(this.#insertionPoint, block);
+				else this.#blocks.push(block);
+				return returning(block);
+			});
+			if (walked) return walked.value;
 		}
 		return undefined;
 	}
@@ -326,12 +340,16 @@ export class Transcript {
 				const { borrowed, finalizers } = this.#repair;
 				this.#repair = undefined;
 				this.#cover.set(false);
-				for (const block of this.#parked.take()) {
+				each(this.#parked.take(), block => {
 					if (!borrowed.has(block)) block.dispose();
-				}
-				for (const [first, wrapper] of this.#parkedWrappers) this.#wrappers.set(first, wrapper);
+				});
+				each(this.#parkedWrappers, ([first, wrapper]) => {
+					this.#wrappers.set(first, wrapper);
+				});
 				this.#parkedWrappers.clear();
-				for (const { finish } of finalizers.values()) finish();
+				each(finalizers.values(), ({ finish }) => {
+					finish();
+				});
 			}
 			const retired = this.#swap(built, options?.preserve ? "keep" : (options?.parkExcept ?? "dispose"));
 			if (options?.renew) this.#host?.renew();
@@ -350,7 +368,9 @@ export class Transcript {
 			// A focus catch-up stages only the new suffix. Keep the inline document covered until both are ready.
 			const tail = this.staged ? this.#blocks.take() : [];
 			this.#target.set(this.#shown);
-			for (const [first, wrapper] of this.#parkedWrappers) this.#wrappers.set(first, wrapper);
+			each(this.#parkedWrappers, ([first, wrapper]) => {
+				this.#wrappers.set(first, wrapper);
+			});
 			this.#parkedWrappers = new Map();
 			const retired = this.#swap(parked, "dispose", tail);
 			if (options?.renew) this.#host?.renew();
@@ -363,11 +383,15 @@ export class Transcript {
 		this.#cover.set(false);
 		if (this.#repair) {
 			// A settings/session reset during a yielded repair: its staged rows now belong only to that stage.
-			for (const block of this.#parked.take()) if (!this.#repair.borrowed.has(block)) block.dispose();
+			each(this.#parked.take(), block => {
+				if (!this.#repair!.borrowed.has(block)) block.dispose();
+			});
 			this.#repair.borrowed.clear();
 			this.#repair.candidates.clear();
 		} else this.#parked.clear();
-		for (const wrapper of this.#parkedWrappers.values()) wrapper.dispose();
+		each(this.#parkedWrappers.values(), wrapper => {
+			wrapper.dispose();
+		});
 		this.#parkedWrappers.clear();
 	}
 
@@ -388,22 +412,25 @@ export class Transcript {
 		// Asked before the blocks that leave are disposed.
 		const retired = previousGo !== "keep" && previous.some(block => this.retired(block));
 		this.#shown.push(...head, ...blocks, ...tail, ...(previousGo === "keep" ? previous : []));
-		if (previousGo === "dispose") for (const block of previous) block.dispose();
+		if (previousGo === "dispose")
+			each(previous, block => {
+				block.dispose();
+			});
 		else if (previousGo !== "keep") {
 			this.dropParked();
 			this.#cover.set(true);
-			for (const block of previous) {
+			each(previous, block => {
 				if (previousGo.has(block)) block.dispose();
 				else this.#parked.push(block);
-			}
+			});
 			// Their compact runs' wrappers go with them, so Tern keeps the same nodes.
-			for (const block of previous) {
-				if (previousGo.has(block)) continue;
+			each(previous, block => {
+				if (previousGo.has(block)) return;
 				const wrapper = this.#wrappers.get(block.node);
-				if (!wrapper) continue;
+				if (!wrapper) return;
 				this.#wrappers.delete(block.node);
 				this.#parkedWrappers.set(block.node, wrapper);
-			}
+			});
 		}
 		return retired;
 	}
@@ -540,7 +567,9 @@ export class Transcript {
 	 */
 	redraw(blocks: Iterable<TranscriptBlock>, redraw: (block: TranscriptBlock) => boolean): void {
 		let replay = false;
-		for (const block of blocks) if (redraw(block) && this.retired(block)) replay = true;
+		each(blocks, block => {
+			if (redraw(block) && this.retired(block)) replay = true;
+		});
 		if (replay) this.#host?.replayHistory();
 	}
 
@@ -549,7 +578,9 @@ export class Transcript {
 		this.abort();
 		this.#nativeRuns.checkOrder = true;
 		this.#blocks.clear();
-		for (const run of this.#wrappers.values()) run.dispose();
+		each(this.#wrappers.values(), run => {
+			run.dispose();
+		});
 		this.#wrappers.clear();
 		if (options?.history) this.#host?.replayHistory();
 	}
@@ -593,7 +624,9 @@ export class Transcript {
 			onCleanup(() => holds!.pending.update(list => list.filter(other => other !== pending)));
 		};
 		const revise = (): void => {
-			for (const node of untrack(native)) this.#host?.redescribe(node);
+			each(untrack(native), node => {
+				this.#host?.redescribe(node);
+			});
 		};
 		const build = (): JSXNode => {
 			holds = { owner: getOwner(), pending: signal<readonly Accessor<boolean>[]>([]), requested: false };
@@ -628,7 +661,9 @@ export class Transcript {
 				const nodes = native();
 				if (nodes !== fallen) {
 					fallen = nodes;
-					for (const node of nodes) this.#fallback(node);
+					each(nodes, node => {
+						this.#fallback(node);
+					});
 				}
 				return nodes;
 			},
@@ -694,34 +729,48 @@ class NativeRuns {
 	nodes(blocks: readonly TranscriptBlock[], previous: readonly UiNode[] | undefined): readonly UiNode[] {
 		const count = Math.ceil(blocks.length / CHUNK_BLOCKS);
 		let first = count;
-		for (let c = 0; c < count; c++) {
-			const start = c * CHUNK_BLOCKS;
-			const end = Math.min(start + CHUNK_BLOCKS, blocks.length);
-			let chunk = this.#chunks[c];
-			if (
-				!chunk ||
-				chunk.blocks.length !== end - start ||
-				(this.checkOrder && !sameRange(chunk.blocks, blocks, start, end))
-			) {
-				if (chunk) {
-					this.#release(chunk.wrappers);
-					chunk.dispose();
+		{
+			let c = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(c < count)) return BREAK;
+				const start = c * CHUNK_BLOCKS;
+				const end = Math.min(start + CHUNK_BLOCKS, blocks.length);
+				let chunk = this.#chunks[c];
+				if (
+					!chunk ||
+					chunk.blocks.length !== end - start ||
+					(this.checkOrder && !sameRange(chunk.blocks, blocks, start, end))
+				) {
+					if (chunk) {
+						this.#release(chunk.wrappers);
+						chunk.dispose();
+					}
+					chunk = this.#chunk(blocks.slice(start, end));
+					this.#chunks[c] = chunk;
 				}
-				chunk = this.#chunk(blocks.slice(start, end));
-				this.#chunks[c] = chunk;
-			}
-			// Subscribe even to unchanged chunks: a historical block can change packing or settle.
-			const runs = chunk.runs();
-			if (runs !== chunk.joined) {
-				first = Math.min(first, c);
-				chunk.joined = runs;
-			}
+				// Subscribe even to unchanged chunks: a historical block can change packing or settle.
+				const runs = chunk.runs();
+				if (runs !== chunk.joined) {
+					first = Math.min(first, c);
+					chunk.joined = runs;
+				}
+
+				c++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		this.checkOrder = false;
-		while (this.#chunks.length > count) {
-			const chunk = this.#chunks.pop()!;
-			this.#release(chunk.wrappers);
-			chunk.dispose();
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.#chunks.length > count)) return BREAK;
+				const chunk = this.#chunks.pop()!;
+				this.#release(chunk.wrappers);
+				chunk.dispose();
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		const prefix = this.#chunks[first - 1];
 		const offset = prefix?.nodeCount ?? 0;
@@ -733,44 +782,73 @@ class NativeRuns {
 		// Edge dependencies live in the chunks, not this join: skipping a prefix must not unsubscribe them.
 		untrack(() => {
 			let run = prefix?.openRun ?? -1;
-			for (let c = first; c < count; c++) {
-				const chunk = this.#chunks[c]!;
-				const runs = chunk.joined!;
-				const start = c * CHUNK_BLOCKS;
-				if (runs.head > 0 && run < 0) run = start;
-				if (runs.head !== chunk.blocks.length) {
-					if (run >= 0) this.#run(blocks, run, start + runs.head, nodes, edges);
-					pushAll(nodes, runs.nodes);
-					run = runs.tail > 0 ? start + chunk.blocks.length - runs.tail : -1;
-				}
-				chunk.nodeCount = nodes.length;
-				chunk.edgeCount = edges.length;
-				chunk.openRun = run;
+			{
+				let cursor = first;
+				const spin3 = (c: number, budget3: number): Break | undefined => {
+					if (!(c < count)) return BREAK;
+					const chunk = this.#chunks[c]!;
+					const runs = chunk.joined!;
+					const start = c * CHUNK_BLOCKS;
+					if (runs.head > 0 && run < 0) run = start;
+					if (runs.head !== chunk.blocks.length) {
+						if (run >= 0) this.#run(blocks, run, start + runs.head, nodes, edges);
+						pushAll(nodes, runs.nodes);
+						run = runs.tail > 0 ? start + chunk.blocks.length - runs.tail : -1;
+					}
+					chunk.nodeCount = nodes.length;
+					chunk.edgeCount = edges.length;
+					chunk.openRun = run;
+
+					if (budget3 === 0) {
+						cursor = c + 1;
+						return;
+					}
+					return spin3(c + 1, budget3 - 1);
+				};
+				unfold(() => spin3(cursor, 64));
 			}
 			if (run >= 0) this.#run(blocks, run, blocks.length, nodes, edges);
 		});
-		for (const wrapper of this.#dropped) {
-			if (wrapper.holds > 0) continue;
+		each(this.#dropped, wrapper => {
+			if (wrapper.holds > 0) return;
 			const first = wrapper.blocks[0]!.node;
-			if (this.#parked().get(first) === wrapper) continue;
+			if (this.#parked().get(first) === wrapper) return;
 			const registry = this.#registry();
 			if (registry.get(first) === wrapper) registry.delete(first);
 			wrapper.dispose();
-		}
+		});
 		this.#dropped.length = 0;
 		if (previous && previous.length === nodes.length) {
 			let i = offset;
-			while (i < nodes.length && previous[i] === nodes[i]) i++;
+			{
+				const spin4 = (budget4: number): Break | undefined => {
+					if (!(i < nodes.length && previous[i] === nodes[i])) return BREAK;
+					i++;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				};
+				unfold(() => spin4(64));
+			}
 			if (i === nodes.length) return previous;
 		}
 		return nodes.slice();
 	}
 
 	#release(previous: readonly CompactRun[], from = 0): void {
-		for (let i = from; i < previous.length; i++) {
-			const wrapper = previous[i]!;
-			wrapper.holds--;
-			this.#dropped.push(wrapper);
+		{
+			let cursor2 = from;
+			const spin5 = (i: number, budget5: number): Break | undefined => {
+				if (!(i < previous.length)) return BREAK;
+				const wrapper = previous[i]!;
+				wrapper.holds--;
+				this.#dropped.push(wrapper);
+
+				if (budget5 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor2, 64));
 		}
 	}
 
@@ -788,25 +866,57 @@ class NativeRuns {
 				// counted, so the pass disposes only those nothing holds.
 				runs: computed(() => {
 					let head = 0;
-					while (head < blocks.length && blocks[head]!.compact()) trackEdge(blocks[head++]!);
+					{
+						const spin6 = (budget6: number): Break | undefined => {
+							if (!(head < blocks.length && blocks[head]!.compact())) return BREAK;
+							trackEdge(blocks[head++]!);
+							return budget6 === 0 ? undefined : spin6(budget6 - 1);
+						};
+						unfold(() => spin6(64));
+					}
 					if (head === blocks.length) {
 						this.#release(chunk.wrappers);
 						chunk.wrappers = NO_WRAPPERS;
 						return { head, tail: 0, nodes: [] };
 					}
 					let last = blocks.length;
-					while (blocks[last - 1]!.compact()) trackEdge(blocks[--last]!);
+					{
+						const spin7 = (budget7: number): Break | undefined => {
+							if (!blocks[last - 1]!.compact()) return BREAK;
+							trackEdge(blocks[--last]!);
+							return budget7 === 0 ? undefined : spin7(budget7 - 1);
+						};
+						unfold(() => spin7(64));
+					}
 					const nodes: UiNode[] = [];
 					const wrappers: CompactRun[] = [];
 					let end = head;
-					for (let start = head; start < last; start = end) {
-						end = start + 1;
-						if (!blocks[start]!.compact()) {
-							pushAll(nodes, blocks[start]!.native());
-							continue;
-						}
-						while (blocks[end]!.compact()) end++;
-						this.#run(blocks, start, end, nodes, wrappers);
+					{
+						let start = head;
+						const spin9 = (budget8: number): Break | undefined => {
+							if (!(start < last)) return BREAK;
+							end = start + 1;
+							if (!blocks[start]!.compact()) {
+								pushAll(nodes, blocks[start]!.native());
+								{
+									start = end;
+									return budget8 === 0 ? undefined : spin9(budget8 - 1);
+								}
+							}
+							{
+								const spin8 = (budget9: number): Break | undefined => {
+									if (!blocks[end]!.compact()) return BREAK;
+									end++;
+									return budget9 === 0 ? undefined : spin8(budget9 - 1);
+								};
+								unfold(() => spin8(64));
+							}
+							this.#run(blocks, start, end, nodes, wrappers);
+
+							start = end;
+							return budget8 === 0 ? undefined : spin9(budget8 - 1);
+						};
+						unfold(() => spin9(64));
 					}
 					this.#release(chunk.wrappers);
 					chunk.wrappers = wrappers;
@@ -831,7 +941,19 @@ class NativeRuns {
 		let settled = same && wrapper!.settled;
 		if (!settled) {
 			settled = true;
-			for (let i = start; i < end && settled; i++) settled = isSettled(blocks[i]!.node);
+			{
+				let cursor3 = start;
+				const spin10 = (i: number, budget10: number): Break | undefined => {
+					if (!(i < end && settled)) return BREAK;
+					settled = isSettled(blocks[i]!.node);
+					if (budget10 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin10(i + 1, budget10 - 1);
+				};
+				unfold(() => spin10(cursor3, 64));
+			}
 		}
 		// A run growing past its settled wrapper gets a fresh one (taking over the old one's wire id):
 		// Tern follows the new member's changes, instead of getting the whole run again on each.
@@ -861,13 +983,37 @@ function trackEdge(block: TranscriptBlock): void {
 }
 
 function pushAll<T>(out: T[], items: readonly T[]): void {
-	for (let i = 0; i < items.length; i++) out.push(items[i]!);
+	{
+		let cursor4 = 0;
+		const spin11 = (i: number, budget11: number): Break | undefined => {
+			if (!(i < items.length)) return BREAK;
+			out.push(items[i]!);
+			if (budget11 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin11(i + 1, budget11 - 1);
+		};
+		unfold(() => spin11(cursor4, 64));
+	}
 }
 
 /** The native nodes of `blocks[start..end)`. */
 function runMembers(blocks: readonly TranscriptBlock[], start: number, end: number): UiNode[] {
 	const members: UiNode[] = [];
-	for (let i = start; i < end; i++) pushAll(members, blocks[i]!.native());
+	{
+		let cursor5 = start;
+		const spin12 = (i: number, budget12: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			pushAll(members, blocks[i]!.native());
+			if (budget12 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin12(i + 1, budget12 - 1);
+		};
+		unfold(() => spin12(cursor5, 64));
+	}
 	return members;
 }
 
@@ -880,10 +1026,39 @@ function sameMembers(
 ): boolean {
 	let at = 0;
 	let same = true;
-	for (let i = start; i < end; i++) {
-		const native = blocks[i]!.native();
-		if (!same) continue;
-		for (let j = 0; j < native.length && same; j++) same = members[at++] === native[j];
+	{
+		let cursor6 = start;
+		const spin14 = (i: number, budget13: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const native = blocks[i]!.native();
+			if (!same) {
+				if (budget13 === 0) {
+					cursor6 = i + 1;
+					return;
+				}
+				return spin14(i + 1, budget13 - 1);
+			}
+			{
+				let cursor7 = 0;
+				const spin13 = (j: number, budget14: number): Break | undefined => {
+					if (!(j < native.length && same)) return BREAK;
+					same = members[at++] === native[j];
+					if (budget14 === 0) {
+						cursor7 = j + 1;
+						return;
+					}
+					return spin13(j + 1, budget14 - 1);
+				};
+				unfold(() => spin13(cursor7, 64));
+			}
+
+			if (budget13 === 0) {
+				cursor6 = i + 1;
+				return;
+			}
+			return spin14(i + 1, budget13 - 1);
+		};
+		unfold(() => spin14(cursor6, 64));
 	}
 	return same && at === members.length;
 }
@@ -896,7 +1071,22 @@ function sameRange(
 	end: number,
 ): boolean {
 	if (run.length !== end - start) return false;
-	for (let i = start; i < end; i++) if (run[i - start] !== blocks[i]) return false;
+	{
+		let cursor8 = start;
+		const spin15 = (i: number, budget15: number): Returned<boolean> | Break | undefined => {
+			if (!(i < end)) return BREAK;
+			if (run[i - start] !== blocks[i]) return returning(false);
+			if (budget15 === 0) {
+				cursor8 = i + 1;
+				return;
+			}
+			return spin15(i + 1, budget15 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin15(cursor8, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
+	}
 	return true;
 }
 
@@ -906,13 +1096,17 @@ function settleBlock(block: TranscriptBlock): void {
 	// A retired block left the transcript: no native nodes to settle (like `buildTree`, never read
 	// a disposed node's children — a list that never resolved before disposal has no value).
 	if (block.node.disposed) return;
-	for (const node of block.native()) settle(node);
+	each(block.native(), node => {
+		settle(node);
+	});
 }
 
 /** Resolve every child list under `node` (disposed nodes have none). */
 function buildTree(node: UiNode): void {
 	if (node.disposed) return;
-	for (const child of node.children()) buildTree(child);
+	each(node.children(), child => {
+		buildTree(child);
+	});
 }
 
 /** SGR that fills a cell without text: a background color, or inverse video. */
@@ -944,8 +1138,22 @@ function paintBlock(node: UiNode, cx: PaintContext): Block {
 	const rows = painted.rows;
 	let start = 0;
 	let end = rows.length;
-	while (start < end && blankRow(rows[start]!)) start++;
-	while (end > start && blankRow(rows[end - 1]!)) end--;
+	{
+		const spin16 = (budget16: number): Break | undefined => {
+			if (!(start < end && blankRow(rows[start]!))) return BREAK;
+			start++;
+			return budget16 === 0 ? undefined : spin16(budget16 - 1);
+		};
+		unfold(() => spin16(64));
+	}
+	{
+		const spin17 = (budget17: number): Break | undefined => {
+			if (!(end > start && blankRow(rows[end - 1]!))) return BREAK;
+			end--;
+			return budget17 === 0 ? undefined : spin17(budget17 - 1);
+		};
+		unfold(() => spin17(64));
+	}
 	if (start === 0 && end === rows.length && !bare) return painted;
 	const shift = bare ? 1 : 0;
 	return {

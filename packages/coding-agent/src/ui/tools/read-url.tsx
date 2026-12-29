@@ -15,6 +15,7 @@ import { formatFullOutputReference, type OutputMeta } from "../../tools/output-m
 import type { ToolHead, ToolPresenter, ToolView } from "./contract";
 import { resultText } from "./default";
 import { NoteText } from "./run";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Read-of-URL result details. */
 export interface ReadUrlDetails {
@@ -88,19 +89,24 @@ function isSelectorToken(token: string): boolean {
 function embeddedSelectors(value: string): { path: string; sels: string[] } | undefined {
 	let base = value;
 	const sels: string[] = [];
-	while (true) {
-		const at = base.lastIndexOf(":");
-		if (at <= 0) break;
-		const token = base.slice(at + 1);
-		const rest = base.slice(0, at);
-		if (!isReadableUrlPath(rest) || !isSelectorToken(token)) break;
-		try {
-			new URL(rest.startsWith("http://") || rest.startsWith("https://") ? rest : `https://${rest}`);
-		} catch {
-			break;
-		}
-		sels.unshift(token);
-		base = rest;
+	{
+		const spin = (budget: number): Break | undefined => {
+			const at = base.lastIndexOf(":");
+			if (at <= 0) return BREAK;
+			const token = base.slice(at + 1);
+			const rest = base.slice(0, at);
+			if (!isReadableUrlPath(rest) || !isSelectorToken(token)) return BREAK;
+			try {
+				new URL(rest.startsWith("http://") || rest.startsWith("https://") ? rest : `https://${rest}`);
+			} catch {
+				return BREAK;
+			}
+			sels.unshift(token);
+			base = rest;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return sels.length > 0 ? { path: base, sels } : undefined;
 }

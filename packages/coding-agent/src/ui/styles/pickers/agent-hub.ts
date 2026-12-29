@@ -37,6 +37,7 @@ import {
 import { keyLabel } from "../../keys/hints";
 import { agentColored } from "../../tools/agent-identity";
 import { bindingGlyph } from "../panels/common";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A row's role badge. */
 export interface HubBadge {
@@ -302,10 +303,10 @@ function summaryLines(pen: Pen, view: HubAgentsView, width: number): string[] {
 	const tree = view.viewMode === "tree";
 	const projection = `${tree ? inactive("Flat") : active("Flat")}${theme.fg("dim", "/")}${tree ? active("By parent") : inactive("By parent")}`;
 	const counts: string[] = [];
-	for (const status of ["running", "idle", "parked", "aborted"] as const) {
+	each(["running", "idle", "parked", "aborted"] as const, status => {
 		const count = view.counts[status];
 		if (count > 0) counts.push(`${statusGlyph(pen, status)} ${theme.fg(STATUS_COLOR[status], `${count} ${status}`)}`);
-	}
+	});
 	const head = `${theme.style("strong", "Roster")}${dimSep}${projection}${counts.length > 0 ? dimSep + counts.join(pen.sep) : ""}`;
 	const lines = wrap(head, Math.max(1, width));
 	const metrics = view.aggregate;
@@ -420,10 +421,10 @@ function rosterWindow(
 		return rows;
 	};
 	const append = (index: number, rows = at(index)): void => {
-		for (const line of rows) {
+		each(rows, line => {
 			lines.push(line);
 			items.push(entries.at(index).id);
-		}
+		});
 	};
 	const selected = view.selected;
 	let start = selected;
@@ -433,32 +434,43 @@ function rosterWindow(
 		append(selected, at(selected).slice(0, budget));
 		return { lines, items };
 	}
-	for (let grew = true; grew;) {
-		grew = false;
-		if (end < entries.length && used + at(end).length <= budget) {
-			used += at(end).length;
-			end++;
-			grew = true;
-		}
-		if (start > 0 && used + at(start - 1).length <= budget) {
-			start--;
-			used += at(start).length;
-			grew = true;
-		}
+	{
+		let grew = true;
+		const spin = (budget2: number): Break | undefined => {
+			if (!grew) return BREAK;
+			grew = false;
+			if (end < entries.length && used + at(end).length <= budget) {
+				used += at(end).length;
+				end++;
+				grew = true;
+			}
+			if (start > 0 && used + at(start - 1).length <= budget) {
+				start--;
+				used += at(start).length;
+				grew = true;
+			}
+
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		unfold(() => spin(64));
 	}
 	// The overflow labels take rows: drop the farthest neighbours until both fit.
-	for (
+	{
 		let markers = Number(start > 0) + Number(end < entries.length);
-		used + markers > budget && start < end;
-		markers = Number(start > 0) + Number(end < entries.length)
-	) {
-		if (end - 1 > selected) {
-			end--;
-			used -= at(end).length;
-		} else if (start < selected) {
-			used -= at(start).length;
-			start++;
-		} else break;
+		const spin2 = (budget3: number): Break | undefined => {
+			if (!(used + markers > budget && start < end)) return BREAK;
+			if (end - 1 > selected) {
+				end--;
+				used -= at(end).length;
+			} else if (start < selected) {
+				used -= at(start).length;
+				start++;
+			} else return BREAK;
+
+			markers = Number(start > 0) + Number(end < entries.length);
+			return budget3 === 0 ? undefined : spin2(budget3 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	const top = start > 0 && used < budget;
 	const bottom = end < entries.length && used + Number(top) < budget;
@@ -466,7 +478,19 @@ function rosterWindow(
 		lines.push(pen.theme.fg("dim", `… ${start} more`));
 		items.push(undefined);
 	}
-	for (let index = start; index < end; index++) append(index);
+	{
+		let cursor2 = start;
+		const spin3 = (index: number, budget4: number): Break | undefined => {
+			if (!(index < end)) return BREAK;
+			append(index);
+			if (budget4 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin3(index + 1, budget4 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
+	}
 	if (bottom) {
 		lines.push(pen.theme.fg("dim", `… ${entries.length - end} more`));
 		items.push(undefined);
@@ -498,22 +522,28 @@ function rosterPanel(
 					theme.fg("dim", "Finished, parked, and killed subagents remain with the session that created them."),
 					theme.fg("dim", "Resume that session with omp-dev --continue, or spawn a task here."),
 				];
-		for (const line of empty.slice(0, budget)) {
+		each(empty.slice(0, budget), line => {
 			lines.push(line);
 			items.push(undefined);
-		}
+		});
 	} else if (budget > 0) {
 		const window = rosterWindow(pen, view, hovered, width, budget);
 		lines.push(...window.lines);
 		items.push(...window.items);
 	}
-	for (const line of notice) {
+	each(notice, line => {
 		lines.push(line);
 		items.push(undefined);
-	}
-	while (lines.length < rows) {
-		lines.push("");
-		items.push(undefined);
+	});
+	{
+		const spin4 = (budget5: number): Break | undefined => {
+			if (!(lines.length < rows)) return BREAK;
+			lines.push("");
+			items.push(undefined);
+
+			return budget5 === 0 ? undefined : spin4(budget5 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return { lines: lines.slice(0, rows), items: items.slice(0, rows) };
 }
@@ -524,16 +554,30 @@ function rosterPanel(
 function childIds(children: readonly string[], width: number): string {
 	const max = Math.max(1, width);
 	let text = "";
-	for (let shown = 0; shown < children.length; shown++) {
-		const id = oneLine(children[shown]!, max);
-		const candidate = text ? `${text}, ${id}` : id;
-		const remaining = children.length - shown - 1;
-		if (visibleWidth(candidate + (remaining > 0 ? `, … +${remaining}` : "")) > max) {
-			const first = text.length === 0;
-			const omitted = children.length - shown - Number(first);
-			return truncate(`${first ? id : text}${omitted > 0 ? `, … +${omitted}` : ""}`, max);
+	{
+		let cursor3 = 0;
+		const spin5 = (shown: number, budget6: number): Returned<string> | Break | undefined => {
+			if (!(shown < children.length)) return BREAK;
+			const id = oneLine(children[shown]!, max);
+			const candidate = text ? `${text}, ${id}` : id;
+			const remaining = children.length - shown - 1;
+			if (visibleWidth(candidate + (remaining > 0 ? `, … +${remaining}` : "")) > max) {
+				const first = text.length === 0;
+				const omitted = children.length - shown - Number(first);
+				return returning(truncate(`${first ? id : text}${omitted > 0 ? `, … +${omitted}` : ""}`, max));
+			}
+			text = candidate;
+
+			if (budget6 === 0) {
+				cursor3 = shown + 1;
+				return;
+			}
+			return spin5(shown + 1, budget6 - 1);
+		};
+		{
+			const walked = unfold(() => spin5(cursor3, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		text = candidate;
 	}
 	return text;
 }
@@ -563,7 +607,9 @@ function detailPanel(
 		lines.push(truncate(line, width));
 	};
 	const addWrapped = (text: string, most = 2): void => {
-		for (const line of wrap(oneLine(text), Math.max(1, width)).slice(0, most)) add(line);
+		each(wrap(oneLine(text), Math.max(1, width)).slice(0, most), line => {
+			add(line);
+		});
 	};
 	const section = (label: string, contentRows = 0): void => {
 		if (lines.length > 0 && lines.length + 1 + contentRows < rows) add();
@@ -601,17 +647,28 @@ function detailPanel(
 	add(theme.fg("dim", `Registered ${detail.registered}`));
 	section("Changes");
 	add(theme.fg("dim", detail.readOnly ? "Read-only · 0 LoC" : "Shared workspace · per-agent LoC not attributable"));
-	for (const artifact of detail.artifacts) addWrapped(artifact);
+	each(detail.artifacts, artifact => {
+		addWrapped(artifact);
+	});
 	if (lines.length < rows) add();
 	if (lines.length < rows) add(theme.style("strong", theme.fg("accent", "Recent activity")));
 	const budget = Math.max(0, rows - lines.length);
 	const recent = budget > 0 ? detail.recent.slice(-budget) : [];
 	if (recent.length === 0 && budget > 0) add(theme.fg("muted", "No response or tool activity yet"));
-	for (const event of recent) add(recentActivityRow(theme, event, width));
+	each(recent, event => {
+		add(recentActivityRow(theme, event, width));
+	});
 	const max = Math.max(0, lines.length - rows);
 	const offset = Math.min(scroll, max);
 	const visible = lines.slice(offset, offset + rows);
-	while (visible.length < rows) visible.push("");
+	{
+		const spin6 = (budget7: number): Break | undefined => {
+			if (!(visible.length < rows)) return BREAK;
+			visible.push("");
+			return budget7 === 0 ? undefined : spin6(budget7 - 1);
+		};
+		unfold(() => spin6(64));
+	}
 	return { lines: visible, max };
 }
 
@@ -673,10 +730,21 @@ function paintAgents(node: UiNode, pen: Pen, view: HubAgentsView, width: number,
 		const right = Math.max(0, splitAvailable - left);
 		const roster = rosterPanel(pen, view, hovered, left, contentRows);
 		const detail = inspect(right);
-		for (let index = 0; index < contentRows; index++) {
-			body.push(
-				`${bar} ${padTo(truncate(roster.lines[index] ?? "", left), left)} ${bar} ${padTo(truncate(detail[index] ?? "", right), right)} ${bar}`,
-			);
+		{
+			let cursor4 = 0;
+			const spin7 = (index: number, budget8: number): Break | undefined => {
+				if (!(index < contentRows)) return BREAK;
+				body.push(
+					`${bar} ${padTo(truncate(roster.lines[index] ?? "", left), left)} ${bar} ${padTo(truncate(detail[index] ?? "", right), right)} ${bar}`,
+				);
+
+				if (budget8 === 0) {
+					cursor4 = index + 1;
+					return;
+				}
+				return spin7(index + 1, budget8 - 1);
+			};
+			unfold(() => spin7(cursor4, 64));
 		}
 		roster.items.forEach((item, index) => {
 			if (item !== undefined) hits.push({ row: 1 + index, col: 2, width: left, height: 1, item });
@@ -686,10 +754,14 @@ function paintAgents(node: UiNode, pen: Pen, view: HubAgentsView, width: number,
 	} else {
 		const details = view.narrowDetails && view.detail !== undefined;
 		if (details) {
-			for (const line of inspect(inner)) body.push(frameRow(pen, line, width));
+			each(inspect(inner), line => {
+				body.push(frameRow(pen, line, width));
+			});
 		} else {
 			const roster = rosterPanel(pen, view, hovered, inner, contentRows);
-			for (const line of roster.lines) body.push(frameRow(pen, line, width));
+			each(roster.lines, line => {
+				body.push(frameRow(pen, line, width));
+			});
 			roster.items.forEach((item, index) => {
 				if (item !== undefined) hits.push({ row: 1 + index, col: 2, width: inner, height: 1, item });
 			});
@@ -745,12 +817,30 @@ function paintActivity(pen: Pen, view: HubActivityView, width: number, height: n
 			: Math.max(0, Math.min(selected - Math.floor(budget / 2), rows.length - budget));
 		const end = Math.min(rows.length, start + budget);
 		if (start > 0) body.push(theme.fg("dim", `… ${start} earlier`));
-		for (let index = start + Number(start > 0); index < end; index++) {
-			hits.push({ row: 1 + body.length, col: 2, width: inner, height: 1, item: rows[index]!.id });
-			body.push(activityRow(pen, rows[index]!, index === selected, inner));
+		{
+			let cursor5 = start + Number(start > 0);
+			const spin8 = (index: number, budget9: number): Break | undefined => {
+				if (!(index < end)) return BREAK;
+				hits.push({ row: 1 + body.length, col: 2, width: inner, height: 1, item: rows[index]!.id });
+				body.push(activityRow(pen, rows[index]!, index === selected, inner));
+
+				if (budget9 === 0) {
+					cursor5 = index + 1;
+					return;
+				}
+				return spin8(index + 1, budget9 - 1);
+			};
+			unfold(() => spin8(cursor5, 64));
 		}
 	}
-	while (body.length < contentRows) body.push("");
+	{
+		const spin9 = (budget10: number): Break | undefined => {
+			if (!(body.length < contentRows)) return BREAK;
+			body.push("");
+			return budget10 === 0 ? undefined : spin9(budget10 - 1);
+		};
+		unfold(() => spin9(64));
+	}
 	const lines = [
 		topBorder(pen, width, "Agent Hub"),
 		...body.slice(0, contentRows).map(line => frameRow(pen, line, width)),

@@ -31,6 +31,7 @@ import {
 	type ExtensionState,
 	isShadowedExtension,
 } from "../../../extensibility/inventory/types";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { ExtensionInspectorSource, LiveToolRecord };
 
@@ -98,7 +99,9 @@ export interface ProviderTab {
 /** ALL, then providers: enabled with items by count, disabled by count, empty enabled ones last. */
 export function providerTabs(extensions: readonly Extension[], providers: readonly ExtensionProvider[]): ProviderTab[] {
 	const counts = new Map<string, number>();
-	for (const ext of extensions) counts.set(ext.source.provider, (counts.get(ext.source.provider) ?? 0) + 1);
+	each(extensions, ext => {
+		counts.set(ext.source.provider, (counts.get(ext.source.provider) ?? 0) + 1);
+	});
 	const category = (tab: ProviderTab) => (tab.count === 0 && tab.enabled ? 2 : tab.enabled ? 0 : 1);
 	const tabs = providers
 		.filter(provider => provider.id !== "native")
@@ -191,9 +194,9 @@ export function liveToolsFor(ext: Extension, source: ToolSnapshot | undefined): 
 		(listed === undefined || listed.length === 0 ? source.getLiveTool(ext.name) : undefined);
 	// Unique by name, the exact match first.
 	const byName = new Map<string, LiveToolRecord>();
-	for (const tool of exact ? [exact, ...(listed ?? [])] : (listed ?? [])) {
+	each(exact ? [exact, ...(listed ?? [])] : (listed ?? []), tool => {
 		if (!byName.has(tool.name)) byName.set(tool.name, tool);
-	}
+	});
 	const candidates = [...byName.values()];
 	const fromFile = candidates.filter(
 		tool =>
@@ -347,7 +350,7 @@ export function toolParams(schema: unknown): ToolParam[] {
 	const required = new Set(Array.isArray(wire?.required) ? wire.required.filter(v => typeof v === "string") : []);
 	const params: ToolParam[] = [];
 	const specs = properties as Record<string, unknown>;
-	for (const name in specs) {
+	each(forInKeys(specs), name => {
 		const entry = record(specs[name]) ?? {};
 		const isRequired = required.has(name);
 		const type =
@@ -369,7 +372,7 @@ export function toolParams(schema: unknown): ToolParam[] {
 					: "Optional",
 			description: typeof entry.description === "string" ? sanitizeDisplayField(entry.description) : undefined,
 		});
-	}
+	});
 	return params;
 }
 

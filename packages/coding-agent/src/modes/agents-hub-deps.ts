@@ -31,23 +31,50 @@ import {
 	cfgTaskPrewalk,
 } from "../task/settings";
 import type { AgentsHubDeps } from "../ui/overlays/pickers/agents-hub";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 function extractAssistantText(messages: AgentMessage[]): string | null {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i];
-		if (message?.role !== "assistant") continue;
-		const blocks = message.content;
-		if (!Array.isArray(blocks)) continue;
-		const text = blocks
-			.map(block => {
-				if (!block || typeof block !== "object") return "";
-				if (!("type" in block) || block.type !== "text" || !("text" in block)) return "";
-				const value = block.text;
-				return typeof value === "string" ? value : "";
-			})
-			.join("\n")
-			.trim();
-		if (text.length > 0) return text;
+	{
+		let cursor = messages.length - 1;
+		const spin = (i: number, budget: number): Returned<string | null> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const message = messages[i];
+			if (message?.role !== "assistant") {
+				if (budget === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin(i - 1, budget - 1);
+			}
+			const blocks = message.content;
+			if (!Array.isArray(blocks)) {
+				if (budget === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin(i - 1, budget - 1);
+			}
+			const text = blocks
+				.map(block => {
+					if (!block || typeof block !== "object") return "";
+					if (!("type" in block) || block.type !== "text" || !("text" in block)) return "";
+					const value = block.text;
+					return typeof value === "string" ? value : "";
+				})
+				.join("\n")
+				.trim();
+			if (text.length > 0) return returning(text);
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return null;
 }

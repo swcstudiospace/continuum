@@ -6,6 +6,7 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import type { AdvisorNote } from "../../../session/transcript/messages";
 import { COLLAPSED_ADVISOR_NOTES, noteSource } from "../../transcript/messages/advisor-message";
 import { termOf } from "./fill";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Widest a note's text runs. */
 const NOTE_LINE_WIDTH = 110;
@@ -64,7 +65,9 @@ function paintAdvisor(node: UiNode, cx: PaintContext): Block {
 	const rows = [truncate(`${tag} ${theme.fg("dim", meta.join(" · "))}`, inner)];
 	const shown = term.expanded ? notes : notes.slice(0, COLLAPSED_ADVISOR_NOTES);
 	const body: string[] = [];
-	for (const note of shown) body.push(...noteRows(theme, note, inner));
+	each(shown, note => {
+		body.push(...noteRows(theme, note, inner));
+	});
 	const hidden = notes.length - shown.length;
 	if (hidden > 0) {
 		const rail = theme.fg("dim", theme.symbols.symbol("advisor.rail"));

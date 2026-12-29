@@ -8,6 +8,7 @@
  */
 import type { FormBlock, FormField, HtmlForm } from "../../../tools/html-form/parse";
 import { spansText } from "../../../tools/html-form/parse";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Blocks `start` up to `end` (exclusive) of one form section. */
 export interface FormPart {
@@ -59,14 +60,14 @@ export function formLayout(form: HtmlForm): FormLayout {
 		if (cuts.length === 0) cuts.push(end);
 		else cuts[cuts.length - 1] = end;
 		let start = 0;
-		for (const cut of cuts) {
+		each(cuts, cut => {
 			const fields = section.blocks
 				.slice(start, cut)
 				.flatMap(block => (block.kind === "field" ? [form.fields.indexOf(block.field)] : []));
 			groups.push({ parts: [...lead, { section: index, start, end: cut }], fields });
 			lead = [];
 			start = cut;
-		}
+		});
 	});
 	groups.at(-1)?.parts.push(...lead);
 	return { intro, groups: groups.map((group, index) => ({ index, ...group })) };

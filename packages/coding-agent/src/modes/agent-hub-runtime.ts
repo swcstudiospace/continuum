@@ -20,13 +20,14 @@ import { createCompactionMarker } from "../session/transcript/idle-compaction-ma
 import { customMessageEntryMessage } from "../session/transcript/transcript-entry";
 import { jobResultOf } from "../session/transcript/tool-execution";
 import type { AgentHubProps } from "../ui/overlays/pickers/agent-hub";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Filesystem and parser used by local and host-backed transcript viewers. */
 export const agentTranscriptSource: AgentTranscriptSource = {
 	fs,
 	parseEntries: text => {
 		const entries: AgentTranscriptEntry[] = [];
-		for (const entry of parseSessionEntries(text)) {
+		each(parseSessionEntries(text), entry => {
 			if (entry.type === "message") {
 				if (entry.message.role === "assistant") normalizeAssistantMessage(entry.message);
 				entries.push(entry);
@@ -60,7 +61,7 @@ export const agentTranscriptSource: AgentTranscriptSource = {
 					message: createCompactionMarker(entry.data.marker, entry.timestamp),
 				});
 			}
-		}
+		});
 		return entries;
 	},
 };
@@ -144,14 +145,14 @@ export function sumSubagentTreeCost(args: {
 	// from the tree, and a root's transcript always belongs to itself. A `main`
 	// session that names this tree's root (a security scan) is a member, not a root.
 	const mainIds = new Set([MAIN_AGENT_ID]);
-	for (const ref of args.refs) {
+	each(args.refs, ref => {
 		if (ref.kind === "main" && (rootSessionId === undefined || ref.history?.rootSessionId !== rootSessionId)) {
 			mainIds.add(ref.id);
 		}
-	}
-	for (const ref of args.refs) {
-		if (mainIds.has(ref.id)) continue;
-		if (ref.kind === "advisor" && mainIds.has(ref.parentId ?? MAIN_AGENT_ID)) continue;
+	});
+	each(args.refs, ref => {
+		if (mainIds.has(ref.id)) return;
+		if (ref.kind === "advisor" && mainIds.has(ref.parentId ?? MAIN_AGENT_ID)) return;
 		const observed = observers?.getSession(ref.id);
 		const refRootSessionId = ref.history?.rootSessionId;
 		const inTree =
@@ -160,10 +161,10 @@ export function sumSubagentTreeCost(args: {
 				: ref.sessionFile
 					? Boolean(rootSessionFile) && isSessionTreeRef(ref, rootSessionFile)
 					: observed !== undefined;
-		if (!inTree) continue;
+		if (!inTree) return;
 		rows.push(ref);
 		if (observed) observedById.set(ref.id, observed);
-	}
+	});
 	return aggregateCost({ rows, observedById, sessionCosts });
 }
 

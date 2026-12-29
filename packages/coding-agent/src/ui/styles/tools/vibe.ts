@@ -27,6 +27,7 @@ import { oneLine } from "../../tools/agent-common";
 import { nodePlain, nodeStyle, plainText, spansOf } from "./agent-common";
 import { bracketed, isActive, spinnerGlyph } from "./frame";
 import { defineToolLook, isExpanded, type ToolProps, toolProps } from "./look";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Longest composer line. */
 const COMPOSER_LINE_MAX = 96;
@@ -53,7 +54,9 @@ interface VibeTerm {
 function railRows(theme: Theme, head: string, body: readonly string[], foot?: string): string[] {
 	const box = theme.symbols.box;
 	const rows = [`${theme.fg("dim", `${box.topLeft}${box.horizontal}`)} ${head}`];
-	for (const row of body) rows.push(`${theme.fg("dim", box.vertical)} ${row}`);
+	each(body, row => {
+		rows.push(`${theme.fg("dim", box.vertical)} ${row}`);
+	});
 	rows.push(
 		foot
 			? `${theme.fg("dim", `${box.bottomLeft}${box.horizontal}`)} ${foot}`
@@ -104,14 +107,14 @@ function paintComposer(node: UiNode, props: ToolProps, term: VibeTerm, cx: Paint
 	else {
 		const spans = spansOf(props.title);
 		const parts = [theme.fg("muted", `vibe ${spans[2]?.t ?? ""}`)];
-		for (const span of spans.slice(3)) {
-			if (span.t === " ") continue;
+		each(spans.slice(3), span => {
+			if (span.t === " ") return;
 			parts.push(
 				span.s === "accent strong"
 					? theme.fg("accent", bracketed(theme, span.t))
 					: theme.style(span.s, oneLine(span.t, 40)),
 			);
-		}
+		});
 		head = parts.join(" ");
 	}
 	const message = (composer?.props() as { term?: { message?: string } } | undefined)?.term?.message ?? "";
@@ -195,7 +198,9 @@ function paintCard(card: UiNode, cx: PaintContext, expanded: boolean): string[] 
 				: shimmerText(id, cx.now(true), "classic", shimmerTiers(theme))
 			: theme.fg("toolOutput", id),
 	);
-	for (const span of head.slice(1, 3)) parts.push(theme.style(span.s, span.t.trimStart()));
+	each(head.slice(1, 3), span => {
+		parts.push(theme.style(span.s, span.t.trimStart()));
+	});
 	const elapsed = meta?.children().find(child => child.kind === "elapsed");
 	if (elapsed) {
 		const elapsedProps = elapsed.props() as TspElapsedProps;
@@ -211,14 +216,14 @@ function paintCard(card: UiNode, cx: PaintContext, expanded: boolean): string[] 
 	const outputs: string[] = [];
 	let foot: string | undefined;
 	let tool: string | undefined;
-	for (const child of children.slice(1)) {
+	each(children.slice(1), child => {
 		if (child.kind === "shimmer") {
 			const label = oneLine(plainText((child.props() as { spans?: readonly TspSpan[] }).spans), TV_LINE_MAX);
 			const painted = cx.reduceMotion
 				? theme.fg("muted", label)
 				: shimmerText(label, cx.now(true), "classic", shimmerTiers(theme));
 			tool = `${theme.fg("accent", hook)} ${painted}`;
-			continue;
+			return;
 		}
 		const part = termPart(child);
 		const text = oneLine(nodePlain(child), TV_LINE_MAX);
@@ -243,7 +248,7 @@ function paintCard(card: UiNode, cx: PaintContext, expanded: boolean): string[] 
 				foot = theme.style(nodeStyle(child), nodePlain(child));
 				break;
 		}
-	}
+	});
 	body.push(...traces.slice(-(expanded ? TRACE_EXPANDED : TRACE_COLLAPSED)));
 	if (tool) body.push(tool);
 	body.push(...outputs.slice(-(expanded ? OUTPUT_EXPANDED : OUTPUT_COLLAPSED)));
@@ -264,7 +269,9 @@ function paintWall(node: UiNode, props: ToolProps, term: VibeTerm, cx: PaintCont
 	if (meta.length > 0) head += ` ${theme.fg("dim", meta.join(theme.fg("dim", " · ")))}`;
 	const rows = [head];
 	const expanded = isExpanded(props);
-	for (const card of node.children()) if (card.kind === "card") rows.push(...paintCard(card, cx, expanded));
+	each(node.children(), card => {
+		if (card.kind === "card") rows.push(...paintCard(card, cx, expanded));
+	});
 	return cutRows(rows, cx.width);
 }
 

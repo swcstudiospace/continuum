@@ -17,6 +17,7 @@ import { pictureRows } from "@oh-my-pi/pi-tui/term/painters/image";
 import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
 import { replaceTabs, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { fileLink } from "../tools/file-common";
+import { type Break, BREAK, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal-only facts of a chip card (its `term` prop). */
 export type ChipCardTerm = {
@@ -132,12 +133,21 @@ function paintChips(node: UiNode, cx: PaintContext): Block {
 	if (cards.length === 0) return EMPTY_BLOCK;
 	const rows = Array.from({ length: INNER_ROWS + 2 }, () => "");
 	let x = 0;
-	for (const card of cards) {
-		if (x + INNER_COLS + 2 > cx.width) break;
+	first(cards, card => {
+		if (x + INNER_COLS + 2 > cx.width) return BREAK;
 		const drawn = paintCard(card, cx);
-		for (let r = 0; r < rows.length; r++) rows[r] += (x > 0 ? " ".repeat(CARD_GAP) : "") + drawn[r];
+		{
+			let r = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(r < rows.length)) return BREAK;
+				rows[r] += (x > 0 ? " ".repeat(CARD_GAP) : "") + drawn[r];
+				r++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		x += (x > 0 ? CARD_GAP : 0) + INNER_COLS + 2;
-	}
+	});
 	return x === 0 ? EMPTY_BLOCK : { rows: ["", ...rows] };
 }
 

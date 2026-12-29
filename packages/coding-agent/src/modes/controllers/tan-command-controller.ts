@@ -31,6 +31,7 @@ import type { InteractiveModeContext } from "../types";
 import { feedback } from "../view-model/chrome/status-notice";
 
 import { cfgTaskEnableLsp } from "../../task/settings";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What a tan's observer frames name it: the registry's `tan` type, with the runtime-neutral source a revived tan reports. */
 const TAN_AGENT: Pick<AgentDefinition, "name" | "source"> = { name: "tan", source: "user" };
@@ -60,11 +61,17 @@ function tanNameContext(work: string, messages: readonly AgentMessage[]): string
 	let budget = MAX_TINY_MESSAGE_CHARS - CHAT_ENVELOPE_CHARS - CHAT_TURN_TAG_CHARS - request.length;
 	const recent = buildTitleDriftTurns(messages);
 	let start = recent.length;
-	while (start > 0) {
-		const cost = recent[start - 1]!.text.length + CHAT_TURN_TAG_CHARS;
-		if (cost > budget) break;
-		budget -= cost;
-		start--;
+	{
+		const spin = (budget2: number): Break | undefined => {
+			if (!(start > 0)) return BREAK;
+			const cost = recent[start - 1]!.text.length + CHAT_TURN_TAG_CHARS;
+			if (cost > budget) return BREAK;
+			budget -= cost;
+			start--;
+
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return formatTitleConversationContext([...recent.slice(start), { role: "user", text: request }]);
 }
@@ -72,12 +79,12 @@ function tanNameContext(work: string, messages: readonly AgentMessage[]): string
 /** PascalCase agent id of a generated title (`Flaky retry test` → `FlakyRetryTest`): whole words, at most {@link TAN_NAME_MAX_CHARS}. */
 function tanNameFromTitle(title: string): string | undefined {
 	let name = "";
-	for (const word of title.split(/[^A-Za-z0-9]+/)) {
-		if (!word) continue;
+	first(title.split(/[^A-Za-z0-9]+/), word => {
+		if (!word) return;
 		const part = word.charAt(0).toUpperCase() + word.slice(1);
-		if (name.length + part.length > TAN_NAME_MAX_CHARS) break;
+		if (name.length + part.length > TAN_NAME_MAX_CHARS) return BREAK;
 		name += part;
-	}
+	});
 	return name || undefined;
 }
 
@@ -435,7 +442,14 @@ export class TanCommandController {
 								const end = messages.findLastIndex(isRequest);
 								if (!requestDispatched || end === -1) return;
 								let start = end;
-								while (start > 0 && isHiddenUserCompanion(messages[start - 1]!)) start--;
+								{
+									const spin2 = (budget3: number): Break | undefined => {
+										if (!(start > 0 && isHiddenUserCompanion(messages[start - 1]!))) return BREAK;
+										start--;
+										return budget3 === 0 ? undefined : spin2(budget3 - 1);
+									};
+									unfold(() => spin2(64));
+								}
 								admittedRequest = messages.slice(start, end + 1);
 								return;
 							}
@@ -446,9 +460,9 @@ export class TanCommandController {
 							}
 							if (messages.some(isRequest)) return;
 							injectContextSwitch();
-							for (const message of admittedRequest ?? [textRequest]) {
+							each(admittedRequest ?? [textRequest], message => {
 								clone?.agent.appendMessage({ ...message, timestamp: Date.now() });
-							}
+							});
 						});
 						try {
 							if (signal.aborted) {

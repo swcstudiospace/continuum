@@ -17,6 +17,7 @@ import { type SidebarLayout, type SidebarModel, type SidebarRow, SUMMARY_LIMIT }
 import type { LineState } from "../../../overlays/settings/line-edit";
 import type { FileEntry } from "../../../apps/git/tree";
 import { chipFill, fgHex, pill, selectedRow, softPill, tintChip } from "./colors";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Status letter of a change kind. */
 export const KIND_LETTER: Readonly<Record<ChangedFile["kind"], string>> = {
@@ -48,21 +49,23 @@ export function fieldLine(theme: Theme, line: LineState, width: number): string 
 		width: visibleWidth(part.segment),
 	}));
 	let caretCol = 0;
-	for (const g of graphemes) if (g.start < line.cursor) caretCol += g.width;
+	each(graphemes, g => {
+		if (g.start < line.cursor) caretCol += g.width;
+	});
 	const start = caretCol < width ? 0 : caretCol - width + 1;
 	let col = 0;
 	let out = "";
 	let caretDrawn = false;
-	for (const g of graphemes) {
+	first(graphemes, g => {
 		const at = col;
 		col += g.width;
-		if (at < start) continue;
-		if (col - start > width) break;
+		if (at < start) return;
+		if (col - start > width) return BREAK;
 		if (g.start === line.cursor) {
 			out += theme.style("inverse", g.text);
 			caretDrawn = true;
 		} else out += g.text;
-	}
+	});
 	if (!caretDrawn && caretCol - start < width) out += theme.style("inverse", " ");
 	return padTo(out, width);
 }
@@ -73,10 +76,21 @@ function identicon(email: string, line: number): string {
 	const hex = hslToHex(((bytes[0]! << 8) | bytes[1]!) % 360, 0.55, 0.58);
 	const on = (x: number, y: number): boolean => bytes[3 + (x < 3 ? x : 4 - x) * 5 + y]! % 2 === 0;
 	let text = "";
-	for (let x = 0; x < 5; x++) {
-		const top = on(x, line * 2);
-		const bottom = line * 2 + 1 < 5 && on(x, line * 2 + 1);
-		text += (top && bottom ? "█" : top ? "▀" : bottom ? "▄" : " ").repeat(2);
+	{
+		let cursor = 0;
+		const spin = (x: number, budget2: number): Break | undefined => {
+			if (!(x < 5)) return BREAK;
+			const top = on(x, line * 2);
+			const bottom = line * 2 + 1 < 5 && on(x, line * 2 + 1);
+			text += (top && bottom ? "█" : top ? "▀" : bottom ? "▄" : " ").repeat(2);
+
+			if (budget2 === 0) {
+				cursor = x + 1;
+				return;
+			}
+			return spin(x + 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return `${fgHex(hex)}${text}\x1b[0m`;
 }

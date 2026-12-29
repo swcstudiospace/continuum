@@ -7,6 +7,7 @@ import type { TspCardProps, TspInputProps, TspItemProps, TspListProps } from "@o
 import { keyLabel } from "../../keys/hints";
 import { bindingGlyph, boxRows, plainText, propsOf, selectNavGlyphs } from "./common";
 import { findNode } from "../../node-tree";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 defineRolePainter("card", "omp.dialog.move", (node, cx): Block => {
 	const theme = cx.theme;
@@ -26,14 +27,14 @@ defineRolePainter("card", "omp.dialog.move", (node, cx): Block => {
 	if (items.length === 0) {
 		if (listProps.empty) content.push(truncate(styledText(theme, listProps.empty), inner, "…"));
 	}
-	for (const item of items) {
+	each(items, item => {
 		const label = plainText(propsOf<TspItemProps>(item).label);
 		content.push(
 			item.key() === listProps.selected
 				? `${theme.fg("accent", "▶ ")}${theme.fg("accent", truncate(label, inner - 2, "…"))}`
 				: `  ${theme.fg("text", truncate(label, inner - 2, "…"))}`,
 		);
-	}
+	});
 	content.push(
 		"",
 		truncate(

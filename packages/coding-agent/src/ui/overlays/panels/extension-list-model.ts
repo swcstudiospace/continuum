@@ -33,6 +33,7 @@ import {
 	type ToolSnapshot,
 } from "./extensions-data";
 import { selectKeyId } from "../../../config/keybindings/matchers";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ExtensionListCallbacks {
 	getProviders?: () => readonly ExtensionProvider[];
@@ -142,7 +143,9 @@ export class ExtensionListModel {
 		const rows: ListRow[] = [];
 		const filtered = query.length > 0 ? applyFilter(this.extensions, query) : this.extensions;
 		if (query.length > 0) {
-			for (const item of filtered) rows.push({ type: "extension", item });
+			each(filtered, item => {
+				rows.push({ type: "extension", item });
+			});
 			return rows;
 		}
 		if (this.masterSwitchProvider) {
@@ -154,21 +157,25 @@ export class ExtensionListModel {
 				providerName,
 				enabled: provider?.enabled ?? true,
 			});
-			for (const item of filtered) rows.push({ type: "extension", item });
+			each(filtered, item => {
+				rows.push({ type: "extension", item });
+			});
 			return rows;
 		}
 		const byKind = new Map<ExtensionKind, Extension[]>();
-		for (const ext of filtered) {
+		each(filtered, ext => {
 			const list = byKind.get(ext.kind);
 			if (list) list.push(ext);
 			else byKind.set(ext.kind, [ext]);
-		}
-		for (const kind of KIND_ORDER) {
+		});
+		each(KIND_ORDER, kind => {
 			const items = byKind.get(kind);
-			if (!items?.length) continue;
+			if (!items?.length) return;
 			rows.push({ type: "kind-header", kind, label: kindLabel(kind), icon: kindIcon(kind), count: items.length });
-			for (const item of items) rows.push({ type: "extension", item });
-		}
+			each(items, item => {
+				rows.push({ type: "extension", item });
+			});
+		});
 		return rows;
 	}
 
@@ -441,11 +448,11 @@ export class ExtensionListModel {
 		const order: (string | TspPickerGroup)[] = [];
 		const hits: Record<string, [number, number][]> = {};
 		let grouped = false;
-		for (const row of this.rows) {
+		each(this.rows, row => {
 			if (row.type === "kind-header") {
 				grouped = true;
 				order.push({ group: rowId(row), label: row.label, count: row.count });
-				continue;
+				return;
 			}
 			const item = this.#pickerItem(row, masterOff, tools);
 			items.push(item);
@@ -454,7 +461,7 @@ export class ExtensionListModel {
 				const marked = fuzzyHits(item.label, this.query);
 				if (marked) hits[item.id] = marked;
 			}
-		}
+		});
 		const selected = this.selectedRow();
 		return {
 			items,

@@ -15,6 +15,7 @@ import { type TspSpan, type TspTone, toolIntentLabel } from "@oh-my-pi/pi-wire";
 import { ErrorText } from "./agent-common";
 import type { ToolPresenter, ToolResult, ToolView } from "./contract";
 import { type ReadArgs, registerReadScheme } from "./read";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A background job as proc reads report it. */
 export interface ProcJob {
@@ -173,7 +174,9 @@ function JobItem(props: { readonly job: ProcJob }): JSXNode {
 function head(id: string, ...facts: (string | undefined)[]): TspSpan[] {
 	const spans: TspSpan[] = [{ s: "toolTitle strong", t: id ? "Proc" : "Proc jobs & services" }];
 	if (id) spans.push({ t: " " }, { s: "accent", t: safeText(id) });
-	for (const fact of facts) if (fact) spans.push({ t: " " }, { s: "muted", t: fact });
+	each(facts, fact => {
+		if (fact) spans.push({ t: " " }, { s: "muted", t: fact });
+	});
 	return spans;
 }
 
@@ -182,7 +185,12 @@ function targetOf(args: ReadArgs | undefined): string {
 }
 
 function firstText(result: ToolResult): string {
-	for (const block of result.content) if (block.type === "text") return block.text ?? "";
+	{
+		const walked = first(result.content, (block): Returned<string> | undefined => {
+			if (block.type === "text") return returning(block.text ?? "");
+		});
+		if (walked) return walked.value;
+	}
 	return "";
 }
 

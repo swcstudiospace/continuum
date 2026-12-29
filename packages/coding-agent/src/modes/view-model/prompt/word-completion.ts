@@ -2,6 +2,7 @@ import { type Accessor, signal } from "@oh-my-pi/pi-tui/reactive";
 import { logger } from "@oh-my-pi/pi-utils";
 import { maskNonProse } from "./markdown-prose";
 import { isProseWord, lineContext, ProseSource } from "./prose-gate";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Values of the `spelling.autocomplete` setting. */
 export const WORD_COMPLETION_METHODS = ["off", "auto", "ngram", "smollm", "apple"] as const;
@@ -39,14 +40,32 @@ function textBefore(lines: readonly string[], cursorLine: number, start: number)
 	// Find the first line the capped tail reaches, then join once.
 	let length = head.length;
 	let first = cursorLine;
-	while (first > 0 && length < BEFORE_LIMIT) {
-		first--;
-		length += (lines[first] ?? "").length + 1;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(first > 0 && length < BEFORE_LIMIT)) return BREAK;
+			first--;
+			length += (lines[first] ?? "").length + 1;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	let text = head;
 	if (first < cursorLine) {
 		const parts: string[] = [];
-		for (let line = first; line < cursorLine; line++) parts.push(lines[line] ?? "");
+		{
+			let cursor = first;
+			const spin2 = (line: number, budget2: number): Break | undefined => {
+				if (!(line < cursorLine)) return BREAK;
+				parts.push(lines[line] ?? "");
+				if (budget2 === 0) {
+					cursor = line + 1;
+					return;
+				}
+				return spin2(line + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
+		}
 		parts.push(head);
 		text = parts.join("\n");
 	}

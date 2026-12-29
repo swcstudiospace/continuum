@@ -47,6 +47,7 @@ import {
 	matchesSelectCancel,
 	selectKeyId,
 } from "../../../config/keybindings/matchers";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface CopySelectorProps {
 	readonly entries: readonly TranscriptEntryLike[];
@@ -96,22 +97,22 @@ interface MarkdownToken {
  */
 function targetsOf(entries: readonly TranscriptEntryLike[]): Target[] {
 	const targets: Target[] = [];
-	for (const entry of entries) {
+	each(entries, entry => {
 		const message = transcriptEntryMessage(entry);
-		if (!message || (message.role === "custom" && !message.display)) continue;
+		if (!message || (message.role === "custom" && !message.display)) return;
 		const previous = targets.at(-1);
 		if (message.role === "toolResult" && previous) {
 			targets[targets.length - 1] = { ...previous, entries: [...previous.entries, entry] };
-			continue;
+			return;
 		}
 		if (
 			message.role === "assistant" &&
 			!assistantText(entry) &&
 			!message.content.some(part => part.type === "toolCall")
 		)
-			continue;
+			return;
 		targets.push({ turnId: entry.id, isUserTurn: isUserRequestEntry(entry), entries: [entry] });
-	}
+	});
 	return targets;
 }
 
@@ -123,7 +124,9 @@ function assistantText(entry: TranscriptEntryLike): string {
 	const message = transcriptEntryMessage(entry);
 	if (message?.role !== "assistant") return "";
 	let text = "";
-	for (const part of message.content) if (part.type === "text") text += (part as { text: string }).text;
+	each(message.content, part => {
+		if (part.type === "text") text += (part as { text: string }).text;
+	});
 	return text.trim();
 }
 
@@ -139,7 +142,7 @@ function markdownBlocks(text: string, entry: TranscriptEntryLike): CopyBlock[] {
 	const links: CopyBlock[] = [];
 	const seen = new Set<string>();
 	const walk = (tokens: readonly MarkdownToken[] | undefined, top: boolean): void => {
-		for (const token of tokens ?? []) {
+		each(tokens ?? [], token => {
 			if (top && token.type === "code" && token.codeBlockStyle !== "indented") {
 				const lang = (token.lang ?? "").trim();
 				blocks.push({
@@ -149,12 +152,12 @@ function markdownBlocks(text: string, entry: TranscriptEntryLike): CopyBlock[] {
 					kind: "code",
 					language: lang || undefined,
 				});
-				continue;
+				return;
 			}
 			if (top && token.type === "blockquote") {
 				blocks.push({ label: "quote", content: (token.text ?? "").replace(/\n+$/, ""), entry, kind: "quote" });
 				walk(token.tokens, false);
-				continue;
+				return;
 			}
 			if (token.type === "link" && token.href && /^https?:\/\//i.test(token.href) && !seen.has(token.href)) {
 				seen.add(token.href);
@@ -173,7 +176,7 @@ function markdownBlocks(text: string, entry: TranscriptEntryLike): CopyBlock[] {
 				walk(token.titleTokens, false);
 				walk(token.tokens, top);
 			} else walk(token.tokens, false);
-		}
+		});
 	};
 	walk(lexMarkdown(text) as unknown as MarkdownToken[], true);
 	return [...blocks, ...links];
@@ -182,14 +185,14 @@ function markdownBlocks(text: string, entry: TranscriptEntryLike): CopyBlock[] {
 /** Inner blocks of a turn: markdown code/quotes/links, commands and tool output. */
 export function collectBlocks(target: Target): CopyBlock[] {
 	const blocks: CopyBlock[] = [];
-	for (const entry of target.entries) {
+	each(target.entries, entry => {
 		const message = transcriptEntryMessage(entry);
-		if (!message) continue;
+		if (!message) return;
 		if (message.role === "user") blocks.push(...markdownBlocks(textContent(message.content as never), entry));
 		else if (message.role === "assistant") {
 			blocks.push(...markdownBlocks(assistantText(entry), entry));
-			for (const part of message.content) {
-				if (part.type !== "toolCall") continue;
+			each(message.content, part => {
+				if (part.type !== "toolCall") return;
 				const command = commandFromToolCall(part);
 				if (command)
 					blocks.push({
@@ -199,7 +202,7 @@ export function collectBlocks(target: Target): CopyBlock[] {
 						kind: "command",
 						language: command.language,
 					});
-			}
+			});
 		} else if (message.role === "toolResult") {
 			const text = toolResultText(entry);
 			if (text) blocks.push({ label: `${message.toolName} result`, content: text, entry });
@@ -210,7 +213,7 @@ export function collectBlocks(target: Target): CopyBlock[] {
 			blocks.push({ label: "eval code", content: message.code, entry, language: "python" });
 			if (message.output.trim()) blocks.push({ label: "output", content: message.output, entry });
 		}
-	}
+	});
 	return blocks;
 }
 
@@ -275,9 +278,12 @@ function entryTime(entry: TranscriptEntryLike): string {
 }
 
 function toolCallLabel(name: string, args: Record<string, unknown> | undefined): string {
-	for (const key of TOOL_TARGET_KEYS) {
-		const value = args?.[key];
-		if (typeof value === "string" && value.trim()) return `${name} ${firstLine(value)}`;
+	{
+		const walked = first(TOOL_TARGET_KEYS, (key): Returned<string> | undefined => {
+			const value = args?.[key];
+			if (typeof value === "string" && value.trim()) return returning(`${name} ${firstLine(value)}`);
+		});
+		if (walked) return walked.value;
 	}
 	return name;
 }

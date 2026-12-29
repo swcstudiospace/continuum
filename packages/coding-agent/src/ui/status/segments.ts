@@ -32,6 +32,7 @@ import {
 	formatContextUsage,
 } from "./format";
 import type { IconPiece, LookPiece, SegLook, TextPiece } from "./look";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Settings after the preset is applied. */
 export interface EffectiveStatusSettings extends StatusLineSettings {
@@ -45,9 +46,11 @@ export function effectiveStatusSettings(settings: StatusLineSettings): Effective
 	const preset = STATUS_LINE_PRESETS[settings.preset ?? "default"] ?? STATUS_LINE_PRESETS.default;
 	const custom = settings.preset === "custom";
 	const options: Record<string, Record<string, unknown>> = {};
-	for (const source of [preset.segmentOptions, settings.segmentOptions] as Record<string, object>[]) {
-		for (const id in source) options[id] = { ...options[id], ...source[id] };
-	}
+	each([preset.segmentOptions, settings.segmentOptions] as Record<string, object>[], source => {
+		each(forInKeys(source), id => {
+			options[id] = { ...options[id], ...source[id] };
+		});
+	});
 	return {
 		...settings,
 		leftSegments: custom ? (settings.leftSegments ?? preset.leftSegments) : preset.leftSegments,
@@ -215,10 +218,10 @@ function statusSeg(input: SegInput): SegView | null {
 	// The dot between statuses is dim natively too, apart from the accent statuses (#15740).
 	const accent = nativeAccent(input, "accent");
 	const spans: TspSpan[] = [];
-	for (const status of statuses) {
+	each(statuses, status => {
 		if (spans.length > 0) spans.push(span(glyph(input, "sep.dot"), "dim"));
 		spans.push(span(sanitizeStatusText(status), accent));
-	}
+	});
 	return view(input, spans, [{ statuses, s: lookAccent(input, "accent") }]);
 }
 
@@ -660,15 +663,16 @@ function usageSeg(input: SegInput): SegView | null {
 	}
 	const spans: TspSpan[] = [];
 	const pieces: LookPiece[] = [{ icon: "time" }];
-	for (const group of groups) {
+	each(groups, group => {
 		if (spans.length > 0) {
 			spans.push(span(glyph(input, "sep.dot"), "dim"));
 			pieces.push({ icon: "sep.dot", space: "none" });
 		}
 		spans.push(...group);
-		for (const part of group)
+		each(group, part => {
 			pieces.push({ t: part.t, s: part.s === "accent" ? lookAccent(input, "accent") : part.s });
-	}
+		});
+	});
 	return view(input, spans, pieces, "time");
 }
 

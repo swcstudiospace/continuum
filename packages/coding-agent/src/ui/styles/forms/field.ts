@@ -31,6 +31,7 @@ import type {
 	TspSpan,
 	TspTextProps,
 } from "@oh-my-pi/pi-wire";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What a text child of a field is. */
 export type FieldSlot =
@@ -203,28 +204,28 @@ function paintField(node: UiNode, cx: PaintContext): Block {
 	const rows: string[] = [];
 	if (term.leadingSpace) rows.push("");
 	const groups: string[][] = [[], [], []];
-	for (const child of children.slice(0, at)) {
+	each(children.slice(0, at), child => {
 		const slot = slotOf(child, true);
 		groups[HEAD_GROUP[slot] ?? 1]!.push(...slotRows(theme, slot, child, cx.width));
-	}
+	});
 	let first = true;
-	for (const group of groups) {
-		if (group.length === 0) continue;
+	each(groups, group => {
+		if (group.length === 0) return;
 		if (!first) rows.push("");
 		rows.push(...group);
 		first = false;
-	}
+	});
 	if (term.spaceBefore !== false) rows.push("");
 	const controlAt = rows.length;
 	rows.push(...controlRows(theme, children[at]!, cx));
 	const controlEnd = rows.length;
 	if (term.spaceAfter !== false) rows.push("");
-	for (const child of children.slice(at + 1)) {
+	each(children.slice(at + 1), child => {
 		const slot = slotOf(child, false);
 		const shown = slotRows(theme, slot, child, cx.width);
 		if (slot === "footer" && shown.length > 0) rows.push("");
 		rows.push(...shown);
-	}
+	});
 	const hits: Hit[] = [{ row: controlAt, col: 0, width: cx.width, height: Math.max(1, controlEnd - controlAt), node }];
 	return { rows: rows.map(row => (visibleWidth(row) > cx.width ? truncate(row, cx.width, "") : row)), hits };
 }
@@ -244,11 +245,13 @@ defineRoleWidget("col", "omp.form.field", {
 defineRolePainter("col", "omp.form", (node, cx): Block => {
 	const rows: string[] = [];
 	const hits: Hit[] = [];
-	for (const child of node.children()) {
+	each(node.children(), child => {
 		const block = cx.paint(child, cx.width);
-		for (const hit of block.hits ?? []) hits.push({ ...hit, row: hit.row + rows.length });
+		each(block.hits ?? [], hit => {
+			hits.push({ ...hit, row: hit.row + rows.length });
+		});
 		rows.push(...block.rows);
-	}
+	});
 	return { rows, hits };
 });
 

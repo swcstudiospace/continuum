@@ -21,6 +21,7 @@ import { pickerAge, pickerDate } from "./format";
 import { PICKER_KEY, pickerAction } from "./select-sheet";
 import { matchesAppInterrupt, selectKeyId } from "../../../config/keybindings/matchers";
 import { cancelKbd, confirmKbd } from "../../keys/hints";
+import { each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A past prompt the search shows. */
 export interface HistorySearchEntry {
@@ -134,7 +135,9 @@ export function HistorySearch(props: HistorySearchProps): JSXNode {
 	const show = (query: string, found: readonly HistorySearchEntry[]): void => {
 		const rows = found.map(resultRow);
 		const prompts: Record<string, string> = {};
-		for (const row of rows) prompts[row.key] = row.line;
+		each(rows, row => {
+			prompts[row.key] = row.line;
+		});
 		batch(() => {
 			results.set({ query, tokens: queryTokens(query), rows, prompts });
 			selected.set(rows[0]?.key ?? null);
@@ -152,17 +155,19 @@ export function HistorySearch(props: HistorySearchProps): JSXNode {
 		search.cancel = undefined;
 		const steps = (search.steps ??= props.source.searchSteps(search.query, RESULT_LIMIT));
 		const deadline = performance.now() + SLICE_MS;
-		for (;;) {
-			const step = steps.next();
-			if (step.done) {
-				if (running === search) running = undefined;
-				show(search.query, step.value);
-				return;
-			}
-			if (schedule && performance.now() >= deadline) {
-				search.cancel = schedule(() => advance(search, schedule), 0);
-				return;
-			}
+		{
+			return unfold(() => {
+				const step = steps.next();
+				if (step.done) {
+					if (running === search) running = undefined;
+					show(search.query, step.value);
+					return returning(undefined);
+				}
+				if (schedule && performance.now() >= deadline) {
+					search.cancel = schedule(() => advance(search, schedule), 0);
+					return returning(undefined);
+				}
+			}).value;
 		}
 	};
 	/** Finishes the search under way, so a pick sees the current query's results. */

@@ -29,6 +29,7 @@ import {
 	segmentSummary,
 	statusCounts,
 } from "../../../apps/autoresearch/model";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal facts of the widget and sheet nodes. */
 export type AutoresearchTerm = {
@@ -144,10 +145,18 @@ interface Cell {
 function fitColumns(columns: readonly Column[], width: number): number[] {
 	const widths = columns.map(column => column.width);
 	let overflow = widths.reduce((sum, w) => sum + w, 0) - width;
-	for (let i = widths.length - 1; i >= 0 && overflow > 0; i--) {
-		const shrink = Math.min(overflow, widths[i]! - Math.min(widths[i]!, columns[i]!.min));
-		widths[i]! -= shrink;
-		overflow -= shrink;
+	{
+		let i = widths.length - 1;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i >= 0 && overflow > 0)) return BREAK;
+			const shrink = Math.min(overflow, widths[i]! - Math.min(widths[i]!, columns[i]!.min));
+			widths[i]! -= shrink;
+			overflow -= shrink;
+
+			i--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return widths;
 }
@@ -258,7 +267,9 @@ export function dashboardLines(
 	if (visible.length < current.length) {
 		lines.push(theme.fg("dim", `... ${current.length - visible.length} earlier runs hidden ...`));
 	}
-	for (const result of visible) lines.push(resultRow(theme, runtime, result, baselineSecondary, widths, width));
+	each(visible, result => {
+		lines.push(resultRow(theme, runtime, result, baselineSecondary, widths, width));
+	});
 	return lines;
 }
 
@@ -301,7 +312,9 @@ function widgetPainter(node: { props(): unknown }, cx: PaintContext): Block {
 	return { rows: lines.flatMap(line => (line === "" ? [""] : wrap(line, cx.width))) };
 }
 
-for (const kind of ["row", "card", "text"] as const) defineRolePainter(kind, "omp.widget.autoresearch", widgetPainter);
+each(["row", "card", "text"] as const, kind => {
+	defineRolePainter(kind, "omp.widget.autoresearch", widgetPainter);
+});
 
 // ─── Sheet ──────────────────────────────────────────────────────────────────
 
@@ -341,10 +354,33 @@ defineRolePainter("col", "omp.app.autoresearch", (node, cx): Block => {
 	const rows = [expandedHeader(runtime, width, theme)];
 	if (body.length > height) {
 		const bar = scrollbar(theme, height, body.length, offset);
-		for (let i = 0; i < height; i++)
-			rows.push(`${padTo(truncate(body[offset + i]!, width - 1), width - 1)}${bar[i]}`);
+		{
+			let cursor = 0;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < height)) return BREAK;
+				rows.push(`${padTo(truncate(body[offset + i]!, width - 1), width - 1)}${bar[i]}`);
+				if (budget2 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
+		}
 	} else {
-		for (let i = 0; i < height; i++) rows.push(truncate(body[i] ?? "", width));
+		{
+			let cursor2 = 0;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < height)) return BREAK;
+				rows.push(truncate(body[i] ?? "", width));
+				if (budget3 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
+		}
 	}
 	const hints = keyLabels(theme, ["up", "down"]);
 	const keys = ["pageUp", "pageDown", "g", "shift+g", "escape"].map(key => keyLabel(theme, key)).join(" ");

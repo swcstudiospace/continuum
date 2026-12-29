@@ -20,6 +20,7 @@ import { doc, type WireDefs } from "./dsl";
 import { eventDefs } from "./events";
 import { frameDefs } from "./frames";
 import { stateDefs } from "./state";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { RpcCommandSpec } from "./commands";
 
@@ -113,13 +114,13 @@ function markProperties(name: string, schema: Record<string, unknown>): Record<s
 	const properties = schema.properties as Record<string, Record<string, unknown>> | undefined;
 	if (!properties) return schema;
 	let marked: Record<string, Record<string, unknown>> | undefined;
-	for (const marker in PROPERTY_MARKERS) {
-		for (const key of PROPERTY_MARKERS[marker][name] ?? []) {
+	each(forInKeys(PROPERTY_MARKERS), marker => {
+		each(PROPERTY_MARKERS[marker][name] ?? [], key => {
 			if (!(key in properties)) throw new Error(`${marker} names unknown property ${name}.${key}`);
 			marked ??= { ...properties };
 			marked[key] = { ...marked[key], [marker]: true };
-		}
-	}
+		});
+	});
 	return marked ? { ...schema, properties: marked } : schema;
 }
 
@@ -183,12 +184,14 @@ export function buildRpcWireBundle(): RpcWireBundle {
 		}
 		$defs[name] = schema;
 	};
-	for (const name in defs) {
+	each(forInKeys(defs), name => {
 		const { $defs: nested, ...root } = exported[name].toJsonSchema();
 		record(name, root);
 		const nestedDefs = (nested ?? {}) as Record<string, Record<string, unknown>>;
-		for (const nestedName in nestedDefs) record(nestedName, nestedDefs[nestedName]);
-	}
+		each(forInKeys(nestedDefs), nestedName => {
+			record(nestedName, nestedDefs[nestedName]);
+		});
+	});
 	// Emit definitions in authoring order so generated output reads like the source.
 	const ordered = Object.fromEntries(
 		Object.keys(defs).map(name => {

@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { MoveDirectorySource, MoveDirectoryEntry } from "./view-model/overlays/move-overlay";
+import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** TTL for the directory listing cache (ms). */
 const DIR_CACHE_TTL = 500;
@@ -63,13 +64,13 @@ export function resolveExistingDirectory(input: string, cwd: string): string | n
 function listChildDirectories(dirPath: string, max: number, includeHidden = false): MoveDirectoryEntry[] {
 	const results: MoveDirectoryEntry[] = [];
 	const entries = readDirCached(dirPath);
-	for (const entry of entries) {
-		if (results.length >= max) break;
+	first(entries, entry => {
+		if (results.length >= max) return BREAK;
 		const { name } = entry;
-		if (!includeHidden && name.startsWith(".")) continue;
-		if (!entryIsDirectory(dirPath, entry)) continue;
+		if (!includeHidden && name.startsWith(".")) return;
+		if (!entryIsDirectory(dirPath, entry)) return;
 		results.push({ value: path.join(dirPath, name), label: `${name}/` });
-	}
+	});
 	results.sort((a, b) => a.label.localeCompare(b.label));
 	return results;
 }
@@ -101,14 +102,14 @@ function searchDirectories(prefix: string, cwd: string, max: number): MoveDirect
 	const lower = query.toLowerCase();
 	const results: MoveDirectoryEntry[] = [];
 	const entries = readDirCached(baseDir);
-	for (const entry of entries) {
-		if (results.length >= max) break;
+	first(entries, entry => {
+		if (results.length >= max) return BREAK;
 		const { name } = entry;
-		if (!includeHidden && name.startsWith(".")) continue;
-		if (query && !name.toLowerCase().includes(lower)) continue;
-		if (!entryIsDirectory(baseDir, entry)) continue;
+		if (!includeHidden && name.startsWith(".")) return;
+		if (query && !name.toLowerCase().includes(lower)) return;
+		if (!entryIsDirectory(baseDir, entry)) return;
 		results.push({ value: path.join(baseDir, name), label: `${name}/` });
-	}
+	});
 	return results;
 }
 

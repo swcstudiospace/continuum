@@ -65,7 +65,7 @@ import { agentMesh } from "../../irc/mesh";
 import { disposeLocalMcpHost } from "../../mcp/host/local";
 import type { MCPManager } from "../../mcp/manager";
 import { reconnectMcpManagerServer } from "../../mcp/oauth-reauth";
-import type { RestoredQueuedMessage } from "../../session/agent-session-types";
+import type { ResetSessionContextResult, RestoredQueuedMessage } from "../../session/agent-session-types";
 import { CACHE_WARMING_MODES } from "../../session/cache-warmer";
 import { saveLocalHandoff } from "../../session/compaction/local-handoff";
 import { cfgExtendedContext } from "../../session/context-settings";
@@ -149,6 +149,16 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import type { ExtensionTheme } from "../../extensibility/extensions/render-types";
 import { extensionTheme } from "../../ui/extensions/render-output";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const INVALID_TEXT_CURSOR_ERROR = "cursor must be an integer UTF-16 offset within text";
 
@@ -171,7 +181,14 @@ function wordQueryAt(text: string, cursor: number): WordCompletionQuery | undefi
 	const lines = text.split("\n");
 	let cursorLine = 0;
 	let lineStart = 0;
-	while (lineStart + lines[cursorLine]!.length < cursor) lineStart += lines[cursorLine++]!.length + 1;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(lineStart + lines[cursorLine]!.length < cursor)) return BREAK;
+			lineStart += lines[cursorLine++]!.length + 1;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return wordCompletionQuery(lines, cursorLine, cursor - lineStart);
 }
 
@@ -253,9 +270,9 @@ export class RpcPendingExtensionRequests extends Map<string, PendingExtensionReq
 		if (!this.#closedError) this.#closedError = new Error(message);
 		const requests = Array.from(this.values());
 		this.clear();
-		for (const request of requests) {
-			request.reject(this.#closedError);
-		}
+		each(requests, request => {
+			request.reject(this.#closedError!);
+		});
 	}
 }
 
@@ -703,9 +720,10 @@ export class RpcInputDispatcher {
 
 	/** Await every accepted serial command, including commands queued before EOF. */
 	async drain(): Promise<void> {
-		while (this.#tasks.size > 0) {
+		await unfoldAsync(async () => {
+			if (!(this.#tasks.size > 0)) return BREAK;
 			await Promise.allSettled(Array.from(this.#tasks));
-		}
+		});
 	}
 
 	async #dispatchSerialCommand(command: RpcCommand): Promise<void> {
@@ -763,9 +781,10 @@ export class RpcShutdownCoordinator {
 
 	/** Await every tracked task, including tasks tracked while draining. */
 	async drain(): Promise<void> {
-		while (this.#tasks.size > 0) {
+		await unfoldAsync(async () => {
+			if (!(this.#tasks.size > 0)) return BREAK;
 			await Promise.allSettled(Array.from(this.#tasks));
-		}
+		});
 	}
 
 	/**
@@ -841,13 +860,19 @@ export function fitAbortAndRestoreQueueResponse(
 	const fitted: RpcAbortAndRestoreQueueResult = { steering: [], followUp: [], ...flags, truncated: true };
 	// Exact: each entry adds its own JSON plus a comma after the first in its array.
 	let remaining = maxBytes - encodedBytes(response(fitted));
-	for (const queue of ["steering", "followUp"] as const) {
-		for (const entry of textOnly[queue]) {
-			const cost = encodedBytes(entry) + (fitted[queue].length > 0 ? 1 : 0);
-			if (cost > remaining) return response(fitted);
-			fitted[queue].push(entry);
-			remaining -= cost;
-		}
+	{
+		const walked1 = first(["steering", "followUp"] as const, (queue): Returned<RpcResponse> | undefined => {
+			{
+				const walked = first(textOnly[queue], (entry): Returned<RpcResponse> | undefined => {
+					const cost = encodedBytes(entry) + (fitted[queue].length > 0 ? 1 : 0);
+					if (cost > remaining) return returning(response(fitted));
+					fitted[queue].push(entry);
+					remaining -= cost;
+				});
+				if (walked) return walked;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return response(fitted);
 }
@@ -1245,14 +1270,28 @@ export function requestRpcSelect(
 	// oxlint-disable-next-line unicorn/no-new-array -- length preallocation
 	const labels = new Array<string>(options.length);
 	let optionDetails: RpcExtensionUISelectOptionDetail[] | undefined;
-	for (let index = 0; index < options.length; index++) {
-		const option = options[index]!;
-		labels[index] = getExtensionUISelectOptionLabel(option);
-		if (typeof option === "string") continue;
-		const description = option.description?.trim();
-		if (!description) continue;
-		optionDetails ??= Array.from({ length: options.length }, () => ({}));
-		optionDetails[index] = { description };
+	{
+		let index = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(index < options.length)) return BREAK;
+			const option = options[index]!;
+			labels[index] = getExtensionUISelectOptionLabel(option);
+			if (typeof option === "string") {
+				index++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			const description = option.description?.trim();
+			if (!description) {
+				index++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			optionDetails ??= Array.from({ length: options.length }, () => ({}));
+			optionDetails[index] = { description };
+
+			index++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 
 	return requestRpcDialog(
@@ -1330,7 +1369,7 @@ function parseAskDialogResponse(
 				throw new Error(`Ask dialog answer ${JSON.stringify(question.id)} must carry a selectedOptions array`);
 			}
 			const selected: string[] = [];
-			for (const label of selectedOptions) {
+			each(selectedOptions, label => {
 				if (typeof label !== "string" || !labels.includes(label)) {
 					throw new Error(
 						`Ask dialog answer ${JSON.stringify(question.id)} selected unknown option ${JSON.stringify(label)}`,
@@ -1342,7 +1381,7 @@ function parseAskDialogResponse(
 					);
 				}
 				selected.push(label);
-			}
+			});
 			if (customInput !== undefined && typeof customInput !== "string") {
 				throw new Error(`Ask dialog answer ${JSON.stringify(question.id)} customInput must be a string`);
 			}
@@ -1408,7 +1447,7 @@ function parseFormChoice(field: ChoiceField, value: unknown): HtmlFormValue | un
 	// Map each entry to an option index, keeping at most one unmatched entry as the "Other" text.
 	const checked = new Set<number>();
 	let other: string | undefined;
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (typeof entry !== "string") throw new Error(`Form field ${label} must carry ${shape}`);
 		// Prefer an enabled option, so a disabled duplicate of the same value earlier in the group cannot shadow it.
 		const enabled = field.options.findIndex(option => !option.disabled && option.value === entry);
@@ -1423,7 +1462,7 @@ function parseFormChoice(field: ChoiceField, value: unknown): HtmlFormValue | un
 		} else {
 			throw new Error(`Form field ${label} carries unexpected value ${JSON.stringify(entry)}`);
 		}
-	}
+	});
 	return choiceValue(field, checked, other);
 }
 
@@ -1481,9 +1520,9 @@ function parseFormDialogResponse(
 		...form.hidden.map(([name]) => name),
 		...form.cards.map(card => card.name),
 	]);
-	for (const name of Object.keys(submitted)) {
+	each(Object.keys(submitted), name => {
 		if (!names.has(name)) throw new Error(`Form dialog data carries unknown field ${JSON.stringify(name)}`);
-	}
+	});
 
 	// One entry answers every field of its name, as in HTML form data. Each field that can carry the entry takes it;
 	// a same-name field of another shape (a radio group beside a checkbox group, a group without "Other" beside a
@@ -1493,7 +1532,7 @@ function parseFormDialogResponse(
 	const data: HtmlFormData = Object.assign(Object.create(null), Object.fromEntries(form.hidden));
 	const hidden = new Map(form.hidden);
 	const byName = Map.groupBy(named, field => field.name!);
-	for (const [name, fields] of byName) {
+	each(byName, ([name, fields]) => {
 		const entry = Object.hasOwn(submitted, name) ? submitted[name] : undefined;
 		const hiddenValue = hidden.get(name);
 		let mismatch: unknown;
@@ -1513,17 +1552,17 @@ function parseFormDialogResponse(
 			}
 		});
 		if (!values.some(({ carried }) => carried)) throw mismatch;
-		for (const { value, carried } of values) {
+		each(values, ({ value, carried }) => {
 			if (carried && value !== undefined) data[name] = value;
-		}
-	}
+		});
+	});
 	// A card answers `true` (swiped right) or `false` (left); a skipped card is left out.
-	for (const { name } of form.cards) {
-		if (!name || !Object.hasOwn(submitted, name)) continue;
+	each(form.cards, ({ name }) => {
+		if (!name || !Object.hasOwn(submitted, name)) return;
 		const value = submitted[name];
 		if (typeof value !== "boolean") throw new Error(`Form card ${JSON.stringify(name)} must carry true or false`);
 		data[name] = value;
-	}
+	});
 	return { data };
 }
 
@@ -2513,7 +2552,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	// and can persist credentials after the client asked to abort.
 	const builtinCommandAborts = new Set<AbortController>();
 	const abortBuiltinCommands = (reason: string): void => {
-		for (const controller of builtinCommandAborts) controller.abort(reason);
+		each(builtinCommandAborts, controller => {
+			controller.abort(reason);
+		});
 		builtinCommandAborts.clear();
 	};
 
@@ -2651,14 +2692,16 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			}
 
 			case "clear_context": {
-				if (session.isCompacting) {
-					session.abortCompaction();
-					while (session.isCompacting) await Bun.sleep(10);
-				}
 				const clear = Promise.withResolvers<void>();
-				clearingContext = clear.promise;
+				// Claims the gate and resets in the turn that sees compaction end.
+				const resetWhenIdle = (): Promise<ResetSessionContextResult | undefined> => {
+					if (session.isCompacting) return Bun.sleep(10).then(resetWhenIdle);
+					clearingContext = clear.promise;
+					return session.resetSessionContext();
+				};
+				if (session.isCompacting) session.abortCompaction();
 				try {
-					const result = await session.resetSessionContext();
+					const result = await resetWhenIdle();
 					if (!result) {
 						return error(id, "clear_context", new SessionBusyError("clear the context").message, "session_busy");
 					}
@@ -3562,7 +3605,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	// the reader and killing the whole process (issue #5194).
 	const held = heldFrames;
 	heldFrames = undefined;
-	for (const parsed of held) inputDispatcher.dispatch(parsed);
+	each(held, parsed => {
+		inputDispatcher.dispatch(parsed);
+	});
 	await inputRead;
 
 	// stdin closed — RPC client is gone. Fail pending side-channel requests

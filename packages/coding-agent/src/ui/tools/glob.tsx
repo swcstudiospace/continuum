@@ -15,6 +15,7 @@ import { shortenPath, splitTopLevelDelimitedPath, toPathList } from "../../utils
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
 import { countText, FileChip, FileRow, inlineErrorView, spansText, StatsFoot } from "./search-common";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The args glob shows. */
 export interface GlobArgs {
@@ -110,27 +111,35 @@ function globSpans(glob: string): TspSpan[] {
 	let braceDepth = 0;
 	// Once a `[` finds no `]` after it, no later `[` can: they are all literal.
 	let classesClose = true;
-	for (let i = 0; i < glob.length; i++) {
-		const ch = glob[i];
-		if (ch === "*" || ch === "?") {
-			operator(i, i + 1);
-		} else if (ch === "{") {
-			braceDepth++;
-			operator(i, i + 1);
-		} else if ((ch === "," || ch === "}") && braceDepth > 0) {
-			if (ch === "}") braceDepth--;
-			operator(i, i + 1);
-		} else if (ch === "[" && classesClose) {
-			const close = classClose(glob, i);
-			if (close === -1) {
-				classesClose = false;
-			} else {
-				const negated = glob[i + 1] === "!" || glob[i + 1] === "^";
-				operator(i, negated ? i + 2 : i + 1);
-				operator(close, close + 1);
-				i = close;
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < glob.length)) return BREAK;
+			const ch = glob[i];
+			if (ch === "*" || ch === "?") {
+				operator(i, i + 1);
+			} else if (ch === "{") {
+				braceDepth++;
+				operator(i, i + 1);
+			} else if ((ch === "," || ch === "}") && braceDepth > 0) {
+				if (ch === "}") braceDepth--;
+				operator(i, i + 1);
+			} else if (ch === "[" && classesClose) {
+				const close = classClose(glob, i);
+				if (close === -1) {
+					classesClose = false;
+				} else {
+					const negated = glob[i + 1] === "!" || glob[i + 1] === "^";
+					operator(i, negated ? i + 2 : i + 1);
+					operator(close, close + 1);
+					i = close;
+				}
 			}
-		}
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (plainFrom < glob.length) spans.push({ t: glob.slice(plainFrom) });
 	return spans;
@@ -162,9 +171,20 @@ function scopeText(args: GlobArgs | undefined): TspText {
 
 	const entries = toPathList(searched).flatMap(listEntries);
 	const spans: TspSpan[] = [];
-	for (let i = 0; i < entries.length; i++) {
-		if (i > 0) spans.push({ t: ";" });
-		spans.push(...globSpans(shortenPath(entries[i]!)));
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < entries.length)) return BREAK;
+			if (i > 0) spans.push({ t: ";" });
+			spans.push(...globSpans(shortenPath(entries[i]!)));
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return spansText(spans);
 }

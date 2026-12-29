@@ -1,5 +1,6 @@
 import { parseStreamingJson, parseStreamingJsonThrottled, STREAMING_JSON_PARSE_MIN_GROWTH } from "@oh-my-pi/pi-utils";
 import { nextStep, STREAMING_REVEAL_FRAME_MS } from "./streaming-reveal";
+import { type Break, BREAK, each, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What the reveal pushes frames into (a pending tool's handle). */
 type ToolArgsRevealComponent = {
@@ -91,31 +92,44 @@ class StreamingJsonStringExtractor {
 		}
 		this.#source = prefix;
 		this.#changed = false;
-		while (this.#offset < prefix.length) {
-			const ch = prefix[this.#offset]!;
-			if (this.#state === "target" && !this.#escaped && !this.#unicode && isStreamedTextChar(ch)) {
-				// Fast run: copy straight text until the next JSON escape,
-				// closing quote, or control byte in one slice instead of one
-				// state-machine step + concat per character.
-				let end = this.#offset + 1;
-				while (end < prefix.length && isStreamedTextChar(prefix[end]!)) end++;
-				this.#appendTarget(prefix.slice(this.#offset, end));
-				this.#offset = end;
-				continue;
-			}
-			switch (this.#state) {
-				case "scan":
-					this.#scan(ch);
-					break;
-				case "candidate":
-				case "target":
-					this.#readString(ch);
-					break;
-				case "afterCandidate":
-				case "beforeValue":
-					this.#afterKeyToken(ch);
-					break;
-			}
+		{
+			const spin2 = (budget: number): Break | undefined => {
+				if (!(this.#offset < prefix.length)) return BREAK;
+				const ch = prefix[this.#offset]!;
+				if (this.#state === "target" && !this.#escaped && !this.#unicode && isStreamedTextChar(ch)) {
+					// Fast run: copy straight text until the next JSON escape,
+					// closing quote, or control byte in one slice instead of one
+					// state-machine step + concat per character.
+					let end = this.#offset + 1;
+					{
+						const spin = (budget2: number): Break | undefined => {
+							if (!(end < prefix.length && isStreamedTextChar(prefix[end]!))) return BREAK;
+							end++;
+							return budget2 === 0 ? undefined : spin(budget2 - 1);
+						};
+						unfold(() => spin(64));
+					}
+					this.#appendTarget(prefix.slice(this.#offset, end));
+					this.#offset = end;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+				switch (this.#state) {
+					case "scan":
+						this.#scan(ch);
+						break;
+					case "candidate":
+					case "target":
+						this.#readString(ch);
+						break;
+					case "afterCandidate":
+					case "beforeValue":
+						this.#afterKeyToken(ch);
+						break;
+				}
+
+				return budget === 0 ? undefined : spin2(budget - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		this.#flushChunks();
 		return { values: { ...this.#values }, changed: this.#changed };
@@ -211,12 +225,12 @@ class StreamingJsonStringExtractor {
 
 	/** Join pending chunks into `#values` once per update, not per character. */
 	#flushChunks(): void {
-		for (const key in this.#chunks) {
+		each(forInKeys(this.#chunks), key => {
 			const list = this.#chunks[key]!;
-			if (list.length === 0) continue;
+			if (list.length === 0) return;
 			this.#values[key] = `${this.#values[key] ?? ""}${list.join("")}`;
 			list.length = 0;
-		}
+		});
 	}
 }
 
@@ -424,11 +438,11 @@ export class ToolArgsRevealController {
 	 *  message_end (abort/error mid-stream) so sealed components freeze showing
 	 *  everything that arrived rather than a mid-reveal prefix. */
 	flushAll(): void {
-		for (const [id, entry] of this.#entries) {
+		each(this.#entries, ([id, entry]) => {
 			if (entry.component && entry.revealed < entry.target.length) {
 				entry.component.updateArgs(displayArgsForPrefix(entry, entry.target, true).args, id);
 			}
-		}
+		});
 		this.stop();
 	}
 
@@ -439,12 +453,15 @@ export class ToolArgsRevealController {
 	}
 
 	#syncTimer(): void {
-		for (const entry of this.#entries.values()) {
-			if (entry.revealed < entry.target.length) {
-				this.#timer ??= setInterval(() => this.#tick(), STREAMING_REVEAL_FRAME_MS);
-				this.#timer.unref?.();
-				return;
-			}
+		{
+			const walked = first(this.#entries.values(), entry => {
+				if (entry.revealed < entry.target.length) {
+					this.#timer ??= setInterval(() => this.#tick(), STREAMING_REVEAL_FRAME_MS);
+					this.#timer.unref?.();
+					return returning(undefined);
+				}
+			});
+			if (walked) return walked.value;
 		}
 		this.#stopTimer();
 	}
@@ -456,14 +473,14 @@ export class ToolArgsRevealController {
 
 	#tick(): void {
 		let advanced = false;
-		for (const [id, entry] of this.#entries) {
+		each(this.#entries, ([id, entry]) => {
 			const backlog = entry.target.length - entry.revealed;
-			if (backlog <= 0 || !entry.component) continue;
+			if (backlog <= 0 || !entry.component) return;
 			entry.revealed = clampSliceEnd(entry.target, entry.revealed + nextStep(backlog));
 			const display = displayArgsForPrefix(entry, entry.target.slice(0, entry.revealed));
 			if (display.changed) entry.component.updateArgs(display.args, id);
 			advanced = true;
-		}
+		});
 		// Every entry caught up (or unbound); setTarget restarts on growth.
 		if (!advanced) this.#stopTimer();
 	}
