@@ -135,6 +135,7 @@ rust_library(
     proc_macro_deps = all_crate_deps(proc_macro = True),
     version = "0.2.0",
     deps = all_crate_deps(normal = True) + [
+        "//crates/continuum",
         "//crates/ast",
         "//crates/xfs",
         "//crates/iso",

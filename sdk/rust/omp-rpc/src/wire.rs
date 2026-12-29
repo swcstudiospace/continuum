@@ -36,9 +36,9 @@ fn take<T: DeserializeOwned>(map: &mut Map<String, Value>, key: &str) -> Option<
 fn serialize_tagged<T: Serialize, S: Serializer>(member: &T, tags: &[(&str, &str)], serializer: S) -> Result<S::Ok, S::Error> {
 	let mut value = serde_json::to_value(member).map_err(serde::ser::Error::custom)?;
 	if let Value::Object(map) = &mut value {
-		for (key, tag) in tags {
+		IntoIterator::into_iter(tags).for_each(|(key, tag)| {
 			map.insert((*key).to_owned(), Value::String((*tag).to_owned()));
-		}
+		});
 	}
 	value.serialize(serializer)
 }
@@ -154,14 +154,15 @@ impl Serialize for TextContent {
 		if let Some(value) = &self.text_signature {
 			map.serialize_entry("textSignature", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"text" if self.text.is_some() => continue,
-				"textSignature" if self.text_signature.is_some() => continue,
+				"text" if self.text.is_some() => return Ok(()),
+				"textSignature" if self.text_signature.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -206,16 +207,17 @@ impl Serialize for ThinkingContent {
 		if let Some(value) = &self.narration {
 			map.serialize_entry("narration", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"thinking" if self.thinking.is_some() => continue,
-				"thinkingSignature" if self.thinking_signature.is_some() => continue,
-				"itemId" if self.item_id.is_some() => continue,
-				"narration" if self.narration.is_some() => continue,
+				"thinking" if self.thinking.is_some() => return Ok(()),
+				"thinkingSignature" if self.thinking_signature.is_some() => return Ok(()),
+				"itemId" if self.item_id.is_some() => return Ok(()),
+				"narration" if self.narration.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -249,13 +251,14 @@ impl Serialize for RedactedThinkingContent {
 		if let Some(value) = &self.data {
 			map.serialize_entry("data", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"data" if self.data.is_some() => continue,
+				"data" if self.data.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -308,18 +311,19 @@ impl Serialize for ImageContent {
 		if let Some(value) = &self.provider_file {
 			map.serialize_entry("providerFile", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"type" if self.r#type.is_some() => continue,
-				"data" if self.data.is_some() => continue,
-				"mimeType" if self.mime_type.is_some() => continue,
-				"detail" if self.detail.is_some() => continue,
-				"url" if self.url.is_some() => continue,
-				"providerFile" if self.provider_file.is_some() => continue,
+				"type" if self.r#type.is_some() => return Ok(()),
+				"data" if self.data.is_some() => return Ok(()),
+				"mimeType" if self.mime_type.is_some() => return Ok(()),
+				"detail" if self.detail.is_some() => return Ok(()),
+				"url" if self.url.is_some() => return Ok(()),
+				"providerFile" if self.provider_file.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -381,19 +385,20 @@ impl Serialize for AudioContent {
 		if let Some(value) = &self.source_path {
 			map.serialize_entry("sourcePath", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"type" if self.r#type.is_some() => continue,
-				"data" if self.data.is_some() => continue,
-				"mimeType" if self.mime_type.is_some() => continue,
-				"format" if self.format.is_some() => continue,
-				"sampleRate" if self.sample_rate.is_some() => continue,
-				"durationSeconds" if self.duration_seconds.is_some() => continue,
-				"sourcePath" if self.source_path.is_some() => continue,
+				"type" if self.r#type.is_some() => return Ok(()),
+				"data" if self.data.is_some() => return Ok(()),
+				"mimeType" if self.mime_type.is_some() => return Ok(()),
+				"format" if self.format.is_some() => return Ok(()),
+				"sampleRate" if self.sample_rate.is_some() => return Ok(()),
+				"durationSeconds" if self.duration_seconds.is_some() => return Ok(()),
+				"sourcePath" if self.source_path.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -462,21 +467,22 @@ impl Serialize for ToolCall {
 		if let Some(value) = &self.provider_metadata {
 			map.serialize_entry("providerMetadata", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"type" if self.r#type.is_some() => continue,
-				"id" if self.id.is_some() => continue,
-				"name" if self.name.is_some() => continue,
-				"arguments" if self.arguments.is_some() => continue,
-				"thoughtSignature" if self.thought_signature.is_some() => continue,
-				"intent" if self.intent.is_some() => continue,
-				"rawBlock" if self.raw_block.is_some() => continue,
-				"customWireName" if self.custom_wire_name.is_some() => continue,
-				"providerMetadata" if self.provider_metadata.is_some() => continue,
+				"type" if self.r#type.is_some() => return Ok(()),
+				"id" if self.id.is_some() => return Ok(()),
+				"name" if self.name.is_some() => return Ok(()),
+				"arguments" if self.arguments.is_some() => return Ok(()),
+				"thoughtSignature" if self.thought_signature.is_some() => return Ok(()),
+				"intent" if self.intent.is_some() => return Ok(()),
+				"rawBlock" if self.raw_block.is_some() => return Ok(()),
+				"customWireName" if self.custom_wire_name.is_some() => return Ok(()),
+				"providerMetadata" if self.provider_metadata.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -520,14 +526,15 @@ impl Serialize for FallbackContent {
 		if let Some(value) = &self.to {
 			map.serialize_entry("to", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"from" if self.from.is_some() => continue,
-				"to" if self.to.is_some() => continue,
+				"from" if self.from.is_some() => return Ok(()),
+				"to" if self.to.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -559,13 +566,14 @@ impl Serialize for AnthropicServerToolContent {
 		if let Some(value) = &self.block {
 			map.serialize_entry("block", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"block" if self.block.is_some() => continue,
+				"block" if self.block.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -714,17 +722,18 @@ impl Serialize for UsageCost {
 		if let Some(value) = &self.total {
 			map.serialize_entry("total", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"input" if self.input.is_some() => continue,
-				"output" if self.output.is_some() => continue,
-				"cacheRead" if self.cache_read.is_some() => continue,
-				"cacheWrite" if self.cache_write.is_some() => continue,
-				"total" if self.total.is_some() => continue,
+				"input" if self.input.is_some() => return Ok(()),
+				"output" if self.output.is_some() => return Ok(()),
+				"cacheRead" if self.cache_read.is_some() => return Ok(()),
+				"cacheWrite" if self.cache_write.is_some() => return Ok(()),
+				"total" if self.total.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -826,29 +835,30 @@ impl Serialize for Usage {
 		if let Some(value) = &self.tokens_missing {
 			map.serialize_entry("tokensMissing", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"input" if self.input.is_some() => continue,
-				"output" if self.output.is_some() => continue,
-				"cacheRead" if self.cache_read.is_some() => continue,
-				"cacheWrite" if self.cache_write.is_some() => continue,
-				"totalTokens" if self.total_tokens.is_some() => continue,
-				"cost" if self.cost.is_some() => continue,
-				"contextTokens" if self.context_tokens.is_some() => continue,
-				"premiumRequests" if self.premium_requests.is_some() => continue,
-				"reasoningTokens" if self.reasoning_tokens.is_some() => continue,
-				"orchestration" if self.orchestration.is_some() => continue,
-				"cttl" if self.cttl.is_some() => continue,
-				"server" if self.server.is_some() => continue,
-				"credits" if self.credits.is_some() => continue,
-				"aiu" if self.aiu.is_some() => continue,
-				"aiuMissing" if self.aiu_missing.is_some() => continue,
-				"cacheReadMissing" if self.cache_read_missing.is_some() => continue,
-				"tokensMissing" if self.tokens_missing.is_some() => continue,
+				"input" if self.input.is_some() => return Ok(()),
+				"output" if self.output.is_some() => return Ok(()),
+				"cacheRead" if self.cache_read.is_some() => return Ok(()),
+				"cacheWrite" if self.cache_write.is_some() => return Ok(()),
+				"totalTokens" if self.total_tokens.is_some() => return Ok(()),
+				"cost" if self.cost.is_some() => return Ok(()),
+				"contextTokens" if self.context_tokens.is_some() => return Ok(()),
+				"premiumRequests" if self.premium_requests.is_some() => return Ok(()),
+				"reasoningTokens" if self.reasoning_tokens.is_some() => return Ok(()),
+				"orchestration" if self.orchestration.is_some() => return Ok(()),
+				"cttl" if self.cttl.is_some() => return Ok(()),
+				"server" if self.server.is_some() => return Ok(()),
+				"credits" if self.credits.is_some() => return Ok(()),
+				"aiu" if self.aiu.is_some() => return Ok(()),
+				"aiuMissing" if self.aiu_missing.is_some() => return Ok(()),
+				"cacheReadMissing" if self.cache_read_missing.is_some() => return Ok(()),
+				"tokensMissing" if self.tokens_missing.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -902,14 +912,15 @@ impl Serialize for ParentIrc {
 		if let Some(value) = &self.body {
 			map.serialize_entry("body", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"from" if self.from.is_some() => continue,
-				"body" if self.body.is_some() => continue,
+				"from" if self.from.is_some() => return Ok(()),
+				"body" if self.body.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -973,21 +984,22 @@ impl Serialize for UserMessage {
 		if let Some(value) = &self.provider_payload {
 			map.serialize_entry("providerPayload", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"content" if self.content.is_some() => continue,
-				"timestamp" if self.timestamp.is_some() => continue,
-				"parentIrc" if self.parent_irc.is_some() => continue,
-				"synthetic" if self.synthetic.is_some() => continue,
-				"steering" if self.steering.is_some() => continue,
-				"liveSteered" if self.live_steered.is_some() => continue,
-				"historyRewriteAt" if self.history_rewrite_at.is_some() => continue,
-				"attribution" if self.attribution.is_some() => continue,
-				"providerPayload" if self.provider_payload.is_some() => continue,
+				"content" if self.content.is_some() => return Ok(()),
+				"timestamp" if self.timestamp.is_some() => return Ok(()),
+				"parentIrc" if self.parent_irc.is_some() => return Ok(()),
+				"synthetic" if self.synthetic.is_some() => return Ok(()),
+				"steering" if self.steering.is_some() => return Ok(()),
+				"liveSteered" if self.live_steered.is_some() => return Ok(()),
+				"historyRewriteAt" if self.history_rewrite_at.is_some() => return Ok(()),
+				"attribution" if self.attribution.is_some() => return Ok(()),
+				"providerPayload" if self.provider_payload.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1046,18 +1058,19 @@ impl Serialize for DeveloperMessage {
 		if let Some(value) = &self.provider_payload {
 			map.serialize_entry("providerPayload", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"content" if self.content.is_some() => continue,
-				"timestamp" if self.timestamp.is_some() => continue,
-				"attribution" if self.attribution.is_some() => continue,
-				"synthetic" if self.synthetic.is_some() => continue,
-				"userInitiated" if self.user_initiated.is_some() => continue,
-				"providerPayload" if self.provider_payload.is_some() => continue,
+				"content" if self.content.is_some() => return Ok(()),
+				"timestamp" if self.timestamp.is_some() => return Ok(()),
+				"attribution" if self.attribution.is_some() => return Ok(()),
+				"synthetic" if self.synthetic.is_some() => return Ok(()),
+				"userInitiated" if self.user_initiated.is_some() => return Ok(()),
+				"providerPayload" if self.provider_payload.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1161,30 +1174,31 @@ impl Serialize for AssistantMessage {
 		if let Some(value) = &self.completed_at {
 			map.serialize_entry("completedAt", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"role" if self.role.is_some() => continue,
-				"content" if self.content.is_some() => continue,
-				"api" if self.api.is_some() => continue,
-				"provider" if self.provider.is_some() => continue,
-				"model" if self.model.is_some() => continue,
-				"usage" if self.usage.is_some() => continue,
-				"stopReason" if self.stop_reason.is_some() => continue,
-				"timestamp" if self.timestamp.is_some() => continue,
-				"responseId" if self.response_id.is_some() => continue,
-				"upstreamProvider" if self.upstream_provider.is_some() => continue,
-				"upstreamModel" if self.upstream_model.is_some() => continue,
-				"errorMessage" if self.error_message.is_some() => continue,
-				"errorStatus" if self.error_status.is_some() => continue,
-				"errorId" if self.error_id.is_some() => continue,
-				"providerPayload" if self.provider_payload.is_some() => continue,
-				"duration" if self.duration.is_some() => continue,
-				"ttft" if self.ttft.is_some() => continue,
-				"completedAt" if self.completed_at.is_some() => continue,
+				"role" if self.role.is_some() => return Ok(()),
+				"content" if self.content.is_some() => return Ok(()),
+				"api" if self.api.is_some() => return Ok(()),
+				"provider" if self.provider.is_some() => return Ok(()),
+				"model" if self.model.is_some() => return Ok(()),
+				"usage" if self.usage.is_some() => return Ok(()),
+				"stopReason" if self.stop_reason.is_some() => return Ok(()),
+				"timestamp" if self.timestamp.is_some() => return Ok(()),
+				"responseId" if self.response_id.is_some() => return Ok(()),
+				"upstreamProvider" if self.upstream_provider.is_some() => return Ok(()),
+				"upstreamModel" if self.upstream_model.is_some() => return Ok(()),
+				"errorMessage" if self.error_message.is_some() => return Ok(()),
+				"errorStatus" if self.error_status.is_some() => return Ok(()),
+				"errorId" if self.error_id.is_some() => return Ok(()),
+				"providerPayload" if self.provider_payload.is_some() => return Ok(()),
+				"duration" if self.duration.is_some() => return Ok(()),
+				"ttft" if self.ttft.is_some() => return Ok(()),
+				"completedAt" if self.completed_at.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1272,23 +1286,24 @@ impl Serialize for ToolResultMessage {
 		if let Some(value) = &self.noop {
 			map.serialize_entry("noop", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"role" if self.role.is_some() => continue,
-				"toolCallId" if self.tool_call_id.is_some() => continue,
-				"toolName" if self.tool_name.is_some() => continue,
-				"content" if self.content.is_some() => continue,
-				"isError" if self.is_error.is_some() => continue,
-				"timestamp" if self.timestamp.is_some() => continue,
-				"details" if self.details.is_some() => continue,
-				"attribution" if self.attribution.is_some() => continue,
-				"prunedAt" if self.pruned_at.is_some() => continue,
-				"useless" if self.useless.is_some() => continue,
-				"noop" if self.noop.is_some() => continue,
+				"role" if self.role.is_some() => return Ok(()),
+				"toolCallId" if self.tool_call_id.is_some() => return Ok(()),
+				"toolName" if self.tool_name.is_some() => return Ok(()),
+				"content" if self.content.is_some() => return Ok(()),
+				"isError" if self.is_error.is_some() => return Ok(()),
+				"timestamp" if self.timestamp.is_some() => return Ok(()),
+				"details" if self.details.is_some() => return Ok(()),
+				"attribution" if self.attribution.is_some() => return Ok(()),
+				"prunedAt" if self.pruned_at.is_some() => return Ok(()),
+				"useless" if self.useless.is_some() => return Ok(()),
+				"noop" if self.noop.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1361,21 +1376,22 @@ impl Serialize for BashExecutionMessage {
 		if let Some(value) = &self.exclude_from_context {
 			map.serialize_entry("excludeFromContext", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"command" if self.command.is_some() => continue,
-				"output" if self.output.is_some() => continue,
-				"cancelled" if self.cancelled.is_some() => continue,
-				"truncated" if self.truncated.is_some() => continue,
-				"timestamp" if self.timestamp.is_some() => continue,
-				"exitCode" if self.exit_code.is_some() => continue,
-				"images" if self.images.is_some() => continue,
-				"meta" if self.meta.is_some() => continue,
-				"excludeFromContext" if self.exclude_from_context.is_some() => continue,
+				"command" if self.command.is_some() => return Ok(()),
+				"output" if self.output.is_some() => return Ok(()),
+				"cancelled" if self.cancelled.is_some() => return Ok(()),
+				"truncated" if self.truncated.is_some() => return Ok(()),
+				"timestamp" if self.timestamp.is_some() => return Ok(()),
+				"exitCode" if self.exit_code.is_some() => return Ok(()),
+				"images" if self.images.is_some() => return Ok(()),
+				"meta" if self.meta.is_some() => return Ok(()),
+				"excludeFromContext" if self.exclude_from_context.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1442,20 +1458,21 @@ impl Serialize for PythonExecutionMessage {
 		if let Some(value) = &self.exclude_from_context {
 			map.serialize_entry("excludeFromContext", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"code" if self.code.is_some() => continue,
-				"output" if self.output.is_some() => continue,
-				"cancelled" if self.cancelled.is_some() => continue,
-				"truncated" if self.truncated.is_some() => continue,
-				"timestamp" if self.timestamp.is_some() => continue,
-				"exitCode" if self.exit_code.is_some() => continue,
-				"meta" if self.meta.is_some() => continue,
-				"excludeFromContext" if self.exclude_from_context.is_some() => continue,
+				"code" if self.code.is_some() => return Ok(()),
+				"output" if self.output.is_some() => return Ok(()),
+				"cancelled" if self.cancelled.is_some() => return Ok(()),
+				"truncated" if self.truncated.is_some() => return Ok(()),
+				"timestamp" if self.timestamp.is_some() => return Ok(()),
+				"exitCode" if self.exit_code.is_some() => return Ok(()),
+				"meta" if self.meta.is_some() => return Ok(()),
+				"excludeFromContext" if self.exclude_from_context.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1521,20 +1538,21 @@ impl Serialize for CustomMessage {
 		if let Some(value) = &self.exclude_from_context {
 			map.serialize_entry("excludeFromContext", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"role" if self.role.is_some() => continue,
-				"customType" if self.custom_type.is_some() => continue,
-				"content" if self.content.is_some() => continue,
-				"display" if self.display.is_some() => continue,
-				"timestamp" if self.timestamp.is_some() => continue,
-				"details" if self.details.is_some() => continue,
-				"attribution" if self.attribution.is_some() => continue,
-				"excludeFromContext" if self.exclude_from_context.is_some() => continue,
+				"role" if self.role.is_some() => return Ok(()),
+				"customType" if self.custom_type.is_some() => return Ok(()),
+				"content" if self.content.is_some() => return Ok(()),
+				"display" if self.display.is_some() => return Ok(()),
+				"timestamp" if self.timestamp.is_some() => return Ok(()),
+				"details" if self.details.is_some() => return Ok(()),
+				"attribution" if self.attribution.is_some() => return Ok(()),
+				"excludeFromContext" if self.exclude_from_context.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1592,18 +1610,19 @@ impl Serialize for HookMessage {
 		if let Some(value) = &self.attribution {
 			map.serialize_entry("attribution", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"customType" if self.custom_type.is_some() => continue,
-				"content" if self.content.is_some() => continue,
-				"display" if self.display.is_some() => continue,
-				"timestamp" if self.timestamp.is_some() => continue,
-				"details" if self.details.is_some() => continue,
-				"attribution" if self.attribution.is_some() => continue,
+				"customType" if self.custom_type.is_some() => return Ok(()),
+				"content" if self.content.is_some() => return Ok(()),
+				"display" if self.display.is_some() => return Ok(()),
+				"timestamp" if self.timestamp.is_some() => return Ok(()),
+				"details" if self.details.is_some() => return Ok(()),
+				"attribution" if self.attribution.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1647,15 +1666,16 @@ impl Serialize for BranchSummaryMessage {
 		if let Some(value) = &self.timestamp {
 			map.serialize_entry("timestamp", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"summary" if self.summary.is_some() => continue,
-				"fromId" if self.from_id.is_some() => continue,
-				"timestamp" if self.timestamp.is_some() => continue,
+				"summary" if self.summary.is_some() => return Ok(()),
+				"fromId" if self.from_id.is_some() => return Ok(()),
+				"timestamp" if self.timestamp.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1712,19 +1732,20 @@ impl Serialize for CompactionSummaryMessage {
 		if let Some(value) = &self.provider_payload {
 			map.serialize_entry("providerPayload", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"summary" if self.summary.is_some() => continue,
-				"tokensBefore" if self.tokens_before.is_some() => continue,
-				"timestamp" if self.timestamp.is_some() => continue,
-				"shortSummary" if self.short_summary.is_some() => continue,
-				"tokensAfter" if self.tokens_after.is_some() => continue,
-				"method" if self.method.is_some() => continue,
-				"providerPayload" if self.provider_payload.is_some() => continue,
+				"summary" if self.summary.is_some() => return Ok(()),
+				"tokensBefore" if self.tokens_before.is_some() => return Ok(()),
+				"timestamp" if self.timestamp.is_some() => return Ok(()),
+				"shortSummary" if self.short_summary.is_some() => return Ok(()),
+				"tokensAfter" if self.tokens_after.is_some() => return Ok(()),
+				"method" if self.method.is_some() => return Ok(()),
+				"providerPayload" if self.provider_payload.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1781,18 +1802,19 @@ impl Serialize for FileMentionItem {
 		if let Some(value) = &self.image {
 			map.serialize_entry("image", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"path" if self.path.is_some() => continue,
-				"content" if self.content.is_some() => continue,
-				"lineCount" if self.line_count.is_some() => continue,
-				"byteSize" if self.byte_size.is_some() => continue,
-				"skippedReason" if self.skipped_reason.is_some() => continue,
-				"image" if self.image.is_some() => continue,
+				"path" if self.path.is_some() => return Ok(()),
+				"content" if self.content.is_some() => return Ok(()),
+				"lineCount" if self.line_count.is_some() => return Ok(()),
+				"byteSize" if self.byte_size.is_some() => return Ok(()),
+				"skippedReason" if self.skipped_reason.is_some() => return Ok(()),
+				"image" if self.image.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1832,14 +1854,15 @@ impl Serialize for FileMentionMessage {
 		if let Some(value) = &self.timestamp {
 			map.serialize_entry("timestamp", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"files" if self.files.is_some() => continue,
-				"timestamp" if self.timestamp.is_some() => continue,
+				"files" if self.files.is_some() => return Ok(()),
+				"timestamp" if self.timestamp.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1934,13 +1957,14 @@ impl Serialize for AssistantStartEvent {
 		if let Some(value) = &self.partial {
 			map.serialize_entry("partial", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"partial" if self.partial.is_some() => continue,
+				"partial" if self.partial.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -1975,14 +1999,15 @@ impl Serialize for AssistantTextStartEvent {
 		if let Some(value) = &self.partial {
 			map.serialize_entry("partial", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"contentIndex" if self.content_index.is_some() => continue,
-				"partial" if self.partial.is_some() => continue,
+				"contentIndex" if self.content_index.is_some() => return Ok(()),
+				"partial" if self.partial.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -2022,15 +2047,16 @@ impl Serialize for AssistantTextDeltaEvent {
 		if let Some(value) = &self.partial {
 			map.serialize_entry("partial", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"contentIndex" if self.content_index.is_some() => continue,
-				"delta" if self.delta.is_some() => continue,
-				"partial" if self.partial.is_some() => continue,
+				"contentIndex" if self.content_index.is_some() => return Ok(()),
+				"delta" if self.delta.is_some() => return Ok(()),
+				"partial" if self.partial.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -2071,15 +2097,16 @@ impl Serialize for AssistantTextEndEvent {
 		if let Some(value) = &self.partial {
 			map.serialize_entry("partial", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"contentIndex" if self.content_index.is_some() => continue,
-				"content" if self.content.is_some() => continue,
-				"partial" if self.partial.is_some() => continue,
+				"contentIndex" if self.content_index.is_some() => return Ok(()),
+				"content" if self.content.is_some() => return Ok(()),
+				"partial" if self.partial.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -2116,14 +2143,15 @@ impl Serialize for AssistantThinkingStartEvent {
 		if let Some(value) = &self.partial {
 			map.serialize_entry("partial", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"contentIndex" if self.content_index.is_some() => continue,
-				"partial" if self.partial.is_some() => continue,
+				"contentIndex" if self.content_index.is_some() => return Ok(()),
+				"partial" if self.partial.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -2163,15 +2191,16 @@ impl Serialize for AssistantThinkingDeltaEvent {
 		if let Some(value) = &self.partial {
 			map.serialize_entry("partial", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"contentIndex" if self.content_index.is_some() => continue,
-				"delta" if self.delta.is_some() => continue,
-				"partial" if self.partial.is_some() => continue,
+				"contentIndex" if self.content_index.is_some() => return Ok(()),
+				"delta" if self.delta.is_some() => return Ok(()),
+				"partial" if self.partial.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -2212,15 +2241,16 @@ impl Serialize for AssistantThinkingEndEvent {
 		if let Some(value) = &self.partial {
 			map.serialize_entry("partial", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"contentIndex" if self.content_index.is_some() => continue,
-				"content" if self.content.is_some() => continue,
-				"partial" if self.partial.is_some() => continue,
+				"contentIndex" if self.content_index.is_some() => return Ok(()),
+				"content" if self.content.is_some() => return Ok(()),
+				"partial" if self.partial.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -2261,15 +2291,16 @@ impl Serialize for AssistantImageEndEvent {
 		if let Some(value) = &self.partial {
 			map.serialize_entry("partial", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"contentIndex" if self.content_index.is_some() => continue,
-				"content" if self.content.is_some() => continue,
-				"partial" if self.partial.is_some() => continue,
+				"contentIndex" if self.content_index.is_some() => return Ok(()),
+				"content" if self.content.is_some() => return Ok(()),
+				"partial" if self.partial.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -2306,14 +2337,15 @@ impl Serialize for AssistantToolCallStartEvent {
 		if let Some(value) = &self.partial {
 			map.serialize_entry("partial", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"contentIndex" if self.content_index.is_some() => continue,
-				"partial" if self.partial.is_some() => continue,
+				"contentIndex" if self.content_index.is_some() => return Ok(()),
+				"partial" if self.partial.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -2353,15 +2385,16 @@ impl Serialize for AssistantToolCallDeltaEvent {
 		if let Some(value) = &self.partial {
 			map.serialize_entry("partial", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"contentIndex" if self.content_index.is_some() => continue,
-				"delta" if self.delta.is_some() => continue,
-				"partial" if self.partial.is_some() => continue,
+				"contentIndex" if self.content_index.is_some() => return Ok(()),
+				"delta" if self.delta.is_some() => return Ok(()),
+				"partial" if self.partial.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -2402,15 +2435,16 @@ impl Serialize for AssistantToolCallEndEvent {
 		if let Some(value) = &self.partial {
 			map.serialize_entry("partial", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"contentIndex" if self.content_index.is_some() => continue,
-				"toolCall" if self.tool_call.is_some() => continue,
-				"partial" if self.partial.is_some() => continue,
+				"contentIndex" if self.content_index.is_some() => return Ok(()),
+				"toolCall" if self.tool_call.is_some() => return Ok(()),
+				"partial" if self.partial.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -2447,14 +2481,15 @@ impl Serialize for AssistantDoneEvent {
 		if let Some(value) = &self.message {
 			map.serialize_entry("message", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"reason" if self.reason.is_some() => continue,
-				"message" if self.message.is_some() => continue,
+				"reason" if self.reason.is_some() => return Ok(()),
+				"message" if self.message.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -2490,14 +2525,15 @@ impl Serialize for AssistantErrorEvent {
 		if let Some(value) = &self.error {
 			map.serialize_entry("error", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"reason" if self.reason.is_some() => continue,
-				"error" if self.error.is_some() => continue,
+				"reason" if self.reason.is_some() => return Ok(()),
+				"error" if self.error.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }
@@ -4952,13 +4988,14 @@ impl Serialize for SelectOptionDetail {
 		if let Some(value) = &self.description {
 			map.serialize_entry("description", value)?;
 		}
-		for (key, value) in &self.extra {
+		IntoIterator::into_iter(&self.extra).try_for_each(|(key, value)| -> Result<(), S::Error> {
 			match key.as_str() {
-				"description" if self.description.is_some() => continue,
+				"description" if self.description.is_some() => return Ok(()),
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
-		}
+			Ok(())
+		})?;
 		map.end()
 	}
 }

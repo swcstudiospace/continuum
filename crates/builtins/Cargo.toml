@@ -30,6 +30,7 @@ path = "src/lib.rs"
 bench = false
 
 [dependencies]
+omp-continuum.workspace = true
 async-trait.workspace = true
 chrono = "0.4.45"
 clap = { version = "4.6.10", features = ["cargo", "color", "derive", "env", "wrap_help"] }

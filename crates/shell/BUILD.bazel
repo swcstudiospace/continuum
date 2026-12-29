@@ -46,6 +46,7 @@ rust_library(
     }),
     version = "18.15.0",
     deps = all_crate_deps(normal = True) + [
+        "//crates/continuum",
         ":build_script",
         "//crates/builtins",
         "//crates/vcs",
@@ -72,7 +73,8 @@ rust_binary(
         "//conditions:default": [],
     }),
     version = "18.15.0",
-    deps = all_crate_deps(normal = True) + [":shell"],
+    deps = all_crate_deps(normal = True) + [
+        "//crates/continuum",":shell"],
 )
 
 # Unit tests, including the engine, host and pi-host suites under

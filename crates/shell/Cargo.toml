@@ -25,6 +25,7 @@ no-safepoint-check = []
 workspace = true
 
 [dependencies]
+omp-continuum.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 stencil-encoding.workspace = true

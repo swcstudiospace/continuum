@@ -5834,6 +5834,7 @@ dependencies = [
  "anyhow",
  "ast-grep-core",
  "futures",
+ "omp-continuum",
  "omp-vfs",
  "omp-xfs",
  "phf",
@@ -5919,6 +5920,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "omp-ast",
+ "omp-continuum",
  "omp-iso",
  "omp-vfs",
  "omp-xfs",
@@ -5961,11 +5963,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "omp-continuum"
+version = "19.8.15"
+dependencies = [
+ "pin-project-lite",
+]
+
+[[package]]
 name = "omp-edit"
 version = "19.8.15"
 dependencies = [
  "async-trait",
  "omp-ast",
+ "omp-continuum",
  "omp-vfs",
  "omp-xfs",
  "parking_lot",
@@ -5988,6 +5998,7 @@ version = "19.8.15"
 dependencies = [
  "async-trait",
  "libc",
+ "omp-continuum",
  "parking_lot",
  "stencil-diff",
  "tokio",
@@ -6032,6 +6043,7 @@ dependencies = [
  "objc2-foundation",
  "omp-ast",
  "omp-builtins",
+ "omp-continuum",
  "omp-edit",
  "omp-iso",
  "omp-predict",
@@ -6099,6 +6111,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "omp-continuum",
  "rayon",
  "serde",
  "serde_json",
@@ -6123,6 +6136,7 @@ dependencies = [
  "libc",
  "libm",
  "omp-builtins",
+ "omp-continuum",
  "omp-vcs",
  "omp-vfs",
  "parking_lot",
@@ -6153,6 +6167,7 @@ dependencies = [
  "gix-utils",
  "jj-lib",
  "libc",
+ "omp-continuum",
  "omp-iso",
  "tempfile",
  "thiserror 2.0.21",
@@ -6168,6 +6183,7 @@ version = "19.8.15"
 dependencies = [
  "async-trait",
  "libc",
+ "omp-continuum",
  "parking_lot",
  "tokio",
  "tokio-util",
@@ -6185,6 +6201,7 @@ dependencies = [
  "etude",
  "flume",
  "libc",
+ "omp-continuum",
  "parking_lot",
  "rtc",
  "sonora",
@@ -6203,6 +6220,7 @@ dependencies = [
  "html5ever",
  "jiff",
  "memchr",
+ "omp-continuum",
  "quick-xml",
  "regex",
  "serde_json",
@@ -6227,6 +6245,7 @@ dependencies = [
  "ignore",
  "libc",
  "memchr",
+ "omp-continuum",
  "omp-vfs",
  "parking_lot",
  "pcre2-sys",

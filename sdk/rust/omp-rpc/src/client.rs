@@ -308,16 +308,16 @@ impl Shared {
 		}
 		// Dropping the only sender ends the writer thread, which drops stdin.
 		state.outgoing = None;
-		for (_, (_, waiter)) in state.pending.drain() {
+		state.pending.drain().for_each(|(_, (_, waiter))| {
 			let _ = waiter.send(Err(closure.error()));
-		}
-		for collector in state.prompts.values() {
+		});
+		state.prompts.values().for_each(|collector| {
 			let _ = collector.send(PromptSignal::Failed(closure.error()));
-		}
+		});
 		let state = &mut *state;
-		for (_, cancelled) in state.host_calls.drain().chain(state.uri_requests.drain()) {
+		state.host_calls.drain().chain(state.uri_requests.drain()).for_each(|(_, cancelled)| {
 			cancelled.store(true, Ordering::SeqCst);
-		}
+		});
 		state.dispatch_names.clear();
 		state.ready = None;
 		state.closed = Some(closure);
@@ -328,9 +328,9 @@ impl Shared {
 		mut writer: Box<dyn Write + Send>,
 		queue: &Receiver<Outgoing>,
 	) {
-		for frame in queue {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(queue).try_for_each(|frame| {
 			let Some(shared) = shared.upgrade() else {
-				return;
+				return std::ops::ControlFlow::Break(());
 			};
 			let cancelled = frame
 				.guard
@@ -347,45 +347,49 @@ impl Shared {
 			if let Err(error) = written {
 				let message = format!("Failed to write RPC input: {error}");
 				shared.close(Closure::Write(error.kind(), message));
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 	}
 
 	fn read_loop<R: BufRead>(self: &Arc<Self>, mut reader: R, events: &Sender<Event>) -> Closure {
 		let mut decoder = FrameDecoder::default();
 		let mut line = Vec::new();
-		loop {
+		return omp_continuum::unfold(|| {
 			line.clear();
 			match reader.read_until(b'\n', &mut line) {
-				Ok(0) => return Closure::Eof,
+				Ok(0) => return Some(Closure::Eof),
 				Ok(_) => {},
-				Err(error) => return Closure::Protocol(format!("Failed to read RPC output: {error}")),
+				Err(error) => return Some(Closure::Protocol(format!("Failed to read RPC output: {error}"))),
 			}
 			if self.is_closed() {
-				return Closure::Closed;
+				return Some(Closure::Closed);
 			}
 			let text = line.trim_ascii();
 			if text.is_empty() {
-				continue;
+				return None;
 			}
 			let raw: Value = match serde_json::from_slice(text) {
 				Ok(raw) => raw,
 				Err(error) => {
-					return Closure::Protocol(format!("Failed to decode RPC output: {error}"));
+					return Some(Closure::Protocol(format!("Failed to decode RPC output: {error}")));
 				},
 			};
 			if raw.get("type").and_then(Value::as_str) == Some("rpc_chunk")
 				&& !self.v2.load(Ordering::SeqCst)
 			{
-				return Closure::Protocol("RPC chunk received before protocol negotiation".to_owned());
+				return Some(Closure::Protocol("RPC chunk received before protocol negotiation".to_owned()));
 			}
 			match decoder.push(raw) {
 				Ok(Some(frame)) => self.dispatch(frame, events),
 				Ok(None) => {},
-				Err(message) => return Closure::Protocol(message),
+				Err(message) => return Some(Closure::Protocol(message)),
 			}
-		}
+			None
+		});
 	}
 
 	fn dispatch(self: &Arc<Self>, mut frame: Value, events: &Sender<Event>) {
@@ -488,9 +492,9 @@ impl Shared {
 				}
 			},
 			RpcNotification::RpcAgentEvent(event) => {
-				for collector in state.prompts.values() {
+				state.prompts.values().for_each(|collector| {
 					let _ = collector.send(PromptSignal::Event(event.clone()));
-				}
+				});
 			},
 			_ => {},
 		}
@@ -1005,25 +1009,30 @@ impl Client {
 		let ack = PromptCommand::decode(response.data)?;
 		let mut events = Vec::new();
 		if ack.agent_invoked == Some(false) {
-			for signal in rx.try_iter() {
+			IntoIterator::into_iter(rx.try_iter()).for_each(|signal| {
 				if let PromptSignal::Event(event) = signal {
 					events.push(event);
 				}
-			}
+			});
 			return PromptTurn::build(events, None);
 		}
-		loop {
+		omp_continuum::unfold(|| {
 			let left = deadline.saturating_duration_since(Instant::now());
 			match rx.recv_timeout(left) {
-				Ok(PromptSignal::Event(event)) => events.push(event),
-				Ok(PromptSignal::Result(result)) => return PromptTurn::build(events, Some(result)),
-				Ok(PromptSignal::Failed(error)) => return Err(error),
-				Err(RecvTimeoutError::Timeout) => {
-					return Err(Error::Timeout { command: PromptCommand::NAME.to_owned() });
+				Ok(PromptSignal::Event(event)) => {
+					events.push(event);
+					None
 				},
-				Err(RecvTimeoutError::Disconnected) => return Err(Error::Closed),
+				Ok(PromptSignal::Result(result)) => {
+					Some(PromptTurn::build(std::mem::take(&mut events), Some(result)))
+				},
+				Ok(PromptSignal::Failed(error)) => Some(Err(error)),
+				Err(RecvTimeoutError::Timeout) => {
+					Some(Err(Error::Timeout { command: PromptCommand::NAME.to_owned() }))
+				},
+				Err(RecvTimeoutError::Disconnected) => Some(Err(Error::Closed)),
 			}
-		}
+		})
 	}
 
 	/// Every message of the session. With protocol v2 it drains
@@ -1048,22 +1057,26 @@ impl Client {
 		let mut seen = HashSet::new();
 		let mut total = None;
 		let mut cursor = None;
-		loop {
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Error> {
 			let page = self
 				.call(&GetMessagesPageCommand { cursor: cursor.take(), limit: Some(PAGE_LIMIT) })?;
 			if total.is_some_and(|total| total != page.total_messages) {
-				return Err(Error::Protocol(
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Error::Protocol(
 					"RPC message pagination returned an inconsistent total".to_owned(),
-				));
+				)))));
 			}
 			total = Some(page.total_messages);
 			messages.extend(page.messages);
-			let Some(next) = page.next_cursor else { break };
+			let Some(next) = page.next_cursor else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))) };
 			if !seen.insert(next.clone()) {
-				return Err(Error::Protocol("RPC message pagination repeated a cursor".to_owned()));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Error::Protocol("RPC message pagination repeated a cursor".to_owned())))));
 			}
 			cursor = Some(next);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		if total != Some(messages.len() as i64) {
 			return Err(Error::Protocol(
 				"RPC message pagination ended before the advertised total".to_owned(),
@@ -1092,9 +1105,13 @@ impl Client {
 		// that inherited stdout may keep it open, so do not wait forever.
 		if let Some(reader) = self.reader.take() {
 			let deadline = Instant::now() + READER_JOIN_TIMEOUT;
-			while !reader.is_finished() && Instant::now() < deadline {
+			omp_continuum::unfold(|| {
+				if !(!reader.is_finished() && Instant::now() < deadline) {
+					return Some(());
+				}
 				thread::sleep(POLL_INTERVAL);
-			}
+				None
+			});
 			if reader.is_finished() {
 				let _ = reader.join();
 			}
@@ -1112,15 +1129,16 @@ impl Drop for Client {
 /// Polls the leader for up to `timeout`; true once it was reaped.
 fn leader_exited(child: &mut Child, timeout: Duration) -> Result<bool, Error> {
 	let deadline = Instant::now() + timeout;
-	loop {
+	return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Error> {
 		if child.try_wait()?.is_some() {
-			return Ok(true);
+			return Ok(std::ops::ControlFlow::Break(Ok(true)));
 		}
 		if Instant::now() >= deadline {
-			return Ok(false);
+			return Ok(std::ops::ControlFlow::Break(Ok(false)));
 		}
 		thread::sleep(POLL_INTERVAL);
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 /// Terminates the server and every process in its group (Unix), escalating
@@ -1152,11 +1170,17 @@ fn terminate(child: &mut Child) -> Result<(), Error> {
 		return Err(io::Error::other("RPC server survived SIGKILL").into());
 	}
 	let deadline = Instant::now() + KILL_SETTLE_TIMEOUT;
-	while !group_gone() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(!group_gone()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if Instant::now() >= deadline {
-			return Err(io::Error::other("RPC server process group survived SIGKILL").into());
+			return Some(std::ops::ControlFlow::Break(Err(io::Error::other("RPC server process group survived SIGKILL").into())));
 		}
 		thread::sleep(POLL_INTERVAL);
+		None
+	}) {
+		return value;
 	}
 	Ok(())
 }

@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+omp-continuum.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 flume.workspace = true

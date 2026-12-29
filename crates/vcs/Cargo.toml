@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+omp-continuum.workspace = true
 futures.workspace = true
 gix.workspace = true
 gix-utils = { version = "0.5.3", default-features = false }

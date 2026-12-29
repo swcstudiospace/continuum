@@ -6,6 +6,7 @@
 members = [
    "crates/ast",
    "crates/builtins",
+   "crates/continuum",
    "crates/edit",
    "crates/iso",
    "crates/natives",
@@ -198,6 +199,7 @@ float_cmp = "allow" # Tests mostly do this + we know what we're doing
 # ──────────────────────────────────────────────────────────────────────────────
 inline_always = "allow"                      # Needed for performance-critical code
 must_use_candidate = "allow"                 # Not every function needs #[must_use]
+needless_for_each = "allow"                  # No loop statements (docs/continuum.md)
 needless_pass_by_value = "allow"
 redundant_closure_for_method_calls = "allow" # .map(ToString::to_string) can be clearer
 return_self_not_must_use = "allow"           # Builder pattern methods
@@ -265,6 +267,7 @@ too_many_lines = "allow"     # Arbitrary limits don't account for necessary comp
 # Internal Libraries
 # ──────────────────────────────────────────────────────────────────────────────
 omp-ast = { path = "crates/ast", default-features = false }
+omp-continuum = { path = "crates/continuum" }
 omp-edit = { path = "crates/edit" }
 omp-iso = { path = "crates/iso" }
 omp-shell = { path = "crates/shell" }
@@ -311,6 +314,7 @@ uuid = { version = "1.29.3", features = ["v4"] }
 # ──────────────────────────────────────────────────────────────────────────────
 async-trait = "0.1"
 futures = "0.3"
+pin-project-lite = "0.2"
 parking_lot = "0.12.5"
 rayon = "1.12"
 tokio = { version = "1", features = ["full"] }

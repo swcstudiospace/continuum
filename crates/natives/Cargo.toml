@@ -17,6 +17,7 @@ workspace = true
 
 # Pure-Rust dependencies shared by the native and WebAssembly builds.
 [dependencies]
+omp-continuum.workspace = true
 fontdb.workspace = true
 fontdue.workspace = true
 ttf-parser.workspace = true
