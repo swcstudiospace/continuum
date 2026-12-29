@@ -1,5 +1,10 @@
-import { NavLink } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { docsNav } from "./nav";
+
+const ACTIVE = { className: "border-[var(--accent)] text-[var(--fg)]" };
+const INACTIVE = {
+	className: "border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]",
+};
 
 export function Sidebar() {
 	return (
@@ -15,19 +20,15 @@ export function Sidebar() {
 					<ul className="space-y-1.5 border-l hairline">
 						{group.pages.map(p => (
 							<li key={p.path}>
-								<NavLink
+								<Link
 									to={`/docs${p.path ? `/${p.path}` : ""}`}
-									end={p.path === ""}
-									className={({ isActive }) =>
-										`block -ml-px border-l pl-3.5 py-1 transition ${
-											isActive
-												? "border-[var(--accent)] text-[var(--fg)]"
-												: "border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]"
-										}`
-									}
+									activeOptions={{ exact: p.path === "" }}
+									className="block -ml-px border-l pl-3.5 py-1 transition"
+									activeProps={ACTIVE}
+									inactiveProps={INACTIVE}
 								>
 									{p.title}
-								</NavLink>
+								</Link>
 							</li>
 						))}
 					</ul>

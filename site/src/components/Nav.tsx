@@ -1,5 +1,5 @@
+import { Link, useLocation } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
 import { REPO } from "../seo";
 import { ContinuumMark } from "./ContinuumMark";
 

@@ -1,13 +1,13 @@
-OMP CLI THIRD-PARTY NOTICES
-===========================
+Continuum CLI THIRD-PARTY NOTICES
+=================================
 
-Third-party code, data, and packages shipped in the omp CLI:
-@oh-my-pi/pi-coding-agent and the @oh-my-pi TypeScript packages it is built
-from, the npm CLI bundle (dist/cli.js), and the JavaScript layer of the omp
-executable. Each license below governs only the material it names.
+Third-party code, data, and packages shipped in the Continuum CLI:
+@swcstudio/continuum-coding-agent and the @swcstudio TypeScript packages it is
+built from, the npm CLI bundle (dist/cli.js), and the JavaScript layer of the
+continuum executable. Each license below governs only the material it names.
 
-The native addon has its own notices in @oh-my-pi/pi-natives
-(packages/natives/THIRD-PARTY-NOTICES.txt). `omp --license` prints both.
+The native addon has its own notices in @swcstudio/continuum-natives
+(packages/natives/THIRD-PARTY-NOTICES.txt). `continuum --license` prints both.
 
 VENDORED SOURCE AND DATA
 ========================
@@ -102,7 +102,7 @@ License.
 BUNDLED NPM PACKAGES
 ====================
 
-Bundled into dist/cli.js and the omp executable:
+Bundled into dist/cli.js and the continuum executable:
 
 - @opentelemetry/api 1.10.0 — Apache-2.0
 - @opentelemetry/context-async-hooks 3.1.1 — Apache-2.0
@@ -119,8 +119,9 @@ Bundled into dist/cli.js and the omp executable:
 - @opentelemetry/sdk-trace 3.1.1 — Apache-2.0
 - @opentelemetry/semantic-conventions 1.43.0 — Apache-2.0
 - axe-core 4.14.1 — MPL-2.0
+- xstate 5.33.5 — MIT
 
-Bundled into the omp executable only:
+Bundled into the continuum executable only:
 
 dist/cli.js resolves these from the installed dependencies instead.
 
@@ -130,8 +131,10 @@ dist/cli.js resolves these from the installed dependencies instead.
 - mitt 3.0.1 — MIT
 - puppeteer-core 25.18.1 — Apache-2.0
 
-Bundled into the stats dashboard (dist/client in @oh-my-pi/omp-stats, embedded in the CLI):
+Bundled into the stats dashboard (dist/client in @swcstudio/continuum-stats, embedded in the CLI):
 
+- @tanstack/query-core 5.108.10 — MIT
+- @tanstack/react-query 5.108.10 — MIT
 - lucide-react 1.79.0 — ISC
 - react 19.3.1 — MIT
 - react-dom 19.3.1 — MIT
@@ -157,7 +160,7 @@ RUNTIME-INSTALLED PACKAGES
 
 Optional local-model, speech, and embedding runtimes
 (@huggingface/transformers, sherpa-onnx-node, fastembed, onnxruntime-node, and
-their dependencies) are installed on demand by the package manager or by omp
+their dependencies) are installed on demand by the package manager or by continuum
 into a per-user runtime directory. They are not part of these artifacts and
 carry their own license files.
 
@@ -1410,6 +1413,59 @@ airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circl
 The MIT License (MIT) (for the icons listed above)
 
 Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+Used by:
+- xstate 5.33.5 (LICENSE)
+
+The MIT License (MIT)
+
+Copyright (c) 2015 David Khourshid
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+Used by:
+- @tanstack/query-core 5.108.10 (LICENSE)
+- @tanstack/react-query 5.108.10 (LICENSE)
+
+MIT License
+
+Copyright (c) 2021-present Tanner Linsley
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The first-run move from `~/.omp` to `~/.continuum` now completes while another agent is running: the daemon's `run/` directory is left behind, files that are removed or appended to during the copy no longer abort it, SQLite stores are copied as consistent snapshots, symlinked hooks, skills and plugins are recreated instead of dropped, and only one process copies at a time.
+
 ### Changed
 
 - `isUnexpectedSocketCloseMessage` also recognizes a dropped connection worded as `connection lost after …, no response received` ([#19513](https://github.com/can1357/oh-my-pi/pull/19513) by [@will-bogusz](https://github.com/will-bogusz)).

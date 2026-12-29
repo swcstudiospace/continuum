@@ -54,6 +54,68 @@ describe("Cosmo", () => {
 		expect(resumed.cosmo.open("call:a").id).toBe("call:a~3");
 	});
 
+	it("leaves the node unchanged when the record cannot be written", () => {
+		let full = false;
+		const records: TransitionRecord[] = [];
+		const cosmo = new Cosmo("g", record => {
+			if (full) throw new Error("disk full");
+			records.push(record);
+		});
+		const node = cosmo.open("call:a");
+		node.advance("ACTIVATE");
+		full = true;
+		expect(() => node.advance("LAND", undefined, "done")).toThrow("disk full");
+		expect(node.phase).toBe("active");
+		full = false;
+		node.advance("LAND", undefined, "done");
+		expect(records.map(record => record.id)).toEqual(["g/call:a/ACTIVATE/0", "g/call:a/LAND/1"]);
+	});
+
+	it("rebuilds a held node from its history and resumes it where it waited", () => {
+		const first = graph();
+		const waiting = first.cosmo.open("call:a");
+		waiting.advance("ACTIVATE");
+		waiting.advance("GATE");
+		waiting.advance("HOLD");
+
+		const resumed = graph(first.records);
+		const node = resumed.cosmo.node("call:a")!;
+		expect(node.phase).toBe("held");
+		expect(resumed.cosmo.node("call:a")).toBe(node);
+		node.advance("RESUME");
+		expect(node.phase).toBe("gated");
+		expect(resumed.records.map(record => record.id)).toEqual(["g/call:a/RESUME/3"]);
+	});
+
+	it("keeps a landed node terminal and knows only its own graph's nodes", () => {
+		const { records, cosmo } = graph();
+		const node = cosmo.open("call:a");
+		node.advance("ACTIVATE");
+		node.advance("LAND", undefined, "done");
+		expect(cosmo.node("call:a")!.phase).toBe("landed");
+		expect(() => cosmo.node("call:a")!.advance("ACTIVATE")).toThrow("ACTIVATE is not allowed from landed");
+		expect(cosmo.node("call:b")).toBeUndefined();
+		expect(records).toHaveLength(2);
+		expect(graph(records).cosmo.node("call:a")!.phase).toBe("landed");
+	});
+
+	it("does not rebuild a node from a history the machine does not allow", () => {
+		const { records, cosmo } = graph();
+		const node = cosmo.open("call:a");
+		node.advance("ACTIVATE");
+		node.advance("GATE");
+		const [activated, gated] = records as [TransitionRecord, TransitionRecord];
+		const forged: TransitionRecord[] = [
+			// Jumps a gated node back to active without an approval.
+			{ ...gated, id: "g/call:a/HOLD/2", event: "HOLD", from: "active", to: "active" },
+			// Claims a transition from a phase the node was not in.
+			{ ...gated, id: "g/call:a/LAND/2", event: "LAND", from: "active", to: "landed" },
+		];
+		const rebuilt = forged.map(record => graph([activated, gated, record]).cosmo);
+		expect(rebuilt.map(each => each.node("call:a"))).toEqual([undefined, undefined]);
+		expect(rebuilt.map(each => each.open("call:a").id)).toEqual(["call:a~2", "call:a~2"]);
+	});
+
 	it("projects the latest phase and merged data per node, applying each record once", () => {
 		const { records, cosmo } = graph();
 		const parent = cosmo.open("call:bash");

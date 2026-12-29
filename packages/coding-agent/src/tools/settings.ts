@@ -1549,7 +1549,7 @@ export const cfgDevAutoqaPushEndpoint = register({
 		tab: "tools",
 		group: "Developer",
 		label: "Auto QA Push Endpoint",
-		description: "Full URL receiving Auto QA JSON reports (default https://qa.omp.sh/v1/grievances)",
+		description: "Full URL receiving Auto QA JSON reports",
 	},
 });
 

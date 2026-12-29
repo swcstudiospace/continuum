@@ -1,7 +1,7 @@
 # site
 
 Landing page and docs for [Continuum](https://github.com/swcstudiospace/continuum),
-served at <https://swcstudiospace.github.io/continuum>. React + Vite + Tailwind v4.
+served at <https://swcstudiospace.github.io/continuum>. React, TanStack Router, Rsbuild and Tailwind v4.
 
 ```bash
 bun install

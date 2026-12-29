@@ -15,6 +15,7 @@ import type { Skill } from "../../../capability/skill";
 import type { SlashCommand } from "../../../capability/slash-command";
 import type { CustomTool } from "../../../capability/tool";
 import type { EffectiveExtensionRoots, SourceMeta } from "../../../capability/types";
+import { CONFIG_ROOT_PROVIDERS } from "../../../discovery/builtin";
 import {
 	disableProvider,
 	enableProvider,
@@ -204,7 +205,7 @@ export async function loadAllExtensions(
 	// configured-package entries the loader appends outside that capability.
 	try {
 		const modules = await loadCapability<ExtensionModule>("extension-modules", loadOpts);
-		const nativeModules = modules.all.filter(module => module._source.provider === "native");
+		const nativeModules = modules.all.filter(module => CONFIG_ROOT_PROVIDERS.includes(module._source.provider));
 		addItems(nativeModules, "extension-module");
 		if (extensionRoots) {
 			const packageModules = await loadPackageModules(

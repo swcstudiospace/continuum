@@ -1,27 +1,58 @@
 /**
- * `useQuery`: cached, live-revalidating data fetching for dashboard pages.
+ * `useQuery`: cached, live-revalidating data fetching for dashboard pages, on
+ * TanStack Query.
  *
  * - Results are cached per key for the page session, so revisiting a page or
  *   a range renders instantly from memory. Multi-MB detail payloads (traces,
- *   request details) live in their own small LRUs so they don't pile up.
+ *   request details) are capped to a few inactive entries each.
  * - A key change keeps the previous key's data on screen (`stale: true`) until
  *   the new data lands, so charts morph instead of flashing skeletons.
  * - Every cached entry remembers the live data version it was fetched at
  *   (see `useLiveVersion`); when the version advances, enabled queries refetch
  *   in the background, throttled so a burst of ingest batches costs one request.
- * - Identical keys share one in-flight request; it is aborted once no query
- *   waits for it any more.
+ * - Identical keys share one in-flight request; it is aborted once no enabled
+ *   query waits for it any more.
  * - Fetchers receive the cached data for their key, so conditional requests
  *   can resolve to that same object; an unchanged reference does not re-render.
  */
 
 import { toError } from "@swcstudio/continuum-utils/type-guards";
-import { startTransition, useCallback, useEffect, useReducer, useRef, useState } from "react";
+import {
+	notifyManager,
+	type Query,
+	QueryClient,
+	type QueryKey,
+	useQuery as useCachedQuery,
+} from "@tanstack/react-query";
+import { useCallback, useEffect, useRef } from "react";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 import { currentLiveVersion, useLiveVersion } from "./live";
-import { cachedEntry, type Inflight, inflightRequest, loadQuery, type QueryFetcher, releaseQuery } from "./query-store";
 
 /** Minimum spacing between live-driven refetches of one query. */
 const LIVE_REFETCH_THROTTLE_MS = 1500;
+
+/** Cached entries kept per kind of key once nothing shows them. */
+const DEFAULT_LIMIT = 128;
+const LIMITS: Readonly<Record<string, number>> = {
+	/** Full session traces: MBs each. */
+	trace: 4,
+	/** Request detail payloads (full prompts and responses). */
+	request: 16,
+};
+
+/** Handed to every fetcher. */
+export interface QueryFetchContext {
+	/** Aborted once no query waits for this request any more. */
+	signal: AbortSignal;
+}
+
+/**
+ * Loads one key's data. `previous` is the cached data for this key, for
+ * conditional revalidation; `undefined` on first load. It is a separate
+ * parameter so fetchers that ignore it still let `T` be inferred from their
+ * return type.
+ */
+export type QueryFetcher<T> = (context: QueryFetchContext, previous: T | undefined) => Promise<T>;
 
 export interface QueryOptions {
 	/** Only enabled queries fetch; hidden (kept-alive) pages pass `false`. Default true. */
@@ -45,111 +76,119 @@ export interface QueryResult<T> {
 	refetch: () => void;
 }
 
+// Results reach React in the same task as the response, not on a later timer.
+notifyManager.setScheduler(queueMicrotask);
+
+const client = new QueryClient({
+	defaultOptions: {
+		queries: {
+			// Freshness is the live data version's to decide, not the clock's or the window's.
+			staleTime: Number.POSITIVE_INFINITY,
+			gcTime: Number.POSITIVE_INFINITY,
+			refetchOnMount: false,
+			refetchOnWindowFocus: false,
+			refetchOnReconnect: false,
+			retry: false,
+			// The server is local: a browser that reports itself offline can still reach it.
+			networkMode: "always",
+			structuralSharing: false,
+		},
+	},
+});
+
+/**
+ * For each cached query: the live data version of its last fetch, and when that
+ * fetch started. A failed fetch keeps its stamp, so it is retried only once the
+ * version moves; an abandoned one gives the stamp back.
+ */
+const fetched = new WeakMap<Query, { version: number; at: number }>();
+
+function findQuery(queryKey: QueryKey): Query | undefined {
+	return client.getQueryCache().find({ queryKey, exact: true });
+}
+
+/** Drops the least recently updated entries of `kind` that no query shows. */
+function evict(kind: unknown): void {
+	const limit = (typeof kind === "string" ? LIMITS[kind] : undefined) ?? DEFAULT_LIMIT;
+	const cache = client.getQueryCache();
+	const idle = cache
+		.findAll({ queryKey: [kind] })
+		.filter(query => query.getObserversCount() === 0)
+		.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt);
+	each(idle.slice(limit), query => {
+		cache.remove(query);
+	});
+}
+
 export function useQuery<T>(key: readonly unknown[], fetcher: QueryFetcher<T>, options?: QueryOptions): QueryResult<T> {
 	const keyString = JSON.stringify(key);
 	const enabled = options?.enabled ?? true;
-	const pollMs = options?.pollMs;
 	const version = useLiveVersion(enabled);
+	const lastShown = useRef<{ key: string; data: T; updatedAt: number } | null>(null);
 
-	const [, rerender] = useReducer((n: number) => n + 1, 0);
-	const [settled, recheck] = useReducer((n: number) => n + 1, 0);
-	const [error, setError] = useState<{ key: string; error: Error } | null>(null);
-	const [refreshing, setRefreshing] = useState(false);
-
-	const fetcherRef = useRef(fetcher);
-	fetcherRef.current = fetcher;
-	const keyRef = useRef(keyString);
-	keyRef.current = keyString;
-	const lastShown = useRef<{ key: string; data: unknown; updatedAt: number } | null>(null);
-	const lastFetchAt = useRef(0);
-	/** The request this query currently waits on. */
-	const waiting = useRef<{ key: string; request: Inflight } | null>(null);
-
-	const run = useCallback((targetKey: string) => {
-		lastFetchAt.current = Date.now();
-		const current = waiting.current;
-		if (current?.key === targetKey && inflightRequest(targetKey) === current.request) return;
-		const shownBefore = cachedEntry(targetKey)?.data;
-		setRefreshing(true);
-		const request = loadQuery(targetKey, currentLiveVersion(), fetcherRef.current);
-		waiting.current = { key: targetKey, request };
-		// Join the new request before leaving the old one, so a shared request isn't aborted in between.
-		if (current) releaseQuery(current.key, current.request);
-		let succeeded = false;
-		request.promise
-			.then(data => {
-				succeeded = true;
-				if (keyRef.current !== targetKey) return;
-				// Revalidated to the very same object: nothing on screen changes.
-				if (data === shownBefore) {
-					setError(prev => (prev === null ? prev : null));
-					return;
-				}
-				startTransition(() => {
-					setError(null);
-					rerender();
+	const query = useCachedQuery<T>(
+		{
+			queryKey: key,
+			queryFn: async ({ signal }) => {
+				const self = findQuery(key);
+				const prior = self && fetched.get(self);
+				const stamp = { version: currentLiveVersion(), at: Date.now() };
+				const abandon = () => {
+					if (self) fetched.set(self, { version: prior?.version ?? -1, at: stamp.at });
+				};
+				if (self) fetched.set(self, stamp);
+				signal.addEventListener("abort", abandon, { once: true });
+				const data = await fetcher({ signal }, client.getQueryData<T>(key)).finally(() => {
+					signal.removeEventListener("abort", abandon);
 				});
-			})
-			.catch((err: unknown) => {
-				if (keyRef.current !== targetKey || request.controller.signal.aborted) return;
-				setError({ key: targetKey, error: toError(err) });
-			})
-			.finally(() => {
-				if (waiting.current?.request !== request) return;
-				waiting.current = null;
-				if (keyRef.current !== targetKey) return;
-				setRefreshing(false);
-				// A newer live version may have arrived while this older request was in flight.
-				if (succeeded && (cachedEntry(targetKey)?.version ?? -1) < currentLiveVersion()) recheck();
-			});
-	}, []);
+				evict(key[0]);
+				return data;
+			},
+			enabled,
+			// A hidden page stops observing, so a request nothing else waits for is aborted.
+			subscribed: enabled,
+			refetchInterval: enabled && options?.pollMs ? options.pollMs : false,
+		},
+		client,
+	);
 
-	/** Stop waiting so an abandoned multi-MB fetch can be aborted. */
-	const leave = useCallback(() => {
-		const current = waiting.current;
-		waiting.current = null;
-		if (current) releaseQuery(current.key, current.request);
-	}, []);
+	const { data, dataUpdatedAt, isFetching } = query;
 
-	// Unmounting, disabling, or switching keys abandons the current request.
-	useEffect(() => leave, [leave]);
-
-	// Fetch on key change / enable / data-version bump when the cache is behind.
+	// Revalidate when the live version has moved past the one the cached data was fetched at.
 	useEffect(() => {
-		if (!enabled || (waiting.current && waiting.current.key !== keyString)) leave();
-		if (!enabled) return;
-		const entry = cachedEntry(keyString);
-		if (entry && entry.version >= version) return;
-		const wait = entry ? lastFetchAt.current + LIVE_REFETCH_THROTTLE_MS - Date.now() : 0;
+		if (!enabled || isFetching) return;
+		const cached = findQuery(JSON.parse(keyString) as unknown[]);
+		// A query without data or error is about to be fetched by its observer.
+		if (!cached || (cached.state.data === undefined && !cached.state.error)) return;
+		const last = fetched.get(cached);
+		if (last && last.version >= version) return;
+		const revalidate = () => {
+			cached.fetch().catch(() => {});
+		};
+		const wait = cached.state.data === undefined || !last ? 0 : last.at + LIVE_REFETCH_THROTTLE_MS - Date.now();
 		if (wait <= 0) {
-			run(keyString);
+			revalidate();
 			return;
 		}
-		const timer = setTimeout(() => run(keyString), wait);
+		const timer = setTimeout(revalidate, wait);
 		return () => clearTimeout(timer);
-	}, [keyString, enabled, version, settled, run, leave]);
+	}, [keyString, enabled, version, isFetching, dataUpdatedAt]);
 
-	useEffect(() => {
-		if (!enabled || !pollMs) return;
-		const interval = setInterval(() => {
-			if (!document.hidden) run(keyRef.current);
-		}, pollMs);
-		return () => clearInterval(interval);
-	}, [enabled, pollMs, run]);
+	const { refetch: refetchQuery } = query;
+	const refetch = useCallback(() => {
+		refetchQuery({ cancelRefetch: false }).catch(() => {});
+	}, [refetchQuery]);
 
-	const refetch = useCallback(() => run(keyRef.current), [run]);
-
-	const entry = cachedEntry(keyString);
-	if (entry) lastShown.current = { key: keyString, data: entry.data, updatedAt: entry.updatedAt };
+	if (data !== undefined) lastShown.current = { key: keyString, data, updatedAt: dataUpdatedAt };
 	const shown = lastShown.current;
-	const currentError = error?.key === keyString ? error.error : null;
+	const error = query.error ? toError(query.error) : null;
 
 	return {
-		data: (shown?.data as T | undefined) ?? null,
-		error: currentError,
-		loading: !shown && !currentError,
+		data: shown?.data ?? null,
+		error,
+		loading: !shown && !error,
 		stale: !!shown && shown.key !== keyString,
-		refreshing,
+		refreshing: isFetching,
 		updatedAt: shown?.updatedAt ?? null,
 		refetch,
 	};

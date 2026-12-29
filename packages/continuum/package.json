@@ -26,6 +26,9 @@
 		"fix": "oxlint --fix --fix-suggestions . && bun run fmt",
 		"fmt": "oxfmt --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts'"
 	},
+	"dependencies": {
+		"xstate": "catalog:"
+	},
 	"devDependencies": {
 		"@types/bun": "catalog:"
 	},
