@@ -1,0 +1,368 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+	__resetLayoutMigrationForTests,
+	ensureContinuumLayoutMigration,
+	getBaseConfigRoot,
+	LAYOUT_FILE_NAME,
+	MIGRATION_LOG_FILE_NAME,
+	MIGRATION_STAGING_DIR_NAME,
+	readContinuumLayout,
+	runLayoutMigrationOnce,
+} from "@swcstudio/continuum-utils/dirs";
+import { saveEnv } from "./helpers/Uutils2";
+
+const dirsUrl = JSON.stringify(pathToFileURL(path.join(import.meta.dir, "..", "src", "dirs.ts")).href);
+
+/** Runs `body` in a fresh process whose environment holds only `env`, after importing `dirs`. */
+function probe(home: string, env: Record<string, string>, body: string): unknown {
+	const script = `const dirs = await import(${dirsUrl});\n${body}`;
+	const child = Bun.spawnSync([process.execPath, "--no-env-file", "--eval", script], {
+		cwd: home,
+		env: { PATH: process.env.PATH ?? "", HOME: home, USERPROFILE: home, ...env },
+	});
+	if (child.exitCode !== 0) throw new Error(child.stderr.toString());
+	return JSON.parse(child.stdout.toString());
+}
+
+describe("layout migration", () => {
+	let home = "";
+	let configRoot = "";
+	let legacyRoot = "";
+	let restoreEnv: () => void;
+
+	beforeEach(() => {
+		restoreEnv = saveEnv("CONTINUUM_CONFIG_DIR", "PI_CONFIG_DIR", "OMP_CONFIG_DIR");
+		delete process.env.CONTINUUM_CONFIG_DIR;
+		delete process.env.PI_CONFIG_DIR;
+		delete process.env.OMP_CONFIG_DIR;
+		home = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-migration-"));
+		configRoot = path.join(home, ".continuum");
+		legacyRoot = path.join(home, ".omp");
+	});
+
+	afterEach(() => {
+		restoreEnv();
+		fs.rmSync(home, { recursive: true, force: true });
+	});
+
+	function seedLegacyFile(relative: string, contents: string): void {
+		const target = path.join(legacyRoot, relative);
+		fs.mkdirSync(path.dirname(target), { recursive: true });
+		fs.writeFileSync(target, contents);
+	}
+
+	function readMarker(): {
+		migratedFrom: string | null;
+		sourceFileCount: number;
+		layoutVersion: number;
+	} {
+		return JSON.parse(fs.readFileSync(path.join(configRoot, LAYOUT_FILE_NAME), "utf8"));
+	}
+
+	function readLog(): string {
+		return fs.readFileSync(path.join(configRoot, MIGRATION_LOG_FILE_NAME), "utf8");
+	}
+
+	it("copies the legacy tree through staging, writes the marker, and is a no-op on the second run", () => {
+		seedLegacyFile("config.yml", "legacy config\n");
+		seedLegacyFile(path.join("agent", "sessions", "one.json"), "{}\n");
+		// `agent/memories` is a known sublocation the legacy tree does not have.
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("migrated");
+		expect(result.sourceFileCount).toBe(2);
+		expect(result.copiedFileCount).toBe(2);
+		expect(result.absentInLegacy).toContain(path.join("agent", "memories"));
+
+		expect(fs.readFileSync(path.join(configRoot, "config.yml"), "utf8")).toBe("legacy config\n");
+		expect(fs.readFileSync(path.join(configRoot, "agent", "sessions", "one.json"), "utf8")).toBe("{}\n");
+		expect(fs.existsSync(path.join(configRoot, "agent", "memories"))).toBe(true);
+		expect(fs.existsSync(path.join(configRoot, MIGRATION_STAGING_DIR_NAME))).toBe(false);
+
+		const marker = readMarker();
+		expect(marker.layoutVersion).toBe(1);
+		expect(marker.migratedFrom).toBe(legacyRoot);
+		expect(marker.sourceFileCount).toBe(2);
+		const read = readContinuumLayout(configRoot);
+		expect(read.status).toBe("valid");
+
+		const log = readLog();
+		expect(log).toContain("absent-in-legacy");
+		expect(log).toContain("migration complete");
+
+		const again = ensureContinuumLayoutMigration({ home });
+		expect(again.status).toBe("already-migrated");
+		expect(again.sourceFileCount).toBe(2);
+		expect(readMarker()).toEqual(marker);
+	});
+
+	it("writes a fresh layout with a zero-count marker for an empty legacy root", () => {
+		fs.mkdirSync(legacyRoot, { recursive: true });
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("migrated");
+		expect(result.sourceFileCount).toBe(0);
+		const marker = readMarker();
+		expect(marker.migratedFrom).toBe(legacyRoot);
+		expect(marker.sourceFileCount).toBe(0);
+		expect(fs.existsSync(path.join(configRoot, "agent", "sessions"))).toBe(true);
+		expect(readLog()).toContain("empty legacy root");
+	});
+
+	it("creates a fresh layout with migratedFrom null when no legacy root exists", () => {
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("fresh");
+		const marker = readMarker();
+		expect(marker.migratedFrom).toBeNull();
+		expect(marker.sourceFileCount).toBe(0);
+		expect(readLog()).toContain("fresh layout");
+	});
+
+	it("merges into a marker-less pre-created root without overwriting its files", () => {
+		seedLegacyFile(path.join("agent", "config.yml"), "legacy\n");
+		seedLegacyFile(path.join("agent", "only-legacy.txt"), "from legacy\n");
+		const preExisting = path.join(configRoot, "agent", "config.yml");
+		fs.mkdirSync(path.dirname(preExisting), { recursive: true });
+		fs.writeFileSync(preExisting, "already here\n");
+		fs.writeFileSync(path.join(configRoot, "keep.txt"), "keep me\n");
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("migrated");
+		expect(result.conflicts).toEqual([path.join("agent", "config.yml")]);
+		expect(result.copiedFileCount).toBe(1);
+		expect(fs.readFileSync(preExisting, "utf8")).toBe("already here\n");
+		expect(fs.readFileSync(path.join(configRoot, "keep.txt"), "utf8")).toBe("keep me\n");
+		expect(fs.readFileSync(path.join(configRoot, "agent", "only-legacy.txt"), "utf8")).toBe("from legacy\n");
+		expect(readLog()).toContain("conflict");
+	});
+
+	it("leaves the retired wt/ tree in the legacy root and logs it as retired", () => {
+		seedLegacyFile("config.yml", "legacy config\n");
+		seedLegacyFile(path.join("wt", "checkout", "file.txt"), "worktree state\n");
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("migrated");
+		expect(result.sourceFileCount).toBe(1);
+		expect(fs.existsSync(path.join(configRoot, "wt"))).toBe(false);
+		expect(fs.readFileSync(path.join(legacyRoot, "wt", "checkout", "file.txt"), "utf8")).toBe("worktree state\n");
+		expect(readLog()).toContain("retired location: wt/");
+	});
+
+	it("restarts cleanly when an interrupted attempt left staging behind", () => {
+		seedLegacyFile("config.yml", "legacy config\n");
+		const staging = path.join(configRoot, MIGRATION_STAGING_DIR_NAME);
+		fs.mkdirSync(staging, { recursive: true });
+		fs.writeFileSync(path.join(staging, "junk.txt"), "partial copy\n");
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("migrated");
+		expect(fs.existsSync(staging)).toBe(false);
+		expect(fs.existsSync(path.join(configRoot, "junk.txt"))).toBe(false);
+		expect(readContinuumLayout(configRoot).status).toBe("valid");
+	});
+
+	it.skipIf(typeof process.getuid === "function" && process.getuid() === 0)(
+		"aborts on an unreadable legacy file and writes no marker",
+		() => {
+			seedLegacyFile("config.yml", "legacy config\n");
+			const unreadable = path.join(legacyRoot, "agent", "secret.txt");
+			seedLegacyFile(path.join("agent", "secret.txt"), "secret\n");
+			fs.chmodSync(unreadable, 0o000);
+			try {
+				const result = ensureContinuumLayoutMigration({ home });
+				expect(result.status).toBe("aborted");
+				expect(result.error).toBeTruthy();
+				expect(fs.existsSync(path.join(configRoot, LAYOUT_FILE_NAME))).toBe(false);
+				expect(fs.existsSync(path.join(configRoot, MIGRATION_STAGING_DIR_NAME))).toBe(false);
+				expect(readLog()).toContain("migration aborted");
+				// The legacy tree is untouched and still the resolution fallback.
+				expect(fs.existsSync(path.join(legacyRoot, "config.yml"))).toBe(true);
+			} finally {
+				fs.chmodSync(unreadable, 0o644);
+			}
+		},
+	);
+
+	it("dereferences in-tree file symlinks and skips symlinks that leave the tree", () => {
+		seedLegacyFile(path.join("agent", "real.txt"), "real contents\n");
+		fs.symlinkSync(path.join(legacyRoot, "agent", "real.txt"), path.join(legacyRoot, "agent", "link-in.txt"));
+		const outside = path.join(home, "outside.txt");
+		fs.writeFileSync(outside, "outside\n");
+		fs.symlinkSync(outside, path.join(legacyRoot, "agent", "link-out.txt"));
+		fs.symlinkSync(path.join(legacyRoot, "agent"), path.join(legacyRoot, "agent", "link-dir"));
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("migrated");
+		const copied = path.join(configRoot, "agent", "link-in.txt");
+		expect(fs.readFileSync(copied, "utf8")).toBe("real contents\n");
+		expect(fs.lstatSync(copied).isSymbolicLink()).toBe(false);
+		expect(fs.existsSync(path.join(configRoot, "agent", "link-out.txt"))).toBe(false);
+		expect(fs.existsSync(path.join(configRoot, "agent", "link-dir"))).toBe(false);
+		expect(result.skipped).toContain(path.join("agent", "link-out.txt"));
+		expect(result.skipped).toContain(path.join("agent", "link-dir"));
+		expect(readLog()).toContain("symlink dereferenced");
+		expect(readLog()).toContain("skipped symlink");
+	});
+
+	it("skips special files instead of copying or reading them", () => {
+		seedLegacyFile("config.yml", "legacy config\n");
+		fs.mkdirSync(path.join(legacyRoot, "agent"), { recursive: true });
+		const fifo = path.join(legacyRoot, "agent", "pipe");
+		const made = Bun.spawnSync(["mkfifo", fifo]);
+		if (made.exitCode !== 0) return; // mkfifo unavailable on this platform
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("migrated");
+		expect(result.skipped).toContain(path.join("agent", "pipe"));
+		expect(fs.existsSync(path.join(configRoot, "agent", "pipe"))).toBe(false);
+		expect(readLog()).toContain("skipped special file");
+	});
+
+	it("never promotes through a symlinked directory planted in the new root", () => {
+		seedLegacyFile(path.join("agent", "config.yml"), "legacy\n");
+		const outsideDir = path.join(home, "outside-dir");
+		fs.mkdirSync(outsideDir, { recursive: true });
+		fs.mkdirSync(configRoot, { recursive: true });
+		fs.symlinkSync(outsideDir, path.join(configRoot, "agent"), "dir");
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("migrated");
+		expect(result.conflicts).toContain(path.join("agent", "config.yml"));
+		expect(fs.existsSync(path.join(outsideDir, "config.yml"))).toBe(false);
+		expect(readLog()).toContain("not promoted through it");
+	});
+
+	it("aborts without a marker when promotion hits a type clash in the new root", () => {
+		seedLegacyFile(path.join("agent", "sessions", "one.json"), "{}\n");
+		// A regular file sits where the migration needs the `agent/sessions` directory.
+		fs.mkdirSync(path.join(configRoot, "agent"), { recursive: true });
+		fs.writeFileSync(path.join(configRoot, "agent", "sessions"), "not a directory\n");
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("aborted");
+		expect(result.error).toBeTruthy();
+		expect(fs.existsSync(path.join(configRoot, LAYOUT_FILE_NAME))).toBe(false);
+		expect(fs.existsSync(path.join(configRoot, MIGRATION_STAGING_DIR_NAME))).toBe(false);
+		expect(readLog()).toContain("aborted during promotion");
+	});
+
+	it("aborts without a marker when a legacy file meets a directory in the new root", () => {
+		seedLegacyFile(path.join("agent", "config.yml"), "legacy\n");
+		fs.mkdirSync(path.join(configRoot, "agent", "config.yml"), { recursive: true });
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("aborted");
+		expect(result.error).toContain("type clash");
+		expect(fs.existsSync(path.join(configRoot, LAYOUT_FILE_NAME))).toBe(false);
+		expect(readLog()).toContain("aborted during promotion");
+	});
+
+	it("does not run automatically under the test runtime; suites opt in explicitly", () => {
+		seedLegacyFile("config.yml", "legacy config\n");
+		__resetLayoutMigrationForTests();
+		expect(runLayoutMigrationOnce({ home })).toBeUndefined();
+		expect(fs.existsSync(path.join(configRoot, LAYOUT_FILE_NAME))).toBe(false);
+	});
+});
+
+describe("marker-governed home resolution", () => {
+	const report = `process.stdout.write(JSON.stringify(dirs.getConfigRootDir()));`;
+
+	function tempHome(): string {
+		return fs.mkdtempSync(path.join(os.tmpdir(), "continuum-marker-home-"));
+	}
+
+	it("resolves the legacy root while both roots exist and no marker is written", () => {
+		const home = tempHome();
+		try {
+			fs.mkdirSync(path.join(home, ".omp"), { recursive: true });
+			fs.mkdirSync(path.join(home, ".continuum"), { recursive: true });
+			const root = probe(home, {}, report) as string;
+			expect(path.basename(root)).toBe(".omp");
+		} finally {
+			fs.rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	it("hard-stops with a clear message on a marker from a newer layout version", () => {
+		const home = tempHome();
+		try {
+			const current = path.join(home, ".continuum");
+			fs.mkdirSync(current, { recursive: true });
+			fs.writeFileSync(
+				path.join(current, LAYOUT_FILE_NAME),
+				JSON.stringify({
+					layoutVersion: 99,
+					migratedFrom: null,
+					completedAt: new Date().toISOString(),
+					sourceFileCount: 0,
+				}),
+			);
+			expect(() => probe(home, {}, report)).toThrow("newer than this build supports");
+		} finally {
+			fs.rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	it("resolves the current root once a valid marker exists", () => {
+		const home = tempHome();
+		try {
+			fs.mkdirSync(path.join(home, ".omp"), { recursive: true });
+			const current = path.join(home, ".continuum");
+			fs.mkdirSync(current, { recursive: true });
+			fs.writeFileSync(
+				path.join(current, LAYOUT_FILE_NAME),
+				JSON.stringify({
+					layoutVersion: 1,
+					migratedFrom: path.join(home, ".omp"),
+					completedAt: new Date().toISOString(),
+					sourceFileCount: 0,
+				}),
+			);
+			const root = probe(home, {}, report) as string;
+			expect(path.basename(root)).toBe(".continuum");
+		} finally {
+			fs.rmSync(home, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("config dir override paths", () => {
+	let restoreEnv: () => void;
+
+	afterEach(() => {
+		restoreEnv();
+	});
+
+	it("honours an absolute CONTINUUM_CONFIG_DIR as-is instead of nesting it under home", () => {
+		restoreEnv = saveEnv("CONTINUUM_CONFIG_DIR");
+		const absolute = path.join(os.tmpdir(), "continuum-absolute-config");
+		process.env.CONTINUUM_CONFIG_DIR = absolute;
+		expect(getBaseConfigRoot()).toBe(path.resolve(absolute));
+	});
+
+	it("joins a bare CONTINUUM_CONFIG_DIR name onto home", () => {
+		restoreEnv = saveEnv("CONTINUUM_CONFIG_DIR");
+		process.env.CONTINUUM_CONFIG_DIR = ".alternate";
+		expect(getBaseConfigRoot()).toBe(path.join(os.homedir(), ".alternate"));
+	});
+
+	it("honours an absolute legacy PI_CONFIG_DIR as-is in a fresh process", () => {
+		const home = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-abs-override-"));
+		try {
+			const absolute = path.join(home, "elsewhere", "config");
+			const root = probe(
+				home,
+				{ PI_CONFIG_DIR: absolute },
+				`process.stdout.write(JSON.stringify(dirs.getConfigRootDir()));`,
+			) as string;
+			expect(root).toBe(path.resolve(absolute));
+		} finally {
+			fs.rmSync(home, { recursive: true, force: true });
+		}
+	});
+});
