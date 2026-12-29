@@ -15,6 +15,7 @@ import { transcodeToMp3 } from "../utils/audio";
 import { type MediaFileSession, resolveSessionMediaPath } from "../utils/media-file";
 import { isInlineVideoMime, probeVideo, writeMp4 } from "../utils/video";
 import { steppedExcess } from "./provider-image-budget";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const PORTABLE_AUDIO: Record<string, true> = {
 	"audio/wav": true,
@@ -101,9 +102,9 @@ export async function loadProviderMedia(
 
 	const budget = inlineMediaBudget(model);
 	const clips: Clip[] = [];
-	for (const [message, { role, content }] of context.messages.entries()) {
-		if (role === "assistant" || typeof content === "string") continue;
-		for (const [block, item] of content.entries()) {
+	await eachAsync(context.messages.entries(), async ([message, { role, content }]) => {
+		if (role === "assistant" || typeof content === "string") return;
+		await eachAsync(content.entries(), async ([block, item]) => {
 			if (item.type === "video" && sendsVideo) {
 				let filePath = resolveSessionMediaPath(item.sourcePath, session);
 				let mimeType = item.mimeType;
@@ -114,7 +115,7 @@ export async function loadProviderMedia(
 					mimeType = "video/mp4";
 				}
 				const file = filePath ? Bun.file(filePath) : undefined;
-				if (!file?.size) continue;
+				if (!file?.size) return;
 				const load = async () => ({ ...item, mimeType, data: (await file.bytes()).toBase64() });
 				clips.push({ message, block, size: base64Length(file.size), load, omitted: item });
 			} else if (item.type === "audio" && sendsAudio && !isUnresolvedBlobRef(item.data)) {
@@ -131,23 +132,23 @@ export async function loadProviderMedia(
 				const size = audio?.data.length ?? 0;
 				clips.push({ message, block, size, load: async () => sent, omitted });
 			}
-		}
-	}
+		});
+	});
 	if (clips.length === 0) return context;
 
 	const total = clips.reduce((sum, clip) => sum + (clip.size > budget ? 0 : clip.size), 0);
 	let toFree = total > budget ? steppedExcess(total - budget, budget, evictionStep) : 0;
 	const messages = context.messages.slice();
-	for (const [index, clip] of clips.entries()) {
+	await eachAsync(clips.entries(), async ([index, clip]) => {
 		const tooBig = clip.size > budget;
 		const evict = !tooBig && toFree > 0 && index < clips.length - 1;
 		if (evict) toFree -= clip.size;
 		const replacement = tooBig || evict ? clip.omitted : await clip.load();
 		const message = messages[clip.message]!;
-		if (message.role === "assistant" || typeof message.content === "string") continue;
+		if (message.role === "assistant" || typeof message.content === "string") return;
 		const content = message.content.slice() as UserContentBlock[];
 		content[clip.block] = replacement;
 		messages[clip.message] = { ...message, content } as typeof message;
-	}
+	});
 	return { ...context, messages };
 }

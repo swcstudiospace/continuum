@@ -1,4 +1,5 @@
 import type { AgentProgress, AgentSource } from "./task-details";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** EventBus channel for aggregated subagent progress */
 export const TASK_SUBAGENT_PROGRESS_CHANNEL = "task:subagent:progress";
@@ -116,7 +117,9 @@ export class SessionObserverRegistry {
 	}
 
 	#notifyListeners(kind: SessionObserverChangeKind): void {
-		for (const cb of this.#listeners) cb(kind);
+		each(this.#listeners, cb => {
+			cb(kind);
+		});
 	}
 
 	#ensureSortOrder(id: string): number {
@@ -184,9 +187,9 @@ export class SessionObserverRegistry {
 
 	getActiveSubagentCount(): number {
 		let count = 0;
-		for (const s of this.#sessions.values()) {
+		each(this.#sessions.values(), s => {
 			if (s.kind === "subagent" && s.status === "active") count++;
-		}
+		});
 		return count;
 	}
 
@@ -194,9 +197,9 @@ export class SessionObserverRegistry {
 	resetSessions(): void {
 		// A dropped row lets go of its run data, as an ended run's does: whatever still holds the row (a
 		// renderer's last input) must not keep the run's yield payloads and nested results alive.
-		for (const session of this.#sessions.values()) {
+		each(this.#sessions.values(), session => {
 			if (session.progress) session.progress = endedProgress(session.progress);
-		}
+		});
 		this.#sessions.clear();
 		this.#sortOrderById.clear();
 		this.#parentSortOrderById.clear();
@@ -205,7 +208,9 @@ export class SessionObserverRegistry {
 	}
 
 	dispose(): void {
-		for (const unsub of this.#eventBusUnsubscribers) unsub();
+		each(this.#eventBusUnsubscribers, unsub => {
+			unsub();
+		});
 		this.#eventBusUnsubscribers = [];
 		this.#sessions.clear();
 		this.#sortOrderById.clear();
@@ -216,7 +221,9 @@ export class SessionObserverRegistry {
 
 	subscribeToEventBus(eventBus: EventBusLike, subagentEventBus: EventBusLike): void {
 		// Dispose previous EventBus subscriptions if called again
-		for (const unsub of this.#eventBusUnsubscribers) unsub();
+		each(this.#eventBusUnsubscribers, unsub => {
+			unsub();
+		});
 		this.#eventBusUnsubscribers = [];
 
 		// The task executor dual-publishes every frame on the spawning session's
@@ -235,7 +242,7 @@ export class SessionObserverRegistry {
 				handle(data);
 			};
 
-		for (const bus of [eventBus, subagentEventBus]) {
+		each([eventBus, subagentEventBus], bus => {
 			this.#eventBusUnsubscribers.push(
 				bus.on(
 					TASK_SUBAGENT_LIFECYCLE_CHANNEL,
@@ -332,6 +339,6 @@ export class SessionObserverRegistry {
 					}),
 				),
 			);
-		}
+		});
 	}
 }

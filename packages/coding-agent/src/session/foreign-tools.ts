@@ -42,6 +42,7 @@ import { DEFAULT_INIT_PHASE, formatTodoSummary } from "../tools/todo";
 import { quotePosixArgument } from "../utils/shell-quote";
 import { stringField } from "./foreign-session-jsonl";
 import type { ForeignSessionSource } from "./foreign-session-store";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A message an importer builds from a foreign transcript. */
 export type ForeignMessage = UserMessage | AssistantMessage | ToolResultMessage;
@@ -149,9 +150,12 @@ function shellCommand(command: unknown): string | undefined {
 	if (typeof command === "string") return command || undefined;
 	if (!Array.isArray(command) || command.length === 0) return undefined;
 	const argv: string[] = [];
-	for (const arg of command) {
-		if (typeof arg !== "string") return undefined;
-		argv.push(arg);
+	{
+		const walked = first(command, (arg): Returned<string | undefined> | undefined => {
+			if (typeof arg !== "string") return returning(undefined);
+			argv.push(arg);
+		});
+		if (walked) return walked.value;
 	}
 	const [program, flag, script] = argv;
 	if (argv.length === 3 && SCRIPT_SHELLS[path.basename(program!)] && (flag === "-c" || flag === "-lc")) {
@@ -202,13 +206,16 @@ function numberedLines(text: string, row: RegExp): FileLines | undefined {
 	if (rows.at(-1) === "") rows.pop();
 	const lines: string[] = [];
 	let startLine: number | undefined;
-	for (const line of rows) {
-		const match = row.exec(line);
-		if (!match) return undefined;
-		const number = Number(match[1]);
-		if (startLine === undefined) startLine = number;
-		else if (number !== startLine + lines.length) return undefined;
-		lines.push(match[2] ?? "");
+	{
+		const walked1 = first(rows, (line): Returned<FileLines | undefined> | undefined => {
+			const match = row.exec(line);
+			if (!match) return returning(undefined);
+			const number = Number(match[1]);
+			if (startLine === undefined) startLine = number;
+			else if (number !== startLine + lines.length) return returning(undefined);
+			lines.push(match[2] ?? "");
+		});
+		if (walked1) return walked1.value;
 	}
 	return startLine === undefined ? undefined : { text: lines.join("\n"), startLine };
 }
@@ -253,22 +260,31 @@ function replacement(args: Args, oldKey: string, newKey: string, allKey?: string
 function replacements(value: unknown, read: (args: Args) => Replacement | undefined): Replacement[] {
 	if (!Array.isArray(value)) return [];
 	const out: Replacement[] = [];
-	for (const item of value) {
-		const edit = isRecord(item) ? read(item) : undefined;
-		if (!edit) return [];
-		out.push(edit);
+	{
+		const walked2 = first(value, (item): Returned<Replacement[]> | undefined => {
+			const edit = isRecord(item) ? read(item) : undefined;
+			if (!edit) return returning([]);
+			out.push(edit);
+		});
+		if (walked2) return walked2.value;
 	}
 	return out;
 }
 
 /** The first changed line on the new side, as an edit result names it. */
 function firstChangedLine(hunks: readonly TspDiffHunk[]): number | undefined {
-	for (const hunk of hunks) {
-		let line = hunk.newStart;
-		for (const row of hunk.lines) {
-			if (row.startsWith("+") || row.startsWith("-")) return line;
-			line++;
-		}
+	{
+		const walked4 = first(hunks, (hunk): Returned<number | undefined> | undefined => {
+			let line = hunk.newStart;
+			{
+				const walked3 = first(hunk.lines, (row): Returned<number | undefined> | undefined => {
+					if (row.startsWith("+") || row.startsWith("-")) return returning(line);
+					line++;
+				});
+				if (walked3) return walked3;
+			}
+		});
+		if (walked4) return walked4.value;
 	}
 	return undefined;
 }
@@ -300,10 +316,15 @@ function editDetails(files: readonly EditToolPerFileResult[]): EditToolDetails |
 function structuredHunks(value: unknown): TspDiffHunk[] | undefined {
 	if (!Array.isArray(value)) return undefined;
 	const hunks: TspDiffHunk[] = [];
-	for (const hunk of value) {
-		if (!isRecord(hunk) || typeof hunk.oldStart !== "number" || typeof hunk.newStart !== "number") return undefined;
-		if (!Array.isArray(hunk.lines) || !hunk.lines.every(line => typeof line === "string")) return undefined;
-		hunks.push({ oldStart: hunk.oldStart, newStart: hunk.newStart, lines: hunk.lines });
+	{
+		const walked5 = first(value, (hunk): Returned<TspDiffHunk[] | undefined> | undefined => {
+			if (!isRecord(hunk) || typeof hunk.oldStart !== "number" || typeof hunk.newStart !== "number")
+				return returning(undefined);
+			if (!Array.isArray(hunk.lines) || !hunk.lines.every(line => typeof line === "string"))
+				return returning(undefined);
+			hunks.push({ oldStart: hunk.oldStart, newStart: hunk.newStart, lines: hunk.lines });
+		});
+		if (walked5) return walked5.value;
 	}
 	return hunks;
 }
@@ -396,11 +417,14 @@ function todoCall(items: readonly TodoItem[] | undefined): NativeCall | undefine
 function todoItems(value: unknown, textKey: string, statusKey: string): TodoItem[] | undefined {
 	if (!Array.isArray(value)) return undefined;
 	const items: TodoItem[] = [];
-	for (const item of value) {
-		if (!isRecord(item)) return undefined;
-		const content = stringField(item, textKey);
-		if (!content) return undefined;
-		items.push({ content, status: todoStatus(item[statusKey]) });
+	{
+		const walked6 = first(value, (item): Returned<TodoItem[] | undefined> | undefined => {
+			if (!isRecord(item)) return returning(undefined);
+			const content = stringField(item, textKey);
+			if (!content) return returning(undefined);
+			items.push({ content, status: todoStatus(item[statusKey]) });
+		});
+		if (walked6) return walked6.value;
 	}
 	return items;
 }
@@ -554,12 +578,18 @@ function codexShellOutcome(result: ForeignResult): ShellOutcome | undefined {
 	else if (output !== "") return undefined;
 	let exitCode: number | undefined;
 	let wallTimeMs: number | undefined;
-	for (const line of at === 0 ? [] : text.slice(0, newline).split("\n")) {
-		const exit = CODEX_EXIT.exec(line);
-		const wall = exit ? undefined : CODEX_WALL_TIME.exec(line);
-		if (exit) exitCode = Number(exit[1]);
-		else if (wall) wallTimeMs = Number(wall[1]) * 1000;
-		else if (!CODEX_HEADER.test(line)) return undefined;
+	{
+		const walked7 = first(
+			at === 0 ? [] : text.slice(0, newline).split("\n"),
+			(line): Returned<ShellOutcome | undefined> | undefined => {
+				const exit = CODEX_EXIT.exec(line);
+				const wall = exit ? undefined : CODEX_WALL_TIME.exec(line);
+				if (exit) exitCode = Number(exit[1]);
+				else if (wall) wallTimeMs = Number(wall[1]) * 1000;
+				else if (!CODEX_HEADER.test(line)) return returning(undefined);
+			},
+		);
+		if (walked7) return walked7.value;
 	}
 	return { output, exitCode, wallTimeMs };
 }
@@ -598,9 +628,15 @@ function codexFileChange(change: unknown): { kind: string; body: Args } | undefi
 	if (!isRecord(change)) return undefined;
 	if (typeof change.type === "string") return { kind: change.type, body: change };
 	let kind: string | undefined;
-	for (const key in change) {
-		if (kind !== undefined) return undefined;
-		kind = key;
+	{
+		const walked8 = first(
+			forInKeys(change),
+			(key): Returned<{ kind: string; body: Args } | undefined> | undefined => {
+				if (kind !== undefined) return returning(undefined);
+				kind = key;
+			},
+		);
+		if (walked8) return walked8.value;
 	}
 	const body = kind === undefined ? undefined : change[kind];
 	return kind !== undefined && isRecord(body) ? { kind, body } : undefined;
@@ -610,7 +646,7 @@ function codexFileChange(change: unknown): { kind: string; body: Args } | undefi
 function codexPatchFiles(changes: unknown): EditToolPerFileResult[] {
 	if (!isRecord(changes)) return [];
 	const files: EditToolPerFileResult[] = [];
-	for (const file in changes) {
+	each(forInKeys(changes), file => {
 		const change = codexFileChange(changes[file]);
 		if (change?.kind === "update") {
 			const diff = stringField(change.body, "unified_diff");
@@ -626,7 +662,7 @@ function codexPatchFiles(changes: unknown): EditToolPerFileResult[] {
 		} else if (change?.kind === "delete") {
 			files.push({ path: file, diff: "", op: "delete" });
 		}
-	}
+	});
 	return files;
 }
 
@@ -669,7 +705,9 @@ function codexScriptCall(code: string | undefined): NativeCall | undefined {
 		result: result => {
 			// The envelope and the output arrive as separate parts of one stream.
 			let text = "";
-			for (const part of result.content) if (part.type === "text") text += part.text;
+			each(result.content, part => {
+				if (part.type === "text") text += part.text;
+			});
 			const run = CODEX_SCRIPT.exec(text);
 			const failed = run ? run[1] === "failed" : result.isError;
 			const output = run ? text.slice(run[0].length) : text;
@@ -708,8 +746,8 @@ function codexScriptActivity(items: unknown): { events: EvalStatusEvent[]; chang
 	const events: EvalStatusEvent[] = [];
 	const changes: ToolCommandRenderDispatch[] = [];
 	if (!Array.isArray(items)) return { events, changes };
-	for (const item of items) {
-		if (!isRecord(item)) continue;
+	each(items, item => {
+		if (!isRecord(item)) return;
 		switch (item.type) {
 			case "CommandExecution": {
 				const output = (typeof item.aggregated_output === "string" ? item.aggregated_output : "").slice(
@@ -739,7 +777,9 @@ function codexScriptActivity(items: unknown): { events: EvalStatusEvent[]; chang
 							: undefined;
 				let chars = 0;
 				const parts = isRecord(item.result) && Array.isArray(item.result.content) ? item.result.content : [];
-				for (const part of parts) if (isRecord(part) && typeof part.text === "string") chars += part.text.length;
+				each(parts, part => {
+					if (isRecord(part) && typeof part.text === "string") chars += part.text.length;
+				});
 				const failed = error !== undefined || item.status === "failed";
 				events.push({
 					op: createMCPToolName(server, tool),
@@ -755,13 +795,13 @@ function codexScriptActivity(items: unknown): { events: EvalStatusEvent[]; chang
 				break;
 			}
 			case "FileChange":
-				for (const file of codexPatchFiles(item.changes)) {
+				each(codexPatchFiles(item.changes), file => {
 					const args = { path: file.path, ...(file.op === "delete" ? { op: "delete" } : {}) };
 					changes.push({ tool: "edit", mode: "execute", exitCode: 0, args, inner: file });
-				}
+				});
 				break;
 		}
-	}
+	});
 	return { events, changes };
 }
 

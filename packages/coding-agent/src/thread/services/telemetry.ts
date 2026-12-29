@@ -66,6 +66,7 @@ import {
 	type WireSpanParent,
 } from "./telemetry-protocol";
 import { ensureWorkerContextManager, RemoteSpan, RemoteTracer } from "./telemetry-remote";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Main-thread tracer handed to workers: delegates to `target`, remembers the context the run left main in. */
 export class BridgedTracer implements Tracer {
@@ -237,15 +238,17 @@ const telemetryConfigCodec: RpcCodec<AgentTelemetryConfig> = {
 	encode: config => {
 		// String keys only: a spread would copy the tag and match this codec again.
 		const fields: Record<string, unknown> = {};
-		for (const key in config) fields[key] = Reflect.get(config, key);
+		each(forInKeys(config), key => {
+			fields[key] = Reflect.get(config, key);
+		});
 		return fields;
 	},
 	decode: data => {
 		ensureWorkerContextManager();
 		if (typeof data !== "object" || data === null) return data;
-		for (const key of DETACHED_HOOKS) {
+		each(DETACHED_HOOKS, key => {
 			const hook: unknown = Reflect.get(data, key);
-			if (typeof hook !== "function") continue;
+			if (typeof hook !== "function") return;
 			Reflect.set(data, key, (...args: unknown[]): void => {
 				const result: unknown = Reflect.apply(hook, undefined, args);
 				if (result instanceof Promise) {
@@ -254,7 +257,7 @@ const telemetryConfigCodec: RpcCodec<AgentTelemetryConfig> = {
 					);
 				}
 			});
-		}
+		});
 		return data;
 	},
 };
@@ -264,10 +267,10 @@ class PeerTelemetryState {
 	readonly open = new Set<Span>();
 
 	endAll(reason: string): void {
-		for (const span of this.open) {
+		each(this.open, span => {
 			span.setStatus({ code: SPAN_STATUS_ERROR, message: `Subagent worker exited: ${reason}` });
 			span.end();
-		}
+		});
 		this.open.clear();
 	}
 }

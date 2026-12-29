@@ -64,6 +64,7 @@ import {
 } from "./model-approval";
 import { cfgTaskAgentAccountPools, cfgTaskCapEffortAtParent, taskEffortCeiling } from "./settings";
 import type { AgentDefinition } from "./types";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Ambient context the reviver needs at revive time. The top-level session is
@@ -214,10 +215,16 @@ export function createPersistedSubagentReviverFactory(
 		let taskDepth = 1;
 		let parentId = ref.parentId;
 		const seen = new Set<string>();
-		while (parentId && parentId !== MAIN_AGENT_ID && !seen.has(parentId)) {
-			seen.add(parentId);
-			taskDepth++;
-			parentId = registry.get(parentId)?.parentId;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(parentId && parentId !== MAIN_AGENT_ID && !seen.has(parentId))) return BREAK;
+				seen.add(parentId);
+				taskDepth++;
+				parentId = registry.get(parentId)?.parentId;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return async (expectedRef, wait) => {
 			// Live root state is read per revive, so a later `/new` or cwd move is followed.

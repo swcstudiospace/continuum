@@ -1,5 +1,6 @@
 import * as os from "node:os";
 import * as path from "node:path";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Filesystem workspace of a session: one current/default directory plus a
@@ -40,10 +41,10 @@ export function normalizeWorkspaceDirectory(directory: string, base?: string): s
 export function normalizeSessionWorkspace(args: { cwd: string; directories?: string[] }): SessionWorkspace {
 	const cwd = normalizeWorkspaceDirectory(args.cwd);
 	const directories = [cwd];
-	for (const directory of args.directories ?? []) {
+	each(args.directories ?? [], directory => {
 		const normalized = normalizeWorkspaceDirectory(directory, cwd);
 		if (!directories.includes(normalized)) directories.push(normalized);
-	}
+	});
 	return { cwd, directories };
 }
 

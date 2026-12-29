@@ -20,6 +20,7 @@ import {
 	TRUNCATION_NOTICE,
 } from "./session-persistence";
 import { SHAKE_DELTA_TYPE } from "./compaction/types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export { SHAKE_DELTA_TYPE };
 
@@ -91,13 +92,13 @@ const digest = (text: string) => Bun.hash.wyhash(text, 0n).toString(16);
 // Ignore image blocks: a later image-only prune does not invalidate a result's text replacement.
 function resultDigest(content: readonly { type: string; text?: string }[], persisted = false): string {
 	let hash = 0n;
-	for (const block of content) {
+	each(content, block => {
 		if (block.type === "text") {
 			const signed =
 				"textSignature" in block && typeof block.textSignature === "string" && block.textSignature.length > 0;
 			hash = Bun.hash.wyhash(persisted && !signed ? persistedText(block.text!) : block.text!, hash);
 		}
-	}
+	});
 	return hash.toString(16);
 }
 
@@ -278,11 +279,18 @@ function spliceSlot(
 	if (slot) return slot;
 	// Removing an earlier image may shift the slot. Only rebind an unambiguous match.
 	let found: { blockIndex: number; end: number } | undefined;
-	for (const [i, candidate] of owner.content.entries()) {
-		const other = candidate.type === "text" ? match(candidate.text, i) : undefined;
-		if (!other) continue;
-		if (found) return;
-		found = other;
+	{
+		const content: readonly (typeof owner.content)[number][] = owner.content;
+		const walked = first(
+			content,
+			(candidate, i): Returned<{ blockIndex: number; end: number } | undefined> | undefined => {
+				const other = candidate.type === "text" ? match(candidate.text, i) : undefined;
+				if (!other) return;
+				if (found) return returning(undefined);
+				found = other;
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return found;
 }
@@ -417,19 +425,21 @@ export function projectShakeBranch(path: SessionEntry[]): SessionEntry[] {
 	if (!path.some(entry => entry.type === "custom" && entry.customType === SHAKE_DELTA_TYPE)) return path;
 	const projected = path.slice();
 	const indices = new Map<string, number>();
-	for (const [index, event] of path.entries()) {
+	each(path.entries(), ([index, event]) => {
 		if (event.type === "custom" && event.customType === SHAKE_DELTA_TYPE) {
 			// Preserve tree topology but consume this event, so projecting this view again is inert.
 			projected[index] = { ...event, customType: `${SHAKE_DELTA_TYPE}:applied`, data: undefined };
 			const delta = event.data;
 			if (!indices.has(event.id) && isRecord(delta) && nonnegative(delta.at) && Array.isArray(delta.ops)) {
 				const pass = new ShakePass(projected, indices, delta.at);
-				for (const op of delta.ops) if (isEdit(op)) pass.queue(op);
+				each(delta.ops, op => {
+					if (isEdit(op)) pass.queue(op);
+				});
 				applyShakeRegions(pass.items, delta.at, observeSplice);
 				if (validAnchor(delta.anchor)) pass.applyAnchor(delta.anchor);
 			}
 		}
 		indices.set(event.id, index);
-	}
+	});
 	return projected;
 }

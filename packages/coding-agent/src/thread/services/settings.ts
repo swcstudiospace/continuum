@@ -44,6 +44,7 @@ import type { ThreadId } from "../identity";
 import type { WorkerThreadLink } from "../protocol";
 import { RpcClosedError, type RpcMethod, type RpcServe } from "../rpc";
 import type { ThreadService, WorkerPeer } from "../services";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Worker-side receiver of main-instance states; returns `false` once its mirror was collected. */
 export type SettingsMirrorListener = (state: SettingsMirrorState) => boolean | Promise<boolean>;
@@ -121,11 +122,15 @@ function installProcessHooks(): void {
 	processHooksInstalled = true;
 	onProviderSwitchesChange(() => {
 		switchesSeq++;
-		for (const watcher of Array.from(switchWatchers)) watcher();
+		each(Array.from(switchWatchers), watcher => {
+			watcher();
+		});
 	});
 	onActiveRulesChange(() => {
 		rulesSeq++;
-		for (const watcher of Array.from(rulesWatchers)) watcher();
+		each(Array.from(rulesWatchers), watcher => {
+			watcher();
+		});
 	});
 }
 
@@ -350,7 +355,9 @@ export const settingsThreadService: ThreadService = {
 	onWorkerExit(peer) {
 		const subscriptions = peerSubscriptions.get(peer.threadId);
 		peerSubscriptions.delete(peer.threadId);
-		for (const stop of Array.from(subscriptions ?? [])) stop();
+		each(Array.from(subscriptions ?? []), stop => {
+			stop();
+		});
 	},
 	installWorker: importSettings,
 	boot: bootWorker,

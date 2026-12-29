@@ -44,6 +44,7 @@ import type { ThreadService, WorkerPeer } from "./services";
 import type * as AuthService from "./services/auth";
 import type * as Services from "./services/index";
 import { isSubagentWorkerLog, receiveWorkerLog } from "./worker-log";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_INIT_TIMEOUT_MS = 30_000;
 /**
@@ -261,7 +262,9 @@ export class SubagentWorker implements WorkerPeer {
 		let bootMs = 0;
 		try {
 			this.link.handle("ping", nonce => nonce);
-			for (const service of this.#services) service.installMain?.(this);
+			each(this.#services, service => {
+				service.installMain?.(this);
+			});
 			const init: SubagentWorkerInit = {
 				type: "subagent-worker-init",
 				threadId: this.threadId,
@@ -271,9 +274,9 @@ export class SubagentWorker implements WorkerPeer {
 			this.#worker.postMessage(init, [replyPort]);
 			await Promise.race([this.#handshake.promise, deadline.promise]);
 			const globals: Record<string, unknown> = {};
-			for (const service of this.#services) {
+			each(this.#services, service => {
 				if (service.globals) globals[service.name] = service.globals(this);
-			}
+			});
 			await Promise.race([this.link.call("boot", globals), deadline.promise]);
 			bootMs = performance.now() - startedAt;
 			if (this.#options.warmUp) {
@@ -319,7 +322,7 @@ export class SubagentWorker implements WorkerPeer {
 		this.#handshake.reject(new Error(`Subagent worker ${this.threadId} exited before ready: ${reason}`));
 		this.link.close(reason);
 		this.#replyPort.close();
-		for (const service of this.#services) {
+		each(this.#services, service => {
 			try {
 				service.onWorkerExit?.(this, reason);
 			} catch (error) {
@@ -329,7 +332,7 @@ export class SubagentWorker implements WorkerPeer {
 					err: error,
 				});
 			}
-		}
+		});
 		try {
 			this.#options.onExit?.(this, reason);
 		} catch (error) {
@@ -386,7 +389,9 @@ export class SubagentWorkerPool {
 	/** Runs in flight that main placed: its own counted runs plus the runs it sent to workers. */
 	get runsInFlight(): number {
 		let runs = this.#mainRuns;
-		for (const worker of this.#workers.values()) runs += worker.runs;
+		each(this.#workers.values(), worker => {
+			runs += worker.runs;
+		});
 		return runs;
 	}
 
@@ -453,18 +458,29 @@ export class SubagentWorkerPool {
 		if (this.#disposed) return;
 		const slots = this.#slots(this.runsInFlight + Math.max(1, expectedSpawns));
 		let slot = 0;
-		for (const worker of this.#workers.values()) {
-			if (slot++ >= slots) break;
+		first(this.#workers.values(), worker => {
+			if (slot++ >= slots) return BREAK;
 			if (worker.runs === 0) this.#onLoadChange(worker);
-		}
+		});
 		const missing = slots - this.#workers.size - this.#pendingSpawns;
-		for (let i = 0; i < missing; i++) {
-			this.#pendingSpawns++;
-			setImmediate(() => {
-				this.#pendingSpawns--;
-				if (this.#disposed || this.#workers.size >= slots) return;
-				this.#spawn(true);
-			});
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < missing)) return BREAK;
+				this.#pendingSpawns++;
+				setImmediate(() => {
+					this.#pendingSpawns--;
+					if (this.#disposed || this.#workers.size >= slots) return;
+					this.#spawn(true);
+				});
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 
@@ -490,7 +506,9 @@ export class SubagentWorkerPool {
 	dispose(): void {
 		this.#disposed = true;
 		// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot: the loop body may add or remove workers
-		for (const worker of [...this.#workers.values()]) worker.terminate("worker pool disposed");
+		each([...this.#workers.values()], worker => {
+			worker.terminate("worker pool disposed");
+		});
 	}
 
 	/** Worker slots open to `inFlight` runs. */
@@ -505,10 +523,10 @@ export class SubagentWorkerPool {
 		const slots = this.#slots(this.runsInFlight + 1);
 		let least: SubagentWorker | undefined;
 		let slot = 0;
-		for (const worker of this.#workers.values()) {
-			if (slot++ >= slots) break;
+		first(this.#workers.values(), worker => {
+			if (slot++ >= slots) return BREAK;
 			if (!least || worker.runs < least.runs) least = worker;
-		}
+		});
 		const hostsOnMain = this.#options.hostsOnMain !== false;
 		let fewest = least?.runs ?? Number.POSITIVE_INFINITY;
 		let onMain = false;
@@ -554,13 +572,13 @@ export class SubagentWorkerPool {
 			clearTimeout(timer);
 			this.#idleTimers.delete(worker.threadId);
 		}
-		for (const listener of this.#exitListeners) {
+		each(this.#exitListeners, listener => {
 			try {
 				listener(worker, reason);
 			} catch (error) {
 				logger.error("Subagent worker pool exit listener failed", { threadId: worker.threadId, err: error });
 			}
-		}
+		});
 	}
 }
 

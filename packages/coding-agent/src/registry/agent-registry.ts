@@ -19,6 +19,7 @@ import { AgentAwaits, type AgentAwaitsApi } from "./agent-awaits";
 import { oneLineLabel } from "../task/task-details";
 import { type AgentMetricsSummary, type AgentStatus, MAIN_AGENT_ID } from "./agent-hub-types";
 import { noteAgentArrival } from "../ui/tools/agent-identity";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 export { MAIN_AGENT_ID };
 export type { AgentStatus, AgentMetricsSummary };
 
@@ -369,7 +370,7 @@ export class AgentRegistry implements AgentRegistryApi {
 	adoptProjectPaths(token: string, paths: readonly ProjectPathMove[]): void {
 		if (token === this.#lastProjectMove) return;
 		const map = (value: string): string => remapMovePath(value, paths);
-		for (const ref of this.#refs.values()) {
+		each(this.#refs.values(), ref => {
 			const file = ref.sessionFile && map(ref.sessionFile);
 			const history = ref.history;
 			const output = history?.outputPath && map(history.outputPath);
@@ -381,12 +382,12 @@ export class AgentRegistry implements AgentRegistryApi {
 				patch === history?.patchPath &&
 				!nested?.some(p => map(p) !== p)
 			)
-				continue;
+				return;
 			ref.sessionFile = file;
 			if (history)
 				ref.history = { ...history, outputPath: output, patchPath: patch, nestedPatchPaths: nested?.map(map) };
 			this.#emit({ type: "metadata_changed", ref });
-		}
+		});
 		this.#lastProjectMove = token;
 	}
 
@@ -615,12 +616,12 @@ export class AgentRegistry implements AgentRegistryApi {
 	}
 
 	#emit(event: RegistryEvent): void {
-		for (const listener of this.#listeners) {
+		each(this.#listeners, listener => {
 			try {
 				listener(event);
 			} catch {
 				// listeners must not break the dispatch loop
 			}
-		}
+		});
 	}
 }

@@ -13,6 +13,7 @@ import { ToolError } from "../tools/tool-errors";
 import { schemaDeclaresIntentField } from "../utils/tool-schema";
 
 import { cfgEvalToolsEnabled } from "../eval/settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface EvalToolQueryResult {
 	tools: EvalToolDescriptor[];
@@ -61,7 +62,7 @@ async function queryAllEvalTools(
 		queryJsTools(session, names, signal),
 	]);
 	const byName = new Map<string, EvalToolDescriptor>();
-	for (const descriptor of [...python.tools, ...js.tools]) {
+	each([...python.tools, ...js.tools], descriptor => {
 		const existing = byName.get(descriptor.name);
 		if (existing && existing.language !== descriptor.language) {
 			throw new ToolError(
@@ -69,7 +70,7 @@ async function queryAllEvalTools(
 			);
 		}
 		byName.set(descriptor.name, descriptor);
-	}
+	});
 	return [...byName.values()];
 }
 

@@ -27,6 +27,18 @@ import { ForeignToolTranslator } from "./foreign-tools";
 import type { BashExecutionMessage } from "./messages";
 import type { CustomMessageEntry, ModelChangeEntry, SessionEntry, SessionMessageEntry } from "./session-entries";
 import { SessionManager } from "./session-manager";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forAwait,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 interface ClaudeHistoryMetadata {
 	firstMessage?: string;
@@ -102,17 +114,17 @@ async function readTitleSidecar(transcript: string, sessionId: string): Promise<
 async function readHistoryIndex(file: string): Promise<Map<string, ClaudeHistoryMetadata>> {
 	const metadata = new Map<string, ClaudeHistoryMetadata>();
 	try {
-		for await (const { value } of readForeignJsonRecords(file)) {
+		await forAwait(readForeignJsonRecords(file), async ({ value }) => {
 			const id = stringField(value, "sessionId") ?? stringField(value, "session_id");
 			const timestamp = timestampMs(value.timestamp ?? value.ts, 0);
-			if (!id || timestamp <= 0) continue;
+			if (!id || timestamp <= 0) return;
 			const previous = metadata.get(id);
 			const rawText = stringField(value, "display") ?? stringField(value, "text");
 			const text = rawText ? cleanPreview(rawText) : undefined;
 			const cwd = stringField(value, "project");
 			if (!previous) {
 				metadata.set(id, { created: timestamp, modified: timestamp, firstMessage: text, cwd, messageCount: 1 });
-				continue;
+				return;
 			}
 			if (timestamp < previous.created) {
 				previous.created = timestamp;
@@ -122,7 +134,7 @@ async function readHistoryIndex(file: string): Promise<Map<string, ClaudeHistory
 			if (!previous.firstMessage && text) previous.firstMessage = text;
 			previous.messageCount += 1;
 			if (!previous.cwd && cwd) previous.cwd = cwd;
-		}
+		});
 	} catch {
 		// History is an optional index; project files remain independently discoverable.
 	}
@@ -136,9 +148,9 @@ async function readRegisteredProjects(root: string): Promise<string[]> {
 		const parsed: unknown = await Bun.file(config).json();
 		if (!isRecord(parsed) || !isRecord(parsed.projects)) return [];
 		const projects: string[] = [];
-		for (const project in parsed.projects) {
+		each(forInKeys(parsed.projects), project => {
 			if (path.isAbsolute(project)) projects.push(project);
-		}
+		});
 		return projects;
 	} catch {
 		return [];
@@ -171,10 +183,13 @@ const CLAUDE_CWD_PREFIX_BYTES = 64 * 1024;
  */
 async function recordedCwd(file: string): Promise<string | undefined> {
 	const prefix = await Bun.file(file).slice(0, CLAUDE_CWD_PREFIX_BYTES).text();
-	for (const value of parseJsonlLenient<unknown>(prefix)) {
-		if (!isRecord(value)) continue;
-		const cwd = stringField(value, "cwd");
-		if (cwd) return cwd;
+	{
+		const walked = first(parseJsonlLenient<unknown>(prefix), (value): Returned<string | undefined> | undefined => {
+			if (!isRecord(value)) return;
+			const cwd = stringField(value, "cwd");
+			if (cwd) return returning(cwd);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -182,21 +197,21 @@ async function recordedCwd(file: string): Promise<string | undefined> {
 async function projectFiles(root: string): Promise<Array<{ file: string; cwd: string }>> {
 	const registered = await readRegisteredProjects(root);
 	const found: Array<{ file: string; cwd: string }> = [];
-	for (const containerName of ["projects", ".projects"]) {
+	await eachAsync(["projects", ".projects"], async containerName => {
 		const container = path.join(root, containerName);
 		const projects = await fs.readdir(container, { withFileTypes: true }).catch(() => []);
-		for (const project of projects) {
-			if (!project.isDirectory()) continue;
+		await eachAsync(projects, async project => {
+			if (!project.isDirectory()) return;
 			const directory = path.join(container, project.name);
 			const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => []);
 			const cwd = projectCwd(project.name, registered);
-			for (const entry of entries) {
+			each(entries, entry => {
 				if (entry.isFile() && entry.name.endsWith(".jsonl")) {
 					found.push({ file: path.join(directory, entry.name), cwd });
 				}
-			}
-		}
-	}
+			});
+		});
+	});
 	return found;
 }
 
@@ -216,10 +231,10 @@ function userPart(value: unknown): TextContent | ImageContent | undefined {
 /** The text and image parts of a content block list, other blocks dropped. */
 function userParts(blocks: unknown[]): (TextContent | ImageContent)[] {
 	const content: (TextContent | ImageContent)[] = [];
-	for (const block of blocks) {
+	each(blocks, block => {
 		const part = userPart(block);
 		if (part) content.push(part);
-	}
+	});
 	return content;
 }
 
@@ -243,13 +258,22 @@ const OPENING_TAG = /^<([\w-]+)>/;
 function isHarnessText(text: string): boolean {
 	let rest = text.trim();
 	if (!rest) return false;
-	while (rest) {
-		const tag = OPENING_TAG.exec(rest)?.[1];
-		if (!tag || !HARNESS_TAGS[tag]) return false;
-		const close = `</${tag}>`;
-		const end = rest.indexOf(close);
-		if (end < 0) return false;
-		rest = rest.slice(end + close.length).trimStart();
+	{
+		const spin = (budget: number): Returned<boolean> | Break | undefined => {
+			if (!rest) return BREAK;
+			const tag = OPENING_TAG.exec(rest)?.[1];
+			if (!tag || !HARNESS_TAGS[tag]) return returning(false);
+			const close = `</${tag}>`;
+			const end = rest.indexOf(close);
+			if (end < 0) return returning(false);
+			rest = rest.slice(end + close.length).trimStart();
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return true;
 }
@@ -278,8 +302,8 @@ function toolResultContent(value: unknown): (TextContent | ImageContent)[] {
 function assistantContent(value: unknown): (TextContent | ThinkingContent | ToolCall)[] {
 	if (!Array.isArray(value)) return [];
 	const content: (TextContent | ThinkingContent | ToolCall)[] = [];
-	for (const block of value) {
-		if (!isRecord(block)) continue;
+	each(value, block => {
+		if (!isRecord(block)) return;
 		if (block.type === "text" && typeof block.text === "string") {
 			content.push({ type: "text", text: block.text });
 		} else if (block.type === "thinking" && typeof block.thinking === "string") {
@@ -289,11 +313,11 @@ function assistantContent(value: unknown): (TextContent | ThinkingContent | Tool
 		} else if (block.type === "tool_use") {
 			const id = stringField(block, "id");
 			const name = stringField(block, "name");
-			if (!id || !name) continue;
+			if (!id || !name) return;
 			const argumentsValue = isRecord(block.input) ? block.input : {};
 			content.push({ type: "toolCall", id, name, arguments: argumentsValue });
 		}
-	}
+	});
 	return content;
 }
 
@@ -388,7 +412,9 @@ function convertRecord(record: Record<string, unknown>, fallbackTimestamp: numbe
 	let contentHidden = false;
 	// `toolUseResult` describes the record's one tool result: beside several it cannot say whose it is.
 	let toolResultCount = 0;
-	for (const block of rawContent) if (isRecord(block) && block.type === "tool_result") toolResultCount++;
+	each(rawContent, block => {
+		if (isRecord(block) && block.type === "tool_result") toolResultCount++;
+	});
 	const extra = toolResultCount === 1 ? record.toolUseResult : undefined;
 	const flushContent = () => {
 		if (content.length === 0) return;
@@ -399,43 +425,78 @@ function convertRecord(record: Record<string, unknown>, fallbackTimestamp: numbe
 		);
 		content = [];
 	};
-	for (let index = 0; index < rawContent.length; index += 1) {
-		const block = rawContent[index];
-		const part = userPart(block);
-		if (part) {
-			let shown: TextContent | ImageContent | undefined = part;
-			if (part.type === "text") {
-				const bash = bashModePart(part.text);
-				if (bash) {
-					flushContent();
-					results.push({ ...bash, suffix: `bash-${index}` });
-					continue;
+	{
+		let cursor2 = 0;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < rawContent.length)) return BREAK;
+			const block = rawContent[index];
+			const part = userPart(block);
+			if (part) {
+				let shown: TextContent | ImageContent | undefined = part;
+				if (part.type === "text") {
+					const bash = bashModePart(part.text);
+					if (bash) {
+						flushContent();
+						results.push({ ...bash, suffix: `bash-${index}` });
+						{
+							if (budget2 === 0) {
+								cursor2 = index + 1;
+								return;
+							}
+							return spin2(index + 1, budget2 - 1);
+						}
+					}
+					const text = userText(part.text);
+					shown = text === undefined ? undefined : text === part.text ? part : { type: "text", text };
 				}
-				const text = userText(part.text);
-				shown = text === undefined ? undefined : text === part.text ? part : { type: "text", text };
+				const hidden = shown === undefined;
+				if (hidden !== contentHidden) flushContent();
+				if (content.length === 0) {
+					contentStart = index;
+					contentHidden = hidden;
+				}
+				content.push(shown ?? part);
+				{
+					if (budget2 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
 			}
-			const hidden = shown === undefined;
-			if (hidden !== contentHidden) flushContent();
-			if (content.length === 0) {
-				contentStart = index;
-				contentHidden = hidden;
+			if (!isRecord(block) || block.type !== "tool_result") {
+				if (budget2 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
 			}
-			content.push(shown ?? part);
-			continue;
-		}
-		if (!isRecord(block) || block.type !== "tool_result") continue;
-		const toolCallId = stringField(block, "tool_use_id");
-		if (!toolCallId) continue;
-		flushContent();
-		const message: ToolResultMessage = {
-			role: "toolResult",
-			toolCallId,
-			toolName: "unknown",
-			content: toolResultContent(block.content),
-			isError: block.is_error === true,
-			timestamp,
+			const toolCallId = stringField(block, "tool_use_id");
+			if (!toolCallId) {
+				if (budget2 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			}
+			flushContent();
+			const message: ToolResultMessage = {
+				role: "toolResult",
+				toolCallId,
+				toolName: "unknown",
+				content: toolResultContent(block.content),
+				isError: block.is_error === true,
+				timestamp,
+			};
+			results.push({ message, suffix: `tool-${index}`, extra });
+
+			if (budget2 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
 		};
-		results.push({ message, suffix: `tool-${index}`, extra });
+		unfold(() => spin2(cursor2, 64));
 	}
 	flushContent();
 	return results;
@@ -444,9 +505,15 @@ function convertRecord(record: Record<string, unknown>, fallbackTimestamp: numbe
 function uniqueEntryId(base: string, used: Set<string>): string {
 	let id = base;
 	let suffix = 2;
-	while (used.has(id)) {
-		id = `${base}-${suffix}`;
-		suffix += 1;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!used.has(id)) return BREAK;
+			id = `${base}-${suffix}`;
+			suffix += 1;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	used.add(id);
 	return id;
@@ -469,7 +536,7 @@ export class ClaudeSessionStore implements ForeignSessionStore {
 			projectFiles(this.#root),
 		]);
 		const sessions: ForeignSessionInfo[] = [];
-		for (const item of files) {
+		await eachAsync(files, async item => {
 			try {
 				const stats = await fs.stat(item.file);
 				const id = path.basename(item.file, ".jsonl");
@@ -490,7 +557,7 @@ export class ClaudeSessionStore implements ForeignSessionStore {
 			} catch {
 				// Files may disappear while Claude rotates its session store.
 			}
-		}
+		});
 		return sessions.sort(
 			(left, right) => right.modified.getTime() - left.modified.getTime() || left.path.localeCompare(right.path),
 		);
@@ -547,13 +614,13 @@ export class ClaudeSessionStore implements ForeignSessionStore {
 		let sourceCwd: string | undefined;
 		let sourceTitle: string | undefined;
 		let aiTitle: string | undefined;
-		for (const { value } of records) {
+		each(records, ({ value }) => {
 			const uuid = stringField(value, "uuid");
 			if (uuid) sourceParents.set(uuid, stringField(value, "parentUuid") ?? null);
 			if (!sourceCwd) sourceCwd = stringField(value, "cwd");
 			if (value.type === "custom-title") sourceTitle = stringField(value, "customTitle") ?? sourceTitle;
 			if (value.type === "ai-title") aiTitle = stringField(value, "aiTitle") ?? aiTitle;
-		}
+		});
 
 		const manager = SessionManager.inMemory(sourceCwd ?? fallbackCwd);
 		const sourceTails = new Map<string, string>();
@@ -579,18 +646,27 @@ export class ClaudeSessionStore implements ForeignSessionStore {
 		const resolveParent = (sourceId: string | undefined): string | null => {
 			const seen = new Set<string>();
 			let cursor = sourceId;
-			while (cursor && !seen.has(cursor)) {
-				seen.add(cursor);
-				const retained = sourceTails.get(cursor);
-				if (retained) return retained;
-				cursor = sourceParents.get(cursor) ?? undefined;
+			{
+				const spin4 = (budget4: number): Returned<string | null> | Break | undefined => {
+					if (!(cursor && !seen.has(cursor))) return BREAK;
+					seen.add(cursor);
+					const retained = sourceTails.get(cursor);
+					if (retained) return returning(retained);
+					cursor = sourceParents.get(cursor) ?? undefined;
+
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				};
+				{
+					const walked2 = unfold(() => spin4(64));
+					if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+				}
 			}
 			return null;
 		};
 
-		for (const { value, line } of records) {
+		each(records, ({ value, line }) => {
 			const converted = convertRecord(value, stats.mtimeMs);
-			if (converted.length === 0) continue;
+			if (converted.length === 0) return;
 			const sourceUuid = stringField(value, "uuid") ?? `line-${line}`;
 			let parentId = resolveParent(stringField(value, "parentUuid"));
 			const timestamp = isoTimestamp(value.timestamp, stats.mtimeMs);
@@ -610,7 +686,7 @@ export class ClaudeSessionStore implements ForeignSessionStore {
 					lastModel = model;
 				}
 			}
-			for (const item of converted) {
+			each(converted, item => {
 				synthetic += 1;
 				const id = uniqueEntryId(`claude-${sourceUuid}-${item.suffix}-${synthetic}`, usedIds);
 				const parentInput = parentId ? inputs.get(parentId) : undefined;
@@ -658,14 +734,14 @@ export class ClaudeSessionStore implements ForeignSessionStore {
 				}
 				ingest(entry);
 				parentId = id;
-			}
+			});
 			if (parentId) sourceTails.set(sourceUuid, parentId);
-		}
+		});
 
-		for (const entry of staged) {
+		each(staged, entry => {
 			const input = inputs.get(entry.id);
 			if (!input?.folded || input.referenced) manager.ingestReplicatedEntry(entry);
-		}
+		});
 
 		// The sidecar is rewritten on every /rename, so it outranks older transcript titles.
 		const userTitle = listedTitle ?? sourceTitle;

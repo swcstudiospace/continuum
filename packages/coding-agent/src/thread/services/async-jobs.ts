@@ -42,6 +42,7 @@ import {
 } from "./async-jobs-protocol";
 import { RemoteAsyncJobManager } from "./async-jobs-remote";
 import { ignoreSettle, PeerCleanups } from "./support";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 registerRpcError("AsyncJobError", message => new AsyncJobError(message));
 
@@ -107,7 +108,7 @@ class JobFeedMirror implements JobWidgetInputs {
 	apply(delta: JobFeedDelta, final = false): void {
 		if (delta.pids) this.pids = delta.pids;
 		if (delta.brief) this.#brief = delta.brief;
-		for (const source of delta.sources ?? []) {
+		each(delta.sources ?? [], source => {
 			let mirror = this.#sources.get(source.id);
 			if (!mirror || source.reset) {
 				mirror = new MirroredSource(source.id, source.label);
@@ -115,11 +116,13 @@ class JobFeedMirror implements JobWidgetInputs {
 			}
 			mirror.append(source.text);
 			if (!source.open) mirror.close();
-		}
+		});
 		if (final) {
 			this.#done = true;
 			this.pids = [];
-			for (const mirror of this.#sources.values()) mirror.close();
+			each(this.#sources.values(), mirror => {
+				mirror.close();
+			});
 		}
 	}
 

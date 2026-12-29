@@ -6,6 +6,7 @@ import {
 } from "./indexed-session-storage";
 import { SessionWriteConflictError } from "./session-storage";
 import type { SessionTitleUpdate } from "./session-title-slot";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Minimal subset of the `bun:redis` `RedisClient` surface used by
@@ -150,11 +151,15 @@ class RedisSessionStorageBackend implements SessionStorageBackend {
 		const titles: Record<string, string> = titleRaw ?? {};
 		const seen = new Set<string>();
 		let cursor = "0";
-		do {
+		await unfoldAsync(async () => {
 			const [next, batch] = await this.#client.scan(cursor, "MATCH", pattern, "COUNT", String(this.#scanCount));
 			cursor = next;
-			for (const key of batch) seen.add(key);
-		} while (cursor !== "0");
+			each(batch, key => {
+				seen.add(key);
+			});
+
+			if (!(cursor !== "0")) return BREAK;
+		});
 
 		const fallbackMtimeMs = Date.now();
 		return Promise.all(

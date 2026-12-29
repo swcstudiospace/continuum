@@ -26,6 +26,7 @@ import { capFrameDataBytes, frameDataBytesBudget, providerImageBudget } from "@o
 import { supportsRemoteImageUrls } from "../blob-broker/context-images";
 import { declaredTools } from "../utils/tool-declarations";
 import { imageDecodeFailureReason } from "../utils/image-input";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const IMAGE_OMISSION: TextContent = {
 	type: "text",
@@ -61,17 +62,17 @@ const REQUEST_ENVELOPE_BYTES = 64_000;
  */
 function countImages(context: Context, metadataWire: boolean): number {
 	let count = 0;
-	for (const message of context.messages) {
-		if (message.role === "assistant") continue;
+	each(context.messages, message => {
+		if (message.role === "assistant") return;
 		if (sentScreenshotBytes(message, metadataWire) !== undefined) {
 			count++;
-			continue;
+			return;
 		}
-		if (!Array.isArray(message.content)) continue;
-		for (const part of message.content) {
+		if (!Array.isArray(message.content)) return;
+		each(message.content, part => {
 			if (part.type === "image") count++;
-		}
-	}
+		});
+	});
 	return count;
 }
 
@@ -115,11 +116,12 @@ function sentScreenshotBytes(message: Message, metadataWire: boolean): number | 
 function sentImageBytes(message: Message, model: Model, metadataWire: boolean): number {
 	const screenshot = sentScreenshotBytes(message, metadataWire);
 	if (screenshot !== undefined) return screenshot;
-	if (!Array.isArray(message.content)) return 0;
+	const content = message.content;
+	if (!Array.isArray(content)) return 0;
 	let bytes = 0;
-	for (const part of message.content) {
+	each(content, (part: (typeof content)[number]) => {
 		if (part.type === "image") bytes += inlineImageBytes(part, model);
-	}
+	});
 	return bytes;
 }
 
@@ -135,7 +137,9 @@ interface TextFrame extends ImageContent {
  * Set on the blocks themselves, which a frame sink finds by identity; copies made by spreading keep the mark.
  */
 export function markTextFrames(frames: readonly TextFrame[]): void {
-	for (const frame of frames) frame[kTextFrame] = true;
+	each(frames, frame => {
+		frame[kTextFrame] = true;
+	});
 }
 
 /** Where an image's eviction key starts: the message's stable identity across requests. */
@@ -200,20 +204,20 @@ function dropEvictedImages(context: Context, model: Model, metadataWire: boolean
 	if (evicted.size === 0) return context;
 	const present = new Set<string>();
 	let anyEvicted = false;
-	for (const message of context.messages) {
+	each(context.messages, message => {
 		const key = evictionMessageKey(message);
-		if (key === undefined) continue;
+		if (key === undefined) return;
 		present.add(key);
-		if (anyEvicted) continue;
+		if (anyEvicted) return;
 		if (sentScreenshotBytes(message, metadataWire) !== undefined) {
 			anyEvicted = evicted.has(screenshotImageKey(key));
 		} else if (Array.isArray(message.content)) {
 			anyEvicted = message.content.some(part => part.type === "image" && evicted.has(contentImageKey(key, part)));
 		}
-	}
-	for (const key of evicted) {
+	});
+	each(evicted, key => {
 		if (!present.has(key.slice(0, key.lastIndexOf("#")))) evicted.delete(key);
-	}
+	});
 	if (!anyEvicted) return context;
 	return clampImages(context, {
 		remainingDrops: 0,
@@ -256,31 +260,54 @@ function clampContent(
 ): UserContentBlock[] | undefined {
 	let clamped: UserContentBlock[] | undefined;
 	let dropped = 0;
-	for (let index = 0; index < content.length; index++) {
-		const part = content[index];
-		if (part.type === "image") {
-			const key = scope === undefined ? undefined : contentImageKey(scope, part);
-			if (key !== undefined && state.evicted?.has(key)) {
-				clamped ??= content.slice(0, index);
-				dropped++;
-				continue;
-			}
-			if (needsImageDrop(state)) {
-				const bytes = state.byteBudget === Number.POSITIVE_INFINITY ? 0 : inlineImageBytes(part, state.model);
-				if (
-					state.remainingDrops > 0 ||
-					(state.inlineBytes > state.byteBudget && bytes > 0 && !(part as TextFrame)[kTextFrame])
-				) {
+	{
+		let cursor = 0;
+		const spin = (index: number, budget2: number): Break | undefined => {
+			if (!(index < content.length)) return BREAK;
+			const part = content[index];
+			if (part.type === "image") {
+				const key = scope === undefined ? undefined : contentImageKey(scope, part);
+				if (key !== undefined && state.evicted?.has(key)) {
 					clamped ??= content.slice(0, index);
-					if (state.remainingDrops > 0) state.remainingDrops--;
-					state.inlineBytes -= bytes;
 					dropped++;
-					if (key !== undefined) state.evicted?.add(key);
-					continue;
+					{
+						if (budget2 === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget2 - 1);
+					}
+				}
+				if (needsImageDrop(state)) {
+					const bytes = state.byteBudget === Number.POSITIVE_INFINITY ? 0 : inlineImageBytes(part, state.model);
+					if (
+						state.remainingDrops > 0 ||
+						(state.inlineBytes > state.byteBudget && bytes > 0 && !(part as TextFrame)[kTextFrame])
+					) {
+						clamped ??= content.slice(0, index);
+						if (state.remainingDrops > 0) state.remainingDrops--;
+						state.inlineBytes -= bytes;
+						dropped++;
+						if (key !== undefined) state.evicted?.add(key);
+						{
+							if (budget2 === 0) {
+								cursor = index + 1;
+								return;
+							}
+							return spin(index + 1, budget2 - 1);
+						}
+					}
 				}
 			}
-		}
-		clamped?.push(part);
+			clamped?.push(part);
+
+			if (budget2 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (!clamped) return undefined;
 	// One note per message, whichever pass dropped the images: the next request drops them all in one pass, and must
@@ -438,18 +465,53 @@ function newestImageMessages(
 	let user: Message | undefined;
 	let toolResult: Message | undefined;
 	let bytes = 0;
-	for (let index = context.messages.length - 1; index >= 0 && !(user && toolResult); index--) {
-		const message = context.messages[index];
-		if (!Array.isArray(message.content)) continue;
-		const isUser = !user && message.role === "user" && message.historyRewriteAt === undefined;
-		if (!isUser && (toolResult || message.role !== "toolResult")) continue;
-		const messageBytes = sentImageBytes(message, model, metadataWire);
-		if (isUser) user = message;
-		else if (messageBytes > 0) toolResult = message;
-		else continue;
-		if (messageBytes === 0 || bytes + messageBytes > imageRoom) continue;
-		bytes += messageBytes;
-		kept.add(message);
+	{
+		let cursor2 = context.messages.length - 1;
+		const spin2 = (index: number, budget3: number): Break | undefined => {
+			if (!(index >= 0 && !(user && toolResult))) return BREAK;
+			const message = context.messages[index];
+			if (!Array.isArray(message.content)) {
+				if (budget3 === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget3 - 1);
+			}
+			const isUser = !user && message.role === "user" && message.historyRewriteAt === undefined;
+			if (!isUser && (toolResult || message.role !== "toolResult")) {
+				if (budget3 === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget3 - 1);
+			}
+			const messageBytes = sentImageBytes(message, model, metadataWire);
+			if (isUser) user = message;
+			else if (messageBytes > 0) toolResult = message;
+			else {
+				if (budget3 === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget3 - 1);
+			}
+			if (messageBytes === 0 || bytes + messageBytes > imageRoom) {
+				if (budget3 === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget3 - 1);
+			}
+			bytes += messageBytes;
+			kept.add(message);
+
+			if (budget3 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin2(index - 1, budget3 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return kept;
 }
@@ -556,9 +618,9 @@ export function clampProviderContextImageBytes(
 	const base = evicted ? dropEvictedImages(context, model, metadataWire, evicted) : context;
 	let inlineBytes = 0;
 	// Assistant images are model outputs no serializer replays (see countImages): never charged.
-	for (const message of base.messages) {
+	each(base.messages, message => {
 		if (message.role !== "assistant") inlineBytes += sentImageBytes(message, model, metadataWire);
-	}
+	});
 	if (inlineBytes === 0) return base;
 	const bodyLimit = resolveRequestBodyByteLimit(model, budgetedHost);
 	if (bodyLimit === undefined) {
@@ -572,36 +634,44 @@ export function clampProviderContextImageBytes(
 	// Only what the other bytes leave of the body limit may hold images, whatever the image budget allows.
 	let imageRoom = bodyLimit - REQUEST_ENVELOPE_BYTES - otherRequestBytes(base, model, metadataWire);
 	let clamped = base;
-	for (;;) {
-		const budget = Math.min(byteBudget, imageRoom);
-		if (inlineBytes <= budget) return clamped;
-		const kept = newestImageMessages(clamped, model, metadataWire, imageRoom);
-		const state: ImageBudgetState = {
-			remainingDrops: 0,
-			inlineBytes,
-			byteBudget: Math.max(0, inlineBytes - steppedExcess(inlineBytes - budget, budget, evictionStepPercent)),
-			model,
-			metadataWire,
-			kept,
-			fallbackTextBytes: 0,
-			evicted,
+	{
+		const spin3 = (budget4: number): Returned<Context> | undefined => {
+			const budget = Math.min(byteBudget, imageRoom);
+			if (inlineBytes <= budget) return returning(clamped);
+			const kept = newestImageMessages(clamped, model, metadataWire, imageRoom);
+			const state: ImageBudgetState = {
+				remainingDrops: 0,
+				inlineBytes,
+				byteBudget: Math.max(0, inlineBytes - steppedExcess(inlineBytes - budget, budget, evictionStepPercent)),
+				model,
+				metadataWire,
+				kept,
+				fallbackTextBytes: 0,
+				evicted,
+			};
+			clamped = clampImages(clamped, state);
+			// Text that evicted computer screenshots send instead shrinks the room: evict again while it crowds the rest.
+			if (!state.fallbackTextBytes) return returning(clamped);
+			imageRoom -= state.fallbackTextBytes;
+			inlineBytes = state.inlineBytes;
+
+			return budget4 === 0 ? undefined : spin3(budget4 - 1);
 		};
-		clamped = clampImages(clamped, state);
-		// Text that evicted computer screenshots send instead shrinks the room: evict again while it crowds the rest.
-		if (!state.fallbackTextBytes) return clamped;
-		imageRoom -= state.fallbackTextBytes;
-		inlineBytes = state.inlineBytes;
+		return unfold(() => spin3(64)).value;
 	}
 }
 
 /** Image blocks of `context`; with `archiveOnly`, those of summary (rewritten-history) messages, as {@link capArchiveFrameBytes}. */
 export function countImageBlocks(context: Context, archiveOnly = false): number {
 	let count = 0;
-	for (const message of context.messages) {
-		if (!Array.isArray(message.content)) continue;
-		if (archiveOnly && (message.role !== "user" || message.historyRewriteAt === undefined)) continue;
-		for (const part of message.content) if (part.type === "image") count++;
-	}
+	each(context.messages, message => {
+		const content = message.content;
+		if (!Array.isArray(content)) return;
+		if (archiveOnly && (message.role !== "user" || message.historyRewriteAt === undefined)) return;
+		each(content, (part: (typeof content)[number]) => {
+			if (part.type === "image") count++;
+		});
+	});
 	return count;
 }
 
@@ -616,15 +686,29 @@ export function countImageBlocks(context: Context, archiveOnly = false): number 
 export function capArchiveFrameBytes(context: Context, model: Model): Context {
 	const budget = frameDataBytesBudget(model);
 	let messages: Message[] | undefined;
-	for (let index = 0; index < context.messages.length; index++) {
-		const message = context.messages[index];
-		if (message.role !== "user" || message.historyRewriteAt === undefined || !Array.isArray(message.content)) {
-			continue;
-		}
-		const content = capFrameDataBytes(message.content, budget);
-		if (content === message.content) continue;
-		messages ??= context.messages.slice();
-		messages[index] = { ...message, content };
+	{
+		let index = 0;
+		const spin4 = (budget5: number): Break | undefined => {
+			if (!(index < context.messages.length)) return BREAK;
+			const message = context.messages[index];
+			if (message.role !== "user" || message.historyRewriteAt === undefined || !Array.isArray(message.content)) {
+				{
+					index++;
+					return budget5 === 0 ? undefined : spin4(budget5 - 1);
+				}
+			}
+			const content = capFrameDataBytes(message.content, budget);
+			if (content === message.content) {
+				index++;
+				return budget5 === 0 ? undefined : spin4(budget5 - 1);
+			}
+			messages ??= context.messages.slice();
+			messages[index] = { ...message, content };
+
+			index++;
+			return budget5 === 0 ? undefined : spin4(budget5 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return messages ? { ...context, messages } : context;
 }
@@ -723,16 +807,28 @@ async function replaceUnreadableContent(
 	model: Model,
 ): Promise<UserContentBlock[] | undefined> {
 	let replaced: UserContentBlock[] | undefined;
-	for (let index = 0; index < content.length; index++) {
-		const part = content[index];
-		if (part.type !== "image" || !sendsInlineImageBytes(part, model)) continue;
-		const reason = await unreadableImageReason(part);
-		if (reason === null) continue;
-		replaced ??= [...content];
-		replaced[index] = {
-			type: "text",
-			text: `[image omitted: undecodable ${part.mimeType ?? "image"} data (${reason})]`,
-		};
+	{
+		let index = 0;
+		await unfoldAsync(async () => {
+			if (!(index < content.length)) return BREAK;
+			const part = content[index];
+			if (part.type !== "image" || !sendsInlineImageBytes(part, model)) {
+				index++;
+				return;
+			}
+			const reason = await unreadableImageReason(part);
+			if (reason === null) {
+				index++;
+				return;
+			}
+			replaced ??= [...content];
+			replaced[index] = {
+				type: "text",
+				text: `[image omitted: undecodable ${part.mimeType ?? "image"} data (${reason})]`,
+			};
+
+			index++;
+		});
 	}
 	return replaced;
 }
@@ -765,13 +861,23 @@ async function replaceUnreadableNativeItem(
 	const rewrittenItem = await replaceUnreadableNativePart(item);
 	if (rewrittenItem) return rewrittenItem;
 	if (!Array.isArray(item.content)) return undefined;
+	const parts: unknown[] = item.content;
 
 	let content: unknown[] | undefined;
-	for (let index = 0; index < item.content.length; index++) {
-		const rewritten = await replaceUnreadableNativePart(item.content[index]);
-		if (!rewritten) continue;
-		content ??= [...item.content];
-		content[index] = rewritten;
+	{
+		let index = 0;
+		await unfoldAsync(async () => {
+			if (!(index < parts.length)) return BREAK;
+			const rewritten = await replaceUnreadableNativePart(parts[index]);
+			if (!rewritten) {
+				index++;
+				return;
+			}
+			content ??= [...parts];
+			content[index] = rewritten;
+
+			index++;
+		});
 	}
 	return content ? { ...item, content } : undefined;
 }
@@ -797,11 +903,20 @@ async function replaceUnreadableNativePayload(
 ): Promise<ProviderPayload | undefined> {
 	if (payload?.type !== "openaiResponsesHistory" || !Array.isArray(payload.items)) return undefined;
 	let items: Array<Record<string, unknown>> | undefined;
-	for (let index = 0; index < payload.items.length; index++) {
-		const rewritten = await replaceUnreadableNativeItem(payload.items[index]!);
-		if (!rewritten) continue;
-		items ??= [...payload.items];
-		items[index] = rewritten;
+	{
+		let index = 0;
+		await unfoldAsync(async () => {
+			if (!(index < payload.items.length)) return BREAK;
+			const rewritten = await replaceUnreadableNativeItem(payload.items[index]!);
+			if (!rewritten) {
+				index++;
+				return;
+			}
+			items ??= [...payload.items];
+			items[index] = rewritten;
+
+			index++;
+		});
 	}
 	return items ? { ...payload, items } : undefined;
 }
@@ -876,11 +991,20 @@ async function dropUnreadableFromMessage(message: Message, model: Model): Promis
  */
 export async function dropUnreadableContextImages(context: Context, model: Model): Promise<Context> {
 	let messages: Message[] | undefined;
-	for (let index = 0; index < context.messages.length; index++) {
-		const rewritten = await dropUnreadableFromMessage(context.messages[index], model);
-		if (!rewritten) continue;
-		messages ??= [...context.messages];
-		messages[index] = rewritten;
+	{
+		let index = 0;
+		await unfoldAsync(async () => {
+			if (!(index < context.messages.length)) return BREAK;
+			const rewritten = await dropUnreadableFromMessage(context.messages[index], model);
+			if (!rewritten) {
+				index++;
+				return;
+			}
+			messages ??= [...context.messages];
+			messages[index] = rewritten;
+
+			index++;
+		});
 	}
 	return messages ? { ...context, messages } : context;
 }

@@ -44,36 +44,80 @@ import { readStepProgress } from "./steps";
 import { formatTaskResultSummary } from "./result-summary";
 import { cfgTaskMaxRuntimeMs } from "./settings";
 import { buildWorkPoolOutputSchema } from "./workpool-yield";
+import { type Break, type Returned, BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const SUBAGENT_REACTIVATION_CUSTOM_TYPE = "subagent_reactivation";
 
 function previousActivation(entries: readonly SessionEntry[]): { start: number; reactivated: Set<string> } | undefined {
 	let current = false;
 	const reactivated = new Set<string>();
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index]!;
-		if (entry.type !== "custom") continue;
-		if (entry.customType === SESSION_ACTIVATION_CUSTOM_TYPE) {
-			if (!current) {
-				current = true;
-				continue;
+	{
+		let cursor = entries.length - 1;
+		const spin = (
+			index: number,
+			budget: number,
+		): Returned<{ start: number; reactivated: Set<string> } | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = entries[index]!;
+			if (entry.type !== "custom") {
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
 			}
-			const start = Date.parse(entry.timestamp);
-			return Number.isFinite(start) ? { start, reactivated } : undefined;
-		}
-		if (current && entry.customType === SUBAGENT_REACTIVATION_CUSTOM_TYPE && typeof entry.data === "string") {
-			reactivated.add(entry.data);
+			if (entry.customType === SESSION_ACTIVATION_CUSTOM_TYPE) {
+				if (!current) {
+					current = true;
+					{
+						if (budget === 0) {
+							cursor = index - 1;
+							return;
+						}
+						return spin(index - 1, budget - 1);
+					}
+				}
+				const start = Date.parse(entry.timestamp);
+				return returning(Number.isFinite(start) ? { start, reactivated } : undefined);
+			}
+			if (current && entry.customType === SUBAGENT_REACTIVATION_CUSTOM_TYPE && typeof entry.data === "string") {
+				reactivated.add(entry.data);
+			}
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return undefined;
 }
 
 function lastMessageTime(entries: readonly SessionEntry[]): number | undefined {
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index]!;
-		if (entry.type !== "message") continue;
-		const timestamp = Date.parse(entry.timestamp);
-		return Number.isFinite(timestamp) ? timestamp : undefined;
+	{
+		let cursor2 = entries.length - 1;
+		const spin2 = (index: number, budget2: number): Returned<number | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = entries[index]!;
+			if (entry.type !== "message") {
+				if (budget2 === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget2 - 1);
+			}
+			const timestamp = Date.parse(entry.timestamp);
+			return returning(Number.isFinite(timestamp) ? timestamp : undefined);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return undefined;
 }
@@ -102,7 +146,9 @@ export async function restoreSession(session: AgentSession, options: RestoreOpti
 	let revivals: Revival[] = [];
 	if (manager) {
 		revivals = await findRevivals(session);
-		for (const revival of revivals) await startRevival(session, manager, revival, revivals, options);
+		await eachAsync(revivals, async revival => {
+			await startRevival(session, manager, revival, revivals, options);
+		});
 	}
 	if (revivals.length > 0) logger.info("Restored interrupted subagents", { ids: revivals.map(r => r.id) });
 	const turn = await session.restoreInterruptedTurn(continuingOf(MAIN_AGENT_ID, revivals));
@@ -121,10 +167,10 @@ interface Revival {
 /** The revivals `ownerId` spawned, keyed by its spawning call. */
 function continuingOf(ownerId: string, revivals: readonly Revival[]): ContinuingSubagents {
 	const calls: Record<string, string[]> = {};
-	for (const { id, ref, init } of revivals) {
-		if ((ref.parentId ?? MAIN_AGENT_ID) !== ownerId || !init.parentToolCallId) continue;
+	each(revivals, ({ id, ref, init }) => {
+		if ((ref.parentId ?? MAIN_AGENT_ID) !== ownerId || !init.parentToolCallId) return;
 		(calls[init.parentToolCallId] ??= []).push(id);
-	}
+	});
 	return calls;
 }
 
@@ -150,12 +196,12 @@ async function findRevivals(session: AgentSession): Promise<Revival[]> {
 	// Parents first: a child's result is delivered to its parent's session.
 	const keys = Object.keys(subSessions).sort((a, b) => a.split("/").length - b.split("/").length);
 	const revivals: Revival[] = [];
-	for (const key of keys) {
+	each(keys, key => {
 		const sub = subSessions[key]!;
-		if (sub.aborted || !hasRestorableTurn(sub.entries)) continue;
+		if (sub.aborted || !hasRestorableTurn(sub.entries)) return;
 		const lastMessage = lastMessageTime(sub.entries);
 		if (lastMessage === undefined || (lastMessage <= previous.start && !previous.reactivated.has(sub.agentId))) {
-			continue;
+			return;
 		}
 		const id = sub.agentId;
 		const ref = registry.get(id);
@@ -170,10 +216,10 @@ async function findRevivals(session: AgentSession): Promise<Revival[]> {
 			init.isolated
 		) {
 			logger.debug("Interrupted subagent cannot be revived; not restored", { id });
-			continue;
+			return;
 		}
 		revivals.push({ id, ref, sessionFile: ref.sessionFile, init, entries: sub.entries });
-	}
+	});
 	return revivals;
 }
 

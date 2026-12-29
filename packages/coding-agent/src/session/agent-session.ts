@@ -847,6 +847,22 @@ import {
 	cfgToolsApproval,
 } from "../tools/settings";
 import { cfgTtsrJudge } from "../export/ttsr-settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	drain,
+	each,
+	eachAsync,
+	first as firstKernel,
+	firstAsync,
+	forAwait,
+	forInKeys,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Advisor settings whose edit toggles or rebuilds a running advisor. */
 const cfgAdvisorRuntimeInputs = combine({
@@ -1035,7 +1051,19 @@ interface PromptCacheShape {
  */
 function historyRevision(messages: readonly AgentMessage[], length: number): number {
 	let revision = 0;
-	for (let index = 0; index < length; index++) revision += messageEstimateVersion(messages[index]);
+	{
+		let cursor2 = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < length)) return BREAK;
+			revision += messageEstimateVersion(messages[index]);
+			if (budget === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
+	}
 	return revision;
 }
 
@@ -1102,58 +1130,125 @@ function readsCachedPrompt(entry: ModelUsageEntry, reply: AssistantMessage): boo
 /** Folds `scan.branch`'s unscanned entries into what the newest reply that read or wrote the prompt cache left. */
 function scanBranchPromptCache(scan: BranchPromptCacheScan): void {
 	const { branch } = scan;
-	for (let index = scan.scanned; index < branch.length; index++) {
-		const entry = branch[index]!;
-		const observation = scan.observation;
-		// History rewrites: no earlier cached prefix is a prefix of the next request, for any model.
-		if (entry.type === "compaction" || (entry.type === "custom" && entry.customType === SHAKE_DELTA_TYPE)) {
-			for (const observed of scan.byModel.values()) observed.compacted = true;
-			continue;
-		}
-		// `/clear` starts a new transcript: nothing before the boundary is a prefix of the next request.
-		if (entry.type === "reset_boundary") {
-			scan.observation = undefined;
-			scan.byModel.clear();
-			scan.lastReply = undefined;
-			continue;
-		}
-		// Failed, replaced and outdated refreshes carry no outcome: they say nothing about this entry.
-		if (entry.type === "model_usage" && entry.cacheRefresh !== undefined) {
-			if (!observation) continue;
-			const { sentAt, hit } = entry.cacheRefresh;
-			// A refresh that wrote the prefix again left it cached from its send, as a hit does.
-			const cached = hit || entry.usage.cacheWrite > 0;
-			observation.warmedAt = cached ? sentAt : 0;
-			observation.refreshMissed = !cached;
-			continue;
-		}
-		// The provider keeps a separate entry per model, thinking level and speed.
-		if (
-			entry.type === "model_change" ||
-			entry.type === "thinking_level_change" ||
-			entry.type === "service_tier_change"
-		) {
-			if (observation) observation.switched = true;
-			continue;
-		}
-		// A read restarts the entry's lifetime.
-		if (entry.type === "model_usage") {
-			const readAt = entry.conversationReadAt;
-			if (readAt === undefined || !observation || observation.switched) continue;
-			if (readsCachedPrompt(entry, observation.reply)) {
-				if (readAt > observation.warmedAt) observation.warmedAt = readAt;
-			} else if (entry.usage?.cacheWrite > 0) {
-				// It missed and wrote an entry of its own, which later side turns read instead.
-				observation.switched = true;
+	{
+		let cursor3 = scan.scanned;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < branch.length)) return BREAK;
+			const entry = branch[index]!;
+			const observation = scan.observation;
+			// History rewrites: no earlier cached prefix is a prefix of the next request, for any model.
+			if (entry.type === "compaction" || (entry.type === "custom" && entry.customType === SHAKE_DELTA_TYPE)) {
+				each(scan.byModel.values(), observed => {
+					observed.compacted = true;
+				});
+				{
+					if (budget2 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
 			}
-			continue;
-		}
-		if (entry.type !== "message" || entry.message.role !== "assistant") continue;
-		const reply = entry.message;
-		scan.lastReply = reply;
-		if (reply.stopReason === "error" || reply.usage.cacheRead + reply.usage.cacheWrite <= 0) continue;
-		scan.observation = { reply, warmedAt: 0, refreshMissed: false, switched: false, compacted: false };
-		scan.byModel.set(cacheModelKey(reply.provider, reply.model), scan.observation);
+			// `/clear` starts a new transcript: nothing before the boundary is a prefix of the next request.
+			if (entry.type === "reset_boundary") {
+				scan.observation = undefined;
+				scan.byModel.clear();
+				scan.lastReply = undefined;
+				{
+					if (budget2 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+			}
+			// Failed, replaced and outdated refreshes carry no outcome: they say nothing about this entry.
+			if (entry.type === "model_usage" && entry.cacheRefresh !== undefined) {
+				if (!observation) {
+					if (budget2 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+				const { sentAt, hit } = entry.cacheRefresh;
+				// A refresh that wrote the prefix again left it cached from its send, as a hit does.
+				const cached = hit || entry.usage.cacheWrite > 0;
+				observation.warmedAt = cached ? sentAt : 0;
+				observation.refreshMissed = !cached;
+				{
+					if (budget2 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+			}
+			// The provider keeps a separate entry per model, thinking level and speed.
+			if (
+				entry.type === "model_change" ||
+				entry.type === "thinking_level_change" ||
+				entry.type === "service_tier_change"
+			) {
+				if (observation) observation.switched = true;
+				{
+					if (budget2 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+			}
+			// A read restarts the entry's lifetime.
+			if (entry.type === "model_usage") {
+				const readAt = entry.conversationReadAt;
+				if (readAt === undefined || !observation || observation.switched) {
+					if (budget2 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+				if (readsCachedPrompt(entry, observation.reply)) {
+					if (readAt > observation.warmedAt) observation.warmedAt = readAt;
+				} else if (entry.usage?.cacheWrite > 0) {
+					// It missed and wrote an entry of its own, which later side turns read instead.
+					observation.switched = true;
+				}
+				{
+					if (budget2 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+			}
+			if (entry.type !== "message" || entry.message.role !== "assistant") {
+				if (budget2 === 0) {
+					cursor3 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			}
+			const reply = entry.message;
+			scan.lastReply = reply;
+			if (reply.stopReason === "error" || reply.usage.cacheRead + reply.usage.cacheWrite <= 0) {
+				if (budget2 === 0) {
+					cursor3 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			}
+			scan.observation = { reply, warmedAt: 0, refreshMissed: false, switched: false, compacted: false };
+			scan.byModel.set(cacheModelKey(reply.provider, reply.model), scan.observation);
+
+			if (budget2 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor3, 64));
 	}
 	scan.scanned = branch.length;
 }
@@ -1278,12 +1373,29 @@ function captureLiveDumpState(ref: AgentRef): SessionDumpLiveState | undefined {
 	// persisted assistant turns; scan backwards and stop once every pending id is named.
 	const toolNames = new Map<string, string>();
 	const messages = state.messages;
-	for (let i = messages.length - 1; i >= 0 && toolNames.size < state.pendingToolCalls.size; i--) {
-		const message = messages[i];
-		if (message.role !== "assistant") continue;
-		for (const block of message.content) {
-			if (block.type === "toolCall" && state.pendingToolCalls.has(block.id)) toolNames.set(block.id, block.name);
-		}
+	{
+		let cursor4 = messages.length - 1;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i >= 0 && toolNames.size < state.pendingToolCalls.size)) return BREAK;
+			const message = messages[i];
+			if (message.role !== "assistant") {
+				if (budget3 === 0) {
+					cursor4 = i - 1;
+					return;
+				}
+				return spin3(i - 1, budget3 - 1);
+			}
+			each(message.content, block => {
+				if (block.type === "toolCall" && state.pendingToolCalls.has(block.id)) toolNames.set(block.id, block.name);
+			});
+
+			if (budget3 === 0) {
+				cursor4 = i - 1;
+				return;
+			}
+			return spin3(i - 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor4, 64));
 	}
 	return {
 		status: ref.status,
@@ -1579,7 +1691,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	#wakeQueueDrainWaiters(): void {
-		for (const wake of this.#queueDrainWaiters) wake();
+		each(this.#queueDrainWaiters, wake => {
+			wake();
+		});
 		this.#queueDrainWaiters.clear();
 	}
 	/** Queued messages a session path took out of the agent queues to put back later (follow-ups
@@ -2144,7 +2258,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	#wakeInFlightDrainWaiters(): void {
 		this.#projectMoveWake?.();
-		for (const wake of this.#inFlightDrainWaiters) wake();
+		each(this.#inFlightDrainWaiters, wake => {
+			wake();
+		});
 		this.#inFlightDrainWaiters.clear();
 	}
 
@@ -2154,16 +2270,18 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * failing busy. Returns at once while another client prompt is in flight: that stays busy.
 	 */
 	async #waitOutAgentStartedRuns(): Promise<void> {
-		while (this.isStreaming && this.#clientPromptInFlightCount <= 1 && !this.#isDisposed) {
-			// Agent activity outside any in-flight bracket has no drain to wake on.
-			if (this.#promptInFlightCount === 0) {
-				await this.agent.waitForIdle();
-				continue;
-			}
-			const { promise, resolve } = Promise.withResolvers<void>();
-			this.#inFlightDrainWaiters.add(resolve);
-			await promise;
-		}
+		if (this.isStreaming && this.#clientPromptInFlightCount <= 1 && !this.#isDisposed)
+			await unfoldAsync(async () => {
+				if (!(this.isStreaming && this.#clientPromptInFlightCount <= 1 && !this.#isDisposed)) return BREAK;
+				// Agent activity outside any in-flight bracket has no drain to wake on.
+				if (this.#promptInFlightCount === 0) {
+					await this.agent.waitForIdle();
+					return;
+				}
+				const { promise, resolve } = Promise.withResolvers<void>();
+				this.#inFlightDrainWaiters.add(resolve);
+				await promise;
+			});
 	}
 
 	/** Run settle callbacks, then drain stranded input; the open run is re-checked once both are done. */
@@ -2230,13 +2348,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	async #flushInFlightSettledCallbacks(): Promise<void> {
 		const callbacks = this.#inFlightSettledCallbacks;
 		this.#inFlightSettledCallbacks = [];
-		for (const callback of callbacks) {
-			try {
-				await callback();
-			} catch (error) {
-				logger.warn("In-flight settle callback failed", { error: String(error) });
-			}
-		}
+		if (callbacks.length > 0)
+			await eachAsync(callbacks, async callback => {
+				try {
+					await callback();
+				} catch (error) {
+					logger.warn("In-flight settle callback failed", { error: String(error) });
+				}
+			});
 	}
 
 	/** A steer/follow-up can land after the agent loop's final queue poll, or
@@ -2265,9 +2384,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// otherwise bypasses the latch in #canAutoContinueForFollowUp) nor linger to
 		// flush at the next prompt. Real user steers/follow-ups are left untouched.
 		if (this.#advisors.autoResumeSuppressed && !this.isStreaming) {
-			for (const card of this.#extractQueuedAdvisorCards()) {
+			each(this.#extractQueuedAdvisorCards(), card => {
 				this.#preserveAdvisorCard(card);
-			}
+			});
 		}
 		this.#scheduleQueuedMessageDrain();
 		this.#resumeStrandedIrcAsides();
@@ -2313,10 +2432,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			// staying user-driven until the next deliberate prompt.
 			const wake: AgentMessage[] = [];
 			const fold: AgentMessage[] = [];
-			for (const record of records) {
+			each(records, record => {
 				if (record.role === "custom" && record.customType === "irc:incoming") wake.push(record);
 				else fold.push(record);
-			}
+			});
 			this.#recordWithoutTurn(fold);
 			if (wake.length > 0) this.#wakeForIrc(wake);
 			return;
@@ -2333,10 +2452,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 *  went stranded mid-stream gets the message_end its sender's rebuild-skip decision expects
 	 *  (extension-ui-controller's #applyCustomMessageDisplay), matching IrcBridge.flushPending(). */
 	#recordWithoutTurn(records: readonly AgentMessage[]): void {
-		for (const record of records) {
+		each(records, record => {
 			this.agent.emitExternalEvent({ type: "message_start", message: record });
 			this.agent.emitExternalEvent({ type: "message_end", message: record });
-		}
+		});
 	}
 
 	/** Draw and save the rows kept out of context that a live run queued (see {@link #pendingExcludedRows}). */
@@ -2356,7 +2475,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// A transition (/new, a switch, /compact) disconnects before it aborts the run, so no handler would save
 		// or draw these events: record them directly in the transcript they were sent to, as bash rows are, so a
 		// transition that keeps it (compaction, a rolled-back switch) still shows them.
-		for (const row of rows) {
+		each(rows, row => {
 			this.agent.appendMessage(row);
 			this.sessionManager.appendCustomMessageEntry(
 				row.customType,
@@ -2367,7 +2486,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				row.timestamp,
 				true,
 			);
-		}
+		});
 	}
 
 	/** Re-validates a #sessionGeneration snapshot captured before an aside/SDK call's await.
@@ -2377,10 +2496,17 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 *  Returns true when the caller should drop its record (no in-flight transition to wait for, or
 	 *  the generation is still different once one settles); false once the generation matches again. */
 	async #sessionGenerationChanged(sessionGeneration: number): Promise<boolean> {
-		while (this.#sessionGeneration !== sessionGeneration) {
-			const settled = this.#sessionGenerationSettled;
-			if (!settled) return true;
-			await settled;
+		{
+			const walked =
+				this.#sessionGeneration !== sessionGeneration
+					? await unfoldAsync(async (): Promise<Returned<boolean> | Break | undefined> => {
+							if (!(this.#sessionGeneration !== sessionGeneration)) return BREAK;
+							const settled = this.#sessionGenerationSettled;
+							if (!settled) return returning(true);
+							await settled;
+						})
+					: undefined;
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		return false;
 	}
@@ -2512,10 +2638,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// Parent records ride the first prompt's turn (#promptWithMessage flushes asides);
 		// a peer's keep a wake turn of their own once that run allows it, as under a hold.
 		if (this.#ircAwaitingAssignment) {
-			for (const record of wakeRecords) {
+			each(wakeRecords, record => {
 				if (this.#irc.isPeerMessage(record)) this.#irc.queueDeferredWake([record]);
 				else this.#irc.queueAside([record]);
-			}
+			});
 			return false;
 		}
 		// Compaction replaces history without this wake owning the turn. Wait without
@@ -2798,12 +2924,29 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const promoted: AgentMessage[] = [];
 		const remaining: AgentMessage[] = [];
 		let cursor = 0;
-		for (let i = 0; i < followUp.length; i++) {
-			if (!isUserAuthoredQueuedMessage(followUp[i])) continue;
-			const start = this.#queuedUserGroupStart(followUp, i);
-			remaining.push(...followUp.slice(cursor, start));
-			promoted.push(...followUp.slice(start, i + 1));
-			cursor = i + 1;
+		{
+			let cursor5 = 0;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i < followUp.length)) return BREAK;
+				if (!isUserAuthoredQueuedMessage(followUp[i])) {
+					if (budget4 === 0) {
+						cursor5 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget4 - 1);
+				}
+				const start = this.#queuedUserGroupStart(followUp, i);
+				remaining.push(...followUp.slice(cursor, start));
+				promoted.push(...followUp.slice(start, i + 1));
+				cursor = i + 1;
+
+				if (budget4 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor5, 64));
 		}
 		if (promoted.length === 0) return;
 		remaining.push(...followUp.slice(cursor));
@@ -2917,15 +3060,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		);
 		this.sessionManager = config.sessionManager;
 		// Only a recorded approval may turn a draft file into an execution reference.
-		for (const entry of this.sessionManager.getBranch().reverse()) {
-			if (entry.type !== "mode_change") continue;
-			if (entry.mode === "plan" || entry.mode === "plan_paused") break;
+		firstKernel(this.sessionManager.getBranch().reverse(), entry => {
+			if (entry.type !== "mode_change") return;
+			if (entry.mode === "plan" || entry.mode === "plan_paused") return BREAK;
 			if (typeof entry.data?.approvedPlanFilePath === "string") {
 				this.#planReferencePath = entry.data.approvedPlanFilePath;
 				this.#planReferenceApproved = true;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		this.settings = config.settings;
 		this.#restoreSamplingOverrides();
 		this.#ownsCostGate = config.costGate === undefined;
@@ -3935,21 +4078,27 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			nonMessageTokenSource: () => this,
 			hasExperimentalContextRolloverTools: () => {
 				const enabled = this.#tools.getEnabledToolNames();
-				for (const name in EXPERIMENTAL_CONTEXT_REQUIRED_TOOLS) {
-					if (!enabled.includes(name) || !this.#tools.getToolByName(name)) return false;
+				{
+					const walked1 = firstKernel(forInKeys(EXPERIMENTAL_CONTEXT_REQUIRED_TOOLS), name => {
+						if (!enabled.includes(name) || !this.#tools.getToolByName(name)) return returning(false);
+					});
+					if (walked1) return walked1.value;
 				}
 				return true;
 			},
 			takeExperimentalContextRolloverRequest: context => {
-				for (const toolResult of context?.toolResults ?? []) {
-					if (toolResult.isError) continue;
-					const details =
-						toolResult.toolName === "new_context"
-							? [toolResult.details]
-							: toolCommandDispatches(toolResult.toolName, toolResult)
-									.filter(dispatch => dispatch.mode === "execute" && dispatch.tool === "new_context")
-									.map(dispatch => dispatch.inner);
-					if (details.some(detail => isRecord(detail) && detail.requested === true)) return true;
+				{
+					const walked2 = firstKernel(context?.toolResults ?? [], toolResult => {
+						if (toolResult.isError) return;
+						const details =
+							toolResult.toolName === "new_context"
+								? [toolResult.details]
+								: toolCommandDispatches(toolResult.toolName, toolResult)
+										.filter(dispatch => dispatch.mode === "execute" && dispatch.tool === "new_context")
+										.map(dispatch => dispatch.inner);
+						if (details.some(detail => isRecord(detail) && detail.requested === true)) return returning(true);
+					});
+					if (walked2) return walked2.value;
 				}
 				return false;
 			},
@@ -4001,20 +4150,37 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				// results, which replay pairs with "No result provided" (#22308). Cut where
 				// the two conversions stop agreeing.
 				let prefixLength = 0;
-				while (
-					prefixLength < prefix.length &&
-					(prefix[prefixLength] === whole[prefixLength] ||
-						Bun.deepEquals(prefix[prefixLength], whole[prefixLength]))
-				) {
-					prefixLength++;
+				{
+					const spin5 = (budget5: number): Break | undefined => {
+						if (
+							!(
+								prefixLength < prefix.length &&
+								(prefix[prefixLength] === whole[prefixLength] ||
+									Bun.deepEquals(prefix[prefixLength], whole[prefixLength]))
+							)
+						)
+							return BREAK;
+						prefixLength++;
+
+						return budget5 === 0 ? undefined : spin5(budget5 - 1);
+					};
+					unfold(() => spin5(64));
 				}
 				const live = await this.agent.buildSideRequestContext(whole, undefined, signal, model);
 				// Date/cwd reminder controls are the only messages the transforms
 				// insert: count past them, and leave out any at the cut, so the kept
 				// turns follow the summarized range directly.
 				let cut = 0;
-				for (let counted = 0; cut < live.messages.length && counted < prefixLength; cut++) {
-					if (!isDateCwdReminderControl(live.messages[cut]!)) counted++;
+				{
+					let counted = 0;
+					const spin6 = (budget6: number): Break | undefined => {
+						if (!(cut < live.messages.length && counted < prefixLength)) return BREAK;
+						if (!isDateCwdReminderControl(live.messages[cut]!)) counted++;
+
+						cut++;
+						return budget6 === 0 ? undefined : spin6(budget6 - 1);
+					};
+					unfold(() => spin6(64));
 				}
 				const messages =
 					this.#persistentThinking?.replayPrefix(live.messages, cut, model) ?? live.messages.slice(0, cut);
@@ -4374,18 +4540,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const next = cfgWorkspaceAdditionalDirectories.get(this.settings);
 		this.#settingsWorkspaceDirectories = next;
 		let changed = false;
-		for (const directory of previous) {
-			if (next.includes(directory)) continue;
-			if ((await this.sessionManager.removeWorkspaceDirectory(directory)) !== null) changed = true;
-		}
-		for (const directory of next) {
-			if (previous.includes(directory)) continue;
-			try {
-				if ((await this.sessionManager.addWorkspaceDirectory(directory)) !== null) changed = true;
-			} catch (error) {
-				logger.warn("Skipping workspace.additionalDirectories entry", { directory, error: String(error) });
-			}
-		}
+		if (previous.length > 0)
+			await eachAsync(previous, async directory => {
+				if (next.includes(directory)) return;
+				if ((await this.sessionManager.removeWorkspaceDirectory(directory)) !== null) changed = true;
+			});
+		if (next.length > 0)
+			await eachAsync(next, async directory => {
+				if (previous.includes(directory)) return;
+				try {
+					if ((await this.sessionManager.addWorkspaceDirectory(directory)) !== null) changed = true;
+				} catch (error) {
+					logger.warn("Skipping workspace.additionalDirectories entry", { directory, error: String(error) });
+				}
+			});
 		return changed;
 	}
 
@@ -4932,10 +5100,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	async waitForRunEnd(): Promise<void> {
 		await this.waitForIdle();
-		while (this.#runActive && !this.#isDisposed) {
-			await this.#runEnded?.promise;
-			await this.waitForIdle();
-		}
+		if (this.#runActive && !this.#isDisposed)
+			await unfoldAsync(async () => {
+				if (!(this.#runActive && !this.#isDisposed)) return BREAK;
+				await this.#runEnded?.promise;
+				await this.waitForIdle();
+			});
 	}
 
 	/**
@@ -5006,17 +5176,19 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * also waits out a prompt or continuation still in flight before (or after) its loop runs.
 	 */
 	async waitForStreamEnd(): Promise<void> {
-		while (this.isStreaming && !this.#isDisposed) {
-			const { promise, resolve } = Promise.withResolvers<void>();
-			this.#inFlightDrainWaiters.add(resolve);
-			try {
-				// Agent activity outside any in-flight bracket has no drain to wake on,
-				// so race agent.waitForIdle() with disposal waking #inFlightDrainWaiters.
-				await (this.#promptInFlightCount === 0 ? Promise.race([this.agent.waitForIdle(), promise]) : promise);
-			} finally {
-				this.#inFlightDrainWaiters.delete(resolve);
-			}
-		}
+		if (this.isStreaming && !this.#isDisposed)
+			await unfoldAsync(async () => {
+				if (!(this.isStreaming && !this.#isDisposed)) return BREAK;
+				const { promise, resolve } = Promise.withResolvers<void>();
+				this.#inFlightDrainWaiters.add(resolve);
+				try {
+					// Agent activity outside any in-flight bracket has no drain to wake on,
+					// so race agent.waitForIdle() with disposal waking #inFlightDrainWaiters.
+					await (this.#promptInFlightCount === 0 ? Promise.race([this.agent.waitForIdle(), promise]) : promise);
+				} finally {
+					this.#inFlightDrainWaiters.delete(resolve);
+				}
+			});
 	}
 
 	/**
@@ -5024,11 +5196,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * pending next-turn messages remain. Resolves at once when it already is, and on dispose.
 	 */
 	async waitForQueueDrain(): Promise<void> {
-		while (this.queuedMessageCount > 0 && !this.#isDisposed) {
-			const { promise, resolve } = Promise.withResolvers<void>();
-			this.#queueDrainWaiters.add(resolve);
-			await promise;
-		}
+		if (this.queuedMessageCount > 0 && !this.#isDisposed)
+			await unfoldAsync(async () => {
+				if (!(this.queuedMessageCount > 0 && !this.#isDisposed)) return BREAK;
+				const { promise, resolve } = Promise.withResolvers<void>();
+				this.#queueDrainWaiters.add(resolve);
+				await promise;
+			});
 	}
 
 	/** Run session work outside an agent run (prompt setup, manual maintenance) under the agent's log context. */
@@ -5046,7 +5220,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	async #admitSubmission<T>(work: () => Promise<T>): Promise<T> {
-		while (this.#inputBlocked) await this.#inputBlocked;
+		// Re-entered after every wait, so the last check and the claim share a turn.
+		const blocked = this.#inputBlocked;
+		if (blocked) {
+			await blocked;
+			return this.#admitSubmission(work);
+		}
 		this.#admittedSubmissionCount++;
 		try {
 			if (this.hasPendingDeferredExtensions) await this.loadDeferredExtensions();
@@ -5195,52 +5374,83 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			const deferred = members.some(
 				member => manager.isDeliverySuppressed(member.id) && !manager.isJobResultConsumed(member.id),
 			);
-			for (; next < entries.length; next++) {
-				const settled = entries[next]!;
-				const index = next;
-				const { resolve, reject } = receipts[index]!;
-				if (settled.status === "rejected") {
-					reject(settled.reason);
-					continue;
-				}
-				const entry = settled.value;
-				if (deferred) {
-					reject(new Error(yieldQueueStaleMessage("async-result")));
-					continue;
-				}
-				if (!entry) {
-					resolve();
-					continue;
-				}
-				// Consumed meanwhile (a `wait` took it): superseded, as when the check ran inside the format step.
-				if (manager.isDeliverySuppressed(entry.jobId)) {
-					reject(new Error(yieldQueueStaleMessage("async-result")));
-					continue;
-				}
-				const generation = members[index]!.generation;
-				this.#waveQueued.set(entry.jobId, generation);
-				this.yieldQueue
-					.enqueueWithReceipt<AsyncResultEntry>("async-result", entry)
-					.finally(() => {
-						if (this.#waveQueued.get(entry.jobId) === generation) this.#waveQueued.delete(entry.jobId);
-					})
-					.then(resolve, reject);
+			{
+				const spin7 = (budget7: number): Break | undefined => {
+					if (!(next < entries.length)) return BREAK;
+					{
+						const settled = entries[next]!;
+						const index = next;
+						const { resolve, reject } = receipts[index]!;
+						if (settled.status === "rejected") {
+							reject(settled.reason);
+							{
+								next++;
+								return budget7 === 0 ? undefined : spin7(budget7 - 1);
+							}
+						}
+						const entry = settled.value;
+						if (deferred) {
+							reject(new Error(yieldQueueStaleMessage("async-result")));
+							{
+								next++;
+								return budget7 === 0 ? undefined : spin7(budget7 - 1);
+							}
+						}
+						if (!entry) {
+							resolve();
+							{
+								next++;
+								return budget7 === 0 ? undefined : spin7(budget7 - 1);
+							}
+						}
+						// Consumed meanwhile (a `wait` took it): superseded, as when the check ran inside the format step.
+						if (manager.isDeliverySuppressed(entry.jobId)) {
+							reject(new Error(yieldQueueStaleMessage("async-result")));
+							{
+								next++;
+								return budget7 === 0 ? undefined : spin7(budget7 - 1);
+							}
+						}
+						const generation = members[index]!.generation;
+						this.#waveQueued.set(entry.jobId, generation);
+						this.yieldQueue
+							.enqueueWithReceipt<AsyncResultEntry>("async-result", entry)
+							.finally(() => {
+								if (this.#waveQueued.get(entry.jobId) === generation) this.#waveQueued.delete(entry.jobId);
+							})
+							.then(resolve, reject);
+					}
+					next++;
+					return budget7 === 0 ? undefined : spin7(budget7 - 1);
+				};
+				unfold(() => spin7(64));
 			}
 			// A sibling consumed meanwhile (a `wait` took it) never delivers: drop the claim its delivery would have taken.
-			for (const member of members) {
+			each(members, member => {
 				const claim = this.#waveClaims.get(member.id);
-				if (claim?.generation !== member.generation) continue;
+				if (claim?.generation !== member.generation) return;
 				if (!manager.isDeliveryPending(member.id) || manager.isDeliverySuppressed(member.id))
 					this.#waveClaims.delete(member.id);
-			}
+			});
 		} catch (error) {
 			// A manager read failed (a worker's RPC can time out): settle every receipt not yet handed off and drop its
 			// claim, so each of those members' deliveries retries instead of awaiting a batch that never finishes.
-			for (let index = next; index < members.length; index++) {
-				const receipt = receipts[index]!;
-				receipt.reject(error);
-				const memberId = members[index]!.id;
-				if (this.#waveClaims.get(memberId)?.receipt === receipt.promise) this.#waveClaims.delete(memberId);
+			{
+				let cursor6 = next;
+				const spin8 = (index: number, budget8: number): Break | undefined => {
+					if (!(index < members.length)) return BREAK;
+					const receipt = receipts[index]!;
+					receipt.reject(error);
+					const memberId = members[index]!.id;
+					if (this.#waveClaims.get(memberId)?.receipt === receipt.promise) this.#waveClaims.delete(memberId);
+
+					if (budget8 === 0) {
+						cursor6 = index + 1;
+						return;
+					}
+					return spin8(index + 1, budget8 - 1);
+				};
+				unfold(() => spin8(cursor6, 64));
 			}
 		}
 		return receipts[members.indexOf(job)]!.promise;
@@ -5380,7 +5590,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#emit(event: AgentSessionEvent): void {
 		// Listener array is copy-on-write (see `subscribe`), so iterating the
 		// current array is safe against (un)subscribes made by a listener.
-		for (const l of this.#eventListeners) {
+		each(this.#eventListeners, l => {
 			try {
 				const result = l(event) as unknown;
 				// Listener may be an async function whose returned Promise we don't await;
@@ -5397,13 +5607,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					error: err instanceof Error ? err.message : String(err),
 				});
 			}
-		}
+		});
 	}
 
 	#emitRunState(state: "running" | "idle"): void {
 		if (state === "idle") this.#runStartedAt = undefined;
 		else this.#runStartedAt ??= Date.now();
-		for (const listener of this.#runStateListeners) {
+		each(this.#runStateListeners, listener => {
 			try {
 				listener(state);
 			} catch (error) {
@@ -5411,11 +5621,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
-		}
+		});
 	}
 
 	#emitSpeculationChange(): void {
-		for (const listener of this.#speculationListeners) {
+		each(this.#speculationListeners, listener => {
 			try {
 				listener();
 			} catch (error) {
@@ -5423,7 +5633,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
-		}
+		});
 	}
 
 	/**
@@ -5618,21 +5828,23 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	async #drainExtensionEvents(): Promise<void> {
-		try {
-			while (this.#queuedExtensionEvents.length > 0) {
+		await drain(
+			() => this.#queuedExtensionEvents.length > 0,
+			async () => {
 				const batch = this.#queuedExtensionEvents;
 				this.#queuedExtensionEvents = [];
-				for (const event of batch) {
+				await eachAsync(batch, async event => {
 					try {
 						await this.#emitExtensionEvent(event);
 					} catch {
 						// A failed notification must not hold later updates in the queue.
 					}
-				}
-			}
-		} finally {
-			this.#drainingExtensionEvents = false;
-		}
+				});
+			},
+			() => {
+				this.#drainingExtensionEvents = false;
+			},
+		);
 	}
 
 	async #emitSessionEvent(event: AgentSessionEvent, options: { detachExtensions?: boolean } = {}): Promise<void> {
@@ -5751,16 +5963,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * this never drains.
 	 */
 	async #drainInFlightEventHandlers(): Promise<void> {
-		while (this.#inFlightEventHandlers.size > 0) {
-			await Promise.allSettled(this.#inFlightEventHandlers);
-		}
+		if (this.#inFlightEventHandlers.size > 0)
+			await unfoldAsync(async () => {
+				if (!(this.#inFlightEventHandlers.size > 0)) return BREAK;
+				await Promise.allSettled(this.#inFlightEventHandlers);
+			});
 	}
 
 	/** Await every in-flight `agent_end` maintenance pass, including ones started while waiting. */
 	async #drainAgentEndMaintenance(): Promise<void> {
-		while (this.#inFlightAgentEndMaintenance.size > 0) {
-			await Promise.allSettled(this.#inFlightAgentEndMaintenance);
-		}
+		if (this.#inFlightAgentEndMaintenance.size > 0)
+			await unfoldAsync(async () => {
+				if (!(this.#inFlightAgentEndMaintenance.size > 0)) return BREAK;
+				await Promise.allSettled(this.#inFlightAgentEndMaintenance);
+			});
 	}
 
 	/** Internal handler for agent events - shared by subscribe and reconnect.
@@ -5876,14 +6092,27 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (index?.branch !== branch || index.revision !== revision) {
 			index = this.#branchMessageIndex = { branch, revision, scanned: 0, byKey: new Map() };
 		}
-		for (; index.scanned < branch.length; index.scanned++) {
-			const entry = branch[index.scanned]!;
-			if (entry.type !== "message") continue;
-			const key = sessionMessagePersistenceKey(entry.message);
-			if (key === undefined) continue;
-			const entries = index.byKey.get(key);
-			if (entries) entries.push(entry);
-			else index.byKey.set(key, [entry]);
+		{
+			const spin9 = (budget9: number): Break | undefined => {
+				if (!(index.scanned < branch.length)) return BREAK;
+				const entry = branch[index.scanned]!;
+				if (entry.type !== "message") {
+					index.scanned++;
+					return budget9 === 0 ? undefined : spin9(budget9 - 1);
+				}
+				const key = sessionMessagePersistenceKey(entry.message);
+				if (key === undefined) {
+					index.scanned++;
+					return budget9 === 0 ? undefined : spin9(budget9 - 1);
+				}
+				const entries = index.byKey.get(key);
+				if (entries) entries.push(entry);
+				else index.byKey.set(key, [entry]);
+
+				index.scanned++;
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			unfold(() => spin9(64));
 		}
 		return index.byKey;
 	}
@@ -5986,16 +6215,50 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#disconnectedMessageCount = undefined;
 		const messages = this.agent.state.messages;
 		let lastAssistant: AgentMessage | undefined;
-		for (let index = Math.min(start, messages.length) - 1; index >= 0 && !lastAssistant; index--) {
-			if (messages[index].role === "assistant") lastAssistant = messages[index];
+		{
+			let cursor7 = Math.min(start, messages.length) - 1;
+			const spin10 = (index: number, budget10: number): Break | undefined => {
+				if (!(index >= 0 && !lastAssistant)) return BREAK;
+				if (messages[index].role === "assistant") lastAssistant = messages[index];
+
+				if (budget10 === 0) {
+					cursor7 = index - 1;
+					return;
+				}
+				return spin10(index - 1, budget10 - 1);
+			};
+			unfold(() => spin10(cursor7, 64));
 		}
 		if (lastAssistant?.role !== "assistant") return;
 		const knownCalls = new Set(lastAssistant.content.flatMap(block => (block.type === "toolCall" ? [block.id] : [])));
-		for (let index = start; index < messages.length; index++) {
-			const message = messages[index];
-			if (message.role !== "toolResult" || !knownCalls.has(message.toolCallId)) continue;
-			if (semanticToolResult(message.toolName, message)?.toolName === "rewind") continue;
-			this.#persistSessionMessageIfMissing(message);
+		{
+			let cursor8 = start;
+			const spin11 = (index: number, budget11: number): Break | undefined => {
+				if (!(index < messages.length)) return BREAK;
+				const message = messages[index];
+				if (message.role !== "toolResult" || !knownCalls.has(message.toolCallId)) {
+					if (budget11 === 0) {
+						cursor8 = index + 1;
+						return;
+					}
+					return spin11(index + 1, budget11 - 1);
+				}
+				if (semanticToolResult(message.toolName, message)?.toolName === "rewind") {
+					if (budget11 === 0) {
+						cursor8 = index + 1;
+						return;
+					}
+					return spin11(index + 1, budget11 - 1);
+				}
+				this.#persistSessionMessageIfMissing(message);
+
+				if (budget11 === 0) {
+					cursor8 = index + 1;
+					return;
+				}
+				return spin11(index + 1, budget11 - 1);
+			};
+			unfold(() => spin11(cursor8, 64));
 		}
 	}
 
@@ -6148,9 +6411,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	async #persistTurnMessagesForMidRunCompaction(context: AgentTurnEndContext | undefined): Promise<boolean> {
 		if (!context) return true;
 		const turnMessages = [context.message, ...context.toolResults, ...(context.additionalMessages ?? [])];
-		for (const message of turnMessages) {
+		await eachAsync(turnMessages, async message => {
 			await this.#waitForSessionMessagePersistence(message);
-		}
+		});
 		// The incremental persistence-key index drives the whole planning
 		// pass. Pre-#3629 this re-walked the branch and structurally
 		// JSON-compared every entry per turn message, which on long sessions
@@ -6159,16 +6422,33 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const branchKeys = this.#branchMessagesByKey();
 		const turnKeys = turnMessages.map(sessionMessagePersistenceKey);
 		const persistedKeys = new Set<string>();
-		for (let index = 0; index < turnMessages.length; index++) {
-			const key = turnKeys[index];
-			if (key === undefined) continue;
-			// Mid-run ordering is keyed by logical identity. A persisted display
-			// variant (for example, redacted/deobfuscated content) must still count;
-			// otherwise the assistant can look missing while later tool results are
-			// present, producing a false out-of-order skip.
-			if (branchKeys.has(key)) {
-				persistedKeys.add(key);
-			}
+		{
+			let cursor9 = 0;
+			const spin12 = (index: number, budget12: number): Break | undefined => {
+				if (!(index < turnMessages.length)) return BREAK;
+				const key = turnKeys[index];
+				if (key === undefined) {
+					if (budget12 === 0) {
+						cursor9 = index + 1;
+						return;
+					}
+					return spin12(index + 1, budget12 - 1);
+				}
+				// Mid-run ordering is keyed by logical identity. A persisted display
+				// variant (for example, redacted/deobfuscated content) must still count;
+				// otherwise the assistant can look missing while later tool results are
+				// present, producing a false out-of-order skip.
+				if (branchKeys.has(key)) {
+					persistedKeys.add(key);
+				}
+
+				if (budget12 === 0) {
+					cursor9 = index + 1;
+					return;
+				}
+				return spin12(index + 1, budget12 - 1);
+			};
+			unfold(() => spin12(cursor9, 64));
 		}
 		const plan = planTurnPersistence(turnKeys, persistedKeys);
 		if (plan.kind === "out-of-order") {
@@ -6179,35 +6459,71 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			});
 			return false;
 		}
-		for (const index of plan.toPersist) {
+		each(plan.toPersist, index => {
 			this.#persistSessionMessageIfMissing(turnMessages[index]);
-		}
+		});
 		return true;
 	}
 
 	/** Re-seed the rate meter from the last completed assistant turn after a conversation swap (resume, branch switch). */
 	#reseedTokenRate(): void {
 		const messages = this.agent.state.messages;
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const message = messages[i];
-			if (message?.role !== "assistant") continue;
-			const assistant = message as AssistantMessage;
-			if (assistant.duration === undefined) continue;
-			this.tokenRate.seed(assistant.usage.output, assistant.duration);
-			return;
+		{
+			let i = messages.length - 1;
+			{
+				const walked3 = unfold(() => {
+					if (!(i >= 0)) return BREAK;
+					const message = messages[i];
+					if (message?.role !== "assistant") {
+						i--;
+						return;
+					}
+					const assistant = message as AssistantMessage;
+					if (assistant.duration === undefined) {
+						i--;
+						return;
+					}
+					this.tokenRate.seed(assistant.usage.output, assistant.duration);
+					return returning(undefined);
+				});
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+			}
 		}
 		this.tokenRate.reset();
 	}
 
 	#todoCallArguments(toolCallId: string): Record<string, unknown> | undefined {
 		const messages = this.agent.state.messages;
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const message = messages[i];
-			if (message?.role !== "assistant") continue;
-			const call = message.content.find(
-				(part): part is ToolCall => part.type === "toolCall" && part.id === toolCallId && part.name === "todo",
-			);
-			if (call) return call.arguments;
+		{
+			let cursor10 = messages.length - 1;
+			const spin13 = (
+				i: number,
+				budget13: number,
+			): Returned<Record<string, unknown> | undefined> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const message = messages[i];
+				if (message?.role !== "assistant") {
+					if (budget13 === 0) {
+						cursor10 = i - 1;
+						return;
+					}
+					return spin13(i - 1, budget13 - 1);
+				}
+				const call = message.content.find(
+					(part): part is ToolCall => part.type === "toolCall" && part.id === toolCallId && part.name === "todo",
+				);
+				if (call) return returning(call.arguments);
+
+				if (budget13 === 0) {
+					cursor10 = i - 1;
+					return;
+				}
+				return spin13(i - 1, budget13 - 1);
+			};
+			{
+				const walked4 = unfold(() => spin13(cursor10, 64));
+				if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+			}
 		}
 		return undefined;
 	}
@@ -6221,11 +6537,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	#dropSupersededTodoReminders(retry: Record<string, unknown>, op: string | undefined): void {
 		const reminders: Array<{ message: CustomMessage; details: Record<string, unknown> }> = [];
-		for (const message of this.#pendingNextTurnMessages) {
+		each(this.#pendingNextTurnMessages, message => {
 			if (message.customType === "todo-error-reminder" && isRecord(message.details)) {
 				reminders.push({ message, details: message.details });
 			}
-		}
+		});
 		const exact = reminders.filter(({ details }) => {
 			const failed = details.attemptedArgs;
 			return isRecord(failed) && Bun.deepEquals(failed, retry);
@@ -6298,9 +6614,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (event.type === "message_end" && event.message.role === "assistant") {
 			this.#lastAssistantMessage = event.message;
 			this.#maintenance.noteAssistantTurn(event.message);
-			for (const block of event.message.content) {
+			each(event.message.content, block => {
 				if (block.type === "toolCall") this.#runToolCallIds.add(block.id);
-			}
+			});
 			this.#cacheWarmer?.onResponse(event.message);
 			const deferred = this.#deferredTitle;
 			if (deferred && !deferred.replied) {
@@ -6645,12 +6961,23 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					// reminder instead of leaving it on the active path).
 					const entries = this.sessionManager.getEntries();
 					let checkpointEntryId: string | null = null;
-					for (let i = entries.length - 1; i >= 0; i--) {
-						const entry = entries[i];
-						if (entry.type === "message" && entry.message === event.message) {
-							checkpointEntryId = entry.id;
-							break;
-						}
+					{
+						let cursor11 = entries.length - 1;
+						const spin14 = (i: number, budget14: number): Break | undefined => {
+							if (!(i >= 0)) return BREAK;
+							const entry = entries[i];
+							if (entry.type === "message" && entry.message === event.message) {
+								checkpointEntryId = entry.id;
+								return BREAK;
+							}
+
+							if (budget14 === 0) {
+								cursor11 = i - 1;
+								return;
+							}
+							return spin14(i - 1, budget14 - 1);
+						};
+						unfold(() => spin14(cursor11, 64));
 					}
 					if (this.#checkpointState) {
 						this.#checkpointState.checkpointEntryId = checkpointEntryId;
@@ -7195,33 +7522,40 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			if (signal.aborted || this.#isDisposed || this.#abortInProgress) {
 				return { status: "skipped", reason: "session-unavailable" };
 			}
-			for (;;) {
-				try {
-					if (!this.agent.state.isStreaming) onStart?.();
-					await this.agent.continue(signal, request.options);
-					return { status: "completed" };
-				} catch (error) {
-					if (!(error instanceof AgentBusyError)) throw error;
+			{
+				return (
+					await unfoldAsync(async (): Promise<Returned<AgentContinueOutcome> | undefined> => {
+						try {
+							if (!this.agent.state.isStreaming) onStart?.();
+							await this.agent.continue(signal, request.options);
+							return returning({ status: "completed" });
+						} catch (error) {
+							if (!(error instanceof AgentBusyError)) throw error;
 
-					// A local scheduling overlap is not a failed continuation. Let the
-					// active run and its async agent_end routing settle, then revalidate
-					// this request before claiming the agent again.
-					logger.debug("agent.continue waiting for active run", {
-						source: request.options.source,
-						schedulerToken: request.schedulerToken,
-					});
-					await this.agent.waitForIdle();
-					await this.#drainInFlightEventHandlers();
-					if (signal.aborted || this.#isDisposed || this.#abortInProgress || this.isCompacting) {
-						return { status: "skipped", reason: "session-unavailable" };
-					}
-					if (request.options.generation !== undefined && this.#promptGeneration !== request.options.generation) {
-						return { status: "skipped", reason: "stale-generation" };
-					}
-					if (request.options.shouldContinue && !request.options.shouldContinue()) {
-						return { status: "skipped", reason: "should-continue-false" };
-					}
-				}
+							// A local scheduling overlap is not a failed continuation. Let the
+							// active run and its async agent_end routing settle, then revalidate
+							// this request before claiming the agent again.
+							logger.debug("agent.continue waiting for active run", {
+								source: request.options.source,
+								schedulerToken: request.schedulerToken,
+							});
+							await this.agent.waitForIdle();
+							await this.#drainInFlightEventHandlers();
+							if (signal.aborted || this.#isDisposed || this.#abortInProgress || this.isCompacting) {
+								return returning({ status: "skipped", reason: "session-unavailable" });
+							}
+							if (
+								request.options.generation !== undefined &&
+								this.#promptGeneration !== request.options.generation
+							) {
+								return returning({ status: "skipped", reason: "stale-generation" });
+							}
+							if (request.options.shouldContinue && !request.options.shouldContinue()) {
+								return returning({ status: "skipped", reason: "should-continue-false" });
+							}
+						}
+					})
+				).value;
 			}
 		} catch (error) {
 			logger.warn("agent.continue failed after scheduling", {
@@ -7267,76 +7601,80 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 						return;
 					}
 
-					for (;;) {
+					// Re-entered after every wait, so the slot is claimed in the same turn as the check that finds it free.
+					const start = async (): Promise<void> => {
 						const active = this.#activeAgentContinue;
-						if (!active) break;
-						if (!active.turnEnded) {
-							active.coalescedSources.add(options.source);
-							logger.debug("agent.continue coalesced after scheduling", {
-								source: options.source,
-								schedulerToken: request.schedulerToken,
-								activeSource: active.source,
-								activeSchedulerToken: active.schedulerToken,
-							});
-							releasePending(false);
-							this.#handleAgentContinueOutcome(await active.promise, request);
-							return;
-						}
-
-						// A request made by the active turn's agent_end is its next step,
-						// not a duplicate of that turn. Wait until it settles before starting.
-						await active.promise;
-						if (signal.aborted || this.#isDisposed || this.isCompacting) {
-							this.#skipAgentContinue("session-unavailable", request);
-							return;
-						}
-						if (options.generation !== undefined && this.#promptGeneration !== options.generation) {
-							this.#skipAgentContinue("stale-generation", request);
-							return;
-						}
-						if (options.shouldContinue && !options.shouldContinue()) {
-							this.#skipAgentContinue("should-continue-false", request);
-							return;
-						}
-					}
-
-					const inFlightEpoch = this.#beginInFlight();
-					releasePending(false);
-					const coalescedSources = new Set([options.source]);
-					let observation: TurnObservation | undefined;
-					const onStart = this.#ircWakeTurnObserver
-						? () => {
-								observation = this.#startTurnObservation(options.turnRecords ?? []);
+						if (active) {
+							if (!active.turnEnded) {
+								active.coalescedSources.add(options.source);
+								logger.debug("agent.continue coalesced after scheduling", {
+									source: options.source,
+									schedulerToken: request.schedulerToken,
+									activeSource: active.source,
+									activeSchedulerToken: active.schedulerToken,
+								});
+								releasePending(false);
+								this.#handleAgentContinueOutcome(await active.promise, request);
+								return;
 							}
-						: undefined;
-					const promise = this.#runAgentContinue(signal, request, coalescedSources, onStart);
-					const attempt: ActiveAgentContinue = {
-						schedulerToken: request.schedulerToken,
-						turnEnded: false,
-						source: options.source,
-						coalescedSources,
-						promise,
-					};
-					this.#activeAgentContinue = attempt;
-					let outcome: AgentContinueOutcome | undefined;
-					try {
-						outcome = await promise;
-						this.#handleAgentContinueOutcome(outcome, request);
-					} finally {
-						// Clear the active attempt BEFORE #endInFlight(): the settle drain it
-						// triggers (#drainStrandedQueuedMessages -> queued-message-drain) runs
-						// synchronously and must start a fresh continue for messages queued
-						// after this attempt's final poll, not coalesce onto the finished one.
-						if (this.#activeAgentContinue === attempt) {
-							this.#activeAgentContinue = undefined;
+
+							// A request made by the active turn's agent_end is its next step,
+							// not a duplicate of that turn. Wait until it settles before starting.
+							await active.promise;
+							if (signal.aborted || this.#isDisposed || this.isCompacting) {
+								this.#skipAgentContinue("session-unavailable", request);
+								return;
+							}
+							if (options.generation !== undefined && this.#promptGeneration !== options.generation) {
+								this.#skipAgentContinue("stale-generation", request);
+								return;
+							}
+							if (options.shouldContinue && !options.shouldContinue()) {
+								this.#skipAgentContinue("should-continue-false", request);
+								return;
+							}
+							return start();
 						}
-						this.#usagePreflightReadyForNextModelCall = false;
-						this.#endInFlight(inFlightEpoch);
-						void this.#finishTurnObservation(
-							observation,
-							outcome?.status === "failed" ? outcome.error : undefined,
-						);
-					}
+
+						const inFlightEpoch = this.#beginInFlight();
+						releasePending(false);
+						const coalescedSources = new Set([options.source]);
+						let observation: TurnObservation | undefined;
+						const onStart = this.#ircWakeTurnObserver
+							? () => {
+									observation = this.#startTurnObservation(options.turnRecords ?? []);
+								}
+							: undefined;
+						const promise = this.#runAgentContinue(signal, request, coalescedSources, onStart);
+						const attempt: ActiveAgentContinue = {
+							schedulerToken: request.schedulerToken,
+							turnEnded: false,
+							source: options.source,
+							coalescedSources,
+							promise,
+						};
+						this.#activeAgentContinue = attempt;
+						let outcome: AgentContinueOutcome | undefined;
+						try {
+							outcome = await promise;
+							this.#handleAgentContinueOutcome(outcome, request);
+						} finally {
+							// Clear the active attempt BEFORE #endInFlight(): the settle drain it
+							// triggers (#drainStrandedQueuedMessages -> queued-message-drain) runs
+							// synchronously and must start a fresh continue for messages queued
+							// after this attempt's final poll, not coalesce onto the finished one.
+							if (this.#activeAgentContinue === attempt) {
+								this.#activeAgentContinue = undefined;
+							}
+							this.#usagePreflightReadyForNextModelCall = false;
+							this.#endInFlight(inFlightEpoch);
+							void this.#finishTurnObservation(
+								observation,
+								outcome?.status === "failed" ? outcome.error : undefined,
+							);
+						}
+					};
+					await start();
 				} finally {
 					releasePending(true);
 				}
@@ -7444,34 +7782,37 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * the TTSR resume gate resolves.
 	 */
 	async #waitForPostPromptRecovery(generation?: number): Promise<void> {
-		while (true) {
-			// An abort bumps #promptGeneration. When this wait runs on behalf of a
-			// specific prompt turn, stop as soon as that turn has been superseded:
-			// its promise must resolve on the abort, not block on a queued
-			// steer/follow-up that the post-abort drain starts as a fresh turn.
-			if (generation !== undefined && this.#promptGeneration !== generation) return;
-			const retryPromise = this.#recovery.retryPromise;
-			if (retryPromise) {
-				await retryPromise;
-				continue;
-			}
-			const ttsrResumeGate = this.#ttsr.resumeGate;
-			if (ttsrResumeGate) {
-				await ttsrResumeGate;
-				continue;
-			}
-			if (this.#postPromptTasksPromise) {
-				await this.#postPromptTasksPromise;
-				continue;
-			}
-			// Tracked post-prompt tasks cover deferred continuations scheduled from
-			// event handlers. Keep the streaming fallback for direct agent activity
-			// outside the scheduler.
-			if (this.agent.state.isStreaming) {
-				await this.agent.waitForIdle();
-				continue;
-			}
-			break;
+		{
+			const walked6 = await unfoldAsync(async () => {
+				// An abort bumps #promptGeneration. When this wait runs on behalf of a
+				// specific prompt turn, stop as soon as that turn has been superseded:
+				// its promise must resolve on the abort, not block on a queued
+				// steer/follow-up that the post-abort drain starts as a fresh turn.
+				if (generation !== undefined && this.#promptGeneration !== generation) return returning(undefined);
+				const retryPromise = this.#recovery.retryPromise;
+				if (retryPromise) {
+					await retryPromise;
+					return;
+				}
+				const ttsrResumeGate = this.#ttsr.resumeGate;
+				if (ttsrResumeGate) {
+					await ttsrResumeGate;
+					return;
+				}
+				if (this.#postPromptTasksPromise) {
+					await this.#postPromptTasksPromise;
+					return;
+				}
+				// Tracked post-prompt tasks cover deferred continuations scheduled from
+				// event handlers. Keep the streaming fallback for direct agent activity
+				// outside the scheduler.
+				if (this.agent.state.isStreaming) {
+					await this.agent.waitForIdle();
+					return;
+				}
+				return BREAK;
+			});
+			if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
 		}
 	}
 
@@ -7562,10 +7903,24 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** Find the last assistant message in agent state (including aborted ones) */
 	#findLastAssistantMessage(): AssistantMessage | undefined {
 		const messages = this.agent.state.messages;
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const msg = messages[i];
-			if (msg.role === "assistant") {
-				return msg as AssistantMessage;
+		{
+			let cursor12 = messages.length - 1;
+			const spin15 = (i: number, budget15: number): Returned<AssistantMessage | undefined> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const msg = messages[i];
+				if (msg.role === "assistant") {
+					return returning(msg as AssistantMessage);
+				}
+
+				if (budget15 === 0) {
+					cursor12 = i - 1;
+					return;
+				}
+				return spin15(i - 1, budget15 - 1);
+			};
+			{
+				const walked7 = unfold(() => spin15(cursor12, 64));
+				if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
 			}
 		}
 		return undefined;
@@ -7976,8 +8331,25 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// or session switch invalidates the cache key.
 		const current = this.messages;
 		if (current.length < armMessages.length) return { kind: "history" };
-		for (let index = 0; index < armMessages.length; index++) {
-			if (current[index] !== armMessages[index]) return { kind: "history" };
+		{
+			let cursor13 = 0;
+			const spin16 = (
+				index: number,
+				budget16: number,
+			): Returned<PromptCacheChange | undefined> | Break | undefined => {
+				if (!(index < armMessages.length)) return BREAK;
+				if (current[index] !== armMessages[index]) return returning({ kind: "history" });
+
+				if (budget16 === 0) {
+					cursor13 = index + 1;
+					return;
+				}
+				return spin16(index + 1, budget16 - 1);
+			};
+			{
+				const walked8 = unfold(() => spin16(cursor13, 64));
+				if (walked8 !== undefined && walked8 !== BREAK) return walked8.value;
+			}
 		}
 		// In-place pruning can change content under the same identity.
 		if (historyRevision(current, armMessages.length) !== armRevision) return { kind: "history" };
@@ -8214,15 +8586,32 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const memo = this.#persistedHeadMemo;
 		if (memo?.branch.deref() === branch && memo.length === branch.length && memo.key === key) return memo.head;
 		let head: PersistedHead | undefined;
-		for (let index = branch.length - 1; index >= 0; index--) {
-			const entry = branch[index]!;
-			if (entry.type === "reset_boundary") break;
-			if (entry.type !== "custom" || entry.customType !== COMMITTED_HEAD_CUSTOM_TYPE) continue;
-			const found = persistedHeadOf(entry.data);
-			if (found?.modelKey === key) {
-				head = found;
-				break;
-			}
+		{
+			let cursor14 = branch.length - 1;
+			const spin17 = (index: number, budget17: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const entry = branch[index]!;
+				if (entry.type === "reset_boundary") return BREAK;
+				if (entry.type !== "custom" || entry.customType !== COMMITTED_HEAD_CUSTOM_TYPE) {
+					if (budget17 === 0) {
+						cursor14 = index - 1;
+						return;
+					}
+					return spin17(index - 1, budget17 - 1);
+				}
+				const found = persistedHeadOf(entry.data);
+				if (found?.modelKey === key) {
+					head = found;
+					return BREAK;
+				}
+
+				if (budget17 === 0) {
+					cursor14 = index - 1;
+					return;
+				}
+				return spin17(index - 1, budget17 - 1);
+			};
+			unfold(() => spin17(cursor14, 64));
 		}
 		this.#persistedHeadMemo = { branch: new WeakRef(branch), length: branch.length, key, head };
 		return head;
@@ -8515,14 +8904,19 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		try {
 			// Extensions still to load would otherwise join after the reload, as a second instance.
 			await this.loadDeferredExtensions();
-			do {
+			// The gate is claimed in the same turn as the check that finds the session free.
+			const claim = async (): Promise<void> => {
 				await this.#reloadGate;
 				await this.waitForAdmittedSubmissions();
 				await this.waitForIdle();
-			} while (this.#reloadGate || this.#admittedSubmissionCount > 0 || this.isStreaming);
-			this.#reloadGate = gate;
-		} finally {
+				if (this.#reloadGate || this.#admittedSubmissionCount > 0 || this.isStreaming) return claim();
+				this.#reloadGate = gate;
+				this.#queuedReload = undefined;
+			};
+			await claim();
+		} catch (error) {
 			this.#queuedReload = undefined;
+			throw error;
 		}
 		try {
 			const errors: ReloadOutcome["errors"] = [];
@@ -8556,9 +8950,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// tree (reclaimed ids, restored records), so stop on a repeated id.
 		const depthBelow = (ref: AgentRef): number => {
 			const seen = new Set<string>([ref.id]);
-			for (let parent = ref.parentId; parent && !seen.has(parent); parent = byId.get(parent)?.parentId) {
-				if (parent === this.#agentId) return seen.size;
-				seen.add(parent);
+			{
+				let parent = ref.parentId;
+				const spin18 = (budget18: number): Returned<number> | Break | undefined => {
+					if (!(parent && !seen.has(parent))) return BREAK;
+					if (parent === this.#agentId) return returning(seen.size);
+					seen.add(parent);
+
+					parent = byId.get(parent)?.parentId;
+					return budget18 === 0 ? undefined : spin18(budget18 - 1);
+				};
+				{
+					const walked9 = unfold(() => spin18(64));
+					if (walked9 !== undefined && walked9 !== BREAK) return walked9.value;
+				}
 			}
 			return 0;
 		};
@@ -8566,17 +8971,18 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			.map(ref => ({ ref, depth: depthBelow(ref) }))
 			.filter(({ depth }) => depth > 0)
 			.sort((a, b) => a.depth - b.depth);
-		for (const { ref } of descendants) {
-			const session = ref.session;
-			if (!session || ref.runsElsewhere) continue;
-			try {
-				if ((await session.reloadContext(keepCache)) !== "unchanged") result.changed++;
-				result.reloaded++;
-			} catch (error) {
-				logger.warn("Subagent refresh failed", { id: ref.id, error: String(error) });
-				result.failed.push(ref.id);
-			}
-		}
+		if (descendants.length > 0)
+			await eachAsync(descendants, async ({ ref }) => {
+				const session = ref.session;
+				if (!session || ref.runsElsewhere) return;
+				try {
+					if ((await session.reloadContext(keepCache)) !== "unchanged") result.changed++;
+					result.reloaded++;
+				} catch (error) {
+					logger.warn("Subagent refresh failed", { id: ref.id, error: String(error) });
+					result.failed.push(ref.id);
+				}
+			});
 		return result;
 	}
 
@@ -8625,11 +9031,25 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** Prompt size (input + cacheRead + cacheWrite) of the last assistant turn, for cache-warmer pricing. */
 	lastPromptTokens(): number {
 		const messages = this.messages;
-		for (let index = messages.length - 1; index >= 0; index--) {
-			const message = messages[index];
-			if (message.role === "assistant") {
-				const usage = message.usage;
-				return usage ? usage.input + usage.cacheRead + usage.cacheWrite : 0;
+		{
+			let cursor15 = messages.length - 1;
+			const spin19 = (index: number, budget19: number): Returned<number> | Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const message = messages[index];
+				if (message.role === "assistant") {
+					const usage = message.usage;
+					return returning(usage ? usage.input + usage.cacheRead + usage.cacheWrite : 0);
+				}
+
+				if (budget19 === 0) {
+					cursor15 = index - 1;
+					return;
+				}
+				return spin19(index - 1, budget19 - 1);
+			};
+			{
+				const walked10 = unfold(() => spin19(cursor15, 64));
+				if (walked10 !== undefined && walked10 !== BREAK) return walked10.value;
 			}
 		}
 		return 0;
@@ -8713,9 +9133,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * rollback and the transitions they started.
 	 */
 	async waitForSessionTransition(): Promise<void> {
-		while (this.#sessionTransitionSettled || this.#queuedSessionTransitions > 0) {
-			await (this.#sessionTransitionSettled ?? this.#sessionTransitionRoot.childTail);
-		}
+		if (this.#sessionTransitionSettled || this.#queuedSessionTransitions > 0)
+			await unfoldAsync(async () => {
+				if (!(this.#sessionTransitionSettled || this.#queuedSessionTransitions > 0)) return BREAK;
+				await (this.#sessionTransitionSettled ?? this.#sessionTransitionRoot.childTail);
+			});
 	}
 
 	#beginSessionTransition(): Disposable {
@@ -8752,7 +9174,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 		// The innermost transition of this session on the caller's path, if it is still running.
 		let parent = store?.turns.get(this);
-		while (parent?.released) parent = parent.parent;
+		{
+			const spin20 = (budget20: number): Break | undefined => {
+				if (!parent?.released) return BREAK;
+				parent = parent.parent;
+				return budget20 === 0 ? undefined : spin20(budget20 - 1);
+			};
+			unfold(() => spin20(64));
+		}
 		return this.#runSessionTransition(rerun, parent ?? this.#sessionTransitionRoot, store?.turns);
 	}
 
@@ -8801,10 +9230,17 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		done: PromiseWithResolvers<void>,
 		fromOutside: boolean,
 	): Promise<void> {
-		while (turn.nested.size > 0) await Promise.allSettled(turn.nested);
-		turn.released = true;
-		if (fromOutside) this.#queuedSessionTransitions--;
-		done.resolve();
+		await drain(
+			() => turn.nested.size > 0,
+			async () => {
+				await Promise.allSettled(turn.nested);
+			},
+			() => {
+				turn.released = true;
+				if (fromOutside) this.#queuedSessionTransitions--;
+				done.resolve();
+			},
+		);
 	}
 
 	/** Register cleanup that runs when this AgentSession adopts a different session ID. */
@@ -8825,13 +9261,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	#notifyCommandMetadataChanged(): void {
 		const listeners = [...this.#commandMetadataChangedListeners];
-		for (const listener of listeners) {
+		each(listeners, listener => {
 			try {
 				void listener();
 			} catch (err) {
 				logger.error("Command metadata listener threw", { err });
 			}
-		}
+		});
 	}
 
 	/**
@@ -8996,13 +9432,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	#notifySessionChangeCallbacks(): void {
-		for (const callback of Array.from(this.#sessionChangeCallbacks)) {
+		each(Array.from(this.#sessionChangeCallbacks), callback => {
 			try {
 				callback();
 			} catch (error) {
 				logger.warn("Session change callback failed", { error: String(error) });
 			}
-		}
+		});
 	}
 
 	/** Run one abortable auto-learn capture outside the primary agent loop. */
@@ -9082,7 +9518,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#isDisposed = true;
 		this.#wakeInFlightDrainWaiters();
 		this.#wakeQueueDrainWaiters();
-		for (const dispose of this.#disposers.splice(0)) dispose();
+		each(this.#disposers.splice(0), dispose => {
+			dispose();
+		});
 		if (this.#runActive) this.#closeRun();
 		this.#modelDiscoveryAbortController.abort();
 		this.#queuedMessageDrainBlocked = false;
@@ -9361,13 +9799,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.#disposeMnemopi(mnemopiState, options.mnemopiConsolidateTimeoutMs),
 			sharpshooterFlushed,
 		]);
-		for (const result of results) {
+		each(results, result => {
 			if (result.status === "rejected") {
 				logger.warn("Session dispose subsystem failed during parallel teardown", {
 					error: String(result.reason),
 				});
 			}
-		}
+		});
 
 		this.#releasePowerAssertion();
 		await cleanupEmptyMoveSession(this.sessionManager, this.#movedFromEmptySessionFile);
@@ -9417,7 +9855,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// so events past the deadline are neither forwarded nor persisted.
 		this.#disconnectFromAgent();
 		// beginDispose() drained the rest; this catches registrations made during teardown.
-		for (const dispose of this.#disposers.splice(0)) dispose();
+		each(this.#disposers.splice(0), dispose => {
+			dispose();
+		});
 		this.#eventListeners = [];
 		this.#runStateListeners.clear();
 		this.#wakeStateListeners.clear();
@@ -9486,7 +9926,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// Closed, and created closed when no call made one yet, so a call still in
 		// flight records nothing.
 		(this.editStore ??= new EditStore()).close();
-		for (const release of this.#retainedMemoryReleases) release();
+		each(this.#retainedMemoryReleases, release => {
+			release();
+		});
 	}
 
 	/** Releases deferred TTSR deliveries discarded by a session reset. */
@@ -9495,16 +9937,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	#releaseTtsrReservations(messages: AgentMessage[]): void {
-		for (const message of messages) {
+		each(messages, message => {
 			if (message.role === "custom" && message.customType === "ttsr-injection") {
 				this.#ttsr.releaseDeferredReservationFromDetails(message.details);
 			}
-		}
+		});
 	}
 
 	#closeAllProviderSessions(reason: string): void {
 		this.#closeRetiredProviderSessions();
-		for (const [providerKey, state] of this.#providerSessionState) {
+		each(this.#providerSessionState, ([providerKey, state]) => {
 			try {
 				state.close();
 			} catch (error) {
@@ -9514,7 +9956,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					error: String(error),
 				});
 			}
-		}
+		});
 
 		this.#providerSessionState.clear();
 	}
@@ -9780,22 +10222,24 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		signal?.addEventListener("abort", onAbort, { once: true });
 		this.#usagePreflightAbortControllers.add(controller);
 		try {
-			while (true) {
-				const model = this.model;
-				try {
-					const fallbackCommitted = await this.#recovery.maybeApplyUsageAwareFallback(
-						controller.signal,
-						this.#usageFallbackConfirmer,
-					);
-					if (fallbackCommitted) return true;
-					if (controller.signal.aborted || this.#promptGeneration !== generation) return false;
-					if (this.model === model || modelsAreEqual(this.model, model)) return true;
-				} catch (error) {
-					if (controller.signal.aborted || this.#promptGeneration !== generation) return false;
-					if (this.model !== model && !modelsAreEqual(this.model, model)) continue;
-					throw error;
-				}
-			}
+			return (
+				await unfoldAsync(async (): Promise<Returned<boolean> | undefined> => {
+					const model = this.model;
+					try {
+						const fallbackCommitted = await this.#recovery.maybeApplyUsageAwareFallback(
+							controller.signal,
+							this.#usageFallbackConfirmer,
+						);
+						if (fallbackCommitted) return returning(true);
+						if (controller.signal.aborted || this.#promptGeneration !== generation) return returning(false);
+						if (this.model === model || modelsAreEqual(this.model, model)) return returning(true);
+					} catch (error) {
+						if (controller.signal.aborted || this.#promptGeneration !== generation) return returning(false);
+						if (this.model !== model && !modelsAreEqual(this.model, model)) return;
+						throw error;
+					}
+				})
+			).value;
 		} finally {
 			signal?.removeEventListener("abort", onAbort);
 			this.#usagePreflightAbortControllers.delete(controller);
@@ -9900,28 +10344,30 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * Call outside callbacks whose completion the session awaits to avoid waiting on yourself.
 	 */
 	async waitForIdle(): Promise<void> {
-		while (true) {
-			await this.agent.waitForIdle();
-			// The agent loop stops before abort() finishes unwinding; only its last
-			// step schedules the turn that delivers a queued steer (interrupt-and-send).
-			await Promise.all(this.#abortUnwinds);
-			await Promise.all(this.#preparingSteers);
-			await this.#advisors.waitForPendingCardEvents();
-			// Core subscribers run asynchronously. Retry recovery can still be
-			// rewriting entries before it publishes auto_retry_end.
-			await this.#drainInFlightEventHandlers();
-			await this.#waitForPostPromptRecovery();
-			// An abort can finish (and schedule its drain) after the waits above returned.
-			if (
-				!this.agent.state.isStreaming &&
-				this.#inFlightEventHandlers.size === 0 &&
-				this.#abortUnwinds.size === 0 &&
-				this.#preparingSteers.size === 0 &&
-				this.#postPromptTasks.size === 0
-			) {
-				return;
-			}
-		}
+		return (
+			await unfoldAsync(async () => {
+				await this.agent.waitForIdle();
+				// The agent loop stops before abort() finishes unwinding; only its last
+				// step schedules the turn that delivers a queued steer (interrupt-and-send).
+				await Promise.all(this.#abortUnwinds);
+				await Promise.all(this.#preparingSteers);
+				await this.#advisors.waitForPendingCardEvents();
+				// Core subscribers run asynchronously. Retry recovery can still be
+				// rewriting entries before it publishes auto_retry_end.
+				await this.#drainInFlightEventHandlers();
+				await this.#waitForPostPromptRecovery();
+				// An abort can finish (and schedule its drain) after the waits above returned.
+				if (
+					!this.agent.state.isStreaming &&
+					this.#inFlightEventHandlers.size === 0 &&
+					this.#abortUnwinds.size === 0 &&
+					this.#preparingSteers.size === 0 &&
+					this.#postPromptTasks.size === 0
+				) {
+					return returning(undefined);
+				}
+			})
+		).value;
 	}
 	/** Stop todo reminders from starting extra turns in a single-shot print run. */
 	disableStopTimeTodoReminders(): void {
@@ -10619,47 +11065,108 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			return fs.existsSync(located) ? located : undefined;
 		};
 		const messages = this.agent.state.messages;
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const message = messages[i];
-			if (!message) continue;
-			if (message.role === "custom" && message.customType === "video-attachment" && isRecord(message.details)) {
-				const idx = typeof message.details.index === "number" ? message.details.index : undefined;
-				const ref = typeof message.details.ref === "number" ? message.details.ref : undefined;
-				const candidateId =
-					typeof message.details.videoId === "string" && message.details.videoId.length > 0
-						? message.details.videoId
-						: idx !== undefined
-							? `vid_${ref ?? idx}`
-							: undefined;
-				if (candidateId === videoId) {
-					const kept = typeof message.details.keptPath === "string" ? message.details.keptPath : undefined;
-					const orig = typeof message.details.path === "string" ? message.details.path : undefined;
-					const resolved = resolveCandidate(kept) ?? resolveCandidate(orig);
-					if (resolved) return resolved;
+		{
+			let cursor16 = messages.length - 1;
+			const spin23 = (i: number, budget21: number): Returned<string | undefined> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const message = messages[i];
+				if (!message) {
+					if (budget21 === 0) {
+						cursor16 = i - 1;
+						return;
+					}
+					return spin23(i - 1, budget21 - 1);
 				}
-				continue;
-			}
-			if (message.role === "fileMention") {
-				for (let j = message.files.length - 1; j >= 0; j--) {
-					const file = message.files[j];
-					if (file?.video?.videoId === videoId) {
-						const resolved = resolveCandidate(file.video.sourcePath);
-						if (resolved) return resolved;
+				if (message.role === "custom" && message.customType === "video-attachment" && isRecord(message.details)) {
+					const idx = typeof message.details.index === "number" ? message.details.index : undefined;
+					const ref = typeof message.details.ref === "number" ? message.details.ref : undefined;
+					const candidateId =
+						typeof message.details.videoId === "string" && message.details.videoId.length > 0
+							? message.details.videoId
+							: idx !== undefined
+								? `vid_${ref ?? idx}`
+								: undefined;
+					if (candidateId === videoId) {
+						const kept = typeof message.details.keptPath === "string" ? message.details.keptPath : undefined;
+						const orig = typeof message.details.path === "string" ? message.details.path : undefined;
+						const resolved = resolveCandidate(kept) ?? resolveCandidate(orig);
+						if (resolved) return returning(resolved);
+					}
+					{
+						if (budget21 === 0) {
+							cursor16 = i - 1;
+							return;
+						}
+						return spin23(i - 1, budget21 - 1);
 					}
 				}
-				continue;
-			}
-			if (
-				(message.role === "user" || message.role === "developer" || message.role === "toolResult") &&
-				Array.isArray(message.content)
-			) {
-				for (let j = message.content.length - 1; j >= 0; j--) {
-					const block = message.content[j];
-					if (block?.type === "video" && block.videoId === videoId) {
-						const resolved = resolveCandidate(block.sourcePath);
-						if (resolved) return resolved;
+				if (message.role === "fileMention") {
+					{
+						let cursor17 = message.files.length - 1;
+						const spin21 = (j: number, budget22: number): Returned<string | undefined> | Break | undefined => {
+							if (!(j >= 0)) return BREAK;
+							const file = message.files[j];
+							if (file?.video?.videoId === videoId) {
+								const resolved = resolveCandidate(file.video.sourcePath);
+								if (resolved) return returning(resolved);
+							}
+
+							if (budget22 === 0) {
+								cursor17 = j - 1;
+								return;
+							}
+							return spin21(j - 1, budget22 - 1);
+						};
+						{
+							const walked11 = unfold(() => spin21(cursor17, 64));
+							if (walked11 !== undefined && walked11 !== BREAK) return walked11;
+						}
+					}
+					{
+						if (budget21 === 0) {
+							cursor16 = i - 1;
+							return;
+						}
+						return spin23(i - 1, budget21 - 1);
 					}
 				}
+				if (
+					(message.role === "user" || message.role === "developer" || message.role === "toolResult") &&
+					Array.isArray(message.content)
+				) {
+					{
+						const blocks = message.content;
+						let cursor18 = blocks.length - 1;
+						const spin22 = (j: number, budget23: number): Returned<string | undefined> | Break | undefined => {
+							if (!(j >= 0)) return BREAK;
+							const block = blocks[j];
+							if (typeof block === "object" && block.type === "video" && block.videoId === videoId) {
+								const resolved = resolveCandidate(block.sourcePath);
+								if (resolved) return returning(resolved);
+							}
+
+							if (budget23 === 0) {
+								cursor18 = j - 1;
+								return;
+							}
+							return spin22(j - 1, budget23 - 1);
+						};
+						{
+							const walked12 = unfold(() => spin22(cursor18, 64));
+							if (walked12 !== undefined && walked12 !== BREAK) return walked12;
+						}
+					}
+				}
+
+				if (budget21 === 0) {
+					cursor16 = i - 1;
+					return;
+				}
+				return spin23(i - 1, budget21 - 1);
+			};
+			{
+				const walked13 = unfold(() => spin23(cursor16, 64));
+				if (walked13 !== undefined && walked13 !== BREAK) return walked13.value;
 			}
 		}
 		return undefined;
@@ -10668,12 +11175,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** Total inline media data-URL bytes already carried in session history toward the 512 MiB request cap. */
 	getVideoInlineMediaBytes(): number {
 		let total = 0;
-		for (const message of this.agent.state.messages) {
+		each(this.agent.state.messages, message => {
 			if (message.role === "toolResult" && message.providerMetadata?.type === "video_read") {
 				const output = message.providerMetadata.output;
 				if (output && typeof output === "object") {
 					if (Array.isArray(output.frames)) {
-						for (const frame of output.frames) total += frame.image_url.length;
+						each(output.frames, frame => {
+							total += frame.image_url.length;
+						});
 					}
 					if (output.audio) total += output.audio.audio_url.length;
 				}
@@ -10682,15 +11191,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				(message.role === "user" || message.role === "developer" || message.role === "toolResult") &&
 				Array.isArray(message.content)
 			) {
-				for (const block of message.content) {
+				each(message.content, block => {
 					if (block.type === "audio") {
 						total += inlineDataUrlLength(block.mimeType, Math.floor((block.data.length * 3) / 4));
 					} else if (block.type === "image") {
 						total += inlineDataUrlLength(block.mimeType, Math.floor((block.data.length * 3) / 4));
 					}
-				}
+				});
 			}
-		}
+		});
 		return total;
 	}
 
@@ -10765,13 +11274,27 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			.some(entry => entry.type === "message" && isEvalActivity(entry.message));
 		const content = formatEvalStateContext(session, { historyHasEval });
 		if (!content) return undefined;
-		for (let index = messages.length - 1; index >= 0; index--) {
-			const message = messages[index];
-			if (isEvalStateContext(message)) {
-				if (message.content === content) return undefined;
-				break;
+		{
+			let cursor19 = messages.length - 1;
+			const spin24 = (index: number, budget24: number): Returned<CustomMessage | undefined> | Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const message = messages[index];
+				if (isEvalStateContext(message)) {
+					if (message.content === content) return returning(undefined);
+					return BREAK;
+				}
+				if (isEvalActivity(message)) return BREAK;
+
+				if (budget24 === 0) {
+					cursor19 = index - 1;
+					return;
+				}
+				return spin24(index - 1, budget24 - 1);
+			};
+			{
+				const walked14 = unfold(() => spin24(cursor19, 64));
+				if (walked14 !== undefined && walked14 !== BREAK) return walked14.value;
 			}
-			if (isEvalActivity(message)) break;
 		}
 		return {
 			role: "custom",
@@ -11140,23 +11663,40 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const branch = this.sessionManager.getBranchView();
 		// /clear cancels checkpoints as well as clearing messages, including on resume.
 		const start = branch.findLastIndex(entry => entry.type === "reset_boundary") + 1;
-		for (let i = start; i < branch.length; i++) {
-			const entry = branch[i]!;
-			if (entry.type === "message") messageCount++;
-			if (isSuccessfulCheckpointEntry(entry)) {
-				completed = undefined;
-				pending = {
-					entryId: entry.id,
-					startedAt: checkpointStartedAtFromEntry(entry) ?? entry.timestamp,
-					messageCount,
-				};
-				continue;
-			}
-			const completedFromEntry = completedRewindFromEntry(entry);
-			if (completedFromEntry) {
-				completed = completedFromEntry;
-				pending = undefined;
-			}
+		{
+			let cursor20 = start;
+			const spin25 = (i: number, budget25: number): Break | undefined => {
+				if (!(i < branch.length)) return BREAK;
+				const entry = branch[i]!;
+				if (entry.type === "message") messageCount++;
+				if (isSuccessfulCheckpointEntry(entry)) {
+					completed = undefined;
+					pending = {
+						entryId: entry.id,
+						startedAt: checkpointStartedAtFromEntry(entry) ?? entry.timestamp,
+						messageCount,
+					};
+					{
+						if (budget25 === 0) {
+							cursor20 = i + 1;
+							return;
+						}
+						return spin25(i + 1, budget25 - 1);
+					}
+				}
+				const completedFromEntry = completedRewindFromEntry(entry);
+				if (completedFromEntry) {
+					completed = completedFromEntry;
+					pending = undefined;
+				}
+
+				if (budget25 === 0) {
+					cursor20 = i + 1;
+					return;
+				}
+				return spin25(i + 1, budget25 - 1);
+			};
+			unfold(() => spin25(cursor20, 64));
 		}
 		if (pending) {
 			this.#checkpointState = {
@@ -11473,33 +12013,67 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	): CustomMessage[] {
 		const notices: CustomMessage[] = [];
 		if (images?.length) {
-			for (let index = 0; index < images.length; index++) {
-				const notice = renderAttachmentSourceNotice(images[index]!, index + 1, { ref: imageRefs?.[index] });
-				if (!notice) continue;
-				notices.push({
-					role: "custom",
-					customType: notice.customType,
-					content: notice.content,
-					details: notice.details,
-					display: false,
-					attribution: "user",
-					timestamp,
-				});
+			{
+				let cursor21 = 0;
+				const spin26 = (index: number, budget26: number): Break | undefined => {
+					if (!(index < images.length)) return BREAK;
+					const notice = renderAttachmentSourceNotice(images[index]!, index + 1, { ref: imageRefs?.[index] });
+					if (!notice) {
+						if (budget26 === 0) {
+							cursor21 = index + 1;
+							return;
+						}
+						return spin26(index + 1, budget26 - 1);
+					}
+					notices.push({
+						role: "custom",
+						customType: notice.customType,
+						content: notice.content,
+						details: notice.details,
+						display: false,
+						attribution: "user",
+						timestamp,
+					});
+
+					if (budget26 === 0) {
+						cursor21 = index + 1;
+						return;
+					}
+					return spin26(index + 1, budget26 - 1);
+				};
+				unfold(() => spin26(cursor21, 64));
 			}
 		}
 		if (audios?.length) {
-			for (let index = 0; index < audios.length; index++) {
-				const notice = renderAudioAttachmentSourceNotice(audios[index]!, index + 1, { ref: audioRefs?.[index] });
-				if (!notice) continue;
-				notices.push({
-					role: "custom",
-					customType: notice.customType,
-					content: notice.content,
-					details: notice.details,
-					display: false,
-					attribution: "user",
-					timestamp,
-				});
+			{
+				let cursor22 = 0;
+				const spin27 = (index: number, budget27: number): Break | undefined => {
+					if (!(index < audios.length)) return BREAK;
+					const notice = renderAudioAttachmentSourceNotice(audios[index]!, index + 1, { ref: audioRefs?.[index] });
+					if (!notice) {
+						if (budget27 === 0) {
+							cursor22 = index + 1;
+							return;
+						}
+						return spin27(index + 1, budget27 - 1);
+					}
+					notices.push({
+						role: "custom",
+						customType: notice.customType,
+						content: notice.content,
+						details: notice.details,
+						display: false,
+						attribution: "user",
+						timestamp,
+					});
+
+					if (budget27 === 0) {
+						cursor22 = index + 1;
+						return;
+					}
+					return spin27(index + 1, budget27 - 1);
+				};
+				unfold(() => spin27(cursor22, 64));
 			}
 		}
 		return notices;
@@ -11522,8 +12096,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const timestamp = Date.now();
 		const keywordNotices: CustomMessage[] = [];
 		let context: MagicKeywordContext | undefined;
-		for (const keyword of MAGIC_KEYWORDS) {
-			if (!this.#magicKeywordEnabled(keyword.id) || !containsMagicKeyword(text, keyword.word)) continue;
+		each(MAGIC_KEYWORDS, keyword => {
+			if (!this.#magicKeywordEnabled(keyword.id) || !containsMagicKeyword(text, keyword.word)) return;
 			context ??= {
 				tools: this.getEnabledToolNames(),
 				scoutAvailable: this.#isScoutAvailable(),
@@ -11536,7 +12110,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			// A notice whose contract needs an inactive tool would demand an
 			// unavailable capability; skip it rather than mislead the model.
 			const tools = context.tools;
-			if (!keyword.requires.every(tool => tools.includes(tool))) continue;
+			if (!keyword.requires.every(tool => tools.includes(tool))) return;
 			keywordNotices.push({
 				role: "custom",
 				customType: `${keyword.id}-notice`,
@@ -11545,7 +12119,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				attribution: "user",
 				timestamp,
 			});
-		}
+		});
 		return keywordNotices;
 	}
 
@@ -11590,7 +12164,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * @throws {Error} when there is no conversation to resume.
 	 */
 	async resume(options?: { onAdmitted?: () => void }): Promise<void> {
-		while (this.#inputBlocked) await this.#inputBlocked;
+		const blocked = this.#inputBlocked;
+		if (blocked) {
+			await blocked;
+			return this.resume(options);
+		}
 		const onAdmitted = options?.onAdmitted;
 		if (!this.isStreaming) return this.#resumeIdle(onAdmitted);
 		// waitForIdle() reads a pending unwind as busy. Hold one from the interrupt
@@ -11733,7 +12311,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	async #authorizeSecrets(rich: RichText, sessionId: string): Promise<readonly RichTextPart[]> {
 		const parts: RichTextPart[] = [];
-		for (const part of flattenRichText(rich)) {
+		await eachAsync(flattenRichText(rich), async part => {
 			if (typeof part === "string") {
 				parts.push(part);
 			} else if (part.type === "paste") {
@@ -11749,7 +12327,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			} else {
 				parts.push(part);
 			}
-		}
+		});
 		return parts;
 	}
 
@@ -12373,19 +12951,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (!first) return undefined;
 		const text: string[] = [];
 		const images: ImageContent[] = [];
-		for (const message of userMessages) {
-			if (!("content" in message)) continue;
+		each(userMessages, message => {
+			if (!("content" in message)) return;
 			if (typeof message.content === "string") {
 				text.push(message.content);
-				continue;
+				return;
 			}
+			const content = message.content;
 			const parts: string[] = [];
-			for (const part of message.content) {
+			each(content, (part: (typeof content)[number]) => {
 				if (part.type === "text") parts.push(part.text);
 				else if (part.type === "image") images.push(part);
-			}
+			});
 			text.push(parts.join(""));
-		}
+		});
 		const promptText = text.join("\n\n");
 		const preparationImages = images.length > 0 ? images : undefined;
 		// Steering amends the running task; only a follow-up starts a new one worth routing.
@@ -12410,20 +12989,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	): Promise<QueuedMessagePreparation> {
 		const referenced = referencedModelAgents(promptText);
 		function collectModels(rich: RichText): void {
-			for (const part of flattenRichText(rich)) {
-				if (typeof part === "string") continue;
+			each(flattenRichText(rich), part => {
+				if (typeof part === "string") return;
 				if (part.type === "model" && part.agent) referenced.add(part.agent);
 				if (part.type === "paste") collectModels(part.content);
-			}
+			});
 		}
-		for (const message of messages) {
+		each(messages, message => {
 			const rich = readMessageRichText(message);
 			if (rich) collectModels(rich);
 			if (message.role === "custom" && isUserInvokedSkillPrompt(message)) {
 				const args = readSkillPromptDetails(message.details)?.argsRichText;
 				if (args) collectModels(args);
 			}
-		}
+		});
 		const preparation = await pending;
 		return {
 			commit: () => {
@@ -12541,83 +13120,110 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			});
 		}
 		laps.lap("mcpMs");
-		for (let attempt = 0; attempt < AGENT_START_POLICY_MAX_ATTEMPTS; attempt++) {
-			await this.#memory.transition;
-			laps.lap("memoryMs");
-			if (!isCurrent()) return cancelled;
-			const sourceBase = this.#tools.baseSystemPrompt;
-			const basePreparation = await this.#tools.buildSystemPromptForAgentStart(recallText, isCurrent, signal);
-			laps.lap("systemPromptMs");
-			if (!isCurrent()) return cancelled;
-			const result = await this.#extensionRunner?.emitBeforeAgentStart(prompt, images, basePreparation.systemPrompt);
-			laps.lap("hooksMs");
-			if (!isCurrent()) return cancelled;
-			// Overrides are opaque replacements, not string patches. Re-run only policy preparation
-			// against the winning base; discard this attempt's returned context and staged memory.
-			const overrideIsCurrent = () => {
-				if (result?.systemPrompt === undefined) return true;
-				const currentBase = this.#tools.baseSystemPrompt;
-				// Refreshing an unchanged tool set may replace the array without changing policy.
-				return (
-					sourceBase === currentBase ||
-					(sourceBase.length === currentBase.length &&
-						sourceBase.every((part, index) => part === currentBase[index]))
-				);
-			};
-			if (!overrideIsCurrent()) continue;
-			const messages: AgentMessage[] = [];
-			if (basePreparation.memoryNotice) {
-				messages.push({
-					role: "custom",
-					customType: MEMORY_RECALL_CHANGES_MESSAGE_TYPE,
-					content: basePreparation.memoryNotice.content,
-					details: basePreparation.memoryNotice.details,
-					display: false,
-					attribution: "agent",
-					timestamp: Date.now(),
-				});
-			}
-			const attribution = "attribution" in message ? message.attribution : undefined;
-			for (const payload of result?.messages ?? []) {
-				const normalized = normalizeCustomMessagePayload(payload);
-				const explicitAttribution =
-					payload !== null &&
-					typeof payload === "object" &&
-					!Array.isArray(payload) &&
-					(payload.attribution === "user" || payload.attribution === "agent");
-				messages.push(
-					await this.#normalizeAgentMessageImages({
-						role: "custom",
-						customType: normalized.customType,
-						content: normalized.content,
-						display: normalized.display,
-						details: normalized.details,
-						attribution: explicitAttribution
-							? normalized.attribution
-							: (attribution ?? (message.role === "user" ? "user" : "agent")),
-						timestamp: Date.now(),
-					}),
-				);
-				if (!isCurrent()) return cancelled;
-			}
-			laps.lap("messagesMs");
-			if (!overrideIsCurrent()) continue;
-			logger.debug("Agent start prepared", { origin, attempts: attempt + 1, ...laps.record() });
-			return {
-				toolCommandDelivery: toolCommandPromptDelivery(basePreparation.systemPrompt, result?.systemPrompt),
-				commit: () => {
-					// No await may separate ownership validation from publishing memory and policy.
-					if (!isCurrent() || !overrideIsCurrent()) return undefined;
-					if (basePreparation.commit?.() === false) return undefined;
-					this.#noteTurnSystemPromptOverride(result?.systemPrompt);
-					if (result?.systemPrompt !== undefined) {
-						this.#tools.setTurnSystemPromptOverride(result.systemPrompt, basePreparation.systemPrompt);
-					} else {
-						this.#tools.clearTurnSystemPromptOverride({ applyBase: true });
+		{
+			const walked16 = await iterateAsync(
+				0 as number,
+				attempt => attempt < AGENT_START_POLICY_MAX_ATTEMPTS,
+				attempt => attempt + 1,
+				async (
+					attempt: number,
+				): Promise<
+					Returned<QueuedMessagePreparation & { toolCommandDelivery: ToolCommandPromptDelivery }> | undefined
+				> => {
+					await this.#memory.transition;
+					laps.lap("memoryMs");
+					if (!isCurrent()) return returning(cancelled);
+					const sourceBase = this.#tools.baseSystemPrompt;
+					const basePreparation = await this.#tools.buildSystemPromptForAgentStart(recallText, isCurrent, signal);
+					laps.lap("systemPromptMs");
+					if (!isCurrent()) return returning(cancelled);
+					const result = await this.#extensionRunner?.emitBeforeAgentStart(
+						prompt,
+						images,
+						basePreparation.systemPrompt,
+					);
+					laps.lap("hooksMs");
+					if (!isCurrent()) return returning(cancelled);
+					// Overrides are opaque replacements, not string patches. Re-run only policy preparation
+					// against the winning base; discard this attempt's returned context and staged memory.
+					const overrideIsCurrent = () => {
+						if (result?.systemPrompt === undefined) return true;
+						const currentBase = this.#tools.baseSystemPrompt;
+						// Refreshing an unchanged tool set may replace the array without changing policy.
+						return (
+							sourceBase === currentBase ||
+							(sourceBase.length === currentBase.length &&
+								sourceBase.every((part, index) => part === currentBase[index]))
+						);
+					};
+					if (!overrideIsCurrent()) return;
+					const messages: AgentMessage[] = [];
+					if (basePreparation.memoryNotice) {
+						messages.push({
+							role: "custom",
+							customType: MEMORY_RECALL_CHANGES_MESSAGE_TYPE,
+							content: basePreparation.memoryNotice.content,
+							details: basePreparation.memoryNotice.details,
+							display: false,
+							attribution: "agent",
+							timestamp: Date.now(),
+						});
 					}
-					return messages;
+					const attribution = "attribution" in message ? message.attribution : undefined;
+					{
+						const walked15 = await firstAsync(
+							result?.messages ?? [],
+							async (
+								payload,
+							): Promise<
+								| Returned<QueuedMessagePreparation & { toolCommandDelivery: ToolCommandPromptDelivery }>
+								| undefined
+							> => {
+								const normalized = normalizeCustomMessagePayload(payload);
+								const explicitAttribution =
+									payload !== null &&
+									typeof payload === "object" &&
+									!Array.isArray(payload) &&
+									(payload.attribution === "user" || payload.attribution === "agent");
+								messages.push(
+									await this.#normalizeAgentMessageImages({
+										role: "custom",
+										customType: normalized.customType,
+										content: normalized.content,
+										display: normalized.display,
+										details: normalized.details,
+										attribution: explicitAttribution
+											? normalized.attribution
+											: (attribution ?? (message.role === "user" ? "user" : "agent")),
+										timestamp: Date.now(),
+									}),
+								);
+								if (!isCurrent()) return returning(cancelled);
+							},
+						);
+						if (walked15) return walked15;
+					}
+					laps.lap("messagesMs");
+					if (!overrideIsCurrent()) return;
+					logger.debug("Agent start prepared", { origin, attempts: attempt + 1, ...laps.record() });
+					return returning({
+						toolCommandDelivery: toolCommandPromptDelivery(basePreparation.systemPrompt, result?.systemPrompt),
+						commit: () => {
+							// No await may separate ownership validation from publishing memory and policy.
+							if (!isCurrent() || !overrideIsCurrent()) return undefined;
+							if (basePreparation.commit?.() === false) return undefined;
+							this.#noteTurnSystemPromptOverride(result?.systemPrompt);
+							if (result?.systemPrompt !== undefined) {
+								this.#tools.setTurnSystemPromptOverride(result.systemPrompt, basePreparation.systemPrompt);
+							} else {
+								this.#tools.clearTurnSystemPromptOverride({ applyBase: true });
+							}
+							return messages;
+						},
+					});
 				},
-			};
+			);
+			if (walked16) return walked16.value;
 		}
 		if (origin === "queued") {
 			// Block the queued settle drain before Agent converts this error into an
@@ -12783,9 +13389,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 			messages.push(message);
 			// Inject any pending "nextTurn" messages as context alongside the user message
-			for (const msg of this.#pendingNextTurnMessages) {
+			each(this.#pendingNextTurnMessages, msg => {
 				messages.push(msg);
-			}
+			});
 			this.#pendingNextTurnMessages = [];
 
 			// Auto-read @filepath mentions
@@ -12805,9 +13411,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					signal: setupAbort.signal,
 				});
 				// Attached-file images follow images.noAutoResize for the WebP pass too; other payloads keep the cap.
-				for (const fileMentionMessage of fileMentionMessages) {
-					messages.push(await this.#normalizeAgentMessageImages(fileMentionMessage, autoResizeImages));
-				}
+				if (fileMentionMessages.length > 0)
+					await eachAsync(fileMentionMessages, async fileMentionMessage => {
+						messages.push(await this.#normalizeAgentMessageImages(fileMentionMessage, autoResizeImages));
+					});
 			}
 
 			const preparation = await logger.time("prompt:prepareAgentStart", () =>
@@ -12975,9 +13582,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				this.#planReferenceSent = true;
 			}
 			if (options?.prependMessages && (isUserTurn || isUserQueuedMessage(message))) {
-				for (const prelude of options.prependMessages) {
+				each(options.prependMessages, prelude => {
 					this.#promptPreludes.set(prelude, true);
-				}
+				});
 			}
 			try {
 				const run = this.#recovery.promptAgentWithIdleRetry(messages, agentPromptOptions, () => {
@@ -13420,19 +14027,24 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// at the first batch boundary of the run it was meant for, and the
 		// ACP bridge answers `injected`.
 		if (!this.#clientRunIsLive()) {
-			for (;;) {
-				await this.#waitForPromptDispatchLive();
-				// The owning prompt settled without going live (setup
-				// failure, abort, disposal) or an abort took the window:
-				// keep the caller's content instead of injecting into a
-				// dead run.
-				if (this.#abortInProgress || this.#clientPromptInFlightCount === 0) return false;
-				if (this.#clientRunIsLive()) break;
-				// The client prompt is still dispatching behind an
-				// autonomous run (e.g. an IRC wake its busy-retry is
-				// waiting out) that has since ended: keep parking — only
-				// the client run's own claim (the dispatch-live wake)
-				// admits, never an autonomous run's streaming.
+			{
+				{
+					const walked17 = await unfoldAsync(async (): Promise<Returned<boolean> | Break | undefined> => {
+						await this.#waitForPromptDispatchLive();
+						// The owning prompt settled without going live (setup
+						// failure, abort, disposal) or an abort took the window:
+						// keep the caller's content instead of injecting into a
+						// dead run.
+						if (this.#abortInProgress || this.#clientPromptInFlightCount === 0) return returning(false);
+						if (this.#clientRunIsLive()) return BREAK;
+						// The client prompt is still dispatching behind an
+						// autonomous run (e.g. an IRC wake its busy-retry is
+						// waiting out) that has since ended: keep parking — only
+						// the client run's own claim (the dispatch-live wake)
+						// admits, never an autonomous run's streaming.
+					});
+					if (walked17 !== undefined && walked17 !== BREAK) return walked17.value;
+				}
 			}
 		}
 		const mode = options?.queue === "followUp" ? "followUp" : "steer";
@@ -13515,7 +14127,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			promptGeneration?: number;
 		},
 	): Promise<boolean> {
-		while (this.#inputBlocked) await this.#inputBlocked;
+		const blocked = this.#inputBlocked;
+		if (blocked) {
+			await blocked;
+			return this.#queueUserMessage(text, images, mode, options);
+		}
 		using _writer = this.#independentMoveWriter.enter();
 		const attribution = options?.attribution ?? "user";
 		// A user's steer or follow-up is the feedback a refused plan waits for.
@@ -13657,10 +14273,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#queuedMessageRawText.set(userMessage, rawText);
 		const group = [...companions, userMessage];
 		if (mode === "followUp") {
-			for (const message of group) this.agent.followUp(message);
+			each(group, message => {
+				this.agent.followUp(message);
+			});
 			return group;
 		}
-		for (const message of group) this.agent.steer(message);
+		each(group, message => {
+			this.agent.steer(message);
+		});
 		// Wake any listener parked on steering arrival (the ACP permission
 		// gate): the message is on the queue now, so its wait ends even
 		// though the streaming boundary poll has not run yet. The whole
@@ -13677,7 +14297,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return new PromptFollowUps(drafts, released => {
 			this.#advisors.autoResumeSuppressed = false;
 			const timestamp = Date.now();
-			for (const item of released) {
+			each(released, item => {
 				const authorized = item.richText && this.#authorizeMentions(item.richText, this.sessionId);
 				const bound = this.#atomRefs.bindSubmission(authorized, item.images);
 				const rich = bound.richText;
@@ -13693,7 +14313,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					item.rawText,
 					rich,
 				);
-			}
+			});
 			this.#scheduleIdleQueueDrain();
 		});
 	}
@@ -13725,10 +14345,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	/** The follow-up queue cannot hold extension commands: refuse the batch before any of it is sent. */
 	#rejectQueuedExtensionCommands(drafts: readonly PromptFollowUp[] | undefined): void {
-		for (const item of drafts ?? []) {
+		each(drafts ?? [], item => {
 			const text = typeof item === "string" ? item : item.text;
 			if (text.startsWith("/")) this.#throwIfExtensionCommand(text);
-		}
+		});
 	}
 
 	/**
@@ -13793,7 +14413,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	/** Resolve every parked dispatch-live waiter (streaming rose, or drained). */
 	#wakeDispatchLiveWaiters(): void {
-		for (const wake of this.#dispatchLiveWaiters) wake();
+		each(this.#dispatchLiveWaiters, wake => {
+			wake();
+		});
 		this.#dispatchLiveWaiters.clear();
 	}
 
@@ -14209,10 +14831,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#allowQueuedMessageDrainRetry();
 		// Keyword notices and their user message must enter the queue in one synchronous phase.
 		if (deliverAs === "followUp") {
-			for (const notice of prependMessages) this.agent.followUp(notice);
+			each(prependMessages, notice => {
+				this.agent.followUp(notice);
+			});
 			this.agent.followUp(normalizedAppMessage);
 		} else {
-			for (const notice of prependMessages) this.agent.steer(notice);
+			each(prependMessages, notice => {
+				this.agent.steer(notice);
+			});
 			this.agent.steer(normalizedAppMessage);
 		}
 		onPromptQueued?.([...prependMessages, normalizedAppMessage]);
@@ -14499,13 +15125,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		} else {
 			const textParts: string[] = [];
 			images = [];
-			for (const part of content) {
+			each(content, part => {
 				if (part.type === "text") {
 					textParts.push(part.text);
 				} else {
-					images.push(part);
+					images!.push(part);
 				}
-			}
+			});
 			text = textParts.join("\n");
 			if (images.length === 0) images = undefined;
 		}
@@ -14573,25 +15199,36 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			m.role !== "developer" && isDisplayableQueuedMessage(m) && !isUserAuthoredQueuedMessage(m);
 		const recordedOnInterrupt = new Set<AgentMessage>();
 		if (options?.forInterrupt) {
-			for (const queue of [steeringAll, followUpAll]) {
+			each([steeringAll, followUpAll], queue => {
 				let companionOfRecorded = false;
-				for (let i = queue.length - 1; i >= 0; i--) {
-					const message = queue[i]!;
-					if (recordable(message)) {
-						recordedOnInterrupt.add(message);
-						companionOfRecorded = true;
-					} else if (companionOfRecorded && isHiddenUserCompanion(message)) {
-						recordedOnInterrupt.add(message);
-					} else {
-						companionOfRecorded = false;
-					}
+				{
+					let cursor23 = queue.length - 1;
+					const spin28 = (i: number, budget28: number): Break | undefined => {
+						if (!(i >= 0)) return BREAK;
+						const message = queue[i]!;
+						if (recordable(message)) {
+							recordedOnInterrupt.add(message);
+							companionOfRecorded = true;
+						} else if (companionOfRecorded && isHiddenUserCompanion(message)) {
+							recordedOnInterrupt.add(message);
+						} else {
+							companionOfRecorded = false;
+						}
+
+						if (budget28 === 0) {
+							cursor23 = i - 1;
+							return;
+						}
+						return spin28(i - 1, budget28 - 1);
+					};
+					unfold(() => spin28(cursor23, 64));
 				}
-			}
+			});
 		}
 		const keep: (m: AgentMessage) => boolean = options?.forInterrupt
 			? m => recordedOnInterrupt.has(m)
 			: m => !isUserAuthoredQueuedMessage(m) && !isHiddenUserCompanion(m);
-		for (const message of [...steeringAll, ...followUpAll]) {
+		each([...steeringAll, ...followUpAll], message => {
 			if (!keep(message)) {
 				if (message.role === "custom" && message.customType === "ttsr-injection") {
 					this.#ttsr.releaseDeferredReservationFromDetails(message.details);
@@ -14599,7 +15236,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			} else if (options?.forInterrupt) {
 				this.#interruptWithdrawnMessages.add(message);
 			}
-		}
+		});
 		this.agent.replaceQueues(steeringAll.filter(keep), followUpAll.filter(keep));
 		this.#reconcileQueuedMessageDrain();
 		return { steering, followUp };
@@ -14618,7 +15255,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		let pendingNextTurnCount = this.#pendingNextTurnMessages.length;
 		if (this.#scheduledHiddenNextTurnGeneration === undefined) {
 			pendingNextTurnCount = 0;
-			for (const message of this.#pendingNextTurnMessages) if (isAdvisorCard(message)) pendingNextTurnCount++;
+			each(this.#pendingNextTurnMessages, message => {
+				if (isAdvisorCard(message)) pendingNextTurnCount++;
+			});
 		}
 		return (
 			this.agent.peekSteeringQueue().filter(isDisplayableQueuedMessage).length +
@@ -14780,7 +15419,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** Companions are inserted contiguously before their user; this is where that group starts. */
 	#queuedUserGroupStart(queue: readonly AgentMessage[], userIndex: number): number {
 		let start = userIndex;
-		while (start > 0 && isHiddenUserCompanion(queue[start - 1])) start--;
+		{
+			const spin29 = (budget29: number): Break | undefined => {
+				if (!(start > 0 && isHiddenUserCompanion(queue[start - 1]))) return BREAK;
+				start--;
+				return budget29 === 0 ? undefined : spin29(budget29 - 1);
+			};
+			unfold(() => spin29(64));
+		}
 		return start;
 	}
 
@@ -14801,8 +15447,22 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const steering = this.agent.peekSteeringQueue();
 		const followUp = this.agent.peekFollowUpQueue();
 		const lastUserIndex = (queue: readonly AgentMessage[]): number => {
-			for (let i = queue.length - 1; i >= 0; i--) {
-				if (isUserAuthoredQueuedMessage(queue[i])) return i;
+			{
+				let cursor24 = queue.length - 1;
+				const spin30 = (i: number, budget30: number): Returned<number> | Break | undefined => {
+					if (!(i >= 0)) return BREAK;
+					if (isUserAuthoredQueuedMessage(queue[i])) return returning(i);
+
+					if (budget30 === 0) {
+						cursor24 = i - 1;
+						return;
+					}
+					return spin30(i - 1, budget30 - 1);
+				};
+				{
+					const walked18 = unfold(() => spin30(cursor24, 64));
+					if (walked18 !== undefined && walked18 !== BREAK) return walked18.value;
+				}
 			}
 			return -1;
 		};
@@ -14860,21 +15520,36 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (!this.#heldQueuedMessages.has(message)) return false;
 		const held = [...this.#heldQueuedMessages];
 		const heldIndex = held.indexOf(message);
-		for (let i = this.#queuedUserGroupStart(held, heldIndex); i <= heldIndex; i++) {
-			this.#heldQueuedMessages.delete(held[i]);
-			this.#withdrawnHeldMessages.add(held[i]);
+		{
+			let cursor25 = this.#queuedUserGroupStart(held, heldIndex);
+			const spin31 = (i: number, budget31: number): Break | undefined => {
+				if (!(i <= heldIndex)) return BREAK;
+				this.#heldQueuedMessages.delete(held[i]);
+				this.#withdrawnHeldMessages.add(held[i]);
+
+				if (budget31 === 0) {
+					cursor25 = i + 1;
+					return;
+				}
+				return spin31(i + 1, budget31 - 1);
+			};
+			unfold(() => spin31(cursor25, 64));
 		}
 		return true;
 	}
 
 	/** Hold `messages`, just taken out of the agent queues, until {@link #releaseHeldQueuedMessages}. */
 	#holdQueuedMessages(messages: readonly AgentMessage[]): void {
-		for (const message of messages) this.#heldQueuedMessages.add(message);
+		each(messages, message => {
+			this.#heldQueuedMessages.add(message);
+		});
 	}
 
 	/** End the hold on `messages`; returns those the editor did not take back meanwhile. */
 	#releaseHeldQueuedMessages(messages: readonly AgentMessage[]): AgentMessage[] {
-		for (const message of messages) this.#heldQueuedMessages.delete(message);
+		each(messages, message => {
+			this.#heldQueuedMessages.delete(message);
+		});
 		return messages.filter(message => !this.#withdrawnHeldMessages.has(message));
 	}
 
@@ -15689,7 +16364,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		/** Internal `/compact` startup keeps the manual-compaction marker alive while aborting the active turn. */
 		preserveCompaction?: boolean;
 	}): Promise<void> {
-		while (this.#projectMoveInput) await this.#projectMoveInput.promise;
+		if (this.#projectMoveInput) {
+			await this.#projectMoveInput.promise;
+			return this.abort(options);
+		}
 		const userInterrupt = isInterruptReason(options?.reason);
 		this.#pendingAbortErrorId = userInterrupt ? AIError.create(AIError.Flag.UserInterrupt) : undefined;
 		// Latch only when the interrupt stops something; an idle Esc would otherwise fold
@@ -15720,8 +16398,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.#titleGenerationAbortController.abort();
 			if (!this.#isDisposed) this.#titleGenerationAbortController = new AbortController();
 			this.#abortAutolearnCapture();
-			for (const controller of this.#usagePreflightAbortControllers) controller.abort();
-			for (const controller of this.#commandAbortControllers) controller.abort(options?.reason);
+			each(this.#usagePreflightAbortControllers, controller => {
+				controller.abort();
+			});
+			each(this.#commandAbortControllers, controller => {
+				controller.abort(options?.reason);
+			});
 			this.#recovery.abortRetry();
 			this.#promptGeneration++;
 			// Cancel any awaited pre-dispatch setup (e.g. Hindsight auto-recall) so the
@@ -15792,14 +16474,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			if (parkedAdvisorCards.length > 0) {
 				this.#pendingNextTurnMessages = this.#pendingNextTurnMessages.filter(m => !isAdvisorCard(m));
 			}
-			for (const message of [...strandedMessages, ...parkedAdvisorCards]) {
+			each([...strandedMessages, ...parkedAdvisorCards], message => {
 				if (isAdvisorCard(message)) this.#preserveAdvisorCard(message);
 				else if (this.agent.state.isStreaming) {
 					// Requeued as ordinary work: a later abort must not take it out again.
 					this.#interruptWithdrawnMessages.delete(message);
 					this.agent.followUp(message);
 				} else this.#recordWithoutTurn([message]);
-			}
+			});
 		} finally {
 			this.#abortInProgress = false;
 			// Sending the queue is a deliberate resume, like a typed prompt. Lifted only now so
@@ -15887,10 +16569,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.settings.setSessionModelPreset(undefined);
 		const launch = this.#launch.modelRoles;
 		const restored: Record<string, string> = {};
-		for (const role in bound.roles) {
+		each(forInKeys(bound.roles), role => {
 			const selector = launch?.[role];
 			if (typeof selector === "string") restored[role] = selector;
-		}
+		});
 		if (Object.keys(restored).length > 0) this.settings.overrideModelRoles(restored);
 	}
 
@@ -16238,10 +16920,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// The recorded results of the message's calls, in session order.
 		const path = this.sessionManager.getBranch(this.#resolveCutLeaf(entryId));
 		const results = new Map<string, ToolResultMessage>();
-		for (const entry of path.slice(path.findIndex(item => item.id === entryId) + 1)) {
+		each(path.slice(path.findIndex(item => item.id === entryId) + 1), entry => {
 			if (entry.type === "message" && entry.message.role === "toolResult")
 				results.set(entry.message.toolCallId, entry.message);
-		}
+		});
 		// A kept call never goes without its result: one that has none is left out.
 		const content = message.content
 			.slice(0, keepPart + 1)
@@ -16252,12 +16934,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.sessionManager.getEntry(entryId)!.parentId,
 			{ preserveActiveLeaf: false },
 		);
-		for (const part of content) {
-			if (part.type !== "toolCall") continue;
+		each(content, part => {
+			if (part.type !== "toolCall") return;
 			leafId = this.sessionManager.appendMessageToBranch(results.get(part.id)!, leafId, {
 				preserveActiveLeaf: false,
 			});
-		}
+		});
 		return leafId;
 	}
 
@@ -16272,21 +16954,38 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const answered = new Set<string>();
 		let batch: AssistantMessage | undefined;
 		const path = this.sessionManager.getBranch(entryId);
-		for (let index = path.length - 1; index >= 0; index--) {
-			const entry = path[index];
-			if (isBatchBoundary(entry)) break;
-			if (entry.type !== "message") continue;
-			if (entry.message.role === "toolResult") {
-				answered.add(entry.message.toolCallId);
-				continue;
-			}
-			if (entry.message.role === "assistant") batch = entry.message;
-			break;
+		{
+			let cursor26 = path.length - 1;
+			const spin32 = (index: number, budget32: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const entry = path[index];
+				if (isBatchBoundary(entry)) return BREAK;
+				if (entry.type !== "message") {
+					if (budget32 === 0) {
+						cursor26 = index - 1;
+						return;
+					}
+					return spin32(index - 1, budget32 - 1);
+				}
+				if (entry.message.role === "toolResult") {
+					answered.add(entry.message.toolCallId);
+					{
+						if (budget32 === 0) {
+							cursor26 = index - 1;
+							return;
+						}
+						return spin32(index - 1, budget32 - 1);
+					}
+				}
+				if (entry.message.role === "assistant") batch = entry.message;
+				return BREAK;
+			};
+			unfold(() => spin32(cursor26, 64));
 		}
 		const pending = new Set<string>();
-		for (const block of batch?.content ?? []) {
+		each(batch?.content ?? [], block => {
 			if (block.type === "toolCall" && !answered.has(block.id)) pending.add(block.id);
-		}
+		});
 
 		if (pending.size === 0) return entryId;
 		const active = this.sessionManager.getBranchView();
@@ -16294,27 +16993,33 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		let index = path.length;
 		let leafId = entryId;
 		let cursor = entryId;
-		while (pending.size > 0) {
-			// The active path, including its leaf, is authoritative: never pick a sibling
-			// answer there. Off it, the newest result beats replaying calls as unanswered.
-			let next: SessionEntry | undefined;
-			if (onActivePath) next = active[index++];
-			else {
-				const children = this.sessionManager.getChildren(cursor);
-				next =
-					children.findLast(
-						child =>
-							child.type === "message" &&
-							child.message.role === "toolResult" &&
-							pending.has(child.message.toolCallId),
-					) ?? (children.length === 1 ? children[0] : undefined);
-			}
-			if (!next) break;
-			if (next.type === "message") {
-				if (next.message.role !== "toolResult" || !pending.delete(next.message.toolCallId)) break;
-				leafId = next.id;
-			} else if (isBatchBoundary(next)) break;
-			cursor = next.id;
+		{
+			const spin33 = (budget33: number): Break | undefined => {
+				if (!(pending.size > 0)) return BREAK;
+				// The active path, including its leaf, is authoritative: never pick a sibling
+				// answer there. Off it, the newest result beats replaying calls as unanswered.
+				let next: SessionEntry | undefined;
+				if (onActivePath) next = active[index++];
+				else {
+					const children = this.sessionManager.getChildren(cursor);
+					next =
+						children.findLast(
+							child =>
+								child.type === "message" &&
+								child.message.role === "toolResult" &&
+								pending.has(child.message.toolCallId),
+						) ?? (children.length === 1 ? children[0] : undefined);
+				}
+				if (!next) return BREAK;
+				if (next.type === "message") {
+					if (next.message.role !== "toolResult" || !pending.delete(next.message.toolCallId)) return BREAK;
+					leafId = next.id;
+				} else if (isBatchBoundary(next)) return BREAK;
+				cursor = next.id;
+
+				return budget33 === 0 ? undefined : spin33(budget33 - 1);
+			};
+			unfold(() => spin33(64));
 		}
 		return leafId;
 	}
@@ -16322,7 +17027,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** Close non-loop input and hold queued turns without interrupting the admitted turn. */
 	holdProjectMoveInput(): void {
 		this.#projectMoveScope?.check();
-		for (const ref of this.#agentRegistry?.list() ?? []) {
+		each(this.#agentRegistry?.list() ?? [], ref => {
 			if (
 				ref.session === this ||
 				!(
@@ -16331,7 +17036,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					ref.history?.rootSessionId === this.sessionId
 				)
 			)
-				continue;
+				return;
 			if (
 				ref.runsElsewhere ||
 				(!ref.session && ref.sessionFile) ||
@@ -16341,7 +17046,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					`Cannot move: nested agent ${ref.id} has a parked revival or a writer that cannot follow the move`,
 				);
 			}
-		}
+		});
 		this.#independentMoveWriter.freeze();
 		this.#projectMoveInput = Promise.withResolvers<void>();
 		this.#queueDrainPauseDepth++;
@@ -16350,7 +17055,22 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	/** In-flight streams and foreground tools finish (or park the *whole* batch); never abort to move. */
 	async awaitProjectMoveSafePoint(signal: AbortSignal): Promise<void> {
-		for (;;) {
+		const freeze = (): void => {
+			const owner = this.#eval.getKernelOwnerId();
+			if (
+				this.hasPostPromptWork ||
+				livePythonKernelsOwnedBy(owner).length ||
+				hasVmContextOwnedBy(owner) ||
+				listLeftoverProcesses(this.sessionId, heldShellProcesses(this.sessionId), [], () => []).length
+			) {
+				throw new Error(`Cannot freeze session ${this.sessionId}: an independent writer is still running`);
+			}
+			if (this.#asyncJobManager && !this.#moveJobsHeld) {
+				this.#asyncJobManager.freezeProjectJobs(this.#agentId);
+				this.#moveJobsHeld = true;
+			}
+		};
+		await unfoldAsync(async () => {
 			signal.throwIfAborted();
 			if (
 				this.isDisposed ||
@@ -16376,8 +17096,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			if (
 				(!this.isStreaming && !this.hasAdmittedSubmission) ||
 				(this.agent.isPaused && this.#admittedSubmissionCount <= 1)
-			)
-				break;
+			) {
+				// Frozen in the same turn as the check that found the session idle.
+				freeze();
+				return BREAK;
+			}
 			const wake = Promise.withResolvers<void>();
 			const notify = (): void => wake.resolve();
 			this.#projectMoveWake = notify;
@@ -16388,21 +17111,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				signal.removeEventListener("abort", notify);
 				this.#projectMoveWake = undefined;
 			}
-		}
-
-		const owner = this.#eval.getKernelOwnerId();
-		if (
-			this.hasPostPromptWork ||
-			livePythonKernelsOwnedBy(owner).length ||
-			hasVmContextOwnedBy(owner) ||
-			listLeftoverProcesses(this.sessionId, heldShellProcesses(this.sessionId), [], () => []).length
-		) {
-			throw new Error(`Cannot freeze session ${this.sessionId}: an independent writer is still running`);
-		}
-		if (this.#asyncJobManager && !this.#moveJobsHeld) {
-			this.#asyncJobManager.freezeProjectJobs(this.#agentId);
-			this.#moveJobsHeld = true;
-		}
+		});
 	}
 
 	/** Task hosts bind their retained prompt/revival recipe to the same adoption as the live session. */
@@ -16922,10 +17631,30 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#findSuccessfulYieldAssistantMessage(messages: readonly AgentMessage[]): AssistantMessage | undefined {
 		const toolCallId = this.#lastSuccessfulYieldToolCallId;
 		if (!toolCallId) return undefined;
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const message = messages[i];
-			if (message.role !== "assistant") continue;
-			if (this.#assistantMessageHasSuccessfulYieldToolCall(message, toolCallId)) return message;
+		{
+			let cursor27 = messages.length - 1;
+			const spin34 = (i: number, budget34: number): Returned<AssistantMessage | undefined> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const message = messages[i];
+				if (message.role !== "assistant") {
+					if (budget34 === 0) {
+						cursor27 = i - 1;
+						return;
+					}
+					return spin34(i - 1, budget34 - 1);
+				}
+				if (this.#assistantMessageHasSuccessfulYieldToolCall(message, toolCallId)) return returning(message);
+
+				if (budget34 === 0) {
+					cursor27 = i - 1;
+					return;
+				}
+				return spin34(i - 1, budget34 - 1);
+			};
+			{
+				const walked19 = unfold(() => spin34(cursor27, 64));
+				if (walked19 !== undefined && walked19 !== BREAK) return walked19.value;
+			}
 		}
 		return undefined;
 	}
@@ -16958,19 +17687,39 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const checkpointState = this.#checkpointState;
 		if (!checkpointState) return undefined;
 		if (this.#pendingRewindReport) return this.#pendingRewindReport;
-		for (let i = messages.length - 1; i >= checkpointState.checkpointMessageCount; i--) {
-			const message = messages[i];
-			if (message?.role !== "toolResult") continue;
-			const semanticResult = semanticToolResult(message.toolName, message);
-			if (semanticResult?.toolName !== "rewind") continue;
-			const details = semanticResult.details;
-			const detailReport =
-				details && typeof details === "object" && "report" in details && typeof details.report === "string"
-					? details.report.trim()
-					: "";
-			const textReport = message.content.find(part => part.type === "text")?.text.trim() ?? "";
-			const report = detailReport || textReport;
-			return report.length > 0 ? report : undefined;
+		{
+			let cursor28 = messages.length - 1;
+			const spin35 = (i: number, budget35: number): Returned<string | undefined> | Break | undefined => {
+				if (!(i >= checkpointState.checkpointMessageCount)) return BREAK;
+				const message = messages[i];
+				if (message?.role !== "toolResult") {
+					if (budget35 === 0) {
+						cursor28 = i - 1;
+						return;
+					}
+					return spin35(i - 1, budget35 - 1);
+				}
+				const semanticResult = semanticToolResult(message.toolName, message);
+				if (semanticResult?.toolName !== "rewind") {
+					if (budget35 === 0) {
+						cursor28 = i - 1;
+						return;
+					}
+					return spin35(i - 1, budget35 - 1);
+				}
+				const details = semanticResult.details;
+				const detailReport =
+					details && typeof details === "object" && "report" in details && typeof details.report === "string"
+						? details.report.trim()
+						: "";
+				const textReport = message.content.find(part => part.type === "text")?.text.trim() ?? "";
+				const report = detailReport || textReport;
+				return returning(report.length > 0 ? report : undefined);
+			};
+			{
+				const walked20 = unfold(() => spin35(cursor28, 64));
+				if (walked20 !== undefined && walked20 !== BREAK) return walked20.value;
+			}
 		}
 		return undefined;
 	}
@@ -17024,9 +17773,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					this.sessionManager.appendMessage(
 						sanitizeAssistantForReparentedHistory({ ...turn.message, content: calls }),
 					);
-					for (const result of siblingResults) {
+					each(siblingResults, result => {
 						if (callIds.has(result.toolCallId)) this.sessionManager.appendMessage(result);
-					}
+					});
 				}
 			}
 		}
@@ -17037,11 +17786,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (head) this.#unpersistedHead = { ...head, changed: false, cause: "rewind" };
 
 		if (activeMessages) {
-			for (const message of activeMessages) {
+			each(activeMessages, message => {
 				if (message.role === "toolResult" && semanticToolResult(message.toolName, message)?.toolName === "rewind") {
 					this.#rewoundToolResultIds.add(message.toolCallId);
 				}
-			}
+			});
 		}
 		const sessionContext = this.buildDisplaySessionContext();
 		if (activeMessages) {
@@ -17184,9 +17933,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			// (parked) until the next model call commits the switch: switching back first restores them, and
 			// a response still streaming over them keeps them until its run ends.
 			if (!sameProviderSessionRoute(currentModel, model)) {
-				for (const state of this.#retireProviderSessionsForModelSwitch(currentModel, model)) {
+				each(this.#retireProviderSessionsForModelSwitch(currentModel, model), state => {
 					this.#parkedProviderSessions.set(state, currentModel);
-				}
+				});
 				this.#unparkProviderSessions(model);
 			}
 			// A transcript transition (reload, session switch) commits at once: its new history is
@@ -17305,19 +18054,19 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	/** Puts back the sessions a switch away from `model` parked, where no newer session took their key. */
 	#unparkProviderSessions(model: Model): void {
-		for (const [state, owner] of this.#parkedProviderSessions) {
+		each(this.#parkedProviderSessions, ([state, owner]) => {
 			const providerKey = this.#retiredProviderSessions.get(state);
 			if (
 				providerKey === undefined ||
 				!sameProviderSessionRoute(owner, model) ||
 				this.#providerSessionState.has(providerKey)
 			) {
-				continue;
+				return;
 			}
 			this.#parkedProviderSessions.delete(state);
 			this.#retiredProviderSessions.delete(state);
 			this.#providerSessionState.set(providerKey, state);
-		}
+		});
 	}
 
 	/**
@@ -17353,21 +18102,21 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 
 		const retired: ProviderSessionState[] = [];
-		for (const providerKey of providerKeys) {
+		each(providerKeys, providerKey => {
 			const state = this.#providerSessionState.get(providerKey);
-			if (!state) continue;
+			if (!state) return;
 			retired.push(state);
 			this.#retiredProviderSessions.set(state, providerKey);
 			this.#providerSessionState.delete(providerKey);
-		}
+		});
 
 		if (completionsPrefixToEvict !== undefined) {
-			for (const [key, state] of this.#providerSessionState) {
-				if (!key.startsWith(completionsPrefixToEvict)) continue;
+			each(this.#providerSessionState, ([key, state]) => {
+				if (!key.startsWith(completionsPrefixToEvict)) return;
 				retired.push(state);
 				this.#retiredProviderSessions.set(state, key);
 				this.#providerSessionState.delete(key);
-			}
+			});
 		}
 
 		return retired;
@@ -17377,9 +18126,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#closeRetiredProviderSessions(
 		states: Iterable<ProviderSessionState> = [...this.#retiredProviderSessions.keys()],
 	): void {
-		for (const state of states) {
+		each(states, state => {
 			const providerKey = this.#retiredProviderSessions.get(state);
-			if (providerKey === undefined) continue;
+			if (providerKey === undefined) return;
 			this.#retiredProviderSessions.delete(state);
 			this.#parkedProviderSessions.delete(state);
 			try {
@@ -17390,7 +18139,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					error: String(error),
 				});
 			}
-		}
+		});
 	}
 
 	// =========================================================================
@@ -17474,7 +18223,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			{ assumeExit: true },
 		);
 		if (abort) {
-			for (const result of createInterruptedToolResults(branch)) this.sessionManager.appendMessage(result);
+			each(createInterruptedToolResults(branch), result => {
+				this.sessionManager.appendMessage(result);
+			});
 			this.sessionManager.appendMessage(abort);
 			this.replaceMessagesFromSessionContext(this.buildDisplaySessionContext().messages);
 		}
@@ -17652,9 +18403,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * finishes after its turn's run ends, so {@link waitForIdle} can return first.
 	 */
 	async waitForTurnObservations(): Promise<void> {
-		while (this.#unsettledTurnObservations.size > 0) {
-			await Promise.all(this.#unsettledTurnObservations);
-		}
+		if (this.#unsettledTurnObservations.size > 0)
+			await unfoldAsync(async () => {
+				if (!(this.#unsettledTurnObservations.size > 0)) return BREAK;
+				await Promise.all(this.#unsettledTurnObservations);
+			});
 	}
 
 	/**
@@ -17705,7 +18458,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	#notifyWakeState(): void {
-		for (const listener of this.#wakeStateListeners) listener();
+		each(this.#wakeStateListeners, listener => {
+			listener();
+		});
 		this.#scheduleRunCheck();
 	}
 
@@ -17726,9 +18481,23 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#beginSessionUiTeardown(): SessionUiTeardown {
 		const staged: SessionUiTeardown[] = [];
 		try {
-			for (const listener of this.#beforeSessionSwitchListeners) staged.push(listener());
+			each(this.#beforeSessionSwitchListeners, listener => {
+				staged.push(listener());
+			});
 		} catch (error) {
-			for (let i = staged.length - 1; i >= 0; i--) staged[i].rollback();
+			{
+				let cursor29 = staged.length - 1;
+				const spin36 = (i: number, budget36: number): Break | undefined => {
+					if (!(i >= 0)) return BREAK;
+					staged[i].rollback();
+					if (budget36 === 0) {
+						cursor29 = i - 1;
+						return;
+					}
+					return spin36(i - 1, budget36 - 1);
+				};
+				unfold(() => spin36(cursor29, 64));
+			}
 			throw error;
 		}
 		let settled = false;
@@ -17736,12 +18505,26 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			commit(): void {
 				if (settled) return;
 				settled = true;
-				for (const teardown of staged) teardown.commit();
+				each(staged, teardown => {
+					teardown.commit();
+				});
 			},
 			rollback(): void {
 				if (settled) return;
 				settled = true;
-				for (let i = staged.length - 1; i >= 0; i--) staged[i].rollback();
+				{
+					let cursor30 = staged.length - 1;
+					const spin37 = (i: number, budget37: number): Break | undefined => {
+						if (!(i >= 0)) return BREAK;
+						staged[i].rollback();
+						if (budget37 === 0) {
+							cursor30 = i - 1;
+							return;
+						}
+						return spin37(i - 1, budget37 - 1);
+					};
+					unfold(() => spin37(cursor30, 64));
+				}
 			},
 		};
 	}
@@ -17876,13 +18659,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	/** Drop the provider state a side request kept under its own session id. */
 	releaseSideSession(sessionId: string): void {
-		for (const [providerKey, state] of this.#providerSessionState) {
+		each(this.#providerSessionState, ([providerKey, state]) => {
 			try {
 				state.releaseSession?.(sessionId);
 			} catch (error) {
 				logger.warn("Failed to release side request provider state", { providerKey, error: String(error) });
 			}
-		}
+		});
 	}
 
 	/**
@@ -17956,12 +18739,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				throw new Error("Active session changed during ephemeral turn; retry.");
 			}
 		};
-		for (const field of ["maxTokens", "maxContextBytes"] as const) {
+		each(["maxTokens", "maxContextBytes"] as const, field => {
 			const cap = args[field];
 			if (cap !== undefined && (!Number.isSafeInteger(cap) || cap <= 0)) {
 				throw new Error(`${field} must be a positive safe integer.`);
 			}
-		}
+		});
 		const cappedBudgetThinking =
 			args.maxTokens !== undefined &&
 			(model.thinking?.mode === "budget" || model.thinking?.mode === "anthropic-budget-effort");
@@ -18093,74 +18876,82 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (ternTool) sideTools.set(ternTool.name, ternTool);
 		const roundMessages: Message[] = [];
 		try {
-			for (let round = 0; ; round++) {
-				// Rounds read as one reply: what the model wrote before its calls, then after them.
-				if (round > 0 && providerReplyText && !providerReplyText.endsWith("\n\n")) providerReplyText += "\n\n";
-				let roundMessage: AssistantMessage | undefined;
-				const source = await this.#sideStreamFn(model, context, options);
-				const stream = obfuscateProviderStream(this.#obfuscator, source);
-				for await (const event of stream) {
-					if (event.type === "text_delta") {
-						providerReplyText += event.delta;
-						if (args.onTextDelta) {
-							const readyText = this.#obfuscator?.hasSecrets()
-								? stripPendingSecretPlaceholderSuffix(providerReplyText)
-								: providerReplyText;
-							if (readyText.length > emittedReplyText.length) {
-								const delta = readyText.slice(emittedReplyText.length);
-								emittedReplyText = readyText;
-								await args.onTextDelta(delta);
+			await iterateAsync(
+				0 as number,
+				() => true,
+				round => round + 1,
+				async (round): Promise<Break | undefined> => {
+					// Rounds read as one reply: what the model wrote before its calls, then after them.
+					if (round > 0 && providerReplyText && !providerReplyText.endsWith("\n\n")) providerReplyText += "\n\n";
+					let roundMessage: AssistantMessage | undefined;
+					const source = await this.#sideStreamFn(model, context, options);
+					const stream = obfuscateProviderStream(this.#obfuscator, source);
+					await forAwait(stream, async event => {
+						if (event.type === "text_delta") {
+							providerReplyText += event.delta;
+							if (args.onTextDelta) {
+								const readyText = this.#obfuscator?.hasSecrets()
+									? stripPendingSecretPlaceholderSuffix(providerReplyText)
+									: providerReplyText;
+								if (readyText.length > emittedReplyText.length) {
+									const delta = readyText.slice(emittedReplyText.length);
+									emittedReplyText = readyText;
+									await args.onTextDelta(delta);
+								}
 							}
+							return;
 						}
-						continue;
-					}
-					if (event.type === "done") {
-						// A well-formed provider "done" event carries `content: AssistantContentBlock[]`,
-						// but a proxy/wrapper (custom extension providers, gateway-wrapped OAuth streams,
-						// see #4323) can hand back a message whose `content` was dropped or replaced with
-						// `undefined`. Downstream `.content.filter` at the sanitize step below would then
-						// crash the recap turn with `TypeError: undefined is not an object (evaluating
-						// 'H.content.filter')`. Normalize to `[]` so the recap surfaces an empty reply
-						// instead of turning a malformed side-channel response into a session-mute crash.
-						const rawContent = Array.isArray(event.message.content) ? event.message.content : [];
-						roundMessage = { ...event.message, content: rawContent };
-						reportUsage(roundMessage);
-						break;
-					}
-					if (event.type === "error") {
-						reportUsage(event.error);
-						throw new Error(event.error.errorMessage || "Ephemeral turn failed");
-					}
-				}
-				assistantMessage = roundMessage;
-				if (!roundMessage || sideTools.size === 0 || round > toolRounds) break;
-				const calls = roundMessage.content.filter(block => block.type === "toolCall");
-				// The main loop's rules: a call Cursor already resolved in-stream never runs again, and a reply cut
-				// off by the token limit may carry truncated arguments, so neither starts another round.
-				const resolved = calls.some(block => (block as CursorExecResolvedCarrier)[kCursorExecResolved] === true);
-				const runnableStop = roundMessage.stopReason === "toolUse" || roundMessage.stopReason === "stop";
-				if (calls.length === 0 || resolved || !runnableStop) break;
-				const batch = { batchId: `side:${Snowflake.next()}`, total: calls.length, toolCalls: calls };
-				// Past the budget, one last round answers every call with a refusal so the model replies.
-				const results = await Promise.all(
-					calls.map((call, index) =>
-						round < toolRounds
-							? this.#runSideTool(call, sideTools, model, streamAbort, args.signal, {
-									batchId: batch.batchId,
-									index,
-									total: batch.total,
-									toolCalls: batch.toolCalls.map(({ id, name }) => ({ id, name })),
-								})
-							: sideToolResult(call, "The tool budget for this side turn is spent; answer from what you have."),
-					),
-				);
-				roundMessages.push(roundMessage, ...results);
-				assertEphemeralTurnReady();
-				context = obfuscateProviderContext(this.#obfuscator, {
-					...sideContext,
-					messages: [...sideContext.messages, ...roundMessages],
-				});
-			}
+						if (event.type === "done") {
+							// A well-formed provider "done" event carries `content: AssistantContentBlock[]`,
+							// but a proxy/wrapper (custom extension providers, gateway-wrapped OAuth streams,
+							// see #4323) can hand back a message whose `content` was dropped or replaced with
+							// `undefined`. Downstream `.content.filter` at the sanitize step below would then
+							// crash the recap turn with `TypeError: undefined is not an object (evaluating
+							// 'H.content.filter')`. Normalize to `[]` so the recap surfaces an empty reply
+							// instead of turning a malformed side-channel response into a session-mute crash.
+							const rawContent = Array.isArray(event.message.content) ? event.message.content : [];
+							roundMessage = { ...event.message, content: rawContent };
+							reportUsage(roundMessage);
+							return BREAK;
+						}
+						if (event.type === "error") {
+							reportUsage(event.error);
+							throw new Error(event.error.errorMessage || "Ephemeral turn failed");
+						}
+					});
+					assistantMessage = roundMessage;
+					if (!roundMessage || sideTools.size === 0 || round > toolRounds) return BREAK;
+					const calls = roundMessage.content.filter(block => block.type === "toolCall");
+					// The main loop's rules: a call Cursor already resolved in-stream never runs again, and a reply cut
+					// off by the token limit may carry truncated arguments, so neither starts another round.
+					const resolved = calls.some(block => (block as CursorExecResolvedCarrier)[kCursorExecResolved] === true);
+					const runnableStop = roundMessage.stopReason === "toolUse" || roundMessage.stopReason === "stop";
+					if (calls.length === 0 || resolved || !runnableStop) return BREAK;
+					const batch = { batchId: `side:${Snowflake.next()}`, total: calls.length, toolCalls: calls };
+					// Past the budget, one last round answers every call with a refusal so the model replies.
+					const results = await Promise.all(
+						calls.map((call, index) =>
+							round < toolRounds
+								? this.#runSideTool(call, sideTools, model, streamAbort, args.signal, {
+										batchId: batch.batchId,
+										index,
+										total: batch.total,
+										toolCalls: batch.toolCalls.map(({ id, name }) => ({ id, name })),
+									})
+								: sideToolResult(
+										call,
+										"The tool budget for this side turn is spent; answer from what you have.",
+									),
+						),
+					);
+					roundMessages.push(roundMessage, ...results);
+					assertEphemeralTurnReady();
+					context = obfuscateProviderContext(this.#obfuscator, {
+						...sideContext,
+						messages: [...sideContext.messages, ...roundMessages],
+					});
+				},
+			);
 		} catch (error) {
 			streamAbort.abort();
 			throw obfuscateProviderError(this.#obfuscator, error);
@@ -18269,9 +19060,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			// assistant text: leave those out.
 			const model = this.model;
 			const keepUnsigned = model !== undefined && readerIncludesThinking(model);
-			for (const c of streaming.content) {
+			each(streaming.content, c => {
 				if (c.type === "thinking" && (keepUnsigned || c.thinkingSignature?.trim())) preservedBlocks.push(c);
-			}
+			});
 			const streamingText = streaming.content
 				.filter((c): c is TextContent => c.type === "text")
 				.map(c => c.text)
@@ -18306,7 +19097,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (history?.length) {
 			// Detach before the conversion pipeline can await or mutate caller-owned messages.
 			const detachedHistory = structuredClone(history);
-			if (!conversationKey) for (const message of detachedHistory) markPerCallContextMessage(message);
+			if (!conversationKey)
+				each(detachedHistory, message => {
+					markPerCallContextMessage(message);
+				});
 			messages.push(...detachedHistory);
 		}
 		const sidePrompt: AgentMessage = {
@@ -18866,9 +19660,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	async #resolveSessionModel(selectors: readonly string[]): Promise<Model | undefined> {
 		const resolve = (): Model | undefined => {
-			for (const selector of selectors) {
-				const restored = resolveSessionModelSelector(this.#modelRegistry, selector);
-				if (restored) return restored.model;
+			{
+				const walked21 = firstKernel(selectors, (selector): Returned<Model | undefined> | undefined => {
+					const restored = resolveSessionModelSelector(this.#modelRegistry, selector);
+					if (restored) return returning(restored.model);
+				});
+				if (walked21) return walked21.value;
 			}
 			return undefined;
 		};
@@ -19648,21 +20445,30 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	#recoverAskReanswerHtml(parentId: string | null, toolCallId: string): string | undefined {
 		let current = parentId;
-		while (current !== null) {
-			const entry = this.sessionManager.getEntry(current);
-			if (!entry) return undefined;
-			if (entry.type === "message") {
-				if (entry.message.role === "assistant") {
-					const toolCall = entry.message.content.find(
-						(block): block is AgentToolCall => block.type === "toolCall" && block.id === toolCallId,
-					);
-					if (!toolCall) return undefined;
-					if (toolCall.name !== "ask") return undefined;
-					return recoverAskHtml(toolCall.arguments);
+		{
+			const spin38 = (budget38: number): Returned<string | undefined> | Break | undefined => {
+				if (!(current !== null)) return BREAK;
+				const entry = this.sessionManager.getEntry(current);
+				if (!entry) return returning(undefined);
+				if (entry.type === "message") {
+					if (entry.message.role === "assistant") {
+						const toolCall = entry.message.content.find(
+							(block): block is AgentToolCall => block.type === "toolCall" && block.id === toolCallId,
+						);
+						if (!toolCall) return returning(undefined);
+						if (toolCall.name !== "ask") return returning(undefined);
+						return returning(recoverAskHtml(toolCall.arguments));
+					}
+					if (entry.message.role === "user") return returning(undefined);
 				}
-				if (entry.message.role === "user") return undefined;
+				current = entry.parentId;
+
+				return budget38 === 0 ? undefined : spin38(budget38 - 1);
+			};
+			{
+				const walked22 = unfold(() => spin38(64));
+				if (walked22 !== undefined && walked22 !== BREAK) return walked22.value;
 			}
-			current = entry.parentId;
 		}
 		return undefined;
 	}
@@ -19702,15 +20508,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const entries = this.sessionManager.getEntries();
 		const result: Array<{ entryId: string; text: string }> = [];
 
-		for (const entry of entries) {
-			if (!isTranscriptEntry(entry)) continue;
+		each(entries, entry => {
+			if (!isTranscriptEntry(entry)) return;
 			// A user-invoked skill is stored as a custom message; `branch` accepts it, so list it
 			// by its draft (`/skill:name args`) or Edit and Rewind cannot find the prompt.
 			const text = userTurnDraft(entry);
 			if (text) {
 				result.push({ entryId: entry.id, text });
 			}
-		}
+		});
 
 		return result;
 	}
@@ -19766,9 +20572,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#carrySubagentTree(previousSessionId: string): void {
 		const registry = AgentRegistry.global();
 		const rootSessionId = this.sessionManager.getSessionId();
-		for (const ref of registry.list()) {
+		each(registry.list(), ref => {
 			if (ref.history?.rootSessionId === previousSessionId) registry.setHistory(ref.id, { rootSessionId });
-		}
+		});
 	}
 
 	/** Count the file-less subagents `observers` tracks live (a `--no-session` root's) in the tree spend. */
@@ -19857,20 +20663,22 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** Models whose live `/usage` reports map to a quantitative provider scope. */
 	getUsageReportingModelSelectors(reports: readonly UsageReport[]): string[] {
 		const modelsByProvider = new Map<string, Model[]>();
-		for (const model of this.#modelRegistry.getAvailable()) {
+		each(this.#modelRegistry.getAvailable(), model => {
 			const models = modelsByProvider.get(model.provider) ?? [];
 			models.push(model);
 			modelsByProvider.set(model.provider, models);
-		}
+		});
 		const selectors = new Set<string>();
-		for (const [provider, models] of modelsByProvider) {
+		each(modelsByProvider, ([provider, models]) => {
 			const modelIds = this.#modelRegistry.authStorage.usage.reportingModelIds(
 				provider,
 				models.map(model => model.id),
 				reports,
 			);
-			for (const modelId of modelIds) selectors.add(`${provider}/${modelId}`);
-		}
+			each(modelIds, modelId => {
+				selectors.add(`${provider}/${modelId}`);
+			});
+		});
 		return [...selectors].sort((left, right) => left.localeCompare(right));
 	}
 
@@ -20023,10 +20831,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				{ label: "Never redeem", description: `Do not redeem, and set ${keyList} to no.` },
 			]);
 			if (choice === "Always redeem" || choice === "Never redeem") {
-				for (const key of keys) {
+				each(keys, key => {
 					if (key.get(this.settings) === "unset")
 						key.set(this.settings, choice === "Always redeem" ? "yes" : "no");
-				}
+				});
 			}
 			if (choice === "Redeem once" || choice === "Always redeem") return actions;
 		} catch (error) {
@@ -20132,25 +20940,37 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		statuses: readonly ResetCreditAccountStatus[],
 		coordinator: CodexAutoRedeemCoordinator,
 	): Promise<number | undefined> {
-		for (const status of statuses) {
-			if (status.provider !== this.model?.provider) continue;
-			// A peer's reset of an account outside the session's pool cannot serve its retry.
-			if (!this.#modelRegistry.authStorage.sessions.permits(status.provider, this.sessionId, status.credentialId)) {
-				continue;
-			}
-			const lockKey = resetAccountLockKey(status);
-			if (!lockKey) continue;
-			const lockPath = resetLockPath(lockKey, coordinator.resetLockPath);
-			await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
-			const adopted = await withFileLock(
-				lockPath,
-				async () => this.#adoptResetMarker(lockKey, await readResetMarker(lockPath)),
-				{ retries: 300, retryDelayMs: 100 },
+		{
+			const walked23 = await firstAsync(
+				statuses,
+				async (status): Promise<Returned<number | undefined> | undefined> => {
+					if (status.provider !== this.model?.provider) return;
+					// A peer's reset of an account outside the session's pool cannot serve its retry.
+					if (
+						!this.#modelRegistry.authStorage.sessions.permits(
+							status.provider,
+							this.sessionId,
+							status.credentialId,
+						)
+					) {
+						return;
+					}
+					const lockKey = resetAccountLockKey(status);
+					if (!lockKey) return;
+					const lockPath = resetLockPath(lockKey, coordinator.resetLockPath);
+					await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
+					const adopted = await withFileLock(
+						lockPath,
+						async () => this.#adoptResetMarker(lockKey, await readResetMarker(lockPath)),
+						{ retries: 300, retryDelayMs: 100 },
+					);
+					if (adopted) {
+						await this.#modelRegistry.authStorage.credentials.revalidate();
+						return returning(status.credentialId);
+					}
+				},
 			);
-			if (adopted) {
-				await this.#modelRegistry.authStorage.credentials.revalidate();
-				return status.credentialId;
-			}
+			if (walked23) return walked23.value;
 		}
 		return undefined;
 	}
@@ -20179,151 +20999,159 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			!authStorage.sessions.permits(provider, this.sessionId, action.target.credentialId);
 		const restored: number[] = [];
 		let poolLimited = false;
-		for (const action of actions) {
-			if (coordinator.attemptedKeys.has(action.attemptKey)) continue;
-			const previousAttemptAt = coordinator.lastAttemptAtByAccount.get(action.accountKey);
-			coordinator.attemptedKeys.add(action.attemptKey);
-			coordinator.lastAttemptAtByAccount.set(action.accountKey, Date.now());
-			const attempt = { trigger, target: action.target, reason: action.reason, window: action.window };
-			let outcome: ResetCreditRedeemOutcome | undefined;
-			let sharedReset = false;
-			let leftPool = false;
-			let fencedBy: string | undefined;
-			try {
-				const redeemOptions = {
-					target: action.target,
-					baseUrlResolver: (candidate: string) => this.#modelRegistry.getProviderBaseUrl?.(candidate),
-					// Caller cancellation must not leave an ambiguous consume in flight.
-					signal: AbortSignal.timeout(15_000),
-				};
-				const lockKey = resetAccountLockKey(action.target);
-				if (!lockKey) {
-					// An account without an upstream identity cannot share a cross-process fence.
-					leftPool = outsidePool(action);
-					if (!leftPool) outcome = await authStorage.resets.redeem(redeemOptions);
-				} else {
-					// The coordinator is process-local. Fence concurrent processes and
-					// remember a recent attempt so a late 429 cannot spend again.
-					outcome = await withResetFence<ResetCreditRedeemOutcome | undefined>(
-						resetLockPath(lockKey, coordinator.resetLockPath),
-						async marker => {
-							fencedBy = marker.state;
-							sharedReset = this.#adoptResetMarker(lockKey, marker);
-							if (sharedReset) await authStorage.credentials.revalidate();
-							return undefined;
-						},
-						async markedRedeem => {
-							// Claude's redeem revalidates its exact offer. Codex needs its
-							// balance rechecked after acquiring the cross-process fence.
-							if (provider === "openai-codex") {
-								const statuses = await this.listResetCredits(AbortSignal.timeout(10_000), provider);
-								const balance = checkCodexBalance(statuses, action.target.credentialId, action.availableCount);
-								if (balance === "spent") return undefined;
-								if (balance) return { ok: false, code: balance, provider } satisfies ResetCreditRedeemOutcome;
-							}
-							const { outcome: result, attemptedAt } = await markedRedeem(async () => {
-								// Checked after the pending marker is written, with no await before
-								// the redeem. A restore the pool no longer allows is never sent:
-								// report a no-op so the fence clears its marker, and drop it below.
-								leftPool = outsidePool(action);
-								if (leftPool) return { ok: false, code: "nothing_to_reset", provider };
-								return authStorage.resets.redeem(redeemOptions);
-							});
-							if (leftPool) return undefined;
-							if (result.code === "reset") this.#adoptedResetMarkers.set(lockKey, attemptedAt);
-							return result;
-						},
-					);
-				}
-			} catch (error) {
-				coordinator.attemptedKeys.delete(action.attemptKey);
-				coordinator.deferredUntilByKey.set(action.attemptKey, Date.now() + REDEEM_RETRY_DEFER_MS);
-				logger.warn(`${source}: redeem threw, deferred`, {
-					account: action.accountKey,
-					error: String(error),
-				});
-				logResetSpend({ ...attempt, code: "error", error: String(error) });
-				continue;
-			}
-			if (!outcome) {
-				logResetSpend({
-					...attempt,
-					code: leftPool ? "left_pool" : fencedBy !== undefined ? "fenced" : "balance_spent",
-					marker: fencedBy,
-				});
-				if (sharedReset) restored.push(action.target.credentialId);
-				if (leftPool) {
-					// Never attempted: the episode and cooldown stay free if the pool allows it again.
-					poolLimited = true;
-					coordinator.attemptedKeys.delete(action.attemptKey);
-					if (previousAttemptAt === undefined) coordinator.lastAttemptAtByAccount.delete(action.accountKey);
-					else coordinator.lastAttemptAtByAccount.set(action.accountKey, previousAttemptAt);
-					logger.debug(`${source}: restore dropped, account left the session's pool`, {
-						account: action.accountKey,
-					});
-				}
-				continue;
-			}
-			logResetSpend({ ...attempt, code: outcome.code, creditId: outcome.creditId, cleared: outcome.cleared });
-			if (!isTerminalRedeemOutcome(outcome.code)) {
-				coordinator.attemptedKeys.delete(action.attemptKey);
-				coordinator.deferredUntilByKey.set(action.attemptKey, Date.now() + REDEEM_RETRY_DEFER_MS);
-			}
-			switch (outcome.code) {
-				case "reset": {
-					restored.push(action.target.credentialId);
-					const left =
-						action.availableCount === undefined ? undefined : ` (${Math.max(0, action.availableCount - 1)} left)`;
-					const detail =
-						action.reason === "expiring-credit"
-							? `it was set to expire in ${formatDuration(action.expiresInMs ?? 0)}`
-							: outcome.cleared?.length
-								? `cleared ${outcome.cleared.map(formatUsageResetWindow).join(" + ")}; retrying now`
-								: "retrying now";
-					this.emitNotice(
-						"info",
-						`Auto-redeemed a saved ${providerLabel} rate-limit reset for ${action.label}${left ?? ""}; ${detail}.`,
-						source,
-					);
-					break;
-				}
-				case "already_redeemed":
-					this.emitNotice(
-						"warning",
-						`A saved ${providerLabel} reset for ${action.label} was already redeemed elsewhere.`,
-						source,
-					);
-					break;
-				case "no_credit":
-					logger.debug(`${source}: no_credit (snapshot/live mismatch)`, { account: action.accountKey });
-					break;
-				case "nothing_to_reset":
-					if (action.reason === "blocked-account") {
-						this.emitNotice(
-							"warning",
-							`${providerLabel} reset for ${action.label} reported nothing to reset; will retry later.`,
-							source,
-						);
+		if (actions.length > 0)
+			await eachAsync(actions, async action => {
+				if (coordinator.attemptedKeys.has(action.attemptKey)) return;
+				const previousAttemptAt = coordinator.lastAttemptAtByAccount.get(action.accountKey);
+				coordinator.attemptedKeys.add(action.attemptKey);
+				coordinator.lastAttemptAtByAccount.set(action.accountKey, Date.now());
+				const attempt = { trigger, target: action.target, reason: action.reason, window: action.window };
+				let outcome: ResetCreditRedeemOutcome | undefined;
+				let sharedReset = false;
+				let leftPool = false;
+				let fencedBy: string | undefined;
+				try {
+					const redeemOptions = {
+						target: action.target,
+						baseUrlResolver: (candidate: string) => this.#modelRegistry.getProviderBaseUrl?.(candidate),
+						// Caller cancellation must not leave an ambiguous consume in flight.
+						signal: AbortSignal.timeout(15_000),
+					};
+					const lockKey = resetAccountLockKey(action.target);
+					if (!lockKey) {
+						// An account without an upstream identity cannot share a cross-process fence.
+						leftPool = outsidePool(action);
+						if (!leftPool) outcome = await authStorage.resets.redeem(redeemOptions);
 					} else {
-						logger.debug(`${source}: nothing_to_reset deferred`, { account: action.accountKey });
+						// The coordinator is process-local. Fence concurrent processes and
+						// remember a recent attempt so a late 429 cannot spend again.
+						outcome = await withResetFence<ResetCreditRedeemOutcome | undefined>(
+							resetLockPath(lockKey, coordinator.resetLockPath),
+							async marker => {
+								fencedBy = marker.state;
+								sharedReset = this.#adoptResetMarker(lockKey, marker);
+								if (sharedReset) await authStorage.credentials.revalidate();
+								return undefined;
+							},
+							async markedRedeem => {
+								// Claude's redeem revalidates its exact offer. Codex needs its
+								// balance rechecked after acquiring the cross-process fence.
+								if (provider === "openai-codex") {
+									const statuses = await this.listResetCredits(AbortSignal.timeout(10_000), provider);
+									const balance = checkCodexBalance(
+										statuses,
+										action.target.credentialId,
+										action.availableCount,
+									);
+									if (balance === "spent") return undefined;
+									if (balance)
+										return { ok: false, code: balance, provider } satisfies ResetCreditRedeemOutcome;
+								}
+								const { outcome: result, attemptedAt } = await markedRedeem(async () => {
+									// Checked after the pending marker is written, with no await before
+									// the redeem. A restore the pool no longer allows is never sent:
+									// report a no-op so the fence clears its marker, and drop it below.
+									leftPool = outsidePool(action);
+									if (leftPool) return { ok: false, code: "nothing_to_reset", provider };
+									return authStorage.resets.redeem(redeemOptions);
+								});
+								if (leftPool) return undefined;
+								if (result.code === "reset") this.#adoptedResetMarkers.set(lockKey, attemptedAt);
+								return result;
+							},
+						);
 					}
-					break;
-				default:
-					if (action.reason === "blocked-account") {
-						this.emitNotice(
-							"warning",
-							`${providerLabel} auto-redeem for ${action.label} failed (${outcome.code}); will retry later.`,
-							source,
-						);
-					} else {
-						logger.warn(`${source}: consume failed, deferred`, {
+				} catch (error) {
+					coordinator.attemptedKeys.delete(action.attemptKey);
+					coordinator.deferredUntilByKey.set(action.attemptKey, Date.now() + REDEEM_RETRY_DEFER_MS);
+					logger.warn(`${source}: redeem threw, deferred`, {
+						account: action.accountKey,
+						error: String(error),
+					});
+					logResetSpend({ ...attempt, code: "error", error: String(error) });
+					return;
+				}
+				if (!outcome) {
+					logResetSpend({
+						...attempt,
+						code: leftPool ? "left_pool" : fencedBy !== undefined ? "fenced" : "balance_spent",
+						marker: fencedBy,
+					});
+					if (sharedReset) restored.push(action.target.credentialId);
+					if (leftPool) {
+						// Never attempted: the episode and cooldown stay free if the pool allows it again.
+						poolLimited = true;
+						coordinator.attemptedKeys.delete(action.attemptKey);
+						if (previousAttemptAt === undefined) coordinator.lastAttemptAtByAccount.delete(action.accountKey);
+						else coordinator.lastAttemptAtByAccount.set(action.accountKey, previousAttemptAt);
+						logger.debug(`${source}: restore dropped, account left the session's pool`, {
 							account: action.accountKey,
-							code: outcome.code,
 						});
 					}
-					break;
-			}
-		}
+					return;
+				}
+				logResetSpend({ ...attempt, code: outcome.code, creditId: outcome.creditId, cleared: outcome.cleared });
+				if (!isTerminalRedeemOutcome(outcome.code)) {
+					coordinator.attemptedKeys.delete(action.attemptKey);
+					coordinator.deferredUntilByKey.set(action.attemptKey, Date.now() + REDEEM_RETRY_DEFER_MS);
+				}
+				switch (outcome.code) {
+					case "reset": {
+						restored.push(action.target.credentialId);
+						const left =
+							action.availableCount === undefined
+								? undefined
+								: ` (${Math.max(0, action.availableCount - 1)} left)`;
+						const detail =
+							action.reason === "expiring-credit"
+								? `it was set to expire in ${formatDuration(action.expiresInMs ?? 0)}`
+								: outcome.cleared?.length
+									? `cleared ${outcome.cleared.map(formatUsageResetWindow).join(" + ")}; retrying now`
+									: "retrying now";
+						this.emitNotice(
+							"info",
+							`Auto-redeemed a saved ${providerLabel} rate-limit reset for ${action.label}${left ?? ""}; ${detail}.`,
+							source,
+						);
+						break;
+					}
+					case "already_redeemed":
+						this.emitNotice(
+							"warning",
+							`A saved ${providerLabel} reset for ${action.label} was already redeemed elsewhere.`,
+							source,
+						);
+						break;
+					case "no_credit":
+						logger.debug(`${source}: no_credit (snapshot/live mismatch)`, { account: action.accountKey });
+						break;
+					case "nothing_to_reset":
+						if (action.reason === "blocked-account") {
+							this.emitNotice(
+								"warning",
+								`${providerLabel} reset for ${action.label} reported nothing to reset; will retry later.`,
+								source,
+							);
+						} else {
+							logger.debug(`${source}: nothing_to_reset deferred`, { account: action.accountKey });
+						}
+						break;
+					default:
+						if (action.reason === "blocked-account") {
+							this.emitNotice(
+								"warning",
+								`${providerLabel} auto-redeem for ${action.label} failed (${outcome.code}); will retry later.`,
+								source,
+							);
+						} else {
+							logger.warn(`${source}: consume failed, deferred`, {
+								account: action.accountKey,
+								code: outcome.code,
+							});
+						}
+						break;
+				}
+			});
 		if (restored.length > 0) void this.fetchUsageReports();
 		return { restoredCredentialIds: restored, poolLimited };
 	}
@@ -20342,69 +21170,72 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// A pass plans within its own session's account pool. A session joining it
 		// keeps its outcome only if the pass restored an account this session may
 		// use, or restored nothing without its pool excluding a candidate.
-		let existing = coordinator.inFlightByAccount.get(accountKey);
-		while (existing) {
+		const start = (): Promise<ResetRecoveryResult> => {
+			const run = (async (): Promise<ResetRecoveryResult> => {
+				// The reset planner checks snapshot freshness. Live credit status and
+				// this request's 429 supply the active-account evidence on a cache miss.
+				const reports = provider === "openai-codex" ? (this.cachedUsageReports ?? null) : null;
+				// Claude's live reset listing includes the same response's quota
+				// windows; a second broker usage poll adds no evidence and can 429.
+				const statuses = await this.listResetCredits(AbortSignal.timeout(10_000), provider);
+				const claudePlan =
+					provider === "anthropic"
+						? this.#planClaudeResets("blocked", reports, statuses, coordinator, activeBlockUnblockAtMs)
+						: undefined;
+				const plan =
+					claudePlan ??
+					this.#planCodexResets(
+						"blocked",
+						overlayLiveResetCredits(reports, statuses, { synthesizeActive: true, nowMs: Date.now() }),
+						identity,
+						coordinator,
+						activeBlockUnblockAtMs,
+					);
+				const poolLimited = plan.skipped.some(skip => skip.reason === "outside-account-pool");
+				if (plan.actions.length === 0) {
+					const adoptedId = await this.#adoptRecentReset(statuses, coordinator);
+					if (adoptedId !== undefined) return { restored: true, restoredCredentialIds: [adoptedId] };
+				}
+				// A held grant is reported whatever else this pass spends, fails to spend or asks consent for.
+				if (claudePlan) this.#noticeHeldClaudeResets(claudePlan.held, coordinator);
+				if (plan.actions.length === 0) {
+					let retryAfterMs: number | undefined;
+					if (provider === "anthropic" && Object.values(modes).includes("yes")) {
+						each(statuses, status => {
+							if (!status.error || status.retryAfterMs === undefined || !Number.isFinite(status.retryAfterMs))
+								return;
+							const delay = Math.max(0, status.retryAfterMs);
+							retryAfterMs = retryAfterMs === undefined ? delay : Math.min(retryAfterMs, delay);
+						});
+					}
+					return { restored: false, retryAfterMs, poolLimited };
+				}
+				const executed = await this.#redeemConsentedResets(provider, "blocked", plan.actions, coordinator);
+				return {
+					restored: executed.restoredCredentialIds.length > 0,
+					restoredCredentialIds: executed.restoredCredentialIds,
+					poolLimited: poolLimited || executed.poolLimited,
+				};
+			})()
+				.catch((error): ResetRecoveryResult => {
+					logger.warn("auto-reset: blocked pass failed", { provider, account: accountKey, error: String(error) });
+					return { restored: false };
+				})
+				.finally(() => coordinator.inFlightByAccount.delete(accountKey));
+			coordinator.inFlightByAccount.set(accountKey, run);
+			return run;
+		};
+		// The pass is claimed in the same turn as the check that finds none in flight.
+		const join = async (): Promise<ResetRecoveryResult> => {
+			const existing = coordinator.inFlightByAccount.get(accountKey);
+			if (!existing) return start();
 			const shared = await existing;
 			const serves = shared.restored
 				? shared.restoredCredentialIds?.some(id => authStorage.sessions.permits(provider, this.sessionId, id))
 				: !shared.poolLimited;
-			if (serves) return shared;
-			existing = coordinator.inFlightByAccount.get(accountKey);
-		}
-
-		const run = (async (): Promise<ResetRecoveryResult> => {
-			// The reset planner checks snapshot freshness. Live credit status and
-			// this request's 429 supply the active-account evidence on a cache miss.
-			const reports = provider === "openai-codex" ? (this.cachedUsageReports ?? null) : null;
-			// Claude's live reset listing includes the same response's quota
-			// windows; a second broker usage poll adds no evidence and can 429.
-			const statuses = await this.listResetCredits(AbortSignal.timeout(10_000), provider);
-			const claudePlan =
-				provider === "anthropic"
-					? this.#planClaudeResets("blocked", reports, statuses, coordinator, activeBlockUnblockAtMs)
-					: undefined;
-			const plan =
-				claudePlan ??
-				this.#planCodexResets(
-					"blocked",
-					overlayLiveResetCredits(reports, statuses, { synthesizeActive: true, nowMs: Date.now() }),
-					identity,
-					coordinator,
-					activeBlockUnblockAtMs,
-				);
-			const poolLimited = plan.skipped.some(skip => skip.reason === "outside-account-pool");
-			if (plan.actions.length === 0) {
-				const adoptedId = await this.#adoptRecentReset(statuses, coordinator);
-				if (adoptedId !== undefined) return { restored: true, restoredCredentialIds: [adoptedId] };
-			}
-			// A held grant is reported whatever else this pass spends, fails to spend or asks consent for.
-			if (claudePlan) this.#noticeHeldClaudeResets(claudePlan.held, coordinator);
-			if (plan.actions.length === 0) {
-				let retryAfterMs: number | undefined;
-				if (provider === "anthropic" && Object.values(modes).includes("yes")) {
-					for (const status of statuses) {
-						if (!status.error || status.retryAfterMs === undefined || !Number.isFinite(status.retryAfterMs))
-							continue;
-						const delay = Math.max(0, status.retryAfterMs);
-						retryAfterMs = retryAfterMs === undefined ? delay : Math.min(retryAfterMs, delay);
-					}
-				}
-				return { restored: false, retryAfterMs, poolLimited };
-			}
-			const executed = await this.#redeemConsentedResets(provider, "blocked", plan.actions, coordinator);
-			return {
-				restored: executed.restoredCredentialIds.length > 0,
-				restoredCredentialIds: executed.restoredCredentialIds,
-				poolLimited: poolLimited || executed.poolLimited,
-			};
-		})()
-			.catch((error): ResetRecoveryResult => {
-				logger.warn("auto-reset: blocked pass failed", { provider, account: accountKey, error: String(error) });
-				return { restored: false };
-			})
-			.finally(() => coordinator.inFlightByAccount.delete(accountKey));
-		coordinator.inFlightByAccount.set(accountKey, run);
-		return run;
+			return serves ? shared : join();
+		};
+		return join();
 	}
 
 	/**
@@ -20416,15 +21247,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const windows = (ids: readonly string[]) => ids.map(formatUsageResetWindow).join(" + ");
 		const name = (credit: UsageResetCredit) =>
 			sanitizeText(credit.title ? `“${credit.title}” (${credit.id})` : credit.id).replace(/\s+/g, " ");
-		for (const hold of held) {
-			if (coordinator.notifiedKeys.has(hold.attemptKey)) continue;
+		each(held, hold => {
+			if (coordinator.notifiedKeys.has(hold.attemptKey)) return;
 			coordinator.notifiedKeys.add(hold.attemptKey);
 			this.emitNotice(
 				"warning",
 				`${hold.label} is blocked by ${windows(hold.blockedWindows)} for about ${formatDuration(hold.remainingMs)}. The saved reset Claude offers next, ${name(hold.credit)}, also clears ${windows(hold.beyond)}, so it was not spent automatically. ${name(hold.narrower)} clears only what blocks it, but Claude offers it after that one. To spend it anyway: \`/usage reset anthropic/${hold.target.credentialId}:${hold.credit.id}\`.`,
 				"claude-auto-reset",
 			);
-		}
+		});
 	}
 
 	/**
@@ -20528,11 +21359,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (!lastAssistant) return undefined;
 
 		let text = "";
-		for (const content of lastAssistant.content) {
+		each(lastAssistant.content, content => {
 			if (content.type === "text") {
 				text += content.text;
 			}
-		}
+		});
 
 		return text.trim() || undefined;
 	}
@@ -20542,15 +21373,35 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	#getLastCopyCandidateAssistantMessage(): AssistantMessage | undefined {
-		for (let i = this.messages.length - 1; i >= 0; i--) {
-			const message = this.messages[i];
-			if (message.role !== "assistant") continue;
+		{
+			let cursor31 = this.messages.length - 1;
+			const spin39 = (i: number, budget39: number): Returned<AssistantMessage | undefined> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const message = this.messages[i];
+				if (message.role !== "assistant") {
+					if (budget39 === 0) {
+						cursor31 = i - 1;
+						return;
+					}
+					return spin39(i - 1, budget39 - 1);
+				}
 
-			const assistantMessage = message as AssistantMessage;
-			// Skip aborted messages with no content
-			if (assistantMessage.stopReason === "aborted" && assistantMessage.content.length === 0) continue;
+				const assistantMessage = message as AssistantMessage;
+				// Skip aborted messages with no content
+				if (assistantMessage.stopReason === "aborted" && assistantMessage.content.length === 0) {
+					if (budget39 === 0) {
+						cursor31 = i - 1;
+						return;
+					}
+					return spin39(i - 1, budget39 - 1);
+				}
 
-			return assistantMessage;
+				return returning(assistantMessage);
+			};
+			{
+				const walked25 = unfold(() => spin39(cursor31, 64));
+				if (walked25 !== undefined && walked25 !== BREAK) return walked25.value;
+			}
 		}
 
 		return undefined;
@@ -20562,24 +21413,44 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * "last" message use this as a fallback while no assistant response exists.
 	 */
 	getLastVisibleHandoffText(): string | undefined {
-		for (let i = this.messages.length - 1; i >= 0; i--) {
-			const message = this.messages[i];
-			if (message.role !== "custom") continue;
-
-			const customMessage = message as CustomMessage;
-			if (customMessage.customType !== "handoff" || !customMessage.display) continue;
-
-			if (typeof customMessage.content === "string") {
-				return customMessage.content.trim() || undefined;
-			}
-
-			let text = "";
-			for (const content of customMessage.content) {
-				if (content.type === "text") {
-					text += content.text;
+		{
+			let cursor32 = this.messages.length - 1;
+			const spin40 = (i: number, budget40: number): Returned<string | undefined> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const message = this.messages[i];
+				if (message.role !== "custom") {
+					if (budget40 === 0) {
+						cursor32 = i - 1;
+						return;
+					}
+					return spin40(i - 1, budget40 - 1);
 				}
+
+				const customMessage = message as CustomMessage;
+				if (customMessage.customType !== "handoff" || !customMessage.display) {
+					if (budget40 === 0) {
+						cursor32 = i - 1;
+						return;
+					}
+					return spin40(i - 1, budget40 - 1);
+				}
+
+				if (typeof customMessage.content === "string") {
+					return returning(customMessage.content.trim() || undefined);
+				}
+
+				let text = "";
+				each(customMessage.content, content => {
+					if (content.type === "text") {
+						text += content.text;
+					}
+				});
+				return returning(text.trim() || undefined);
+			};
+			{
+				const walked26 = unfold(() => spin40(cursor32, 64));
+				if (walked26 !== undefined && walked26 !== BREAK) return walked26.value;
 			}
-			return text.trim() || undefined;
 		}
 
 		return undefined;
@@ -20639,20 +21510,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			logger.warn("Failed to collect subagent transcripts for dump", { sessionFile, error: subagentError });
 		}
 		const liveByFile = new Map<string, AgentRef>();
-		for (const ref of AgentRegistry.global().list()) {
+		each(AgentRegistry.global().list(), ref => {
 			if (ref.session && ref.sessionFile && agentTranscriptStorage(ref) === storage) {
 				liveByFile.set(path.resolve(ref.sessionFile), ref);
 			}
-		}
+		});
 		const subagentRoot = sessionFile?.endsWith(".jsonl") ? sessionFile.slice(0, -6) : undefined;
 		let subagentCount = 0;
-		for (const [key, sub] of Object.entries(subSessions)) {
+		each(Object.entries(subSessions), ([key, sub]) => {
 			const context = buildSessionContext(sub.entries, sub.leafId);
 			const liveRef = subagentRoot
 				? liveByFile.get(path.resolve(path.join(subagentRoot, ...key.split("/")) + ".jsonl"))
 				: undefined;
 			const live = liveRef ? captureLiveDumpState(liveRef) : undefined;
-			if (context.messages.length === 0 && !live?.streamMessage) continue;
+			if (context.messages.length === 0 && !live?.streamMessage) return;
 			const text = formatSubagentDumpText({
 				key,
 				messages: context.messages,
@@ -20663,7 +21534,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			});
 			entries.push([`subagents/${key}.md`, `${text}\n`]);
 			subagentCount++;
-		}
+		});
 		const filePath = path.join(os.tmpdir(), `omp-dump-${Snowflake.next()}.zip`);
 		await writeArchive(filePath, "zip", entries);
 		return { path: filePath, files: entries.map(([name]) => name), subagentCount, subagentError };

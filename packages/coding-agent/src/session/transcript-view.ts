@@ -26,6 +26,16 @@ import { isUserCompanionNotice } from "./queued-messages";
 import { contentToText, formatHistoryEventLine, formatToolCallPrimaryArg } from "./session-history-format";
 import { localMinute, overlapsWindow, type TimeWindow } from "./time-window";
 import { diagnosticTranscriptMessage } from "./diagnostic-transcript";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
 
 /** A kind of transcript record. */
 export type TranscriptKind = "user" | "assistant" | "thinking" | "call" | "result";
@@ -201,7 +211,7 @@ export function renderTranscriptRecords(
 	options: TranscriptViewOptions,
 ): TranscriptView {
 	const builder = new TurnBuilder();
-	for (const record of records) {
+	each(records, record => {
 		const text = record.text ?? "";
 		switch (record.kind) {
 			case TranscriptRecordKind.User:
@@ -220,7 +230,7 @@ export function renderTranscriptRecords(
 				builder.result(record.at, record.tool, record.callId, text, record.isError === true);
 				break;
 		}
-	}
+	});
 	return renderTurns(builder.turns, options);
 }
 
@@ -236,65 +246,95 @@ export function renderTranscriptMessages(
 	const builder = new TurnBuilder();
 	const omitThinking =
 		options.detail === "omit" || (typeof options.detail === "object" && options.detail.thinking === "omit");
-	for (let i = 0; i < messages.length; i++) {
-		const message = messages[i]!;
-		if (message.role === "custom" && message.attribution === "user" && isUserCompanionNotice(message)) {
-			// A turns= cutoff must not show the next prompt's attachment in the
-			// preceding turn. Hidden provider notices can separate the pair.
-			let end = i + 1;
-			while (end < messages.length) {
-				const next = messages[end]!;
-				if (next.role !== "custom" || (next.display !== false && !next.excludeFromContext)) break;
-				end++;
-			}
-			const next = messages[end];
-			const text = next?.role === "user" ? contentToText(next.content).trim() : "";
-			if (next && text) builder.prompt(next.timestamp, text);
-			for (; i < end; i++) {
-				const note = messages[i]!;
-				const line = formatHistoryEventLine(omitThinking ? diagnosticTranscriptMessage(note) : note);
-				if (line !== undefined) builder.note(note.timestamp, line);
-			}
-			if (!text) i--;
-			continue;
-		}
-		const at = message.timestamp;
-		switch (message.role) {
-			case "user": {
-				const text = contentToText(message.content).trim();
-				if (text) builder.prompt(at, text);
-				break;
-			}
-			case "developer": {
-				const text = contentToText(message.content).trim();
-				if (text) builder.note(at, `[developer] ${text}`);
-				break;
-			}
-			case "assistant": {
-				// The scanner's order: thinking, then the reply, then the calls.
-				const thinking: string[] = [];
-				const replies: string[] = [];
-				for (const block of message.content) {
-					if (block.type === "thinking" && !omitThinking) thinking.push(block.thinking);
-					else if (block.type === "text") replies.push(block.text);
+	{
+		let i = 0;
+		const spin3 = (budget2: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const message = messages[i]!;
+			if (message.role === "custom" && message.attribution === "user" && isUserCompanionNotice(message)) {
+				// A turns= cutoff must not show the next prompt's attachment in the
+				// preceding turn. Hidden provider notices can separate the pair.
+				let end = i + 1;
+				{
+					const spin = (budget3: number): Break | undefined => {
+						if (!(end < messages.length)) return BREAK;
+						const next = messages[end]!;
+						if (next.role !== "custom" || (next.display !== false && !next.excludeFromContext)) return BREAK;
+						end++;
+
+						return budget3 === 0 ? undefined : spin(budget3 - 1);
+					};
+					unfold(() => spin(64));
 				}
-				const thought = thinking.join("\n\n").trim();
-				if (thought) builder.text("thinking", at, thought);
-				const reply = replies.join("\n").trim();
-				if (reply) builder.text("assistant", at, reply);
-				for (const block of message.content) {
-					if (block.type === "toolCall") builder.call(at, block.name, block.id, block.arguments);
+				const next = messages[end];
+				const text = next?.role === "user" ? contentToText(next.content).trim() : "";
+				if (next && text) builder.prompt(next.timestamp, text);
+				{
+					const spin2 = (budget4: number): Break | undefined => {
+						if (!(i < end)) return BREAK;
+						const note = messages[i]!;
+						const line = formatHistoryEventLine(omitThinking ? diagnosticTranscriptMessage(note) : note);
+						if (line !== undefined) builder.note(note.timestamp, line);
+
+						i++;
+						return budget4 === 0 ? undefined : spin2(budget4 - 1);
+					};
+					unfold(() => spin2(64));
 				}
-				break;
+				if (!text) i--;
+				{
+					i++;
+					return budget2 === 0 ? undefined : spin3(budget2 - 1);
+				}
 			}
-			case "toolResult":
-				builder.result(at, message.toolName, message.toolCallId, contentToText(message.content), message.isError);
-				break;
-			default: {
-				const line = formatHistoryEventLine(omitThinking ? diagnosticTranscriptMessage(message) : message);
-				if (line !== undefined) builder.note(at, line);
+			const at = message.timestamp;
+			switch (message.role) {
+				case "user": {
+					const text = contentToText(message.content).trim();
+					if (text) builder.prompt(at, text);
+					break;
+				}
+				case "developer": {
+					const text = contentToText(message.content).trim();
+					if (text) builder.note(at, `[developer] ${text}`);
+					break;
+				}
+				case "assistant": {
+					// The scanner's order: thinking, then the reply, then the calls.
+					const thinking: string[] = [];
+					const replies: string[] = [];
+					each(message.content, block => {
+						if (block.type === "thinking" && !omitThinking) thinking.push(block.thinking);
+						else if (block.type === "text") replies.push(block.text);
+					});
+					const thought = thinking.join("\n\n").trim();
+					if (thought) builder.text("thinking", at, thought);
+					const reply = replies.join("\n").trim();
+					if (reply) builder.text("assistant", at, reply);
+					each(message.content, block => {
+						if (block.type === "toolCall") builder.call(at, block.name, block.id, block.arguments);
+					});
+					break;
+				}
+				case "toolResult":
+					builder.result(
+						at,
+						message.toolName,
+						message.toolCallId,
+						contentToText(message.content),
+						message.isError,
+					);
+					break;
+				default: {
+					const line = formatHistoryEventLine(omitThinking ? diagnosticTranscriptMessage(message) : message);
+					if (line !== undefined) builder.note(at, line);
+				}
 			}
-		}
+
+			i++;
+			return budget2 === 0 ? undefined : spin3(budget2 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return renderTurns(builder.turns, options);
 }
@@ -359,7 +399,11 @@ function renderTurns(all: readonly Turn[], options: TranscriptViewOptions): Tran
 	const turns = selectTurns(all, prompts, options);
 	const ladder = ladderOf(options.detail);
 	let records = 0;
-	for (const turn of turns) for (const item of turn.items) records += itemRecords(item);
+	each(turns, turn => {
+		each(turn.items, item => {
+			records += itemRecords(item);
+		});
+	});
 	const view: TranscriptView = { turns: prompts, records, omitted: 0, detail: ladder[0], text: "" };
 	if (turns.length === 0) {
 		view.text =
@@ -373,18 +417,18 @@ function renderTurns(all: readonly Turn[], options: TranscriptViewOptions): Tran
 	const clock = clockOf(span);
 	const heading = headingOf(options.title, turns, all.length, prompts, records, span);
 	const markerChars = gapMarker(records, prompts, prompts + 1).length + 1;
-	for (const [index, detail] of ladder.entries()) {
+	firstKernel(ladder.entries(), ([index, detail]) => {
 		// Room left after the heading and the longest caption this rung can print.
 		const room = options.budget - heading.length - captionOf(detail, records, options.budget).length - 2;
 		const final = index === ladder.length - 1;
 		const blocks = renderBlocks(turns, detail, clock, final ? Number.POSITIVE_INFINITY : room);
-		if (!blocks) continue;
+		if (!blocks) return;
 		const { lines, omitted } = dropToFit(blocks, room, markerChars);
 		view.detail = detail;
 		view.omitted = omitted;
 		view.text = [heading, captionOf(detail, omitted, options.budget), ...lines].join("\n");
-		break;
-	}
+		return BREAK;
+	});
 	return view;
 }
 
@@ -406,16 +450,16 @@ function selectTurns(turns: readonly Turn[], prompts: number, options: Transcrip
 /** Rungs to try, most detailed first: {@link AUTO_LADDER} under the pinned kinds, repeats dropped. */
 function ladderOf(request: TranscriptDetailRequest): TranscriptDetails[] {
 	const pinned: Partial<TranscriptDetails> = {};
-	for (const kind of TRANSCRIPT_KINDS) {
+	each(TRANSCRIPT_KINDS, kind => {
 		const level = typeof request === "string" ? request : request[kind];
 		if (level !== undefined && level !== "auto") pinned[kind] = level;
-	}
+	});
 	const ladder: TranscriptDetails[] = [];
-	for (const rung of AUTO_LADDER) {
+	each(AUTO_LADDER, rung => {
 		const detail = { ...rung, ...pinned };
 		const previous = ladder.at(-1);
 		if (!previous || TRANSCRIPT_KINDS.some(kind => previous[kind] !== detail[kind])) ladder.push(detail);
-	}
+	});
 	return ladder;
 }
 
@@ -428,41 +472,68 @@ function renderBlocks(
 ): Block[] | undefined {
 	const blocks: Block[] = [];
 	let size = 0;
-	for (const block of blocksOf(turns, detail, clock)) {
-		size += block.text.length + 1;
-		if (size > room) return undefined;
-		blocks.push(block);
+	{
+		const walked = firstKernel(blocksOf(turns, detail, clock), (block): Returned<Block[] | undefined> | undefined => {
+			size += block.text.length + 1;
+			if (size > room) return returning(undefined);
+			blocks.push(block);
+		});
+		if (walked) return walked.value;
 	}
 	return blocks;
 }
 
-function* blocksOf(turns: readonly Turn[], detail: TranscriptDetails, clock: Clock): Generator<Block> {
+/** The blocks of `turns` in order, each rendered only when it is read. */
+function blocksOf(turns: readonly Turn[], detail: TranscriptDetails, clock: Clock): Generator<Block> {
 	// Calls without results gather into runs: `brief` folds a run into one
 	// line, `normal` groups the lookups in it.
 	const gather = detail.result === "omit" && (detail.call === "brief" || detail.call === "normal");
 	const hidden = detail.call === "omit" && detail.result === "omit";
-	for (const turn of turns) {
-		let run: CallItem[] = [];
-		for (const item of turn.items) {
-			if (item.kind === "call") {
-				if (gather) run.push(item);
-				else if (!hidden) yield callBlock(item, detail);
-				continue;
-			}
-			const level = item.kind === "assistant" || item.kind === "thinking" ? detail[item.kind] : undefined;
-			// Omitted text leaves a run whole.
-			if (level === "omit") continue;
-			if (run.length > 0) {
-				yield* runBlocks(run, detail.call);
-				run = [];
-			}
-			if (item.kind === "note") yield { text: cut(item.text, "brief"), records: 1, prompt: undefined };
-			else if (item.kind === "user") yield promptBlock(turn, item, detail.user, clock);
-			else if (level !== undefined)
-				yield { text: `${item.kind}: ${textBody(item, level)}`, records: 1, prompt: undefined };
+	let turnIndex = 0;
+	let itemIndex = 0;
+	let run: CallItem[] = [];
+	/** Blocks of a finished run, read before the walk goes on. */
+	let flushed: Iterator<Block> | undefined;
+	const flush = () => {
+		flushed = runBlocks(run, detail.call)[Symbol.iterator]();
+		run = [];
+	};
+	return generate<Block>(() => {
+		if (flushed) {
+			const next = flushed.next();
+			if (!next.done) return emit(next.value);
+			flushed = undefined;
 		}
-		if (run.length > 0) yield* runBlocks(run, detail.call);
-	}
+		const turn = turns[turnIndex];
+		if (!turn) return end();
+		const item = turn.items[itemIndex];
+		if (!item) {
+			turnIndex++;
+			itemIndex = 0;
+			if (run.length > 0) flush();
+			return;
+		}
+		if (item.kind === "call") {
+			itemIndex++;
+			if (gather) run.push(item);
+			else if (!hidden) return emit(callBlock(item, detail));
+			return;
+		}
+		const level = item.kind === "assistant" || item.kind === "thinking" ? detail[item.kind] : undefined;
+		// Omitted text leaves a run whole.
+		if (level === "omit") {
+			itemIndex++;
+			return;
+		}
+		// The item is read again once the run before it is out.
+		if (run.length > 0) return void flush();
+		itemIndex++;
+		if (item.kind === "note") return emit({ text: cut(item.text, "brief"), records: 1, prompt: undefined });
+		if (item.kind === "user") return emit(promptBlock(turn, item, detail.user, clock));
+		if (level !== undefined) {
+			return emit({ text: `${item.kind}: ${textBody(item, level)}`, records: 1, prompt: undefined });
+		}
+	});
 }
 
 /** `#3 · 10:31 · user: …`; the header alone when prompts are omitted. */
@@ -490,47 +561,62 @@ function callBlock(item: CallItem, detail: TranscriptDetails): Block {
  * tool (`calls: read ×9 ✓96K, bash ×3 ✓4K (1 failed), edit ✗80`); `normal`
  * gives each other call its line and back-to-back lookups one line per tool.
  */
-function* runBlocks(run: readonly CallItem[], level: TranscriptDetail): Generator<Block> {
+function runBlocks(run: readonly CallItem[], level: TranscriptDetail): Iterable<Block> {
 	if (level === "brief") {
 		const tokens: string[] = [];
-		for (const [tool, calls] of Map.groupBy(run, call => call.tool)) {
-			tokens.push(calls.length === 1 ? callLine(calls[0], "brief") : `${tool} ×${calls.length} ${outcomeOf(calls)}`);
-		}
-		yield { text: `calls: ${tokens.join(", ")}`, records: recordsOf(run), prompt: undefined };
-		return;
+		each(
+			Map.groupBy(run, call => call.tool),
+			([tool, calls]) => {
+				tokens.push(
+					calls.length === 1 ? callLine(calls[0], "brief") : `${tool} ×${calls.length} ${outcomeOf(calls)}`,
+				);
+			},
+		);
+		return [{ text: `calls: ${tokens.join(", ")}`, records: recordsOf(run), prompt: undefined }];
 	}
-	for (const stretch of stretchesOf(run)) {
-		yield stretch.length === 1
-			? { text: `call ${callLine(stretch[0], "normal")}`, records: recordsOf(stretch), prompt: undefined }
-			: lookupBlock(stretch);
-	}
+	const stretches = stretchesOf(run);
+	let index = 0;
+	return generate<Block>(() => {
+		const stretch = stretches[index++];
+		if (!stretch) return end();
+		return emit(
+			stretch.length === 1
+				? { text: `call ${callLine(stretch[0], "normal")}`, records: recordsOf(stretch), prompt: undefined }
+				: lookupBlock(stretch),
+		);
+	});
 }
 
 /** `run` cut into stretches of back-to-back lookups and single other calls. */
-function* stretchesOf(run: readonly CallItem[]): Generator<CallItem[]> {
+function stretchesOf(run: readonly CallItem[]): CallItem[][] {
+	const stretches: CallItem[][] = [];
 	let lookups: CallItem[] = [];
-	for (const item of run) {
+	each(run, item => {
 		if (LOOKUPS.has(item.tool)) {
 			lookups.push(item);
-			continue;
+			return;
 		}
 		if (lookups.length > 0) {
-			yield lookups;
+			stretches.push(lookups);
 			lookups = [];
 		}
-		yield [item];
-	}
-	if (lookups.length > 0) yield lookups;
+		stretches.push([item]);
+	});
+	if (lookups.length > 0) stretches.push(lookups);
+	return stretches;
 }
 
 /** `call read ×9: src/{a.ts, b/c.ts} · ✓96K`, one line per tool of a stretch of lookups. */
 function lookupBlock(stretch: readonly CallItem[]): Block {
 	const lines: string[] = [];
-	for (const [tool, calls] of Map.groupBy(stretch, call => call.tool)) {
-		const count = calls.length === 1 ? "" : ` ×${calls.length}`;
-		const targets = lookupTargets(tool, calls);
-		lines.push(`call ${tool}${count}${targets ? `: ${targets}` : ""} · ${outcomeOf(calls)}`);
-	}
+	each(
+		Map.groupBy(stretch, call => call.tool),
+		([tool, calls]) => {
+			const count = calls.length === 1 ? "" : ` ×${calls.length}`;
+			const targets = lookupTargets(tool, calls);
+			lines.push(`call ${tool}${count}${targets ? `: ${targets}` : ""} · ${outcomeOf(calls)}`);
+		},
+	);
 	return { text: lines.join("\n"), records: recordsOf(stretch), prompt: undefined };
 }
 
@@ -539,19 +625,19 @@ function lookupTargets(tool: string, calls: readonly CallItem[]): string {
 	const lookup = LOOKUPS.get(tool);
 	if (!lookup) return "";
 	const targets = new Set<string>();
-	for (const item of calls) {
-		if (item.args === undefined) continue;
+	each(calls, item => {
+		if (item.args === undefined) return;
 		const args = argsOf(item);
 		const value = args[lookup.arg];
 		const target = typeof value === "string" && value ? value : formatToolCallPrimaryArg(tool, args);
 		if (!lookup.paths) targets.add(`\`${previewLine(target, LOOKUP_TERM_CHARS)}\``);
 		else {
-			for (const path of target.split(";")) {
+			each(target.split(";"), path => {
 				const file = path.trim().replace(PATH_SELECTORS, "");
 				if (file) targets.add(file);
-			}
+			});
 		}
-	}
+	});
 	const text = lookup.paths ? pathTree(targets) : [...targets].join(", ");
 	return flattenLine(truncateTinyMessage(text, NORMAL_CHARS));
 }
@@ -563,32 +649,32 @@ function lookupTargets(tool: string, calls: readonly CallItem[]): string {
  */
 function pathTree(paths: Iterable<string>): string {
 	const root: PathNode = { leaf: false, children: new Map() };
-	for (const path of paths) {
+	each(paths, path => {
 		let node = root;
-		for (const segment of path.split("/")) {
+		each(path.split("/"), segment => {
 			let child = node.children.get(segment);
 			if (!child) {
 				child = { leaf: false, children: new Map() };
 				node.children.set(segment, child);
 			}
 			node = child;
-		}
+		});
 		node.leaf = true;
-	}
+	});
 	return branchesOf(root).join(", ");
 }
 
 /** The subtrees under `node`, written out. */
 function branchesOf(node: PathNode): string[] {
 	const branches = node.leaf ? ["."] : [];
-	for (const [segment, child] of node.children) {
+	each(node.children, ([segment, child]) => {
 		if (child.children.size === 0) {
 			branches.push(segment);
-			continue;
+			return;
 		}
 		const below = branchesOf(child);
 		branches.push(below.length === 1 ? `${segment}/${below[0]}` : `${segment}/{${below.join(", ")}}`);
-	}
+	});
 	return branches;
 }
 
@@ -601,12 +687,12 @@ function outcomeOf(calls: readonly CallItem[]): string {
 	let chars = 0;
 	let failed = 0;
 	let returned = 0;
-	for (const call of calls) {
-		if (!call.result) continue;
+	each(calls, call => {
+		if (!call.result) return;
 		returned++;
 		chars += call.result.text.length;
 		if (call.result.isError) failed++;
-	}
+	});
 	if (returned === 0) return "…";
 	if (calls.length === 1) return `${failed > 0 ? "✗" : "✓"}${formatNumber(chars)}`;
 	return failed > 0 ? `✓${formatNumber(chars)} (${failed} failed)` : `✓${formatNumber(chars)}`;
@@ -655,7 +741,9 @@ function indent(text: string): string {
 function dropToFit(blocks: readonly Block[], room: number, markerChars: number): { lines: string[]; omitted: number } {
 	const count = blocks.length;
 	let size = 0;
-	for (const block of blocks) size += block.text.length + 1;
+	each(blocks, block => {
+		size += block.text.length + 1;
+	});
 	const dropped = new Uint8Array(count);
 	let omitted = 0;
 	if (size > room) {
@@ -673,34 +761,48 @@ function dropToFit(blocks: readonly Block[], room: number, markerChars: number):
 		});
 		const order = Array.from(blocks.keys()).sort((a, b) => distance[a] - distance[b]);
 		let gaps = 0;
-		for (const index of order) {
-			if (size + gaps * markerChars <= room) break;
+		firstKernel(order, index => {
+			if (size + gaps * markerChars <= room) return BREAK;
 			dropped[index] = 1;
 			size -= blocks[index].text.length + 1;
 			omitted += blocks[index].records;
 			// A drop opens a gap, widens one, or joins two.
 			gaps += 1 - Number(dropped[index - 1] === 1) - Number(dropped[index + 1] === 1);
-		}
+		});
 	}
 	const lines: string[] = [];
-	for (let index = 0; index < count;) {
-		if (dropped[index] === 0) {
-			lines.push(blocks[index].text);
-			index++;
-			continue;
-		}
-		let records = 0;
-		let first: number | undefined;
-		let last: number | undefined;
-		for (; index < count && dropped[index] === 1; index++) {
-			records += blocks[index].records;
-			const prompt = blocks[index].prompt;
-			if (prompt !== undefined) {
-				first ??= prompt;
-				last = prompt;
+	{
+		let index = 0;
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(index < count)) return BREAK;
+			if (dropped[index] === 0) {
+				lines.push(blocks[index].text);
+				index++;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
 			}
-		}
-		lines.push(gapMarker(records, first, last));
+			let records = 0;
+			let first: number | undefined;
+			let last: number | undefined;
+			{
+				const spin4 = (budget6: number): Break | undefined => {
+					if (!(index < count && dropped[index] === 1)) return BREAK;
+					records += blocks[index].records;
+					const prompt = blocks[index].prompt;
+					if (prompt !== undefined) {
+						first ??= prompt;
+						last = prompt;
+					}
+
+					index++;
+					return budget6 === 0 ? undefined : spin4(budget6 - 1);
+				};
+				unfold(() => spin4(64));
+			}
+			lines.push(gapMarker(records, first, last));
+
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return { lines, omitted };
 }
@@ -751,12 +853,12 @@ function spanOf(turns: readonly Turn[]): [number, number] | undefined {
 		first = Math.min(first, at);
 		last = Math.max(last, at);
 	};
-	for (const turn of turns) {
-		for (const item of turn.items) {
+	each(turns, turn => {
+		each(turn.items, item => {
 			see(item.at);
 			if (item.kind === "call" && item.result) see(item.result.at);
-		}
-	}
+		});
+	});
 	return last > 0 ? [first, last] : undefined;
 }
 
@@ -771,6 +873,8 @@ function itemRecords(item: Item): number {
 
 function recordsOf(calls: readonly CallItem[]): number {
 	let records = 0;
-	for (const call of calls) records += itemRecords(call);
+	each(calls, call => {
+		records += itemRecords(call);
+	});
 	return records;
 }

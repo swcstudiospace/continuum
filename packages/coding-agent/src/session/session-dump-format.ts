@@ -29,6 +29,7 @@ import { ANONYMIZED_REVIEW_NOTE } from "./session-anonymizer";
 import { compactionLabel, compactionSummaryLabel, IDLE_COMPACTION_MARKER_MESSAGE_TYPE } from "./compaction/labels";
 import { compactionMarkerLabel } from "./compaction/transcript-label";
 import { portableCompactionSymbols } from "./compaction/portable-symbols";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Minimal tool shape for dump output (matches AgentTool fields used by formatSessionDumpText). */
 export interface SessionDumpToolInfo {
@@ -102,12 +103,23 @@ function renderDumpHeader(options: FormatSessionDumpTextOptions, inventoryTools:
 	const systemPrompt = options.systemPrompt?.filter(prompt => prompt.length > 0) ?? [];
 	if (systemPrompt.length > 0) {
 		lines.push("## System Prompt\n");
-		for (let index = 0; index < systemPrompt.length; index++) {
-			if (systemPrompt.length > 1) {
-				lines.push(`### System Prompt ${index + 1}\n`);
-			}
-			lines.push(systemPrompt[index]);
-			lines.push("\n");
+		{
+			let cursor = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < systemPrompt.length)) return BREAK;
+				if (systemPrompt.length > 1) {
+					lines.push(`### System Prompt ${index + 1}\n`);
+				}
+				lines.push(systemPrompt[index]);
+				lines.push("\n");
+
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 
@@ -200,12 +212,12 @@ function headingStamp(message: AgentMessage): string {
 }
 
 function appendAssistantContent(lines: string[], content: AssistantMessage["content"]): void {
-	for (const c of content) {
+	each(content, c => {
 		if (c.type === "text") {
 			lines.push(c.text);
 		} else if (c.type === "thinking") {
 			const thinking = canonicalizeMessage(c.thinking);
-			if (thinking.length === 0) continue;
+			if (thinking.length === 0) return;
 			// Unwrap any literal `<thinking>` envelope already present in the
 			// block (e.g. Opus 4.5 — issue #2700) so the dump never nests tags.
 			lines.push(`${renderDelimitedThinking("<thinking>", "</thinking>", thinking)}\n`);
@@ -215,15 +227,17 @@ function appendAssistantContent(lines: string[], content: AssistantMessage["cont
 			if (rawArgs && typeof rawArgs === "object") {
 				const intent = rawArgs[INTENT_FIELD];
 				if (typeof intent === "string" && intent.trim().length > 0) {
-					for (const line of intent.split("\n")) lines.push(`// ${line}`);
+					each(intent.split("\n"), line => {
+						lines.push(`// ${line}`);
+					});
 				}
 				const args: Record<string, unknown> = {};
 				let hasArgs = false;
-				for (const key in rawArgs) {
-					if (key === INTENT_FIELD) continue;
+				each(forInKeys(rawArgs), key => {
+					if (key === INTENT_FIELD) return;
 					args[key] = rawArgs[key];
 					hasArgs = true;
-				}
+				});
 				if (hasArgs) {
 					lines.push("```yaml");
 					lines.push(YAML.stringify(args, null, 2).trimEnd());
@@ -231,21 +245,21 @@ function appendAssistantContent(lines: string[], content: AssistantMessage["cont
 				}
 			}
 		}
-	}
+	});
 }
 
 /** Append the legacy per-message markdown-heading transcript (the pre-16.x `/dump` body). */
 function appendMarkdownTranscript(lines: string[], messages: readonly AgentMessage[]): void {
-	for (const msg of messages) {
+	each(messages, msg => {
 		if (msg.role === "user" || msg.role === "developer") {
 			lines.push(`${msg.role === "developer" ? "## Developer" : "## User"}${headingStamp(msg)}\n`);
 			if (typeof msg.content === "string") {
 				lines.push(msg.content);
 			} else {
-				for (const c of msg.content) {
+				each(msg.content, c => {
 					if (c.type === "text") lines.push(c.text);
 					else if (c.type === "image") lines.push("[Image]");
-				}
+				});
 			}
 			lines.push("\n");
 		} else if (msg.role === "assistant") {
@@ -255,7 +269,7 @@ function appendMarkdownTranscript(lines: string[], messages: readonly AgentMessa
 		} else if (msg.role === "toolResult") {
 			lines.push(`### Tool Result: ${msg.toolName}${headingStamp(msg)}`);
 			if (msg.isError) lines.push("(error)");
-			for (const c of msg.content) {
+			each(msg.content, c => {
 				if (c.type === "text") {
 					lines.push("```");
 					lines.push(c.text);
@@ -263,7 +277,7 @@ function appendMarkdownTranscript(lines: string[], messages: readonly AgentMessa
 				} else if (c.type === "image") {
 					lines.push("[Image output]");
 				}
-			}
+			});
 			lines.push("");
 		} else if (msg.role === "bashExecution") {
 			const bashMsg = msg as BashExecutionMessage;
@@ -302,15 +316,15 @@ function appendMarkdownTranscript(lines: string[], messages: readonly AgentMessa
 		} else if (msg.role === "fileMention") {
 			const fileMsg = msg as FileMentionMessage;
 			lines.push(`## File Mention${headingStamp(msg)}\n`);
-			for (const file of fileMsg.files) {
+			each(fileMsg.files, file => {
 				lines.push(`<file path="${file.path}">`);
 				if (file.content) lines.push(file.content);
 				if (file.image) lines.push("[Image attached]");
 				lines.push("</file>\n");
-			}
+			});
 			lines.push("\n");
 		}
-	}
+	});
 }
 
 /**
@@ -407,10 +421,12 @@ export function formatDumpArchiveReport(archive: SessionDumpArchive): string[] {
 		...archive.files.map(file => `  ${file}`),
 	];
 	if (archive.subagentError) lines.push(`Subagent transcripts unavailable: ${archive.subagentError}`);
-	for (const [member, skipped] of archive.malformed ?? []) {
+	each(archive.malformed ?? [], ([member, skipped]) => {
 		lines.push(`Skipped ${skipped} malformed record${skipped === 1 ? "" : "s"} in ${member}`);
-	}
-	for (const member of archive.unreadable ?? []) lines.push(`Not exported (no readable session header): ${member}`);
+	});
+	each(archive.unreadable ?? [], member => {
+		lines.push(`Not exported (no readable session header): ${member}`);
+	});
 	lines.push(
 		archive.anonymized
 			? ANONYMIZED_REVIEW_NOTE

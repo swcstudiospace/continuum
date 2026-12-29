@@ -49,6 +49,7 @@ import type { ThreadService, WorkerPeer } from "../services";
 import { MCP_MANAGER_KIND, type McpManagerProtocol, type McpToolsReply, RemoteMCPManager } from "./mcp-remote";
 import { toWorkerTelemetryConfig } from "./telemetry";
 import { toolContextCodec } from "./tool-context";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Codec kind of `LocalProtocolOptions`. */
 export const LOCAL_PROTOCOL_OPTIONS_KIND = "local-protocol-options";
@@ -157,12 +158,15 @@ type WireLocalProtocolOptions =
 function isLocalProtocolOptions(value: unknown): value is LocalProtocolOptions {
 	if (typeof value !== "object" || value === null || Object.getPrototypeOf(value) !== Object.prototype) return false;
 	let getters = 0;
-	for (const key in value) {
-		if (key !== "getArtifactsDir" && key !== "getSessionId") return false;
-		const getter: unknown = Reflect.get(value, key);
-		if (getter === undefined) continue;
-		if (typeof getter !== "function") return false;
-		getters++;
+	{
+		const walked = first(forInKeys(value), (key): Returned<boolean> | undefined => {
+			if (key !== "getArtifactsDir" && key !== "getSessionId") return returning(false);
+			const getter: unknown = Reflect.get(value, key);
+			if (getter === undefined) return;
+			if (typeof getter !== "function") return returning(false);
+			getters++;
+		});
+		if (walked) return walked.value;
 	}
 	return getters > 0;
 }
@@ -335,11 +339,13 @@ class PeerIntegrationState {
 	 */
 	release(): void {
 		// Each unsubscribe deletes its own (already visited) entry, which Set iteration tolerates.
-		for (const unsubscribe of this.subscriptions) unsubscribe();
-		for (const [scope, { manager, owner }] of this.#toolScopes) {
+		each(this.subscriptions, unsubscribe => {
+			unsubscribe();
+		});
+		each(this.#toolScopes, ([scope, { manager, owner }]) => {
 			const grants = manager.closeToolScope(scope);
 			if (owner !== undefined) AgentRegistry.global().setHistory(owner, { mcpToolGrants: grants });
-		}
+		});
 		this.#toolScopes.clear();
 	}
 }

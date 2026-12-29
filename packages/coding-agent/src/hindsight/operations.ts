@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { isEnoent, logger, withFileLock } from "@oh-my-pi/pi-utils";
 import { writeFileAtomically } from "../utils/atomic-file";
 import { type HindsightClientApi, HindsightError, type OperationStatusResponse, type RetainResponse } from "./client";
+import { type Break, type Returned, BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const OPERATIONS_FILE = "operations.json";
 const OPERATIONS_LOCK = "operations";
@@ -61,7 +62,9 @@ function retainOperationIds(response: RetainResponse): string[] {
 	};
 	add(response.operation_id);
 	if (Array.isArray(response.operation_ids)) {
-		for (const id of response.operation_ids) add(id);
+		each(response.operation_ids, id => {
+			add(id);
+		});
 	}
 	return ids;
 }
@@ -98,12 +101,12 @@ export class HindsightOperationTracker {
 			const known = new Set(current.map(entry => entry.id));
 			const recordedAt = Date.now();
 			let added = false;
-			for (const id of ids) {
-				if (known.has(id)) continue;
+			each(ids, id => {
+				if (known.has(id)) return;
 				known.add(id);
 				current.push({ id, recordedAt });
 				added = true;
-			}
+			});
 			if (!added) return;
 			let operations = current;
 			if (current.length > MAX_TRACKED_OPERATIONS) {
@@ -130,14 +133,23 @@ export class HindsightOperationTracker {
 		if (operations.length === 0) return { failures: [], pending: 0 };
 
 		const settled = new Map<string, FailedRetainOperation | null>();
-		for (let start = 0; start < operations.length; start += OPERATION_CHECK_CONCURRENCY) {
-			const batch = operations.slice(start, start + OPERATION_CHECK_CONCURRENCY);
-			const checks = await Promise.all(batch.map(entry => this.#check(entry, signal)));
-			if (signal?.aborted) return { failures: [], pending: operations.length };
-			checks.forEach((check, index) => {
-				if (typeof check === "object") settled.set(batch[index].id, check.settled);
-			});
-			if (checks.every(check => check === "unreachable")) break;
+		{
+			let start = 0;
+			{
+				const walked = await unfoldAsync(async (): Promise<Returned<OperationPollResult> | Break | undefined> => {
+					if (!(start < operations.length)) return BREAK;
+					const batch = operations.slice(start, start + OPERATION_CHECK_CONCURRENCY);
+					const checks = await Promise.all(batch.map(entry => this.#check(entry, signal)));
+					if (signal?.aborted) return returning({ failures: [], pending: operations.length });
+					checks.forEach((check, index) => {
+						if (typeof check === "object") settled.set(batch[index].id, check.settled);
+					});
+					if (checks.every(check => check === "unreachable")) return BREAK;
+
+					start += OPERATION_CHECK_CONCURRENCY;
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		if (settled.size === 0) return { failures: [], pending: operations.length };
 
@@ -146,11 +158,11 @@ export class HindsightOperationTracker {
 			if (signal?.aborted) return { failures: [], pending: current.length };
 			const failures: FailedRetainOperation[] = [];
 			const remaining: TrackedOperation[] = [];
-			for (const entry of current) {
+			each(current, entry => {
 				const failure = settled.get(entry.id);
 				if (failure === undefined) remaining.push(entry);
 				else if (failure) failures.push(failure);
-			}
+			});
 			if (remaining.length < current.length) await this.#write(remaining);
 			return { failures, pending: remaining.length };
 		});
@@ -206,16 +218,16 @@ export class HindsightOperationTracker {
 		const record = parsed as Partial<OperationsRecord>;
 		if (record.version !== 1 || !Array.isArray(record.operations)) return [];
 		const operations: TrackedOperation[] = [];
-		for (const entry of record.operations) {
-			if (!entry || typeof entry !== "object") continue;
+		each(record.operations, entry => {
+			if (!entry || typeof entry !== "object") return;
 			const id = (entry as Partial<TrackedOperation>).id;
-			if (typeof id !== "string" || id.length === 0) continue;
+			if (typeof id !== "string" || id.length === 0) return;
 			const recordedAt = (entry as Partial<TrackedOperation>).recordedAt;
 			operations.push({
 				id,
 				recordedAt: typeof recordedAt === "number" && Number.isFinite(recordedAt) ? recordedAt : 0,
 			});
-		}
+		});
 		return operations;
 	}
 }

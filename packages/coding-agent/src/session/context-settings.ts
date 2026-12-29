@@ -9,6 +9,7 @@ import {
 	DEFAULT_IDLE_COMPACTION_METHOD_ORDER,
 } from "./compaction/registry";
 import { SHAPE_VARIANT_NAMES } from "@oh-my-pi/snapcompact";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const EMPTY_STRING_ARRAY: string[] = [];
 const EMPTY_MODEL_COMPACTION_THRESHOLDS: Record<string, AgentCompactionThresholdOverride> = {};
@@ -63,10 +64,10 @@ export const cfgContextFilesExtra = register({
 	validate: raw => {
 		if (raw === undefined) return;
 		if (!Array.isArray(raw)) throw new Error("contextFiles.extra must be a list of file names");
-		for (const entry of raw) {
+		each(raw, entry => {
 			const error = contextFileNameError(entry);
 			if (error !== undefined) throw new Error(error);
-		}
+		});
 	},
 });
 

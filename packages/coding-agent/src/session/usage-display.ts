@@ -10,6 +10,7 @@ import {
 import { sanitizeDisplayLine } from "../extensibility/inventory/display-text";
 import { formatKwh, formatRemaining } from "../slash-commands/helpers/usage-amounts";
 import { previewLine, TRUNCATE_LENGTHS } from "../utils/render-utils";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const ULTRA = "google-ai-ultra";
 
@@ -48,7 +49,9 @@ export function formatModelShare(share: UsageModelShare): string {
 export function formatModelShares(limit: UsageLimit): string[] {
 	if (!limit.modelUsages?.length) return [];
 	const lines = ["Share of usage by model:"];
-	for (const share of limit.modelUsages) lines.push(`  ${formatModelShare(share)}`);
+	each(limit.modelUsages, share => {
+		lines.push(`  ${formatModelShare(share)}`);
+	});
 	return lines;
 }
 
@@ -79,15 +82,32 @@ function collapseSharedLimits(limits: UsageLimit[]): UsageLimit[] {
 	const seenGroups = new Set<string>();
 	let collapsed: UsageLimit[] | undefined;
 
-	for (let index = 0; index < limits.length; index++) {
-		const limit = limits[index]!;
-		const group = limit.scope.sharedGroup;
-		if (group !== undefined && seenGroups.has(group)) {
-			collapsed ??= limits.slice(0, index);
-			continue;
-		}
-		if (group !== undefined) seenGroups.add(group);
-		collapsed?.push(limit);
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < limits.length)) return BREAK;
+			const limit = limits[index]!;
+			const group = limit.scope.sharedGroup;
+			if (group !== undefined && seenGroups.has(group)) {
+				collapsed ??= limits.slice(0, index);
+				{
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
+			}
+			if (group !== undefined) seenGroups.add(group);
+			collapsed?.push(limit);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	return collapsed ?? limits;
@@ -142,9 +162,9 @@ export function summarizeUsageResetCredits(
 	let soonestExpiryMs = Number.POSITIVE_INFINITY;
 	let latestExpired: string | undefined;
 	let latestExpiredMs = Number.NEGATIVE_INFINITY;
-	for (const credit of reset.credits ?? []) {
+	each(reset.credits ?? [], credit => {
 		const expiryMs = bankedResetCreditExpiryMs(credit);
-		if (expiryMs === undefined) continue;
+		if (expiryMs === undefined) return;
 		if (expiryMs > nowMs && expiryMs < soonestExpiryMs) {
 			soonestExpiryMs = expiryMs;
 			soonestExpiry = credit.expiresAt;
@@ -152,7 +172,7 @@ export function summarizeUsageResetCredits(
 			latestExpiredMs = expiryMs;
 			latestExpired = credit.expiresAt;
 		}
-	}
+	});
 	soonestExpiry ??= latestExpired;
 	const selectedCredit = reset.nextCreditId
 		? reset.credits?.find(credit => credit.id === reset.nextCreditId)
@@ -274,12 +294,12 @@ function strandsRemainder(blocker: UsageLimit, limit: UsageLimit): boolean {
 function findBindingLimit(limit: UsageLimit, limits: readonly UsageLimit[]): UsageLimit | undefined {
 	if (isExhaustedLimit(limit)) return undefined;
 	let binding: UsageLimit | undefined;
-	for (const candidate of limits) {
-		if (candidate === limit || !isExhaustedLimit(candidate)) continue;
-		if (!coversScope(candidate, limit) || !strandsRemainder(candidate, limit)) continue;
+	each(limits, candidate => {
+		if (candidate === limit || !isExhaustedLimit(candidate)) return;
+		if (!coversScope(candidate, limit) || !strandsRemainder(candidate, limit)) return;
 		// The latest-freeing blocker decides when the account is usable again.
 		if (!binding || (candidate.window?.resetsAt ?? 0) > (binding.window?.resetsAt ?? 0)) binding = candidate;
-	}
+	});
 	return binding;
 }
 
@@ -292,38 +312,66 @@ function findBindingLimit(limit: UsageLimit, limits: readonly UsageLimit[]): Usa
  */
 export function bindExhaustedUsageWindows(reports: UsageReport[]): UsageReport[] {
 	let bound: UsageReport[] | undefined;
-	for (let index = 0; index < reports.length; index++) {
-		const report = reports[index]!;
-		let limits: UsageLimit[] | undefined;
-		for (let limitIndex = 0; limitIndex < report.limits.length; limitIndex++) {
-			const limit = report.limits[limitIndex]!;
-			const binding = findBindingLimit(limit, report.limits);
-			if (binding) {
-				limits ??= report.limits.slice(0, limitIndex);
-				const resetsAt = binding.window?.resetsAt;
-				limits.push({
-					...limit,
-					status: "exhausted",
-					amount: {
-						...limit.amount,
-						...(limit.amount.limit === undefined ? {} : { used: limit.amount.limit }),
-						...(limit.amount.remaining === undefined ? {} : { remaining: 0 }),
-						usedFraction: 1,
-						remainingFraction: 0,
-					},
-					window: limit.window && {
-						...limit.window,
-						resetsAt: resetsAt ?? limit.window.resetsAt,
-						resetLabel: resetsAt === undefined ? limit.window.resetLabel : undefined,
-					},
-					notes: [...(limit.notes ?? []), `Blocked until ${binding.label} resets`],
-				});
-				continue;
+	{
+		let cursor2 = 0;
+		const spin3 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < reports.length)) return BREAK;
+			const report = reports[index]!;
+			let limits: UsageLimit[] | undefined;
+			{
+				let cursor3 = 0;
+				const spin2 = (limitIndex: number, budget3: number): Break | undefined => {
+					if (!(limitIndex < report.limits.length)) return BREAK;
+					const limit = report.limits[limitIndex]!;
+					const binding = findBindingLimit(limit, report.limits);
+					if (binding) {
+						limits ??= report.limits.slice(0, limitIndex);
+						const resetsAt = binding.window?.resetsAt;
+						limits.push({
+							...limit,
+							status: "exhausted",
+							amount: {
+								...limit.amount,
+								...(limit.amount.limit === undefined ? {} : { used: limit.amount.limit }),
+								...(limit.amount.remaining === undefined ? {} : { remaining: 0 }),
+								usedFraction: 1,
+								remainingFraction: 0,
+							},
+							window: limit.window && {
+								...limit.window,
+								resetsAt: resetsAt ?? limit.window.resetsAt,
+								resetLabel: resetsAt === undefined ? limit.window.resetLabel : undefined,
+							},
+							notes: [...(limit.notes ?? []), `Blocked until ${binding.label} resets`],
+						});
+						{
+							if (budget3 === 0) {
+								cursor3 = limitIndex + 1;
+								return;
+							}
+							return spin2(limitIndex + 1, budget3 - 1);
+						}
+					}
+					limits?.push(limit);
+
+					if (budget3 === 0) {
+						cursor3 = limitIndex + 1;
+						return;
+					}
+					return spin2(limitIndex + 1, budget3 - 1);
+				};
+				unfold(() => spin2(cursor3, 64));
 			}
-			limits?.push(limit);
-		}
-		if (limits) bound ??= reports.slice(0, index);
-		bound?.push(limits ? { ...report, limits } : report);
+			if (limits) bound ??= reports.slice(0, index);
+			bound?.push(limits ? { ...report, limits } : report);
+
+			if (budget2 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin3(index + 1, budget2 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	return bound ?? reports;
 }
@@ -332,14 +380,25 @@ export function bindExhaustedUsageWindows(reports: UsageReport[]): UsageReport[]
 export function collapseSharedUsageReports(reports: UsageReport[]): UsageReport[] {
 	let collapsed: UsageReport[] | undefined;
 
-	for (let index = 0; index < reports.length; index++) {
-		const report = reports[index]!;
-		const limits = collapseSharedLimits(report.limits);
-		const displayReport = limits === report.limits ? report : { ...report, limits };
-		if (displayReport !== report) {
-			collapsed ??= reports.slice(0, index);
-		}
-		collapsed?.push(displayReport);
+	{
+		let cursor4 = 0;
+		const spin4 = (index: number, budget4: number): Break | undefined => {
+			if (!(index < reports.length)) return BREAK;
+			const report = reports[index]!;
+			const limits = collapseSharedLimits(report.limits);
+			const displayReport = limits === report.limits ? report : { ...report, limits };
+			if (displayReport !== report) {
+				collapsed ??= reports.slice(0, index);
+			}
+			collapsed?.push(displayReport);
+
+			if (budget4 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 
 	return collapsed ?? reports;

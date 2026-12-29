@@ -8,6 +8,7 @@ import type { ArtifactManagerApi } from "./artifacts";
 import { rescopeSessionToCwd } from "./cwd-rescope";
 import { type MoveControl, remapMovePath } from "./move-control";
 import { SessionManager } from "./session-manager";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 type MovableArtifacts = Required<Pick<ArtifactManagerApi, "projectMoveWriter" | "adoptProjectPaths">>;
 
@@ -44,11 +45,11 @@ async function apply(control: MoveControl): Promise<void> {
 		const files = new Set(Array.from(journals, journal => journal.getSessionFile()));
 		const roots = new Set(Array.from(journals, journal => journal.getArtifactsDir()));
 		const sessions: AgentSession[] = [];
-		for (const session of localAgentSessions()) {
+		each(localAgentSessions(), session => {
 			const journal = session.sessionManager;
 			if (session.isDisposed) {
 				if (journals.has(journal)) throw new Error(`Cannot freeze session ${session.sessionId} during disposal`);
-				continue;
+				return;
 			}
 			const parent = journal.getHeader()?.parentSession;
 			const root = journal.getArtifactsDir();
@@ -56,7 +57,7 @@ async function apply(control: MoveControl): Promise<void> {
 				journals.add(journal);
 				sessions.push(session);
 			}
-		}
+		});
 
 		const transaction = (realm ??= {
 			token: control.token,
@@ -71,11 +72,11 @@ async function apply(control: MoveControl): Promise<void> {
 			committed: false,
 			adopted: false,
 		});
-		for (const session of sessions) {
-			if (transaction.sessions.has(session)) continue;
+		each(sessions, session => {
+			if (transaction.sessions.has(session)) return;
 			session.holdProjectMoveInput();
 			transaction.sessions.add(session);
-		}
+		});
 		// Check each runtime after all loops have been told to park. No descriptor is taken away
 		// from a tool or provider still finishing its current call.
 		const cancel = new AbortController();
@@ -85,13 +86,13 @@ async function apply(control: MoveControl): Promise<void> {
 		} finally {
 			cancel.abort();
 		}
-		for (const session of sessions) {
-			if (transaction.settings.has(session.settings)) continue;
+		await eachAsync(sessions, async session => {
+			if (transaction.settings.has(session.settings)) return;
 			await session.settings.freezeProjectWrites();
 			transaction.settings.add(session.settings);
-		}
-		for (const journal of journals) {
-			if (transaction.journals.has(journal)) continue;
+		});
+		await eachAsync(journals, async journal => {
+			if (transaction.journals.has(journal)) return;
 			const artifacts = journal.getArtifactManager();
 			if (!artifacts.projectMoveWriter || !artifacts.adoptProjectPaths) {
 				throw new Error(`Session ${journal.getSessionId()} has an uncooperative artifact writer`);
@@ -103,7 +104,7 @@ async function apply(control: MoveControl): Promise<void> {
 			}
 			await journal.freezeProjectJournal();
 			transaction.journals.add(journal);
-		}
+		});
 		return;
 	}
 
@@ -115,42 +116,53 @@ async function apply(control: MoveControl): Promise<void> {
 		if (realm.adopted) return;
 		realm.committed = true;
 		// Validate all persisted journals before changing a single manager's expectation or reopening anything.
-		for (const journal of realm.journals)
-			journal.verifyProjectJournal(realm.rebound.has(journal) ? [] : control.paths);
-		for (const artifacts of realm.artifacts) {
-			if (realm.rebound.has(artifacts)) continue;
+		each(realm.journals, journal => {
+			journal.verifyProjectJournal(realm!.rebound.has(journal) ? [] : control.paths);
+		});
+		each(realm.artifacts, artifacts => {
+			if (realm!.rebound.has(artifacts)) return;
 			artifacts.adoptProjectPaths(control.paths);
-			realm.rebound.add(artifacts);
-		}
-		for (const journal of realm.journals) {
-			if (realm.rebound.has(journal)) continue;
+			realm!.rebound.add(artifacts);
+		});
+		each(realm.journals, journal => {
+			if (realm!.rebound.has(journal)) return;
 			journal.adoptProjectJournal(control.paths);
-			realm.rebound.add(journal);
-		}
+			realm!.rebound.add(journal);
+		});
 		AgentRegistry.global().adoptProjectPaths(control.token, control.paths);
 		const project = remapMovePath(realm.projectDir, control.paths);
 		if (project !== realm.projectDir) setProjectDir(project);
-		for (const session of realm.sessions) {
-			if (realm.rescoped.has(session)) continue;
-			if (!realm.rebound.has(session)) {
+		await eachAsync(realm.sessions, async session => {
+			if (realm!.rescoped.has(session)) return;
+			if (!realm!.rebound.has(session)) {
 				session.adoptProjectReferences(control.paths);
-				realm.rebound.add(session);
+				realm!.rebound.add(session);
 			}
 			const cwd = session.sessionManager.getCwd();
 			const warning = await rescopeSessionToCwd(session, session.settings, cwd);
 			if (warning) logger.warn(warning, { cwd, session: session.sessionId });
-			realm.rescoped.add(session);
-		}
+			realm!.rescoped.add(session);
+		});
 		realm.adopted = true;
 		return;
 	}
 
 	if (realm.committed && !realm.adopted) throw new Error("Committed paths were not adopted; writers remain frozen");
-	for (const journal of realm.journals) journal.verifyProjectJournal([], !realm.committed);
-	for (const journal of realm.journals) journal.thawProjectJournal();
-	for (const artifacts of realm.artifacts) artifacts.projectMoveWriter.thaw();
-	for (const settings of realm.settings) settings.thawProjectWrites();
-	for (const session of realm.sessions) session.releaseProjectMoveInput();
+	each(realm.journals, journal => {
+		journal.verifyProjectJournal([], !realm!.committed);
+	});
+	each(realm.journals, journal => {
+		journal.thawProjectJournal();
+	});
+	each(realm.artifacts, artifacts => {
+		artifacts.projectMoveWriter.thaw();
+	});
+	each(realm.settings, settings => {
+		settings.thawProjectWrites();
+	});
+	each(realm.sessions, session => {
+		session.releaseProjectMoveInput();
+	});
 	realm.releasePause();
 	realm = undefined;
 }

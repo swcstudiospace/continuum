@@ -87,6 +87,16 @@ import {
 } from "./settings";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { TASK_EFFORTS, type TaskEffort } from "../thinking/levels";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 function createUsageTotals(): Usage {
 	return {
@@ -372,28 +382,47 @@ function validateSpawnParams(
 		if (params.task !== undefined || params.steps !== undefined) {
 			return "Top-level `task` or `steps` is not part of the batch shape. Put the work in `tasks[]` items.";
 		}
-		for (let i = 0; i < tasks.length; i++) {
-			const item = tasks[i];
-			const label = `Task ${i + 1}${item?.name ? ` (\`${item.name}\`)` : ""}`;
-			const inputError = validateTaskInput(item, label, stepsEnabled);
-			if (inputError) return inputError;
-			const effortError = validateEffort(item.effort, label);
-			if (effortError) return effortError;
-			const modelError = validateModel(item, label, settings);
-			if (modelError) return modelError;
-			const wakeError = validateWake(item.wake, label);
-			if (wakeError) return wakeError;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Returned<string | undefined> | Break | undefined => {
+				if (!(i < tasks.length)) return BREAK;
+				const item = tasks[i];
+				const label = `Task ${i + 1}${item?.name ? ` (\`${item.name}\`)` : ""}`;
+				const inputError = validateTaskInput(item, label, stepsEnabled);
+				if (inputError) return returning(inputError);
+				const effortError = validateEffort(item.effort, label);
+				if (effortError) return returning(effortError);
+				const modelError = validateModel(item, label, settings);
+				if (modelError) return returning(modelError);
+				const wakeError = validateWake(item.wake, label);
+				if (wakeError) return returning(wakeError);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		const seen = new Map<string, string>();
-		for (const item of tasks) {
-			const name = item.name?.trim();
-			if (!name) continue;
-			const key = name.toLowerCase();
-			const existing = seen.get(key);
-			if (existing !== undefined) {
-				return `Duplicate task name ${existing === name ? `\`${name}\`` : `\`${existing}\` / \`${name}\``}. Provided names must be unique within a call (case-insensitive).`;
-			}
-			seen.set(key, name);
+		{
+			const walked1 = first(tasks, (item): Returned<string | undefined> | undefined => {
+				const name = item.name?.trim();
+				if (!name) return;
+				const key = name.toLowerCase();
+				const existing = seen.get(key);
+				if (existing !== undefined) {
+					return returning(
+						`Duplicate task name ${existing === name ? `\`${name}\`` : `\`${existing}\` / \`${name}\``}. Provided names must be unique within a call (case-insensitive).`,
+					);
+				}
+				seen.set(key, name);
+			});
+			if (walked1) return walked1.value;
 		}
 		if (typeof params.context !== "string" || params.context.trim() === "") {
 			return "Missing `context`. Provide the shared background for this batch — goal, constraints, and any contract the tasks share.";
@@ -491,13 +520,24 @@ function normalizeTaskModelPlaceholders(params: TaskParams): TaskParams {
 	const originalTasks = params.tasks;
 	let normalizedTasks: TaskItem[] | undefined;
 	if (Array.isArray(originalTasks)) {
-		for (let i = 0; i < originalTasks.length; i++) {
-			const item = originalTasks[i];
-			if (!isRecord(item) || !isEmptyModelPlaceholder(item.model)) continue;
-			normalizedTasks ??= originalTasks.slice();
-			const copy = { ...item };
-			delete copy.model;
-			normalizedTasks[i] = copy;
+		{
+			let i = 0;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i < originalTasks.length)) return BREAK;
+				const item = originalTasks[i];
+				if (!isRecord(item) || !isEmptyModelPlaceholder(item.model)) {
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+				normalizedTasks ??= originalTasks.slice();
+				const copy = { ...item };
+				delete copy.model;
+				normalizedTasks[i] = copy;
+
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 	}
 	const emptyRootModel = isEmptyModelPlaceholder(params.model);
@@ -568,25 +608,42 @@ function mergeSyncPayloads(
 	let hasUsage = false;
 	let projectAgentsDir: string | null = null;
 	let isError = false;
-	for (let position = 0; position < spawns.length; position++) {
-		const payload = payloads[position];
-		const { item, index } = spawns[position];
-		if (!payload) {
-			contentParts.push(`Task ${item.name?.trim() || `#${index + 1}`}: cancelled before start.`);
-			continue;
-		}
-		isError ||= payload.isError === true;
-		projectAgentsDir ??= payload.details?.projectAgentsDir ?? null;
-		const text = payload.content.find(part => part.type === "text")?.text;
-		if (text) contentParts.push(text);
-		for (const result of payload.details?.results ?? []) {
-			results.push({ ...result, index });
-			if (result.usage) {
-				addUsageTotals(usageTotals, result.usage);
-				hasUsage = true;
+	{
+		let cursor2 = 0;
+		const spin3 = (position: number, budget3: number): Break | undefined => {
+			if (!(position < spawns.length)) return BREAK;
+			const payload = payloads[position];
+			const { item, index } = spawns[position];
+			if (!payload) {
+				contentParts.push(`Task ${item.name?.trim() || `#${index + 1}`}: cancelled before start.`);
+				{
+					if (budget3 === 0) {
+						cursor2 = position + 1;
+						return;
+					}
+					return spin3(position + 1, budget3 - 1);
+				}
 			}
-			if (result.outputPath) outputPaths.push(result.outputPath);
-		}
+			isError ||= payload.isError === true;
+			projectAgentsDir ??= payload.details?.projectAgentsDir ?? null;
+			const text = payload.content.find(part => part.type === "text")?.text;
+			if (text) contentParts.push(text);
+			each(payload.details?.results ?? [], result => {
+				results.push({ ...result, index });
+				if (result.usage) {
+					addUsageTotals(usageTotals, result.usage);
+					hasUsage = true;
+				}
+				if (result.outputPath) outputPaths.push(result.outputPath);
+			});
+
+			if (budget3 === 0) {
+				cursor2 = position + 1;
+				return;
+			}
+			return spin3(position + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	return {
 		contentParts,
@@ -748,11 +805,34 @@ function asyncCallState(
 	progress: readonly AgentProgress[],
 ): "running" | "completed" | "failed" {
 	let failed = false;
-	for (let index = 0; index < progress.length; index++) {
-		if (spawns[index]?.blocking) continue;
-		const status = progress[index]?.status;
-		if (status === "pending" || status === "running") return "running";
-		if (status === "failed" || status === "aborted") failed = true;
+	{
+		let cursor3 = 0;
+		const spin4 = (
+			index: number,
+			budget4: number,
+		): Returned<"running" | "completed" | "failed"> | Break | undefined => {
+			if (!(index < progress.length)) return BREAK;
+			if (spawns[index]?.blocking) {
+				if (budget4 === 0) {
+					cursor3 = index + 1;
+					return;
+				}
+				return spin4(index + 1, budget4 - 1);
+			}
+			const status = progress[index]?.status;
+			if (status === "pending" || status === "running") return returning("running");
+			if (status === "failed" || status === "aborted") failed = true;
+
+			if (budget4 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget4 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin4(cursor3, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return failed ? "failed" : "completed";
 }
@@ -800,10 +880,10 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				return defaultAgent;
 			};
 			const agentCounts = new Map<string, number>();
-			for (const item of tasks) {
+			each(tasks, item => {
 				const agent = effectiveAgent(item);
 				agentCounts.set(agent, (agentCounts.get(agent) ?? 0) + 1);
-			}
+			});
 			const agentSummary = [...agentCounts].map(([agent, count]) => `${agent} ×${count}`).join(", ");
 			lines.push(`Batch agents: ${truncateForPrompt(agentSummary)}`);
 
@@ -818,11 +898,11 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				}
 				if (isRecord(firstTask)) lines.push(...formatApprovalSteps(firstTask.steps));
 			}
-			for (const [index, item] of tasks.entries()) {
+			each(tasks.entries(), ([index, item]) => {
 				if (isRecord(item) && typeof item.model === "string") {
 					lines.push(`Task ${index + 1} model: ${truncateForPrompt(item.model)}`);
 				}
-			}
+			});
 			if (tasks.length > 1) {
 				lines.push(`+${tasks.length - 1} more task${tasks.length === 2 ? "" : "s"}`);
 			}
@@ -1263,11 +1343,11 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		// becomes a background job here; a run launched under the other mode
 		// (settings flipped mid-stream) cannot be re-homed and starts over.
 		const adopted = launchSession ? await launchSession.adopt(normalizedSpawnParams) : new Map<number, SpawnRun>();
-		for (const [index, run] of adopted) {
-			if (run.identity.detached === (manager !== undefined && !itemBlocking[index])) continue;
+		each(adopted, ([index, run]) => {
+			if (run.identity.detached === (manager !== undefined && !itemBlocking[index])) return;
 			run.discard("task execution mode changed after speculative launch");
 			adopted.delete(index);
-		}
+		});
 		const depthCapacity = canSpawnAtDepth(
 			cfgTaskMaxRecursionDepth.get(this.session.settings),
 			this.session.taskDepth ?? 0,
@@ -1326,7 +1406,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			run: SpawnRun | undefined;
 			progress: AgentProgress;
 		}> = [];
-		for (const [index, item] of spawnItems.entries()) {
+		await eachAsync(spawnItems.entries(), async ([index, item]) => {
 			const agentType = resolvedAgents[index]!;
 			const policy = policies[index]!;
 			const agentSource = policy.agent.source;
@@ -1358,7 +1438,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 					durationMs: 0,
 				},
 			});
-		}
+		});
 		const asyncSpawns = spawns.filter(spawn => !spawn.blocking);
 		const syncSpawns = spawns.filter(spawn => spawn.blocking);
 		const agentLabel = [...new Set(asyncSpawns.map(spawn => spawn.progress.agent))].join(", ");
@@ -1407,7 +1487,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		// The key is fresh per call: a provider may reuse a tool-call id while an earlier wave is still open.
 		const wave = `wave:${crypto.randomUUID()}`;
 		let waveCount = 0;
-		for (const spawn of asyncSpawns) {
+		each(asyncSpawns, spawn => {
 			const deliveryGroup = (spawn.item.wake ?? params.wake) === "all" ? wave : undefined;
 			try {
 				const jobId = this.#registerSpawnJob({
@@ -1436,7 +1516,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				failedSchedules.push(`${spawn.agentId}: ${message}`);
 				spawn.progress.status = "failed";
 			}
-		}
+		});
 
 		if (started.length === 0 && syncSpawns.length === 0) {
 			return createTaskModeError(
@@ -1555,19 +1635,30 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		syncProjectAgentsDir = merged.projectAgentsDir;
 		// Settle the inline spawns' progress rows from their merged results so
 		// post-return job updates carry final statuses, not the last snapshot.
-		for (let position = 0; position < syncSpawns.length; position++) {
-			const spawn = syncSpawns[position];
-			const result = merged.results.find(r => r.id === spawn.agentId);
-			if (result) {
-				spawn.progress.status = result.aborted
-					? "aborted"
-					: result.exitCode === 0 && !result.error
-						? "completed"
-						: "failed";
-				spawn.progress.durationMs = result.durationMs;
-			} else {
-				spawn.progress.status = payloads[position] ? "failed" : "aborted";
-			}
+		{
+			let cursor4 = 0;
+			const spin5 = (position: number, budget5: number): Break | undefined => {
+				if (!(position < syncSpawns.length)) return BREAK;
+				const spawn = syncSpawns[position];
+				const result = merged.results.find(r => r.id === spawn.agentId);
+				if (result) {
+					spawn.progress.status = result.aborted
+						? "aborted"
+						: result.exitCode === 0 && !result.error
+							? "completed"
+							: "failed";
+					spawn.progress.durationMs = result.durationMs;
+				} else {
+					spawn.progress.status = payloads[position] ? "failed" : "aborted";
+				}
+
+				if (budget5 === 0) {
+					cursor4 = position + 1;
+					return;
+				}
+				return spin5(position + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor4, 64));
 		}
 
 		const spawnedSummary = started.length > 0 ? renderSpawnFeedback(true) : scheduleFailureSummary.trim();
@@ -1846,7 +1937,14 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			if (AgentRegistry.global().get(agentId)) return;
 			const bus = IrcBus.existing();
 			let held = bus?.take(agentId);
-			while (held) held = bus?.take(agentId);
+			{
+				const spin6 = (budget6: number): Break | undefined => {
+					if (!held) return BREAK;
+					held = bus?.take(agentId);
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				};
+				unfold(() => spin6(64));
+			}
 		};
 		void manager.getJob(jobId)?.promise.then(dropHeld, dropHeld);
 		return jobId;

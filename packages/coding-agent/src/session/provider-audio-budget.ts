@@ -7,6 +7,7 @@ import { resolveDecodedAudioBudget } from "@oh-my-pi/pi-catalog/compat/request-s
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { MAX_AUDIO_DURATION_SEC, readMp4DurationSeconds, readWavLayout } from "../utils/audio";
 import { DEFAULT_EVICTION_STEP_PERCENT, steppedExcess } from "./provider-image-budget";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Sample rate the Responses wire assumes for headerless `audio/pcm` without one (`convertResponsesInputAudio`). */
 const DEFAULT_PCM_SAMPLE_RATE = 16_000;
@@ -118,87 +119,163 @@ function collectRecordings(
 		add(messageIndex, site, length, durationSeconds, call?.source);
 	};
 
-	for (let messageIndex = 0; messageIndex < context.messages.length; messageIndex++) {
-		const message = context.messages[messageIndex]!;
-		if (message.role === "assistant") {
-			for (const block of message.content) {
-				if (block.type !== "toolCall" || block.providerMetadata?.type !== "video_read") continue;
-				const { videoId, fileId, startSeconds, endSeconds } = block.providerMetadata;
-				recordVideoReadCall(videoReads, block.id, videoId ?? fileId, startSeconds, endSeconds);
-			}
-			continue;
-		}
-		const replayItems =
-			message.role === "user" || message.role === "developer"
-				? getOpenAIResponsesHistoryItems(message.providerPayload, model.provider)
-				: undefined;
-		if (replayItems) {
-			for (let itemIndex = 0; itemIndex < replayItems.length; itemIndex++) {
-				const item = replayItems[itemIndex]!;
-				if (item.type === "video_read_call") {
-					recordVideoReadCall(
-						videoReads,
-						item.call_id,
-						item.video_id ?? item.file_id,
-						item.start_seconds,
-						item.end_seconds,
-					);
-				} else if (item.type === "video_read_call_output" && isRecord(item.output)) {
-					addSoundtrack(
-						messageIndex,
-						{ kind: "replaySoundtrack", itemIndex },
-						isRecord(item.output.audio) ? item.output.audio.audio_url : undefined,
-						item.call_id,
-					);
-				} else if (Array.isArray(item.content)) {
-					for (let partIndex = 0; partIndex < item.content.length; partIndex++) {
-						const part: unknown = item.content[partIndex];
-						if (!isRecord(part) || part.type !== "input_audio" || typeof part.audio_url !== "string") continue;
-						const audio = decodeDataUri(part.audio_url);
-						if (!audio) continue;
-						const rate =
-							isRecord(part.format) && typeof part.format.sample_rate === "number"
-								? part.format.sample_rate
-								: undefined;
-						const length = payloadSeconds(audio.data, audio.mimeType, rate);
-						add(
-							messageIndex,
-							{ kind: "replay", itemIndex, partIndex },
-							length,
-							length.estimated ? undefined : length.seconds,
-						);
+	{
+		let cursor = 0;
+		const spin4 = (messageIndex: number, budget2: number): Break | undefined => {
+			if (!(messageIndex < context.messages.length)) return BREAK;
+			const message = context.messages[messageIndex]!;
+			if (message.role === "assistant") {
+				each(message.content, block => {
+					if (block.type !== "toolCall" || block.providerMetadata?.type !== "video_read") return;
+					const { videoId, fileId, startSeconds, endSeconds } = block.providerMetadata;
+					recordVideoReadCall(videoReads, block.id, videoId ?? fileId, startSeconds, endSeconds);
+				});
+				{
+					if (budget2 === 0) {
+						cursor = messageIndex + 1;
+						return;
 					}
+					return spin4(messageIndex + 1, budget2 - 1);
 				}
 			}
-			continue;
-		}
-		if (Array.isArray(message.content)) {
-			for (let blockIndex = 0; blockIndex < message.content.length; blockIndex++) {
-				const block = message.content[blockIndex]!;
-				if (block.type !== "audio" || isUnresolvedBlobRef(block.data)) continue;
-				const probed = block.durationSeconds;
-				const length =
-					probed !== undefined && Number.isFinite(probed) && probed > 0
-						? { seconds: probed, estimated: false }
-						: payloadSeconds(block.data, block.mimeType, block.format?.sampleRate);
-				add(
+			const replayItems =
+				message.role === "user" || message.role === "developer"
+					? getOpenAIResponsesHistoryItems(message.providerPayload, model.provider)
+					: undefined;
+			if (replayItems) {
+				{
+					let cursor2 = 0;
+					const spin2 = (itemIndex: number, budget3: number): Break | undefined => {
+						if (!(itemIndex < replayItems.length)) return BREAK;
+						const item = replayItems[itemIndex]!;
+						if (item.type === "video_read_call") {
+							recordVideoReadCall(
+								videoReads,
+								item.call_id,
+								item.video_id ?? item.file_id,
+								item.start_seconds,
+								item.end_seconds,
+							);
+						} else if (item.type === "video_read_call_output" && isRecord(item.output)) {
+							addSoundtrack(
+								messageIndex,
+								{ kind: "replaySoundtrack", itemIndex },
+								isRecord(item.output.audio) ? item.output.audio.audio_url : undefined,
+								item.call_id,
+							);
+						} else if (Array.isArray(item.content)) {
+							const parts: readonly unknown[] = item.content;
+							{
+								let cursor3 = 0;
+								const spin = (partIndex: number, budget4: number): Break | undefined => {
+									if (!(partIndex < parts.length)) return BREAK;
+									const part = parts[partIndex];
+									if (!isRecord(part) || part.type !== "input_audio" || typeof part.audio_url !== "string") {
+										if (budget4 === 0) {
+											cursor3 = partIndex + 1;
+											return;
+										}
+										return spin(partIndex + 1, budget4 - 1);
+									}
+									const audio = decodeDataUri(part.audio_url);
+									if (!audio) {
+										if (budget4 === 0) {
+											cursor3 = partIndex + 1;
+											return;
+										}
+										return spin(partIndex + 1, budget4 - 1);
+									}
+									const rate =
+										isRecord(part.format) && typeof part.format.sample_rate === "number"
+											? part.format.sample_rate
+											: undefined;
+									const length = payloadSeconds(audio.data, audio.mimeType, rate);
+									add(
+										messageIndex,
+										{ kind: "replay", itemIndex, partIndex },
+										length,
+										length.estimated ? undefined : length.seconds,
+									);
+
+									if (budget4 === 0) {
+										cursor3 = partIndex + 1;
+										return;
+									}
+									return spin(partIndex + 1, budget4 - 1);
+								};
+								unfold(() => spin(cursor3, 64));
+							}
+						}
+
+						if (budget3 === 0) {
+							cursor2 = itemIndex + 1;
+							return;
+						}
+						return spin2(itemIndex + 1, budget3 - 1);
+					};
+					unfold(() => spin2(cursor2, 64));
+				}
+				{
+					if (budget2 === 0) {
+						cursor = messageIndex + 1;
+						return;
+					}
+					return spin4(messageIndex + 1, budget2 - 1);
+				}
+			}
+			if (Array.isArray(message.content)) {
+				const content = message.content;
+				{
+					let cursor4 = 0;
+					const spin3 = (blockIndex: number, budget5: number): Break | undefined => {
+						if (!(blockIndex < content.length)) return BREAK;
+						const block = content[blockIndex]!;
+						if (block.type !== "audio" || isUnresolvedBlobRef(block.data)) {
+							if (budget5 === 0) {
+								cursor4 = blockIndex + 1;
+								return;
+							}
+							return spin3(blockIndex + 1, budget5 - 1);
+						}
+						const probed = block.durationSeconds;
+						const length =
+							probed !== undefined && Number.isFinite(probed) && probed > 0
+								? { seconds: probed, estimated: false }
+								: payloadSeconds(block.data, block.mimeType, block.format?.sampleRate);
+						add(
+							messageIndex,
+							{ kind: "block", blockIndex },
+							length,
+							length.estimated ? undefined : length.seconds,
+							block.sourcePath,
+						);
+
+						if (budget5 === 0) {
+							cursor4 = blockIndex + 1;
+							return;
+						}
+						return spin3(blockIndex + 1, budget5 - 1);
+					};
+					unfold(() => spin3(cursor4, 64));
+				}
+			}
+			if (message.role === "toolResult" && message.providerMetadata?.type === "video_read") {
+				const output = message.providerMetadata.output;
+				addSoundtrack(
 					messageIndex,
-					{ kind: "block", blockIndex },
-					length,
-					length.estimated ? undefined : length.seconds,
-					block.sourcePath,
+					{ kind: "soundtrack" },
+					typeof output === "object" ? output.audio?.audio_url : undefined,
+					message.toolCallId,
 				);
 			}
-		}
-		if (message.role === "toolResult" && message.providerMetadata?.type === "video_read") {
-			const output = message.providerMetadata.output;
-			addSoundtrack(
-				messageIndex,
-				{ kind: "soundtrack" },
-				typeof output === "object" ? output.audio?.audio_url : undefined,
-				message.toolCallId,
-			);
-		}
+
+			if (budget2 === 0) {
+				cursor = messageIndex + 1;
+				return;
+			}
+			return spin4(messageIndex + 1, budget2 - 1);
+		};
+		unfold(() => spin4(cursor, 64));
 	}
 	return { recordings, total };
 }
@@ -211,25 +288,44 @@ function chooseEvictions(
 	const reasons: Array<AudioOmissionReason | undefined> = [];
 	let kept = 0;
 	let newestIndex = -1;
-	for (let i = 0; i < recordings.length; i++) {
-		const recording = recordings[i]!;
-		if (!recording.estimated && recording.bytes > budget) {
-			reasons[i] = "oversize";
-		} else {
-			kept += recording.bytes;
-			newestIndex = i;
-		}
+	{
+		let i = 0;
+		const spin5 = (budget6: number): Break | undefined => {
+			if (!(i < recordings.length)) return BREAK;
+			const recording = recordings[i]!;
+			if (!recording.estimated && recording.bytes > budget) {
+				reasons[i] = "oversize";
+			} else {
+				kept += recording.bytes;
+				newestIndex = i;
+			}
+
+			i++;
+			return budget6 === 0 ? undefined : spin5(budget6 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	if (kept <= budget) return reasons;
 	const target = Math.max(0, kept - steppedExcess(kept - budget, budget, evictionStepPercent));
 	// One eviction step in bytes (smallest non-zero excess rounds up to one step).
 	const step = steppedExcess(1, budget, evictionStepPercent);
-	for (let i = 0; i < recordings.length; i++) {
-		if (i === newestIndex || reasons[i] !== undefined) continue;
-		const recording = recordings[i]!;
-		if (kept <= budget && (kept <= target || recording.bytes > step)) break;
-		reasons[i] = "limit";
-		kept -= recording.bytes;
+	{
+		let i = 0;
+		const spin6 = (budget7: number): Break | undefined => {
+			if (!(i < recordings.length)) return BREAK;
+			if (i === newestIndex || reasons[i] !== undefined) {
+				i++;
+				return budget7 === 0 ? undefined : spin6(budget7 - 1);
+			}
+			const recording = recordings[i]!;
+			if (kept <= budget && (kept <= target || recording.bytes > step)) return BREAK;
+			reasons[i] = "limit";
+			kept -= recording.bytes;
+
+			i++;
+			return budget7 === 0 ? undefined : spin6(budget7 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return reasons;
 }
@@ -243,13 +339,13 @@ function rewriteMessage(message: Message, notes: ReadonlyArray<[RecordingSite, s
 		message.providerPayload?.type === "openaiResponsesHistory"
 	) {
 		const replayNotes = new Map<number, Array<[RecordingSite, string]>>();
-		for (const entry of notes) {
+		each(notes, entry => {
 			const site = entry[0];
-			if (site.kind !== "replay" && site.kind !== "replaySoundtrack") continue;
+			if (site.kind !== "replay" && site.kind !== "replaySoundtrack") return;
 			const list = replayNotes.get(site.itemIndex);
 			if (list) list.push(entry);
 			else replayNotes.set(site.itemIndex, [entry]);
-		}
+		});
 		const items: Array<Record<string, unknown>> = [];
 		let pendingNotes: Array<{ type: "input_text"; text: string }> = [];
 		const flushPendingNotes = () => {
@@ -257,30 +353,48 @@ function rewriteMessage(message: Message, notes: ReadonlyArray<[RecordingSite, s
 			items.push({ type: "message", role: "user", content: pendingNotes });
 			pendingNotes = [];
 		};
-		for (let itemIndex = 0; itemIndex < message.providerPayload.items.length; itemIndex++) {
-			const item = message.providerPayload.items[itemIndex]!;
-			const isCallOutput = typeof item.type === "string" && item.type.endsWith("_call_output");
-			if (!isCallOutput) flushPendingNotes();
-			const itemNotes = replayNotes.get(itemIndex);
-			if (!itemNotes) {
-				items.push(item);
-				continue;
-			}
-			const content = Array.isArray(item.content) ? [...item.content] : undefined;
-			for (const [site, text] of itemNotes) {
-				if (site.kind === "replay" && content) {
-					content[site.partIndex] = { type: "input_text", text };
-				} else if (site.kind === "replaySoundtrack") {
-					const frames = isRecord(item.output) && Array.isArray(item.output.frames) ? item.output.frames : [];
-					if (frames.length === 0) {
-						items.push({ ...item, output: text });
-					} else {
-						items.push({ ...item, output: { frames } });
-						pendingNotes.push({ type: "input_text", text });
+		const sourceItems = message.providerPayload.items;
+		{
+			let cursor5 = 0;
+			const spin7 = (itemIndex: number, budget8: number): Break | undefined => {
+				if (!(itemIndex < sourceItems.length)) return BREAK;
+				const item = sourceItems[itemIndex]!;
+				const isCallOutput = typeof item.type === "string" && item.type.endsWith("_call_output");
+				if (!isCallOutput) flushPendingNotes();
+				const itemNotes = replayNotes.get(itemIndex);
+				if (!itemNotes) {
+					items.push(item);
+					{
+						if (budget8 === 0) {
+							cursor5 = itemIndex + 1;
+							return;
+						}
+						return spin7(itemIndex + 1, budget8 - 1);
 					}
 				}
-			}
-			if (content) items.push({ ...item, content });
+				const content = Array.isArray(item.content) ? [...item.content] : undefined;
+				each(itemNotes, ([site, text]) => {
+					if (site.kind === "replay" && content) {
+						content[site.partIndex] = { type: "input_text", text };
+					} else if (site.kind === "replaySoundtrack") {
+						const frames = isRecord(item.output) && Array.isArray(item.output.frames) ? item.output.frames : [];
+						if (frames.length === 0) {
+							items.push({ ...item, output: text });
+						} else {
+							items.push({ ...item, output: { frames } });
+							pendingNotes.push({ type: "input_text", text });
+						}
+					}
+				});
+				if (content) items.push({ ...item, content });
+
+				if (budget8 === 0) {
+					cursor5 = itemIndex + 1;
+					return;
+				}
+				return spin7(itemIndex + 1, budget8 - 1);
+			};
+			unfold(() => spin7(cursor5, 64));
 		}
 		flushPendingNotes();
 		return { ...message, providerPayload: { ...message.providerPayload, items } };
@@ -288,10 +402,10 @@ function rewriteMessage(message: Message, notes: ReadonlyArray<[RecordingSite, s
 
 	const blockNotes = new Map<number, string>();
 	let soundtrackNote: string | undefined;
-	for (const [site, text] of notes) {
+	each(notes, ([site, text]) => {
 		if (site.kind === "block") blockNotes.set(site.blockIndex, text);
 		else if (site.kind === "soundtrack") soundtrackNote = text;
-	}
+	});
 	const noted = (index: number): TextContent | undefined => {
 		const text = blockNotes.get(index);
 		return text === undefined ? undefined : { type: "text", text };
@@ -329,14 +443,31 @@ export function clampProviderContextAudio(
 
 	const reasons = chooseEvictions(recordings, budget.byteBudget, evictionStepPercent);
 	const notesByMessage = new Map<number, Array<[RecordingSite, string]>>();
-	for (let i = 0; i < recordings.length; i++) {
-		const reason = reasons[i];
-		if (!reason) continue;
-		const recording = recordings[i]!;
-		const note = formatAudioOmission(reason, recording.durationSeconds, recording.sourcePath);
-		const list = notesByMessage.get(recording.messageIndex);
-		if (list) list.push([recording.site, note]);
-		else notesByMessage.set(recording.messageIndex, [[recording.site, note]]);
+	{
+		let cursor6 = 0;
+		const spin8 = (i: number, budget9: number): Break | undefined => {
+			if (!(i < recordings.length)) return BREAK;
+			const reason = reasons[i];
+			if (!reason) {
+				if (budget9 === 0) {
+					cursor6 = i + 1;
+					return;
+				}
+				return spin8(i + 1, budget9 - 1);
+			}
+			const recording = recordings[i]!;
+			const note = formatAudioOmission(reason, recording.durationSeconds, recording.sourcePath);
+			const list = notesByMessage.get(recording.messageIndex);
+			if (list) list.push([recording.site, note]);
+			else notesByMessage.set(recording.messageIndex, [[recording.site, note]]);
+
+			if (budget9 === 0) {
+				cursor6 = i + 1;
+				return;
+			}
+			return spin8(i + 1, budget9 - 1);
+		};
+		unfold(() => spin8(cursor6, 64));
 	}
 	if (notesByMessage.size === 0) return context;
 

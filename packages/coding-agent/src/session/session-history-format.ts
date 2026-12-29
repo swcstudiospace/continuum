@@ -26,6 +26,7 @@ import { compactionLabel, compactionSummaryLabel, IDLE_COMPACTION_MARKER_MESSAGE
 import { compactionMarkerLabel } from "./compaction/transcript-label";
 import { portableCompactionSymbols } from "./compaction/portable-symbols";
 import { truncateMiddle } from "../tools/streaming-output";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface HistoryFormatOptions {
 	/** Human histories show portable action labels and display-only maintenance events; advisor input defaults to model text. */
@@ -162,12 +163,12 @@ export function formatExecutionSourcePreview(source: string, transform?: ToolIOT
 export function contentToText(content: string | readonly UserContentBlock[]): string {
 	if (typeof content === "string") return content;
 	const parts: string[] = [];
-	for (const block of content) {
+	each(content, block => {
 		if (block.type === "text") parts.push(block.text);
 		else if (block.type === "audio") parts.push("[audio]");
 		else if (block.type === "video") parts.push("[video]");
 		else parts.push("[image]");
-	}
+	});
 	return parts.join("\n");
 }
 
@@ -218,20 +219,26 @@ function primaryArgText(name: string, args: Record<string, unknown> | undefined)
 		const pattern = primaryArgValue(args.pat);
 		if (pattern) return pattern;
 	}
-	for (const key of PRIMARY_ARG_KEYS) {
-		const value = args[key];
-		const summary = primaryArgValue(value);
-		if (summary) return summary;
+	{
+		const walked = first(PRIMARY_ARG_KEYS, (key): Returned<string> | undefined => {
+			const value = args[key];
+			const summary = primaryArgValue(value);
+			if (summary) return returning(summary);
+		});
+		if (walked) return walked.value;
 	}
 	// Fallback: first non-intent string arg, then a compact JSON of the args.
 	const rest: Record<string, unknown> = {};
 	let restCount = 0;
-	for (const key in args) {
-		if (key === INTENT_FIELD) continue;
-		const value = args[key];
-		if (typeof value === "string" && value.length > 0) return value;
-		rest[key] = value;
-		restCount++;
+	{
+		const walked1 = first(forInKeys(args), (key): Returned<string> | undefined => {
+			if (key === INTENT_FIELD) return;
+			const value = args[key];
+			if (typeof value === "string" && value.length > 0) return returning(value);
+			rest[key] = value;
+			restCount++;
+		});
+		if (walked1) return walked1.value;
 	}
 	if (restCount === 0) return "{}";
 	try {
@@ -591,11 +598,11 @@ export function formatSessionHistoryMarkdown(messages: unknown[], opts?: History
 	let resultsByCallId = opts?.toolResultIndex;
 	if (!resultsByCallId) {
 		const local = new Map<string, ToolResultMessage>();
-		for (const msg of typed) {
+		each(typed, msg => {
 			if (msg.role === "toolResult") {
 				local.set(msg.toolCallId, msg);
 			}
-		}
+		});
 		resultsByCallId = local;
 	}
 	const consumed = opts?.consumedToolCallIds ?? new Set<string>();
@@ -619,7 +626,7 @@ export function formatSessionHistoryMarkdown(messages: unknown[], opts?: History
 		}
 	};
 
-	for (const msg of typed) {
+	each(typed, msg => {
 		switch (msg.role) {
 			case "user":
 			case "developer": {
@@ -641,7 +648,7 @@ export function formatSessionHistoryMarkdown(messages: unknown[], opts?: History
 			case "assistant": {
 				const assistantMsg = msg as AssistantMessage;
 				const body: string[] = [];
-				for (const block of assistantMsg.content) {
+				each(assistantMsg.content, block => {
 					if (block.type === "text") {
 						if (block.text.trim()) body.push(block.text);
 					} else if (block.type === "toolCall") {
@@ -662,7 +669,7 @@ export function formatSessionHistoryMarkdown(messages: unknown[], opts?: History
 						body.push(`_thinking:_ ${block.thinking}`);
 					}
 					// redactedThinking elided entirely (no readable text)
-				}
+				});
 				if (body.length === 0) break;
 				if (opts?.watchedRoles) {
 					const label = "**agent**:";
@@ -737,7 +744,7 @@ export function formatSessionHistoryMarkdown(messages: unknown[], opts?: History
 				break;
 			}
 		}
-	}
+	});
 
 	if (opts?.watchedRoleState) {
 		opts.watchedRoleState.lastLabel = lastWatchedLabel;

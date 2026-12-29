@@ -1,6 +1,7 @@
 /** Usage-limit waits that end early when a new account is signed in. */
 import type { AuthStorage } from "@oh-my-pi/pi-ai";
 import { logger, sleepUntil } from "@oh-my-pi/pi-utils";
+import { returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How often a wait checks for logins. Sessions poll out of phase, so a login does not wake them all at once. */
 const LOGIN_POLL_MS = 5_000;
@@ -34,14 +35,16 @@ export class UsageResetWait {
 
 	/** Resolves at the wall-clock `deadlineMs` or on a usable new login; rejects when `signal` aborts. */
 	async until(deadlineMs: number, signal: AbortSignal): Promise<void> {
-		while (true) {
-			const pollAtMs = Date.now() + LOGIN_POLL_MS;
-			if (pollAtMs >= deadlineMs) return sleepUntil(deadlineMs, signal);
-			await sleepUntil(pollAtMs, signal);
-			const signedIn = await this.#hasUsableNewLogin();
-			signal.throwIfAborted();
-			if (signedIn) return;
-		}
+		return (
+			await unfoldAsync(async () => {
+				const pollAtMs = Date.now() + LOGIN_POLL_MS;
+				if (pollAtMs >= deadlineMs) return returning(sleepUntil(deadlineMs, signal));
+				await sleepUntil(pollAtMs, signal);
+				const signedIn = await this.#hasUsableNewLogin();
+				signal.throwIfAborted();
+				if (signedIn) return returning(undefined);
+			})
+		).value;
 	}
 
 	#credentialBlocks() {

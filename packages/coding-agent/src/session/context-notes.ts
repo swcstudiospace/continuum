@@ -1,6 +1,7 @@
 import { prompt } from "@oh-my-pi/pi-utils";
 import type { CustomEntry, SessionEntry } from "./session-entries";
 import contextNotesPrompt from "../prompts/system/context-notes.md" with { type: "text" };
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const CONTEXT_NOTES_ENTRY_TYPE = "experimental_context_notes";
 export const MAX_CONTEXT_NOTES_BYTES = 16_384;
@@ -39,11 +40,25 @@ function isContextNotesData(data: unknown): data is ContextNotesEntry {
  * earlier valid notebook revision.
  */
 export function getContextNotes(entries: readonly SessionEntry[]): ContextNotesRevision | undefined {
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index];
-		if (entry.type === "reset_boundary") return undefined;
-		if (!isContextNotesEntry(entry) || !isContextNotesData(entry.data)) continue;
-		return { text: entry.data.text, entryId: entry.id };
+	{
+		let cursor = entries.length - 1;
+		const spin = (index: number, budget: number): Returned<ContextNotesRevision | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = entries[index];
+			if (entry.type === "reset_boundary") return returning(undefined);
+			if (!isContextNotesEntry(entry) || !isContextNotesData(entry.data)) {
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			}
+			return returning({ text: entry.data.text, entryId: entry.id });
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }

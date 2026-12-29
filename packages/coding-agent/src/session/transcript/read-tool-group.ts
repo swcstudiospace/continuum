@@ -2,6 +2,7 @@ import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { splitUrlScheme } from "@oh-my-pi/pi-utils";
 import { InternalUrlRouter } from "../../internal-urls/router";
 import { canonicalizeMessage } from "./thinking-display";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Extract the read call's target path. `path` is the canonical arg; `file_path`
@@ -41,21 +42,24 @@ export function readArgsCollapseIntoGroup(args: unknown): boolean {
 export function groupedReadUsageCallIds(message: AssistantMessage): string[] | undefined {
 	const toolCallIds: string[] = [];
 	let sawToolCall = false;
-	for (const content of message.content) {
-		if (content.type === "toolCall") {
-			if (content.name !== "read" || !readArgsCollapseIntoGroup(content.arguments)) return undefined;
-			sawToolCall = true;
-			toolCallIds.push(content.id);
-			continue;
-		}
-		if (
-			sawToolCall &&
-			(content.type === "image" ||
-				(content.type === "text" && canonicalizeMessage(content.text)) ||
-				(content.type === "thinking" && canonicalizeMessage(content.thinking)))
-		) {
-			return undefined;
-		}
+	{
+		const walked = first(message.content, (content): Returned<string[] | undefined> | undefined => {
+			if (content.type === "toolCall") {
+				if (content.name !== "read" || !readArgsCollapseIntoGroup(content.arguments)) return returning(undefined);
+				sawToolCall = true;
+				toolCallIds.push(content.id);
+				return;
+			}
+			if (
+				sawToolCall &&
+				(content.type === "image" ||
+					(content.type === "text" && canonicalizeMessage(content.text)) ||
+					(content.type === "thinking" && canonicalizeMessage(content.thinking)))
+			) {
+				return returning(undefined);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return toolCallIds.length > 0 ? toolCallIds : undefined;
 }

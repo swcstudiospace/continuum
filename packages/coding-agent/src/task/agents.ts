@@ -16,6 +16,7 @@ import { AUTO_THINKING } from "../thinking/levels";
 
 import type { AgentSource } from "./task-details";
 import type { AgentDefinition } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface AgentFrontmatter {
 	name: string;
@@ -135,9 +136,9 @@ export function getBundledAgent(name: string): AgentDefinition | undefined {
  */
 export function getBundledAgentsMap(): Map<string, AgentDefinition> {
 	const map = new Map<string, AgentDefinition>();
-	for (const agent of loadBundledAgents()) {
+	each(loadBundledAgents(), agent => {
 		map.set(agent.name, agent);
-	}
+	});
 	return map;
 }
 

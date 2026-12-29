@@ -1,6 +1,7 @@
 import { jsonContainerEnd, peekFile, peekFileSync, tryParseJson } from "@oh-my-pi/pi-utils";
 import type { FileEntry, SessionHeader } from "./session-entries";
 import { parseTitleSlotLine } from "./session-title-slot";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Upper bound on the bytes read to find a header: real headers (and the title slot before them) are far smaller. */
 const SESSION_HEADER_READ_LIMIT = 1024 * 1024;
@@ -27,10 +28,16 @@ export function sessionHeaderFromPrefix(prefix: Uint8Array): SessionHeaderPrefix
 		const firstLine = decoder.decode(prefix.subarray(0, newline)).trim();
 		if (firstLine && parseTitleSlotLine(firstLine)) offset = newline + 1;
 	}
-	while (offset < prefix.length) {
-		const byte = prefix[offset];
-		if (byte !== 0x20 && byte !== 0x0a && byte !== 0x0d && byte !== 0x09) break;
-		offset++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(offset < prefix.length)) return BREAK;
+			const byte = prefix[offset];
+			if (byte !== 0x20 && byte !== 0x0a && byte !== 0x0d && byte !== 0x09) return BREAK;
+			offset++;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (prefix[offset] !== 0x7b) return undefined;
 	const text = decoder.decode(prefix.subarray(offset));

@@ -50,6 +50,7 @@ import {
 	type WireRegisterOptions,
 } from "./async-jobs-protocol";
 import { ignoreSettle, localUnsubscribe } from "./support";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Live inputs of a job registered from this worker. */
 interface LocalInputs {
@@ -82,13 +83,13 @@ class WorkerJobFeed {
 		const { process, widgetInputs } = this.#inputs;
 		if (!widgetInputs) return { pids: process ? [...process.pids()] : undefined };
 		const sources: JobFeedSource[] = [];
-		for (const source of widgetInputs.sources()) {
+		each(widgetInputs.sources(), source => {
 			const known = this.#offsets.get(source.id);
 			const reset = known !== undefined && known.source !== source;
 			const from = known && !reset ? known.end : 0;
 			const chunk = source.read(from);
 			this.#offsets.set(source.id, { source, end: chunk.end, open: chunk.open });
-			if (chunk.text.length === 0 && known && !reset && known.open === chunk.open) continue;
+			if (chunk.text.length === 0 && known && !reset && known.open === chunk.open) return;
 			sources.push({
 				id: source.id,
 				label: source.label,
@@ -96,7 +97,7 @@ class WorkerJobFeed {
 				open: chunk.open,
 				...(reset ? { reset: true } : {}),
 			});
-		}
+		});
 		return { pids: process ? [...process.pids()] : undefined, brief: widgetInputs.brief(), sources };
 	}
 }
@@ -417,7 +418,12 @@ export class RemoteAsyncJobManager
 	 * `widgetInputs` only from this worker's registrations, so without one no row has any.
 	 */
 	hasLocalWidgetInputs(): boolean {
-		for (const local of this.#local.values()) if (local.widgetInputs) return true;
+		{
+			const walked = first(this.#local.values(), (local): Returned<boolean> | undefined => {
+				if (local.widgetInputs) return returning(true);
+			});
+			if (walked) return walked.value;
+		}
 		return false;
 	}
 

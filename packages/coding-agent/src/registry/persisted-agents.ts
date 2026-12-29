@@ -2,6 +2,7 @@ import * as path from "node:path";
 import { logger } from "@oh-my-pi/pi-utils";
 import { customSessionStorage, type SessionStorage } from "../session/session-storage";
 import { type AgentRef, type AgentRegistryApi, agentTranscriptStorage, MAIN_AGENT_ID } from "./agent-registry";
+import { type Returned, BREAK, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface PersistedScanOptions {
 	shouldContinue?: () => boolean;
@@ -83,9 +84,13 @@ function latchOwnershipValid(
 	owned: Map<string, string>,
 	storage: SessionStorage | undefined,
 ): boolean {
-	for (const [id, sessionFile] of owned) {
-		const ref = registry.get(id);
-		if (!ref || ref.sessionFile !== sessionFile || agentTranscriptStorage(ref) !== storage) return false;
+	{
+		const walked = first(owned, ([id, sessionFile]): Returned<boolean> | undefined => {
+			const ref = registry.get(id);
+			if (!ref || ref.sessionFile !== sessionFile || agentTranscriptStorage(ref) !== storage)
+				return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -108,11 +113,15 @@ async function resolveRootSessionFile(
 	// The climb is unbounded: a subagent can nest arbitrarily deep (there is no
 	// fixed depth ceiling in this tree), and stopping early would make parked
 	// top-level siblings invisible to deep children.
-	for (;;) {
-		const parentFile: string = `${path.dirname(current)}.jsonl`;
-		if (parentFile === current || !(await (storage?.exists(parentFile) ?? Bun.file(parentFile).exists())))
-			return current;
-		current = parentFile;
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<string | undefined> | undefined> => {
+				const parentFile: string = `${path.dirname(current)}.jsonl`;
+				if (parentFile === current || !(await (storage?.exists(parentFile) ?? Bun.file(parentFile).exists())))
+					return returning(current);
+				current = parentFile;
+			})
+		).value;
 	}
 }
 
@@ -261,10 +270,10 @@ export async function ensurePersistedRoster(
 	// process that visits many roots doesn't accumulate one entry per root.
 	// In-flight scans are never evicted: their latch is the single-flight guard.
 	if (latches.size >= MAX_PERSISTED_ROSTER_LATCHES) {
-		for (const [latchedRoot, latch] of latches) {
-			if (latches.size < MAX_PERSISTED_ROSTER_LATCHES) break;
+		first(latches, ([latchedRoot, latch]) => {
+			if (latches.size < MAX_PERSISTED_ROSTER_LATCHES) return BREAK;
 			if (latch.settled) latches.delete(latchedRoot);
-		}
+		});
 	}
 	// Chain the scan body behind any other root's in-flight scan (same-root
 	// calls never reach here: they joined the latch above). The tail always

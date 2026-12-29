@@ -1,4 +1,6 @@
 import { isRecord, readLines } from "@oh-my-pi/pi-utils";
+import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 
 /** A non-empty string field of a foreign record. */
 export function stringField(record: Record<string, unknown>, key: string): string | undefined {
@@ -29,25 +31,37 @@ export interface ForeignJsonRecord {
 }
 
 /** Stream valid object records while tolerating malformed or truncated lines; a `.zst` file is read through zstd. */
-export async function* readForeignJsonRecords(filePath: string): AsyncGenerator<ForeignJsonRecord> {
+export function readForeignJsonRecords(filePath: string): AsyncGenerator<ForeignJsonRecord> {
 	const decoder = new TextDecoder();
-	const file = Bun.file(filePath).stream();
-	const stream = filePath.endsWith(".zst") ? file.pipeThrough(new DecompressionStream("zstd")) : file;
+	let lines: AsyncGenerator<Uint8Array> | undefined;
 	let line = 0;
-	for await (const bytes of readLines(stream)) {
-		line += 1;
-		try {
-			const value: unknown = JSON.parse(decoder.decode(bytes));
-			if (isRecord(value)) yield { value, line };
-		} catch {
-			// A partially-written line must not hide the readable transcript prefix.
-		}
-	}
+	// The file opens on the first read, not when the sequence is created.
+	const open = () => {
+		const file = Bun.file(filePath).stream();
+		return readLines(filePath.endsWith(".zst") ? file.pipeThrough(new DecompressionStream("zstd")) : file);
+	};
+	return generateAsync<ForeignJsonRecord>(
+		async () => {
+			lines ??= open();
+			const next = await lines.next();
+			if (next.done) return end();
+			line += 1;
+			try {
+				const value: unknown = JSON.parse(decoder.decode(next.value));
+				if (isRecord(value)) return emit({ value, line });
+			} catch {
+				// A partially-written line must not hide the readable transcript prefix.
+			}
+		},
+		() => lines?.return(undefined),
+	);
 }
 
 /** Read every valid object record from a foreign JSONL transcript. */
 export async function collectForeignJsonRecords(filePath: string): Promise<ForeignJsonRecord[]> {
 	const records: ForeignJsonRecord[] = [];
-	for await (const record of readForeignJsonRecords(filePath)) records.push(record);
+	await forAwait(readForeignJsonRecords(filePath), async record => {
+		records.push(record);
+	});
 	return records;
 }

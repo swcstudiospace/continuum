@@ -25,6 +25,7 @@ import {
 	sqliteFileIdentity,
 } from "@oh-my-pi/pi-utils";
 import type { RawSettings as Settings } from "../config/settings";
+import { type Returned, each, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Row shape for settings table queries */
 type SettingsRow = {
@@ -358,7 +359,9 @@ ON CONFLICT(model_key) DO UPDATE SET
 			this.#attached = true;
 			return connection;
 		} catch (error) {
-			for (const stmt of statements) stmt.finalize();
+			each(statements, stmt => {
+				stmt.finalize();
+			});
 			authStore?.close();
 			throw error;
 		}
@@ -489,12 +492,12 @@ CREATE TABLE settings (
 					using insert = db.prepare(
 						`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ${SQLITE_NOW_EPOCH})`,
 					);
-					for (const [key, value] of Object.entries(settings)) {
-						if (value === undefined) continue;
+					each(Object.entries(settings), ([key, value]) => {
+						if (value === undefined) return;
 						const serialized = JSON.stringify(value);
-						if (serialized === undefined) continue;
+						if (serialized === undefined) return;
 						insert.run(key, serialized);
-					}
+					});
 				}
 			});
 
@@ -552,15 +555,17 @@ CREATE TABLE settings (
 			["frecency_count", "INTEGER NOT NULL DEFAULT 0"],
 		] as const;
 		const repair = db.transaction(() => {
-			for (const kind of USAGE_KINDS) {
+			each(USAGE_KINDS, kind => {
 				const table = `${kind}_usage`;
 				using infoStmt = db.prepare(`PRAGMA table_info(${table})`);
 				const present = new Set((infoStmt.all() as { name: string }[]).map(column => column.name));
 				const missing = columns.filter(([name]) => !present.has(name));
-				if (missing.length === 0) continue;
-				for (const [name, ddl] of missing) db.run(`ALTER TABLE ${table} ADD COLUMN ${name} ${ddl}`);
+				if (missing.length === 0) return;
+				each(missing, ([name, ddl]) => {
+					db.run(`ALTER TABLE ${table} ADD COLUMN ${name} ${ddl}`);
+				});
 				db.run(`UPDATE ${table} SET frecency = count, frecency_at = last_used_at, frecency_count = count`);
-			}
+			});
 		});
 		repair();
 	}
@@ -572,13 +577,13 @@ CREATE TABLE settings (
 	 */
 	#migrateUsageFrecency(db: Database): void {
 		const migrate = db.transaction(() => {
-			for (const kind of USAGE_KINDS) {
+			each(USAGE_KINDS, kind => {
 				const table = `${kind}_usage`;
 				db.run(`ALTER TABLE ${table} ADD COLUMN frecency REAL NOT NULL DEFAULT 0`);
 				db.run(`ALTER TABLE ${table} ADD COLUMN frecency_at INTEGER NOT NULL DEFAULT 0`);
 				db.run(`ALTER TABLE ${table} ADD COLUMN frecency_count INTEGER NOT NULL DEFAULT 0`);
 				db.run(`UPDATE ${table} SET frecency = count, frecency_at = last_used_at, frecency_count = count`);
-			}
+			});
 		});
 		migrate();
 	}
@@ -667,13 +672,13 @@ FROM model_usage_legacy
 
 	/** Flushes deferred writes, closes every process-wide database, and permits reopening them. */
 	static close(): void {
-		for (const storage of instances.values()) {
+		each(instances.values(), storage => {
 			try {
 				storage.#close();
 			} catch (error) {
 				logger.warn("AgentStorage failed to close", { error: String(error) });
 			}
-		}
+		});
 		instances.clear();
 		cancelExitCleanup?.();
 		cancelExitCleanup = undefined;
@@ -702,7 +707,9 @@ FROM model_usage_legacy
 			}
 		}
 		try {
-			for (const stmt of connection.statements) stmt.finalize();
+			each(connection.statements, stmt => {
+				stmt.finalize();
+			});
 			connection.authStore?.close();
 		} finally {
 			connection.db.close();
@@ -719,7 +726,7 @@ FROM model_usage_legacy
 		const rows = (this.#connection.settings.all() as SettingsRow[]) ?? [];
 		if (rows.length === 0) return null;
 		const settings: Record<string, unknown> = {};
-		for (const row of rows) {
+		each(rows, row => {
 			try {
 				settings[row.key] = JSON.parse(row.value) as unknown;
 			} catch (error) {
@@ -728,7 +735,7 @@ FROM model_usage_legacy
 					error: String(error),
 				});
 			}
-		}
+		});
 		return settings as Settings;
 	}
 
@@ -813,9 +820,9 @@ FROM model_usage_legacy
 			const rows = this.#connection.usage[kind].list.all() as Array<{ name: string } & UsageRow>;
 			const nowSec = Math.floor(Date.now() / 1000);
 			const stats = new Map<string, UsageStat>();
-			for (const row of rows) {
+			each(rows, row => {
 				stats.set(row.name, { count: row.count, frecency: rowFrecency(row, nowSec), frecencyAt: nowSec });
-			}
+			});
 			return stats;
 		} catch (error) {
 			logger.warn("AgentStorage failed to list usage", { kind, error: String(error) });
@@ -850,7 +857,9 @@ FROM model_usage_legacy
 		if (!this.#closing) this.#kickModelPerfBackfill();
 		try {
 			this.#db.transaction((batch: ModelPerfInsert[]) => {
-				for (const row of batch) this.#foldModelPerf(row);
+				each(batch, row => {
+					this.#foldModelPerf(row);
+				});
 			})(rows);
 		} catch (error) {
 			logger.warn("AgentStorage failed to record model perf", { error: String(error) });
@@ -874,14 +883,14 @@ FROM model_usage_legacy
 		this.#kickModelPerfBackfill();
 		const stats = new Map<string, ModelPerfStats>();
 		try {
-			for (const row of this.#connection.listModelPerf.all() as ModelPerfRow[]) {
-				if (row.gen_ms <= 0 || row.output_tokens <= 0) continue;
+			each(this.#connection.listModelPerf.all() as ModelPerfRow[], row => {
+				if (row.gen_ms <= 0 || row.output_tokens <= 0) return;
 				stats.set(row.model_key, {
 					samples: row.samples,
 					tps: (row.output_tokens * 1000) / row.gen_ms,
 					ttftMs: row.ttft_samples > 0 ? row.ttft_ms / row.ttft_samples : null,
 				});
-			}
+			});
 		} catch (error) {
 			logger.warn("AgentStorage failed to read model perf", { error: String(error) });
 		}
@@ -970,24 +979,26 @@ LIMIT ?4`,
 			let cursorRowid = Number.MAX_SAFE_INTEGER;
 			let scanned = 0;
 			let imported = 0;
-			while (scanned < MODEL_PERF_BACKFILL_MAX_ROWS) {
+			// Not `async`: a walk that fits one chunk commits in the caller's turn.
+			const walkChunks = (): Promise<void> | undefined => {
+				if (!(scanned < MODEL_PERF_BACKFILL_MAX_ROWS)) return;
 				const chunk = Math.min(MODEL_PERF_BACKFILL_CHUNK, MODEL_PERF_BACKFILL_MAX_ROWS - scanned);
 				const rows = select.all(cursorTimestamp, cursorRowid, cutoff, chunk) as StatsMessageRow[];
-				if (rows.length === 0) break;
+				if (rows.length === 0) return;
 				scanned += rows.length;
 				const last = rows[rows.length - 1];
 				cursorTimestamp = last.timestamp;
 				cursorRowid = last.rowid;
-				for (const row of rows) {
+				each(rows, row => {
 					const key = modelPerfKey(`${row.provider}/${row.model}`, parseServiceTier(row.service_tier));
 					let accum = sums.get(key);
-					if (accum && accum.samples >= MODEL_PERF_DECAY_AT) continue;
+					if (accum && accum.samples >= MODEL_PERF_DECAY_AT) return;
 					const normalized = normalizeModelPerfSample(key, {
 						outputTokens: row.output_tokens,
 						durationMs: row.duration,
 						ttftMs: row.ttft ?? undefined,
 					});
-					if (!normalized) continue;
+					if (!normalized) return;
 					if (!accum) {
 						accum = { samples: 0, outputTokens: 0, genMs: 0, ttftSamples: 0, ttftMs: 0 };
 						sums.set(key, accum);
@@ -998,11 +1009,13 @@ LIMIT ?4`,
 					accum.ttftSamples += normalized.ttftSamples;
 					accum.ttftMs += normalized.ttftMs;
 					imported++;
-				}
-				if (rows.length < chunk) break;
+				});
+				if (rows.length < chunk) return;
 				// Yield so a chunked walk never freezes the TUI (bun:sqlite is sync).
-				await Bun.sleep(0);
-			}
+				return Bun.sleep(0).then(walkChunks);
+			};
+			const pending = walkChunks();
+			if (pending) await pending;
 			if (sums.size > 0) {
 				using upsert = this.#db.prepare(
 					`INSERT INTO model_perf (model_key, samples, output_tokens, gen_ms, ttft_samples, ttft_ms, updated_at)
@@ -1016,9 +1029,9 @@ ON CONFLICT(model_key) DO UPDATE SET
 	updated_at = ${SQLITE_NOW_EPOCH}`,
 				);
 				this.#db.transaction(() => {
-					for (const [key, accum] of sums) {
+					each(sums, ([key, accum]) => {
 						upsert.run(key, accum.samples, accum.outputTokens, accum.genMs, accum.ttftSamples, accum.ttftMs);
-					}
+					});
 				})();
 			}
 			return imported;
@@ -1045,33 +1058,41 @@ ON CONFLICT(model_key) DO UPDATE SET
 
 	async #openAuthConnection(): Promise<AgentConnection> {
 		await this.#openMetadata();
-		for (let attempt = 0; attempt < 2; attempt++) {
-			const connection = this.#connection;
-			if (this.#authReady === connection) return connection;
-			let opened: AgentConnection | undefined;
-			try {
-				opened = await initializeSqliteConnection(this.#dbPath, connection, async db => {
-					if (this.#active !== connection) return;
-					const store = (connection.authStore ??= new SqliteAuthCredentialStore(db, {
-						borrowConnection: true,
-					}));
-					await store.unlock();
-					return connection;
-				});
-			} catch (error) {
-				if (this.#active === connection) {
-					connection.authStore?.close();
-					connection.authStore = undefined;
-				}
-				throw error;
-			}
-			if (this.#closing) throw new Error("AgentStorage is closed");
-			if (opened === connection && this.#active === connection) {
-				this.#authReady = connection;
-				return connection;
-			}
-			if (this.#active === connection) this.#detach(false);
-			await this.#openMetadata();
+		{
+			const walked = await iterateAsync(
+				0 as number,
+				attempt => attempt < 2,
+				attempt => attempt + 1,
+				async (): Promise<Returned<AgentConnection> | undefined> => {
+					const connection = this.#connection;
+					if (this.#authReady === connection) return returning(connection);
+					let opened: AgentConnection | undefined;
+					try {
+						opened = await initializeSqliteConnection(this.#dbPath, connection, async db => {
+							if (this.#active !== connection) return;
+							const store = (connection.authStore ??= new SqliteAuthCredentialStore(db, {
+								borrowConnection: true,
+							}));
+							await store.unlock();
+							return connection;
+						});
+					} catch (error) {
+						if (this.#active === connection) {
+							connection.authStore?.close();
+							connection.authStore = undefined;
+						}
+						throw error;
+					}
+					if (this.#closing) throw new Error("AgentStorage is closed");
+					if (opened === connection && this.#active === connection) {
+						this.#authReady = connection;
+						return returning(connection);
+					}
+					if (this.#active === connection) this.#detach(false);
+					await this.#openMetadata();
+				},
+			);
+			if (walked) return walked.value;
 		}
 		throw new Error(`Credential database changed during initialization: ${this.#dbPath}`);
 	}

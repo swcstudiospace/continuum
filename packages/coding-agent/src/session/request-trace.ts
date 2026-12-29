@@ -23,6 +23,7 @@ import type {
 	SimpleStreamOptions,
 } from "@oh-my-pi/pi-ai";
 import { logger } from "@oh-my-pi/pi-utils";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Silence (ms) a settled reply keeps as `longestSilenceMs`. */
 export const SILENCE_RECORD_MS = 60_000;
@@ -220,9 +221,20 @@ export class RequestTrace {
 	rate(seconds: number, now = Date.now()): number[] {
 		const newest = Math.floor((this.#endedAt ?? now) / 1000);
 		const out: number[] = [];
-		for (let second = newest - Math.min(seconds, RATE_WINDOW_S) + 1; second <= newest; second++) {
-			const held = second <= this.#rateSecond && second > this.#rateSecond - RATE_WINDOW_S;
-			out.push(held ? this.#rate[second % RATE_WINDOW_S]! : 0);
+		{
+			let cursor = newest - Math.min(seconds, RATE_WINDOW_S) + 1;
+			const spin = (second: number, budget: number): Break | undefined => {
+				if (!(second <= newest)) return BREAK;
+				const held = second <= this.#rateSecond && second > this.#rateSecond - RATE_WINDOW_S;
+				out.push(held ? this.#rate[second % RATE_WINDOW_S]! : 0);
+
+				if (budget === 0) {
+					cursor = second + 1;
+					return;
+				}
+				return spin(second + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		return out;
 	}
@@ -320,7 +332,16 @@ export class RequestTrace {
 		this.#restartPending = state.restarting;
 		this.retries.length = 0;
 		this.retries.push(...state.retries);
-		for (let second = 0; second < RATE_WINDOW_S; second++) this.#rate[second] = state.rate[second] ?? 0;
+		{
+			let second = 0;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(second < RATE_WINDOW_S)) return BREAK;
+				this.#rate[second] = state.rate[second] ?? 0;
+				second++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		this.#rateSecond = state.rateSecond;
 		this.#notify();
 	}
@@ -328,10 +349,10 @@ export class RequestTrace {
 	#recordResponse(response: ProviderResponseMetadata): void {
 		if (this.#endedAt !== undefined) return;
 		const headers: Record<string, string> = {};
-		for (const name in response.headers) {
+		each(forInKeys(response.headers), name => {
 			const key = name.toLowerCase();
 			if (key !== "set-cookie") headers[key] = response.headers[name]!;
-		}
+		});
 		this.#response = {
 			at: Date.now(),
 			status: response.status,
@@ -382,8 +403,16 @@ export class RequestTrace {
 		const second = Math.floor(now / 1000);
 		const elapsed = second - this.#rateSecond;
 		if (elapsed > 0) {
-			for (let step = 1; step <= Math.min(elapsed, RATE_WINDOW_S); step++) {
-				this.#rate[(this.#rateSecond + step) % RATE_WINDOW_S] = 0;
+			{
+				let step = 1;
+				const spin3 = (budget3: number): Break | undefined => {
+					if (!(step <= Math.min(elapsed, RATE_WINDOW_S))) return BREAK;
+					this.#rate[(this.#rateSecond + step) % RATE_WINDOW_S] = 0;
+
+					step++;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				unfold(() => spin3(64));
 			}
 			this.#rateSecond = second;
 		}
@@ -391,13 +420,13 @@ export class RequestTrace {
 	}
 
 	#notify(): void {
-		for (const listener of this.#listeners) {
+		each(this.#listeners, listener => {
 			try {
 				listener();
 			} catch (error) {
 				logger.warn("Request trace listener threw", { error: String(error) });
 			}
-		}
+		});
 	}
 }
 
@@ -427,13 +456,13 @@ export class RequestMonitor {
 		const trace = RequestTrace.forModel(model);
 		this.#live = trace;
 		this.#last = trace;
-		for (const listener of this.#listeners) {
+		each(this.#listeners, listener => {
 			try {
 				listener(trace);
 			} catch (error) {
 				logger.warn("Request monitor listener threw", { error: String(error) });
 			}
-		}
+		});
 		return trace;
 	}
 
@@ -478,13 +507,13 @@ export class RequestMonitor {
 		this.#last = trace;
 		if (state.endedAt !== undefined) return;
 		this.#live = trace;
-		for (const listener of this.#listeners) {
+		each(this.#listeners, listener => {
 			try {
 				listener(trace);
 			} catch (error) {
 				logger.warn("Request monitor listener threw", { error: String(error) });
 			}
-		}
+		});
 	}
 
 	/**

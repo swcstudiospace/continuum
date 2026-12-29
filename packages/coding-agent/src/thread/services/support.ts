@@ -6,6 +6,7 @@
 import { logger } from "@oh-my-pi/pi-utils";
 import type { ThreadId } from "../identity";
 import { rpcSync } from "../rpc";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Fire-and-forget callback the other thread may implement asynchronously. */
 export type WireCallback<A extends unknown[]> = (...args: A) => void | Promise<void>;
@@ -86,12 +87,12 @@ export class PeerCleanups {
 		const cleanups = this.#byPeer.get(threadId);
 		if (!cleanups) return;
 		this.#byPeer.delete(threadId);
-		for (const stop of cleanups) {
+		each(cleanups, stop => {
 			try {
 				stop();
 			} catch (error) {
 				logger.warn("Thread service cleanup failed", { service: this.#name, threadId, error: String(error) });
 			}
-		}
+		});
 	}
 }

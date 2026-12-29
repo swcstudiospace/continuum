@@ -17,6 +17,7 @@ import { getRoleInfo, isKindRole } from "../config/model-roles";
 
 import type { InitialRetryFallbackState } from "./agent-session-types";
 import { cfgRetryFallbackChains, cfgRetryFallbackRevertPolicy, type RetrySettings } from "./settings";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Configured fallback chains keyed by role or model selector. */
 export type RetryFallbackChains = Record<string, string[]>;
@@ -198,9 +199,9 @@ export function expandDefaultRetryFallbackChains(
 	const chains: RetryFallbackChains = { ...configuredChains };
 	const defaultChain = chains.default;
 	if (!Array.isArray(defaultChain)) return chains;
-	for (const role of roleNames) {
+	each(roleNames, role => {
 		if (role !== "default" && !isKindRole(role) && chains[role] === undefined) chains[role] = defaultChain;
-	}
+	});
 	return chains;
 }
 
@@ -243,17 +244,17 @@ export function installRetryFallbackRole(
 ): void {
 	const modelRoles: Record<string, string> = {};
 	const existingRoles = settings.getModelRoles();
-	for (const key in existingRoles) {
+	each(forInKeys(existingRoles), key => {
 		const selector = existingRoles[key];
 		if (selector) modelRoles[key] = selector;
-	}
+	});
 	modelRoles[role] = primary;
 	cfgModelRoles.override(settings, modelRoles);
 	const fallbackChains: RetryFallbackChains = { [role]: chain };
 	const existingChains = cfgRetryFallbackChains.get(settings);
-	for (const key in existingChains) {
+	each(forInKeys(existingChains), key => {
 		if (key !== role) fallbackChains[key] = existingChains[key];
-	}
+	});
 	cfgRetryFallbackChains.override(settings, fallbackChains);
 }
 
@@ -266,13 +267,18 @@ function providerScopedPool(
 	patterns: readonly string[],
 ): Model[] | undefined {
 	const providers = new Set<string>();
-	for (const pattern of patterns) {
-		const parsed = parseRetryFallbackSelector(pattern, modelRegistry);
-		if (!parsed) return undefined;
-		providers.add(parsed.provider);
+	{
+		const walked = first(patterns, (pattern): Returned<Model[] | undefined> | undefined => {
+			const parsed = parseRetryFallbackSelector(pattern, modelRegistry);
+			if (!parsed) return returning(undefined);
+			providers.add(parsed.provider);
+		});
+		if (walked) return walked.value;
 	}
 	const pool: Model[] = [];
-	for (const provider of providers) pool.push(...modelRegistry.getProviderModels(provider));
+	each(providers, provider => {
+		pool.push(...modelRegistry.getProviderModels(provider));
+	});
 	return pool;
 }
 
@@ -302,7 +308,7 @@ export function validateRetryFallbackChains(
 		return;
 	}
 
-	for (const key in configuredChains) {
+	each(forInKeys(configuredChains), key => {
 		const chain = configuredChains[key];
 		const keyKind = isRetryFallbackModelKey(key) ? "model" : "role";
 		if (keyKind === "model") {
@@ -327,7 +333,7 @@ export function validateRetryFallbackChains(
 		}
 		if (!Array.isArray(chain)) {
 			report(`Fallback chain for ${keyKind} '${key}' must be an array of selector strings.`);
-			continue;
+			return;
 		}
 		// Compatibility is a catalog property, independent of credentials and enabled providers.
 		const kindRole = keyKind === "role" && isKindRole(key) ? getRoleInfo(key, settings) : undefined;
@@ -339,16 +345,16 @@ export function validateRetryFallbackChains(
 			pool !== undefined &&
 			kindRole !== undefined &&
 			resolveModelRoleValue(selectorStr, pool.filter(kindRole.accepts), { settings }).model !== undefined;
-		for (const selectorStr of chain) {
+		each(chain, selectorStr => {
 			if (typeof selectorStr !== "string") {
 				report(`Fallback chain for ${keyKind} '${key}' contains a non-string selector.`);
-				continue;
+				return;
 			}
 			if (kindRole) {
 				const patterns = resolveConfiguredModelPatterns(selectorStr, settings);
-				if (resolvesForKindRole(selectorStr, providerScopedPool(modelRegistry, patterns))) continue;
+				if (resolvesForKindRole(selectorStr, providerScopedPool(modelRegistry, patterns))) return;
 				kindRoleCatalog ??= modelRegistry.getAll("all");
-				if (resolvesForKindRole(selectorStr, kindRoleCatalog)) continue;
+				if (resolvesForKindRole(selectorStr, kindRoleCatalog)) return;
 
 				const pending =
 					patterns.length > 0 &&
@@ -359,7 +365,7 @@ export function validateRetryFallbackChains(
 				if (!pending) {
 					report(`Fallback chain for role '${key}' does not resolve to a compatible model: ${selectorStr}`);
 				}
-				continue;
+				return;
 			}
 			if (isRetryFallbackWildcardKey(selectorStr)) {
 				const { provider } = parseRetryFallbackWildcard(selectorStr, candidate =>
@@ -368,18 +374,18 @@ export function validateRetryFallbackChains(
 				if (!isKnownProvider(modelRegistry, provider)) {
 					report(`Fallback chain for ${keyKind} '${key}' references unknown provider: ${selectorStr}`);
 				}
-				continue;
+				return;
 			}
 			const parsed = parseRetryFallbackSelector(selectorStr, modelRegistry);
 			if (!parsed) {
 				report(`Invalid fallback selector format in ${keyKind} '${key}': ${selectorStr}`);
-				continue;
+				return;
 			}
 			if (!resolveRoutedModelSelector(modelRegistry, parsed.raw) && !isDiscoveryPending(parsed.provider)) {
 				report(`Fallback chain for ${keyKind} '${key}' references unknown model: ${selectorStr}`);
 			}
-		}
-	}
+		});
+	});
 }
 
 /** Returns the configured fallback-primary restoration policy. */
@@ -493,17 +499,20 @@ export function resolveRetryFallbackChainKey(
 	//    normalization never match.
 	let normalizedModelKey: string | undefined;
 	let baseModelKey: string | undefined;
-	for (const key in context.chains) {
-		if (!isRetryFallbackModelKey(key) || isRetryFallbackWildcardKey(key)) continue;
-		const kind = selectorMatchKind(
-			getRetryFallbackPrimarySelector(context, key),
-			parsedCurrent,
-			parsedPlainCurrent,
-			currentModel,
-		);
-		if (kind === "exact") return key;
-		if (kind === "normalized") normalizedModelKey ??= key;
-		if (kind === "base") baseModelKey ??= key;
+	{
+		const walked1 = first(forInKeys(context.chains), (key): Returned<string | undefined> | undefined => {
+			if (!isRetryFallbackModelKey(key) || isRetryFallbackWildcardKey(key)) return;
+			const kind = selectorMatchKind(
+				getRetryFallbackPrimarySelector(context, key),
+				parsedCurrent,
+				parsedPlainCurrent,
+				currentModel,
+			);
+			if (kind === "exact") return returning(key);
+			if (kind === "normalized") normalizedModelKey ??= key;
+			if (kind === "base") baseModelKey ??= key;
+		});
+		if (walked1) return walked1.value;
 	}
 	if (normalizedModelKey) return normalizedModelKey;
 	if (baseModelKey) return baseModelKey;
@@ -512,19 +521,19 @@ export function resolveRetryFallbackChainKey(
 	//    beats the plain `provider/*` key for ids under its prefix.
 	let wildcardMatch: string | undefined;
 	let wildcardPrefixLength = -1;
-	for (const key in context.chains) {
-		if (!isRetryFallbackWildcardKey(key) || !Array.isArray(context.chains[key])) continue;
+	each(forInKeys(context.chains), key => {
+		if (!isRetryFallbackWildcardKey(key) || !Array.isArray(context.chains[key])) return;
 		const { provider, idPrefix } = parseRetryFallbackWildcard(key, provider =>
 			context.modelLookup.hasProvider(provider),
 		);
-		if (provider !== parsedCurrent.provider) continue;
-		if (idPrefix !== undefined && !parsedCurrent.id.startsWith(`${idPrefix}/`)) continue;
+		if (provider !== parsedCurrent.provider) return;
+		if (idPrefix !== undefined && !parsedCurrent.id.startsWith(`${idPrefix}/`)) return;
 		const prefixLength = idPrefix?.length ?? 0;
 		if (prefixLength > wildcardPrefixLength) {
 			wildcardMatch = key;
 			wildcardPrefixLength = prefixLength;
 		}
-	}
+	});
 	if (wildcardMatch) return wildcardMatch;
 
 	// 3. The hinted role, then role keys matched by their assigned model.
@@ -540,21 +549,24 @@ export function resolveRetryFallbackChainKey(
 	if (roleHint && Array.isArray(context.chains[roleHint])) return roleHint;
 	let matchedRole: string | undefined;
 	let effortRole: string | undefined;
-	for (const key in context.chains) {
-		if (isRetryFallbackModelKey(key) || isKindRole(key)) continue;
-		const kind = selectorMatchKind(
-			getRetryFallbackPrimarySelector(context, key),
-			parsedCurrent,
-			parsedPlainCurrent,
-			currentModel,
-		);
-		if (kind === "none") continue;
-		if (kind === "effort") {
-			if (key === "default" || effortRole === undefined) effortRole = key;
-			continue;
-		}
-		if (key === "default") return "default";
-		matchedRole ??= key;
+	{
+		const walked2 = first(forInKeys(context.chains), (key): Returned<string | undefined> | undefined => {
+			if (isRetryFallbackModelKey(key) || isKindRole(key)) return;
+			const kind = selectorMatchKind(
+				getRetryFallbackPrimarySelector(context, key),
+				parsedCurrent,
+				parsedPlainCurrent,
+				currentModel,
+			);
+			if (kind === "none") return;
+			if (kind === "effort") {
+				if (key === "default" || effortRole === undefined) effortRole = key;
+				return;
+			}
+			if (key === "default") return returning("default");
+			matchedRole ??= key;
+		});
+		if (walked2) return walked2.value;
 	}
 	if (matchedRole) return matchedRole;
 	if (effortRole) return effortRole;
@@ -647,12 +659,12 @@ function getRetryFallbackEffectiveChain(
 			return [];
 		}
 	}
-	for (const selector of context.chains[chainKey] ?? []) {
+	each(context.chains[chainKey] ?? [], selector => {
 		const parsed = parseRetryFallbackChainEntry(context, selector, parsedCurrent);
-		if (!parsed || seen.has(identity(parsed))) continue;
+		if (!parsed || seen.has(identity(parsed))) return;
 		seen.add(identity(parsed));
 		chain.push(parsed);
-	}
+	});
 	return chain;
 }
 

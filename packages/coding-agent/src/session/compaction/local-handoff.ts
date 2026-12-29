@@ -6,6 +6,7 @@ import { operatorTitleText } from "../messages";
 import type { SessionEntry } from "../session-entries";
 import type { SessionManager } from "../session-manager";
 import { contentToText } from "../session-history-format";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Saves the local handoff of a branch as a session artifact without calling a model.
@@ -47,37 +48,60 @@ export function localHandoff(entries: readonly SessionEntry[], cwd: string): str
 	let delegatedTask: string | undefined;
 	let imagesToReattach = 0;
 	const start = entries.findLastIndex(e => e.type === "reset_boundary") + 1;
-	for (let i = start; i < entries.length; i++) {
-		const entry = entries[i];
-		if (entry.type === "session_init") delegatedTask = entry.task;
-		if (entry.type !== "message" || isExcludedFromContext(entry.message)) continue;
-		const message = entry.message;
-		if (message.role === "user" || message.role === "custom") {
-			const text =
-				message.role === "user" && message.attribution === undefined
-					? contentToText(message.content)
-					: operatorTitleText(message);
-			if (text) requests.push(text);
-			if (message.role === "user" && message.attribution !== "agent" && Array.isArray(message.content)) {
-				for (const part of message.content) if (part.type === "image") imagesToReattach++;
+	{
+		let cursor = start;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < entries.length)) return BREAK;
+			const entry = entries[i];
+			if (entry.type === "session_init") delegatedTask = entry.task;
+			if (entry.type !== "message" || isExcludedFromContext(entry.message)) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
 			}
-		} else if (message.role === "assistant") {
-			assistantMessages.push(message);
-			for (const block of message.content) if (block.type === "toolCall") tally(block.name).calls++;
-		} else if (message.role === "toolResult") {
-			toolResults.set(message.toolCallId, message);
-			const count = tally(message.toolName);
-			if (isSyntheticToolResultMessage(message)) {
-				if (message.details?.executed === false) count.notExecuted++;
-				else count.unknown++;
-			} else if (message.isError) count.errors++;
-			else count.ok++;
-		}
+			const message = entry.message;
+			if (message.role === "user" || message.role === "custom") {
+				const text =
+					message.role === "user" && message.attribution === undefined
+						? contentToText(message.content)
+						: operatorTitleText(message);
+				if (text) requests.push(text);
+				if (message.role === "user" && message.attribution !== "agent" && Array.isArray(message.content)) {
+					each(message.content, part => {
+						if (part.type === "image") imagesToReattach++;
+					});
+				}
+			} else if (message.role === "assistant") {
+				assistantMessages.push(message);
+				each(message.content, block => {
+					if (block.type === "toolCall") tally(block.name).calls++;
+				});
+			} else if (message.role === "toolResult") {
+				toolResults.set(message.toolCallId, message);
+				const count = tally(message.toolName);
+				if (isSyntheticToolResultMessage(message)) {
+					if (message.details?.executed === false) count.notExecuted++;
+					else count.unknown++;
+				} else if (message.isError) count.errors++;
+				else count.ok++;
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (delegatedTask && !requests.includes(delegatedTask)) requests.unshift(delegatedTask);
 	if (!requests.length && !imagesToReattach) return undefined;
 	const files = createFileOps();
-	for (const message of assistantMessages) extractFileOpsFromMessage(message, files, toolResults);
+	each(assistantMessages, message => {
+		extractFileOpsFromMessage(message, files, toolResults);
+	});
 	const { readFiles, modifiedFiles } = computeFileLists(files);
 	return JSON.stringify(
 		{

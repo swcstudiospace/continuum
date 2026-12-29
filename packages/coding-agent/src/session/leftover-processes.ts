@@ -10,6 +10,7 @@ import leftoverProcessesPrompt from "../prompts/system/leftover-processes.md" wi
 import type { ToolSession } from "../tools";
 import { canManageServices } from "../o2ctl/services";
 import type { SessionManager } from "./session-manager";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a service listing may hold up a yield or a dispose. */
 const SERVICE_LIST_TIMEOUT_MS = 5_000;
@@ -57,11 +58,15 @@ export class LeftoverProcessTracker {
 			proc => proc.startedAt <= settledBefore && !this.#reported.has(`${proc.pid}:${proc.startedAt}`),
 		);
 		if (fresh.length === 0) return false;
-		for (const proc of fresh) this.#reported.add(`${proc.pid}:${proc.startedAt}`);
+		each(fresh, proc => {
+			this.#reported.add(`${proc.pid}:${proc.startedAt}`);
+		});
 		const jobIds = new Map<number, string>();
-		for (const job of this.#host.asyncJobManager()?.getAllJobs() ?? []) {
-			for (const pid of job.process?.pids() ?? []) jobIds.set(pid, job.id);
-		}
+		each(this.#host.asyncJobManager()?.getAllJobs() ?? [], job => {
+			each(job.process?.pids() ?? [], pid => {
+				jobIds.set(pid, job.id);
+			});
+		});
 		const now = Date.now();
 		const text = prompt.render(leftoverProcessesPrompt, {
 			count: fresh.length,

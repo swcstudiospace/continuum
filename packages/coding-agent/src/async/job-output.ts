@@ -2,6 +2,14 @@ import type { PipeStreamInfo, PipeStreams, Shell } from "@oh-my-pi/pi-natives";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { replaceTabs } from "../utils/text-width";
 import type { AsyncJob } from "./job-manager";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type JobOutputKind = "output" | "pipe" | "file";
 
@@ -92,11 +100,14 @@ export function primaryOutputSource(
 	after: (streamId: number) => number,
 ): JobOutputSource | undefined {
 	let best: JobOutputSource | undefined;
-	for (const source of sources) {
-		if (source.kind === "pipe" || source.binary) continue;
-		if (source.lines <= after(source.id) || source.firstKeptLine > source.lines) continue;
-		if (source.id === 0) return source;
-		if (!best || source.id < best.id) best = source;
+	{
+		const walked = firstKernel(sources, (source): Returned<JobOutputSource | undefined> | undefined => {
+			if (source.kind === "pipe" || source.binary) return;
+			if (source.lines <= after(source.id) || source.firstKeptLine > source.lines) return;
+			if (source.id === 0) return returning(source);
+			if (!best || source.id < best.id) best = source;
+		});
+		if (walked) return walked.value;
 	}
 	return best;
 }
@@ -136,7 +147,16 @@ export class LineJournal {
 		const previousBytes = this.#bytes;
 		const previousLines = this.#lines;
 		this.#bytes += size;
-		for (let i = chunk.indexOf("\n"); i >= 0; i = chunk.indexOf("\n", i + 1)) this.#lines++;
+		{
+			let i = chunk.indexOf("\n");
+			const spin = (budget: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				this.#lines++;
+				i = chunk.indexOf("\n", i + 1);
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		// Encode only the retained suffix (plus one byte of preceding context).
 		const data = Buffer.from(chunk.length > RETAINED_BYTES + 1 ? chunk.slice(-RETAINED_BYTES - 1) : chunk);
 		if (size >= RETAINED_BYTES) {
@@ -161,7 +181,19 @@ export class LineJournal {
 		const drop = this.#length + size - capacity;
 		if (drop > 0) {
 			this.#cutHead = this.#byte(drop - 1) !== 10;
-			for (let i = 0; i < drop; i++) if (this.#byte(i) === 10) this.#retainedLF--;
+			{
+				let cursor = 0;
+				const spin2 = (i: number, budget2: number): Break | undefined => {
+					if (!(i < drop)) return BREAK;
+					if (this.#byte(i) === 10) this.#retainedLF--;
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor, 64));
+			}
 			this.#head = (this.#head + drop) % this.#ring.length;
 			this.#length -= drop;
 		}
@@ -174,7 +206,16 @@ export class LineJournal {
 
 	#countLF(bytes: Buffer): number {
 		let lines = 0;
-		for (let i = bytes.indexOf(10); i >= 0; i = bytes.indexOf(10, i + 1)) lines++;
+		{
+			let i = bytes.indexOf(10);
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				lines++;
+				i = bytes.indexOf(10, i + 1);
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
+		}
 		return lines;
 	}
 	#byte(offset: number): number {
@@ -217,27 +258,55 @@ export class LineJournal {
 		// In the common tail read, seek from the end rather than scanning a MiB of old progress on every wait.
 		if (from > firstKeptLine && this.#lines + 1 - from < from - firstKeptLine) {
 			let next = this.#lines + 1;
-			for (let i = this.#length - 1; i >= 0; i--) {
-				if (this.#byte(i) !== 10 || next-- !== from) continue;
-				start = i + 1;
-				number = from;
-				break;
+			{
+				let cursor2 = this.#length - 1;
+				const spin4 = (i: number, budget4: number): Break | undefined => {
+					if (!(i >= 0)) return BREAK;
+					if (this.#byte(i) !== 10 || next-- !== from) {
+						if (budget4 === 0) {
+							cursor2 = i - 1;
+							return;
+						}
+						return spin4(i - 1, budget4 - 1);
+					}
+					start = i + 1;
+					number = from;
+					return BREAK;
+				};
+				unfold(() => spin4(cursor2, 64));
 			}
 		}
-		for (let end = start; end <= this.#length; end++) {
-			if (end !== this.#length && this.#byte(end) !== 10) continue;
-			if (number >= from) {
-				const at = (this.#head + start) % this.#ring.length;
-				const len = end - start;
-				const first = this.#ring.subarray(at, at + len);
-				const text =
-					first.length === len
-						? first.toString()
-						: Buffer.concat([first, this.#ring.subarray(0, len - first.length)]).toString();
-				lines.push(normalize(text, sanitize));
-			}
-			if (++number > total || lines.length === request.max) break;
-			start = end + 1;
+		{
+			let cursor3 = start;
+			const spin5 = (end: number, budget5: number): Break | undefined => {
+				if (!(end <= this.#length)) return BREAK;
+				if (end !== this.#length && this.#byte(end) !== 10) {
+					if (budget5 === 0) {
+						cursor3 = end + 1;
+						return;
+					}
+					return spin5(end + 1, budget5 - 1);
+				}
+				if (number >= from) {
+					const at = (this.#head + start) % this.#ring.length;
+					const len = end - start;
+					const first = this.#ring.subarray(at, at + len);
+					const text =
+						first.length === len
+							? first.toString()
+							: Buffer.concat([first, this.#ring.subarray(0, len - first.length)]).toString();
+					lines.push(normalize(text, sanitize));
+				}
+				if (++number > total || lines.length === request.max) return BREAK;
+				start = end + 1;
+
+				if (budget5 === 0) {
+					cursor3 = end + 1;
+					return;
+				}
+				return spin5(end + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor3, 64));
 		}
 		return page;
 	}

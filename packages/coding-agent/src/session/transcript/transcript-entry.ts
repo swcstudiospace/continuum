@@ -12,6 +12,7 @@ import {
 	normalizeCustomMessagePayload,
 } from "./messages";
 import { titleTextFromSkillPrompt } from "./skill-title-input";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Persisted message fields consumed by transcript rendering. */
 export interface SessionMessageEntryLike {
@@ -119,11 +120,39 @@ function opensTurn(entry: TranscriptEntryLike): boolean {
 export function recentTranscriptEntries<T extends TranscriptEntryLike>(entries: readonly T[]): readonly T[] {
 	if (entries.length <= RECENT_ENTRIES) return entries;
 	const cut = entries.length - RECENT_ENTRIES;
-	for (let index = cut; index < entries.length; index++) {
-		if (opensTurn(entries[index]!)) return entries.slice(index);
+	{
+		let cursor = cut;
+		const spin = (index: number, budget: number): Returned<readonly T[]> | Break | undefined => {
+			if (!(index < entries.length)) return BREAK;
+			if (opensTurn(entries[index]!)) return returning(entries.slice(index));
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
-	for (let index = cut - 1; index > 0; index--) {
-		if (opensTurn(entries[index]!)) return entries.slice(index);
+	{
+		let cursor2 = cut - 1;
+		const spin2 = (index: number, budget2: number): Returned<readonly T[]> | Break | undefined => {
+			if (!(index > 0)) return BREAK;
+			if (opensTurn(entries[index]!)) return returning(entries.slice(index));
+
+			if (budget2 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin2(index - 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return entries;
 }
@@ -162,11 +191,11 @@ export function textContent(content: string | ReadonlyArray<{ type: string; text
 	if (typeof content === "string") return content;
 	let text = "";
 	let boundary = "";
-	for (const block of content) {
-		if (block.type !== "text") continue;
+	each(content, block => {
+		if (block.type !== "text") return;
 		text += boundary + (block.text ?? "");
 		boundary = separator;
-	}
+	});
 	return text;
 }
 

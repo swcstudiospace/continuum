@@ -4,6 +4,7 @@ import { Effort } from "@oh-my-pi/pi-catalog/effort";
 import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
 import { logger, prompt } from "@oh-my-pi/pi-utils";
 import persistentTemplate from "../prompts/system/persistent-thinking.md" with { type: "text" };
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // Codex's bundled Persistent budget. Only the model-visible deadline renews.
 const DEFAULT_BUDGET = { budgetSeconds: 86_400, refreshIntervalSeconds: 43_200 };
@@ -54,7 +55,14 @@ export class PersistentThinking {
 
 		const messages = context.messages;
 		let after = messages.length;
-		while (after && isPerCallContextMessage(messages[after - 1])) after--;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(after && isPerCallContextMessage(messages[after - 1]))) return BREAK;
+				after--;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		const anchor = messages[after - 1];
 		if (!anchor) return context;
 		// Controls before a rewrite (a branch switch, a cut fork) still describe the bytes those turns sent.
@@ -146,28 +154,43 @@ export class PersistentThinking {
 				timestamp: messages[historyEnd]!.timestamp,
 			});
 		}
-		for (let index = historyEnd; index < messages.length; index++) projected.push(messages[index]!);
+		{
+			let cursor = historyEnd;
+			const spin2 = (index: number, budget2: number): Break | undefined => {
+				if (!(index < messages.length)) return BREAK;
+				projected.push(messages[index]!);
+				if (budget2 === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
+		}
 		return { ...context, messages: projected };
 	}
 
 	#replayCount(messages: Message[], lastAnchor: number, model: Model): number {
 		if (!this.#controls.length || !getSupportedEfforts(model).includes(Effort.Persistent)) return 0;
 		let count = 0;
-		for (const control of this.#controls) {
-			if (control.after > lastAnchor) break;
-			if (!matchesAnchor(control, messages)) {
-				// A rewritten history (a branch switch before the next main turn) still carries the
-				// controls before it, as the main turn's own validation keeps them.
-				const found = messages[control.after - 1];
-				logger.debug("Persistent controls replayed only up to where history diverged from the main turns", {
-					index: control.after - 1,
-					expected: { role: control.role, timestamp: control.timestamp },
-					found: found && { role: found.role, timestamp: found.timestamp },
-					replayed: count,
-				});
-				return count;
-			}
-			count++;
+		{
+			const walked = first(this.#controls, (control): Returned<number> | Break | undefined => {
+				if (control.after > lastAnchor) return BREAK;
+				if (!matchesAnchor(control, messages)) {
+					// A rewritten history (a branch switch before the next main turn) still carries the
+					// controls before it, as the main turn's own validation keeps them.
+					const found = messages[control.after - 1];
+					logger.debug("Persistent controls replayed only up to where history diverged from the main turns", {
+						index: control.after - 1,
+						expected: { role: control.role, timestamp: control.timestamp },
+						found: found && { role: found.role, timestamp: found.timestamp },
+						replayed: count,
+					});
+					return returning(count);
+				}
+				count++;
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		return count;
 	}
@@ -175,12 +198,37 @@ export class PersistentThinking {
 	#project(messages: Message[], end: number, count: number): Message[] {
 		const projected: Message[] = [];
 		let index = 0;
-		for (let i = 0; i < count; i++) {
-			const control = this.#controls[i]!;
-			while (index < control.after) projected.push(messages[index++]!);
-			projected.push(control.message);
+		{
+			let cursor2 = 0;
+			const spin4 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < count)) return BREAK;
+				const control = this.#controls[i]!;
+				{
+					const spin3 = (budget4: number): Break | undefined => {
+						if (!(index < control.after)) return BREAK;
+						projected.push(messages[index++]!);
+						return budget4 === 0 ? undefined : spin3(budget4 - 1);
+					};
+					unfold(() => spin3(64));
+				}
+				projected.push(control.message);
+
+				if (budget3 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget3 - 1);
+			};
+			unfold(() => spin4(cursor2, 64));
 		}
-		while (index < end) projected.push(messages[index++]!);
+		{
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(index < end)) return BREAK;
+				projected.push(messages[index++]!);
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
+		}
 		return projected;
 	}
 }

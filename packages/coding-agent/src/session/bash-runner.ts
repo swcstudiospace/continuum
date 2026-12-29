@@ -17,6 +17,7 @@ import type { BashExecutionMessage } from "./messages";
 import type { SessionManager } from "./session-manager";
 
 import { cfgToolsMaxTimeout } from "../tools/settings";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Destination that owns a bash result after a session or branch transition. */
 export type BashAppendDestination =
@@ -157,7 +158,9 @@ export class BashRunner {
 				});
 			} finally {
 				this.#abortControllers.delete(abortController);
-				for (const spill of spills) this.#openSpills.delete(spill);
+				each(spills, spill => {
+					this.#openSpills.delete(spill);
+				});
 			}
 			if (result.cancelled) this.#cancelledSessionIds.add(target.sessionId);
 			targetTransferred = true;
@@ -192,7 +195,9 @@ export class BashRunner {
 
 	/** Cancels every running bash command. */
 	abort(): void {
-		for (const abortController of this.#abortControllers) abortController.abort();
+		each(this.#abortControllers, abortController => {
+			abortController.abort();
+		});
 	}
 
 	/** Waits for every cancelled command's native TERM→KILL cleanup, whichever session it started under. */
@@ -215,7 +220,9 @@ export class BashRunner {
 		if (this.#pendingMessages.length === 0) return;
 		const pending = this.#pendingMessages;
 		this.#pendingMessages = [];
-		for (const { target, message } of pending) await this.#appendOwnedMessage(target, message);
+		await eachAsync(pending, async ({ target, message }) => {
+			await this.#appendOwnedMessage(target, message);
+		});
 	}
 
 	/** Runs a leaf rewrite while retaining in-flight bash on its originating branch. */
@@ -333,7 +340,10 @@ export class BashRunner {
 
 	/** Starts `write` once no pause holds artifact writes, and lets a later pause wait for it. */
 	async #admitArtifactWrite<T>(write: () => Promise<T>): Promise<T> {
-		while (this.#spillPauses.size) await Promise.all(this.#spillPauses);
+		if (this.#spillPauses.size) {
+			await Promise.all(this.#spillPauses);
+			return this.#admitArtifactWrite(write);
+		}
 		const pending = write();
 		const settle = () => this.#artifactWrites.delete(pending);
 		this.#artifactWrites.add(pending);

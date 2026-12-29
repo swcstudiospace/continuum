@@ -5,6 +5,7 @@ import { getAgentDir, isEnoent, logger } from "@oh-my-pi/pi-utils";
 import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
 import { replaceFileAtomically } from "../utils/atomic-file";
 import type { SessionInfo } from "./session-listing";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const PINS_FILENAME = "session-pins.json";
 
@@ -94,6 +95,8 @@ export function sortPinnedFirst(sessions: SessionInfo[], pinnedIds: ReadonlySet<
 	if (pinnedIds.size === 0) return sessions;
 	const top: SessionInfo[] = [];
 	const rest: SessionInfo[] = [];
-	for (const session of sessions) (pinnedIds.has(session.id) ? top : rest).push(session);
+	each(sessions, session => {
+		(pinnedIds.has(session.id) ? top : rest).push(session);
+	});
 	return top.length > 0 ? [...top, ...rest] : sessions;
 }

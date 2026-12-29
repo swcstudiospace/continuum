@@ -11,6 +11,7 @@ import { type AsyncJobManagerApi, holdsOwnerRun } from "../async/job-manager";
 import type { AgentRegistryApi } from "../registry/agent-registry";
 import { RemoteAgentRegistry } from "../thread/services/agents-remote";
 import { RemoteAsyncJobManager } from "../thread/services/async-jobs-remote";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Main-derived wake inputs of one agent; plain data so it crosses the worker link as is. */
 export interface OwnerWake {
@@ -52,29 +53,31 @@ export function computeOwnerWake(
 	let tangents: Set<string> | undefined;
 	if (manager) {
 		const ownerFilter = agentId ? { ownerId: agentId } : undefined;
-		for (const job of manager.getRunningJobs(ownerFilter)) {
+		each(manager.getRunningJobs(ownerFilter), job => {
 			if (job.request !== undefined && job.agentId !== undefined) (tangents ??= new Set()).add(job.agentId);
 			if (holdsOwnerRun(job) && !manager.isDeliverySuppressed(job.id)) jobs.add(job.id);
-		}
-		for (const jobId of manager.getDeliveryState(ownerFilter, true).pendingJobIds) jobs.add(jobId);
+		});
+		each(manager.getDeliveryState(ownerFilter, true).pendingJobIds, jobId => {
+			jobs.add(jobId);
+		});
 	}
 	const agents: string[] = [];
 	if (registry && agentId) {
-		for (const ref of registry.list()) {
-			if (ref.parentId !== agentId || ref.kind !== "sub" || !registry.isRunning(ref)) continue;
-			if (tangents?.has(ref.id) || registry.awaits.blocksOn(ref.id, agentId, 0)) continue;
+		each(registry.list(), ref => {
+			if (ref.parentId !== agentId || ref.kind !== "sub" || !registry.isRunning(ref)) return;
+			if (tangents?.has(ref.id) || registry.awaits.blocksOn(ref.id, agentId, 0)) return;
 			agents.push(ref.id);
-		}
+		});
 	}
 	if (jobs.size === 0 && agents.length === 0) return NO_WAKE;
 	let jobsWake = false;
-	for (const id of jobs) {
+	first(jobs, id => {
 		const jobAgent = manager?.getJob(id)?.agentId;
 		if (!jobAgent || !registry || !agentId || !registry.awaits.blocksOn(jobAgent, agentId, 0)) {
 			jobsWake = true;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	return { jobs: [...jobs], jobsWake, agents };
 }
 

@@ -31,6 +31,7 @@ import compactFollowupProbe from "../../prompts/spotlight/compact-followup-probe
 import compactStateProbe from "../../prompts/spotlight/compact-state-probe.md" with { type: "text" };
 import { SpotlightError, type SpotlightReply, type SpotlightRequest } from "../../spotlight/client";
 import type { SpotlightThinking } from "../../spotlight/types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Default target token budget for Spotlight contextual compaction. */
 export const DEFAULT_SPOTLIGHT_COMPACT_TARGET_TOKENS = 64_000;
@@ -110,9 +111,9 @@ function extractEntryPlainText(entry: SessionEntry): string {
 		if (typeof content === "string") return content;
 		if (!Array.isArray(content)) return "";
 		const parts: string[] = [];
-		for (const block of content) {
+		each(content, (block: (typeof content)[number]) => {
 			if (block.type === "text" && block.text) parts.push(block.text);
-		}
+		});
 		return parts.join("\n");
 	}
 	if (entry.type === "custom_message") {
@@ -144,17 +145,40 @@ export function extractSpotlightSessionContext(
 	let latestUser = "";
 	let latestAssistant = "";
 
-	for (let i = Math.max(0, boundaryIndex); i < entries.length; i++) {
-		const entry = entries[i];
-		if (entry.type !== "message") continue;
-		const text = extractEntryPlainText(entry).trim();
-		if (!text) continue;
-		if (entry.message.role === "user") {
-			if (!firstUser) firstUser = text;
-			latestUser = text;
-		} else if (entry.message.role === "assistant") {
-			latestAssistant = text;
-		}
+	{
+		let cursor = Math.max(0, boundaryIndex);
+		const spin = (i: number, budget2: number): Break | undefined => {
+			if (!(i < entries.length)) return BREAK;
+			const entry = entries[i];
+			if (entry.type !== "message") {
+				if (budget2 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget2 - 1);
+			}
+			const text = extractEntryPlainText(entry).trim();
+			if (!text) {
+				if (budget2 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget2 - 1);
+			}
+			if (entry.message.role === "user") {
+				if (!firstUser) firstUser = text;
+				latestUser = text;
+			} else if (entry.message.role === "assistant") {
+				latestAssistant = text;
+			}
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	const rawIntent = query?.trim() ? query.trim() : latestUser;
@@ -195,19 +219,41 @@ export function buildRegionBrief(region: ShakeRegion, maxChars: number): string 
 
 	let head = "";
 	let headUsedLines = 0;
-	for (let i = 0; i < lines.length && head.length < headBudget; i++) {
-		const sep = head ? " | " : "";
-		const next = `${head}${sep}${lines[i]}`;
-		head = next.length <= headBudget ? next : `${next.slice(0, Math.max(1, headBudget - 1))}…`;
-		headUsedLines = i + 1;
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < lines.length && head.length < headBudget)) return BREAK;
+			const sep = head ? " | " : "";
+			const next = `${head}${sep}${lines[i]}`;
+			head = next.length <= headBudget ? next : `${next.slice(0, Math.max(1, headBudget - 1))}…`;
+			headUsedLines = i + 1;
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget3 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 
 	let signal = "";
 	if (signalBudget >= 24 && headUsedLines < lines.length - 1) {
-		for (let i = headUsedLines; i < lines.length - 1; i++) {
-			if (!HIGH_SIGNAL_LINE.test(lines[i])) continue;
-			signal = lines[i].length <= signalBudget ? lines[i] : `${lines[i].slice(0, signalBudget - 1)}…`;
-			break;
+		{
+			let cursor3 = headUsedLines;
+			const spin3 = (i: number, budget4: number): Break | undefined => {
+				if (!(i < lines.length - 1)) return BREAK;
+				if (!HIGH_SIGNAL_LINE.test(lines[i])) {
+					if (budget4 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget4 - 1);
+				}
+				signal = lines[i].length <= signalBudget ? lines[i] : `${lines[i].slice(0, signalBudget - 1)}…`;
+				return BREAK;
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 	}
 
@@ -247,20 +293,43 @@ export function buildTurnBrief(
 	const errorSignals: string[] = [];
 
 	let curTurn = 0;
-	for (let i = 0; i < entries.length; i++) {
-		const entry = entries[i];
-		if (entry.type === "message" && entry.message.role === "user") curTurn++;
-		if (i < boundaryIndex || curTurn !== turnIndex) continue;
-		if (entry.type !== "message") continue;
-		const text = collapseWhitespace(extractEntryPlainText(entry));
-		if (entry.message.role === "user" && text) {
-			userText = userText ? `${userText} ${text}` : text;
-		} else if (entry.message.role === "assistant" && text) {
-			assistantParts.push(text);
-		}
+	{
+		let cursor4 = 0;
+		const spin4 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < entries.length)) return BREAK;
+			const entry = entries[i];
+			if (entry.type === "message" && entry.message.role === "user") curTurn++;
+			if (i < boundaryIndex || curTurn !== turnIndex) {
+				if (budget5 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget5 - 1);
+			}
+			if (entry.type !== "message") {
+				if (budget5 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget5 - 1);
+			}
+			const text = collapseWhitespace(extractEntryPlainText(entry));
+			if (entry.message.role === "user" && text) {
+				userText = userText ? `${userText} ${text}` : text;
+			} else if (entry.message.role === "assistant" && text) {
+				assistantParts.push(text);
+			}
+
+			if (budget5 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget5 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 
-	for (const region of turnRegions) {
+	each(turnRegions, region => {
 		if (region.kind === "toolResult" || region.kind === "toolExchange") {
 			const tag = `${region.toolName}${region.toolArgsSummary ? `(${region.toolArgsSummary.slice(0, 60)})` : ""}${region.isError ? "!" : ""}`;
 			if (!seenTargets.has(tag)) {
@@ -272,7 +341,7 @@ export function buildTurnBrief(
 				if (firstLine) errorSignals.push(firstLine.slice(0, 140));
 			}
 		}
-	}
+	});
 
 	const userBudget = Math.floor(budget * 0.25);
 	const asstBudget = Math.floor(budget * 0.45);
@@ -305,10 +374,21 @@ function fuseQuestionScores(reply: SpotlightReply, count: number, hasFollowupPro
 	const followup = hasFollowupProbe ? reply.scores.followup : undefined;
 	const state = reply.scores.state;
 	const fused: number[] = [];
-	for (let i = 0; i < count; i++) {
-		const f = followup?.[i] ?? 0;
-		const s = state?.[i] ?? 0;
-		fused.push(hasFollowupProbe ? Math.max(f, STATE_PROBE_WEIGHT * s) : s);
+	{
+		let cursor5 = 0;
+		const spin5 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < count)) return BREAK;
+			const f = followup?.[i] ?? 0;
+			const s = state?.[i] ?? 0;
+			fused.push(hasFollowupProbe ? Math.max(f, STATE_PROBE_WEIGHT * s) : s);
+
+			if (budget6 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget6 - 1);
+		};
+		unfold(() => spin5(cursor5, 64));
 	}
 	return fused;
 }
@@ -341,26 +421,43 @@ export async function rankShakeRegionsWithSpotlight(
 	};
 
 	const toolResultCallIds = new Set<string>();
-	for (const region of regions) {
+	each(regions, region => {
 		if (region.kind === "toolResult") toolResultCallIds.add(region.toolCallId);
-	}
+	});
 	const primaryIndices: number[] = [];
 	const seenExchangeCallIds = new Set<string>();
-	for (let i = 0; i < regions.length; i++) {
-		const region = regions[i];
-		if (region.kind === "toolExchange") {
-			if (toolResultCallIds.has(region.toolCallId) || seenExchangeCallIds.has(region.toolCallId)) continue;
-			seenExchangeCallIds.add(region.toolCallId);
-		}
-		primaryIndices.push(i);
+	{
+		let cursor6 = 0;
+		const spin6 = (i: number, budget7: number): Break | undefined => {
+			if (!(i < regions.length)) return BREAK;
+			const region = regions[i];
+			if (region.kind === "toolExchange") {
+				if (toolResultCallIds.has(region.toolCallId) || seenExchangeCallIds.has(region.toolCallId)) {
+					if (budget7 === 0) {
+						cursor6 = i + 1;
+						return;
+					}
+					return spin6(i + 1, budget7 - 1);
+				}
+				seenExchangeCallIds.add(region.toolCallId);
+			}
+			primaryIndices.push(i);
+
+			if (budget7 === 0) {
+				cursor6 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget7 - 1);
+		};
+		unfold(() => spin6(cursor6, 64));
 	}
 
 	const regionsByTurn = new Map<number, ShakeRegion[]>();
-	for (const region of regions) {
+	each(regions, region => {
 		const list = regionsByTurn.get(region.turnIndex);
 		if (list) list.push(region);
 		else regionsByTurn.set(region.turnIndex, [region]);
-	}
+	});
 	const turnIds = [...regionsByTurn.keys()].sort((a, b) => a - b);
 	const granularity = options.granularity ?? "auto";
 	const useTurnGranularity =
@@ -436,81 +533,179 @@ export async function rankShakeRegionsWithSpotlight(
 	if (itemScores.length >= 4) {
 		const order = itemScores.map((s, idx) => ({ s, idx })).sort((a, b) => a.s - b.s);
 		const denom = Math.max(1, order.length - 1);
-		for (let i = 0; i < order.length;) {
-			let j = i + 1;
-			while (j < order.length && Math.abs(order[j].s - order[i].s) <= 1e-9) j++;
-			const pct = (i + j - 1) / (2 * denom);
-			for (let k = i; k < j; k++) {
-				const { s, idx } = order[k];
-				normalizedItems[idx] = Math.min(1, Math.max(0, 0.65 * pct + 0.35 * s));
-			}
-			i = j;
+		{
+			let i = 0;
+			const spin9 = (budget8: number): Break | undefined => {
+				if (!(i < order.length)) return BREAK;
+				let j = i + 1;
+				{
+					const spin7 = (budget9: number): Break | undefined => {
+						if (!(j < order.length && Math.abs(order[j].s - order[i].s) <= 1e-9)) return BREAK;
+						j++;
+						return budget9 === 0 ? undefined : spin7(budget9 - 1);
+					};
+					unfold(() => spin7(64));
+				}
+				const pct = (i + j - 1) / (2 * denom);
+				{
+					let cursor7 = i;
+					const spin8 = (k: number, budget10: number): Break | undefined => {
+						if (!(k < j)) return BREAK;
+						const { s, idx } = order[k];
+						normalizedItems[idx] = Math.min(1, Math.max(0, 0.65 * pct + 0.35 * s));
+
+						if (budget10 === 0) {
+							cursor7 = k + 1;
+							return;
+						}
+						return spin8(k + 1, budget10 - 1);
+					};
+					unfold(() => spin8(cursor7, 64));
+				}
+				i = j;
+
+				return budget8 === 0 ? undefined : spin9(budget8 - 1);
+			};
+			unfold(() => spin9(64));
 		}
 	}
 
 	const rawScores = Array.from({ length: regions.length }, () => 0);
 	if (useTurnGranularity) {
 		const turnScoreMap = new Map<number, number>();
-		for (let t = 0; t < turnIds.length; t++) turnScoreMap.set(turnIds[t], normalizedItems[t]);
+		{
+			let cursor8 = 0;
+			const spin10 = (t: number, budget11: number): Break | undefined => {
+				if (!(t < turnIds.length)) return BREAK;
+				turnScoreMap.set(turnIds[t], normalizedItems[t]);
+				if (budget11 === 0) {
+					cursor8 = t + 1;
+					return;
+				}
+				return spin10(t + 1, budget11 - 1);
+			};
+			unfold(() => spin10(cursor8, 64));
+		}
 		const algScores = scoreShakeRegionsAlgorithmically(regions, entries.length);
-		for (let i = 0; i < regions.length; i++) {
-			const region = regions[i];
-			const turnScore = turnScoreMap.get(region.turnIndex) ?? 0;
-			const localQuality = algScores.get(shakeRegionKey(region)) ?? 0.5;
-			rawScores[i] = Math.min(1, Math.max(0, 0.85 * turnScore + 0.15 * localQuality));
+		{
+			let i = 0;
+			const spin11 = (budget12: number): Break | undefined => {
+				if (!(i < regions.length)) return BREAK;
+				const region = regions[i];
+				const turnScore = turnScoreMap.get(region.turnIndex) ?? 0;
+				const localQuality = algScores.get(shakeRegionKey(region)) ?? 0.5;
+				rawScores[i] = Math.min(1, Math.max(0, 0.85 * turnScore + 0.15 * localQuality));
+
+				i++;
+				return budget12 === 0 ? undefined : spin11(budget12 - 1);
+			};
+			unfold(() => spin11(64));
 		}
 	} else {
 		const scoreByToolCallId = new Map<string, number>();
-		for (let p = 0; p < primaryIndices.length; p++) {
-			const idx = primaryIndices[p];
-			const region = regions[idx];
-			rawScores[idx] = normalizedItems[p];
-			if (region.kind === "toolResult" || region.kind === "toolExchange") {
-				const prev = scoreByToolCallId.get(region.toolCallId) ?? 0;
-				if (normalizedItems[p] > prev) scoreByToolCallId.set(region.toolCallId, normalizedItems[p]);
-			}
+		{
+			let cursor9 = 0;
+			const spin12 = (p: number, budget13: number): Break | undefined => {
+				if (!(p < primaryIndices.length)) return BREAK;
+				const idx = primaryIndices[p];
+				const region = regions[idx];
+				rawScores[idx] = normalizedItems[p];
+				if (region.kind === "toolResult" || region.kind === "toolExchange") {
+					const prev = scoreByToolCallId.get(region.toolCallId) ?? 0;
+					if (normalizedItems[p] > prev) scoreByToolCallId.set(region.toolCallId, normalizedItems[p]);
+				}
+
+				if (budget13 === 0) {
+					cursor9 = p + 1;
+					return;
+				}
+				return spin12(p + 1, budget13 - 1);
+			};
+			unfold(() => spin12(cursor9, 64));
 		}
-		for (let i = 0; i < regions.length; i++) {
-			const region = regions[i];
-			if (region.kind === "toolExchange") {
-				const paired = scoreByToolCallId.get(region.toolCallId);
-				if (paired !== undefined) rawScores[i] = paired;
-			}
+		{
+			let i = 0;
+			const spin13 = (budget14: number): Break | undefined => {
+				if (!(i < regions.length)) return BREAK;
+				const region = regions[i];
+				if (region.kind === "toolExchange") {
+					const paired = scoreByToolCallId.get(region.toolCallId);
+					if (paired !== undefined) rawScores[i] = paired;
+				}
+
+				i++;
+				return budget14 === 0 ? undefined : spin13(budget14 - 1);
+			};
+			unfold(() => spin13(64));
 		}
 	}
 
 	const turnMax = new Map<number, number>();
-	for (let i = 0; i < regions.length; i++) {
-		const region = regions[i];
-		if (
-			(region.kind === "toolResult" || region.kind === "toolExchange") &&
-			((region.useless && !region.isError) || region.superseded)
-		) {
-			continue;
-		}
-		const prev = turnMax.get(region.turnIndex) ?? 0;
-		if (rawScores[i] > prev) turnMax.set(region.turnIndex, rawScores[i]);
+	{
+		let cursor10 = 0;
+		const spin14 = (i: number, budget15: number): Break | undefined => {
+			if (!(i < regions.length)) return BREAK;
+			const region = regions[i];
+			if (
+				(region.kind === "toolResult" || region.kind === "toolExchange") &&
+				((region.useless && !region.isError) || region.superseded)
+			) {
+				{
+					if (budget15 === 0) {
+						cursor10 = i + 1;
+						return;
+					}
+					return spin14(i + 1, budget15 - 1);
+				}
+			}
+			const prev = turnMax.get(region.turnIndex) ?? 0;
+			if (rawScores[i] > prev) turnMax.set(region.turnIndex, rawScores[i]);
+
+			if (budget15 === 0) {
+				cursor10 = i + 1;
+				return;
+			}
+			return spin14(i + 1, budget15 - 1);
+		};
+		unfold(() => spin14(cursor10, 64));
 	}
 
 	const maxEntry = Math.max(1, entries.length - 1);
 	const scores = new Map<string, number>();
-	for (let i = 0; i < regions.length; i++) {
-		const region = regions[i];
-		const key = shakeRegionKey(region);
-		if ((region.kind === "toolResult" || region.kind === "toolExchange") && region.useless && !region.isError) {
-			scores.set(key, 0);
-			continue;
-		}
-		const peerFloor = (turnMax.get(region.turnIndex) ?? 0) * TURN_COHERENCE_FLOOR;
-		const semantic = Math.max(rawScores[i], peerFloor);
-		let score = Math.min(
-			1,
-			Math.max(0, (1 - RECENCY_WEIGHT) * semantic + RECENCY_WEIGHT * (region.entryIndex / maxEntry)),
-		);
-		if ((region.kind === "toolResult" || region.kind === "toolExchange") && region.superseded) {
-			score = Math.min(score * 0.25, 0.15);
-		}
-		scores.set(key, score);
+	{
+		let cursor11 = 0;
+		const spin15 = (i: number, budget16: number): Break | undefined => {
+			if (!(i < regions.length)) return BREAK;
+			const region = regions[i];
+			const key = shakeRegionKey(region);
+			if ((region.kind === "toolResult" || region.kind === "toolExchange") && region.useless && !region.isError) {
+				scores.set(key, 0);
+				{
+					if (budget16 === 0) {
+						cursor11 = i + 1;
+						return;
+					}
+					return spin15(i + 1, budget16 - 1);
+				}
+			}
+			const peerFloor = (turnMax.get(region.turnIndex) ?? 0) * TURN_COHERENCE_FLOOR;
+			const semantic = Math.max(rawScores[i], peerFloor);
+			let score = Math.min(
+				1,
+				Math.max(0, (1 - RECENCY_WEIGHT) * semantic + RECENCY_WEIGHT * (region.entryIndex / maxEntry)),
+			);
+			if ((region.kind === "toolResult" || region.kind === "toolExchange") && region.superseded) {
+				score = Math.min(score * 0.25, 0.15);
+			}
+			scores.set(key, score);
+
+			if (budget16 === 0) {
+				cursor11 = i + 1;
+				return;
+			}
+			return spin15(i + 1, budget16 - 1);
+		};
+		unfold(() => spin15(cursor11, 64));
 	}
 
 	return { scores, usedSpotlight: true, calls, ms, inputTokens, costUsd };

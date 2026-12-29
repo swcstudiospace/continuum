@@ -49,6 +49,7 @@ import { type PromptCacheRefresh, promptCacheRefresh } from "@oh-my-pi/pi-catalo
 import { calculateCost } from "@oh-my-pi/pi-catalog/models";
 import { isAnthropicOAuthToken } from "@oh-my-pi/pi-catalog/utils";
 import type { CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult } from "../extensibility/shared-events";
+import { type Break, type Returned, BREAK, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult };
 
@@ -1066,13 +1067,19 @@ export class CacheWarmer {
 		}
 		let partial: AssistantMessage | undefined;
 		try {
-			for await (const event of stream) {
-				if (event.type === "done") return event.message;
-				if (event.type === "error") {
-					if (event.error.stopReason !== "aborted") return event.error;
-					break;
-				}
-				partial = event.partial;
+			{
+				const walked = await forAwait(
+					stream,
+					async (event): Promise<Returned<AssistantMessage | undefined> | Break | undefined> => {
+						if (event.type === "done") return returning(event.message);
+						if (event.type === "error") {
+							if (event.error.stopReason !== "aborted") return returning(event.error);
+							return BREAK;
+						}
+						partial = event.partial;
+					},
+				);
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		} catch {
 			// Stream failures past acceptance still carry the envelope's usage.

@@ -138,6 +138,7 @@ import {
 	toWireData,
 	type WireSessionEvent,
 } from "./session-mirror";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Main-side proxy of a worker's publisher (remote-object kind `"agent-session-host"`). */
 export class SessionHostClient {
@@ -493,7 +494,9 @@ export class RemoteAgentSession implements AgentViewSession {
 		if (this.#settings) return this.#settings;
 		const source = this.#view.settings;
 		let settings = source.base ?? Settings.isolated();
-		for (const layers of source.layers) settings = settings.restoreOverlay(layers);
+		each(source.layers, layers => {
+			settings = settings.restoreOverlay(layers);
+		});
 		this.#settings = settings;
 		return settings;
 	}
@@ -859,10 +862,10 @@ export class RemoteAgentSession implements AgentViewSession {
 	 */
 	claimQueued(ids: readonly string[]): string[] {
 		const restored: string[] = [];
-		for (const id of ids) {
+		each(ids, id => {
 			if (this.#withdrawnQueued.has(id)) restored.push(id);
 			this.#settle(id);
-		}
+		});
 		return restored;
 	}
 
@@ -1004,13 +1007,17 @@ export class RemoteAgentSession implements AgentViewSession {
 	}
 
 	readonly #dropHolds = (): void => {
-		for (const release of this.#holds) release();
+		each(this.#holds, release => {
+			release();
+		});
 		this.#holds.clear();
 		this.#unwatchAbandon();
 	};
 
 	#unwatchAbandon(): void {
-		for (const wait of this.#abandonOn) wait.removeEventListener("abort", this.#dropHolds);
+		each(this.#abandonOn, wait => {
+			wait.removeEventListener("abort", this.#dropHolds);
+		});
 		this.#abandonOn.clear();
 	}
 
@@ -1023,7 +1030,7 @@ export class RemoteAgentSession implements AgentViewSession {
 
 	#emitSpeculationChange(): void {
 		// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot: the loop body may add or remove listeners
-		for (const listener of [...this.#speculationStateListeners]) {
+		each([...this.#speculationStateListeners], listener => {
 			try {
 				listener();
 			} catch (error) {
@@ -1032,14 +1039,16 @@ export class RemoteAgentSession implements AgentViewSession {
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
-		}
+		});
 	}
 
 	/** Bridge only: apply a message-list change in place (the array identity is stable). */
 	applyMessages(delta: SessionMessagesDelta): void {
 		if (this.#closed !== undefined) return;
 		if (delta.kind === "replace") this.#messages.length = 0;
-		for (const message of delta.messages) this.#messages.push(message);
+		each(delta.messages, message => {
+			this.#messages.push(message);
+		});
 	}
 
 	/**
@@ -1052,7 +1061,9 @@ export class RemoteAgentSession implements AgentViewSession {
 		this.#view = state;
 		this.#pruneSettled(state.restorableQueue);
 		this.#activeUpdates.clear();
-		for (const update of state.activeToolExecutionUpdates) this.#activeUpdates.set(update.toolCallId, update);
+		each(state.activeToolExecutionUpdates, update => {
+			this.#activeUpdates.set(update.toolCallId, update);
+		});
 		if (entries) this.applyEntries(entries);
 		this.#entryIndex.setLeaf(state.leafId);
 		this.#syncViewDerived(state);
@@ -1079,10 +1090,10 @@ export class RemoteAgentSession implements AgentViewSession {
 	applyEntries(delta: SessionEntriesDelta): void {
 		if (this.#closed !== undefined) return;
 		if (delta.kind === "append" && this.#provisional.size === 0) {
-			for (const entry of delta.entries) {
+			each(delta.entries, entry => {
 				this.#entries.push(entry);
 				this.#entryIndex.insert(entry);
-			}
+			});
 			return;
 		}
 		const kept = delta.kind === "replace" ? [] : this.#entries.filter(entry => !this.#provisional.has(entry));
@@ -1102,7 +1113,7 @@ export class RemoteAgentSession implements AgentViewSession {
 
 	#dispatch(event: AgentSessionEvent): void {
 		// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot: the loop body may add or remove listeners
-		for (const listener of [...this.#listeners]) {
+		each([...this.#listeners], listener => {
 			try {
 				listener(event);
 			} catch (error) {
@@ -1111,7 +1122,7 @@ export class RemoteAgentSession implements AgentViewSession {
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
-		}
+		});
 	}
 
 	/**
@@ -1132,7 +1143,7 @@ export class RemoteAgentSession implements AgentViewSession {
 	applyRunState(state: SessionRunState): void {
 		if (this.#closed !== undefined) return;
 		// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot: the loop body may add or remove listeners
-		for (const listener of [...this.#runStateListeners]) {
+		each([...this.#runStateListeners], listener => {
 			try {
 				listener(state);
 			} catch (error) {
@@ -1141,7 +1152,7 @@ export class RemoteAgentSession implements AgentViewSession {
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
-		}
+		});
 	}
 
 	/**
@@ -1232,11 +1243,21 @@ export class RemoteAgentSession implements AgentViewSession {
 
 	/** Seed the tok/s meter from the newest completed assistant turn (attach, watch restart). */
 	#reseedTokenRate(): void {
-		for (let i = this.#messages.length - 1; i >= 0; i--) {
-			const message = this.#messages[i];
-			if (message?.role !== "assistant" || message.duration === undefined) continue;
-			this.tokenRate.seed(message.usage.output, message.duration);
-			return;
+		{
+			let i = this.#messages.length - 1;
+			{
+				const walked = unfold(() => {
+					if (!(i >= 0)) return BREAK;
+					const message = this.#messages[i];
+					if (message?.role !== "assistant" || message.duration === undefined) {
+						i--;
+						return;
+					}
+					this.tokenRate.seed(message.usage.output, message.duration);
+					return returning(undefined);
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		this.tokenRate.reset();
 	}
@@ -1274,12 +1295,21 @@ export class RemoteAgentSession implements AgentViewSession {
 		const registry = AgentRegistry.global();
 		const seen = new Set<string>();
 		let id = this.agentId === undefined ? undefined : registry.get(this.agentId)?.parentId;
-		while (id !== undefined && !seen.has(id)) {
-			seen.add(id);
-			const ref = registry.get(id);
-			const session = ref?.session;
-			if (session && isLocalAgentSession(session)) return session;
-			id = ref?.parentId;
+		{
+			const spin = (budget: number): Returned<AgentSession | undefined> | Break | undefined => {
+				if (!(id !== undefined && !seen.has(id))) return BREAK;
+				seen.add(id);
+				const ref = registry.get(id);
+				const session = ref?.session;
+				if (session && isLocalAgentSession(session)) return returning(session);
+				id = ref?.parentId;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			{
+				const walked1 = unfold(() => spin(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		const main = registry.get(MAIN_AGENT_ID)?.session;
 		return main && isLocalAgentSession(main) ? main : undefined;
@@ -1293,9 +1323,24 @@ export class RemoteAgentSession implements AgentViewSession {
 
 	/** Index of the newest entry of `entries` neither claimed for delivery nor already restored; -1 when none. */
 	#lastRestorable(entries: readonly SessionQueuedEntry[]): number {
-		for (let i = entries.length - 1; i >= 0; i--) {
-			const entry = entries[i];
-			if (!entry.claimed && !this.#settledQueued.has(entry.id) && !this.#withdrawnQueued.has(entry.id)) return i;
+		{
+			let cursor = entries.length - 1;
+			const spin2 = (i: number, budget2: number): Returned<number> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const entry = entries[i];
+				if (!entry.claimed && !this.#settledQueued.has(entry.id) && !this.#withdrawnQueued.has(entry.id))
+					return returning(i);
+
+				if (budget2 === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget2 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin2(cursor, 64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 		return -1;
 	}
@@ -1337,9 +1382,15 @@ export class RemoteAgentSession implements AgentViewSession {
 	#pruneSettled(queue: SessionRestorableQueue): void {
 		if (this.#settledQueued.size === 0) return;
 		const restorable = new Set<string>();
-		for (const entry of queue.steering) if (!entry.claimed) restorable.add(entry.id);
-		for (const entry of queue.followUp) if (!entry.claimed) restorable.add(entry.id);
-		for (const id of this.#settledQueued) if (!restorable.has(id)) this.#settledQueued.delete(id);
+		each(queue.steering, entry => {
+			if (!entry.claimed) restorable.add(entry.id);
+		});
+		each(queue.followUp, entry => {
+			if (!entry.claimed) restorable.add(entry.id);
+		});
+		each(this.#settledQueued, id => {
+			if (!restorable.has(id)) this.#settledQueued.delete(id);
+		});
 	}
 
 	#watch(on: boolean): void {

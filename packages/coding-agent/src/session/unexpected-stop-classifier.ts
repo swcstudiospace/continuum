@@ -10,6 +10,7 @@ import type { ModelRegistry } from "../config/model-registry";
 import type { Settings } from "../config/settings";
 import { type JudgmentUsage, resolveJudge, sharedJudgmentCache } from "../judgment";
 import questionFile from "../prompts/judge/unexpected-stop.json" with { type: "json" };
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Yes-probability at or above which a turn counts as an unexpected stop.
@@ -59,22 +60,25 @@ export interface ClassifyUnexpectedStopDeps {
 export function isUnexpectedStopCandidate(message: AssistantMessage): boolean {
 	if (message.stopReason !== "stop") return false;
 	let hasContent = false;
-	for (const content of message.content) {
-		// A tool call or image is deliverable output; retrying would repeat it.
-		if (content.type === "toolCall" || content.type === "image") return false;
-		if (content.type === "text" && /\S/.test(content.text)) {
-			hasContent = true;
-		}
-		// A signed thinking-only stop is still a candidate: reasoning models can
-		// trap the intended response (or a truncated fragment) in a thinking block
-		// with no text, or end on a signature-only block whose reasoning text was
-		// withheld. #isEmptyAssistantStop treats a non-whitespace signature as
-		// terminal (not empty), so such stops bypass the empty-stop path entirely.
-		// Match that predicate here — unsigned thinking-only stops stay with the
-		// empty-stop retry path (and its cap) rather than being re-handled here.
-		if (content.type === "thinking" && /\S/.test(content.thinkingSignature ?? "")) {
-			hasContent = true;
-		}
+	{
+		const walked = first(message.content, (content): Returned<boolean> | undefined => {
+			// A tool call or image is deliverable output; retrying would repeat it.
+			if (content.type === "toolCall" || content.type === "image") return returning(false);
+			if (content.type === "text" && /\S/.test(content.text)) {
+				hasContent = true;
+			}
+			// A signed thinking-only stop is still a candidate: reasoning models can
+			// trap the intended response (or a truncated fragment) in a thinking block
+			// with no text, or end on a signature-only block whose reasoning text was
+			// withheld. #isEmptyAssistantStop treats a non-whitespace signature as
+			// terminal (not empty), so such stops bypass the empty-stop path entirely.
+			// Match that predicate here — unsigned thinking-only stops stay with the
+			// empty-stop retry path (and its cap) rather than being re-handled here.
+			if (content.type === "thinking" && /\S/.test(content.thinkingSignature ?? "")) {
+				hasContent = true;
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return hasContent;
 }

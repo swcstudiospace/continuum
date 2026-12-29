@@ -72,6 +72,16 @@ import type { AgentDefinition } from "../task/types";
 import type { WorkPoolYieldItem } from "../task/workpool-yield";
 import type { TokenRateSnapshot } from "../utils/token-rate";
 import type { RemoteObject, RpcMethod } from "./rpc";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * What main's `TokenRateMirror` of a watched session lacks after a forwarded
@@ -122,9 +132,9 @@ function snapshotToolData(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(snapshotToolData);
 	if (!isPlainObject(value)) return structuredClone(value);
 	const copy = { ...value };
-	for (const key in copy) {
+	each(forInKeys(copy), key => {
 		if (typeof copy[key] === "object") copy[key] = snapshotToolData(copy[key]);
-	}
+	});
 	return copy;
 }
 
@@ -185,33 +195,48 @@ export function diffWireValue(previous: unknown, next: unknown): WirePatch | und
 	}
 	if (Array.isArray(previous) && Array.isArray(next)) {
 		const entries: Array<readonly [number, WirePatch]> = [];
-		for (let index = 0; index < next.length; index++) {
-			const patch = index < previous.length ? diffWireValue(previous[index], next[index]) : { v: wire(next[index]) };
-			if (patch) entries.push([index, patch]);
+		{
+			let cursor = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < next.length)) return BREAK;
+				const patch =
+					index < previous.length ? diffWireValue(previous[index], next[index]) : { v: wire(next[index]) };
+				if (patch) entries.push([index, patch]);
+
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		return entries.length === 0 && previous.length === next.length ? undefined : { l: next.length, i: entries };
 	}
 	if (isPlainObject(previous) && isPlainObject(next)) {
 		const fields: Record<string, WirePatch> = {};
 		let changed = false;
-		for (const key in next) {
-			if (!Object.hasOwn(next, key)) continue;
-			// A patch record cannot assign this key without invoking the prototype setter.
-			if (key === "__proto__") return { v: wire(next) };
-			const value = next[key];
-			if (typeof value === "function" || typeof value === "symbol") continue;
-			const patch = Object.hasOwn(previous, key) ? diffWireValue(previous[key], value) : { v: wire(value) };
-			if (!patch) continue;
-			fields[key] = patch;
-			changed = true;
+		{
+			const walked = first(forInKeys(next), (key): Returned<WirePatch | undefined> | undefined => {
+				if (!Object.hasOwn(next, key)) return;
+				// A patch record cannot assign this key without invoking the prototype setter.
+				if (key === "__proto__") return returning({ v: wire(next) });
+				const value = next[key];
+				if (typeof value === "function" || typeof value === "symbol") return;
+				const patch = Object.hasOwn(previous, key) ? diffWireValue(previous[key], value) : { v: wire(value) };
+				if (!patch) return;
+				fields[key] = patch;
+				changed = true;
+			});
+			if (walked) return walked.value;
 		}
 		const removed: string[] = [];
 		// A field the wire drops (function, symbol) counts as absent on both sides.
 		const crosses = (value: unknown): boolean => typeof value !== "function" && typeof value !== "symbol";
-		for (const key in previous) {
-			if (!Object.hasOwn(previous, key) || !crosses(previous[key])) continue;
+		each(forInKeys(previous), key => {
+			if (!Object.hasOwn(previous, key) || !crosses(previous[key])) return;
 			if (!Object.hasOwn(next, key) || !crosses(next[key])) removed.push(key);
-		}
+		});
 		if (!changed && removed.length === 0) return undefined;
 		return removed.length > 0 ? { o: fields, d: removed } : { o: fields };
 	}
@@ -225,12 +250,19 @@ export function applyWirePatch(previous: unknown, patch: WirePatch): unknown {
 	if ("l" in patch) {
 		const copy = (previous as unknown[]).slice(0, patch.l);
 		copy.length = patch.l;
-		for (const [index, entry] of patch.i) copy[index] = applyWirePatch(copy[index], entry);
+		each(patch.i, ([index, entry]) => {
+			copy[index] = applyWirePatch(copy[index], entry);
+		});
 		return copy;
 	}
 	const copy: Record<string, unknown> = { ...(previous as Record<string, unknown>) };
-	if (patch.d) for (const key of patch.d) Reflect.deleteProperty(copy, key);
-	for (const key in patch.o) copy[key] = applyWirePatch(copy[key], patch.o[key]);
+	if (patch.d)
+		each(patch.d, key => {
+			Reflect.deleteProperty(copy, key);
+		});
+	each(forInKeys(patch.o), key => {
+		copy[key] = applyWirePatch(copy[key], patch.o[key]);
+	});
 	return copy;
 }
 
@@ -579,7 +611,9 @@ export function readSessionFields(
 	fields: readonly PeerStateField[],
 ): Partial<SessionMirrorState> {
 	const state: Partial<SessionMirrorState> = {};
-	for (const field of fields) assignField(state, field, session);
+	each(fields, field => {
+		assignField(state, field, session);
+	});
 	return state;
 }
 
@@ -610,11 +644,22 @@ function wire(value: unknown): unknown {
 	if (value === null || typeof value !== "object") return value;
 	if (Array.isArray(value)) {
 		let copy: unknown[] | undefined;
-		for (let i = 0; i < value.length; i++) {
-			const item: unknown = value[i];
-			const next = wire(item);
-			if (next !== item && !copy) copy = value.slice(0, i);
-			copy?.push(next);
+		{
+			let cursor2 = 0;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < value.length)) return BREAK;
+				const item: unknown = value[i];
+				const next = wire(item);
+				if (next !== item && !copy) copy = value.slice(0, i);
+				copy?.push(next);
+
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		return copy ?? value;
 	}
@@ -622,19 +667,19 @@ function wire(value: unknown): unknown {
 	const proto: unknown = Object.getPrototypeOf(value);
 	const plain = proto === Object.prototype || proto === null;
 	let copy: Record<string, unknown> | undefined = plain ? undefined : {};
-	for (const key in value) {
-		if (!Object.hasOwn(value, key)) continue;
+	each(forInKeys(value), key => {
+		if (!Object.hasOwn(value, key)) return;
 		const item: unknown = Reflect.get(value, key);
 		const next = wire(item);
 		if (next !== item && !copy) {
 			copy = {};
-			for (const prior in value) {
-				if (prior === key) break;
-				if (Object.hasOwn(value, prior)) copy[prior] = Reflect.get(value, prior);
-			}
+			first(forInKeys(value), prior => {
+				if (prior === key) return BREAK;
+				if (Object.hasOwn(value, prior)) copy![prior] = Reflect.get(value, prior);
+			});
 		}
 		if (copy && next !== undefined) copy[key] = next;
-	}
+	});
 	return copy ?? value;
 }
 

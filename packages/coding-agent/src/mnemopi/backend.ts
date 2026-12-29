@@ -49,6 +49,7 @@ import {
 
 import { cfgMemoryBackend } from "../memory-backend/settings";
 import { cfgMnemopiInjectionTokenLimit } from "./settings";
+import { type Returned, each, eachAsync, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 // `/diagnose` is the only user of this subpath; load it lazily alongside the
 // loaders in ./module to keep mnemopi off the CLI startup module graph.
@@ -380,13 +381,13 @@ function renderMnemopiStats(banks: readonly MnemopiBankStats[]): string {
 		"| Bank | Working | Episodic | Triples | Last memory | Database |",
 		"|---|---:|---:|---:|---|---|",
 	];
-	for (const { bank, stats } of banks) {
+	each(banks, ({ bank, stats }) => {
 		lines.push(
 			`| ${escapeMarkdownTableCell(bank)} | ${statCount(stats.beam.working_memory)} | ${statCount(
 				stats.beam.episodic_memory,
 			)} | ${stats.beam.triples.total} | ${escapeMarkdownTableCell(stats.last_memory ?? "never")} | ${escapeMarkdownTableCell(shortenPath(stats.database))} |`,
 		);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -399,13 +400,13 @@ function summarizeMnemopiStatus(
 	let tripleCount = 0;
 	let lastMemory: string | undefined;
 	let database: string | undefined;
-	for (const { stats } of banks) {
+	each(banks, ({ stats }) => {
 		workingCount += statCount(stats.beam.working_memory);
 		episodicCount += statCount(stats.beam.episodic_memory);
 		tripleCount += stats.beam.triples.total;
 		lastMemory ??= stats.last_memory ?? undefined;
 		database ??= stats.database ? shortenPath(stats.database) : undefined;
-	}
+	});
 	const state = getMnemopiSessionState(session);
 	const primary = state?.aliasOf ?? state;
 	return {
@@ -442,12 +443,12 @@ function renderMnemopiDiagnostics(entries: readonly { bank: string; summary: Dia
 		"| Bank | Passed | Failed | Integrity | Database |",
 		"|---|---:|---:|---|---|",
 	];
-	for (const { bank, summary } of entries) {
+	each(entries, ({ bank, summary }) => {
 		const integrity = summary.entries.find(entry => entry.check === "integrity_check")?.status ?? "unknown";
 		lines.push(
 			`| ${escapeMarkdownTableCell(bank)} | ${summary.checks_passed}/${summary.checks_total} | ${summary.checks_failed} | ${escapeMarkdownTableCell(integrity)} | ${escapeMarkdownTableCell(shortenPath(summary.database))} |`,
 		);
-	}
+	});
 	const findings = entries.flatMap(({ bank, summary }) =>
 		summary.key_findings.map(finding => `- ${bank}: ${finding}`),
 	);
@@ -603,100 +604,114 @@ async function resolveMnemopiProviderOptions(
 						: undefined,
 			};
 
-			for (const { model, thinkingLevel } of resolveCandidates()) {
-				if (signal?.aborted) return null;
-				if (cfgOffline.get(settings) && session.model?.provider !== model.provider) continue;
-				try {
-					if (model.api === "local-inference") {
-						// The tiny worker may download its runtime or model on first use.
-						if (cfgOffline.get(settings)) continue;
-						const started = performance.now();
-						const result = await tinyModelClient.complete(model.id, request.prompt, {
-							maxTokens: opts?.maxTokens,
-							systemPrompt: request.systemPrompt,
-							signal,
-						});
-						if (result !== null) {
-							// A null result may never have reached the worker, so only produced output is journaled.
-							if (result) {
-								journal?.(
-									{ ...unmeteredMessage(model, result), duration: Math.round(performance.now() - started) },
-									request.prompt,
-								);
+			{
+				const walked = await firstAsync(
+					resolveCandidates(),
+					async ({ model, thinkingLevel }): Promise<Returned<string | null> | undefined> => {
+						if (signal?.aborted) return returning(null);
+						if (cfgOffline.get(settings) && session.model?.provider !== model.provider) return;
+						try {
+							if (model.api === "local-inference") {
+								// The tiny worker may download its runtime or model on first use.
+								if (cfgOffline.get(settings)) return;
+								const started = performance.now();
+								const result = await tinyModelClient.complete(model.id, request.prompt, {
+									maxTokens: opts?.maxTokens,
+									systemPrompt: request.systemPrompt,
+									signal,
+								});
+								if (result !== null) {
+									// A null result may never have reached the worker, so only produced output is journaled.
+									if (result) {
+										journal?.(
+											{
+												...unmeteredMessage(model, result),
+												duration: Math.round(performance.now() - started),
+											},
+											request.prompt,
+										);
+									}
+									return returning(result);
+								}
+								if (signal?.aborted) return returning(null);
+								logger.warn("Mnemopi: local memory completion failed; trying the next configured fallback.", {
+									provider: model.provider,
+									model: model.id,
+								});
+								return;
 							}
-							return result;
-						}
-						if (signal?.aborted) return null;
-						logger.warn("Mnemopi: local memory completion failed; trying the next configured fallback.", {
-							provider: model.provider,
-							model: model.id,
-						});
-						continue;
-					}
 
-					const hasApiKey = await modelRegistry.getApiKey(model, sessionId);
-					if (cfgOffline.get(settings) && session.model?.provider !== model.provider) continue;
-					if (!hasApiKey) {
-						logger.warn("Mnemopi: memory completion model has no current API key; trying the next fallback.", {
-							provider: model.provider,
-							model: model.id,
-						});
-						continue;
-					}
-					// `auto` has no per-request classifier here, so it sends no effort, like an omitted suffix.
-					const level = concreteThinkingLevel(thinkingLevel);
-					const message = await retryTransientCompletion(
-						() => {
-							if (cfgOffline.get(settings) && session.model?.provider !== model.provider) {
-								throw new Error("Memory model provider differs from the active session provider");
+							const hasApiKey = await modelRegistry.getApiKey(model, sessionId);
+							if (cfgOffline.get(settings) && session.model?.provider !== model.provider) return;
+							if (!hasApiKey) {
+								logger.warn(
+									"Mnemopi: memory completion model has no current API key; trying the next fallback.",
+									{
+										provider: model.provider,
+										model: model.id,
+									},
+								);
+								return;
 							}
-							return withLoopPhase("mnemopi.extract", () =>
-								completeSimple(
-									model,
-									{
-										...(request.systemPrompt ? { systemPrompt: [request.systemPrompt] } : {}),
-										messages: [{ role: "user", content: request.prompt, timestamp: Date.now() }],
-									},
-									{
-										apiKey: modelRegistry.resolver(model, sessionId),
-										sessionId,
-										maxTokens: opts?.maxTokens,
-										temperature: opts?.temperature,
-										reasoning: clampThinkingLevelForModel(model, toReasoningEffort(level)),
-										disableReasoning: shouldDisableReasoning(level) ? true : undefined,
-										signal,
-										oneOff: true,
-									},
-								),
+							// `auto` has no per-request classifier here, so it sends no effort, like an omitted suffix.
+							const level = concreteThinkingLevel(thinkingLevel);
+							const message = await retryTransientCompletion(
+								() => {
+									if (cfgOffline.get(settings) && session.model?.provider !== model.provider) {
+										throw new Error("Memory model provider differs from the active session provider");
+									}
+									return withLoopPhase("mnemopi.extract", () =>
+										completeSimple(
+											model,
+											{
+												...(request.systemPrompt ? { systemPrompt: [request.systemPrompt] } : {}),
+												messages: [{ role: "user", content: request.prompt, timestamp: Date.now() }],
+											},
+											{
+												apiKey: modelRegistry.resolver(model, sessionId),
+												sessionId,
+												maxTokens: opts?.maxTokens,
+												temperature: opts?.temperature,
+												reasoning: clampThinkingLevelForModel(model, toReasoningEffort(level)),
+												disableReasoning: shouldDisableReasoning(level) ? true : undefined,
+												signal,
+												oneOff: true,
+											},
+										),
+									);
+								},
+								{ provider: model.provider, signal, onAttempt: message => journal?.(message, request.prompt) },
 							);
-						},
-						{ provider: model.provider, signal, onAttempt: message => journal?.(message, request.prompt) },
-					);
-					if (message.stopReason === "aborted" || signal?.aborted) return null;
-					if (message.stopReason === "error") {
-						logger.warn("Mnemopi: memory completion model failed; trying the next configured fallback.", {
-							provider: model.provider,
-							model: model.id,
-							error: message.errorMessage,
-						});
-						continue;
-					}
-					return message.content
-						.filter(
-							(block): block is Extract<(typeof message.content)[number], { type: "text" }> =>
-								block.type === "text",
-						)
-						.map(block => block.text)
-						.join("\n")
-						.trim();
-				} catch (error) {
-					if (signal?.aborted) return null;
-					logger.warn("Mnemopi: memory completion model threw; trying the next configured fallback.", {
-						provider: model.provider,
-						model: model.id,
-						error: error instanceof Error ? error.message : String(error),
-					});
-				}
+							if (message.stopReason === "aborted" || signal?.aborted) return returning(null);
+							if (message.stopReason === "error") {
+								logger.warn("Mnemopi: memory completion model failed; trying the next configured fallback.", {
+									provider: model.provider,
+									model: model.id,
+									error: message.errorMessage,
+								});
+								return;
+							}
+							return returning(
+								message.content
+									.filter(
+										(block): block is Extract<(typeof message.content)[number], { type: "text" }> =>
+											block.type === "text",
+									)
+									.map(block => block.text)
+									.join("\n")
+									.trim(),
+							);
+						} catch (error) {
+							if (signal?.aborted) return returning(null);
+							logger.warn("Mnemopi: memory completion model threw; trying the next configured fallback.", {
+								provider: model.provider,
+								model: model.id,
+								error: error instanceof Error ? error.message : String(error),
+							});
+						}
+					},
+				);
+				if (walked) return walked.value;
 			}
 			return null;
 		};
@@ -733,8 +748,8 @@ function getMnemopiSessionStateFromParent(options: MemoryBackendStartOptions): M
  * up; `force: true` already makes "missing" a non-error.
  */
 async function removeDbFiles(dbPaths: readonly string[]): Promise<void> {
-	for (const dbPath of dbPaths) {
-		for (const suffix of ["", "-wal", "-shm"]) {
+	await eachAsync(dbPaths, async dbPath => {
+		await eachAsync(["", "-wal", "-shm"], async suffix => {
 			await removeWithRetries(`${dbPath}${suffix}`).catch(error => {
 				// `force: true` already makes ENOENT a non-error; anything else
 				// after the full retry window means the DB is genuinely locked and
@@ -745,8 +760,8 @@ async function removeDbFiles(dbPaths: readonly string[]): Promise<void> {
 					logger.warn("Mnemopi: failed to remove DB file after retries", { path: `${dbPath}${suffix}`, code });
 				}
 			});
-		}
-	}
+		});
+	});
 }
 
 const kRemoveRetries = 40;
@@ -754,19 +769,26 @@ const kRemoveRetryDelayMs = 25;
 const kRetryableRemoveErrorCodes = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
 
 async function removeWithRetries(target: string): Promise<void> {
-	for (let attempt = 0; ; attempt++) {
-		try {
-			await rm(target, { force: true });
-			return;
-		} catch (err) {
-			const retryable =
-				typeof err === "object" &&
-				err !== null &&
-				"code" in err &&
-				typeof err.code === "string" &&
-				kRetryableRemoveErrorCodes.has(err.code);
-			if (!retryable || attempt >= kRemoveRetries) throw err;
-			await Bun.sleep(kRemoveRetryDelayMs);
-		}
+	{
+		let attempt = 0;
+		return (
+			await unfoldAsync(async () => {
+				try {
+					await rm(target, { force: true });
+					return returning(undefined);
+				} catch (err) {
+					const retryable =
+						typeof err === "object" &&
+						err !== null &&
+						"code" in err &&
+						typeof err.code === "string" &&
+						kRetryableRemoveErrorCodes.has(err.code);
+					if (!retryable || attempt >= kRemoveRetries) throw err;
+					await Bun.sleep(kRemoveRetryDelayMs);
+				}
+
+				attempt++;
+			})
+		).value;
 	}
 }

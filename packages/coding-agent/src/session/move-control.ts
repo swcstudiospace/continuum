@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { relativePathWithinNormalizedRoot } from "@oh-my-pi/pi-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const SESSION_LEASES_KIND = "session-leases";
 
@@ -28,12 +29,12 @@ export function remapMovePath(value: string, paths: readonly ProjectPathMove[]):
 	if (!path.isAbsolute(value)) return value;
 	let best: ProjectPathMove | undefined;
 	let suffix = "";
-	for (const move of paths) {
-		if (best && best.from.length >= move.from.length) continue;
+	each(paths, move => {
+		if (best && best.from.length >= move.from.length) return;
 		const relative = relativePathWithinNormalizedRoot(move.from, value);
-		if (relative === null) continue;
+		if (relative === null) return;
 		best = move;
 		suffix = relative;
-	}
+	});
 	return best ? path.join(best.to, suffix) : value;
 }

@@ -19,6 +19,7 @@ import { logger } from "@oh-my-pi/pi-utils";
 import { extractTextContent } from "../commit/utils";
 import type { CompletionRecord } from "./session-entries";
 import type { SessionManager } from "./session-manager";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Session journal surface that records off-transcript model calls; journal-only managers omit it. */
 export type ModelUsageLedger = Pick<SessionManager, "appendModelUsage" | "getSessionId" | "getLeafId">;
@@ -45,9 +46,9 @@ export function completionRecord(prompt: string | undefined, message: AssistantM
 	if (Array.isArray(message.content)) {
 		reply = extractTextContent(message);
 		if (!reply) {
-			for (const block of message.content) {
+			each(message.content, block => {
 				if (block.type === "toolCall") reply += (reply ? "\n" : "") + JSON.stringify(block.arguments);
-			}
+			});
 		}
 	}
 	const record: CompletionRecord = {};

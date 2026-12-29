@@ -24,6 +24,7 @@ import type { CompactionMethod } from "./compaction";
 import type { WorkPoolYieldItem } from "../task/workpool-yield";
 import type { RetryFallbackRole } from "./retry-fallback-chains";
 import type { RuntimeIdentity } from "./runtime-identity";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const CURRENT_SESSION_VERSION = 3;
 
@@ -619,9 +620,23 @@ export function sessionEntryLeafId(entry: SessionEntry): string | null {
 
 /** Newest entry that selects itself on replay; skips late-usage markers. */
 export function lastSelfSelectedLeafId(entries: readonly SessionEntry[]): string | null {
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index];
-		if (sessionEntryLeafId(entry) === entry.id) return entry.id;
+	{
+		let cursor = entries.length - 1;
+		const spin = (index: number, budget: number): Returned<string | null> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = entries[index];
+			if (sessionEntryLeafId(entry) === entry.id) return returning(entry.id);
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return null;
 }

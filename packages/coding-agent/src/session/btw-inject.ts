@@ -1,6 +1,8 @@
 // No imports: RPC hosts bundle this module (e.g. into a browser webview) to split answers
 // the way omp does, without pulling native or Bun-only code.
 
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const INJECT_OPEN = "<inject>";
 
 const INJECT_CLOSE = "</inject>";
@@ -22,8 +24,14 @@ function findLastSelfClosing(answer: string): { start: number; end: number } | u
 	SELF_CLOSING_RE.lastIndex = 0;
 	let last: { start: number; end: number } | undefined;
 	let match: RegExpExecArray | null;
-	while ((match = SELF_CLOSING_RE.exec(answer)) !== null) {
-		last = { start: match.index, end: match.index + match[0].length };
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!((match = SELF_CLOSING_RE.exec(answer)) !== null)) return BREAK;
+			last = { start: match.index, end: match.index + match[0].length };
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return last;
 }

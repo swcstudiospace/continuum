@@ -20,6 +20,17 @@ export {
 import { readSessionHeaderIdSync } from "./session-header-id";
 import { overlayTitleSlotContent, type SessionTitleUpdate, serializeTitleSlot } from "./session-title-slot";
 import { purgeDeletedSessionRows } from "./session-db-purge";
+import {
+	type Break,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forAwait,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Shared base flags for the held transcript descriptor; callers add `O_APPEND` or `O_TRUNC`. */
 const SESSION_WRITE_FLAGS = fs.constants.O_WRONLY | fs.constants.O_CREAT;
@@ -490,12 +501,18 @@ class FileSessionStorageWriter implements SessionStorageWriter {
 		const buf = Buffer.from(line, "utf-8");
 		let offset = 0;
 		try {
-			while (offset < buf.length) {
-				const written = fs.writeSync(this.#fd, buf, offset, buf.length - offset);
-				if (written === 0) {
-					throw new Error("Short write");
-				}
-				offset += written;
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!(offset < buf.length)) return BREAK;
+					const written = fs.writeSync(this.#fd, buf, offset, buf.length - offset);
+					if (written === 0) {
+						throw new Error("Short write");
+					}
+					offset += written;
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 		} catch (writeError) {
 			try {
@@ -615,7 +632,9 @@ const lineDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 /** The concatenation of `lines` as one string, for backends that take whole text. */
 export function joinSessionLines(lines: readonly SessionLine[]): string {
 	let text = "";
-	for (const line of lines) text += typeof line === "string" ? line : lineDecoder.decode(line);
+	each(lines, line => {
+		text += typeof line === "string" ? line : lineDecoder.decode(line);
+	});
 	return text;
 }
 
@@ -639,18 +658,18 @@ function writeLinesToFileSync(target: string, lines: readonly SessionLine[]): vo
 		const fd = fs.openSync(target, "w");
 		try {
 			let chunk = "";
-			for (const line of lines) {
+			each(lines, line => {
 				if (writesAlone(line)) {
 					if (chunk.length > 0) fs.writeFileSync(fd, chunk);
 					chunk = "";
 					fs.writeFileSync(fd, line);
-					continue;
+					return;
 				}
 				chunk += line;
-				if (chunk.length < LINE_STREAM_CHUNK) continue;
+				if (chunk.length < LINE_STREAM_CHUNK) return;
 				fs.writeFileSync(fd, chunk);
 				chunk = "";
-			}
+			});
 			if (chunk.length > 0) fs.writeFileSync(fd, chunk);
 		} finally {
 			fs.closeSync(fd);
@@ -671,22 +690,37 @@ async function writeLinesToFile(target: string, lines: readonly SessionLine[]): 
 	try {
 		let next = 0;
 		let deadline = performance.now() + WORK_SLICE_MS;
-		while (next < lines.length) {
+		await unfoldAsync(async () => {
+			if (!(next < lines.length)) return BREAK;
 			let written: number | Promise<number> = 0;
 			pushLoopPhase("session.rewrite");
 			try {
-				do {
-					const line = lines[next++];
-					if (typeof line !== "string" || line.length >= LINE_STREAM_CHUNK) {
-						written = sink.write(line);
-					} else {
-						let chunk = line;
-						while (next < lines.length && chunk.length < LINE_STREAM_CHUNK && !writesAlone(lines[next])) {
-							chunk += lines[next++];
+				{
+					const spin3 = (budget2: number): Break | undefined => {
+						const line = lines[next++];
+						if (typeof line !== "string" || line.length >= LINE_STREAM_CHUNK) {
+							written = sink.write(line);
+						} else {
+							let chunk = line;
+							{
+								const spin2 = (budget3: number): Break | undefined => {
+									if (!(next < lines.length && chunk.length < LINE_STREAM_CHUNK && !writesAlone(lines[next])))
+										return BREAK;
+									chunk += lines[next++];
+
+									return budget3 === 0 ? undefined : spin2(budget3 - 1);
+								};
+								unfold(() => spin2(64));
+							}
+							written = sink.write(chunk);
 						}
-						written = sink.write(chunk);
-					}
-				} while (next < lines.length && typeof written === "number" && performance.now() < deadline);
+
+						if (!(next < lines.length && typeof written === "number" && performance.now() < deadline))
+							return BREAK;
+						return budget2 === 0 ? undefined : spin3(budget2 - 1);
+					};
+					unfold(() => spin3(64));
+				}
 			} finally {
 				popLoopPhase();
 			}
@@ -697,7 +731,7 @@ async function writeLinesToFile(target: string, lines: readonly SessionLine[]): 
 				await setImmediate();
 				deadline = performance.now() + WORK_SLICE_MS;
 			}
-		}
+		});
 	} catch (err) {
 		try {
 			// Release the descriptor so the caller can discard the staging file.
@@ -809,10 +843,16 @@ export class FileSessionStorage implements SessionStorage {
 			try {
 				const buf = Buffer.from(serializeTitleSlot(update), "utf-8");
 				let offset = 0;
-				while (offset < buf.length) {
-					const written = fs.writeSync(fd, buf, offset, buf.length - offset, offset);
-					if (written === 0) throw new Error("Short write");
-					offset += written;
+				{
+					const spin4 = (budget4: number): Break | undefined => {
+						if (!(offset < buf.length)) return BREAK;
+						const written = fs.writeSync(fd, buf, offset, buf.length - offset, offset);
+						if (written === 0) throw new Error("Short write");
+						offset += written;
+
+						return budget4 === 0 ? undefined : spin4(budget4 - 1);
+					};
+					unfold(() => spin4(64));
 				}
 			} finally {
 				fs.closeSync(fd);
@@ -866,8 +906,11 @@ export class FileSessionStorage implements SessionStorage {
 	async scanLines(path: string, visit: (line: string) => boolean): Promise<void> {
 		const fileHandle = await fsp.open(path, "r");
 		try {
-			for await (const line of fileHandle.readLines()) {
-				if (visit(line)) return;
+			{
+				const walked = await forAwait(fileHandle.readLines(), async line => {
+					if (visit(line)) return returning(undefined);
+				});
+				if (walked) return walked.value;
 			}
 		} finally {
 			await fileHandle.close();
@@ -1214,8 +1257,8 @@ export class FileSessionStorage implements SessionStorage {
 		// newest stale backup (#11499). Best-effort — a locked file warns
 		// instead of failing the delete the user asked for.
 		const base = path.basename(sessionPath);
-		for (const bak of this.listFilesSync(path.dirname(sessionPath), "*.bak")) {
-			if (!path.basename(bak).startsWith(`${base}.`)) continue;
+		await eachAsync(this.listFilesSync(path.dirname(sessionPath), "*.bak"), async bak => {
+			if (!path.basename(bak).startsWith(`${base}.`)) return;
 			try {
 				await fsp.unlink(bak);
 			} catch (err) {
@@ -1224,7 +1267,7 @@ export class FileSessionStorage implements SessionStorage {
 					error: toError(err).message,
 				});
 			}
-		}
+		});
 	}
 }
 
@@ -1350,13 +1393,19 @@ function normalizeByteLimit(maxBytes: number, size: number): number {
 function lowerBound(values: readonly number[], target: number): number {
 	let lo = 0;
 	let hi = values.length;
-	while (lo < hi) {
-		const mid = (lo + hi) >>> 1;
-		if (values[mid] < target) {
-			lo = mid + 1;
-		} else {
-			hi = mid;
-		}
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(lo < hi)) return BREAK;
+			const mid = (lo + hi) >>> 1;
+			if (values[mid] < target) {
+				lo = mid + 1;
+			} else {
+				hi = mid;
+			}
+
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return lo;
 }
@@ -1364,13 +1413,19 @@ function lowerBound(values: readonly number[], target: number): number {
 function upperBound(values: readonly number[], target: number): number {
 	let lo = 0;
 	let hi = values.length;
-	while (lo < hi) {
-		const mid = (lo + hi) >>> 1;
-		if (values[mid] <= target) {
-			lo = mid + 1;
-		} else {
-			hi = mid;
-		}
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(lo < hi)) return BREAK;
+			const mid = (lo + hi) >>> 1;
+			if (values[mid] <= target) {
+				lo = mid + 1;
+			} else {
+				hi = mid;
+			}
+
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return lo;
 }
@@ -1381,8 +1436,19 @@ function joinChunkRange(chunks: readonly string[], start: number, end: number): 
 	if (count === 1) return chunks[start] ?? "";
 
 	let content = "";
-	for (let i = start; i < end; i++) {
-		content += chunks[i];
+	{
+		let cursor = start;
+		const spin7 = (i: number, budget7: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			content += chunks[i];
+
+			if (budget7 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin7(i + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor, 64));
 	}
 	return content;
 }
@@ -1509,11 +1575,11 @@ export class MemorySessionStorage implements SessionStorage {
 	listFilesSync(dir: string, pattern: string): string[] {
 		const resolvedDir = path.resolve(dir);
 		const files: string[] = [];
-		for (const key of this.#files.keys()) {
+		each(this.#files.keys(), key => {
 			const name = directChildKeyName(resolvedDir, key);
-			if (name === undefined || !matchesPattern(name, pattern)) continue;
+			if (name === undefined || !matchesPattern(name, pattern)) return;
 			files.push(key);
-		}
+		});
 		return files;
 	}
 
@@ -1542,8 +1608,11 @@ export class MemorySessionStorage implements SessionStorage {
 	async scanLines(path: string, visit: (line: string) => boolean): Promise<void> {
 		const entry = this.#files.get(path);
 		if (!entry) throw memoryFileNotFound(path);
-		for (const line of materializeMemoryEntry(entry).split("\n")) {
-			if (visit(line)) return;
+		{
+			const walked1 = first(materializeMemoryEntry(entry).split("\n"), line => {
+				if (visit(line)) return returning(undefined);
+			});
+			if (walked1) return walked1.value;
 		}
 	}
 

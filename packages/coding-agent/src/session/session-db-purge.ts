@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { getHistoryDbPath, getStatsDbPath, isTestOnRealAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import { readSessionHeaderIdSync, sessionIdFromContent } from "./session-header-id";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 /**
  * Purge the SQLite rows a deleted session leaves behind (`history.db` prompts,
  * titles, recaps, composer predictions and the FTS index; `stats.db` rows for the transcript and
@@ -86,14 +87,14 @@ function deleteHistoryRows(db: Database, sessionIds: string[]): { deleted: numbe
 		: undefined;
 	let deleted = 0;
 	const tx = db.transaction((ids: string[]) => {
-		for (const id of ids) {
+		each(ids, id => {
 			deleteRecapsStmt?.run(id);
 			deleteTitlesStmt?.run(id);
 			deletePredictionsStmt?.run(id);
-			if (!deleteStmt) continue;
+			if (!deleteStmt) return;
 			const result = deleteStmt.run(id) as SqliteRunResult;
 			deleted += sqliteNumber(result.changes);
-		}
+		});
 		if (deleted > 0 && hasFts) db.run("INSERT INTO history_fts(history_fts) VALUES('rebuild')");
 	});
 	tx(sessionIds);
@@ -146,10 +147,10 @@ function deleteStatsRowsForSession(db: Database, sessionPath: string): number {
 		const nestedPrefix = `${sessionArtifactsPath(sessionPath)}${path.sep}`;
 		// Smallest string greater than every string starting with `nestedPrefix`.
 		const nestedEnd = `${nestedPrefix.slice(0, -1)}${String.fromCharCode(nestedPrefix.charCodeAt(nestedPrefix.length - 1) + 1)}`;
-		for (const { statement } of deletionStatements) {
+		each(deletionStatements, ({ statement }) => {
 			const result = statement.run(sessionPath, nestedPrefix, nestedEnd) as SqliteRunResult;
 			deleted += sqliteNumber(result.changes);
-		}
+		});
 	});
 	tx();
 	return deleted;
@@ -195,13 +196,13 @@ export function purgeDeletedSessionRows(sessionPath: string, options?: PurgeDele
 	const resolvedId = sessionId ?? readSessionHeaderIdSync(sessionPath);
 	const historyDbPaths = testDefaultPaths ? [] : [options?.historyDbPath ?? getHistoryDbPath()];
 	if (recapJournalPath !== undefined) historyDbPaths.push(recapJournalPath);
-	for (const historyDbPath of historyDbPaths) {
+	each(historyDbPaths, historyDbPath => {
 		try {
 			if (resolvedId !== undefined && fs.existsSync(historyDbPath)) {
 				deleteHistoryRowsForSessions(historyDbPath, [resolvedId]);
 			}
 		} catch {}
-	}
+	});
 	if (testDefaultPaths) return;
 	try {
 		const statsDbPath = options?.statsDbPath ?? getStatsDbPath();

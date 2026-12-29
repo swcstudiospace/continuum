@@ -23,6 +23,7 @@ import type { ContextUsageBreakdown, SessionStats } from "./agent-session-types"
 import { getLatestCompactionEntry } from "./session-context";
 import type { SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Non-message accounting recorded with a provider prompt. */
 interface NonMessageSnapshot {
@@ -86,8 +87,19 @@ export function countServerOccupancyTail(
 	anchorIndex: number,
 ): number {
 	let tokens = 0;
-	for (let index = usageTailStart(messages, anchorIndex); index < messages.length; index++) {
-		tokens += tokenizer.countMessage(messages[index]);
+	{
+		let cursor = usageTailStart(messages, anchorIndex);
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < messages.length)) return BREAK;
+			tokens += tokenizer.countMessage(messages[index]);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return tokens;
 }
@@ -112,11 +124,22 @@ function forEachActiveModelUsage(branch: readonly SessionEntry[], visit: (usage:
 	const latestCompaction = getLatestCompactionEntry(branch);
 	const compactionIndex = latestCompaction ? branch.lastIndexOf(latestCompaction) : -1;
 	let resetIndex = -1;
-	for (let index = branch.length - 1; index > compactionIndex; index--) {
-		if (branch[index].type === "reset_boundary") {
-			resetIndex = index;
-			break;
-		}
+	{
+		let cursor2 = branch.length - 1;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index > compactionIndex)) return BREAK;
+			if (branch[index].type === "reset_boundary") {
+				resetIndex = index;
+				return BREAK;
+			}
+
+			if (budget2 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin2(index - 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	let startIndex = 0;
 	if (resetIndex > compactionIndex) {
@@ -124,11 +147,29 @@ function forEachActiveModelUsage(branch: readonly SessionEntry[], visit: (usage:
 	} else if (latestCompaction) {
 		const firstKeptIndex = branch.findIndex(entry => entry.id === latestCompaction.firstKeptEntryId);
 		startIndex = firstKeptIndex >= 0 ? firstKeptIndex : compactionIndex + 1;
-		while (startIndex > 0 && !isUsageWindowBoundary(branch[startIndex - 1])) startIndex--;
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(startIndex > 0 && !isUsageWindowBoundary(branch[startIndex - 1]))) return BREAK;
+				startIndex--;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
+		}
 	}
-	for (let index = startIndex; index < branch.length; index++) {
-		const entry = branch[index];
-		if (entry.type === "model_usage") visit(entry.usage);
+	{
+		let cursor3 = startIndex;
+		const spin4 = (index: number, budget4: number): Break | undefined => {
+			if (!(index < branch.length)) return BREAK;
+			const entry = branch[index];
+			if (entry.type === "model_usage") visit(entry.usage);
+
+			if (budget4 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 }
 
@@ -217,14 +258,14 @@ export class SessionStatsTracker {
 			tokens.cacheWrite += usage.cacheWrite;
 			tokens.total += usage.totalTokens;
 		};
-		for (const message of this.#host.agent.state.messages) {
+		each(this.#host.agent.state.messages, message => {
 			if (message.role === "assistant") {
 				if (message.usage) addUsage(message.usage);
 			} else if (message.role === "toolResult" && message.toolName === "task") {
 				const usage = taskToolUsage(message.details);
 				if (usage) addUsage(usage);
 			}
-		}
+		});
 		forEachActiveModelUsage(this.#host.sessionManager.getBranchView(), addUsage);
 		return tokens;
 	}
@@ -269,7 +310,7 @@ export class SessionStatsTracker {
 				committedAcuCost += credits.acuCost ?? 0;
 			}
 		};
-		for (const message of state.messages) {
+		each(state.messages, message => {
 			if (message.role === "user") {
 				userMessages++;
 			} else if (message.role === "toolResult") {
@@ -286,18 +327,18 @@ export class SessionStatsTracker {
 				}
 			} else if (message.role === "assistant") {
 				assistantMessages++;
-				for (const content of message.content) {
+				each(message.content, content => {
 					if (content.type === "toolCall") toolCalls++;
-				}
+				});
 				// Persisted and imported transcripts can predate usage metadata despite the current message type.
 				const usage = message.usage;
-				if (!usage) continue;
+				if (!usage) return;
 				addUsage(usage);
 				if (message.upstreamModel !== undefined) {
 					routedModels[message.upstreamModel] = (routedModels[message.upstreamModel] ?? 0) + 1;
 				}
 			}
-		}
+		});
 		forEachActiveModelUsage(this.#host.sessionManager.getBranchView(), addUsage);
 		return {
 			sessionFile: this.#host.sessionManager.getSessionFile(),
@@ -350,11 +391,22 @@ export class SessionStatsTracker {
 		const pending = this.#pendingContextSnapshot;
 
 		let anchorEntry: SessionMessageEntry | undefined;
-		for (let index = branchEntries.length - 1; index > compactionIndex; index--) {
-			const entry = branchEntries[index];
-			if (entry.type !== "message" || !isTranscriptUsageAnchor(entry.message)) continue;
-			anchorEntry = entry;
-			break;
+		{
+			let cursor4 = branchEntries.length - 1;
+			const spin5 = (index: number, budget5: number): Break | undefined => {
+				if (!(index > compactionIndex)) return BREAK;
+				const entry = branchEntries[index];
+				if (entry.type !== "message" || !isTranscriptUsageAnchor(entry.message)) {
+					if (budget5 === 0) {
+						cursor4 = index - 1;
+						return;
+					}
+					return spin5(index - 1, budget5 - 1);
+				}
+				anchorEntry = entry;
+				return BREAK;
+			};
+			unfold(() => spin5(cursor4, 64));
 		}
 
 		const activeMessages = this.#host.agent.state.messages;
@@ -437,56 +489,79 @@ export class SessionStatsTracker {
 		pendingMessages?: readonly AgentMessage[],
 	): AuthoritativeServerOccupancy | undefined {
 		const branch = this.#host.sessionManager.getBranchView();
-		for (let index = branch.length - 1; index >= 0; index--) {
-			const entry = branch[index];
-			if (entry.type === "compaction" || entry.type === "reset_boundary") break;
-			if (entry.type !== "message" || entry.message.role !== "assistant") continue;
-			const anchorMessage = entry.message;
-			if (
-				anchorMessage.stopReason === "aborted" ||
-				(anchorMessage.stopReason === "error" && anchorMessage.errorRequiresCompaction !== true)
-			) {
-				continue;
-			}
-			if (!isAuthoritativeServerAnchor(anchorMessage, model)) return undefined;
-			const snapshot = anchorMessage.contextSnapshot;
-			// A reopened session's process-local epoch restarts at zero.
-			if (!((snapshot?.compactionEpoch ?? 0) >= this.#compactionEpoch)) return undefined;
-
-			const messages = this.#host.agent.state.messages;
-			let anchorIndex = messages.lastIndexOf(anchorMessage);
-			if (anchorIndex < 0) {
-				anchorIndex = messages.findLastIndex(
-					message =>
-						message.role === "assistant" &&
-						message.timestamp === anchorMessage.timestamp &&
-						message.model === anchorMessage.model &&
-						message.provider === anchorMessage.provider,
-				);
-			}
-			if (anchorIndex < 0) return undefined;
-
-			const tokenizer = this.#tokenizer;
-			let nonMessageGrowth = 0;
-			if (snapshot) {
-				const current = this.#currentNonMessageSnapshot(tokenizer);
-				if (snapshot.toolSchemaTokens === undefined) {
-					nonMessageGrowth = Math.max(0, current.nonMessageTokens - snapshot.nonMessageTokens);
-				} else {
-					const schemaDelta = current.toolSchemaTokens - snapshot.toolSchemaTokens;
-					nonMessageGrowth =
-						Math.max(0, schemaDelta) +
-						Math.max(0, current.nonMessageTokens - snapshot.nonMessageTokens - schemaDelta);
+		{
+			let cursor5 = branch.length - 1;
+			const spin6 = (
+				index: number,
+				budget6: number,
+			): Returned<AuthoritativeServerOccupancy | undefined> | Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const entry = branch[index];
+				if (entry.type === "compaction" || entry.type === "reset_boundary") return BREAK;
+				if (entry.type !== "message" || entry.message.role !== "assistant") {
+					if (budget6 === 0) {
+						cursor5 = index - 1;
+						return;
+					}
+					return spin6(index - 1, budget6 - 1);
 				}
-			}
-			return {
-				anchorMessage,
-				tokens:
-					anchorMessage.usage.contextTokens +
-					nonMessageGrowth +
-					countServerOccupancyTail(tokenizer, messages, anchorIndex) +
-					(pendingMessages ? tokenizer.countMessages(pendingMessages) : 0),
+				const anchorMessage = entry.message;
+				if (
+					anchorMessage.stopReason === "aborted" ||
+					(anchorMessage.stopReason === "error" && anchorMessage.errorRequiresCompaction !== true)
+				) {
+					{
+						if (budget6 === 0) {
+							cursor5 = index - 1;
+							return;
+						}
+						return spin6(index - 1, budget6 - 1);
+					}
+				}
+				if (!isAuthoritativeServerAnchor(anchorMessage, model)) return returning(undefined);
+				const snapshot = anchorMessage.contextSnapshot;
+				// A reopened session's process-local epoch restarts at zero.
+				if (!((snapshot?.compactionEpoch ?? 0) >= this.#compactionEpoch)) return returning(undefined);
+
+				const messages = this.#host.agent.state.messages;
+				let anchorIndex = messages.lastIndexOf(anchorMessage);
+				if (anchorIndex < 0) {
+					anchorIndex = messages.findLastIndex(
+						message =>
+							message.role === "assistant" &&
+							message.timestamp === anchorMessage.timestamp &&
+							message.model === anchorMessage.model &&
+							message.provider === anchorMessage.provider,
+					);
+				}
+				if (anchorIndex < 0) return returning(undefined);
+
+				const tokenizer = this.#tokenizer;
+				let nonMessageGrowth = 0;
+				if (snapshot) {
+					const current = this.#currentNonMessageSnapshot(tokenizer);
+					if (snapshot.toolSchemaTokens === undefined) {
+						nonMessageGrowth = Math.max(0, current.nonMessageTokens - snapshot.nonMessageTokens);
+					} else {
+						const schemaDelta = current.toolSchemaTokens - snapshot.toolSchemaTokens;
+						nonMessageGrowth =
+							Math.max(0, schemaDelta) +
+							Math.max(0, current.nonMessageTokens - snapshot.nonMessageTokens - schemaDelta);
+					}
+				}
+				return returning({
+					anchorMessage,
+					tokens:
+						anchorMessage.usage.contextTokens +
+						nonMessageGrowth +
+						countServerOccupancyTail(tokenizer, messages, anchorIndex) +
+						(pendingMessages ? tokenizer.countMessages(pendingMessages) : 0),
+				});
 			};
+			{
+				const walked = unfold(() => spin6(cursor5, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return undefined;
 	}

@@ -30,6 +30,7 @@ import type { SessionEntry, SessionHeader, SessionTreeNode, UsageStatistics } fr
 import type { ReadonlySessionManager } from "../../session/session-manager";
 import { isMainThread } from "../identity";
 import type { RpcCodec } from "../rpc";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Codec kind of {@link toolContextCodec}. */
 export const TOOL_CONTEXT_KIND = "custom-tool-context";
@@ -208,8 +209,19 @@ function wireSessionView(manager: ReadonlySessionManager): WireSessionView {
 /** The settings a worker can name to main: itself when it mirrors a main instance, else its nearest mirrored ancestor. */
 function sendableSettings(settings: Settings | undefined): Settings | undefined {
 	if (isMainThread()) return settings;
-	for (let current = settings; current; current = current.overlayParent()) {
-		if (current.isMirror) return current;
+	{
+		let current = settings;
+		const spin = (budget: number): Returned<Settings | undefined> | Break | undefined => {
+			if (!current) return BREAK;
+			if (current.isMirror) return returning(current);
+
+			current = current.overlayParent();
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }

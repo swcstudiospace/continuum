@@ -13,6 +13,7 @@ import { TRUNCATE_LENGTHS } from "../utils/render-utils";
 import { singleLine, truncateToWidth } from "../utils/text-width";
 import { formatSlowModeResetClock } from "./anthropic-slow-mode";
 import type { SessionEntry } from "./session-entries";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export const SCHEDULED_PROMPTS_CUSTOM_TYPE = "scheduled_prompts";
 
@@ -81,14 +82,30 @@ function isScheduledPrompt(value: unknown): value is ScheduledPrompt {
 
 /** The newest scheduled-prompt snapshot among `entries`; malformed prompts are dropped. */
 export function readScheduledPrompts(entries: readonly SessionEntry[]): ScheduledPromptsEntryData {
-	for (let i = entries.length - 1; i >= 0; i--) {
-		const entry = entries[i];
-		if (entry.type !== "custom" || entry.customType !== SCHEDULED_PROMPTS_CUSTOM_TYPE) continue;
-		const data = entry.data as { nextId?: unknown; prompts?: unknown } | undefined;
-		const prompts = Array.isArray(data?.prompts) ? data.prompts.filter(isScheduledPrompt) : [];
-		const highest = prompts.reduce((max, prompt) => Math.max(max, prompt.id), 0);
-		const nextId = Number.isSafeInteger(data?.nextId) ? Math.max(data?.nextId as number, highest + 1) : highest + 1;
-		return { nextId, prompts };
+	{
+		let cursor = entries.length - 1;
+		const spin = (i: number, budget: number): Returned<ScheduledPromptsEntryData> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const entry = entries[i];
+			if (entry.type !== "custom" || entry.customType !== SCHEDULED_PROMPTS_CUSTOM_TYPE) {
+				if (budget === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin(i - 1, budget - 1);
+			}
+			const data = entry.data as { nextId?: unknown; prompts?: unknown } | undefined;
+			const prompts = Array.isArray(data?.prompts) ? data.prompts.filter(isScheduledPrompt) : [];
+			const highest = prompts.reduce((max, prompt) => Math.max(max, prompt.id), 0);
+			const nextId = Number.isSafeInteger(data?.nextId)
+				? Math.max(data?.nextId as number, highest + 1)
+				: highest + 1;
+			return returning({ nextId, prompts });
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return { nextId: 1, prompts: [] };
 }
@@ -182,7 +199,9 @@ export class PromptScheduler {
 
 	#changed(): void {
 		this.#arm();
-		for (const listener of this.#listeners) listener();
+		each(this.#listeners, listener => {
+			listener();
+		});
 	}
 
 	#arm(): void {
@@ -201,21 +220,28 @@ export class PromptScheduler {
 		this.#firing = true;
 		const generation = this.#generation;
 		try {
-			for (;;) {
-				const due = this.#prompts[0];
-				if (!due || due.dueAt > this.#clock.now()) break;
-				const delivery = await this.#host.deliver(due);
-				if (generation !== this.#generation) return;
-				if (delivery === "busy") {
-					this.#retryAt = this.#clock.now() + BUSY_RETRY_MS;
-					break;
-				}
-				this.#retryAt = 0;
-				// Cancelled while the session took it: the session already has it either way.
-				if (this.#prompts.includes(due)) {
-					this.#prompts = this.#prompts.filter(prompt => prompt !== due);
-					this.#host.persist({ nextId: this.#nextId, prompts: this.#prompts });
-					for (const listener of this.#listeners) listener();
+			{
+				{
+					const walked1 = await unfoldAsync(async () => {
+						const due = this.#prompts[0];
+						if (!due || due.dueAt > this.#clock.now()) return BREAK;
+						const delivery = await this.#host.deliver(due);
+						if (generation !== this.#generation) return returning(undefined);
+						if (delivery === "busy") {
+							this.#retryAt = this.#clock.now() + BUSY_RETRY_MS;
+							return BREAK;
+						}
+						this.#retryAt = 0;
+						// Cancelled while the session took it: the session already has it either way.
+						if (this.#prompts.includes(due)) {
+							this.#prompts = this.#prompts.filter(prompt => prompt !== due);
+							this.#host.persist({ nextId: this.#nextId, prompts: this.#prompts });
+							each(this.#listeners, listener => {
+								listener();
+							});
+						}
+					});
+					if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 				}
 			}
 		} finally {
@@ -330,20 +356,20 @@ export function resolveRateLimitResetAt(input: {
 }): number | undefined {
 	const { nowMs } = input;
 	let blocked: number | undefined;
-	for (const at of input.blockedUntil) {
+	each(input.blockedUntil, at => {
 		if (at !== undefined && at > nowMs && (blocked === undefined || at > blocked)) blocked = at;
-	}
+	});
 	let soonest: number | undefined;
-	for (const limit of input.limits) {
+	each(input.limits, limit => {
 		const at = limit.window?.resetsAt;
-		if (at === undefined || !Number.isFinite(at) || at <= nowMs) continue;
+		if (at === undefined || !Number.isFinite(at) || at <= nowMs) return;
 		const exhausted = limit.status === "exhausted" || (resolveUsedFraction(limit) ?? 0) >= 1;
 		if (exhausted) {
 			if (blocked === undefined || at > blocked) blocked = at;
 		} else if (soonest === undefined || at < soonest) {
 			soonest = at;
 		}
-	}
+	});
 	return blocked ?? soonest;
 }
 

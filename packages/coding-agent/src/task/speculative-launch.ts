@@ -26,6 +26,7 @@ import {
 } from "@oh-my-pi/pi-agent-core";
 import type { TaskParams } from "./task-details";
 import type { SpawnRun } from "./spawn-run";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Incremental scanner over streamed batch-task argument JSON. Extracts the
@@ -88,64 +89,81 @@ export class BatchArgsScanner {
 	/** Scan `chunk`, the part of the buffer past the last scanned position. */
 	#scan(chunk: string): void {
 		const base = this.#pos;
-		for (let offset = 0; offset < chunk.length && !this.#malformed; offset++) {
-			const char = chunk[offset];
-			const i = base + offset;
-			if (this.#inString) {
-				if (this.#escaped) this.#escaped = false;
-				else if (char === "\\") this.#escaped = true;
-				else if (char === '"') {
-					this.#inString = false;
-					// Only top-level strings matter; slicing a streamed (rope) buffer copies it.
-					if (this.#depth === 1) this.#closeString(this.#raw.slice(this.#stringStart, i + 1));
+		{
+			let cursor = 0;
+			const spin = (offset: number, budget: number): Break | undefined => {
+				if (!(offset < chunk.length && !this.#malformed)) return BREAK;
+				const char = chunk[offset];
+				const i = base + offset;
+				if (this.#inString) {
+					if (this.#escaped) this.#escaped = false;
+					else if (char === "\\") this.#escaped = true;
+					else if (char === '"') {
+						this.#inString = false;
+						// Only top-level strings matter; slicing a streamed (rope) buffer copies it.
+						if (this.#depth === 1) this.#closeString(this.#raw.slice(this.#stringStart, i + 1));
+					}
+					{
+						if (budget === 0) {
+							cursor = offset + 1;
+							return;
+						}
+						return spin(offset + 1, budget - 1);
+					}
 				}
-				continue;
-			}
-			const atItemLevel = this.#inTasks && this.#depth === 2;
-			switch (char) {
-				case '"':
-					if (atItemLevel) this.#malformed = true;
-					this.#inString = true;
-					this.#stringStart = i;
-					break;
-				case "{":
-				case "[":
-					if (this.#depth === 0 && char !== "{") this.#malformed = true;
-					if (this.#depth === 1 && !this.#expectKey && this.#key === "tasks") {
-						if (char === "[") this.#inTasks = true;
-						else this.#malformed = true;
-					}
-					if (atItemLevel) {
-						if (char === "{") {
-							this.#itemStart = i;
-							this.#itemsOpened++;
-						} else this.#malformed = true;
-					}
-					this.#depth++;
-					if (this.#depth === 1) this.#expectKey = true;
-					break;
-				case "}":
-				case "]":
-					this.#depth--;
-					if (this.#inTasks && this.#depth === 2 && char === "}")
-						this.#closeItem(this.#raw.slice(this.#itemStart, i + 1));
-					else if (this.#inTasks && this.#depth === 1) this.#inTasks = false;
-					break;
-				case ":":
-					if (this.#depth === 1) this.#expectKey = false;
-					break;
-				case ",":
-					if (this.#depth === 1) this.#expectKey = true;
-					break;
-				case " ":
-				case "\n":
-				case "\r":
-				case "\t":
-					break;
-				default:
-					// Scalars are only legal as values nested inside an item or beside `tasks`.
-					if (atItemLevel) this.#malformed = true;
-			}
+				const atItemLevel = this.#inTasks && this.#depth === 2;
+				switch (char) {
+					case '"':
+						if (atItemLevel) this.#malformed = true;
+						this.#inString = true;
+						this.#stringStart = i;
+						break;
+					case "{":
+					case "[":
+						if (this.#depth === 0 && char !== "{") this.#malformed = true;
+						if (this.#depth === 1 && !this.#expectKey && this.#key === "tasks") {
+							if (char === "[") this.#inTasks = true;
+							else this.#malformed = true;
+						}
+						if (atItemLevel) {
+							if (char === "{") {
+								this.#itemStart = i;
+								this.#itemsOpened++;
+							} else this.#malformed = true;
+						}
+						this.#depth++;
+						if (this.#depth === 1) this.#expectKey = true;
+						break;
+					case "}":
+					case "]":
+						this.#depth--;
+						if (this.#inTasks && this.#depth === 2 && char === "}")
+							this.#closeItem(this.#raw.slice(this.#itemStart, i + 1));
+						else if (this.#inTasks && this.#depth === 1) this.#inTasks = false;
+						break;
+					case ":":
+						if (this.#depth === 1) this.#expectKey = false;
+						break;
+					case ",":
+						if (this.#depth === 1) this.#expectKey = true;
+						break;
+					case " ":
+					case "\n":
+					case "\r":
+					case "\t":
+						break;
+					default:
+						// Scalars are only legal as values nested inside an item or beside `tasks`.
+						if (atItemLevel) this.#malformed = true;
+				}
+
+				if (budget === 0) {
+					cursor = offset + 1;
+					return;
+				}
+				return spin(offset + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		this.#pos = this.#raw.length;
 	}
@@ -229,14 +247,23 @@ export class TaskLaunchSession implements ToolSpeculationStreamSession {
 		const context = scanner.context;
 		if (scanner.malformed || context === undefined) return;
 		const items = scanner.items;
-		for (let index = this.#planned.size; index < items.length; index++) {
-			const batch = { context, tasks: items.slice(0, index + 1) };
-			const spawn = this.#options.launcher.spawns(batch)?.[index];
-			if (!spawn) {
-				this.#halted = true;
-				return;
+		{
+			let index = this.#planned.size;
+			{
+				const walked = unfold(() => {
+					if (!(index < items.length)) return BREAK;
+					const batch = { context, tasks: items.slice(0, index + 1) };
+					const spawn = this.#options.launcher.spawns(batch)?.[index];
+					if (!spawn) {
+						this.#halted = true;
+						return returning(undefined);
+					}
+					this.#schedule(toolCall, batch, spawn, index);
+
+					index++;
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
-			this.#schedule(toolCall, batch, spawn, index);
 		}
 	}
 
@@ -253,8 +280,19 @@ export class TaskLaunchSession implements ToolSpeculationStreamSession {
 			return;
 		}
 		if (this.#halted) return;
-		for (let index = this.#planned.size; index < spawns.length; index++) {
-			this.#schedule(context.toolCall, context.args, spawns[index], index);
+		{
+			let cursor2 = this.#planned.size;
+			const spin2 = (index: number, budget2: number): Break | undefined => {
+				if (!(index < spawns.length)) return BREAK;
+				this.#schedule(context.toolCall, context.args, spawns[index], index);
+
+				if (budget2 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 	}
 
@@ -272,11 +310,11 @@ export class TaskLaunchSession implements ToolSpeculationStreamSession {
 		const adopted = new Map<number, SpawnRun>();
 		if (this.#closed) return adopted;
 		this.#close();
-		for (const [index, run] of this.#runs) {
+		each(this.#runs, ([index, run]) => {
 			const spawn = spawns[index];
 			if (spawn && canonicalJson(spawn) === this.#planned.get(index)) adopted.set(index, run);
 			else run.discard("task call changed after speculative launch");
-		}
+		});
 		this.#runs.clear();
 		return adopted;
 	}
@@ -289,7 +327,9 @@ export class TaskLaunchSession implements ToolSpeculationStreamSession {
 	discard(reason: string): void {
 		if (this.#closed) return;
 		this.#close();
-		for (const run of this.#runs.values()) run.discard(reason);
+		each(this.#runs.values(), run => {
+			run.discard(reason);
+		});
 		this.#runs.clear();
 	}
 
@@ -300,9 +340,12 @@ export class TaskLaunchSession implements ToolSpeculationStreamSession {
 	}
 
 	#matches(spawns: readonly TaskParams[]): boolean {
-		for (const [index, planned] of this.#planned) {
-			const spawn = spawns[index];
-			if (!spawn || canonicalJson(spawn) !== planned) return false;
+		{
+			const walked1 = first(this.#planned, ([index, planned]): Returned<boolean> | undefined => {
+				const spawn = spawns[index];
+				if (!spawn || canonicalJson(spawn) !== planned) return returning(false);
+			});
+			if (walked1) return walked1.value;
 		}
 		return true;
 	}

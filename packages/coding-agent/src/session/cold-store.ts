@@ -19,6 +19,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { logger } from "@oh-my-pi/pi-utils";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Fields shorter than this, as JSON, stay in memory: their accessor would cost about as much. */
 const MIN_STOW_CHARS = 2048;
@@ -177,8 +178,14 @@ export class ColdStore {
 		const offset = this.#size;
 		try {
 			let written = 0;
-			while (written < data.length) {
-				written += fs.writeSync(this.#fd, data, written, data.length - written, offset + written);
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!(written < data.length)) return BREAK;
+					written += fs.writeSync(this.#fd, data, written, data.length - written, offset + written);
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 		} catch (error) {
 			this.#failed = true;
@@ -192,11 +199,17 @@ export class ColdStore {
 	#read(slot: Slot): unknown {
 		const data = Buffer.allocUnsafe(slot.bytes);
 		let read = 0;
-		while (read < slot.bytes) {
-			const count = fs.readSync(this.#fd, data, read, slot.bytes - read, slot.offset + read);
-			if (count === 0)
-				throw new Error(`Session cold store ended ${slot.bytes - read} bytes short of field "${slot.key}"`);
-			read += count;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(read < slot.bytes)) return BREAK;
+				const count = fs.readSync(this.#fd, data, read, slot.bytes - read, slot.offset + read);
+				if (count === 0)
+					throw new Error(`Session cold store ended ${slot.bytes - read} bytes short of field "${slot.key}"`);
+				read += count;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return JSON.parse(data.toString("utf8"));
 	}

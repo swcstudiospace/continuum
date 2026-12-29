@@ -18,6 +18,7 @@ import { isPerCallContextMessage, markPerCallContextMessage } from "@oh-my-pi/pi
 import { isRecord, prompt } from "@oh-my-pi/pi-utils";
 import dateCwdReminderTemplate from "../prompts/system/date-cwd-reminder.md" with { type: "text" };
 import type { SessionEntry } from "./session-entries";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Renders the reminder text for the given local calendar date and cwd. */
 export function renderDateCwdReminder(date: string, cwd: string): string {
@@ -103,11 +104,21 @@ export function createSessionDateCwdReminderJournal(sessionManager: {
 	 */
 	const continues = (id: string | null, ancestor: string | null): boolean => {
 		if (ancestor === null) return true;
-		for (let cursor = id; cursor !== null;) {
-			if (cursor === ancestor) return true;
-			const entry = sessionManager.getEntry(cursor);
-			if (entry && placementOfEntry(entry) && !written.has(cursor)) return false;
-			cursor = entry?.parentId ?? null;
+		{
+			let cursor = id;
+			const spin = (budget: number): Returned<boolean> | Break | undefined => {
+				if (!(cursor !== null)) return BREAK;
+				if (cursor === ancestor) return returning(true);
+				const entry = sessionManager.getEntry(cursor);
+				if (entry && placementOfEntry(entry) && !written.has(cursor)) return returning(false);
+				cursor = entry?.parentId ?? null;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return false;
 	};
@@ -303,22 +314,22 @@ export class DateCwdReminderInjector {
 			return shifted === 0 ? base : `${base}#${shifted}`;
 		};
 		const injections = new Map<string, Injection>();
-		for (const [key, injection] of state.injections) {
+		each(state.injections, ([key, injection]) => {
 			const shifted = shift(key);
 			if (shifted !== undefined) injections.set(shifted, injection);
-		}
+		});
 		state.injections = injections;
 		const seen = new Set<string>();
-		for (const key of state.seen) {
+		each(state.seen, key => {
 			const shifted = shift(key);
 			if (shifted !== undefined) seen.add(shifted);
-		}
+		});
 		state.seen = seen;
 		const controls: AnchoredControl[] = [];
-		for (const control of state.controls) {
+		each(state.controls, control => {
 			const shifted = shift(control.anchor);
 			if (shifted !== undefined) controls.push({ anchor: shifted, message: control.message });
-		}
+		});
 		state.controls = controls;
 		state.counts = counts;
 	}
@@ -334,17 +345,17 @@ export class DateCwdReminderInjector {
 	#predecessorOf(keys: string[]): { root: string; state: RootState } | undefined {
 		let best: { root: string; state: RootState } | undefined;
 		let bestShared = 0;
-		for (const [root, state] of this.#states) {
+		each(this.#states, ([root, state]) => {
 			let shared = 0;
-			for (const key of keys) {
+			each(keys, key => {
 				if (state.seen.has(key) || state.injections.has(key)) shared++;
-			}
+			});
 			// `>=`: the map runs oldest to newest, so a tie goes to the most recent.
 			if (shared > 0 && shared >= bestShared) {
 				best = { root, state };
 				bestShared = shared;
 			}
-		}
+		});
 		return best;
 	}
 
@@ -391,12 +402,12 @@ export class DateCwdReminderInjector {
 		};
 		this.#followOrdinals(state, counts, true);
 		const present = new Set(keys);
-		for (const key of state.injections.keys()) {
+		each(state.injections.keys(), key => {
 			if (!present.has(key)) state.injections.delete(key);
-		}
-		for (const key of state.seen) {
+		});
+		each(state.seen, key => {
 			if (!present.has(key)) state.seen.delete(key);
-		}
+		});
 		state.controls = state.controls.filter(control => present.has(control.anchor));
 		if (recreated) {
 			state.injections.set(root, {
@@ -413,19 +424,24 @@ export class DateCwdReminderInjector {
 			state.injections.set(root, { reminder, source: firstUser, injected: injectReminder(firstUser, reminder) });
 		}
 		if (this.#journal) {
-			for (const [turn, injection] of state.injections) {
-				this.#journal.record({
+			each(state.injections, ([turn, injection]) => {
+				this.#journal!.record({
 					conversation: root,
 					turn,
 					reminder: injection.reminder,
 					placement: "prefix",
 					...(turn === root ? { firstTurn: firstTurnDigest(firstUser) } : {}),
 				});
-			}
-			for (const { anchor, message } of state.controls) {
-				if (typeof message.content !== "string") continue;
-				this.#journal.record({ conversation: root, turn: anchor, reminder: message.content, placement: "control" });
-			}
+			});
+			each(state.controls, ({ anchor, message }) => {
+				if (typeof message.content !== "string") return;
+				this.#journal!.record({
+					conversation: root,
+					turn: anchor,
+					reminder: message.content,
+					placement: "control",
+				});
+			});
 		}
 		return state;
 	}
@@ -465,8 +481,8 @@ export class DateCwdReminderInjector {
 		};
 		// A journaled turn was sent even when no reply followed it (an interrupted request).
 		let lastSent = messages.findLastIndex(message => message.role === "assistant");
-		for (const placement of placements) {
-			if (placement.conversation !== conversation) continue;
+		each(placements, placement => {
+			if (placement.conversation !== conversation) return;
 			// The conversation's first turn may be back under a new key; it is this request's first turn.
 			const turn = placement.turn === conversation ? root : placement.turn;
 			const index = indexOf.get(turn);
@@ -485,19 +501,31 @@ export class DateCwdReminderInjector {
 				}
 				if (moved === -1) state.controls.push(control);
 				else state.controls[moved] = control;
-				continue;
+				return;
 			}
-			if (index === undefined) continue;
+			if (index === undefined) return;
 			const source = messages[index]!;
-			if (source.role !== "user") continue;
+			if (source.role !== "user") return;
 			state.injections.set(turn, {
 				reminder: placement.reminder,
 				source,
 				injected: injectReminder(source, placement.reminder),
 			});
-		}
+		});
 		state.controls = state.controls.filter(control => indexOf.has(control.anchor));
-		for (let index = 0; index <= lastSent; index++) state.seen.add(keys[index]!);
+		{
+			let cursor2 = 0;
+			const spin2 = (index: number, budget2: number): Break | undefined => {
+				if (!(index <= lastSent)) return BREAK;
+				state.seen.add(keys[index]!);
+				if (budget2 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
+		}
 		state.reminder = this.#carriedReminder(state, keys);
 		return state;
 	}
@@ -509,12 +537,26 @@ export class DateCwdReminderInjector {
 	 * point before it), and the model must then be told again.
 	 */
 	#carriedReminder(state: RootState, keys: string[]): string | undefined {
-		for (let index = keys.length - 1; index >= 0; index--) {
-			const key = keys[index]!;
-			const control = state.controls.findLast(control => control.anchor === key);
-			if (control && typeof control.message.content === "string") return control.message.content;
-			const injection = state.injections.get(key);
-			if (injection) return injection.reminder;
+		{
+			let cursor3 = keys.length - 1;
+			const spin3 = (index: number, budget3: number): Returned<string | undefined> | Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const key = keys[index]!;
+				const control = state.controls.findLast(control => control.anchor === key);
+				if (control && typeof control.message.content === "string") return returning(control.message.content);
+				const injection = state.injections.get(key);
+				if (injection) return returning(injection.reminder);
+
+				if (budget3 === 0) {
+					cursor3 = index - 1;
+					return;
+				}
+				return spin3(index - 1, budget3 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin3(cursor3, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		return undefined;
 	}
@@ -523,10 +565,16 @@ export class DateCwdReminderInjector {
 	#activate(root: string, state: RootState): void {
 		this.#states.delete(root);
 		this.#states.set(root, state);
-		while (this.#states.size > MAX_ROOTS) {
-			const oldest = this.#states.keys().next().value;
-			if (oldest === undefined) break;
-			this.#states.delete(oldest);
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(this.#states.size > MAX_ROOTS)) return BREAK;
+				const oldest = this.#states.keys().next().value;
+				if (oldest === undefined) return BREAK;
+				this.#states.delete(oldest);
+
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 	}
 
@@ -541,14 +589,14 @@ export class DateCwdReminderInjector {
 	#moveLegacyControls(state: RootState, messages: Message[], keys: string[], root: string): void {
 		let previousTurn: string | undefined;
 		const turnBefore = new Map<string, string>();
-		for (const [index, message] of messages.entries()) {
+		each(messages.entries(), ([index, message]) => {
 			if (!isPerCallContextMessage(message)) previousTurn = keys[index]!;
 			else if (previousTurn !== undefined) turnBefore.set(keys[index]!, previousTurn);
-		}
+		});
 		let moved = false;
-		for (const control of state.controls) {
+		each(state.controls, control => {
 			const anchor = turnBefore.get(control.anchor);
-			if (anchor === undefined || typeof control.message.content !== "string") continue;
+			if (anchor === undefined || typeof control.message.content !== "string") return;
 			// The journal names the first turn after its conversation: a hook may re-create it under a new key.
 			const journalName = (key: string) => (key === root ? state.conversation : key);
 			this.#journal?.record({
@@ -560,7 +608,7 @@ export class DateCwdReminderInjector {
 			});
 			control.anchor = anchor;
 			moved = true;
-		}
+		});
 		if (moved) state.reminder = this.#carriedReminder(state, keys) ?? state.reminder;
 	}
 
@@ -598,21 +646,50 @@ export class DateCwdReminderInjector {
 			// carries the reminder: a hook that stamps one with a fixed timestamp gives it
 			// the same key on every request, and the reminder would follow it to the tail.
 			let lastSent = -1;
-			for (let index = messages.length - 1; index >= 0; index--) {
-				if (!isPerCallContextMessage(messages[index]) && state.seen.has(keys[index]!)) {
-					lastSent = index;
-					break;
-				}
+			{
+				let cursor4 = messages.length - 1;
+				const spin5 = (index: number, budget5: number): Break | undefined => {
+					if (!(index >= 0)) return BREAK;
+					if (!isPerCallContextMessage(messages[index]) && state.seen.has(keys[index]!)) {
+						lastSent = index;
+						return BREAK;
+					}
+
+					if (budget5 === 0) {
+						cursor4 = index - 1;
+						return;
+					}
+					return spin5(index - 1, budget5 - 1);
+				};
+				unfold(() => spin5(cursor4, 64));
 			}
 			let lastTurn = messages.length - 1;
-			while (lastTurn >= 0 && isPerCallContextMessage(messages[lastTurn])) lastTurn--;
+			{
+				const spin6 = (budget6: number): Break | undefined => {
+					if (!(lastTurn >= 0 && isPerCallContextMessage(messages[lastTurn]))) return BREAK;
+					lastTurn--;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				};
+				unfold(() => spin6(64));
+			}
 			let newUser: number | undefined;
-			for (let index = lastTurn; index > lastSent; index--) {
-				const message = messages[index]!;
-				if (message.role === "user" && !isPerCallContextMessage(message)) {
-					newUser = index;
-					break;
-				}
+			{
+				let cursor5 = lastTurn;
+				const spin7 = (index: number, budget7: number): Break | undefined => {
+					if (!(index > lastSent)) return BREAK;
+					const message = messages[index]!;
+					if (message.role === "user" && !isPerCallContextMessage(message)) {
+						newUser = index;
+						return BREAK;
+					}
+
+					if (budget7 === 0) {
+						cursor5 = index - 1;
+						return;
+					}
+					return spin7(index - 1, budget7 - 1);
+				};
+				unfold(() => spin7(cursor5, 64));
 			}
 			const turnIndex = newUser ?? (lastTurn >= 0 ? lastTurn : messages.length - 1);
 			if (newUser !== undefined) {
@@ -636,11 +713,11 @@ export class DateCwdReminderInjector {
 		}
 
 		const controlsByAnchor = new Map<string, Message[]>();
-		for (const control of state.controls) {
+		each(state.controls, control => {
 			const controls = controlsByAnchor.get(control.anchor);
 			if (controls) controls.push(control.message);
 			else controlsByAnchor.set(control.anchor, [control.message]);
-		}
+		});
 		// The per-call messages that end this request. A control anchored on the last
 		// turn before them (or among them) goes after them, as a per-call message itself:
 		// right after its anchor it would be followed by messages the next request leaves
@@ -649,12 +726,19 @@ export class DateCwdReminderInjector {
 		// breakpoint on it would cache bytes no later request repeats. From the first
 		// request in which a turn follows its anchor, it sits right after the anchor.
 		let perCallTail = messages.length;
-		while (perCallTail > 0 && isPerCallContextMessage(messages[perCallTail - 1])) perCallTail--;
+		{
+			const spin8 = (budget8: number): Break | undefined => {
+				if (!(perCallTail > 0 && isPerCallContextMessage(messages[perCallTail - 1]))) return BREAK;
+				perCallTail--;
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			unfold(() => spin8(64));
+		}
 		const trailing: Message[] = [];
 
 		let changed = false;
 		const out: Message[] = [];
-		for (const [index, message] of messages.entries()) {
+		each(messages.entries(), ([index, message]) => {
 			const key = keys[index]!;
 			const injection = state.injections.get(key);
 			if (injection && message.role === "user") {
@@ -671,14 +755,16 @@ export class DateCwdReminderInjector {
 			const controls = controlsByAnchor.get(key);
 			if (controls) {
 				if (perCallTail < messages.length && index >= perCallTail - 1) {
-					for (const control of controls) trailing.push(perCallReminderControl(control));
+					each(controls, control => {
+						trailing.push(perCallReminderControl(control));
+					});
 				} else {
 					out.push(...controls);
 				}
 				changed = true;
 			}
 			state.seen.add(key);
-		}
+		});
 		out.push(...trailing);
 		return changed ? out : messages;
 	}

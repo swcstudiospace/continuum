@@ -66,6 +66,7 @@ import type {
 	SlowModeLanesProtocol,
 	WireSlowModeHookOptions,
 } from "./auth-protocol";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 type AuthRemote = RemoteObject<AuthStorageProtocol>;
 
@@ -159,7 +160,9 @@ class RemoteAuthAvailability {
 		this.#watchGenerations();
 		const wire = this.#remote.callSync("keys.availability", [...this.#askedProviders]);
 		const table = new Map<string, ProviderAuthAvailability>();
-		for (const name in wire) table.set(name, wire[name]);
+		each(forInKeys(wire), name => {
+			table.set(name, wire[name]);
+		});
 		this.#table = table;
 		return table;
 	}
@@ -168,7 +171,9 @@ class RemoteAuthAvailability {
 /** Providers a main-thread pass may ask a `baseUrlResolver` about: stored ones, built-in usage endpoints, `extra`. */
 function resolverDomain(availability: RemoteAuthAvailability, extra?: string): Set<string> {
 	const providers = new Set(availability.providers());
-	for (const usageProvider of DEFAULT_USAGE_PROVIDERS) providers.add(usageProvider.id);
+	each(DEFAULT_USAGE_PROVIDERS, usageProvider => {
+		providers.add(usageProvider.id);
+	});
 	if (extra !== undefined) providers.add(extra);
 	return providers;
 }
@@ -181,10 +186,10 @@ function baseUrlTable(
 ): BaseUrlTable | undefined {
 	if (!resolver) return undefined;
 	const table: BaseUrlTable = {};
-	for (const provider of resolverDomain(availability, extra)) {
+	each(resolverDomain(availability, extra), provider => {
 		const baseUrl = resolver(provider);
 		if (baseUrl !== undefined) table[provider] = baseUrl;
-	}
+	});
 	return table;
 }
 
@@ -378,9 +383,9 @@ class RemoteSessions
 		if (include) {
 			table = {};
 			// Main consults the table for stored providers only; the availability domain covers them.
-			for (const provider of this.#availability.providers()) {
-				table[provider] = [include(provider, false), include(provider, true)];
-			}
+			each(this.#availability.providers(), provider => {
+				table![provider] = [include(provider, false), include(provider, true)];
+			});
 		}
 		return this.#remote.callSync("sessions.inherit", sourceSessionId, targetSessionId, table);
 	}
@@ -450,7 +455,9 @@ export class RemoteUsage
 		this.#remote.notify("usage.setProvider", provider, usageProvider, apiKey);
 	}
 	replaceConfiguredProviders(providers: ReadonlyMap<Provider, UsageProvider>): void {
-		for (const [provider, usageProvider] of providers) assertWorkerUsageProvider(provider, usageProvider);
+		each(providers, ([provider, usageProvider]) => {
+			assertWorkerUsageProvider(provider, usageProvider);
+		});
 		this.#remote.notify("usage.replaceConfiguredProviders", [...providers]);
 	}
 }

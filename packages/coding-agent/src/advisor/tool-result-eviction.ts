@@ -1,6 +1,7 @@
 import type { AgentMessage, Tokenizer } from "@oh-my-pi/pi-agent-core";
 import { invalidateMessageCache, MIN_PRUNE_TOKENS } from "@oh-my-pi/pi-agent-core/compaction";
 import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Tools whose output the advisor can get back by calling them again. Anything
@@ -31,9 +32,23 @@ function isEvictionCandidate(message: AgentMessage, tokens: number): message is 
  * is protected, since the next delta usually touches the same files.
  */
 function latestReviewStart(messages: readonly AgentMessage[]): number {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i];
-		if (message.role === "user" && message.synthetic !== true) return i;
+	{
+		let cursor = messages.length - 1;
+		const spin = (i: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const message = messages[i];
+			if (message.role === "user" && message.synthetic !== true) return returning(i);
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return 0;
 }
@@ -60,7 +75,19 @@ export function evictStaleToolResults(messages: AgentMessage[], tokenizer: Token
 	const protectFrom = latestReviewStart(messages);
 	// The protected tail is never blanked but is still re-written by any cut.
 	let nonCandidateAcc = 0;
-	for (let i = protectFrom; i < messages.length; i++) nonCandidateAcc += tokenizer.countMessage(messages[i]);
+	{
+		let cursor2 = protectFrom;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			nonCandidateAcc += tokenizer.countMessage(messages[i]);
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
+	}
 
 	// One backward pass over the evictable prefix, tracking the running objective:
 	//   saved(i)   = Σ (tokens − stub) over candidates at index >= i
@@ -73,37 +100,71 @@ export function evictStaleToolResults(messages: AgentMessage[], tokenizer: Token
 	let bestMargin = 0;
 	let bestSaved = 0;
 
-	for (let i = protectFrom - 1; i >= 0; i--) {
-		const message = messages[i];
-		const tokens = tokenizer.countMessage(message);
-		if (!isEvictionCandidate(message, tokens)) {
-			nonCandidateAcc += tokens;
-			continue;
-		}
-		const stub = tokenizer.countTokens(createEvictionNotice(tokens));
-		savedAcc += tokens - stub;
-		stubAcc += stub;
-		const margin = savedAcc - (nonCandidateAcc + stubAcc);
-		// Strict improvement keeps the later (shallower) index on ties.
-		if (margin > bestMargin) {
-			bestMargin = margin;
-			bestIndex = i;
-			bestSaved = savedAcc;
-		}
+	{
+		let cursor3 = protectFrom - 1;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const message = messages[i];
+			const tokens = tokenizer.countMessage(message);
+			if (!isEvictionCandidate(message, tokens)) {
+				nonCandidateAcc += tokens;
+				{
+					if (budget3 === 0) {
+						cursor3 = i - 1;
+						return;
+					}
+					return spin3(i - 1, budget3 - 1);
+				}
+			}
+			const stub = tokenizer.countTokens(createEvictionNotice(tokens));
+			savedAcc += tokens - stub;
+			stubAcc += stub;
+			const margin = savedAcc - (nonCandidateAcc + stubAcc);
+			// Strict improvement keeps the later (shallower) index on ties.
+			if (margin > bestMargin) {
+				bestMargin = margin;
+				bestIndex = i;
+				bestSaved = savedAcc;
+			}
+
+			if (budget3 === 0) {
+				cursor3 = i - 1;
+				return;
+			}
+			return spin3(i - 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 
 	if (bestIndex < 0) return { evicted: 0, tokensSaved: 0 };
 
 	const prunedAt = Date.now();
 	let evicted = 0;
-	for (let i = bestIndex; i < protectFrom; i++) {
-		const message = messages[i];
-		const tokens = tokenizer.countMessage(message);
-		if (!isEvictionCandidate(message, tokens)) continue;
-		message.content = [{ type: "text", text: createEvictionNotice(tokens) }];
-		message.prunedAt = prunedAt;
-		invalidateMessageCache(message);
-		evicted++;
+	{
+		let cursor4 = bestIndex;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < protectFrom)) return BREAK;
+			const message = messages[i];
+			const tokens = tokenizer.countMessage(message);
+			if (!isEvictionCandidate(message, tokens)) {
+				if (budget4 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			}
+			message.content = [{ type: "text", text: createEvictionNotice(tokens) }];
+			message.prunedAt = prunedAt;
+			invalidateMessageCache(message);
+			evicted++;
+
+			if (budget4 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 
 	return { evicted, tokensSaved: bestSaved };

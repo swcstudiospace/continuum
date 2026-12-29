@@ -32,6 +32,7 @@ import {
 	type TranscriptReceipt,
 	type TranscriptRetain,
 } from "./outbox";
+import { type Break, BREAK, drain, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `notice` source of Hindsight recall/retain failures; print mode writes these to stderr. */
 export const HINDSIGHT_NOTICE_SOURCE = "Hindsight";
@@ -321,14 +322,7 @@ export class HindsightRetainQueue {
 			this.#timer = undefined;
 		}
 
-		if (this.#flushing) {
-			// Coalesce: wait for the in-flight drain and any re-drain its owner starts, then
-			// drain anything that landed after them so we don't strand items.
-			let drained = true;
-			while (this.#flushing) drained = await this.#flushing;
-			if (drained && this.#pending > 0) await this.flush();
-			return;
-		}
+		if (this.#flushing) return this.#coalesce(this.#flushing);
 
 		this.#pending = 0;
 		this.#flushing = this.#drain();
@@ -341,6 +335,16 @@ export class HindsightRetainQueue {
 		// An event published after this drain took its outbox snapshot missed it. Drain it now
 		// instead of waiting for another caller to flush, unless the drain failed or met
 		// contention: the retry it scheduled picks the event up without bypassing its backoff.
+		if (drained && this.#pending > 0) await this.flush();
+	}
+
+	/**
+	 * Waits for the in-flight drain and any re-drain its owner starts, then drains anything that
+	 * landed after them so we don't strand items.
+	 */
+	async #coalesce(inFlight: Promise<boolean>): Promise<void> {
+		const drained = await inFlight;
+		if (this.#flushing) return this.#coalesce(this.#flushing);
 		if (drained && this.#pending > 0) await this.flush();
 	}
 
@@ -412,10 +416,21 @@ export class HindsightRetainQueue {
  * continued from `key` = the rolling hash of messages[0, from).
  */
 function extendRetentionPrefixKey(key: string, messages: HindsightMessage[], from: number, to: number): string {
-	for (let i = from; i < to; i++) {
-		const m = messages[i];
-		if (m === undefined) break;
-		key = Bun.hash(`${key}\u0000${m.role}\u0000${m.content}\u0000${m.timestamp ?? ""}`).toString(36);
+	{
+		let cursor = from;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < to)) return BREAK;
+			const m = messages[i];
+			if (m === undefined) return BREAK;
+			key = Bun.hash(`${key}\u0000${m.role}\u0000${m.content}\u0000${m.timestamp ?? ""}`).toString(36);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return key;
 }
@@ -744,23 +759,25 @@ export class HindsightSessionState implements HindsightSessionStateApi {
 		if (!this.#pendingRetain || RETAIN_KIND_RANK[kind] > RETAIN_KIND_RANK[this.#pendingRetain]) {
 			this.#pendingRetain = kind;
 		}
-		// #drainRetains always awaits before returning, so its `finally` cannot clear
+		// #drainRetains runs a step before it releases, so the release cannot clear
 		// #retainRun before this assignment lands.
 		this.#retainRun ??= this.#drainRetains();
 		return this.#retainRun;
 	}
 
 	async #drainRetains(): Promise<void> {
-		try {
-			while (this.#pendingRetain) {
-				const kind = this.#pendingRetain;
+		await drain(
+			() => this.#pendingRetain,
+			async () => {
+				const kind = this.#pendingRetain!;
 				this.#pendingRetain = undefined;
 				if (kind === "forced") await this.#forceRetain();
 				else await this.#retainIfDue(kind);
-			}
-		} finally {
-			this.#retainRun = undefined;
-		}
+			},
+			() => {
+				this.#retainRun = undefined;
+			},
+		);
 	}
 
 	/**
@@ -912,7 +929,9 @@ export class HindsightSessionState implements HindsightSessionStateApi {
 		);
 		this.#failedMentalModels = [];
 		if (fresh.length === 0) return;
-		for (const model of fresh) this.#warnedMentalModelFailures.add(`${model.id} ${model.last_refresh_failed_at}`);
+		each(fresh, model => {
+			this.#warnedMentalModelFailures.add(`${model.id} ${model.last_refresh_failed_at}`);
+		});
 		const ids = memoryNoticeErrorText(fresh.map(model => `"${model.id}"`).join(", "));
 		// `/memory mm refresh` reads its id up to the first space, so a longer id would name another model.
 		const spaced = fresh.filter(model => /\s/.test(model.id)).length;

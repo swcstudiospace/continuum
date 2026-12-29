@@ -8,6 +8,7 @@ import type { AgentSessionEvent } from "./agent-session-events";
 import { escapeHarnessTags } from "./harness-tags";
 import type { CustomMessage } from "./messages";
 import type { SessionManager } from "./session-manager";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Capabilities the IRC bridge borrows from its owning session. */
 export interface IrcBridgeHost {
@@ -110,21 +111,22 @@ export class IrcBridge {
 	/** Distinct senders with an IRC message still queued for a turn yet to run (see {@link hasQueuedFrom}). */
 	queuedSenders(): string[] {
 		const senders = new Set<string>();
-		for (const queue of [this.#interrupts, this.#asides, this.#deferredWakes, this.#idleWakes]) {
-			for (const record of queue) {
-				if (record.role !== "custom" || record.customType !== "irc:incoming" || !isRecord(record.details)) continue;
+		each([this.#interrupts, this.#asides, this.#deferredWakes, this.#idleWakes], queue => {
+			each(queue, record => {
+				if (record.role !== "custom" || record.customType !== "irc:incoming" || !isRecord(record.details)) return;
 				const from = record.details.from;
 				if (typeof from === "string") senders.add(from);
-			}
-		}
+			});
+		});
 		return [...senders];
 	}
 
 	/** Waits until every in-flight wake-turn relay has settled. */
 	async waitForReplies(): Promise<void> {
-		while (this.#pendingReplies.size > 0) {
+		await unfoldAsync(async () => {
+			if (!(this.#pendingReplies.size > 0)) return BREAK;
 			await Promise.all(this.#pendingReplies);
-		}
+		});
 	}
 
 	/** Registers a reply obligation that {@link waitForReplies} must outlast. */
@@ -228,16 +230,20 @@ export class IrcBridge {
 		// everyone, so answering it must never replace a finished report.
 		let fromDescendant = false;
 		const seen = new Set<string>();
-		for (
+		{
 			let id = registry.get(msg.from)?.parentId;
-			id !== undefined && !seen.has(id);
-			id = registry.get(id)?.parentId
-		) {
-			if (id === msg.to) {
-				fromDescendant = true;
-				break;
-			}
-			seen.add(id);
+			const spin = (budget: number): Break | undefined => {
+				if (!(id !== undefined && !seen.has(id))) return BREAK;
+				if (id === msg.to) {
+					fromDescendant = true;
+					return BREAK;
+				}
+				seen.add(id);
+
+				id = registry.get(id)?.parentId;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		// The recipient's ancestor: its parent, grandparent, and so on. The main
 		// agent is the only broadcaster and every subagent descends from it, so a
@@ -245,12 +251,20 @@ export class IrcBridge {
 		// rather than waiting quietly for the next step boundary.
 		let fromAncestor = false;
 		const walked = new Set<string>();
-		for (let id = parentId; id !== undefined && !walked.has(id); id = registry.get(id)?.parentId) {
-			if (id === msg.from) {
-				fromAncestor = true;
-				break;
-			}
-			walked.add(id);
+		{
+			let id = parentId;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(id !== undefined && !walked.has(id))) return BREAK;
+				if (id === msg.from) {
+					fromAncestor = true;
+					return BREAK;
+				}
+				walked.add(id);
+
+				id = registry.get(id)?.parentId;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		const peerMessage = parentId !== undefined && (msg.broadcast === true || (!fromParent && !fromDescendant));
 		// An idle subagent runs a monitored wake turn whose output is relayed
@@ -342,9 +356,9 @@ export class IrcBridge {
 
 	/** Persists queued IRC records that missed their step-boundary injection, idle wakes included. */
 	flushPending(): void {
-		for (const record of [...this.drainPending(), ...this.drainIdleWakes()]) {
+		each([...this.drainPending(), ...this.drainIdleWakes()], record => {
 			this.#host.agent.emitExternalEvent({ type: "message_start", message: record });
 			this.#host.agent.emitExternalEvent({ type: "message_end", message: record });
-		}
+		});
 	}
 }

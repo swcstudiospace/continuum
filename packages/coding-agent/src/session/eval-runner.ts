@@ -17,6 +17,7 @@ import type { PythonExecutionMessage } from "./messages";
 import type { SessionManager } from "./session-manager";
 
 import { cfgPythonInterpreter, cfgPythonKernelMode } from "../eval/settings";
+import { type Break, type Returned, BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Capabilities the eval runner borrows from its owning session. */
 export interface EvalRunnerHost {
@@ -144,7 +145,9 @@ export class EvalRunner {
 
 	/** Cancels every running Python execution. */
 	abort(): void {
-		for (const abortController of this.#abortControllers) abortController.abort();
+		each(this.#abortControllers, abortController => {
+			abortController.abort();
+		});
 	}
 
 	/** Whether a Python execution is currently running. */
@@ -173,7 +176,9 @@ export class EvalRunner {
 	/** Flushes deferred Python results into agent state and persistence. */
 	flushPending(): void {
 		if (this.#pendingMessages.length === 0) return;
-		for (const message of this.#pendingMessages) this.#host.appendSessionMessage(message);
+		each(this.#pendingMessages, message => {
+			this.#host.appendSessionMessage(message);
+		});
 		this.#pendingMessages = [];
 	}
 
@@ -210,11 +215,11 @@ export class EvalRunner {
 				}),
 				disposeVmContextsByOwner(this.#kernelOwnerId, { keepSessionId: namespaceJsSessionId(sessionId) }),
 			]);
-			for (const result of results) {
+			each(results, result => {
 				if (result.status === "rejected") {
 					logger.warn("Failed to release stale eval kernels", { error: String(result.reason) });
 				}
-			}
+			});
 		})();
 		this.#pendingKernelRelease = release;
 		void release.finally(() => {
@@ -234,28 +239,35 @@ export class EvalRunner {
 			disposeVmContextsByOwner(this.#kernelOwnerId),
 		]);
 		const errors: unknown[] = [];
-		for (const result of results) if (result.status === "rejected") errors.push(result.reason);
+		each(results, result => {
+			if (result.status === "rejected") errors.push(result.reason);
+		});
 		if (errors.length > 0) throw new AggregateError(errors, "Failed to dispose one or more eval kernels");
 	}
 
 	/** Resolves true once no eval work is active, or false as soon as disposal begins. */
 	async waitForIdleUnlessDisposing(): Promise<boolean> {
-		while (this.#activeExecutions.size > 0 && !this.#disposing) {
+		if (this.#activeExecutions.size > 0 && !this.#disposing) {
 			await Promise.race([Promise.allSettled(Array.from(this.#activeExecutions)), this.#disposeStarted.promise]);
+			return this.waitForIdleUnlessDisposing();
 		}
 		return !this.#disposing;
 	}
 
 	async #waitForExecutionsToSettle(timeoutMs: number): Promise<boolean> {
 		const deadline = Date.now() + timeoutMs;
-		while (this.#activeExecutions.size > 0) {
-			const remainingMs = deadline - Date.now();
-			if (remainingMs <= 0) return false;
-			const settled = await Promise.race([
-				Promise.allSettled(Array.from(this.#activeExecutions)).then(() => true),
-				Bun.sleep(remainingMs).then(() => false),
-			]);
-			if (!settled && this.#activeExecutions.size > 0) return false;
+		{
+			const walked = await unfoldAsync(async (): Promise<Returned<boolean> | Break | undefined> => {
+				if (!(this.#activeExecutions.size > 0)) return BREAK;
+				const remainingMs = deadline - Date.now();
+				if (remainingMs <= 0) return returning(false);
+				const settled = await Promise.race([
+					Promise.allSettled(Array.from(this.#activeExecutions)).then(() => true),
+					Bun.sleep(remainingMs).then(() => false),
+				]);
+				if (!settled && this.#activeExecutions.size > 0) return returning(false);
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		return true;
 	}

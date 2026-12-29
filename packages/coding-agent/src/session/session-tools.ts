@@ -135,6 +135,7 @@ import {
 } from "../tools/settings";
 import type { LocalProtocolOptions } from "../internal-urls";
 import { SPECIAL_TOOL_NAMES, specialToolApplies } from "../tools/special-tools";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Registered tools a mode may activate mid-session that `active` leaves out, for {@link Agent.setStandbyTools}:
@@ -328,14 +329,11 @@ const MAX_MCP_TOOL_COMMAND_GUIDANCE_MAPPINGS = 64;
 export function* collectMountedMCPToolRoutes(
 	tools: Iterable<MountedMCPToolRouteSource>,
 ): Generator<MountedMCPToolRoute> {
-	for (const tool of tools) {
-		if (typeof tool.mcpServerName !== "string" || typeof tool.mcpToolName !== "string") continue;
-		yield {
-			mcpServerName: tool.mcpServerName,
-			mcpToolName: tool.mcpToolName,
-			name: tool.name,
-		};
-	}
+	yield* Array.from(tools).flatMap(tool => {
+		const { mcpServerName, mcpToolName, name } = tool;
+		if (typeof mcpServerName !== "string" || typeof mcpToolName !== "string") return [];
+		return [{ mcpServerName, mcpToolName, name }];
+	});
 }
 
 function formatMCPToolCommandGuidanceLabel(label: string): string {
@@ -355,16 +353,16 @@ export function projectMountedMCPToolCommandGuidance(
 	const mappings: MCPToolCommandGuidanceMapping[] = [];
 	let remainingMappingDataLength = MAX_MCP_TOOL_COMMAND_GUIDANCE_MAPPING_DATA_LENGTH;
 	let hasOmittedMappings = false;
-	for (const route of routes) {
+	each(routes, route => {
 		const label = formatMCPToolCommandGuidanceLabel(route.mcpToolName);
 		const mappingDataLength = label.length + route.name.length;
 		if (mappings.length >= MAX_MCP_TOOL_COMMAND_GUIDANCE_MAPPINGS || mappingDataLength > remainingMappingDataLength) {
 			hasOmittedMappings = true;
-			continue;
+			return;
 		}
 		mappings.push({ ...route, label, path: route.name });
 		remainingMappingDataLength -= mappingDataLength;
-	}
+	});
 	return { mappings, hasOmittedMappings };
 }
 
@@ -389,12 +387,12 @@ function coalesceNameDelta(
 	removedNames: readonly string[],
 ): { added: Set<string>; removed: Set<string> } | undefined {
 	const next = pending ?? { added: new Set<string>(), removed: new Set<string>() };
-	for (const name of addedNames) {
+	each(addedNames, name => {
 		if (!next.removed.delete(name)) next.added.add(name);
-	}
-	for (const name of removedNames) {
+	});
+	each(removedNames, name => {
 		if (!next.added.delete(name)) next.removed.add(name);
-	}
+	});
 	return next.added.size > 0 || next.removed.size > 0 ? next : undefined;
 }
 
@@ -459,7 +457,9 @@ interface McpInstructionsNoticeDetails {
 /** Order-independent signature of MCP server instructions, as the prompt's instructions section renders them. */
 function mcpInstructionsSignature(instructions: ReadonlyMap<string, string>): string {
 	const entries: string[] = [];
-	for (const [server, text] of instructions) entries.push(`${server}=${text}`);
+	each(instructions, ([server, text]) => {
+		entries.push(`${server}=${text}`);
+	});
 	return entries.sort().join("\u0006");
 }
 
@@ -586,9 +586,15 @@ export function persistedHeadOf(data: unknown): PersistedHead | undefined {
 	let parameterHashes: Record<string, string> | undefined;
 	if (isRecord(data.parameterHashes)) {
 		parameterHashes = {};
-		for (const [name, hash] of Object.entries(data.parameterHashes)) {
-			if (typeof hash !== "string") return undefined;
-			parameterHashes[name] = hash;
+		{
+			const walked = first(
+				Object.entries(data.parameterHashes),
+				([name, hash]): Returned<PersistedHead | undefined> | undefined => {
+					if (typeof hash !== "string") return returning(undefined);
+					parameterHashes![name] = hash;
+				},
+			);
+			if (walked) return walked.value;
 		}
 	}
 	const version = typeof data.version === "string" ? data.version : undefined;
@@ -836,15 +842,15 @@ export class SessionTools {
 		this.#hasNativeTool = options.hasNativeTool;
 		this.#mcpManagerToolNames = new Set(options.mcpManagerToolNames ?? []);
 		if (options.mcpManagerToolNames === undefined) {
-			for (const name of this.#toolRegistry.keys()) {
+			each(this.#toolRegistry.keys(), name => {
 				if (isMCPToolName(name)) this.#mcpManagerToolNames.add(name);
-			}
+			});
 		}
-		for (const [name, tool] of this.#toolRegistry) {
+		each(this.#toolRegistry, ([name, tool]) => {
 			if (isMCPToolName(name) && !this.#mcpManagerToolNames.has(name)) {
 				this.#extensionMcpTools.set(name, tool);
 			}
-		}
+		});
 		this.#presentationPinnedToolNames = options.presentationPinnedToolNames;
 		this.#ensureGoalRegistered = options.ensureGoalRegistered;
 		this.#reconcileSettingsGatedTools = options.reconcileSettingsGatedTools;
@@ -876,12 +882,16 @@ export class SessionTools {
 		// landing while the live set is transiently narrow
 		// commits that narrow set as the sticky slate — the session keeps almost
 		// no tools and the prompt rebuild without `read` empties the skill list.
-		for (const tool of host.agent.state.tools) this.#enabledToolNames.add(tool.name);
-		for (const name of this.#toolCommands?.mountedNames ?? []) this.#enabledToolNames.add(name);
-		for (const name of options.evalBoundToolNames ?? []) {
+		each(host.agent.state.tools, tool => {
+			this.#enabledToolNames.add(tool.name);
+		});
+		each(this.#toolCommands?.mountedNames ?? [], name => {
+			this.#enabledToolNames.add(name);
+		});
+		each(options.evalBoundToolNames ?? [], name => {
 			this.#evalBoundNames.add(name);
 			this.#enabledToolNames.add(name);
-		}
+		});
 		this.#presentedMounts = this.#collectPresentedMounts();
 		this.#promptSurface = this.#derivePromptSurface();
 		this.#basePromptRoutedToolCommandNames = this.#routedSummaryToolCommandNames();
@@ -1338,14 +1348,14 @@ export class SessionTools {
 	/** Canonical and unambiguous wire names accepted by the eval bridge. */
 	getEvalBridgeToolNames(): string[] {
 		const names = new Set<string>();
-		for (const name of this.getEnabledToolNames()) {
+		each(this.getEnabledToolNames(), name => {
 			const tool = this.#toolRegistry.get(name);
-			if (!tool || !isEvalBridgeToolCallable(tool)) continue;
+			if (!tool || !isEvalBridgeToolCallable(tool)) return;
 			names.add(name);
 			if (tool.customWireName && resolveToolWireName(this.#toolRegistry, tool.customWireName) === tool) {
 				names.add(tool.customWireName);
 			}
-		}
+		});
 		return [...names];
 	}
 
@@ -1500,12 +1510,12 @@ export class SessionTools {
 				throw new Error("Vibe tool names must be unique.");
 			}
 
-			for (const tool of tools) {
-				if (this.#toolRegistry.has(tool.name)) continue;
+			each(tools, tool => {
+				if (this.#toolRegistry.has(tool.name)) return;
 				this.#toolRegistry.set(tool.name, this.#wrapRuntimeTool(tool));
 				this.#builtInToolNames.add(tool.name);
 				this.#installedVibeToolNames.add(tool.name);
-			}
+			});
 
 			await this.#applyActiveToolsByName([...new Set([...baseToolNames, ...vibeToolNames])]);
 		});
@@ -1538,10 +1548,10 @@ export class SessionTools {
 	}
 
 	#uninstallVibeTools(): void {
-		for (const name of this.#installedVibeToolNames) {
+		each(this.#installedVibeToolNames, name => {
 			this.#toolRegistry.delete(name);
 			this.#builtInToolNames.delete(name);
-		}
+		});
 		this.#installedVibeToolNames.clear();
 	}
 
@@ -1933,20 +1943,20 @@ export class SessionTools {
 		);
 		const tools: AgentTool[] = [];
 		const validToolNames: string[] = [];
-		for (const { name, tool } of selectedTools) {
-			if (mountNames.has(name) || evalBound.has(name)) continue;
+		each(selectedTools, ({ name, tool }) => {
+			if (mountNames.has(name) || evalBound.has(name)) return;
 			tools.push(this.#wrapToolForAcpPermission(tool));
 			validToolNames.push(name);
-		}
+		});
 		if (!commandTransportActive) {
 			// A restore that leaves plan mode builds the roster plan mode is leaving for, while plan state still guards `write`.
 			const planModeEnabled = !leavingPlanMode && this.#host.planModeEnabled();
-			for (const name of SPECIAL_TOOL_NAMES) {
+			each(SPECIAL_TOOL_NAMES, name => {
 				const special = this.#toolRegistry.get(name);
-				if (!special || !specialToolApplies(name, { tools, planModeEnabled })) continue;
+				if (!special || !specialToolApplies(name, { tools, planModeEnabled })) return;
 				tools.push(this.#wrapToolForAcpPermission(special));
 				validToolNames.push(name);
-			}
+			});
 		}
 
 		const previousMounted = new Set(this.#toolCommands?.mountedNames ?? []);
@@ -2038,9 +2048,9 @@ export class SessionTools {
 				],
 			]),
 		);
-		for (const { name } of toolCommandEntries(this.#toolCommands)) {
+		each(toolCommandEntries(this.#toolCommands), ({ name }) => {
 			presented.set(name, commandMembers.get(name) ?? [name]);
-		}
+		});
 		return presented;
 	}
 
@@ -2049,14 +2059,16 @@ export class SessionTools {
 		const presented = this.#collectPresentedMounts();
 		if (!this.#toolCommands) return presented;
 		const snapshotOwner = new Map<string, string>();
-		for (const [name, members] of this.#presentedMounts) {
-			for (const member of members) snapshotOwner.set(member, name);
-		}
-		for (const name of this.#toolCommands.mountedNames) {
-			if (this.#toolCommands.tools.has(name)) continue;
+		each(this.#presentedMounts, ([name, members]) => {
+			each(members, member => {
+				snapshotOwner.set(member, name);
+			});
+		});
+		each(this.#toolCommands.mountedNames, name => {
+			if (this.#toolCommands!.tools.has(name)) return;
 			const owner = snapshotOwner.get(name) ?? name;
 			if (!presented.has(owner)) presented.set(owner, this.#presentedMounts.get(owner) ?? [name]);
-		}
+		});
 		return presented;
 	}
 
@@ -2064,7 +2076,9 @@ export class SessionTools {
 		const mountedNames = this.#toolCommands?.mountedNames;
 		if (!mountedNames) return;
 		mountedNames.clear();
-		for (const name of names) mountedNames.add(name);
+		each(names, name => {
+			mountedNames.add(name);
+		});
 	}
 
 	#setBasePromptToolCommandNames(names: readonly string[] | undefined): void {
@@ -2353,7 +2367,9 @@ export class SessionTools {
 	/** Reinstates {@link captureHeads}' state, re-applying the current model's head to the agent. */
 	restoreHeads(snapshot: HeadsSnapshot): void {
 		this.#heads.clear();
-		for (const [key, head] of snapshot.heads) this.#heads.set(key, head);
+		each(snapshot.heads, ([key, head]) => {
+			this.#heads.set(key, head);
+		});
 		const head = snapshot.headModelKey === undefined ? undefined : snapshot.heads.get(snapshot.headModelKey);
 		if (head) this.#restoreCommittedHead(head);
 		this.#headModelKey = snapshot.headModelKey;
@@ -2514,8 +2530,8 @@ export class SessionTools {
 	#ensureAnnouncedMountsSeeded(): void {
 		if (this.#announcedMountsSeeded) return;
 		this.#announcedMountsSeeded = true;
-		for (const message of this.#host.agent.state.messages) {
-			if (message.role !== "custom" || message.customType !== TOOL_COMMAND_MOUNT_NOTICE_MESSAGE_TYPE) continue;
+		each(this.#host.agent.state.messages, message => {
+			if (message.role !== "custom" || message.customType !== TOOL_COMMAND_MOUNT_NOTICE_MESSAGE_TYPE) return;
 			const details = message.details;
 			if (
 				isRecord(details) &&
@@ -2524,10 +2540,14 @@ export class SessionTools {
 				Array.isArray(details.removed) &&
 				details.removed.every(name => typeof name === "string")
 			) {
-				for (const name of details.added) this.#announcedMounts.add(name);
-				for (const name of details.removed) this.#announcedMounts.delete(name);
+				each(details.added, name => {
+					this.#announcedMounts.add(name);
+				});
+				each(details.removed, name => {
+					this.#announcedMounts.delete(name);
+				});
 			}
-		}
+		});
 	}
 
 	/**
@@ -2607,13 +2627,17 @@ export class SessionTools {
 	takeEvalPreludeNotice(): CustomMessage<EvalPreludeNoticeDetails> | undefined {
 		const base = this.#baseSystemPrompt.join("\n\n");
 		const known = new Map(this.#promptSurface.evalPreludes.map(definition => [definition.name, base]));
-		for (const message of this.#host.agent.state.messages) {
-			if (message.role !== "custom" || message.customType !== EVAL_PRELUDE_NOTICE_MESSAGE_TYPE) continue;
+		each(this.#host.agent.state.messages, message => {
+			if (message.role !== "custom" || message.customType !== EVAL_PRELUDE_NOTICE_MESSAGE_TYPE) return;
 			const details = message.details;
-			if (!isRecord(details) || !Array.isArray(details.added) || !Array.isArray(details.removed)) continue;
-			for (const name of details.added) if (typeof name === "string") known.set(name, String(message.content));
-			for (const name of details.removed) if (typeof name === "string") known.delete(name);
-		}
+			if (!isRecord(details) || !Array.isArray(details.added) || !Array.isArray(details.removed)) return;
+			each(details.added, name => {
+				if (typeof name === "string") known.set(name, String(message.content));
+			});
+			each(details.removed, name => {
+				if (typeof name === "string") known.delete(name);
+			});
+		});
 		const live = this.#host.evalPreludes();
 		const liveNames = new Set(live.map(definition => definition.name));
 		const added = live.filter(
@@ -2662,17 +2686,19 @@ export class SessionTools {
 	 */
 	takeMcpInstructionsNotice(): CustomMessage<McpInstructionsNoticeDetails> | undefined {
 		const known = new Map(this.#promptSurface.mcpInstructions);
-		for (const message of this.#host.agent.state.messages) {
-			if (message.role !== "custom" || message.customType !== MCP_INSTRUCTIONS_NOTICE_MESSAGE_TYPE) continue;
+		each(this.#host.agent.state.messages, message => {
+			if (message.role !== "custom" || message.customType !== MCP_INSTRUCTIONS_NOTICE_MESSAGE_TYPE) return;
 			const details = message.details;
-			if (!isRecord(details) || !Array.isArray(details.announced) || !Array.isArray(details.removed)) continue;
-			for (const entry of details.announced) {
+			if (!isRecord(details) || !Array.isArray(details.announced) || !Array.isArray(details.removed)) return;
+			each(details.announced, entry => {
 				if (isRecord(entry) && typeof entry.server === "string" && typeof entry.instructions === "string") {
 					known.set(entry.server, entry.instructions);
 				}
-			}
-			for (const server of details.removed) if (typeof server === "string") known.delete(server);
-		}
+			});
+			each(details.removed, server => {
+				if (typeof server === "string") known.delete(server);
+			});
+		});
 		const live = this.#getMcpServerInstructions?.() ?? new Map<string, string>();
 		const announced = [...live]
 			.filter(([server, instructions]) => known.get(server) !== instructions)
@@ -2740,9 +2766,9 @@ export class SessionTools {
 		const messages = this.#host.agent.state.messages;
 		const definitions = this.#host.evalPreludes();
 		const guides: Array<{ name: string; guide: string }> = [];
-		for (const definition of definitions) {
+		each(definitions, definition => {
 			const guide = called.has(definition.name) ? definition.firstCallDocumentation?.trim() : undefined;
-			if (!guide) continue;
+			if (!guide) return;
 			const hit = this.#evalPreludeGuideHits.get(definition.name);
 			if (
 				hit &&
@@ -2751,32 +2777,60 @@ export class SessionTools {
 				hit.message.content === hit.content &&
 				hit.guide === guide
 			) {
-				continue;
+				return;
 			}
 			let found = false;
-			for (let index = messages.length - 1; index >= 0; index--) {
-				const message = messages[index];
-				if (message.role !== "custom" || message.customType !== EVAL_PRELUDE_GUIDE_MESSAGE_TYPE) continue;
-				const details = message.details;
-				if (!isRecord(details) || !Array.isArray(details.names) || !details.names.includes(definition.name))
-					continue;
-				const expected = details.names.flatMap(name => {
-					const prelude = definitions.find(candidate => candidate.name === name);
-					const text = prelude?.firstCallDocumentation?.trim();
-					return prelude && text ? [{ name: prelude.name, guide: text }] : [];
-				});
-				if (expected.length !== details.names.length) continue;
-				const content = prompt.render(evalPreludeGuidePrompt, { guides: expected });
-				if (message.content !== content) continue;
-				this.#evalPreludeGuideHits.set(definition.name, { index, message, content, guide });
-				found = true;
-				break;
+			{
+				let cursor = messages.length - 1;
+				const spin = (index: number, budget: number): Break | undefined => {
+					if (!(index >= 0)) return BREAK;
+					const message = messages[index];
+					if (message.role !== "custom" || message.customType !== EVAL_PRELUDE_GUIDE_MESSAGE_TYPE) {
+						if (budget === 0) {
+							cursor = index - 1;
+							return;
+						}
+						return spin(index - 1, budget - 1);
+					}
+					const details = message.details;
+					if (!isRecord(details) || !Array.isArray(details.names) || !details.names.includes(definition.name)) {
+						if (budget === 0) {
+							cursor = index - 1;
+							return;
+						}
+						return spin(index - 1, budget - 1);
+					}
+					const expected = details.names.flatMap(name => {
+						const prelude = definitions.find(candidate => candidate.name === name);
+						const text = prelude?.firstCallDocumentation?.trim();
+						return prelude && text ? [{ name: prelude.name, guide: text }] : [];
+					});
+					if (expected.length !== details.names.length) {
+						if (budget === 0) {
+							cursor = index - 1;
+							return;
+						}
+						return spin(index - 1, budget - 1);
+					}
+					const content = prompt.render(evalPreludeGuidePrompt, { guides: expected });
+					if (message.content !== content) {
+						if (budget === 0) {
+							cursor = index - 1;
+							return;
+						}
+						return spin(index - 1, budget - 1);
+					}
+					this.#evalPreludeGuideHits.set(definition.name, { index, message, content, guide });
+					found = true;
+					return BREAK;
+				};
+				unfold(() => spin(cursor, 64));
 			}
 			if (!found) {
 				this.#evalPreludeGuideHits.delete(definition.name);
 				guides.push({ name: definition.name, guide });
 			}
-		}
+		});
 		if (guides.length === 0) return undefined;
 		return {
 			role: "custom",
@@ -2806,15 +2860,19 @@ export class SessionTools {
 		only?: ReadonlySet<string>,
 	): CustomMessage<SessionAgentNoticeDetails> | undefined {
 		const known = new Set(this.#promptSurface.sessionAgents.map(agent => agent.name));
-		for (const messages of [this.#host.agent.state.messages, ahead]) {
-			for (const message of messages) {
-				if (message.role !== "custom" || message.customType !== SESSION_AGENT_NOTICE_TYPE) continue;
+		each([this.#host.agent.state.messages, ahead], messages => {
+			each(messages, message => {
+				if (message.role !== "custom" || message.customType !== SESSION_AGENT_NOTICE_TYPE) return;
 				const details = message.details;
-				if (!isRecord(details) || !Array.isArray(details.added) || !Array.isArray(details.removed)) continue;
-				for (const name of details.added) if (typeof name === "string") known.add(name);
-				for (const name of details.removed) if (typeof name === "string") known.delete(name);
-			}
-		}
+				if (!isRecord(details) || !Array.isArray(details.added) || !Array.isArray(details.removed)) return;
+				each(details.added, name => {
+					if (typeof name === "string") known.add(name);
+				});
+				each(details.removed, name => {
+					if (typeof name === "string") known.delete(name);
+				});
+			});
+		});
 		const live = this.#host.sessionAgents();
 		const liveNames = new Set(live.map(agent => agent.name));
 		const added = live.filter(agent => !known.has(agent.name) && (!only || only.has(agent.name)));
@@ -2849,17 +2907,19 @@ export class SessionTools {
 				.filter(skill => isSkillListed(skill, promptHidden))
 				.map(skill => [skill.name, skill.description]),
 		);
-		for (const message of this.#host.agent.state.messages) {
-			if (message.role !== "custom" || message.customType !== SKILL_NOTICE_MESSAGE_TYPE) continue;
+		each(this.#host.agent.state.messages, message => {
+			if (message.role !== "custom" || message.customType !== SKILL_NOTICE_MESSAGE_TYPE) return;
 			const details = message.details;
-			if (!isRecord(details) || !Array.isArray(details.announced) || !Array.isArray(details.removed)) continue;
-			for (const entry of details.announced) {
+			if (!isRecord(details) || !Array.isArray(details.announced) || !Array.isArray(details.removed)) return;
+			each(details.announced, entry => {
 				if (isRecord(entry) && typeof entry.name === "string" && typeof entry.description === "string") {
 					known.set(entry.name, entry.description);
 				}
-			}
-			for (const name of details.removed) if (typeof name === "string") known.delete(name);
-		}
+			});
+			each(details.removed, name => {
+				if (typeof name === "string") known.delete(name);
+			});
+		});
 		const live = this.#skills.filter(skill => isSkillListed(skill, this.#hiddenSkillNames));
 		const liveNames = new Set(live.map(skill => skill.name));
 		const added = live.filter(skill => !known.has(skill.name));
@@ -2950,12 +3010,12 @@ export class SessionTools {
 		if (!pending) return;
 		this.#ensureAnnouncedMountsSeeded();
 		let changed = false;
-		for (const name of pending.added) {
-			if (!this.#basePromptToolCommandNames.has(name)) continue;
+		each(pending.added, name => {
+			if (!this.#basePromptToolCommandNames.has(name)) return;
 			pending.added.delete(name);
 			this.#announcedMounts.add(name);
 			changed = true;
-		}
+		});
 		if (!changed) return;
 		this.#pendingToolCommandMountDelta = pending.added.size > 0 || pending.removed.size > 0 ? pending : undefined;
 	}
@@ -2995,14 +3055,14 @@ export class SessionTools {
 			// ones whose docs the prompt inlines (their route line has no summary;
 			// the notice is what delivers their docs), and ones mounted after the
 			// head was committed (the committed head never declared their route).
-			for (const name of pending.added) {
+			each(pending.added, name => {
 				if (
 					(baseCatalogDelivered && this.#basePromptToolCommandNames.has(name)) ||
 					(baseRoutesDelivered && this.#basePromptRoutedToolCommandNames.has(name))
 				) {
 					announcedMounts.add(name);
 				}
-			}
+			});
 		}
 		// Only announce a net change relative to what the model already knows (from
 		// this session and persisted history): a re-mount of an already-announced
@@ -3011,8 +3071,12 @@ export class SessionTools {
 		// cache prefix byte-stable across resumes.
 		const addedNames = [...pending.added].filter(name => !announcedMounts.has(name));
 		const removedNames = [...pending.removed].filter(name => announcedMounts.has(name));
-		for (const name of addedNames) announcedMounts.add(name);
-		for (const name of removedNames) announcedMounts.delete(name);
+		each(addedNames, name => {
+			announcedMounts.add(name);
+		});
+		each(removedNames, name => {
+			announcedMounts.delete(name);
+		});
 		if (addedNames.length === 0 && removedNames.length === 0) {
 			return { notice: undefined, announcedMounts };
 		}
@@ -3176,20 +3240,20 @@ export class SessionTools {
 		return this.runToolRegistryMutation(async () => {
 			const removed = new Set<string>(MEMORY_BACKEND_TOOL_NAMES.filter(name => this.#builtInToolNames.has(name)));
 			const nextActive = this.getEnabledToolNames().filter(name => !removed.has(name));
-			for (const name of removed) {
+			each(removed, name => {
 				this.#toolRegistry.delete(name);
 				this.#builtInToolNames.delete(name);
-			}
+			});
 
-			for (const tool of tools) {
+			each(tools, tool => {
 				if (!MEMORY_BACKEND_TOOL_NAMES.some(name => name === tool.name) || this.#toolRegistry.has(tool.name)) {
-					continue;
+					return;
 				}
 				const wrapped = this.#wrapRuntimeTool(tool);
 				this.#toolRegistry.set(wrapped.name, wrapped);
 				this.#builtInToolNames.add(wrapped.name);
 				nextActive.push(wrapped.name);
-			}
+			});
 			await this.#applyActiveToolsByName([...new Set(nextActive)]);
 		});
 	}
@@ -3268,14 +3332,14 @@ export class SessionTools {
 			// tool command state the reconcile may release.
 			const enabled = new Set(this.getEnabledToolNames());
 			const delta = await reconcile(name => this.#builtInToolNames.has(name));
-			for (const name of delta.removed) {
+			each(delta.removed, name => {
 				enabled.delete(name);
 				this.#builtInToolNames.delete(name);
-			}
-			for (const { name, builtIn, activate } of delta.added) {
+			});
+			each(delta.added, ({ name, builtIn, activate }) => {
 				this.setToolBuiltIn(name, builtIn);
 				if (activate) enabled.add(name);
-			}
+			});
 			const toolCommandChanged = delta.toolCommands !== this.#toolCommands;
 			if (toolCommandChanged) {
 				this.#toolCommands = delta.toolCommands;
@@ -3566,16 +3630,18 @@ export class SessionTools {
 
 	async #applyMCPToolRefresh(mcpTools: CustomTool[]): Promise<void> {
 		const previousMcpTools = new Map<string, AgentTool>();
-		for (const [name, tool] of this.#toolRegistry) {
+		each(this.#toolRegistry, ([name, tool]) => {
 			if (isMCPToolName(name)) previousMcpTools.set(name, tool);
-		}
+		});
 		const previousMcpManagerToolNames = new Set(this.#mcpManagerToolNames);
 		const previousActiveMcpToolNames = new Set(this.getEnabledToolNames().filter(isMCPToolName));
 		const restorePreviousMcpTools = () => {
-			for (const name of this.#toolRegistry.keys()) {
+			each(this.#toolRegistry.keys(), name => {
 				if (isMCPToolName(name)) this.#toolRegistry.delete(name);
-			}
-			for (const [name, tool] of previousMcpTools) this.#toolRegistry.set(name, tool);
+			});
+			each(previousMcpTools, ([name, tool]) => {
+				this.#toolRegistry.set(name, tool);
+			});
 			this.#mcpManagerToolNames = previousMcpManagerToolNames;
 		};
 
@@ -3589,21 +3655,21 @@ export class SessionTools {
 		const managerToolSet = new Set(managerTools);
 		const reconciledTools = deduplicateMCPToolsByName([...this.#extensionMcpTools.values(), ...managerTools]);
 
-		for (const name of this.#toolRegistry.keys()) {
+		each(this.#toolRegistry.keys(), name => {
 			if (isMCPToolName(name)) this.#toolRegistry.delete(name);
-		}
+		});
 		this.#mcpManagerToolNames.clear();
-		for (const tool of reconciledTools) {
+		each(reconciledTools, tool => {
 			this.#toolRegistry.set(tool.name, tool);
 			if (managerToolSet.has(tool)) this.#mcpManagerToolNames.add(tool.name);
-		}
+		});
 
 		// Refresh replaces implementations, not an extension's selection; the
 		// apply below fixes the presentation order (`presentationOrder`).
 		// Names previously supplied by extensions keep their selection if ownership changes.
 		const vibeActive = this.#installedVibeToolNames.size > 0;
 		const nextActive = this.#getActiveNonMCPToolNames();
-		for (const name of this.#toolRegistry.keys()) {
+		each(this.#toolRegistry.keys(), name => {
 			if (
 				isMCPToolName(name) &&
 				(previousActiveMcpToolNames.has(name) ||
@@ -3611,7 +3677,7 @@ export class SessionTools {
 			) {
 				nextActive.push(name);
 			}
-		}
+		});
 		try {
 			await this.#applyActiveToolsByName(nextActive);
 			if (this.#host.isDisposed()) {
@@ -3641,7 +3707,7 @@ export class SessionTools {
 			throw new Error("RPC host tool names must be unique");
 		}
 
-		for (const name of uniqueToolNames) {
+		each(uniqueToolNames, name => {
 			// MCP refreshes replace every `mcp__` registry entry wholesale, so a host
 			// tool in that namespace would be dropped by the next catalog refresh.
 			if (isMCPToolName(name)) {
@@ -3650,7 +3716,7 @@ export class SessionTools {
 			if (this.#toolRegistry.has(name) && !this.#rpcHostToolNames.has(name)) {
 				throw new Error(`RPC host tool "${name}" conflicts with an existing tool`);
 			}
-		}
+		});
 
 		const previousRpcHostToolNames = new Set(this.#rpcHostToolNames);
 		const previousActiveToolNames = this.getEnabledToolNames();
@@ -3660,20 +3726,20 @@ export class SessionTools {
 				return tool ? [[name, tool] as const] : [];
 			}),
 		);
-		for (const name of previousRpcHostToolNames) {
+		each(previousRpcHostToolNames, name => {
 			this.#toolRegistry.delete(name);
-		}
+		});
 		this.#rpcHostToolNames.clear();
 
 		const extensionRunner = this.#host.extensionRunner();
-		for (const tool of rpcTools) {
+		each(rpcTools, tool => {
 			const metaWrapped = wrapToolWithMetaNotice(tool);
 			const finalTool = (
 				extensionRunner ? new ExtensionToolWrapper(metaWrapped, extensionRunner) : metaWrapped
 			) as AgentTool;
 			this.#toolRegistry.set(finalTool.name, finalTool);
 			this.#rpcHostToolNames.add(finalTool.name);
-		}
+		});
 
 		const activeNonRpcToolNames = previousActiveToolNames.filter(name => !previousRpcHostToolNames.has(name));
 		const preservedRpcToolNames = previousActiveToolNames.filter(
@@ -3687,9 +3753,13 @@ export class SessionTools {
 				Array.from(new Set([...activeNonRpcToolNames, ...preservedRpcToolNames, ...autoActivatedRpcToolNames])),
 			);
 		} catch (error) {
-			for (const name of this.#rpcHostToolNames) this.#toolRegistry.delete(name);
+			each(this.#rpcHostToolNames, name => {
+				this.#toolRegistry.delete(name);
+			});
 			this.#rpcHostToolNames = previousRpcHostToolNames;
-			for (const [name, tool] of previousRpcHostTools) this.#toolRegistry.set(name, tool);
+			each(previousRpcHostTools, ([name, tool]) => {
+				this.#toolRegistry.set(name, tool);
+			});
 			throw error;
 		}
 	}

@@ -5,14 +5,15 @@ import type { CompletedRewindState } from "../tools/checkpoint";
 import { toolCommandDispatches } from "../tools/tool-commands";
 import { REWIND_REPORT_MESSAGE_TYPE } from "./messages";
 import type { SessionEntry } from "./session-entries";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Extracts text from custom message content. */
 export function customMessageContentText(content: string | (TextContent | ImageContent)[]): string {
 	if (typeof content === "string") return content;
 	const parts: string[] = [];
-	for (const part of content) {
+	each(content, part => {
 		if (part.type === "text") parts.push(part.text);
-	}
+	});
 	return parts.join("\n");
 }
 
@@ -48,11 +49,17 @@ export function semanticToolResult(toolName: string | undefined, result: unknown
 		return { toolName, details: "details" in result ? result.details : undefined };
 	}
 	if (toolName === undefined) return undefined;
-	for (const dispatch of toolCommandDispatches(toolName, result).toReversed()) {
-		if (dispatch.mode !== "execute" || dispatch.exitCode !== 0) continue;
-		if (dispatch.tool === "checkpoint" || dispatch.tool === "rewind") {
-			return { toolName: dispatch.tool, details: dispatch.inner };
-		}
+	{
+		const walked = first(
+			toolCommandDispatches(toolName, result).toReversed(),
+			(dispatch): Returned<SemanticToolResult | undefined> | undefined => {
+				if (dispatch.mode !== "execute" || dispatch.exitCode !== 0) return;
+				if (dispatch.tool === "checkpoint" || dispatch.tool === "rewind") {
+					return returning({ toolName: dispatch.tool, details: dispatch.inner });
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

@@ -54,6 +54,7 @@ import {
 	cfgTextVerbosity,
 	validateProviderMaxInFlightRequests,
 } from "./settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Apply each API's setting once; standard Responses preferences can only narrow it. */
 export function resolveWebsocketPreference(
@@ -109,11 +110,11 @@ const THINKING_BUDGET_SETTINGS = [
 function configuredThinkingBudgets(settings: Settings): SimpleStreamOptions["thinkingBudgets"] {
 	const budgets: NonNullable<SimpleStreamOptions["thinkingBudgets"]> = {};
 	let configured = false;
-	for (const [effort, setting] of THINKING_BUDGET_SETTINGS) {
-		if (!setting.isConfigured(settings)) continue;
+	each(THINKING_BUDGET_SETTINGS, ([effort, setting]) => {
+		if (!setting.isConfigured(settings)) return;
 		budgets[effort] = setting.get(settings);
 		configured = true;
-	}
+	});
 	return configured ? budgets : undefined;
 }
 

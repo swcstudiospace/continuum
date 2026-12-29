@@ -23,6 +23,7 @@ import { providerRoleCandidatePool, roleCandidatePool } from "../config/model-ro
 import type { Settings } from "../config/settings";
 import type { CostGateApi } from "./cost-gate";
 import { cfgProvidersMaxInFlightRequests } from "./settings";
+import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The session plumbing every side request runs under. */
 export interface SideRequestOptions {
@@ -117,40 +118,46 @@ export async function completeSideRequest(
 	const chain = resolveRoleChain(request.role, settings, pool);
 	const candidates = request.localBoundary && chain[0]?.model.api === "local-inference" ? chain.slice(0, 1) : chain;
 	const capped = request.avoidCappedProviders ? cfgProvidersMaxInFlightRequests.get(settings) : undefined;
-	for (const { model } of candidates) {
-		if (capped && providerHasInFlightLimit(model.provider, capped)) {
-			logger.debug("side request: skipping a provider with an in-flight request limit", {
-				kind: request.oneshotKind,
-				provider: model.provider,
-				model: model.id,
-			});
-			continue;
-		}
-		if (!(await modelRegistry.getApiKey(model, sessionId, { signal }))) continue;
-		costGate?.admit();
-		const streamOptions: SimpleStreamOptions = {
-			apiKey: modelRegistry.resolver(model, sessionId),
-			signal,
-			sessionId: request.routingSessionId,
-			// Side requests are formatting work; a forced tool call also rules out thinking on some providers.
-			disableReasoning: true,
-			maxTokens: request.maxTokens,
-			toolChoice: request.toolChoice,
-			temperature: request.temperature,
-		};
-		const response = await instrumentedCompleteSimple(
-			model,
-			context,
-			options.prepareStreamOptions?.(streamOptions, model.provider) ?? streamOptions,
-			{ telemetry: resolveTelemetry(options.telemetry?.(), sessionId), oneshotKind: request.oneshotKind },
+	{
+		const walked = await firstAsync(
+			candidates,
+			async ({ model }): Promise<Returned<AssistantMessage | undefined> | undefined> => {
+				if (capped && providerHasInFlightLimit(model.provider, capped)) {
+					logger.debug("side request: skipping a provider with an in-flight request limit", {
+						kind: request.oneshotKind,
+						provider: model.provider,
+						model: model.id,
+					});
+					return;
+				}
+				if (!(await modelRegistry.getApiKey(model, sessionId, { signal }))) return;
+				costGate?.admit();
+				const streamOptions: SimpleStreamOptions = {
+					apiKey: modelRegistry.resolver(model, sessionId),
+					signal,
+					sessionId: request.routingSessionId,
+					// Side requests are formatting work; a forced tool call also rules out thinking on some providers.
+					disableReasoning: true,
+					maxTokens: request.maxTokens,
+					toolChoice: request.toolChoice,
+					temperature: request.temperature,
+				};
+				const response = await instrumentedCompleteSimple(
+					model,
+					context,
+					options.prepareStreamOptions?.(streamOptions, model.provider) ?? streamOptions,
+					{ telemetry: resolveTelemetry(options.telemetry?.(), sessionId), oneshotKind: request.oneshotKind },
+				);
+				costGate?.record(response.usage.cost.total);
+				options.onUsage?.(response, request.prompt);
+				if (response.stopReason === "aborted" || signal.aborted) {
+					throw new Error(response.errorMessage ?? `${request.oneshotKind} request aborted`);
+				}
+				if (response.stopReason !== "error") return returning(response);
+				failure = response;
+			},
 		);
-		costGate?.record(response.usage.cost.total);
-		options.onUsage?.(response, request.prompt);
-		if (response.stopReason === "aborted" || signal.aborted) {
-			throw new Error(response.errorMessage ?? `${request.oneshotKind} request aborted`);
-		}
-		if (response.stopReason !== "error") return response;
-		failure = response;
+		if (walked) return walked.value;
 	}
 	if (failure) throw new Error(failure.errorMessage ?? `${request.oneshotKind} request failed`);
 	return undefined;

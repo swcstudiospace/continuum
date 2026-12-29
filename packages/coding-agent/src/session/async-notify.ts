@@ -17,6 +17,7 @@ import asyncNotifyTemplate from "../prompts/tools/async-notify.md" with { type: 
 import { commandIdentity } from "./async-job-delivery";
 import { escapeHarnessTags } from "./harness-tags";
 import type { CustomMessage } from "./messages";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What a notice reports on: a background job, or a supervised service. */
 export interface AsyncNotifySource {
@@ -49,7 +50,7 @@ export interface AsyncNotifyEntry extends AsyncNotifySource, NotifyBatch {
 export function buildAsyncNotifyBatchMessage(entries: AsyncNotifyEntry[]): CustomMessage<AsyncNotifyDetails> | null {
 	if (entries.length === 0) return null;
 	const merged = new Map<string, { command: string | undefined; report: AsyncNotifyReport }>();
-	for (const entry of entries) {
+	each(entries, entry => {
 		// A job id and a service name live in separate namespaces.
 		const key = `${entry.type}:${entry.id}`;
 		const known = merged.get(key);
@@ -66,19 +67,19 @@ export function buildAsyncNotifyBatchMessage(entries: AsyncNotifyEntry[]): Custo
 					stopped: entry.stopped,
 				},
 			});
-			continue;
+			return;
 		}
 		known.report.lines.push(...entry.lines);
 		known.report.omitted += entry.omitted;
 		known.report.stopped ||= entry.stopped;
-	}
+	});
 	const blocks = [...merged.values()];
-	for (const { report } of blocks) {
+	each(blocks, ({ report }) => {
 		const overflow = report.lines.length - NOTIFY_MAX_LINES;
-		if (overflow <= 0) continue;
+		if (overflow <= 0) return;
 		report.lines.length = NOTIFY_MAX_LINES;
 		report.omitted += overflow;
-	}
+	});
 	// The command, its regex and its output are text the source controls: none of
 	// it may close the `<system-notice>` it renders into or open a forged harness block.
 	const text = prompt.render(asyncNotifyTemplate, {

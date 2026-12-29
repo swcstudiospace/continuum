@@ -5,6 +5,7 @@ import { type BtwHistoryRecord, type BtwHistoryTurn, getBtwLatestTurn } from "./
 import { acquireFileLock, type FileLockHandle, isEnoent, logger, toError } from "@oh-my-pi/pi-utils";
 import { writeFileAtomically } from "../utils/atomic-file";
 import { BTW_HISTORY_DIR } from "./artifacts-dir-entries";
+import { BREAK, each, eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export {
 	type BtwHistoryRecord,
@@ -153,12 +154,12 @@ export class BtwHistoryStore {
 		}
 		// Only titled topics have a sidecar; skip the lookup for the rest.
 		const titleNames = new Set(names.filter(name => name.endsWith(".title")));
-		for (const name of names.sort()) {
-			if (!name.endsWith(".json")) continue;
-			const stored = await readRecord(path.join(store.#directory, name));
-			if (!stored) continue;
+		await eachAsync(names.sort(), async name => {
+			if (!name.endsWith(".json")) return;
+			const stored = await readRecord(path.join(store.#directory!, name));
+			if (!stored) return;
 			const titleName = titleFileName(stored.record.id);
-			const title = titleNames.has(titleName) ? await readTitle(path.join(store.#directory, titleName)) : undefined;
+			const title = titleNames.has(titleName) ? await readTitle(path.join(store.#directory!, titleName)) : undefined;
 			// Recovery is only a view. CAS must compare the original disk bytes,
 			// and the live writer's lease prevents a recovered view stealing a turn.
 			store.#records.set(
@@ -166,7 +167,7 @@ export class BtwHistoryStore {
 				snapshotRecord(title === undefined ? stored.record : { ...stored.record, title }, true),
 			);
 			store.#revisions.set(stored.record.id, stored.revision);
-		}
+		});
 		store.#refreshSnapshot();
 		return store;
 	}
@@ -238,7 +239,9 @@ export class BtwHistoryStore {
 			this.#writeError ??= toError(error);
 			// A sticky failure prevents all later terminal writes, so release every
 			// topic this store owns rather than stranding another running lease.
-			for (const lease of this.#leases.values()) lease.release();
+			each(this.#leases.values(), lease => {
+				lease.release();
+			});
 			this.#leases.clear();
 		});
 		await write;
@@ -246,10 +249,12 @@ export class BtwHistoryStore {
 
 	async flush(): Promise<void> {
 		let pending: Promise<void>;
-		do {
+		await unfoldAsync(async () => {
 			pending = this.#pending;
 			await pending;
-		} while (pending !== this.#pending);
+
+			if (!(pending !== this.#pending)) return BREAK;
+		});
 		if (this.#writeError) throw this.#writeError;
 	}
 

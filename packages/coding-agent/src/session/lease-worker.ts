@@ -5,6 +5,7 @@ import { DAEMON_DIR_ENV, DAEMON_TCP_ENV, type DaemonClient, type DaemonTunnel } 
 import { JsonLineDecoder } from "../mcp/host/contract";
 import type { LeaseReply, LeaseRequest, LeaseWorkerEvent, LeaseWorkerInput } from "./lease-client";
 import { type MoveControl, SESSION_LEASES_CAPABILITY, SESSION_LEASES_KIND } from "./move-control";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a probe that found no usable daemon holds back the next one. */
 const PROBE_RETRY_MS = 1_000;
@@ -63,10 +64,10 @@ async function call(request: LeaseRequest): Promise<boolean | boolean[] | null |
 		const decoder = new JsonLineDecoder();
 		listener.start(chunk => {
 			try {
-				for (const line of decoder.push(chunk)) {
+				each(decoder.push(chunk), line => {
 					const { id, control } = JSON.parse(line) as { id: string; control: MoveControl };
 					host.postMessage({ type: "control", id, control } satisfies LeaseWorkerEvent);
-				}
+				});
 			} catch (error) {
 				disconnect(error);
 			}

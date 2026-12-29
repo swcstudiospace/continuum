@@ -17,6 +17,7 @@ import { $which, isRecord, logger, setWorktreesDir } from "@oh-my-pi/pi-utils";
 import { getThinkingLevelMetadata, parseEffort, type ThinkingLevelCeiling } from "../thinking/levels";
 import { compileModelPatterns, matchModelPattern } from "../utils/model-patterns";
 import { setFeedModelBadgeEnabled } from "../utils/render-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const EMPTY_EFFORT_RECORD: Record<string, string> = {};
 const EMPTY_AGENT_SERVICE_TIER_OVERRIDES: Record<string, ServiceTierInheritSettingValue> = {};
@@ -420,12 +421,12 @@ function validatePerCallModelAllow(value: unknown): void {
 			`Invalid task.perCallModelAllow: expected a list of provider/model-id strings, got ${Bun.inspect(value)}.`,
 		);
 	}
-	for (const [index, entry] of value.entries()) {
-		if (typeof entry === "string") continue;
+	each(value.entries(), ([index, entry]) => {
+		if (typeof entry === "string") return;
 		throw new Error(
 			`Invalid task.perCallModelAllow[${index}]: expected a provider/model-id string, got ${Bun.inspect(entry)}.`,
 		);
-	}
+	});
 }
 
 export const cfgTaskPerCallModelAllow = register({
@@ -684,12 +685,12 @@ function validateAgentSoftRequestBudget(value: unknown): void {
 			`Invalid task.agentSoftRequestBudget: expected a map of agent name to request budget, got ${received}.`,
 		);
 	}
-	for (const [agentName, budget] of Object.entries(value)) {
-		if (budget === null || (typeof budget === "number" && Number.isSafeInteger(budget) && budget >= 0)) continue;
+	each(Object.entries(value), ([agentName, budget]) => {
+		if (budget === null || (typeof budget === "number" && Number.isSafeInteger(budget) && budget >= 0)) return;
 		throw new Error(
 			`Invalid task.agentSoftRequestBudget.${agentName}: expected a non-negative integer request count (0 disables the guard), got ${Bun.inspect(budget)}.`,
 		);
-	}
+	});
 }
 
 export const cfgTaskAgentSoftRequestBudget = register({
@@ -857,7 +858,7 @@ export const cfgTaskAgentMcp = register({
 	validate: raw => {
 		if (raw === undefined || raw === null) return;
 		if (!isRecord(raw)) throw new Error("Invalid task.agentMcp: expected a map of agent name to MCP servers.");
-		for (const [agentName, value] of Object.entries(raw)) {
+		each(Object.entries(raw), ([agentName, value]) => {
 			const valid =
 				typeof value === "string" ||
 				typeof value === "boolean" ||
@@ -865,7 +866,7 @@ export const cfgTaskAgentMcp = register({
 			if (!valid) {
 				throw new Error(`Invalid task.agentMcp.${agentName}: expected "*", "none", or a list of MCP server names.`);
 			}
-		}
+		});
 	},
 });
 

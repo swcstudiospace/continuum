@@ -1,5 +1,6 @@
 import { type AgentMessage, ASIDE_MESSAGE_COMMIT, ASIDE_MESSAGE_DISCARD } from "@oh-my-pi/pi-agent-core";
 import { errorMessage, logger, toError } from "@oh-my-pi/pi-utils";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Rejection message for a queued entry whose dispatcher's `isStale` dropped it. */
 export function yieldQueueStaleMessage(kind: string): string {
@@ -110,8 +111,11 @@ export class YieldQueue {
 
 	has(kind?: string): boolean {
 		if (kind !== undefined) return (this.#entries.get(kind)?.length ?? 0) > 0;
-		for (const entries of this.#entries.values()) {
-			if (entries.length > 0) return true;
+		{
+			const walked = first(this.#entries.values(), (entries): Returned<boolean> | undefined => {
+				if (entries.length > 0) return returning(true);
+			});
+			if (walked) return walked.value;
 		}
 		return false;
 	}
@@ -138,11 +142,14 @@ export class YieldQueue {
 
 	/** Arrange an idle flush for entries queued near the end of a streaming run. */
 	requestIdleFlush(): void {
-		for (const [kind, dispatcher] of this.#dispatchers) {
-			if (!dispatcher.skipIdleFlush && this.has(kind)) {
-				this.#scheduleIdleFlush();
-				return;
-			}
+		{
+			const walked1 = first(this.#dispatchers, ([kind, dispatcher]) => {
+				if (!dispatcher.skipIdleFlush && this.has(kind)) {
+					this.#scheduleIdleFlush();
+					return returning(undefined);
+				}
+			});
+			if (walked1) return walked1.value;
 		}
 	}
 
@@ -160,11 +167,11 @@ export class YieldQueue {
 			}
 			return;
 		}
-		for (const [kind, dispatcher] of this.#dispatchers) {
+		each(this.#dispatchers, ([kind, dispatcher]) => {
 			const entries = this.#drain(kind);
-			if (entries.length === 0) continue;
+			if (entries.length === 0) return;
 			const built = this.#build(kind, dispatcher, entries);
-			if (!built) continue;
+			if (!built) return;
 			try {
 				if (!this.#options.injectStreaming) throw new Error("Streaming injection is unavailable");
 				this.#options.injectStreaming(built.message);
@@ -174,7 +181,7 @@ export class YieldQueue {
 				this.#rejectEntries(built.entries, dispatchError);
 				logger.warn("Yield queue streaming dispatch failed", { kind, error: errorMessage(error) });
 			}
-		}
+		});
 	}
 
 	/**
@@ -185,22 +192,26 @@ export class YieldQueue {
 	takeIdle(): IdleDelivery {
 		const messages: AgentMessage[] = [];
 		const settlements: Settlement[] = [];
-		for (const [kind, dispatcher] of this.#dispatchers) {
-			if (dispatcher.skipIdleFlush) continue;
+		each(this.#dispatchers, ([kind, dispatcher]) => {
+			if (dispatcher.skipIdleFlush) return;
 			const entries = this.#drain(kind);
-			if (entries.length === 0) continue;
+			if (entries.length === 0) return;
 			const built = this.#build(kind, dispatcher, entries);
-			if (!built) continue;
+			if (!built) return;
 			messages.push(built.message);
 			settlements.push(this.#attachEntrySettlement(built));
-		}
+		});
 		return {
 			messages,
 			commit: () => {
-				for (const settlement of settlements) settlement.commit();
+				each(settlements, settlement => {
+					settlement.commit();
+				});
 			},
 			discard: error => {
-				for (const settlement of settlements) settlement.discard(error);
+				each(settlements, settlement => {
+					settlement.discard(error);
+				});
 			},
 		};
 	}
@@ -215,16 +226,16 @@ export class YieldQueue {
 	 */
 	drainLazy(): Array<() => AgentMessage | null> {
 		const thunks: Array<() => AgentMessage | null> = [];
-		for (const [kind, dispatcher] of this.#dispatchers) {
+		each(this.#dispatchers, ([kind, dispatcher]) => {
 			const entries = this.#drain(kind);
-			if (entries.length === 0) continue;
+			if (entries.length === 0) return;
 			thunks.push(() => {
 				const built = this.#build(kind, dispatcher, entries);
 				if (!built) return null;
 				this.#attachEntrySettlement(built);
 				return built.message;
 			});
-		}
+		});
 		return thunks;
 	}
 
@@ -237,7 +248,9 @@ export class YieldQueue {
 			this.#entries.delete(kind);
 			return;
 		}
-		for (const entries of this.#entries.values()) this.#rejectEntries(entries, error);
+		each(this.#entries.values(), entries => {
+			this.#rejectEntries(entries, error);
+		});
 		this.#entries.clear();
 		this.#idleFlushPending = false;
 	}
@@ -271,7 +284,7 @@ export class YieldQueue {
 
 	#build(kind: string, dispatcher: StoredDispatcher, entries: StoredEntry[]): BuiltMessage | null {
 		const survivors: StoredEntry[] = [];
-		for (const entry of entries) {
+		each(entries, entry => {
 			if (dispatcher.isStale) {
 				let stale: boolean;
 				try {
@@ -280,15 +293,15 @@ export class YieldQueue {
 					const staleError = toError(error);
 					entry.reject?.(staleError);
 					logger.warn("Yield queue stale check failed", { kind, error: errorMessage(error) });
-					continue;
+					return;
 				}
 				if (stale) {
 					entry.reject?.(new Error(yieldQueueStaleMessage(kind)));
-					continue;
+					return;
 				}
 			}
 			survivors.push(entry);
-		}
+		});
 		if (survivors.length === 0) return null;
 		try {
 			const message = dispatcher.build(survivors.map(entry => entry.value));
@@ -341,10 +354,14 @@ export class YieldQueue {
 	}
 
 	#resolveEntries(entries: StoredEntry[]): void {
-		for (const entry of entries) entry.resolve?.();
+		each(entries, entry => {
+			entry.resolve?.();
+		});
 	}
 
 	#rejectEntries(entries: StoredEntry[], error: Error): void {
-		for (const entry of entries) entry.reject?.(error);
+		each(entries, entry => {
+			entry.reject?.(error);
+		});
 	}
 }

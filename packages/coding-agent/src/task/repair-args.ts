@@ -1,4 +1,5 @@
 import type { TaskItem, TaskParams } from "./task-details";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A backslash that escapes a structural char — `\"`, `\\`, `\/`, or `\uXXXX`. */
 const STRUCTURAL_ESCAPE = /\\(?:["\\/]|u[0-9a-fA-F]{4})/;
@@ -13,11 +14,22 @@ const STRUCTURAL_ESCAPE = /\\(?:["\\/]|u[0-9a-fA-F]{4})/;
 function hasDoubleEncodeSignature(value: string): boolean {
 	if (STRUCTURAL_ESCAPE.test(value)) return true;
 	let count = 0;
-	for (let i = 0; i < value.length; i++) {
-		if (value.charCodeAt(i) === 0x5c /* \ */) {
-			count += 1;
-			if (count >= 2) return true;
-			i += 1; // skip the escaped char so `\\` counts once
+	{
+		let i = 0;
+		const spin = (budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < value.length)) return BREAK;
+			if (value.charCodeAt(i) === 0x5c /* \ */) {
+				count += 1;
+				if (count >= 2) return returning(true);
+				i += 1; // skip the escaped char so `\\` counts once
+			}
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return false;
