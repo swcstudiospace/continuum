@@ -1,5 +1,5 @@
-import { type ComponentType, lazy, Suspense } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { useLocation } from "@tanstack/react-router";
+import { type ComponentType, createElement, lazy, Suspense } from "react";
 import { defineMdxPage, type MdxMeta } from "../components/docs/MdxPage";
 import { flatPages } from "../components/docs/nav";
 import { Sidebar } from "../components/docs/Sidebar";
@@ -13,12 +13,14 @@ import { NotFound } from "./docs/NotFound";
  * ---------------------------------------------------------------- */
 const loaders = import.meta.glob<{ default: ComponentType; meta: MdxMeta }>("./docs/pages/*.mdx");
 
-const pageRoutes = flatPages.map(({ path }) => {
-	const file = `./docs/pages/${path || "index"}.mdx`;
-	const load = loaders[file];
-	if (!load) throw new Error(`nav.ts lists /docs/${path} but ${file} does not exist`);
-	return { path, Page: lazy(() => load().then(m => ({ default: defineMdxPage(m.default, m.meta) }))) };
-});
+const pages = new Map(
+	flatPages.map(({ path }) => {
+		const file = `./docs/pages/${path || "index"}.mdx`;
+		const load = loaders[file];
+		if (!load) throw new Error(`nav.ts lists /docs/${path} but ${file} does not exist`);
+		return [path, lazy(() => load().then(m => ({ default: defineMdxPage(m.default, m.meta) })))] as const;
+	}),
+);
 
 /* Suspense fallback — minimal, on-brand, not jarring. Sidebar stays
    visible during the brief chunk fetch; only the content slot pulses. */
@@ -34,7 +36,7 @@ function PageFallback() {
 
 export function DocsRoute() {
 	const { pathname } = useLocation();
-	const slug = pathname.replace(/^\/docs\/?/, "");
+	const slug = pathname.replace(/^\/docs\/?|\/+$/g, "");
 	const active = flatPages.find(p => p.path === slug);
 
 	return (
@@ -67,18 +69,7 @@ export function DocsRoute() {
 				</aside>
 
 				<div className="min-w-0">
-					<Suspense fallback={<PageFallback />}>
-						<Routes>
-							{pageRoutes.map(({ path, Page }) =>
-								path === "" ? (
-									<Route key="" index element={<Page />} />
-								) : (
-									<Route key={path} path={path} element={<Page />} />
-								),
-							)}
-							<Route path="*" element={<NotFound />} />
-						</Routes>
-					</Suspense>
+					<Suspense fallback={<PageFallback />}>{createElement(pages.get(slug) ?? NotFound)}</Suspense>
 				</div>
 			</div>
 		</div>

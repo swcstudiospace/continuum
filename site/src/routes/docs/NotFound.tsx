@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { Prose } from "../../components/docs/Prose";
 import { Seo } from "../../components/Seo";
 import { NOT_FOUND_DESCRIPTION, NOT_FOUND_TITLE } from "../../seo";
