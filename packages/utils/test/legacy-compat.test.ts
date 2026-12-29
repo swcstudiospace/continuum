@@ -27,16 +27,19 @@ describe("config root", () => {
 	const report = `process.stdout.write(JSON.stringify([dirs.getConfigRootDir(), dirs.getProjectAgentDir(process.cwd())]));`;
 
 	it.each([
-		{ existing: [], expected: ".continuum" },
-		{ existing: [".omp"], expected: ".omp" },
-		{ existing: [".omp", ".continuum"], expected: ".continuum" },
-	])("is $expected when $existing exist", ({ existing, expected }) => {
+		{ existing: [], expectedRoot: ".continuum", expectedProject: ".continuum" },
+		{ existing: [".omp"], expectedRoot: ".omp", expectedProject: ".omp" },
+		// Marker-governed home resolution (W2): a marker-less `.continuum` beside a legacy
+		// root leaves the home root on legacy until the layout migration writes its marker.
+		// Project-local resolution keeps the existence-based semantics.
+		{ existing: [".omp", ".continuum"], expectedRoot: ".omp", expectedProject: ".continuum" },
+	])("is $expectedRoot (project $expectedProject) when $existing exist", ({ existing, expectedRoot, expectedProject }) => {
 		const home = tempHome(...existing);
 		try {
-			const dir = path.join(fs.realpathSync(home), expected);
+			const dir = path.join(fs.realpathSync(home), expectedRoot);
 			const [root, project] = probe(home, {}, report) as string[];
-			expect([fs.realpathSync(path.dirname(root)), path.basename(root)]).toEqual([path.dirname(dir), expected]);
-			expect(path.basename(project)).toBe(expected);
+			expect([fs.realpathSync(path.dirname(root)), path.basename(root)]).toEqual([path.dirname(dir), expectedRoot]);
+			expect(path.basename(project)).toBe(expectedProject);
 		} finally {
 			fs.rmSync(home, { recursive: true, force: true });
 		}

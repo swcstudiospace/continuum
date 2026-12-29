@@ -4,6 +4,13 @@
  * Uses CONTINUUM_CONFIG_DIR (default ".continuum") for the config root and
  * CONTINUUM_CODING_AGENT_DIR to override the agent directory.
  *
+ * The home config root is governed by the layout marker (`layout.json`, see
+ * {@link ensureContinuumLayoutMigration}): while no valid marker exists and a
+ * legacy root (`~/.omp`) is present, the home root resolves to the legacy
+ * root; the staged-copy migration moves the legacy tree into the current
+ * root and writes the marker that flips resolution. Project-local roots keep
+ * the existence-based {@link resolveConfigDirName} semantics.
+ *
  * On Linux, if XDG_DATA_HOME / XDG_STATE_HOME / XDG_CACHE_HOME environment
  * variables are set, paths are redirected to XDG-compliant locations under
  * $XDG_*_HOME/continuum/. This requires running `continuum config migrate` first to
@@ -13,6 +20,7 @@
 
 // Side effect, ahead of every import that reads the environment: imports legacy OMP_/PI_ variables. rename:keep
 import "./legacy-env";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -41,8 +49,10 @@ export const CONFIG_DIR_NAME: string = ".continuum";
 export const LEGACY_CONFIG_DIR_NAME: string = ".omp"; // rename:keep
 
 /**
- * The config directory name in force under `base` (the home or a project directory): the current name
- * when that directory exists, else an existing legacy one, else the current name. Nothing is moved.
+ * The config directory name in force under `base` (a project directory, or the home outside
+ * {@link getConfigDirName}): the current name when that directory exists, else an existing legacy
+ * one, else the current name. Nothing is moved. The home root itself is marker-governed instead —
+ * see {@link resolveHomeConfigDirName}.
  */
 export function resolveConfigDirName(base: string): string {
 	if (fs.existsSync(path.join(base, CONFIG_DIR_NAME))) return CONFIG_DIR_NAME;
@@ -158,9 +168,19 @@ function readProfileFromEnvSafe(): string | undefined {
 	}
 }
 
+/**
+ * Resolve a config-dir override value against `base`: an absolute value is honoured as-is
+ * (`path.resolve` semantics, matching the agent-dir override in {@link DirResolver}), while a
+ * bare name or relative path joins onto `base`. Joining an absolute value onto `base` instead
+ * produced a nonsense nested path under home (the W1 nested-path anomaly).
+ */
+export function resolveConfigRootPath(base: string, nameOrPath: string): string {
+	return path.isAbsolute(nameOrPath) ? path.resolve(nameOrPath) : path.join(base, nameOrPath);
+}
+
 /** Profile-independent config root (~/.continuum), shared by every continuum profile. */
 export function getBaseConfigRoot(): string {
-	return path.join(os.homedir(), getConfigDirName());
+	return resolveConfigRootPath(os.homedir(), getConfigDirName());
 }
 
 function getProfileConfigRoot(profile: string | undefined): string {
@@ -424,13 +444,445 @@ export function getSafeProjectCwd(dir?: string): string {
 /** The home config dir name, decided once per home so a directory created later cannot switch roots. */
 let homeConfigDir: { home: string; name: string } | undefined;
 
-/** Get the config directory name relative to home (the CONTINUUM_CONFIG_DIR override, else {@link resolveConfigDirName}). */
+/**
+ * The home config dir name when no override is set, governed by the layout marker: the current
+ * name once a valid {@link LAYOUT_FILE_NAME} marker exists in the current root; the legacy name
+ * while no valid marker exists and a legacy root is present (migration pending — mere existence
+ * of the current root does not flip resolution); the current name otherwise. A marker written by
+ * a newer build is a hard stop, never a silent downgrade.
+ */
+function resolveHomeConfigDirName(home: string): string {
+	const currentRoot = path.join(home, CONFIG_DIR_NAME);
+	const layout = readContinuumLayout(currentRoot);
+	if (layout.status === "valid") return CONFIG_DIR_NAME;
+	if (layout.status === "newer") throw newerLayoutError(currentRoot, layout.layoutVersion);
+	return fs.existsSync(path.join(home, LEGACY_CONFIG_DIR_NAME)) ? LEGACY_CONFIG_DIR_NAME : CONFIG_DIR_NAME;
+}
+
+/** Get the config directory name relative to home (the CONTINUUM_CONFIG_DIR override, else the marker-governed home name). */
 export function getConfigDirName(): string {
 	const override = process.env.CONTINUUM_CONFIG_DIR;
 	if (override) return override;
 	const home = os.homedir();
-	if (homeConfigDir?.home !== home) homeConfigDir = { home, name: resolveConfigDirName(home) };
+	if (homeConfigDir?.home !== home) homeConfigDir = { home, name: resolveHomeConfigDirName(home) };
 	return homeConfigDir.name;
+}
+
+// =============================================================================
+// Layout migration — staged copy from the legacy config root
+// =============================================================================
+
+/** The layout version this build writes and understands. */
+export const LAYOUT_VERSION = 1;
+/** Completion marker file at the config root; its valid presence is what flips resolution to the current root. */
+export const LAYOUT_FILE_NAME = "layout.json";
+/** Append-only migration log kept inside the new root. */
+export const MIGRATION_LOG_FILE_NAME = "migration.log";
+/** Staging directory inside the new root; a copy lands here first and is never read as live state. */
+export const MIGRATION_STAGING_DIR_NAME = ".staging";
+
+/** The completion marker written at the config root when a layout is in place. */
+export interface ContinuumLayout {
+	readonly layoutVersion: number;
+	/** Absolute legacy root the tree was copied from, or `null` when there was no legacy root. */
+	readonly migratedFrom: string | null;
+	readonly completedAt: string;
+	/** Files found in the legacy source tree (0 for a fresh layout or an empty legacy root). */
+	readonly sourceFileCount: number;
+}
+
+/** Outcome of reading a {@link ContinuumLayout} marker. */
+export type ContinuumLayoutRead =
+	| { readonly status: "valid"; readonly layout: ContinuumLayout }
+	| { readonly status: "absent" }
+	| { readonly status: "invalid"; readonly reason: string }
+	| { readonly status: "newer"; readonly layoutVersion: number };
+
+function newerLayoutError(configRoot: string, layoutVersion: number): Error {
+	return new Error(
+		`Continuum layout version ${layoutVersion} at ${path.join(configRoot, LAYOUT_FILE_NAME)} is newer than this build supports (${LAYOUT_VERSION}). Upgrade Continuum; refusing to run against a layout it does not understand.`,
+	);
+}
+
+/** Read and validate the layout marker at `configRoot`. A newer layout version is reported, never accepted. */
+export function readContinuumLayout(configRoot: string): ContinuumLayoutRead {
+	let raw: string;
+	try {
+		raw = fs.readFileSync(path.join(configRoot, LAYOUT_FILE_NAME), "utf8");
+	} catch (error) {
+		return isEnoent(error) || isEnotdir(error)
+			? { status: "absent" }
+			: { status: "invalid", reason: `unreadable (${(error as Error).message})` };
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return { status: "invalid", reason: "not JSON" };
+	}
+	if (typeof parsed !== "object" || parsed === null) return { status: "invalid", reason: "not an object" };
+	const record = parsed as Record<string, unknown>;
+	const version = record.layoutVersion;
+	if (typeof version !== "number" || !Number.isInteger(version)) {
+		return { status: "invalid", reason: "layoutVersion is not an integer" };
+	}
+	if (version > LAYOUT_VERSION) return { status: "newer", layoutVersion: version };
+	if (version !== LAYOUT_VERSION) return { status: "invalid", reason: `unsupported layoutVersion ${version}` };
+	const migratedFrom = record.migratedFrom;
+	if (migratedFrom !== null && typeof migratedFrom !== "string") {
+		return { status: "invalid", reason: "migratedFrom is not a string or null" };
+	}
+	const completedAt = record.completedAt;
+	if (typeof completedAt !== "string" || completedAt.length === 0) {
+		return { status: "invalid", reason: "completedAt is not a non-empty string" };
+	}
+	const sourceFileCount = record.sourceFileCount;
+	if (typeof sourceFileCount !== "number" || !Number.isInteger(sourceFileCount) || sourceFileCount < 0) {
+		return { status: "invalid", reason: "sourceFileCount is not a non-negative integer" };
+	}
+	return {
+		status: "valid",
+		layout: { layoutVersion: version, migratedFrom, completedAt, sourceFileCount },
+	};
+}
+
+/**
+ * Named state sublocations (REGISTER class B3) whose relative names carry over unchanged in the
+ * new root. One missing from the legacy tree is created empty in the new root and logged as
+ * absent-in-legacy. The worktree subdir is deliberately absent from this list and from the
+ * staged copy itself: the worktree commands are retired (owner ruling, 2026-12-29), so a
+ * legacy `wt/` tree stays untouched in the legacy root and is logged as a retired location.
+ */
+export const KNOWN_LAYOUT_SUBDIRS: readonly string[] = [
+	"agent",
+	"profiles",
+	"logs",
+	"plugins",
+	"cache",
+	"reports",
+	"debug",
+	"update",
+	"security",
+	"autoresearch",
+	"remote",
+	"ssh-control",
+	"remote-host",
+	"python-env",
+	"ghidra",
+	"antigravity-cli",
+	"puppeteer",
+	"browser-relay",
+	"browser-profiles",
+	"webcache",
+	"run",
+	path.join("agent", "sessions"),
+	path.join("agent", "blobs"),
+	path.join("agent", "themes"),
+	path.join("agent", "commands"),
+	path.join("agent", "prompts"),
+	path.join("agent", "skills"),
+	path.join("agent", "modules"),
+	path.join("agent", "memories"),
+	path.join("agent", "terminal-sessions"),
+	path.join("agent", "custom-session-files"),
+	path.join("agent", "perf"),
+	path.join("agent", "cache"),
+];
+
+interface LayoutTreeEntry {
+	readonly relativePath: string;
+	readonly size: number;
+	readonly directory: boolean;
+}
+
+/** Collect every entry under `root` (recursive; a symlinked directory is an entry, never descended into). */
+function collectTreeEntries(root: string, relative: string, out: LayoutTreeEntry[]): void {
+	each(fs.readdirSync(path.join(root, relative), { withFileTypes: true }), entry => {
+		const child = relative ? path.join(relative, entry.name) : entry.name;
+		if (entry.isDirectory()) {
+			out.push({ relativePath: child, size: 0, directory: true });
+			collectTreeEntries(root, child, out);
+		} else {
+			out.push({ relativePath: child, size: fs.lstatSync(path.join(root, child)).size, directory: false });
+		}
+	});
+}
+
+function treeEntries(root: string): LayoutTreeEntry[] {
+	const out: LayoutTreeEntry[] = [];
+	collectTreeEntries(root, "", out);
+	return out;
+}
+
+function pathExists(target: string): boolean {
+	return fs.lstatSync(target, { throwIfNoEntry: false }) !== undefined;
+}
+
+function isDirectory(target: string): boolean {
+	return fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() ?? false;
+}
+
+function hashFileContents(file: string): string {
+	return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+function writeLayoutMarker(configRoot: string, migratedFrom: string | null, sourceFileCount: number): ContinuumLayout {
+	const layout: ContinuumLayout = {
+		layoutVersion: LAYOUT_VERSION,
+		migratedFrom,
+		completedAt: new Date().toISOString(),
+		sourceFileCount,
+	};
+	const pending = path.join(configRoot, `${LAYOUT_FILE_NAME}.tmp-${process.pid}`);
+	fs.writeFileSync(pending, `${JSON.stringify(layout, null, 2)}\n`);
+	fs.renameSync(pending, path.join(configRoot, LAYOUT_FILE_NAME));
+	return layout;
+}
+
+function appendMigrationLog(configRoot: string, lines: readonly string[]): void {
+	fs.mkdirSync(configRoot, { recursive: true });
+	fs.appendFileSync(path.join(configRoot, MIGRATION_LOG_FILE_NAME), `${lines.join("\n")}\n`);
+}
+
+/** Create each known sublocation under `configRoot`; returns the ones absent from `legacyRelatives`. */
+function ensureKnownSubdirs(
+	configRoot: string,
+	legacyRelatives: ReadonlySet<string> | undefined,
+	log: (message: string) => void,
+): string[] {
+	const absent: string[] = [];
+	each(KNOWN_LAYOUT_SUBDIRS, subdir => {
+		fs.mkdirSync(path.join(configRoot, subdir), { recursive: true });
+		if (legacyRelatives && !legacyRelatives.has(subdir)) {
+			absent.push(subdir);
+			log(`absent-in-legacy: ${subdir} (created empty)`);
+		}
+	});
+	return absent;
+}
+
+/** Options for {@link ensureContinuumLayoutMigration}; the defaults resolve the real home layout. */
+export interface ContinuumLayoutMigrationOptions {
+	readonly home?: string;
+	readonly configRoot?: string;
+	readonly legacyRoot?: string;
+}
+
+/** What one migration attempt did. An `aborted` result leaves resolution on the legacy root. */
+export interface ContinuumLayoutMigrationResult {
+	readonly status: "already-migrated" | "migrated" | "fresh" | "aborted" | "skipped";
+	readonly configRoot: string;
+	readonly legacyRoot: string;
+	readonly sourceFileCount: number;
+	/** Legacy files actually promoted into the new root (conflicts excluded). */
+	readonly copiedFileCount: number;
+	/** Relative paths kept from the pre-existing new root instead of the legacy copy. */
+	readonly conflicts: readonly string[];
+	/** Known sublocations the legacy tree did not have, created empty. */
+	readonly absentInLegacy: readonly string[];
+	readonly error?: string;
+}
+
+function defaultConfigRootForHome(home: string): string {
+	const override = process.env.CONTINUUM_CONFIG_DIR;
+	return override ? resolveConfigRootPath(home, override) : path.join(home, CONFIG_DIR_NAME);
+}
+
+/**
+ * Run the staged-copy layout migration between the legacy root (`~/.omp`) and the current root
+ * (`~/.continuum`), unless a valid marker already exists (a no-op then).
+ *
+ * The legacy tree is copied into `<new root>/.staging`, verified against the legacy manifest
+ * (file count, per-file sizes, spot content hashes), then promoted file by file: a file the new
+ * root already has is never overwritten or deleted — the collision is logged as a conflict and
+ * the new root's copy wins. Only then is the {@link LAYOUT_FILE_NAME} marker written. A copy
+ * that fails (an unreadable legacy file included) aborts: staging is discarded, no marker is
+ * written, resolution keeps falling back to the legacy root, and the failure lands in the
+ * migration log. The legacy tree is only ever read, never written. The retired `wt/`
+ * sublocation is excluded from the copy and left in place (owner ruling, 2026-12-29).
+ */
+export function ensureContinuumLayoutMigration(
+	options: ContinuumLayoutMigrationOptions = {},
+): ContinuumLayoutMigrationResult {
+	const home = options.home ?? os.homedir();
+	const configRoot = options.configRoot ?? defaultConfigRootForHome(home);
+	const legacyRoot = options.legacyRoot ?? path.join(home, LEGACY_CONFIG_DIR_NAME);
+	const base: Omit<ContinuumLayoutMigrationResult, "status" | "sourceFileCount"> = {
+		configRoot,
+		legacyRoot,
+		copiedFileCount: 0,
+		conflicts: [],
+		absentInLegacy: [],
+	};
+	if (configRoot === legacyRoot) return { ...base, status: "skipped", sourceFileCount: 0 };
+
+	const lines: string[] = [];
+	const log = (message: string): void => {
+		lines.push(`${new Date().toISOString()} ${message}`);
+	};
+	const flushLog = (): void => {
+		try {
+			appendMigrationLog(configRoot, lines);
+		} catch {
+			// The result object still carries the outcome when even the log cannot be written.
+		}
+	};
+	const settle = (): void => {
+		// A completed migration flips home resolution in this process too: drop the cached name.
+		if (configRoot === path.join(os.homedir(), CONFIG_DIR_NAME)) homeConfigDir = undefined;
+	};
+
+	const existing = readContinuumLayout(configRoot);
+	if (existing.status === "valid") {
+		return { ...base, status: "already-migrated", sourceFileCount: existing.layout.sourceFileCount };
+	}
+	if (existing.status === "newer") throw newerLayoutError(configRoot, existing.layoutVersion);
+	if (existing.status === "invalid") {
+		log(`existing ${LAYOUT_FILE_NAME} is invalid (${existing.reason}); treating the root as not migrated`);
+	}
+
+	if (!isDirectory(legacyRoot)) {
+		// No legacy state: fresh layout, marker with no source.
+		fs.mkdirSync(configRoot, { recursive: true });
+		const preExisting = treeEntries(configRoot).filter(entry => !entry.directory).length;
+		ensureKnownSubdirs(configRoot, undefined, log);
+		const layout = writeLayoutMarker(configRoot, null, 0);
+		log(
+			`fresh layout: no legacy root at ${legacyRoot}; marker written (migratedFrom=null, sourceFileCount=0, pre-existing files=${preExisting}, completedAt=${layout.completedAt})`,
+		);
+		flushLog();
+		settle();
+		return { ...base, status: "fresh", sourceFileCount: 0 };
+	}
+
+	log(`migration started: legacy root ${legacyRoot} -> config root ${configRoot}`);
+	let collected: LayoutTreeEntry[];
+	try {
+		collected = treeEntries(legacyRoot);
+	} catch (error) {
+		log(`migration aborted: legacy tree unreadable (${(error as Error).message}); continuing on the legacy root`);
+		flushLog();
+		return { ...base, status: "aborted", sourceFileCount: 0, error: (error as Error).message };
+	}
+	// The retired worktree location is not migrated: it stays in the legacy root, untouched.
+	const retiredPrefix = `wt${path.sep}`;
+	const entries = collected.filter(
+		entry => entry.relativePath !== "wt" && !entry.relativePath.startsWith(retiredPrefix),
+	);
+	if (entries.length !== collected.length) {
+		log("retired location: wt/ present in the legacy root; not copied (worktree commands retired, owner ruling 2026-12-29)");
+	}
+	const files = entries.filter(entry => !entry.directory);
+	const legacyRelatives = new Set(entries.map(entry => entry.relativePath));
+
+	if (files.length === 0) {
+		// Empty legacy root: skip the copy, write a fresh layout that records the source.
+		fs.mkdirSync(configRoot, { recursive: true });
+		const absentInLegacy = ensureKnownSubdirs(configRoot, legacyRelatives, log);
+		const layout = writeLayoutMarker(configRoot, legacyRoot, 0);
+		log(`empty legacy root: marker written (migratedFrom=${legacyRoot}, sourceFileCount=0, completedAt=${layout.completedAt})`);
+		flushLog();
+		settle();
+		return { ...base, status: "migrated", sourceFileCount: 0, absentInLegacy };
+	}
+
+	const staging = path.join(configRoot, MIGRATION_STAGING_DIR_NAME);
+	try {
+		fs.mkdirSync(configRoot, { recursive: true });
+		// An interrupted earlier attempt leaves staging behind; it restarts cleanly and is
+		// never read as live state.
+		fs.rmSync(staging, { recursive: true, force: true });
+		fs.mkdirSync(staging, { recursive: true });
+		each(entries, entry => {
+			const staged = path.join(staging, entry.relativePath);
+			if (entry.directory) {
+				fs.mkdirSync(staged, { recursive: true });
+			} else {
+				fs.mkdirSync(path.dirname(staged), { recursive: true });
+				fs.cpSync(path.join(legacyRoot, entry.relativePath), staged, { dereference: false });
+			}
+		});
+		// Verification: the staged tree must match the legacy manifest — file count, per-file
+		// sizes, and a spot check of content hashes — before anything is promoted.
+		const stagedFiles = treeEntries(staging).filter(entry => !entry.directory);
+		if (stagedFiles.length !== files.length) {
+			throw new Error(`verification failed: staged ${stagedFiles.length} files, legacy has ${files.length}`);
+		}
+		const stagedSizes = new Map(stagedFiles.map(entry => [entry.relativePath, entry.size] as const));
+		const mismatch = first(files, entry =>
+			stagedSizes.get(entry.relativePath) !== entry.size ? entry.relativePath : undefined,
+		);
+		if (mismatch !== undefined) throw new Error(`verification failed: size mismatch at ${mismatch}`);
+		each(files.slice(0, 8), entry => {
+			const legacyHash = hashFileContents(path.join(legacyRoot, entry.relativePath));
+			const stagedHash = hashFileContents(path.join(staging, entry.relativePath));
+			if (legacyHash !== stagedHash) throw new Error(`verification failed: content mismatch at ${entry.relativePath}`);
+		});
+		log(`staged copy verified: ${files.length} files, sizes match, spot hashes match (${Math.min(files.length, 8)} files)`);
+	} catch (error) {
+		fs.rmSync(staging, { recursive: true, force: true });
+		log(`migration aborted: ${(error as Error).message}; continuing on the legacy root, no marker written`);
+		flushLog();
+		return { ...base, status: "aborted", sourceFileCount: files.length, error: (error as Error).message };
+	}
+
+	const conflicts: string[] = [];
+	let copiedFileCount = 0;
+	each(entries, entry => {
+		const target = path.join(configRoot, entry.relativePath);
+		if (entry.directory) {
+			fs.mkdirSync(target, { recursive: true });
+			return;
+		}
+		if (entry.relativePath === LAYOUT_FILE_NAME || entry.relativePath === MIGRATION_LOG_FILE_NAME) {
+			log(`skipped legacy ${entry.relativePath}: superseded by the migration's own record`);
+			return;
+		}
+		if (pathExists(target)) {
+			conflicts.push(entry.relativePath);
+			log(`conflict: ${entry.relativePath} already exists in the new root; kept the new root's copy`);
+			return;
+		}
+		fs.mkdirSync(path.dirname(target), { recursive: true });
+		fs.renameSync(path.join(staging, entry.relativePath), target);
+		copiedFileCount += 1;
+	});
+	fs.rmSync(staging, { recursive: true, force: true });
+	const absentInLegacy = ensureKnownSubdirs(configRoot, legacyRelatives, log);
+	const layout = writeLayoutMarker(configRoot, legacyRoot, files.length);
+	log(
+		`migration complete: copied ${copiedFileCount} of ${files.length} files, ${conflicts.length} conflicts, ${absentInLegacy.length} sublocations absent-in-legacy; marker written (completedAt=${layout.completedAt})`,
+	);
+	flushLog();
+	settle();
+	return { ...base, status: "migrated", sourceFileCount: files.length, copiedFileCount, conflicts, absentInLegacy };
+}
+
+let layoutMigrationAttempted = false;
+
+/**
+ * Startup seam: run {@link ensureContinuumLayoutMigration} at most once per process, on the
+ * main thread, never under `bun test` (suites opt in by calling the migration directly), and
+ * never when a `CONTINUUM_CONFIG_DIR` override relocates the root to a non-default name — an
+ * explicitly relocated root is operator-managed. Wired from the coding-agent CLI entry
+ * (`runCli`, process entry only, after profile bootstrap and worker dispatch): the utils env
+ * loader is imported by library and test contexts where a synchronous tree copy at import
+ * time would be a side effect out of proportion to the import.
+ */
+export function runLayoutMigrationOnce(
+	options: ContinuumLayoutMigrationOptions = {},
+): ContinuumLayoutMigrationResult | undefined {
+	if (layoutMigrationAttempted) return undefined;
+	layoutMigrationAttempted = true;
+	if (!isMainThread || isBunTestRuntime()) return undefined;
+	const override = process.env.CONTINUUM_CONFIG_DIR;
+	if (override && override !== CONFIG_DIR_NAME) return undefined;
+	return ensureContinuumLayoutMigration(options);
+}
+
+/** Test-only: re-arm {@link runLayoutMigrationOnce}. */
+export function __resetLayoutMigrationForTests(): void {
+	layoutMigrationAttempted = false;
 }
 
 // =============================================================================
@@ -922,7 +1374,7 @@ export function getLogPath(date = new Date(), pid = process.pid): string {
  */
 export function getPluginsDir(home?: string): string {
 	if (home !== undefined && home !== RESOLVER_HOME) {
-		return path.join(home, getConfigDirName(), "plugins");
+		return path.join(resolveConfigRootPath(home, getConfigDirName()), "plugins");
 	}
 	return dirs.rootSubdir("plugins", "data");
 }

@@ -666,6 +666,18 @@ export async function runCli(argv: string[]): Promise<void> {
 	// workers: on macOS its main thread runs above the default class a busy
 	// machine's builds compete in.
 	if (isProcessEntry) raiseInteractiveQos();
+	// First launch after the config-root rename: run the staged-copy layout
+	// migration once, before any store opens, then rebuild the dirs resolver so
+	// this process resolves the migrated root. Only the process entry migrates:
+	// worker entries returned above, and library/SDK importers (including the
+	// utils env loader) never trigger a copy at import time. An aborted
+	// migration reports through its result instead of throwing and leaves
+	// resolution on the legacy root, because no marker was written.
+	if (isProcessEntry) {
+		const { refreshDirsFromEnv, runLayoutMigrationOnce } = await import("@swcstudio/continuum-utils/dirs");
+		const layoutMigration = runLayoutMigrationOnce();
+		if (layoutMigration?.status === "migrated" || layoutMigration?.status === "fresh") refreshDirsFromEnv();
+	}
 	// Before anything is spawned: worker subprocesses, shells and tools
 	// inherit the policy, so reads of cloud-only files download everywhere.
 	if (isProcessEntry) materializeDatalessFiles();
