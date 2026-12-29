@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it } from "@rstest/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type FrozenMarkdownPrefix, Markdown, renderStreamingMarkdown } from "../src/components/transcript/Markdown";
 

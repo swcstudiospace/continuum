@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it } from "@rstest/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ToolView, type ToolViewProps } from "../src/tool-render/ToolView";
 
@@ -48,7 +48,7 @@ it("counts sloppy edit operations and files without mistaking raw body rows for 
 
 it("summarizes colon edits by decoded file and action, not lookalikes in raw source", () => {
 	const input = [
-		"@@:open \"main\\u0020file.ts\"",
+		'@@:open "main\\u0020file.ts"',
 		"@@:find",
 		"*** Edit File: ghost.ts",
 		"*** ReplaceN",
