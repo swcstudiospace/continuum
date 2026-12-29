@@ -42,7 +42,6 @@ export function getSegmentGalleryInventory(): readonly StatusLineSegmentId[] {
 	return [...STATUS_LINE_SEGMENT_IDS];
 }
 
-
 /** A model served through a gateway, for the `model` segment's provider and id options. */
 const GALLERY_ROUTED_MODEL: NonNullable<StatusFacts["model"]> = {
 	id: "anthropic/claude-sonnet-4.5",
