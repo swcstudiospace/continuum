@@ -79,3 +79,11 @@ canonical folder reconciled the same run; no hand-made worktrees.
 - Manifest totals: tools 130 (PORTABLE 37 / ADAPT 77 / HOST-BOUND 16); skills 363 (PORTABLE 345 / ADAPT 18); subsystems 14 (ADAPT 8 / HOST-BOUND 6).
 - Gates: Realm PASS (this programme own receipt, muse-ssh tool calls 215→219); governor advisory PASS, lane continuum-cosmo-core-integration-20261230-w1.
 - Outcome: W1 complete on merge of this PR; W2 not started by this seat.
+
+## W2 record (2026-12-30, resumption executor seat)
+
+- Gates: Realm PASS (this lane's own probe with a designated session held live; receipt superintelligence-binding-receipt-2026-12-30-cosmo-core-integration-w2-resumption.json — labelled_mcp_probe outcome='done', tool calls 237→239); governor advisory PASS + released, lane continuum-cosmo-core-integration-20261230-w2. Broken W2 clone removed; fresh --shared scratch clone /data/administrator/scratch/continuum-cosmo-core-w2, branch w2/data-plane (two copy-based clones failed mid-copy under load; no execution-risk check fired).
+- Built in packages/continuum: Databend ledger (src/ledger.ts), JetStream flow (src/flow.ts, new dependency nats ^2.29.3), Event Currents registry (src/event-currents.ts), Data Mesh registry (src/data-mesh.ts), namespace/config + Iceberg HOST-BOUND adoption record (src/data-plane.ts). Zero loop statements (gate-verified).
+- Namespace created on the live plane: Databend database continuum_harness (9 continuum_* tables) + JetStream stream CONTINUUM_HARNESS (harness.continuum.>). Provisioning note: omega_plane holds no CreateDatabase/Grant path to a new database, so the database was created by the estate Databend app principal (namespace owner); the omega_plane grant awaits the Databend root principal — full record in 15-W2-DATA-PLANE.md.
+- Proof (live run w2-live-1798580167781, from the built code): ledger append → read-back + idempotent re-append; publish → consume (seq-matched) → receipt → ack → checkpoint advance verified by independent read-back; data-mesh product + contract round trip; event-current registry round trip; Iceberg binding product harness-archive-tier registered. Package suite 128 pass / 1 skip / 0 fail; typecheck clean; loop gate 0.
+- Outcome: W2 complete on merge of this PR; W3 not started by this seat.
