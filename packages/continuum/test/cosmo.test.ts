@@ -99,6 +99,23 @@ describe("Cosmo", () => {
 		expect(graph(records).cosmo.node("call:a")!.phase).toBe("landed");
 	});
 
+	it("does not rebuild a node from a history the machine does not allow", () => {
+		const { records, cosmo } = graph();
+		const node = cosmo.open("call:a");
+		node.advance("ACTIVATE");
+		node.advance("GATE");
+		const [activated, gated] = records as [TransitionRecord, TransitionRecord];
+		const forged: TransitionRecord[] = [
+			// Jumps a gated node back to active without an approval.
+			{ ...gated, id: "g/call:a/HOLD/2", event: "HOLD", from: "active", to: "active" },
+			// Claims a transition from a phase the node was not in.
+			{ ...gated, id: "g/call:a/LAND/2", event: "LAND", from: "active", to: "landed" },
+		];
+		const rebuilt = forged.map(record => graph([activated, gated, record]).cosmo);
+		expect(rebuilt.map(each => each.node("call:a"))).toEqual([undefined, undefined]);
+		expect(rebuilt.map(each => each.open("call:a").id)).toEqual(["call:a~2", "call:a~2"]);
+	});
+
 	it("projects the latest phase and merged data per node, applying each record once", () => {
 		const { records, cosmo } = graph();
 		const parent = cosmo.open("call:bash");

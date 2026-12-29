@@ -54,26 +54,25 @@ export class CosmoNode {
 /** What the graph knows about a node that has no live actor. */
 interface Known {
 	readonly state: NodeState;
+	/** The accepted events, in order: replaying them rebuilds the node. */
+	readonly events: readonly ContinuumEvent[];
 	/** The ordinal of its next transition. */
 	readonly next: number;
+	/** The history is not one the machine allows, so the node is never rebuilt. */
+	readonly broken?: boolean;
 }
 
-/** The events that take a proposed node to each phase that is not `held`. */
-const ROUTES: Readonly<Record<Exclude<Phase, "held">, readonly ContinuumEvent[]>> = {
-	proposed: [],
-	active: ["ACTIVATE"],
-	gated: ["ACTIVATE", "GATE"],
-	landed: ["ACTIVATE", "LAND"],
-};
+const OPENED: Known = Object.freeze({ state: PROPOSED, events: [], next: 0 });
 
-function route({ phase, origin }: NodeState): readonly ContinuumEvent[] {
-	if (phase !== "held") return ROUTES[phase];
-	return [...ROUTES[origin === "gated" ? "gated" : "active"], "HOLD"];
-}
-
-/** The state a record left its node in. */
-function stateAfter({ from, to }: TransitionRecord): NodeState {
-	return to === "held" ? { phase: to, origin: from } : { phase: to };
+/** `known` after `record`, checked against the chart: a record it does not allow breaks the node. */
+function replayed(known: Known, record: TransitionRecord): Known {
+	const ordinal = Number(record.id.slice(record.id.lastIndexOf("/") + 1));
+	const next = Number.isSafeInteger(ordinal) ? Math.max(known.next, ordinal + 1) : known.next;
+	const result = step(known.state, record.event, true);
+	if (known.broken || record.from !== known.state.phase || !result.ok || result.node.phase !== record.to) {
+		return { ...known, next, broken: true };
+	}
+	return { state: result.node, events: [...known.events, record.event], next };
 }
 
 export class Cosmo {
@@ -94,9 +93,7 @@ export class Cosmo {
 		recorded.forEach(record => {
 			if (record.graph !== graph || applied.has(record.id)) return;
 			applied.add(record.id);
-			const ordinal = Number(record.id.slice(record.id.lastIndexOf("/") + 1)) || 0;
-			const next = Math.max(this.#known.get(record.node)?.next ?? 0, ordinal + 1);
-			this.#known.set(record.node, { state: stateAfter(record), next });
+			this.#known.set(record.node, replayed(this.#known.get(record.node) ?? OPENED, record));
 		});
 	}
 
@@ -110,26 +107,29 @@ export class Cosmo {
 				return this.#known.has(candidate) ? undefined : candidate;
 			});
 		}
-		const known = { state: PROPOSED, next: 0 };
-		this.#known.set(id, known);
-		return this.#spawn(id, known);
+		this.#known.set(id, OPENED);
+		return this.#spawn(id, OPENED);
 	}
 
-	/** The node called `id`, rebuilt from its history when it has no live actor. */
+	/**
+	 * The node called `id`, rebuilt by replaying its history when it has no live
+	 * actor. Undefined for an unknown node, and for one whose history the machine
+	 * does not allow.
+	 */
 	node(id: string): CosmoNode | undefined {
 		const live = this.#live.get(id);
 		if (live) return live;
 		const known = this.#known.get(id);
-		return known && this.#spawn(id, known);
+		return known && !known.broken ? this.#spawn(id, known) : undefined;
 	}
 
 	#spawn(id: string, known: Known): CosmoNode {
 		const actor = openNodeActor(this.#actor, id);
 		// The history was accepted when it was recorded, so any evidence replays it.
-		route(known.state).forEach(type => actor.send({ type, evidence: true }));
+		known.events.forEach(type => actor.send({ type, evidence: true }));
 		const sink: RecordSink = record => {
 			this.#sink(record);
-			this.#known.set(id, { state: stateAfter(record), next: (this.#known.get(id)?.next ?? 0) + 1 });
+			this.#known.set(id, replayed(this.#known.get(id) ?? OPENED, record));
 			if (record.to === "landed") this.#live.delete(id);
 		};
 		const node = new CosmoNode(this.graph, id, sink, actor, known.next);
