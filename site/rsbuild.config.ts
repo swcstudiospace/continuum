@@ -1,10 +1,9 @@
-import mdx from "@mdx-js/rollup";
-import tailwindcss from "@tailwindcss/vite";
-import react from "@vitejs/plugin-react";
+import { defineConfig, type RsbuildPlugin } from "@rsbuild/core";
+import { pluginMdx } from "@rsbuild/plugin-mdx";
+import { pluginReact } from "@rsbuild/plugin-react";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import remarkMdxFrontmatter from "remark-mdx-frontmatter";
-import { defineConfig } from "vite";
 import { SITE } from "./src/seo.ts";
 
 /** A HAST node, as far as `headingIds` reads it. */
@@ -39,20 +38,41 @@ function headingIds() {
 	};
 }
 
+/** Where the site is served from, with its trailing slash. */
+const BASE = `${new URL(SITE).pathname}/`;
+
+/** Fills the `%SITE%` and `%BASE%` placeholders of `index.html`. */
+const siteUrl: RsbuildPlugin = {
+	name: "site-url",
+	setup(api) {
+		api.modifyHTML(html => html.replaceAll("%SITE%", SITE).replaceAll("%BASE%", BASE));
+	},
+};
+
 export default defineConfig({
-	base: `${new URL(SITE).pathname}/`,
 	plugins: [
-		{ name: "site-url", transformIndexHtml: html => html.replaceAll("%SITE%", SITE) },
-		{
-			enforce: "pre",
-			...mdx({
+		siteUrl,
+		pluginMdx({
+			mdxLoaderOptions: {
 				jsxImportSource: "react",
 				providerImportSource: "@mdx-js/react",
 				remarkPlugins: [remarkGfm, remarkFrontmatter, [remarkMdxFrontmatter, { name: "meta" }]],
 				rehypePlugins: [headingIds],
-			}),
-		},
-		react({ include: /\.(jsx|tsx|mdx)$/ }),
-		tailwindcss(),
+			},
+		}),
+		pluginReact(),
 	],
+	server: { base: BASE },
+	output: { assetPrefix: BASE, cleanDistPath: true },
+	environments: {
+		web: {
+			source: { entry: { index: "./src/main.tsx" } },
+			html: { template: "./index.html", title: "", meta: {} },
+		},
+		/* The prerender step imports this bundle; it is never served. */
+		node: {
+			source: { entry: { "entry-server": "./src/entry-server.tsx" } },
+			output: { target: "node", module: true, emitAssets: false, distPath: { root: "dist-server", js: "" } },
+		},
+	},
 });

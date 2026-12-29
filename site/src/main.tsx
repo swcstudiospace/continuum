@@ -1,15 +1,14 @@
+import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
 import "./styles.css";
-import { App } from "./App";
+import { createSiteRouter } from "./router";
 
 const root = document.getElementById("root")!;
+const router = createSiteRouter();
 const app = (
 	<StrictMode>
-		<BrowserRouter basename={import.meta.env.BASE_URL}>
-			<App />
-		</BrowserRouter>
+		<RouterProvider router={router} />
 	</StrictMode>
 );
 
@@ -18,5 +17,9 @@ const app = (
 if (import.meta.env.DEV) {
 	createRoot(root).render(app);
 } else {
-	hydrateRoot(root, app);
+	/* The prerender renders the router without Suspense boundaries of its own.
+	   Marking the client router as server-rendered gives hydration the same tree,
+	   and the matches load first so the first render already has them. */
+	router.ssr = { manifest: undefined };
+	router.load().then(() => hydrateRoot(root, app));
 }

@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { ContinuumMark } from "./ContinuumMark";
 import { InstallBlock } from "./InstallBlock";
 import { WorksWith } from "./WorksWith";
@@ -19,8 +19,8 @@ export function Hero() {
 					</h1>
 
 					<p className="mt-6 max-w-[52ch] text-[var(--fg-dim)] text-[clamp(0.98rem,0.92rem+0.3vw,1.08rem)] leading-relaxed">
-						A terminal coding agent whose work advances by recorded transitions instead of loops. Wanda gates every
-						tool call; Cosmo records it as a node in a phase graph.{" "}
+						A terminal coding agent whose work advances by recorded transitions instead of loops. Wanda gates
+						every tool call; Cosmo records it as a node in a phase graph.{" "}
 						<Link to="/docs" className="link text-[var(--fg)]">
 							Read the docs →
 						</Link>

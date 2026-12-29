@@ -44,7 +44,7 @@ function isServerBundle(value: unknown): value is ServerBundle {
 }
 
 /* Dynamic import: dist-server/entry-server.js is emitted by the preceding
-   `vite build --ssr` step, so no static specifier can resolve at author time. */
+   `rsbuild build` step, so no static specifier can resolve at author time. */
 const loaded: unknown = await import(pathToFileURL(join(ROOT, "dist-server", "entry-server.js")).href);
 if (!isServerBundle(loaded))
 	throw new Error("dist-server/entry-server.js has no renderRoute/siteRoutes/sitemapUrls/docsPages/SITE");

@@ -1,8 +1,8 @@
 /* ---------------------------------------------------------------- *
  *  Server entry for the build-time prerender step (never shipped to
  *  browsers). Renders each route with React 19 `prerender` — which
- *  waits for the docs' lazy()/Suspense chunks — inside a
- *  StaticRouter, then serializes the same <Seo/> tags the client
+ *  waits for the docs' lazy()/Suspense chunks — with a router on a
+ *  memory history, then serializes the same <Seo/> tags the client
  *  hoists into <head> for that route.
  *
  *  Route list, titles and descriptions all derive from the data the
@@ -11,14 +11,15 @@
  *  when present, else the page's first rendered paragraph.
  * ---------------------------------------------------------------- */
 
+import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { prerender } from "react-dom/static";
-import { StaticRouter } from "react-router-dom";
-import { App } from "./App";
+
 import type { MdxMeta } from "./components/docs/MdxPage";
 import { flatPages } from "./components/docs/nav";
 import { Seo, type SeoProps } from "./components/Seo";
+import { createSiteRouter } from "./router";
 import {
 	HOME_DESCRIPTION,
 	HOME_OG_DESCRIPTION,
@@ -110,11 +111,11 @@ export { SITE };
 
 /** Render one route: stripped body fragment + the <head> tags for the template. */
 export async function renderRoute(url: string): Promise<{ html: string; head: string }> {
+	const router = createSiteRouter(createMemoryHistory({ initialEntries: [import.meta.env.BASE_URL + url.slice(1)] }));
+	await router.load();
 	const { prelude } = await prerender(
 		<StrictMode>
-			<StaticRouter basename={import.meta.env.BASE_URL} location={import.meta.env.BASE_URL + url.slice(1)}>
-				<App />
-			</StaticRouter>
+			<RouterProvider router={router} />
 		</StrictMode>,
 	);
 	const decoder = new TextDecoder();

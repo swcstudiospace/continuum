@@ -1,7 +1,7 @@
 # Agent Notes — site
 
 Landing + docs for **Continuum** (<https://swcstudiospace.github.io/continuum>).
-React + Vite + Tailwind v4, deployed to GitHub Pages with `bun run deploy`
+React, TanStack Router, Rsbuild and Tailwind v4, deployed to GitHub Pages with `bun run deploy`
 (`bun run site:deploy` from the repo root), which force-pushes `dist/` to `gh-pages`.
 
 ## Structure
@@ -11,10 +11,12 @@ React + Vite + Tailwind v4, deployed to GitHub Pages with `bun run deploy`
   (mark, attribution, license, source).
 - `/docs/*` — `src/routes/Docs.tsx` shell + MDX pages in `src/routes/docs/`,
   lazy-loaded per page. `components/docs/nav.ts` is the sidebar and page order.
-- `SITE` in `src/seo.ts` is the one canonical URL. The Vite `base`, the router
-  basename, canonicals, the sitemap and `%SITE%` in `index.html` derive from it.
+- `src/router.tsx` declares the routes; `rsbuild.config.ts` builds the browser
+  bundle (`web`) and the prerender bundle (`node`).
+- `SITE` in `src/seo.ts` is the one canonical URL. The Rsbuild base, the router
+  basepath, canonicals, the sitemap and `%SITE%` in `index.html` derive from it.
 - SEO is prerendered at build time: `src/entry-server.tsx` renders `/`, `/docs`,
-  and every `flatPages` route with React 19 `prerender` + `StaticRouter`
+  and every `flatPages` route with React 19 `prerender` + a router on a memory history
   (per-route head from `src/components/Seo.tsx`; docs descriptions are MDX
   frontmatter `description`, else the first rendered paragraph), and
   `scripts/prerender.ts` writes flat `dist/index.html`, `dist/docs.html`,
@@ -52,7 +54,7 @@ No memes, no superlatives, no hedging.
 ## Commands
 
 ```bash
-bun run dev      # vite dev server
-bun run build    # tsc -b && vite build && prerender
-bun run lint     # oxlint + oxfmt --check on src, vite.config.ts
+bun run dev      # rsbuild dev server
+bun run build    # tsc -b && rsbuild build && prerender
+bun run lint     # oxlint + oxfmt --check on src, rsbuild.config.ts
 ```

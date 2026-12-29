@@ -1,7 +1,7 @@
 import { MDXProvider } from "@mdx-js/react";
+import { Link, useLocation } from "@tanstack/react-router";
 import type { MDXComponents } from "mdx/types";
-import type { ComponentType } from "react";
-import { Link } from "react-router-dom";
+import { type ComponentType, useEffect } from "react";
 import { docsTitle, truncateDescription } from "../../seo";
 import { Seo } from "../Seo";
 import { PageHeader } from "./PageHeader";
@@ -25,8 +25,9 @@ export type MdxMeta = {
 const components: MDXComponents = {
 	a: ({ href, children, ...rest }) => {
 		if (href && /^\/(?!\/)/.test(href)) {
+			const [path, hash] = href.split("#");
 			return (
-				<Link to={href} {...rest}>
+				<Link to={path} hash={hash} {...rest}>
 					{children}
 				</Link>
 			);
@@ -43,6 +44,12 @@ export type DocsPageComponent = ComponentType & { pageMeta: MdxMeta };
 
 export function defineMdxPage(Body: ComponentType, meta: MdxMeta): DocsPageComponent {
 	function MdxDocPage() {
+		/* Honor `#anchor` once the page is on screen: pages load lazily, so
+		   the target does not exist before this component mounts. */
+		const hash = useLocation({ select: location => location.hash });
+		useEffect(() => {
+			if (hash) document.getElementById(hash)?.scrollIntoView();
+		}, [hash]);
 		/* Slug "" is the /docs index. The lede doubles as the meta
 		   description: PageHeader renders it as the page's first paragraph,
 		   which is also what the prerender step extracts. */

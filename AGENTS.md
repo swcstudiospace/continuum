@@ -20,7 +20,7 @@ This repo contains multiple packages, but **`packages/coding-agent/`** is the pr
 |`packages/schema`|ArkType-compatible schema validation with a lazy JIT runtime|
 |`packages/utils`|Shared utilities (logger, streams, temp files)|
 |`crates/natives`|Rust crate for performance-critical text/grep ops|
-|`site`|omp.sh landing + docs (React/Vite; own install, not a workspace member); `bun run site:deploy` → Cloudflare Pages|
+|`site`|Continuum landing + docs (React, TanStack Router, Rsbuild; own install, not a workspace member); `bun run site:deploy` → GitHub Pages|
 
 **Catalog import convention**: code in this repo imports catalog _values_ (bundled models, model-thinking helpers, identity, descriptors, model manager/cache) from `@swcstudio/continuum-catalog/<module>` — never via `@swcstudio/continuum-ai`. The pi-ai barrel re-exports only the model/effort _types_ its own signatures use (`Model`, `Api`, `ThinkingConfig`, `Effort`, …); type-only imports of those from `@swcstudio/continuum-ai` are fine.
 

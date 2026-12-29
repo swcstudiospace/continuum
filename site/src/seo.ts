@@ -6,7 +6,7 @@
  *  files and client navigation always agree.
  * ---------------------------------------------------------------- */
 
-/** Canonical origin and base path; the Vite `base`, canonicals, sitemap and social tags derive from it. */
+/** Canonical origin and base path; the Rsbuild base, canonicals, sitemap and social tags derive from it. */
 export const SITE = "https://swcstudiospace.github.io/continuum";
 export const REPO = "https://github.com/swcstudiospace/continuum";
 
