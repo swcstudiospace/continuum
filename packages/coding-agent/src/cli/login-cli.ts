@@ -17,6 +17,7 @@ import { Settings } from "../config/settings";
 import { discoverAuthStorage, loadCliExtensionProviders } from "../sdk";
 import { credentialStoreLabel } from "../session/auth-broker-config";
 import { formatLoginIdentity, loginFollowUps, pickOAuthProvider, runTerminalOAuthLogin } from "./oauth-terminal";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Log in to `provider`, or to one picked interactively when omitted.
@@ -59,9 +60,9 @@ export async function runLoginCommand(provider: string | undefined): Promise<voi
 
 		const who = formatLoginIdentity(identity);
 		process.stdout.write(chalk.green(`\nLogged in to ${providerDisplayName(info.id)}${who ? ` as ${who}` : ""}\n`));
-		for (const { tone, text } of loginFollowUps(info.id, identity, `\`${APP_NAME} login ${info.id}\``)) {
+		each(loginFollowUps(info.id, identity, `\`${APP_NAME} login ${info.id}\``), ({ tone, text }) => {
 			process.stdout.write(tone === "warning" ? `\n${chalk.yellow(text)}\n\n` : `${chalk.dim(text)}\n`);
-		}
+		});
 		const destination = await credentialStoreLabel(info.storeCredentialsAs ?? info.id);
 		process.stdout.write(chalk.dim(`Credentials saved to ${destination}\n`));
 	} catch (error) {

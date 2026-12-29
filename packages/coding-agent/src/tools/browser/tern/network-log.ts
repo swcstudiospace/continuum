@@ -34,6 +34,7 @@ import {
 	validatePattern,
 } from "../network";
 import type { TernRouteRule } from "./page-capture";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One logged request; `pageId` addresses its body in the page that made it. */
 export interface TernRequestEntry extends NetworkRequestRecord {
@@ -63,10 +64,10 @@ export type TernBodyLoader = (entry: TernRequestEntry) => Promise<NetworkRespons
 function headerRecord(value: unknown): Record<string, string> {
 	const out: Record<string, string> = {};
 	if (!value || typeof value !== "object") return out;
-	for (const [key, raw] of Object.entries(value)) {
+	each(Object.entries(value), ([key, raw]) => {
 		const name = key.toLowerCase();
 		out[name] = out[name] === undefined ? String(raw) : `${out[name]}, ${String(raw)}`;
-	}
+	});
 	return out;
 }
 
@@ -408,11 +409,11 @@ export class TernNetworkLog {
 		if (!session) throw new ToolError("No HAR recording is active on this tab");
 		this.#har = undefined;
 		const entries: Record<string, unknown>[] = [];
-		for (const record of this.#records) {
-			if (record.seq < session.startSeq) continue;
+		await eachAsync(this.#records, async record => {
+			if (record.seq < session.startSeq) return;
 			const body = session.content === "none" ? undefined : ((await loadBody(record)) ?? undefined);
 			entries.push(buildHarEntry(record, body, session.content, record.statusText ?? record.failureText ?? ""));
-		}
+		});
 		return buildHarLog(entries);
 	}
 
@@ -446,8 +447,19 @@ export class TernNetworkLog {
 			return;
 		}
 		validatePattern(pattern, "tab.unroute");
-		for (let index = this.#routes.length - 1; index >= 0; index--) {
-			if (samePattern(this.#routes[index]!.pattern, pattern)) this.#routes.splice(index, 1);
+		{
+			let cursor2 = this.#routes.length - 1;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				if (samePattern(this.#routes[index]!.pattern, pattern)) this.#routes.splice(index, 1);
+
+				if (budget === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
 		}
 	}
 
@@ -467,10 +479,16 @@ export class TernNetworkLog {
 		this.#records.push(record);
 		if (record.pageId) this.#byPageId.set(record.pageId, record);
 		if (record.nativeId !== undefined) this.#byNativeId.set(record.nativeId, record);
-		while (this.#records.length > REQUEST_LOG_LIMIT) {
-			const removed = this.#records.shift();
-			if (removed?.pageId) this.#byPageId.delete(removed.pageId);
-			if (removed?.nativeId !== undefined) this.#byNativeId.delete(removed.nativeId);
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.#records.length > REQUEST_LOG_LIMIT)) return BREAK;
+				const removed = this.#records.shift();
+				if (removed?.pageId) this.#byPageId.delete(removed.pageId);
+				if (removed?.nativeId !== undefined) this.#byNativeId.delete(removed.nativeId);
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return record;
 	}

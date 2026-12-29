@@ -5,6 +5,7 @@
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import type { ShellTrace, ShellTraceNode, ShellTraceResolved, TspTapeCommand } from "@oh-my-pi/pi-wire";
 import { previewLine, TRUNCATE_LENGTHS } from "../utils/render-utils";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Which resolutions the Tape lists: programs and utilities, not the shell's builtins, functions or bare assignments. */
 const PROGRAMS: Record<ShellTraceResolved, boolean> = {
@@ -36,19 +37,20 @@ export function shellStep(trace: ShellTrace | undefined): string | undefined {
 	let nodes: readonly ShellTraceNode[] = [];
 	let id = -1;
 	let latest = -1;
-	for (const unit of trace.units) {
+	each(trace.units, unit => {
 		// Runtime-generated units can contain expanded secrets. Show their caller, never their source.
-		if (unit.callout || unit.runner || unit.at === undefined) continue;
-		for (const [n, node] of unit.nodes.entries()) {
-			if (node.k !== "simple" || node.res === "function") continue;
+		const start = unit.at;
+		if (unit.callout || unit.runner || start === undefined) return;
+		each(unit.nodes.entries(), ([n, node]) => {
+			if (node.k !== "simple" || node.res === "function") return;
 			const order = trace.status === undefined ? (node.live ? node.at : undefined) : node.end_seq;
-			if (order === undefined || order <= latest) continue;
-			at = unit.at;
+			if (order === undefined || order <= latest) return;
+			at = start;
 			nodes = unit.nodes;
 			id = n;
 			latest = order;
-		}
-	}
+		});
+	});
 	if (id < 0) return undefined;
 	const step = pipelineOf(nodes, id);
 	return Buffer.from(trace.script).toString("utf8", at + step.lo, at + step.hi);
@@ -75,15 +77,15 @@ export function traceCommands(trace: ShellTrace, runStartMs: number): TspTapeCom
 	let longest = minimumNs;
 	let checkRepeats = false;
 
-	for (const [u, unit] of trace.units.entries()) {
-		if (unit.callout) continue;
-		for (const [n, node] of unit.nodes.entries()) {
-			if (node.k !== "simple" || node.at === undefined || !node.res || !PROGRAMS[node.res]) continue;
+	each(trace.units.entries(), ([u, unit]) => {
+		if (unit.callout) return;
+		each(unit.nodes.entries(), ([n, node]) => {
+			if (node.k !== "simple" || node.at === undefined || !node.res || !PROGRAMS[node.res]) return;
 			if (trace.status === undefined && node.live && (!running || node.at < running.start)) {
 				running = { u, n, start: node.at };
 			}
 			const duration = node.ns ?? 0;
-			if (duration < longest) continue;
+			if (duration < longest) return;
 			if ((node.runs ?? 1) > 1) {
 				// The node's duration sums every visit. Only individual CmdEnds can qualify it.
 				checkRepeats = true;
@@ -91,16 +93,15 @@ export function traceCommands(trace: ShellTrace, runStartMs: number): TspTapeCom
 				longest = duration;
 				finished = { u, n, start: node.at, end: node.end_ns ?? node.at + duration, failed: node.state === "fail" };
 			}
-		}
-	}
+		});
+	});
 	if (checkRepeats && trace.history) {
-		for (const event of trace.history) {
-			if (event.kind !== "CmdEnd" || event.dur_ns === undefined || event.dur_ns < longest) continue;
-			if (event.u === undefined || event.n === undefined) continue;
+		each(trace.history, event => {
+			if (event.kind !== "CmdEnd" || event.dur_ns === undefined || event.dur_ns < longest) return;
+			if (event.u === undefined || event.n === undefined) return;
 			const unit = trace.units[event.u];
 			const node = unit?.nodes[event.n];
-			if (unit?.callout || node?.k !== "simple" || !node.res || !PROGRAMS[node.res] || (node.runs ?? 1) <= 1)
-				continue;
+			if (unit?.callout || node?.k !== "simple" || !node.res || !PROGRAMS[node.res] || (node.runs ?? 1) <= 1) return;
 			longest = event.dur_ns;
 			finished = {
 				u: event.u,
@@ -109,12 +110,12 @@ export function traceCommands(trace: ShellTrace, runStartMs: number): TspTapeCom
 				end: event.t_ns,
 				failed: event.status !== 0,
 			};
-		}
+		});
 	}
 	const commands: TspTapeCommand[] = [];
 	let script: Buffer | undefined;
-	for (const visit of [finished, running]) {
-		if (!visit) continue;
+	each([finished, running], visit => {
+		if (!visit) return;
 		const unit = trace.units[visit.u]!;
 		const node = unit.nodes[visit.n]!;
 		const source =
@@ -123,7 +124,7 @@ export function traceCommands(trace: ShellTrace, runStartMs: number): TspTapeCom
 				: typeof unit.source === "string"
 					? Buffer.from(unit.source)
 					: unit.source && Buffer.from(unit.source);
-		if (!source) continue;
+		if (!source) return;
 		const name = commandName(unit.nodes, visit.n, source);
 		commands.push({
 			t0: Math.round(runStartMs + visit.start / 1e6),
@@ -132,7 +133,7 @@ export function traceCommands(trace: ShellTrace, runStartMs: number): TspTapeCom
 			...(name ? { name } : {}),
 			label: previewLine(sanitizeText(source.toString("utf8", node.lo, node.hi)), TRUNCATE_LENGTHS.LINE),
 		});
-	}
+	});
 	return commands;
 }
 
@@ -144,17 +145,17 @@ export function tapeHighlight(
 	let best: TspTapeCommand | undefined;
 	let duration = 0;
 	if (!commands) return undefined;
-	for (const command of commands) {
+	each(commands, command => {
 		// Old progress frames stored the summed duration of a loop in a single entry.
-		if ((command.runs ?? 1) > 1) continue;
+		if ((command.runs ?? 1) > 1) return;
 		const elapsed = (command.t1 ?? now) - command.t0;
-		if (elapsed < MIN_COMMAND_MS) continue;
+		if (elapsed < MIN_COMMAND_MS) return;
 		const live = command.state === "run";
 		if (!best || (live && best.state !== "run") || (live === (best.state === "run") && elapsed > duration)) {
 			best = command;
 			duration = elapsed;
 		}
-	}
+	});
 	return best;
 }
 
@@ -165,14 +166,28 @@ export function tapeHighlight(
  */
 function commandName(nodes: readonly ShellTraceNode[], id: number, source: Buffer): string | undefined {
 	const command = nodes[id]!;
-	for (let i = id + 1; i < nodes.length; i++) {
-		const node = nodes[i]!;
-		// Descendants lie within their command's source; the first node past it ends the search.
-		if (node.lo < command.lo || node.hi > command.hi) return undefined;
-		if (node.p !== id || node.k !== "word") continue;
-		const word = source.toString("utf8", node.lo, node.hi);
-		if (!LITERAL_WORD.test(word)) return undefined;
-		return word.slice(word.lastIndexOf("/") + 1) || undefined;
+	{
+		let cursor = id + 1;
+		const spin = (i: number, budget: number): Returned<string | undefined> | Break | undefined => {
+			if (!(i < nodes.length)) return BREAK;
+			const node = nodes[i]!;
+			// Descendants lie within their command's source; the first node past it ends the search.
+			if (node.lo < command.lo || node.hi > command.hi) return returning(undefined);
+			if (node.p !== id || node.k !== "word") {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const word = source.toString("utf8", node.lo, node.hi);
+			if (!LITERAL_WORD.test(word)) return returning(undefined);
+			return returning(word.slice(word.lastIndexOf("/") + 1) || undefined);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }

@@ -21,6 +21,16 @@ import { type RelayServer, startRelayServer } from "./server";
 import { serveRelayLink } from "./native-relay";
 import { resolveSessionCwd } from "./panel-sessions";
 import type { FromNativeHost, ToNativeHost } from "./protocol";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forAwait,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Largest encoded frame the host writes; under Chrome's 1 MiB host→extension cap with headroom. */
 export const NATIVE_FRAME_LIMIT = 900 * 1024;
@@ -136,11 +146,17 @@ export class NativeFrameReader {
 		const joined = Buffer.concat([this.#buffer, bytes]);
 		const messages: unknown[] = [];
 		let offset = 0;
-		while (joined.byteLength - offset >= 4) {
-			const length = joined.readUInt32LE(offset);
-			if (joined.byteLength - offset - 4 < length) break;
-			messages.push(JSON.parse(frameDecoder.decode(joined.subarray(offset + 4, offset + 4 + length))));
-			offset += 4 + length;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(joined.byteLength - offset >= 4)) return BREAK;
+				const length = joined.readUInt32LE(offset);
+				if (joined.byteLength - offset - 4 < length) return BREAK;
+				messages.push(JSON.parse(frameDecoder.decode(joined.subarray(offset + 4, offset + 4 + length))));
+				offset += 4 + length;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		this.#buffer = offset === 0 ? joined : Buffer.from(joined.subarray(offset));
 		return messages;
@@ -156,27 +172,38 @@ function lineFrames(t: "rpc" | "relay", line: string, chunkId: number): FromNati
 	if (Buffer.byteLength(JSON.stringify(whole), "utf8") <= NATIVE_FRAME_LIMIT) return [whole];
 	const frames: FromNativeHost[] = [];
 	let start = 0;
-	while (start < line.length) {
-		let end = Math.min(line.length, start + CHUNK_CHARS);
-		for (;;) {
-			// Never split a surrogate pair (high surrogate D800–DBFF last) across chunks.
-			const last = line.charCodeAt(end - 1);
-			if (end < line.length && last >= 0xd800 && last <= 0xdbff) end--;
-			const frame: FromNativeHost = {
-				t: "chunk",
-				...(t === "relay" ? { relay: true } : {}),
-				id: chunkId,
-				index: frames.length,
-				last: end === line.length,
-				data: line.slice(start, end),
-			};
-			if (Buffer.byteLength(JSON.stringify(frame), "utf8") <= NATIVE_FRAME_LIMIT) {
-				frames.push(frame);
-				break;
+	{
+		const spin3 = (budget2: number): Break | undefined => {
+			if (!(start < line.length)) return BREAK;
+			let end = Math.min(line.length, start + CHUNK_CHARS);
+			{
+				const spin2 = (budget3: number): Break | undefined => {
+					// Never split a surrogate pair (high surrogate D800–DBFF last) across chunks.
+					const last = line.charCodeAt(end - 1);
+					if (end < line.length && last >= 0xd800 && last <= 0xdbff) end--;
+					const frame: FromNativeHost = {
+						t: "chunk",
+						...(t === "relay" ? { relay: true } : {}),
+						id: chunkId,
+						index: frames.length,
+						last: end === line.length,
+						data: line.slice(start, end),
+					};
+					if (Buffer.byteLength(JSON.stringify(frame), "utf8") <= NATIVE_FRAME_LIMIT) {
+						frames.push(frame);
+						return BREAK;
+					}
+					end = start + Math.max(1, Math.floor((end - start) / 2));
+
+					return budget3 === 0 ? undefined : spin2(budget3 - 1);
+				};
+				unfold(() => spin2(64));
 			}
-			end = start + Math.max(1, Math.floor((end - start) / 2));
-		}
-		start = end;
+			start = end;
+
+			return budget2 === 0 ? undefined : spin3(budget2 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return frames;
 }
@@ -216,7 +243,9 @@ export async function serveNativeHost(io: NativeHostIo): Promise<void> {
 	const fail = (stderr: string) => send({ t: "exit", code: null, stderr });
 	let chunkSeq = 0;
 	const sendLine = (t: "rpc" | "relay", line: string) => {
-		for (const frame of lineFrames(t, line, ++chunkSeq)) send(frame);
+		each(lineFrames(t, line, ++chunkSeq), frame => {
+			send(frame);
+		});
 	};
 	const reader = io.input.getReader();
 	const frames = new NativeFrameReader();
@@ -224,18 +253,22 @@ export async function serveNativeHost(io: NativeHostIo): Promise<void> {
 
 	/** Next extension message, or null once the port closed. */
 	const next = async (): Promise<NativeRequest | null> => {
-		for (;;) {
-			const message = queued.shift();
-			if (message) return message;
-			const { done, value } = await reader.read();
-			if (done) {
-				disconnected = true;
-				return null;
-			}
-			for (const decoded of frames.push(value)) {
-				if (isToNativeHost(decoded)) queued.push(decoded);
-				else io.log(`ignoring malformed message ${JSON.stringify(decoded).slice(0, 200)}`);
-			}
+		{
+			return (
+				await unfoldAsync(async (): Promise<Returned<NativeRequest | null> | undefined> => {
+					const message = queued.shift();
+					if (message) return returning(message);
+					const { done, value } = await reader.read();
+					if (done) {
+						disconnected = true;
+						return returning(null);
+					}
+					each(frames.push(value), decoded => {
+						if (isToNativeHost(decoded)) queued.push(decoded);
+						else io.log(`ignoring malformed message ${JSON.stringify(decoded).slice(0, 200)}`);
+					});
+				})
+			).value;
 		}
 	};
 
@@ -246,9 +279,13 @@ export async function serveNativeHost(io: NativeHostIo): Promise<void> {
 			port: io.relayPort,
 			extensionId: open.extensionId,
 			next: async () => {
-				for (;;) {
-					const message = await next();
-					if (message?.t !== "open" || message.extensionId !== undefined) return message;
+				{
+					return (
+						await unfoldAsync(async () => {
+							const message = await next();
+							if (message?.t !== "open" || message.extensionId !== undefined) return returning(message);
+						})
+					).value;
 				}
 			},
 			send,
@@ -289,18 +326,18 @@ export async function serveNativeHost(io: NativeHostIo): Promise<void> {
 	let stderrTail = "";
 	const stderrDone = (async () => {
 		const decoder = new TextDecoder();
-		for await (const bytes of child.stderr) {
+		await forAwait(child.stderr, async bytes => {
 			stderrTail = (stderrTail + decoder.decode(bytes, { stream: true })).slice(-STDERR_TAIL_BYTES);
-		}
+		});
 	})().catch(() => {});
 
 	const stdoutDone = (async () => {
 		const decoder = new TextDecoder();
 		let rpcFrames = new RpcFrameDecoder();
 		let negotiating = true;
-		for await (const bytes of readLines(child.stdout)) {
+		await forAwait(readLines(child.stdout), async bytes => {
 			const line = decoder.decode(bytes);
-			if (line.length === 0) continue;
+			if (line.length === 0) return;
 			if (line.startsWith('{"type":"rpc_chunk"')) {
 				let frame: object | undefined;
 				try {
@@ -308,7 +345,7 @@ export async function serveNativeHost(io: NativeHostIo): Promise<void> {
 				} catch (error) {
 					io.log(`dropping a broken rpc chunk sequence: ${errorMessage(error)}`);
 					rpcFrames = new RpcFrameDecoder();
-					continue;
+					return;
 				}
 				if (frame) sendLine("rpc", JSON.stringify(frame));
 			} else if (negotiating && line.includes(`"id":"${NEGOTIATE_ID}"`)) {
@@ -316,7 +353,7 @@ export async function serveNativeHost(io: NativeHostIo): Promise<void> {
 			} else {
 				sendLine("rpc", line);
 			}
-		}
+		});
 	})().catch(error => io.log(`rpc output failed: ${errorMessage(error)}`));
 
 	let exited = false;
@@ -348,19 +385,28 @@ export async function serveNativeHost(io: NativeHostIo): Promise<void> {
 			: undefined;
 
 	const inbound = (async () => {
-		for (let message = await next(); message !== null; message = await next()) {
-			silentTicks = 0;
-			if (message.t === "ping") pinging = true;
-			if (exited || message.t === "ping") continue;
-			if (message.t === "relay") relay.bridge.extMessage(socket, message.line);
-			else if (message.t !== "rpc") io.log("ignoring a second open");
-			else {
-				try {
-					child.write(`${message.line}\n`);
-				} catch (error) {
-					io.log(`rpc input failed: ${errorMessage(error)}`);
+		{
+			let message = await next();
+			await unfoldAsync(async () => {
+				if (!(message !== null)) return BREAK;
+				silentTicks = 0;
+				if (message.t === "ping") pinging = true;
+				if (exited || message.t === "ping") {
+					message = await next();
+					return;
 				}
-			}
+				if (message.t === "relay") relay.bridge.extMessage(socket, message.line);
+				else if (message.t !== "rpc") io.log("ignoring a second open");
+				else {
+					try {
+						child.write(`${message.line}\n`);
+					} catch (error) {
+						io.log(`rpc input failed: ${errorMessage(error)}`);
+					}
+				}
+
+				message = await next();
+			});
 		}
 	})();
 

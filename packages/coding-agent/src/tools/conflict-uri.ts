@@ -22,6 +22,7 @@ import {
 import type { ToolSession } from "./index";
 import { formatPathRelativeToCwd } from "./path-utils";
 import { maybeWriteSnapshotHeader, stripWriteContent } from "./write-content";
+import { BREAK, each, eachAsync, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Raw `conflict://<N>[/<scope>]` content for the shared read selector pipeline. */
 export interface ConflictRegionRead {
@@ -53,11 +54,11 @@ async function requireEntry(session: ToolSession, id: number): Promise<ConflictE
 	const entry = history.get(id);
 	if (!entry) {
 		const byPath = new Map<string, number[]>();
-		for (const registered of history.entries()) {
+		each(history.entries(), registered => {
 			const ids = byPath.get(registered.absolutePath) ?? [];
 			ids.push(registered.id);
 			byPath.set(registered.absolutePath, ids);
-		}
+		});
 		// Capped: a session can hold hundreds of ids after `:conflicts` scans.
 		const limit = PREVIEW_LIMITS.COLLAPSED_ITEMS;
 		const more = (hidden: number, noun: string) => (hidden > 0 ? ` (+${hidden} more${noun})` : "");
@@ -240,13 +241,13 @@ function parseBulkDirectives(content: string, registeredIds: ReadonlySet<number>
 	const map = new Map<number, string>();
 	const stray: string[] = [];
 	let sawDirective = false;
-	for (const raw of content.split("\n")) {
+	each(content.split("\n"), raw => {
 		const line = raw.trim();
-		if (line.length === 0) continue;
+		if (line.length === 0) return;
 		const match = line.match(BULK_DIRECTIVE_RE);
 		if (!match) {
 			stray.push(line);
-			continue;
+			return;
 		}
 		sawDirective = true;
 		const id = Number.parseInt(match[1], 10);
@@ -254,7 +255,7 @@ function parseBulkDirectives(content: string, registeredIds: ReadonlySet<number>
 			throw new ToolError(`Bulk directive lists conflict #${id} twice — each id may appear once.`);
 		}
 		map.set(id, match[2]);
-	}
+	});
 	// No `<id>: @side` line → uniform mode, unless the content opens with `<id>:`
 	// naming a registered conflict, no line carries a head naming anything else
 	// (copied `LINE:` rows do), and either every line is such a head or at least two
@@ -373,18 +374,18 @@ async function resolveAllConflicts(
 	const contentFor = (entry: ConflictEntry): string => directives?.get(entry.id) ?? replacementContent;
 
 	const byFile = new Map<string, ConflictEntry[]>();
-	for (const entry of selectedEntries) {
+	each(selectedEntries, entry => {
 		const bucket = byFile.get(entry.absolutePath) ?? [];
 		bucket.push(entry);
 		byFile.set(entry.absolutePath, bucket);
-	}
+	});
 
 	const succeededFiles: { displayPath: string; count: number; header?: string }[] = [];
 	const failedFiles: { displayPath: string; count: number; error: string }[] = [];
 	let totalResolvedIds = 0;
 	let totalEchoTrimmed = 0;
 
-	for (const [absolutePath, fileEntries] of byFile) {
+	await eachAsync(byFile, async ([absolutePath, fileEntries]) => {
 		const sample = fileEntries[0]!;
 		if (!(await fs.exists(absolutePath))) {
 			failedFiles.push({
@@ -392,7 +393,7 @@ async function resolveAllConflicts(
 				count: fileEntries.length,
 				error: "file no longer exists",
 			});
-			continue;
+			return;
 		}
 
 		fileEntries.sort((a, b) => b.startLine - a.startLine);
@@ -411,9 +412,9 @@ async function resolveAllConflicts(
 				count: fileEntries.length,
 				error: error instanceof Error ? error.message : String(error),
 			});
-			continue;
+			return;
 		}
-		for (const entry of fileEntries) {
+		first(fileEntries, entry => {
 			try {
 				const expanded = expandContentTokens(contentFor(entry), entry);
 				const splice = spliceConflict(text, entry, expanded);
@@ -427,31 +428,33 @@ async function resolveAllConflicts(
 				resolvedEntries.push(entry);
 			} catch (error) {
 				failure = error instanceof Error ? error.message : String(error);
-				break;
+				return BREAK;
 			}
-		}
+		});
 		if (failure !== undefined) {
 			failedFiles.push({
 				displayPath: sample.displayPath,
 				count: fileEntries.length,
 				error: failure,
 			});
-			continue;
+			return;
 		}
 
 		const commitFailure = await commitResolution(absolutePath, bom + original, bom + text, signal);
 		if (commitFailure) {
 			failedFiles.push({ displayPath: sample.displayPath, count: fileEntries.length, error: commitFailure });
-			continue;
+			return;
 		}
 		session.bumpFileMutationVersion?.(absolutePath);
 		session.recordFileChange?.({ path: absolutePath, tool: "edit", before: bom + original, after: bom + text });
-		for (const entry of resolvedEntries) history.invalidate(entry.id);
+		each(resolvedEntries, entry => {
+			history.invalidate(entry.id);
+		});
 		history.reconcilePath(absolutePath, { blocks: scanConflictLines(text.split("\n"), 1) });
 		const header = maybeWriteSnapshotHeader(session, absolutePath, text);
 		succeededFiles.push({ displayPath: sample.displayPath, count: resolvedEntries.length, header });
 		totalResolvedIds += resolvedEntries.length;
-	}
+	});
 
 	const summaryLines: string[] = [];
 	const fileWord = (n: number) => (n === 1 ? "file" : "files");
@@ -460,9 +463,9 @@ async function resolveAllConflicts(
 		summaryLines.push(
 			`Resolved ${totalResolvedIds} ${conflictWord(totalResolvedIds)} across ${succeededFiles.length} ${fileWord(succeededFiles.length)}:`,
 		);
-		for (const file of succeededFiles) {
+		each(succeededFiles, file => {
 			summaryLines.push(`  ${file.displayPath}: ${file.count} ${conflictWord(file.count)}`);
-		}
+		});
 	}
 	if (directives) {
 		const remaining = history
@@ -484,16 +487,18 @@ async function resolveAllConflicts(
 		summaryLines.push(
 			`Failed to resolve ${failedFiles.length} ${fileWord(failedFiles.length)} — registered entries left intact for retry:`,
 		);
-		for (const file of failedFiles) {
+		each(failedFiles, file => {
 			summaryLines.push(`  ${file.displayPath}: ${file.count} ${conflictWord(file.count)} (${file.error})`);
-		}
+		});
 	}
 	const headerLines = succeededFiles
 		.map(file => file.header)
 		.filter((header): header is string => header !== undefined);
 	if (headerLines.length > 0) {
 		summaryLines.push("Snapshots:");
-		for (const header of headerLines) summaryLines.push(`  ${header}`);
+		each(headerLines, header => {
+			summaryLines.push(`  ${header}`);
+		});
 	}
 	if (stripped && !directives) {
 		summaryLines.push(STRIPPED_NOTE);

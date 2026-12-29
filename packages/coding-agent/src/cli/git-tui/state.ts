@@ -22,6 +22,16 @@ import {
 	type FileStreamUpdate,
 	type MediaRef,
 } from "./model/state";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** SHA of git's canonical empty tree: diff base for a root commit. */
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -65,12 +75,12 @@ function concatChunks(chunks: readonly Uint8Array[], byteLength: number): Uint8A
 	if (first && first.byteLength >= byteLength) return first.subarray(0, byteLength);
 	const bytes = new Uint8Array(byteLength);
 	let offset = 0;
-	for (const chunk of chunks) {
+	firstKernel(chunks, chunk => {
 		const take = Math.min(chunk.byteLength, byteLength - offset);
 		bytes.set(chunk.subarray(0, take), offset);
 		offset += take;
-		if (offset === byteLength) break;
-	}
+		if (offset === byteLength) return BREAK;
+	});
 	return bytes;
 }
 
@@ -81,8 +91,22 @@ function pathLooksLikeImage(filePath: string): boolean {
 function couldBeLfsPointer(bytes: Uint8Array): boolean {
 	if (bytes.byteLength > LFS_POINTER_MAX_BYTES) return false;
 	const compared = Math.min(bytes.byteLength, LFS_VERSION_BYTES.byteLength);
-	for (let index = 0; index < compared; index++) {
-		if (bytes[index] !== LFS_VERSION_BYTES[index]) return false;
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(index < compared)) return BREAK;
+			if (bytes[index] !== LFS_VERSION_BYTES[index]) return returning(false);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return true;
 }
@@ -99,15 +123,15 @@ function parseLfsPointer(bytes: Uint8Array): LfsPointer | null {
 	if (lines[0] !== LFS_VERSION) return null;
 	let oid: string | undefined;
 	let size: number | undefined;
-	for (const line of lines.slice(1)) {
+	each(lines.slice(1), line => {
 		const oidMatch = /^oid sha256:([0-9a-f]{64})$/.exec(line);
 		if (oidMatch) {
 			oid = oidMatch[1];
-			continue;
+			return;
 		}
 		const sizeMatch = /^size ([0-9]+)$/.exec(line);
 		if (sizeMatch) size = Number(sizeMatch[1]);
-	}
+	});
 	return oid && Number.isSafeInteger(size) ? { oid, size: size ?? 0 } : null;
 }
 
@@ -341,25 +365,42 @@ export class GitModel {
 		const unstaged: ChangedFile[] = [];
 		const staged: ChangedFile[] = [];
 		const tokens = statusText.split("\0");
-		for (let i = 0; i < tokens.length; i++) {
-			const record = tokens[i];
-			if (record.length < 4) continue;
-			const x = record[0];
-			const y = record[1];
-			const filePath = record.slice(3);
-			// In `-z` output a rename/copy record is followed by the original path
-			// as its own NUL-separated token.
-			const origPath = x === "R" || x === "C" ? tokens[++i] : undefined;
-			if (x === "?" && y === "?") {
-				unstaged.push({ path: filePath, kind: "untracked", area: "unstaged" });
-				continue;
-			}
-			if (CONFLICT_STATES[`${x}${y}`]) {
-				unstaged.push({ path: filePath, kind: "conflicted", area: "unstaged" });
-				continue;
-			}
-			if (x !== " ") staged.push({ path: filePath, origPath, kind: kindFromLetter(x), area: "staged" });
-			if (y !== " ") unstaged.push({ path: filePath, kind: kindFromLetter(y), area: "unstaged" });
+		{
+			let i = 0;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i < tokens.length)) return BREAK;
+				const record = tokens[i];
+				if (record.length < 4) {
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+				const x = record[0];
+				const y = record[1];
+				const filePath = record.slice(3);
+				// In `-z` output a rename/copy record is followed by the original path
+				// as its own NUL-separated token.
+				const origPath = x === "R" || x === "C" ? tokens[++i] : undefined;
+				if (x === "?" && y === "?") {
+					unstaged.push({ path: filePath, kind: "untracked", area: "unstaged" });
+					{
+						i++;
+						return budget2 === 0 ? undefined : spin2(budget2 - 1);
+					}
+				}
+				if (CONFLICT_STATES[`${x}${y}`]) {
+					unstaged.push({ path: filePath, kind: "conflicted", area: "unstaged" });
+					{
+						i++;
+						return budget2 === 0 ? undefined : spin2(budget2 - 1);
+					}
+				}
+				if (x !== " ") staged.push({ path: filePath, origPath, kind: kindFromLetter(x), area: "staged" });
+				if (y !== " ") unstaged.push({ path: filePath, kind: kindFromLetter(y), area: "unstaged" });
+
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		this.unstaged = unstaged;
 		this.staged = staged;
@@ -517,32 +558,37 @@ export class GitModel {
 				emit();
 				return { kind: "tooLarge" };
 			}
-			for (const chunk of [result.data]) {
-				byteLength += chunk.byteLength;
-				if (streaming) {
-					const progress = stream.pushBytes(side, chunk);
-					emit();
-					if (progress.binary) {
-						stream.finishSide(side);
+			{
+				const walked1 = firstKernel([result.data], (chunk): Returned<FileAssetSide> | undefined => {
+					byteLength += chunk.byteLength;
+					if (streaming) {
+						const progress = stream.pushBytes(side, chunk);
 						emit();
-						return { kind: "binary" };
+						if (progress.binary) {
+							stream.finishSide(side);
+							emit();
+							return returning({ kind: "binary" });
+						}
+						return;
 					}
-					continue;
-				}
 
-				chunks.push(chunk);
-				const header = concatChunks(chunks, Math.min(byteLength, BINARY_SNIFF_BYTES));
-				const keepBuffered =
-					pathLooksLikeImage(filePath) ||
-					couldBeLfsPointer(header) ||
-					looksLikeSvg(header, filePath) ||
-					isProbablyBinaryHeader(header);
-				if (keepBuffered || byteLength < BINARY_SNIFF_BYTES) continue;
+					chunks.push(chunk);
+					const header = concatChunks(chunks, Math.min(byteLength, BINARY_SNIFF_BYTES));
+					const keepBuffered =
+						pathLooksLikeImage(filePath) ||
+						couldBeLfsPointer(header) ||
+						looksLikeSvg(header, filePath) ||
+						isProbablyBinaryHeader(header);
+					if (keepBuffered || byteLength < BINARY_SNIFF_BYTES) return;
 
-				streaming = true;
-				for (const buffered of chunks) stream.pushBytes(side, buffered);
-				chunks.length = 0;
-				emit();
+					streaming = true;
+					each(chunks, buffered => {
+						stream.pushBytes(side, buffered);
+					});
+					chunks.length = 0;
+					emit();
+				});
+				if (walked1) return walked1.value;
 			}
 
 			if (!streaming) {
@@ -613,10 +659,11 @@ export class GitModel {
 				done = true;
 			},
 		);
-		while (!done) {
+		await unfoldAsync(async () => {
+			if (done) return BREAK;
 			await Bun.sleep(4);
 			emit();
-		}
+		});
 		const progress = await reading;
 		emit();
 		return progress.binary ? { kind: "binary", byteLength } : { kind: "text", byteLength };
@@ -714,8 +761,8 @@ export class GitModel {
 		const untracked: string[] = [];
 		const staged: string[] = [];
 		const stagedNew: string[] = [];
-		for (const file of files) {
-			if (file.kind === "conflicted") continue;
+		each(files, file => {
+			if (file.kind === "conflicted") return;
 			if (file.area === "unstaged") {
 				(file.kind === "untracked" ? untracked : worktree).push(file.path);
 			} else if (file.area === "staged") {
@@ -724,7 +771,7 @@ export class GitModel {
 				// Paths absent from HEAD stay on disk after the index reset; clean them like untracked files.
 				if (file.kind === "added" || file.kind === "renamed") stagedNew.push(file.path);
 			}
-		}
+		});
 		if (worktree.length > 0) await this.#repo.restore({ files: worktree, worktree: true });
 		if (staged.length > 0) await this.#repo.restore({ files: staged, source: "HEAD", staged: true, worktree: true });
 		const toClean = [...untracked, ...stagedNew];

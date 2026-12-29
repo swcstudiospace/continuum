@@ -3,6 +3,7 @@
  * as Tern trusted-input steps (`{"type":"key","action","key","code","mods"}`).
  */
 import { ToolError } from "../../tool-errors";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A modifier as Tern's input steps name it. */
 export type TernModifier = "shift" | "ctrl" | "alt" | "meta";
@@ -124,17 +125,28 @@ export function pressSteps(combo: string, held: readonly TernModifier[]): TernIn
 	const keys = splitKeyCombo(combo).map(ternKey);
 	const mods = [...held];
 	const steps: TernInputStep[] = [];
-	for (const key of keys) {
+	each(keys, key => {
 		steps.push(keyDownStep(key, mods));
 		if (key.modifier && !mods.includes(key.modifier)) mods.push(key.modifier);
-	}
-	for (let index = keys.length - 1; index >= 0; index--) {
-		const key = keys[index]!;
-		if (key.modifier) {
-			const at = mods.indexOf(key.modifier);
-			if (at >= 0 && !held.includes(key.modifier)) mods.splice(at, 1);
-		}
-		steps.push(keyUpStep(key, mods));
+	});
+	{
+		let cursor = keys.length - 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const key = keys[index]!;
+			if (key.modifier) {
+				const at = mods.indexOf(key.modifier);
+				if (at >= 0 && !held.includes(key.modifier)) mods.splice(at, 1);
+			}
+			steps.push(keyUpStep(key, mods));
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return steps;
 }
@@ -145,12 +157,12 @@ export function pressSteps(combo: string, held: readonly TernModifier[]): TernIn
  */
 export function typeSteps(text: string, held: readonly TernModifier[]): TernInputStep[] {
 	const steps: TernInputStep[] = [];
-	for (const character of text) {
+	each(text, character => {
 		if (character === "\n" || character === "\r" || character === "\t" || /^[\x20-\x7e]$/.test(character)) {
 			steps.push(...pressSteps(character, held));
 		} else {
 			steps.push({ type: "text", text: character });
 		}
-	}
+	});
 	return steps;
 }

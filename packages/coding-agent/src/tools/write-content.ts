@@ -4,6 +4,7 @@ import { getEditStore } from "../edit/store";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
 import type { ToolSession } from "./index";
 import { formatPathRelativeToCwd } from "./path-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const LOOSE_HASHLINE_HEADER_RE = /^\s*\[[^#\r\n]+#[^ \t\r\n]*\]\s*$/;
 /**
@@ -36,12 +37,12 @@ function prefixesEvidenced(session: ToolSession, lines: string[], absolutePath: 
 	const source = head.split("\n");
 	let numbered = 0;
 	let matched = 0;
-	for (const line of lines) {
+	each(lines, line => {
 		const row = NUMBERED_ROW_RE.exec(line);
-		if (!row) continue;
+		if (!row) return;
 		numbered++;
 		if (source[Number(row[1]) - 1] === row[2]) matched++;
-	}
+	});
 	return matched > 0 && matched >= Math.min(2, numbered);
 }
 

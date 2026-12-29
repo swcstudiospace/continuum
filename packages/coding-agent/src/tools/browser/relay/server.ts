@@ -13,6 +13,7 @@ import { RelayBridge } from "./bridge";
 import { extensionIdForPath, installedRelayExtensionStamp } from "./extension-files";
 import { readRelayInstalls, registeredRelayExtensionIds, syncRelayInstalls } from "./installs";
 import { RELAY_RECHECK_PATH, RELAY_RESTART_PATH } from "./protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options for {@link startRelayServer}. */
 export interface RelayServerOptions {
@@ -85,7 +86,9 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 			}
 			const results = await syncRelayInstalls({ mode: "relay", ...registry });
 			const failed = results.filter(result => result.status === "failed");
-			for (const result of failed) log("extension install sync failed", result);
+			each(failed, result => {
+				log("extension install sync failed", result);
+			});
 			return failed.length === 0 && results.some(result => "ompVersion" in result && result.ompVersion === VERSION);
 		},
 	});
@@ -180,7 +183,9 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 
 	// Puppeteer connections go silent while the agent is idle; protocol-level pings keep them under the idle timeout.
 	const keepalive = setInterval(() => {
-		for (const ws of sockets) ws.ping();
+		each(sockets, ws => {
+			ws.ping();
+		});
 	}, WS_KEEPALIVE_MS);
 	keepalive.unref();
 

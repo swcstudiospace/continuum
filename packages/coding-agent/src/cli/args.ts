@@ -23,6 +23,7 @@ import {
 	type TableFlagFields,
 } from "./flag-tables";
 import { CliUsageError } from "./usage-error";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type Mode = "text" | "json" | "rpc" | "acp" | "rpc-ui";
 
@@ -184,11 +185,25 @@ function pathValueEnd(flag: string, args: string[], start: number): number {
 	) {
 		return start;
 	}
-	for (let index = start + 1; index < args.length; index++) {
-		const next = args[index];
-		if (next === PROFILE_BOOTSTRAP_BOUNDARY_ARG || next.startsWith("-")) break;
-		candidate += ` ${next}`;
-		if (WINDOWS_MODULE_PATH_SUFFIX_RE.test(candidate)) return index;
+	{
+		let cursor = start + 1;
+		const spin = (index: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(index < args.length)) return BREAK;
+			const next = args[index];
+			if (next === PROFILE_BOOTSTRAP_BOUNDARY_ARG || next.startsWith("-")) return BREAK;
+			candidate += ` ${next}`;
+			if (WINDOWS_MODULE_PATH_SUFFIX_RE.test(candidate)) return returning(index);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return start;
 }
@@ -208,77 +223,92 @@ export function parseArgs(inputArgs: string[], extensionFlags?: Map<string, { ty
 	// `--` ends option parsing (POSIX end-of-options); everything after it is a literal message.
 	let sawSeparator = false;
 	let trustedFlagCount = 0;
-	for (let i = 0; i < args.length; i++) {
-		let arg = args[i];
-		if (sawSeparator) {
-			result.messages.push(arg);
-			continue;
-		}
-		if (arg === PROFILE_BOOTSTRAP_BOUNDARY_ARG) continue;
-		const flagIndex = i;
+	{
+		let i = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < args.length)) return BREAK;
+			{
+				let arg = args[i];
+				if (sawSeparator) {
+					result.messages.push(arg);
+					{
+						i++;
+						return budget2 === 0 ? undefined : spin2(budget2 - 1);
+					}
+				}
+				if (arg === PROFILE_BOOTSTRAP_BOUNDARY_ARG) {
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+				const flagIndex = i;
 
-		// `--flag=value`: splice the value in as the next token; a non-consuming flag leaves it for
-		// the post-branch guard to drop, so it never becomes a message.
-		let inlineValue = false;
-		if (arg.startsWith("--") && arg.includes("=")) {
-			const eqIdx = arg.indexOf("=");
-			args.splice(i + 1, 0, arg.slice(eqIdx + 1));
-			arg = arg.slice(0, eqIdx);
-			inlineValue = true;
-		}
-		const next = i + 1 < args.length ? args[i + 1] : undefined;
-		const hasValue = next !== undefined && next !== PROFILE_BOOTSTRAP_BOUNDARY_ARG;
-		const valueLike = hasValue && (inlineValue || !next.startsWith("-"));
+				// `--flag=value`: splice the value in as the next token; a non-consuming flag leaves it for
+				// the post-branch guard to drop, so it never becomes a message.
+				let inlineValue = false;
+				if (arg.startsWith("--") && arg.includes("=")) {
+					const eqIdx = arg.indexOf("=");
+					args.splice(i + 1, 0, arg.slice(eqIdx + 1));
+					arg = arg.slice(0, eqIdx);
+					inlineValue = true;
+				}
+				const next = i + 1 < args.length ? args[i + 1] : undefined;
+				const hasValue = next !== undefined && next !== PROFILE_BOOTSTRAP_BOUNDARY_ARG;
+				const valueLike = hasValue && (inlineValue || !next.startsWith("-"));
 
-		// Extension-registered flags shadow same-named built-ins: a value-taking built-in branch would
-		// eat the user's message. `--preset` is reserved: it applies before extensions load.
-		const extFlag = arg.startsWith("--") && arg !== "--preset" ? extensionFlags?.get(arg.slice(2)) : undefined;
-		if (extFlag) {
-			// A standalone `--` stays the end-of-options marker; `--flag=--` passes a literal "--".
-			if (extFlag.type === "boolean") {
-				result.unknownFlags.set(arg.slice(2), true);
-			} else if (next !== undefined && (inlineValue || !next.startsWith("-"))) {
-				result.unknownFlags.set(arg.slice(2), args[++i]);
+				// Extension-registered flags shadow same-named built-ins: a value-taking built-in branch would
+				// eat the user's message. `--preset` is reserved: it applies before extensions load.
+				const extFlag = arg.startsWith("--") && arg !== "--preset" ? extensionFlags?.get(arg.slice(2)) : undefined;
+				if (extFlag) {
+					// A standalone `--` stays the end-of-options marker; `--flag=--` passes a literal "--".
+					if (extFlag.type === "boolean") {
+						result.unknownFlags.set(arg.slice(2), true);
+					} else if (next !== undefined && (inlineValue || !next.startsWith("-"))) {
+						result.unknownFlags.set(arg.slice(2), args[++i]);
+					}
+				} else if (Object.hasOwn(STRING_SETTERS, arg)) {
+					const required = Object.hasOwn(REQUIRED_VALUE_ERRORS, arg);
+					if (arg === "--trusted-extension") trustedFlagCount++;
+					// Built-ins consume even a flag-looking value (`--system-prompt --profile` ⇒ the prompt is
+					// "--profile"); shadowable ones (`--plan`) mirror extension string-flag consumption.
+					if (required || EXTENSION_SHADOWABLE_STRING_FLAGS.has(arg) ? valueLike : hasValue) {
+						const end = pathValueEnd(arg, args, i + 1);
+						STRING_SETTERS[arg](result, args.slice(i + 1, end + 1).join(" "), arg, PARSE_DEPS);
+						i = end;
+					} else if (required) {
+						result.invalidFlagValues.push(REQUIRED_VALUE_ERRORS[arg]);
+						// The flag-looking token is still its (rejected) value: `--preset --profile work` must
+						// not activate a profile.
+						if (hasValue) i++;
+					}
+				} else if (Object.hasOwn(OPTIONAL_FLAGS, arg)) {
+					const config = OPTIONAL_FLAGS[arg];
+					config.set(result, optionalFlagTakes(config, next) ? args[++i] : undefined);
+				} else if (Object.hasOwn(BOOLEAN_FLAGS, arg)) {
+					result[BOOLEAN_FLAGS[arg]] = true;
+				} else if ((arg === "--profile" || arg === "--alias") && next !== undefined) {
+					// Normally stripped by `extractProfileFlags`; kept for direct parseArgs callers.
+					result[arg === "--profile" ? "profile" : "alias"] = args[++i];
+				} else if (arg.startsWith("@")) {
+					const filePath = arg.slice(1);
+					const quote = filePath[0];
+					const quoted = filePath.length > 1 && (quote === '"' || quote === "'") && filePath.endsWith(quote);
+					result.fileArgs.push(quoted ? filePath.slice(1, -1) : filePath);
+				} else if (!arg.startsWith("-") || arg === "-") {
+					// Plain positional or lone `-` (stdin marker).
+					result.messages.push(arg);
+				} else if (arg === "--") {
+					sawSeparator = true;
+				} else {
+					// Unrecognized at this parse; the extension-aware reparse decides (issue #2459).
+					result.unrecognizedFlags.push(arg);
+				}
+				// Drop an unconsumed inline value so it does not become a positional message.
+				if (inlineValue && i === flagIndex) args.splice(flagIndex + 1, 1);
 			}
-		} else if (Object.hasOwn(STRING_SETTERS, arg)) {
-			const required = Object.hasOwn(REQUIRED_VALUE_ERRORS, arg);
-			if (arg === "--trusted-extension") trustedFlagCount++;
-			// Built-ins consume even a flag-looking value (`--system-prompt --profile` ⇒ the prompt is
-			// "--profile"); shadowable ones (`--plan`) mirror extension string-flag consumption.
-			if (required || EXTENSION_SHADOWABLE_STRING_FLAGS.has(arg) ? valueLike : hasValue) {
-				const end = pathValueEnd(arg, args, i + 1);
-				STRING_SETTERS[arg](result, args.slice(i + 1, end + 1).join(" "), arg, PARSE_DEPS);
-				i = end;
-			} else if (required) {
-				result.invalidFlagValues.push(REQUIRED_VALUE_ERRORS[arg]);
-				// The flag-looking token is still its (rejected) value: `--preset --profile work` must
-				// not activate a profile.
-				if (hasValue) i++;
-			}
-		} else if (Object.hasOwn(OPTIONAL_FLAGS, arg)) {
-			const config = OPTIONAL_FLAGS[arg];
-			config.set(result, optionalFlagTakes(config, next) ? args[++i] : undefined);
-		} else if (Object.hasOwn(BOOLEAN_FLAGS, arg)) {
-			result[BOOLEAN_FLAGS[arg]] = true;
-		} else if ((arg === "--profile" || arg === "--alias") && next !== undefined) {
-			// Normally stripped by `extractProfileFlags`; kept for direct parseArgs callers.
-			result[arg === "--profile" ? "profile" : "alias"] = args[++i];
-		} else if (arg.startsWith("@")) {
-			const filePath = arg.slice(1);
-			const quote = filePath[0];
-			const quoted = filePath.length > 1 && (quote === '"' || quote === "'") && filePath.endsWith(quote);
-			result.fileArgs.push(quoted ? filePath.slice(1, -1) : filePath);
-		} else if (!arg.startsWith("-") || arg === "-") {
-			// Plain positional or lone `-` (stdin marker).
-			result.messages.push(arg);
-		} else if (arg === "--") {
-			sawSeparator = true;
-		} else {
-			// Unrecognized at this parse; the extension-aware reparse decides (issue #2459).
-			result.unrecognizedFlags.push(arg);
-		}
-		// Drop an unconsumed inline value so it does not become a positional message.
-		if (inlineValue && i === flagIndex) args.splice(flagIndex + 1, 1);
+			i++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 
 	const extensionCount = (result.extensions?.length ?? 0) + (result.hooks?.length ?? 0);
@@ -291,14 +321,14 @@ export function parseArgs(inputArgs: string[], extensionFlags?: Map<string, { ty
 	if (trustedFlagCount > 0 && extensionCount > 0) {
 		throw new CliUsageError("--trusted-extension cannot be combined with --extension, -e, or --hook");
 	}
-	for (const trustedPath of result.trustedExtensions ?? []) {
+	each(result.trustedExtensions ?? [], trustedPath => {
 		if (trustedPath.length === 0) {
 			throw new CliUsageError("--trusted-extension requires a non-empty, non-flag value");
 		}
 		if (!path.isAbsolute(trustedPath)) {
 			throw new CliUsageError(`--trusted-extension requires an absolute path: ${trustedPath}`);
 		}
-	}
+	});
 	// A --no-tools session loads no extensions; an explicit one would be silently ignored.
 	if (result.noTools && (extensionCount > 0 || trustedFlagCount > 0)) {
 		throw new CliUsageError("--no-tools cannot be combined with --extension, -e, --hook, or --trusted-extension");
@@ -356,7 +386,9 @@ export function reportUnrecognizedFlags(args: Pick<Args, "unrecognizedFlags">, w
 
 /** Write one error per rejected built-in flag value; `true` when there were any. Run on the extension-aware parse. */
 export function reportInvalidFlagValues(args: Pick<Args, "invalidFlagValues">, write: Write = writeStderr): boolean {
-	for (const message of args.invalidFlagValues) write(`${chalk.red(`Error: ${message}`)}\n`);
+	each(args.invalidFlagValues, message => {
+		write(`${chalk.red(`Error: ${message}`)}\n`);
+	});
 	return args.invalidFlagValues.length > 0;
 }
 

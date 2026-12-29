@@ -33,6 +33,7 @@ import type {
 } from "./gl-types";
 import type { ToolSession } from ".";
 import { ToolAbortError } from "./tool-errors";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const README_MAX_CHARS = 4000;
 
@@ -194,9 +195,9 @@ export function formatMrDiscussionsList(
 	if (filtered.length === 0) return [];
 
 	const lines: string[] = [];
-	for (const discussion of filtered) {
+	each(filtered, discussion => {
 		const notes = (discussion.notes ?? []).filter(note => includeSystem || !note.system);
-		if (notes.length === 0) continue;
+		if (notes.length === 0) return;
 
 		const hasResolvable = notes.some(note => note.resolvable === true);
 		const badge = hasResolvable ? (isDiscussionUnresolved(discussion) ? "[UNRESOLVED]" : "[RESOLVED]") : "[note]";
@@ -209,16 +210,16 @@ export function formatMrDiscussionsList(
 			lines.push(`Location: ${location}`);
 		}
 
-		for (const note of notes) {
+		each(notes, note => {
 			const author = formatGlUser(note.author) ?? "unknown";
 			const createdAt = note.created_at ? ` · ${note.created_at}` : "";
 			const tags = `${note.internal ? " [internal]" : ""}${note.system ? " [system]" : ""}`;
 			lines.push("");
 			lines.push(`- **${author}**${createdAt}${tags}`);
 			lines.push(`  ${normalizeText(note.body) || "No comment body."}`);
-		}
+		});
 		lines.push("");
-	}
+	});
 	return lines;
 }
 
@@ -379,7 +380,7 @@ export function formatIssueView(payload: GlIssueViewPayload): string {
 		lines.push("");
 		lines.push(`## Comments (${visibleNotes.length})`);
 		lines.push("");
-		for (const note of visibleNotes) {
+		each(visibleNotes, note => {
 			const author = formatGlUser(note.author) ?? "unknown";
 			const createdAt = note.created_at ? ` · ${note.created_at}` : "";
 			const tags = note.internal ? " [internal]" : "";
@@ -387,7 +388,7 @@ export function formatIssueView(payload: GlIssueViewPayload): string {
 			lines.push("");
 			lines.push(normalizeText(note.body) || "No comment body.");
 			lines.push("");
-		}
+		});
 	}
 
 	return lines.join("\n").trim();

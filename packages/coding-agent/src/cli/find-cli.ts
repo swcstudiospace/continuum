@@ -14,6 +14,7 @@ import { type CascadeResult, runCascade } from "../tools/jfind/cascade";
 import { rankedHeat } from "../tools/jfind/passages";
 import { resolveSearchRoot, type SearchRoot } from "../tools/jfind/tree";
 import { cfgFindHitThreshold, cfgFindVerifyModel } from "../tools/settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface FindCommandArgs {
 	query: string;
@@ -57,24 +58,24 @@ function printReport(cmd: FindCommandArgs, rel: string, result: CascadeResult, e
 			`${chalk.bold(`${hits.length} hit(s)`)} ${chalk.dim(`for "${cmd.query}" in ${rel} · τ ${threshold.toFixed(2)} · strongest first`)}`,
 		);
 		console.log("");
-		for (const hit of hits) {
+		each(hits, hit => {
 			const coverage = hit.truncated ? `${hit.linesSeen} lines judged, partial` : `${hit.linesSeen} lines judged`;
 			console.log(
 				`${gauge(hit.contentScore)} ${scoreStyle(hit.contentScore)(hit.contentScore.toFixed(2))} ${chalk.cyan(hit.rel)} ${chalk.dim(coverage)}`,
 			);
-			for (const range of rankedHeat(hit.ranges, RANGES_SHOWN)) {
+			each(rankedHeat(hit.ranges, RANGES_SHOWN), range => {
 				const span = range.start === range.end ? String(range.start) : `${range.start}-${range.end}`;
 				console.log(
 					`  ${chalk.dim("└─")} ${chalk.cyan(`${hit.rel}:${span}`)} ${chalk.dim(range.p.toFixed(2))} ${range.snippet.trim()}`,
 				);
-			}
-		}
+			});
+		});
 	}
 	if (coverage === "unavailable" && result.lexicalFallback.length > 0) {
 		console.log(chalk.dim("unranked literal keyword matches (not semantically judged):"));
-		for (const match of result.lexicalFallback) {
+		each(result.lexicalFallback, match => {
 			console.log(`  ${chalk.cyan(`${match.rel}:${match.line}`)}  ${match.snippet}`);
-		}
+		});
 	}
 	if (coverage === "partial") {
 		console.log(
@@ -89,7 +90,9 @@ function printReport(cmd: FindCommandArgs, rel: string, result: CascadeResult, e
 			`listed ${stats.listed} · judged ${stats.judged} · read ${stats.filesRead} files (${formatBytes(stats.fileBytes)}) · ${stats.requests} requests${stats.unanswered > 0 ? ` · ${stats.unanswered} unanswered` : ""} · ${formatNumber(stats.inputTokens)} tokens · $${stats.cost.toFixed(4)} · ${formatDuration(elapsedMs)} wall / ${formatDuration(stats.apiMs)} api`,
 		),
 	);
-	for (const failure of stats.failures) console.log(chalk.yellow(failure));
+	each(stats.failures, failure => {
+		console.log(chalk.yellow(failure));
+	});
 }
 
 /** Run one search and print it. Exits non-zero on a bad root or when every judge request failed. */

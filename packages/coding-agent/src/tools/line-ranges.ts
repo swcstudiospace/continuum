@@ -1,5 +1,6 @@
 import { LINE_RANGE_CHUNK_SOURCE } from "@oh-my-pi/pi-utils";
 import { ToolError } from "./tool-errors";
+import { type Returned, BREAK, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Inclusive line range of one selector segment (`50-100`, `301-`, `50+10`); `endLine` undefined is open-ended. */
 export interface LineRange {
@@ -34,10 +35,13 @@ export function parseLineRangeChunk(sel: string): LineRange | null {
 /** Parse a comma-separated list of line ranges (`5-16,960-973`, `19,59`), sorted and merged ({@link mergeLineRanges}). */
 export function parseLineRanges(sel: string): [LineRange, ...LineRange[]] | null {
 	const parsed: LineRange[] = [];
-	for (const chunk of sel.split(",")) {
-		const range = parseLineRangeChunk(chunk);
-		if (!range) return null;
-		parsed.push(range);
+	{
+		const walked = firstKernel(sel.split(","), (chunk): Returned<[LineRange, ...LineRange[]] | null> | undefined => {
+			const range = parseLineRangeChunk(chunk);
+			if (!range) return returning(null);
+			parsed.push(range);
+		});
+		if (walked) return walked.value;
 	}
 	return mergeLineRanges(parsed);
 }
@@ -46,14 +50,14 @@ export function parseLineRanges(sel: string): [LineRange, ...LineRange[]] | null
 export function mergeLineRanges(ranges: readonly LineRange[]): [LineRange, ...LineRange[]] {
 	const [first, ...rest] = [...ranges].sort((a, b) => a.startLine - b.startLine);
 	const merged: [LineRange, ...LineRange[]] = [first];
-	for (const current of rest) {
+	firstKernel(rest, current => {
 		const last = merged[merged.length - 1];
-		if (last.endLine === undefined) break;
+		if (last.endLine === undefined) return BREAK;
 		if (current.startLine > last.endLine + 1) merged.push(current);
 		else if (current.endLine === undefined || current.endLine > last.endLine) {
 			merged[merged.length - 1] = { startLine: last.startLine, endLine: current.endLine };
 		}
-	}
+	});
 	return merged;
 }
 
@@ -63,11 +67,17 @@ export function mergeLineRanges(ranges: readonly LineRange[]): [LineRange, ...Li
  */
 export function selectorLineRanges(sel: string | undefined): [LineRange, ...LineRange[]] | undefined {
 	if (!sel) return undefined;
-	for (const chunk of sel.split(":")) {
-		const lower = chunk.toLowerCase();
-		if (lower === "raw" || lower === "conflicts") continue;
-		const ranges = parseLineRanges(chunk);
-		if (ranges) return ranges;
+	{
+		const walked1 = firstKernel(
+			sel.split(":"),
+			(chunk): Returned<[LineRange, ...LineRange[]] | undefined> | undefined => {
+				const lower = chunk.toLowerCase();
+				if (lower === "raw" || lower === "conflicts") return;
+				const ranges = parseLineRanges(chunk);
+				if (ranges) return returning(ranges);
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }

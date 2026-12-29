@@ -17,6 +17,7 @@ import * as fs from "node:fs";
 import { Shell } from "@oh-my-pi/pi-natives";
 import { isPidAlive } from "@oh-my-pi/pi-utils";
 import { parseShellProcessArgs } from "./shell-process-protocol";
+import { BREAK, each, eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * How long the externals alive at a terminal interrupt have to exit for the
@@ -41,9 +42,12 @@ const REAP_POLL_MS = 10;
  */
 async function awaitReaped(pids: ReadonlySet<number>): Promise<void> {
 	const deadline = Date.now() + REAP_WAIT_MS;
-	for (const pid of pids) {
-		while (isPidAlive(pid) && Date.now() < deadline) await Bun.sleep(REAP_POLL_MS);
-	}
+	await eachAsync(pids, async pid => {
+		await unfoldAsync(async () => {
+			if (!(isPidAlive(pid) && Date.now() < deadline)) return BREAK;
+			await Bun.sleep(REAP_POLL_MS);
+		});
+	});
 }
 
 /** Run the shell process `args` (the argv after the worker selector) describe, then exit with the command's status. */
@@ -66,7 +70,9 @@ export async function runShellProcess(args: readonly string[]): Promise<never> {
 	const ended = new Set<number>();
 	const stop = (status: number): void => {
 		signalStatus ??= status;
-		for (const pid of shell.pids()) ended.add(pid);
+		each(shell.pids(), pid => {
+			ended.add(pid);
+		});
 		abort.abort();
 	};
 	// The terminal sends its interrupt to the whole foreground group, the externals included.
@@ -83,7 +89,9 @@ export async function runShellProcess(args: readonly string[]): Promise<never> {
 	};
 	// The CLI's own handlers exit at once, racing the cancel that ends the
 	// command's programs: one that loses leaves them running behind this process.
-	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.removeAllListeners(signal);
+	each(["SIGINT", "SIGTERM", "SIGHUP"] as const, signal => {
+		process.removeAllListeners(signal);
+	});
 	process.on("SIGINT", () => interrupt(130));
 	process.on("SIGTERM", () => stop(143));
 	process.on("SIGHUP", () => stop(129));

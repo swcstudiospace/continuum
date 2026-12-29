@@ -2,6 +2,7 @@ import type { Database, SQLQueryBindings, Statement } from "bun:sqlite";
 import { formatBytes } from "@oh-my-pi/pi-utils";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import { ToolError } from "./tool-errors";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const SQLITE_MAGIC = new TextEncoder().encode("SQLite format 3\0");
 
@@ -141,18 +142,29 @@ function buildAsciiTable(columns: string[], rows: SqliteRow[]): string {
 		rows.reduce((width, row) => Math.max(width, cellWidth(stringifySqliteValue(row[column]))), cellWidth(column)),
 	);
 	// Shrink the widest column one cell at a time until the row fits.
-	for (let total = widths.reduce((sum, width) => sum + width, overhead); total > MAX_RENDER_WIDTH; total--) {
-		const widest = Math.max(...widths);
-		widths[widths.indexOf(widest)] = widest - 1;
+	{
+		let cursor = widths.reduce((sum, width) => sum + width, overhead);
+		const spin = (total: number, budget: number): Break | undefined => {
+			if (!(total > MAX_RENDER_WIDTH)) return BREAK;
+			const widest = Math.max(...widths);
+			widths[widths.indexOf(widest)] = widest - 1;
+
+			if (budget === 0) {
+				cursor = total - 1;
+				return;
+			}
+			return spin(total - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	const formatRow = (cells: string[]) =>
 		`| ${cells.map((cell, index) => padCell(cell, widths[index]!)).join(" | ")} |`;
 	const lines = [formatRow(columns), `| ${widths.map(width => "-".repeat(width)).join(" | ")} |`];
 	if (rows.length === 0) lines.push("(no rows)");
-	for (const row of rows) {
+	each(rows, row => {
 		lines.push(formatRow(columns.map(column => stringifySqliteValue(row[column]))));
-	}
+	});
 	return lines.map(fitLine).join("\n");
 }
 
@@ -262,14 +274,14 @@ function validateWhereClause(where: string | undefined): string | undefined {
 	const trimmed = where?.trim();
 	if (!trimmed) return undefined;
 	let hasForbiddenKeyword = false;
-	for (const [token] of trimmed.matchAll(WHERE_TOKEN_PATTERN)) {
+	each(trimmed.matchAll(WHERE_TOKEN_PATTERN), ([token]) => {
 		if (token === ";" || token === "--" || token === "/*" || token === "*/") {
 			throw new ToolError(
 				"SQLite 'where' clause must not contain comments or statement terminators; use '?q=SELECT ...' for raw SQL",
 			);
 		}
 		if (FORBIDDEN_WHERE_KEYWORD.test(token)) hasForbiddenKeyword = true;
-	}
+	});
 	if (hasForbiddenKeyword) {
 		throw new ToolError(
 			"SQLite 'where' clause must not contain LIMIT/OFFSET/UNION/INTERSECT/EXCEPT/ATTACH/DETACH/PRAGMA; use '?q=SELECT ...' for raw SQL",
@@ -319,12 +331,35 @@ export function parseSqliteSelectorBoundaryCandidates(filePath: string): SqliteP
 	const queryStart = normalized.indexOf("?");
 	const end = queryStart === -1 ? normalized.length : queryStart + 1;
 	const candidates: SqlitePathCandidate[] = [];
-	for (let i = 1; i < end; i++) {
-		const ch = normalized[i];
-		if (ch !== ":" && ch !== "?") continue;
-		// `C:/…` is a drive, `scheme://` a URL: neither ends a file path.
-		if (ch === ":" && (i === 1 || normalized.startsWith("//", i + 1))) continue;
-		candidates.push({ sqlitePath: filePath.slice(0, i), ...splitSqliteRemainder(normalized.slice(i)) });
+	{
+		let cursor2 = 1;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const ch = normalized[i];
+			if (ch !== ":" && ch !== "?") {
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			}
+			// `C:/…` is a drive, `scheme://` a URL: neither ends a file path.
+			if (ch === ":" && (i === 1 || normalized.startsWith("//", i + 1))) {
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			}
+			candidates.push({ sqlitePath: filePath.slice(0, i), ...splitSqliteRemainder(normalized.slice(i)) });
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return candidates.reverse();
 }
@@ -349,11 +384,11 @@ export function parseSqliteSelector(subPath: string, queryString: string): Sqlit
 				`SQLite ?q= queries run against the whole database; drop ':${normalizedSubPath}' from the path`,
 			);
 		}
-		for (const keyName of params.keys()) {
+		each(params.keys(), keyName => {
 			if (keyName !== "q" && keyName !== "limit" && keyName !== "offset") {
 				throw new ToolError(`SQLite ?q= queries take only limit and offset; put '${keyName}' into the SQL`);
 			}
-		}
+		});
 		if (!rawQuery.trim()) throw new ToolError("SQLite query parameter 'q' cannot be empty");
 		if (!params.has("limit") && !params.has("offset")) return { kind: "raw", sql: rawQuery };
 		return { kind: "raw", sql: rawQuery, page: parsePage(params) };
@@ -378,11 +413,11 @@ export function parseSqliteSelector(subPath: string, queryString: string): Sqlit
 	const order = params.get("order")?.trim() || undefined;
 	// Without effective query parameters, any parameter (even an empty `where=`) is unsupported.
 	const isQuery = params.has("limit") || params.has("offset") || order !== undefined || where !== undefined;
-	for (const keyName of params.keys()) {
+	each(params.keys(), keyName => {
 		if (!isQuery || !["limit", "offset", "order", "where"].includes(keyName)) {
 			throw new ToolError(`Unsupported SQLite query parameter '${keyName}'`);
 		}
-	}
+	});
 	if (!isQuery) return { kind: "schema", table, sampleLimit: DEFAULT_SCHEMA_SAMPLE_LIMIT };
 	return { kind: "query", table, ...parsePage(params), order, where };
 }
@@ -393,11 +428,11 @@ function loadRowEstimates(db: Database): Map<string, number> {
 	const estimates = new Map<string, number>();
 	if (!hasStat1) return estimates;
 	const stats = db.query<{ tbl: string; stat: string | null }, []>("SELECT tbl, stat FROM sqlite_stat1");
-	for (const { tbl, stat } of stats.iterate()) {
-		if (!stat) continue;
+	each(stats.iterate(), ({ tbl, stat }) => {
+		if (!stat) return;
 		const rows = Number.parseInt(stat, 10);
 		if (Number.isFinite(rows) && rows > (estimates.get(tbl) ?? -Infinity)) estimates.set(tbl, rows);
-	}
+	});
 	return estimates;
 }
 
@@ -550,14 +585,14 @@ export function executeReadQuery(
 	if (!rows) {
 		rows = [];
 		let skip = page?.offset ?? 0;
-		for (const row of statement.iterate()) {
+		first(statement.iterate(), row => {
 			if (skip > 0) {
 				skip--;
-				continue;
+				return;
 			}
-			rows.push(row);
-			if (rows.length > limit) break;
-		}
+			rows!.push(row);
+			if (rows!.length > limit) return BREAK;
+		});
 	}
 	// One row past `limit` is fetched only to learn whether more remain.
 	const truncated = rows.length > limit;

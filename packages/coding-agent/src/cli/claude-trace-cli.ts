@@ -13,6 +13,7 @@ import { classifyModel } from "@oh-my-pi/pi-catalog/identity";
 import { PtySession } from "@oh-my-pi/pi-natives";
 import { errorMessage } from "@oh-my-pi/pi-utils";
 import xterm from "@oh-my-pi/pi-utils/vterm";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_PROXY_HOST = "127.0.0.1";
 const DEFAULT_PROXY_PORT = 8080;
@@ -149,10 +150,10 @@ function headerValue(headers: readonly HeaderEntry[], name: string): string | un
 function parseHeaders(headText: string): { startLine: string; headers: HeaderEntry[] } {
 	const [startLine = "", ...lines] = headText.split("\r\n");
 	const headers: HeaderEntry[] = [];
-	for (const line of lines) {
+	each(lines, line => {
 		const colon = line.indexOf(":");
 		if (colon > 0) headers.push({ name: line.slice(0, colon), value: line.slice(colon + 1).trim() });
-	}
+	});
 	return { startLine, headers };
 }
 
@@ -164,26 +165,31 @@ function isValidPort(port: number): boolean {
 function parseChunkedBody(buffer: Buffer): { end: number; body: Buffer } | null {
 	let offset = 0;
 	const chunks: Buffer[] = [];
-	while (true) {
-		const lineEnd = buffer.indexOf(CRLF, offset);
-		if (lineEnd < 0) return null;
-		const sizeLine = buffer.subarray(offset, lineEnd).toString("latin1");
-		const size = Number.parseInt(sizeLine.split(";", 1)[0]!.trim(), 16);
-		if (!Number.isSafeInteger(size) || size < 0) throw new Error(`Invalid chunk size: ${sizeLine}`);
-		const dataStart = lineEnd + CRLF.length;
-		if (size === 0) {
-			if (buffer.length < dataStart + CRLF.length) return null;
-			if (buffer.subarray(dataStart, dataStart + CRLF.length).equals(CRLF)) {
-				return { end: dataStart + CRLF.length, body: Buffer.concat(chunks) };
+	{
+		const spin = (budget: number): Returned<{ end: number; body: Buffer } | null> | undefined => {
+			const lineEnd = buffer.indexOf(CRLF, offset);
+			if (lineEnd < 0) return returning(null);
+			const sizeLine = buffer.subarray(offset, lineEnd).toString("latin1");
+			const size = Number.parseInt(sizeLine.split(";", 1)[0]!.trim(), 16);
+			if (!Number.isSafeInteger(size) || size < 0) throw new Error(`Invalid chunk size: ${sizeLine}`);
+			const dataStart = lineEnd + CRLF.length;
+			if (size === 0) {
+				if (buffer.length < dataStart + CRLF.length) return returning(null);
+				if (buffer.subarray(dataStart, dataStart + CRLF.length).equals(CRLF)) {
+					return returning({ end: dataStart + CRLF.length, body: Buffer.concat(chunks) });
+				}
+				const trailerEnd = buffer.indexOf(DOUBLE_CRLF, dataStart);
+				if (trailerEnd < 0) return returning(null);
+				return returning({ end: trailerEnd + DOUBLE_CRLF.length, body: Buffer.concat(chunks) });
 			}
-			const trailerEnd = buffer.indexOf(DOUBLE_CRLF, dataStart);
-			if (trailerEnd < 0) return null;
-			return { end: trailerEnd + DOUBLE_CRLF.length, body: Buffer.concat(chunks) };
-		}
-		const chunkEnd = dataStart + size;
-		if (buffer.length < chunkEnd + CRLF.length) return null;
-		chunks.push(buffer.subarray(dataStart, chunkEnd));
-		offset = chunkEnd + CRLF.length;
+			const chunkEnd = dataStart + size;
+			if (buffer.length < chunkEnd + CRLF.length) return returning(null);
+			chunks.push(buffer.subarray(dataStart, chunkEnd));
+			offset = chunkEnd + CRLF.length;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		return unfold(() => spin(64)).value;
 	}
 }
 
@@ -213,22 +219,28 @@ class HttpMessageParser {
 			this.#buffer = this.#buffer.length === 0 ? Buffer.from(chunk) : Buffer.concat([this.#buffer, chunk]);
 		}
 		const messages: ParsedHttpMessage[] = [];
-		while ((this.#head ??= this.#parseHead())) {
-			const { bodyMode, ...head } = this.#head;
-			let end: number;
-			let body: Buffer;
-			if (bodyMode === "chunked") {
-				const chunked = parseChunkedBody(this.#buffer);
-				if (!chunked) break;
-				({ end, body } = chunked);
-			} else {
-				end = bodyMode === "until-end" ? (final ? this.#buffer.length : -1) : bodyMode;
-				if (end < 0 || this.#buffer.length < end) break;
-				body = this.#buffer.subarray(0, end);
-			}
-			this.#buffer = this.#buffer.subarray(end);
-			this.#head = null;
-			messages.push({ ...head, body });
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.#head ??= this.#parseHead())) return BREAK;
+				const { bodyMode, ...head } = this.#head;
+				let end: number;
+				let body: Buffer;
+				if (bodyMode === "chunked") {
+					const chunked = parseChunkedBody(this.#buffer);
+					if (!chunked) return BREAK;
+					({ end, body } = chunked);
+				} else {
+					end = bodyMode === "until-end" ? (final ? this.#buffer.length : -1) : bodyMode;
+					if (end < 0 || this.#buffer.length < end) return BREAK;
+					body = this.#buffer.subarray(0, end);
+				}
+				this.#buffer = this.#buffer.subarray(end);
+				this.#head = null;
+				messages.push({ ...head, body });
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return messages;
 	}
@@ -378,10 +390,12 @@ export class ClaudeMessagesProxy {
 
 	async stop(): Promise<void> {
 		this.#stopped = true;
-		for (const waiter of this.#waiters.splice(0)) {
+		each(this.#waiters.splice(0), waiter => {
 			waiter.reject(new Error("Proxy stopped before a /v1/messages response completed"));
-		}
-		for (const socket of this.#sockets) socket.destroy();
+		});
+		each(this.#sockets, socket => {
+			socket.destroy();
+		});
 		this.#sockets.clear();
 		const server = this.#server;
 		this.#server = null;
@@ -499,24 +513,24 @@ export class ClaudeMessagesProxy {
 		// One slot per request in pipeline order; null marks requests that are not captured.
 		const responseQueue: Array<Omit<CapturedMessagesExchange, "response"> | null> = [];
 		const flushResponses = (messages: ParsedHttpMessage[]) => {
-			for (const { statusCode, statusMessage, version, headers, body } of messages) {
+			each(messages, ({ statusCode, statusMessage, version, headers, body }) => {
 				const pending = responseQueue.shift();
-				if (!pending) continue;
+				if (!pending) return;
 				const response = { statusCode, statusMessage, version, headers, body: decodeBody(headers, body) };
 				this.#complete({ ...pending, response });
-			}
+			});
 		};
 		clientTls.on("data", chunk => {
 			const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
 			upstreamTls.write(data);
-			for (const { method, path, version, headers, body: raw } of requestParser.push(data)) {
+			each(requestParser.push(data), ({ method, path, version, headers, body: raw }) => {
 				const body = isMessagesPath(path) ? decodeBody(headers, raw) : undefined;
 				responseQueue.push(
 					body === undefined || isBackgroundModelBody(body)
 						? null
 						: { target: target.display, request: { method, path, version, headers, body } },
 				);
-			}
+			});
 		});
 		upstreamTls.on("data", chunk => {
 			const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);

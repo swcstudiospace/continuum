@@ -21,6 +21,7 @@ import {
 } from "./status-facts";
 import type { GalleryPreviewEntry } from "./types";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 interface SegmentVariantSpec {
 	label: string;
@@ -258,10 +259,10 @@ function renderIsolatedSegment(id: StatusLineSegmentId, spec: SegmentVariantSpec
 	const facts = galleryStatusFacts(spec.facts);
 	const segmentOptions: StatusLineSegmentOptions = { ...BASE_OPTIONS };
 	const overrides = spec.options ?? {};
-	for (const key in overrides) {
+	each(forInKeys(overrides), key => {
 		const name = key as keyof StatusLineSegmentOptions;
 		(segmentOptions as Record<string, unknown>)[name] = { ...BASE_OPTIONS[name], ...overrides[name] };
-	}
+	});
 	const settings = galleryStatusSettings([id], [], { segmentOptions });
 	// A running subagent count shows as the bar's badge rather than the segment.
 	const shown = segmentView(id, facts, effectiveStatusSettings(settings)) !== null || facts.subagents > 0;

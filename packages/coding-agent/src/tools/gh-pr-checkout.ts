@@ -36,6 +36,16 @@ import { throwIfAborted } from "./tool-errors";
 import { ToolError } from "./tool-errors";
 
 import { cfgIsolationBackend, cfgWorktreeClone } from "../task/settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export const GH_REPO_CLONE_FIELDS = ["nameWithOwner", "sshUrl", "url"];
 export const GH_PR_CREATE_FIELDS = [
@@ -135,10 +145,13 @@ async function ensurePrRemoteWithRepo(
 	}
 
 	const remotes = await listRemoteUrls(repository, signal);
-	for (const [remoteName, url] of remotes) {
-		if (url === remoteUrl) {
-			return { name: remoteName, url };
-		}
+	{
+		const walked = first(remotes, ([remoteName, url]): Returned<{ name: string; url: string }> | undefined => {
+			if (url === remoteUrl) {
+				return returning({ name: remoteName, url });
+			}
+		});
+		if (walked) return walked.value;
 	}
 
 	return addForkRemote(
@@ -156,10 +169,10 @@ export async function listRemoteUrls(
 	signal: AbortSignal | undefined,
 ): Promise<Map<string, string>> {
 	const remotes = new Map<string, string>();
-	for (const remoteName of await repository.remoteList(signal)) {
+	await eachAsync(await repository.remoteList(signal), async remoteName => {
 		const url = await repository.remoteUrl(remoteName, signal);
 		if (url) remotes.set(remoteName, url);
-	}
+	});
 	return remotes;
 }
 
@@ -174,9 +187,15 @@ export async function addForkRemote(
 	const preferredRemoteName = sanitizeRemoteName(owner);
 	let remoteName = preferredRemoteName;
 	let suffix = 2;
-	while (remotes.has(remoteName)) {
-		remoteName = `${preferredRemoteName}-${suffix}`;
-		suffix += 1;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!remotes.has(remoteName)) return BREAK;
+			remoteName = `${preferredRemoteName}-${suffix}`;
+			suffix += 1;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	await repository.remoteAdd(remoteName, remoteUrl, signal);
 	return { name: remoteName, url: remoteUrl };
@@ -360,10 +379,21 @@ export function partitionCheckouts<T>(
 ): { outcomes: T[]; failureLines: string[] } {
 	const outcomes: T[] = [];
 	const failures: Array<{ ref: string | undefined; reason: unknown }> = [];
-	for (let i = 0; i < settled.length; i++) {
-		const entry = settled[i]!;
-		if (entry.status === "fulfilled") outcomes.push(entry.value);
-		else failures.push({ ref: refs[i], reason: entry.reason });
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < settled.length)) return BREAK;
+			const entry = settled[i]!;
+			if (entry.status === "fulfilled") outcomes.push(entry.value);
+			else failures.push({ ref: refs[i], reason: entry.reason });
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	if (failures.length === 0) return { outcomes, failureLines: [] };
 	throwIfAborted(signal);
@@ -679,9 +709,15 @@ export async function executePrCreate(
 	if (head) args.push("--head", head);
 	if (draft) args.push("--draft");
 	if (fill) args.push("--fill");
-	for (const reviewer of reviewers) args.push("--reviewer", reviewer);
-	for (const assignee of assignees) args.push("--assignee", assignee);
-	for (const label of labels) args.push("--label", label);
+	each(reviewers, reviewer => {
+		args.push("--reviewer", reviewer);
+	});
+	each(assignees, assignee => {
+		args.push("--assignee", assignee);
+	});
+	each(labels, label => {
+		args.push("--label", label);
+	});
 
 	let bodyDir: string | undefined;
 	try {
@@ -899,9 +935,15 @@ export async function executePrUpdate(
 			if (title) editArgs.push("--title", title);
 			if (base) editArgs.push("--base", base);
 			if (bodyFile) editArgs.push("--body-file", bodyFile);
-			for (const reviewer of reviewers) editArgs.push("--add-reviewer", reviewer);
-			for (const assignee of assignees) editArgs.push("--add-assignee", assignee);
-			for (const label of labels) editArgs.push("--add-label", label);
+			each(reviewers, reviewer => {
+				editArgs.push("--add-reviewer", reviewer);
+			});
+			each(assignees, assignee => {
+				editArgs.push("--add-assignee", assignee);
+			});
+			each(labels, label => {
+				editArgs.push("--add-label", label);
+			});
 			await runStep("edit", editArgs);
 		}
 

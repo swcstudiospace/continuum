@@ -40,6 +40,7 @@ import { initializeWithSettings, loadCapability } from "../discovery";
 import { buildRuleFromMarkdown, createSourceMeta } from "../discovery/helpers";
 import { ensureGrammar } from "../utils/grammars";
 import type { TtsrManager } from "../export/ttsr";
+import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export type TtsrAction = "test" | "list" | "scan";
 
@@ -197,28 +198,31 @@ function previewSnippet(text: string): string {
 }
 
 function deriveLang(filePaths: string[] | undefined): string | undefined {
-	for (const filePath of filePaths ?? []) {
-		const ext = path.extname(filePath.replaceAll("\\", "/"));
-		if (ext.length > 1) return ext.slice(1).toLowerCase();
+	{
+		const walked = first(filePaths ?? [], (filePath): Returned<string | undefined> | undefined => {
+			const ext = path.extname(filePath.replaceAll("\\", "/"));
+			if (ext.length > 1) return returning(ext.slice(1).toLowerCase());
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
 
 async function regexMatches(rule: Rule, snippet: string): Promise<string[]> {
 	const out: string[] = [];
-	for (const pattern of rule.condition ?? []) {
+	each(rule.condition ?? [], pattern => {
 		try {
 			if (compileRuleCondition(pattern).test(snippet)) out.push(pattern);
 		} catch {
 			// Invalid regex — skip; the manager already warned at registration.
 		}
-	}
+	});
 	return out;
 }
 
 async function astMatches(rule: Rule, snippet: string, lang: string): Promise<string[]> {
 	const out: string[] = [];
-	for (const pattern of rule.astCondition ?? []) {
+	await eachAsync(rule.astCondition ?? [], async pattern => {
 		try {
 			await ensureGrammar({ lang });
 			const result = await astMatch({
@@ -232,7 +236,7 @@ async function astMatches(rule: Rule, snippet: string, lang: string): Promise<st
 		} catch {
 			// Treat as no match (manager logs at runtime).
 		}
-	}
+	});
 	return out;
 }
 
@@ -259,7 +263,7 @@ async function evaluate(
 
 	const triggered: RuleMatchDetail[] = [];
 	const notTriggered: RuleMatchDetail[] = [];
-	for (const rule of rules) {
+	await eachAsync(rules, async rule => {
 		const regex = await regexMatches(rule, snippet);
 		const ast = astEligible ? await astMatches(rule, snippet, lang!) : [];
 		const detail: RuleMatchDetail = {
@@ -275,7 +279,7 @@ async function evaluate(
 			detail.skippedAst = "astCondition requires --source tool and a --path with a file extension";
 		}
 		(hitNames.has(rule.name) ? triggered : notTriggered).push(detail);
-	}
+	});
 	return { triggered, notTriggered };
 }
 
@@ -458,12 +462,16 @@ function renderTestReport(report: TestReport, verbose: boolean, isolated: boolea
 		process.stdout.write(`${chalk.red("No rules triggered.")} (evaluated ${report.evaluated})\n`);
 	} else {
 		process.stdout.write(`${chalk.green.bold(`Triggered (${report.triggered.length})`)}\n`);
-		for (const detail of report.triggered) renderRuleDetail(detail, true);
+		each(report.triggered, detail => {
+			renderRuleDetail(detail, true);
+		});
 	}
 
 	if (verbose && report.notTriggered.length > 0) {
 		process.stdout.write(`\n${chalk.dim(`Not triggered (${report.notTriggered.length})`)}\n`);
-		for (const detail of report.notTriggered) renderRuleDetail(detail, false);
+		each(report.notTriggered, detail => {
+			renderRuleDetail(detail, false);
+		});
 	}
 
 	if (isolated && report.triggered.length === 0) {
@@ -527,7 +535,7 @@ async function runList(json: boolean, cwd: string): Promise<void> {
 	}
 
 	process.stdout.write(`${chalk.bold(`TTSR rules (${rules.length})`)}\n`);
-	for (const rule of rules) {
+	each(rules, rule => {
 		const condParts: string[] = [];
 		if ((rule.condition ?? []).length > 0) condParts.push(`condition: ${rule.condition!.join(", ")}`);
 		if ((rule.astCondition ?? []).length > 0) condParts.push(`astCondition: ${rule.astCondition!.join(", ")}`);
@@ -540,7 +548,7 @@ async function runList(json: boolean, cwd: string): Promise<void> {
 			`  ${chalk.bold(rule.name)}${provider} ${chalk.dim(condParts.join("  ") || "no conditions")}\n`,
 		);
 		if (rule.description) process.stdout.write(`${chalk.dim(`    ${rule.description}`)}\n`);
-	}
+	});
 }
 
 function compileAstPrefilter(pattern: string): RegExp | undefined {
@@ -560,47 +568,47 @@ function compileScanRulePlans(rules: Rule[]): ScanRulePlan[] {
 	return rules.map(rule => {
 		const scopes: TtsrToolScope[] = [];
 		let defaultToolScope = !rule.scope || rule.scope.length === 0;
-		for (const rawScope of rule.scope ?? []) {
+		each(rule.scope ?? [], rawScope => {
 			const token = rawScope.trim();
 			const normalizedToken = token.toLowerCase();
 			if (token.length === 0 || normalizedToken === "text" || normalizedToken === "thinking") {
-				continue;
+				return;
 			}
 			if (normalizedToken === "tool" || normalizedToken === "toolcall") {
 				scopes.push({});
-				continue;
+				return;
 			}
 			const scope = parseToolScopeToken(token);
 			if (!scope) {
-				continue;
+				return;
 			}
 			if (!scope.toolName && !scope.pathGlob) {
 				defaultToolScope = true;
-				continue;
+				return;
 			}
 			scopes.push(scope);
-		}
+		});
 		const regexConditions: ScanRegexCondition[] = [];
-		for (const pattern of rule.condition ?? []) {
+		each(rule.condition ?? [], pattern => {
 			try {
 				regexConditions.push({ pattern, regex: compileRuleCondition(pattern) });
 			} catch {
 				// Same behavior as TtsrManager: invalid regex conditions are unusable.
 			}
-		}
+		});
 		const astConditions = (rule.astCondition ?? [])
 			.map(pattern => pattern.trim())
 			.filter(pattern => pattern.length > 0);
 		const astPrefilters: RegExp[] = [];
 		let astRequiresFullScan = false;
-		for (const pattern of astConditions) {
+		each(astConditions, pattern => {
 			const prefilter = compileAstPrefilter(pattern);
 			if (prefilter) {
 				astPrefilters.push(prefilter);
 			} else {
 				astRequiresFullScan = true;
 			}
-		}
+		});
 		return {
 			rule,
 			globalPathGlobs: compileRulePathGlobs(rule.globs),
@@ -625,13 +633,16 @@ function scanRulePlanMatchesToolScope(plan: ScanRulePlan, filePaths: string[]): 
 	if (plan.defaultToolScope) {
 		return true;
 	}
-	for (const scope of plan.scopes) {
-		if (scope.pathGlob && !matchesRulePathGlob(scope.pathGlob, filePaths)) {
-			continue;
-		}
-		if (!scope.toolName || scope.toolName === "edit" || scope.toolName === "write") {
-			return true;
-		}
+	{
+		const walked1 = first(plan.scopes, (scope): Returned<boolean> | undefined => {
+			if (scope.pathGlob && !matchesRulePathGlob(scope.pathGlob, filePaths)) {
+				return;
+			}
+			if (!scope.toolName || scope.toolName === "edit" || scope.toolName === "write") {
+				return returning(true);
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -651,7 +662,7 @@ async function scanRulePlanMatchesContent(
 ): Promise<RuleMatchDetail | undefined> {
 	let regexHit = false;
 	const matchedRegex: string[] = [];
-	for (const condition of plan.regexConditions) {
+	each(plan.regexConditions, condition => {
 		condition.regex.lastIndex = 0;
 		if (condition.regex.test(fileContent)) {
 			regexHit = true;
@@ -659,7 +670,7 @@ async function scanRulePlanMatchesContent(
 				matchedRegex.push(condition.pattern);
 			}
 		}
-	}
+	});
 
 	const matchedAst: string[] = [];
 	let astHit = false;
@@ -740,7 +751,7 @@ async function discoverScanFiles(scanDir: string, cwd: string, gitignore: boolea
 			fileType: FileType.File,
 		});
 		const candidates: ScanFileCandidate[] = [];
-		for (const match of result.matches as GlobMatch[]) {
+		each(result.matches as GlobMatch[], match => {
 			const absPath = path.resolve(globRoot, match.path);
 			const filePath = normalizeRulePath(path.relative(scanDir, absPath));
 			if (
@@ -750,10 +761,10 @@ async function discoverScanFiles(scanDir: string, cwd: string, gitignore: boolea
 				filePath === ".git" ||
 				filePath.startsWith(".git/")
 			) {
-				continue;
+				return;
 			}
 			candidates.push({ path: filePath, size: match.size });
-		}
+		});
 		candidates.sort((a, b) => a.path.localeCompare(b.path));
 		return candidates;
 	} catch {
@@ -855,7 +866,7 @@ async function runScan(args: TtsrScanArgs, json: boolean, cwd: string): Promise<
 	let matchedFiles = 0;
 	let totalMatches = 0;
 
-	for (const candidate of files) {
+	await eachAsync(files, async candidate => {
 		const file = candidate.path;
 		const absPath = path.resolve(scanDir, file);
 		const relToProj = path.relative(cwd, absPath).replaceAll("\\", "/");
@@ -864,13 +875,13 @@ async function runScan(args: TtsrScanArgs, json: boolean, cwd: string): Promise<
 		const relevantPlans = scanRulePlans.filter(plan => scanRulePlanMatchesToolScope(plan, filePaths));
 		if (relevantPlans.length === 0) {
 			skipped.noRelevantRules++;
-			continue;
+			return;
 		}
 
 		const readResult = await readScanFileText(absPath, maxBytes, candidate.size);
 		if ("skip" in readResult) {
 			skipped[readResult.skip]++;
-			continue;
+			return;
 		}
 		const fileContent = readResult.content;
 		const lang = deriveLang(filePaths);
@@ -879,7 +890,7 @@ async function runScan(args: TtsrScanArgs, json: boolean, cwd: string): Promise<
 		const fileTriggeredDetails: RuleMatchDetail[] = [];
 		let fileMatchCount = 0;
 		const pendingAstPlans: ScanRulePlan[] = [];
-		for (const plan of relevantPlans) {
+		await eachAsync(relevantPlans, async plan => {
 			const detail = includeDetails
 				? await scanRulePlanMatchesContent(plan, fileContent, lang, true)
 				: await scanRulePlanMatchesContent(plan, fileContent, undefined, false);
@@ -888,20 +899,20 @@ async function runScan(args: TtsrScanArgs, json: boolean, cwd: string): Promise<
 				if (includeDetails) {
 					fileTriggeredDetails.push(detail);
 				}
-				continue;
+				return;
 			}
 			if (!includeDetails && scanRulePlanMayMatchAst(plan, fileContent)) {
 				pendingAstPlans.push(plan);
 			}
-		}
+		});
 		if (!includeDetails && (await scanAnyAstConditionMatches(pendingAstPlans, fileContent, lang)) !== false) {
-			for (const plan of pendingAstPlans) {
+			await eachAsync(pendingAstPlans, async plan => {
 				const detail = await scanRulePlanMatchesContent(plan, fileContent, lang, false);
 				if (!detail) {
-					continue;
+					return;
 				}
 				fileMatchCount++;
-			}
+			});
 		}
 
 		if (fileMatchCount > 0) {
@@ -914,7 +925,7 @@ async function runScan(args: TtsrScanArgs, json: boolean, cwd: string): Promise<
 				});
 			}
 		}
-	}
+	});
 
 	if (json) {
 		process.stdout.write(
@@ -964,13 +975,13 @@ async function runScan(args: TtsrScanArgs, json: boolean, cwd: string): Promise<
 			}
 
 			process.stdout.write("\n");
-			for (const fr of fileResults) {
+			each(fileResults, fr => {
 				process.stdout.write(`${chalk.bold.underline(fr.file)}\n`);
-				for (const detail of fr.matches) {
+				each(fr.matches, detail => {
 					renderRuleDetail(detail, true);
-				}
+				});
 				process.stdout.write("\n");
-			}
+			});
 		}
 	}
 }

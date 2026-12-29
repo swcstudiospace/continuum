@@ -1,4 +1,5 @@
 import { type Args, parseArgs } from "./args";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Minimal extension-runner surface needed to resolve CLI flag values. The real
@@ -37,8 +38,8 @@ export function applyExtensionFlags(runner: ExtensionFlagSink | undefined, rawAr
 	if (!runner) return null;
 	const parsed = parseArgs(rawArgs, runner.getFlags());
 	// `parseArgs` records extension flag values in `unknownFlags`.
-	for (const [name, value] of parsed.unknownFlags) {
+	each(parsed.unknownFlags, ([name, value]) => {
 		runner.setFlagValue(name, value);
-	}
+	});
 	return parsed;
 }

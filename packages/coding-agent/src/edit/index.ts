@@ -109,6 +109,17 @@ import {
 	cfgLspRequestTimeout,
 	cfgOperatorLspSources,
 } from "../lsp/settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type {
 	EditRenderContext,
@@ -512,14 +523,16 @@ interface PatchFileHeader {
  * but an update body ends only at a column-zero header, so an indented header-shaped row
  * inside an update is a context line.
  */
-function* entryHeaders(rows: readonly string[]): Generator<PatchFileHeader> {
+function entryHeaders(rows: readonly string[]): PatchFileHeader[] {
+	const headers: PatchFileHeader[] = [];
 	let inUpdate = false;
-	for (let row = 0; row < rows.length; row++) {
-		const match = PATCH_FILE_HEADER.exec(rows[row]);
-		if (!match || (match[1] && inUpdate)) continue;
+	rows.forEach((line, row) => {
+		const match = PATCH_FILE_HEADER.exec(line);
+		if (!match || (match[1] && inUpdate)) return;
 		inUpdate = match[2] === "Update";
-		yield { kind: match[2], path: match[3].trimEnd(), row };
-	}
+		headers.push({ kind: match[2], path: match[3].trimEnd(), row });
+	});
+	return headers;
 }
 
 /**
@@ -528,7 +541,7 @@ function* entryHeaders(rows: readonly string[]): Generator<PatchFileHeader> {
  */
 function patchFileHeaders(input: string, mode: EditMode): PatchFileHeader[] {
 	if (mode !== "apply_patch" && getPatchInputMode(input) !== "apply_patch") return [];
-	return Array.from(entryHeaders(input.split("\n")));
+	return entryHeaders(input.split("\n"));
 }
 
 /**
@@ -537,7 +550,14 @@ function patchFileHeaders(input: string, mode: EditMode): PatchFileHeader[] {
  */
 function envelopeEndRow(rows: readonly string[]): number {
 	let row = rows.length - 1;
-	while (row >= 0 && (rows[row].trim() === "" || rows[row].trim() === "EOF")) row--;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(row >= 0 && (rows[row].trim() === "" || rows[row].trim() === "EOF"))) return BREAK;
+			row--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return row >= 0 && rows[row].trim() === "*** End Patch" ? row : -1;
 }
 
@@ -545,15 +565,28 @@ function envelopeEndRow(rows: readonly string[]): number {
 function stripPatchSections(input: string, drop: (path: string) => boolean): string {
 	const rows = input.split("\n");
 	const headers = new Map<number, string>();
-	for (const header of entryHeaders(rows)) headers.set(header.row, header.path);
+	each(entryHeaders(rows), header => {
+		headers.set(header.row, header.path);
+	});
 	const end = envelopeEndRow(rows);
 	const kept: string[] = [];
 	let skipping = false;
-	for (let row = 0; row < rows.length; row++) {
-		const path = headers.get(row);
-		if (path !== undefined) skipping = drop(path);
-		else if (row === end) skipping = false;
-		if (!skipping) kept.push(rows[row]);
+	{
+		let cursor = 0;
+		const spin2 = (row: number, budget2: number): Break | undefined => {
+			if (!(row < rows.length)) return BREAK;
+			const path = headers.get(row);
+			if (path !== undefined) skipping = drop(path);
+			else if (row === end) skipping = false;
+			if (!skipping) kept.push(rows[row]);
+
+			if (budget2 === 0) {
+				cursor = row + 1;
+				return;
+			}
+			return spin2(row + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return kept.join("\n");
 }
@@ -593,7 +626,9 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 		// the registry retired (an `edit.mode` change builds a new one) alive with it.
 		const sessions = this.#sessions;
 		session.registerDisposeCallback?.(() => {
-			for (const open of sessions.values()) open.native.close();
+			each(sessions.values(), open => {
+				open.native.close();
+			});
 			sessions.clear();
 		});
 	}
@@ -673,11 +708,11 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 	readonly formatApprovalDetails = (args: unknown): string[] => {
 		const { paths, fileOps } = this.#inspect(args);
 		const lines = paths.map(target => `File: ${truncateForPrompt(target)}`);
-		for (const op of fileOps) {
+		each(fileOps, op => {
 			if (op.kind === "move" && op.to !== undefined) {
 				lines.push(`Move: ${truncateForPrompt(op.path)} → ${truncateForPrompt(op.to)}`);
 			}
-		}
+		});
 		return lines.length === 0 ? ["File: (unknown)"] : lines;
 	};
 
@@ -687,10 +722,10 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 	 */
 	readonly approvalCacheTargets = (args: unknown): readonly string[] | undefined => {
 		const keys: string[] = [];
-		for (const target of this.#writtenTargets(args)) {
+		each(this.#writtenTargets(args), target => {
 			const key = approvalTargetKey(this.session.cwd, target);
 			if (key !== undefined) keys.push(key);
-		}
+		});
 		return keys.length > 0 ? keys : undefined;
 	};
 
@@ -706,7 +741,9 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 	#writtenTargets(args: unknown): string[] {
 		const { paths, fileOps } = this.#inspect(args);
 		const targets = [...paths];
-		for (const op of fileOps) if (op.kind === "move" && op.to !== undefined) targets.push(op.to);
+		each(fileOps, op => {
+			if (op.kind === "move" && op.to !== undefined) targets.push(op.to);
+		});
 		return targets;
 	}
 
@@ -761,11 +798,17 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 		open.argsJson = () => (rawInput ? JSON.stringify({ input: streamed }) : streamed);
 		this.#sessions.delete(init.toolCallId);
 		this.#sessions.set(init.toolCallId, open);
-		while (this.#sessions.size > 32) {
-			const oldestId = this.#sessions.keys().next().value;
-			if (oldestId === undefined) break;
-			this.#sessions.get(oldestId)?.native.close();
-			this.#sessions.delete(oldestId);
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(this.#sessions.size > 32)) return BREAK;
+				const oldestId = this.#sessions.keys().next().value;
+				if (oldestId === undefined) return BREAK;
+				this.#sessions.get(oldestId)?.native.close();
+				this.#sessions.delete(oldestId);
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		return {
 			push: delta => {
@@ -913,16 +956,16 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 		const record = createEditBlackboxRecorder(this.session, this.mode, params);
 		const notes: string[] = [];
 		if (details?.checkoutNotice) notes.push(details.checkoutNotice);
-		for (const file of details?.perFileResults ?? []) {
+		each(details?.perFileResults ?? [], file => {
 			if (file.checkoutNotice) {
 				const label = file.sourcePath
 					? `${path.relative(this.session.cwd, file.sourcePath)} → ${path.relative(this.session.cwd, file.path)}`
 					: path.relative(this.session.cwd, file.path);
 				notes.push(`${file.checkoutNotice} — ${label}`);
 			}
-		}
-		for (const file of outcome.files) {
-			if (!file.parseRegressed || file.oldText === undefined || file.newText === undefined) continue;
+		});
+		await eachAsync(outcome.files, async file => {
+			if (!file.parseRegressed || file.oldText === undefined || file.newText === undefined) return;
 			const snapshot: AppliedEditSnapshot = {
 				path: file.moveTo ?? file.path,
 				prev: file.oldText,
@@ -968,7 +1011,7 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 					`Warning: ${display} no longer parses after this edit. The change was applied; re-read the edited region and fix the syntax, or revert if unintended.`,
 				);
 			}
-		}
+		});
 		if (notes.length > 0) result.content.push({ type: "text", text: notes.join("\n\n") });
 		return result;
 	}
@@ -1049,12 +1092,12 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 			// A move or deletion has already removed the source; its parent may be a symlink.
 			!sandboxRoots.some(root => pathIsWithin(root, file, { throughMissing: true }));
 		const edited: string[] = [];
-		for (const file of files) {
+		each(files, file => {
 			// An update without a diff changed nothing: its operations were all rejected or no-ops.
-			if (!file.diff && !file.moveTo && file.op === "update") continue;
+			if (!file.diff && !file.moveTo && file.op === "update") return;
 			if (listed(file.path)) edited.push(file.displayPath);
 			if (file.moveTo && listed(file.moveTo)) edited.push(formatPathRelativeToCwd(file.moveTo, this.session.cwd));
-		}
+		});
 		return edited;
 	}
 
@@ -1062,7 +1105,9 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 		const router = InternalUrlRouter.instance();
 		const specs = router.specs();
 		const urlAliasSchemes: string[] = [];
-		for (const [scheme, spec] of specs) if (spec.singleSlashAlias) urlAliasSchemes.push(scheme);
+		each(specs, ([scheme, spec]) => {
+			if (spec.singleSlashAlias) urlAliasSchemes.push(scheme);
+		});
 		return {
 			cwd: this.session.cwd,
 			mode: this.mode,
@@ -1166,13 +1211,26 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 	#remoteOperation(url: string, call: EditCall): "create" | "delete" | "move" | undefined {
 		const { inspection, args } = this.#callArgs(call);
 		const names = (authored: string) => namesUrl(authored, url);
-		for (const op of inspection.fileOps) {
-			if (op.kind === "delete" && names(op.path)) return "delete";
-			if (op.kind === "move" && (names(op.path) || (op.to !== undefined && names(op.to)))) return "move";
+		{
+			const walked = first(
+				inspection.fileOps,
+				(op): Returned<"create" | "delete" | "move" | undefined> | undefined => {
+					if (op.kind === "delete" && names(op.path)) return returning("delete");
+					if (op.kind === "move" && (names(op.path) || (op.to !== undefined && names(op.to))))
+						return returning("move");
+				},
+			);
+			if (walked) return walked.value;
 		}
 		if (typeof args?.input === "string") {
-			for (const header of patchFileHeaders(args.input, this.mode)) {
-				if (header.kind === "Add" && names(header.path)) return "create";
+			{
+				const walked1 = first(
+					patchFileHeaders(args.input, this.mode),
+					(header): Returned<"create" | "delete" | "move" | undefined> | undefined => {
+						if (header.kind === "Add" && names(header.path)) return returning("create");
+					},
+				);
+				if (walked1) return walked1.value;
 			}
 		}
 		if (
@@ -1212,25 +1270,30 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 			return { ...batch, files: this.#markDeferred(batch.files, call) };
 		}
 		// Every pass that fails again has deferred one more URL; one that defers nothing new ends.
-		for (;;) {
-			const deferred = new Set(call.deferred);
-			const drop = (path: string) => [...deferred].some(url => namesUrl(path, url));
-			const placeholders = [
-				...new Set(
-					patchFileHeaders(input, this.mode)
-						.filter(header => drop(header.path))
-						.map(header => header.path),
-				),
-			].map(deferredPlaceholder);
-			const stripped = stripPatchSections(input, drop);
-			if (patchFileHeaders(stripped, this.mode).length === 0) return { ...batch, files: placeholders };
-			const files = await this.#previewOnce(stripped, call);
-			// The pass failed or never reported: keep the engine's batch, deferrals as placeholders.
-			if (files === undefined) return { ...batch, files: this.#markDeferred(batch.files, call) };
-			const failed = files.length === 1 && !files[0]?.diff && this.#isDeferral(files[0]?.error, call);
-			if (!failed || call.deferred.size === deferred.size) {
-				return { ...batch, files: [...this.#markDeferred(files, call), ...placeholders] };
-			}
+		{
+			return (
+				await unfoldAsync(async (): Promise<Returned<SettledPreviewBatch> | undefined> => {
+					const deferred = new Set(call.deferred);
+					const drop = (path: string) => [...deferred].some(url => namesUrl(path, url));
+					const placeholders = [
+						...new Set(
+							patchFileHeaders(input, this.mode)
+								.filter(header => drop(header.path))
+								.map(header => header.path),
+						),
+					].map(deferredPlaceholder);
+					const stripped = stripPatchSections(input, drop);
+					if (patchFileHeaders(stripped, this.mode).length === 0)
+						return returning({ ...batch, files: placeholders });
+					const files = await this.#previewOnce(stripped, call);
+					// The pass failed or never reported: keep the engine's batch, deferrals as placeholders.
+					if (files === undefined) return returning({ ...batch, files: this.#markDeferred(batch.files, call) });
+					const failed = files.length === 1 && !files[0]?.diff && this.#isDeferral(files[0]?.error, call);
+					if (!failed || call.deferred.size === deferred.size) {
+						return returning({ ...batch, files: [...this.#markDeferred(files, call), ...placeholders] });
+					}
+				})
+			).value;
 		}
 	}
 

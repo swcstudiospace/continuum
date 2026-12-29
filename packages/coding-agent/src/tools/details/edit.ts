@@ -10,6 +10,7 @@ import {
 	HL_MOVE_KEYWORD,
 	HL_REM_KEYWORD,
 } from "../hashline-format";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Edit payload syntax selected by the caller. */
 export type EditMode = "replace" | "patch" | "hashline" | "apply_patch" | "sloppy";
@@ -103,10 +104,10 @@ export interface EditToolDetails extends Pick<ToolFileTargets, "editedPaths"> {
 export function diffStats(diff: string): { added: number; removed: number } {
 	let added = 0;
 	let removed = 0;
-	for (const line of diff ? diff.split("\n") : []) {
+	each(diff ? diff.split("\n") : [], line => {
 		if (line.startsWith("+")) added++;
 		else if (line.startsWith("-")) removed++;
-	}
+	});
 	return { added, removed };
 }
 
@@ -186,15 +187,15 @@ function getHashlineInputSections(input: string): HashlineInputEntry[] {
 	const stripped = input.startsWith("\uFEFF") ? input.slice(1) : input;
 	const entries: HashlineInputEntry[] = [];
 	let current: HashlineInputEntry | undefined;
-	for (const rawLine of stripped.split("\n")) {
+	each(stripped.split("\n"), rawLine => {
 		const line = rawLine.replace(/\r$/, "");
 		const headerPath = parseHashlineInputPreviewHeader(line);
 		if (headerPath) {
 			current = { path: headerPath };
 			entries.push(current);
-			continue;
+			return;
 		}
-		if (!current) continue;
+		if (!current) return;
 		const trimmed = line.trim();
 		if (trimmed === HL_REM_KEYWORD) {
 			current.op = "delete";
@@ -203,7 +204,7 @@ function getHashlineInputSections(input: string): HashlineInputEntry[] {
 		} else if (HL_LINE_OP_HEADER.test(trimmed)) {
 			current.hasLineEdits = true;
 		}
-	}
+	});
 	return entries;
 }
 
@@ -220,10 +221,10 @@ export function getEditInputPaths(input: string, resolvedMode?: EditMode): reado
 		const entries =
 			mode && mode !== "hashline" ? displayInputFileEntries(mode, input) : getHashlineInputSections(input);
 		const paths: string[] = [];
-		for (const entry of entries) {
+		each(entries, entry => {
 			if (entry.path) paths.push(entry.path);
 			if (entry.rename && entry.rename !== entry.path) paths.push(entry.rename);
-		}
+		});
 		return paths;
 	} catch {
 		return [];
@@ -237,8 +238,10 @@ export function displayInputFileEntries(mode: EditMode, input: string): Inspecte
 	}
 	const inspection = editInspect(mode, JSON.stringify({ input }));
 	const entries = new Map<string, InspectedInputEntry>();
-	for (const path of inspection.paths) entries.set(path, { path });
-	for (const intent of inspection.fileOps) {
+	each(inspection.paths, path => {
+		entries.set(path, { path });
+	});
+	each(inspection.fileOps, intent => {
 		const entry = entries.get(intent.path) ?? { path: intent.path };
 		if (intent.kind === "delete") {
 			entry.op = "delete";
@@ -247,6 +250,6 @@ export function displayInputFileEntries(mode: EditMode, input: string): Inspecte
 			entry.rename = intent.to;
 		}
 		entries.set(intent.path, entry);
-	}
+	});
 	return [...entries.values()];
 }

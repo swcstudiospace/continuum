@@ -10,6 +10,8 @@
  */
 
 /** What one shell process runs. */
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface ShellProcessSpec {
 	command: string;
 	/**
@@ -34,18 +36,29 @@ export function shellProcessArgs(spec: ShellProcessSpec): string[] {
 /** The spec `args` (as {@link shellProcessArgs} wrote them) describe, or undefined when they are malformed. */
 export function parseShellProcessArgs(args: readonly string[]): ShellProcessSpec | undefined {
 	const spec: ShellProcessSpec = { command: "" };
-	for (let at = 0; at < args.length; at++) {
-		const arg = args[at];
-		if (arg === "--") {
-			if (at !== args.length - 2) return undefined;
-			spec.command = args[at + 1];
-			return spec;
+	{
+		let at = 0;
+		const spin = (budget: number): Returned<ShellProcessSpec | undefined> | Break | undefined => {
+			if (!(at < args.length)) return BREAK;
+			const arg = args[at];
+			if (arg === "--") {
+				if (at !== args.length - 2) return returning(undefined);
+				spec.command = args[at + 1];
+				return returning(spec);
+			}
+			if (at + 1 >= args.length) return returning(undefined);
+			const value = args[++at];
+			if (arg === "--source") spec.source = value;
+			else if (arg === "--cwd") spec.cwd = value;
+			else return returning(undefined);
+
+			at++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (at + 1 >= args.length) return undefined;
-		const value = args[++at];
-		if (arg === "--source") spec.source = value;
-		else if (arg === "--cwd") spec.cwd = value;
-		else return undefined;
 	}
 	return undefined;
 }

@@ -18,6 +18,7 @@ import type { ToolSession } from "../sdk";
 import type { SessionEntry } from "../session/session-entries";
 
 import { normalizePathLikeInput, resolveToCwd } from "./path-utils";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Whether an unknown value is a persisted todo phase. */
 export function isTodoPhase(value: unknown): value is TodoPhase {
@@ -79,9 +80,12 @@ type TodoOpEntryValue = TodoParams;
 // =============================================================================
 
 function findTaskByContent(phases: TodoPhase[], content: string): { task: TodoItem; phase: TodoPhase } | undefined {
-	for (const phase of phases) {
-		const task = phase.tasks.find(t => t.content === content);
-		if (task) return { task, phase };
+	{
+		const walked = first(phases, (phase): Returned<{ task: TodoItem; phase: TodoPhase } | undefined> | undefined => {
+			const task = phase.tasks.find(t => t.content === content);
+			if (task) return returning({ task, phase });
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -104,22 +108,22 @@ function todoTransitionKey(phase: string, content: string): string {
 
 function getCompletionTransitions(previous: TodoPhase[], updated: TodoPhase[]): TodoCompletionTransition[] {
 	const previousStatuses = new Map<string, TodoStatus>();
-	for (const phase of previous) {
-		for (const task of phase.tasks) {
+	each(previous, phase => {
+		each(phase.tasks, task => {
 			previousStatuses.set(todoTransitionKey(phase.name, task.content), task.status);
-		}
-	}
+		});
+	});
 
 	const transitions: TodoCompletionTransition[] = [];
-	for (const phase of updated) {
-		for (const task of phase.tasks) {
-			if (task.status !== "completed") continue;
+	each(updated, phase => {
+		each(phase.tasks, task => {
+			if (task.status !== "completed") return;
 			const previousStatus = previousStatuses.get(todoTransitionKey(phase.name, task.content));
 			if (previousStatus && previousStatus !== "completed") {
 				transitions.push({ phase: phase.name, content: task.content });
 			}
-		}
-	}
+		});
+	});
 	return transitions;
 }
 
@@ -129,9 +133,9 @@ function normalizeInProgressTask(phases: TodoPhase[]): void {
 
 	const inProgressTasks = orderedTasks.filter(task => task.status === "in_progress");
 	if (inProgressTasks.length > 1) {
-		for (const task of inProgressTasks.slice(1)) {
+		each(inProgressTasks.slice(1), task => {
 			task.status = "pending";
-		}
+		});
 	}
 
 	if (inProgressTasks.length > 0) return;
@@ -143,11 +147,17 @@ function normalizeInProgressTask(phases: TodoPhase[]): void {
 /** Return the active todo task, preferring an in-progress item over the first pending item. */
 export function nextActionableTask(phases: readonly TodoPhase[]): TodoItem | undefined {
 	let firstPending: TodoItem | undefined;
-	for (const phase of phases) {
-		for (const task of phase.tasks) {
-			if (task.status === "in_progress") return task;
-			if (!firstPending && task.status === "pending") firstPending = task;
-		}
+	{
+		const walked2 = first(phases, (phase): Returned<TodoItem | undefined> | undefined => {
+			{
+				const walked1 = first(phase.tasks, (task): Returned<TodoItem | undefined> | undefined => {
+					if (task.status === "in_progress") return returning(task);
+					if (!firstPending && task.status === "pending") firstPending = task;
+				});
+				if (walked1) return walked1;
+			}
+		});
+		if (walked2) return walked2.value;
 	}
 	return firstPending;
 }
@@ -209,13 +219,24 @@ function canonicalTodoPhases(entry: SessionEntry): TodoPhase[] | undefined {
 export function getLatestTodoSnapshotIdentity(entries: SessionEntry[]): TodoSnapshotIdentity | undefined {
 	let latest: TodoPhase[] | undefined;
 	let sourceEntryId: string | undefined;
-	for (let i = entries.length - 1; i >= 0; i--) {
-		const phases = canonicalTodoPhases(entries[i]);
-		if (phases) {
-			latest = phases;
-			sourceEntryId = entries[i].id;
-			break;
-		}
+	{
+		let cursor = entries.length - 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const phases = canonicalTodoPhases(entries[i]);
+			if (phases) {
+				latest = phases;
+				sourceEntryId = entries[i].id;
+				return BREAK;
+			}
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (!latest || !sourceEntryId) return undefined;
 	return { sourceEntryId, fingerprint: todoPhasesFingerprint(latest) };
@@ -228,16 +249,36 @@ export function getTodoHudVisibility(
 ): TodoHudVisibility | undefined {
 	const snapshot = getLatestTodoSnapshotIdentity(entries);
 	if (!snapshot || snapshot.fingerprint !== todoPhasesFingerprint(phases)) return undefined;
-	for (let i = entries.length - 1; i >= 0; i--) {
-		const entry = entries[i];
-		if (entry.type !== "custom" || entry.customType !== TODO_HUD_STATE_CUSTOM_TYPE) continue;
-		const data = entry.data as Partial<TodoHudStateEntryData> | undefined;
-		if (
-			data?.sourceEntryId === snapshot.sourceEntryId &&
-			data.fingerprint === snapshot.fingerprint &&
-			(data.visibility === "dismissed" || data.visibility === "revealed")
-		) {
-			return data.visibility;
+	{
+		let cursor2 = entries.length - 1;
+		const spin2 = (i: number, budget2: number): Returned<TodoHudVisibility | undefined> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const entry = entries[i];
+			if (entry.type !== "custom" || entry.customType !== TODO_HUD_STATE_CUSTOM_TYPE) {
+				if (budget2 === 0) {
+					cursor2 = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget2 - 1);
+			}
+			const data = entry.data as Partial<TodoHudStateEntryData> | undefined;
+			if (
+				data?.sourceEntryId === snapshot.sourceEntryId &&
+				data.fingerprint === snapshot.fingerprint &&
+				(data.visibility === "dismissed" || data.visibility === "revealed")
+			) {
+				return returning(data.visibility);
+			}
+
+			if (budget2 === 0) {
+				cursor2 = i - 1;
+				return;
+			}
+			return spin2(i - 1, budget2 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin2(cursor2, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
 	}
 	return undefined;
@@ -255,9 +296,23 @@ export function createTodoHudStateData(
 }
 
 export function getLatestTodoPhasesFromEntries(entries: SessionEntry[]): TodoPhase[] {
-	for (let i = entries.length - 1; i >= 0; i--) {
-		const phases = canonicalTodoPhases(entries[i]);
-		if (phases) return clonePhases(phases);
+	{
+		let cursor3 = entries.length - 1;
+		const spin3 = (i: number, budget3: number): Returned<TodoPhase[]> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const phases = canonicalTodoPhases(entries[i]);
+			if (phases) return returning(clonePhases(phases));
+
+			if (budget3 === 0) {
+				cursor3 = i - 1;
+				return;
+			}
+			return spin3(i - 1, budget3 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin3(cursor3, 64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+		}
 	}
 	return [];
 }
@@ -273,12 +328,12 @@ const NOT_FOUND_LABEL_LIMIT = 5;
 function taskNotFoundHint(phases: TodoPhase[], missing: readonly string[]): string {
 	let total = 0;
 	const open: string[] = [];
-	for (const phase of phases) {
-		for (const task of phase.tasks) {
+	each(phases, phase => {
+		each(phase.tasks, task => {
 			total++;
 			if (task.status === "pending" || task.status === "in_progress") open.push(task.content);
-		}
-	}
+		});
+	});
 	if (total === 0) return "The todo list is empty — was it replaced or not yet created?";
 	const byIndexOrId = missing.some(content => /^(?:task-)?\d+$/.test(content));
 	const lead = byIndexOrId
@@ -313,7 +368,7 @@ function resolveTasksOrError(
 	}
 	const hits: { task: TodoItem; phase: TodoPhase }[] = [];
 	const missing: string[] = [];
-	for (const content of contents) {
+	each(contents, content => {
 		const hit = findTaskByContent(phases, content);
 		if (hit) {
 			hits.push(hit);
@@ -321,7 +376,7 @@ function resolveTasksOrError(
 			missing.push(content);
 			errors.push(`Task "${content}" not found`);
 		}
-	}
+	});
 	if (missing.length > 0) errors.push(taskNotFoundHint(phases, missing));
 	return hits;
 }
@@ -373,12 +428,12 @@ function isEncodedContainer(content: string): boolean {
 /** Reject task entries that are not plain text, naming the op's accepted shape; returns whether any were found. */
 function rejectNonTextTasks(items: readonly string[], shapeHint: string, errors: string[]): boolean {
 	let rejected = false;
-	for (const content of items) {
-		if (!isEncodedContainer(content)) continue;
+	each(items, content => {
+		if (!isEncodedContainer(content)) return;
 		const preview = content.length > 80 ? `${content.slice(0, 80)}…` : content;
 		errors.push(`Task entries must be plain strings, got ${preview}; ${shapeHint}`);
 		rejected = true;
-	}
+	});
 	return rejected;
 }
 
@@ -410,23 +465,23 @@ function initPhases(entry: TodoOpEntryValue, errors: string[]): TodoPhase[] {
 	const phases: TodoPhase[] = [];
 	const seenPhases = new Set<string>();
 	const seenTasks = new Set<string>();
-	for (const listEntry of list) {
-		if (rejectNonTextTasks(listEntry.items, INIT_SHAPE_HINT, errors)) continue;
+	each(list, listEntry => {
+		if (rejectNonTextTasks(listEntry.items, INIT_SHAPE_HINT, errors)) return;
 		const name = listEntry.phase || DEFAULT_INIT_PHASE;
 		if (seenPhases.has(name)) {
 			errors.push(`Duplicate phase "${name}" in init list`);
 		}
 		seenPhases.add(name);
 		const tasks: TodoItem[] = [];
-		for (const content of listEntry.items) {
+		each(listEntry.items, content => {
 			if (seenTasks.has(content)) {
 				errors.push(`Duplicate task "${content}" in init list`);
 			}
 			seenTasks.add(content);
 			tasks.push({ content, status: "pending" });
-		}
+		});
 		phases.push({ name, tasks });
-	}
+	});
 	return phases;
 }
 
@@ -441,13 +496,13 @@ function appendItems(phases: TodoPhase[], entry: TodoOpEntryValue, errors: strin
 	// duplicate and leaves nothing half-applied.
 	const seen = new Set<string>();
 	let hasDuplicate = false;
-	for (const content of entry.items) {
+	each(entry.items, content => {
 		if (seen.has(content) || findTaskByContent(phases, content)) {
 			errors.push(`Task "${content}" already exists`);
 			hasDuplicate = true;
 		}
 		seen.add(content);
-	}
+	});
 	if (hasDuplicate) return phases;
 
 	// A blank `phase` is how schema-filling models spell "omitted"; both pick the default phase.
@@ -463,18 +518,18 @@ function appendItems(phases: TodoPhase[], entry: TodoOpEntryValue, errors: strin
 		phases.push(phase);
 	}
 
-	for (const content of entry.items) {
+	each(entry.items, content => {
 		phase.tasks.push({ content, status: "pending" });
-	}
+	});
 	return phases;
 }
 
 function removeTasks(phases: TodoPhase[], entry: TodoOpEntryValue, errors: string[]): TodoPhase[] {
 	const contents = namedTaskContents(phases, entry);
 	if (contents.length > 0) {
-		for (const hit of resolveTasksOrError(phases, contents, errors)) {
+		each(resolveTasksOrError(phases, contents, errors), hit => {
 			hit.phase.tasks = hit.phase.tasks.filter(candidate => candidate !== hit.task);
-		}
+		});
 		return phases;
 	}
 	if (entry.phase) {
@@ -499,26 +554,26 @@ function applyEntry(phases: TodoPhase[], entry: TodoOpEntryValue, errors: string
 			}
 			const hit = resolveTaskOrError(phases, contents[0], errors);
 			if (!hit) return phases;
-			for (const phase of phases) {
-				for (const candidate of phase.tasks) {
+			each(phases, phase => {
+				each(phase.tasks, candidate => {
 					if (candidate.status === "in_progress" && candidate !== hit.task) {
 						candidate.status = "pending";
 					}
-				}
-			}
+				});
+			});
 			hit.task.status = "in_progress";
 			return phases;
 		}
 		case "done": {
-			for (const task of getTaskTargets(phases, entry, errors)) {
+			each(getTaskTargets(phases, entry, errors), task => {
 				task.status = "completed";
-			}
+			});
 			return phases;
 		}
 		case "drop": {
-			for (const task of getTaskTargets(phases, entry, errors)) {
+			each(getTaskTargets(phases, entry, errors), task => {
 				task.status = "abandoned";
-			}
+			});
 			return phases;
 		}
 		case "rm":
@@ -557,19 +612,30 @@ const MAX_ENCODED_OP_DEPTH = 3;
  */
 function unwrapEncodedOp(raw: unknown): unknown {
 	let args = raw;
-	for (let depth = 0; depth < MAX_ENCODED_OP_DEPTH; depth++) {
-		if (!isRecord(args) || typeof args.op !== "string") break;
-		const trimmed = args.op.trim();
-		if (!trimmed.startsWith("{")) break;
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(trimmed);
-		} catch {
-			break;
-		}
-		if (!isRecord(parsed)) break;
-		const { op: _encoded, ...outer } = args;
-		args = { ...outer, ...parsed };
+	{
+		let cursor4 = 0;
+		const spin4 = (depth: number, budget4: number): Break | undefined => {
+			if (!(depth < MAX_ENCODED_OP_DEPTH)) return BREAK;
+			if (!isRecord(args) || typeof args.op !== "string") return BREAK;
+			const trimmed = args.op.trim();
+			if (!trimmed.startsWith("{")) return BREAK;
+			let parsed: unknown;
+			try {
+				parsed = JSON.parse(trimmed);
+			} catch {
+				return BREAK;
+			}
+			if (!isRecord(parsed)) return BREAK;
+			const { op: _encoded, ...outer } = args;
+			args = { ...outer, ...parsed };
+
+			if (budget4 === 0) {
+				cursor4 = depth + 1;
+				return;
+			}
+			return spin4(depth + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 	return args;
 }
@@ -622,9 +688,9 @@ export function applyOpsToPhases(
 ): { phases: TodoPhase[]; errors: string[] } {
 	const errors: string[] = [];
 	let next = clonePhases(currentPhases);
-	for (const op of ops) {
+	each(ops, op => {
 		next = applyEntry(next, op, errors);
-	}
+	});
 	normalizeInProgressTask(next);
 	return { phases: next, errors };
 }
@@ -651,18 +717,29 @@ export function resolveTodoMarkdownPath(input: string, cwd: string): string {
 export function phasesToMarkdown(phases: TodoPhase[]): string {
 	if (phases.length === 0) return "# Todos\n";
 	const out: string[] = [];
-	for (let i = 0; i < phases.length; i++) {
-		if (i > 0) out.push("");
-		out.push(`# ${phases[i].name}`);
-		for (const task of phases[i].tasks) {
-			const [firstLine, ...continuations] = task.content.split("\n");
-			out.push(`- [${STATUS_TO_MARKER[task.status]}] ${firstLine}`);
-			for (const line of continuations) {
-				// Escape heading/list prefixes and mark blank lines that belong to the task.
-				const escaped = line.replace(/^(\s*)(?=[#*+\\-]|$)/, "$1\\");
-				out.push(`${TODO_CONTINUATION_INDENT}${escaped}`);
+	{
+		let cursor5 = 0;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < phases.length)) return BREAK;
+			if (i > 0) out.push("");
+			out.push(`# ${phases[i].name}`);
+			each(phases[i].tasks, task => {
+				const [firstLine, ...continuations] = task.content.split("\n");
+				out.push(`- [${STATUS_TO_MARKER[task.status]}] ${firstLine}`);
+				each(continuations, line => {
+					// Escape heading/list prefixes and mark blank lines that belong to the task.
+					const escaped = line.replace(/^(\s*)(?=[#*+\\-]|$)/, "$1\\");
+					out.push(`${TODO_CONTINUATION_INDENT}${escaped}`);
+				});
+			});
+
+			if (budget5 === 0) {
+				cursor5 = i + 1;
+				return;
 			}
-		}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor5, 64));
 	}
 	return `${out.join("\n")}\n`;
 }
@@ -689,51 +766,81 @@ export function markdownToPhases(md: string): { phases: TodoPhase[]; errors: str
 	let currentPhase: TodoPhase | undefined;
 
 	const lines = md.split(/\r?\n/);
-	for (let lineNum = 0; lineNum < lines.length; lineNum++) {
-		const raw = lines[lineNum];
+	{
+		let lineNum = 0;
+		const spin7 = (budget6: number): Break | undefined => {
+			if (!(lineNum < lines.length)) return BREAK;
+			const raw = lines[lineNum];
 
-		const trimmed = raw.trim();
-		if (!trimmed) continue;
+			const trimmed = raw.trim();
+			if (!trimmed) {
+				lineNum++;
+				return budget6 === 0 ? undefined : spin7(budget6 - 1);
+			}
 
-		const headingMatch = TODO_HEADING_PATTERN.exec(trimmed);
-		if (headingMatch) {
-			currentPhase = { name: headingMatch[1].trim(), tasks: [] };
-			phases.push(currentPhase);
-			continue;
-		}
+			const headingMatch = TODO_HEADING_PATTERN.exec(trimmed);
+			if (headingMatch) {
+				currentPhase = { name: headingMatch[1].trim(), tasks: [] };
+				phases.push(currentPhase);
+				{
+					lineNum++;
+					return budget6 === 0 ? undefined : spin7(budget6 - 1);
+				}
+			}
 
-		const taskMatch = TODO_CHECKBOX_PATTERN.exec(raw.trimStart());
-		const taskLine = lineNum + 1;
-		if (!taskMatch) {
-			errors.push(`Line ${taskLine}: unrecognized syntax "${trimmed}"`);
-			continue;
-		}
+			const taskMatch = TODO_CHECKBOX_PATTERN.exec(raw.trimStart());
+			const taskLine = lineNum + 1;
+			if (!taskMatch) {
+				errors.push(`Line ${taskLine}: unrecognized syntax "${trimmed}"`);
+				{
+					lineNum++;
+					return budget6 === 0 ? undefined : spin7(budget6 - 1);
+				}
+			}
 
-		const contentLines = [taskMatch[2] ?? ""];
-		while (lines[lineNum + 1]?.startsWith(TODO_CONTINUATION_INDENT)) {
-			const line = lines[lineNum + 1].slice(TODO_CONTINUATION_INDENT.length);
-			// Preserve blank separators and indented headings and checkboxes.
-			const trimmedLine = line.trim();
-			if (!trimmedLine || TODO_HEADING_PATTERN.test(trimmedLine) || TODO_CHECKBOX_PATTERN.test(trimmedLine)) break;
-			contentLines.push(line.replace(/^(\s*)\\(?=[#*+\\-]|$)/, "$1"));
+			const contentLines = [taskMatch[2] ?? ""];
+			{
+				const spin6 = (budget7: number): Break | undefined => {
+					if (!lines[lineNum + 1]?.startsWith(TODO_CONTINUATION_INDENT)) return BREAK;
+					const line = lines[lineNum + 1].slice(TODO_CONTINUATION_INDENT.length);
+					// Preserve blank separators and indented headings and checkboxes.
+					const trimmedLine = line.trim();
+					if (!trimmedLine || TODO_HEADING_PATTERN.test(trimmedLine) || TODO_CHECKBOX_PATTERN.test(trimmedLine))
+						return BREAK;
+					contentLines.push(line.replace(/^(\s*)\\(?=[#*+\\-]|$)/, "$1"));
+					lineNum++;
+
+					return budget7 === 0 ? undefined : spin6(budget7 - 1);
+				};
+				unfold(() => spin6(64));
+			}
+			const content = contentLines.length === 1 ? contentLines[0].trim() : contentLines.join("\n");
+			if (!content) {
+				errors.push(`Line ${taskLine}: unrecognized syntax "${trimmed}"`);
+				{
+					lineNum++;
+					return budget6 === 0 ? undefined : spin7(budget6 - 1);
+				}
+			}
+			if (!currentPhase) {
+				currentPhase = { name: "Todos", tasks: [] };
+				phases.push(currentPhase);
+			}
+			const marker = taskMatch[1];
+			const status = MARKER_TO_STATUS[marker];
+			if (!status) {
+				errors.push(`Line ${taskLine}: unknown status marker "[${marker}]" (use [ ], [x], [/], [-])`);
+				{
+					lineNum++;
+					return budget6 === 0 ? undefined : spin7(budget6 - 1);
+				}
+			}
+			currentPhase.tasks.push({ content, status });
+
 			lineNum++;
-		}
-		const content = contentLines.length === 1 ? contentLines[0].trim() : contentLines.join("\n");
-		if (!content) {
-			errors.push(`Line ${taskLine}: unrecognized syntax "${trimmed}"`);
-			continue;
-		}
-		if (!currentPhase) {
-			currentPhase = { name: "Todos", tasks: [] };
-			phases.push(currentPhase);
-		}
-		const marker = taskMatch[1];
-		const status = MARKER_TO_STATUS[marker];
-		if (!status) {
-			errors.push(`Line ${taskLine}: unknown status marker "[${marker}]" (use [ ], [x], [/], [-])`);
-			continue;
-		}
-		currentPhase.tasks.push({ content, status });
+			return budget6 === 0 ? undefined : spin7(budget6 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 
 	normalizeInProgressTask(phases);
@@ -772,9 +879,9 @@ export function formatTodoSummary(phases: TodoPhase[], errors: string[], readOnl
 		lines.push("Remaining items: none.");
 	} else {
 		lines.push(`Remaining items (${remainingTasks.length}):`);
-		for (const task of remainingTasks) {
+		each(remainingTasks, task => {
 			lines.push(`  - ${task.content} [${task.status}] (${task.phase})`);
-		}
+		});
 	}
 	// Closed = completed + abandoned, mirroring the per-phase `done` count.
 	const closedAll = tasks.filter(task => task.status === "completed" || task.status === "abandoned").length;
@@ -794,14 +901,14 @@ export function formatTodoSummary(phases: TodoPhase[], errors: string[], readOnl
 				: "."
 		}`,
 	);
-	for (const phase of phases) {
+	each(phases, phase => {
 		lines.push(`  ${phase.name}:`);
-		for (const task of phase.tasks) {
+		each(phase.tasks, task => {
 			const checkbox = task.status === "completed" ? "[X]" : "[ ]";
 			const tag = task.status === "in_progress" ? " (in progress)" : task.status === "abandoned" ? " (dropped)" : "";
 			lines.push(`    - ${checkbox} ${task.content}${tag}`);
-		}
-	}
+		});
+	});
 	return lines.join("\n");
 }
 

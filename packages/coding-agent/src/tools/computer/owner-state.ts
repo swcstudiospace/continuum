@@ -1,4 +1,5 @@
 import type { ComputerController } from "./supervisor";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const ownedSupervisors = new Map<string, Set<ComputerController>>();
 /** Per owner with agent turns: the turn in flight, or between turns the one that ended last, counted from 1. */
@@ -46,7 +47,9 @@ export function endComputerTurnForOwner(ownerId: string | undefined): void {
 	const state = ownerId ? ownerTurns.get(ownerId) : undefined;
 	if (!ownerId || !state?.inFlight) return;
 	state.inFlight = false;
-	for (const controller of ownedSupervisors.get(ownerId) ?? []) controller.releaseDisplay?.(state.turn);
+	each(ownedSupervisors.get(ownerId) ?? [], controller => {
+		controller.releaseDisplay?.(state.turn);
+	});
 }
 
 /**
@@ -59,7 +62,9 @@ export function resumeComputerTurnForOwner(ownerId: string | undefined): void {
 	const from = state.turn;
 	state.turn = from + 1;
 	state.inFlight = true;
-	for (const controller of ownedSupervisors.get(ownerId) ?? []) controller.resumeDisplay?.(from, state.turn);
+	each(ownedSupervisors.get(ownerId) ?? [], controller => {
+		controller.resumeDisplay?.(from, state.turn);
+	});
 }
 
 /**
@@ -74,7 +79,9 @@ export function computerTurnInFlight(ownerId: string | undefined): number | unde
 /** The user's next message lifts the refusal their Escape set on an agent session's computer use. */
 export function resumeComputerUseForOwner(ownerId: string | undefined): void {
 	if (!ownerId) return;
-	for (const controller of ownedSupervisors.get(ownerId) ?? []) controller.resumeAfterEscape?.();
+	each(ownedSupervisors.get(ownerId) ?? [], controller => {
+		controller.resumeAfterEscape?.();
+	});
 }
 
 /** Closes every computer session owned by an agent session. */

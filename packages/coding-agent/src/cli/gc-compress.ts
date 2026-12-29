@@ -15,6 +15,8 @@ import { COMPRESS_SCRATCH_PREFIX } from "@oh-my-pi/omp-stats/parser";
 import { errorMessage, isEnoent } from "@oh-my-pi/pi-utils";
 import { FileSessionStorage } from "../session/session-storage";
 import { sha256File } from "../utils/file-hash";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { type Returned, each, eachAsync, firstAsync, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const SCRATCH_GLOB = new Bun.Glob(`**/${COMPRESS_SCRATCH_PREFIX}*`);
 /** Written into each scratch dir first, so the sweep recursively removes only dirs gc created. */
@@ -61,8 +63,14 @@ export interface CompressBatchResult {
 	errors: string[];
 }
 
-function* chunks<T>(items: T[], size: number): Generator<T[]> {
-	for (let start = 0; start < items.length; start += size) yield items.slice(start, start + size);
+function chunks<T>(items: T[], size: number): Generator<T[]> {
+	let start = 0;
+	return generate(() => {
+		if (start >= items.length) return end();
+		const chunk = items.slice(start, start + size);
+		start += size;
+		return emit(chunk);
+	});
 }
 
 /**
@@ -86,15 +94,21 @@ export async function compressMethod(
 async function isApfsVolume(dir: string): Promise<boolean> {
 	const { dev } = await fs.stat(dir);
 	const mounts = await $`/sbin/mount`.quiet().nothrow();
-	for (const line of mounts.stdout.toString().split("\n")) {
-		// "/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse)"
-		const match = /^.+? on (.+) \(([^,)]+)/.exec(line);
-		if (match?.[2] !== "apfs") continue;
-		try {
-			if ((await fs.stat(match[1])).dev === dev) return true;
-		} catch {
-			// A mount point this user cannot stat holds no sessions dir of theirs.
-		}
+	{
+		const walked = await firstAsync(
+			mounts.stdout.toString().split("\n"),
+			async (line): Promise<Returned<boolean> | undefined> => {
+				// "/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse)"
+				const match = /^.+? on (.+) \(([^,)]+)/.exec(line);
+				if (match?.[2] !== "apfs") return;
+				try {
+					if ((await fs.stat(match[1])).dev === dev) return returning(true);
+				} catch {
+					// A mount point this user cannot stat holds no sessions dir of theirs.
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -152,30 +166,30 @@ export async function compressCandidate(file: string): Promise<CompressCandidate
  */
 export async function sweepCompressScratch(roots: string[], apply: boolean, errors: string[]): Promise<number> {
 	let found = 0;
-	for (const root of roots) {
+	await eachAsync(roots, async root => {
 		const dirs: string[] = [];
 		try {
-			for await (const name of SCRATCH_GLOB.scan({ cwd: root, dot: true, onlyFiles: false })) {
+			await forAwait(SCRATCH_GLOB.scan({ cwd: root, dot: true, onlyFiles: false }), async name => {
 				dirs.push(path.join(root, name));
-			}
+			});
 		} catch (error) {
 			if (!isEnoent(error)) errors.push(`${root}: ${errorMessage(error)}`);
-			continue;
+			return;
 		}
-		for (const dir of dirs) {
+		await eachAsync(dirs, async dir => {
 			try {
-				if (!(await fs.lstat(dir)).isDirectory()) continue;
+				if (!(await fs.lstat(dir)).isDirectory()) return;
 				const owned = await fs.exists(path.join(dir, SCRATCH_OWNER_MARKER));
-				if (!owned && (await fs.readdir(dir)).length > 0) continue;
+				if (!owned && (await fs.readdir(dir)).length > 0) return;
 				found += 1;
-				if (!apply) continue;
+				if (!apply) return;
 				if (owned) await fs.rm(dir, { recursive: true, force: true });
 				else await fs.rmdir(dir);
 			} catch (error) {
 				if (!isEnoent(error)) errors.push(`${dir}: ${errorMessage(error)}`);
 			}
-		}
-	}
+		});
+	});
 	return found;
 }
 
@@ -194,12 +208,19 @@ export async function compressFilesInPlace(
 ): Promise<CompressBatchResult> {
 	const result: CompressBatchResult = { compressed: 0, allocatedAfter: 0, errors: [] };
 	if (method === "ntfs") {
-		for (const batch of chunks(candidates, COMPACT_BATCH)) await compactBatch(batch, result);
+		await eachAsync(chunks(candidates, COMPACT_BATCH), async batch => {
+			await compactBatch(batch, result);
+		});
 		return result;
 	}
-	for (const [dir, group] of Map.groupBy(candidates, candidate => path.dirname(candidate.path))) {
-		for (const batch of chunks(group, DITTO_BATCH)) await compressBatch(dir, batch, transcripts, result, profile);
-	}
+	await eachAsync(
+		Map.groupBy(candidates, candidate => path.dirname(candidate.path)),
+		async ([dir, group]) => {
+			await eachAsync(chunks(group, DITTO_BATCH), async batch => {
+				await compressBatch(dir, batch, transcripts, result, profile);
+			});
+		},
+	);
 	return result;
 }
 
@@ -232,7 +253,9 @@ function recordCompressed(result: CompressBatchResult, candidate: CompressCandid
 }
 
 async function compactBatch(batch: CompressCandidate[], result: CompressBatchResult): Promise<void> {
-	for (const candidate of batch) result.allocatedAfter += candidate.allocated;
+	each(batch, candidate => {
+		result.allocatedAfter += candidate.allocated;
+	});
 	// LZNT1 rather than `/exe` (WOF): WOF inflates the whole file on its next write, so
 	// a resumed session would lose its savings, and LZNT1 compresses in place, so a
 	// concurrent appender cannot lose data. `/i` keeps going past a failing (held open)
@@ -242,14 +265,14 @@ async function compactBatch(batch: CompressCandidate[], result: CompressBatchRes
 		const output = `${run.stdout.toString()}${run.stderr.toString()}`.trim().split("\n").slice(-3).join(" ");
 		result.errors.push(`compact exited ${run.exitCode}: ${output}`);
 	}
-	for (const candidate of batch) {
+	await eachAsync(batch, async candidate => {
 		try {
 			const allocated = (await fs.lstat(candidate.path)).blocks * 512;
 			if (allocated < candidate.allocated) recordCompressed(result, candidate, allocated);
 		} catch (error) {
 			result.errors.push(`${candidate.path}: ${errorMessage(error)}`);
 		}
-	}
+	});
 }
 
 /** Same inode, size, and mtime as at selection, and still its only link (the rename would split a new one). */
@@ -271,7 +294,9 @@ async function compressBatch(
 	profile?: string,
 ): Promise<void> {
 	// Every candidate counts at its current allocation until its compressed copy replaces it.
-	for (const candidate of batch) result.allocatedAfter += candidate.allocated;
+	each(batch, candidate => {
+		result.allocatedAfter += candidate.allocated;
+	});
 	let scratch: string | undefined;
 	try {
 		// A fresh directory: a pre-existing one with this name is never gc's to remove.
@@ -279,37 +304,39 @@ async function compressBatch(
 		await Bun.write(path.join(scratch, SCRATCH_OWNER_MARKER), "");
 		const paths = batch.map(candidate => candidate.path);
 		const digests: string[] = [];
-		for (const group of chunks(paths, HASH_CONCURRENCY)) digests.push(...(await Promise.all(group.map(sha256File))));
+		await eachAsync(chunks(paths, HASH_CONCURRENCY), async group => {
+			digests.push(...(await Promise.all(group.map(sha256File))));
+		});
 		const copy = await $`ditto --hfsCompression ${paths} ${scratch}`.quiet().nothrow();
 		if (copy.exitCode !== 0) {
 			result.errors.push(`${dir}: ditto exited ${copy.exitCode}: ${copy.stderr.toString().trim()}`);
 			return;
 		}
 		const storage = new FileSessionStorage(profile);
-		for (const [index, candidate] of batch.entries()) {
-			const copyPath = path.join(scratch, path.basename(candidate.path));
+		await eachAsync(batch.entries(), async ([index, candidate]) => {
+			const copyPath = path.join(scratch!, path.basename(candidate.path));
 			try {
 				const copied = await fs.lstat(copyPath);
 				if (copied.size !== candidate.bytes || (await sha256File(copyPath)) !== digests[index]) {
 					result.errors.push(`${candidate.path}: compressed copy does not match the original`);
-					continue;
+					return;
 				}
 				// Incompressible: APFS stored the copy uncompressed, so the original stays.
-				if (copied.blocks * 512 >= candidate.allocated) continue;
+				if (copied.blocks * 512 >= candidate.allocated) return;
 				// ditto copied the nanosecond mtime; the rename keeps it. Transcripts swap under
 				// the session publish lock, serializing against appends from any omp binary.
 				const unchanged = () => unchangedSinceSelection(candidate);
 				if (transcripts.has(candidate.path)) {
-					if (!storage.replaceSessionFileSync(candidate.path, copyPath, unchanged)) continue;
+					if (!storage.replaceSessionFileSync(candidate.path, copyPath, unchanged)) return;
 				} else {
-					if (!unchanged()) continue;
+					if (!unchanged()) return;
 					fsSync.renameSync(copyPath, candidate.path);
 				}
 				recordCompressed(result, candidate, copied.blocks * 512);
 			} catch (error) {
 				result.errors.push(`${candidate.path}: ${errorMessage(error)}`);
 			}
-		}
+		});
 	} catch (error) {
 		result.errors.push(`${dir}: ${errorMessage(error)}`);
 	} finally {

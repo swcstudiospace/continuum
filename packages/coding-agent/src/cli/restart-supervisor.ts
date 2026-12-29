@@ -1,6 +1,7 @@
 import type * as Postmortem from "@oh-my-pi/pi-utils/postmortem";
 import { unsetEnv } from "@oh-my-pi/pi-utils/unset-env";
 import { OSC_7577_TOKEN_ENV } from "../utils/program-resume-token";
+import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 // The child is started from the physical binary, but /restart must still follow
 // a launcher path that has since been repointed to a new build.
@@ -66,24 +67,28 @@ export async function superviseRestarts(cmd: string[], resumeToken: string | und
 	const env = { ...process.env };
 	if (resumeToken) env[OSC_7577_TOKEN_ENV] = resumeToken;
 	let launch: Launch = { cmd, env };
-	for (;;) {
-		let replacement: Restart | undefined;
-		const closed = Promise.withResolvers<void>();
-		const child = Bun.spawn([...launch.cmd, SUPERVISED_ARG, launcher], {
-			cwd: launch.cwd,
-			env: launch.env,
-			stdin: "inherit",
-			stdout: "inherit",
-			stderr: "inherit",
-			ipc(message: Restart) {
-				if (message?.type === "restart") replacement = message;
-			},
-			onDisconnect: () => closed.resolve(),
-		});
-		const status = await child.exited;
-		// Bun may report process exit before delivering the last IPC message.
-		await closed.promise;
-		if (status !== 0 || !replacement) return status;
-		launch = replacement;
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<number> | undefined> => {
+				let replacement: Restart | undefined;
+				const closed = Promise.withResolvers<void>();
+				const child = Bun.spawn([...launch.cmd, SUPERVISED_ARG, launcher], {
+					cwd: launch.cwd,
+					env: launch.env,
+					stdin: "inherit",
+					stdout: "inherit",
+					stderr: "inherit",
+					ipc(message: Restart) {
+						if (message?.type === "restart") replacement = message;
+					},
+					onDisconnect: () => closed.resolve(),
+				});
+				const status = await child.exited;
+				// Bun may report process exit before delivering the last IPC message.
+				await closed.promise;
+				if (status !== 0 || !replacement) return returning(status);
+				launch = replacement;
+			})
+		).value;
 	}
 }

@@ -20,6 +20,7 @@ import {
 import { AudioError, formatAudioDetails, prepareAudioContent } from "../utils/audio";
 import { audioMimeForPath, isAudioPath } from "../utils/audio-preview";
 import { createVideoPreviewImage, isVideoPath } from "../utils/video-preview";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 // Keep CLI startup responsive and avoid OOM when users pass huge files.
 // If a file exceeds these limits, we include it as a path-only <file/> block.
@@ -44,7 +45,7 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 	const images: ImageContent[] = [];
 	const audios: AudioContent[] = [];
 
-	for (const fileArg of fileArgs) {
+	await eachAsync(fileArgs, async fileArg => {
 		// Expand and resolve path (handles ~ expansion and macOS screenshot Unicode spaces)
 		const absolutePath = path.resolve(await resolveReadPath(fileArg, getProjectDir()));
 
@@ -67,7 +68,7 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 				const reason = error instanceof AudioError ? error.message : "audio attachment failed";
 				text += `<file name="${absolutePath}">(skipped: ${reason})</file>\n`;
 			}
-			continue;
+			return;
 		}
 		if (isVideoPath(absolutePath)) {
 			try {
@@ -85,7 +86,7 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 						audioMimeForPath(absolutePath),
 					);
 					text += `<file name="${absolutePath}">\n${details}\n</file>\n`;
-					continue;
+					return;
 				}
 				const sheet = await buildVideoContactSheetPng(absolutePath, meta);
 				let attachment: ImageContent = { type: "image", data: sheet.png.data, mimeType: sheet.png.mimeType };
@@ -104,7 +105,7 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 				const reason = error instanceof VideoError ? error.message : "video preview failed";
 				text += `<file name="${absolutePath}">(skipped: ${reason})</file>\n`;
 			}
-			continue;
+			return;
 		}
 		const maxBytes = mimeType ? MAX_CLI_IMAGE_BYTES : MAX_CLI_TEXT_BYTES;
 		if (stat.size > maxBytes) {
@@ -112,7 +113,7 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 				chalk.yellow(`Warning: Skipping file contents (too large: ${formatBytes(stat.size)}): ${absolutePath}`),
 			);
 			text += `<file name="${absolutePath}">(skipped: too large, ${formatBytes(stat.size)})</file>\n`;
-			continue;
+			return;
 		}
 
 		// Read file, handling not-found gracefully
@@ -127,7 +128,7 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 			throw err;
 		}
 		if (buffer.length === 0) {
-			continue;
+			return;
 		}
 
 		if (mimeType) {
@@ -187,7 +188,7 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 				process.exit(1);
 			}
 		}
-	}
+	});
 
 	return { text, images, audios };
 }

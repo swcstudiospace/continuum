@@ -1,5 +1,6 @@
 import { isReadableUrlPath, readSelectorRangeStart } from "./read";
 import type { OutputMeta } from "../output-meta-format";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Display metadata for fetch tool results. */
 export interface ReadUrlToolDetails {
@@ -40,37 +41,48 @@ function isUrlSelectorToken(token: string): boolean {
 export function tryExtractEmbeddedUrlSelector(readPath: string): { path: string; sels: string[] } | null {
 	let basePath = readPath;
 	const sels: string[] = [];
-	while (true) {
-		const lastColonIndex = basePath.lastIndexOf(":");
-		if (lastColonIndex <= 0) break;
+	{
+		const spin2 = (budget: number): Break | undefined => {
+			const lastColonIndex = basePath.lastIndexOf(":");
+			if (lastColonIndex <= 0) return BREAK;
 
-		const candidate = basePath.slice(lastColonIndex + 1);
-		const remainder = basePath.slice(0, lastColonIndex);
-		if (!isReadableUrlPath(remainder)) break;
-		if (!isUrlSelectorToken(candidate)) break;
+			const candidate = basePath.slice(lastColonIndex + 1);
+			const remainder = basePath.slice(0, lastColonIndex);
+			if (!isReadableUrlPath(remainder)) return BREAK;
+			if (!isUrlSelectorToken(candidate)) return BREAK;
 
-		try {
-			new URL(
-				remainder.startsWith("http://") || remainder.startsWith("https://") ? remainder : `https://${remainder}`,
-			);
-		} catch {
-			break;
-		}
+			try {
+				new URL(
+					remainder.startsWith("http://") || remainder.startsWith("https://") ? remainder : `https://${remainder}`,
+				);
+			} catch {
+				return BREAK;
+			}
 
-		// A comma list repeated its colon (`:5-10,:20-30`): fold the earlier chunks into one list.
-		let list = candidate;
-		let base = remainder;
-		while (list.toLowerCase() !== "raw") {
-			const colon = base.lastIndexOf(":");
-			const head = base.slice(colon + 1);
-			if (colon <= 0 || !head.endsWith(",") || !isUrlSelectorToken(`${head}${list}`)) break;
-			if (!isReadableUrlPath(base.slice(0, colon))) break;
-			list = `${head}${list}`;
-			base = base.slice(0, colon);
-		}
+			// A comma list repeated its colon (`:5-10,:20-30`): fold the earlier chunks into one list.
+			let list = candidate;
+			let base = remainder;
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(list.toLowerCase() !== "raw")) return BREAK;
+					const colon = base.lastIndexOf(":");
+					const head = base.slice(colon + 1);
+					if (colon <= 0 || !head.endsWith(",") || !isUrlSelectorToken(`${head}${list}`)) return BREAK;
+					if (!isReadableUrlPath(base.slice(0, colon))) return BREAK;
+					list = `${head}${list}`;
+					base = base.slice(0, colon);
 
-		sels.unshift(list);
-		basePath = base;
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+
+			sels.unshift(list);
+			basePath = base;
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	if (sels.length === 0) return null;
 	return { path: basePath, sels };

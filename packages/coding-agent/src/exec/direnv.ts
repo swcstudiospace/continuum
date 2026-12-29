@@ -3,6 +3,15 @@ import * as path from "node:path";
 import { Shell } from "@oh-my-pi/pi-natives";
 import { isEnoent, logger } from "@oh-my-pi/pi-utils";
 import { cfgBashDirenvLoadTimeoutMs } from "./settings";
+import {
+	type Returned,
+	each,
+	first,
+	firstAsync,
+	forInKeys,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
@@ -23,16 +32,29 @@ const TRUST_ROOT_VARS = ["HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_
 /** Walk up to the nearest `.envrc`, optionally treating `.env` as a candidate. */
 export async function findEnvrc(startDir: string, includeDotenv = false): Promise<string | null> {
 	const names = includeDotenv ? [".envrc", ".env"] : [".envrc"];
-	for (let dir = path.resolve(startDir); ; dir = path.dirname(dir)) {
-		for (const filename of names) {
-			const candidate = path.join(dir, filename);
-			try {
-				if ((await fs.stat(candidate)).isFile()) return candidate;
-			} catch (err) {
-				if (!isEnoent(err)) throw err;
-			}
-		}
-		if (dir === path.dirname(dir)) return null;
+	{
+		let dir = path.resolve(startDir);
+		return (
+			await unfoldAsync(async (): Promise<Returned<string | null> | undefined> => {
+				{
+					const walked = await firstAsync(
+						names,
+						async (filename): Promise<Returned<string | null> | undefined> => {
+							const candidate = path.join(dir, filename);
+							try {
+								if ((await fs.stat(candidate)).isFile()) return returning(candidate);
+							} catch (err) {
+								if (!isEnoent(err)) throw err;
+							}
+						},
+					);
+					if (walked) return walked;
+				}
+				if (dir === path.dirname(dir)) return returning(null);
+
+				dir = path.dirname(dir);
+			})
+		).value;
 	}
 }
 
@@ -50,13 +72,13 @@ function parseDirenvExport(jsonText: string): DirenvExportDiff {
 	const set: Record<string, string> = Object.create(null);
 	const unset: string[] = [];
 	const record = data as Record<string, unknown>;
-	for (const name in record) {
-		if (!Object.hasOwn(record, name)) continue;
+	each(forInKeys(record), name => {
+		if (!Object.hasOwn(record, name)) return;
 		const value = record[name];
 		if (typeof value === "string") set[name] = value;
 		else if (value === null) unset.push(name);
 		else throw new Error("Invalid direnv export value");
-	}
+	});
 	return { set, unset };
 }
 
@@ -109,33 +131,41 @@ async function snapshotNativeWatches(
 		if (!Array.isArray(decoded) || decoded.length === 0) return null;
 		const watches: DirenvWatch[] = [];
 		let rootPinned = false;
-		for (const watch of decoded) {
-			signal.throwIfAborted();
-			if (
-				!watch ||
-				typeof watch.path !== "string" ||
-				!path.isAbsolute(watch.path) ||
-				typeof watch.modtime !== "number" ||
-				typeof watch.exists !== "boolean"
-			)
-				return null;
-			const snapshot = await statWatch(watch.path);
-			if ((snapshot.mtimeNs !== null) !== watch.exists) return null;
-			if (snapshot.mtimeNs !== null && snapshot.mtimeNs / 1_000_000_000n !== BigInt(watch.modtime)) return null;
-			// A pinned input (the root or a require_allowed file) was approved by
-			// content, not timestamp. Bind our finer stat to those same bytes.
-			if (watch.hash !== undefined) {
-				if (typeof watch.hash !== "string" || !watch.exists) return null;
-				const bytes = await fs.readFile(watch.path, { signal });
-				if (new Bun.SHA256().update(`${watch.path}\n`).update(bytes).digest("hex") !== watch.hash) return null;
-				if (watch.path === envrc) rootPinned = true;
-			} else if (snapshot.ctimeNs !== null && snapshot.ctimeNs >= loadStartedNs) {
-				// Only a whole-second observation came from the builtin. If this
-				// input was touched during evaluation, its new high-resolution
-				// stamp can't vouch for the bytes that produced the diff.
-				return null;
-			}
-			if (watch.path !== envrc) watches.push(snapshot);
+		{
+			const walked1 = await firstAsync(
+				decoded,
+				async (watch): Promise<Returned<DirenvWatch[] | null> | undefined> => {
+					signal.throwIfAborted();
+					if (
+						!watch ||
+						typeof watch.path !== "string" ||
+						!path.isAbsolute(watch.path) ||
+						typeof watch.modtime !== "number" ||
+						typeof watch.exists !== "boolean"
+					)
+						return returning(null);
+					const snapshot = await statWatch(watch.path);
+					if ((snapshot.mtimeNs !== null) !== watch.exists) return returning(null);
+					if (snapshot.mtimeNs !== null && snapshot.mtimeNs / 1_000_000_000n !== BigInt(watch.modtime))
+						return returning(null);
+					// A pinned input (the root or a require_allowed file) was approved by
+					// content, not timestamp. Bind our finer stat to those same bytes.
+					if (watch.hash !== undefined) {
+						if (typeof watch.hash !== "string" || !watch.exists) return returning(null);
+						const bytes = await fs.readFile(watch.path, { signal });
+						if (new Bun.SHA256().update(`${watch.path}\n`).update(bytes).digest("hex") !== watch.hash)
+							return returning(null);
+						if (watch.path === envrc) rootPinned = true;
+					} else if (snapshot.ctimeNs !== null && snapshot.ctimeNs >= loadStartedNs) {
+						// Only a whole-second observation came from the builtin. If this
+						// input was touched during evaluation, its new high-resolution
+						// stamp can't vouch for the bytes that produced the diff.
+						return returning(null);
+					}
+					if (watch.path !== envrc) watches.push(snapshot);
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return rootPinned ? watches : null;
 	} catch {
@@ -144,9 +174,12 @@ async function snapshotNativeWatches(
 }
 
 async function watchesUnchanged(watches: DirenvWatch[], signal: AbortSignal): Promise<boolean> {
-	for (const watch of watches) {
-		signal.throwIfAborted();
-		if ((await statWatch(watch.path)).stamp !== watch.stamp) return false;
+	{
+		const walked2 = await firstAsync(watches, async (watch): Promise<Returned<boolean> | undefined> => {
+			signal.throwIfAborted();
+			if ((await statWatch(watch.path)).stamp !== watch.stamp) return returning(false);
+		});
+		if (walked2) return walked2.value;
 	}
 	signal.throwIfAborted();
 	return true;
@@ -154,16 +187,26 @@ async function watchesUnchanged(watches: DirenvWatch[], signal: AbortSignal): Pr
 
 function cleanEnv(): Record<string, string> {
 	const env: Record<string, string> = Object.create(null);
-	for (const name in Bun.env) {
+	each(forInKeys(Bun.env), name => {
 		const value = Bun.env[name];
 		if (value !== undefined && !STATE_VARS.includes(name)) env[name] = value;
-	}
+	});
 	return env;
 }
 
 function sameEnv(previous: Record<string, string>, current: Record<string, string>): boolean {
-	for (const name in previous) if (previous[name] !== current[name]) return false;
-	for (const name in current) if (!Object.hasOwn(previous, name)) return false;
+	{
+		const walked3 = first(forInKeys(previous), (name): Returned<boolean> | undefined => {
+			if (previous[name] !== current[name]) return returning(false);
+		});
+		if (walked3) return walked3.value;
+	}
+	{
+		const walked4 = first(forInKeys(current), (name): Returned<boolean> | undefined => {
+			if (!Object.hasOwn(previous, name)) return returning(false);
+		});
+		if (walked4) return walked4.value;
+	}
 	return true;
 }
 
@@ -183,7 +226,9 @@ async function configWatches(env: Record<string, string>): Promise<DirenvWatch[]
 		if (isEnoent(err) || (err as NodeJS.ErrnoException).code === "ENOTDIR") return [];
 		throw err;
 	});
-	for (const lib of libs) if (lib.endsWith(".sh")) watchedPaths.push(path.join(libDir, lib));
+	each(libs, lib => {
+		if (lib.endsWith(".sh")) watchedPaths.push(path.join(libDir, lib));
+	});
 	return [libWatch, ...(await Promise.all(watchedPaths.map(statWatch)))];
 }
 
@@ -198,9 +243,9 @@ async function runBuiltin(
 	// overlay. Clear absent trust roots as well as hook state so an unset
 	// DIRENV_CONFIG, for example, can't select a different approval policy.
 	const unset = [...STATE_VARS];
-	for (const name of [...TRUST_ROOT_VARS, "DIRENV_DISABLE", UTILITY_GATE]) {
+	each([...TRUST_ROOT_VARS, "DIRENV_DISABLE", UTILITY_GATE], name => {
 		if (!(name in base)) unset.push(name);
-	}
+	});
 	let output = "";
 	const result = await shell.run(
 		{
@@ -253,8 +298,11 @@ export async function loadDirenvEnv(
 		// to supply files where the embedded builtin expects the user's trust store.
 		if (!base.HOME && (!base.XDG_DATA_HOME || !base.XDG_CACHE_HOME || !(base.XDG_CONFIG_HOME || base.DIRENV_CONFIG)))
 			return null;
-		for (const name of TRUST_ROOT_VARS) {
-			if (base[name] && !path.isAbsolute(base[name])) return null;
+		{
+			const walked5 = first(TRUST_ROOT_VARS, (name): Returned<DirenvExportDiff | null> | undefined => {
+				if (base[name] && !path.isAbsolute(base[name])) return returning(null);
+			});
+			if (walked5) return walked5.value;
 		}
 		const cached = exportCache.get(candidate);
 		if (

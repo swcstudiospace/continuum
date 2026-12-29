@@ -7,6 +7,7 @@ import type { OutputMeta } from "../output-meta-format";
 import type { TruncationResult } from "../streaming-output";
 import type { CfgReadDetails } from "./cfg-render";
 import type { ProcReadDetails } from "./proc-render";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Read result metadata retains truncation statistics, not a second copy of the body. */
 export type ReadTruncationStats = Omit<TruncationResult, "content">;
@@ -173,54 +174,71 @@ export function formatReadSummary(
 		  };
 
 	const raw: Unit[] = [];
-	for (const segment of summary.segments) {
+	each(summary.segments, segment => {
 		if (segment.kind === "elided") {
 			raw.push({ kind: "elided", startLine: segment.startLine, endLine: segment.endLine });
-			continue;
+			return;
 		}
 		const text = segment.text ?? "";
-		if (text.length === 0) continue;
+		if (text.length === 0) return;
 		const lines = text.split("\n");
-		for (let i = 0; i < lines.length; i++) {
-			raw.push({ kind: "line", line: segment.startLine + i, text: lines[i] });
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < lines.length)) return BREAK;
+				raw.push({ kind: "line", line: segment.startLine + i, text: lines[i] });
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
-	}
+	});
 
 	const units: Unit[] = [];
 	let i = 0;
-	while (i < raw.length) {
-		const cur = raw[i];
-		if (cur.kind === "elided") {
-			const prev = units.length > 0 ? units[units.length - 1] : null;
-			const next = i + 1 < raw.length ? raw[i + 1] : null;
-			if (prev?.kind === "line" && next?.kind === "line" && canMergeBracePair(prev.text, next.text)) {
-				units.pop();
-				units.push({
-					kind: "merged",
-					startLine: prev.line,
-					endLine: next.line,
-					headText: prev.text,
-					tailText: next.text,
-				});
-				i += 2;
-				continue;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < raw.length)) return BREAK;
+			const cur = raw[i];
+			if (cur.kind === "elided") {
+				const prev = units.length > 0 ? units[units.length - 1] : null;
+				const next = i + 1 < raw.length ? raw[i + 1] : null;
+				if (prev?.kind === "line" && next?.kind === "line" && canMergeBracePair(prev.text, next.text)) {
+					units.pop();
+					units.push({
+						kind: "merged",
+						startLine: prev.line,
+						endLine: next.line,
+						headText: prev.text,
+						tailText: next.text,
+					});
+					i += 2;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
 			}
-		}
-		units.push(cur);
-		i++;
+			units.push(cur);
+			i++;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 
 	const modelParts: string[] = [];
 	const displayParts: string[] = [];
 	const elidedRanges: ElidedRange[] = [];
 	let elidedLines = 0;
-	for (const unit of units) {
+	each(units, unit => {
 		if (unit.kind === "elided") {
 			modelParts.push("…");
 			displayParts.push("…");
 			elidedRanges.push({ start: unit.startLine, end: unit.endLine });
 			elidedLines += unit.endLine - unit.startLine + 1;
-			continue;
+			return;
 		}
 		if (unit.kind === "merged") {
 			const formatted = formatMergedBraceLine(
@@ -238,11 +256,11 @@ export function formatReadSummary(
 			elidedRanges.push({ start: unit.startLine, end: unit.endLine });
 			// Merged brace pair encloses (start+1)..(end-1) as elided.
 			elidedLines += Math.max(0, unit.endLine - unit.startLine - 1);
-			continue;
+			return;
 		}
 		modelParts.push(formatSingleLine(unit.line, unit.text, shouldAddHashLines, shouldAddLineNumbers));
 		displayParts.push(unit.text);
-	}
+	});
 
 	return { text: modelParts.join("\n"), displayText: displayParts.join("\n"), elidedRanges, elidedLines };
 }

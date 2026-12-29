@@ -13,6 +13,7 @@ import {
 	isJTDType,
 	isJTDValues,
 } from "./jtd-utils.js";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const primitiveMap: Record<JTDPrimitive, string> = {
 	boolean: "boolean",
@@ -47,9 +48,9 @@ function convertSchemaForm(schema: unknown): unknown {
 	if (isJTDProperties(schema)) {
 		const properties: Record<string, unknown> = {};
 		const declared: Record<string, unknown> = { ...schema.properties, ...schema.optionalProperties };
-		for (const key in declared) {
+		each(forInKeys(declared), key => {
 			if (Object.hasOwn(declared, key)) properties[key] = convertSchema(declared[key]);
-		}
+		});
 		const required = Object.keys(schema.properties ?? {});
 		return { type: "object", properties, additionalProperties: false, ...(required.length > 0 ? { required } : {}) };
 	}
@@ -72,8 +73,11 @@ function convertSchemaForm(schema: unknown): unknown {
 
 /** Whether `test` holds for every own entry of `record`. */
 function everyOwn(record: Record<string, unknown>, test: (value: unknown, key: string) => boolean): boolean {
-	for (const key in record) {
-		if (Object.hasOwn(record, key) && !test(record[key], key)) return false;
+	{
+		const walked = first(forInKeys(record), (key): Returned<boolean> | undefined => {
+			if (Object.hasOwn(record, key) && !test(record[key], key)) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -105,12 +109,19 @@ const jtdValueKeys = Object.keys(jtdKeywordValues);
  */
 function isJTDDocument(schema: unknown): boolean {
 	if (!isRecord(schema)) return false;
-	for (const key in schema) {
-		if (Object.hasOwn(schema, key) && key !== "metadata" && !Object.hasOwn(jtdKeywordValues, key)) return false;
+	{
+		const walked1 = first(forInKeys(schema), (key): Returned<boolean> | undefined => {
+			if (Object.hasOwn(schema, key) && key !== "metadata" && !Object.hasOwn(jtdKeywordValues, key))
+				return returning(false);
+		});
+		if (walked1) return walked1.value;
 	}
 	// Known keywords constrain the declaration even when supplied by its prototype or non-enumerable.
-	for (const key of jtdValueKeys) {
-		if (key in schema && !jtdKeywordValues[key](schema[key])) return false;
+	{
+		const walked2 = first(jtdValueKeys, (key): Returned<boolean> | undefined => {
+			if (key in schema && !jtdKeywordValues[key](schema[key])) return returning(false);
+		});
+		if (walked2) return walked2.value;
 	}
 	return true;
 }
@@ -147,14 +158,14 @@ function isUnambiguousJTDSchema(schema: Record<string, unknown>): boolean {
 /** Map every own entry of an array or record, copying the container only when an entry changes. */
 function mapEntries<T extends object>(container: T, map: (value: unknown, key: string) => unknown): T {
 	let copy: Record<string, unknown> | undefined;
-	for (const key in container) {
-		if (!Object.hasOwn(container, key)) continue;
-		const value: unknown = container[key];
+	each(forInKeys(container), key => {
+		if (!Object.hasOwn(container, key)) return;
+		const value = (container as Record<string, unknown>)[key];
 		const mapped = map(value, key);
-		if (mapped === value) continue;
+		if (mapped === value) return;
 		copy ??= (Array.isArray(container) ? container.slice() : { ...container }) as Record<string, unknown>;
 		copy[key] = mapped;
-	}
+	});
 	return (copy ?? container) as T;
 }
 

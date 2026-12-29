@@ -18,6 +18,7 @@ import type { Settings } from "../config/settings";
 import { defaultGhHost, parseRepoRef } from "./gh-common";
 import { cfgGithubCacheEnabled, cfgGithubCacheHardTtlSec, cfgGithubCacheSoftTtlSec } from "./settings";
 import { ToolAbortError } from "./tool-errors";
+import { BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type CacheKind = "issue" | "pr" | "pr-diff" | "mr" | "mr-diff" | "gl-issue";
 
@@ -77,13 +78,13 @@ let openAttempted = false;
 let invalidationEpoch = 0;
 
 function protectDbFiles(dbPath = getGithubCacheDbPath()): void {
-	for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+	each([dbPath, `${dbPath}-wal`, `${dbPath}-shm`], file => {
 		try {
 			fs.chmodSync(file, 0o600);
 		} catch (err) {
 			if (!isEnoent(err)) logger.debug("github cache: chmod failed", { err: String(err), path: file });
 		}
-	}
+	});
 }
 
 export function openDb(): Database | null {
@@ -190,9 +191,9 @@ function sweepIfDue(hardTtlMs: number): void {
 	withDb("eviction", undefined, db => {
 		lastSweepAt = now;
 		const cutoff = Date.now() - hardTtlMs;
-		for (const [table, column] of TABLE_RETENTION) {
+		each(TABLE_RETENTION, ([table, column]) => {
 			db.query(`DELETE FROM ${table} WHERE ${column} < ?`).run(cutoff);
-		}
+		});
 	});
 }
 
@@ -366,29 +367,41 @@ export function retainCachedGeneration<T = unknown>(input: PutCachedInput<T>): n
 		const payloadJson = JSON.stringify(input.payload);
 		let fetchedAt = input.fetchedAt ?? Date.now();
 		const retainedAt = Date.now();
-		for (let step = 0; step < MAX_GENERATION_ID_STEPS; step++, fetchedAt++) {
-			const existing = db
-				.query(
-					`SELECT (payload = ? AND rendered = ?) AS same FROM github_view_cache_generation WHERE ${GENERATION_WHERE}`,
-				)
-				.get(payloadJson, input.rendered, ...key, fetchedAt) as { same: number } | undefined;
-			if (existing?.same === 1) {
-				db.query(`UPDATE github_view_cache_generation SET retained_at = ? WHERE ${GENERATION_WHERE}`).run(
-					retainedAt,
-					...key,
-					fetchedAt,
-				);
-				return fetchedAt;
-			}
-			if (existing) continue;
-			try {
-				db.query(
-					"INSERT INTO github_view_cache_generation (auth_key, repo, kind, number, include_comments, fetched_at, retained_at, payload, rendered, source_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-				).run(...key, fetchedAt, retainedAt, payloadJson, input.rendered, input.sourceUrl ?? null);
-				protectDbFiles();
-				return fetchedAt;
-			} catch (err) {
-				if (!isSqliteConstraint(err)) throw err;
+		{
+			let step = 0;
+			{
+				const walked = unfold(() => {
+					if (!(step < MAX_GENERATION_ID_STEPS)) return BREAK;
+					const existing = db
+						.query(
+							`SELECT (payload = ? AND rendered = ?) AS same FROM github_view_cache_generation WHERE ${GENERATION_WHERE}`,
+						)
+						.get(payloadJson, input.rendered, ...key, fetchedAt) as { same: number } | undefined;
+					if (existing?.same === 1) {
+						db.query(`UPDATE github_view_cache_generation SET retained_at = ? WHERE ${GENERATION_WHERE}`).run(
+							retainedAt,
+							...key,
+							fetchedAt,
+						);
+						return returning(fetchedAt);
+					}
+					if (existing) {
+						(step++, fetchedAt++);
+						return;
+					}
+					try {
+						db.query(
+							"INSERT INTO github_view_cache_generation (auth_key, repo, kind, number, include_comments, fetched_at, retained_at, payload, rendered, source_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+						).run(...key, fetchedAt, retainedAt, payloadJson, input.rendered, input.sourceUrl ?? null);
+						protectDbFiles();
+						return returning(fetchedAt);
+					} catch (err) {
+						if (!isSqliteConstraint(err)) throw err;
+					}
+
+					(step++, fetchedAt++);
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 		logger.debug("github cache: generation id retries exhausted", {
@@ -499,9 +512,9 @@ function upsertForgeIndexRows(
 		"INSERT OR REPLACE INTO github_forge_index (auth_key, repo, kind, number, title, state, author, updated_at, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
 	);
 	db.transaction(() => {
-		for (const e of entries) {
+		each(entries, e => {
 			stmt.run(authKey, normalizedRepo, e.kind, e.number, e.title, e.state, e.author, e.updatedAt, fetchedAt);
-		}
+		});
 	})();
 }
 
@@ -586,7 +599,9 @@ export function invalidateAllForNumber(number: number, repo?: string): void {
 /** Drop every cached row. Test helper. */
 export function clearAll(): void {
 	invalidateRows("clear", db => {
-		for (const [table] of TABLE_RETENTION) db.query(`DELETE FROM ${table}`).run();
+		each(TABLE_RETENTION, ([table]) => {
+			db.query(`DELETE FROM ${table}`).run();
+		});
 	});
 }
 

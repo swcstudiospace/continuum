@@ -34,6 +34,19 @@ import {
 	type UploadSource,
 	type UploadStaging,
 } from "./upload-files";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options accepted by coordinate-based mouse clicks. */
 export interface ClickAtOptions {
@@ -262,16 +275,18 @@ export async function withLiveElement<T>(
 	options: { retry?: boolean } = {},
 ): Promise<T> {
 	let replaced = false;
-	while (true) {
-		const handle = await resolve();
-		try {
-			return await act(handle);
-		} catch (error) {
-			if (options.retry === false || !(error instanceof ElementDetachedError))
-				throw replacedRefusal(error, replaced, signal);
-			replaced = true;
-		}
-	}
+	return (
+		await unfoldAsync(async (): Promise<Returned<T> | undefined> => {
+			const handle = await resolve();
+			try {
+				return returning(await act(handle));
+			} catch (error) {
+				if (options.retry === false || !(error instanceof ElementDetachedError))
+					throw replacedRefusal(error, replaced, signal);
+				replaced = true;
+			}
+		})
+	).value;
 }
 
 function requireFiniteNumber(value: number, label: string): void {
@@ -284,12 +299,16 @@ function requireFiniteNumber(value: number, label: string): void {
  * shadow-root boundaries out to their hosts, where `Node.contains` stops.
  */
 export function composedContains(ancestor: unknown, descendant: unknown): boolean {
-	for (let current = descendant as PageElement | null; current;) {
-		if (current === ancestor) return true;
+	let current = descendant as PageElement | null;
+	// `Array.from` drains the iterator on a flat stack: ancestor chains have no depth limit.
+	const outward = (): IteratorResult<number> => {
+		if (!current || current === ancestor) return { done: true, value: 0 };
 		const root: PageRoot = current.getRootNode();
 		current = current.assignedSlot ?? current.parentElement ?? root.host ?? null;
-	}
-	return false;
+		return { done: false, value: 0 };
+	};
+	Array.from({ [Symbol.iterator]: () => ({ next: outward }) });
+	return !!current && current === ancestor;
 }
 
 /**
@@ -339,7 +358,12 @@ export function describeCover(cover: unknown): { detail: string; dialog: boolean
 			}
 		}
 		const children = scope.assignedElements?.({ flatten: true }) ?? scope.shadowRoot?.children ?? scope.children;
-		for (let i = 0; i < children.length && labels.size < 5; i++) buttonsIn(children[i]!);
+		if (labels.size < 5) {
+			Array.from(children).some(child => {
+				buttonsIn(child);
+				return labels.size >= 5;
+			});
+		}
 	};
 	const describe = (detail: string, dialog?: PageElement) => {
 		buttonsIn(element);
@@ -350,9 +374,12 @@ export function describeCover(cover: unknown): { detail: string; dialog: boolean
 		return { detail: `${detail}${suffix}`, dialog: dialog !== undefined };
 	};
 	let container: PageElement | null = element;
-	while (container && !container.matches(DIALOGS)) {
+	const outward = (): IteratorResult<number> => {
+		if (!container || container.matches(DIALOGS)) return { done: true, value: 0 };
 		container = container.assignedSlot ?? container.parentElement ?? container.getRootNode().host ?? null;
-	}
+		return { done: false, value: 0 };
+	};
+	Array.from({ [Symbol.iterator]: () => ({ next: outward }) });
 	if (container) {
 		const text = clip(container.innerText);
 		if (text) return describe(container === element ? ` saying "${text}"` : `; its dialog says "${text}"`, container);
@@ -360,14 +387,14 @@ export function describeCover(cover: unknown): { detail: string; dialog: boolean
 	// The page itself under the point says nothing about what covers the target.
 	const own = element.matches("html, body") ? "" : clip(element.innerText);
 	if (own) return describe(` saying "${own}"`);
-	let nearby: { element: PageElement; text: string; visible: boolean } | undefined;
-	for (const candidate of Array.from(page.document.querySelectorAll(DIALOGS))) {
+	type Nearby = { element: PageElement; text: string; visible: boolean };
+	const nearby = Array.from(page.document.querySelectorAll(DIALOGS)).reduce<Nearby | undefined>((best, candidate) => {
 		// A hidden element's innerText is its textContent.
 		const text = clip(candidate.innerText);
-		if (!text) continue;
+		if (!text) return best;
 		const visible = shown(candidate);
-		if (!nearby || visible || !nearby.visible) nearby = { element: candidate, text, visible };
-	}
+		return !best || visible || !best.visible ? { element: candidate, text, visible } : best;
+	}, undefined);
 	if (!nearby) return describe("");
 	return describe(`; nearby dialog${nearby.visible ? "" : " (hidden)"} says "${nearby.text}"`, nearby.element);
 }
@@ -443,21 +470,22 @@ function checkClickActionable(
 	if (right - left < 1 || bottom - top < 1) return { ok: false as const, reason: "off-viewport" };
 	const x = Math.floor((left + right) / 2);
 	const y = Math.floor((top + bottom) / 2);
-	let topElement = page.document.elementFromPoint(x, y);
-	for (let depth = 0; topElement?.shadowRoot && depth < 16; depth++) {
-		const nested = topElement.shadowRoot.elementFromPoint(x, y);
-		if (!nested || nested === topElement) break;
-		topElement = nested;
-	}
+	const deepest = (node: PageElement | null, depth: number): PageElement | null => {
+		const nested = node?.shadowRoot && depth < 16 ? node.shadowRoot.elementFromPoint(x, y) : null;
+		return nested && nested !== node ? deepest(nested, depth + 1) : node;
+	};
+	const topElement = deepest(page.document.elementFromPoint(x, y), 0);
 	if (!topElement) return { ok: false as const, reason: "elementFromPoint-null" };
 	// A label forwards a click to its control unless the hit is other interactive content inside it.
 	const hit: PageElement = topElement;
 	const forwardedBy = (owner: PageElement): boolean => {
 		let current: PageElement | null = hit;
-		while (current && current !== owner) {
-			if (current.matches(interactiveContent)) return false;
+		const outward = (): IteratorResult<number> => {
+			if (!current || current === owner || current.matches(interactiveContent)) return { done: true, value: 0 };
 			current = current.assignedSlot ?? current.parentElement ?? current.getRootNode().host ?? null;
-		}
+			return { done: false, value: 0 };
+		};
+		Array.from({ [Symbol.iterator]: () => ({ next: outward }) });
 		return current === owner;
 	};
 	const onTarget =
@@ -516,7 +544,7 @@ function labelToClick(
 	const id = quoted(element.id);
 	const name = quoted(element.getAttribute("name"));
 	const value = quoted(element.getAttribute("value"));
-	for (const label of Array.from(element.labels ?? [])) {
+	const selectorFor = (label: PageElement): string | undefined => {
 		const aimed = aim(label);
 		// The hit test also passes a point on an ancestor of the label; only one on the label forwards to the control.
 		const box = label.getBoundingClientRect();
@@ -528,7 +556,7 @@ function labelToClick(
 				node => node !== element && (node.matches(interactiveContent) || node.tagName.includes("-")),
 			)
 		) {
-			continue;
+			return undefined;
 		}
 		const selectors = [
 			label.id && `label[id=${quoted(label.id)}]`,
@@ -536,13 +564,20 @@ function labelToClick(
 			id && `label:has([id=${id}])`,
 			name && value && `label:has(input[name=${name}][value=${value}])`,
 		];
-		for (const selector of selectors) {
-			if (!selector || refused.test(selector)) continue;
-			const matches = page.document.querySelectorAll(selector);
-			if (matches.length === 1 && matches[0] === label) return selector;
-		}
-	}
-	return null;
+		return (
+			selectors.find(selector => {
+				if (!selector || refused.test(selector)) return false;
+				const matches = page.document.querySelectorAll(selector);
+				return matches.length === 1 && matches[0] === label;
+			}) || undefined
+		);
+	};
+	return (
+		Array.from(element.labels ?? []).reduce<string | undefined>(
+			(found, label) => found ?? selectorFor(label),
+			undefined,
+		) ?? null
+	);
 }
 
 /**
@@ -611,33 +646,35 @@ async function actionableClickPoint(
 	let previous = await untilAborted(signal, () => handle.boundingBox());
 	let refusal: string | undefined;
 	try {
-		while (true) {
-			throwIfAborted(signal);
-			await untilAborted(signal, () => Bun.sleep(16));
-			const current = await untilAborted(signal, () => handle.boundingBox());
-			const stable = sameBox(previous, current);
-			const result = await isClickActionable(handle, signal, { button: options.button, labelHint: true });
-			if (!result.ok && result.detached) throw new ElementDetachedError(label);
-			// ElementHandle.boundingBox() is relative to the main frame; elementFromPoint() above is frame-local.
-			if (stable && result.ok && current) return { x: current.x + result.x, y: current.y + result.y };
-			// A cover counts once the target holds still and any `waitUnobscured` grace is over.
-			if (stable && !result.ok && result.coveredBy && Date.now() >= coverDeadline) {
-				const next =
-					waitUnobscured > 0
-						? `; still covered after waiting ${waitUnobscured}ms${result.coverDialog ? "; close the dialog first" : ""}`
-						: `; pass { waitUnobscured: ms } to wait for it to clear${result.coverDialog ? ", or close the dialog first" : ""}`;
-				throw new ToolError(`${label} blocked: ${coverRefusal(result)}${next}`);
-			}
-			// A checkbox or radio its own style keeps from the pointer takes clicks only through its label: if the
-			// deadline comes first, its refusal names that label.
-			refusal = result.ok
-				? "still moving"
-				: result.coveredBy
-					? coverRefusal(result)
-					: `${result.reason}${result.label ? `; click its label instead: ${result.label}` : ""}`;
-			previous = current;
-			await untilAborted(signal, () => Bun.sleep(34));
-		}
+		return (
+			await unfoldAsync(async (): Promise<Returned<ClickPoint> | undefined> => {
+				throwIfAborted(signal);
+				await untilAborted(signal, () => Bun.sleep(16));
+				const current = await untilAborted(signal, () => handle.boundingBox());
+				const stable = sameBox(previous, current);
+				const result = await isClickActionable(handle, signal, { button: options.button, labelHint: true });
+				if (!result.ok && result.detached) throw new ElementDetachedError(label);
+				// ElementHandle.boundingBox() is relative to the main frame; elementFromPoint() above is frame-local.
+				if (stable && result.ok && current) return returning({ x: current.x + result.x, y: current.y + result.y });
+				// A cover counts once the target holds still and any `waitUnobscured` grace is over.
+				if (stable && !result.ok && result.coveredBy && Date.now() >= coverDeadline) {
+					const next =
+						waitUnobscured > 0
+							? `; still covered after waiting ${waitUnobscured}ms${result.coverDialog ? "; close the dialog first" : ""}`
+							: `; pass { waitUnobscured: ms } to wait for it to clear${result.coverDialog ? ", or close the dialog first" : ""}`;
+					throw new ToolError(`${label} blocked: ${coverRefusal(result)}${next}`);
+				}
+				// A checkbox or radio its own style keeps from the pointer takes clicks only through its label: if the
+				// deadline comes first, its refusal names that label.
+				refusal = result.ok
+					? "still moving"
+					: result.coveredBy
+						? coverRefusal(result)
+						: `${result.reason}${result.label ? `; click its label instead: ${result.label}` : ""}`;
+				previous = current;
+				await untilAborted(signal, () => Bun.sleep(34));
+			})
+		).value;
 	} catch (error) {
 		if (signal?.aborted && refusal !== undefined) throw new ClickRefusedError(refusal, { cause: signal.reason });
 		throw error;
@@ -694,18 +731,21 @@ export async function refuseCoveredTarget(
 	let coveredBy = coverRefusal(result);
 	let previous = await untilAborted(signal, () => handle.boundingBox());
 	try {
-		while (true) {
-			await untilAborted(signal, () => Bun.sleep(16));
-			if (modalOnly && !(await untilAborted(signal, () => handle.evaluate(behindModalDialogInPage)))) return;
-			const current = await untilAborted(signal, () => handle.boundingBox());
-			result = await isClickActionable(handle, signal);
-			if (result.ok || !result.coveredBy) return result;
-			coveredBy = coverRefusal(result);
-			// A cover counts once the element holds still, as for a click: an overlay may be animating away.
-			const stable = sameBox(previous, current);
-			if (stable) throw new ToolError(`${label} blocked: ${coveredBy}`);
-			previous = current;
-		}
+		return (
+			await unfoldAsync(async (): Promise<Returned<ActionabilityResult | undefined> | undefined> => {
+				await untilAborted(signal, () => Bun.sleep(16));
+				if (modalOnly && !(await untilAborted(signal, () => handle.evaluate(behindModalDialogInPage))))
+					return returning(undefined);
+				const current = await untilAborted(signal, () => handle.boundingBox());
+				result = await isClickActionable(handle, signal);
+				if (result.ok || !result.coveredBy) return returning(result);
+				coveredBy = coverRefusal(result);
+				// A cover counts once the element holds still, as for a click: an overlay may be animating away.
+				const stable = sameBox(previous, current);
+				if (stable) throw new ToolError(`${label} blocked: ${coveredBy}`);
+				previous = current;
+			})
+		).value;
 	} catch (error) {
 		if (signal?.aborted) throw new ClickRefusedError(coveredBy, { cause: signal.reason });
 		throw error;
@@ -851,11 +891,11 @@ export async function clickElement(
 			};
 			const types = ["pointerdown", "mousedown", "click"];
 			const pageChanges = ["submit", "beforeunload", "pagehide"];
-			for (const type of types) {
+			types.forEach(type => {
 				target.addEventListener(type, record, true);
 				page.addEventListener(type, onPage, true);
-			}
-			for (const type of pageChanges) page.addEventListener(type, onChange, true);
+			});
+			pageChanges.forEach(type => page.addEventListener(type, onChange, true));
 			observer.observe(page.document.documentElement, {
 				childList: true,
 				subtree: true,
@@ -864,11 +904,11 @@ export async function clickElement(
 			});
 			state.stop = () => {
 				observer.disconnect();
-				for (const type of types) {
+				types.forEach(type => {
 					target.removeEventListener(type, record, true);
 					page.removeEventListener(type, onPage, true);
-				}
-				for (const type of pageChanges) page.removeEventListener(type, onChange, true);
+				});
+				pageChanges.forEach(type => page.removeEventListener(type, onChange, true));
 			};
 			return state;
 		}, OVERLAY_HOST_TAG.toLowerCase()),
@@ -946,22 +986,29 @@ export async function hoverElement(handle: ElementHandle, signal?: AbortSignal):
 	// Puppeteer's own last attempt found, so it stands while the next attempt runs.
 	let refusal: string | undefined;
 	try {
-		for (;;) {
-			const reason = await untilAborted(signal, () => handle.evaluate(hoverLayoutRefusal));
-			if (reason !== null) {
-				refusal = reason;
-			} else {
-				if (refusal !== "off-viewport") refusal = undefined;
-				try {
-					return await untilAborted(signal, () => hover.call(handle));
-				} catch (error) {
-					// Puppeteer scrolled and still found no part of the box in view (an off-canvas drawer): wait as for a hidden one.
-					if (!(error instanceof Error) || error.message !== "Node is either not clickable or not an Element")
-						throw error;
-					refusal = "off-viewport";
-				}
-			}
-			await untilAborted(signal, () => Bun.sleep(50));
+		{
+			return (
+				await unfoldAsync(async () => {
+					const reason = await untilAborted(signal, () => handle.evaluate(hoverLayoutRefusal));
+					if (reason !== null) {
+						refusal = reason;
+					} else {
+						if (refusal !== "off-viewport") refusal = undefined;
+						try {
+							return returning(await untilAborted(signal, () => hover.call(handle)));
+						} catch (error) {
+							// Puppeteer scrolled and still found no part of the box in view (an off-canvas drawer): wait as for a hidden one.
+							if (
+								!(error instanceof Error) ||
+								error.message !== "Node is either not clickable or not an Element"
+							)
+								throw error;
+							refusal = "off-viewport";
+						}
+					}
+					await untilAborted(signal, () => Bun.sleep(50));
+				})
+			).value;
 		}
 	} catch (error) {
 		if (signal?.aborted && refusal !== undefined) throw new ClickRefusedError(refusal, { cause: signal.reason });
@@ -1179,14 +1226,14 @@ async function focusTextEntryTarget(
 				}
 				// A control inside a custom element (a date picker) may show text its host never submits; the caller
 				// then compares the form's submitted values around the input. Walks out of shadow roots to their hosts.
-				let customHost = false;
-				for (
-					let current: Ancestor | null = node;
-					current && !customHost;
-					current = current.parentElement ?? current.parentNode?.host ?? null
-				) {
-					customHost = current.localName?.includes("-") === true;
-				}
+				let within: Ancestor | null = node;
+				const outward = (): IteratorResult<number> => {
+					if (!within || within.localName?.includes("-") === true) return { done: true, value: 0 };
+					within = within.parentElement ?? within.parentNode?.host ?? null;
+					return { done: false, value: 0 };
+				};
+				Array.from({ [Symbol.iterator]: () => ({ next: outward }) });
+				const customHost = !!within;
 				if (kind && !replacing) {
 					const selection: TextFieldSelection = {
 						kind,
@@ -1233,11 +1280,11 @@ async function typeKeys(
 	const characters = Array.from(text);
 	let typed = 0;
 	try {
-		for (const character of characters) {
+		await eachAsync(characters, async character => {
 			throwIfAborted(signal);
 			await untilAborted(signal, () => page.keyboard.type(character, options));
 			typed++;
-		}
+		});
 	} catch (error) {
 		if (signal?.aborted && typed > 0) {
 			throw new TypingInterruptedError(
@@ -1406,11 +1453,11 @@ async function fillFocusedTarget(
 				// prototypes of a customized built-in (`<input is=…>`), which do not own `value`. A page class
 				// that defines its own `value` accessor is not on the chain this function sees, so that accessor
 				// never runs here.
-				let proto = Object.getPrototypeOf(node);
-				let descriptor: PropertyDescriptor | undefined;
-				while (proto && !(descriptor = Object.getOwnPropertyDescriptor(proto, "value"))) {
-					proto = Object.getPrototypeOf(proto);
-				}
+				const valueDescriptor = (proto: object | null): PropertyDescriptor | undefined =>
+					proto
+						? (Object.getOwnPropertyDescriptor(proto, "value") ?? valueDescriptor(Object.getPrototypeOf(proto)))
+						: undefined;
+				const descriptor = valueDescriptor(Object.getPrototypeOf(node));
 				const setValue = descriptor?.set;
 				const write = (next: string) => (setValue ? setValue.call(node, next) : (node.value = next));
 				// Like the browser's own, input leaves a shadow root and change stays inside it.
@@ -1428,10 +1475,10 @@ async function fillFocusedTarget(
 					// customized built-in would run the page's constructor. It takes the target's namespace, which
 					// an XML document's createElement would drop for a generic element that keeps any value.
 					const probe = node.ownerDocument.createElementNS(node.namespaceURI, "input");
-					for (const name of ["type", "min", "max", "step"]) {
+					["type", "min", "max", "step"].forEach(name => {
 						const attribute = node.getAttribute(name);
 						if (attribute !== null) probe.setAttribute(name, attribute);
-					}
+					});
 					probe.value = wanted;
 					// The browser normalises what it accepts (a colour to #rrggbb, a time's seconds), turns what
 					// it rejects into "" (a colour into #000000, a range into its midpoint) and clamps a range. A
@@ -1491,7 +1538,12 @@ async function fillFocusedTarget(
 					// have the replacement land outside it. The element's own root (its document, or a shadow root,
 					// closed ones included) says which of its elements holds focus.
 					let host: EditableAncestor | null = node.parentElement?.isContentEditable ? node.parentElement : null;
-					while (host?.parentElement?.isContentEditable) host = host.parentElement;
+					const outward = (): IteratorResult<number> => {
+						if (!host?.parentElement?.isContentEditable) return { done: true, value: 0 };
+						host = host.parentElement;
+						return { done: false, value: 0 };
+					};
+					Array.from({ [Symbol.iterator]: () => ({ next: outward }) });
 					host?.focus();
 					const active = node.getRootNode().activeElement;
 					if (!active?.contains(node) || !(host ?? node).contains(active)) return { target: "unfocused" as const };
@@ -1564,7 +1616,14 @@ async function fillFocusedTarget(
 					prepared.kind === "number" && isNumberText(value) ? value.trim().replace(/^\+/, "") : value;
 				await untilAborted(signal, () => page.keyboard.sendCharacter(inserted));
 				let end = inserted.length;
-				while (end > 0 && /\p{Cc}/u.test(inserted.charAt(end - 1))) end--;
+				{
+					const spin = (budget: number): Break | undefined => {
+						if (!(end > 0 && /\p{Cc}/u.test(inserted.charAt(end - 1)))) return BREAK;
+						end--;
+						return budget === 0 ? undefined : spin(budget - 1);
+					};
+					unfold(() => spin(64));
+				}
 				// A trailing low surrogate ends the code point its high surrogate starts.
 				const start = end > 1 && (inserted.codePointAt(end - 2) ?? 0) > 0xffff ? end - 2 : end - 1;
 				const key = inserted.slice(start, end);
@@ -1627,9 +1686,9 @@ interface QueryCandidate {
 }
 
 async function disposeOwned(candidates: Iterable<QueryCandidate>): Promise<void> {
-	for (const candidate of candidates) {
+	await eachAsync(candidates, async candidate => {
 		if (candidate.owned) await candidate.handle.dispose().catch(() => undefined);
-	}
+	});
 }
 
 interface MeasuredBox {
@@ -1666,16 +1725,18 @@ function measureBoxInPage(el: unknown): MeasuredBox {
 	const hitTestable =
 		style.pointerEvents !== "none" && style.visibility !== "hidden" && style.visibility !== "collapse";
 	const hitsElement = (x: number, y: number): boolean => {
-		let hit = page.document.elementFromPoint(x, y);
-		for (let depth = 0; hit?.shadowRoot && depth < 16; depth++) {
-			const nested = hit.shadowRoot.elementFromPoint(x, y);
-			if (!nested || nested === hit) break;
-			hit = nested;
-		}
-		for (let node = hit; node; node = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host ?? null) {
-			if (node === element) return true;
-		}
-		return false;
+		const deepest = (node: PageElement | null, depth: number): PageElement | null => {
+			const nested = node?.shadowRoot && depth < 16 ? node.shadowRoot.elementFromPoint(x, y) : null;
+			return nested && nested !== node ? deepest(nested, depth + 1) : node;
+		};
+		let node = deepest(page.document.elementFromPoint(x, y), 0);
+		const outward = (): IteratorResult<number> => {
+			if (!node || node === element) return { done: true, value: 0 };
+			node = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host ?? null;
+			return { done: false, value: 0 };
+		};
+		Array.from({ [Symbol.iterator]: () => ({ next: outward }) });
+		return !!node && node === element;
 	};
 	// The resolver still falls back to a match that is not shown, so the click's actionability check says why.
 	const hitAny = (points: (r: { left: number; right: number; top: number; bottom: number }) => number[][]) =>
@@ -1776,27 +1837,27 @@ export async function resolveActionableQueryHandlerClickTarget(
 	const candidates: QueryCandidate[] = [];
 	let winner: QueryCandidate | undefined;
 	try {
-		for (const handle of handles) {
+		await eachAsync(handles, async handle => {
 			const candidate = await measureQueryCandidate(handle, signal);
 			if (candidate) candidates.push(candidate);
-		}
+		});
 		candidates.sort((a, b) => a.y - b.y || a.x - b.x);
-		for (const candidate of candidates) {
+		await firstAsync(candidates, async candidate => {
 			if (candidate.onScreen || (candidate.edgeOnly && (await probeOffScreen(candidate.handle, signal)).shown)) {
 				winner = candidate;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		if (!winner) {
 			let reachable: QueryCandidate | undefined;
-			for (const candidate of candidates) {
+			await firstAsync(candidates, async candidate => {
 				const probe = await probeOffScreen(candidate.handle, signal);
 				if (probe.shown) {
 					winner = candidate;
-					break;
+					return BREAK;
 				}
 				if (probe.reachable) reachable ??= candidate;
-			}
+			});
 			winner ??= reachable ?? candidates[0];
 		}
 	} catch (error) {
@@ -1822,28 +1883,30 @@ export async function clickQueryHandlerText(
 	const timeoutSignal = AbortSignal.timeout(timeoutMs);
 	const clickSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 	let replaced = false;
-	while (true) {
-		throwIfAborted(clickSignal);
-		const handles = (await untilAborted(clickSignal, () => page.$$(selector))) as ElementHandle[];
-		let target: ElementHandle | null = null;
-		try {
-			target = await resolveActionableQueryHandlerClickTarget(handles, clickSignal);
-			if (!target) {
-				await untilAborted(clickSignal, () => Bun.sleep(50));
-				continue;
-			}
+	return (
+		await unfoldAsync(async () => {
+			throwIfAborted(clickSignal);
+			const handles = (await untilAborted(clickSignal, () => page.$$(selector))) as ElementHandle[];
+			let target: ElementHandle | null = null;
 			try {
-				await clickElement(target, label, clickSignal, options);
-				return;
-			} catch (error) {
-				if (!(error instanceof ElementDetachedError)) throw replacedRefusal(error, replaced, clickSignal);
-				replaced = true;
+				target = await resolveActionableQueryHandlerClickTarget(handles, clickSignal);
+				if (!target) {
+					await untilAborted(clickSignal, () => Bun.sleep(50));
+					return;
+				}
+				try {
+					await clickElement(target, label, clickSignal, options);
+					return returning(undefined);
+				} catch (error) {
+					if (!(error instanceof ElementDetachedError)) throw replacedRefusal(error, replaced, clickSignal);
+					replaced = true;
+				}
+			} finally {
+				if (target && !handles.includes(target)) await target.dispose().catch(() => undefined);
+				await Promise.all(handles.map(async handle => handle.dispose().catch(() => undefined)));
 			}
-		} finally {
-			if (target && !handles.includes(target)) await target.dispose().catch(() => undefined);
-			await Promise.all(handles.map(async handle => handle.dispose().catch(() => undefined)));
-		}
-	}
+		})
+	).value;
 }
 
 async function readCheckedState(handle: ElementHandle, signal?: AbortSignal) {
@@ -1985,7 +2048,7 @@ export async function selectElementOptions(
 			const options = Array.from(select.options);
 			const wanted: SelectOption[] = [];
 			const missing: unknown[] = [];
-			for (const choice of vals) {
+			vals.forEach(choice => {
 				const option =
 					choice.kind === "index"
 						? options[choice.value]
@@ -2001,12 +2064,16 @@ export async function selectElementOptions(
 								: undefined));
 				if (option) wanted.push(option);
 				else missing.push(choice.kind === "string" ? choice.value : { [choice.kind]: choice.value });
-			}
+			});
 			if (missing.length > 0) return { missing };
 			if (wanted.length === 0) {
-				for (const option of options) option.selected = false;
+				options.forEach(option => {
+					option.selected = false;
+				});
 			} else if (select.multiple) {
-				for (const option of options) option.selected = wanted.includes(option);
+				options.forEach(option => {
+					option.selected = wanted.includes(option);
+				});
 			} else {
 				select.selectedIndex = wanted[0]!.index;
 			}
@@ -2073,7 +2140,7 @@ function assignInputFiles(el: unknown, files: unknown[]): string | null {
 	if (files.length > 1 && !element.multiple) return "Multiple file uploads only work with <input type=file multiple>";
 	if (element.tagName !== "INPUT" || element.type?.toLowerCase() !== "file") return "Node is not a file input element";
 	const transfer = new page.DataTransfer();
-	for (const file of files) transfer.items.add(file);
+	files.forEach(file => transfer.items.add(file));
 	element.files = transfer.files;
 	element.dispatchEvent(new page.Event("input", { bubbles: true, composed: true }));
 	element.dispatchEvent(new page.Event("change", { bubbles: true }));
@@ -2099,7 +2166,7 @@ async function dropUploadFiles(el: unknown, files: unknown[], watch: string): Pr
 	const element = el as PageElement;
 	const page = globalThis as unknown as PageGlobals;
 	const transfer = new page.DataTransfer();
-	for (const file of files) transfer.items.add(file);
+	files.forEach(file => transfer.items.add(file));
 	const rect = element.getBoundingClientRect();
 	const x = rect.left + rect.width / 2;
 	const y = rect.top + rect.height / 2;
@@ -2165,7 +2232,7 @@ function watchDropRead(el: unknown, type: string): DropReadWatch {
 			watch.counting = false;
 			return;
 		}
-		for (const key of ["files", "items"]) {
+		["files", "items"].forEach(key => {
 			// The wrapper's own prototype, not the `DataTransfer` global a page may replace.
 			const get = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(transfer), key)?.get;
 			Object.defineProperty(transfer, key, {
@@ -2175,7 +2242,7 @@ function watchDropRead(el: unknown, type: string): DropReadWatch {
 					return get?.call(transfer);
 				},
 			});
-		}
+		});
 		watch.counting = true;
 	};
 	const watch = { counting: false, read: false, end: () => element.removeEventListener(type, instrument) };
@@ -2268,7 +2335,8 @@ async function streamUploadFiles(
 		const chunkSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
 		let next = 0;
 		const send = async (): Promise<void> => {
-			while (next < chunks.length) {
+			await unfoldAsync(async () => {
+				if (!(next < chunks.length)) return BREAK;
 				const { file, index, seq } = chunks[next++]!;
 				const start = seq * UPLOAD_CHUNK_BYTES;
 				const bytes = await untilAborted(chunkSignal, () =>
@@ -2276,7 +2344,7 @@ async function streamUploadFiles(
 				);
 				const data = Buffer.from(bytes).toString("base64");
 				await untilAborted(chunkSignal, () => parts.evaluate(storeUploadChunk, index, seq, data));
-			}
+			});
 		};
 		const senders = Math.min(UPLOAD_CHUNKS_IN_FLIGHT, chunks.length);
 		await Promise.all(
@@ -2575,17 +2643,22 @@ function trackPress(press: Promise<void>): { press: Promise<void>; refused: bool
  */
 async function releaseKeys(page: Page, keys: readonly KeyInput[], signal?: AbortSignal): Promise<void> {
 	let failure: { error: unknown } | undefined;
-	for (const [index, key] of keys.entries()) {
+	const releaseFrom = async (index: number): Promise<void> => {
+		if (index >= keys.length) return;
 		if (signal?.aborted) {
-			for (const owed of keys.slice(index)) void page.keyboard.up(owed).catch(() => {});
-			break;
+			each(keys.slice(index), owed => {
+				void page.keyboard.up(owed).catch(() => {});
+			});
+			return;
 		}
 		try {
-			await untilAborted(signal, () => page.keyboard.up(key));
+			await untilAborted(signal, () => page.keyboard.up(keys[index]!));
 		} catch (error) {
 			failure ??= { error };
 		}
-	}
+		return releaseFrom(index + 1);
+	};
+	await releaseFrom(0);
 	if (failure) throw failure.error;
 	throwIfAborted(signal);
 }
@@ -2660,11 +2733,14 @@ function editingCommand(keys: readonly string[]): string | undefined {
 	const key = keys[keys.length - 1]!;
 	if (keys.length < 2 || !/^(?:Key[A-Z]|[A-Za-z])$/.test(key)) return undefined;
 	const modifiers = new Set<string>();
-	for (const name of keys.slice(0, -1)) {
-		// ternKey throws on names Tern cannot type; only modifiers can select a command.
-		const modifier = /^(?:Shift|Control|Alt|Meta)(?:Left|Right)?$/.test(name) ? ternKey(name).modifier : undefined;
-		if (!modifier) return undefined;
-		modifiers.add(modifier);
+	{
+		const walked = first(keys.slice(0, -1), (name): Returned<string | undefined> | undefined => {
+			// ternKey throws on names Tern cannot type; only modifiers can select a command.
+			const modifier = /^(?:Shift|Control|Alt|Meta)(?:Left|Right)?$/.test(name) ? ternKey(name).modifier : undefined;
+			if (!modifier) return returning(undefined);
+			modifiers.add(modifier);
+		});
+		if (walked) return walked.value;
 	}
 	return EDITING_COMMANDS[`${[...modifiers].sort().join("+")}+${ternKey(key).key.toLowerCase()}`];
 }
@@ -2688,7 +2764,10 @@ export async function pressKey(
 	const pressed: { key: KeyInput; down: { press: Promise<void>; refused: boolean } }[] = [];
 	let failure: { error: unknown } | undefined;
 	try {
-		for (const [index, key] of keys.entries()) {
+		// Recursion, not a kernel walk: an abort must find each release as few turns behind the press as possible.
+		const pressFrom = async (index: number): Promise<void> => {
+			if (index >= keys.length) return;
+			const key = keys[index]!;
 			throwIfAborted(signal);
 			// `commands` is @deprecated in puppeteer but still forwarded to Input.dispatchKeyEvent,
 			// and puppeteer never adds the macOS editing commands itself.
@@ -2699,7 +2778,9 @@ export async function pressKey(
 			);
 			pressed.push({ key, down });
 			await untilAborted(signal, () => down.press);
-		}
+			return pressFrom(index + 1);
+		};
+		await pressFrom(0);
 		if (options?.delay) await untilAborted(signal, () => Bun.sleep(options.delay!));
 	} catch (error) {
 		failure = { error };
@@ -2777,14 +2858,19 @@ async function clickPoint(
 	const moved = page.mouse.move(x, y);
 	moved.catch(() => {});
 	// As puppeteer's `mouse.click`: one press per click, numbered, the last carrying `count`.
-	for (let clickCount = 1; clickCount <= count; clickCount++) {
-		await withButtonDown(
-			page,
-			{ button: options.button, clickCount },
-			signal,
-			clickCount === 1 ? firstDown : undefined,
-		);
-	}
+	await iterateAsync(
+		1 as number,
+		clickCount => clickCount <= count,
+		clickCount => clickCount + 1,
+		async (clickCount: number) => {
+			await withButtonDown(
+				page,
+				{ button: options.button, clickCount },
+				signal,
+				clickCount === 1 ? firstDown : undefined,
+			);
+		},
+	);
 	await untilAborted(signal, () => moved);
 }
 

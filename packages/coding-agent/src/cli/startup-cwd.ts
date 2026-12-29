@@ -8,6 +8,7 @@ import {
 	setProjectDir,
 } from "@oh-my-pi/pi-utils";
 import type { Args } from "./args";
+import { firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 async function maybeAutoChdir(parsed: Args): Promise<void> {
 	if (parsed.allowHome || parsed.cwd) {
@@ -29,16 +30,19 @@ async function maybeAutoChdir(parsed: Args): Promise<void> {
 
 	const candidates =
 		process.platform === "win32" ? [path.join(home, "tmp")] : [path.join(home, "tmp"), "/tmp", "/var/tmp"];
-	for (const candidate of candidates) {
-		try {
-			if (!(await directoryExists(candidate))) {
-				continue;
+	{
+		const walked = await firstAsync(candidates, async candidate => {
+			try {
+				if (!(await directoryExists(candidate))) {
+					return;
+				}
+				setProjectDir(candidate);
+				return returning(undefined);
+			} catch {
+				// Try next candidate.
 			}
-			setProjectDir(candidate);
-			return;
-		} catch {
-			// Try next candidate.
-		}
+		});
+		if (walked) return walked.value;
 	}
 
 	try {

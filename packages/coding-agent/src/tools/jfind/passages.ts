@@ -6,6 +6,7 @@
  */
 import type { FindRange } from "../details/find";
 import { clipBytes, countOccurrences, lines } from "./text";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A contiguous run of tagged source lines (`L<n>| text`), 1-based inclusive. */
 export interface Passage {
@@ -36,33 +37,57 @@ export function windows(
 	const source = lines(text);
 	const passages: Passage[] = [];
 	let start = 0;
-	while (start < source.length) {
-		let end = start;
-		let content = "";
-		let used = 0;
-		let truncated = false;
-		while (end < source.length) {
-			const line = source[end]!;
-			const prefix = `L${end + 1}| `;
-			const overhead = prefix.length + 1;
-			if (end > start && used + Buffer.byteLength(line) + overhead > bytes) break;
-			const lineBytes = Buffer.byteLength(line);
-			const available = Math.max(0, bytes - (used + overhead));
-			const clipped = lineBytes <= available ? line : clipBytes(line, available);
-			if (clipped.length !== line.length) truncated = true;
-			const piece = `${prefix}${clipped}\n`;
-			content += piece;
-			used += Buffer.byteLength(piece);
-			end++;
-			if (used >= bytes) break;
-		}
-		const lower = content.toLowerCase();
-		let score = 0;
-		for (let k = 0; k < keywords.length; k++) {
-			score += weights[k]! * Math.log1p(countOccurrences(lower, keywords[k]!));
-		}
-		passages.push({ start: start + 1, end, text: content, score, truncated });
-		start = end;
+	{
+		const spin3 = (budget2: number): Break | undefined => {
+			if (!(start < source.length)) return BREAK;
+			{
+				let end = start;
+				let content = "";
+				let used = 0;
+				let truncated = false;
+				{
+					const spin = (budget3: number): Break | undefined => {
+						if (!(end < source.length)) return BREAK;
+						const line = source[end]!;
+						const prefix = `L${end + 1}| `;
+						const overhead = prefix.length + 1;
+						if (end > start && used + Buffer.byteLength(line) + overhead > bytes) return BREAK;
+						const lineBytes = Buffer.byteLength(line);
+						const available = Math.max(0, bytes - (used + overhead));
+						const clipped = lineBytes <= available ? line : clipBytes(line, available);
+						if (clipped.length !== line.length) truncated = true;
+						const piece = `${prefix}${clipped}\n`;
+						content += piece;
+						used += Buffer.byteLength(piece);
+						end++;
+						if (used >= bytes) return BREAK;
+
+						return budget3 === 0 ? undefined : spin(budget3 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				const lower = content.toLowerCase();
+				let score = 0;
+				{
+					let cursor = 0;
+					const spin2 = (k: number, budget4: number): Break | undefined => {
+						if (!(k < keywords.length)) return BREAK;
+						score += weights[k]! * Math.log1p(countOccurrences(lower, keywords[k]!));
+
+						if (budget4 === 0) {
+							cursor = k + 1;
+							return;
+						}
+						return spin2(k + 1, budget4 - 1);
+					};
+					unfold(() => spin2(cursor, 64));
+				}
+				passages.push({ start: start + 1, end, text: content, score, truncated });
+				start = end;
+			}
+			return budget2 === 0 ? undefined : spin3(budget2 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return passages;
 }
@@ -79,7 +104,19 @@ export function selectWindows(passages: Passage[], limit: number): Passage[] {
 			const len = selected.length;
 			const step = Math.max(limit - 1, 1);
 			const keep = new Set<number>();
-			for (let k = 0; k < limit; k++) keep.add(Math.floor((k * (len - 1)) / step));
+			{
+				let cursor2 = 0;
+				const spin4 = (k: number, budget5: number): Break | undefined => {
+					if (!(k < limit)) return BREAK;
+					keep.add(Math.floor((k * (len - 1)) / step));
+					if (budget5 === 0) {
+						cursor2 = k + 1;
+						return;
+					}
+					return spin4(k + 1, budget5 - 1);
+				};
+				unfold(() => spin4(cursor2, 64));
+			}
 			selected = selected.filter((_, index) => keep.has(index));
 		} else {
 			selected = [...selected].sort((a, b) => b.score - a.score || a.start - b.start).slice(0, limit);
@@ -92,10 +129,21 @@ export function selectWindows(passages: Passage[], limit: number): Passage[] {
 export function plainContent(passage: Passage): string {
 	let out = "";
 	const tagged = lines(passage.text);
-	for (let i = 0; i < tagged.length; i++) {
-		const line = tagged[i]!;
-		const prefix = `L${passage.start + i}| `;
-		out += `${line.startsWith(prefix) ? line.slice(prefix.length) : line}\n`;
+	{
+		let cursor3 = 0;
+		const spin5 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < tagged.length)) return BREAK;
+			const line = tagged[i]!;
+			const prefix = `L${passage.start + i}| `;
+			out += `${line.startsWith(prefix) ? line.slice(prefix.length) : line}\n`;
+
+			if (budget6 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget6 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
 	}
 	return out;
 }
@@ -120,27 +168,55 @@ export function sketch(
 ): string {
 	const plain = lines(plainContent(passage));
 	const ranked: { index: number; score: number }[] = [];
-	for (let index = 0; index < plain.length; index++) {
-		const line = plain[index]!;
-		if (line.trim().length === 0) continue;
-		const lower = line.toLowerCase();
-		let score = line.includes("(") ? 0.1 : 0;
-		for (let k = 0; k < keywords.length; k++) {
-			if (lower.includes(keywords[k]!)) score += weights[k]!;
-		}
-		ranked.push({ index, score });
+	{
+		let cursor4 = 0;
+		const spin7 = (index: number, budget7: number): Break | undefined => {
+			if (!(index < plain.length)) return BREAK;
+			const line = plain[index]!;
+			if (line.trim().length === 0) {
+				if (budget7 === 0) {
+					cursor4 = index + 1;
+					return;
+				}
+				return spin7(index + 1, budget7 - 1);
+			}
+			const lower = line.toLowerCase();
+			let score = line.includes("(") ? 0.1 : 0;
+			{
+				let cursor5 = 0;
+				const spin6 = (k: number, budget8: number): Break | undefined => {
+					if (!(k < keywords.length)) return BREAK;
+					if (lower.includes(keywords[k]!)) score += weights[k]!;
+
+					if (budget8 === 0) {
+						cursor5 = k + 1;
+						return;
+					}
+					return spin6(k + 1, budget8 - 1);
+				};
+				unfold(() => spin6(cursor5, 64));
+			}
+			ranked.push({ index, score });
+
+			if (budget7 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin7(index + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor4, 64));
 	}
 	ranked.sort((a, b) => b.score - a.score || a.index - b.index);
 	const selected: { index: number; text: string }[] = [];
 	let used = 0;
-	for (const { index } of ranked) {
+	first(ranked, ({ index }) => {
 		const available = Math.max(0, budget - (used + SKETCH_LINE_OVERHEAD));
-		if (available < SKETCH_MIN_LINE) break;
+		if (available < SKETCH_MIN_LINE) return BREAK;
 		const line = plain[index]!.trim();
 		const text = `${passage.start + index}: ${clipBytes(line, Math.min(available, SKETCH_MAX_LINE))}`;
 		used += Buffer.byteLength(text) + 1;
 		selected.push({ index, text });
-	}
+	});
 	selected.sort((a, b) => a.index - b.index);
 	return selected.map(entry => entry.text).join("\n");
 }
@@ -155,15 +231,15 @@ export function mergeHeat(heat: readonly HeatRange[], threshold: number): HeatRa
 		.filter(range => range.p >= threshold && range.p > 0 && range.start <= range.end)
 		.sort((a, b) => a.start - b.start || a.end - b.end);
 	const merged: HeatRange[] = [];
-	for (const range of kept) {
+	each(kept, range => {
 		const last = merged[merged.length - 1];
 		if (last && range.start <= last.end + 1) {
 			last.end = Math.max(last.end, range.end);
 			if (range.p > last.p) last.p = range.p;
-			continue;
+			return;
 		}
 		merged.push({ ...range });
-	}
+	});
 	return merged.sort((a, b) => b.p - a.p || a.start - b.start);
 }
 

@@ -1,5 +1,6 @@
 import type { Frame, Page } from "puppeteer-core";
 import axeSource from "axe-core/axe.min.js" with { type: "text" };
+import { each, eachAsync, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options accepted by the browser accessibility audit helper. */
 export interface BrowserA11yOptions {
@@ -166,14 +167,11 @@ async function resolveChildFrame(parent: Frame, path: Array<string | string[]>):
 	const handle = await parent.evaluateHandle((selectorPath: Array<string | string[]>) => {
 		const last = selectorPath[selectorPath.length - 1]!;
 		// Serialized page-side callback: the project intentionally omits DOM library types.
-		let root: PageQueryRoot | null = (globalThis as unknown as { document: PageQueryRoot }).document;
-		let element: PageQueryElement | null = null;
-		for (const selector of Array.isArray(last) ? last : [last]) {
-			element = root?.querySelector(selector) ?? null;
-			root = element?.shadowRoot ?? null;
-			if (!element) return null;
-		}
-		return element;
+		const { document } = globalThis as unknown as { document: PageQueryRoot };
+		return (Array.isArray(last) ? last : [last]).reduce<PageQueryElement | null>((found, selector, index) => {
+			const root = index === 0 ? document : found?.shadowRoot;
+			return root?.querySelector(selector) ?? null;
+		}, null);
 	}, path);
 	try {
 		return (await handle.asElement()?.contentFrame()) ?? null;
@@ -230,15 +228,22 @@ export async function runA11yAudit(page: Page, options: BrowserA11yOptions = {})
 		if (!partial.frames.length) return;
 		// Resolve all sibling selectors against the parent before a child's audit can change the page.
 		const children: Array<{ frame: Frame | null; context: unknown }> = [];
-		for (let index = 0; index < partial.frames.length; index += 1) {
-			const childContext = frameContexts[index];
-			const child =
-				childContext === undefined
-					? null
-					: await resolveChildFrame(frame, partial.frames[index]!.selector).catch(() => null);
-			children.push({ frame: child, context: childContext });
-		}
-		for (const child of children) await visit(child.frame, undefined, child.context);
+		await iterateAsync(
+			0 as number,
+			index => index < partial.frames.length,
+			index => index + 1,
+			async (index: number) => {
+				const childContext = frameContexts[index];
+				const child =
+					childContext === undefined
+						? null
+						: await resolveChildFrame(frame, partial.frames[index]!.selector).catch(() => null);
+				children.push({ frame: child, context: childContext });
+			},
+		);
+		await eachAsync(children, async child => {
+			await visit(child.frame, undefined, child.context);
+		});
 	};
 	await visit(page.mainFrame(), request.selector);
 	const raw = await page.evaluate(getEvaluateFinish() as never, partials, request);
@@ -265,18 +270,20 @@ export function formatA11ySummary(result: BrowserA11yResult): string {
 		`axe-core: ${result.engine.version}  violations: ${result.counts.violations}  incomplete: ${result.counts.incomplete}  passes: ${result.counts.passes}`,
 	];
 	const append = (results: BrowserA11yViolation[]): void => {
-		for (const violation of results) {
+		each(results, violation => {
 			const noun = violation.nodeCount === 1 ? "node" : "nodes";
 			lines.push(
 				`[${violation.impact ?? "unknown"}] ${violation.id}: ${violation.help} (${violation.nodeCount} ${noun})`,
 				`  ${violation.helpUrl}`,
 			);
-			for (const node of violation.nodes) lines.push(`  - ${renderTarget(node.target)}`);
+			each(violation.nodes, node => {
+				lines.push(`  - ${renderTarget(node.target)}`);
+			});
 			if (violation.nodeCount > violation.nodes.length) {
 				const remaining = violation.nodeCount - violation.nodes.length;
 				lines.push(`  … and ${remaining} more node${remaining === 1 ? "" : "s"}`);
 			}
-		}
+		});
 	};
 	if (result.violations.length > 0) {
 		lines.push("");

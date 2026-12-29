@@ -11,6 +11,7 @@ import {
 	cfgBashInterceptorPatterns,
 	DEFAULT_BASH_INTERCEPTOR_RULES,
 } from "../exec/settings";
+import { type Returned, each, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface InterceptionResult {
 	/** If true, the bash command should be blocked */
@@ -23,13 +24,13 @@ export interface InterceptionResult {
 
 function interceptionCandidates(command: string): string[] {
 	const candidates = [command.trim()];
-	for (const segment of extractFlatShellCommandSegments(command)) {
+	each(extractFlatShellCommandSegments(command), segment => {
 		// A stage reading piped stdin cannot be replaced by any dedicated tool.
-		if (segment.pipedStdin) continue;
+		if (segment.pipedStdin) return;
 		candidates.push(segment.text);
 		const withoutAssignments = withoutLeadingEnvironmentAssignments(segment.text);
 		if (withoutAssignments) candidates.push(withoutAssignments);
-	}
+	});
 	return candidates;
 }
 
@@ -41,24 +42,30 @@ export function checkBashInterception(
 	originalCommand = command,
 ): InterceptionResult {
 	const candidates = interceptionCandidates(command);
-	for (const rule of rules) {
-		if (!availableTools.includes(rule.tool)) continue;
-		let regex: RegExp;
-		try {
-			regex = new RegExp(rule.pattern, rule.flags ?? "");
-		} catch {
-			continue;
-		}
-		for (const candidate of candidates) {
-			// A configured global or sticky regex carries state across calls.
-			regex.lastIndex = 0;
-			if (!regex.test(candidate)) continue;
-			return {
-				block: true,
-				message: `Blocked: ${rule.message}\n\nOriginal command: ${originalCommand}`,
-				suggestedTool: rule.tool,
-			};
-		}
+	{
+		const walked1 = firstKernel(rules, (rule): Returned<InterceptionResult> | undefined => {
+			if (!availableTools.includes(rule.tool)) return;
+			let regex: RegExp;
+			try {
+				regex = new RegExp(rule.pattern, rule.flags ?? "");
+			} catch {
+				return;
+			}
+			{
+				const walked = firstKernel(candidates, (candidate): Returned<InterceptionResult> | undefined => {
+					// A configured global or sticky regex carries state across calls.
+					regex.lastIndex = 0;
+					if (!regex.test(candidate)) return;
+					return returning({
+						block: true,
+						message: `Blocked: ${rule.message}\n\nOriginal command: ${originalCommand}`,
+						suggestedTool: rule.tool,
+					});
+				});
+				if (walked) return walked;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return { block: false };
 }
@@ -78,11 +85,17 @@ export function bashInterception(
 ): string | undefined {
 	if (!cfgBashInterceptorEnabled.get(settings)) return undefined;
 	const rules = cfgBashInterceptorPatterns.get(settings).filter(rule => !name || rule.tool !== "bash");
-	for (const commandToCheck of rawCommand === command ? [command] : [rawCommand, command]) {
-		const first = tokenizeShellSegments(commandToCheck)[0]?.[0];
-		if (first !== undefined && toolCommands.has(first)) continue;
-		const interception = checkBashInterception(commandToCheck, toolNames, rules, rawCommand);
-		if (interception.block) return interception.message ?? "Command blocked";
+	{
+		const walked2 = firstKernel(
+			rawCommand === command ? [command] : [rawCommand, command],
+			(commandToCheck): Returned<string | undefined> | undefined => {
+				const first = tokenizeShellSegments(commandToCheck)[0]?.[0];
+				if (first !== undefined && toolCommands.has(first)) return;
+				const interception = checkBashInterception(commandToCheck, toolNames, rules, rawCommand);
+				if (interception.block) return returning(interception.message ?? "Command blocked");
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	return undefined;
 }

@@ -31,6 +31,7 @@ import { AuthStorage, SqliteAuthCredentialStore } from "../session/auth-storage"
 import { resolveSessionFileArg } from "./session-arg";
 import { SessionManager } from "../session/session-manager";
 import { initTheme } from "../ui/theme/service";
+import { type Break, BREAK, each, iterateAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface RenderCommandArgs {
 	/** Session file path or id prefix; default: most recent session for cwd. */
@@ -55,13 +56,25 @@ function transcriptRows(mode: InteractiveMode, width: number): string[] {
 	const env = staticEnvironment(currentTheme());
 	const rows: string[] = [];
 	let above: UiNode | undefined;
-	for (const node of transcript.nodes()) {
+	each(transcript.nodes(), node => {
 		const block = renderBlock(node, width, { env }).rows;
-		if (block.length === 0) continue;
-		if (above) for (let gap = transcript.separator(above, node); gap > 0; gap--) rows.push("");
+		if (block.length === 0) return;
+		if (above) {
+			let cursor = transcript.separator(above, node);
+			const spin = (gap: number, budget: number): Break | undefined => {
+				if (!(gap > 0)) return BREAK;
+				rows.push("");
+				if (budget === 0) {
+					cursor = gap - 1;
+					return;
+				}
+				return spin(gap - 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 		rows.push(...block);
 		above = node;
-	}
+	});
 	return rows;
 }
 
@@ -133,17 +146,24 @@ export async function runRenderCommand(args: RenderCommandArgs): Promise<number>
 
 		const entries = sessionManager.getEntries();
 		let messageCount = 0;
-		for (const entry of entries) if (entry.type === "message") messageCount++;
+		each(entries, entry => {
+			if (entry.type === "message") messageCount++;
+		});
 
 		const repaints: { ms: number; bytes: number }[] = [];
-		for (let i = 0; i < (args.repaint ?? 0); i++) {
-			const start = performance.now();
-			const before = terminal.bytes();
-			const repainted = mode.shell.nextFrame();
-			mode.shell.host?.replayHistory();
-			await repainted;
-			repaints.push({ ms: performance.now() - start, bytes: terminal.bytes() - before });
-		}
+		await iterateAsync(
+			0 as number,
+			i => i < (args.repaint ?? 0),
+			i => i + 1,
+			async () => {
+				const start = performance.now();
+				const before = terminal.bytes();
+				const repainted = mode!.shell.nextFrame();
+				mode!.shell.host?.replayHistory();
+				await repainted;
+				repaints.push({ ms: performance.now() - start, bytes: terminal.bytes() - before });
+			},
+		);
 
 		const lines = transcriptRows(mode, width);
 		if (!args.quiet) {

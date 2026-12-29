@@ -26,6 +26,7 @@ import { parseXUrl } from "../web/x";
 
 import { cfgDisabledExtensions, cfgExtensions, cfgSkills } from "../extensibility/settings";
 import { cfgMcpAllowedServers, cfgMcpEnableProjectConfig } from "../mcp/settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ReadCommandArgs {
 	path: string;
@@ -117,7 +118,7 @@ export async function runReadCommand(cmd: ReadCommandArgs): Promise<void> {
 		const tool = wrapToolWithMetaNotice(new ReadTool(session));
 		const result = await tool.execute("omp-read", { path: cmd.path });
 
-		for (const block of result.content) {
+		each(result.content, block => {
 			if (block.type === "text") {
 				process.stdout.write(block.text);
 				if (!block.text.endsWith("\n")) process.stdout.write("\n");
@@ -127,7 +128,7 @@ export async function runReadCommand(cmd: ReadCommandArgs): Promise<void> {
 					chalk.dim(`[image content: ${block.mimeType}, ${decodedBytes} bytes base64-decoded]\n`),
 				);
 			}
-		}
+		});
 	} catch (err) {
 		process.stderr.write(`${chalk.red(renderError(err))}\n`);
 		failed = true;

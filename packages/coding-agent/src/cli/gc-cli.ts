@@ -67,6 +67,19 @@ import {
 } from "./gc-settings";
 import { applyStrip, planStrip, type StripPlan } from "./gc-strip";
 import { createProgressTracker, type ProgressOutput, type ProgressTracker } from "./progress-reporter";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	forAwait,
+	iterateAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const BLOB_FILE_RE = /^([a-f0-9]{64})(?:\.[A-Za-z0-9][A-Za-z0-9._-]{0,31})?$/;
 const BLOB_REF_RE = /\bblob:sha256:([a-f0-9]{64})\b/gi;
@@ -429,7 +442,9 @@ async function readTextIfPresent(file: string): Promise<string> {
 async function scanSessionLinesIfPresent(file: string, onLine: (line: Uint8Array) => void): Promise<void> {
 	// readLines buffers at most the largest record, including malformed records.
 	const scan = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
-		for await (const line of readLines(stream)) onLine(line);
+		await forAwait(readLines(stream), async line => {
+			onLine(line);
+		});
 	};
 	try {
 		const stream = Bun.file(file).stream();
@@ -472,29 +487,32 @@ async function collectReferencedBlobHashes(
 ): Promise<Set<string>> {
 	const files = new Map<string, string>();
 	const decoder = new TextDecoder();
-	for (const root of sessionRoots) {
-		for (const file of [
-			...(await collectGlobFiles(JSONL_GLOB, root)),
-			...(await collectGlobFiles(JSONL_GZ_GLOB, root)),
-			...(await collectGlobFiles(JSONL_BACKUP_GLOB, root)),
-		]) {
-			files.set(normalizePathForComparison(file), file);
-		}
-	}
-	for (const file of exactSessionFiles) {
+	await eachAsync(sessionRoots, async root => {
+		each(
+			[
+				...(await collectGlobFiles(JSONL_GLOB, root)),
+				...(await collectGlobFiles(JSONL_GZ_GLOB, root)),
+				...(await collectGlobFiles(JSONL_BACKUP_GLOB, root)),
+			],
+			file => {
+				files.set(normalizePathForComparison(file), file);
+			},
+		);
+	});
+	each(exactSessionFiles, file => {
 		files.set(normalizePathForComparison(file), file);
-	}
+	});
 
 	const hashes = new Set<string>();
-	for (const file of track.each("Scanning transcripts for blob refs", [...files.values()])) {
+	await eachAsync(track.each("Scanning transcripts for blob refs", [...files.values()]), async file => {
 		// Keep raw-text matching: recoverable malformed records can still own blobs.
 		await scanSessionLinesIfPresent(file, line => {
-			for (const match of decoder.decode(line).matchAll(BLOB_REF_RE)) {
+			each(decoder.decode(line).matchAll(BLOB_REF_RE), match => {
 				const hash = match[1]?.toLowerCase();
 				if (hash && BLOB_HASH_RE.test(hash)) hashes.add(hash);
-			}
+			});
 		});
-	}
+	});
 	return hashes;
 }
 
@@ -512,12 +530,12 @@ async function collectRegisteredSessionPaths(registryDir: string): Promise<strin
 		throw error;
 	}
 	const files = new Map<string, string>();
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		const recorded = (await readTextIfPresent(path.join(registryDir, entry))).trim();
-		if (!recorded) continue;
+		if (!recorded) return;
 		const sessionFile = path.resolve(recorded);
 		files.set(normalizePathForComparison(sessionFile), sessionFile);
-	}
+	});
 	return [...files.values()];
 }
 
@@ -536,15 +554,15 @@ async function collectBreadcrumbSessionFiles(breadcrumbDir: string): Promise<str
 		throw error;
 	}
 	const files = new Map<string, string>();
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		const text = await readTextIfPresent(path.join(breadcrumbDir, entry));
 		const lines = text.split("\n");
 		const breadcrumbCwd = lines[0]?.trim();
 		const recordedSessionFile = lines[1]?.trim();
-		if (!breadcrumbCwd || !recordedSessionFile) continue;
+		if (!breadcrumbCwd || !recordedSessionFile) return;
 		const sessionFile = path.resolve(breadcrumbCwd, recordedSessionFile);
 		files.set(normalizePathForComparison(sessionFile), sessionFile);
-	}
+	});
 	return [...files.values()];
 }
 
@@ -559,24 +577,24 @@ async function collectBlobCandidates(blobDir: string, track: ProgressTracker): P
 
 	const byHash = new Map<string, BlobCandidate>();
 	const staging: BlobStagingFile[] = [];
-	for (const entry of track.each("Listing blobs", entries)) {
+	await eachAsync(track.each("Listing blobs", entries), async entry => {
 		const isStaging = BLOB_STAGING_RE.test(entry);
 		const hash = isStaging ? undefined : entry.match(BLOB_FILE_RE)?.[1];
-		if (!isStaging && !hash) continue;
+		if (!isStaging && !hash) return;
 		const file = path.join(blobDir, entry);
 		const stat = await statIfPresent(file);
-		if (!stat) continue;
-		if (!stat.isFile()) continue;
+		if (!stat) return;
+		if (!stat.isFile()) return;
 		if (!hash) {
 			staging.push({ path: file, bytes: stat.size, mtimeMs: stat.mtimeMs });
-			continue;
+			return;
 		}
 		const candidate = byHash.get(hash) ?? { hash, paths: [], bytes: 0, mtimeMs: stat.mtimeMs };
 		candidate.paths.push(file);
 		candidate.bytes += stat.size;
 		candidate.mtimeMs = Math.max(candidate.mtimeMs, stat.mtimeMs);
 		byHash.set(hash, candidate);
-	}
+	});
 	return { candidates: [...byHash.values()].sort((a, b) => a.hash.localeCompare(b.hash)), staging };
 }
 
@@ -623,7 +641,9 @@ async function deleteBlobCandidate(
 		}
 		if (stat) files.unshift(moved);
 	}
-	for (const file of files) await unlinkBlobFile(file, result);
+	await eachAsync(files, async file => {
+		await unlinkBlobFile(file, result);
+	});
 	return true;
 }
 
@@ -650,13 +670,13 @@ async function runBlobGc(options: ResolvedGcOptions, archiveSessionsRoot: string
 	const sessionsRoot = getSessionsDir(options.agentDir);
 	const defaultRoots = [sessionsRoot, archiveSessionsRoot];
 	const exactSessionFiles = new Map<string, string>();
-	for (const file of await collectRegisteredSessionPaths(getCustomSessionFilesDir(options.agentDir))) {
-		if (!(await statIfPresent(file))?.isFile()) continue;
+	await eachAsync(await collectRegisteredSessionPaths(getCustomSessionFilesDir(options.agentDir)), async file => {
+		if (!(await statIfPresent(file))?.isFile()) return;
 		exactSessionFiles.set(normalizePathForComparison(file), file);
-	}
-	for (const file of await collectBreadcrumbSessionFiles(getTerminalSessionsDir(options.agentDir))) {
+	});
+	each(await collectBreadcrumbSessionFiles(getTerminalSessionsDir(options.agentDir)), file => {
 		exactSessionFiles.set(normalizePathForComparison(file), file);
-	}
+	});
 	const referenced = await collectReferencedBlobHashes(defaultRoots, [...exactSessionFiles.values()], options.track);
 	const { candidates, staging } = await collectBlobCandidates(blobDir, options.track);
 	const result: BlobGcResult = {
@@ -669,21 +689,21 @@ async function runBlobGc(options: ResolvedGcOptions, archiveSessionsRoot: string
 	};
 
 	const deleteBeforeMs = Date.now() - GC_WRITE_GRACE_MS;
-	for (const candidate of options.track.each("Scanning blobs", candidates)) {
-		if (referenced.has(candidate.hash)) continue;
-		if (candidate.mtimeMs > deleteBeforeMs) continue;
-		if (options.apply && !(await deleteBlobCandidate(candidate, deleteBeforeMs, result))) continue;
+	await eachAsync(options.track.each("Scanning blobs", candidates), async candidate => {
+		if (referenced.has(candidate.hash)) return;
+		if (candidate.mtimeMs > deleteBeforeMs) return;
+		if (options.apply && !(await deleteBlobCandidate(candidate, deleteBeforeMs, result))) return;
 		result.wouldDelete += candidate.paths.length;
 		result.bytes += candidate.bytes;
-	}
+	});
 	// A live write renames its staging file away within milliseconds; one past
 	// the grace was left by a killed or crashed writer and nothing will claim it.
-	for (const file of staging) {
-		if (file.mtimeMs > deleteBeforeMs) continue;
+	await eachAsync(staging, async file => {
+		if (file.mtimeMs > deleteBeforeMs) return;
 		result.wouldDelete += 1;
 		result.bytes += file.bytes;
 		if (options.apply) await unlinkBlobFile(file.path, result);
-	}
+	});
 	return result;
 }
 
@@ -744,13 +764,13 @@ async function collectDanglingPointers(
 ): Promise<StaleCandidate[]> {
 	const deleteBeforeMs = Date.now() - STALE_POINTER_GRACE_MS;
 	const candidates: StaleCandidate[] = [];
-	for (const file of await listFilesIfPresent(dir)) {
+	await eachAsync(await listFilesIfPresent(dir), async file => {
 		const stat = await statIfPresent(file);
-		if (!stat || stat.mtimeMs > deleteBeforeMs) continue;
+		if (!stat || stat.mtimeMs > deleteBeforeMs) return;
 		const target = resolveTarget(await readTextIfPresent(file));
-		if (!target || !(await sessionFileMissing(target))) continue;
+		if (!target || !(await sessionFileMissing(target))) return;
 		candidates.push({ kind, paths: [file], bytes: stat.size });
-	}
+	});
 	return candidates;
 }
 
@@ -764,11 +784,11 @@ async function collectExpiredFiles(
 	options: ResolvedGcOptions,
 ): Promise<Array<{ file: string; bytes: number }>> {
 	const files: Array<{ file: string; bytes: number; mtimeMs: number }> = [];
-	for (const file of await listFilesIfPresent(dir)) {
-		if (!file.endsWith(suffix)) continue;
+	await eachAsync(await listFilesIfPresent(dir), async file => {
+		if (!file.endsWith(suffix)) return;
 		const stat = await statIfPresent(file);
 		if (stat) files.push({ file, bytes: stat.size, mtimeMs: stat.mtimeMs });
-	}
+	});
 	files.sort((a, b) => b.mtimeMs - a.mtimeMs);
 	const deleteBeforeMs = Date.now() - Math.max(options.staleRetainDays * DAY_MS, GC_WRITE_GRACE_MS);
 	return files.slice(options.staleRetainNewest).filter(entry => entry.mtimeMs < deleteBeforeMs);
@@ -795,16 +815,16 @@ async function runStaleGc(options: ResolvedGcOptions): Promise<StaleGcResult> {
 	];
 	const stores = resolveConfigRootStores(options.agentDir);
 	if (stores) {
-		for (const { file, bytes } of await collectExpiredFiles(stores.reportsDir, ".tar.gz", options)) {
+		each(await collectExpiredFiles(stores.reportsDir, ".tar.gz", options), ({ file, bytes }) => {
 			candidates.push({ kind: "expiredReports", paths: [file], bytes });
-		}
+		});
 		// A replica a terminal's breadcrumb points at is what `--continue` resumes
 		// there; one a running guest holds is skipped at removal (ownership lease).
 		const resumable = new Set(
 			(await collectBreadcrumbSessionFiles(breadcrumbDir)).map(file => normalizePathForComparison(file)),
 		);
-		for (const { file, bytes } of await collectExpiredFiles(stores.collabDir, SESSION_SUFFIX, options)) {
-			if (resumable.has(normalizePathForComparison(file))) continue;
+		each(await collectExpiredFiles(stores.collabDir, SESSION_SUFFIX, options), ({ file, bytes }) => {
+			if (resumable.has(normalizePathForComparison(file))) return;
 			candidates.push({
 				kind: "expiredReplicas",
 				// The replica's custom-session marker would only dangle once it is gone.
@@ -812,7 +832,7 @@ async function runStaleGc(options: ResolvedGcOptions): Promise<StaleGcResult> {
 				bytes,
 				ownedSession: file,
 			});
-		}
+		});
 	}
 
 	const result: StaleGcResult = {
@@ -825,18 +845,20 @@ async function runStaleGc(options: ResolvedGcOptions): Promise<StaleGcResult> {
 		bytes: 0,
 		errors: [],
 	};
-	for (const candidate of options.track.each("Scanning stale entries", candidates)) {
+	await eachAsync(options.track.each("Scanning stale entries", candidates), async candidate => {
 		const lease = candidate.ownedSession
 			? await tryAcquireSessionFileLease(candidate.ownedSession, getSessionsDir(options.agentDir))
 			: undefined;
-		if (lease === null) continue;
+		if (lease === null) return;
 		try {
 			result[candidate.kind] += 1;
 			result.wouldDelete += 1;
 			result.bytes += candidate.bytes;
-			if (!options.apply) continue;
+			if (!options.apply) return;
 			try {
-				for (const target of candidate.paths) await fs.rm(target, { recursive: true, force: true });
+				await eachAsync(candidate.paths, async target => {
+					await fs.rm(target, { recursive: true, force: true });
+				});
 				result.deleted += 1;
 			} catch (error) {
 				result.errors.push(`${candidate.paths[0]}: ${errorMessage(error)}`);
@@ -845,7 +867,7 @@ async function runStaleGc(options: ResolvedGcOptions): Promise<StaleGcResult> {
 			// Held through the removal so a guest cannot reopen the replica mid-delete.
 			lease?.release();
 		}
-	}
+	});
 	return result;
 }
 
@@ -880,12 +902,15 @@ async function listActiveSessions(sessionsRoot: string, track: ProgressTracker):
 
 	const storage = new FileSessionStorage();
 	const sessions: SessionInfo[] = [];
-	for (const entry of track.each(
-		"Listing sessions",
-		entries.filter(entry => entry.isDirectory()),
-	)) {
-		sessions.push(...(await listSessionsReadOnly(path.join(sessionsRoot, entry.name), storage)));
-	}
+	await eachAsync(
+		track.each(
+			"Listing sessions",
+			entries.filter(entry => entry.isDirectory()),
+		),
+		async entry => {
+			sessions.push(...(await listSessionsReadOnly(path.join(sessionsRoot, entry.name), storage)));
+		},
+	);
 	sessions.sort((a, b) => b.modified.getTime() - a.modified.getTime());
 	return sessions;
 }
@@ -916,15 +941,23 @@ async function listNestedSessionsReadOnly(artifactsRoot: string): Promise<Sessio
 	const dirs = [...new Set(files.map(file => path.dirname(file)))].sort();
 	const storage = new FileSessionStorage();
 	const sessions: SessionInfo[] = [];
-	for (const dir of dirs) sessions.push(...(await listSessionsReadOnly(dir, storage)));
+	await eachAsync(dirs, async dir => {
+		sessions.push(...(await listSessionsReadOnly(dir, storage)));
+	});
 	sessions.sort((a, b) => b.modified.getTime() - a.modified.getTime());
 	return sessions;
 }
 
 async function hasLiveNestedSessions(session: SessionInfo, archiveBeforeMs: number): Promise<boolean> {
-	for (const nested of await listNestedSessionsReadOnly(sessionArtifactsPath(session.path))) {
-		if (nested.status && ACTIVE_STATUSES.has(nested.status)) return true;
-		if (nested.modified.getTime() > archiveBeforeMs) return true;
+	{
+		const walked = first(
+			await listNestedSessionsReadOnly(sessionArtifactsPath(session.path)),
+			(nested): Returned<boolean> | undefined => {
+				if (nested.status && ACTIVE_STATUSES.has(nested.status)) return returning(true);
+				if (nested.modified.getTime() > archiveBeforeMs) return returning(true);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -1016,10 +1049,10 @@ class SessionLineageHeaderReader {
 async function readSessionLineageHeader(file: string): Promise<SessionLineageHeader | undefined> {
 	const decoder = new TextDecoder();
 	const reader = new SessionLineageHeaderReader();
-	for await (const line of readLines(Bun.file(file).stream())) {
+	await forAwait(readLines(Bun.file(file).stream()), async line => {
 		reader.read(decoder.decode(line));
-		if (reader.done) break;
-	}
+		if (reader.done) return BREAK;
+	});
 	return reader.header;
 }
 
@@ -1093,7 +1126,7 @@ async function moveSessionWithArtifacts(candidate: ArchiveCandidate): Promise<vo
 			moved.push({ source: sourceArtifacts, destination: destArtifacts });
 		}
 	} catch (error) {
-		for (const move of moved.reverse()) {
+		await eachAsync(moved.reverse(), async move => {
 			try {
 				if (move.compressed) {
 					await restoreGzipSessionFile(move.destination, move.source);
@@ -1103,20 +1136,20 @@ async function moveSessionWithArtifacts(candidate: ArchiveCandidate): Promise<vo
 			} catch {
 				// Preserve the original failure; rollback failure is reported by the next scan.
 			}
-		}
+		});
 		throw error;
 	}
 }
 
 async function collectArchivedSessionIds(archiveRoot: string, track: ProgressTracker): Promise<string[]> {
 	const ids = new Set<string>();
-	for (const file of track.each(
-		"Scanning archive for history ids",
-		await collectGlobFiles(JSONL_GZ_GLOB, archiveRoot),
-	)) {
-		const id = (await scanArchivedSession(file))?.id;
-		if (id) ids.add(id);
-	}
+	await eachAsync(
+		track.each("Scanning archive for history ids", await collectGlobFiles(JSONL_GZ_GLOB, archiveRoot)),
+		async file => {
+			const id = (await scanArchivedSession(file))?.id;
+			if (id) ids.add(id);
+		},
+	);
 	return [...ids].sort();
 }
 
@@ -1131,7 +1164,9 @@ async function cleanupHistoryRowsForArchivedSessions(
 
 	const cleanupIds = new Set(archivedSessionIds);
 	try {
-		for (const id of await collectArchivedSessionIds(archiveRoot, options.track)) cleanupIds.add(id);
+		each(await collectArchivedSessionIds(archiveRoot, options.track), id => {
+			cleanupIds.add(id);
+		});
 	} catch (error) {
 		result.errors.push(`history cleanup scan: ${errorMessage(error)}`);
 	}
@@ -1208,24 +1243,26 @@ function statsIdentityKey(table: StatsEntryTable, identity: StatsEntryIdentity):
 
 function statsIdentityKeys(identities: Record<StatsEntryTable, StatsEntryIdentity[]>): Set<string> {
 	const keys = new Set<string>();
-	for (const table of STATS_ENTRY_TABLES) {
-		for (const identity of identities[table]) keys.add(statsIdentityKey(table, identity));
-	}
+	each(STATS_ENTRY_TABLES, table => {
+		each(identities[table], identity => {
+			keys.add(statsIdentityKey(table, identity));
+		});
+	});
 	return keys;
 }
 
 function collectStoredStatsSessionPaths(db: Database): string[] {
 	const sessionPaths = new Set<string>();
-	for (const table of STATS_SESSION_TABLES) {
-		if (!tableExists(db, table) || !tableHasColumn(db, table, "session_file")) continue;
+	each(STATS_SESSION_TABLES, table => {
+		if (!tableExists(db, table) || !tableHasColumn(db, table, "session_file")) return;
 		using stmt = db.prepare(`SELECT DISTINCT session_file FROM ${table}`);
 		const rows = stmt.all() as Array<{
 			session_file?: string | null;
 		}>;
-		for (const row of rows) {
+		each(rows, row => {
 			if (typeof row.session_file === "string") sessionPaths.add(row.session_file);
-		}
-	}
+		});
+	});
 	return [...sessionPaths];
 }
 
@@ -1240,11 +1277,16 @@ function logicalSessionRootForStatsPath(statsPath: string, sessionPath: string):
 
 	const artifactsDirname = sessionFilename.slice(0, -SESSION_SUFFIX.length);
 	let directory = path.dirname(path.resolve(statsPath));
-	while (true) {
-		if (path.basename(directory) === artifactsDirname) return `${directory}${SESSION_SUFFIX}`;
-		const parent = path.dirname(directory);
-		if (parent === directory) return undefined;
-		directory = parent;
+	{
+		const spin = (budget: number): Returned<string | undefined> | undefined => {
+			if (path.basename(directory) === artifactsDirname) return returning(`${directory}${SESSION_SUFFIX}`);
+			const parent = path.dirname(directory);
+			if (parent === directory) return returning(undefined);
+			directory = parent;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		return unfold(() => spin(64)).value;
 	}
 }
 
@@ -1261,8 +1303,8 @@ function managedHistoricalSessionPaths(
 	const root = path.resolve(sessionsRoot);
 	const filename = path.basename(currentSessionPath);
 	const paths = new Set<string>();
-	for (const previousSessionFile of header.previousSessionFiles) {
-		if (!path.isAbsolute(previousSessionFile) || path.basename(previousSessionFile) !== filename) continue;
+	each(header.previousSessionFiles, previousSessionFile => {
+		if (!path.isAbsolute(previousSessionFile) || path.basename(previousSessionFile) !== filename) return;
 		const resolved = path.resolve(previousSessionFile);
 		const relative = path.relative(root, resolved);
 		if (
@@ -1272,10 +1314,10 @@ function managedHistoricalSessionPaths(
 			path.isAbsolute(relative) ||
 			!resolved.endsWith(SESSION_SUFFIX)
 		) {
-			continue;
+			return;
 		}
 		paths.add(resolved);
-	}
+	});
 	return [...paths];
 }
 
@@ -1284,10 +1326,10 @@ function resolveLogicalSessionMatch(
 	nodes: StatsLineageNode[],
 ): { node: StatsLineageNode; logicalRoot: string } | undefined {
 	const matches: Array<{ node: StatsLineageNode; logicalRoot: string }> = [];
-	for (const node of nodes) {
+	each(nodes, node => {
 		const logicalRoot = logicalSessionRootForStatsPath(statsPath, node.path);
 		if (logicalRoot) matches.push({ node, logicalRoot });
-	}
+	});
 	const exact = matches.filter(match => path.resolve(match.logicalRoot) === path.resolve(match.node.path));
 	if (exact.length === 1) return exact[0];
 	if (exact.length > 1) return undefined;
@@ -1327,81 +1369,89 @@ function buildStatsCleanupPlans(
 	const db = new Database(dbPath);
 	try {
 		db.run("PRAGMA busy_timeout = 5000");
-		for (const storedPath of collectStoredStatsSessionPaths(db)) {
+		each(collectStoredStatsSessionPaths(db), storedPath => {
 			const match = resolveLogicalSessionMatch(storedPath, nodes);
 			if (match) match.node.statsPaths.add(match.logicalRoot);
-		}
+		});
 	} finally {
 		db.close();
 	}
 
-	for (const child of nodes) {
+	each(nodes, child => {
 		if (
 			!child.parentSession ||
 			(!path.isAbsolute(child.parentSession) && !child.parentSession.endsWith(SESSION_SUFFIX))
 		) {
-			continue;
+			return;
 		}
 		const match = resolveLogicalSessionMatch(child.parentSession, nodes);
 		if (match) match.node.statsPaths.add(match.logicalRoot);
-	}
+	});
 
 	const archivedPathClaimCounts = new Map<string, number>();
-	for (const archived of archivedNodes) {
-		for (const statsPath of archived.statsPaths) {
+	each(archivedNodes, archived => {
+		each(archived.statsPaths, statsPath => {
 			const key = path.resolve(statsPath);
 			archivedPathClaimCounts.set(key, (archivedPathClaimCounts.get(key) ?? 0) + 1);
-		}
-	}
+		});
+	});
 	const ambiguousArchivedPathKeys = new Set(
 		[...archivedPathClaimCounts].filter(([, count]) => count > 1).map(([key]) => key),
 	);
 
 	const aliases = new Map<string, StatsLineageNode | null>();
 	const identityKeysByNode = new Map<StatsLineageNode, Set<string>>();
-	for (const node of nodes) {
+	each(nodes, node => {
 		const keys = new Set([
 			`id:${node.id}`,
 			...[...node.statsPaths].map(statsPath => `path:${path.resolve(statsPath)}`),
 		]);
 		identityKeysByNode.set(node, keys);
-		for (const key of keys) {
+		each(keys, key => {
 			if (!aliases.has(key)) {
 				aliases.set(key, node);
 			} else if (aliases.get(key) !== node) {
 				aliases.set(key, null);
 			}
-		}
-	}
+		});
+	});
 
 	const incompleteLineage = new Set<StatsLineageNode>();
 	const lineageKeysByNode = new Map<StatsLineageNode, Set<string>>();
-	for (const node of nodes) {
+	each(nodes, node => {
 		const lineageKeys = new Set(identityKeysByNode.get(node));
 		let current: StatsLineageNode | null = node;
 		const seen = new Set<StatsLineageNode>();
-		while (current?.parentSession) {
-			if (seen.has(current)) {
-				incompleteLineage.add(node);
-				break;
-			}
-			seen.add(current);
-			const parentReference = current.parentSession;
-			const parentKey =
-				path.isAbsolute(parentReference) || parentReference.endsWith(SESSION_SUFFIX)
-					? `path:${path.resolve(parentReference)}`
-					: `id:${parentReference}`;
-			lineageKeys.add(parentKey);
-			const parent = aliases.get(parentKey);
-			if (!parent) {
-				incompleteLineage.add(node);
-				break;
-			}
-			for (const key of identityKeysByNode.get(parent) ?? []) lineageKeys.add(key);
-			current = parent;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!current?.parentSession) return BREAK;
+				if (seen.has(current)) {
+					incompleteLineage.add(node);
+					return BREAK;
+				}
+				seen.add(current);
+				const parentReference = current.parentSession;
+				const parentKey =
+					path.isAbsolute(parentReference) || parentReference.endsWith(SESSION_SUFFIX)
+						? `path:${path.resolve(parentReference)}`
+						: `id:${parentReference}`;
+				lineageKeys.add(parentKey);
+				const parent = aliases.get(parentKey);
+				if (!parent) {
+					incompleteLineage.add(node);
+					return BREAK;
+				}
+				each(identityKeysByNode.get(parent) ?? [], key => {
+					lineageKeys.add(key);
+				});
+				current = parent;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		lineageKeysByNode.set(node, lineageKeys);
-	}
+	});
 
 	const retainedPathKeys = new Set(
 		retainedNodes.flatMap(retained => [...retained.statsPaths].map(statsPath => path.resolve(statsPath))),
@@ -1482,9 +1532,10 @@ function addSessionStatsIdentity(line: string, identities: Record<StatsEntryTabl
 				: Number.isFinite(parsedEntryTimestamp)
 					? parsedEntryTimestamp
 					: 0;
-		identities.messages.push({ entryId: record.id, timestamp, toolCallId: "" });
+		const entryId = record.id;
+		identities.messages.push({ entryId, timestamp, toolCallId: "" });
 		if (!("content" in message) || !Array.isArray(message.content)) return;
-		for (const block of message.content) {
+		each(message.content, block => {
 			if (
 				block &&
 				typeof block === "object" &&
@@ -1493,9 +1544,9 @@ function addSessionStatsIdentity(line: string, identities: Record<StatsEntryTabl
 				"id" in block &&
 				typeof block.id === "string"
 			) {
-				identities.tool_calls.push({ entryId: record.id, timestamp, toolCallId: block.id });
+				identities.tool_calls.push({ entryId, timestamp, toolCallId: block.id });
 			}
-		}
+		});
 	} catch {
 		// Stats parsing is also lenient: a malformed line cannot own a retained row.
 	}
@@ -1506,9 +1557,9 @@ async function collectSessionStatsIdentities(
 ): Promise<Record<StatsEntryTable, StatsEntryIdentity[]>> {
 	const identities = createStatsIdentities();
 	const decoder = new TextDecoder();
-	for await (const line of readLines(Bun.file(sessionPath).stream())) {
+	await forAwait(readLines(Bun.file(sessionPath).stream()), async line => {
 		addSessionStatsIdentity(decoder.decode(line), identities);
-	}
+	});
 	return identities;
 }
 
@@ -1525,23 +1576,25 @@ async function populateStatsTransferTargets(context: StatsCleanupContext): Promi
 
 	const incompleteIdentityKeys = new Set<string>();
 	let hasUnidentifiableIncompleteSession = false;
-	for (const retained of context.incompleteRetainedSessions) {
+	await eachAsync(context.incompleteRetainedSessions, async retained => {
 		const keys = statsIdentityKeys(await identitiesFor(retained));
 		if (keys.size === 0) hasUnidentifiableIncompleteSession = true;
-		for (const key of keys) incompleteIdentityKeys.add(key);
-	}
+		each(keys, key => {
+			incompleteIdentityKeys.add(key);
+		});
+	});
 
-	for (const plan of context.plans) {
+	await eachAsync(context.plans, async plan => {
 		if (context.incompleteRetainedSessions.length > 0) {
 			plan.preserveAll =
 				hasUnidentifiableIncompleteSession ||
 				plan.archivedIdentityKeys.size === 0 ||
 				[...plan.archivedIdentityKeys].some(key => incompleteIdentityKeys.has(key));
 		}
-		for (const retained of plan.retainedSessions) {
+		await eachAsync(plan.retainedSessions, async retained => {
 			plan.transfers.push({ path: retained.path, identities: await identitiesFor(retained) });
-		}
-	}
+		});
+	});
 }
 
 /**
@@ -1620,12 +1673,12 @@ function reconcileStatsRowsForSessions(dbPath: string, plans: StatsCleanupPlan[]
 		}));
 		let deleted = 0;
 		const tx = db.transaction((cleanupPlans: StatsCleanupPlan[]) => {
-			for (const plan of cleanupPlans) {
-				if (plan.preserveAll) continue;
+			each(cleanupPlans, plan => {
+				if (plan.preserveAll) return;
 				clearRetainedEntries.run();
-				for (const target of plan.transfers) {
-					for (const table of entryTables) {
-						for (const identity of target.identities[table]) {
+				each(plan.transfers, target => {
+					each(entryTables, table => {
+						each(target.identities[table], identity => {
 							insertRetainedEntry.run(
 								table,
 								identity.entryId,
@@ -1633,25 +1686,27 @@ function reconcileStatsRowsForSessions(dbPath: string, plans: StatsCleanupPlan[]
 								identity.toolCallId,
 								target.path,
 							);
-						}
-					}
-				}
-				for (const sessionPath of new Set(plan.sessionPaths)) {
-					for (const statement of transferStatements) statement.run(sessionPath);
-				}
-				for (const sessionPath of new Set(plan.sessionPaths)) {
+						});
+					});
+				});
+				each(new Set(plan.sessionPaths), sessionPath => {
+					each(transferStatements, statement => {
+						statement.run(sessionPath);
+					});
+				});
+				each(new Set(plan.sessionPaths), sessionPath => {
 					const nestedPrefix = `${sessionArtifactsPath(sessionPath)}${path.sep}`;
-					for (const { table, statement } of deletionStatements) {
+					each(deletionStatements, ({ table, statement }) => {
 						const requiresTransfer =
 							plan.retainedSessions.length > 0 &&
 							table !== "file_offsets" &&
 							!entryTables.some(entryTable => entryTable === table);
-						if (requiresTransfer) continue;
+						if (requiresTransfer) return;
 						const result = statement.run(sessionPath, nestedPrefix) as SqliteRunResult;
 						deleted += sqliteNumber(result.changes);
-					}
-				}
-			}
+					});
+				});
+			});
 		});
 		tx(plans);
 		return deleted;
@@ -1667,25 +1722,28 @@ async function collectArchivedStatsSessions(
 	onError: (file: string, error: unknown) => void,
 ): Promise<StatsSession[]> {
 	const sessions: StatsSession[] = [];
-	for (const file of track.each("Scanning archive for stats", await collectGlobFiles(JSONL_GZ_GLOB, archiveRoot))) {
-		const relative = path.relative(archiveRoot, file);
-		if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) continue;
-		const sourcePath = path.join(sessionsRoot, relative.slice(0, -".gz".length));
-		try {
-			const identities = createStatsIdentities();
-			const header = await scanArchivedSession(file, identities);
-			if (!header) throw new Error("archive is missing a valid session header");
-			sessions.push({
-				path: sourcePath,
-				id: header.id,
-				parentSession: header.parentSession,
-				historicalPaths: managedHistoricalSessionPaths(header, sourcePath, sessionsRoot),
-				identities,
-			});
-		} catch (error) {
-			onError(file, error);
-		}
-	}
+	await eachAsync(
+		track.each("Scanning archive for stats", await collectGlobFiles(JSONL_GZ_GLOB, archiveRoot)),
+		async file => {
+			const relative = path.relative(archiveRoot, file);
+			if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return;
+			const sourcePath = path.join(sessionsRoot, relative.slice(0, -".gz".length));
+			try {
+				const identities = createStatsIdentities();
+				const header = await scanArchivedSession(file, identities);
+				if (!header) throw new Error("archive is missing a valid session header");
+				sessions.push({
+					path: sourcePath,
+					id: header.id,
+					parentSession: header.parentSession,
+					historicalPaths: managedHistoricalSessionPaths(header, sourcePath, sessionsRoot),
+					identities,
+				});
+			} catch (error) {
+				onError(file, error);
+			}
+		},
+	);
 	return sessions;
 }
 
@@ -1706,7 +1764,7 @@ async function cleanupStatsRowsForArchivedSessions(
 	const sessionsRoot = getSessionsDir(options.agentDir);
 
 	const archivedByPath = new Map<string, StatsSession>();
-	for (const session of newlyArchivedSessions) {
+	each(newlyArchivedSessions, session => {
 		archivedByPath.set(path.resolve(session.path), {
 			path: session.path,
 			id: session.id,
@@ -1714,20 +1772,18 @@ async function cleanupStatsRowsForArchivedSessions(
 			historicalPaths: [],
 			identities: createStatsIdentities(),
 		});
-	}
+	});
 
 	let retainedSessions: SessionInfo[];
 	try {
-		for (const session of await collectArchivedStatsSessions(
-			archiveRoot,
-			sessionsRoot,
-			options.track,
-			(file, error) => {
+		each(
+			await collectArchivedStatsSessions(archiveRoot, sessionsRoot, options.track, (file, error) => {
 				result.errors.push(`stats cleanup scan ${file}: ${errorMessage(error)}`);
+			}),
+			session => {
+				archivedByPath.set(path.resolve(session.path), session);
 			},
-		)) {
-			archivedByPath.set(path.resolve(session.path), session);
-		}
+		);
 	} catch (error) {
 		result.errors.push(`stats cleanup scan: ${errorMessage(error)}`);
 	}
@@ -1772,22 +1828,22 @@ async function cleanupStatsRowsForArchivedSessions(
 async function collectSessionStagingFiles(sessionsRoot: string, exactSessionFiles: string[]): Promise<string[]> {
 	const files = new Map<string, string>();
 	try {
-		for await (const name of SESSION_STAGING_GLOB.scan({ cwd: sessionsRoot, dot: true })) {
-			if (!SESSION_STAGING_RE.exec(path.basename(name))?.[1]?.endsWith(SESSION_SUFFIX)) continue;
+		await forAwait(SESSION_STAGING_GLOB.scan({ cwd: sessionsRoot, dot: true }), async name => {
+			if (!SESSION_STAGING_RE.exec(path.basename(name))?.[1]?.endsWith(SESSION_SUFFIX)) return;
 			const file = path.join(sessionsRoot, name);
 			files.set(normalizePathForComparison(file), file);
-		}
+		});
 	} catch (error) {
 		if (codeOf(error) !== "ENOENT") throw error;
 	}
-	for (const sessionFile of exactSessionFiles) {
+	await eachAsync(exactSessionFiles, async sessionFile => {
 		const target = path.basename(sessionFile);
-		for (const file of await listFilesIfPresent(path.dirname(sessionFile))) {
+		each(await listFilesIfPresent(path.dirname(sessionFile)), file => {
 			if (SESSION_STAGING_RE.exec(path.basename(file))?.[1] === target) {
 				files.set(normalizePathForComparison(file), file);
 			}
-		}
-	}
+		});
+	});
 	return [...files.values()];
 }
 
@@ -1807,19 +1863,19 @@ async function sweepSessionStagingFiles(
 		...(await collectBreadcrumbSessionFiles(getTerminalSessionsDir(options.agentDir))),
 	];
 	const deleteBeforeMs = Date.now() - GC_WRITE_GRACE_MS;
-	for (const file of await collectSessionStagingFiles(sessionsRoot, exactSessionFiles)) {
+	await eachAsync(await collectSessionStagingFiles(sessionsRoot, exactSessionFiles), async file => {
 		const stat = await statIfPresent(file);
-		if (!stat?.isFile() || stat.mtimeMs > deleteBeforeMs) continue;
+		if (!stat?.isFile() || stat.mtimeMs > deleteBeforeMs) return;
 		result.wouldDeleteTemps += 1;
 		result.tempBytes += stat.size;
-		if (!options.apply) continue;
+		if (!options.apply) return;
 		try {
 			await fs.unlink(file);
 			result.deletedTemps += 1;
 		} catch (error) {
 			if (codeOf(error) !== "ENOENT") result.errors.push(`${file}: ${errorMessage(error)}`);
 		}
-	}
+	});
 }
 
 async function runArchiveGc(
@@ -1850,26 +1906,28 @@ async function runArchiveGc(
 	const inactiveSeenByCwd = new Map<string, number>();
 	const archiveBeforeMs = Date.now() - GC_WRITE_GRACE_MS;
 
-	for (const session of options.track.each("Scanning sessions to archive", sessions)) {
+	await eachAsync(options.track.each("Scanning sessions to archive", sessions), async session => {
 		if (session.status && ACTIVE_STATUSES.has(session.status)) {
 			result.skippedActive += 1;
-			continue;
+			return;
 		}
 		if (session.modified.getTime() > archiveBeforeMs) {
 			result.skippedActive += 1;
-			continue;
+			return;
 		}
 		if (await hasLiveNestedSessions(session, archiveBeforeMs)) {
 			result.skippedActive += 1;
-			continue;
+			return;
 		}
 		// An unreadable tree has an unknown owner, which counts as live.
 		const leases = await tryAcquireArchiveLeases(session.path, sessionsRoot).catch(() => null);
 		if (leases === null) {
 			result.skippedActive += 1;
-			continue;
+			return;
 		}
-		for (const held of leases) held.release();
+		each(leases, held => {
+			held.release();
+		});
 		const cwdKey = sessionCwdKey(sessionsRoot, session);
 		const cwdSeen = inactiveSeenByCwd.get(cwdKey) ?? 0;
 		const keepGlobal = inactiveSeen < options.retainNewestGlobal;
@@ -1878,17 +1936,17 @@ async function runArchiveGc(
 		inactiveSeenByCwd.set(cwdKey, cwdSeen + 1);
 		if (keepGlobal) {
 			result.keptNewestGlobal += 1;
-			continue;
+			return;
 		}
 		if (keepPerCwd) {
 			result.keptNewestPerCwd += 1;
-			continue;
+			return;
 		}
-		if (options.coldArchiveAfterDays > 0 && session.modified.getTime() > cutoffMs) continue;
+		if (options.coldArchiveAfterDays > 0 && session.modified.getTime() > cutoffMs) return;
 		const destination = archiveDestination(archiveRoot, sessionsRoot, session);
-		if (!destination) continue;
+		if (!destination) return;
 		candidates.push({ ...destination, session });
-	}
+	});
 
 	result.wouldArchive = candidates.length;
 	// Before archiving moves transcripts away from the temps staged beside them.
@@ -1897,14 +1955,14 @@ async function runArchiveGc(
 
 	const archivedSessionIds: string[] = [];
 	const archivedSessions: SessionInfo[] = [];
-	for (const candidate of options.track.each("Archiving sessions", candidates)) {
+	await eachAsync(options.track.each("Archiving sessions", candidates), async candidate => {
 		let leases: LeaseHandle[] | null = null;
 		try {
 			// Retaken since the scan, and held through the move so no omp process resumes the session mid-move.
 			leases = await tryAcquireArchiveLeases(candidate.session.path, sessionsRoot);
 			if (leases === null) {
 				result.skippedActive += 1;
-				continue;
+				return;
 			}
 			await moveSessionWithArtifacts(candidate);
 			result.archived += 1;
@@ -1913,9 +1971,11 @@ async function runArchiveGc(
 		} catch (error) {
 			result.errors.push(`${candidate.session.path}: ${errorMessage(error)}`);
 		} finally {
-			for (const held of leases ?? []) held.release();
+			each(leases ?? [], held => {
+				held.release();
+			});
 		}
-	}
+	});
 
 	await cleanupHistoryRowsForArchivedSessions(options, archiveRoot, archivedSessionIds, result);
 	await cleanupStatsRowsForArchivedSessions(options, archiveRoot, archivedSessions, result);
@@ -1927,10 +1987,10 @@ async function collectSessionFiles(transcript: string): Promise<string[]> {
 	const artifactsDir = sessionArtifactsPath(transcript);
 	const files = [transcript];
 	try {
-		for await (const name of ANY_FILE_GLOB.scan({ cwd: artifactsDir, dot: true, onlyFiles: true })) {
-			if (isCompressScratchPath(name)) continue;
+		await forAwait(ANY_FILE_GLOB.scan({ cwd: artifactsDir, dot: true, onlyFiles: true }), async name => {
+			if (isCompressScratchPath(name)) return;
 			files.push(path.join(artifactsDir, name));
-		}
+		});
 	} catch (error) {
 		if (codeOf(error) !== "ENOENT") throw error;
 	}
@@ -1965,24 +2025,32 @@ async function tryAcquireSessionTreeLeases(
 	const leases: LeaseHandle[] = [];
 	const leasedIds = new Set<string>();
 	const transcripts = new Set<string>([transcript]);
-	for (const file of files) {
-		let lease: LeaseHandle | null;
-		try {
-			const sessionId = await readArtifactSessionId(file);
-			if (sessionId === undefined) continue;
-			transcripts.add(file);
-			if (leasedIds.has(sessionId)) continue;
-			lease = tryAcquireSessionLease(sessionId, profile);
-			if (lease) leasedIds.add(sessionId);
-		} catch (error) {
-			if (codeOf(error) === "ENOENT") continue;
-			lease = null;
-		}
-		if (lease === null) {
-			for (const held of leases) held.release();
-			return null;
-		}
-		leases.push(lease);
+	{
+		const walked1 = await firstAsync(
+			files,
+			async (file): Promise<Returned<{ leases: LeaseHandle[]; transcripts: Set<string> } | null> | undefined> => {
+				let lease: LeaseHandle | null;
+				try {
+					const sessionId = await readArtifactSessionId(file);
+					if (sessionId === undefined) return;
+					transcripts.add(file);
+					if (leasedIds.has(sessionId)) return;
+					lease = tryAcquireSessionLease(sessionId, profile);
+					if (lease) leasedIds.add(sessionId);
+				} catch (error) {
+					if (codeOf(error) === "ENOENT") return;
+					lease = null;
+				}
+				if (lease === null) {
+					each(leases, held => {
+						held.release();
+					});
+					return returning(null);
+				}
+				leases.push(lease);
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return { leases, transcripts };
 }
@@ -2048,39 +2116,39 @@ async function runCompressGc(options: ResolvedGcOptions, archiveRoot: string): P
 	const transcripts = await collectTranscriptFiles(sessionsRoot);
 	result.scanned = transcripts.length;
 	const cutoffMs = Date.now() - Math.max(options.compressAfterDays * DAY_MS, GC_WRITE_GRACE_MS);
-	for (const transcript of options.track.each("Scanning sessions to compress", transcripts)) {
+	await eachAsync(options.track.each("Scanning sessions to compress", transcripts), async transcript => {
 		let files: string[];
 		try {
-			if (!(await isIdleTranscript(transcript, cutoffMs))) continue;
+			if (!(await isIdleTranscript(transcript, cutoffMs))) return;
 			files = await collectSessionFiles(transcript);
 		} catch (error) {
 			result.errors.push(`${transcript}: ${errorMessage(error)}`);
-			continue;
+			return;
 		}
 		const candidates: CompressCandidate[] = [];
-		for (const file of files) {
+		await eachAsync(files, async file => {
 			try {
 				const candidate = await compressCandidate(file);
 				if (candidate && candidate.mtimeMs <= cutoffMs) candidates.push(candidate);
 			} catch (error) {
 				if (codeOf(error) !== "ENOENT") result.errors.push(`${file}: ${errorMessage(error)}`);
 			}
-		}
-		if (candidates.length === 0) continue;
+		});
+		if (candidates.length === 0) return;
 		let tree: { leases: LeaseHandle[]; transcripts: Set<string> } | null = null;
 		try {
 			tree = await tryAcquireSessionTreeLeases(transcript, files, sessionsRoot);
 			if (tree === null) {
 				result.skippedLive += 1;
-				continue;
+				return;
 			}
 			result.sessions += 1;
 			result.wouldCompress += candidates.length;
-			for (const candidate of candidates) {
+			each(candidates, candidate => {
 				result.bytes += candidate.bytes;
 				result.allocatedBefore += candidate.allocated;
-			}
-			if (!options.apply) continue;
+			});
+			if (!options.apply) return;
 			const batch = await compressFilesInPlace(candidates, method, tree.transcripts, sessionsRoot);
 			result.compressed += batch.compressed;
 			result.allocatedAfter += batch.allocatedAfter;
@@ -2089,9 +2157,11 @@ async function runCompressGc(options: ResolvedGcOptions, archiveRoot: string): P
 			result.errors.push(`${transcript}: ${errorMessage(error)}`);
 		} finally {
 			// Held through the rewrite so no omp process resumes the session mid-swap.
-			for (const held of tree?.leases ?? []) held.release();
+			each(tree?.leases ?? [], held => {
+				held.release();
+			});
 		}
-	}
+	});
 	return result;
 }
 
@@ -2107,15 +2177,15 @@ async function planStrips(
 	errors: string[],
 ): Promise<StripPlan[]> {
 	const plans: StripPlan[] = [];
-	for (const file of files) {
+	await eachAsync(files, async file => {
 		try {
-			if (!isTranscript(file) && (await readArtifactSessionId(file)) === undefined) continue;
+			if (!isTranscript(file) && (await readArtifactSessionId(file)) === undefined) return;
 			const plan = await planStrip(file, idleBeforeMs);
 			if (plan) plans.push(plan);
 		} catch (error) {
 			if (codeOf(error) !== "ENOENT") errors.push(`${file}: ${errorMessage(error)}`);
 		}
-	}
+	});
 	return plans;
 }
 
@@ -2125,17 +2195,17 @@ async function applyStripPlans(
 	storage: FileSessionStorage,
 	result: StripGcResult,
 ): Promise<void> {
-	for (const plan of plans) {
+	await eachAsync(plans, async plan => {
 		result.wouldStrip += 1;
 		result.records += plan.records;
 		result.bytes += plan.bytes;
-		if (!options.apply) continue;
+		if (!options.apply) return;
 		try {
 			if (await applyStrip(plan, storage)) result.stripped += 1;
 		} catch (error) {
 			result.errors.push(`${plan.file}: ${errorMessage(error)}`);
 		}
-	}
+	});
 }
 
 /**
@@ -2184,7 +2254,9 @@ async function runStripGc(options: ResolvedGcOptions, archiveRoot: string): Prom
 		} catch (error) {
 			result.errors.push(`${transcript}: ${errorMessage(error)}`);
 		} finally {
-			for (const held of tree?.leases ?? []) held.release();
+			each(tree?.leases ?? [], held => {
+				held.release();
+			});
 		}
 	});
 
@@ -2380,18 +2452,26 @@ async function releaseGcLockFile(lockPath: string, handle: fs.FileHandle): Promi
 
 async function openGcBreakerLock(lockPath: string): Promise<{ path: string; handle: fs.FileHandle }> {
 	const breakerPath = `${lockPath}${GC_LOCK_BREAKER_SUFFIX}`;
-	for (let attempt = 0; attempt < 2; attempt += 1) {
-		const handle = await openNewGcLock(breakerPath);
-		if (handle) {
-			try {
-				await handle.writeFile(`${process.pid}\n${new Date().toISOString()}\n`);
-				return { path: breakerPath, handle };
-			} catch (error) {
-				await releaseGcLockFile(breakerPath, handle);
-				throw error;
-			}
-		}
-		if (!(await removeStaleGcLock(breakerPath))) throw new Error(`GC already running: ${lockPath}`);
+	{
+		const walked2 = await iterateAsync(
+			0 as number,
+			attempt => attempt < 2,
+			attempt => attempt + 1,
+			async (): Promise<Returned<{ path: string; handle: fs.FileHandle }> | undefined> => {
+				const handle = await openNewGcLock(breakerPath);
+				if (handle) {
+					try {
+						await handle.writeFile(`${process.pid}\n${new Date().toISOString()}\n`);
+						return returning({ path: breakerPath, handle });
+					} catch (error) {
+						await releaseGcLockFile(breakerPath, handle);
+						throw error;
+					}
+				}
+				if (!(await removeStaleGcLock(breakerPath))) throw new Error(`GC already running: ${lockPath}`);
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	throw new Error(`GC already running: ${lockPath}`);
 }

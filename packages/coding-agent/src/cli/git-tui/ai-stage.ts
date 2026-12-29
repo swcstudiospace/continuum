@@ -23,6 +23,7 @@ import questionFile from "../../prompts/judge/git-stage.json" with { type: "json
 import { mapWithConcurrencyLimitAllSettled } from "../../task/parallel";
 import type { ChangedFile } from "./model/state";
 import type { AiStageOutcome } from "./model/git-tui";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Judgments in flight at once; System One requests are stateless, so the tree is classified as one wave. */
 const CONCURRENCY = 64;
@@ -114,20 +115,20 @@ export async function aiStage(options: AiStageOptions): Promise<AiStageOutcome> 
 		const deleted = new Set(tracked.flatMap(file => (file.kind === "deleted" ? [file.path] : [])));
 		const units: Unit[] = [];
 		const filePaths = new Set<string>();
-		for (const diff of parseFileDiffs(rawDiff)) {
+		each(parseFileDiffs(rawDiff), diff => {
 			filePaths.add(diff.filename);
 			if (diff.isBinary) {
 				units.push({ path: diff.filename, untracked: false, kind: "binary" });
-				continue;
+				return;
 			}
-			for (const hunk of parseFileHunks(diff).hunks) {
+			each(parseFileHunks(diff).hunks, hunk => {
 				// Prompted fallbacks misread unchanged context as part of the
 				// change, so only the +/− lines go to the model.
 				const changed = hunk.content
 					.split("\n")
 					.filter(line => line.startsWith("+") || line.startsWith("-"))
 					.join("\n");
-				if (changed.length === 0) continue;
+				if (changed.length === 0) return;
 				// HunkSelection indices are 1-based; parsed hunk.index is 0-based.
 				units.push({
 					path: diff.filename,
@@ -136,9 +137,9 @@ export async function aiStage(options: AiStageOptions): Promise<AiStageOutcome> 
 					kind: deleted.has(diff.filename) ? "deleted file" : "hunk",
 					change: bound(changed, UNIT_CHARS),
 				});
-			}
-		}
-		for (const file of untracked) {
+			});
+		});
+		await eachAsync(untracked, async file => {
 			filePaths.add(file.path);
 			const head = await readHead(path.join(cwd, file.path), signal);
 			units.push(
@@ -146,7 +147,7 @@ export async function aiStage(options: AiStageOptions): Promise<AiStageOutcome> 
 					? { path: file.path, untracked: true, kind: "binary" }
 					: { path: file.path, untracked: true, kind: "new file", change: head },
 			);
-		}
+		});
 		const totalHunks = units.reduce((count, unit) => count + (unit.hunk === undefined ? 0 : 1), 0);
 		const allChangedFiles = [...filePaths];
 
@@ -335,18 +336,24 @@ export interface NeedQuestion {
 export function needQuestions(changes: readonly (string | undefined)[], accepted: readonly boolean[]): NeedQuestion[] {
 	const unitNames = changes.map(change => names(change ?? ""));
 	const holders = new Map<string, number>();
-	for (const set of unitNames) for (const name of set) holders.set(name, (holders.get(name) ?? 0) + 1);
+	each(unitNames, set => {
+		each(set, name => {
+			holders.set(name, (holders.get(name) ?? 0) + 1);
+		});
+	});
 	const rarity = (name: string): number => Math.log(changes.length / (holders.get(name) ?? changes.length));
 	const staged = unitNames.flatMap((set, index) => (accepted[index] && set.size > 0 ? [index] : []));
 	const questions: NeedQuestion[] = [];
 	unitNames.forEach((set, index) => {
 		if (accepted[index] || set.size === 0) return;
 		const near: { other: number; shared: number }[] = [];
-		for (const other of staged) {
+		each(staged, other => {
 			let shared = 0;
-			for (const name of set) if (unitNames[other].has(name)) shared += rarity(name);
+			each(set, name => {
+				if (unitNames[other].has(name)) shared += rarity(name);
+			});
 			if (shared > 0) near.push({ other, shared });
-		}
+		});
 		if (near.length === 0) return;
 		near.sort((a, b) => b.shared - a.shared);
 		const context = near.slice(0, VERIFY_CANDIDATES).map(({ other }) => other);
@@ -358,9 +365,9 @@ export function needQuestions(changes: readonly (string | undefined)[], accepted
 /** The names (identifier-like words) in `text`. */
 function names(text: string): Set<string> {
 	const found = new Set<string>();
-	for (const word of text.split(/[^\p{L}\p{N}_]+/u)) {
+	each(text.split(/[^\p{L}\p{N}_]+/u), word => {
 		if (word.length > 1 && !/^\d/.test(word)) found.add(word);
-	}
+	});
 	return found;
 }
 

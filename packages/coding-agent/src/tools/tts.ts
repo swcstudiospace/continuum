@@ -26,6 +26,7 @@ import { cfgTtsLocalSpeed, cfgTtsLocalVoice } from "../tts/settings";
 import { ttsClient } from "../tts/tts-client";
 import { encodeWav } from "../tts/wav";
 import { formatPathRelativeToCwd, resolveToCwd } from "./path-utils";
+import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 // Built-in voices per xAI Tier-1 docs (2026-05-16). xAI also accepts custom voice IDs,
 // so the schema does NOT enum-restrict voice_id; this constant drives the description and
@@ -197,29 +198,32 @@ export const ttsTool: CustomTool<typeof ttsSchema, TtsToolDetails> = {
 		if (candidates.length === 0) return textResult("No available speech model matches the speech role.");
 
 		const failures: string[] = [];
-		for (const { model } of candidates) {
-			const label = `${model.provider}/${model.id}`;
-			if (cfgOffline.get(settingsInstance) && model.provider !== ctx.model?.provider) {
-				failures.push(`${label}: not the active session provider in offline mode`);
-				continue;
-			}
-			try {
-				if (model.api === "local-inference") return await synthesizeLocal(model);
-				if (!isSpeechApi(model.api)) {
-					throw new Error(`Unsupported speech model API: ${model.api}`);
+		{
+			const walked = await firstAsync(candidates, async ({ model }): Promise<Returned<TtsResult> | undefined> => {
+				const label = `${model.provider}/${model.id}`;
+				if (cfgOffline.get(settingsInstance) && model.provider !== ctx.model?.provider) {
+					failures.push(`${label}: not the active session provider in offline mode`);
+					return;
 				}
-				const modelCodec = resolveCloudCodec(model, codec);
-				if (!modelCodec) {
-					failures.push(`${label}: returns neither MP3 nor WAV`);
-					continue;
+				try {
+					if (model.api === "local-inference") return returning(await synthesizeLocal(model));
+					if (!isSpeechApi(model.api)) {
+						throw new Error(`Unsupported speech model API: ${model.api}`);
+					}
+					const modelCodec = resolveCloudCodec(model, codec);
+					if (!modelCodec) {
+						failures.push(`${label}: returns neither MP3 nor WAV`);
+						return;
+					}
+					return returning(await synthesizeCloud(model, modelCodec, model.api));
+				} catch (error) {
+					if (signal?.aborted || !(error instanceof MissingApiKeyError || error instanceof ProviderHttpError)) {
+						throw error;
+					}
+					failures.push(`${label}: ${error.message}`);
 				}
-				return await synthesizeCloud(model, modelCodec, model.api);
-			} catch (error) {
-				if (signal?.aborted || !(error instanceof MissingApiKeyError || error instanceof ProviderHttpError)) {
-					throw error;
-				}
-				failures.push(`${label}: ${error.message}`);
-			}
+			});
+			if (walked) return walked.value;
 		}
 		return textResult(`Speech synthesis failed for every candidate: ${failures.join("; ")}`);
 	},

@@ -5,6 +5,17 @@ import { untilAborted } from "@oh-my-pi/pi-utils";
 import type { HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import { ToolError } from "../tool-errors";
 import { LocalHtmlCharset } from "./local-html-charset";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Maximum number of request records retained per tab; the oldest are evicted first. */
 export const REQUEST_LOG_LIMIT = 200;
@@ -333,8 +344,19 @@ export class BrowserNetworkManager {
 		if (pattern === undefined) {
 			this.#routes.length = 0;
 		} else {
-			for (let index = this.#routes.length - 1; index >= 0; index--) {
-				if (samePattern(this.#routes[index]!.pattern, pattern)) this.#routes.splice(index, 1);
+			{
+				let cursor = this.#routes.length - 1;
+				const spin = (index: number, budget: number): Break | undefined => {
+					if (!(index >= 0)) return BREAK;
+					if (samePattern(this.#routes[index]!.pattern, pattern)) this.#routes.splice(index, 1);
+
+					if (budget === 0) {
+						cursor = index - 1;
+						return;
+					}
+					return spin(index - 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 		}
 		if (!this.hasPersistentInterception()) await this.#setInterception(false, signal);
@@ -379,8 +401,11 @@ export class BrowserNetworkManager {
 
 	/** Whether a main-frame document, fetch, or XHR request at or after `since` is still in flight. */
 	hasPendingRequests(since: number): boolean {
-		for (const seq of this.#pendingRequests.values()) {
-			if (seq >= since) return true;
+		{
+			const walked = first(this.#pendingRequests.values(), (seq): Returned<boolean> | undefined => {
+				if (seq >= since) return returning(true);
+			});
+			if (walked) return walked.value;
 		}
 		return false;
 	}
@@ -398,11 +423,11 @@ export class BrowserNetworkManager {
 		this.#harSession = undefined;
 		const records = this.#records.filter(record => record.seq >= session.startSeq);
 		const entries: Record<string, unknown>[] = [];
-		for (const record of records) {
+		await eachAsync(records, async record => {
 			const body = session.content === "none" ? undefined : await this.#loadBody(record, signal);
 			const statusText = record.response?.statusText() ?? record.failureText ?? "";
 			entries.push(buildHarEntry(record, body, session.content, statusText));
-		}
+		});
 		const har = buildHarLog(entries);
 		await untilAborted(signal, () => fs.mkdir(path.dirname(destination), { recursive: true }));
 		await untilAborted(signal, () => Bun.write(destination, `${JSON.stringify(har, null, 2)}\n`));
@@ -441,9 +466,15 @@ export class BrowserNetworkManager {
 		this.#records.push(record);
 		this.#recordsById.set(record.id, record);
 		tagged[REQUEST_RECORD] = record;
-		while (this.#records.length > REQUEST_LOG_LIMIT) {
-			const removed = this.#records.shift();
-			if (removed) this.#recordsById.delete(removed.id);
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.#records.length > REQUEST_LOG_LIMIT)) return BREAK;
+				const removed = this.#records.shift();
+				if (removed) this.#recordsById.delete(removed.id);
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return record;
 	}
@@ -552,7 +583,7 @@ export function buildHarLog(entries: Record<string, unknown>[]): object {
 /** Validate and normalise an `allowed_domains` list (lowercase, no trailing dot, `*.suffix` wildcards, deduped). */
 export function normalizeAllowedDomains(domains: readonly string[]): string[] {
 	const normalized: string[] = [];
-	for (const value of domains) {
+	each(domains, value => {
 		if (typeof value !== "string") throw new ToolError("browser.open allowed_domains must contain strings");
 		const domain = value.trim().toLowerCase().replace(/\.$/, "");
 		if (
@@ -568,7 +599,7 @@ export function normalizeAllowedDomains(domains: readonly string[]): string[] {
 			throw new ToolError(`Invalid allowed_domains pattern ${JSON.stringify(value)}`);
 		}
 		if (!normalized.includes(domain)) normalized.push(domain);
-	}
+	});
 	return normalized;
 }
 
@@ -592,11 +623,11 @@ export function normalizeRouteOptions(options: NetworkRouteOptions): NetworkRout
 		throw new ToolError(`tab.route(pattern, options): options must be an object ${ROUTE_OPTION_KEYS}`);
 	}
 	// An unread key (`{action: "abort"}`, `method`) would register a route that lets every request through.
-	for (const key in options) {
+	each(forInKeys(options), key => {
 		if (!ROUTE_OPTION_NAMES.has(key)) {
 			throw new ToolError(`tab.route() has no ${JSON.stringify(key)} option; it takes ${ROUTE_OPTION_KEYS}`);
 		}
-	}
+	});
 	if (options.delay !== undefined && (!Number.isFinite(options.delay) || options.delay < 0)) {
 		throw new ToolError("tab.route() delay must be a non-negative number");
 	}
@@ -702,14 +733,22 @@ export function samePattern(left: NetworkPattern, right: NetworkPattern): boolea
 /** Compile a URL glob (`*` within a path segment, `**` across segments) into an anchored RegExp. */
 export function globToRegExp(glob: string): RegExp {
 	let source = "^";
-	for (let index = 0; index < glob.length; index++) {
-		const character = glob[index]!;
-		if (character === "*") {
-			if (glob[index + 1] === "*") {
-				source += ".*";
-				index++;
-			} else source += "[^/]*";
-		} else source += /[\\^$.*+?()[\]{}|]/.test(character) ? `\\${character}` : character;
+	{
+		let index = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(index < glob.length)) return BREAK;
+			const character = glob[index]!;
+			if (character === "*") {
+				if (glob[index + 1] === "*") {
+					source += ".*";
+					index++;
+				} else source += "[^/]*";
+			} else source += /[\\^$.*+?()[\]{}|]/.test(character) ? `\\${character}` : character;
+
+			index++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return new RegExp(`${source}$`);
 }
@@ -786,9 +825,9 @@ const CREDENTIAL_HEADERS = new Set(["cookie", "set-cookie", "authorization", "pr
 
 export function redactCredentialHeaders(headers: Record<string, string>): Record<string, string> {
 	const redacted: Record<string, string> = {};
-	for (const name in headers) {
+	each(forInKeys(headers), name => {
 		redacted[name] = CREDENTIAL_HEADERS.has(name.toLowerCase()) ? "[redacted]" : headers[name]!;
-	}
+	});
 	return redacted;
 }
 
@@ -863,15 +902,20 @@ function parseContentLength(headers: Record<string, string>): number | undefined
 export function headerValue(headers: Record<string, string> | undefined, name: string): string | undefined {
 	if (!headers) return undefined;
 	const wanted = name.toLowerCase();
-	for (const key in headers) {
-		if (key.toLowerCase() === wanted) return headers[key];
+	{
+		const walked1 = first(forInKeys(headers), (key): Returned<string | undefined> | undefined => {
+			if (key.toLowerCase() === wanted) return returning(headers[key]);
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
 
 function headersToHar(headers: Record<string, string>): Array<{ name: string; value: string }> {
 	const result: Array<{ name: string; value: string }> = [];
-	for (const name in headers) result.push({ name, value: headers[name]! });
+	each(forInKeys(headers), name => {
+		result.push({ name, value: headers[name]! });
+	});
 	return result;
 }
 

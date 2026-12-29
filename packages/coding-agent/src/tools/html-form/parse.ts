@@ -1,4 +1,5 @@
 import { Comment, type Document, Element, type Node, parseHTML, Text } from "@oh-my-pi/pi-utils/dom";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Inline emphasis a span keeps from `<code>`, `<strong>`/`<b>`, `<em>`/`<i>` and `<mark>`. */
 export type FormSpanStyle = "code" | "strong" | "em" | "mark";
@@ -181,11 +182,13 @@ function appendSpan(spans: FormSpan[], text: string, style: FormSpanStyle | unde
 /** Joins the non-empty parts into one line, separated by " · ". */
 function joinSpans(parts: FormSpan[][]): FormSpan[] {
 	const joined: FormSpan[] = [];
-	for (const part of parts) {
-		if (part.length === 0) continue;
+	each(parts, part => {
+		if (part.length === 0) return;
 		if (joined.length > 0) appendSpan(joined, " · ", undefined);
-		for (const span of part) appendSpan(joined, span.text, span.style);
-	}
+		each(part, span => {
+			appendSpan(joined, span.text, span.style);
+		});
+	});
 	return joined;
 }
 
@@ -195,10 +198,10 @@ function joinSpans(parts: FormSpan[][]): FormSpan[] {
  */
 function normalizeSpans(spans: FormSpan[]): FormSpan[] {
 	const out: FormSpan[] = [];
-	for (const span of spans) {
+	each(spans, span => {
 		const text = span.text.replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n");
 		appendSpan(out, text, span.style);
-	}
+	});
 	const first = out[0];
 	if (first) first.text = first.text.replace(/^\s+/, "");
 	const last = out[out.length - 1];
@@ -234,7 +237,19 @@ function svgTitle(svg: Element): string {
 
 /** Whether nothing follows `node` in its document: the input ends inside or right after it. */
 function endsInput(node: Node): boolean {
-	for (let at: Node | null = node; at; at = at.parentNode) if (at.nextSibling) return false;
+	{
+		let at: Node | null = node;
+		const spin = (budget: number): Returned<boolean> | Break | undefined => {
+			if (!at) return BREAK;
+			if (at.nextSibling) return returning(false);
+			at = at.parentNode;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return true;
 }
 
@@ -288,19 +303,19 @@ class FormBuilder {
 
 	build(): HtmlForm {
 		const ids = new Set<string>();
-		for (const control of this.#root.querySelectorAll(CONTROL_SELECTOR)) {
+		each(this.#root.querySelectorAll(CONTROL_SELECTOR), control => {
 			if (control.id) ids.add(control.id);
-		}
-		for (const label of this.#root.querySelectorAll("label")) {
+		});
+		each(this.#root.querySelectorAll("label"), label => {
 			const target = label.getAttribute("for");
 			if (target && ids.has(target) && !this.#labelFor.has(target)) this.#labelFor.set(target, label);
-		}
+		});
 		this.#children(this.#root, undefined);
 		this.#flush(false);
-		for (const field of this.#fields) {
-			if (field.kind !== "choice" || field.select || field.options.length < 2) continue;
+		each(this.#fields, field => {
+			if (field.kind !== "choice" || field.select || field.options.length < 2) return;
 			field.other = !field.options.some(option => /^\s*other\b/i.test(spansText(option.label)));
-		}
+		});
 		return {
 			sections: this.#sections.filter(section => section.blocks.length > 0 || section.title.length > 0),
 			fields: this.#fields,
@@ -310,7 +325,9 @@ class FormBuilder {
 	}
 
 	#children(node: Node, style: FormSpanStyle | undefined): void {
-		for (const child of node.childNodes) this.#walk(child, style);
+		each(node.childNodes, child => {
+			this.#walk(child, style);
+		});
 	}
 
 	#walk(node: Node, style: FormSpanStyle | undefined): void {
@@ -410,7 +427,7 @@ class FormBuilder {
 		const no = sideLabel(deck, "no") ?? "No";
 		const outer = this.#section;
 		this.#inCard = true;
-		for (const card of deck.querySelectorAll("card")) {
+		each(deck.querySelectorAll("card"), card => {
 			this.#section = { title: [], blocks: [], fieldset: false };
 			this.#children(card, undefined);
 			this.#flush(false);
@@ -420,7 +437,7 @@ class FormBuilder {
 				yes: sideLabel(card, "yes") ?? yes,
 				no: sideLabel(card, "no") ?? no,
 			});
-		}
+		});
 		this.#inCard = false;
 		this.#section = outer;
 	}
@@ -454,9 +471,13 @@ class FormBuilder {
 				return;
 			}
 			if (BLOCK[tag] || HEADING[tag]) appendSpan(spans, " ", undefined);
-			for (const child of node.childNodes) visit(child, STYLE_OF[tag] ?? style);
+			each(node.childNodes, child => {
+				visit(child, STYLE_OF[tag] ?? style);
+			});
 		};
-		for (const child of element.childNodes) visit(child, undefined);
+		each(element.childNodes, child => {
+			visit(child, undefined);
+		});
 		return normalizeSpans(spans);
 	}
 
@@ -470,7 +491,9 @@ class FormBuilder {
 		}
 		this.#flush(false);
 		const spans = this.#spansOf(label);
-		for (const control of controls) this.#control(control, spans);
+		each(controls, control => {
+			this.#control(control, spans);
+		});
 	}
 
 	#fieldset(fieldset: Element): void {
@@ -483,9 +506,9 @@ class FormBuilder {
 			this.#startSection(legend ? this.#spansOf(legend) : [], true);
 		}
 		this.#fieldsetDepth++;
-		for (const child of fieldset.childNodes) {
+		each(fieldset.childNodes, child => {
 			if (child !== legend) this.#walk(child, undefined);
-		}
+		});
 		this.#flush(false);
 		this.#fieldsetDepth--;
 		if (this.#fieldsetDepth === 0) this.#startSection([], false);
@@ -523,12 +546,21 @@ class FormBuilder {
 		if (!table.querySelector(CONTROL_SELECTOR)) {
 			const cells = rows.map(row => cellsOf(row).map(cell => this.#spansOf(cell)));
 			let headerRows = 0;
-			while (
-				headerRows < rows.length &&
-				(rows[headerRows]!.closest("thead") !== null ||
-					cellsOf(rows[headerRows]!).every(cell => cell.localName === "th"))
-			) {
-				headerRows++;
+			{
+				const spin2 = (budget2: number): Break | undefined => {
+					if (
+						!(
+							headerRows < rows.length &&
+							(rows[headerRows]!.closest("thead") !== null ||
+								cellsOf(rows[headerRows]!).every(cell => cell.localName === "th"))
+						)
+					)
+						return BREAK;
+					headerRows++;
+
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
 			}
 			if (cells.some(row => row.length > 0)) this.#section.blocks.push({ kind: "table", rows: cells, headerRows });
 			return;
@@ -563,11 +595,11 @@ class FormBuilder {
 			rowKeys.every(keys => keys.indexOf(key) === keys.lastIndexOf(key)) &&
 			rowKeys.filter((keys, at) => hasText[at] && keys.includes(key)).length > 1;
 		let header: FormSpan[][] = [];
-		for (const [index, row] of rows.entries()) {
+		each(rows.entries(), ([index, row]) => {
 			const cells = cellsOf(row);
 			if (cells.every(cell => cell.localName === "th") && !row.querySelector(CONTROL_SELECTOR)) {
 				header = cells.map(cell => this.#spansOf(cell));
-				continue;
+				return;
 			}
 			const plain = cells.filter(cell => !cell.querySelector(CONTROL_SELECTOR)).map(cell => this.#spansOf(cell));
 			const text = joinSpans(plain);
@@ -582,7 +614,7 @@ class FormBuilder {
 			const asked = this.#section.blocks.at(-1)?.kind === "text" || this.#section.title.length > 0;
 			const captioned = !this.#inCard && (new Set(keys.filter(isRowOption)).size > 1 || !asked);
 			cells.forEach((cell, column) => {
-				for (const control of cell.querySelectorAll(CONTROL_SELECTOR)) {
+				each(cell.querySelectorAll(CONTROL_SELECTOR), control => {
 					const key = choiceGroupKey(control);
 					const own = control.closest("label");
 					const spans = own && cell.contains(own) ? this.#spansOf(own) : this.#spansOf(cell);
@@ -609,9 +641,9 @@ class FormBuilder {
 						this.#section.blocks.push({ kind: "text", spans: caption, heading: false });
 					}
 					this.#control(control, label);
-				}
+				});
 			});
-		}
+		});
 	}
 
 	/** Label of a control outside any wrapping `<label>`: `<label for>`, then `aria-label`, `title`. */

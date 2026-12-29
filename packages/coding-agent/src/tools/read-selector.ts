@@ -1,6 +1,7 @@
 import { type LineRange, mergeLineRanges, parseLineRanges } from "./line-ranges";
 import { parseTailCount } from "./path-utils";
 import { ToolError } from "./tool-errors";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Parsed representation of a path-embedded selector. */
 export type ParsedSelector =
@@ -61,11 +62,11 @@ function parseRangeOrTail(chunk: string, raw: boolean): ParsedSelector | null {
 	// A list with tails (`1-12,-15`, `-15`) keeps the longest tail.
 	let count = 0;
 	const listed: string[] = [];
-	for (const part of chunk.split(",")) {
+	each(chunk.split(","), part => {
 		const partCount = parseTailCount(part);
 		if (partCount !== null) count = Math.max(count, partCount);
 		else listed.push(part);
-	}
+	});
 	if (count === 0) return null;
 	const listedRanges = listed.length > 0 ? parseLineRanges(listed.join(",")) : undefined;
 	if (listedRanges === null) return null;

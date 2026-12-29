@@ -22,6 +22,7 @@ import { installSkills, searchSkills, showSkillInfo, uninstallSkills, updateSkil
 import { bumpVersion, type PackResult, packSkill, SEMVER_RE } from "../skillshare/pack";
 import { StencilCredential } from "../stencil/credential";
 import { handleSkillList } from "./skill-list";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A parsed `omp skill` invocation minus the action that selects its handler. */
 interface SkillInvocation {
@@ -184,11 +185,11 @@ function printPack(pack: PackResult, id: string): void {
 	out.write(`${chalk.bold(`${id}@${pack.version}`)}\n`);
 	const width = Math.max(...pack.files.map(file => formatBytes(file.size).length));
 	let unpacked = 0;
-	for (const file of pack.files) {
+	each(pack.files, file => {
 		unpacked += file.size;
 		const size = formatBytes(file.size).padStart(width);
 		out.write(`  ${chalk.dim(size)}  ${file.path}${file.executable ? chalk.yellow(" (executable)") : ""}\n`);
-	}
+	});
 	out.write(`${pack.files.length} files, ${formatBytes(unpacked)} unpacked, ${formatBytes(pack.tgz.length)} packed\n`);
 	out.write(`${chalk.dim(`integrity ${pack.integrity}`)}\n`);
 	if (pack.hasScripts) {
@@ -214,9 +215,9 @@ async function handlePublish(cmd: SkillInvocation): Promise<number> {
 			if (pack.secrets.length > 0) {
 				const color = flags.allowSecrets ? chalk.yellow : chalk.red;
 				process.stderr.write(`${color("possible secrets found:")}\n`);
-				for (const finding of pack.secrets) {
+				each(pack.secrets, finding => {
 					process.stderr.write(`  ${finding.path}:${finding.line}  ${finding.kind}\n`);
-				}
+				});
 				if (!flags.allowSecrets) {
 					process.stderr.write(
 						"refusing to publish: remove them, list the files in .skillignore, or pass --allow-secrets\n",
@@ -316,10 +317,10 @@ async function handleDeprecate(cmd: SkillInvocation): Promise<number> {
 			process.stderr.write(`skill deprecate: no versions of @${scope}/${name} match ${range}\n`);
 			return 1;
 		}
-		for (const version of versions) {
+		await eachAsync(versions, async version => {
 			await client.deprecate(scope, name, version, message);
 			process.stdout.write(`${message === null ? "undeprecated" : "deprecated"} @${scope}/${name}@${version}\n`);
-		}
+		});
 		return 0;
 	});
 }
@@ -374,12 +375,12 @@ async function listTokens(cmd: SkillInvocation): Promise<number> {
 	const tokens = await withClient(cmd, client => client.listTokens());
 	if (cmd.flags.json) return printJson(tokens);
 	if (tokens.length === 0) process.stdout.write(chalk.dim("no tokens\n"));
-	for (const token of tokens) {
+	each(tokens, token => {
 		const scope = token.packages.length > 0 ? token.packages.join(", ") : "all your packages";
 		process.stdout.write(
 			`${chalk.bold(token.id)}  ${token.name}  ${chalk.dim(scope)}  created ${formatDate(token.createdAt)}  expires ${formatDate(token.expiresAt)}  last used ${formatDate(token.lastUsedAt)}\n`,
 		);
-	}
+	});
 	return 0;
 }
 

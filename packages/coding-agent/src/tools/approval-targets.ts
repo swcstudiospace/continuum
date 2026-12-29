@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import { InternalUrlRouter } from "../internal-urls/router";
 import { approvalCacheKeyForPath } from "./approval-cache";
 import { resolveToCwd } from "./path-utils";
+import { BREAK, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Key prefix for a recursive search of a tree: opaque, so no folder or file grant matches it. */
 const APPROVAL_TREE_SEARCH_PREFIX = "tree\0";
@@ -113,14 +114,14 @@ export async function approvalFolderListing(
 	let folders = 0;
 	let truncated = false;
 	try {
-		for await (const entry of handle) {
+		await forAwait(handle, async entry => {
 			if (scanned.length >= APPROVAL_FOLDER_SCAN_LIMIT) {
 				truncated = true;
-				break;
+				return BREAK;
 			}
 			if (entry.isDirectory()) folders++;
 			scanned.push(entry.isDirectory() ? `${entry.name}/` : entry.name);
-		}
+		});
 	} catch {
 		// Show whatever a folder that fails midway managed to list.
 	} finally {

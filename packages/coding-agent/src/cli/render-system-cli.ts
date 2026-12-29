@@ -17,6 +17,7 @@ import type { AgentSession } from "../session/agent-session";
 import { toolSchemaFragments } from "../session/context-usage";
 import { SessionManager } from "../session/session-manager";
 import { parseArgs } from "./args";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface RenderSystemCommandArgs {
 	/** Render what print mode (`omp -p`) sends instead of the interactive TUI's prompt. */
@@ -108,13 +109,13 @@ function toolPrompts(session: AgentSession, names: readonly string[]): string[] 
 	// When the tool catalog rides in the system prompt, the wire carries descriptions stripped; show what is sent.
 	const pruneDescriptions = session.agent.prunesToolDescriptions(session.model);
 	const blocks: string[] = [];
-	for (const tool of tools) {
-		if (names.length > 0 && !names.includes(tool.name)) continue;
+	each(tools, tool => {
+		if (names.length > 0 && !names.includes(tool.name)) return;
 		const { display = [], schemaError } = toolSchemaFragments(tool, { displayIndent: 2, pruneDescriptions });
 		// The first fragment is the name, which the heading carries.
 		const body = display.slice(1);
 		if (schemaError !== undefined) body.push(`Schema unavailable: ${schemaError}`);
 		blocks.push([`# Tool: ${tool.name}`, ...body].join("\n\n"));
-	}
+	});
 	return blocks;
 }

@@ -27,6 +27,7 @@ import * as search from "./gl-search";
 import { type GitlabInput, gitlabSchema, type GlFileApi, type GlTreeEntryApi } from "./gl-types";
 import { executeIssueView, executeRepoView } from "./gl-view";
 import type { ToolSession } from ".";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export {
 	defaultGitlabHost,
@@ -97,11 +98,11 @@ function formatTreeListing(
 	if (entries.length === 0) {
 		lines.push("_Empty directory._");
 	} else {
-		for (const entry of entries) {
+		each(entries, entry => {
 			const name = entry.name ?? entry.path ?? "(unknown)";
 			const kind = entry.type === "tree" ? "dir" : entry.type === "commit" ? "submodule" : "file";
 			lines.push(`- [${kind}] ${name}${entry.type === "tree" ? "/" : ""}`);
-		}
+		});
 		if (truncated) lines.push("", "_Directory listing truncated after 1,000 entries._");
 	}
 	return lines.join("\n").trim();

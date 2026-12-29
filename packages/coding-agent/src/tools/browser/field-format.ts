@@ -1,4 +1,6 @@
 /** A field value the page rewrote without changing what was asked for; see {@link isFormattedValue}. */
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface FormattedField {
 	requested: string;
 	/** The value as the page shows it. */
@@ -86,12 +88,12 @@ function splitSeparators(text: string): { characters: string; separators: Map<nu
 	const separators = new Map<number, string>();
 	let characters = "";
 	let end = 0;
-	for (const { 0: mark, index } of text.matchAll(SEPARATOR)) {
+	each(text.matchAll(SEPARATOR), ({ 0: mark, index }) => {
 		characters += text.slice(end, index);
 		end = index + mark.length;
 		// The bracket that closes an area code is the separator; the one that opens it stands before nothing.
 		if (mark !== "(") separators.set(characters.length, (separators.get(characters.length) ?? "") + mark);
-	}
+	});
 	return { characters: characters + text.slice(end), separators };
 }
 
@@ -105,15 +107,21 @@ function isSameText(requested: string, shown: string): boolean {
 	if (!wanted.characters || actual.characters.toLowerCase() !== wanted.characters.toLowerCase()) return false;
 	const betweenDigits = (index: number) => /^\d\d$/.test(wanted.characters.slice(Math.max(0, index - 1), index + 1));
 	let grouped = false;
-	for (const [index, separator] of wanted.separators) {
-		const now = actual.separators.get(index);
-		if (now === undefined) return false;
-		if (betweenDigits(index)) grouped = true;
-		else if (now !== separator) return false;
+	{
+		const walked = first(wanted.separators, ([index, separator]): Returned<boolean> | undefined => {
+			const now = actual.separators.get(index);
+			if (now === undefined) return returning(false);
+			if (betweenDigits(index)) grouped = true;
+			else if (now !== separator) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	if (!grouped) return true;
-	for (const index of actual.separators.keys()) {
-		if (!wanted.separators.has(index) && betweenDigits(index)) return false;
+	{
+		const walked1 = first(actual.separators.keys(), (index): Returned<boolean> | undefined => {
+			if (!wanted.separators.has(index) && betweenDigits(index)) return returning(false);
+		});
+		if (walked1) return walked1.value;
 	}
 	return true;
 }

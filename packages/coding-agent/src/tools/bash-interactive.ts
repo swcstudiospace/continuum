@@ -16,6 +16,7 @@ import { type ConsoleLine, minimizedConsoles } from "./minimized-consoles";
 import { CONSOLE_SHEET, PtyConsole, PtyConsoleModel } from "../ui/overlays/panels/pty-console";
 import { consoleStateLabel } from "../ui/styles/panels/pty-console";
 import { sheetView } from "../ui/overlays/sheet";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface BashInteractiveResult extends OutputSummary {
 	exitCode: number | undefined;
@@ -33,9 +34,9 @@ export interface BashInteractiveResult extends OutputSummary {
 function terminalEnv(exports: Record<string, string>): Record<string, string> {
 	const env = { ...exports };
 	const guards = buildNonInteractiveEnv();
-	for (const name in guards) {
+	each(forInKeys(guards), name => {
 		if (env[name] === guards[name]) delete env[name];
-	}
+	});
 	// procmgr's spawn env marks the session's stdin as no terminal.
 	if (env.GPG_TTY === "not a tty") delete env.GPG_TTY;
 	env.TERM ??= "xterm-256color";

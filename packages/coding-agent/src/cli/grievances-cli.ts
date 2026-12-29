@@ -4,6 +4,7 @@
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { Settings } from "../config/settings";
 import { flushGrievances, openAutoQaDb } from "../tools/report-tool-issue";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface GrievanceRow {
 	id: number;
@@ -81,13 +82,13 @@ export async function listGrievances(options: ListGrievancesOptions): Promise<vo
 			return;
 		}
 
-		for (const row of rows) {
+		each(rows, row => {
 			console.log(
 				`${chalk.dim(`#${row.id}`)} ${chalk.cyan(row.tool)} ${chalk.dim(`(${row.model} v${row.version})`)} ${describeState(row)}`,
 			);
 			console.log(`  ${row.report}`);
 			console.log();
-		}
+		});
 
 		console.log(chalk.dim(`Showing ${rows.length} most recent${options.tool ? ` for ${options.tool}` : ""}`));
 	} finally {

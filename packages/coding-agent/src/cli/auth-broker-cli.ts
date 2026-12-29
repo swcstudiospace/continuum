@@ -71,6 +71,7 @@ import { type AuthServiceExtensionFlags, authServiceExtensionDiscovery } from ".
 import { pickIndex, pickOAuthProvider, runTerminalOAuthLogin } from "./oauth-terminal";
 import { untilShutdownSignal } from "./shutdown-signal";
 import { ensureTokenFile, printTokenFile } from "./token-file";
+import { type Returned, each, eachAsync, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export type AuthBrokerAction = "serve" | "token" | "login" | "logout" | "status" | "import" | "migrate" | "list";
 
@@ -174,29 +175,29 @@ export async function loadBrokerExtensionProviders(
 		new EventBus(),
 	);
 	const sources = new Map<string, string>();
-	for (const { name, config, sourceId } of await usableProviderRegistrations(
-		runtime.pendingProviderRegistrations,
-		settings,
-	)) {
-		const previous = sources.get(name);
-		sources.set(name, sourceId);
-		if (previous !== undefined && previous !== sourceId) {
-			storage?.usage.removeProvider(name);
-		}
-		if (config.oauth) registerOAuthProvider({ ...config.oauth, id: name, sourceId });
-		if (!config.usage || !storage) continue;
-		const isCommand = isCommandConfigValue(config.apiKey);
-		if (isCommand) {
-			logger.warn(
-				"auth-broker does not run a command for a usage key; using stored accounts or the environment key",
-				{
-					provider: name,
-					path: sourceId,
-				},
-			);
-		}
-		storage.usage.setProvider(name, config.usage, isCommand ? undefined : config.apiKey);
-	}
+	each(
+		await usableProviderRegistrations(runtime.pendingProviderRegistrations, settings),
+		({ name, config, sourceId }) => {
+			const previous = sources.get(name);
+			sources.set(name, sourceId);
+			if (previous !== undefined && previous !== sourceId) {
+				storage?.usage.removeProvider(name);
+			}
+			if (config.oauth) registerOAuthProvider({ ...config.oauth, id: name, sourceId });
+			if (!config.usage || !storage) return;
+			const isCommand = isCommandConfigValue(config.apiKey);
+			if (isCommand) {
+				logger.warn(
+					"auth-broker does not run a command for a usage key; using stored accounts or the environment key",
+					{
+						provider: name,
+						path: sourceId,
+					},
+				);
+			}
+			storage.usage.setProvider(name, config.usage, isCommand ? undefined : config.apiKey);
+		},
+	);
 }
 
 async function runServe(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
@@ -380,9 +381,9 @@ async function runList(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 		return;
 	}
 	process.stdout.write("Available providers:\n\n");
-	for (const p of providers) {
+	each(providers, p => {
 		process.stdout.write(`  ${p.id.padEnd(20)} ${p.name}\n`);
-	}
+	});
 }
 
 // ─── CLIProxyAPI import ─────────────────────────────────────────────────
@@ -425,9 +426,12 @@ function resolveCliProxyProvider(json: CliProxyCredentialJson, filename: string,
 	if (typeField && CLIPROXY_TYPE_TO_PROVIDER[typeField]) return CLIPROXY_TYPE_TO_PROVIDER[typeField];
 	// Fall back to filename prefix: `<type>-<email>.json`
 	const base = path.basename(filename, ".json").toLowerCase();
-	for (const prefix in CLIPROXY_TYPE_TO_PROVIDER) {
-		const providerId = CLIPROXY_TYPE_TO_PROVIDER[prefix];
-		if (base.startsWith(`${prefix}-`) || base === prefix) return providerId;
+	{
+		const walked = first(forInKeys(CLIPROXY_TYPE_TO_PROVIDER), (prefix): Returned<string | null> | undefined => {
+			const providerId = CLIPROXY_TYPE_TO_PROVIDER[prefix];
+			if (base.startsWith(`${prefix}-`) || base === prefix) return returning(providerId);
+		});
+		if (walked) return walked.value;
 	}
 	return null;
 }
@@ -448,11 +452,11 @@ async function collectImportSources(target: string): Promise<string[]> {
 	}
 	const entries = await fs.readdir(target, { withFileTypes: true });
 	const files: string[] = [];
-	for (const entry of entries) {
-		if (!entry.isFile()) continue;
-		if (!entry.name.endsWith(".json")) continue;
+	each(entries, entry => {
+		if (!entry.isFile()) return;
+		if (!entry.name.endsWith(".json")) return;
 		files.push(path.join(target, entry.name));
-	}
+	});
 	files.sort();
 	return files;
 }
@@ -465,17 +469,17 @@ async function loadImportPlan(
 	const files = await collectImportSources(target);
 	const entries: ImportPlanEntry[] = [];
 	const skipped: Array<{ file: string; reason: string }> = [];
-	for (const file of files) {
+	await eachAsync(files, async file => {
 		let json: CliProxyCredentialJson;
 		try {
 			json = JSON.parse(await fs.readFile(file, "utf8")) as CliProxyCredentialJson;
 		} catch (err) {
 			skipped.push({ file, reason: `unreadable JSON: ${String(err)}` });
-			continue;
+			return;
 		}
 		if (json.disabled === true && !includeDisabled) {
 			skipped.push({ file, reason: "credential marked disabled (use --include-disabled to import anyway)" });
-			continue;
+			return;
 		}
 		const provider = resolveCliProxyProvider(json, file, overrideProvider);
 		if (!provider) {
@@ -483,16 +487,16 @@ async function loadImportPlan(
 				file,
 				reason: `cannot determine omp provider from type=${json.type ?? "?"} (pass --provider to override)`,
 			});
-			continue;
+			return;
 		}
 		if (!json.access_token || !json.refresh_token) {
 			skipped.push({ file, reason: "missing access_token or refresh_token" });
-			continue;
+			return;
 		}
 		const expiresAt = parseCliProxyExpiry(json.expired);
 		if (expiresAt === null) {
 			skipped.push({ file, reason: `cannot parse expired=${json.expired ?? "?"}` });
-			continue;
+			return;
 		}
 		const email = typeof json.email === "string" && json.email.length > 0 ? json.email : null;
 		const accountId = typeof json.account_id === "string" && json.account_id.length > 0 ? json.account_id : null;
@@ -513,7 +517,7 @@ async function loadImportPlan(
 			disabled: json.disabled === true,
 			credential,
 		});
-	}
+	});
 	return { entries, skipped };
 }
 
@@ -553,9 +557,9 @@ async function runImport(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 	}
 
 	if (!flags.json) {
-		for (const skip of skipped) {
+		each(skipped, skip => {
 			process.stdout.write(`${chalk.yellow("skip")} ${skip.file}: ${skip.reason}\n`);
-		}
+		});
 	}
 
 	if (entries.length === 0) {
@@ -566,7 +570,9 @@ async function runImport(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 	if (flags.dryRun === true) {
 		if (!flags.json) {
 			process.stdout.write(`Dry run — would import ${entries.length} credential(s):\n`);
-			for (const entry of entries) process.stdout.write(`  ${describeImportEntry(entry)}\n`);
+			each(entries, entry => {
+				process.stdout.write(`  ${describeImportEntry(entry)}\n`);
+			});
 		}
 		return;
 	}
@@ -574,7 +580,7 @@ async function runImport(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 	const brokerConfig = await resolveAuthBrokerConfig();
 	if (brokerConfig) {
 		const client = new AuthBrokerClient({ url: brokerConfig.url, token: brokerConfig.token });
-		for (const entry of entries) {
+		await eachAsync(entries, async entry => {
 			try {
 				await client.uploadCredential(entry.provider, entry.credential);
 				if (!flags.json) {
@@ -589,16 +595,16 @@ async function runImport(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 				}
 				process.exitCode = 1;
 			}
-		}
+		});
 		return;
 	}
 
 	const store = await openLocalAuthCredentialStore();
 	try {
-		for (const entry of entries) {
+		await eachAsync(entries, async entry => {
 			await store.upsertAuthCredential(entry.provider, entry.credential);
 			if (!flags.json) process.stdout.write(`${chalk.green("imported")} ${describeImportEntry(entry)}\n`);
-		}
+		});
 	} finally {
 		store.close();
 	}
@@ -675,7 +681,7 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 	const localStore = await SqliteAuthCredentialStore.open(localDbPath);
 	const plannedApiKeyProviders = new Set<string>();
 	try {
-		for (const row of localStore.listAuthCredentials()) {
+		each(localStore.listAuthCredentials(), row => {
 			// Skip placeholder sentinels that pi-ai treats as "authenticated via
 			// out-of-band mechanism" (Bedrock/Vertex `<authenticated>`). They
 			// aren't real keys and uploading them would store garbage on the
@@ -687,7 +693,7 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 					identity: "(api key)",
 					reason: "placeholder sentinel '<authenticated>' is not a real key",
 				});
-				continue;
+				return;
 			}
 			const identity = credentialIdentity(row.provider, row.credential);
 			if (providerDeviceBound(row.provider)) {
@@ -697,7 +703,7 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 					identity,
 					reason: "login is bound to this machine's key and never leaves it",
 				});
-				continue;
+				return;
 			}
 			if (row.credential.type === "oauth" && flags.includeOauth !== true) {
 				skipped.push({
@@ -706,7 +712,7 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 					identity,
 					reason: "OAuth from local SQLite skipped by default (use --include-oauth)",
 				});
-				continue;
+				return;
 			}
 			if (brokerAlreadyHas(existing, row.provider, row.credential)) {
 				skipped.push({
@@ -715,7 +721,7 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 					identity,
 					reason: "already on broker",
 				});
-				continue;
+				return;
 			}
 			if (row.credential.type === "api_key" && plannedApiKeyProviders.has(row.provider)) {
 				skipped.push({
@@ -724,21 +730,21 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 					identity,
 					reason: "another local api_key for this provider already planned",
 				});
-				continue;
+				return;
 			}
 			if (row.credential.type === "api_key") plannedApiKeyProviders.add(row.provider);
 			plan.push({ source: "local-sqlite", provider: row.provider, credential: row.credential, identity });
-		}
+		});
 	} finally {
 		localStore.close();
 	}
 
 	// 2. Env-var API keys (opt-in).
 	if (flags.includeEnv === true) {
-		for (const provider of listProvidersWithEnvKey()) {
+		each(listProvidersWithEnvKey(), provider => {
 			const envValue = getEnvApiKey(provider);
-			if (!envValue) continue;
-			if (envValue === "<authenticated>") continue; // Bedrock/Vertex sentinels — not literal keys.
+			if (!envValue) return;
+			if (envValue === "<authenticated>") return; // Bedrock/Vertex sentinels — not literal keys.
 			const credential: AuthCredential = { type: "api_key", key: envValue };
 			if (brokerAlreadyHas(existing, provider, credential)) {
 				skipped.push({
@@ -747,7 +753,7 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 					identity: "(api key)",
 					reason: "already on broker (provider has an api_key)",
 				});
-				continue;
+				return;
 			}
 			// Also skip if local SQLite already produced an entry for this provider in this batch.
 			if (plan.some(p => p.provider === provider && p.credential.type === "api_key")) {
@@ -757,10 +763,10 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 					identity: "(api key)",
 					reason: "local SQLite already supplied an api_key for this provider",
 				});
-				continue;
+				return;
 			}
 			plan.push({ source: "env", provider, credential, identity: "(api key)" });
-		}
+		});
 	}
 
 	if (flags.json) {
@@ -772,11 +778,11 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 			})}\n`,
 		);
 	} else {
-		for (const skip of skipped) {
+		each(skipped, skip => {
 			process.stdout.write(
 				`${chalk.yellow("skip")} [${skip.source}] ${skip.provider} ${skip.identity}: ${skip.reason}\n`,
 			);
-		}
+		});
 	}
 
 	if (plan.length === 0) {
@@ -787,14 +793,14 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 	if (flags.dryRun === true) {
 		if (!flags.json) {
 			process.stdout.write(`Dry run — would upload ${plan.length} credential(s):\n`);
-			for (const entry of plan) {
+			each(plan, entry => {
 				process.stdout.write(`  [${entry.source}] ${entry.provider} ${entry.identity}\n`);
-			}
+			});
 		}
 		return;
 	}
 
-	for (const entry of plan) {
+	await eachAsync(plan, async entry => {
 		try {
 			await client.uploadCredential(entry.provider, entry.credential);
 			if (!flags.json) {
@@ -809,7 +815,7 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 			}
 			process.exitCode = 1;
 		}
-	}
+	});
 }
 
 async function runStatus(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {

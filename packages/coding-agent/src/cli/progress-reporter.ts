@@ -1,3 +1,4 @@
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
 import { truncateToWidth } from "../utils/text-width";
 import { mapWithConcurrencyLimit } from "../task/parallel";
 
@@ -112,16 +113,18 @@ export function createProgressTracker(output?: ProgressOutput): ProgressTracker 
 		return progress;
 	};
 	return {
-		*each<T>(label: string, items: readonly T[]): Generator<T> {
-			const progress = bar(label, items.length);
-			try {
-				for (const item of items) {
-					yield item;
-					progress?.complete();
-				}
-			} finally {
-				progress?.clear();
-			}
+		each<T>(label: string, items: readonly T[]): Generator<T> {
+			let progress: ProgressReporter | undefined;
+			let index = -1;
+			return generate<T>(
+				() => {
+					if (index < 0) progress = bar(label, items.length);
+					else progress?.complete();
+					index++;
+					return index < items.length ? emit(items[index]!) : end();
+				},
+				() => progress?.clear(),
+			);
 		},
 		async pool<T>(label: string, items: T[], options: PoolOptions, work: (item: T) => Promise<void>) {
 			const progress = bar(label, items.length, options.detail);

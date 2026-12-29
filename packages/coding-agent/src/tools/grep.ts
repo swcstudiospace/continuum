@@ -47,6 +47,7 @@ import {
 	parseSearchPath,
 	probeLiteralPathExists,
 	relativeSearchResultPath,
+	type ResolvedSearchTarget,
 	resolveReadPath,
 	resolveSearchResultPath,
 	resolveToolSearchScope,
@@ -68,6 +69,16 @@ import { toolResult } from "./tool-result";
 
 import { cfgGrepContextAfter, cfgGrepContextBefore } from "./settings";
 import { cfgTaskDisabledAgents } from "../task/settings";
+import {
+	type Break,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	iterateAsync,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const searchSchema = type({
 	pattern: type("string"),
@@ -195,7 +206,7 @@ function parseExternalUrlSpec(entry: string): { clean: string; ranges?: [LineRan
 async function parsePathSpecs(rawEntries: readonly string[], cwd: string): Promise<GrepPathSpec[]> {
 	const specs: GrepPathSpec[] = [];
 	const router = InternalUrlRouter.instance();
-	for (const entry of rawEntries) {
+	await eachAsync(rawEntries, async entry => {
 		// Internal URLs (single-slash aliases included) use the router's splitter,
 		// which peels selector-shaped tails only for schemes declaring line
 		// selectors and leaves opaque server-defined URIs intact. Unlike filesystem paths, their
@@ -217,7 +228,7 @@ async function parsePathSpecs(rawEntries: readonly string[], cwd: string): Promi
 				throw new ToolError(`Line-range selector requires a single file, not a glob: ${entry}`);
 			}
 			specs.push({ original: entry, clean: internalSplit.path, ranges });
-			continue;
+			return;
 		}
 		// Prefer a literal filesystem match when one exists — a real file named
 		// `test:1-2` (or `www.example.com:raw`) outranks the selector
@@ -236,7 +247,7 @@ async function parsePathSpecs(rawEntries: readonly string[], cwd: string): Promi
 				externalUrl: true,
 				ranges: externalUrlSpec.ranges,
 			});
-			continue;
+			return;
 		}
 		let clean = literalFilesystemMatch ? await resolveReadPath(entry, cwd) : entry;
 		let ranges: [LineRange, ...LineRange[]] | undefined;
@@ -259,7 +270,7 @@ async function parsePathSpecs(rawEntries: readonly string[], cwd: string): Promi
 			literalFilesystemMatch,
 			ranges,
 		});
-	}
+	});
 	return specs;
 }
 
@@ -304,57 +315,81 @@ async function resolveArchiveSearchPaths(
 	let tempDir: string | undefined;
 	const archiveCache = new Map<string, ArchiveReader>();
 
-	for (let idx = 0; idx < pathSpecs.length; idx++) {
-		const spec = pathSpecs[idx];
-		if (!spec || spec.literalFilesystemMatch || spec.externalUrl) continue;
-		const entry = spec.clean;
-		const candidates = parseArchivePathCandidates(entry);
-		const member = candidates.find(c => c.subPath !== "" && c.archivePath !== entry);
-		if (!member) continue;
-
-		const archiveAbs = await resolveReadPath(member.archivePath, cwd);
-		let archive = archiveCache.get(archiveAbs);
-		if (!archive) {
-			try {
-				archive = await openArchive(archiveAbs);
-			} catch (err) {
-				unreadable.push(`${entry} (cannot open archive: ${(err as Error).message})`);
-				continue;
+	{
+		let idx = 0;
+		await unfoldAsync(async () => {
+			if (!(idx < pathSpecs.length)) return BREAK;
+			const spec = pathSpecs[idx];
+			if (!spec || spec.literalFilesystemMatch || spec.externalUrl) {
+				idx++;
+				return;
 			}
-			archiveCache.set(archiveAbs, archive);
-		}
+			const entry = spec.clean;
+			const candidates = parseArchivePathCandidates(entry);
+			const member = candidates.find(c => c.subPath !== "" && c.archivePath !== entry);
+			if (!member) {
+				idx++;
+				return;
+			}
 
-		let extracted: ExtractedArchiveFile;
-		try {
-			extracted = await archive.readFile(member.subPath);
-		} catch (err) {
-			unreadable.push(`${entry} (${(err as Error).message})`);
-			continue;
-		}
-		// UTF-8 only — binary members would just produce noise through ripgrep.
-		if (extracted.bytes.some(byte => byte === 0)) {
-			unreadable.push(`${entry} (binary archive entry)`);
-			continue;
-		}
-		let text: string;
-		try {
-			text = new TextDecoder("utf-8", { fatal: true }).decode(extracted.bytes);
-		} catch {
-			unreadable.push(`${entry} (non-UTF-8 archive entry)`);
-			continue;
-		}
+			const archiveAbs = await resolveReadPath(member.archivePath, cwd);
+			let archive = archiveCache.get(archiveAbs);
+			if (!archive) {
+				try {
+					archive = await openArchive(archiveAbs);
+				} catch (err) {
+					unreadable.push(`${entry} (cannot open archive: ${(err as Error).message})`);
+					{
+						idx++;
+						return;
+					}
+				}
+				archiveCache.set(archiveAbs, archive);
+			}
 
-		if (!tempDir) {
-			tempDir = await mkdtemp(path.join(tmpdir(), "omp-search-archive-"));
-		}
-		// Per-entry filename keeps the scratch path unique even when two selectors
-		// resolve to members with the same basename.
-		const safeBase = path.basename(member.subPath).replace(/[^\w.-]+/g, "_") || "entry";
-		const tempPath = path.join(tempDir, `${idx}-${safeBase}`);
-		await writeFile(tempPath, text);
-		resolvedPaths[idx] = tempPath;
-		displayMap.set(tempPath, entry);
-		displaySet.add(entry);
+			let extracted: ExtractedArchiveFile;
+			try {
+				extracted = await archive.readFile(member.subPath);
+			} catch (err) {
+				unreadable.push(`${entry} (${(err as Error).message})`);
+				{
+					idx++;
+					return;
+				}
+			}
+			// UTF-8 only — binary members would just produce noise through ripgrep.
+			if (extracted.bytes.some(byte => byte === 0)) {
+				unreadable.push(`${entry} (binary archive entry)`);
+				{
+					idx++;
+					return;
+				}
+			}
+			let text: string;
+			try {
+				text = new TextDecoder("utf-8", { fatal: true }).decode(extracted.bytes);
+			} catch {
+				unreadable.push(`${entry} (non-UTF-8 archive entry)`);
+				{
+					idx++;
+					return;
+				}
+			}
+
+			if (!tempDir) {
+				tempDir = await mkdtemp(path.join(tmpdir(), "omp-search-archive-"));
+			}
+			// Per-entry filename keeps the scratch path unique even when two selectors
+			// resolve to members with the same basename.
+			const safeBase = path.basename(member.subPath).replace(/[^\w.-]+/g, "_") || "entry";
+			const tempPath = path.join(tempDir, `${idx}-${safeBase}`);
+			await writeFile(tempPath, text);
+			resolvedPaths[idx] = tempPath;
+			displayMap.set(tempPath, entry);
+			displaySet.add(entry);
+
+			idx++;
+		});
 	}
 
 	const cleanup = async () => {
@@ -438,12 +473,12 @@ async function recordSnapshotTags(store: EditStore, snapshotPaths: readonly stri
  */
 function lineRangeFetchCap(pathSpecs: readonly GrepPathSpec[], perFileKeep: number): number {
 	let cap = 0;
-	for (const spec of pathSpecs) {
-		if (!spec.ranges) continue;
-		for (const range of spec.ranges) {
+	each(pathSpecs, spec => {
+		if (!spec.ranges) return;
+		each(spec.ranges, range => {
 			cap = Math.max(cap, range.endLine ?? range.startLine - 1 + perFileKeep);
-		}
-	}
+		});
+	});
 	return Math.min(cap, NATIVE_GREP_MAX_FILE_BYTES);
 }
 
@@ -584,10 +619,10 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 			// A file or folder whose name really starts with `!` is still searched.
 			const exclusions: string[] = [];
 			const searchEntries: string[] = [];
-			for (const entry of expandedEntries) {
+			each(expandedEntries, entry => {
 				if (isExclusionEntry(entry, this.session.cwd)) exclusions.push(entry.slice(1));
 				else searchEntries.push(entry);
-			}
+			});
 			const rawEntries = searchEntries.length > 0 ? searchEntries : ["."];
 			const pathSpecs = await parsePathSpecs(rawEntries, this.session.cwd);
 			const filesystem = urlFilesystem.shellFilesystem();
@@ -634,42 +669,51 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 				// archive entries are keyed by scratch path, external URL entries by read-cache
 				// content path, internal URLs by their URL, and ordinary files by their resolved path.
 				const router = InternalUrlRouter.instance();
-				for (let idx = 0; idx < pathSpecs.length; idx++) {
-					const spec = pathSpecs[idx];
-					if (!spec.ranges) continue;
-					const resolved = resolvedPaths[idx];
-					if (!resolved) continue;
-					const urlFile = scope.urlFiles.get(spec.clean);
-					if (urlFile) {
-						mergeRangesInto(rangesByAbsPath, urlFile, spec.ranges);
-						continue;
-					}
-					if (resolved === spec.clean && !displayMap.has(resolved)) {
-						// Non-archive entry; ensure the cleaned path resolves to a regular file.
-						const absKey = router.canHandle(resolved)
-							? resolved
-							: path.resolve(await resolveReadPath(resolved, this.session.cwd));
-						const stats = await urlFilesystem.stat(absKey).catch(() => null);
-						if (!stats) {
-							const hint = router.canHandle(resolved) ? "" : snapcompactRecoveryHint(this.session, [resolved]);
-							throw new ToolError(`Path not found for line-range selector: ${spec.original}${hint}`);
+				await iterateAsync(
+					0 as number,
+					idx => idx < pathSpecs.length,
+					idx => idx + 1,
+					async (idx: number) => {
+						const spec = pathSpecs[idx];
+						if (!spec.ranges) return;
+						const resolved = resolvedPaths[idx];
+						if (!resolved) return;
+						const urlFile = scope.urlFiles.get(spec.clean);
+						if (urlFile) {
+							mergeRangesInto(rangesByAbsPath, urlFile, spec.ranges);
+							return;
 						}
-						if (stats.type !== "file") {
-							throw new ToolError(`Line-range selector requires a single file: ${spec.original} is a directory`);
+						if (resolved === spec.clean && !displayMap.has(resolved)) {
+							// Non-archive entry; ensure the cleaned path resolves to a regular file.
+							const absKey = router.canHandle(resolved)
+								? resolved
+								: path.resolve(await resolveReadPath(resolved, this.session.cwd));
+							const stats = await urlFilesystem.stat(absKey).catch(() => null);
+							if (!stats) {
+								const hint = router.canHandle(resolved)
+									? ""
+									: snapcompactRecoveryHint(this.session, [resolved]);
+								throw new ToolError(`Path not found for line-range selector: ${spec.original}${hint}`);
+							}
+							if (stats.type !== "file") {
+								throw new ToolError(
+									`Line-range selector requires a single file: ${spec.original} is a directory`,
+								);
+							}
+							mergeRangesInto(rangesByAbsPath, absKey, spec.ranges);
+						} else {
+							mergeRangesInto(rangesByAbsPath, path.resolve(resolved), spec.ranges);
 						}
-						mergeRangesInto(rangesByAbsPath, absKey, spec.ranges);
-					} else {
-						mergeRangesInto(rangesByAbsPath, path.resolve(resolved), spec.ranges);
-					}
-				}
+					},
+				);
 				// When the only input was an archive selector, surface that selector instead
 				// of the temp scratch path the resolver substituted in.
 				const scopePath =
 					(resolvedPaths.length === 1 ? searchResultName(displayMap, searchPath) : undefined) ?? scope.scopePath;
-				for (const [file, name] of scope.pageNames) {
+				each(scope.pageNames, ([file, name]) => {
 					displayMap.set(file, name);
 					displaySet.add(name);
-				}
+				});
 				if (missingPaths.length > 0 && missingPaths.length === resolvedPaths.length) {
 					const archiveHint =
 						archiveUnreadable.length > 0
@@ -721,14 +765,14 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 						let totalMatches = 0;
 						let filesSearched = 0;
 						let literalFallback: string | undefined;
-						const targets = exactFilePaths
+						const targets: Pick<ResolvedSearchTarget, "basePath" | "glob" | "bareGlob">[] = exactFilePaths
 							? exactFilePaths.map(filePath => ({
 									basePath: filePath,
 									glob: undefined as string | undefined,
 									bareGlob: false,
 								}))
 							: (multiTargets ?? []);
-						for (const target of targets) {
+						await eachAsync(targets, async target => {
 							const targetResult = await grep(
 								{
 									pattern: normalizedPattern,
@@ -756,15 +800,15 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 							);
 							literalFallback ??= targetResult.literalFallback;
 							skippedOversizedCount += targetResult.skippedOversized ?? 0;
-							for (const binaryPath of targetResult.binaryMatches ?? []) {
+							each(targetResult.binaryMatches ?? [], binaryPath => {
 								const absolute = resolveSearchResultPath(target.basePath, binaryPath);
 								binaryMatches.push(relativeSearchResultPath(searchPath, absolute));
-							}
+							});
 							limitReached = limitReached || Boolean(targetResult.limitReached);
 							totalCapReached ||= targetResult.matches.length >= nativeMaxCount;
 							totalMatches += targetResult.totalMatches;
 							filesSearched += targetResult.filesSearched;
-							for (const match of targetResult.matches) {
+							each(targetResult.matches, match => {
 								const absolute = resolveSearchResultPath(target.basePath, match.path);
 								// Overlapping targets (a directory plus a file nested
 								// inside it) surface the same physical line twice;
@@ -772,12 +816,12 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 								const matchKey = `${absolute}\0${match.lineNumber}`;
 								if (seenMatchKeys.has(matchKey)) {
 									totalMatches = Math.max(0, totalMatches - 1);
-									continue;
+									return;
 								}
 								seenMatchKeys.add(matchKey);
 								matches.push({ ...match, path: relativeSearchResultPath(searchPath, absolute) });
-							}
-						}
+							});
+						});
 						result = {
 							matches,
 							totalMatches: exactFilePaths ? matches.length : totalMatches,
@@ -837,14 +881,14 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 					const scratch = await mkdtemp(path.join(tmpdir(), "omp-grep-ipynb-"));
 					try {
 						const projectedMatches = new Map<string, GrepMatch[]>();
-						for (const notebookPath of notebookPaths) {
+						await eachAsync(notebookPaths, async notebookPath => {
 							const absolute = resolveSearchResultPath(searchPath, notebookPath);
-							if (!path.isAbsolute(absolute)) continue;
+							if (!path.isAbsolute(absolute)) return;
 							let text: string;
 							try {
 								text = normalizeToLF(notebookToEditableText(await Bun.file(absolute).text(), notebookPath));
 							} catch {
-								continue;
+								return;
 							}
 							const scratchPath = path.join(scratch, `${projectedMatches.size}.txt`);
 							await writeFile(scratchPath, text);
@@ -874,18 +918,18 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 								? recordUnseenSnapshot(getEditStore(this.session), absolute, text)
 								: null;
 							projectedNotebooks.set(notebookPath, { tag, path: absolute });
-						}
+						});
 						if (projectedMatches.size > 0) {
 							const matches: GrepMatch[] = [];
-							for (const match of result.matches) {
+							each(result.matches, match => {
 								const projected = projectedMatches.get(match.path);
 								if (!projected) {
 									matches.push(match);
-									continue;
+									return;
 								}
 								matches.push(...projected);
 								projectedMatches.set(match.path, []);
-							}
+							});
 							result = {
 								...result,
 								matches,
@@ -902,16 +946,16 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 				const rangesByMatch = new Map<GrepMatch, LineRange[]>();
 				if (rangesByAbsPath.size > 0) {
 					const filteredMatches: GrepMatch[] = [];
-					for (const match of result.matches) {
+					each(result.matches, match => {
 						const abs = resolveSearchResultPath(searchPath, match.path);
 						// Native absolute matches can retain forward slashes on Windows; range keys use path.resolve.
 						const ranges = rangesByAbsPath.get(path.isAbsolute(match.path) ? path.resolve(abs) : abs);
 						if (!ranges) {
 							// Path has no line-range constraint (e.g. a peer entry without `:N-M`).
 							filteredMatches.push(match);
-							continue;
+							return;
 						}
-						if (!isLineInRanges(match.lineNumber, ranges)) continue;
+						if (!isLineInRanges(match.lineNumber, ranges)) return;
 						// Drop context lines that fall outside the allowed ranges; they would
 						// otherwise leak content the caller explicitly excluded.
 						const trimBefore = match.contextBefore?.filter(c => isLineInRanges(c.lineNumber, ranges));
@@ -923,7 +967,7 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 						};
 						filteredMatches.push(kept);
 						rangesByMatch.set(kept, ranges);
-					}
+					});
 					result = {
 						...result,
 						matches: filteredMatches,
@@ -932,10 +976,10 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 					};
 				}
 				if (displayMap.size > 0) {
-					for (const match of result.matches) {
+					each(result.matches, match => {
 						const display = searchResultName(displayMap, searchPath, match.path);
 						if (display) match.path = display;
-					}
+					});
 				}
 
 				const formatPath = (filePath: string): string =>
@@ -968,23 +1012,23 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 				let perFileLimitReached = false;
 				// Files in the page window whose matches past the cap were dropped.
 				const cappedFiles: string[] = [];
-				for (const match of result.matches) {
+				each(result.matches, match => {
 					const group = fileGroups.get(match.path);
 					if (!group) {
 						const order = fileGroups.size;
 						const list = order >= windowStart && order < windowEnd ? [match] : undefined;
 						if (list) windowLists.push(list);
 						fileGroups.set(match.path, { count: 1, list });
-						continue;
+						return;
 					}
 					group.count++;
 					if (group.count > perFileMatchCap) {
 						perFileLimitReached = true;
 						if (group.count === perFileMatchCap + 1 && group.list) cappedFiles.push(match.path);
-						continue;
+						return;
 					}
 					group.list?.push(match);
-				}
+				});
 				const totalFiles = fileGroups.size;
 				// When native grep stopped at its total cap, files past the cap were
 				// never surfaced — the file total is only a lower bound.
@@ -1000,14 +1044,25 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 				const cap = this.#totalMatchLimit;
 				const selectLimit = cap === undefined ? Number.POSITIVE_INFINITY : cap + 1;
 				let anyAdded = windowLists.length > 0;
-				for (let round = 0; anyAdded && selectedMatches.length < selectLimit; round++) {
-					anyAdded = false;
-					for (const list of windowLists) {
-						if (round >= list.length) continue;
-						selectedMatches.push(list[round]);
-						anyAdded = true;
-						if (selectedMatches.length >= selectLimit) break;
-					}
+				{
+					let cursor = 0;
+					const spin = (round: number, budget: number): Break | undefined => {
+						if (!(anyAdded && selectedMatches.length < selectLimit)) return BREAK;
+						anyAdded = false;
+						first(windowLists, list => {
+							if (round >= list.length) return;
+							selectedMatches.push(list[round]);
+							anyAdded = true;
+							if (selectedMatches.length >= selectLimit) return BREAK;
+						});
+
+						if (budget === 0) {
+							cursor = round + 1;
+							return;
+						}
+						return spin(round + 1, budget - 1);
+					};
+					unfold(() => spin(cursor, 64));
 				}
 				if (cap !== undefined && selectedMatches.length > cap) {
 					selectedMatches.length = cap;
@@ -1145,14 +1200,14 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 				const outputLines: string[] = [];
 				let linesTruncated = false;
 				const matchesByFile = new Map<string, GrepMatch[]>();
-				for (const match of selectedMatches) {
+				each(selectedMatches, match => {
 					const relativePath = formatPath(match.path);
 					recordFile(relativePath);
 					if (!matchesByFile.has(relativePath)) {
 						matchesByFile.set(relativePath, []);
 					}
 					matchesByFile.get(relativePath)!.push(match);
-				}
+				});
 				const displayLines: string[] = [];
 				const hashContexts = new Map<string, { tag: string; path: string; cutLines?: Set<number> }>();
 				if (baseDisplayMode.hashLines) {
@@ -1160,18 +1215,35 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 					const candidates = fileList.filter(
 						relativePath => !displaySet.has(relativePath) && !relativePath.toLowerCase().endsWith(".ipynb"),
 					);
-					for (const [notebookPath, { tag, path: snapshotPath }] of projectedNotebooks) {
+					each(projectedNotebooks, ([notebookPath, { tag, path: snapshotPath }]) => {
 						if (tag) hashContexts.set(formatPath(notebookPath), { tag, path: snapshotPath });
-					}
+					});
 					// Immutable schemes get no host file; mutable URLs (`local://`) bind to their backing file.
 					const snapshotPaths = await Promise.all(
 						candidates.map(relativePath => resultSnapshotPath(relativePath, this.session.cwd, resolveContext)),
 					);
 					const editable: Array<{ relativePath: string; snapshotPath: string }> = [];
-					for (let index = 0; index < candidates.length; index++) {
-						const snapshotPath = snapshotPaths[index];
-						if (snapshotPath === undefined) continue;
-						editable.push({ relativePath: candidates[index], snapshotPath });
+					{
+						let cursor2 = 0;
+						const spin2 = (index: number, budget2: number): Break | undefined => {
+							if (!(index < candidates.length)) return BREAK;
+							const snapshotPath = snapshotPaths[index];
+							if (snapshotPath === undefined) {
+								if (budget2 === 0) {
+									cursor2 = index + 1;
+									return;
+								}
+								return spin2(index + 1, budget2 - 1);
+							}
+							editable.push({ relativePath: candidates[index], snapshotPath });
+
+							if (budget2 === 0) {
+								cursor2 = index + 1;
+								return;
+							}
+							return spin2(index + 1, budget2 - 1);
+						};
+						unfold(() => spin2(cursor2, 64));
 					}
 					// Mint a whole-file content tag so any anchor validates while the
 					// file is unchanged; over-cap / unreadable files get no tag (and
@@ -1180,9 +1252,21 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 						getEditStore(this.session),
 						editable.map(entry => entry.snapshotPath),
 					);
-					for (let index = 0; index < editable.length; index++) {
-						const tag = tags[index];
-						if (tag) hashContexts.set(editable[index].relativePath, { tag, path: editable[index].snapshotPath });
+					{
+						let cursor3 = 0;
+						const spin3 = (index: number, budget3: number): Break | undefined => {
+							if (!(index < editable.length)) return BREAK;
+							const tag = tags[index];
+							if (tag)
+								hashContexts.set(editable[index].relativePath, { tag, path: editable[index].snapshotPath });
+
+							if (budget3 === 0) {
+								cursor3 = index + 1;
+								return;
+							}
+							return spin3(index + 1, budget3 - 1);
+						};
+						unfold(() => spin3(cursor3, 64));
 					}
 				}
 				const renderMatchesForFile = (relativePath: string): FileMatchSection => {
@@ -1196,17 +1280,17 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 					const useHashLines = hashContext !== undefined;
 					const lineNumberWidth = fileMatches.reduce((width, match, index) => {
 						let nextWidth = Math.max(width, String(match.lineNumber + matchRows[index].length - 1).length);
-						for (const ctx of match.contextBefore ?? []) {
+						each(match.contextBefore ?? [], ctx => {
 							nextWidth = Math.max(nextWidth, String(ctx.lineNumber).length);
-						}
-						for (const ctx of match.contextAfter ?? []) {
+						});
+						each(match.contextAfter ?? [], ctx => {
 							nextWidth = Math.max(nextWidth, String(ctx.lineNumber).length);
-						}
+						});
 						return nextWidth;
 					}, 0);
 					let lastEmittedLine: number | undefined;
 					const gutterPad = " ".repeat(lineNumberWidth + 1);
-					for (const [index, match] of fileMatches.entries()) {
+					each(fileMatches.entries(), ([index, match]) => {
 						const pushLine = (lineNumber: number, line: string, isMatch: boolean) => {
 							line = sanitizeText(line);
 							if (lastEmittedLine !== undefined && lineNumber > lastEmittedLine + 1) {
@@ -1221,9 +1305,9 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 							lastEmittedLine = lineNumber;
 						};
 						if (match.contextBefore) {
-							for (const ctx of match.contextBefore) {
+							each(match.contextBefore, ctx => {
 								pushLine(ctx.lineNumber, ctx.line, false);
-							}
+							});
 						}
 						const rows = matchRows[index];
 						// A cut line shows a window around its first match; name where that match sits.
@@ -1234,19 +1318,36 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 							(cutLines ??= new Set()).add(match.lineNumber).add(match.lineNumber + rows.length - 1);
 						}
 						const ranges = rangesByMatch.get(match);
-						for (let row = 0; row < rows.length; row++) {
-							const lineNumber = match.lineNumber + row;
-							// Like context lines, rows outside the selected ranges are neither shown nor recorded as seen.
-							if (ranges && !isLineInRanges(lineNumber, ranges)) continue;
-							pushLine(lineNumber, rows[row], row === 0);
+						{
+							let cursor4 = 0;
+							const spin4 = (row: number, budget4: number): Break | undefined => {
+								if (!(row < rows.length)) return BREAK;
+								const lineNumber = match.lineNumber + row;
+								// Like context lines, rows outside the selected ranges are neither shown nor recorded as seen.
+								if (ranges && !isLineInRanges(lineNumber, ranges)) {
+									if (budget4 === 0) {
+										cursor4 = row + 1;
+										return;
+									}
+									return spin4(row + 1, budget4 - 1);
+								}
+								pushLine(lineNumber, rows[row], row === 0);
+
+								if (budget4 === 0) {
+									cursor4 = row + 1;
+									return;
+								}
+								return spin4(row + 1, budget4 - 1);
+							};
+							unfold(() => spin4(cursor4, 64));
 						}
 						if (match.contextAfter) {
-							for (const ctx of match.contextAfter) {
+							each(match.contextAfter, ctx => {
 								pushLine(ctx.lineNumber, ctx.line, false);
-							}
+							});
 						}
 						fileMatchCounts.set(relativePath, (fileMatchCounts.get(relativePath) ?? 0) + 1);
-					}
+					});
 					if (hashContext) hashContext.cutLines = cutLines;
 					return { model: modelOut, display: displayOut, tag: hashContext?.tag };
 				};
@@ -1275,37 +1376,44 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 					.map(formatPath)
 					.filter(relativePath => fileMatchCounts.get(relativePath) === perFileMatchCap);
 				let suffix = trailer(cappedCandidates);
-				let truncation: TruncationResult;
-				let keptLines: number;
-				for (;;) {
-					const reserved = Buffer.byteLength(suffix);
-					truncation = truncateHead(rawOutput, {
-						maxLines: Number.MAX_SAFE_INTEGER,
-						maxBytes: DEFAULT_MAX_BYTES - reserved,
-					});
-					keptLines = truncation.truncated ? (truncation.outputLines ?? 0) : outputLines.length;
-					const shownCapped = isMultiScope
-						? cappedCandidates.filter(
-								relativePath => (matchOutput.modelEnds.get(relativePath) ?? Infinity) <= keptLines,
-							)
-						: cappedCandidates;
-					suffix = trailer(shownCapped);
-					// Fewer files named can still mean longer names; re-cut until the notice fits its room.
-					if (Buffer.byteLength(suffix) <= reserved) break;
+				let truncation!: TruncationResult;
+				let keptLines!: number;
+				{
+					const spin5 = (budget5: number): Break | undefined => {
+						const reserved = Buffer.byteLength(suffix);
+						truncation = truncateHead(rawOutput, {
+							maxLines: Number.MAX_SAFE_INTEGER,
+							maxBytes: DEFAULT_MAX_BYTES - reserved,
+						});
+						keptLines = truncation.truncated ? (truncation.outputLines ?? 0) : outputLines.length;
+						const shownCapped = isMultiScope
+							? cappedCandidates.filter(
+									relativePath => (matchOutput.modelEnds.get(relativePath) ?? Infinity) <= keptLines,
+								)
+							: cappedCandidates;
+						suffix = trailer(shownCapped);
+						// Fewer files named can still mean longer names; re-cut until the notice fits its room.
+						if (Buffer.byteLength(suffix) <= reserved) return BREAK;
+
+						return budget5 === 0 ? undefined : spin5(budget5 - 1);
+					};
+					unfold(() => spin5(64));
 				}
 				const output = truncation.content + suffix;
 				const displayText = displayLines.join("\n");
 				let displayTargets: Record<string, string> | undefined;
-				for (const [file, name] of scope.pageNames) (displayTargets ??= {})[name] = file;
+				each(scope.pageNames, ([file, name]) => {
+					(displayTargets ??= {})[name] = file;
+				});
 				// Only grouped headers start with `#`; code-frame rows start with their gutter.
-				for (const line of displayLines) {
-					if (line.charCodeAt(0) !== 35 /* # */) continue;
+				each(displayLines, line => {
+					if (line.charCodeAt(0) !== 35 /* # */) return;
 					const header = URL_HEADER_RE.exec(line);
-					if (!header) continue;
+					if (!header) return;
 					const target = header[1]!.trimEnd().replace(HEADER_SUFFIX_RE, "");
 					const resolved = router.locateSync(target);
 					if (resolved) (displayTargets ??= {})[target] = resolved;
-				}
+				});
 				const truncated = Boolean(
 					fileLimitReached ||
 					perFileLimitReached ||

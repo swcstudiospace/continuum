@@ -81,6 +81,7 @@ import {
 	selectBrowserKind,
 	URL_SCHEME,
 } from "./select-kind";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_TAB_NAME = "main";
 const BROWSER_RUN_SCOPE: readonly string[] = ["tab", "page", "browser", "wait", "assert"];
@@ -493,52 +494,58 @@ async function openBrowser(
 	if (kind.kind === "webkit" && chromiumOnly && !autoWebKit) {
 		throw new ToolError(`app: "webkit" cannot take this open: ${chromiumOnly}. Pass app: "chromium", or omit app.`);
 	}
-	for (;;) {
-		if (kind.kind === "webkit" && chromiumOnly) {
-			failures.push({ backend: "webkit", reason: chromiumOnly });
-			kind = chromiumKind(params, session);
-		}
-		const opened = kind.kind === "webkit" ? "omp's WebKit browser" : "Chromium";
-		const notes = failures.map(failure =>
-			failure.backend === "tern"
-				? `Tern cannot show a browser here (${failure.reason}); opened ${opened} instead. Pass app: "own" to skip Tern, or app: "tern" to require it.`
-				: failure.backend === "cmux"
-					? `cmux could not open a browser surface here (${failure.reason}); opened ${opened} instead. Pass app: "own" to skip cmux.`
-					: `omp's WebKit browser could not take this open (${failure.reason}); opened Chromium instead. Pass app: "chromium" to skip it, or app: "webkit" to require it.`,
-		);
-		const remainingMs = Math.max(1, timeoutMs - (performance.now() - startedAt));
-		try {
-			return await openOnKind(session, opener, name, params, details, kind, remainingMs, notes, signal);
-		} catch (error) {
-			if (signal?.aborted) throw error;
-			let next: BrowserKind;
-			if (kind.kind === "tern" && autoTern && isTernUnavailable(error)) {
-				failures.push({ backend: "tern", reason: error.message });
-				next = ownBrowserKind(params, session);
-			} else if (kind.kind === "webkit" && autoWebKit && error instanceof WebKitUnavailableError) {
-				failures.push({ backend: "webkit", reason: error.message });
-				next = chromiumKind(params, session);
-			} else if (kind.kind === "cmux" && autoCmux && error instanceof CmuxUnavailableError) {
-				failures.push({ backend: "cmux", reason: error.message });
-				next = ownBrowserKind(params, session);
-			} else {
-				throw error;
-			}
-			// A Tern, WebKit or cmux tab under this name whose window or host went away still holds the
-			// name: release that one (and only that one) so the next browser's tab can take it. Another
-			// agent may have opened it meanwhile: that tab is not this open's to release.
-			const stale = getTab(name);
-			if (stale?.kindTag === kind.kind) {
-				claimTabName(stale, opener, "replace");
-				await releaseTab(name, { kill: false, timeoutMs }).catch(() => false);
-			}
-			logger.debug("Browser backend unavailable; falling back", {
-				backend: kind.kind,
-				next: next.kind,
-				error: error.message,
-			});
-			kind = next;
-		}
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<AgentToolResult<unknown>> | undefined> => {
+				if (kind.kind === "webkit" && chromiumOnly) {
+					failures.push({ backend: "webkit", reason: chromiumOnly });
+					kind = chromiumKind(params, session);
+				}
+				const opened = kind.kind === "webkit" ? "omp's WebKit browser" : "Chromium";
+				const notes = failures.map(failure =>
+					failure.backend === "tern"
+						? `Tern cannot show a browser here (${failure.reason}); opened ${opened} instead. Pass app: "own" to skip Tern, or app: "tern" to require it.`
+						: failure.backend === "cmux"
+							? `cmux could not open a browser surface here (${failure.reason}); opened ${opened} instead. Pass app: "own" to skip cmux.`
+							: `omp's WebKit browser could not take this open (${failure.reason}); opened Chromium instead. Pass app: "chromium" to skip it, or app: "webkit" to require it.`,
+				);
+				const remainingMs = Math.max(1, timeoutMs - (performance.now() - startedAt));
+				try {
+					return returning(
+						await openOnKind(session, opener, name, params, details, kind, remainingMs, notes, signal),
+					);
+				} catch (error) {
+					if (signal?.aborted) throw error;
+					let next: BrowserKind;
+					if (kind.kind === "tern" && autoTern && isTernUnavailable(error)) {
+						failures.push({ backend: "tern", reason: error.message });
+						next = ownBrowserKind(params, session);
+					} else if (kind.kind === "webkit" && autoWebKit && error instanceof WebKitUnavailableError) {
+						failures.push({ backend: "webkit", reason: error.message });
+						next = chromiumKind(params, session);
+					} else if (kind.kind === "cmux" && autoCmux && error instanceof CmuxUnavailableError) {
+						failures.push({ backend: "cmux", reason: error.message });
+						next = ownBrowserKind(params, session);
+					} else {
+						throw error;
+					}
+					// A Tern, WebKit or cmux tab under this name whose window or host went away still holds the
+					// name: release that one (and only that one) so the next browser's tab can take it. Another
+					// agent may have opened it meanwhile: that tab is not this open's to release.
+					const stale = getTab(name);
+					if (stale?.kindTag === kind.kind) {
+						claimTabName(stale, opener, "replace");
+						await releaseTab(name, { kill: false, timeoutMs }).catch(() => false);
+					}
+					logger.debug("Browser backend unavailable; falling back", {
+						backend: kind.kind,
+						next: next.kind,
+						error: error.message,
+					});
+					kind = next;
+				}
+			})
+		).value;
 	}
 }
 
@@ -659,22 +666,27 @@ function tabOpener(session: ToolSession): TabOpener {
 	const ancestorAgentKeys: string[] = [];
 	let ref = ownerAgentId === undefined ? undefined : registry.get(ownerAgentId);
 	if (ref?.session?.instanceKey !== ownerAgentKey) ref = undefined;
-	while (ref?.parentId !== undefined && ref.parentSessionKey !== undefined) {
-		const key = ref.parentSessionKey;
-		const parent = registry.get(ref.parentId);
-		if (parent?.session?.instanceKey !== key || ancestorAgentKeys.includes(key)) break;
-		ancestorAgentKeys.push(key);
-		ref = parent;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(ref?.parentId !== undefined && ref.parentSessionKey !== undefined)) return BREAK;
+			const key = ref.parentSessionKey;
+			const parent = registry.get(ref.parentId);
+			if (parent?.session?.instanceKey !== key || ancestorAgentKeys.includes(key)) return BREAK;
+			ancestorAgentKeys.push(key);
+			ref = parent;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	const sessionFile = session.getSessionFile();
 	if (sessionFile) {
-		for (const agent of registry.list()) {
+		each(registry.list(), agent => {
 			const key = agent.session?.instanceKey;
 			const file = agent.session?.sessionFile;
-			if (!key || !file || file === sessionFile || key === ownerAgentKey || ancestorAgentKeys.includes(key))
-				continue;
+			if (!key || !file || file === sessionFile || key === ownerAgentKey || ancestorAgentKeys.includes(key)) return;
 			if (sessionFileBelongsToRoot(sessionFile, file)) ancestorAgentKeys.push(key);
-		}
+		});
 	}
 	return { ownerSessionId: tabOwnerId(session), ownerAgentId, ownerAgentKey, ancestorAgentKeys };
 }
@@ -1032,13 +1044,15 @@ async function listRelayPages(
 	const lines = [
 		`Chrome pages via the relay. ${relays.length} relays are running, one per Chrome profile with the omp extension: target adopts a page from any of them, and a new tab opens in the first unless app is another relay's URL.`,
 	];
-	for (const { relay, pages: listed, answering } of dedupeRelayTargets(listings)) {
-		for (const page of listed) targets.push({ ...page, relay });
+	each(dedupeRelayTargets(listings), ({ relay, pages: listed, answering }) => {
+		each(listed, page => {
+			targets.push({ ...page, relay });
+		});
 		const source = `relay ${relay}${relay === preferred ? " (new tabs open here)" : ""}`;
 		lines.push(
 			`- ${answering ? describeCdpTargets(listed, source).replace(/\n/g, "\n  ") : `${source}: not answering.`}`,
 		);
-	}
+	});
 	return { targets, text: lines.join("\n") };
 }
 

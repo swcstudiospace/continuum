@@ -25,6 +25,16 @@ import repairPromptSource from "./auto-repair.md" with { type: "text" };
 import type { AppliedEditSnapshot } from "./blackbox";
 
 import { cfgEditAutoRepairEnabled } from "./settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	iterateAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Context lines shown around the culprit hunks. */
 const CONTEXT_LINES = 6;
@@ -77,11 +87,11 @@ function buildHunks(prev: string, next: string): { hunks: EditHunk[]; a: string[
 	const hunks: EditHunk[] = [];
 	let ai = 0;
 	let bi = 0;
-	for (const run of runs) {
+	each(runs, run => {
 		if (!run.added && !run.removed) {
 			ai += run.count;
 			bi += run.count;
-			continue;
+			return;
 		}
 		const del = run.removed ? run.count : 0;
 		const add = run.added ? run.count : 0;
@@ -95,13 +105,25 @@ function buildHunks(prev: string, next: string): { hunks: EditHunk[]; a: string[
 		}
 		ai += del;
 		bi += add;
-	}
+	});
 	return { hunks, a, b };
 }
 
 /** Append `src[start, end)` to `out` without spreading. */
 function pushRange(out: string[], src: readonly string[], start: number, end: number): void {
-	for (let i = start; i < end; i++) out.push(src[i]);
+	{
+		let cursor = start;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			out.push(src[i]);
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
 }
 
 /**
@@ -111,12 +133,12 @@ function pushRange(out: string[], src: readonly string[], start: number, end: nu
 function revertHunks(a: string[], b: string[], hunks: EditHunk[], set: readonly number[], out: string[]): string {
 	out.length = 0;
 	let bi = 0;
-	for (const i of set) {
+	each(set, i => {
 		const h = hunks[i];
 		pushRange(out, b, bi, h.bStart);
 		pushRange(out, a, h.aStart, h.aEnd);
 		bi = h.bEnd;
-	}
+	});
 	pushRange(out, b, bi, b.length);
 	return out.join("\n");
 }
@@ -134,19 +156,61 @@ function isolateCulpritHunks(path: string, a: string[], b: string[], hunks: Edit
 	const parsesReverted = (set: readonly number[]): boolean =>
 		parsesSource(revertHunks(a, b, hunks, set, scratch), path);
 
-	for (let i = 0; i < n; i++) {
-		trial[0] = i;
-		trial.length = 1;
-		if (parsesReverted(trial)) return [i];
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Returned<number[] | undefined> | Break | undefined => {
+			if (!(i < n)) return BREAK;
+			trial[0] = i;
+			trial.length = 1;
+			if (parsesReverted(trial)) return returning([i]);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 
 	if (n <= MAX_PAIR_SEARCH_HUNKS) {
 		trial.length = 2;
-		for (let i = 0; i < n; i++) {
-			for (let j = i + 1; j < n; j++) {
-				trial[0] = i;
-				trial[1] = j;
-				if (parsesReverted(trial)) return [i, j];
+		{
+			let cursor3 = 0;
+			const spin4 = (i: number, budget3: number): Returned<number[] | undefined> | Break | undefined => {
+				if (!(i < n)) return BREAK;
+				{
+					let cursor4 = i + 1;
+					const spin3 = (j: number, budget4: number): Returned<number[] | undefined> | Break | undefined => {
+						if (!(j < n)) return BREAK;
+						trial[0] = i;
+						trial[1] = j;
+						if (parsesReverted(trial)) return returning([i, j]);
+
+						if (budget4 === 0) {
+							cursor4 = j + 1;
+							return;
+						}
+						return spin3(j + 1, budget4 - 1);
+					};
+					{
+						const walked1 = unfold(() => spin3(cursor4, 64));
+						if (walked1 !== undefined && walked1 !== BREAK) return walked1;
+					}
+				}
+
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget3 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin4(cursor3, 64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 			}
 		}
 	}
@@ -154,19 +218,49 @@ function isolateCulpritHunks(path: string, a: string[], b: string[], hunks: Edit
 	const keepBits = new Uint8Array(Math.ceil(n / 8)).fill(0xff);
 	// Whether reverting exactly the current `keepBits` set is known to parse.
 	let keepParses = false;
-	for (let i = 0; i < n; i++) {
-		trial.length = 0;
-		for (let k = 0; k < n; k++) {
-			if ((keepBits[k >>> 3] & (1 << (k & 7))) !== 0 && k !== i) trial.push(k);
-		}
-		if (parsesReverted(trial)) {
-			keepBits[i >>> 3] &= ~(1 << (i & 7));
-			keepParses = true;
-		}
+	{
+		let i = 0;
+		const spin6 = (budget5: number): Break | undefined => {
+			if (!(i < n)) return BREAK;
+			trial.length = 0;
+			{
+				let cursor5 = 0;
+				const spin5 = (k: number, budget6: number): Break | undefined => {
+					if (!(k < n)) return BREAK;
+					if ((keepBits[k >>> 3] & (1 << (k & 7))) !== 0 && k !== i) trial.push(k);
+
+					if (budget6 === 0) {
+						cursor5 = k + 1;
+						return;
+					}
+					return spin5(k + 1, budget6 - 1);
+				};
+				unfold(() => spin5(cursor5, 64));
+			}
+			if (parsesReverted(trial)) {
+				keepBits[i >>> 3] &= ~(1 << (i & 7));
+				keepParses = true;
+			}
+
+			i++;
+			return budget5 === 0 ? undefined : spin6(budget5 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	const culprits: number[] = [];
-	for (let k = 0; k < n; k++) {
-		if ((keepBits[k >>> 3] & (1 << (k & 7))) !== 0) culprits.push(k);
+	{
+		let cursor6 = 0;
+		const spin7 = (k: number, budget7: number): Break | undefined => {
+			if (!(k < n)) return BREAK;
+			if ((keepBits[k >>> 3] & (1 << (k & 7))) !== 0) culprits.push(k);
+
+			if (budget7 === 0) {
+				cursor6 = k + 1;
+				return;
+			}
+			return spin7(k + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor6, 64));
 	}
 	// Reverting every remaining hunk must parse (the full revert is the
 	// pre-image); an empty set would mean the pre-image itself is broken.
@@ -200,12 +294,12 @@ function computeRegion(snapshot: AppliedEditSnapshot): ComputedRegion | undefine
 	// reversion exactly (which parses by construction).
 	const ref: string[] = [];
 	let bi = bStart;
-	for (const i of culprits) {
+	each(culprits, i => {
 		const h = hunks[i];
 		pushRange(ref, b, bi, h.bStart);
 		pushRange(ref, a, h.aStart, h.aEnd);
 		bi = h.bEnd;
-	}
+	});
 	pushRange(ref, b, bi, bEnd);
 
 	const language = parseCodeStatus({ code: prev.length === 0 ? "\n" : prev, path }).language ?? "source";
@@ -252,18 +346,42 @@ function realignToSource(srcLines: string[], candidate: string): string {
 	const merged: string[] = [];
 	let si = 0;
 	let oi = 0;
-	for (const run of runs) {
+	each(runs, run => {
 		if (!run.added && !run.removed) {
-			for (let k = 0; k < run.count; k++) merged.push(srcLines[si + k]);
+			{
+				let cursor7 = 0;
+				const spin8 = (k: number, budget8: number): Break | undefined => {
+					if (!(k < run.count)) return BREAK;
+					merged.push(srcLines[si + k]);
+					if (budget8 === 0) {
+						cursor7 = k + 1;
+						return;
+					}
+					return spin8(k + 1, budget8 - 1);
+				};
+				unfold(() => spin8(cursor7, 64));
+			}
 			si += run.count;
 			oi += run.count;
 		} else if (run.removed) {
 			si += run.count;
 		} else {
-			for (let k = 0; k < run.count; k++) merged.push(out[oi + k]);
+			{
+				let cursor8 = 0;
+				const spin9 = (k: number, budget9: number): Break | undefined => {
+					if (!(k < run.count)) return BREAK;
+					merged.push(out[oi + k]);
+					if (budget9 === 0) {
+						cursor8 = k + 1;
+						return;
+					}
+					return spin9(k + 1, budget9 - 1);
+				};
+				unfold(() => spin9(cursor8, 64));
+			}
 			oi += run.count;
 		}
-	}
+	});
 	return merged.join("\n");
 }
 
@@ -302,31 +420,42 @@ export async function repairParseRegression(
 	const normalizedReference = normalizeForRevertCheck(region.referenceText);
 
 	let previousAttempt: string | undefined;
-	for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-		const built = prompt.render(repairPromptSource, {
-			lang: region.language,
-			before: region.referenceText,
-			after: region.brokenText,
-			previousAttempt,
-		});
-		const candidate = stripCodeFence(await complete(built));
-		previousAttempt = candidate;
+	{
+		const walked4 = await iterateAsync(
+			1 as number,
+			attempt => attempt <= MAX_ATTEMPTS,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<RegionRepair | undefined> | undefined> => {
+				const built = prompt.render(repairPromptSource, {
+					lang: region.language,
+					before: region.referenceText,
+					after: region.brokenText,
+					previousAttempt,
+				});
+				const candidate = stripCodeFence(await complete(built));
+				previousAttempt = candidate;
 
-		// Realigned variants first: where the candidate echoes a known line
-		// modulo whitespace they restore the file's original bytes, so when both
-		// forms parse the realigned one preserves indentation the model dropped.
-		const variants = new Set([
-			realignToSource(b.slice(region.bStart, region.bEnd), candidate),
-			realignToSource(region.referenceText.split("\n"), candidate),
-			candidate,
-		]);
-		for (const text of variants) {
-			// A candidate that merely restores the pre-image silently discards the
-			// intended change — worse than surfacing the parse warning.
-			if (normalizeForRevertCheck(text) === normalizedReference) continue;
-			const content = spliceRegion(b, region, text);
-			if (parsesSource(content, snapshot.path)) return { content, region, attempts: attempt };
-		}
+				// Realigned variants first: where the candidate echoes a known line
+				// modulo whitespace they restore the file's original bytes, so when both
+				// forms parse the realigned one preserves indentation the model dropped.
+				const variants = new Set([
+					realignToSource(b.slice(region.bStart, region.bEnd), candidate),
+					realignToSource(region.referenceText.split("\n"), candidate),
+					candidate,
+				]);
+				{
+					const walked3 = firstKernel(variants, (text): Returned<RegionRepair | undefined> | undefined => {
+						// A candidate that merely restores the pre-image silently discards the
+						// intended change — worse than surfacing the parse warning.
+						if (normalizeForRevertCheck(text) === normalizedReference) return;
+						const content = spliceRegion(b, region, text);
+						if (parsesSource(content, snapshot.path)) return returning({ content, region, attempts: attempt });
+					});
+					if (walked3) return walked3;
+				}
+			},
+		);
+		if (walked4) return walked4.value;
 	}
 	return undefined;
 }

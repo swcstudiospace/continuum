@@ -14,6 +14,7 @@ import { gracefulKillTreeOnce } from "../attach";
 import type { TernInputStep } from "../tern/keys";
 import { TernSocketClient, type TernTransport, type TernTransportEvents } from "../tern/wire";
 import { WebKitViewer } from "./viewer";
+import { each, forAwait, drain } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a host may take to exit after its stdin closed before its process tree is killed. */
 const EXIT_GRACE_MS = 2_000;
@@ -62,7 +63,9 @@ class HostProcessTransport implements TernTransport {
 		const drained = (async () => {
 			let failure: string | undefined;
 			try {
-				for await (const chunk of child.stdout) events.data(chunk);
+				await forAwait(child.stdout, async chunk => {
+					events.data(chunk);
+				});
 			} catch (error) {
 				failure = error instanceof Error ? error.message : String(error);
 			}
@@ -84,9 +87,9 @@ class HostProcessTransport implements TernTransport {
 		void (async () => {
 			const decoder = new TextDecoder();
 			try {
-				for await (const line of readLines(child.stderr)) {
+				await forAwait(readLines(child.stderr), async line => {
 					logger.debug("WebKit host stderr", { pid: child.pid, line: decoder.decode(line) });
-				}
+				});
 			} catch (error) {
 				logger.debug("WebKit host stderr closed", { pid: child.pid, error: String(error) });
 			}
@@ -256,7 +259,7 @@ export class WebKitHost {
 	#userInputFrom(block: number, events: TernInputStep[]): void {
 		if (!this.#shown.has(block)) return;
 		const queued = this.#userInput.get(block) ?? [];
-		for (const event of events) {
+		each(events, event => {
 			const last = queued.at(-1);
 			if (
 				event.type === "mouse" &&
@@ -269,7 +272,7 @@ export class WebKitHost {
 			} else {
 				queued.push(event);
 			}
-		}
+		});
 		this.#userInput.set(block, queued);
 		void this.#forwardUserInput();
 	}
@@ -278,11 +281,10 @@ export class WebKitHost {
 	async #forwardUserInput(): Promise<void> {
 		if (this.#forwarding) return;
 		this.#forwarding = true;
-		try {
-			for (;;) {
-				const next = this.#userInput.entries().next();
-				if (next.done) return;
-				const [block, events] = next.value;
+		await drain(
+			() => this.#userInput.size > 0,
+			async () => {
+				const [block, events] = this.#userInput.entries().next().value!;
 				this.#userInput.delete(block);
 				try {
 					await this.client.request({ op: "input", block, events });
@@ -290,10 +292,11 @@ export class WebKitHost {
 					// A key the host cannot play, or a block that closed under the pointer: the user's next input goes on.
 					logger.debug("WebKit host did not take the window's input", { block, error: String(error) });
 				}
-			}
-		} finally {
-			this.#forwarding = false;
-		}
+			},
+			() => {
+				this.#forwarding = false;
+			},
+		);
 	}
 
 	/** Stop the host: close its stdin, and kill its process tree when it has not exited promptly. */

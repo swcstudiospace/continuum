@@ -40,6 +40,7 @@ import { formatCount } from "@oh-my-pi/pi-utils";
 import { PREVIEW_PENDING_NOTICE, queueResolveHandler } from "./resolve";
 import { ToolError } from "./tool-errors";
 import { toolResult } from "./tool-result";
+import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const astEditOpSchema = type({
 	pat: type("string").describe("ast pattern"),
@@ -92,7 +93,7 @@ async function runAstEditTargets(
 	// Stage every target before writing any: a target whose rewrite fails
 	// (an ambiguous overlap) must not leave the targets before it written.
 	if (!options.dryRun && targets.length > 1) {
-		for (const target of targets) {
+		await eachAsync(targets, async target => {
 			await astEdit({
 				rewrites: options.rewrites,
 				path: target.basePath,
@@ -103,9 +104,9 @@ async function runAstEditTargets(
 				signal: options.signal,
 				filesystem: options.filesystem,
 			});
-		}
+		});
 	}
-	for (const target of targets) {
+	await eachAsync(targets, async target => {
 		const targetResult = await astEdit({
 			rewrites: options.rewrites,
 			path: target.basePath,
@@ -121,17 +122,19 @@ async function runAstEditTargets(
 		limitReached = limitReached || targetResult.limitReached;
 		applied = applied && targetResult.applied;
 		if (targetResult.parseErrors) parseErrors.push(...targetResult.parseErrors);
-		for (const language of targetResult.missingGrammars ?? []) missingGrammars.add(language);
-		for (const change of targetResult.changes) {
+		each(targetResult.missingGrammars ?? [], language => {
+			missingGrammars.add(language);
+		});
+		each(targetResult.changes, change => {
 			const absolute = resolveTargetResultPath(target, change.path);
 			aggregatedChanges.push({ ...change, path: relativeSearchResultPath(commonBasePath, absolute) });
-		}
-		for (const fileChange of targetResult.fileChanges) {
+		});
+		each(targetResult.fileChanges, fileChange => {
 			const absolute = resolveTargetResultPath(target, fileChange.path);
 			const rebased = relativeSearchResultPath(commonBasePath, absolute);
 			fileCounts.set(rebased, (fileCounts.get(rebased) ?? 0) + fileChange.count);
-		}
-	}
+		});
+	});
 	const fileChanges: AstReplaceFileChange[] = Array.from(fileCounts, ([changePath, count]) => ({
 		path: changePath,
 		count,
@@ -182,10 +185,13 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 		if (!Array.isArray(paths) || paths.length === 0) return "write";
 		const router = InternalUrlRouter.instance();
 		const decisions: ToolApprovalDecision[] = [];
-		for (const target of paths) {
-			// A malformed entry fails closed rather than reaching a tier decision.
-			if (typeof target !== "string") return "exec";
-			decisions.push(router.writeTier(target, undefined, undefined));
+		{
+			const walked = first(paths, (target): Returned<ToolApprovalDecision> | undefined => {
+				// A malformed entry fails closed rather than reaching a tier decision.
+				if (typeof target !== "string") return returning("exec");
+				decisions.push(router.writeTier(target, undefined, undefined));
+			});
+			if (walked) return walked.value;
 		}
 		return strictestApproval(decisions);
 	};
@@ -282,12 +288,12 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 				throw new ToolError("`ops` must include at least one op entry");
 			}
 			const seenPatterns = new Set<string>();
-			for (const [pat] of ops) {
+			each(ops, ([pat]) => {
 				if (seenPatterns.has(pat)) {
 					throw new ToolError(`Duplicate rewrite pattern: ${pat}`);
 				}
 				seenPatterns.add(pat);
-			}
+			});
 			const normalizedRewrites = Object.fromEntries(ops);
 			const maxFiles = $envpos("PI_MAX_AST_FILES", 1000);
 
@@ -330,19 +336,19 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 			const { record: recordFile, list: fileList } = createFileRecorder();
 			const fileReplacementCounts = new Map<string, number>();
 			const changesByFile = new Map<string, AstReplaceChange[]>();
-			for (const fileChange of result.fileChanges) {
+			each(result.fileChanges, fileChange => {
 				const relativePath = formatPath(fileChange.path);
 				recordFile(relativePath);
 				fileReplacementCounts.set(relativePath, (fileReplacementCounts.get(relativePath) ?? 0) + fileChange.count);
-			}
-			for (const change of result.changes) {
+			});
+			each(result.changes, change => {
 				const relativePath = formatPath(change.path);
 				recordFile(relativePath);
 				if (!changesByFile.has(relativePath)) {
 					changesByFile.set(relativePath, []);
 				}
 				changesByFile.get(relativePath)!.push(change);
-			}
+			});
 
 			const baseDetails: AstEditToolDetails = {
 				totalReplacements: result.totalReplacements,
@@ -370,10 +376,10 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 			const hashContexts = new Map<string, { tag: string }>();
 			if (useHashLines) {
 				const snapshotStore = getEditStore(this.session);
-				for (const relativePath of fileList) {
+				await eachAsync(fileList, async relativePath => {
 					// A `local://` result binds to its backing file.
 					const snapshotPath = await resultSnapshotPath(relativePath, this.session.cwd, resolveContext);
-					if (snapshotPath === undefined) continue;
+					if (snapshotPath === undefined) return;
 					try {
 						const fullText = normalizeToLF(await Bun.file(snapshotPath).text());
 						const tag = snapshotStore.recordSnapshot(snapshotPath, fullText);
@@ -381,7 +387,7 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 					} catch {
 						// Best-effort: if a file disappears between ast-edit and rendering, emit plain line output.
 					}
-				}
+				});
 			}
 			const outputLines: string[] = [];
 			const displayLines: string[] = [];
@@ -394,7 +400,7 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 					(width, change) => Math.max(width, String(change.startLine).length),
 					0,
 				);
-				for (const change of fileChanges) {
+				each(fileChanges, change => {
 					const beforeFirstLine = change.before.split("\n", 1)[0] ?? "";
 					const afterFirstLine = change.after.split("\n", 1)[0] ?? "";
 					const beforeLine = beforeFirstLine.slice(0, 120);
@@ -406,7 +412,7 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 					modelOut.push(`+${afterRef}${lineSeparator}${afterLine}`);
 					displayOut.push(formatCodeFrameLine("-", change.startLine, beforeLine, lineNumberWidth));
 					displayOut.push(formatCodeFrameLine("+", change.startLine, afterLine, lineNumberWidth));
-				}
+				});
 				return { model: modelOut, display: displayOut };
 			};
 
@@ -426,9 +432,9 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 				outputLines.push(...grouped.model);
 				displayLines.push(...grouped.display);
 			} else {
-				for (const relativePath of fileList) {
+				each(fileList, relativePath => {
 					const rendered = renderChangesForFile(relativePath);
-					if (rendered.model.length === 0) continue;
+					if (rendered.model.length === 0) return;
 					if (outputLines.length > 0) {
 						outputLines.push("");
 						displayLines.push("");
@@ -439,7 +445,7 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 					}
 					outputLines.push(...rendered.model);
 					displayLines.push(...rendered.display);
-				}
+				});
 			}
 
 			const fileReplacements = fileList.map(filePath => ({
@@ -469,11 +475,11 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 						// Snapshot the previewed files so each rewrite is journaled with its before/after.
 						const journaled: Array<{ path: string; before: FileSnapshot }> = [];
 						if (this.session.recordFileChange) {
-							for (const relativePath of fileList) {
+							await eachAsync(fileList, async relativePath => {
 								const absolute = await resultSnapshotPath(relativePath, this.session.cwd, applyContext);
 								const before = absolute === undefined ? undefined : await readSnapshot(absolute);
 								if (absolute !== undefined && before) journaled.push({ path: absolute, before });
-							}
+							});
 						}
 						const applyResult = await runAstEditOnce(multiTargets, resolvedSearchPath, globFilter, {
 							rewrites: normalizedRewrites,
@@ -482,41 +488,41 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 							failOnParseError: false,
 							filesystem: new InternalUrlFilesystem({ context: applyContext, tier }).shellFilesystem(),
 						});
-						for (const { path: file, before } of journaled) {
+						await eachAsync(journaled, async ({ path: file, before }) => {
 							const after = await readSnapshot(file);
-							if (!after || after.text === before.text) continue;
+							if (!after || after.text === before.text) return;
 							this.session.recordFileChange?.({
 								path: file,
 								tool: "ast_edit",
 								before: before.text,
 								after: after.text,
 							});
-						}
+						});
 						const { errors: cappedApplyParseErrors, total: applyParseErrorsTotal } = capParseErrors(
 							applyResult.parseErrors,
 						);
 						const { record: recordAppliedFile, list: appliedFileList } = createFileRecorder();
 						const appliedFileReplacementCounts = new Map<string, number>();
-						for (const fileChange of applyResult.fileChanges) {
+						each(applyResult.fileChanges, fileChange => {
 							const relativePath = formatPath(fileChange.path);
 							recordAppliedFile(relativePath);
 							appliedFileReplacementCounts.set(
 								relativePath,
 								(appliedFileReplacementCounts.get(relativePath) ?? 0) + fileChange.count,
 							);
-						}
-						for (const change of applyResult.changes) {
+						});
+						each(applyResult.changes, change => {
 							recordAppliedFile(formatPath(change.path));
-						}
+						});
 						// The preview minted tags from pre-apply content; the rewrite just
 						// invalidated them. Re-record post-apply snapshots (canonical keys)
 						// so the model's next hashline edit anchors against fresh tags.
 						const freshTagLines: string[] = [];
 						if (useHashLines) {
 							const snapshotStore = getEditStore(this.session);
-							for (const relativePath of appliedFileList) {
+							await eachAsync(appliedFileList, async relativePath => {
 								const appliedPath = await resultSnapshotPath(relativePath, this.session.cwd, applyContext);
-								if (appliedPath === undefined) continue;
+								if (appliedPath === undefined) return;
 								try {
 									const fullText = normalizeToLF(await Bun.file(appliedPath).text());
 									const freshTag = snapshotStore.recordSnapshot(appliedPath, fullText);
@@ -524,7 +530,7 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 								} catch {
 									// File disappeared between apply and re-read; skip its tag.
 								}
-							}
+							});
 						}
 						const appliedFileReplacements = appliedFileList.map(filePath => ({
 							path: filePath,

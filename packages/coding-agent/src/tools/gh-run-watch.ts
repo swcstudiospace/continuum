@@ -42,6 +42,7 @@ import type { GhFailedJobLog, GhRunJobSnapshot, GhRunSnapshot, GhRunStepSnapshot
 import { truncateLineBytes } from "./streaming-output";
 import { throwIfAborted } from "./tool-errors";
 import { ToolError } from "./tool-errors";
+import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export const RUN_WATCH_INTERVAL_DEFAULT = 3;
 export const RUN_WATCH_INTERVAL_SLOW = 15;
@@ -194,18 +195,21 @@ export function getRunCollectionOutcome(runs: GhRunSnapshot[]): "success" | "fai
 	}
 
 	let pending = false;
-	for (const run of runs) {
-		if (run.jobs.some(isFailedJob)) {
-			return "failure";
-		}
+	{
+		const walked = first(runs, (run): Returned<"success" | "failure" | "pending"> | undefined => {
+			if (run.jobs.some(isFailedJob)) {
+				return returning("failure");
+			}
 
-		const outcome = getRunSnapshotOutcome(run);
-		if (outcome === "failure") {
-			return "failure";
-		}
-		if (outcome === "pending") {
-			pending = true;
-		}
+			const outcome = getRunSnapshotOutcome(run);
+			if (outcome === "failure") {
+				return returning("failure");
+			}
+			if (outcome === "pending") {
+				pending = true;
+			}
+		});
+		if (walked) return walked.value;
 	}
 
 	return pending ? "pending" : "success";
@@ -444,10 +448,10 @@ export function formatCommitRunWatchSnapshot(
 		return lines.join("\n").trim();
 	}
 
-	for (const run of runs) {
+	each(runs, run => {
 		lines.push("");
 		lines.push(...renderRunSection(run));
-	}
+	});
 
 	return lines.join("\n").trim();
 }
@@ -468,10 +472,10 @@ export function formatCommitRunWatchResult(
 	pushLine(lines, "Commit", headSha);
 	pushLine(lines, "Runs", runs.length);
 
-	for (const run of runs) {
+	each(runs, run => {
 		lines.push("");
 		lines.push(...renderRunSection(run));
-	}
+	});
 
 	if (failedJobLogs.length > 0) {
 		lines.push("");
@@ -657,7 +661,7 @@ export async function fetchRunJobs(
 	const jobs: GhRunJobSnapshot[] = [];
 	let page = 1;
 
-	while (true) {
+	await unfoldAsync(async () => {
 		const response = await github.json<GhActionsJobsResponse>(
 			cwd,
 			[
@@ -681,15 +685,15 @@ export async function fetchRunJobs(
 		// Compare the raw page length: normalizeRunJob drops malformed items,
 		// and a post-filter short page must not end pagination early.
 		if (rawPage.length < RUN_JOBS_PAGE_SIZE) {
-			break;
+			return BREAK;
 		}
 
 		if ((response.total_count ?? 0) <= jobs.length) {
-			break;
+			return BREAK;
 		}
 
 		page += 1;
-	}
+	});
 
 	return jobs;
 }
@@ -790,97 +794,101 @@ export async function executeRunWatch(
 		const runId = runReference.runId;
 		let pollCount = 0;
 
-		while (true) {
-			throwIfAborted(signal);
-			pollCount += 1;
+		return (
+			await unfoldAsync(async (): Promise<Returned<AgentToolResult<GhToolDetails>> | undefined> => {
+				throwIfAborted(signal);
+				pollCount += 1;
 
-			let run: GhRunSnapshot;
-			try {
-				run = await fetchRunSnapshot(session.cwd, repo, runId, signal);
-			} catch (err) {
-				await pollFailures.handle(err);
-				continue;
-			}
-			pollFailures.reset();
-			const details = buildRunWatchDetails(repo, run, {
-				state: "watching",
-				pollCount,
-			});
-			onUpdate?.({
-				content: [{ type: "text", text: formatRunWatchSnapshot(repo, run, pollCount) }],
-				details,
-			});
+				let run: GhRunSnapshot;
+				try {
+					run = await fetchRunSnapshot(session.cwd, repo, runId, signal);
+				} catch (err) {
+					await pollFailures.handle(err);
+					return;
+				}
+				pollFailures.reset();
+				const details = buildRunWatchDetails(repo, run, {
+					state: "watching",
+					pollCount,
+				});
+				onUpdate?.({
+					content: [{ type: "text", text: formatRunWatchSnapshot(repo, run, pollCount) }],
+					details,
+				});
 
-			let failedJobs = run.jobs.filter(isFailedJob);
-			const runCompleted = run.status === "completed";
+				let failedJobs = run.jobs.filter(isFailedJob);
+				const runCompleted = run.status === "completed";
 
-			if (failedJobs.length > 0) {
-				if (!runCompleted && graceSeconds > 0) {
-					const note = `Failure detected. Waiting ${graceSeconds}s to capture concurrent failures before fetching logs.`;
-					onUpdate?.({
-						content: [
-							{
-								type: "text",
-								text: formatRunWatchSnapshot(repo, run, pollCount, note),
-							},
-						],
-						details: buildRunWatchDetails(repo, run, {
-							state: "watching",
-							pollCount,
-							note,
-						}),
-					});
-					await scheduler.wait(graceSeconds * 1000, { signal });
-					try {
-						const refetched = await fetchRunSnapshot(session.cwd, repo, runId, signal);
-						const refetchedFailed = refetched.jobs.filter(isFailedJob);
-						// An auto-retry can reset job conclusions between
-						// detection and refetch; keep the originally-detected
-						// failure list (and its snapshot) when the refetch no
-						// longer shows any failures so the watch never ends
-						// with a failure result and zero logs.
-						if (refetchedFailed.length > 0) {
-							run = refetched;
-							failedJobs = refetchedFailed;
+				if (failedJobs.length > 0) {
+					if (!runCompleted && graceSeconds > 0) {
+						const note = `Failure detected. Waiting ${graceSeconds}s to capture concurrent failures before fetching logs.`;
+						onUpdate?.({
+							content: [
+								{
+									type: "text",
+									text: formatRunWatchSnapshot(repo, run, pollCount, note),
+								},
+							],
+							details: buildRunWatchDetails(repo, run, {
+								state: "watching",
+								pollCount,
+								note,
+							}),
+						});
+						await scheduler.wait(graceSeconds * 1000, { signal });
+						try {
+							const refetched = await fetchRunSnapshot(session.cwd, repo, runId, signal);
+							const refetchedFailed = refetched.jobs.filter(isFailedJob);
+							// An auto-retry can reset job conclusions between
+							// detection and refetch; keep the originally-detected
+							// failure list (and its snapshot) when the refetch no
+							// longer shows any failures so the watch never ends
+							// with a failure result and zero logs.
+							if (refetchedFailed.length > 0) {
+								run = refetched;
+								failedJobs = refetchedFailed;
+							}
+						} catch (err) {
+							if (signal?.aborted) throw err;
+							// Refetch failure: report from the original snapshot.
 						}
-					} catch (err) {
-						if (signal?.aborted) throw err;
-						// Refetch failure: report from the original snapshot.
 					}
+
+					const failedJobLogs = await fetchFailedJobLogs(
+						session.cwd,
+						repo,
+						failedJobs.map(job => ({ run, job })),
+						tail,
+						signal,
+					);
+					const finalDetails = buildRunWatchDetails(repo, run, {
+						state: "completed",
+						failedJobLogs,
+					});
+					const artifactId = await saveArtifactText(
+						session,
+						formatRunWatchResult(repo, run, failedJobLogs, tail, { mode: "full" }),
+					);
+					return returning(
+						buildTextResult(
+							formatRunWatchResult(repo, run, failedJobLogs, tail),
+							run.url,
+							{ ...finalDetails, artifactId },
+							{ artifactId, artifactLabel: failedJobLogsArtifactLabel(failedJobLogs) },
+						),
+					);
 				}
 
-				const failedJobLogs = await fetchFailedJobLogs(
-					session.cwd,
-					repo,
-					failedJobs.map(job => ({ run, job })),
-					tail,
-					signal,
-				);
-				const finalDetails = buildRunWatchDetails(repo, run, {
-					state: "completed",
-					failedJobLogs,
-				});
-				const artifactId = await saveArtifactText(
-					session,
-					formatRunWatchResult(repo, run, failedJobLogs, tail, { mode: "full" }),
-				);
-				return buildTextResult(
-					formatRunWatchResult(repo, run, failedJobLogs, tail),
-					run.url,
-					{ ...finalDetails, artifactId },
-					{ artifactId, artifactLabel: failedJobLogsArtifactLabel(failedJobLogs) },
-				);
-			}
+				if (runCompleted) {
+					const finalDetails = buildRunWatchDetails(repo, run, {
+						state: "completed",
+					});
+					return returning(buildTextResult(formatRunWatchResult(repo, run, [], tail), run.url, finalDetails));
+				}
 
-			if (runCompleted) {
-				const finalDetails = buildRunWatchDetails(repo, run, {
-					state: "completed",
-				});
-				return buildTextResult(formatRunWatchResult(repo, run, [], tail), run.url, finalDetails);
-			}
-
-			await scheduler.wait(currentIntervalSeconds() * 1000, { signal });
-		}
+				await scheduler.wait(currentIntervalSeconds() * 1000, { signal });
+			})
+		).value;
 	}
 
 	let branch: string;
@@ -917,102 +925,112 @@ export async function executeRunWatch(
 	let everSawRuns = false;
 	const completedRunJobsCache = new Map<number, GhRunJobSnapshot[]>();
 
-	while (true) {
-		throwIfAborted(signal);
-		pollCount += 1;
+	return (
+		await unfoldAsync(async (): Promise<Returned<AgentToolResult<GhToolDetails>> | undefined> => {
+			throwIfAborted(signal);
+			pollCount += 1;
 
-		let runs: GhRunSnapshot[];
-		try {
-			runs = await fetchRunsForCommit(session.cwd, repo, headSha, signal, completedRunJobsCache);
-		} catch (err) {
-			await pollFailures.handle(err);
-			continue;
-		}
-		pollFailures.reset();
-		if (runs.length > 0) everSawRuns = true;
-		const details = buildCommitRunWatchDetails(repo, headSha, branch, runs, {
-			state: "watching",
-			pollCount,
-		});
-		onUpdate?.({
-			content: [{ type: "text", text: formatCommitRunWatchSnapshot(repo, headSha, branch, runs, pollCount) }],
-			details,
-		});
-
-		const outcome = getRunCollectionOutcome(runs);
-		if (outcome === "failure") {
-			let failedPairs = runs.flatMap(run => run.jobs.filter(isFailedJob).map(job => ({ run, job })));
-			if (graceSeconds > 0) {
-				const note = `Failure detected. Waiting ${graceSeconds}s to capture concurrent failures before fetching logs.`;
-				emitCommitNote(runs, note);
-				await scheduler.wait(graceSeconds * 1000, { signal });
-				try {
-					const refetched = await fetchRunsForCommit(session.cwd, repo, headSha, signal, completedRunJobsCache);
-					const refetchedPairs = refetched.flatMap(run => run.jobs.filter(isFailedJob).map(job => ({ run, job })));
-					// Keep the originally-detected failure list when an
-					// auto-retry reset the conclusions during the grace window
-					// (see the run-id branch above).
-					if (refetchedPairs.length > 0) {
-						runs = refetched;
-						failedPairs = refetchedPairs;
-					}
-				} catch (err) {
-					if (signal?.aborted) throw err;
-					// Refetch failure: report from the original snapshots.
-				}
+			let runs: GhRunSnapshot[];
+			try {
+				runs = await fetchRunsForCommit(session.cwd, repo, headSha, signal, completedRunJobsCache);
+			} catch (err) {
+				await pollFailures.handle(err);
+				return;
 			}
-
-			const failedJobLogs = await fetchFailedJobLogs(session.cwd, repo, failedPairs, tail, signal);
-			const finalDetails = buildCommitRunWatchDetails(repo, headSha, branch, runs, {
-				state: "completed",
-				failedJobLogs,
+			pollFailures.reset();
+			if (runs.length > 0) everSawRuns = true;
+			const details = buildCommitRunWatchDetails(repo, headSha, branch, runs, {
+				state: "watching",
+				pollCount,
 			});
-			const artifactId = await saveArtifactText(
-				session,
-				formatCommitRunWatchResult(repo, headSha, branch, runs, failedJobLogs, tail, { mode: "full" }),
-			);
-			return buildTextResult(
-				formatCommitRunWatchResult(repo, headSha, branch, runs, failedJobLogs, tail),
-				undefined,
-				{ ...finalDetails, artifactId },
-				{ artifactId, artifactLabel: failedJobLogsArtifactLabel(failedJobLogs) },
-			);
-		}
+			onUpdate?.({
+				content: [{ type: "text", text: formatCommitRunWatchSnapshot(repo, headSha, branch, runs, pollCount) }],
+				details,
+			});
 
-		if (outcome === "success") {
-			const signature = getRunCollectionSignature(runs);
-			if (signature === settledSuccessSignature) {
+			const outcome = getRunCollectionOutcome(runs);
+			if (outcome === "failure") {
+				let failedPairs = runs.flatMap(run => run.jobs.filter(isFailedJob).map(job => ({ run, job })));
+				if (graceSeconds > 0) {
+					const note = `Failure detected. Waiting ${graceSeconds}s to capture concurrent failures before fetching logs.`;
+					emitCommitNote(runs, note);
+					await scheduler.wait(graceSeconds * 1000, { signal });
+					try {
+						const refetched = await fetchRunsForCommit(session.cwd, repo, headSha, signal, completedRunJobsCache);
+						const refetchedPairs = refetched.flatMap(run =>
+							run.jobs.filter(isFailedJob).map(job => ({ run, job })),
+						);
+						// Keep the originally-detected failure list when an
+						// auto-retry reset the conclusions during the grace window
+						// (see the run-id branch above).
+						if (refetchedPairs.length > 0) {
+							runs = refetched;
+							failedPairs = refetchedPairs;
+						}
+					} catch (err) {
+						if (signal?.aborted) throw err;
+						// Refetch failure: report from the original snapshots.
+					}
+				}
+
+				const failedJobLogs = await fetchFailedJobLogs(session.cwd, repo, failedPairs, tail, signal);
 				const finalDetails = buildCommitRunWatchDetails(repo, headSha, branch, runs, {
 					state: "completed",
+					failedJobLogs,
 				});
-				return buildTextResult(
-					formatCommitRunWatchResult(repo, headSha, branch, runs, [], tail),
-					undefined,
-					finalDetails,
+				const artifactId = await saveArtifactText(
+					session,
+					formatCommitRunWatchResult(repo, headSha, branch, runs, failedJobLogs, tail, { mode: "full" }),
+				);
+				return returning(
+					buildTextResult(
+						formatCommitRunWatchResult(repo, headSha, branch, runs, failedJobLogs, tail),
+						undefined,
+						{ ...finalDetails, artifactId },
+						{ artifactId, artifactLabel: failedJobLogsArtifactLabel(failedJobLogs) },
+					),
 				);
 			}
 
-			settledSuccessSignature = signature;
-			const confirmWaitSeconds = currentIntervalSeconds();
-			const note = `All known workflow runs completed successfully. Waiting ${confirmWaitSeconds}s to ensure no additional runs appear for this commit.`;
-			emitCommitNote(runs, note);
-			await scheduler.wait(confirmWaitSeconds * 1000, { signal });
-			continue;
-		}
+			if (outcome === "success") {
+				const signature = getRunCollectionSignature(runs);
+				if (signature === settledSuccessSignature) {
+					const finalDetails = buildCommitRunWatchDetails(repo, headSha, branch, runs, {
+						state: "completed",
+					});
+					return returning(
+						buildTextResult(
+							formatCommitRunWatchResult(repo, headSha, branch, runs, [], tail),
+							undefined,
+							finalDetails,
+						),
+					);
+				}
 
-		settledSuccessSignature = undefined;
-		if (!everSawRuns && Date.now() - watchStartMs >= RUN_WATCH_NO_RUNS_GIVE_UP_MS) {
-			// A repo with no Actions configured (or Actions disabled) never
-			// produces a run for this commit; give up with a clear message
-			// instead of polling forever.
-			const elapsedSec = Math.round((Date.now() - watchStartMs) / 1000);
-			return buildTextResult(
-				`No workflow runs found for ${repo}@${formatShortSha(headSha) ?? headSha} after ${elapsedSec}s (${pollCount} polls). The commit may not trigger any GitHub Actions workflows, or Actions may be disabled for this repository. Pass \`run\` to watch a specific run.`,
-				undefined,
-				buildCommitRunWatchDetails(repo, headSha, branch, runs, { state: "completed", pollCount }),
-				{ useless: true },
-			);
-		}
-		await scheduler.wait(currentIntervalSeconds() * 1000, { signal });
-	}
+				settledSuccessSignature = signature;
+				const confirmWaitSeconds = currentIntervalSeconds();
+				const note = `All known workflow runs completed successfully. Waiting ${confirmWaitSeconds}s to ensure no additional runs appear for this commit.`;
+				emitCommitNote(runs, note);
+				await scheduler.wait(confirmWaitSeconds * 1000, { signal });
+				return;
+			}
+
+			settledSuccessSignature = undefined;
+			if (!everSawRuns && Date.now() - watchStartMs >= RUN_WATCH_NO_RUNS_GIVE_UP_MS) {
+				// A repo with no Actions configured (or Actions disabled) never
+				// produces a run for this commit; give up with a clear message
+				// instead of polling forever.
+				const elapsedSec = Math.round((Date.now() - watchStartMs) / 1000);
+				return returning(
+					buildTextResult(
+						`No workflow runs found for ${repo}@${formatShortSha(headSha) ?? headSha} after ${elapsedSec}s (${pollCount} polls). The commit may not trigger any GitHub Actions workflows, or Actions may be disabled for this repository. Pass \`run\` to watch a specific run.`,
+						undefined,
+						buildCommitRunWatchDetails(repo, headSha, branch, runs, { state: "completed", pollCount }),
+						{ useless: true },
+					),
+				);
+			}
+			await scheduler.wait(currentIntervalSeconds() * 1000, { signal });
+		})
+	).value;
 }

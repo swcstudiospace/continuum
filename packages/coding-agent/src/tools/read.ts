@@ -247,6 +247,19 @@ import {
 	cfgReadSummarizeProse,
 } from "./settings";
 import { cfgImagesNoAutoResize } from "../modes/settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	firstAsync,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Largest profile (`*.sample.txt`, `*.cpuprofile`) converted to a bottleneck summary; bigger files read as plain text. */
 const MAX_PROFILE_SUMMARY_BYTES = 32 * 1024 * 1024;
@@ -430,12 +443,23 @@ function cutDisplayLines(
 	prefixLines: Map<number, number> | undefined,
 ): string[] {
 	let cloned: string[] | undefined;
-	for (let i = 0; i < lines.length; i++) {
-		const { text, wasTruncated } = truncateLine(lines[i], maxColumns);
-		if (!wasTruncated) continue;
-		cloned ??= lines.slice();
-		cloned[i] = text;
-		logColumnCut(log, maxColumns, startLine + i, prefixLines?.get(i) ?? Buffer.byteLength(lines[i], "utf-8"));
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const { text, wasTruncated } = truncateLine(lines[i], maxColumns);
+			if (!wasTruncated) {
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			cloned ??= lines.slice();
+			cloned[i] = text;
+			logColumnCut(log, maxColumns, startLine + i, prefixLines?.get(i) ?? Buffer.byteLength(lines[i], "utf-8"));
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return cloned ?? lines;
 }
@@ -515,70 +539,92 @@ function collectLineWindowFromBuffer(
 	if (startLine >= totalFileLines) return window;
 
 	let lineStart = 0;
-	for (let index = 0; index < startLine; index++) {
-		const newlineAt = bytes.indexOf(LF_BYTE, lineStart);
-		if (newlineAt === -1) {
-			lineStart = bytes.length;
-			break;
-		}
-		lineStart = newlineAt + 1;
+	{
+		let cursor = 0;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < startLine)) return BREAK;
+			const newlineAt = bytes.indexOf(LF_BYTE, lineStart);
+			if (newlineAt === -1) {
+				lineStart = bytes.length;
+				return BREAK;
+			}
+			lineStart = newlineAt + 1;
+
+			if (budget2 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 
 	let doneCollecting = false;
 	let selectedLinesSeen = 0;
-	for (let index = startLine; index < totalFileLines; index++) {
-		const newlineAt = bytes.indexOf(LF_BYTE, lineStart);
-		const lineEnd = newlineAt === -1 ? bytes.length : newlineAt;
-		const lineByteLength = lineEnd - lineStart;
+	{
+		let cursor2 = startLine;
+		const spin3 = (index: number, budget3: number): Break | undefined => {
+			if (!(index < totalFileLines)) return BREAK;
+			const newlineAt = bytes.indexOf(LF_BYTE, lineStart);
+			const lineEnd = newlineAt === -1 ? bytes.length : newlineAt;
+			const lineByteLength = lineEnd - lineStart;
 
-		if (selectedLinesSeen < selectedLineLimit) {
-			window.selectedBytes += (selectedLinesSeen > 0 ? 1 : 0) + lineByteLength;
-			selectedLinesSeen++;
-		}
-		// Preview covers the first selected line only, capped at the byte budget:
-		// the oversized-first-line branch renders it when no full line fits.
-		if (window.lines.length === 0 && window.firstLinePreview === undefined && lineByteLength > 0) {
-			const previewEnd = Math.min(lineEnd, lineStart + maxBytes);
-			const { text, bytes: previewBytes } = truncateHeadBytes(bytes.subarray(lineStart, previewEnd), maxBytes);
-			window.firstLinePreview = { text, bytes: previewBytes };
-		}
+			if (selectedLinesSeen < selectedLineLimit) {
+				window.selectedBytes += (selectedLinesSeen > 0 ? 1 : 0) + lineByteLength;
+				selectedLinesSeen++;
+			}
+			// Preview covers the first selected line only, capped at the byte budget:
+			// the oversized-first-line branch renders it when no full line fits.
+			if (window.lines.length === 0 && window.firstLinePreview === undefined && lineByteLength > 0) {
+				const previewEnd = Math.min(lineEnd, lineStart + maxBytes);
+				const { text, bytes: previewBytes } = truncateHeadBytes(bytes.subarray(lineStart, previewEnd), maxBytes);
+				window.firstLinePreview = { text, bytes: previewBytes };
+			}
 
-		if (!doneCollecting) {
-			const separatorBytes = window.lines.length > 0 ? 1 : 0;
-			if (window.lines.length >= maxLinesToCollect) {
-				doneCollecting = true;
-			} else {
-				const lineText = rawSegments[index] ?? "";
-				const lineCost = lineBudgetBytes(lineText, lineByteLength, displayColumns);
-				// A first line is collected when its cut display or its source fits; if only its source
-				// fits (stray bytes widen on decode), the page ends after it.
-				if (window.lines.length === 0 && Math.min(lineCost, lineByteLength) > maxBytes) {
-					window.stoppedByByteLimit = true;
-					window.byteLimitLine = { index, byteLength: lineByteLength };
-					doneCollecting = true;
-					window.firstLineByteLength ??= lineByteLength;
-				} else if (window.lines.length > 0 && window.collectedBytes + separatorBytes + lineCost > maxBytes) {
-					window.stoppedByByteLimit = true;
-					window.byteLimitLine = { index, byteLength: lineByteLength };
+			if (!doneCollecting) {
+				const separatorBytes = window.lines.length > 0 ? 1 : 0;
+				if (window.lines.length >= maxLinesToCollect) {
 					doneCollecting = true;
 				} else {
-					window.lines.push(lineText);
-					window.collectedBytes += separatorBytes + lineCost;
-					window.firstLineByteLength ??= lineByteLength;
-					if (window.collectedBytes > maxBytes) {
+					const lineText = rawSegments[index] ?? "";
+					const lineCost = lineBudgetBytes(lineText, lineByteLength, displayColumns);
+					// A first line is collected when its cut display or its source fits; if only its source
+					// fits (stray bytes widen on decode), the page ends after it.
+					if (window.lines.length === 0 && Math.min(lineCost, lineByteLength) > maxBytes) {
 						window.stoppedByByteLimit = true;
+						window.byteLimitLine = { index, byteLength: lineByteLength };
 						doneCollecting = true;
-					} else if (window.lines.length >= maxLinesToCollect) {
+						window.firstLineByteLength ??= lineByteLength;
+					} else if (window.lines.length > 0 && window.collectedBytes + separatorBytes + lineCost > maxBytes) {
+						window.stoppedByByteLimit = true;
+						window.byteLimitLine = { index, byteLength: lineByteLength };
 						doneCollecting = true;
+					} else {
+						window.lines.push(lineText);
+						window.collectedBytes += separatorBytes + lineCost;
+						window.firstLineByteLength ??= lineByteLength;
+						if (window.collectedBytes > maxBytes) {
+							window.stoppedByByteLimit = true;
+							doneCollecting = true;
+						} else if (window.lines.length >= maxLinesToCollect) {
+							doneCollecting = true;
+						}
 					}
 				}
+			} else if (window.firstLineByteLength === undefined) {
+				window.firstLineByteLength = lineByteLength;
 			}
-		} else if (window.firstLineByteLength === undefined) {
-			window.firstLineByteLength = lineByteLength;
-		}
 
-		if (doneCollecting && selectedLinesSeen >= selectedLineLimit) break;
-		lineStart = lineEnd + 1;
+			if (doneCollecting && selectedLinesSeen >= selectedLineLimit) return BREAK;
+			lineStart = lineEnd + 1;
+
+			if (budget3 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin3(index + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	return window;
 }
@@ -775,11 +821,11 @@ async function streamLinesFromFile(
 			setupLineState();
 		}
 
-		while (true) {
+		await unfoldAsync(async () => {
 			throwIfAborted(signal);
-			const { bytesRead } = await fileHandle.read(bufferChunk, 0, bufferChunk.length, position);
+			const { bytesRead } = await fileHandle!.read(bufferChunk, 0, bufferChunk.length, position);
 			position += bytesRead;
-			if (bytesRead === 0) break;
+			if (bytesRead === 0) return BREAK;
 
 			sawAnyByte = true;
 			const chunk = bufferChunk.subarray(0, bytesRead);
@@ -792,30 +838,44 @@ async function streamLinesFromFile(
 			if (doneCollecting && selectedLineLimit !== null && selectedLinesSeen >= selectedLineLimit) {
 				if (stopScanAfterCollect) {
 					reachedEof = false;
-					break;
+					return BREAK;
 				}
 				let searchFrom = 0;
 				let newlineAt = chunk.indexOf(0x0a);
-				while (newlineAt !== -1) {
-					lineIndex++;
-					searchFrom = newlineAt + 1;
-					newlineAt = chunk.indexOf(0x0a, searchFrom);
+				{
+					const spin4 = (budget4: number): Break | undefined => {
+						if (!(newlineAt !== -1)) return BREAK;
+						lineIndex++;
+						searchFrom = newlineAt + 1;
+						newlineAt = chunk.indexOf(0x0a, searchFrom);
+
+						return budget4 === 0 ? undefined : spin4(budget4 - 1);
+					};
+					unfold(() => spin4(64));
 				}
 				if (searchFrom === 0) {
 					currentLineLength += chunk.length;
 				} else {
 					currentLineLength = chunk.length - searchFrom;
 				}
-				continue;
+				return;
 			}
 
 			let start = 0;
-			for (let newlineAt = chunk.indexOf(0x0a); newlineAt !== -1; newlineAt = chunk.indexOf(0x0a, start)) {
-				if (newlineAt > start) {
-					appendSegment(chunk.subarray(start, newlineAt));
-				}
-				finalizeLine();
-				start = newlineAt + 1;
+			{
+				let newlineAt = chunk.indexOf(0x0a);
+				const spin5 = (budget5: number): Break | undefined => {
+					if (!(newlineAt !== -1)) return BREAK;
+					if (newlineAt > start) {
+						appendSegment(chunk.subarray(start, newlineAt));
+					}
+					finalizeLine();
+					start = newlineAt + 1;
+
+					newlineAt = chunk.indexOf(0x0a, start);
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				};
+				unfold(() => spin5(64));
 			}
 
 			if (start < chunk.length) {
@@ -826,7 +886,7 @@ async function streamLinesFromFile(
 				currentLineChunks.push(Buffer.from(pendingSegment));
 				pendingSegment = undefined;
 			}
-		}
+		});
 	} finally {
 		if (fileHandle) {
 			await fileHandle.close();
@@ -903,18 +963,26 @@ async function resolveFileTailSelector(
 	try {
 		const stat = await handle.stat();
 		identity = { ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
-		while (true) {
+		await unfoldAsync(async () => {
 			throwIfAborted(signal);
 			const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
-			if (bytesRead === 0) break;
+			if (bytesRead === 0) return BREAK;
 			const view = chunk.subarray(0, bytesRead);
-			for (let at = view.indexOf(LF_BYTE); at !== -1; at = view.indexOf(LF_BYTE, at + 1)) {
-				newlines++;
-				if (keep > 0) starts[newlines % keep] = position + at + 1;
+			{
+				let at = view.indexOf(LF_BYTE);
+				const spin6 = (budget6: number): Break | undefined => {
+					if (!(at !== -1)) return BREAK;
+					newlines++;
+					if (keep > 0) starts[newlines % keep] = position + at + 1;
+
+					at = view.indexOf(LF_BYTE, at + 1);
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				};
+				unfold(() => spin6(64));
 			}
 			position += bytesRead;
 			lastByte = view[bytesRead - 1];
-		}
+		});
 	} finally {
 		await handle.close();
 	}
@@ -951,8 +1019,11 @@ const JSON_SELECTOR_QUERY_KEYS = new Set(["q", "query", "raw", "compact", "offse
 /** Do not take a selector from a URL with a protocol-owned query or fragment. */
 function parseUrlJsonSelector(url: InternalUrl, queryString: string): JsonSelector | null {
 	if (url.hash) return null;
-	for (const key of url.searchParams.keys()) {
-		if (!JSON_SELECTOR_QUERY_KEYS.has(key)) return null;
+	{
+		const walked = firstKernel(url.searchParams.keys(), (key): Returned<JsonSelector | null> | undefined => {
+			if (!JSON_SELECTOR_QUERY_KEYS.has(key)) return returning(null);
+		});
+		if (walked) return walked.value;
 	}
 	return parseJsonSelector(queryString);
 }
@@ -1160,11 +1231,11 @@ export function translateReadRangeArguments(args: Record<string, unknown>, readP
 	const tupleKeys = (["view_range", "viewRange", "line_range", "lineRange", "range", "lines"] as const).filter(
 		key => args[key] != null,
 	);
-	for (const key of tupleKeys) {
+	each(tupleKeys, key => {
 		const sel = rangeValueToSelector(args[key]);
 		if (sel === undefined) invalid = true;
 		else extracted.push(sel);
-	}
+	});
 
 	const startVal = args.start_line ?? args.startLine ?? args.from;
 	const endVal = args.end_line ?? args.endLine ?? args.to;
@@ -1356,18 +1427,26 @@ function splitTopLevelSemicolons(text: string): string[] {
 	let depth = 0;
 	let quoted = false;
 	let start = 0;
-	for (let i = 0; i < text.length; i++) {
-		const ch = text[i];
-		if (quoted) {
-			if (ch === "\\") i++;
-			else if (ch === '"') quoted = false;
-		} else if (ch === '"') quoted = true;
-		else if (ch === "(" || ch === "[" || ch === "{") depth++;
-		else if ((ch === ")" || ch === "]" || ch === "}") && depth > 0) depth--;
-		else if (ch === ";" && depth === 0) {
-			parts.push(text.slice(start, i).trim());
-			start = i + 1;
-		}
+	{
+		let i = 0;
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const ch = text[i];
+			if (quoted) {
+				if (ch === "\\") i++;
+				else if (ch === '"') quoted = false;
+			} else if (ch === '"') quoted = true;
+			else if (ch === "(" || ch === "[" || ch === "{") depth++;
+			else if ((ch === ")" || ch === "]" || ch === "}") && depth > 0) depth--;
+			else if (ch === ";" && depth === 0) {
+				parts.push(text.slice(start, i).trim());
+				start = i + 1;
+			}
+
+			i++;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	parts.push(text.slice(start).trim());
 	return parts.filter(part => part.length > 0);
@@ -1383,11 +1462,14 @@ async function splitQueryPathList(readPath: string, cwd: string): Promise<string
 	const parts = splitTopLevelSemicolons(readPath);
 	if (parts.length < 2) return null;
 	const router = InternalUrlRouter.instance();
-	for (const part of parts) {
-		if (router.canResolve(part)) continue;
-		const query = part.indexOf("?");
-		const filePath = splitPathAndSel(query < 0 ? part : part.slice(0, query)).path;
-		if ((await probeLiteralPathExists(filePath, cwd)) !== "exists") return null;
+	{
+		const walked1 = await firstAsync(parts, async (part): Promise<Returned<string[] | null> | undefined> => {
+			if (router.canResolve(part)) return;
+			const query = part.indexOf("?");
+			const filePath = splitPathAndSel(query < 0 ? part : part.slice(0, query)).path;
+			if ((await probeLiteralPathExists(filePath, cwd)) !== "exists") return returning(null);
+		});
+		if (walked1) return walked1.value;
 	}
 	return parts;
 }
@@ -1460,7 +1542,7 @@ function joinReadList(
 	};
 	const walk = (current: ReadList) => {
 		append(current.notice, current.notice);
-		for (const entry of current.entries) {
+		each(current.entries, entry => {
 			if ("error" in entry) append(`[${entry.error}]`, `[${entry.error}]`);
 			else if ("list" in entry) walk(entry.list);
 			else {
@@ -1475,13 +1557,13 @@ function joinReadList(
 						block.push(`\n\n${hint}`);
 					}
 				}
-				for (const item of result.content) {
-					if (item.type === "text") continue;
+				each(result.content, item => {
+					if (item.type === "text") return;
 					flush();
 					content.push(item);
-				}
+				});
 			}
-		}
+		});
 	};
 	walk(list);
 	flush();
@@ -1533,7 +1615,7 @@ function repeatReadNotice(
 	if (tracker.size > REPEAT_READ_TRACKER_CAP) tracker.clear();
 
 	let hash = BigInt(result.content.length);
-	for (const content of result.content) {
+	each(result.content, content => {
 		hash = Bun.hash.wyhash(content.type, hash);
 		if (content.type === "text") {
 			hash = Bun.hash.wyhash(content.text, hash);
@@ -1544,7 +1626,7 @@ function repeatReadNotice(
 			// The id tracks the file's revision, so it covers the source and preview.
 			hash = Bun.hash.wyhash(content.videoId, hash);
 		}
-	}
+	});
 	const entry = tracker.get(path);
 	if (!entry || entry.hash !== hash) {
 		tracker.set(path, { hash, count: 1 });
@@ -1747,7 +1829,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		const readPart = (part: string, plainWindow?: boolean) =>
 			this.#executeInner("read-delimited-part", { path: part }, signal, undefined, toolContext, plainWindow);
 
-		for (const part of parts) {
+		await eachAsync(parts, async part => {
 			try {
 				const result = await readPart(part);
 				const partDetails: ReadDetailsWithWindow | undefined = result.details;
@@ -1766,10 +1848,10 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				const nestedTargets = result.details?.displayReadTargets;
 				if (nestedTargets?.length) {
 					const nestedLinks = result.details?.displayReadTargetLinks;
-					for (const [index, target] of nestedTargets.entries()) {
+					each(nestedTargets.entries(), ([index, target]) => {
 						displayReadTargets.push(target);
 						displayReadTargetLinks.push(nestedLinks?.[index] ?? null);
-					}
+					});
 				} else {
 					displayReadTargets.push(result.details?.suffixResolution?.to ?? part);
 					displayReadTargetLinks.push(readDetailsLinkPath(result.details));
@@ -1783,7 +1865,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				displayReadTargetLinks.push(null);
 				list.entries.push({ error: errorNote });
 			}
-		}
+		});
 
 		const joined = joinReadList(list, part => part.result);
 		const details: ReadDetailsWithWindow = {
@@ -2370,115 +2452,144 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		let spillBytes = 0;
 		let displayContent: { text: string; startLine: number; lineNumbers?: Array<number | null> } | undefined;
 
-		for (let rangeIndex = 0; rangeIndex < ranges.length; rangeIndex++) {
-			const range = ranges[rangeIndex];
-			const rangeStart = range.startLine - 1; // 0-indexed
-			const requestedLength = range.endLine !== undefined ? range.endLine - range.startLine + 1 : this.#defaultLimit;
-			const maxLines = Math.min(requestedLength, DEFAULT_MAX_LINES);
+		await iterateAsync(
+			0 as number,
+			rangeIndex => rangeIndex < ranges.length,
+			rangeIndex => rangeIndex + 1,
+			async (rangeIndex: number) => {
+				const range = ranges[rangeIndex];
+				const rangeStart = range.startLine - 1; // 0-indexed
+				const requestedLength =
+					range.endLine !== undefined ? range.endLine - range.startLine + 1 : this.#defaultLimit;
+				const maxLines = Math.min(requestedLength, DEFAULT_MAX_LINES);
 
-			// The file is already in memory for everything within the snapshot byte
-			// cap, so slice ranges out of it instead of re-streaming per range. Raw
-			// mode keeps CR bytes and spill reads charge full lines to the budget,
-			// so both collect byte-bounded windows instead.
-			let collectedLines: string[];
-			let totalFileLines: number;
-			let scannedToEof = true;
-			let endsTerminated = false;
-			let prefixLines: Map<number, number> | undefined;
-			let stoppedInRange = false;
-			let oversizedLine: ReadLineWindow["byteLimitLine"];
-			const readBudget = spillTarget ? spillBudget : Math.max(DEFAULT_MAX_BYTES, maxLines * 512);
-			const maxBytesForRead = readBudget - spillBytes;
-			if (fullLines && !spillTarget) {
-				totalFileLines = fullLines.length;
-				collectedLines = fullLines.slice(rangeStart, rangeStart + maxLines);
-			} else {
-				const displayColumns = rawSelector ? 0 : maxColumns;
-				const window = buffered
-					? collectLineWindowFromBuffer(buffered, rangeStart, maxLines, maxBytesForRead, maxLines, displayColumns)
-					: await streamLinesFromFile(absolutePath, rangeStart, maxLines, maxBytesForRead, maxLines, signal, {
-							stopScanAfterCollect: fileSize > SNAPSHOT_MAX_BYTES,
-							displayColumns,
+				// The file is already in memory for everything within the snapshot byte
+				// cap, so slice ranges out of it instead of re-streaming per range. Raw
+				// mode keeps CR bytes and spill reads charge full lines to the budget,
+				// so both collect byte-bounded windows instead.
+				let collectedLines: string[];
+				let totalFileLines: number;
+				let scannedToEof = true;
+				let endsTerminated = false;
+				let prefixLines: Map<number, number> | undefined;
+				let stoppedInRange = false;
+				let oversizedLine: ReadLineWindow["byteLimitLine"];
+				const readBudget = spillTarget ? spillBudget : Math.max(DEFAULT_MAX_BYTES, maxLines * 512);
+				const maxBytesForRead = readBudget - spillBytes;
+				if (fullLines && !spillTarget) {
+					totalFileLines = fullLines.length;
+					collectedLines = fullLines.slice(rangeStart, rangeStart + maxLines);
+				} else {
+					const displayColumns = rawSelector ? 0 : maxColumns;
+					const window = buffered
+						? collectLineWindowFromBuffer(
+								buffered,
+								rangeStart,
+								maxLines,
+								maxBytesForRead,
+								maxLines,
+								displayColumns,
+							)
+						: await streamLinesFromFile(absolutePath, rangeStart, maxLines, maxBytesForRead, maxLines, signal, {
+								stopScanAfterCollect: fileSize > SNAPSHOT_MAX_BYTES,
+								displayColumns,
+							});
+					totalFileLines = window.totalFileLines;
+					scannedToEof = window.reachedEof;
+					collectedLines = window.lines;
+					prefixLines = window.prefixLines;
+					// The read budget can end a range early (a line too large for it, or one whose cut display overflows it).
+					stoppedInRange =
+						window.stoppedByByteLimit &&
+						rangeStart + collectedLines.length < Math.min(rangeStart + maxLines, totalFileLines);
+					// A raw range keeps its last line's terminator: every line has one but an unterminated final line.
+					endsTerminated =
+						!window.reachedEof ||
+						rangeStart + collectedLines.length < totalFileLines ||
+						window.hasTrailingNewline;
+					if (spillTarget) spillBytes += window.collectedBytes;
+					// A line larger than the whole budget cannot be continued by line range.
+					const limitLine = window.byteLimitLine;
+					if (
+						spillTarget &&
+						!rawSelector &&
+						stoppedInRange &&
+						collectedLines.length === 0 &&
+						limitLine &&
+						limitLine.byteLength > readBudget
+					) {
+						oversizedLine = limitLine;
+					}
+				}
+
+				const bound = rangeBound(range);
+				if (rangeStart >= totalFileLines) {
+					skippedRanges++;
+					notices.push(`[Range ${bound} is beyond end of file (${totalFileLines} lines total); skipped]`);
+					return;
+				}
+				let budgetSpent = false;
+				const nextLine = range.startLine + collectedLines.length;
+				if (oversizedLine) {
+					const lineNumber = oversizedLine.index + 1;
+					notices.push(
+						`[Line ${lineNumber} is ${formatBytes(oversizedLine.byteLength)}, exceeds the ${formatBytes(
+							readBudget,
+						)} read budget. Use ${selectorBase}:raw:${lineNumber}-${lineNumber} to read it byte-capped]`,
+					);
+				} else if (stoppedInRange) {
+					// A spill read's ranges share the budget, so the continuation carries every later range too.
+					budgetSpent = spillTarget !== undefined;
+					const rest = [rangeBound(range, nextLine)];
+					if (budgetSpent)
+						each(ranges.slice(rangeIndex + 1), later => {
+							rest.push(rangeBound(later));
 						});
-				totalFileLines = window.totalFileLines;
-				scannedToEof = window.reachedEof;
-				collectedLines = window.lines;
-				prefixLines = window.prefixLines;
-				// The read budget can end a range early (a line too large for it, or one whose cut display overflows it).
-				stoppedInRange =
-					window.stoppedByByteLimit &&
-					rangeStart + collectedLines.length < Math.min(rangeStart + maxLines, totalFileLines);
-				// A raw range keeps its last line's terminator: every line has one but an unterminated final line.
-				endsTerminated =
-					!window.reachedEof || rangeStart + collectedLines.length < totalFileLines || window.hasTrailingNewline;
-				if (spillTarget) spillBytes += window.collectedBytes;
-				// A line larger than the whole budget cannot be continued by line range.
-				const limitLine = window.byteLimitLine;
-				if (
-					spillTarget &&
-					!rawSelector &&
-					stoppedInRange &&
-					collectedLines.length === 0 &&
-					limitLine &&
-					limitLine.byteLength > readBudget
+					notices.push(
+						`[Range ${bound} stopped before line ${nextLine} at the ${formatBytes(readBudget)} read budget. Use ${selectorBase}:${rawSelector ? "raw:" : ""}${rest.join(",")} to continue]`,
+					);
+				} else if (
+					(range.endLine === undefined || requestedLength > maxLines) &&
+					collectedLines.length === maxLines &&
+					(!scannedToEof || nextLine <= totalFileLines)
 				) {
-					oversizedLine = limitLine;
+					const total = scannedToEof
+						? `${totalFileLines} lines total`
+						: `${formatBytes(fileSize)} total; not scanned to EOF`;
+					notices.push(
+						`[Range ${bound} stopped before line ${nextLine} at the ${maxLines}-line limit (${total}). Use ${selectorBase}:${rawSelector ? "raw:" : ""}${rangeBound(range, nextLine)} to continue]`,
+					);
 				}
-			}
 
-			const bound = rangeBound(range);
-			if (rangeStart >= totalFileLines) {
-				skippedRanges++;
-				notices.push(`[Range ${bound} is beyond end of file (${totalFileLines} lines total); skipped]`);
-				continue;
-			}
-			let budgetSpent = false;
-			const nextLine = range.startLine + collectedLines.length;
-			if (oversizedLine) {
-				const lineNumber = oversizedLine.index + 1;
-				notices.push(
-					`[Line ${lineNumber} is ${formatBytes(oversizedLine.byteLength)}, exceeds the ${formatBytes(
-						readBudget,
-					)} read budget. Use ${selectorBase}:raw:${lineNumber}-${lineNumber} to read it byte-capped]`,
-				);
-			} else if (stoppedInRange) {
-				// A spill read's ranges share the budget, so the continuation carries every later range too.
-				budgetSpent = spillTarget !== undefined;
-				const rest = [rangeBound(range, nextLine)];
-				if (budgetSpent) for (const later of ranges.slice(rangeIndex + 1)) rest.push(rangeBound(later));
-				notices.push(
-					`[Range ${bound} stopped before line ${nextLine} at the ${formatBytes(readBudget)} read budget. Use ${selectorBase}:${rawSelector ? "raw:" : ""}${rest.join(",")} to continue]`,
-				);
-			} else if (
-				(range.endLine === undefined || requestedLength > maxLines) &&
-				collectedLines.length === maxLines &&
-				(!scannedToEof || nextLine <= totalFileLines)
-			) {
-				const total = scannedToEof
-					? `${totalFileLines} lines total`
-					: `${formatBytes(fileSize)} total; not scanned to EOF`;
-				notices.push(
-					`[Range ${bound} stopped before line ${nextLine} at the ${maxLines}-line limit (${total}). Use ${selectorBase}:${rawSelector ? "raw:" : ""}${rangeBound(range, nextLine)} to continue]`,
-				);
-			}
+				const displayLines =
+					!rawSelector && maxColumns > 0
+						? cutDisplayLines(cuts, maxColumns, collectedLines, range.startLine, prefixLines)
+						: collectedLines;
+				if (displayLines.length > 0) {
+					const endLine = range.startLine + displayLines.length - 1;
+					visibleSpans.push({ startLine: range.startLine, endLine });
+					{
+						let cursor3 = 0;
+						const spin8 = (i: number, budget8: number): Break | undefined => {
+							if (!(i < displayLines.length)) return BREAK;
+							displayLineByNumber.set(range.startLine + i, displayLines[i] ?? "");
 
-			const displayLines =
-				!rawSelector && maxColumns > 0
-					? cutDisplayLines(cuts, maxColumns, collectedLines, range.startLine, prefixLines)
-					: collectedLines;
-			if (displayLines.length > 0) {
-				const endLine = range.startLine + displayLines.length - 1;
-				visibleSpans.push({ startLine: range.startLine, endLine });
-				for (let i = 0; i < displayLines.length; i++) {
-					displayLineByNumber.set(range.startLine + i, displayLines[i] ?? "");
+							if (budget8 === 0) {
+								cursor3 = i + 1;
+								return;
+							}
+							return spin8(i + 1, budget8 - 1);
+						};
+						unfold(() => spin8(cursor3, 64));
+					}
+					if (!fullLines || rawSelector) {
+						const blockText = displayLines.join("\n") + (rawSelector && endsTerminated ? "\n" : "");
+						blocks.push(formatTextWithMode(blockText, range.startLine, shouldAddHashLines, shouldAddLineNumbers));
+					}
 				}
-				if (!fullLines || rawSelector) {
-					const blockText = displayLines.join("\n") + (rawSelector && endsTerminated ? "\n" : "");
-					blocks.push(formatTextWithMode(blockText, range.startLine, shouldAddHashLines, shouldAddLineNumbers));
-				}
-			}
-			if (budgetSpent) break;
-		}
+				if (budgetSpent) return BREAK;
+			},
+		);
 
 		let outputText: string;
 		if (!rawSelector && fullLines && visibleSpans.length > 0) {
@@ -2599,11 +2710,11 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 	): Promise<AgentToolResult<ReadToolDetails>> {
 		const read = joinReadList(list, part => part.result);
 		const hints = new Map<ShapePart<ReadToolDetails>, string>();
-		for (const part of read.parts) {
+		each(read.parts, part => {
 			const notice = repeatReadNotice(this.session, part.request.path ?? "", part.result);
 			// A raw part's notice goes to notes, not its bytes (`appendReadNotice`); a list keeps no part's notes.
 			if (notice && !part.request.raw) hints.set(part, notice);
-		}
+		});
 		const layout = read.layout.flatMap(piece => {
 			const hint = typeof piece === "number" ? hints.get(read.parts[piece]) : undefined;
 			return hint ? [piece, `\n\n${hint}`] : [piece];
@@ -3674,8 +3785,19 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 							: collectedLines;
 
 					const displayLineByNumber = new Map<number, string>();
-					for (let i = 0; i < displayLines.length; i++) {
-						displayLineByNumber.set(startLineDisplay + i, displayLines[i] ?? "");
+					{
+						let cursor4 = 0;
+						const spin9 = (i: number, budget9: number): Break | undefined => {
+							if (!(i < displayLines.length)) return BREAK;
+							displayLineByNumber.set(startLineDisplay + i, displayLines[i] ?? "");
+
+							if (budget9 === 0) {
+								cursor4 = i + 1;
+								return;
+							}
+							return spin9(i + 1, budget9 - 1);
+						};
+						unfold(() => spin9(cursor4, 64));
 					}
 					// Plain rows could not tell an off-window block boundary from the selection.
 					const bracketContextFullLines =

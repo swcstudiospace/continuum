@@ -11,6 +11,7 @@ import {
 	approvalRootCandidates,
 	searchApprovalCacheTargets,
 } from "./search-approval-targets";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Whether a path entry is a `!glob` exclusion rather than a path to search: it
@@ -58,19 +59,19 @@ function relativeInside(root: string, target: string): string | undefined {
 export function exclusionsForRoot(patterns: readonly string[], cwd: string, root: string): string[] | undefined {
 	const rebased: string[] = [];
 	const internalRoot = InternalUrlRouter.instance().canHandle(root);
-	for (const raw of patterns) {
+	each(patterns, raw => {
 		// Windows separators and trailing separators normalized away.
 		const pattern = raw.trim().replace(/\\/g, "/").replace(/\/+$/, "");
-		if (!pattern) continue;
+		if (!pattern) return;
 		const target = anchoredExclusionPath(pattern, cwd);
 		if (target === undefined) {
 			rebased.push(pattern);
-			continue;
+			return;
 		}
-		if (internalRoot || target === null) continue;
+		if (internalRoot || target === null) return;
 		const relative = relativeInside(root, target);
 		if (relative !== undefined) rebased.push(`/${relative}`);
-	}
+	});
 	return rebased.length > 0 ? rebased : undefined;
 }
 

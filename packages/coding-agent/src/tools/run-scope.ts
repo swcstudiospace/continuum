@@ -4,6 +4,8 @@ import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
 import { isThenable } from "../utils/ipc";
 import { throwIfAborted } from "./tool-errors";
 import { ToolError } from "./tool-errors";
+import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
 
 const browserRunRejections = new WeakMap<object, object>();
 
@@ -144,7 +146,7 @@ function createTrackedPromiseConstructor(): PromiseConstructor {
 			return this === TrackedPromise ? value instanceof NativePromise : super[Symbol.hasInstance](value);
 		}
 	}
-	for (const name of PROMISE_COMBINATORS) {
+	each(PROMISE_COMBINATORS, name => {
 		const original = nativePromiseCombinators[name];
 		Object.defineProperty(TrackedPromise, name, {
 			configurable: true,
@@ -162,23 +164,37 @@ function createTrackedPromiseConstructor(): PromiseConstructor {
 					: result;
 			},
 		});
-	}
+	});
 	return TrackedPromise;
 }
 
-function* tapObservedBrowserPromises(
+function tapObservedBrowserPromises(
 	values: Iterable<unknown>,
 	onObserved: () => void,
 ): Generator<unknown, void, undefined> {
-	for (const value of values) {
-		if (
-			observedBrowserPromises.has(value as Promise<unknown>) ||
-			(typeof value === "object" && value !== null && observedBrowserThenables.has(value))
-		) {
-			onObserved();
-		}
-		yield value;
-	}
+	let iterator: Iterator<unknown> | undefined;
+	// Set while a value is out: only then does closing early have a source to close.
+	let open = false;
+	return generate<unknown>(
+		() => {
+			iterator ??= values[Symbol.iterator]();
+			open = false;
+			const next = iterator.next();
+			if (next.done) return end();
+			open = true;
+			const value = next.value;
+			if (
+				observedBrowserPromises.has(value as Promise<unknown>) ||
+				(typeof value === "object" && value !== null && observedBrowserThenables.has(value))
+			) {
+				onObserved();
+			}
+			return emit(value);
+		},
+		() => {
+			if (open) iterator?.return?.();
+		},
+	);
 }
 
 /**
@@ -392,17 +408,24 @@ export function waitForRun(
 		const interval = Math.max(opts?.interval ?? 100, 10);
 		const started = Date.now();
 		const deadline = started + timeout;
-		for (let polls = 1; ; polls++) {
-			const value = await untilAborted(signal, async () => await msOrPredicate());
-			throwIfAborted(signal);
-			if (value) return value;
-			if (Date.now() + interval > deadline) {
-				const label = opts?.label?.trim() ? ` waiting for ${JSON.stringify(opts.label.trim())}` : "";
-				throw new ToolError(
-					`wait(predicate) timed out after ${timeout}ms${label}: the predicate stayed false through ${polls} ${polls === 1 ? "poll" : "polls"} over ${Date.now() - started}ms. That alone does not show earlier input failed or went undelivered; read the current state once before deciding what to do next.`,
-				);
-			}
-			await untilAborted(signal, async () => await Bun.sleep(interval));
+		{
+			let polls = 1;
+			return (
+				await unfoldAsync(async (): Promise<Returned<unknown> | undefined> => {
+					const value = await untilAborted(signal, async () => await msOrPredicate());
+					throwIfAborted(signal);
+					if (value) return returning(value);
+					if (Date.now() + interval > deadline) {
+						const label = opts?.label?.trim() ? ` waiting for ${JSON.stringify(opts.label.trim())}` : "";
+						throw new ToolError(
+							`wait(predicate) timed out after ${timeout}ms${label}: the predicate stayed false through ${polls} ${polls === 1 ? "poll" : "polls"} over ${Date.now() - started}ms. That alone does not show earlier input failed or went undelivered; read the current state once before deciding what to do next.`,
+						);
+					}
+					await untilAborted(signal, async () => await Bun.sleep(interval));
+
+					polls++;
+				})
+			).value;
 		}
 	})();
 	return trackBrowserRunPromise(promise);

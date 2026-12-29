@@ -14,6 +14,7 @@ import * as fs from "node:fs/promises";
 import { brotliDecompressSync, gunzipSync, zstdDecompressSync } from "node:zlib";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { chromiumJson, type JsonValue } from "./canonical-json";
+import { type Break, BREAK, each, first, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const GZIP_MAGIC = 0x1f8b;
 const BROTLI_MAGIC = 0x1e9b;
@@ -55,26 +56,37 @@ export async function pakEntries(file: string): Promise<Buffer[]> {
 	if (!data || data.length < PAK_HEADER_BYTES || data.readUInt32LE(0) !== 5) return [];
 	const count = data.readUInt16LE(8);
 	const offsets: Array<{ start: number; end: number }> = [];
-	for (let index = 0; index <= count; index++) {
-		const tableOffset = PAK_HEADER_BYTES + index * PAK_ENTRY_BYTES;
-		if (tableOffset + PAK_ENTRY_BYTES > data.length) break;
-		const start = data.readUInt32LE(tableOffset + 2);
-		const previous = offsets[index - 1];
-		if (previous && start > previous.start && start <= data.length) previous.end = start;
-		offsets.push({ start, end: data.length });
+	{
+		let cursor2 = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index <= count)) return BREAK;
+			const tableOffset = PAK_HEADER_BYTES + index * PAK_ENTRY_BYTES;
+			if (tableOffset + PAK_ENTRY_BYTES > data.length) return BREAK;
+			const start = data.readUInt32LE(tableOffset + 2);
+			const previous = offsets[index - 1];
+			if (previous && start > previous.start && start <= data.length) previous.end = start;
+			offsets.push({ start, end: data.length });
+
+			if (budget === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	const payloads: Buffer[] = [];
-	for (const { start, end } of offsets) {
-		if (start <= 0 || start >= end || end > data.length) continue;
+	each(offsets, ({ start, end }) => {
+		if (start <= 0 || start >= end || end > data.length) return;
 		payloads.push(data.subarray(start, end));
-	}
+	});
 	return payloads;
 }
 
 /** Payload variants Chrome may ship the seed under: raw, gzip, brotli, zstd, and hex text. */
 function seedCandidates(payloads: Buffer[]): Buffer[] {
 	const candidates: Buffer[] = [];
-	for (const payload of payloads) {
+	each(payloads, payload => {
 		if (payload.length >= 2) {
 			const magic16 = payload.readUInt16BE(0);
 			try {
@@ -90,7 +102,7 @@ function seedCandidates(payloads: Buffer[]): Buffer[] {
 			const text = payload.toString("latin1").trim();
 			if (text.length === 64 && /^[0-9a-fA-F]{64}$/.test(text)) candidates.push(Buffer.from(text, "hex"));
 		}
-	}
+	});
 	return candidates.slice(0, 40_000).filter(candidate => candidate.length >= MIN_SEED_BYTES);
 }
 
@@ -102,21 +114,21 @@ export function authenticatorSamples(
 	const samples: AuthenticatorSample[] = [];
 	const visit = (node: JsonValue | undefined, prefix: string): void => {
 		if (!isRecord(node)) return;
-		for (const key in node) {
+		each(forInKeys(node), key => {
 			const entry = node[key] as JsonValue;
 			const prefPath = prefix ? `${prefix}.${key}` : key;
-			if (key.endsWith("_encrypted_hash")) continue;
+			if (key.endsWith("_encrypted_hash")) return;
 			if (typeof entry === "string") {
 				let cursor: JsonValue | undefined = values;
-				for (const segment of prefPath.split(".")) {
+				first(prefPath.split("."), segment => {
 					cursor = isRecord(cursor) ? (cursor[segment] as JsonValue | undefined) : undefined;
-					if (cursor === undefined) break;
-				}
+					if (cursor === undefined) return BREAK;
+				});
 				samples.push({ path: prefPath, value: cursor, mac: entry });
 			} else {
 				visit(entry, prefPath);
 			}
-		}
+		});
 	};
 	visit(macs, "");
 	return samples.slice(0, 40);
@@ -132,15 +144,15 @@ export async function discoverSeed(
 	const candidates = [Buffer.alloc(0), ...seedCandidates((await Promise.all(pakFiles.map(pakEntries))).flat())];
 	const sampleSet = samples.slice(0, 12);
 	let best: { seed: Buffer; score: number } | undefined;
-	for (const seed of candidates) {
+	first(candidates, seed => {
 		let score = 0;
-		for (const sample of sampleSet) {
+		each(sampleSet, sample => {
 			if (authenticator(seed, device, sample.path, sample.value) === sample.mac) score++;
-		}
-		if (score === 0) continue;
+		});
+		if (score === 0) return;
 		if (!best || score > best.score) best = { seed, score };
-		if (score === sampleSet.length) break;
-	}
+		if (score === sampleSet.length) return BREAK;
+	});
 	if (!best) {
 		throw new Error(
 			`Could not recover Chrome's pref-hash seed from ${pakFiles.length} resource pack(s); the profile has ${samples.length} authenticator sample(s).`,

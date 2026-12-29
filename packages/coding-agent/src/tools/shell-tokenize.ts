@@ -11,10 +11,12 @@
  * and arithmetic expansion are out of scope; callers fall through when they
  * cannot find the structure they need.
  */
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export function tokenizeShellSegments(command: string): string[][] {
 	const segments: string[][] = [];
 	let current: string[] = [];
-	for (const token of lexShellCommand(command)) {
+	each(lexShellCommand(command), token => {
 		if (token.kind === "word") {
 			// Empty quoted words (`''`) carry no argument text.
 			if (token.value.length > 0) current.push(token.value);
@@ -22,7 +24,7 @@ export function tokenizeShellSegments(command: string): string[][] {
 			segments.push(current);
 			current = [];
 		}
-	}
+	});
 	if (current.length > 0) segments.push(current);
 	return segments;
 }
@@ -65,56 +67,76 @@ export function lexShellCommand(command: string): ShellToken[] {
 		literal = true;
 		wordStart = -1;
 	};
-	for (let i = 0; i < command.length; i++) {
-		const ch = command[i];
-		if (inSingle) {
-			if (ch === "'") inSingle = false;
-			else value += ch;
-			continue;
-		}
-		if (inDouble) {
-			if (ch === "\\" && i + 1 < command.length) {
-				const next = command[i + 1];
-				if (next === '"' || next === "\\" || next === "$" || next === "`") {
-					value += next;
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < command.length)) return BREAK;
+			const ch = command[i];
+			if (inSingle) {
+				if (ch === "'") inSingle = false;
+				else value += ch;
+				{
 					i++;
-					continue;
+					return budget === 0 ? undefined : spin(budget - 1);
 				}
 			}
-			if (ch === '"') {
-				inDouble = false;
+			if (inDouble) {
+				if (ch === "\\" && i + 1 < command.length) {
+					const next = command[i + 1];
+					if (next === '"' || next === "\\" || next === "$" || next === "`") {
+						value += next;
+						i++;
+						{
+							i++;
+							return budget === 0 ? undefined : spin(budget - 1);
+						}
+					}
+				}
+				if (ch === '"') {
+					inDouble = false;
+				} else {
+					if (ch === "$" || ch === "`") literal = false;
+					value += ch;
+				}
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (
+				ch === " " ||
+				ch === "\t" ||
+				ch === "\n" ||
+				ch === ";" ||
+				ch === "&" ||
+				ch === "|" ||
+				ch === "(" ||
+				ch === ")"
+			) {
+				endWord(i);
+				if (separatorStart < 0) separatorStart = i;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			startWord(i);
+			if (ch === "'") {
+				inSingle = true;
+			} else if (ch === '"') {
+				inDouble = true;
+			} else if (ch === "\\" && i + 1 < command.length) {
+				value += command[i + 1];
+				i++;
 			} else {
-				if (ch === "$" || ch === "`") literal = false;
+				if (ch === "$" || ch === "`" || ch === "<" || ch === ">") literal = false;
 				value += ch;
 			}
-			continue;
-		}
-		if (
-			ch === " " ||
-			ch === "\t" ||
-			ch === "\n" ||
-			ch === ";" ||
-			ch === "&" ||
-			ch === "|" ||
-			ch === "(" ||
-			ch === ")"
-		) {
-			endWord(i);
-			if (separatorStart < 0) separatorStart = i;
-			continue;
-		}
-		startWord(i);
-		if (ch === "'") {
-			inSingle = true;
-		} else if (ch === '"') {
-			inDouble = true;
-		} else if (ch === "\\" && i + 1 < command.length) {
-			value += command[i + 1];
+
 			i++;
-		} else {
-			if (ch === "$" || ch === "`" || ch === "<" || ch === ">") literal = false;
-			value += ch;
-		}
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	endWord(command.length);
 	if (separatorStart >= 0) tokens.push({ kind: "separator", raw: command.slice(separatorStart) });
@@ -133,35 +155,64 @@ export function isShellEnvironmentAssignment(word: string): boolean {
 function skipShellWord(command: string, start: number): number | null {
 	let inSingle = false;
 	let inDouble = false;
-	for (let i = start; i < command.length; i++) {
-		const ch = command[i];
-		if (inSingle) {
-			if (ch === "'") inSingle = false;
-			continue;
-		}
-		if (inDouble) {
-			if (ch === "\\") {
-				if (i + 1 >= command.length) return null;
-				i++;
-				continue;
+	{
+		let i = start;
+		const spin2 = (budget2: number): Returned<number | null> | Break | undefined => {
+			if (!(i < command.length)) return BREAK;
+			const ch = command[i];
+			if (inSingle) {
+				if (ch === "'") inSingle = false;
+				{
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
 			}
-			if (ch === '"') inDouble = false;
-			continue;
-		}
-		if (ch === "'") {
-			inSingle = true;
-			continue;
-		}
-		if (ch === '"') {
-			inDouble = true;
-			continue;
-		}
-		if (ch === "\\") {
-			if (i + 1 >= command.length) return null;
+			if (inDouble) {
+				if (ch === "\\") {
+					if (i + 1 >= command.length) return returning(null);
+					i++;
+					{
+						i++;
+						return budget2 === 0 ? undefined : spin2(budget2 - 1);
+					}
+				}
+				if (ch === '"') inDouble = false;
+				{
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+			}
+			if (ch === "'") {
+				inSingle = true;
+				{
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+			}
+			if (ch === '"') {
+				inDouble = true;
+				{
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+			}
+			if (ch === "\\") {
+				if (i + 1 >= command.length) return returning(null);
+				i++;
+				{
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+			}
+			if (ch === " " || ch === "\t") return returning(i);
+
 			i++;
-			continue;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (ch === " " || ch === "\t") return i;
 	}
 	return inSingle || inDouble ? null : command.length;
 }
@@ -176,15 +227,31 @@ export function withoutLeadingEnvironmentAssignments(
 ): string | null {
 	let index = 0;
 	let foundAssignment = false;
-	while (index < command.length) {
-		while (command[index] === " " || command[index] === "\t") index++;
-		const match = SHELL_ASSIGNMENT_NAME.exec(command.slice(index));
-		if (!match) break;
-		if (allowName && !allowName(match[1])) return null;
-		const wordEnd = skipShellWord(command, index + match[0].length);
-		if (wordEnd === null) return null;
-		foundAssignment = true;
-		index = wordEnd;
+	{
+		const spin4 = (budget3: number): Returned<string | null> | Break | undefined => {
+			if (!(index < command.length)) return BREAK;
+			{
+				const spin3 = (budget4: number): Break | undefined => {
+					if (!(command[index] === " " || command[index] === "\t")) return BREAK;
+					index++;
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				unfold(() => spin3(64));
+			}
+			const match = SHELL_ASSIGNMENT_NAME.exec(command.slice(index));
+			if (!match) return BREAK;
+			if (allowName && !allowName(match[1])) return returning(null);
+			const wordEnd = skipShellWord(command, index + match[0].length);
+			if (wordEnd === null) return returning(null);
+			foundAssignment = true;
+			index = wordEnd;
+
+			return budget3 === 0 ? undefined : spin4(budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	if (!foundAssignment) return null;
 	const commandWithoutAssignments = command.slice(index).trimStart();
@@ -236,85 +303,123 @@ export function extractFlatShellCommandSegments(command: string): FlatShellComma
 		return true;
 	};
 
-	for (let i = 0; i < command.length; i++) {
-		const ch = command[i];
-		if (inSingle) {
-			if (ch === "'") inSingle = false;
-			continue;
-		}
-		if (inDouble) {
-			if (ch === "\\") {
-				if (i + 1 >= command.length) return [];
-				i++;
-				continue;
+	{
+		let i = 0;
+		const spin5 = (budget5: number): Returned<FlatShellCommandSegment[]> | Break | undefined => {
+			if (!(i < command.length)) return BREAK;
+			const ch = command[i];
+			if (inSingle) {
+				if (ch === "'") inSingle = false;
+				{
+					i++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
+			}
+			if (inDouble) {
+				if (ch === "\\") {
+					if (i + 1 >= command.length) return returning([]);
+					i++;
+					{
+						i++;
+						return budget5 === 0 ? undefined : spin5(budget5 - 1);
+					}
+				}
+				if (ch === '"') {
+					inDouble = false;
+					{
+						i++;
+						return budget5 === 0 ? undefined : spin5(budget5 - 1);
+					}
+				}
+				if (ch === "`" || (ch === "$" && command[i + 1] === "(")) return returning([]);
+				{
+					i++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
+			}
+
+			if (ch === "'") {
+				inSingle = true;
+				atWordStart = false;
+				{
+					i++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
 			}
 			if (ch === '"') {
-				inDouble = false;
-				continue;
+				inDouble = true;
+				atWordStart = false;
+				{
+					i++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
 			}
-			if (ch === "`" || (ch === "$" && command[i + 1] === "(")) return [];
-			continue;
-		}
+			if (ch === "\\") {
+				if (i + 1 >= command.length) return returning([]);
+				i++;
+				atWordStart = false;
+				{
+					i++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
+			}
+			if (
+				ch === "`" ||
+				ch === "(" ||
+				ch === ")" ||
+				(ch === "$" && command[i + 1] === "(") ||
+				(ch === "$" && command[i + 1] === "{") ||
+				(ch === "<" && command[i + 1] === "<") ||
+				((ch === "{" || ch === "}") &&
+					atWordStart &&
+					(command[i + 1] === undefined || /[ \t\n;]/.test(command[i + 1])))
+			) {
+				return returning([]);
+			}
+			if (ch === "#" && atWordStart) {
+				const pushed = pushSegment(i);
+				const newline = command.indexOf("\n", i + 1);
+				if (newline === -1) return returning(segments);
+				i = newline;
+				segmentStart = newline + 1;
+				atWordStart = true;
+				// Preserve a pending pipe through a comment-only continuation.
+				if (pushed) currentPiped = false;
+				{
+					i++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
+			}
+			const isRedirectionOperatorCharacter =
+				ch === "|"
+					? command[i - 1] === ">"
+					: ch === "&"
+						? command[i - 1] === ">" || command[i - 1] === "<" || command[i + 1] === ">"
+						: false;
+			if ((ch === "\n" || ch === ";" || ch === "|" || ch === "&") && !isRedirectionOperatorCharacter) {
+				const pushed = pushSegment(i);
+				const doubled = (ch === "|" || ch === "&") && command[i + 1] === ch;
+				const pipeStderr = ch === "|" && command[i + 1] === "&";
+				if (doubled || pipeStderr) i++;
+				// `|` and `|&` pipe into the next segment. Blank continuation
+				// lines preserve that pending state; all other operators reset it.
+				if (pushed || ch !== "\n") currentPiped = ch === "|" && !doubled;
+				segmentStart = i + 1;
+				atWordStart = true;
+				{
+					i++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
+			}
+			atWordStart = ch === " " || ch === "\t";
 
-		if (ch === "'") {
-			inSingle = true;
-			atWordStart = false;
-			continue;
-		}
-		if (ch === '"') {
-			inDouble = true;
-			atWordStart = false;
-			continue;
-		}
-		if (ch === "\\") {
-			if (i + 1 >= command.length) return [];
 			i++;
-			atWordStart = false;
-			continue;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin5(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		if (
-			ch === "`" ||
-			ch === "(" ||
-			ch === ")" ||
-			(ch === "$" && command[i + 1] === "(") ||
-			(ch === "$" && command[i + 1] === "{") ||
-			(ch === "<" && command[i + 1] === "<") ||
-			((ch === "{" || ch === "}") &&
-				atWordStart &&
-				(command[i + 1] === undefined || /[ \t\n;]/.test(command[i + 1])))
-		) {
-			return [];
-		}
-		if (ch === "#" && atWordStart) {
-			const pushed = pushSegment(i);
-			const newline = command.indexOf("\n", i + 1);
-			if (newline === -1) return segments;
-			i = newline;
-			segmentStart = newline + 1;
-			atWordStart = true;
-			// Preserve a pending pipe through a comment-only continuation.
-			if (pushed) currentPiped = false;
-			continue;
-		}
-		const isRedirectionOperatorCharacter =
-			ch === "|"
-				? command[i - 1] === ">"
-				: ch === "&"
-					? command[i - 1] === ">" || command[i - 1] === "<" || command[i + 1] === ">"
-					: false;
-		if ((ch === "\n" || ch === ";" || ch === "|" || ch === "&") && !isRedirectionOperatorCharacter) {
-			const pushed = pushSegment(i);
-			const doubled = (ch === "|" || ch === "&") && command[i + 1] === ch;
-			const pipeStderr = ch === "|" && command[i + 1] === "&";
-			if (doubled || pipeStderr) i++;
-			// `|` and `|&` pipe into the next segment. Blank continuation
-			// lines preserve that pending state; all other operators reset it.
-			if (pushed || ch !== "\n") currentPiped = ch === "|" && !doubled;
-			segmentStart = i + 1;
-			atWordStart = true;
-			continue;
-		}
-		atWordStart = ch === " " || ch === "\t";
 	}
 
 	if (inSingle || inDouble) return [];
@@ -365,54 +470,90 @@ export function extractLeadingCdTarget(command: string): { path: string; rest: s
 	let path = "";
 	let inSingle = false;
 	let inDouble = false;
-	for (; i < command.length; i++) {
-		const ch = command[i];
-		if (inSingle) {
-			if (ch === "'") {
-				inSingle = false;
-				continue;
-			}
-			path += ch;
-			continue;
-		}
-		if (inDouble) {
-			if (ch === "\\" && i + 1 < command.length) {
-				const next = command[i + 1];
-				// A line continuation crosses the first physical line. Leave it to
-				// the shell rather than turning the escaped newline into cwd text.
-				if (next === "\n" || next === "\r") return null;
-				if (next === '"' || next === "\\" || next === "$" || next === "`") {
-					path += next;
+	{
+		const spin6 = (
+			budget6: number,
+		): Returned<{ path: string; rest: string; separator: "&&" | ";" } | null> | Break | undefined => {
+			if (!(i < command.length)) return BREAK;
+			const ch = command[i];
+			if (inSingle) {
+				if (ch === "'") {
+					inSingle = false;
+					{
+						i++;
+						return budget6 === 0 ? undefined : spin6(budget6 - 1);
+					}
+				}
+				path += ch;
+				{
 					i++;
-					continue;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+			}
+			if (inDouble) {
+				if (ch === "\\" && i + 1 < command.length) {
+					const next = command[i + 1];
+					// A line continuation crosses the first physical line. Leave it to
+					// the shell rather than turning the escaped newline into cwd text.
+					if (next === "\n" || next === "\r") return returning(null);
+					if (next === '"' || next === "\\" || next === "$" || next === "`") {
+						path += next;
+						i++;
+						{
+							i++;
+							return budget6 === 0 ? undefined : spin6(budget6 - 1);
+						}
+					}
+				}
+				if (ch === '"') {
+					inDouble = false;
+					{
+						i++;
+						return budget6 === 0 ? undefined : spin6(budget6 - 1);
+					}
+				}
+				if (ch === "$" || ch === "`") return returning(null);
+				path += ch;
+				{
+					i++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+			}
+			if (ch === "'") {
+				inSingle = true;
+				{
+					i++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
 				}
 			}
 			if (ch === '"') {
-				inDouble = false;
-				continue;
+				inDouble = true;
+				{
+					i++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
 			}
-			if (ch === "$" || ch === "`") return null;
+			if (ch === "\\" && i + 1 < command.length) {
+				// Preserve shell line-continuation semantics by declining extraction.
+				if (command[i + 1] === "\n" || command[i + 1] === "\r") return returning(null);
+				path += command[i + 1];
+				i++;
+				{
+					i++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+			}
+			if (CD_TARGET_EXPANSION_CHARS.includes(ch)) return returning(null);
+			if (CD_TARGET_TERMINATORS[ch]) return BREAK;
 			path += ch;
-			continue;
-		}
-		if (ch === "'") {
-			inSingle = true;
-			continue;
-		}
-		if (ch === '"') {
-			inDouble = true;
-			continue;
-		}
-		if (ch === "\\" && i + 1 < command.length) {
-			// Preserve shell line-continuation semantics by declining extraction.
-			if (command[i + 1] === "\n" || command[i + 1] === "\r") return null;
-			path += command[i + 1];
+
 			i++;
-			continue;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin6(64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
-		if (CD_TARGET_EXPANSION_CHARS.includes(ch)) return null;
-		if (CD_TARGET_TERMINATORS[ch]) break;
-		path += ch;
 	}
 	// Unterminated quote or empty target: leave the command for the shell.
 	if (inSingle || inDouble || path.length === 0) return null;
@@ -425,7 +566,14 @@ export function extractLeadingCdTarget(command: string): { path: string; rest: s
 	// Skip inter-token whitespace, then require a top-level `&&` or `;` (a single
 	// `&`, `||`, `|`, a `case` terminator `;;`/`;&`, or a redirect all mean this
 	// is not a bare `cd <path>`).
-	while (command[i] === " " || command[i] === "\t") i++;
+	{
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(command[i] === " " || command[i] === "\t")) return BREAK;
+			i++;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
+	}
 	let separator: "&&" | ";";
 	if (command[i] === "&" && command[i + 1] === "&") {
 		separator = "&&";
@@ -435,7 +583,14 @@ export function extractLeadingCdTarget(command: string): { path: string; rest: s
 		return null;
 	}
 	i += separator.length;
-	while (command[i] === " " || command[i] === "\t") i++;
+	{
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(command[i] === " " || command[i] === "\t")) return BREAK;
+			i++;
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
+	}
 	return { path, rest: command.slice(i), separator };
 }
 
@@ -457,53 +612,91 @@ export function extractLeadingCdTarget(command: string): { path: string; rest: s
  */
 export function readShellWord(text: string): { value: string; rest: string } | "unterminated" | undefined {
 	let i = 0;
-	while (i < text.length && /[ \t\n\r]/.test(text[i])) i++;
+	{
+		const spin9 = (budget9: number): Break | undefined => {
+			if (!(i < text.length && /[ \t\n\r]/.test(text[i]))) return BREAK;
+			i++;
+			return budget9 === 0 ? undefined : spin9(budget9 - 1);
+		};
+		unfold(() => spin9(64));
+	}
 	if (i >= text.length) return undefined;
 
 	let value = "";
 	let inSingle = false;
 	let inDouble = false;
-	for (; i < text.length; i++) {
-		const ch = text[i];
-		if (inSingle) {
-			if (ch === "'") {
-				inSingle = false;
-				continue;
-			}
-			value += ch;
-			continue;
-		}
-		if (inDouble) {
-			if (ch === "\\" && i + 1 < text.length) {
-				const next = text[i + 1];
-				if (next === '"' || next === "\\" || next === "$" || next === "`") {
-					value += next;
+	{
+		const spin10 = (budget10: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const ch = text[i];
+			if (inSingle) {
+				if (ch === "'") {
+					inSingle = false;
+					{
+						i++;
+						return budget10 === 0 ? undefined : spin10(budget10 - 1);
+					}
+				}
+				value += ch;
+				{
 					i++;
-					continue;
+					return budget10 === 0 ? undefined : spin10(budget10 - 1);
+				}
+			}
+			if (inDouble) {
+				if (ch === "\\" && i + 1 < text.length) {
+					const next = text[i + 1];
+					if (next === '"' || next === "\\" || next === "$" || next === "`") {
+						value += next;
+						i++;
+						{
+							i++;
+							return budget10 === 0 ? undefined : spin10(budget10 - 1);
+						}
+					}
+				}
+				if (ch === '"') {
+					inDouble = false;
+					{
+						i++;
+						return budget10 === 0 ? undefined : spin10(budget10 - 1);
+					}
+				}
+				value += ch;
+				{
+					i++;
+					return budget10 === 0 ? undefined : spin10(budget10 - 1);
+				}
+			}
+			if (ch === "'") {
+				inSingle = true;
+				{
+					i++;
+					return budget10 === 0 ? undefined : spin10(budget10 - 1);
 				}
 			}
 			if (ch === '"') {
-				inDouble = false;
-				continue;
+				inDouble = true;
+				{
+					i++;
+					return budget10 === 0 ? undefined : spin10(budget10 - 1);
+				}
 			}
+			if (ch === "\\" && i + 1 < text.length) {
+				value += text[i + 1];
+				i++;
+				{
+					i++;
+					return budget10 === 0 ? undefined : spin10(budget10 - 1);
+				}
+			}
+			if (/[ \t\n\r]/.test(ch)) return BREAK;
 			value += ch;
-			continue;
-		}
-		if (ch === "'") {
-			inSingle = true;
-			continue;
-		}
-		if (ch === '"') {
-			inDouble = true;
-			continue;
-		}
-		if (ch === "\\" && i + 1 < text.length) {
-			value += text[i + 1];
+
 			i++;
-			continue;
-		}
-		if (/[ \t\n\r]/.test(ch)) break;
-		value += ch;
+			return budget10 === 0 ? undefined : spin10(budget10 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 	if (inSingle || inDouble) return "unterminated";
 	return { value, rest: text.slice(i).trim() };

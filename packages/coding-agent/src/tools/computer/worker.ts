@@ -77,6 +77,7 @@ import {
 	type ToolReply,
 } from "./protocol";
 import { describeWindowMiss, matchesRunningApp, matchesWindowApp } from "./window-miss";
+import { BREAK, each, eachAsync, iterateAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A native input call; resolves to its takeover focus report when it took over. */
 type InputCall = Promise<DesktopFocusReturn | null | void>;
@@ -1302,20 +1303,20 @@ function foundElements(elements: El[]): El[] {
 		new TypeError(
 			`find() returns an array (length ${elements.length}), not one element, so it has no ${member}; pick one first: const [el] = await win.find(query)`,
 		);
-	for (const method of ELEMENT_METHODS) {
+	each(ELEMENT_METHODS, method => {
 		Object.defineProperty(elements, method, {
 			value: () => {
 				throw pickOne(`${method}()`);
 			},
 		});
-	}
-	for (const field of ELEMENT_FIELDS) {
+	});
+	each(ELEMENT_FIELDS, field => {
 		Object.defineProperty(elements, field, {
 			get: () => {
 				throw pickOne(field);
 			},
 		});
-	}
+	});
 	return elements;
 }
 
@@ -1395,9 +1396,9 @@ class WindowAccess {
 		const listed: MenuItem[] = [];
 		let budget = MENU_TREE_LIMIT - items.length;
 		const visit = async (level: MenuItem[]): Promise<void> => {
-			for (const item of level) {
+			await eachAsync(level, async item => {
 				listed.push(item);
-				if (!item.hasSubmenu || !item.enabled || budget <= 0) continue;
+				if (!item.hasSubmenu || !item.enabled || budget <= 0) return;
 				let children: MenuItem[];
 				try {
 					children = await nativeCall(signal, () => this.#session.menuItems(this.id, item.path));
@@ -1405,14 +1406,14 @@ class WindowAccess {
 					// A refusal or AX timeout stops expansion, but keeps discovered paths available.
 					if (error instanceof ToolError && MENU_TREE_SKIPPABLE.some(code => error.message.startsWith(code))) {
 						budget = 0;
-						continue;
+						return;
 					}
 					throw error;
 				}
-				if (children.length > budget) continue;
+				if (children.length > budget) return;
 				budget -= children.length;
 				await visit(children);
-			}
+			});
 		};
 		await visit(items);
 		return listed;
@@ -1634,16 +1635,21 @@ class Win extends WindowAccess {
 		const close = () => feed.close();
 		scope.addEventListener("abort", close, { once: true });
 		try {
-			const samples = [];
-			for (let i = 0; i < count; i++) {
-				const sample = await nativeCall(scope, () => feed.next());
-				const { data, ...frame } = sample;
-				if (onFrame) {
-					await onFrame(sample);
-					throwIfAborted(scope);
-				}
-				samples.push(includePixels ? { ...frame, dataBase64: base64(data) } : frame);
-			}
+			const samples: Array<Omit<DesktopRawFrame, "data"> & { dataBase64?: string }> = [];
+			await iterateAsync(
+				0 as number,
+				i => i < count,
+				i => i + 1,
+				async () => {
+					const sample = await nativeCall(scope, () => feed.next());
+					const { data, ...frame } = sample;
+					if (onFrame) {
+						await onFrame(sample);
+						throwIfAborted(scope);
+					}
+					samples.push(includePixels ? { ...frame, dataBase64: base64(data) } : frame);
+				},
+			);
 			return samples;
 		} finally {
 			scope.removeEventListener("abort", close);
@@ -1660,7 +1666,7 @@ class Win extends WindowAccess {
 			throw new ToolError("gesture requires 1..128 steps starting with start or startDrag");
 		// Materialize the exact data shown before the dialog; neither getters nor a racing script can swap a step.
 		const steps: DesktopGestureStep[] = JSON.parse(JSON.stringify(input));
-		for (const [index, step] of steps.entries()) {
+		each(steps.entries(), ([index, step]) => {
 			strictObject(step, ["op", "x", "y", "key", "button", "reference", "pages"], "gesture step");
 			const allowed =
 				index === 0
@@ -1677,7 +1683,7 @@ class Win extends WindowAccess {
 						];
 			if (!allowed.includes(step.op))
 				throw new ToolError("gesture must open once and use only input steps; the helper sends finish");
-		}
+		});
 		const previous = context.resources.gesture;
 		const now = performance.now();
 		if (previous && (previous.busy || now < Math.min(previous.expires, previous.idle)))
@@ -1781,7 +1787,10 @@ class Win extends WindowAccess {
 		const receipt = await this.#beginGesture(observationId, options, false);
 		const receipts = [receipt];
 		const plan = this.#getContext().resources.gesture!;
-		while (plan.next < plan.steps.length) receipts.push(await this.#gestureOperation(receipt.handle, "advance"));
+		await unfoldAsync(async () => {
+			if (!(plan.next < plan.steps.length)) return BREAK;
+			receipts.push(await this.#gestureOperation(receipt.handle, "advance"));
+		});
 		receipts.push(await this.#gestureOperation(receipt.handle, "finish"));
 		return receipts;
 	}
@@ -2401,7 +2410,9 @@ export class ComputerWorkerCore {
 				const toolAbort = timeoutSignal.aborted
 					? postmortem.markExpectedCleanupError(new ToolAbortError(undefined, { cause: timeoutSignal.reason }))
 					: abortError;
-				for (const pending of active.pendingTools.values()) pending.reject(toolAbort);
+				each(active.pendingTools.values(), pending => {
+					pending.reject(toolAbort);
+				});
 				active.pendingTools.clear();
 			};
 			if (signal.aborted) onCancel();
@@ -2436,7 +2447,9 @@ export class ComputerWorkerCore {
 			}
 			const ended = postmortem.markExpectedCleanupError(new ToolAbortError("Computer run ended"));
 			runAc.abort(ended);
-			for (const pending of active.pendingTools.values()) pending.reject(ended);
+			each(active.pendingTools.values(), pending => {
+				pending.reject(ended);
+			});
 			active.pendingTools.clear();
 			if (this.#active?.id === message.id) this.#active = null;
 		}
@@ -2658,14 +2671,14 @@ export class ComputerWorkerCore {
 				const applications = await nativeCall(signal, () => session.listApplications({ runningOnly: true }));
 				running = applications.filter(application => matchesRunningApp(application, app));
 				appPids = new Set<number>();
-				for (const application of applications) {
+				each(applications, application => {
 					if (
 						application.pid !== undefined &&
 						(application.id.toLocaleLowerCase() === app || application.path.toLocaleLowerCase() === app)
 					) {
-						appPids.add(application.pid);
+						appPids!.add(application.pid);
 					}
-				}
+				});
 			}
 			const title = filter?.title;
 			// Rendered calls build the RegExp in the run's realm, so `instanceof` would miss it.
@@ -2913,13 +2926,15 @@ export class ComputerWorkerCore {
 				const wait = typeof selector === "object" && selector !== null ? windowWait(selector.wait) : 0;
 				// Monotonic, like the run deadline: a wall-clock step must not end or stretch the wait.
 				const deadline = performance.now() + wait;
-				let listed: WindowListing;
-				for (;;) {
-					listed = await listWindows(id === undefined ? (selector as WindowFilter) : { id }, signal);
-					// The last interval sleeps only what is left, so the final listing lands at the deadline.
-					const remaining = deadline - performance.now();
-					if (listed.matches.length > 0 || remaining <= 0) break;
-					await waitForRun(Math.min(WINDOW_WAIT_INTERVAL_MS, remaining), signal);
+				let listed!: WindowListing;
+				{
+					await unfoldAsync(async () => {
+						listed = await listWindows(id === undefined ? (selector as WindowFilter) : { id }, signal);
+						// The last interval sleeps only what is left, so the final listing lands at the deadline.
+						const remaining = deadline - performance.now();
+						if (listed.matches.length > 0 || remaining <= 0) return BREAK;
+						await waitForRun(Math.min(WINDOW_WAIT_INTERVAL_MS, remaining), signal);
+					});
 				}
 				const { windows, matches, appPids, running } = listed;
 				// Untyped scripts may pass nothing or `null`, which the filter accepts as no filter: a desktop with one

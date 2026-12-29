@@ -7,6 +7,7 @@ import type { ToolSession } from ".";
 import { isGlobalMemoryScopeAvailable } from "../memory-backend/global-scope";
 import { cfgMemoryBackend } from "../memory-backend/settings";
 import { hasRecallBackend, rememberToolFact, requireHindsight, requireMnemopi } from "./memory-tool-support";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const retainItem = {
 	content: type("string").describe("information to remember"),
@@ -66,7 +67,7 @@ export class MemoryRetainTool implements AgentTool<MemoryRetainSchema, MemoryRet
 			// A failed write stored nothing. Stop there and say why, and what the batch kept, so the caller retries
 			// only what failed instead of trusting a success count.
 			const storedIds: string[] = [];
-			for (const [index, item] of items.entries()) {
+			await eachAsync(items.entries(), async ([index, item]) => {
 				try {
 					const target = item.scope === "global" ? globalTarget : undefined;
 					const fact = { tool: "retain", importance: 0.75, context: item.context } as const;
@@ -82,7 +83,7 @@ export class MemoryRetainTool implements AgentTool<MemoryRetainSchema, MemoryRet
 						cause: error,
 					});
 				}
-			}
+			});
 			return { content: [{ type: "text", text: `${formatCount("memory", count)} stored.` }], details: { count } };
 		}
 

@@ -10,6 +10,7 @@ import { normalizeToLF, stripBom } from "../edit/normalize";
 import type { EditToolDetails } from "./details/edit";
 import type { WriteToolDetails } from "./details/write";
 import type { ToolCommandDispatch } from "./tool-commands";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One changed file's content before and after (`null`: no file). */
 export interface FileChange {
@@ -112,27 +113,27 @@ function pairMoves(
 	const deleted: Snapshot[] = [];
 	const created: Snapshot[] = [];
 	let order = 0;
-	for (const [file, { before, after }] of files) {
+	each(files, ([file, { before, after }]) => {
 		if (after === null) {
 			if (before !== null) deleted.push({ file, content: before, order });
 		} else if (before === null) created.push({ file, content: after, order });
 		order++;
-	}
+	});
 	if (deleted.length === 0 || created.length === 0) return moves;
 	const byContent = Map.groupBy(created, entry => entry.content);
-	for (const from of deleted) {
+	each(deleted, from => {
 		// Absent, or emptied by earlier pairs when more files of this content were deleted than created.
 		const targets = byContent.get(from.content);
-		if (!targets?.length) continue;
+		if (!targets?.length) return;
 		const name = path.basename(from.file);
 		let index = targets.findIndex(target => path.basename(target.file) === name);
 		if (index < 0 && from.content !== "") index = 0;
-		if (index < 0) continue;
+		if (index < 0) return;
 		const [to] = targets.splice(index, 1);
 		const move = { from: from.file, to: to.file };
 		moves.set(from.file, from.order < to.order ? move : null);
 		moves.set(to.file, from.order < to.order ? null : move);
-	}
+	});
 	return moves;
 }
 
@@ -162,22 +163,22 @@ export class FileChanges {
 		const changes: ToolCommandDispatch[] = [];
 		let chars = 0;
 		let omitted = 0;
-		for (const [file, { before, after }] of this.#files) {
+		await eachAsync(this.#files, async ([file, { before, after }]) => {
 			// Changed and changed back within the call: nothing to show.
-			if (before === after) continue;
+			if (before === after) return;
 			const move = moves.get(file);
 			// The other file of a move listed at its first.
-			if (move === null) continue;
+			if (move === null) return;
 			if (omitted === 0 && changes.length < MAX_CHANGE_CARDS) {
 				const card = move ? moveCard(move) : await fileChangeCard({ path: file, before, after });
 				if (chars + card.chars <= MAX_CHANGES_CHARS) {
 					changes.push(card.dispatch);
 					chars += card.chars;
-					continue;
+					return;
 				}
 			}
 			omitted += move ? 2 : 1;
-		}
+		});
 		return {
 			...(changes.length > 0 ? { changes } : {}),
 			...(omitted > 0 ? { changesOmitted: omitted } : {}),

@@ -8,6 +8,7 @@ import { jevPrefix, JUDGED_CONTENT_MAX_TOKENS, JUDGED_RULE_THRESHOLD } from "../
 import type { ApprovalPolicy } from "./approval";
 import type { InterceptionResult } from "./bash-interceptor";
 import { DEFAULT_TOOL_INTERCEPTOR_RULES, type ToolInterceptorRule } from "./settings";
+import { type Returned, BREAK, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface CheckToolInterceptionOptions {
 	/** Tool names available in the current session (gates `suggestedTool` when provided). */
@@ -171,10 +172,10 @@ function extractCandidateStrings(toolName: string, args: unknown): string[] {
 			push(args.command);
 			return candidates;
 		}
-		for (const key of PRIMARY_ARG_KEYS) {
+		each(PRIMARY_ARG_KEYS, key => {
 			const value = args[key];
 			if (typeof value === "string") push(value);
-		}
+		});
 		try {
 			const { i: _intent, ...rest } = args;
 			push(JSON.stringify(rest));
@@ -186,9 +187,12 @@ function extractCandidateStrings(toolName: string, args: unknown): string[] {
 }
 
 function matchesRulePattern(regex: RegExp, candidates: readonly string[]): boolean {
-	for (const candidate of candidates) {
-		regex.lastIndex = 0;
-		if (regex.test(candidate)) return true;
+	{
+		const walked = first(candidates, (candidate): Returned<boolean> | undefined => {
+			regex.lastIndex = 0;
+			if (regex.test(candidate)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -245,30 +249,30 @@ export async function checkToolInterception(
 	const judged: Array<{ rule: ToolInterceptorRule; question: string; suggestedTool: string | undefined }> = [];
 	let patternBlock: InterceptionResult | undefined;
 
-	for (const rule of rules) {
+	first(rules, rule => {
 		const compiled = applicableRule(rule, names, options.policy, options.availableTools);
-		if (!compiled) continue;
+		if (!compiled) return;
 		if (compiled.regex !== undefined) {
 			// An uncompilable pattern never matches (settings validation rejects it up front).
-			if (!compiled.regex) continue;
+			if (!compiled.regex) return;
 			candidates ??= extractCandidateStrings(toolName, args);
-			if (!matchesRulePattern(compiled.regex, candidates)) continue;
+			if (!matchesRulePattern(compiled.regex, candidates)) return;
 		}
 		// Only a matched pattern-only rule reaches here without a question.
 		if (compiled.question === undefined) {
 			patternBlock = { block: true, message: rule.message, suggestedTool: compiled.suggestedTool };
-			break;
+			return BREAK;
 		}
 		judged.push({ rule, question: compiled.question, suggestedTool: compiled.suggestedTool });
-	}
+	});
 
 	const unblocked = patternBlock ?? { block: false };
 	if (judged.length === 0) return unblocked;
 
 	const questions: Record<string, NoulQuestion> = {};
-	for (const [index, { question }] of judged.entries()) {
+	each(judged.entries(), ([index, { question }]) => {
 		questions[`q${index}`] = { type: "noul", instructions: question };
-	}
+	});
 
 	const timeoutMs =
 		typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
@@ -291,12 +295,18 @@ export async function checkToolInterception(
 		const { answers } = await untilAborted(judgeSignal, () =>
 			judge.judge({ state, questions }, { signal: judgeSignal }),
 		);
-		for (const [index, { rule, suggestedTool }] of judged.entries()) {
-			const threshold = rule.threshold ?? JUDGED_RULE_THRESHOLD;
-			const probability = answers[`q${index}`]?.noul ?? 0;
-			if (probability >= threshold) {
-				return { block: true, message: rule.message, suggestedTool };
-			}
+		{
+			const walked1 = first(
+				judged.entries(),
+				([index, { rule, suggestedTool }]): Returned<InterceptionResult> | undefined => {
+					const threshold = rule.threshold ?? JUDGED_RULE_THRESHOLD;
+					const probability = answers[`q${index}`]?.noul ?? 0;
+					if (probability >= threshold) {
+						return returning({ block: true, message: rule.message, suggestedTool });
+					}
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 	} catch (error) {
 		if (options.signal?.aborted) throw error;

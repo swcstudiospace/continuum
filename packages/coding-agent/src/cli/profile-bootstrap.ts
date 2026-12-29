@@ -42,6 +42,7 @@ import {
 	PROFILE_BOOTSTRAP_BOUNDARY_ARG,
 	STRING_VALUE_FLAGS,
 } from "./flag-tables";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 function needsBoundaryAfterGlobalStrip(stripped: readonly string[]): boolean {
 	const previous = stripped[stripped.length - 1];
@@ -85,150 +86,188 @@ export function extractProfileFlags(argv: readonly string[]): ProfileBootstrapRe
 	let sawSubcommand = false;
 	let canDispatchSubcommand = true;
 	let insertBoundaryBeforeNextValue = false;
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index];
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < argv.length)) return BREAK;
+			const arg = argv[index];
 
-		if (passThrough || sawSubcommand) {
-			stripped.push(arg);
-			continue;
-		}
-
-		if (insertBoundaryBeforeNextValue) {
-			if (!arg.startsWith("-")) {
-				stripped.push(PROFILE_BOOTSTRAP_BOUNDARY_ARG);
+			if (passThrough || sawSubcommand) {
+				stripped.push(arg);
+				{
+					index += 1;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 			}
-			insertBoundaryBeforeNextValue = false;
-		}
 
-		// `--` ends option processing. Anything that follows is forwarded verbatim
-		// so users can pass arbitrary tokens (including a literal `--profile`) to
-		// downstream tools without the bootstrap stealing them.
-		if (arg === "--") {
-			passThrough = true;
-			stripped.push(arg);
-			continue;
-		}
-
-		if (arg === "--profile") {
-			const value = argv[index + 1];
-			if (!value || value.startsWith("-")) {
-				throw new Error("--profile requires a profile name");
+			if (insertBoundaryBeforeNextValue) {
+				if (!arg.startsWith("-")) {
+					stripped.push(PROFILE_BOOTSTRAP_BOUNDARY_ARG);
+				}
+				insertBoundaryBeforeNextValue = false;
 			}
-			profile = value;
-			insertBoundaryBeforeNextValue = needsBoundaryAfterGlobalStrip(stripped);
+
+			// `--` ends option processing. Anything that follows is forwarded verbatim
+			// so users can pass arbitrary tokens (including a literal `--profile`) to
+			// downstream tools without the bootstrap stealing them.
+			if (arg === "--") {
+				passThrough = true;
+				stripped.push(arg);
+				{
+					index += 1;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+
+			if (arg === "--profile") {
+				const value = argv[index + 1];
+				if (!value || value.startsWith("-")) {
+					throw new Error("--profile requires a profile name");
+				}
+				profile = value;
+				insertBoundaryBeforeNextValue = needsBoundaryAfterGlobalStrip(stripped);
+				index += 1;
+				{
+					index += 1;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (arg.startsWith("--profile=")) {
+				const value = arg.slice("--profile=".length);
+				if (!value) {
+					throw new Error("--profile requires a profile name");
+				}
+				profile = value;
+				insertBoundaryBeforeNextValue = needsBoundaryAfterGlobalStrip(stripped);
+				{
+					index += 1;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (arg === "--alias") {
+				const value = argv[index + 1];
+				if (!value || value.startsWith("-")) {
+					throw new Error("--alias requires a command name");
+				}
+				aliasName = value;
+				insertBoundaryBeforeNextValue = needsBoundaryAfterGlobalStrip(stripped);
+				index += 1;
+				{
+					index += 1;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (arg.startsWith("--alias=")) {
+				const value = arg.slice("--alias=".length);
+				if (!value) {
+					throw new Error("--alias requires a command name");
+				}
+				aliasName = value;
+				insertBoundaryBeforeNextValue = needsBoundaryAfterGlobalStrip(stripped);
+				{
+					index += 1;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+
+			// Known string flags normally consume flag-looking values (for example
+			// `--system-prompt --profile foo` means the system prompt is literally
+			// `--profile`). A small allow-list of built-ins can be shadowed by boolean
+			// extensions before extension metadata is loaded; those mirror extension
+			// consumption here so `--plan --profile work` still activates `work`.
+			//
+			// An unclassified bare long option (`--xxx` with no `=`) may be an extension
+			// string flag that consumes the next token as its value. The bootstrap runs
+			// before extensions load, so it cannot consult the extension flag table; it
+			// therefore mirrors the value-consumption rule `parseArgs` applies to
+			// extension flags (./args.ts): a string extension flag consumes its successor
+			// ONLY when that successor is value-like (does not start with `-`), and a
+			// boolean extension flag consumes nothing. So protect (forward + skip) the
+			// successor only when it is value-like — `omp --bar val --profile work` keeps
+			// `val` with `--bar` and still extracts the trailing profile — and otherwise
+			// forward just the flag, letting the loop process a flag-looking successor so
+			// a trailing global flag still applies (`omp --some-ext-bool --profile work`
+			// selects profile `work`). A `--` successor is deliberately NOT protected
+			// here: it falls through to the end-of-options arm above, keeping `--` a
+			// single, consistent meaning instead of being swallowed as a flag value.
+			// Known value-less launch flags are exempt so a trailing profile still
+			// activates (`omp --print --profile work`). Unknown candidates exclude the
+			// known string and optional-value flags, so checking them first is safe.
+			if (EXTENSION_SHADOWABLE_STRING_FLAGS.has(arg) || isUnknownLongValueCandidate(arg)) {
+				canDispatchSubcommand = false;
+				stripped.push(arg);
+				const next = argv[index + 1];
+				if (next !== undefined && !next.startsWith("-")) {
+					stripped.push(next);
+					index += 1;
+				}
+				{
+					index += 1;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+
+			// Forward both the flag and its value untouched so the downstream parser
+			// gets exactly what the user typed. Critical for `--system-prompt
+			// --profile foo`: the bootstrap must NOT interpret `--profile` here, it
+			// belongs to `--system-prompt`.
+			if (STRING_VALUE_FLAGS.has(arg)) {
+				canDispatchSubcommand = false;
+				stripped.push(arg);
+				if (index + 1 < argv.length) {
+					stripped.push(argv[index + 1]);
+					index += 1;
+				}
+				{
+					index += 1;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+
+			// Every optional-value flag names the session to resume.
+			if (OPTIONAL_VALUE_FLAGS.has(arg)) {
+				canDispatchSubcommand = false;
+				stripped.push(arg);
+				const config = OPTIONAL_FLAGS[arg];
+				const next = argv[index + 1];
+				if (next !== undefined && !next.startsWith("-") && !(config.rejectEmpty === true && next.length === 0)) {
+					stripped.push(next);
+					resume = next;
+					index += 1;
+				} else if (arg !== "--restore") {
+					// A bare `--resume`/`--session`/`-r` opens the picker, as in `args.ts`; a bare `--restore` keeps the named session.
+					resume = undefined;
+				}
+				{
+					index += 1;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			const inlineResume = arg.startsWith("--") ? arg.indexOf("=") : -1;
+			if (inlineResume > 0 && OPTIONAL_VALUE_FLAGS.has(arg.slice(0, inlineResume))) {
+				canDispatchSubcommand = false;
+				stripped.push(arg);
+				if (inlineResume < arg.length - 1) resume = arg.slice(inlineResume + 1);
+				{
+					index += 1;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+
+			// Only the first residual argv token can be the dispatched subcommand. Once
+			// any other token has been forwarded, later subcommand names are launch text.
+			// `launch` and `acp` are explicit spellings of launch-shaped commands, so
+			// global launch flags that follow them must still be extracted.
+			if (canDispatchSubcommand && isSubcommand(arg) && LAUNCH_FLAG_COMMANDS[arg] !== true) {
+				sawSubcommand = true;
+			}
+			canDispatchSubcommand = false;
+			stripped.push(arg);
+
 			index += 1;
-			continue;
-		}
-		if (arg.startsWith("--profile=")) {
-			const value = arg.slice("--profile=".length);
-			if (!value) {
-				throw new Error("--profile requires a profile name");
-			}
-			profile = value;
-			insertBoundaryBeforeNextValue = needsBoundaryAfterGlobalStrip(stripped);
-			continue;
-		}
-		if (arg === "--alias") {
-			const value = argv[index + 1];
-			if (!value || value.startsWith("-")) {
-				throw new Error("--alias requires a command name");
-			}
-			aliasName = value;
-			insertBoundaryBeforeNextValue = needsBoundaryAfterGlobalStrip(stripped);
-			index += 1;
-			continue;
-		}
-		if (arg.startsWith("--alias=")) {
-			const value = arg.slice("--alias=".length);
-			if (!value) {
-				throw new Error("--alias requires a command name");
-			}
-			aliasName = value;
-			insertBoundaryBeforeNextValue = needsBoundaryAfterGlobalStrip(stripped);
-			continue;
-		}
-
-		// Known string flags normally consume flag-looking values (for example
-		// `--system-prompt --profile foo` means the system prompt is literally
-		// `--profile`). A small allow-list of built-ins can be shadowed by boolean
-		// extensions before extension metadata is loaded; those mirror extension
-		// consumption here so `--plan --profile work` still activates `work`.
-		//
-		// An unclassified bare long option (`--xxx` with no `=`) may be an extension
-		// string flag that consumes the next token as its value. The bootstrap runs
-		// before extensions load, so it cannot consult the extension flag table; it
-		// therefore mirrors the value-consumption rule `parseArgs` applies to
-		// extension flags (./args.ts): a string extension flag consumes its successor
-		// ONLY when that successor is value-like (does not start with `-`), and a
-		// boolean extension flag consumes nothing. So protect (forward + skip) the
-		// successor only when it is value-like — `omp --bar val --profile work` keeps
-		// `val` with `--bar` and still extracts the trailing profile — and otherwise
-		// forward just the flag, letting the loop process a flag-looking successor so
-		// a trailing global flag still applies (`omp --some-ext-bool --profile work`
-		// selects profile `work`). A `--` successor is deliberately NOT protected
-		// here: it falls through to the end-of-options arm above, keeping `--` a
-		// single, consistent meaning instead of being swallowed as a flag value.
-		// Known value-less launch flags are exempt so a trailing profile still
-		// activates (`omp --print --profile work`). Unknown candidates exclude the
-		// known string and optional-value flags, so checking them first is safe.
-		if (EXTENSION_SHADOWABLE_STRING_FLAGS.has(arg) || isUnknownLongValueCandidate(arg)) {
-			canDispatchSubcommand = false;
-			stripped.push(arg);
-			const next = argv[index + 1];
-			if (next !== undefined && !next.startsWith("-")) {
-				stripped.push(next);
-				index += 1;
-			}
-			continue;
-		}
-
-		// Forward both the flag and its value untouched so the downstream parser
-		// gets exactly what the user typed. Critical for `--system-prompt
-		// --profile foo`: the bootstrap must NOT interpret `--profile` here, it
-		// belongs to `--system-prompt`.
-		if (STRING_VALUE_FLAGS.has(arg)) {
-			canDispatchSubcommand = false;
-			stripped.push(arg);
-			if (index + 1 < argv.length) {
-				stripped.push(argv[index + 1]);
-				index += 1;
-			}
-			continue;
-		}
-
-		// Every optional-value flag names the session to resume.
-		if (OPTIONAL_VALUE_FLAGS.has(arg)) {
-			canDispatchSubcommand = false;
-			stripped.push(arg);
-			const config = OPTIONAL_FLAGS[arg];
-			const next = argv[index + 1];
-			if (next !== undefined && !next.startsWith("-") && !(config.rejectEmpty === true && next.length === 0)) {
-				stripped.push(next);
-				resume = next;
-				index += 1;
-			} else if (arg !== "--restore") {
-				// A bare `--resume`/`--session`/`-r` opens the picker, as in `args.ts`; a bare `--restore` keeps the named session.
-				resume = undefined;
-			}
-			continue;
-		}
-		const inlineResume = arg.startsWith("--") ? arg.indexOf("=") : -1;
-		if (inlineResume > 0 && OPTIONAL_VALUE_FLAGS.has(arg.slice(0, inlineResume))) {
-			canDispatchSubcommand = false;
-			stripped.push(arg);
-			if (inlineResume < arg.length - 1) resume = arg.slice(inlineResume + 1);
-			continue;
-		}
-
-		// Only the first residual argv token can be the dispatched subcommand. Once
-		// any other token has been forwarded, later subcommand names are launch text.
-		// `launch` and `acp` are explicit spellings of launch-shaped commands, so
-		// global launch flags that follow them must still be extracted.
-		if (canDispatchSubcommand && isSubcommand(arg) && LAUNCH_FLAG_COMMANDS[arg] !== true) {
-			sawSubcommand = true;
-		}
-		canDispatchSubcommand = false;
-		stripped.push(arg);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 
 	return { argv: stripped, profile, aliasName, ...(resume !== undefined && { resume }) };

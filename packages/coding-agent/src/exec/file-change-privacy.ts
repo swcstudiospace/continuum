@@ -16,6 +16,7 @@ import {
 import { resolveClaudePaths } from "../config/claude-paths";
 import { daemonDir } from "../daemon/paths";
 import type { ResolveContext } from "../internal-urls/types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Locations, not filename rules: native collectors also check resolved paths and built-in credential names. */
 export function getFileChangePrivacy({
@@ -37,7 +38,9 @@ export function getFileChangePrivacy({
 	add(getNativesDir());
 	add(getAuthBrokerSnapshotCachePath());
 	function addDatabase(file: string): void {
-		for (const suffix of ["", "-wal", "-shm", "-journal"]) add(file + suffix);
+		each(["", "-wal", "-shm", "-journal"], suffix => {
+			add(file + suffix);
+		});
 	}
 	if (env.OMP_GITHUB_CACHE_DB) addDatabase(getGithubCacheDbPath());
 	if (env.OMP_COMMIT_CACHE_DB) addDatabase(getCommitCacheDbPath());
@@ -45,7 +48,10 @@ export function getFileChangePrivacy({
 
 	add(env.PI_CODING_AGENT_SESSION_DIR);
 	const storageDirs = session?.sessionManager?.getSessionStorageDirs?.();
-	if (storageDirs) for (const dir of storageDirs) add(dir);
+	if (storageDirs)
+		each(storageDirs, dir => {
+			add(dir);
+		});
 	add(env.PI_SESSION_FILE);
 	add(env.PI_ARTIFACTS_DIR);
 	add(sessionFile ?? session?.getSessionFile?.());
@@ -59,23 +65,29 @@ export function getFileChangePrivacy({
 	// Exact files for mixed-purpose locations (e.g. CARGO_HOME); never hide a
 	// credential file's parent or treat an arbitrary GIT_CONFIG_GLOBAL as a secret.
 	const home = os.homedir();
-	for (const file of [
-		env.AWS_CONFIG_FILE,
-		env.AWS_SHARED_CREDENTIALS_FILE,
-		env.AWS_WEB_IDENTITY_TOKEN_FILE,
-		env.GOOGLE_APPLICATION_CREDENTIALS,
-		env.CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE,
-		env.CLOUDSDK_AUTH_ACCESS_TOKEN_FILE,
-		env.NETRC,
-		env.NPM_CONFIG_USERCONFIG,
-		env.npm_config_userconfig,
-		env.REGISTRY_AUTH_FILE,
-	])
+	each(
+		[
+			env.AWS_CONFIG_FILE,
+			env.AWS_SHARED_CREDENTIALS_FILE,
+			env.AWS_WEB_IDENTITY_TOKEN_FILE,
+			env.GOOGLE_APPLICATION_CREDENTIALS,
+			env.CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE,
+			env.CLOUDSDK_AUTH_ACCESS_TOKEN_FILE,
+			env.NETRC,
+			env.NPM_CONFIG_USERCONFIG,
+			env.npm_config_userconfig,
+			env.REGISTRY_AUTH_FILE,
+		],
+		file => {
+			add(file);
+		},
+	);
+	each(env.KUBECONFIG?.split(path.delimiter) ?? [], file => {
 		add(file);
-	for (const file of env.KUBECONFIG?.split(path.delimiter) ?? []) add(file);
-	for (const name of [".ssh", ".aws", ".gnupg", ".azure", ".kube", ".netrc", "_netrc", ".git-credentials", ".npmrc"]) {
+	});
+	each([".ssh", ".aws", ".gnupg", ".azure", ".kube", ".netrc", "_netrc", ".git-credentials", ".npmrc"], name => {
 		add(path.join(home, name));
-	}
+	});
 	add(env.GNUPGHOME);
 	add(env.AZURE_CONFIG_DIR);
 	add(env.CLOUDSDK_CONFIG);
@@ -100,13 +112,13 @@ export function getFileChangePrivacy({
 	add(claude.configFile);
 
 	const config = path.join(home, ".config");
-	for (const dir of new Set([config, env.XDG_CONFIG_HOME || config])) {
+	each(new Set([config, env.XDG_CONFIG_HOME || config]), dir => {
 		add(path.join(dir, "git", "credentials"));
 		add(path.join(dir, "gh", "hosts.yml"));
 		add(path.join(dir, "glab-cli", "config.yml"));
 		add(path.join(dir, "gcloud"));
 		add(path.join(dir, "containers", "auth.json"));
-	}
+	});
 	if (env.GH_CONFIG_DIR) add(path.join(env.GH_CONFIG_DIR, "hosts.yml"));
 	if (env.GLAB_CONFIG_DIR) add(path.join(env.GLAB_CONFIG_DIR, "config.yml"));
 	if (env.XDG_RUNTIME_DIR) add(path.join(env.XDG_RUNTIME_DIR, "containers", "auth.json"));
@@ -118,17 +130,18 @@ export function getFileChangePrivacy({
 		if (env.SystemRoot) add(path.join(env.SystemRoot, "Temp"));
 		add(path.join(roaming, "gcloud"));
 		add(path.join(roaming, "gnupg"));
-		for (const dir of [roaming, localApp]) {
+		each([roaming, localApp], dir => {
 			add(path.join(dir, "Microsoft", "Credentials"));
 			add(path.join(dir, "Microsoft", "Vault"));
 			add(path.join(dir, "GitHub CLI", "hosts.yml"));
 			add(path.join(dir, "glab-cli", "config.yml"));
-		}
+		});
 	} else {
 		add("/tmp");
 		add("/var/tmp");
-		for (const file of ["/etc/shadow", "/etc/shadow-", "/etc/gshadow", "/etc/gshadow-", "/etc/master.passwd"])
+		each(["/etc/shadow", "/etc/shadow-", "/etc/gshadow", "/etc/gshadow-", "/etc/master.passwd"], file => {
 			add(file);
+		});
 		if (process.platform === "darwin") {
 			add(path.join(home, "Library", "Keychains"));
 			add(path.join(home, "Library", "Application Support", "glab-cli", "config.yml"));

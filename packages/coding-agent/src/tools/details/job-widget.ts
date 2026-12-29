@@ -1,4 +1,5 @@
 import type { TspTone } from "@oh-my-pi/pi-wire";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Where a widget's view stands. */
 export type JobWidgetState =
@@ -130,10 +131,10 @@ export interface JobWidgetEntry {
 /** The entry whose live widget (one a spec drives) saw data last. */
 export function latestJobWidget<T extends JobWidgetEntry>(entries: readonly T[]): T | undefined {
 	let latest: T | undefined;
-	for (const entry of entries) {
-		if (entry.view.state !== "live") continue;
+	each(entries, entry => {
+		if (entry.view.state !== "live") return;
 		if (!latest || entry.view.updatedAt > latest.view.updatedAt) latest = entry;
-	}
+	});
 	return latest;
 }
 

@@ -20,9 +20,10 @@
 		return value;
 	};
 	const encodeArgs = (label, args) => {
-		const trimmed = [...args];
-		while (trimmed.length > 0 && trimmed[trimmed.length - 1] === undefined) trimmed.pop();
-		return trimmed.map(value => encodeArg(label, value));
+		const dense = [...args];
+		return dense
+			.slice(0, dense.findLastIndex(value => value !== undefined) + 1)
+			.map(value => encodeArg(label, value));
 	};
 	// `quiet`: the caller returns the structured value, so its listing (page URLs with tokens) is not printed.
 	const invoke = async (action, options, quiet = false) => {
@@ -56,28 +57,26 @@
 			const prototype = Object.getPrototypeOf(value);
 			records.push({ object: value, prototype, keys, properties, inherited });
 			visit(prototype, true);
-			if (!inherited) for (const property of properties) visit(property.value);
+			if (!inherited) properties.forEach(property => visit(property.value));
 		};
 		visit(root);
 		return records;
 	};
-	const untouched = records => {
-		for (const { object, prototype, keys, properties, inherited } of records) {
+	const untouched = records =>
+		records.every(({ object, prototype, keys, properties, inherited }) => {
 			const now = Reflect.ownKeys(object);
 			if (Object.getPrototypeOf(object) !== prototype || now.length !== keys.length) return false;
-			for (let at = 0; at < keys.length; at++) {
+			return keys.every((key, at) => {
 				const was = properties[at];
-				const is = now[at] === keys[at] && Object.getOwnPropertyDescriptor(object, keys[at]);
+				const is = now[at] === key && Object.getOwnPropertyDescriptor(object, key);
 				if (!is) return false;
 				if (inherited) {
 					if (is.get !== was.get || is.set !== was.set || is.writable !== was.writable) return false;
 					if (is.configurable !== was.configurable) return false;
 				} else if (!("value" in is)) return false;
-				if (!Object.is(is.value, was.value) || is.enumerable !== was.enumerable) return false;
-			}
-		}
-		return true;
-	};
+				return Object.is(is.value, was.value) && is.enumerable === was.enumerable;
+			});
+		});
 	const plain = { depth: null, compact: true, breakLength: Infinity, maxArrayLength: null, maxStringLength: null };
 	const showField = (value, inspect) =>
 		typeof value === "string" ? JSON.stringify(value) : inspect(value, { ...plain, customInspect: false });
@@ -89,13 +88,13 @@
 		let line = `[${showField(element.id, inspect)}] ${typeof role === "string" && /^\S+$/.test(role) ? role : showField(role, inspect)}`;
 		// States before the free text, so the output's column cap cuts the text first.
 		if (Array.isArray(element.states) && element.states.length > 0) line += ` ${element.states.join(" ")}`;
-		for (const key of ["name", "value", "description", "keyshortcuts"]) {
+		["name", "value", "description", "keyshortcuts"].forEach(key => {
 			if (element[key] !== undefined)
 				line += ` ${key === "name" ? "" : `${key}=`}${showField(element[key], inspect)}`;
-		}
-		for (const [key, value] of Object.entries(element)) {
+		});
+		Object.entries(element).forEach(([key, value]) => {
 			if (!knownElementKeys.has(key) && value !== undefined) line += ` ${key}=${showField(value, inspect)}`;
-		}
+		});
 		return line;
 	};
 	const withPrintForm = observation => {
@@ -122,15 +121,15 @@
 		printAs(elements, "[", "]", inspect => elements.map(element => elementLine(element, inspect)));
 		printAs(observation, "Observation {", "}", inspect => {
 			const lines = [];
-			for (const [key, value] of Object.entries(observation)) {
+			Object.entries(observation).forEach(([key, value]) => {
 				if (key !== "elements" && key !== "filter" && value !== undefined) {
 					lines.push(`${key}: ${showField(value, inspect)}`);
 				}
-			}
+			});
 			const filter = observation.filter;
 			const summary = filter ? ` (filter ${filter.label}: ${elements.length} of ${filter.total} elements)` : "";
 			lines.push(`elements (${elements.length}; tab.id(n) acts on [n])${summary}:`);
-			for (const element of elements) lines.push(elementLine(element, inspect));
+			elements.forEach(element => lines.push(elementLine(element, inspect)));
 			return lines;
 		});
 		records = snapshot(observation);
@@ -349,13 +348,13 @@
 			new TypeError(
 				`tab.${method}() returns { entries, nextSeq, dropped }, not an array, so it has no ${member}; read its entries: (await tab.${method}()).entries${member.startsWith(".") ? member : ""}`,
 			);
-		for (const member of arrayMembers) {
+		arrayMembers.forEach(member => {
 			Object.defineProperty(result, member, {
 				value: () => {
 					throw readEntries(`.${member}()`);
 				},
 			});
-		}
+		});
 		Object.defineProperty(result, "length", {
 			get: () => {
 				throw readEntries(".length");
@@ -373,26 +372,26 @@
 		const renderedArgs = handleArgs.map(value => JSON.stringify(value)).join(", ");
 		element.toString = () => `<element tab.${handleMethod}(${renderedArgs}) on ${name}>`;
 		Object.defineProperty(element, inspectCustom, { value: element.toString });
-		for (const method of elementMethods) {
+		elementMethods.forEach(method => {
 			element[method] = (...args) =>
 				callValue(name, [
 					{ method: handleMethod, args: handleArgs },
 					{ method, args: encodeArgs("tab helper argument", args) },
 				]);
-		}
+		});
 		return Object.freeze(element);
 	};
 	const makeFrame = (name, selector) => {
 		const frame = {};
 		frame.toString = () => `<frame tab.frame(${JSON.stringify(selector)}) on ${name}>`;
 		Object.defineProperty(frame, inspectCustom, { value: frame.toString });
-		for (const method of frameMethods) {
+		frameMethods.forEach(method => {
 			frame[method] = (...args) =>
 				callValue(name, [
 					{ method: "frame", args: encodeArgs("tab helper argument", [selector]) },
 					{ method, args: encodeArgs("frame helper argument", args) },
 				]);
-		}
+		});
 		return Object.freeze(frame);
 	};
 	// Option names each intent helper (`tab.act`, `tab.expect`) takes, mapped to the host call's parameter names.
@@ -406,23 +405,22 @@
 		tab.toString = () => `<tab ${name}>`;
 		// `print(tab)` shows the handle, not its hundred-odd helper methods.
 		Object.defineProperty(tab, inspectCustom, { value: tab.toString });
-		for (const method of directMethods) {
+		directMethods.forEach(method => {
 			tab[method] = (...args) => callValue(name, [{ method, args: encodeArgs("tab helper argument", args) }]);
-		}
-		for (const method of ["console", "errors"]) {
+		});
+		["console", "errors"].forEach(method => {
 			tab[method] = (...args) =>
 				callValue(name, [{ method, args: encodeArgs("tab helper argument", args) }]).then(result =>
 					captureResult(method, result),
 				);
-		}
-		for (const member in missingTabMembers) {
-			const hint = missingTabMembers[member];
+		});
+		Object.entries(missingTabMembers).forEach(([member, hint]) => {
 			Object.defineProperty(tab, member, {
 				value: () => {
 					throw new TypeError(`tab.${member}() does not exist; ${hint}`);
 				},
 			});
-		}
+		});
 		// The name other browser tools give this look, and what some models call before they have read the guide.
 		Object.defineProperty(tab, "snapshot", { value: tab.ariaSnapshot });
 		tab.id = id => makeElement(name, "id", encodeArgs("tab helper argument", [id]));
@@ -436,7 +434,7 @@
 			}
 			const opts = validateOptions(`tab.${method}`, options);
 			const parameters = { name, [field]: text };
-			for (const key in opts) {
+			Object.keys(opts).forEach(key => {
 				const parameter = intentOptions[method][key];
 				if (parameter === undefined) {
 					throw new TypeError(
@@ -444,7 +442,7 @@
 					);
 				}
 				if (opts[key] !== undefined) parameters[parameter] = opts[key];
-			}
+			});
 			const details = await invoke(method, parameters);
 			return details.value;
 		};

@@ -309,6 +309,15 @@ import {
 	type WorkerInbound,
 	type WorkerInitPayload,
 } from "./tab-protocol";
+import {
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	firstAsync,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 declare module "puppeteer-core" {
 	interface Frame {
@@ -823,21 +832,34 @@ async function adoptElementArgs(
 	};
 
 	try {
-		for (let i = 0; i < args.length; i++) {
-			const handle = args[i];
-			if (!isPuppeteerHandle(handle)) continue;
-			const element = handle.asElement();
-			if (!element || handle.realm === realm) continue;
+		// Guarded: with no handle to adopt, the walk adds no turns before the evaluation goes out.
+		if (args.some(arg => isPuppeteerHandle(arg) && arg.realm !== realm && arg.asElement() !== null)) {
+			let i = 0;
+			await unfoldAsync(async () => {
+				if (!(i < args.length)) return BREAK;
+				const handle = args[i];
+				if (!isPuppeteerHandle(handle)) {
+					i++;
+					return;
+				}
+				const element = handle.asElement();
+				if (!element || handle.realm === realm) {
+					i++;
+					return;
+				}
 
-			copies ??= new Map();
-			let copy = copies.get(handle);
-			if (!copy) {
-				copy = await realm.adoptHandle(element);
-				copies.set(handle, copy);
-				(adopted ??= []).push(copy);
-			}
-			out ??= args.slice();
-			out[i] = copy;
+				copies ??= new Map();
+				let copy = copies.get(handle);
+				if (!copy) {
+					copy = await realm.adoptHandle(element);
+					copies.set(handle, copy);
+					(adopted ??= []).push(copy);
+				}
+				out ??= args.slice();
+				out[i] = copy;
+
+				i++;
+			});
 		}
 	} catch (error) {
 		await dispose();
@@ -1041,45 +1063,49 @@ function createRunPage(page: Page, signal: AbortSignal): Page {
 						await predicate.dispose();
 					}
 				};
-				for (;;) {
-					if (waitSignal.aborted) throw waitSignal.reason;
-					const left = Math.max(0, deadline - Date.now());
-					// The deadline also bounds a predicate that never settles, not only the polls between attempts.
-					const evalSignal = Number.isFinite(left)
-						? AbortSignal.any([waitSignal, AbortSignal.timeout(left)])
-						: waitSignal;
-					try {
-						const target = realm();
-						const pending = attempt(target, left, evalSignal);
-						// The protocol evaluation can finish after the host-side deadline or cancellation won.
-						void pending
-							.then(value => {
-								if (evalSignal.aborted) return value.dispose();
-							})
-							.catch(() => {});
-						const value = await untilAborted(evalSignal, () => pending);
-						let returned = false;
-						try {
-							if (await untilAborted(evalSignal, () => target.evaluate(held => !!held, value))) {
-								throwIfAborted(evalSignal);
-								returned = true;
-								return value;
+				{
+					return (
+						await unfoldAsync(async () => {
+							if (waitSignal.aborted) throw waitSignal.reason;
+							const left = Math.max(0, deadline - Date.now());
+							// The deadline also bounds a predicate that never settles, not only the polls between attempts.
+							const evalSignal = Number.isFinite(left)
+								? AbortSignal.any([waitSignal, AbortSignal.timeout(left)])
+								: waitSignal;
+							try {
+								const target = realm();
+								const pending = attempt(target, left, evalSignal);
+								// The protocol evaluation can finish after the host-side deadline or cancellation won.
+								void pending
+									.then(value => {
+										if (evalSignal.aborted) return value.dispose();
+									})
+									.catch(() => {});
+								const value = await untilAborted(evalSignal, () => pending);
+								let returned = false;
+								try {
+									if (await untilAborted(evalSignal, () => target.evaluate(held => !!held, value))) {
+										throwIfAborted(evalSignal);
+										returned = true;
+										return returning(value);
+									}
+								} finally {
+									if (!returned) {
+										const cleanup = value.dispose();
+										void cleanup.catch(() => {});
+										await untilAborted(evalSignal, () => cleanup);
+									}
+								}
+							} catch (error) {
+								if (waitSignal.aborted) throw waitSignal.reason;
+								if (evalSignal.aborted) throw timedOut();
+								if (!isNavigatedContextError(error)) throw error;
+								if (Date.now() >= deadline) throw timedOut();
+								return;
 							}
-						} finally {
-							if (!returned) {
-								const cleanup = value.dispose();
-								void cleanup.catch(() => {});
-								await untilAborted(evalSignal, () => cleanup);
-							}
-						}
-					} catch (error) {
-						if (waitSignal.aborted) throw waitSignal.reason;
-						if (evalSignal.aborted) throw timedOut();
-						if (!isNavigatedContextError(error)) throw error;
-						if (Date.now() >= deadline) throw timedOut();
-						continue;
-					}
-					if (Date.now() >= deadline) throw timedOut();
+							if (Date.now() >= deadline) throw timedOut();
+						})
+					).value;
 				}
 			},
 		],
@@ -1130,10 +1156,10 @@ export function toActionableHandle(
 	const preserved = enriched[RAW_HANDLE_METHODS];
 	if (!guard) {
 		if (preserved) {
-			for (const method of GUARDED_HANDLE_METHODS) {
+			each(GUARDED_HANDLE_METHODS, method => {
 				const original = preserved.interactive[method];
 				if (original) methods[method] = original;
-			}
+			});
 		}
 		enriched.fill = value => fillViaHandle(handle, value, "handle.fill()");
 		enriched.click = (options?: HandleClickOptions) =>
@@ -1160,10 +1186,10 @@ export function toActionableHandle(
 	let originals = preserved;
 	if (!originals) {
 		const interactive: Partial<Record<GuardedHandleMethod, RawHandleMethod>> = {};
-		for (const method of GUARDED_HANDLE_METHODS) {
+		each(GUARDED_HANDLE_METHODS, method => {
 			const original = methods[method];
 			if (typeof original === "function") interactive[method] = original.bind(handle);
-		}
+		});
 		// Puppeteer's `ElementHandle.press` takes a single key name; focus and press
 		// through `pressKey` so combos and the macOS editing commands work on handles too.
 		// The guard below passes its signal, so a cut-off press releases what it held.
@@ -1177,10 +1203,10 @@ export function toActionableHandle(
 		enriched[RAW_HANDLE_METHODS] = originals;
 	}
 
-	for (const method of GUARDED_HANDLE_METHODS) {
-		if (method === "type") continue;
+	each(GUARDED_HANDLE_METHODS, method => {
+		if (method === "type") return;
 		const original = originals.interactive[method];
-		if (!original) continue;
+		if (!original) return;
 		methods[method] = (...args) =>
 			guard(
 				`handle.${method}()`,
@@ -1195,7 +1221,7 @@ export function toActionableHandle(
 					),
 				method === "press" || method === "tap" ? "answers" : "blocks",
 			);
-	}
+	});
 	const report = (warning: string | undefined): string | undefined => {
 		if (warning) notice?.(warning);
 		return warning;
@@ -1491,7 +1517,9 @@ function createRunPageScope(page: Page, restoreInterception: () => Promise<void>
 		const owned = handlers.get(type);
 		if (!owned) return false;
 		if (handler === undefined) {
-			for (const registered of owned) Reflect.apply(off, page, [type, listenerFor(registered)]);
+			each(owned, registered => {
+				Reflect.apply(off, page, [type, listenerFor(registered)]);
+			});
 			handlers.delete(type);
 			return true;
 		}
@@ -1568,7 +1596,9 @@ function createRunPageScope(page: Page, restoreInterception: () => Promise<void>
 				if (type !== undefined) forget(type);
 				else {
 					// Map iteration tolerates deletion of the current key by forget().
-					for (const ownedType of handlers.keys()) forget(ownedType);
+					each(handlers.keys(), ownedType => {
+						forget(ownedType);
+					});
 				}
 				return page;
 			},
@@ -1597,9 +1627,11 @@ function createRunPageScope(page: Page, restoreInterception: () => Promise<void>
 			else Reflect.deleteProperty(page, "removeAllListeners");
 			if (interceptionDescriptor) Object.defineProperty(page, "setRequestInterception", interceptionDescriptor);
 			else Reflect.deleteProperty(page, "setRequestInterception");
-			for (const [type, owned] of handlers) {
-				for (const handler of owned) Reflect.apply(off, page, [type, listenerFor(handler)]);
-			}
+			each(handlers, ([type, owned]) => {
+				each(owned, handler => {
+					Reflect.apply(off, page, [type, listenerFor(handler)]);
+				});
+			});
 			handlers.clear();
 		},
 		get interceptionChanged() {
@@ -1774,10 +1806,10 @@ async function snapshotFrame(
 
 function collectInteractiveObservationAncestors(node: SerializedAXNode, ancestors: Set<SerializedAXNode>): boolean {
 	let found = false;
-	for (const child of node.children ?? []) {
+	each(node.children ?? [], child => {
 		const descendantInteractive = collectInteractiveObservationAncestors(child, ancestors);
 		if (isInteractiveNode(child) || descendantInteractive) found = true;
-	}
+	});
 	if (found) ancestors.add(node);
 	return found;
 }
@@ -1987,9 +2019,9 @@ async function collectObservationEntries(
 		}
 	}
 	const childrenUnderMenu = underMenu || node.role === "menu" || node.role === "menubar";
-	for (const child of node.children ?? []) {
+	await eachAsync(node.children ?? [], async child => {
 		await collectObservationEntries(core, frame, child, entries, options, childrenUnderMenu);
-	}
+	});
 }
 
 /** Chromium's `querySelectorAll` SyntaxError for selector text it cannot parse. */
@@ -2315,11 +2347,11 @@ export class WorkerCore {
 		} else if (failure.error instanceof Error && failure.error.cause === rejections[0]) {
 			reported = rejections.slice(1);
 		}
-		for (const reason of reported) {
+		each(reported, reason => {
 			this.#log("warn", "Additional unhandled browser-run rejection", {
 				error: describeThrown(reason),
 			});
-		}
+		});
 		return failure;
 	}
 
@@ -2479,7 +2511,9 @@ export class WorkerCore {
 				);
 			}
 			this.#initScripts = new InitScriptManager(this.#page);
-			for (const source of payload.initScripts ?? []) await this.#initScripts.add(source);
+			await eachAsync(payload.initScripts ?? [], async source => {
+				await this.#initScripts!.add(source);
+			});
 			this.#userDriven = payload.mode !== "headless" && payload.userDriven === true;
 			this.#relay = payload.mode === "attach" && payload.relay === true;
 			this.#downloads = new DownloadManager(this.#browser, this.#page, this.#targetId, {
@@ -2550,9 +2584,15 @@ export class WorkerCore {
 
 	async #findAttachedTarget(targetId: string, relay: boolean): Promise<Target> {
 		if (!this.#browser) throw new ToolError("Browser is not connected");
-		for (const target of this.#browser.targets()) {
-			if ((await targetIdForTarget(target).catch(() => "")) !== targetId) continue;
-			return target;
+		{
+			const walked = await firstAsync(
+				this.#browser.targets(),
+				async (target): Promise<Returned<Target> | undefined> => {
+					if ((await targetIdForTarget(target).catch(() => "")) !== targetId) return;
+					return returning(target);
+				},
+			);
+			if (walked) return walked.value;
 		}
 		// The omp relay withholds a tab Chrome refused to attach, and says why beside `Target.getTargetInfo`, and hides
 		// one on a page no extension may debug. Kept out by what the tab shows (Chrome's PDF viewer, another
@@ -2648,14 +2688,14 @@ export class WorkerCore {
 		const text = pageDialogNotice(dialog);
 		if (!this.#notice(text)) this.#heldDialogNotices.push(text);
 		const active = this.#active;
-		for (const listener of this.#dialogListeners) {
+		each(this.#dialogListeners, listener => {
 			// A listener that throws fails the run, as any other error in its code would.
 			void Promise.resolve()
 				.then(() => listener(dialog))
 				.catch(error => {
 					if (active) this.#recordFloatingRejection(active, error);
 				});
-		}
+		});
 	}
 
 	/** The page's title and size, read once at a time: a page too busy to answer is not asked again. */
@@ -2697,9 +2737,10 @@ export class WorkerCore {
 			else {
 				const answered = read.done.then(() => true);
 				const waitMs = (): number => Math.max(0, Math.min(READY_INFO_WAIT_MS, replyBy - Date.now()));
-				while (!(await withTimeout(answered, waitMs(), "The page did not answer").catch(() => false))) {
-					if (waitMs() === 0 || !this.#leavesDocument()) break;
-				}
+				await unfoldAsync(async () => {
+					if (await withTimeout(answered, waitMs(), "The page did not answer").catch(() => false)) return BREAK;
+					if (waitMs() === 0 || !this.#leavesDocument()) return BREAK;
+				});
 			}
 		}
 		return {
@@ -2800,7 +2841,9 @@ export class WorkerCore {
 		this.#unanswered = active;
 		this.#sendCursorAppearance(msg.session);
 		this.#downloads?.setRunActive(true);
-		for (const text of this.#heldDialogNotices.splice(0)) this.#notice(text);
+		each(this.#heldDialogNotices.splice(0), text => {
+			this.#notice(text);
+		});
 		this.#pageDialogs?.start(PAGE_DIALOG_LOOK_INTERVAL_MS);
 		let completed = false;
 		let returnValue: unknown;
@@ -2882,9 +2925,9 @@ export class WorkerCore {
 				const toolAbort = timeoutSignal.aborted
 					? postmortem.markExpectedCleanupError(new ToolAbortError(undefined, { cause: timeoutSignal.reason }))
 					: abortError;
-				for (const pending of active.pendingTools.values()) {
+				each(active.pendingTools.values(), pending => {
 					pending.reject(toolAbort);
-				}
+				});
 				active.pendingTools.clear();
 			};
 			if (signal.aborted) onCancel();
@@ -2989,7 +3032,9 @@ export class WorkerCore {
 			return;
 		}
 		if (completed) {
-			for (const notice of nativeNotices) output.push({ type: "text", text: notice });
+			each(nativeNotices, notice => {
+				output.push({ type: "text", text: notice });
+			});
 			await this.#postReadyInfo(replyBy);
 			if (this.#unanswered !== active) return;
 			this.#unanswered = null;
@@ -3076,8 +3121,12 @@ export class WorkerCore {
 	#releaseHeldInput(): void {
 		const page = this.#page;
 		if (page) {
-			for (const button of this.#heldButtons) releaseButtonOffPage(page, { button });
-			for (const key of this.#heldKeys) void page.keyboard.up(key).catch(() => {});
+			each(this.#heldButtons, button => {
+				releaseButtonOffPage(page, { button });
+			});
+			each(this.#heldKeys, key => {
+				void page.keyboard.up(key).catch(() => {});
+			});
 		}
 		this.#heldButtons.clear();
 		this.#heldKeys.clear();
@@ -3255,7 +3304,8 @@ export class WorkerCore {
 		// read them, and a query here would repeat it in the top document rather than the wait's frame.
 		const probes = !parseOnly || getQueryHandlerAndSelector(resolved).QueryHandler === CSSQueryHandler;
 		const deadline = Date.now() + afterMs;
-		while (probes && !signal.aborted) {
+		await unfoldAsync(async () => {
+			if (!(probes && !signal.aborted)) return BREAK;
 			let count: number | null = null;
 			try {
 				if (parseOnly) {
@@ -3263,11 +3313,13 @@ export class WorkerCore {
 						.mainFrame()
 						.isolatedRealm()
 						.evaluate(css => void document.createDocumentFragment().querySelector(css), resolved);
-					break;
+					return BREAK;
 				}
 				const handles = await page.$$(resolved);
 				count = handles.length;
-				for (const handle of handles) void handle.dispose().catch(() => undefined);
+				each(handles, handle => {
+					void handle.dispose().catch(() => undefined);
+				});
 			} catch (error) {
 				// A selector the page cannot parse never matches: say so now, not at the action deadline.
 				const message = INVALID_SELECTOR_RE.exec(error instanceof Error ? error.message : String(error))?.[0];
@@ -3279,16 +3331,16 @@ export class WorkerCore {
 				}
 				// Otherwise inconclusive (mid-navigation, detached frame) — keep polling without advancing toward failure.
 			}
-			if (count !== null && count > 0) break;
+			if (count !== null && count > 0) return BREAK;
 			if (count === 0 && Date.now() >= deadline) {
 				throw new ToolError(`${label} failed fast after ${afterMs}ms${formatSelectorMatchHint(0)}`);
 			}
 			try {
 				await untilAborted(signal, () => Bun.sleep(ZERO_MATCH_POLL_MS));
 			} catch {
-				break;
+				return BREAK;
 			}
-		}
+		});
 		return await new Promise<never>(() => {});
 	}
 
@@ -3305,7 +3357,9 @@ export class WorkerCore {
 				Bun.sleep(MATCH_COUNT_PROBE_TIMEOUT_MS).then(() => null),
 			]);
 			if (!handles) return { failure: `no answer within ${MATCH_COUNT_PROBE_TIMEOUT_MS}ms` };
-			for (const handle of handles) void handle.dispose().catch(() => undefined);
+			each(handles, handle => {
+				void handle.dispose().catch(() => undefined);
+			});
 			return { count: handles.length };
 		} catch (err) {
 			const message = (err instanceof Error ? err.message : String(err)).split("\n", 1)[0];
@@ -4239,35 +4293,41 @@ export class WorkerCore {
 		const page = this.#requirePage();
 		const network = this.#requireNetwork();
 		const deadline = Date.now() + boundMs;
-		while (!this.#stopped && Date.now() < deadline) {
-			const generation = this.#actionGeneration;
-			if (network.hasPendingRequests(since)) {
-				await Bun.sleep(SETTLE_POLL_MS);
-				continue;
-			}
-			const remaining = deadline - Date.now();
-			// A navigation that commits mid-wait destroys the context; the loop then waits in the new document.
-			// The isolated realm shares the DOM but not the page's globals, so page-patched timers or observers
-			// (Zone.js, fake clocks) cannot stretch or fake the quiet period.
-			const quiet = await withTimeout(
-				Promise.all(
-					page.frames().map(frame => frame.isolatedRealm().evaluate(waitForQuietDom, SETTLE_QUIET_MS, remaining)),
-				),
-				remaining + SETTLE_POLL_MS,
-				"settle wait timed out",
-			).catch(async () => {
-				// The context went away (a navigation commit) or the page refused the call: retry shortly.
-				await Bun.sleep(SETTLE_POLL_MS);
-				return false as const;
+		{
+			const walked1 = await unfoldAsync(async () => {
+				if (!(!this.#stopped && Date.now() < deadline)) return BREAK;
+				const generation = this.#actionGeneration;
+				if (network.hasPendingRequests(since)) {
+					await Bun.sleep(SETTLE_POLL_MS);
+					return;
+				}
+				const remaining = deadline - Date.now();
+				// A navigation that commits mid-wait destroys the context; the loop then waits in the new document.
+				// The isolated realm shares the DOM but not the page's globals, so page-patched timers or observers
+				// (Zone.js, fake clocks) cannot stretch or fake the quiet period.
+				const quiet = await withTimeout(
+					Promise.all(
+						page
+							.frames()
+							.map(frame => frame.isolatedRealm().evaluate(waitForQuietDom, SETTLE_QUIET_MS, remaining)),
+					),
+					remaining + SETTLE_POLL_MS,
+					"settle wait timed out",
+				).catch(async () => {
+					// The context went away (a navigation commit) or the page refused the call: retry shortly.
+					await Bun.sleep(SETTLE_POLL_MS);
+					return false as const;
+				});
+				if (
+					quiet &&
+					quiet.every(Boolean) &&
+					generation === this.#actionGeneration &&
+					!network.hasPendingRequests(since)
+				) {
+					return returning(undefined);
+				}
 			});
-			if (
-				quiet &&
-				quiet.every(Boolean) &&
-				generation === this.#actionGeneration &&
-				!network.hasPendingRequests(since)
-			) {
-				return;
-			}
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 
@@ -4311,7 +4371,7 @@ export class WorkerCore {
 		const interactiveAncestors = new Set<SerializedAXNode>();
 		const inMenu = new Set<number>();
 		const trees: FrameSnapshot[] = [{ frame: page.mainFrame(), snapshot }, ...frameSnapshots];
-		for (const tree of trees) {
+		await eachAsync(trees, async tree => {
 			if (options.compact) collectInteractiveObservationAncestors(tree.snapshot, interactiveAncestors);
 			await collectObservationEntries(this, tree.frame, tree.snapshot, entries, {
 				signal: options.signal,
@@ -4321,7 +4381,7 @@ export class WorkerCore {
 				interactiveAncestors,
 				inMenu,
 			});
-		}
+		});
 		await this.#addObservationPaths(entries, inMenu, options.signal);
 		const scroll = (await untilAborted(options.signal, () =>
 			page.evaluate(() => {
@@ -4366,19 +4426,19 @@ export class WorkerCore {
 		signal: AbortSignal | undefined,
 	): Promise<void> {
 		const counts = new Map<string, number>();
-		for (const entry of entries) {
-			if (!entry.name) continue;
+		each(entries, entry => {
+			if (!entry.name) return;
 			const key = `${entry.role}\n${entry.name}`;
 			counts.set(key, (counts.get(key) ?? 0) + 1);
-		}
+		});
 		let resolved = 0;
-		for (const entry of entries) {
-			if (resolved >= OBSERVE_PATH_LIMIT) break;
+		await firstAsync(entries, async entry => {
+			if (resolved >= OBSERVE_PATH_LIMIT) return BREAK;
 			const name = entry.name;
-			if (!name || ((counts.get(`${entry.role}\n${name}`) ?? 0) < 2 && !inMenu.has(entry.id))) continue;
+			if (!name || ((counts.get(`${entry.role}\n${name}`) ?? 0) < 2 && !inMenu.has(entry.id))) return;
 			const observed = this.#observedElements.get(entry.id);
 			const handle = observed ? await resolveObservedElement(observed, signal) : null;
-			if (!handle) continue;
+			if (!handle) return;
 			resolved++;
 			try {
 				const scan = await untilAborted(signal, () => handle.evaluate(pageMenuScan, 0, MENU_TAG_ATTRIBUTE));
@@ -4386,7 +4446,7 @@ export class WorkerCore {
 			} finally {
 				await disposeActionHandle(handle, signal);
 			}
-		}
+		});
 	}
 
 	async #captureScreenshot(
@@ -4403,10 +4463,10 @@ export class WorkerCore {
 		const annotationTargets: ScreenshotAnnotationTarget[] = [];
 		if (opts.annotate) {
 			const observation = await this.#collectObservation({ signal });
-			for (const entry of observation.elements) {
+			await eachAsync(observation.elements, async entry => {
 				const handle = await this.#resolveCachedHandle(entry.id);
 				const box = await untilAborted(signal, () => handle.boundingBox()).catch(() => null);
-				if (!box || box.width <= 0 || box.height <= 0) continue;
+				if (!box || box.width <= 0 || box.height <= 0) return;
 				annotationTargets.push({
 					id: entry.id,
 					role: entry.role,
@@ -4416,7 +4476,7 @@ export class WorkerCore {
 					width: box.width,
 					height: box.height,
 				});
-			}
+			});
 		}
 		const captureScale = opts.silent ? undefined : ((await this.#viewport(signal)).deviceScaleFactor ?? 1);
 		const cleanupAnnotations = opts.annotate
@@ -4755,7 +4815,9 @@ export class WorkerCore {
 		const handles = [...this.#elementCache.values()];
 		this.#elementCache.clear();
 		this.#elementCounter = 0;
-		for (const handle of handles) void handle.dispose().catch(() => undefined);
+		each(handles, handle => {
+			void handle.dispose().catch(() => undefined);
+		});
 	}
 
 	/** Best-effort `Page.stopLoading` so an abandoned navigation cannot stall later ops. */

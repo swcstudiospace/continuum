@@ -9,6 +9,7 @@ import { probeCdpResponse } from "../attach";
 import type { RelayKind } from "./kind";
 import { DISCARDED_TABS_PROTOCOL_VERSION, isOlderOmpVersion, RELAY_RESTART_PATH } from "./protocol";
 import { discoverWindowsRelay } from "./windows-discovery";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a relay that is up may go without its browser's hello. */
 const HELLO_WINDOW_MS = 10_000;
@@ -157,27 +158,34 @@ export async function waitForRelayExtension(
 	const reachableBy = Date.now() + (options?.restarted ? RESTART_WINDOW_MS : 0);
 	const windowsInstance = options?.windowsInstance;
 	let helloBy: number | null = null;
-	for (;;) {
-		throwIfAborted(signal);
-		const response = await probeVersion(cdpUrl, signal);
-		throwIfAborted(signal);
-		if (response === null) {
-			if (Date.now() >= reachableBy) return "unreachable";
-		} else {
-			const parsed = response.body;
-			if (windowsInstance !== undefined && reportedRelayInstance(parsed) !== windowsInstance) return "unreachable";
-			if (response.status >= 200 && response.status < 300)
-				return readyOutcome(parsed, windowsInstance !== undefined);
-			if (response.status !== 503) return "unreachable";
-			helloBy ??= Date.now() + HELLO_WINDOW_MS;
-			if (Date.now() >= helloBy) {
-				// A relay from another version reads as outdated: no browser is behind it to blame instead.
-				return windowsInstance === undefined && parsed !== null && relayVersionOf(parsed) !== VERSION
-					? "outdated-relay"
-					: "no-extension";
-			}
-		}
-		await Bun.sleep(POLL_INTERVAL_MS);
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<RelayWaitOutcome> | undefined> => {
+				throwIfAborted(signal);
+				const response = await probeVersion(cdpUrl, signal);
+				throwIfAborted(signal);
+				if (response === null) {
+					if (Date.now() >= reachableBy) return returning("unreachable");
+				} else {
+					const parsed = response.body;
+					if (windowsInstance !== undefined && reportedRelayInstance(parsed) !== windowsInstance)
+						return returning("unreachable");
+					if (response.status >= 200 && response.status < 300)
+						return returning(readyOutcome(parsed, windowsInstance !== undefined));
+					if (response.status !== 503) return returning("unreachable");
+					helloBy ??= Date.now() + HELLO_WINDOW_MS;
+					if (Date.now() >= helloBy) {
+						// A relay from another version reads as outdated: no browser is behind it to blame instead.
+						return returning(
+							windowsInstance === undefined && parsed !== null && relayVersionOf(parsed) !== VERSION
+								? "outdated-relay"
+								: "no-extension",
+						);
+					}
+				}
+				await Bun.sleep(POLL_INTERVAL_MS);
+			})
+		).value;
 	}
 }
 
@@ -198,11 +206,15 @@ export async function requestRelayRestart(
 		return false;
 	}
 	const deadline = Date.now() + RESTART_WINDOW_MS;
-	while (Date.now() < deadline) {
-		await Bun.sleep(POLL_INTERVAL_MS);
-		throwIfAborted(signal);
-		// Gone, or already replaced by another browser's host: either way the old server stopped.
-		if ((await relayInstanceAt(cdpUrl, signal)) !== before) return true;
+	{
+		const walked = await unfoldAsync(async (): Promise<Returned<boolean> | Break | undefined> => {
+			if (!(Date.now() < deadline)) return BREAK;
+			await Bun.sleep(POLL_INTERVAL_MS);
+			throwIfAborted(signal);
+			// Gone, or already replaced by another browser's host: either way the old server stopped.
+			if ((await relayInstanceAt(cdpUrl, signal)) !== before) return returning(true);
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 	return false;
 }

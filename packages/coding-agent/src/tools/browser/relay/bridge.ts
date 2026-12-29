@@ -62,6 +62,17 @@ import {
 	OVERLAY_PROTOCOL_VERSION,
 	TAB_WIDE_SWITCHES,
 } from "./protocol";
+import {
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+	drain,
+	type Returned,
+	type Break,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Transport-agnostic websocket surface the bridge writes to. */
 export interface RelaySocket {
@@ -136,16 +147,19 @@ class CdpConnection {
 
 	sessionsForTab(tabKey: string, kind?: "tab" | "page"): string[] {
 		const out: string[] = [];
-		for (const [sessionId, ref] of this.sessions) {
+		each(this.sessions, ([sessionId, ref]) => {
 			if (ref.tabKey === tabKey && (!kind || ref.kind === kind)) out.push(sessionId);
-		}
+		});
 		return out;
 	}
 
 	/** This tab's first page session that armed auto-attach; one per connection so no child is announced twice. */
 	childTargetSessionForTab(tabKey: string): string | undefined {
-		for (const [sessionId, ref] of this.sessions) {
-			if (ref.tabKey === tabKey && ref.kind === "page" && ref.autoAttach) return sessionId;
+		{
+			const walked = first(this.sessions, ([sessionId, ref]): Returned<string | undefined> | undefined => {
+				if (ref.tabKey === tabKey && ref.kind === "page" && ref.autoAttach) return returning(sessionId);
+			});
+			if (walked) return walked.value;
 		}
 		return undefined;
 	}
@@ -665,8 +679,11 @@ export class RelayBridge {
 
 	/** True once an extension has completed its hello handshake, and the relay is not rewriting its files. */
 	get ready(): boolean {
-		for (const inst of this.#instances.values()) {
-			if (inst.socket && inst.info && !inst.updating) return true;
+		{
+			const walked1 = first(this.#instances.values(), (inst): Returned<boolean> | undefined => {
+				if (inst.socket && inst.info && !inst.updating) return returning(true);
+			});
+			if (walked1) return walked1.value;
 		}
 		return false;
 	}
@@ -677,8 +694,11 @@ export class RelayBridge {
 			const inst = this.#instances.get(this.#lastHelloInstance);
 			if (inst?.socket) return inst;
 		}
-		for (const inst of this.#instances.values()) {
-			if (inst.socket) return inst;
+		{
+			const walked2 = first(this.#instances.values(), (inst): Returned<ExtInstance | undefined> | undefined => {
+				if (inst.socket) return returning(inst);
+			});
+			if (walked2) return walked2.value;
 		}
 		return undefined;
 	}
@@ -721,10 +741,13 @@ export class RelayBridge {
 	 */
 	#instanceForNewTab(affine: ExtInstance | undefined): ExtInstance | undefined {
 		if (affine?.socket) return affine;
-		for (const tab of this.#tabs.values()) {
-			if (!tab.active || tab.discarded || !this.#eligible(tab)) continue;
-			const inst = this.#instances.get(tab.instanceId);
-			if (inst?.socket) return inst;
+		{
+			const walked3 = first(this.#tabs.values(), (tab): Returned<ExtInstance | undefined> | undefined => {
+				if (!tab.active || tab.discarded || !this.#eligible(tab)) return;
+				const inst = this.#instances.get(tab.instanceId);
+				if (inst?.socket) return returning(inst);
+			});
+			if (walked3) return walked3.value;
 		}
 		return this.#lastHello();
 	}
@@ -741,10 +764,10 @@ export class RelayBridge {
 		// The oldest connected extension's installing omp, so a current browser cannot hide a stale one.
 		// A stamp of unknown age yields to any other, so it cannot hide one either.
 		let oldestExtensionOmp: string | undefined;
-		for (const instance of this.#instances.values()) {
-			if (!instance.socket || instance.info?.discardedTabsProtocol !== DISCARDED_TABS_PROTOCOL_VERSION) continue;
+		each(this.#instances.values(), instance => {
+			if (!instance.socket || instance.info?.discardedTabsProtocol !== DISCARDED_TABS_PROTOCOL_VERSION) return;
 			// Its files are being rewritten; it says which version it runs once it is back.
-			if (instance.updating) continue;
+			if (instance.updating) return;
 			hasCompatibleExtension = true;
 			const ompVersion = instance.info.ompVersion ?? "";
 			if (
@@ -754,7 +777,7 @@ export class RelayBridge {
 			) {
 				oldestExtensionOmp = ompVersion;
 			}
-		}
+		});
 		const ua = info?.userAgent ?? "";
 		return {
 			Browser: info?.browserVersion ?? "Chrome/unknown",
@@ -774,8 +797,8 @@ export class RelayBridge {
 	/** Payload for `GET /json/list` (debugging aid; per-target endpoints are not served). */
 	listTargets(): Array<Record<string, string>> {
 		const out: Array<Record<string, string>> = [];
-		for (const tab of this.#tabs.values()) {
-			if (!this.#eligible(tab)) continue;
+		each(this.#tabs.values(), tab => {
+			if (!this.#eligible(tab)) return;
 			out.push({
 				id: pageTargetIdFromKey(tab.tabKey),
 				type: "page",
@@ -784,7 +807,7 @@ export class RelayBridge {
 				active: String(tab.active),
 				discarded: String(tab.discarded),
 			});
-		}
+		});
 		return out;
 	}
 
@@ -792,12 +815,12 @@ export class RelayBridge {
 
 	#rejectPendingExtensionRpcs(instanceId: string, error: Error): void {
 		const prefix = `${instanceId}:`;
-		for (const [key, pending] of this.#pendingRpc) {
-			if (!key.startsWith(prefix)) continue;
+		each(this.#pendingRpc, ([key, pending]) => {
+			if (!key.startsWith(prefix)) return;
 			clearTimeout(pending.timer);
 			pending.reject(error);
 			this.#pendingRpc.delete(key);
-		}
+		});
 	}
 
 	/**
@@ -823,8 +846,8 @@ export class RelayBridge {
 		this.#rejectPendingExtensionRpcs(instanceId, new Error("relay extension disconnected"));
 		// Keep the instance's tabs listed (the browser may reconnect), but drop
 		// debugger state: the attachment died with the service worker.
-		for (const tab of this.#tabs.values()) {
-			if (tab.instanceId !== instanceId) continue;
+		each(this.#tabs.values(), tab => {
+			if (tab.instanceId !== instanceId) return;
 			tab.attached = false;
 			tab.attaching = null;
 			this.#resetRuntime(tab);
@@ -836,7 +859,7 @@ export class RelayBridge {
 			// The screencasts ended with the attachment; the overlay is mounted again at the next hello.
 			tab.overlayMounted = false;
 			tab.screencasts.clear();
-		}
+		});
 		this.#groupQueue = this.#groupQueue.filter(tab => tab.instanceId !== instanceId);
 	}
 
@@ -977,9 +1000,9 @@ export class RelayBridge {
 			// socket. Debugger-derived state dies with the old attachment, so
 			// reset runtime state exactly like the old single-slot replace did;
 			// the hello's attachedTabIds reconciliation runs right after.
-			for (const tab of this.#tabs.values()) {
+			each(this.#tabs.values(), tab => {
 				if (tab.instanceId === instanceId) this.#resetRuntime(tab);
-			}
+			});
 			this.#rejectPendingExtensionRpcs(instanceId, new ExtensionReplacedError());
 			this.#socketInstance.delete(inst.socket);
 			inst.socket.close();
@@ -987,12 +1010,12 @@ export class RelayBridge {
 		if (inst.code !== code) {
 			// The browser restarted, and Chrome reuses tab ids: retire the previous run's targets, and the closes
 			// queued for them, so an old target id cannot name a tab the user opened since.
-			for (const [key, tab] of this.#tabs) {
+			each(this.#tabs, ([key, tab]) => {
 				if (tab.instanceId === instanceId) this.#onTabRemoved(key);
-			}
-			for (const key of this.#closeOnHello.keys()) {
+			});
+			each(this.#closeOnHello.keys(), key => {
 				if (key.startsWith(`${inst.code}:`)) this.#closeOnHello.delete(key);
-			}
+			});
 			inst.code = code;
 		}
 		inst.socket = socket;
@@ -1021,25 +1044,27 @@ export class RelayBridge {
 		const seen = new Set<number>();
 		const attachedNow = new Set(msg.attachedTabIds);
 		const known = new Set<string>();
-		for (const tab of this.#tabs.values()) if (tab.instanceId === instanceId) known.add(tab.tabKey);
-		for (const snap of msg.tabs) {
+		each(this.#tabs.values(), tab => {
+			if (tab.instanceId === instanceId) known.add(tab.tabKey);
+		});
+		each(msg.tabs, snap => {
 			seen.add(snap.tabId);
 			this.#onTabUpsert(snap, instanceId, { silent: true });
-		}
-		for (const [key, tab] of this.#tabs) {
-			if (tab.instanceId !== instanceId || seen.has(tab.tabId)) continue;
+		});
+		each(this.#tabs, ([key, tab]) => {
+			if (tab.instanceId !== instanceId || seen.has(tab.tabId)) return;
 			this.#onTabRemoved(key);
-		}
+		});
 		// Close the tabs whose close failed while this browser was offline, unless the user closed them meanwhile or
 		// the id now names another page.
-		for (const [key, url] of this.#closeOnHello) {
-			if (!key.startsWith(`${inst.code}:`)) continue;
+		each(this.#closeOnHello, ([key, url]) => {
+			if (!key.startsWith(`${inst.code}:`)) return;
 			this.#closeOnHello.delete(key);
 			const closed = this.#tabs.get(key);
 			if (closed?.url === url) void this.#closeTab(key, closed.tabId, inst).catch(() => undefined);
-		}
-		for (const tab of this.#tabs.values()) {
-			if (tab.instanceId !== instanceId) continue;
+		});
+		each(this.#tabs.values(), tab => {
+			if (tab.instanceId !== instanceId) return;
 			const wasAttached = tab.attached;
 			tab.attached = attachedNow.has(tab.tabId);
 			tab.attaching = null;
@@ -1052,17 +1077,21 @@ export class RelayBridge {
 				// Retire held sessions now; revival will reannounce and attach the tab.
 				this.#retractTab(tab);
 				this.#detachIfUnheld(tab.tabKey);
-				continue;
+				return;
 			}
 			// An attachment that outlived the extension's socket kept its switches, including any a release could not
 			// turn off while the socket was down, and one this bridge first hears of (the relay restarted under a live
 			// extension) may hold any switch a vanished client left on: bring those to what live sessions want now.
-			if (!known.has(tab.tabKey)) for (const method of TAB_WIDE_SWITCHES) tab.unsettledSwitches.add(method);
+			if (!known.has(tab.tabKey))
+				each(TAB_WIDE_SWITCHES, method => {
+					tab.unsettledSwitches.add(method);
+				});
 			const unsettled = [...tab.unsettledSwitches];
 			tab.unsettledSwitches.clear();
 			if (tab.attached) {
-				for (const method of unsettled)
+				each(unsettled, method => {
 					this.#sendSwitch(tab.tabKey, method, this.#switchWanted(tab.tabKey, method));
+				});
 			}
 			// A service-worker restart can drop attachments while downstream
 			// connections still hold sessions: restore them best-effort.
@@ -1071,9 +1100,9 @@ export class RelayBridge {
 					if (!ok) this.#onTabDetached(tab.tabKey, "reattach_failed", false);
 					// The lost attachment took its switches with it.
 					else {
-						for (const method of TAB_WIDE_SWITCHES) {
+						each(TAB_WIDE_SWITCHES, method => {
 							if (this.#switchWanted(tab.tabKey, method)) this.#sendSwitch(tab.tabKey, method, true);
-						}
+						});
 					}
 				});
 			}
@@ -1081,7 +1110,7 @@ export class RelayBridge {
 			// extension connected, is announced now: no later change has to happen for Puppeteer to see it.
 			if (!tab.announced && this.#eligible(tab)) this.#announceTab(tab);
 			if (this.#claimed(tab.tabKey)) this.#mountOverlay(tab);
-		}
+		});
 		this.#syncGrouping();
 		this.#log("extension connected", {
 			instanceId,
@@ -1118,17 +1147,29 @@ export class RelayBridge {
 		if (!inst.socket) return "disconnected";
 		if (inst.busy) return "extension busy";
 		if (this.#conns.size > 0) return "CDP clients connected";
-		for (const tab of this.#tabs.values()) {
-			if (tab.instanceId === inst.instanceId && (tab.attached || tab.attaching || tab.detaching)) {
-				return "tabs attached";
-			}
+		{
+			const walked4 = first(this.#tabs.values(), (tab): Returned<string | null> | undefined => {
+				if (tab.instanceId === inst.instanceId && (tab.attached || tab.attaching || tab.detaching)) {
+					return returning("tabs attached");
+				}
+			});
+			if (walked4) return walked4.value;
 		}
 		// A call past its timeout whose late result still closes what it made (a tab created after omp gave up) counts.
-		for (const key of [...this.#pendingRpc.keys(), ...this.#lateRpc.keys()]) {
-			if (key.startsWith(`${inst.instanceId}:`)) return "extension calls pending";
+		{
+			const walked5 = first(
+				[...this.#pendingRpc.keys(), ...this.#lateRpc.keys()],
+				(key): Returned<string | null> | undefined => {
+					if (key.startsWith(`${inst.instanceId}:`)) return returning("extension calls pending");
+				},
+			);
+			if (walked5) return walked5.value;
 		}
-		for (const key of this.#closeOnHello.keys()) {
-			if (key.startsWith(`${inst.code}:`)) return "tab closes queued";
+		{
+			const walked6 = first(this.#closeOnHello.keys(), (key): Returned<string | null> | undefined => {
+				if (key.startsWith(`${inst.code}:`)) return returning("tab closes queued");
+			});
+			if (walked6) return walked6.value;
 		}
 		return null;
 	}
@@ -1138,7 +1179,9 @@ export class RelayBridge {
 	 * folders: each reloads into its folder's files once idle.
 	 */
 	recheckExtensions(): void {
-		for (const inst of this.#instances.values()) this.#maybeUpdateExtension(inst);
+		each(this.#instances.values(), inst => {
+			this.#maybeUpdateExtension(inst);
+		});
 	}
 
 	/**
@@ -1248,18 +1291,21 @@ export class RelayBridge {
 	 * another detach): update the extensions that were kept busy. An attach left running after its tab was discarded
 	 * is not awaited twice; its own RPC retries the update when it settles.
 	 */
-	async #updateIdleExtensions(): Promise<void> {
-		const awaited = new Set<Promise<unknown>>();
-		for (;;) {
-			const busy = Array.from(this.#tabs.values(), tab => tab.attaching ?? tab.detaching).filter(
-				(p): p is Promise<boolean> | Promise<void> => p !== null && !awaited.has(p),
-			);
-			if (busy.length === 0) break;
-			for (const p of busy) awaited.add(p);
+	async #updateIdleExtensions(awaited = new Set<Promise<unknown>>()): Promise<void> {
+		const busy = Array.from(this.#tabs.values(), tab => tab.attaching ?? tab.detaching).filter(
+			(p): p is Promise<boolean> | Promise<void> => p !== null && !awaited.has(p),
+		);
+		if (busy.length > 0) {
+			each(busy, p => {
+				awaited.add(p);
+			});
 			await Promise.all(busy);
+			return this.#updateIdleExtensions(awaited);
 		}
 		if (this.#conns.size > 0) return;
-		for (const inst of this.#instances.values()) this.#maybeUpdateExtension(inst);
+		each(this.#instances.values(), inst => {
+			this.#maybeUpdateExtension(inst);
+		});
 	}
 
 	// ---- downstream (puppeteer) lifecycle -------------------------------------
@@ -1292,33 +1338,41 @@ export class RelayBridge {
 		this.#conns.delete(connId);
 		this.#downloadOwners.release(connId);
 		const letGoAt = Date.now();
-		for (const tabKey of new Set([...conn.claims, ...[...conn.sessions.values()].map(ref => ref.tabKey)])) {
+		each(new Set([...conn.claims, ...[...conn.sessions.values()].map(ref => ref.tabKey)]), tabKey => {
 			if (this.#tabDrivers(tabKey).length === 0) this.#tabsLetGo.set(tabKey, letGoAt);
-		}
+		});
 		const touched = new Set<string>();
-		for (const ref of conn.sessions.values()) touched.add(ref.tabKey);
+		each(conn.sessions.values(), ref => {
+			touched.add(ref.tabKey);
+		});
 		const departed = [...conn.sessions.values()];
 		conn.sessions.clear();
 		const armedTabs = new Set<string>();
-		for (const ref of departed) {
+		each(departed, ref => {
 			this.#releaseSwitches(ref);
 			if (ref.autoAttach) armedTabs.add(ref.tabKey);
-		}
-		for (const tabKey of armedTabs) this.#releaseAutoAttach(tabKey);
+		});
+		each(armedTabs, tabKey => {
+			this.#releaseAutoAttach(tabKey);
+		});
 		// Tabs this client claimed leave the omp group unless another claimant
 		// remains — session holders don't count: the long-lived registry
 		// connection holds sessions on every tab without driving any of them.
-		for (const tabId of conn.claims) {
+		each(conn.claims, tabId => {
 			const tab = this.#tabs.get(tabId);
 			if (tab) this.#syncTabGrouping(tab);
 			// The last claim on the tab went: nobody drives it, so nothing draws on it.
 			if (tab && !this.#claimed(tab.tabKey)) this.#unmountOverlay(tab);
 			else if (tab?.overlayMounted) this.#cancelOverlayInput(tab, conn.cursorDriver);
-		}
+		});
 		conn.claims.clear();
-		for (const tab of this.#tabs.values()) this.#endScreencasts(tab, key => key.startsWith(`${conn.id} `));
+		each(this.#tabs.values(), tab => {
+			this.#endScreencasts(tab, key => key.startsWith(`${conn.id} `));
+		});
 		// Drop the debugger (and its infobar) from tabs nobody drives anymore.
-		for (const tabKey of touched) this.#detachIfUnheld(tabKey);
+		each(touched, tabKey => {
+			this.#detachIfUnheld(tabKey);
+		});
 		this.#log("cdp client closed", { conn: connId });
 		if (this.#conns.size === 0) void this.#updateIdleExtensions();
 	}
@@ -1538,8 +1592,8 @@ export class RelayBridge {
 	}
 
 	#replayRuntimeContexts(conn: CdpConnection, sessionId: string, ref: SessionRef, tab: TabState): void {
-		for (const [contextId, params] of tab.runtimeContexts) {
-			if (ref.runtimeContexts.has(contextId)) continue;
+		each(tab.runtimeContexts, ([contextId, params]) => {
+			if (ref.runtimeContexts.has(contextId)) return;
 			ref.runtimeContexts.add(contextId);
 			conn.socket.send(
 				JSON.stringify({
@@ -1548,7 +1602,7 @@ export class RelayBridge {
 					params,
 				}),
 			);
-		}
+		});
 	}
 
 	/**
@@ -1559,8 +1613,8 @@ export class RelayBridge {
 	#announceChildren(conn: CdpConnection, tabKey: string, parent: string | undefined, sessionId: string): void {
 		const tab = this.#tabs.get(tabKey);
 		if (!tab) return;
-		for (const [child, known] of tab.realSessions) {
-			if (known.parent !== parent || conn.childParents.has(child)) continue;
+		each(tab.realSessions, ([child, known]) => {
+			if (known.parent !== parent || conn.childParents.has(child)) return;
 			conn.childParents.set(child, sessionId);
 			conn.socket.send(
 				JSON.stringify({
@@ -1569,7 +1623,7 @@ export class RelayBridge {
 					params: known.event,
 				}),
 			);
-		}
+		});
 	}
 
 	/**
@@ -1824,11 +1878,11 @@ export class RelayBridge {
 	/** Forget the screencasts on `tab` whose `<conn id> <session id>` key `ended` matches, showing the overlay after the last. */
 	#endScreencasts(tab: TabState, ended: (key: string) => boolean): void {
 		let any = false;
-		for (const key of tab.screencasts) {
-			if (!ended(key)) continue;
+		each(tab.screencasts, key => {
+			if (!ended(key)) return;
 			tab.screencasts.delete(key);
 			any = true;
-		}
+		});
 		if (any) this.#showOverlayIfUncaptured(tab);
 	}
 
@@ -1862,8 +1916,11 @@ export class RelayBridge {
 
 	/** True while any downstream connection claims the tab as its drive target. */
 	#claimed(tabKey: string): boolean {
-		for (const conn of this.#conns.values()) {
-			if (conn.claims.has(tabKey)) return true;
+		{
+			const walked7 = first(this.#conns.values(), (conn): Returned<boolean> | undefined => {
+				if (conn.claims.has(tabKey)) return returning(true);
+			});
+			if (walked7) return walked7.value;
 		}
 		return false;
 	}
@@ -1925,16 +1982,16 @@ export class RelayBridge {
 				return;
 			case "Target.getTargets": {
 				const targetInfos: TargetInfo[] = [];
-				for (const tab of this.#tabs.values()) {
+				each(this.#tabs.values(), tab => {
 					if (this.#eligible(tab)) targetInfos.push(this.#pageInfo(tab, tab.attached));
-				}
+				});
 				this.#reply(conn, msg, { targetInfos });
 				return;
 			}
 			case "Target.setDiscoverTargets": {
 				conn.discover = true;
-				for (const tab of this.#tabs.values()) {
-					if (!this.#eligible(tab)) continue;
+				each(this.#tabs.values(), tab => {
+					if (!this.#eligible(tab)) return;
 					tab.announced = true;
 					this.#emit(conn, "Target.targetCreated", {
 						targetInfo: this.#tabInfo(tab, tab.attached),
@@ -1942,7 +1999,7 @@ export class RelayBridge {
 					this.#emit(conn, "Target.targetCreated", {
 						targetInfo: this.#pageInfo(tab, tab.attached),
 					});
-				}
+				});
 				this.#reply(conn, msg, {});
 				return;
 			}
@@ -1952,21 +2009,21 @@ export class RelayBridge {
 				// announced by Target.setDiscoverTargets so Puppeteer can connect().
 				const tabs = [...this.#tabs.values()].filter(tab => this.#eligible(tab) && !tab.discarded);
 				await Promise.all(tabs.map(tab => this.#ensureAttached(tab, { retryAfterDiscard: true })));
-				for (const tab of tabs) {
+				each(tabs, tab => {
 					if (!tab.attached || tab.discarded || !this.#eligible(tab)) {
 						// Failed or newly discarded tabs must not hold up connect().
 						this.#retractTab(tab);
 						this.#detachIfUnheld(tab.tabKey);
-						continue;
+						return;
 					}
 					this.#emitTabAttached(conn, tab);
-				}
-				for (const tab of this.#tabs.values()) {
+				});
+				each(this.#tabs.values(), tab => {
 					if (tab.announced && tab.discarded && this.#eligible(tab)) {
 						this.#retractTab(tab);
 						this.#detachIfUnheld(tab.tabKey);
 					}
-				}
+				});
 				this.#reply(conn, msg, {});
 				return;
 			}
@@ -2240,8 +2297,8 @@ export class RelayBridge {
 				method,
 				params,
 			});
-			for (const conn of this.#conns.values()) {
-				if (!conn.childParents.has(sourceSessionId)) continue;
+			each(this.#conns.values(), conn => {
+				if (!conn.childParents.has(sourceSessionId)) return;
 				conn.socket.send(payload);
 				if (nested && method === "Target.attachedToTarget" && !conn.childParents.has(nested))
 					conn.childParents.set(nested, sourceSessionId);
@@ -2249,7 +2306,7 @@ export class RelayBridge {
 					conn.childParents.delete(nested);
 					conn.explicitChildren.delete(nested);
 				}
-			}
+			});
 			return;
 		}
 		if (method.startsWith("Runtime.")) {
@@ -2269,21 +2326,21 @@ export class RelayBridge {
 			if (destroyedContextId !== undefined) tab.runtimeContexts.delete(destroyedContextId);
 			if (method === "Runtime.executionContextsCleared") tab.runtimeContexts.clear();
 
-			for (const conn of this.#conns.values()) {
-				for (const [pageSession, ref] of conn.sessions) {
-					if (ref.kind !== "page" || ref.tabKey !== tabKey) continue;
+			each(this.#conns.values(), conn => {
+				each(conn.sessions, ([pageSession, ref]) => {
+					if (ref.kind !== "page" || ref.tabKey !== tabKey) return;
 					if (destroyedContextId !== undefined) ref.runtimeContexts.delete(destroyedContextId);
 					if (method === "Runtime.executionContextsCleared") ref.runtimeContexts.clear();
 					// `default` sessions never enabled Runtime but still get the
 					// legacy fan-out; only an explicit `Runtime.disable` silences one.
-					if (ref.runtimeState === "disabled") continue;
+					if (ref.runtimeState === "disabled") return;
 					if (createdContextId !== undefined) {
-						if (ref.runtimeContexts.has(createdContextId)) continue;
+						if (ref.runtimeContexts.has(createdContextId)) return;
 						ref.runtimeContexts.add(createdContextId);
 					}
 					conn.socket.send(JSON.stringify({ sessionId: pageSession, method, params }));
-				}
-			}
+				});
+			});
 			return;
 		}
 		// Other root-session events fan out once per minted page session. A real
@@ -2292,7 +2349,7 @@ export class RelayBridge {
 		if (method === "Target.attachedToTarget" || method === "Target.detachedFromTarget") {
 			const child = params?.sessionId;
 			if (typeof child !== "string") return;
-			for (const conn of this.#conns.values()) {
+			each(this.#conns.values(), conn => {
 				let parent: string | undefined;
 				if (method === "Target.attachedToTarget") {
 					parent = conn.childTargetSessionForTab(tabKey);
@@ -2303,14 +2360,14 @@ export class RelayBridge {
 					conn.explicitChildren.delete(child);
 				}
 				if (parent) conn.socket.send(JSON.stringify({ sessionId: parent, method, params }));
-			}
+			});
 			return;
 		}
-		for (const conn of this.#conns.values()) {
-			for (const pageSession of conn.sessionsForTab(tabKey, "page")) {
+		each(this.#conns.values(), conn => {
+			each(conn.sessionsForTab(tabKey, "page"), pageSession => {
 				conn.socket.send(JSON.stringify({ sessionId: pageSession, method, params }));
-			}
-		}
+			});
+		});
 	}
 
 	/**
@@ -2322,8 +2379,8 @@ export class RelayBridge {
 		if (!tab || !Array.isArray(frames)) return;
 		// The report comes off a socket and its title is another extension's text: keep well-formed, single-line
 		// entries, once each, and only the latest few while no worker takes them.
-		for (const frame of frames) {
-			if (!isHiddenFrame(frame)) continue;
+		each(frames, frame => {
+			if (!isHiddenFrame(frame)) return;
 			const clean = {
 				extensionId: singleLine(frame.extensionId, HIDDEN_FRAME_FIELD_MAX),
 				path: singleLine(frame.path, HIDDEN_FRAME_FIELD_MAX),
@@ -2334,15 +2391,15 @@ export class RelayBridge {
 			);
 			if (held !== -1) tab.hiddenFrames.splice(held, 1);
 			tab.hiddenFrames.push(clean);
-		}
+		});
 		if (tab.hiddenFrames.length > MAX_HIDDEN_FRAMES)
 			tab.hiddenFrames.splice(0, tab.hiddenFrames.length - MAX_HIDDEN_FRAMES);
-		for (const conn of this.#conns.values()) {
-			if (!conn.claims.has(tabKey)) continue;
-			for (const pageSession of conn.sessionsForTab(tabKey, "page")) {
+		each(this.#conns.values(), conn => {
+			if (!conn.claims.has(tabKey)) return;
+			each(conn.sessionsForTab(tabKey, "page"), pageSession => {
 				this.#emit(conn, "OMP.foreignFramesHidden", {}, pageSession);
-			}
-		}
+			});
+		});
 	}
 
 	#onTabDetached(tabKey: string, reason: string, relayInitiated: boolean, url?: string): void {
@@ -2375,16 +2432,18 @@ export class RelayBridge {
 		// ended the attachment, not the page, and can re-adopt it instead of waiting on a dead session. A tab
 		// the relay is closing detaches on its way out (Chrome may report that before the removal): not re-adoptable.
 		if (!tab.closing) {
-			for (const conn of this.#conns.values()) {
-				for (const pageSession of conn.sessionsForTab(tabKey, "page")) {
+			each(this.#conns.values(), conn => {
+				each(conn.sessionsForTab(tabKey, "page"), pageSession => {
 					// Where the tab went, which says what made Chrome detach (its PDF viewer, another extension's page).
 					this.#emit(conn, "OMP.debuggerDetached", { reason, url: url || tab.url }, pageSession);
-				}
-			}
+				});
+			});
 		}
 		// The workers Chrome detached stop expecting the tab's downloads: a download that ends while they wind down
 		// waits for the worker that re-adopts the tab, whose arming takes it (#deliverDownload).
-		for (const conn of this.#conns.values()) this.#downloadOwners.arm(tabKey, conn.id, false, []);
+		each(this.#conns.values(), conn => {
+			this.#downloadOwners.arm(tabKey, conn.id, false, []);
+		});
 		// Failures of commands that were in flight are released behind the event (#forwardToTab).
 		tab.chromeDetach.resolve();
 		tab.chromeDetach = Promise.withResolvers<void>();
@@ -2402,7 +2461,9 @@ export class RelayBridge {
 		tab.overlayMounted = false;
 		this.#retractTab(tab);
 		this.#tabs.delete(tabKey);
-		for (const conn of this.#conns.values()) conn.claims.delete(tabKey);
+		each(this.#conns.values(), conn => {
+			conn.claims.delete(tabKey);
+		});
 	}
 
 	#onTabUpsert(snap: TabSnapshot, instanceId: string, opts: { silent?: boolean } = {}): void {
@@ -2451,10 +2512,10 @@ export class RelayBridge {
 			}
 		}
 		if (becameActive) {
-			for (const other of this.#tabs.values()) {
+			each(this.#tabs.values(), other => {
 				if (other !== tab && other.instanceId === instanceId && other.windowId === snap.windowId)
 					other.active = false;
-			}
+			});
 		}
 		if (opts.silent) return;
 		const eligible = this.#eligible(tab);
@@ -2470,41 +2531,41 @@ export class RelayBridge {
 			return;
 		}
 		if (eligible && tab.announced) {
-			for (const conn of this.#conns.values()) {
-				if (!conn.discover) continue;
+			each(this.#conns.values(), conn => {
+				if (!conn.discover) return;
 				this.#emit(conn, "Target.targetInfoChanged", {
 					targetInfo: this.#tabInfo(tab, tab.attached),
 				});
 				this.#emit(conn, "Target.targetInfoChanged", {
 					targetInfo: this.#pageInfo(tab, tab.attached),
 				});
-			}
+			});
 		}
 	}
 
 	/** Announce an unannounced tab to discovering connections and attach it for auto-attaching ones. */
 	#announceTab(tab: TabState): void {
 		tab.announced = true;
-		for (const conn of this.#conns.values()) {
-			if (!conn.discover) continue;
+		each(this.#conns.values(), conn => {
+			if (!conn.discover) return;
 			this.#emit(conn, "Target.targetCreated", {
 				targetInfo: this.#tabInfo(tab, tab.attached),
 			});
 			this.#emit(conn, "Target.targetCreated", {
 				targetInfo: this.#pageInfo(tab, tab.attached),
 			});
-		}
+		});
 		this.#attachForAutoAttach(tab);
 	}
 
 	#attachForAutoAttach(tab: TabState): void {
 		let hasAutoAttach = false;
-		for (const conn of this.#conns.values()) {
+		first(this.#conns.values(), conn => {
 			if (conn.autoAttach) {
 				hasAutoAttach = true;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		if (!hasAutoAttach) return;
 		void this.#ensureAttached(tab, { retryAfterDiscard: true }).then(ok => {
 			if (!ok) {
@@ -2519,9 +2580,9 @@ export class RelayBridge {
 				this.#detachIfUnheld(tab.tabKey);
 				return;
 			}
-			for (const conn of this.#conns.values()) {
+			each(this.#conns.values(), conn => {
 				if (conn.autoAttach) this.#emitTabAttached(conn, tab);
-			}
+			});
 		});
 	}
 
@@ -2561,10 +2622,10 @@ export class RelayBridge {
 	 */
 	#requestGroup(tabs: TabState[]): void {
 		if (!this.#group) return;
-		for (const tab of tabs) {
+		each(tabs, tab => {
 			tab.grouping = true;
 			this.#groupQueue.push(tab);
-		}
+		});
 		if (!this.#groupDraining) void this.#drainGroupQueue();
 	}
 
@@ -2572,22 +2633,26 @@ export class RelayBridge {
 		const group = this.#group;
 		if (!group) return;
 		this.#groupDraining = true;
-		try {
-			while (this.#groupQueue.length > 0) {
+		// `drain` releases the flag in the same turn it finds the queue empty, so no queued tab is stranded.
+		await drain(
+			() => this.#groupQueue.length > 0,
+			async () => {
 				const batch = this.#groupQueue.splice(0);
 				// Group RPCs address tabs by chrome tabId within one browser
 				// instance, so a mixed batch is split per instance.
 				const byInstance = new Map<string, TabState[]>();
-				for (const tab of batch) {
+				each(batch, tab => {
 					const tabs = byInstance.get(tab.instanceId);
 					if (tabs) tabs.push(tab);
 					else byInstance.set(tab.instanceId, [tab]);
-				}
-				for (const [instanceId, tabs] of byInstance) {
+				});
+				await eachAsync(byInstance, async ([instanceId, tabs]) => {
 					const inst = this.#instances.get(instanceId);
 					if (!inst?.socket) {
-						for (const tab of tabs) tab.grouping = false;
-						continue;
+						each(tabs, tab => {
+							tab.grouping = false;
+						});
+						return;
 					}
 					const tabIds = tabs.map(tab => tab.tabId);
 					try {
@@ -2601,29 +2666,30 @@ export class RelayBridge {
 							typeof result.grouped === "object"
 								? (result.grouped as Record<string, unknown>)
 								: {};
-						for (const tab of tabs) {
+						each(tabs, tab => {
 							const groupId = grouped[String(tab.tabId)];
-							if (typeof groupId !== "number") continue;
+							if (typeof groupId !== "number") return;
 							tab.grouped = true;
 							tab.ompGroupId = groupId;
-						}
+						});
 						this.#log("grouped tabs", { instanceId, tabIds, grouped });
 					} catch (err) {
 						this.#log("tab grouping failed", {
 							error: err instanceof Error ? err.message : String(err),
 						});
 					} finally {
-						for (const tab of tabs) {
+						each(tabs, tab => {
 							tab.grouping = false;
 							// The claim may have gone while the RPC was in flight (its client closed): undo the grouping.
 							if (tab.grouped && !this.#groupWorthy(tab)) this.#syncTabGrouping(tab);
-						}
+						});
 					}
-				}
-			}
-		} finally {
-			this.#groupDraining = false;
-		}
+				});
+			},
+			() => {
+				this.#groupDraining = false;
+			},
+		);
 	}
 
 	/** Tear a tab out of every downstream connection (closed, detached, or now ineligible). */
@@ -2631,9 +2697,9 @@ export class RelayBridge {
 		this.#forgetChildren(tab);
 		// Every session on the tab ends here, and with them their screencasts.
 		this.#endScreencasts(tab, () => true);
-		for (const conn of this.#conns.values()) {
+		each(this.#conns.values(), conn => {
 			const tabSessions = conn.sessionsForTab(tab.tabKey, "tab");
-			for (const pageSession of conn.sessionsForTab(tab.tabKey, "page")) {
+			each(conn.sessionsForTab(tab.tabKey, "page"), pageSession => {
 				conn.sessions.delete(pageSession);
 				this.#emit(
 					conn,
@@ -2641,14 +2707,14 @@ export class RelayBridge {
 					{ sessionId: pageSession, targetId: pageTargetIdFromKey(tab.tabKey) },
 					tabSessions[0],
 				);
-			}
-			for (const tabSession of tabSessions) {
+			});
+			each(tabSessions, tabSession => {
 				conn.sessions.delete(tabSession);
 				this.#emit(conn, "Target.detachedFromTarget", {
 					sessionId: tabSession,
 					targetId: tabTargetIdFromKey(tab.tabKey),
 				});
-			}
+			});
 			if (conn.discover && tab.announced) {
 				this.#emit(conn, "Target.targetDestroyed", {
 					targetId: pageTargetIdFromKey(tab.tabKey),
@@ -2657,7 +2723,7 @@ export class RelayBridge {
 					targetId: tabTargetIdFromKey(tab.tabKey),
 				});
 			}
-		}
+		});
 		tab.announced = false;
 	}
 
@@ -2738,43 +2804,56 @@ export class RelayBridge {
 	 * connection told of one its detach; nested children go first, while their parent is still known.
 	 */
 	#forgetChildren(tab: TabState): void {
-		for (const conn of this.#conns.values()) this.#forgetConnectionChildren(conn, tab);
-		for (const child of tab.realSessions.keys()) this.#realSessionTabs.delete(child);
+		each(this.#conns.values(), conn => {
+			this.#forgetConnectionChildren(conn, tab);
+		});
+		each(tab.realSessions.keys(), child => {
+			this.#realSessionTabs.delete(child);
+		});
 		tab.realSessions.clear();
 	}
 
 	/** Connections currently holding any session on a tab. */
 	#sessionHolders(tabKey: string): CdpConnection[] {
 		const out: CdpConnection[] = [];
-		for (const conn of this.#conns.values()) {
+		each(this.#conns.values(), conn => {
 			if (conn.sessionsForTab(tabKey).length > 0) out.push(conn);
-		}
+		});
 		return out;
 	}
 	#autoAttaches(tabKey: string): boolean {
-		for (const conn of this.#conns.values()) {
-			if (conn.childTargetSessionForTab(tabKey)) return true;
+		{
+			const walked8 = first(this.#conns.values(), (conn): Returned<boolean> | undefined => {
+				if (conn.childTargetSessionForTab(tabKey)) return returning(true);
+			});
+			if (walked8) return walked8.value;
 		}
 		return false;
 	}
 
 	#forgetConnectionChildren(conn: CdpConnection, tab: TabState, automaticOnly = false): void {
-		for (const child of [...tab.realSessions.keys()].reverse()) {
+		each([...tab.realSessions.keys()].reverse(), child => {
 			const parent = conn.childParents.get(child);
-			if (!parent) continue;
+			if (!parent) return;
 			if (automaticOnly) {
 				let ancestor = child;
-				while (!conn.explicitChildren.has(ancestor)) {
-					const next = conn.childParents.get(ancestor);
-					if (!next) break;
-					ancestor = next;
+				{
+					const spin = (budget: number): Break | undefined => {
+						if (conn.explicitChildren.has(ancestor)) return BREAK;
+						const next = conn.childParents.get(ancestor);
+						if (!next) return BREAK;
+						ancestor = next;
+
+						return budget === 0 ? undefined : spin(budget - 1);
+					};
+					unfold(() => spin(64));
 				}
-				if (conn.explicitChildren.has(ancestor)) continue;
+				if (conn.explicitChildren.has(ancestor)) return;
 			}
 			conn.childParents.delete(child);
 			conn.explicitChildren.delete(child);
 			this.#emit(conn, "Target.detachedFromTarget", { sessionId: child }, parent);
-		}
+		});
 	}
 
 	/** A departed holder must not leave auto-attach enabled on a registry-held tab. */
@@ -2794,10 +2873,16 @@ export class RelayBridge {
 
 	/** Whether any live session on a tab, across connections, has `method` switched on. */
 	#switchWanted(tabKey: string, method: TabWideSwitch): boolean {
-		for (const conn of this.#conns.values()) {
-			for (const ref of conn.sessions.values()) {
-				if (ref.tabKey === tabKey && ref.switches.has(method)) return true;
-			}
+		{
+			const walked10 = first(this.#conns.values(), (conn): Returned<boolean> | undefined => {
+				{
+					const walked9 = first(conn.sessions.values(), (ref): Returned<boolean> | undefined => {
+						if (ref.tabKey === tabKey && ref.switches.has(method)) return returning(true);
+					});
+					if (walked9) return walked9;
+				}
+			});
+			if (walked10) return walked10.value;
 		}
 		return false;
 	}
@@ -2808,7 +2893,9 @@ export class RelayBridge {
 	 * lasts, swallowing every chooser or keeping a background tab visible.
 	 */
 	#releaseSwitches(ref: SessionRef): void {
-		for (const method of ref.switches) this.#sendSwitch(ref.tabKey, method, false);
+		each(ref.switches, method => {
+			this.#sendSwitch(ref.tabKey, method, false);
+		});
 	}
 
 	/**
@@ -2866,8 +2953,11 @@ export class RelayBridge {
 		if (tab.discarded) return false;
 		// The extension emits the detach echo before resolving the RPC. Awaiting
 		// prevents a replacement attach racing either operation.
-		while (tab.detaching) await tab.detaching;
-		if (tab.discarded) return false;
+		// Re-entered after each wait: the attach below is claimed in the same turn that finds no detach pending.
+		if (tab.detaching) {
+			await tab.detaching;
+			return this.#ensureAttached(tab, opts);
+		}
 		if (tab.attached) return true;
 		if (!this.#eligible(tab)) return false;
 		const inst = this.#instances.get(tab.instanceId);
@@ -2994,7 +3084,9 @@ export class RelayBridge {
 		if (held) {
 			this.#heldDownloads.delete(tab.tabKey);
 			const now = Date.now();
-			for (const { event, at } of held) if (now - at < HELD_DOWNLOAD_MS) this.#emit(conn, "OMP.download", event);
+			each(held, ({ event, at }) => {
+				if (now - at < HELD_DOWNLOAD_MS) this.#emit(conn, "OMP.download", event);
+			});
 		}
 		const filename = wait && typeof params.filename === "string" && params.filename ? params.filename : undefined;
 		const named = filename === undefined ? this.#downloadNames.delete(tab.tabKey) : true;
@@ -3071,9 +3163,9 @@ export class RelayBridge {
 		const inst = this.#instances.get(instanceId);
 		if (!inst?.socket || inst.info?.downloadsProtocol !== DOWNLOADS_PROTOCOL_VERSION) return;
 		let active = false;
-		for (const tabKey of this.#downloadNames.keys()) {
+		each(this.#downloadNames.keys(), tabKey => {
 			if (this.#tabs.get(tabKey)?.instanceId === instanceId) active = true;
-		}
+		});
 		if (active === this.#namingInstances.has(instanceId)) return;
 		if (active) this.#namingInstances.add(instanceId);
 		else this.#namingInstances.delete(instanceId);
@@ -3168,13 +3260,13 @@ export class RelayBridge {
 			owner = this.#downloadOwners.created(itemKey, item, reportedBy, tabKey => this.#tabDriven(tabKey));
 			this.#log("download attributed", { item: itemKey, owner });
 			this.#nameDownload(inst, item.id, owner);
-			for (const tabKey of this.#downloadOwners.armedTabs()) {
-				if (owner.kind === "tab" && owner.tabKey === tabKey) continue;
+			each(this.#downloadOwners.armedTabs(), tabKey => {
+				if (owner!.kind === "tab" && owner!.tabKey === tabKey) return;
 				this.#emitToTab(tabKey, "OMP.downloadSeen", {
 					url: item.finalUrl || item.url,
-					reason: downloadElsewhereReason(owner, tabKey),
+					reason: downloadElsewhereReason(owner!, tabKey),
 				});
-			}
+			});
 		}
 		// A change that tells the tab nothing new (a completed download's late size or end time) goes nowhere.
 		const news = this.#downloadOwners.changed(itemKey, item.state);
@@ -3190,7 +3282,9 @@ export class RelayBridge {
 	#deliverDownload(tabKey: string, itemKey: string, item: RelayDownloadItem): void {
 		const event = { targetId: pageTargetIdFromKey(tabKey), download: item };
 		const drivers = this.#tabDrivers(tabKey);
-		for (const conn of drivers) this.#emit(conn, "OMP.download", event);
+		each(drivers, conn => {
+			this.#emit(conn, "OMP.download", event);
+		});
 		if (drivers.some(conn => this.#downloadOwners.holds(tabKey, conn.id))) return;
 		const now = Date.now();
 		const held = (this.#heldDownloads.get(tabKey) ?? []).filter(
@@ -3219,7 +3313,9 @@ export class RelayBridge {
 	 */
 	#emitToTab(tabKey: string, method: string, params: Record<string, unknown>): void {
 		const event = { targetId: pageTargetIdFromKey(tabKey), ...params };
-		for (const conn of this.#tabDrivers(tabKey)) this.#emit(conn, method, event);
+		each(this.#tabDrivers(tabKey), conn => {
+			this.#emit(conn, method, event);
+		});
 	}
 
 	#rpc(

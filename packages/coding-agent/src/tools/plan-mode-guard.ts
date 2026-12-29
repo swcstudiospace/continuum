@@ -7,25 +7,33 @@ import type { ToolSession } from ".";
 import { unwrapHashlineHeaderPath } from "./hashline-header-path";
 import { resolveToCwd } from "./path-utils";
 import { ToolError } from "./tool-errors";
+import { type Returned, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Where a write lands: its deepest existing ancestor realpathed plus the missing tail; `undefined`
  *  through a dangling symlink (the write would follow it somewhere unknowable) or on inspect failure. */
 async function canonicalWritePath(absolutePath: string): Promise<string | undefined> {
 	const tail: string[] = [];
-	for (let current = absolutePath; ; current = path.dirname(current)) {
-		try {
-			return path.join(await fs.realpath(current), ...tail);
-		} catch (error) {
-			if (!isEnoent(error)) return undefined;
-		}
-		try {
-			await fs.lstat(current);
-			return undefined;
-		} catch (error) {
-			if (!isEnoent(error)) return undefined;
-		}
-		if (path.dirname(current) === current) return undefined;
-		tail.unshift(path.basename(current));
+	{
+		let current = absolutePath;
+		return (
+			await unfoldAsync(async (): Promise<Returned<string | undefined> | undefined> => {
+				try {
+					return returning(path.join(await fs.realpath(current), ...tail));
+				} catch (error) {
+					if (!isEnoent(error)) return returning(undefined);
+				}
+				try {
+					await fs.lstat(current);
+					return returning(undefined);
+				} catch (error) {
+					if (!isEnoent(error)) return returning(undefined);
+				}
+				if (path.dirname(current) === current) return returning(undefined);
+				tail.unshift(path.basename(current));
+
+				current = path.dirname(current);
+			})
+		).value;
 	}
 }
 
@@ -43,9 +51,13 @@ export async function targetsLocalSandbox(
 	// Compare canonical paths: symlinked ancestors, `/tmp` vs `/private/tmp` on macOS.
 	const target = await canonicalWritePath(path.resolve(resolved));
 	if (target === undefined) return false;
-	for (const root of roots) {
-		const realRoot = await canonicalWritePath(root);
-		if (realRoot !== undefined && (target === realRoot || target.startsWith(`${realRoot}${path.sep}`))) return true;
+	{
+		const walked = await firstAsync(roots, async (root): Promise<Returned<boolean> | undefined> => {
+			const realRoot = await canonicalWritePath(root);
+			if (realRoot !== undefined && (target === realRoot || target.startsWith(`${realRoot}${path.sep}`)))
+				return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }

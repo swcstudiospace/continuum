@@ -8,6 +8,7 @@ import { initializeWithSettings } from "../discovery";
 import { cfgDisabledExtensions, cfgExtensions, cfgSkills, type SkillsSettings } from "../extensibility/settings";
 import { loadSkills, type SkillWarning } from "../extensibility/skills";
 import { expandTilde } from "../tools/path-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Public skill listing entry: the fields a machine consumer may rely on. */
 export interface SkillSummary {
@@ -117,12 +118,12 @@ export async function handleSkillList(args: string[], cwd: string, json: boolean
 		process.stdout.write(`${JSON.stringify(result)}\n`);
 		return 0;
 	}
-	for (const skill of result.skills) {
+	each(result.skills, skill => {
 		process.stdout.write(`${toTerminalSafe(skill.name)}\t${toTerminalSafe(skill.description)}\n`);
-	}
+	});
 	if (result.skills.length === 0) process.stderr.write("No skills discovered.\n");
-	for (const warning of result.warnings) {
+	each(result.warnings, warning => {
 		process.stderr.write(`warning: ${toTerminalSafe(warning.message)}\n`);
-	}
+	});
 	return 0;
 }

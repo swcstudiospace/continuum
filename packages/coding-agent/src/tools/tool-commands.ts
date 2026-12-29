@@ -41,6 +41,7 @@ import { resolveToolTier, type ToolTier } from "./approval";
 import type { Tool } from "./index";
 import { type MCPCommand, mcpCommands, mcpCommandTools, renderMCPCommandSummary } from "./mcp-commands";
 import { renderError, ToolAbortError } from "./tool-errors";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Discoverable built-ins that stay top-level even when tool commands are
@@ -225,10 +226,10 @@ function promptCatalogSummary(inst: Tool, maxBytes?: number): string {
 function compileInlineGlobs(patterns: readonly string[]): Bun.Glob[] {
 	if (!Array.isArray(patterns)) return [];
 	const globs: Bun.Glob[] = [];
-	for (const pattern of patterns) {
-		if (typeof pattern !== "string" || pattern.length === 0) continue;
+	each(patterns, pattern => {
+		if (typeof pattern !== "string" || pattern.length === 0) return;
 		globs.push(new Bun.Glob(pattern));
-	}
+	});
 	return globs;
 }
 
@@ -281,17 +282,21 @@ function presentedToolCommands(state: ToolCommandState): PresentedToolCommand[] 
 	const commands = mcpCommands(tools, state.mcpNamespaceThreshold?.() ?? 0);
 	if (commands.length === 0) return tools.map(tool => ({ tool }));
 	const owners = new Map<string, MCPCommand>();
-	for (const command of commands) for (const tool of mcpCommandTools(command)) owners.set(tool.name, command);
+	each(commands, command => {
+		each(mcpCommandTools(command), tool => {
+			owners.set(tool.name, command);
+		});
+	});
 	const presented: PresentedToolCommand[] = [];
 	const placed = new Set<MCPCommand>();
-	for (const tool of tools) {
+	each(tools, tool => {
 		const command = owners.get(tool.name);
 		if (!command) presented.push({ tool });
 		else if (!placed.has(command)) {
 			placed.add(command);
 			presented.push({ command });
 		}
-	}
+	});
 	return presented;
 }
 
@@ -364,10 +369,10 @@ export function planToolCommandPromptDocs(
 	const catalog = new Map<string, string>();
 	const inlineGlobs = compileInlineGlobs(inlinePatterns);
 	let used = 0;
-	for (const entry of presentedToolCommands(state)) {
+	each(presentedToolCommands(state), entry => {
 		if ("command" in entry) {
 			catalog.set(entry.command.name, mcpCommandCatalogSummary(entry.command));
-			continue;
+			return;
 		}
 		const { tool } = entry;
 		const descriptionCap = state.builtInNames.has(tool.name) ? undefined : TOOL_COMMAND_EXTERNAL_DESCRIPTION_CAP;
@@ -379,11 +384,11 @@ export function planToolCommandPromptDocs(
 			) {
 				used += section.length;
 				sections.push(section);
-				continue;
+				return;
 			}
 		}
 		catalog.set(tool.name, promptCatalogSummary(tool, descriptionCap));
-	}
+	});
 	return { sections, catalog };
 }
 
@@ -396,9 +401,9 @@ export function renderToolCommandPromptDocs(
 	listedElsewhere?: ReadonlySet<string>,
 ): string {
 	const entries: Array<{ name: string; summary: string }> = [];
-	for (const [name, summary] of docs.catalog) {
+	each(docs.catalog, ([name, summary]) => {
 		if (!listedElsewhere?.has(name)) entries.push({ name, summary });
-	}
+	});
 	if (entries.length === 0) return docs.sections.join("\n\n");
 	return [...docs.sections, prompt.render(toolCommandCatalogPrompt, { entries })].join("\n\n");
 }
@@ -425,16 +430,16 @@ export function toolCommandDocsFor(
 		mountedMCPCommands(state).flatMap(command => mcpCommandTools(command).map(tool => tool.name)),
 	);
 	let used = 0;
-	for (const name of names) {
+	each(names, name => {
 		const tool = resolveMountedToolCommand(state, name);
-		if (!tool || grouped.has(name) || !shouldInlineToolCommand(state, tool, mode, inlineGlobs)) continue;
+		if (!tool || grouped.has(name) || !shouldInlineToolCommand(state, tool, mode, inlineGlobs)) return;
 		const descriptionCap = state.builtInNames.has(tool.name) ? undefined : TOOL_COMMAND_EXTERNAL_DESCRIPTION_CAP;
 		const section = renderHelpSection(tool, descriptionCap);
 		if (section.length > TOOL_COMMAND_DOCS_PER_TOOL_CAP || used + section.length > TOOL_COMMAND_DOCS_TOTAL_BUDGET)
-			continue;
+			return;
 		used += section.length;
 		sections.push(section);
-	}
+	});
 	return sections.join("\n\n");
 }
 

@@ -17,6 +17,7 @@ import type { ConfiguredThinkingLevel } from "../utils/render-utils";
 import type { Args, Mode } from "./args";
 import { PREPAINT_MODES, parsePrepaintMode } from "./prepaint";
 import { CliUsageError } from "./usage-error";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Runtime dependencies `args.ts` injects into the setters that validate input. */
 export interface ParseDeps {
@@ -137,7 +138,9 @@ export const BOOLEAN_FLAGS: Readonly<Record<string, (typeof BOOLEAN_FIELDS)[keyo
 /** One setter per flag of `table`, built by `make` from the flag's field. */
 function settersFor<F>(table: Record<string, F>, make: (field: F) => StringSetter): Record<string, StringSetter> {
 	const setters: Record<string, StringSetter> = {};
-	for (const flag in table) setters[flag] = make(table[flag]);
+	each(forInKeys(table), flag => {
+		setters[flag] = make(table[flag]);
+	});
 	return setters;
 }
 
@@ -352,23 +355,37 @@ export function restartArgv(
 	droppedValues?: Map<string, string>,
 ): string[] {
 	const kept: string[] = [];
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
-		if (arg === "--") break; // end-of-options: the rest is literal prompt text
-		if (!arg.startsWith("-")) continue; // positional: prompt message, @file, or subcommand
-		const consumesNext = flagConsumesValue(arg, argv[i + 1]);
-		const eqIdx = arg.startsWith("--") ? arg.indexOf("=") : -1;
-		const flag = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
-		const isCallerDrop = drop !== undefined && Object.hasOwn(drop, flag);
-		if (Object.hasOwn(OPTIONAL_FLAGS, flag) || Object.hasOwn(ONE_SHOT_LAUNCH_FLAGS, flag) || isCallerDrop) {
-			const value = eqIdx !== -1 ? arg.slice(eqIdx + 1) : consumesNext ? argv[++i] : undefined;
-			if (isCallerDrop && droppedValues !== undefined && value !== undefined) {
-				droppedValues.set(flag, value);
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i];
+			if (arg === "--") return BREAK; // end-of-options: the rest is literal prompt text
+			if (!arg.startsWith("-")) {
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			} // positional: prompt message, @file, or subcommand
+			const consumesNext = flagConsumesValue(arg, argv[i + 1]);
+			const eqIdx = arg.startsWith("--") ? arg.indexOf("=") : -1;
+			const flag = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+			const isCallerDrop = drop !== undefined && Object.hasOwn(drop, flag);
+			if (Object.hasOwn(OPTIONAL_FLAGS, flag) || Object.hasOwn(ONE_SHOT_LAUNCH_FLAGS, flag) || isCallerDrop) {
+				const value = eqIdx !== -1 ? arg.slice(eqIdx + 1) : consumesNext ? argv[++i] : undefined;
+				if (isCallerDrop && droppedValues !== undefined && value !== undefined) {
+					droppedValues.set(flag, value);
+				}
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 			}
-			continue;
-		}
-		kept.push(arg);
-		if (consumesNext) kept.push(argv[++i]);
+			kept.push(arg);
+			if (consumesNext) kept.push(argv[++i]);
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return kept;
 }

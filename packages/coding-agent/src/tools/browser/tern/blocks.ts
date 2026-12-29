@@ -5,6 +5,7 @@
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../../tool-errors";
 import type { TernSocketClient } from "./wire";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * One browser block of the window. Terns before block adoption list only the
@@ -87,8 +88,8 @@ export async function listTernBlocks(
 	const answer = await client.request({ op: "blocks" }, opts);
 	if (!isRecord(answer) || !Array.isArray(answer.blocks)) return [];
 	const blocks: TernBlockEntry[] = [];
-	for (const raw of answer.blocks) {
-		if (!isRecord(raw) || typeof raw.block !== "number") continue;
+	each(answer.blocks, raw => {
+		if (!isRecord(raw) || typeof raw.block !== "number") return;
 		blocks.push({
 			block: raw.block,
 			url: typeof raw.url === "string" ? raw.url : "about:blank",
@@ -97,7 +98,7 @@ export async function listTernBlocks(
 			shown: typeof raw.shown === "boolean" ? raw.shown : undefined,
 			driven: typeof raw.driven === "boolean" ? raw.driven : undefined,
 		});
-	}
+	});
 	return blocks;
 }
 
@@ -121,10 +122,10 @@ export function pickTernBlock(
 	const lower = needle.toLowerCase();
 	const rank = (entry: TernBlockEntry): number => (entry.shown === true ? 2 : 0) + (entry.driven === false ? 1 : 0);
 	let best: TernBlockEntry | undefined;
-	for (const entry of free) {
-		if (!entry.url.toLowerCase().includes(lower) && !entry.title.toLowerCase().includes(lower)) continue;
+	each(free, entry => {
+		if (!entry.url.toLowerCase().includes(lower) && !entry.title.toLowerCase().includes(lower)) return;
 		if (!best || rank(entry) > rank(best)) best = entry;
-	}
+	});
 	return best;
 }
 

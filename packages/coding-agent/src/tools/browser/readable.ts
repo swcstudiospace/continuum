@@ -1,6 +1,16 @@
 import { renderHtml } from "@oh-my-pi/pi-natives";
 import type * as DomNs from "@oh-my-pi/pi-utils/dom";
 import type * as ReadabilityNs from "@oh-my-pi/pi-utils/readability";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type ReadableFormat = "text" | "markdown";
 
@@ -49,18 +59,21 @@ function isHidden(el: DomNs.Element): boolean {
 	if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden")?.trim().toLowerCase() === "true") return true;
 	const style = el.getAttribute("style");
 	if (!style) return false;
-	for (const declaration of style.split(";")) {
-		const colon = declaration.indexOf(":");
-		if (colon < 0) continue;
-		const property = declaration.slice(0, colon).trim().toLowerCase();
-		const value = declaration
-			.slice(colon + 1)
-			.split("!", 1)[0]!
-			.trim()
-			.toLowerCase();
-		if ((property === "display" && value === "none") || (property === "visibility" && value === "hidden")) {
-			return true;
-		}
+	{
+		const walked = first(style.split(";"), (declaration): Returned<boolean> | undefined => {
+			const colon = declaration.indexOf(":");
+			if (colon < 0) return;
+			const property = declaration.slice(0, colon).trim().toLowerCase();
+			const value = declaration
+				.slice(colon + 1)
+				.split("!", 1)[0]!
+				.trim()
+				.toLowerCase();
+			if ((property === "display" && value === "none") || (property === "visibility" && value === "hidden")) {
+				return returning(true);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -84,14 +97,20 @@ function blockText(root: DomNs.Element): string {
 	let cellsInRow = 0;
 	const append = (text: string): void => {
 		if (pendingBreaks > 0) {
-			while (parts.length > 0) {
-				const last = parts[parts.length - 1]!.replace(/[ \t]+$/, "");
-				if (last) {
-					parts[parts.length - 1] = last;
-					parts.push("\n".repeat(pendingBreaks));
-					break;
-				}
-				parts.pop();
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!(parts.length > 0)) return BREAK;
+					const last = parts[parts.length - 1]!.replace(/[ \t]+$/, "");
+					if (last) {
+						parts[parts.length - 1] = last;
+						parts.push("\n".repeat(pendingBreaks));
+						return BREAK;
+					}
+					parts.pop();
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 			pendingBreaks = 0;
 		}
@@ -126,18 +145,18 @@ function blockText(root: DomNs.Element): string {
 		pendingBreaks = Math.max(pendingBreaks, breaks);
 		const closedDetails = node !== root && tag === "DETAILS" && !(node as DomNs.Element).hasAttribute("open");
 		let summary = false;
-		for (const child of node.childNodes) {
+		each(node.childNodes, child => {
 			if (closedDetails) {
 				// A closed `<details>` shows only its first summary.
 				const isSummary =
 					!summary &&
 					child.nodeType === ELEMENT_NODE &&
 					(child as DomNs.Element).tagName.toUpperCase() === "SUMMARY";
-				if (!isSummary) continue;
+				if (!isSummary) return;
 				summary = true;
 			}
 			walk(child, pre || tag === "PRE");
-		}
+		});
 		pendingBreaks = Math.max(pendingBreaks, breaks);
 	};
 	walk(root, root.parentElement?.closest("pre") != null);
@@ -150,31 +169,32 @@ function blockText(root: DomNs.Element): string {
  */
 const MIN_ARTICLE_COVERAGE = 0.85;
 
-function* coverageTokens(text: string): Iterable<string> {
-	for (const [token] of text
-		.normalize("NFKC")
-		.toLowerCase()
-		.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
-		yield token;
-	}
+function coverageTokens(text: string): Iterable<string> {
+	return Array.from(
+		text
+			.normalize("NFKC")
+			.toLowerCase()
+			.matchAll(/[\p{L}\p{M}\p{N}]+/gu),
+		([token]) => token,
+	);
 }
 
 function articleCoverage(pageText: string, articleText: string): number {
 	const remaining = new Map<string, number>();
 	let total = 0;
-	for (const token of coverageTokens(pageText)) {
+	each(coverageTokens(pageText), token => {
 		remaining.set(token, (remaining.get(token) ?? 0) + 1);
 		total++;
-	}
+	});
 	if (!total) return 0;
 
 	let matched = 0;
-	for (const token of coverageTokens(articleText)) {
+	each(coverageTokens(articleText), token => {
 		const count = remaining.get(token);
-		if (!count) continue;
+		if (!count) return;
 		remaining.set(token, count - 1);
 		matched++;
-	}
+	});
 	return matched / total;
 }
 
@@ -185,26 +205,62 @@ const MATH_CLASS = /(?:^|\s)(?:katex(?:-display)?|mathjax(?:_(?:display|chtml|sv
 function isDataTable(table: DomNs.Element): boolean {
 	let rows = 0;
 	let hasColumns = false;
-	for (let group = table.firstElementChild; group; group = group.nextElementSibling) {
-		const tag = group.tagName.toUpperCase();
-		if (tag !== "TR" && tag !== "THEAD" && tag !== "TBODY" && tag !== "TFOOT") continue;
-		if (isHidden(group)) continue;
-		for (let row = tag === "TR" ? group : group.firstElementChild; row; row = row.nextElementSibling) {
-			if (row.tagName.toUpperCase() === "TR" && !isHidden(row)) {
-				rows++;
-				if (!hasColumns) {
-					let columns = 0;
-					for (let cell = row.firstElementChild; cell; cell = cell.nextElementSibling) {
-						const cellTag = cell.tagName.toUpperCase();
-						if ((cellTag === "TD" || cellTag === "TH") && !isHidden(cell) && ++columns > 1) {
-							hasColumns = true;
-							break;
-						}
-					}
-				}
-				if (rows > 1 && hasColumns) return true;
+	{
+		let group = table.firstElementChild;
+		const spin4 = (budget2: number): Returned<boolean> | Break | undefined => {
+			if (!group) return BREAK;
+			const tag = group.tagName.toUpperCase();
+			if (tag !== "TR" && tag !== "THEAD" && tag !== "TBODY" && tag !== "TFOOT") {
+				group = group.nextElementSibling;
+				return budget2 === 0 ? undefined : spin4(budget2 - 1);
 			}
-			if (tag === "TR") break;
+			if (isHidden(group)) {
+				group = group.nextElementSibling;
+				return budget2 === 0 ? undefined : spin4(budget2 - 1);
+			}
+			{
+				let row = tag === "TR" ? group : group.firstElementChild;
+				const spin3 = (budget3: number): Returned<boolean> | Break | undefined => {
+					if (!row) return BREAK;
+					if (row.tagName.toUpperCase() === "TR" && !isHidden(row)) {
+						rows++;
+						if (!hasColumns) {
+							let columns = 0;
+							{
+								let cell = row.firstElementChild;
+								const spin2 = (budget4: number): Break | undefined => {
+									if (!cell) return BREAK;
+									const cellTag = cell.tagName.toUpperCase();
+									if ((cellTag === "TD" || cellTag === "TH") && !isHidden(cell) && ++columns > 1) {
+										hasColumns = true;
+										return BREAK;
+									}
+
+									cell = cell.nextElementSibling;
+									return budget4 === 0 ? undefined : spin2(budget4 - 1);
+								};
+								unfold(() => spin2(64));
+							}
+						}
+						if (rows > 1 && hasColumns) return returning(true);
+					}
+					if (tag === "TR") return BREAK;
+
+					row = row.nextElementSibling;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				{
+					const walked1 = unfold(() => spin3(64));
+					if (walked1 !== undefined && walked1 !== BREAK) return walked1;
+				}
+			}
+
+			group = group.nextElementSibling;
+			return budget2 === 0 ? undefined : spin4(budget2 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin4(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
 	}
 	return false;
@@ -246,15 +302,32 @@ function visitStructures(root: DomNs.Element | null, record: (key: string) => vo
 		}
 		if (tag === "TABLE" && isDataTable(node)) record(`table:${blockText(node)}`);
 		if (tag === "DETAILS" && !node.hasAttribute("open")) {
-			for (let child = node.firstElementChild; child; child = child.nextElementSibling) {
-				if (child.tagName.toUpperCase() === "SUMMARY") {
-					visit(child);
-					break;
-				}
+			{
+				let child = node.firstElementChild;
+				const spin5 = (budget5: number): Break | undefined => {
+					if (!child) return BREAK;
+					if (child.tagName.toUpperCase() === "SUMMARY") {
+						visit(child);
+						return BREAK;
+					}
+
+					child = child.nextElementSibling;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				};
+				unfold(() => spin5(64));
 			}
 			return;
 		}
-		for (let child = node.firstElementChild; child; child = child.nextElementSibling) visit(child);
+		{
+			let child = node.firstElementChild;
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!child) return BREAK;
+				visit(child);
+				child = child.nextElementSibling;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
+		}
 	}
 	if (root) visit(root);
 	return hasCode;
@@ -351,15 +424,18 @@ export async function extractReadableFromHtml(
 				),
 				document.body,
 			];
-	for (const el of candidates) {
-		if (!el) continue;
-		const innerHTML = el.innerHTML?.trim();
-		// Block text for markdown too: it is the emptiness check and excerpt, so hidden content must not count.
-		const textContent = blockText(el);
-		if (!innerHTML || !textContent) continue;
-		const meta = { title: document.title, excerpt: textContent.slice(0, 240) };
-		const result = await toReadableResult(url, format, textContent, () => innerHTML, meta, options);
-		if (result) return result;
+	{
+		const walked3 = await firstAsync(candidates, async (el): Promise<Returned<ReadableResult | null> | undefined> => {
+			if (!el) return;
+			const innerHTML = el.innerHTML?.trim();
+			// Block text for markdown too: it is the emptiness check and excerpt, so hidden content must not count.
+			const textContent = blockText(el);
+			if (!innerHTML || !textContent) return;
+			const meta = { title: document.title, excerpt: textContent.slice(0, 240) };
+			const result = await toReadableResult(url, format, textContent, () => innerHTML, meta, options);
+			if (result) return returning(result);
+		});
+		if (walked3) return walked3.value;
 	}
 
 	return null;
@@ -376,16 +452,39 @@ export function filterMarkdownSections(markdown: string, filter: string): string
 	if (!needle) return markdown;
 	const lines = markdown.split("\n");
 	const keep = new Uint8Array(lines.length);
-	for (let index = 0; index < lines.length; index++) {
-		const heading = markdownHeading(lines[index]!);
-		if (!heading || !heading.title.toLocaleLowerCase().includes(needle)) continue;
-		let end = index + 1;
-		while (end < lines.length) {
-			const next = markdownHeading(lines[end]!);
-			if (next && next.level <= heading.level) break;
-			end++;
-		}
-		keep.fill(1, index, end);
+	{
+		let cursor = 0;
+		const spin8 = (index: number, budget7: number): Break | undefined => {
+			if (!(index < lines.length)) return BREAK;
+			const heading = markdownHeading(lines[index]!);
+			if (!heading || !heading.title.toLocaleLowerCase().includes(needle)) {
+				if (budget7 === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin8(index + 1, budget7 - 1);
+			}
+			let end = index + 1;
+			{
+				const spin7 = (budget8: number): Break | undefined => {
+					if (!(end < lines.length)) return BREAK;
+					const next = markdownHeading(lines[end]!);
+					if (next && next.level <= heading.level) return BREAK;
+					end++;
+
+					return budget8 === 0 ? undefined : spin7(budget8 - 1);
+				};
+				unfold(() => spin7(64));
+			}
+			keep.fill(1, index, end);
+
+			if (budget7 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin8(index + 1, budget7 - 1);
+		};
+		unfold(() => spin8(cursor, 64));
 	}
 	return lines
 		.filter((_, index) => keep[index] === 1)
@@ -403,7 +502,14 @@ const MARKDOWN_CODE =
 function markdownToPlainText(markdown: string): string {
 	const code: string[] = [];
 	let marker = "\0";
-	while (markdown.includes(marker)) marker += "\0";
+	{
+		const spin9 = (budget9: number): Break | undefined => {
+			if (!markdown.includes(marker)) return BREAK;
+			marker += "\0";
+			return budget9 === 0 ? undefined : spin9(budget9 - 1);
+		};
+		unfold(() => spin9(64));
+	}
 	const protectedMarkdown = markdown.replace(
 		MARKDOWN_CODE,
 		(source, prefix = "", _fence, block: string | undefined, _ticks, span: string | undefined) => {

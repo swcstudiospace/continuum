@@ -2,6 +2,7 @@ import { formatDuration, SHELL_PROCESS_SELECTOR } from "@oh-my-pi/pi-utils";
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { collapseCommand } from "../async/job-manager";
 import type { DaemonState, ProcSpec, UnitScope, UnitSnapshot } from "../daemon/daemon-types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export { collapseCommand };
 
@@ -157,7 +158,7 @@ function compareUnits(a: UnitSnapshot, b: UnitSnapshot): number {
 /** Group units by scope: global first, then projects, then sessions; live units before exited ones. */
 export function groupUnits(units: readonly UnitSnapshot[]): PsScopeReport[] {
 	const groups = new Map<string, PsScopeReport>();
-	for (const unit of units) {
+	each(units, unit => {
 		const id = scopeId(unit.scope);
 		let group = groups.get(id);
 		if (!group) {
@@ -165,9 +166,11 @@ export function groupUnits(units: readonly UnitSnapshot[]): PsScopeReport[] {
 			groups.set(id, group);
 		}
 		group.units.push(unit);
-	}
+	});
 	const reports = [...groups.values()];
-	for (const report of reports) report.units.sort(compareUnits);
+	each(reports, report => {
+		report.units.sort(compareUnits);
+	});
 	return reports.sort(
 		(a, b) =>
 			SCOPE_ORDER[a.scope.kind] - SCOPE_ORDER[b.scope.kind] || scopeId(a.scope).localeCompare(scopeId(b.scope)),

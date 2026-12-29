@@ -15,6 +15,7 @@ import { cfgSpotlightThinking } from "../spotlight/settings";
 import { encodeHeat, heatRanks } from "../tools/details/spotlight";
 import { decodeText, lines as splitLines, readText, ReadTextError, type ReadText } from "../tools/jfind/text";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface SpotCommandArgs {
 	/** File to score; unset or `-` reads stdin. */
@@ -68,7 +69,14 @@ type HeatPaint = (rank: number | null) => ChalkInstance;
 /** Color of the heat gradient at rank `t`, blended between its neighboring {@link HEAT_STOPS}. */
 function heatHex(t: number): string {
 	let i = 1;
-	while (i < HEAT_STOPS.length - 1 && t > HEAT_STOPS[i].at) i++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < HEAT_STOPS.length - 1 && t > HEAT_STOPS[i].at)) return BREAK;
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	const from = HEAT_STOPS[i - 1];
 	const to = HEAT_STOPS[i];
 	return mixHex(from.hex, to.hex, (t - from.at) / (to.at - from.at));
@@ -97,32 +105,60 @@ function minimap(ranks: readonly (number | null)[], width: number, paintOf: Heat
 	const means: (number | null)[] = [];
 	let lo = 1;
 	let hi = 0;
-	for (let cell = 0; cell < cells; cell++) {
-		const end = Math.floor(((cell + 1) * ranks.length) / cells);
-		let sum = 0;
-		let count = 0;
-		for (let i = Math.floor((cell * ranks.length) / cells); i < end; i++) {
-			const rank = ranks[i];
-			if (rank === null) continue;
-			sum += rank;
-			count++;
-		}
-		const mean = count ? sum / count : null;
-		if (mean !== null) {
-			lo = Math.min(lo, mean);
-			hi = Math.max(hi, mean);
-		}
-		means.push(mean);
+	{
+		let cursor = 0;
+		const spin3 = (cell: number, budget2: number): Break | undefined => {
+			if (!(cell < cells)) return BREAK;
+			const end = Math.floor(((cell + 1) * ranks.length) / cells);
+			let sum = 0;
+			let count = 0;
+			{
+				let cursor2 = Math.floor((cell * ranks.length) / cells);
+				const spin2 = (i: number, budget3: number): Break | undefined => {
+					if (!(i < end)) return BREAK;
+					const rank = ranks[i];
+					if (rank === null) {
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin2(i + 1, budget3 - 1);
+					}
+					sum += rank;
+					count++;
+
+					if (budget3 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget3 - 1);
+				};
+				unfold(() => spin2(cursor2, 64));
+			}
+			const mean = count ? sum / count : null;
+			if (mean !== null) {
+				lo = Math.min(lo, mean);
+				hi = Math.max(hi, mean);
+			}
+			means.push(mean);
+
+			if (budget2 === 0) {
+				cursor = cell + 1;
+				return;
+			}
+			return spin3(cell + 1, budget2 - 1);
+		};
+		unfold(() => spin3(cursor, 64));
 	}
 	let out = "";
-	for (const mean of means) {
+	each(means, mean => {
 		if (mean === null) {
 			out += " ";
-			continue;
+			return;
 		}
 		const level = hi > lo ? (mean - lo) / (hi - lo) : mean;
 		out += paintOf(level)(TICKS[Math.round(level * (TICKS.length - 1))]);
-	}
+	});
 	return out;
 }
 
@@ -133,18 +169,29 @@ function printHeat(source: readonly string[], ranks: readonly (number | null)[],
 	const room = process.stdout.isTTY ? Math.max(1, process.stdout.columns - width - BAR_CELLS - 6) : undefined;
 	const rule = chalk.dim("│");
 	const out: string[] = [];
-	for (let i = 0; i < source.length; i++) {
-		const rank = ranks[i];
-		const paint = paintOf(rank);
-		const text = replaceTabs(source[i]);
-		const shown = room === undefined ? text : truncateToWidth(text, room);
-		// Digit as `encodeHeat` writes it; the bar from one eighth up, so a scored line never draws blank.
-		const mark =
-			rank === null
-				? `${chalk.dim("·")} ${BARS[0]}`
-				: `${chalk.dim(paint(String(Math.round(rank * 9))))} ${paint(BARS[1 + Math.round(rank * (BARS.length - 2))])}`;
-		const gutter = `${chalk.dim(String(i + 1).padStart(width))} ${mark} ${rule}`;
-		out.push(shown ? `${gutter} ${paint(shown)}` : gutter);
+	{
+		let cursor3 = 0;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < source.length)) return BREAK;
+			const rank = ranks[i];
+			const paint = paintOf(rank);
+			const text = replaceTabs(source[i]);
+			const shown = room === undefined ? text : truncateToWidth(text, room);
+			// Digit as `encodeHeat` writes it; the bar from one eighth up, so a scored line never draws blank.
+			const mark =
+				rank === null
+					? `${chalk.dim("·")} ${BARS[0]}`
+					: `${chalk.dim(paint(String(Math.round(rank * 9))))} ${paint(BARS[1 + Math.round(rank * (BARS.length - 2))])}`;
+			const gutter = `${chalk.dim(String(i + 1).padStart(width))} ${mark} ${rule}`;
+			out.push(shown ? `${gutter} ${paint(shown)}` : gutter);
+
+			if (budget4 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 	process.stdout.write(`${out.join("\n")}\n`);
 }

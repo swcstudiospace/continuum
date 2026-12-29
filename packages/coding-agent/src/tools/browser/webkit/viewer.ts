@@ -12,6 +12,7 @@ import { ToolError } from "../../tool-errors";
 import { isRecord, logger, readLines } from "@oh-my-pi/pi-utils";
 import type { Subprocess } from "bun";
 import type { TernInputStep } from "../tern/keys";
+import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a viewer may take to check in its Mach service and say so. */
 const READY_TIMEOUT_MS = 5_000;
@@ -54,14 +55,14 @@ export class WebKitViewer {
 		const decoder = new TextDecoder();
 		void (async () => {
 			try {
-				for await (const line of readLines(child.stdout)) {
+				await forAwait(readLines(child.stdout), async line => {
 					let message: unknown;
 					try {
 						message = JSON.parse(decoder.decode(line));
 					} catch {
-						continue;
+						return;
 					}
-					if (!isRecord(message)) continue;
+					if (!isRecord(message)) return;
 					if (isRecord(message.ready) && typeof message.ready.mach === "string") ready.resolve(message.ready.mach);
 					else if (isRecord(message.input) && typeof message.input.block === "number") {
 						if (Array.isArray(message.input.events)) {
@@ -72,16 +73,16 @@ export class WebKitViewer {
 					} else if (isRecord(message.ended) && typeof message.ended.block === "number") {
 						events.closed(message.ended.block, false);
 					}
-				}
+				});
 			} catch (error) {
 				logger.debug("WebKit viewer output closed", { pid: child.pid, error: String(error) });
 			}
 		})();
 		void (async () => {
 			try {
-				for await (const line of readLines(child.stderr)) {
+				await forAwait(readLines(child.stderr), async line => {
 					logger.debug("WebKit viewer stderr", { pid: child.pid, line: decoder.decode(line) });
-				}
+				});
 			} catch (error) {
 				logger.debug("WebKit viewer stderr closed", { pid: child.pid, error: String(error) });
 			}

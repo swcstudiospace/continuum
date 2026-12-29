@@ -23,6 +23,7 @@ import mcpCommandGroupHelpPrompt from "../prompts/tools/mcp-command-group-help.m
 import mcpCommandHelpPrompt from "../prompts/tools/mcp-command-help.md" with { type: "text" };
 import mcpCommandSummaryPrompt from "../prompts/tools/mcp-command-summary.md" with { type: "text" };
 import type { Tool } from "./index";
+import { type Returned, each, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One namespaced MCP server presented as a single session command. */
 export interface MCPCommand {
@@ -45,7 +46,11 @@ export function mcpCommands(tools: readonly Tool[], threshold: number): MCPComma
 /** Every registry tool a command runs: root members, then each group's. */
 export function mcpCommandTools(command: MCPCommand): Tool[] {
 	const tools = command.tree.members.map(member => member.tool);
-	for (const group of command.tree.groups) for (const member of group.members) tools.push(member.tool);
+	each(command.tree.groups, group => {
+		each(group.members, member => {
+			tools.push(member.tool);
+		});
+	});
 	return tools;
 }
 
@@ -155,11 +160,14 @@ export function resolveMCPCommand(
 	const root = tree.members.find(candidate => candidate.name === word);
 	if (root) return resolvedMember(name, root, argv, 1);
 
-	for (const candidate of tree.groups) {
-		if (!word.startsWith(`${candidate.name}_`)) continue;
-		const rest = word.slice(candidate.name.length + 1);
-		const member = candidate.members.find(entry => entry.name === rest);
-		if (member) return resolvedMember(`${name} ${candidate.name}`, member, argv, 1);
+	{
+		const walked = firstKernel(tree.groups, (candidate): Returned<MCPCommandResolution> | undefined => {
+			if (!word.startsWith(`${candidate.name}_`)) return;
+			const rest = word.slice(candidate.name.length + 1);
+			const member = candidate.members.find(entry => entry.name === rest);
+			if (member) return returning(resolvedMember(`${name} ${candidate.name}`, member, argv, 1));
+		});
+		if (walked) return walked.value;
 	}
 
 	const available: string[] = [];

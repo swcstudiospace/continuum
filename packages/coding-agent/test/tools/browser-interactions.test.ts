@@ -10,6 +10,7 @@ import {
 	ClickRefusedError,
 	clickElement,
 	clickQueryHandlerText,
+	composedContains,
 	ElementDetachedError,
 	fillViaHandle,
 	isClickActionable,
@@ -2370,6 +2371,21 @@ return { clicks: await tab.evaluate(clicks), frameClicks: await inner.evaluate(c
 		},
 		30_000,
 	);
+});
+
+describe("composed-tree containment", () => {
+	test("follows an ancestor chain deeper than the call stack allows", () => {
+		type Node = { parentElement: Node | null; getRootNode: () => object };
+		const node = (parentElement: Node | null): Node => ({ parentElement, getRootNode: () => ({}) });
+		const ancestor = node(null);
+		let descendant = ancestor;
+		Array.from({ length: 200_000 }, () => {
+			descendant = node(descendant);
+		});
+
+		expect(composedContains(ancestor, descendant)).toBe(true);
+		expect(composedContains(node(null), descendant)).toBe(false);
+	});
 });
 
 describe("looking a replaced element up again", () => {

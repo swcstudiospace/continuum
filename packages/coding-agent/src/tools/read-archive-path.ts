@@ -13,6 +13,7 @@ import {
 	type SuffixMatchCache,
 } from "./read-path-resolution";
 import { parseSel } from "./read-selector";
+import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Existing archive and the member or selector addressed by the read. */
 export interface ResolvedArchiveReadPath {
@@ -50,17 +51,23 @@ async function resolveZipDocumentMember(
 	readPath: string,
 ): Promise<ResolvedArchiveReadPath | null> {
 	const normalized = readPath.replace(/\\/g, "/");
-	for (const match of normalized.matchAll(ZIP_DOCUMENT_MEMBER_RE)) {
-		const end = (match.index ?? 0) + match[0].length;
-		const subPath = normalized.slice(end + 1);
-		if (subPath.length === 0 || parseSel(subPath).kind !== "none") continue;
-		const absolutePath = await resolveReadPath(readPath.slice(0, end), session.cwd);
-		const stat = await Bun.file(absolutePath)
-			.stat()
-			.catch(() => null);
-		if (stat?.isFile() && (await hasMagic(absolutePath, "zip", 4))) {
-			return { absolutePath, archiveSubPath: subPath, format: "zip" };
-		}
+	{
+		const walked = await firstAsync(
+			normalized.matchAll(ZIP_DOCUMENT_MEMBER_RE),
+			async (match): Promise<Returned<ResolvedArchiveReadPath | null> | undefined> => {
+				const end = (match.index ?? 0) + match[0].length;
+				const subPath = normalized.slice(end + 1);
+				if (subPath.length === 0 || parseSel(subPath).kind !== "none") return;
+				const absolutePath = await resolveReadPath(readPath.slice(0, end), session.cwd);
+				const stat = await Bun.file(absolutePath)
+					.stat()
+					.catch(() => null);
+				if (stat?.isFile() && (await hasMagic(absolutePath, "zip", 4))) {
+					return returning({ absolutePath, archiveSubPath: subPath, format: "zip" });
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return null;
 }
@@ -72,28 +79,35 @@ export async function resolveArchiveReadPath(
 	suffixCache: SuffixMatchCache,
 	signal?: AbortSignal,
 ): Promise<ResolvedArchiveReadPath | null> {
-	for (const { archivePath, subPath } of parseArchivePathCandidates(readPath)) {
-		const archiveSubPath = archivePath === readPath ? "" : subPath;
-		const absolutePath = await resolveReadPath(archivePath, session.cwd);
-		try {
-			if (await isClaimedArchive(archivePath, absolutePath)) return { absolutePath, archiveSubPath };
-			continue;
-		} catch (error) {
-			if (!isNotFoundError(error) || isRemoteMountPath(absolutePath)) continue;
-		}
-		const suffixMatch = await findSuffixMatchCached(session, suffixCache, archivePath, signal);
-		if (!suffixMatch) continue;
-		try {
-			if (await isClaimedArchive(archivePath, suffixMatch.absolutePath)) {
-				return {
-					absolutePath: suffixMatch.absolutePath,
-					archiveSubPath,
-					suffixResolution: { from: archivePath, to: suffixMatch.displayPath },
-				};
-			}
-		} catch (error) {
-			if (!isNotFoundError(error)) throw error;
-		}
+	{
+		const walked1 = await firstAsync(
+			parseArchivePathCandidates(readPath),
+			async ({ archivePath, subPath }): Promise<Returned<ResolvedArchiveReadPath | null> | undefined> => {
+				const archiveSubPath = archivePath === readPath ? "" : subPath;
+				const absolutePath = await resolveReadPath(archivePath, session.cwd);
+				try {
+					if (await isClaimedArchive(archivePath, absolutePath))
+						return returning({ absolutePath, archiveSubPath });
+					return;
+				} catch (error) {
+					if (!isNotFoundError(error) || isRemoteMountPath(absolutePath)) return;
+				}
+				const suffixMatch = await findSuffixMatchCached(session, suffixCache, archivePath, signal);
+				if (!suffixMatch) return;
+				try {
+					if (await isClaimedArchive(archivePath, suffixMatch.absolutePath)) {
+						return returning({
+							absolutePath: suffixMatch.absolutePath,
+							archiveSubPath,
+							suffixResolution: { from: archivePath, to: suffixMatch.displayPath },
+						});
+					}
+				} catch (error) {
+					if (!isNotFoundError(error)) throw error;
+				}
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return resolveZipDocumentMember(session, readPath);
 }

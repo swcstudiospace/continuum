@@ -28,6 +28,7 @@ import { closeDaemonClient, daemonClient, probeDaemon } from "../daemon/client";
 import type { DaemonClient, DaemonSignal, UnitSnapshot } from "../daemon/protocol";
 import { isSharedBrowserUnit, restartSharedBrowser } from "../tools/browser/shared-daemon";
 import { collectBoard, KILL_GRACE_MS, resolveUnit } from "./ps-data";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type PsAction = "list" | "info" | "logs" | "stop" | "kill" | "restart" | "send" | "mode";
 
@@ -190,10 +191,10 @@ async function runList(cmd: PsCommandArgs): Promise<void> {
 	}
 	console.log(daemonHeader(board.daemon));
 	if (board.reports.length === 0) console.log(chalk.dim("\nNo units."));
-	for (const report of board.reports) {
+	each(board.reports, report => {
 		console.log(`\n${scopeHeader(report.scope)}`);
 		printTable(report);
-	}
+	});
 	if (!cmd.flags.all) console.log(chalk.dim("\nUse --all to include other projects and sessions."));
 }
 
@@ -210,10 +211,10 @@ function printTable(report: PsScopeReport): void {
 		return maxWidth === undefined ? line : truncateToWidth(line, maxWidth);
 	};
 	console.log(chalk.dim(render(TABLE_HEADER)));
-	for (const [index, row] of cells.entries()) {
+	each(cells.entries(), ([index, row]) => {
 		const line = render(row);
 		console.log(TERMINAL_STATES[report.units[index].state] ? chalk.dim(line) : line);
-	}
+	});
 }
 
 async function runAction(cmd: PsCommandArgs, name: string): Promise<void> {
@@ -311,7 +312,8 @@ async function runLogs(cmd: PsCommandArgs, client: DaemonClient, unit: UnitSnaps
 	} else {
 		const initial = result.text.replace(/\n$/, "").split("\n").slice(-lines).join("\n");
 		if (initial) process.stdout.write(`${initial}\n`);
-		while (!TERMINAL_STATES[result.unit.state]) {
+		await unfoldAsync(async () => {
+			if (TERMINAL_STATES[result.unit.state]) return BREAK;
 			const previous = result.text;
 			result = await client.request({
 				op: "logs",
@@ -327,15 +329,29 @@ async function runLogs(cmd: PsCommandArgs, client: DaemonClient, unit: UnitSnaps
 			// watermark), so trim the part we already printed.
 			const fresh = result.text.slice(overlapLength(previous, result.text));
 			if (fresh) process.stdout.write(fresh.endsWith("\n") ? fresh : `${fresh}\n`);
-		}
+		});
 	}
 	console.log(chalk.dim(`[${unit.key}: ${result.unit.state}]`));
 }
 
 /** Longest suffix of `previous` that is a prefix of `next` — the already-printed portion of a tail window. */
 function overlapLength(previous: string, next: string): number {
-	for (let k = Math.min(previous.length, next.length); k > 0; k--) {
-		if (previous.endsWith(next.slice(0, k))) return k;
+	{
+		let cursor = Math.min(previous.length, next.length);
+		const spin = (k: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(k > 0)) return BREAK;
+			if (previous.endsWith(next.slice(0, k))) return returning(k);
+
+			if (budget === 0) {
+				cursor = k - 1;
+				return;
+			}
+			return spin(k - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return 0;
 }

@@ -18,6 +18,7 @@ import { $which } from "@oh-my-pi/pi-utils";
 import { quotePosixArgument } from "../utils/shell-quote";
 import type { GallerySection } from "./gallery-cli";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { each, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Nerd Font family so the gallery's icon glyphs (PUA) render instead of tofu. */
 export const DEFAULT_SCREENSHOT_FONT = "JetBrainsMono Nerd Font";
@@ -82,15 +83,30 @@ export async function captureGalleryScreenshots(
 	await fs.promises.mkdir(baseDir, { recursive: true });
 
 	const outPaths: string[] = [];
-	for (let i = 0; i < chunks.length; i++) {
-		if (chunks.length > 1) {
-			process.stderr.write(`Rendering gallery screenshot ${i + 1}/${chunks.length}…\n`);
-		}
-		const outPng = resolveScreenshotOutputPath(options.out, baseDir, i, chunks.length);
-		const lines = chunks[i].flatMap(section => section.lines);
-		await renderChunk({ vhs, lines, outPng, font, fontSize, cellWidth, cellHeight, width: options.width, themeJson });
-		outPaths.push(outPng);
-	}
+	await iterateAsync(
+		0 as number,
+		i => i < chunks.length,
+		i => i + 1,
+		async (i: number) => {
+			if (chunks.length > 1) {
+				process.stderr.write(`Rendering gallery screenshot ${i + 1}/${chunks.length}…\n`);
+			}
+			const outPng = resolveScreenshotOutputPath(options.out, baseDir, i, chunks.length);
+			const lines = chunks[i].flatMap(section => section.lines);
+			await renderChunk({
+				vhs,
+				lines,
+				outPng,
+				font,
+				fontSize,
+				cellWidth,
+				cellHeight,
+				width: options.width,
+				themeJson,
+			});
+			outPaths.push(outPng);
+		},
+	);
 	return outPaths;
 }
 
@@ -261,7 +277,7 @@ export function chunkGallerySections(sections: GallerySection[], rowBudget: numb
 	const chunks: GallerySection[][] = [];
 	let current: GallerySection[] = [];
 	let currentRows = 0;
-	for (const section of sections) {
+	each(sections, section => {
 		const rows = section.lines.length;
 		if (current.length > 0 && currentRows + rows > rowBudget) {
 			chunks.push(current);
@@ -270,7 +286,7 @@ export function chunkGallerySections(sections: GallerySection[], rowBudget: numb
 		}
 		current.push(section);
 		currentRows += rows;
-	}
+	});
 	if (current.length > 0) chunks.push(current);
 	return chunks.length > 0 ? chunks : [[]];
 }

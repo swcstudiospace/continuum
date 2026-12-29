@@ -7,6 +7,7 @@ import { truncateForPrompt } from "./approval";
 import { approvalDirectoryKey } from "./approval-cache";
 import { approvalTargetKey, approvalTreeSearchKey, isApprovalPublicUrl } from "./approval-targets";
 import { normalizePathLikeInput, resolveToCwd } from "./path-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** List delimiters the execution-side path parser splits a root on. */
 export const APPROVAL_ROOT_DELIMITERS = /[;,\s]+/;
@@ -46,17 +47,17 @@ export function searchApprovalCacheTargets(
 	skipCandidate?: (candidate: string, wholeList: boolean) => boolean,
 ): readonly string[] | undefined {
 	const keys = new Set<string>();
-	for (const rawRoot of roots.length > 0 ? roots : ["."]) {
+	each(roots.length > 0 ? roots : ["."], rawRoot => {
 		const root = normalizePathLikeInput(rawRoot);
-		if (root.length === 0) continue;
+		if (root.length === 0) return;
 		const candidates = approvalRootCandidates(root);
-		for (const [index, candidate] of candidates.entries()) {
+		each(candidates.entries(), ([index, candidate]) => {
 			// A caller's own list syntax (grep's `!glob` exclusions) names parts that search nothing.
-			if (skipCandidate?.(candidate, candidates.length > 1 && index === 0)) continue;
+			if (skipCandidate?.(candidate, candidates.length > 1 && index === 0)) return;
 			const key = searchRootApprovalKey(normalizePathLikeInput(splitBase(candidate)), cwd, isRecursive(candidate));
 			if (key !== undefined) keys.add(key);
-		}
-	}
+		});
+	});
 	return keys.size > 0 ? [...keys] : undefined;
 }
 

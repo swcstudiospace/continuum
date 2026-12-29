@@ -1,6 +1,16 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { isRecord } from "@oh-my-pi/pi-utils";
+import {
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	forInKeys,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** One invocation of a tool command in the embedded shell. */
 export interface ToolCliRequest {
@@ -79,9 +89,9 @@ function cloneJsonValue(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(cloneJsonValue);
 	if (!isRecord(value)) return value;
 	const clone = createJsonObject();
-	for (const name in value) {
+	each(forInKeys(value), name => {
 		if (Object.hasOwn(value, name)) clone[name] = cloneJsonValue(value[name]);
-	}
+	});
 	return clone;
 }
 
@@ -90,15 +100,15 @@ function materializeJsonValue(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(materializeJsonValue);
 	if (!isRecord(value)) return value;
 	const materialized: JsonObject = {};
-	for (const name in value) {
-		if (!Object.hasOwn(value, name)) continue;
+	each(forInKeys(value), name => {
+		if (!Object.hasOwn(value, name)) return;
 		Object.defineProperty(materialized, name, {
 			value: materializeJsonValue(value[name]),
 			enumerable: true,
 			writable: true,
 			configurable: true,
 		});
-	}
+	});
 	return materialized;
 }
 
@@ -139,24 +149,27 @@ function resolvePointer(root: unknown, reference: string): unknown {
 	if (reference === "#") return root;
 	if (!reference.startsWith("#/")) return undefined;
 	let value = root;
-	for (const encoded of reference.slice(2).split("/")) {
-		const key = encoded.replaceAll("~1", "/").replaceAll("~0", "~");
-		if (isRecord(value)) {
-			if (!Object.hasOwn(value, key)) return undefined;
-			value = value[key];
-		} else if (Array.isArray(value)) {
-			if (!/^(?:0|[1-9]\d*)$/.test(key)) return undefined;
-			value = value[Number(key)];
-		} else return undefined;
+	{
+		const walked = first(reference.slice(2).split("/"), (encoded): Returned<unknown> | undefined => {
+			const key = encoded.replaceAll("~1", "/").replaceAll("~0", "~");
+			if (isRecord(value)) {
+				if (!Object.hasOwn(value, key)) return returning(undefined);
+				value = value[key];
+			} else if (Array.isArray(value)) {
+				if (!/^(?:0|[1-9]\d*)$/.test(key)) return returning(undefined);
+				value = value[Number(key)];
+			} else return returning(undefined);
+		});
+		if (walked) return walked.value;
 	}
 	return value;
 }
 
 function uniqueValues(values: unknown[]): unknown[] {
 	const output: unknown[] = [];
-	for (const value of values) {
+	each(values, value => {
 		if (!output.some(existing => Bun.deepEquals(existing, value))) output.push(value);
-	}
+	});
 	return output;
 }
 
@@ -176,20 +189,20 @@ function mergeRequired(target: JsonObject, value: unknown, union: boolean): void
 function mergeProperties(target: JsonObject, value: unknown): void {
 	if (!isRecord(value)) return;
 	const properties = isRecord(target.properties) ? target.properties : createJsonObject();
-	for (const name in value) {
+	each(forInKeys(value), name => {
 		if (Object.hasOwn(value, name)) properties[name] = value[name];
-	}
+	});
 	target.properties = properties;
 }
 
 function mergeSchema(target: JsonObject, source: JsonObject, unionRequired: boolean): void {
-	for (const key in source) {
-		if (!Object.hasOwn(source, key)) continue;
+	each(forInKeys(source), key => {
+		if (!Object.hasOwn(source, key)) return;
 		const value = source[key];
 		if (key === "required") mergeRequired(target, value, unionRequired);
 		else if (key === "properties") mergeProperties(target, value);
 		else target[key] = value;
-	}
+	});
 }
 
 function isNullSchema(schema: unknown): boolean {
@@ -215,15 +228,16 @@ function combineAlternatives(alternatives: JsonObject[]): JsonObject {
 	if (enumValues.length > 0) combined.enum = enumValues;
 
 	const properties = createJsonObject();
-	for (const alternative of alternatives) {
-		if (!isRecord(alternative.properties)) continue;
-		for (const name in alternative.properties) {
-			if (!Object.hasOwn(alternative.properties, name)) continue;
-			const child = alternative.properties[name];
+	each(alternatives, alternative => {
+		const fields = alternative.properties;
+		if (!isRecord(fields)) return;
+		each(forInKeys(fields), name => {
+			if (!Object.hasOwn(fields, name)) return;
+			const child = fields[name];
 			const existing = properties[name];
 			properties[name] = isRecord(existing) && isRecord(child) ? combineAlternatives([existing, child]) : child;
-		}
-	}
+		});
+	});
 	if (Object.keys(properties).length > 0) {
 		combined.type = "object";
 		combined.properties = properties;
@@ -256,22 +270,22 @@ function normalizeNode(root: unknown, schema: unknown, resolving: Set<string>): 
 		}
 	}
 	if (Array.isArray(schema.allOf)) {
-		for (const part of schema.allOf) {
+		each(schema.allOf, part => {
 			const normalized = normalizeNode(root, part, resolving);
 			if (isRecord(normalized)) mergeSchema(result, normalized, true);
-		}
+		});
 	}
-	for (const key of ["anyOf", "oneOf"]) {
-		if (!Array.isArray(schema[key])) continue;
+	each(["anyOf", "oneOf"], key => {
+		if (!Array.isArray(schema[key])) return;
 		const alternatives = schema[key]
 			.map(part => normalizeNode(root, part, resolving))
 			.filter(part => !isNullSchema(part))
 			.filter(isRecord);
 		if (alternatives.length === 1) mergeSchema(result, alternatives[0]!, false);
 		else if (alternatives.length > 1) mergeSchema(result, combineAlternatives(alternatives), false);
-	}
-	for (const key in schema) {
-		if (!Object.hasOwn(schema, key)) continue;
+	});
+	each(forInKeys(schema), key => {
+		if (!Object.hasOwn(schema, key)) return;
 		const value = schema[key];
 		if (
 			key === "$ref" ||
@@ -281,14 +295,14 @@ function normalizeNode(root: unknown, schema: unknown, resolving: Set<string>): 
 			key === "$defs" ||
 			key === "definitions"
 		) {
-			continue;
+			return;
 		}
 		let normalized = value;
 		if (key === "properties" && isRecord(value)) {
 			const properties = createJsonObject();
-			for (const name in value) {
+			each(forInKeys(value), name => {
 				if (Object.hasOwn(value, name)) properties[name] = normalizeNode(root, value[name], resolving);
-			}
+			});
 			normalized = properties;
 		} else if (key === "items") {
 			normalized = normalizeNode(root, value, resolving);
@@ -296,7 +310,7 @@ function normalizeNode(root: unknown, schema: unknown, resolving: Set<string>): 
 		if (key === "required") mergeRequired(result, normalized, true);
 		else if (key === "properties") mergeProperties(result, normalized);
 		else result[key] = normalized;
-	}
+	});
 	return result;
 }
 
@@ -319,8 +333,11 @@ export function normalizeToolCliSchema(schema: unknown): Record<string, unknown>
 function hasNamedProperties(schema: JsonObject): boolean {
 	const { properties } = schema;
 	if (!isRecord(properties)) return false;
-	for (const name in properties) {
-		if (Object.hasOwn(properties, name)) return true;
+	{
+		const walked1 = first(forInKeys(properties), (name): Returned<boolean> | undefined => {
+			if (Object.hasOwn(properties, name)) return returning(true);
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -331,15 +348,16 @@ function collectLeaves(
 	propertyPath: string[],
 	leaves: SchemaLeaf[],
 ): void {
-	if (!isRecord(schema.properties)) return;
+	const fields = schema.properties;
+	if (!isRecord(fields)) return;
 	const required = new Set(
 		Array.isArray(schema.required) ? schema.required.filter((name): name is string => typeof name === "string") : [],
 	);
-	for (const name in schema.properties) {
-		if (!Object.hasOwn(schema.properties, name)) continue;
-		if (propertyPath.length === 0 && (name === "help" || name === "json")) continue;
-		const rawChild = schema.properties[name];
-		if (!isRecord(rawChild)) continue;
+	each(forInKeys(fields), name => {
+		if (!Object.hasOwn(fields, name)) return;
+		if (propertyPath.length === 0 && (name === "help" || name === "json")) return;
+		const rawChild = fields[name];
+		if (!isRecord(rawChild)) return;
 		const requiredHere = parentRequired && required.has(name);
 		propertyPath.push(name);
 		if (hasNamedProperties(rawChild)) {
@@ -365,7 +383,7 @@ function collectLeaves(
 			});
 		}
 		propertyPath.pop();
-	}
+	});
 }
 
 function schemaLeaves(schema: JsonObject): SchemaLeaf[] {
@@ -391,17 +409,19 @@ function unambiguousCliLeaves(leaves: SchemaLeaf[]): { leaves: SchemaLeaf[]; amb
 		owners.add(leaf);
 		ownersBySpelling.set(spelling, owners);
 	};
-	for (const leaf of leaves) {
+	each(leaves, leaf => {
 		const flag = flagName(leaf.path);
 		addOwner(flag, leaf);
 		if (!leaf.repeatable && leaf.kind === "boolean" && !leaf.values) addOwner(`no-${flag}`, leaf);
-	}
+	});
 	const ambiguousLeaves = new Set<SchemaLeaf>();
-	for (const owners of ownersBySpelling.values()) {
+	each(ownersBySpelling.values(), owners => {
 		if (owners.size > 1) {
-			for (const leaf of owners) ambiguousLeaves.add(leaf);
+			each(owners, leaf => {
+				ambiguousLeaves.add(leaf);
+			});
 		}
-	}
+	});
 	const ambiguousFields: string[] = [];
 	const filtered = leaves.filter(leaf => {
 		if (!ambiguousLeaves.has(leaf)) return true;
@@ -440,18 +460,19 @@ function valueUsage(leaf: SchemaLeaf): string {
  * object, so an item field stays required even when its array is optional.
  */
 function objectFieldsHelp(schema: JsonObject, prefix: string, required: boolean): string {
-	if (!isRecord(schema.properties)) return "";
+	const fields = schema.properties;
+	if (!isRecord(fields)) return "";
 	const requiredNames = Array.isArray(schema.required) ? schema.required : [];
 	let rendered = "";
-	for (const name in schema.properties) {
-		if (!Object.hasOwn(schema.properties, name)) continue;
-		const field = schema.properties[name];
-		if (!isRecord(field)) continue;
+	each(forInKeys(fields), name => {
+		if (!Object.hasOwn(fields, name)) return;
+		const field = fields[name];
+		if (!isRecord(field)) return;
 		const fieldPath = `${prefix}.${name}`;
 		const fieldRequired = required && requiredNames.includes(name);
 		if (hasNamedProperties(field)) {
 			rendered += objectFieldsHelp(field, fieldPath, fieldRequired);
-			continue;
+			return;
 		}
 		const array = schemaType(field) === "array";
 		const item = array && isRecord(field.items) ? field.items : field;
@@ -461,7 +482,7 @@ function objectFieldsHelp(schema: JsonObject, prefix: string, required: boolean)
 		if (fieldRequired) rendered += "  (required)";
 		rendered += "\n";
 		if (array) rendered += objectFieldsHelp(item, `${fieldPath}[]`, true);
-	}
+	});
 	return rendered;
 }
 
@@ -475,20 +496,25 @@ export function renderToolHelp(definition: ToolCliDefinition): string {
 		name => isRecord(normalized.properties) && Object.hasOwn(normalized.properties, name),
 	);
 	let rendered = `${definition.name} — ${definition.description ?? "session tool"}\n\nUsage:\n  ${definition.name}`;
-	for (const leaf of leaves.filter(candidate => candidate.positional)) rendered += ` <${leaf.path[0]}>`;
+	each(
+		leaves.filter(candidate => candidate.positional),
+		leaf => {
+			rendered += ` <${leaf.path[0]}>`;
+		},
+	);
 	rendered += " [OPTIONS] [@FILE] [-]\n";
 	const positionals = leaves.filter(candidate => candidate.positional);
 	if (positionals.length > 0) {
 		rendered += "\nArguments:\n";
-		for (const leaf of positionals) {
+		each(positionals, leaf => {
 			rendered += `  <${leaf.path[0]}> ${valueUsage(leaf)}`;
 			if (leaf.description) rendered += `  ${leaf.description}`;
 			rendered += "\n";
-		}
+		});
 	}
 	if (leaves.length > 0) {
 		rendered += "\nOptions:\n";
-		for (const leaf of leaves) {
+		each(leaves, leaf => {
 			const flag = flagName(leaf.path);
 			rendered += `  --${flag}`;
 			if (!leaf.repeatable && leaf.kind === "boolean" && !leaf.values) {
@@ -499,7 +525,7 @@ export function renderToolHelp(definition: ToolCliDefinition): string {
 			if (leaf.repeatable) rendered += "  (repeatable)";
 			rendered += "\n";
 			if (leaf.repeatable && isRecord(leaf.schema.items)) rendered += objectFieldsHelp(leaf.schema.items, "", true);
-		}
+		});
 	}
 	if (reservedFields.length > 0) {
 		rendered += `\nReserved schema fields:\n  ${reservedFields.join(", ")}  Set through -j/--json; their flag names belong to the command line.\n`;
@@ -512,16 +538,19 @@ export function renderToolHelp(definition: ToolCliDefinition): string {
 
 function valueAt(root: JsonObject, propertyPath: string[]): unknown {
 	let value: unknown = root;
-	for (const segment of propertyPath) {
-		if (!isRecord(value) || !Object.hasOwn(value, segment)) return undefined;
-		value = value[segment];
+	{
+		const walked2 = first(propertyPath, (segment): Returned<unknown> | undefined => {
+			if (!isRecord(value) || !Object.hasOwn(value, segment)) return returning(undefined);
+			value = value[segment];
+		});
+		if (walked2) return walked2.value;
 	}
 	return value;
 }
 
 function insertValue(root: JsonObject, propertyPath: string[], value: unknown, repeatable: boolean): void {
 	let target = root;
-	for (const parent of propertyPath.slice(0, -1)) {
+	each(propertyPath.slice(0, -1), parent => {
 		const child = target[parent];
 		if (Object.hasOwn(target, parent) && isRecord(child)) {
 			target = child;
@@ -530,7 +559,7 @@ function insertValue(root: JsonObject, propertyPath: string[], value: unknown, r
 			target[parent] = nested;
 			target = nested;
 		}
-	}
+	});
 	const last = propertyPath.at(-1);
 	if (!last) return;
 	const cloned = cloneJsonValue(value);
@@ -542,13 +571,13 @@ function insertValue(root: JsonObject, propertyPath: string[], value: unknown, r
 }
 
 function deepMerge(target: JsonObject, source: JsonObject): void {
-	for (const name in source) {
-		if (!Object.hasOwn(source, name)) continue;
+	each(forInKeys(source), name => {
+		if (!Object.hasOwn(source, name)) return;
 		const value = source[name];
 		const existing = target[name];
 		if (Object.hasOwn(target, name) && isRecord(existing) && isRecord(value)) deepMerge(existing, value);
 		else target[name] = cloneJsonValue(value);
-	}
+	});
 }
 
 function stripOneNewline(text: string): string {
@@ -564,7 +593,7 @@ async function readBoundedSource(absolutePath: string, signal?: AbortSignal): Pr
 	const chunks: Buffer[] = [];
 	let totalBytes = 0;
 	try {
-		for await (const chunk of stream) {
+		await forAwait(stream, async chunk => {
 			signal?.throwIfAborted();
 			const bytes = Buffer.from(chunk);
 			totalBytes += bytes.byteLength;
@@ -572,7 +601,7 @@ async function readBoundedSource(absolutePath: string, signal?: AbortSignal): Pr
 				throw new ToolCliUsageError(`argument source exceeds ${TOOL_CLI_INPUT_LIMIT_BYTES}-byte limit`);
 			}
 			chunks.push(bytes);
-		}
+		});
 	} catch (error) {
 		if (signal?.aborted) signal.throwIfAborted();
 		throw error;
@@ -709,20 +738,21 @@ function bindSource(
 function validateRequired(schema: JsonObject, value: unknown, propertyPath: string[] = []): void {
 	if (!isRecord(value)) return;
 	if (Array.isArray(schema.required)) {
-		for (const name of schema.required) {
+		each(schema.required, name => {
 			if (typeof name === "string" && !Object.hasOwn(value, name)) {
 				throw new ToolCliUsageError(`missing required argument \`${[...propertyPath, name].join(".")}\``);
 			}
-		}
+		});
 	}
-	if (!isRecord(schema.properties)) return;
-	for (const name in schema.properties) {
-		if (!Object.hasOwn(schema.properties, name)) continue;
-		const childSchema = schema.properties[name];
+	const fields = schema.properties;
+	if (!isRecord(fields)) return;
+	each(forInKeys(fields), name => {
+		if (!Object.hasOwn(fields, name)) return;
+		const childSchema = fields[name];
 		if (Object.hasOwn(value, name) && isRecord(childSchema)) {
 			validateRequired(childSchema, value[name], [...propertyPath, name]);
 		}
-	}
+	});
 }
 
 /** Bind shell arguments entirely from a JSON schema; no tool-specific parser is involved. */
@@ -742,94 +772,121 @@ export async function parseToolArgs(
 	 * flag (or `--`), matching the `--paths <STRING>...` usage line.
 	 */
 	let activeArrayLeaf: SchemaLeaf | undefined;
-	for (let index = 0; index < argv.length; index += 1) {
-		const argument = argv[index]!;
-		if (optionsEnded) {
-			bindLiteral(leaves, output, overrides, argument, argument);
-			continue;
-		}
-		if (argument === "--") {
-			optionsEnded = true;
-			activeArrayLeaf = undefined;
-			continue;
-		}
-		if (argument === "-" || (argument.startsWith("@") && argument.length > 1)) {
-			activeArrayLeaf = undefined;
-			const source = await readArgumentSource(argument, options);
-			bindSource(leaves, output, overrides, source!.text, source!.origin);
-			continue;
-		}
-		if (argument === "-j" || argument === "--json" || argument.startsWith("--json=")) {
-			activeArrayLeaf = undefined;
-			const raw = argument.startsWith("--json=") ? argument.slice("--json=".length) : argv[++index];
-			if (raw === undefined) throw new ToolCliUsageError(`flag \`${argument}\` requires a value`);
-			const source = await readArgumentSource(raw, options);
-			let parsed: unknown;
-			try {
-				parsed = JSON.parse(source?.text ?? raw);
-			} catch (error) {
-				throw new ToolCliUsageError(
-					`invalid JSON for \`--json\`${error instanceof Error ? `: ${error.message}` : ""}`,
-				);
-			}
-			if (!isRecord(parsed)) throw new ToolCliUsageError("`--json` must be a JSON object");
-			deepMerge(output, parsed);
-			continue;
-		}
-		if (!argument.startsWith("--")) {
-			if (argument.startsWith("-")) throw new ToolCliUsageError(`unknown flag \`${argument}\``);
-			if (activeArrayLeaf) {
-				// Still filling the preceding array flag's values.
-				insertValue(overrides, activeArrayLeaf.path, coerce(activeArrayLeaf, argument, argument), true);
-				continue;
-			}
-			bindLiteral(leaves, output, overrides, argument, argument);
-			continue;
-		}
-		const equals = argument.indexOf("=");
-		let rawFlag = argument.slice(2, equals < 0 ? undefined : equals);
-		const inline = equals < 0 ? undefined : argument.slice(equals + 1);
-		let leaf = leaves.find(candidate => flagName(candidate.path) === rawFlag);
-		let negative = false;
-		if (!leaf && rawFlag.startsWith("no-")) {
-			negative = true;
-			rawFlag = rawFlag.slice(3);
-			leaf = leaves.find(candidate => flagName(candidate.path) === rawFlag);
-		}
-		if (!leaf) throw new ToolCliUsageError(`unknown flag \`${argument}\``);
-		// Every flag ends the previous array flag's value run.
-		activeArrayLeaf = undefined;
-		if (!leaf.repeatable && leaf.kind === "boolean" && !leaf.values) {
-			if (negative && inline !== undefined) {
-				throw new ToolCliUsageError(`invalid value for \`${argument}\`; expected a flag without a value`);
-			}
-			let value = inline;
-			if (value === undefined && !negative) {
-				const next = argv[index + 1];
-				if (next === "true" || next === "false") {
-					value = next;
+	{
+		let index = 0;
+		await unfoldAsync(async () => {
+			if (!(index < argv.length)) return BREAK;
+			const argument = argv[index]!;
+			if (optionsEnded) {
+				bindLiteral(leaves, output, overrides, argument, argument);
+				{
 					index += 1;
+					return;
 				}
 			}
-			insertValue(overrides, leaf.path, value === undefined ? !negative : coerce(leaf, value, argument), false);
-			continue;
-		}
-		if (negative) throw new ToolCliUsageError(`unknown flag \`${argument}\``);
-		const raw = inline ?? argv[++index];
-		if (raw === undefined) throw new ToolCliUsageError(`flag \`${argument}\` requires a value`);
-		const source = await readArgumentSource(raw, options);
-		insertValue(
-			overrides,
-			leaf.path,
-			coerce(leaf, source ? stripOneNewline(source.text) : raw, argument),
-			leaf.repeatable,
-		);
-		if (leaf.repeatable && leaf.kind !== "boolean") activeArrayLeaf = leaf;
+			if (argument === "--") {
+				optionsEnded = true;
+				activeArrayLeaf = undefined;
+				{
+					index += 1;
+					return;
+				}
+			}
+			if (argument === "-" || (argument.startsWith("@") && argument.length > 1)) {
+				activeArrayLeaf = undefined;
+				const source = await readArgumentSource(argument, options);
+				bindSource(leaves, output, overrides, source!.text, source!.origin);
+				{
+					index += 1;
+					return;
+				}
+			}
+			if (argument === "-j" || argument === "--json" || argument.startsWith("--json=")) {
+				activeArrayLeaf = undefined;
+				const raw = argument.startsWith("--json=") ? argument.slice("--json=".length) : argv[++index];
+				if (raw === undefined) throw new ToolCliUsageError(`flag \`${argument}\` requires a value`);
+				const source = await readArgumentSource(raw, options);
+				let parsed: unknown;
+				try {
+					parsed = JSON.parse(source?.text ?? raw);
+				} catch (error) {
+					throw new ToolCliUsageError(
+						`invalid JSON for \`--json\`${error instanceof Error ? `: ${error.message}` : ""}`,
+					);
+				}
+				if (!isRecord(parsed)) throw new ToolCliUsageError("`--json` must be a JSON object");
+				deepMerge(output, parsed);
+				{
+					index += 1;
+					return;
+				}
+			}
+			if (!argument.startsWith("--")) {
+				if (argument.startsWith("-")) throw new ToolCliUsageError(`unknown flag \`${argument}\``);
+				if (activeArrayLeaf) {
+					// Still filling the preceding array flag's values.
+					insertValue(overrides, activeArrayLeaf.path, coerce(activeArrayLeaf, argument, argument), true);
+					{
+						index += 1;
+						return;
+					}
+				}
+				bindLiteral(leaves, output, overrides, argument, argument);
+				{
+					index += 1;
+					return;
+				}
+			}
+			const equals = argument.indexOf("=");
+			let rawFlag = argument.slice(2, equals < 0 ? undefined : equals);
+			const inline = equals < 0 ? undefined : argument.slice(equals + 1);
+			let leaf = leaves.find(candidate => flagName(candidate.path) === rawFlag);
+			let negative = false;
+			if (!leaf && rawFlag.startsWith("no-")) {
+				negative = true;
+				rawFlag = rawFlag.slice(3);
+				leaf = leaves.find(candidate => flagName(candidate.path) === rawFlag);
+			}
+			if (!leaf) throw new ToolCliUsageError(`unknown flag \`${argument}\``);
+			// Every flag ends the previous array flag's value run.
+			activeArrayLeaf = undefined;
+			if (!leaf.repeatable && leaf.kind === "boolean" && !leaf.values) {
+				if (negative && inline !== undefined) {
+					throw new ToolCliUsageError(`invalid value for \`${argument}\`; expected a flag without a value`);
+				}
+				let value = inline;
+				if (value === undefined && !negative) {
+					const next = argv[index + 1];
+					if (next === "true" || next === "false") {
+						value = next;
+						index += 1;
+					}
+				}
+				insertValue(overrides, leaf.path, value === undefined ? !negative : coerce(leaf, value, argument), false);
+				{
+					index += 1;
+					return;
+				}
+			}
+			if (negative) throw new ToolCliUsageError(`unknown flag \`${argument}\``);
+			const raw = inline ?? argv[++index];
+			if (raw === undefined) throw new ToolCliUsageError(`flag \`${argument}\` requires a value`);
+			const source = await readArgumentSource(raw, options);
+			insertValue(
+				overrides,
+				leaf.path,
+				coerce(leaf, source ? stripOneNewline(source.text) : raw, argument),
+				leaf.repeatable,
+			);
+			if (leaf.repeatable && leaf.kind !== "boolean") activeArrayLeaf = leaf;
+
+			index += 1;
+		});
 	}
-	for (const leaf of leaves) {
+	each(leaves, leaf => {
 		const value = valueAt(overrides, leaf.path);
 		if (value !== undefined) insertValue(output, leaf.path, value, false);
-	}
+	});
 	validateRequired(normalized, output);
 	const materialized = materializeJsonValue(output);
 	if (!isRecord(materialized)) throw new ToolCliUsageError("arguments must be a JSON object");
@@ -842,9 +899,12 @@ function errorResult(name: string, message: string, exitCode: number): ToolCliRe
 
 /** Whether the command line requests help before the end-of-options marker. */
 export function requestsToolHelp(argv: readonly string[]): boolean {
-	for (const argument of argv) {
-		if (argument === "--") return false;
-		if (argument === "-h" || argument === "--help") return true;
+	{
+		const walked3 = first(argv, (argument): Returned<boolean> | undefined => {
+			if (argument === "--") return returning(false);
+			if (argument === "-h" || argument === "--help") return returning(true);
+		});
+		if (walked3) return walked3.value;
 	}
 	return false;
 }

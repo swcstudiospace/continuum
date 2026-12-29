@@ -86,12 +86,11 @@ export function pageMenuScan(target: unknown, limit: number, attribute: string):
 		if (label) return clip(label);
 		const labelledBy = node.getAttribute("aria-labelledby");
 		if (labelledBy) {
-			const parts: string[] = [];
-			for (const id of labelledBy.split(/\s+/)) {
+			const parts = labelledBy.split(/\s+/).flatMap(id => {
 				const labeller = id ? doc.getElementById(id) : null;
 				const text = labeller ? textOf(labeller) : "";
-				if (text) parts.push(text);
-			}
+				return text ? [text] : [];
+			});
 			if (parts.length > 0) return clip(parts.join(" "));
 		}
 		if (!own) return "";
@@ -122,8 +121,8 @@ export function pageMenuScan(target: unknown, limit: number, attribute: string):
 		}
 		if (branch.matches("li,[role=listitem]")) return undefined;
 		const inItem = holder.matches("li,[role=menuitem],[role=none],[role=presentation]");
-		let sibling = branch.previousElementSibling;
-		for (let step = 0; sibling && step < 3; step++, sibling = sibling.previousElementSibling) {
+		const search = (sibling: PageNode | null, step: number): Level | undefined => {
+			if (!sibling || step >= 3) return undefined;
 			if (sibling.matches(HEADING)) return level(sibling, false);
 			if (sibling.matches(TRIGGER)) return level(sibling, true);
 			if (inItem) {
@@ -137,14 +136,18 @@ export function pageMenuScan(target: unknown, limit: number, attribute: string):
 				}
 			}
 			if (textOf(sibling)) return undefined;
-		}
-		return undefined;
+			return search(sibling.previousElementSibling, step + 1);
+		};
+		return search(branch.previousElementSibling, 0);
 	};
 	/** Levels above `element`, outermost first. */
 	const ancestry = (element: PageNode): Level[] => {
 		const levels: Level[] = [];
 		let branch = element;
-		for (let holder = element.parentElement; holder && holder !== doc.body; holder = holder.parentElement) {
+		let holder: PageNode | null = element.parentElement;
+		// `Array.from` drains the iterator on a flat stack: ancestor chains have no depth limit.
+		const climb = (): IteratorResult<number> => {
+			if (!holder || holder === doc.body) return { done: true, value: 0 };
 			const opener = branch === element ? undefined : openerOf(branch, holder, element);
 			if (opener && levels.at(-1)?.text !== opener.text) levels.push(opener);
 			if (holder.matches(REGION)) {
@@ -152,23 +155,26 @@ export function pageMenuScan(target: unknown, limit: number, attribute: string):
 				if (text && levels.at(-1)?.text !== text) levels.push({ node: holder, text, opener: false });
 			}
 			branch = holder;
-		}
+			holder = holder.parentElement;
+			return { done: false, value: 0 };
+		};
+		Array.from({ [Symbol.iterator]: () => ({ next: climb }) });
 		return levels.reverse();
 	};
 	if (start) return { path: ancestry(start).map(level => level.text), items: [] };
 
-	for (const tagged of doc.querySelectorAll(`[${attribute}]`)) tagged.removeAttribute(attribute);
+	Array.from(doc.querySelectorAll(`[${attribute}]`)).forEach(tagged => tagged.removeAttribute(attribute));
 	const items: HiddenMenuItem[] = [];
 	const openerTags = new Map<PageNode, string>();
-	for (const node of doc.body?.querySelectorAll(ITEM) ?? []) {
-		if (items.length >= limit) break;
-		if (!hidden(node)) continue;
+	Array.from(doc.body?.querySelectorAll(ITEM) ?? []).some(node => {
+		if (items.length >= limit) return true;
+		if (!hidden(node)) return false;
 		const label = nameOf(node, true);
-		if (!label) continue;
+		if (!label) return false;
 		const levels = ancestry(node);
 		const openers = levels.filter(level => level.opener);
 		// The outermost opener must be on screen to hover; a closed menu inside a hidden page part is not a menu.
-		if (openers.length === 0 || hidden(openers[0]!.node)) continue;
+		if (openers.length === 0 || hidden(openers[0]!.node)) return false;
 		const tag = `h${items.length + 1}`;
 		node.setAttribute(attribute, tag);
 		const reveal: MenuOpener[] = openers.map(level => {
@@ -192,7 +198,8 @@ export function pageMenuScan(target: unknown, limit: number, attribute: string):
 			path: levels.map(level => level.text),
 			reveal,
 		});
-	}
+		return false;
+	});
 	return { path: [], items };
 }
 

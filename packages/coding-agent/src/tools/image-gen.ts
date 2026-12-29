@@ -25,6 +25,7 @@ import { journalCompletion } from "../session/model-usage-journal";
 import { resolveConfiguredModelTarget } from "../session/role-models";
 import { saveImagesToTemp } from "../utils/image-temp";
 import { resolveReadPath, specialFileKind } from "./path-utils";
+import { each, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const IMAGE_TIMEOUT = 3 * 60 * 1000;
 const MAX_IMAGE_SIZE = 35 * 1024 * 1024;
@@ -123,14 +124,14 @@ function resolveHostedImageCarrier(
 	if (activeModel?.provider === selectedModel.provider && activeModel.hostedImage) return activeModel;
 	let carrier: Model | undefined;
 	let carrierInput = Infinity;
-	for (const model of modelRegistry.getAvailable()) {
-		if (model.provider !== selectedModel.provider || !model.hostedImage) continue;
+	each(modelRegistry.getAvailable(), model => {
+		if (model.provider !== selectedModel.provider || !model.hostedImage) return;
 		const input = getEffectiveTokenCost(model.cost).input;
 		if (!carrier || input < carrierInput) {
 			carrier = model;
 			carrierInput = input;
 		}
-	}
+	});
 	return carrier;
 }
 
@@ -202,11 +203,11 @@ async function buildToolResult(
 	const modelLine =
 		ranModel === model.id ? `Model: ${ranModel}` : `Model: ${ranModel} (catalog entry ${model.provider}/${model.id})`;
 	const lines = [`Provider: ${model.provider}`, modelLine, `Generated ${imagePaths.length} image(s):`];
-	for (const [index, imagePath] of imagePaths.entries()) {
+	each(imagePaths.entries(), ([index, imagePath]) => {
 		const { size, quality } = result.images[index] ?? {};
 		const meta = [size, quality && `quality ${quality}`].filter(Boolean).join(", ");
 		lines.push(meta ? `  ${imagePath} (${meta})` : `  ${imagePath}`);
-	}
+	});
 	if (result.text) lines.push("", result.text.trim());
 	const images = result.images.map(({ data, mimeType }): ImageContent => ({ type: "image", data, mimeType }));
 	return {
@@ -258,89 +259,92 @@ export const imageGenTool: CustomTool<typeof imageGenSchema, ImageGenToolDetails
 			const authenticated = async (model: Model) =>
 				isAuthenticated(await registry.getApiKey(model, sessionId, { signal: requestSignal }));
 			let inputImages: ImageGenerationRequest["inputImages"];
-			for (const model of candidates) {
-				const label = `${model.provider}/${model.id}`;
-				if (offline && (!activeProvider || model.provider !== activeProvider)) {
-					skipped.push(`${label} (offline provider restriction)`);
-					continue;
-				}
-				if (!isImageGenerationApi(model.api)) {
-					logger.warn("Skipping unsupported image model API", {
-						provider: model.provider,
-						model: model.id,
-						api: model.api,
+			{
+				const walked = await firstAsync(candidates, async model => {
+					const label = `${model.provider}/${model.id}`;
+					if (offline && (!activeProvider || model.provider !== activeProvider)) {
+						skipped.push(`${label} (offline provider restriction)`);
+						return;
+					}
+					if (!isImageGenerationApi(model.api)) {
+						logger.warn("Skipping unsupported image model API", {
+							provider: model.provider,
+							model: model.id,
+							api: model.api,
+						});
+						skipped.push(`${label} (unsupported ${model.api})`);
+						return;
+					}
+					if (!(await authenticated(model))) {
+						skipped.push(`${label} (credentials unavailable)`);
+						return;
+					}
+
+					let carrier: Model | undefined;
+					if (model.api === "openai-responses" || model.api === "openai-codex-responses") {
+						carrier = model.hostedImage ? model : resolveHostedImageCarrier(registry, model, ctx.model);
+						if (!carrier) {
+							skipped.push(`${label} (hosted chat carrier unavailable)`);
+							return;
+						}
+						if (offline && carrier.provider !== activeProvider) {
+							skipped.push(`${carrier.provider}/${carrier.id} (offline provider restriction)`);
+							return;
+						}
+						if (!(await authenticated(carrier))) {
+							skipped.push(`${label} (carrier credentials unavailable)`);
+							return;
+						}
+					}
+
+					if (!inputImages) {
+						inputImages = [];
+						await eachAsync(params.input ?? [], async input => {
+							inputImages!.push(await resolveInputImage(input, ctx.sessionManager.getCwd()));
+						});
+					}
+					const request: ImageGenerationRequest = {
+						prompt: assemblePrompt(params),
+						inputImages,
+						aspectRatio: params.aspect_ratio,
+						imageSize: params.image_size,
+						count: 1,
+					};
+					// The tool result's `details.usage` is display-only: session totals never sum it, so the request is
+					// journaled here. Usage only: the result already names the images. The context types its manager
+					// read-only; the session manager behind it journals, a worker child's snapshot view is skipped.
+					const journal = journalCompletion(ctx.sessionManager, {
+						purpose: "image-gen",
+						role: "image",
+						usageOnly: true,
 					});
-					skipped.push(`${label} (unsupported ${model.api})`);
-					continue;
-				}
-				if (!(await authenticated(model))) {
-					skipped.push(`${label} (credentials unavailable)`);
-					continue;
-				}
-
-				let carrier: Model | undefined;
-				if (model.api === "openai-responses" || model.api === "openai-codex-responses") {
-					carrier = model.hostedImage ? model : resolveHostedImageCarrier(registry, model, ctx.model);
-					if (!carrier) {
-						skipped.push(`${label} (hosted chat carrier unavailable)`);
-						continue;
+					try {
+						const started = performance.now();
+						const result = await generateImage(withRegistryHeaders(model, registry), request, {
+							apiKey: registry.resolver(carrier ?? model, sessionId),
+							fetch: ctx.fetch ?? fetch,
+							signal: requestSignal,
+							carrier: carrier && withRegistryHeaders(carrier, registry),
+							sessionId,
+						});
+						journal?.({
+							role: "assistant",
+							content: [],
+							api: model.api,
+							provider: model.provider,
+							model: result.model ?? model.id,
+							usage: result.usage,
+							stopReason: "stop",
+							timestamp: Date.now(),
+							duration: Math.round(performance.now() - started),
+						});
+						return returning(buildToolResult(model, result, params.image_size));
+					} catch (error) {
+						if (!(error instanceof ProviderHttpError) || requestSignal?.aborted) throw error;
+						failures.push(error);
 					}
-					if (offline && carrier.provider !== activeProvider) {
-						skipped.push(`${carrier.provider}/${carrier.id} (offline provider restriction)`);
-						continue;
-					}
-					if (!(await authenticated(carrier))) {
-						skipped.push(`${label} (carrier credentials unavailable)`);
-						continue;
-					}
-				}
-
-				if (!inputImages) {
-					inputImages = [];
-					for (const input of params.input ?? []) {
-						inputImages.push(await resolveInputImage(input, ctx.sessionManager.getCwd()));
-					}
-				}
-				const request: ImageGenerationRequest = {
-					prompt: assemblePrompt(params),
-					inputImages,
-					aspectRatio: params.aspect_ratio,
-					imageSize: params.image_size,
-					count: 1,
-				};
-				// The tool result's `details.usage` is display-only: session totals never sum it, so the request is
-				// journaled here. Usage only: the result already names the images. The context types its manager
-				// read-only; the session manager behind it journals, a worker child's snapshot view is skipped.
-				const journal = journalCompletion(ctx.sessionManager, {
-					purpose: "image-gen",
-					role: "image",
-					usageOnly: true,
 				});
-				try {
-					const started = performance.now();
-					const result = await generateImage(withRegistryHeaders(model, registry), request, {
-						apiKey: registry.resolver(carrier ?? model, sessionId),
-						fetch: ctx.fetch ?? fetch,
-						signal: requestSignal,
-						carrier: carrier && withRegistryHeaders(carrier, registry),
-						sessionId,
-					});
-					journal?.({
-						role: "assistant",
-						content: [],
-						api: model.api,
-						provider: model.provider,
-						model: result.model ?? model.id,
-						usage: result.usage,
-						stopReason: "stop",
-						timestamp: Date.now(),
-						duration: Math.round(performance.now() - started),
-					});
-					return buildToolResult(model, result, params.image_size);
-				} catch (error) {
-					if (!(error instanceof ProviderHttpError) || requestSignal?.aborted) throw error;
-					failures.push(error);
-				}
+				if (walked) return walked.value;
 			}
 
 			const attempted = candidates.map(model => `${model.provider}/${model.id}`).join(", ");

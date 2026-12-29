@@ -3,6 +3,7 @@ import { untilAborted } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../tool-errors";
 import type { ElementHandle, Page } from "puppeteer-core";
 import { isNavigatedContextError } from "./navigation";
+import { BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Default computed-style properties returned by `tab.styles()`. */
 const DEFAULT_STYLE_NAMES =
@@ -212,38 +213,69 @@ export function textMatches(element: Element | null, source: string, flags: stri
 	if (!(target instanceof PageElement)) return false;
 
 	const elementsIn = (root: PageNode) => createTreeWalker.call(page.document, root, 1);
+	// Calls `step` until it returns false, on a flat stack however large the page is.
+	const repeat = (step: () => boolean): void => {
+		const next = (): IteratorResult<number> => (step() ? { done: false, value: 0 } : { done: true, value: 0 });
+		Array.from({ [Symbol.iterator]: () => ({ next }) });
+	};
 	// Slots, components (a closed root cannot be seen, so any custom element counts), and every element around one.
 	const interrupted = new Set<PageNode>();
 	// Grows while it is walked: `target`, then every open root below it. No recursion, so depth cannot end the wait.
 	const scopes: PageNode[] = [target];
-	for (const scope of scopes) {
+	let scanned = 0;
+	repeat(() => {
+		const scope = scopes[scanned++];
+		if (!scope) return false;
 		const elements = elementsIn(scope);
-		for (let node = scope === target ? target : elements.nextNode(); node; node = elements.nextNode()) {
+		let node: PageNode | null = scope === target ? target : elements.nextNode();
+		repeat(() => {
+			if (!node) return false;
 			const root: PageNode | null = shadowRoot.call(node);
 			const name: string = localName.call(node);
 			if (root) scopes.push(root);
-			if (!root && name !== "slot" && !name.includes("-")) continue;
-			for (let up = node; up && !interrupted.has(up); up = parentNode.call(up)) interrupted.add(up);
-		}
-	}
-	for (const root of scopes.slice(1)) {
+			if (root || name === "slot" || name.includes("-")) {
+				let up: PageNode | null = node;
+				repeat(() => {
+					if (!up || interrupted.has(up)) return false;
+					interrupted.add(up);
+					up = parentNode.call(up);
+					return true;
+				});
+			}
+			node = elements.nextNode();
+			return true;
+		});
+		return true;
+	});
+	return scopes.slice(1).some(root => {
 		const elements = elementsIn(root);
-		for (let node = elements.nextNode(); node;) {
+		let node = elements.nextNode();
+		let found = false;
+		repeat(() => {
+			if (!node) return false;
 			// The `innerText` of an element without a box (hidden, or taken in by no slot) is its `textContent`, hidden text
 			// and all. `checkVisibility` would not do: WebKit has none before Safari 17.4, and calls an unslotted one visible.
 			const whole =
 				!interrupted.has(node) && node instanceof PageHtmlElement && getClientRects.call(node).length > 0;
 			if (!whole) {
 				node = elements.nextNode();
-				continue;
+				return true;
 			}
-			if (matches(innerText.call(node))) return true;
+			if (matches(innerText.call(node))) {
+				found = true;
+				return false;
+			}
 			// On to the next element that is not inside this one.
 			node = elements.nextSibling();
-			while (!node && elements.parentNode()) node = elements.nextSibling();
-		}
-	}
-	return false;
+			repeat(() => {
+				if (node || !elements.parentNode()) return false;
+				node = elements.nextSibling();
+				return true;
+			});
+			return true;
+		});
+		return found;
+	});
 }
 
 /** Wait until text appears in the document body or a scoped element. */
@@ -255,19 +287,23 @@ export async function waitForPageText(
 	const deadline = Date.now() + opts.timeout;
 	const { selector, signal } = opts;
 	const { source, flags, inShadow } = waitTextPattern(text, opts.exact);
-	while (Date.now() <= deadline) {
-		try {
-			const found = selector
-				? await withFirst(page, selector, signal, false, handle =>
-						handle.evaluate(textMatches, source, flags, inShadow),
-					)
-				: await untilAborted(signal, () => page.evaluate(textMatches, null, source, flags, inShadow));
-			if (found) return;
-		} catch (error) {
-			// The text may well be on the page a navigation is bringing in; read that one on the next poll.
-			if (signal.aborted || !isNavigatedContextError(error)) throw error;
-		}
-		await untilAborted(signal, () => Bun.sleep(Math.min(100, Math.max(1, deadline - Date.now()))));
+	{
+		const walked = await unfoldAsync(async () => {
+			if (!(Date.now() <= deadline)) return BREAK;
+			try {
+				const found = selector
+					? await withFirst(page, selector, signal, false, handle =>
+							handle.evaluate(textMatches, source, flags, inShadow),
+						)
+					: await untilAborted(signal, () => page.evaluate(textMatches, null, source, flags, inShadow));
+				if (found) return returning(undefined);
+			} catch (error) {
+				// The text may well be on the page a navigation is bringing in; read that one on the next poll.
+				if (signal.aborted || !isNavigatedContextError(error)) throw error;
+			}
+			await untilAborted(signal, () => Bun.sleep(Math.min(100, Math.max(1, deadline - Date.now()))));
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 	throw new ToolError(`${waitTextLabel(text)} timed out after ${opts.timeout}ms`);
 }

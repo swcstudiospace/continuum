@@ -18,6 +18,7 @@ import { earlierCalls, everyCall } from "./earlier-calls";
 import { createReportIssueTool, isAutoQaEnabled } from "./report-tool-issue";
 import { toolCommandCallName, toolCommandDispatches } from "./tool-commands";
 import { ToolError } from "./tool-errors";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Model-visible banner on a staged preview: its diff matches applied-edit output, so without it the model reads the change as applied. */
 export const PREVIEW_PENDING_NOTICE =
@@ -70,10 +71,16 @@ function parseResolveDetails(value: unknown): ResolveDetails | undefined {
 /** Resolution details of a completed `resolve`/`reject`, direct or the last one dispatched by `bash`. */
 export function resolveDispatchDetails(toolName: string, result: unknown): ResolveDetails | undefined {
 	if (isResolutionCommand(toolName)) return isRecord(result) ? parseResolveDetails(result.details) : undefined;
-	for (const dispatch of toolCommandDispatches(toolName, result).toReversed()) {
-		if (dispatch.mode !== "execute" || !isResolutionCommand(dispatch.tool)) continue;
-		const details = parseResolveDetails(dispatch.inner);
-		if (details) return details;
+	{
+		const walked = first(
+			toolCommandDispatches(toolName, result).toReversed(),
+			(dispatch): Returned<ResolveDetails | undefined> | undefined => {
+				if (dispatch.mode !== "execute" || !isResolutionCommand(dispatch.tool)) return;
+				const details = parseResolveDetails(dispatch.inner);
+				if (details) return returning(details);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
