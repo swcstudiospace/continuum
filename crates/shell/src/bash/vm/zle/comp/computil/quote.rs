@@ -7,7 +7,7 @@ use super::{fin, gate, px, quote_opts};
 use crate::bash::{
 	syntax::zsh::tok::metafy,
 	vm::{
-		builtins::{Ctx, R, done, zsh_args::Ops},
+		builtins::{Ctx, Need, R, done, zsh_args::Ops},
 		zsh::{
 			params::{self, PmFlags},
 			text::QuoteOpts,
@@ -44,16 +44,16 @@ pub fn compquote(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let prefix = ops.isset(b'p');
 	let o = quote_opts(ctx)?;
 	let mut failed = false;
-	for name in args {
+	args.iter().try_for_each(|name| -> Result<(), Need> {
 		let meta = metafy(name);
 		let mut pos = 0;
 		let Some(v) = px(ctx, &mut failed, |ex| params::fetchvalue(ex, &meta, &mut pos, 0, 0))?
 		else {
-			continue;
+			return Ok(());
 		};
 		let Some(mut v) = v else {
 			ctx.usage(format!("unknown parameter: {}", BStr::new(name)));
-			continue;
+			return Ok(());
 		};
 		match v.pm.flags.type_bits() {
 			PmFlags::SCALAR => {
@@ -71,11 +71,12 @@ pub fn compquote(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 					.iter()
 					.map(|e| comp_quote(&metafy(e), qt, prefix, o))
 					.collect();
-				let mut w = params::Value::of(v.pm.clone());
+				let mut w = params::Value::of(v.pm);
 				px(ctx, &mut failed, |ex| w.setarrvalue(ex, new))?;
 			},
 			_ => ctx.usage(format!("invalid parameter type: {}", BStr::new(name))),
 		}
-	}
+		Ok(())
+	})?;
 	fin(0, failed)
 }

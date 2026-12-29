@@ -30,11 +30,18 @@ pub fn deltochar(_zw: &mut Zw<'_, '_>) -> WResult {
 		let mut n = zw.mult();
 		let is = |ed: &super::Editor, at: usize| c.is_some_and(|c| ed.line.get(at) == Some(&c));
 		if n > 0 {
-			while n > 0 && dest != ll {
-				n -= 1;
-				while dest != ll && !is(zw.ed, dest) {
-					utils::incpos(zw.ed, &mut dest);
+			omp_continuum::unfold(|| {
+				if !(n > 0 && dest != ll) {
+					return Some(());
 				}
+				n -= 1;
+				omp_continuum::unfold(|| {
+					if dest == ll || is(zw.ed, dest) {
+						return Some(());
+					}
+					utils::incpos(zw.ed, &mut dest);
+					None
+				});
 				if dest != ll {
 					if !zap || n > 0 {
 						utils::incpos(zw.ed, &mut dest);
@@ -45,17 +52,25 @@ pub fn deltochar(_zw: &mut Zw<'_, '_>) -> WResult {
 						ok = true;
 					}
 				}
-			}
+				None
+			});
 		} else {
 			// The character under the cursor does not count going backwards.
 			if dest > 0 {
 				utils::decpos(zw.ed, &mut dest);
 			}
-			while n != 0 && dest != 0 {
-				n += 1;
-				while dest != 0 && !is(zw.ed, dest) {
-					utils::decpos(zw.ed, &mut dest);
+			omp_continuum::unfold(|| {
+				if !(n != 0 && dest != 0) {
+					return Some(());
 				}
+				n += 1;
+				omp_continuum::unfold(|| {
+					if dest == 0 || is(zw.ed, dest) {
+						return Some(());
+					}
+					utils::decpos(zw.ed, &mut dest);
+					None
+				});
 				if is(zw.ed, dest) {
 					if n == 0 {
 						let ct = zw.ed.cs - dest - usize::from(zap);
@@ -66,7 +81,8 @@ pub fn deltochar(_zw: &mut Zw<'_, '_>) -> WResult {
 						utils::decpos(zw.ed, &mut dest);
 					}
 				}
-			}
+				None
+			});
 		}
 		WResult::Done(i32::from(!ok))
 	})
@@ -77,13 +93,13 @@ pub fn deltochar(_zw: &mut Zw<'_, '_>) -> WResult {
 pub fn boot(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) {
 	let zle = super::zle_mut(k, cx, vp);
 	let widgets = Arc::make_mut(&mut zle.widgets);
-	for name in ["delete-to-char", "zap-to-char"] {
+	IntoIterator::into_iter(["delete-to-char", "zap-to-char"]).for_each(|name| {
 		let w = Widget {
 			flags: wflags::INT | wflags::KILL | wflags::KEEPSUFFIX,
 			kind:  Kind::Native(deltochar),
 		};
 		widgets.add_internal(name.as_bytes(), w);
-	}
+	});
 }
 
 /// zsh/deltochar's `cleanup_`: the widgets go.
@@ -92,7 +108,8 @@ pub fn cleanup(vp: &mut Vproc) {
 		return;
 	};
 	let widgets = Arc::make_mut(&mut zle.widgets);
-	for name in ["delete-to-char", "zap-to-char", ".delete-to-char", ".zap-to-char"] {
-		widgets.remove_internal(name.as_bytes());
-	}
+	IntoIterator::into_iter(["delete-to-char", "zap-to-char", ".delete-to-char", ".zap-to-char"])
+		.for_each(|name| {
+			widgets.remove_internal(name.as_bytes());
+		});
 }

@@ -69,22 +69,30 @@ fn word_before(ed: &Editor, wc: &WordChars, pos: usize) -> (bool, usize) {
 /// The start of the `n`-th word back from `x` (zsh's backward loops: skip
 /// non-word characters, then word characters).
 fn back_words(ed: &Editor, wc: &WordChars, mut x: usize, n: i64) -> usize {
-	for _ in 0..n {
-		while x != 0 {
+	(0..n).for_each(|_| {
+		omp_continuum::unfold(|| {
+			if x == 0 {
+				return Some(());
+			}
 			let (w, p) = word_before(ed, wc, x);
 			if w {
-				break;
+				return Some(());
 			}
 			x = p;
-		}
-		while x != 0 {
+			None
+		});
+		omp_continuum::unfold(|| {
+			if x == 0 {
+				return Some(());
+			}
 			let (w, p) = word_before(ed, wc, x);
 			if !w {
-				break;
+				return Some(());
 			}
 			x = p;
-		}
-	}
+			None
+		});
+	});
 	x
 }
 
@@ -93,14 +101,22 @@ fn back_words(ed: &Editor, wc: &WordChars, mut x: usize, n: i64) -> usize {
 /// characters).
 fn fore_words(ed: &Editor, wc: &WordChars, mut x: usize, n: i64) -> usize {
 	let ll = ed.line.len();
-	for _ in 0..n {
-		while x != ll && !word_at(ed, wc, x) {
+	(0..n).for_each(|_| {
+		omp_continuum::unfold(|| {
+			if x == ll || word_at(ed, wc, x) {
+				return Some(());
+			}
 			utils::incpos(ed, &mut x);
-		}
-		while x != ll && word_at(ed, wc, x) {
+			None
+		});
+		omp_continuum::unfold(|| {
+			if !(x != ll && word_at(ed, wc, x)) {
+				return Some(());
+			}
 			utils::incpos(ed, &mut x);
-		}
-	}
+			None
+		});
+	});
 	x
 }
 
@@ -121,16 +137,27 @@ pub fn forward_word(ed: &mut Editor, wc: &WordChars) -> i32 {
 		return with_mult(ed, n, |ed| backward_word(ed, wc));
 	}
 	let ll = ed.line.len();
-	for left in (0..n).rev() {
-		while ed.cs != ll && word_at(ed, wc, ed.cs) {
+	if let std::ops::ControlFlow::Break(value) = (0..n).rev().try_for_each(|left| {
+		omp_continuum::unfold(|| {
+			if !(ed.cs != ll && word_at(ed, wc, ed.cs)) {
+				return Some(());
+			}
 			utils::inccs(ed);
-		}
+			None
+		});
 		if ed.ls.wordflag && left == 0 {
-			return 0;
+			return std::ops::ControlFlow::Break(0);
 		}
-		while ed.cs != ll && !word_at(ed, wc, ed.cs) {
+		omp_continuum::unfold(|| {
+			if ed.cs == ll || word_at(ed, wc, ed.cs) {
+				return Some(());
+			}
 			utils::inccs(ed);
-		}
+			None
+		});
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	0
 }
@@ -142,16 +169,27 @@ pub fn emacs_forward_word(ed: &mut Editor, wc: &WordChars) -> i32 {
 		return with_mult(ed, n, |ed| emacs_backward_word(ed, wc));
 	}
 	let ll = ed.line.len();
-	for left in (0..n).rev() {
-		while ed.cs != ll && !word_at(ed, wc, ed.cs) {
+	if let std::ops::ControlFlow::Break(value) = (0..n).rev().try_for_each(|left| {
+		omp_continuum::unfold(|| {
+			if ed.cs == ll || word_at(ed, wc, ed.cs) {
+				return Some(());
+			}
 			utils::inccs(ed);
-		}
+			None
+		});
 		if ed.ls.wordflag && left == 0 {
-			return 0;
+			return std::ops::ControlFlow::Break(0);
 		}
-		while ed.cs != ll && word_at(ed, wc, ed.cs) {
+		omp_continuum::unfold(|| {
+			if !(ed.cs != ll && word_at(ed, wc, ed.cs)) {
+				return Some(());
+			}
 			utils::inccs(ed);
-		}
+			None
+		});
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	0
 }
@@ -268,17 +306,28 @@ pub fn change_case(ed: &mut Editor, wc: &WordChars, op: CaseOp) -> i32 {
 	let neg = n < 0;
 	let ocs = ed.cs;
 	let ll = ed.line.len();
-	for _ in 0..n.unsigned_abs() {
-		while ed.cs != ll && !word_at(ed, wc, ed.cs) {
-			utils::inccs(ed);
-		}
-		if op == CaseOp::Capitalize {
-			while ed.cs != ll && word_at(ed, wc, ed.cs) && !ed.line[ed.cs].is_alphabetic() {
-				utils::inccs(ed);
+	(0..n.unsigned_abs()).for_each(|_| {
+		omp_continuum::unfold(|| {
+			if ed.cs == ll || word_at(ed, wc, ed.cs) {
+				return Some(());
 			}
+			utils::inccs(ed);
+			None
+		});
+		if op == CaseOp::Capitalize {
+			omp_continuum::unfold(|| {
+				if !(ed.cs != ll && word_at(ed, wc, ed.cs) && !ed.line[ed.cs].is_alphabetic()) {
+					return Some(());
+				}
+				utils::inccs(ed);
+				None
+			});
 		}
 		let mut first = true;
-		while ed.cs != ll && word_at(ed, wc, ed.cs) {
+		omp_continuum::unfold(|| {
+			if !(ed.cs != ll && word_at(ed, wc, ed.cs)) {
+				return Some(());
+			}
 			let c = ed.line[ed.cs];
 			ed.line[ed.cs] = match op {
 				CaseOp::Upper => map_case(c, true),
@@ -287,8 +336,9 @@ pub fn change_case(ed: &mut Editor, wc: &WordChars, op: CaseOp) -> i32 {
 			};
 			first = false;
 			utils::inccs(ed);
-		}
-	}
+			None
+		});
+	});
 	if neg {
 		ed.cs = ocs;
 	}
@@ -308,22 +358,30 @@ pub fn transpose_words(ed: &mut Editor, wc: &WordChars) -> i32 {
 	}
 	let ll = ed.line.len();
 	let mut x = ed.cs;
-	while x != ll && ed.line[x] != '\n' && !word_at(ed, wc, x) {
+	omp_continuum::unfold(|| {
+		if !(x != ll && ed.line[x] != '\n' && !word_at(ed, wc, x)) {
+			return Some(());
+		}
 		utils::incpos(ed, &mut x);
-	}
+		None
+	});
 	if x == ll || ed.line[x] == '\n' {
 		x = ed.cs;
-		while x != 0 {
+		omp_continuum::unfold(|| {
+			if x == 0 {
+				return Some(());
+			}
 			if x < ll && word_at(ed, wc, x) {
-				break;
+				return Some(());
 			}
 			let mut pos = x;
 			utils::decpos(ed, &mut pos);
 			if ed.line[pos] == '\n' {
-				break;
+				return Some(());
 			}
 			x = pos;
-		}
+			None
+		});
 		if x == 0 {
 			return 1;
 		}
@@ -334,44 +392,63 @@ pub fn transpose_words(ed: &mut Editor, wc: &WordChars) -> i32 {
 		}
 	}
 	let mut p4 = x;
-	while p4 != ll && word_at(ed, wc, p4) {
+	omp_continuum::unfold(|| {
+		if !(p4 != ll && word_at(ed, wc, p4)) {
+			return Some(());
+		}
 		utils::incpos(ed, &mut p4);
-	}
+		None
+	});
 	let mut p3 = p4;
-	while p3 != 0 {
+	omp_continuum::unfold(|| {
+		if p3 == 0 {
+			return Some(());
+		}
 		let (w, pos) = word_before(ed, wc, p3);
 		if !w {
-			break;
+			return Some(());
 		}
 		p3 = pos;
-	}
+		None
+	});
 	if p3 == 0 {
 		return 1;
 	}
 	let mut p1 = p3;
 	let mut p2 = p3;
 	let mut pt = p3;
-	for _ in 0..n {
+	if let std::ops::ControlFlow::Break(value) = (0..n).try_for_each(|_| {
 		p2 = pt;
-		while p2 != 0 {
+		omp_continuum::unfold(|| {
+			if p2 == 0 {
+				return Some(());
+			}
 			let (w, pos) = word_before(ed, wc, p2);
 			if w {
-				break;
+				return Some(());
 			}
 			p2 = pos;
-		}
+			None
+		});
 		if p2 == 0 {
-			return 1;
+			return std::ops::ControlFlow::Break(1);
 		}
 		p1 = p2;
-		while p1 != 0 {
+		omp_continuum::unfold(|| {
+			if p1 == 0 {
+				return Some(());
+			}
 			let (w, pos) = word_before(ed, wc, p1);
 			if !w {
-				break;
+				return Some(());
 			}
 			p1 = pos;
-		}
+			None
+		});
 		pt = p1;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	let mut temp = Vec::with_capacity(p4 - p1);
 	temp.extend_from_slice(&ed.line[p3..p4]);

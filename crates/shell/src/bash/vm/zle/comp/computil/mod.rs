@@ -233,9 +233,13 @@ pub(super) fn quote_opts(ctx: &mut Ctx<'_, '_>) -> Result<QuoteOpts, Need> {
 /// 0 when there are none.
 pub(super) fn atoi(s: &[u8]) -> i64 {
 	let mut i = 0;
-	while i < s.len() && matches!(s[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+	omp_continuum::unfold(|| {
+		if !(i < s.len() && matches!(s[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let neg = match s.get(i) {
 		Some(b'-') => {
 			i += 1;
@@ -248,10 +252,14 @@ pub(super) fn atoi(s: &[u8]) -> i64 {
 		_ => false,
 	};
 	let mut n: i64 = 0;
-	while let Some(d) = s.get(i).filter(|c| c.is_ascii_digit()) {
-		n = n.wrapping_mul(10).wrapping_add(i64::from(d - b'0'));
-		i += 1;
-	}
+	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+		Some(d) => {
+			n = n.wrapping_mul(10).wrapping_add(i64::from(d - b'0'));
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	if neg { n.wrapping_neg() } else { n }
 }
 
@@ -259,16 +267,20 @@ pub(super) fn atoi(s: &[u8]) -> i64 {
 pub(super) fn rembslash(s: &[u8]) -> BString {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		if s[i] == b'\\' && i + 1 < s.len() {
 			i += 1;
 		} else if s[i] == b'\\' {
 			// A trailing backslash goes (zsh copies the terminating NUL).
-			break;
+			return Some(());
 		}
 		out.push(s[i]);
 		i += 1;
-	}
+		None
+	});
 	out.into()
 }
 
@@ -297,12 +309,13 @@ pub(super) fn save<T: Serialize>(ctx: &mut Ctx<'_, '_>, key: MiscKey, val: Optio
 /// zsh/computil's `finish_`: unloading the module drops the parsed
 /// definitions and the tag sets.
 pub fn finish(ctx: &mut Ctx<'_, '_>) {
-	for key in [
+	IntoIterator::into_iter([
 		MiscKey::ZshCompArguments,
 		MiscKey::ZshCompValues,
 		MiscKey::ZshCompDescribe,
 		MiscKey::ZshCompTags,
-	] {
+	])
+	.for_each(|key| {
 		ctx.store_record(KeyBuf::Misc(key), None);
-	}
+	});
 }

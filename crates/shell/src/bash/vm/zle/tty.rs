@@ -145,16 +145,17 @@ impl Tty {
 		ti.set(TermFlag::Echo, false);
 		ti.set(TermFlag::Flusho, false);
 		ti.set(TermFlag::Onlcr, true);
-		for c in [
+		IntoIterator::into_iter([
 			CtlChar::Quit,
 			CtlChar::Discard,
 			CtlChar::Susp,
 			CtlChar::Dsusp,
 			CtlChar::Swtc,
 			CtlChar::Lnext,
-		] {
+		])
+		.for_each(|c| {
 			ti.set_char(c, None);
-		}
+		});
 		if !flowcontrol {
 			ti.set_char(CtlChar::Start, None);
 			ti.set_char(CtlChar::Stop, None);
@@ -215,7 +216,10 @@ impl Tty {
 	pub fn flush(&mut self, k: &Kernel) -> Option<WaitKey> {
 		let mut tcx = Context::from_waker(&k.waker);
 		let mut off = 0;
-		while off < self.out.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if off >= self.out.len() {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			match self.file.poll_write(&mut tcx, &self.out[off..]) {
 				Poll::Ready(Ok(n)) if n > 0 => off += n,
 				Poll::Ready(_) => {
@@ -223,9 +227,12 @@ impl Tty {
 				},
 				Poll::Pending => {
 					self.out.drain(..off);
-					return Some(WaitKey::Write { fd: FD });
+					return Some(std::ops::ControlFlow::Break(Some(WaitKey::Write { fd: FD })));
 				},
 			}
+			None
+		}) {
+			return value;
 		}
 		self.out.clear();
 		None

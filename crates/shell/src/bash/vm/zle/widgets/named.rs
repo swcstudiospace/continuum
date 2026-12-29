@@ -122,7 +122,10 @@ fn layout(data: &[Vec<u8>], lens: &[i64], cols: i64, packed: bool, rowsfirst: bo
 		if rowsfirst {
 			let mut maxlines: i64 = 0;
 			tcols = cols / shortest.max(1);
-			while tcols > ncols0 {
+			omp_continuum::unfold(|| {
+				if tcols <= ncols0 {
+					return Some(());
+				}
 				let (mut nth, mut first, mut maxlen, mut width, mut llines, mut tcol): (
 					i64,
 					i64,
@@ -133,7 +136,10 @@ fn layout(data: &[Vec<u8>], lens: &[i64], cols: i64, packed: bool, rowsfirst: bo
 				) = (0, 0, 0, 0, 0, 0);
 				maxlines = 0;
 				let mut count = num_i;
-				while count > 0 {
+				omp_continuum::unfold(|| {
+					if count <= 0 {
+						return Some(());
+					}
 					if nth % tcols == 0 {
 						llines += 1;
 					}
@@ -146,7 +152,7 @@ fn layout(data: &[Vec<u8>], lens: &[i64], cols: i64, packed: bool, rowsfirst: bo
 					if nth >= num_i {
 						width += maxlen;
 						if width >= cols {
-							break;
+							return Some(());
 						}
 						set(&mut widths, tcol, maxlen);
 						tcol += 1;
@@ -159,25 +165,33 @@ fn layout(data: &[Vec<u8>], lens: &[i64], cols: i64, packed: bool, rowsfirst: bo
 						llines = 0;
 					}
 					count -= 1;
-				}
+					None
+				});
 				if nth < num_i {
 					set(&mut widths, tcol, maxlen);
 					width += maxlen;
 				}
 				if count == 0 && width < cols {
-					break;
+					return Some(());
 				}
 				tcols -= 1;
-			}
+				None
+			});
 			if tcols > ncols0 {
 				tlines = maxlines;
 			}
 		} else {
 			tlines = (totl + cols) / cols;
-			while tlines < i64::try_from(nlines).unwrap_or(i64::MAX) {
+			omp_continuum::unfold(|| {
+				if tlines >= i64::try_from(nlines).unwrap_or(i64::MAX) {
+					return Some(());
+				}
 				let (mut nth, mut tline, mut width, mut maxlen): (usize, i64, i64, i64) = (0, 0, 0, 0);
 				tcols = 0;
-				while nth < num {
+				omp_continuum::unfold(|| {
+					if nth >= num {
+						return Some(());
+					}
 					if lens[nth] > maxlen {
 						maxlen = lens[nth];
 					}
@@ -185,7 +199,7 @@ fn layout(data: &[Vec<u8>], lens: &[i64], cols: i64, packed: bool, rowsfirst: bo
 					if tline == tlines {
 						width += maxlen;
 						if width >= cols {
-							break;
+							return Some(());
 						}
 						set(&mut widths, tcols, maxlen);
 						tcols += 1;
@@ -193,17 +207,19 @@ fn layout(data: &[Vec<u8>], lens: &[i64], cols: i64, packed: bool, rowsfirst: bo
 						tline = 0;
 					}
 					nth += 1;
-				}
+					None
+				});
 				if tline != 0 {
 					set(&mut widths, tcols, maxlen);
 					tcols += 1;
 					width += maxlen;
 				}
 				if nth == num && width < cols {
-					break;
+					return Some(());
 				}
 				tlines += 1;
-			}
+				None
+			});
 		}
 		if tlines < i64::try_from(nlines).unwrap_or(i64::MAX) {
 			pack = true;
@@ -223,22 +239,22 @@ fn list_text(data: &[Vec<u8>], lens: &[i64], l: &Layout, rowsfirst: bool) -> Vec
 		} else {
 			l.longest
 		};
-		for _ in 0..(w - len + 2).max(0) {
+		(0..(w - len + 2).max(0)).for_each(|_| {
 			out.push(b' ');
-		}
+		});
 	};
 	if l.ncols == 0 {
-		for (i, p) in data.iter().enumerate() {
+		data.iter().enumerate().for_each(|(i, p)| {
 			out.extend_from_slice(&utils::nicedup(p));
 			if i + 1 < data.len() {
 				out.push(b'\n');
 			}
-		}
+		});
 		return out;
 	}
 	if rowsfirst {
 		let mut col = 1;
-		for (i, p) in data.iter().enumerate() {
+		data.iter().enumerate().for_each(|(i, p)| {
 			out.extend_from_slice(&utils::nicedup(p));
 			if col == l.ncols {
 				col = 0;
@@ -249,25 +265,29 @@ fn list_text(data: &[Vec<u8>], lens: &[i64], l: &Layout, rowsfirst: bool) -> Vec
 				pad(&mut out, col, lens[i]);
 			}
 			col += 1;
-		}
+		});
 		return out;
 	}
-	for line in 0..l.nlines {
+	(0..l.nlines).for_each(|line| {
 		let mut p = line;
 		let mut col = 1;
-		while p < data.len() {
+		omp_continuum::unfold(|| {
+			if p >= data.len() {
+				return Some(());
+			}
 			out.extend_from_slice(&utils::nicedup(&data[p]));
 			if col == l.ncols {
-				break;
+				return Some(());
 			}
 			pad(&mut out, col, lens[p]);
 			p += l.nlines;
 			col += 1;
-		}
+			None
+		});
 		if line + 1 < l.nlines {
 			out.push(b'\n');
 		}
-	}
+	});
 	out
 }
 
@@ -571,11 +591,15 @@ fn on_key(zw: &mut Zw<'_, '_>, mut st: Named, got: Got) -> WResult {
 			if !st.typed.is_empty() {
 				st.curlist = false;
 			}
-			while !st.typed.is_empty() {
-				if pop_char(&mut st.typed) == Some('-') {
-					break;
+			omp_continuum::unfold(|| {
+				if st.typed.is_empty() {
+					return Some(());
 				}
-			}
+				if pop_char(&mut st.typed) == Some('-') {
+					return Some(());
+				}
+				None
+			});
 		},
 		b"kill-whole-line" | b"vi-kill-line" | b"backward-kill-line" => {
 			st.typed.clear();
@@ -647,7 +671,7 @@ fn on_other(zw: &mut Zw<'_, '_>, mut st: Named, mut cmd: BString) -> WResult {
 	if complete {
 		let mut ambig = 100usize;
 		let mut matches: Vec<BString> = Vec::new();
-		for (name, _) in zw.zle.widgets.iter() {
+		zw.zle.widgets.iter().for_each(|(name, _)| {
 			if name.starts_with(&st.typed) {
 				if let Some(first) = matches.first() {
 					let l = first
@@ -661,7 +685,7 @@ fn on_other(zw: &mut Zw<'_, '_>, mut st: Named, mut cmd: BString) -> WResult {
 				}
 				matches.push(name.clone());
 			}
-		}
+		});
 		if matches.is_empty() {
 			feep = true;
 			if st.listed {
@@ -762,7 +786,7 @@ pub fn whereis(zw: &mut Zw<'_, '_>) -> WResult {
 					seqs.push(BString::from(seq));
 				}
 			});
-			for seq in seqs {
+			IntoIterator::into_iter(seqs).for_each(|seq| {
 				found += 1;
 				if found == 1 {
 					msg.extend_from_slice(b" is on");
@@ -771,7 +795,7 @@ pub fn whereis(zw: &mut Zw<'_, '_>) -> WResult {
 					msg.push(b' ');
 					msg.extend_from_slice(&utils::bindztrdup(&seq, false));
 				}
-			}
+			});
 			if found == 0 {
 				msg.extend_from_slice(b" is not bound to any key");
 			} else if found > MAXFOUND {

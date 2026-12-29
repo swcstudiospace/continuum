@@ -120,7 +120,7 @@ pub fn getkeys(s: &[u8]) -> Vec<u8> {
 /// quoted `^X`/`\M-x` form listings show; `csh` is `CSH_JUNKIE_QUOTES`.
 pub fn bindztrdup(s: &[u8], csh: bool) -> Vec<u8> {
 	let mut buf = Vec::with_capacity(s.len() * 2);
-	for &b in s {
+	IntoIterator::into_iter(s).for_each(|&b| {
 		let mut c = b;
 		if c & 0x80 != 0 {
 			buf.extend_from_slice(b"\\M-");
@@ -134,7 +134,7 @@ pub fn bindztrdup(s: &[u8], csh: bool) -> Vec<u8> {
 			buf.push(b'\\');
 		}
 		buf.push(c);
-	}
+	});
 	dquotedztrdup(&buf, csh)
 }
 
@@ -143,57 +143,53 @@ fn dquotedztrdup(s: &[u8], csh: bool) -> Vec<u8> {
 	let mut p = Vec::with_capacity(s.len() * 2 + 2);
 	if csh {
 		let mut inquote = false;
-		for &c in s {
-			match c {
-				b'"' | b'$' | b'`' => {
-					if inquote {
-						p.push(b'"');
-						inquote = false;
-					}
+		IntoIterator::into_iter(s).for_each(|&c| match c {
+			b'"' | b'$' | b'`' => {
+				if inquote {
+					p.push(b'"');
+					inquote = false;
+				}
+				p.push(b'\\');
+				p.push(c);
+			},
+			_ => {
+				if !inquote {
+					p.push(b'"');
+					inquote = true;
+				}
+				if c == b'\n' {
 					p.push(b'\\');
-					p.push(c);
-				},
-				_ => {
-					if !inquote {
-						p.push(b'"');
-						inquote = true;
-					}
-					if c == b'\n' {
-						p.push(b'\\');
-					}
-					p.push(c);
-				},
-			}
-		}
+				}
+				p.push(c);
+			},
+		});
 		if inquote {
 			p.push(b'"');
 		}
 	} else {
 		let mut pending = false;
 		p.push(b'"');
-		for &c in s {
-			match c {
-				b'\\' => {
-					if pending {
-						p.push(b'\\');
-					}
+		IntoIterator::into_iter(s).for_each(|&c| match c {
+			b'\\' => {
+				if pending {
 					p.push(b'\\');
-					pending = true;
-				},
-				b'"' | b'$' | b'`' => {
-					if pending {
-						p.push(b'\\');
-					}
+				}
+				p.push(b'\\');
+				pending = true;
+			},
+			b'"' | b'$' | b'`' => {
+				if pending {
 					p.push(b'\\');
-					p.push(c);
-					pending = false;
-				},
-				_ => {
-					p.push(c);
-					pending = false;
-				},
-			}
-		}
+				}
+				p.push(b'\\');
+				p.push(c);
+				pending = false;
+			},
+			_ => {
+				p.push(c);
+				pending = false;
+			},
+		});
 		if pending {
 			p.push(b'\\');
 		}
@@ -232,12 +228,10 @@ pub fn bindkey(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		let z = zle::zle_mut(ctx.k, ctx.cx, ctx.vp);
 		run(&mut z.keymaps, ops, args, main_vi, &mut rep)
 	};
-	for ev in rep.ev {
-		match ev {
-			Ev::Out(b) => ctx.out(&b),
-			Ev::Warn(m) => ctx.usage(m),
-		}
-	}
+	IntoIterator::into_iter(rep.ev).for_each(|ev| match ev {
+		Ev::Out(b) => ctx.out(&b),
+		Ev::Warn(m) => ctx.usage(m),
+	});
 	done(status)
 }
 
@@ -340,18 +334,18 @@ fn run(
 fn lsmaps(kms: &Keymaps, args: &[BString], long: bool, rep: &mut Report) -> i32 {
 	let mut ret = 0;
 	if args.is_empty() {
-		for name in kms.sorted_names() {
+		IntoIterator::into_iter(kms.sorted_names()).for_each(|name| {
 			listmap(kms, &name, long, rep);
-		}
+		});
 	} else {
-		for a in args {
+		IntoIterator::into_iter(args).for_each(|a| {
 			if kms.exists(a) {
 				listmap(kms, a, long, rep);
 			} else {
 				rep.warn(format!("no such keymap: `{}'", rep.fmt.arg(a)));
 				ret = 1;
 			}
-		}
+		});
 	}
 	ret
 }
@@ -390,19 +384,17 @@ fn listmap(kms: &Keymaps, name: &[u8], long: bool, rep: &mut Report) {
 /// zsh `bin_bindkey_del` (`-D`).
 fn del(kms: &mut Arc<Keymaps>, args: &[BString], rep: &mut Report) -> i32 {
 	let mut ret = 0;
-	for a in args {
-		match Arc::make_mut(kms).unlink(a, false) {
-			Ok(()) => {},
-			Err(UnlinkError::Protected) => {
-				rep.warn(format!("keymap name `{}' is protected", rep.fmt.arg(a)));
-				ret = 1;
-			},
-			Err(UnlinkError::NoSuchKeymap) => {
-				rep.warn(format!("no such keymap `{}'", rep.fmt.arg(a)));
-				ret = 1;
-			},
-		}
-	}
+	IntoIterator::into_iter(args).for_each(|a| match Arc::make_mut(kms).unlink(a, false) {
+		Ok(()) => {},
+		Err(UnlinkError::Protected) => {
+			rep.warn(format!("keymap name `{}' is protected", rep.fmt.arg(a)));
+			ret = 1;
+		},
+		Err(UnlinkError::NoSuchKeymap) => {
+			rep.warn(format!("no such keymap `{}'", rep.fmt.arg(a)));
+			ret = 1;
+		},
+	});
 	ret
 }
 
@@ -453,9 +445,9 @@ fn meta(kms: &mut Arc<Keymaps>, kmname: &[u8], id: super::keymap::KmId, rep: &mu
 	}
 	rep.warn("warning: `bindkey -m' disables multibyte support".into());
 	let kms = Arc::make_mut(kms);
-	for (i, wid) in bindings::META.iter().enumerate() {
+	bindings::META.iter().enumerate().for_each(|(i, wid)| {
 		let (Some(wid), Ok(c)) = (*wid, u8::try_from(i + 128)) else {
-			continue;
+			return;
 		};
 		let rebind = kms.keymap(id).is_some_and(|km| match km.lookup(&[c]) {
 			None => true,
@@ -466,7 +458,7 @@ fn meta(kms: &mut Arc<Keymaps>, kmname: &[u8], id: super::keymap::KmId, rep: &mu
 			// The keymap is mutable and the sequence not empty.
 			let _ = kms.bind(id, &[c], Some(Bind::widget(wid)));
 		}
-	}
+	});
 	0
 }
 
@@ -492,7 +484,7 @@ fn bind(
 	}
 	let kms = Arc::make_mut(kms);
 	if func == b'r' && ops.isset(b'p') {
-		for a in args {
+		IntoIterator::into_iter(args).for_each(|a| {
 			let prefix = getkeys(a);
 			let mut seqs: Vec<Vec<u8>> = Vec::new();
 			if let Some(km) = kms.keymap(id) {
@@ -502,16 +494,19 @@ fn bind(
 					}
 				});
 			}
-			for seq in seqs {
+			IntoIterator::into_iter(seqs).for_each(|seq| {
 				// The keymap is mutable and the sequence not empty.
 				let _ = kms.bind(id, &seq, None);
-			}
-		}
+			});
+		});
 		return 0;
 	}
 	let mut ret = 0;
 	let mut i = 0;
-	while i < args.len() {
+	omp_continuum::unfold(|| {
+		if i >= args.len() {
+			return Some(());
+		}
 		let useq = &args[i];
 		let b = match func {
 			b'r' => None,
@@ -532,17 +527,18 @@ fn bind(
 				rep.warn(format!("malformed key range `{}'", rep.fmt.arg(useq)));
 				ret = 1;
 			} else {
-				for c in bseq[0]..=bseq[len - 1] {
+				(bseq[0]..=bseq[len - 1]).for_each(|c| {
 					// The keymap is mutable and the sequence not empty.
 					let _ = kms.bind(id, &[c], b.clone());
-				}
+				});
 			}
 		} else if kms.bind(id, &bseq, b).is_err() {
 			rep.warn("cannot bind to an empty key sequence".into());
 			ret = 1;
 		}
 		i += 1;
-	}
+		None
+	});
 	ret
 }
 

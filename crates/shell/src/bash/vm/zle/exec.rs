@@ -323,13 +323,13 @@ pub fn resume_base(ed: &Editor, owner: usize) -> Option<usize> {
 /// Run the editor of `vp` until the task at `base` (pushed by the caller
 /// with [`push_root`]) finishes or something must be waited for.
 pub fn drive(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, base: usize) -> Drive {
-	loop {
+	omp_continuum::unfold(|| {
 		let Some(mut zle) = vp.zle.take() else {
-			return Drive::Done(Got::Status(1));
+			return Some(Drive::Done(Got::Status(1)));
 		};
 		let Some(mut ed) = zle.ed.take() else {
 			vp.zle = Some(zle);
-			return Drive::Done(Got::Status(1));
+			return Some(Drive::Done(Got::Status(1)));
 		};
 		let out = if ed.tasks.len() <= base {
 			Some(Drive::Done(ed.got.take().unwrap_or(Got::Status(0))))
@@ -398,15 +398,16 @@ pub fn drive(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, base: usize) -> Dr
 		zle.ed = Some(ed);
 		vp.zle = Some(zle);
 		match (out, flushed) {
-			(Some(Drive::Park(_)), Some(key)) => return Drive::Park(key),
+			(Some(Drive::Park(_)), Some(key)) => return Some(Drive::Park(key)),
 			(Some(Drive::Done(got)), Some(_)) => {
 				// The bytes stay queued: the next display flushes them.
-				return Drive::Done(got);
+				return Some(Drive::Done(got));
 			},
-			(Some(o), _) => return o,
+			(Some(o), _) => return Some(o),
 			(None, _) => {},
 		}
-	}
+		None
+	})
 }
 
 /// One step of `task`.
@@ -482,11 +483,17 @@ fn native_step(zw: &mut Zw<'_, '_>, mut t: NativeTask) -> Next {
 /// Run the next queued hook widget; finish when none is left.
 fn hooks_step(zw: &mut Zw<'_, '_>) -> Next {
 	let _ = zw.ed.got.take();
-	while !zw.ed.hooks.is_empty() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if zw.ed.hooks.is_empty() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let (name, arg) = zw.ed.hooks.remove(0);
 		if let Some(task) = hook_task(zw.zle, &name, arg.as_deref().map(|a| &a[..])) {
-			return Next::Call(Task::Hooks, task);
+			return Some(std::ops::ControlFlow::Break(Next::Call(Task::Hooks, task)));
 		}
+		None
+	}) {
+		return value;
 	}
 	Next::Finish(Got::Status(0))
 }
@@ -516,13 +523,13 @@ pub fn function_exists(cx: &mut Cx<'_>, vp: &Vproc, name: &[u8]) -> bool {
 /// `word` single-quoted for shell code.
 pub fn quote(word: &[u8], out: &mut Vec<u8>) {
 	out.push(b'\'');
-	for &c in word {
+	IntoIterator::into_iter(word).for_each(|&c| {
 		if c == b'\'' {
 			out.extend_from_slice(b"'\\''");
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out.push(b'\'');
 }
 
@@ -552,10 +559,10 @@ pub fn push_call(
 	let status = vp.status;
 	let mut src = Vec::with_capacity(name.len() + 8);
 	quote(name, &mut src);
-	for a in args {
+	IntoIterator::into_iter(args).for_each(|a| {
 		src.push(b' ');
 		quote(a, &mut src);
-	}
+	});
 	src.push(b'\n');
 	push_script(vp, &src, 1, ScriptKind::Hook);
 	if widget {
@@ -1056,12 +1063,16 @@ fn exec_after_native(zw: &mut Zw<'_, '_>, mut t: Box<ExecTask>) -> Next {
 
 /// Run the hook widgets native code queued, one by one.
 fn exec_hooks(zw: &mut Zw<'_, '_>, mut t: Box<ExecTask>) -> Next {
-	while !zw.ed.hooks.is_empty() {
-		let (name, arg) = zw.ed.hooks.remove(0);
-		if let Some(task) = hook_task(zw.zle, &name, arg.as_deref().map(|a| &a[..])) {
-			t.state = ExecState::Hooks;
-			return Next::Call(Task::Exec(t), task);
+	let hook = omp_continuum::unfold(|| {
+		if zw.ed.hooks.is_empty() {
+			return Some(None);
 		}
+		let (name, arg) = zw.ed.hooks.remove(0);
+		hook_task(zw.zle, &name, arg.as_deref().map(|a| &a[..])).map(Some)
+	});
+	if let Some(task) = hook {
+		t.state = ExecState::Hooks;
+		return Next::Call(Task::Exec(t), task);
 	}
 	exec_finish(zw, *t)
 }
@@ -1252,11 +1263,15 @@ fn getbyte(zw: &mut Zw<'_, '_>, keytimeout: bool) -> Byte {
 		},
 		Ok(None) => {
 			let mut tcx = TaskContext::from_waker(&zw.k.waker);
-			for (i, w) in zw.zle.watches.iter().enumerate() {
-				let h = zw.vp.fds.handle(w.fd);
-				if h.is_open() && h.poll_read(&mut tcx, &mut []).is_ready() {
-					return Byte::Watch(i);
-				}
+			if let std::ops::ControlFlow::Break(value) =
+				zw.zle.watches.iter().enumerate().try_for_each(|(i, w)| {
+					let h = zw.vp.fds.handle(w.fd);
+					if h.is_open() && h.poll_read(&mut tcx, &mut []).is_ready() {
+						return std::ops::ControlFlow::Break(Byte::Watch(i));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			// zsh `calc_timeout`'s `ZTM_FUNC`: wake for the first sched event.
 			let due = crate::bash::vm::builtins::zsh_mod_sched::next_due(zw.cx.store, zw.vp)
@@ -1339,7 +1354,19 @@ fn key_step(zw: &mut Zw<'_, '_>, mut t: KeyTask) -> Next {
 		let _ = zw.ed.got.take();
 		refresh(zw);
 	}
-	loop {
+	/// How reading keys ended: what `t` is to wait for, run or finish with.
+	#[expect(
+		clippy::large_enum_variant,
+		reason = "returned once per key step; boxing `Next` would allocate on each read"
+	)]
+	enum Exit<W, F, C> {
+		Next(Next),
+		Wait(W),
+		CallFrame(F),
+		Call(C),
+		Done(bool),
+	}
+	let exit = omp_continuum::unfold(|| {
 		let wait_rest = t.rest > 0;
 		let got = if let KeyMode::Byte(limit) = t.mode {
 			// The `read -t` limit stands in for `KEYTIMEOUT`.
@@ -1353,14 +1380,14 @@ fn key_step(zw: &mut Zw<'_, '_>, mut t: KeyTask) -> Next {
 		};
 		let b = match got {
 			Byte::Got(b) if matches!(t.mode, KeyMode::Byte(_)) => {
-				return Next::Finish(Got::Byte(Some(b)));
+				return Some(Exit::Next(Next::Finish(Got::Byte(Some(b)))));
 			},
 			Byte::Eof | Byte::Timeout if matches!(t.mode, KeyMode::Byte(_)) => {
 				zw.ed.key_timer = None;
-				return Next::Finish(Got::Byte(None));
+				return Some(Exit::Next(Next::Finish(Got::Byte(None))));
 			},
 			Byte::Got(b) => b,
-			Byte::Pending(key) => return Next::Wait(Task::Key(t), key),
+			Byte::Pending(key) => return Some(Exit::Wait(key)),
 			Byte::Sched => {
 				// zsh `checksched` from ZLE: each due event runs with `$?`
 				// kept (the display given up first for `sched -o`); the line
@@ -1376,9 +1403,8 @@ fn key_step(zw: &mut Zw<'_, '_>, mut t: KeyTask) -> Next {
 					zw.k.fail(err);
 					None
 				});
-				let Some(ev) = ev else {
-					continue;
-				};
+				// Nothing due: read on.
+				let ev = ev?;
 				if ev.trash_zle() {
 					trashzle(zw);
 				}
@@ -1386,10 +1412,7 @@ fn key_step(zw: &mut Zw<'_, '_>, mut t: KeyTask) -> Next {
 				let status = zw.vp.status;
 				push_script(zw.vp, &ev.cmd, 1, ScriptKind::Eval);
 				t.watched = true;
-				return Next::CallFrame(
-					Task::Key(t),
-					Task::Frame(FrameTask { depth, status: Some(status) }),
-				);
+				return Some(Exit::CallFrame(Task::Frame(FrameTask { depth, status: Some(status) })));
 			},
 			Byte::Watch(i) => {
 				let w = zw.zle.watches[i].clone();
@@ -1397,51 +1420,51 @@ fn key_step(zw: &mut Zw<'_, '_>, mut t: KeyTask) -> Next {
 				t.watched = true;
 				if w.widget {
 					if let Some(task) = hook_task(zw.zle, &w.func, Some(&fd)) {
-						return Next::Call(Task::Key(t), task);
+						return Some(Exit::Call(task));
 					}
 					t.watched = false;
-					continue;
+					return None;
 				}
 				return if let Some(task) = function_task(zw, &w.func, &[fd]) {
-					Next::CallFrame(Task::Key(t), task)
+					Some(Exit::CallFrame(task))
 				} else {
 					t.watched = false;
 					// A handler that is gone would make every poll fire.
 					zw.zle.watches.remove(i);
-					continue;
+					None
 				};
 			},
-			Byte::Eof => return key_done(zw, t, true),
+			Byte::Eof => return Some(Exit::Done(true)),
 			Byte::Timeout if wait_rest && t.mode == KeyMode::Char => {
 				// zsh `getrestchar`: a valid lead byte whose followers
 				// never came reads as `?`.
 				zw.ed.lastchar = i32::from(b'?');
 				zw.ed.lastchar_wide = Some('?');
-				return Next::Finish(Got::Char(Some('?')));
+				return Some(Exit::Next(Next::Finish(Got::Char(Some('?')))));
 			},
-			Byte::Timeout => return key_done(zw, t, false),
+			Byte::Timeout => return Some(Exit::Done(false)),
 		};
 		match t.mode {
-			KeyMode::Byte(_) => return Next::Finish(Got::Byte(Some(b))),
+			KeyMode::Byte(_) => return Some(Exit::Next(Next::Finish(Got::Byte(Some(b))))),
 			KeyMode::Char => {
 				if t.rest == 0 {
 					t.mb.clear();
 					t.mb.push(b);
 					t.rest = utf8_len(b) - 1;
 					if t.rest > 0 {
-						continue;
+						return None;
 					}
 				} else if (0x80..0xc0).contains(&b) {
 					t.mb.push(b);
 					t.rest -= 1;
 					if t.rest > 0 {
-						continue;
+						return None;
 					}
 				} else {
 					// zsh `getrestchar`: an invalid sequence is WEOF.
 					t.rest = 0;
 					zw.ed.lastchar_wide = None;
-					return Next::Finish(Got::Char(None));
+					return Some(Exit::Next(Next::Finish(Got::Char(None))));
 				}
 				let c = match std::str::from_utf8(&t.mb) {
 					Ok(s) => s.chars().next(),
@@ -1450,7 +1473,7 @@ fn key_step(zw: &mut Zw<'_, '_>, mut t: KeyTask) -> Next {
 					Err(_) => None,
 				};
 				zw.ed.lastchar_wide = c;
-				return Next::Finish(Got::Char(c));
+				return Some(Exit::Next(Next::Finish(Got::Char(c))));
 			},
 			KeyMode::Cmd => {
 				t.buf.push(b);
@@ -1459,7 +1482,7 @@ fn key_step(zw: &mut Zw<'_, '_>, mut t: KeyTask) -> Next {
 					// `getrestchar_keybuf`).
 					t.rest -= 1;
 					if t.rest > 0 {
-						continue;
+						return None;
 					}
 					if let Some(l) = t.last.as_mut() {
 						l.0 = t.buf.len();
@@ -1470,7 +1493,7 @@ fn key_step(zw: &mut Zw<'_, '_>, mut t: KeyTask) -> Next {
 						.get(start..)
 						.and_then(|s| std::str::from_utf8(s).ok())
 						.and_then(|s| s.chars().next());
-					return key_done(zw, t, false);
+					return Some(Exit::Done(false));
 				}
 				let (f, ispfx) = lookup(zw.zle, zw.ed, &t.buf);
 				if let Some(f) = f {
@@ -1488,7 +1511,7 @@ fn key_step(zw: &mut Zw<'_, '_>, mut t: KeyTask) -> Next {
 							// short: a byte holds it).
 							t.mb.clear();
 							t.mb.push(u8::try_from(t.buf.len() - 1).unwrap_or(0));
-							continue;
+							return None;
 						}
 					}
 					if selfins {
@@ -1496,10 +1519,18 @@ fn key_step(zw: &mut Zw<'_, '_>, mut t: KeyTask) -> Next {
 					}
 				}
 				if !ispfx {
-					return key_done(zw, t, false);
+					return Some(Exit::Done(false));
 				}
 			},
 		}
+		None
+	});
+	match exit {
+		Exit::Next(next) => next,
+		Exit::Wait(key) => Next::Wait(Task::Key(t), key),
+		Exit::CallFrame(task) => Next::CallFrame(Task::Key(t), task),
+		Exit::Call(task) => Next::Call(Task::Key(t), task),
+		Exit::Done(eof) => key_done(zw, t, eof),
 	}
 }
 
@@ -1518,9 +1549,9 @@ fn key_done(zw: &mut Zw<'_, '_>, mut t: KeyTask, eof: bool) -> Next {
 		None => (t.buf.len(), None),
 	};
 	if lastlen < t.buf.len() {
-		for &b in t.buf[lastlen..].iter().rev() {
+		t.buf[lastlen..].iter().rev().for_each(|&b| {
 			zw.ed.unget.push_front(b);
-		}
+		});
 		widgets::vi::unrecord_bytes(zw.zle, t.buf.len() - lastlen);
 		t.buf.truncate(lastlen);
 	}
@@ -1538,9 +1569,9 @@ fn key_done(zw: &mut Zw<'_, '_>, mut t: KeyTask, eof: bool) -> Next {
 				zw.ed.keybuf = std::mem::take(&mut t.buf);
 				return Next::Finish(Got::Key(None));
 			}
-			for &b in s.iter().rev() {
+			s.iter().rev().for_each(|&b| {
 				zw.ed.unget.push_front(b);
-			}
+			});
 			let hops = t.hops;
 			let mut fresh = KeyTask::new(KeyMode::Cmd);
 			fresh.hops = hops;

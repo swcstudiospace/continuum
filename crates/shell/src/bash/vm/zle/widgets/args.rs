@@ -90,18 +90,26 @@ pub const fn negargument(zw: &mut Zw<'_, '_>) -> WResult {
 /// zsh `atoi`: leading blanks, a sign, decimal digits.
 fn atoi(s: &[u8]) -> i64 {
 	let mut i = 0;
-	while s.get(i).is_some_and(u8::is_ascii_whitespace) {
+	omp_continuum::unfold(|| {
+		if !(s.get(i).is_some_and(u8::is_ascii_whitespace)) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let neg = s.get(i) == Some(&b'-');
 	if neg || s.get(i) == Some(&b'+') {
 		i += 1;
 	}
 	let mut v: i32 = 0;
-	while let Some(d) = s.get(i).filter(|c| c.is_ascii_digit()) {
-		v = v.wrapping_mul(10).wrapping_add(i32::from(d - b'0'));
-		i += 1;
-	}
+	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+		Some(d) => {
+			v = v.wrapping_mul(10).wrapping_add(i32::from(d - b'0'));
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	i64::from(if neg { v.wrapping_neg() } else { v })
 }
 

@@ -23,22 +23,28 @@ fn mb_metacharlenconv(s: &[u8], i: usize) -> (usize, Option<char>) {
 	}
 	let mut decoder = Utf8Decoder::new();
 	let mut p = i;
-	while p < s.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if p >= s.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = if s[p] == META {
 			p += 1;
 			s.get(p).map_or(0, |&b| b ^ 32)
 		} else if is_meta(s[p]) {
 			// A token: not part of the string.
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		} else {
 			s[p]
 		};
 		p += 1;
 		match decoder.push(c) {
-			Utf8Step::Char(ch) => return (p - i, Some(ch)),
+			Utf8Step::Char(ch) => return Some(std::ops::ControlFlow::Break((p - i, Some(ch)))),
 			Utf8Step::Pending => {},
-			Utf8Step::Reject => break,
+			Utf8Step::Reject => return Some(std::ops::ControlFlow::Continue(())),
 		}
+		None
+	}) {
+		return value;
 	}
 	if p > i {
 		(1 + usize::from(first == META), None)
@@ -74,23 +80,24 @@ impl R<'_, '_> {
 	/// `refreshline` writes, attributes tracked across them.
 	fn zwrite_from(&mut self, tmp: Option<&Line>, ln: i32, i: i32, n: i32) {
 		let mut cur: Zattr = 0;
-		for k in 0..n {
+		(0..n).for_each(|k| {
 			let e = self.nlat(tmp, ln, i + k);
 			self.zwcputc(e, Some(&mut cur));
-		}
+		});
 	}
 
 	/// zsh `wpfxlen(old, new)`: matching cells of old line `ol` from `oi`
 	/// and the written line from `ni`.
 	fn wpfxlen(&self, ol: Option<usize>, oi: i32, tmp: Option<&Line>, ln: i32, ni: i32) -> i32 {
 		let mut k = 0;
-		loop {
+		omp_continuum::unfold(|| {
 			let o = self.olat(ol, oi + k);
 			if o.chr == 0 || !self.eq(o, self.nlat(tmp, ln, ni + k)) {
-				return k;
+				return Some(k);
 			}
 			k += 1;
-		}
+			None
+		})
 	}
 
 	/// zsh `tcdelcost`.
@@ -152,12 +159,12 @@ impl R<'_, '_> {
 		{
 			let w = usize::try_from(winw).unwrap_or(0);
 			let mut p1 = vec![ZR_ZR; w + 2];
-			for k in 0..nllen {
+			(0..nllen).for_each(|k| {
 				put(&mut p1, k, self.nget(ln, k));
-			}
-			for k in nllen..winw {
+			});
+			(nllen..winw).for_each(|k| {
 				put(&mut p1, k, ZR_SP);
-			}
+			});
 			put(&mut p1, winw, ZR_ZR);
 			put(
 				&mut p1,
@@ -181,12 +188,12 @@ impl R<'_, '_> {
 		} else if ollen > nllen {
 			// The new line at least as long as the old one.
 			let mut p1 = vec![ZR_ZR; usize::try_from(ollen).unwrap_or(0) + 1];
-			for k in 0..nllen {
+			(0..nllen).for_each(|k| {
 				put(&mut p1, k, self.nget(ln, k));
-			}
-			for k in nllen..ollen {
+			});
+			(nllen..ollen).for_each(|k| {
 				put(&mut p1, k, ZR_SP);
-			}
+			});
 			tmp = Some(p1);
 			nllen = ollen;
 		}
@@ -201,13 +208,21 @@ impl R<'_, '_> {
 			col_cleareol = -1;
 			if term.tccan(Cap::ClearEol) && (nllen == winw || self.d.put_rpmpt != self.d.oput_rpmpt) {
 				let mut i = nllen;
-				while i > 0 && self.eq(ZR_SP, self.nlat(tmp, ln, i - 1)) {
+				omp_continuum::unfold(|| {
+					if !(i > 0 && self.eq(ZR_SP, self.nlat(tmp, ln, i - 1))) {
+						return Some(());
+					}
 					i -= 1;
-				}
+					None
+				});
 				let mut j = ollen;
-				while j > 0 && self.eq(self.olat(ol, j - 1), ZR_SP) {
+				omp_continuum::unfold(|| {
+					if !(j > 0 && self.eq(self.olat(ol, j - 1), ZR_SP)) {
+						return Some(());
+					}
 					j -= 1;
-				}
+					None
+				});
 				if j > i + term.tclen(Cap::ClearEol) as i32
 					|| (nllen == winw && self.eq(ZR_SP, self.nlat(tmp, ln, winw - 1)))
 				{
@@ -254,17 +269,21 @@ impl R<'_, '_> {
 		}
 
 		// Realign to a real character.
-		while self.nlat(tmp, ln, ni).chr == WEOF {
+		omp_continuum::unfold(|| {
+			if self.nlat(tmp, ln, ni).chr != WEOF {
+				return Some(());
+			}
 			ni += 1;
 			ccs += 1;
 			self.d.vcs += 1;
 			if self.olat(ol, oi).chr != 0 {
 				oi += 1;
 			}
-		}
+			None
+		});
 
 		// 3: the main display loop.
-		loop {
+		omp_continuum::unfold(|| {
 			let (n0, o0) = (self.nlat(tmp, ln, ni), self.olat(ol, oi));
 			if n0.chr != WEOF && o0.chr != WEOF {
 				if n0.chr != 0
@@ -274,21 +293,29 @@ impl R<'_, '_> {
 					// Skip past all matching characters (only if the second
 					// ones match).
 					let ccs_was = ccs;
-					while self.nlat(tmp, ln, ni).chr != 0
-						&& self.eq(self.olat(ol, oi), self.nlat(tmp, ln, ni))
-					{
+					omp_continuum::unfold(|| {
+						if !(self.nlat(tmp, ln, ni).chr != 0
+							&& self.eq(self.olat(ol, oi), self.nlat(tmp, ln, ni)))
+						{
+							return Some(());
+						}
 						ni += 1;
 						oi += 1;
 						ccs += 1;
-					}
+						None
+					});
 					// Point at real characters.
-					while (self.nlat(tmp, ln, ni).chr == WEOF || self.olat(ol, oi).chr == WEOF)
-						&& ccs > ccs_was
-					{
+					omp_continuum::unfold(|| {
+						if !((self.nlat(tmp, ln, ni).chr == WEOF || self.olat(ol, oi).chr == WEOF)
+							&& ccs > ccs_was)
+						{
+							return Some(());
+						}
 						ni -= 1;
 						oi -= 1;
 						ccs -= 1;
-					}
+						None
+					});
 				}
 
 				if self.nlat(tmp, ln, ni).chr == 0 {
@@ -299,11 +326,11 @@ impl R<'_, '_> {
 						let e = self.nlat(tmp, ln, ni);
 						self.zputc(e);
 						self.d.vcs += 1;
-						return;
+						return Some(());
 					}
 					if char_ins <= 0 || ccs >= winw {
 						// Written everything.
-						return;
+						return Some(());
 					}
 					if term.tccan(Cap::ClearEol)
 						&& char_ins >= term.tclen(Cap::ClearEol) as i32
@@ -319,7 +346,7 @@ impl R<'_, '_> {
 				// Finish quickly if we can.
 				if col_cleareol >= 0 && ccs >= col_cleareol {
 					self.tcoutclear(Cap::ClearEol);
-					return;
+					return Some(());
 				}
 
 				// The new text is written; clear the rubbish inserts left.
@@ -329,12 +356,16 @@ impl R<'_, '_> {
 						self.tcmultout(Cap::Del, Cap::MultDel, i);
 					} else {
 						self.d.vcs += i;
-						while i > 0 {
+						omp_continuum::unfold(|| {
+							if i <= 0 {
+								return Some(());
+							}
 							self.zputc(ZR_SP);
 							i -= 1;
-						}
+							None
+						});
 					}
-					return;
+					return Some(());
 				}
 
 				// At the end of the old line: dump what we must and clear
@@ -353,7 +384,7 @@ impl R<'_, '_> {
 					if col_cleareol >= 0 {
 						self.tcoutclear(Cap::ClearEol);
 					}
-					return;
+					return Some(());
 				}
 
 				// Inserting and deleting characters: not with a right
@@ -372,7 +403,10 @@ impl R<'_, '_> {
 					if term.tccan(Cap::Del) {
 						let mut done = false;
 						let mut i = 1;
-						while self.olat(ol, oi + i).chr != 0 {
+						omp_continuum::unfold(|| {
+							if self.olat(ol, oi + i).chr == 0 {
+								return Some(());
+							}
 							if self.tcdelcost(i) < self.wpfxlen(ol, oi + i, tmp, ln, ni) {
 								// Some terminals fill the cells added at the end
 								// with the current attributes.
@@ -380,17 +414,22 @@ impl R<'_, '_> {
 								self.tcmultout(Cap::Del, Cap::MultDel, i);
 								oi += i;
 								char_ins -= i;
-								while self.olat(ol, oi).chr == WEOF {
+								omp_continuum::unfold(|| {
+									if self.olat(ol, oi).chr != WEOF {
+										return Some(());
+									}
 									oi += 1;
 									char_ins -= 1;
-								}
+									None
+								});
 								done = true;
-								break;
+								return Some(());
 							}
 							i += 1;
-						}
+							None
+						});
 						if done {
-							continue;
+							return None;
 						}
 					}
 					// Inserting: what is pushed off the right should go,
@@ -398,42 +437,62 @@ impl R<'_, '_> {
 					if term.tccan(Cap::Ins) && self.d.vln != self.i.lines - 1 {
 						let mut done = false;
 						let mut i = 1;
-						while self.nlat(tmp, ln, ni + i).chr != 0 {
+						omp_continuum::unfold(|| {
+							if self.nlat(tmp, ln, ni + i).chr == 0 {
+								return Some(());
+							}
 							if self.tcinscost(i) < self.wpfxlen(ol, oi, tmp, ln, ni + i) {
 								self.tcmultout(Cap::Ins, Cap::MultIns, i);
 								self.zwrite_from(tmp, ln, ni, i);
 								ni += i;
-								while self.nlat(tmp, ln, ni).chr == WEOF {
+								omp_continuum::unfold(|| {
+									if self.nlat(tmp, ln, ni).chr != WEOF {
+										return Some(());
+									}
 									ni += 1;
 									i += 1;
-								}
+									None
+								});
 								char_ins += i;
 								self.d.vcs += i;
 								ccs = self.d.vcs;
 								// Pushed off the right: truncate the old line.
 								let mut k = 0;
-								while self.olat(ol, oi + k).chr != 0 && k < winw - ccs {
+								omp_continuum::unfold(|| {
+									if !(self.olat(ol, oi + k).chr != 0 && k < winw - ccs) {
+										return Some(());
+									}
 									k += 1;
-								}
-								while self.olat(ol, oi + k).chr == WEOF {
+									None
+								});
+								omp_continuum::unfold(|| {
+									if self.olat(ol, oi + k).chr != WEOF {
+										return Some(());
+									}
 									k += 1;
-								}
+									None
+								});
 								if k >= winw - ccs {
 									// At a real character, not a WEOF filling
 									// the width.
-									while self.olat(ol, oi + k - 1).chr == WEOF {
+									omp_continuum::unfold(|| {
+										if self.olat(ol, oi + k - 1).chr != WEOF {
+											return Some(());
+										}
 										k -= 1;
-									}
+										None
+									});
 									self.olset(ol, oi + k, ZR_ZR);
 									ins_last = true;
 								}
 								done = true;
-								break;
+								return Some(());
 							}
 							i += 1;
-						}
+							None
+						});
 						if done {
-							continue;
+							return None;
 						}
 					}
 				}
@@ -441,9 +500,9 @@ impl R<'_, '_> {
 			// No tricks: dump one character and keep trying (tidying up a
 			// funny-width character at the end of the new line).
 			if self.nlat(tmp, ln, ni).chr == 0 {
-				break;
+				return Some(());
 			}
-			loop {
+			omp_continuum::unfold(|| {
 				let (n, o) = (self.nlat(tmp, ln, ni), self.olat(ol, oi));
 				// An attribute on here before but not now: turn it off.
 				let now_off = o.atr & !n.atr & TXT_ATTR_ON_MASK;
@@ -462,10 +521,12 @@ impl R<'_, '_> {
 				// there before.
 				let (n, o) = (self.nlat(tmp, ln, ni), self.olat(ol, oi));
 				if !((o.chr == WEOF && n.chr != 0) || (n.chr == WEOF && o.chr != 0)) {
-					break;
+					return Some(());
 				}
-			}
-		}
+				None
+			});
+			None
+		});
 	}
 
 	/// zsh `ZR_strlen(nbuf[ln])`.
@@ -527,7 +588,10 @@ impl R<'_, '_> {
 			self.d.vln = ln;
 		}
 		// Down; newlines where we might go off the end of the screen.
-		while ln > self.d.vln {
+		omp_continuum::unfold(|| {
+			if ln <= self.d.vln {
+				return Some(());
+			}
 			if self.d.vln < self.d.vmaxln - 1 {
 				if ln > self.d.vmaxln - 1 {
 					if self.tc_downcurs(self.d.vmaxln - 1 - self.d.vln) != 0 {
@@ -539,17 +603,22 @@ impl R<'_, '_> {
 						self.d.vcs = 0;
 					}
 					self.d.vln = ln;
-					continue;
+					return None;
 				}
 			}
 			// Safety precaution.
 			self.zputc(ZR_CR);
 			self.d.vcs = 0;
-			while ln > self.d.vln {
+			omp_continuum::unfold(|| {
+				if ln <= self.d.vln {
+					return Some(());
+				}
 				self.zputc(ZR_NL);
 				self.d.vln += 1;
-			}
-		}
+				None
+			});
+			None
+		});
 
 		if cl != self.d.vcs {
 			self.singmoveto(cl);
@@ -566,9 +635,9 @@ impl R<'_, '_> {
 			self.tcoutarg(multcap, ct);
 			true
 		} else if t.tccan(cap) {
-			for _ in 0..ct {
+			(0..ct).for_each(|_| {
 				self.tcout(cap);
-			}
+			});
 			true
 		} else {
 			false
@@ -595,10 +664,14 @@ impl R<'_, '_> {
 		if t.tccan(Cap::NextTab) && (self.d.vcs | 7) < cl {
 			i = (self.d.vcs | 7) + 1;
 			self.tcout(Cap::NextTab);
-			while i + 8 <= cl {
+			omp_continuum::unfold(|| {
+				if i + 8 > cl {
+					return Some(());
+				}
 				self.tcout(Cap::NextTab);
 				i += 8;
-			}
+				None
+			});
 			ct = cl - i;
 			if ct == 0 {
 				return;
@@ -614,9 +687,9 @@ impl R<'_, '_> {
 				&& t.tclen(Cap::Right) as i64 * i64::from(ct) <= i64::from(ztrlen(lprompt))
 			{
 				// Cheaper than reprinting the whole prompt.
-				for _ in 0..(self.d.lpromptw - i) {
+				(0..(self.d.lpromptw - i)).for_each(|_| {
 					self.tcout(Cap::Right);
-				}
+				});
 			} else {
 				if i != 0 {
 					self.zputc(ZR_CR);
@@ -635,35 +708,47 @@ impl R<'_, '_> {
 		if self.nhas(self.d.vln) {
 			let vln = self.d.vln;
 			let mut j = 0;
-			while self.nget(vln, j).chr != 0 && j < i {
+			omp_continuum::unfold(|| {
+				if !(self.nget(vln, j).chr != 0 && j < i) {
+					return Some(());
+				}
 				j += 1;
-			}
+				None
+			});
 			if j == i {
-				while ct > 0 {
+				omp_continuum::unfold(|| {
+					if ct <= 0 {
+						return Some(());
+					}
 					let e = self.nget(vln, j);
 					if e.chr == 0 {
-						break;
+						return Some(());
 					}
 					self.zputc(e);
 					ct -= 1;
 					j += 1;
-				}
+					None
+				});
 			}
 		}
 		// Not my fault your terminal can't go right.
-		while ct > 0 {
+		omp_continuum::unfold(|| {
+			if ct <= 0 {
+				return Some(());
+			}
 			self.zputc(ZR_SP);
 			ct -= 1;
-		}
+			None
+		});
 	}
 
 	/// zsh `tc_downcurs`: -1 when newlines did it (the cursor is in
 	/// column 0), else 0.
 	pub(super) fn tc_downcurs(&mut self, ct: i32) -> i32 {
 		if ct != 0 && !self.tcmultout(Cap::Down, Cap::MultDown, ct) {
-			for _ in 0..ct {
+			(0..ct).for_each(|_| {
 				self.zputc(ZR_NL);
-			}
+			});
 			self.zputc(ZR_CR);
 			return -1;
 		}
@@ -711,16 +796,23 @@ impl R<'_, '_> {
 		// The size of the new line buffer.
 		let mut vsiz = 1 + lpw;
 		let mut t0 = 0;
-		while t0 < tmpll {
+		omp_continuum::unfold(|| {
+			if t0 >= tmpll {
+				return Some(());
+			}
 			let c = tmpline[t0];
 			if c == '\t' {
 				vsiz = (vsiz | 7) + 2;
 			} else if wcwidth(c) > 0 {
 				vsiz += wcwidth(c);
 				if self.i.combiningchars && is_basechar(c) {
-					while t0 + 1 < tmpll && is_combining(tmpline[t0 + 1]) {
+					omp_continuum::unfold(|| {
+						if !(t0 + 1 < tmpll && is_combining(tmpline[t0 + 1])) {
+							return Some(());
+						}
 						t0 += 1;
-					}
+						None
+					});
 				}
 			} else if iswcntrl(c) && u32::from(c) <= 0xff {
 				vsiz += 2;
@@ -728,18 +820,22 @@ impl R<'_, '_> {
 				vsiz += 10;
 			}
 			t0 += 1;
-		}
+			None
+		});
 		let mut vbuf: Line = vec![ZR_ZR; usize::try_from(vsiz).unwrap_or(0) + 1];
 
 		// The prompt is not copied into the video buffer.
-		for k in 0..lpw {
+		(0..lpw).for_each(|k| {
 			put(&mut vbuf, k, ZR_SP);
-		}
+		});
 		let mut vp = lpw;
 		put(&mut vbuf, vp, ZR_ZR);
 
 		let mut t0 = 0usize;
-		while t0 < tmpll {
+		omp_continuum::unfold(|| {
+			if t0 >= tmpll {
+				return Some(());
+			}
 			let (base_on, base_off) =
 				self.region_atr(specials, t0 as i64, tmpll as i64, prelen, 0, true);
 			let (all_on, all_off) = self.all_atr(base_on);
@@ -747,10 +843,14 @@ impl R<'_, '_> {
 			if c == '\t' {
 				put(&mut vbuf, vp, ZR_SP);
 				vp += 1;
-				while vp & 7 != 0 {
+				omp_continuum::unfold(|| {
+					if vp & 7 == 0 {
+						return Some(());
+					}
 					put(&mut vbuf, vp, ZR_SP);
 					vp += 1;
-				}
+					None
+				});
 				let e = at(&vbuf, vp - 1);
 				put(&mut vbuf, vp - 1, Elem { chr: e.chr, atr: e.atr | base_off });
 			} else if c == '\n' {
@@ -761,9 +861,13 @@ impl R<'_, '_> {
 				let mut width = wcwidth(c);
 				let mut ichars = 1;
 				if self.i.combiningchars && is_basechar(c) {
-					while t0 + ichars < tmpll && is_combining(tmpline[t0 + ichars]) {
+					omp_continuum::unfold(|| {
+						if !(t0 + ichars < tmpll && is_combining(tmpline[t0 + ichars])) {
+							return Some(());
+						}
 						ichars += 1;
-					}
+						None
+					});
 				}
 				let atr = base_on | base_off;
 				let e = if ichars > 1 {
@@ -775,11 +879,15 @@ impl R<'_, '_> {
 				put(&mut vbuf, vp, e);
 				vp += 1;
 				width -= 1;
-				while width > 0 {
+				omp_continuum::unfold(|| {
+					if width <= 0 {
+						return Some(());
+					}
 					put(&mut vbuf, vp, Elem { chr: WEOF, atr });
 					vp += 1;
 					width -= 1;
-				}
+					None
+				});
 				t0 += ichars - 1;
 			} else if iswcntrl(c) && u32::from(c) <= 0xff {
 				// zsh shows the character after the control character.
@@ -796,11 +904,11 @@ impl R<'_, '_> {
 					format!("<{n:04x}>")
 				};
 				let mut started = false;
-				for b in disp.bytes() {
+				disp.bytes().for_each(|b| {
 					put(&mut vbuf, vp, Elem { chr: u32::from(b), atr: all_on });
 					started = true;
 					vp += 1;
-				}
+				});
 				if started {
 					let e = at(&vbuf, vp - 1);
 					put(&mut vbuf, vp - 1, Elem { chr: e.chr, atr: e.atr | all_off });
@@ -810,7 +918,8 @@ impl R<'_, '_> {
 				nvcs = vp - 1;
 			}
 			t0 += 1;
-		}
+			None
+		});
 		if t0 == tmpcs {
 			nvcs = vp;
 		}
@@ -835,14 +944,15 @@ impl R<'_, '_> {
 		}
 		self.d.winpos = winpos;
 		let mut k = 0;
-		loop {
+		omp_continuum::unfold(|| {
 			let e = at(&vbuf, winpos + k);
 			self.nset(0, k, e);
 			if e.chr == 0 {
-				break;
+				return Some(());
 			}
 			k += 1;
-		}
+			None
+		});
 		nvcs -= winpos;
 
 		self.d.winprompt = if winpos < lpw {
@@ -859,7 +969,10 @@ impl R<'_, '_> {
 			let lp = &ed.lprompt;
 			let (mut skipping, mut skipchars) = (false, winpos);
 			let mut p = 0;
-			while p < lp.len() {
+			omp_continuum::unfold(|| {
+				if p >= lp.len() {
+					return Some(());
+				}
 				if lp[p] == INPAR {
 					skipping = true;
 					p += 1;
@@ -871,7 +984,10 @@ impl R<'_, '_> {
 					// zsh loops forever on a lone token here; step over it.
 					let mut len = len.max(1);
 					if skipping || skipchars == 0 {
-						while len > 0 {
+						omp_continuum::unfold(|| {
+							if len == 0 {
+								return Some(());
+							}
 							if cc.is_none() {
 								self.out.push(b'?');
 							} else if lp[p] == META {
@@ -883,13 +999,15 @@ impl R<'_, '_> {
 							}
 							p += 1;
 							len = len.saturating_sub(1);
-						}
+							None
+						});
 					} else {
 						skipchars -= 1;
 						p += len;
 					}
 				}
-			}
+				None
+			});
 			self.d.vcs = self.d.winprompt;
 		}
 
@@ -897,17 +1015,22 @@ impl R<'_, '_> {
 		let mut t0 = self.d.winprompt;
 		let mut vp = self.d.winprompt;
 		let mut rop = self.d.winprompt;
-		loop {
+		omp_continuum::unfold(|| {
 			// Skip matching characters, carefully where a prompt was.
 			if vp >= owinprompt {
-				while self.nget(0, vp).chr != 0 && self.eq(self.olat(Some(0), rop), self.nget(0, vp)) {
+				omp_continuum::unfold(|| {
+					if !(self.nget(0, vp).chr != 0 && self.eq(self.olat(Some(0), rop), self.nget(0, vp)))
+					{
+						return Some(());
+					}
 					t0 += 1;
 					vp += 1;
 					rop += 1;
-				}
+					None
+				});
 			}
 			if self.nget(0, vp).chr == 0 && self.olat(Some(0), rop).chr == 0 {
-				break;
+				return Some(());
 			}
 			self.singmoveto(t0);
 			if self.olat(Some(0), rop).chr == 0 {
@@ -916,19 +1039,23 @@ impl R<'_, '_> {
 					self.zwrite_from(None, 0, vp, n);
 				}
 				self.d.vcs += n;
-				break;
+				return Some(());
 			}
 			if self.nget(0, vp).chr == 0 {
 				if self.i.term.tccan(Cap::ClearEol) {
 					self.tcoutclear(Cap::ClearEol);
 				} else {
-					while self.olat(Some(0), rop).chr != 0 {
+					omp_continuum::unfold(|| {
+						if self.olat(Some(0), rop).chr == 0 {
+							return Some(());
+						}
 						rop += 1;
 						self.zputc(ZR_SP);
 						self.d.vcs += 1;
-					}
+						None
+					});
 				}
-				break;
+				return Some(());
 			}
 			let e = self.nget(0, vp);
 			self.zputc(e);
@@ -936,7 +1063,8 @@ impl R<'_, '_> {
 			t0 += 1;
 			vp += 1;
 			rop += 1;
-		}
+			None
+		});
 		// The new cursor position.
 		self.singmoveto(nvcs);
 		self.bufswap();

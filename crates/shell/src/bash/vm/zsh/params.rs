@@ -164,11 +164,11 @@ impl PmFlags {
 			VarValue::Str(_) if a.contains(Attrs::INTEGER) => Self::INTEGER,
 			VarValue::Str(_) => Self::SCALAR,
 		};
-		for (attr, pm) in ATTR_MAP {
+		IntoIterator::into_iter(ATTR_MAP).for_each(|(attr, pm)| {
 			if a.contains(attr) {
 				f = f.with(pm);
 			}
-		}
+		});
 		if a.contains(Attrs::INVISIBLE) {
 			f = f.with(Self::UNSET);
 			if a.contains(Attrs::ZSH_DEFAULTED) {
@@ -194,11 +194,11 @@ impl PmFlags {
 			Self::FFLOAT => Attrs::ZSH_FLOAT_F,
 			_ => Attrs::NONE,
 		};
-		for (attr, pm) in ATTR_MAP {
+		IntoIterator::into_iter(ATTR_MAP).for_each(|(attr, pm)| {
 			if self.contains(pm) {
 				a = a.with(attr);
 			}
-		}
+		});
 		if self.contains(Self::UNSET) {
 			a = a.with(Attrs::INVISIBLE);
 			if self.contains(Self::DECLARED) {
@@ -382,7 +382,7 @@ impl Param {
 		{
 			s.push_str("-local");
 		}
-		for (flag, word) in [
+		IntoIterator::into_iter([
 			(PmFlags::LEFT, "-left"),
 			(PmFlags::RIGHT_B, "-right_blanks"),
 			(PmFlags::RIGHT_Z, "-right_zeros"),
@@ -396,11 +396,12 @@ impl Param {
 			(PmFlags::HIDE, "-hide"),
 			(PmFlags::HIDEVAL, "-hideval"),
 			(PmFlags::SPECIAL, "-special"),
-		] {
+		])
+		.for_each(|(flag, word)| {
 			if f.contains(flag) {
 				s.push_str(word);
 			}
-		}
+		});
 		BString::from(s)
 	}
 
@@ -438,20 +439,32 @@ fn pad_and_case(pm: &Param, s: Vec<u8>, cbases: bool, mb: bool) -> Vec<u8> {
 		if lr.contains(PmFlags::LEFT) {
 			let mut t = 0;
 			if f.contains(PmFlags::RIGHT_Z) {
-				while t < s.len() && s[t] == b'0' {
+				omp_continuum::unfold(|| {
+					if !(t < s.len() && s[t] == b'0') {
+						return Some(());
+					}
 					t += 1;
-				}
+					None
+				});
 			} else {
-				while t < s.len() && text::iblank(s[t]) {
+				omp_continuum::unfold(|| {
+					if !(t < s.len() && text::iblank(s[t])) {
+						return Some(());
+					}
 					t += 1;
-				}
+					None
+				});
 			}
 			let mut tend = t;
 			let mut t0 = 0;
-			while t0 < fwidth && tend < s.len() {
+			omp_continuum::unfold(|| {
+				if !(t0 < fwidth && tend < s.len()) {
+					return Some(());
+				}
 				tend += text::charlen(&s, tend, mb);
 				t0 += 1;
-			}
+				None
+			});
 			let mut out = span(&s, t, tend).to_vec();
 			out.resize(out.len() + (fwidth - t0), b' ');
 			s = out;
@@ -462,9 +475,13 @@ fn pad_and_case(pm: &Param, s: Vec<u8>, cbases: bool, mb: bool) -> Vec<u8> {
 				let mut valprefend = 0;
 				if f.contains(PmFlags::RIGHT_Z) {
 					let mut t = 0;
-					while t < s.len() && text::iblank(s[t]) {
+					omp_continuum::unfold(|| {
+						if !(t < s.len() && text::iblank(s[t])) {
+							return Some(());
+						}
 						t += 1;
-					}
+						None
+					});
 					let numeric =
 						f.intersects(PmFlags::INTEGER.with(PmFlags::EFLOAT).with(PmFlags::FFLOAT));
 					if numeric && s.get(t) == Some(&b'-') {
@@ -495,9 +512,9 @@ fn pad_and_case(pm: &Param, s: Vec<u8>, cbases: bool, mb: bool) -> Vec<u8> {
 				s = out;
 			} else {
 				let mut skip = 0;
-				for _ in 0..charlen - fwidth {
+				(0..charlen - fwidth).for_each(|_| {
 					skip += text::charlen(&s, skip, mb);
-				}
+				});
 				s.drain(..skip);
 			}
 		}
@@ -645,13 +662,13 @@ fn dense(items: &IndexedArray) -> (Vec<BString>, bool) {
 		return (items.iter().map(|e| e.1.clone()).collect(), false);
 	}
 	let mut out = vec![BString::default(); len];
-	for (k, v) in items {
+	IntoIterator::into_iter(items).for_each(|(k, v)| {
 		if let Ok(i) = usize::try_from(*k)
 			&& i < len
 		{
 			out[i] = v.clone();
 		}
-	}
+	});
 	(out, true)
 }
 
@@ -694,11 +711,15 @@ fn tie_of(ex: &mut Expander<'_, '_>, name: &[u8]) -> X<Option<(BString, BString,
 	else {
 		return Ok(None);
 	};
-	for t in words.as_chunks::<3>().0 {
-		if t[0].as_slice() == name || t[1].as_slice() == name {
-			let sep = t[2].first().copied().unwrap_or(b':');
-			return Ok(Some((t[0].clone(), t[1].clone(), sep)));
-		}
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(words.as_chunks::<3>().0)
+		.try_for_each(|t| {
+			if t[0].as_slice() == name || t[1].as_slice() == name {
+				let sep = t[2].first().copied().unwrap_or(b':');
+				return std::ops::ControlFlow::Break(Ok(Some((t[0].clone(), t[1].clone(), sep))));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(None)
 }
@@ -1009,11 +1030,12 @@ pub fn getaparam(ex: &mut Expander<'_, '_>, name: &[u8]) -> X<Option<Vec<BString
 pub fn scan(ex: &mut Expander<'_, '_>) -> X<Vec<Param>> {
 	let names = scan_names(ex)?;
 	let mut out = Vec::with_capacity(names.len());
-	for n in names {
+	IntoIterator::into_iter(names).try_for_each(|n| -> X<()> {
 		if let Some(p) = getparam(ex, &n)? {
 			out.push(p);
 		}
-	}
+		Ok(())
+	})?;
 	Ok(out)
 }
 
@@ -1145,25 +1167,25 @@ impl Value {
 			let keys = flags & SCANPM_WANTKEYS != 0;
 			let vals = !keys || flags & SCANPM_WANTVALS != 0;
 			let mut out = Vec::with_capacity(h.len() * (usize::from(keys) + usize::from(vals)));
-			for (k, v) in h {
+			IntoIterator::into_iter(h).for_each(|(k, v)| {
 				if keys {
 					out.push(metafy(k));
 				}
 				if vals {
 					out.push(metafy(v));
 				}
-			}
+			});
 			return Ok(out);
 		}
 		let env = super::zpattern::char_env(ex)?;
 		let opts = super::zpattern::opts(ex)?;
 		let mut out: Vec<Vec<u8>> = Vec::new();
-		for (k, val) in h {
+		let _ = IntoIterator::into_iter(h).try_for_each(|(k, val)| {
 			if !out.is_empty()
 				&& flags & SCANPM_MATCHMANY == 0
 				&& flags & (SCANPM_MATCHVAL | SCANPM_MATCHKEY | SCANPM_KEYMATCH) != 0
 			{
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			let key = metafy(k);
 			if flags & SCANPM_KEYMATCH != 0 {
@@ -1173,7 +1195,7 @@ impl Value {
 				let subject = self.scan.as_ref().map_or_default(|s| s.text.as_slice());
 				match Pattern::compile(&tmp, crate::bash::pattern::zsh::PatFlags::NONE, &opts) {
 					Ok(p) if p.matches(subject, &env.env()) => {},
-					_ => continue,
+					_ => return std::ops::ControlFlow::Continue(()),
 				}
 			} else if flags & SCANPM_MATCHKEY != 0 {
 				let ok = self
@@ -1182,13 +1204,13 @@ impl Value {
 					.and_then(|s| s.prog.as_ref())
 					.is_some_and(|p| p.matches(&key, &env.env()));
 				if !ok {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 			}
 			if flags & SCANPM_WANTKEYS != 0 {
 				out.push(key);
 				if flags & (SCANPM_WANTVALS | SCANPM_MATCHVAL) == 0 {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 			}
 			let value = metafy(val);
@@ -1208,7 +1230,8 @@ impl Value {
 			} else {
 				out.push(value);
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		Ok(out)
 	}
 
@@ -1397,15 +1420,16 @@ pub fn parse_int(s: &[u8]) -> i64 {
 		(10, s)
 	};
 	let mut v: i64 = 0;
-	for &c in digits {
+	let _ = IntoIterator::into_iter(digits).try_for_each(|&c| {
 		if c == b'_' {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let Some(d) = (c as char).to_digit(36).filter(|&d| d < base.clamp(2, 36)) else {
-			break;
+			return std::ops::ControlFlow::Break(());
 		};
 		v = v.wrapping_mul(i64::from(base)).wrapping_add(i64::from(d));
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if neg { v.wrapping_neg() } else { v }
 }
 
@@ -1490,20 +1514,26 @@ pub fn collator_in(
 	store: &mut dyn crate::bash::store::StateStore,
 	vp: &crate::bash::vm::proc::Vproc,
 ) -> Option<crate::sys::langinfo::Collator> {
-	for name in [&b"LC_ALL"[..], b"LC_COLLATE", b"LANG"] {
-		let found = state::lookup(root, store, vp, name).map(|v| {
-			v.and_then(|v| v.as_scalar())
-				.filter(|s| !s.is_empty())
-				.map(|s| s.to_vec())
-		});
-		match found {
-			Ok(Some(s)) => return crate::sys::langinfo::Collator::new(&s),
-			Ok(None) => {},
-			Err(e) => {
-				root.fail(e);
-				return None;
-			},
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter([&b"LC_ALL"[..], b"LC_COLLATE", b"LANG"]).try_for_each(|name| {
+			let found = state::lookup(root, store, vp, name).map(|v| {
+				v.and_then(|v| v.as_scalar())
+					.filter(|s| !s.is_empty())
+					.map(|s| s.to_vec())
+			});
+			match found {
+				Ok(Some(s)) => {
+					return std::ops::ControlFlow::Break(crate::sys::langinfo::Collator::new(&s));
+				},
+				Ok(None) => {},
+				Err(e) => {
+					root.fail(e);
+					return std::ops::ControlFlow::Break(None);
+				},
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
@@ -1894,19 +1924,20 @@ fn store_param_assignment(ex: &mut Expander<'_, '_>, pm: &Param, trace: bool) ->
 /// `prompt`, …: one variable in zsh) the value `s`, keeping their own
 /// attributes.
 fn share_prompt(ex: &mut Expander<'_, '_>, name: &[u8], s: &BString) -> X<()> {
-	for &other in specials::prompt_group(name) {
+	IntoIterator::into_iter(specials::prompt_group(name)).try_for_each(|&other| -> X<()> {
 		if other == name {
-			continue;
+			return Ok(());
 		}
 		let old = state::lookup_declared(&ex.k.root, ex.cx.store, ex.vp, other)?;
 		// A hidden local of that name (`typeset -h`) is a plain parameter.
 		if old.is_some_and(|v| v.attrs.contains(Attrs::ZSH_HIDE)) {
-			continue;
+			return Ok(());
 		}
 		let attrs = old.map_or(Attrs::NONE, |v| v.attrs.without(Attrs::INVISIBLE));
 		let var = Var { attrs, value: VarValue::Str(s.clone()) };
 		state::store_var(&mut ex.k.root, ex.cx.store, ex.vp, other, Some(var), Level::Dynamic);
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -2065,13 +2096,14 @@ fn drop_shadowing_privates(ex: &mut Expander<'_, '_>, pm: &Param) -> X<()> {
 	{
 		return Ok(());
 	}
-	for i in 0..state::scope_count(&ex.k.root, ex.vp) {
+	(0..state::scope_count(&ex.k.root, ex.vp)).try_for_each(|i| -> X<()> {
 		if let Some(Some(v)) = state::scope_var(ex.cx.store, ex.vp, i, &pm.name)?
 			&& v.attrs.contains(Attrs::ZSH_PRIVATE)
 		{
 			state::scope_unbind(&mut ex.k.root, ex.cx.store, ex.vp, i, &pm.name);
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -2402,9 +2434,9 @@ impl Value {
 		let start = usize::try_from(self.start).unwrap_or(0);
 		let end = usize::try_from(self.end).unwrap_or(0);
 		let mut new: Vec<BString> = Vec::with_capacity(start + val.len() + old.len());
-		for i in 0..start {
+		(0..start).for_each(|i| {
 			new.push(old.get(i).cloned().unwrap_or_default());
-		}
+		});
 		new.extend(val.iter().map(|e| BString::from(unmetafy(e))));
 		if end < old.len() {
 			new.extend(tail(&old, end).iter().cloned());
@@ -2434,23 +2466,29 @@ fn arrhashsetfn(ex: &mut Expander<'_, '_>, pm: &mut Param, val: Vec<Vec<u8>>, fl
 		ZHash::new()
 	};
 	let mut it = val.into_iter();
-	while let Some(mut k) = it.next() {
-		let mut augment = false;
-		if k.first() == Some(&MARKER) {
-			augment = k.get(1) == Some(&b'+');
-			let Some(key) = it.next() else { break };
-			k = key;
-		}
-		let Some(v) = it.next() else { break };
-		let key = BString::from(unmetafy(&k));
-		let mut value = unmetafy(&v);
-		if augment && let Some(old) = h.get(&key) {
-			let mut s = old.to_vec();
-			s.extend_from_slice(&value);
-			value = s;
-		}
-		h.insert(key, BString::from(value));
-	}
+	omp_continuum::unfold(|| match it.next() {
+		Some(mut k) => {
+			let mut augment = false;
+			if k.first() == Some(&MARKER) {
+				augment = k.get(1) == Some(&b'+');
+				let Some(key) = it.next() else {
+					return Some(());
+				};
+				k = key;
+			}
+			let Some(v) = it.next() else { return Some(()) };
+			let key = BString::from(unmetafy(&k));
+			let mut value = unmetafy(&v);
+			if augment && let Some(old) = h.get(&key) {
+				let mut s = old.to_vec();
+				s.extend_from_slice(&value);
+				value = s;
+			}
+			h.insert(key, BString::from(value));
+			None
+		},
+		_ => Some(()),
+	});
 	let (items, attrs) = h.into_stored(if flags & ASSPM_AUGMENT != 0 {
 		pm.attrs
 	} else {
@@ -3185,48 +3223,68 @@ pub(super) fn assignaparam_meta(
 			};
 			let mut nextind = 0usize;
 			let mut it = val.into_iter();
-			while let Some(e) = it.next() {
-				if e.first() == Some(&MARKER) {
-					let augment = e.get(1) == Some(&b'+');
-					let Some(idx) = it.next() else { break };
-					let Some(value) = it.next() else { break };
-					let mut i = arith::mathevali(ex, &idx)?;
-					if i < 0 || (!ksh && i == 0) {
-						let mut shown = idx;
-						untokenize(&mut shown);
-						return Err(bad_subscript(format!(
-							"bad subscript for direct array assignment: {}",
-							BStr::new(&unmetafy(&shown))
-						)));
-					}
-					if !ksh {
-						i -= 1;
-					}
-					let i = usize::try_from(i).unwrap_or(0);
-					if full.len() <= i {
-						full.resize(i + 1, None);
-					}
-					let new = match (full.get(i).and_then(Option::as_ref), augment) {
-						(Some(old), true) => {
-							let mut s = old.clone();
-							s.extend_from_slice(&value);
-							s
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+				|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+					match it.next() {
+						Some(e) => {
+							if e.first() == Some(&MARKER) {
+								let augment = e.get(1) == Some(&b'+');
+								let Some(idx) = it.next() else {
+									return Ok(std::ops::ControlFlow::Break(
+										std::ops::ControlFlow::Continue(()),
+									));
+								};
+								let Some(value) = it.next() else {
+									return Ok(std::ops::ControlFlow::Break(
+										std::ops::ControlFlow::Continue(()),
+									));
+								};
+								let mut i = arith::mathevali(ex, &idx)?;
+								if i < 0 || (!ksh && i == 0) {
+									let mut shown = idx;
+									untokenize(&mut shown);
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(bad_subscript(format!(
+											"bad subscript for direct array assignment: {}",
+											BStr::new(&unmetafy(&shown))
+										))),
+									)));
+								}
+								if !ksh {
+									i -= 1;
+								}
+								let i = usize::try_from(i).unwrap_or(0);
+								if full.len() <= i {
+									full.resize(i + 1, None);
+								}
+								let new = match (full.get(i).and_then(Option::as_ref), augment) {
+									(Some(old), true) => {
+										let mut s = old.clone();
+										s.extend_from_slice(&value);
+										s
+									},
+									_ => value,
+								};
+								if let Some(slot) = full.get_mut(i) {
+									*slot = Some(new);
+								}
+								nextind = i + 1;
+							} else {
+								if full.len() <= nextind {
+									full.resize(nextind + 1, None);
+								}
+								if let Some(slot) = full.get_mut(nextind) {
+									*slot = Some(e);
+								}
+								nextind += 1;
+							}
+							Ok(std::ops::ControlFlow::Continue(()))
 						},
-						_ => value,
-					};
-					if let Some(slot) = full.get_mut(i) {
-						*slot = Some(new);
+						_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 					}
-					nextind = i + 1;
-				} else {
-					if full.len() <= nextind {
-						full.resize(nextind + 1, None);
-					}
-					if let Some(slot) = full.get_mut(nextind) {
-						*slot = Some(e);
-					}
-					nextind += 1;
-				}
+				},
+			)? {
+				return value;
 			}
 			let full: Vec<Vec<u8>> = full.into_iter().map(Option::unwrap_or_default).collect();
 			v.start = 0;
@@ -3234,13 +3292,19 @@ pub(super) fn assignaparam_meta(
 			return v.setarrvalue(ex, full);
 		} else if v.pm.flags.type_bits() == PmFlags::HASHED {
 			let mut i = 0;
-			while i < val.len() {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if i >= val.len() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				if val[i].first() != Some(&MARKER) {
-					return Err(fail(Diag::ZshSubst {
+					return Some(std::ops::ControlFlow::Break(Err(fail(Diag::ZshSubst {
 						msg: BString::from("bad [key]=value syntax for associative array"),
-					}));
+					}))));
 				}
 				i += 3;
+				None
+			}) {
+				return value;
 			}
 		} else {
 			return Err(fail(Diag::ZshSubst {
@@ -3868,10 +3932,11 @@ pub fn tie(
 		.with(PmFlags::TIED)
 		.without(PmFlags::UNSET);
 	let aflags = sflags.without(PmFlags::EXPORTED).with(PmFlags::ARRAY);
-	for (name, f, value) in [
+	IntoIterator::into_iter([
 		(scalar, sflags, VarValue::Str(BString::default())),
 		(array, aflags, VarValue::Indexed(Default::default())),
-	] {
+	])
+	.for_each(|(name, f, value)| {
 		let var = Var { attrs: f.to_attrs(width, base), value };
 		match scope {
 			Some(i) => state::scope_set(&mut ex.k.root, ex.cx.store, ex.vp, i, name, Some(var)),
@@ -3879,7 +3944,7 @@ pub fn tie(
 				state::store_var(&mut ex.k.root, ex.cx.store, ex.vp, name, Some(var), Level::Global);
 			},
 		}
-	}
+	});
 	let mut words = match state::record(ex.cx.store, ex.vp, Key::Misc(MiscKey::ZshTies))? {
 		Some(Record::Words(w)) => w.clone(),
 		_ => Vec::new(),

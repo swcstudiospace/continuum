@@ -336,26 +336,25 @@ pub fn compctlread(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], reply: &[
 		return done(0);
 	}
 	if e || big_e {
-		for w in words {
+		IntoIterator::into_iter(words).for_each(|w| {
 			out.extend_from_slice(&unmetafy(w));
 			out.push(b'\n');
-		}
+		});
 		ctx.out(&out);
 		if e {
 			return done(0);
 		}
 	}
 	let mut reply = BString::from(reply);
-	let mut i = 0;
-	let mut rest = args.iter();
-	while i < words.len() {
-		let Some(next) = rest.next() else {
-			break;
-		};
-		set(ctx, &mut failed, &reply, &words[i])?;
-		reply = next.clone();
-		i += 1;
-	}
+	words
+		.iter()
+		.zip(args)
+		.try_for_each(|(word, next)| -> Result<(), Need> {
+			set(ctx, &mut failed, &reply, word)?;
+			reply = next.clone();
+			Ok(())
+		})?;
+	let i = words.len().min(args.len());
 	let buf: Vec<u8> = words[i..].join(&b' ');
 	set(ctx, &mut failed, &reply, &buf)?;
 	done(0)
@@ -394,19 +393,19 @@ struct Arena {
 impl Arena {
 	fn new(st: &State) -> Self {
 		let mut a = Self { nodes: Vec::new(), tab: Default::default(), pats: Vec::new() };
-		for c in [&st.compos, &st.default, &st.first] {
+		IntoIterator::into_iter([&st.compos, &st.default, &st.first]).for_each(|c| {
 			a.add(c);
-		}
+		});
 		a.nodes
 			.push(Node { cc: Cc::zero(), ext: Vec::new(), xor: None, cond: Vec::new() });
-		for (name, c) in &st.tab {
+		IntoIterator::into_iter(&st.tab).for_each(|(name, c)| {
 			let id = a.add(c);
 			a.tab.insert(name.clone(), id);
-		}
-		for (pat, c) in &st.pats {
+		});
+		IntoIterator::into_iter(&st.pats).for_each(|(pat, c)| {
 			let id = a.add(c);
 			a.pats.push((pat.clone(), id));
-		}
+		});
 		a
 	}
 
@@ -856,15 +855,21 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		{
 			return Ok(Some(nn));
 		}
-		for dir in self.path()? {
-			let mut buf = dir;
-			if !buf.is_empty() {
-				buf.push(b'/');
-			}
-			buf.extend_from_slice(arg0);
-			if self.iscom(&buf)? {
-				return Ok(Some(buf));
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(self.path()?),
+			|dir| -> G<std::ops::ControlFlow<_>> {
+				let mut buf = dir;
+				if !buf.is_empty() {
+					buf.push(b'/');
+				}
+				buf.extend_from_slice(arg0);
+				if self.iscom(&buf)? {
+					return Ok(std::ops::ControlFlow::Break(Ok(Some(buf))));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(None)
 	}
@@ -872,21 +877,27 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 	/// zsh `hashcmd(arg0, path)`: the first executable `arg0` in an
 	/// absolute `$path` entry, hashed.
 	fn hashcmd(&mut self, arg0: &[u8]) -> G<Option<BString>> {
-		for dir in self.path()? {
-			if dir.first() != Some(&b'/') {
-				continue;
-			}
-			let mut buf = dir;
-			buf.push(b'/');
-			buf.extend_from_slice(arg0);
-			if self.iscom(&buf)? {
-				let raw = unmetafy(&buf);
-				self.ctx.store_record(
-					KeyBuf::CmdHash(unmetafy(arg0).into()),
-					Some(Record::CmdHash { path: raw.into(), hits: 0 }),
-				);
-				return Ok(Some(buf));
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(self.path()?),
+			|dir| -> G<std::ops::ControlFlow<_>> {
+				if dir.first() != Some(&b'/') {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let mut buf = dir;
+				buf.push(b'/');
+				buf.extend_from_slice(arg0);
+				if self.iscom(&buf)? {
+					let raw = unmetafy(&buf);
+					self.ctx.store_record(
+						KeyBuf::CmdHash(unmetafy(arg0).into()),
+						Some(Record::CmdHash { path: raw.into(), hits: 0 }),
+					);
+					return Ok(std::ops::ControlFlow::Break(Ok(Some(buf))));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(None)
 	}
@@ -907,17 +918,17 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 	/// in the absolute `$path` directories not hashed yet.
 	fn fillcmdnamtable(&mut self) -> G<()> {
 		let hashexeconly = self.isset(ZshOpt::Hashexecutablesonly)?;
-		for dir in self.path()? {
+		IntoIterator::into_iter(self.path()?).try_for_each(|dir| -> G<()> {
 			if isrelative(&dir) {
-				continue;
+				return Ok(());
 			}
 			let udir = unmetafy(&dir);
 			let Some(names) = self.readdir(&udir)? else {
-				continue;
+				return Ok(());
 			};
-			for fname in names {
+			IntoIterator::into_iter(names).try_for_each(|fname| -> G<()> {
 				if self.ctx.record(Key::CmdHash(BStr::new(&fname)))?.is_some() {
-					continue;
+					return Ok(());
 				}
 				let mut p = udir.clone();
 				p.push(b'/');
@@ -934,8 +945,10 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 						Some(Record::CmdHash { path: p.into(), hits: 0 }),
 					);
 				}
-			}
-		}
+				Ok(())
+			})?;
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -969,23 +982,26 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			Ht::Alias => {
 				let d = words(ctx, MiscKey::ZshDisabledAliases)?;
 				let mut out = Vec::new();
-				for (k, r) in
-					vstate::scan(&ctx.k.root, ctx.cx.store, ctx.vp, Table::Alias).map_err(Need::from)?
-				{
+				IntoIterator::into_iter(
+					vstate::scan(&ctx.k.root, ctx.cx.store, ctx.vp, Table::Alias).map_err(Need::from)?,
+				)
+				.for_each(|(k, r)| {
 					if let (KeyBuf::Alias(n), Record::Alias(_)) = (k, r) {
 						out.push((m(&n), Hn { flags: dis(&d, &n), ..Hn::default() }));
 					}
-				}
-				for (k, r) in vstate::scan(&ctx.k.root, ctx.cx.store, ctx.vp, Table::ZshAlias)
-					.map_err(Need::from)?
-				{
+				});
+				IntoIterator::into_iter(
+					vstate::scan(&ctx.k.root, ctx.cx.store, ctx.vp, Table::ZshAlias)
+						.map_err(Need::from)?,
+				)
+				.for_each(|(k, r)| {
 					if let (KeyBuf::ZshAlias { suffix: false, name }, Record::Alias(_)) = (k, r) {
 						out.push((m(&name), Hn {
 							flags: dis(&d, &name) | ALIAS_GLOBAL,
 							..Hn::default()
 						}));
 					}
-				}
+				});
 				out
 			},
 			Ht::Reswd => {
@@ -1013,7 +1029,8 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 					.map(|p| (m(p.as_bytes()), Hn { flags: dis(&d, p.as_bytes()), ..Hn::default() }))
 					.collect();
 				use strum::IntoEnumIterator;
-				for i in IntrinsicId::iter().filter(|i| i.available_in(Dialect::Zsh)) {
+				IntoIterator::into_iter(IntrinsicId::iter().filter(|i| i.available_in(Dialect::Zsh)))
+					.try_for_each(|i| -> G<()> {
 					if zsh_module::builtin_state(ctx.cx.store, ctx.vp, i)
 						.map_err(Need::from)?
 						.is_some()
@@ -1021,7 +1038,8 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 						let n: &str = i.into();
 						out.push((m(n.as_bytes()), Hn { flags: dis(&d, n.as_bytes()), ..Hn::default() }));
 					}
-				}
+					Ok(())
+				})?;
 				out
 			},
 			Ht::Param => {
@@ -1030,7 +1048,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 				// without loading the module or computing it.
 				let names = self.ex(params::scan_names)?.unwrap_or_default();
 				let mut out = Vec::with_capacity(names.len());
-				for n in names {
+				IntoIterator::into_iter(names).try_for_each(|n| -> G<()> {
 					if let Some(sp) = specials::lookup(&n)
 						&& sp.module().is_some()
 						&& !sp.is_plain()
@@ -1038,17 +1056,18 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 							.map_err(Need::from)?
 					{
 						out.push((m(&n), Hn { flags: sp.flags().bits(), global: true, scalar: None }));
-						continue;
+						return Ok(());
 					}
 					let Some(p) = self.ex(|ex| params::getparam(ex, &n))?.ok().flatten() else {
-						continue;
+						return Ok(());
 					};
 					let scalar = match (&p.value, p.flags.type_bits()) {
 						(PValue::Scalar(s), PmFlags::SCALAR) => Some(BString::from(metafy(s))),
 						_ => None,
 					};
 					out.push((m(&n), Hn { flags: p.flags.bits(), global: p.scope.is_none(), scalar }));
-				}
+					Ok(())
+				})?;
 				out
 			},
 			Ht::Nameddir => match self.ex(nameddir::load)? {
@@ -1078,9 +1097,10 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 	/// zsh `dumphashtable(ht, what)`.
 	fn dumphashtable(&mut self, ht: Ht, what: i32) -> G<()> {
 		self.addwhat = what;
-		for (name, hn) in self.nodes(ht)? {
+		IntoIterator::into_iter(self.nodes(ht)?).try_for_each(|(name, hn)| -> G<()> {
 			self.addmatch(&name, Some(&hn))?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -1094,11 +1114,12 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		} else {
 			u32::from(ND_USERNAME)
 		};
-		for (name, hn) in self.nodes(Ht::Nameddir)? {
+		IntoIterator::into_iter(self.nodes(Ht::Nameddir)?).try_for_each(|(name, hn)| -> G<()> {
 			if hn.flags & want == want {
 				self.addmatch(&name, None)?;
 			}
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -1167,11 +1188,11 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 				)
 			})
 			.collect();
-		for (_, m) in &gm {
+		IntoIterator::into_iter(&gm).for_each(|(_, m)| {
 			if let Some(m) = m {
 				self.c.core.matchers.push(Arc::clone(m));
 			}
-		}
+		});
 		let zmult = self
 			.ctx
 			.vp
@@ -1180,77 +1201,83 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			.and_then(|z| z.ed.as_ref())
 			.map_or(1, |e| e.zmod.mult);
 		let mut mi = 0;
-		loop {
-			self.c.core.bmatchers = None;
-			if let Some((s, m)) = gm.get(mi) {
-				self.c.core.mstack = Some(Arc::new(super::super::types::Cmlist {
-					next:    None,
-					matcher: m.clone(),
-					str:     s.clone(),
-				}));
-				compmatch::add_bmatchers(self.c, m.as_ref());
-			} else {
-				self.c.core.mstack = None;
-			}
-			self.c.core.ainfo = Some(Box::default());
-			self.c.core.fainfo = Some(Box::default());
-			if self.c.tricky.validlist == 0 {
-				self.c.tricky.lastambig = 0;
-			}
-			self.c.core.amatches = None;
-			self.c.core.mnum = 0;
-			self.c.core.unambig_mnum = -1;
-			self.c.core.isuf = None;
-			self.c.core.insmnum = i32::try_from(zmult).unwrap_or(1);
-			self.c.core.oldlist = 0;
-			self.c.core.oldins = 0;
-			compcore::begcmgroup(self.c, Some(b"default"), 0);
-			self.c.tricky.menucmp = 0;
-			self.c.core.menuacc = 0;
-			self.c.core.newmatches = 0;
-			self.c.core.onlyexpl = 0;
-			self.ccstack.clear();
-			self.makecomplistglobal(os, incmd, 0)?;
-			compcore::endcmgroup(self.c, None);
-
-			let c = &mut *self.c;
-			if c.core.oldlist != 0 {
-				c.core.nmatches = onm;
-				c.core.diffmatches = odm;
-				c.tricky.validlist = 1;
-				c.core.amatches = c.core.lastmatches;
-				c.core.lmatches = c.core.lastlmatches;
-				if let Some(p) = c.core.pmatches.take() {
-					compcore::freematches(c, Some(p), true);
-					c.core.hasperm = 0;
+		match omp_continuum::try_unfold(
+			|| -> G<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				self.c.core.bmatchers = None;
+				if let Some((s, m)) = gm.get(mi) {
+					self.c.core.mstack = Some(Arc::new(super::super::types::Cmlist {
+						next:    None,
+						matcher: m.clone(),
+						str:     s.clone(),
+					}));
+					compmatch::add_bmatchers(self.c, m.as_ref());
+				} else {
+					self.c.core.mstack = None;
 				}
-				return Ok(0);
-			}
-			if let Some(l) = c.core.lastmatches.take() {
-				compcore::freematches(c, Some(l), true);
-			}
-			{
+				self.c.core.ainfo = Some(Box::default());
+				self.c.core.fainfo = Some(Box::default());
+				if self.c.tricky.validlist == 0 {
+					self.c.tricky.lastambig = 0;
+				}
+				self.c.core.amatches = None;
+				self.c.core.mnum = 0;
+				self.c.core.unambig_mnum = -1;
+				self.c.core.isuf = None;
+				self.c.core.insmnum = i32::try_from(zmult).unwrap_or(1);
+				self.c.core.oldlist = 0;
+				self.c.core.oldins = 0;
+				compcore::begcmgroup(self.c, Some(b"default"), 0);
+				self.c.tricky.menucmp = 0;
+				self.c.core.menuacc = 0;
+				self.c.core.newmatches = 0;
+				self.c.core.onlyexpl = 0;
+				self.ccstack.clear();
+				self.makecomplistglobal(os, incmd, 0)?;
+				compcore::endcmgroup(self.c, None);
+
 				let c = &mut *self.c;
-				zx(self.ctx, |ex| Ok(compcore::permmatches(ex, c, 1)))?.ok();
-			}
-			let c = &mut *self.c;
-			c.core.amatches = c.core.pmatches;
-			c.core.lastpermmnum = c.core.permmnum;
-			c.core.lastpermgnum = c.core.permgnum;
-			c.core.lastmatches = c.core.pmatches;
-			c.core.lastlmatches = c.core.lmatches;
-			c.core.pmatches = None;
-			c.core.hasperm = 0;
-			c.core.hasoldlist = 1;
-			if c.core.nmatches != 0 && !self.errflag {
-				c.tricky.validlist = 1;
-				return Ok(0);
-			}
-			mi += 1;
-			if mi >= gm.len() {
-				break;
-			}
-			self.errflag = false;
+				if c.core.oldlist != 0 {
+					c.core.nmatches = onm;
+					c.core.diffmatches = odm;
+					c.tricky.validlist = 1;
+					c.core.amatches = c.core.lastmatches;
+					c.core.lmatches = c.core.lastlmatches;
+					if let Some(p) = c.core.pmatches.take() {
+						compcore::freematches(c, Some(p), true);
+						c.core.hasperm = 0;
+					}
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(0))));
+				}
+				if let Some(l) = c.core.lastmatches.take() {
+					compcore::freematches(c, Some(l), true);
+				}
+				{
+					let c = &mut *self.c;
+					zx(self.ctx, |ex| Ok(compcore::permmatches(ex, c, 1)))?.ok();
+				}
+				let c = &mut *self.c;
+				c.core.amatches = c.core.pmatches;
+				c.core.lastpermmnum = c.core.permmnum;
+				c.core.lastpermgnum = c.core.permgnum;
+				c.core.lastmatches = c.core.pmatches;
+				c.core.lastlmatches = c.core.lmatches;
+				c.core.pmatches = None;
+				c.core.hasperm = 0;
+				c.core.hasoldlist = 1;
+				if c.core.nmatches != 0 && !self.errflag {
+					c.tricky.validlist = 1;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(0))));
+				}
+				mi += 1;
+				if mi >= gm.len() {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				self.errflag = false;
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		Ok(1)
 	}
@@ -1472,19 +1499,26 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			self.findcmd(&cs)?
 		};
 		let mut ret = 0;
-		for (pat, id) in self.ar.pats.clone() {
-			let Some(p) = self.patcompile(&pat)? else {
-				continue;
-			};
-			let hit = self.pattry(&p, &cs)?
-				|| (s.is_some() && self.pattry(&p, s.as_deref().map_or(&[][..], |s| s.as_slice()))?);
-			if hit {
-				self.makecomplistcc(id, os, incmd)?;
-				ret |= 2;
-				if self.ccont & cc2::CCCONT == 0 {
-					return Ok(ret);
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(self.ar.pats.clone()),
+			|(pat, id)| -> G<std::ops::ControlFlow<_>> {
+				let Some(p) = self.patcompile(&pat)? else {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				};
+				let hit = self.pattry(&p, &cs)?
+					|| (s.is_some()
+						&& self.pattry(&p, s.as_deref().map_or(&[][..], |s| s.as_slice()))?);
+				if hit {
+					self.makecomplistcc(id, os, incmd)?;
+					ret |= 2;
+					if self.ccont & cc2::CCCONT == 0 {
+						return Ok(std::ops::ControlFlow::Break(Ok(ret)));
+					}
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(ret)
 	}
@@ -1499,34 +1533,46 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 	fn makecomplistor(&mut self, cc: Id, s: &[u8], incmd: i32, compadd: i32, sub: bool) -> G<()> {
 		let mut um = self.c.tricky.usemenu;
 		let mut cc = Some(cc);
-		while let Some(start) = cc {
-			let mn = self.c.core.mnum;
-			let mut cur = Some(start);
-			while let Some(id) = cur {
-				if !sub {
-					self.brange = 0;
-					self.erange = self.c.tricky.clwnum - 1;
-				}
-				self.c.tricky.usemenu = 0;
-				self.makecomplistlist(id, s, incmd, compadd)?;
-				um |= self.c.tricky.usemenu;
-				let ct = self.ar.nodes[id].cc.mask2 & cc2::XORCONT;
-				cur = self.ar.nodes[id].xor;
-				if !(cur.is_some() && ct != 0) {
-					break;
-				}
+		omp_continuum::try_unfold(|| -> G<std::ops::ControlFlow<_>> {
+			match cc {
+				Some(start) => {
+					let mn = self.c.core.mnum;
+					let mut cur = Some(start);
+					omp_continuum::try_unfold(|| -> G<std::ops::ControlFlow<_>> {
+						match cur {
+							Some(id) => {
+								if !sub {
+									self.brange = 0;
+									self.erange = self.c.tricky.clwnum - 1;
+								}
+								self.c.tricky.usemenu = 0;
+								self.makecomplistlist(id, s, incmd, compadd)?;
+								um |= self.c.tricky.usemenu;
+								let ct = self.ar.nodes[id].cc.mask2 & cc2::XORCONT;
+								cur = self.ar.nodes[id].xor;
+								if !(cur.is_some() && ct != 0) {
+									return Ok(std::ops::ControlFlow::Break(()));
+								}
+								Ok(std::ops::ControlFlow::Continue(()))
+							},
+							_ => Ok(std::ops::ControlFlow::Break(())),
+						}
+					})?;
+					cc = cur;
+					if mn != self.c.core.mnum {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
+					if cc.is_some() {
+						self.ccont &= !(cc2::DEFCONT | cc2::PATCONT);
+						if !sub {
+							self.ccont &= !cc2::CCCONT;
+						}
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(())),
 			}
-			cc = cur;
-			if mn != self.c.core.mnum {
-				break;
-			}
-			if cc.is_some() {
-				self.ccont &= !(cc2::DEFCONT | cc2::PATCONT);
-				if !sub {
-					self.ccont &= !cc2::CCCONT;
-				}
-			}
-		}
+		})?;
 		self.c.tricky.usemenu = um;
 		Ok(())
 	}
@@ -1584,159 +1630,190 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		};
 		let mut m = false;
 		let mut d = false;
-		for compc in self.ar.nodes[occ].ext.clone() {
-			let mut compadd = 0;
-			let mut t = false;
-			self.brange = 0;
-			self.erange = self.c.tricky.clwnum - 1;
-			let conds = self.ar.nodes[compc].cond.clone();
-			for ands in &conds {
-				if t {
-					break;
-				}
-				t = true;
-				for cond in ands {
-					if !t {
-						break;
-					}
-					t = false;
-					for arg in &cond.args {
+		let _ = omp_continuum::try_each(
+			IntoIterator::into_iter(self.ar.nodes[occ].ext.clone()),
+			|compc| -> G<std::ops::ControlFlow<_>> {
+				let mut compadd = 0;
+				let mut t = false;
+				self.brange = 0;
+				self.erange = self.c.tricky.clwnum - 1;
+				let conds = self.ar.nodes[compc].cond.clone();
+				let _ = omp_continuum::try_each(
+					IntoIterator::into_iter(&conds),
+					|ands| -> G<std::ops::ControlFlow<_>> {
 						if t {
-							break;
+							return Ok(std::ops::ControlFlow::Break(()));
 						}
+						t = true;
+						let _ = omp_continuum::try_each(
+							IntoIterator::into_iter(ands),
+							|cond| -> G<std::ops::ControlFlow<_>> {
+								if !t {
+									return Ok(std::ops::ControlFlow::Break(()));
+								}
+								t = false;
+								let _ = omp_continuum::try_each(
+									IntoIterator::into_iter(&cond.args),
+									|arg| -> G<std::ops::ControlFlow<_>> {
+										if t {
+											return Ok(std::ops::ControlFlow::Break(()));
+										}
+										self.brange = 0;
+										self.erange = self.c.tricky.clwnum - 1;
+										let (clwpos, clwnum) = (self.c.tricky.clwpos, self.c.tricky.clwnum);
+										match (cond.ty, arg) {
+											(cct::QUOTE, Arg::Str(s)) => {
+												t = (at(s, 0) == b's' && ins == qt::SINGLE)
+													|| (at(s, 0) == b'd' && ins == qt::DOUBLE)
+													|| (at(s, 0) == b'b' && ins == qt::BACKTICK);
+											},
+											(cct::POS | cct::NUMWORDS, Arg::Range(a, b)) => {
+												let tt = if cond.ty == cct::POS { clwpos } else { clwnum };
+												let a = if *a < 0 { a + clwnum } else { *a };
+												let b = if *b < 0 { b + clwnum } else { *b };
+												if cond.ty == cct::POS {
+													self.brange = a;
+													self.erange = b;
+												}
+												t = tt >= a && tt <= b;
+											},
+											(cct::CURSUF | cct::CURPRE, Arg::Str(sv)) => {
+												let s = if clwpos < clwnum {
+													self.cond_word(os)?
+												} else {
+													Vec::new()
+												};
+												let sc = rembslash(sv);
+												if s.starts_with(&sc) {
+													compadd = if cond.ty == cct::CURSUF {
+														i32::try_from(sc.len()).unwrap_or(0)
+													} else {
+														0
+													};
+													t = true;
+												}
+											},
+											(cct::CURSUB | cct::CURSUBC, Arg::Num(p, sv)) => {
+												if clwpos < 0 || clwpos >= clwnum {
+													t = false;
+												} else {
+													let s = self.cond_word(os)?;
+													let a = getcpat(&s, *p, sv, cond.ty == cct::CURSUBC);
+													if a != -1 {
+														compadd = a;
+														t = true;
+													}
+												}
+											},
+											(
+												cct::CURPAT | cct::CURSTR | cct::WORDPAT | cct::WORDSTR,
+												Arg::Num(p, sv),
+											) => {
+												let tt = if matches!(cond.ty, cct::CURPAT | cct::CURSTR) {
+													clwpos
+												} else {
+													0
+												};
+												let mut a = tt + p;
+												if a < 0 {
+													a += clwnum;
+												}
+												let mut s = if a < 0 || a >= clwnum {
+													Vec::new()
+												} else {
+													self.clword(a).to_vec()
+												};
+												untokenize(&mut s);
+												if matches!(cond.ty, cct::CURPAT | cct::WORDPAT) {
+													let mut ss = sv.to_vec();
+													tokenize(&mut ss);
+													t = match self.patcompile(&ss)? {
+														Some(pp) => self.pattry(&pp, &s)?,
+														None => false,
+													};
+												} else {
+													t = s.as_slice() == rembslash(sv).as_slice();
+												}
+											},
+											(cct::RANGESTR | cct::RANGEPAT, Arg::Pair(la, lb)) => {
+												let pat_of = |g: &mut Self, x: &[u8]| -> G<Option<Pat>> {
+													let mut sc = x.to_vec();
+													tokenize(&mut sc);
+													g.patcompile(&sc)
+												};
+												let hit = |g: &mut Self, x: &[u8], j: i32| -> G<bool> {
+													let mut s = g.clword(j).to_vec();
+													untokenize(&mut s);
+													if cond.ty == cct::RANGESTR {
+														Ok(s.starts_with(&rembslash(x)))
+													} else {
+														match pat_of(g, x)? {
+															Some(p) => g.pattry(&p, &s),
+															None => Ok(false),
+														}
+													}
+												};
+												let mut j = clwpos - 1;
+												omp_continuum::try_unfold(
+													|| -> G<std::ops::ControlFlow<_>> {
+														if j <= 0 {
+															return Ok(std::ops::ControlFlow::Break(()));
+														}
+														if hit(self, la, j)? {
+															self.brange = j + 1;
+															t = true;
+															return Ok(std::ops::ControlFlow::Break(()));
+														}
+														j -= 1;
+														Ok(std::ops::ControlFlow::Continue(()))
+													},
+												)?;
+												if t && let Some(lb) = lb {
+													j += 1;
+													omp_continuum::try_unfold(
+														|| -> G<std::ops::ControlFlow<_>> {
+															if j >= clwnum {
+																return Ok(std::ops::ControlFlow::Break(()));
+															}
+															if hit(self, lb, j)? {
+																self.erange = j - 1;
+																t = clwpos <= self.erange;
+																return Ok(std::ops::ControlFlow::Break(()));
+															}
+															j += 1;
+															Ok(std::ops::ControlFlow::Continue(()))
+														},
+													)?;
+												}
+											},
+											_ => {},
+										}
+										Ok(std::ops::ControlFlow::Continue(()))
+									},
+								)?;
+								Ok(std::ops::ControlFlow::Continue(()))
+							},
+						)?;
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)?;
+				if t {
+					m = true;
+					self.ccont &= !(cc2::PATCONT | cc2::DEFCONT);
+					self.makecomplistor(compc, os, incmd, compadd, true)?;
+					if !d && self.ccont & cc2::DEFCONT != 0 {
+						d = true;
 						self.brange = 0;
 						self.erange = self.c.tricky.clwnum - 1;
-						let (clwpos, clwnum) = (self.c.tricky.clwpos, self.c.tricky.clwnum);
-						match (cond.ty, arg) {
-							(cct::QUOTE, Arg::Str(s)) => {
-								t = (at(s, 0) == b's' && ins == qt::SINGLE)
-									|| (at(s, 0) == b'd' && ins == qt::DOUBLE)
-									|| (at(s, 0) == b'b' && ins == qt::BACKTICK);
-							},
-							(cct::POS | cct::NUMWORDS, Arg::Range(a, b)) => {
-								let tt = if cond.ty == cct::POS { clwpos } else { clwnum };
-								let a = if *a < 0 { a + clwnum } else { *a };
-								let b = if *b < 0 { b + clwnum } else { *b };
-								if cond.ty == cct::POS {
-									self.brange = a;
-									self.erange = b;
-								}
-								t = tt >= a && tt <= b;
-							},
-							(cct::CURSUF | cct::CURPRE, Arg::Str(sv)) => {
-								let s = if clwpos < clwnum {
-									self.cond_word(os)?
-								} else {
-									Vec::new()
-								};
-								let sc = rembslash(sv);
-								if s.starts_with(&sc) {
-									compadd = if cond.ty == cct::CURSUF {
-										i32::try_from(sc.len()).unwrap_or(0)
-									} else {
-										0
-									};
-									t = true;
-								}
-							},
-							(cct::CURSUB | cct::CURSUBC, Arg::Num(p, sv)) => {
-								if clwpos < 0 || clwpos >= clwnum {
-									t = false;
-								} else {
-									let s = self.cond_word(os)?;
-									let a = getcpat(&s, *p, sv, cond.ty == cct::CURSUBC);
-									if a != -1 {
-										compadd = a;
-										t = true;
-									}
-								}
-							},
-							(cct::CURPAT | cct::CURSTR | cct::WORDPAT | cct::WORDSTR, Arg::Num(p, sv)) => {
-								let tt = if matches!(cond.ty, cct::CURPAT | cct::CURSTR) {
-									clwpos
-								} else {
-									0
-								};
-								let mut a = tt + p;
-								if a < 0 {
-									a += clwnum;
-								}
-								let mut s = if a < 0 || a >= clwnum {
-									Vec::new()
-								} else {
-									self.clword(a).to_vec()
-								};
-								untokenize(&mut s);
-								if matches!(cond.ty, cct::CURPAT | cct::WORDPAT) {
-									let mut ss = sv.to_vec();
-									tokenize(&mut ss);
-									t = match self.patcompile(&ss)? {
-										Some(pp) => self.pattry(&pp, &s)?,
-										None => false,
-									};
-								} else {
-									t = s.as_slice() == rembslash(sv).as_slice();
-								}
-							},
-							(cct::RANGESTR | cct::RANGEPAT, Arg::Pair(la, lb)) => {
-								let pat_of = |g: &mut Self, x: &[u8]| -> G<Option<Pat>> {
-									let mut sc = x.to_vec();
-									tokenize(&mut sc);
-									g.patcompile(&sc)
-								};
-								let hit = |g: &mut Self, x: &[u8], j: i32| -> G<bool> {
-									let mut s = g.clword(j).to_vec();
-									untokenize(&mut s);
-									if cond.ty == cct::RANGESTR {
-										Ok(s.starts_with(&rembslash(x)))
-									} else {
-										match pat_of(g, x)? {
-											Some(p) => g.pattry(&p, &s),
-											None => Ok(false),
-										}
-									}
-								};
-								let mut j = clwpos - 1;
-								while j > 0 {
-									if hit(self, la, j)? {
-										self.brange = j + 1;
-										t = true;
-										break;
-									}
-									j -= 1;
-								}
-								if t && let Some(lb) = lb {
-									j += 1;
-									while j < clwnum {
-										if hit(self, lb, j)? {
-											self.erange = j - 1;
-											t = clwpos <= self.erange;
-											break;
-										}
-										j += 1;
-									}
-								}
-							},
-							_ => {},
-						}
+						self.makecomplistflags(occ, os, incmd, 0)?;
+					}
+					if self.ccont & cc2::PATCONT == 0 {
+						return Ok(std::ops::ControlFlow::Break(()));
 					}
 				}
-			}
-			if t {
-				m = true;
-				self.ccont &= !(cc2::PATCONT | cc2::DEFCONT);
-				self.makecomplistor(compc, os, incmd, compadd, true)?;
-				if !d && self.ccont & cc2::DEFCONT != 0 {
-					d = true;
-					self.brange = 0;
-					self.erange = self.c.tricky.clwnum - 1;
-					self.makecomplistflags(occ, os, incmd, 0)?;
-				}
-				if self.ccont & cc2::PATCONT == 0 {
-					break;
-				}
-			}
-		}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)?;
 		if !m {
 			self.brange = 0;
 			self.erange = self.c.tricky.clwnum - 1;
@@ -1800,11 +1877,11 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 				inwhat:    0,
 			};
 			let mut lx = ZleLex::new(&src, feat, crate::bash::syntax::NO_ALIASES, true, z);
-			loop {
+			omp_continuum::unfold(|| {
 				lx.ctxtlex();
 				if lx.tok() == T::Lexerr {
 					let Some(ts) = lx.tokstr().map(<[u8]>::to_vec) else {
-						break;
+						return Some(());
 					};
 					let j = ts.iter().filter(|&&c| c == SNULL || c == DNULL).count();
 					if j & 1 != 0 {
@@ -1817,7 +1894,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 					}
 				}
 				if matches!(lx.tok(), T::Endinput | T::Lexerr) {
-					break;
+					return Some(());
 				}
 				let p = lx.tokstr().filter(|t| !t.is_empty()).map(<[u8]>::to_vec);
 				if let Some(p) = &p {
@@ -1839,7 +1916,8 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 					ns = Some(p);
 				}
 				i += 1;
-			}
+				None
+			});
 		}
 		self.c.tricky.wb = owb;
 		self.c.tricky.we = owe;
@@ -1852,13 +1930,13 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		self.c.tricky.offs = soffs;
 		let has_param = compcore::check_param(self.c, &mut ns.clone(), false, true).is_some();
 		if has_param {
-			for ch in &mut ns {
+			IntoIterator::into_iter(&mut ns).for_each(|ch| {
 				if *ch == DNULL {
 					*ch = b'"';
 				} else if *ch == SNULL {
 					*ch = b'\'';
 				}
-			}
+			});
 		}
 		self.c.tricky.offs = owb2;
 		let mut ts = ns.clone();
@@ -1901,7 +1979,10 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		let mut scs = scs_i;
 		let mut k = 0usize;
 		let mut ii = swb;
-		while k < ns.len() {
+		omp_continuum::unfold(|| {
+			if k >= ns.len() {
+				return Some(());
+			}
 			let ch = ns[k];
 			if inull(ch) {
 				if ii < scs {
@@ -1927,11 +2008,12 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 				}
 				ns.remove(k);
 				ii += 1;
-				continue;
+				return None;
 			}
 			k += 1;
 			ii += 1;
-		}
+			None
+		});
 		let mut ns = ts;
 		if self.c.tricky.instring != i32::from(qt::NONE) && qstack.contains(&qt::BACKSLASH) {
 			let rl = ns.len();
@@ -2151,9 +2233,13 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		// A suffix (`-S`) already there is not added again.
 		if let Some(sfx) = &n.suffix {
 			let mut sdup = rembslash(sfx).to_vec();
-			while sdup.last() == Some(&b' ') {
+			omp_continuum::unfold(|| {
+				if sdup.last() != Some(&b' ') {
+					return Some(());
+				}
 				sdup.pop();
-			}
+				None
+			});
 			let sl = sdup.len();
 			let d = sd.get_or_insert_with(|| {
 				let mut d = s.clone();
@@ -2204,11 +2290,11 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		self.lpl = i32::try_from(offs).unwrap_or(0);
 		let mut lpre = s[..offs].to_vec();
 		if self.c.complete.comppatmatch.is_some() {
-			for ch in &mut lpre {
+			IntoIterator::into_iter(&mut lpre).for_each(|ch| {
 				if *ch == DASH {
 					*ch = b'-';
 				}
-			}
+			});
 		}
 		self.qlpre = self.quotename(&lpre)?;
 		let lsuf = s[offs..].to_vec();
@@ -2248,7 +2334,10 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		let mut ispattern = 0;
 		self.rpl = i32::try_from(rpre.len()).unwrap_or(0);
 		let mut p = rpre.len();
-		while p > 0 && (ispattern != 3 || sf1 == 0) {
+		omp_continuum::unfold(|| {
+			if !(p > 0 && (ispattern != 3 || sf1 == 0)) {
+				return Some(());
+			}
 			p -= 1;
 			let ch = rpre[p];
 			if itok(ch) && (p > 0 || (ch != EQUALS && ch != TILDE)) {
@@ -2259,14 +2348,15 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 					s1 = Some(p);
 				}
 			}
-		}
+			None
+		});
 		self.rsl = i32::try_from(rsuf.len()).unwrap_or(0);
 		let mut s2: Option<usize> = None;
 		let mut sf2 = 0;
 		let mut t = 0;
-		for (k, &ch) in rsuf.iter().enumerate() {
+		let _ = rsuf.iter().enumerate().try_for_each(|(k, &ch)| {
 			if t != 0 && sf2 != 0 {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			if itok(ch) {
 				t |= if sf2 != 0 { 4 } else { 2 };
@@ -2276,7 +2366,8 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 					s2 = Some(k);
 				}
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		ispattern |= t;
 		let comppatmatch = self.c.complete.comppatmatch.clone();
 		let cpm = comppatmatch.as_ref().and_then(|c| c.first().copied());
@@ -2299,11 +2390,11 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			self.rpl = i32::try_from(rpre.len()).unwrap_or(0);
 			self.rsl = i32::try_from(rsuf.len()).unwrap_or(0);
 		} else {
-			for ch in rpre.iter_mut().chain(rsuf.iter_mut()) {
+			rpre.iter_mut().chain(rsuf.iter_mut()).for_each(|ch| {
 				if *ch == DASH {
 					*ch = b'-';
 				}
-			}
+			});
 		}
 		untokenize(&mut lpre);
 		let mut lsuf = lsuf;
@@ -2346,13 +2437,13 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 				};
 				let from = (wb + skip).min(line.len());
 				let mut lp = line[from..cs.min(line.len()).max(from)].to_vec();
-				for bp in &self.c.tricky.brbeg {
+				IntoIterator::into_iter(&self.c.tricky.brbeg).for_each(|bp| {
 					let q = usize::try_from(bp.qpos).unwrap_or(0);
 					let l = bp.str.len();
 					if q + l <= lp.len() {
 						lp.drain(q..q + l);
 					}
-				}
+				});
 				if let Some(slash) = lp.rfind_byte(b'/') {
 					lp.truncate(slash + 1);
 					self.lppl = i32::try_from(lp.len()).unwrap_or(0);
@@ -2378,14 +2469,14 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 				}
 				let mut ls =
 					line[cs.min(line.len())..end.min(line.len()).max(cs.min(line.len()))].to_vec();
-				for bp in &self.c.tricky.brend {
+				IntoIterator::into_iter(&self.c.tricky.brend).for_each(|bp| {
 					let q = usize::try_from(bp.qpos).unwrap_or(0);
 					let l = bp.str.len();
 					let p2 = (we - cs).saturating_sub(q);
 					if p2 >= l && p2 <= ls.len() {
 						ls.drain(p2 - l..p2);
 					}
-				}
+				});
 				self.lpsuf = match ls.find_byte(b'/') {
 					Some(sl) => Some(ls[sl..].to_vec().into()),
 					None if sf2 != 0 => Some(psuf.into()),
@@ -2462,9 +2553,10 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 				let found = self.globlist(vec![p.into()])?;
 				if !found.is_empty() {
 					self.c.core.mflags |= i32::try_from(cmf::FILE).unwrap_or(0);
-					for w in found {
+					IntoIterator::into_iter(found).try_for_each(|w| -> G<()> {
 						self.addmatch(&w, None)?;
-					}
+						Ok(())
+					})?;
 					self.c.core.mflags &= !i32::try_from(cmf::FILE).unwrap_or(0);
 				}
 			} else {
@@ -2496,7 +2588,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 						None => ppre.clone().into(),
 					}]
 				});
-				for dir in dirs {
+				IntoIterator::into_iter(dirs).try_for_each(|dir| -> G<()> {
 					self.prpre = Some(dir);
 					if sf2 != 0 {
 						self.gen_matches_files(true, false, false)?;
@@ -2526,7 +2618,8 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 							self.glob_matches(&n, glob, sf1, ispattern)?;
 						}
 					}
-				}
+					Ok(())
+				})?;
 				self.prpre = None;
 			}
 			self.lppre = None;
@@ -2586,9 +2679,10 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		if let Some(kv) = &n.keyvar
 			&& let Some(usr) = self.get_user_var(kv)?
 		{
-			for u in usr {
+			IntoIterator::into_iter(usr).try_for_each(|u| -> G<()> {
 				self.addmatch(&u, None)?;
-			}
+				Ok(())
+			})?;
 		}
 		if n.mask & cc::USERS != 0 {
 			self.maketildelist()?;
@@ -2611,9 +2705,10 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 					args.push(unmetafy(&self.lsuf).into());
 				}
 				if let Some(r) = self.call(&raw, args)? {
-					for w in r {
+					IntoIterator::into_iter(r).try_for_each(|w| -> G<()> {
 						self.addmatch(&metafy(&w), None)?;
-					}
+						Ok(())
+					})?;
 				}
 			}
 		}
@@ -2633,14 +2728,15 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 					)
 				})
 				.collect();
-			for (j, stopped) in jobs {
+			IntoIterator::into_iter(jobs).try_for_each(|(j, stopped)| -> G<()> {
 				if n.mask & cc::JOBS != 0
 					|| (stopped && n.mask & cc::STOPPED != 0)
 					|| (!stopped && n.mask & cc::RUNNING != 0)
 				{
 					self.addmatch(&j, None)?;
 				}
-			}
+				Ok(())
+			})?;
 		}
 		if let Some(str) = &n.str {
 			self.str_matches(str)?;
@@ -2660,13 +2756,14 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			self.dumphashtable(Ht::Param, i32::try_from(t).unwrap_or(0))?;
 		}
 		let cmds = n.mask & (cc::DISCMDS | cc::EXCMDS);
-		for (bit, ht) in [
+		IntoIterator::into_iter([
 			(cc::SHFUNCS, Ht::Shfunc),
 			(cc::BUILTINS, Ht::Builtin),
 			(cc::EXTCMDS, Ht::Cmdnam),
 			(cc::RESWDS, Ht::Reswd),
 			(cc::ALREG | cc::ALGLOB, Ht::Alias),
-		] {
+		])
+		.try_for_each(|(bit, ht)| -> G<()> {
 			let t = n.mask & bit;
 			if t != 0 {
 				if ht == Ht::Cmdnam && self.isset(ZshOpt::Hashlistall)? {
@@ -2674,7 +2771,8 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 				}
 				self.dumphashtable(ht, i32::try_from(t | cmds).unwrap_or(0))?;
 			}
-		}
+			Ok(())
+		})?;
 		if let Some(kp) = self.c.tricky.keypm.clone()
 			&& cc == DUMMY
 		{
@@ -2686,9 +2784,10 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			if let Some(p) = keys
 				&& let PValue::Hash(kv) = p.value
 			{
-				for (k, _) in kv {
+				IntoIterator::into_iter(kv).try_for_each(|(k, _)| -> G<()> {
 					self.addmatch(&metafy(&k), None)?;
-				}
+					Ok(())
+				})?;
 			}
 			self.c.tricky.keypm = None;
 			self.ar.nodes[DUMMY].cc.suffix = None;
@@ -2701,7 +2800,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			} else if self.ctx.function(&unmetafy(&ylist))?.is_some() {
 				let mut args: Vec<BString> = Vec::new();
 				if let Some(g) = self.c.core.mgroup {
-					for m in &self.c.groups.get(g).lmatches {
+					IntoIterator::into_iter(&self.c.groups.get(g).lmatches).for_each(|m| {
 						let mut p = opt(m.ppre.as_ref()).to_vec();
 						if m.ppre.is_some() {
 							p.extend_from_slice(&m.str);
@@ -2710,7 +2809,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 							p = m.str.to_vec();
 						}
 						args.push(unmetafy(&p).into());
-					}
+					});
 				}
 				self.call(&unmetafy(&ylist), args)?;
 				uv = Some(b"reply".to_vec());
@@ -2803,20 +2902,31 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		let equals = self.isset(ZshOpt::Equals)?;
 		let blank = |c: u8| c == b' ' || c == b'\t';
 		let mut g = 0;
-		while g < glob.len() {
-			while g < glob.len() && blank(glob[g]) {
-				g += 1;
-			}
+		omp_continuum::try_unfold(|| -> G<std::ops::ControlFlow<_>> {
 			if g >= glob.len() {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
+			omp_continuum::unfold(|| {
+				if !(g < glob.len() && blank(glob[g])) {
+					return Some(());
+				}
+				g += 1;
+				None
+			});
+			if g >= glob.len() {
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			let mut p = g + 1;
-			while p < glob.len() && !blank(glob[p]) {
+			omp_continuum::unfold(|| {
+				if p >= glob.len() || blank(glob[p]) {
+					return Some(());
+				}
 				if glob[p] == b'\\' && p + 1 < glob.len() {
 					p += 1;
 				}
 				p += 1;
-			}
+				None
+			});
 			let mut pat = glob[g..p.min(glob.len())].to_vec();
 			tokenize(&mut pat);
 			if at(&pat, 0) == b'=' && equals {
@@ -2846,27 +2956,34 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 				&& !first.iter().any(|&c| itok(c))
 			{
 				if matches!(at(&pat, 0), EQUALS | TILDE | b'/') || n.withd.is_some() {
-					for p2 in found {
+					IntoIterator::into_iter(found).try_for_each(|p2| -> G<()> {
 						if strpfx(prpre, &p2) {
 							self.addmatch(&p2[pl..], None)?;
 						}
-					}
+						Ok(())
+					})?;
 				} else {
-					for p2 in found {
+					IntoIterator::into_iter(found).try_for_each(|p2| -> G<()> {
 						let mut k = 0;
 						let mut ns = sf1;
-						while k < p2.len() && ns != 0 {
+						omp_continuum::unfold(|| {
+							if !(k < p2.len() && ns != 0) {
+								return Some(());
+							}
 							if p2[k] == b'/' {
 								ns -= 1;
 							}
 							k += 1;
-						}
+							None
+						});
 						self.addmatch(&p2[k..], None)?;
-					}
+						Ok(())
+					})?;
 				}
 			}
 			g = p;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -2897,16 +3014,17 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		{
 			let mut lx = ZleLex::new(&src, feat, crate::bash::syntax::NO_ALIASES, true, z);
 			let mut first = true;
-			loop {
+			omp_continuum::unfold(|| {
 				lx.ctxtlex();
 				if matches!(lx.tok(), T::Endinput | T::Lexerr) {
-					break;
+					return Some(());
 				}
 				if !first && let Some(t) = lx.tokstr().filter(|t| !t.is_empty()) {
 					wordlist.push(t.to_vec());
 				}
 				first = false;
-			}
+				None
+			});
 		}
 		let r = self.ex(|ex| {
 			let mut l = subst::List { nodes: wordlist, array: false };
@@ -2918,9 +3036,10 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			let words: Vec<BString> = words.into_iter().map(BString::from).collect();
 			let globbed = self.globlist(words)?;
 			if !self.errflag {
-				for w in globbed {
+				IntoIterator::into_iter(globbed).try_for_each(|w| -> G<()> {
 					self.addmatch(&w, None)?;
-				}
+					Ok(())
+				})?;
 			}
 		} else {
 			self.errflag = true;
@@ -2947,15 +3066,15 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		};
 		let mut n: i64 = if hnum == 0 { -1 } else { i64::from(hnum) };
 		let mut i = top;
-		loop {
+		omp_continuum::try_unfold(|| -> G<std::ops::ControlFlow<_>> {
 			if n == 0 {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			n -= 1;
 			let text = metafy(h.text_at(i));
 			let words = h.words_at(i).into_owned();
 			let raw = h.text_at(i).to_vec();
-			for w in words.chunks(2).rev() {
+			words.chunks(2).rev().try_for_each(|w| -> G<()> {
 				let (a, b) = (w[0] as usize, w[1] as usize);
 				let word = metafy(raw.get(a..b.min(raw.len())).unwrap_or_default());
 				let _ = &text;
@@ -2968,12 +3087,14 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 						self.addmatch(&word, None)?;
 					}
 				}
-			}
+				Ok(())
+			})?;
 			if i == 0 {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			i -= 1;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -3048,77 +3169,81 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		let globdots = self.isset(ZshOpt::Globdots)?;
 		let comppatmatch = self.c.complete.comppatmatch.clone();
 		let cpm = comppatmatch.as_ref().and_then(|c| c.first().copied());
-		for raw in names {
-			if self.errflag {
-				break;
-			}
-			let n = metafy(&raw);
-			if !(n.first() != Some(&b'.') || at(&self.fpre, 0) == b'.' || globdots) {
-				continue;
-			}
-			self.addwhat = if execs { -8 } else { -5 };
-			let test = if let Some(fc) = self.filecomp.clone() {
-				self.pattry(&fc, &n)?
-			} else {
-				let fsl = usize::try_from(self.fsl).unwrap_or(0);
-				let fpl = usize::try_from(self.fpl).unwrap_or(0);
-				let mut t = n.len() >= fsl && n.starts_with(&self.fpre[..fpl.min(self.fpre.len())]);
-				if t {
-					t = n[n.len() - fsl..] == self.fsuf[..];
+		let _ = omp_continuum::try_each(
+			IntoIterator::into_iter(names),
+			|raw| -> G<std::ops::ControlFlow<_>> {
+				if self.errflag {
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
-				if !t && self.c.core.mstack.is_some() {
-					self.addwhat = i32::try_from(cc::FILES).unwrap_or(0);
-					true
+				let n = metafy(&raw);
+				if !(n.first() != Some(&b'.') || at(&self.fpre, 0) == b'.' || globdots) {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				self.addwhat = if execs { -8 } else { -5 };
+				let test = if let Some(fc) = self.filecomp.clone() {
+					self.pattry(&fc, &n)?
 				} else {
-					t
+					let fsl = usize::try_from(self.fsl).unwrap_or(0);
+					let fpl = usize::try_from(self.fpl).unwrap_or(0);
+					let mut t = n.len() >= fsl && n.starts_with(&self.fpre[..fpl.min(self.fpre.len())]);
+					if t {
+						t = n[n.len() - fsl..] == self.fsuf[..];
+					}
+					if !t && self.c.core.mstack.is_some() {
+						self.addwhat = i32::try_from(cc::FILES).unwrap_or(0);
+						true
+					} else {
+						t
+					}
+				};
+				if !test {
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-			};
-			if !test {
-				continue;
-			}
-			let mut p: Vec<u8> = pathpref.clone().unwrap_or_default();
-			let mut st: Option<Stat> = None;
-			if !all {
-				if raw.len() + p.len() + 1 > 4096 {
-					continue;
+				let mut p: Vec<u8> = pathpref.clone().unwrap_or_default();
+				let mut st: Option<Stat> = None;
+				if !all {
+					if raw.len() + p.len() + 1 > 4096 {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					}
+					p.extend_from_slice(&raw);
+					st = self.stat(&p)?;
+					if st.is_none() {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					}
 				}
-				p.extend_from_slice(&raw);
-				st = self.stat(&p)?;
-				if st.is_none() {
-					continue;
+				let ok = all
+					|| st.as_ref().is_some_and(|st| {
+						(dirs && st.kind == StatKind::Dir)
+							|| (execs && st.kind == StatKind::File && st.mode & 0o111 != 0)
+					});
+				if !ok {
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-			}
-			let ok = all
-				|| st.as_ref().is_some_and(|st| {
-					(dirs && st.kind == StatKind::Dir)
-						|| (execs && st.kind == StatKind::File && st.mode & 0o111 != 0)
-				});
-			if !ok {
-				continue;
-			}
-			if psuf.is_empty() {
-				self.addmatch(&n, None)?;
-				continue;
-			}
-			// A path suffix: the file is a match when the path goes on.
-			if p.len() + psuf.len() > 4096 {
-				continue;
-			}
-			let mut full = metafy(&p);
-			full.extend_from_slice(&psuf);
-			let tt = if self.c.core.ispattern != 0 || (ns && cpm.is_some()) {
-				if ns && cpm == Some(b'*') {
-					full.push(STAR);
+				if psuf.is_empty() {
+					self.addmatch(&n, None)?;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-				remnulargs(&mut full);
-				!self.globlist(vec![full.into()])?.is_empty()
-			} else {
-				self.access(&unmetafy(&full), 0)?
-			};
-			if tt {
-				self.addmatch(&n, None)?;
-			}
-		}
+				// A path suffix: the file is a match when the path goes on.
+				if p.len() + psuf.len() > 4096 {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let mut full = metafy(&p);
+				full.extend_from_slice(&psuf);
+				let tt = if self.c.core.ispattern != 0 || (ns && cpm.is_some()) {
+					if ns && cpm == Some(b'*') {
+						full.push(STAR);
+					}
+					remnulargs(&mut full);
+					!self.globlist(vec![full.into()])?.is_empty()
+				} else {
+					self.access(&unmetafy(&full), 0)?
+				};
+				if tt {
+					self.addmatch(&n, None)?;
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)?;
 		self.addwhat = aw;
 		Ok(())
 	}
@@ -3131,15 +3256,15 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 	fn addmatch(&mut self, s: &[u8], hn: Option<&Hn>) -> G<()> {
 		let aw = self.addwhat;
 		let quoteflag = i32::try_from(cc::QUOTEFLAG).unwrap_or(0);
-		for bp in self
+		self
 			.c
 			.tricky
 			.brbeg
 			.iter_mut()
 			.chain(self.c.tricky.brend.iter_mut())
-		{
-			bp.curpos = if aw == quoteflag { bp.qpos } else { bp.pos };
-		}
+			.for_each(|bp| {
+				bp.curpos = if aw == quoteflag { bp.qpos } else { bp.pos };
+			});
 		let mut isfile = 0;
 		let mut isalt = false;
 		let mut isexact = 0;
@@ -3159,9 +3284,13 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			let ppl = opt(self.ppre.as_ref()).len();
 			let psl = opt(self.psuf.as_ref()).len();
 			let adv = |list: &[super::super::types::Brinfo], mut i: usize, lim: usize| {
-				while i < list.len() && usize::try_from(list[i].curpos).unwrap_or(0) < lim {
+				omp_continuum::unfold(|| {
+					if !(i < list.len() && usize::try_from(list[i].curpos).unwrap_or(0) < lim) {
+						return Some(());
+					}
 					i += 1;
-				}
+					None
+				});
 				i
 			};
 			bpl = adv(&self.c.tricky.brbeg, bpl, ppl);
@@ -3175,13 +3304,14 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 					.ok()
 					.flatten()
 					.unwrap_or_default();
-				for f in fignore {
+				let _ = IntoIterator::into_iter(fignore).try_for_each(|f| {
 					let f = metafy(&f);
 					if f.len() < s.len() && s.ends_with(&f) {
 						isalt = true;
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 			}
 			let filelike =
 				aw == i32::try_from(cc::FILES).unwrap_or(0) || aw == -6 || aw == -5 || aw == -8;
@@ -3421,33 +3551,51 @@ fn remlpaths(s: &mut Vec<u8>, count: i32) -> bool {
 	let mut count = count;
 	let mut end = s.len();
 	if end > 0 && s[end - 1] == b'/' {
-		while end > 0 && s[end - 1] == b'/' {
+		omp_continuum::unfold(|| {
+			if !(end > 0 && s[end - 1] == b'/') {
+				return Some(());
+			}
 			end -= 1;
-		}
+			None
+		});
 		s.truncate(end);
 	}
 	let mut i = s.len();
-	loop {
-		while i > 0 {
+	match omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if i == 0 {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			i -= 1;
 			if s[i] == b'/' {
 				count -= 1;
 				if count > 0 {
 					if i > 0 {
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
-					return true;
+					return Some(std::ops::ControlFlow::Break(true));
 				}
 				*s = s[i + 1..].to_vec();
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
+			None
+		}) {
+			return Some(std::ops::ControlFlow::Break(value));
 		}
-		while i > 0 && s[i - 1] == b'/' {
+		omp_continuum::unfold(|| {
+			if !(i > 0 && s[i - 1] == b'/') {
+				return Some(());
+			}
 			i -= 1;
-		}
+			None
+		});
 		if i == 0 {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	false
 }
@@ -3473,33 +3621,44 @@ fn getcpat(str: &[u8], cpatindex: i32, cpat: &[u8], class: bool) -> i32 {
 	} else {
 		Box::new(0..n)
 	};
-	for s in &mut order {
-		let mut t = s;
-		let mut matched = true;
-		let mut pi = 0;
-		while t < n && pi < cpat.len() {
-			if class {
-				if cpat[pi] == str[s] {
-					idx -= 1;
-					if idx == 0 {
-						return i32::try_from(s + 1).unwrap_or(-1);
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&mut order).try_for_each(|s| {
+			let mut t = s;
+			let mut matched = true;
+			let mut pi = 0;
+			if omp_continuum::unfold(|| {
+				if !(t < n && pi < cpat.len()) {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				if class {
+					if cpat[pi] == str[s] {
+						idx -= 1;
+						if idx == 0 {
+							return Some(std::ops::ControlFlow::Break(()));
+						}
 					}
+				} else {
+					if str[t] != cpat[pi] {
+						matched = false;
+						return Some(std::ops::ControlFlow::Continue(()));
+					}
+					t += 1;
 				}
-			} else {
-				if str[t] != cpat[pi] {
-					matched = false;
-					break;
+				pi += 1;
+				None
+			}) == std::ops::ControlFlow::Break(())
+			{
+				return std::ops::ControlFlow::Break(i32::try_from(s + 1).unwrap_or(-1));
+			}
+			if !class && matched && pi == cpat.len() {
+				idx -= 1;
+				if idx == 0 {
+					return std::ops::ControlFlow::Break(i32::try_from(t).unwrap_or(-1));
 				}
-				t += 1;
 			}
-			pi += 1;
-		}
-		if !class && matched && pi == cpat.len() {
-			idx -= 1;
-			if idx == 0 {
-				return i32::try_from(t).unwrap_or(-1);
-			}
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	-1
 }

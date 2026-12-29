@@ -77,11 +77,15 @@ fn mb_metacharlen(s: &[u8], i: usize) -> usize {
 		_ => return n0,
 	};
 	let mut len = n0;
-	for _ in 0..need {
+	if (0..need).try_for_each(|_| {
 		match byte(i + len) {
 			Some((c, n)) if c & 0xc0 == 0x80 => len += n,
-			_ => return n0,
+			_ => return std::ops::ControlFlow::Break(()),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return n0;
 	}
 	len
 }
@@ -98,19 +102,22 @@ const fn ident_once(s: &[u8], i: usize) -> usize {
 
 /// zsh `has_real_token`: like `has_token`, but nulls (and `$'`) do not
 /// count.
-pub const fn has_real_token(s: &[u8]) -> bool {
+pub fn has_real_token(s: &[u8]) -> bool {
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(false);
+		}
 		if (s[i] == QSTRING && at(s, i + 1) == b'\'') || (s[i] == STRING && at(s, i + 1) == SNULL) {
 			i += 2;
-			continue;
+			return None;
 		}
 		if is_tok(s[i]) && !is_null(s[i]) {
-			return true;
+			return Some(true);
 		}
 		i += 1;
-	}
-	false
+		None
+	})
 }
 
 const fn is_str(c: u8) -> bool {
@@ -121,16 +128,28 @@ const fn is_str(c: u8) -> bool {
 /// a parameter expansion, where the name starts.
 pub fn parambeg(s: &[u8], offs: i32) -> Option<usize> {
 	let mut p = usize::try_from(offs).unwrap_or(0);
-	while p > 0 && !is_str(at(s, p)) {
+	omp_continuum::unfold(|| {
+		if p == 0 || is_str(at(s, p)) {
+			return Some(());
+		}
 		p -= 1;
-	}
+		None
+	});
 	if is_str(at(s, p)) {
-		while p > 0 && is_str(s[p - 1]) {
+		omp_continuum::unfold(|| {
+			if !(p > 0 && is_str(s[p - 1])) {
+				return Some(());
+			}
 			p -= 1;
-		}
-		while is_str(at(s, p + 1)) && is_str(at(s, p + 2)) {
+			None
+		});
+		omp_continuum::unfold(|| {
+			if !(is_str(at(s, p + 1)) && is_str(at(s, p + 2))) {
+				return Some(());
+			}
 			p += 2;
-		}
+			None
+		});
 	}
 	if is_str(at(s, p)) && !matches!(at(s, p + 1), INPAR | INBRACK | b'\'') {
 		let mut b = p + 1;
@@ -144,25 +163,37 @@ pub fn parambeg(s: &[u8], offs: i32) -> Option<usize> {
 		} else {
 			0
 		};
-		while at(s, b) != 0 && matches!(at(s, b), b'^' | HAT | b'=' | EQUALS | b'~' | TILDE) {
+		omp_continuum::unfold(|| {
+			if !(at(s, b) != 0 && matches!(at(s, b), b'^' | HAT | b'=' | EQUALS | b'~' | TILDE)) {
+				return Some(());
+			}
 			b += 1;
-		}
+			None
+		});
 		if matches!(at(s, b), b'#' | POUND | b'+') {
 			b += 1;
 		}
 		let mut e = b;
-		while at(s, e) == DNULL {
+		omp_continuum::unfold(|| {
+			if at(s, e) != DNULL {
+				return Some(());
+			}
 			e += 1;
-		}
+			None
+		});
 		if matches!(
 			at(s, e),
 			QUEST | STAR | STRING | QSTRING | b'?' | b'*' | b'$' | b'-' | b'!' | b'@'
 		) {
 			e += 1;
 		} else if at(s, e).is_ascii_digit() {
-			while at(s, e).is_ascii_digit() {
+			omp_continuum::unfold(|| {
+				if !(at(s, e).is_ascii_digit()) {
+					return Some(());
+				}
 				e += 1;
-			}
+				None
+			});
 		} else {
 			e = ident_end(s, e, false);
 		}
@@ -250,7 +281,10 @@ pub fn get_comp_string_in(
 	{
 		let (mut i, mut j, mut k) = (0, 0, 0);
 		let mut u = 0usize;
-		while u < line.cs {
+		omp_continuum::unfold(|| {
+			if u >= line.cs {
+				return Some(());
+			}
 			let ch = at(&orig, u);
 			if ch == b'`' && k & 1 == 0 {
 				i += 1;
@@ -262,7 +296,8 @@ pub fn get_comp_string_in(
 				u += 1;
 			}
 			u += 1;
-		}
+			None
+		});
 		t.inbackt = i & 1;
 	}
 	t.instring = i32::from(qt::NONE);
@@ -278,9 +313,8 @@ pub fn get_comp_string_in(
 	let mut varq = false;
 	let mut tt: Option<Vec<u8>> = None;
 	let mut words: Vec<Option<Vec<u8>>> = Vec::new();
-	let (mut wb, mut we, mut inwhat);
-
-	let s: Option<Vec<u8>> = 'start: loop {
+	let (s, mut wb, mut we, mut inwhat) = omp_continuum::unfold(|| {
+		let (mut wb, mut we, mut inwhat);
 		t.lincmd = 1;
 		t.linredir = 0;
 		t.cmdstr = None;
@@ -305,7 +339,7 @@ pub fn get_comp_string_in(
 		t.linarr = 0;
 		let mut tt0: Option<LexTok> = None;
 
-		'lex: loop {
+		omp_continuum::unfold(|| {
 			let mut qsub: i32 = 0;
 			let mut noword = false;
 			'body: {
@@ -331,7 +365,7 @@ pub fn get_comp_string_in(
 
 				if lx.tok() == LexTok::Lexerr {
 					let Some(ts) = lx.tokstr() else {
-						break 'lex;
+						return Some(());
 					};
 					let nq = ts.iter().filter(|&&c| c == SNULL || c == DNULL).count();
 					if nq & 1 != 0 {
@@ -384,7 +418,7 @@ pub fn get_comp_string_in(
 					lx.set_tokstr(None);
 				}
 				if tok == LexTok::Endinput {
-					break 'lex;
+					return Some(());
 				}
 				let incmdpos = lx.incmdpos();
 				let incond = lx.incond() != 0;
@@ -396,7 +430,7 @@ pub fn get_comp_string_in(
 					|| (tt.is_some() && incmdpos)
 				{
 					if tt.is_some() {
-						break 'lex;
+						return Some(());
 					}
 					if ins < 2 {
 						noword = true;
@@ -439,7 +473,10 @@ pub fn get_comp_string_in(
 					// Backslash-newlines the lexer removed from the word.
 					let (mut i, mut j, mut k) = (0, 0, 0);
 					let mut u = ix(i64::from(zwb));
-					while (u as i64) < i64::from(zwe) {
+					omp_continuum::unfold(|| {
+						if (u as i64) >= i64::from(zwe) {
+							return Some(());
+						}
 						let ch = at(&zl, u);
 						if ch == b'`' && k & 1 == 0 {
 							i += 1;
@@ -454,23 +491,28 @@ pub fn get_comp_string_in(
 							u += 1;
 						}
 						u += 1;
-					}
+						None
+					});
 					// RC_QUOTES pairs the lexer turned into one quote.
 					if o.rcquotes
 						&& let Some(ttv) = tt.as_ref()
 					{
 						let e = i64::from(cs) - i64::from(zwb) - i64::from(qsub);
-						for (t1, &c1) in ttv.iter().enumerate() {
+						ttv.iter().enumerate().for_each(|(t1, &c1)| {
 							if c1 == SNULL {
 								let mut p = t1;
-								while p < ttv.len() && (p as i64) < e {
+								omp_continuum::unfold(|| {
+									if !(p < ttv.len() && (p as i64) < e) {
+										return Some(());
+									}
 									if ttv[p] == b'\'' {
 										qsub += 1;
 									}
 									p += 1;
-								}
+									None
+								});
 							}
-						}
+						});
 					}
 					if addedx != 0
 						&& let Some(ttv) = tt.as_mut()
@@ -518,13 +560,17 @@ pub fn get_comp_string_in(
 				}
 				let mut w = ts;
 				let mut sl = w.len();
-				while sl > 0
-					&& w[sl - 1] == b' '
-					&& (sl < 2 || (w[sl - 2] != BNULL && w[sl - 2] != META))
-				{
+				omp_continuum::unfold(|| {
+					if !(sl > 0
+						&& w[sl - 1] == b' '
+						&& (sl < 2 || (w[sl - 2] != BNULL && w[sl - 2] != META)))
+					{
+						return Some(());
+					}
 					sl -= 1;
 					w.truncate(sl);
-				}
+					None
+				});
 				let cur = t.clwpos == wordpos;
 				wordpos += 1;
 				if cur && addedx != 0 {
@@ -546,9 +592,10 @@ pub fn get_comp_string_in(
 				|| tok == LexTok::Endinput
 				|| (tok == LexTok::Seper && !(lx.lexflags() != 0 && tt0.is_none()))
 			{
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		t.clwnum = if tt.is_some() || wordpos == 0 {
 			wordpos
 		} else {
@@ -591,7 +638,7 @@ pub fn get_comp_string_in(
 					zl.truncate(ix(i64::from(ll) + i64::from(addedx)));
 				}
 				tt = None;
-				continue 'start;
+				return None;
 			}
 		}
 
@@ -666,14 +713,14 @@ pub fn get_comp_string_in(
 				tmp = None;
 				linptr = 0;
 				addedx = 0;
-				continue 'start;
+				return None;
 			}
 			t.addedx = addedx;
 			t.inwhat = inwhat;
-			return None;
+			return Some(None);
 		}
-		break s;
-	};
+		Some(Some((s, wb, we, inwhat)))
+	})?;
 	t.addedx = addedx;
 	let mut s = s;
 
@@ -690,11 +737,18 @@ pub fn get_comp_string_in(
 		let (mut nb, mut ne): (Option<usize>, Option<usize>) = (None, None);
 		let mut tp = 0usize;
 		if t.lincmd != 0 {
-			while at(&sv, tp) == INBRACK && (tp as i64) < lim {
+			omp_continuum::unfold(|| {
+				if !(at(&sv, tp) == INBRACK && (tp as i64) < lim) {
+					return Some(());
+				}
 				tp += 1;
-			}
+				None
+			});
 		}
-		while (tp as i64) < lim {
+		omp_continuum::unfold(|| {
+			if (tp as i64) >= lim {
+				return Some(());
+			}
 			if at(&sv, tp) == INBRACK {
 				i += 1;
 				nb = Some(nnb);
@@ -710,7 +764,8 @@ pub fn get_comp_string_in(
 				}
 				tp += nclen;
 			}
-		}
+			None
+		});
 		if i > 0 {
 			inwhat = IN_MATH;
 			t.insubscr = 1;
@@ -731,25 +786,29 @@ pub fn get_comp_string_in(
 		if compfunc || t.insubscr == 2 {
 			let mut lev = 0;
 			wb = cs - 1;
-			while wb > 0 {
+			omp_continuum::unfold(|| {
+				if wb <= 0 {
+					return Some(());
+				}
 				let ch = at(&zl, ix(i64::from(wb)));
 				if ch == b']' || ch == b')' {
 					lev += 1;
 				} else if ch == b'[' {
 					if lev == 0 {
-						break;
+						return Some(());
 					}
 					lev -= 1;
 				} else if ch == b'(' {
 					if lev == 0 && at(&zl, ix(i64::from(wb) - 1)) == b'(' {
-						break;
+						return Some(());
 					}
 					if lev != 0 {
 						lev -= 1;
 					}
 				}
 				wb -= 1;
-			}
+				None
+			});
 			let mut p = ix(i64::from(wb));
 			wb += 1;
 			let pc = at(&zl, p);
@@ -767,35 +826,36 @@ pub fn get_comp_string_in(
 			let cspos = ix(i64::from(cs));
 			we = ident_end(&zl, cspos, false) as i32;
 			let mut wptr = 0usize;
-			loop {
+			wb = omp_continuum::unfold(|| {
 				let mut cptr = ident_end(&zl, wptr, false);
 				if cptr == wptr {
 					cptr += mb_metacharlen(&zl, cptr);
 					wptr = cptr;
 				}
 				if cptr >= cspos {
-					wb = wptr as i32;
-					break;
+					return Some(wptr as i32);
 				}
 				wptr = cptr;
-			}
+				None
+			});
 		}
 		let (b, e) = (ix(i64::from(wb)).min(zl.len()), ix(i64::from(we)).min(zl.len()));
 		let mut sv = zl[b..e.max(b)].to_vec();
 		if wb > 2 && at(&zl, ix(i64::from(wb) - 1)) == b'[' {
 			let sqbr = ix(i64::from(wb) - 1);
 			let mut wptr = 0usize;
-			loop {
+			omp_continuum::unfold(|| {
 				let mut cptr = ident_end(&zl, wptr, false);
 				if cptr == wptr {
 					cptr += mb_metacharlen(&zl, cptr);
 					wptr = cptr;
 				}
 				if cptr >= sqbr {
-					break;
+					return Some(());
 				}
 				wptr = cptr;
-			}
+				None
+			});
 			if wptr < sqbr {
 				let name = zl[wptr..sqbr].to_vec();
 				t.varname = Some(BString::from(name.clone()));
@@ -819,17 +879,20 @@ pub fn get_comp_string_in(
 	// The current word in quoted form.
 	let mut offs = cs - wb;
 	if parambeg(&s, offs).is_some() {
-		for b in &mut s {
+		IntoIterator::into_iter(&mut s).for_each(|b| {
 			if *b == DNULL {
 				*b = b'"';
 			} else if *b == SNULL {
 				*b = b'\'';
 			}
-		}
+		});
 	} else {
 		let mut level = 0;
 		let mut p = 0;
-		while p < s.len() {
+		omp_continuum::unfold(|| {
+			if p >= s.len() {
+				return Some(());
+			}
 			if level != 0 && s[p] == SNULL {
 				s[p] = b'\'';
 			} else if level != 0 && s[p] == DNULL {
@@ -840,7 +903,8 @@ pub fn get_comp_string_in(
 				level -= 1;
 			}
 			p += 1;
-		}
+			None
+		});
 	}
 	let s0 = at(&s, 0);
 	if (s0 == SNULL || s0 == DNULL || (is_str(s0) && at(&s, 1) == SNULL))
@@ -877,11 +941,11 @@ pub fn get_comp_string_in(
 		}
 		t.autoq = Some(BString::from(q));
 		if t.instring == i32::from(qt::DOUBLE) {
-			for p in 0..s.len() {
+			(0..s.len()).for_each(|p| {
 				if s[p] == b'\\' && at(&s, p + 1) == b'!' {
 					s[p] = BNULL;
 				}
-			}
+			});
 		}
 	}
 	if at(&s, 0) == EQUALS && !o.equals {
@@ -896,15 +960,22 @@ pub fn get_comp_string_in(
 		let mut we64 = i64::from(we);
 		let mut offs64 = i64::from(offs);
 		let mut zcs = line.cs as i64;
-		while (p as usize) < s.len() {
+		omp_continuum::unfold(|| {
+			if (p as usize) >= s.len() {
+				return Some(());
+			}
 			let pu = p as usize;
 			let c0 = s[pu];
 			let mut skipchars: i64;
 			if c0 == STRING && at(&s, pu + 1) == SNULL {
 				let mut pe = pu + 2;
-				while at(&s, pe) != 0 && s[pe] != SNULL && i + ((pe - pu) as i64) < zcs {
+				omp_continuum::unfold(|| {
+					if !(at(&s, pe) != 0 && s[pe] != SNULL && i + ((pe - pu) as i64) < zcs) {
+						return Some(());
+					}
 					pe += 1;
-				}
+					None
+				});
 				if at(&s, pe) == SNULL {
 					let ks = getkeystring(&s[pu + 2..], getkey::DOLLARS_QUOTE);
 					let len = ks.consumed as i64 + 2;
@@ -937,7 +1008,7 @@ pub fn get_comp_string_in(
 						i += tlen - 1;
 						p += 1;
 						i += 1;
-						continue;
+						return None;
 					}
 					skipchars = 2;
 					j = 1;
@@ -991,16 +1062,17 @@ pub fn get_comp_string_in(
 					}
 					we64 -= skipchars;
 				}
-				for _ in 0..skipchars {
+				(0..skipchars).for_each(|_| {
 					chuck(&mut s, p);
-				}
+				});
 				p -= 1;
 			} else if j != 0 && c0 == b'\'' && i < zcs {
 				offs64 -= 1;
 			}
 			p += 1;
 			i += 1;
-		}
+			None
+		});
 		line.cs = ix(zcs);
 		we = i32::try_from(we64).unwrap_or(i32::MAX);
 		offs = i32::try_from(offs64).unwrap_or(0);
@@ -1082,7 +1154,10 @@ fn braces(t: &mut State, word: &mut Vec<u8>, offs: &mut i32, o: &CompStrOpts) {
 			len
 		};
 
-	'scan: while (p as usize) < s.len() {
+	omp_continuum::unfold(|| {
+		if (p as usize) >= s.len() {
+			return Some(());
+		}
 		let pu = p as usize;
 		let ch = s[pu];
 		'next: {
@@ -1098,19 +1173,23 @@ fn braces(t: &mut State, word: &mut Vec<u8>, offs: &mut i32, o: &CompStrOpts) {
 						OUTBRACK
 					};
 					if skipparens(n1, close, s, &mut tp) != 0 {
-						break 'scan;
+						return Some(());
 					}
 					i += tp as i64 - p;
 					dp += tp as i64 - p;
 					p = tp as i64;
 				} else if n1 != SNULL {
 					let mut tp = pu + 1;
-					while matches!(
-						at(s, tp),
-						b'^' | HAT | b'=' | EQUALS | b'~' | TILDE | b'#' | POUND | b'+'
-					) {
+					omp_continuum::unfold(|| {
+						if !(matches!(
+							at(s, tp),
+							b'^' | HAT | b'=' | EQUALS | b'~' | TILDE | b'#' | POUND | b'+'
+						)) {
+							return Some(());
+						}
 						tp += 1;
-					}
+						None
+					});
 					if matches!(
 						at(s, tp),
 						QUEST | STAR | STRING | QSTRING | b'?' | b'*' | b'$' | b'-' | b'!' | b'@'
@@ -1119,19 +1198,23 @@ fn braces(t: &mut State, word: &mut Vec<u8>, offs: &mut i32, o: &CompStrOpts) {
 						i += 1;
 					} else {
 						if at(s, tp).is_ascii_digit() {
-							while at(s, tp).is_ascii_digit() {
+							omp_continuum::unfold(|| {
+								if !(at(s, tp).is_ascii_digit()) {
+									return Some(());
+								}
 								tp += 1;
-							}
+								None
+							});
 						} else {
 							let ie = ident_end(s, tp, false);
 							if ie == tp {
-								break 'scan;
+								return Some(());
 							}
 							tp = ie;
 						}
 						if at(s, tp) == INBRACE {
 							cant = true;
-							break 'scan;
+							return Some(());
 						}
 						tp -= 1;
 						i += tp as i64 - p;
@@ -1142,7 +1225,7 @@ fn braces(t: &mut State, word: &mut Vec<u8>, offs: &mut i32, o: &CompStrOpts) {
 			} else if p < curs {
 				if ch == OUTBRACE {
 					cant = true;
-					break 'scan;
+					return Some(());
 				}
 				if ch == INBRACE {
 					let mut tp = pu;
@@ -1179,7 +1262,7 @@ fn braces(t: &mut State, word: &mut Vec<u8>, offs: &mut i32, o: &CompStrOpts) {
 					}
 					cant = true;
 					t.commaspecial = true;
-					break 'scan;
+					return Some(());
 				}
 				if p == curs {
 					if let Some(bb) = bbeg {
@@ -1217,7 +1300,8 @@ fn braces(t: &mut State, word: &mut Vec<u8>, offs: &mut i32, o: &CompStrOpts) {
 		p += 1;
 		dp += 1;
 		i += 1;
-	}
+		None
+	});
 	if cant {
 		t.brbeg.clear();
 		t.brend.clear();
@@ -1231,14 +1315,14 @@ fn braces(t: &mut State, word: &mut Vec<u8>, offs: &mut i32, o: &CompStrOpts) {
 		let len = push_beg(t, &mut predup, bb, bend, dbeg, begi);
 		boffs -= len;
 	}
-	for k in 0..t.brend.len() {
+	(0..t.brend.len()).for_each(|k| {
 		let (p0, l) = (ix(i64::from(t.brend[k].pos)), ix(i64::from(t.brend[k].qpos)));
 		let from = (p0 + l).min(predup.len());
 		let rest = predup[from..].to_vec();
 		t.brend[k].pos = i32::try_from(rest.len()).unwrap_or(0);
 		t.brend[k].qpos = i32::try_from(quotename(t, &rest, o.quote).len()).unwrap_or(0);
 		predup.drain(p0.min(from)..from);
-	}
+	});
 	if hascom != 0 {
 		if let Some(lp) = lastp {
 			let mut v = s_slice(s, 0, lp);
@@ -1273,13 +1357,16 @@ pub fn parse_subst_string_inplace(s: &mut Vec<u8>) {
 		Ok(toks) => {
 			*s = toks;
 			let mut p = 0;
-			while p < s.len() {
+			let _ = omp_continuum::unfold(|| {
+				if p >= s.len() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				if s[p] == STRING && at(s, p + 1) == SNULL {
 					let ks = getkeystring(&s[p + 2..], getkey::DOLLARS_QUOTE);
 					let len = ks.consumed + 2;
 					let tlen = ks.text.len();
 					if len < tlen {
-						return;
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					s[p..p + tlen].copy_from_slice(&ks.text);
 					s.drain(p + tlen..(p + len).min(s.len()));
@@ -1287,7 +1374,8 @@ pub fn parse_subst_string_inplace(s: &mut Vec<u8>) {
 				} else {
 					p += 1;
 				}
-			}
+				None
+			});
 		},
 	}
 }

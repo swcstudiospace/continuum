@@ -252,21 +252,29 @@ pub fn metachar(s: &[u8], i: usize, multibyte: bool) -> (usize, Option<u32>) {
 	}
 	let mut decoder = Utf8Decoder::new();
 	let mut p = i;
-	while p < s.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if p >= s.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = if s[p] == META {
 			p += 1;
 			at(s, p) ^ 32
 		} else if is_tok(s[p]) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		} else {
 			s[p]
 		};
 		p += 1;
 		match decoder.push(c) {
-			Utf8Step::Char(ch) => return (p - i, Some(u32::from(ch))),
+			Utf8Step::Char(ch) => {
+				return Some(std::ops::ControlFlow::Break((p - i, Some(u32::from(ch)))));
+			},
 			Utf8Step::Pending => {},
-			Utf8Step::Reject => break,
+			Utf8Step::Reject => return Some(std::ops::ControlFlow::Continue(())),
 		}
+		None
+	}) {
+		return value;
 	}
 	(1 + usize::from(first == META), None)
 }
@@ -391,11 +399,15 @@ pub fn nicewidth(s: &[u8], utf8: bool, print_eight: bool) -> i32 {
 	let mut i = 0;
 	let mut w = 0usize;
 	let mut eol = false;
-	while i < u.len() {
+	omp_continuum::unfold(|| {
+		if i >= u.len() {
+			return Some(());
+		}
 		let (_, width, _, cnt) = nice_next(&u, i, utf8, print_eight, &mut eol);
 		w += width;
 		i += cnt;
-	}
+		None
+	});
 	i32::try_from(w).unwrap_or(i32::MAX)
 }
 
@@ -453,9 +465,9 @@ impl P<'_> {
 			self.tcoutarg(multcap, ct);
 			true
 		} else if t.tccan(cap) {
-			for _ in 0..ct.max(0) {
+			(0..ct.max(0)).for_each(|_| {
 				self.tcout(cap);
-			}
+			});
 			true
 		} else {
 			false
@@ -465,9 +477,9 @@ impl P<'_> {
 	/// zsh `tc_downcurs(ct)`.
 	pub fn tc_downcurs(&mut self, ct: i32) {
 		if ct != 0 && !self.tcmultout(Cap::Down, Cap::MultDown, ct) {
-			for _ in 0..ct.max(0) {
+			(0..ct.max(0)).for_each(|_| {
 				self.e.out.push(b'\n');
-			}
+			});
 			self.e.out.push(b'\r');
 		}
 	}
@@ -549,17 +561,20 @@ impl P<'_> {
 		self.e.curissend = 0;
 		let nrefs = self.e.nrefs.min(MAX_POS);
 		self.e.sendpos[..nrefs].fill(NOPOS);
-		for i in nrefs..MAX_POS {
+		(nrefs..MAX_POS).for_each(|i| {
 			self.e.begpos[i] = NOPOS;
 			self.e.endpos[i] = NOPOS;
 			self.e.sendpos[i] = NOPOS;
-		}
+		});
 	}
 
 	/// zsh `doiscol(pos)`: the in-string colour changes at character
 	/// `pos`.
 	fn doiscol(&mut self, pos: i32) {
-		while self.e.curissend < MAX_POS && pos > self.e.sendpos[self.e.curissend] {
+		omp_continuum::unfold(|| {
+			if !(self.e.curissend < MAX_POS && pos > self.e.sendpos[self.e.curissend]) {
+				return Some(());
+			}
 			self.e.curissend += 1;
 			if self.e.curiscol > 0 {
 				self.zcputs(None, COL_NO);
@@ -568,30 +583,39 @@ impl P<'_> {
 					self.zlrputs(&c);
 				}
 			}
-		}
-		loop {
+			None
+		});
+		omp_continuum::unfold(|| {
 			let Some((pi, pp)) = self.e.patcols else {
-				return;
+				return Some(());
 			};
 			let b = self.e.curisbeg;
 			if b >= MAX_POS {
-				return;
+				return Some(());
 			}
 			let fi = self.e.endpos[b] < self.e.begpos[b] || self.e.begpos[b] == -1;
 			if !((fi || pos == self.e.begpos[b]) && self.patcol(pp).is_some()) {
-				return;
+				return Some(());
 			}
 			if !fi {
 				let e = self.e.endpos[b];
 				let mut i = self.e.curissend;
-				while i < MAX_POS && self.e.sendpos[i] <= e {
+				omp_continuum::unfold(|| {
+					if !(i < MAX_POS && self.e.sendpos[i] <= e) {
+						return Some(());
+					}
 					i += 1;
-				}
+					None
+				});
 				let mut j = MAX_POS - 1;
-				while j > i {
+				omp_continuum::unfold(|| {
+					if j <= i {
+						return Some(());
+					}
 					self.e.sendpos[j] = self.e.sendpos[j - 1];
 					j -= 1;
-				}
+					None
+				});
 				if i < MAX_POS {
 					self.e.sendpos[i] = e;
 				}
@@ -606,7 +630,8 @@ impl P<'_> {
 			}
 			self.e.patcols = Some((pi, pp + 1));
 			self.e.curisbeg += 1;
-		}
+			None
+		});
 	}
 
 	/// zsh `clprintfmt(p, ml)`: a display string with in-string colours.
@@ -616,7 +641,10 @@ impl P<'_> {
 		let mut i = 0i32;
 		self.initiscol();
 		let mut idx = 0;
-		while idx < p.len() {
+		if let Some(ask) = omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<Option<i32>>> {
+			if idx >= p.len() {
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
 			let mut chrlen = metachar(p, idx, self.e.multibyte).0.max(1);
 			self.doiscol(i);
 			i += 1;
@@ -626,9 +654,12 @@ impl P<'_> {
 				cc = 0;
 			}
 			if ml == self.c.list.mlend - 1 && cc % cols == cols - 1 {
-				return Ok(0);
+				return Ok(std::ops::ControlFlow::Break(Some(0)));
 			}
-			while chrlen > 0 && idx < p.len() {
+			omp_continuum::unfold(|| {
+				if !(chrlen > 0 && idx < p.len()) {
+					return Some(());
+				}
 				if p[idx] == META {
 					idx += 1;
 					chrlen -= 1;
@@ -638,7 +669,8 @@ impl P<'_> {
 				}
 				chrlen = chrlen.saturating_sub(1);
 				idx += 1;
-			}
+				None
+			});
 			if cc % cols == 0 {
 				ml += 1;
 			}
@@ -647,10 +679,13 @@ impl P<'_> {
 				if self.c.list.mrestlines == 0 {
 					let ask = self.asklistscroll(ml)?;
 					if ask != 0 {
-						return Ok(ask);
+						return Ok(std::ops::ControlFlow::Break(Some(ask)));
 					}
 				}
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return Ok(ask);
 		}
 		self.cleareol();
 		Ok(0)
@@ -671,49 +706,61 @@ impl P<'_> {
 		}
 		let mut eol = false;
 		let mut at_ = 0;
-		while at_ < u.len() {
+		if let Some(ask) = omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<Option<i32>>> {
+			if at_ >= u.len() {
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
 			let (sp, mut width, wptr, cnt) =
 				nice_next(&u, at_, self.e.utf8, self.e.print_eight, &mut eol);
 			at_ += cnt;
 			if do_colors {
-				for _ in 0..cnt {
+				(0..cnt).for_each(|_| {
 					self.doiscol(i);
 					i += 1;
-				}
+				});
 			}
-			for (k, &nc) in sp.iter().enumerate() {
-				if ml == self.c.list.mlend - 1 && col == cols - 1 {
-					self.l().mlprinted = ml - oml;
-					return Ok(0);
-				}
-				self.e.out.push(nc);
-				if k < wptr {
-					col += 1;
-					width = width.saturating_sub(1);
-				} else {
-					if k + 1 < sp.len() {
-						continue;
+			if let std::ops::ControlFlow::Break(ask) = omp_continuum::try_each(
+				sp.iter().enumerate(),
+				|(k, &nc)| -> R<std::ops::ControlFlow<i32>> {
+					if ml == self.c.list.mlend - 1 && col == cols - 1 {
+						self.l().mlprinted = ml - oml;
+						return Ok(std::ops::ControlFlow::Break(0));
 					}
-					col += i32::try_from(width).unwrap_or(0);
-				}
-				if col > cols {
-					ml += 1;
-					if self.c.list.mscroll != 0 {
-						self.l().mrestlines -= 1;
-						if self.c.list.mrestlines == 0 {
-							let ask = self.asklistscroll(ml)?;
-							if ask != 0 {
-								self.l().mlprinted = ml - oml;
-								return Ok(ask);
+					self.e.out.push(nc);
+					if k < wptr {
+						col += 1;
+						width = width.saturating_sub(1);
+					} else {
+						if k + 1 < sp.len() {
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						col += i32::try_from(width).unwrap_or(0);
+					}
+					if col > cols {
+						ml += 1;
+						if self.c.list.mscroll != 0 {
+							self.l().mrestlines -= 1;
+							if self.c.list.mrestlines == 0 {
+								let ask = self.asklistscroll(ml)?;
+								if ask != 0 {
+									self.l().mlprinted = ml - oml;
+									return Ok(std::ops::ControlFlow::Break(ask));
+								}
 							}
 						}
+						col -= cols;
+						if do_colors {
+							self.e.out.extend_from_slice(b" \x08");
+						}
 					}
-					col -= cols;
-					if do_colors {
-						self.e.out.extend_from_slice(b" \x08");
-					}
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				return Ok(std::ops::ControlFlow::Break(Some(ask)));
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return Ok(ask);
 		}
 		self.l().mlprinted = ml - oml;
 		Ok(0)
@@ -742,7 +789,7 @@ impl P<'_> {
 		if npar > 0 {
 			self.e.nrefs = npar;
 			if let Some(gr) = groups {
-				for i in 0..npar.min(MAX_POS - 1) {
+				(0..npar.min(MAX_POS - 1)).for_each(|i| {
 					if let Some(sp) = gr.get(i) {
 						self.e.begpos[i] = i32::try_from(sp.begin).unwrap_or(NOPOS);
 						self.e.endpos[i] = i32::try_from(sp.end).unwrap_or(NOPOS) - 1;
@@ -750,7 +797,7 @@ impl P<'_> {
 						self.e.begpos[i] = -1;
 						self.e.endpos[i] = -1;
 					}
-				}
+				});
 			}
 		}
 		true
@@ -772,10 +819,14 @@ impl P<'_> {
 	/// zsh `putmatchcol(group, n)`: the colour of a match by the
 	/// patterns; true when it has in-string colours.
 	fn putmatchcol(&mut self, group: Option<&[u8]>, n: &[u8]) -> bool {
-		for pi in 0..self.e.mcolors.pats.len() {
-			if self.trypat(pi, group, n) {
-				return self.usepat(pi);
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			(0..self.e.mcolors.pats.len()).try_for_each(|pi| {
+				if self.trypat(pi, group, n) {
+					return std::ops::ControlFlow::Break(self.usepat(pi));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		self.zcputs(group, COL_NO);
 		false
@@ -790,10 +841,14 @@ impl P<'_> {
 		m: u32,
 		special: Option<usize>,
 	) -> bool {
-		for pi in 0..self.e.mcolors.pats.len() {
-			if self.trypat(pi, group, filename) {
-				return self.usepat(pi);
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			(0..self.e.mcolors.pats.len()).try_for_each(|pi| {
+				if self.trypat(pi, group, filename) {
+					return std::ops::ControlFlow::Break(self.usepat(pi));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		let fmt = m & S_IFMT;
 		let colour = if special.is_some() {
@@ -851,7 +906,10 @@ impl P<'_> {
 		let len = filename.len();
 		if len > 2 {
 			let mut suf = len - 1;
-			while suf > 1 {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if suf <= 1 {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				if filename[suf - 1] == b'.' {
 					if self
 						.e
@@ -860,11 +918,14 @@ impl P<'_> {
 						.any(|a| a.as_slice() == &filename[suf..])
 					{
 						self.zcputs(group, COL_SA);
-						return false;
+						return Some(std::ops::ControlFlow::Break(false));
 					}
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				suf -= 1;
+				None
+			}) {
+				return value;
 			}
 		}
 		self.zcputs(group, COL_FI);
@@ -891,9 +952,9 @@ impl P<'_> {
 			},
 		};
 		self.e.out.push(b'\r');
-		for _ in 0..(self.e.columns - 1).max(0) {
+		(0..(self.e.columns - 1).max(0)).for_each(|_| {
 			self.e.out.push(b' ');
-		}
+		});
 		self.e.out.push(b'\r');
 		Ok(ret)
 	}
@@ -947,275 +1008,294 @@ impl P<'_> {
 		let (mut l, mut b, mut s, mut u) = (0i32, false, false, false);
 		let mut nc: Vec<u8> = Vec::new();
 		let mut p = 0;
-		while p < fmt.len() {
-			let (mut len, ch) = metachar(&fmt, p, self.e.multibyte);
-			let (mut cchar, width) = match ch {
-				None => (
-					u32::from(if fmt[p] == META {
-						at(&fmt, p + 1) ^ 32
-					} else {
-						fmt[p]
-					}),
-					1,
-				),
-				Some(c) => (c, zwcwidth(Some(c), self.e.multibyte, self.e.print_eight)),
-			};
-			if doesc && cchar == u32::from(b'%') {
-				p += len;
+		if let Some(lines) =
+			omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<Option<i32>>> {
 				if p >= fmt.len() {
-					break;
+					return Ok(std::ops::ControlFlow::Break(None));
 				}
-				let arg: i32 = if fmt[p].is_ascii_digit() {
-					let st = p;
-					while p < fmt.len() && fmt[p].is_ascii_digit() {
-						p += 1;
-					}
-					std::str::from_utf8(&fmt[st..p])
-						.ok()
-						.and_then(|x| x.parse().ok())
-						.unwrap_or(i32::MAX)
-				} else {
-					0
+				let (mut len, ch) = metachar(&fmt, p, self.e.multibyte);
+				let (mut cchar, width) = match ch {
+					None => (
+						u32::from(if fmt[p] == META {
+							at(&fmt, p + 1) ^ 32
+						} else {
+							fmt[p]
+						}),
+						1,
+					),
+					Some(c) => (c, zwcwidth(Some(c), self.e.multibyte, self.e.print_eight)),
 				};
-				let (l2, c2) = metachar(&fmt, p, self.e.multibyte);
-				len = l2;
-				cchar = c2.unwrap_or_else(|| {
-					u32::from(if at(&fmt, p) == META {
-						at(&fmt, p + 1) ^ 32
-					} else {
-						at(&fmt, p)
-					})
-				});
-				p += len;
-				let mut m = 0;
-				match char::from_u32(cchar).unwrap_or('\0') {
-					'%' => {
-						if dopr == 1 {
-							self.e.out.push(b'%');
-						}
-						cc += 1;
-					},
-					'n' => {
-						if !stat {
-							let t = n.to_string();
-							if dopr == 1 {
-								self.e.out.extend_from_slice(t.as_bytes());
+				if doesc && cchar == u32::from(b'%') {
+					p += len;
+					if p >= fmt.len() {
+						return Ok(std::ops::ControlFlow::Break(None));
+					}
+					let arg: i32 = if fmt[p].is_ascii_digit() {
+						let st = p;
+						omp_continuum::unfold(|| {
+							if !(p < fmt.len() && fmt[p].is_ascii_digit()) {
+								return Some(());
 							}
-							cc += i32::try_from(t.len()).unwrap_or(0);
+							p += 1;
+							None
+						});
+						std::str::from_utf8(&fmt[st..p])
+							.ok()
+							.and_then(|x| x.parse().ok())
+							.unwrap_or(i32::MAX)
+					} else {
+						0
+					};
+					let (l2, c2) = metachar(&fmt, p, self.e.multibyte);
+					len = l2;
+					cchar = c2.unwrap_or_else(|| {
+						u32::from(if at(&fmt, p) == META {
+							at(&fmt, p + 1) ^ 32
+						} else {
+							at(&fmt, p)
+						})
+					});
+					p += len;
+					let mut m = 0;
+					match char::from_u32(cchar).unwrap_or('\0') {
+						'%' => {
+							if dopr == 1 {
+								self.e.out.push(b'%');
+							}
+							cc += 1;
+						},
+						'n' => {
+							if !stat {
+								let t = n.to_string();
+								if dopr == 1 {
+									self.e.out.extend_from_slice(t.as_bytes());
+								}
+								cc += i32::try_from(t.len()).unwrap_or(0);
+							}
+						},
+						'B' => {
+							b = true;
+							if dopr != 0 {
+								self.tcout(Cap::BoldBeg);
+							}
+						},
+						'b' => {
+							b = false;
+							m = 1;
+							if dopr != 0 {
+								self.tcout(Cap::AllAttrsOff);
+							}
+						},
+						'S' => {
+							s = true;
+							if dopr != 0 {
+								self.tcout(Cap::StandoutBeg);
+							}
+						},
+						's' => {
+							s = false;
+							m = 1;
+							if dopr != 0 {
+								self.tcout(Cap::StandoutEnd);
+							}
+						},
+						'U' => {
+							u = true;
+							if dopr != 0 {
+								self.tcout(Cap::UnderlineBeg);
+							}
+						},
+						'u' => {
+							u = false;
+							m = 1;
+							if dopr != 0 {
+								self.tcout(Cap::UnderlineEnd);
+							}
+						},
+						c @ ('F' | 'K') => {
+							let is_fg = c == 'F';
+							let atr = if at(&fmt, p) == b'{' {
+								p += 1;
+								let mut rest: &[u8] = &fmt[p.min(fmt.len())..];
+								let before = rest.len();
+								let atr =
+									match_colour(Some(&mut rest), is_fg, 0, &self.e.caps, self.e.nearcolor);
+								p += before - rest.len();
+								if at(&fmt, p) == b'}' {
+									p += 1;
+								}
+								atr
+							} else {
+								match_colour(None, is_fg, i64::from(arg), &self.e.caps, self.e.nearcolor)
+							};
+							if atr != TXT_ERROR && dopr != 0 {
+								self.set_colour_attribute(atr, is_fg);
+							}
+						},
+						'f' => {
+							if dopr != 0 {
+								self.set_colour_attribute(TXTNOFGCOLOUR, true);
+							}
+						},
+						'k' => {
+							if dopr != 0 {
+								self.set_colour_attribute(TXTNOBGCOLOUR, false);
+							}
+						},
+						'{' => {
+							if arg != 0 {
+								cc += arg;
+							}
+							omp_continuum::unfold(|| {
+								if !(p < fmt.len() && (fmt[p] != b'%' || at(&fmt, p + 1) != b'}')) {
+									return Some(());
+								}
+								if dopr != 0 {
+									if fmt[p] == META {
+										p += 1;
+										self.e.out.push(at(&fmt, p) ^ 32);
+									} else {
+										self.e.out.push(fmt[p]);
+									}
+								}
+								p += 1;
+								None
+							});
+							if p < fmt.len() {
+								p += 2;
+							}
+						},
+						c @ ('m' | 'M') if stat => {
+							let v = if n != 0 {
+								self.c.list.mlastm
+							} else {
+								self.c.list.mselect
+							};
+							let t = format!("{v}/{}", self.c.core.listdat.nlist);
+							nc = if c == 'M' {
+								format!("{t:<9}").into_bytes()
+							} else {
+								t.into_bytes()
+							};
+							m = 2;
+						},
+						c @ ('l' | 'L') if stat => {
+							let t = format!("{}/{}", ml + 1, self.c.core.listdat.nlines);
+							nc = if c == 'L' {
+								format!("{t:<9}").into_bytes()
+							} else {
+								t.into_bytes()
+							};
+							m = 2;
+						},
+						c @ ('p' | 'P') if stat => {
+							let nlines = self.c.core.listdat.nlines;
+							let lst = &self.c.list;
+							let pct = if n != 0 {
+								lst.mfirstl != 0
+							} else {
+								lst.mlbeg > 0 || ml != lst.mfirstl
+							};
+							nc = if ml == nlines - 1 {
+								b"Bottom".to_vec()
+							} else if pct {
+								let v = ((ml + 1) * 100) / nlines.max(1);
+								if c == 'P' {
+									format!("{v:2}%   ").into_bytes()
+								} else {
+									format!("{v}%").into_bytes()
+								}
+							} else if c == 'P' {
+								b"Top   ".to_vec()
+							} else {
+								b"Top".to_vec()
+							};
+							m = 2;
+						},
+						_ => {},
+					}
+					if m == 2 && dopr == 1 {
+						let mut ln = i32::try_from(nc.len()).unwrap_or(0);
+						if ln + cc > cols - 2 {
+							ln = (cols - 2 - cc).max(0);
+							nc.truncate(usize::try_from(ln).unwrap_or(0));
 						}
-					},
-					'B' => {
-						b = true;
-						if dopr != 0 {
+						self.e.out.extend_from_slice(&nc);
+						cc += ln;
+					} else if dopr != 0 && m == 1 {
+						if b {
 							self.tcout(Cap::BoldBeg);
 						}
-					},
-					'b' => {
-						b = false;
-						m = 1;
-						if dopr != 0 {
-							self.tcout(Cap::AllAttrsOff);
-						}
-					},
-					'S' => {
-						s = true;
-						if dopr != 0 {
+						if s {
 							self.tcout(Cap::StandoutBeg);
 						}
-					},
-					's' => {
-						s = false;
-						m = 1;
-						if dopr != 0 {
-							self.tcout(Cap::StandoutEnd);
-						}
-					},
-					'U' => {
-						u = true;
-						if dopr != 0 {
+						if u {
 							self.tcout(Cap::UnderlineBeg);
-						}
-					},
-					'u' => {
-						u = false;
-						m = 1;
-						if dopr != 0 {
-							self.tcout(Cap::UnderlineEnd);
-						}
-					},
-					c @ ('F' | 'K') => {
-						let is_fg = c == 'F';
-						let atr = if at(&fmt, p) == b'{' {
-							p += 1;
-							let mut rest: &[u8] = &fmt[p.min(fmt.len())..];
-							let before = rest.len();
-							let atr =
-								match_colour(Some(&mut rest), is_fg, 0, &self.e.caps, self.e.nearcolor);
-							p += before - rest.len();
-							if at(&fmt, p) == b'}' {
-								p += 1;
-							}
-							atr
-						} else {
-							match_colour(None, is_fg, i64::from(arg), &self.e.caps, self.e.nearcolor)
-						};
-						if atr != TXT_ERROR && dopr != 0 {
-							self.set_colour_attribute(atr, is_fg);
-						}
-					},
-					'f' => {
-						if dopr != 0 {
-							self.set_colour_attribute(TXTNOFGCOLOUR, true);
-						}
-					},
-					'k' => {
-						if dopr != 0 {
-							self.set_colour_attribute(TXTNOBGCOLOUR, false);
-						}
-					},
-					'{' => {
-						if arg != 0 {
-							cc += arg;
-						}
-						while p < fmt.len() && (fmt[p] != b'%' || at(&fmt, p + 1) != b'}') {
-							if dopr != 0 {
-								if fmt[p] == META {
-									p += 1;
-									self.e.out.push(at(&fmt, p) ^ 32);
-								} else {
-									self.e.out.push(fmt[p]);
-								}
-							}
-							p += 1;
-						}
-						if p < fmt.len() {
-							p += 2;
-						}
-					},
-					c @ ('m' | 'M') if stat => {
-						let v = if n != 0 {
-							self.c.list.mlastm
-						} else {
-							self.c.list.mselect
-						};
-						let t = format!("{v}/{}", self.c.core.listdat.nlist);
-						nc = if c == 'M' {
-							format!("{t:<9}").into_bytes()
-						} else {
-							t.into_bytes()
-						};
-						m = 2;
-					},
-					c @ ('l' | 'L') if stat => {
-						let t = format!("{}/{}", ml + 1, self.c.core.listdat.nlines);
-						nc = if c == 'L' {
-							format!("{t:<9}").into_bytes()
-						} else {
-							t.into_bytes()
-						};
-						m = 2;
-					},
-					c @ ('p' | 'P') if stat => {
-						let nlines = self.c.core.listdat.nlines;
-						let lst = &self.c.list;
-						let pct = if n != 0 {
-							lst.mfirstl != 0
-						} else {
-							lst.mlbeg > 0 || ml != lst.mfirstl
-						};
-						nc = if ml == nlines - 1 {
-							b"Bottom".to_vec()
-						} else if pct {
-							let v = ((ml + 1) * 100) / nlines.max(1);
-							if c == 'P' {
-								format!("{v:2}%   ").into_bytes()
-							} else {
-								format!("{v}%").into_bytes()
-							}
-						} else if c == 'P' {
-							b"Top   ".to_vec()
-						} else {
-							b"Top".to_vec()
-						};
-						m = 2;
-					},
-					_ => {},
-				}
-				if m == 2 && dopr == 1 {
-					let mut ln = i32::try_from(nc.len()).unwrap_or(0);
-					if ln + cc > cols - 2 {
-						ln = (cols - 2 - cc).max(0);
-						nc.truncate(usize::try_from(ln).unwrap_or(0));
-					}
-					self.e.out.extend_from_slice(&nc);
-					cc += ln;
-				} else if dopr != 0 && m == 1 {
-					if b {
-						self.tcout(Cap::BoldBeg);
-					}
-					if s {
-						self.tcout(Cap::StandoutBeg);
-					}
-					if u {
-						self.tcout(Cap::UnderlineBeg);
-					}
-				}
-			} else {
-				cc += width;
-				if (cc >= cols - 2 || cchar == u32::from(b'\n')) && stat {
-					dopr = 2;
-				}
-				if cchar == u32::from(b'\n') {
-					if dopr == 1 {
-						self.cleareol();
-					}
-					l += 1 + (cc - 1) / cols;
-					cc = 0;
-				}
-				if dopr == 1 {
-					if ml == self.c.list.mlend - 1 && cc % cols == cols - 1 {
-						dopr = 0;
-						p += len.max(1);
-						continue;
-					}
-					let mut left = len.max(1);
-					while left > 0 && p < fmt.len() {
-						left -= 1;
-						if fmt[p] == META {
-							left = left.saturating_sub(1);
-							p += 1;
-							self.e.out.push(at(&fmt, p) ^ 32);
-						} else {
-							self.e.out.push(fmt[p]);
-						}
-						p += 1;
-					}
-					let beg = cc % cols == 0;
-					if beg && !stat {
-						ml += 1;
-						self.e.out.extend_from_slice(b" \x08");
-					}
-					if self.c.list.mscroll != 0 && beg {
-						self.l().mrestlines -= 1;
-						if self.c.list.mrestlines == 0 {
-							let ask = self.asklistscroll(ml)?;
-							if ask != 0 {
-								if let Some(st) = stop.as_deref_mut() {
-									*st = 1;
-								}
-								if stat && n != 0 {
-									self.l().mfirstl = -1;
-								}
-								let mp = l + if cc != 0 { (cc - 1) / cols } else { 0 };
-								self.l().mlprinted = mp;
-								return Ok(mp);
-							}
 						}
 					}
 				} else {
-					p += len.max(1);
+					cc += width;
+					if (cc >= cols - 2 || cchar == u32::from(b'\n')) && stat {
+						dopr = 2;
+					}
+					if cchar == u32::from(b'\n') {
+						if dopr == 1 {
+							self.cleareol();
+						}
+						l += 1 + (cc - 1) / cols;
+						cc = 0;
+					}
+					if dopr == 1 {
+						if ml == self.c.list.mlend - 1 && cc % cols == cols - 1 {
+							dopr = 0;
+							p += len.max(1);
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						let mut left = len.max(1);
+						omp_continuum::unfold(|| {
+							if !(left > 0 && p < fmt.len()) {
+								return Some(());
+							}
+							left -= 1;
+							if fmt[p] == META {
+								left = left.saturating_sub(1);
+								p += 1;
+								self.e.out.push(at(&fmt, p) ^ 32);
+							} else {
+								self.e.out.push(fmt[p]);
+							}
+							p += 1;
+							None
+						});
+						let beg = cc % cols == 0;
+						if beg && !stat {
+							ml += 1;
+							self.e.out.extend_from_slice(b" \x08");
+						}
+						if self.c.list.mscroll != 0 && beg {
+							self.l().mrestlines -= 1;
+							if self.c.list.mrestlines == 0 {
+								let ask = self.asklistscroll(ml)?;
+								if ask != 0 {
+									if let Some(st) = stop.as_deref_mut() {
+										*st = 1;
+									}
+									if stat && n != 0 {
+										self.l().mfirstl = -1;
+									}
+									let mp = l + if cc != 0 { (cc - 1) / cols } else { 0 };
+									self.l().mlprinted = mp;
+									return Ok(std::ops::ControlFlow::Break(Some(mp)));
+								}
+							}
+						}
+					} else {
+						p += len.max(1);
+					}
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+			return Ok(lines);
 		}
 		if dopr != 0 {
 			if cc % cols == 0 {
@@ -1243,13 +1323,16 @@ impl P<'_> {
 		let cols = self.e.columns;
 		let mut col = 0;
 		let mut i = 0;
-		while i < s.len() {
+		if let Some(ask) = omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<Option<i32>>> {
+			if i >= s.len() {
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
 			let c = if s[i] == META {
 				i += 1;
 				at(s, i) ^ 32
 			} else if is_tok(s[i]) {
 				i += 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			} else {
 				s[i]
 			};
@@ -1267,11 +1350,14 @@ impl P<'_> {
 				if self.c.list.mrestlines == 0 {
 					let ask = self.asklistscroll(ml)?;
 					if ask != 0 {
-						return Ok(ask);
+						return Ok(std::ops::ControlFlow::Break(Some(ask)));
 					}
 				}
 				col = 0;
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return Ok(ask);
 		}
 		Ok(0)
 	}
@@ -1334,126 +1420,59 @@ impl P<'_> {
 		} else {
 			self.c.core.amatches
 		};
-		'end: {
-			while let Some(gid) = g {
-				if self.e.errflag {
-					break;
+		let jumped = omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+			let Some(gid) = g else {
+				return Ok(std::ops::ControlFlow::Break(false));
+			};
+			if self.e.errflag {
+				return Ok(std::ops::ControlFlow::Break(false));
+			}
+			let Some(gr) = self.c.groups.try_get(gid) else {
+				return Ok(std::ops::ControlFlow::Break(false));
+			};
+			let ylist = gr.ylist.clone();
+			let nexpls = gr.expls.len();
+			let gflags = gr.flags;
+			let (lcount, mcount, dcount) = (gr.lcount, gr.mcount, gr.dcount);
+			let (glins, gcols, gwidth) = (gr.lins, gr.cols, gr.width);
+			let widths = gr.widths.clone();
+			let nmatches = gr.matches.len();
+			let next = gr.next;
+			let wid = |mc: i32| -> i32 {
+				match &widths {
+					Some(w) => w
+						.get(usize::try_from(mc).unwrap_or(0))
+						.copied()
+						.unwrap_or(0),
+					None => gwidth,
 				}
-				let Some(gr) = self.c.groups.try_get(gid) else {
-					break;
-				};
-				let ylist = gr.ylist.clone();
-				let nexpls = gr.expls.len();
-				let gflags = gr.flags;
-				let (lcount, mcount, dcount) = (gr.lcount, gr.mcount, gr.dcount);
-				let (glins, gcols, gwidth) = (gr.lins, gr.cols, gr.width);
-				let widths = gr.widths.clone();
-				let nmatches = gr.matches.len();
-				let next = gr.next;
-				let wid = |mc: i32| -> i32 {
-					match &widths {
-						Some(w) => w
-							.get(usize::try_from(mc).unwrap_or(0))
-							.copied()
-							.unwrap_or(0),
-						None => gwidth,
-					}
-				};
+			};
 
-				// Explanations.
-				let mut e = 0usize;
-				if !lastused && self.c.list.lasttype == 1 {
-					e = self.c.list.lastexpl;
-					ml = self.c.list.lastml;
-					lastused = true;
+			// Explanations.
+			let mut e = 0usize;
+			if !lastused && self.c.list.lasttype == 1 {
+				e = self.c.list.lastexpl;
+				ml = self.c.list.lastml;
+				lastused = true;
+			}
+			if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+				if e >= nexpls || self.e.errflag {
+					return Ok(std::ops::ControlFlow::Break(false));
 				}
-				while e < nexpls && !self.e.errflag {
-					let (count, always, text) = {
-						let x = &self.c.groups.get(gid).expls[e];
-						(x.count, x.always, x.str.clone())
-					};
-					if (count != 0 || always)
-						&& (onlyexpl == 0 || onlyexpl & (if always { 2 } else { 1 }) != 0)
-					{
-						if pnl {
-							if self.dolistnl(ml) && self.compprintnl(ml)? != 0 {
-								break 'end;
-							}
-							// zsh resets `pnl` here; it is set again below.
-							ml += 1;
-							if self.dolistcl(ml) && cl >= 0 && {
-								cl -= 1;
-								cl <= 1
-							} {
-								self.clear_eod(&mut cl);
-							}
-						}
-						if self.c.list.mlbeg < 0 && self.c.list.mfirstl < 0 {
-							self.l().mfirstl = ml;
-						}
-						let dl = i32::from(self.dolist(ml));
-						self.compprintfmt(
-							Some(text.as_slice()),
-							if always { -1 } else { count },
-							dl,
-							true,
-							ml,
-							Some(&mut stop),
-						)?;
-						if self.c.list.mselect >= 0 {
-							let mcols = self.c.list.mcols;
-							let mm = mcols * ml;
-							for i in (0..mcols).rev() {
-								let at = usize::try_from(mm + i).unwrap_or(usize::MAX);
-								let l = &mut self.c.list;
-								if let Some(t) = l.mtab.get_mut(at) {
-									*t = Mt { m: None, mark: true };
-								}
-								if let Some(t) = l.mgtab.get_mut(at) {
-									*t = super::Mg { g: None, mark: true };
-								}
-							}
-						}
-						if stop != 0 {
-							break 'end;
-						}
-						if self.c.list.lasttype == 0 && ml >= self.c.list.mlbeg {
-							let l = &mut self.c.list;
-							l.lasttype = 1;
-							l.lastg = Some(gid);
-							l.lastbeg = l.mlbeg;
-							l.lastml = ml;
-							l.lastexpl = e;
-							l.lastp = 0;
-							lastused = true;
-						}
-						ml += self.c.list.mlprinted;
-						if self.dolistcl(ml) && cl >= 0 && {
-							cl -= self.c.list.mlprinted;
-							cl <= 1
-						} {
-							self.clear_eod(&mut cl);
-						}
-						pnl = true;
-					}
-					e += 1;
-					if self.c.list.mnew == 0 && ml > self.c.list.mlend {
-						break 'end;
-					}
-				}
-
-				if onlyexpl == 0
-					&& self.c.list.mlbeg < 0
-					&& ylist.as_ref().is_some_and(|y| !y.is_empty())
+				let (count, always, text) = {
+					let x = &self.c.groups.get(gid).expls[e];
+					(x.count, x.always, x.str.clone())
+				};
+				if (count != 0 || always)
+					&& (onlyexpl == 0 || onlyexpl & (if always { 2 } else { 1 }) != 0)
 				{
-					let ylist = ylist.unwrap_or_default();
 					if pnl {
 						if self.dolistnl(ml) && self.compprintnl(ml)? != 0 {
-							break 'end;
+							return Ok(std::ops::ControlFlow::Break(true));
 						}
-						pnl = false;
+						// zsh resets `pnl` here; it is set again below.
 						ml += 1;
-						if cl >= 0 && {
+						if self.dolistcl(ml) && cl >= 0 && {
 							cl -= 1;
 							cl <= 1
 						} {
@@ -1463,165 +1482,374 @@ impl P<'_> {
 					if self.c.list.mlbeg < 0 && self.c.list.mfirstl < 0 {
 						self.l().mfirstl = ml;
 					}
-					if gflags & cgf::LINES != 0 {
-						let mut pp = 0;
-						while pp < ylist.len() {
-							if self.compzputs(&ylist[pp], ml)? != 0 {
-								break 'end;
+					let dl = i32::from(self.dolist(ml));
+					self.compprintfmt(
+						Some(text.as_slice()),
+						if always { -1 } else { count },
+						dl,
+						true,
+						ml,
+						Some(&mut stop),
+					)?;
+					if self.c.list.mselect >= 0 {
+						let mcols = self.c.list.mcols;
+						let mm = mcols * ml;
+						(0..mcols).rev().for_each(|i| {
+							let at = usize::try_from(mm + i).unwrap_or(usize::MAX);
+							let l = &mut self.c.list;
+							if let Some(t) = l.mtab.get_mut(at) {
+								*t = Mt { m: None, mark: true };
 							}
-							pp += 1;
-							if pp < ylist.len() && self.compprintnl(ml)? != 0 {
-								break 'end;
+							if let Some(t) = l.mgtab.get_mut(at) {
+								*t = super::Mg { g: None, mark: true };
 							}
+						});
+					}
+					if stop != 0 {
+						return Ok(std::ops::ControlFlow::Break(true));
+					}
+					if self.c.list.lasttype == 0 && ml >= self.c.list.mlbeg {
+						let l = &mut self.c.list;
+						l.lasttype = 1;
+						l.lastg = Some(gid);
+						l.lastbeg = l.mlbeg;
+						l.lastml = ml;
+						l.lastexpl = e;
+						l.lastp = 0;
+						lastused = true;
+					}
+					ml += self.c.list.mlprinted;
+					if self.dolistcl(ml) && cl >= 0 && {
+						cl -= self.c.list.mlprinted;
+						cl <= 1
+					} {
+						self.clear_eod(&mut cl);
+					}
+					pnl = true;
+				}
+				e += 1;
+				if self.c.list.mnew == 0 && ml > self.c.list.mlend {
+					return Ok(std::ops::ControlFlow::Break(true));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				return Ok(std::ops::ControlFlow::Break(true));
+			}
+
+			if onlyexpl == 0 && self.c.list.mlbeg < 0 && ylist.as_ref().is_some_and(|y| !y.is_empty())
+			{
+				let ylist = ylist.unwrap_or_default();
+				if pnl {
+					if self.dolistnl(ml) && self.compprintnl(ml)? != 0 {
+						return Ok(std::ops::ControlFlow::Break(true));
+					}
+					pnl = false;
+					ml += 1;
+					if cl >= 0 && {
+						cl -= 1;
+						cl <= 1
+					} {
+						self.clear_eod(&mut cl);
+					}
+				}
+				if self.c.list.mlbeg < 0 && self.c.list.mfirstl < 0 {
+					self.l().mfirstl = ml;
+				}
+				if gflags & cgf::LINES != 0 {
+					let mut pp = 0;
+					if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+						if pp >= ylist.len() {
+							return Ok(std::ops::ControlFlow::Break(false));
 						}
-					} else {
-						let mut n = lcount;
-						let mut nl = glins;
-						let nc = glins;
-						let mut pp = 0usize;
-						let rows = gflags & cgf::ROWS != 0;
-						while n != 0
+						if self.compzputs(&ylist[pp], ml)? != 0 {
+							return Ok(std::ops::ControlFlow::Break(true));
+						}
+						pp += 1;
+						if pp < ylist.len() && self.compprintnl(ml)? != 0 {
+							return Ok(std::ops::ControlFlow::Break(true));
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					})? {
+						return Ok(std::ops::ControlFlow::Break(true));
+					}
+				} else {
+					let mut n = lcount;
+					let mut nl = glins;
+					let nc = glins;
+					let mut pp = 0usize;
+					let rows = gflags & cgf::ROWS != 0;
+					if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+						if !(n != 0
 							&& {
 								let go = nl != 0;
 								nl -= 1;
 								go
 							}
-							&& !self.e.errflag
+							&& !self.e.errflag)
 						{
-							let mut i = gcols;
-							let mut mc = 0;
-							let mut pq = pp;
-							while n != 0
+							return Ok(std::ops::ControlFlow::Break(false));
+						}
+						let mut i = gcols;
+						let mut mc = 0;
+						let mut pq = pp;
+						if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+							if !(n != 0
 								&& {
 									let go = i != 0;
 									i -= 1;
 									go
 								}
-								&& !self.e.errflag
+								&& !self.e.errflag)
 							{
-								if i32::try_from(pq).unwrap_or(i32::MAX) >= lcount || pq >= ylist.len() {
-									break;
-								}
-								let ms = self.c.list.mscroll;
-								if self.compzputs(&ylist[pq], ms)? != 0 {
-									break 'end;
-								}
-								if i != 0 {
-									let a = wid(mc) - i32::try_from(ylist[pq].len()).unwrap_or(0);
-									for _ in 0..a.max(0) {
-										self.e.out.push(b' ');
-									}
-								}
-								pq += if rows {
-									1
-								} else {
-									usize::try_from(nc).unwrap_or(0)
-								};
-								mc += 1;
-								n -= 1;
+								return Ok(std::ops::ControlFlow::Break(false));
 							}
-							if n != 0 {
-								if self.compprintnl(ml)? != 0 {
-									break 'end;
+							if i32::try_from(pq).unwrap_or(i32::MAX) >= lcount || pq >= ylist.len() {
+								return Ok(std::ops::ControlFlow::Break(false));
+							}
+							let ms = self.c.list.mscroll;
+							if self.compzputs(&ylist[pq], ms)? != 0 {
+								return Ok(std::ops::ControlFlow::Break(true));
+							}
+							if i != 0 {
+								let a = wid(mc) - i32::try_from(ylist[pq].len()).unwrap_or(0);
+								(0..a.max(0)).for_each(|_| {
+									self.e.out.push(b' ');
+								});
+							}
+							pq += if rows {
+								1
+							} else {
+								usize::try_from(nc).unwrap_or(0)
+							};
+							mc += 1;
+							n -= 1;
+							Ok(std::ops::ControlFlow::Continue(()))
+						})? {
+							return Ok(std::ops::ControlFlow::Break(true));
+						}
+						if n != 0 {
+							if self.compprintnl(ml)? != 0 {
+								return Ok(std::ops::ControlFlow::Break(true));
+							}
+							ml += 1;
+							if cl >= 0 && {
+								cl -= 1;
+								cl <= 1
+							} {
+								self.clear_eod(&mut cl);
+							}
+						}
+						pp += if rows {
+							usize::try_from(gcols).unwrap_or(0)
+						} else {
+							1
+						};
+						Ok(std::ops::ControlFlow::Continue(()))
+					})? {
+						return Ok(std::ops::ControlFlow::Break(true));
+					}
+				}
+			} else if onlyexpl == 0 && (lcount != 0 || (showall && mcount != 0)) {
+				let mut n = dcount;
+				let mut nl = glins;
+				let nc = glins;
+				let rows = gflags & cgf::ROWS != 0;
+
+				if gflags & cgf::HASDL != 0
+					&& (lastused || self.c.list.lasttype == 0 || self.c.list.lasttype == 2)
+				{
+					let mut p = if !lastused && self.c.list.lasttype == 2 {
+						let l = &self.c.list;
+						let p = l.lastp;
+						ml = l.lastml;
+						n = l.lastn;
+						nl = l.lastnl;
+						lastused = true;
+						pnl = false;
+						p
+					} else {
+						0
+					};
+					if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+						if p >= nmatches {
+							return Ok(std::ops::ControlFlow::Break(false));
+						}
+						let (disp, flags) = {
+							let m = &self.c.groups.get(gid).matches[p];
+							(m.disp.is_some(), m.flags)
+						};
+						if disp
+							&& flags & cmf::DISPLINE != 0
+							&& (showall || flags & (cmf::HIDE | cmf::NOLIST) == 0)
+						{
+							if pnl {
+								if self.dolistnl(ml) && self.compprintnl(ml)? != 0 {
+									return Ok(std::ops::ControlFlow::Break(true));
 								}
+								// zsh resets `pnl` here; it is set again below.
 								ml += 1;
-								if cl >= 0 && {
+								if self.dolistcl(ml) && cl >= 0 && {
 									cl -= 1;
 									cl <= 1
 								} {
 									self.clear_eod(&mut cl);
 								}
 							}
-							pp += if rows {
-								usize::try_from(gcols).unwrap_or(0)
-							} else {
-								1
-							};
+							if self.c.list.lasttype == 0 && ml >= self.c.list.mlbeg {
+								let l = &mut self.c.list;
+								l.lasttype = 2;
+								l.lastg = Some(gid);
+								l.lastbeg = l.mlbeg;
+								l.lastml = ml;
+								l.lastp = p;
+								l.lastn = n;
+								l.lastnl = nl;
+								lastused = true;
+							}
+							if self.c.list.mfirstl < 0 {
+								self.l().mfirstl = ml;
+							}
+							if self.dolist(ml) {
+								printed += 1;
+							}
+							if self.clprintm(gid, Some(p), 0, ml, true, 0)? != 0 {
+								return Ok(std::ops::ControlFlow::Break(true));
+							}
+							ml += self.c.list.mlprinted;
+							if self.dolistcl(ml) && {
+								cl -= self.c.list.mlprinted;
+								cl <= 1
+							} {
+								self.clear_eod(&mut cl);
+							}
+							pnl = true;
 						}
+						if self.c.list.mnew == 0 && ml > self.c.list.mlend {
+							return Ok(std::ops::ControlFlow::Break(true));
+						}
+						p += 1;
+						Ok(std::ops::ControlFlow::Continue(()))
+					})? {
+						return Ok(std::ops::ControlFlow::Break(true));
 					}
-				} else if onlyexpl == 0 && (lcount != 0 || (showall && mcount != 0)) {
-					let mut n = dcount;
-					let mut nl = glins;
-					let nc = glins;
-					let rows = gflags & cgf::ROWS != 0;
-
-					if gflags & cgf::HASDL != 0
-						&& (lastused || self.c.list.lasttype == 0 || self.c.list.lasttype == 2)
+				}
+				if n != 0 && pnl {
+					if self.dolistnl(ml) && self.compprintnl(ml)? != 0 {
+						return Ok(std::ops::ControlFlow::Break(true));
+					}
+					pnl = false;
+					ml += 1;
+					if self.dolistcl(ml) && cl >= 0 && {
+						cl -= 1;
+						cl <= 1
+					} {
+						self.clear_eod(&mut cl);
+					}
+				}
+				let mut p = if !lastused && self.c.list.lasttype == 3 {
+					let l = &self.c.list;
+					let p = l.lastp;
+					n = l.lastn;
+					nl = l.lastnl;
+					ml = l.lastml;
+					lastused = true;
+					p
+				} else {
+					compresult::skipnolist(self.c, gid, 0, showall)
+				};
+				if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+					if !(n != 0
+						&& {
+							let go = nl != 0;
+							nl -= 1;
+							go
+						}
+						&& !self.e.errflag)
 					{
-						let mut p = if !lastused && self.c.list.lasttype == 2 {
-							let l = &self.c.list;
-							let p = l.lastp;
-							ml = l.lastml;
-							n = l.lastn;
-							nl = l.lastnl;
-							lastused = true;
-							pnl = false;
-							p
-						} else {
-							0
-						};
-						while p < nmatches {
-							let (disp, flags) = {
-								let m = &self.c.groups.get(gid).matches[p];
-								(m.disp.is_some(), m.flags)
-							};
-							if disp
-								&& flags & cmf::DISPLINE != 0
-								&& (showall || flags & (cmf::HIDE | cmf::NOLIST) == 0)
-							{
-								if pnl {
-									if self.dolistnl(ml) && self.compprintnl(ml)? != 0 {
-										break 'end;
-									}
-									// zsh resets `pnl` here; it is set again below.
-									ml += 1;
-									if self.dolistcl(ml) && cl >= 0 && {
-										cl -= 1;
-										cl <= 1
-									} {
-										self.clear_eod(&mut cl);
-									}
-								}
-								if self.c.list.lasttype == 0 && ml >= self.c.list.mlbeg {
-									let l = &mut self.c.list;
-									l.lasttype = 2;
-									l.lastg = Some(gid);
-									l.lastbeg = l.mlbeg;
-									l.lastml = ml;
-									l.lastp = p;
-									l.lastn = n;
-									l.lastnl = nl;
-									lastused = true;
-								}
-								if self.c.list.mfirstl < 0 {
-									self.l().mfirstl = ml;
-								}
-								if self.dolist(ml) {
-									printed += 1;
-								}
-								if self.clprintm(gid, Some(p), 0, ml, true, 0)? != 0 {
-									break 'end;
-								}
-								ml += self.c.list.mlprinted;
-								if self.dolistcl(ml) && {
-									cl -= self.c.list.mlprinted;
-									cl <= 1
-								} {
-									self.clear_eod(&mut cl);
-								}
-								pnl = true;
-							}
-							if self.c.list.mnew == 0 && ml > self.c.list.mlend {
-								break 'end;
-							}
-							p += 1;
-						}
+						return Ok(std::ops::ControlFlow::Break(false));
 					}
-					if n != 0 && pnl {
-						if self.dolistnl(ml) && self.compprintnl(ml)? != 0 {
-							break 'end;
+					if self.c.list.lasttype == 0 && ml >= self.c.list.mlbeg {
+						let l = &mut self.c.list;
+						l.lasttype = 3;
+						l.lastg = Some(gid);
+						l.lastbeg = l.mlbeg;
+						l.lastml = ml;
+						l.lastp = p;
+						l.lastn = n;
+						l.lastnl = nl + 1;
+						lastused = true;
+					}
+					let mut i = gcols;
+					let mut mc = 0;
+					let mut q = p;
+					if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+						if !(n != 0
+							&& {
+								let go = i != 0;
+								i -= 1;
+								go
+							}
+							&& !self.e.errflag)
+						{
+							return Ok(std::ops::ControlFlow::Break(false));
 						}
-						pnl = false;
+						let w = wid(mc);
+						if q >= nmatches {
+							if self.clprintm(gid, None, mc, ml, i == 0, w)? != 0 {
+								return Ok(std::ops::ControlFlow::Break(true));
+							}
+							return Ok(std::ops::ControlFlow::Break(false));
+						}
+						if self.clprintm(gid, Some(q), mc, ml, i == 0, w)? != 0 {
+							return Ok(std::ops::ControlFlow::Break(true));
+						}
+						if self.dolist(ml) {
+							printed += 1;
+						}
+						ml += self.c.list.mlprinted;
+						if self.dolistcl(ml) && {
+							cl -= self.c.list.mlprinted;
+							cl < 1
+						} {
+							self.clear_eod(&mut cl);
+						}
+						if self.c.list.mfirstl < 0 {
+							self.l().mfirstl = ml;
+						}
+						n -= 1;
+						if n != 0 {
+							let mut j = if rows { 1 } else { nc };
+							omp_continuum::unfold(|| {
+								if !(j != 0 && q < nmatches) {
+									return Some(());
+								}
+								q = compresult::skipnolist(self.c, gid, q + 1, showall);
+								j -= 1;
+								None
+							});
+						}
+						mc += 1;
+						Ok(std::ops::ControlFlow::Continue(()))
+					})? {
+						return Ok(std::ops::ControlFlow::Break(true));
+					}
+					if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+						if i <= 0 {
+							return Ok(std::ops::ControlFlow::Break(false));
+						}
+						i -= 1;
+						if self.clprintm(gid, None, mc, ml, i == 0, wid(mc))? != 0 {
+							return Ok(std::ops::ControlFlow::Break(true));
+						}
+						mc += 1;
+						Ok(std::ops::ControlFlow::Continue(()))
+					})? {
+						return Ok(std::ops::ControlFlow::Break(true));
+					}
+					if n != 0 {
+						if self.dolistnl(ml) && self.compprintnl(ml)? != 0 {
+							return Ok(std::ops::ControlFlow::Break(true));
+						}
 						ml += 1;
 						if self.dolistcl(ml) && cl >= 0 && {
 							cl -= 1;
@@ -1629,117 +1857,33 @@ impl P<'_> {
 						} {
 							self.clear_eod(&mut cl);
 						}
-					}
-					let mut p = if !lastused && self.c.list.lasttype == 3 {
-						let l = &self.c.list;
-						let p = l.lastp;
-						n = l.lastn;
-						nl = l.lastnl;
-						ml = l.lastml;
-						lastused = true;
-						p
-					} else {
-						compresult::skipnolist(self.c, gid, 0, showall)
-					};
-					while n != 0
-						&& {
-							let go = nl != 0;
-							nl -= 1;
-							go
-						}
-						&& !self.e.errflag
-					{
-						if self.c.list.lasttype == 0 && ml >= self.c.list.mlbeg {
-							let l = &mut self.c.list;
-							l.lasttype = 3;
-							l.lastg = Some(gid);
-							l.lastbeg = l.mlbeg;
-							l.lastml = ml;
-							l.lastp = p;
-							l.lastn = n;
-							l.lastnl = nl + 1;
-							lastused = true;
-						}
-						let mut i = gcols;
-						let mut mc = 0;
-						let mut q = p;
-						while n != 0
-							&& {
-								let go = i != 0;
-								i -= 1;
-								go
-							}
-							&& !self.e.errflag
-						{
-							let w = wid(mc);
-							if q >= nmatches {
-								if self.clprintm(gid, None, mc, ml, i == 0, w)? != 0 {
-									break 'end;
+						if nl != 0 {
+							let mut j = if rows { gcols } else { 1 };
+							omp_continuum::unfold(|| {
+								if !(j != 0 && p < nmatches) {
+									return Some(());
 								}
-								break;
-							}
-							if self.clprintm(gid, Some(q), mc, ml, i == 0, w)? != 0 {
-								break 'end;
-							}
-							if self.dolist(ml) {
-								printed += 1;
-							}
-							ml += self.c.list.mlprinted;
-							if self.dolistcl(ml) && {
-								cl -= self.c.list.mlprinted;
-								cl < 1
-							} {
-								self.clear_eod(&mut cl);
-							}
-							if self.c.list.mfirstl < 0 {
-								self.l().mfirstl = ml;
-							}
-							n -= 1;
-							if n != 0 {
-								let mut j = if rows { 1 } else { nc };
-								while j != 0 && q < nmatches {
-									q = compresult::skipnolist(self.c, gid, q + 1, showall);
-									j -= 1;
-								}
-							}
-							mc += 1;
-						}
-						while i > 0 {
-							i -= 1;
-							if self.clprintm(gid, None, mc, ml, i == 0, wid(mc))? != 0 {
-								break 'end;
-							}
-							mc += 1;
-						}
-						if n != 0 {
-							if self.dolistnl(ml) && self.compprintnl(ml)? != 0 {
-								break 'end;
-							}
-							ml += 1;
-							if self.dolistcl(ml) && cl >= 0 && {
-								cl -= 1;
-								cl <= 1
-							} {
-								self.clear_eod(&mut cl);
-							}
-							if nl != 0 {
-								let mut j = if rows { gcols } else { 1 };
-								while j != 0 && p < nmatches {
-									p = compresult::skipnolist(self.c, gid, p + 1, showall);
-									j -= 1;
-								}
-							}
-						}
-						if self.c.list.mnew == 0 && ml > self.c.list.mlend {
-							break 'end;
+								p = compresult::skipnolist(self.c, gid, p + 1, showall);
+								j -= 1;
+								None
+							});
 						}
 					}
+					if self.c.list.mnew == 0 && ml > self.c.list.mlend {
+						return Ok(std::ops::ControlFlow::Break(true));
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})? {
+					return Ok(std::ops::ControlFlow::Break(true));
 				}
-				if lcount != 0 || (showall && mcount != 0) {
-					pnl = true;
-				}
-				g = next;
 			}
+			if lcount != 0 || (showall && mcount != 0) {
+				pnl = true;
+			}
+			g = next;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		if !jumped {
 			asked = 0;
 		}
 		// end:
@@ -1818,9 +1962,9 @@ impl P<'_> {
 		let Some(i) = mp.filter(|&i| i < gr.matches.len()) else {
 			if self.dolist(ml) {
 				self.zcputs(name, COL_SP);
-				for _ in 0..(width - 2).max(0) {
+				(0..(width - 2).max(0)).for_each(|_| {
 					self.e.out.push(b' ');
-				}
+				});
 				self.zcoff();
 			}
 			self.l().mlprinted = 0;
@@ -1842,9 +1986,9 @@ impl P<'_> {
 			if self.c.list.mselect >= 0 {
 				let mcols = self.c.list.mcols;
 				let mm = mcols * ml;
-				for k in (0..mcols).rev() {
+				(0..mcols).rev().for_each(|k| {
 					self.set_tab(mm + k, r, g, dummy);
-				}
+				});
 			}
 			if !self.dolist(ml) {
 				let cs =
@@ -1890,9 +2034,9 @@ impl P<'_> {
 			if self.c.list.mselect >= 0 {
 				let mm = self.c.list.mcols * ml;
 				let n = if width != 0 { width } else { self.c.list.mcols };
-				for k in (0..n).rev() {
+				(0..n).rev().for_each(|k| {
 					self.set_tab(mx + mm + k, r, g, dummy);
-				}
+				});
 			}
 			let text: &[u8] = m.disp.as_ref().map_or(m.str.as_slice(), |d| d.as_slice());
 			if !self.dolist(ml) {
@@ -1942,9 +2086,9 @@ impl P<'_> {
 					self.zcoff();
 					self.zcputs(name, COL_SP);
 				}
-				for _ in 0..len {
+				(0..len).for_each(|_| {
 					self.e.out.push(b' ');
-				}
+				});
 			}
 			self.zcoff();
 			if !lastc {
@@ -1990,7 +2134,7 @@ impl P<'_> {
 		let mut n = 0;
 		let mut op = Mt::default();
 		let mut first = true;
-		for j in (0..=c).rev() {
+		(0..=c).rev().for_each(|j| {
 			let p = self.mt(base + j);
 			if p == mp {
 				c = j;
@@ -2000,15 +2144,15 @@ impl P<'_> {
 			}
 			op = p;
 			first = false;
-		}
+		});
 		*cp = c;
 		*lcp = true;
-		for cc in c..cols {
+		(c..cols).for_each(|cc| {
 			let p = self.mt(base + cc);
 			if p.is_set() && p != mp {
 				*lcp = false;
 			}
-		}
+		});
 		n
 	}
 

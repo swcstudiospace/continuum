@@ -152,15 +152,22 @@ pub fn spckword(zw: &mut Zw<'_, '_>, mut s: Vec<u8>, cmd: bool, k: SpK) -> WResu
 		}
 	}
 	let mut t = usize::from(matches!(s[0], TILDE | EQUALS | STRING));
-	while t < s.len() {
+	if omp_continuum::unfold(|| {
+		if t >= s.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if is_tok(s[t]) {
 			if s[t] == DASH {
 				s[t] = b'-';
 			} else {
-				return k(zw, s);
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 		}
 		t += 1;
+		None
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return k(zw, s);
 	}
 	let t = s.iter().position(|&c| c == b'/').unwrap_or(s.len());
 	if s[0] == TILDE && t == s.len() {
@@ -270,20 +277,22 @@ fn word_part(zw: &mut Zw<'_, '_>, sc: Box<Scratch>, mut job: Job, k: SpK) -> WRe
 
 /// The rest of `spckword`, over the host's file-system answers.
 fn fs_part(zw: &mut Zw<'_, '_>, mut sc: Box<Scratch>, job: Job, k: SpK) -> WResult {
-	loop {
+	let outcome = omp_continuum::unfold(|| {
 		let res = {
 			let sc_ref = &sc;
 			let mut look = |p: &Probe| probe::cached(sc_ref, p).cloned();
 			correct(&job, &mut look)
 		};
 		match res {
-			Ok(s) => return k(zw, s),
-			Err(p) => {
-				if let Err(key) = probe::perform(zw.k, zw.cx, zw.vp, &mut sc, &p) {
-					return then(Await::Wait(key), move |zw, _| fs_part(zw, sc, job, k));
-				}
-			},
+			Ok(s) => Some(Ok(s)),
+			Err(p) => probe::perform(zw.k, zw.cx, zw.vp, &mut sc, &p)
+				.err()
+				.map(Err),
 		}
+	});
+	match outcome {
+		Ok(s) => k(zw, s),
+		Err(key) => then(Await::Wait(key), move |zw, _| fs_part(zw, sc, job, k)),
 	}
 }
 
@@ -291,43 +300,45 @@ fn fs_part(zw: &mut Zw<'_, '_>, mut sc: Box<Scratch>, job: Job, k: SpK) -> WResu
 fn load_tables(zw: &mut Zw<'_, '_>) -> Result<Tables, crate::bash::store::StoreError> {
 	let mut t = Tables::default();
 	let (root, store, vp) = (&zw.k.root, &mut *zw.cx.store, &*zw.vp);
-	for (key, _) in state::scan(root, store, vp, Table::Func)? {
+	IntoIterator::into_iter(state::scan(root, store, vp, Table::Func)?).for_each(|(key, _)| {
 		if let KeyBuf::Func(n) = key {
 			t.funcs.push(metafy(&n));
 		}
-	}
-	for (key, _) in state::scan(root, store, vp, Table::Alias)? {
+	});
+	IntoIterator::into_iter(state::scan(root, store, vp, Table::Alias)?).for_each(|(key, _)| {
 		if let KeyBuf::Alias(n) = key {
 			t.aliases.push(metafy(&n));
 		}
-	}
-	for (key, _) in state::scan(root, store, vp, Table::ZshAlias)? {
+	});
+	IntoIterator::into_iter(state::scan(root, store, vp, Table::ZshAlias)?).for_each(|(key, _)| {
 		if let KeyBuf::ZshAlias { suffix: false, name } = key {
 			t.aliases.push(metafy(&name));
 		}
-	}
-	for (key, rec) in state::scan(root, store, vp, Table::CmdHash)? {
+	});
+	IntoIterator::into_iter(state::scan(root, store, vp, Table::CmdHash)?).for_each(|(key, rec)| {
 		if let (KeyBuf::CmdHash(n), Record::CmdHash { .. }) = (key, rec) {
 			t.cmdnam.push(metafy(&n));
 		}
-	}
+	});
 	t.builtins.push(b"-".to_vec());
 	t.builtins.push(b"noglob".to_vec());
-	for id in IntrinsicId::iter().filter(|id| id.available_in(Dialect::Zsh)) {
-		if crate::bash::vm::builtins::zsh_module::builtin_state(store, vp, id)?.is_some() {
-			t.builtins
-				.push(<&'static str>::from(id).as_bytes().to_vec());
-		}
-	}
+	IntoIterator::into_iter(IntrinsicId::iter().filter(|id| id.available_in(Dialect::Zsh)))
+		.try_for_each(|id| -> Result<(), crate::bash::store::StoreError> {
+			if crate::bash::vm::builtins::zsh_module::builtin_state(store, vp, id)?.is_some() {
+				t.builtins
+					.push(<&'static str>::from(id).as_bytes().to_vec());
+			}
+			Ok(())
+		})?;
 	let aliases = crate::bash::vm::builtins::alias_table(zw.k, zw.cx, zw.vp)?;
-	for w in RESWDS {
+	IntoIterator::into_iter(RESWDS).for_each(|w| {
 		let off = aliases
 			.as_ref()
 			.is_some_and(|a| crate::bash::syntax::AliasLookup::reserved_disabled(a, w.as_bytes()));
 		if !off {
 			t.reswds.push(w.as_bytes().to_vec());
 		}
-	}
+	});
 	t.params = match zw.params(params::scan_names) {
 		Ok(names) => names.into_iter().map(|n| n.to_vec()).collect(),
 		Err(crate::bash::vm::expand::Stop::Store(e)) => return Err(e),
@@ -383,12 +394,12 @@ impl Fs<'_> {
 	/// The `$PATH` search of zsh `hashcmd`.
 	fn pathsearch(&mut self, name: &[u8], path: &[BString]) -> Ans<bool> {
 		let mut joined = Vec::new();
-		for (i, d) in path.iter().enumerate() {
+		path.iter().enumerate().for_each(|(i, d)| {
 			if i > 0 {
 				joined.push(b':');
 			}
 			joined.extend_from_slice(&unmetafy(d));
-		}
+		});
 		let p = Probe::Path { name: BString::from(name), path: BString::from(joined) };
 		match (self.look)(&p) {
 			Some(ProbeResult::Path(found)) => Ok(found.is_some()),
@@ -412,16 +423,16 @@ fn correct(job: &Job, look: &mut dyn FnMut(&Probe) -> Option<ProbeResult>) -> An
 	let mut d = 100;
 	let mut best: Option<Vec<u8>> = None;
 	let spscan = |names: &[Vec<u8>], d: &mut i32, best: &mut Option<Vec<u8>>| {
-		for n in names {
+		IntoIterator::into_iter(names).for_each(|n| {
 			if ignored(job.spckpat.as_ref(), &job.env, n) {
-				continue;
+				return;
 			}
 			let nd = spdist(n, guess, guess.len() as i32 / 4 + 1, job.dvorak);
 			if nd <= *d {
 				*best = Some(n.clone());
 				*d = nd;
 			}
-		}
+		});
 	};
 	match job.kind {
 		Kind::Param => spscan(&job.tables.params[..], &mut d, &mut best),
@@ -452,32 +463,34 @@ fn correct(job: &Job, look: &mut dyn FnMut(&Probe) -> Option<ProbeResult>) -> An
 				spscan(&job.tables.builtins[..], &mut d, &mut best);
 				let mut cmdnam = job.tables.cmdnam.clone();
 				if job.hashlist {
-					for dir in &job.path {
+					IntoIterator::into_iter(&job.path).try_for_each(|dir| -> Ans<()> {
 						if dir.first() != Some(&b'/') {
-							continue;
+							return Ok(());
 						}
 						if let Some(names) = fs.readdir(&unmetafy(dir))? {
-							for n in names {
+							IntoIterator::into_iter(names).for_each(|n| {
 								let n = metafy(&n);
 								if !cmdnam.contains(&n) {
 									cmdnam.push(n);
 								}
-							}
+							});
 						}
-					}
+						Ok(())
+					})?;
 				}
 				spscan(&cmdnam[..], &mut d, &mut best);
 				if job.autocd {
 					if job.cdable {
 						return Ok(s.clone());
 					}
-					for pp in &job.cdpath {
+					IntoIterator::into_iter(&job.cdpath).try_for_each(|pp| -> Ans<()> {
 						let (thisdist, bestcd) = mindist(&mut fs, pp, s, true, job)?;
 						if thisdist < d {
 							best = Some(bestcd);
 							d = thisdist;
 						}
-					}
+						Ok(())
+					})?;
 				}
 			}
 		},
@@ -512,18 +525,26 @@ fn spname(fs: &mut Fs<'_>, oldname: &[u8], job: &Job) -> Ans<Option<Vec<u8>>> {
 	let mut new: Vec<u8> = Vec::new();
 	let mut old = 0;
 	let (mut bestdist, mut maxthresh) = (0, 0);
-	loop {
-		while at(oldname, old) == b'/' {
+	omp_continuum::try_unfold(|| -> Ans<std::ops::ControlFlow<Option<Vec<u8>>>> {
+		omp_continuum::unfold(|| {
+			if at(oldname, old) != b'/' {
+				return Some(());
+			}
 			new.push(b'/');
 			old += 1;
-		}
+			None
+		});
 		if old >= oldname.len() {
-			return Ok(Some(new));
+			return Ok(std::ops::ControlFlow::Break(Some(std::mem::take(&mut new))));
 		}
 		let start = old;
-		while old < oldname.len() && oldname[old] != b'/' {
+		omp_continuum::unfold(|| {
+			if !(old < oldname.len() && oldname[old] != b'/') {
+				return Some(());
+			}
 			old += 1;
-		}
+			None
+		});
 		let guess = oldname[start..old].to_vec();
 		let thresh = (guess.len() as i32 / 4 + 1).clamp(3, 100);
 		let (thisdist, best) = mindist(fs, &new, &guess, at(oldname, old) == b'/', job)?;
@@ -531,14 +552,15 @@ fn spname(fs: &mut Fs<'_>, oldname: &[u8], job: &Job) -> Ans<Option<Vec<u8>>> {
 			if bestdist < maxthresh {
 				new.extend_from_slice(&guess);
 				new.extend_from_slice(&oldname[old..]);
-				return Ok(Some(new));
+				return Ok(std::ops::ControlFlow::Break(Some(std::mem::take(&mut new))));
 			}
-			return Ok(None);
+			return Ok(std::ops::ControlFlow::Break(None));
 		}
 		maxthresh = bestdist + thresh;
 		bestdist += thisdist;
 		new.extend_from_slice(&best);
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// zsh `mindist`: the entry of `dir` nearest to `guess` (metafied) and
@@ -565,23 +587,27 @@ fn mindist(
 	let mut d = 100;
 	let mut best = Vec::new();
 	if let Some(names) = fs.readdir(&unmetafy(dir))? {
-		for fname in names {
-			let fname = metafy(&fname);
-			if ignored(job.spnamepat.as_ref(), &job.env, &fname) {
-				continue;
-			}
-			let nd = spdist(&fname, guess, guess.len() as i32 / 4 + 1, job.dvorak);
-			if nd <= d {
-				if wantdir && fs.stat(&join(&fname))? != Some(true) {
-					continue;
+		let _ = omp_continuum::try_each(
+			IntoIterator::into_iter(names),
+			|fname| -> Ans<std::ops::ControlFlow<_>> {
+				let fname = metafy(&fname);
+				if ignored(job.spnamepat.as_ref(), &job.env, &fname) {
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-				best = fname;
-				d = nd;
-				if d == 0 {
-					break;
+				let nd = spdist(&fname, guess, guess.len() as i32 / 4 + 1, job.dvorak);
+				if nd <= d {
+					if wantdir && fs.stat(&join(&fname))? != Some(true) {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					}
+					best = fname;
+					d = nd;
+					if d == 0 {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
 				}
-			}
-		}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)?;
 	}
 	Ok((d, best))
 }
@@ -598,10 +624,14 @@ pub fn spdist(s: &[u8], t: &[u8], thresh: i32, dvorak: bool) -> i32 {
 		return 0;
 	}
 	let (mut p, mut q) = (0, 0);
-	while p < s.len() && at(s, p).eq_ignore_ascii_case(&at(t, q)) {
+	omp_continuum::unfold(|| {
+		if !(p < s.len() && at(s, p).eq_ignore_ascii_case(&at(t, q))) {
+			return Some(());
+		}
 		p += 1;
 		q += 1;
-	}
+		None
+	});
 	if p >= s.len() && q >= t.len() {
 		return 1;
 	}
@@ -609,25 +639,36 @@ pub fn spdist(s: &[u8], t: &[u8], thresh: i32, dvorak: bool) -> i32 {
 		return 200;
 	}
 	let (mut p, mut q) = (0, 0);
-	while p < s.len() && q < t.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(p < s.len() && q < t.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let (sp, tq) = (s[p], t[q]);
 		if sp == tq {
 			p += 1;
 			q += 1;
-			continue;
+			return None;
 		} else if at(s, p + 1) == tq && at(t, q + 1) == sp {
-			return spdist(
-				s.get(p + 2..).unwrap_or_default(),
-				t.get(q + 2..).unwrap_or_default(),
-				thresh - 1,
-				dvorak,
-			) + 1;
+			return Some(std::ops::ControlFlow::Break(
+				spdist(
+					s.get(p + 2..).unwrap_or_default(),
+					t.get(q + 2..).unwrap_or_default(),
+					thresh - 1,
+					dvorak,
+				) + 1,
+			));
 		} else if at(s, p + 1) == tq {
-			return spdist(&s[p + 1..], &t[q..], thresh - 1, dvorak) + 2;
+			return Some(std::ops::ControlFlow::Break(
+				spdist(&s[p + 1..], &t[q..], thresh - 1, dvorak) + 2,
+			));
 		} else if sp == at(t, q + 1) {
-			return spdist(&s[p..], &t[q + 1..], thresh - 1, dvorak) + 2;
+			return Some(std::ops::ControlFlow::Break(
+				spdist(&s[p..], &t[q + 1..], thresh - 1, dvorak) + 2,
+			));
 		}
-		break;
+		Some(std::ops::ControlFlow::Continue(()))
+	}) {
+		return value;
 	}
 	if (p >= s.len() && t.len() - q.min(t.len()) == 1)
 		|| (q >= t.len() && s.len() - p.min(s.len()) == 1)
@@ -635,7 +676,10 @@ pub fn spdist(s: &[u8], t: &[u8], thresh: i32, dvorak: bool) -> i32 {
 		return 2;
 	}
 	let (mut p, mut q) = (0, 0);
-	while p < s.len() && q < t.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(p < s.len() && q < t.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let (sp, tq) = (s[p], t[q]);
 		if sp != tq && at(s, p + 1) == at(t, q + 1) {
 			// A mistyped letter: a neighbouring key costs less.
@@ -644,7 +688,9 @@ pub fn spdist(s: &[u8], t: &[u8], thresh: i32, dvorak: bool) -> i32 {
 				.position(|&c| c == sp)
 				.filter(|&i| !matches!(keymap[i], b'\n' | b'\t'))
 			else {
-				return spdist(&s[p + 1..], &t[q + 1..], thresh - 1, dvorak) + 1;
+				return Some(std::ops::ControlFlow::Break(
+					spdist(&s[p + 1..], &t[q + 1..], thresh - 1, dvorak) + 1,
+				));
 			};
 			let near = |off: isize| -> bool {
 				let i = t0 as isize + off;
@@ -659,14 +705,19 @@ pub fn spdist(s: &[u8], t: &[u8], thresh: i32, dvorak: bool) -> i32 {
 				|| near(14)
 				|| near(15)
 			{
-				return spdist(&s[p + 1..], &t[q + 1..], thresh - 1, dvorak) + 2;
+				return Some(std::ops::ControlFlow::Break(
+					spdist(&s[p + 1..], &t[q + 1..], thresh - 1, dvorak) + 2,
+				));
 			}
-			return 200;
+			return Some(std::ops::ControlFlow::Break(200));
 		} else if sp != tq {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		p += 1;
 		q += 1;
+		None
+	}) {
+		return value;
 	}
 	200
 }

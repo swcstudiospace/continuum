@@ -386,14 +386,14 @@ pub fn get(ex: &mut Expander<'_, '_>, zp: Zp) -> Option<PValue> {
 		},
 		Zp::Registers => {
 			let mut out = Vec::with_capacity(36);
-			for (i, r) in zle.vibuf.iter().enumerate() {
+			zle.vibuf.iter().enumerate().for_each(|(i, r)| {
 				let name = if i < 26 {
 					b'a' + i as u8
 				} else {
 					b'0' + (i - 26) as u8
 				};
 				out.push((BString::from(vec![name]), r.as_ref().map_or_default(|c| from_line(&c.buf))));
-			}
+			});
 			Some(PValue::Hash(out))
 		},
 		Zp::UndoChangeNo => Some(num(super::undo::current_change(ed))),
@@ -571,9 +571,10 @@ pub fn set(ex: &mut Expander<'_, '_>, zp: Zp, value: PValue) -> X<()> {
 						.collect()
 				},
 			};
-			for (k, v) in pairs {
+			IntoIterator::into_iter(pairs).try_for_each(|(k, v)| -> X<()> {
 				set_register(zle, &k, &v)?;
-			}
+				Ok(())
+			})?;
 		},
 		Zp::UndoLimitNo => ed.undo.limitno = parse_int(&as_scalar(&value)),
 		Zp::YankStart => ed.yank.0 = clamp(parse_int(&as_scalar(&value)), usize::MAX),

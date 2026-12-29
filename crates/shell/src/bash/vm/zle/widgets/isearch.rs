@@ -209,9 +209,9 @@ fn doisearch(zw: &mut Zw<'_, '_>, dir: i64, pattern: bool) -> WResult {
 	let mut savekeys = None;
 	if let Some(a) = zw.args.first() {
 		savekeys = Some(zw.ed.unget.len());
-		for &b in bindkey::getkeys(a).iter().rev() {
+		bindkey::getkeys(a).iter().rev().for_each(|&b| {
 			zw.ed.unget.push_front(b);
-		}
+		});
 	}
 	let okeymap = zw.ed.keymap.clone();
 	let _ = exec::selectkeymap(&zw.zle.keymaps, zw.ed, b"main", true);
@@ -269,11 +269,14 @@ fn isearch_newpos(list: &[(usize, usize)], curpos: i64, dir: i64) -> Option<(usi
 /// form of `chars`.
 fn char_index(chars: &[char], off: usize) -> usize {
 	let mut bytes = 0;
-	for (i, &c) in chars.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = chars.iter().enumerate().try_for_each(|(i, &c)| {
 		if bytes >= off {
-			return i;
+			return std::ops::ControlFlow::Break(i);
 		}
 		bytes += metafy(&from_line(&[c])).len();
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	chars.len()
 }
@@ -335,7 +338,10 @@ fn top(zw: &mut Zw<'_, '_>, mut s: Box<Isearch>) -> WResult {
 		let nodups = zw.isset(ZshOpt::Histfindnodups);
 		let flags = hist::skip_flags(zw.ed);
 		let mut he = h.index_of(s.hl);
-		while (!s.pattern || s.patprog.is_some()) && !s.nosearch {
+		omp_continuum::unfold(|| {
+			if !((!s.pattern || s.patprog.is_some()) && !s.nosearch) {
+				return Some(());
+			}
 			if let Some(prog) = s.patprog.clone() {
 				if s.revert_patpos {
 					s.revert_patpos = false;
@@ -419,7 +425,7 @@ fn top(zw: &mut Zw<'_, '_>, mut s: Box<Isearch>) -> WResult {
 			}
 			if let Some(tt) = t {
 				s.pos = tt;
-				break;
+				return Some(());
 			}
 			// Not in this line: on through the history.
 			let next = if zw.ed.flags & readflags::HISTORY == 0 {
@@ -444,7 +450,7 @@ fn top(zw: &mut Zw<'_, '_>, mut s: Box<Isearch>) -> WResult {
 				s.skip_line = false;
 				s.bad = if s.nomatch == 2 { INVALID } else { FAILING };
 				s.status_full = true;
-				break;
+				return Some(());
 			};
 			he = Some(i);
 			s.hl = h.num_at(i);
@@ -457,7 +463,8 @@ fn top(zw: &mut Zw<'_, '_>, mut s: Box<Isearch>) -> WResult {
 			} else {
 				s.zt == s.last_line
 			};
-		}
+			None
+		});
 		s.dup_ok = false;
 		if (t.is_some() || (s.nosearch && s.nomatch == 0))
 			&& let Some(i) = h.index_of(s.hl)
@@ -534,9 +541,9 @@ fn bottom(zw: &mut Zw<'_, '_>, mut s: Box<Isearch>) -> WResult {
 /// zsh `ungetkeycmd`: the keys of the last command are read again.
 fn ungetkeycmd(zw: &mut Zw<'_, '_>) {
 	let keys = zw.ed.keybuf.clone();
-	for &b in keys.iter().rev() {
+	keys.iter().rev().for_each(|&b| {
 		zw.ed.unget.push_front(b);
-	}
+	});
 }
 
 /// A key command read during the search.
@@ -594,13 +601,14 @@ fn on_key(zw: &mut Zw<'_, '_>, mut s: Box<Isearch>, got: Got) -> WResult {
 				matches!(cmd.as_slice(), b"vi-backward-delete-char" | b"backward-delete-char");
 			let old_sbptr = s.sbuf.len();
 			if s.top_spot > 0 {
-				loop {
+				omp_continuum::unfold(|| {
 					s.top_spot -= 1;
 					zw.ed.cs = s.get_spot(s.top_spot);
 					if only_one || s.top_spot == 0 || old_sbptr != s.sbuf.len() {
-						break;
+						return Some(());
 					}
-				}
+					None
+				});
 				s.patprog = None;
 				s.nosearch = true;
 				s.skip_pos = false;
@@ -793,9 +801,13 @@ fn finish_tail(zw: &mut Zw<'_, '_>, s: &Isearch) -> WResult {
 	let _ = exec::selectkeymap(&zw.zle.keymaps, zw.ed, &s.okeymap, true);
 	zw.ed.ls.isearch_active = false;
 	if let Some(n) = s.savekeys {
-		while zw.ed.unget.len() > n {
+		omp_continuum::unfold(|| {
+			if zw.ed.unget.len() <= n {
+				return Some(());
+			}
 			zw.ed.unget.pop_front();
-		}
+			None
+		});
 	}
 	zw.ed.localkeymap = None;
 	WResult::Done(if s.aborted { 3 } else { i32::from(s.nomatch) })

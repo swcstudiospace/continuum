@@ -76,12 +76,12 @@ impl ZHash {
 		let hsize = initial.max(1) << (2 * u32::from(grown));
 		let mut buckets = vec![Vec::new(); hsize];
 		let mut count = 0;
-		for (k, v) in items {
+		IntoIterator::into_iter(items).for_each(|(k, v)| {
 			if let Some(chain) = buckets.get_mut(bucket(&k, hsize)) {
 				chain.push((k, v));
 				count += 1;
 			}
-		}
+		});
 		Self { buckets, count, grown }
 	}
 
@@ -98,9 +98,9 @@ impl ZHash {
 
 	/// zsh `emptyhashtable`: every entry removed, the bucket count kept.
 	pub fn clear(&mut self) {
-		for chain in &mut self.buckets {
+		IntoIterator::into_iter(&mut self.buckets).for_each(|chain| {
 			chain.clear();
-		}
+		});
 		self.count = 0;
 	}
 
@@ -138,14 +138,14 @@ impl ZHash {
 	fn expand(&mut self) {
 		let hsize = self.buckets.len() * 4;
 		let old = std::mem::replace(&mut self.buckets, vec![Vec::new(); hsize]);
-		for chain in old {
-			for (k, v) in chain {
+		IntoIterator::into_iter(old).for_each(|chain| {
+			IntoIterator::into_iter(chain).for_each(|(k, v)| {
 				let b = bucket(&k, hsize);
 				if let Some(chain) = self.buckets.get_mut(b) {
 					chain.insert(0, (k, v));
 				}
-			}
-		}
+			});
+		});
 		self.grown = self.grown.saturating_add(1);
 	}
 
@@ -173,9 +173,9 @@ impl ZHash {
 	/// count recorded: what the store keeps.
 	pub fn into_stored(self, attrs: Attrs) -> (Vec<(BString, BString)>, Attrs) {
 		let mut out = Vec::with_capacity(self.count);
-		for chain in self.buckets {
+		IntoIterator::into_iter(self.buckets).for_each(|chain| {
 			out.extend(chain);
-		}
+		});
 		(out, attrs.with_base(self.grown))
 	}
 }

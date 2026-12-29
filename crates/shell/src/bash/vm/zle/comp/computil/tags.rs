@@ -225,103 +225,139 @@ pub fn comptry(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 		let mut list: Vec<BString> = Vec::new();
 		let mut num = 0usize;
 		let braceccl = ctx.zsh_option(ZshOpt::Braceccl)?;
-		for arg in &args[1..] {
-			let s = arg.as_slice();
-			let mut i = 0;
-			while i < s.len() {
-				while i < s.len() && matches!(s[i], b' ' | b'\t') {
-					i += 1;
-				}
-				// The word with backslashes removed, and where its first
-				// unquoted `:` is.
-				let mut word: Vec<u8> = Vec::new();
-				let mut colon: Option<usize> = None;
-				while i < s.len() && !matches!(s[i], b' ' | b'\t' | b'\n') {
-					if colon.is_none() && s[i] == b':' {
-						colon = Some(word.len());
-					}
-					if s[i] == b'\\' && i + 1 < s.len() {
-						i += 1;
-					}
-					word.push(s[i]);
-					i += 1;
-				}
-				if i < s.len() {
-					i += 1;
-				}
-				if word.is_empty() {
-					continue;
-				}
-				let name = &word[..colon.unwrap_or(word.len())];
-				let rest = colon.map(|c| &word[c + 1..]);
-				let mut qq = metafy(name);
-				let mut j = 0;
-				while j < qq.len() {
-					match qq[j] {
-						b'\\' if j + 1 < qq.len() => j += 1,
-						b'{' => qq[j] = INBRACE,
-						b'}' => qq[j] = OUTBRACE,
-						b',' => qq[j] = COMMA,
-						_ => {},
-					}
-					j += 1;
-				}
-				tokenize(&mut qq);
-				let Some(popts) = px(ctx, &mut failed, zpattern::opts)? else {
-					return fin(1, failed);
-				};
-				if haswilds(&mut qq, &popts) || brace::hasbraces(&mut qq, braceccl) {
-					let mut blist = vec![qq];
-					let mut b = 0;
-					while b < blist.len() {
-						while brace::hasbraces(&mut blist[b], braceccl) {
-							let w = std::mem::take(&mut blist[b]);
-							let exp = brace::xpandbraces(&w, braceccl);
-							blist.splice(b..=b, exp).for_each(drop);
+		let early =
+			omp_continuum::try_each(&args[1..], |arg| -> Result<std::ops::ControlFlow<_>, Need> {
+				let s = arg.as_slice();
+				let mut i = 0;
+				let flow = omp_continuum::try_unfold(
+					|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_>>, Need> {
+						if i >= s.len() {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 						}
-						b += 1;
-					}
-					for pat in blist {
-						let Some(prog) =
-							px(ctx, &mut failed, |ex| zpattern::try_compile(ex, &pat, PatFlags::NONE))?
-								.flatten()
-						else {
-							continue;
+						omp_continuum::unfold(|| {
+							if !(i < s.len() && matches!(s[i], b' ' | b'\t')) {
+								return Some(());
+							}
+							i += 1;
+							None
+						});
+						// The word with backslashes removed, and where its first
+						// unquoted `:` is.
+						let mut word: Vec<u8> = Vec::new();
+						let mut colon: Option<usize> = None;
+						omp_continuum::unfold(|| {
+							if i >= s.len() || matches!(s[i], b' ' | b'\t' | b'\n') {
+								return Some(());
+							}
+							if colon.is_none() && s[i] == b':' {
+								colon = Some(word.len());
+							}
+							if s[i] == b'\\' && i + 1 < s.len() {
+								i += 1;
+							}
+							word.push(s[i]);
+							i += 1;
+							None
+						});
+						if i < s.len() {
+							i += 1;
+						}
+						if word.is_empty() {
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						let name = &word[..colon.unwrap_or(word.len())];
+						let rest = colon.map(|c| &word[c + 1..]);
+						let mut qq = metafy(name);
+						let mut j = 0;
+						omp_continuum::unfold(|| {
+							if j >= qq.len() {
+								return Some(());
+							}
+							match qq[j] {
+								b'\\' if j + 1 < qq.len() => j += 1,
+								b'{' => qq[j] = INBRACE,
+								b'}' => qq[j] = OUTBRACE,
+								b',' => qq[j] = COMMA,
+								_ => {},
+							}
+							j += 1;
+							None
+						});
+						tokenize(&mut qq);
+						let Some(popts) = px(ctx, &mut failed, zpattern::opts)? else {
+							return fin(1, failed)
+								.map(|o| std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(o)));
 						};
-						for a in &all {
-							if list.iter().any(|l| upto_colon(l) == a.as_slice()) {
-								continue;
-							}
-							let hit = px(ctx, &mut failed, |ex| zpattern::matches(ex, &prog, a))?
-								.unwrap_or(false);
-							if hit {
-								let mut n = a.clone();
-								if let Some(r) = rest {
-									n.push(b':');
-									n.extend_from_slice(r);
+						if haswilds(&mut qq, &popts) || brace::hasbraces(&mut qq, braceccl) {
+							let mut blist = vec![qq];
+							let mut b = 0;
+							omp_continuum::unfold(|| {
+								if b >= blist.len() {
+									return Some(());
 								}
-								list.push(n);
-								num += 1;
-							}
+								omp_continuum::unfold(|| {
+									if !(brace::hasbraces(&mut blist[b], braceccl)) {
+										return Some(());
+									}
+									let w = std::mem::take(&mut blist[b]);
+									let exp = brace::xpandbraces(&w, braceccl);
+									blist.splice(b..=b, exp).for_each(drop);
+									None
+								});
+								b += 1;
+								None
+							});
+							blist.into_iter().try_for_each(|pat| -> Result<(), Need> {
+								let Some(prog) = px(ctx, &mut failed, |ex| {
+									zpattern::try_compile(ex, &pat, PatFlags::NONE)
+								})?
+								.flatten() else {
+									return Ok(());
+								};
+								all.iter().try_for_each(|a| -> Result<(), Need> {
+									if list.iter().any(|l| upto_colon(l) == a.as_slice()) {
+										return Ok(());
+									}
+									let hit = px(ctx, &mut failed, |ex| zpattern::matches(ex, &prog, a))?
+										.unwrap_or(false);
+									if hit {
+										let mut n = a.clone();
+										if let Some(r) = rest {
+											n.push(b':');
+											n.extend_from_slice(r);
+										}
+										list.push(n);
+										num += 1;
+									}
+									Ok(())
+								})
+							})?;
+						} else if arrcontains(&all, name, false)
+							&& !t.levels[&ll]
+								.sets
+								.iter()
+								.any(|set| arrcontains(&set.tags, name, false))
+						{
+							list.push(word.clone().into());
+							num += 1;
 						}
-					}
-				} else if arrcontains(&all, name, false)
-					&& !t.levels[&ll]
-						.sets
-						.iter()
-						.any(|set| arrcontains(&set.tags, name, false))
-				{
-					list.push(word.clone().into());
-					num += 1;
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)?;
+				if flow.is_break() {
+					return Ok(flow);
 				}
-			}
-			if num > 0 {
-				t.levels
-					.get_mut(&ll)
-					.expect("checked above")
-					.sets
-					.push(Ctset { tags: list.clone(), ..Ctset::default() });
-			}
+				if num > 0 {
+					t.levels
+						.get_mut(&ll)
+						.expect("checked above")
+						.sets
+						.push(Ctset { tags: list.clone(), ..Ctset::default() });
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
+		if let std::ops::ControlFlow::Break(outcome) = early {
+			return Ok(outcome);
 		}
 	} else {
 		let (sep, rest) = if first == "-s" {

@@ -47,10 +47,14 @@ pub fn charlen(s: &[u8], i: usize, mb: bool) -> usize {
 pub fn strlen_chars(s: &[u8], mb: bool) -> usize {
 	let mut n = 0;
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		i += charlen(s, i, mb);
 		n += 1;
-	}
+		None
+	});
 	n
 }
 
@@ -106,12 +110,9 @@ const fn iuser(c: u8) -> bool {
 }
 
 /// zsh `itype_end(s, IUSER, 0)` from `from`.
-pub const fn user_end(s: &[u8], from: usize) -> usize {
-	let mut i = from;
-	while i < s.len() && iuser(s[i]) {
-		i += 1;
-	}
-	i
+pub fn user_end(s: &[u8], from: usize) -> usize {
+	s.get(from..)
+		.map_or(from, |rest| from + rest.iter().position(|&c| !iuser(c)).unwrap_or(rest.len()))
 }
 
 /// zsh `ispecial`.
@@ -155,7 +156,10 @@ impl Seps {
 	pub fn new(ifs: &[u8], mb: bool) -> Self {
 		let mut me = Self { sep: [0; 4], wsep: [0; 4], wide: Vec::new(), mb };
 		let mut i = 0;
-		while i < ifs.len() {
+		omp_continuum::unfold(|| {
+			if i >= ifs.len() {
+				return Some(());
+			}
 			let c = char_at(ifs, i);
 			let n = charlen(ifs, i, false);
 			if c.is_ascii() {
@@ -169,23 +173,28 @@ impl Seps {
 				set_bit(&mut me.sep, c);
 			}
 			i += n;
-		}
+			None
+		});
 		// zsh `set_widearray`: no wide separators unless every character
 		// converts.
 		if mb {
 			let mut i = 0;
-			while i < ifs.len() {
+			omp_continuum::unfold(|| {
+				if i >= ifs.len() {
+					return Some(());
+				}
 				let (n, wc) = mb_metacharlenconv(ifs, i, true);
 				match wc {
 					Some(w) if w > 0x7f => me.wide.push(w),
 					Some(_) => {},
 					None => {
 						me.wide.clear();
-						break;
+						return Some(());
 					},
 				}
 				i += n.max(1);
-			}
+				None
+			});
 		}
 		me
 	}
@@ -233,10 +242,14 @@ const fn set_bit(set: &mut [u64; 4], c: u8) {
 /// (Whitespace separators are ASCII, so bytes suffice.)
 pub fn skipwsep(seps: &Seps, s: &[u8], i: &mut usize) -> usize {
 	let mut n = 0;
-	while *i < s.len() && seps.wsep_at(s, *i) {
+	omp_continuum::unfold(|| {
+		if !(*i < s.len() && seps.wsep_at(s, *i)) {
+			return Some(());
+		}
 		*i += charlen(s, *i, false);
 		n += 1;
-	}
+		None
+	});
 	n
 }
 
@@ -248,9 +261,13 @@ fn findsep(seps: &Seps, s: &[u8], i: &mut usize, sep: Option<&[u8]>) -> i32 {
 		None => {
 			let start = *i;
 			let mut t = *i;
-			while t < s.len() && !seps.sep_at(s, t) {
+			omp_continuum::unfold(|| {
+				if t >= s.len() || seps.sep_at(s, t) {
+					return Some(());
+				}
 				t += seps.charlen(s, t);
-			}
+				None
+			});
 			*i = t;
 			i32::from(t > start)
 		},
@@ -264,12 +281,18 @@ fn findsep(seps: &Seps, s: &[u8], i: &mut usize, sep: Option<&[u8]>) -> i32 {
 		},
 		Some(sep) => {
 			let mut n = 0;
-			while *i < s.len() {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if *i >= s.len() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				if tail(s, *i).starts_with(sep) {
-					return i32::from(n > 0);
+					return Some(std::ops::ControlFlow::Break(i32::from(n > 0)));
 				}
 				*i += seps.charlen(s, *i);
 				n += 1;
+				None
+			}) {
+				return value;
 			}
 			-1
 		},
@@ -284,16 +307,24 @@ pub fn findword(seps: &Seps, s: &[u8], i: &mut usize, sep: Option<&[u8]>) -> Opt
 	}
 	if let Some(sep) = sep {
 		let mut r = *i;
-		while findsep(seps, s, i, Some(sep)) == 0 {
+		omp_continuum::unfold(|| {
+			if findsep(seps, s, i, Some(sep)) != 0 {
+				return Some(());
+			}
 			*i += sep.len();
 			r = *i;
-		}
+			None
+		});
 		return Some(r);
 	}
 	let mut t = *i;
-	while t < s.len() && seps.sep_at(s, t) {
+	omp_continuum::unfold(|| {
+		if !(t < s.len() && seps.sep_at(s, t)) {
+			return Some(());
+		}
 		t += seps.charlen(s, t);
-	}
+		None
+	});
 	*i = t;
 	findsep(seps, s, i, None);
 	Some(t)
@@ -305,16 +336,17 @@ pub fn wordcount(seps: &Seps, s: &[u8], sep: Option<&[u8]>, mul: i32) -> usize {
 		let mut r = 1;
 		let sl = sep.len();
 		let mut i = 0;
-		loop {
+		omp_continuum::unfold(|| {
 			let c = findsep(seps, s, &mut i, Some(sep));
 			if c < 0 {
-				break;
+				return Some(());
 			}
 			if (c != 0 || mul != 0) && (sl != 0 || i + sl < s.len()) {
 				r += 1;
 			}
 			i += sl;
-		}
+			None
+		});
 		return r;
 	}
 	let mut r = 0;
@@ -326,7 +358,10 @@ pub fn wordcount(seps: &Seps, s: &[u8], sep: Option<&[u8]>, mul: i32) -> usize {
 	if (i < s.len() && seps.sep_at(s, i)) || (mul < 0 && t != i) {
 		r += 1;
 	}
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		if seps.sep_at(s, i) {
 			i += seps.charlen(s, i);
 			if mul <= 0 {
@@ -339,7 +374,8 @@ pub fn wordcount(seps: &Seps, s: &[u8], sep: Option<&[u8]>, mul: i32) -> usize {
 			skipwsep(seps, s, &mut i);
 		}
 		r += 1;
-	}
+		None
+	});
 	if mul < 0 && t != i {
 		r += 1;
 	}
@@ -361,7 +397,10 @@ pub fn spacesplit(seps: &Seps, s: &[u8], allownull: bool) -> Vec<Vec<u8>> {
 	} else if !allownull && t != i {
 		out.push(Vec::new());
 	}
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		if seps.sep_at(s, i) {
 			i += seps.charlen(s, i);
 			skipwsep(seps, s, &mut i);
@@ -375,7 +414,8 @@ pub fn spacesplit(seps: &Seps, s: &[u8], allownull: bool) -> Vec<Vec<u8>> {
 		}
 		t = i;
 		skipwsep(seps, s, &mut i);
-	}
+		None
+	});
 	if !allownull && t != i {
 		out.push(Vec::new());
 	}
@@ -392,13 +432,13 @@ pub fn sepsplit(seps: &Seps, s: &[u8], sep: Option<&[u8]>, allownull: bool) -> V
 	let n = wordcount(seps, s, Some(sep), 1);
 	let mut out = Vec::with_capacity(n);
 	let mut t = 0;
-	for _ in 0..n {
+	(0..n).for_each(|_| {
 		let start = t.min(s.len());
 		t = start;
 		findsep(seps, s, &mut t, Some(sep));
 		out.push(span(s, start, t.min(s.len())).to_vec());
 		t += sep.len();
-	}
+	});
 	out
 }
 
@@ -421,31 +461,35 @@ pub fn sepjoin(items: &[Vec<u8>], sep: Option<&[u8]>, ifs: Option<&[u8]>, mb: bo
 		},
 	};
 	let mut out = Vec::with_capacity(items.iter().map(|s| s.len() + sep.len()).sum());
-	for (n, it) in items.iter().enumerate() {
+	items.iter().enumerate().for_each(|(n, it)| {
 		if n > 0 {
 			out.extend_from_slice(sep);
 		}
 		out.extend_from_slice(it);
-	}
+	});
 	out
 }
 
 /// zsh `skipparens`: from `*i` (at `inpar`), move past the matching
 /// `outpar`; `false` when unbalanced.
-pub const fn skipparens(inpar: u8, outpar: u8, s: &[u8], i: &mut usize) -> bool {
+pub fn skipparens(inpar: u8, outpar: u8, s: &[u8], i: &mut usize) -> bool {
 	if *i >= s.len() || s[*i] != inpar {
 		return true;
 	}
 	let mut level = 1;
 	*i += 1;
-	while *i < s.len() && level > 0 {
+	omp_continuum::unfold(|| {
+		if !(*i < s.len() && level > 0) {
+			return Some(());
+		}
 		if s[*i] == inpar {
 			level += 1;
 		} else if s[*i] == outpar {
 			level -= 1;
 		}
 		*i += 1;
-	}
+		None
+	});
 	level == 0
 }
 
@@ -468,13 +512,16 @@ pub fn casemodify(s: &[u8], how: CaseMod, mb: bool) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut nextupper = true;
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		// A token (a tokenized word's `(`, `*`, …) stays a token.
 		if s[i] != META && is_tok(s[i]) {
 			out.push(s[i]);
 			i += 1;
 			nextupper = true;
-			continue;
+			return None;
 		}
 		let mut c = char_at(s, i);
 		i += charlen(s, i, false);
@@ -493,7 +540,8 @@ pub fn casemodify(s: &[u8], how: CaseMod, mb: bool) -> Vec<u8> {
 			},
 		}
 		push_char(&mut out, c);
-	}
+		None
+	});
 	out
 }
 
@@ -517,13 +565,16 @@ fn casemodify_mb(s: &[u8], how: CaseMod) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut nextupper = true;
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		let (len, wc) = mb_char_at(s, i, true);
 		let Some(c) = wc else {
 			out.extend_from_slice(span(s, i, i + len));
 			i += len;
 			nextupper = true;
-			continue;
+			return None;
 		};
 		let m = match how {
 			CaseMod::Lower => single_case(c, false),
@@ -547,12 +598,13 @@ fn casemodify_mb(s: &[u8], how: CaseMod) -> Vec<u8> {
 			out.extend_from_slice(span(s, i, i + len));
 		} else {
 			let mut buf = [0; 4];
-			for &b in m.encode_utf8(&mut buf).as_bytes() {
+			IntoIterator::into_iter(m.encode_utf8(&mut buf).as_bytes()).for_each(|&b| {
 				push_char(&mut out, b);
-			}
+			});
 		}
 		i += len;
-	}
+		None
+	});
 	out
 }
 
@@ -624,7 +676,10 @@ fn printable_at(s: &[u8], u: usize, mb: bool) -> (usize, bool) {
 #[allow(clippy::many_single_char_names, reason = "a direct port of zsh's addunprintable")]
 fn addunprintable(out: &mut Vec<u8>, s: &[u8], a: usize, b: usize) {
 	let mut u = a;
-	while u < b {
+	omp_continuum::unfold(|| {
+		if u >= b {
+			return Some(());
+		}
 		let c = if at(s, u) == META && u + 1 < b {
 			u += 1;
 			at(s, u) ^ 32
@@ -653,7 +708,8 @@ fn addunprintable(out: &mut Vec<u8>, s: &[u8], a: usize, b: usize) {
 			},
 		}
 		u += 1;
-	}
+		None
+	});
 }
 
 /// Whether the C locale prints `c` (zsh `WC_ISPRINT` in a single-byte
@@ -687,7 +743,10 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 		if u < s.len() && is_null(s[u]) {
 			u += 1;
 		}
-		while u < s.len() {
+		omp_continuum::unfold(|| {
+			if u >= s.len() {
+				return Some(());
+			}
 			let (n, printable) = printable_at(s, u, o.mb);
 			let c = char_at(s, u);
 			if printable {
@@ -699,41 +758,53 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 				addunprintable(&mut v, s, u, u + n);
 			}
 			u += n;
-		}
+			None
+		});
 		return v;
 	}
 	if how == Qt::BackslashPattern {
-		while u < s.len() {
+		omp_continuum::unfold(|| {
+			if u >= s.len() {
+				return Some(());
+			}
 			if ipattern(s[u]) {
 				v.push(b'\\');
 			}
 			v.push(s[u]);
 			u += 1;
-		}
+			None
+		});
 		return v;
 	}
 	if shownull && s.is_empty() {
 		v.extend_from_slice(b"''");
 	}
-	while u < s.len() {
+	omp_continuum::unfold(|| {
+		if u >= s.len() {
+			return Some(());
+		}
 		let c = s[u];
 		let mut dobackslash = false;
 		if c == TICK || c == QTICK {
 			v.push(c);
 			u += 1;
-			while u < s.len() && s[u] != c {
+			omp_continuum::unfold(|| {
+				if !(u < s.len() && s[u] != c) {
+					return Some(());
+				}
 				v.push(s[u]);
 				u += 1;
-			}
+				None
+			});
 			v.push(c);
 			if u < s.len() {
 				u += 1;
 			}
-			continue;
+			return None;
 		} else if (c == QSTRING || c == b'$') && s.get(u + 1) == Some(&b'\'') && how == Qt::Double {
 			v.push(c);
 			u += 1;
-			continue;
+			return None;
 		} else if (c == STRING || c == QSTRING)
 			&& matches!(s.get(u + 1), Some(&(INPAR | INBRACK | INBRACE)))
 		{
@@ -747,7 +818,10 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 			v.push(s[u]);
 			v.push(s[u + 1]);
 			u += 2;
-			while u < s.len() && (s[u] != close || level > 0) {
+			omp_continuum::unfold(|| {
+				if !(u < s.len() && (s[u] != close || level > 0)) {
+					return Some(());
+				}
 				if s[u] == beg {
 					level += 1;
 				} else if s[u] == close {
@@ -755,12 +829,13 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 				}
 				v.push(s[u]);
 				u += 1;
-			}
+				None
+			});
 			if u < s.len() {
 				v.push(s[u]);
 				u += 1;
 			}
-			continue;
+			return None;
 		} else if (ispecial(c)
 			|| (comma && c == b',')
 			|| (o.bang_special && o.bang != 0 && c == o.bang))
@@ -798,7 +873,7 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 					v.push(c);
 					u += 1;
 				}
-				continue;
+				return None;
 			} else if c == b'\n' || (how == Qt::Single && c == b'\'') {
 				if c == b'\n' {
 					v.extend_from_slice(b"$'\\n'");
@@ -808,7 +883,7 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 					v.extend_from_slice(b"'\\''");
 				}
 				u += 1;
-				continue;
+				return None;
 			}
 			dobackslash = true;
 		}
@@ -820,24 +895,28 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 				let mut inmath = 1;
 				v.push(c);
 				u += 1;
-				while u < s.len() {
+				omp_continuum::unfold(|| {
+					if u >= s.len() {
+						return Some(());
+					}
 					let uc = s[u];
 					v.push(uc);
 					u += 1;
 					if uc == OUTPARMATH {
 						inmath -= 1;
 						if inmath == 0 {
-							break;
+							return Some(());
 						}
 					} else if uc == INPARMATH {
 						inmath += 1;
 					}
-				}
+					None
+				});
 			} else {
 				v.push(c);
 				u += 1;
 			}
-			continue;
+			return None;
 		}
 		let (n, printable) = printable_at(s, u, o.mb);
 		if printable {
@@ -851,7 +930,8 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 			v.push(b'\'');
 		}
 		u += n;
-	}
+		None
+	});
 	if quotesub == 2 {
 		v.push(b'\'');
 	}
@@ -892,7 +972,10 @@ fn nicechar(c: u8, out: &mut Vec<u8>) {
 pub fn nicedupstring(s: &[u8], mb: bool) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		if mb
 			&& !is_tok(s[i])
 			&& let (n, Some(ch)) = mb_char_at(s, i, true)
@@ -908,7 +991,7 @@ pub fn nicedupstring(s: &[u8], mb: bool) -> Vec<u8> {
 				nicechar(u8::try_from(code).unwrap_or(b'?'), &mut out);
 			}
 			i += n;
-			continue;
+			return None;
 		}
 		let c = if is_tok(s[i]) && s[i] <= crate::bash::syntax::zsh::tok::COMMA {
 			tok_char(s[i]).unwrap_or(s[i])
@@ -917,7 +1000,8 @@ pub fn nicedupstring(s: &[u8], mb: bool) -> Vec<u8> {
 		};
 		nicechar(c, &mut out);
 		i += charlen(s, i, false);
-	}
+		None
+	});
 	out
 }
 
@@ -991,7 +1075,11 @@ pub fn getkeystring(s: &[u8], how: u32) -> KeyString {
 	// Bytes of the current character, before the meta/control and
 	// metafication steps.
 	let mut cur: Vec<u8> = Vec::with_capacity(8);
-	while i < s.len() {
+	// `Some`: an escape or quote ended the string early.
+	let early = omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(None);
+		}
 		cur.clear();
 		let c = s[i];
 		if c == b'\\' && i + 1 < s.len() {
@@ -1021,7 +1109,7 @@ pub fn getkeystring(s: &[u8], how: u32) -> KeyString {
 						i -= 1;
 					}
 					i += 1;
-					continue;
+					return None;
 				},
 				b'C' => {
 					if how & getkey::EMACS != 0 {
@@ -1034,42 +1122,43 @@ pub fn getkeystring(s: &[u8], how: u32) -> KeyString {
 						i -= 1;
 					}
 					i += 1;
-					continue;
+					return None;
 				},
 				META => {
 					cur.push(b'\\');
 					i -= 1;
 				},
 				b'c' if how & getkey::BACKSLASH_C != 0 => {
-					return KeyString { text: out, consumed: i + 1, cut: true, range_err };
+					return Some(Some((i + 1, true)));
 				},
 				b'u' | b'U' => {
 					let mut wval: u32 = 0;
 					let digits = if e == b'u' { 4 } else { 8 };
-					for _ in 0..digits {
+					let _ = (0..digits).try_for_each(|_| {
 						match s.get(i + 1) {
 							Some(&d) if d.is_ascii_hexdigit() => {
 								wval = wval * 16 + (d as char).to_digit(16).unwrap_or(0);
 								i += 1;
 							},
-							_ => break,
+							_ => return std::ops::ControlFlow::Break(()),
 						}
-					}
+						std::ops::ControlFlow::Continue(())
+					});
 					if how & getkey::NARROW != 0 && wval > 0x7f {
 						range_err = true;
 					} else if let Some(ch) = char::from_u32(wval) {
 						let mut buf = [0; 4];
 						cur.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
 					}
-					for &b in &cur {
+					IntoIterator::into_iter(&cur).for_each(|&b| {
 						if dq {
 							push_char(&mut out, b);
 						} else {
 							out.push(b);
 						}
-					}
+					});
 					i += 1;
-					continue;
+					return None;
 				},
 				b'\'' | b'\\' if dq => cur.push(e),
 				_ => {
@@ -1083,7 +1172,7 @@ pub fn getkeystring(s: &[u8], how: u32) -> KeyString {
 								i -= 1;
 								flush(&mut out, &cur, dq, &mut meta, &mut control);
 								i += 1;
-								continue;
+								return None;
 							}
 						}
 						let (base, start) = if s.get(j) == Some(&b'x') {
@@ -1094,13 +1183,17 @@ pub fn getkeystring(s: &[u8], how: u32) -> KeyString {
 						let lim = (j + 3).min(s.len());
 						let mut k = start;
 						let mut v: u32 = 0;
-						while k < lim {
+						omp_continuum::unfold(|| {
+							if k >= lim {
+								return Some(());
+							}
 							match (s[k] as char).to_digit(base) {
 								Some(d) => v = v * base + d,
-								None => break,
+								None => return Some(()),
 							}
 							k += 1;
-						}
+							None
+						});
 						#[expect(clippy::cast_possible_truncation, reason = "zsh stores the low byte")]
 						let byte = v as u8;
 						cur.push(byte);
@@ -1109,7 +1202,7 @@ pub fn getkeystring(s: &[u8], how: u32) -> KeyString {
 						}
 						i = k;
 						flush(&mut out, &cur, dq, &mut meta, &mut control);
-						continue;
+						return None;
 					}
 					if how & getkey::EMACS == 0 && e != b'\\' {
 						cur.push(b'\\');
@@ -1122,11 +1215,11 @@ pub fn getkeystring(s: &[u8], how: u32) -> KeyString {
 			if how & getkey::POSIX_STRINGS != 0 {
 				cut_at_nul(&mut out);
 			}
-			return KeyString { text: out, consumed: i + 1, cut: false, range_err };
+			return Some(Some((i + 1, false)));
 		} else if c == b'^' && !control && how & getkey::CTRL != 0 && i + 1 < s.len() {
 			control = true;
 			i += 1;
-			continue;
+			return None;
 		} else if c == META && i + 1 < s.len() {
 			cur.push(s[i + 1] ^ 32);
 			i += 2;
@@ -1146,7 +1239,7 @@ pub fn getkeystring(s: &[u8], how: u32) -> KeyString {
 					out.push(s[i]);
 				}
 				i += 1;
-				continue;
+				return None;
 			} else {
 				cur.push(c);
 				i += 1;
@@ -1156,29 +1249,37 @@ pub fn getkeystring(s: &[u8], how: u32) -> KeyString {
 			i += 1;
 		}
 		flush(&mut out, &cur, dq, &mut meta, &mut control);
-	}
-	if dq && how & getkey::POSIX_STRINGS != 0 {
-		cut_at_nul(&mut out);
-	}
-	KeyString { text: out, consumed: s.len(), cut: false, range_err }
+		None
+	});
+	let (consumed, cut) = early.unwrap_or_else(|| {
+		if dq && how & getkey::POSIX_STRINGS != 0 {
+			cut_at_nul(&mut out);
+		}
+		(s.len(), false)
+	});
+	KeyString { text: out, consumed, cut, range_err }
 }
 
 /// zsh `getkeystring` under `POSIX_STRINGS`: the metafied `out` ends
 /// before its first NUL character.
 fn cut_at_nul(out: &mut Vec<u8>) {
 	let mut i = 0;
-	while i < out.len() {
+	let _ = omp_continuum::unfold(|| {
+		if i >= out.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if out[i] == META {
 			// A metafied NUL is `Meta` and `0 ^ 32`.
 			if out.get(i + 1) == Some(&b' ') {
 				out.truncate(i);
-				return;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			i += 2;
 		} else {
 			i += 1;
 		}
-	}
+		None
+	});
 }
 
 /// The end of one [`getkeystring`] character: meta/control applied to
@@ -1199,13 +1300,13 @@ fn flush(out: &mut Vec<u8>, cur: &[u8], dq: bool, meta: &mut u8, control: &mut b
 			*meta = 0;
 		}
 	}
-	for b in cur {
+	IntoIterator::into_iter(cur).for_each(|b| {
 		if dq {
 			push_char(out, b);
 		} else {
 			out.push(b);
 		}
-	}
+	});
 }
 
 #[cfg(test)]

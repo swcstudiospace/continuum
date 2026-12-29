@@ -126,7 +126,10 @@ impl Pr {
 	/// zsh `zputs(s, shout)`: metafied `s`, tokens skipped.
 	fn zputs(&mut self, s: &[u8]) {
 		let mut i = 0;
-		while i < s.len() {
+		omp_continuum::unfold(|| {
+			if i >= s.len() {
+				return Some(());
+			}
 			let c = s[i];
 			if c == META && i + 1 < s.len() {
 				i += 1;
@@ -135,7 +138,8 @@ impl Pr {
 				self.out.push(c);
 			}
 			i += 1;
-		}
+			None
+		});
 	}
 
 	/// Queue the output on the editor's terminal.
@@ -155,7 +159,10 @@ pub fn metastrwidth(s: &[u8], cs: Charset) -> i32 {
 	}
 	let mut w = 0i32;
 	let mut i = 0;
-	while i < raw.len() {
+	omp_continuum::unfold(|| {
+		if i >= raw.len() {
+			return Some(());
+		}
 		let (ch, n) = bstr::decode_utf8(&raw[i..]);
 		if let Some(ch) = ch {
 			w += wcwidth(ch).max(0);
@@ -164,7 +171,8 @@ pub fn metastrwidth(s: &[u8], cs: Charset) -> i32 {
 			w += 1;
 			i += 1;
 		}
-	}
+		None
+	});
 	w
 }
 
@@ -221,7 +229,10 @@ pub fn printfmt_in(
 	let (mut l, mut cc) = (0i32, 0i32);
 	let (mut b, mut s, mut u) = (false, false, false);
 	let mut i = 0;
-	while i < p.len() {
+	omp_continuum::unfold(|| {
+		if i >= p.len() {
+			return Some(());
+		}
 		if doesc && p[i] == b'%' {
 			i += 1;
 			let mut arg = 0i64;
@@ -234,7 +245,7 @@ pub fn printfmt_in(
 				i += d;
 			}
 			let Some(&e) = p.get(i) else {
-				break;
+				return Some(());
 			};
 			let mut m = false;
 			match e {
@@ -336,12 +347,16 @@ pub fn printfmt_in(
 						cc = cc.wrapping_add(i32::try_from(arg).unwrap_or(i32::MAX));
 					}
 					i += 1;
-					while i < p.len() && !(p[i] == b'%' && p.get(i + 1) == Some(&b'}')) {
+					omp_continuum::unfold(|| {
+						if !(i < p.len() && !(p[i] == b'%' && p.get(i + 1) == Some(&b'}'))) {
+							return Some(());
+						}
 						if let Some(pr) = pr.as_deref_mut() {
 							pr.out.push(p[i]);
 						}
 						i += 1;
-					}
+						None
+					});
 					if i < p.len() {
 						i += 1;
 					} else {
@@ -368,9 +383,9 @@ pub fn printfmt_in(
 				if pr.caps.tccan(Cap::ClearEol) {
 					pr.tcout(Cap::ClearEol);
 				} else {
-					for _ in 0..(cols - 1 - (cc % cols)).max(0) {
+					(0..(cols - 1 - (cc % cols)).max(0)).for_each(|_| {
 						pr.out.push(b' ');
-					}
+					});
 				}
 			}
 			l += 1 + ((cc - 1) / cols);
@@ -399,7 +414,8 @@ pub fn printfmt_in(
 				pr.out.extend_from_slice(b" \x08");
 			}
 		}
-	}
+		None
+	});
 	if let Some(pr) = pr {
 		if cc % cols == 0 {
 			pr.out.extend_from_slice(b" \x08");
@@ -407,9 +423,9 @@ pub fn printfmt_in(
 		if pr.caps.tccan(Cap::ClearEol) {
 			pr.tcout(Cap::ClearEol);
 		} else {
-			for _ in 0..(cols - 1 - (cc % cols)).max(0) {
+			(0..(cols - 1 - (cc % cols)).max(0)).for_each(|_| {
 				pr.out.push(b' ');
-			}
+			});
 		}
 	}
 	l + (cc / cols)
@@ -434,11 +450,17 @@ pub fn skipnolist(c: &Comp, g: GId, i: usize, showall: bool) -> usize {
 	let mask = (if showall { 0 } else { cmf::NOLIST | cmf::MULT }) | cmf::HIDE;
 	let ms = &c.groups.get(g).matches;
 	let mut i = i;
-	while let Some(m) = ms.get(i)
-		&& (m.flags & mask != 0 || (m.disp.is_some() && m.flags & (cmf::DISPLINE | cmf::HIDE) != 0))
-	{
-		i += 1;
-	}
+	omp_continuum::unfold(|| {
+		if let Some(m) = ms.get(i)
+			&& (m.flags & mask != 0
+				|| (m.disp.is_some() && m.flags & (cmf::DISPLINE | cmf::HIDE) != 0))
+		{
+			i += 1;
+			None
+		} else {
+			Some(())
+		}
+	});
 	i.min(ms.len())
 }
 
@@ -473,7 +495,7 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 	let (prebr, postbr) = (c.core.minfo.prebr.clone(), c.core.minfo.postbr.clone());
 	let w = |s: &[u8]| metastrwidth(s, e.cs);
 
-	for &g in &gs {
+	IntoIterator::into_iter(&gs).for_each(|&g| {
 		let (mut glong, mut gshort, mut ndisp, mut totl) = (1i32, zcols, 0i32, 0i32);
 		let mut hasf = false;
 		c.groups.get_mut(g).flags |= cgf::PACKED | cgf::ROWS;
@@ -494,42 +516,50 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 			hidden = true;
 			let mut nl = false;
 			let mut k = 0;
-			while !nl && k < pp.len() {
+			omp_continuum::unfold(|| {
+				if nl || k >= pp.len() {
+					return Some(());
+				}
 				if w(&pp[k]) >= zcols {
 					nl = true;
 				} else {
 					nl = pp[k].contains(&b'\n');
 					k += 1;
 				}
-			}
+				None
+			});
 			if nl || pp.len() < 2 {
 				// Count the lines.
 				gr.flags |= cgf::LINES;
-				for s in &pp {
+				IntoIterator::into_iter(&pp).for_each(|s| {
 					let mut sp: &[u8] = s;
-					while !sp.is_empty() {
+					omp_continuum::unfold(|| {
+						if sp.is_empty() {
+							return Some(());
+						}
 						if let Some(at) = sp.iter().position(|&ch| ch == b'\n') {
 							nlines += 1 + (w(&sp[..at]) - 1) / zcols;
 							sp = &sp[at + 1..];
 						} else {
 							nlines += (w(sp) - 1) / zcols;
-							break;
+							return Some(());
 						}
-					}
+						None
+					});
 					nlines += 1;
-				}
+				});
 			} else {
-				for s in &pp {
+				IntoIterator::into_iter(&pp).for_each(|s| {
 					let l = w(s);
 					ndisp += 1;
 					glong = glong.max(l);
 					gshort = gshort.min(l);
 					totl += l;
 					nlist += 1;
-				}
+				});
 			}
 		} else if onlyexpl == 0 {
-			for i in 0..c.groups.get(g).matches.len() {
+			(0..c.groups.get(g).matches.len()).for_each(|i| {
 				let m = c.groups.get(g).matches[i].clone();
 				if m.flags & cmf::FILE != 0 {
 					hasf = true;
@@ -542,13 +572,13 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 						postbr.as_ref().map(|s| s.as_slice()),
 					) {
 					c.groups.get_mut(g).matches[i].flags |= cmf::HIDE;
-					continue;
+					return;
 				}
 				c.groups.get_mut(g).matches[i].flags &= !cmf::HIDE;
 				if showall || m.flags & (cmf::NOLIST | cmf::MULT) == 0 {
 					if m.flags & (cmf::NOLIST | cmf::MULT) != 0 && m.str.is_empty() {
 						c.groups.get_mut(g).matches[i].flags |= cmf::HIDE;
-						continue;
+						return;
 					}
 					let gr = c.groups.get_mut(g);
 					if let Some(disp) = &m.disp
@@ -575,9 +605,9 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 				} else {
 					hidden = true;
 				}
-			}
+			});
 		}
-		for ex in &c.groups.get(g).expls {
+		IntoIterator::into_iter(&c.groups.get(g).expls).for_each(|ex| {
 			if (ex.count != 0 || ex.always)
 				&& (onlyexpl == 0 || onlyexpl & (if ex.always { 2 } else { 1 }) != 0)
 			{
@@ -591,7 +621,7 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 						e.cs,
 					);
 			}
-		}
+		});
 		let gr = c.groups.get_mut(g);
 		if e.listtypes && hasf {
 			gr.flags |= cgf::FILES;
@@ -604,9 +634,9 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 		if gr.cols != 0 {
 			max = max.max(gr.cols * gr.width - CM_SPACE);
 		}
-	}
+	});
 	if onlyexpl == 0 {
-		for &g in &gs {
+		IntoIterator::into_iter(&gs).for_each(|&g| {
 			let mut glines = 0;
 			let gr = c.groups.get_mut(g);
 			gr.widths = None;
@@ -620,9 +650,9 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 					} else {
 						gr.cols = 1;
 						gr.width = 1;
-						for s in pp {
+						IntoIterator::into_iter(pp).for_each(|s| {
 							glines += 1 + w(s) / zcols;
-						}
+						});
 					}
 				}
 			} else if gr.cols != 0 {
@@ -633,7 +663,7 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 			} else if gr.flags & cgf::LINES == 0 {
 				gr.cols = 1;
 				gr.width = 0;
-				for m in &gr.matches {
+				IntoIterator::into_iter(&gr.matches).for_each(|m| {
 					if m.flags & cmf::HIDE == 0 {
 						let ml = mlens.get(&m.gnum).copied().unwrap_or(0);
 						if m.disp.is_some() {
@@ -644,14 +674,14 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 							glines += 1 + (ml - 1) / zcols;
 						}
 					}
-				}
+				});
 			}
 			gr.lins = glines;
 			nlines += glines;
-		}
-		for &g in &gs {
+		});
+		IntoIterator::into_iter(&gs).for_each(|&g| {
 			if c.groups.get(g).flags & cgf::PACKED == 0 {
-				continue;
+				return;
 			}
 			let ucols = usize::try_from(zcols).unwrap_or(1);
 			let mut ws = vec![0i32; ucols];
@@ -668,10 +698,14 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 			} else if gr.width != 0 {
 				let mut v = Vec::new();
 				let mut p = skipnolist(c, g, 0, showall);
-				while p < gr.matches.len() {
+				omp_continuum::unfold(|| {
+					if p >= gr.matches.len() {
+						return Some(());
+					}
 					v.push(mlens.get(&gr.matches[p].gnum).copied().unwrap_or(0));
 					p = skipnolist(c, g, p + 1, showall);
-				}
+					None
+				});
 				Some(v)
 			} else {
 				None
@@ -679,7 +713,10 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 			let ylist = gr.ylist.is_some();
 			if let Some(lens) = lens {
 				tcols = zcols / (shortest + CM_SPACE);
-				while tcols > gcols {
+				omp_continuum::unfold(|| {
+					if tcols <= gcols {
+						return Some(());
+					}
 					let ut = usize::try_from(tcols).unwrap_or(0).min(ucols);
 					ws[..ut].fill(0);
 					let mut nth = 0usize;
@@ -688,10 +725,13 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 					let fits;
 					if rows {
 						tlines = 1;
-						while width < zcols
-							&& nth < lens.len()
-							&& i32::try_from(nth).unwrap_or(i32::MAX) < dcount
-						{
+						omp_continuum::unfold(|| {
+							if !(width < zcols
+								&& nth < lens.len()
+								&& i32::try_from(nth).unwrap_or(i32::MAX) < dcount)
+							{
+								return Some(());
+							}
 							if tcol == tcols {
 								tcol = 0;
 								tlines += 1;
@@ -708,15 +748,19 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 							}
 							nth += 1;
 							tcol += 1;
-						}
+							None
+						});
 						fits = width < zcols;
 					} else {
 						tlines = ((dcount + tcols - 1) / tcols).max(1);
 						let mut tline = 0;
-						while width < zcols
-							&& nth < lens.len()
-							&& i32::try_from(nth).unwrap_or(i32::MAX) < dcount
-						{
+						omp_continuum::unfold(|| {
+							if !(width < zcols
+								&& nth < lens.len()
+								&& i32::try_from(nth).unwrap_or(i32::MAX) < dcount)
+							{
+								return Some(());
+							}
 							if tline == tlines {
 								tcol += 1;
 								tline = 0;
@@ -737,7 +781,8 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 							}
 							nth += 1;
 							tline += 1;
-						}
+							None
+						});
 						fits = width < zcols;
 						if fits && !ylist {
 							tcol += 1;
@@ -747,10 +792,11 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 						}
 					}
 					if fits {
-						break;
+						return Some(());
 					}
 					tcols -= 1;
-				}
+					None
+				});
 			}
 			if tcols <= gcols {
 				tlines = glins;
@@ -765,22 +811,24 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 				max = max.max(width);
 				gr.widths = Some(ws);
 			}
-		}
-		for &g in &gs {
+		});
+		IntoIterator::into_iter(&gs).for_each(|&g| {
 			let gr = c.groups.get_mut(g);
 			if let Some(ws) = gr.widths.as_mut() {
 				let a = (max - gr.totl + CM_SPACE) / gr.cols;
-				for x in ws.iter_mut().take(usize::try_from(gr.cols).unwrap_or(0)) {
-					*x += a;
-				}
+				ws.iter_mut()
+					.take(usize::try_from(gr.cols).unwrap_or(0))
+					.for_each(|x| {
+						*x += a;
+					});
 			} else if gr.width != 0 && gr.cols > 1 {
 				gr.width += (max - (gr.width * gr.cols - CM_SPACE)) / gr.cols;
 			}
-		}
+		});
 	} else {
-		for &g in &gs {
+		IntoIterator::into_iter(&gs).for_each(|&g| {
 			c.groups.get_mut(g).widths = None;
-		}
+		});
 	}
 	let ld = &mut c.core.listdat;
 	ld.valid = true;
@@ -923,9 +971,9 @@ pub fn printlist(
 		pr.tcout(Cap::ClearEod);
 	}
 	let gs: Vec<GId> = c.groups.list(c.core.amatches).collect();
-	for g in gs {
+	IntoIterator::into_iter(gs).for_each(|g| {
 		let expls = c.groups.get(g).expls.clone();
-		for ex in &expls {
+		IntoIterator::into_iter(&expls).for_each(|ex| {
 			if (ex.count != 0 || ex.always)
 				&& (ld.onlyexpl == 0 || ld.onlyexpl & (if ex.always { 2 } else { 1 }) != 0)
 			{
@@ -950,7 +998,7 @@ pub fn printlist(
 				}
 				pnl = true;
 			}
-		}
+		});
 		let gr = c.groups.get(g);
 		let (gflags, gcols, gwidth, glins, lcount, mcount, dcount) =
 			(gr.flags, gr.cols, gr.width, gr.lins, gr.lcount, gr.mcount, gr.dcount);
@@ -970,7 +1018,7 @@ pub fn printlist(
 				pnl = false;
 			}
 			if gflags & cgf::LINES != 0 {
-				for (k, p) in pp.iter().enumerate() {
+				pp.iter().enumerate().for_each(|(k, p)| {
 					pr.zputs(p);
 					if k + 1 < pp.len() {
 						if metastrwidth(p, e.cs) % zcols != 0 {
@@ -979,44 +1027,48 @@ pub fn printlist(
 							pr.out.extend_from_slice(b" \x08");
 						}
 					}
-				}
+				});
 			} else {
 				let mut n = lcount;
 				let nc = usize::try_from(glins).unwrap_or(0);
 				let mut nl = glins;
 				let mut pp_i = 0usize;
 				let rows = gflags & cgf::ROWS != 0;
-				while n != 0 {
+				omp_continuum::unfold(|| {
+					if n == 0 {
+						return Some(());
+					}
 					if nl == 0 {
-						break;
+						return Some(());
 					}
 					nl -= 1;
 					let mut i = gcols;
 					let mut mc = 0;
 					let mut pq = pp_i;
-					loop {
+					omp_continuum::unfold(|| {
 						if n == 0 {
-							break;
+							return Some(());
 						}
 						let t = i;
 						i -= 1;
 						if t == 0 {
-							break;
+							return Some(());
 						}
 						if i32::try_from(pq).unwrap_or(i32::MAX) >= lcount || pq >= pp.len() {
-							break;
+							return Some(());
 						}
 						pr.zputs(&pp[pq]);
 						if i != 0 {
 							let a = wid_at(mc) - metastrwidth(&pp[pq], e.cs);
-							for _ in 0..a.max(0) {
+							(0..a.max(0)).for_each(|_| {
 								pr.out.push(b' ');
-							}
+							});
 						}
 						pq += if rows { 1 } else { nc };
 						mc += 1;
 						n -= 1;
-					}
+						None
+					});
 					if n != 0 {
 						list_nl(pr, &mut ml, &mut cl);
 					}
@@ -1025,7 +1077,8 @@ pub fn printlist(
 					} else {
 						1
 					};
-				}
+					None
+				});
 			}
 		} else if ld.onlyexpl == 0 && (lcount != 0 || (showall && mcount != 0)) {
 			let mut n = dcount;
@@ -1034,7 +1087,7 @@ pub fn printlist(
 			let rows = gflags & cgf::ROWS != 0;
 			let len = c.groups.get(g).matches.len();
 			if gflags & cgf::HASDL != 0 {
-				for i in 0..len {
+				(0..len).for_each(|i| {
 					let m = &c.groups.get(g).matches[i];
 					if m.disp.is_some()
 						&& m.flags & cmf::DISPLINE != 0
@@ -1047,74 +1100,88 @@ pub fn printlist(
 						printm(c, pr, e, g, Some(i), 0, ml, true, 0);
 						pnl = true;
 					}
-				}
+				});
 			}
 			if n != 0 && pnl {
 				list_nl(pr, &mut ml, &mut cl);
 				pnl = false;
 			}
 			let mut p = skipnolist(c, g, 0, showall);
-			while n != 0 {
+			omp_continuum::unfold(|| {
+				if n == 0 {
+					return Some(());
+				}
 				if nl == 0 {
-					break;
+					return Some(());
 				}
 				nl -= 1;
 				let mut i = gcols;
 				let mut mc = 0;
 				let mut q = p;
-				loop {
+				omp_continuum::unfold(|| {
 					if n == 0 {
-						break;
+						return Some(());
 					}
 					let t = i;
 					i -= 1;
 					if t == 0 {
-						break;
+						return Some(());
 					}
 					let wid = wid_at(mc);
 					if q >= len {
 						printm(c, pr, e, g, None, mc, ml, i == 0, wid);
-						break;
+						return Some(());
 					}
 					printm(c, pr, e, g, Some(q), mc, ml, i == 0, wid);
 					printed += 1;
 					n -= 1;
 					if n != 0 {
 						let mut j = if rows { 1 } else { nc };
-						while j != 0 && q < len {
+						omp_continuum::unfold(|| {
+							if !(j != 0 && q < len) {
+								return Some(());
+							}
 							q = skipnolist(c, g, q + 1, showall);
 							j -= 1;
-						}
+							None
+						});
 					}
 					mc += 1;
-				}
-				loop {
+					None
+				});
+				omp_continuum::unfold(|| {
 					let t = i;
 					i -= 1;
 					if t <= 0 {
-						break;
+						return Some(());
 					}
 					printm(c, pr, e, g, None, mc, ml, i == 0, wid_at(mc));
 					mc += 1;
-				}
+					None
+				});
 				if n != 0 {
 					list_nl(pr, &mut ml, &mut cl);
 					if nl != 0 {
 						let mut j = if rows { gcols } else { 1 };
-						while j != 0 && p < len {
+						omp_continuum::unfold(|| {
+							if !(j != 0 && p < len) {
+								return Some(());
+							}
 							p = skipnolist(c, g, p + 1, showall);
 							j -= 1;
-						}
+							None
+						});
 					}
 				}
-			}
+				None
+			});
 		} else {
-			continue;
+			return;
 		}
 		if lcount != 0 || (showall && mcount != 0) {
 			pnl = true;
 		}
-	}
+	});
 	d.lastlistlen = 0;
 	if d.clearflag {
 		// Back up to the prompt (ALWAYS_LAST_PROMPT).
@@ -1141,13 +1208,21 @@ pub fn bld_all_str(c: &mut Comp, all: MRef, columns: i32) {
 	let mut add = 0i32;
 	let mut buf: Vec<u8> = Vec::new();
 	let mut g = c.core.amatches;
-	while let Some(gi) = g
-		&& c.groups.get(gi).mcount == 0
-	{
-		g = c.groups.get(gi).next;
-	}
-	'outer: while let Some(gi) = g {
-		for m in &c.groups.get(gi).matches {
+	omp_continuum::unfold(|| {
+		if let Some(gi) = g
+			&& c.groups.get(gi).mcount == 0
+		{
+			g = c.groups.get(gi).next;
+			None
+		} else {
+			Some(())
+		}
+	});
+	omp_continuum::unfold(|| {
+		let Some(gi) = g else {
+			return Some(());
+		};
+		let full = c.groups.get(gi).matches.iter().try_for_each(|m| {
 			if m.flags & (cmf::ALL | cmf::HIDE) == 0 {
 				let t = i32::try_from(m.str.len()).unwrap_or(i32::MAX) + add;
 				if len >= t {
@@ -1166,17 +1241,27 @@ pub fn bld_all_str(c: &mut Comp, all: MRef, columns: i32) {
 						buf.extend_from_slice(&m.str[..n]);
 					}
 					buf.extend_from_slice(b"...");
-					break 'outer;
+					return std::ops::ControlFlow::Break(());
 				}
 			}
+			std::ops::ControlFlow::Continue(())
+		});
+		if full.is_break() {
+			return Some(());
 		}
 		g = c.groups.get(gi).next;
-		while let Some(gi) = g
-			&& c.groups.get(gi).mcount == 0
-		{
-			g = c.groups.get(gi).next;
-		}
-	}
+		omp_continuum::unfold(|| {
+			if let Some(gi) = g
+				&& c.groups.get(gi).mcount == 0
+			{
+				g = c.groups.get(gi).next;
+				None
+			} else {
+				Some(())
+			}
+		});
+		None
+	});
 	if let Some(m) = c.groups.mat_mut(all) {
 		m.disp = Some(buf.into());
 	}
@@ -1229,9 +1314,9 @@ pub fn iprintm(
 		}
 	}
 	if !lastc {
-		for _ in 0..(width - len).max(0) {
+		(0..(width - len).max(0)).for_each(|_| {
 			pr.out.push(b' ');
-		}
+		});
 	}
 }
 

@@ -18,10 +18,14 @@ pub fn forward_char(ed: &mut Editor) -> i32 {
 		return negated(ed, backward_char);
 	}
 	let mut n = ed.zmod.mult;
-	while ed.cs < ed.line.len() && n > 0 {
+	omp_continuum::unfold(|| {
+		if !(ed.cs < ed.line.len() && n > 0) {
+			return Some(());
+		}
 		n -= 1;
 		utils::inccs(ed);
-	}
+		None
+	});
 	0
 }
 
@@ -31,10 +35,14 @@ pub fn backward_char(ed: &mut Editor) -> i32 {
 		return negated(ed, forward_char);
 	}
 	let mut n = ed.zmod.mult;
-	while ed.cs > 0 && n > 0 {
+	omp_continuum::unfold(|| {
+		if !(ed.cs > 0 && n > 0) {
+			return Some(());
+		}
 		n -= 1;
 		utils::deccs(ed);
-	}
+		None
+	});
 	0
 }
 
@@ -54,21 +62,28 @@ pub fn beginning_of_line(ed: &mut Editor) -> i32 {
 	if ed.zmod.mult < 0 {
 		return negated(ed, end_of_line);
 	}
-	for _ in 0..ed.zmod.mult {
+	if let std::ops::ControlFlow::Break(value) = (0..ed.zmod.mult).try_for_each(|_| {
 		if ed.cs == 0 {
-			return 0;
+			return std::ops::ControlFlow::Break(0);
 		}
 		let mut pos = ed.cs;
 		utils::decpos(ed, &mut pos);
 		if ed.line[pos] == '\n' {
 			ed.cs = pos;
 			if ed.cs == 0 {
-				return 0;
+				return std::ops::ControlFlow::Break(0);
 			}
 		}
-		while ed.cs != 0 && ed.line[ed.cs - 1] != '\n' {
+		omp_continuum::unfold(|| {
+			if !(ed.cs != 0 && ed.line[ed.cs - 1] != '\n') {
+				return Some(());
+			}
 			ed.cs -= 1;
-		}
+			None
+		});
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	0
 }
@@ -78,24 +93,31 @@ pub fn end_of_line(ed: &mut Editor) -> i32 {
 	if ed.zmod.mult < 0 {
 		return negated(ed, beginning_of_line);
 	}
-	for _ in 0..ed.zmod.mult {
+	if let std::ops::ControlFlow::Break(Some(value)) = (0..ed.zmod.mult).try_for_each(|_| {
 		if ed.cs >= ed.line.len() {
 			ed.cs = ed.line.len();
-			return 0;
+			return std::ops::ControlFlow::Break(Some(0));
 		}
 		ed.cs += usize::from(utils::invicmdmode(ed));
 		if ed.cs == ed.line.len() {
-			break;
+			return std::ops::ControlFlow::Break(None);
 		}
 		if ed.line[ed.cs] == '\n' {
 			ed.cs += 1;
 			if ed.cs == ed.line.len() {
-				return 0;
+				return std::ops::ControlFlow::Break(Some(0));
 			}
 		}
-		while ed.cs != ed.line.len() && ed.line[ed.cs] != '\n' {
+		omp_continuum::unfold(|| {
+			if !(ed.cs != ed.line.len() && ed.line[ed.cs] != '\n') {
+				return Some(());
+			}
 			ed.cs += 1;
-		}
+			None
+		});
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	0
 }
@@ -123,23 +145,31 @@ pub fn beginningoflinehist(zw: &mut Zw<'_, '_>) -> WResult {
 	}
 	let ed = &mut *zw.ed;
 	let mut n = mult;
-	while n != 0 {
+	omp_continuum::unfold(|| {
+		if n == 0 {
+			return Some(());
+		}
 		if ed.cs == 0 {
-			break;
+			return Some(());
 		}
 		let mut pos = ed.cs;
 		utils::decpos(ed, &mut pos);
 		if ed.line[pos] == '\n' {
 			ed.cs = pos;
 			if pos == 0 {
-				break;
+				return Some(());
 			}
 		}
-		while ed.cs != 0 && ed.line[ed.cs - 1] != '\n' {
+		omp_continuum::unfold(|| {
+			if !(ed.cs != 0 && ed.line[ed.cs - 1] != '\n') {
+				return Some(());
+			}
 			ed.cs -= 1;
-		}
+			None
+		});
 		n -= 1;
-	}
+		None
+	});
 	if n == 0 {
 		return WResult::Done(0);
 	}
@@ -163,26 +193,34 @@ pub fn endoflinehist(zw: &mut Zw<'_, '_>) -> WResult {
 	let vicmd = utils::invicmdmode(zw.ed);
 	let ed = &mut *zw.ed;
 	let mut n = mult;
-	while n != 0 {
+	omp_continuum::unfold(|| {
+		if n == 0 {
+			return Some(());
+		}
 		if ed.cs >= ed.line.len() {
 			ed.cs = ed.line.len();
-			break;
+			return Some(());
 		}
 		ed.cs += usize::from(vicmd);
 		if ed.cs == ed.line.len() {
-			break;
+			return Some(());
 		}
 		if ed.line[ed.cs] == '\n' {
 			ed.cs += 1;
 			if ed.cs == ed.line.len() {
-				break;
+				return Some(());
 			}
 		}
-		while ed.cs != ed.line.len() && ed.line[ed.cs] != '\n' {
+		omp_continuum::unfold(|| {
+			if !(ed.cs != ed.line.len() && ed.line[ed.cs] != '\n') {
+				return Some(());
+			}
 			ed.cs += 1;
-		}
+			None
+		});
 		n -= 1;
-	}
+		None
+	});
 	if n == 0 {
 		return WResult::Done(0);
 	}

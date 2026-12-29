@@ -399,13 +399,13 @@ pub fn user_math_record(fs: &[UserMathFunc]) -> Option<Record> {
 		return None;
 	}
 	let mut w = Vec::with_capacity(fs.len() * 5);
-	for f in fs {
+	IntoIterator::into_iter(fs).for_each(|f| {
 		w.push(f.name.clone());
 		w.push(BString::from(if f.string { "s" } else { "" }));
 		w.push(BString::from(f.min.to_string()));
 		w.push(BString::from(f.max.to_string()));
 		w.push(f.func.clone());
-	}
+	});
 	Some(Record::Words(w))
 }
 

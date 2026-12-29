@@ -161,9 +161,13 @@ fn put(l: &mut [Elem], i: i32, e: Elem) {
 /// zsh `ZR_strlen` from `i`.
 fn zr_strlen(l: &[Elem], i: i32) -> i32 {
 	let mut n = 0;
-	while at(l, i + n).chr != 0 {
+	omp_continuum::unfold(|| {
+		if at(l, i + n).chr == 0 {
+			return Some(());
+		}
 		n += 1;
-	}
+		None
+	});
 	n
 }
 
@@ -185,16 +189,19 @@ fn zr_equal(o: Elem, n: Elem, omw: &[u32], nmw: &[u32]) -> bool {
 
 /// zsh `ZR_strncmp(old, new, len)`: whether the first `len` cells differ.
 fn zr_strncmp(o: &[Elem], n: &[Elem], len: i32, omw: &[u32], nmw: &[u32]) -> bool {
-	for k in 0..len {
+	if let std::ops::ControlFlow::Break(value) = (0..len).try_for_each(|k| {
 		let (oe, ne) = (at(o, k), at(n, k));
 		if (oe.atr & TXT_MULTIWORD_MASK == 0 && oe.chr == 0)
 			|| (ne.atr & TXT_MULTIWORD_MASK == 0 && ne.chr == 0)
 		{
-			return !zr_equal(oe, ne, omw, nmw);
+			return std::ops::ControlFlow::Break(!zr_equal(oe, ne, omw, nmw));
 		}
 		if !zr_equal(oe, ne, omw, nmw) {
-			return true;
+			return std::ops::ControlFlow::Break(true);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -239,14 +246,11 @@ fn ctrl_char(c: u32) -> u32 {
 }
 
 /// zsh `ztrlen`: characters of metafied `s` (a `Meta` pair is one).
-const fn ztrlen(s: &[u8]) -> i32 {
-	let mut n = 0;
-	let mut i = 0;
-	while i < s.len() {
-		i += if s[i] == META { 2 } else { 1 };
-		n += 1;
-	}
-	n
+fn ztrlen(s: &[u8]) -> i32 {
+	// One offset per character, after the first at 0.
+	std::iter::successors(Some(0), |&i| (i < s.len()).then(|| i + if s[i] == META { 2 } else { 1 }))
+		.skip(1)
+		.count() as i32
 }
 
 /// zsh `incpos` on `line`: one character right, past the combining
@@ -260,21 +264,31 @@ fn incpos(line: &[char], pos: usize, combining: bool) -> usize {
 	// zsh `alignmultiwordleft(pos, 0)`: on a combining character of a
 	// glyph with a base character?
 	let mut loc = pos - 1;
-	loop {
+	match omp_continuum::unfold(|| {
 		if is_basechar(line[loc]) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		if !is_combining(line[loc]) || loc == 0 {
-			return pos;
+			return Some(std::ops::ControlFlow::Break(pos));
 		}
 		loc -= 1;
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	let mut loc = pos + 1;
-	while loc < ll {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if loc >= ll {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if !is_combining(line[loc]) {
-			return loc;
+			return Some(std::ops::ControlFlow::Break(loc));
 		}
 		loc += 1;
+		None
+	}) {
+		return value;
 	}
 	loc
 }
@@ -617,18 +631,19 @@ pub fn output_highlight(atr: Zattr) -> Vec<u8> {
 		let c = (atr & TXT_ATTR_BG_COL_MASK) >> TXT_ATTR_BG_COL_SHIFT;
 		colour(&mut out, c, false, atr & TXT_ATTR_BG_24BIT != 0);
 	}
-	for (name, mask) in [
+	IntoIterator::into_iter([
 		(&b"bold"[..], TXTBOLDFACE),
 		(&b"standout"[..], TXTSTANDOUT),
 		(&b"underline"[..], TXTUNDERLINE),
-	] {
+	])
+	.for_each(|(name, mask)| {
 		if atr & mask != 0 {
 			if !out.is_empty() {
 				out.push(b',');
 			}
 			out.extend_from_slice(name);
 		}
-	}
+	});
 	if out.is_empty() {
 		out.extend_from_slice(b"none");
 	}
@@ -664,18 +679,26 @@ const fn inblank(c: u8) -> bool {
 /// a sign first) and the bytes it took.
 fn zstrtol10(s: &[u8]) -> (i64, usize) {
 	let mut i = 0;
-	while s.get(i).is_some_and(|&c| inblank(c)) {
+	omp_continuum::unfold(|| {
+		if !(s.get(i).is_some_and(|&c| inblank(c))) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let neg = s.get(i) == Some(&b'-');
 	if neg || s.get(i) == Some(&b'+') {
 		i += 1;
 	}
 	let mut v: i64 = 0;
-	while let Some(&c) = s.get(i).filter(|c| c.is_ascii_digit()) {
-		v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
-		i += 1;
-	}
+	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+		Some(&c) => {
+			v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	(if neg { v.wrapping_neg() } else { v }, i)
 }
 
@@ -701,26 +724,42 @@ pub fn set_region_highlight(
 			} else {
 				0
 			};
-			while v.get(i).is_some_and(|&c| inblank(c)) {
+			omp_continuum::unfold(|| {
+				if !(v.get(i).is_some_and(|&c| inblank(c))) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			let (n, used) = zstrtol10(&v[i..]);
 			let start = if used == 0 { -1 } else { n as i32 };
 			i += used;
-			while v.get(i).is_some_and(|&c| inblank(c)) {
+			omp_continuum::unfold(|| {
+				if !(v.get(i).is_some_and(|&c| inblank(c))) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			let (n, used) = zstrtol10(&v[i..]);
 			let end = if used == 0 { -1 } else { n as i32 };
 			i += used;
-			while v.get(i).is_some_and(|&c| inblank(c)) {
+			omp_continuum::unfold(|| {
+				if !(v.get(i).is_some_and(|&c| inblank(c))) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			let (atr, used) = zp::match_highlight(&v[i..], term, nearcolor);
 			i += used;
-			while v.get(i).is_some_and(|&c| inblank(c)) {
+			omp_continuum::unfold(|| {
+				if !(v.get(i).is_some_and(|&c| inblank(c))) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			let memo = v[i..].strip_prefix(b"memo=").map(|m| {
 				// Ends at a NUL, a comma or a blank (room for extensions).
 				let end = m
@@ -922,10 +961,10 @@ impl R<'_, '_> {
 		if c.atr & TXT_MULTIWORD_MASK != 0 {
 			let i = c.chr as usize;
 			let n = self.d.nmw.get(i).copied().unwrap_or(0) as usize;
-			for k in 0..n {
+			(0..n).for_each(|k| {
 				let wc = self.d.nmw.get(i + 1 + k).copied().unwrap_or(WEOF);
 				self.put_wc(wc);
-			}
+			});
 		} else if c.chr != WEOF {
 			self.put_wc(c.chr);
 		}
@@ -947,7 +986,10 @@ impl R<'_, '_> {
 	/// zsh `zputs`: metafied `s` unmetafied, tokens skipped.
 	fn zputs(&mut self, s: &[u8]) {
 		let mut i = 0;
-		while i < s.len() {
+		omp_continuum::unfold(|| {
+			if i >= s.len() {
+				return Some(());
+			}
 			let c = s[i];
 			if c == META {
 				i += 1;
@@ -958,7 +1000,8 @@ impl R<'_, '_> {
 				self.out.push(c);
 			}
 			i += 1;
-		}
+			None
+		});
 	}
 
 	/// zsh `addmultiword`: store the glyph `chars` in the new multiword
@@ -987,7 +1030,7 @@ impl R<'_, '_> {
 		self.d.special_atr_on = 0;
 		self.d.default_atr_on = 0;
 		self.d.special_atr = [0; N_SPECIAL_HIGHLIGHTS];
-		for a in self.i.zle_highlight.unwrap_or_default() {
+		IntoIterator::into_iter(self.i.zle_highlight.unwrap_or_default()).for_each(|a| {
 			let a: &[u8] = a;
 			if a == b"none" {
 				self.d.special_atr_on = 0;
@@ -1002,27 +1045,27 @@ impl R<'_, '_> {
 			} else {
 				let names: [&[u8]; N_SPECIAL_HIGHLIGHTS] =
 					[b"region:", b"isearch:", b"suffix:", b"paste:"];
-				for (k, p) in names.into_iter().enumerate() {
+				names.into_iter().enumerate().for_each(|(k, p)| {
 					if let Some(v) = a.strip_prefix(p) {
 						self.d.special_atr[k] = zp::match_highlight(v, term, nc).0;
 						set[k] = true;
 					}
-				}
+				});
 			}
-		}
+		});
 		if !special_set {
 			self.d.special_atr_on = TXTSTANDOUT;
 		}
-		for (k, dflt) in [TXTSTANDOUT, TXTUNDERLINE, TXTBOLDFACE, TXTSTANDOUT]
+		[TXTSTANDOUT, TXTUNDERLINE, TXTBOLDFACE, TXTSTANDOUT]
 			.into_iter()
 			.enumerate()
-		{
-			if !set[k] {
-				self.d.special_atr[k] = dflt;
-			}
-		}
+			.for_each(|(k, dflt)| {
+				if !set[k] {
+					self.d.special_atr[k] = dflt;
+				}
+			});
 		// zsh `allocate_colour_buffer`: colour codes persist until set again.
-		for a in self.i.zle_highlight.unwrap_or_default() {
+		IntoIterator::into_iter(self.i.zle_highlight.unwrap_or_default()).for_each(|a| {
 			let a: &[u8] = a;
 			let codes: [(&[u8], bool, usize); 6] = [
 				(b"fg_start_code:", true, 0),
@@ -1032,7 +1075,7 @@ impl R<'_, '_> {
 				(b"bg_default_code:", false, 1),
 				(b"bg_end_code:", false, 2),
 			];
-			for (p, fg, k) in codes {
+			IntoIterator::into_iter(codes).for_each(|(p, fg, k)| {
 				if let Some(v) = a.strip_prefix(p) {
 					let keys = text::getkeystring(&metafy(v), text::getkey::KEYS_BINDKEY).text;
 					let code = BString::from(metafy(&keys));
@@ -1042,8 +1085,8 @@ impl R<'_, '_> {
 						self.d.colseqs.bg[k] = code;
 					}
 				}
-			}
-		}
+			});
+		});
 	}
 
 	/// zsh's special `region_highlights` for this refresh: start, end and
@@ -1062,14 +1105,22 @@ impl R<'_, '_> {
 				// findeol from the end, findbol from the start.
 				let line = &ed.line;
 				let mut x = end;
-				while x < line.len() && line[x] != '\n' {
+				omp_continuum::unfold(|| {
+					if !(x < line.len() && line[x] != '\n') {
+						return Some(());
+					}
 					x += 1;
-				}
+					None
+				});
 				end = x;
 				let mut x = start.min(line.len());
-				while x > 0 && line[x - 1] != '\n' {
+				omp_continuum::unfold(|| {
+					if !(x > 0 && line[x - 1] != '\n') {
+						return Some(());
+					}
 					x -= 1;
-				}
+					None
+				});
 				start = x;
 			} else if self.i.vicmd {
 				end = incpos(&ed.line, end, self.i.combiningchars);
@@ -1121,31 +1172,35 @@ impl R<'_, '_> {
 			.region_highlights
 			.iter()
 			.map(|h| (i64::from(h.start), i64::from(h.end), h.atr, h.flags));
-		for (start, end, atr, flags) in specials.iter().map(|&(s, e, a)| (s, e, a, 0)).chain(users) {
-			let offset = if flags & ZRH_PREDISPLAY != 0 {
-				0
-			} else {
-				prelen
-			};
-			if start + offset <= pos && pos < end + offset {
-				if single {
-					if on & (TXTFGCOLOUR | TXTBGCOLOUR) != 0 {
-						// Keep the colour already set.
-						on |= atr & !TXT_ATTR_COLOUR_ON_MASK;
+		specials
+			.iter()
+			.map(|&(s, e, a)| (s, e, a, 0))
+			.chain(users)
+			.for_each(|(start, end, atr, flags)| {
+				let offset = if flags & ZRH_PREDISPLAY != 0 {
+					0
+				} else {
+					prelen
+				};
+				if start + offset <= pos && pos < end + offset {
+					if single {
+						if on & (TXTFGCOLOUR | TXTBGCOLOUR) != 0 {
+							// Keep the colour already set.
+							on |= atr & !TXT_ATTR_COLOUR_ON_MASK;
+						} else {
+							on |= atr;
+						}
+					} else if atr & (TXTFGCOLOUR | TXTBGCOLOUR) != 0 {
+						// A later entry's colour wins.
+						on = (on & !TXT_ATTR_ON_VALUES_MASK) | atr;
 					} else {
 						on |= atr;
 					}
-				} else if atr & (TXTFGCOLOUR | TXTBGCOLOUR) != 0 {
-					// A later entry's colour wins.
-					on = (on & !TXT_ATTR_ON_VALUES_MASK) | atr;
-				} else {
-					on |= atr;
+					if pos == end + offset - 1 || pos == len - 1 {
+						off |= off_from_on(atr);
+					}
 				}
-				if pos == end + offset - 1 || pos == len - 1 {
-					off |= off_from_on(atr);
-				}
-			}
-		}
+			});
 		(on, off)
 	}
 
@@ -1191,16 +1246,18 @@ impl R<'_, '_> {
 			self.d.winw_alloc = self.d.winw;
 			self.d.winh_alloc = self.d.winh;
 		}
-		for l in self
-			.d
-			.nbuf
-			.iter_mut()
-			.chain(self.d.obuf.iter_mut())
-			.flatten()
-		{
+		IntoIterator::into_iter(
+			self
+				.d
+				.nbuf
+				.iter_mut()
+				.chain(self.d.obuf.iter_mut())
+				.flatten(),
+		)
+		.for_each(|l| {
 			put(l, 0, ZR_NL);
 			put(l, 1, ZR_ZR);
-		}
+		});
 		let cols = usize::try_from(i.columns).unwrap_or(0);
 		let (w, h) = zp::countprompt(&i.ed.lprompt, cols, 1);
 		self.d.lpromptwof = i32::try_from(w).unwrap_or(i32::MAX);
@@ -1216,14 +1273,14 @@ impl R<'_, '_> {
 		}
 		let lpw = self.d.lpromptw;
 		if lpw != 0 {
-			for b in [&mut self.d.nbuf, &mut self.d.obuf] {
+			IntoIterator::into_iter([&mut self.d.nbuf, &mut self.d.obuf]).for_each(|b| {
 				if let Some(l) = b.get_mut(0).and_then(Option::as_mut) {
-					for k in 0..lpw {
+					(0..lpw).for_each(|k| {
 						put(l, k, ZR_SP);
-					}
+					});
 					put(l, lpw, ZR_ZR);
 				}
-			}
+			});
 		}
 		self.d.vcs = lpw;
 		self.d.olnct = 0;
@@ -1458,7 +1515,10 @@ impl R<'_, '_> {
 		self.ensure_nline(0);
 		let mut rp = Rp { nvln: -1, s: self.d.lpromptw, sen: winw, ..Rp::default() };
 		let mut t = 0usize;
-		while t < tmpll {
+		omp_continuum::unfold(|| {
+			if t >= tmpll {
+				return Some(());
+			}
 			let (base_on, base_off) =
 				self.region_atr(specials, t as i64, tmpll as i64, prelen, self.d.default_atr_on, false);
 			let (all_on, all_off) = self.all_atr(base_on);
@@ -1470,39 +1530,41 @@ impl R<'_, '_> {
 			if c == '\n' {
 				// Text not wrapped.
 				if self.nextline(&mut rp, false) {
-					break;
+					return Some(());
 				}
 			} else if c == '\t' {
 				let mut t0 = rp.s;
 				if (t0 | 7) + 1 >= winw {
 					// Text wrapped.
 					if self.nextline(&mut rp, true) {
-						break;
+						return Some(());
 					}
 				} else {
-					loop {
+					omp_continuum::unfold(|| {
 						self.nset(rp.ln, rp.s, Elem { chr: u32::from(b' '), atr: base_on });
 						rp.s += 1;
 						t0 += 1;
 						if t0 & 7 == 0 {
-							break;
+							return Some(());
 						}
-					}
+						None
+					});
 					self.nor(rp.ln, rp.s - 1, base_off);
 				}
 			} else if let Some(mut width) = shown_width(c) {
 				if width > rp.sen - rp.s {
 					// Too wide to fit: spaces to the end of the line.
-					loop {
+					omp_continuum::unfold(|| {
 						self.nset(rp.ln, rp.s, Elem { chr: u32::from(b' '), atr: all_on });
 						rp.s += 1;
 						if rp.s >= rp.sen {
-							break;
+							return Some(());
 						}
-					}
+						None
+					});
 					self.nor(rp.ln, rp.s - 1, all_off);
 					if self.nextline(&mut rp, true) {
-						break;
+						return Some(());
 					}
 					if t == tmpcs {
 						rp.nvln = rp.ln;
@@ -1511,9 +1573,13 @@ impl R<'_, '_> {
 				}
 				let mut ichars = 1;
 				if self.i.combiningchars && is_basechar(c) {
-					while t + ichars < tmpll && is_combining(tmpline[t + ichars]) {
+					omp_continuum::unfold(|| {
+						if !(t + ichars < tmpll && is_combining(tmpline[t + ichars])) {
+							return Some(());
+						}
 						ichars += 1;
-					}
+						None
+					});
 				}
 				if width > rp.sen - rp.s {
 					// The screen cannot fit even one.
@@ -1532,11 +1598,15 @@ impl R<'_, '_> {
 					self.nset(rp.ln, rp.s, e);
 					rp.s += 1;
 					width -= 1;
-					while width > 0 {
+					omp_continuum::unfold(|| {
+						if width <= 0 {
+							return Some(());
+						}
 						self.nset(rp.ln, rp.s, Elem { chr: WEOF, atr });
 						rp.s += 1;
 						width -= 1;
-					}
+						None
+					});
 				}
 				t += ichars - 1;
 			} else if iswcntrl(c) && u32::from(c) <= 0xff {
@@ -1547,7 +1617,7 @@ impl R<'_, '_> {
 					// Text wrapped.
 					self.nor(rp.ln, rp.s - 1, all_off);
 					if self.nextline(&mut rp, true) {
-						break;
+						return Some(());
 					}
 				}
 				self.nset(rp.ln, rp.s, Elem { chr: ctrl_char(u32::from(c)), atr: all_on | all_off });
@@ -1561,7 +1631,7 @@ impl R<'_, '_> {
 				};
 				let mut started = false;
 				let mut stopped = false;
-				for b in disp.bytes() {
+				let _ = disp.bytes().try_for_each(|b| {
 					self.nset(rp.ln, rp.s, Elem { chr: u32::from(b), atr: all_on });
 					started = true;
 					rp.s += 1;
@@ -1573,25 +1643,27 @@ impl R<'_, '_> {
 						}
 						if self.nextline(&mut rp, true) {
 							stopped = true;
-							break;
+							return std::ops::ControlFlow::Break(());
 						}
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				if started {
 					self.nor(rp.ln, rp.s - 1, all_off);
 				}
 				if stopped {
-					break;
+					return Some(());
 				}
 			}
 			if rp.s == rp.sen {
 				// Text wrapped.
 				if self.nextline(&mut rp, true) {
-					break;
+					return Some(());
 				}
 			}
 			t += 1;
-		}
+			None
+		});
 
 		// If we're really on the next line, don't fake it.
 		if t == tmpcs {
@@ -1618,18 +1690,19 @@ impl R<'_, '_> {
 			// Text not wrapped.
 			self.nset(rp.ln, winw + 1, ZR_ZR);
 			self.snextline(&mut rp);
-			for &u in &outputline {
+			IntoIterator::into_iter(&outputline).for_each(|&u| {
 				if iswprint(u) {
 					let width = wcwidth(u);
 					// Wide characters as above.
 					if width > rp.sen - rp.s {
-						loop {
+						omp_continuum::unfold(|| {
 							self.nset(rp.ln, rp.s, ZR_SP);
 							rp.s += 1;
 							if rp.s >= rp.sen {
-								break;
+								return Some(());
 							}
-						}
+							None
+						});
 						self.nset(rp.ln, winw + 1, ZR_NL);
 						self.snextline(&mut rp);
 					}
@@ -1640,11 +1713,15 @@ impl R<'_, '_> {
 						self.nset(rp.ln, rp.s, Elem { chr: u32::from(u), atr: 0 });
 						rp.s += 1;
 						let mut w = width - 1;
-						while w > 0 {
+						omp_continuum::unfold(|| {
+							if w <= 0 {
+								return Some(());
+							}
 							self.nset(rp.ln, rp.s, Elem { chr: WEOF, atr: 0 });
 							rp.s += 1;
 							w -= 1;
-						}
+							None
+						});
 					}
 				} else if iswcntrl(u) {
 					// Simplified processing in the status line.
@@ -1666,7 +1743,7 @@ impl R<'_, '_> {
 					self.nset(rp.ln, winw + 1, ZR_NL);
 					self.snextline(&mut rp);
 				}
-			}
+			});
 			if rp.s == rp.sen {
 				self.snextline(&mut rp);
 			}
@@ -1681,32 +1758,37 @@ impl R<'_, '_> {
 			}
 			let ln = rp.tosln - 1;
 			let mut sen = winw - 7;
-			for s in 0..sen.max(0) {
+			let _ = (0..sen.max(0)).try_for_each(|s| {
 				if self.nget(ln, s).chr == 0 {
-					for k in s..sen {
+					(s..sen).for_each(|k| {
 						self.nset(ln, k, ZR_SP);
-					}
+					});
 					// Do not trigger the WEOF test.
 					let e = self.nget(ln, sen);
 					self.nset(ln, sen, Elem { chr: 0, atr: e.atr });
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			// Do not start overwriting in the middle of a wide character.
 			let mut extra = 0;
-			while sen > 0 && self.nget(ln, sen).chr == WEOF {
+			omp_continuum::unfold(|| {
+				if !(sen > 0 && self.nget(ln, sen).chr == WEOF) {
+					return Some(());
+				}
 				extra += 1;
 				sen -= 1;
-			}
-			for (k, &e) in ZR_END_ELLIPSIS.iter().enumerate() {
+				None
+			});
+			ZR_END_ELLIPSIS.iter().enumerate().for_each(|(k, &e)| {
 				self.nset(ln, sen + k as i32, e);
-			}
+			});
 			// Extend to the end if we backed off for a wide character.
 			if extra != 0 {
 				sen += ZR_END_ELLIPSIS.len() as i32;
-				for k in 0..extra {
+				(0..extra).for_each(|k| {
 					self.nset(ln, sen + k, ZR_DT);
-				}
+				});
 			}
 			self.nset(ln, winw, ZR_ZR);
 			self.nset(ln, winw + 1, ZR_ZR);
@@ -1717,30 +1799,35 @@ impl R<'_, '_> {
 		if rp.more_status {
 			let ln = rp.tosln;
 			let mut sen = winw - 8;
-			for s in 0..sen.max(0) {
+			let _ = (0..sen.max(0)).try_for_each(|s| {
 				if self.nget(ln, s).chr == 0 {
-					for k in s..sen {
+					(s..sen).for_each(|k| {
 						self.nset(ln, k, ZR_SP);
-					}
-					break;
+					});
+					return std::ops::ControlFlow::Break(());
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			let mut extra = 0;
-			while sen > 0 && self.nget(ln, sen).chr == WEOF {
+			omp_continuum::unfold(|| {
+				if !(sen > 0 && self.nget(ln, sen).chr == WEOF) {
+					return Some(());
+				}
 				extra += 1;
 				sen -= 1;
-			}
-			for (k, &e) in ZR_MID_ELLIPSIS1.iter().enumerate() {
+				None
+			});
+			ZR_MID_ELLIPSIS1.iter().enumerate().for_each(|(k, &e)| {
 				self.nset(ln, sen + k as i32, e);
-			}
+			});
 			sen += ZR_MID_ELLIPSIS1.len() as i32;
-			for k in 0..extra {
+			(0..extra).for_each(|k| {
 				self.nset(ln, sen + k, ZR_DT);
-			}
+			});
 			sen += extra;
-			for (k, &e) in ZR_MID_ELLIPSIS2.iter().enumerate() {
+			ZR_MID_ELLIPSIS2.iter().enumerate().for_each(|(k, &e)| {
 				self.nset(ln, sen + k as i32, e);
-			}
+			});
 			self.nset(ln, winw, ZR_ZR);
 			self.nset(ln, winw + 1, ZR_ZR);
 		}
@@ -1750,9 +1837,9 @@ impl R<'_, '_> {
 		let to = usize::try_from(self.d.winh)
 			.unwrap_or(0)
 			.min(self.d.nbuf.len());
-		for l in self.d.nbuf.iter_mut().take(to).skip(from) {
+		self.d.nbuf.iter_mut().take(to).skip(from).for_each(|l| {
 			*l = None;
-		}
+		});
 
 		// Does the right prompt exist and fit on the screen?
 		let mut rprompt_off = 1;
@@ -1760,16 +1847,16 @@ impl R<'_, '_> {
 			// `>....` on the first line: there is text before the start of
 			// the screen.
 			let lpw = self.d.lpromptw;
-			for k in 0..lpw {
+			(0..lpw).for_each(|k| {
 				self.nset(0, k, ZR_SP);
-			}
+			});
 			let n = (winw - lpw).min(ZR_START_ELLIPSIS.len() as i32);
-			for k in 0..n.max(0) {
+			(0..n.max(0)).for_each(|k| {
 				self.nset(0, lpw + k, ZR_START_ELLIPSIS[k as usize]);
-			}
-			for k in 0..(winw - n - lpw).max(0) {
+			});
+			(0..(winw - n - lpw).max(0)).for_each(|k| {
 				self.nset(0, lpw + n + k, ZR_SP);
-			}
+			});
 			self.nset(0, winw, ZR_ZR);
 			self.nset(0, winw + 1, ZR_ZR);
 		} else if self.d.trashedzle && self.i.transientrprompt {
@@ -1790,7 +1877,10 @@ impl R<'_, '_> {
 		}
 
 		let mut iln = 0;
-		while iln < self.d.nlnct {
+		omp_continuum::unfold(|| {
+			if iln >= self.d.nlnct {
+				return Some(());
+			}
 			// More lines than last time: clear the newly used ones.
 			if iln >= self.d.olnct {
 				self.d.cleareol = true;
@@ -1831,14 +1921,15 @@ impl R<'_, '_> {
 				}
 			}
 			iln += 1;
-		}
+			None
+		});
 
 		// Lines the old buffer had extra: clear them.
 		if self.d.olnct > self.d.nlnct {
 			self.d.cleareol = true;
-			for iln in self.d.nlnct..self.d.olnct {
+			(self.d.nlnct..self.d.olnct).for_each(|iln| {
 				self.refreshline(iln);
-			}
+			});
 		}
 
 		// Reset character attributes.
@@ -1895,12 +1986,12 @@ impl R<'_, '_> {
 			self.moveto(iln, 0);
 			self.tcout(Cap::DelLine);
 			let olnct = usize::try_from(self.d.olnct).unwrap_or(0);
-			for t0 in u..olnct {
+			(u..olnct).for_each(|t0| {
 				let next = self.d.obuf.get(t0 + 1).cloned().flatten();
 				if let Some(s) = self.d.obuf.get_mut(t0) {
 					*s = next;
 				}
-			}
+			});
 			self.d.olnct -= 1;
 			if let Some(s) = self.d.obuf.get_mut(olnct - 1) {
 				*s = None;
@@ -1915,12 +2006,12 @@ impl R<'_, '_> {
 			self.moveto(iln, 0);
 			self.tcout(Cap::InsLine);
 			let olnct = usize::try_from(self.d.olnct).unwrap_or(0);
-			for t0 in (u + 1..=olnct).rev() {
+			(u + 1..=olnct).rev().for_each(|t0| {
 				let prev = self.d.obuf.get_mut(t0 - 1).and_then(Option::take);
 				if let Some(s) = self.d.obuf.get_mut(t0) {
 					*s = prev;
 				}
-			}
+			});
 			self.d.olnct += 1;
 		}
 	}

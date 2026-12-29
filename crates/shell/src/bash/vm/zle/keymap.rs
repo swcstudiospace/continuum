@@ -204,18 +204,18 @@ impl Keymap {
 				return;
 			};
 			k.bind = None;
-			loop {
+			omp_continuum::unfold(|| {
 				match self.multi.get(buf.as_slice()) {
 					Some(k) if k.prefixct == 0 && k.bind.is_none() => {},
-					_ => break,
+					_ => return Some(()),
 				}
 				self.multi.remove(buf.as_slice());
 				buf.pop();
 				if buf.is_empty() {
-					break;
+					return Some(());
 				}
 				let Some(k) = self.multi.get_mut(buf.as_slice()) else {
-					break;
+					return Some(());
 				};
 				k.prefixct = k.prefixct.saturating_sub(1);
 				if k.prefixct == 0 && buf.len() == 1 && !matches!(k.bind, Some(Bind::Str(_))) {
@@ -224,9 +224,10 @@ impl Keymap {
 					let b = k.bind.take();
 					self.first[usize::from(buf[0])] = First::of(b);
 					self.multi.remove(buf.as_slice());
-					break;
+					return Some(());
 				}
-			}
+				None
+			});
 			return;
 		};
 		if let Some(k) = self.multi.get_mut(seq) {
@@ -236,19 +237,20 @@ impl Keymap {
 		self
 			.multi
 			.insert(BString::from(seq), Key { bind: Some(bind), prefixct: 0 });
-		loop {
+		omp_continuum::unfold(|| {
 			buf.pop();
 			if buf.is_empty() {
-				break;
+				return Some(());
 			}
 			if let Some(k) = self.multi.get_mut(buf.as_slice()) {
 				k.prefixct += 1;
-				break;
+				return Some(());
 			}
 			self
 				.multi
 				.insert(BString::from(buf.as_slice()), Key { bind: None, prefixct: 1 });
-		}
+			None
+		});
 	}
 
 	/// zsh `keybind`: the binding of `seq`, `None` for `undefined-key`.
@@ -288,26 +290,30 @@ impl Keymap {
 			.collect();
 		keys.sort_by(|a, b| ztrcmp(&a.0, &b.0).then_with(|| a.0.len().cmp(&b.0.len())));
 		let mut last: i32 = -1;
-		for (_, seq, k) in keys {
+		IntoIterator::into_iter(keys).for_each(|(_, seq, k)| {
 			let c = i32::from(seq.first().copied().unwrap_or(0));
 			self.scan_first(&mut last, c, f);
 			f(seq, k.bind.as_ref());
-		}
+		});
 		self.scan_first(&mut last, 255, f);
 	}
 
 	/// zsh `scankeys`' catch-up: the first-byte bindings after `*last` up
 	/// to `upto`.
 	fn scan_first(&self, last: &mut i32, upto: i32, f: &mut dyn FnMut(&[u8], Option<&Bind>)) {
-		while *last < upto {
+		let _ = omp_continuum::unfold(|| {
+			if *last >= upto {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			*last += 1;
 			let Ok(b) = u8::try_from(*last) else {
-				return;
+				return Some(std::ops::ControlFlow::Break(()));
 			};
 			if let First::Bound(bind) = &self.first[usize::from(b)] {
 				f(&[b], Some(bind));
 			}
-		}
+			None
+		});
 	}
 
 	/// zsh `scankeymap(km, 1, …)` over the bound sequences, in `bindkey`
@@ -401,9 +407,9 @@ impl NameTab {
 		let old = std::mem::take(&mut self.nodes);
 		self.nodes = vec![Vec::new(); old.len() * 4];
 		self.ct = 0;
-		for node in old.into_iter().flatten() {
+		IntoIterator::into_iter(old.into_iter().flatten()).for_each(|node| {
 			self.add(node);
-		}
+		});
 	}
 
 	/// zsh `removehashnode`.
@@ -495,13 +501,13 @@ impl Keymaps {
 		let nodes = std::mem::take(&mut self.names.nodes);
 		self.names.nodes = vec![Vec::new(); nodes.len()];
 		self.names.ct = 0;
-		for n in nodes.into_iter().flatten() {
+		IntoIterator::into_iter(nodes.into_iter().flatten()).for_each(|n| {
 			if self.unref_keymap(KmId(n.km)) != 0
 				&& let Some(km) = self.km_mut(n.km)
 			{
 				km.primary = None;
 			}
-		}
+		});
 		self.default_bindings(main_vi);
 	}
 
@@ -747,44 +753,48 @@ impl Keymaps {
 
 		// vi insert mode and emacs mode: 0-31 from the tables, 32-126
 		// self-insert, 127 as 8, 128-255 self-insert.
-		for i in 0..32 {
+		(0..32).for_each(|i| {
 			vmap.first[i] = th(bindings::VIINS[i]);
 			emap.first[i] = th(bindings::EMACS[i]);
-		}
-		for i in 32..256 {
+		});
+		(32..256).for_each(|i| {
 			vmap.first[i] = th(Some("self-insert"));
 			emap.first[i] = th(Some("self-insert"));
-		}
+		});
 		vmap.first[127] = vmap.first[8].clone();
 		emap.first[127] = emap.first[8].clone();
 
 		// vi command mode: 0-127 from the table, 128-255 undefined-key.
-		for (slot, &b) in amap.first.iter_mut().zip(&bindings::VICMD) {
-			*slot = th(b);
-		}
+		amap
+			.first
+			.iter_mut()
+			.zip(&bindings::VICMD)
+			.for_each(|(slot, &b)| {
+				*slot = th(b);
+			});
 
 		// Safe fallback keymap: .self-insert, except .accept-line for
 		// newline and return.
-		for slot in smap.first.iter_mut().take(256) {
+		smap.first.iter_mut().take(256).for_each(|slot| {
 			*slot = th(Some(".self-insert"));
-		}
+		});
 		smap.first[usize::from(b'\n')] = th(Some(".accept-line"));
 		smap.first[usize::from(b'\r')] = th(Some(".accept-line"));
 
 		let cursor = self.cursor.clone();
 		// vt100 arrow keys are bound by default, for historical reasons;
 		// both standard and keypad modes.
-		for km in [&mut vmap, &mut amap] {
+		IntoIterator::into_iter([&mut vmap, &mut amap]).for_each(|km| {
 			add_cursor_key(km, cursor.up.as_ref(), "up-line-or-history", b'A');
 			add_cursor_key(km, cursor.down.as_ref(), "down-line-or-history", b'B');
 			add_cursor_key(km, cursor.left.as_ref(), "vi-backward-char", b'D');
 			add_cursor_key(km, cursor.right.as_ref(), "vi-forward-char", b'C');
-		}
+		});
 		// vi visual selection and operator pending local maps.
-		for km in [&mut oppmap, &mut vismap] {
+		IntoIterator::into_iter([&mut oppmap, &mut vismap]).for_each(|km| {
 			add_cursor_key(km, cursor.up.as_ref(), "up-line", b'A');
 			add_cursor_key(km, cursor.down.as_ref(), "down-line", b'B');
-			for (seq, wid) in [
+			IntoIterator::into_iter([
 				(&b"k"[..], "up-line"),
 				(b"j", "down-line"),
 				(b"aa", "select-a-shell-word"),
@@ -793,13 +803,14 @@ impl Keymaps {
 				(b"iw", "select-in-word"),
 				(b"aW", "select-a-blank-word"),
 				(b"iW", "select-in-blank-word"),
-			] {
+			])
+			.for_each(|(seq, wid)| {
 				defbind(km, seq, w(wid));
-			}
-		}
+			});
+		});
 		// Escape in operator pending cancels the operation.
 		defbind(&mut oppmap, b"\x1b", w("vi-cmd-mode"));
-		for (seq, wid) in [
+		IntoIterator::into_iter([
 			(&b"\x1b"[..], "deactivate-region"),
 			(b"o", "exchange-point-and-mark"),
 			(b"p", "put-replace-selection"),
@@ -807,12 +818,13 @@ impl Keymaps {
 			(b"U", "vi-up-case"),
 			(b"x", "vi-delete"),
 			(b"~", "vi-oper-swap-case"),
-		] {
+		])
+		.for_each(|(seq, wid)| {
 			defbind(&mut vismap, seq, w(wid));
-		}
+		});
 
 		// vi mode: some common vim bindings.
-		for (seq, wid) in [
+		IntoIterator::into_iter([
 			(&b"ga"[..], "what-cursor-position"),
 			(b"ge", "vi-backward-word-end"),
 			(b"gE", "vi-backward-blank-word-end"),
@@ -820,12 +832,14 @@ impl Keymaps {
 			(b"gu", "vi-down-case"),
 			(b"gU", "vi-up-case"),
 			(b"g~", "vi-oper-swap-case"),
-		] {
+		])
+		.for_each(|(seq, wid)| {
 			defbind(&mut amap, seq, w(wid));
-		}
-		for (seq, s) in [(&b"g~~"[..], &b"g~g~"[..]), (b"guu", b"gugu"), (b"gUU", b"gUgU")] {
-			defbind(&mut amap, seq, Some(Bind::Str(BString::from(s))));
-		}
+		});
+		IntoIterator::into_iter([(&b"g~~"[..], &b"g~g~"[..]), (b"guu", b"gugu"), (b"gUU", b"gUgU")])
+			.for_each(|(seq, s)| {
+				defbind(&mut amap, seq, Some(Bind::Str(BString::from(s))));
+			});
 
 		// emacs mode: arrow keys.
 		add_cursor_key(&mut emap, cursor.up.as_ref(), "up-line-or-history", b'A');
@@ -834,7 +848,7 @@ impl Keymaps {
 		add_cursor_key(&mut emap, cursor.right.as_ref(), "forward-char", b'C');
 
 		// emacs mode: ^X sequences.
-		for (seq, wid) in [
+		IntoIterator::into_iter([
 			(&b"\x18*"[..], "expand-word"),
 			(b"\x18g", "list-expand"),
 			(b"\x18G", "list-expand"),
@@ -851,21 +865,22 @@ impl Keymaps {
 			(b"\x18u", "undo"),
 			(b"\x18\x18", "exchange-point-and-mark"),
 			(b"\x18=", "what-cursor-position"),
-		] {
+		])
+		.for_each(|(seq, wid)| {
 			defbind(&mut emap, seq, w(wid));
-		}
+		});
 
 		// Bracketed paste applicable to all keymaps.
-		for km in [&mut emap, &mut vmap, &mut amap] {
+		IntoIterator::into_iter([&mut emap, &mut vmap, &mut amap]).for_each(|km| {
 			defbind(km, b"\x1b[200~", w("bracketed-paste"));
-		}
+		});
 
 		// emacs mode: ESC sequences, all taken from the meta binding table.
-		for (i, wid) in bindings::META.iter().enumerate() {
+		bindings::META.iter().enumerate().for_each(|(i, wid)| {
 			if let (Some(wid), Ok(c)) = (*wid, u8::try_from(i)) {
 				defbind(&mut emap, &[0x1b, c], w(wid));
 			}
-		}
+		});
 
 		// Put the keymaps in the right namespace.
 		let vmap = KmId(self.alloc(vmap));

@@ -71,25 +71,33 @@ pub fn pound_insert(ed: &mut Editor) -> i32 {
 	if ed.line.get(ed.cs) == Some(&'#') {
 		utils::foredel(ed, 1, 0);
 		ed.cs = utils::findeol(ed);
-		while ed.cs != ed.line.len() {
+		omp_continuum::unfold(|| {
+			if ed.cs == ed.line.len() {
+				return Some(());
+			}
 			ed.cs += 1;
 			utils::vifirstnonblank(ed);
 			if ed.line.get(ed.cs) == Some(&'#') {
 				utils::foredel(ed, 1, 0);
 			}
 			ed.cs = utils::findeol(ed);
-		}
+			None
+		});
 	} else {
 		utils::insert_at_cs(ed, &['#']);
 		ed.cs -= 1;
 		ed.cs = utils::findeol(ed);
-		while ed.cs != ed.line.len() {
+		omp_continuum::unfold(|| {
+			if ed.cs == ed.line.len() {
+				return Some(());
+			}
 			ed.cs += 1;
 			utils::vifirstnonblank(ed);
 			utils::insert_at_cs(ed, &['#']);
 			ed.cs -= 1;
 			ed.cs = utils::findeol(ed);
-		}
+			None
+		});
 	}
 	ed.done = true;
 	0
@@ -109,31 +117,43 @@ pub fn copy_prev_word(ed: &mut Editor, wc: &WordChars) -> i32 {
 	}
 	let mut count = ed.zmod.mult;
 	let mut t0 = ed.cs;
-	let t1 = loop {
+	let t1 = match omp_continuum::unfold(|| {
 		let t1 = t0;
-		while t0 != 0 {
+		omp_continuum::unfold(|| {
+			if t0 == 0 {
+				return Some(());
+			}
 			let mut prev = t0;
 			utils::decpos(ed, &mut prev);
 			if wc.iword(ed.line[prev]) {
-				break;
+				return Some(());
 			}
 			t0 = prev;
-		}
-		while t0 != 0 {
+			None
+		});
+		omp_continuum::unfold(|| {
+			if t0 == 0 {
+				return Some(());
+			}
 			let mut prev = t0;
 			utils::decpos(ed, &mut prev);
 			if !wc.iword(ed.line[prev]) {
-				break;
+				return Some(());
 			}
 			t0 = prev;
-		}
+			None
+		});
 		count -= 1;
 		if count == 0 {
-			break t1;
+			return Some(std::ops::ControlFlow::Continue(t1));
 		}
 		if t0 == 0 {
-			return 1;
+			return Some(std::ops::ControlFlow::Break(1));
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	};
 	let copy = ed.line[t0..t1].to_vec();
 	utils::insert_at_cs(ed, &copy);
@@ -187,13 +207,13 @@ pub fn makequote(s: &[char]) -> Vec<char> {
 	let qtct = s.iter().filter(|&&c| c == '\'').count();
 	let mut out = Vec::with_capacity(s.len() + 2 + qtct * 3);
 	out.push('\'');
-	for &c in s {
+	IntoIterator::into_iter(s).for_each(|&c| {
 		if c == '\'' {
 			out.extend_from_slice(&['\'', '\\', '\'', '\'']);
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out.push('\'');
 	out
 }

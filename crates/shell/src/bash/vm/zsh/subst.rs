@@ -283,11 +283,11 @@ pub fn begin_pass(ex: &mut Expander<'_, '_>) -> X<()> {
 			_ => None,
 		})
 		.collect();
-	for (name, old, new) in undo {
+	IntoIterator::into_iter(undo).try_for_each(|(name, old, new)| -> X<()> {
 		if let Some(new) = new
 			&& params::getsparam(ex, &name)?.is_none_or(|now| now != new)
 		{
-			continue;
+			return Ok(());
 		}
 		match old {
 			Atom::Str(None) => params::unsetparam(ex, &name)?,
@@ -295,7 +295,8 @@ pub fn begin_pass(ex: &mut Expander<'_, '_>) -> X<()> {
 			Atom::List(items) => params::assignaparam(ex, &name, items, 0)?,
 			_ => {},
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -403,9 +404,13 @@ pub(super) fn call_math(
 /// else split at `IFS`.
 fn readoutput(ex: &mut Expander<'_, '_>, out: &[u8], qt: bool) -> X<Vec<Vec<u8>>> {
 	let mut end = out.len();
-	while end > 0 && at(out, end - 1) == b'\n' {
+	omp_continuum::unfold(|| {
+		if !(end > 0 && at(out, end - 1) == b'\n') {
+			return Some(());
+		}
 		end -= 1;
-	}
+		None
+	});
 	let buf = metafy(head(out, end));
 	if qt {
 		return Ok(vec![if buf.is_empty() { vec![NULARG] } else { buf }]);
@@ -439,7 +444,10 @@ pub(super) fn parse_subst_string(s: &[u8]) -> Result<Vec<u8>, Option<Vec<u8>>> {
 	}
 	let mut out = Vec::with_capacity(v.len());
 	let mut i = 0;
-	while i < v.len() {
+	omp_continuum::unfold(|| {
+		if i >= v.len() {
+			return Some(());
+		}
 		if at(&v, i) == STRING && v.get(i + 1) == Some(&SNULL) {
 			let k = text::getkeystring(tail(&v, i + 2), text::getkey::DOLLARS_QUOTE);
 			out.extend_from_slice(&k.text);
@@ -448,7 +456,8 @@ pub(super) fn parse_subst_string(s: &[u8]) -> Result<Vec<u8>, Option<Vec<u8>>> {
 			out.push(at(&v, i));
 			i += 1;
 		}
-	}
+		None
+	});
 	Ok(out)
 }
 
@@ -509,13 +518,16 @@ pub fn prefork(
 	let asssub = flags & PREFORK_TYPESET != 0 && opt(ex, ZshOpt::Kshtypeset)?;
 	let shfileexp = opt(ex, ZshOpt::Shfileexpansion)?;
 	let mut node = 0;
-	while node < list.nodes.len() {
+	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		if node >= list.nodes.len() {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		if flags & (PREFORK_SINGLE | PREFORK_ASSIGN) == PREFORK_ASSIGN
 			&& let Some(v) = keyvalpairelement(ex, list, node)?
 		{
 			node = v + 1;
 			*ret_flags |= PREFORK_KEY_VALUE;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if shfileexp {
 			let mut w = list.take(node);
@@ -532,10 +544,14 @@ pub fn prefork(
 		)? {
 			node = last + 1;
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if shfileexp {
 		let mut node = 0;
-		while node < list.nodes.len() {
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+			if node >= list.nodes.len() {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			if let Some(last) = stringsubst(
 				ex,
 				list,
@@ -546,14 +562,18 @@ pub fn prefork(
 			)? {
 				node = last + 1;
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 	let ignorebraces = opt(ex, ZshOpt::Ignorebraces)?;
 	let braceccl = opt(ex, ZshOpt::Braceccl)?;
 	let mut node = 0;
 	let mut keep = false;
 	let mut stop: Option<usize> = None;
-	while node < list.nodes.len() {
+	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		if node >= list.nodes.len() {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		if Some(node) == stop {
 			keep = false;
 		}
@@ -565,10 +585,10 @@ pub fn prefork(
 				{
 					*s -= 1;
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			node += 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if let Some(w) = list.nodes.get_mut(node) {
 			crate::bash::pattern::zsh::remnulargs(w);
@@ -577,11 +597,14 @@ pub fn prefork(
 			if !keep {
 				stop = Some(node + 1);
 			}
-			while list
-				.nodes
-				.get_mut(node)
-				.is_some_and(|w| brace::hasbraces(w, braceccl))
-			{
+			omp_continuum::unfold(|| {
+				if !(list
+					.nodes
+					.get_mut(node)
+					.is_some_and(|w| brace::hasbraces(w, braceccl)))
+				{
+					return Some(());
+				}
 				keep = true;
 				let words = brace::xpandbraces(list.node(node), braceccl);
 				let added = words.len();
@@ -590,9 +613,10 @@ pub fn prefork(
 					*s = *s + added - 1;
 				}
 				if added == 0 {
-					break;
+					return Some(());
 				}
-			}
+				None
+			});
 		}
 		if node < list.nodes.len() && !shfileexp {
 			let mut w = list.take(node);
@@ -600,7 +624,8 @@ pub fn prefork(
 			list.set(node, w);
 		}
 		node += 1;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(())
 }
 
@@ -651,107 +676,127 @@ fn stringsubst(
 	let mut n = n;
 	// Process substitutions first.
 	let mut i = 0;
-	while i < list.node(n).len() {
-		let w = list.node(n);
-		let c = at(w, i);
-		if (c == INANG || c == OUTANGPROC || (i == 0 && c == EQUALS)) && at(w, i + 1) == INPAR {
-			let mut j = i + 1;
-			if !text::skipparens(INPAR, OUTPAR, w, &mut j) {
-				// zsh `parsecmd`: no closing parenthesis.
-				let op = match c {
-					INANG => '<',
-					OUTANGPROC => '>',
-					_ => '=',
-				};
-				return Err(zerr(format!("unterminated `{op}(...)'")));
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if i >= list.node(n).len() {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
-			let body = span(w, i + 2, j - 1).to_vec();
-			let path = procsubst(ex, c, &body)?;
-			let mut nw = head(w, i).to_vec();
-			nw.extend_from_slice(&path);
-			let after = nw.len();
-			nw.extend_from_slice(tail(w, j));
-			list.set(n, nw);
-			i = after;
-		} else {
-			i += 1;
-		}
-	}
-	let mut i = 0;
-	while i < list.node(n).len() {
-		let c = at(list.node(n), i);
-		let qt = c == QSTRING;
-		if qt || c == STRING {
-			let c1 = at(list.node(n), i + 1);
-			if c1 == INPAR || c1 == INPARMATH {
-				if !qt {
-					list.array = true;
-				}
-				let (nn, pos) = comsubst(ex, list, n, i, qt, pf_flags)?;
-				n = nn;
-				i = pos;
-				continue;
-			} else if c1 == INBRACK {
-				let w = list.node(n);
+			let w = list.node(n);
+			let c = at(w, i);
+			if (c == INANG || c == OUTANGPROC || (i == 0 && c == EQUALS)) && at(w, i + 1) == INPAR {
 				let mut j = i + 1;
-				if !text::skipparens(INBRACK, OUTBRACK, w, &mut j) {
-					return Err(zerr("closing bracket missing"));
+				if !text::skipparens(INPAR, OUTPAR, w, &mut j) {
+					// zsh `parsecmd`: no closing parenthesis.
+					let op = match c {
+						INANG => '<',
+						OUTANGPROC => '>',
+						_ => '=',
+					};
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(zerr(
+						format!("unterminated `{op}(...)'"),
+					)))));
 				}
-				let expr = span(w, i + 2, j - 1).to_vec();
-				let rest = tail(w, j).to_vec();
-				let prefix = head(w, i).to_vec();
-				let val = arithsubst(ex, expr)?;
-				let mut nw = prefix;
-				nw.extend_from_slice(&val);
+				let body = span(w, i + 2, j - 1).to_vec();
+				let path = procsubst(ex, c, &body)?;
+				let mut nw = head(w, i).to_vec();
+				nw.extend_from_slice(&path);
 				let after = nw.len();
-				nw.extend_from_slice(&rest);
+				nw.extend_from_slice(tail(w, j));
 				list.set(n, nw);
 				i = after;
-				continue;
-			} else if c1 == SNULL {
-				let posix = opt(ex, ZshOpt::Posixstrings)?;
-				let narrow = crate::bash::vm::locale::charset(ex.k, ex.cx.store, ex.vp)
-					== crate::bash::vm::locale::Charset::Bytes;
-				let mut w = list.take(n);
-				let r = stringsubstquote(&mut w, i, posix, narrow);
-				list.set(n, w);
-				i = r?;
-				continue;
+			} else {
+				i += 1;
 			}
-			if (opt(ex, ZshOpt::Shwordsplit)? && pf_flags & PREFORK_NOSHWORDSPLIT == 0)
-				|| pf_flags & PREFORK_SPLIT != 0
-			{
-				pf_flags |= PREFORK_SHWORDSPLIT;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
+	}
+	let mut i = 0;
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if i >= list.node(n).len() {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
-			let r = paramsubst(
-				ex,
-				list,
-				n,
-				i,
-				qt,
-				pf_flags & (PREFORK_SINGLE | PREFORK_SHWORDSPLIT | PREFORK_SUBEXP),
-				ret_flags,
-			)?;
-			match r {
-				Some((nn, pos)) => {
+			let c = at(list.node(n), i);
+			let qt = c == QSTRING;
+			if qt || c == STRING {
+				let c1 = at(list.node(n), i + 1);
+				if c1 == INPAR || c1 == INPARMATH {
+					if !qt {
+						list.array = true;
+					}
+					let (nn, pos) = comsubst(ex, list, n, i, qt, pf_flags)?;
 					n = nn;
 					i = pos;
-				},
-				None => return Ok(None),
+					return Ok(std::ops::ControlFlow::Continue(()));
+				} else if c1 == INBRACK {
+					let w = list.node(n);
+					let mut j = i + 1;
+					if !text::skipparens(INBRACK, OUTBRACK, w, &mut j) {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+							zerr("closing bracket missing"),
+						))));
+					}
+					let expr = span(w, i + 2, j - 1).to_vec();
+					let rest = tail(w, j).to_vec();
+					let prefix = head(w, i).to_vec();
+					let val = arithsubst(ex, expr)?;
+					let mut nw = prefix;
+					nw.extend_from_slice(&val);
+					let after = nw.len();
+					nw.extend_from_slice(&rest);
+					list.set(n, nw);
+					i = after;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				} else if c1 == SNULL {
+					let posix = opt(ex, ZshOpt::Posixstrings)?;
+					let narrow = crate::bash::vm::locale::charset(ex.k, ex.cx.store, ex.vp)
+						== crate::bash::vm::locale::Charset::Bytes;
+					let mut w = list.take(n);
+					let r = stringsubstquote(&mut w, i, posix, narrow);
+					list.set(n, w);
+					i = r?;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				if (opt(ex, ZshOpt::Shwordsplit)? && pf_flags & PREFORK_NOSHWORDSPLIT == 0)
+					|| pf_flags & PREFORK_SPLIT != 0
+				{
+					pf_flags |= PREFORK_SHWORDSPLIT;
+				}
+				let r = paramsubst(
+					ex,
+					list,
+					n,
+					i,
+					qt,
+					pf_flags & (PREFORK_SINGLE | PREFORK_SHWORDSPLIT | PREFORK_SUBEXP),
+					ret_flags,
+				)?;
+				match r {
+					Some((nn, pos)) => {
+						n = nn;
+						i = pos;
+					},
+					None => {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(None))));
+					},
+				}
+				return Ok(std::ops::ControlFlow::Continue(()));
+			} else if c == QTICK || c == TICK {
+				if c == TICK {
+					list.array = true;
+				}
+				let (nn, pos) = comsubst(ex, list, n, i, c == QTICK, pf_flags)?;
+				n = nn;
+				i = pos;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			} else if asssub && (c == b'=' || c == EQUALS) && i != 0 {
+				pf_flags |= PREFORK_SINGLE;
 			}
-			continue;
-		} else if c == QTICK || c == TICK {
-			if c == TICK {
-				list.array = true;
-			}
-			let (nn, pos) = comsubst(ex, list, n, i, c == QTICK, pf_flags)?;
-			n = nn;
-			i = pos;
-			continue;
-		} else if asssub && (c == b'=' || c == EQUALS) && i != 0 {
-			pf_flags |= PREFORK_SINGLE;
-		}
-		i += 1;
+			i += 1;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	Ok(Some(n))
 }
@@ -774,14 +819,18 @@ fn comsubst(
 	let (body, end, paren) = if c == STRING || c == QSTRING {
 		if at(&w, i + 1) == INPARMATH {
 			let mut depth = 1;
-			while depth > 0 && j < w.len() {
+			omp_continuum::unfold(|| {
+				if !(depth > 0 && j < w.len()) {
+					return Some(());
+				}
 				j += 1;
 				match at(&w, j) {
 					OUTPARMATH => depth -= 1,
 					INPARMATH => depth += 1,
 					_ => {},
 				}
-			}
+				None
+			});
 			if at(&w, j) != OUTPARMATH {
 				return Err(zerr("failed to find end of math substitution"));
 			}
@@ -807,9 +856,13 @@ fn comsubst(
 		text::skipparens(INPAR, OUTPAR, &w, &mut j);
 		(span(&w, i + 2, j.saturating_sub(1).max(i + 2)).to_vec(), j, true)
 	} else {
-		while j < w.len() && at(&w, j) != c {
+		omp_continuum::unfold(|| {
+			if !(j < w.len() && at(&w, j) != c) {
+				return Some(());
+			}
 			j += 1;
-		}
+			None
+		});
 		if j >= w.len() {
 			return Err(zerr("failed to find end of command substitution"));
 		}
@@ -821,7 +874,10 @@ fn comsubst(
 	// `Nularg`s), so they are dropped here.
 	let mut b = Vec::with_capacity(body.len());
 	let mut k = 0;
-	while k < body.len() {
+	omp_continuum::unfold(|| {
+		if k >= body.len() {
+			return Some(());
+		}
 		let ch = at(&body, k);
 		if is_tok(ch)
 			&& ch != NULARG
@@ -835,7 +891,8 @@ fn comsubst(
 			b.push(ch);
 		}
 		k += 1;
-	}
+		None
+	});
 	let out = getoutput(ex, &b)?;
 	let mut words = readoutput(ex, &out, qt || pf_flags & PREFORK_SINGLE != 0)?;
 	let prefix = head(&w, i).to_vec();
@@ -866,9 +923,9 @@ fn comsubst(
 	list.set(n, nw);
 	let mut last = words.pop().unwrap_or_default();
 	let count = words.len();
-	for (k, mid) in words.into_iter().enumerate() {
+	words.into_iter().enumerate().for_each(|(k, mid)| {
 		list.insert(n + 1 + k, mid);
-	}
+	});
 	let ln = n + 1 + count;
 	let after = last.len();
 	last.extend_from_slice(&rest);
@@ -944,18 +1001,19 @@ fn getoutputfile(ex: &mut Expander<'_, '_>, body: &[u8]) -> X<Vec<u8>> {
 	let prefix = params::getsparam(ex, b"TMPPREFIX")?.unwrap_or_else(|| BString::from("/tmp/zsh"));
 	let pid = u64::from(ex.k.shell_pid);
 	let mut name = None;
-	for n in 0..64u64 {
+	let _ = omp_continuum::try_each(0..64u64, |n| -> X<std::ops::ControlFlow<_>> {
 		let mut h = ((pid << 32) | n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
 		let mut path = prefix.clone();
-		for _ in 0..6 {
+		(0..6).for_each(|_| {
 			path.push(LETTERS[(h % 62) as usize]);
 			h /= 62;
-		}
+		});
 		if fs_request(ex, FsReq::Stat { path: path.clone(), follow: false })?.is_none() {
 			name = Some(path);
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	let Some(path) = name else {
 		return Err(Stop::Fail(Diag::Usage {
 			msg: "process substitution failed: file exists".into(),
@@ -1051,19 +1109,26 @@ fn multsub(
 	if pf_flags & PREFORK_SPLIT != 0 {
 		let seps = params::seps(ex)?;
 		let mut i = 0;
-		while i < x.len() {
+		omp_continuum::unfold(|| {
+			if i >= x.len() {
+				return Some(());
+			}
 			let c = text::char_at(&x, i);
 			if !seps.iwsep(c) {
-				break;
+				return Some(());
 			}
 			*ms_flags |= MULTSUB_WS_AT_START;
 			i += text::charlen(&x, i, false);
-		}
+			None
+		});
 		x.drain(..i);
 		let (mut inq, mut inp) = (false, 0i32);
 		let mut start = 0;
 		let mut i = 0;
-		while i < x.len() {
+		omp_continuum::unfold(|| {
+			if i >= x.len() {
+				return Some(());
+			}
 			let ch = match x.get_mut(i) {
 				Some(c) if *c == DASH => {
 					*c = b'-';
@@ -1084,26 +1149,31 @@ fn multsub(
 					_ => {},
 				}
 				i += l;
-				continue;
+				return None;
 			}
 			l = seps.charlen(&x, i);
 			if !inq && inp == 0 && seps.sep_at(&x, i) {
 				list.nodes.push(span(&x, start, i).to_vec());
 				let mut j = i + l;
-				while j < x.len() && seps.sep_at(&x, j) {
+				omp_continuum::unfold(|| {
+					if !(j < x.len() && seps.sep_at(&x, j)) {
+						return Some(());
+					}
 					j += seps.charlen(&x, j);
-				}
+					None
+				});
 				if j >= x.len() {
 					*ms_flags |= MULTSUB_WS_AT_END;
 					start = x.len();
-					break;
+					return Some(());
 				}
 				start = j;
 				i = j;
-				continue;
+				return None;
 			}
 			i += l;
-		}
+			None
+		});
 		if start < x.len() || list.nodes.is_empty() {
 			list.nodes.push(tail(&x, start).to_vec());
 		}
@@ -1157,20 +1227,26 @@ pub fn filesub(ex: &mut Expander<'_, '_>, s: &mut Vec<u8>, assign: u32) -> X<()>
 		}
 	}
 	let mut from = 0;
-	while let Some(p) = tail(s, from)
-		.iter()
-		.position(|&c| c == b':')
-		.map(|p| p + from)
-	{
-		if eql.is_none_or(|e| p > e) && matches!(at(s, p + 1), TILDE | EQUALS) {
-			let mut rest = tail(s, p + 1).to_vec();
-			if filesubstr(ex, &mut rest, assign)? {
-				s.truncate(p + 1);
-				s.extend_from_slice(&rest);
-			}
+	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		match tail(s, from)
+			.iter()
+			.position(|&c| c == b':')
+			.map(|p| p + from)
+		{
+			Some(p) => {
+				if eql.is_none_or(|e| p > e) && matches!(at(s, p + 1), TILDE | EQUALS) {
+					let mut rest = tail(s, p + 1).to_vec();
+					if filesubstr(ex, &mut rest, assign)? {
+						s.truncate(p + 1);
+						s.extend_from_slice(&rest);
+					}
+				}
+				from = p + 1;
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+			_ => Ok(std::ops::ControlFlow::Break(())),
 		}
-		from = p + 1;
-	}
+	})?;
 	Ok(())
 }
 
@@ -1283,9 +1359,13 @@ pub fn filesubstr(ex: &mut Expander<'_, '_>, s: &mut Vec<u8>, assign: u32) -> X<
 		}
 	} else if at(s, 0) == EQUALS && opt(ex, ZshOpt::Equals)? && s.len() > 1 && at(s, 1) != INPAR {
 		let mut pp = 1;
-		while !isend2(at(s, pp)) {
+		omp_continuum::unfold(|| {
+			if isend2(at(s, pp)) {
+				return Some(());
+			}
 			pp += 1;
-		}
+			None
+		});
 		let nomatch = opt(ex, ZshOpt::Nomatch)?;
 		if let Some(exp) = equalsubstr(ex, span(s, 1, pp), assign != 0, nomatch)? {
 			let mut r = exp;
@@ -1496,7 +1576,7 @@ fn subst_parse_str(s: &[u8], single: bool) -> Option<Vec<u8>> {
 	let mut p = crate::bash::syntax::zsh::parsestr(s).ok()?;
 	if !single {
 		let mut q = false;
-		for c in &mut p {
+		IntoIterator::into_iter(&mut p).for_each(|c| {
 			if !q {
 				if *c == QSTRING {
 					*c = STRING;
@@ -1507,7 +1587,7 @@ fn subst_parse_str(s: &[u8], single: bool) -> Option<Vec<u8>> {
 			if *c == DNULL {
 				q = !q;
 			}
-		}
+		});
 	}
 	Some(p)
 }
@@ -1594,18 +1674,22 @@ fn dopadding(
 	fn chars(x: &[u8], mb: bool) -> Vec<&[u8]> {
 		let mut v = Vec::new();
 		let mut i = 0;
-		while i < x.len() {
+		omp_continuum::unfold(|| {
+			if i >= x.len() {
+				return Some(());
+			}
 			let l = text::charlen(x, i, mb);
 			v.push(span(x, i, i + l));
 			i += l;
-		}
+			None
+		});
 		v
 	}
 	/// Append the characters `cs`.
 	fn put(out: &mut Vec<u8>, cs: &[&[u8]]) {
-		for c in cs {
+		IntoIterator::into_iter(cs).for_each(|c| {
 			out.extend_from_slice(c);
-		}
+		});
 	}
 	let sc = chars(s, mb);
 	let ls = sc.len();
@@ -1630,9 +1714,9 @@ fn dopadding(
 				if m > 0 {
 					put(out, tail(&pm, pm.len() - m));
 				}
-				for _ in 0..f / pm.len() {
+				(0..f / pm.len()).for_each(|_| {
 					put(out, &pm);
-				}
+				});
 			}
 			put(out, &pre1);
 		}
@@ -1646,9 +1730,9 @@ fn dopadding(
 			let f = f - post1.len();
 			put(out, &post1);
 			if !qm.is_empty() {
-				for _ in 0..f / qm.len() {
+				(0..f / qm.len()).for_each(|_| {
 					put(out, &qm);
-				}
+				});
 				put(out, head(&qm, f % qm.len()));
 			}
 		}
@@ -1702,9 +1786,13 @@ pub fn eltpcmp_coll(
 		return cmp0;
 	}
 	let mut i = 0;
-	while i < a.len() && i < b.len() && at(a, i) == at(b, i) {
+	omp_continuum::unfold(|| {
+		if !(i < a.len() && i < b.len() && at(a, i) == at(b, i)) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let (mut ai, mut bi) = (i, i);
 	let ca = |k: usize| a.get(k).copied().unwrap_or(0);
 	let cb = |k: usize| b.get(k).copied().unwrap_or(0);
@@ -1720,33 +1808,53 @@ pub fn eltpcmp_coll(
 		}
 	}
 	if mul == 0 && (ca(ai).is_ascii_digit() || cb(bi).is_ascii_digit()) {
-		while ai > 0 && ca(ai - 1).is_ascii_digit() {
+		omp_continuum::unfold(|| {
+			if !(ai > 0 && ca(ai - 1).is_ascii_digit()) {
+				return Some(());
+			}
 			ai -= 1;
 			bi -= 1;
-		}
+			None
+		});
 		mul = if numeric < 0 && ai > 0 && ca(ai - 1) == b'-' {
 			-1
 		} else {
 			1
 		};
 		if ca(ai).is_ascii_digit() && cb(bi).is_ascii_digit() {
-			while ca(ai) == b'0' {
+			omp_continuum::unfold(|| {
+				if ca(ai) != b'0' {
+					return Some(());
+				}
 				ai += 1;
-			}
-			while cb(bi) == b'0' {
+				None
+			});
+			omp_continuum::unfold(|| {
+				if cb(bi) != b'0' {
+					return Some(());
+				}
 				bi += 1;
-			}
-			while ca(ai).is_ascii_digit() && ca(ai) == cb(bi) {
+				None
+			});
+			omp_continuum::unfold(|| {
+				if !(ca(ai).is_ascii_digit() && ca(ai) == cb(bi)) {
+					return Some(());
+				}
 				ai += 1;
 				bi += 1;
-			}
+				None
+			});
 			if ca(ai).is_ascii_digit() || cb(bi).is_ascii_digit() {
 				let d = i32::from(ca(ai)) - i32::from(cb(bi));
 				let c = (mul * d).cmp(&0);
-				while ca(ai).is_ascii_digit() && cb(bi).is_ascii_digit() {
+				omp_continuum::unfold(|| {
+					if !(ca(ai).is_ascii_digit() && cb(bi).is_ascii_digit()) {
+						return Some(());
+					}
 					ai += 1;
 					bi += 1;
-				}
+					None
+				});
 				if ca(ai).is_ascii_digit() && !cb(bi).is_ascii_digit() {
 					return if mul > 0 {
 						Ordering::Greater
@@ -1813,9 +1921,9 @@ pub fn strmetasort(
 			o
 		}
 	});
-	for (slot, (_, _, v)) in items.iter_mut().zip(keyed) {
+	items.iter_mut().zip(keyed).for_each(|(slot, (_, _, v))| {
 		*slot = v;
-	}
+	});
 }
 
 /// zsh `zhuniqarray`: drop repeated elements, keeping the first.
@@ -1877,38 +1985,51 @@ pub(super) fn do_getmatch(
 	let env = zpattern::char_env(ex)?;
 	let mut keep = true;
 	let mut out = Vec::with_capacity(vals.len());
-	for v in vals.iter() {
-		let mut caps = Captures::default();
-		let mut err: Option<Stop> = None;
-		let subject = v.clone();
-		let r = {
-			let mut repl = |c: &Captures, buf: &mut Vec<u8>| {
-				if err.is_some() {
-					return;
-				}
-				match replacement(ex, replstr.unwrap_or_default(), &subject, c) {
-					Ok(t) => buf.extend_from_slice(&t),
-					Err(e) => err = Some(e),
-				}
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_each(vals.iter(), |v| -> X<std::ops::ControlFlow<_>> {
+			let mut caps = Captures::default();
+			let mut err: Option<Stop> = None;
+			let subject = v.clone();
+			let r = {
+				let mut repl = |c: &Captures, buf: &mut Vec<u8>| {
+					if err.is_some() {
+						return;
+					}
+					match replacement(ex, replstr.unwrap_or_default(), &subject, c) {
+						Ok(t) => buf.extend_from_slice(&t),
+						Err(e) => err = Some(e),
+					}
+				};
+				let repl: Option<&mut crate::bash::pattern::zsh::Replace<'_>> = if replstr.is_some() {
+					Some(&mut repl)
+				} else {
+					None
+				};
+				crate::bash::pattern::zsh::getmatch(
+					v,
+					pat,
+					flags,
+					flnum,
+					repl,
+					&o,
+					&env.env(),
+					&mut caps,
+				)
 			};
-			let repl: Option<&mut crate::bash::pattern::zsh::Replace<'_>> = if replstr.is_some() {
-				Some(&mut repl)
-			} else {
-				None
-			};
-			crate::bash::pattern::zsh::getmatch(v, pat, flags, flnum, repl, &o, &env.env(), &mut caps)
-		};
-		if let Some(e) = err {
-			return Err(e);
-		}
-		let r = r.map_err(|_| zpattern::bad_pattern(pat))?;
-		if caps.whole.is_some() || caps.groups.is_some() {
-			zpattern::set_match_vars(ex, &subject, &caps)?;
-		}
-		if r.keep || scalar {
-			out.push(r.value);
-		}
-		keep &= r.keep;
+			if let Some(e) = err {
+				return Ok(std::ops::ControlFlow::Break(Err(e)));
+			}
+			let r = r.map_err(|_| zpattern::bad_pattern(pat))?;
+			if caps.whole.is_some() || caps.groups.is_some() {
+				zpattern::set_match_vars(ex, &subject, &caps)?;
+			}
+			if r.keep || scalar {
+				out.push(r.value);
+			}
+			keep &= r.keep;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	*vals = out;
 	Ok(keep)
@@ -2045,213 +2166,267 @@ fn paramsubst(
 			let mut escapes = false;
 			let mut tok_arg = false;
 			s += 1;
-			loop {
-				let c = at(d, s);
-				if c == b')' || c == OUTPAR || c == 0 {
-					if c == 0 {
-						return Err(flagerr(d, aptr, s));
+			match omp_continuum::try_unfold(
+				|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+					let c = at(d, s);
+					if c == b')' || c == OUTPAR || c == 0 {
+						if c == 0 {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								flagerr(d, aptr, s),
+							))));
+						}
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 					}
-					break;
-				}
-				match c {
-					b'~' | TILDE => tok_arg = !tok_arg,
-					b'A' => arrasg += 1,
-					b'@' => nojoin = 2,
-					b'*' | STAR => flags |= SubFlags::EGLOB,
-					b'M' => flags |= SubFlags::MATCH,
-					b'R' => flags |= SubFlags::REST,
-					b'B' => flags |= SubFlags::BIND,
-					b'E' => flags |= SubFlags::EIND,
-					b'N' => flags |= SubFlags::LEN,
-					b'S' => flags |= SubFlags::SUBSTR,
-					b'I' => {
-						s += 1;
-						let (num, _) = get_intarg(ex, d, &mut s)?;
-						if num < 0 {
-							return Err(flagerr(d, aptr, s));
-						}
-						flnum = num;
-						s -= 1;
-					},
-					b'L' => casmod = Some(text::CaseMod::Lower),
-					b'U' => casmod = Some(text::CaseMod::Upper),
-					b'C' => casmod = Some(text::CaseMod::Caps),
-					b'o' => {
-						if sortit == 0 {
-							sortit |= SORTIT_SOMEHOW;
-						}
-					},
-					b'O' => sortit |= SORTIT_BACKWARDS,
-					b'i' => sortit |= SORTIT_IGNORING_CASE,
-					b'n' => sortit |= SORTIT_NUMERICALLY,
-					b'-' | DASH => sortit |= SORTIT_NUMERICALLY_SIGNED,
-					b'a' => {
-						sortit |= SORTIT_SOMEHOW;
-						indord = true;
-					},
-					b'D' => mods |= 1,
-					b'V' => mods |= 2,
-					b'q' => {
-						if quotetype == qt::DOLLARS || quotetype == qt::BACKSLASH_PATTERN {
-							return Err(flagerr(d, aptr, s));
-						}
-						if is_dash(at(d, s + 1)) || at(d, s + 1) == b'+' {
-							if quotemod != 0 {
-								return Err(flagerr(d, aptr, s));
-							}
+					match c {
+						b'~' | TILDE => tok_arg = !tok_arg,
+						b'A' => arrasg += 1,
+						b'@' => nojoin = 2,
+						b'*' | STAR => flags |= SubFlags::EGLOB,
+						b'M' => flags |= SubFlags::MATCH,
+						b'R' => flags |= SubFlags::REST,
+						b'B' => flags |= SubFlags::BIND,
+						b'E' => flags |= SubFlags::EIND,
+						b'N' => flags |= SubFlags::LEN,
+						b'S' => flags |= SubFlags::SUBSTR,
+						b'I' => {
 							s += 1;
-							quotemod = 1;
-							quotetype = if at(d, s) == b'+' {
-								qt::QUOTEDZPUTS
-							} else {
-								qt::SINGLE_OPTIONAL
-							};
-						} else {
-							if quotetype == qt::SINGLE_OPTIONAL {
-								return Err(flagerr(d, aptr, s));
+							let (num, _) = get_intarg(ex, d, &mut s)?;
+							if num < 0 {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(flagerr(d, aptr, s)),
+								)));
 							}
-							quotemod += 1;
-							quotetype += 1;
-						}
-					},
-					b'b' => {
-						if quotemod != 0 || quotetype != qt::NONE {
-							return Err(flagerr(d, aptr, s));
-						}
-						quotemod = 1;
-						quotetype = qt::BACKSLASH_PATTERN;
-					},
-					b'Q' => quotemod -= 1,
-					b'X' => quoteerr = true,
-					b'e' => eval = true,
-					b'P' => aspar = true,
-					b'c' => whichlen = 1,
-					b'w' => whichlen = 2,
-					b'W' => whichlen = 3,
-					b'f' => spsep = Some(b"\n".to_vec()),
-					b'F' => sep = Some(b"\n".to_vec()),
-					b'0' => spsep = Some(vec![META, b' ']),
-					b's' | b'j' => {
-						let tt = c == b's';
-						s += 1;
-						let (t, arglen) = subscript::get_strarg(d, s, mb);
-						if t >= d.len() {
-							return Err(flagerr(d, aptr, s));
-						}
-						let start = (s + text::charlen(d, s, mb)).min(t);
-						let arg = untok_and_escape(ex, span(d, start, t), escapes, tok_arg)?;
-						if tt {
-							spsep = Some(arg);
-						} else {
-							sep = Some(arg);
-						}
-						s = t + arglen - 1;
-					},
-					b'l' | b'r' => {
-						let tt = c == b'l';
-						s += 1;
-						let del0 = s;
-						let (num, dellen) = get_intarg(ex, d, &mut s)?;
-						if num < 0 {
-							return Err(flagerr(d, aptr, s));
-						}
-						if tt {
-							prenum = num;
-						} else {
-							postnum = num;
-						}
-						if dellen == 0 || tail(d, s).get(..dellen) != d.get(del0..del0 + dellen) {
+							flnum = num;
 							s -= 1;
-						} else {
+						},
+						b'L' => casmod = Some(text::CaseMod::Lower),
+						b'U' => casmod = Some(text::CaseMod::Upper),
+						b'C' => casmod = Some(text::CaseMod::Caps),
+						b'o' => {
+							if sortit == 0 {
+								sortit |= SORTIT_SOMEHOW;
+							}
+						},
+						b'O' => sortit |= SORTIT_BACKWARDS,
+						b'i' => sortit |= SORTIT_IGNORING_CASE,
+						b'n' => sortit |= SORTIT_NUMERICALLY,
+						b'-' | DASH => sortit |= SORTIT_NUMERICALLY_SIGNED,
+						b'a' => {
+							sortit |= SORTIT_SOMEHOW;
+							indord = true;
+						},
+						b'D' => mods |= 1,
+						b'V' => mods |= 2,
+						b'q' => {
+							if quotetype == qt::DOLLARS || quotetype == qt::BACKSLASH_PATTERN {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(flagerr(d, aptr, s)),
+								)));
+							}
+							if is_dash(at(d, s + 1)) || at(d, s + 1) == b'+' {
+								if quotemod != 0 {
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(flagerr(d, aptr, s)),
+									)));
+								}
+								s += 1;
+								quotemod = 1;
+								quotetype = if at(d, s) == b'+' {
+									qt::QUOTEDZPUTS
+								} else {
+									qt::SINGLE_OPTIONAL
+								};
+							} else {
+								if quotetype == qt::SINGLE_OPTIONAL {
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(flagerr(d, aptr, s)),
+									)));
+								}
+								quotemod += 1;
+								quotetype += 1;
+							}
+						},
+						b'b' => {
+							if quotemod != 0 || quotetype != qt::NONE {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(flagerr(d, aptr, s)),
+								)));
+							}
+							quotemod = 1;
+							quotetype = qt::BACKSLASH_PATTERN;
+						},
+						b'Q' => quotemod -= 1,
+						b'X' => quoteerr = true,
+						b'e' => eval = true,
+						b'P' => aspar = true,
+						b'c' => whichlen = 1,
+						b'w' => whichlen = 2,
+						b'W' => whichlen = 3,
+						b'f' => spsep = Some(b"\n".to_vec()),
+						b'F' => sep = Some(b"\n".to_vec()),
+						b'0' => spsep = Some(vec![META, b' ']),
+						b's' | b'j' => {
+							let tt = c == b's';
+							s += 1;
 							let (t, arglen) = subscript::get_strarg(d, s, mb);
 							if t >= d.len() {
-								return Err(flagerr(d, aptr, s));
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(flagerr(d, aptr, s)),
+								)));
 							}
 							let start = (s + text::charlen(d, s, mb)).min(t);
 							let arg = untok_and_escape(ex, span(d, start, t), escapes, tok_arg)?;
 							if tt {
-								premul = Some(arg);
+								spsep = Some(arg);
 							} else {
-								postmul = Some(arg);
+								sep = Some(arg);
 							}
-							s = t + arglen;
-							if tail(d, s).get(..dellen) == d.get(del0..del0 + dellen) {
+							s = t + arglen - 1;
+						},
+						b'l' | b'r' => {
+							let tt = c == b'l';
+							s += 1;
+							let del0 = s;
+							let (num, dellen) = get_intarg(ex, d, &mut s)?;
+							if num < 0 {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(flagerr(d, aptr, s)),
+								)));
+							}
+							if tt {
+								prenum = num;
+							} else {
+								postnum = num;
+							}
+							if dellen == 0 || tail(d, s).get(..dellen) != d.get(del0..del0 + dellen) {
+								s -= 1;
+							} else {
 								let (t, arglen) = subscript::get_strarg(d, s, mb);
 								if t >= d.len() {
-									return Err(flagerr(d, aptr, s));
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(flagerr(d, aptr, s)),
+									)));
 								}
 								let start = (s + text::charlen(d, s, mb)).min(t);
 								let arg = untok_and_escape(ex, span(d, start, t), escapes, tok_arg)?;
 								if tt {
-									preone = Some(arg);
+									premul = Some(arg);
 								} else {
-									postone = Some(arg);
+									postmul = Some(arg);
 								}
-								s = t + arglen - 1;
-							} else {
-								s -= 1;
+								s = t + arglen;
+								if tail(d, s).get(..dellen) == d.get(del0..del0 + dellen) {
+									let (t, arglen) = subscript::get_strarg(d, s, mb);
+									if t >= d.len() {
+										return Ok(std::ops::ControlFlow::Break(
+											std::ops::ControlFlow::Break(Err(flagerr(d, aptr, s))),
+										));
+									}
+									let start = (s + text::charlen(d, s, mb)).min(t);
+									let arg = untok_and_escape(ex, span(d, start, t), escapes, tok_arg)?;
+									if tt {
+										preone = Some(arg);
+									} else {
+										postone = Some(arg);
+									}
+									s = t + arglen - 1;
+								} else {
+									s -= 1;
+								}
 							}
-						}
-					},
-					b'm' => {},
-					b'p' => escapes = true,
-					b'k' => hkeys = params::SCANPM_WANTKEYS,
-					b'v' => hvals = params::SCANPM_WANTVALS,
-					b't' => wantt = true,
-					b'%' => presc += 1,
-					b'g' => {
-						s += 1;
-						let (t, arglen) = subscript::get_strarg(d, s, mb);
-						if getkeys < 0 {
-							getkeys = 0;
-						}
-						if t >= d.len() {
-							return Err(flagerr(d, aptr, s));
-						}
-						let mut k = s + text::charlen(d, s, mb);
-						while k < t {
-							match at(d, k) {
-								b'e' => getkeys |= 2,
-								b'o' => getkeys |= 1,
-								b'c' => getkeys |= 4,
-								_ => return Err(flagerr(d, aptr, k)),
+						},
+						b'm' => {},
+						b'p' => escapes = true,
+						b'k' => hkeys = params::SCANPM_WANTKEYS,
+						b'v' => hvals = params::SCANPM_WANTVALS,
+						b't' => wantt = true,
+						b'%' => presc += 1,
+						b'g' => {
+							s += 1;
+							let (t, arglen) = subscript::get_strarg(d, s, mb);
+							if getkeys < 0 {
+								getkeys = 0;
 							}
-							k += 1;
-						}
-						s = t + arglen - 1;
-					},
-					b'z' => shsplit = crate::bash::syntax::zsh::LEXFLAGS_ACTIVE,
-					b'Z' => {
-						s += 1;
-						let (t, arglen) = subscript::get_strarg(d, s, mb);
-						if t >= d.len() {
-							return Err(flagerr(d, aptr, s));
-						}
-						let mut k = s + text::charlen(d, s, mb);
-						while k < t {
-							match at(d, k) {
-								b'c' => shsplit |= crate::bash::syntax::zsh::LEXFLAGS_COMMENTS_KEEP,
-								b'C' => shsplit |= crate::bash::syntax::zsh::LEXFLAGS_COMMENTS_STRIP,
-								b'n' => shsplit |= crate::bash::syntax::zsh::LEXFLAGS_NEWLINE,
-								_ => return Err(flagerr(d, aptr, k)),
+							if t >= d.len() {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(flagerr(d, aptr, s)),
+								)));
 							}
-							k += 1;
-						}
-						s = t + arglen - 1;
-					},
-					b'u' => unique = true,
-					b'#' | POUND => evalchar = true,
-					b'_' => {
-						s += 1;
-						let (t, arglen) = subscript::get_strarg(d, s, mb);
-						if t >= d.len() || t > s + text::charlen(d, s, mb) {
-							return Err(flagerr(d, aptr, s));
-						}
-						s = t + arglen - 1;
-					},
-					_ => return Err(flagerr(d, aptr, s)),
-				}
-				s += 1;
+							let mut k = s + text::charlen(d, s, mb);
+							if omp_continuum::unfold(|| {
+								if k >= t {
+									return Some(std::ops::ControlFlow::Continue(()));
+								}
+								match at(d, k) {
+									b'e' => getkeys |= 2,
+									b'o' => getkeys |= 1,
+									b'c' => getkeys |= 4,
+									_ => return Some(std::ops::ControlFlow::Break(())),
+								}
+								k += 1;
+								None
+							}) == std::ops::ControlFlow::Break(())
+							{
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(flagerr(d, aptr, k)),
+								)));
+							}
+							s = t + arglen - 1;
+						},
+						b'z' => shsplit = crate::bash::syntax::zsh::LEXFLAGS_ACTIVE,
+						b'Z' => {
+							s += 1;
+							let (t, arglen) = subscript::get_strarg(d, s, mb);
+							if t >= d.len() {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(flagerr(d, aptr, s)),
+								)));
+							}
+							let mut k = s + text::charlen(d, s, mb);
+							if omp_continuum::unfold(|| {
+								if k >= t {
+									return Some(std::ops::ControlFlow::Continue(()));
+								}
+								match at(d, k) {
+									b'c' => shsplit |= crate::bash::syntax::zsh::LEXFLAGS_COMMENTS_KEEP,
+									b'C' => shsplit |= crate::bash::syntax::zsh::LEXFLAGS_COMMENTS_STRIP,
+									b'n' => shsplit |= crate::bash::syntax::zsh::LEXFLAGS_NEWLINE,
+									_ => return Some(std::ops::ControlFlow::Break(())),
+								}
+								k += 1;
+								None
+							}) == std::ops::ControlFlow::Break(())
+							{
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(flagerr(d, aptr, k)),
+								)));
+							}
+							s = t + arglen - 1;
+						},
+						b'u' => unique = true,
+						b'#' | POUND => evalchar = true,
+						b'_' => {
+							s += 1;
+							let (t, arglen) = subscript::get_strarg(d, s, mb);
+							if t >= d.len() || t > s + text::charlen(d, s, mb) {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(flagerr(d, aptr, s)),
+								)));
+							}
+							s = t + arglen - 1;
+						},
+						_ => {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								flagerr(d, aptr, s),
+							))));
+						},
+					}
+					s += 1;
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
 			}
 			s += 1;
 		}
@@ -2259,7 +2434,7 @@ fn paramsubst(
 	let premul = premul.unwrap_or_else(|| b" ".to_vec());
 	let postmul = postmul.unwrap_or_else(|| b" ".to_vec());
 
-	loop {
+	match omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		let c = at(d, s);
 		if c == b'^' || c == HAT {
 			s += 1;
@@ -2312,15 +2487,24 @@ fn paramsubst(
 				if let Some(c) = l.nodes.get_mut(n).and_then(|w| w.get_mut(aptr)) {
 					*c = b'$';
 				}
-				return Ok(Some((n, aptr + 1)));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Some((
+					n,
+					aptr + 1,
+				))))));
 			} else {
-				return Err(bad_subst());
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+					Err(bad_subst()),
+				)));
 			}
 		} else if inbrace && is_null(c) && c != BNULL {
 			s += 1;
 		} else {
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	if qt {
 		globsubst = 0;
@@ -2364,9 +2548,13 @@ fn paramsubst(
 		if ps.val.first() == Some(&NULARG) {
 			ps.val.remove(0);
 		}
-		while is_null(at(d, s)) {
+		omp_continuum::unfold(|| {
+			if !(is_null(at(d, s))) {
+				return Some(());
+			}
 			s += 1;
-		}
+			None
+		});
 		if ms_flags & MULTSUB_PARAM_NAME != 0 {
 			if ps.isarr != 0 {
 				let a = ps.aval.take().unwrap_or_default();
@@ -2476,10 +2664,10 @@ fn paramsubst(
 	}
 	let _ = idbeg_pos;
 	// The parameter's value into val/aval, through further subscripts.
-	loop {
+	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 		if v.is_none() {
 			if !((inbrace || (!ksh && ps.vunset != 0)) && isbrack(at(src, sp))) {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			if ps.vunset != 0 {
 				ps.val = Vec::new();
@@ -2494,11 +2682,13 @@ fn paramsubst(
 			let os = sp;
 			subscript::getindex(ex, src, &mut sp, &mut tv, if qt { SCANPM_DQUOTED } else { 0 })?;
 			if sp == os {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			v = Some(tv);
 		}
-		let Some(mut fv) = v.take() else { break };
+		let Some(mut fv) = v.take() else {
+			return Ok(std::ops::ControlFlow::Break(()));
+		};
 		ps.isarr = i32::try_from(fv.isarr).unwrap_or(-1);
 		if fv.isarr != 0 {
 			if fv.isarr == SCANPM_WANTINDEX {
@@ -2533,9 +2723,10 @@ fn paramsubst(
 			Some(super::specials::Special::Argv | super::specials::Special::Star)
 		);
 		if !inbrace {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if inbrace {
 		let c = at(src, sp);
 		if !is_dash(c)
@@ -2576,9 +2767,13 @@ fn paramsubst(
 		idbeg = span(src, idbeg_pos.min(idend), idend).to_vec();
 	}
 	if inbrace {
-		while is_null(at(src, sp)) {
+		omp_continuum::unfold(|| {
+			if !(is_null(at(src, sp))) {
+				return Some(());
+			}
 			sp += 1;
-		}
+			None
+		});
 	}
 	let mut colf = at(src, sp) == b':';
 	if colf {
@@ -2588,18 +2783,22 @@ fn paramsubst(
 	let mut fstr_at = sp;
 	if inbrace {
 		let mut bct = 1;
-		while fstr_at < src.len() {
+		omp_continuum::unfold(|| {
+			if fstr_at >= src.len() {
+				return Some(());
+			}
 			let c = at(src, fstr_at);
 			if c == INBRACE {
 				bct += 1;
 			} else if c == OUTBRACE {
 				bct -= 1;
 				if bct == 0 {
-					break;
+					return Some(());
 				}
 			}
 			fstr_at += 1;
-		}
+			None
+		});
 		if bct != 0 {
 			return Err(zerr("closing brace expected"));
 		}
@@ -2672,7 +2871,10 @@ fn paramsubst(
 			}
 			let mut body = tail(&sbody, k).to_vec();
 			let mut ptr = 0;
-			while ptr < body.len() && at(&body, ptr) != b'/' {
+			omp_continuum::unfold(|| {
+				if !(ptr < body.len() && at(&body, ptr) != b'/') {
+					return Some(());
+				}
 				if matches!(at(&body, ptr), BNULL | BNULLKEEP | b'\\') && ptr + 1 < body.len() {
 					if at(&body, ptr + 1) == b'/' {
 						body.remove(ptr);
@@ -2681,7 +2883,8 @@ fn paramsubst(
 					}
 				}
 				ptr += 1;
-			}
+				None
+			});
 			replstr = Some(if ptr + 1 < body.len() {
 				tail(&body, ptr + 1).to_vec()
 			} else {
@@ -2854,9 +3057,9 @@ fn paramsubst(
 						} else {
 							items = ps.aval.clone().unwrap_or_default();
 						}
-						for it in &mut items {
+						IntoIterator::into_iter(&mut items).for_each(|it| {
 							untokenize(it);
-						}
+						});
 						let mut name = idbeg.clone();
 						untokenize(&mut name);
 						let assigned = items.clone();
@@ -2967,9 +3170,9 @@ fn paramsubst(
 				}
 				let r = if ps.vunset == 0 && ps.isarr != 0 {
 					let mut a = ps.aval.take().unwrap_or_default();
-					for e in &mut a {
+					IntoIterator::into_iter(&mut a).for_each(|e| {
 						untokenize(e);
-					}
+					});
 					let r = do_getmatch(ex, &mut a, false, &pat, flags, flnum, replstr.as_deref());
 					ps.aval = Some(a);
 					r.map(|_| ())
@@ -3076,10 +3279,10 @@ fn paramsubst(
 					}
 				} else {
 					let mut out = Vec::with_capacity(2 * outlen);
-					for i in 0..outlen {
+					(0..outlen).for_each(|i| {
 						out.extend(a.get(i.checked_rem(alen).unwrap_or(0)).cloned());
 						out.extend(zip.get(i.checked_rem(ziplen).unwrap_or(0)).cloned());
-					}
+					});
 					ps.aval = Some(out);
 				}
 			} else {
@@ -3103,9 +3306,9 @@ fn paramsubst(
 			let set: hashbrown::HashSet<Vec<u8>> = compare.iter().map(|e| metafy(e)).collect();
 			if ps.vunset == 0 && ps.isarr != 0 {
 				let mut a = ps.aval.take().unwrap_or_default();
-				for e in &mut a {
+				IntoIterator::into_iter(&mut a).for_each(|e| {
 					untokenize(e);
-				}
+				});
 				a.retain(|e| set.contains(e) == intersect);
 				ps.aval = Some(a);
 			} else if ps.vunset != 0 {
@@ -3406,11 +3609,15 @@ fn finish_colon(
 				}
 				count -= 1;
 			}
-			while count > 0 {
+			omp_continuum::unfold(|| {
+				if count <= 0 {
+					return Some(());
+				}
 				out.push(a.get(src_i).cloned().unwrap_or_default());
 				src_i += 1;
 				count -= 1;
-			}
+				None
+			});
 			ps.aval = Some(out);
 		} else {
 			let v = &ps.val;
@@ -3425,10 +3632,14 @@ fn finish_colon(
 			}
 			let mut b = 0;
 			let mut left = offset;
-			while b < v.len() && left > 0 {
+			omp_continuum::unfold(|| {
+				if !(b < v.len() && left > 0) {
+					return Some(());
+				}
 				b += text::charlen(v, b, mb);
 				left -= 1;
-			}
+				None
+			});
 			if length_set {
 				if length < 0 {
 					length += nchars;
@@ -3441,10 +3652,14 @@ fn finish_colon(
 					}
 				}
 				let mut e = b;
-				while e < v.len() && length > 0 {
+				omp_continuum::unfold(|| {
+					if !(e < v.len() && length > 0) {
+						return Some(());
+					}
 					e += text::charlen(v, e, mb);
 					length -= 1;
-				}
+					None
+				});
 				ps.val = span(v, b, e).to_vec();
 			} else {
 				ps.val = tail(v, b).to_vec();
@@ -3476,12 +3691,13 @@ fn finish_colon(
 				let a = ps.aval.take().unwrap_or_default();
 				let mut out = Vec::with_capacity(a.len());
 				let mut end = sp;
-				for mut e in a {
+				IntoIterator::into_iter(a).try_for_each(|mut e| -> X<()> {
 					let mut p = sp;
 					modify::modify(ex, &mut e, mods, &mut p, st.inbrace, &mut post.hist)?;
 					end = p;
 					out.push(e);
-				}
+					Ok(())
+				})?;
 				if out.is_empty() {
 					let mut t = Vec::new();
 					let mut p = sp;
@@ -3540,9 +3756,10 @@ fn finish(
 		if ps.isarr != 0 {
 			let a = ps.aval.take().unwrap_or_default();
 			let mut out = Vec::with_capacity(a.len());
-			for e in a {
+			IntoIterator::into_iter(a).try_for_each(|e| -> X<()> {
 				out.push(substevalchar(ex, &e)?);
-			}
+				Ok(())
+			})?;
 			ps.aval = Some(out);
 		} else {
 			ps.val = substevalchar(ex, &ps.val)?;
@@ -3678,9 +3895,10 @@ fn finish(
 		if ps.isarr != 0 {
 			let a = ps.aval.take().unwrap_or_default();
 			let mut out = Vec::with_capacity(a.len());
-			for e in a {
+			IntoIterator::into_iter(a).try_for_each(|e| -> X<()> {
 				out.push(expand(ex, &e)?);
-			}
+				Ok(())
+			})?;
 			ps.aval = Some(out);
 		} else {
 			let v = std::mem::take(&mut ps.val);
@@ -3751,9 +3969,10 @@ fn finish(
 		if ps.isarr != 0 {
 			let a = ps.aval.take().unwrap_or_default();
 			let mut out = Vec::with_capacity(a.len());
-			for e in a {
+			IntoIterator::into_iter(a).try_for_each(|e| -> X<()> {
 				out.push(quote(ex, &e)?);
-			}
+				Ok(())
+			})?;
 			ps.aval = Some(out);
 		} else {
 			let v = std::mem::take(&mut ps.val);
@@ -3774,9 +3993,10 @@ fn finish(
 		if ps.isarr != 0 {
 			let a = ps.aval.take().unwrap_or_default();
 			let mut out = Vec::with_capacity(a.len());
-			for e in a {
+			IntoIterator::into_iter(a).try_for_each(|e| -> X<()> {
 				out.push(one(ex, &e)?);
-			}
+				Ok(())
+			})?;
 			ps.aval = Some(out);
 		} else {
 			let v = std::mem::take(&mut ps.val);
@@ -3793,10 +4013,10 @@ fn finish(
 		)?;
 		let mut words: Vec<Vec<u8>> = Vec::new();
 		if ps.isarr != 0 {
-			for mut e in ps.aval.take().unwrap_or_default() {
+			IntoIterator::into_iter(ps.aval.take().unwrap_or_default()).for_each(|mut e| {
 				untokenize(&mut e);
 				words.extend(crate::bash::syntax::zsh::bufferwords(&e, p.shsplit, feat));
-			}
+			});
 			ps.isarr = 0;
 		} else {
 			untokenize(&mut ps.val);
@@ -3905,10 +4125,32 @@ fn finish(
 			}
 			let mut replaced = false;
 			let mut cur = n;
-			for x in aval {
+			IntoIterator::into_iter(aval).try_for_each(|x| -> X<()> {
 				let x = evalx(pad(&x))?;
-				for node in tl.nodes.iter().filter(|t| t.first() == Some(&MARKER)) {
-					let (mut y, _) = strcatsub(head(ostr, aptr), &x, tail(node, 1), globsubst, p.shglob);
+				tl.nodes
+					.iter()
+					.filter(|t| t.first() == Some(&MARKER))
+					.for_each(|node| {
+						let (mut y, _) =
+							strcatsub(head(ostr, aptr), &x, tail(node, 1), globsubst, p.shglob);
+						if qt && y.is_empty() && ps.isarr != 2 {
+							y = nul();
+						}
+						if replaced {
+							l.insert(cur + 1, y);
+							cur += 1;
+						} else {
+							l.set(cur, y);
+							replaced = true;
+						}
+					});
+				Ok(())
+			})?;
+			tl.nodes
+				.iter()
+				.filter(|t| t.first() != Some(&MARKER))
+				.for_each(|node| {
+					let mut y = node.clone();
 					if qt && y.is_empty() && ps.isarr != 2 {
 						y = nul();
 					}
@@ -3919,21 +4161,7 @@ fn finish(
 						l.set(cur, y);
 						replaced = true;
 					}
-				}
-			}
-			for node in tl.nodes.iter().filter(|t| t.first() != Some(&MARKER)) {
-				let mut y = node.clone();
-				if qt && y.is_empty() && ps.isarr != 2 {
-					y = nul();
-				}
-				if replaced {
-					l.insert(cur + 1, y);
-					cur += 1;
-				} else {
-					l.set(cur, y);
-					replaced = true;
-				}
-			}
+				});
 			if !replaced {
 				l.remove(n);
 				return Ok(None);
@@ -3948,7 +4176,7 @@ fn finish(
 			y = nul();
 		}
 		l.set(n, y);
-		for _ in 1..count - 1 {
+		(1..count - 1).try_for_each(|_| -> X<()> {
 			let x = evalx(pad(&it.next().unwrap_or_default()))?;
 			let y = if qt && x.is_empty() && ps.isarr != 2 {
 				nul()
@@ -3961,7 +4189,8 @@ fn finish(
 			};
 			l.insert(n + 1, y);
 			n += 1;
-		}
+			Ok(())
+		})?;
 		let x = evalx(pad(&it.next().unwrap_or_default()))?;
 		let (mut y, _) = strcatsub(&[], &x, &fstr, globsubst, p.shglob);
 		if qt && y.is_empty() && ps.isarr != 2 {
@@ -4017,18 +4246,18 @@ fn finish_words(
 	};
 	let mut globs = globs;
 	let mut skip = 0;
-	for mut w in list.nodes {
+	IntoIterator::into_iter(list.nodes).for_each(|mut w| {
 		if skip > 0 {
 			skip -= 1;
 			let mut u = w;
 			untokenize(&mut u);
 			out.push(BString::from(unmetafy(&u)));
-			continue;
+			return;
 		}
 		if key_value && w.first() == Some(&MARKER) {
 			skip = 2;
 			out.push(BString::from(w));
-			continue;
+			return;
 		}
 		if let (Some(g), Some(o)) = (globs.as_deref_mut(), popts.as_ref()) {
 			let mut probe = w.clone();
@@ -4038,12 +4267,12 @@ fn finish_words(
 				let mut u = w;
 				untokenize(&mut u);
 				out.push(BString::from(unmetafy(&u)));
-				continue;
+				return;
 			}
 		}
 		untokenize(&mut w);
 		out.push(BString::from(unmetafy(&w)));
-	}
+	});
 	Ok(())
 }
 
@@ -4165,42 +4394,55 @@ fn simple_value(ex: &mut Expander<'_, '_>, word: &[u8]) -> X<Option<Vec<u8>>> {
 	}
 	let mut out = Vec::with_capacity(word.len() + 16);
 	let mut i = 0;
-	while i < word.len() {
-		match word[i] {
-			META => {
-				out.extend_from_slice(span(word, i, i + 2));
-				i += 2;
-			},
-			STRING => {
-				let start = i + 1;
-				let mut end = start;
-				while word
-					.get(end)
-					.is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
-				{
-					end += 1;
-				}
-				// A subscript, modifiers or a multibyte name continue it.
-				if end == start
-					|| word[start].is_ascii_digit()
-					|| word
-						.get(end)
-						.is_some_and(|&c| matches!(c, b'[' | b':') || c >= 0x80)
-				{
-					return Ok(None);
-				}
-				let Some(text) = params::direct_text(ex, &word[start..end])? else {
-					return Ok(None);
-				};
-				out.extend_from_slice(&text);
-				i = end;
-			},
-			c if c >= META => return Ok(None),
-			c => {
-				out.push(c);
-				i += 1;
-			},
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if i >= word.len() {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
+			match word[i] {
+				META => {
+					out.extend_from_slice(span(word, i, i + 2));
+					i += 2;
+				},
+				STRING => {
+					let start = i + 1;
+					let mut end = start;
+					omp_continuum::unfold(|| {
+						if !(word
+							.get(end)
+							.is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_'))
+						{
+							return Some(());
+						}
+						end += 1;
+						None
+					});
+					// A subscript, modifiers or a multibyte name continue it.
+					if end == start
+						|| word[start].is_ascii_digit()
+						|| word
+							.get(end)
+							.is_some_and(|&c| matches!(c, b'[' | b':') || c >= 0x80)
+					{
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(None))));
+					}
+					let Some(text) = params::direct_text(ex, &word[start..end])? else {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(None))));
+					};
+					out.extend_from_slice(&text);
+					i = end;
+				},
+				c if c >= META => {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(None))));
+				},
+				c => {
+					out.push(c);
+					i += 1;
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	if opt(ex, ZshOpt::Globsubst)? || opt(ex, ZshOpt::Globassign)? {
 		return Ok(None);
@@ -4254,7 +4496,7 @@ pub fn assign_elems(
 	};
 	let text = |w: u32| zsh_word(unit, w).map_or_default(<[u8]>::to_vec);
 	let mut list = List::default();
-	for e in elems {
+	IntoIterator::into_iter(elems).for_each(|e| {
 		match e.key {
 			Some(k) => {
 				// `[key]=value` already split by the parser: rebuild the
@@ -4271,7 +4513,7 @@ pub fn assign_elems(
 			},
 			None => list.nodes.push(text(e.value)),
 		}
-	}
+	});
 	let mut rf = 0;
 	prefork(ex, &mut list, PREFORK_ASSIGN, &mut rf)?;
 	let kv = rf & PREFORK_KEY_VALUE != 0;

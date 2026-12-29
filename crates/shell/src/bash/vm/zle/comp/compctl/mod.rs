@@ -445,7 +445,8 @@ fn get_compctl<'s>(
 	first: bool,
 	mut isdef: bool,
 ) -> Result<(), ()> {
-	let mut cc: &'s mut Cc = cc;
+	// Taken while an alternative (`+`) is linked onto it.
+	let mut held: Option<&'s mut Cc> = Some(cc);
 	let mut ready = 0;
 	let mut hx = false;
 
@@ -464,238 +465,294 @@ fn get_compctl<'s>(
 	}
 
 	let mut cct = Cct::new();
-	while ready == 0 && p.has(*a) && p.ch(*a, 0) == b'-' && (p.ch(*a, 1) != 0 || !first) {
-		if p.ch(*a, 1) == 0 {
-			p.set(*a, b"-+");
-		}
-		while ready == 0 && {
-			p.words[*a].off += 1;
-			p.ch(*a, 0) != 0
-		} {
-			let c = p.ch(*a, 0);
-			let m = &mut cct.cc;
-			match c {
-				b'f' => m.mask |= cc::FILES,
-				b'c' => m.mask |= cc::COMMPATH,
-				b'm' => m.mask |= cc::EXTCMDS,
-				b'w' => m.mask |= cc::RESWDS,
-				b'o' => m.mask |= cc::OPTIONS,
-				b'v' => m.mask |= cc::VARS,
-				b'b' => m.mask |= cc::BINDINGS,
-				b'A' => m.mask |= cc::ARRAYS,
-				b'I' => m.mask |= cc::INTVARS,
-				b'F' => m.mask |= cc::SHFUNCS,
-				b'p' => m.mask |= cc::PARAMS,
-				b'E' => m.mask |= cc::ENVVARS,
-				b'j' => m.mask |= cc::JOBS,
-				b'r' => m.mask |= cc::RUNNING,
-				b'z' => m.mask |= cc::STOPPED,
-				b'B' => m.mask |= cc::BUILTINS,
-				b'a' => m.mask |= cc::ALREG | cc::ALGLOB,
-				b'R' => m.mask |= cc::ALREG,
-				b'G' => m.mask |= cc::ALGLOB,
-				b'u' => m.mask |= cc::USERS,
-				b'd' => m.mask |= cc::DISCMDS,
-				b'e' => m.mask |= cc::EXCMDS,
-				b'N' => m.mask |= cc::SCALARS,
-				b'O' => m.mask |= cc::READONLYS,
-				b'Z' => m.mask |= cc::SPECIALS,
-				b'q' => m.mask |= cc::REMOVE,
-				b'U' => m.mask |= cc::DELETE,
-				b'n' => m.mask |= cc::NAMED,
-				b'Q' => m.mask |= cc::QUOTEFLAG,
-				b'/' => m.mask |= cc::DIRS,
-				b't' => {
-					let spec = if p.ch(*a, 1) != 0 {
-						let v = p.from(*a, 1);
-						p.set(*a, ARGV_END);
-						v
-					} else if !p.has(*a + 1) {
-						ctx.usage(format!("retry specification expected after -{}", char::from(c)));
-						return Err(());
-					} else {
-						*a += 1;
-						let v = p.from(*a, 0);
-						p.set(*a, ARGV_END);
-						v
-					};
-					cct.cc.mask2 = match at(&spec, 0) {
-						b'+' => cc2::XORCONT,
-						b'n' => 0,
-						b'-' => cc2::PATCONT,
-						b'x' => cc2::DEFCONT,
-						other => {
-							ctx.usage(format!(
-								"invalid retry specification character `{}'",
-								show(&[other])
-							));
-							return Err(());
+	if let Some(value) =
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<Result<(), ()>>>, ()> {
+			if !(ready == 0 && p.has(*a) && p.ch(*a, 0) == b'-' && (p.ch(*a, 1) != 0 || !first)) {
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
+			if p.ch(*a, 1) == 0 {
+				p.set(*a, b"-+");
+			}
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+				|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ()> {
+					if !(ready == 0 && {
+						p.words[*a].off += 1;
+						p.ch(*a, 0) != 0
+					}) {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					}
+					let c = p.ch(*a, 0);
+					let m = &mut cct.cc;
+					match c {
+						b'f' => m.mask |= cc::FILES,
+						b'c' => m.mask |= cc::COMMPATH,
+						b'm' => m.mask |= cc::EXTCMDS,
+						b'w' => m.mask |= cc::RESWDS,
+						b'o' => m.mask |= cc::OPTIONS,
+						b'v' => m.mask |= cc::VARS,
+						b'b' => m.mask |= cc::BINDINGS,
+						b'A' => m.mask |= cc::ARRAYS,
+						b'I' => m.mask |= cc::INTVARS,
+						b'F' => m.mask |= cc::SHFUNCS,
+						b'p' => m.mask |= cc::PARAMS,
+						b'E' => m.mask |= cc::ENVVARS,
+						b'j' => m.mask |= cc::JOBS,
+						b'r' => m.mask |= cc::RUNNING,
+						b'z' => m.mask |= cc::STOPPED,
+						b'B' => m.mask |= cc::BUILTINS,
+						b'a' => m.mask |= cc::ALREG | cc::ALGLOB,
+						b'R' => m.mask |= cc::ALREG,
+						b'G' => m.mask |= cc::ALGLOB,
+						b'u' => m.mask |= cc::USERS,
+						b'd' => m.mask |= cc::DISCMDS,
+						b'e' => m.mask |= cc::EXCMDS,
+						b'N' => m.mask |= cc::SCALARS,
+						b'O' => m.mask |= cc::READONLYS,
+						b'Z' => m.mask |= cc::SPECIALS,
+						b'q' => m.mask |= cc::REMOVE,
+						b'U' => m.mask |= cc::DELETE,
+						b'n' => m.mask |= cc::NAMED,
+						b'Q' => m.mask |= cc::QUOTEFLAG,
+						b'/' => m.mask |= cc::DIRS,
+						b't' => {
+							let spec = if p.ch(*a, 1) != 0 {
+								let v = p.from(*a, 1);
+								p.set(*a, ARGV_END);
+								v
+							} else if !p.has(*a + 1) {
+								ctx.usage(format!("retry specification expected after -{}", char::from(c)));
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(()),
+								)));
+							} else {
+								*a += 1;
+								let v = p.from(*a, 0);
+								p.set(*a, ARGV_END);
+								v
+							};
+							cct.cc.mask2 = match at(&spec, 0) {
+								b'+' => cc2::XORCONT,
+								b'n' => 0,
+								b'-' => cc2::PATCONT,
+								b'x' => cc2::DEFCONT,
+								other => {
+									ctx.usage(format!(
+										"invalid retry specification character `{}'",
+										show(&[other])
+									));
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(()),
+									)));
+								},
+							};
+							if spec.len() > 1 {
+								ctx.usage(format!(
+									"too many retry specification characters: `{}'",
+									show(&spec[1..])
+								));
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(()),
+								)));
+							}
 						},
-					};
-					if spec.len() > 1 {
-						ctx.usage(format!(
-							"too many retry specification characters: `{}'",
-							show(&spec[1..])
-						));
-						return Err(());
+						b'k' => {
+							cct.cc.keyvar = Some(flag_arg(ctx, p, a, "variable name expected").ok_or(())?);
+						},
+						b'K' => {
+							cct.cc.func = Some(flag_arg(ctx, p, a, "function name expected").ok_or(())?);
+						},
+						b'Y' | b'X' => {
+							if c == b'Y' {
+								cct.cc.mask |= cc::EXPANDEXPL;
+							} else {
+								cct.cc.mask &= !cc::EXPANDEXPL;
+							}
+							cct.cc.explain = Some(flag_arg(ctx, p, a, "string expected").ok_or(())?);
+						},
+						// zsh warns and goes on without a list.
+						b'y' => {
+							if let Some(v) = flag_arg(ctx, p, a, "function/variable expected") {
+								cct.cc.ylist = Some(v);
+							}
+						},
+						b'P' => cct.cc.prefix = Some(flag_arg(ctx, p, a, "string expected").ok_or(())?),
+						b'S' => cct.cc.suffix = Some(flag_arg(ctx, p, a, "string expected").ok_or(())?),
+						b'g' => {
+							cct.cc.glob = Some(flag_arg(ctx, p, a, "glob pattern expected").ok_or(())?);
+						},
+						b's' => {
+							cct.cc.str = Some(flag_arg(ctx, p, a, "command string expected").ok_or(())?);
+						},
+						b'l' => {
+							cct.cc.subcmd = Some(flag_arg(ctx, p, a, "command name expected").ok_or(())?);
+						},
+						b'h' => {
+							cct.cc.substr = Some(flag_arg(ctx, p, a, "command name expected").ok_or(())?);
+						},
+						b'W' => cct.cc.withd = Some(flag_arg(ctx, p, a, "path expected").ok_or(())?),
+						b'J' => {
+							cct.cc.gname = Some(flag_arg(ctx, p, a, "group name expected").ok_or(())?);
+						},
+						b'V' => {
+							cct.cc.gname = Some(flag_arg(ctx, p, a, "group name expected").ok_or(())?);
+							cct.cc.mask2 |= cc2::NOSORT;
+						},
+						b'1' => {
+							cct.cc.mask2 |= cc2::UNIQALL;
+							cct.cc.mask2 &= !cc2::UNIQCON;
+						},
+						b'2' => {
+							cct.cc.mask2 |= cc2::UNIQCON;
+							cct.cc.mask2 &= !cc2::UNIQALL;
+						},
+						b'M' => {
+							if p.cclist & cl::LIST != 0 {
+								p.cclist |= cl::LISTMATCH;
+							} else {
+								let spec =
+									flag_arg(ctx, p, a, "matching specification expected").ok_or(())?;
+								if !valid_cmatcher(ctx, &spec) {
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(()),
+									)));
+								}
+								cct.cc.mstr = Some(spec);
+							}
+						},
+						b'H' => {
+							if p.ch(*a, 1) != 0 {
+								cct.cc.hnum = atoi(&p.from(*a, 1)) as i32;
+							} else if p.has(*a + 1) {
+								*a += 1;
+								cct.cc.hnum = atoi(&p.from(*a, 0)) as i32;
+							} else {
+								ctx.usage(format!("number expected after -{}", char::from(c)));
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(()),
+								)));
+							}
+							if !p.has(*a + 1) {
+								ctx.usage(format!("missing pattern after -{}", char::from(p.ch(*a, 0))));
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(()),
+								)));
+							}
+							*a += 1;
+							let mut hpat = p.from(*a, 0);
+							if cct.cc.hnum < 1 {
+								cct.cc.hnum = 0;
+							}
+							if hpat.as_slice() == b"*" {
+								hpat = BString::default();
+							}
+							cct.cc.hpat = Some(hpat);
+							p.set(*a, ARGV_END);
+						},
+						b'C' | b'D' | b'T' => {
+							if first && !hx {
+								p.cclist |= match c {
+									b'C' => cl::COMMAND,
+									b'D' => {
+										isdef = true;
+										cl::DEFAULT
+									},
+									_ => cl::FIRST,
+								};
+							} else {
+								ctx.usage(match c {
+									b'C' => "misplaced command completion (-C) flag",
+									b'D' => "misplaced default completion (-D) flag",
+									_ => "misplaced first completion (-T) flag",
+								});
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(()),
+								)));
+							}
+						},
+						b'L' => {
+							if !first || hx {
+								ctx.usage("illegal use of -L flag");
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(()),
+								)));
+							}
+							p.cclist |= cl::LIST;
+						},
+						b'x' => {
+							if !p.has(*a + 1) {
+								ctx.usage(format!("condition expected after -{}", char::from(c)));
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(()),
+								)));
+							}
+							if first {
+								*a += 1;
+								if get_xcompctl(ctx, p, a, &mut cct, isdef).is_err() {
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(()),
+									)));
+								}
+								ready = 2;
+							} else {
+								ctx.usage("recursive extended completion not allowed");
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(()),
+								)));
+							}
+						},
+						_ => {
+							if !first && (c == b'-' || c == b'+') && p.ch(*a, 1) == 0 {
+								p.words[*a].off -= 1;
+								*a -= 1;
+								ready = 1;
+							} else {
+								ctx.usage(format!("bad option: -{}", show(&[c])));
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(()),
+								)));
+							}
+						},
 					}
+					Ok(std::ops::ControlFlow::Continue(()))
 				},
-				b'k' => cct.cc.keyvar = Some(flag_arg(ctx, p, a, "variable name expected").ok_or(())?),
-				b'K' => cct.cc.func = Some(flag_arg(ctx, p, a, "function name expected").ok_or(())?),
-				b'Y' | b'X' => {
-					if c == b'Y' {
-						cct.cc.mask |= cc::EXPANDEXPL;
-					} else {
-						cct.cc.mask &= !cc::EXPANDEXPL;
-					}
-					cct.cc.explain = Some(flag_arg(ctx, p, a, "string expected").ok_or(())?);
-				},
-				// zsh warns and goes on without a list.
-				b'y' => {
-					if let Some(v) = flag_arg(ctx, p, a, "function/variable expected") {
-						cct.cc.ylist = Some(v);
-					}
-				},
-				b'P' => cct.cc.prefix = Some(flag_arg(ctx, p, a, "string expected").ok_or(())?),
-				b'S' => cct.cc.suffix = Some(flag_arg(ctx, p, a, "string expected").ok_or(())?),
-				b'g' => cct.cc.glob = Some(flag_arg(ctx, p, a, "glob pattern expected").ok_or(())?),
-				b's' => cct.cc.str = Some(flag_arg(ctx, p, a, "command string expected").ok_or(())?),
-				b'l' => cct.cc.subcmd = Some(flag_arg(ctx, p, a, "command name expected").ok_or(())?),
-				b'h' => cct.cc.substr = Some(flag_arg(ctx, p, a, "command name expected").ok_or(())?),
-				b'W' => cct.cc.withd = Some(flag_arg(ctx, p, a, "path expected").ok_or(())?),
-				b'J' => cct.cc.gname = Some(flag_arg(ctx, p, a, "group name expected").ok_or(())?),
-				b'V' => {
-					cct.cc.gname = Some(flag_arg(ctx, p, a, "group name expected").ok_or(())?);
-					cct.cc.mask2 |= cc2::NOSORT;
-				},
-				b'1' => {
-					cct.cc.mask2 |= cc2::UNIQALL;
-					cct.cc.mask2 &= !cc2::UNIQCON;
-				},
-				b'2' => {
-					cct.cc.mask2 |= cc2::UNIQCON;
-					cct.cc.mask2 &= !cc2::UNIQALL;
-				},
-				b'M' => {
-					if p.cclist & cl::LIST != 0 {
-						p.cclist |= cl::LISTMATCH;
-					} else {
-						let spec = flag_arg(ctx, p, a, "matching specification expected").ok_or(())?;
-						if !valid_cmatcher(ctx, &spec) {
-							return Err(());
-						}
-						cct.cc.mstr = Some(spec);
-					}
-				},
-				b'H' => {
-					if p.ch(*a, 1) != 0 {
-						cct.cc.hnum = atoi(&p.from(*a, 1)) as i32;
-					} else if p.has(*a + 1) {
-						*a += 1;
-						cct.cc.hnum = atoi(&p.from(*a, 0)) as i32;
-					} else {
-						ctx.usage(format!("number expected after -{}", char::from(c)));
-						return Err(());
-					}
-					if !p.has(*a + 1) {
-						ctx.usage(format!("missing pattern after -{}", char::from(p.ch(*a, 0))));
-						return Err(());
-					}
-					*a += 1;
-					let mut hpat = p.from(*a, 0);
-					if cct.cc.hnum < 1 {
-						cct.cc.hnum = 0;
-					}
-					if hpat.as_slice() == b"*" {
-						hpat = BString::default();
-					}
-					cct.cc.hpat = Some(hpat);
-					p.set(*a, ARGV_END);
-				},
-				b'C' | b'D' | b'T' => {
-					if first && !hx {
-						p.cclist |= match c {
-							b'C' => cl::COMMAND,
-							b'D' => {
-								isdef = true;
-								cl::DEFAULT
-							},
-							_ => cl::FIRST,
-						};
-					} else {
-						ctx.usage(match c {
-							b'C' => "misplaced command completion (-C) flag",
-							b'D' => "misplaced default completion (-D) flag",
-							_ => "misplaced first completion (-T) flag",
-						});
-						return Err(());
-					}
-				},
-				b'L' => {
-					if !first || hx {
-						ctx.usage("illegal use of -L flag");
-						return Err(());
-					}
-					p.cclist |= cl::LIST;
-				},
-				b'x' => {
-					if !p.has(*a + 1) {
-						ctx.usage(format!("condition expected after -{}", char::from(c)));
-						return Err(());
-					}
-					if first {
-						*a += 1;
-						if get_xcompctl(ctx, p, a, &mut cct, isdef).is_err() {
-							return Err(());
-						}
-						ready = 2;
-					} else {
-						ctx.usage("recursive extended completion not allowed");
-						return Err(());
-					}
-				},
-				_ => {
-					if !first && (c == b'-' || c == b'+') && p.ch(*a, 1) == 0 {
-						p.words[*a].off -= 1;
-						*a -= 1;
-						ready = 1;
-					} else {
-						ctx.usage(format!("bad option: -{}", show(&[c])));
-						return Err(());
-					}
-				},
+			)? {
+				return Ok(std::ops::ControlFlow::Break(Some(value)));
 			}
-		}
 
-		*a += 1;
-		if p.has(*a) && (ready == 0 || ready == 2) && p.ch(*a, 0) == b'+' && p.ch(*a, 1) == 0 {
-			// An alternative (`+`): assign what was parsed first.
-			cc = cc_assign(ctx, p, cc, &mut specials, &cct, first && !hx)?;
-			hx = true;
-			ready = 0;
 			*a += 1;
-			if !p.has(*a)
-				|| p.ch(*a, 0) != b'-'
-				|| p.ch(*a, 1) == 0
-				|| (p.ch(*a, 1) == b'-' && p.ch(*a, 2) == 0)
-			{
-				// A bare `+`: the default completion.
-				if isdef {
-					ctx.usage("recursive xor'd default completions not allowed");
+			if p.has(*a) && (ready == 0 || ready == 2) && p.ch(*a, 0) == b'+' && p.ch(*a, 1) == 0 {
+				// An alternative (`+`): assign what was parsed first.
+				let prior = held.take().expect("`cc` is held between alternatives");
+				let cc = cc_assign(ctx, p, prior, &mut specials, &cct, first && !hx)?;
+				hx = true;
+				ready = 0;
+				*a += 1;
+				if !p.has(*a)
+					|| p.ch(*a, 0) != b'-'
+					|| p.ch(*a, 1) == 0
+					|| (p.ch(*a, 1) == b'-' && p.ch(*a, 2) == 0)
+				{
+					// A bare `+`: the default completion.
+					if isdef {
+						ctx.usage("recursive xor'd default completions not allowed");
+					} else {
+						cc.xor = Some(Xor::Default);
+					}
+					held = Some(cc);
 				} else {
-					cc.xor = Some(Xor::Default);
+					cc.xor = Some(Xor::Cc(Box::new(Cc::zero())));
+					match &mut cc.xor {
+						Some(Xor::Cc(next)) => held = Some(next),
+						_ => unreachable!("just set"),
+					}
+					cct = Cct::new();
 				}
-			} else {
-				cc.xor = Some(Xor::Cc(Box::new(Cc::zero())));
-				let prev = cc;
-				cc = match &mut prev.xor {
-					Some(Xor::Cc(next)) => next,
-					_ => unreachable!("just set"),
-				};
-				cct = Cct::new();
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
+	let cc = held.expect("`cc` is held between alternatives");
 	if ready == 0 && p.has(*a) && p.ch(*a, 0) == b'-' {
 		*a += 1;
 	}
@@ -717,12 +774,12 @@ fn get_xcompctl(
 ) -> Result<(), ()> {
 	let mut ready = false;
 	let mut ext: Vec<Cc> = Vec::new();
-	let result = loop {
+	let result = omp_continuum::unfold(|| {
 		if ready {
-			break Ok(());
+			return Some(Ok(()));
 		}
 		let Ok(cond) = parse_cond(ctx, p.rest(*a).to_vec()) else {
-			break Err(());
+			return Some(Err(()));
 		};
 		let mut next = Cc::zero();
 		next.cond = cond;
@@ -730,19 +787,19 @@ fn get_xcompctl(
 		let r = get_compctl(ctx, p, a, &mut next, None, false, isdef);
 		ext.push(next);
 		if r.is_err() {
-			break Err(());
+			return Some(Err(()));
 		}
 		if !p.has(*a) && p.cclist & cl::SPECIAL != 0 {
 			// The end of a `-C`, `-D` or `-T` definition.
 			ready = true;
-			continue;
+			return None;
 		}
 		if !p.has(*a)
 			|| p.ch(*a, 0) != b'-'
 			|| ((p.ch(*a, 1) == 0 || p.ch(*a, 1) == b'+') && !p.has(*a + 1))
 		{
 			ctx.usage("missing command names");
-			break Err(());
+			return Some(Err(()));
 		}
 		if p.is(*a, b"--") {
 			ready = true;
@@ -751,7 +808,8 @@ fn get_xcompctl(
 			*a += 1;
 		}
 		*a += 1;
-	};
+		None
+	});
 	// zsh keeps what it parsed in `cct->ext` until the caller frees it
 	// on an error.
 	cct.cc.ext = ext;
@@ -779,10 +837,17 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 	};
 	// The string from `tt` to the NUL written at `t`.
 	let cut = |s: &[u8], tt: usize, t: usize| BString::from(&s[tt..t]);
-	while g(&s, t) != 0 {
-		while g(&s, t) == b' ' {
-			t += 1;
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ()> {
+		if g(&s, t) == 0 {
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
+		omp_continuum::unfold(|| {
+			if g(&s, t) != b' ' {
+				return Some(());
+			}
+			t += 1;
+			None
+		});
 		let ty = match g(&s, t) {
 			b'q' => cct::QUOTE,
 			b's' => cct::CURSUF,
@@ -811,10 +876,16 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 		// Count the `[…]`s, marking the active `]`s and `,`s.
 		let mut l = 0;
 		let mut tt = t;
-		while g(&s, tt) == b'[' {
+		omp_continuum::unfold(|| {
+			if g(&s, tt) != b'[' {
+				return Some(());
+			}
 			l = 1;
 			tt += 1;
-			while g(&s, tt) != 0 && l != 0 {
+			omp_continuum::unfold(|| {
+				if !(g(&s, tt) != 0 && l != 0) {
+					return Some(());
+				}
 				let c = g(&s, tt);
 				if c == b'\\' && g(&s, tt + 1) != 0 {
 					tt += 1;
@@ -826,30 +897,43 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 					s[tt] = COMMA;
 				}
 				tt += 1;
-			}
+				None
+			});
 			if s[tt - 1] == b']' {
 				s[tt - 1] = CLOSE;
 			}
-		}
+			None
+		});
 		if l != 0 {
 			ctx.usage("error after condition code: [");
 			return Err(());
 		}
 		let mut cond = Cond { ty, args: Vec::new() };
-		while g(&s, t) == b'[' {
-			t += 1;
-			while g(&s, t) == b' ' {
-				t += 1;
+		if omp_continuum::unfold(|| {
+			if g(&s, t) != b'[' {
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
+			t += 1;
+			omp_continuum::unfold(|| {
+				if g(&s, t) != b' ' {
+					return Some(());
+				}
+				t += 1;
+				None
+			});
 			let mut tt = t;
 			let arg = match ty {
 				cct::POS | cct::NUMWORDS => {
-					while !matches!(g(&s, t), 0 | COMMA | CLOSE) {
+					omp_continuum::unfold(|| {
+						if matches!(g(&s, t), 0 | COMMA | CLOSE) {
+							return Some(());
+						}
 						t += 1;
-					}
+						None
+					});
 					let sav = g(&s, t);
 					if sav == 0 {
-						return err(ctx);
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					s[t] = 0;
 					let a = atoi(&s[tt..t]) as i32;
@@ -858,11 +942,15 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 					} else {
 						t += 1;
 						tt = t;
-						while !matches!(g(&s, t), 0 | CLOSE) {
+						omp_continuum::unfold(|| {
+							if matches!(g(&s, t), 0 | CLOSE) {
+								return Some(());
+							}
 							t += 1;
-						}
+							None
+						});
 						if g(&s, t) == 0 {
-							return err(ctx);
+							return Some(std::ops::ControlFlow::Break(()));
 						}
 						s[t] = 0;
 						atoi(&s[tt..t]) as i32
@@ -870,24 +958,32 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 					Arg::Range(a, b)
 				},
 				cct::CURSUF | cct::CURPRE | cct::QUOTE => {
-					while !matches!(g(&s, t), 0 | CLOSE) {
+					omp_continuum::unfold(|| {
+						if matches!(g(&s, t), 0 | CLOSE) {
+							return Some(());
+						}
 						if s[t] == COMMA {
 							s[t] = b',';
 						}
 						t += 1;
-					}
+						None
+					});
 					if g(&s, t) == 0 {
-						return err(ctx);
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					s[t] = 0;
 					Arg::Str(cut(&s, tt, t))
 				},
 				cct::RANGESTR | cct::RANGEPAT => {
-					while !matches!(g(&s, t), 0 | COMMA | CLOSE) {
+					omp_continuum::unfold(|| {
+						if matches!(g(&s, t), 0 | COMMA | CLOSE) {
+							return Some(());
+						}
 						t += 1;
-					}
+						None
+					});
 					if g(&s, t) == 0 {
-						return err(ctx);
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					let hc = s[t] == COMMA;
 					s[t] = 0;
@@ -895,14 +991,18 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 					let b = if hc {
 						t += 1;
 						tt = t;
-						while !matches!(g(&s, t), 0 | CLOSE) {
+						omp_continuum::unfold(|| {
+							if matches!(g(&s, t), 0 | CLOSE) {
+								return Some(());
+							}
 							if s[t] == COMMA {
 								s[t] = b',';
 							}
 							t += 1;
-						}
+							None
+						});
 						if g(&s, t) == 0 {
-							return err(ctx);
+							return Some(std::ops::ControlFlow::Break(()));
 						}
 						s[t] = 0;
 						Some(cut(&s, tt, t))
@@ -912,24 +1012,32 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 					Arg::Pair(a, b)
 				},
 				_ => {
-					while !matches!(g(&s, t), 0 | CLOSE | COMMA) {
+					omp_continuum::unfold(|| {
+						if matches!(g(&s, t), 0 | CLOSE | COMMA) {
+							return Some(());
+						}
 						t += 1;
-					}
+						None
+					});
 					if matches!(g(&s, t), 0 | CLOSE) {
-						return err(ctx);
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					s[t] = 0;
 					let n = atoi(&s[tt..t]) as i32;
 					t += 1;
 					tt = t;
-					while !matches!(g(&s, t), 0 | CLOSE) {
+					omp_continuum::unfold(|| {
+						if matches!(g(&s, t), 0 | CLOSE) {
+							return Some(());
+						}
 						if s[t] == COMMA {
 							s[t] = b',';
 						}
 						t += 1;
-					}
+						None
+					});
 					if g(&s, t) == 0 {
-						return err(ctx);
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					s[t] = 0;
 					Arg::Num(n, cut(&s, tt, t))
@@ -937,13 +1045,21 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 			};
 			cond.args.push(arg);
 			t += 1;
+			None
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return err(ctx).map(std::ops::ControlFlow::Break);
 		}
 		if let Some(last) = ors.last_mut().and_then(|g| g.last_mut()) {
 			*last = cond;
 		}
-		while g(&s, t) == b' ' {
+		omp_continuum::unfold(|| {
+			if g(&s, t) != b' ' {
+				return Some(());
+			}
 			t += 1;
-		}
+			None
+		});
 		if g(&s, t) == b',' {
 			// Another condition to or.
 			ors.push(vec![Cond::default()]);
@@ -954,7 +1070,8 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 				group.push(Cond::default());
 			}
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(ors)
 }
 
@@ -1019,9 +1136,9 @@ fn cc_assign<'s>(
 fn valid_cmatcher(ctx: &mut Ctx<'_, '_>, s: &[u8]) -> bool {
 	let mut msgs: Vec<Vec<u8>> = Vec::new();
 	let ok = parse_cmatcher(Some(ctx.name.as_bytes()), s, &mut |m| msgs.push(m.to_vec())).is_ok();
-	for m in msgs {
+	IntoIterator::into_iter(msgs).for_each(|m| {
 		ctx.usage(show(&m));
-	}
+	});
 	ok
 }
 
@@ -1097,13 +1214,13 @@ impl Out {
 
 	/// zsh `printqt`.
 	fn printqt(&self, out: &mut Vec<u8>, s: &[u8]) {
-		for &c in &unmetafy(s) {
+		IntoIterator::into_iter(&unmetafy(s)).for_each(|&c| {
 			if c == b'\'' {
 				out.extend_from_slice(if self.rc { b"''" } else { b"'\\''" });
 			} else {
 				out.push(c);
 			}
-		}
+		});
 	}
 
 	/// The name of a command (`quotestring(…, QT_BACKSLASH)` then
@@ -1173,13 +1290,13 @@ fn printcompctl(
 			out.push(b'a');
 			flags &= !(cc::ALREG | cc::ALGLOB);
 		}
-		for &ch in CSS {
+		IntoIterator::into_iter(CSS).for_each(|&ch| {
 			if flags & t & 1 != 0 {
 				out.push(ch);
 			}
 			flags >>= 1;
 			t >>= 1;
-		}
+		});
 		if flags2 & cc2::UNIQALL != 0 {
 			out.push(b'1');
 		} else if flags2 & cc2::UNIQCON != 0 {
@@ -1236,18 +1353,18 @@ fn printcompctl(
 
 	if !c.ext.is_empty() {
 		out.extend_from_slice(b" -x");
-		for (k, c2) in c.ext.iter().enumerate() {
+		c.ext.iter().enumerate().for_each(|(k, c2)| {
 			out.extend_from_slice(b" '");
-			for (oi, ands) in c2.cond.iter().enumerate() {
+			c2.cond.iter().enumerate().for_each(|(oi, ands)| {
 				if oi > 0 {
 					out.extend_from_slice(b" , ");
 				}
-				for (ai, cond) in ands.iter().enumerate() {
+				ands.iter().enumerate().for_each(|(ai, cond)| {
 					if ai > 0 {
 						out.push(b' ');
 					}
 					out.push(MSS.get(usize::from(cond.ty)).copied().unwrap_or(b' '));
-					for arg in &cond.args {
+					IntoIterator::into_iter(&cond.args).for_each(|arg| {
 						out.push(b'[');
 						match arg {
 							Arg::Range(a, b) => out.extend_from_slice(format!("{a},{b}").as_bytes()),
@@ -1265,9 +1382,9 @@ fn printcompctl(
 							},
 						}
 						out.push(b']');
-					}
-				}
-			}
+					});
+				});
+			});
 			out.push(b'\'');
 			let mut flat = c2.clone();
 			flat.cond.clear();
@@ -1275,7 +1392,7 @@ fn printcompctl(
 			if k + 1 < c.ext.len() {
 				out.extend_from_slice(b" -");
 			}
-		}
+		});
 		if o.list {
 			out.extend_from_slice(b" --");
 		}
@@ -1305,11 +1422,11 @@ fn print_gmatcher(out: &mut Vec<u8>, st: &State, ac: bool) {
 		return;
 	}
 	out.extend_from_slice(if ac { b"compctl -M" } else { b"MATCH" });
-	for s in &st.gmatch {
+	IntoIterator::into_iter(&st.gmatch).for_each(|s| {
 		out.extend_from_slice(b" '");
 		out.extend_from_slice(&unmetafy(s));
 		out.push(b'\'');
-	}
+	});
 	out.push(b'\n');
 }
 
@@ -1350,10 +1467,14 @@ fn bin_compctl(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> R {
 		// The global matchers: `-M` and specs only.
 		if p.is(0, b"-M") && (1..p.words.len()).all(|i| p.ch(i, 0) != b'-') {
 			let specs: Vec<BString> = (1..p.words.len()).map(|i| p.from(i, 0)).collect();
-			for s in &specs {
-				if !valid_cmatcher(ctx, s) {
-					return done(1);
-				}
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter(&specs).try_for_each(|s| {
+					if !valid_cmatcher(ctx, s) {
+						return std::ops::ControlFlow::Break(done(1));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			st.gmatch = specs;
 			// zsh's `set_gmatcher` returns 1 either way.
@@ -1374,12 +1495,12 @@ fn bin_compctl(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> R {
 	// compctls with the flags given).
 	if rest.is_empty() && p.cclist & (cl::SPECIAL | cl::LISTMATCH) == 0 {
 		let mut o = Out::new(ctx, list, showmask)?;
-		for (pat, c) in &st.pats {
+		IntoIterator::into_iter(&st.pats).for_each(|(pat, c)| {
 			emit(ctx, &mut o, Some(pat.as_slice()), c, true, Which::Plain);
-		}
-		for (name, c) in &st.tab {
+		});
+		IntoIterator::into_iter(&st.tab).for_each(|(name, c)| {
 			emit(ctx, &mut o, Some(name.as_slice()), c, false, Which::Plain);
-		}
+		});
 		let n = |s: &'static [u8]| if list { &b""[..] } else { s };
 		emit(ctx, &mut o, Some(n(b"COMMAND")), &st.compos, false, Which::Compos);
 		emit(ctx, &mut o, Some(n(b"DEFAULT")), &st.default, false, Which::Default);
@@ -1394,7 +1515,7 @@ fn bin_compctl(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> R {
 	if list {
 		let mut o = Out::new(ctx, true, 0)?;
 		let mut ret = 0;
-		for arg in &rest {
+		rest.iter().try_for_each(|arg| -> Result<(), Need> {
 			let found = match name_pat(ctx, arg)? {
 				Ok(pat) => st
 					.pats
@@ -1417,7 +1538,8 @@ fn bin_compctl(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> R {
 				ctx.usage(format!("no compctl defined for {}", show(&shown)));
 				ret = 1;
 			}
-		}
+			Ok(())
+		})?;
 		if p.cclist & cl::COMMAND != 0 {
 			emit(ctx, &mut o, Some(&b""[..]), &st.compos, false, Which::Compos);
 		}
@@ -1455,7 +1577,7 @@ fn process_cc(
 	c: &Cc,
 	remove: bool,
 ) -> Result<(), Need> {
-	for n in names {
+	IntoIterator::into_iter(names).try_for_each(|n| -> Result<(), Need> {
 		match name_pat(ctx, n)? {
 			Ok(pat) => {
 				st.pats.retain(|(p, _)| *p != pat);
@@ -1471,6 +1593,7 @@ fn process_cc(
 				}
 			},
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }

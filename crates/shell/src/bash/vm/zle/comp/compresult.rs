@@ -132,16 +132,20 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 	// kept.
 	let mut q = None;
 	let mut p = l;
-	while let Some(pi) = p {
-		let n = c.clines.get(pi);
-		if n.orig.is_some() || n.olen != 0 || n.flags & clf::NEW == 0 {
-			e = n.next;
-		}
-		if n.suffix.is_none() && (n.wlen != 0 || n.llen != 0 || n.prefix.is_some()) {
-			q = Some(pi);
-		}
-		p = n.next;
-	}
+	omp_continuum::unfold(|| match p {
+		Some(pi) => {
+			let n = c.clines.get(pi);
+			if n.orig.is_some() || n.olen != 0 || n.flags & clf::NEW == 0 {
+				e = n.next;
+			}
+			if n.suffix.is_none() && (n.wlen != 0 || n.llen != 0 || n.prefix.is_some()) {
+				q = Some(pi);
+			}
+			p = n.next;
+			None
+		},
+		_ => Some(()),
+	});
 	if e.is_none()
 		&& let Some(qi) = q
 	{
@@ -159,45 +163,59 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 		}
 	}
 	// Then keep all structs without missing characters.
-	while let Some(ei) = e
-		&& c.clines.get(ei).flags & clf::MISS == 0
-	{
-		e = c.clines.get(ei).next;
-	}
+	omp_continuum::unfold(|| {
+		if let Some(ei) = e
+			&& c.clines.get(ei).flags & clf::MISS == 0
+		{
+			e = c.clines.get(ei).next;
+			None
+		} else {
+			Some(())
+		}
+	});
 	'end: {
 		let Some(ei) = e else {
 			break 'end;
 		};
 		// Another struct with missing characters? If not, keep the list.
 		let mut p = c.clines.get(ei).next;
-		while let Some(pi) = p
-			&& c.clines.get(pi).flags & clf::MISS == 0
-		{
-			p = c.clines.get(pi).next;
-		}
+		omp_continuum::unfold(|| {
+			if let Some(pi) = p
+				&& c.clines.get(pi).flags & clf::MISS == 0
+			{
+				p = c.clines.get(pi).next;
+				None
+			} else {
+				Some(())
+			}
+		});
 		if p.is_none() {
 			break 'end;
 		}
 		let (mut sum, mut max, mut maxp) = (0i32, 0i32, None);
 		let mut p = e;
-		while let Some(pi) = p {
-			let n = c.clines.get(pi);
-			if n.flags & clf::MISS == 0 {
-				sum += n.max;
-			} else {
-				let tmp = cline_sublen(&c.clines, pi);
-				if tmp > 2 && tmp > ((n.max + n.min) >> 1) {
-					sum += tmp - (n.max - tmp);
-				} else if tmp < n.min {
-					sum -= (((n.max + n.min) >> 1) - tmp) << i32::from(tmp < 2);
+		omp_continuum::unfold(|| match p {
+			Some(pi) => {
+				let n = c.clines.get(pi);
+				if n.flags & clf::MISS == 0 {
+					sum += n.max;
+				} else {
+					let tmp = cline_sublen(&c.clines, pi);
+					if tmp > 2 && tmp > ((n.max + n.min) >> 1) {
+						sum += tmp - (n.max - tmp);
+					} else if tmp < n.min {
+						sum -= (((n.max + n.min) >> 1) - tmp) << i32::from(tmp < 2);
+					}
 				}
-			}
-			if sum > max {
-				max = sum;
-				maxp = Some(pi);
-			}
-			p = n.next;
-		}
+				if sum > max {
+					max = sum;
+					maxp = Some(pi);
+				}
+				p = n.next;
+				None
+			},
+			_ => Some(()),
+		});
 		let cut = if max != 0 {
 			maxp.unwrap_or(ei)
 		} else {
@@ -205,10 +223,14 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 			ls = true;
 			let mut len = 0;
 			let mut p = e;
-			while let Some(pi) = p {
-				len += c.clines.get(pi).min;
-				p = c.clines.get(pi).next;
-			}
+			omp_continuum::unfold(|| match p {
+				Some(pi) => {
+					len += c.clines.get(pi).min;
+					p = c.clines.get(pi).next;
+					None
+				},
+				_ => Some(()),
+			});
 			if len > ((c.core.minmlen << 1) / 3) {
 				break 'end;
 			}
@@ -227,31 +249,43 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 	let mut e = None;
 	let mut tmp = false;
 	let mut p = l;
-	while let Some(pi) = p {
-		let n = c.clines.get(pi);
-		if n.flags & (clf::MISS | clf::DIFF) != 0 {
-			miss = true;
-		}
-		let mut q = n.prefix;
-		while let Some(qi) = q {
-			if c.clines.get(qi).flags & clf::JOIN != 0 {
-				e = Some(pi);
-				tmp = false;
-				break;
+	omp_continuum::unfold(|| match p {
+		Some(pi) => {
+			let n = c.clines.get(pi);
+			if n.flags & (clf::MISS | clf::DIFF) != 0 {
+				miss = true;
 			}
-			q = c.clines.get(qi).next;
-		}
-		let mut q = n.suffix;
-		while let Some(qi) = q {
-			if c.clines.get(qi).flags & clf::JOIN != 0 {
-				e = Some(pi);
-				tmp = true;
-				break;
-			}
-			q = c.clines.get(qi).next;
-		}
-		p = n.next;
-	}
+			let mut q = n.prefix;
+			omp_continuum::unfold(|| match q {
+				Some(qi) => {
+					if c.clines.get(qi).flags & clf::JOIN != 0 {
+						e = Some(pi);
+						tmp = false;
+						return Some(());
+					}
+					q = c.clines.get(qi).next;
+					None
+				},
+				_ => Some(()),
+			});
+			let mut q = n.suffix;
+			omp_continuum::unfold(|| match q {
+				Some(qi) => {
+					if c.clines.get(qi).flags & clf::JOIN != 0 {
+						e = Some(pi);
+						tmp = true;
+						return Some(());
+					}
+					q = c.clines.get(qi).next;
+					None
+				},
+				_ => Some(()),
+			});
+			p = n.next;
+			None
+		},
+		_ => Some(()),
+	});
 	if let Some(ei) = e
 		&& (!miss || cline_sublen(&c.clines, ei) == c.clines.get(ei).min)
 	{
@@ -260,12 +294,17 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 		} else {
 			c.clines.get(ei).prefix
 		};
-		while let Some(pi) = p
-			&& let Some(nx) = c.clines.get(pi).next
-			&& c.clines.get(nx).flags & clf::JOIN == 0
-		{
-			p = Some(nx);
-		}
+		omp_continuum::unfold(|| {
+			if let Some(pi) = p
+				&& let Some(nx) = c.clines.get(pi).next
+				&& c.clines.get(nx).flags & clf::JOIN == 0
+			{
+				p = Some(nx);
+				None
+			} else {
+				Some(())
+			}
+		});
 		if let Some(pi) = p {
 			c.clines.get_mut(pi).next = None;
 		}
@@ -358,215 +397,175 @@ pub fn cline_str(
 		let mut olen = we - wb;
 		if !c.tricky.brbeg.is_empty() {
 			br.brp = Some(0);
-			for bp in &mut c.tricky.brbeg {
+			IntoIterator::into_iter(&mut c.tricky.brbeg).for_each(|bp| {
 				bp.curpos = if hasunqu { bp.pos } else { bp.qpos };
 				olen -= slen(&bp.str);
-			}
+			});
 		}
 		if !c.tricky.brend.is_empty() {
 			br.brs = Some(c.tricky.brend.len() - 1);
-			for bp in &c.tricky.brend {
+			IntoIterator::into_iter(&c.tricky.brend).for_each(|bp| {
 				olen -= slen(&bp.str);
-			}
-			for bp in &mut c.tricky.brend {
+			});
+			IntoIterator::into_iter(&mut c.tricky.brend).for_each(|bp| {
 				bp.curpos = olen - if hasunqu { bp.pos } else { bp.qpos };
+			});
+		}
+		omp_continuum::unfold(|| {
+			if let Some(i) = br.brp
+				&& c.tricky.brbeg[i].curpos == 0
+			{
+				let s = c.tricky.brbeg[i].str.clone();
+				ins(c, &s, true);
+				br.next_brp(c);
+				None
+			} else {
+				Some(())
 			}
-		}
-		while let Some(i) = br.brp
-			&& c.tricky.brbeg[i].curpos == 0
-		{
-			let s = c.tricky.brbeg[i].str.clone();
-			ins(c, &s, true);
-			br.next_brp(c);
-		}
-		while let Some(i) = br.brs
-			&& c.tricky.brend[i].curpos == 0
-		{
-			if cbr < 0 {
-				cbr = cs(c);
+		});
+		omp_continuum::unfold(|| {
+			if let Some(i) = br.brs
+				&& c.tricky.brend[i].curpos == 0
+			{
+				if cbr < 0 {
+					cbr = cs(c);
+				}
+				let s = c.tricky.brend[i].str.clone();
+				ins(c, &s, true);
+				br.prev_brs();
+				None
+			} else {
+				Some(())
 			}
-			let s = c.tricky.brend[i].str.clone();
-			ins(c, &s, true);
-			br.prev_brs();
-		}
+		});
 	}
 	// Walk the top-level cline list.
-	while let Some(li_) = l {
-		let n = c.clines.get(li_).clone();
-		// The original string if there is no prefix, else the prefix.
-		if n.olen != 0 && n.flags & clf::SUF == 0 && n.prefix.is_none() {
-			pcs = cs(c) + n.olen;
-			ins(c, &clstr(n.orig.as_ref(), n.olen), true);
-		} else {
-			let mut s = n.prefix;
-			while let Some(si) = s {
-				let sn = c.clines.get(si).clone();
-				pcs = cs(c) + sn.llen;
-				if sn.flags & clf::LINE != 0 {
-					ins(c, &clstr(sn.line.as_ref(), sn.llen), true);
-				} else {
-					ins(c, &clstr(sn.word.as_ref(), sn.wlen), true);
-				}
-				scs = cs(c);
-				if sn.flags & clf::DIFF != 0 && (dm == 0 || sn.flags & clf::MATCHED != 0) {
-					d = cs(c);
-					dm = sn.flags & clf::MATCHED;
-					addpos(&mut posl, i64::from(cs(c) + padd), &mut opos);
-				}
-				li += sn.llen;
-				s = sn.next;
+	omp_continuum::unfold(|| match l {
+		Some(li_) => {
+			let n = c.clines.get(li_).clone();
+			// The original string if there is no prefix, else the prefix.
+			if n.olen != 0 && n.flags & clf::SUF == 0 && n.prefix.is_none() {
+				pcs = cs(c) + n.olen;
+				ins(c, &clstr(n.orig.as_ref(), n.olen), true);
+			} else {
+				let mut s = n.prefix;
+				omp_continuum::unfold(|| match s {
+					Some(si) => {
+						let sn = c.clines.get(si).clone();
+						pcs = cs(c) + sn.llen;
+						if sn.flags & clf::LINE != 0 {
+							ins(c, &clstr(sn.line.as_ref(), sn.llen), true);
+						} else {
+							ins(c, &clstr(sn.word.as_ref(), sn.wlen), true);
+						}
+						scs = cs(c);
+						if sn.flags & clf::DIFF != 0 && (dm == 0 || sn.flags & clf::MATCHED != 0) {
+							d = cs(c);
+							dm = sn.flags & clf::MATCHED;
+							addpos(&mut posl, i64::from(cs(c) + padd), &mut opos);
+						}
+						li += sn.llen;
+						s = sn.next;
+						None
+					},
+					_ => Some(()),
+				});
 			}
-		}
-		if insm != 0 {
-			while let Some(cp) = br.brp_curpos(c)
-				&& li >= cp
-			{
-				let s = c.tricky.brbeg[br.brp.unwrap_or(0)].str.clone();
-				let bl = put_br(c, pcs - (li - cp), &s);
-				pcs += bl;
-				scs += bl;
-				br.next_brp(c);
-			}
-		}
-		// The first prefix with missing characters.
-		if n.flags & clf::MISS != 0 && n.flags & clf::SUF == 0 {
-			addpos(&mut posl, i64::from(cs(c) + padd), &mut opos);
-			if ((pmax <= (n.max - n.min) || (pma && n.max != n.min))
-				&& (pmm == 0 || n.flags & clf::MATCHED != 0))
-				|| (n.flags & clf::MATCHED != 0 && pmm == 0)
-			{
-				pm = cs(c);
-				pmax = n.max - n.min;
-				pmm = n.flags & clf::MATCHED;
-				pma = (n.prefix.is_some() || n.suffix.is_some())
-					&& n.min == compmatch::cline_sublen(&c.clines, li_);
-			}
-		}
-		if insm != 0 {
-			while let Some(cp) = br.brs_curpos(c)
-				&& li >= cp
-			{
-				let at = scs - (li - cp);
-				if cbr < 0 {
-					cbr = at;
-				}
-				let s = c.tricky.brend[br.brs.unwrap_or(0)].str.clone();
-				// zsh's `pcs += bl` here is overwritten right after.
-				put_br(c, at, &s);
-				br.prev_brs();
-			}
-		}
-		pcs = cs(c);
-		// The anchor.
-		if n.flags & clf::LINE != 0 {
-			ins(c, &clstr(n.line.as_ref(), n.llen), true);
-		} else {
-			ins(c, &clstr(n.word.as_ref(), n.wlen), true);
-		}
-		scs = cs(c);
-		if insm != 0 {
-			li += n.llen;
-			while let Some(cp) = br.brp_curpos(c)
-				&& li >= cp
-			{
-				let s = c.tricky.brbeg[br.brp.unwrap_or(0)].str.clone();
-				let bl = put_br(c, pcs + n.llen - (li - cp), &s);
-				pcs += bl;
-				scs += bl;
-				br.next_brp(c);
-			}
-		}
-		// The cursor position for suffixes and mids.
-		if n.flags & clf::MISS != 0 {
-			if n.flags & clf::MID != 0 {
-				mid = cs(c);
-			} else if n.flags & clf::SUF != 0 {
-				addpos(&mut posl, i64::from(cs(c) + padd), &mut opos);
-				if ((smax <= (n.min - n.max) || (sma && n.max != n.min))
-					&& (smm == 0 || n.flags & clf::MATCHED != 0))
-					|| (n.flags & clf::MATCHED != 0 && smm == 0)
-				{
-					sm = cs(c);
-					smax = n.min - n.max;
-					smm = n.flags & clf::MATCHED;
-					sma = (n.prefix.is_some() || n.suffix.is_some())
-						&& n.min == compmatch::cline_sublen(&c.clines, li_);
-				}
-			}
-		}
-		if insm != 0 {
-			while let Some(cp) = br.brs_curpos(c)
-				&& li >= cp
-			{
-				let at = scs - (li - cp);
-				if cbr < 0 {
-					cbr = at;
-				}
-				let s = c.tricky.brend[br.brs.unwrap_or(0)].str.clone();
-				let bl = put_br(c, at, &s);
-				pcs += bl;
-				br.prev_brs();
-			}
-		}
-		// The suffix or the original string.
-		if n.olen != 0 && n.flags & clf::SUF != 0 && n.suffix.is_none() {
-			pcs = cs(c);
-			ins(c, &clstr(n.orig.as_ref(), n.olen), true);
 			if insm != 0 {
-				li += n.olen;
-				while let Some(cp) = br.brp_curpos(c)
-					&& li >= cp
-				{
-					let s = c.tricky.brbeg[br.brp.unwrap_or(0)].str.clone();
-					let bl = put_br(c, pcs + n.olen - (li - cp), &s);
-					pcs += bl;
-					br.next_brp(c);
-				}
-				while let Some(cp) = br.brs_curpos(c)
-					&& li >= cp
-				{
-					let at = pcs + n.olen - (li - cp);
-					if cbr < 0 {
-						cbr = at;
-					}
-					let s = c.tricky.brend[br.brs.unwrap_or(0)].str.clone();
-					let bl = put_br(c, at, &s);
-					pcs += bl;
-					br.prev_brs();
-				}
-			}
-		} else {
-			let (mut j, mut i) = (-1i32, 0i32);
-			let mut js_flags = 0u32;
-			let mut s = n.suffix;
-			while let Some(si) = s {
-				let sn = c.clines.get(si).clone();
-				if j < 0 && sn.flags & clf::DIFF != 0 {
-					j = i;
-					js_flags = sn.flags;
-				}
-				pcs = cs(c);
-				if sn.flags & clf::LINE != 0 {
-					ins(c, &clstr(sn.line.as_ref(), sn.llen), false);
-					i += sn.llen;
-					scs = cs(c) + sn.llen;
-				} else {
-					ins(c, &clstr(sn.word.as_ref(), sn.wlen), false);
-					i += sn.wlen;
-					scs = cs(c) + sn.wlen;
-				}
-				if insm != 0 {
-					li += sn.llen;
-					while let Some(cp) = br.brp_curpos(c)
+				omp_continuum::unfold(|| {
+					if let Some(cp) = br.brp_curpos(c)
 						&& li >= cp
 					{
 						let s = c.tricky.brbeg[br.brp.unwrap_or(0)].str.clone();
-						let bl = put_br(c, pcs + (li - cp), &s);
+						let bl = put_br(c, pcs - (li - cp), &s);
 						pcs += bl;
 						scs += bl;
 						br.next_brp(c);
+						None
+					} else {
+						Some(())
 					}
-					while let Some(cp) = br.brs_curpos(c)
+				});
+			}
+			// The first prefix with missing characters.
+			if n.flags & clf::MISS != 0 && n.flags & clf::SUF == 0 {
+				addpos(&mut posl, i64::from(cs(c) + padd), &mut opos);
+				if ((pmax <= (n.max - n.min) || (pma && n.max != n.min))
+					&& (pmm == 0 || n.flags & clf::MATCHED != 0))
+					|| (n.flags & clf::MATCHED != 0 && pmm == 0)
+				{
+					pm = cs(c);
+					pmax = n.max - n.min;
+					pmm = n.flags & clf::MATCHED;
+					pma = (n.prefix.is_some() || n.suffix.is_some())
+						&& n.min == compmatch::cline_sublen(&c.clines, li_);
+				}
+			}
+			if insm != 0 {
+				omp_continuum::unfold(|| {
+					if let Some(cp) = br.brs_curpos(c)
+						&& li >= cp
+					{
+						let at = scs - (li - cp);
+						if cbr < 0 {
+							cbr = at;
+						}
+						let s = c.tricky.brend[br.brs.unwrap_or(0)].str.clone();
+						// zsh's `pcs += bl` here is overwritten right after.
+						put_br(c, at, &s);
+						br.prev_brs();
+						None
+					} else {
+						Some(())
+					}
+				});
+			}
+			pcs = cs(c);
+			// The anchor.
+			if n.flags & clf::LINE != 0 {
+				ins(c, &clstr(n.line.as_ref(), n.llen), true);
+			} else {
+				ins(c, &clstr(n.word.as_ref(), n.wlen), true);
+			}
+			scs = cs(c);
+			if insm != 0 {
+				li += n.llen;
+				omp_continuum::unfold(|| {
+					if let Some(cp) = br.brp_curpos(c)
+						&& li >= cp
+					{
+						let s = c.tricky.brbeg[br.brp.unwrap_or(0)].str.clone();
+						let bl = put_br(c, pcs + n.llen - (li - cp), &s);
+						pcs += bl;
+						scs += bl;
+						br.next_brp(c);
+						None
+					} else {
+						Some(())
+					}
+				});
+			}
+			// The cursor position for suffixes and mids.
+			if n.flags & clf::MISS != 0 {
+				if n.flags & clf::MID != 0 {
+					mid = cs(c);
+				} else if n.flags & clf::SUF != 0 {
+					addpos(&mut posl, i64::from(cs(c) + padd), &mut opos);
+					if ((smax <= (n.min - n.max) || (sma && n.max != n.min))
+						&& (smm == 0 || n.flags & clf::MATCHED != 0))
+						|| (n.flags & clf::MATCHED != 0 && smm == 0)
+					{
+						sm = cs(c);
+						smax = n.min - n.max;
+						smm = n.flags & clf::MATCHED;
+						sma = (n.prefix.is_some() || n.suffix.is_some())
+							&& n.min == compmatch::cline_sublen(&c.clines, li_);
+					}
+				}
+			}
+			if insm != 0 {
+				omp_continuum::unfold(|| {
+					if let Some(cp) = br.brs_curpos(c)
 						&& li >= cp
 					{
 						let at = scs - (li - cp);
@@ -577,48 +576,158 @@ pub fn cline_str(
 						let bl = put_br(c, at, &s);
 						pcs += bl;
 						br.prev_brs();
+						None
+					} else {
+						Some(())
 					}
+				});
+			}
+			// The suffix or the original string.
+			if n.olen != 0 && n.flags & clf::SUF != 0 && n.suffix.is_none() {
+				pcs = cs(c);
+				ins(c, &clstr(n.orig.as_ref(), n.olen), true);
+				if insm != 0 {
+					li += n.olen;
+					omp_continuum::unfold(|| {
+						if let Some(cp) = br.brp_curpos(c)
+							&& li >= cp
+						{
+							let s = c.tricky.brbeg[br.brp.unwrap_or(0)].str.clone();
+							let bl = put_br(c, pcs + n.olen - (li - cp), &s);
+							pcs += bl;
+							br.next_brp(c);
+							None
+						} else {
+							Some(())
+						}
+					});
+					omp_continuum::unfold(|| {
+						if let Some(cp) = br.brs_curpos(c)
+							&& li >= cp
+						{
+							let at = pcs + n.olen - (li - cp);
+							if cbr < 0 {
+								cbr = at;
+							}
+							let s = c.tricky.brend[br.brs.unwrap_or(0)].str.clone();
+							let bl = put_br(c, at, &s);
+							pcs += bl;
+							br.prev_brs();
+							None
+						} else {
+							Some(())
+						}
+					});
 				}
-				s = sn.next;
+			} else {
+				let (mut j, mut i) = (-1i32, 0i32);
+				let mut js_flags = 0u32;
+				let mut s = n.suffix;
+				omp_continuum::unfold(|| match s {
+					Some(si) => {
+						let sn = c.clines.get(si).clone();
+						if j < 0 && sn.flags & clf::DIFF != 0 {
+							j = i;
+							js_flags = sn.flags;
+						}
+						pcs = cs(c);
+						if sn.flags & clf::LINE != 0 {
+							ins(c, &clstr(sn.line.as_ref(), sn.llen), false);
+							i += sn.llen;
+							scs = cs(c) + sn.llen;
+						} else {
+							ins(c, &clstr(sn.word.as_ref(), sn.wlen), false);
+							i += sn.wlen;
+							scs = cs(c) + sn.wlen;
+						}
+						if insm != 0 {
+							li += sn.llen;
+							omp_continuum::unfold(|| {
+								if let Some(cp) = br.brp_curpos(c)
+									&& li >= cp
+								{
+									let s = c.tricky.brbeg[br.brp.unwrap_or(0)].str.clone();
+									let bl = put_br(c, pcs + (li - cp), &s);
+									pcs += bl;
+									scs += bl;
+									br.next_brp(c);
+									None
+								} else {
+									Some(())
+								}
+							});
+							omp_continuum::unfold(|| {
+								if let Some(cp) = br.brs_curpos(c)
+									&& li >= cp
+								{
+									let at = scs - (li - cp);
+									if cbr < 0 {
+										cbr = at;
+									}
+									let s = c.tricky.brend[br.brs.unwrap_or(0)].str.clone();
+									let bl = put_br(c, at, &s);
+									pcs += bl;
+									br.prev_brs();
+									None
+								} else {
+									Some(())
+								}
+							});
+						}
+						s = sn.next;
+						None
+					},
+					_ => Some(()),
+				});
+				set_cs(c, cs(c) + i);
+				if j >= 0 && (dm == 0 || js_flags & clf::MATCHED != 0) {
+					d = cs(c) - j;
+					dm = js_flags & clf::MATCHED;
+					addpos(&mut posl, i64::from(cs(c) - j + padd), &mut opos);
+				}
 			}
-			set_cs(c, cs(c) + i);
-			if j >= 0 && (dm == 0 || js_flags & clf::MATCHED != 0) {
-				d = cs(c) - j;
-				dm = js_flags & clf::MATCHED;
-				addpos(&mut posl, i64::from(cs(c) - j + padd), &mut opos);
-			}
-		}
-		l = n.next;
-	}
+			l = n.next;
+			None
+		},
+		_ => Some(()),
+	});
 	addpos(&mut posl, i64::from(cs(c) + padd), &mut opos);
 
 	if insm != 0 {
 		let ocs = cs(c);
-		while let Some(i) = br.brp {
-			let s = c.tricky.brbeg[i].str.clone();
-			ins(c, &s, true);
-			br.next_brp(c);
-		}
-		while let Some(i) = br.brs {
-			if cbr < 0 {
-				cbr = cs(c);
-			}
-			let s = c.tricky.brend[i].str.clone();
-			ins(c, &s, true);
-			br.prev_brs();
-		}
+		omp_continuum::unfold(|| match br.brp {
+			Some(i) => {
+				let s = c.tricky.brbeg[i].str.clone();
+				ins(c, &s, true);
+				br.next_brp(c);
+				None
+			},
+			_ => Some(()),
+		});
+		omp_continuum::unfold(|| match br.brs {
+			Some(i) => {
+				if cbr < 0 {
+					cbr = cs(c);
+				}
+				let s = c.tricky.brend[i].str.clone();
+				ins(c, &s, true);
+				br.prev_brs();
+				None
+			},
+			_ => Some(()),
+		});
 		let add = cs(c) - ocs;
-		for v in [&mut mid, &mut pm, &mut sm, &mut d] {
+		IntoIterator::into_iter([&mut mid, &mut pm, &mut sm, &mut d]).for_each(|v| {
 			if *v >= ocs {
 				*v += add;
 			}
-		}
+		});
 		if let Some(pl) = posl {
-			for p in pl.iter_mut() {
+			pl.iter_mut().for_each(|p| {
 				if *p >= i64::from(ocs) {
 					*p += i64::from(add);
 				}
-			}
+			});
 		}
 	}
 	// The new cursor: a mid cline with missing characters, else a
@@ -730,9 +839,9 @@ fn instmatch(c: &mut Comp, m: &Cmatch, scsp: Option<&mut i32>) -> i32 {
 		let p = ipre[skip..].to_vec();
 		r += ins(c, &p, true);
 	}
-	for s in [&m.pre, &m.ppre].into_iter().flatten() {
+	IntoIterator::into_iter([&m.pre, &m.ppre].into_iter().flatten()).for_each(|s| {
 		r += ins(c, s, true);
-	}
+	});
 	r += ins(c, &m.str, true);
 	let mut ocs = cs(c);
 	// The brace beginnings.
@@ -741,7 +850,7 @@ fn instmatch(c: &mut Comp, m: &Cmatch, scsp: Option<&mut i32>) -> i32 {
 		let mut bradd = m.pre.as_ref().map_or(0, |p| slen(p));
 		if let Some(brpl) = &m.brpl {
 			let n = c.tricky.brbeg.len().min(brpl.len());
-			for (i, &pos) in brpl.iter().enumerate().take(n) {
+			brpl.iter().enumerate().take(n).for_each(|(i, &pos)| {
 				set_cs(c, a + pos + bradd);
 				pcs = cs(c);
 				let s = c.tricky.brbeg[i].str.clone();
@@ -751,7 +860,7 @@ fn instmatch(c: &mut Comp, m: &Cmatch, scsp: Option<&mut i32>) -> i32 {
 				ins(c, &s, true);
 				r += l;
 				ocs += l;
-			}
+			});
 		}
 		c.tricky.lastprebr = Some(line_part(c, a, pcs));
 		set_cs(c, ocs);
@@ -768,7 +877,7 @@ fn instmatch(c: &mut Comp, m: &Cmatch, scsp: Option<&mut i32>) -> i32 {
 	} else {
 		a = cs(c);
 		let mut bradd = 0;
-		for i in 0..c.tricky.brend.len() {
+		(0..c.tricky.brend.len()).for_each(|i| {
 			let pos = m.brsl.as_ref().and_then(|b| b.get(i).copied()).unwrap_or(0);
 			set_cs(c, a - pos);
 			ocs = cs(c);
@@ -779,15 +888,15 @@ fn instmatch(c: &mut Comp, m: &Cmatch, scsp: Option<&mut i32>) -> i32 {
 			ins(c, &s, true);
 			brb = cs(c);
 			r += l;
-		}
+		});
 		set_cs(c, a + bradd);
 		if let Some(scsp) = scsp {
 			*scsp = ocs;
 		}
 	}
-	for s in [&m.suf, &m.isuf].into_iter().flatten() {
+	IntoIterator::into_iter([&m.suf, &m.isuf].into_iter().flatten()).for_each(|s| {
 		r += ins(c, s, true);
-	}
+	});
 	if !c.tricky.brend.is_empty() {
 		c.tricky.lastpostbr = Some(line_part(c, brb, cs(c)));
 	}
@@ -929,9 +1038,9 @@ pub fn do_ambiguous(zw: &mut Zw<'_, '_>, k: K<i32>) -> WResult {
 	if c.core.eparq != 0 {
 		tcs = cs(c);
 		set_cs(c, c.core.lastend);
-		for _ in 0..c.core.eparq {
+		(0..c.core.eparq).for_each(|_| {
 			ins(c, b"\"", false);
-		}
+		});
 		set_cs(c, tcs);
 	}
 	// May LIST_AMBIGUOUS be used: did the line change?
@@ -1025,13 +1134,17 @@ where
 	let raw = tok::unmetafy(nam);
 	let mut p = Vec::with_capacity(raw.len());
 	let mut q = 0;
-	while q < raw.len() {
+	omp_continuum::unfold(|| {
+		if q >= raw.len() {
+			return Some(());
+		}
 		if raw[q] == b'\\' && q + 1 < raw.len() {
 			q += 1;
 		}
 		p.push(raw[q]);
 		q += 1;
-	}
+		None
+	});
 	stat_k(zw, raw, !ls, Box::default(), move |zw, st| {
 		if st.is_some() {
 			return k(zw, st);
@@ -1042,11 +1155,17 @@ where
 
 /// The first group with matches starting at `g` (following `next`).
 fn first_with_matches(c: &Comp, mut g: Option<GId>) -> Option<GId> {
-	while let Some(gi) = g {
-		if c.groups.get(gi).mcount != 0 {
-			return Some(gi);
-		}
-		g = c.groups.get(gi).next;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match g {
+		Some(gi) => {
+			if c.groups.get(gi).mcount != 0 {
+				return Some(std::ops::ControlFlow::Break(Some(gi)));
+			}
+			g = c.groups.get(gi).next;
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	None
 }
@@ -1220,9 +1339,9 @@ pub fn do_single(zw: &mut Zw<'_, '_>, m: Cmatch, k: K<()>) -> WResult {
 	if partest && st.m.flags & cmf::PARBR != 0 {
 		// A parameter in braces: a removable `}`.
 		set_cs(c, cs(c) + c.core.eparq);
-		for _ in 0..c.core.parq {
+		(0..c.core.parq).for_each(|_| {
 			ins(c, b"\"", true);
-		}
+		});
 		c.core.minfo.insc += c.core.parq;
 		ins(c, b"}", true);
 		c.core.minfo.insc += 1;
@@ -1454,39 +1573,44 @@ pub fn do_menucmp(zw: &mut Zw<'_, '_>, lst: i32, k: K<()>) -> WResult {
 		}
 		return k(zw, ());
 	};
-	while zw.ed.zmod.mult != 0 {
+	omp_continuum::unfold(|| {
+		if zw.ed.zmod.mult == 0 {
+			return Some(());
+		}
 		let zmult = zw.ed.zmod.mult;
-		loop {
+		omp_continuum::unfold(|| {
 			if zmult > 0 {
 				cur.i += 1;
 				if cur.i >= c.groups.get(g).matches.len() {
-					loop {
+					omp_continuum::unfold(|| {
 						g = match c.groups.get(g).next {
 							Some(n) => n,
 							None => match c.core.amatches {
 								Some(a) => a,
-								None => break,
+								None => return Some(()),
 							},
 						};
 						if c.groups.get(g).mcount != 0 {
-							break;
+							return Some(());
 						}
-					}
+						None
+					});
 					cur = MRef { g, i: 0 };
 				}
 			} else if cur.i == 0 {
-				loop {
+				omp_continuum::unfold(|| {
 					g = match c.groups.get(g).prev {
 						Some(p) => p,
 						None => match c.core.lmatches {
 							Some(l) => l,
-							None => break,
+							None => return Some(()),
 						},
 					};
 					if c.groups.get(g).mcount != 0 {
-						break;
+						return Some(());
 					}
-				}
+					None
+				});
 				cur = MRef { g, i: usize::try_from(c.groups.get(g).mcount - 1).unwrap_or(0) };
 			} else {
 				cur.i -= 1;
@@ -1494,7 +1618,7 @@ pub fn do_menucmp(zw: &mut Zw<'_, '_>, lst: i32, k: K<()>) -> WResult {
 			c.core.minfo.group = Some(g);
 			c.core.minfo.cur = Some(cur);
 			let Some(m) = c.groups.mat(cur).cloned() else {
-				break;
+				return Some(());
 			};
 			let (prebr, postbr) = (c.core.minfo.prebr.clone(), c.core.minfo.postbr.clone());
 			let skip = (c.core.menuacc != 0
@@ -1507,11 +1631,13 @@ pub fn do_menucmp(zw: &mut Zw<'_, '_>, lst: i32, k: K<()>) -> WResult {
 				|| m.flags & cmf::DUMMY != 0
 				|| (m.flags & (cmf::NOLIST | cmf::MULT) != 0 && m.str.is_empty());
 			if !skip {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		zw.ed.zmod.mult -= i64::from(0 < zmult) - i64::from(zmult < 0);
-	}
+		None
+	});
 	let Some(m) = c.groups.mat(cur).cloned() else {
 		if !was_meta {
 			zw.zle.comp.line.unmetafy(zw.ed);
@@ -1544,20 +1670,24 @@ pub fn accept_last(zw: &mut Zw<'_, '_>, k: K<i32>) -> WResult {
 		c.core.minfo.postbr.clone_from(&c.tricky.lastpostbr);
 		if listshown != 0 && (c.tricky.lastprebr.is_some() || c.tricky.lastpostbr.is_some()) {
 			let (pre, post) = (c.core.minfo.prebr.clone(), c.core.minfo.postbr.clone());
+			#[expect(
+				clippy::needless_collect,
+				reason = "`hasbrpsfx` borrows `c` mutably, so the group list cannot stay borrowed"
+			)]
 			let gs: Vec<GId> = c.groups.list(c.core.amatches).collect();
-			'groups: for g in gs {
-				for i in 0..c.groups.get(g).matches.len() {
+			let lacking = gs.into_iter().any(|g| {
+				(0..c.groups.get(g).matches.len()).any(|i| {
 					let m = c.groups.get(g).matches[i].clone();
-					if !hasbrpsfx(
+					!hasbrpsfx(
 						c,
 						&m,
 						pre.as_ref().map(|s| s.as_slice()),
 						post.as_ref().map(|s| s.as_slice()),
-					) {
-						zw.zle.display.showinglist = -2;
-						break 'groups;
-					}
-				}
+					)
+				})
+			});
+			if lacking {
+				zw.zle.display.showinglist = -2;
 			}
 		}
 	}
@@ -1638,10 +1768,8 @@ const fn comp_mod(v: i32, m: i32) -> i32 {
 		if m <= 0 {
 			return 0;
 		}
-		while v < 0 {
-			v += m;
-		}
-		v
+		// `v` is negative here: raised by `m` until it is in `[0, m-1]`.
+		v.rem_euclid(m)
 	}
 }
 
@@ -1675,12 +1803,17 @@ fn ambig_menu_pick(zw: &mut Zw<'_, '_>, k: K<()>) -> WResult {
 	let c = &mut zw.zle.comp;
 	c.core.insmnum = comp_mod(c.core.insmnum, c.core.lastpermmnum);
 	let mut g = c.core.amatches;
-	while let Some(gi) = g
-		&& c.groups.get(gi).mcount <= c.core.insmnum
-	{
-		c.core.insmnum -= c.groups.get(gi).mcount;
-		g = c.groups.get(gi).next;
-	}
+	omp_continuum::unfold(|| {
+		if let Some(gi) = g
+			&& c.groups.get(gi).mcount <= c.core.insmnum
+		{
+			c.core.insmnum -= c.groups.get(gi).mcount;
+			g = c.groups.get(gi).next;
+			None
+		} else {
+			Some(())
+		}
+	});
 	c.core.minfo.group = g;
 	let Some(g) = g else {
 		c.core.minfo.cur = None;

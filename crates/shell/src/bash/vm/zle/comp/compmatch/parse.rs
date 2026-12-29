@@ -55,15 +55,22 @@ pub fn parse_cmatcher(
 	}
 	let mut i = 0usize;
 	let a = |i: usize| tok::at(s, i);
-	while a(i) != 0 {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ()> {
+		if a(i) == 0 {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		let (mut lal, mut ral, mut both, mut fl2) = (0, 0, false, 0u32);
 		let mut left: Vec<Cpattern> = Vec::new();
 		let mut right: Vec<Cpattern> = Vec::new();
-		while a(i) != 0 && inblank(a(i)) {
+		omp_continuum::unfold(|| {
+			if !(a(i) != 0 && inblank(a(i))) {
+				return Some(());
+			}
 			i += 1;
-		}
+			None
+		});
 		if a(i) == 0 {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		let fl = match a(i) {
 			b'b' => {
@@ -106,7 +113,7 @@ pub fn parse_cmatcher(
 				warnn!(b"unexpected pattern following x: specification");
 				return Err(());
 			}
-			return Ok(finish(out));
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		i += 2;
 		if a(i) == 0 {
@@ -227,7 +234,8 @@ pub fn parse_cmatcher(
 			right,
 			ralen: ral,
 		});
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(finish(out))
 }
 
@@ -247,7 +255,10 @@ fn parse_pattern(
 	let mut ret = Vec::new();
 	let mut l = 0;
 	*err = false;
-	while a(*i) != 0 && (if e != 0 { a(*i) != e } else { !inblank(a(*i)) }) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(a(*i) != 0 && (if e != 0 { a(*i) != e } else { !inblank(a(*i)) })) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let ch = a(*i);
 		if ch == b'[' || ch == b'{' {
 			let (n, end) = parse_class(s, *i);
@@ -255,7 +266,7 @@ fn parse_pattern(
 			if a(*i) == 0 {
 				*err = true;
 				warn(b"unterminated character class");
-				return Vec::new();
+				return Some(std::ops::ControlFlow::Break(Vec::new()));
 			}
 			*i += 1;
 			ret.push(n);
@@ -268,7 +279,7 @@ fn parse_pattern(
 			m.push(ch);
 			m.push(b'\'');
 			warn(&m);
-			return Vec::new();
+			return Some(std::ops::ControlFlow::Break(Vec::new()));
 		} else {
 			if ch == b'\\' && a(*i + 1) != 0 {
 				*i += 1;
@@ -283,6 +294,9 @@ fn parse_pattern(
 			ret.push(Cpattern::Char(char::from_u32(inchar).unwrap_or(char::REPLACEMENT_CHARACTER)));
 		}
 		l += 1;
+		None
+	}) {
+		return value;
 	}
 	*lp = l;
 	ret
@@ -307,17 +321,27 @@ fn parse_class(s: &[u8], start: usize) -> (Cpattern, usize) {
 		(b'}', 2)
 	};
 	let mut op = ip;
-	while op == ip || a(op) != endchar {
+	if omp_continuum::unfold(|| {
+		if !(op == ip || a(op) != endchar) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if a(op) == 0 {
-			return (Cpattern::Any, op);
+			return Some(std::ops::ControlFlow::Break(()));
 		}
 		op += 1;
+		None
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return (Cpattern::Any, op);
 	}
 	let mut out = Vec::with_capacity(op - ip + 1);
 	let mut first = true;
-	while first || a(ip) != endchar {
+	if omp_continuum::unfold(|| {
+		if !(first || a(ip) != endchar) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if a(ip) == 0 {
-			return (Cpattern::Any, ip);
+			return Some(std::ops::ControlFlow::Break(()));
 		}
 		let nptr = if a(ip) == b'[' && a(ip + 1) == b':' {
 			tok::tail(s, ip + 2)
@@ -364,6 +388,10 @@ fn parse_class(s: &[u8], start: usize) -> (Cpattern, usize) {
 			}
 		}
 		first = false;
+		None
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return (Cpattern::Any, ip);
 	}
 	let str = BString::from(out);
 	(
@@ -391,7 +419,10 @@ pub fn mb_patmatchrange(
 		*p = 0;
 	}
 	let mut i = 0usize;
-	while tok::at(range, i) != 0 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if tok::at(range, i) == 0 {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let b = range[i];
 		if tok::is_meta(b) {
 			let swtype = b - META;
@@ -403,7 +434,7 @@ pub fn mb_patmatchrange(
 				0 => {
 					i -= 1;
 					if metacharinc(range, &mut i, true) == ch {
-						return true;
+						return Some(std::ops::ControlFlow::Break(true));
 					}
 				},
 				PP_RANGE => {
@@ -413,7 +444,7 @@ pub fn mb_patmatchrange(
 						if let Some(p) = indptr.as_deref_mut() {
 							*p = p.wrapping_add(ch - r1);
 						}
-						return true;
+						return Some(std::ops::ControlFlow::Break(true));
 					}
 					if let Some(p) = indptr.as_deref_mut()
 						&& r1 < r2
@@ -425,7 +456,7 @@ pub fn mb_patmatchrange(
 					// `[:INCOMPLETE:]`, `[:INVALID:]`: never with ZMB_VALID.
 				},
 				PP_FIRST..=17 if mb_class(swtype, ch, &env) => {
-					return true;
+					return Some(std::ops::ControlFlow::Break(true));
 				},
 				_ => {},
 			}
@@ -433,11 +464,14 @@ pub fn mb_patmatchrange(
 			if let Some(m) = mtp.as_deref_mut() {
 				*m = 0;
 			}
-			return true;
+			return Some(std::ops::ControlFlow::Break(true));
 		}
 		if let Some(p) = indptr.as_deref_mut() {
 			*p = p.wrapping_add(1);
 		}
+		None
+	}) {
+		return value;
 	}
 	false
 }
@@ -455,7 +489,10 @@ pub fn mb_patmatchindex(range: &[u8], mut ind: u32, chr: &mut u32, mtp: &mut i32
 	*chr = CHR_INVALID;
 	*mtp = 0;
 	let mut i = 0usize;
-	while tok::at(range, i) != 0 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if tok::at(range, i) == 0 {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let b = range[i];
 		if tok::is_meta(b) {
 			let swtype = b - META;
@@ -466,13 +503,13 @@ pub fn mb_patmatchindex(range: &[u8], mut ind: u32, chr: &mut u32, mtp: &mut i32
 					let rchr = metacharinc(range, &mut i, true);
 					if ind == 0 {
 						*chr = rchr;
-						return true;
+						return Some(std::ops::ControlFlow::Break(true));
 					}
 				},
 				PP_FIRST..=PP_LAST => {
 					if ind == 0 {
 						*mtp = i32::from(swtype);
-						return true;
+						return Some(std::ops::ControlFlow::Break(true));
 					}
 				},
 				PP_RANGE => {
@@ -481,7 +518,7 @@ pub fn mb_patmatchindex(range: &[u8], mut ind: u32, chr: &mut u32, mtp: &mut i32
 					let rdiff = r2.wrapping_sub(r1);
 					if rdiff >= ind {
 						*chr = r1.wrapping_add(ind);
-						return true;
+						return Some(std::ops::ControlFlow::Break(true));
 					}
 					ind = ind.wrapping_sub(rdiff);
 				},
@@ -491,13 +528,16 @@ pub fn mb_patmatchindex(range: &[u8], mut ind: u32, chr: &mut u32, mtp: &mut i32
 			let rchr = metacharinc(range, &mut i, true);
 			if ind == 0 {
 				*chr = rchr;
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 		}
 		if ind == 0 {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		ind -= 1;
+		None
+	}) {
+		return value;
 	}
 	false
 }
@@ -509,7 +549,10 @@ pub fn pattern_range_to_string(range: &[u8]) -> Vec<u8> {
 	let mut out = Vec::new();
 	let mut i = 0usize;
 	let a = |i: usize| tok::at(range, i);
-	while a(i) != 0 {
+	omp_continuum::unfold(|| {
+		if a(i) == 0 {
+			return Some(());
+		}
 		let b = a(i);
 		if tok::is_meta(b) {
 			let swtype = b - META;
@@ -518,7 +561,7 @@ pub fn pattern_range_to_string(range: &[u8]) -> Vec<u8> {
 				out.push(a(i + 1) ^ 32);
 				i += 2;
 			} else if swtype == PP_RANGE {
-				for k in 0..2 {
+				(0..2).for_each(|k| {
 					if a(i) == META {
 						out.push(META);
 						out.push(a(i + 1));
@@ -530,7 +573,7 @@ pub fn pattern_range_to_string(range: &[u8]) -> Vec<u8> {
 					if k == 0 {
 						out.push(b'-');
 					}
-				}
+				});
 			} else if (PP_FIRST..=PP_LAST).contains(&swtype) {
 				out.extend_from_slice(b"[:");
 				out.extend_from_slice(pp_name(swtype).unwrap_or_default());
@@ -543,7 +586,8 @@ pub fn pattern_range_to_string(range: &[u8]) -> Vec<u8> {
 			out.push(b);
 			i += 1;
 		}
-	}
+		None
+	});
 	out
 }
 

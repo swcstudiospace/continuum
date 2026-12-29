@@ -67,11 +67,11 @@ pub fn opts(ex: &mut Expander<'_, '_>) -> X<Opts> {
 	if let Some(Record::Words(w)) =
 		state::record(ex.cx.store, ex.vp, Key::Misc(MiscKey::ZshPatDisables))?
 	{
-		for name in w {
+		IntoIterator::into_iter(w).for_each(|name| {
 			if let Some(d) = Disables::from_name(name) {
 				disables = disables | d;
 			}
-		}
+		});
 	}
 	let multibyte =
 		opt(ex, ZshOpt::Multibyte)? && crate::bash::vm::locale::is_utf8(ex.k, ex.cx.store, ex.vp);
@@ -211,7 +211,7 @@ pub fn set_match_vars(ex: &mut Expander<'_, '_>, subject: &[u8], caps: &Captures
 		let mut m = Vec::with_capacity(g.len());
 		let mut b = Vec::with_capacity(g.len());
 		let mut e = Vec::with_capacity(g.len());
-		for span in g.iter() {
+		g.iter().for_each(|span| {
 			if let Some(s) = span {
 				let text = subject
 					.get(s.byte_begin..s.byte_end.min(subject.len()))
@@ -224,7 +224,7 @@ pub fn set_match_vars(ex: &mut Expander<'_, '_>, subject: &[u8], caps: &Captures
 				b.push(BString::from("-1"));
 				e.push(BString::from("-1"));
 			}
-		}
+		});
 		params::assignaparam(ex, b"match", m, 0)?;
 		params::assignaparam(ex, b"mbegin", b, 0)?;
 		params::assignaparam(ex, b"mend", e, 0)?;

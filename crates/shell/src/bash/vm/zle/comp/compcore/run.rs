@@ -316,9 +316,9 @@ fn compend(zw: &mut Zw<'_, '_>, ret: i32, k: K<i32>) -> WResult {
 	let c = &mut *zw.zle.comp;
 	c.core.matchers.clear();
 	c.line.cs = c.line.cs.min(c.line.ll());
-	for g in std::mem::take(&mut c.core.heapgroups) {
+	IntoIterator::into_iter(std::mem::take(&mut c.core.heapgroups)).for_each(|g| {
 		c.groups.free(g);
-	}
+	});
 	c.core.mgroup = None;
 	c.core.curexpl = None;
 	c.core.curexpl_at = None;

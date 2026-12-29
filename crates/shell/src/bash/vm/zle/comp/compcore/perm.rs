@@ -27,7 +27,10 @@ fn zstrcmp(a: &[u8], b: &[u8], numeric: bool, coll: Option<&Collator>) -> Orderi
 	let ca = |k: usize| a.get(k).copied().unwrap_or(0);
 	let cb = |k: usize| b.get(k).copied().unwrap_or(0);
 	let (mut i, mut j) = (0usize, 0usize);
-	while ca(i) != 0 && cb(j) != 0 {
+	omp_continuum::unfold(|| {
+		if !(ca(i) != 0 && cb(j) != 0) {
+			return Some(());
+		}
 		if ca(i) == b'\\' {
 			i += 1;
 		}
@@ -35,11 +38,12 @@ fn zstrcmp(a: &[u8], b: &[u8], numeric: bool, coll: Option<&Collator>) -> Orderi
 			j += 1;
 		}
 		if ca(i) != cb(j) || ca(i) == 0 {
-			break;
+			return Some(());
 		}
 		i += 1;
 		j += 1;
-	}
+		None
+	});
 	// strcoll(as, bs): up to a NUL, as C sees the strings.
 	let cstr = |s: &[u8], k: usize| -> Vec<u8> {
 		let t = &s[k.min(s.len())..];
@@ -52,32 +56,56 @@ fn zstrcmp(a: &[u8], b: &[u8], numeric: bool, coll: Option<&Collator>) -> Orderi
 	};
 	if numeric {
 		let dig = |c: u8| c.is_ascii_digit();
-		while ca(i) == cb(j) && ca(i) != 0 {
+		omp_continuum::unfold(|| {
+			if !(ca(i) == cb(j) && ca(i) != 0) {
+				return Some(());
+			}
 			i += 1;
 			j += 1;
-		}
+			None
+		});
 		if dig(ca(i)) || dig(cb(j)) {
-			while i > 0 && j > 0 && dig(ca(i - 1)) {
+			omp_continuum::unfold(|| {
+				if !(i > 0 && j > 0 && dig(ca(i - 1))) {
+					return Some(());
+				}
 				i -= 1;
 				j -= 1;
-			}
+				None
+			});
 			if dig(ca(i)) && dig(cb(j)) {
-				while ca(i) == b'0' {
+				omp_continuum::unfold(|| {
+					if ca(i) != b'0' {
+						return Some(());
+					}
 					i += 1;
-				}
-				while cb(j) == b'0' {
+					None
+				});
+				omp_continuum::unfold(|| {
+					if cb(j) != b'0' {
+						return Some(());
+					}
 					j += 1;
-				}
-				while dig(ca(i)) && ca(i) == cb(j) {
+					None
+				});
+				omp_continuum::unfold(|| {
+					if !(dig(ca(i)) && ca(i) == cb(j)) {
+						return Some(());
+					}
 					i += 1;
 					j += 1;
-				}
+					None
+				});
 				if dig(ca(i)) || dig(cb(j)) {
 					cmp = ca(i).cmp(&cb(j));
-					while dig(ca(i)) && dig(cb(j)) {
+					omp_continuum::unfold(|| {
+						if !(dig(ca(i)) && dig(cb(j))) {
+							return Some(());
+						}
 						i += 1;
 						j += 1;
-					}
+						None
+					});
 					if dig(ca(i)) && !dig(cb(j)) {
 						return Ordering::Greater;
 					}
@@ -168,30 +196,42 @@ pub fn makearray(
 	let uniq_consecutive = |l: &mut [Cmatch], rp: &mut Vec<usize>, n: &mut usize| {
 		let mut out = Vec::with_capacity(rp.len());
 		let mut ap = 0;
-		while ap < rp.len() {
+		omp_continuum::unfold(|| {
+			if ap >= rp.len() {
+				return Some(());
+			}
 			out.push(rp[ap]);
 			let mut bp = ap;
-			while bp + 1 < rp.len() && matcheq(&l[rp[ap]], &l[rp[bp + 1]]) {
+			omp_continuum::unfold(|| {
+				if !(bp + 1 < rp.len() && matcheq(&l[rp[ap]], &l[rp[bp + 1]])) {
+					return Some(());
+				}
 				bp += 1;
 				*n -= 1;
-			}
+				None
+			});
 			ap = bp;
 			// Mark those that would show the same string in the list.
 			let mut dup = false;
-			while bp + 1 < rp.len()
-				&& l[rp[ap]].disp.is_none()
-				&& l[rp[bp + 1]].disp.is_none()
-				&& l[rp[ap]].str == l[rp[bp + 1]].str
-			{
+			omp_continuum::unfold(|| {
+				if !(bp + 1 < rp.len()
+					&& l[rp[ap]].disp.is_none()
+					&& l[rp[bp + 1]].disp.is_none()
+					&& l[rp[ap]].str == l[rp[bp + 1]].str)
+				{
+					return Some(());
+				}
 				l[rp[bp + 1]].flags |= cmf::MULT;
 				dup = true;
 				bp += 1;
-			}
+				None
+			});
 			if dup {
 				l[rp[ap]].flags |= cmf::FMULT;
 			}
 			ap += 1;
-		}
+			None
+		});
 		*rp = out;
 	};
 	if n > 0 {
@@ -210,7 +250,10 @@ pub fn makearray(
 			// is that pointer, `asp` runs independently.
 			let mut base = 0usize;
 			let mut asp = 1usize;
-			while asp < sp.len() {
+			omp_continuum::unfold(|| {
+				if asp >= sp.len() {
+					return Some(());
+				}
 				let ap = asp - 1;
 				let mut bp = asp;
 				if matcheq(&l[sp[ap]], &l[sp[bp]]) {
@@ -218,18 +261,24 @@ pub fn makearray(
 					del = true;
 				} else if l[sp[ap]].disp.is_none() {
 					let mut dup = false;
-					while bp < sp.len() && l[sp[bp]].disp.is_none() && l[sp[ap]].str == l[sp[bp]].str {
+					omp_continuum::unfold(|| {
+						if !(bp < sp.len() && l[sp[bp]].disp.is_none() && l[sp[ap]].str == l[sp[bp]].str)
+						{
+							return Some(());
+						}
 						l[sp[bp]].flags |= cmf::MULT;
 						dup = true;
 						base += 1;
 						bp = base;
-					}
+						None
+					});
 					if dup {
 						l[sp[ap]].flags |= cmf::FMULT;
 					}
 				}
 				asp += 1;
-			}
+				None
+			});
 			if del {
 				rp.retain(|&i| {
 					let keep = l[i].flags & cmf::DELETE == 0;
@@ -242,14 +291,14 @@ pub fn makearray(
 		} else if flags & cgf::UNIQCON == 0 {
 			uniq_consecutive(l, &mut rp, &mut n);
 		}
-		for &i in &rp {
+		IntoIterator::into_iter(&rp).for_each(|&i| {
 			if l[i].disp.is_some() && l[i].flags & cmf::DISPLINE != 0 {
 				ll += 1;
 			}
 			if l[i].flags & (cmf::NOLIST | cmf::MULT) != 0 {
 				nl += 1;
 			}
-		}
+		});
 	}
 	Made { idx: rp, n: i32::try_from(n).unwrap_or(i32::MAX), nl, ll }
 }
@@ -309,119 +358,123 @@ pub fn permmatches_with(
 	let (nbrbeg, nbrend) = (c.tricky.nbrbeg, c.tricky.nbrend);
 	let mut gn = 1;
 	let mut g = c.core.amatches;
-	while let Some(gid) = g {
-		let gr = c.groups.get(gid);
-		if let Some(perm) = gr.perm
-			&& fi == ofi
-			&& !gr.new
-		{
-			let (mcount, lcount) = (gr.mcount, gr.lcount);
-			if c.core.lmatches.is_none() {
-				c.core.lmatches = Some(perm);
-			}
-			if let Some(p) = c.core.pmatches {
-				c.groups.get_mut(p).prev = Some(perm);
-			}
-			let pm = c.core.pmatches;
-			let pg = c.groups.get_mut(perm);
-			pg.next = pm;
-			pg.prev = None;
-			c.core.pmatches = Some(perm);
-			c.core.nmatches += mcount;
-			c.core.smatches += lcount;
-			if mcount > 1 {
-				c.core.diffmatches = 1;
-			}
-			c.groups.get_mut(gid).num = gn;
-			gn += 1;
-		} else {
-			let gr = c.groups.get_mut(gid);
-			let flags = gr.flags;
-			let list = if fi != 0 {
-				&mut gr.lfmatches
-			} else {
-				&mut gr.lmatches
-			};
-			let made = makearray(list, flags, numericglobsort, coll);
-			let arr: Vec<Cmatch> = made.idx.iter().map(|&i| list[i].clone()).collect();
-			gr.matches = arr;
-			gr.mcount = made.n;
-			gr.lcount = (made.n - made.nl).max(0);
-			gr.llcount = made.ll;
-			if let Some(y) = &gr.ylist {
-				gr.lcount = i32::try_from(y.len()).unwrap_or(i32::MAX);
-				c.core.smatches = 2;
-			}
-			gr.expls = gr.lexpls.clone();
-			gr.ecount = i32::try_from(gr.expls.len()).unwrap_or(i32::MAX);
-			gr.ccount = 0;
-			let (mcount, lcount) = (gr.mcount, gr.lcount);
-			c.core.nmatches += mcount;
-			c.core.smatches += lcount;
-			if mcount > 1 {
-				c.core.diffmatches = 1;
-			}
-			if let Some(old) = c.groups.get(gid).perm {
-				c.groups.get_mut(old).next = None;
-				freematches(c, Some(old), false);
-			}
+	omp_continuum::unfold(|| match g {
+		Some(gid) => {
 			let gr = c.groups.get(gid);
-			let n = Cmgroup {
-				num: gn,
-				flags: gr.flags,
-				mcount: gr.mcount,
-				name: gr.name.clone(),
-				matches: gr
-					.matches
-					.iter()
-					.map(|m| dupmatch(m, nbrbeg, nbrend))
-					.collect(),
-				lcount: gr.lcount,
-				llcount: gr.llcount,
-				ylist: gr.ylist.clone(),
-				ecount: gr.ecount,
-				expls: gr
-					.expls
-					.iter()
-					.map(|o| Cexpl {
-						count:  if fi != 0 { o.fcount } else { o.count },
-						always: o.always,
-						fcount: 0,
-						str:    o.str.clone(),
-					})
-					.collect(),
-				widths: None,
-				next: c.core.pmatches,
-				prev: None,
-				..Cmgroup::default()
-			};
-			gn += 1;
-			let nid = c.groups.alloc(n);
-			c.groups.get_mut(gid).perm = Some(nid);
-			if c.core.lmatches.is_none() {
-				c.core.lmatches = Some(nid);
+			if let Some(perm) = gr.perm
+				&& fi == ofi
+				&& !gr.new
+			{
+				let (mcount, lcount) = (gr.mcount, gr.lcount);
+				if c.core.lmatches.is_none() {
+					c.core.lmatches = Some(perm);
+				}
+				if let Some(p) = c.core.pmatches {
+					c.groups.get_mut(p).prev = Some(perm);
+				}
+				let pm = c.core.pmatches;
+				let pg = c.groups.get_mut(perm);
+				pg.next = pm;
+				pg.prev = None;
+				c.core.pmatches = Some(perm);
+				c.core.nmatches += mcount;
+				c.core.smatches += lcount;
+				if mcount > 1 {
+					c.core.diffmatches = 1;
+				}
+				c.groups.get_mut(gid).num = gn;
+				gn += 1;
+			} else {
+				let gr = c.groups.get_mut(gid);
+				let flags = gr.flags;
+				let list = if fi != 0 {
+					&mut gr.lfmatches
+				} else {
+					&mut gr.lmatches
+				};
+				let made = makearray(list, flags, numericglobsort, coll);
+				let arr: Vec<Cmatch> = made.idx.iter().map(|&i| list[i].clone()).collect();
+				gr.matches = arr;
+				gr.mcount = made.n;
+				gr.lcount = (made.n - made.nl).max(0);
+				gr.llcount = made.ll;
+				if let Some(y) = &gr.ylist {
+					gr.lcount = i32::try_from(y.len()).unwrap_or(i32::MAX);
+					c.core.smatches = 2;
+				}
+				gr.expls = gr.lexpls.clone();
+				gr.ecount = i32::try_from(gr.expls.len()).unwrap_or(i32::MAX);
+				gr.ccount = 0;
+				let (mcount, lcount) = (gr.mcount, gr.lcount);
+				c.core.nmatches += mcount;
+				c.core.smatches += lcount;
+				if mcount > 1 {
+					c.core.diffmatches = 1;
+				}
+				if let Some(old) = c.groups.get(gid).perm {
+					c.groups.get_mut(old).next = None;
+					freematches(c, Some(old), false);
+				}
+				let gr = c.groups.get(gid);
+				let n = Cmgroup {
+					num: gn,
+					flags: gr.flags,
+					mcount: gr.mcount,
+					name: gr.name.clone(),
+					matches: gr
+						.matches
+						.iter()
+						.map(|m| dupmatch(m, nbrbeg, nbrend))
+						.collect(),
+					lcount: gr.lcount,
+					llcount: gr.llcount,
+					ylist: gr.ylist.clone(),
+					ecount: gr.ecount,
+					expls: gr
+						.expls
+						.iter()
+						.map(|o| Cexpl {
+							count:  if fi != 0 { o.fcount } else { o.count },
+							always: o.always,
+							fcount: 0,
+							str:    o.str.clone(),
+						})
+						.collect(),
+					widths: None,
+					next: c.core.pmatches,
+					prev: None,
+					..Cmgroup::default()
+				};
+				gn += 1;
+				let nid = c.groups.alloc(n);
+				c.groups.get_mut(gid).perm = Some(nid);
+				if c.core.lmatches.is_none() {
+					c.core.lmatches = Some(nid);
+				}
+				if let Some(p) = c.core.pmatches {
+					c.groups.get_mut(p).prev = Some(nid);
+				}
+				c.core.pmatches = Some(nid);
 			}
-			if let Some(p) = c.core.pmatches {
-				c.groups.get_mut(p).prev = Some(nid);
-			}
-			c.core.pmatches = Some(nid);
-		}
-		let gr = c.groups.get_mut(gid);
-		gr.new = false;
-		g = gr.next;
-	}
+			let gr = c.groups.get_mut(gid);
+			gr.new = false;
+			g = gr.next;
+			None
+		},
+		_ => Some(()),
+	});
 	let mut mn = 1;
 	let mut first: Option<GId> = None;
 	let ids: Vec<GId> = c.groups.list(c.core.pmatches).collect();
-	for gid in ids {
+	IntoIterator::into_iter(ids).for_each(|gid| {
 		let gr = c.groups.get_mut(gid);
 		gr.nbrbeg = nbrbeg;
 		gr.nbrend = nbrend;
-		for (rn, m) in gr.matches.iter_mut().enumerate() {
+		gr.matches.iter_mut().enumerate().for_each(|(rn, m)| {
 			m.rnum = i32::try_from(rn + 1).unwrap_or(i32::MAX);
 			m.gnum = mn;
 			mn += 1;
-		}
+		});
 		if c.core.diffmatches == 0 && !c.groups.get(gid).matches.is_empty() {
 			match first {
 				Some(p) => {
@@ -432,7 +485,7 @@ pub fn permmatches_with(
 				None => first = Some(gid),
 			}
 		}
-	}
+	});
 	c.core.hasperm = 1;
 	c.core.permmnum = mn - 1;
 	c.core.permgnum = gn - 1;
@@ -444,10 +497,14 @@ pub fn permmatches_with(
 /// (following `next`); `cm` also forgets the menu's current match.
 pub fn freematches(c: &mut Comp, g: Option<GId>, cm: bool) {
 	let mut g = g;
-	while let Some(id) = g {
-		g = c.groups.get(id).next;
-		c.groups.free(id);
-	}
+	omp_continuum::unfold(|| match g {
+		Some(id) => {
+			g = c.groups.get(id).next;
+			c.groups.free(id);
+			None
+		},
+		_ => Some(()),
+	});
 	if cm {
 		c.core.minfo.cur = None;
 	}

@@ -138,12 +138,15 @@ pub fn viyankwholeline(zw: &mut Zw<'_, '_>) -> WResult {
 	}
 	// zsh's cursor goes one past the end after the last line.
 	let mut cs = ed.cs;
-	for _ in 0..n {
+	if let std::ops::ControlFlow::Break(value) = (0..n).try_for_each(|_| {
 		if cs > ed.line.len() {
 			ed.cs = oldcs;
-			return WResult::Done(1);
+			return std::ops::ControlFlow::Break(WResult::Done(1));
 		}
 		cs = utils::findeol_at(&ed.line, cs) + 1;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	ed.ls.vilinerange = true;
 	utils::cut(zw.zle, ed, bol, cs - bol - 1, cutflags::YANK);
@@ -181,22 +184,30 @@ pub fn vireplacechars(zw: &mut Zw<'_, '_>) -> WResult {
 				b = ed.line.len();
 			}
 			n = i64::try_from(b - a).unwrap_or(i64::MAX);
-			while a < b {
+			omp_continuum::unfold(|| {
+				if a >= b {
+					return Some(());
+				}
 				newchars += 1;
 				utils::incpos(ed, &mut a);
-			}
+				None
+			});
 			ed.region_active = 0;
 		} else {
 			let mut pos = ed.cs;
-			while n > 0 {
+			omp_continuum::unfold(|| {
+				if n <= 0 {
+					return Some(());
+				}
 				n -= 1;
 				if pos == ed.line.len() || ed.line[pos] == '\n' {
 					fail = true;
-					break;
+					return Some(());
 				}
 				newchars += 1;
 				utils::incpos(ed, &mut pos);
-			}
+				None
+			});
 			n = i64::try_from(pos - ed.cs).unwrap_or(i64::MAX);
 		}
 	}
@@ -224,10 +235,10 @@ pub fn vireplacechars(zw: &mut Zw<'_, '_>) -> WResult {
 			} else if n < newchars {
 				utils::spaceinline(ed, newchars - n);
 			}
-			for _ in 0..newchars {
+			(0..newchars).for_each(|_| {
 				ed.line[ed.cs] = ch;
 				ed.cs += 1;
-			}
+			});
 			ed.cs -= 1;
 		}
 		WResult::Done(0)
@@ -259,14 +270,18 @@ pub fn vi_join(zle: &mut Zle, ed: &mut Editor) -> i32 {
 			return 1;
 		}
 	}
-	loop {
+	omp_continuum::unfold(|| {
 		ed.cs = x + 1;
 		let pos = ed.cs;
-		while ed.cs != len(ed) && iblank(ed.line[ed.cs]) {
+		omp_continuum::unfold(|| {
+			if !(ed.cs != len(ed) && iblank(ed.line[ed.cs])) {
+				return Some(());
+			}
 			let mut c = ed.cs;
 			utils::incpos(ed, &mut c);
 			ed.cs = c;
-		}
+			None
+		});
 		x = 1 + (ed.cs - pos);
 		utils::backdel(ed, x, cutflags::RAW);
 		let mut blank_before = false;
@@ -285,14 +300,12 @@ pub fn vi_join(zle: &mut Zle, ed: &mut Editor) -> i32 {
 		if !visual {
 			n -= 1;
 			if n < 2 {
-				break;
+				return Some(());
 			}
 		}
 		x = utils::findeol(ed);
-		if x == len(ed) || (visual && x >= ed.mark) {
-			break;
-		}
-	}
+		(x == len(ed) || (visual && x >= ed.mark)).then_some(())
+	});
 	0
 }
 
@@ -314,11 +327,15 @@ pub fn viswapcase(zw: &mut Zw<'_, '_>) -> WResult {
 	if ed.cs == eol {
 		return WResult::Done(1);
 	}
-	while ed.cs < eol && n > 0 {
+	omp_continuum::unfold(|| {
+		if !(ed.cs < eol && n > 0) {
+			return Some(());
+		}
 		n -= 1;
 		ed.line[ed.cs] = swapcase(ed.line[ed.cs]);
 		utils::inccs(ed);
-	}
+		None
+	});
 	if ed.cs > 0 && ed.cs == eol {
 		utils::deccs(ed);
 	}
@@ -473,31 +490,36 @@ pub fn vi_backward_kill_word(zle: &mut Zle, ed: &mut Editor) -> i32 {
 	if n < 0 {
 		return 1;
 	}
-	for _ in 0..n {
-		while x > lim {
+	(0..n).for_each(|_| {
+		omp_continuum::unfold(|| {
+			if x <= lim {
+				return Some(());
+			}
 			let mut pos = x;
 			utils::decpos(ed, &mut pos);
 			if !iblank(ed.line[pos]) {
-				break;
+				return Some(());
 			}
 			x = pos;
-		}
+			None
+		});
 		if x > lim {
 			let mut pos = x;
 			utils::decpos(ed, &mut pos);
 			let cc = wordclass(ed.line[pos]);
-			loop {
+			omp_continuum::unfold(|| {
 				x = pos;
 				if x <= lim {
-					break;
+					return Some(());
 				}
 				utils::decpos(ed, &mut pos);
 				if wordclass(ed.line[pos]) != cc {
-					break;
+					return Some(());
 				}
-			}
+				None
+			});
 		}
-	}
+	});
 	let ct = ed.cs - x;
 	utils::backkill(zle, ed, ct, cutflags::FRONT | cutflags::RAW);
 	0

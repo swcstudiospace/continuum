@@ -239,7 +239,7 @@ pub fn menuselect_bindings(keymaps: &mut Arc<Keymaps>) {
 	if !keymaps.exists(b"menuselect") {
 		let km = Arc::make_mut(keymaps);
 		if let Ok(id) = km.create(b"menuselect", None, true) {
-			for (seq, wid) in [
+			IntoIterator::into_iter([
 				(&b"\t"[..], "complete-word"),
 				(b"\n", "accept-line"),
 				(b"\r", "accept-line"),
@@ -251,24 +251,26 @@ pub fn menuselect_bindings(keymaps: &mut Arc<Keymaps>) {
 				(b"\x1bOB", "down-line-or-history"),
 				(b"\x1bOC", "forward-char"),
 				(b"\x1bOD", "backward-char"),
-			] {
+			])
+			.for_each(|(seq, wid)| {
 				let _ = km.bind(id, seq, w(wid));
-			}
+			});
 		}
 	}
 	if !keymaps.exists(b"listscroll") {
 		let km = Arc::make_mut(keymaps);
 		if let Ok(id) = km.create(b"listscroll", None, true) {
-			for (seq, wid) in [
+			IntoIterator::into_iter([
 				(&b"\t"[..], "complete-word"),
 				(b" ", "complete-word"),
 				(b"\n", "accept-line"),
 				(b"\r", "accept-line"),
 				(b"\x1b[B", "down-line-or-history"),
 				(b"\x1bOB", "down-line-or-history"),
-			] {
+			])
+			.for_each(|(seq, wid)| {
 				let _ = km.bind(id, seq, w(wid));
-			}
+			});
 		}
 	}
 }

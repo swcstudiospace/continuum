@@ -104,14 +104,17 @@ fn strlen(s: &[u8]) -> usize {
 
 /// C `strncmp(a, b, n) != 0`.
 fn strncmp_ne(a: &[u8], b: &[u8], n: i32) -> bool {
-	for i in 0..n.max(0) as isize {
+	if let std::ops::ControlFlow::Break(value) = (0..n.max(0) as isize).try_for_each(|i| {
 		let (x, y) = (at(a, i), at(b, i));
 		if x != y {
-			return true;
+			return std::ops::ControlFlow::Break(true);
 		}
 		if x == 0 {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -141,21 +144,29 @@ pub(crate) fn mb_metacharlenconv(s: &[u8]) -> (usize, u32) {
 	}
 	let mut decoder = Utf8Decoder::new();
 	let mut p = 0isize;
-	while at(s, p) != 0 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if at(s, p) == 0 {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let inchar = if at(s, p) == tok::META {
 			p += 1;
 			at(s, p) ^ 32
 		} else if tok::is_meta(at(s, p)) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		} else {
 			at(s, p)
 		};
 		p += 1;
 		match decoder.push(inchar) {
-			Utf8Step::Char(ch) => return (p as usize, u32::from(ch)),
+			Utf8Step::Char(ch) => {
+				return Some(std::ops::ControlFlow::Break((p as usize, u32::from(ch))));
+			},
 			Utf8Step::Pending => {},
-			Utf8Step::Reject => break,
+			Utf8Step::Reject => return Some(std::ops::ControlFlow::Continue(())),
 		}
+		None
+	}) {
+		return value;
 	}
 	(
 		if p > 0 {
@@ -204,15 +215,13 @@ pub(crate) fn zc_toupper(c: u32) -> u32 {
 /// encoding).
 fn zlelineasstring(line: &[u32]) -> Vec<u8> {
 	let mut raw = Vec::with_capacity(line.len());
-	for &c in line {
-		match char::from_u32(c) {
-			Some(ch) => {
-				let mut b = [0u8; 4];
-				raw.extend_from_slice(ch.encode_utf8(&mut b).as_bytes());
-			},
-			None => raw.push(b'?'),
-		}
-	}
+	IntoIterator::into_iter(line).for_each(|&c| match char::from_u32(c) {
+		Some(ch) => {
+			let mut b = [0u8; 4];
+			raw.extend_from_slice(ch.encode_utf8(&mut b).as_bytes());
+		},
+		None => raw.push(b'?'),
+	});
 	tok::metafy(&raw)
 }
 
@@ -243,23 +252,28 @@ fn cmatchers_same(a: &Cmatcher, b: &Cmatcher) -> bool {
 pub fn add_bmatchers(c: &mut Comp, m: Option<&Arc<Cmatcher>>) {
 	let mut add = Vec::new();
 	let mut m = m;
-	while let Some(x) = m {
-		if (x.flags == 0 && x.wlen > 0 && x.llen > 0)
-			|| (x.flags == cmf::RIGHT && x.wlen < 0 && x.llen == 0)
-		{
-			add.push(Arc::clone(x));
-		}
-		m = x.next.as_ref();
-	}
-	let mut list = c.core.bmatchers.take();
-	for x in add.into_iter().rev() {
-		list = Some(Arc::new(super::types::Cmlist {
-			next:    list,
-			matcher: Some(x),
-			str:     BString::default(),
-		}));
-	}
-	c.core.bmatchers = list;
+	omp_continuum::unfold(|| match m {
+		Some(x) => {
+			if (x.flags == 0 && x.wlen > 0 && x.llen > 0)
+				|| (x.flags == cmf::RIGHT && x.wlen < 0 && x.llen == 0)
+			{
+				add.push(Arc::clone(x));
+			}
+			m = x.next.as_ref();
+			None
+		},
+		_ => Some(()),
+	});
+	c.core.bmatchers = add
+		.into_iter()
+		.rev()
+		.fold(c.core.bmatchers.take(), |list, x| {
+			Some(Arc::new(super::types::Cmlist {
+				next:    list,
+				matcher: Some(x),
+				str:     BString::default(),
+			}))
+		});
 }
 
 /// zsh `update_bmatchers`: after `mstack` changed, drop `bmatchers`
@@ -267,26 +281,40 @@ pub fn add_bmatchers(c: &mut Comp, m: Option<&Arc<Cmatcher>>) {
 /// entry not found).
 pub fn update_bmatchers(c: &mut Comp) {
 	let mut p = c.core.bmatchers.clone();
-	while let Some(pn) = p.take() {
-		let mut t = false;
-		let mut ms = c.core.mstack.as_deref();
-		while let Some(m) = ms
-			&& !t
-		{
-			let mut mp = m.matcher.as_deref();
-			while let Some(x) = mp
-				&& !t
-			{
-				t = pn.matcher.as_deref().is_some_and(|y| cmatchers_same(x, y));
-				mp = x.next.as_deref();
+	omp_continuum::unfold(|| match p.take() {
+		Some(pn) => {
+			let mut t = false;
+			let mut ms = c.core.mstack.as_deref();
+			omp_continuum::unfold(|| {
+				if let Some(m) = ms
+					&& !t
+				{
+					let mut mp = m.matcher.as_deref();
+					omp_continuum::unfold(|| {
+						if let Some(x) = mp
+							&& !t
+						{
+							t = pn.matcher.as_deref().is_some_and(|y| cmatchers_same(x, y));
+							mp = x.next.as_deref();
+							None
+						} else {
+							Some(())
+						}
+					});
+					ms = m.next.as_deref();
+					None
+				} else {
+					Some(())
+				}
+			});
+			p.clone_from(&pn.next);
+			if !t {
+				c.core.bmatchers.clone_from(&p);
 			}
-			ms = m.next.as_deref();
-		}
-		p.clone_from(&pn.next);
-		if !t {
-			c.core.bmatchers.clone_from(&p);
-		}
-	}
+			None
+		},
+		_ => Some(()),
+	});
 }
 
 // ---- clines ----------------------------------------------------------------
@@ -335,15 +363,19 @@ pub fn get_cline(
 
 /// zsh `free_cline`: put a cline list and its sub-lists on `freecl`.
 pub fn free_cline(c: &mut Comp, mut l: Option<Cl>) {
-	while let Some(x) = l {
-		let n = c.clines.get(x).next;
-		c.clines.get_mut(x).next = c.matcher.freecl;
-		c.matcher.freecl = Some(x);
-		let (p, s) = (c.clines.get(x).prefix, c.clines.get(x).suffix);
-		free_cline(c, p);
-		free_cline(c, s);
-		l = n;
-	}
+	omp_continuum::unfold(|| match l {
+		Some(x) => {
+			let n = c.clines.get(x).next;
+			c.clines.get_mut(x).next = c.matcher.freecl;
+			c.matcher.freecl = Some(x);
+			let (p, s) = (c.clines.get(x).prefix, c.clines.get(x).suffix);
+			free_cline(c, p);
+			free_cline(c, s);
+			l = n;
+			None
+		},
+		_ => Some(()),
+	});
 }
 
 /// zsh `cp_cline`: copy a cline list (and, with `deep`, one level of
@@ -351,26 +383,30 @@ pub fn free_cline(c: &mut Comp, mut l: Option<Cl>) {
 pub fn cp_cline(c: &mut Comp, mut l: Option<Cl>, deep: bool) -> Option<Cl> {
 	let mut r = None;
 	let mut last: Option<Cl> = None;
-	while let Some(x) = l {
-		let data = c.clines.get(x).clone();
-		let t = new_cline(c, data);
-		if deep {
-			if let Some(p) = c.clines.get(t).prefix {
-				let np = cp_cline(c, Some(p), false);
-				c.clines.get_mut(t).prefix = np;
+	omp_continuum::unfold(|| match l {
+		Some(x) => {
+			let data = c.clines.get(x).clone();
+			let t = new_cline(c, data);
+			if deep {
+				if let Some(p) = c.clines.get(t).prefix {
+					let np = cp_cline(c, Some(p), false);
+					c.clines.get_mut(t).prefix = np;
+				}
+				if let Some(s) = c.clines.get(t).suffix {
+					let ns = cp_cline(c, Some(s), false);
+					c.clines.get_mut(t).suffix = ns;
+				}
 			}
-			if let Some(s) = c.clines.get(t).suffix {
-				let ns = cp_cline(c, Some(s), false);
-				c.clines.get_mut(t).suffix = ns;
+			match last {
+				Some(p) => c.clines.get_mut(p).next = Some(t),
+				None => r = Some(t),
 			}
-		}
-		match last {
-			Some(p) => c.clines.get_mut(p).next = Some(t),
-			None => r = Some(t),
-		}
-		last = Some(t);
-		l = c.clines.get(x).next;
-	}
+			last = Some(t);
+			l = c.clines.get(x).next;
+			None
+		},
+		_ => Some(()),
+	});
 	if let Some(p) = last {
 		c.clines.get_mut(p).next = None;
 	}
@@ -396,51 +432,67 @@ pub fn cline_sublen(cl: &Clines, l: Cl) -> i32 {
 	if x.olen != 0 && sub.is_none() {
 		len += x.olen;
 	} else {
-		for head in [x.prefix, x.suffix] {
+		IntoIterator::into_iter([x.prefix, x.suffix]).for_each(|head| {
 			let mut p = head;
-			while let Some(y) = p {
-				len += one(cl.get(y));
-				p = cl.get(y).next;
-			}
-		}
+			omp_continuum::unfold(|| match p {
+				Some(y) => {
+					len += one(cl.get(y));
+					p = cl.get(y).next;
+					None
+				},
+				_ => Some(()),
+			});
+		});
 	}
 	len
 }
 
 /// zsh `cline_setlens`: set `min` (and with `both` `max`) of each cline.
 pub fn cline_setlens(cl: &mut Clines, mut l: Option<Cl>, both: bool) {
-	while let Some(x) = l {
-		let m = cline_sublen(cl, x);
-		let y = cl.get_mut(x);
-		y.min = m;
-		if both {
-			y.max = m;
-		}
-		l = y.next;
-	}
+	omp_continuum::unfold(|| match l {
+		Some(x) => {
+			let m = cline_sublen(cl, x);
+			let y = cl.get_mut(x);
+			y.min = m;
+			if both {
+				y.max = m;
+			}
+			l = y.next;
+			None
+		},
+		_ => Some(()),
+	});
 }
 
 /// zsh `cline_matched`: set `CLF_MATCHED` in a cline list and its
 /// sub-lists.
 pub fn cline_matched(c: &mut Comp, mut p: Option<Cl>) {
-	while let Some(x) = p {
-		c.clines.get_mut(x).flags |= clf::MATCHED;
-		let (a, b) = (c.clines.get(x).prefix, c.clines.get(x).suffix);
-		cline_matched(c, a);
-		cline_matched(c, b);
-		p = c.clines.get(x).next;
-	}
+	omp_continuum::unfold(|| match p {
+		Some(x) => {
+			c.clines.get_mut(x).flags |= clf::MATCHED;
+			let (a, b) = (c.clines.get(x).prefix, c.clines.get(x).suffix);
+			cline_matched(c, a);
+			cline_matched(c, b);
+			p = c.clines.get(x).next;
+			None
+		},
+		_ => Some(()),
+	});
 }
 
 /// zsh `revert_cline`: reverse a cline list; the new head.
 pub fn revert_cline(c: &mut Comp, mut p: Option<Cl>) -> Option<Cl> {
 	let mut r = None;
-	while let Some(x) = p {
-		let n = c.clines.get(x).next;
-		c.clines.get_mut(x).next = r;
-		r = Some(x);
-		p = n;
-	}
+	omp_continuum::unfold(|| match p {
+		Some(x) => {
+			let n = c.clines.get(x).next;
+			c.clines.get_mut(x).next = r;
+			r = Some(x);
+			p = n;
+			None
+		},
+		_ => Some(()),
+	});
 	r
 }
 
@@ -534,9 +586,13 @@ fn add_match_part(
 		let last = c.matcher.matchlastsub;
 		if sfx {
 			if let Some(mut q) = c.clines.get(lp).prefix {
-				while let Some(n) = c.clines.get(q).next {
-					q = n;
-				}
+				omp_continuum::unfold(|| match c.clines.get(q).next {
+					Some(n) => {
+						q = n;
+						None
+					},
+					_ => Some(()),
+				});
 				c.clines.get_mut(q).next = Some(subs);
 			} else {
 				c.clines.get_mut(lp).prefix = Some(subs);
@@ -608,11 +664,16 @@ fn add_match_sub(
 			c.matcher.matchlastsub = Some(n);
 		} else {
 			let mut p = n;
-			while let Some(x) = c.clines.get(p).next
-				&& x != lp
-			{
-				p = x;
-			}
+			omp_continuum::unfold(|| {
+				if let Some(x) = c.clines.get(p).next
+					&& x != lp
+				{
+					p = x;
+					None
+				} else {
+					Some(())
+				}
+			});
 			if let Some(subs) = c.matcher.matchsubs {
 				let np = c.clines.get(n).prefix;
 				if let Some(ls) = c.matcher.matchlastsub {
@@ -744,7 +805,10 @@ fn match_str_core(
 		brs[bp].curpos = bc;
 		bp += 1;
 	}
-	'main: while ll != 0 {
+	let early = omp_continuum::try_unfold(|| -> std::ops::ControlFlow<Option<i32>> {
+		if ll == 0 {
+			return std::ops::ControlFlow::Break(None);
+		}
 		let mut bslash = false;
 		if !sfx
 			&& lw != 0
@@ -764,407 +828,439 @@ fn match_str_core(
 			exact += 1;
 			wexact += 1 + bs;
 			if test == 0 {
-				while bp < brs.len() && bc >= qp(&brs[bp]) {
+				omp_continuum::unfold(|| {
+					if !(bp < brs.len() && bc >= qp(&brs[bp])) {
+						return Some(());
+					}
 					brs[bp].curpos = c.matcher.matchbufadded + (w - ow) as i32 + obc;
 					bp += 1;
-				}
+					None
+				});
 			}
 			lm = core::ptr::null();
 			he = false;
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
-		'retry: loop {
+		omp_continuum::unfold(|| {
 			let mut found = false;
 			let mut ms = mstack.as_deref();
-			while !found {
-				let Some(msn) = ms else { break };
+			omp_continuum::unfold(|| {
+				if found {
+					return Some(());
+				}
+				let Some(msn) = ms else { return Some(()) };
 				ms = msn.next.as_deref();
 				let mut mpo = msn.matcher.as_deref();
-				while let Some(mp) = mpo {
-					mpo = mp.next.as_deref();
-					if core::ptr::eq(lm, mp)
-						|| ((original_ll == ll || original_lw == lw)
-							&& (test == 1 || (test != 0 && mp.left.is_empty() && mp.right.is_empty()))
-							&& mp.wlen < 0)
-					{
-						continue;
-					}
-					if mp.wlen < 0 {
-						// `*'-pattern.
-						let mut llen = mp.llen;
-						let left = mp.flags & cmf::LEFT != 0;
-						let (mut alen, aol) = if left {
-							(mp.lalen, mp.ralen)
-						} else {
-							(mp.ralen, mp.lalen)
-						};
-						if ll < llen + alen || lw < alen + aol {
-							continue;
+				omp_continuum::unfold(|| match mpo {
+					Some(mp) => {
+						mpo = mp.next.as_deref();
+						if core::ptr::eq(lm, mp)
+							|| ((original_ll == ll || original_lw == lw)
+								&& (test == 1 || (test != 0 && mp.left.is_empty() && mp.right.is_empty()))
+								&& mp.wlen < 0)
+						{
+							return None;
 						}
-						let (ap, moff, aop, both, loff, aoff): (
-							&[Cpattern],
-							i32,
-							&[Cpattern],
-							bool,
-							i32,
-							i32,
-						) = if left {
-							if sfx {
-								(
-									mp.left.as_slice(),
-									alen,
-									mp.right.as_slice(),
-									false,
-									-llen,
-									-(llen + alen),
-								)
+						if mp.wlen < 0 {
+							// `*'-pattern.
+							let mut llen = mp.llen;
+							let left = mp.flags & cmf::LEFT != 0;
+							let (mut alen, aol) = if left {
+								(mp.lalen, mp.ralen)
 							} else {
-								(mp.left.as_slice(), alen, mp.right.as_slice(), true, alen, 0)
-							}
-						} else if sfx {
-							(mp.right.as_slice(), 0, mp.left.as_slice(), true, -(llen + alen), -alen)
-						} else {
-							(mp.right.as_slice(), 0, mp.left.as_slice(), false, 0, llen)
-						};
-						let (loff, aoff, moffi) = (loff as isize, aoff as isize, moff as isize);
-						if !pattern_match(&mp.line, tail(lb, l + loff)) {
-							continue;
-						}
-						if !ap.is_empty() {
-							if !pattern_match(ap, tail(lb, l + aoff))
-								|| (both
-									&& (!pattern_match(ap, tail(wb, w + aoff))
-										|| (aol != 0
-											&& aol <= aoff as i32 + iw
-											&& !pattern_match(aop, tail(wb, w + aoff - aol as isize)))
-										|| match_parts(c, lb, l + aoff, wb, w + aoff, alen, part) == 0))
-							{
-								continue;
-							}
-						} else if !both
-							|| (if mp.flags & cmf::INTER != 0 {
-								if mp.flags & cmf::LINE != 0 {
-									iw != 0
-								} else {
-									il != 0
-								}
-							} else {
-								il != 0 || iw != 0
-							}) {
-							continue;
-						}
-						// Find the string matched by the `*'.
-						let sl = l - (llen + alen) as isize;
-						let mut savl = 0;
-						if sfx {
-							savl = at(lb, sl);
-							if savl != 0 {
-								set(lb, sl, 0);
-							}
-						}
-						let mut t = 0;
-						let mut tp = w;
-						let mut ct = 0i32;
-						let mut ict = lw - alen + 1;
-						while ict != 0 {
-							let hit = if both {
-								ap.is_empty()
-									|| test == 0
-									|| !pattern_match(ap, tail(wb, tp + aoff))
-									|| (aol != 0
-										&& aol <= aoff as i32 + ct + iw
-										&& !pattern_match(aop, tail(wb, tp + aoff - aol as isize)))
-							} else {
-								pattern_match(ap, tail(wb, tp - moffi))
-									&& (aol == 0
-										|| (aol <= iw + ct - moff
-											&& pattern_match(aop, tail(wb, tp - moffi - aol as isize))))
-									&& (mp.wlen == -1
-										|| match_parts(c, lb, l + aoff, wb, tp - moffi, alen, part) != 0)
+								(mp.ralen, mp.lalen)
 							};
-							if hit {
-								if !both
-									&& mp.wlen == -1
-									&& match_parts(c, lb, l + aoff, wb, tp - moffi, alen, part) == 0
-								{
-									break;
-								}
+							if ll < llen + alen || lw < alen + aol {
+								return None;
+							}
+							let (ap, moff, aop, both, loff, aoff): (
+								&[Cpattern],
+								i32,
+								&[Cpattern],
+								bool,
+								i32,
+								i32,
+							) = if left {
 								if sfx {
-									let si = tp - alen as isize;
-									let savw = at(wb, si);
-									if savw != 0 {
-										set(wb, si, 0);
-									}
-									t = match_str_core(
-										c,
-										lb,
-										l - ll as isize,
-										wb,
-										w - lw as isize,
-										&mut [],
-										None,
-										0,
-										None,
-										sfx,
-										2,
-										part,
-									);
-									if savw != 0 {
-										set(wb, si, savw);
-									}
+									(
+										mp.left.as_slice(),
+										alen,
+										mp.right.as_slice(),
+										false,
+										-llen,
+										-(llen + alen),
+									)
 								} else {
-									t = match_str_core(
-										c,
-										lb,
-										l + llen as isize + moffi,
-										wb,
-										tp + moffi,
-										&mut [],
-										None,
-										0,
-										None,
-										sfx,
-										1,
-										part,
-									);
+									(mp.left.as_slice(), alen, mp.right.as_slice(), true, alen, 0)
 								}
-								if t != 0 || (mp.wlen == -1 && !both) {
-									break;
-								}
-							}
-							tp += add;
-							ct += 1;
-							ict -= 1;
-						}
-						let ict = ct;
-						if sfx && savl != 0 {
-							set(lb, sl, savl);
-						}
-						if t == 0 {
-							continue;
-						}
-						if test == 0 && (!he || llen + alen != 0) {
-							let alenp = alen as isize;
-							let (op, mut ol, lp, map, wap, wmp);
-							if sfx {
-								op = w;
-								ol = (ow - w) as i32;
-								lp = l - (llen + alen) as isize;
-								map = tp - alenp;
-								if left {
-									wap = tp - alenp;
-									wmp = tp;
-								} else {
-									wap = w - alenp;
-									wmp = tp - alenp;
-								}
-							} else {
-								op = ow;
-								ol = (w - ow) as i32;
-								lp = l;
-								map = ow;
-								if left {
-									wap = w;
-									wmp = w + alenp;
-								} else {
-									wap = tp;
-									wmp = ow;
-								}
-							}
-							if mp.flags & cmf::LINE != 0 {
-								add_match_str(c, None, &[], tail(wb, op), ol, sfx);
-								add_match_str(c, None, &[], tail(lb, lp), llen + alen, sfx);
-								add_match_sub(c, None, None, ol, Some(tail(wb, op)), ol);
-								add_match_sub(c, None, None, llen + alen, Some(tail(lb, lp)), llen + alen);
 							} else if sfx {
-								add_match_str(c, None, &[], tail(wb, map), ct + ol + alen, sfx);
-								add_match_part(
-									c,
-									Some(mp),
-									Some(tail(lb, l + aoff)),
-									Some(tail(wb, wap)),
-									alen,
-									Some(tail(lb, l + loff)),
-									llen,
-									tail(wb, op),
-									ol,
-									ol,
-									sfx,
-								);
-								add_match_sub(c, None, None, 0, Some(tail(wb, wmp)), ct);
+								(mp.right.as_slice(), 0, mp.left.as_slice(), true, -(llen + alen), -alen)
 							} else {
-								add_match_str(c, None, &[], tail(wb, map), ct + ol + alen, sfx);
-								let mut ctt = ct;
-								if both {
-									add_match_sub(c, None, None, ol, Some(tail(wb, op)), ol);
-									ol = -1;
-								} else {
-									ctt += ol;
+								(mp.right.as_slice(), 0, mp.left.as_slice(), false, 0, llen)
+							};
+							let (loff, aoff, moffi) = (loff as isize, aoff as isize, moff as isize);
+							if !pattern_match(&mp.line, tail(lb, l + loff)) {
+								return None;
+							}
+							if !ap.is_empty() {
+								if !pattern_match(ap, tail(lb, l + aoff))
+									|| (both
+										&& (!pattern_match(ap, tail(wb, w + aoff))
+											|| (aol != 0
+												&& aol <= aoff as i32 + iw
+												&& !pattern_match(aop, tail(wb, w + aoff - aol as isize)))
+											|| match_parts(c, lb, l + aoff, wb, w + aoff, alen, part) == 0))
+								{
+									return None;
 								}
-								add_match_part(
-									c,
-									Some(mp),
-									Some(tail(lb, l + aoff)),
-									Some(tail(wb, wap)),
-									alen,
-									Some(tail(lb, l + loff)),
-									llen,
-									tail(wb, wmp),
-									ctt,
-									ol,
-									sfx,
-								);
+							} else if !both
+								|| (if mp.flags & cmf::INTER != 0 {
+									if mp.flags & cmf::LINE != 0 {
+										iw != 0
+									} else {
+										il != 0
+									}
+								} else {
+									il != 0 || iw != 0
+								}) {
+								return None;
 							}
-						}
-						// Skip over the matched portion and the anchor.
-						llen += alen;
-						alen += ict;
-						if sfx {
-							l -= llen as isize;
-							w -= alen as isize;
-						} else {
-							l += llen as isize;
-							w += alen as isize;
-						}
-						ll -= llen;
-						il += llen;
-						lw -= alen;
-						iw += alen;
-						bc += llen;
-						exact = 0;
-						if test == 0 {
-							while bp < brs.len() && bc >= qp(&brs[bp]) {
-								let bpc = qp(&brs[bp]);
-								brs[bp].curpos = c.matcher.matchbufadded + bpc - bc + obc;
-								bp += 1;
+							// Find the string matched by the `*'.
+							let sl = l - (llen + alen) as isize;
+							let mut savl = 0;
+							if sfx {
+								savl = at(lb, sl);
+								if savl != 0 {
+									set(lb, sl, 0);
+								}
 							}
-						}
-						ow = w;
-						if llen == 0 && alen == 0 {
-							lm = mp;
-							if he {
-								// zsh sets `mp = NULL`: the outer loop goes on.
+							let mut t = 0;
+							let mut tp = w;
+							let mut ct = 0i32;
+							let mut ict = lw - alen + 1;
+							omp_continuum::unfold(|| {
+								if ict == 0 {
+									return Some(());
+								}
+								let hit = if both {
+									ap.is_empty()
+										|| test == 0
+										|| !pattern_match(ap, tail(wb, tp + aoff))
+										|| (aol != 0
+											&& aol <= aoff as i32 + ct + iw
+											&& !pattern_match(aop, tail(wb, tp + aoff - aol as isize)))
+								} else {
+									pattern_match(ap, tail(wb, tp - moffi))
+										&& (aol == 0
+											|| (aol <= iw + ct - moff
+												&& pattern_match(aop, tail(wb, tp - moffi - aol as isize))))
+										&& (mp.wlen == -1
+											|| match_parts(c, lb, l + aoff, wb, tp - moffi, alen, part) != 0)
+								};
+								if hit {
+									if !both
+										&& mp.wlen == -1
+										&& match_parts(c, lb, l + aoff, wb, tp - moffi, alen, part) == 0
+									{
+										return Some(());
+									}
+									if sfx {
+										let si = tp - alen as isize;
+										let savw = at(wb, si);
+										if savw != 0 {
+											set(wb, si, 0);
+										}
+										t = match_str_core(
+											c,
+											lb,
+											l - ll as isize,
+											wb,
+											w - lw as isize,
+											&mut [],
+											None,
+											0,
+											None,
+											sfx,
+											2,
+											part,
+										);
+										if savw != 0 {
+											set(wb, si, savw);
+										}
+									} else {
+										t = match_str_core(
+											c,
+											lb,
+											l + llen as isize + moffi,
+											wb,
+											tp + moffi,
+											&mut [],
+											None,
+											0,
+											None,
+											sfx,
+											1,
+											part,
+										);
+									}
+									if t != 0 || (mp.wlen == -1 && !both) {
+										return Some(());
+									}
+								}
+								tp += add;
+								ct += 1;
+								ict -= 1;
+								None
+							});
+							let ict = ct;
+							if sfx && savl != 0 {
+								set(lb, sl, savl);
+							}
+							if t == 0 {
+								return None;
+							}
+							if test == 0 && (!he || llen + alen != 0) {
+								let alenp = alen as isize;
+								let (op, mut ol, lp, map, wap, wmp);
+								if sfx {
+									op = w;
+									ol = (ow - w) as i32;
+									lp = l - (llen + alen) as isize;
+									map = tp - alenp;
+									if left {
+										wap = tp - alenp;
+										wmp = tp;
+									} else {
+										wap = w - alenp;
+										wmp = tp - alenp;
+									}
+								} else {
+									op = ow;
+									ol = (w - ow) as i32;
+									lp = l;
+									map = ow;
+									if left {
+										wap = w;
+										wmp = w + alenp;
+									} else {
+										wap = tp;
+										wmp = ow;
+									}
+								}
+								if mp.flags & cmf::LINE != 0 {
+									add_match_str(c, None, &[], tail(wb, op), ol, sfx);
+									add_match_str(c, None, &[], tail(lb, lp), llen + alen, sfx);
+									add_match_sub(c, None, None, ol, Some(tail(wb, op)), ol);
+									add_match_sub(
+										c,
+										None,
+										None,
+										llen + alen,
+										Some(tail(lb, lp)),
+										llen + alen,
+									);
+								} else if sfx {
+									add_match_str(c, None, &[], tail(wb, map), ct + ol + alen, sfx);
+									add_match_part(
+										c,
+										Some(mp),
+										Some(tail(lb, l + aoff)),
+										Some(tail(wb, wap)),
+										alen,
+										Some(tail(lb, l + loff)),
+										llen,
+										tail(wb, op),
+										ol,
+										ol,
+										sfx,
+									);
+									add_match_sub(c, None, None, 0, Some(tail(wb, wmp)), ct);
+								} else {
+									add_match_str(c, None, &[], tail(wb, map), ct + ol + alen, sfx);
+									let mut ctt = ct;
+									if both {
+										add_match_sub(c, None, None, ol, Some(tail(wb, op)), ol);
+										ol = -1;
+									} else {
+										ctt += ol;
+									}
+									add_match_part(
+										c,
+										Some(mp),
+										Some(tail(lb, l + aoff)),
+										Some(tail(wb, wap)),
+										alen,
+										Some(tail(lb, l + loff)),
+										llen,
+										tail(wb, wmp),
+										ctt,
+										ol,
+										sfx,
+									);
+								}
+							}
+							// Skip over the matched portion and the anchor.
+							llen += alen;
+							alen += ict;
+							if sfx {
+								l -= llen as isize;
+								w -= alen as isize;
 							} else {
-								he = true;
+								l += llen as isize;
+								w += alen as isize;
+							}
+							ll -= llen;
+							il += llen;
+							lw -= alen;
+							iw += alen;
+							bc += llen;
+							exact = 0;
+							if test == 0 {
+								omp_continuum::unfold(|| {
+									if !(bp < brs.len() && bc >= qp(&brs[bp])) {
+										return Some(());
+									}
+									let bpc = qp(&brs[bp]);
+									brs[bp].curpos = c.matcher.matchbufadded + bpc - bc + obc;
+									bp += 1;
+									None
+								});
+							}
+							ow = w;
+							if llen == 0 && alen == 0 {
+								lm = mp;
+								if he {
+									// zsh sets `mp = NULL`: the outer loop goes on.
+								} else {
+									he = true;
+									found = true;
+								}
+							} else {
+								lm = core::ptr::null();
+								he = false;
 								found = true;
 							}
-						} else {
+							return Some(());
+						} else if ll >= mp.llen && lw >= mp.wlen {
+							// Non-`*'-pattern.
+							let mut t = true;
+							let (ml, mw) = (mp.llen as isize, mp.wlen as isize);
+							if mp.flags & (cmf::LEFT | cmf::RIGHT) == 0
+								&& mp.llen == mp.wlen
+								&& !(if sfx {
+									strncmp_ne(tail(lb, l - ml), tail(wb, w - mw), mp.llen)
+								} else {
+									strncmp_ne(tail(lb, l), tail(wb, w), mp.llen)
+								}) {
+								return None;
+							}
+							let (tl, tw, til, tiw, tll, tlw) = if sfx {
+								(l - ml, w - mw, ll - mp.llen, lw - mp.wlen, il + mp.llen, iw + mp.wlen)
+							} else {
+								(l, w, il, iw, ll, lw)
+							};
+							let (la, ra) = (mp.lalen as isize, mp.ralen as isize);
+							let inter_used = || {
+								if mp.flags & cmf::INTER != 0 {
+									if mp.flags & cmf::LINE != 0 {
+										iw != 0
+									} else {
+										il != 0
+									}
+								} else {
+									il != 0 || iw != 0
+								}
+							};
+							if mp.flags & cmf::LEFT != 0 {
+								if til < mp.lalen || tiw < mp.lalen + mp.ralen {
+									return None;
+								} else if !mp.left.is_empty() {
+									t = pattern_match(&mp.left, tail(lb, tl - la))
+										&& pattern_match(&mp.left, tail(wb, tw - la))
+										&& (mp.ralen == 0
+											|| pattern_match(&mp.right, tail(wb, tw - la - ra)));
+								} else {
+									t = !sfx && !inter_used();
+								}
+							}
+							if mp.flags & cmf::RIGHT != 0 {
+								if tll < mp.llen + mp.ralen || tlw < mp.wlen + mp.ralen + mp.lalen {
+									return None;
+								} else if !mp.right.is_empty() {
+									t = pattern_match(&mp.right, tail(lb, tl + ml))
+										&& pattern_match(&mp.right, tail(wb, tw + mw))
+										&& (mp.lalen == 0
+											|| pattern_match(&mp.left, tail(wb, tw + mw - ra - la)));
+								} else {
+									t = sfx && !inter_used();
+								}
+							}
+							if !t || !pattern_match_full(&mp.line, tail(lb, tl), &mp.word, tail(wb, tw)) {
+								return None;
+							}
+							if test == 0 {
+								if sfx {
+									if ow >= w {
+										add_match_str(c, None, &[], tail(wb, w), (ow - w) as i32, sfx);
+									}
+								} else if w >= ow {
+									add_match_str(c, None, &[], tail(wb, ow), (w - ow) as i32, sfx);
+								}
+								add_match_str(c, Some(mp), tail(lb, tl), tail(wb, tw), mp.wlen, sfx);
+								if sfx {
+									if ow >= w {
+										add_match_sub(c, None, None, 0, Some(tail(wb, w)), (ow - w) as i32);
+									}
+								} else if w >= ow {
+									add_match_sub(c, None, None, 0, Some(tail(wb, ow)), (w - ow) as i32);
+								}
+								add_match_sub(
+									c,
+									Some(mp),
+									Some(tail(lb, tl)),
+									mp.llen,
+									Some(tail(wb, tw)),
+									mp.wlen,
+								);
+							}
+							if sfx {
+								l = tl;
+								w = tw;
+							} else {
+								l += ml;
+								w += mw;
+							}
+							il += mp.llen;
+							iw += mp.wlen;
+							ll -= mp.llen;
+							lw -= mp.wlen;
+							bc += mp.llen;
+							exact = 0;
+							if test == 0 {
+								omp_continuum::unfold(|| {
+									if !(bp < brs.len() && bc >= qp(&brs[bp])) {
+										return Some(());
+									}
+									let bpc = qp(&brs[bp]);
+									brs[bp].curpos = c.matcher.matchbufadded + bpc - bc + obc;
+									bp += 1;
+									None
+								});
+							}
+							ow = w;
 							lm = core::ptr::null();
 							he = false;
 							found = true;
+							return Some(());
 						}
-						break;
-					} else if ll >= mp.llen && lw >= mp.wlen {
-						// Non-`*'-pattern.
-						let mut t = true;
-						let (ml, mw) = (mp.llen as isize, mp.wlen as isize);
-						if mp.flags & (cmf::LEFT | cmf::RIGHT) == 0
-							&& mp.llen == mp.wlen
-							&& !(if sfx {
-								strncmp_ne(tail(lb, l - ml), tail(wb, w - mw), mp.llen)
-							} else {
-								strncmp_ne(tail(lb, l), tail(wb, w), mp.llen)
-							}) {
-							continue;
-						}
-						let (tl, tw, til, tiw, tll, tlw) = if sfx {
-							(l - ml, w - mw, ll - mp.llen, lw - mp.wlen, il + mp.llen, iw + mp.wlen)
-						} else {
-							(l, w, il, iw, ll, lw)
-						};
-						let (la, ra) = (mp.lalen as isize, mp.ralen as isize);
-						let inter_used = || {
-							if mp.flags & cmf::INTER != 0 {
-								if mp.flags & cmf::LINE != 0 {
-									iw != 0
-								} else {
-									il != 0
-								}
-							} else {
-								il != 0 || iw != 0
-							}
-						};
-						if mp.flags & cmf::LEFT != 0 {
-							if til < mp.lalen || tiw < mp.lalen + mp.ralen {
-								continue;
-							} else if !mp.left.is_empty() {
-								t = pattern_match(&mp.left, tail(lb, tl - la))
-									&& pattern_match(&mp.left, tail(wb, tw - la))
-									&& (mp.ralen == 0 || pattern_match(&mp.right, tail(wb, tw - la - ra)));
-							} else {
-								t = !sfx && !inter_used();
-							}
-						}
-						if mp.flags & cmf::RIGHT != 0 {
-							if tll < mp.llen + mp.ralen || tlw < mp.wlen + mp.ralen + mp.lalen {
-								continue;
-							} else if !mp.right.is_empty() {
-								t = pattern_match(&mp.right, tail(lb, tl + ml))
-									&& pattern_match(&mp.right, tail(wb, tw + mw))
-									&& (mp.lalen == 0
-										|| pattern_match(&mp.left, tail(wb, tw + mw - ra - la)));
-							} else {
-								t = sfx && !inter_used();
-							}
-						}
-						if !t || !pattern_match_full(&mp.line, tail(lb, tl), &mp.word, tail(wb, tw)) {
-							continue;
-						}
-						if test == 0 {
-							if sfx {
-								if ow >= w {
-									add_match_str(c, None, &[], tail(wb, w), (ow - w) as i32, sfx);
-								}
-							} else if w >= ow {
-								add_match_str(c, None, &[], tail(wb, ow), (w - ow) as i32, sfx);
-							}
-							add_match_str(c, Some(mp), tail(lb, tl), tail(wb, tw), mp.wlen, sfx);
-							if sfx {
-								if ow >= w {
-									add_match_sub(c, None, None, 0, Some(tail(wb, w)), (ow - w) as i32);
-								}
-							} else if w >= ow {
-								add_match_sub(c, None, None, 0, Some(tail(wb, ow)), (w - ow) as i32);
-							}
-							add_match_sub(
-								c,
-								Some(mp),
-								Some(tail(lb, tl)),
-								mp.llen,
-								Some(tail(wb, tw)),
-								mp.wlen,
-							);
-						}
-						if sfx {
-							l = tl;
-							w = tw;
-						} else {
-							l += ml;
-							w += mw;
-						}
-						il += mp.llen;
-						iw += mp.wlen;
-						ll -= mp.llen;
-						lw -= mp.wlen;
-						bc += mp.llen;
-						exact = 0;
-						if test == 0 {
-							while bp < brs.len() && bc >= qp(&brs[bp]) {
-								let bpc = qp(&brs[bp]);
-								brs[bp].curpos = c.matcher.matchbufadded + bpc - bc + obc;
-								bp += 1;
-							}
-						}
-						ow = w;
-						lm = core::ptr::null();
-						he = false;
-						found = true;
-						break;
-					}
-				}
-			}
+						None
+					},
+					_ => Some(()),
+				});
+				None
+			});
 			if found {
-				continue 'main;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			// Same code as at the beginning, used in top-level calls.
 			let mut bslash = false;
@@ -1183,18 +1279,22 @@ fn match_str_core(
 				lw -= 1 + bs;
 				bc += 1;
 				if test == 0 {
-					while bp < brs.len() && bc >= qp(&brs[bp]) {
+					omp_continuum::unfold(|| {
+						if !(bp < brs.len() && bc >= qp(&brs[bp])) {
+							return Some(());
+						}
 						brs[bp].curpos =
 							c.matcher.matchbufadded + (if sfx { ow - w } else { w - ow }) as i32 + obc;
 						bp += 1;
-					}
+						None
+					});
 				}
 				lm = core::ptr::null();
 				he = false;
-				continue 'main;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if lw == 0 {
-				break 'main;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
 			if exact != 0 && !part {
 				// Go back before the characters accepted directly and try
@@ -1208,14 +1308,17 @@ fn match_str_core(
 				w -= add * wexact as isize;
 				exact = 0;
 				wexact = 0;
-				continue 'retry;
+				return None;
 			}
 			if test != 0 {
-				return 0;
+				return Some(std::ops::ControlFlow::Break(Some(0)));
 			}
 			abort_match(c);
-			return -1;
-		}
+			Some(std::ops::ControlFlow::Break(Some(-1)))
+		})
+	});
+	if let Some(status) = early {
+		return status;
 	}
 	if test != 0 {
 		return i32::from(part || ll == 0);
@@ -1245,16 +1348,20 @@ fn match_str_core(
 			c.matcher.matchparts = Some(t);
 		}
 		let mut t = c.matcher.matchparts.unwrap_or(mp0);
-		while let Some(tn) = c.clines.get(t).next {
-			let s = c.clines.get(tn).prefix.or_else(|| c.clines.get(tn).suffix);
-			let y = c.clines.get_mut(t);
-			if y.suffix.is_some() {
-				y.suffix = s;
-			} else {
-				y.prefix = s;
-			}
-			t = tn;
-		}
+		omp_continuum::unfold(|| match c.clines.get(t).next {
+			Some(tn) => {
+				let s = c.clines.get(tn).prefix.or_else(|| c.clines.get(tn).suffix);
+				let y = c.clines.get_mut(t);
+				if y.suffix.is_some() {
+					y.suffix = s;
+				} else {
+					y.prefix = s;
+				}
+				t = tn;
+				None
+			},
+			_ => Some(()),
+		});
 		let y = c.clines.get_mut(t);
 		y.prefix = None;
 		y.suffix = None;
@@ -1545,25 +1652,28 @@ pub fn pattern_match_full(p: &[Cpattern], s: &[u8], wp: &[Cpattern], ws: &[u8]) 
 	let (mut pi, mut wi) = (0usize, 0usize);
 	let (mut si, mut wsi) = (0usize, 0usize);
 	let (mut mt, mut wmt) = (0i32, 0i32);
-	while pi < p.len() && wi < wp.len() && tok::at(s, si) != 0 && tok::at(ws, wsi) != 0 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(pi < p.len() && wi < wp.len() && tok::at(s, si) != 0 && tok::at(ws, wsi) != 0) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let (wc, wlen) = unmeta_one(tok::tail(ws, wsi));
 		let wind = pattern_match1_ind(&wp[wi], wc, &mut wmt);
 		if wind == 0 {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
 		let (c, len) = unmeta_one(tok::tail(s, si));
 		if !matches!(p[pi], Cpattern::Any) || !matches!(wp[wi], Cpattern::Any) {
 			let ind = pattern_match1_ind(&p[pi], c, &mut mt);
 			if ind == 0 || ind != wind {
-				return false;
+				return Some(std::ops::ControlFlow::Break(false));
 			}
 			if mt != wmt {
 				if (mt == PP_LOWER || mt == PP_UPPER) && (wmt == PP_LOWER || wmt == PP_UPPER) {
 					if zc_tolower(c) != zc_tolower(wc) {
-						return false;
+						return Some(std::ops::ControlFlow::Break(false));
 					}
 				} else {
-					return false;
+					return Some(std::ops::ControlFlow::Break(false));
 				}
 			}
 		}
@@ -1571,22 +1681,37 @@ pub fn pattern_match_full(p: &[Cpattern], s: &[u8], wp: &[Cpattern], ws: &[u8]) 
 		wsi += wlen;
 		pi += 1;
 		wi += 1;
+		None
+	}) {
+		return value;
 	}
-	while pi < p.len() && tok::at(s, si) != 0 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(pi < p.len() && tok::at(s, si) != 0) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let (c, len) = unmeta_one(tok::tail(s, si));
 		if pattern_match1_ind(&p[pi], c, &mut mt) == 0 {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
 		pi += 1;
 		si += len;
+		None
+	}) {
+		return value;
 	}
-	while wi < wp.len() && tok::at(ws, wsi) != 0 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(wi < wp.len() && tok::at(ws, wsi) != 0) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let (wc, wlen) = unmeta_one(tok::tail(ws, wsi));
 		if pattern_match1_ind(&wp[wi], wc, &mut wmt) == 0 {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
 		wi += 1;
 		wsi += wlen;
+		None
+	}) {
+		return value;
 	}
 	true
 }
@@ -1609,60 +1734,67 @@ fn bld_parts_in(c: &mut Comp, s: &[u8], len: i32, plen: i32) -> (Cl, Cl, Option<
 		Some(l) => c.clines.get_mut(l).next = Some(x),
 		None => *ret = Some(x),
 	};
-	while len > 0 {
+	omp_continuum::unfold(|| {
+		if len <= 0 {
+			return Some(());
+		}
 		let mut t = false;
 		let mut ms = bm.as_deref();
-		while let Some(m) = ms
-			&& !t
-		{
-			ms = m.next.as_deref();
-			let Some(mp) = m.matcher.as_deref() else {
-				continue;
-			};
-			if mp.flags == cmf::RIGHT
-				&& mp.wlen < 0
-				&& mp.ralen != 0
-				&& mp.llen == 0
-				&& len >= mp.ralen
-				&& str as i32 >= mp.lalen
-				&& pattern_match(&mp.right, tail(s, str))
-				&& (mp.lalen == 0
-					|| (str as i32 >= mp.lalen
-						&& pattern_match(&mp.left, tail(s, str - mp.lalen as isize))))
+		omp_continuum::unfold(|| {
+			if let Some(m) = ms
+				&& !t
 			{
-				let olen = (str - p) as i32;
-				let nn = get_cline(
-					c,
-					None,
-					mp.ralen,
-					Some(tail(s, str)),
-					mp.ralen,
-					None,
-					0,
-					if plen <= 0 { clf::NEW } else { 0 },
-				);
-				link(c, &mut ret, last, nn);
-				n = Some(nn);
-				if p != str {
-					let llen = op.max(0).min(olen);
-					let pre = get_cline(c, None, llen, Some(tail(s, p)), olen, None, 0, 0);
-					c.clines.get_mut(nn).prefix = Some(pre);
+				ms = m.next.as_deref();
+				let mp = m.matcher.as_deref()?;
+				if mp.flags == cmf::RIGHT
+					&& mp.wlen < 0
+					&& mp.ralen != 0
+					&& mp.llen == 0
+					&& len >= mp.ralen
+					&& str as i32 >= mp.lalen
+					&& pattern_match(&mp.right, tail(s, str))
+					&& (mp.lalen == 0
+						|| (str as i32 >= mp.lalen
+							&& pattern_match(&mp.left, tail(s, str - mp.lalen as isize))))
+				{
+					let olen = (str - p) as i32;
+					let nn = get_cline(
+						c,
+						None,
+						mp.ralen,
+						Some(tail(s, str)),
+						mp.ralen,
+						None,
+						0,
+						if plen <= 0 { clf::NEW } else { 0 },
+					);
+					link(c, &mut ret, last, nn);
+					n = Some(nn);
+					if p != str {
+						let llen = op.max(0).min(olen);
+						let pre = get_cline(c, None, llen, Some(tail(s, p)), olen, None, 0, 0);
+						c.clines.get_mut(nn).prefix = Some(pre);
+					}
+					last = Some(nn);
+					str += mp.ralen as isize;
+					len -= mp.ralen;
+					plen -= mp.ralen;
+					op -= olen;
+					p = str;
+					t = true;
 				}
-				last = Some(nn);
-				str += mp.ralen as isize;
-				len -= mp.ralen;
-				plen -= mp.ralen;
-				op -= olen;
-				p = str;
-				t = true;
+				None
+			} else {
+				Some(())
 			}
-		}
+		});
 		if !t {
 			str += 1;
 			len -= 1;
 			plen -= 1;
 		}
-	}
+		None
+	});
 	let mut lprem = None;
 	if p != str {
 		let olen = (str - p) as i32;

@@ -126,18 +126,18 @@ pub fn vared(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		Some((false, Some(arr), _)) => {
 			// Separators and backslashes in elements are quoted.
 			let mut words = Vec::with_capacity(arr.len());
-			for a in arr {
+			IntoIterator::into_iter(arr).for_each(|a| {
 				let a = tok::unmetafy(&a);
 				let mut w = BString::default();
-				for ch in a.chars() {
+				a.chars().for_each(|ch| {
 					if ch == '\\' || (ch.is_ascii() && sep.contains(&(ch as u8))) {
 						w.push(b'\\');
 					}
 					let mut buf = [0; 4];
 					w.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
-				}
+				});
 				words.push(w);
-			}
+			});
 			BString::from(words.join(&b" "[..]))
 		},
 		Some((false, None, s)) => BString::from(tok::unmetafy(&s)),
@@ -246,9 +246,9 @@ pub fn vared(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	}
 	exec::push_root(&mut ed, Task::Read(ReadTask::new(&init, &finish)), owner);
 	z.ed = Some(Box::new(ed));
-	for n in missing {
+	IntoIterator::into_iter(missing).for_each(|n| {
 		ctx.usage(format!("no such keymap: {}", n.as_bstr()));
-	}
+	});
 	run(ctx, args)
 }
 
@@ -278,12 +278,14 @@ fn run(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let st = ed.vared.take();
 	if let Some(st) = st.as_deref() {
 		let km = std::sync::Arc::make_mut(&mut z.keymaps);
-		for (slot, saved) in [(&b"main"[..], st.main), (&b"vicmd"[..], st.vicmd)] {
-			if let Some(old) = saved {
-				let _ = km.link(old, slot, false);
-				km.unref_keymap(old);
-			}
-		}
+		IntoIterator::into_iter([(&b"main"[..], st.main), (&b"vicmd"[..], st.vicmd)]).for_each(
+			|(slot, saved)| {
+				if let Some(old) = saved {
+					let _ = km.link(old, slot, false);
+					km.unref_keymap(old);
+				}
+			},
+		);
 	}
 	let ok = matches!(got, Got::Status(0)) && !ed.aborted && !ed.eofsent;
 	if !ok {
@@ -330,13 +332,16 @@ fn split_quoted(s: &[u8], sep: &[u8]) -> Vec<BString> {
 	let mut cur = BString::default();
 	let mut have = false;
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		let c = s[i];
 		if c == b'\\' && i + 1 < s.len() {
 			cur.push(s[i + 1]);
 			have = true;
 			i += 2;
-			continue;
+			return None;
 		}
 		if sep.contains(&c) {
 			if have {
@@ -348,7 +353,8 @@ fn split_quoted(s: &[u8], sep: &[u8]) -> Vec<BString> {
 			have = true;
 		}
 		i += 1;
-	}
+		None
+	});
 	if have {
 		out.push(cur);
 	}

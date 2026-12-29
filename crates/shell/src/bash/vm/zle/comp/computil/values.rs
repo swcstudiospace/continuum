@@ -84,11 +84,14 @@ struct Record {
 fn parse_cvdef(args: &[BString]) -> Result<Cvdef, String> {
 	let mut i = 0;
 	let (mut sep, mut asep, mut hassep, mut words) = (0u8, b'=', false, false);
-	while i + 1 < args.len()
-		&& args[i].len() == 2
-		&& args[i][0] == b'-'
-		&& matches!(args[i][1], b's' | b'S' | b'w')
-	{
+	omp_continuum::unfold(|| {
+		if !(i + 1 < args.len()
+			&& args[i].len() == 2
+			&& args[i][0] == b'-'
+			&& matches!(args[i][1], b's' | b'S' | b'w'))
+		{
+			return Some(());
+		}
 		match args[i][1] {
 			b's' => {
 				hassep = true;
@@ -104,89 +107,106 @@ fn parse_cvdef(args: &[BString]) -> Result<Cvdef, String> {
 				i += 1;
 			},
 		}
-	}
+		None
+	});
 	if i + 1 >= args.len() {
 		return Err("not enough arguments".into());
 	}
 	let mut ret =
 		Cvdef { descr: args[i].clone(), hassep, sep, argsep: asep, vals: Vec::new(), words };
-	for spec in &args[i + 1..] {
-		let invalid = |what: &str| Err(format!("{what}: {}", lossy(spec)));
-		let p: &[u8] = spec;
-		let mut k = 0;
-		let mut bs = false;
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&args[i + 1..])
+		.try_for_each(|spec| {
+			let invalid = |what: &str| Err(format!("{what}: {}", lossy(spec)));
+			let p: &[u8] = spec;
+			let mut k = 0;
+			let mut bs = false;
 
-		// The exclusion list.
-		let mut xor = if at(p, 0) == b'(' {
-			let mut list = Vec::new();
-			let Some(e) = xor_list(p, 0, &mut list) else {
-				return invalid("invalid argument");
+			// The exclusion list.
+			let mut xor = if at(p, 0) == b'(' {
+				let mut list = Vec::new();
+				let Some(e) = xor_list(p, 0, &mut list) else {
+					return std::ops::ControlFlow::Break(invalid("invalid argument"));
+				};
+				k = e;
+				Some(list)
+			} else {
+				None
 			};
-			k = e;
-			Some(list)
-		} else {
-			None
-		};
-		let multi = at(p, k) == b'*';
-		if multi {
-			k += 1;
-		}
-		// The name.
-		let name_start = k;
-		while k < p.len() && p[k] != b':' && p[k] != b'[' {
-			if p[k] == b'\\' && k + 1 < p.len() {
+			let multi = at(p, k) == b'*';
+			if multi {
 				k += 1;
-				bs = true;
 			}
-			k += 1;
-		}
-		let name = &p[name_start..k];
-		if hassep && sep == 0 && name_start + usize::from(bs) + 1 < k {
-			return Err("no multi-letter values with empty separator allowed".into());
-		}
-		// The description.
-		let mut c = at(p, k);
-		let mut descr = None;
-		if c == b'[' {
-			k += 1;
-			let d = k;
-			while k < p.len() && p[k] != b']' {
+			// The name.
+			let name_start = k;
+			omp_continuum::unfold(|| {
+				if !(k < p.len() && p[k] != b':' && p[k] != b'[') {
+					return Some(());
+				}
 				if p[k] == b'\\' && k + 1 < p.len() {
 					k += 1;
+					bs = true;
 				}
 				k += 1;
+				None
+			});
+			let name = &p[name_start..k];
+			if hassep && sep == 0 && name_start + usize::from(bs) + 1 < k {
+				return std::ops::ControlFlow::Break(Err(
+					"no multi-letter values with empty separator allowed".into(),
+				));
 			}
-			if k >= p.len() {
-				return invalid("invalid value definition");
-			}
-			descr = Some(BString::from(&p[d..k]));
-			k += 1;
-			c = at(p, k);
-		}
-		if c != 0 && c != b':' {
-			return invalid("invalid value definition");
-		}
-		// The argument.
-		let (typ, arg) = if c == b':' {
-			if hassep && sep == 0 {
-				return Err("no value with argument with empty separator allowed".into());
-			}
-			k += 1;
-			let typ = if at(p, k) == b':' {
+			// The description.
+			let mut c = at(p, k);
+			let mut descr = None;
+			if c == b'[' {
 				k += 1;
-				CVV_OPT
+				let d = k;
+				omp_continuum::unfold(|| {
+					if !(k < p.len() && p[k] != b']') {
+						return Some(());
+					}
+					if p[k] == b'\\' && k + 1 < p.len() {
+						k += 1;
+					}
+					k += 1;
+					None
+				});
+				if k >= p.len() {
+					return std::ops::ControlFlow::Break(invalid("invalid value definition"));
+				}
+				descr = Some(BString::from(&p[d..k]));
+				k += 1;
+				c = at(p, k);
+			}
+			if c != 0 && c != b':' {
+				return std::ops::ControlFlow::Break(invalid("invalid value definition"));
+			}
+			// The argument.
+			let (typ, arg) = if c == b':' {
+				if hassep && sep == 0 {
+					return std::ops::ControlFlow::Break(Err(
+						"no value with argument with empty separator allowed".into(),
+					));
+				}
+				k += 1;
+				let typ = if at(p, k) == b':' {
+					k += 1;
+					CVV_OPT
+				} else {
+					CVV_ARG
+				};
+				(typ, Some(parse_caarg(false, 0, 0, 0, Some(name), p, &mut k, None)))
 			} else {
-				CVV_ARG
+				(CVV_NOARG, None)
 			};
-			(typ, Some(parse_caarg(false, 0, 0, 0, Some(name), p, &mut k, None)))
-		} else {
-			(CVV_NOARG, None)
-		};
-		if !multi {
-			xor.get_or_insert_with(Vec::new).push(name.into());
-		}
-		ret.vals
-			.push(Cvval { name: name.into(), descr, xor, typ, arg, active: false });
+			if !multi {
+				xor.get_or_insert_with(Vec::new).push(name.into());
+			}
+			ret.vals
+				.push(Cvval { name: name.into(), descr, xor, typ, arg, active: false });
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(ret)
 }
@@ -216,7 +236,10 @@ fn dollar_quotes(v: Vec<u8>) -> Vec<u8> {
 	}
 	let mut out = Vec::with_capacity(v.len());
 	let mut i = 0;
-	while i < v.len() {
+	omp_continuum::unfold(|| {
+		if i >= v.len() {
+			return Some(());
+		}
 		if v[i] == STRING && v.get(i + 1) == Some(&SNULL) {
 			let k = getkeystring(tok::tail(&v, i + 2), getkey::DOLLARS_QUOTE);
 			out.extend_from_slice(&k.text);
@@ -225,7 +248,8 @@ fn dollar_quotes(v: Vec<u8>) -> Vec<u8> {
 			out.push(v[i]);
 			i += 1;
 		}
-	}
+		None
+	});
 	out
 }
 
@@ -234,11 +258,11 @@ fn cv_inactive(d: &mut Cvdef, v: usize) {
 	let Some(xor) = std::mem::take(&mut d.vals[v].xor) else {
 		return;
 	};
-	for x in &xor {
+	IntoIterator::into_iter(&xor).for_each(|x| {
 		if let Some(o) = cv_get_val(d, x) {
 			d.vals[o].active = false;
 		}
-	}
+	});
 	d.vals[v].xor = Some(xor);
 }
 
@@ -257,13 +281,14 @@ fn cv_next(d: &Cvdef, s: &[u8], from: usize) -> (Option<usize>, Option<usize>, O
 			d.argsep
 		};
 		let mut i = from;
-		let r = loop {
+		let r = omp_continuum::unfold(|| {
 			i += 1;
 			let r = cv_quote_get_val(d, &s[from..i]);
 			if r.is_some() || at(s, i) == 0 || s[i] == ec {
-				break r;
+				return Some(r);
 			}
-		};
+			None
+		});
 		let os = i;
 		let mut sp = if d.hassep && d.sep != 0 {
 			s[os..].iter().position(|&c| c == d.sep).map(|k| os + k + 1)
@@ -325,68 +350,78 @@ fn cv_parse_word(ctx: &mut Ctx<'_, '_>, failed: &mut bool, mut d: Cvdef) -> Resu
 	let cc = compcurrent(ctx, failed)?;
 	let prefix = compstr(ctx, failed, b"PREFIX")?;
 	let suffix = compstr(ctx, failed, b"SUFFIX")?;
-	for v in &mut d.vals {
+	IntoIterator::into_iter(&mut d.vals).for_each(|v| {
 		v.active = true;
-	}
+	});
 	let mut vals: Vec<BString> = Vec::new();
 	let mut nosfx = false;
 
 	if d.words && !words.is_empty() {
-		for (i, w) in words.iter().enumerate().skip(1) {
+		words.iter().enumerate().skip(1).for_each(|(i, w)| {
 			if i as i64 == cc - 1 {
-				continue;
+				return;
 			}
 			let mut str = Some(0);
-			while let Some(si) = str
-				&& si < w.len()
-			{
-				let (val, sp, ap) = cv_next(&d, w, si);
-				str = sp;
-				if let Some(v) = val {
-					vals.push(d.vals[v].name.clone());
-					vals.push(match (ap, sp) {
-						(Some(a), Some(n)) => arg_upto(w, a, n).into(),
-						(Some(a), None) => w[a..].into(),
-						(None, _) => BString::default(),
-					});
-					if (i as i64) + 1 < cc {
-						cv_inactive(&mut d, v);
+			omp_continuum::unfold(|| {
+				if let Some(si) = str
+					&& si < w.len()
+				{
+					let (val, sp, ap) = cv_next(&d, w, si);
+					str = sp;
+					if let Some(v) = val {
+						vals.push(d.vals[v].name.clone());
+						vals.push(match (ap, sp) {
+							(Some(a), Some(n)) => arg_upto(w, a, n).into(),
+							(Some(a), None) => w[a..].into(),
+							(None, _) => BString::default(),
+						});
+						if (i as i64) + 1 < cc {
+							cv_inactive(&mut d, v);
+						}
 					}
+					None
+				} else {
+					Some(())
 				}
-			}
-		}
+			});
+		});
 	}
 
 	let mut val = None;
 	let mut arg = None;
 	let mut str = Some(0);
 	let mut pign = 0;
-	while let Some(si) = str
-		&& si < prefix.len()
-	{
-		let (v, sp, ap) = cv_next(&d, &prefix, si);
-		val = v;
-		str = sp;
-		arg = ap;
-		if let Some(v) = val {
-			vals.push(d.vals[v].name.clone());
-			vals.push(match (arg, str) {
-				(Some(a), Some(n)) => arg_upto(&prefix, a, n).into(),
-				(Some(a), None) => {
-					nosfx = true;
-					let mut t = BString::from(&prefix[a..]);
-					t.extend_from_slice(&suffix);
-					t
-				},
-				(None, _) => BString::default(),
-			});
-			cv_inactive(&mut d, v);
-			match str {
-				Some(n) => pign = n,
-				None => d.vals[v].active = true,
+	omp_continuum::unfold(|| {
+		if let Some(si) = str
+			&& si < prefix.len()
+		{
+			let (v, sp, ap) = cv_next(&d, &prefix, si);
+			val = v;
+			str = sp;
+			arg = ap;
+			if let Some(v) = val {
+				vals.push(d.vals[v].name.clone());
+				vals.push(match (arg, str) {
+					(Some(a), Some(n)) => arg_upto(&prefix, a, n).into(),
+					(Some(a), None) => {
+						nosfx = true;
+						let mut t = BString::from(&prefix[a..]);
+						t.extend_from_slice(&suffix);
+						t
+					},
+					(None, _) => BString::default(),
+				});
+				cv_inactive(&mut d, v);
+				match str {
+					Some(n) => pign = n,
+					None => d.vals[v].active = true,
+				}
 			}
+			None
+		} else {
+			Some(())
 		}
-	}
+	});
 	let def = val
 		.filter(|_| arg.is_some() && str.is_none())
 		.filter(|&v| d.vals[v].arg.is_some());
@@ -422,25 +457,30 @@ fn cv_parse_word(ctx: &mut Ctx<'_, '_>, failed: &mut bool, mut d: Cvdef) -> Resu
 		let rest = &suffix[..suffix.len().saturating_sub(ign)];
 		if let Some(more) = more {
 			let mut m = Some(0);
-			while let Some(mi) = m
-				&& mi < more.len()
-			{
-				let (v, sp, ap) = cv_next(&d, more, mi);
-				m = sp;
-				if let Some(v) = v {
-					vals.push(d.vals[v].name.clone());
-					vals.push(match (ap, sp) {
-						(Some(a), Some(n)) => arg_upto(more, a, n).into(),
-						(Some(a), None) => {
-							let mut t = BString::from(&more[a..]);
-							t.extend_from_slice(rest);
-							t
-						},
-						(None, _) => BString::default(),
-					});
-					cv_inactive(&mut d, v);
+			omp_continuum::unfold(|| {
+				if let Some(mi) = m
+					&& mi < more.len()
+				{
+					let (v, sp, ap) = cv_next(&d, more, mi);
+					m = sp;
+					if let Some(v) = v {
+						vals.push(d.vals[v].name.clone());
+						vals.push(match (ap, sp) {
+							(Some(a), Some(n)) => arg_upto(more, a, n).into(),
+							(Some(a), None) => {
+								let mut t = BString::from(&more[a..]);
+								t.extend_from_slice(rest);
+								t
+							},
+							(None, _) => BString::default(),
+						});
+						cv_inactive(&mut d, v);
+					}
+					None
+				} else {
+					Some(())
 				}
-			}
+			});
 		}
 	} else if let Some(a) = arg {
 		ignore_prefix(ctx, failed, a)?;
@@ -527,14 +567,14 @@ pub fn compvalues(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 		},
 		b'V' => {
 			let mut lists: [Vec<BString>; 3] = Default::default();
-			for p in d.vals.iter().filter(|p| p.active) {
+			d.vals.iter().filter(|p| p.active).for_each(|p| {
 				let mut str = p.name.clone();
 				if let Some(ds) = &p.descr {
 					str.push(b':');
 					str.extend_from_slice(ds);
 				}
 				lists[usize::from(p.typ.min(CVV_OPT))].push(str);
-			}
+			});
 			let [noarg, arg, opt] = lists;
 			setaparam(ctx, &mut failed, &args[1], noarg)?;
 			setaparam(ctx, &mut failed, &args[2], arg)?;
