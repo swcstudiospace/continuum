@@ -264,7 +264,8 @@ impl Utility for Open {
 		let mut rewritten = Vec::with_capacity(argv.len());
 		let mut words = argv.into_iter();
 		rewritten.extend(words.next());
-		while let Some(word) = words.next() {
+		omp_continuum::unfold(|| match words.next() {
+			Some(word) => {
 			if word == "--args" {
 				rewritten.extend(words.by_ref().map(|argument| {
 					let mut attached = OsString::from("--args=");
@@ -277,7 +278,10 @@ impl Utility for Open {
 			} else {
 				rewritten.push(word);
 			}
+			None
 		}
+			_ => Some(()),
+		});
 		Ok(rewritten)
 	}
 
@@ -314,13 +318,16 @@ impl Open {
 			arch: self.arch,
 			..Request::default()
 		};
-		for (slot, path) in [self.stdin, self.stdout, self.stderr].into_iter().enumerate() {
-			let Some(path) = path else { continue };
-			match host_file(host.fs(), &path, host.resolve(&path)) {
-				Ok(file) => request.stdio[slot] = Some(file),
-				Err(message) => return Err(fail(host, message, 1)),
-			}
-		}
+		[self.stdin, self.stdout, self.stderr].into_iter().enumerate().try_for_each(
+			|(slot, path)| -> Result<(), i32> {
+				let Some(path) = path else { return Ok(()) };
+				match host_file(host.fs(), &path, host.resolve(&path)) {
+					Ok(file) => request.stdio[slot] = Some(file),
+					Err(message) => return Err(fail(host, message, 1)),
+				}
+				Ok(())
+			},
+		)?;
 		if self.header || self.header_all {
 			request.header =
 				Some(HeaderSearch { all: self.header_all, sdk: self.sdk, names: self.operands });
@@ -328,7 +335,7 @@ impl Open {
 		}
 		request.targets.reserve(self.urls.len() + self.operands.len() + 1);
 		request.targets.extend(self.urls.into_iter().map(Target::Url));
-		for operand in &self.operands {
+		self.operands.iter().try_for_each(|operand| -> Result<(), i32> {
 			match target(host.fs(), operand, host.resolve(operand)) {
 				Ok(target) => request.targets.push(target),
 				Err(Unopenable::Missing(path)) => {
@@ -337,7 +344,8 @@ impl Open {
 				},
 				Err(Unopenable::Other(message)) => return Err(fail(host, message, 1)),
 			}
-		}
+			Ok(())
+		})?;
 		if self.from_stdin {
 			match save_stdin(host) {
 				Ok(file) => request.targets.push(Target::File(file)),

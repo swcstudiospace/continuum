@@ -151,9 +151,9 @@ impl Utility for Strings {
 			putback: Vec::with_capacity(4),
 		};
 		let cancel = host.cancel_flag();
-		for name in &files {
+		let scanned = files.iter().try_for_each(|name| -> std::ops::ControlFlow<i32> {
 			if host.is_cancelled() {
-				return 130;
+				return std::ops::ControlFlow::Break(130);
 			}
 			let result = if name == "-" {
 				scanner.scan(&mut host.stdin, &mut out, STDIN_NAME, &cancel)
@@ -161,21 +161,21 @@ impl Utility for Strings {
 				let display = name.to_string_lossy();
 				let path = host.resolve(name);
 				match host.fs().metadata(&path) {
-					Err(err) if omp_vfs::is_cancelled(&err) => return 130,
+					Err(err) if omp_vfs::is_cancelled(&err) => return std::ops::ControlFlow::Break(130),
 					Err(err) if err.kind() == io::ErrorKind::NotFound => {
 						host.error(format!("'{display}': No such file"), 1);
-						continue;
+						return std::ops::ControlFlow::Continue(());
 					},
 					Err(err) => {
 						host.error(
 							format!("Warning: could not locate '{display}'.  reason: {}", strip_errno(&err)),
 							1,
 						);
-						continue;
+						return std::ops::ControlFlow::Continue(());
 					},
 					Ok(metadata) if metadata.is_dir() => {
 						host.error(format!("Warning: '{display}' is a directory"), 1);
-						continue;
+						return std::ops::ControlFlow::Continue(());
 					},
 					Ok(_) => {},
 				}
@@ -186,8 +186,10 @@ impl Utility for Strings {
 			};
 			match result {
 				Ok(()) => {},
-				Err(ScanError::Cancelled) => return 130,
-				Err(ScanError::Read(err)) if omp_vfs::is_cancelled(&err) => return 130,
+				Err(ScanError::Cancelled) => return std::ops::ControlFlow::Break(130),
+				Err(ScanError::Read(err)) if omp_vfs::is_cancelled(&err) => {
+					return std::ops::ControlFlow::Break(130);
+				},
 				Err(ScanError::Read(err)) => {
 					let display = if name == "-" {
 						String::from_utf8_lossy(STDIN_NAME).into_owned()
@@ -196,8 +198,14 @@ impl Utility for Strings {
 					};
 					host.error(format!("{display}: {}", strip_errno(&err)), 1);
 				},
-				Err(ScanError::Write(err)) => return write_failure(host, &err),
+				Err(ScanError::Write(err)) => {
+					return std::ops::ControlFlow::Break(write_failure(host, &err));
+				},
 			}
+			std::ops::ControlFlow::Continue(())
+		});
+		if let std::ops::ControlFlow::Break(code) = scanned {
+			return code;
 		}
 		if let Err(err) = out.flush() {
 			return write_failure(host, &err);
@@ -227,16 +235,19 @@ fn normalize_argv(argv: Vec<OsString>) -> Vec<OsString> {
 	if let Some(program) = argv.first() {
 		out.push(program.clone());
 	}
-	while index < argv.len() {
+	omp_continuum::unfold(|| {
+		if !(index < argv.len()) {
+			return Some(());
+		}
 		let word = &argv[index];
 		index += 1;
 		let Some(text) = word.to_str() else {
 			out.push(word.clone());
-			continue;
+			return None;
 		};
 		if text == "--" {
 			operands_from = index - 1;
-			break;
+			return Some(());
 		}
 		if let Some(long) = text.strip_prefix("--") {
 			out.push(word.clone());
@@ -244,24 +255,24 @@ fn normalize_argv(argv: Vec<OsString>) -> Vec<OsString> {
 				out.push(argv[index].clone());
 				index += 1;
 			}
-			continue;
+			return None;
 		}
 		let Some(cluster) = text.strip_prefix('-').filter(|cluster| !cluster.is_empty()) else {
 			out.push(word.clone());
-			continue;
+			return None;
 		};
 		let word_index = index - 1;
-		for (at, letter) in cluster.char_indices() {
+		let _ = cluster.char_indices().try_for_each(|(at, letter)| {
 			let rest = &cluster[at + letter.len_utf8()..];
 			if letter.is_ascii_digit() {
 				let source = if rest.is_empty() { word } else { &argv[word_index - 1] };
 				let source = source.to_string_lossy();
 				numeric = Some(OsString::from(source.get(1..).unwrap_or_default()));
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if letter == 'o' {
 				out.push(OsString::from("--radix=o"));
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			match SHORT_OPTIONS.iter().find(|(short, ..)| *short == letter) {
 				Some(&(_, long, true)) => {
@@ -281,13 +292,15 @@ fn normalize_argv(argv: Vec<OsString>) -> Vec<OsString> {
 						},
 						None => out.push(OsString::from(format!("-{letter}"))),
 					}
-					break;
+					return std::ops::ControlFlow::Break(());
 				},
 				Some(&(_, long, false)) => out.push(OsString::from(format!("--{long}"))),
 				None => out.push(OsString::from(format!("-{letter}"))),
 			}
-		}
-	}
+			std::ops::ControlFlow::Continue(())
+		});
+		None
+	});
 	if let Some(word) = numeric {
 		let mut option = OsString::from("--bytes=");
 		option.push(word);
@@ -450,21 +463,21 @@ impl Config {
 		let mut radix = None;
 		let mut encoding = b's';
 		let mut unicode = Unicode::Default;
-		for (_, event) in events {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(events), |(_, event)| -> Result<std::ops::ControlFlow<_>, Exit> {
 			match event {
-				Event::Help => return Err(Exit::Help),
+				Event::Help => return Ok(std::ops::ControlFlow::Break(Err(Exit::Help))),
 				Event::Bytes(value) => min = parse_min(value).map_err(Exit::Fatal)?,
 				Event::Radix(value) => {
 					radix = Some(match value.as_encoded_bytes() {
 						b"o" => Radix::Octal,
 						b"d" => Radix::Decimal,
 						b"x" => Radix::Hex,
-						_ => return Err(Exit::Usage),
+						_ => return Ok(std::ops::ControlFlow::Break(Err(Exit::Usage))),
 					});
 				},
 				Event::Encoding(value) => match value.as_encoded_bytes() {
 					&[letter] => encoding = letter,
-					_ => return Err(Exit::Usage),
+					_ => return Ok(std::ops::ControlFlow::Break(Err(Exit::Usage))),
 				},
 				Event::Unicode(value) => {
 					unicode = match value.as_encoded_bytes() {
@@ -475,14 +488,17 @@ impl Config {
 						b"hex" | b"x" => Unicode::Hex,
 						b"highlight" | b"h" => Unicode::Highlight,
 						_ => {
-							return Err(Exit::Fatal(format!(
+							return Ok(std::ops::ControlFlow::Break(Err(Exit::Fatal(format!(
 								"invalid argument to -U/--unicode: {}",
 								value.to_string_lossy()
-							)));
+							)))));
 						},
 					};
 				},
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		if unicode != Unicode::Default {
 			encoding = b'S';
@@ -556,13 +572,17 @@ fn parse_min(arg: &OsStr) -> Result<usize, String> {
 	let mut end = digits;
 	let mut value: u64 = 0;
 	let mut overflow = false;
-	while let Some(digit) = bytes.get(end).and_then(|&byte| char::from(byte).to_digit(radix)) {
+	omp_continuum::unfold(|| match bytes.get(end).and_then(|&byte| char::from(byte).to_digit(radix)) {
+		Some(digit) => {
 		match value.checked_mul(u64::from(radix)).and_then(|value| value.checked_add(u64::from(digit))) {
 			Some(next) => value = next,
 			None => overflow = true,
 		}
 		end += 1;
+		None
 	}
+		_ => Some(()),
+	});
 	// No digits: `strtoul` leaves `end` at the start of the argument.
 	let end = if end == digits { 0 } else { end };
 	if end < bytes.len() {
@@ -616,16 +636,22 @@ impl<R: Read> Source<'_, R> {
 		self.buf.copy_within(self.pos..self.len, 0);
 		self.len -= self.pos;
 		self.pos = 0;
-		while self.len < want && !self.eof {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(self.len < want && !self.eof) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if self.cancel.load(Ordering::Relaxed) {
-				return Err(ScanError::Cancelled);
+				return Some(std::ops::ControlFlow::Break(Err(ScanError::Cancelled)));
 			}
 			match self.reader.read(&mut self.buf[self.len..]) {
 				Ok(0) => self.eof = true,
 				Ok(read) => self.len += read,
 				Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
-				Err(err) => return Err(ScanError::Read(err)),
+				Err(err) => return Some(std::ops::ControlFlow::Break(Err(ScanError::Read(err)))),
 			}
+			None
+		}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -727,27 +753,37 @@ fn scan_plain<R: Read, W: Write>(
 	run: &mut Vec<u8>,
 ) -> Scan {
 	let encoding = config.encoding;
-	'scan: loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
 		let start = source.address;
 		run.clear();
-		while run.len() < config.min {
-			let Some(value) = source.next_char(encoding)? else {
-				return Ok(());
-			};
-			if !config.is_graphic(value) {
-				source.unget(encoding);
-				continue 'scan;
-			}
-			run.push(value as u8);
+		// `Some` answers for the whole pass before a full run was collected.
+		let short = omp_continuum::try_unfold(
+			|| -> Result<std::ops::ControlFlow<Option<std::ops::ControlFlow<()>>>, ScanError> {
+				if run.len() >= config.min {
+					return Ok(std::ops::ControlFlow::Break(None));
+				}
+				let Some(value) = source.next_char(encoding)? else {
+					return Ok(std::ops::ControlFlow::Break(Some(std::ops::ControlFlow::Break(()))));
+				};
+				if !config.is_graphic(value) {
+					source.unget(encoding);
+					return Ok(std::ops::ControlFlow::Break(Some(std::ops::ControlFlow::Continue(()))));
+				}
+				run.push(value as u8);
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)?;
+		if let Some(answer) = short {
+			return Ok(answer);
 		}
 		write_prefix(out, config, name, start).map_err(ScanError::Write)?;
 		out.write_all(run).map_err(ScanError::Write)?;
 		if encoding == Encoding::Byte {
-			loop {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
 				source.fill(1)?;
 				let pending = &source.buf[source.pos..source.len];
 				if pending.is_empty() {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				let printable = pending.iter().position(|&byte| !config.graphic[usize::from(byte)]);
 				let take = printable.unwrap_or(pending.len());
@@ -757,20 +793,26 @@ fn scan_plain<R: Read, W: Write>(
 				source.pos += consumed;
 				source.address += consumed as u64;
 				if printable.is_some() {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		} else {
-			while let Some(value) = source.next_char(encoding)? {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
+				let Some(value) = source.next_char(encoding)? else {
+					return Ok(std::ops::ControlFlow::Break(()));
+				};
 				if !config.is_graphic(value) {
 					source.unget(encoding);
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				out.write_all(&[value as u8]).map_err(ScanError::Write)?;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		}
 		out.write_all(&config.separator).map_err(ScanError::Write)?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// GNU's `print_unicode_stream`: like [`scan_plain`] over bytes, but a valid
@@ -788,21 +830,24 @@ fn scan_unicode<R: Read, W: Write>(
 ) -> Scan {
 	let invalid = config.unicode == Unicode::Invalid;
 	let mut address: u64 = 0;
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
 		let mut read: u64 = 0;
 		let mut start: i64 = 0;
 		let mut chars = 0usize;
 		let mut at_eof = false;
 		run.clear();
-		while chars < config.min {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
+			if chars >= config.min {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let Some(lead) = source.unicode_byte(putback, &mut read)? else {
 				at_eof = true;
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			};
 			if !config.is_graphic(u32::from(lead)) {
 				chars = 0;
 				run.clear();
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if chars == 0 {
 				start = read as i64 - 1;
@@ -810,46 +855,46 @@ fn scan_unicode<R: Read, W: Write>(
 			if lead < 0x7f {
 				run.push(lead);
 				chars += 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if lead < 0xc0 {
 				chars = 0;
 				run.clear();
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let Some(second) = source.unicode_byte(putback, &mut read)? else {
 				at_eof = true;
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			};
 			if second & 0xc0 != 0x80 || (lead & 0x20 == 0 && invalid) {
 				putback.push(second);
 				chars = 0;
 				run.clear();
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if lead & 0x20 == 0 {
 				run.extend_from_slice(&[lead, second]);
 				chars += 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let Some(third) = source.unicode_byte(putback, &mut read)? else {
 				at_eof = true;
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			};
 			if third & 0xc0 != 0x80 || (lead & 0x10 == 0 && invalid) {
 				putback.extend_from_slice(&[third, second]);
 				chars = 0;
 				run.clear();
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if lead & 0x10 == 0 {
 				run.extend_from_slice(&[lead, second, third]);
 				chars += 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let Some(fourth) = source.unicode_byte(putback, &mut read)? else {
 				at_eof = true;
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			};
 			if fourth & 0xc0 != 0x80 {
 				putback.extend_from_slice(&[fourth, third, second]);
@@ -864,13 +909,17 @@ fn scan_unicode<R: Read, W: Write>(
 				run.extend_from_slice(&[lead, second, third, fourth]);
 				chars += 1;
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		if chars >= config.min {
 			write_prefix(out, config, name, address.wrapping_add_signed(start))
 				.map_err(ScanError::Write)?;
 			let mut at = 0;
-			while at < run.len() {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
+				if at >= run.len() {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				if run[at] < 0x7f {
 					out.write_all(&run[at..=at]).map_err(ScanError::Write)?;
 					at += 1;
@@ -878,66 +927,69 @@ fn scan_unicode<R: Read, W: Write>(
 					at += write_utf8_char(out, &run[at..], config.unicode, highlight)
 						.map_err(ScanError::Write)?;
 				}
-			}
-			loop {
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
 				let Some(lead) = source.unicode_byte(putback, &mut read)? else {
 					at_eof = true;
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				};
 				if !config.is_graphic(u32::from(lead)) {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				if lead < 0x7f {
 					out.write_all(&[lead]).map_err(ScanError::Write)?;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if lead < 0xc0 {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				let Some(second) = source.unicode_byte(putback, &mut read)? else {
 					at_eof = true;
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				};
 				if second & 0xc0 != 0x80 || (lead & 0x20 == 0 && invalid) {
 					putback.push(second);
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				if lead & 0x20 == 0 {
 					write_utf8_char(out, &[lead, second], config.unicode, highlight)
 						.map_err(ScanError::Write)?;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				let Some(third) = source.unicode_byte(putback, &mut read)? else {
 					at_eof = true;
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				};
 				if third & 0xc0 != 0x80 || (lead & 0x10 == 0 && invalid) {
 					putback.extend_from_slice(&[third, second]);
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				if lead & 0x10 == 0 {
 					write_utf8_char(out, &[lead, second, third], config.unicode, highlight)
 						.map_err(ScanError::Write)?;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				let Some(fourth) = source.unicode_byte(putback, &mut read)? else {
 					at_eof = true;
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				};
 				if fourth & 0xc0 != 0x80 || invalid {
 					putback.extend_from_slice(&[fourth, third, second]);
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				write_utf8_char(out, &[lead, second, third, fourth], config.unicode, highlight)
 					.map_err(ScanError::Write)?;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			out.write_all(&config.separator).map_err(ScanError::Write)?;
 		}
 		if at_eof {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		address += read;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// GNU's `display_utf8_char` for a valid sequence at the start of `bytes`;
@@ -983,9 +1035,10 @@ fn write_utf8_char<W: Write>(
 		},
 		Unicode::Hex => {
 			out.write_all(b"<0x")?;
-			for byte in bytes {
+			IntoIterator::into_iter(bytes).try_for_each(|byte| -> io::Result<()> {
 				write!(out, "{byte:02x}")?;
-			}
+				Ok(())
+			})?;
 			out.write_all(b">")?;
 		},
 		Unicode::Locale | Unicode::Default | Unicode::Invalid => out.write_all(bytes)?,

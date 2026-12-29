@@ -134,7 +134,7 @@ type TableFn = unsafe extern "system" fn(*mut c_void, *mut u32, i32, u32, u32, u
 fn table<R: Copy>(query: TableFn, family: u32, class: u32) -> Vec<R> {
 	let mut size = 0u32;
 	let mut buffer: Vec<u64> = Vec::new();
-	for _ in 0..8 {
+	if let std::ops::ControlFlow::Break(value) = (0..8).try_for_each(|_| {
 		let bytes = size_of_val(buffer.as_slice()) as u32;
 		size = size.max(bytes);
 		// SAFETY: buffer is writable for `bytes` bytes (null when empty); the
@@ -156,18 +156,21 @@ fn table<R: Copy>(query: TableFn, family: u32, class: u32) -> Vec<R> {
 				// SAFETY: the table starts with its entry count.
 				let count = unsafe { bytes.cast::<u32>().read_unaligned() } as usize;
 				let fits = available.saturating_sub(4) / size_of::<R>();
-				return (0..count.min(fits))
+				return std::ops::ControlFlow::Break((0..count.min(fits))
 					.map(|index| {
 						// SAFETY: row `index` lies inside the buffer (bounded by `fits`).
 						unsafe { bytes.add(4 + index * size_of::<R>()).cast::<R>().read_unaligned() }
 					})
-					.collect();
+					.collect());
 			},
 			NO_ERROR | ERROR_INSUFFICIENT_BUFFER => {
 				buffer = vec![0u64; (size as usize).div_ceil(8) + 1];
 			},
-			_ => return Vec::new(),
+			_ => return std::ops::ControlFlow::Break(Vec::new()),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Vec::new()
 }
@@ -202,7 +205,7 @@ impl Scanner {
 				endpoints.entry(pid).or_default().push((is_v6, inet));
 			}
 		};
-		for row in table::<TcpRow>(GetExtendedTcpTable, AF_INET, TCP_TABLE_OWNER_PID_ALL) {
+		IntoIterator::into_iter(table::<TcpRow>(GetExtendedTcpTable, AF_INET, TCP_TABLE_OWNER_PID_ALL)).for_each(|row| {
 			let remote = if row.state == MIB_TCP_STATE_LISTEN {
 				(v4(0), 0)
 			} else {
@@ -211,8 +214,8 @@ impl Scanner {
 			let mut inet = Inet::new(Proto::Tcp, (v4(row.local_addr), port(row.local_port)), remote);
 			inet.state = tcp_state(row.state);
 			add(row.pid, false, inet);
-		}
-		for row in table::<Tcp6Row>(GetExtendedTcpTable, AF_INET6, TCP_TABLE_OWNER_PID_ALL) {
+		});
+		IntoIterator::into_iter(table::<Tcp6Row>(GetExtendedTcpTable, AF_INET6, TCP_TABLE_OWNER_PID_ALL)).for_each(|row| {
 			let remote = if row.state == MIB_TCP_STATE_LISTEN {
 				(v6([0; 16]), 0)
 			} else {
@@ -221,13 +224,13 @@ impl Scanner {
 			let mut inet = Inet::new(Proto::Tcp, (v6(row.local_addr), port(row.local_port)), remote);
 			inet.state = tcp_state(row.state);
 			add(row.pid, true, inet);
-		}
-		for row in table::<UdpRow>(GetExtendedUdpTable, AF_INET, UDP_TABLE_OWNER_PID) {
+		});
+		IntoIterator::into_iter(table::<UdpRow>(GetExtendedUdpTable, AF_INET, UDP_TABLE_OWNER_PID)).for_each(|row| {
 			add(row.pid, false, Inet::new(Proto::Udp, (v4(row.local_addr), port(row.local_port)), (v4(0), 0)));
-		}
-		for row in table::<Udp6Row>(GetExtendedUdpTable, AF_INET6, UDP_TABLE_OWNER_PID) {
+		});
+		IntoIterator::into_iter(table::<Udp6Row>(GetExtendedUdpTable, AF_INET6, UDP_TABLE_OWNER_PID)).for_each(|row| {
 			add(row.pid, true, Inet::new(Proto::Udp, (v6(row.local_addr), port(row.local_port)), (v6([0; 16]), 0)));
-		}
+		});
 		Self { endpoints }
 	}
 
@@ -244,13 +247,13 @@ impl Scanner {
 			entry.name = path;
 			entries.push(entry);
 		}
-		for (is_v6, inet) in self.endpoints.get(&pid).into_iter().flatten() {
+		IntoIterator::into_iter(self.endpoints.get(&pid).into_iter().flatten()).for_each(|(is_v6, inet)| {
 			let mut entry = Entry::new(Fd::NoFd, if *is_v6 { "IPv6" } else { "IPv4" });
 			entry.offset = Some(0);
 			entry.node = Some(Node::Protocol(inet.proto.name()));
 			entry.inet = Some(inet.clone());
 			entries.push(entry);
-		}
+		});
 		Listing { entries, denied: false }
 	}
 }

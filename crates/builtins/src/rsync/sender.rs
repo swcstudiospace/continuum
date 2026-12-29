@@ -69,7 +69,12 @@ pub(crate) trait Input: Read {
 	/// side work) for as long as it asks to be called again (see
 	/// [`MuxReader::read_idle`]).
 	fn read_idle(&mut self, buf: &mut [u8], idle: IdleWork<'_>) -> io::Result<usize> {
-		while !self.data_ready()? && idle()? {}
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			if !(!self.data_ready()? && idle()?) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		self.read(buf)
 	}
 }
@@ -360,7 +365,7 @@ impl Sender<'_> {
 			ctx.logger.rprintf(LogCode::Info, b"send_files starting\n");
 		}
 
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			ctx.check_cancel()?;
 			self.drain_peer(src, peer)?;
 			if ctx.inc_recurse {
@@ -394,18 +399,18 @@ impl Sender<'_> {
 							self.old_total = self.flists.segment_len(self.first_live).unwrap_or(0);
 						}
 						self.write_ndx(src, NDX_DONE)?;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 				}
 				phase += 1;
 				if phase > max_phase {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				if self.debug_send >= 1 {
 					self.info(format!("send_files phase={phase}\n"));
 				}
 				self.write_ndx(src, NDX_DONE)?;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			};
 
 			if ctx.inc_recurse {
@@ -413,7 +418,8 @@ impl Sender<'_> {
 				src.send_extra_at_least(&self.out, self.flists, MIN_FILECNT_LOOKAHEAD)?;
 			}
 			self.handle(src, input, &req, phase, itemizing, log_code)?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		self.drain_peer(src, peer)?;
 		let io_error = ctx.io_error.load(Ordering::Relaxed);
@@ -492,25 +498,25 @@ impl Sender<'_> {
 			old_total: self.old_total,
 			enabled: ctx.inc_recurse && !self.flists.is_eof(),
 		};
-		loop {
+		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			let wire = self.codec_in.read(&mut input).map_err(RsyncError::from_stream)?;
 			if wire == NDX_DONE {
-				return Ok(None);
+				return Ok(std::ops::ControlFlow::Break(Ok(None)));
 			}
 			if wire == NDX_DEL_STATS {
 				self.read_del_stats(&mut input)?;
 				if ctx.am_sender && ctx.am_server {
 					self.write_del_stats(&mut *input.src)?;
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if wire < 0 {
 				let last = if self.first_live < self.flists.len() { self.range().1 } else { -1 };
-				return Err(RsyncError::new(
+				return Ok(std::ops::ControlFlow::Break(Err(RsyncError::new(
 					exit::RERR_PROTOCOL,
 					format!("Invalid file index: {wire} ({NDX_DONE} - {last}) [{}]", self.who()),
 				)
-				.at("rsync.c", 353));
+				.at("rsync.c", 353))));
 			}
 			let iflags = u32::from(input.read_shortint().map_err(RsyncError::from_stream)?);
 
@@ -519,7 +525,7 @@ impl Sender<'_> {
 				let used = self.flists.segment_len(self.cur_seg.unwrap_or(0)).unwrap_or(0);
 				if wire == used as i32 {
 					self.out.maybe_keepalive(MSK_ALLOW_FLUSH).map_err(RsyncError::from_stream)?;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 			}
 
@@ -547,15 +553,15 @@ impl Sender<'_> {
 				let start = self.flists.segment_start(seg).unwrap_or(0);
 				let regular = ndx >= start && self.flists.entry(ndx).is_some_and(|e| mode_is_reg(e.mode));
 				if !regular {
-					return Err(RsyncError::new(
+					return Ok(std::ops::ControlFlow::Break(Err(RsyncError::new(
 						exit::RERR_PROTOCOL,
 						format!("received request to transfer non-regular file: {ndx} [{}]", self.who()),
 					)
-					.at("rsync.c", 442));
+					.at("rsync.c", 442))));
 				}
 			}
-			return Ok(Some(Request { ndx, wire, seg, iflags, fnamecmp_type, xname }));
-		}
+			return Ok(std::ops::ControlFlow::Break(Ok(Some(Request { ndx, wire, seg, iflags, fnamecmp_type, xname }))));
+		})?;
 	}
 
 	fn read_del_stats(&mut self, input: &mut dyn Read) -> Result<(), RsyncError> {
@@ -587,15 +593,17 @@ impl Sender<'_> {
 				s.deleted_specials,
 			)
 		};
-		for v in [files, dirs, symlinks, devices, specials] {
+		IntoIterator::into_iter([files, dirs, symlinks, devices, specials]).try_for_each(|v| -> Result<(), RsyncError> {
 			self.out.write_varint(v).map_err(RsyncError::from_stream)?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
 	/// MSG_SUCCESS (remove-source-files) and MSG_NO_SEND (forwarded) from the peer.
 	fn drain_peer(&mut self, src: &mut dyn Source, peer: &flume::Receiver<Msg>) -> Result<(), RsyncError> {
-		while let Ok(msg) = peer.try_recv() {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> { match peer.try_recv() {
+			Ok(msg) => {
 			match msg.code {
 				MSG_SUCCESS => self.successful_send(src, &msg.payload)?,
 				MSG_NO_SEND => {
@@ -604,7 +612,10 @@ impl Sender<'_> {
 				},
 				_ => {},
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 		Ok(())
 	}
 

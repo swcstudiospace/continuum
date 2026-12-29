@@ -113,7 +113,7 @@ fn paste(
 ) -> Result<(), String> {
 	let delimiters = parse_delimiters(delimiters)?;
 	let mut prepared = Vec::with_capacity(filenames.len());
-	for filename in filenames {
+	IntoIterator::into_iter(filenames).try_for_each(|filename| -> Result<(), String> {
 		if filename == "-" {
 			prepared.push(PreparedSource::StandardInput);
 		} else {
@@ -122,7 +122,8 @@ fn paste(
 			})?;
 			prepared.push(PreparedSource::File(BufReader::new(file)));
 		}
-	}
+		Ok(())
+	})?;
 
 	// Writer first: `stdout_writer` method-borrows `host`, which must not
 	// overlap the `&mut host.stdin` held by the readers.
@@ -146,27 +147,29 @@ fn paste(
 	let mut delimiter_state = DelimiterState::new(&delimiters);
 	let mut output = Vec::new();
 	if serial {
-		for source in &mut sources {
+		IntoIterator::into_iter(&mut sources).try_for_each(|source| -> Result<(), String> {
 			output.clear();
-			loop {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 				if source.read_until(line_ending, &mut output).map_err(|err| strip_errno(&err))?
 					== 0
 				{
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				remove_trailing_line_ending(line_ending, &mut output);
 				delimiter_state.write_delimiter(&mut output);
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			delimiter_state.remove_trailing_delimiter(&mut output);
 			output.push(line_ending);
 			stdout.write_all(&output).map_err(|err| strip_errno(&err))?;
-		}
+			Ok(())
+		})?;
 	} else {
 		let mut eof = vec![false; source_count];
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 			output.clear();
 			let mut eof_count = 0;
-			for (i, source) in sources.iter_mut().enumerate() {
+			sources.iter_mut().enumerate().try_for_each(|(i, source)| -> Result<(), String> {
 				if eof[i] {
 					eof_count += 1;
 				} else if source
@@ -180,15 +183,17 @@ fn paste(
 					remove_trailing_line_ending(line_ending, &mut output);
 				}
 				delimiter_state.write_delimiter(&mut output);
-			}
+				Ok(())
+			})?;
 			if eof_count == source_count {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			delimiter_state.remove_trailing_delimiter(&mut output);
 			output.push(line_ending);
 			stdout.write_all(&output).map_err(|err| strip_errno(&err))?;
 			delimiter_state.reset_to_first_delimiter();
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 	stdout.flush().map_err(|err| strip_errno(&err))
 }
@@ -201,15 +206,16 @@ fn write_single_input_source(
 	let mut buffer = [0_u8; 8192];
 	let mut has_data = false;
 	let mut last_byte = line_ending;
-	loop {
+	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		let count = source.read(&mut buffer)?;
 		if count == 0 {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		has_data = true;
 		last_byte = buffer[count - 1];
 		writer.write_all(&buffer[..count])?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if has_data && last_byte != line_ending {
 		writer.write_all(&[line_ending])?;
 	}
@@ -225,14 +231,17 @@ fn parse_delimiters(delimiters: &OsString) -> Result<Box<[Box<[u8]>]>, String> {
 	})?;
 	let mut result = Vec::<Box<[u8]>>::with_capacity(bytes.len());
 	let mut i = 0;
-	while i < bytes.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(i < bytes.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if bytes[i] == b'\\' {
 			i += 1;
 			if i >= bytes.len() {
-				return Err(format!(
+				return Some(std::ops::ControlFlow::Break(Err(format!(
 					"delimiter list ends with an unescaped backslash: {}",
 					delimiters.display()
-				));
+				))));
 			}
 			match bytes[i] {
 				b'0' => result.push(Box::new([])),
@@ -247,7 +256,7 @@ fn parse_delimiters(delimiters: &OsString) -> Result<Box<[Box<[u8]>]>, String> {
 					let len = mb_char_len(&bytes[i..]).min(bytes.len() - i);
 					result.push(Box::from(&bytes[i..i + len]));
 					i += len;
-					continue;
+					return None;
 				},
 			}
 			i += 1;
@@ -256,6 +265,9 @@ fn parse_delimiters(delimiters: &OsString) -> Result<Box<[Box<[u8]>]>, String> {
 			result.push(Box::from(&bytes[i..i + len]));
 			i += len;
 		}
+		None
+	}) {
+		return value;
 	}
 	Ok(result.into_boxed_slice())
 }

@@ -791,15 +791,16 @@ fn probe_process_umask() -> Option<u32> {
 	drop(writer);
 	let mut bytes = [0; 4];
 	let result = reader.read_exact(&mut bytes);
-	loop {
+	omp_continuum::unfold(|| {
 		// SAFETY: pid is our child; a null status pointer discards its status.
 		if unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) } >= 0 {
-			break;
+			return Some(());
 		}
 		if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-			break;
+			return Some(());
 		}
-	}
+		None
+	});
 	result.ok()?;
 	Some(u32::from_ne_bytes(bytes))
 }
@@ -2489,27 +2490,29 @@ async fn drive(
 	};
 	tokio::pin!(cancelled);
 	let mut running = FuturesUnordered::new();
-	loop {
+	let (spec, cancel, cancel_flag) = (&spec, &cancel, &cancel_flag);
+	let serving = (&mut body, &mut cancelled, &mut running, &mut commands);
+	omp_continuum::drive(serving, |(body, cancelled, running, commands)| async move {
 		tokio::select! {
 			biased;
-			() = &mut cancelled => {
+			() = &mut *cancelled => {
 				cancel_flag.store(true, Ordering::Relaxed);
 				drop(commands.take());
 				if abandon && !spec.owns_cancellation {
-					drain(&mut running).await;
-					break final_status(false, true, None);
+					drain(running).await;
+					return std::ops::ControlFlow::Break(final_status(false, true, None));
 				}
-				let (result, ()) = tokio::join!(&mut body, drain(&mut running));
-				break final_status(spec.owns_cancellation, true, result);
+				let (result, ()) = tokio::join!(&mut *body, drain(running));
+				return std::ops::ControlFlow::Break(final_status(spec.owns_cancellation, true, result));
 			},
 			Some(()) = running.next(), if !running.is_empty() => {},
-			result = &mut body => {
+			result = &mut *body => {
 				// Commands the utility started but never waited for.
-				drain(&mut running).await;
+				drain(running).await;
 				// If the token already fired, a blocking body only finished
 				// because our cancel flag unblocked it: report interrupted.
 				let interrupted = cancel.as_ref().is_some_and(CancellationToken::is_cancelled);
-				break final_status(spec.owns_cancellation, interrupted, result);
+				return std::ops::ControlFlow::Break(final_status(spec.owns_cancellation, interrupted, result));
 			},
 			Some(request) = next_request(commands.as_ref().map(|(_, requests)| requests)) => {
 				if let Some((runner, _)) = commands.as_mut() {
@@ -2523,7 +2526,9 @@ async fn drive(
 				}
 			},
 		}
-	}
+		std::ops::ControlFlow::Continue((body, cancelled, running, commands))
+	})
+	.await
 }
 
 /// Reports a failed drain of the files the utility left to close: the first
@@ -2547,7 +2552,7 @@ fn final_status(owns_cancellation: bool, cancelled: bool, body: Option<i32>) -> 
 
 /// Runs every command in `running` to completion.
 async fn drain<F: Future>(running: &mut FuturesUnordered<F>) {
-	while running.next().await.is_some() {}
+	(&mut *running).for_each(|_| std::future::ready(())).await;
 }
 
 /// The next [`Host::spawn_command`] request, or `None` once the utility has

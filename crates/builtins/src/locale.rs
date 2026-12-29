@@ -101,9 +101,9 @@ fn named_categories_load(host: &Host) -> bool {
 	}
 	let mut groups: [(&str, libc::c_int); LOCALE_CATEGORIES.len()] = [("", 0); LOCALE_CATEGORIES.len()];
 	let mut used = 0;
-	for &(category, mask) in LOCALE_CATEGORIES {
+	IntoIterator::into_iter(LOCALE_CATEGORIES).for_each(|&(category, mask)| {
 		let Some(name) = shell_locale(host, category) else {
-			continue;
+			return;
 		};
 		match groups[..used].iter_mut().find(|(group, _)| *group == name) {
 			Some((_, masks)) => *masks |= mask,
@@ -112,7 +112,7 @@ fn named_categories_load(host: &Host) -> bool {
 				used += 1;
 			},
 		}
-	}
+	});
 	groups[..used].iter().all(|&(name, mask)| locale_loadable(name, mask))
 }
 

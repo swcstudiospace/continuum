@@ -443,12 +443,13 @@ impl Source {
 		tokio::task::coop::consume_budget().await;
 		match &mut self.repr {
 			Repr::File(file) => file.read_async(buf).await,
-			Repr::Inline(file) => loop {
+			Repr::Inline(file) => return omp_continuum::unfold(|| {
 				match file.read(buf) {
 					Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-					result => return result,
+					result => return Some(result),
 				}
-			},
+				None
+			}),
 			#[cfg(unix)]
 			Repr::Descriptor(descriptor) => descriptor.read(buf).await,
 			#[cfg(windows)]
@@ -472,21 +473,30 @@ impl Source {
 			.min(limit);
 		buf.try_reserve(hint)
 			.map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
-		let mut chunk = vec![0; READ_CHUNK.min(limit.saturating_add(1))];
-		let mut total = 0;
-		loop {
-			let count = self.read(&mut chunk).await?;
-			if count == 0 {
-				return Ok(total);
-			}
-			let room = limit - total;
-			if count > room {
-				buf.extend_from_slice(&chunk[..room]);
-				return Err(io::Error::new(io::ErrorKind::OutOfMemory, "input exceeds the size limit"));
-			}
-			buf.extend_from_slice(&chunk[..count]);
-			total += count;
-		}
+		let chunk = vec![0; READ_CHUNK.min(limit.saturating_add(1))];
+		omp_continuum::drive(
+			(self, buf, chunk, 0),
+			move |(source, buf, mut chunk, total)| async move {
+				let count = match source.read(&mut chunk).await {
+					Ok(count) => count,
+					Err(error) => return std::ops::ControlFlow::Break(Err(error)),
+				};
+				if count == 0 {
+					return std::ops::ControlFlow::Break(Ok(total));
+				}
+				let room = limit - total;
+				if count > room {
+					buf.extend_from_slice(&chunk[..room]);
+					return std::ops::ControlFlow::Break(Err(io::Error::new(
+						io::ErrorKind::OutOfMemory,
+						"input exceeds the size limit",
+					)));
+				}
+				buf.extend_from_slice(&chunk[..count]);
+				std::ops::ControlFlow::Continue((source, buf, chunk, total + count))
+			},
+		)
+		.await
 	}
 
 	/// Size and type reported at open, when known.
@@ -613,34 +623,44 @@ mod descriptor {
 
 		/// Reads up to `buf.len()` bytes, waiting for readiness.
 		pub async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
-			loop {
-				let mut guard = if self.eof_unreported {
-					match self.readable_or_recheck().await? {
-						Some(guard) => guard,
-						None => {
-							if readable_now(self.afd.get_ref().as_fd())? {
-								match sys_read(self.afd.get_ref().as_raw_fd(), buf) {
-									Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-									Err(error) if error.kind() == io::ErrorKind::WouldBlock => {},
-									result => return result,
+			omp_continuum::drive(buf, move |buf| async move {
+				// `None` asks for another round.
+				let step: io::Result<Option<usize>> = async {
+					let mut guard = if self.eof_unreported {
+						match self.readable_or_recheck().await? {
+							Some(guard) => guard,
+							None => {
+								if readable_now(self.afd.get_ref().as_fd())? {
+									match sys_read(self.afd.get_ref().as_raw_fd(), buf) {
+										Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
+										Err(error) if error.kind() == io::ErrorKind::WouldBlock => {},
+										result => return result.map(Some),
+									}
 								}
-							}
-							continue;
-						},
+								return Ok(None);
+							},
+						}
+					} else {
+						self.afd.readable().await?
+					};
+					if self.gated && !readable_now(self.afd.get_ref().as_fd())? {
+						guard.clear_ready();
+						return Ok(None);
 					}
-				} else {
-					self.afd.readable().await?
-				};
-				if self.gated && !readable_now(self.afd.get_ref().as_fd())? {
-					guard.clear_ready();
-					continue;
+					match guard.try_io(|afd| sys_read(afd.get_ref().as_raw_fd(), buf)) {
+						Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => Ok(None),
+						Ok(result) => result.map(Some),
+						Err(_would_block) => Ok(None),
+					}
 				}
-				match guard.try_io(|afd| sys_read(afd.get_ref().as_raw_fd(), buf)) {
-					Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => {},
-					Ok(result) => return result,
-					Err(_would_block) => {},
+				.await;
+				match step {
+					Ok(None) => std::ops::ControlFlow::Continue(buf),
+					Ok(Some(count)) => std::ops::ControlFlow::Break(Ok(count)),
+					Err(error) => std::ops::ControlFlow::Break(Err(error)),
 				}
-			}
+			})
+			.await
 		}
 
 		/// Readiness, or `None` once the recheck interval passed without it.
@@ -664,28 +684,39 @@ mod descriptor {
 
 		/// Writes all of `buf`, waiting for room: at most the free space of a
 		/// pipe at a time, so a gated write never blocks.
-		pub async fn write_all(&self, mut buf: &[u8]) -> io::Result<()> {
-			while !buf.is_empty() {
-				let mut guard = self.afd.writable().await?;
-				let fd = self.afd.get_ref().as_fd();
-				if self.gated && !writable_now(fd)? {
-					guard.clear_ready();
-					continue;
+		pub async fn write_all(&self, buf: &[u8]) -> io::Result<()> {
+			omp_continuum::drive(buf, move |mut buf| async move {
+				if buf.is_empty() {
+					return std::ops::ControlFlow::Break(Ok(()));
 				}
-				let room = if self.gated {
-					free_space(fd).unwrap_or(ATOMIC_WRITE).clamp(1, buf.len())
-				} else {
-					buf.len()
-				};
-				match guard.try_io(|afd| sys_write(afd.get_ref().as_raw_fd(), &buf[..room])) {
-					Ok(Ok(0)) => return Err(io::ErrorKind::WriteZero.into()),
-					Ok(Ok(written)) => buf = &buf[written..],
-					Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => {},
-					Ok(Err(error)) => return Err(error),
-					Err(_would_block) => {},
+				let step: io::Result<()> = async {
+					let mut guard = self.afd.writable().await?;
+					let fd = self.afd.get_ref().as_fd();
+					if self.gated && !writable_now(fd)? {
+						guard.clear_ready();
+						return Ok(());
+					}
+					let room = if self.gated {
+						free_space(fd).unwrap_or(ATOMIC_WRITE).clamp(1, buf.len())
+					} else {
+						buf.len()
+					};
+					match guard.try_io(|afd| sys_write(afd.get_ref().as_raw_fd(), &buf[..room])) {
+						Ok(Ok(0)) => return Err(io::ErrorKind::WriteZero.into()),
+						Ok(Ok(written)) => buf = &buf[written..],
+						Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => {},
+						Ok(Err(error)) => return Err(error),
+						Err(_would_block) => {},
+					}
+					Ok(())
 				}
-			}
-			Ok(())
+				.await;
+				match step {
+					Ok(()) => std::ops::ControlFlow::Continue(buf),
+					Err(error) => std::ops::ControlFlow::Break(Err(error)),
+				}
+			})
+			.await
 		}
 	}
 
@@ -727,30 +758,32 @@ mod descriptor {
 	/// Whether a read of `fd` would not block (data, end of input or an error
 	/// is pending), checked without waiting.
 	fn readable_now(fd: BorrowedFd<'_>) -> io::Result<bool> {
-		loop {
+		return omp_continuum::unfold(|| {
 			match omp_vfs::readable_within(fd, Duration::ZERO) {
 				Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-				result => return result,
+				result => return Some(result),
 			}
-		}
+			None
+		});
 	}
 
 	/// Whether a write to `fd` would not block, checked without waiting.
 	fn writable_now(fd: BorrowedFd<'_>) -> io::Result<bool> {
 		let mut pollfd = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
-		loop {
+		return omp_continuum::unfold(|| {
 			// SAFETY: one `pollfd` valid for the call; `fd` is borrowed from a
 			// live descriptor for the whole call.
 			match unsafe { libc::poll(&raw mut pollfd, 1, 0) } {
 				..0 => {
 					let error = io::Error::last_os_error();
 					if error.kind() != io::ErrorKind::Interrupted {
-						return Err(error);
+						return Some(Err(error));
 					}
 				},
-				ready => return Ok(ready > 0),
+				ready => return Some(Ok(ready > 0)),
 			}
-		}
+			None
+		});
 	}
 
 	/// Bytes a pipe accepts without blocking (its capacity less what is

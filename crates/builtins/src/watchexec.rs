@@ -195,10 +195,10 @@ fn parse_span(text: &str, unit: Duration) -> Result<TimeSpan, String> {
 	}
 	let mut span = Duration::ZERO;
 	let mut rest = text;
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<TimeSpan>, String> {
 		rest = rest.trim_start();
 		if rest.is_empty() {
-			return Ok(TimeSpan { span, unitless: false });
+			return Ok(std::ops::ControlFlow::Break(TimeSpan { span, unitless: false }));
 		}
 		let at = text.len() - rest.len();
 		let digits = rest
@@ -236,7 +236,8 @@ fn parse_span(text: &str, unit: Duration) -> Result<TimeSpan, String> {
 		span += Duration::try_from_secs_f64(number * seconds)
 			.map_err(|_| "number is too large".to_owned())?;
 		rest = &rest[letters..];
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 fn span_seconds(text: &str) -> Result<TimeSpan, String> {
@@ -261,16 +262,17 @@ impl fmt::Display for Spelled {
 			(u64::from(self.0.subsec_millis()), "ms"),
 		];
 		let mut first = true;
-		for (count, unit) in parts {
+		IntoIterator::into_iter(parts).try_for_each(|(count, unit)| -> Result<(), std::fmt::Error> {
 			if count == 0 {
-				continue;
+				return Ok(());
 			}
 			if !first {
 				f.write_str(" ")?;
 			}
 			write!(f, "{count}{unit}")?;
 			first = false;
-		}
+			Ok(())
+		})?;
 		if first { f.write_str("0s") } else { Ok(()) }
 	}
 }
@@ -670,13 +672,14 @@ fn attach_optional_values(argv: Vec<OsString>) -> Vec<OsString> {
 	let mut args = argv.into_iter();
 	out.extend(args.next());
 	let mut args = args.peekable();
-	while let Some(arg) = args.next() {
+	omp_continuum::unfold(|| match args.next() {
+		Some(arg) => {
 		let text = match arg.to_str() {
 			Some(text) if text != "--" && text != "-" && text.starts_with('-') => text,
 			// The command starts here.
 			_ => {
 				out.push(arg);
-				break;
+				return Some(());
 			},
 		};
 		if text.starts_with("--") {
@@ -706,7 +709,7 @@ fn attach_optional_values(argv: Vec<OsString>) -> Vec<OsString> {
 					}
 				},
 			}
-			continue;
+			return None;
 		}
 		let cluster = &text[1..];
 		if let Some(at) = cluster.find(|flag| SHORT_VALUES.contains(flag)) {
@@ -716,7 +719,7 @@ fn attach_optional_values(argv: Vec<OsString>) -> Vec<OsString> {
 			if value_follows {
 				out.extend(args.next());
 			}
-			continue;
+			return None;
 		}
 		if let Some(before) = cluster.strip_suffix('c') {
 			let mode = args.next_if(is_mode);
@@ -725,10 +728,13 @@ fn attach_optional_values(argv: Vec<OsString>) -> Vec<OsString> {
 				out.push(format!("-{before}").into());
 			}
 			out.push(format!("--clear={mode}").into());
-			continue;
+			return None;
 		}
 		out.push(arg);
+		None
 	}
+		_ => Some(()),
+	});
 	out.extend(args);
 	out
 }
@@ -749,7 +755,8 @@ fn split_words(line: &str) -> Vec<OsString> {
 	let mut started = false;
 	let mut quote = None;
 	let mut chars = line.chars();
-	while let Some(c) = chars.next() {
+	omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		match (quote, c) {
 			(Some(open), c) if c == open => quote = None,
 			(None, '\'' | '"') => {
@@ -771,7 +778,10 @@ fn split_words(line: &str) -> Vec<OsString> {
 				started = true;
 			},
 		}
+		None
 	}
+		_ => Some(()),
+	});
 	if started {
 		words.push(OsString::from(word));
 	}
@@ -782,13 +792,13 @@ fn split_words(line: &str) -> Vec<OsString> {
 fn quoted(word: &str) -> String {
 	let mut out = String::with_capacity(word.len() + 2);
 	out.push('\'');
-	for c in word.chars() {
+	word.chars().for_each(|c| {
 		if c == '\'' {
 			out.push_str("'\\''");
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out.push('\'');
 	out
 }
@@ -1031,51 +1041,85 @@ impl Watchexec {
 			named.push((PathBuf::from("."), true));
 		}
 		let fs = host.vfs();
-		let mut roots = Vec::with_capacity(named.len());
-		for (path, recursive) in named {
-			let resolved = host.resolve(&path);
-			if !host.fs().is_native_local(&resolved) {
-				return Err(Fatal(format!("{}: not a path of the local file system", path.display())));
-			}
-			let path = fs.canonicalize(&resolved).await?;
-			if !roots.iter().any(|root: &Root| root.path == path) {
-				roots.push(Root { path, recursive });
-			}
-		}
-		Ok(roots)
+		let roots = Vec::with_capacity(named.len());
+		let fs = &fs;
+		omp_continuum::drive(
+			(named.into_iter(), host, roots),
+			move |(mut named, host, mut roots)| async move {
+				let Some((path, recursive)) = named.next() else {
+					return std::ops::ControlFlow::Break(Ok(roots));
+				};
+				let resolved = host.resolve(&path);
+				if !host.fs().is_native_local(&resolved) {
+					return std::ops::ControlFlow::Break(Err(Fatal(format!(
+						"{}: not a path of the local file system",
+						path.display()
+					))));
+				}
+				let path = match fs.canonicalize(&resolved).await {
+					Ok(path) => path,
+					Err(error) => return std::ops::ControlFlow::Break(Err(Fatal::from(error))),
+				};
+				if !roots.iter().any(|root: &Root| root.path == path) {
+					roots.push(Root { path, recursive });
+				}
+				std::ops::ControlFlow::Continue((named, host, roots))
+			},
+		)
+		.await
 	}
 
 	/// The lines of `--filter-file`s and `$WATCHEXEC_FILTER_FILES`, added to
 	/// the `--filter` patterns.
 	async fn filters(&self, host: &mut Host) -> Result<Vec<String>, Fatal> {
-		let mut filters = self.filter.clone();
+		let filters = self.filter.clone();
 		let from_env = host
 			.var("WATCHEXEC_FILTER_FILES")
 			.map(|list| std::env::split_paths(list).collect::<Vec<_>>())
 			.unwrap_or_default();
-		for file in self.filter_file.iter().chain(&from_env) {
-			let text = host.vfs().read_to_string(host.resolve(file)).await?;
-			filters.extend(
-				text
-					.lines()
-					.filter(|line| !line.is_empty() && !line.starts_with('#'))
-					.map(str::to_owned),
-			);
-		}
-		Ok(filters)
+		omp_continuum::drive(
+			(self.filter_file.iter().chain(&from_env), host, filters),
+			|(mut files, host, mut filters)| async move {
+				let Some(file) = files.next() else {
+					return std::ops::ControlFlow::Break(Ok(filters));
+				};
+				let text = match host.vfs().read_to_string(host.resolve(file)).await {
+					Ok(text) => text,
+					Err(error) => return std::ops::ControlFlow::Break(Err(Fatal::from(error))),
+				};
+				filters.extend(
+					text
+						.lines()
+						.filter(|line| !line.is_empty() && !line.starts_with('#'))
+						.map(str::to_owned),
+				);
+				std::ops::ControlFlow::Continue((files, host, filters))
+			},
+		)
+		.await
 	}
 
 	/// The `--filter-prog` programs, read from their files where given as
 	/// `@file`.
 	async fn filter_progs(&self, host: &mut Host) -> Result<Vec<String>, Fatal> {
-		let mut progs = Vec::with_capacity(self.filter_prog.len());
-		for prog in &self.filter_prog {
-			progs.push(match prog.strip_prefix('@') {
-				Some(file) => host.vfs().read_to_string(host.resolve(file)).await?,
-				None => prog.clone(),
-			});
-		}
-		Ok(progs)
+		let progs = Vec::with_capacity(self.filter_prog.len());
+		omp_continuum::drive(
+			(self.filter_prog.iter(), host, progs),
+			|(mut remaining, host, mut progs)| async move {
+				let Some(prog) = remaining.next() else {
+					return std::ops::ControlFlow::Break(Ok(progs));
+				};
+				progs.push(match prog.strip_prefix('@') {
+					Some(file) => match host.vfs().read_to_string(host.resolve(file)).await {
+						Ok(text) => text,
+						Err(error) => return std::ops::ControlFlow::Break(Err(Fatal::from(error))),
+					},
+					None => prog.clone(),
+				});
+				std::ops::ControlFlow::Continue((remaining, host, progs))
+			},
+		)
+		.await
 	}
 
 	async fn watch(self, host: &mut Host) -> Result<i32, Fatal> {
@@ -1221,9 +1265,19 @@ impl Watchexec {
 		log.write(Log::INFO, format_args!("effective project origin path={:?}", filterer.origin()));
 		log.write(Log::INFO, format_args!("effective watched paths paths={roots:?}"));
 
-		for prog in &plan.filter_progs {
-			check_filter_prog(host, prog).await?;
-		}
+		omp_continuum::drive(
+			(plan.filter_progs.iter(), &mut *host),
+			|(mut progs, host)| async move {
+				let Some(prog) = progs.next() else {
+					return std::ops::ControlFlow::Break(Ok(()));
+				};
+				match check_filter_prog(host, prog).await {
+					Ok(_) => std::ops::ControlFlow::Continue((progs, host)),
+					Err(error) => std::ops::ControlFlow::Break(Err(error)),
+				}
+			},
+		)
+		.await?;
 
 		let (messages, received) = flume::unbounded();
 		let watcher = if roots.is_empty() {
@@ -1251,9 +1305,9 @@ impl Watchexec {
 						return;
 					},
 				};
-				for event in batch.iter() {
+				batch.iter().for_each(|event| {
 					Change::expand(event.path, event.flags, &mut expanded);
-					for change in expanded.drain(..) {
+					expanded.drain(..).for_each(|change| {
 						let passes = filterer.passes(&change);
 						if trace.enabled(Log::TRACE) {
 							let verdict = if passes { "pass" } else { "filtered out" };
@@ -1262,8 +1316,8 @@ impl Watchexec {
 						if passes {
 							changes.push(change);
 						}
-					}
-				}
+					});
+				});
 				if !changes.is_empty() {
 					let _ = messages.send(Message::Changes(std::mem::take(&mut changes)));
 				}
@@ -1316,9 +1370,9 @@ impl Watchexec {
 			let Ok(mut file) = fs.create(&path) else {
 				return;
 			};
-			for line in written {
+			IntoIterator::into_iter(written).for_each(|line| {
 				let _ = file.write_all(line.as_bytes());
-			}
+			});
 		});
 		Log { level, json: true, lines }
 	}
@@ -1377,128 +1431,142 @@ struct Session {
 
 impl Session {
 	async fn run(mut self, host: &mut Host) -> i32 {
-		let mut start_at = (!self.plan.postpone && self.plan.program.is_some())
+		let start_at = (!self.plan.postpone && self.plan.program.is_some())
 			.then(|| Instant::now() + self.plan.delay_run);
-		let mut act_at = None;
 		let stdin_open = self.plan.stdin_quit;
 		let mut probe = [0u8; 4096];
-		loop {
-			let _ = host.sync_output().await;
-			let wake = {
-				let starting = self.job.is_none();
-				let ended = async {
-					match &mut self.job {
-						Some(job) => (&mut job.ended).await,
-						None => std::future::pending().await,
-					}
-				};
-				let logged = async {
-					match &self.logged {
-						Some(logged) => logged.recv_async().await.ok(),
-						None => std::future::pending().await,
-					}
-				};
-				tokio::select! {
-					biased;
-					Some(line) = logged => Wake::Log(line),
-					status = ended => Wake::Ended(status),
-					() = at(self.kill_at) => Wake::Kill,
-					() = at(act_at) => Wake::Act,
-					message = self.received.recv_async() => message.map_or(Wake::Idle, Wake::Message),
-					() = at(start_at), if starting => Wake::Start,
-					read = host.read_stdin(&mut probe), if stdin_open => match read {
-						Ok(read) if read > 0 => Wake::Idle,
-						_ => Wake::StdinClosed,
-					},
-				}
-			};
-			match wake {
-				Wake::Log(line) => {
-					let _ = host.stderr.write_all(line.as_bytes());
-				},
-				Wake::Idle => {},
-				Wake::Kill => {
-					self.kill_at = None;
-					self.signal(signal_number("KILL"));
-				},
-				Wake::Start => {
-					start_at = None;
-					if let Err(code) = self.start(host).await {
-						return code;
-					}
-				},
-				Wake::Ended(status) => {
-					let Some(job) = self.job.take() else {
-						continue;
-					};
-					self.kill_at = None;
-					if std::mem::take(&mut self.restarting) {
-						start_at = Some(Instant::now() + self.plan.delay_run);
-						continue;
-					}
-					let code = self.report(host, job.started, status);
-					if self.plan.once {
-						return code;
-					}
-					if std::mem::take(&mut self.queued) {
-						start_at = Some(Instant::now() + self.plan.delay_run);
-					}
-				},
-				Wake::Message(Message::Failed(error)) => {
-					let _ = writeln!(host.stderr, "Error:   \u{d7} {error}\n");
-					self.stop_for_exit(host).await;
-					return 1;
-				},
-				Wake::Message(Message::Changes(changes)) => {
-					self.gathered.extend(changes);
-					act_at.get_or_insert_with(|| Instant::now() + self.plan.debounce);
-				},
-				Wake::Act => {
-					act_at = None;
-					let changes = std::mem::take(&mut self.gathered);
-					let changes = Self::programs_pass(&self.plan, host, changes).await;
-					if changes.is_empty() {
-						continue;
-					}
-					if self.plan.print_events {
-						for (index, change) in changes.iter().enumerate() {
-							let _ = writeln!(host.stderr, "{}", change.describe(index));
+		omp_continuum::drive(
+			(&mut self, host, &mut probe, start_at, None::<Instant>),
+			move |(this, host, probe, mut start_at, mut act_at)| async move {
+				// `Break` carries the exit status.
+				let flow: std::ops::ControlFlow<i32> = async {
+					let _ = host.sync_output().await;
+					let wake = {
+						let starting = this.job.is_none();
+						let ended = async {
+							match &mut this.job {
+								Some(job) => (&mut job.ended).await,
+								None => std::future::pending().await,
+							}
+						};
+						let logged = async {
+							match &this.logged {
+								Some(logged) => logged.recv_async().await.ok(),
+								None => std::future::pending().await,
+							}
+						};
+						tokio::select! {
+							biased;
+							Some(line) = logged => Wake::Log(line),
+							status = ended => Wake::Ended(status),
+							() = at(this.kill_at) => Wake::Kill,
+							() = at(act_at) => Wake::Act,
+							message = this.received.recv_async() => message.map_or(Wake::Idle, Wake::Message),
+							() = at(start_at), if starting => Wake::Start,
+							read = host.read_stdin(probe), if stdin_open => match read {
+								Ok(read) if read > 0 => Wake::Idle,
+								_ => Wake::StdinClosed,
+							},
 						}
-					}
-					if self.plan.program.is_none() {
-						let mut text = String::new();
-						write_events(self.plan.emit, &changes, &mut text);
-						let _ = host.stdout_writer().write_all(text.as_bytes());
-						continue;
-					}
-					if self.job.is_none() {
-						self.pending.extend(changes);
-						start_at.get_or_insert_with(|| Instant::now() + self.plan.delay_run);
-						continue;
-					}
-					match self.plan.on_busy {
-						OnBusy::DoNothing => {
-							self.log.write(Log::DEBUG, format_args!("command is running, ignoring events"));
+					};
+					match wake {
+						Wake::Log(line) => {
+							let _ = host.stderr.write_all(line.as_bytes());
 						},
-						OnBusy::Queue => {
-							self.pending.extend(changes);
-							self.queued = true;
+						Wake::Idle => {},
+						Wake::Kill => {
+							this.kill_at = None;
+							this.signal(signal_number("KILL"));
 						},
-						OnBusy::Signal => self.signal(self.plan.signal),
-						OnBusy::Restart => {
-							self.pending.extend(changes);
-							if !std::mem::replace(&mut self.restarting, true) {
-								self.stop();
+						Wake::Start => {
+							start_at = None;
+							if let Err(code) = this.start(host).await {
+								return std::ops::ControlFlow::Break(code);
 							}
 						},
+						Wake::Ended(status) => {
+							let Some(job) = this.job.take() else {
+								return std::ops::ControlFlow::Continue(());
+							};
+							this.kill_at = None;
+							if std::mem::take(&mut this.restarting) {
+								start_at = Some(Instant::now() + this.plan.delay_run);
+								return std::ops::ControlFlow::Continue(());
+							}
+							let code = this.report(host, job.started, status);
+							if this.plan.once {
+								return std::ops::ControlFlow::Break(code);
+							}
+							if std::mem::take(&mut this.queued) {
+								start_at = Some(Instant::now() + this.plan.delay_run);
+							}
+						},
+						Wake::Message(Message::Failed(error)) => {
+							let _ = writeln!(host.stderr, "Error:   \u{d7} {error}\n");
+							this.stop_for_exit(host).await;
+							return std::ops::ControlFlow::Break(1);
+						},
+						Wake::Message(Message::Changes(changes)) => {
+							this.gathered.extend(changes);
+							act_at.get_or_insert_with(|| Instant::now() + this.plan.debounce);
+						},
+						Wake::Act => {
+							act_at = None;
+							let changes = std::mem::take(&mut this.gathered);
+							let changes = Self::programs_pass(&this.plan, host, changes).await;
+							if changes.is_empty() {
+								return std::ops::ControlFlow::Continue(());
+							}
+							if this.plan.print_events {
+								changes.iter().enumerate().for_each(|(index, change)| {
+									let _ = writeln!(host.stderr, "{}", change.describe(index));
+								});
+							}
+							if this.plan.program.is_none() {
+								let mut text = String::new();
+								write_events(this.plan.emit, &changes, &mut text);
+								let _ = host.stdout_writer().write_all(text.as_bytes());
+								return std::ops::ControlFlow::Continue(());
+							}
+							if this.job.is_none() {
+								this.pending.extend(changes);
+								start_at.get_or_insert_with(|| Instant::now() + this.plan.delay_run);
+								return std::ops::ControlFlow::Continue(());
+							}
+							match this.plan.on_busy {
+								OnBusy::DoNothing => {
+									this.log.write(Log::DEBUG, format_args!("command is running, ignoring events"));
+								},
+								OnBusy::Queue => {
+									this.pending.extend(changes);
+									this.queued = true;
+								},
+								OnBusy::Signal => this.signal(this.plan.signal),
+								OnBusy::Restart => {
+									this.pending.extend(changes);
+									if !std::mem::replace(&mut this.restarting, true) {
+										this.stop();
+									}
+								},
+							}
+						},
+						Wake::StdinClosed => {
+							this.stop_for_exit(host).await;
+							return std::ops::ControlFlow::Break(0);
+						},
 					}
-				},
-				Wake::StdinClosed => {
-					self.stop_for_exit(host).await;
-					return 0;
-				},
-			}
-		}
+					std::ops::ControlFlow::Continue(())
+				}
+				.await;
+				match flow {
+					std::ops::ControlFlow::Continue(()) => {
+						std::ops::ControlFlow::Continue((this, host, probe, start_at, act_at))
+					},
+					std::ops::ControlFlow::Break(code) => std::ops::ControlFlow::Break(code),
+				}
+			},
+		)
+		.await
 	}
 
 	/// Sends the running command's tree a signal.
@@ -1548,25 +1616,40 @@ impl Session {
 	/// Runs the `--filter-prog` programs over the events: each is `jq` on the
 	/// event's JSON, and an event passes when every program's first output is
 	/// true.
-	async fn programs_pass(plan: &Plan, host: &mut Host, mut changes: Vec<Change>) -> Vec<Change> {
-		for prog in &plan.filter_progs {
-			let quiet = if plan.verbose { "" } else { " 2>&1" };
-			let line = format!("jq -e {} >/dev/null{quiet}", quoted(&format!("first({prog})")));
-			let mut kept = Vec::with_capacity(changes.len());
-			for change in changes {
-				let mut json = String::new();
-				change.write_json(&mut json);
-				let Ok(input) = stdin_file(json).await else {
-					continue;
+	async fn programs_pass(plan: &Plan, host: &mut Host, changes: Vec<Change>) -> Vec<Change> {
+		omp_continuum::drive(
+			(plan.filter_progs.iter(), host, changes),
+			move |(mut progs, host, changes)| async move {
+				let Some(prog) = progs.next() else {
+					return std::ops::ControlFlow::Break(changes);
 				};
-				let command = ShellCommand::line(line.clone()).stdin(input);
-				if matches!(host.run_command_async(command).await, Ok(status) if status.success()) {
-					kept.push(change);
-				}
-			}
-			changes = kept;
-		}
-		changes
+				let quiet = if plan.verbose { "" } else { " 2>&1" };
+				let line = format!("jq -e {} >/dev/null{quiet}", quoted(&format!("first({prog})")));
+				let line = &line;
+				let kept = Vec::with_capacity(changes.len());
+				let kept = omp_continuum::drive(
+					(changes.into_iter(), &mut *host, kept),
+					move |(mut changes, host, mut kept)| async move {
+						let Some(change) = changes.next() else {
+							return std::ops::ControlFlow::Break(kept);
+						};
+						let mut json = String::new();
+						change.write_json(&mut json);
+						let Ok(input) = stdin_file(json).await else {
+							return std::ops::ControlFlow::Continue((changes, host, kept));
+						};
+						let command = ShellCommand::line(line.clone()).stdin(input);
+						if matches!(host.run_command_async(command).await, Ok(status) if status.success()) {
+							kept.push(change);
+						}
+						std::ops::ControlFlow::Continue((changes, host, kept))
+					},
+				)
+				.await;
+				std::ops::ControlFlow::Continue((progs, host, kept))
+			},
+		)
+		.await
 	}
 
 	/// Starts the command for the pending events. `Err` is watchexec's exit
@@ -1597,17 +1680,18 @@ impl Session {
 		if let Some(dir) = &plan.workdir {
 			command = command.current_dir(dir);
 		}
-		for (name, value) in &plan.env {
-			command = command.env(name, value);
-		}
+		command = plan
+			.env
+			.iter()
+			.fold(command, |command, (name, value)| command.env(name, value));
 		let mut events_file = None;
 		let mut stdin = None;
 		match plan.emit {
 			Emit::None => {},
 			Emit::Environment => {
-				for (name, value) in events::environment(&changes) {
-					command = command.env(name, value);
-				}
+				command = events::environment(&changes)
+					.into_iter()
+					.fold(command, |command, (name, value)| command.env(name, value));
 			},
 			Emit::Stdio | Emit::JsonStdio => {
 				let mut text = String::new();
@@ -1710,12 +1794,12 @@ fn announce(host: &mut Host, colored: bool, color: u8, message: fmt::Arguments<'
 
 /// The events in the form `emit` hands them to a command.
 fn write_events(emit: Emit, changes: &[Change], out: &mut String) {
-	for change in changes {
+	IntoIterator::into_iter(changes).for_each(|change| {
 		match emit {
 			Emit::Stdio | Emit::File => change.write_text(out),
 			_ => change.write_json(out),
 		}
-	}
+	});
 }
 
 /// A file holding `text`, positioned at its start, for a command's stdin.

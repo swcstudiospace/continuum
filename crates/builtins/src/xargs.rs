@@ -350,9 +350,13 @@ impl Jobs {
 	fn spawn(&mut self, host: &mut Host, argv: Vec<OsString>) -> Result<(), CommandExecutionError> {
 		// A child may have finished while there was still a free slot (in
 		// particular with -P 0). Observe fatal outcomes before launching more.
-		while let Some(status) = RunningCommand::try_wait_any(&mut self.running) {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, CommandExecutionError> { match RunningCommand::try_wait_any(&mut self.running) {
+			Some(status) => {
 			self.result.combine(command_outcome(status, &self.command)?);
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 		if let Some(name) = argv.first() {
 			self.command.clone_from(name);
 		}
@@ -360,9 +364,13 @@ impl Jobs {
 			.spawn_command(ShellCommand::new(argv))
 			.map_err(|error| cannot_run(error, &self.command))?;
 		self.running.push(command);
-		while self.running.len() >= self.limit {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, CommandExecutionError> {
+			if !(self.running.len() >= self.limit) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			self.reap()?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -378,12 +386,16 @@ impl Jobs {
 	/// fatal error is reported only once all have finished.
 	fn finish(mut self) -> Result<CommandResult, CommandExecutionError> {
 		let mut outcome = Ok(());
-		while !self.running.is_empty() {
+		omp_continuum::unfold(|| {
+			if !(!self.running.is_empty()) {
+				return Some(());
+			}
 			let reaped = self.reap();
 			if outcome.is_ok() {
 				outcome = reaped;
 			}
-		}
+			None
+		});
 		outcome.map(|()| self.result)
 	}
 }
@@ -411,9 +423,10 @@ impl CommandBuilderOptions {
 			ExecAction::Echo => vec![OsStr::new("echo")],
 		};
 
-		for arg in initial_args {
+		IntoIterator::into_iter(initial_args).try_for_each(|arg| -> Result<(), ExhaustedCommandSpace> {
 			limiters.try_arg(Argument { arg: arg.to_owned(), kind: ArgumentKind::Initial })?;
-		}
+			Ok(())
+		})?;
 
 		Ok(Self { action, interactive: false, limiters, verbose: false, replace })
 	}
@@ -464,21 +477,25 @@ impl CommandBuilder<'_> {
 		};
 
 		let mut line = entry_point.to_string_lossy().into_owned();
-		for arg in &final_args {
+		IntoIterator::into_iter(&final_args).for_each(|arg| {
 			line.push(' ');
 			line.push_str(&arg.to_string_lossy());
-		}
+		});
 		if self.options.interactive {
 			let _ = write!(host.stderr, "{line} ?...");
 			let _ = host.stderr.flush();
 			let mut response = Vec::new();
 			let mut byte = [0_u8; 1];
-			while host.stdin.read(&mut byte).unwrap_or(0) == 1 {
+			omp_continuum::unfold(|| {
+				if !(host.stdin.read(&mut byte).unwrap_or(0) == 1) {
+					return Some(());
+				}
 				if byte[0] == b'\n' {
-					break;
+					return Some(());
 				}
 				response.push(byte[0]);
-			}
+				None
+			});
 			if !matches!(response.first(), Some(b'y' | b'Y')) {
 				return Ok(());
 			}
@@ -540,33 +557,36 @@ impl ArgumentReader for WhitespaceDelimitedArgumentReader {
 
 		let mut escape: Option<Escape> = None;
 		let mut i = 0;
-		loop {
+		match omp_continuum::unfold(|| {
 			if i == pending.len() {
 				pending.resize(4096, 0);
 				// Already hit the end of our buffer, so read in some more data.
-				let bytes_read = loop {
+				let bytes_read = match omp_continuum::unfold(|| {
 					match self.rd.read(host, &mut pending[..]) {
-						Ok(bytes_read) => break bytes_read,
-						Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-						Err(e) => return Err(e),
+						Ok(bytes_read) => Some(std::ops::ControlFlow::Continue(bytes_read)),
+						Err(e) if e.kind() == io::ErrorKind::Interrupted => None,
+						Err(e) => Some(std::ops::ControlFlow::Break(Err(e))),
 					}
+				}) {
+					std::ops::ControlFlow::Continue(value) => value,
+					std::ops::ControlFlow::Break(value) => return Some(std::ops::ControlFlow::Break(value)),
 				};
 
 				if bytes_read == 0 {
 					if let Some(Escape::Quote(q)) = &escape {
-						return Err(io::Error::new(
+						return Some(std::ops::ControlFlow::Break(Err(io::Error::new(
 							io::ErrorKind::InvalidInput,
 							format!(
 								"unmatched {} quote; by default quotes are special to xargs unless you use the -0 option",
 								if *q == b'\'' { "single" } else { "double" }
 							),
-						));
+						))));
 					}
 					if result.is_empty() && i == 0 {
-						return Ok(None);
+						return Some(std::ops::ControlFlow::Break(Ok(None)));
 					}
 					pending.clear();
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 
 				pending.resize(bytes_read, 0);
@@ -585,14 +605,18 @@ impl ArgumentReader for WhitespaceDelimitedArgumentReader {
 				(None, c) if c.is_ascii_whitespace() => {
 					if !result.is_empty() {
 						terminated_by_newline = c == b'\n';
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
 				},
 				(None, c) => result.push(c),
 			}
 
 			i += 1;
-		}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 
 		if i < pending.len() {
 			self.pending = pending.split_off(i + 1);
@@ -627,37 +651,41 @@ impl ByteDelimitedArgumentReader {
 
 impl ArgumentReader for ByteDelimitedArgumentReader {
 	fn next(&mut self, host: &mut Host) -> io::Result<Option<Argument>> {
-		loop {
+		return omp_continuum::unfold(|| {
 			let mut result = Vec::new();
-			loop {
+			match omp_continuum::unfold(|| {
 				if let Some(index) = self.pending.iter().position(|byte| *byte == self.delimiter) {
 					result.extend_from_slice(&self.pending[..index]);
 					self.pending.drain(..=index);
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				result.append(&mut self.pending);
 				let mut buf = [0_u8; 4096];
 				let bytes_read = match self.rd.read(host, &mut buf) {
 					Ok(bytes_read) => bytes_read,
-					Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-					Err(err) => return Err(err),
+					Err(err) if err.kind() == io::ErrorKind::Interrupted => return None,
+					Err(err) => return Some(std::ops::ControlFlow::Break(Err(err))),
 				};
 				if bytes_read == 0 {
 					if result.is_empty() {
-						return Ok(None);
+						return Some(std::ops::ControlFlow::Break(Ok(None)));
 					}
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				self.pending.extend_from_slice(&buf[..bytes_read]);
-			}
+				None
+			}) {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return Some(value),
+			};
 			if result.is_empty() {
-				continue;
+				return None;
 			}
-			return Ok(Some(Argument {
+			return Some(Ok(Some(Argument {
 				arg:  String::from_utf8_lossy_owned(result).into(),
 				kind: ArgumentKind::HardTerminated,
-			}));
-		}
+			})));
+		});
 	}
 }
 
@@ -753,20 +781,22 @@ fn launch_commands(
 	let mut have_pending_command = false;
 	let mut saw_input = false;
 
-	loop {
+	// Breaks with `true` at the end of input, `false` once cancelled.
+	let exhausted = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, XargsError> {
 		let arg = match args.next(host) {
 			Ok(Some(arg)) => arg,
-			Ok(None) => break,
+			Ok(None) => return Ok(std::ops::ControlFlow::Break(true)),
 			Err(error) => {
 				if have_pending_command {
-					current_builder.execute(host, jobs)?;
+					std::mem::replace(&mut current_builder, CommandBuilder::new(builder_options))
+						.execute(host, jobs)?;
 				}
 				return Err(error.into());
 			},
 		};
 		// Stop launching new children once the host has cancelled the command.
 		if host.is_cancelled() {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(false));
 		}
 		if let Err(ExhaustedCommandSpace { arg, out_of_chars }) = current_builder.add_arg(arg) {
 			if out_of_chars
@@ -776,10 +806,12 @@ fn launch_commands(
 				return Err(XargsError::ArgumentTooLarge);
 			}
 			if have_pending_command {
-				current_builder.execute(host, jobs)?;
+				std::mem::replace(&mut current_builder, CommandBuilder::new(builder_options))
+					.execute(host, jobs)?;
+			} else {
+				current_builder = CommandBuilder::new(builder_options);
 			}
 
-			current_builder = CommandBuilder::new(builder_options);
 			if let Err(ExhaustedCommandSpace { .. }) = current_builder.add_arg(arg) {
 				return Err(XargsError::ArgumentTooLarge);
 			}
@@ -788,10 +820,14 @@ fn launch_commands(
 		have_pending_command = true;
 		saw_input = true;
 		if current_builder.limiters.full() {
-			current_builder.execute(host, jobs)?;
-			current_builder = CommandBuilder::new(builder_options);
+			std::mem::replace(&mut current_builder, CommandBuilder::new(builder_options))
+				.execute(host, jobs)?;
 			have_pending_command = false;
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if !exhausted {
+		return Ok(());
 	}
 
 	if host.is_cancelled() {

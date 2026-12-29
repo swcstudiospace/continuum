@@ -124,26 +124,29 @@ fn files_identical(fs: &BlockingFs, path1: &Path, path2: &Path) -> io::Result<bo
 	let mut b = BufReader::new(fs.open(path2)?);
 	let mut ba = [0; 8192];
 	let mut bb = [0; 8192];
-	loop {
-		let na = loop {
+	return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		let na = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			match a.read(&mut ba) {
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-				r => break r?,
+				r => return Ok(std::ops::ControlFlow::Break(r?)),
 			}
-		};
-		let nb = loop {
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		let nb = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			match b.read(&mut bb) {
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-				r => break r?,
+				r => return Ok(std::ops::ControlFlow::Break(r?)),
 			}
-		};
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		if na != nb || ba[..na] != bb[..nb] {
-			return Ok(false);
+			return Ok(std::ops::ControlFlow::Break(Ok(false)));
 		}
 		if na == 0 {
-			return Ok(true);
+			return Ok(std::ops::ControlFlow::Break(Ok(true)));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 fn write_delimited(writer: &mut impl Write, delim: &[u8], line: &[u8]) -> io::Result<()> {
@@ -183,7 +186,10 @@ fn compare(
 		OrderChecker::new(FileNumber::Two, explicit),
 	);
 	let mut delayed_error = false;
-	while na != 0 || nb != 0 {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+		if !(na != 0 || nb != 0) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		let ord = match (na, nb) {
 			(0, _) => Ordering::Greater,
 			(_, 0) => Ordering::Less,
@@ -192,7 +198,7 @@ fn compare(
 		match ord {
 			Ordering::Less => {
 				if should_check && !c1.verify_order(&ra, order, stderr) {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				if !opts.get_flag(options::COLUMN_1) {
 					stdout.write_all(&ra).map_err(|e| format!("write error: {e}"))?;
@@ -203,7 +209,7 @@ fn compare(
 			},
 			Ordering::Greater => {
 				if should_check && !c2.verify_order(&rb, order, stderr) {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				if !opts.get_flag(options::COLUMN_2) {
 					write_delimited(&mut *stdout, col2.as_bytes(), &rb)
@@ -217,7 +223,7 @@ fn compare(
 				if should_check
 					&& (!c1.verify_order(&ra, order, stderr) || !c2.verify_order(&rb, order, stderr))
 				{
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				if !opts.get_flag(options::COLUMN_3) {
 					write_delimited(&mut *stdout, col3.as_bytes(), &ra)
@@ -233,7 +239,8 @@ fn compare(
 		if (c1.has_error || c2.has_error) && !explicit {
 			delayed_error = true;
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if opts.get_flag(options::TOTAL) {
 		let ending = LineEnding::from_zero_flag(opts.get_flag(options::ZERO_TERMINATED));
 		write!(stdout, "{n1}{delim}{n2}{delim}{n3}{delim}total{ending}")

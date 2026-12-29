@@ -137,17 +137,17 @@ impl Utility for Shasum {
 		let stdin = [OsString::from("-")];
 		let files = if self.files.is_empty() { &stdin[..] } else { &self.files[..] };
 		let mut status = 0;
-		for file in files {
+		if let std::ops::ControlFlow::Break(Some(value)) = IntoIterator::into_iter(files).try_for_each(|file| {
 			if host.is_cancelled() {
-				break;
+				return std::ops::ControlFlow::Break(None);
 			}
 			if self.check {
 				match verify(host, file, &check) {
 					Ok(true) => {},
 					Ok(false) => status = 1,
-					Err(code) => return code,
+					Err(code) => return std::ops::ControlFlow::Break(Some(code)),
 				}
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			match sum_file(host, file, chosen, mode) {
 				Ok(digest) => print_sum(host, file, &digest, chosen, self.tag, mode),
@@ -156,6 +156,9 @@ impl Utility for Shasum {
 					status = 1;
 				},
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		status
 	}
@@ -383,9 +386,9 @@ impl Feeder {
 				normalize_newlines(&mut *self.digest, pending_cr, scratch, chunk);
 			},
 			FeedState::Bits { byte, count } => {
-				for &symbol in chunk {
+				IntoIterator::into_iter(chunk).for_each(|&symbol| {
 					if !matches!(symbol, b'0' | b'1') {
-						continue;
+						return;
 					}
 					*byte = (*byte << 1) | (symbol - b'0');
 					*count += 1;
@@ -393,7 +396,7 @@ impl Feeder {
 						self.digest.hash_update(&[*byte]);
 						(*byte, *count) = (0, 0);
 					}
-				}
+				});
 			},
 		}
 	}
@@ -433,7 +436,7 @@ impl Feeder {
 /// ends the chunk in `pending_cr`.
 fn normalize_newlines(digest: &mut dyn Digest, pending_cr: &mut bool, scratch: &mut Vec<u8>, chunk: &[u8]) {
 	scratch.clear();
-	for &byte in chunk {
+	IntoIterator::into_iter(chunk).for_each(|&byte| {
 		if *pending_cr {
 			scratch.push(b'\n');
 			match byte {
@@ -449,7 +452,7 @@ fn normalize_newlines(digest: &mut dyn Digest, pending_cr: &mut bool, scratch: &
 		} else {
 			scratch.push(byte);
 		}
-	}
+	});
 	digest.hash_update(scratch);
 }
 
@@ -502,13 +505,13 @@ fn print_sum(host: &mut Host, name: &OsStr, digest: &str, algorithm: Algorithm, 
 		line.push(b'\\');
 	}
 	let push_name = |line: &mut Vec<u8>| {
-		for &byte in name.iter() {
+		name.iter().for_each(|&byte| {
 			match byte {
 				b'\\' if escape => line.extend_from_slice(b"\\\\"),
 				b'\n' if escape => line.extend_from_slice(b"\\n"),
 				_ => line.push(byte),
 			}
-		}
+		});
 	};
 	if tag {
 		line.extend_from_slice(algorithm.tag().as_bytes());
@@ -576,13 +579,13 @@ fn verify(host: &mut Host, checkfile: &OsStr, options: &CheckOptions) -> Result<
 
 	let (mut failed, mut format_errors, mut read_errors, mut mismatches) = (false, 0_usize, 0_usize, 0_usize);
 	let (mut well_formed, mut verified) = (0_usize, 0_usize);
-	for (index, line) in content.split_inclusive(|&byte| byte == b'\n').enumerate() {
+	let _ = content.split_inclusive(|&byte| byte == b'\n').enumerate().try_for_each(|(index, line)| {
 		if host.is_cancelled() {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		let line = line.strip_suffix(b"\n").unwrap_or(line);
 		if line.starts_with(b"#") {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let Some(entry) = parse_check_line(line, options.chosen) else {
 			if options.warn {
@@ -590,12 +593,12 @@ fn verify(host: &mut Host, checkfile: &OsStr, options: &CheckOptions) -> Result<
 			}
 			format_errors += 1;
 			failed |= options.strict;
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		};
 		well_formed += 1;
 		let name = bytes_to_os(&entry.name);
 		if options.ignore_missing && !host.fs().exists(host.resolve(&name)) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let mut ok = false;
 		let verdict: &[u8] = match sum_file(host, &name, entry.algorithm, entry.mode) {
@@ -619,7 +622,8 @@ fn verify(host: &mut Host, checkfile: &OsStr, options: &CheckOptions) -> Result<
 		if !(options.status || (options.quiet && ok)) {
 			let _ = host.stdout.write_all(&[&entry.name[..], &b": "[..], verdict].concat());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 
 	if well_formed == 0 {
 		warn(host, format_args!("{label}: no properly formatted SHA checksum lines found"));
@@ -697,24 +701,28 @@ fn parse_untagged(rest: &[u8], chosen: Algorithm) -> Option<(Algorithm, &[u8], M
 fn unescape(name: &[u8]) -> Vec<u8> {
 	let mut plain = Vec::with_capacity(name.len());
 	let mut bytes = name.iter();
-	while let Some(&byte) = bytes.next() {
+	omp_continuum::unfold(|| match bytes.next() {
+		Some(&byte) => {
 		if byte == b'\\' {
 			match bytes.as_slice().first() {
 				Some(b'\\') => {
 					bytes.next();
 					plain.push(b'\\');
-					continue;
+					return None;
 				},
 				Some(b'n') => {
 					bytes.next();
 					plain.push(b'\n');
-					continue;
+					return None;
 				},
 				_ => {},
 			}
 		}
 		plain.push(byte);
+		None
 	}
+		_ => Some(()),
+	});
 	plain
 }
 

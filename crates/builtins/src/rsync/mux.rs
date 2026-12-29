@@ -312,10 +312,13 @@ struct OutPipe {
 impl OutPipe {
 	/// Blocks until writing is allowed again.
 	fn wait_permission(&self) {
-		let mut o = lock(&self.state);
-		while !o.may_write() {
-			o = self.cond.wait(o).unwrap_or_else(PoisonError::into_inner);
-		}
+		let o = lock(&self.state);
+		let _ = std::iter::repeat(()).try_fold(o, |o, ()| {
+			if o.may_write() {
+				return std::ops::ControlFlow::Break(o);
+			}
+			std::ops::ControlFlow::Continue(self.cond.wait(o).unwrap_or_else(PoisonError::into_inner))
+		});
 	}
 }
 
@@ -348,7 +351,10 @@ fn write_out(
 	count: bool,
 ) -> io::Result<()> {
 	let mut attempt = 0;
-	while !bytes.is_empty() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(!bytes.is_empty()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		// What the connection did not take waits for the writer's next pass.
 		pipe.wait_permission();
 		let max = bw.as_ref().map_or(bytes.len(), |b| b.writemax.min(bytes.len()));
@@ -356,17 +362,17 @@ fn write_out(
 		let res = inner.write(&bytes[..max]);
 		lock(&pipe.state).writing = false;
 		let n = match res {
-			Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+			Ok(0) => return Some(std::ops::ControlFlow::Break(Err(io::ErrorKind::WriteZero.into()))),
 			Ok(n) => n.min(max),
-			Err(e) if is_retryable(&e) => continue,
+			Err(e) if is_retryable(&e) => return None,
 			Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
 				// Not writable: this pass is over without a write.
 				lock(&pipe.state).attempts += 1;
 				pipe.cond.notify_all();
 				thread::sleep(would_block_pause(&mut attempt));
-				continue;
+				return None;
 			}
-			Err(e) => return Err(e),
+			Err(e) => return Some(std::ops::ControlFlow::Break(Err(e))),
 		};
 		attempt = 0;
 		if count {
@@ -383,22 +389,26 @@ fn write_out(
 		if let Some(bw) = bw.as_mut() {
 			bw.after_write(n);
 		}
+		None
+	}) {
+		return value;
 	}
 	Ok(())
 }
 
 fn flush_out(inner: &mut dyn Write) -> io::Result<()> {
 	let mut attempt = 0;
-	loop {
+	return omp_continuum::unfold(|| {
 		match inner.flush() {
-			Ok(()) => return Ok(()),
+			Ok(()) => return Some(Ok(())),
 			Err(e) if is_retryable(&e) => {}
 			Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
 				thread::sleep(would_block_pause(&mut attempt));
 			}
-			Err(e) => return Err(e),
+			Err(e) => return Some(Err(e)),
 		}
-	}
+		None
+	});
 }
 
 /// The output thread: performs queued jobs in order until closed or failed.
@@ -408,20 +418,25 @@ fn out_loop(
 	mut bw: Option<BwLimit>,
 	counters: &IoCounters,
 ) {
-	loop {
+	omp_continuum::unfold(|| {
 		let job = {
-			let mut o = lock(&pipe.state);
-			loop {
+			let o = lock(&pipe.state);
+			// Breaks with `None` once the pipe is closed and empty.
+			let taken = std::iter::repeat(()).try_fold(o, |mut o, ()| {
 				if o.may_write()
 					&& let Some(job) = o.queue.pop_front()
 				{
 					o.busy = true;
-					break job;
+					return std::ops::ControlFlow::Break(Some(job));
 				}
 				if o.closed && o.queue.is_empty() {
-					return;
+					return std::ops::ControlFlow::Break(None);
 				}
-				o = pipe.cond.wait(o).unwrap_or_else(PoisonError::into_inner);
+				std::ops::ControlFlow::Continue(pipe.cond.wait(o).unwrap_or_else(PoisonError::into_inner))
+			});
+			match taken {
+				std::ops::ControlFlow::Break(Some(job)) => job,
+				_ => return Some(()),
 			}
 		};
 		let (res, done, spent) = match job {
@@ -449,10 +464,8 @@ fn out_loop(
 			o.queued = 0;
 		}
 		pipe.cond.notify_all();
-		if failed {
-			return;
-		}
-	}
+		failed.then_some(())
+	})
 }
 
 struct WState {
@@ -676,20 +689,25 @@ impl MuxWriter {
 	/// within `window` (upstream's poll reporting the connection writable).
 	fn output_moving(&self, window: Duration) -> bool {
 		let out = &self.shared.out;
-		let mut o = lock(&out.state);
+		let o = lock(&out.state);
 		if o.queue.is_empty() && !o.busy {
 			return false;
 		}
 		let before = o.moved;
 		let deadline = Instant::now() + window;
-		while o.moved == before {
+		let moved = std::iter::repeat(()).try_fold(o, |o, ()| {
+			if o.moved != before {
+				return std::ops::ControlFlow::Break(true);
+			}
 			let now = Instant::now();
 			if now >= deadline {
-				return false;
+				return std::ops::ControlFlow::Break(false);
 			}
-			o = out.cond.wait_timeout(o, deadline - now).unwrap_or_else(PoisonError::into_inner).0;
-		}
-		true
+			std::ops::ControlFlow::Continue(
+				out.cond.wait_timeout(o, deadline - now).unwrap_or_else(PoisonError::into_inner).0,
+			)
+		});
+		matches!(moved, std::ops::ControlFlow::Break(true))
 	}
 
 	/// Hands the buffered data to the output thread without waiting: the passes
@@ -765,16 +783,17 @@ impl MuxWriter {
 		let mut next_check: Option<Instant> = None;
 		// Since when the output thread has been inside one write call.
 		let mut stuck_since: Option<Instant> = None;
-		loop {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<()>> {
 			{
 				// Short slices: input that arrives while output waits is read about
 				// as soon as upstream's poll would report it.
 				let deadline = Instant::now() + Duration::from_millis(1);
-				let mut o = lock(&sh.out.state);
-				loop {
+				let o = lock(&sh.out.state);
+				// Breaks with `Some` to settle the call, `None` once the slice is over.
+				let slice = std::iter::repeat(()).try_fold(o, |mut o, ()| {
 					if o.failed.is_some() {
 						drop(o);
-						return self.state().check_failed(sh);
+						return std::ops::ControlFlow::Break(Some(self.state().check_failed(sh)));
 					}
 					let drained = o.queue.is_empty() && !o.busy;
 					if !o.writing {
@@ -792,7 +811,7 @@ impl MuxWriter {
 						}
 					};
 					if done {
-						return Ok(());
+						return std::ops::ControlFlow::Break(Some(Ok(())));
 					}
 					if grant.is_none() {
 						o.grants += 1;
@@ -808,14 +827,18 @@ impl MuxWriter {
 					}
 					let now = Instant::now();
 					if now >= deadline {
-						break;
+						return std::ops::ControlFlow::Break(None);
 					}
-					o = sh
-						.out
-						.cond
-						.wait_timeout(o, deadline - now)
-						.unwrap_or_else(PoisonError::into_inner)
-						.0;
+					std::ops::ControlFlow::Continue(
+						sh.out
+							.cond
+							.wait_timeout(o, deadline - now)
+							.unwrap_or_else(PoisonError::into_inner)
+							.0,
+					)
+				});
+				if let std::ops::ControlFlow::Break(Some(settled)) = slice {
+					return settled.map(std::ops::ControlFlow::Break);
 				}
 			}
 			if sh.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
@@ -831,7 +854,8 @@ impl MuxWriter {
 					next_check = Some(now + Duration::from_secs(timing.select));
 				}
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	/// Reads the linked reader's waiting input into its buffer and dispatches the
@@ -852,37 +876,38 @@ impl MuxWriter {
 			return Ok(());
 		}
 		st = rs.read_now(st);
-		loop {
+		let served = std::iter::repeat(()).try_fold(st, |mut st, ()| {
+			use std::ops::ControlFlow::{Break, Continue};
 			if let Some(err) = &st.fatal {
-				return Err(clone_io_error(err));
+				return Break(Err(clone_io_error(err)));
 			}
 			let buffered = st.raw.len();
 			if st.frame_left > 0 || !st.data.is_empty() || buffered < HDR {
-				return Ok(());
+				return Break(Ok(()));
 			}
 			let error_exit = i32::from(st.raw[3] as i8) - i32::from(MPLEX_BASE) == i32::from(MSG_ERROR_EXIT);
 			if buffered <= min_buffered && !error_exit {
-				return Ok(());
+				return Break(Ok(()));
 			}
 			let header = u32::from_le_bytes([st.raw[0], st.raw[1], st.raw[2], st.raw[3]]);
 			let len = (header & 0x00FF_FFFF) as usize;
 			let tag = i32::from(st.raw[3] as i8) - i32::from(MPLEX_BASE);
 			if tag == i32::from(MSG_DATA) {
-				return Ok(());
+				return Break(Ok(()));
 			}
 			if let Err(err) = st.validate(tag, len) {
 				st.fatal = Some(clone_io_error(&err));
-				return Err(err);
+				return Break(Err(err));
 			}
 			if st.raw.len() < HDR + len {
-				return Ok(());
+				return Break(Ok(()));
 			}
 			st.raw.drain(..HDR);
 			let payload: Vec<u8> = st.raw.drain(..len).collect();
 			st.consume(HDR + len);
 			rs.cond.notify_all();
 			let Some(mut on_msg) = st.on_msg.take() else {
-				continue;
+				return Continue(st);
 			};
 			st.serving = true;
 			drop(st);
@@ -895,9 +920,14 @@ impl MuxWriter {
 			rs.cond.notify_all();
 			if let Err(err) = res {
 				st.fatal = Some(clone_io_error(&err));
-				return Err(err);
+				return Break(Err(err));
 			}
-		}
+			Continue(st)
+		});
+		let Some(result) = served.break_value() else {
+			unreachable!("an endless iterator only stops on a break");
+		};
+		result
 	}
 
 	fn state(&self) -> MutexGuard<'_, WState> {
@@ -1075,10 +1105,14 @@ impl Write for MuxWriter {
 				// Upstream `write_bigbuf`: half-buffer pieces until the
 				// remainder is at most half a buffer plus 1 KiB.
 				let half = st.room() / 2;
-				while rest.len() > half + 1024 {
+				omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+					if !(rest.len() > half + 1024) {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
 					output_pass |= st.buffer(&rest[..half], sh)?;
 					rest = &rest[half..];
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 			}
 			output_pass |= st.buffer(rest, sh)?;
 			// Upstream's output ring holds the frame still being written plus the
@@ -1246,9 +1280,14 @@ impl RShared {
 			return st;
 		}
 		self.cond.notify_all();
-		while st.request.is_some() && !st.closed && !self.cancel.load(Ordering::Relaxed) {
-			st = self.wait_for(st, CANCEL_POLL);
-		}
+		let (std::ops::ControlFlow::Break(st) | std::ops::ControlFlow::Continue(st)) =
+			std::iter::repeat(()).try_fold(st, |st, ()| {
+				if st.request.is_some() && !st.closed && !self.cancel.load(Ordering::Relaxed) {
+					std::ops::ControlFlow::Continue(self.wait_for(st, CANCEL_POLL))
+				} else {
+					std::ops::ControlFlow::Break(st)
+				}
+			});
 		st
 	}
 }
@@ -1422,15 +1461,19 @@ impl RState {
 
 /// Decodes frames until data is available (or nothing more can be decoded),
 /// on the reading thread; releases the lock while `on_msg` runs.
-fn demux<'a>(sh: &'a RShared, mut guard: MutexGuard<'a, RState>) -> MutexGuard<'a, RState> {
-	while guard.can_demux() {
+fn demux<'a>(sh: &'a RShared, guard: MutexGuard<'a, RState>) -> MutexGuard<'a, RState> {
+	use std::ops::ControlFlow::{Break, Continue};
+	let (Break(guard) | Continue(guard)) = std::iter::repeat(()).try_fold(guard, |mut guard, ()| {
+		if !guard.can_demux() {
+			return Break(guard);
+		}
 		let st = &mut *guard;
 		if st.frame_left > 0 {
 			let n = st.frame_left.min(st.raw.len());
 			st.data.extend(st.raw.drain(..n));
 			st.frame_left -= n;
 			sh.cond.notify_all();
-			continue;
+			return Continue(guard);
 		}
 		let header = u32::from_le_bytes([st.raw[0], st.raw[1], st.raw[2], st.raw[3]]);
 		let len = (header & 0x00FF_FFFF) as usize;
@@ -1439,7 +1482,7 @@ fn demux<'a>(sh: &'a RShared, mut guard: MutexGuard<'a, RState>) -> MutexGuard<'
 		if let Err(err) = st.validate(tag, len) {
 			st.fatal = Some(err);
 			sh.cond.notify_all();
-			break;
+			return Break(guard);
 		}
 		st.raw.drain(..HDR);
 		st.consume(HDR);
@@ -1447,13 +1490,13 @@ fn demux<'a>(sh: &'a RShared, mut guard: MutexGuard<'a, RState>) -> MutexGuard<'
 		if tag == i32::from(MSG_DATA) {
 			st.frame_left = len;
 			st.frame_uncounted = if len > 0 { (HDR + len) as u64 } else { 0 };
-			continue;
+			return Continue(guard);
 		}
 		let payload: Vec<u8> = st.raw.drain(..len).collect();
 		st.consume(len);
 		st.msgs_seen += 1;
 		let Some(mut on_msg) = st.on_msg.take() else {
-			continue;
+			return Continue(guard);
 		};
 		drop(guard);
 		let res = on_msg(Msg { code: tag as u8, payload });
@@ -1465,7 +1508,8 @@ fn demux<'a>(sh: &'a RShared, mut guard: MutexGuard<'a, RState>) -> MutexGuard<'
 			guard.fatal = Some(err);
 		}
 		sh.cond.notify_all();
-	}
+		Continue(guard)
+	});
 	guard
 }
 
@@ -1475,17 +1519,22 @@ fn demux<'a>(sh: &'a RShared, mut guard: MutexGuard<'a, RState>) -> MutexGuard<'
 fn reader_loop(sh: &RShared, mut inner: Box<dyn Read + Send>) {
 	let mut buf = vec![0u8; IO_BUFFER_SIZE];
 	let mut attempt = 0;
-	loop {
+	return omp_continuum::unfold(|| {
 		let want = {
-			let mut st = sh.lock();
-			loop {
+			let st = sh.lock();
+			// Breaks with `None` once the connection is closed.
+			let requested = std::iter::repeat(()).try_fold(st, |st, ()| {
 				if st.closed {
-					return;
+					return std::ops::ControlFlow::Break(None);
 				}
 				if let Some(want) = st.request {
-					break want;
+					return std::ops::ControlFlow::Break(Some(want));
 				}
-				st = sh.wait(st);
+				std::ops::ControlFlow::Continue(sh.wait(st))
+			});
+			match requested {
+				std::ops::ControlFlow::Break(Some(want)) => want,
+				_ => return Some(()),
 			}
 		};
 		let want = want.clamp(1, buf.len());
@@ -1493,9 +1542,9 @@ fn reader_loop(sh: &RShared, mut inner: Box<dyn Read + Send>) {
 		if res.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock) {
 			// A non-blocking descriptor: wait and retry (upstream polls).
 			if !sh.pause(&mut attempt) {
-				return;
+				return Some(());
 			}
-			continue;
+			return None;
 		}
 		attempt = 0;
 		let mut st = sh.lock();
@@ -1504,7 +1553,7 @@ fn reader_loop(sh: &RShared, mut inner: Box<dyn Read + Send>) {
 				st.eof = true;
 				st.request = None;
 				sh.cond.notify_all();
-				return;
+				return Some(());
 			}
 			Ok(n) => {
 				let n = n.min(want);
@@ -1521,10 +1570,11 @@ fn reader_loop(sh: &RShared, mut inner: Box<dyn Read + Send>) {
 				st.read_err = Some(e);
 				st.request = None;
 				sh.cond.notify_all();
-				return;
+				return Some(());
 			}
 		}
-	}
+		None
+	});
 }
 
 /// Read half. Raw (synchronous, buffered) until `start_multiplex`; from then on
@@ -1795,10 +1845,15 @@ impl MuxReader {
 			return Ok(0);
 		}
 		{
-			let mut st = self.shared.lock();
-			while st.serving {
-				st = self.shared.wait_for(st, CANCEL_POLL);
-			}
+			let st = self.shared.lock();
+			let (std::ops::ControlFlow::Break(mut st) | std::ops::ControlFlow::Continue(mut st)) =
+				std::iter::repeat(()).try_fold(st, |st, ()| {
+					if st.serving {
+						std::ops::ControlFlow::Continue(self.shared.wait_for(st, CANCEL_POLL))
+					} else {
+						std::ops::ControlFlow::Break(st)
+					}
+				});
 			st.in_read = true;
 			st.last_reader = Some(thread::current().id());
 		}
@@ -1847,14 +1902,17 @@ impl MuxReader {
 		// Taken once this read must wait: our own output keeps going out while it
 		// waits for input (upstream's later perform_io passes write too).
 		let mut _grant: Option<OutputGrant> = None;
-		let mut st = sh.lock();
+		let st = sh.lock();
 		let mut refilled = false;
 		// Whether this call already ran an output pass that held nothing back.
 		let mut drained = false;
 		// `msgs_seen` as of the last output pass.
 		let mut passed_msgs = st.msgs_seen;
 		let mut next_check: Option<Instant> = None;
-		loop {
+		// Held between steps; each step owns it while it runs.
+		let mut held = Some(st);
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<usize>> {
+			let mut st = held.take().expect("every step that continues hands the lock back");
 			if st.mode == Mode::Mux {
 				st = demux(&sh, st);
 			}
@@ -1873,7 +1931,7 @@ impl MuxReader {
 					put(batch, &buf[..n])?;
 				}
 				sh.cond.notify_all();
-				return Ok(n);
+				return Ok(std::ops::ControlFlow::Break(n));
 			}
 			if let Some(err) = &st.fatal {
 				return Err(clone_io_error(err));
@@ -1899,7 +1957,8 @@ impl MuxReader {
 				if !ready {
 					st = sh.read_now(st);
 				}
-				continue;
+				held = Some(st);
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if st.inner_done() && !st.more_possible() && st.request.is_none() {
 				return Err(st.end_error(&sh.counters));
@@ -1919,7 +1978,8 @@ impl MuxReader {
 				self.run_refill(false)?;
 				st = sh.lock();
 				drained = true;
-				continue;
+				held = Some(st);
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			// Block for input: one read of whatever arrives first.
 			if _grant.is_none() && self.refill_hook.is_none() {
@@ -1937,7 +1997,8 @@ impl MuxReader {
 					idle = None;
 				}
 				st = sh.read_now(st);
-				continue;
+				held = Some(st);
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let fresh = st.request.is_none();
 			if st.request_read() {
@@ -1977,12 +2038,14 @@ impl MuxReader {
 					check_timeout(&sh.counters, Some(timing), role, self.timeout_writer(), 0, false)?;
 					st = sh.lock();
 					next_check = Some(Instant::now() + select);
-					continue;
+					held = Some(st);
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				wait = wait.min(due - now);
 			}
-			st = sh.wait_for(st, wait);
-		}
+			held = Some(sh.wait_for(st, wait));
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 }
 

@@ -57,15 +57,18 @@ pub(crate) fn wildmatch_at(pattern: &[u8], text: &[u8], place: Where) -> bool {
 	if first == Outcome::Match || place != Where::AnySlash || first == Outcome::Exhausted {
 		return first == Outcome::Match;
 	}
-	for (i, &b) in text.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = text.iter().enumerate().try_for_each(|(i, &b)| {
 		if b != b'/' {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		match attempt(pattern, &text[i + 1..]) {
-			Outcome::Match => return true,
-			Outcome::Exhausted => return false,
+			Outcome::Match => return std::ops::ControlFlow::Break(true),
+			Outcome::Exhausted => return std::ops::ControlFlow::Break(false),
 			Outcome::Mismatch | Outcome::SlashWall => {}
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -86,13 +89,16 @@ fn trailing_components(text: &[u8], n: usize) -> Option<&[u8]> {
 		return None;
 	}
 	let mut needed = n;
-	for (i, &b) in text.iter().enumerate().rev() {
+	if let std::ops::ControlFlow::Break(value) = text.iter().enumerate().rev().try_for_each(|(i, &b)| {
 		if b == b'/' {
 			needed -= 1;
 			if needed == 0 {
-				return Some(&text[i + 1..]);
+				return std::ops::ControlFlow::Break(Some(&text[i + 1..]));
 			}
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	(needed == 1).then_some(text)
 }
@@ -101,27 +107,30 @@ fn trailing_components(text: &[u8], n: usize) -> Option<&[u8]> {
 fn attempt(pattern: &[u8], text: &[u8]) -> Outcome {
 	let mut pi = 0;
 	let mut ti = 0;
-	while pi < pattern.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(pi < pattern.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let pc = pattern[pi];
 		if ti >= text.len() && pc != b'*' {
-			return Outcome::Exhausted;
+			return Some(std::ops::ControlFlow::Break(Outcome::Exhausted));
 		}
 		match pc {
 			b'?' => {
 				if text[ti] == b'/' {
-					return Outcome::Mismatch;
+					return Some(std::ops::ControlFlow::Break(Outcome::Mismatch));
 				}
 				pi += 1;
 				ti += 1;
 			}
-			b'*' => return star(&pattern[pi..], &text[ti..]),
+			b'*' => return Some(std::ops::ControlFlow::Break(star(&pattern[pi..], &text[ti..]))),
 			b'[' => match class(&pattern[pi + 1..], text[ti]) {
 				ClassResult::Matched(consumed) => {
 					pi += 1 + consumed;
 					ti += 1;
 				}
-				ClassResult::NoMatch => return Outcome::Mismatch,
-				ClassResult::Malformed => return Outcome::Exhausted,
+				ClassResult::NoMatch => return Some(std::ops::ControlFlow::Break(Outcome::Mismatch)),
+				ClassResult::Malformed => return Some(std::ops::ControlFlow::Break(Outcome::Exhausted)),
 			},
 			b'\\' => {
 				// A trailing backslash compares against "no byte" and so never matches.
@@ -130,17 +139,20 @@ fn attempt(pattern: &[u8], text: &[u8]) -> Outcome {
 						pi += 2;
 						ti += 1;
 					}
-					_ => return Outcome::Mismatch,
+					_ => return Some(std::ops::ControlFlow::Break(Outcome::Mismatch)),
 				}
 			}
 			lit => {
 				if lit != text[ti] {
-					return Outcome::Mismatch;
+					return Some(std::ops::ControlFlow::Break(Outcome::Mismatch));
 				}
 				pi += 1;
 				ti += 1;
 			}
 		}
+		None
+	}) {
+		return value;
 	}
 	if ti == text.len() { Outcome::Match } else { Outcome::Mismatch }
 }
@@ -157,16 +169,19 @@ fn star(pattern: &[u8], text: &[u8]) -> Outcome {
 			Outcome::Mismatch
 		};
 	}
-	for k in 0..text.len() {
+	if let std::ops::ControlFlow::Break(value) = (0..text.len()).try_for_each(|k| {
 		match attempt(rest, &text[k..]) {
 			Outcome::Mismatch => {
 				if !crosses_slash && text[k] == b'/' {
-					return Outcome::SlashWall;
+					return std::ops::ControlFlow::Break(Outcome::SlashWall);
 				}
 			}
 			Outcome::SlashWall if crosses_slash => {}
-			other => return other,
+			other => return std::ops::ControlFlow::Break(other),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	// `rest` needs at least one more byte, and the text is used up.
 	Outcome::Exhausted
@@ -193,17 +208,17 @@ fn class(body: &[u8], byte: u8) -> ClassResult {
 	let mut prev: u8 = 0;
 	// The first member is consumed before the closing-bracket test, so a leading `]` is
 	// literal.
-	loop {
+	match omp_continuum::unfold(|| {
 		let c = at(i);
 		if c == 0 {
-			return ClassResult::Malformed;
+			return Some(std::ops::ControlFlow::Break(ClassResult::Malformed));
 		}
 		let mut member = c;
 		if c == b'\\' {
 			i += 1;
 			member = at(i);
 			if member == 0 {
-				return ClassResult::Malformed;
+				return Some(std::ops::ControlFlow::Break(ClassResult::Malformed));
 			}
 			if byte == member {
 				matched = true;
@@ -215,7 +230,7 @@ fn class(body: &[u8], byte: u8) -> ClassResult {
 				i += 1;
 				hi = at(i);
 				if hi == 0 {
-					return ClassResult::Malformed;
+					return Some(std::ops::ControlFlow::Break(ClassResult::Malformed));
 				}
 			}
 			if byte >= prev && byte <= hi {
@@ -226,7 +241,7 @@ fn class(body: &[u8], byte: u8) -> ClassResult {
 			let name_start = i + 2;
 			let Some(close) = body[name_start.min(body.len())..].iter().position(|&b| b == b']')
 			else {
-				return ClassResult::Malformed;
+				return Some(std::ops::ControlFlow::Break(ClassResult::Malformed));
 			};
 			let close = name_start + close;
 			if close < name_start + 1 || body[close - 1] != b':' {
@@ -238,7 +253,7 @@ fn class(body: &[u8], byte: u8) -> ClassResult {
 				match posix_class(&body[name_start..close - 1], byte) {
 					Some(true) => matched = true,
 					Some(false) => {}
-					None => return ClassResult::Malformed,
+					None => return Some(std::ops::ControlFlow::Break(ClassResult::Malformed)),
 				}
 				i = close;
 				member = 0;
@@ -249,9 +264,13 @@ fn class(body: &[u8], byte: u8) -> ClassResult {
 		prev = member;
 		i += 1;
 		if at(i) == b']' {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
-	}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	if matched == negated || byte == b'/' {
 		ClassResult::NoMatch
 	} else {

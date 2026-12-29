@@ -78,18 +78,21 @@ struct Cli {
 fn parse_cli(args: &[Vec<u8>]) -> Result<Cli, String> {
 	let mut cli = Cli::default();
 	let mut i = 0;
-	while i < args.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(i < args.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let arg = &args[i];
 		if arg == b"--" {
 			i += 1;
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		if arg.len() < 2 || arg[0] != b'-' {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let flag = arg[1];
 		if !matches!(flag, b'F' | b'v' | b'f') || arg.starts_with(b"--") {
-			return Err(format!("unknown option {}", String::from_utf8_lossy(arg)));
+			return Some(std::ops::ControlFlow::Break(Err(format!("unknown option {}", String::from_utf8_lossy(arg)))));
 		}
 		let value = if arg.len() > 2 {
 			arg[2..].to_vec()
@@ -97,7 +100,7 @@ fn parse_cli(args: &[Vec<u8>]) -> Result<Cli, String> {
 			i += 1;
 			match args.get(i) {
 				Some(value) => value.clone(),
-				None => return Err(format!("option requires an argument -- {}", char::from(flag))),
+				None => return Some(std::ops::ControlFlow::Break(Err(format!("option requires an argument -- {}", char::from(flag))))),
 			}
 		};
 		match flag {
@@ -105,15 +108,18 @@ fn parse_cli(args: &[Vec<u8>]) -> Result<Cli, String> {
 			b'v' => match interp::split_assignment(&value) {
 				Some(assign) => cli.assigns.push(assign),
 				None => {
-					return Err(format!(
+					return Some(std::ops::ControlFlow::Break(Err(format!(
 						"invalid -v argument {:?}: expected var=value",
 						String::from_utf8_lossy(&value)
-					));
+					))));
 				},
 			},
 			_ => cli.progfiles.push(value),
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	if cli.progfiles.is_empty() {
 		let Some(program) = args.get(i) else {
@@ -151,7 +157,7 @@ fn load_program(cli: &Cli, host: &mut Host) -> Result<Source, String> {
 		return Ok(Source { text: program.clone(), files: Vec::new() });
 	}
 	let mut source = Source { text: Vec::new(), files: Vec::new() };
-	for file in &cli.progfiles {
+	IntoIterator::into_iter(&cli.progfiles).try_for_each(|file| -> Result<(), String> {
 		let name = String::from_utf8_lossy(file).into_owned();
 		let mut text = Vec::new();
 		let read = if file == b"-" {
@@ -165,7 +171,8 @@ fn load_program(cli: &Cli, host: &mut Host) -> Result<Source, String> {
 		source.files.push((if file == b"-" { "<stdin>".to_owned() } else { name }, start));
 		source.text.extend_from_slice(&text);
 		source.text.push(b'\n');
-	}
+		Ok(())
+	})?;
 	Ok(source)
 }
 

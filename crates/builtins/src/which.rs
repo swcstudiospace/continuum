@@ -41,15 +41,15 @@ impl Utility for WhichCli {
 		}
 		let search_path = host.var("PATH").unwrap_or_default().to_owned();
 		let mut missing = false;
-		for name in &self.names {
+		IntoIterator::into_iter(&self.names).for_each(|name| {
 			let found = locate(host, &search_path, name, self.all);
 			missing |= found.is_empty();
 			if !self.silent {
-				for path in found {
+				IntoIterator::into_iter(found).for_each(|path| {
 					let _ = writeln!(host.stdout, "{}", path.display());
-				}
+				});
 			}
-		}
+		});
 		i32::from(missing)
 	}
 }
@@ -63,7 +63,7 @@ fn locate(host: &Host, search_path: &str, name: &str, all: bool) -> Vec<PathBuf>
 		return runnable(host.fs(), &host.resolve(name)).into_iter().collect();
 	}
 	let mut found = Vec::new();
-	for entry in std::env::split_paths(search_path) {
+	let _ = IntoIterator::into_iter(std::env::split_paths(search_path)).try_for_each(|entry| {
 		// Quoted entries are common in Windows `PATH`s.
 		let entry = if cfg!(windows) {
 			PathBuf::from(entry.to_string_lossy().trim_matches('"'))
@@ -72,13 +72,14 @@ fn locate(host: &Host, search_path: &str, name: &str, all: bool) -> Vec<PathBuf>
 		};
 		let candidate = omp_vfs::join_path(&host.resolve(entry), Path::new(name));
 		let Some(path) = runnable(host.fs(), &candidate) else {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		};
 		found.push(path);
 		if !all {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	found
 }
 

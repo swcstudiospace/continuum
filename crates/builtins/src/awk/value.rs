@@ -100,16 +100,24 @@ fn number_len(s: &[u8]) -> usize {
 		i += 1;
 	}
 	let mut digits = false;
-	while i < s.len() && s[i].is_ascii_digit() {
+	omp_continuum::unfold(|| {
+		if !(i < s.len() && s[i].is_ascii_digit()) {
+			return Some(());
+		}
 		i += 1;
 		digits = true;
-	}
+		None
+	});
 	if i < s.len() && s[i] == b'.' {
 		i += 1;
-		while i < s.len() && s[i].is_ascii_digit() {
+		omp_continuum::unfold(|| {
+			if !(i < s.len() && s[i].is_ascii_digit()) {
+				return Some(());
+			}
 			i += 1;
 			digits = true;
-		}
+			None
+		});
 	}
 	if !digits {
 		return 0;
@@ -120,9 +128,13 @@ fn number_len(s: &[u8]) -> usize {
 			j += 1;
 		}
 		let start = j;
-		while j < s.len() && s[j].is_ascii_digit() {
+		omp_continuum::unfold(|| {
+			if !(j < s.len() && s[j].is_ascii_digit()) {
+				return Some(());
+			}
 			j += 1;
-		}
+			None
+		});
 		if j > start {
 			i = j;
 		}

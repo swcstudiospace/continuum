@@ -19,8 +19,10 @@ use std::{
 		Arc, Mutex, PoisonError,
 		atomic::{AtomicBool, Ordering},
 	},
+	ops::ControlFlow,
 };
 
+use omp_continuum::drive;
 use clap::{ArgAction, CommandFactory, Parser, ValueEnum};
 use grep_cli::DecompressionMatcher;
 use grep_matcher::{Captures, LineTerminator, Matcher};
@@ -681,13 +683,16 @@ impl<M: Matcher, W: Write> RgSink<'_, M, W> {
 	) -> io::Result<()> {
 		let mut at = 0usize;
 		let mut printed = false;
-		while at <= text.len() {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			if !(at <= text.len()) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let Some(found) = self
 				.matcher
 				.find_at(text, at)
 				.map_err(|error| io::Error::other(error.to_string()))?
 			else {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			};
 			let next = if found.end() > at {
 				found.end()
@@ -701,7 +706,8 @@ impl<M: Matcher, W: Write> RgSink<'_, M, W> {
 			self.write_replaced_line(line, text)?;
 			printed = true;
 			at = next;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		if !printed {
 			self.write_prefix(line_number, Some(1), line_offset, b':')?;
 			self.write_replaced_line(line, text)?;
@@ -861,20 +867,24 @@ fn first_column<M: Matcher>(matcher: &M, line: &[u8]) -> io::Result<Option<usize
 fn count_matches<M: Matcher>(matcher: &M, line: &[u8]) -> io::Result<u64> {
 	let mut at = 0usize;
 	let mut count = 0u64;
-	while at <= line.len() {
+	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		if !(at <= line.len()) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		let Some(matched) = matcher
 			.find_at(line, at)
 			.map_err(|error| io::Error::other(error.to_string()))?
 		else {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		};
 		if matched.is_empty() {
 			at += 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		count += 1;
 		at = matched.end();
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(count)
 }
 
@@ -1013,10 +1023,22 @@ async fn pattern_file_lines(host: &mut Host, path: &OsStr) -> Result<Vec<String>
 }
 
 async fn resolve_patterns(host: &mut Host, cli: &Rg) -> Result<(Vec<String>, Vec<OsString>), String> {
-	let mut patterns = cli.patterns.clone();
-	for pattern_file in &cli.pattern_files {
-		patterns.extend(pattern_file_lines(host, pattern_file.as_os_str()).await?);
-	}
+	let mut patterns = drive(
+		(cli.pattern_files.iter(), &mut *host, cli.patterns.clone()),
+		|(mut files, host, mut patterns)| async move {
+			let Some(pattern_file) = files.next() else {
+				return ControlFlow::Break(Ok(patterns));
+			};
+			match pattern_file_lines(host, pattern_file.as_os_str()).await {
+				Ok(lines) => {
+					patterns.extend(lines);
+					ControlFlow::Continue((files, host, patterns))
+				},
+				Err(error) => ControlFlow::Break(Err(error)),
+			}
+		},
+	)
+	.await?;
 	let mut paths = Vec::new();
 	if cli.files || cli.type_list || !cli.patterns.is_empty() || !cli.pattern_files.is_empty() {
 		paths = cli.args.clone();
@@ -1092,36 +1114,39 @@ fn parse_size(input: &str) -> Result<u64, String> {
 fn type_builder(cli: &Rg) -> Result<TypesBuilder, String> {
 	let mut builder = TypesBuilder::new();
 	builder.add_defaults();
-	for name in &cli.type_clears {
+	IntoIterator::into_iter(&cli.type_clears).for_each(|name| {
 		builder.clear(name);
-	}
-	for def in &cli.type_adds {
+	});
+	IntoIterator::into_iter(&cli.type_adds).try_for_each(|def| -> Result<(), String> {
 		builder
 			.add_def(def)
 			.map_err(|err| format!("rg: --type-add {def:?}: {err}"))?;
-	}
-	for name in &cli.types {
+		Ok(())
+	})?;
+	IntoIterator::into_iter(&cli.types).for_each(|name| {
 		builder.select(name);
-	}
-	for name in &cli.type_nots {
+	});
+	IntoIterator::into_iter(&cli.type_nots).for_each(|name| {
 		builder.negate(name);
-	}
+	});
 	Ok(builder)
 }
 
 fn print_type_list<W: Write>(cli: &Rg, out: &mut W) -> Result<(), String> {
 	let builder = type_builder(cli)?;
-	for def in builder.definitions() {
+	IntoIterator::into_iter(builder.definitions()).try_for_each(|def| -> Result<(), String> {
 		write!(out, "{}: ", def.name()).map_err(|err| err.to_string())?;
-		for (idx, glob) in def.globs().iter().enumerate() {
+		def.globs().iter().enumerate().try_for_each(|(idx, glob)| -> Result<(), String> {
 			if idx > 0 {
 				out.write_all(b", ").map_err(|err| err.to_string())?;
 			}
 			out.write_all(glob.as_bytes())
 				.map_err(|err| err.to_string())?;
-		}
+			Ok(())
+		})?;
 		out.write_all(b"\n").map_err(|err| err.to_string())?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -1206,31 +1231,47 @@ async fn build_path_filters(host: &mut Host, cli: &Rg) -> Result<Arc<PathFilters
 				.case_insensitive(true)
 				.map_err(|error| format!("rg: --glob-case-insensitive: {error}"))?;
 		}
-		for glob in &cli.globs {
+		IntoIterator::into_iter(&cli.globs).try_for_each(|glob| -> Result<(), String> {
 			overrides
 				.add(glob)
 				.map_err(|error| format!("rg: --glob {glob:?}: {error}"))?;
-		}
+			Ok(())
+		})?;
 		if !cli.iglobs.is_empty() && !cli.glob_case_insensitive {
 			overrides
 				.case_insensitive(true)
 				.map_err(|error| format!("rg: --iglob: {error}"))?;
 		}
-		for glob in &cli.iglobs {
+		IntoIterator::into_iter(&cli.iglobs).try_for_each(|glob| -> Result<(), String> {
 			overrides
 				.add(glob)
 				.map_err(|error| format!("rg: --iglob {glob:?}: {error}"))?;
-		}
+			Ok(())
+		})?;
 		Some(overrides.build().map_err(|error| format!("rg: {error}"))?)
 	};
 	let fs = host.vfs();
-	let mut explicit = Vec::with_capacity(cli.ignore_files.len());
-	for path in &cli.ignore_files {
-		let rules = Rules::read(&fs, &host.resolve(path))
-			.await
-			.map_err(|error| format!("rg: {}: {error}", path.display()))?;
-		explicit.push(rules);
-	}
+	let explicit = {
+		let fs = &fs;
+		drive(
+			(cli.ignore_files.iter(), &mut *host, Vec::with_capacity(cli.ignore_files.len())),
+			move |(mut paths, host, mut explicit)| async move {
+				let Some(path) = paths.next() else {
+					return ControlFlow::Break(Ok(explicit));
+				};
+				match Rules::read(fs, &host.resolve(path)).await {
+					Ok(rules) => {
+						explicit.push(rules);
+						ControlFlow::Continue((paths, host, explicit))
+					},
+					Err(error) => {
+						ControlFlow::Break(Err(format!("rg: {}: {error}", path.display())))
+					},
+				}
+			},
+		)
+		.await?
+	};
 	let types = if cli.types.is_empty() && cli.type_nots.is_empty() {
 		None
 	} else {
@@ -1303,12 +1344,12 @@ async fn collect_files(
 	.await;
 	match collected {
 		Ok(files) => {
-			for error in files.errors() {
+			IntoIterator::into_iter(files.errors()).for_each(|error| {
 				*had_error = true;
 				if !no_messages {
 					let _ = writeln!(host.stderr, "rg: {}: {}", error.path.display(), error.error);
 				}
-			}
+			});
 			let mut paths: Vec<PathBuf> =
 				(0..files.len()).map(|index| layer.join(root, files.get(index).path)).collect();
 			if cli.sortr.as_deref() == Some("path") {
@@ -1390,19 +1431,23 @@ impl<T> Drop for Aborting<T> {
 /// Copies `source` into a decompressor's stdin, then closes it.
 async fn feed_decompressor(mut source: stdio::Source, mut stdin: tokio::process::ChildStdin) -> io::Result<()> {
 	let mut buf = vec![0; READ_CHUNK];
-	loop {
-		let read = source.read(&mut buf).await?;
+	drive((&mut source, &mut stdin, &mut buf), |(source, stdin, buf)| async move {
+		let read = match source.read(buf).await {
+			Ok(read) => read,
+			Err(error) => return ControlFlow::Break(Err(error)),
+		};
 		if read == 0 {
-			return Ok(());
+			return ControlFlow::Break(Ok(()));
 		}
 		match stdin.write_all(&buf[..read]).await {
-			Ok(()) => {},
+			Ok(()) => ControlFlow::Continue((source, stdin, buf)),
 			// The decompressor stopped reading (search ended early or it failed);
 			// its own exit status/stderr is reported when it is closed.
-			Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
-			Err(error) => return Err(error),
+			Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ControlFlow::Break(Ok(())),
+			Err(error) => ControlFlow::Break(Err(error)),
 		}
-	}
+	})
+	.await
 }
 
 /// The error for a decompressor that exited unsuccessfully, worded as
@@ -1545,22 +1590,34 @@ async fn push_all<M: Matcher, S: Sink<Error = io::Error>>(
 ) -> io::Result<()> {
 	let Scratch { searcher, buf } = scratch;
 	let terminator = bound_terminator(searcher, matcher);
-	let mut run = 0;
 	let mut search = searcher.search_push(matcher, sink);
-	loop {
-		if let Some(halt) = halt {
-			check_halt(halt)?;
-		}
-		let read = input.read(buf).await?;
-		if read == 0 {
-			break;
-		}
-		check_run(terminator, &mut run, &buf[..read])?;
-		if !search.push(&buf[..read])? {
-			input.abandon().await;
-			break;
-		}
-	}
+	drive(
+		(&mut *input, &mut search, &mut *buf, 0),
+		move |(input, search, buf, mut run)| async move {
+			let step: io::Result<ControlFlow<()>> = async {
+				if let Some(halt) = halt {
+					check_halt(halt)?;
+				}
+				let read = input.read(buf).await?;
+				if read == 0 {
+					return Ok(ControlFlow::Break(()));
+				}
+				check_run(terminator, &mut run, &buf[..read])?;
+				if !search.push(&buf[..read])? {
+					input.abandon().await;
+					return Ok(ControlFlow::Break(()));
+				}
+				Ok(ControlFlow::Continue(()))
+			}
+			.await;
+			match step {
+				Ok(ControlFlow::Continue(())) => ControlFlow::Continue((input, search, buf, run)),
+				Ok(ControlFlow::Break(())) => ControlFlow::Break(Ok(())),
+				Err(error) => ControlFlow::Break(Err(error)),
+			}
+		},
+	)
+	.await?;
 	search.finish()
 }
 
@@ -1851,7 +1908,6 @@ async fn search_dir<M: Matcher<Captures: Send> + Clone + Send + Sync + 'static, 
 	let halt = HaltOnDrop::new();
 	let shared = dir_search(host, cli, matcher, searcher, operand, root, show_names, opts, &halt, false);
 	let mut any_match = false;
-	let mut failed = None;
 	let mut pace = host.output_pace();
 	let mut results = exec::adaptive(paths.into_iter(), workers, exec::INLINE_BUDGET, || shared.worker(), {
 		let shared = Arc::clone(&shared);
@@ -1863,39 +1919,42 @@ async fn search_dir<M: Matcher<Captures: Send> + Clone + Send + Sync + 'static, 
 			}
 		}
 	});
-	while let Some(found) = results.next().await {
-		*stats += &found.stats;
-		if let Err(error) = out.write_all(&found.out) {
-			failed = Some(error);
-			break;
-		}
-		let _ = host.stderr.write_all(&found.err);
-		let delivered = if line_buffered || !results.next_ready() {
-			deliver(host, out).await
-		} else {
-			match out.flush() {
-				Ok(()) => host.pace_output(&mut pace).await,
-				Err(error) => Err(error),
+	let failed = drive(
+		(&mut results, &mut *host, &mut *out, &mut *stats, &mut pace, &mut any_match, &mut had_error),
+		move |(results, host, out, stats, pace, any_match, had_error)| async move {
+			let Some(found) = results.next().await else {
+				return ControlFlow::Break(None);
+			};
+			*stats += &found.stats;
+			if let Err(error) = out.write_all(&found.out) {
+				return ControlFlow::Break(Some(error));
 			}
-		};
-		if let Err(error) = delivered {
-			failed = Some(error);
-			break;
-		}
-		match found.outcome {
-			Ok(outcome) => {
-				any_match |= outcome.any_match;
-				had_error |= outcome.had_error;
-			},
-			Err(error) => {
-				failed = Some(error);
-				break;
-			},
-		}
-		if opts.quiet && any_match {
-			break;
-		}
-	}
+			let _ = host.stderr.write_all(&found.err);
+			let delivered = if line_buffered || !results.next_ready() {
+				deliver(host, out).await
+			} else {
+				match out.flush() {
+					Ok(()) => host.pace_output(pace).await,
+					Err(error) => Err(error),
+				}
+			};
+			if let Err(error) = delivered {
+				return ControlFlow::Break(Some(error));
+			}
+			match found.outcome {
+				Ok(outcome) => {
+					*any_match |= outcome.any_match;
+					*had_error |= outcome.had_error;
+				},
+				Err(error) => return ControlFlow::Break(Some(error)),
+			}
+			if opts.quiet && *any_match {
+				return ControlFlow::Break(None);
+			}
+			ControlFlow::Continue((results, host, out, stats, pace, any_match, had_error))
+		},
+	)
+	.await;
 	drop(results);
 	if let Some(error) = failed {
 		return Err(error);
@@ -1962,57 +2021,89 @@ async fn list_files<W: Write>(
 	let stdout = host.stdout_file();
 	let mut any = false;
 	let mut had_error = false;
-	let mut processed_operand = false;
-	for operand in &operands.paths {
-		if processed_operand && host.is_cancelled() {
-			had_error = true;
-			break;
-		}
-		processed_operand = true;
-		let resolved = host.resolve(operand);
-		match fs.metadata(&resolved).await {
-			Ok(meta) if meta.is_dir() => {
-				let filters = match &filters {
-					Ok(filters) => filters,
-					Err(error) => {
-						let _ = writeln!(host.stderr, "{error}");
-						had_error = true;
-						continue;
-					},
+	{
+		let filters = &filters;
+		let fs = &fs;
+		let stdout = &stdout;
+		drive(
+			(operands.paths.iter(), &mut *host, &mut *out, &mut any, &mut had_error, false),
+			move |(mut remaining, host, out, any, had_error, processed_operand)| async move {
+				let Some(operand) = remaining.next() else {
+					return ControlFlow::Break(());
 				};
-				let Some(files) =
-					collect_files(host, cli, filters, &resolved, no_messages, &mut had_error).await
-				else {
+				if processed_operand && host.is_cancelled() {
+					*had_error = true;
+					return ControlFlow::Break(());
+				}
+				// `Continue` asks for the next operand, `Break` ends the listing.
+				let step: ControlFlow<()> = async {
+					let resolved = host.resolve(operand);
+					match fs.metadata(&resolved).await {
+						Ok(meta) if meta.is_dir() => {
+							let filters = match filters {
+								Ok(filters) => filters,
+								Err(error) => {
+									let _ = writeln!(host.stderr, "{error}");
+									*had_error = true;
+									return ControlFlow::Continue(());
+								},
+							};
+							let Some(files) =
+								collect_files(host, cli, filters, &resolved, no_messages, had_error).await
+							else {
+								if host.is_cancelled() {
+									return ControlFlow::Break(());
+								}
+								return ControlFlow::Continue(());
+							};
+							let resolved = &resolved;
+							drive(
+								(files.paths.iter(), &mut *out, &mut *any),
+								move |(mut paths, out, any)| async move {
+									let Some(path) = paths.next() else {
+										return ControlFlow::Break(());
+									};
+									if !path_is_stdout(stdout.as_ref(), fs, path).await {
+										let display = display_path(operands.spelling(operand), resolved, path);
+										let _ = record.write_path_record(
+											out,
+											Some(display.as_os_str().as_encoded_bytes()),
+										);
+										*any = true;
+									}
+									ControlFlow::Continue((paths, out, any))
+								},
+							)
+							.await;
+						},
+						Ok(meta) if meta.is_file() => {
+							if !path_is_stdout(stdout.as_ref(), fs, &resolved).await {
+								let _ = record.write_path_record(out, Some(operand.as_encoded_bytes()));
+								*any = true;
+							}
+						},
+						Ok(_) => {},
+						Err(err) => {
+							let _ = writeln!(host.stderr, "rg: {}: {err}", operand.display());
+							*had_error = true;
+						},
+					}
 					if host.is_cancelled() {
-						break;
+						*had_error = true;
+						return ControlFlow::Break(());
 					}
-					continue;
-				};
-				for path in &files.paths {
-					if path_is_stdout(stdout.as_ref(), &fs, path).await {
-						continue;
-					}
-					let display = display_path(operands.spelling(operand), &resolved, path);
-					let _ = record.write_path_record(out, Some(display.as_os_str().as_encoded_bytes()));
-					any = true;
+					ControlFlow::Continue(())
+				}
+				.await;
+				match step {
+					ControlFlow::Continue(()) => {
+						ControlFlow::Continue((remaining, host, out, any, had_error, true))
+					},
+					ControlFlow::Break(()) => ControlFlow::Break(()),
 				}
 			},
-			Ok(meta) if meta.is_file() => {
-				if !path_is_stdout(stdout.as_ref(), &fs, &resolved).await {
-					let _ = record.write_path_record(out, Some(operand.as_encoded_bytes()));
-					any = true;
-				}
-			},
-			Ok(_) => {},
-			Err(err) => {
-				let _ = writeln!(host.stderr, "rg: {}: {err}", operand.display());
-				had_error = true;
-			},
-		}
-		if host.is_cancelled() {
-			had_error = true;
-			break;
-		}
+		)
+		.await;
 	}
 	SearchOutcome { any_match: any, had_error }
 }
@@ -2104,164 +2195,214 @@ async fn execute_search<M: Matcher<Captures: Send> + Clone + Send + Sync + 'stat
 		},
 	};
 	let fs = host.vfs();
-	let mut recursive = false;
-	for path in &operands.paths {
-		if path.as_os_str() != OsStr::new("-")
-			&& fs.metadata(&host.resolve(path)).await.is_ok_and(|meta| meta.is_dir())
-		{
-			recursive = true;
-			break;
-		}
-	}
+	let recursive = {
+		let fs = &fs;
+		drive((operands.paths.iter(), &mut *host), move |(mut paths, host)| async move {
+			let Some(path) = paths.next() else {
+				return ControlFlow::Break(false);
+			};
+			if path.as_os_str() != OsStr::new("-")
+				&& fs.metadata(&host.resolve(path)).await.is_ok_and(|meta| meta.is_dir())
+			{
+				return ControlFlow::Break(true);
+			}
+			ControlFlow::Continue((paths, host))
+		})
+		.await
+	};
 	let show_names = show_names_for(&operands.paths, recursive, cli, opts);
-	let mut filters = None;
+	let mut filters: Option<Result<Arc<PathFilters>, String>> = None;
 	let mut stats = Stats::new();
 	let mut any_match = false;
 	let mut had_error = false;
-	let mut processed_operand = false;
-	for operand in &operands.paths {
-		if opts.quiet && any_match {
-			break;
-		}
-		if processed_operand && host.is_cancelled() {
-			had_error = true;
-			break;
-		}
-		processed_operand = true;
-		if operand.as_os_str() == OsStr::new("-") {
-			let display = show_names.then_some(b"<stdin>".as_slice());
-			let searched =
-				search_stdin(host, matcher, &explicit_builder, display, opts, &mut stats, out).await;
-			let searched = match deliver(host, out).await {
-				Ok(()) => searched,
-				Err(error) => searched.and(Err(error)),
-			};
-			match searched {
-				Ok(matched) => any_match |= matched,
-				Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
-					return crate::host::SIGPIPE_EXIT_CODE;
-				},
-				Err(error) => {
-					had_error = true;
-					if !opts.no_messages {
-						let _ = writeln!(host.stderr, "rg: <stdin>: {}", describe_search_error(&error));
+	let early_exit = {
+		let fs = &fs;
+		let auto_searcher = &auto_searcher;
+		let explicit_builder = &explicit_builder;
+		drive(
+			(
+				operands.paths.iter(),
+				&mut *host,
+				&mut *out,
+				&mut filters,
+				&mut stats,
+				&mut any_match,
+				&mut had_error,
+				false,
+			),
+			move |(mut remaining, host, out, filters, stats, any_match, had_error, processed_operand)| async move {
+				let Some(operand) = remaining.next() else {
+					return ControlFlow::Break(None);
+				};
+				if opts.quiet && *any_match {
+					return ControlFlow::Break(None);
+				}
+				if processed_operand && host.is_cancelled() {
+					*had_error = true;
+					return ControlFlow::Break(None);
+				}
+				// `Break(Some(code))` returns `code`; `Break(None)` ends the operands.
+				let step: ControlFlow<Option<i32>> = async {
+					if operand.as_os_str() == OsStr::new("-") {
+						let display = show_names.then_some(b"<stdin>".as_slice());
+						let searched =
+							search_stdin(host, matcher, explicit_builder, display, opts, stats, out).await;
+						let searched = match deliver(host, out).await {
+							Ok(()) => searched,
+							Err(error) => searched.and(Err(error)),
+						};
+						match searched {
+							Ok(matched) => *any_match |= matched,
+							Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+								return ControlFlow::Break(Some(crate::host::SIGPIPE_EXIT_CODE));
+							},
+							Err(error) => {
+								*had_error = true;
+								if !opts.no_messages {
+									let _ = writeln!(
+										host.stderr,
+										"rg: <stdin>: {}",
+										describe_search_error(&error)
+									);
+								}
+							},
+						}
+						if host.is_cancelled() {
+							*had_error = true;
+							return ControlFlow::Break(None);
+						}
+						return ControlFlow::Continue(());
 					}
-				},
-			}
-			if host.is_cancelled() {
-				had_error = true;
-				break;
-			}
-			continue;
-		}
-		let resolved = host.resolve(operand);
-		match fs.metadata(&resolved).await {
-			Ok(meta) if meta.is_dir() => {
-				let built = match filters.take() {
-					Some(built) => built,
-					None => build_path_filters(host, cli).await,
-				};
-				let searched = match &built {
-					Ok(filters) => {
-						search_dir(
-							host,
-							cli,
-							filters,
-							matcher,
-							&auto_searcher,
-							operands.spelling(operand),
-							&resolved,
-							show_names,
-							opts,
-							&mut stats,
-							out,
-						)
-						.await
-					},
-					Err(error) => {
-						if !opts.no_messages {
-							let _ = writeln!(host.stderr, "{error}");
-						}
-						Ok(SearchOutcome { any_match: false, had_error: true })
-					},
-				};
-				filters = Some(built);
-				match searched {
-					Ok(outcome) => {
-						any_match |= outcome.any_match;
-						had_error |= outcome.had_error;
-					},
-					Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
-						return crate::host::SIGPIPE_EXIT_CODE;
-					},
-					Err(error) => {
-						had_error = true;
-						if !opts.no_messages {
-							let _ = writeln!(host.stderr, "rg: {error}");
-						}
-					},
+					let resolved = host.resolve(operand);
+					match fs.metadata(&resolved).await {
+						Ok(meta) if meta.is_dir() => {
+							let built = match filters.take() {
+								Some(built) => built,
+								None => build_path_filters(host, cli).await,
+							};
+							let searched = match &built {
+								Ok(filters) => {
+									search_dir(
+										host,
+										cli,
+										filters,
+										matcher,
+										auto_searcher,
+										operands.spelling(operand),
+										&resolved,
+										show_names,
+										opts,
+										stats,
+										out,
+									)
+									.await
+								},
+								Err(error) => {
+									if !opts.no_messages {
+										let _ = writeln!(host.stderr, "{error}");
+									}
+									Ok(SearchOutcome { any_match: false, had_error: true })
+								},
+							};
+							*filters = Some(built);
+							match searched {
+								Ok(outcome) => {
+									*any_match |= outcome.any_match;
+									*had_error |= outcome.had_error;
+								},
+								Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+									return ControlFlow::Break(Some(crate::host::SIGPIPE_EXIT_CODE));
+								},
+								Err(error) => {
+									*had_error = true;
+									if !opts.no_messages {
+										let _ = writeln!(host.stderr, "rg: {error}");
+									}
+								},
+							}
+						},
+						Ok(meta) if meta.is_file() => {
+							let halt = HaltOnDrop::new();
+							let shared = dir_search(
+								host,
+								cli,
+								matcher,
+								explicit_builder,
+								operand.as_os_str(),
+								&resolved,
+								show_names,
+								opts,
+								&halt,
+								true,
+							);
+							// Its own task, so dropping this body (cancellation) raises the
+							// halt flag the search checks between reads.
+							let path = resolved.clone();
+							let found = match tokio::spawn(async move {
+								let mut worker = shared.worker();
+								shared.search(&mut worker, &path).await
+							})
+							.await
+							{
+								Ok(found) => found,
+								Err(join) => std::panic::resume_unwind(join.into_panic()),
+							};
+							*stats += &found.stats;
+							let written = out.write_all(&found.out);
+							let _ = host.stderr.write_all(&found.err);
+							let delivered = deliver(host, out).await;
+							let searched = written.and(delivered).and(found.outcome);
+							match searched {
+								Ok(outcome) => {
+									*any_match |= outcome.any_match;
+									*had_error |= outcome.had_error;
+								},
+								Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+									return ControlFlow::Break(Some(crate::host::SIGPIPE_EXIT_CODE));
+								},
+								Err(error) => {
+									*had_error = true;
+									if !opts.no_messages {
+										let _ = writeln!(host.stderr, "rg: {error}");
+									}
+								},
+							}
+						},
+						Ok(_) => {},
+						Err(error) => {
+							*had_error = true;
+							if !opts.no_messages {
+								let _ =
+									writeln!(host.stderr, "rg: {}: {error}", operand.display());
+							}
+						},
+					}
+					if host.is_cancelled() {
+						*had_error = true;
+						return ControlFlow::Break(None);
+					}
+					ControlFlow::Continue(())
+				}
+				.await;
+				match step {
+					ControlFlow::Continue(()) => ControlFlow::Continue((
+						remaining,
+						host,
+						out,
+						filters,
+						stats,
+						any_match,
+						had_error,
+						true,
+					)),
+					ControlFlow::Break(end) => ControlFlow::Break(end),
 				}
 			},
-			Ok(meta) if meta.is_file() => {
-				let halt = HaltOnDrop::new();
-				let shared = dir_search(
-					host,
-					cli,
-					matcher,
-					&explicit_builder,
-					operand.as_os_str(),
-					&resolved,
-					show_names,
-					opts,
-					&halt,
-					true,
-				);
-				// Its own task, so dropping this body (cancellation) raises the
-				// halt flag the search checks between reads.
-				let path = resolved.clone();
-				let found = match tokio::spawn(async move {
-					let mut worker = shared.worker();
-					shared.search(&mut worker, &path).await
-				})
-				.await
-				{
-					Ok(found) => found,
-					Err(join) => std::panic::resume_unwind(join.into_panic()),
-				};
-				stats += &found.stats;
-				let written = out.write_all(&found.out);
-				let _ = host.stderr.write_all(&found.err);
-				let delivered = deliver(host, out).await;
-				let searched = written.and(delivered).and(found.outcome);
-				match searched {
-					Ok(outcome) => {
-						any_match |= outcome.any_match;
-						had_error |= outcome.had_error;
-					},
-					Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
-						return crate::host::SIGPIPE_EXIT_CODE;
-					},
-					Err(error) => {
-						had_error = true;
-						if !opts.no_messages {
-							let _ = writeln!(host.stderr, "rg: {error}");
-						}
-					},
-				}
-			},
-			Ok(_) => {},
-			Err(error) => {
-				had_error = true;
-				if !opts.no_messages {
-					let _ =
-						writeln!(host.stderr, "rg: {}: {error}", operand.display());
-				}
-			},
-		}
-		if host.is_cancelled() {
-			had_error = true;
-			break;
-		}
+		)
+		.await
+	};
+	if let Some(code) = early_exit {
+		return code;
 	}
 	if opts.json {
 		if write_json_summary(out, &stats)
@@ -2311,10 +2452,11 @@ fn refuse_grep_recursion(argv: &[OsString]) -> Result<(), String> {
 			.filter(|arg| arg.get_action().takes_values())
 	};
 	let mut words = argv.iter().skip(1);
-	while let Some(word) = words.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match words.next() {
+		Some(word) => {
 		let bytes = word.as_encoded_bytes();
 		if bytes == b"--" {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		if let Some(long) = bytes.strip_prefix(b"--") {
 			// A value of its own may look like `-rn` (`--regexp -rn`).
@@ -2327,16 +2469,16 @@ fn refuse_grep_recursion(argv: &[OsString]) -> Result<(), String> {
 			if !long.contains(&b'=') && valued().any(named) {
 				words.next();
 			}
-			continue;
+			return None;
 		}
 		let Some(flags) = short_flags(word) else {
-			continue;
+			return None;
 		};
 		let Some(at) = flags
 			.iter()
 			.position(|&flag| valued().any(|arg| arg.get_short() == Some(char::from(flag))))
 		else {
-			continue;
+			return None;
 		};
 		let attached = &flags[at + 1..];
 		let value = if attached.is_empty() {
@@ -2345,7 +2487,7 @@ fn refuse_grep_recursion(argv: &[OsString]) -> Result<(), String> {
 			Some(attached)
 		};
 		let Some(value) = value.filter(|_| flags[at] == b'r') else {
-			continue;
+			return None;
 		};
 		let grep_recursion = if attached.is_empty() {
 			// `-nr pat dir`: the next word was meant as the pattern.
@@ -2355,14 +2497,19 @@ fn refuse_grep_recursion(argv: &[OsString]) -> Result<(), String> {
 			value.iter().all(|flag| GREP_FLAGS.contains(flag))
 		};
 		if grep_recursion {
-			return Err(format!(
+			return Some(std::ops::ControlFlow::Break(Err(format!(
 				"{}: -r is --replace (here replacing each match with {:?}), not grep's recursive \
 				 flag; rg already searches directories recursively.\n\
 				 Drop the r, or give a replacement as a word of its own: -r TEXT or --replace=TEXT.",
 				word.display(),
 				String::from_utf8_lossy(value),
-			));
+			))));
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Ok(())
 }

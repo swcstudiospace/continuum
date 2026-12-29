@@ -121,55 +121,69 @@ fn clean_in_place(buf: &mut Vec<u8>, flags: u32) -> Result<(), ()> {
 	} else if flags & CFN_REFUSE_DOT_DOT_DIRS != 0 && dot_dot_at(buf, 0) {
 		return Err(());
 	}
-	while f < buf.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(f < buf.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = buf[f];
 		if c == b'/' {
 			f += 1;
-			continue;
+			return None;
 		}
 		if c == b'.' {
 			let next = byte_at(buf, f + 1);
 			if next == b'/' && flags & CFN_KEEP_DOT_DIRS == 0 {
 				f += 2;
-				continue;
+				return None;
 			}
 			if f + 1 == buf.len() && flags & CFN_DROP_TRAILING_DOT_DIR != 0 {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if flags & (CFN_COLLAPSE_DOT_DOT_DIRS | CFN_REFUSE_DOT_DOT_DIRS) != 0
 				&& dot_dot_at(buf, f)
 			{
 				if flags & CFN_REFUSE_DOT_DOT_DIRS != 0 {
-					return Err(());
+					return Some(std::ops::ControlFlow::Break(Err(())));
 				}
 				// `s` walks back over the previous element in the output.
 				let last = t as isize - 1;
 				if last == 0 && anchored {
 					f += 2;
-					continue;
+					return None;
 				}
 				let mut s = last;
-				while s > limit as isize && buf[(s - 1) as usize] != b'/' {
+				omp_continuum::unfold(|| {
+					if !(s > limit as isize && buf[(s - 1) as usize] != b'/') {
+						return Some(());
+					}
 					s -= 1;
-				}
+					None
+				});
 				if s != last && (s <= 0 || buf[(s - 1) as usize] == b'/') {
 					t = s.max(0) as usize;
 					f += 2;
-					continue;
+					return None;
 				}
 				limit = t + 2;
 			}
 		}
 		// Copy one element, through its trailing slash.
-		while f < buf.len() {
+		omp_continuum::unfold(|| {
+			if !(f < buf.len()) {
+				return Some(());
+			}
 			let c = buf[f];
 			buf[t] = c;
 			t += 1;
 			f += 1;
 			if c == b'/' {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
+		None
+	}) {
+		return value;
 	}
 	if t > usize::from(anchored) && buf[t - 1] == b'/' && flags & CFN_KEEP_TRAILING_SLASH == 0 {
 		t -= 1;
@@ -242,20 +256,27 @@ pub(crate) fn sanitize_path_flags(
 	}
 	let drop_dot_dirs = !keep_dot_dirs;
 	if drop_dot_dirs {
-		while p.starts_with(b"./") {
+		omp_continuum::unfold(|| {
+			if !(p.starts_with(b"./")) {
+				return Some(());
+			}
 			p = &p[2..];
-		}
+			None
+		});
 	}
 	let mut start = out.len();
 	let mut i = 0;
-	while i < p.len() {
+	omp_continuum::unfold(|| {
+		if !(i < p.len()) {
+			return Some(());
+		}
 		if p[i] == b'/' {
 			i += 1;
-			continue;
+			return None;
 		}
 		if drop_dot_dirs && p[i] == b'.' && matches!(byte_at(p, i + 1), b'/' | 0) {
 			i += 1;
-			continue;
+			return None;
 		}
 		if dot_dot_at(p, i) {
 			if depth == 0 || out.len() != start {
@@ -263,25 +284,34 @@ pub(crate) fn sanitize_path_flags(
 				if out.len() > start {
 					// Back up over the previous element (and its slash).
 					let mut s = out.len() - 1;
-					while s > start && out[s - 1] != b'/' {
+					omp_continuum::unfold(|| {
+						if !(s > start && out[s - 1] != b'/') {
+							return Some(());
+						}
 						s -= 1;
-					}
+						None
+					});
 					out.truncate(s);
 				}
-				continue;
+				return None;
 			}
 			depth -= 1;
 			start = out.len() + 3;
 		}
-		while i < p.len() {
+		omp_continuum::unfold(|| {
+			if !(i < p.len()) {
+				return Some(());
+			}
 			let c = p[i];
 			out.push(c);
 			i += 1;
 			if c == b'/' {
-				break;
+				return Some(());
 			}
-		}
-	}
+			None
+		});
+		None
+	});
 	if out.is_empty() {
 		out.push(b'.');
 	}
@@ -321,12 +351,20 @@ pub(crate) fn unsafe_symlink(target: &[u8], link_name: &[u8]) -> bool {
 	// Only a leading run of "../" may climb; anything later could become
 	// unsafe once an earlier component is replaced by a symlink.
 	let mut rest = target;
-	while rest.starts_with(b"../") {
-		rest = &rest[3..];
-		while rest.first() == Some(&b'/') {
-			rest = &rest[1..];
+	omp_continuum::unfold(|| {
+		if !(rest.starts_with(b"../")) {
+			return Some(());
 		}
-	}
+		rest = &rest[3..];
+		omp_continuum::unfold(|| {
+			if !(rest.first() == Some(&b'/')) {
+				return Some(());
+			}
+			rest = &rest[1..];
+			None
+		});
+		None
+	});
 	if memchr::memmem::find(rest, b"/../").is_some() {
 		return true;
 	}
@@ -378,16 +416,26 @@ pub(crate) fn unsafe_symlink(target: &[u8], link_name: &[u8]) -> bool {
 /// final element (the text after the last slash).
 fn for_each_dir_element<'a>(path: &'a [u8], mut visit: impl FnMut(&'a [u8]) -> bool) -> &'a [u8] {
 	let mut pos = 0;
-	while let Some(offset) = memchr::memchr(b'/', &path[pos..]) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memchr(b'/', &path[pos..]) {
+		Some(offset) => {
 		let slash = pos + offset;
 		if !visit(&path[pos..slash]) {
-			return b"";
+			return Some(std::ops::ControlFlow::Break(b""));
 		}
 		let mut end = slash;
-		while path.get(end + 1) == Some(&b'/') {
+		omp_continuum::unfold(|| {
+			if !(path.get(end + 1) == Some(&b'/')) {
+				return Some(());
+			}
 			end += 1;
-		}
+			None
+		});
 		pos = end + 1;
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	&path[pos..]
 }
@@ -485,9 +533,10 @@ fn name_elements(name: &[u8]) -> impl Iterator<Item = &[u8]> {
 /// Appends the elements of a `/`-separated name to `path` one by one (`Path::push`);
 /// invalid UTF-8 on Windows is [`bad_name`].
 pub(crate) fn push_rel(path: &mut PathBuf, name: &[u8]) -> io::Result<()> {
-	for el in name_elements(name) {
+	IntoIterator::into_iter(name_elements(name)).try_for_each(|el| -> io::Result<()> {
 		path.push(bytes_os(el)?);
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -506,9 +555,9 @@ pub(crate) fn rel_path(name: &[u8]) -> io::Result<PathBuf> {
 /// element and replacing invalid UTF-8 on Windows.
 pub(crate) fn rel_path_lossy(name: &[u8]) -> PathBuf {
 	let mut path = PathBuf::new();
-	for el in name_elements(name) {
+	IntoIterator::into_iter(name_elements(name)).for_each(|el| {
 		path.push(bytes_os_lossy(el));
-	}
+	});
 	path
 }
 
@@ -526,9 +575,9 @@ pub(crate) fn path_bytes(path: &Path) -> Cow<'_, [u8]> {
 /// Rewrites the `\` separators of a local Windows name to `/` (a no-op elsewhere).
 pub(crate) fn forward_slashes(bytes: &mut [u8]) {
 	if cfg!(windows) {
-		for b in bytes.iter_mut().filter(|b| **b == b'\\') {
+		bytes.iter_mut().filter(|b| **b == b'\\').for_each(|b| {
 			*b = b'/';
-		}
+		});
 	}
 }
 
@@ -578,9 +627,13 @@ pub(crate) fn loop_error() -> io::Error {
 
 fn trim_root(root: &[u8]) -> &[u8] {
 	let mut root = root;
-	while root.len() > 1 && root.ends_with(b"/") {
+	omp_continuum::unfold(|| {
+		if !(root.len() > 1 && root.ends_with(b"/")) {
+			return Some(());
+		}
 		root = &root[..root.len() - 1];
-	}
+		None
+	});
 	root
 }
 
@@ -765,14 +818,17 @@ pub(crate) fn owner_walk_open(
 	}
 	let mut loops = OPERATOR_MAX_SYMLINKS;
 
-	while !remaining.is_empty() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		if !(!remaining.is_empty()) {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+		}
 		let slash = memchr::memchr(b'/', &remaining);
 		let comp_len = slash.unwrap_or(remaining.len());
 		if comp_len == 0 {
-			return Err(sys::errno(libc::EINVAL));
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(sys::errno(libc::EINVAL)))));
 		}
 		if comp_len >= MAXPATHLEN {
-			return Err(sys::errno(libc::ENAMETOOLONG));
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(sys::errno(libc::ENAMETOOLONG)))));
 		}
 		let comp = remaining[..comp_len].to_vec();
 		let is_last = slash.is_none();
@@ -788,11 +844,11 @@ pub(crate) fn owner_walk_open(
 				{
 					abspath_step(&mut abspath, &comp)?;
 					if !pin_transit && outside(&abspath, true) {
-						return Err(sys::errno(libc::ELOOP));
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(sys::errno(libc::ELOOP)))));
 					}
-					return sys::openat(at, &name, flags | libc::O_NOFOLLOW, mode);
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(sys::openat(at, &name, flags | libc::O_NOFOLLOW, mode))));
 				}
-				return Err(err);
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(err))));
 			},
 		};
 
@@ -804,10 +860,10 @@ pub(crate) fn owner_walk_open(
 					|| (abspath == b"/dev"
 						&& matches!(&comp[..], b"fd" | b"stdin" | b"stdout" | b"stderr")));
 			if !namespace_pin && !(walk.trusted)(sys::st_uid(&st)) {
-				return Err(untrusted_symlink());
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(untrusted_symlink()))));
 			}
 			if loops == 0 {
-				return Err(sys::errno(libc::ELOOP));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(sys::errno(libc::ELOOP)))));
 			}
 			loops -= 1;
 			let target = sys::readlinkat(at, &name)?;
@@ -821,17 +877,17 @@ pub(crate) fn owner_walk_open(
 					|| target.starts_with(b"anon_inode:"))
 			{
 				if !is_last {
-					return Err(sys::errno(libc::ENOTDIR));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(sys::errno(libc::ENOTDIR)))));
 				}
 				if confine.is_some() {
-					return Err(sys::errno(libc::ENOENT));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(sys::errno(libc::ENOENT)))));
 				}
 				let fd = sys::openat(at, &name, flags & !libc::O_NOFOLLOW, mode)?;
 				let st = sys::fstat(fd.as_fd())?;
 				if sys::is_reg(&st) || sys::is_dir(&st) {
-					return Err(sys::errno(libc::ELOOP));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(sys::errno(libc::ELOOP)))));
 				}
-				return Ok(fd);
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(fd))));
 			}
 
 			let mut rebuilt = target;
@@ -839,7 +895,7 @@ pub(crate) fn owner_walk_open(
 				rebuilt.extend_from_slice(&remaining[slash..]);
 			}
 			if rebuilt.len() >= MAXPATHLEN * 2 {
-				return Err(sys::errno(libc::ENAMETOOLONG));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(sys::errno(libc::ENAMETOOLONG)))));
 			}
 			if rebuilt.first() == Some(&b'/') {
 				dir = Some(sys::open_root_dir()?);
@@ -849,27 +905,30 @@ pub(crate) fn owner_walk_open(
 				strip_leading_slashes(&mut rebuilt);
 			}
 			remaining = rebuilt;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 
 		abspath_step(&mut abspath, &comp)?;
 		if is_last {
 			if !pin_transit && outside(&abspath, true) {
-				return Err(sys::errno(libc::ELOOP));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(sys::errno(libc::ELOOP)))));
 			}
-			return sys::openat(at, &name, flags | libc::O_NOFOLLOW, mode);
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(sys::openat(at, &name, flags | libc::O_NOFOLLOW, mode))));
 		}
 		if !sys::is_dir(&st) {
-			return Err(sys::errno(libc::ENOTDIR));
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(sys::errno(libc::ENOTDIR)))));
 		}
 		if !pin_transit && outside(&abspath, false) {
-			return Err(sys::errno(libc::ELOOP));
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(sys::errno(libc::ELOOP)))));
 		}
 		let next = sys::openat(at, &name, sys::TRAVERSE | libc::O_NOFOLLOW, 0)?;
 		dir = Some(next);
 		let rest = slash.map_or(remaining.len(), |slash| slash);
 		remaining.drain(..rest);
 		strip_leading_slashes(&mut remaining);
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 
 	// The whole path resolved to a directory.
@@ -1038,21 +1097,28 @@ fn check_confined(fs: &BlockingFs, path: &Path, confine: &Path, create: bool) ->
 pub(crate) fn virtual_owner_walk(fs: &BlockingFs, path: &Path, trusted: &dyn Fn(u32) -> bool) -> io::Result<()> {
 	let mut prefixes: Vec<PathBuf> = Vec::new();
 	let mut current = Some(path);
-	while let Some(p) = current {
+	omp_continuum::unfold(|| match current {
+		Some(p) => {
 		prefixes.push(p.to_path_buf());
 		current = omp_vfs::parent_path(p).filter(|parent| parent.as_os_str().len() < p.as_os_str().len());
+		None
 	}
-	for prefix in prefixes.iter().rev() {
+		_ => Some(()),
+	});
+	if let std::ops::ControlFlow::Break(value) = prefixes.iter().rev().try_for_each(|prefix| {
 		match fs.symlink_metadata(prefix) {
 			Ok(meta) if meta.is_symlink() => {
 				if meta.uid().is_some_and(|uid| !trusted(uid)) {
-					return Err(untrusted_symlink());
+					return std::ops::ControlFlow::Break(Err(untrusted_symlink()));
 				}
 			},
 			// Missing or unreachable prefixes (a provider root, a mount)
 			// have nothing to check; the open reports real failures.
 			Ok(_) | Err(_) => {},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(())
 }

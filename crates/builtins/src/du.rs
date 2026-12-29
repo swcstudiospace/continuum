@@ -498,9 +498,13 @@ impl Walker<'_> {
 	fn root(&mut self, operand: &[u8]) {
 		let mut len = operand.len();
 		if len > 2 && operand[len - 1] == b'/' {
-			while len > 1 && operand[len - 2] == b'/' {
+			omp_continuum::unfold(|| {
+				if !(len > 1 && operand[len - 2] == b'/') {
+					return Some(());
+				}
 				len -= 1;
-			}
+				None
+			});
 		}
 		let display = &operand[..len];
 		let path = self.host.resolve(bytes_to_os(display));
@@ -524,7 +528,8 @@ impl Walker<'_> {
 			Entered::Leaf(_) => return,
 			Entered::Dir(frame) => vec![frame],
 		};
-		while let Some(frame) = stack.last_mut() {
+		omp_continuum::unfold(|| match stack.last_mut() {
+			Some(frame) => {
 			display.truncate(frame.display_len);
 			let Some((name, child_path)) = frame.children.next() else {
 				let frame = stack.pop().expect("the loop holds a frame");
@@ -532,7 +537,7 @@ impl Walker<'_> {
 				if let (Some(child), Some(parent)) = (counted, stack.last_mut()) {
 					parent.add(&child, separate_dirs);
 				}
-				continue;
+				return None;
 			};
 			let level = frame.level + 1;
 			if display.last() != Some(&b'/') {
@@ -546,7 +551,10 @@ impl Walker<'_> {
 				},
 				Entered::Dir(child) => stack.push(child),
 			}
+			None
 		}
+			_ => Some(()),
+		});
 	}
 
 	/// Everything `process_file` does for an entry before visiting its
@@ -655,17 +663,20 @@ impl Walker<'_> {
 			},
 			Ok(entries) => {
 				let mut children = Vec::new();
-				for entry in entries {
+				if let std::ops::ControlFlow::Break(Some(value)) = IntoIterator::into_iter(entries).try_for_each(|entry| {
 					if self.check_stop() {
-						return Entered::Leaf(None);
+						return std::ops::ControlFlow::Break(Some(Entered::Leaf(None)));
 					}
 					match entry {
 						Ok(entry) => children.push((entry.file_name(), entry.path())),
 						Err(error) => {
 							frame.read_error = Some(error);
-							break;
+							return std::ops::ControlFlow::Break(None);
 						},
 					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+					return value;
 				}
 				frame.children = children.into_iter();
 				self.ancestors.push(id);
@@ -722,13 +733,13 @@ impl Walker<'_> {
 			let mut mounts = HashSet::new();
 			#[cfg(unix)]
 			if let Ok(list) = uucore::fsext::read_fs_list() {
-				for mount in list.into_iter().filter(|mount| !mount.remote && !mount.dummy) {
+				list.into_iter().filter(|mount| !mount.remote && !mount.dummy).for_each(|mount| {
 					if let Ok(meta) = self.host.fs().metadata(&mount.mount_dir)
 						&& let Some(mount_id) = meta.file_id()
 					{
 						mounts.insert(mount_id);
 					}
-				}
+				});
 			}
 			self.mounts = Some(mounts);
 		}
@@ -847,9 +858,13 @@ fn time_format(host: &Host, style: Option<&str>) -> Result<String, String> {
 			None | Some("locale") => "long-iso".to_owned(),
 			Some(style) if style.starts_with('+') => style.split('\n').next().unwrap_or_default().to_owned(),
 			Some(mut style) => {
-				while let Some(rest) = style.strip_prefix("posix-") {
+				omp_continuum::unfold(|| match style.strip_prefix("posix-") {
+					Some(rest) => {
 					style = rest;
+					None
 				}
+					_ => Some(()),
+				});
 				style.to_owned()
 			},
 		},
@@ -941,26 +956,26 @@ fn run(host: &mut Host, matches: &ArgMatches) -> i32 {
 	};
 
 	let mut excludes = Exclude::default();
-	for pattern in matches.get_many::<String>(options::EXCLUDE).into_iter().flatten() {
+	IntoIterator::into_iter(matches.get_many::<String>(options::EXCLUDE).into_iter().flatten()).for_each(|pattern| {
 		excludes.add(pattern);
-	}
+	});
 	let mut ok = true;
-	for name in matches.get_many::<OsString>(options::EXCLUDE_FROM).into_iter().flatten() {
+	IntoIterator::into_iter(matches.get_many::<OsString>(options::EXCLUDE_FROM).into_iter().flatten()).for_each(|name| {
 		match read_input(host, name) {
 			Ok(data) => {
-				for line in data.split(|&b| b == b'\n') {
+				data.split(|&b| b == b'\n').for_each(|line| {
 					let line = line.trim_ascii_end();
 					if !line.is_empty() {
 						excludes.add(&String::from_utf8_lossy(line));
 					}
-				}
+				});
 			},
 			Err(error) => {
 				let _ = writeln!(host.stderr, "du: {}: {}", name.maybe_quote(), strip_errno(&error));
 				ok = false;
 			},
 		}
-	}
+	});
 	if !ok {
 		return host.try_help(1);
 	}
@@ -1097,13 +1112,13 @@ fn run(host: &mut Host, matches: &ArgMatches) -> i32 {
 		stopped: false,
 		write_err: None,
 	};
-	for (index, name) in names.iter().enumerate() {
+	let _ = names.iter().enumerate().try_for_each(|(index, name)| {
 		if walker.check_stop() {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		if from_stdin && name.as_slice() == b"-" {
 			walker.error("when reading file names from standard input, no file name of '-' allowed");
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if name.is_empty() {
 			match files_from {
@@ -1112,10 +1127,11 @@ fn run(host: &mut Host, matches: &ArgMatches) -> i32 {
 					walker.error(format_args!("{}:{}: invalid zero-length file name", files_from.maybe_quote(), index + 1));
 				},
 			}
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		walker.root(name);
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if let Some(message) = read_error {
 		walker.error(message);
 	}

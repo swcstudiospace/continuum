@@ -110,7 +110,7 @@ impl Sums {
 		sums.sum1.reserve_exact(count as usize);
 		sums.sum2.resize(count as usize * s2, 0);
 		let mut offset: i64 = 0;
-		for i in 0..head.count {
+		(0..head.count).try_for_each(|i| -> Result<(), RsyncError> {
 			sums.sum1.push(r.read_int().map_err(RsyncError::from_stream)? as u32);
 			let at = i as usize * s2;
 			crate::rsync::wire::fill(r, &mut sums.sum2[at..at + s2]).map_err(RsyncError::from_stream)?;
@@ -130,7 +130,8 @@ impl Sums {
 				);
 			}
 			offset += i64::from(len);
-		}
+			Ok(())
+		})?;
 		sums.flength = offset;
 		Ok(sums)
 	}
@@ -236,12 +237,16 @@ pub(crate) fn match_file(
 		let flength = sums.flength.min(len).max(0);
 		if sums.append_mode == 2 {
 			let mut j = CHUNK_SIZE as i64;
-			while j < flength {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+				if !(j < flength) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				m.show_progress();
 				m.digest_span(m.last_match, CHUNK_SIZE as i64)?;
 				m.last_match = j;
 				j += CHUNK_SIZE as i64;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			if m.last_match < flength {
 				m.show_progress();
 				m.digest_span(m.last_match, flength - m.last_match)?;
@@ -263,10 +268,14 @@ pub(crate) fn match_file(
 		}
 	} else {
 		let mut j = m.last_match + CHUNK_SIZE as i64;
-		while j < len {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			if !(j < len) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			m.matched(j, Tok::Data)?;
 			j += CHUNK_SIZE as i64;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		m.matched(len, Tok::End)?;
 	}
 	m.stats.read_error = m.map.status.take();
@@ -313,11 +322,11 @@ impl Table {
 		let traditional = size == TRADITIONAL_TABLESIZE;
 		let mut table =
 			Self { heads: vec![-1; size], chain: vec![-1; count], same_offset: vec![false; count], traditional };
-		for (i, &sum) in sums.sum1.iter().enumerate().take(count) {
+		sums.sum1.iter().enumerate().take(count).for_each(|(i, &sum)| {
 			let bucket = table.bucket(sum);
 			table.chain[i] = table.heads[bucket];
 			table.heads[bucket] = i as i32;
-		}
+		});
 		table
 	}
 
@@ -368,12 +377,16 @@ impl Matcher<'_, '_> {
 
 	fn digest_span(&mut self, from: i64, n: i64) -> Result<(), RsyncError> {
 		let mut done = 0;
-		while done < n {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			if !(done < n) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let piece = (n - done).min(CHUNK_SIZE as i64);
 			let bytes = self.map.get(from + done, piece as usize)?;
 			self.digest.update(bytes);
 			done += piece;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -405,9 +418,9 @@ impl Matcher<'_, '_> {
 		sent.map_err(RsyncError::from_stream)?;
 		self.stats.literal += n as u64;
 		self.stats.matched += block_len as u64;
-		for piece in span.chunks(CHUNK_SIZE) {
+		span.chunks(CHUNK_SIZE).for_each(|piece| {
 			self.digest.update(piece);
-		}
+		});
 		self.last_match = offset + block_len;
 		self.map.set_floor(self.last_match - 1);
 		self.show_progress();
@@ -444,7 +457,7 @@ impl Matcher<'_, '_> {
 		}
 		let mut sum2 = [0u8; MAX_CSUM_LEN];
 		let mut steps: u32 = 0;
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			steps = steps.wrapping_add(1);
 			if steps.is_multiple_of(CANCEL_STRIDE) {
 				self.ctx.check_cancel()?;
@@ -465,7 +478,10 @@ impl Matcher<'_, '_> {
 				let mut done_csum2 = false;
 				let mut chain_len = 0u32;
 				let mut prev = Link::Head(bucket);
-				while i >= 0 {
+				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+					if !(i >= 0) {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
 					let next = table.chain[i as usize];
 					if updating && sums.block_offset(i) < offset && !table.same_offset[i as usize] {
 						match prev {
@@ -473,21 +489,21 @@ impl Matcher<'_, '_> {
 							Link::Node(p) => table.chain[p] = next,
 						}
 						i = next;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					prev = Link::Node(i as usize);
 					if sum != sums.sum1[i as usize] {
 						i = next;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					chain_len += 1;
 					if chain_len > MAX_CHAIN_LEN {
-						break;
+						return Ok(std::ops::ControlFlow::Break(()));
 					}
 					let l = blen.min(len - offset);
 					if l != sums.block_len(i) {
 						i = next;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					if self.debug >= 3 {
 						self.info(format!("potential match at {} i={i} sum={sum:08x}\n", big_num(offset, 0)));
@@ -500,14 +516,18 @@ impl Matcher<'_, '_> {
 					if sum2[..s2] != *sums.strong(i) {
 						self.stats.false_alarms += 1;
 						i = next;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 
 					if updating {
-						while aligned_offset < offset {
+						omp_continuum::unfold(|| {
+							if !(aligned_offset < offset) {
+								return Some(());
+							}
 							aligned_offset += blen;
 							aligned_i += 1;
-						}
+							None
+						});
 						let aligned_ok = (offset == aligned_offset
 							|| (sum == 0 && l == blen && aligned_offset + l <= len))
 							&& aligned_i < count;
@@ -536,8 +556,8 @@ impl Matcher<'_, '_> {
 					k = blen.min(len - offset);
 					roll = Rolling::new(self.map.get(offset, k as usize)?);
 					self.stats.matches += 1;
-					break;
-				}
+					return Ok(std::ops::ControlFlow::Break(()));
+				})?;
 			}
 
 			// Slide the window one byte.
@@ -556,9 +576,10 @@ impl Matcher<'_, '_> {
 			}
 			offset += 1;
 			if offset >= end {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		self.matched(len, Tok::End)
 	}
 
@@ -678,30 +699,38 @@ impl<'d> Window<'d> {
 		// Skip (read and discard) data below the floor that was never needed.
 		if self.end() < self.floor {
 			let mut scratch = vec![0u8; self.read_size.min((self.floor - self.end()) as usize)];
-			while self.start < self.floor {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+				if !(self.start < self.floor) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				let want = scratch.len().min((self.floor - self.start) as usize);
 				let n = self.read_into(&mut scratch[..want])?;
 				if n == 0 {
 					self.start = self.floor;
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				self.start += n as i64;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		}
 		let target = (self.end() + self.read_size as i64).max(want_end).min(self.file_size);
 		let need = (target - self.end()) as usize;
 		let old = self.buf.len();
 		self.buf.resize(old + need, 0);
 		let mut got = old;
-		while got < old + need {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			if !(got < old + need) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let mut piece = std::mem::take(&mut self.buf);
 			let n = self.read_into(&mut piece[got..]);
 			self.buf = piece;
 			match n? {
-				0 => break,
+				0 => return Ok(std::ops::ControlFlow::Break(())),
 				n => got += n,
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		// Bytes not delivered stay zero (upstream zero-fills the window).
 		Ok(())
 	}
@@ -711,28 +740,29 @@ impl<'d> Window<'d> {
 		if self.eof_fill || buf.is_empty() {
 			return Ok(0);
 		}
-		loop {
+		return omp_continuum::unfold(|| {
 			match self.src.read(buf) {
 				Ok(0) => {
 					self.status.get_or_insert_with(enodata);
 					self.eof_fill = true;
-					return Ok(0);
+					return Some(Ok(0));
 				},
-				Ok(n) => return Ok(n),
+				Ok(n) => return Some(Ok(n)),
 				Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
 				Err(err) => {
 					// Cancellation (and other run-ending errors) carried by the reader.
 					if let Some(inner) = err.get_ref()
 						&& inner.downcast_ref::<RsyncError>().is_some()
 					{
-						return Err(RsyncError::from_io(&err, exit::RERR_FILEIO));
+						return Some(Err(RsyncError::from_io(&err, exit::RERR_FILEIO)));
 					}
 					self.status.get_or_insert(err);
 					self.eof_fill = true;
-					return Ok(0);
+					return Some(Ok(0));
 				},
 			}
-		}
+			None
+		});
 	}
 }
 

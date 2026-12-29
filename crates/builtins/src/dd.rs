@@ -272,11 +272,14 @@ fn split_operand(operand: &OsStr) -> Option<(&str, &OsStr)> {
 fn parse_symbols(host: &mut Host, value: &OsStr, table: &[(&str, u32)], error: &str) -> Result<u32, i32> {
 	let value = value.to_string_lossy();
 	let mut flags = 0;
-	for symbol in value.split(',') {
+	if let std::ops::ControlFlow::Break(value) = value.split(',').try_for_each(|symbol| {
 		match table.iter().find(|(name, flag)| *flag != 0 && *name == symbol) {
 			Some((_, flag)) => flags |= flag,
-			None => return Err(host.usage_error(format_args!("{error}: {}", symbol.quote()), 1)),
+			None => return std::ops::ControlFlow::Break(Err(host.usage_error(format_args!("{error}: {}", symbol.quote()), 1))),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(flags)
 }
@@ -356,9 +359,10 @@ fn parse_number(value: &str) -> Result<(u64, bool), NumberError> {
 		return Ok((0, zero_multiplier));
 	}
 	let mut product: u128 = 1;
-	for factor in parsed {
+	IntoIterator::into_iter(parsed).try_for_each(|factor| -> Result<(), NumberError> {
 		product = product.checked_mul(factor?).ok_or(NumberError::Overflow)?;
-	}
+		Ok(())
+	})?;
 	match u64::try_from(product) {
 		Ok(product) if product <= i64::MAX as u64 => Ok((product, false)),
 		_ => Err(NumberError::Overflow),
@@ -384,12 +388,12 @@ fn parse_operands(host: &mut Host, operands: &[OsString]) -> Result<Settings, i3
 	let mut seek_bytes_suffix = false;
 	let mut count_bytes_suffix = false;
 
-	for operand in operands {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(operands), |operand| -> Result<std::ops::ControlFlow<_>, i32> {
 		let unrecognized = |host: &mut Host| {
 			host.usage_error(format_args!("unrecognized operand {}", operand.quote()), 1)
 		};
 		let Some((name, value)) = split_operand(operand) else {
-			return Err(unrecognized(host));
+			return Ok(std::ops::ControlFlow::Break(Err(unrecognized(host))));
 		};
 		match name {
 			"if" => input_file = Some(value.to_os_string()),
@@ -399,16 +403,19 @@ fn parse_operands(host: &mut Host, operands: &[OsString]) -> Result<Settings, i3
 			"oflag" => output_flags |= parse_symbols(host, value, FLAGS, "invalid output flag")?,
 			"status" => {
 				// Exclusive: the last level listed wins.
-				for level in value.to_string_lossy().split(',') {
+				if let std::ops::ControlFlow::Break(value) = value.to_string_lossy().split(',').try_for_each(|level| {
 					status = match level {
 						"none" => Status::None,
 						"noxfer" => Status::NoXfer,
 						"progress" => Status::Progress,
 						_ => {
 							let message = format_args!("invalid status level: {}", level.quote());
-							return Err(host.usage_error(message, 1));
+							return std::ops::ControlFlow::Break(Err(host.usage_error(message, 1)));
 						},
 					};
+					std::ops::ControlFlow::Continue(())
+				}) {
+					return Ok(std::ops::ControlFlow::Break(value));
 				}
 			},
 			"bs" | "ibs" | "obs" | "cbs" | "skip" | "iseek" | "seek" | "oseek" | "count" => {
@@ -446,7 +453,7 @@ fn parse_operands(host: &mut Host, operands: &[OsString]) -> Result<Settings, i3
 							NumberError::Invalid => String::new(),
 						};
 						let _ = writeln!(host.stderr, "dd: invalid number: {}{reason}", value.quote());
-						return Err(1);
+						return Ok(std::ops::ControlFlow::Break(Err(1)));
 					},
 				};
 				let bytes_suffix = value.as_encoded_bytes().contains(&b'B');
@@ -469,8 +476,11 @@ fn parse_operands(host: &mut Host, operands: &[OsString]) -> Result<Settings, i3
 					},
 				}
 			},
-			_ => return Err(unrecognized(host)),
+			_ => return Ok(std::ops::ControlFlow::Break(Err(unrecognized(host)))),
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 
 	if blocksize != 0 {
@@ -889,9 +899,9 @@ impl<'h> Copier<'h> {
 	fn apply_translations(&mut self) {
 		let conversions = self.s.conversions;
 		let translate = |table: &[u8; 256], trans: &mut [u8; 256]| {
-			for byte in trans.iter_mut() {
+			trans.iter_mut().for_each(|byte| {
 				*byte = table[usize::from(*byte)];
-			}
+			});
 		};
 		if conversions & C_ASCII != 0 {
 			translate(&tables::EBCDIC_TO_ASCII, &mut self.trans_table);
@@ -1118,13 +1128,14 @@ impl<'h> Copier<'h> {
 	/// warning.
 	fn iread(&mut self, output: bool, buf: &mut [u8]) -> io::Result<usize> {
 		let size = buf.len();
-		let nread = loop {
+		let nread = omp_continuum::unfold(|| {
 			let result = if output { self.read_output(buf) } else { self.read_input(buf) };
 			match result {
 				Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-				result => break result,
+				result => return Some(result),
 			}
-		};
+			None
+		});
 		if let Ok(n) = nread
 			&& 0 < n
 			&& self.warn_partial_read
@@ -1153,12 +1164,16 @@ impl<'h> Copier<'h> {
 			return self.iread(output, buf);
 		}
 		let mut nread = 0;
-		while nread < buf.len() {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			if !(nread < buf.len()) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			match self.iread(output, &mut buf[nread..])? {
-				0 => break,
+				0 => return Ok(std::ops::ControlFlow::Break(())),
 				n => nread += n,
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(nread)
 	}
 
@@ -1168,13 +1183,16 @@ impl<'h> Copier<'h> {
 	fn iwrite(&mut self, buf: &[u8]) -> (usize, Option<io::Error>) {
 		let size = buf.len();
 		let mut total = 0;
-		while total < size {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(total < size) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			self.final_op_was_seek = false;
 			if self.sparse && buf.iter().all(|&b| b == 0) {
 				if self.seek_output(SeekFrom::Current(size as i64)).is_ok() {
 					self.final_op_was_seek = true;
 					total = size;
-					continue;
+					return None;
 				}
 				// Don't warn about the advisory sparse request.
 				self.sparse = false;
@@ -1189,12 +1207,15 @@ impl<'h> Copier<'h> {
 					let error = io::Error::from_raw_os_error(libc::ENOSPC);
 					#[cfg(not(unix))]
 					let error = io::Error::from(io::ErrorKind::StorageFull);
-					return (total, Some(error));
+					return Some(std::ops::ControlFlow::Break((total, Some(error))));
 				},
 				Ok(n) => total += n,
 				Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-				Err(error) => return (total, Some(error)),
+				Err(error) => return Some(std::ops::ControlFlow::Break((total, Some(error)))),
 			}
+			None
+		}) {
+			return value;
 		}
 		(total, None)
 	}
@@ -1342,9 +1363,9 @@ impl<'h> Copier<'h> {
 		}
 		let mut buf = if output { self.take_obuf() } else { self.ibuf.take().unwrap_or_default() };
 		let start = usize::from(!output && self.s.conversions & C_SWAB != 0);
-		let result = loop {
+		let result = omp_continuum::unfold(|| {
 			if let Err(exit) = self.check_cancelled() {
-				break Err(exit);
+				return Some(Err(exit));
 			}
 			let size = if records != 0 { blocksize } else { *bytes };
 			match self.iread_fnc(output, &mut buf[start..start + size]) {
@@ -1359,9 +1380,9 @@ impl<'h> Copier<'h> {
 							self.print_stats();
 						}
 					}
-					break Err(Exit::Quit(1));
+					return Some(Err(Exit::Quit(1)));
 				},
-				Ok(0) => break Ok(records),
+				Ok(0) => return Some(Ok(records)),
 				Ok(n) => {
 					if !output {
 						self.advance_input_offset(n as i64);
@@ -1374,9 +1395,10 @@ impl<'h> Copier<'h> {
 				*bytes = 0;
 			}
 			if records == 0 && *bytes == 0 {
-				break Ok(0);
+				return Some(Ok(0));
 			}
-		};
+			None
+		});
 		if output {
 			self.put_obuf(buf);
 		} else {
@@ -1454,9 +1476,9 @@ impl<'h> Copier<'h> {
 				let mut buf = self.take_obuf();
 				let zeroed = if write_records != 0 { obs } else { bytes };
 				buf[..zeroed].fill(0);
-				let result = loop {
+				let result = omp_continuum::unfold(|| {
 					if let Err(exit) = self.check_cancelled() {
-						break Err(exit);
+						return Some(Err(exit));
 					}
 					let size = if write_records != 0 { obs } else { bytes };
 					let (written, error) = self.iwrite(&buf[..size]);
@@ -1464,7 +1486,7 @@ impl<'h> Copier<'h> {
 						let error = error.unwrap_or_else(|| io::Error::from(io::ErrorKind::WriteZero));
 						let name = self.output_name.quote().to_string();
 						self.diagnose_errno(&error, format!("writing to {name}"));
-						break Err(Exit::Quit(1));
+						return Some(Err(Exit::Quit(1)));
 					}
 					if write_records != 0 {
 						write_records -= 1;
@@ -1472,9 +1494,10 @@ impl<'h> Copier<'h> {
 						bytes = 0;
 					}
 					if write_records == 0 && bytes == 0 {
-						break Ok(());
+						return Some(Ok(()));
 					}
-				};
+					None
+				});
 				self.put_obuf(buf);
 				result?;
 			}
@@ -1506,9 +1529,10 @@ impl<'h> Copier<'h> {
 
 		if conversions & C_BLOCK != 0 && self.col > 0 {
 			// Pad the final, unterminated record.
-			for _ in self.col..self.s.conversion_blocksize {
+			(self.col..self.s.conversion_blocksize).try_for_each(|_| -> Result<(), Exit> {
 				self.output_char(self.space_character)?;
-			}
+				Ok(())
+			})?;
 		}
 
 		if self.col != 0 && conversions & C_UNBLOCK != 0 {
@@ -1585,7 +1609,7 @@ impl Copier<'_> {
 		// Size of the previous block when it was partial.
 		let mut partread = 0;
 
-		loop {
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Exit> {
 			self.check_cancelled()?;
 			if self.s.status == Status::Progress {
 				let now = Instant::now();
@@ -1598,7 +1622,7 @@ impl Copier<'_> {
 			let records = self.r_partial + self.r_full;
 			if i128::from(records) >= i128::from(self.s.max_records) + i128::from(self.s.max_bytes != 0)
 			{
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 
 			// With noerror, zero the block first so the data of a failed read
@@ -1609,7 +1633,7 @@ impl Copier<'_> {
 
 			let size = if records >= self.s.max_records { self.s.max_bytes } else { ibs };
 			let mut n = match self.iread_fnc(false, &mut ibuf[start..start + size]) {
-				Ok(0) => break,
+				Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				Ok(n) => {
 					self.advance_input_offset(n as i64);
 					n
@@ -1621,7 +1645,7 @@ impl Copier<'_> {
 					}
 					if !noerror {
 						*exit_status = 1;
-						break;
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 					}
 					self.print_stats();
 					if !self.advance_input_after_read_error(ibs - partread) {
@@ -1634,7 +1658,7 @@ impl Copier<'_> {
 						// Replace the missing input with padding.
 						0
 					} else {
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 				},
 			};
@@ -1660,20 +1684,20 @@ impl Copier<'_> {
 					let error = error.unwrap_or_else(|| io::Error::from(io::ErrorKind::WriteZero));
 					let name = self.output_name.quote().to_string();
 					self.diagnose_errno(&error, format!("error writing {name}"));
-					return Ok(Some(1));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Some(1)))));
 				}
 				if n == ibs {
 					self.w_full += 1;
 				} else {
 					self.w_partial += 1;
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 
 			if self.translation_needed {
-				for byte in &mut ibuf[start..start + n] {
+				IntoIterator::into_iter(&mut ibuf[start..start + n]).for_each(|byte| {
 					*byte = self.trans_table[usize::from(*byte)];
-				}
+				});
 			}
 
 			let (from, len) =
@@ -1686,7 +1710,11 @@ impl Copier<'_> {
 			} else {
 				self.copy_simple(block)?;
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		Ok(None)
 	}
 
@@ -1707,9 +1735,9 @@ impl Copier<'_> {
 			len -= 1;
 			self.saved_byte = Some(ibuf[from + len]);
 		}
-		for [a, b] in ibuf[from..from + len].as_chunks_mut::<2>().0 {
+		IntoIterator::into_iter(ibuf[from..from + len].as_chunks_mut::<2>().0).for_each(|[a, b]| {
 			std::mem::swap(a, b);
-		}
+		});
 		(from, len)
 	}
 
@@ -1747,7 +1775,10 @@ impl Copier<'_> {
 
 	fn copy_simple(&mut self, mut buf: &[u8]) -> Result<(), Exit> {
 		let obs = self.s.output_blocksize;
-		while !buf.is_empty() {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Exit> {
+			if !(!buf.is_empty()) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let nfree = buf.len().min(obs - self.oc);
 			if let Some(obuf) = self.obuf.as_mut() {
 				obuf[self.oc..self.oc + nfree].copy_from_slice(&buf[..nfree]);
@@ -1757,7 +1788,8 @@ impl Copier<'_> {
 			if self.oc >= obs {
 				self.write_output()?;
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -1765,11 +1797,12 @@ impl Copier<'_> {
 	/// space padded; longer records are truncated and counted.
 	fn copy_with_block(&mut self, buf: &[u8]) -> Result<(), Exit> {
 		let cbs = self.s.conversion_blocksize;
-		for &byte in buf {
+		IntoIterator::into_iter(buf).try_for_each(|&byte| -> Result<(), Exit> {
 			if byte == self.newline_character {
-				for _ in self.col.min(cbs)..cbs {
+				(self.col.min(cbs)..cbs).try_for_each(|_| -> Result<(), Exit> {
 					self.output_char(self.space_character)?;
-				}
+					Ok(())
+				})?;
 				self.col = 0;
 			} else {
 				if self.col == cbs {
@@ -1779,7 +1812,8 @@ impl Copier<'_> {
 				}
 				self.col = self.col.saturating_add(1);
 			}
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -1788,7 +1822,10 @@ impl Copier<'_> {
 	fn copy_with_unblock(&mut self, buf: &[u8]) -> Result<(), Exit> {
 		let cbs = self.s.conversion_blocksize;
 		let mut i = 0;
-		while i < buf.len() {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Exit> {
+			if !(i < buf.len()) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let byte = buf[i];
 			let col = self.col;
 			self.col += 1;
@@ -1797,19 +1834,24 @@ impl Copier<'_> {
 				self.pending_spaces = 0;
 				self.output_char(self.newline_character)?;
 				// Reprocess this byte as the start of the next record.
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if byte == self.space_character {
 				self.pending_spaces += 1;
 			} else {
-				while self.pending_spaces != 0 {
+				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Exit> {
+					if !(self.pending_spaces != 0) {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
 					self.output_char(self.space_character)?;
 					self.pending_spaces -= 1;
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 				self.output_char(byte)?;
 			}
 			i += 1;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 

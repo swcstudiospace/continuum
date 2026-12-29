@@ -42,14 +42,18 @@ macro_rules! prompt_yes {
 fn read_yes(host: &mut Host) -> bool {
 	let mut byte = [0u8; 1];
 	let mut first = None;
-	loop {
+	match omp_continuum::unfold(|| {
 		match host.stdin.read(&mut byte) {
-			Ok(0) => break,
-			Err(_) => return false,
-			Ok(_) if byte[0] == b'\n' => break,
+			Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
+			Err(_) => return Some(std::ops::ControlFlow::Break(false)),
+			Ok(_) if byte[0] == b'\n' => return Some(std::ops::ControlFlow::Continue(())),
 			Ok(_) => first.get_or_insert(byte[0]),
 		};
-	}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	matches!(first, Some(b'y' | b'Y'))
 }
 
@@ -560,15 +564,15 @@ pub fn safe_remove_dir_recursive_impl(
 	// until memory runs out, since descriptors let the walk pass PATH_MAX.
 	let mut ancestors = HashSet::from([(dev, ino)]);
 
-	loop {
+	omp_continuum::unfold(|| {
 		if host.is_cancelled() {
-			return true;
+			return Some(true);
 		}
 
 		let Some(entry_name) = entries.next() else {
 			// This directory is done: resume its parent, which removes it.
 			let Some(parent) = stack.pop() else {
-				return error;
+				return Some(error);
 			};
 			cur_fd = if let Some(fd) = parent.dir_fd {
 				fd
@@ -578,7 +582,7 @@ pub fn safe_remove_dir_recursive_impl(
 					Err(e) => {
 						// Name the parent, not the entry we came up from.
 						path_buf.truncate(parent.path_len);
-						return show_removal_error(host, e, path_of(&path_buf));
+						return Some(show_removal_error(host, e, path_of(&path_buf)));
 					},
 				}
 			};
@@ -596,7 +600,7 @@ pub fn safe_remove_dir_recursive_impl(
 				error |= handle_unlink(host, &cur_fd, &parent.entry_name, path_of(&path_buf), true, options);
 			}
 			path_buf.truncate(parent.path_len);
-			continue;
+			return None;
 		};
 
 		let parent_len = path_buf.len();
@@ -693,7 +697,8 @@ pub fn safe_remove_dir_recursive_impl(
 		if !descended {
 			path_buf.truncate(parent_len);
 		}
-	}
+		None
+	})
 }
 
 #[cfg(target_os = "redox")]
@@ -1062,16 +1067,19 @@ impl Utility for Rm {
 	const NAME: &'static str = "rm";
 	fn rewrite_argv(argv: Vec<OsString>) -> Result<Vec<OsString>, String> {
 		const FULL: &str = "--no-preserve-root";
-		for arg in argv.iter().skip(1) {
+		if let std::ops::ControlFlow::Break(Some(value)) = argv.iter().skip(1).try_for_each(|arg| {
 			let Some(arg) = arg.to_str() else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			if arg == "--" {
-				break;
+				return std::ops::ControlFlow::Break(None);
 			}
 			if arg.starts_with("--") && arg.len() < FULL.len() && FULL.starts_with(arg) {
-				return Err(RmError::MayNotAbbreviateNoPreserveRoot.to_string());
+				return std::ops::ControlFlow::Break(Some(Err(RmError::MayNotAbbreviateNoPreserveRoot.to_string())));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Ok(argv)
 	}
@@ -1285,9 +1293,9 @@ pub fn uu_app() -> Command {
 pub fn remove(host: &mut Host, files: &[&OsStr], options: &Options) -> bool {
 	let mut had_err = false;
 
-	for filename in files {
+	let _ = IntoIterator::into_iter(files).try_for_each(|filename| {
 		if host.is_cancelled() {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 
 		let file = Path::new(filename);
@@ -1302,7 +1310,7 @@ pub fn remove(host: &mut Host, files: &[&OsStr], options: &Options) -> bool {
 				show_error!(host, "{}", RmError::CannotRemoveNoSuchFile(filename.to_os_string()));
 				had_err = true;
 			}
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 
 		// Check if the path (potentially with trailing slash) resolves to root
@@ -1315,7 +1323,7 @@ pub fn remove(host: &mut Host, files: &[&OsStr], options: &Options) -> bool {
 		{
 			show_preserve_root_error(host, file, &root);
 			had_err = true;
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 
 		had_err = match host.fs().symlink_metadata(&host.resolve(file)) {
@@ -1332,7 +1340,8 @@ pub fn remove(host: &mut Host, files: &[&OsStr], options: &Options) -> bool {
 			Err(e) => report_unless_missing(host, e, file, options),
 		}
 		.bitor(had_err);
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 
 	had_err
 }
@@ -1474,9 +1483,9 @@ fn remove_dir_recursive_with_provider(
 	};
 
 	let mut error = false;
-	for entry in entries {
+	if let std::ops::ControlFlow::Break(Some(value)) = IntoIterator::into_iter(entries).try_for_each(|entry| {
 		if host.is_cancelled() {
-			return true;
+			return std::ops::ControlFlow::Break(Some(true));
 		}
 		match entry {
 			Ok(entry) => {
@@ -1492,9 +1501,12 @@ fn remove_dir_recursive_with_provider(
 			},
 			Err(e) => {
 				error |= report_unless_missing(host, e, path, options);
-				break;
+				return std::ops::ControlFlow::Break(None);
 			},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	if error {
@@ -1811,15 +1823,16 @@ fn clean_trailing_slashes(path: &Path) -> &Path {
 		};
 		// Checks if element at the end is a '/'
 		if path_bytes[idx] == dir_separator {
-			for i in (1..path_bytes.len()).rev() {
+			let _ = (1..path_bytes.len()).rev().try_for_each(|i| {
 				// Will break at the start of the continuous sequence of '/', eg: "abc//////" ,
 				// will break at "abc/", this will clean ////// to the root '/', so we have
 				// to be careful to not delete the root.
 				if path_bytes[i - 1] != dir_separator {
 					idx = i;
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			#[cfg(unix)]
 			return Path::new(OsStr::from_bytes(&path_bytes[0..=idx]));
 

@@ -97,20 +97,24 @@ impl<'f> BasisMap<'f> {
 				}
 			}
 		}
-		while filled < size {
+		omp_continuum::unfold(|| {
+			if !(filled < size) {
+				return Some(());
+			}
 			let mut f = self.file;
 			match f.read(&mut self.buf[filled..size]) {
 				Ok(0) | Err(_) => {
 					self.buf[filled..size].fill(0);
 					self.fd_pos = None;
-					break;
+					return Some(());
 				}
 				Ok(n) => {
 					filled += n;
 					self.fd_pos = self.fd_pos.map(|pos| pos + n as u64);
 				}
 			}
-		}
+			None
+		});
 		self.start = start;
 		self.len = size;
 		let at = fudge as usize;
@@ -258,15 +262,18 @@ impl<'f> Output<'f> {
 		let mut start = lead;
 		let mut i = lead;
 		let result = (|| -> io::Result<()> {
-			while i < end {
+			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+				if !(i < end) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				if data[i] != 0 {
 					i += 1;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				let run = data[i..end].iter().take_while(|&&b| b == 0).count();
 				if run < SPARSE_WRITE_SIZE {
 					i += run;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if i > start {
 					if !use_seek {
@@ -278,7 +285,8 @@ impl<'f> Output<'f> {
 				self.sparse_seek += run as u64;
 				i += run;
 				start = i;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			if end > start {
 				if !use_seek {
 					self.track(offset + start as u64, end - start);
@@ -323,24 +331,31 @@ pub(super) fn punch_hole(file: &File, pos: u64, len: u64) -> io::Result<()> {
 		let (Ok(off), Ok(n)) = (libc::off_t::try_from(pos), libc::off_t::try_from(len)) else {
 			return Err(io::Error::from_raw_os_error(libc::EFBIG));
 		};
-		for mode in [libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE, libc::FALLOC_FL_ZERO_RANGE] {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter([libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE, libc::FALLOC_FL_ZERO_RANGE]), |mode| -> io::Result<std::ops::ControlFlow<_>> {
 			// SAFETY: `fd` is the open descriptor `native` owns for the whole call.
 			if unsafe { libc::fallocate(fd, mode, off, n) } == 0 {
 				let mut f = file;
 				f.seek(SeekFrom::Start(pos + len))?;
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 	}
 	let mut f = file;
 	f.seek(SeekFrom::Start(pos))?;
 	let zeros = [0u8; 4096];
 	let mut left = len;
-	while left > 0 {
+	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		if !(left > 0) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		let n = left.min(zeros.len() as u64) as usize;
 		f.write_all(&zeros[..n])?;
 		left -= n as u64;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(())
 }
 
@@ -520,12 +535,16 @@ impl Receiver<'_, '_> {
 				let chunk = CHUNK_SIZE as u64;
 				let mut offset = 0u64;
 				let mut j = chunk;
-				while j < flength {
+				omp_continuum::unfold(|| {
+					if !(j < flength) {
+						return Some(());
+					}
 					self.progress_show(offset, total);
 					st.digest.update(map.map(offset, CHUNK_SIZE));
 					offset = j;
 					j += chunk;
-				}
+					None
+				});
 				if offset < flength {
 					self.progress_show(offset, total);
 					st.digest.update(map.map(offset, (flength - offset) as usize));
@@ -547,12 +566,12 @@ impl Receiver<'_, '_> {
 			}
 		}
 
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
 			ctx.check_cancel()?;
 			let offset = st.offset;
 			// The literal borrows the decoder: everything below touches other fields only.
 			match self.dec.recv(input)? {
-				Token::End => break,
+				Token::End => return Ok(std::ops::ControlFlow::Break(())),
 				Token::Literal(data) => {
 					progress_show(ctx, offset, total);
 					if keepalive {
@@ -602,7 +621,7 @@ impl Receiver<'_, '_> {
 							.at("receiver.c", 620));
 						}
 						st.offset += len as u64;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					};
 					if deltasum >= 3 {
 						let seek = if self.updating_basis && offset == offset2 { " (seek)" } else { "" };
@@ -629,8 +648,8 @@ impl Receiver<'_, '_> {
 					st.offset += len as u64;
 				}
 			}
-		}
-		Ok(())
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	fn add_touched(&self, touched: i64) {

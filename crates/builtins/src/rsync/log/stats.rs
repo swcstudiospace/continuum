@@ -53,7 +53,7 @@ fn itemized_counts(prefix: &str, counts: [i32; 5], human: u8) -> String {
 		let parts = [reg, counts[1], counts[2], counts[3], counts[4]];
 		let labels = ["reg", "dir", "link", "dev", "special"];
 		let mut sep = " (";
-		for (label, count) in labels.iter().zip(parts) {
+		labels.iter().zip(parts).for_each(|(label, count)| {
 			if count != 0 {
 				line.push_str(sep);
 				line.push_str(label);
@@ -61,7 +61,7 @@ fn itemized_counts(prefix: &str, counts: [i32; 5], human: u8) -> String {
 				line.push_str(&big_num(i64::from(count), comma));
 				sep = ", ";
 			}
-		}
+		});
 		line.push(')');
 	}
 	line.push('\n');

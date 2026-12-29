@@ -424,17 +424,18 @@ pub(crate) fn read_chunks(
 	mut consume: impl FnMut(&[u8]),
 ) -> io::Result<()> {
 	let mut buffer = vec![0; READ_BUFFER_SIZE];
-	loop {
+	return omp_continuum::unfold(|| {
 		if cancel.load(Ordering::Relaxed) {
-			return Err(io::ErrorKind::Interrupted.into());
+			return Some(Err(io::ErrorKind::Interrupted.into()));
 		}
 		match reader.read(&mut buffer) {
-			Ok(0) => return Ok(()),
+			Ok(0) => return Some(Ok(())),
 			Ok(read) => consume(&buffer[..read]),
 			Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-			Err(error) => return Err(error),
+			Err(error) => return Some(Err(error)),
 		}
-	}
+		None
+	});
 }
 
 /// Finishes `digest` and renders the result as lowercase hexadecimal.
@@ -443,10 +444,10 @@ pub(crate) fn finish_hex(digest: &mut dyn sum::Digest) -> String {
 	let mut bytes = vec![0; digest.output_bytes()];
 	digest.hash_finalize(&mut bytes);
 	let mut hex = String::with_capacity(bytes.len() * 2);
-	for byte in bytes {
+	IntoIterator::into_iter(bytes).for_each(|byte| {
 		hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
 		hex.push(char::from(DIGITS[usize::from(byte & 0xf)]));
-	}
+	});
 	hex
 }
 
@@ -820,13 +821,14 @@ where
 {
 	let mut files = files.peekable();
 
-	while let Some(filename) = files.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> ExecResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match files.next() {
+		Some(filename) => {
 		if host.is_cancelled() {
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 		// Check that in raw mode, we are not provided with several files.
 		if options.output_format.is_raw() && files.peek().is_some() {
-			return Err(failure(ChecksumError::RawMultipleFiles));
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(failure(ChecksumError::RawMultipleFiles)))));
 		}
 
 		let filepath = std::path::Path::new(filename);
@@ -835,7 +837,7 @@ where
 		let file_buf;
 		if host.fs().is_dir(&resolved_filepath) {
 			host.error(format!("{}: Is a directory", filepath.display()), 1);
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 
 		// Handle the file input
@@ -849,7 +851,7 @@ where
 					Ok(file) => file,
 					Err(err) => {
 						host.error(format!("{}: {err}", filepath.display()), 1);
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					},
 				};
 				Box::new(file_buf) as Box<dyn Read>
@@ -877,7 +879,7 @@ where
 			OutputFormat::Raw => {
 				// Cannot handle multiple files anyway, output immediately.
 				digest_output.write_raw(&mut host.stdout)?;
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(()))));
 			},
 			OutputFormat::Legacy => {
 				print_legacy_checksum(host, &options, filename, &digest_output, sz);
@@ -897,6 +899,11 @@ where
 		}
 
 		let _ = write!(&mut host.stdout, "{}", options.line_ending);
+		Ok(std::ops::ControlFlow::Continue(()))
+	}
+		_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+	} })? {
+		return value;
 	}
 	Ok(())
 }
@@ -1255,7 +1262,7 @@ impl LineFormat {
 
 		let mut is_base64 = false;
 
-		for index in 0..checksum.len() {
+		if let std::ops::ControlFlow::Break(Some(value)) = (0..checksum.len()).try_for_each(|index| {
 			match checksum[index..] {
 				// ASCII alphanumeric
 				[b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9', ..] => (),
@@ -1264,11 +1271,14 @@ impl LineFormat {
 				// Base64 end of string padding
 				[b'='] | [b'=', b'='] | [b'=', b'=', b'='] => {
 					is_base64 = true;
-					break;
+					return std::ops::ControlFlow::Break(None);
 				},
 				// Any other character means the checksum is wrong
-				_ => return None,
+				_ => return std::ops::ControlFlow::Break(Some(None)),
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 
 		// If base64 characters were encountered, make sure the checksum has a
@@ -1367,7 +1377,7 @@ fn forgiving_base64_decode(input: &[u8]) -> Option<Vec<u8>> {
 
 	let mut output = Vec::with_capacity(input.len() / 4 * 3 + 2);
 	let (chunks, remainder) = input.as_chunks::<4>();
-	for &[a, b, c, d] in chunks {
+	IntoIterator::into_iter(chunks).try_for_each(|&[a, b, c, d]| -> Option<()> {
 		let a = sextet(a)?;
 		let b = sextet(b)?;
 		let c = sextet(c)?;
@@ -1377,7 +1387,8 @@ fn forgiving_base64_decode(input: &[u8]) -> Option<Vec<u8>> {
 			(b << 4) | (c >> 2),
 			(c << 6) | d,
 		]);
-	}
+		Some(())
+	})?;
 	match remainder {
 		[] => {},
 		[a, b] => output.push((sextet(*a)? << 2) | (sextet(*b)? >> 4)),
@@ -1749,10 +1760,10 @@ fn process_checksum_file(
 
 	let mut cached_line_format = None;
 	let mut last_algo = None;
-	for (i, line) in lines.into_iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = lines.into_iter().enumerate().try_for_each(|(i, line)| {
 		// An aborted check reports no summary for the lines it skipped.
 		if host.is_cancelled() {
-			return Err(FileCheckError::Failed);
+			return std::ops::ControlFlow::Break(Err(FileCheckError::Failed));
 		}
 		let line_result = process_checksum_line(
 			host,
@@ -1767,7 +1778,7 @@ fn process_checksum_file(
 
 		use LineCheckError::*;
 		match &line_result {
-			Err(Critical(error)) => return Err(FileCheckError::Critical(error.clone())),
+			Err(Critical(error)) => return std::ops::ControlFlow::Break(Err(FileCheckError::Critical(error.clone()))),
 			Err(Skipped) => (),
 			_ => res.total += 1,
 		}
@@ -1798,6 +1809,9 @@ fn process_checksum_file(
 			Err(FileNotFound) if !opts.ignore_missing => res.failed_open_file += 1,
 			_ => (),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	let filename_display = || {
@@ -1842,17 +1856,20 @@ where
 	I: Iterator<Item = &'a OsStr>,
 {
 	let mut failed = false;
-	for filename_input in files {
+	if let std::ops::ControlFlow::Break(Some(value)) = IntoIterator::into_iter(files).try_for_each(|filename_input| {
 		if host.is_cancelled() {
 			failed = true;
-			break;
+			return std::ops::ControlFlow::Break(None);
 		}
 		use FileCheckError::*;
 		match process_checksum_file(host, filename_input, algo_kind, length_input, opts) {
-			Err(Critical(error)) => return Err(error),
+			Err(Critical(error)) => return std::ops::ControlFlow::Break(Some(Err(error))),
 			Err(Failed | CantOpenChecksumFile) => failed = true,
 			Ok(()) => (),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if failed { Err(Failure(String::new())) } else { Ok(()) }
 }

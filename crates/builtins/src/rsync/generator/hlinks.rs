@@ -44,15 +44,22 @@ impl Gen<'_> {
 	/// check_prior: is the previous member still around, or only its name?
 	fn check_prior(&mut self, key: i32, gnum: i32) -> Prior {
 		let mut prev = self.hl_prev(key);
-		while prev >= 0 && self.seg_for(prev).is_some() {
+		let usable = omp_continuum::unfold(|| {
+			if !(prev >= 0 && self.seg_for(prev).is_some()) {
+				return Some(None);
+			}
 			let Some(fp) = self.file(prev) else {
-				break;
+				return Some(None);
 			};
 			if fp.flags & FLAG_SKIP_HLINK == 0 {
-				return Prior::Entry(prev);
+				return Some(Some(prev));
 			}
 			prev = self.hl_prev(prev);
 			self.set_hl_prev(key, prev);
+			None
+		});
+		if let Some(entry) = usable {
+			return Prior::Entry(entry);
 		}
 		if self.inc() {
 			let found = {
@@ -216,17 +223,17 @@ impl Gen<'_> {
 		if statret < 0 && !self.trees.alt_dirs.is_empty() {
 			// A matching alt-dest item is not reported as a change.
 			let mut matched: Option<Sx> = None;
-			for j in 0..self.trees.alt_dirs.len() {
+			let _ = (0..self.trees.alt_dirs.len()).try_for_each(|j| {
 				let Ok(alt) = self.alt_loc(j, fname) else {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				};
 				let Ok(st) = self.stat_loc(&alt.tree, &alt.rel, false) else {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				};
 				let mut alt_sx = Sx::of(st, &alt.tree, &alt.rel);
 				if self.opts.alt_dest_type == LINK_DEST {
 					if prev_id.is_none() || alt_sx.dev_ino() != prev_id {
-						continue;
+						return std::ops::ControlFlow::Continue(());
 					}
 					statret = 1;
 					if self.stdout_has_i() == 0 || (self.info(Info::Name) < 2 && self.stdout_has_i() < 2) {
@@ -237,18 +244,19 @@ impl Gen<'_> {
 						}
 					}
 					matched = Some(alt_sx);
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				if !file.is_reg() || !self.quick_check_ok(super::Ftype::Reg, &alt, &file, &alt_sx) {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				statret = 1;
 				let unchanged = self.unchanged_attrs(&file, &mut alt_sx);
 				matched = Some(alt_sx);
 				if unchanged {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			if statret == 1
 				&& let Some(alt_sx) = matched
 			{
@@ -368,10 +376,13 @@ impl Gen<'_> {
 			return Ok(());
 		};
 
-		while prev_ndx >= 0 {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+			if !(prev_ndx >= 0) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
 			let ndx = prev_ndx;
 			let Some(seg) = self.seg_for(ndx) else {
-				return Err(self.ndx_error(ndx, "finish_hard_link"));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(self.ndx_error(ndx, "finish_hard_link")))));
 			};
 			self.add_flags(ndx, FLAG_HLINK_DONE);
 			self.clear_flags(ndx, FLAG_HLINK_FIRST);
@@ -391,11 +402,14 @@ impl Gen<'_> {
 			};
 			Self::bump(&mut self.in_progress, seg, -1);
 			if val < 0 {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if self.opts.remove_source_files == 1 && self.opts.do_xfers {
 				self.send_success(fname, ndx)?;
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 
 		if self.inc() {

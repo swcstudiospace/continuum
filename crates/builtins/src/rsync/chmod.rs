@@ -98,9 +98,10 @@ impl ChmodRules {
 	) -> Result<Self, String> {
 		let invalid = || format!("Invalid argument passed to --chmod ({spec})");
 		let mut rules = prior.unwrap_or_default();
-		for part in spec.as_bytes().split(|&b| b == b',') {
+		spec.as_bytes().split(|&b| b == b',').try_for_each(|part| -> Result<(), String> {
 			rules.clauses.push(parse_clause(part, umask).ok_or_else(invalid)?);
-		}
+			Ok(())
+		})?;
 		Ok(rules)
 	}
 
@@ -111,17 +112,17 @@ impl ChmodRules {
 		let is_dir = mode_is_dir(mode);
 		let was_exec = mode & 0o111 != 0;
 		let mut perms = mode & CHMOD_BITS;
-		for clause in &self.clauses {
+		IntoIterator::into_iter(&self.clauses).for_each(|clause| {
 			match clause.scope {
-				Scope::Dirs if !is_dir => continue,
-				Scope::Files if is_dir => continue,
+				Scope::Dirs if !is_dir => return,
+				Scope::Files if is_dir => return,
 				_ => {},
 			}
 			perms = match clause.action {
 				Action::Set(value) => value,
 				Action::Symbolic(sym) => apply_symbolic(&sym, perms, is_dir, was_exec),
 			};
-		}
+		});
 		perms | type_bits
 	}
 }
@@ -185,7 +186,8 @@ fn parse_clause(text: &[u8], umask: u32) -> Option<Clause> {
 	let mut class_specials = 0u32;
 	let mut i = 0;
 	// Prefix: D/F and the class letters, in any order.
-	let op = loop {
+	// Ends on the operator, or on the whole clause when the prefix is an octal mode.
+	let ended = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Result<Op, Clause>>> {
 		let &c = text.get(i)?;
 		i += 1;
 		match c {
@@ -214,22 +216,30 @@ fn parse_clause(text: &[u8], umask: u32) -> Option<Clause> {
 				classes |= ALL;
 				class_specials |= S_ISUID | S_ISGID;
 			},
-			b'+' => break Op::Add,
-			b'-' => break Op::Remove,
-			b'=' => break Op::Assign,
+			b'+' => return Some(std::ops::ControlFlow::Break(Ok(Op::Add))),
+			b'-' => return Some(std::ops::ControlFlow::Break(Ok(Op::Remove))),
+			b'=' => return Some(std::ops::ControlFlow::Break(Ok(Op::Assign))),
 			b'0'..=b'7' if classes == 0 => {
 				let value = parse_octal(&text[i - 1..])?;
-				return Some(Clause { scope, action: Action::Set(value) });
+				return Some(std::ops::ControlFlow::Break(Err(Clause {
+					scope,
+					action: Action::Set(value),
+				})));
 			},
 			_ => return None,
 		}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
+	let op = match ended {
+		Ok(op) => op,
+		Err(clause) => return Some(clause),
 	};
 
 	let mut rwx = 0u32;
 	let mut cond_exec = false;
 	let mut specials = 0u32;
 	let mut copy_from = 0u32;
-	for &c in &text[i..] {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&text[i..]).try_for_each(|&c| {
 		let copy_class = match c {
 			b'u' => Some(USER),
 			b'g' => Some(GROUP),
@@ -238,13 +248,13 @@ fn parse_clause(text: &[u8], umask: u32) -> Option<Clause> {
 		};
 		if let Some(class) = copy_class {
 			if rwx != 0 || specials != 0 || copy_from != 0 {
-				return None;
+				return std::ops::ControlFlow::Break(None);
 			}
 			copy_from = class;
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if copy_from != 0 {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		match c {
 			b'r' => rwx |= 4,
@@ -262,8 +272,11 @@ fn parse_clause(text: &[u8], umask: u32) -> Option<Clause> {
 				}
 			},
 			b't' => specials |= S_ISVTX,
-			_ => return None,
+			_ => return std::ops::ControlFlow::Break(None),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	let named = classes != 0;
@@ -287,14 +300,17 @@ fn parse_clause(text: &[u8], umask: u32) -> Option<Clause> {
 /// All-octal-digit tail of an octal clause, at most `07777`.
 fn parse_octal(digits: &[u8]) -> Option<u32> {
 	let mut value = 0u32;
-	for &d in digits {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(digits).try_for_each(|&d| {
 		if !(b'0'..=b'7').contains(&d) {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		value = value * 8 + u32::from(d - b'0');
 		if value > CHMOD_BITS {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Some(value)
 }

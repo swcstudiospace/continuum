@@ -171,29 +171,49 @@ impl Exec {
 	pub(super) async fn push(&mut self, path: &Path, host: &mut Host, out: &mut impl Write) -> io::Result<()> {
 		match &mut self.mode {
 			Mode::Each(commands) => {
-				for command in commands.iter() {
-					let argv = command.iter().map(|arg| arg.render(path, &self.separator)).collect();
-					if self.runner.run(argv, host).await? != Ran::Ok {
-						break;
+				let (separator, runner) = (&self.separator, &mut self.runner);
+				omp_continuum::drive((commands.iter(), runner, host), |(mut commands, runner, host)| async move {
+					let Some(command) = commands.next() else {
+						return std::ops::ControlFlow::Break(Ok(()));
+					};
+					let argv = command.iter().map(|arg| arg.render(path, separator)).collect();
+					match runner.run(argv, host).await {
+						Ok(Ran::Ok) => std::ops::ControlFlow::Continue((commands, runner, host)),
+						Ok(_) => std::ops::ControlFlow::Break(Ok(())),
+						Err(err) => std::ops::ControlFlow::Break(Err::<(), io::Error>(err)),
 					}
-				}
+				})
+				.await?;
 				if self.print0 {
 					out.write_all(b"\0")?;
 				}
 			},
 			Mode::Batch(batches) => {
-				for batch in batches.iter_mut() {
-					let arg = batch.arg.render(path, &self.separator);
-					if batch.is_full(&arg) && !self.runner.run_batch(batch, host).await? {
-						self.stopped = true;
-						return Ok(());
+				let (separator, runner, stopped) = (&self.separator, &mut self.runner, &mut self.stopped);
+				let pending = (batches.iter_mut(), runner, stopped, host);
+				omp_continuum::drive(pending, |(mut batches, runner, stopped, host)| async move {
+					let Some(batch) = batches.next() else {
+						return std::ops::ControlFlow::Break(Ok(()));
+					};
+					let arg = batch.arg.render(path, separator);
+					if batch.is_full(&arg) {
+						match runner.run_batch(batch, host).await {
+							Ok(true) => {},
+							Ok(false) => {
+								*stopped = true;
+								return std::ops::ControlFlow::Break(Ok(()));
+							},
+							Err(err) => return std::ops::ControlFlow::Break(Err::<(), io::Error>(err)),
+						}
 					}
 					if let Err(err) = batch.add(&arg) {
-						self.runner.problem(&err, host);
-						self.stopped = true;
-						return Ok(());
+						runner.problem(&err, host);
+						*stopped = true;
+						return std::ops::ControlFlow::Break(Ok(()));
 					}
-				}
+					std::ops::ControlFlow::Continue((batches, runner, stopped, host))
+				})
+				.await?;
 			},
 		}
 		Ok(())
@@ -209,11 +229,17 @@ impl Exec {
 			return Ok(());
 		}
 		if let Mode::Batch(batches) = &mut self.mode {
-			for batch in batches.iter_mut() {
-				if !self.runner.run_batch(batch, host).await? {
-					break;
+			omp_continuum::drive((batches.iter_mut(), &mut self.runner, host), |(mut batches, runner, host)| async move {
+				let Some(batch) = batches.next() else {
+					return std::ops::ControlFlow::Break(Ok(()));
+				};
+				match runner.run_batch(batch, host).await {
+					Ok(true) => std::ops::ControlFlow::Continue((batches, runner, host)),
+					Ok(false) => std::ops::ControlFlow::Break(Ok(())),
+					Err(err) => std::ops::ControlFlow::Break(Err::<(), io::Error>(err)),
 				}
-			}
+			})
+			.await?;
 		}
 		Ok(())
 	}
@@ -267,10 +293,10 @@ impl Batch {
 		let mut head = Vec::new();
 		let mut arg = None;
 		let mut tail = Vec::new();
-		for template in args.iter().map(|arg| Template::parse(arg.as_ref())) {
+		if let std::ops::ControlFlow::Break(value) = args.iter().map(|arg| Template::parse(arg.as_ref())).try_for_each(|template| {
 			if template.has_placeholder() {
 				if arg.replace(template).is_some() {
-					return Err(invalid("Only one placeholder allowed for batch commands"));
+					return std::ops::ControlFlow::Break(Err(invalid("Only one placeholder allowed for batch commands")));
 				}
 			} else {
 				// No placeholder: the path is never consulted.
@@ -281,6 +307,9 @@ impl Batch {
 					tail.push(text);
 				}
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		if head.is_empty() {
 			return Err(invalid("First argument of --exec-batch must be a fixed executable, not a placeholder"));

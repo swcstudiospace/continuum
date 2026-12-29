@@ -59,12 +59,16 @@ fn measure_socketpair() -> usize {
 	}
 	let chunk = [0u8; 1024];
 	let mut total = 0usize;
-	while total < 16 * 1024 * 1024 {
+	omp_continuum::unfold(|| {
+		if !(total < 16 * 1024 * 1024) {
+			return Some(());
+		}
 		match (&ours).write(&chunk) {
-			Ok(0) | Err(_) => break,
+			Ok(0) | Err(_) => return Some(()),
 			Ok(n) => total += n,
 		}
-	}
+		None
+	});
 	if total == 0 { FALLBACK } else { total }
 }
 
@@ -216,17 +220,18 @@ impl ChildGuard {
 			std::thread::Builder::new()
 				.name("rsync-child-watchdog".into())
 				.spawn(move || {
-					loop {
+					return omp_continuum::unfold(|| {
 						match stopped.recv_timeout(Duration::from_millis(50)) {
 							Err(flume::RecvTimeoutError::Timeout) => {
 								if cancel.load(Ordering::Relaxed) {
 									let _ = lock(&child).kill();
-									return;
+									return Some(());
 								}
 							}
-							_ => return,
+							_ => return Some(()),
 						}
-					}
+						None
+					});
 				})
 				.ok()
 		};
@@ -250,20 +255,24 @@ impl ChildGuard {
 
 	/// Waits for the child, observing cancellation, then maps its status.
 	fn wait(mut self) -> Result<(), RsyncError> {
-		let status = loop {
+		let status = match omp_continuum::unfold(|| {
 			if self.cancel.load(Ordering::Relaxed) {
 				let mut child = lock(&self.child);
 				let _ = child.kill();
 				let _ = child.wait();
 				self.reaped = true;
-				return Err(RsyncError::cancelled());
+				return Some(std::ops::ControlFlow::Break(Err(RsyncError::cancelled())));
 			}
 			match lock(&self.child).try_wait() {
-				Ok(Some(status)) => break Ok(status),
+				Ok(Some(status)) => return Some(std::ops::ControlFlow::Continue(Ok(status))),
 				Ok(None) => {}
-				Err(err) => break Err(err),
+				Err(err) => return Some(std::ops::ControlFlow::Continue(Err(err))),
 			}
 			std::thread::sleep(Duration::from_millis(20));
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		};
 		self.reaped = true;
 		self.stop_watchdog();
@@ -287,9 +296,13 @@ impl ChildGuard {
 	fn drain_stderr(&mut self) {
 		if let Some(handle) = self.stderr.take() {
 			let until = Instant::now() + STDERR_DRAIN;
-			while !handle.is_finished() && Instant::now() < until {
+			omp_continuum::unfold(|| {
+				if !(!handle.is_finished() && Instant::now() < until) {
+					return Some(());
+				}
 				std::thread::sleep(Duration::from_millis(5));
-			}
+				None
+			});
 			if handle.is_finished() {
 				let _ = handle.join();
 			}
@@ -466,28 +479,26 @@ impl Read for SockReader {
 			return Ok(0);
 		}
 		let started = Instant::now();
-		loop {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<usize>> {
 			let wait = self.ctl.slice(&self.cancel, started, true)?;
 			if !self.sock.ready(false, wait)? {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			match self.sock.read_now(buf) {
 				Ok(n) => {
 					if n == 0 && self.cancel.load(Ordering::Relaxed) {
 						return Err(RsyncError::cancelled_io());
 					}
-					return Ok(n);
+					Ok(std::ops::ControlFlow::Break(n))
 				}
-				Err(err) if retryable(&err) => {}
-				Err(err) => {
-					return Err(if self.cancel.load(Ordering::Relaxed) {
-						RsyncError::cancelled_io()
-					} else {
-						err
-					});
-				}
+				Err(err) if retryable(&err) => Ok(std::ops::ControlFlow::Continue(())),
+				Err(err) => Err(if self.cancel.load(Ordering::Relaxed) {
+					RsyncError::cancelled_io()
+				} else {
+					err
+				}),
 			}
-		}
+		})
 	}
 }
 
@@ -504,23 +515,21 @@ impl Write for SockWriter {
 			return Ok(0);
 		}
 		let started = Instant::now();
-		loop {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<usize>> {
 			let wait = self.ctl.slice(&self.cancel, started, false)?;
 			if !self.sock.ready(true, wait)? {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			match self.sock.write_now(buf) {
-				Ok(n) => return Ok(n),
-				Err(err) if retryable(&err) => {}
-				Err(err) => {
-					return Err(if self.cancel.load(Ordering::Relaxed) {
-						RsyncError::cancelled_io()
-					} else {
-						err
-					});
-				}
+				Ok(n) => Ok(std::ops::ControlFlow::Break(n)),
+				Err(err) if retryable(&err) => Ok(std::ops::ControlFlow::Continue(())),
+				Err(err) => Err(if self.cancel.load(Ordering::Relaxed) {
+					RsyncError::cancelled_io()
+				} else {
+					err
+				}),
 			}
-		}
+		})
 	}
 
 	fn flush(&mut self) -> io::Result<()> {
@@ -604,30 +613,37 @@ impl Read for PipeReader {
 			return Ok(0);
 		}
 		let started = Instant::now();
-		let mut state = lock(&self.pipe.state);
-		loop {
+		let state = lock(&self.pipe.state);
+		let read = std::iter::repeat(()).try_fold(state, |mut state, ()| {
 			if !state.buf.is_empty() {
 				let limit = if state.armed { state.boundary.take() } else { None };
 				state.armed = false;
 				let n = buf.len().min(state.buf.len()).min(limit.unwrap_or(usize::MAX));
-				for (dst, src) in buf.iter_mut().zip(state.buf.drain(..n)) {
-					*dst = src;
-				}
+				buf.iter_mut().zip(state.buf.drain(..n)).for_each(|(dst, src)| *dst = src);
 				self.pipe.changed.notify_all();
-				return Ok(n);
+				return std::ops::ControlFlow::Break(Ok(n));
 			}
 			if state.writer_closed {
 				state.armed = false;
-				return Ok(0);
+				return std::ops::ControlFlow::Break(Ok(0));
 			}
-			let wait = self.ctl.slice(&self.cancel, started, true)?;
-			state = self
-				.pipe
-				.changed
-				.wait_timeout(state, wait)
-				.unwrap_or_else(std::sync::PoisonError::into_inner)
-				.0;
-		}
+			let wait = match self.ctl.slice(&self.cancel, started, true) {
+				Ok(wait) => wait,
+				Err(err) => return std::ops::ControlFlow::Break(Err(err)),
+			};
+			std::ops::ControlFlow::Continue(
+				self
+					.pipe
+					.changed
+					.wait_timeout(state, wait)
+					.unwrap_or_else(std::sync::PoisonError::into_inner)
+					.0,
+			)
+		});
+		let Some(result) = read.break_value() else {
+			unreachable!("an endless iterator only stops on a break");
+		};
+		result
 	}
 }
 
@@ -653,10 +669,10 @@ impl Write for PipeWriter {
 			return Err(RsyncError::cancelled_io());
 		}
 		let started = Instant::now();
-		let mut state = lock(&self.pipe.state);
-		loop {
+		let state = lock(&self.pipe.state);
+		let written = std::iter::repeat(()).try_fold(state, |mut state, ()| {
 			if state.reader_closed {
-				return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+				return std::ops::ControlFlow::Break(Err(io::Error::from(io::ErrorKind::BrokenPipe)));
 			}
 			let room = pipe_capacity().saturating_sub(state.buf.len());
 			if room > 0 {
@@ -670,16 +686,25 @@ impl Write for PipeWriter {
 					state.boundary = Some(n);
 				}
 				self.pipe.changed.notify_all();
-				return Ok(n);
+				return std::ops::ControlFlow::Break(Ok(n));
 			}
-			let wait = self.ctl.slice(&self.cancel, started, false)?;
-			state = self
-				.pipe
-				.changed
-				.wait_timeout(state, wait)
-				.unwrap_or_else(std::sync::PoisonError::into_inner)
-				.0;
-		}
+			let wait = match self.ctl.slice(&self.cancel, started, false) {
+				Ok(wait) => wait,
+				Err(err) => return std::ops::ControlFlow::Break(Err(err)),
+			};
+			std::ops::ControlFlow::Continue(
+				self
+					.pipe
+					.changed
+					.wait_timeout(state, wait)
+					.unwrap_or_else(std::sync::PoisonError::into_inner)
+					.0,
+			)
+		});
+		let Some(result) = written.break_value() else {
+			unreachable!("an endless iterator only stops on a break");
+		};
+		result
 	}
 
 	fn flush(&mut self) -> io::Result<()> {
@@ -800,21 +825,22 @@ impl PumpReader {
 		let (tx, rx) = flume::bounded::<io::Result<Vec<u8>>>(4);
 		let _ = std::thread::Builder::new().name("rsync-pipe-pump".into()).spawn(move || {
 			let mut buf = vec![0u8; 64 * 1024];
-			loop {
+			return omp_continuum::unfold(|| {
 				match src.read(&mut buf) {
-					Ok(0) => return,
+					Ok(0) => return Some(()),
 					Ok(n) => {
 						if tx.send(Ok(buf[..n].to_vec())).is_err() {
-							return;
+							return Some(());
 						}
 					}
 					Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
 					Err(err) => {
 						let _ = tx.send(Err(err));
-						return;
+						return Some(());
 					}
 				}
-			}
+				None
+			});
 		});
 		Self { rx, pending: Vec::new(), pos: 0, cancel, ctl }
 	}
@@ -827,7 +853,11 @@ impl Read for PumpReader {
 			return Ok(0);
 		}
 		let started = Instant::now();
-		while self.pos == self.pending.len() {
+		// Breaks with whether the sender is gone before anything was pending.
+		let closed = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<bool>> {
+			if self.pos != self.pending.len() {
+				return Ok(std::ops::ControlFlow::Break(false));
+			}
 			let wait = self.ctl.slice(&self.cancel, started, true)?;
 			match self.rx.recv_timeout(wait) {
 				Ok(Ok(chunk)) => {
@@ -840,10 +870,14 @@ impl Read for PumpReader {
 					return if self.cancel.load(Ordering::Relaxed) {
 						Err(RsyncError::cancelled_io())
 					} else {
-						Ok(0)
+						Ok(std::ops::ControlFlow::Break(true))
 					};
 				}
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		if closed {
+			return Ok(0);
 		}
 		let n = buf.len().min(self.pending.len() - self.pos);
 		buf[..n].copy_from_slice(&self.pending[self.pos..self.pos + n]);
@@ -886,26 +920,30 @@ pub(crate) fn split_rsh(cmd: &str) -> Result<Vec<String>, RsyncError> {
 	let bytes = cmd.as_bytes();
 	let mut words = Vec::new();
 	let mut i = 0;
-	while i < bytes.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(i < bytes.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if bytes[i] == b' ' {
 			i += 1;
-			continue;
+			return None;
 		}
 		if words.len() >= MAX_ARGS - MAX_SERVER_ARGS {
-			return Err(args_overflow());
+			return Some(std::ops::ControlFlow::Break(Err(args_overflow())));
 		}
 		let mut word = Vec::new();
 		let mut quote: Option<u8> = None;
-		while let Some(&c) = bytes.get(i) {
+		omp_continuum::unfold(|| match bytes.get(i) {
+			Some(&c) => {
 			if quote.is_none() && c == b' ' {
-				break;
+				return Some(());
 			}
 			if c == b'\'' || c == b'"' {
 				match quote {
 					None => {
 						quote = Some(c);
 						i += 1;
-						continue;
+						return None;
 					}
 					Some(q) if q == c => {
 						if bytes.get(i + 1) == Some(&c) {
@@ -915,23 +953,29 @@ pub(crate) fn split_rsh(cmd: &str) -> Result<Vec<String>, RsyncError> {
 							quote = None;
 							i += 1;
 						}
-						continue;
+						return None;
 					}
 					Some(_) => {}
 				}
 			}
 			word.push(c);
 			i += 1;
+			None
 		}
+			_ => Some(()),
+		});
 		if let Some(q) = quote {
-			return Err(RsyncError::new(
+			return Some(std::ops::ControlFlow::Break(Err(RsyncError::new(
 				RERR_SYNTAX,
 				format!("Missing trailing-{} in remote-shell command.", char::from(q)),
 			)
-			.at("main.c", 560));
+			.at("main.c", 560))));
 		}
 		// Splitting happens at ASCII bytes, so each word is still valid UTF-8.
 		words.push(String::from_utf8_lossy_owned(word));
+		None
+	}) {
+		return value;
 	}
 	Ok(words)
 }
@@ -1025,7 +1069,7 @@ pub(crate) fn safe_file_arg(arg: &[u8], rules: FileArgRules) -> Vec<u8> {
 /// metacharacters always, wildcards too unless `is_filename` (where an existing
 /// backslash that escapes a wildcard is kept as is instead of being doubled).
 pub(crate) fn escape_shell_arg(out: &mut Vec<u8>, arg: &[u8], is_filename: bool) {
-	for (i, &c) in arg.iter().enumerate() {
+	arg.iter().enumerate().for_each(|(i, &c)| {
 		if c == b'\\' {
 			let wild_next = arg.get(i + 1).is_some_and(|next| WILD_CHARS.contains(next));
 			if !is_filename || !wild_next {
@@ -1035,7 +1079,7 @@ pub(crate) fn escape_shell_arg(out: &mut Vec<u8>, arg: &[u8], is_filename: bool)
 			out.push(b'\\');
 		}
 		out.push(c);
-	}
+	});
 }
 
 /// The remote-shell invocation upstream's `do_cmd` builds.
@@ -1132,7 +1176,7 @@ pub(crate) fn child_argv_line(prefix: &str, args: &[&[u8]]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(size);
 	out.extend_from_slice(prefix.as_bytes());
 	out.push(b' ');
-	for arg in args {
+	IntoIterator::into_iter(args).for_each(|arg| {
 		let plain = arg.iter().all(|b| b.is_ascii_alphanumeric() || b",.-_=+@/".contains(b));
 		if plain {
 			out.extend_from_slice(arg);
@@ -1142,7 +1186,7 @@ pub(crate) fn child_argv_line(prefix: &str, args: &[&[u8]]) -> Vec<u8> {
 			out.extend_from_slice(arg);
 			out.extend_from_slice(b"\" ");
 		}
-	}
+	});
 	out.extend_from_slice(format!(" ({} args)\n", args.len()).as_bytes());
 	out
 }
@@ -1151,14 +1195,14 @@ pub(crate) fn child_argv_line(prefix: &str, args: &[&[u8]]) -> Vec<u8> {
 /// as `.`), ending with an empty string.
 pub(crate) fn secluded_stream(args: &[Vec<u8>]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(args.iter().map(|a| a.len() + 2).sum::<usize>() + 1);
-	for arg in args {
+	IntoIterator::into_iter(args).for_each(|arg| {
 		if arg.is_empty() {
 			out.push(b'.');
 		} else {
 			out.extend_from_slice(arg);
 		}
 		out.push(0);
-	}
+	});
 	out.push(0);
 	out
 }
@@ -1184,11 +1228,11 @@ pub(crate) fn spawn_shell(
 			all.push(b"(null)".to_vec());
 			all.extend(secluded.iter().skip(1).cloned());
 		}
-		for (i, arg) in all.iter().enumerate() {
+		all.iter().enumerate().for_each(|(i, arg)| {
 			line.extend_from_slice(format!("cmd[{i}]=").as_bytes());
 			line.extend_from_slice(arg);
 			line.push(b' ');
-		}
+		});
 		line.push(b'\n');
 		logger.rprintf(LogCode::Client, &line);
 	}

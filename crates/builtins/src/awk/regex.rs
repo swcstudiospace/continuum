@@ -57,12 +57,12 @@ impl AwkRegex {
 	/// A regex matching `literal` exactly.
 	pub fn literal(literal: &[u8]) -> Result<Self, String> {
 		let mut pattern = String::new();
-		for chunk in literal.utf8_chunks() {
+		IntoIterator::into_iter(literal.utf8_chunks()).for_each(|chunk| {
 			pattern.push_str(&regex::escape(chunk.valid()));
-			for byte in chunk.invalid() {
+			IntoIterator::into_iter(chunk.invalid()).for_each(|byte| {
 				let _ = write!(pattern, "(?-u:\\x{byte:02X})");
-			}
-		}
+			});
+		});
 		let re = Regex::new(&pattern).map_err(|err| first_line(&err.to_string()))?;
 		Ok(Self { re, longest: None })
 	}
@@ -106,23 +106,26 @@ fn translate(src: &[u8]) -> Result<String, String> {
 	let mut out = String::with_capacity(src.len() + 8);
 	let mut prev = Prev::Nothing;
 	let mut i = 0;
-	while i < src.len() {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+		if !(i < src.len()) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		let c = src[i];
 		match c {
 			b'\\' => {
 				i += 1;
 				if i >= src.len() {
 					out.push_str("\\\\");
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				i += push_escape(&mut out, &src[i..], false);
 				prev = Prev::Atom;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 			b'[' => {
 				i += push_bracket(&mut out, &src[i..])?;
 				prev = Prev::Atom;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 			b'(' => {
 				out.push('(');
@@ -182,7 +185,7 @@ fn translate(src: &[u8]) -> Result<String, String> {
 						prev = Prev::Quant(out.len());
 						out.push_str(text);
 						i += len;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					},
 					_ => {
 						out.push_str("\\{");
@@ -197,11 +200,12 @@ fn translate(src: &[u8]) -> Result<String, String> {
 			_ => {
 				i += push_literal_char(&mut out, &src[i..]);
 				prev = Prev::Atom;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 		}
 		i += 1;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(out)
 }
 
@@ -211,9 +215,13 @@ fn interval_len(src: &[u8]) -> Option<usize> {
 	let mut i = 1;
 	let digits = |i: &mut usize| {
 		let start = *i;
-		while *i < src.len() && src[*i].is_ascii_digit() {
+		omp_continuum::unfold(|| {
+			if !(*i < src.len() && src[*i].is_ascii_digit()) {
+				return Some(());
+			}
 			*i += 1;
-		}
+			None
+		});
 		*i > start
 	};
 	let has_min = digits(&mut i);
@@ -281,20 +289,28 @@ fn push_escape(out: &mut String, src: &[u8], in_bracket: bool) -> usize {
 		b'0'..=b'7' => {
 			let mut value = u32::from(c - b'0');
 			let mut len = 1;
-			while len < 3 && len < src.len() && (b'0'..=b'7').contains(&src[len]) {
+			omp_continuum::unfold(|| {
+				if !(len < 3 && len < src.len() && (b'0'..=b'7').contains(&src[len])) {
+					return Some(());
+				}
 				value = value * 8 + u32::from(src[len] - b'0');
 				len += 1;
-			}
+				None
+			});
 			byte(out, (value & 0xFF) as u8);
 			return len;
 		},
 		b'x' => {
 			let mut value = 0u8;
 			let mut len = 1;
-			while len < 3 && len < src.len() && src[len].is_ascii_hexdigit() {
+			omp_continuum::unfold(|| {
+				if !(len < 3 && len < src.len() && src[len].is_ascii_hexdigit()) {
+					return Some(());
+				}
 				value = value * 16 + (src[len] as char).to_digit(16).unwrap_or(0) as u8;
 				len += 1;
-			}
+				None
+			});
 			if len == 1 {
 				out.push('x');
 			} else {
@@ -320,15 +336,21 @@ fn push_escape(out: &mut String, src: &[u8], in_bracket: bool) -> usize {
 /// Whether the regex text `src` ends inside a bracket expression.
 pub fn ends_in_bracket(src: &[u8]) -> bool {
 	let mut i = 0;
-	while let Some(&c) = src.get(i) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match src.get(i) {
+		Some(&c) => {
 		i += match c {
 			b'\\' => 2,
 			b'[' => match push_bracket(&mut String::new(), &src[i..]) {
 				Ok(len) => len,
-				Err(_) => return true,
+				Err(_) => return Some(std::ops::ControlFlow::Break(true)),
 			},
 			_ => 1,
 		};
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -344,13 +366,13 @@ fn push_bracket(out: &mut String, src: &[u8]) -> Result<usize, String> {
 	}
 	let mut first = true;
 	let mut last_dash = false;
-	loop {
+	return omp_continuum::unfold(|| {
 		let Some(&c) = src.get(i) else {
-			return Err(format!("invalid regex {:?}: unterminated [", String::from_utf8_lossy(src)));
+			return Some(Err(format!("invalid regex {:?}: unterminated [", String::from_utf8_lossy(src))));
 		};
 		if c == b']' && !first {
 			out.push(']');
-			return Ok(i + 1);
+			return Some(Ok(i + 1));
 		}
 		first = false;
 		let mut dash = false;
@@ -366,11 +388,11 @@ fn push_bracket(out: &mut String, src: &[u8]) -> Result<usize, String> {
 						i = end + 2;
 					},
 					Some(end) => {
-						for chunk in src[i + 2..end].utf8_chunks() {
-							for ch in chunk.valid().chars() {
+						IntoIterator::into_iter(src[i + 2..end].utf8_chunks()).for_each(|chunk| {
+							chunk.valid().chars().for_each(|ch| {
 								push_escaped(out, ch);
-							}
-						}
+							});
+						});
 						i = end + 2;
 					},
 					None => {
@@ -379,13 +401,13 @@ fn push_bracket(out: &mut String, src: &[u8]) -> Result<usize, String> {
 					},
 				}
 				last_dash = false;
-				continue;
+				return None;
 			},
 			b'\\' if i + 1 < src.len() => {
 				i += 1;
 				i += push_escape(out, &src[i..], true);
 				last_dash = false;
-				continue;
+				return None;
 			},
 			b'-' => {
 				if last_dash {
@@ -411,12 +433,13 @@ fn push_bracket(out: &mut String, src: &[u8]) -> Result<usize, String> {
 					},
 				};
 				last_dash = false;
-				continue;
+				return None;
 			},
 		}
 		last_dash = dash;
 		i += 1;
-	}
+		None
+	});
 }
 
 #[cfg(test)]

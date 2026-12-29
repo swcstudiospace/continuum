@@ -267,11 +267,11 @@ pub(super) fn monitor_names() -> Vec<&'static str> {
 
 fn monitor_list() -> String {
 	let mut list = String::new();
-	for name in monitor_names() {
+	IntoIterator::into_iter(monitor_names()).for_each(|name| {
 		list.push_str("  ");
 		list.push_str(name);
 		list.push('\n');
-	}
+	});
 	list
 }
 
@@ -369,10 +369,10 @@ fn long(name: &str) -> Result<(&'static str, Arg, Opt), Exit> {
 		return Err(misuse(format_args!("option {} is ambiguous", quoted(name))));
 	}
 	let mut possibilities = quoted(first.0);
-	for (other, ..) in others {
+	IntoIterator::into_iter(others).for_each(|(other, ..)| {
 		possibilities.push(' ');
 		possibilities.push_str(&quoted(other));
-	}
+	});
 	Err(misuse(format_args!("option {} is ambiguous; possibilities: {possibilities}", quoted(name))))
 }
 
@@ -382,10 +382,13 @@ fn strtod(text: &str) -> f64 {
 	let bytes = text.as_bytes();
 	let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
 	let unsigned = &text[end..];
-	for word in ["infinity", "inf", "nan"] {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(["infinity", "inf", "nan"]).try_for_each(|word| {
 		if unsigned.get(..word.len()).is_some_and(|head| head.eq_ignore_ascii_case(word)) {
-			return text[..end + word.len()].parse().unwrap_or(0.0);
+			return std::ops::ControlFlow::Break(text[..end + word.len()].parse().unwrap_or(0.0));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	let digits = |from: usize| bytes[from..].iter().take_while(|byte| byte.is_ascii_digit()).count();
 	let whole = digits(end);
@@ -516,12 +519,18 @@ impl Options {
 /// Whether `format` holds only directives fswatch knows.
 fn format_is_valid(format: &str) -> bool {
 	let mut bytes = format.bytes();
-	while let Some(byte) = bytes.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match bytes.next() {
+		Some(byte) => {
 		if byte == b'%'
 			&& !matches!(bytes.next(), Some(b'%' | b'0' | b'c' | b'n' | b'f' | b'K' | b'p' | b'P' | b't'))
 		{
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	true
 }
@@ -536,15 +545,16 @@ pub(super) fn parse(args: &[OsString]) -> Result<Options, Exit> {
 	let mut options = Options::default();
 	let mut version = false;
 	let mut args = args.iter();
-	while let Some(arg) = args.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Exit> { match args.next() {
+		Some(arg) => {
 		let Some(text) = arg.to_str().filter(|text| text.len() > 1 && text.starts_with('-')) else {
 			// A path, `-` included.
 			options.paths.push(arg.clone());
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		};
 		if text == "--" {
 			options.paths.extend(args.by_ref().cloned());
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 		if let Some(spelled) = text.strip_prefix("--") {
 			let (name, attached) = match spelled.split_once('=') {
@@ -554,47 +564,54 @@ pub(super) fn parse(args: &[OsString]) -> Result<Options, Exit> {
 			let (name, takes, opt) = long(name)?;
 			let value = match (takes, attached) {
 				(Arg::None, Some(_)) => {
-					return Err(misuse(format_args!("option {} doesn't allow an argument", quoted(name))));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(misuse(format_args!("option {} doesn't allow an argument", quoted(name)))))));
 				},
 				(Arg::None, None) | (Arg::Optional, None) => None,
 				(Arg::Required | Arg::Optional, Some(value)) => Some(value.to_owned()),
 				(Arg::Required, None) => match args.next() {
 					Some(value) => Some(value.to_string_lossy().into_owned()),
 					None => {
-						return Err(misuse(format_args!("option {} requires an argument", quoted(name))));
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(misuse(format_args!("option {} requires an argument", quoted(name)))))));
 					},
 				},
 			};
 			version |= opt == Opt::Version;
 			options.apply(opt, value)?;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let cluster = &text[1..];
-		for (at, option) in cluster.char_indices() {
+		if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(cluster.char_indices(), |(at, option)| -> Result<std::ops::ControlFlow<_>, Exit> {
 			let Some((takes, opt)) = u8::try_from(option).ok().and_then(short) else {
-				return Err(misuse(format_args!("invalid option -- {}", letter(option))));
+				return Ok(std::ops::ControlFlow::Break(Some(Err(misuse(format_args!("invalid option -- {}", letter(option)))))));
 			};
 			if takes == Arg::None {
 				options.apply(opt, None)?;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let rest = &cluster[at + 1..];
 			let value = if rest.is_empty() {
 				match args.next() {
 					Some(value) => value.to_string_lossy().into_owned(),
 					None => {
-						return Err(misuse(format_args!(
+						return Ok(std::ops::ControlFlow::Break(Some(Err(misuse(format_args!(
 							"option requires an argument -- {}",
 							letter(option)
-						)));
+						))))));
 					},
 				}
 			} else {
 				rest.to_owned()
 			};
 			options.apply(opt, Some(value))?;
-			break;
+			return Ok(std::ops::ControlFlow::Break(None));
+		})? {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	}
+		_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+	} })? {
+		return value;
 	}
 
 	if version {

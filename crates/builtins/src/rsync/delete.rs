@@ -246,9 +246,9 @@ impl Deleter {
 			return Ok(());
 		}
 		let logger = &ctx.logger;
-		for seg in 0..flists.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(0..flists.len(), |seg| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			let Some(start) = flists.segment_start(seg) else {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			};
 			let Some(items) = flists.with_segment(seg, |list| {
 				list.entries
@@ -258,33 +258,39 @@ impl Deleter {
 					.map(|(i, e)| (start + i as i32, e.clone()))
 					.collect::<Vec<_>>()
 			}) else {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			};
-			for (ndx, entry) in items {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(items), |(ndx, entry)| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 				ctx.check_cancel()?;
 				let name = entry.name();
 				let depth = usize::try_from(entry.depth()).unwrap_or(0);
 				if entry.flags & FLAG_CONTENT_DIR == 0 {
 					filters.change_dir(Some(&name), depth, &self.reader(&trees.dest))?;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if logger.levels().debug(DebugFlag::Del) >= 1 && entry.flags & FLAG_TOP_DIR != 0 {
 					logger.rprintf(LogCode::Info, &[&b"deleting in "[..], &name, b"\n"].concat());
 				}
 				let Ok(path) = bytes_path(&name) else {
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				};
 				let st = match link_stat(ctx, &trees.dest, &path, ctx.opts.keep_dirlinks) {
 					Ok(st) if st.is_dir() => st,
-					_ => continue,
+					_ => return Ok(std::ops::ControlFlow::Continue(())),
 				};
 				let seg_cmp = if ctx.inc_recurse { flists.segment_for_dir(ndx) } else { Some(seg) };
 				let dev = st.dev().unwrap_or(0);
 				self.in_dir(ctx, trees, flists, filters, &name, &entry, seg_cmp, dev)?;
 				if let Some(fatal) = self.take_fatal() {
-					return Err(fatal);
+					return Ok(std::ops::ControlFlow::Break(Err(fatal)));
 				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				return Ok(std::ops::ControlFlow::Break(value));
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		self.leave_all(filters);
 		if logger.levels().info(Info::Flist) >= 2 && !ctx.am_server {
@@ -302,12 +308,15 @@ impl Deleter {
 	) -> Result<(), RsyncError> {
 		let queue = std::mem::take(&mut self.delayed);
 		let place = Place { tree: &trees.dest, prefix: b"" };
-		for d in queue {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(queue), |d| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			ctx.check_cancel()?;
 			self.item(ctx, trees, filters, &place, &d.rel, d.mode, d.flags | DEL_RECURSE);
 			if let Some(fatal) = self.take_fatal() {
-				return Err(fatal);
+				return Ok(std::ops::ControlFlow::Break(Err(fatal)));
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		Ok(())
 	}
@@ -420,7 +429,7 @@ impl Deleter {
 		}) else {
 			return Ok(());
 		};
-		for (item, listed) in items.iter().zip(listed).rev() {
+		let _ = omp_continuum::try_each(items.iter().zip(listed).rev(), |(item, listed)| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			ctx.check_cancel()?;
 			let mode = item.entry.mode;
 			if item.mount && mode_is_dir(mode) {
@@ -428,10 +437,10 @@ impl Deleter {
 					let text = [&b"cannot delete mount point: "[..], &item.rel, b"\n"].concat();
 					logger.rprintf(LogCode::Info, &text);
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if listed {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let mut flags = DEL_RECURSE;
 			if mode & S_IWUSR == 0 && !ctx.am_root && item.owned {
@@ -442,10 +451,11 @@ impl Deleter {
 			} else {
 				self.item(ctx, trees, filters, &place, &item.rel, mode, flags);
 				if self.fatal.is_some() {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -478,16 +488,16 @@ impl Deleter {
 		let dirname: Arc<[u8]> = if root { Arc::from(&b""[..]) } else { Arc::from(dir) };
 		let remainder = if dir == b"/" { MAXPATHLEN - 1 } else { MAXPATHLEN.saturating_sub(dir.len() + 1) };
 		let mut items = Vec::with_capacity(names.len());
-		for os_name in names {
+		IntoIterator::into_iter(names).for_each(|os_name| {
 			let Some(name) = crate::host::os_bytes(&os_name) else {
 				ctx.io_error.fetch_or(IOERR_GENERAL, Ordering::Relaxed);
 				let shown = crate::host::os_bytes_lossy(&os_name);
 				let text = [&b"cannot convert filename: "[..], &place.shown(dir), b"/", &shown, b"\n"].concat();
 				logger.rprintf(LogCode::ErrorXfer, &text);
-				continue;
+				return;
 			};
 			if name == b"." || name == b".." {
-				continue;
+				return;
 			}
 			if name.len() >= remainder {
 				ctx.io_error.fetch_or(IOERR_GENERAL, Ordering::Relaxed);
@@ -495,15 +505,15 @@ impl Deleter {
 				let head = format!("filename overflows max-path len by {over}: ");
 				let text = [head.as_bytes(), dir, b"/", name, b"\n"].concat();
 				logger.rprintf(LogCode::ErrorXfer, &text);
-				continue;
+				return;
 			}
 			if name.is_empty() {
-				continue;
+				return;
 			}
 			let rel = if root { name.to_vec() } else { [dir, b"/", name].concat() };
 			let shown = place.shown(&rel);
 			let Ok(path) = bytes_path(&rel) else {
-				continue;
+				return;
 			};
 			let st = match read_stat(ctx, place.tree, &path, &rel) {
 				Ok(st) => st,
@@ -517,7 +527,7 @@ impl Deleter {
 						if self.ignore_perishable && err.kind() != io::ErrorKind::NotFound {
 							excluded += 1;
 						}
-						continue;
+						return;
 					}
 					let full = meta::full_fname(place.tree, &path);
 					if err.kind() == io::ErrorKind::NotFound {
@@ -528,7 +538,7 @@ impl Deleter {
 						let text = [&b"readlink_stat("[..], &full, b") failed"].concat();
 						logger.rsyserr(LogCode::ErrorXfer, &err, &text);
 					}
-					continue;
+					return;
 				},
 			};
 			let mode = st.mode();
@@ -537,7 +547,7 @@ impl Deleter {
 				let full = meta::full_fname(place.tree, &path);
 				let text = [&b"skipping file with bogus (zero) st_mode: "[..], &full, b"\n"].concat();
 				logger.rprintf(LogCode::Info, &text);
-				continue;
+				return;
 			}
 			let is_dir = mode_is_dir(mode);
 			let mut mount = false;
@@ -551,7 +561,7 @@ impl Deleter {
 						let head = format!("[{}] skipping mount-point dir ", logger.role().name());
 						logger.rprintf(LogCode::Info, &[head.as_bytes(), &shown, b"\n"].concat());
 					}
-					continue;
+					return;
 				}
 				mount = true;
 			}
@@ -560,7 +570,7 @@ impl Deleter {
 				if self.ignore_perishable {
 					excluded += 1;
 				}
-				continue;
+				return;
 			}
 			let owned = match (st.uid(), self.our_uid) {
 				(Some(uid), Some(ours)) => uid == ours,
@@ -574,7 +584,7 @@ impl Deleter {
 				..FileEntry::default()
 			};
 			items.push(LocalItem { entry, rel, mount, owned });
-		}
+		});
 		let proto = ctx.proto;
 		items.sort_by(|a, b| f_name_cmp(&a.entry, &b.entry, proto));
 		(items, excluded)
@@ -723,10 +733,10 @@ impl Deleter {
 			// Our own recursion: delete_item below must not recurse.
 			let child_flags =
 				(flags & !(DEL_RECURSE | DEL_MAKE_ROOM | DEL_NO_UID_WRITE)) | DEL_DIR_IS_EMPTY;
-			for item in items.iter().rev() {
+			let _ = items.iter().rev().try_for_each(|item| {
 				if ctx.cancel.load(Ordering::Relaxed) || self.fatal.is_some() {
 					ret = DelResult::DirNotEmpty;
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				let mode = item.entry.mode;
 				if item.mount && mode_is_dir(mode) {
@@ -736,7 +746,7 @@ impl Deleter {
 						logger.rprintf(LogCode::Info, &text);
 					}
 					ret = DelResult::DirNotEmpty;
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				if mode & S_IWUSR == 0 && !ctx.am_root && item.owned
 					&& let Ok(path) = bytes_path(&item.rel)
@@ -752,7 +762,8 @@ impl Deleter {
 				if self.item(ctx, trees, filters, place, &item.rel, mode, child_flags) != DelResult::Deleted {
 					ret = DelResult::DirNotEmpty;
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		}
 		if ret == DelResult::DirNotEmpty {
 			let text = [&b"cannot delete non-empty directory: "[..], &shown, b"\n"].concat();

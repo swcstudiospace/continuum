@@ -164,32 +164,32 @@ impl LsColors {
 	/// Parses a `LS_COLORS` value into indicator styles and suffix patterns.
 	pub(crate) fn from_string(ls_colors: &str) -> Self {
 		let mut colors = Self::empty();
-		for entry in ls_colors.split(':') {
+		ls_colors.split(':').for_each(|entry| {
 			if entry.is_empty() {
-				continue;
+				return;
 			}
 			let Some((key, value)) = entry.split_once('=') else {
-				continue;
+				return;
 			};
 			if let Some(suffix) = key.strip_prefix('*') {
 				if !value.is_empty() && !is_all_zero(value) {
 					colors.suffixes.push((suffix.to_owned(), Style::new(&canonicalize_indicator_value(value))));
 				}
-				continue;
+				return;
 			}
 			let Some(indicator) = Indicator::from(key) else {
-				continue;
+				return;
 			};
 			if indicator == Indicator::SymbolicLink && value == "target" {
-				continue;
+				return;
 			}
 			if indicator_value_is_disabled(indicator, value) {
-				continue;
+				return;
 			}
 			colors
 				.indicators
 				.insert(indicator, Style::new(&canonicalize_indicator_value(value)));
-		}
+		});
 		colors
 	}
 
@@ -206,11 +206,11 @@ impl LsColors {
 	/// The style of the last `*suffix` pattern matching `name`.
 	pub(crate) fn style_for_str(&self, name: &str) -> Option<&Style> {
 		let mut matched = None;
-		for (suffix, style) in &self.suffixes {
+		IntoIterator::into_iter(&self.suffixes).for_each(|(suffix, style)| {
 			if name.ends_with(suffix.as_str()) {
 				matched = Some(style);
 			}
-		}
+		});
 		matched
 	}
 }
@@ -967,7 +967,10 @@ pub(crate) fn validate_ls_colors(ls_colors: &str) -> Result<(), LsColorsParseErr
 	let bytes = ls_colors.as_bytes();
 	let mut idx = 0;
 
-	while idx < bytes.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, LsColorsParseError> {
+		if !(idx < bytes.len()) {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+		}
 		match bytes[idx] {
 			b':' => {
 				idx += 1;
@@ -976,7 +979,7 @@ pub(crate) fn validate_ls_colors(ls_colors: &str) -> Result<(), LsColorsParseErr
 				idx += 1;
 				idx = parse_funky_string(bytes, idx, true)?;
 				if idx >= bytes.len() || bytes[idx] != b'=' {
-					return Err(LsColorsParseError::InvalidSyntax);
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(LsColorsParseError::InvalidSyntax))));
 				}
 				idx += 1;
 				idx = parse_funky_string(bytes, idx, false)?;
@@ -986,15 +989,15 @@ pub(crate) fn validate_ls_colors(ls_colors: &str) -> Result<(), LsColorsParseErr
 			},
 			_ => {
 				let Some(&label) = bytes[idx..].first_chunk::<2>() else {
-					return Err(LsColorsParseError::InvalidSyntax);
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(LsColorsParseError::InvalidSyntax))));
 				};
 				idx += 2;
 				if idx >= bytes.len() || bytes[idx] != b'=' {
-					return Err(LsColorsParseError::InvalidSyntax);
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(LsColorsParseError::InvalidSyntax))));
 				}
 				if !is_valid_ls_colors_prefix(label) {
 					let prefix = String::from_utf8_lossy(&label).into_owned();
-					return Err(LsColorsParseError::UnrecognizedPrefix(prefix));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(LsColorsParseError::UnrecognizedPrefix(prefix)))));
 				}
 				idx += 1;
 				idx = parse_funky_string(bytes, idx, false)?;
@@ -1003,6 +1006,9 @@ pub(crate) fn validate_ls_colors(ls_colors: &str) -> Result<(), LsColorsParseErr
 				}
 			},
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 
 	Ok(())
@@ -1024,12 +1030,12 @@ fn parse_funky_string(
 	}
 
 	let mut state = State::Ground;
-	loop {
+	return omp_continuum::unfold(|| {
 		let byte = if idx < bytes.len() { bytes[idx] } else { 0 };
 		match state {
 			State::Ground => match byte {
-				b':' | 0 => return Ok(idx),
-				b'=' if equals_end => return Ok(idx),
+				b':' | 0 => return Some(Ok(idx)),
+				b'=' if equals_end => return Some(Ok(idx)),
 				b'\\' => {
 					state = State::Backslash;
 					idx += 1;
@@ -1041,7 +1047,7 @@ fn parse_funky_string(
 				_ => idx += 1,
 			},
 			State::Backslash => match byte {
-				0 => return Err(LsColorsParseError::InvalidSyntax),
+				0 => return Some(Err(LsColorsParseError::InvalidSyntax)),
 				b'0'..=b'7' => {
 					state = State::Octal(byte - b'0');
 					idx += 1;
@@ -1086,10 +1092,11 @@ fn parse_funky_string(
 					state = State::Ground;
 					idx += 1;
 				},
-				_ => return Err(LsColorsParseError::InvalidSyntax),
+				_ => return Some(Err(LsColorsParseError::InvalidSyntax)),
 			},
 		}
-	}
+		None
+	});
 }
 
 fn is_valid_ls_colors_prefix(label: [u8; 2]) -> bool {
@@ -1129,18 +1136,18 @@ fn parse_indicator_codes(ls_colors: Option<&str>) -> (FxHashMap<Indicator, Strin
 	// LS_COLORS validity is checked before enabling color output, so parse
 	// entries directly here for raw indicator overrides.
 	if let Some(ls_colors) = ls_colors {
-		for entry in ls_colors.split(':') {
+		ls_colors.split(':').for_each(|entry| {
 			if entry.is_empty() {
-				continue;
+				return;
 			}
 			let Some((key, value)) = entry.split_once('=') else {
-				continue;
+				return;
 			};
 
 			if let Some(indicator) = Indicator::from(key) {
 				if indicator == Indicator::SymbolicLink && value == "target" {
 					ln_color_from_target = true;
-					continue;
+					return;
 				}
 				if indicator_value_is_disabled(indicator, value) {
 					if value.is_empty()
@@ -1148,11 +1155,11 @@ fn parse_indicator_codes(ls_colors: Option<&str>) -> (FxHashMap<Indicator, Strin
 					{
 						indicator_codes.insert(indicator, String::new());
 					}
-					continue;
+					return;
 				}
 				indicator_codes.insert(indicator, canonicalize_indicator_value(value).into_owned());
 			}
-		}
+		});
 	}
 
 	(indicator_codes, ln_color_from_target)
@@ -2053,11 +2060,10 @@ impl Config {
 			ignore_patterns.push(Pattern::new(".*~").unwrap());
 		}
 
-		for pattern in options
+		IntoIterator::into_iter(options
 			.get_many::<String>(options::IGNORE)
 			.into_iter()
-			.flatten()
-		{
+			.flatten()).for_each(|pattern| {
 			if let Ok(p) = parse_glob::from_str(pattern) {
 				ignore_patterns.push(p);
 			} else {
@@ -2067,14 +2073,13 @@ impl Config {
 					pattern.quote()
 				);
 			}
-		}
+		});
 
 		if files == Files::Normal {
-			for pattern in options
+			IntoIterator::into_iter(options
 				.get_many::<String>(options::HIDE)
 				.into_iter()
-				.flatten()
-			{
+				.flatten()).for_each(|pattern| {
 				if let Ok(p) = parse_glob::from_str(pattern) {
 					ignore_patterns.push(p);
 				} else {
@@ -2084,7 +2089,7 @@ impl Config {
 						pattern.quote()
 					);
 				}
-			}
+			});
 		}
 
 		// According to ls info page, `--zero` implies the following flags:
@@ -2441,9 +2446,10 @@ fn print_positions<W: Write>(
 	positions: &[BytePosition],
 ) -> io::Result<()> {
 	write!(out, "{prefix}")?;
-	for c in positions {
+	IntoIterator::into_iter(positions).try_for_each(|c| -> io::Result<()> {
 		write!(out, " {c}")?;
-	}
+		Ok(())
+	})?;
 	writeln!(out)?;
 	Ok(())
 }
@@ -2682,16 +2688,16 @@ mod file_flags {
 	/// `st_flags` as `fflagstostr` prints it, `-` when it names nothing.
 	pub(super) fn names(mut flags: u32) -> String {
 		let mut out = String::new();
-		for &(bit, name) in NAMES {
+		IntoIterator::into_iter(NAMES).for_each(|&(bit, name)| {
 			if flags & bit == 0 {
-				continue;
+				return;
 			}
 			flags &= !bit;
 			if !out.is_empty() {
 				out.push(',');
 			}
 			out.push_str(name);
-		}
+		});
 		if out.is_empty() {
 			out.push('-');
 		}
@@ -2944,9 +2950,9 @@ fn locale_quote(name: &OsStr, style: LocaleQuoting) -> OsString {
 		LocaleQuoting::Single => quoted.push('\''),
 		LocaleQuoting::Double => quoted.push('"'),
 	}
-	for &byte in bytes.as_ref() {
+	IntoIterator::into_iter(bytes.as_ref()).for_each(|&byte| {
 		push_locale_byte(&mut quoted, byte, style);
-	}
+	});
 	match style {
 		LocaleQuoting::Single => quoted.push('\''),
 		LocaleQuoting::Double => quoted.push('"'),
@@ -3099,7 +3105,7 @@ pub fn display_items(
 	if config.format == Format::Long {
 		let padding_collection = calculate_padding_collection(items, config, state);
 
-		for item in items {
+		IntoIterator::into_iter(items).try_for_each(|item| -> std::io::Result<()> {
 			#[cfg(unix)]
 			let should_display_leading_info = config.inode || config.alloc_size;
 			#[cfg(not(unix))]
@@ -3110,14 +3116,15 @@ pub fn display_items(
 			}
 
 			display_item_long(item, &padding_collection, config, state, dired, quoted)?;
-		}
+			Ok(())
+		})?;
 	} else {
 		let mut longest_context_len = 1;
 		let prefix_context = if config.context {
-			for item in items {
+			IntoIterator::into_iter(items).for_each(|item| {
 				let context_len = item.security_context(config).len();
 				longest_context_len = context_len.max(longest_context_len);
-			}
+			});
 			Some(longest_context_len)
 		} else {
 			None
@@ -3137,7 +3144,7 @@ pub fn display_items(
 		#[cfg(not(unix))]
 		let should_display_leading_info = config.alloc_size;
 
-		for i in items {
+		IntoIterator::into_iter(items).try_for_each(|i| -> std::io::Result<()> {
 			let more_info = if should_display_leading_info {
 				let mut s = Vec::new();
 				display_additional_leading_info(i, &padding, config, &mut s)?;
@@ -3159,7 +3166,8 @@ pub fn display_items(
 			);
 
 			names_vec.push(cell.displayed);
-		}
+			Ok(())
+		})?;
 
 		let mut names = names_vec.into_iter();
 
@@ -3190,7 +3198,7 @@ pub fn display_items(
 					write_os_str(&mut state.out, &name)?;
 					current_col = xutf::width_ansi_str(&name.to_string_lossy()) as u16 + 2;
 				}
-				for name in names {
+				IntoIterator::into_iter(names).try_for_each(|name| -> std::io::Result<()> {
 					let name_width = xutf::width_ansi_str(&name.to_string_lossy()) as u16;
 					// If the width is 0 we print one single line
 					if config.width != 0 && current_col + name_width + 1 > config.width {
@@ -3201,7 +3209,8 @@ pub fn display_items(
 						write!(state.out, ", ")?;
 					}
 					write_os_str(&mut state.out, &name)?;
-				}
+					Ok(())
+				})?;
 				// Current col is never zero again if names have been printed.
 				// So we print a newline.
 				if current_col > 0 {
@@ -3209,10 +3218,11 @@ pub fn display_items(
 				}
 			},
 			_ => {
-				for name in names {
+				IntoIterator::into_iter(names).try_for_each(|name| -> std::io::Result<()> {
 					write_os_str(&mut state.out, &name)?;
 					write!(state.out, "{}", config.line_ending)?;
-				}
+					Ok(())
+				})?;
 			},
 		}
 	}
@@ -3243,13 +3253,14 @@ fn display_grid<W: Write>(
 	if width == 0 {
 		// If the width is 0 we print one single line
 		let mut printed_something = false;
-		for name in names {
+		IntoIterator::into_iter(names).try_for_each(|name| -> std::io::Result<()> {
 			if printed_something {
 				write!(out, "{GRID_SEPARATOR}")?;
 			}
 			printed_something = true;
 			write_os_str(out, &name)?;
-		}
+			Ok(())
+		})?;
 		if printed_something {
 			writeln!(out)?;
 		}
@@ -3305,11 +3316,14 @@ fn write_grid<W: Write>(
 	// into the same column, so a narrower layout need not fit better.
 	let max_columns = count.min(width / GRID_SEPARATOR.len() + 1);
 	let mut column_widths = vec![0; max_columns];
-	while column_widths.len() > 1 {
+	omp_continuum::unfold(|| {
+		if !(column_widths.len() > 1) {
+			return Some(());
+		}
 		let columns = column_widths.len();
 		let rows = count.div_ceil(columns);
 		let mut total = GRID_SEPARATOR.len() * (columns - 1);
-		for (index, &cell_width) in widths.iter().enumerate() {
+		let _ = widths.iter().enumerate().try_for_each(|(index, &cell_width)| {
 			let column = match direction {
 				GridDirection::TopToBottom => index / rows,
 				GridDirection::LeftToRight => index % columns,
@@ -3318,17 +3332,19 @@ fn write_grid<W: Write>(
 			if cell_width > *widest {
 				total += cell_width - *widest;
 				if total > width {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				*widest = cell_width;
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		if total <= width {
-			break;
+			return Some(());
 		}
 		column_widths.pop();
 		column_widths.fill(0);
-	}
+		None
+	});
 
 	let columns = column_widths.len();
 	let rows = count.div_ceil(columns);
@@ -3337,13 +3353,14 @@ fn write_grid<W: Write>(
 		GridDirection::LeftToRight => row * columns + column,
 	};
 
-	for row in 0..rows {
+	(0..rows).try_for_each(|row| -> std::io::Result<()> {
 		let mut indices = (0..columns)
 			.map(|column| cell_of(row, column))
 			.take_while(|&index| index < count)
 			.enumerate()
 			.peekable();
-		while let Some((position, index)) = indices.next() {
+		omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> { match indices.next() {
+			Some((position, index)) => {
 			if position > 0 {
 				write!(out, "{GRID_SEPARATOR}")?;
 			}
@@ -3352,13 +3369,18 @@ fn write_grid<W: Write>(
 			// the last cell of a row unpadded to avoid trailing spaces.
 			if indices.peek().is_some() {
 				let pad = column_widths[position] - widths[index];
-				for _ in 0..pad {
+				(0..pad).try_for_each(|_| -> std::io::Result<()> {
 					out.write_all(b" ")?;
-				}
+					Ok(())
+				})?;
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 		writeln!(out)?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -4094,13 +4116,13 @@ fn create_hyperlink(name: &OsStr, path: &PathData) -> OsString {
 	#[cfg(target_os = "windows")]
 	let unencoded = |c| matches!(c, '_' | '-' | '.' | '~' | '/' | '\\' | ':');
 
-	for &b in absolute_path.as_os_str().as_encoded_bytes() {
+	IntoIterator::into_iter(absolute_path.as_os_str().as_encoded_bytes()).for_each(|&b| {
 		if b.is_ascii_alphanumeric() || unencoded(b as char) {
 			let _ = ret.write_char(b as char);
 		} else {
 			let _ = write!(ret, "%{b:02x}");
 		}
-	}
+	});
 
 	ret.push(esc_bl);
 	ret.push(name);
@@ -4178,13 +4200,13 @@ fn calculate_padding_collection(
 		block_size: 1,
 	};
 
-	for item in items {
+	IntoIterator::into_iter(items).for_each(|item| {
 		#[cfg(unix)]
 		if config.inode {
 			let inode_len = if let Some(md) = item.metadata() {
 				md.ino().map_or(1, digits)
 			} else {
-				continue;
+				return;
 			};
 			padding_collections.inode = inode_len.max(padding_collections.inode);
 		}
@@ -4239,7 +4261,7 @@ fn calculate_padding_collection(
 					.max(padding_collections.major);
 			}
 		}
-	}
+	});
 
 	padding_collections
 }
@@ -4267,7 +4289,7 @@ fn calculate_padding_collection(
 		block_size: 1,
 	};
 
-	for item in items {
+	IntoIterator::into_iter(items).for_each(|item| {
 		if config.alloc_size {
 			if let Some(size) = item.metadata().and_then(|md| get_block_size(md, config)) {
 				let block_size_len = display_size(size, config).len();
@@ -4285,7 +4307,7 @@ fn calculate_padding_collection(
 			padding_collections.context = context_len.max(padding_collections.context);
 		}
 		padding_collections.size = size_len.max(padding_collections.size);
-	}
+	});
 
 	padding_collections
 }
@@ -5471,7 +5493,7 @@ pub fn list(locs: Vec<&Path>, config: &Config, out: StreamWriter) -> std::io::Re
 		}),
 	};
 
-	for loc in locs {
+	IntoIterator::into_iter(locs).for_each(|loc| {
 		let path_data = PathData::new(loc.into(), None, None, config, true);
 
 		// Getting metadata here is no big deal as it's just the CWD
@@ -5481,7 +5503,7 @@ pub fn list(locs: Vec<&Path>, config: &Config, out: StreamWriter) -> std::io::Re
 		// but only for the base dir, for a child dir show, and print ?s
 		// in long format
 		if path_data.metadata().is_none() {
-			continue;
+			return;
 		}
 
 		let show_dir_contents = if let Some(ft) = path_data.file_type() {
@@ -5496,7 +5518,7 @@ pub fn list(locs: Vec<&Path>, config: &Config, out: StreamWriter) -> std::io::Re
 		} else {
 			files.push(path_data);
 		}
-	}
+	});
 
 	sort_entries(&mut files, config);
 	sort_entries(&mut dirs, config);
@@ -5513,9 +5535,9 @@ pub fn list(locs: Vec<&Path>, config: &Config, out: StreamWriter) -> std::io::Re
 	display_items(&files, config, &mut state, &mut dired)?;
 	state.out.flush()?;
 
-	for (pos, path_data) in dirs.iter().enumerate() {
+	let _ = omp_continuum::try_each(dirs.iter().enumerate(), |(pos, path_data)| -> std::io::Result<std::ops::ControlFlow<_>> {
 		if config.runtime.is_cancelled() {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		let needs_blank_line = pos != 0 || !files.is_empty();
 		// Do read_dir call here to match GNU semantics by printing
@@ -5530,7 +5552,7 @@ pub fn list(locs: Vec<&Path>, config: &Config, out: StreamWriter) -> std::io::Re
 					path_data.command_line,
 					fs.is_dir(&path_data.fs_path),
 				));
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 			Ok(rd) => rd,
 		};
@@ -5553,9 +5575,10 @@ pub fn list(locs: Vec<&Path>, config: &Config, out: StreamWriter) -> std::io::Re
 		)?;
 
 		// Only runs if it must list recursively.
-		while let Some(dir_data) = state.stack.pop() {
+		omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> { match state.stack.pop() {
+			Some(dir_data) => {
 			if config.runtime.is_cancelled() {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			let resolved_dir = config.runtime.paths.resolve(&dir_data.0);
 			let read_dir = match fs.read_dir(&resolved_dir) {
@@ -5568,7 +5591,7 @@ pub fn list(locs: Vec<&Path>, config: &Config, out: StreamWriter) -> std::io::Re
 						path_data.command_line,
 						fs.is_dir(&resolved_dir),
 					));
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 				Ok(rd) => rd,
 			};
@@ -5581,11 +5604,15 @@ pub fn list(locs: Vec<&Path>, config: &Config, out: StreamWriter) -> std::io::Re
 			if cap > (len + 4) * 2 {
 				state.stack.shrink_to(len.midpoint(cap));
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 
 		// No need to clear state.buf since [`enter_directory`] drains it.
 		state.listed_ancestors.clear();
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if config.dired && !config.hyperlink {
 		dired::print_dired_output(config, &dired, &mut state.out)?;
 	}
@@ -5658,16 +5685,20 @@ fn sort_by_key_then_name<K: Ord>(entries: &mut [PathData], key: impl Fn(&PathDat
 		.collect();
 	keyed.sort_unstable();
 	let mut order: Vec<usize> = keyed.into_iter().map(|(.., index)| index).collect();
-	for i in 0..order.len() {
+	(0..order.len()).for_each(|i| {
 		// Entries before `i` are placed; one an earlier swap moved away is found
 		// by following the indices it was swapped through.
 		let mut index = order[i];
-		while index < i {
+		omp_continuum::unfold(|| {
+			if !(index < i) {
+				return Some(());
+			}
 			index = order[index];
-		}
+			None
+		});
 		order[i] = index;
 		entries.swap(i, index);
-	}
+	});
 }
 
 fn depth_first_list(
@@ -5747,7 +5778,7 @@ fn depth_first_list(
 	};
 
 	// Convert those entries to the PathData struct
-	for raw_entry in read_dir.by_ref() {
+	IntoIterator::into_iter(read_dir.by_ref()).try_for_each(|raw_entry| -> std::io::Result<()> {
 		match raw_entry {
 			Ok(dir_entry) => {
 				if should_display(&dir_entry, config) {
@@ -5765,7 +5796,8 @@ fn depth_first_list(
 				config.runtime.error(LsError::IOError(err));
 			},
 		}
-	}
+		Ok(())
+	})?;
 	// Relinquish unused space since we won't need it anymore.
 	buf.shrink_to_fit();
 
@@ -5782,12 +5814,11 @@ fn depth_first_list(
 	state.out.flush()?;
 
 	if config.recursive {
-		for e in buf
+		buf
 			.iter()
 			.skip(trim)
 			.filter(|p| p.file_type().is_some_and(|ft| ft.is_dir()))
-			.rev()
-		{
+			.rev().try_for_each(|e| -> std::io::Result<()> {
 			// Try to open only to report any errors in order to match GNU semantics.
 			if let Err(err) = fs.read_dir(&e.fs_path) {
 				state.out.flush()?;
@@ -5811,7 +5842,8 @@ fn depth_first_list(
 					config.runtime.error(LsError::AlreadyListedError(e.path().to_path_buf()));
 				}
 			}
-		}
+			Ok(())
+		})?;
 	}
 	Ok(())
 }
@@ -5855,12 +5887,12 @@ fn write_total<W: Write>(
 	out: &mut W,
 ) -> std::io::Result<usize> {
 	let mut total_size = 0;
-	for item in items {
+	IntoIterator::into_iter(items).for_each(|item| {
 		total_size += item
 			.metadata()
 			.and_then(|md| get_block_size(md, config))
 			.unwrap_or(0);
-	}
+	});
 	if config.dired {
 		dired::indent(out)?;
 	}

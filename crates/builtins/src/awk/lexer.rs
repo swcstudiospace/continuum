@@ -325,7 +325,10 @@ impl<'a> Lexer<'a> {
 
 	fn scan_inner(&mut self) -> Token {
 		self.had_space = false;
-		while matches!(self.ch, b' ' | b'\t' | b'\r' | b'\\') {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(matches!(self.ch, b' ' | b'\t' | b'\r' | b'\\')) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			self.had_space = true;
 			if self.ch == b'\\' {
 				self.next();
@@ -333,16 +336,23 @@ impl<'a> Lexer<'a> {
 					self.next();
 				}
 				if self.ch != b'\n' {
-					return self.illegal("expected \\n after \\ line continuation");
+					return Some(std::ops::ControlFlow::Break(self.illegal("expected \\n after \\ line continuation")));
 				}
 			}
 			self.next();
+			None
+		}) {
+			return value;
 		}
 		if self.ch == b'#' {
 			self.next();
-			while self.ch != b'\n' && self.ch != 0 {
+			omp_continuum::unfold(|| {
+				if !(self.ch != b'\n' && self.ch != 0) {
+					return Some(());
+				}
 				self.next();
-			}
+				None
+			});
 		}
 		if self.ch == 0 {
 			return Token { pos: self.pos, tok: Tok::Eof, val: Vec::new() };
@@ -354,9 +364,13 @@ impl<'a> Lexer<'a> {
 
 		if is_name_start(ch) {
 			let start = self.offset - 2;
-			while is_name_start(self.ch) || self.ch.is_ascii_digit() {
+			omp_continuum::unfold(|| {
+				if !(is_name_start(self.ch) || self.ch.is_ascii_digit()) {
+					return Some(());
+				}
 				self.next();
-			}
+				None
+			});
 			let name = &self.src[start..self.offset - 1];
 			return match keyword(name) {
 				Some(tok) => Token { pos, tok, val: Vec::new() },
@@ -371,17 +385,25 @@ impl<'a> Lexer<'a> {
 				let mut got_digit = false;
 				if ch != b'.' {
 					got_digit = true;
-					while self.ch.is_ascii_digit() {
+					omp_continuum::unfold(|| {
+						if !(self.ch.is_ascii_digit()) {
+							return Some(());
+						}
 						self.next();
-					}
+						None
+					});
 					if self.ch == b'.' {
 						self.next();
 					}
 				}
-				while self.ch.is_ascii_digit() {
+				omp_continuum::unfold(|| {
+					if !(self.ch.is_ascii_digit()) {
+						return Some(());
+					}
 					got_digit = true;
 					self.next();
-				}
+					None
+				});
 				if !got_digit {
 					return self.illegal("expected digits");
 				}
@@ -393,10 +415,14 @@ impl<'a> Lexer<'a> {
 						self.next();
 					}
 					let mut got_exp = false;
-					while self.ch.is_ascii_digit() {
+					omp_continuum::unfold(|| {
+						if !(self.ch.is_ascii_digit()) {
+							return Some(());
+						}
 						self.next();
 						got_exp = true;
-					}
+						None
+					});
 					// "1e" is "1 e" (e a variable); "1e+" is "1e + ...".
 					if !got_exp {
 						if got_sign {
@@ -428,9 +454,13 @@ impl<'a> Lexer<'a> {
 				let src = self.src;
 				let parsed = parse_string(ch, src, &mut index);
 				// Re-sync the lexer with the bytes the string consumed.
-				while self.offset - 1 < index && self.ch != 0 {
+				omp_continuum::unfold(|| {
+					if !(self.offset - 1 < index && self.ch != 0) {
+						return Some(());
+					}
 					self.next();
-				}
+					None
+				});
 				let value = match parsed {
 					Ok(value) => value,
 					Err(message) => return self.illegal(message),
@@ -530,20 +560,20 @@ impl<'a> Lexer<'a> {
 			},
 		}
 		let mut unclosed = "didn't find end slash in regex";
-		loop {
+		match omp_continuum::unfold(|| {
 			let mut c = self.ch;
 			if c == b'/' {
 				// As in gawk, a slash inside a bracket expression is one of its members.
 				if !super::regex::ends_in_bracket(&chars) {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				unclosed = "unterminated [ in regex";
 			}
 			if c == 0 {
-				return self.illegal(unclosed);
+				return Some(std::ops::ControlFlow::Break(self.illegal(unclosed)));
 			}
 			if c == b'\r' || c == b'\n' {
-				return self.illegal("can't have newline in regex");
+				return Some(std::ops::ControlFlow::Break(self.illegal("can't have newline in regex")));
 			}
 			if c == b'\\' {
 				self.next();
@@ -552,12 +582,16 @@ impl<'a> Lexer<'a> {
 				}
 				c = self.ch;
 				if c == 0 {
-					return self.illegal("didn't find end slash in regex");
+					return Some(std::ops::ControlFlow::Break(self.illegal("didn't find end slash in regex")));
 				}
 			}
 			chars.push(c);
 			self.next();
-		}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		self.next();
 		Token { pos, tok: Tok::Regex, val: chars }
 	}
@@ -629,25 +663,25 @@ pub(super) fn unescape(s: &[u8]) -> Vec<u8> {
 fn parse_string(quote: u8, src: &[u8], index: &mut usize) -> Result<Vec<u8>, &'static str> {
 	let ch = |i: usize| src.get(i).copied().unwrap_or(0);
 	let mut chars = Vec::with_capacity(32);
-	loop {
+	match omp_continuum::unfold(|| {
 		let c = ch(*index);
 		if c == quote || (c == 0 && *index >= src.len()) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		if quote != 0 && (c == b'\r' || c == b'\n') {
-			return Err("can't have newline in string");
+			return Some(std::ops::ControlFlow::Break(Err("can't have newline in string")));
 		}
 		if c != b'\\' {
 			chars.push(c);
 			*index += 1;
-			continue;
+			return None;
 		}
 		*index += 1;
 		let e = ch(*index);
 		if *index >= src.len() {
 			// Trailing backslash (only possible for `unescape`).
 			chars.push(b'\\');
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		match e {
 			b'n' => chars.push(b'\n'),
@@ -663,7 +697,7 @@ fn parse_string(quote: u8, src: &[u8], index: &mut usize) -> Result<Vec<u8>, &'s
 			b'/' => chars.push(b'/'),
 			b'x' => {
 				let Some(first) = hex_digit(ch(*index + 1)) else {
-					return Err("1 or 2 hex digits expected");
+					return Some(std::ops::ControlFlow::Break(Err("1 or 2 hex digits expected")));
 				};
 				*index += 1;
 				let mut value = first;
@@ -675,33 +709,35 @@ fn parse_string(quote: u8, src: &[u8], index: &mut usize) -> Result<Vec<u8>, &'s
 			},
 			b'u' => {
 				let Some(first) = hex_digit(ch(*index + 1)) else {
-					return Err("1-8 hex digits expected");
+					return Some(std::ops::ControlFlow::Break(Err("1-8 hex digits expected")));
 				};
 				*index += 1;
 				let mut value = u32::from(first);
-				for _ in 0..7 {
+				let _ = (0..7).try_for_each(|_| {
 					let Some(digit) = hex_digit(ch(*index + 1)) else {
-						break;
+						return std::ops::ControlFlow::Break(());
 					};
 					*index += 1;
 					value = value.wrapping_mul(16).wrapping_add(u32::from(digit));
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				let Some(c) = char::from_u32(value) else {
-					return Err("invalid Unicode character");
+					return Some(std::ops::ControlFlow::Break(Err("invalid Unicode character")));
 				};
 				let mut buf = [0; 4];
 				chars.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
 			},
 			b'0'..=b'7' => {
 				let mut value = e - b'0';
-				for _ in 0..2 {
+				let _ = (0..2).try_for_each(|_| {
 					let d = ch(*index + 1);
 					if !(b'0'..=b'7').contains(&d) {
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 					value = value.wrapping_mul(8).wrapping_add(d - b'0');
 					*index += 1;
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				chars.push(value);
 			},
 			other => {
@@ -710,7 +746,11 @@ fn parse_string(quote: u8, src: &[u8], index: &mut usize) -> Result<Vec<u8>, &'s
 			},
 		}
 		*index += 1;
-	}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	Ok(chars)
 }
 

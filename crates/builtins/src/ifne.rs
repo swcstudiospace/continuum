@@ -50,22 +50,26 @@ impl Utility for Ifne {
 		// Probe stdin: one byte decides which mode acts. Check cancellation both
 		// before the potentially blocking read and after cancellation-induced EOF.
 		let mut first = [0u8; 1];
-		let got = loop {
+		let got = match omp_continuum::unfold(|| {
 			if host.is_cancelled() {
-				return 130;
+				return Some(std::ops::ControlFlow::Break(130));
 			}
 			match host.stdin.read(&mut first) {
-				Ok(n) => break n,
+				Ok(n) => return Some(std::ops::ControlFlow::Continue(n)),
 				Err(err) if err.kind() == ErrorKind::Interrupted => {
 					if host.is_cancelled() {
-						return 130;
+						return Some(std::ops::ControlFlow::Break(130));
 					}
 				},
 				Err(err) => {
 					host.error(format!("stdin: {err}"), 1);
-					return 1;
+					return Some(std::ops::ControlFlow::Break(1));
 				},
 			}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		};
 		if got == 0 && host.is_cancelled() {
 			return 130;
@@ -182,17 +186,18 @@ fn copy_cancellable(
 		dst.write_all(&[byte]).map_err(CopyError::Io)?;
 	}
 	let mut buf = vec![0u8; CHUNK].into_boxed_slice();
-	loop {
+	return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, CopyError> {
 		if cancel.load(Ordering::Relaxed) {
-			return Err(CopyError::Cancelled);
+			return Ok(std::ops::ControlFlow::Break(Err(CopyError::Cancelled)));
 		}
 		match src.read(&mut buf) {
-			Ok(0) => return Ok(()),
+			Ok(0) => return Ok(std::ops::ControlFlow::Break(Ok(()))),
 			Ok(n) => dst.write_all(&buf[..n]).map_err(CopyError::Io)?,
 			Err(err) if err.kind() == ErrorKind::Interrupted => {},
-			Err(err) => return Err(CopyError::Io(err)),
+			Err(err) => return Ok(std::ops::ControlFlow::Break(Err(CopyError::Io(err)))),
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 #[cfg(test)]

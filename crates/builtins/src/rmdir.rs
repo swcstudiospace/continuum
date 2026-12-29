@@ -50,12 +50,13 @@ impl Utility for Rmdir {
 			.unwrap_or_default()
 			.cloned()
 			.collect();
-		for dir in &dirs {
+		let _ = IntoIterator::into_iter(&dirs).try_for_each(|dir| {
 			if host.is_cancelled() {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			remove_operand(host, dir, &opts);
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		host.exit_code()
 	}
 }
@@ -244,9 +245,13 @@ fn symlink_with_trailing_slash(host: &Host, dir: &OsStr) -> bool {
 /// GNU `strip_trailing_slashes`: drops trailing `/`s but keeps a lone root.
 fn strip_trailing_slashes(bytes: &[u8]) -> &[u8] {
 	let mut end = bytes.len();
-	while end > 1 && bytes[end - 1] == b'/' {
+	omp_continuum::unfold(|| {
+		if !(end > 1 && bytes[end - 1] == b'/') {
+			return Some(());
+		}
 		end -= 1;
-	}
+		None
+	});
 	&bytes[..end]
 }
 
@@ -254,16 +259,20 @@ fn strip_trailing_slashes(bytes: &[u8]) -> &[u8] {
 /// first failure.
 fn remove_parents(host: &mut Host, dir: &OsStr, opts: &Opts) {
 	let mut current = strip_trailing_slashes(dir.as_encoded_bytes());
-	loop {
+	return omp_continuum::unfold(|| {
 		if host.is_cancelled() {
-			return;
+			return Some(());
 		}
 		let Some(mut slash) = current.iter().rposition(|&b| b == b'/') else {
-			return;
+			return Some(());
 		};
-		while slash > 0 && current[slash] == b'/' {
+		omp_continuum::unfold(|| {
+			if !(slash > 0 && current[slash] == b'/') {
+				return Some(());
+			}
 			slash -= 1;
-		}
+			None
+		});
 		current = &current[..=slash];
 		// SAFETY: `current` is a prefix of the operand cut just before an ASCII `/`
 		// (or the lone leading `/`), which is a valid encoded-bytes boundary.
@@ -282,9 +291,10 @@ fn remove_parents(host: &mut Host, dir: &OsStr, opts: &Opts) {
 					1,
 				);
 			}
-			return;
+			return Some(());
 		}
-	}
+		None
+	});
 }
 
 #[cfg(test)]

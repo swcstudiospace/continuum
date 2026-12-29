@@ -354,17 +354,20 @@ where
 		one_blank_kept:          false,
 	};
 
-	for path in files {
+	if let std::ops::ControlFlow::Break(Some(())) = IntoIterator::into_iter(files).try_for_each(|path| {
 		if host.is_cancelled() {
-			break;
+			return std::ops::ControlFlow::Break(None);
 		}
 		match cat_path(path, options, &mut state, host, stdout) {
 			Ok(()) => {},
 			Err(CatError::Io(error)) if error.kind() == ErrorKind::BrokenPipe => {
-				return crate::host::SIGPIPE_EXIT_CODE;
+				return std::ops::ControlFlow::Break(Some(()));
 			},
 			Err(error) => host.error(format!("{}: {error}", path.maybe_quote()), 1),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return crate::host::SIGPIPE_EXIT_CODE;
 	}
 	if state.skipped_carriage_return {
 		let _ = stdout.write_all(b"\r");
@@ -416,14 +419,18 @@ fn write_fast<R: Read>(
 	stdout: &mut impl Write,
 ) -> CatResult<()> {
 	let mut buf = [0; 1024 * 64];
-	loop {
+	match omp_continuum::try_unfold(|| -> CatResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		match handle.reader.read(&mut buf) {
-			Ok(0) => break,
+			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			Ok(n) => stdout.write_all(&buf[..n])?,
 			Err(error) if error.kind() == ErrorKind::Interrupted => {},
-			Err(error) => return Err(error.into()),
+			Err(error) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(error.into())))),
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	stdout.flush()?;
 	Ok(())
 }
@@ -437,21 +444,24 @@ fn write_lines<R: Read>(
 ) -> CatResult<()> {
 	let mut in_buf = [0; 1024 * 31];
 
-	loop {
+	match omp_continuum::try_unfold(|| -> CatResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		let n = match handle.reader.read(&mut in_buf) {
-			Ok(0) => break,
+			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			Ok(n) => n,
-			Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-			Err(error) => return Err(error.into()),
+			Err(error) if error.kind() == ErrorKind::Interrupted => return Ok(std::ops::ControlFlow::Continue(())),
+			Err(error) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(error.into())))),
 		};
 		let in_buf = &in_buf[..n];
 		let mut pos = 0;
-		while pos < n {
+		omp_continuum::try_unfold(|| -> CatResult<std::ops::ControlFlow<_>> {
+			if !(pos < n) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			if in_buf[pos] == b'\n' {
 				write_new_line(stdout, options, state, handle.is_interactive)?;
 				state.at_line_start = true;
 				pos += 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if state.skipped_carriage_return {
 				stdout.write_all(b"\r")?;
@@ -467,7 +477,7 @@ fn write_lines<R: Read>(
 			let offset = write_end(stdout, &in_buf[pos..], options)?;
 			if offset + pos == in_buf.len() {
 				state.at_line_start = false;
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			if in_buf[pos + offset] == b'\r' {
 				state.skipped_carriage_return = true;
@@ -477,10 +487,15 @@ fn write_lines<R: Read>(
 				state.at_line_start = true;
 			}
 			pos += offset + 1;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		// Flush before a pipe read can block so available output stays visible.
 		stdout.flush()?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	Ok(())
 }
 
@@ -540,7 +555,7 @@ fn write_to_end<W: Write>(in_buf: &[u8], writer: &mut W) -> io::Result<usize> {
 
 fn write_tab_to_end<W: Write>(mut in_buf: &[u8], writer: &mut W) -> io::Result<usize> {
 	let mut count = 0;
-	loop {
+	return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		if let Some(position) = in_buf
 			.iter()
 			.position(|byte| *byte == b'\n' || *byte == b'\t' || *byte == b'\r')
@@ -551,13 +566,14 @@ fn write_tab_to_end<W: Write>(mut in_buf: &[u8], writer: &mut W) -> io::Result<u
 				in_buf = &in_buf[position + 1..];
 				count += position + 1;
 			} else {
-				return Ok(count + position);
+				return Ok(std::ops::ControlFlow::Break(Ok(count + position)));
 			}
 		} else {
 			writer.write_all(in_buf)?;
-			return Ok(in_buf.len() + count);
+			return Ok(std::ops::ControlFlow::Break(Ok(in_buf.len() + count)));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 fn write_nonprint_to_end<W: Write>(
@@ -566,9 +582,9 @@ fn write_nonprint_to_end<W: Write>(
 	tab: &[u8],
 ) -> io::Result<usize> {
 	let mut count = 0;
-	for byte in in_buf.iter().copied() {
+	let _ = omp_continuum::try_each(in_buf.iter().copied(), |byte| -> io::Result<std::ops::ControlFlow<_>> {
 		if byte == b'\n' {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		match byte {
 			9 => writer.write_all(tab),
@@ -580,7 +596,8 @@ fn write_nonprint_to_end<W: Write>(
 			_ => writer.write_all(b"M-^?"),
 		}?;
 		count += 1;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(count)
 }
 

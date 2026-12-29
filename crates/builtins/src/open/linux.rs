@@ -431,20 +431,23 @@ impl<'a> Desktop<'a> {
 		let request = self.request;
 		// A `file://` URL is the file it names.
 		let mut targets = Vec::with_capacity(request.targets.len());
-		for target in &request.targets {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&request.targets).try_for_each(|target| {
 			match target {
 				Target::Url(url) => match xdg::file_url_path(url) {
 					Some(path) if path.symlink_metadata().is_ok() => targets.push(Target::File(path)),
 					Some(path) => {
-						return Err(Failure {
+						return std::ops::ControlFlow::Break(Err(Failure {
 							status:  MISSING_STATUS,
 							message: format!("The file {} does not exist.", path.display()),
-						});
+						}));
 					},
 					None => targets.push(target.clone()),
 				},
 				Target::File(_) => targets.push(target.clone()),
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		if !self.graphical {
 			return self.open_headless(&targets);
@@ -550,12 +553,13 @@ impl<'a> Desktop<'a> {
 				Err(message) => return Err(failed(message)),
 			}
 		}
-		for mut argv in entry.command_lines(targets, &request.args).map_err(failed)? {
+		IntoIterator::into_iter(entry.command_lines(targets, &request.args).map_err(failed)?).try_for_each(|mut argv| -> Result<(), Failure> {
 			if entry.terminal {
 				argv = self.in_terminal(argv)?;
 			}
 			self.spawn(&argv, entry.working_dir.as_deref())?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -770,7 +774,7 @@ impl<'a> Desktop<'a> {
 			.envs(self.env.iter().map(|(name, value)| (name, value)))
 			.current_dir(directory.or(self.cwd.as_deref()).unwrap_or(Path::new("/")))
 			.setsid(true);
-		for (slot, path) in self.request.stdio.iter().enumerate() {
+		self.request.stdio.iter().enumerate().try_for_each(|(slot, path)| -> Result<(), Failure> {
 			let stream = match path {
 				None => Stdio::null(),
 				Some(path) => {
@@ -787,7 +791,8 @@ impl<'a> Desktop<'a> {
 				1 => command.stdout(stream),
 				_ => command.stderr(stream),
 			};
-		}
+			Ok(())
+		})?;
 		let child = command.spawn().map_err(|err| failed(format!("{name}: {err}")))?;
 		self.children.push(child);
 		Ok(())
@@ -796,19 +801,20 @@ impl<'a> Desktop<'a> {
 	/// `-W`: blocks until every program started has exited; the shell's
 	/// cancellation ends the wait, not the programs.
 	fn wait(mut self, host: &Host) -> i32 {
-		loop {
+		return omp_continuum::unfold(|| {
 			self
 				.children
 				.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
 			if self.children.is_empty() {
-				return 0;
+				return Some(0);
 			}
 			if host.is_cancelled() {
 				self.detach();
-				return CANCELLED_STATUS;
+				return Some(CANCELLED_STATUS);
 			}
 			std::thread::sleep(POLL);
-		}
+			None
+		});
 	}
 
 	/// Leaves the programs started running, reaping them as they exit.
@@ -818,9 +824,9 @@ impl<'a> Desktop<'a> {
 			return;
 		}
 		std::thread::spawn(move || {
-			for child in &mut children {
+			IntoIterator::into_iter(&mut children).for_each(|child| {
 				let _ = child.wait();
-			}
+			});
 		});
 	}
 }

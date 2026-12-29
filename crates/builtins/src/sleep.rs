@@ -28,13 +28,16 @@ impl Process for SleepCommand {
 				return Ok(INTERRUPTED_EXIT_CODE);
 			}
 			let mut total = Duration::ZERO;
-			for duration in durations {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(durations).try_for_each(|duration| {
 				let Some(parsed) = parse_duration(duration) else {
 					let _ = writeln!(context.stderr(), "sleep: invalid time interval '{duration}'");
-					return Ok(1);
+					return std::ops::ControlFlow::Break(Ok(1));
 				};
 				// `infinity` parses as `Duration::MAX`; keep the sum saturating.
 				total = total.saturating_add(parsed);
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 			context.flush_output().await?;
 			let sleep = time::sleep(total);

@@ -488,7 +488,7 @@ type RangeFloat = (ExtendedBigDecimal, ExtendedBigDecimal, ExtendedBigDecimal);
 fn split_short_args_with_value(args: Vec<OsString>) -> Vec<OsString> {
 	let mut v: Vec<OsString> = Vec::new();
 
-	for arg in args {
+	IntoIterator::into_iter(args).for_each(|arg| {
 		let bytes = arg.as_encoded_bytes();
 
 		if bytes.len() > 2
@@ -503,7 +503,7 @@ fn split_short_args_with_value(args: Vec<OsString>) -> Vec<OsString> {
 		} else {
 			v.push(arg);
 		}
-	}
+	});
 
 	v
 }
@@ -757,13 +757,16 @@ fn fast_print_seq(
 	let mut inc_buf = NumBuffer::new();
 	let inc_str = increment.format_into(&mut inc_buf).as_bytes();
 
-	for i in 0..loop_cnt {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(0..loop_cnt, |i| -> std::io::Result<std::ops::ControlFlow<_>> {
 		// Poll periodically so shell abort/timeout is observed.
 		if i.is_multiple_of(CANCEL_POLL_INTERVAL) && host.is_cancelled() {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(Ok(())));
 		}
 		stdout.write_all(&buf[start..])?;
 		fast_inc(buf, &mut start, num_end, inc_str);
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	// Write the last number without separator, but with terminator.
 	stdout.write_all(&buf[start..num_end])?;
@@ -818,10 +821,14 @@ fn print_seq(
 
 	let mut is_first_iteration = true;
 	let mut iterations: u64 = 0;
-	while !done_printing(&value, &increment, &last) {
+	// Breaks with `false` when cancelled, `true` once the range is printed.
+	let printed = omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<bool>> {
+		if done_printing(&value, &increment, &last) {
+			return Ok(std::ops::ControlFlow::Break(true));
+		}
 		// Poll periodically so shell abort/timeout is observed.
 		if iterations.is_multiple_of(CANCEL_POLL_INTERVAL) && host.is_cancelled() {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(false));
 		}
 		iterations += 1;
 		if !is_first_iteration {
@@ -829,8 +836,12 @@ fn print_seq(
 		}
 		format.fmt(&mut stdout, &value)?;
 		// TODO Implement augmenting addition.
-		value = value + increment.clone();
+		value = std::mem::replace(&mut value, ExtendedBigDecimal::zero()) + increment.clone();
 		is_first_iteration = false;
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if !printed {
+		return Ok(());
 	}
 	if !is_first_iteration {
 		stdout.write_all(terminator.as_encoded_bytes())?;

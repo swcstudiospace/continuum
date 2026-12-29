@@ -625,12 +625,12 @@ pub mod matchers {
 
 				let mut argv = Vec::with_capacity(self.args.len() + 1);
 				argv.push(OsString::from(&self.executable));
-				for arg in &self.args {
+				IntoIterator::into_iter(&self.args).for_each(|arg| {
 					argv.push(match arg {
 						Arg::LiteralArg(a) => a.clone(),
 						Arg::FileArg(parts) => parts.join(path_to_file.as_os_str()),
 					});
-				}
+				});
 				// GNU runs `-exec` in find's working directory, which is the
 				// shell's; `-execdir` moves to the entry's parent.
 				let mut command = ShellCommand::new(argv);
@@ -987,7 +987,8 @@ pub mod matchers {
 				next = chars.next();
 			}
 
-			while let Some(ch) = next {
+			omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> { match next {
+				Some(ch) => {
 				expr.push(ch);
 
 				match ch {
@@ -1022,13 +1023,16 @@ pub mod matchers {
 						//        expression, unless it appears in a collating symbol (such as "[.].]" )
 						//        or is the ending <right-square-bracket> for a collating symbol,
 						//        equivalence class, or character class.
-						break;
+						return Some(std::ops::ControlFlow::Break(()));
 					},
 					_ => {},
 				}
 
 				next = chars.next();
+				Some(std::ops::ControlFlow::Continue(()))
 			}
+				_ => Some(std::ops::ControlFlow::Break(())),
+			} })?;
 
 			if parse_bre(&expr, RegexOptions::REGEX_OPTION_NONE).is_ok() {
 				Some((expr, chars.as_str()))
@@ -1042,7 +1046,8 @@ pub mod matchers {
 			let mut regex = String::new();
 
 			let mut chars = pattern.chars();
-			while let Some(ch) = chars.next() {
+			omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> { match chars.next() {
+				Some(ch) => {
 				// https://pubs.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html#tag_18_13
 				match ch {
 					'?' => regex.push('.'),
@@ -1057,7 +1062,10 @@ pub mod matchers {
 					},
 					_ => regex_push_literal(&mut regex, ch),
 				}
+				Some(std::ops::ControlFlow::Continue(()))
 			}
+				_ => Some(std::ops::ControlFlow::Break(())),
+			} })?;
 
 			Some(regex)
 		}
@@ -1082,11 +1090,14 @@ pub mod matchers {
 			let Some((last, middle)) = rest.split_last() else {
 				return tail.is_empty();
 			};
-			for piece in middle {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(middle).try_for_each(|piece| {
 				match memchr::memmem::find(tail, piece.as_bytes()) {
 					Some(at) => tail = &tail[at + piece.len()..],
-					None => return false,
+					None => return std::ops::ControlFlow::Break(false),
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 			tail.len() >= last.len() && same_bytes(&tail[tail.len() - last.len()..], last.as_bytes())
 		}
@@ -1335,29 +1346,35 @@ pub mod matchers {
 			/// place. If the nth sub-matcher returns false, then we immediately return
 			/// and don't make any further calls.
 			fn eval_pure(&self, dir_entry: &WalkEntry, matcher_io: &mut MatcherIO) -> Option<bool> {
-				for matcher in &self.submatchers {
+				if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(IntoIterator::into_iter(&self.submatchers), |matcher| -> Option<std::ops::ControlFlow<_>> {
 					if !matcher.eval_pure(dir_entry, matcher_io)? {
-						return Some(false);
+						return Some(std::ops::ControlFlow::Break(Some(Some(false))));
 					}
 					if matcher_io.should_quit() {
-						break;
+						return Some(std::ops::ControlFlow::Break(None));
 					}
+					Some(std::ops::ControlFlow::Continue(()))
+				})? {
+					return value;
 				}
 
 				Some(true)
 			}
 
 			async fn matches(&self, dir_entry: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
-				for matcher in &self.submatchers {
+				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+					let Some(matcher) = matchers.next() else {
+						return std::ops::ControlFlow::Break(true);
+					};
 					if !matcher.eval(dir_entry, matcher_io).await {
-						return false;
+						return std::ops::ControlFlow::Break(false);
 					}
 					if matcher_io.should_quit() {
-						break;
+						return std::ops::ControlFlow::Break(true);
 					}
-				}
-
-				true
+					std::ops::ControlFlow::Continue((matchers, matcher_io))
+				})
+				.await
 			}
 
 			fn has_side_effects(&self) -> bool {
@@ -1368,15 +1385,25 @@ pub mod matchers {
 			}
 
 			async fn finished_dir(&self, dir: &Path, matcher_io: &mut MatcherIO) {
-				for m in &self.submatchers {
+				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+					let Some(m) = matchers.next() else {
+						return std::ops::ControlFlow::Break(());
+					};
 					m.finished_dir(dir, matcher_io).await;
-				}
+					std::ops::ControlFlow::Continue((matchers, matcher_io))
+				})
+				.await;
 			}
 
 			async fn finished(&self, matcher_io: &mut MatcherIO) {
-				for m in &self.submatchers {
+				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+					let Some(m) = matchers.next() else {
+						return std::ops::ControlFlow::Break(());
+					};
 					m.finished(matcher_io).await;
-				}
+					std::ops::ControlFlow::Continue((matchers, matcher_io))
+				})
+				.await;
 			}
 		}
 
@@ -1424,29 +1451,35 @@ pub mod matchers {
 			/// place. If the nth sub-matcher returns true, then we immediately return
 			/// and don't make any further calls.
 			fn eval_pure(&self, dir_entry: &WalkEntry, matcher_io: &mut MatcherIO) -> Option<bool> {
-				for matcher in &self.submatchers {
+				if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(IntoIterator::into_iter(&self.submatchers), |matcher| -> Option<std::ops::ControlFlow<_>> {
 					if matcher.eval_pure(dir_entry, matcher_io)? {
-						return Some(true);
+						return Some(std::ops::ControlFlow::Break(Some(Some(true))));
 					}
 					if matcher_io.should_quit() {
-						break;
+						return Some(std::ops::ControlFlow::Break(None));
 					}
+					Some(std::ops::ControlFlow::Continue(()))
+				})? {
+					return value;
 				}
 
 				Some(false)
 			}
 
 			async fn matches(&self, dir_entry: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
-				for matcher in &self.submatchers {
+				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+					let Some(matcher) = matchers.next() else {
+						return std::ops::ControlFlow::Break(false);
+					};
 					if matcher.eval(dir_entry, matcher_io).await {
-						return true;
+						return std::ops::ControlFlow::Break(true);
 					}
 					if matcher_io.should_quit() {
-						break;
+						return std::ops::ControlFlow::Break(false);
 					}
-				}
-
-				false
+					std::ops::ControlFlow::Continue((matchers, matcher_io))
+				})
+				.await
 			}
 
 			fn has_side_effects(&self) -> bool {
@@ -1457,15 +1490,25 @@ pub mod matchers {
 			}
 
 			async fn finished_dir(&self, dir: &Path, matcher_io: &mut MatcherIO) {
-				for m in &self.submatchers {
+				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+					let Some(m) = matchers.next() else {
+						return std::ops::ControlFlow::Break(());
+					};
 					m.finished_dir(dir, matcher_io).await;
-				}
+					std::ops::ControlFlow::Continue((matchers, matcher_io))
+				})
+				.await;
 			}
 
 			async fn finished(&self, matcher_io: &mut MatcherIO) {
-				for m in &self.submatchers {
+				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+					let Some(m) = matchers.next() else {
+						return std::ops::ControlFlow::Break(());
+					};
 					m.finished(matcher_io).await;
-				}
+					std::ops::ControlFlow::Continue((matchers, matcher_io))
+				})
+				.await;
 			}
 		}
 
@@ -1507,9 +1550,9 @@ pub mod matchers {
 					return self.submatchers.pop().unwrap().build();
 				}
 				let mut submatchers = vec![];
-				for x in self.submatchers {
+				IntoIterator::into_iter(self.submatchers).for_each(|x| {
 					submatchers.push(x.build());
-				}
+				});
 				OrMatcher::new(submatchers).into_box()
 			}
 		}
@@ -1534,14 +1577,17 @@ pub mod matchers {
 			/// Calls matches on all submatcher objects, with no short-circuiting.
 			/// Returns the result of the call to the final submatcher
 			async fn matches(&self, dir_entry: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
-				let mut rc = false;
-				for matcher in &self.submatchers {
-					rc = matcher.eval(dir_entry, matcher_io).await;
+				omp_continuum::drive((self.submatchers.iter(), matcher_io, false), |(mut matchers, matcher_io, rc)| async move {
+					let Some(matcher) = matchers.next() else {
+						return std::ops::ControlFlow::Break(rc);
+					};
+					let rc = matcher.eval(dir_entry, matcher_io).await;
 					if matcher_io.should_quit() {
-						break;
+						return std::ops::ControlFlow::Break(rc);
 					}
-				}
-				rc
+					std::ops::ControlFlow::Continue((matchers, matcher_io, rc))
+				})
+				.await
 			}
 
 			fn has_side_effects(&self) -> bool {
@@ -1552,15 +1598,25 @@ pub mod matchers {
 			}
 
 			async fn finished_dir(&self, dir: &Path, matcher_io: &mut MatcherIO) {
-				for m in &self.submatchers {
+				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+					let Some(m) = matchers.next() else {
+						return std::ops::ControlFlow::Break(());
+					};
 					m.finished_dir(dir, matcher_io).await;
-				}
+					std::ops::ControlFlow::Continue((matchers, matcher_io))
+				})
+				.await;
 			}
 
 			async fn finished(&self, matcher_io: &mut MatcherIO) {
-				for m in &self.submatchers {
+				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+					let Some(m) = matchers.next() else {
+						return std::ops::ControlFlow::Break(());
+					};
 					m.finished(matcher_io).await;
-				}
+					std::ops::ControlFlow::Continue((matchers, matcher_io))
+				})
+				.await;
 			}
 		}
 
@@ -1625,9 +1681,9 @@ pub mod matchers {
 					return self.submatchers.pop().unwrap().build();
 				}
 				let mut submatchers = vec![];
-				for x in self.submatchers {
+				IntoIterator::into_iter(self.submatchers).for_each(|x| {
 					submatchers.push(x.build());
-				}
+				});
 				Box::new(ListMatcher::new(submatchers))
 			}
 		}
@@ -1731,9 +1787,9 @@ pub mod matchers {
 				S_IFREG => '-',
 				_ => '?',
 			});
-			for (mask, ch) in PERMISSION_BITS {
+			IntoIterator::into_iter(PERMISSION_BITS).for_each(|(mask, ch)| {
 				text.push(if mode & mask != 0 { ch } else { '-' });
-			}
+			});
 			text
 		}
 
@@ -2045,9 +2101,10 @@ pub mod matchers {
 					parse_numeric(0, pattern, for_dir)?
 				} else {
 					let mut mode = 0;
-					for chunk in pattern.split(',') {
+					pattern.split(',').try_for_each(|chunk| -> Result<(), Box<dyn Error>> {
 						mode = parse_symbolic(mode, chunk, 0, for_dir)?;
-					}
+						Ok(())
+					})?;
 					mode
 				};
 				Ok(mode)
@@ -2418,11 +2475,15 @@ pub mod matchers {
 				let start = self.string;
 				let mut digits = 0;
 
-				while self.front().is_ok_and(|c| c.is_ascii_digit()) {
+				omp_continuum::unfold(|| {
+					if !(self.front().is_ok_and(|c| c.is_ascii_digit())) {
+						return Some(());
+					}
 					digits += 1;
 					// safe to unwrap: the front() check already succeeded above.
 					self.advance_one().unwrap();
-				}
+					None
+				});
 
 				if digits > 0 {
 					// safe to unwrap: we already know all the digits are valid due to
@@ -2454,16 +2515,17 @@ pub mod matchers {
 
 			fn parse_format_specifier(&mut self) -> Result<FormatComponent, Box<dyn Error>> {
 				let mut justify = Justify::Right;
-				loop {
+				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Box<dyn Error>> {
 					match self.front()? {
 						' ' => (),
 						'-' => justify = Justify::Left,
-						_ => break,
+						_ => return Ok(std::ops::ControlFlow::Break(())),
 					}
 
 					// safe to unwrap: .front() already succeeded above.
 					self.advance_one().unwrap();
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 
 				let width = self.parse_format_width();
 
@@ -2512,7 +2574,8 @@ pub mod matchers {
 			pub fn parse(&mut self) -> Result<FormatString, Box<dyn Error>> {
 				let mut components = vec![];
 
-				while let Some(i) = self.string.find(['%', '\\']) {
+				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Box<dyn Error>> { match self.string.find(['%', '\\']) {
+					Some(i) => {
 					if i > 0 {
 						// safe to unwrap: i is an index into the string, so it cannot
 						// be any shorter.
@@ -2530,7 +2593,10 @@ pub mod matchers {
 						_ => panic!("{}", "Stopped at unexpected character: {self.string}"),
 					};
 					components.push(component);
+					Ok(std::ops::ControlFlow::Continue(()))
 				}
+					_ => Ok(std::ops::ControlFlow::Break(())),
+				} })?;
 
 				if !self.string.is_empty() {
 					components.push(FormatComponent::Literal(self.string.to_owned()));
@@ -2552,11 +2618,11 @@ pub mod matchers {
 
 		fn get_starting_point(file_info: &WalkEntry) -> &Path {
 			let mut path = file_info.display_path();
-			for _ in 0..file_info.depth() {
+			(0..file_info.depth()).for_each(|_| {
 				// safe to unwrap: the file's depth should never be longer than its path
 				// (...right?).
 				path = omp_vfs::parent_path(path).unwrap();
-			}
+			});
 			path
 		}
 
@@ -2820,35 +2886,47 @@ pub mod matchers {
 			) -> Result<(), PrintError> {
 				let deps = matcher_io.deps;
 				let file = self.output_file.as_ref();
-				let mut buffer: Vec<u8> = Vec::new();
-				for component in &self.format.components {
-					match component {
-						FormatComponent::Literal(literal) => buffer.extend_from_slice(literal.as_bytes()),
-						FormatComponent::Flush => {
-							write_output(deps, file, &buffer, true).await?;
-							buffer.clear();
-						},
-						FormatComponent::Directive { directive, width, justify } => {
-							match format_directive(file_info, directive, &self.fs_cache, &self.time_zone).await {
-								Ok(content) => {
-									let text = if let Some(width) = width {
-										match justify {
-											Justify::Left => format!("{content:<width$}"),
-											Justify::Right => format!("{content:>width$}"),
-										}
-									} else {
-										content.into_owned()
-									};
-									buffer.extend_from_slice(text.as_bytes());
-								},
-								Err(e) => {
-									write_output(deps, file, &buffer, false).await?;
-									return Err(PrintError::Directive(e));
-								},
-							}
-						},
+				let components = (self.format.components.iter(), Vec::<u8>::new());
+				let buffer = omp_continuum::drive(components, |(mut components, mut buffer)| async move {
+					let Some(component) = components.next() else {
+						return std::ops::ControlFlow::Break(Ok(buffer));
+					};
+					let step = async {
+						match component {
+							FormatComponent::Literal(literal) => buffer.extend_from_slice(literal.as_bytes()),
+							FormatComponent::Flush => {
+								write_output(deps, file, &buffer, true).await?;
+								buffer.clear();
+							},
+							FormatComponent::Directive { directive, width, justify } => {
+								match format_directive(file_info, directive, &self.fs_cache, &self.time_zone).await {
+									Ok(content) => {
+										let text = if let Some(width) = width {
+											match justify {
+												Justify::Left => format!("{content:<width$}"),
+												Justify::Right => format!("{content:>width$}"),
+											}
+										} else {
+											content.into_owned()
+										};
+										buffer.extend_from_slice(text.as_bytes());
+									},
+									Err(e) => {
+										write_output(deps, file, &buffer, false).await?;
+										return Err(PrintError::Directive(e));
+									},
+								}
+							},
+						}
+						Ok::<(), PrintError>(())
 					}
-				}
+					.await;
+					match step {
+						Ok(()) => std::ops::ControlFlow::Continue((components, buffer)),
+						Err(err) => std::ops::ControlFlow::Break(Err::<Vec<u8>, PrintError>(err)),
+					}
+				})
+				.await?;
 				write_output(deps, file, &buffer, false).await?;
 				Ok(())
 			}
@@ -3716,13 +3794,16 @@ pub mod matchers {
 
 		fn parse(type_string: &str) -> Result<Vec<FileType>, Box<dyn Error>> {
 			let mut file_types = Vec::new();
-			for part in type_string.split(',') {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(type_string.split(','), |part| -> Result<std::ops::ControlFlow<_>, Box<dyn Error>> {
 				if part.is_empty() {
-					return Err(From::from(format!("Unrecognised type argument {type_string}")));
+					return Ok(std::ops::ControlFlow::Break(Err(From::from(format!("Unrecognised type argument {type_string}")))));
 				}
 				if let Some(file_type) = parse_one(part)? {
 					file_types.push(file_type);
 				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				return value;
 			}
 			Ok(file_types)
 		}
@@ -4339,9 +4420,13 @@ pub mod matchers {
 		let bytes = line.as_bytes();
 		if let Some(digit) = bytes.iter().position(u8::is_ascii_digit) {
 			let mut start = digit;
-			while start > digit.saturating_sub(2) && matches!(bytes[start - 1], b'+' | b'-') {
+			omp_continuum::unfold(|| {
+				if !(start > digit.saturating_sub(2) && matches!(bytes[start - 1], b'+' | b'-')) {
+					return Some(());
+				}
 				start -= 1;
-			}
+				None
+			});
 			if let Some(value) = parse_comparable_prefix(&line[start..]) {
 				return Ok(value);
 			}
@@ -4424,13 +4509,16 @@ pub mod matchers {
 			"-cnewer" => return Some(("c", "m")),
 			_ => {},
 		}
-		for at in memchr::memmem::find_iter(input.as_bytes(), b"-newer") {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(memchr::memmem::find_iter(input.as_bytes(), b"-newer")).try_for_each(|at| {
 			let start = at + b"-newer".len();
 			if let Some([b'a' | b'B' | b'c' | b'm', b'a' | b'B' | b'c' | b'm' | b't']) =
 				input.as_bytes().get(start..start + 2)
 			{
-				return Some((&input[start..start + 1], &input[start + 1..start + 2]));
+				return std::ops::ControlFlow::Break(Some((&input[start..start + 1], &input[start + 1..start + 2])));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		None
 	}
@@ -4450,6 +4538,17 @@ pub mod matchers {
 		Ok(file)
 	}
 
+	/// The boxed recursion edge of [`build_matcher_tree`], for a `(`.
+	fn build_bracketed<'a>(
+		args: &'a [&'a str],
+		config: &'a mut Config,
+		arg_index: usize,
+		now: SystemTime,
+		host: &'a mut Host,
+	) -> futures::future::BoxFuture<'a, Result<(usize, Box<dyn Matcher>), Box<dyn Error>>> {
+		Box::pin(build_matcher_tree(args, config, arg_index, true, now, host))
+	}
+
 	/// The main "translate command-line args into a matcher" function. Will call
 	/// itself recursively if it encounters an opening bracket. A successful return
 	/// consists of a tuple containing the new index into the args array to use (if
@@ -4458,518 +4557,549 @@ pub mod matchers {
 		args: &[&str],
 		config: &mut Config,
 		arg_index: usize,
-		mut expecting_bracket: bool,
+		expecting_bracket: bool,
 		now: SystemTime,
 		host: &mut Host,
 	) -> Result<(usize, Box<dyn Matcher>), Box<dyn Error>> {
-		let mut top_level_matcher = ListMatcherBuilder::new();
+		let top_level_matcher = ListMatcherBuilder::new();
 
-		let mut regex_type = regex::RegexType::default();
+		let regex_type = regex::RegexType::default();
 
 		// can't use getopts for a variety or reasons:
 		// order of arguments is important
 		// arguments can start with + as well as -
 		// multiple-character flags don't start with a double dash
-		let mut i = arg_index;
-		let mut invert_next_matcher = false;
-		while i < args.len() {
-			let possible_submatcher = match args[i] {
-				"-print" => Some(Printer::new(PrintDelimiter::Newline, None).into_box()),
-				"-print0" => Some(Printer::new(PrintDelimiter::Null, None).into_box()),
-				"-printf" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					Some(Printf::new(args[i], None, shell_time_zone(host))?.into_box())
-				},
-				"-fprint" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-
-					let file = get_or_create_file(args[i], config, host).await?;
-					Some(Printer::new(PrintDelimiter::Newline, Some(file)).into_box())
-				},
-				"-fprintf" => {
-					if i >= args.len() - 2 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-
-					// Action: -fprintf file format
-					// Args + 1: output file path
-					// Args + 2: format string
-					i += 1;
-					let file = get_or_create_file(args[i], config, host).await?;
-					i += 1;
-					Some(Printf::new(args[i], Some(file), shell_time_zone(host))?.into_box())
-				},
-				"-fprint0" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-
-					let file = get_or_create_file(args[i], config, host).await?;
-					Some(Printer::new(PrintDelimiter::Null, Some(file)).into_box())
-				},
-				"-ls" => Some(Ls::new(None, shell_time_zone(host)).into_box()),
-				"-fls" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-
-					let file = get_or_create_file(args[i], config, host).await?;
-					Some(Ls::new(Some(file), shell_time_zone(host)).into_box())
-				},
-				"-true" => Some(TrueMatcher.into_box()),
-				"-false" => Some(FalseMatcher.into_box()),
-				"-lname" | "-ilname" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					Some(LinkNameMatcher::new(args[i], args[i - 1].starts_with("-i")).into_box())
-				},
-				"-name" | "-iname" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					Some(NameMatcher::new(args[i], args[i - 1].starts_with("-i")).into_box())
-				},
-				"-path" | "-ipath" | "-wholename" | "-iwholename" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					Some(PathMatcher::new(args[i], args[i - 1].starts_with("-i")).into_box())
-				},
-				"-readable" => Some(AccessMatcher::Readable.into_box()),
-				"-regextype" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					regex_type = regex::RegexType::from_str(args[i])?;
-					Some(TrueMatcher.into_box())
-				},
-				"-regex" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					Some(RegexMatcher::new(regex_type, args[i], false)?.into_box())
-				},
-				"-iregex" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					Some(RegexMatcher::new(regex_type, args[i], true)?.into_box())
-				},
-				"-type" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					Some(TypeMatcher::new(args[i])?.into_box())
-				},
-				"-xtype" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					Some(XtypeMatcher::new(args[i])?.into_box())
-				},
-				"-fstype" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					Some(FileSystemMatcher::new(args[i].to_string()).into_box())
-				},
-				"-delete" => {
-					// -delete implicitly requires -depth
-					config.depth_first = true;
-					Some(DeleteMatcher::new().into_box())
-				},
-				"-newer" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					Some(NewerMatcher::new(args[i], config.follow, host).await?.into_box())
-				},
-				"-mtime" | "-atime" | "-ctime" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					let file_time_type = match args[i] {
-						"-atime" => FileTimeType::Accessed,
-						"-ctime" => FileTimeType::Changed,
-						"-mtime" => FileTimeType::Modified,
-						// This shouldn't be possible. We've already checked the value
-						// is one of those three values.
-						_ => unreachable!("Encountered unexpected value {}", args[i]),
-					};
-					let days = convert_arg_to_comparable_value(args[i], args[i + 1])?;
-					i += 1;
-					Some(FileTimeMatcher::new(file_time_type, days, config.today_start, shell_time_zone(host)).into_box())
-				},
-				"-amin" | "-cmin" | "-mmin" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					let file_time_type = match args[i] {
-						"-amin" => FileTimeType::Accessed,
-						"-cmin" => FileTimeType::Changed,
-						"-mmin" => FileTimeType::Modified,
-						_ => unreachable!("Encountered unexpected value {}", args[i]),
-					};
-					let minutes = convert_arg_to_comparable_value(args[i], args[i + 1])?;
-					i += 1;
-					Some(FileAgeRangeMatcher::new(file_time_type, minutes, config.today_start, shell_time_zone(host)).into_box())
-				},
-				"-size" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					let (size, unit) = convert_arg_to_comparable_value_and_suffix(args[i], args[i + 1])?;
-					i += 1;
-					Some(SizeMatcher::new(size, unit)?.into_box())
-				},
-				"-empty" => Some(EmptyMatcher::new().into_box()),
-				"-exec" | "-execdir" => {
-					let mut arg_index = i + 1;
-					while arg_index < args.len()
-						&& args[arg_index] != ";"
-						&& (args[arg_index - 1] != "{}" || args[arg_index] != "+")
-					{
-						arg_index += 1;
-					}
-					let required_arg = if arg_index < args.len() && args[arg_index] == "+" {
-						3
-					} else {
-						2
-					};
-					if arg_index < i + required_arg || arg_index == args.len() {
-						// at the minimum we need the executable and the ';'
-						// or the executable and the '{} +'
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					let expression = args[i];
-					let executable = args[i + 1];
-					let exec_args = &args[i + 2..arg_index];
-					i = arg_index;
-					match args[arg_index] {
-						";" => Some(
-							SingleExecMatcher::new(executable, exec_args, expression == "-execdir")?
-								.into_box(),
-						),
-						"+" => {
-							if exec_args.iter().filter(|x| matches!(**x, "{}")).count() == 1 {
-								Some(
-									MultiExecMatcher::new(
-										executable,
-										&exec_args[0..exec_args.len() - 1],
-										expression == "-execdir",
-									)?
-									.into_box(),
-								)
-							} else {
-								return Err(From::from(
-									"Only one instance of {} is supported with -execdir ... +",
-								));
-							}
-						},
-						_ => unreachable!("Encountered unexpected value {}", args[arg_index]),
-					}
-				},
-				#[cfg(unix)]
-				"-inum" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					let inum = convert_arg_to_comparable_value(args[i], args[i + 1])?;
-					i += 1;
-					Some(InodeMatcher::new(inum).into_box())
-				},
-				#[cfg(not(unix))]
-				"-inum" => {
-					return Err(From::from("Inode numbers are not available on this platform"));
-				},
-				#[cfg(unix)]
-				"-links" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					let inum = convert_arg_to_comparable_value(args[i], args[i + 1])?;
-					i += 1;
-					Some(LinksMatcher::new(inum).into_box())
-				},
-				#[cfg(not(unix))]
-				"-links" => {
-					return Err(From::from("Link counts are not available on this platform"));
-				},
-				"-samefile" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					let path = args[i];
-					let matcher = SameFileMatcher::new(path, config.follow, host)
-						.await
-						.map_err(|e| format!("{path}: {e}"))?;
-					Some(matcher.into_box())
-				},
-				"-user" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-
-					let user = args[i + 1];
-
-					if user.is_empty() {
-						return Err(From::from("The argument to -user should not be empty"));
-					}
-
-					i += 1;
-					let matcher = UserMatcher::from_user_name(user)
-						.or_else(|| Some(UserMatcher::from_uid(user.parse::<u32>().ok()?)))
-						.ok_or_else(|| format!("{user} is not the name of a known user"))?;
-					Some(matcher.into_box())
-				},
-				"-nouser" => Some(NoUserMatcher {}.into_box()),
-				"-uid" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					// check if the argument is a number
-					let uid = convert_arg_to_comparable_value(args[i], args[i + 1])?;
-					i += 1;
-					Some(UserMatcher::from_comparable(uid).into_box())
-				},
-				"-group" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-
-					let group = args[i + 1];
-
-					if group.is_empty() {
-						return Err(From::from("Argument to -group is empty, but should be a group name"));
-					}
-
-					i += 1;
-					let matcher = GroupMatcher::from_group_name(group)
-						.or_else(|| Some(GroupMatcher::from_gid(group.parse::<u32>().ok()?)))
-						.ok_or_else(|| format!("{group} is not the name of an existing group"))?;
-					Some(matcher.into_box())
-				},
-				"-nogroup" => Some(NoGroupMatcher {}.into_box()),
-				"-gid" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					// check if the argument is a number
-					let gid = convert_arg_to_comparable_value(args[i], args[i + 1])?;
-					i += 1;
-					Some(GroupMatcher::from_comparable(gid).into_box())
-				},
-				"-executable" => Some(AccessMatcher::Executable.into_box()),
-				"-perm" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					i += 1;
-					Some(PermMatcher::new(args[i])?.into_box())
-				},
-				"-prune" => Some(PruneMatcher::new().into_box()),
-				"-quit" => Some(QuitMatcher.into_box()),
-				"-writable" => Some(AccessMatcher::Writable.into_box()),
-				"-not" | "!" => {
-					if !are_more_expressions(args, i) {
-						return Err(From::from(format!("expected an expression after {}", args[i])));
-					}
-					invert_next_matcher = !invert_next_matcher;
-					None
-				},
-				"-and" | "-a" => {
-					if !are_more_expressions(args, i) {
-						return Err(From::from(format!("expected an expression after {}", args[i])));
-					}
-					top_level_matcher.check_new_and_condition()?;
-					None
-				},
-				"-or" | "-o" => {
-					if !are_more_expressions(args, i) {
-						return Err(From::from(format!("expected an expression after {}", args[i])));
-					}
-					top_level_matcher.new_or_condition(args[i])?;
-					None
-				},
-				"," => {
-					if !are_more_expressions(args, i) {
-						return Err(From::from(format!("expected an expression after {}", args[i])));
-					}
-					top_level_matcher.new_list_condition()?;
-					None
-				},
-				"(" => {
-					let (new_arg_index, sub_matcher) =
-						Box::pin(build_matcher_tree(args, config, i + 1, true, now, host)).await?;
-					i = new_arg_index;
-					Some(sub_matcher)
-				},
-				")" => {
-					if !expecting_bracket {
-						return Err(From::from(
-							"invalid expression: expected expression before closing parentheses ')'.",
-						));
-					}
-
-					let bracket = args[i - 1];
-					if bracket == "(" {
-						return Err(From::from("invalid expression; empty parentheses are not allowed."));
-					}
-
-					return Ok((i, top_level_matcher.build()));
-				},
-				"-follow" => {
-					// This option affects multiple matchers.
-					// 1. It will use noleaf by default. (but -noleaf No change of behavior)
-					// Unless -L or -H is specified:
-					// 2. changes the behaviour of the -newer predicate.
-					// 3. consideration applies to -newerXY, -anewer and -cnewer
-					// 4. -type predicate will always match against the type of the file that a
-					//    symbolic link points to rather than the link itself.
-					//
-					// 5. causes the -lname and -ilname predicates always to return false. (unless
-					//    they happen to match broken symbolic links)
-					config.follow = Follow::Always;
-					config.no_leaf_dirs = true;
-					Some(TrueMatcher.into_box())
-				},
-				"-daystart" => {
-					config.today_start = true;
-					Some(TrueMatcher.into_box())
-				},
-				"-noleaf" => {
-					// No change of behavior
-					config.no_leaf_dirs = true;
-					Some(TrueMatcher.into_box())
-				},
-				"-d" | "-depth" => {
-					// TODO add warning if it appears after actual testing criterion
-					config.depth_first = true;
-					Some(TrueMatcher.into_box())
-				},
-				"-mount" | "-xdev" => {
-					// TODO add warning if it appears after actual testing criterion
-					config.same_file_system = true;
-					Some(TrueMatcher.into_box())
-				},
-				"-sorted" => {
-					// TODO add warning if it appears after actual testing criterion
-					config.sorted_output = true;
-					Some(TrueMatcher.into_box())
-				},
-				"-allow-root" => {
-					config.allow_root = true;
-					Some(TrueMatcher.into_box())
-				},
-				"-maxdepth" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					config.max_depth = convert_arg_to_number(args[i], args[i + 1])?;
-					i += 1;
-					Some(TrueMatcher.into_box())
-				},
-				"-mindepth" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					config.min_depth = convert_arg_to_number(args[i], args[i + 1])?;
-					i += 1;
-					Some(TrueMatcher.into_box())
-				},
-				"-help" | "--help" => {
-					config.help_requested = true;
-					None
-				},
-				"-version" | "--version" => {
-					config.version_requested = true;
-					None
-				},
-				"-files0-from" => {
-					if i >= args.len() - 1 {
-						return Err(From::from(format!("missing argument to {}", args[i])));
-					}
-					let _ = config.files0_argument.insert(args[i + 1].to_string());
-					i += 1;
-					Some(TrueMatcher.into_box())
-				},
-
-				_ => {
-					match parse_str_to_newer_args(args[i]) {
-						Some((x_option, y_option)) => {
+		let i = arg_index;
+		let invert_next_matcher = false;
+		let parsing = (i, invert_next_matcher, regex_type, top_level_matcher, expecting_bracket, &mut *config, &mut *host);
+		let (closed, i, top_level_matcher, expecting_bracket) = omp_continuum::drive(
+			parsing,
+			|(mut i, mut invert_next_matcher, mut regex_type, mut top_level_matcher, mut expecting_bracket, config, host)| async move {
+				if i >= args.len() {
+					return std::ops::ControlFlow::Break(Ok((false, i, top_level_matcher, expecting_bracket)));
+				}
+				let step = async {
+					let possible_submatcher = match args[i] {
+						"-print" => Some(Printer::new(PrintDelimiter::Newline, None).into_box()),
+						"-print0" => Some(Printer::new(PrintDelimiter::Null, None).into_box()),
+						"-printf" => {
 							if i >= args.len() - 1 {
 								return Err(From::from(format!("missing argument to {}", args[i])));
 							}
-							#[cfg(target_os = "linux")]
-							if x_option == "B" {
-								return Err(From::from(
-									"find: This system does not provide a way to find the birth time of a \
-									 file.",
-								));
+							i += 1;
+							Some(Printf::new(args[i], None, shell_time_zone(host))?.into_box())
+						},
+						"-fprint" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
 							}
-							if y_option == "t" {
-								let time = args[i + 1];
-								let newer_time_type = NewerOptionType::from_str(x_option);
-								// Convert args to unix timestamps. (expressed in numeric types)
-								let comparable_time = jiff::Timestamp::try_from(now).ok().and_then(|now| {
-									parse_date_str_to_timestamps(time, &now.to_zoned(shell_time_zone(host)))
-								});
-								let Some(comparable_time) = comparable_time else {
-									return Err(From::from(format!(
-										"find: I cannot figure out how to interpret ‘{}’ as a date or time",
-										args[i + 1]
-									)));
-								};
-								i += 1;
-								Some(NewerTimeMatcher::new(newer_time_type, comparable_time).into_box())
+							i += 1;
+
+							let file = get_or_create_file(args[i], config, host).await?;
+							Some(Printer::new(PrintDelimiter::Newline, Some(file)).into_box())
+						},
+						"-fprintf" => {
+							if i >= args.len() - 2 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+
+							// Action: -fprintf file format
+							// Args + 1: output file path
+							// Args + 2: format string
+							i += 1;
+							let file = get_or_create_file(args[i], config, host).await?;
+							i += 1;
+							Some(Printf::new(args[i], Some(file), shell_time_zone(host))?.into_box())
+						},
+						"-fprint0" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+
+							let file = get_or_create_file(args[i], config, host).await?;
+							Some(Printer::new(PrintDelimiter::Null, Some(file)).into_box())
+						},
+						"-ls" => Some(Ls::new(None, shell_time_zone(host)).into_box()),
+						"-fls" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+
+							let file = get_or_create_file(args[i], config, host).await?;
+							Some(Ls::new(Some(file), shell_time_zone(host)).into_box())
+						},
+						"-true" => Some(TrueMatcher.into_box()),
+						"-false" => Some(FalseMatcher.into_box()),
+						"-lname" | "-ilname" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+							Some(LinkNameMatcher::new(args[i], args[i - 1].starts_with("-i")).into_box())
+						},
+						"-name" | "-iname" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+							Some(NameMatcher::new(args[i], args[i - 1].starts_with("-i")).into_box())
+						},
+						"-path" | "-ipath" | "-wholename" | "-iwholename" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+							Some(PathMatcher::new(args[i], args[i - 1].starts_with("-i")).into_box())
+						},
+						"-readable" => Some(AccessMatcher::Readable.into_box()),
+						"-regextype" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+							regex_type = regex::RegexType::from_str(args[i])?;
+							Some(TrueMatcher.into_box())
+						},
+						"-regex" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+							Some(RegexMatcher::new(regex_type, args[i], false)?.into_box())
+						},
+						"-iregex" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+							Some(RegexMatcher::new(regex_type, args[i], true)?.into_box())
+						},
+						"-type" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+							Some(TypeMatcher::new(args[i])?.into_box())
+						},
+						"-xtype" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+							Some(XtypeMatcher::new(args[i])?.into_box())
+						},
+						"-fstype" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+							Some(FileSystemMatcher::new(args[i].to_string()).into_box())
+						},
+						"-delete" => {
+							// -delete implicitly requires -depth
+							config.depth_first = true;
+							Some(DeleteMatcher::new().into_box())
+						},
+						"-newer" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+							Some(NewerMatcher::new(args[i], config.follow, host).await?.into_box())
+						},
+						"-mtime" | "-atime" | "-ctime" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							let file_time_type = match args[i] {
+								"-atime" => FileTimeType::Accessed,
+								"-ctime" => FileTimeType::Changed,
+								"-mtime" => FileTimeType::Modified,
+								// This shouldn't be possible. We've already checked the value
+								// is one of those three values.
+								_ => unreachable!("Encountered unexpected value {}", args[i]),
+							};
+							let days = convert_arg_to_comparable_value(args[i], args[i + 1])?;
+							i += 1;
+							Some(FileTimeMatcher::new(file_time_type, days, config.today_start, shell_time_zone(host)).into_box())
+						},
+						"-amin" | "-cmin" | "-mmin" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							let file_time_type = match args[i] {
+								"-amin" => FileTimeType::Accessed,
+								"-cmin" => FileTimeType::Changed,
+								"-mmin" => FileTimeType::Modified,
+								_ => unreachable!("Encountered unexpected value {}", args[i]),
+							};
+							let minutes = convert_arg_to_comparable_value(args[i], args[i + 1])?;
+							i += 1;
+							Some(FileAgeRangeMatcher::new(file_time_type, minutes, config.today_start, shell_time_zone(host)).into_box())
+						},
+						"-size" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							let (size, unit) = convert_arg_to_comparable_value_and_suffix(args[i], args[i + 1])?;
+							i += 1;
+							Some(SizeMatcher::new(size, unit)?.into_box())
+						},
+						"-empty" => Some(EmptyMatcher::new().into_box()),
+						"-exec" | "-execdir" => {
+							let mut arg_index = i + 1;
+							omp_continuum::unfold(|| {
+								if !(arg_index < args.len()
+								&& args[arg_index] != ";"
+								&& (args[arg_index - 1] != "{}" || args[arg_index] != "+")) {
+									return Some(());
+								}
+								arg_index += 1;
+								None
+							});
+							let required_arg = if arg_index < args.len() && args[arg_index] == "+" {
+								3
 							} else {
-								let file_path = args[i + 1];
-								i += 1;
-								Some(
-									NewerOptionMatcher::new(x_option, y_option, file_path, host)
-										.await?
+								2
+							};
+							if arg_index < i + required_arg || arg_index == args.len() {
+								// at the minimum we need the executable and the ';'
+								// or the executable and the '{} +'
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							let expression = args[i];
+							let executable = args[i + 1];
+							let exec_args = &args[i + 2..arg_index];
+							i = arg_index;
+							match args[arg_index] {
+								";" => Some(
+									SingleExecMatcher::new(executable, exec_args, expression == "-execdir")?
 										.into_box(),
-								)
+								),
+								"+" => {
+									if exec_args.iter().filter(|x| matches!(**x, "{}")).count() == 1 {
+										Some(
+											MultiExecMatcher::new(
+												executable,
+												&exec_args[0..exec_args.len() - 1],
+												expression == "-execdir",
+											)?
+											.into_box(),
+										)
+									} else {
+										return Err(From::from(
+											"Only one instance of {} is supported with -execdir ... +",
+										));
+									}
+								},
+								_ => unreachable!("Encountered unexpected value {}", args[arg_index]),
 							}
 						},
-						None => return Err(From::from(format!("Unrecognized flag: '{}'", args[i]))),
+						#[cfg(unix)]
+						"-inum" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							let inum = convert_arg_to_comparable_value(args[i], args[i + 1])?;
+							i += 1;
+							Some(InodeMatcher::new(inum).into_box())
+						},
+						#[cfg(not(unix))]
+						"-inum" => {
+							return Err(From::from("Inode numbers are not available on this platform"));
+						},
+						#[cfg(unix)]
+						"-links" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							let inum = convert_arg_to_comparable_value(args[i], args[i + 1])?;
+							i += 1;
+							Some(LinksMatcher::new(inum).into_box())
+						},
+						#[cfg(not(unix))]
+						"-links" => {
+							return Err(From::from("Link counts are not available on this platform"));
+						},
+						"-samefile" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+							let path = args[i];
+							let matcher = SameFileMatcher::new(path, config.follow, host)
+								.await
+								.map_err(|e| format!("{path}: {e}"))?;
+							Some(matcher.into_box())
+						},
+						"-user" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+
+							let user = args[i + 1];
+
+							if user.is_empty() {
+								return Err(From::from("The argument to -user should not be empty"));
+							}
+
+							i += 1;
+							let matcher = UserMatcher::from_user_name(user)
+								.or_else(|| Some(UserMatcher::from_uid(user.parse::<u32>().ok()?)))
+								.ok_or_else(|| format!("{user} is not the name of a known user"))?;
+							Some(matcher.into_box())
+						},
+						"-nouser" => Some(NoUserMatcher {}.into_box()),
+						"-uid" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							// check if the argument is a number
+							let uid = convert_arg_to_comparable_value(args[i], args[i + 1])?;
+							i += 1;
+							Some(UserMatcher::from_comparable(uid).into_box())
+						},
+						"-group" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+
+							let group = args[i + 1];
+
+							if group.is_empty() {
+								return Err(From::from("Argument to -group is empty, but should be a group name"));
+							}
+
+							i += 1;
+							let matcher = GroupMatcher::from_group_name(group)
+								.or_else(|| Some(GroupMatcher::from_gid(group.parse::<u32>().ok()?)))
+								.ok_or_else(|| format!("{group} is not the name of an existing group"))?;
+							Some(matcher.into_box())
+						},
+						"-nogroup" => Some(NoGroupMatcher {}.into_box()),
+						"-gid" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							// check if the argument is a number
+							let gid = convert_arg_to_comparable_value(args[i], args[i + 1])?;
+							i += 1;
+							Some(GroupMatcher::from_comparable(gid).into_box())
+						},
+						"-executable" => Some(AccessMatcher::Executable.into_box()),
+						"-perm" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							i += 1;
+							Some(PermMatcher::new(args[i])?.into_box())
+						},
+						"-prune" => Some(PruneMatcher::new().into_box()),
+						"-quit" => Some(QuitMatcher.into_box()),
+						"-writable" => Some(AccessMatcher::Writable.into_box()),
+						"-not" | "!" => {
+							if !are_more_expressions(args, i) {
+								return Err(From::from(format!("expected an expression after {}", args[i])));
+							}
+							invert_next_matcher = !invert_next_matcher;
+							None
+						},
+						"-and" | "-a" => {
+							if !are_more_expressions(args, i) {
+								return Err(From::from(format!("expected an expression after {}", args[i])));
+							}
+							top_level_matcher.check_new_and_condition()?;
+							None
+						},
+						"-or" | "-o" => {
+							if !are_more_expressions(args, i) {
+								return Err(From::from(format!("expected an expression after {}", args[i])));
+							}
+							top_level_matcher.new_or_condition(args[i])?;
+							None
+						},
+						"," => {
+							if !are_more_expressions(args, i) {
+								return Err(From::from(format!("expected an expression after {}", args[i])));
+							}
+							top_level_matcher.new_list_condition()?;
+							None
+						},
+						"(" => {
+							let (new_arg_index, sub_matcher) =
+								build_bracketed(args, config, i + 1, now, host).await?;
+							i = new_arg_index;
+							Some(sub_matcher)
+						},
+						")" => {
+							if !expecting_bracket {
+								return Err(From::from(
+									"invalid expression: expected expression before closing parentheses ')'.",
+								));
+							}
+
+							let bracket = args[i - 1];
+							if bracket == "(" {
+								return Err(From::from("invalid expression; empty parentheses are not allowed."));
+							}
+
+							return Ok(std::ops::ControlFlow::Break(true));
+						},
+						"-follow" => {
+							// This option affects multiple matchers.
+							// 1. It will use noleaf by default. (but -noleaf No change of behavior)
+							// Unless -L or -H is specified:
+							// 2. changes the behaviour of the -newer predicate.
+							// 3. consideration applies to -newerXY, -anewer and -cnewer
+							// 4. -type predicate will always match against the type of the file that a
+							//    symbolic link points to rather than the link itself.
+							//
+							// 5. causes the -lname and -ilname predicates always to return false. (unless
+							//    they happen to match broken symbolic links)
+							config.follow = Follow::Always;
+							config.no_leaf_dirs = true;
+							Some(TrueMatcher.into_box())
+						},
+						"-daystart" => {
+							config.today_start = true;
+							Some(TrueMatcher.into_box())
+						},
+						"-noleaf" => {
+							// No change of behavior
+							config.no_leaf_dirs = true;
+							Some(TrueMatcher.into_box())
+						},
+						"-d" | "-depth" => {
+							// TODO add warning if it appears after actual testing criterion
+							config.depth_first = true;
+							Some(TrueMatcher.into_box())
+						},
+						"-mount" | "-xdev" => {
+							// TODO add warning if it appears after actual testing criterion
+							config.same_file_system = true;
+							Some(TrueMatcher.into_box())
+						},
+						"-sorted" => {
+							// TODO add warning if it appears after actual testing criterion
+							config.sorted_output = true;
+							Some(TrueMatcher.into_box())
+						},
+						"-allow-root" => {
+							config.allow_root = true;
+							Some(TrueMatcher.into_box())
+						},
+						"-maxdepth" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							config.max_depth = convert_arg_to_number(args[i], args[i + 1])?;
+							i += 1;
+							Some(TrueMatcher.into_box())
+						},
+						"-mindepth" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							config.min_depth = convert_arg_to_number(args[i], args[i + 1])?;
+							i += 1;
+							Some(TrueMatcher.into_box())
+						},
+						"-help" | "--help" => {
+							config.help_requested = true;
+							None
+						},
+						"-version" | "--version" => {
+							config.version_requested = true;
+							None
+						},
+						"-files0-from" => {
+							if i >= args.len() - 1 {
+								return Err(From::from(format!("missing argument to {}", args[i])));
+							}
+							let _ = config.files0_argument.insert(args[i + 1].to_string());
+							i += 1;
+							Some(TrueMatcher.into_box())
+						},
+
+						_ => {
+							match parse_str_to_newer_args(args[i]) {
+								Some((x_option, y_option)) => {
+									if i >= args.len() - 1 {
+										return Err(From::from(format!("missing argument to {}", args[i])));
+									}
+									#[cfg(target_os = "linux")]
+									if x_option == "B" {
+										return Err(From::from(
+											"find: This system does not provide a way to find the birth time of a \
+											 file.",
+										));
+									}
+									if y_option == "t" {
+										let time = args[i + 1];
+										let newer_time_type = NewerOptionType::from_str(x_option);
+										// Convert args to unix timestamps. (expressed in numeric types)
+										let comparable_time = jiff::Timestamp::try_from(now).ok().and_then(|now| {
+											parse_date_str_to_timestamps(time, &now.to_zoned(shell_time_zone(host)))
+										});
+										let Some(comparable_time) = comparable_time else {
+											return Err(From::from(format!(
+												"find: I cannot figure out how to interpret ‘{}’ as a date or time",
+												args[i + 1]
+											)));
+										};
+										i += 1;
+										Some(NewerTimeMatcher::new(newer_time_type, comparable_time).into_box())
+									} else {
+										let file_path = args[i + 1];
+										i += 1;
+										Some(
+											NewerOptionMatcher::new(x_option, y_option, file_path, host)
+												.await?
+												.into_box(),
+										)
+									}
+								},
+								None => return Err(From::from(format!("Unrecognized flag: '{}'", args[i]))),
+							}
+						},
+					};
+					i += 1;
+					if config.help_requested || config.version_requested {
+						// Ignore anything, even invalid expressions, after -help/-version
+						expecting_bracket = false;
+						return Ok(std::ops::ControlFlow::Break(false));
 					}
-				},
-			};
-			i += 1;
-			if config.help_requested || config.version_requested {
-				// Ignore anything, even invalid expressions, after -help/-version
-				expecting_bracket = false;
-				break;
-			}
-			if let Some(submatcher) = possible_submatcher {
-				if invert_next_matcher {
-					top_level_matcher.new_and_condition(NotMatcher::new(submatcher));
-					invert_next_matcher = false;
-				} else {
-					top_level_matcher.new_and_condition(submatcher);
+					if let Some(submatcher) = possible_submatcher {
+						if invert_next_matcher {
+							top_level_matcher.new_and_condition(NotMatcher::new(submatcher));
+							invert_next_matcher = false;
+						} else {
+							top_level_matcher.new_and_condition(submatcher);
+						}
+					}
+					Ok::<_, Box<dyn Error>>(std::ops::ControlFlow::Continue(()))
 				}
-			}
+				.await;
+				match step {
+					Ok(std::ops::ControlFlow::Continue(())) => std::ops::ControlFlow::Continue((
+						i,
+						invert_next_matcher,
+						regex_type,
+						top_level_matcher,
+						expecting_bracket,
+						config,
+						host,
+					)),
+					Ok(std::ops::ControlFlow::Break(closed)) => std::ops::ControlFlow::Break(Ok((closed, i, top_level_matcher, expecting_bracket))),
+					Err(err) => std::ops::ControlFlow::Break(Err::<_, Box<dyn Error>>(err)),
+				}
+			},
+		)
+		.await?;
+		if closed {
+			return Ok((i, top_level_matcher.build()));
 		}
 		if expecting_bracket {
 			return Err(From::from(
@@ -5136,7 +5266,10 @@ async fn parse_args(args: &[&str], now: SystemTime, host: &mut Host) -> Result<P
 	let mut config = Config::default();
 	let mut extended_regex = false;
 
-	while i < args.len() {
+	omp_continuum::unfold(|| {
+		if !(i < args.len()) {
+			return Some(());
+		}
 		match args[i] {
 			"-O0" | "-O1" | "-O2" | "-O3" => {
 				// GNU find optimization level flag (ignored)
@@ -5153,23 +5286,27 @@ async fn parse_args(args: &[&str], now: SystemTime, host: &mut Host) -> Result<P
 			"--" => {
 				// End of flags
 				i += 1;
-				break;
+				return Some(());
 			},
-			_ => break,
+			_ => return Some(()),
 		}
 
 		i += 1;
-	}
+		None
+	});
 
 	let paths_start = i;
-	while i < args.len()
+	omp_continuum::unfold(|| {
+		if !(i < args.len()
 		&& (args[i] == "-" || !args[i].starts_with('-'))
 		&& args[i] != "!"
-		&& args[i] != "("
-	{
+		&& args[i] != "(") {
+			return Some(());
+		}
 		paths.push(args[i].to_string());
 		i += 1;
-	}
+		None
+	});
 	if i == paths_start {
 		paths.push(".".to_string());
 	}
@@ -5291,11 +5428,16 @@ async fn process_dir_walk_request(
 		},
 		Ok(mut tree) => {
 			let mut pace = host.output_pace();
-			while let Some(event) = tree.next().await {
+			let (fs, layer) = (&fs, &layer);
+			let walking = (&mut tree, &mut pace, &mut *host, &mut current_dir, &mut ret, &mut *quit);
+			omp_continuum::drive(walking, |(tree, pace, host, current_dir, ret, quit)| async move {
+				let Some(event) = tree.next().await else {
+					return std::ops::ControlFlow::Break(());
+				};
 				match event {
 					omp_xfs::walk::Event::Entry(entry) => {
 						let walk_entry =
-							WalkEntry::new(Arc::clone(&fs), entry.abs.to_path_buf(), entry.depth, config.follow)
+							WalkEntry::new(Arc::clone(fs), entry.abs.to_path_buf(), entry.depth, config.follow)
 								.with_listed_type(entry.file_type);
 						let (should_quit, should_skip_current_dir) = apply_find_entry(
 							walk_entry,
@@ -5305,35 +5447,37 @@ async fn process_dir_walk_request(
 							deps,
 							host,
 							matcher,
-							&mut current_dir,
-							&mut ret,
+							current_dir,
+							ret,
 						)
 						.await;
 						// A provider tree's next listing may wait, so its
 						// output is delivered per entry.
 						let _ = if layer.is_native() {
-							host.pace_output(&mut pace).await
+							host.pace_output(pace).await
 						} else {
 							host.flush_output().await
 						};
 						if host.sigpipe_hit() {
-							break;
+							return std::ops::ControlFlow::Break(());
 						}
 						if should_quit {
 							*quit = true;
-							break;
+							return std::ops::ControlFlow::Break(());
 						}
 						if should_skip_current_dir {
 							tree.skip_dir();
 						}
 					},
 					omp_xfs::walk::Event::Error(error) => {
-						ret = 1;
+						*ret = 1;
 						let _ = writeln!(host.stderr, "Error: {}: {}", error.path.display(), error.error);
 						let _ = host.flush_output().await;
 					},
 				}
-			}
+				std::ops::ControlFlow::Continue((tree, pace, host, current_dir, ret, quit))
+			})
+			.await;
 		},
 	}
 	finish_find_walk(deps, host, matcher, &mut current_dir, &mut ret).await;
@@ -5369,12 +5513,18 @@ async fn do_find(
 	// The matchers hold the other clones of each output file; release them so
 	// closing the kept clone closes the file and reports write-back errors.
 	drop(matcher);
-	for (name, file) in config.output_files.drain(..) {
+	let closing = (config.output_files.drain(..), host, &mut ret);
+	omp_continuum::drive(closing, |(mut files, host, ret)| async move {
+		let Some((name, file)) = files.next() else {
+			return std::ops::ControlFlow::Break(());
+		};
 		if let Err(error) = file.close_async().await {
 			let _ = writeln!(host.stderr, "find: {name}: {error}");
-			ret = 1;
+			*ret = 1;
 		}
-	}
+		std::ops::ControlFlow::Continue((files, host, ret))
+	})
+	.await;
 	Ok(ret)
 }
 
@@ -5404,15 +5554,23 @@ async fn run_find(
 
 	let mut ret = 0;
 	let mut quit = false;
-	for path in paths {
-		let dir_ret = process_dir(path, config, deps, host, matcher, &mut quit).await;
+	let pending = (paths.iter(), host, &mut ret, &mut quit);
+	omp_continuum::drive(pending, |(mut paths, host, ret, quit)| async move {
+		let Some(path) = paths.next() else {
+			return std::ops::ControlFlow::Break(());
+		};
+		// Boxed: the walk's future inline in this step's costs more stack than
+		// a small worker thread has in an unoptimized build.
+		let dir_ret = Box::pin(process_dir(path, config, deps, host, matcher, quit)).await;
 		if dir_ret != 0 {
-			ret = dir_ret;
+			*ret = dir_ret;
 		}
-		if quit {
-			break;
+		if *quit {
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue((paths, host, ret, quit))
+	})
+	.await;
 
 	ret
 }
@@ -5500,23 +5658,30 @@ async fn rewrite_bsd_invocation(args: &[&str], now: SystemTime, host: &mut Host)
 		.collect();
 
 	let mut i = 0;
-	while i < rewritten.len() {
+	omp_continuum::unfold(|| {
+		if !(i < rewritten.len()) {
+			return Some(());
+		}
 		match rewritten[i].as_str() {
 			"-O0" | "-O1" | "-O2" | "-O3" | "-H" | "-L" | "-P" | "-x" | "-s" => i += 1,
 			"--" => {
 				i += 1;
-				break;
+				return Some(());
 			},
-			_ => break,
+			_ => return Some(()),
 		}
-	}
-	while i < rewritten.len()
+		None
+	});
+	omp_continuum::unfold(|| {
+		if !(i < rewritten.len()
 		&& (rewritten[i] == "-" || !rewritten[i].starts_with('-'))
 		&& rewritten[i] != "!"
-		&& rewritten[i] != "("
-	{
+		&& rewritten[i] != "(") {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	rewritten.splice(i..i, ["-regextype".to_string(), "posix-extended".to_string()]);
 	Some(rewritten)
 }

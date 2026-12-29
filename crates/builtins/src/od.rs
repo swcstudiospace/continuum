@@ -216,14 +216,14 @@ fn uu_app() -> Command {
 		);
 	// Each occurrence records its spec and argv index, so formats accumulate
 	// in command-line order alongside `-t`.
-	for (id, spec, help) in LEGACY_FORMATS {
+	app = LEGACY_FORMATS.into_iter().fold(app, |app, (id, spec, help)| {
 		let short = id.chars().next().unwrap_or_default();
 		let arg = Arg::new(id).short(short).action(ArgAction::Append).num_args(0).default_missing_value(spec);
-		app = app.arg(match help {
+		app.arg(match help {
 			Some(help) => arg.help(help),
 			None => arg.hide(true),
-		});
-	}
+		})
+	});
 	app
 }
 
@@ -367,7 +367,8 @@ struct Spec {
 fn decode_format(arg: &str, specs: &mut Vec<Spec>) -> Result<(), String> {
 	let quoted = arg.quote();
 	let mut s = arg.as_bytes();
-	while let Some(&c) = s.split_off_first() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match s.split_off_first() {
+		Some(&c) => {
 		let (kind, size, width) = match c {
 			b'd' | b'o' | b'u' | b'x' => {
 				let size = match s.first() {
@@ -382,14 +383,14 @@ fn decode_format(arg: &str, specs: &mut Vec<Spec>) -> Result<(), String> {
 					size
 				} else {
 					match leading_int(s) {
-						None => return Err(format!("invalid type string {}", quoted)),
+						None => return Some(std::ops::ControlFlow::Break(Err(format!("invalid type string {}", quoted)))),
 						Some((0, 0)) => 4,
 						Some((n, len)) => {
 							if !matches!(n, 1 | 2 | 4 | 8) {
-								return Err(format!(
+								return Some(std::ops::ControlFlow::Break(Err(format!(
 									"invalid type string {};\nthis system doesn't provide a {n}-byte integral type",
 									quoted
-								));
+								))));
 							}
 							s = &s[len..];
 							n as usize
@@ -419,7 +420,7 @@ fn decode_format(arg: &str, specs: &mut Vec<Spec>) -> Result<(), String> {
 						found
 					},
 					None => match leading_int(s) {
-						None => return Err(format!("invalid type string {}", quoted)),
+						None => return Some(std::ops::ControlFlow::Break(Err(format!("invalid type string {}", quoted)))),
 						Some((0, 0)) => (Kind::Double, 8),
 						Some((n, len)) => {
 							let kind = match n {
@@ -427,10 +428,10 @@ fn decode_format(arg: &str, specs: &mut Vec<Spec>) -> Result<(), String> {
 								4 => Kind::Float,
 								8 => Kind::Double,
 								_ => {
-									return Err(format!(
+									return Some(std::ops::ControlFlow::Break(Err(format!(
 										"invalid type string {};\nthis system doesn't provide a {n}-byte floating point type",
 										quoted
-									));
+									))));
 								},
 							};
 							s = &s[len..];
@@ -448,7 +449,7 @@ fn decode_format(arg: &str, specs: &mut Vec<Spec>) -> Result<(), String> {
 			b'c' => (Kind::Char, 1, 3),
 			_ => {
 				let c = String::from_utf8_lossy(&[c]).into_owned();
-				return Err(format!("invalid character '{c}' in type string {quoted}"));
+				return Some(std::ops::ControlFlow::Break(Err(format!("invalid character '{c}' in type string {quoted}"))));
 			},
 		};
 		let z = s.first() == Some(&b'z');
@@ -456,6 +457,11 @@ fn decode_format(arg: &str, specs: &mut Vec<Spec>) -> Result<(), String> {
 			s = &s[1..];
 		}
 		specs.push(Spec { kind, size, width, pad: 0, z });
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Ok(())
 }
@@ -464,12 +470,15 @@ fn decode_format(arg: &str, specs: &mut Vec<Spec>) -> Result<(), String> {
 fn leading_int(s: &[u8]) -> Option<(i64, usize)> {
 	let mut sum: i64 = 0;
 	let mut len = 0;
-	for &c in s.iter().take_while(|c| c.is_ascii_digit()) {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(s.iter().take_while(|c| c.is_ascii_digit())).try_for_each(|&c| {
 		sum = sum * 10 + i64::from(c - b'0');
 		if sum > i64::from(i32::MAX) {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		len += 1;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Some((sum, len))
 }
@@ -531,7 +540,7 @@ fn format_g(x: f64, prec: usize) -> String {
 fn float_to_str(x: f64, single: bool) -> String {
 	let (min, dig, bound) = if single { (f64::from(f32::MIN_POSITIVE), 6, 9) } else { (f64::MIN_POSITIVE, 15, 17) };
 	let mut prec = if x.abs() < min { 1 } else { dig };
-	loop {
+	return omp_continuum::unfold(|| {
 		let text = format_g(x, prec);
 		let exact = if single {
 			text.parse::<f32>().is_ok_and(|back| f64::from(back) == x)
@@ -539,10 +548,11 @@ fn float_to_str(x: f64, single: bool) -> String {
 			text.parse::<f64>().is_ok_and(|back| back == x)
 		};
 		if exact || prec >= bound {
-			return text;
+			return Some(text);
 		}
 		prec += 1;
-	}
+		None
+	});
 }
 
 fn half_to_f32(bits: u16) -> f32 {
@@ -689,20 +699,23 @@ impl Inputs {
 	/// GNU `open_next_file`.
 	fn open_next(&mut self, host: &mut Host) -> bool {
 		let mut ok = true;
-		while self.current.is_none() {
-			let Some(name) = self.names.get(self.next).cloned() else { return ok };
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(self.current.is_none()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			let Some(name) = self.names.get(self.next).cloned() else { return Some(std::ops::ControlFlow::Break(ok)) };
 			self.next += 1;
 			self.name = name;
 			self.pos = 0;
 			self.len = 0;
 			if self.name == "-" {
 				self.current = Some(Source::Stdin);
-				continue;
+				return None;
 			}
 			let path = host.resolve(&self.name);
 			if host.fs().is_dir(&path) {
 				self.current = Some(Source::Dir);
-				continue;
+				return None;
 			}
 			match host.fs().open(&path) {
 				Ok(file) => self.current = Some(Source::File(file)),
@@ -711,6 +724,9 @@ impl Inputs {
 					ok = false;
 				},
 			}
+			None
+		}) {
+			return value;
 		}
 		ok
 	}
@@ -760,36 +776,45 @@ impl Inputs {
 	}
 
 	fn read_retry(&mut self, host: &mut Host, dst: &mut [u8]) -> usize {
-		loop {
+		return omp_continuum::unfold(|| {
 			match self.raw_read(host, dst) {
-				Ok(n) => return n,
+				Ok(n) => return Some(n),
 				Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
 				Err(err) => {
 					self.error = Some(err);
-					return 0;
+					return Some(0);
 				},
 			}
-		}
+			None
+		});
 	}
 
 	/// GNU `read_block`: fills up to `dst.len()` bytes across files.
 	fn read_block(&mut self, host: &mut Host, dst: &mut [u8]) -> (usize, bool) {
 		let mut ok = true;
 		let mut filled = 0;
-		while self.current.is_some() {
-			while filled < dst.len() {
+		omp_continuum::unfold(|| {
+			if !(self.current.is_some()) {
+				return Some(());
+			}
+			omp_continuum::unfold(|| {
+				if !(filled < dst.len()) {
+					return Some(());
+				}
 				let n = self.read(host, &mut dst[filled..]);
 				if n == 0 {
-					break;
+					return Some(());
 				}
 				filled += n;
-			}
+				None
+			});
 			if filled == dst.len() {
-				break;
+				return Some(());
 			}
 			ok &= self.close(host);
 			ok &= self.open_next(host);
-		}
+			None
+		});
 		(filled, ok)
 	}
 
@@ -797,12 +822,18 @@ impl Inputs {
 	fn read_char(&mut self, host: &mut Host) -> (Option<u8>, bool) {
 		let mut ok = true;
 		let mut byte = [0u8];
-		while self.current.is_some() {
+		if let std::ops::ControlFlow::Break(()) = omp_continuum::unfold(|| {
+			if !(self.current.is_some()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if self.read(host, &mut byte) == 1 {
-				return (Some(byte[0]), ok);
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			ok &= self.close(host);
 			ok &= self.open_next(host);
+			None
+		}) {
+			return (Some(byte[0]), ok);
 		}
 		(None, ok)
 	}
@@ -813,7 +844,10 @@ impl Inputs {
 		if n == 0 {
 			return Ok(true);
 		}
-		while self.current.is_some() {
+		omp_continuum::unfold(|| {
+			if !(self.current.is_some()) {
+				return Some(());
+			}
 			if let Some(Source::File(file)) = self.current.as_mut()
 				&& let Ok(meta) = file.metadata()
 				&& meta.is_file()
@@ -829,24 +863,29 @@ impl Inputs {
 				}
 			} else {
 				let mut scratch = [0u8; 8192];
-				while n > 0 {
+				omp_continuum::unfold(|| {
+					if !(n > 0) {
+						return Some(());
+					}
 					let want = scratch.len().min(n as usize);
 					let got = self.read(host, &mut scratch[..want]);
 					if got == 0 {
 						if self.error.is_some() {
 							n = 0;
 						}
-						break;
+						return Some(());
 					}
 					n -= got as i64;
-				}
+					None
+				});
 			}
 			if n == 0 {
-				break;
+				return Some(());
 			}
 			ok &= self.close(host);
 			ok &= self.open_next(host);
-		}
+			None
+		});
 		if n != 0 {
 			return Err(());
 		}
@@ -941,19 +980,19 @@ fn run_od(host: &mut Host, out: &mut impl Write, matches: &ArgMatches) -> Result
 
 	// `-t` values and legacy flags accumulate in command-line order.
 	let mut formats: Vec<(usize, &String)> = Vec::new();
-	for id in std::iter::once(options::FORMAT).chain(LEGACY_FORMATS.iter().map(|(id, ..)| *id)) {
+	IntoIterator::into_iter(std::iter::once(options::FORMAT).chain(LEGACY_FORMATS.iter().map(|(id, ..)| *id))).for_each(|id| {
 		if let (Some(indices), Some(values)) = (matches.indices_of(id), matches.get_many::<String>(id)) {
 			formats.extend(indices.zip(values));
 		}
-	}
+	});
 	formats.sort_unstable_by_key(|&(index, _)| index);
 	let mut ok = true;
-	for (_, format) in formats {
+	IntoIterator::into_iter(formats).for_each(|(_, format)| {
 		if let Err(message) = decode_format(format, &mut cfg.specs) {
 			host.error(message, 1);
 			ok = false;
 		}
-	}
+	});
 	if !ok {
 		return Err(1);
 	}
@@ -1131,7 +1170,7 @@ impl BlockWriter {
 			}
 		} else {
 			self.prev_pair_equal = false;
-			for (i, spec) in cfg.specs.iter().enumerate() {
+			cfg.specs.iter().enumerate().try_for_each(|(i, spec)| -> Result<(), ()> {
 				let fields = (bpb / spec.size) as i64;
 				let blank = ((bpb - n_bytes) / spec.size) as i64;
 				if i == 0 {
@@ -1142,7 +1181,10 @@ impl BlockWriter {
 				let mut pad_remaining = spec.pad;
 				let mut index = fields;
 				let mut at = 0;
-				while blank < index {
+				omp_continuum::unfold(|| {
+					if !(blank < index) {
+						return Some(());
+					}
 					let next_pad = pad_at(fields, index - 1, spec.pad);
 					let width = (pad_remaining - next_pad + spec.width) as usize;
 					render(spec, &curr[at..at + spec.size], self.big_endian, &mut self.field);
@@ -1150,7 +1192,8 @@ impl BlockWriter {
 					at += spec.size;
 					pad_remaining = next_pad;
 					index -= 1;
-				}
+					None
+				});
 				if spec.z {
 					let fill = blank * spec.width + pad_at(fields, blank, spec.pad);
 					line.resize(line.len() + fill as usize, b' ');
@@ -1159,7 +1202,8 @@ impl BlockWriter {
 					line.push(b'<');
 				}
 				line.push(b'\n');
-			}
+				Ok(())
+			})?;
 		}
 		self.first = false;
 		Ok(())
@@ -1182,18 +1226,21 @@ fn dump(host: &mut Host, out: &mut impl Write, inputs: &mut Inputs, cfg: &mut Co
 		l_c_m
 	};
 	let mut width_per_block = 0;
-	for spec in &cfg.specs {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&cfg.specs).try_for_each(|spec| {
 		let fields = bytes_per_block / spec.size as i64;
 		if (fields - 1).checked_mul(fields - 1).is_none() {
 			host.error(format!("{} is too large", cfg.desired), 1);
-			return Err(1);
+			return std::ops::ControlFlow::Break(Err(1));
 		}
 		width_per_block = width_per_block.max((spec.width + 1) * fields);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
-	for spec in &mut cfg.specs {
+	IntoIterator::into_iter(&mut cfg.specs).for_each(|spec| {
 		let fields = bytes_per_block / spec.size as i64;
 		spec.pad = width_per_block - spec.width * fields;
-	}
+	});
 
 	let bpb = usize::try_from(bytes_per_block).map_err(|_| {
 		host.error("memory exhausted", 1);
@@ -1217,28 +1264,27 @@ fn dump(host: &mut Host, out: &mut impl Write, inputs: &mut Inputs, cfg: &mut Co
 	let mut line = Vec::new();
 	let mut ok = true;
 	let mut offset = cfg.skip;
-	let mut n_read;
-	loop {
+	let n_read = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<usize>, i32> {
 		let bound = if cfg.end_offset < 0 { i64::MAX } else { cfg.end_offset - offset };
 		if bound <= 0 || host.is_cancelled() {
-			n_read = 0;
-			break;
+			return Ok(std::ops::ControlFlow::Break(0));
 		}
 		let needed = bpb.min(usize::try_from(bound).unwrap_or(usize::MAX));
 		let (got, read_ok) = inputs.read_block(host, &mut b[..needed]);
-		n_read = got;
+		let n_read = got;
 		ok &= read_ok;
 		if n_read < bpb {
-			break;
+			return Ok(std::ops::ControlFlow::Break(n_read));
 		}
 		writer.write(cfg, &mut line, offset, n_read, a, b).map_err(|()| pseudo_overflow(host))?;
 		emit(host, out, &mut line)?;
 		offset += n_read as i64;
 		std::mem::swap(&mut a, &mut b);
 		if !ok {
-			break;
+			return Ok(std::ops::ControlFlow::Break(n_read));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if n_read > 0 {
 		let l_c_m = l_c_m as usize;
 		let to_write = (n_read + l_c_m - 1) / l_c_m * l_c_m;
@@ -1263,42 +1309,52 @@ fn dump_strings(host: &mut Host, out: &mut impl Write, inputs: &mut Inputs, cfg:
 	let mut ok = true;
 	let mut buf: Vec<u8> = Vec::new();
 	let mut line = Vec::new();
-	loop {
+	match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, i32> {
 		if host.is_cancelled() {
-			return Ok(ok);
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(ok))));
 		}
 		if end >= 0 && (end < min || end - min < address) {
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 		buf.clear();
 		// `None`: gave up on this string; `Some(true)`: NUL-terminated.
 		let mut state = Some(false);
-		while !(end >= 0 && end <= address) {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, i32> {
+			if !(!(end >= 0 && end <= address)) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
 			let (c, read_ok) = inputs.read_char(host);
 			ok &= read_ok;
 			let Some(c) = c else {
 				emit(host, out, &mut line)?;
-				return Ok(ok);
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(ok))));
 			};
 			address += 1;
 			buf.push(c);
 			if c == 0 {
 				state = Some(true);
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 			if !is_print(c) {
 				state = None;
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
 		}
-		let Some(nul) = state else { continue };
+		let Some(nul) = state else { return Ok(std::ops::ControlFlow::Continue(())) };
 		if (buf.len() - usize::from(nul)) as i64 >= min {
 			cfg.addr.write(&mut line, address - buf.len() as i64, b' ').map_err(|()| pseudo_overflow(host))?;
 			line.extend(buf.iter().take_while(|&&c| c != 0));
 			line.push(b'\n');
 			emit(host, out, &mut line)?;
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	emit(host, out, &mut line)?;
 	ok &= inputs.close(host);
 	Ok(ok)

@@ -23,6 +23,7 @@ use std::{
 	ffi::{OsStr, OsString},
 	future::Future,
 	io::{self, Write as _},
+	ops::ControlFlow,
 	path::{Path, PathBuf},
 	sync::Arc,
 	time::{Duration, Instant, SystemTime},
@@ -259,16 +260,17 @@ fn parse(args: &[OsString]) -> Parsed {
 	}
 	let mut options = Options::default();
 	let mut at = 0;
-	while let Some(arg) = args.get(at) {
+	if let ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(at) {
+		Some(arg) => {
 		let bytes = arg.as_encoded_bytes();
 		if bytes == b"--" {
 			at += 1;
-			break;
+			return Some(ControlFlow::Continue(()));
 		}
 		if bytes.len() < 2 || bytes[0] != b'-' {
-			break;
+			return Some(ControlFlow::Continue(()));
 		}
-		for &flag in &bytes[1..] {
+		if let ControlFlow::Break(value) = IntoIterator::into_iter(&bytes[1..]).try_for_each(|&flag| {
 			match flag {
 				b'a' => options.all_events = true,
 				b'c' => options.clear = (options.clear + 1).min(2),
@@ -279,10 +281,18 @@ fn parse(args: &[OsString]) -> Parsed {
 				b's' => options.shell = true,
 				b'x' => options.status = (options.status + 1).min(2),
 				b'z' => options.oneshot = true,
-				other => return Parsed::Illegal(char::from(other)),
+				other => return ControlFlow::Break(Parsed::Illegal(char::from(other))),
 			}
+			ControlFlow::Continue(())
+		}) {
+			return Some(ControlFlow::Break(value));
 		}
 		at += 1;
+		None
+	}
+		_ => Some(ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	if at >= args.len() {
 		return Parsed::Usage;
@@ -496,48 +506,60 @@ impl WatchList {
 		follow: bool,
 		input: &[u8],
 	) -> Result<Self, i32> {
-		let mut list = Self { entries: Vec::new(), index: Index::default(), roots: Vec::new() };
-		for line in input.split(|&byte| byte == b'\n') {
-			let line = if cfg!(windows) { line.strip_suffix(b"\r").unwrap_or(line) } else { line };
-			if line.is_empty() {
-				continue;
-			}
-			if line.len() + 1 > PATH_MAX {
-				let shown = String::from_utf8_lossy(&line[..100]);
-				return Err(fail(host, format_args!("path too long: {shown}..")));
-			}
-			let name = os_string(line);
-			let path = located(host, Path::new(&name));
-			let Ok(metadata) = stat(fs, &path, follow).await else {
-				warn(host, format_args!("unable to stat '{}'", name.display()));
-				continue;
+		let list = Self { entries: Vec::new(), index: Index::default(), roots: Vec::new() };
+		let lines = input.split(|&byte| byte == b'\n');
+		omp_continuum::drive((lines, list, host), |(mut lines, mut list, host)| async move {
+			let Some(line) = lines.next() else {
+				return ControlFlow::Break(Ok(list));
 			};
-			if metadata.is_dir() {
-				list.add_directory(host, fs, options, name, path).await?;
-			} else if metadata.is_file() || metadata.is_symlink() {
-				let directory = (options.directories > 0).then(|| parent_name(Path::new(&name)));
-				list.add_file(host, fs, follow, name, path, &metadata).await;
-				let Some(directory) = directory else {
-					continue;
+			let step = async {
+				let line = if cfg!(windows) { line.strip_suffix(b"\r").unwrap_or(line) } else { line };
+				if line.is_empty() {
+					return Ok(());
+				}
+				if line.len() + 1 > PATH_MAX {
+					let shown = String::from_utf8_lossy(&line[..100]);
+					return Err(fail(host, format_args!("path too long: {shown}..")));
+				}
+				let name = os_string(line);
+				let path = located(host, Path::new(&name));
+				let Ok(metadata) = stat(fs, &path, follow).await else {
+					warn(host, format_args!("unable to stat '{}'", name.display()));
+					return Ok(());
 				};
-				let tracked = list
-					.entries
-					.iter()
-					.any(|entry| matches!(entry.kind, Kind::Directory { .. }) && entry.name == directory);
-				if tracked {
-					continue;
+				if metadata.is_dir() {
+					list.add_directory(host, fs, options, name, path).await?;
+				} else if metadata.is_file() || metadata.is_symlink() {
+					let directory = (options.directories > 0).then(|| parent_name(Path::new(&name)));
+					list.add_file(host, fs, follow, name, path, &metadata).await;
+					let Some(directory) = directory else {
+						return Ok(());
+					};
+					let tracked = list
+						.entries
+						.iter()
+						.any(|entry| matches!(entry.kind, Kind::Directory { .. }) && entry.name == directory);
+					if tracked {
+						return Ok(());
+					}
+					let path = located(host, Path::new(&directory));
+					match fs.metadata(&path).await {
+						Ok(metadata) if metadata.is_dir() => {
+							list.add_directory(host, fs, options, directory, path).await?;
+						},
+						Ok(_) => {},
+						Err(_) => warn(host, format_args!("unable to stat '{}'", directory.display())),
+					}
 				}
-				let path = located(host, Path::new(&directory));
-				match fs.metadata(&path).await {
-					Ok(metadata) if metadata.is_dir() => {
-						list.add_directory(host, fs, options, directory, path).await?;
-					},
-					Ok(_) => {},
-					Err(_) => warn(host, format_args!("unable to stat '{}'", directory.display())),
-				}
+				Ok::<(), i32>(())
 			}
-		}
-		Ok(list)
+			.await;
+			match step {
+				Ok(()) => ControlFlow::Continue((lines, list, host)),
+				Err(code) => ControlFlow::Break(Err(code)),
+			}
+		})
+		.await
 	}
 
 	async fn add_file(
@@ -645,11 +667,12 @@ async fn stat(fs: &omp_vfs::Fs, path: &Path, follow: bool) -> io::Result<omp_vfs
 /// with a dot only count with `hidden`.
 async fn count_entries(fs: &omp_vfs::Fs, path: &Path, hidden: bool) -> io::Result<usize> {
 	let mut count = 0;
-	for entry in fs.read_dir(path).await? {
+	IntoIterator::into_iter(fs.read_dir(path).await?).try_for_each(|entry| -> io::Result<()> {
 		if hidden || !entry?.file_name().as_encoded_bytes().starts_with(b".") {
 			count += 1;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(count)
 }
 
@@ -688,9 +711,9 @@ impl Native {
 		let watcher = omp_xfs::watch::Watcher::start(config, move |batch| {
 			let hits = batch.map(|batch| {
 				let mut hits = Vec::with_capacity(batch.len());
-				for event in batch.iter() {
+				batch.iter().for_each(|event| {
 					index.hits(event.path, notes_of(event.flags), &mut hits);
-				}
+				});
 				hits
 			});
 			if !hits.as_ref().is_ok_and(Vec::is_empty) {
@@ -712,9 +735,13 @@ impl Changes for Native {
 		};
 		let mut first = first.map_err(|_| io::Error::other("the watch ended"))??;
 		hits.append(&mut first);
-		while let Ok(more) = self.batches.try_recv() {
+		omp_continuum::try_unfold(|| -> io::Result<ControlFlow<_>> { match self.batches.try_recv() {
+			Ok(more) => {
 			hits.append(&mut more?);
+			Ok(ControlFlow::Continue(()))
 		}
+			_ => Ok(ControlFlow::Break(())),
+		} })?;
 		Ok(())
 	}
 }
@@ -1062,152 +1089,190 @@ impl Session {
 				phase = Phase::Settling { since: Instant::now() };
 			}
 		}
-		let mut hits = Vec::new();
-		loop {
-			let wait = match phase {
-				Phase::Idle => None,
-				Phase::Gathering { .. } => Some(QUIET),
-				Phase::Settling { .. } => Some(SETTLE),
-			};
-			if let Some(terminal) = &mut self.terminal {
-				terminal.listen(true);
+		let hits = Vec::new();
+		let session = (&mut self, host, &mut changes, phase, hits);
+		let code = omp_continuum::drive(session, |(session, host, changes, mut phase, mut hits)| async move {
+			match session.turn(host, changes, &mut phase, &mut hits).await {
+				ControlFlow::Continue(()) => ControlFlow::Continue((session, host, changes, phase, hits)),
+				ControlFlow::Break(code) => ControlFlow::Break(code),
 			}
-			let _ = host.flush_output().await;
-			hits.clear();
-			let wake = tokio::select! {
-				result = changes.next(wait, &mut hits) => Wake::Changes(result),
-				key = key(&mut self.terminal) => Wake::Key(key),
-				status = exited(&mut self.child) => Wake::Exited(status),
-				() = filter_gone(&mut self.status) => Wake::StatusProcessGone,
-			};
-			if let Some(terminal) = &mut self.terminal {
-				terminal.listen(false);
-			}
-			let mut run_now = false;
-			match wake {
-				Wake::Changes(Ok(())) => {},
-				Wake::Changes(Err(error)) => {
-					warn(host, strip_errno(&error));
-					return self.finish(1).await;
-				},
-				Wake::Key(Some(b' ')) => run_now = true,
-				Wake::Key(Some(b'q')) => return self.finish(0).await,
-				Wake::Key(_) => continue,
-				Wake::Exited(status) => {
-					self.child = None;
-					let status = self.ended(host, status);
-					if self.options.oneshot {
-						if !self.options.restart {
-							self.report(status);
-						}
-						return self.finish(status.code()).await;
+		})
+		.await;
+		self.finish(code).await
+	}
+
+	/// One turn of the watch loop: waits for what happens next and acts on it.
+	/// `Break` is the status that ends `entr`.
+	async fn turn(
+		&mut self,
+		host: &mut Host,
+		changes: &mut impl Changes,
+		phase: &mut Phase,
+		hits: &mut Vec<Hit>,
+	) -> ControlFlow<i32> {
+		let wait = match *phase {
+			Phase::Idle => None,
+			Phase::Gathering { .. } => Some(QUIET),
+			Phase::Settling { .. } => Some(SETTLE),
+		};
+		if let Some(terminal) = &mut self.terminal {
+			terminal.listen(true);
+		}
+		let _ = host.flush_output().await;
+		hits.clear();
+		let wake = tokio::select! {
+			result = changes.next(wait, hits) => Wake::Changes(result),
+			key = key(&mut self.terminal) => Wake::Key(key),
+			status = exited(&mut self.child) => Wake::Exited(status),
+			() = filter_gone(&mut self.status) => Wake::StatusProcessGone,
+		};
+		if let Some(terminal) = &mut self.terminal {
+			terminal.listen(false);
+		}
+		let mut run_now = false;
+		match wake {
+			Wake::Changes(Ok(())) => {},
+			Wake::Changes(Err(error)) => {
+				warn(host, strip_errno(&error));
+				return ControlFlow::Break(1);
+			},
+			Wake::Key(Some(b' ')) => run_now = true,
+			Wake::Key(Some(b'q')) => return ControlFlow::Break(0),
+			Wake::Key(_) => return ControlFlow::Continue(()),
+			Wake::Exited(status) => {
+				self.child = None;
+				let status = self.ended(host, status);
+				if self.options.oneshot {
+					if !self.options.restart {
+						self.report(status);
 					}
-					continue;
-				},
-				Wake::StatusProcessGone => {
-					self.status = None;
-					warn(host, "status process terminated");
-					return self.finish(0).await;
-				},
-			}
-			match phase {
-				Phase::Settling { since } => {
-					if let Err(code) = self.recover(host, &hits).await {
-						return self.finish(code).await;
-					}
-					if !run_now && !hits.is_empty() && since.elapsed() < BURST_LIMIT {
-						continue;
-					}
-					phase = Phase::Idle;
-					if !run_now {
-						continue;
-					}
-				},
-				Phase::Idle | Phase::Gathering { .. } => {
-					let changed = match self.absorb(host, &hits).await {
-						Ok(changed) => changed,
-						Err(code) => return self.finish(code).await,
+					return ControlFlow::Break(status.code());
+				}
+				return ControlFlow::Continue(());
+			},
+			Wake::StatusProcessGone => {
+				self.status = None;
+				warn(host, "status process terminated");
+				return ControlFlow::Break(0);
+			},
+		}
+		match *phase {
+			Phase::Settling { since } => {
+				if let Err(code) = self.recover(host, hits).await {
+					return ControlFlow::Break(code);
+				}
+				if !run_now && !hits.is_empty() && since.elapsed() < BURST_LIMIT {
+					return ControlFlow::Continue(());
+				}
+				*phase = Phase::Idle;
+				if !run_now {
+					return ControlFlow::Continue(());
+				}
+			},
+			Phase::Idle | Phase::Gathering { .. } => {
+				let changed = match self.absorb(host, hits).await {
+					Ok(changed) => changed,
+					Err(code) => return ControlFlow::Break(code),
+				};
+				if changed && !run_now {
+					let since = match *phase {
+						Phase::Gathering { since } => since,
+						_ => Instant::now(),
 					};
-					if changed && !run_now {
-						let since = match phase {
-							Phase::Gathering { since } => since,
-							_ => Instant::now(),
-						};
-						if since.elapsed() < BURST_LIMIT {
-							phase = Phase::Gathering { since };
-							continue;
-						}
+					if since.elapsed() < BURST_LIMIT {
+						*phase = Phase::Gathering { since };
+						return ControlFlow::Continue(());
 					}
-					phase = Phase::Idle;
-				},
-			}
-			if run_now || self.pending {
-				self.pending = false;
-				if let Err(code) = self.run_utility(host).await {
-					return self.finish(code).await;
 				}
-				self.leading_set = false;
-				if !self.options.all_events {
-					phase = Phase::Settling { since: Instant::now() };
-				}
+				*phase = Phase::Idle;
+			},
+		}
+		if run_now || self.pending {
+			self.pending = false;
+			if let Err(code) = self.run_utility(host).await {
+				return ControlFlow::Break(code);
 			}
-			if self.altered {
-				warn(host, "directory altered");
-				return self.finish(2).await;
+			self.leading_set = false;
+			if !self.options.all_events {
+				*phase = Phase::Settling { since: Instant::now() };
 			}
 		}
+		if self.altered {
+			warn(host, "directory altered");
+			return ControlFlow::Break(2);
+		}
+		ControlFlow::Continue(())
 	}
 
 	/// Takes in the changes `hits`: whether any of them calls for a run, now
 	/// or once the burst ends. `Err` is the status of an error that ends
 	/// `entr`.
 	async fn absorb(&mut self, host: &mut Host, hits: &[Hit]) -> Result<bool, i32> {
-		let mut changed = false;
 		self.counted.clear();
-		for (at, hit) in hits.iter().enumerate() {
-			let entry = hit.entry as usize;
-			if hit.notes.intersects(Notes::LOST) {
-				// Anything may have changed: run, and count every directory.
-				self.pending = true;
-				changed = true;
-				for entry in 0..self.entries.len() {
-					changed |= self.count(host, entry).await?;
-				}
-				continue;
+		let total = hits.len();
+		let changes = (hits.iter().enumerate(), self, host, false);
+		omp_continuum::drive(changes, |(mut hits, session, host, changed)| async move {
+			let Some((at, hit)) = hits.next() else {
+				return ControlFlow::Break(Ok(changed));
+			};
+			match session.absorb_hit(host, at, total, hit).await {
+				Ok(counted) => ControlFlow::Continue((hits, session, host, changed | counted)),
+				Err(code) => ControlFlow::Break(Err(code)),
 			}
-			if matches!(self.entries[entry].kind, Kind::Directory { .. }) {
-				changed |= self.count(host, entry).await?;
-				continue;
-			}
-			let replaced = hit.notes.intersects(Notes::GONE.with(Notes::CAME));
-			let mut triggers = replaced || hit.notes.intersects(Notes::WRITTEN);
-			if replaced {
-				self.reappear(host, entry).await?;
-			} else {
-				// A change of attributes alone counts when it shows: other
-				// permissions, another file, a new modification time.
-				triggers |= self.look(entry).await;
-			}
-			if self.trace {
-				let mode = match &self.entries[entry].kind {
-					Kind::File(seen) => seen.mode,
-					Kind::Directory { .. } => 0,
+		})
+		.await
+	}
+
+	/// [`Session::absorb`] for one of `total` changes.
+	async fn absorb_hit(&mut self, host: &mut Host, at: usize, total: usize, hit: &Hit) -> Result<bool, i32> {
+		let mut changed = false;
+		let entry = hit.entry as usize;
+		if hit.notes.intersects(Notes::LOST) {
+			// Anything may have changed: run, and count every directory.
+			self.pending = true;
+			let every = (0..self.entries.len(), self, host, true);
+			return omp_continuum::drive(every, |(mut every, session, host, changed)| async move {
+				let Some(entry) = every.next() else {
+					return ControlFlow::Break(Ok(changed));
 				};
-				let _ = writeln!(
-					host.stderr,
-					"{at}/{}: fflags: 0x{:x} r {mode:o} {}",
-					hits.len(),
-					hit.notes.0,
-					self.entries[entry].path.display()
-				);
-			}
-			if triggers {
-				changed = true;
-				self.pending = true;
-				if !self.leading_set {
-					self.leading = entry;
-					self.leading_set = true;
+				match session.count(host, entry).await {
+					Ok(counted) => ControlFlow::Continue((every, session, host, changed | counted)),
+					Err(code) => ControlFlow::Break(Err(code)),
 				}
+			})
+			.await;
+		}
+		if matches!(self.entries[entry].kind, Kind::Directory { .. }) {
+			return self.count(host, entry).await;
+		}
+		let replaced = hit.notes.intersects(Notes::GONE.with(Notes::CAME));
+		let mut triggers = replaced || hit.notes.intersects(Notes::WRITTEN);
+		if replaced {
+			self.reappear(host, entry).await?;
+		} else {
+			// A change of attributes alone counts when it shows: other
+			// permissions, another file, a new modification time.
+			triggers |= self.look(entry).await;
+		}
+		if self.trace {
+			let mode = match &self.entries[entry].kind {
+				Kind::File(seen) => seen.mode,
+				Kind::Directory { .. } => 0,
+			};
+			let _ = writeln!(
+				host.stderr,
+				"{at}/{}: fflags: 0x{:x} r {mode:o} {}",
+				total,
+				hit.notes.0,
+				self.entries[entry].path.display()
+			);
+		}
+		if triggers {
+			changed = true;
+			self.pending = true;
+			if !self.leading_set {
+				self.leading = entry;
+				self.leading_set = true;
 			}
 		}
 		Ok(changed)
@@ -1216,17 +1281,23 @@ impl Session {
 	/// Takes in changes made while the utility ran: they call for no run, but
 	/// a file that went away is still waited for.
 	async fn recover(&mut self, host: &mut Host, hits: &[Hit]) -> Result<(), i32> {
-		for hit in hits {
+		omp_continuum::drive((hits.iter(), self, host), |(mut hits, session, host)| async move {
+			let Some(hit) = hits.next() else {
+				return ControlFlow::Break(Ok(()));
+			};
 			let entry = hit.entry as usize;
-			if matches!(self.entries[entry].kind, Kind::File(_)) && !hit.notes.intersects(Notes::LOST) {
+			if matches!(session.entries[entry].kind, Kind::File(_)) && !hit.notes.intersects(Notes::LOST) {
 				if hit.notes.intersects(Notes::GONE.with(Notes::CAME)) {
-					self.reappear(host, entry).await?;
+					if let Err(code) = session.reappear(host, entry).await {
+						return ControlFlow::Break(Err(code));
+					}
 				} else {
-					self.look(entry).await;
+					session.look(entry).await;
 				}
 			}
-		}
-		Ok(())
+			ControlFlow::Continue((hits, session, host))
+		})
+		.await
 	}
 
 	/// Looks at the file `entry` again: whether its permissions, identity or
@@ -1249,21 +1320,24 @@ impl Session {
 	/// be there again: an editor saving it puts it back within moments.
 	/// `Err` once it stays away.
 	async fn reappear(&mut self, host: &mut Host, entry: usize) -> Result<(), i32> {
-		let mut tries = 0;
-		let error = loop {
-			match stat(&self.fs, &self.entries[entry].path, self.follow).await {
+		let error = omp_continuum::drive((&mut *self, 0), |(session, tries)| async move {
+			match stat(&session.fs, &session.entries[entry].path, session.follow).await {
 				Ok(metadata) => {
-					if let Kind::File(seen) = &mut self.entries[entry].kind {
+					if let Kind::File(seen) = &mut session.entries[entry].kind {
 						*seen = Seen::of(&metadata);
 					}
-					return Ok(());
+					ControlFlow::Break(None)
 				},
-				Err(error) if tries == REAPPEAR_TRIES => break error,
+				Err(error) if tries == REAPPEAR_TRIES => ControlFlow::Break(Some(error)),
 				Err(_) => {
-					tries += 1;
 					tokio::time::sleep(RETRY).await;
+					ControlFlow::Continue((session, tries + 1))
 				},
 			}
+		})
+		.await;
+		let Some(error) = error else {
+			return Ok(());
 		};
 		Err(fail(
 			host,
@@ -1283,20 +1357,31 @@ impl Session {
 		}
 		self.counted.push(entry as u32);
 		let hidden = self.options.directories == 2;
-		for tries in 0..DIRECTORY_TRIES {
+		let (fs, path) = (&self.fs, &self.entries[entry].path);
+		// `Ok` once the count matches, `Err` if the directory cannot be read.
+		let settled = omp_continuum::drive(0..DIRECTORY_TRIES, |mut attempts| async move {
+			let Some(tries) = attempts.next() else {
+				return ControlFlow::Break(None);
+			};
 			if tries > 0 {
 				tokio::time::sleep(RETRY).await;
 			}
-			match count_entries(&self.fs, &self.entries[entry].path, hidden).await {
-				Ok(now) if now == entries => return Ok(false),
-				Ok(_) => {},
-				Err(_) => {
-					return Err(fail(
-						host,
-						format_args!("unable to open directory: '{}'", self.entries[entry].name.display()),
-					));
-				},
+			match count_entries(fs, path, hidden).await {
+				Ok(now) if now == entries => ControlFlow::Break(Some(Ok(()))),
+				Ok(_) => ControlFlow::Continue(attempts),
+				Err(_) => ControlFlow::Break(Some(Err(()))),
 			}
+		})
+		.await;
+		match settled {
+			Some(Ok(())) => return Ok(false),
+			Some(Err(())) => {
+				return Err(fail(
+					host,
+					format_args!("unable to open directory: '{}'", self.entries[entry].name.display()),
+				));
+			},
+			None => {},
 		}
 		self.altered = true;
 		if !self.options.restart {
@@ -1411,10 +1496,17 @@ impl Session {
 	/// Ends what is still running and returns `code`.
 	async fn finish(mut self, code: i32) -> i32 {
 		self.terminate().await;
-		for child in std::mem::take(&mut self.superseded) {
-			let _ = child.signals.send(self.restart_signal);
+		let superseded = std::mem::take(&mut self.superseded).into_iter();
+		let signal = self.restart_signal;
+		omp_continuum::drive(superseded, |mut superseded| async move {
+			let Some(child) = superseded.next() else {
+				return ControlFlow::Break(());
+			};
+			let _ = child.signals.send(signal);
 			let _ = child.exit.await;
-		}
+			ControlFlow::Continue(superseded)
+		})
+		.await;
 		if let Some(filter) = self.status.take() {
 			filter.close().await;
 		}

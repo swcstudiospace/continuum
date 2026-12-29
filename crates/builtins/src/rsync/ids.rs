@@ -115,15 +115,18 @@ fn syntax_err(msg: String, line: u32) -> RsyncError {
 /// Upstream's decimal id parser: digits only, 32-bit wrapping with a (weak) overflow check.
 fn id_parse(s: &str) -> Result<u32, RsyncError> {
 	let mut num: u32 = 0;
-	for &b in s.as_bytes() {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(s.as_bytes()).try_for_each(|&b| {
 		if !b.is_ascii_digit() {
-			return Err(syntax_err(format!("Invalid ID number: {s}"), 85));
+			return std::ops::ControlFlow::Break(Err(syntax_err(format!("Invalid ID number: {s}"), 85)));
 		}
 		let next = num.wrapping_mul(10).wrapping_add(u32::from(b - b'0'));
 		if next < num {
-			return Err(syntax_err(format!("Invalid ID number: {s}"), 85));
+			return std::ops::ControlFlow::Break(Err(syntax_err(format!("Invalid ID number: {s}"), 85)));
 		}
 		num = next;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(num)
 }
@@ -145,20 +148,20 @@ fn resolve_target(name: &str, kind: Kind) -> Result<Option<u32>, RsyncError> {
 fn parse_name_map(spec: &str, kind: Kind, logger: Option<&Logger>) -> Result<NameMap, RsyncError> {
 	let word = kind.word();
 	let mut rules = Vec::new();
-	for item in spec.rsplit(',') {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(spec.rsplit(','), |item| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 		let Some(colon) = item.find(':') else {
-			return Err(syntax_err(format!("No colon found in --{word}map: {item}"), 514));
+			return Ok(std::ops::ControlFlow::Break(Err(syntax_err(format!("No colon found in --{word}map: {item}"), 514))));
 		};
 		let (from, to) = (&item[..colon], &item[colon + 1..]);
 		if to.is_empty() {
-			return Err(syntax_err(format!("No name found after colon --{word}map: {item}"), 519));
+			return Ok(std::ops::ControlFlow::Break(Err(syntax_err(format!("No name found after colon --{word}map: {item}"), 519))));
 		}
 		let from_rule = if from.as_bytes().first().is_some_and(u8::is_ascii_digit) {
 			let all_numeric = from.bytes().all(|b| b.is_ascii_digit() || b == b'-');
 			let dash = from.find('-');
 			let bad_dash = dash.is_some_and(|d| d + 1 == from.len() || from[d + 1..].contains('-'));
 			if !all_numeric || bad_dash {
-				return Err(syntax_err(format!("Invalid number in --{word}map: {from}"), 529));
+				return Ok(std::ops::ControlFlow::Break(Err(syntax_err(format!("Invalid number in --{word}map: {from}"), 529))));
 			}
 			match dash {
 				Some(d) => {
@@ -182,6 +185,9 @@ fn parse_name_map(spec: &str, kind: Kind, logger: Option<&Logger>) -> Result<Nam
 				}
 			}
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	rules.reverse();
 	Ok(NameMap { rules })
@@ -346,25 +352,27 @@ impl IdLists {
 		if opts.inc_recurse || opts.numeric_ids {
 			return Ok(());
 		}
-		for kind in [Kind::User, Kind::Group] {
+		IntoIterator::into_iter([Kind::User, Kind::Group]).try_for_each(|kind| -> Result<(), RsyncError> {
 			let wanted = match kind {
 				Kind::User => opts.preserve_uid,
 				Kind::Group => opts.preserve_gid,
 			};
 			if !(wanted || opts.preserve_acls) {
-				continue;
+				return Ok(());
 			}
-			loop {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 				let id = r.read_varint30(proto).map_err(RsyncError::from_stream)? as u32;
 				if id == 0 {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				self.recv_name(r, kind, id)?;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			if self.cfg.xmit_id0_names {
 				self.recv_name(r, kind, 0)?;
 			}
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -377,7 +385,7 @@ impl IdLists {
 			cfg.preserve_gid && (!cfg.am_root || !cfg.numeric_ids || self.groupmap.is_some());
 		let mut fresh_uids: HashMap<u32, u32> = HashMap::new();
 		let mut fresh_gids: HashMap<u32, (u32, bool)> = HashMap::new();
-		for e in &mut list.entries {
+		IntoIterator::into_iter(&mut list.entries).for_each(|e| {
 			if map_uids {
 				let uid = e.uid;
 				e.uid = match find_node(&self.recv_uids, uid) {
@@ -404,7 +412,7 @@ impl IdLists {
 					e.flags |= FLAG_SKIP_GROUP;
 				}
 			}
-		}
+		});
 	}
 
 	/// Receiver: maps one remote uid (registering it on first sight).
@@ -574,13 +582,14 @@ fn send_one_list(
 	list: &[(u32, Option<Vec<u8>>)],
 	id0_name: Option<Option<Vec<u8>>>,
 ) -> io::Result<()> {
-	for (id, name) in list.iter().rev() {
+	list.iter().rev().try_for_each(|(id, name)| -> io::Result<()> {
 		if let Some(name) = name
 			&& *id != 0
 		{
 			send_one_name(w, proto, *id, name)?;
 		}
-	}
+		Ok(())
+	})?;
 	match id0_name {
 		Some(name) => send_one_name(w, proto, 0, name.as_deref().unwrap_or(b"")),
 		None => w.write_varint30(proto, 0),
@@ -625,9 +634,9 @@ fn process_groups(logger: Option<&Logger>) -> &'static [u32] {
 	{
 		let mut text =
 			format!("process has {} gid{}: ", groups.len(), if groups.len() == 1 { "" } else { "s" });
-		for g in groups {
+		IntoIterator::into_iter(groups).for_each(|g| {
 			text.push_str(&format!(" {}", *g as i32));
-		}
+		});
 		text.push('\n');
 		logger.rprintf(LogCode::Info, text.as_bytes());
 	}
@@ -763,7 +772,7 @@ fn lookup_passwd(key: PwKey<'_>) -> Option<(Vec<u8>, u32)> {
 		PwKey::Uid(_) => None,
 	};
 	let mut buf = vec![0u8; LOOKUP_BUF_START];
-	loop {
+	return omp_continuum::unfold(|| {
 		// SAFETY: passwd is a plain C struct; all-zero is a valid (empty) value.
 		let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
 		let mut result: *mut libc::passwd = std::ptr::null_mut();
@@ -776,19 +785,19 @@ fn lookup_passwd(key: PwKey<'_>) -> Option<(Vec<u8>, u32)> {
 			(PwKey::Name(_), Some(c)) => unsafe {
 				libc::getpwnam_r(c.as_ptr(), &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut result)
 			},
-			(PwKey::Name(_), None) => return None,
+			(PwKey::Name(_), None) => return Some(None),
 		};
 		if rc == libc::ERANGE && buf.len() < LOOKUP_BUF_MAX {
 			buf.resize(buf.len() * 2, 0);
-			continue;
+			return None;
 		}
 		if rc != 0 || result.is_null() || pwd.pw_name.is_null() {
-			return None;
+			return Some(None);
 		}
 		// SAFETY: on success pw_name points to a NUL-terminated string inside `buf`.
 		let name = unsafe { CStr::from_ptr(pwd.pw_name) }.to_bytes().to_vec();
-		return Some((name, pwd.pw_uid));
-	}
+		return Some(Some((name, pwd.pw_uid)));
+	});
 }
 
 #[cfg(unix)]
@@ -798,7 +807,7 @@ fn lookup_group(key: GrKey<'_>) -> Option<(Vec<u8>, u32)> {
 		GrKey::Gid(_) => None,
 	};
 	let mut buf = vec![0u8; LOOKUP_BUF_START];
-	loop {
+	return omp_continuum::unfold(|| {
 		// SAFETY: group is a plain C struct; all-zero is a valid (empty) value.
 		let mut grp: libc::group = unsafe { std::mem::zeroed() };
 		let mut result: *mut libc::group = std::ptr::null_mut();
@@ -811,19 +820,19 @@ fn lookup_group(key: GrKey<'_>) -> Option<(Vec<u8>, u32)> {
 			(GrKey::Name(_), Some(c)) => unsafe {
 				libc::getgrnam_r(c.as_ptr(), &mut grp, buf.as_mut_ptr().cast(), buf.len(), &mut result)
 			},
-			(GrKey::Name(_), None) => return None,
+			(GrKey::Name(_), None) => return Some(None),
 		};
 		if rc == libc::ERANGE && buf.len() < LOOKUP_BUF_MAX {
 			buf.resize(buf.len() * 2, 0);
-			continue;
+			return None;
 		}
 		if rc != 0 || result.is_null() || grp.gr_name.is_null() {
-			return None;
+			return Some(None);
 		}
 		// SAFETY: on success gr_name points to a NUL-terminated string inside `buf`.
 		let name = unsafe { CStr::from_ptr(grp.gr_name) }.to_bytes().to_vec();
-		return Some((name, grp.gr_gid));
-	}
+		return Some(Some((name, grp.gr_gid)));
+	});
 }
 
 #[cfg(test)]

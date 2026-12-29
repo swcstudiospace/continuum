@@ -112,14 +112,17 @@ fn check_sub_protocol(protocol: &mut u32, client_info: &[u8]) {
 /// output without its `e`), taken from the server argv its client builds.
 pub(crate) fn local_client_info(client: &Options, remote_is_sender: bool) -> Vec<u8> {
 	let args = crate::rsync::options::server_args(client, remote_is_sender);
-	for arg in &args {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&args).try_for_each(|arg| {
 		let bytes = crate::host::os_bytes_lossy(arg);
 		if bytes.first() == Some(&b'-') && bytes.get(1) != Some(&b'-') {
 			if let Some(pos) = bytes.array_windows().position(|w| w == b"e.") {
-				return bytes[pos + 1..].to_vec();
+				return std::ops::ControlFlow::Break(bytes[pos + 1..].to_vec());
 			}
-			return Vec::new();
+			return std::ops::ControlFlow::Break(Vec::new());
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Vec::new()
 }
@@ -378,10 +381,9 @@ fn negotiate_the_strings(
 	let csum_ours = checksum::checksum_list(csum_env.as_deref(), am_server);
 	let comp_ours = token::compress_list(comp_env.as_deref(), am_server);
 
-	for (wanted, kind, ours) in [(want_csum, "checksum", &csum_ours), (want_comp, "compress", &comp_ours)]
-	{
+	IntoIterator::into_iter([(want_csum, "checksum", &csum_ours), (want_comp, "compress", &comp_ours)]).try_for_each(|(wanted, kind, ours)| -> Result<(), RsyncError> {
 		if !wanted {
-			continue;
+			return Ok(());
 		}
 		let list = ours.join(" ");
 		if debug_nstr >= send_level {
@@ -391,7 +393,8 @@ fn negotiate_the_strings(
 		if negotiated {
 			w.write_vstring(list.as_bytes()).map_err(RsyncError::from_stream)?;
 		}
-	}
+		Ok(())
+	})?;
 	if negotiated {
 		w.flush().map_err(RsyncError::from_stream)?;
 	}
@@ -495,29 +498,33 @@ pub(crate) fn read_secluded_args(
 	let mut argv: Vec<Vec<u8>> = Vec::new();
 	let mut total: u64 = 0;
 	let mut after_dot = false;
-	loop {
+	match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 		let mut line = Vec::new();
-		loop {
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			let b = r.read_u8().map_err(RsyncError::from_stream)?;
 			if b == 0 {
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 			if line.len() >= MAX_ARG_LEN - 1 {
-				return Err(RsyncError::new(RERR_PROTOCOL, "secluded argument too long")
-					.at("io.c", 1500));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::new(RERR_PROTOCOL, "secluded argument too long")
+					.at("io.c", 1500)))));
 			}
 			line.push(b);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value))),
+		};
 		if line.is_empty() {
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 		total += line.len() as u64 + 1;
 		if total > max_alloc {
-			return Err(RsyncError::new(
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::new(
 				crate::rsync::exit::RERR_MALLOC,
 				format!("[{}] exceeded --max-alloc={} setting (file=io.c, line=1510)", "server", max_alloc),
 			)
-			.at("util2.c", 80));
+			.at("util2.c", 80)))));
 		}
 		if after_dot {
 			argv.extend(glob_expand(fs, cwd, &line));
@@ -527,7 +534,11 @@ pub(crate) fn read_secluded_args(
 			}
 			argv.push(line);
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	Ok(argv.into_iter().map(vec_os_lossy).collect())
 }
 
@@ -559,27 +570,31 @@ fn local_path(cwd: &Path, buf: &[u8]) -> PathBuf {
 
 fn glob_match(fs: &omp_vfs::BlockingFs, cwd: &Path, arg: &[u8], mut prefix: Vec<u8>, out: &mut Vec<Vec<u8>>) {
 	let mut arg = arg;
-	while arg.starts_with(b"./") {
+	omp_continuum::unfold(|| {
+		if !(arg.starts_with(b"./")) {
+			return Some(());
+		}
 		prefix.extend_from_slice(b"./");
 		arg = &arg[2..];
-	}
+		None
+	});
 	let (part, rest) = match arg.iter().position(|&b| b == b'/') {
 		Some(slash) => (&arg[..slash], Some(&arg[slash + 1..])),
 		None => (arg, None),
 	};
 	if part.iter().any(|b| matches!(b, b'*' | b'?' | b'[')) {
 		let Ok(dir) = fs.read_dir(local_path(cwd, &prefix)) else { return };
-		for entry in dir.flatten() {
+		IntoIterator::into_iter(dir.flatten()).for_each(|entry| {
 			let name = entry.file_name();
 			let name = crate::host::os_bytes_lossy(&name).into_owned();
 			if name == b"." || name == b".." {
-				continue;
+				return;
 			}
 			if !crate::rsync::wildmatch::wildmatch(part, &name) {
-				continue;
+				return;
 			}
 			glob_step(fs, cwd, &name, true, rest, prefix.clone(), out);
-		}
+		});
 	} else {
 		glob_step(fs, cwd, part, false, rest, prefix, out);
 	}

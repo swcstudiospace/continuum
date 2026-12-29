@@ -68,16 +68,17 @@ impl<'a> ExactMatcher<'a> {
 impl Matcher for ExactMatcher<'_> {
 	fn next_match(&self, haystack: &[u8]) -> Option<(usize, usize)> {
 		let mut pos = 0usize;
-		loop {
+		return omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			let match_idx = memchr(self.needle[0], &haystack[pos..])?;
 			let match_idx = match_idx + pos; // account for starting from pos
 
 			if self.needle.len() == 1 || haystack[match_idx + 1..].starts_with(&self.needle[1..]) {
-				return Some((match_idx, match_idx + self.needle.len()));
+				return Some(std::ops::ControlFlow::Break(Some((match_idx, match_idx + self.needle.len()))));
 			}
 
 			pos = match_idx + 1;
-		}
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 }
 
@@ -89,12 +90,16 @@ impl Matcher for WhitespaceMatcher {
 		let match_idx = memchr2(b' ', b'\t', haystack)?;
 		let mut skip = match_idx + 1;
 
-		while skip < haystack.len() {
+		omp_continuum::unfold(|| {
+			if !(skip < haystack.len()) {
+				return Some(());
+			}
 			match haystack[skip] {
 				b' ' | b'\t' => skip += 1,
-				_ => break,
+				_ => return Some(()),
 			}
-		}
+			None
+		});
 
 		Some((match_idx, skip))
 	}
@@ -375,18 +380,21 @@ fn check_list(list: &str, fields: bool) -> Result<(), String> {
 		Err(_) if fields => Err(format!("invalid field value {}", text.quote())),
 		Err(_) => Err(format!("invalid byte/character position {}", text.quote())),
 	};
-	for item in list.split([',', ' ']) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(list.split([',', ' ']), |item| -> Result<std::ops::ControlFlow<_>, String> {
 		match item.split_once('-') {
 			None => _ = number(item)?,
-			Some(("", "")) => return Err("invalid range with no endpoint: -".to_owned()),
+			Some(("", "")) => return Ok(std::ops::ControlFlow::Break(Err("invalid range with no endpoint: -".to_owned()))),
 			Some((low, "")) => _ = number(low)?,
 			Some(("", high)) => _ = number(high)?,
 			Some((low, high)) => {
 				if number(low)? > number(high)? {
-					return Err("invalid decreasing range".to_owned());
+					return Ok(std::ops::ControlFlow::Break(Err("invalid decreasing range".to_owned())));
 				}
 			},
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(())
 }
@@ -403,10 +411,7 @@ fn cut_bytes<R: Read, W: Write>(
 
 	let result = buf_in.for_byte_record(newline_char, |line| {
 		let mut print_delim = false;
-		for &Range { low, high } in ranges {
-			if low > line.len() {
-				break;
-			}
+		ranges.iter().take_while(|range| range.low <= line.len()).try_for_each(|&Range { low, high }| -> io::Result<()> {
 			if print_delim {
 				out.write_all(out_delim)?;
 			} else if opts.out_delimiter.is_some() {
@@ -415,8 +420,8 @@ fn cut_bytes<R: Read, W: Write>(
 			// change `low` from 1-indexed value to 0-index value
 			let low = low - 1;
 			let high = high.min(line.len());
-			out.write_all(&line[low..high])?;
-		}
+			out.write_all(&line[low..high])
+		})?;
 		out.write_all(&[newline_char])?;
 		Ok(true)
 	});
@@ -454,18 +459,18 @@ fn cut_fields_explicit_out_delim<R: Read, W: Write, M: Matcher>(
 			return Ok(true);
 		}
 
-		for &Range { low, high } in ranges {
+		let flow = omp_continuum::try_each(ranges, |&Range { low, high }| -> io::Result<std::ops::ControlFlow<bool>> {
 			if low - fields_pos > 0 {
 				// current field is not in the range, so jump to the field corresponding to the
 				// beginning of the range if any
 				low_idx = match delim_search.nth(low - fields_pos - 1) {
 					Some((_, last)) => last,
-					None => break,
+					None => return Ok(std::ops::ControlFlow::Break(false)),
 				};
 			}
 
 			// at this point, current field is the first in the range
-			for _ in 0..=high - low {
+			let line_done = omp_continuum::try_each(0..=high - low, |_| -> io::Result<std::ops::ControlFlow<bool>> {
 				// skip printing delimiter if this is the first matching field for this line
 				if print_delim {
 					out.write_all(out_delim)?;
@@ -487,12 +492,17 @@ fn cut_fields_explicit_out_delim<R: Read, W: Write, M: Matcher>(
 
 					out.write_all(segment)?;
 
-					if line[line.len() - 1] == newline_char {
-						return Ok(true);
-					}
-					break;
+					return Ok(std::ops::ControlFlow::Break(line[line.len() - 1] == newline_char));
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
+			Ok(match line_done {
+				std::ops::ControlFlow::Break(true) => std::ops::ControlFlow::Break(true),
+				_ => std::ops::ControlFlow::Continue(()),
+			})
+		})?;
+		if let std::ops::ControlFlow::Break(true) = flow {
+			return Ok(true);
 		}
 
 		out.write_all(&[newline_char])?;
@@ -531,12 +541,12 @@ fn cut_fields_implicit_out_delim<R: Read, W: Write, M: Matcher>(
 			return Ok(true);
 		}
 
-		for &Range { low, high } in ranges {
+		let flow = omp_continuum::try_each(ranges, |&Range { low, high }| -> io::Result<std::ops::ControlFlow<bool>> {
 			if low - fields_pos > 0 {
 				if let Some((first, last)) = delim_search.nth(low - fields_pos - 1) {
 					low_idx = if print_delim { first } else { last }
 				} else {
-					break;
+					return Ok(std::ops::ControlFlow::Break(false));
 				}
 			}
 
@@ -553,11 +563,12 @@ fn cut_fields_implicit_out_delim<R: Read, W: Write, M: Matcher>(
 
 				out.write_all(segment)?;
 
-				if line[line.len() - 1] == newline_char {
-					return Ok(true);
-				}
-				break;
+				return Ok(std::ops::ControlFlow::Break(line[line.len() - 1] == newline_char));
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		if let std::ops::ControlFlow::Break(true) = flow {
+			return Ok(true);
 		}
 		out.write_all(&[newline_char])?;
 		Ok(true)
@@ -587,7 +598,7 @@ fn cut_fields_newline_char_delim<R: Read, W: Write>(
 
 	let mut range_idx = 0;
 
-	loop {
+	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		line.clear();
 
 		let is_selected = range_idx < ranges.len() && current_field_idx >= ranges[range_idx].low;
@@ -597,10 +608,10 @@ fn cut_fields_newline_char_delim<R: Read, W: Write>(
 
 		if needs_data {
 			// Standard read: copies bytes into `line`
-			loop {
+			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				let buf = reader.fill_buf()?;
 				if buf.is_empty() {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 
 				has_processed_data = true;
@@ -610,19 +621,20 @@ fn cut_fields_newline_char_delim<R: Read, W: Write>(
 					line.extend_from_slice(&buf[..amt]);
 					reader.consume(amt);
 
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				let len = buf.len();
 				line.extend_from_slice(buf);
 				reader.consume(len);
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		} else {
 			// Zero-allocation skip: scans the buffer and advances the cursor without
 			// copying
-			loop {
+			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				let buf = reader.fill_buf()?;
 				if buf.is_empty() {
-					break; // EOF
+					return Ok(std::ops::ControlFlow::Break(())); // EOF
 				}
 
 				has_processed_data = true;
@@ -630,16 +642,17 @@ fn cut_fields_newline_char_delim<R: Read, W: Write>(
 				if let Some(pos) = memchr::memchr(newline_char, buf) {
 					let bytes_to_consume = pos + 1;
 					reader.consume(bytes_to_consume);
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 
 				let len = buf.len();
 				reader.consume(len);
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		}
 
 		if !has_processed_data {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		has_data = true;
 
@@ -654,7 +667,7 @@ fn cut_fields_newline_char_delim<R: Read, W: Write>(
 					// GNU cut prints the whole line if no delimiter is found.
 					out.write_all(&line)?;
 				}
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 		}
 
@@ -663,7 +676,7 @@ fn cut_fields_newline_char_delim<R: Read, W: Write>(
 
 			// EARLY EXIT: If we've exhausted all ranges, stop reading the stream entirely.
 			if range_idx == ranges.len() {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 		}
 
@@ -687,7 +700,8 @@ fn cut_fields_newline_char_delim<R: Read, W: Write>(
 		}
 
 		current_field_idx += 1;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 
 	if has_data && !suppressed {
 		out.write_all(&[newline_char])?;
@@ -770,9 +784,9 @@ where
 	let mut failed = false;
 	let mut out = host.stdout_writer();
 
-	for (filename, path) in inputs {
+	if let std::ops::ControlFlow::Break(Some(())) = IntoIterator::into_iter(inputs).try_for_each(|(filename, path)| {
 		if host.is_cancelled() {
-			break;
+			return std::ops::ControlFlow::Break(None);
 		}
 		let result = if let Some(path) = path {
 			host
@@ -786,7 +800,7 @@ where
 					Mode::Fields(ranges, opts) => cut_fields(file, &mut out, ranges, opts),
 				})
 		} else if stdin_read {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		} else {
 			stdin_read = true;
 			match mode {
@@ -799,13 +813,16 @@ where
 		match result {
 			Ok(()) => {},
 			Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
-				return crate::host::SIGPIPE_EXIT_CODE;
+				return std::ops::ControlFlow::Break(Some(()));
 			},
 			Err(error) => {
 				let _ = writeln!(host.stderr, "cut: {error}");
 				failed = true;
 			},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return crate::host::SIGPIPE_EXIT_CODE;
 	}
 
 	match out.flush() {

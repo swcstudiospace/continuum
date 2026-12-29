@@ -50,7 +50,7 @@ fn build_tz_abbrev_map() -> HashMap<String, String> {
 	let mut map = HashMap::new();
 	let tzdb = TimeZoneDatabase::bundled();
 
-	for tz_name in tzdb.available() {
+	IntoIterator::into_iter(tzdb.available()).for_each(|tz_name| {
 		let tz_str = tz_name.as_str();
 		// Use last component as potential abbreviation
 		// e.g., "Pacific/Fiji" could map to "FIJI"
@@ -65,7 +65,7 @@ fn build_tz_abbrev_map() -> HashMap<String, String> {
 					.or_insert_with(|| tz_str.to_string());
 			}
 		}
-	}
+	});
 
 	map
 }

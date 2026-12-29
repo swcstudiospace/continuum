@@ -84,28 +84,31 @@ const UNSUPPORTED_OPTIONS: &[(&str, &[&str])] = &[("--interactive", &["-i", "--i
 fn unsupported_feature<'a>(args: impl IntoIterator<Item = Option<&'a str>>) -> Option<&'static str> {
 	let mut value_next = false;
 	let mut command_seen = false;
-	for arg in args {
+	if let std::ops::ControlFlow::Break(Some(value)) = IntoIterator::into_iter(args).try_for_each(|arg| {
 		if std::mem::take(&mut value_next) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let Some(arg) = arg else {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		};
 		if arg == "--" {
-			break;
+			return std::ops::ControlFlow::Break(None);
 		}
 		if !command_seen && !arg.starts_with('-') {
 			command_seen = true;
 			if let Some(command) = UNSUPPORTED_COMMANDS.iter().find(|name| **name == arg) {
-				return Some(*command);
+				return std::ops::ControlFlow::Break(Some(Some(*command)));
 			}
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let name = arg.split_once('=').map_or(arg, |(name, _)| name);
 		if let Some((option, _)) = UNSUPPORTED_OPTIONS.iter().find(|(_, spellings)| spellings.contains(&name)) {
-			return Some(*option);
+			return std::ops::ControlFlow::Break(Some(Some(*option)));
 		}
 		value_next = VALUE_OPTIONS.contains(&arg);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	None
 }
@@ -114,7 +117,8 @@ fn unsupported_feature<'a>(args: impl IntoIterator<Item = Option<&'a str>>) -> O
 /// `None` when the first other argument is not a subcommand.
 fn command_index(argv: &[OsString]) -> Option<usize> {
 	let mut index = 1;
-	while let Some(arg) = argv.get(index).and_then(|arg| arg.to_str()) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match argv.get(index).and_then(|arg| arg.to_str()) {
+		Some(arg) => {
 		if arg == "-c" || arg == "--config" || arg == "--custom-languages" {
 			index += 2;
 		} else if arg.starts_with("--config=")
@@ -123,8 +127,13 @@ fn command_index(argv: &[OsString]) -> Option<usize> {
 		{
 			index += 1;
 		} else {
-			return COMMANDS.contains(&arg).then_some(index);
+			return Some(std::ops::ControlFlow::Break(COMMANDS.contains(&arg).then_some(index)));
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	None
 }
@@ -433,25 +442,33 @@ fn display_context<'s>(source: &'s str, span: &Span, (before, after): Context) -
 	let bytes = source.as_bytes();
 	let (mut leading, mut trailing) = (span.start, span.end.min(bytes.len()));
 	let mut lines_before = before + 1;
-	while leading > 0 {
+	omp_continuum::unfold(|| {
+		if !(leading > 0) {
+			return Some(());
+		}
 		if bytes[leading - 1] == b'\n' {
 			lines_before -= 1;
 			if lines_before == 0 {
-				break;
+				return Some(());
 			}
 		}
 		leading -= 1;
-	}
+		None
+	});
 	let mut lines_after = after + 1;
-	while trailing < bytes.len() {
+	omp_continuum::unfold(|| {
+		if !(trailing < bytes.len()) {
+			return Some(());
+		}
 		if bytes[trailing] == b'\n' {
 			lines_after -= 1;
 			if lines_after == 0 {
-				break;
+				return Some(());
 			}
 		}
 		trailing += 1;
-	}
+		None
+	});
 	let offset = if lines_before == 0 { before } else { before + 1 - lines_before };
 	Display {
 		leading:    &source[leading..span.start],
@@ -463,12 +480,12 @@ fn display_context<'s>(source: &'s str, span: &Span, (before, after): Context) -
 
 /// Appends `matched` with its line terminators normalized as ast-grep does.
 fn push_matched(ret: &mut String, matched: &str) {
-	for (index, line) in matched.lines().enumerate() {
+	matched.lines().enumerate().for_each(|(index, line)| {
 		if index > 0 {
 			ret.push('\n');
 		}
 		ret.push_str(line);
-	}
+	});
 }
 
 /// Line-oriented rendering of one file's matches (ast-grep's `ColoredPrinter`
@@ -479,14 +496,14 @@ fn print_matches(out: &mut Vec<u8>, path: &str, source: &str, spans: &[&Span], c
 		if heading {
 			let max_line = ret.lines().count() + start_line;
 			let width = max_line.checked_ilog10().unwrap_or(0) as usize + 1;
-			for (offset, line) in ret.lines().enumerate() {
+			ret.lines().enumerate().for_each(|(offset, line)| {
 				let _ = writeln!(out, "{:<width$}│{line}", start_line + offset);
-			}
+			});
 			width
 		} else {
-			for (offset, line) in ret.lines().enumerate() {
+			ret.lines().enumerate().for_each(|(offset, line)| {
 				let _ = writeln!(out, "{path}:{}:{line}", start_line + offset);
-			}
+			});
 			0
 		}
 	};
@@ -504,9 +521,9 @@ fn print_matches(out: &mut Vec<u8>, path: &str, source: &str, spans: &[&Span], c
 	let mut last_end_offset = first.end;
 	let mut ret = display.leading.to_owned();
 	push_matched(&mut ret, display.matched);
-	for span in spans {
+	IntoIterator::into_iter(spans).for_each(|span| {
 		if span.start < last_end_offset {
-			continue;
+			return;
 		}
 		let display = display_context(source, span, ctx);
 		if display.start_line <= last_end_line + ctx.1 {
@@ -514,7 +531,7 @@ fn print_matches(out: &mut Vec<u8>, path: &str, source: &str, spans: &[&Span], c
 			push_matched(&mut ret, display.matched);
 			last_end_offset = span.end;
 			last_trailing = display.trailing;
-			continue;
+			return;
 		}
 		ret.push_str(last_trailing);
 		let width = emit(out, &ret, last_start_line);
@@ -531,7 +548,7 @@ fn print_matches(out: &mut Vec<u8>, path: &str, source: &str, spans: &[&Span], c
 		last_end_offset = span.end;
 		ret = display.leading.to_owned();
 		push_matched(&mut ret, display.matched);
-	}
+	});
 	ret.push_str(last_trailing);
 	emit(out, &ret, last_start_line);
 	if heading {
@@ -543,14 +560,14 @@ fn print_matches(out: &mut Vec<u8>, path: &str, source: &str, spans: &[&Span], c
 fn apply_changes(source: &str, changes: &[Change]) -> String {
 	let mut ret = String::with_capacity(source.len());
 	let mut start = 0;
-	for change in changes {
+	IntoIterator::into_iter(changes).for_each(|change| {
 		if change.span.start < start {
-			continue;
+			return;
 		}
 		ret.push_str(&source[start..change.span.start]);
 		ret.push_str(&change.after);
 		start = change.span.end;
-	}
+	});
 	ret.push_str(&source[start..]);
 	ret
 }
@@ -571,12 +588,12 @@ fn print_diff_hunks(out: &mut Vec<u8>, old: &str, new: &str, context: usize) {
 		Some(index) => format!("{:<width$}", index + 1),
 		None => format!("{:width$}", ""),
 	};
-	for hunk in structured_patch_hunk_rows(
+	IntoIterator::into_iter(structured_patch_hunk_rows(
 		Some(u32::try_from(context).unwrap_or(u32::MAX)),
 		&old_tokens,
 		&new_tokens,
 		&runs,
-	) {
+	)).for_each(|hunk| {
 		let mut old_index = hunk.old_start as usize - 1;
 		let mut new_index = hunk.new_start as usize - 1;
 		let old_len = hunk.old_lines as usize;
@@ -584,7 +601,7 @@ fn print_diff_hunks(out: &mut Vec<u8>, old: &str, new: &str, context: usize) {
 		let old_width = (old_index + old_len).checked_ilog10().unwrap_or(0) as usize + 1;
 		let new_width = (new_index + new_len).checked_ilog10().unwrap_or(0) as usize + 1;
 		let _ = writeln!(out, "@@ -{old_index},{old_len} +{new_index},{new_len} @@");
-		for row in hunk.lines {
+		IntoIterator::into_iter(hunk.lines).for_each(|row| {
 			let (old_number, new_number, sign, text) = match row {
 				HunkLine::Removed(_) => (Some(old_index), None, "-", old_tokens[old_index]),
 				HunkLine::Added(_) => (None, Some(new_index), "+", new_tokens[new_index]),
@@ -593,7 +610,7 @@ fn print_diff_hunks(out: &mut Vec<u8>, old: &str, new: &str, context: usize) {
 				},
 				// Previews retain the original line terminators and do not print
 				// unified-patch EOF annotations.
-				HunkLine::NoNewlineAtEof => continue,
+				HunkLine::NoNewlineAtEof => return,
 			};
 			let _ = write!(
 				out,
@@ -603,8 +620,8 @@ fn print_diff_hunks(out: &mut Vec<u8>, old: &str, new: &str, context: usize) {
 			);
 			old_index += usize::from(old_number.is_some());
 			new_index += usize::from(new_number.is_some());
-		}
-	}
+		});
+	});
 }
 
 /// A JSON value with ast-grep's (serde struct) field order.
@@ -657,7 +674,7 @@ impl Json {
 	) {
 		out.push(open);
 		let empty = entries.len() == 0;
-		for (index, (key, value)) in entries.enumerate() {
+		IntoIterator::into_iter(entries.enumerate()).for_each(|(index, (key, value))| {
 			if index > 0 {
 				out.push(b',');
 			}
@@ -670,7 +687,7 @@ impl Json {
 				out.extend_from_slice(if pretty { b": " } else { b":" });
 			}
 			value.write(out, pretty, level + 1);
-		}
+		});
 		if pretty && !empty {
 			out.push(b'\n');
 			out.extend(std::iter::repeat_n(b' ', 2 * level));
@@ -811,7 +828,7 @@ impl Printer {
 				}
 				let replacements: HashMap<usize, &Change> =
 					file.changes.unwrap_or_default().iter().map(|change| (change.span.start, change)).collect();
-				for (index, matched) in file.matches.iter().enumerate() {
+				file.matches.iter().enumerate().for_each(|(index, matched)| {
 					if index > 0 {
 						match style {
 							JsonStyle::Pretty => out.extend_from_slice(b",\n"),
@@ -831,7 +848,7 @@ impl Printer {
 					if style == JsonStyle::Stream {
 						out.push(b'\n');
 					}
-				}
+				});
 			},
 		}
 		self.matched = true;
@@ -913,26 +930,34 @@ impl Input {
 			lang,
 		};
 		let vfs = host.vfs();
-		let mut candidates = Vec::new();
-		for operand in &self.paths {
-			let root = host.resolve(operand);
-			let root_is_dir = vfs.metadata(&root).await.is_ok_and(|meta| meta.is_dir());
-			match search::discover(&vfs, &root, &options).await {
-				Ok(found) => candidates.extend(
-					found
-						.into_iter()
-						.map(|candidate| Candidate { display: display_path(operand, root_is_dir, &candidate), ..candidate }),
-				),
-				Err(SearchError::Stopped) => return Err(1),
-				Err(SearchError::Root { error, .. }) => {
-					let _ = writeln!(host.stderr, "ERROR: {operand}: {error}");
-				},
-				Err(error) => {
-					let _ = writeln!(host.stderr, "ERROR: {error}");
-				},
+		let candidates = Vec::new();
+		let scanning = (self.paths.iter(), candidates, &mut *host);
+		omp_continuum::drive(scanning, |(mut operands, mut candidates, host)| {
+			let (vfs, options) = (&vfs, &options);
+			async move {
+				let Some(operand) = operands.next() else {
+					return std::ops::ControlFlow::Break(Ok(candidates));
+				};
+				let root = host.resolve(operand);
+				let root_is_dir = vfs.metadata(&root).await.is_ok_and(|meta| meta.is_dir());
+				match search::discover(vfs, &root, options).await {
+					Ok(found) => candidates.extend(
+						found
+							.into_iter()
+							.map(|candidate| Candidate { display: display_path(operand, root_is_dir, &candidate), ..candidate }),
+					),
+					Err(SearchError::Stopped) => return std::ops::ControlFlow::Break(Err(1)),
+					Err(SearchError::Root { error, .. }) => {
+						let _ = writeln!(host.stderr, "ERROR: {operand}: {error}");
+					},
+					Err(error) => {
+						let _ = writeln!(host.stderr, "ERROR: {error}");
+					},
+				}
+				std::ops::ControlFlow::Continue((operands, candidates, host))
 			}
-		}
-		Ok(candidates)
+		})
+		.await
 	}
 
 	/// Files below every operand, in operand order, displayed as ast-grep does;
@@ -960,11 +985,11 @@ impl Input {
 			let hidden = self.no_ignore.contains(&IgnoreFile::Hidden);
 			let mut files = self.walk(host, None, hidden).await?;
 			// The explicit-language walk keeps unknown-language names too.
-			for candidate in self.walk(host, Some(SupportLang::Rust), hidden).await? {
+			IntoIterator::into_iter(self.walk(host, Some(SupportLang::Rust), hidden).await?).for_each(|candidate| {
 				if SupportLang::from_path(&candidate.path).is_none() {
 					files.push(candidate);
 				}
-			}
+			});
 			return Ok(files);
 		};
 		Ok(self
@@ -1042,40 +1067,56 @@ impl Run {
 		};
 		let rules = self.rewrite.as_ref().map(|template| [(pattern.to_owned(), template.clone())]);
 		let rewrite = rules.as_ref().map(|rules| self.rewrite_spec(rules, Mode::Preview));
-		let mut any = false;
+		let any = false;
 		let mut finder = search::find(&vfs, candidates, &query);
-		while let Some(file) = finder.next().await {
-			let file = match file {
-				Ok(file) => file,
-				Err(SearchError::Stopped) => return Err(1),
-				Err(error) => {
-					let _ = writeln!(host.stderr, "ERROR: {error}");
-					return Ok(any);
-				},
-			};
-			let changes = match &rewrite {
-				Some(rewrite) => match search::rewrite_source(&file.source, file.language, rewrite, &stop) {
-					Ok(edit) => Some(edit.changes),
-					Err(error) => return Err(parse_pattern_error(host, error.to_string())),
-				},
-				None => None,
-			};
-			let view = FileOutput {
-				path:     &file.display,
-				source:   &file.source,
-				language: file.language,
-				matches:  file.matches.iter().map(|matched| MatchRef { span: &matched.span, captures: matched.captures.as_ref() }).collect(),
-				changes:  changes.as_deref(),
-			};
-			let mut buffer = Vec::new();
-			printer.file(&mut buffer, &view);
-			any = true;
-			if out.write_all(&buffer).is_err() {
-				break;
+		let finding = (&mut finder, &mut *host, &mut *out, &mut *printer, any);
+		omp_continuum::drive(finding, |(finder, host, out, printer, mut any)| {
+			let (rewrite, stop) = (&rewrite, &stop);
+			async move {
+				let Some(file) = finder.next().await else {
+					return std::ops::ControlFlow::Break(Ok(any));
+				};
+				let step = async {
+					let file = match file {
+						Ok(file) => file,
+						Err(SearchError::Stopped) => return Err(1),
+						Err(error) => {
+							let _ = writeln!(host.stderr, "ERROR: {error}");
+							return Ok(std::ops::ControlFlow::Break(()));
+						},
+					};
+					let changes = match &rewrite {
+						Some(rewrite) => match search::rewrite_source(&file.source, file.language, rewrite, &stop) {
+							Ok(edit) => Some(edit.changes),
+							Err(error) => return Err(parse_pattern_error(host, error.to_string())),
+						},
+						None => None,
+					};
+					let view = FileOutput {
+						path:     &file.display,
+						source:   &file.source,
+						language: file.language,
+						matches:  file.matches.iter().map(|matched| MatchRef { span: &matched.span, captures: matched.captures.as_ref() }).collect(),
+						changes:  changes.as_deref(),
+					};
+					let mut buffer = Vec::new();
+					printer.file(&mut buffer, &view);
+					any = true;
+					if out.write_all(&buffer).is_err() {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
+					let _ = host.flush_output().await;
+					Ok::<_, i32>(std::ops::ControlFlow::Continue(()))
+				}
+				.await;
+				match step {
+					Ok(std::ops::ControlFlow::Continue(())) => std::ops::ControlFlow::Continue((finder, host, out, printer, any)),
+					Ok(std::ops::ControlFlow::Break(())) => std::ops::ControlFlow::Break(Ok(any)),
+					Err(code) => std::ops::ControlFlow::Break(Err::<bool, i32>(code)),
+				}
 			}
-			let _ = host.flush_output().await;
-		}
-		Ok(any)
+		})
+		.await
 	}
 
 	/// `-U` over files: rewrites every file in place and reports the count.
@@ -1182,40 +1223,57 @@ impl Run {
 		}
 		let candidates = self.input.candidates(host, self.lang).await?;
 		let vfs = host.vfs();
-		let (mut any, mut applied) = (false, 0);
-		for candidate in candidates {
-			let Some(file_lang) = lang.or_else(|| SupportLang::from_path(&candidate.path)) else {
-				continue;
-			};
-			if !grammar_installed(file_lang) {
-				continue;
-			}
-			let Ok(source) = vfs.read_to_string(&candidate.path).await else {
-				continue;
-			};
-			self.compile_kind(host, &mut matchers, kind, file_lang)?;
-			let (matcher, fixer) = &matchers[&file_lang];
-			let found = match_rule(&source, file_lang, matcher, fixer.as_ref(), captures);
-			if found.spans.is_empty() {
-				continue;
-			}
-			any = true;
-			if self.applies() {
-				let changes = found.changes.as_deref().unwrap_or_default();
-				if let Err(error) = vfs.write(&candidate.path, apply_changes(&source, changes)).await {
-					let _ = writeln!(host.stderr, "ERROR: {}: {error}", candidate.display);
-					continue;
+		let (any, applied) = (false, 0);
+		let searching = (candidates.into_iter(), &mut *host, &mut matchers, &mut *out, &mut *printer, any, applied);
+		let (any, applied) = omp_continuum::drive(searching, |(mut pending, host, matchers, out, printer, mut any, mut applied)| {
+			let vfs = &vfs;
+			async move {
+				let Some(candidate) = pending.next() else {
+					return std::ops::ControlFlow::Break(Ok((any, applied)));
+				};
+				let step = async {
+					let Some(file_lang) = lang.or_else(|| SupportLang::from_path(&candidate.path)) else {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					};
+					if !grammar_installed(file_lang) {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					}
+					let Ok(source) = vfs.read_to_string(&candidate.path).await else {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					};
+					self.compile_kind(host, matchers, kind, file_lang)?;
+					let (matcher, fixer) = &matchers[&file_lang];
+					let found = match_rule(&source, file_lang, matcher, fixer.as_ref(), captures);
+					if found.spans.is_empty() {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					}
+					any = true;
+					if self.applies() {
+						let changes = found.changes.as_deref().unwrap_or_default();
+						if let Err(error) = vfs.write(&candidate.path, apply_changes(&source, changes)).await {
+							let _ = writeln!(host.stderr, "ERROR: {}: {error}", candidate.display);
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						applied += changes.len();
+						return Ok(std::ops::ControlFlow::Continue(()));
+					}
+					let mut buffer = Vec::new();
+					printer.file(&mut buffer, &found.view(&candidate.display, &source, file_lang));
+					if out.write_all(&buffer).is_err() {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
+					let _ = host.flush_output().await;
+					Ok::<_, i32>(std::ops::ControlFlow::Continue(()))
 				}
-				applied += changes.len();
-				continue;
+				.await;
+				match step {
+					Ok(std::ops::ControlFlow::Continue(())) => std::ops::ControlFlow::Continue((pending, host, matchers, out, printer, any, applied)),
+					Ok(std::ops::ControlFlow::Break(())) => std::ops::ControlFlow::Break(Ok((any, applied))),
+					Err(code) => std::ops::ControlFlow::Break(Err::<_, i32>(code)),
+				}
 			}
-			let mut buffer = Vec::new();
-			printer.file(&mut buffer, &found.view(&candidate.display, &source, file_lang));
-			if out.write_all(&buffer).is_err() {
-				break;
-			}
-			let _ = host.flush_output().await;
-		}
+		})
+		.await?;
 		if applied > 0 {
 			let _ = writeln!(host.stderr, "Applied {applied} changes");
 		}
@@ -1328,11 +1386,11 @@ impl Run {
 			} else {
 				let langs = self.lang.map(|lang| vec![lang]);
 				let files = self.input.inspect_files(host, langs.as_deref()).await?;
-				for file in &files {
+				IntoIterator::into_iter(&files).for_each(|file| {
 					if let Some(language) = SupportLang::from_path(&file.path) {
 						inspect_file_entity(host, inspect, &file.display, language);
 					}
-				}
+				});
 				files.len()
 			};
 			inspect_file_summary(host, inspect, scanned, 0);
@@ -1409,7 +1467,7 @@ impl RuleMatches {
 fn match_rule(source: &str, lang: SupportLang, matcher: &RuleCore, fixer: Option<&Fixer>, captures: bool) -> RuleMatches {
 	let ast = lang.ast_grep(source);
 	let mut found = RuleMatches { spans: Vec::new(), captures: Vec::new(), changes: fixer.map(|_| Vec::new()) };
-	for matched in ast.root().find_all(matcher) {
+	IntoIterator::into_iter(ast.root().find_all(matcher)).for_each(|matched| {
 		let span = Span::of(matched.get_node());
 		if captures {
 			found.captures.push(Captures::of(&matched));
@@ -1424,7 +1482,7 @@ fn match_rule(source: &str, lang: SupportLang, matcher: &RuleCore, fixer: Option
 			});
 		}
 		found.spans.push(span);
-	}
+	});
 	found
 }
 
@@ -1559,14 +1617,20 @@ async fn load_project_setup(host: &mut Host, config: Option<&str>) -> Result<Opt
 	let config_path = match config {
 		Some(config) => host.resolve(config),
 		None => {
-			let mut found = None;
-			for dir in cwd.ancestors() {
-				let candidate = dir.join(PROJECT_CONFIG);
-				if vfs.metadata(&candidate).await.is_ok_and(|meta| meta.is_file()) {
-					found = Some(candidate);
-					break;
+			let found = omp_continuum::drive(cwd.ancestors(), |mut dirs| {
+				let vfs = &vfs;
+				async move {
+					let Some(dir) = dirs.next() else {
+						return std::ops::ControlFlow::Break(None);
+					};
+					let candidate = dir.join(PROJECT_CONFIG);
+					if vfs.metadata(&candidate).await.is_ok_and(|meta| meta.is_file()) {
+						return std::ops::ControlFlow::Break(Some(candidate));
+					}
+					std::ops::ControlFlow::Continue(dirs)
 				}
-			}
+			})
+			.await;
 			let Some(found) = found else {
 				return Ok(None);
 			};
@@ -1611,16 +1675,45 @@ async fn load_project(host: &mut Host, config: Option<&str>) -> Result<Project, 
 		));
 	};
 	let ProjectSetup { root, config: project } = setup;
-	let mut utils = Vec::new();
-	for dir in project.util_dirs.iter().flatten() {
-		for file in yaml_files(host, &root.join(dir), false).await? {
-			let name = file.path.display().to_string();
-			let text = read_text(host, &file.path, &format!("Cannot read rule {name}"), "The rule file either does not exist or cannot be opened.").await?;
-			utils.push(ast_grep_config::from_str(&text).map_err(|error| {
-				fail(host, &format!("Cannot parse rule {name}"), "The file is not a valid ast-grep rule. Please refer to doc and fix the error.", Some(CONFIG_GUIDE), Some(error.to_string()), 8)
-			})?);
+	let utils = Vec::new();
+	let loading = (project.util_dirs.iter().flatten(), utils, &mut *host);
+	let utils = omp_continuum::drive(loading, |(mut dirs, mut utils, host)| {
+		let root = &root;
+		async move {
+			let Some(dir) = dirs.next() else {
+				return std::ops::ControlFlow::Break(Ok(utils));
+			};
+			let files = match yaml_files(host, &root.join(dir), false).await {
+				Ok(files) => files,
+				Err(code) => return std::ops::ControlFlow::Break(Err(code)),
+			};
+			let reading = (files.into_iter(), &mut utils, &mut *host);
+			let read = omp_continuum::drive(reading, |(mut files, utils, host)| async move {
+				let Some(file) = files.next() else {
+					return std::ops::ControlFlow::Break(Ok(()));
+				};
+				let name = file.path.display().to_string();
+				let text = match read_text(host, &file.path, &format!("Cannot read rule {name}"), "The rule file either does not exist or cannot be opened.").await {
+					Ok(text) => text,
+					Err(code) => return std::ops::ControlFlow::Break(Err(code)),
+				};
+				match ast_grep_config::from_str(&text) {
+					Ok(util) => utils.push(util),
+					Err(error) => {
+						let code = fail(host, &format!("Cannot parse rule {name}"), "The file is not a valid ast-grep rule. Please refer to doc and fix the error.", Some(CONFIG_GUIDE), Some(error.to_string()), 8);
+						return std::ops::ControlFlow::Break(Err::<(), i32>(code));
+					},
+				}
+				std::ops::ControlFlow::Continue((files, utils, host))
+			})
+			.await;
+			match read {
+				Ok(()) => std::ops::ControlFlow::Continue((dirs, utils, host)),
+				Err(code) => std::ops::ControlFlow::Break(Err(code)),
+			}
 		}
-	}
+	})
+	.await?;
 	let globals = DeserializeEnv::<SupportLang>::parse_global_utils(utils).map_err(|error| {
 		fail(
 			host,
@@ -1631,14 +1724,42 @@ async fn load_project(host: &mut Host, config: Option<&str>) -> Result<Project, 
 			8,
 		)
 	})?;
-	let mut rules: Vec<RuleConfig<SupportLang>> = Vec::new();
-	for dir in &project.rule_dirs {
-		for file in yaml_files(host, &root.join(dir), false).await? {
-			let name = file.path.display().to_string();
-			let text = read_text(host, &file.path, &format!("Cannot read rule {name}"), "The rule file either does not exist or cannot be opened.").await?;
-			rules.extend(parse_rules(host, &text, &name, &globals)?);
+	let rules: Vec<RuleConfig<SupportLang>> = Vec::new();
+	let loading = (project.rule_dirs.iter(), rules, &mut *host);
+	let rules = omp_continuum::drive(loading, |(mut dirs, mut rules, host)| {
+		let (root, globals) = (&root, &globals);
+		async move {
+			let Some(dir) = dirs.next() else {
+				return std::ops::ControlFlow::Break(Ok(rules));
+			};
+			let files = match yaml_files(host, &root.join(dir), false).await {
+				Ok(files) => files,
+				Err(code) => return std::ops::ControlFlow::Break(Err(code)),
+			};
+			let reading = (files.into_iter(), &mut rules, &mut *host);
+			let read = omp_continuum::drive(reading, |(mut files, rules, host)| async move {
+				let Some(file) = files.next() else {
+					return std::ops::ControlFlow::Break(Ok(()));
+				};
+				let name = file.path.display().to_string();
+				let text = match read_text(host, &file.path, &format!("Cannot read rule {name}"), "The rule file either does not exist or cannot be opened.").await {
+					Ok(text) => text,
+					Err(code) => return std::ops::ControlFlow::Break(Err(code)),
+				};
+				match parse_rules(host, &text, &name, globals) {
+					Ok(parsed) => rules.extend(parsed),
+					Err(code) => return std::ops::ControlFlow::Break(Err::<(), i32>(code)),
+				}
+				std::ops::ControlFlow::Continue((files, rules, host))
+			})
+			.await;
+			match read {
+				Ok(()) => std::ops::ControlFlow::Continue((dirs, rules, host)),
+				Err(code) => std::ops::ControlFlow::Break(Err(code)),
+			}
 		}
-	}
+	})
+	.await?;
 	let mut seen = HashSet::new();
 	if let Some(duplicate) = rules.iter().filter(|rule| !rule.id.is_empty()).find(|rule| !seen.insert(rule.id.as_str())) {
 		let title = format!("Duplicate rule id `{}` is found", duplicate.id);
@@ -1803,9 +1924,9 @@ impl Scan {
 	fn findings<'r>(source: &str, lang: SupportLang, rules: &[&'r RuleConfig<SupportLang>]) -> Vec<Finding<'r>> {
 		let ast = lang.ast_grep(source);
 		let mut findings = Vec::new();
-		for &rule in rules {
+		IntoIterator::into_iter(rules).for_each(|&rule| {
 			let fixer = rule.get_fixer().ok().and_then(|fixers| fixers.into_iter().next());
-			for matched in ast.root().find_all(&rule.matcher) {
+			IntoIterator::into_iter(ast.root().find_all(&rule.matcher)).for_each(|matched| {
 				let span = Span::of(matched.get_node());
 				let labels = rule
 					.get_labels(&matched)
@@ -1829,8 +1950,8 @@ impl Scan {
 					labels,
 					change,
 				});
-			}
-		}
+			});
+		});
 		findings
 	}
 
@@ -1841,7 +1962,7 @@ impl Scan {
 			return;
 		}
 		if let Some(style) = self.json {
-			for finding in findings {
+			IntoIterator::into_iter(findings).for_each(|finding| {
 				match (style, *first) {
 					(JsonStyle::Pretty, true) => out.push(b'\n'),
 					(JsonStyle::Pretty, false) => out.extend_from_slice(b",\n"),
@@ -1858,7 +1979,7 @@ impl Scan {
 					replacement: finding.change.as_ref(),
 				};
 				let Json::Obj(mut fields) = matched.to_json(self.context()) else {
-					continue;
+					return;
 				};
 				let rule = finding.rule;
 				fields.push(("ruleId", Json::Str(rule.id.clone())));
@@ -1891,7 +2012,7 @@ impl Scan {
 				if style == JsonStyle::Stream {
 					out.push(b'\n');
 				}
-			}
+			});
 			return;
 		}
 		let (before, after) = self.context();
@@ -1901,7 +2022,7 @@ impl Scan {
 			ReportStyle::Short => report::DisplayStyle::Short,
 		};
 		let mut fixed_until = 0;
-		for finding in findings {
+		IntoIterator::into_iter(findings).for_each(|finding| {
 			let rule = finding.rule;
 			let note = rule.note.as_deref();
 			let Some(change) = &finding.change else {
@@ -1934,11 +2055,11 @@ impl Scan {
 					end_context_lines: after,
 				};
 				let _ = report::emit(out, &diagnostic);
-				continue;
+				return;
 			};
 			// A rule with a fix shows the fix as a diff (ast-grep's `print_rule_diffs`).
 			if change.span.start < fixed_until {
-				continue;
+				return;
 			}
 			fixed_until = change.span.end;
 			let level = match rule.severity {
@@ -1962,7 +2083,7 @@ impl Scan {
 			{
 				let _ = writeln!(out, "Note:\n{note}");
 			}
-		}
+		});
 	}
 
 	async fn execute(&self, host: &mut Host, config: Option<&str>) -> Result<bool, i32> {
@@ -2017,40 +2138,49 @@ impl Scan {
 		});
 		let candidates = self.input.candidates(host, None).await?;
 		let vfs = host.vfs();
-		let mut files = Vec::new();
-		let mut budget = self.max_results.map_or(usize::MAX, usize::from);
-		for candidate in candidates {
-			if budget == 0 {
-				break;
+		let files = Vec::new();
+		let budget = self.max_results.map_or(usize::MAX, usize::from);
+		let scanning = (candidates.into_iter(), files, budget);
+		let files = omp_continuum::drive(scanning, |(mut pending, mut files, mut budget)| {
+			let (vfs, root, collection) = (&vfs, &root, &collection);
+			async move {
+				let Some(candidate) = pending.next() else {
+					return std::ops::ControlFlow::Break(files);
+				};
+				if budget == 0 {
+					return std::ops::ControlFlow::Break(files);
+				}
+				let relative = candidate.path.strip_prefix(&root).unwrap_or(Path::new(&candidate.display));
+				let rules = collection.for_path(relative);
+				let Some(lang) = rules.first().map(|rule| rule.language) else {
+					return std::ops::ControlFlow::Continue((pending, files, budget));
+				};
+				if !grammar_installed(lang) {
+					return std::ops::ControlFlow::Continue((pending, files, budget));
+				}
+				let Ok(source) = vfs.read_to_string(&candidate.path).await else {
+					return std::ops::ControlFlow::Continue((pending, files, budget));
+				};
+				let mut findings = Self::findings(&source, lang, &rules);
+				if findings.is_empty() {
+					return std::ops::ControlFlow::Continue((pending, files, budget));
+				}
+				findings.truncate(budget);
+				budget -= findings.len();
+				files.push((candidate.display, candidate.path, source, lang, findings));
+				std::ops::ControlFlow::Continue((pending, files, budget))
 			}
-			let relative = candidate.path.strip_prefix(&root).unwrap_or(Path::new(&candidate.display));
-			let rules = collection.for_path(relative);
-			let Some(lang) = rules.first().map(|rule| rule.language) else {
-				continue;
-			};
-			if !grammar_installed(lang) {
-				continue;
-			}
-			let Ok(source) = vfs.read_to_string(&candidate.path).await else {
-				continue;
-			};
-			let mut findings = Self::findings(&source, lang, &rules);
-			if findings.is_empty() {
-				continue;
-			}
-			findings.truncate(budget);
-			budget -= findings.len();
-			files.push((candidate.display, candidate.path, source, lang, findings));
-		}
+		})
+		.await;
 		if inspect >= Granularity::Summary {
 			let scanned = self.input.inspect_files(host, Some(rule_languages.as_slice())).await?;
-			for file in &scanned {
+			IntoIterator::into_iter(&scanned).for_each(|file| {
 				if let Some(language) = SupportLang::from_path(&file.path) {
 					let relative = file.path.strip_prefix(&root).unwrap_or(Path::new(&file.display));
 					let applied = collection.for_path(relative).len();
 					inspect_scan_file_entity(host, inspect, &file.display, language, applied);
 				}
-			}
+			});
 			inspect_file_summary(host, inspect, scanned.len(), 0);
 			inspect_rule_summary(host, inspect, effective_rules, total_rules.saturating_sub(effective_rules));
 		}
@@ -2071,22 +2201,31 @@ impl Scan {
 			.count();
 		if self.update_all {
 			let vfs = host.vfs();
-			let mut applied = 0;
-			for (display, path, source, _, findings) in &files {
-				let mut changes: Vec<Change> = findings.iter().filter_map(|finding| finding.change.clone()).collect();
-				changes.sort_by_key(|change| change.span.start);
-				if changes.is_empty() {
-					continue;
+			let applied = 0;
+			let writing = (files.iter(), &mut *host, applied);
+			let applied = omp_continuum::drive(writing, |(mut pending, host, mut applied)| {
+				let vfs = &vfs;
+				async move {
+					let Some((display, path, source, _, findings)) = pending.next() else {
+						return std::ops::ControlFlow::Break(applied);
+					};
+					let mut changes: Vec<Change> = findings.iter().filter_map(|finding| finding.change.clone()).collect();
+					changes.sort_by_key(|change| change.span.start);
+					if changes.is_empty() {
+						return std::ops::ControlFlow::Continue((pending, host, applied));
+					}
+					let fixed = apply_changes(source, &changes);
+					if display == STDIN_PATH {
+						let _ = writeln!(host.stdout_writer(), "{fixed}");
+					} else if let Err(error) = vfs.write(path, fixed).await {
+						let _ = writeln!(host.stderr, "ERROR: {display}: {error}");
+						return std::ops::ControlFlow::Continue((pending, host, applied));
+					}
+					applied += changes.len();
+					std::ops::ControlFlow::Continue((pending, host, applied))
 				}
-				let fixed = apply_changes(source, &changes);
-				if display == STDIN_PATH {
-					let _ = writeln!(host.stdout_writer(), "{fixed}");
-				} else if let Err(error) = vfs.write(path, fixed).await {
-					let _ = writeln!(host.stderr, "ERROR: {display}: {error}");
-					continue;
-				}
-				applied += changes.len();
-			}
+			})
+			.await;
 			if applied > 0 {
 				let _ = writeln!(host.stderr, "Applied {applied} changes");
 			}
@@ -2098,13 +2237,14 @@ impl Scan {
 				buffer.push(b'[');
 			}
 			let mut first = true;
-			for (display, _, source, lang, findings) in &files {
+			let _ = IntoIterator::into_iter(&files).try_for_each(|(display, _, source, lang, findings)| {
 				self.print_findings(&mut buffer, display, source, *lang, findings, &mut first);
 				if out.write_all(&buffer).is_err() {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				buffer.clear();
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			if array {
 				if self.json == Some(JsonStyle::Pretty) && !first {
 					buffer.push(b'\n');
@@ -2225,15 +2365,15 @@ struct OutlineFile<'a> {
 /// occurrence count.
 fn grouped_names<'a>(entries: impl Iterator<Item = &'a outline::Entry>) -> Vec<(SymbolType, Vec<(&'a str, usize)>)> {
 	let mut groups: Vec<(SymbolType, Vec<(&'a str, usize)>)> = SymbolType::ORDER.iter().map(|symbol| (*symbol, Vec::new())).collect();
-	for entry in entries {
+	IntoIterator::into_iter(entries).for_each(|entry| {
 		let Some((_, names)) = groups.iter_mut().find(|(symbol, _)| *symbol == entry.symbol_type) else {
-			continue;
+			return;
 		};
 		match names.iter_mut().find(|(name, _)| *name == entry.name) {
 			Some((_, count)) => *count += 1,
 			None => names.push((entry.name.as_str(), 1)),
 		}
-	}
+	});
 	groups.retain(|(_, names)| !names.is_empty());
 	groups
 }
@@ -2266,13 +2406,13 @@ impl Outline {
 		if let Some(matcher) = matcher {
 			found.retain(|item| matcher.is_match(&item.entry.name) || matcher.is_match(&item.entry.signature));
 		}
-		for item in &mut found {
+		IntoIterator::into_iter(&mut found).for_each(|item| {
 			if !matches!(view, OutlineView::Digest | OutlineView::Expanded) {
 				item.members.clear();
 			} else if self.pub_members {
 				item.members.retain(|member| member.is_public);
 			}
-		}
+		});
 		found
 	}
 
@@ -2294,29 +2434,29 @@ impl Outline {
 			.to_string()
 			.len();
 		if view == OutlineView::Names {
-			for (symbol, names) in grouped_names(items.iter().map(|item| &item.entry)) {
+			IntoIterator::into_iter(grouped_names(items.iter().map(|item| &item.entry))).for_each(|(symbol, names)| {
 				let _ = writeln!(out, "{}", names_line(symbol, &names));
-			}
+			});
 			return;
 		}
-		for item in items {
+		IntoIterator::into_iter(items).for_each(|item| {
 			let _ = writeln!(out, "{:>width$}: {}", item.entry.range.start.line + 1, signature_or_name(&item.entry));
 			match view {
 				OutlineView::Digest => {
 					let public = item.members.iter().filter(|member| member.is_public);
 					let private = item.members.iter().filter(|member| !member.is_public);
-					for (symbol, names) in grouped_names(public.chain(private).map(|member| &member.entry)) {
+					IntoIterator::into_iter(grouped_names(public.chain(private).map(|member| &member.entry))).for_each(|(symbol, names)| {
 						let _ = writeln!(out, "{}{}", " ".repeat(width + 4), names_line(symbol, &names));
-					}
+					});
 				},
 				OutlineView::Expanded => {
-					for member in &item.members {
+					IntoIterator::into_iter(&item.members).for_each(|member| {
 						let _ = writeln!(out, "{:>width$}:   {}", member.entry.range.start.line + 1, signature_or_name(&member.entry));
-					}
+					});
 				},
 				_ => {},
 			}
-		}
+		});
 	}
 
 	async fn execute(&self, host: &mut Host) -> Result<bool, i32> {
@@ -2332,14 +2472,14 @@ impl Outline {
 		}
 		let types = match &self.symbol_type {
 			Some(raw) => {
-				let mut types = Vec::new();
-				for name in raw.split(',') {
-					let Some(symbol) = SymbolType::parse(name.trim()) else {
+				let parsed: Result<Vec<_>, &str> =
+					raw.split(',').map(|name| SymbolType::parse(name.trim()).ok_or(name)).collect();
+				match parsed {
+					Ok(types) => Some(types),
+					Err(name) => {
 						return Err(fail(host, &format!("Unknown outline symbol type `{}`", name.trim()), "Use a symbol type such as class, function, method or variable.", Some(CLI_USAGE), None, 2));
-					};
-					types.push(symbol);
+					},
 				}
-				Some(types)
 			},
 			None => None,
 		};
@@ -2352,9 +2492,18 @@ impl Outline {
 		let vfs = host.vfs();
 		let mut has_directory = false;
 		if !self.input.stdin {
-			for operand in &self.input.paths {
-				has_directory |= vfs.metadata(host.resolve(operand)).await.is_ok_and(|meta| meta.is_dir());
-			}
+			let paths = (self.input.paths.iter(), &mut *host, false);
+			has_directory = omp_continuum::drive(paths, |(mut operands, host, mut found)| {
+				let vfs = &vfs;
+				async move {
+					let Some(operand) = operands.next() else {
+						return std::ops::ControlFlow::Break(found);
+					};
+					found |= vfs.metadata(host.resolve(operand)).await.is_ok_and(|meta| meta.is_dir());
+					std::ops::ControlFlow::Continue((operands, host, found))
+				}
+			})
+			.await;
 		}
 		let items = match (self.items, has_directory) {
 			(OutlineItems::Auto, true) => OutlineItems::Exports,
@@ -2373,44 +2522,51 @@ impl Outline {
 				files.push((STDIN_PATH.to_owned(), lang, self.items(&source, lang, items, view, types.as_deref(), matcher.as_ref())));
 			}
 		} else {
-			for candidate in self.input.candidates(host, self.lang).await? {
+			let candidates = self.input.candidates(host, self.lang).await?;
+			let (vfs, types, matcher) = (&vfs, types.as_deref(), matcher.as_ref());
+			files = omp_continuum::drive((candidates.into_iter(), files), |(mut pending, mut files)| async move {
+				let Some(candidate) = pending.next() else {
+					return std::ops::ControlFlow::Break(files);
+				};
 				let Some(lang) = self.lang.or_else(|| SupportLang::from_path(&candidate.path)) else {
-					continue;
+					return std::ops::ControlFlow::Continue((pending, files));
 				};
 				if !grammar_installed(lang) {
-					continue;
+					return std::ops::ControlFlow::Continue((pending, files));
 				}
 				let Ok(source) = vfs.read_to_string(&candidate.path).await else {
-					continue;
+					return std::ops::ControlFlow::Continue((pending, files));
 				};
-				let found = self.items(&source, lang, items, view, types.as_deref(), matcher.as_ref());
+				let found = self.items(&source, lang, items, view, types, matcher);
 				if found.is_empty() && has_directory {
-					continue;
+					return std::ops::ControlFlow::Continue((pending, files));
 				}
 				files.push((candidate.display, lang, found));
-			}
+				std::ops::ControlFlow::Continue((pending, files))
+			})
+			.await;
 		}
 		let mut out = host.stdout_writer();
 		let mut buffer = Vec::new();
 		match self.json {
 			None => {
-				for (index, (path, _, found)) in files.iter().enumerate() {
+				files.iter().enumerate().for_each(|(index, (path, _, found))| {
 					Self::print_text(&mut buffer, path, found, view, index == 0);
-				}
+				});
 				if files.is_empty() {
 					let _ = writeln!(buffer, "nothing found");
 				}
 			},
 			Some(style) => {
-				for (index, (path, lang, found)) in files.into_iter().enumerate() {
+				files.into_iter().enumerate().for_each(|(index, (path, lang, found))| {
 					let file = OutlineFile { path: &path, language: lang.to_string(), items: found };
 					match style {
 						JsonStyle::Pretty => {
 							buffer.extend_from_slice(if index == 0 { b"[\n" } else { b",\n" });
 							let object = serde_json::to_string_pretty(&file).unwrap_or_default();
-							for line in object.lines() {
+							object.lines().for_each(|line| {
 								let _ = writeln!(buffer, "  {line}");
-							}
+							});
 						},
 						JsonStyle::Compact => {
 							buffer.push(if index == 0 { b'[' } else { b',' });
@@ -2421,7 +2577,7 @@ impl Outline {
 							buffer.push(b'\n');
 						},
 					}
-				}
+				});
 				match style {
 					JsonStyle::Pretty if buffer.is_empty() => buffer.extend_from_slice(b"[]\n"),
 					JsonStyle::Pretty => buffer.extend_from_slice(b"]\n"),

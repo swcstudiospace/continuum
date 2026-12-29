@@ -235,7 +235,10 @@ mod sys {
 			let mut in_ptr = input.as_ptr() as *mut c_char;
 			let mut in_left = input.len();
 			let mut done = 0usize;
-			while in_left > 0 {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if !(in_left > 0) {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				let mut out_ptr = out[done..].as_mut_ptr() as *mut c_char;
 				let mut out_left = out.len() - done;
 				// SAFETY: in_ptr/in_left describe the unread rest of `input` (iconv only
@@ -251,12 +254,15 @@ mod sys {
 							out.resize(out.len() + grow, 0);
 						},
 						Some(libc::EINTR) => {},
-						_ => return Err(err),
+						_ => return Some(std::ops::ControlFlow::Break(Err(err))),
 					}
 				}
+				None
+			}) {
+				return value;
 			}
 			// Flush any shift state.
-			loop {
+			omp_continuum::unfold(|| {
 				let mut out_ptr = out[done..].as_mut_ptr() as *mut c_char;
 				let mut out_left = out.len() - done;
 				// SAFETY: a null input flushes; the output range is the unused tail of `out`.
@@ -267,10 +273,10 @@ mod sys {
 				if rc == usize::MAX && io::Error::last_os_error().raw_os_error() == Some(libc::E2BIG) {
 					let grow = out.len().max(64);
 					out.resize(out.len() + grow, 0);
-					continue;
+					return None;
 				}
-				break;
-			}
+				return Some(());
+			});
 			out.truncate(done);
 			Ok(out)
 		}

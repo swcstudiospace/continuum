@@ -84,7 +84,7 @@ impl Utility for Readlink {
 		};
 
 		let canonicalize = CanonicalizeOptions::new(missing_handling, resolve_mode);
-		for operand in &files {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&files).try_for_each(|operand| {
 			let path_result = if resolve_mode == ResolveMode::None {
 				read_link(host.fs(), &host.paths().resolve_link(operand))
 			} else {
@@ -94,7 +94,7 @@ impl Utility for Readlink {
 			match path_result {
 				Ok(path) => {
 					if show(&mut host.stdout, &path, line_ending).is_err() {
-						return 1;
+						return std::ops::ControlFlow::Break(1);
 					}
 				},
 				Err(err) => {
@@ -111,9 +111,12 @@ impl Utility for Readlink {
 						};
 						let _ = writeln!(host.stderr, "readlink: {message}");
 					}
-					return 1;
+					return std::ops::ControlFlow::Break(1);
 				},
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		0
 	}

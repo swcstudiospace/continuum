@@ -90,9 +90,9 @@ impl Utility for Id {
 			printer.print_stuff(mode, None, &ids, false);
 		} else {
 			let multiple = users.len() > 1;
-			for spec in users {
+			let _ = IntoIterator::into_iter(users).try_for_each(|spec| {
 				if host.is_cancelled() {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				if let Ok(pw) = Passwd::locate(spec.as_str()) {
 					let ids = Ids { ruid: pw.uid, euid: pw.uid, rgid: pw.gid, egid: pw.gid };
@@ -102,7 +102,8 @@ impl Utility for Id {
 					host.error(no_such_user(spec), 1);
 					printer.ok = false;
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		}
 		printer.flush(host);
 		if printer.ok { 0 } else { 1 }
@@ -138,10 +139,10 @@ impl Printer {
 			}
 			self.out.clear();
 		}
-		for msg in std::mem::take(&mut self.errors) {
+		IntoIterator::into_iter(std::mem::take(&mut self.errors)).for_each(|msg| {
 			let _ = host.stdout.flush();
 			host.error(msg, 1);
-		}
+		});
 	}
 
 	fn print_stuff(&mut self, mode: Mode, pw: Option<&Passwd>, ids: &Ids, multiple: bool) {
@@ -205,12 +206,12 @@ impl Printer {
 			self.out.push(delim);
 			self.print_group(ids.egid);
 		}
-		for g in self.groups_for(pw) {
+		IntoIterator::into_iter(self.groups_for(pw)).for_each(|g| {
 			if g != ids.rgid && g != ids.egid {
 				self.out.push(delim);
 				self.print_group(g);
 			}
-		}
+		});
 	}
 
 	fn print_full_info(&mut self, pw: Option<&Passwd>, ids: &Ids) {
@@ -230,12 +231,12 @@ impl Printer {
 			field(&mut self.out, " egid=", ids.egid, gid2grp(ids.egid).ok());
 		}
 		self.out.extend_from_slice(b" groups=");
-		for (i, g) in self.groups_for(pw).into_iter().enumerate() {
+		self.groups_for(pw).into_iter().enumerate().for_each(|(i, g)| {
 			if i > 0 {
 				self.out.push(b',');
 			}
 			field(&mut self.out, "", g, gid2grp(g).ok());
-		}
+		});
 	}
 }
 
@@ -244,13 +245,13 @@ impl Printer {
 fn mgetgroups_dedup(mut groups: Vec<gid_t>) -> Vec<gid_t> {
 	let Some(&first) = groups.first() else { return groups };
 	let mut kept = 1;
-	for i in 1..groups.len() {
+	(1..groups.len()).for_each(|i| {
 		let g = groups[i];
 		if g != first && g != groups[kept - 1] {
 			groups[kept] = g;
 			kept += 1;
 		}
-	}
+	});
 	groups.truncate(kept);
 	groups
 }

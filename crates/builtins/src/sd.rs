@@ -204,7 +204,7 @@ fn build_regex(pattern: &str, flags: &str) -> Result<Regex, regex::Error> {
 	};
 	let mut builder = RegexBuilder::new(pattern);
 	builder.multi_line(true);
-	for flag in flags.chars() {
+	flags.chars().for_each(|flag| {
 		match flag {
 			'c' => {
 				builder.case_insensitive(false);
@@ -223,7 +223,7 @@ fn build_regex(pattern: &str, flags: &str) -> Result<Regex, regex::Error> {
 			},
 			_ => {},
 		}
-	}
+	});
 	builder.build()
 }
 
@@ -238,7 +238,8 @@ fn build_regex(pattern: &str, flags: &str) -> Result<Regex, regex::Error> {
 fn check_captures(replacement: &str) -> Result<(), String> {
 	let bytes = replacement.as_bytes();
 	let mut at = 0;
-	while let Some(offset) = memchr::memchr(b'$', &bytes[at..]) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memchr(b'$', &bytes[at..]) {
+		Some(offset) => {
 		let start = at + offset + 1;
 		at = start;
 		match bytes.get(start) {
@@ -256,11 +257,16 @@ fn check_captures(replacement: &str) -> Result<(), String> {
 					.count();
 				let digits = bytes[start..start + name].iter().take_while(|b| b.is_ascii_digit()).count();
 				if digits > 0 && digits < name {
-					return Err(ambiguous_capture(replacement, start, name, digits));
+					return Some(std::ops::ControlFlow::Break(Err(ambiguous_capture(replacement, start, name, digits))));
 				}
 				at += name;
 			},
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Ok(())
 }
@@ -296,7 +302,8 @@ fn ambiguous_capture(replacement: &str, start: usize, len: usize, digits: usize)
 fn unescape(input: &str) -> String {
 	let mut out = String::with_capacity(input.len());
 	let mut rest = input;
-	while let Some(at) = rest.find('\\') {
+	omp_continuum::unfold(|| match rest.find('\\') {
+		Some(at) => {
 		out.push_str(&rest[..at]);
 		let escape = &rest[at + 1..];
 		let (expanded, len) = match escape.as_bytes().first() {
@@ -318,7 +325,10 @@ fn unescape(input: &str) -> String {
 				rest = escape;
 			},
 		}
+		None
 	}
+		_ => Some(()),
+	});
 	out.push_str(rest);
 	out
 }
@@ -359,22 +369,22 @@ fn preview_files(replacer: &Replacer, files: &[OsString], host: &mut Host) -> i3
 	// An unguarded preview streams; a guarded one must not print a partial
 	// result if a later operand fails its check.
 	let mut pending = Vec::new();
-	for file in files {
+	let previewed = files.iter().try_for_each(|file| -> std::ops::ControlFlow<i32> {
 		if host.is_cancelled() {
-			return 130;
+			return std::ops::ControlFlow::Break(130);
 		}
 		let input = match host.fs().read(host.resolve(file)) {
 			Ok(input) => input,
 			Err(err) => {
 				host.error(format_args!("{}: {}", file.display(), strip_errno(&err)), 1);
 				if replacer.expect.is_some() {
-					return 1;
+					return std::ops::ControlFlow::Break(1);
 				}
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			},
 		};
 		let Some(output) = replacer.replace(&input, file, host) else {
-			return 1;
+			return std::ops::ControlFlow::Break(1);
 		};
 		if replacer.expect.is_some() && files.len() > 1 {
 			let bytes = match output {
@@ -383,13 +393,15 @@ fn preview_files(replacer: &Replacer, files: &[OsString], host: &mut Host) -> i3
 			};
 			pending.push((file, bytes));
 		} else if let Err(err) = emit(file, &output) {
-			return stdout_failed(host, &err);
+			return std::ops::ControlFlow::Break(stdout_failed(host, &err));
 		}
+		std::ops::ControlFlow::Continue(())
+	});
+	if let std::ops::ControlFlow::Break(code) = previewed {
+		return code;
 	}
-	for (file, contents) in pending {
-		if let Err(err) = emit(file, &contents) {
-			return stdout_failed(host, &err);
-		}
+	if let Err(err) = pending.into_iter().try_for_each(|(file, contents)| emit(file, &contents)) {
+		return stdout_failed(host, &err);
 	}
 	if let Err(err) = out.flush() {
 		return stdout_failed(host, &err);
@@ -410,15 +422,15 @@ struct FileEdit<'a> {
 /// them untouched. A symlink operand has its target edited and stays a link.
 fn edit_files(replacer: &Replacer, files: &[OsString], unified: Option<u32>, host: &mut Host) -> i32 {
 	let mut edits = Vec::new();
-	for file in files {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(files).try_for_each(|file| {
 		if host.is_cancelled() {
-			return 130;
+			return std::ops::ControlFlow::Break(130);
 		}
 		let path = host.resolve(file);
 		match host.fs().read(&path) {
 			Ok(input) => {
 				let Some(output) = replacer.replace(&input, file, host) else {
-					return 1;
+					return std::ops::ControlFlow::Break(1);
 				};
 				if let Cow::Owned(after) = output
 					&& after != input
@@ -428,6 +440,9 @@ fn edit_files(replacer: &Replacer, files: &[OsString], unified: Option<u32>, hos
 			},
 			Err(err) => host.error(format_args!("{}: {}", file.display(), strip_errno(&err)), 1),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if host.exit_code() != 0 || edits.is_empty() {
 		return host.exit_code();
@@ -436,33 +451,39 @@ fn edit_files(replacer: &Replacer, files: &[OsString], unified: Option<u32>, hos
 	// Duplicate operands (including symlink aliases) describe the same
 	// preimage; a second copy of the patch would not be an applied change.
 	let mut written = (patches.is_some() && edits.len() > 1).then(HashSet::new);
-	for FileEdit { file, path, after, before } in edits {
-		if host.is_cancelled() {
-			return 130;
-		}
-		let fs = host.fs();
-		let target = match fs.canonicalize(&path) {
-			Ok(target) => target,
-			Err(err) => {
+	let applied = edits.into_iter().try_for_each(
+		|FileEdit { file, path, after, before }| -> std::ops::ControlFlow<i32> {
+			if host.is_cancelled() {
+				return std::ops::ControlFlow::Break(130);
+			}
+			let fs = host.fs();
+			let target = match fs.canonicalize(&path) {
+				Ok(target) => target,
+				Err(err) => {
+					host.error(format_args!("{}: {}", file.display(), strip_errno(&err)), 1);
+					return std::ops::ControlFlow::Continue(());
+				},
+			};
+			if written.as_ref().is_some_and(|set| set.contains(&target)) {
+				return std::ops::ControlFlow::Continue(());
+			}
+			if let Err(err) = atomic_write::replace(fs, &target, &after, Sd::NAME) {
 				host.error(format_args!("{}: {}", file.display(), strip_errno(&err)), 1);
-				continue;
-			},
-		};
-		if written.as_ref().is_some_and(|set| set.contains(&target)) {
-			continue;
-		}
-		if let Err(err) = atomic_write::replace(fs, &target, &after, Sd::NAME) {
-			host.error(format_args!("{}: {}", file.display(), strip_errno(&err)), 1);
-			continue;
-		}
-		if let (Some((context, out)), Some(before)) = (&mut patches, before) {
-			if let Some(written) = &mut written {
-				written.insert(target);
+				return std::ops::ControlFlow::Continue(());
 			}
-			if let Err(err) = write_patch(out, file, &before, &after, *context) {
-				return stdout_failed(host, &err);
+			if let (Some((context, out)), Some(before)) = (&mut patches, before) {
+				if let Some(written) = &mut written {
+					written.insert(target);
+				}
+				if let Err(err) = write_patch(out, file, &before, &after, *context) {
+					return std::ops::ControlFlow::Break(stdout_failed(host, &err));
+				}
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		},
+	);
+	if let std::ops::ControlFlow::Break(code) = applied {
+		return code;
 	}
 	if let Some((_, mut out)) = patches
 		&& let Err(err) = out.flush()
@@ -494,21 +515,23 @@ fn write_patch(
 	let available = u32::try_from(old.len().max(new.len())).unwrap_or(u32::MAX);
 	let context = context.min(available);
 	writeln!(out, "--- {label}\n+++ {label}")?;
-	for hunk in structured_patch_hunk_rows(Some(context), &old, &new, &runs) {
+	IntoIterator::into_iter(structured_patch_hunk_rows(Some(context), &old, &new, &runs)).try_for_each(|hunk| -> io::Result<()> {
 		write!(out, "@@ -")?;
 		write_range(out, hunk.old_start, hunk.old_lines)?;
 		write!(out, " +")?;
 		write_range(out, hunk.new_start, hunk.new_lines)?;
 		writeln!(out, " @@")?;
-		for row in hunk.lines {
+		IntoIterator::into_iter(hunk.lines).try_for_each(|row| -> io::Result<()> {
 			match row {
 				HunkLine::Context(line) => writeln!(out, " {line}")?,
 				HunkLine::Removed(line) => writeln!(out, "-{line}")?,
 				HunkLine::Added(line) => writeln!(out, "+{line}")?,
 				HunkLine::NoNewlineAtEof => writeln!(out, "\\ No newline at end of file")?,
 			}
-		}
-	}
+			Ok(())
+		})?;
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -531,7 +554,7 @@ fn patch_label(file: &OsStr) -> Cow<'_, str> {
 		return Cow::Borrowed(name);
 	}
 	let mut label = String::from("\"");
-	for &b in file.as_encoded_bytes() {
+	IntoIterator::into_iter(file.as_encoded_bytes()).for_each(|&b| {
 		match b {
 			b'\\' | b'"' => {
 				label.push('\\');
@@ -540,7 +563,7 @@ fn patch_label(file: &OsStr) -> Cow<'_, str> {
 			b' '..=b'~' => label.push(char::from(b)),
 			_ => write!(label, "\\{b:03o}").unwrap(),
 		}
-	}
+	});
 	label.push('"');
 	Cow::Owned(label)
 }

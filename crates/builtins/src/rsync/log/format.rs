@@ -29,13 +29,14 @@ fn big_num_fract(n: i64, human: u8, fract: &str) -> String {
 			let multf = mult as f64;
 			let mut value = (n as f64 / multf).abs();
 			let mut unit = 'K';
-			for next in ['M', 'G', 'T'] {
+			let _ = IntoIterator::into_iter(['M', 'G', 'T']).try_for_each(|next| {
 				if value < multf {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				value /= multf;
 				unit = next;
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			if value >= multf {
 				value /= multf;
 				unit = 'P';
@@ -53,12 +54,12 @@ fn big_num_fract(n: i64, human: u8, fract: &str) -> String {
 		out.push('-');
 	}
 	if human > 0 {
-		for (index, ch) in digits.chars().enumerate() {
+		digits.chars().enumerate().for_each(|(index, ch)| {
 			if index != 0 && (digits.len() - index).is_multiple_of(3) {
 				out.push(',');
 			}
 			out.push(ch);
-		}
+		});
 	} else {
 		out.push_str(digits);
 	}
@@ -104,11 +105,11 @@ pub(crate) fn timestring(seconds: i64, tz: &jiff::tz::TimeZone) -> String {
 pub(crate) fn permstring(mode: u32) -> [u8; 10] {
 	let mut out = *b"----------";
 	let map = b"rwxrwxrwx";
-	for bit in 0..9 {
+	(0..9).for_each(|bit| {
 		if mode & (1 << bit) != 0 {
 			out[9 - bit] = map[8 - bit];
 		}
-	}
+	});
 	if mode & S_ISUID != 0 {
 		out[3] = if mode & 0o100 != 0 { b's' } else { b'S' };
 	}
@@ -308,33 +309,51 @@ const MAX_SPEC_LEN: usize = 32 - 8;
 /// log_format_has: does `format` use escape `esc` (`b` in `%9b`)?
 pub(crate) fn log_format_has(format: &[u8], esc: u8) -> bool {
 	let mut pos = 0;
-	while let Some(offset) = memchr::memchr(b'%', &format[pos..]) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memchr(b'%', &format[pos..]) {
+		Some(offset) => {
 		let mut p = pos + offset + 1;
-		while format.get(p) == Some(&b'\'') {
+		omp_continuum::unfold(|| {
+			if !(format.get(p) == Some(&b'\'')) {
+				return Some(());
+			}
 			p += 1;
-		}
+			None
+		});
 		let mut spec_len = 1;
 		if format.get(p) == Some(&b'-') {
 			p += 1;
 			spec_len += 1;
 		}
-		while format.get(p).is_some_and(u8::is_ascii_digit) && spec_len < MAX_SPEC_LEN {
+		omp_continuum::unfold(|| {
+			if !(format.get(p).is_some_and(u8::is_ascii_digit) && spec_len < MAX_SPEC_LEN) {
+				return Some(());
+			}
 			p += 1;
 			spec_len += 1;
-		}
-		while format.get(p) == Some(&b'\'') {
+			None
+		});
+		omp_continuum::unfold(|| {
+			if !(format.get(p) == Some(&b'\'')) {
+				return Some(());
+			}
 			p += 1;
-		}
+			None
+		});
 		let Some(&letter) = format.get(p) else {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		};
 		if letter == esc {
-			return true;
+			return Some(std::ops::ControlFlow::Break(true));
 		}
 		if letter == b'%' {
 			p += 1;
 		}
 		pos = p;
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -362,20 +381,27 @@ pub(super) fn expand(
 	let line_cap = MAXPATHLEN + 1024;
 	let mut out = Vec::with_capacity(format.len() + 64);
 	let mut pos = 0;
-	while pos < format.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(pos < format.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let Some(offset) = memchr::memchr(b'%', &format[pos..]) else {
 			out.extend_from_slice(&format[pos..]);
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		};
 		out.extend_from_slice(&format[pos..pos + offset]);
 		let start = pos + offset;
 		let mut p = start + 1;
 		let mut humanize: u8 = 0;
 		let mut spec = Spec::default();
-		while format.get(p) == Some(&b'\'') {
+		omp_continuum::unfold(|| {
+			if !(format.get(p) == Some(&b'\'')) {
+				return Some(());
+			}
 			humanize = humanize.saturating_add(1);
 			p += 1;
-		}
+			None
+		});
 		let mut spec_len = 1;
 		if format.get(p) == Some(&b'-') {
 			spec.left = true;
@@ -384,9 +410,10 @@ pub(super) fn expand(
 			p += 1;
 		}
 		let mut first_digit = true;
-		while let Some(&digit) = format.get(p).filter(|b| b.is_ascii_digit()) {
+		omp_continuum::unfold(|| match format.get(p).filter(|b| b.is_ascii_digit()) {
+			Some(&digit) => {
 			if spec_len >= MAX_SPEC_LEN {
-				break;
+				return Some(());
 			}
 			if first_digit && digit == b'0' {
 				spec.zero = true;
@@ -396,11 +423,18 @@ pub(super) fn expand(
 			spec.width = spec.width.saturating_mul(10).saturating_add(usize::from(digit - b'0'));
 			spec_len += 1;
 			p += 1;
+			None
 		}
-		while format.get(p) == Some(&b'\'') {
+			_ => Some(()),
+		});
+		omp_continuum::unfold(|| {
+			if !(format.get(p) == Some(&b'\'')) {
+				return Some(());
+			}
 			humanize = humanize.saturating_add(1);
 			p += 1;
-		}
+			None
+		});
 		// The appended newline is the escape letter of a format ending in `%`.
 		let letter = format.get(p).copied().unwrap_or(b'\n');
 		match expand_escape(letter, spec, humanize, item, env) {
@@ -414,8 +448,11 @@ pub(super) fn expand(
 			}
 		}
 		if out.len() + 1 >= line_cap {
-			return Err(FormatError::Overflow(letter));
+			return Some(std::ops::ControlFlow::Break(Err(FormatError::Overflow(letter))));
 		}
+		None
+	}) {
+		return value;
 	}
 	out.push(b'\n');
 	Ok(out)
@@ -455,11 +492,11 @@ fn expand_escape(
 		b'p' => spec.pad(env.pid.format_into(&mut NumBuffer::new()).as_bytes(), cap),
 		b'M' => {
 			let mut stamp = timestring(item.mtime, env.tz).into_bytes();
-			for byte in &mut stamp {
+			IntoIterator::into_iter(&mut stamp).for_each(|byte| {
 				if *byte == b' ' {
 					*byte = b'-';
 				}
-			}
+			});
 			padded(&stamp)
 		}
 		b'B' => padded(&permstring(item.mode)[1..]),

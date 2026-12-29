@@ -116,20 +116,21 @@ impl Process {
 	/// Blocks until the process exits and returns its exit code; `None` once
 	/// the shell cancels the command.
 	fn wait(&self, host: &Host) -> Option<u32> {
-		loop {
+		return omp_continuum::unfold(|| {
 			// SAFETY: the handle is open for the life of `self`.
 			match unsafe { WaitForSingleObject(self.0, POLL_MS) } {
 				WAIT_OBJECT_0 => {
 					let mut code = 0u32;
 					// SAFETY: as above; `code` is writable.
 					unsafe { GetExitCodeProcess(self.0, &raw mut code) };
-					return Some(code);
+					return Some(Some(code));
 				},
-				WAIT_TIMEOUT if host.is_cancelled() => return None,
+				WAIT_TIMEOUT if host.is_cancelled() => return Some(None),
 				WAIT_TIMEOUT => {},
-				_ => return Some(1),
+				_ => return Some(Some(1)),
 			}
-		}
+			None
+		});
 	}
 }
 
@@ -192,10 +193,10 @@ fn push_argument(line: &mut String, argument: &str) {
 	}
 	line.push('"');
 	let mut backslashes = 0;
-	for c in argument.chars() {
+	argument.chars().for_each(|c| {
 		if c == '\\' {
 			backslashes += 1;
-			continue;
+			return;
 		}
 		// Backslashes are literal unless a quote follows them.
 		if c == '"' {
@@ -205,7 +206,7 @@ fn push_argument(line: &mut String, argument: &str) {
 		}
 		line.push(c);
 		backslashes = 0;
-	}
+	});
 	line.extend(std::iter::repeat_n('\\', backslashes * 2));
 	line.push('"');
 }
@@ -279,12 +280,12 @@ pub(super) fn run(request: &Request, host: &mut Host) -> i32 {
 	}
 	let _apartment = Apartment::enter();
 	if request.reveal {
-		for target in &request.targets {
-			if let Target::File(path) = target
-				&& let Err(err) = reveal(path)
-			{
-				return super::fail(host, format!("Unable to reveal {}: {err}", path.display()), 1);
-			}
+		let failed = request.targets.iter().find_map(|target| match target {
+			Target::File(path) => reveal(path).err().map(|err| (path, err)),
+			_ => None,
+		});
+		if let Some((path, err)) = failed {
+			return super::fail(host, format!("Unable to reveal {}: {err}", path.display()), 1);
 		}
 		return 0;
 	}
@@ -314,9 +315,9 @@ pub(super) fn run(request: &Request, host: &mut Host) -> i32 {
 	let mut files: Vec<OsString> = Vec::new();
 	match application {
 		Some(application) => {
-			for target in &request.targets {
+			IntoIterator::into_iter(&request.targets).for_each(|target| {
 				push_argument(&mut parameters, &target.to_string());
-			}
+			});
 			files.push(application);
 		},
 		None => files.extend(request.targets.iter().map(|target| match target {
@@ -324,12 +325,12 @@ pub(super) fn run(request: &Request, host: &mut Host) -> i32 {
 			Target::Url(url) => OsString::from(url),
 		})),
 	}
-	for argument in &request.args {
+	IntoIterator::into_iter(&request.args).for_each(|argument| {
 		push_argument(&mut parameters, argument);
-	}
+	});
 	let mut processes = Vec::new();
 	let mut status = 0;
-	for file in &files {
+	IntoIterator::into_iter(&files).for_each(|file| {
 		let launch = Launch {
 			file,
 			parameters: &parameters,
@@ -345,11 +346,14 @@ pub(super) fn run(request: &Request, host: &mut Host) -> i32 {
 				status = 1;
 			},
 		}
-	}
-	for process in &processes {
+	});
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&processes).try_for_each(|process| {
 		if process.wait(host).is_none() {
-			return CANCELLED_STATUS;
+			return std::ops::ControlFlow::Break(CANCELLED_STATUS);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	status
 }
@@ -410,7 +414,8 @@ fn start_line(words: Vec<String>, opens: impl Fn(&str) -> bool) -> StartLine {
 	};
 	let mut title_taken = false;
 	let mut words = words.into_iter().peekable();
-	while let Some(word) = words.next() {
+	omp_continuum::unfold(|| match words.next() {
+		Some(word) => {
 		if let Some(switch) = word.strip_prefix('/') {
 			match switch.to_ascii_uppercase().as_str() {
 				"MIN" => line.show = SW_SHOWMINIMIZED,
@@ -431,20 +436,22 @@ fn start_line(words: Vec<String>, opens: impl Fn(&str) -> bool) -> StartLine {
 				// Not a switch: a path the shell spells with a leading slash.
 				_ => {
 					line.command = Some(word);
-					line.parameters = words.collect();
-					break;
+					line.parameters = words.by_ref().collect();
+					return Some(());
 				},
 			}
-			continue;
+			return None;
 		}
 		if !title_taken && (word.is_empty() || (words.peek().is_some() && !opens(&word))) {
 			title_taken = true;
-			continue;
+			return None;
 		}
 		line.command = Some(word);
-		line.parameters = words.collect();
-		break;
+		line.parameters = words.by_ref().collect();
+		return Some(());
 	}
+		_ => Some(()),
+	});
 	line
 }
 
@@ -497,9 +504,9 @@ impl Utility for Start {
 			None => working_directory(host),
 		};
 		let mut parameters = String::new();
-		for parameter in &line.parameters {
+		IntoIterator::into_iter(&line.parameters).for_each(|parameter| {
 			push_argument(&mut parameters, parameter);
-		}
+		});
 		let _apartment = Apartment::enter();
 		let launch = Launch {
 			file:         &file,

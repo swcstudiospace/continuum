@@ -123,9 +123,9 @@ impl Gen<'_> {
 				}
 				if !went_dry {
 					if !self.fuzzy_dirlist.is_empty() {
-						for slot in &mut self.fuzzy_dirlist {
+						IntoIterator::into_iter(&mut self.fuzzy_dirlist).for_each(|slot| {
 							*slot = None;
-						}
+						});
 						self.need_fuzzy_dirlist = true;
 					}
 					if self.meta.acls && !self.meta.perms {
@@ -333,9 +333,9 @@ impl Gen<'_> {
 	}
 
 	fn parent_is_dry_missing(&mut self) {
-		for slot in &mut self.fuzzy_dirlist {
+		IntoIterator::into_iter(&mut self.fuzzy_dirlist).for_each(|slot| {
 			*slot = None;
-		}
+		});
 		self.parent_dirname = None;
 	}
 

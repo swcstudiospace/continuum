@@ -142,11 +142,11 @@ impl Flists {
 		let len = list.entries.len();
 		let wire_order = wire_order.filter(|o| o.len() == len).map(|order| {
 			let mut inverse = vec![0u32; len];
-			for (t, &pos) in order.iter().enumerate() {
+			order.iter().enumerate().for_each(|(t, &pos)| {
 				if let Some(slot) = inverse.get_mut(pos as usize) {
 					*slot = t as u32;
 				}
-			}
+			});
 			(order, inverse)
 		});
 		st.segments.push(Segment { list, len, released: false, kept_dirs: Vec::new(), wire_order });

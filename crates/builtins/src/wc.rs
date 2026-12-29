@@ -50,22 +50,26 @@ mod count_fast {
 		let mut byte_count = 0;
 		// improve throughput from pipe
 		let _ = rustix::pipe::fcntl_setpipe_size(fd, MAX_ROOTLESS_PIPE_SIZE);
-		loop {
+		match omp_continuum::unfold(|| {
 			if omp_vfs::wait_readable(fd.as_fd(), is_cancelled).is_err() {
-				return Err(byte_count);
+				return Some(std::ops::ControlFlow::Break(Err(byte_count)));
 			}
 			match splice(fd, &pipe_wr, MAX_ROOTLESS_PIPE_SIZE) {
-				Ok(0) => break,
+				Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 				Ok(res) => {
 					byte_count += res;
 					// Silent the warning as we want to the error message
 					if splice_exact(&pipe_rd, &null_file, res).is_err() {
-						return Err(byte_count);
+						return Some(std::ops::ControlFlow::Break(Err(byte_count)));
 					}
 				},
-				Err(_) => return Err(byte_count),
+				Err(_) => return Some(std::ops::ControlFlow::Break(Err(byte_count))),
 			}
-		}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 
 		Ok(byte_count)
 	}
@@ -146,16 +150,17 @@ mod count_fast {
 		}
 	
 		// Fall back on `read`, but without the overhead of counting words and lines.
-		loop {
+		return omp_continuum::unfold(|| {
 			match handle.read(&mut buffer.data) {
-				Ok(0) => return (byte_count, None),
+				Ok(0) => return Some((byte_count, None)),
 				Ok(n) => {
 					byte_count += n;
 				},
 				Err(ref e) if e.kind() == ErrorKind::Interrupted => (),
-				Err(e) => return (byte_count, Some(e)),
+				Err(e) => return Some((byte_count, Some(e))),
 			}
-		}
+			None
+		});
 	}
 	
 	/// A [`BUF_SIZE`] read buffer aligned to a 32-byte boundary.
@@ -195,9 +200,9 @@ mod count_fast {
 		let policy = SimdPolicy::detect();
 		let simd_allowed = wc_simd_allowed(policy);
 		const CONTINUATIONS: xutf::UnitSet = xutf::UnitSet::from_ranges(&[0x80..=0xbf]);
-		loop {
+		let failed = omp_continuum::unfold(|| {
 			match handle.read(buf) {
-				Ok(0) => return (total, None),
+				Ok(0) => return Some(None),
 				Ok(n) => {
 					if COUNT_BYTES {
 						total.bytes += n;
@@ -219,9 +224,11 @@ mod count_fast {
 					}
 				},
 				Err(ref e) if e.kind() == ErrorKind::Interrupted => (),
-				Err(e) => return (total, Some(e)),
+				Err(e) => return Some(Some(e)),
 			}
-		}
+			None
+		});
+		(total, failed)
 	}
 }
 
@@ -894,7 +901,7 @@ fn process_chunk<
 	in_word: &mut bool,
 	posixly_correct: bool,
 ) {
-	for ch in text.chars() {
+	text.chars().for_each(|ch| {
 		if SHOW_WORDS {
 			let is_space = if posixly_correct {
 				matches!(ch, '\t'..='\r' | ' ')
@@ -931,7 +938,7 @@ fn process_chunk<
 		if SHOW_CHARS {
 			total.chars += 1;
 		}
-	}
+	});
 	total.bytes += text.len();
 
 	total.max_line_length = max(*current_len, total.max_line_length);
@@ -969,7 +976,10 @@ fn word_count_from_reader_specialized<
 	let mut reader = BufReadDecoder::new(reader.buffered());
 	let mut in_word = false;
 	let mut current_len = 0;
-	while let Some(chunk) = reader.next_strict() {
+	let failed = omp_continuum::unfold(|| {
+		let Some(chunk) = reader.next_strict() else {
+			return Some(None);
+		};
 		match chunk {
 			Ok(text) => {
 				process_chunk::<SHOW_CHARS, SHOW_LINES, SHOW_MAX_LINE_LENGTH, SHOW_WORDS>(
@@ -982,13 +992,14 @@ fn word_count_from_reader_specialized<
 			},
 			Err(e) => {
 				if let Some(e) = handle_error(e, &mut total, &mut in_word) {
-					return (total, Some(e));
+					return Some(Some(e));
 				}
 			},
 		}
-	}
+		None
+	});
 
-	(total, None)
+	(total, failed)
 }
 
 enum CountResult {
@@ -1055,7 +1066,7 @@ fn compute_number_width(inputs: &Inputs, settings: &Settings, host: &Host) -> us
 
 			let mut minimum_width = 1;
 			let mut total: u64 = 0;
-			for input in inputs.iter().filter_map(|item| item.as_ref().ok()) {
+			inputs.iter().filter_map(|item| item.as_ref().ok()).for_each(|input| {
 				match input {
 					Input::Stdin(_) => minimum_width = MINIMUM_WIDTH,
 					Input::Path(path) => {
@@ -1068,7 +1079,7 @@ fn compute_number_width(inputs: &Inputs, settings: &Settings, host: &Host) -> us
 						}
 					},
 				}
-			}
+			});
 
 			if total == 0 {
 				minimum_width
@@ -1212,14 +1223,14 @@ fn wc_simd_features(policy: &SimdPolicy) -> WcSimdFeatures {
 
 	let mut disabled = Vec::new();
 	let mut disabled_runtime = Vec::new();
-	for feature in policy.disabled_features() {
+	IntoIterator::into_iter(policy.disabled_features()).for_each(|feature| {
 		if is_simd_debug_feature(feature) {
 			disabled.push(feature);
 		}
 		if is_simd_runtime_feature(feature) {
 			disabled_runtime.push(feature);
 		}
-	}
+	});
 
 	WcSimdFeatures { enabled, disabled, disabled_runtime }
 }
@@ -1281,17 +1292,17 @@ fn wc(inputs: &Inputs, settings: &Settings, host: &mut Host) {
 	}
 
 	let mut buffer = AlignedBuffer::boxed();
-	for maybe_input in inputs.iter() {
+	if let std::ops::ControlFlow::Break(value) = inputs.iter().try_for_each(|maybe_input| {
 		// An aborted invocation prints no partial total.
 		if host.is_cancelled() {
-			return;
+			return std::ops::ControlFlow::Break(());
 		}
 		num_inputs += 1;
 		let input = match maybe_input {
 			Ok(input) => input,
 			Err(error) => {
 				record_error(host, error);
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			},
 		};
 
@@ -1306,7 +1317,7 @@ fn wc(inputs: &Inputs, settings: &Settings, host: &mut Host) {
 					host,
 					WcError::Io { context: input.path_display(), source },
 				);
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			},
 		};
 		total_word_count += word_count;
@@ -1327,13 +1338,16 @@ fn wc(inputs: &Inputs, settings: &Settings, host: &mut Host) {
 						source,
 					},
 				);
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
 		}
 		if let Some(error) = deferred_error {
 			let _ = host.stdout.flush();
 			record_error(host, error);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	if settings.total_when.is_total_row_visible(num_inputs) {
@@ -1369,10 +1383,11 @@ fn print_stats(
 	// the line.
 	let mut line = Vec::with_capacity(64);
 	let mut space = "";
-	for (_, num) in maybe_cols.iter().filter(|(show, _)| *show) {
+	maybe_cols.iter().filter(|(show, _)| *show).try_for_each(|(_, num)| -> io::Result<()> {
 		write!(line, "{space}{num:number_width$}")?;
 		space = " ";
-	}
+		Ok(())
+	})?;
 
 	if let Some(title) = title {
 		line.extend_from_slice(space.as_bytes());

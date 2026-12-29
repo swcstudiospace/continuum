@@ -43,22 +43,22 @@ impl Gen<'_> {
 	) -> Option<(usize, u8, Loc, Sx)> {
 		let mut best: Option<(usize, u8)> = None;
 		let mut matched: Option<(Loc, Sx)> = None;
-		for j in 0..self.trees.alt_dirs.len() {
+		let _ = (0..self.trees.alt_dirs.len()).try_for_each(|j| {
 			let Ok(alt) = self.alt_loc(j, name) else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			let Ok(st) = self.stat_loc(&alt.tree, &alt.rel, false) else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			if ftype_of(st.mode()) != ftype {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let mut sx = Sx::of(st, &alt.tree, &alt.rel);
 			if best.is_none() {
 				best = Some((j, 1));
 			}
 			if !self.quick_check_ok(ftype, &alt, file, &sx) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if best.is_some_and(|(_, level)| level < 2) {
 				best = Some((j, 2));
@@ -66,9 +66,10 @@ impl Gen<'_> {
 			if self.unchanged_attrs(file, &mut sx) {
 				best = Some((j, 3));
 				matched = Some((alt, sx));
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		let (j, level) = best?;
 		if let Some((alt, sx)) = matched {
 			return Some((j, level, alt, sx));
@@ -332,18 +333,18 @@ impl Gen<'_> {
 	/// directory inside each alt dir (with -yy).
 	pub(super) fn load_fuzzy_dirlists(&mut self, file: &FileEntry) {
 		let dn: Vec<u8> = if file.dirname.is_empty() { b".".to_vec() } else { file.dirname.to_vec() };
-		for i in 0..self.fuzzy_dirlist.len() {
+		(0..self.fuzzy_dirlist.len()).for_each(|i| {
 			let tree = if i == 0 {
 				self.trees.dest.clone()
 			} else {
 				match self.trees.alt_dirs.get(i - 1) {
 					Some(t) => t.clone(),
-					None => continue,
+					None => return,
 				}
 			};
 			let list = rel_path(&dn).ok().and_then(|rel| self.read_dirlist(&tree, &rel));
 			self.fuzzy_dirlist[i] = list.filter(|l| !l.is_empty());
-		}
+		});
 	}
 
 	/// find_fuzzy: an exact size+mtime match first, else the closest name.
@@ -354,28 +355,31 @@ impl Gen<'_> {
 		let window = i64::from(self.opts.modify_window);
 		let usable = |c: &FuzzyCand| crate::rsync::consts::mode_is_reg(c.mode) && c.size != 0 && !c.sent;
 
-		for (i, list) in self.fuzzy_dirlist.iter().enumerate() {
+		if let std::ops::ControlFlow::Break(value) = self.fuzzy_dirlist.iter().enumerate().try_for_each(|(i, list)| {
 			let Some(list) = list else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
-			for cand in list.iter().filter(|c| usable(c)) {
-				if cand.size == file.size && meta::same_time(cand.mtime, 0, file.mtime, 0, window) {
-					if self.debug(DebugFlag::Fuzzy) >= 2 {
-						let text = [&b"fuzzy size/modtime match for "[..], &self.fuzzy_name(i, file, &cand.name), b"\n"].concat();
-						self.say(LogCode::Info, &text);
-					}
-					return Some((i, cand.clone()));
+			if let Some(cand) = list.iter().filter(|c| usable(c)).find(|cand| {
+				cand.size == file.size && meta::same_time(cand.mtime, 0, file.mtime, 0, window)
+			}) {
+				if self.debug(DebugFlag::Fuzzy) >= 2 {
+					let text = [&b"fuzzy size/modtime match for "[..], &self.fuzzy_name(i, file, &cand.name), b"\n"].concat();
+					self.say(LogCode::Info, &text);
 				}
+				return std::ops::ControlFlow::Break(Some((i, cand.clone())));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 
 		let mut lowest_dist: u32 = 25 << 16;
 		let mut lowest: Option<(usize, FuzzyCand)> = None;
-		for (i, list) in self.fuzzy_dirlist.iter().enumerate() {
+		self.fuzzy_dirlist.iter().enumerate().for_each(|(i, list)| {
 			let Some(list) = list else {
-				continue;
+				return;
 			};
-			for cand in list.iter().filter(|c| usable(c)) {
+			list.iter().filter(|c| usable(c)).for_each(|cand| {
 				let name = &cand.name;
 				let (suf_at, suf_len) = find_filename_suffix(name);
 				let suf = &name[suf_at..suf_at + suf_len];
@@ -396,8 +400,8 @@ impl Gen<'_> {
 					lowest_dist = dist;
 					lowest = Some((i, cand.clone()));
 				}
-			}
-		}
+			});
+		});
 		lowest
 	}
 
@@ -450,7 +454,7 @@ impl Gen<'_> {
 		let mut remaining = len;
 		let mut offset: i64 = 0;
 		let mut buf = vec![0u8; sum.blength.max(0) as usize];
-		for i in 0..sum.count {
+		(0..sum.count).try_for_each(|i| -> Result<(), RsyncError> {
 			if i % 64 == 0 {
 				self.check_cancel()?;
 			}
@@ -462,7 +466,7 @@ impl Gen<'_> {
 			if let Some(copy) = copy.as_deref_mut() {
 				let _ = copy.write_all(block);
 				if self.t.append_mode > 0 {
-					continue;
+					return Ok(());
 				}
 			}
 			let sum1 = checksum1(block);
@@ -480,7 +484,8 @@ impl Gen<'_> {
 			let s2 = (sum.s2length as usize).min(sum2.len());
 			self.out.write_int(sum1 as i32).map_err(RsyncError::from_stream)?;
 			self.out.write_all(&sum2[..s2]).map_err(RsyncError::from_stream)?;
-		}
+			Ok(())
+		})?;
 		Ok(true)
 	}
 
@@ -595,28 +600,36 @@ impl Gen<'_> {
 /// Reads a whole block, padding with zeros if the file shrank (map_ptr semantics).
 fn read_block(fd: &mut dyn Read, block: &mut [u8]) {
 	let mut done = 0;
-	while done < block.len() {
+	omp_continuum::unfold(|| {
+		if !(done < block.len()) {
+			return Some(());
+		}
 		match fd.read(&mut block[done..]) {
-			Ok(0) => break,
+			Ok(0) => return Some(()),
 			Ok(n) => done += n,
 			Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
-			Err(_) => break,
+			Err(_) => return Some(()),
 		}
-	}
+		None
+	});
 	block[done..].fill(0);
 }
 
 fn copy_stream(input: &mut dyn Read, out: &mut dyn Write) -> io::Result<()> {
 	let mut buf = vec![0u8; 256 * 1024];
-	loop {
+	match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		let n = match input.read(&mut buf) {
-			Ok(0) => break,
+			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			Ok(n) => n,
-			Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-			Err(err) => return Err(err),
+			Err(err) if err.kind() == io::ErrorKind::Interrupted => return Ok(std::ops::ControlFlow::Continue(())),
+			Err(err) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(err)))),
 		};
 		out.write_all(&buf[..n])?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	out.flush()
 }
 
@@ -635,13 +648,13 @@ fn read_dirlist_with(
 ) -> Option<Vec<FuzzyCand>> {
 	let names = tree.read_dir(dir).ok()?;
 	let mut out = Vec::with_capacity(names.len());
-	for name in names {
+	IntoIterator::into_iter(names).for_each(|name| {
 		let Some(bytes) = crate::host::os_bytes(&name) else {
-			continue;
+			return;
 		};
 		let rel = dir.join(&name);
 		let Ok(st) = stat(&rel) else {
-			continue;
+			return;
 		};
 		out.push(FuzzyCand {
 			name: bytes.to_vec(),
@@ -650,7 +663,7 @@ fn read_dirlist_with(
 			mtime: st.mtime().unwrap_or(0),
 			sent: false,
 		});
-	}
+	});
 	out.sort_by(|a, b| a.name.cmp(&b.name));
 	Some(out)
 }
@@ -660,9 +673,13 @@ fn read_dirlist_with(
 /// when an earlier one exists.
 pub(super) fn find_filename_suffix(name: &[u8]) -> (usize, usize) {
 	let mut start = 0;
-	while start < name.len() && name[start] == b'.' {
+	omp_continuum::unfold(|| {
+		if !(start < name.len() && name[start] == b'.') {
+			return Some(());
+		}
 		start += 1;
-	}
+		None
+	});
 	let fn_ = &name[start..];
 	let mut fn_len = fn_.len();
 	let had_tilde = fn_len > 1 && fn_[fn_len - 1] == b'~';
@@ -670,9 +687,12 @@ pub(super) fn find_filename_suffix(name: &[u8]) -> (usize, usize) {
 		fn_len -= 1;
 	}
 	let mut suf: (usize, usize) = (name.len(), 0);
-	while fn_len > 1 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(fn_len > 1) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let Some(dot) = fn_[1..fn_len].iter().rposition(|&b| b == b'.').map(|p| p + 1) else {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		};
 		let s_len = fn_len - dot;
 		fn_len = dot;
@@ -680,22 +700,25 @@ pub(super) fn find_filename_suffix(name: &[u8]) -> (usize, usize) {
 		// Upstream compares with strcmp, i.e. against the whole rest of the name.
 		let rest = &fn_[dot + 1..];
 		if s_len == 4 && (rest == b"bak" || rest == b"old") {
-			continue;
+			return None;
 		}
 		if s_len == 5 && rest == b"orig" {
-			continue;
+			return None;
 		}
 		if s_len > 2 && had_tilde && rest.first() == Some(&b'~') && rest.get(1).is_some_and(u8::is_ascii_digit) {
-			continue;
+			return None;
 		}
 		suf = (start + dot, s_len);
 		if s_len == 1 {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		if !ext.iter().all(u8::is_ascii_digit) {
-			return suf;
+			return Some(std::ops::ControlFlow::Break(suf));
 		}
 		// An all-digit suffix may not be that significant: keep looking.
+		None
+	}) {
+		return value;
 	}
 	suf
 }
@@ -712,10 +735,10 @@ pub(super) fn fuzzy_distance(s1: &[u8], s2: &[u8], upper: u32) -> u32 {
 		return (s.len() as u32).wrapping_mul(UNIT).wrapping_add(cost);
 	}
 	let mut a: Vec<u32> = (1..=len2).map(|i| i * UNIT).collect();
-	for (i1, &c1) in s1.iter().enumerate() {
+	s1.iter().enumerate().for_each(|(i1, &c1)| {
 		let mut diag = i1 as u32 * UNIT;
 		let mut above = (i1 as u32 + 1) * UNIT;
-		for (i2, &c2) in s2.iter().enumerate() {
+		s2.iter().enumerate().for_each(|(i2, &c2)| {
 			let left = a[i2];
 			let diff = i32::from(c1) - i32::from(c2);
 			let cost: u32 = if diff == 0 {
@@ -731,7 +754,7 @@ pub(super) fn fuzzy_distance(s1: &[u8], s2: &[u8], upper: u32) -> u32 {
 			above = if left < above { left_inc.min(diag_inc) } else { above_inc.min(diag_inc) };
 			a[i2] = above;
 			diag = left;
-		}
-	}
+		});
+	});
 	a[s2.len() - 1]
 }

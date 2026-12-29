@@ -70,11 +70,11 @@ fn workspace_open(request: &Request, host: &mut Host) -> i32 {
 		Err(message) => return super::fail(host, message, 1),
 	};
 	let mut urls = Vec::with_capacity(request.targets.len());
-	for target in &request.targets {
-		let Some(url) = url(target) else {
-			return super::fail(host, format!("Unable to interpret '{target}' as a URL"), 1);
-		};
-		urls.push(url);
+	if let Err(target) = request.targets.iter().try_for_each(|target| {
+		urls.push(url(target).ok_or(target)?);
+		Ok::<_, &Target>(())
+	}) {
+		return super::fail(host, format!("Unable to interpret '{target}' as a URL"), 1);
 	}
 	let configuration = configuration(request, host);
 	let mut pids = Vec::new();
@@ -117,7 +117,7 @@ fn workspace_open(request: &Request, host: &mut Host) -> i32 {
 			}
 		},
 		None => {
-			for (target, url) in request.targets.iter().zip(&urls) {
+			if let std::ops::ControlFlow::Break(value) = request.targets.iter().zip(&urls).try_for_each(|(target, url)| {
 				let launched = launch(host, |completion| {
 					workspace.openURL_configuration_completionHandler(
 						url,
@@ -126,8 +126,11 @@ fn workspace_open(request: &Request, host: &mut Host) -> i32 {
 					);
 				});
 				if !settle(host, target, launched) {
-					return CANCELLED_STATUS;
+					return std::ops::ControlFlow::Break(CANCELLED_STATUS);
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 		},
 	}
@@ -257,16 +260,17 @@ fn launch(host: &Host, start: impl FnOnce(&Completion)) -> Result<libc::pid_t, F
 			let _ = sender.try_send(outcome);
 		});
 	start(&completion);
-	loop {
+	return omp_continuum::unfold(|| {
 		match receiver.recv_timeout(POLL) {
-			Ok(outcome) => return outcome.map_err(Failure::Refused),
-			Err(mpsc::RecvTimeoutError::Timeout) if host.is_cancelled() => return Err(Failure::Cancelled),
+			Ok(outcome) => return Some(outcome.map_err(Failure::Refused)),
+			Err(mpsc::RecvTimeoutError::Timeout) if host.is_cancelled() => return Some(Err(Failure::Cancelled)),
 			Err(mpsc::RecvTimeoutError::Timeout) => {},
 			Err(mpsc::RecvTimeoutError::Disconnected) => {
-				return Err(Failure::Refused("Launch Services dropped the request".to_owned()));
+				return Some(Err(Failure::Refused("Launch Services dropped the request".to_owned())));
 			},
 		}
-	}
+		None
+	});
 }
 
 /// `-W`: blocks until every process in `pids` has exited. `Ok(false)` once the
@@ -285,7 +289,7 @@ fn wait_for_exit(host: &Host, pids: &mut Vec<libc::pid_t>) -> io::Result<bool> {
 		OwnedFd::from_raw_fd(queue)
 	};
 	let mut running = 0usize;
-	for &pid in pids.iter() {
+	pids.iter().for_each(|&pid| {
 		let watch = libc::kevent {
 			ident:  pid as usize,
 			filter: libc::EVFILT_PROC,
@@ -301,11 +305,14 @@ fn wait_for_exit(host: &Host, pids: &mut Vec<libc::pid_t>) -> io::Result<bool> {
 		if added == 0 {
 			running += 1;
 		}
-	}
+	});
 	let slice = libc::timespec { tv_sec: 0, tv_nsec: POLL.subsec_nanos().into() };
-	while running > 0 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(running > 0) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if host.is_cancelled() {
-			return Ok(false);
+			return Some(std::ops::ControlFlow::Break(Ok(false)));
 		}
 		let mut exited = libc::kevent {
 			ident:  0,
@@ -325,10 +332,13 @@ fn wait_for_exit(host: &Host, pids: &mut Vec<libc::pid_t>) -> io::Result<bool> {
 			_ => {
 				let err = io::Error::last_os_error();
 				if err.kind() != io::ErrorKind::Interrupted {
-					return Err(err);
+					return Some(std::ops::ControlFlow::Break(Err(err)));
 				}
 			},
 		}
+		None
+	}) {
+		return value;
 	}
 	Ok(true)
 }
@@ -444,29 +454,29 @@ fn system_open(request: &Request, host: &mut Host) -> i32 {
 			command.arg("-t");
 		},
 	}
-	for (flag, set) in [
+	IntoIterator::into_iter([
 		("-F", request.fresh),
 		("-W", request.wait),
 		("-R", request.reveal),
 		("-n", request.new_instance),
 		("-g", request.background),
 		("-j", request.hide),
-	] {
+	]).for_each(|(flag, set)| {
 		if set {
 			command.arg(flag);
 		}
-	}
+	});
 	if let Some(arch) = &request.arch {
 		command.arg("--arch").arg(arch);
 	}
-	for (flag, path) in ["--stdin", "--stdout", "--stderr"].into_iter().zip(&request.stdio) {
+	["--stdin", "--stdout", "--stderr"].into_iter().zip(&request.stdio).for_each(|(flag, path)| {
 		if let Some(path) = path {
 			command.arg(flag).arg(path);
 		}
-	}
-	for (name, value) in &request.env {
+	});
+	IntoIterator::into_iter(&request.env).for_each(|(name, value)| {
 		command.arg("--env").arg(format!("{name}={value}"));
-	}
+	});
 	if let Some(header) = &request.header {
 		command.arg(if header.all { "-H" } else { "-h" });
 		if let Some(sdk) = &header.sdk {
@@ -474,12 +484,12 @@ fn system_open(request: &Request, host: &mut Host) -> i32 {
 		}
 		command.args(&header.names);
 	}
-	for target in &request.targets {
+	IntoIterator::into_iter(&request.targets).for_each(|target| {
 		match target {
 			Target::File(path) => command.arg(path),
 			Target::Url(url) => command.arg("-u").arg(url),
 		};
-	}
+	});
 	if !request.args.is_empty() {
 		command.arg("--args").args(&request.args);
 	}
@@ -499,20 +509,21 @@ fn system_open(request: &Request, host: &mut Host) -> i32 {
 			let _ = io::copy(&mut from, &mut to);
 		})
 	});
-	let status = loop {
-		match child.try_wait() {
-			Ok(Some(status)) => break status.code().unwrap_or(1),
-			Ok(None) if host.is_cancelled() => {
-				let _ = child.kill();
-				let _ = child.wait();
-				break CANCELLED_STATUS;
-			},
-			Ok(None) => std::thread::sleep(POLL),
-			Err(err) => break super::fail(host, format!("{SYSTEM_OPEN}: {err}"), 1),
-		}
-	};
-	for forwarder in [stdout, stderr].into_iter().flatten() {
+	let status = omp_continuum::unfold(|| match child.try_wait() {
+		Ok(Some(status)) => Some(status.code().unwrap_or(1)),
+		Ok(None) if host.is_cancelled() => {
+			let _ = child.kill();
+			let _ = child.wait();
+			Some(CANCELLED_STATUS)
+		},
+		Ok(None) => {
+			std::thread::sleep(POLL);
+			None
+		},
+		Err(err) => Some(super::fail(host, format!("{SYSTEM_OPEN}: {err}"), 1)),
+	});
+	IntoIterator::into_iter([stdout, stderr].into_iter().flatten()).for_each(|forwarder| {
 		let _ = forwarder.join();
-	}
+	});
 	status
 }

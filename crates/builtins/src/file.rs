@@ -337,13 +337,19 @@ impl ReadAt for FileSource<'_> {
 		let mut file = self.0;
 		file.seek(SeekFrom::Start(offset))?;
 		let mut filled = 0;
-		while filled < buf.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(filled < buf.len()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			match file.read(&mut buf[filled..]) {
-				Ok(0) => break,
+				Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 				Ok(read) => filled += read,
 				Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
-				Err(err) => return Err(err),
+				Err(err) => return Some(std::ops::ControlFlow::Break(Err(err))),
 			}
+			None
+		}) {
+			return value;
 		}
 		Ok(filled)
 	}
@@ -402,9 +408,13 @@ struct Scan<'s> {
 /// The bytes of `text` up to its trailing NULs, keeping at least one byte.
 fn trim_nuls(text: &[u8]) -> &[u8] {
 	let mut len = text.len();
-	while len > 1 && text[len - 1] == 0 {
+	omp_continuum::unfold(|| {
+		if !(len > 1 && text[len - 1] == 0) {
+			return Some(());
+		}
 		len -= 1;
-	}
+		None
+	});
 	&text[..len]
 }
 
@@ -481,7 +491,7 @@ impl Scan<'_> {
 		let mode = meta.mode();
 		let mut did = false;
 		if !mime && !silent {
-			for (bit, label) in [(0o4000, "setuid"), (0o2000, "setgid"), (0o1000, "sticky")] {
+			IntoIterator::into_iter([(0o4000, "setuid"), (0o2000, "setgid"), (0o1000, "sticky")]).for_each(|(bit, label)| {
 				if mode & bit != 0 {
 					if did {
 						self.print(", ");
@@ -489,7 +499,7 @@ impl Scan<'_> {
 					did = true;
 					self.print(label);
 				}
-			}
+			});
 		}
 		// Whether the contents still need examining.
 		let mut examine = false;
@@ -946,7 +956,7 @@ impl Scan<'_> {
 			} else {
 				let kinds = [(lines.crlf, " CRLF"), (lines.cr, " CR"), (lines.lf, " LF"), (lines.nel, " NEL")];
 				let mut first = true;
-				for (count, label) in kinds {
+				IntoIterator::into_iter(kinds).for_each(|(count, label)| {
 					if count != 0 {
 						if !first {
 							self.print(",");
@@ -954,7 +964,7 @@ impl Scan<'_> {
 						first = false;
 						self.print(label);
 					}
-				}
+				});
 			}
 			self.print(" line terminators");
 		}
@@ -996,12 +1006,12 @@ impl Scan<'_> {
 			let read = source.as_deref_mut()?.read_at(offset, &mut bytes).ok()?;
 			(read == len).then_some(bytes)
 		};
-		for index in 0..u64::from(word(data, 4)) {
-			let Some(arch) = fetch(FAT_HEADER as u64 + index * FAT_ARCH as u64, FAT_ARCH) else { return };
+		if let std::ops::ControlFlow::Break(value) = (0..u64::from(word(data, 4))).try_for_each(|index| {
+			let Some(arch) = fetch(FAT_HEADER as u64 + index * FAT_ARCH as u64, FAT_ARCH) else { return std::ops::ControlFlow::Break(()) };
 			if (word(&arch, 12) as usize) < MACH_HEADER {
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
-			let Some(header) = fetch(u64::from(word(&arch, 8)), MACH_HEADER) else { return };
+			let Some(header) = fetch(u64::from(word(&arch, 8)), MACH_HEADER) else { return std::ops::ControlFlow::Break(()) };
 			let (cpu, subtype) = (word(&arch, 0), word(&arch, 4) & 0x00ff_ffff);
 			self.print("\n");
 			self.print(name.unwrap_or(b"(null)"));
@@ -1013,6 +1023,9 @@ impl Scan<'_> {
 				)),
 			}
 			self.buffer(name, &header, None, &NoTail, None, 0);
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 	}
 }
@@ -1073,26 +1086,26 @@ fn printable(text: &[u8], raw: bool) -> Cow<'_, [u8]> {
 				return Cow::Borrowed(text);
 			}
 			let mut utf8 = [0; 4];
-			for c in decoded.chars() {
+			decoded.chars().for_each(|c| {
 				let bytes = c.encode_utf8(&mut utf8).as_bytes();
 				if keep(c) {
 					out.extend_from_slice(bytes);
 				} else {
-					for &byte in bytes {
+					IntoIterator::into_iter(bytes).for_each(|&byte| {
 						push_octal(&mut out, byte);
-					}
+					});
 				}
-			}
+			});
 		},
 		// Not valid in the locale's encoding: byte by byte.
 		Err(_) => {
-			for &byte in text {
+			IntoIterator::into_iter(text).for_each(|&byte| {
 				if byte.is_ascii() && keep(byte as char) {
 					out.push(byte);
 				} else {
 					push_octal(&mut out, byte);
 				}
-			}
+			});
 		},
 	}
 	Cow::Owned(out)
@@ -1168,29 +1181,36 @@ impl Scan<'_> {
 /// directory in name order.
 fn read_magic_files(host: &Host, list: &OsStr) -> io::Result<Vec<Vec<u8>>> {
 	let mut sources = Vec::new();
-	for entry in os_bytes_lossy(list).split(|&c| c == b':') {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(os_bytes_lossy(list).split(|&c| c == b':'), |entry| -> io::Result<std::ops::ControlFlow<_>> {
 		let path = host.resolve(&*String::from_utf8_lossy(entry));
 		let mut files = Vec::new();
 		if host.fs().is_dir(&path) {
-			for child in host.fs().read_dir(&path)? {
+			IntoIterator::into_iter(host.fs().read_dir(&path)?).try_for_each(|child| -> io::Result<()> {
 				let child = child?;
 				let name = child.file_name();
 				if !os_bytes_lossy(&name).starts_with(b".") && host.fs().is_file(path.join(&name)) {
 					files.push(path.join(name));
 				}
-			}
+				Ok(())
+			})?;
 			files.sort();
 		} else {
 			files.push(path);
 		}
-		for file in files {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(files), |file| -> io::Result<std::ops::ControlFlow<_>> {
 			let source = host.fs().read(&file)?;
 			// A compiled database starts with the magic number.
 			if source.starts_with(&0xF11E_041Cu32.to_le_bytes()) || source.starts_with(&0xF11E_041Cu32.to_be_bytes()) {
-				return Err(io::Error::other(format!("{}: compiled magic is not supported", file.display())));
+				return Ok(std::ops::ControlFlow::Break(Err(io::Error::other(format!("{}: compiled magic is not supported", file.display())))));
 			}
 			sources.push(source);
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return Ok(std::ops::ControlFlow::Break(value));
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(sources)
 }
@@ -1222,11 +1242,14 @@ impl Utility for FileCli {
 			}
 			1
 		};
-		for (option, what) in [(OPT_COMPILE, "-C"), (OPT_CHECKING, "-c"), (OPT_LIST, "-l")] {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([(OPT_COMPILE, "-C"), (OPT_CHECKING, "-c"), (OPT_LIST, "-l")]).try_for_each(|(option, what)| {
 			if flag(option) {
 				host.error(format!("{what} is not supported: magic files are read as source"), 1);
-				return 1;
+				return std::ops::ControlFlow::Break(1);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 
 		let mime = flag(OPT_MIME);
@@ -1267,20 +1290,23 @@ impl Utility for FileCli {
 			darwin,
 		};
 		let mut unknown_test = false;
-		for test in matches.get_many::<String>(OPT_EXCLUDE).into_iter().flatten() {
+		IntoIterator::into_iter(matches.get_many::<String>(OPT_EXCLUDE).into_iter().flatten()).for_each(|test| {
 			unknown_test |= !opts.exclude(test);
-		}
-		for test in matches.get_many::<String>(OPT_EXCLUDE_QUIET).into_iter().flatten() {
+		});
+		IntoIterator::into_iter(matches.get_many::<String>(OPT_EXCLUDE_QUIET).into_iter().flatten()).for_each(|test| {
 			opts.exclude(test);
-		}
+		});
 		if unknown_test {
 			return usage(host);
 		}
-		for param in matches.get_many::<String>(OPT_PARAMETER).into_iter().flatten() {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(matches.get_many::<String>(OPT_PARAMETER).into_iter().flatten()).try_for_each(|param| {
 			if !opts.set_param(param) {
 				host.error(format!("Unknown param {param}"), 1);
-				return 1;
+				return std::ops::ControlFlow::Break(1);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 
 		let name_files: Vec<&OsString> = matches.get_many::<OsString>(OPT_FILES_FROM).into_iter().flatten().collect();
@@ -1322,7 +1348,7 @@ impl Utility for FileCli {
 		let mut out = host.stdout_writer();
 		let mut failed = false;
 
-		for list in name_files {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(name_files).try_for_each(|list| {
 			let names = if list == "-" {
 				let mut names = Vec::new();
 				host.stdin.read_to_end(&mut names).map(|_| names)
@@ -1335,22 +1361,28 @@ impl Utility for FileCli {
 					let _ = out.flush();
 					host.error(format!("Cannot open `{}' ({})", list.to_string_lossy(), strip_errno(&err)), 1);
 					failed = true;
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				},
 			};
 			if names.is_empty() {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let names: Vec<&[u8]> = names.strip_suffix(b"\n").unwrap_or(&names).split(|&c| c == b'\n').collect();
 			// Names read from standard input are not padded to a column.
 			let wid = if list == "-" { 1 } else { names.iter().map(|name| width(name)).max().unwrap_or(0) };
-			for name in names {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(names).try_for_each(|name| {
 				if host.is_cancelled() {
-					return 130;
+					return std::ops::ControlFlow::Break(130);
 				}
 				let name = String::from_utf8_lossy(name);
 				failed |= scan.process(host, &mut out, &layout, OsStr::new(&*name), wid);
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return std::ops::ControlFlow::Break(value);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 
 		// `-bb` is brief only for a single operand.
@@ -1358,11 +1390,14 @@ impl Utility for FileCli {
 			layout.brief = files.len() <= 1;
 		}
 		let wid = files.iter().map(|name| width(&os_bytes_lossy(name))).max().unwrap_or(0);
-		for name in files {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(files).try_for_each(|name| {
 			if host.is_cancelled() {
-				return 130;
+				return std::ops::ControlFlow::Break(130);
 			}
 			failed |= scan.process(host, &mut out, &layout, name, wid);
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		let _ = out.flush();
 		i32::from(failed)

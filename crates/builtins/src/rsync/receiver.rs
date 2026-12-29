@@ -496,13 +496,19 @@ impl<'a, 'b> Receiver<'a, 'b> {
 	/// The segment whose first index is `start` (segment starts strictly increase).
 	fn segment_starting_at(&self, start: i32) -> Option<usize> {
 		let (mut lo, mut hi) = (0, self.flists.len());
-		while lo < hi {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if !(lo < hi) {
+				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
 			let mid = usize::midpoint(lo, hi);
 			match self.flists.segment_start(mid)?.cmp(&start) {
-				std::cmp::Ordering::Equal => return Some(mid),
+				std::cmp::Ordering::Equal => return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(mid)))),
 				std::cmp::Ordering::Less => lo = mid + 1,
 				std::cmp::Ordering::Greater => hi = mid,
 			}
+			Some(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		None
 	}
@@ -610,16 +616,17 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		if let Some(progress) = &self.ctx.progress {
 			lock(progress).set_flist_eof(self.flists.is_eof());
 		}
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			self.pending = None;
 			let Some(item) = self.read_ndx_and_attrs(fr, input)? else {
 				if self.ndx_done()? {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			};
 			self.recv_one(input, item)?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		self.debug(Debug::Recv, 1, b"recv_files finished\n");
 		Ok(())
 	}
@@ -665,26 +672,26 @@ impl<'a, 'b> Receiver<'a, 'b> {
 
 	/// read_ndx_and_attrs: the next file request, or None for NDX_DONE.
 	fn read_ndx_and_attrs(&mut self, fr: &mut FlistReceiver, input: &mut MuxReader) -> Result<Option<Item>, RsyncError> {
-		loop {
-			let wire = loop {
+		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			let wire = match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 				self.ctx.check_cancel()?;
 				let ndx = fr.ndx_codec().read(input).map_err(|e| self.ctx.stream_error(&e))?;
 				if ndx >= 0 {
-					break ndx;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(ndx)));
 				}
 				if ndx == NDX_DONE {
-					return Ok(None);
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(None))));
 				}
 				if ndx == NDX_DEL_STATS {
 					self.read_del_stats(input)?;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if !self.ctx.inc_recurse {
-					return Err(RsyncError::new(
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::new(
 						RERR_PROTOCOL,
 						format!("Invalid file index: {ndx} ({NDX_DONE} - {}) [{}]", self.last_ndx(), self.who()),
 					)
-					.at("rsync.c", 353));
+					.at("rsync.c", 353)))));
 				}
 				if ndx == NDX_FLIST_EOF {
 					self.flists.set_eof();
@@ -692,14 +699,18 @@ impl<'a, 'b> Receiver<'a, 'b> {
 					if let Some(progress) = &self.ctx.progress {
 						lock(progress).set_flist_eof(true);
 					}
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				// Upstream forwards the list's bytes to the generator as pipe data.
 				let before = self.flists.len();
 				fr.recv_extra(input, self.flists, NDX_FLIST_OFFSET - ndx)?;
-				for _ in before..self.flists.len() {
+				(before..self.flists.len()).for_each(|_| {
 					self.sib.data(Sibling::List);
-				}
+				});
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return Ok(std::ops::ControlFlow::Break(value)),
 			};
 			let ndx = self.flists.from_wire(wire);
 			let iflags = u32::from(input.read_shortint().map_err(|e| self.ctx.stream_error(&e))?);
@@ -708,10 +719,10 @@ impl<'a, 'b> Receiver<'a, 'b> {
 				&& iflags == ITEM_IS_NEW
 				&& self.flists.segment_len(0).is_some_and(|len| len as i64 == i64::from(ndx))
 			{
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let Some((_, gap)) = self.locate(ndx) else {
-				return Err(self.index_error(ndx, "read_ndx_and_attrs"));
+				return Ok(std::ops::ControlFlow::Break(Err(self.index_error(ndx, "read_ndx_and_attrs"))));
 			};
 			let ftype = if iflags & ITEM_BASIS_TYPE_FOLLOWS != 0 {
 				input.read_u8().map_err(|e| self.ctx.stream_error(&e))?
@@ -722,15 +733,15 @@ impl<'a, 'b> Receiver<'a, 'b> {
 			if iflags & ITEM_TRANSFER != 0 {
 				let regular = !gap && self.flists.entry(ndx).is_some_and(|e| mode_is_reg(e.mode));
 				if !regular {
-					return Err(RsyncError::new(
+					return Ok(std::ops::ControlFlow::Break(Err(RsyncError::new(
 						RERR_PROTOCOL,
 						format!("received request to transfer non-regular file: {ndx} [{}]", self.who()),
 					)
-					.at("rsync.c", 442));
+					.at("rsync.c", 442))));
 				}
 			}
-			return Ok(Some(Item { ndx, iflags, ftype, xname }));
-		}
+			return Ok(std::ops::ControlFlow::Break(Ok(Some(Item { ndx, iflags, ftype, xname }))));
+		})?;
 	}
 
 	fn read_xname(&self, input: &mut MuxReader, ftype: u8) -> Result<Vec<u8>, RsyncError> {
@@ -748,9 +759,10 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		let role = self.log.role();
 		let mut counts = [0i32; 5];
 		let names = ["deleted_files", "deleted_dirs", "deleted_symlinks", "deleted_devices", "deleted_specials"];
-		for (count, name) in counts.iter_mut().zip(names) {
+		counts.iter_mut().zip(names).try_for_each(|(count, name)| -> Result<(), RsyncError> {
 			*count = xattr::read_varint_bounded(input, 0, MAX_WIRE_DEL_STAT, name, role)?;
-		}
+			Ok(())
+		})?;
 		let mut stats = lock(&self.ctx.stats);
 		stats.deleted_dirs = counts[1];
 		stats.deleted_symlinks = counts[2];
@@ -1401,23 +1413,23 @@ impl<'a, 'b> Receiver<'a, 'b> {
 	/// Err((true, _)) when the copy failed, Err((false, _)) otherwise.
 	fn robust_rename(&self, from: &Loc, to: &Loc, partialptr: Option<&Loc>, mode: u32) -> Result<bool, (bool, io::Error)> {
 		let mut tries = 4;
-		loop {
+		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, (bool, io::Error)> {
 			let err = match to.tree.rename((&from.tree, &from.rel), &to.rel) {
-				Ok(()) => return Ok(false),
+				Ok(()) => return Ok(std::ops::ControlFlow::Break(Ok(false))),
 				Err(err) => err,
 			};
 			tries -= 1;
 			if is_txtbsy(&err) && tries > 0 {
 				if let Err(err) = self.robust_unlink(to) {
-					return Err((false, err));
+					return Ok(std::ops::ControlFlow::Break(Err((false, err))));
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if is_xdev(&err) {
 				let dest = match partialptr {
 					Some(p) => {
 						if !self.handle_partial_dir(p, true) {
-							return Err((true, err));
+							return Ok(std::ops::ControlFlow::Break(Err((true, err))));
 						}
 						self.partial_target(p).map_err(|e| (true, e))?
 					}
@@ -1425,10 +1437,10 @@ impl<'a, 'b> Receiver<'a, 'b> {
 				};
 				self.copy_file(from, &dest, mode).map_err(|e| (true, e))?;
 				let _ = from.tree.unlink(&from.rel);
-				return Ok(true);
+				return Ok(std::ops::ControlFlow::Break(Ok(true)));
 			}
-			return Err((false, err));
-		}
+			return Ok(std::ops::ControlFlow::Break(Err((false, err))));
+		})?;
 	}
 
 	/// robust_unlink: unlink, or move a busy executable aside as `.rsyncNNN`.
@@ -1444,14 +1456,11 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		let dir = loc.parent();
 		let start = COUNTER.load(Ordering::Relaxed);
 		let mut counter = start;
-		let mut candidate;
-		loop {
-			candidate = dir.join(format!(".rsync{counter:03}"));
+		let candidate = omp_continuum::unfold(|| {
+			let candidate = dir.join(format!(".rsync{counter:03}"));
 			counter = if counter + 1 >= 1000 { 1 } else { counter + 1 };
-			if loc.tree.lstat(&candidate).is_err() || counter == start {
-				break;
-			}
-		}
+			(loc.tree.lstat(&candidate).is_err() || counter == start).then_some(candidate)
+		});
 		COUNTER.store(counter, Ordering::Relaxed);
 		if self.log.levels().info(Info::Misc) >= 1 {
 			let shown = paths::path_bytes(&candidate).into_owned();
@@ -1477,26 +1486,30 @@ impl<'a, 'b> Receiver<'a, 'b> {
 			log.rsyserr(LogCode::ErrorXfer, err, &[&b"open "[..], &dst.full()].concat());
 		})?;
 		let mut buf = vec![0u8; 8 * 1024];
-		loop {
+		match omp_continuum::unfold(|| {
 			if self.ctx.cancel.load(Ordering::Relaxed) {
-				return Err(RsyncError::cancelled_io());
+				return Some(std::ops::ControlFlow::Break(Err(RsyncError::cancelled_io())));
 			}
 			let n = match (&input).read(&mut buf) {
 				Ok(n) => n,
-				Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+				Err(err) if err.kind() == io::ErrorKind::Interrupted => return None,
 				Err(err) => {
 					log.rsyserr(LogCode::ErrorXfer, &err, &[&b"read "[..], &src.full()].concat());
-					return Err(err);
+					return Some(std::ops::ControlFlow::Break(Err(err)));
 				}
 			};
 			if n == 0 {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if let Err(err) = io::Write::write_all(&mut &output, &buf[..n]) {
 				log.rsyserr(LogCode::ErrorXfer, &err, &[&b"write "[..], &dst.full()].concat());
-				return Err(err);
+				return Some(std::ops::ControlFlow::Break(Err(err)));
 			}
-		}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		if self.ctx.opts.do_fsync
 			&& let Err(err) = output.sync_all()
 		{
@@ -1518,10 +1531,10 @@ impl<'a, 'b> Receiver<'a, 'b> {
 	/// handle_delayed_updates: moves `--delay-updates` files into place.
 	fn handle_delayed_updates(&mut self) -> Result<(), RsyncError> {
 		let delayed = std::mem::take(&mut self.delayed);
-		for d in delayed {
-			let Some(partial) = self.partial_loc(&d.fname) else { continue };
+		IntoIterator::into_iter(delayed).for_each(|d| {
+			let Some(partial) = self.partial_loc(&d.fname) else { return };
 			if self.make_backups() && backup::make_backup(self.ctx, self.trees, &d.fname, false).is_err() {
-				continue;
+				return;
 			}
 			self.debug(Debug::Recv, 1, &[&b"renaming "[..], &partial.name, b" to ", &d.fname, b"\n"].concat());
 			let target = self.dest(&d.fname);
@@ -1541,7 +1554,7 @@ impl<'a, 'b> Receiver<'a, 'b> {
 					self.handle_partial_dir(&partial, false);
 				}
 			}
-		}
+		});
 		Ok(())
 	}
 
@@ -1600,30 +1613,34 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		}
 		// Upstream io_flush(FULL_FLUSH) before reading the generator's batch stream.
 		self.sib.flush_all();
-		loop {
-			let Some(batch) = self.batch.as_ref() else { return Ok(false) };
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+			let Some(batch) = self.batch.as_ref() else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false)))) };
 			let next = batch.next_ndx;
 			if next >= desired {
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 			if self.ctx.inc_recurse && flist_num <= batch.done_cnt {
-				return Ok(false);
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false))));
 			}
 			if next >= 0 {
 				self.no_batched_update(next, false)?;
 			}
 			let value = self.batch_read_int()?;
-			let Some(batch) = self.batch.as_mut() else { return Ok(false) };
+			let Some(batch) = self.batch.as_mut() else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false)))) };
 			batch.next_ndx = value;
 			if value < 0 {
 				if self.ctx.inc_recurse {
 					batch.done_cnt += 1;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				batch.got_eof = true;
-				return Ok(false);
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false))));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		let Some(batch) = self.batch.as_mut() else { return Ok(false) };
 		if batch.next_ndx == desired {
 			batch.next_ndx = -1;
@@ -1634,24 +1651,28 @@ impl<'a, 'b> Receiver<'a, 'b> {
 
 	/// we_want_redo: is `desired` the next batched resend?
 	fn we_want_redo(&mut self, desired: i32) -> Result<bool, RsyncError> {
-		loop {
-			let Some(batch) = self.batch.as_ref() else { return Ok(false) };
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+			let Some(batch) = self.batch.as_ref() else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false)))) };
 			let redo = batch.redo_ndx;
 			if redo >= desired {
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 			if redo >= 0 {
 				self.no_batched_update(redo, true)?;
 			}
-			let Some(batch) = self.batch.as_mut() else { return Ok(false) };
+			let Some(batch) = self.batch.as_mut() else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false)))) };
 			match batch.redo_list.pop_front() {
 				Some(next) => batch.redo_ndx = next,
 				None => {
 					batch.redo_ndx = -1;
-					return Ok(false);
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false))));
 				}
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		let Some(batch) = self.batch.as_mut() else { return Ok(false) };
 		if batch.redo_ndx == desired {
 			batch.redo_ndx = -1;

@@ -299,17 +299,18 @@ impl SharedWrite {
 	}
 
 	fn retry<T>(&self, mut op: impl FnMut(&mut Box<dyn Write + Send>) -> io::Result<T>) -> io::Result<T> {
-		loop {
+		return omp_continuum::unfold(|| {
 			match op(&mut lock(&self.0)) {
 				Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
 					if self.1.load(Ordering::Relaxed) {
-						return Err(RsyncError::cancelled_io());
+						return Some(Err(RsyncError::cancelled_io()));
 					}
 					thread::sleep(Duration::from_millis(1));
 				}
-				other => return other,
+				other => return Some(other),
 			}
-		}
+			None
+		});
 	}
 }
 
@@ -453,12 +454,15 @@ impl Watch {
 			.name("rsync-watch".into())
 			.spawn(move || {
 				let mut stop_at = stop_at;
-				while !flag.load(Ordering::Relaxed) {
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+					if !(!flag.load(Ordering::Relaxed)) {
+						return Some(std::ops::ControlFlow::Continue(()));
+					}
 					if host.load(Ordering::Relaxed) {
-						for raised in &flags {
+						IntoIterator::into_iter(&flags).for_each(|raised| {
 							raised.store(true, Ordering::Relaxed);
-						}
-						return;
+						});
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					// Output that can no longer be written ends the run (RERR_MESSAGEIO).
 					if let Some(shared) = lock(&shared).clone()
@@ -476,6 +480,9 @@ impl Watch {
 						}
 					}
 					thread::sleep(Duration::from_millis(20));
+					None
+				}) {
+					return value;
 				}
 			})
 			.ok();
@@ -495,11 +502,11 @@ impl Drop for Watch {
 /// Prints an error's diagnostic (one rprintf per line, like upstream's separate calls).
 fn report(logger: &Logger, err: &RsyncError) {
 	if let Some(message) = &err.message {
-		for line in message.split('\n') {
+		message.split('\n').for_each(|line| {
 			let mut text = line.as_bytes().to_vec();
 			text.push(b'\n');
 			logger.rprintf(LogCode::Error, &text);
-		}
+		});
 	}
 }
 
@@ -824,14 +831,17 @@ fn check_for_d_option_error(logger: &Logger, msg: &[u8]) {
 		return;
 	}
 	let mut saw_d = false;
-	for &c in &rest[..colon] {
+	if let std::ops::ControlFlow::Break(Some(value)) = IntoIterator::into_iter(&rest[..colon]).try_for_each(|&c| {
 		if c == b'd' {
 			saw_d = true;
 		} else if c == b'e' {
-			break;
+			return std::ops::ControlFlow::Break(None);
 		} else if !OLD_OPTS.contains(&c) {
-			return;
+			return std::ops::ControlFlow::Break(Some(()));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if saw_d {
 		logger.rprintf(LogCode::Warning, b"*** Try using \"--old-d\" if remote rsync is <= 2.6.3 ***\n");
@@ -846,14 +856,17 @@ fn check_for_d_option_error(logger: &Logger, msg: &[u8]) {
 fn delete_excluded_position(argv: &[OsString], total: usize) -> usize {
 	let mut count = 0usize;
 	let mut i = 1;
-	while i < argv.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(i < argv.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let arg = os_bytes_lossy(&argv[i]);
 		let arg: &[u8] = &arg;
 		if arg == b"--" {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		if arg == b"--delete-excluded" {
-			return count.min(total);
+			return Some(std::ops::ControlFlow::Break(count.min(total)));
 		}
 		if let Some(long) = arg.strip_prefix(b"--") {
 			let (name, has_value) = match long.iter().position(|&b| b == b'=') {
@@ -869,7 +882,7 @@ fn delete_excluded_position(argv: &[OsString], total: usize) -> usize {
 				i += 1;
 			}
 		} else if arg.len() > 1 && arg[0] == b'-' {
-			for (k, &c) in arg.iter().enumerate().skip(1) {
+			let _ = arg.iter().enumerate().skip(1).try_for_each(|(k, &c)| {
 				match c {
 					b'F' => count += 1,
 					b'f' => {
@@ -877,19 +890,23 @@ fn delete_excluded_position(argv: &[OsString], total: usize) -> usize {
 						if k + 1 == arg.len() {
 							i += 1;
 						}
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 					b'e' | b'B' | b'T' | b'M' | b'@' => {
 						if k + 1 == arg.len() {
 							i += 1;
 						}
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 					_ => {}
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	total
 }
@@ -963,12 +980,13 @@ fn client_filters(io: &HostIo, opts: &Options, argv: &[OsString], cfg: FilterCon
 	} else {
 		opts.filter_rules.len()
 	};
-	for (i, rule) in opts.filter_rules.iter().enumerate() {
+	opts.filter_rules.iter().enumerate().try_for_each(|(i, rule)| -> Result<(), RsyncError> {
 		if i == split {
 			filters.set_delete_excluded(true);
 		}
 		filters.add(rule.rule_arg(), &files)?;
-	}
+		Ok(())
+	})?;
 	if opts.delete_excluded {
 		filters.set_delete_excluded(true);
 	}
@@ -1164,9 +1182,9 @@ fn client_main(io: &HostIo, mut opts: Options, argv: &[OsString]) -> i32 {
 	if opts.logfile_name.is_some() {
 		logger.with_role(Role::Client).open_log_file(&io.fs, opts.insecure_links);
 	}
-	for notice in &opts.notices {
+	IntoIterator::into_iter(&opts.notices).for_each(|notice| {
 		logger.rprintf(LogCode::Info, format!("{notice}\n").as_bytes());
-	}
+	});
 	match client_start(io, opts, argv, &logger, inputs) {
 		Ok(code) => code,
 		// A connection cut short by cancellation ends like upstream's signal exit.
@@ -1311,12 +1329,12 @@ fn client_start(
 	let implied = (!am_sender && !opts.trust_sender_args).then(|| {
 		let mut list = ImpliedFilters::new(opts.relative_paths > 0, opts.recurse > 0, opts.xfer_dirs > 0);
 		list.set_logger(Some(logger.clone()), Role::PreReceiver);
-		for (i, src) in ops.sources.iter().enumerate() {
+		ops.sources.iter().enumerate().for_each(|(i, src)| {
 			if i == 0 && opts.filesfrom_fd != FilesFromFd::None {
-				continue;
+				return;
 			}
 			list.add(&os_bytes_lossy(src), daemon_connection);
-		}
+		});
 		Arc::new(Mutex::new(list))
 	});
 
@@ -1526,9 +1544,13 @@ fn connect_remote(
 				let mut line = Vec::new();
 				let mut r = stdin.clone();
 				let mut b = [0u8; 1];
-				while r.read(&mut b)? == 1 && b[0] != b'\n' {
+				omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+					if !(r.read(&mut b)? == 1 && b[0] != b'\n') {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
 					line.push(b[0]);
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 				Ok(line)
 			};
 			let read_line: &dyn Fn() -> io::Result<Vec<u8>> = &read_line;
@@ -1741,7 +1763,12 @@ impl ClientRun<'_> {
 			if let Some(reader) = outcome.reader.as_mut() {
 				shared.abort.store(false, Ordering::Relaxed);
 				let mut buf = [0u8; 1024];
-				while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
+				omp_continuum::unfold(|| {
+					if !(matches!(reader.read(&mut buf), Ok(n) if n > 0)) {
+						return Some(());
+					}
+					None
+				});
 			}
 			// Wherever the failure surfaced (a write blocked behind a full pipe,
 			// the file list, a flush), the half that broke the connection is
@@ -1869,16 +1896,17 @@ fn exit_tail(shared: &Shared, tail: Tail, code: i32, role: Role, from_peer: bool
 				w.set_timeout(Some(Duration::from_secs(60)));
 			}
 			let mut buf = [0u8; 1024];
-			loop {
+			omp_continuum::unfold(|| {
 				match r.read(&mut buf) {
-					Ok(0) => break,
+					Ok(0) => return Some(()),
 					Ok(_) => {}
 					Err(e) => {
 						error = socket_error_text(&e, role, "read error");
-						break;
+						return Some(());
 					}
 				}
-			}
+				None
+			});
 		}
 	}
 	if let Some(text) = error {
@@ -1975,9 +2003,9 @@ fn server_main(io: &HostIo, opts: Options, local: Option<LocalServer>) -> i32 {
 		let opener = if local_server { base_logger.clone() } else { base_logger.with_role(Role::Server) };
 		opener.open_log_file(&io.fs, opts.insecure_links);
 	}
-	for notice in &opts.notices {
+	IntoIterator::into_iter(&opts.notices).for_each(|notice| {
 		base_logger.rprintf(LogCode::Info, format!("{notice}\n").as_bytes());
-	}
+	});
 	let logger = base_logger;
 
 	let am_sender = opts.am_sender;
@@ -2007,9 +2035,13 @@ fn server_main(io: &HostIo, opts: Options, local: Option<LocalServer>) -> i32 {
 			// connection first makes sure the client cannot wait on it.
 			*lock(&sink_writer) = None;
 			drop(streams);
-			while !io.cancel.load(Ordering::Relaxed) {
+			omp_continuum::unfold(|| {
+				if !(!io.cancel.load(Ordering::Relaxed)) {
+					return Some(());
+				}
 				thread::sleep(Duration::from_millis(10));
-			}
+				None
+			});
 			return killed_exit(&logger, logger.role(), &Stats::default());
 		}
 		Err(err) => return server_setup_failed(io, local_server, &logger, Some(&*sink_writer), &err),
@@ -2163,9 +2195,13 @@ fn server_main(io: &HostIo, opts: Options, local: Option<LocalServer>) -> i32 {
 	// reports `received SIGUSR1`). Wait for that stop so the order is upstream's.
 	if local_server && io.host_cancel.load(Ordering::Relaxed) {
 		let deadline = Instant::now() + Duration::from_secs(10);
-		while !io.cancel.load(Ordering::Relaxed) && Instant::now() < deadline {
+		omp_continuum::unfold(|| {
+			if !(!io.cancel.load(Ordering::Relaxed) && Instant::now() < deadline) {
+				return Some(());
+			}
 			thread::sleep(Duration::from_millis(5));
-		}
+			None
+		});
 	}
 	let code = if local_server && io.cancel.load(Ordering::Relaxed) {
 		*lock(&sink_writer) = None;
@@ -2750,9 +2786,10 @@ fn write_del_stats(ctx: &Ctx, w: &mut dyn Write, codec: &mut NdxCodec) -> io::Re
 	let s = lock(&ctx.stats).clone();
 	codec.write(w, NDX_DEL_STATS)?;
 	let files = s.deleted_files - s.deleted_dirs - s.deleted_symlinks - s.deleted_devices - s.deleted_specials;
-	for v in [files, s.deleted_dirs, s.deleted_symlinks, s.deleted_devices, s.deleted_specials] {
+	IntoIterator::into_iter([files, s.deleted_dirs, s.deleted_symlinks, s.deleted_devices, s.deleted_specials]).try_for_each(|v| -> io::Result<()> {
 		w.write_varint(v)?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -2766,17 +2803,17 @@ fn sender_goodbye(ctx: &Ctx, r: &mut MuxReader, w: &mut MuxWriter, wcodec: &mut 
 	let io_err = |e: io::Error| ctx.stream_error(&e);
 	let mut rcodec = NdxCodec::new(ctx.proto);
 	let mut next = |r: &mut MuxReader, w: &mut MuxWriter, wcodec: &mut NdxCodec| -> Result<i32, RsyncError> {
-		loop {
+		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			let ndx = rcodec.read(r).map_err(io_err)?;
 			if ndx == NDX_DEL_STATS {
 				read_del_stats(ctx, r)?;
 				if ctx.am_server {
 					write_del_stats(ctx, w, wcodec).map_err(io_err)?;
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			return Ok(ndx);
-		}
+			return Ok(std::ops::ControlFlow::Break(Ok(ndx)));
+		})?;
 	};
 	let mut ndx = next(r, w, wcodec)?;
 	if ctx.proto.version >= 31 && ndx == NDX_DONE {
@@ -2802,24 +2839,25 @@ fn receiver_goodbye(
 		return Ok(());
 	}
 	let io_err = |e: io::Error| ctx.stream_error(&e);
-	let ndx = loop {
+	let ndx = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 		let ndx = fr.ndx_codec().read(r).map_err(io_err)?;
 		if ndx == NDX_DEL_STATS {
 			read_del_stats(ctx, r)?;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
-		break ndx;
-	};
+		return Ok(std::ops::ControlFlow::Break(ndx));
+	})?;
 	if ndx != NDX_DONE {
 		return Err(invalid_end_packet(ndx, Role::Receiver));
 	}
 	if let Some(bg) = batch_gen {
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			let v = bg.read_int().map_err(io_err)?;
 			if v == NDX_DEL_STATS {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		read_del_stats(ctx, &mut **bg)?;
 	}
 	// read_final_goodbye: write_int(f_out, NDX_DONE) to the generator; it leaves with
@@ -2849,14 +2887,14 @@ fn forward_files_from(
 	let mut buf = vec![0u8; 32 * 1024];
 	let mut lastchar: u8 = 0;
 	let mut partial: Vec<u8> = Vec::new();
-	loop {
+	match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 		if cancel.load(Ordering::Relaxed) {
-			return Err(RsyncError::cancelled());
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::cancelled()))));
 		}
 		let n = match src.read(&mut buf) {
 			Ok(n) => n,
-			Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-			Err(e) => return Err(RsyncError::from_stream(e)),
+			Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(std::ops::ControlFlow::Continue(())),
+			Err(e) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::from_stream(e))))),
 		};
 		if n == 0 {
 			let end: &[u8] = if lastchar != 0 { b"\0\0" } else { b"\0" };
@@ -2866,28 +2904,35 @@ fn forward_files_from(
 			{
 				lock(implied).add(&partial, false);
 			}
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 		let chunk = &mut buf[..n];
 		if !eol_nulls {
-			for b in chunk.iter_mut() {
+			chunk.iter_mut().for_each(|b| {
 				if *b == b'\n' || *b == b'\r' {
 					*b = 0;
 				}
-			}
+			});
 		}
 		let mut data: &[u8] = chunk;
 		if lastchar == 0 {
-			while let Some((0, rest)) = data.split_first() {
+			omp_continuum::unfold(|| match data.split_first() {
+				Some((0, rest)) => {
 				data = rest;
+				None
 			}
+				_ => Some(()),
+			});
 		}
 		if data.is_empty() {
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let mut packed = Vec::with_capacity(data.len());
 		let mut i = 0;
-		while i < data.len() {
+		omp_continuum::unfold(|| {
+			if !(i < data.len()) {
+				return Some(());
+			}
 			let b = data[i];
 			packed.push(b);
 			i += 1;
@@ -2896,16 +2941,25 @@ fn forward_files_from(
 					lock(implied).add(&partial, false);
 				}
 				partial.clear();
-				while i < data.len() && data[i] == 0 {
+				omp_continuum::unfold(|| {
+					if !(i < data.len() && data[i] == 0) {
+						return Some(());
+					}
 					i += 1;
-				}
+					None
+				});
 			} else {
 				partial.push(b);
 			}
-		}
+			None
+		});
 		lastchar = data[data.len() - 1];
 		out.write_all(&packed).map_err(RsyncError::from_stream)?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	out.flush().map_err(RsyncError::from_stream)?;
 	if reenable {
 		w.start_multiplex().map_err(RsyncError::from_stream)?;

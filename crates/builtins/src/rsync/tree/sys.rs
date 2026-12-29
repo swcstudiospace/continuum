@@ -61,16 +61,17 @@ fn dirfd(dir: Option<BorrowedFd<'_>>) -> RawFd {
 
 /// Runs `f` until it stops failing with `EINTR`.
 fn retry<T: Copy + PartialEq + From<i8>>(mut f: impl FnMut() -> T) -> io::Result<T> {
-	loop {
+	return omp_continuum::unfold(|| {
 		let ret = f();
 		if ret != T::from(-1) {
-			return Ok(ret);
+			return Some(Ok(ret));
 		}
 		let err = io::Error::last_os_error();
 		if err.raw_os_error() != Some(libc::EINTR) {
-			return Err(err);
+			return Some(Err(err));
 		}
-	}
+		None
+	});
 }
 
 fn check(ret: io::Result<libc::c_int>) -> io::Result<()> {
@@ -279,14 +280,18 @@ pub(crate) fn mkfifoat(dir: Option<BorrowedFd<'_>>, name: &CStr, mode: u32) -> i
 pub(crate) fn read_dir(fd: OwnedFd) -> io::Result<Vec<OsString>> {
 	let mut dir = rustix::fs::Dir::new(fd)?;
 	let mut names = Vec::new();
-	while let Some(entry) = dir.read() {
+	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> { match dir.read() {
+		Some(entry) => {
 		let entry = entry?;
 		let name = entry.file_name().to_bytes();
 		if name == b"." || name == b".." {
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		names.push(OsString::from_vec(name.to_vec()));
+		Ok(std::ops::ControlFlow::Continue(()))
 	}
+		_ => Ok(std::ops::ControlFlow::Break(())),
+	} })?;
 	Ok(names)
 }
 
@@ -602,29 +607,31 @@ pub(crate) fn xattr_get(at: XattrAt<'_>, name: &CStr) -> io::Result<Option<Vec<u
 	if !HAVE_XATTRS {
 		return Err(no_xattrs());
 	}
-	for _ in 0..XATTR_RETRIES {
+	if let std::ops::ControlFlow::Break(value) = (0..XATTR_RETRIES).try_for_each(|_| {
 		// SAFETY: a null buffer with size 0 asks for the value's size.
 		let size = unsafe { xattr_raw::get(at, name, std::ptr::null_mut(), 0) };
 		if size < 0 {
 			let err = io::Error::last_os_error();
-			return match err.raw_os_error() {
+			return std::ops::ControlFlow::Break(match err.raw_os_error() {
 				Some(code) if no_attr(code) => Ok(None),
 				_ => Err(err),
-			};
+			});
 		}
 		let mut buf = vec![0u8; size as usize];
 		// SAFETY: `buf` is valid for `buf.len()` bytes.
 		let got = unsafe { xattr_raw::get(at, name, buf.as_mut_ptr().cast(), buf.len()) };
 		if got >= 0 {
 			buf.truncate(got as usize);
-			return Ok(Some(buf));
+			return std::ops::ControlFlow::Break(Ok(Some(buf)));
 		}
 		let err = io::Error::last_os_error();
 		match err.raw_os_error() {
-			Some(libc::ERANGE) => continue,
-			Some(code) if no_attr(code) => return Ok(None),
-			_ => return Err(err),
+			Some(libc::ERANGE) => std::ops::ControlFlow::Continue(()),
+			Some(code) if no_attr(code) => std::ops::ControlFlow::Break(Ok(None)),
+			_ => std::ops::ControlFlow::Break(Err(err)),
 		}
+	}) {
+		return value;
 	}
 	Err(errno(libc::ERANGE))
 }
@@ -634,30 +641,33 @@ pub(crate) fn xattr_list(at: XattrAt<'_>) -> io::Result<Vec<OsString>> {
 	if !HAVE_XATTRS {
 		return Err(no_xattrs());
 	}
-	for _ in 0..XATTR_RETRIES {
+	if let std::ops::ControlFlow::Break(value) = (0..XATTR_RETRIES).try_for_each(|_| {
 		// SAFETY: a null buffer with size 0 asks for the list's size.
 		let size = unsafe { xattr_raw::list(at, std::ptr::null_mut(), 0) };
 		if size < 0 {
-			return Err(io::Error::last_os_error());
+			return std::ops::ControlFlow::Break(Err(io::Error::last_os_error()));
 		}
 		if size == 0 {
-			return Ok(Vec::new());
+			return std::ops::ControlFlow::Break(Ok(Vec::new()));
 		}
 		let mut buf = vec![0u8; size as usize];
 		// SAFETY: `buf` is valid for `buf.len()` bytes.
 		let got = unsafe { xattr_raw::list(at, buf.as_mut_ptr().cast(), buf.len()) };
 		if got >= 0 {
 			buf.truncate(got as usize);
-			return Ok(buf
+			return std::ops::ControlFlow::Break(Ok(buf
 				.split(|&b| b == 0)
 				.filter(|name| !name.is_empty())
 				.map(|name| OsString::from_vec(name.to_vec()))
-				.collect());
+				.collect()));
 		}
 		let err = io::Error::last_os_error();
 		if err.raw_os_error() != Some(libc::ERANGE) {
-			return Err(err);
+			return std::ops::ControlFlow::Break(Err(err));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Err(errno(libc::ERANGE))
 }

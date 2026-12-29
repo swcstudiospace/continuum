@@ -387,14 +387,15 @@ fn parse(words: &[OsString]) -> Result<Parsed<'_>, UsageError> {
 		command_option:  None,
 	};
 	let mut next = 0;
-	while let Some(word) = words.get(next) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, UsageError> { match words.get(next) {
+		Some(word) => {
 		let bytes = word.as_encoded_bytes();
 		if bytes == b"--" {
 			next += 1;
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 		if bytes.len() < 2 || bytes[0] != b'-' {
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 		next += 1;
 		if let Some(long) = bytes.strip_prefix(b"--") {
@@ -405,9 +406,9 @@ fn parse(words: &[OsString]) -> Result<Parsed<'_>, UsageError> {
 			let Some(opt) = Opt::long(name) else {
 				if bytes == b"--command" {
 					scan.command_option = Some(word);
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-				return Err(UsageError::unrecognized(word));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(UsageError::unrecognized(word)))));
 			};
 			let value = match (opt.takes_value(), inline) {
 				(true, Some(inline)) => String::from_utf8_lossy(inline),
@@ -416,23 +417,26 @@ fn parse(words: &[OsString]) -> Result<Parsed<'_>, UsageError> {
 					next += 1;
 					value.to_string_lossy()
 				},
-				(false, Some(_)) => return Err(UsageError::unrecognized(word)),
+				(false, Some(_)) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(UsageError::unrecognized(word))))),
 				(false, None) => Cow::Borrowed(""),
 			};
 			if let Some(done) = scan.apply(opt, &value)? {
-				return Ok(done);
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(done))));
 			}
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let mut cluster = &bytes[1..];
-		while let Some((&byte, rest)) = cluster.split_first() {
+		let done = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<Result<_, _>>>, UsageError> {
+			let Some((&byte, rest)) = cluster.split_first() else {
+				return Ok(std::ops::ControlFlow::Break(None));
+			};
 			cluster = rest;
 			let Some(opt) = Opt::short(byte) else {
 				if bytes == b"-c" {
 					scan.command_option = Some(word);
-					break;
+					return Ok(std::ops::ControlFlow::Break(None));
 				}
-				return Err(UsageError::unrecognized(word));
+				return Ok(std::ops::ControlFlow::Break(Some(Err(UsageError::unrecognized(word)))));
 			};
 			let value = if !opt.takes_value() {
 				Cow::Borrowed("")
@@ -444,9 +448,18 @@ fn parse(words: &[OsString]) -> Result<Parsed<'_>, UsageError> {
 				String::from_utf8_lossy(std::mem::take(&mut cluster))
 			};
 			if let Some(done) = scan.apply(opt, &value)? {
-				return Ok(done);
+				return Ok(std::ops::ControlFlow::Break(Some(Ok(done))));
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		if let Some(done) = done {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(done)));
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	}
+		_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+	} })? {
+		return value;
 	}
 
 	if scan.no_fork && scan.close {
@@ -723,38 +736,43 @@ async fn execute(plan: &Plan<'_>, host: &mut Host) -> i32 {
 	};
 
 	let started = Instant::now();
-	let mut reopened = false;
-	loop {
-		let error = match acquire(lock.file(), plan.operation, plan.api, patience).await {
-			Ok(true) => break,
-			Ok(false) => {
-				if plan.verbose {
-					warn(host, match patience {
-						Patience::Until(_) => "timeout while waiting to get lock",
-						Patience::Never | Patience::Forever => "failed to get lock",
-					});
-				}
-				return i32::from(plan.conflict_status);
-			},
-			Err(error) => error,
-		};
-		// A filesystem whose `flock` is an `fcntl` lock underneath (NFSv4)
-		// wants write access for an exclusive lock: open the file again.
-		if let Target::Path(name) = plan.target
-			&& !reopened && plan.operation != Operation::Shared
-			&& sys::wants_write_access(&error)
-			&& let Ok(file) = open_lock_file(host, name, Access::ReadWrite).await
-		{
-			lock = LockFile::Owned(file);
-			reopened = true;
-			continue;
-		}
-		warn(host, format_args!("{}: {}", plan.target, strip_errno(&error)));
-		return if sys::out_of_locks(&error) || error.kind() == io::ErrorKind::OutOfMemory {
-			EX_OSERR
-		} else {
-			EX_DATAERR
-		};
+	let failed = {
+		let plan = &plan;
+		omp_continuum::drive((&mut *host, &mut lock, false), |(host, lock, reopened)| async move {
+			let error = match acquire(lock.file(), plan.operation, plan.api, patience).await {
+				Ok(true) => return std::ops::ControlFlow::Break(None),
+				Ok(false) => {
+					if plan.verbose {
+						warn(host, match patience {
+							Patience::Until(_) => "timeout while waiting to get lock",
+							Patience::Never | Patience::Forever => "failed to get lock",
+						});
+					}
+					return std::ops::ControlFlow::Break(Some(i32::from(plan.conflict_status)));
+				},
+				Err(error) => error,
+			};
+			// A filesystem whose `flock` is an `fcntl` lock underneath (NFSv4)
+			// wants write access for an exclusive lock: open the file again.
+			if let Target::Path(name) = plan.target
+				&& !reopened && plan.operation != Operation::Shared
+				&& sys::wants_write_access(&error)
+				&& let Ok(file) = open_lock_file(host, name, Access::ReadWrite).await
+			{
+				*lock = LockFile::Owned(file);
+				return std::ops::ControlFlow::Continue((host, lock, true));
+			}
+			warn(host, format_args!("{}: {}", plan.target, strip_errno(&error)));
+			std::ops::ControlFlow::Break(Some(if sys::out_of_locks(&error) || error.kind() == io::ErrorKind::OutOfMemory {
+				EX_OSERR
+			} else {
+				EX_DATAERR
+			}))
+		})
+		.await
+	};
+	if let Some(status) = failed {
+		return status;
 	}
 	if plan.verbose {
 		let took = started.elapsed();
@@ -857,25 +875,27 @@ async fn acquire(
 	api: Api,
 	patience: Patience,
 ) -> io::Result<bool> {
-	let mut retry = RETRY_FIRST;
-	loop {
-		if sys::try_lock(file, operation, api)? {
-			return Ok(true);
+	omp_continuum::drive(RETRY_FIRST, |retry| async move {
+		match sys::try_lock(file, operation, api) {
+			Ok(true) => return std::ops::ControlFlow::Break(Ok(true)),
+			Ok(false) => {},
+			Err(err) => return std::ops::ControlFlow::Break(Err(err)),
 		}
 		let pause = match patience {
-			Patience::Never => return Ok(false),
+			Patience::Never => return std::ops::ControlFlow::Break(Ok(false)),
 			Patience::Forever => retry,
 			Patience::Until(deadline) => {
 				let left = deadline.saturating_duration_since(Instant::now());
 				if left.is_zero() {
-					return Ok(false);
+					return std::ops::ControlFlow::Break(Ok(false));
 				}
 				retry.min(left)
 			},
 		};
 		tokio::time::sleep(pause).await;
-		retry = (retry * 2).min(RETRY_MAX);
-	}
+		std::ops::ControlFlow::Continue((retry * 2).min(RETRY_MAX))
+	})
+	.await
 }
 
 /// `flock(2)` and open file description locks.
@@ -901,23 +921,24 @@ mod sys {
 	}
 
 	fn flock(file: &File, operation: Operation) -> io::Result<bool> {
-		loop {
+		return omp_continuum::unfold(|| {
 			let attempt = match operation {
 				Operation::Exclusive => file.try_lock(),
 				Operation::Shared => file.try_lock_shared(),
-				Operation::Unlock => return file.unlock().map(|()| true),
+				Operation::Unlock => return Some(file.unlock().map(|()| true)),
 			};
 			match attempt {
-				Ok(()) => return Ok(true),
-				Err(TryLockError::WouldBlock) => return Ok(false),
+				Ok(()) => return Some(Ok(true)),
+				Err(TryLockError::WouldBlock) => return Some(Ok(false)),
 				Err(TryLockError::Error(error)) => match error.raw_os_error() {
 					Some(libc::EINTR) => {},
 					// An `fcntl`-backed `flock` (NFS) reports a conflict this way.
-					Some(libc::EACCES) => return Ok(false),
-					_ => return Err(error),
+					Some(libc::EACCES) => return Some(Ok(false)),
+					_ => return Some(Err(error)),
 				},
 			}
-		}
+			None
+		});
 	}
 
 	#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
@@ -937,19 +958,20 @@ mod sys {
 		} as libc::c_short;
 		lock.l_start = offset(range.start)?;
 		lock.l_len = offset(range.length)?;
-		loop {
+		return omp_continuum::unfold(|| {
 			// SAFETY: `file` owns a live descriptor, and `lock` is a valid
 			// `flock` the call only reads.
 			if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_OFD_SETLK, &raw const lock) } == 0 {
-				return Ok(true);
+				return Some(Ok(true));
 			}
 			let error = io::Error::last_os_error();
 			match error.raw_os_error() {
-				Some(libc::EAGAIN | libc::EACCES) => return Ok(false),
+				Some(libc::EAGAIN | libc::EACCES) => return Some(Ok(false)),
 				Some(libc::EINTR) => {},
-				_ => return Err(error),
+				_ => return Some(Err(error)),
 			}
-		}
+			None
+		});
 	}
 
 	#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]

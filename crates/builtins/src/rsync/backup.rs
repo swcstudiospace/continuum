@@ -130,9 +130,13 @@ fn suffix(ctx: &Ctx) -> Vec<u8> {
 fn backup_dir_prefix(ctx: &Ctx) -> Option<Vec<u8>> {
 	let dir = ctx.opts.backup_dir.as_ref()?;
 	let mut bytes: &[u8] = &crate::host::os_bytes_lossy(dir);
-	while bytes.starts_with(b"./") {
+	omp_continuum::unfold(|| {
+		if !(bytes.starts_with(b"./")) {
+			return Some(());
+		}
 		bytes = &bytes[2..];
-	}
+		None
+	});
 	if bytes == b"." || bytes.is_empty() {
 		return None;
 	}
@@ -207,12 +211,13 @@ fn relative_backup_tree(ctx: &Ctx, trees: &DestTrees, dir: &[u8], create: bool) 
 	let mut stack: Vec<Tree> = vec![trees.dest.clone()];
 	let mut remaining = elements(dir);
 	let mut hops = 40u32;
-	while let Some(comp) = remaining.pop_front() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match remaining.pop_front() {
+		Some(comp) => {
 		let Some(cur) = stack.last().cloned() else {
-			return Err(paths::loop_error());
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(paths::loop_error()))));
 		};
 		match comp.as_slice() {
-			b"." => continue,
+			b"." => return Ok(std::ops::ControlFlow::Continue(())),
 			b".." => {
 				if stack.len() > 1 {
 					stack.pop();
@@ -226,7 +231,7 @@ fn relative_backup_tree(ctx: &Ctx, trees: &DestTrees, dir: &[u8], create: bool) 
 					p.pop();
 				}
 				inside(&phys)?;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 			_ => {},
 		}
@@ -236,11 +241,14 @@ fn relative_backup_tree(ctx: &Ctx, trees: &DestTrees, dir: &[u8], create: bool) 
 			Err(err) if err.kind() == io::ErrorKind::NotFound => {
 				// Everything from here on is created below `cur`.
 				let mut rest = name.to_path_buf();
-				for el in remaining.iter().filter(|el| el.as_slice() != b".") {
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(remaining.iter().filter(|el| el.as_slice() != b"."), |el| -> io::Result<std::ops::ControlFlow<_>> {
 					if el.as_slice() == b".." {
-						return Err(io::Error::from(io::ErrorKind::NotFound));
+						return Ok(std::ops::ControlFlow::Break(Err(io::Error::from(io::ErrorKind::NotFound))));
 					}
 					rest.push(bytes_path(el)?);
+					Ok(std::ops::ControlFlow::Continue(()))
+				})? {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
 				}
 				if let Some(p) = phys.as_mut() {
 					p.push(&rest);
@@ -249,27 +257,28 @@ fn relative_backup_tree(ctx: &Ctx, trees: &DestTrees, dir: &[u8], create: bool) 
 				if create {
 					cur.make_path_count(&rest, ACCESSPERMS, false)?;
 				}
-				return cur.subtree(&rest);
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(cur.subtree(&rest))));
 			},
-			Err(err) => return Err(err),
+			Err(err) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(err)))),
 		};
 		if st.is_symlink() {
 			if !st.uid().is_none_or(paths::trusted_owner) || hops == 0 {
-				return Err(paths::loop_error());
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(paths::loop_error()))));
 			}
 			hops -= 1;
 			let target = cur.read_link(name)?;
 			let target_bytes = paths::path_bytes(&target).into_owned();
 			if paths::is_absolute_bytes(&target_bytes) || target.is_absolute() {
 				let mut abs = target;
-				for el in &remaining {
+				IntoIterator::into_iter(&remaining).try_for_each(|el| -> io::Result<()> {
 					abs.push(bytes_path(el)?);
-				}
-				return absolute_backup_tree(ctx, abs, create);
+					Ok(())
+				})?;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(absolute_backup_tree(ctx, abs, create))));
 			}
-			for el in elements(&target_bytes).into_iter().rev() {
+			elements(&target_bytes).into_iter().rev().for_each(|el| {
 				remaining.push_front(el);
-			}
+			});
 		} else if st.is_dir() {
 			stack.push(cur.subtree(name)?);
 			if let Some(p) = phys.as_mut() {
@@ -277,8 +286,13 @@ fn relative_backup_tree(ctx: &Ctx, trees: &DestTrees, dir: &[u8], create: bool) 
 			}
 			inside(&phys)?;
 		} else {
-			return Err(io::Error::from(io::ErrorKind::NotADirectory));
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(io::Error::from(io::ErrorKind::NotADirectory)))));
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	}
+		_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+	} })? {
+		return value;
 	}
 	stack.pop().ok_or_else(paths::loop_error)
 }
@@ -289,14 +303,18 @@ fn relative_backup_tree(ctx: &Ctx, trees: &DestTrees, dir: &[u8], create: bool) 
 fn absolute_backup_tree(ctx: &Ctx, host: PathBuf, create: bool) -> io::Result<Tree> {
 	let mut base = host.clone();
 	let mut missing = Vec::new();
-	while !ctx.fs.metadata(&base).is_ok_and(|m| m.is_dir()) {
+	omp_continuum::unfold(|| {
+		if !(!ctx.fs.metadata(&base).is_ok_and(|m| m.is_dir())) {
+			return Some(());
+		}
 		let (Some(name), Some(parent)) = (base.file_name().map(ToOwned::to_owned), base.parent())
 		else {
-			break;
+			return Some(());
 		};
 		missing.push(name);
 		base = parent.to_path_buf();
-	}
+		None
+	});
 	let opts = TreeOpts {
 		insecure_links: ctx.opts.insecure_links,
 		operator_named: true,
@@ -358,55 +376,65 @@ fn copy_valid_path(
 	let ends: Vec<usize> =
 		rel.iter().enumerate().filter(|&(i, &b)| b == b'/' && i > 0).map(|(i, _)| i).collect();
 	let mut first_missing = None;
-	for (k, &end) in ends.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(Some(value)) = ends.iter().enumerate().try_for_each(|(k, &end)| {
 		match validate_backup_dir(ctx, trees, del, filters, tree, prefix, &rel[..end]) {
 			Validity::Dir => {},
 			Validity::Missing => {
 				first_missing = Some(k);
-				break;
+				return std::ops::ControlFlow::Break(None);
 			},
-			Validity::Failed => return false,
+			Validity::Failed => return std::ops::ControlFlow::Break(Some(false)),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	let Some(start) = first_missing else {
 		return true;
 	};
 	let logger = &ctx.logger;
-	for &end in &ends[start..] {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&ends[start..]).try_for_each(|&end| {
 		let dir = &rel[..end];
 		let Ok(path) = bytes_path(dir) else {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		};
-		loop {
+		match omp_continuum::unfold(|| {
 			match tree.mkdir(&path, ACCESSPERMS) {
-				Ok(()) => break,
+				Ok(()) => return Some(std::ops::ControlFlow::Continue(())),
 				Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
 					match validate_backup_dir(ctx, trees, del, filters, tree, prefix, dir) {
-						Validity::Dir => break,
+						Validity::Dir => return Some(std::ops::ControlFlow::Continue(())),
 						Validity::Missing => {},
-						Validity::Failed => return false,
+						Validity::Failed => return Some(std::ops::ControlFlow::Break(false)),
 					}
 				},
 				Err(err) => {
 					let text = [&b"backup mkdir "[..], prefix, dir, b" failed"].concat();
 					logger.rsyserr(LogCode::Error, &err, &text);
-					return false;
+					return Some(std::ops::ControlFlow::Break(false));
 				},
 			}
-		}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return std::ops::ControlFlow::Break(value),
+		};
 		// Carry over the settings of the directory the files come from.
 		let local = match source_stat(ctx, &trees.dest, &path) {
 			Ok(local) => local,
 			Err(err) => {
 				let text = [&b"backup stat "[..], &meta::full_fname(&trees.dest, &path), b" failed"].concat();
 				logger.rsyserr(LogCode::Error, &err, &text);
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			},
 		};
 		let entry = entry_from_meta(dir, &local, None);
 		let mut hooks = BackupHooks::read(ctx, &trees.dest, &path, &local, true);
 		// set_file_attrs reports its own failures.
 		let _ = meta::set_file_attrs_with(tree, &path, &entry, None, &ctx.meta, 0, logger, &mut hooks);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	true
 }
@@ -736,18 +764,22 @@ fn copy_file(ctx: &Ctx, from_tree: &Tree, from: &Path, tree: &Tree, to: &Path, m
 	}
 	let mut dst = tree.open_write(to, true, true)?;
 	let mut buf = vec![0u8; 256 * 1024];
-	loop {
+	match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		if ctx.cancel.load(Ordering::Relaxed) {
-			return Err(RsyncError::cancelled_io());
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::cancelled_io()))));
 		}
 		let n = match src.read(&mut buf) {
-			Ok(0) => break,
+			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			Ok(n) => n,
-			Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-			Err(err) => return Err(err),
+			Err(err) if err.kind() == io::ErrorKind::Interrupted => return Ok(std::ops::ControlFlow::Continue(())),
+			Err(err) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(err)))),
 		};
 		dst.write_all(&buf[..n])?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	dst.flush()?;
 	drop(dst);
 	tree.chmod(to, mode & 0o777 & !ctx.umask)

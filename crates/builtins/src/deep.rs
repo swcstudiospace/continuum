@@ -28,7 +28,12 @@ impl Drop for Restore {
 struct Stack(Vec<Frame<'static>>);
 
 impl Drop for Stack {
-	fn drop(&mut self) { while self.0.pop().is_some() {} }
+	fn drop(&mut self) { omp_continuum::unfold(|| {
+		if !(self.0.pop().is_some()) {
+			return Some(());
+		}
+		None
+	}); }
 }
 
 /// Polls one chunk without borrowing the driver's vector; reentrant polls have their own slot.
@@ -50,25 +55,26 @@ pub(crate) unsafe fn run<F: Future>(f: F) -> F::Output {
 	let mut root = pin!(f);
 	let mut stack = Stack::default();
 	let mut cx = Context::from_waker(Waker::noop());
-	loop {
+	return omp_continuum::unfold(|| {
 		let child = if let Some(frame) = stack.0.last_mut() {
 			let (status, child) = poll_chunk(frame.as_mut(), &mut cx);
 			if status.is_ready() {
 				assert!(child.is_none(), "completed chunk left a pending child");
 				stack.0.pop();
-				continue;
+				return None;
 			}
 			child
 		} else {
 			let (status, child) = poll_chunk(root.as_mut(), &mut cx);
 			if let Poll::Ready(output) = status {
 				assert!(child.is_none(), "completed root left a pending child");
-				return output;
+				return Some(output);
 			}
 			child
 		};
 		stack.0.push(child.expect("interpreter suspended without descending"));
-	}
+		None
+	});
 }
 
 /// Yields `future` to the innermost driver and resumes with its result. Each spill, not each

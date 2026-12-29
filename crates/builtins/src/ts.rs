@@ -146,14 +146,14 @@ fn timestamp_lines(matches: &ArgMatches, host: &mut Host) -> io::Result<i32> {
 	let mut last_mono = start_mono;
 	let mut buf = Vec::new();
 
-	loop {
+	match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		if cancel.load(Ordering::Relaxed) {
-			return Ok(130);
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(130))));
 		}
 		buf.clear();
 		let n = reader.read_until(b'\n', &mut buf)?;
 		if n == 0 {
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 		let had_newline = buf.last() == Some(&b'\n');
 		let content = if had_newline { &buf[..n - 1] } else { &buf[..] };
@@ -190,7 +190,11 @@ fn timestamp_lines(matches: &ArgMatches, host: &mut Host) -> io::Result<i32> {
 		if had_newline {
 			out.write_all(b"\n")?;
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	out.flush()?;
 	Ok(0)
 }
@@ -216,28 +220,31 @@ fn expand_subseconds(format: &str) -> String {
 	let mut out = String::with_capacity(format.len());
 	let bytes = format.as_bytes();
 	let mut i = 0;
-	while i < bytes.len() {
+	omp_continuum::unfold(|| {
+		if !(i < bytes.len()) {
+			return Some(());
+		}
 		if bytes[i] == b'%' && i + 1 < bytes.len() {
 			match &bytes[i + 1..] {
 				[b'%', ..] => {
 					out.push_str("%%");
 					i += 2;
-					continue;
+					return None;
 				},
 				[b'.', b'S', ..] => {
 					out.push_str("%S.%6f");
 					i += 3;
-					continue;
+					return None;
 				},
 				[b'.', b's', ..] => {
 					out.push_str("%s.%6f");
 					i += 3;
-					continue;
+					return None;
 				},
 				[b'.', b'T', ..] => {
 					out.push_str("%H:%M:%S.%6f");
 					i += 3;
-					continue;
+					return None;
 				},
 				_ => {},
 			}
@@ -245,7 +252,8 @@ fn expand_subseconds(format: &str) -> String {
 		let len = utf8_len(bytes[i]);
 		out.push_str(std::str::from_utf8(&bytes[i..i + len]).unwrap_or("\u{fffd}"));
 		i += len;
-	}
+		None
+	});
 	out
 }
 

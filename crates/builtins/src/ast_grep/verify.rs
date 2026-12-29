@@ -227,11 +227,14 @@ impl CaseResult<'_> {
 	/// Whether it failed only on snapshot mismatches.
 	fn snapshot_mismatch_only(&self) -> bool {
 		let mut failed = false;
-		for case in self.cases.iter().filter(|case| !case.is_pass()) {
+		if let std::ops::ControlFlow::Break(value) = self.cases.iter().filter(|case| !case.is_pass()).try_for_each(|case| {
 			if !matches!(case, CaseStatus::Wrong { .. }) {
-				return false;
+				return std::ops::ControlFlow::Break(false);
 			}
 			failed = true;
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		failed
 	}
@@ -284,45 +287,62 @@ impl Harness {
 		let snapshot_dir = snapshot_dir.unwrap_or(Path::new(SNAPSHOT_DIR));
 		let snapshot_path = test_dir.join(snapshot_dir);
 		let included = |id: &str| filter.is_none_or(|filter| filter.is_match(id));
-		for file in yaml_files(host, test_dir, follow).await? {
-			let name = file.path.display().to_string();
-			let text = read_text(
-				host,
-				&file.path,
-				&format!("Cannot read rule {name}"),
-				"The rule file either does not exist or cannot be opened.",
-			)
-			.await?;
-			let parse_error = |host: &mut Host, error: serde_yaml::Error| {
-				fail(
-					host,
-					&format!("Cannot parse test case {name}"),
-					"The file is not a valid ast-grep test case. Please refer to doc and fix the error.",
-					Some(TEST_GUIDE),
-					Some(error.to_string()),
-					8,
-				)
-			};
-			if Path::new(&file.display).starts_with(snapshot_dir) || file.path.starts_with(&snapshot_path) {
-				let snapshots: TestSnapshots = serde_yaml::from_str(&text).map_err(|error| parse_error(host, error))?;
-				if !included(&snapshots.id) {
-					continue;
+		let files = yaml_files(host, test_dir, follow).await?;
+		let reading = (files.into_iter(), self, host);
+		omp_continuum::drive(reading, |(mut files, harness, host)| {
+			let (snapshot_dir, snapshot_path, included) = (&snapshot_dir, &snapshot_path, &included);
+			async move {
+				let Some(file) = files.next() else {
+					return std::ops::ControlFlow::Break(Ok(()));
+				};
+				let step = async {
+					let name = file.path.display().to_string();
+					let text = read_text(
+						host,
+						&file.path,
+						&format!("Cannot read rule {name}"),
+						"The rule file either does not exist or cannot be opened.",
+					)
+					.await?;
+					let parse_error = |host: &mut Host, error: serde_yaml::Error| {
+						fail(
+							host,
+							&format!("Cannot parse test case {name}"),
+							"The file is not a valid ast-grep test case. Please refer to doc and fix the error.",
+							Some(TEST_GUIDE),
+							Some(error.to_string()),
+							8,
+						)
+					};
+					if Path::new(&file.display).starts_with(snapshot_dir) || file.path.starts_with(&snapshot_path) {
+						let snapshots: TestSnapshots = serde_yaml::from_str(&text).map_err(|error| parse_error(host, error))?;
+						if !included(&snapshots.id) {
+							return Ok(());
+						}
+						let id = snapshots.id.clone();
+						if harness.snapshots.insert(id.clone(), snapshots).is_some() {
+							let _ = writeln!(host.stderr, "Warning: found duplicate test case snapshot for `{id}`");
+						}
+						return Ok(());
+					}
+					IntoIterator::into_iter(serde_yaml::Deserializer::from_str(&text)).try_for_each(|document| -> Result<(), i32> {
+						let case = TestCase::deserialize(document).map_err(|error| parse_error(host, error))?;
+						if included(&case.id) {
+							harness.snapshot_dirs.insert(case.id.clone(), snapshot_path.clone());
+							harness.cases.push(case);
+						}
+						Ok(())
+					})?;
+					Ok::<(), i32>(())
 				}
-				let id = snapshots.id.clone();
-				if self.snapshots.insert(id.clone(), snapshots).is_some() {
-					let _ = writeln!(host.stderr, "Warning: found duplicate test case snapshot for `{id}`");
+				.await;
+				match step {
+					Ok(()) => std::ops::ControlFlow::Continue((files, harness, host)),
+					Err(code) => std::ops::ControlFlow::Break(Err::<(), i32>(code)),
 				}
-				continue;
 			}
-			for document in serde_yaml::Deserializer::from_str(&text) {
-				let case = TestCase::deserialize(document).map_err(|error| parse_error(host, error))?;
-				if included(&case.id) {
-					self.snapshot_dirs.insert(case.id.clone(), snapshot_path.clone());
-					self.cases.push(case);
-				}
-			}
-		}
-		Ok(())
+		})
+		.await
 	}
 }
 
@@ -338,9 +358,9 @@ enum Verdict {
 
 /// Writes `code` indented by two spaces, one line at a time.
 fn indented(out: &mut Vec<u8>, code: &str) {
-	for line in code.lines() {
+	code.lines().for_each(|line| {
 		let _ = writeln!(out, "  {line}");
-	}
+	});
 }
 
 /// ast-grep's YAML rendering of a snapshot.
@@ -409,9 +429,9 @@ impl Test {
 		// `--include-off` runs them.
 		let all_ids: HashSet<String> = rules.iter().map(|rule| rule.id.clone()).collect();
 		if self.include_off {
-			for rule in &mut rules {
+			IntoIterator::into_iter(&mut rules).for_each(|rule| {
 				rule.severity = Severity::Hint;
-			}
+			});
 		}
 		let rules = RuleCollection::try_new(rules).map_err(|error| {
 			fail(
@@ -430,11 +450,21 @@ impl Test {
 			let test_dir = host.resolve(test_dir);
 			harness.read(host, &test_dir, self.snapshot_dir.as_deref(), filter, self.follow).await?;
 		} else {
-			for test in project.test_configs.iter().flatten() {
-				harness
-					.read(host, &root.join(&test.test_dir), test.snapshot_dir.as_deref(), filter, self.follow)
-					.await?;
-			}
+			let reading = (project.test_configs.iter().flatten(), &mut harness, &mut *host);
+			omp_continuum::drive(reading, |(mut tests, harness, host)| {
+				let (root, follow) = (&root, self.follow);
+				async move {
+					let Some(test) = tests.next() else {
+						return std::ops::ControlFlow::Break(Ok(()));
+					};
+					let test_dir = root.join(&test.test_dir);
+					match harness.read(host, &test_dir, test.snapshot_dir.as_deref(), filter, follow).await {
+						Ok(()) => std::ops::ControlFlow::Continue((tests, harness, host)),
+						Err(code) => std::ops::ControlFlow::Break(Err::<(), i32>(code)),
+					}
+				}
+			})
+			.await?;
 		}
 		let Harness { cases, snapshots, snapshot_dirs } = harness;
 		let snapshots = (!self.skip_snapshot_tests).then_some(snapshots);
@@ -443,13 +473,13 @@ impl Test {
 		let _ = writeln!(out, "Running {} tests", cases.len());
 		let mut missing = 0;
 		let mut results = Vec::new();
-		for case in &cases {
+		IntoIterator::into_iter(&cases).for_each(|case| {
 			let Some(rule) = rules.get_rule(&case.id) else {
 				if !all_ids.contains(&case.id) {
 					let _ = writeln!(out, "Configuration not found! {}", case.id);
 					missing += 1;
 				}
-				continue;
+				return;
 			};
 			let valid = case.valid.iter().map(|code| CaseStatus::verify_valid(rule, code));
 			let statuses: Vec<CaseStatus<'_>> = match &snapshots {
@@ -464,18 +494,19 @@ impl Test {
 				None => valid.chain(case.invalid.iter().map(|code| CaseStatus::verify_invalid(rule, code))).collect(),
 			};
 			results.push(CaseResult { id: &case.id, cases: statuses });
-		}
+		});
 
 		let _ = writeln!(out, "\n----------- Case Details -----------");
-		for result in results.iter_mut().filter(|result| !result.passed()) {
-			for status in &mut result.cases {
+		let written = results.iter_mut().filter(|result| !result.passed()).try_for_each(|result| {
+			result.cases.iter_mut().try_for_each(|status| {
 				if self.update_all {
 					status.accept();
 				}
-				if let Err(error) = write_detail(&mut out, result.id, status) {
-					return Err(raw_error(host, &out, &error).await);
-				}
-			}
+				write_detail(&mut out, result.id, status)
+			})
+		});
+		if let Err(error) = written {
+			return Err(raw_error(host, &out, &error).await);
 		}
 		if let Some(snapshots) = snapshots
 			&& self.update_all
@@ -483,7 +514,7 @@ impl Test {
 		{
 			return Err(raw_error(host, &out, &error).await);
 		}
-		for result in &results {
+		IntoIterator::into_iter(&results).for_each(|result| {
 			let status = if result.cases.is_empty() {
 				"SKIP"
 			} else if result.passed() {
@@ -492,7 +523,7 @@ impl Test {
 				"FAIL"
 			};
 			let _ = writeln!(out, "{status} {}  {}", result.id, result.summary());
-		}
+		});
 		out.push(b'\n');
 
 		let verdict = verdict(&results);
@@ -550,26 +581,37 @@ async fn write_snapshots(
 	results: &[CaseResult<'_>],
 	snapshot_dirs: &HashMap<String, PathBuf>,
 ) -> Result<(), String> {
-	for result in results {
+	IntoIterator::into_iter(results).for_each(|result| {
 		snapshots
 			.entry(result.id.to_owned())
 			.or_insert_with(|| TestSnapshots { id: result.id.to_owned(), snapshots: BTreeMap::new() })
 			.snapshots
 			.extend(result.updated_snapshots());
-	}
+	});
 	let vfs = host.vfs();
 	let merged: BTreeMap<_, _> = snapshots.into_iter().collect();
-	for (id, snapshots) in merged {
-		let Some(dir) = snapshot_dirs.get(&id) else {
-			continue;
+	let writing = (merged.into_iter(), &vfs);
+	omp_continuum::drive(writing, |(mut pending, vfs)| async move {
+		let Some((id, snapshots)) = pending.next() else {
+			return std::ops::ControlFlow::Break(Ok(()));
 		};
-		if vfs.metadata(dir).await.is_err() {
-			vfs.create_dir(dir).await.map_err(|error| error.to_string())?;
+		let step = async {
+			let Some(dir) = snapshot_dirs.get(&id) else {
+				return Ok(());
+			};
+			if vfs.metadata(dir).await.is_err() {
+				vfs.create_dir(dir).await.map_err(|error| error.to_string())?;
+			}
+			let yaml = to_yaml(&snapshots)?;
+			vfs.write(dir.join(format!("{id}-snapshot.yml")), yaml).await.map_err(|error| error.to_string())
 		}
-		let yaml = to_yaml(&snapshots)?;
-		vfs.write(dir.join(format!("{id}-snapshot.yml")), yaml).await.map_err(|error| error.to_string())?;
-	}
-	Ok(())
+		.await;
+		match step {
+			Ok(()) => std::ops::ControlFlow::Continue((pending, vfs)),
+			Err(error) => std::ops::ControlFlow::Break(Err::<(), String>(error)),
+		}
+	})
+	.await
 }
 
 /// `TestFail`: the summary as the error title (exit status 4).

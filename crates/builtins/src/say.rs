@@ -166,9 +166,9 @@ fn no_synthesizer() -> String {
 
 fn print_voices(host: &Host, voices: &[SpeechVoice]) -> i32 {
 	let mut out = host.stdout_writer();
-	for SpeechVoice { name, locale, sample } in voices {
+	IntoIterator::into_iter(voices).for_each(|SpeechVoice { name, locale, sample }| {
 		let _ = writeln!(out, "{name:<19} {locale}    # {sample}");
-	}
+	});
 	0
 }
 
@@ -177,10 +177,10 @@ fn print_voices(host: &Host, voices: &[SpeechVoice]) -> i32 {
 async fn execute(host: &mut Host, run: Run, text: &str) -> Result<CommandStatus, String> {
 	let program = run.argv.first().map(|program| program.to_string_lossy().into_owned()).unwrap_or_default();
 	let failed = |error: std::io::Error| format!("{program}: {}", strip_errno(&error));
-	let mut command = ShellCommand::new(run.argv);
-	for (name, value) in run.env {
-		command = command.env(name, value);
-	}
+	let mut command = run
+		.env
+		.into_iter()
+		.fold(ShellCommand::new(run.argv), |command, (name, value)| command.env(name, value));
 	if run.stdin_text {
 		let mut input = tempfile::tempfile().map_err(&failed)?;
 		input.write_all(text.as_bytes()).and_then(|()| input.rewind()).map_err(&failed)?;
@@ -341,11 +341,20 @@ impl Say {
 			bit_rate:    self.bit_rate.as_deref(),
 			quality:     self.quality.as_deref(),
 		};
-		for run in synthesizer.speak(&speech, text) {
-			let status = execute(host, run, text).await?;
-			if !status.success() {
-				return Ok(status.code());
+		let runs = synthesizer.speak(&speech, text).into_iter();
+		let failed = omp_continuum::drive((runs, &mut *host), move |(mut runs, host)| async move {
+			let Some(run) = runs.next() else {
+				return std::ops::ControlFlow::Break(Ok::<_, String>(None));
+			};
+			match execute(host, run, text).await {
+				Ok(status) if status.success() => std::ops::ControlFlow::Continue((runs, host)),
+				Ok(status) => std::ops::ControlFlow::Break(Ok(Some(status.code()))),
+				Err(error) => std::ops::ControlFlow::Break(Err(error)),
 			}
+		})
+		.await?;
+		if let Some(code) = failed {
+			return Ok(code);
 		}
 		let (Some(output), Some(staged)) = (output, staged) else {
 			return Ok(0);
@@ -423,18 +432,18 @@ impl Say {
 		fs.write(&source_path, &source).await.map_err(|error| strip_errno(&error))?;
 		let mut argv: Vec<OsString> = vec![converter.into()];
 		let data_format = self.data_format.as_deref().unwrap_or_else(|| default_codec(extension));
-		for (flag, value) in [
+		IntoIterator::into_iter([
 			("-f", self.file_format.as_deref()),
 			("-d", Some(data_format)),
 			("-c", self.channels.as_deref()),
 			("-b", self.bit_rate.as_deref()),
 			("-q", self.quality.as_deref()),
-		] {
+		]).for_each(|(flag, value)| {
 			if let Some(value) = value {
 				argv.push(flag.into());
 				argv.push(value.into());
 			}
-		}
+		});
 		argv.push(source_path.into());
 		argv.push(target_path.clone().into());
 		let status = execute(host, Run { argv, env: Vec::new(), stdin_text: false }, "").await?;
@@ -485,11 +494,20 @@ impl Say {
 				quality: self.quality.as_deref(),
 				..Speech::default()
 			};
-			let mut code = 0;
-			for run in synthesizer.speak(&speech, "") {
-				code = execute(host, run, "").await?.code();
-			}
-			return Ok(code);
+			let runs = synthesizer.speak(&speech, "").into_iter();
+			return omp_continuum::drive(
+				(runs, &mut *host, 0),
+				|(mut runs, host, code)| async move {
+					let Some(run) = runs.next() else {
+						return std::ops::ControlFlow::Break(Ok(code));
+					};
+					match execute(host, run, "").await {
+						Ok(status) => std::ops::ControlFlow::Continue((runs, host, status.code())),
+						Err(error) => std::ops::ControlFlow::Break(Err(error)),
+					}
+				},
+			)
+			.await;
 		}
 		let mut out = host.stdout_writer();
 		if self.file_format.as_deref() == Some("?") {

@@ -69,13 +69,17 @@ fn filter_line(line: &str) -> Option<Result<FilterSpec, ()>> {
 	};
 	// Trailing spaces go, unless a backslash escapes them.
 	let mut text = pattern.to_owned();
-	while text.len() > 1 && text.ends_with(' ') {
+	omp_continuum::unfold(|| {
+		if !(text.len() > 1 && text.ends_with(' ')) {
+			return Some(());
+		}
 		let escapes = text[..text.len() - 1].bytes().rev().take_while(|&byte| byte == b'\\').count();
 		if escapes % 2 != 0 {
-			break;
+			return Some(());
 		}
 		text.pop();
-	}
+		None
+	});
 	if text == " " {
 		return Some(Err(()));
 	}
@@ -106,19 +110,20 @@ fn command_filters(options: &Options) -> Vec<FilterSpec> {
 fn canonical(path: &Path) -> PathBuf {
 	let mut below = Vec::new();
 	let mut existing = path;
-	loop {
+	return omp_continuum::unfold(|| {
 		if let Ok(mut real) = std::fs::canonicalize(existing) {
 			real.extend(below.iter().rev());
-			return real;
+			return Some(real);
 		}
 		match (existing.parent(), existing.file_name()) {
 			(Some(parent), Some(name)) => {
 				below.push(name);
 				existing = parent;
 			},
-			_ => return path.to_path_buf(),
+			_ => return Some(path.to_path_buf()),
 		}
-	}
+		None
+	});
 }
 
 /// What to watch, as fswatch's `backend` monitor would.
@@ -180,14 +185,18 @@ impl Fswatch {
 		host: &mut Host,
 	) -> Result<(Watcher, Arc<Printer>, flume::Receiver<Report>, flume::Sender<Vec<u8>>), Exit> {
 		let mut filters = command_filters(options);
-		for file in &options.filter_files {
+		let reading = (options.filter_files.iter(), &mut filters, &mut *host);
+		omp_continuum::drive(reading, |(mut files, filters, host)| async move {
+			let Some(file) = files.next() else {
+				return std::ops::ControlFlow::Break(Ok(()));
+			};
 			let Ok(content) = host.vfs().read(host.resolve(file)).await else {
-				return Err(Exit::error(
+				return std::ops::ControlFlow::Break(Err(Exit::error(
 					EXIT_ERROR,
 					format!("File not found: {}", file.to_string_lossy()),
-				));
+				)));
 			};
-			for line in String::from_utf8_lossy(&content).lines() {
+			String::from_utf8_lossy(&content).lines().for_each(|line| {
 				match filter_line(line) {
 					Some(Ok(filter)) => filters.push(filter),
 					Some(Err(())) => {
@@ -195,8 +204,10 @@ impl Fswatch {
 					},
 					None => {},
 				}
-			}
-		}
+			});
+			std::ops::ControlFlow::Continue((files, filters, host))
+		})
+		.await?;
 		if options.latency < 0.0 {
 			return Err(Exit::error(EXIT_ERROR, "Latency cannot be negative.\nStatus code: 1024"));
 		}
@@ -259,7 +270,8 @@ impl Fswatch {
 			.idle_events
 			.then(|| Duration::try_from_secs_f64(options.latency * 1.1).unwrap_or(Duration::MAX));
 		let mut stdout = host.stdout_writer();
-		loop {
+		let (reports, printer, spare) = (&reports, &printer, &spare);
+		omp_continuum::drive((&mut stdout, host), |(stdout, host)| async move {
 			let report = match idle {
 				Some(idle) => match tokio::time::timeout(idle, reports.recv_async()).await {
 					Ok(report) => report,
@@ -274,31 +286,33 @@ impl Fswatch {
 			let mut out = match report {
 				Ok(Report::Batch(out)) => out,
 				Ok(Report::Overflow) => {
-					return Err(Exit::error(EXIT_ERROR, "Event queue overflow.\nStatus code: 1"));
+					return std::ops::ControlFlow::Break(Err(Exit::error(EXIT_ERROR, "Event queue overflow.\nStatus code: 1")));
 				},
 				Ok(Report::Failed(error)) => {
-					return Err(Exit::error(EXIT_ERROR, format!("fswatch: {error}")));
+					return std::ops::ControlFlow::Break(Err(Exit::error(EXIT_ERROR, format!("fswatch: {error}"))));
 				},
 				// The watcher is gone, which it is not while this holds it.
-				Err(flume::RecvError::Disconnected) => return Ok(0),
+				Err(flume::RecvError::Disconnected) => return std::ops::ControlFlow::Break(Ok(0)),
 			};
 			if !out.is_empty() {
 				let written = stdout.write_all(&out);
 				// fswatch flushes every record, into a file as well.
 				let delivered = host.sync_output().await;
 				if host.sigpipe_hit() {
-					return Ok(0);
+					return std::ops::ControlFlow::Break(Ok(0));
 				}
 				if written.and(delivered).is_err() {
-					return Ok(1);
+					return std::ops::ControlFlow::Break(Ok(1));
 				}
 				if options.one_event {
-					return Ok(0);
+					return std::ops::ControlFlow::Break(Ok(0));
 				}
 				out.clear();
 			}
 			let _ = spare.try_send(out);
-		}
+			std::ops::ControlFlow::Continue((stdout, host))
+		})
+		.await
 	}
 }
 

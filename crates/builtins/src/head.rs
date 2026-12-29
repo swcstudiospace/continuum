@@ -136,7 +136,7 @@ pub(super) fn parse_obsolete(src: &str) -> Option<Result<Vec<OsString>, ParseErr
 		let mut has_num = false;
 		let mut plus_possible = false;
 		let mut last_char = 0 as char;
-		for (n, c) in &mut chars {
+		let _ = IntoIterator::into_iter(&mut chars).try_for_each(|(n, c)| {
 			if c.is_ascii_digit() {
 				has_num = true;
 				plus_possible = false;
@@ -146,9 +146,10 @@ pub(super) fn parse_obsolete(src: &str) -> Option<Result<Vec<OsString>, ParseErr
 			} else {
 				num_end = n;
 				last_char = c;
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		if has_num {
 			Some(process_num_block(&src[num_start..num_end], last_char, &mut chars))
 		} else {
@@ -180,7 +181,7 @@ fn process_num_block(
 	let mut multiplier = None;
 	let mut line_multiplier: usize = 1;
 	let mut c = last_char;
-	loop {
+	match omp_continuum::unfold(|| {
 		match c {
 			// we want to preserve order
 			// this also saves us 1 heap allocation
@@ -210,14 +211,18 @@ fn process_num_block(
 				multiplier = None;
 			},
 			'\0' => {},
-			_ => return Err(ParseError),
+			_ => return Some(std::ops::ControlFlow::Break(Err(ParseError))),
 		}
 		if let Some((_, next)) = chars.next() {
 			c = next;
 		} else {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
-	}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	let mut options = Vec::new();
 	if quiet {
 		options.push(OsString::from("-q"));
@@ -348,16 +353,17 @@ impl TakeAllBuffer {
 	fn fill_buffer(&mut self, reader: &mut impl Read) -> std::io::Result<usize> {
 		self.buffer.resize(BUF_SIZE, 0);
 		self.start_index = 0;
-		loop {
+		return omp_continuum::unfold(|| {
 			match reader.read(&mut self.buffer[..]) {
 				Ok(n) => {
 					self.buffer.truncate(n);
-					return Ok(n);
+					return Some(Ok(n));
 				},
 				Err(e) if e.kind() == ErrorKind::Interrupted => (),
-				Err(e) => return Err(e),
+				Err(e) => return Some(Err(e)),
 			}
-		}
+			None
+		});
 	}
 
 	fn write_bytes_exact(&mut self, writer: &mut impl Write, bytes: usize) -> std::io::Result<()> {
@@ -423,28 +429,29 @@ pub(super) fn copy_all_but_n_bytes(
 	let mut empty_buffer_pool: Vec<TakeAllBuffer> = vec![];
 	let mut buffered_bytes: usize = 0;
 	let mut total_bytes_copied = 0;
-	loop {
-		loop {
+	omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> {
+		omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> {
 			// Try to buffer at least enough to write the entire first buffer.
 			let front_buffer = buffers.front();
 			if let Some(front_buffer) = front_buffer
 				&& buffered_bytes >= n + front_buffer.remaining_bytes()
 			{
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			let mut new_buffer = empty_buffer_pool.pop().unwrap_or_else(TakeAllBuffer::new);
 			let filled_bytes = new_buffer.fill_buffer(reader)?;
 			if filled_bytes == 0 {
 				// filled_bytes==0 => Eof
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			buffers.push_back(new_buffer);
 			buffered_bytes += filled_bytes;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		// If we've got <=n bytes buffered here we have nothing left to do.
 		if buffered_bytes <= n {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 
 		let excess_buffered_bytes = buffered_bytes - n;
@@ -459,7 +466,8 @@ pub(super) fn copy_all_but_n_bytes(
 		if let Some(buffer) = buffers.pop_front_if(|buffer| buffer.is_empty()) {
 			empty_buffer_pool.push(buffer);
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(total_bytes_copied)
 }
 
@@ -577,33 +585,34 @@ pub(super) fn copy_all_but_n_lines<R: Read, W: Write>(
 	let mut buffered_terminated_lines: usize = 0;
 	let mut empty_buffers = vec![];
 	let mut total_bytes_copied = 0;
-	loop {
+	omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> {
 		// Try to buffer enough such that we can write out the entire first buffer.
-		loop {
+		omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> {
 			// First check if we have enough lines buffered that we can write out the entire
 			// front buffer. If so, break.
 			let front_buffer = buffers.front();
 			if let Some(front_buffer) = front_buffer
 				&& buffered_terminated_lines > n + front_buffer.terminated_lines()
 			{
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			// Else we need to try to buffer more data...
 			let mut new_buffer = empty_buffers.pop().unwrap_or_else(TakeAllLinesBuffer::new);
 			let fill_result = new_buffer.fill_buffer(&mut reader, separator)?;
 			if fill_result.bytes == 0 {
 				// fill_result.bytes == 0 => EoF.
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			buffered_terminated_lines += fill_result.terminated_lines;
 			buffers.push_back(new_buffer);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		// If we've not buffered more lines than we need to hold back we must be done.
 		if buffered_terminated_lines < n
 			|| (buffered_terminated_lines == n && !buffers.back().unwrap().partial_line())
 		{
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 
 		let excess_buffered_terminated_lines = buffered_terminated_lines - n;
@@ -623,7 +632,8 @@ pub(super) fn copy_all_but_n_lines<R: Read, W: Write>(
 		if let Some(buffer) = buffers.pop_front_if(|buffer| buffer.is_empty()) {
 			empty_buffers.push(buffer);
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(total_bytes_copied)
 }
 
@@ -647,11 +657,14 @@ impl<T: Read> Read for TakeLines<T> {
 		match self.inner.read(buf) {
 			Ok(0) => Ok(0),
 			Ok(n) => {
-				for i in memchr_iter(self.separator, &buf[..n]) {
+				if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(memchr_iter(self.separator, &buf[..n])).try_for_each(|i| {
 					self.limit -= 1;
 					if self.limit == 0 {
-						return Ok(i + 1);
+						return std::ops::ControlFlow::Break(Ok(i + 1));
 					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+					return value;
 				}
 				Ok(n)
 			},
@@ -1052,14 +1065,20 @@ fn consumes_separate_value(token: &str) -> bool {
 		return false;
 	};
 	let mut chars = cluster.chars();
-	while let Some(c) = chars.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		match c {
 			// Value-taking shorts: a trailing `-n`/`-c` consumes the next
 			// token; anything after them in the cluster is an attached value.
-			'n' | 'c' => return chars.next().is_none(),
+			'n' | 'c' => return Some(std::ops::ControlFlow::Break(chars.next().is_none())),
 			'q' | 'v' | 'z' => {},
-			_ => return false,
+			_ => return Some(std::ops::ControlFlow::Break(false)),
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -1074,34 +1093,34 @@ fn arg_iterate(argv: Vec<OsString>) -> HeadResult<Vec<OsString>> {
 	rewritten.extend(iter.next());
 	let mut skip_value = false;
 	let mut seen_ddash = false;
-	for arg in iter {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(iter).try_for_each(|arg| {
 		if skip_value || seen_ddash {
 			skip_value = false;
 			rewritten.push(arg);
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let Some(token) = arg.to_str() else {
 			// Non-UTF-8 can't be an obsolete option like "-5"; treat it as a
 			// regular file argument.
 			rewritten.push(arg);
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		};
 		if token == "--" {
 			seen_ddash = true;
 			rewritten.push(arg);
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if matches!(token.as_bytes(), [b'-', b'0'..=b'9', ..]) {
 			match parse::parse_obsolete(token) {
 				Some(Ok(options)) => {
 					rewritten.extend(options);
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				},
 				Some(Err(parse::ParseError)) => {
-					return Err(HeadError::ParseError(format!(
+					return std::ops::ControlFlow::Break(Err(HeadError::ParseError(format!(
 						"bad argument format: {}",
 						token.quote()
-					)));
+					))));
 				},
 				None => {},
 			}
@@ -1110,6 +1129,9 @@ fn arg_iterate(argv: Vec<OsString>) -> HeadResult<Vec<OsString>> {
 			skip_value = consumes_separate_value(token);
 		}
 		rewritten.push(arg);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(rewritten)
 }
@@ -1253,7 +1275,7 @@ where
 	let mut check_last_byte_first_loop = true;
 	let mut bytes_remaining_to_search = file_size;
 
-	loop {
+	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<u64>> {
 		// the casts here are ok, `buffer.len()` should never be above a few k
 		let bytes_to_read_this_loop = bytes_remaining_to_search.min(buffer.len().try_into().unwrap());
 		let read_start_offset = bytes_remaining_to_search - bytes_to_read_this_loop;
@@ -1275,25 +1297,29 @@ where
 			{
 				if n == 0 {
 					input.rewind()?;
-					return Ok(file_size);
+					return Ok(std::ops::ControlFlow::Break(file_size));
 				}
 				assert_eq!(lines, 0);
 				lines = 1;
 			}
 		}
 
-		for separator_offset in memrchr_iter(separator, &buffer[..]) {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(memrchr_iter(separator, &buffer[..])), |separator_offset| -> io::Result<std::ops::ControlFlow<_>> {
 			lines += 1;
 			if lines == n + 1 {
 				input.rewind()?;
-				return Ok(read_start_offset + TryInto::<u64>::try_into(separator_offset).unwrap() + 1);
+				return Ok(std::ops::ControlFlow::Break(Ok(read_start_offset + TryInto::<u64>::try_into(separator_offset).unwrap() + 1)));
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value.map(std::ops::ControlFlow::Break);
 		}
 		if read_start_offset == 0 {
 			input.rewind()?;
-			return Ok(0);
+			return Ok(std::ops::ControlFlow::Break(0));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 fn is_seekable(input: &mut File) -> bool {
@@ -1396,9 +1422,9 @@ impl Utility for Head {
 			*first = false;
 		}
 		let mut out = host.stdout_writer();
-		for file in &options.files {
+		if let std::ops::ControlFlow::Break(Some(())) = IntoIterator::into_iter(&options.files).try_for_each(|file| {
 			if host.is_cancelled() {
-				break;
+				return std::ops::ControlFlow::Break(None);
 			}
 			let result = if file == "-" {
 				if print_headers {
@@ -1444,13 +1470,13 @@ impl Utility for Head {
 						print_header(&mut out, file.as_encoded_bytes(), &mut first);
 					}
 					host.error(format!("error reading {}: Is a directory", file.quote()), 1);
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				let mut input = match host.fs().open(&resolved) {
 					Ok(input) => input,
 					Err(err) => {
 						host.error(format!("cannot open {} for reading: {}", file.quote(), strip_errno(&err)), 1);
-						continue;
+						return std::ops::ControlFlow::Continue(());
 					},
 				};
 				if print_headers {
@@ -1467,10 +1493,13 @@ impl Utility for Head {
 				// A dead pipe ends the whole invocation; any other I/O error
 				// only fails this operand, and GNU keeps going.
 				if err.kind() == io::ErrorKind::BrokenPipe {
-					return crate::host::SIGPIPE_EXIT_CODE;
+					return std::ops::ControlFlow::Break(Some(()));
 				}
 				host.error(HeadError::Io { name, err }, 1);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return crate::host::SIGPIPE_EXIT_CODE;
 		}
 		if let Err(err) = out.flush() {
 			host.error(wrap_in_stdout_error(err), 1);

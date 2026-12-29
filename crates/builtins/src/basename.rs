@@ -59,15 +59,18 @@ impl Utility for Basename {
 			}
 		};
 
-		for name in names {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(names).try_for_each(|name| {
 			let Some(stripped) = basename(name, &suffix) else {
 				host.error(format!("invalid argument {}", name.quote()), 1);
-				return 1;
+				return std::ops::ControlFlow::Break(1);
 			};
 			if host.stdout.write_all(&stripped).is_err() || write!(host.stdout, "{line_ending}").is_err()
 			{
-				return 1;
+				return std::ops::ControlFlow::Break(1);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		if host.stdout.flush().is_err() {
 			return 1;

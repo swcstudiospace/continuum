@@ -316,24 +316,24 @@ fn check_remote_sources(
 	vfs: &dyn Fn(&OsStr) -> bool,
 ) -> Result<Vec<OsString>, RsyncError> {
 	let mut checked = Vec::with_capacity(remote_args.len());
-	for (i, arg) in remote_args.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = remote_args.iter().enumerate().try_for_each(|(i, arg)| {
 		if i == 0 {
 			checked.push(arg.clone());
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let mut port = rsync_port;
 		let Some(found) = hostspec(arg, Some(&mut port), vfs) else {
-			return Err(syntax(
+			return std::ops::ControlFlow::Break(Err(syntax(
 				format!(
 					"Unexpected local arg: {}\nIf arg is a remote file/dir, prefix it with a colon \
 					 (:).",
 					String::from_utf8_lossy(&os_bytes_lossy(arg))
 				),
 				1589,
-			));
+			)));
 		};
 		if !found.host.is_empty() && found.host != machine {
-			return Err(syntax("All source args must come from the same machine.", 1593));
+			return std::ops::ControlFlow::Break(Err(syntax("All source args must come from the same machine.", 1593)));
 		}
 		if port != rsync_port {
 			let text = if rsync_port == 0 || port == 0 {
@@ -341,13 +341,16 @@ fn check_remote_sources(
 			} else {
 				"All source args must use the same port number."
 			};
-			return Err(syntax(text, 1600));
+			return std::ops::ControlFlow::Break(Err(syntax(text, 1600)));
 		}
 		if rsync_port == 0 && found.path.is_empty() {
 			checked.push(OsString::from("."));
 		} else {
 			checked.push(bytes_os_lossy(found.path).into_owned());
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(checked)
 }
@@ -375,16 +378,19 @@ fn check_local_sources(
 	sources: &[OsString],
 	vfs: &dyn Fn(&OsStr) -> bool,
 ) -> Result<(), RsyncError> {
-	for (i, arg) in sources.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = sources.iter().enumerate().try_for_each(|(i, arg)| {
 		if arg.is_empty() {
-			return Err(syntax("Empty source arg specified.", 1569));
+			return std::ops::ControlFlow::Break(Err(syntax("Empty source arg specified.", 1569)));
 		}
 		if i > 0 && hostspec(arg, Some(&mut 0), vfs).is_some() {
-			return Err(syntax(
+			return std::ops::ControlFlow::Break(Err(syntax(
 				format!("Unexpected remote arg: {}", String::from_utf8_lossy(&os_bytes_lossy(arg))),
 				1573,
-			));
+			)));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(())
 }
@@ -485,57 +491,69 @@ fn parse_hostspec(s: &[u8], url: bool) -> Option<(HostSpec<'_>, Option<i32>)> {
 	let mut user_len = 0;
 	let mut port = None;
 	let mut i = 0;
-	loop {
+	match omp_continuum::unfold(|| {
 		let Some(&c) = s.get(i) else {
 			if !url {
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
 			host_len.get_or_insert(i - host_start);
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		};
 		if c == b':' || c == b'/' {
 			host_len.get_or_insert(i - host_start);
 			i += 1;
 			if c == b'/' {
 				if !url {
-					return None;
+					return Some(std::ops::ControlFlow::Break(None));
 				}
 			} else if url {
 				let digits = i;
-				while s.get(i).is_some_and(u8::is_ascii_digit) {
+				omp_continuum::unfold(|| {
+					if !(s.get(i).is_some_and(u8::is_ascii_digit)) {
+						return Some(());
+					}
 					i += 1;
-				}
+					None
+				});
 				port = Some(atoi(&s[digits..i]));
 				if let Some(&next) = s.get(i) {
 					if next != b'/' {
-						return None;
+						return Some(std::ops::ControlFlow::Break(None));
 					}
 					i += 1;
 				}
 			}
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		if c == b'@' {
 			user_len = i + 1;
 			host_start = i + 1;
 		} else if c == b'[' {
 			if i != host_start {
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
 			host_start += 1;
-			while s.get(i).is_some_and(|&b| b != b']' && b != b'/') {
+			omp_continuum::unfold(|| {
+				if !(s.get(i).is_some_and(|&b| b != b']' && b != b'/')) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			let len = i - host_start;
 			host_len = Some(len);
 			let closed = s.get(i) == Some(&b']');
 			let follows_ok = matches!(s.get(i + 1), None | Some(b'/' | b':'));
 			if !closed || !follows_ok || len == 0 {
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
 		}
 		i += 1;
-	}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	let host_len = host_len.unwrap_or(0);
 	let mut host = Vec::with_capacity(user_len + host_len);
 	host.extend_from_slice(&s[..user_len]);

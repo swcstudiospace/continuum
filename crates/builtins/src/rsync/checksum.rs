@@ -233,7 +233,7 @@ impl NameTable {
 		let mut seen = [false; 256];
 		let mut out = Vec::new();
 		let mut saw_token = false;
-		for token in list.split(|&b| is_c_space(b)).filter(|t| !t.is_empty()) {
+		list.split(|&b| is_c_space(b)).filter(|t| !t.is_empty()).for_each(|token| {
 			saw_token = true;
 			if let Some(entry) = self.lookup(token)
 				&& !seen[usize::from(entry.num)]
@@ -241,7 +241,7 @@ impl NameTable {
 				seen[usize::from(entry.num)] = true;
 				out.push(entry.main);
 			}
-		}
+		});
 		if saw_token && out.is_empty() {
 			out.push("INVALID");
 		}
@@ -267,14 +267,14 @@ impl NameTable {
 	fn ranks(&self, ours: &[&str]) -> [u8; 256] {
 		let mut saw = [0u8; 256];
 		let mut cnt = 0u8;
-		for name in ours {
+		IntoIterator::into_iter(ours).for_each(|name| {
 			if let Some(entry) = self.lookup(name.as_bytes())
 				&& saw[usize::from(entry.num)] == 0
 			{
 				cnt = cnt.saturating_add(1);
 				saw[usize::from(entry.num)] = cnt;
 			}
-		}
+		});
 		saw
 	}
 
@@ -283,18 +283,19 @@ impl NameTable {
 		let saw = self.ranks(ours);
 		let mut best = self.saw_len();
 		let mut chosen = None;
-		for token in theirs.split(|&b| b == b' ').filter(|t| !t.is_empty()) {
-			let Some(entry) = self.lookup(token) else { continue };
+		let _ = theirs.split(|&b| b == b' ').filter(|t| !t.is_empty()).try_for_each(|token| {
+			let Some(entry) = self.lookup(token) else { return std::ops::ControlFlow::Continue(()) };
 			let rank = usize::from(saw[usize::from(entry.num)]);
 			if rank == 0 || best <= rank {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			best = rank;
 			chosen = Some(entry.main);
 			if best == 1 {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		chosen
 	}
 
@@ -311,9 +312,9 @@ impl NameTable {
 		let mut saw = self.ranks(&parsed);
 		if md4_family {
 			let md4 = saw[usize::from(CsumType::Md4.num())];
-			for kind in [CsumType::Md4Archaic, CsumType::Md4Busted, CsumType::Md4Old] {
+			IntoIterator::into_iter([CsumType::Md4Archaic, CsumType::Md4Busted, CsumType::Md4Old]).for_each(|kind| {
 				saw[usize::from(kind.num())] = md4;
-			}
+			});
 		}
 		nums.iter().all(|&n| saw[usize::from(n)] != 0)
 	}
@@ -413,10 +414,10 @@ pub(crate) fn checksum1(buf: &[u8]) -> u32 {
 fn sums(buf: &[u8]) -> (u32, u32) {
 	let mut s1: u32 = 0;
 	let mut s2: u32 = 0;
-	for &b in buf {
+	IntoIterator::into_iter(buf).for_each(|&b| {
 		s1 = s1.wrapping_add(signed(b));
 		s2 = s2.wrapping_add(s1);
-	}
+	});
 	(s1, s2)
 }
 
@@ -498,9 +499,9 @@ impl Md4 {
 			self.filled = 0;
 		}
 		let (blocks, rest) = data.as_chunks::<64>();
-		for block in blocks {
+		IntoIterator::into_iter(blocks).for_each(|block| {
 			md4_compress(&mut self.state, block);
-		}
+		});
 		self.block[..rest.len()].copy_from_slice(rest);
 		self.filled = rest.len();
 	}
@@ -520,34 +521,34 @@ impl Md4 {
 			self.update(&pad[..pad_len + 8]);
 		}
 		let mut out = [0u8; 16];
-		for (dst, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {
+		out.as_chunks_mut::<4>().0.iter_mut().zip(self.state).for_each(|(dst, word)| {
 			*dst = word.to_le_bytes();
-		}
+		});
 		out
 	}
 }
 
 fn md4_compress(state: &mut [u32; 4], block: &[u8; 64]) {
 	let mut x = [0u32; 16];
-	for (word, &bytes) in x.iter_mut().zip(block.as_chunks::<4>().0) {
+	x.iter_mut().zip(block.as_chunks::<4>().0).for_each(|(word, &bytes)| {
 		*word = u32::from_le_bytes(bytes);
-	}
+	});
 	let [mut a, mut b, mut c, mut d] = *state;
 	const ROUND2: u32 = 0x5a82_7999;
 	const ROUND3: u32 = 0x6ed9_eba1;
 	const ORDER3: [usize; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
-	for i in 0..16 {
+	(0..16).for_each(|i| {
 		let f = (b & c) | (!b & d);
 		let t = a.wrapping_add(f).wrapping_add(x[i]).rotate_left([3, 7, 11, 19][i % 4]);
 		(a, b, c, d) = (d, t, b, c);
-	}
-	for i in 0..16 {
+	});
+	(0..16).for_each(|i| {
 		let g = (b & c) | (b & d) | (c & d);
 		let k = (i % 4) * 4 + i / 4;
 		let t = a.wrapping_add(g).wrapping_add(x[k]).wrapping_add(ROUND2).rotate_left([3, 5, 9, 13][i % 4]);
 		(a, b, c, d) = (d, t, b, c);
-	}
-	for i in 0..16 {
+	});
+	(0..16).for_each(|i| {
 		let h = b ^ c ^ d;
 		let t = a
 			.wrapping_add(h)
@@ -555,7 +556,7 @@ fn md4_compress(state: &mut [u32; 4], block: &[u8; 64]) {
 			.wrapping_add(ROUND3)
 			.rotate_left([3, 9, 11, 15][i % 4]);
 		(a, b, c, d) = (d, t, b, c);
-	}
+	});
 	state[0] = state[0].wrapping_add(a);
 	state[1] = state[1].wrapping_add(b);
 	state[2] = state[2].wrapping_add(c);
@@ -714,14 +715,18 @@ pub(crate) fn file_checksum(
 ) -> io::Result<Vec<u8>> {
 	let mut digest = FileDigest::new(kind, proto);
 	let mut buf = [0u8; 32 * 1024];
-	loop {
+	match omp_continuum::unfold(|| {
 		match reader.read(&mut buf) {
-			Ok(0) => break,
+			Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 			Ok(n) => digest.update(&buf[..n]),
 			Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
-			Err(err) => return Err(err),
+			Err(err) => return Some(std::ops::ControlFlow::Break(Err(err))),
 		}
-	}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	Ok(digest.finish())
 }
 
@@ -765,22 +770,30 @@ impl SumHead {
 			let max_blength = max_block_len(proto);
 			let mut c: i64 = 1;
 			let mut l = len >> 2;
-			while l != 0 {
+			omp_continuum::unfold(|| {
+				if !(l != 0) {
+					return Some(());
+				}
 				c <<= 1;
 				l >>= 2;
-			}
+				None
+			});
 			if c >= max_blength {
 				max_blength
 			} else {
 				// Largest multiple of 8 whose square does not exceed len.
 				let mut b: i64 = 0;
-				while c >= 8 {
+				omp_continuum::unfold(|| {
+					if !(c >= 8) {
+						return Some(());
+					}
 					b |= c;
 					if len < b * b {
 						b &= !c;
 					}
 					c >>= 1;
-				}
+					None
+				});
 				b.max(block_size)
 			}
 		};
@@ -790,15 +803,23 @@ impl SumHead {
 		} else {
 			let mut bits = BLOCKSUM_BIAS;
 			let mut l = len >> 1;
-			while l != 0 {
+			omp_continuum::unfold(|| {
+				if !(l != 0) {
+					return Some(());
+				}
 				bits += 2;
 				l >>= 1;
-			}
+				None
+			});
 			let mut c = blength >> 1;
-			while c != 0 && bits != 0 {
+			omp_continuum::unfold(|| {
+				if !(c != 0 && bits != 0) {
+					return Some(());
+				}
 				bits -= 1;
 				c >>= 1;
-			}
+				None
+			});
 			// Add a bit, subtract the 32 rolling-sum bits, round up to bytes.
 			((bits + 1 - 32 + 7) / 8).max(csum_length).min(max_s2length)
 		};

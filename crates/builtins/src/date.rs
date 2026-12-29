@@ -84,7 +84,7 @@ mod format_modifiers {
 	fn format_directives(input: &str) -> impl Iterator<Item = FormatDirective<'_>> {
 		let mut percents = memchr::memchr_iter(b'%', input.as_bytes());
 		std::iter::from_fn(move || {
-			for start in &mut percents {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&mut percents).try_for_each(|start| {
 				let rest = &input[start + 1..];
 				let flags = rest
 					.bytes()
@@ -93,13 +93,16 @@ mod format_modifiers {
 				let width = flags + rest.as_bytes()[flags..].iter().take_while(|b| b.is_ascii_digit()).count();
 				let spec = width + rest.as_bytes()[width..].iter().take_while(|&&b| b == b':').count();
 				if rest.as_bytes().get(spec).is_some_and(u8::is_ascii_alphabetic) {
-					return Some(FormatDirective {
+					return std::ops::ControlFlow::Break(Some(FormatDirective {
 						span:  start..start + spec + 2,
 						flags: &rest[..flags],
 						width: &rest[flags..width],
 						spec:  &rest[width..=spec],
-					});
+					}));
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 			None
 		})
@@ -153,7 +156,7 @@ mod format_modifiers {
 
 		let broken_down = BrokenDownTime::from(date);
 
-		for FormatDirective { span, flags, width: width_str, spec } in format_directives(&temp_format) {
+		IntoIterator::into_iter(format_directives(&temp_format)).try_for_each(|FormatDirective { span, flags, width: width_str, spec }| -> Result<(), FormatError> {
 			// Add text before this match
 			result.push_str(&temp_format[last_end..span.start]);
 
@@ -174,7 +177,8 @@ mod format_modifiers {
 			}
 
 			last_end = span.end;
-		}
+			Ok(())
+		})?;
 
 		// Add remaining text
 		result.push_str(&temp_format[last_end..]);
@@ -304,7 +308,7 @@ mod format_modifiers {
 		let mut force_sign = false;
 		let mut underscore_flag = false;
 
-		for flag in flags.chars() {
+		flags.chars().for_each(|flag| {
 			match flag {
 				'-' => {
 					no_pad = true;
@@ -333,7 +337,7 @@ mod format_modifiers {
 				},
 				_ => {},
 			}
-		}
+		});
 
 		// Apply case modifications (uppercase takes precedence over swap_case)
 		if uppercase {
@@ -973,7 +977,7 @@ fn strip_parenthesized_comments(input: &str) -> Cow<'_, str> {
 	let mut result = String::with_capacity(input.len());
 	let mut depth = 0;
 
-	for c in input.chars() {
+	input.chars().for_each(|c| {
 		match c {
 			'(' => {
 				depth += 1;
@@ -986,7 +990,7 @@ fn strip_parenthesized_comments(input: &str) -> Cow<'_, str> {
 			},
 			_ => {},
 		}
-	}
+	});
 
 	Cow::Owned(result)
 }
@@ -1072,15 +1076,15 @@ fn rewrite_date_argv(argv: Vec<OsString>) -> Vec<OsString> {
 	}
 	let mut skip_value = false;
 	let mut opts_ended = false;
-	for arg in argv {
+	IntoIterator::into_iter(argv).for_each(|arg| {
 		if skip_value || opts_ended {
 			skip_value = false;
 			out.push(arg);
-			continue;
+			return;
 		}
 		let Some(token) = arg.to_str() else {
 			out.push(arg);
-			continue;
+			return;
 		};
 		if token == "--" {
 			opts_ended = true;
@@ -1111,7 +1115,7 @@ fn rewrite_date_argv(argv: Vec<OsString>) -> Vec<OsString> {
 		} else if let Some(cluster) = token.strip_prefix('-').filter(|rest| !rest.is_empty()) {
 			// Walk a short-option cluster (`-uI`, `-ud @0`, `-Ihours`).
 			let mut rewrote = false;
-			for (index, ch) in cluster.char_indices() {
+			let _ = cluster.char_indices().try_for_each(|(index, ch)| {
 				if ch == 'I' {
 					let flags = &cluster[..index];
 					let rest = &cluster[index + ch.len_utf8()..];
@@ -1121,7 +1125,7 @@ fn rewrite_date_argv(argv: Vec<OsString>) -> Vec<OsString> {
 					let spec = if rest.is_empty() { DATE } else { rest };
 					out.push(format!("--iso-8601={spec}").into());
 					rewrote = true;
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				if VALUE_SHORTS.contains(&ch) {
 					// The remainder of the token (or the next token when the
@@ -1129,16 +1133,17 @@ fn rewrite_date_argv(argv: Vec<OsString>) -> Vec<OsString> {
 					if cluster[index + ch.len_utf8()..].is_empty() {
 						skip_value = true;
 					}
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			if !rewrote {
 				out.push(arg);
 			}
 		} else {
 			out.push(arg);
 		}
-	}
+	});
 	out
 }
 
@@ -1197,7 +1202,7 @@ fn parse_bsd_adjustment(spec: &str) -> Option<BsdAdjustment> {
 
 /// Apply BSD `-v` adjustments to `date` in command-line order.
 fn apply_bsd_adjustments(mut date: Zoned, adjustments: &[BsdAdjustment]) -> Result<Zoned, String> {
-	for adjustment in adjustments {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(adjustments), |adjustment| -> Result<std::ops::ControlFlow<_>, String> {
 		date = match *adjustment {
 			BsdAdjustment::Offset(value, unit) => {
 				let span = Span::new();
@@ -1234,10 +1239,10 @@ fn apply_bsd_adjustments(mut date: Zoned, adjustments: &[BsdAdjustment]) -> Resu
 					},
 					BsdAdjustUnit::Month => with.month(narrow('m')?),
 					BsdAdjustUnit::Week => {
-						return Err(format!(
+						return Ok(std::ops::ControlFlow::Break(Err(format!(
 							"unsupported adjustment: '{value}w' (setting the week is not \
 							 implemented; use an offset like '+{value}w')"
-						));
+						))));
 					},
 					BsdAdjustUnit::Day => with.day(narrow('d')?),
 					BsdAdjustUnit::Hour => with.hour(narrow('H')?),
@@ -1249,6 +1254,9 @@ fn apply_bsd_adjustments(mut date: Zoned, adjustments: &[BsdAdjustment]) -> Resu
 					.map_err(|error| format!("cannot adjust date ({error})"))?
 			},
 		};
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(date)
 }
@@ -1728,10 +1736,10 @@ fn date_main(host: &mut Host, matches: &ArgMatches) -> Result<(), DateError> {
 
 	// Format all the dates
 	let config = Config::new().custom(PosixCustom::new()).lenient(true);
-	for date in dates {
+	if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(IntoIterator::into_iter(dates), |date| -> Result<std::ops::ControlFlow<_>, DateError> {
 		// host cancellation between lines.
 		if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-			break;
+			return Ok(std::ops::ControlFlow::Break(None));
 		}
 		match date {
 			Ok(date) => {
@@ -1743,7 +1751,7 @@ fn date_main(host: &mut Host, matches: &ArgMatches) -> Result<(), DateError> {
 						Ok(date) => date,
 						Err(message) => {
 							let _ = stdout.flush();
-							return Err(DateError::new(1, message));
+							return Ok(std::ops::ControlFlow::Break(Some(Err(DateError::new(1, message)))));
 						},
 					}
 				};
@@ -1757,17 +1765,17 @@ fn date_main(host: &mut Host, matches: &ArgMatches) -> Result<(), DateError> {
 						.map_err(|e| DateError::new(1, format!("write error: {e}")))?,
 					Err(e) => {
 						let _ = stdout.flush();
-						return Err(DateError::new(
+						return Ok(std::ops::ControlFlow::Break(Some(Err(DateError::new(
 							1,
 							format!("invalid format '{format_string}' ({e})"),
-						));
+						)))));
 					},
 				}
 			},
 			Err((input, _err)) => {
 				// A departed reader ends the run; the host maps it to SIGPIPE.
 				if stdout.flush().is_err_and(|e| e.kind() == io::ErrorKind::BrokenPipe) {
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(Some(Ok(()))));
 				}
 				// context stderr, record the failure exit code, and keep
 				// processing the remaining lines.
@@ -1775,6 +1783,9 @@ fn date_main(host: &mut Host, matches: &ArgMatches) -> Result<(), DateError> {
 				had_error = true;
 			},
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 
 	stdout

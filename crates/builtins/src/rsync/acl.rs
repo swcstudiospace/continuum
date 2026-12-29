@@ -296,12 +296,12 @@ pub(super) fn encode_posix_acl_xattr(entries: &[PosixEntry]) -> Vec<u8> {
 	sorted.sort_by_key(|e| (e.tag, e.id));
 	let mut out = Vec::with_capacity(ACL_EA_HDR_LEN + sorted.len() * ACL_EA_ENT_LEN);
 	out.extend_from_slice(&ACL_EA_VERSION.to_le_bytes());
-	for e in sorted {
+	IntoIterator::into_iter(sorted).for_each(|e| {
 		out.extend_from_slice(&e.tag.to_le_bytes());
 		out.extend_from_slice(&e.perm.to_le_bytes());
 		let id = if matches!(e.tag, RACL_USER | RACL_GROUP) { e.id } else { RACL_UNDEFINED_ID };
 		out.extend_from_slice(&id.to_le_bytes());
-	}
+	});
 	out
 }
 
@@ -309,7 +309,7 @@ pub(super) fn encode_posix_acl_xattr(entries: &[PosixEntry]) -> Vec<u8> {
 /// ignored, and named entries are ordered users first, then by id.
 pub(super) fn posix_entries_to_acl(entries: &[PosixEntry]) -> RsyncAcl {
 	let mut acl = RsyncAcl::default();
-	for e in entries {
+	IntoIterator::into_iter(entries).for_each(|e| {
 		let access = u32::from(e.perm & 7);
 		let slot = match e.tag {
 			RACL_USER_OBJ => &mut acl.user_obj,
@@ -318,18 +318,18 @@ pub(super) fn posix_entries_to_acl(entries: &[PosixEntry]) -> RsyncAcl {
 			RACL_OTHER => &mut acl.other_obj,
 			RACL_USER => {
 				acl.names.push(IdAccess { id: e.id, access: access | NAME_IS_USER });
-				continue;
+				return;
 			},
 			RACL_GROUP => {
 				acl.names.push(IdAccess { id: e.id, access });
-				continue;
+				return;
 			},
-			_ => continue,
+			_ => return,
 		};
 		if *slot == NO_ENTRY {
 			*slot = access as u8;
 		}
-	}
+	});
 	acl.names.sort_by_key(|ida| (!ida.is_user(), ida.id));
 	acl
 }
@@ -340,13 +340,13 @@ pub(super) fn acl_to_posix_entries(acl: &RsyncAcl) -> Vec<PosixEntry> {
 	let entry = |tag, perm: u32, id| PosixEntry { tag, perm: (perm & 7) as u16, id };
 	let mut out = vec![entry(RACL_USER_OBJ, u32::from(acl.user_obj & !NO_ENTRY), RACL_UNDEFINED_ID)];
 	let users = acl.names.iter().take_while(|ida| ida.is_user()).count();
-	for ida in &acl.names[..users] {
+	IntoIterator::into_iter(&acl.names[..users]).for_each(|ida| {
 		out.push(entry(RACL_USER, ida.access & !NAME_IS_USER, ida.id));
-	}
+	});
 	out.push(entry(RACL_GROUP_OBJ, u32::from(acl.group_obj & !NO_ENTRY), RACL_UNDEFINED_ID));
-	for ida in &acl.names[users..] {
+	IntoIterator::into_iter(&acl.names[users..]).for_each(|ida| {
 		out.push(entry(RACL_GROUP, ida.access, ida.id));
-	}
+	});
 	if acl.mask_obj != NO_ENTRY {
 		out.push(entry(RACL_MASK, u32::from(acl.mask_obj), RACL_UNDEFINED_ID));
 	}
@@ -366,16 +366,16 @@ pub(super) fn apply_mode_to_entries(entries: &mut [PosixEntry], acl: &RsyncAcl, 
 	} else if (old_mode & S_ISUID != 0 && mode & S_ISUID == 0) || (old_mode & S_ISGID != 0 && mode & S_ISGID == 0) {
 		mode &= !0o077;
 	}
-	for e in entries.iter_mut() {
+	entries.iter_mut().for_each(|e| {
 		let perm = match e.tag {
 			RACL_USER_OBJ => (mode >> 6) & 7,
 			RACL_GROUP_OBJ if acl.group_obj == NO_ENTRY => (mode >> 3) & 7,
 			RACL_MASK if acl.mask_obj != NO_ENTRY => (mode >> 3) & 7,
 			RACL_OTHER => mode & 7,
-			_ => continue,
+			_ => return,
 		};
 		e.perm = perm as u16;
-	}
+	});
 	(old_mode & !0o777) | (mode & 0o777)
 }
 }
@@ -383,13 +383,13 @@ pub(super) fn apply_mode_to_entries(entries: &mut [PosixEntry], acl: &RsyncAcl, 
 /// `--fake-super` storage: four little-endian objects, then (id, access) pairs.
 pub(crate) fn encode_fake_acl(acl: &RsyncAcl) -> Vec<u8> {
 	let mut out = Vec::with_capacity(16 + acl.names.len() * 8);
-	for obj in [acl.user_obj, acl.group_obj, acl.mask_obj, acl.other_obj] {
+	IntoIterator::into_iter([acl.user_obj, acl.group_obj, acl.mask_obj, acl.other_obj]).for_each(|obj| {
 		out.extend_from_slice(&u32::from(obj).to_le_bytes());
-	}
-	for ida in &acl.names {
+	});
+	IntoIterator::into_iter(&acl.names).for_each(|ida| {
 		out.extend_from_slice(&ida.id.to_le_bytes());
 		out.extend_from_slice(&ida.access.to_le_bytes());
-	}
+	});
 	out
 }
 
@@ -455,28 +455,29 @@ impl AclSender {
 		}
 		w.write_varint(0)?;
 		let mut flags = 0;
-		for (obj, bit) in [
+		IntoIterator::into_iter([
 			(acl.user_obj, XMIT_USER_OBJ),
 			(acl.group_obj, XMIT_GROUP_OBJ),
 			(acl.mask_obj, XMIT_MASK_OBJ),
 			(acl.other_obj, XMIT_OTHER_OBJ),
-		] {
+		]).for_each(|(obj, bit)| {
 			if obj != NO_ENTRY {
 				flags |= bit;
 			}
-		}
+		});
 		if !acl.names.is_empty() {
 			flags |= XMIT_NAME_LIST;
 		}
 		w.write_u8(flags)?;
-		for obj in [acl.user_obj, acl.group_obj, acl.mask_obj, acl.other_obj] {
+		IntoIterator::into_iter([acl.user_obj, acl.group_obj, acl.mask_obj, acl.other_obj]).try_for_each(|obj| -> io::Result<()> {
 			if obj != NO_ENTRY {
 				w.write_varint(i32::from(obj))?;
 			}
-		}
+			Ok(())
+		})?;
 		if !acl.names.is_empty() {
 			w.write_varint(wire_int(acl.names.len() as u64)?)?;
-			for ida in &acl.names {
+			IntoIterator::into_iter(&acl.names).try_for_each(|ida| -> io::Result<()> {
 				let mut xbits = ida.access << 2;
 				let name = if ida.is_user() {
 					xbits |= XFLAG_NAME_IS_USER;
@@ -496,7 +497,8 @@ impl AclSender {
 					},
 					_ => w.write_varint(xbits as i32)?,
 				}
-			}
+				Ok(())
+			})?;
 		}
 		let ndx = u32::try_from(cache.len())
 			.map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many ACLs"))?;
@@ -572,18 +574,19 @@ impl AclReceiver {
 
 		let mut acl = RsyncAcl::default();
 		let flags = r.read_u8().map_err(RsyncError::from_stream)?;
-		for (bit, slot) in [
+		IntoIterator::into_iter([
 			(XMIT_USER_OBJ, &mut acl.user_obj),
 			(XMIT_GROUP_OBJ, &mut acl.group_obj),
 			(XMIT_MASK_OBJ, &mut acl.mask_obj),
 			(XMIT_OTHER_OBJ, &mut acl.other_obj),
-		] {
+		]).try_for_each(|(bit, slot)| -> Result<(), RsyncError> {
 			if flags & bit != 0 {
 				let access = r.read_varint().map_err(RsyncError::from_stream)? as u32;
 				self.check_access(access, self.flavor.valid_obj_bits())?;
 				*slot = access as u8;
 			}
-		}
+			Ok(())
+		})?;
 		let mut computed_mask: u8 = 0;
 		if flags & XMIT_NAME_LIST != 0 {
 			computed_mask = self.recv_names(r, &mut acl.names, ids)?;
@@ -612,7 +615,7 @@ impl AclReceiver {
 		names.reserve_exact(count);
 		let mut computed: u8 = 0;
 		let root = self.opts.root_level();
-		for _ in 0..count {
+		(0..count).try_for_each(|_| -> Result<(), RsyncError> {
 			let mut id = r.read_varint().map_err(RsyncError::from_stream)? as u32;
 			let raw = r.read_varint().map_err(RsyncError::from_stream)? as u32;
 			let mut access = raw >> 2;
@@ -631,7 +634,8 @@ impl AclReceiver {
 			}
 			names.push(IdAccess { id, access });
 			computed |= access as u8;
-		}
+			Ok(())
+		})?;
 		Ok(computed & !NO_ENTRY)
 	}
 
@@ -677,11 +681,11 @@ impl AclReceiver {
 
 	/// match_acl_ids: without inc-recursion, maps every cached id once the id lists arrived.
 	pub(crate) fn remap_ids(&mut self, ids: &mut dyn AclIdMap) {
-		for acl in self.access.iter_mut().chain(self.default.iter_mut()) {
-			for ida in &mut acl.names {
+		self.access.iter_mut().chain(self.default.iter_mut()).for_each(|acl| {
+			IntoIterator::into_iter(&mut acl.names).for_each(|ida| {
 				ida.id = if ida.is_user() { ids.match_uid(ida.id) } else { ids.match_gid(ida.id) };
-			}
-		}
+			});
+		});
 	}
 }
 
@@ -1148,7 +1152,7 @@ mod sys {
 			}
 			let mut names = Vec::new();
 			let mut which = ACL_FIRST_ENTRY;
-			loop {
+			match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ReadError> {
 				let mut entry: AclEntryT = ptr::null_mut();
 				// SAFETY: acl is valid; entry receives a borrowed entry pointer.
 				let rc = unsafe { acl_get_entry(acl.0, which, &mut entry) };
@@ -1157,12 +1161,16 @@ mod sys {
 				if rc != 0 && rc != 1 {
 					let err = last();
 					if rc == -1 && err.raw_os_error() == Some(libc::EINVAL) {
-						break;
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 					}
-					return Err(ReadError::Unpack("sys_acl_get_entry", err));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(ReadError::Unpack("sys_acl_get_entry", err)))));
 				}
 				names.push(entry_info(entry).map_err(|err| ReadError::Unpack("sys_acl_get_info", err))?);
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
+			};
 			Ok(names)
 		}
 
@@ -1196,18 +1204,18 @@ mod sys {
 				return Err(io::Error::from_raw_os_error(rc));
 			}
 			let mut bits = u32::from(tag == ACL_EXTENDED_ALLOW);
-			for bit in FLAG_BITS {
+			IntoIterator::into_iter(FLAG_BITS).for_each(|bit| {
 				// SAFETY: flagset belongs to the live entry.
 				if unsafe { acl_get_flag_np(flagset, 1 << (bit + 3)) } == 1 {
 					bits |= 1 << bit;
 				}
-			}
-			for bit in PERM_BITS {
+			});
+			IntoIterator::into_iter(PERM_BITS).for_each(|bit| {
 				// SAFETY: permset belongs to the live entry.
 				if unsafe { acl_get_perm_np(permset, 1 << (bit - 11)) } == 1 {
 					bits |= 1 << bit;
 				}
-			}
+			});
 			if id_type == ID_TYPE_UID {
 				bits |= NAME_IS_USER;
 			}
@@ -1221,13 +1229,16 @@ mod sys {
 			if acl.0.is_null() {
 				return Err(WriteError::Pack(": sys_acl_init()", last()));
 			}
-			for ida in names {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(names), |ida| -> Result<std::ops::ControlFlow<_>, WriteError> {
 				let mut entry: AclEntryT = ptr::null_mut();
 				// SAFETY: acl.0 is valid and may be reallocated in place by the call.
 				if unsafe { acl_create_entry(&mut acl.0, &mut entry) } != 0 {
-					return Err(WriteError::Pack(" sys_acl_create_entry()", last()));
+					return Ok(std::ops::ControlFlow::Break(Err(WriteError::Pack(" sys_acl_create_entry()", last()))));
 				}
 				set_info(entry, *ida).map_err(|err| WriteError::Pack(" sys_acl_set_info()", err))?;
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				return value;
 			}
 			// SAFETY: fd is pinned by Tree::with_fd; acl is a valid ACL.
 			if unsafe { acl_set_fd_np(fd, acl.0, ACL_TYPE_EXTENDED) } != 0 {
@@ -1250,16 +1261,16 @@ mod sys {
 				}
 				acl_clear_flags_np(flagset);
 				acl_clear_perms(permset);
-				for bit in FLAG_BITS {
+				IntoIterator::into_iter(FLAG_BITS).for_each(|bit| {
 					if bits & (1 << bit) != 0 {
 						acl_add_flag_np(flagset, 1 << (bit + 3));
 					}
-				}
-				for bit in PERM_BITS {
+				});
+				IntoIterator::into_iter(PERM_BITS).for_each(|bit| {
 					if bits & (1 << bit) != 0 {
 						acl_add_perm(permset, 1 << (bit - 11));
 					}
-				}
+				});
 				let rc = if ida.is_user() {
 					mbr_uid_to_uuid(ida.id, uuid.as_mut_ptr())
 				} else {

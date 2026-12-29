@@ -172,7 +172,7 @@ fn output_flist(
 		format!("[{who}] flist start={}, used={used}, low=0, high={}\n", list.ndx_start, used - 1)
 			.as_bytes(),
 	);
-	for (i, e) in list.entries.iter().enumerate() {
+	list.entries.iter().enumerate().for_each(|(i, e)| {
 		let uid = if show_uid { format!(" uid={}", e.uid) } else { String::new() };
 		let gid = if show_gid {
 			if e.flags & crate::rsync::consts::FLAG_SKIP_GROUP != 0 {
@@ -203,7 +203,7 @@ fn output_flist(
 				.as_bytes(),
 		);
 		logger.rprintf(LogCode::Info, &line);
-	}
+	});
 }
 
 /// Upstream start_filelist_progress.
@@ -268,9 +268,9 @@ fn sort_with_order<T>(entries: Vec<(FileEntry, T)>, proto: crate::rsync::wire::P
 	let mut idx: Vec<usize> = (0..n).collect();
 	idx.sort_by(|&a, &b| f_name_cmp(&entries[a].0, &entries[b].0, proto));
 	let mut order = vec![0u32; n];
-	for (pos, &t) in idx.iter().enumerate() {
+	idx.iter().enumerate().for_each(|(pos, &t)| {
 		order[t] = pos as u32;
-	}
+	});
 	let mut slots: Vec<Option<(FileEntry, T)>> = entries.into_iter().map(Some).collect();
 	let sorted = idx.iter().filter_map(|&t| slots[t].take()).collect();
 	(sorted, order)
@@ -427,11 +427,12 @@ impl Scanner {
 	) -> Result<Self, RsyncError> {
 		let o = &ctx.opts;
 		let mut srcs = Vec::with_capacity(sources.len());
-		for s in sources {
+		IntoIterator::into_iter(sources).try_for_each(|s| -> Result<(), RsyncError> {
 			let mut b = os_bytes(s).map_err(|e| RsyncError::new(RERR_SYNTAX, format!("{e}")))?.to_vec();
 			forward_slashes(&mut b);
 			srcs.push(b);
-		}
+			Ok(())
+		})?;
 		let follow = o.copy_links || o.copy_unsafe_links || o.copy_dirlinks || o.insecure_links;
 		let access = if follow {
 			Access::Follow
@@ -588,7 +589,7 @@ impl Scanner {
 	fn anchor_for(&self, base: u32, name: &[u8]) -> io::Result<(Tree, Vec<u8>)> {
 		let full = self.full_path_bytes(base, name);
 		let mut best: Option<&Anchor> = None;
-		for a in &self.anchors {
+		IntoIterator::into_iter(&self.anchors).for_each(|a| {
 			let len = a.full.len();
 			if full.starts_with(&a.full)
 				&& (a.full.last() == Some(&b'/') || full.len() == len || full.get(len) == Some(&b'/'))
@@ -596,7 +597,7 @@ impl Scanner {
 			{
 				best = Some(a);
 			}
-		}
+		});
 		if let Some(a) = best {
 			let tree = self.open_tree(&a.path, TreeKind::Plain)?;
 			if let Some((dev, ino)) = a.id {
@@ -1335,7 +1336,7 @@ impl Scanner {
 		} else {
 			0
 		};
-		for os in names {
+		IntoIterator::into_iter(names).try_for_each(|os| -> Result<(), RsyncError> {
 			self.ctx.check_cancel()?;
 			let dname = match os_bytes(&os) {
 				Ok(b) => b,
@@ -1343,11 +1344,11 @@ impl Scanner {
 					self.add_io_error(IOERR_GENERAL);
 					let text = [&b"readdir("[..], &self.full_fname_cur(dir), b")"].concat();
 					self.logger().rsyserr(LogCode::ErrorXfer, &err, &text);
-					continue;
+					return Ok(());
 				},
 			};
 			if dname == b"." || dname == b".." {
-				continue;
+				return Ok(());
 			}
 			if dname.len() >= remainder {
 				self.add_io_error(IOERR_GENERAL);
@@ -1362,7 +1363,7 @@ impl Scanner {
 					]
 					.concat(),
 				);
-				continue;
+				return Ok(());
 			}
 			if dname.is_empty() {
 				self.add_io_error(IOERR_GENERAL);
@@ -1370,18 +1371,20 @@ impl Scanner {
 					LogCode::ErrorXfer,
 					&[&b"cannot send file with empty name in "[..], &self.full_fname_cur(dir), b"\n"].concat(),
 				);
-				continue;
+				return Ok(());
 			}
 			let mut fbuf = prefix.clone();
 			fbuf.push(b'/');
 			fbuf.extend_from_slice(&dname);
 			self.send_file_name(w, &fbuf, None, flags, ALL_FILTERS, At::Dir(&tree, &dname), false)?;
-		}
+			Ok(())
+		})?;
 		if self.recurse && !divert {
 			let end = self.building.len();
-			for i in start..end {
+			(start..end).try_for_each(|i| -> Result<(), RsyncError> {
 				self.send_if_directory(w, i, flags)?;
-			}
+				Ok(())
+			})?;
 		}
 		Ok(())
 	}
@@ -1429,28 +1432,33 @@ impl Scanner {
 				&& self.lastpath.as_slice() == &fname[..limit])
 		} else {
 			let mut i = 0;
-			loop {
+			match omp_continuum::unfold(|| {
 				if i == limit {
 					if matches!(self.lastpath.get(i), None | Some(&b'/')) {
-						return Ok(());
+						return Some(std::ops::ControlFlow::Break(Ok(())));
 					}
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				if self.lastpath.get(i) != Some(&fname[i]) {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				if fname[i] == b'/' {
 					start = i;
 					depth += 1;
 				}
 				i += 1;
-			}
+				None
+			}) {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
+			};
 			true
 		};
 		if need_new_dir {
 			let prefix = fname[..limit].to_vec();
 			let mut from = start + 1;
-			while let Some(off) = prefix.get(from..).and_then(|rest| memchr::memchr(b'/', rest)) {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> { match prefix.get(from..).and_then(|rest| memchr::memchr(b'/', rest)) {
+				Some(off) => {
 				let slash = from + off;
 				let sub = prefix[..slash].to_vec();
 				let pos = self.send_file_name(w, &sub, None, flags, ALL_FILTERS, At::Path, true)?;
@@ -1459,7 +1467,10 @@ impl Scanner {
 					self.change_filter_dir(Some(&sub), depth)?;
 				}
 				from = slash + 1;
+				Ok(std::ops::ControlFlow::Continue(()))
 			}
+				_ => Ok(std::ops::ControlFlow::Break(())),
+			} })?;
 			let pos = self.send_file_name(w, &prefix, None, flags, ALL_FILTERS, At::Path, true)?;
 			if inc {
 				self.lastpath_ref = if self.building_is_dir(pos) { pos.map(DirRef::Building) } else { None };
@@ -1526,9 +1537,9 @@ impl Scanner {
 		let mut added = Vec::new();
 		let mut prev: Option<usize> = None;
 		let mut sorted_to_node: HashMap<usize, usize> = HashMap::new();
-		for (pos, e) in list.entries.iter().enumerate() {
+		list.entries.iter().enumerate().for_each(|(pos, e)| {
 			if !e.is_dir() {
-				continue;
+				return;
 			}
 			let a = std::mem::take(&mut aux[pos]);
 			let node = DirNode {
@@ -1548,7 +1559,7 @@ impl Scanner {
 			sorted_to_node.insert(pos, idx);
 			added.push(list.ndx_start + pos as i32);
 			if &*e.basename == b"." {
-				continue;
+				return;
 			}
 			if let Some(p) = prev {
 				self.dirs[p].next_sibling = idx as i32;
@@ -1560,7 +1571,7 @@ impl Scanner {
 			self.dirs[idx].parent = parent;
 			self.dirs[idx].first_child = -1;
 			prev = Some(idx);
-		}
+		});
 		if let Some(p) = prev {
 			self.dirs[p].next_sibling = -1;
 		}
@@ -1690,22 +1701,23 @@ impl Scanner {
 		let mut implied_dot_dir = 0i32;
 		let mut last_dir: Option<Option<Vec<u8>>> = None;
 		let mut argi = 0usize;
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			ctx.check_cancel()?;
 			let fbuf = if self.use_ff {
 				match self.next_files_from()? {
 					Some(line) => line,
-					None => break,
+					None => return Ok(std::ops::ControlFlow::Break(())),
 				}
 			} else {
 				let Some(arg) = self.sources.get(argi).cloned() else {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				};
 				argi += 1;
 				arg
 			};
 			self.send_operand(&mut w, fbuf, flags, &mut implied_dot_dir, &mut last_dir)?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		let built = start.elapsed();
 		{
@@ -1861,15 +1873,21 @@ impl Scanner {
 				name_type = if fname == b"." { DOTDIR_NAME } else { SLASH_ENDING_NAME };
 			}
 			let mut i = 0;
-			while let Some(off) = memchr::memmem::find(&fname[i..], b"..") {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memmem::find(&fname[i..], b"..") {
+				Some(off) => {
 				let p = i + off;
 				let after = fname.get(p + 2).copied();
 				if matches!(after, None | Some(b'/')) && (p == 0 || fname[p - 1] == b'/') {
 					let text = [&b"found \"..\" dir in relative path: "[..], &fname].concat();
 					self.logger().rprintf(LogCode::Error, &[&text[..], b"\n"].concat());
-					return Err(RsyncError::new(RERR_SYNTAX, String::from_utf8_lossy(&text)).at("flist.c", 2905));
+					return Some(std::ops::ControlFlow::Break(Err(RsyncError::new(RERR_SYNTAX, String::from_utf8_lossy(&text)).at("flist.c", 2905))));
 				}
 				i = p + 2;
+				None
+			}
+				_ => Some(std::ops::ControlFlow::Continue(())),
+			}) {
+				return value;
 			}
 		}
 		if fname.is_empty() {
@@ -2005,10 +2023,13 @@ impl Scanner {
 		let queued = |s: &Self| flists.file_total() as i64 - s.old_total as i64;
 		let at_least = if at_least < 0 { queued(self) + 1 } else { i64::from(at_least) };
 		let mut w: Out = out.clone();
-		while queued(self) < at_least {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
+			if queued(self) >= at_least {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			ctx.check_cancel()?;
 			let Some(first) = usize::try_from(self.send_dir_ndx).ok().filter(|&i| i < self.dirs.len()) else {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			};
 			let start_write = ctx.counters.total_written();
 			self.ndx_start = flists.next_ndx_start(true);
@@ -2021,13 +2042,13 @@ impl Scanner {
 			self.send1extra(&mut w, first)?;
 			let mut cur = first;
 			let mut prev_flags = self.dirs[cur].flags;
-			loop {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 				let sib = self.dirs[cur].next_sibling;
 				let Some(s) = usize::try_from(sib).ok().filter(|&s| s < self.dirs.len()) else {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				};
 				if self.dirs[s].flags & FLAG_DUPLICATE == 0 {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				self.send_dir_ndx = s as i32;
 				cur = s;
@@ -2036,7 +2057,8 @@ impl Scanner {
 				}
 				self.send1extra(&mut w, s)?;
 				prev_flags = self.dirs[s].flags;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 
 			let io_error = self.io_error();
 			let end_err = if io_error == save_io_error || o.ignore_errors {
@@ -2067,9 +2089,9 @@ impl Scanner {
 				self.send_dir_ndx = self.dirs[dp].first_child;
 				self.send_dir_depth += 1;
 			} else {
-				loop {
+				match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 					if self.dirs[dp].next_sibling >= 0 {
-						break;
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 					}
 					let parent = self.dirs[dp].parent;
 					if parent < 0 {
@@ -2078,14 +2100,19 @@ impl Scanner {
 						flists.set_eof();
 						self.debug_eof();
 						self.change_filter_dir(None, 0)?;
-						return self.finish_extra(out, save_io_error);
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
 					}
 					self.send_dir_depth -= 1;
 					dp = parent as usize;
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})? {
+					std::ops::ControlFlow::Continue(value) => value,
+					std::ops::ControlFlow::Break(()) => return Ok(std::ops::ControlFlow::Break(())),
+				};
 				self.send_dir_ndx = self.dirs[dp].next_sibling;
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		self.finish_extra(out, save_io_error)
 	}
 
@@ -2135,18 +2162,18 @@ impl Scanner {
 			return Ok(());
 		}
 		let relnames = std::mem::take(&mut self.dirs[node].relnames);
-		for (name_type, rel) in relnames {
+		IntoIterator::into_iter(relnames).try_for_each(|(name_type, rel)| -> Result<(), RsyncError> {
 			self.ctx.check_cancel()?;
 			let mut fbuf = name.clone();
 			fbuf.push(b'/');
 			fbuf.extend_from_slice(&rel);
 			if fbuf.len() >= MAXPATHLEN {
-				continue;
+				return Ok(());
 			}
 			if let Some(off) = memchr::memchr(b'/', &fbuf[dlen + 1..]) {
 				let slash = dlen + 1 + off;
 				self.send_implied_dirs(w, &fbuf, dlen + 1, slash, flags, name_type)?;
-				continue;
+				return Ok(());
 			}
 			if name_type != NORMAL_NAME {
 				let st = if name_type == MISSING_NAME {
@@ -2156,7 +2183,7 @@ impl Scanner {
 						Ok(st) => st,
 						Err(err) => {
 							self.interpret_stat_error(&fbuf, &err, true);
-							continue;
+							return Ok(());
 						},
 					}
 				};
@@ -2164,7 +2191,8 @@ impl Scanner {
 			} else {
 				self.send_file_name(w, &fbuf, None, FLAG_TOP_DIR | flags, ALL_FILTERS, At::Path, false)?;
 			}
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -2328,36 +2356,44 @@ fn invalid_errno() -> i32 {
 /// `eol_nulls`); with `dump_comments` (a local file) empty lines and lines starting with
 /// `#` or `;` are skipped. An empty result means the end of the list.
 fn read_line(r: &mut dyn Read, eol_nulls: bool, dump_comments: bool, ctx: &Ctx) -> Result<Vec<u8>, RsyncError> {
-	loop {
+	return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 		let mut line = Vec::new();
-		loop {
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			let mut b = [0u8; 1];
-			let n = loop {
+			let n = match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 				match r.read(&mut b) {
-					Ok(n) => break n,
+					Ok(n) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(n))),
 					Err(e) if e.kind() == io::ErrorKind::Interrupted => {
 						ctx.check_cancel()?;
 					},
-					Err(e) => return Err(RsyncError::from_stream(e)),
+					Err(e) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::from_stream(e))))),
 				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value))),
 			};
 			if n == 0 {
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 			let eol = if eol_nulls { b[0] == 0 } else { b[0] == b'\r' || b[0] == b'\n' };
 			if eol {
 				if dump_comments && line.is_empty() {
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 			if line.len() < MAXPATHLEN - 1 {
 				line.push(b[0]);
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return Ok(std::ops::ControlFlow::Break(value)),
+		};
 		if dump_comments && matches!(line.first(), Some(b'#' | b';')) {
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
-		return Ok(line);
-	}
+		return Ok(std::ops::ControlFlow::Break(Ok(line)));
+	})?;
 }

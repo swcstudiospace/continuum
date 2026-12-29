@@ -215,9 +215,9 @@ fn execute(argv: &[String], paths: &ShellPaths, cancel: Option<&CancellationToke
 	render(&options, &listed.processes, &names, &mut outcome.stdout);
 	let missing = listed.located.missing(&options.select);
 	if options.verbose {
-		for message in &missing {
+		IntoIterator::into_iter(&missing).for_each(|message| {
 			let _ = writeln!(outcome.stderr, "lsof: {message}");
-		}
+		});
 	}
 	outcome.code = i32::from(listed.processes.is_empty() || !missing.is_empty());
 	outcome
@@ -504,21 +504,25 @@ fn parse(
 	let mut directories = Vec::new();
 	let mut file_systems = None;
 	let mut next = 0;
-	while next < argv.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ParseError> {
+		if !(next < argv.len()) {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+		}
 		let arg = &argv[next];
 		next += 1;
 		if arg == "--" {
 			operands.extend(argv[next..].iter().cloned());
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 		let plus = arg.starts_with('+');
 		if !(arg.starts_with('-') || plus) || arg.len() < 2 {
 			operands.push(arg.clone());
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let body = &arg[1..];
 		let mut position = 0;
-		while let Some(option) = body[position..].chars().next() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ParseError> { match body[position..].chars().next() {
+			Some(option) => {
 			position += option.len_utf8();
 			let rest = &body[position..];
 			// Whether an optional value swallowed the rest of the group;
@@ -527,8 +531,8 @@ fn parse(
 			match option {
 				'a' => options.select.and = true,
 				'b' | 'C' | 'O' | 'X' | 'M' | 'w' => {},
-				'h' | '?' => return Ok(Parsed::Help),
-				'v' => return Ok(Parsed::Version),
+				'h' | '?' => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Parsed::Help)))),
+				'v' => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Parsed::Version)))),
 				'V' => options.verbose = true,
 				'l' => options.numeric_users = true,
 				'n' => options.numeric_hosts = true,
@@ -572,7 +576,7 @@ fn parse(
 					})
 					.unwrap_or_default();
 					if value.contains('?') {
-						return Ok(Parsed::FieldHelp);
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Parsed::FieldHelp))));
 					}
 					options.fields = Some(FieldSet::parse(&value));
 				},
@@ -602,7 +606,7 @@ fn parse(
 						}
 					} else {
 						if rest.starts_with(|c: char| c.is_ascii_digit()) {
-							return Err("no number may follow -L".to_owned().into());
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err("no number may follow -L".to_owned().into()))));
 						}
 						options.show_links = false;
 						options.select.link_below = None;
@@ -646,26 +650,36 @@ fn parse(
 					options.select.add_users(&value)?;
 				},
 				'x' => consumed = rest.chars().all(|c| "fl".contains(c)),
-				other => return Err(format!("illegal option character: {other}").into()),
+				other => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(format!("illegal option character: {other}").into())))),
 			}
 			if consumed
 				|| matches!(option, 'c' | 'd' | 'D' | 'F' | 'g' | 'i' | 'p' | 'T' | 'u')
 				|| (option == 'L' && plus)
 				|| (option == 's' && !rest.is_empty())
 			{
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+		} })? {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
+		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	options.select.check_pids()?;
-	for operand in operands {
+	IntoIterator::into_iter(operands).try_for_each(|operand| -> Result<(), ParseError> {
 		let target = resolve_operand(&operand, paths, file_systems)?;
 		options.select.names.push(NameItem { text: operand, target });
-	}
-	for (directory, recursive) in directories {
+		Ok(())
+	})?;
+	IntoIterator::into_iter(directories).try_for_each(|(directory, recursive)| -> Result<(), ParseError> {
 		let target = resolve_directory(&directory, recursive, paths, cancel)?;
 		options.select.names.push(NameItem { text: directory, target });
-	}
+		Ok(())
+	})?;
 	Ok(Parsed::Run(Box::new(options)))
 }
 
@@ -742,25 +756,34 @@ fn resolve_directory(
 	};
 	let mut ids = HashSet::from([(device_key(root_dev), root_ino)]);
 	let mut pending: Vec<PathBuf> = if metadata.is_dir() { vec![root] } else { Vec::new() };
-	while let Some(dir) = pending.pop() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match pending.pop() {
+		Some(dir) => {
 		let Ok(entries) = paths.fs().read_dir(&dir) else {
-			continue;
+			return None;
 		};
-		for entry in entries.flatten() {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(entries.flatten()).try_for_each(|entry| {
 			if cancel.is_some_and(CancellationToken::is_cancelled) {
-				return Err(ParseError::Interrupted);
+				return std::ops::ControlFlow::Break(Err(ParseError::Interrupted));
 			}
 			let Ok(metadata) = entry.metadata() else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			let (Some(dev), Some(ino)) = (metadata.dev(), metadata.ino()) else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			ids.insert((device_key(dev), ino));
 			if recursive && metadata.is_dir() && !metadata.file_type().is_symlink() && dev == root_dev {
 				pending.push(entry.path());
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return Some(std::ops::ControlFlow::Break(value));
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Ok(NameTarget::Tree(ids))
 }
@@ -949,7 +972,7 @@ struct ProcessVerdict {
 
 impl Selection {
 	fn add_pids(&mut self, value: &str) -> Result<(), String> {
-		for item in value.split(',') {
+		value.split(',').try_for_each(|item| -> Result<(), String> {
 			let (excluded, number) = item.strip_prefix('^').map_or((false, item), |rest| (true, rest));
 			let pid: i32 = number
 				.parse()
@@ -957,7 +980,8 @@ impl Selection {
 				.filter(|pid| *pid >= 0)
 				.ok_or_else(|| format!("illegal process ID: {item}"))?;
 			(if excluded { &mut self.excluded_pids } else { &mut self.pids }).push(pid);
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -969,7 +993,7 @@ impl Selection {
 	}
 
 	fn add_pgids(&mut self, value: &str) -> Result<(), String> {
-		for item in value.split(',') {
+		value.split(',').try_for_each(|item| -> Result<(), String> {
 			let (excluded, number) = item.strip_prefix('^').map_or((false, item), |rest| (true, rest));
 			let pgid: i32 = number
 				.parse()
@@ -977,7 +1001,8 @@ impl Selection {
 				.filter(|pgid| *pgid >= 0)
 				.ok_or_else(|| format!("illegal process group ID: {item}"))?;
 			(if excluded { &mut self.excluded_pgids } else { &mut self.pgids }).push(pgid);
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -990,7 +1015,7 @@ impl Selection {
 	}
 
 	fn add_users(&mut self, value: &str) -> Result<(), String> {
-		for item in value.split(',') {
+		value.split(',').try_for_each(|item| -> Result<(), String> {
 			let (excluded, text) = item.strip_prefix('^').map_or((false, item), |rest| (true, rest));
 			let (uid, named) = match text.parse::<u32>() {
 				Ok(uid) => (uid, false),
@@ -1001,25 +1026,26 @@ impl Selection {
 			} else {
 				self.users.push(UserItem { uid, text: text.to_owned(), named });
 			}
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
 	fn add_fds(&mut self, value: &str) -> Result<(), String> {
-		for item in value.split(',') {
+		if let std::ops::ControlFlow::Break(value) = value.split(',').try_for_each(|item| {
 			let (excluded, text) = item.strip_prefix('^').map_or((false, item), |rest| (true, rest));
 			let list = self.fds.get_or_insert(FdList { exclude: excluded, items: Vec::new() });
 			if list.exclude != excluded {
-				return Err(if excluded {
+				return std::ops::ControlFlow::Break(Err(if excluded {
 					format!("exclude in an include -d list: {item}")
 				} else {
 					format!("include in an exclude -d list: {item}")
-				});
+				}));
 			}
 			let range = text.split_once('-').and_then(|(low, high)| Some((low.parse::<i32>().ok()?, high.parse::<i32>().ok()?)));
 			let parsed = if let Some((low, high)) = range {
 				if low >= high {
-					return Err(format!("-d FD range's low >= its high: {text}"));
+					return std::ops::ControlFlow::Break(Err(format!("-d FD range's low >= its high: {text}")));
 				}
 				FdItem::Range(low, high)
 			} else if let Ok(number) = text.parse::<i32>() {
@@ -1028,6 +1054,9 @@ impl Selection {
 				FdItem::Name(text.to_owned())
 			};
 			list.items.push(parsed);
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -1042,7 +1071,7 @@ impl Selection {
 		} else {
 			return Err(format!("unknown protocol name ({proto}) in: -s {spec}"));
 		};
-		for item in list.split(',') {
+		list.split(',').try_for_each(|item| -> Result<(), String> {
 			let (excluded, text) = item.strip_prefix('^').map_or((false, item), |rest| (true, rest));
 			let state = table
 				.iter()
@@ -1050,7 +1079,8 @@ impl Selection {
 				.find(|state| state.eq_ignore_ascii_case(text))
 				.ok_or_else(|| format!("unknown {name} state name: {text}"))?;
 			(if excluded { &mut filter.exclude } else { &mut filter.include }).push(state);
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -1160,9 +1190,9 @@ impl Located {
 
 	fn mark(&mut self, select: &Selection, process: &ProcHead, entry: &Entry) {
 		let mark = |flags: &mut [bool], hit: &dyn Fn(usize) -> bool| {
-			for (index, flag) in flags.iter_mut().enumerate() {
+			flags.iter_mut().enumerate().for_each(|(index, flag)| {
 				*flag |= hit(index);
-			}
+			});
 		};
 		mark(&mut self.pids, &|index| select.pids[index] == process.pid);
 		mark(&mut self.pgids, &|index| process.pgid == Some(select.pgids[index]));
@@ -1178,31 +1208,31 @@ impl Located {
 	fn missing(&self, select: &Selection) -> Vec<String> {
 		let mut messages = Vec::new();
 		let unmatched = |flags: &[bool]| flags.iter().enumerate().filter(|(_, hit)| !**hit).map(|(index, _)| index).collect::<Vec<_>>();
-		for index in unmatched(&self.pids) {
+		IntoIterator::into_iter(unmatched(&self.pids)).for_each(|index| {
 			messages.push(format!("process ID not located: {}", select.pids[index]));
-		}
-		for index in unmatched(&self.pgids) {
+		});
+		IntoIterator::into_iter(unmatched(&self.pgids)).for_each(|index| {
 			messages.push(format!("process group ID not located: {}", select.pgids[index]));
-		}
-		for index in unmatched(&self.commands) {
+		});
+		IntoIterator::into_iter(unmatched(&self.commands)).for_each(|index| {
 			messages.push(format!("command not located: {}", select.commands[index].text));
-		}
-		for index in unmatched(&self.users) {
+		});
+		IntoIterator::into_iter(unmatched(&self.users)).for_each(|index| {
 			let user = &select.users[index];
 			messages.push(if user.named {
 				format!("login name (UID {}) not located: {}", user.uid, user.text)
 			} else {
 				format!("user ID not located: {}", user.uid)
 			});
-		}
+		});
 		if let Some(specs) = &select.inet {
-			for index in unmatched(&self.inet) {
+			IntoIterator::into_iter(unmatched(&self.inet)).for_each(|index| {
 				messages.push(format!("Internet address not located: {}", specs[index].text));
-			}
+			});
 		}
-		for index in unmatched(&self.names) {
+		IntoIterator::into_iter(unmatched(&self.names)).for_each(|index| {
 			messages.push(format!("no file use located: {}", select.names[index].text));
-		}
+		});
 		messages
 	}
 }
@@ -1223,9 +1253,9 @@ fn scan(options: &Options, cancel: Option<&CancellationToken>) -> Option<Listed>
 	let scanner = platform::Scanner::new();
 	let mut located = Located::new(select);
 	let mut listed = Vec::new();
-	for info in &processes {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&processes).try_for_each(|info| {
 		if cancel.is_some_and(CancellationToken::is_cancelled) {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		let head = ProcHead {
 			pid:     info.pid(),
@@ -1235,25 +1265,28 @@ fn scan(options: &Options, cancel: Option<&CancellationToken>) -> Option<Listed>
 			uid:     info.effective_user_id(),
 		};
 		if select.excludes(&head) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let verdict = select.verdict(&head);
 		if !select.may_select(&verdict) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let listing = scanner.files(head.pid, select.sockets_only(&verdict));
 		if listing.denied && !options.verbose {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let entries: Vec<Entry> =
 			listing.entries.into_iter().filter(|entry| select.selects(&verdict, entry)).collect();
 		if entries.is_empty() {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
-		for entry in &entries {
+		IntoIterator::into_iter(&entries).for_each(|entry| {
 			located.mark(select, &head, entry);
-		}
+		});
 		listed.push((head, entries));
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Some(Listed { processes: listed, located })
 }
@@ -1293,49 +1326,49 @@ impl NameDb {
 	}
 
 	fn add_services(&mut self, text: &str) {
-		for line in text.lines() {
+		text.lines().for_each(|line| {
 			let line = line.split('#').next().unwrap_or_default();
 			let mut words = line.split_whitespace();
 			let (Some(name), Some(port_proto)) = (words.next(), words.next()) else {
-				continue;
+				return;
 			};
 			let Some((port, proto)) = port_proto.split_once('/') else {
-				continue;
+				return;
 			};
 			let Ok(port) = port.parse::<u16>() else {
-				continue;
+				return;
 			};
 			let proto = match proto {
 				"tcp" => Proto::Tcp,
 				"udp" => Proto::Udp,
-				_ => continue,
+				_ => return,
 			};
 			self.port_names.entry((port, proto)).or_insert_with(|| name.to_owned());
-			for alias in std::iter::once(name).chain(words) {
+			IntoIterator::into_iter(std::iter::once(name).chain(words)).for_each(|alias| {
 				self.ports.entry((alias.to_owned(), proto)).or_insert(port);
-			}
-		}
+			});
+		});
 	}
 
 	fn add_hosts(&mut self, text: &str) {
-		for line in text.lines() {
+		text.lines().for_each(|line| {
 			let line = line.split('#').next().unwrap_or_default();
 			let mut words = line.split_whitespace();
 			let Some(address) = words.next() else {
-				continue;
+				return;
 			};
 			let address = address.split('%').next().unwrap_or_default();
 			let Ok(address) = address.parse::<IpAddr>() else {
-				continue;
+				return;
 			};
 			let address = address.to_canonical();
-			for (index, name) in words.enumerate() {
+			IntoIterator::into_iter(words.enumerate()).for_each(|(index, name)| {
 				if index == 0 {
 					self.host_names.entry(address).or_insert_with(|| name.to_owned());
 				}
 				self.host_addresses.entry(name.to_ascii_lowercase()).or_default().push(address);
-			}
-		}
+			});
+		});
 	}
 }
 
@@ -1388,9 +1421,10 @@ fn parse_inet(spec: &str, names: &NameCache) -> Result<InetSpec, String> {
 		if list.is_empty() {
 			return Err(format!("unacceptable port specification in: -i {spec}"));
 		}
-		for item in list.split(',') {
+		list.split(',').try_for_each(|item| -> Result<(), String> {
 			parse_port_item(item, proto, spec, names, &mut ports)?;
-		}
+			Ok(())
+		})?;
 	} else if !rest.is_empty() {
 		return Err(format!("unacceptable Internet address in: -i {spec}"));
 	}
@@ -1431,11 +1465,14 @@ fn parse_port_item(
 			Ok(high) => vec![(high, None)],
 			Err(_) => service_ports(high, proto, spec, names)?,
 		};
-		for (high, proto_of) in high {
+		if let std::ops::ControlFlow::Break(()) = IntoIterator::into_iter(high).try_for_each(|(high, proto_of)| {
 			if low > high {
-				return Err(bad());
+				return std::ops::ControlFlow::Break(());
 			}
 			ports.push(PortRange { low, high, proto: proto_of.or(proto) });
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return Err(bad());
 		}
 		return Ok(());
 	}
@@ -1443,9 +1480,9 @@ fn parse_port_item(
 		ports.push(PortRange { low: port, high: port, proto });
 		return Ok(());
 	}
-	for (port, proto_of) in service_ports(item, proto, spec, names)? {
+	IntoIterator::into_iter(service_ports(item, proto, spec, names)?).for_each(|(port, proto_of)| {
 		ports.push(PortRange { low: port, high: port, proto: proto_of.or(proto) });
-	}
+	});
 	Ok(())
 }
 
@@ -1504,7 +1541,7 @@ fn printable(text: &str) -> Cow<'_, str> {
 		return Cow::Borrowed(text);
 	}
 	let mut out = String::with_capacity(text.len() + 8);
-	for c in text.chars() {
+	text.chars().for_each(|c| {
 		match c {
 			'\u{8}' => out.push_str("\\b"),
 			'\u{c}' => out.push_str("\\f"),
@@ -1521,7 +1558,7 @@ fn printable(text: &str) -> Cow<'_, str> {
 			},
 			c => out.push(c),
 		}
-	}
+	});
 	Cow::Owned(out)
 }
 
@@ -1611,9 +1648,9 @@ impl Users {
 
 fn render(options: &Options, processes: &[(ProcHead, Vec<Entry>)], names: &NameCache, out: &mut String) {
 	if options.terse {
-		for (process, _) in processes {
+		IntoIterator::into_iter(processes).for_each(|(process, _)| {
 			let _ = writeln!(out, "{}", process.pid);
-		}
+		});
 	} else if let Some(fields) = &options.fields {
 		render_fields(options, fields, processes, names, out);
 	} else {
@@ -1635,7 +1672,7 @@ fn render_fields(
 		out.push_str(value);
 		out.push(end);
 	};
-	for (process, entries) in processes {
+	IntoIterator::into_iter(processes).for_each(|(process, entries)| {
 		field(out, 'p', &process.pid.to_string());
 		if fields.has('g')
 			&& let Some(pgid) = process.pgid
@@ -1664,7 +1701,7 @@ fn render_fields(
 		if end == '\0' {
 			out.push('\n');
 		}
-		for entry in entries {
+		IntoIterator::into_iter(entries).for_each(|entry| {
 			field(out, 'f', &entry.fd.label());
 			if fields.has('a') {
 				field(out, 'a', &entry.access.to_string());
@@ -1729,8 +1766,8 @@ fn render_fields(
 			if end == '\0' {
 				out.push('\n');
 			}
-		}
-	}
+		});
+	});
 }
 
 /// One table row, every column already formatted.
@@ -1767,7 +1804,7 @@ fn render_table(
 ) {
 	let mut users = Users::default();
 	let mut rows = Vec::new();
-	for (process, entries) in processes {
+	IntoIterator::into_iter(processes).for_each(|(process, entries)| {
 		let command = printable(&process.command);
 		let command: String = match options.command_width {
 			Some(width) => command.chars().take(width).collect(),
@@ -1780,7 +1817,7 @@ fn render_table(
 			Some(uid) => format!("{uid:>8}"),
 			None => String::new(),
 		};
-		for entry in entries {
+		IntoIterator::into_iter(entries).for_each(|entry| {
 			// A lock with no known access shows `-` in the access position.
 			let access = if entry.lock != ' ' && entry.access == ' ' { '-' } else { entry.access };
 			rows.push(Row {
@@ -1803,8 +1840,8 @@ fn render_table(
 				},
 				name: entry_name(entry, options, names),
 			});
-		}
-	}
+		});
+	});
 	let columns = Columns {
 		ppid:       options.show_ppid,
 		pgid:       options.show_pgid,
@@ -1853,7 +1890,7 @@ fn format_table(rows: &[Row], columns: &Columns, out: &mut String) {
 	}
 	let _ = writeln!(out, " {:>node_w$} NAME", "NODE");
 
-	for row in rows {
+	IntoIterator::into_iter(rows).for_each(|row| {
 		let _ = write!(out, "{:<command_w$} {:>pid_w$}", row.command, row.pid);
 		if let Some(ppid) = &row.ppid {
 			let _ = write!(out, " {ppid:>ppid_w$}");
@@ -1870,7 +1907,7 @@ fn format_table(rows: &[Row], columns: &Columns, out: &mut String) {
 			let _ = write!(out, " {links:>nlink_w$}");
 		}
 		let _ = writeln!(out, " {:>node_w$} {}", row.node, row.name);
-	}
+	});
 }
 
 #[cfg(test)]

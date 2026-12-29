@@ -1190,7 +1190,7 @@ mod proc_snapshot {
 		let mut capacity = process
 			.thread_count()
 			.map_or(64, |count| count as usize + 8);
-		loop {
+		return omp_continuum::unfold(|| {
 			let mut handles = vec![0u64; capacity];
 			// SAFETY: handles is writable for the supplied byte size.
 			let bytes = unsafe {
@@ -1203,22 +1203,22 @@ mod proc_snapshot {
 				)
 			};
 			if bytes <= 0 {
-				return Vec::new();
+				return Some(Vec::new());
 			}
 			let listed = bytes as usize / size_of::<u64>();
 			// A full buffer may have cut the list short; threads were spawned since
 			// the task snapshot.
 			if listed == capacity {
 				capacity *= 2;
-				continue;
+				return None;
 			}
 			handles.truncate(listed);
-			return handles
+			return Some(handles
 				.into_iter()
 				.filter_map(|handle| read_threadinfo(process.pid, handle))
 				.map(|info| thread_info(&info))
-				.collect();
-		}
+				.collect());
+		});
 	}
 
 	fn read_threadinfo(pid: i32, handle: u64) -> Option<libc::proc_threadinfo> {
@@ -1725,9 +1725,13 @@ pub mod sys {
 			.map(|&arg| {
 				let mut len = 0usize;
 				// SAFETY: each argument is NUL-terminated inside the argv block.
-				while unsafe { *arg.add(len) } != 0 {
+				omp_continuum::unfold(|| {
+					if !(unsafe { *arg.add(len) } != 0) {
+						return Some(());
+					}
 					len += 1;
-				}
+					None
+				});
 				// SAFETY: the `len` units before the terminator are readable.
 				String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(arg, len) })
 			})
@@ -1831,11 +1835,11 @@ mod proc_snapshot {
 	impl ProcInfo {
 		pub fn all() -> Vec<Self> {
 			let mut handles = HashMap::new();
-			for entry in sys::processes() {
+			IntoIterator::into_iter(sys::processes()).for_each(|entry| {
 				if let Some(identity) = open_process_identity(entry.pid) {
 					handles.insert(entry.pid, identity);
 				}
-			}
+			});
 
 			sys::processes()
 				.filter_map(|entry| {
@@ -2027,7 +2031,10 @@ mod proc_snapshot {
 		entry.size = size_of::<ThreadEntry32>() as u32;
 		// SAFETY: snapshot and entry are valid.
 		let mut ok = unsafe { Thread32First(snapshot.as_raw_handle(), &raw mut entry) };
-		while ok != 0 {
+		omp_continuum::unfold(|| {
+			if !(ok != 0) {
+				return Some(());
+			}
 			if let Ok(pid) = i32::try_from(entry.owner_pid)
 				&& let Some(list) = threads.get_mut(&pid)
 			{
@@ -2046,7 +2053,8 @@ mod proc_snapshot {
 			}
 			// SAFETY: snapshot and entry remain valid.
 			ok = unsafe { Thread32Next(snapshot.as_raw_handle(), &raw mut entry) };
-		}
+			None
+		});
 		threads
 	}
 
@@ -2215,29 +2223,33 @@ impl HostProcesses {
 		// We always protect ourselves, whether or not the snapshot lists us.
 		pids.push(self_pid);
 		let mut node = lookup(self_pid);
-		while let Some(current) = node {
+		omp_continuum::unfold(|| match node {
+			Some(current) => {
 			if let Some(pgid) = current.pgid
 				&& !pgids.contains(&pgid)
 			{
 				pgids.push(pgid);
 			}
 			let Some(parent) = current.ppid else {
-				break;
+				return Some(());
 			};
 			// pid 0 is not a signallable process on any supported platform, and a
 			// repeat means the parent chain looped back on itself.
 			if parent == 0 || pids.contains(&parent) {
-				break;
+				return Some(());
 			}
 			let Some(found) = lookup(parent) else {
-				break;
+				return Some(());
 			};
 			if found.start > current.start {
-				break;
+				return Some(());
 			}
 			pids.push(parent);
 			node = Some(found);
+			None
 		}
+			_ => Some(()),
+		});
 		Self { pids, pgids }
 	}
 }

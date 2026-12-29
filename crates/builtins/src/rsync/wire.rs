@@ -87,30 +87,42 @@ pub(crate) fn is_retryable(err: &io::Error) -> bool {
 }
 
 /// Reads exactly `buf.len()` bytes; EOF first is `UnexpectedEof`.
-pub(crate) fn fill<R: Read + ?Sized>(r: &mut R, mut buf: &mut [u8]) -> io::Result<()> {
-	while !buf.is_empty() {
+pub(crate) fn fill<R: Read + ?Sized>(r: &mut R, buf: &mut [u8]) -> io::Result<()> {
+	let filled = std::iter::repeat(()).try_fold(buf, |buf, ()| {
+		if buf.is_empty() {
+			return std::ops::ControlFlow::Break(Ok(()));
+		}
 		match r.read(buf) {
-			Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+			Ok(0) => std::ops::ControlFlow::Break(Err(io::ErrorKind::UnexpectedEof.into())),
 			Ok(n) => {
 				let n = n.min(buf.len());
-				buf = &mut buf[n..];
+				std::ops::ControlFlow::Continue(&mut buf[n..])
 			}
-			Err(e) if is_retryable(&e) => {}
-			Err(e) => return Err(e),
+			Err(e) if is_retryable(&e) => std::ops::ControlFlow::Continue(buf),
+			Err(e) => std::ops::ControlFlow::Break(Err(e)),
 		}
-	}
-	Ok(())
+	});
+	let Some(result) = filled.break_value() else {
+		unreachable!("an endless iterator only stops on a break");
+	};
+	result
 }
 
 /// Writes all of `buf`.
 pub(crate) fn put<W: Write + ?Sized>(w: &mut W, mut buf: &[u8]) -> io::Result<()> {
-	while !buf.is_empty() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(!buf.is_empty()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		match w.write(buf) {
-			Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+			Ok(0) => return Some(std::ops::ControlFlow::Break(Err(io::ErrorKind::WriteZero.into()))),
 			Ok(n) => buf = &buf[n.min(buf.len())..],
 			Err(e) if is_retryable(&e) => {}
-			Err(e) => return Err(e),
+			Err(e) => return Some(std::ops::ControlFlow::Break(Err(e))),
 		}
+		None
+	}) {
+		return value;
 	}
 	Ok(())
 }
@@ -129,9 +141,13 @@ fn lead_mask(extra: usize) -> u8 {
 /// of payload (lead byte included); returns the encoded length in `out`.
 fn encode_var(le: &[u8], min_bytes: usize, out: &mut [u8; 9]) -> usize {
 	let mut cnt = le.len();
-	while cnt > min_bytes && le[cnt - 1] == 0 {
+	omp_continuum::unfold(|| {
+		if !(cnt > min_bytes && le[cnt - 1] == 0) {
+			return Some(());
+		}
 		cnt -= 1;
-	}
+		None
+	});
 	let top = le[cnt - 1];
 	let bit = 1u32 << (7 - (cnt - min_bytes));
 	if u32::from(top) >= bit {
@@ -269,12 +285,16 @@ pub(crate) trait ReadExt: Read {
 		// large allocation before the stream ends.
 		const STEP: usize = 64 * 1024;
 		let mut out = Vec::with_capacity(len.min(STEP));
-		while out.len() < len {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			if !(out.len() < len) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let start = out.len();
 			let step = (len - start).min(STEP);
 			out.resize(start + step, 0);
 			fill(self, &mut out[start..])?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(out)
 	}
 

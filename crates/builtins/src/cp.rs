@@ -835,9 +835,10 @@ impl Attributes {
 
 	fn parse_iter<T: AsRef<str>>(values: impl Iterator<Item = T>) -> CopyResult<Self> {
 		let mut new = Self::NONE;
-		for value in values {
+		IntoIterator::into_iter(values).try_for_each(|value| -> CopyResult<()> {
 			new = new.union(&Self::parse_single_string(value.as_ref())?);
-		}
+			Ok(())
+		})?;
 		Ok(new)
 	}
 
@@ -902,13 +903,13 @@ impl Options {
 		// overridden; flags may also repeat. So rebuild the command-line order
 		// of these options and apply them in sequence.
 		let mut overriding_order: Vec<(usize, &str, Vec<&String>)> = vec![];
-		for option in [
+		IntoIterator::into_iter([
 			options::PRESERVE,
 			options::NO_PRESERVE,
 			options::ARCHIVE,
 			options::PRESERVE_DEFAULT_ATTRIBUTES,
 			options::NO_DEREFERENCE_PRESERVE_LINKS,
-		] {
+		]).for_each(|option| {
 			if let (Ok(Some(val)), Some(index)) = (
 				matches.try_get_one::<bool>(option),
 				// For a flag, `index_of` is the last index it appeared at (it
@@ -926,19 +927,19 @@ impl Options {
 						let val = val.collect::<Vec<&String>>();
 						// `indices_of` yields one index per value; skip to the
 						// first value of the next occurrence.
-						for _ in 1..val.len() {
+						(1..val.len()).for_each(|_| {
 							indices.next();
-						}
+						});
 						overriding_order.push((index, option, val));
 					}
 				});
 			}
-		}
+		});
 		overriding_order.sort_by_key(|a| a.0);
 
 		let mut attributes = Attributes::NONE;
 
-		for (_, option, val) in overriding_order {
+		IntoIterator::into_iter(overriding_order).try_for_each(|(_, option, val)| -> CopyResult<()> {
 			match option {
 				options::ARCHIVE => {
 					attributes = Attributes::ALL;
@@ -959,7 +960,8 @@ impl Options {
 				},
 				_ => (),
 			}
-		}
+			Ok(())
+		})?;
 
 		// No SELinux support: an explicit request to preserve a security
 		// context cannot be honored.
@@ -1307,10 +1309,10 @@ fn copy(host: &mut Host, sources: &[PathBuf], target: &Path, options: &Options) 
 	let mut seen_sources = FxHashSet::default();
 	let mut state = CopyState::default();
 
-	for source in sources {
+	let _ = IntoIterator::into_iter(sources).try_for_each(|source| {
 		if host.is_cancelled() {
 			non_fatal_errors = true;
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		let normalized_source = normalize_lexically(source);
 		if options.backup == BackupMode::None && seen_sources.contains(&normalized_source) {
@@ -1331,7 +1333,8 @@ fn copy(host: &mut Host, sources: &[PathBuf], target: &Path, options: &Options) 
 			}
 		}
 		seen_sources.insert(normalized_source);
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 
 	if non_fatal_errors { Err(CpError::NotAllFilesCopied) } else { Ok(()) }
 }
@@ -1384,9 +1387,9 @@ fn parents_relative(source: &Path) -> PathBuf {
 		let spelled = source.as_os_str().to_string_lossy();
 		let rest = &spelled[scheme.len() + "://".len()..];
 		let mut relative = PathBuf::new();
-		for segment in rest.split('/').filter(|segment| !segment.is_empty()) {
+		rest.split('/').filter(|segment| !segment.is_empty()).for_each(|segment| {
 			relative.push(decode_segment(std::ffi::OsStr::new(segment)));
-		}
+		});
 		relative
 	} else if cfg!(unix) && source.has_root() {
 		source.strip_prefix("/").unwrap_or(source).to_path_buf()
@@ -1453,7 +1456,7 @@ fn copy_source(
 	}
 	let result = copy_file(host, state, source, &dest, options, true, None);
 	if options.parents {
-		for (x, y) in aligned_ancestors(source, &dest) {
+		IntoIterator::into_iter(aligned_ancestors(source, &dest)).try_for_each(|(x, y)| -> CopyResult<()> {
 			if let Ok(src) = filesystem.canonicalize_with(
 				host.resolve(&x),
 				&CanonicalizeOptions::new(MissingHandling::Normal, ResolveMode::Physical),
@@ -1470,7 +1473,8 @@ fn copy_source(
 					DestFacts::default(),
 				)?;
 			}
-		}
+			Ok(())
+		})?;
 	}
 	result
 }
@@ -1480,20 +1484,24 @@ fn copy_source(
 fn read_yes(host: &mut Host) -> bool {
 	let mut buf = [0u8; 1];
 	let mut first = None;
-	loop {
+	match omp_continuum::unfold(|| {
 		match host.stdin.read(&mut buf) {
-			Ok(0) => break,
+			Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 			Ok(_) => {
 				if buf[0] == b'\n' {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				if first.is_none() {
 					first = Some(buf[0]);
 				}
 			},
-			Err(_) => return false,
+			Err(_) => return Some(std::ops::ControlFlow::Break(false)),
 		}
-	}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	matches!(first, Some(b'y' | b'Y'))
 }
 
@@ -1860,20 +1868,24 @@ fn are_hardlinks_to_same_file(filesystem: &BlockingFs, source: &Path, target: &P
 fn is_symlink_loop(filesystem: &BlockingFs, path: &Path) -> bool {
 	let mut visited = FxHashSet::default();
 	let mut current = path.to_path_buf();
-	while let (Ok(metadata), Ok(link)) =
-		(filesystem.symlink_metadata(&current), filesystem.read_link(&current))
-	{
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match (filesystem.symlink_metadata(&current), filesystem.read_link(&current)) {
+		(Ok(metadata), Ok(link)) => {
 		if !metadata.is_symlink() {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
 		if !visited.insert(current.clone()) {
-			return true;
+			return Some(std::ops::ControlFlow::Break(true));
 		}
 		// A relative target is relative to the link's directory.
 		current = match parent_path(&current) {
 			Some(parent) => join_path(parent, &link),
 			None => link,
 		};
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -2080,11 +2092,11 @@ fn make_parent_dirs(
 	dest: &Path,
 	options: &Options,
 ) -> CopyResult<()> {
-	for (x, y) in aligned_ancestors(source, dest) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(aligned_ancestors(source, dest)), |(x, y)| -> CopyResult<std::ops::ControlFlow<_>> {
 		match host.fs().metadata(host.resolve(&y)) {
 			Ok(metadata) if metadata.is_dir() => {},
 			Ok(_) => {
-				return Err(CpError::Error(format!("{} exists but is not a directory", y.quote())));
+				return Ok(std::ops::ControlFlow::Break(Err(CpError::Error(format!("{} exists but is not a directory", y.quote())))));
 			},
 			Err(_) => {
 				build_dir(host, &y, false, options, Some(&x))?;
@@ -2093,6 +2105,9 @@ fn make_parent_dirs(
 				}
 			},
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(())
 }
@@ -2734,22 +2749,23 @@ fn copy_stream_data(
 	let mut buffer = vec![0; COPY_BUFFER];
 	let mut reader = source_file;
 	let mut writer = dest_file;
-	loop {
+	return omp_continuum::try_unfold(|| -> CopyResult<std::ops::ControlFlow<_>> {
 		if host.is_cancelled() {
-			return Err(CpError::NotAllFilesCopied);
+			return Ok(std::ops::ControlFlow::Break(Err(CpError::NotAllFilesCopied)));
 		}
 		let read = match reader.read(&mut buffer) {
-			Ok(0) => return Ok(()),
+			Ok(0) => return Ok(std::ops::ControlFlow::Break(Ok(()))),
 			Ok(read) => read,
-			Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+			Err(error) if error.kind() == io::ErrorKind::Interrupted => return Ok(std::ops::ControlFlow::Continue(())),
 			Err(error) => {
-				return Err(CpError::IoErrContext(error, format!("error reading {}", source.quote())));
+				return Ok(std::ops::ControlFlow::Break(Err(CpError::IoErrContext(error, format!("error reading {}", source.quote())))));
 			},
 		};
 		writer
 			.write_all(&buffer[..read])
 			.map_err(|e| CpError::IoErrContext(e, format!("error writing {}", dest.quote())))?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 /// Refuses `--reflink=always`/`--sparse=always` where the copy would have to
@@ -3137,7 +3153,7 @@ fn copy_directory(
 		&& let Some(name) = file_name(root)
 	{
 		let dest = child_path(&target, &name);
-		for (x, y) in aligned_ancestors(root, &dest) {
+		IntoIterator::into_iter(aligned_ancestors(root, &dest)).try_for_each(|(x, y)| -> CopyResult<()> {
 			if let Ok(src) = filesystem.canonicalize_with(
 				host.resolve(&x),
 				&CanonicalizeOptions::new(MissingHandling::Normal, ResolveMode::Physical),
@@ -3154,7 +3170,8 @@ fn copy_directory(
 					DestFacts::default(),
 				)?;
 			}
-		}
+			Ok(())
+		})?;
 	}
 
 	if walk.failed { Err(CpError::NotAllFilesCopied) } else { Ok(()) }
@@ -3222,10 +3239,10 @@ fn copy_entry(
 				walk.failed = true;
 			},
 			Ok(entries) => {
-				for entry in entries {
+				let _ = IntoIterator::into_iter(entries).try_for_each(|entry| {
 					if host.is_cancelled() {
 						walk.failed = true;
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 					let entry = match entry {
 						Ok(entry) => entry,
@@ -3235,7 +3252,7 @@ fn copy_entry(
 								CpError::IoErrContext(error, format!("cannot access {}", source.quote())),
 							);
 							walk.failed = true;
-							continue;
+							return std::ops::ControlFlow::Continue(());
 						},
 					};
 					let name = entry.file_name();
@@ -3247,7 +3264,8 @@ fn copy_entry(
 							walk.failed = true;
 						}
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 			},
 		}
 		if pushed {
@@ -3400,30 +3418,35 @@ mod linux {
 		let step = usize::try_from(size.min(16 * 1024 * 1024)).unwrap_or(16 * 1024 * 1024);
 		let mut buf: Vec<u8> = vec![0x0; step];
 		let mut current: libc::off_t = 0;
-		loop {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			// SAFETY: plain `lseek` on a live descriptor.
 			let data = unsafe { libc::lseek(src_fd, current, libc::SEEK_DATA) };
 			if data < 0 {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			// SAFETY: plain `lseek` on a live descriptor.
 			let hole = unsafe { libc::lseek(src_fd, data, libc::SEEK_HOLE) };
 			if hole < 0 {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			let mut position = u64::try_from(data).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
 			let end = u64::try_from(hole).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
 			// Read and write data in chunks of `step` while reusing the same
 			// buffer
-			while position < end {
+			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+				if !(position < end) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				let len = usize::try_from(end - position).map_or(step, |len| len.min(step));
 				let chunk = &mut buf[..len];
 				source.read_exact_at(chunk, position)?;
 				dest.write_all_at(chunk, position)?;
 				position += u64::try_from(len).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			current = offset(end)?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -3438,17 +3461,21 @@ mod linux {
 		let mut buf: Vec<u8> = vec![0; blksize];
 		let mut current: u64 = 0;
 
-		while current < size {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			if !(current < size) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let this_read = (&*source).read(&mut buf)?;
 			if this_read == 0 {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			let buf = &buf[..this_read];
 			if buf.iter().any(|&x| x != 0) {
 				dest.write_all_at(buf, current)?;
 			}
 			current += u64::try_from(this_read).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 

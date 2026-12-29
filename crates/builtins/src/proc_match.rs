@@ -15,8 +15,11 @@ use std::{
 	collections::{HashMap, HashSet},
 	future::Future,
 	io::{self, Write},
+	ops::ControlFlow,
 	time::Duration,
 };
+
+use omp_continuum::drive;
 
 use crate::{
 	host::{INTERRUPTED_EXIT_CODE, ProcContext, ShellPaths},
@@ -134,7 +137,7 @@ pub(crate) fn run<'a>(
 						writeln!(context.stdout(), "{}", processes.len())?;
 					} else {
 						let mut output = Vec::with_capacity(processes.len());
-						for process in &processes {
+						IntoIterator::into_iter(&processes).for_each(|process| {
 							let line = if options.list_full
 								|| (cfg!(target_os = "macos") && options.list_name && options.full)
 							{
@@ -150,7 +153,7 @@ pub(crate) fn run<'a>(
 								process.pid().to_string()
 							};
 							output.push(line);
-						}
+						});
 						writeln!(context.stdout(), "{}", output.join(&options.delimiter))?;
 					}
 				},
@@ -158,67 +161,95 @@ pub(crate) fn run<'a>(
 					if options.count && !options.quiet {
 						writeln!(context.stdout(), "{}", processes.len())?;
 					}
-					let mut succeeded = false;
-					for process in &processes {
-						if context.is_cancelled() {
-							return Ok(INTERRUPTED_EXIT_CODE);
-						}
-						if options.interactive {
-							{
-								let mut stderr = context.stderr();
-								write!(stderr, "kill process {}? ", process.pid())?;
-								stderr.flush()?;
-							}
-							context.flush_output().await?;
-							let response = stdin.read_confirmation(context).await?;
-							let Some(response) = response else {
-								return Ok(INTERRUPTED_EXIT_CODE);
-							};
-							if !matches!(response.trim(), "y" | "Y" | "yes" | "YES") {
-								continue;
-							}
-						}
-						if context.is_cancelled() {
-							return Ok(INTERRUPTED_EXIT_CODE);
-						}
-						// Selection may legitimately include an ancestor — `pgrep`
-						// should still list the terminal — but signalling one would
-						// tear down the session this shell runs in. Refuse late, at
-						// delivery, so only the destructive mode is affected.
-						if host.blocks(process.pid()) {
-							if !options.quiet {
-								writeln!(
-									context.stderr(),
-									"{command_name}: refusing to signal pid {} (this shell or one of its \
-									 ancestors)",
-									process.pid()
-								)?;
-							}
-							continue;
-						}
-						if !process.signal(options.signal, options.queue) {
-							if !options.quiet {
-								writeln!(
-									context.stderr(),
-									"{command_name}: signalling pid {} failed",
-									process.pid()
-								)?;
-							}
-							continue;
-						}
-						succeeded = true;
-						if options.echo_command && !options.quiet {
-							writeln!(context.stdout(), "kill -{} {}", options.signal, process.pid())?;
-						} else if options.echo && !options.quiet {
-							writeln!(
-								context.stdout(),
-								"{} killed (pid {})",
-								process.command_name(),
-								process.pid()
-							)?;
-						}
-					}
-					if !succeeded {
+						let delivered: io::Result<ControlFlow<i32, bool>> = {
+							let options = &options;
+							let host = &host;
+							let command_name = command_name.as_str();
+							drive(
+								(processes.iter(), &mut stdin, false),
+								move |(mut remaining, stdin, mut succeeded)| async move {
+									let Some(process) = remaining.next() else {
+										return ControlFlow::Break(Ok(ControlFlow::Continue(succeeded)));
+									};
+									let step: io::Result<ControlFlow<i32>> = async {
+										if context.is_cancelled() {
+											return Ok(ControlFlow::Break(INTERRUPTED_EXIT_CODE));
+										}
+										if options.interactive {
+											{
+												let mut stderr = context.stderr();
+												write!(stderr, "kill process {}? ", process.pid())?;
+												stderr.flush()?;
+											}
+											context.flush_output().await?;
+											let response = stdin.read_confirmation(context).await?;
+											let Some(response) = response else {
+												return Ok(ControlFlow::Break(INTERRUPTED_EXIT_CODE));
+											};
+											if !matches!(response.trim(), "y" | "Y" | "yes" | "YES") {
+												return Ok(ControlFlow::Continue(()));
+											}
+										}
+										if context.is_cancelled() {
+											return Ok(ControlFlow::Break(INTERRUPTED_EXIT_CODE));
+										}
+										// Selection may legitimately include an ancestor — `pgrep`
+										// should still list the terminal — but signalling one would
+										// tear down the session this shell runs in. Refuse late, at
+										// delivery, so only the destructive mode is affected.
+										if host.blocks(process.pid()) {
+											if !options.quiet {
+												writeln!(
+													context.stderr(),
+													"{command_name}: refusing to signal pid {} (this shell or one of its \
+													 ancestors)",
+													process.pid()
+												)?;
+											}
+											return Ok(ControlFlow::Continue(()));
+										}
+										if !process.signal(options.signal, options.queue) {
+											if !options.quiet {
+												writeln!(
+													context.stderr(),
+													"{command_name}: signalling pid {} failed",
+													process.pid()
+												)?;
+											}
+											return Ok(ControlFlow::Continue(()));
+										}
+										succeeded = true;
+										if options.echo_command && !options.quiet {
+											writeln!(context.stdout(), "kill -{} {}", options.signal, process.pid())?;
+										} else if options.echo && !options.quiet {
+											writeln!(
+												context.stdout(),
+												"{} killed (pid {})",
+												process.command_name(),
+												process.pid()
+											)?;
+										}
+										Ok(ControlFlow::Continue(()))
+									}
+									.await;
+									match step {
+										Ok(ControlFlow::Continue(())) => {
+											ControlFlow::Continue((remaining, stdin, succeeded))
+										},
+										Ok(ControlFlow::Break(code)) => {
+											ControlFlow::Break(Ok(ControlFlow::Break(code)))
+										},
+										Err(err) => ControlFlow::Break(Err(err)),
+									}
+								},
+							)
+							.await
+						};
+						let succeeded = match delivered? {
+							ControlFlow::Continue(succeeded) => succeeded,
+							ControlFlow::Break(code) => return Ok(code),
+						};
+						if !succeeded {
 						return Ok(1);
 					}
 				},
@@ -227,14 +258,14 @@ pub(crate) fn run<'a>(
 						writeln!(context.stdout(), "{}", processes.len())?;
 					}
 					if options.echo && !options.quiet {
-						for process in &processes {
-							writeln!(
-								context.stdout(),
-								"waiting for {} (pid {})",
-								process.command_name(),
-								process.pid()
-							)?;
-						}
+							processes.iter().try_for_each(|process| {
+								writeln!(
+									context.stdout(),
+									"waiting for {} (pid {})",
+									process.command_name(),
+									process.pid()
+								)
+							})?;
 					}
 					context.flush_output().await?;
 					// `biased` keeps the old precedence: processes that are already gone
@@ -367,12 +398,17 @@ const fn is_realtime(_number: i32) -> bool {
 /// cannot be watched that way fall back to a 50 ms status poll.
 async fn wait_for_exits(processes: &[proc_snapshot::ProcInfo]) {
 	let polled = wait_for_watchable_exits(processes).await;
-	while polled
-		.iter()
-		.any(|process| process.status() != proc_snapshot::ProcessStatus::Exited)
-	{
-		tokio::time::sleep(Duration::from_millis(50)).await;
-	}
+		drive(&polled, |polled| async move {
+			if !polled
+				.iter()
+				.any(|process| process.status() != proc_snapshot::ProcessStatus::Exited)
+			{
+				return ControlFlow::Break(());
+			}
+			tokio::time::sleep(Duration::from_millis(50)).await;
+			ControlFlow::Continue(polled)
+		})
+		.await;
 }
 
 /// Waits on a pidfd per process and returns the processes that need polling.
@@ -384,16 +420,16 @@ async fn wait_for_watchable_exits(
 
 	let mut polled = Vec::new();
 	let mut watched = Vec::new();
-	for process in processes {
+	IntoIterator::into_iter(processes).for_each(|process| {
 		let Some(fd) = proc_snapshot::sys::open_pidfd(process.pid()) else {
 			polled.push(process);
-			continue;
+			return;
 		};
 		// The pidfd names whoever owns the pid now. It is the selected process
 		// only if that process (matched by start time) is still alive after the
 		// open; otherwise it already exited and the pid may have been reused.
 		if process.status() == proc_snapshot::ProcessStatus::Exited {
-			continue;
+			return;
 		}
 		// SAFETY: the `OwnedFd` keeps its descriptor open and unchanged for the
 		// `AsyncFd`'s lifetime.
@@ -401,15 +437,19 @@ async fn wait_for_watchable_exits(
 			Ok(fd) => watched.push((process, fd)),
 			Err(_) => polled.push(process),
 		}
-	}
+	});
 	// A pidfd turns readable once its process has exited; readiness is never
 	// cleared, so awaiting them one after another is the same as awaiting all.
-	for (process, fd) in &watched {
-		if fd.readable().await.is_err() {
-			polled.push(process);
-		}
-	}
-	polled
+		drive((watched.iter(), polled), |(mut remaining, mut polled)| async move {
+			let Some((process, fd)) = remaining.next() else {
+				return ControlFlow::Break(polled);
+			};
+			if fd.readable().await.is_err() {
+				polled.push(*process);
+			}
+			ControlFlow::Continue((remaining, polled))
+		})
+		.await
 }
 
 /// Waits on each process's snapshot handle and returns the processes whose
@@ -418,15 +458,18 @@ async fn wait_for_watchable_exits(
 async fn wait_for_watchable_exits(
 	processes: &[proc_snapshot::ProcInfo],
 ) -> Vec<&proc_snapshot::ProcInfo> {
-	let mut polled = Vec::new();
-	// A process handle stays signalled once its process has exited, so
-	// awaiting them one after another is the same as awaiting all.
-	for process in processes {
-		if process.exited().await.is_err() {
-			polled.push(process);
-		}
-	}
-	polled
+		// A process handle stays signalled once its process has exited, so
+		// awaiting them one after another is the same as awaiting all.
+		drive((processes.iter(), Vec::new()), |(mut remaining, mut polled)| async move {
+			let Some(process) = remaining.next() else {
+				return ControlFlow::Break(polled);
+			};
+			if process.exited().await.is_err() {
+				polled.push(process);
+			}
+			ControlFlow::Continue((remaining, polled))
+		})
+		.await
 }
 
 /// No exit notification primitive is wired up here; every process is polled.
@@ -485,20 +528,24 @@ impl ProcStdin {
 impl LineReader {
 	/// Reads through the next newline, or to end of input.
 	async fn read_line(&mut self) -> io::Result<String> {
-		let mut searched = 0;
-		loop {
-			if let Some(offset) = self.pending[searched..].iter().position(|byte| *byte == b'\n') {
-				let line: Vec<u8> = self.pending.drain(..=searched + offset).collect();
-				return utf8(line);
-			}
-			searched = self.pending.len();
-			let mut chunk = [0u8; 8192];
-			let count = self.source.read(&mut chunk).await?;
-			if count == 0 {
-				return utf8(std::mem::take(&mut self.pending));
-			}
-			self.pending.extend_from_slice(&chunk[..count]);
-		}
+			drive((self, 0), |(reader, searched): (&mut Self, usize)| async move {
+				if let Some(offset) = reader.pending[searched..].iter().position(|byte| *byte == b'\n') {
+					let line: Vec<u8> = reader.pending.drain(..=searched + offset).collect();
+					return ControlFlow::Break(utf8(line));
+				}
+				let searched = reader.pending.len();
+				let mut chunk = [0u8; 8192];
+				let count = match reader.source.read(&mut chunk).await {
+					Ok(count) => count,
+					Err(err) => return ControlFlow::Break(Err(err)),
+				};
+				if count == 0 {
+					return ControlFlow::Break(utf8(std::mem::take(&mut reader.pending)));
+				}
+				reader.pending.extend_from_slice(&chunk[..count]);
+				ControlFlow::Continue((reader, searched))
+			})
+			.await
 	}
 }
 
@@ -549,18 +596,21 @@ fn parse_proc_match_args(
 		ProcMatchOptions { delimiter: "\n".to_string(), signal: 15, ..Default::default() };
 	let mut index = 0;
 	let mut options_done = false;
-	while index < argv.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, (u8, String)> {
+		if !(index < argv.len()) {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+		}
 		let arg = &argv[index];
 		if !options_done && arg == "--" {
 			options_done = true;
 			index += 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if !options_done && matches!(arg.as_str(), "--help" | "-h") {
-			return Ok(ParseProcResult::Help);
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(ParseProcResult::Help))));
 		}
 		if !options_done && arg == "--version" {
-			return Ok(ParseProcResult::Version);
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(ParseProcResult::Version))));
 		}
 		if mode == ProcMatchMode::Kill
 			&& !options_done
@@ -571,7 +621,7 @@ fn parse_proc_match_args(
 		{
 			options.signal = signal_number(&arg[1..]).unwrap_or(15);
 			index += 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if !options_done && arg.starts_with("--") {
 			let (name, inline_value) = arg
@@ -601,7 +651,7 @@ fn parse_proc_match_args(
 				None
 			};
 			if takes_value && value.is_none() {
-				return Err((2, format!("option '{name}' requires an argument")));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err((2, format!("option '{name}' requires an argument"))))));
 			}
 			match name {
 				"--full" => options.full = true,
@@ -654,17 +704,20 @@ fn parse_proc_match_args(
 				"--echo" if mode != ProcMatchMode::Grep => options.echo = true,
 				"--logpidfile" => options.require_lock = true,
 				"--lightweight" | "--ns" | "--nslist" | "--cgroup" | "--env" => {
-					return Err((2, format!("unsupported option '{name}'")));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err((2, format!("unsupported option '{name}'"))))));
 				},
-				_ => return Err((2, format!("unrecognized option '{name}'"))),
+				_ => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err((2, format!("unrecognized option '{name}'")))))),
 			}
 			index += 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if !options_done && arg.starts_with('-') && arg != "-" {
 			let chars: Vec<char> = arg[1..].chars().collect();
 			let mut short_index = 0;
-			while short_index < chars.len() {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, (u8, String)> {
+				if !(short_index < chars.len()) {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
 				let option = chars[short_index];
 				let takes_value =
 					matches!(
@@ -692,7 +745,7 @@ fn parse_proc_match_args(
 					'x' => options.exact = true,
 					'i' => options.ignore_case = true,
 					'v' if mode == ProcMatchMode::Kill && !cfg!(target_os = "macos") => {
-						return Err((2, "unrecognized option '-v'".to_string()));
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err((2, "unrecognized option '-v'".to_string())))));
 					},
 					'v' => options.invert = true,
 					'n' => options.newest = true,
@@ -739,24 +792,27 @@ fn parse_proc_match_args(
 					'q' if mode == ProcMatchMode::Grep => {
 						options.quiet = true;
 					},
-					'q' => return Err((2, "unrecognized option '-q'".to_string())),
+					'q' => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err((2, "unrecognized option '-q'".to_string()))))),
 					'd' => options.delimiter = value.to_string(),
 					'e' if mode != ProcMatchMode::Grep => options.echo = true,
 					'I' if mode == ProcMatchMode::Kill && cfg!(target_os = "macos") => {
 						options.interactive = true;
 					},
 					'I' if mode == ProcMatchMode::Kill => {
-						return Err((2, "unrecognized option '-I'".to_string()));
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err((2, "unrecognized option '-I'".to_string())))));
 					},
 					'w' | 'H' => {
-						return Err((2, format!("unsupported option '-{option}'")));
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err((2, format!("unsupported option '-{option}'"))))));
 					},
-					_ => return Err((2, format!("unrecognized option '-{option}'"))),
+					_ => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err((2, format!("unrecognized option '-{option}'")))))),
 				}
 				short_index += 1;
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
 			}
 			index += 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		match &mut options.pattern {
 			Some(pattern) => {
@@ -766,6 +822,9 @@ fn parse_proc_match_args(
 			None => options.pattern = Some(arg.clone()),
 		}
 		index += 1;
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 
 	#[cfg(target_os = "windows")]
@@ -796,45 +855,58 @@ async fn resolve_pid_files(
 	let paths = context.paths();
 	let fs = context.vfs();
 	let files = std::mem::take(&mut options.pid_files);
-	for file in &files {
-		let contents = if file == "-" {
-			if options.require_lock {
-				return Err((2, "-L cannot be used with '-F -'".to_string()));
+		let paths = &paths;
+		let fs = &fs;
+		drive((files.iter(), options, stdin), move |(mut remaining, options, stdin)| async move {
+			let Some(file) = remaining.next() else {
+				return ControlFlow::Break(Ok(()));
+			};
+			let step: std::result::Result<(), (u8, String)> = async {
+				let contents = if file == "-" {
+					if options.require_lock {
+						return Err((2, "-L cannot be used with '-F -'".to_string()));
+					}
+					stdin
+						.read_all(context)
+						.await
+						.map_err(|err| (3, format!("cannot read pidfile from standard input: {err}")))?
+				} else {
+					let pidfile = fs
+						.open(paths.resolve(file))
+						.await
+						.map_err(|err| (3, format!("cannot read pidfile '{file}': {err}")))?;
+					if options.require_lock
+						&& !pidfile
+							.is_locked_async()
+							.await
+							.map_err(|err| (3, format!("cannot inspect pidfile '{file}': {err}")))?
+					{
+						return Err((3, format!("pidfile '{file}' is not locked")));
+					}
+					let mut contents = String::new();
+					pidfile
+						.read_to_string_async(&mut contents)
+						.await
+						.map_err(|err| (3, format!("cannot read pidfile '{file}': {err}")))?;
+					contents
+				};
+				let pid = contents
+					.split_whitespace()
+					.next()
+					.and_then(|value| value.parse::<i32>().ok())
+					.filter(|pid| *pid > 0)
+					.ok_or_else(|| (3, format!("invalid pidfile '{file}'")))?;
+				options.pids.push(pid);
+				Ok(())
 			}
-			stdin
-				.read_all(context)
-				.await
-				.map_err(|err| (3, format!("cannot read pidfile from standard input: {err}")))?
-		} else {
-			let pidfile = fs
-				.open(paths.resolve(file))
-				.await
-				.map_err(|err| (3, format!("cannot read pidfile '{file}': {err}")))?;
-			if options.require_lock
-				&& !pidfile
-					.is_locked_async()
-					.await
-					.map_err(|err| (3, format!("cannot inspect pidfile '{file}': {err}")))?
-			{
-				return Err((3, format!("pidfile '{file}' is not locked")));
+			.await;
+			match step {
+				Ok(()) => ControlFlow::Continue((remaining, options, stdin)),
+				Err(err) => ControlFlow::Break(Err(err)),
 			}
-			let mut contents = String::new();
-			pidfile
-				.read_to_string_async(&mut contents)
-				.await
-				.map_err(|err| (3, format!("cannot read pidfile '{file}': {err}")))?;
-			contents
-		};
-		let pid = contents
-			.split_whitespace()
-			.next()
-			.and_then(|value| value.parse::<i32>().ok())
-			.filter(|pid| *pid > 0)
-			.ok_or_else(|| (3, format!("invalid pidfile '{file}'")))?;
-		options.pids.push(pid);
+		})
+		.await
 	}
-	Ok(())
-}
 
 fn validate_proc_match_options(
 	mode: ProcMatchMode,
@@ -980,18 +1052,18 @@ fn select_processes(
 		.find(|process| process.pid() == host_pid)
 		.and_then(proc_snapshot::ProcInfo::session_id);
 	if let Some(host_group) = host_group {
-		for group in &mut options.groups {
+		IntoIterator::into_iter(&mut options.groups).for_each(|group| {
 			if *group == 0 {
 				*group = host_group;
 			}
-		}
+		});
 	}
 	if let Some(host_session) = host_session {
-		for session in &mut options.sessions {
+		IntoIterator::into_iter(&mut options.sessions).for_each(|session| {
 			if *session == 0 {
 				*session = host_session;
 			}
-		}
+		});
 	}
 	let by_pid: HashMap<i32, Option<i32>> = all
 		.iter()
@@ -1006,12 +1078,16 @@ fn select_processes(
 	}
 	if exclude_ancestors {
 		let mut current = by_pid.get(&host_pid).copied().flatten();
-		while let Some(pid) = current {
+		omp_continuum::unfold(|| match current {
+			Some(pid) => {
 			if !forbidden.insert(pid) {
-				break;
+				return Some(());
 			}
 			current = by_pid.get(&pid).copied().flatten();
+			None
 		}
+			_ => Some(()),
+		});
 	}
 	// `kill(2)` lets root signal anyone, and anyone a process whose real uid is
 	// its own real or effective uid.
@@ -1027,9 +1103,9 @@ fn select_processes(
 	let guard = mode == ProcMatchMode::Kill && options.signal != 0;
 	let mut spared = 0;
 	let mut selected = Vec::new();
-	for process in all {
+	IntoIterator::into_iter(all).for_each(|process| {
 		if forbidden.contains(&process.pid()) {
-			continue;
+			return;
 		}
 		// Read once under `-f`: both the subject the pattern matches and the guard
 		// ([`guard_counts`]) read these arguments.
@@ -1082,7 +1158,7 @@ fn select_processes(
 		} else if counted {
 			spared += 1;
 		}
-	}
+	});
 	selected.sort_by_key(|(process, _)| (process.start_time(), process.pid()));
 	if options.newest {
 		selected = selected.into_iter().next_back().into_iter().collect();
@@ -1099,11 +1175,14 @@ fn select_processes(
 }
 
 fn parse_states(value: &str, target: &mut HashSet<char>) -> std::result::Result<(), (u8, String)> {
-	for state in value.split(',').flat_map(str::chars) {
+	if let std::ops::ControlFlow::Break(value) = value.split(',').flat_map(str::chars).try_for_each(|state| {
 		if !state.is_ascii_alphabetic() {
-			return Err((2, format!("invalid process state '{state}'")));
+			return std::ops::ControlFlow::Break(Err((2, format!("invalid process state '{state}'"))));
 		}
 		target.insert(state.to_ascii_uppercase());
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(())
 }

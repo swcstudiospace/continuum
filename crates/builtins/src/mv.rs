@@ -672,17 +672,17 @@ fn move_files_into_dir(host: &mut Host, files: &[PathBuf], target_dir: &Path, op
 		return Err(MvError::NotADirectory(target_dir.quote().to_string()).into());
 	}
 
-	for sourcepath in files {
+	IntoIterator::into_iter(files).for_each(|sourcepath| {
 		if host.fs().symlink_metadata(host.resolve(sourcepath)).is_err() {
 			show(host, &MvError::NoSuchFile(sourcepath.quote().to_string()));
-			continue;
+			return;
 		}
 
 		let targetpath = if let Some(name) = file_name(sourcepath) {
 			child_path(target_dir, &name)
 		} else {
 			show(host, &MvError::NoSuchFile(sourcepath.quote().to_string()));
-			continue;
+			return;
 		};
 
 		if moved_destinations.contains(&targetpath) && options.backup != BackupMode::Numbered {
@@ -693,14 +693,14 @@ fn move_files_into_dir(host: &mut Host, files: &[PathBuf], target_dir: &Path, op
 					sourcepath.quote()
 				),
 			);
-			continue;
+			return;
 		}
 
 		// Check if we have mv dir1 dir2 dir2
 		// And generate an error if this is the case
 		if let Err(e) = assert_not_same_file(host, sourcepath, target_dir, true, options) {
 			show(host, e);
-			continue;
+			return;
 		}
 
 		match rename(host, sourcepath, &targetpath, options, &mut copier) {
@@ -712,7 +712,7 @@ fn move_files_into_dir(host: &mut Host, files: &[PathBuf], target_dir: &Path, op
 			Ok(()) => (),
 		}
 		moved_destinations.insert(targetpath.clone());
-	}
+	});
 	Ok(())
 }
 
@@ -945,20 +945,24 @@ fn read_yes(host: &mut Host) -> bool {
 	let stdin = &mut host.stdin;
 	let mut buf = [0u8; 1];
 	let mut first = None;
-	loop {
+	match omp_continuum::unfold(|| {
 		match stdin.read(&mut buf) {
-			Ok(0) => break, // EOF
+			Ok(0) => return Some(std::ops::ControlFlow::Continue(())), // EOF
 			Ok(_) => {
 				if buf[0] == b'\n' {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				if first.is_none() {
 					first = Some(buf[0]);
 				}
 			},
-			Err(_) => return false,
+			Err(_) => return Some(std::ops::ControlFlow::Break(false)),
 		}
-	}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	matches!(first, Some(b'y' | b'Y'))
 }
 

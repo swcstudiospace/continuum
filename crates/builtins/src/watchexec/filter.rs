@@ -126,16 +126,16 @@ pub(super) fn project_origin(
 ) -> PathBuf {
 	let home_watched = home.is_some_and(|home| paths.iter().any(|path| path == home));
 	let mut origins: Vec<&Path> = Vec::new();
-	for path in paths {
-		for dir in path.ancestors() {
+	IntoIterator::into_iter(paths).for_each(|path| {
+		IntoIterator::into_iter(path.ancestors()).for_each(|dir| {
 			if !home_watched && Some(dir) == home {
-				continue;
+				return;
 			}
 			if ORIGIN_MARKERS.iter().any(|marker| fs.exists(dir.join(marker))) && !origins.contains(&dir) {
 				origins.push(dir);
 			}
-		}
-	}
+		});
+	});
 	if origins.is_empty() {
 		return workdir.to_path_buf();
 	}
@@ -207,15 +207,18 @@ impl IgnoreFiles {
 			Match::None => None,
 		};
 		if !self.names.is_empty() && path.starts_with(&self.origin) {
-			for dir in path.ancestors().skip(1) {
+			if let std::ops::ControlFlow::Break(Some(value)) = IntoIterator::into_iter(path.ancestors().skip(1)).try_for_each(|dir| {
 				if let Some(rules) = self.of_dir(dir)
 					&& let Some(ignored) = rules.iter().find_map(|rules| verdict(rules, dir))
 				{
-					return ignored;
+					return std::ops::ControlFlow::Break(Some(ignored));
 				}
 				if dir == self.origin {
-					break;
+					return std::ops::ControlFlow::Break(None);
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 		}
 		self
@@ -242,7 +245,7 @@ impl IgnoreFiles {
 fn excludes_file(text: &str) -> Option<&str> {
 	let mut in_core = false;
 	let mut found = None;
-	for line in text.lines().map(str::trim) {
+	text.lines().map(str::trim).for_each(|line| {
 		if let Some(section) = line.strip_prefix('[') {
 			in_core = section
 				.trim_end_matches(']')
@@ -254,7 +257,7 @@ fn excludes_file(text: &str) -> Option<&str> {
 		{
 			found = Some(value.trim().trim_matches('"'));
 		}
-	}
+	});
 	found
 }
 
@@ -306,10 +309,10 @@ impl Filterer {
 		if default_ignore {
 			ignore_lines.push_str(DEFAULT_IGNORES);
 		}
-		for pattern in &ignores {
+		IntoIterator::into_iter(&ignores).for_each(|pattern| {
 			ignore_lines.push_str(pattern);
 			ignore_lines.push('\n');
-		}
+		});
 		let read = |path: &Path| {
 			fs.read(path)
 				.ok()
@@ -404,10 +407,10 @@ impl Filterer {
 		}
 		fixed.extend(ignore_files.iter().filter_map(|file| read(file)));
 		let mut filter_lines = String::new();
-		for pattern in &filters {
+		IntoIterator::into_iter(&filters).for_each(|pattern| {
 			filter_lines.push_str(pattern);
 			filter_lines.push('\n');
-		}
+		});
 		Self {
 			fs_events,
 			ignores: Rules::parse(ignore_lines.as_bytes()),

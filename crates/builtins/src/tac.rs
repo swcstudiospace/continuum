@@ -159,7 +159,7 @@ fn buffer_tac_regex(
 	// otherwise it starts immediately after it.
 	let mut following_line_start = data.len();
 
-	for i in (0..data.len()).rev() {
+	(0..data.len()).rev().try_for_each(|i| -> std::io::Result<()> {
 		if let Some(match_) = pattern.find_at(&data[..this_line_end], i)
 			&& match_.start() == i
 		{
@@ -173,7 +173,8 @@ fn buffer_tac_regex(
 				following_line_start = i + separator_len;
 			}
 		}
-	}
+		Ok(())
+	})?;
 
 	out.write_all(&data[..following_line_start])?;
 	out.flush()
@@ -205,14 +206,14 @@ fn reverse_lines(
 	// `window[..end]` is not written yet; separators are searched in `window[..limit]`.
 	let mut end = window.len();
 	let mut limit = end;
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, TacError> {
 		if let Some(i) = finder.rfind(&window[..limit]) {
 			let line_start = if before { i } else { i + separator.len() };
 			out.write_all(&window[line_start..end]).map_err(TacError::Write)?;
 			end = line_start;
 			limit = i;
 		} else if start == 0 {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		} else {
 			// Prepend the input before the window, at least as much as the
 			// unfinished line holds, so a long line costs linear time.
@@ -226,7 +227,8 @@ fn reverse_lines(
 			end += read;
 			limit += read;
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	out.write_all(&window[..end]).map_err(TacError::Write)?;
 	out.flush().map_err(TacError::Write)
 }
@@ -243,14 +245,15 @@ fn translate_regex_flavor(bytes: &[u8]) -> String {
 	let mut prev_was_backslash = false;
 	let mut last_byte: Option<u8> = None;
 
-	while let Some(byte) = bytes.get(i) {
+	omp_continuum::unfold(|| match bytes.get(i) {
+		Some(byte) => {
 		let is_escaped = prev_was_backslash;
 		prev_was_backslash = false;
 
 		match byte {
 			_ if inside_brackets && !byte.is_ascii() => {
 				i += 1;
-				continue;
+				return None;
 			},
 			b'\\' if !inside_brackets && !is_escaped => {
 				if let Some(next) = bytes.get(i + 1)
@@ -259,7 +262,7 @@ fn translate_regex_flavor(bytes: &[u8]) -> String {
 					result.push(*next);
 					last_byte = Some(*next);
 					i += 2;
-					continue;
+					return None;
 				}
 
 				result.push(b'\\');
@@ -313,7 +316,10 @@ fn translate_regex_flavor(bytes: &[u8]) -> String {
 		}
 
 		i += 1;
+		None
 	}
+		_ => Some(()),
+	});
 
 	String::from_utf8(result).expect("produces ASCII bytes")
 }
@@ -336,9 +342,9 @@ fn tac(
 		None
 	};
 
-	for filename in filenames {
+	let _ = omp_continuum::try_each(IntoIterator::into_iter(filenames), |filename| -> Result<std::ops::ControlFlow<_>, TacError> {
 		if host.is_cancelled() {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		// Never map the input: a concurrent truncation would SIGBUS the whole
 		// host process through the mapping (and on Windows the mapping makes the
@@ -347,7 +353,7 @@ fn tac(
 		if filename == "-" {
 			if let Err(error) = host.stdin.read_to_end(&mut data) {
 				show(host, &TacError::Read(OsString::from("stdin"), error));
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 		} else {
 			let path = host.resolve(filename);
@@ -355,7 +361,7 @@ fn tac(
 				Ok(file) => file,
 				Err(error) => {
 					show(host, &TacError::Open(filename.clone(), error));
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 			};
 			// A regular host file larger than a block is read backwards instead
@@ -387,11 +393,11 @@ fn tac(
 					Err(error @ TacError::Read(..)) => show(host, &error),
 					result => result?,
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if let Err(error) = file.read_to_end(&mut data) {
 				show(host, &TacError::Read(filename.clone(), error));
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 		}
 
@@ -400,7 +406,8 @@ fn tac(
 			// The whole input is in the window, so nothing is read before it.
 			None => reverse_lines(data, 0, before, separator.as_encoded_bytes(), host, |_, _| Ok(()))?,
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(())
 }
 

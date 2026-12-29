@@ -109,20 +109,24 @@ fn show_error(host: &mut Host, msg: impl std::fmt::Display) {
 fn read_yes(host: &mut Host) -> bool {
 	let mut buf = [0u8; 1];
 	let mut first = None;
-	loop {
+	match omp_continuum::unfold(|| {
 		match host.stdin.read(&mut buf) {
-			Ok(0) => break,
+			Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 			Ok(_) => {
 				if buf[0] == b'\n' {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				if first.is_none() {
 					first = Some(buf[0]);
 				}
 			},
-			Err(_) => return false,
+			Err(_) => return Some(std::ops::ControlFlow::Break(false)),
 		}
-	}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	matches!(first, Some(b'y' | b'Y'))
 }
 
@@ -367,7 +371,7 @@ fn link_files_in_dir(
 	let mut linked_destinations: HashSet<PathBuf> = HashSet::with_capacity(files.len());
 
 	let mut all_successful = true;
-	for srcpath in files {
+	IntoIterator::into_iter(files).for_each(|srcpath| {
 		let targetpath = if settings.no_dereference && filesystem.is_symlink(&target_dir_fs) {
 			let remove_target = |host: &mut Host| {
 				// In that case, we don't want to do link resolution.
@@ -408,7 +412,7 @@ fn link_files_in_dir(
 		} else {
 			show_error(host, format_args!("cannot stat {}: No such file or directory", srcpath.quote()));
 			all_successful = false;
-			continue;
+			return;
 		};
 
 		if linked_destinations.contains(&targetpath) {
@@ -425,7 +429,7 @@ fn link_files_in_dir(
 		}
 
 		linked_destinations.insert(targetpath.clone());
-	}
+	});
 	all_successful.ok_or_else(|| LnError::SomeLinksFailed.into())
 }
 
