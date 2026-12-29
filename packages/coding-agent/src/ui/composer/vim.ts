@@ -10,6 +10,15 @@
  * Replace modes, the common motions, and operators built from those motions.
  */
 import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type VimMode = "insert" | "normal" | "visual" | "visual-line" | "replace";
 
@@ -92,8 +101,11 @@ const cursorOf = (buf: VimBuffer): VimPosition => ({ line: buf.cursorLine, col: 
 /** Start offset of the grapheme after `col`, clamped to `text.length`. */
 export function nextGraphemeStart(text: string, col: number): number {
 	if (col >= text.length) return text.length;
-	for (const seg of segmentGraphemes(text)) {
-		if (seg.index >= col) return Math.min(seg.index + seg.segment.length, text.length);
+	{
+		const walked = firstKernel(segmentGraphemes(text), (seg): Returned<number> | undefined => {
+			if (seg.index >= col) return returning(Math.min(seg.index + seg.segment.length, text.length));
+		});
+		if (walked) return walked.value;
 	}
 	return text.length;
 }
@@ -102,10 +114,10 @@ export function nextGraphemeStart(text: string, col: number): number {
 export function prevGraphemeStart(text: string, col: number): number {
 	if (col <= 0) return 0;
 	let last = 0;
-	for (const seg of segmentGraphemes(text)) {
-		if (seg.index >= col) break;
+	firstKernel(segmentGraphemes(text), seg => {
+		if (seg.index >= col) return BREAK;
 		last = seg.index;
-	}
+	});
 	return last;
 }
 
@@ -116,7 +128,9 @@ export function lastGraphemeStart(text: string): number {
 
 export function countGraphemes(text: string): number {
 	let count = 0;
-	for (const _ of segmentGraphemes(text)) count++;
+	each(segmentGraphemes(text), _ => {
+		count++;
+	});
 	return count;
 }
 
@@ -124,10 +138,19 @@ export function countGraphemes(text: string): number {
 export function stepGraphemes(text: string, offset: number, count: number, forward: boolean): number {
 	if (count <= 0) return offset;
 	const boundaries: number[] = [];
-	for (const seg of segmentGraphemes(text)) boundaries.push(seg.index);
+	each(segmentGraphemes(text), seg => {
+		boundaries.push(seg.index);
+	});
 	boundaries.push(text.length);
 	let i = 0;
-	while (i + 1 < boundaries.length && boundaries[i + 1]! <= offset) i++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(i + 1 < boundaries.length && boundaries[i + 1]! <= offset)) return BREAK;
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	const last = boundaries.length - 1;
 	if (forward) return boundaries[Math.min(i + count, last)]!;
 	return boundaries[Math.max(i - count + (boundaries[i]! < offset ? 1 : 0), 0)]!;
@@ -143,28 +166,53 @@ export function diffInsertSession(before: string, cursor: number, after: string)
 	const beforeBounds = graphemeBoundaries(before);
 	const afterBounds = graphemeBoundaries(after);
 	let cursorBound = 0;
-	while (cursorBound + 1 < beforeBounds.length && beforeBounds[cursorBound + 1]! <= cursor) cursorBound++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(cursorBound + 1 < beforeBounds.length && beforeBounds[cursorBound + 1]! <= cursor)) return BREAK;
+			cursorBound++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 
 	let prefix = 0;
-	while (
-		prefix < cursorBound &&
-		prefix + 1 < afterBounds.length &&
-		before.slice(beforeBounds[prefix]!, beforeBounds[prefix + 1]!) ===
-			after.slice(afterBounds[prefix]!, afterBounds[prefix + 1]!)
-	) {
-		prefix++;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (
+				!(
+					prefix < cursorBound &&
+					prefix + 1 < afterBounds.length &&
+					before.slice(beforeBounds[prefix]!, beforeBounds[prefix + 1]!) ===
+						after.slice(afterBounds[prefix]!, afterBounds[prefix + 1]!)
+				)
+			)
+				return BREAK;
+			prefix++;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 
 	const beforeEnd = beforeBounds.length - 1;
 	const afterEnd = afterBounds.length - 1;
 	let suffix = 0;
-	while (
-		beforeEnd - suffix > cursorBound &&
-		afterEnd - suffix > prefix &&
-		before.slice(beforeBounds[beforeEnd - suffix - 1]!, beforeBounds[beforeEnd - suffix]!) ===
-			after.slice(afterBounds[afterEnd - suffix - 1]!, afterBounds[afterEnd - suffix]!)
-	) {
-		suffix++;
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (
+				!(
+					beforeEnd - suffix > cursorBound &&
+					afterEnd - suffix > prefix &&
+					before.slice(beforeBounds[beforeEnd - suffix - 1]!, beforeBounds[beforeEnd - suffix]!) ===
+						after.slice(afterBounds[afterEnd - suffix - 1]!, afterBounds[afterEnd - suffix]!)
+				)
+			)
+				return BREAK;
+			suffix++;
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 
 	return {
@@ -177,18 +225,21 @@ export function diffInsertSession(before: string, cursor: number, after: string)
 /** Inclusive start offsets plus `text.length`, one entry per grapheme boundary. */
 function graphemeBoundaries(text: string): number[] {
 	const bounds = [0];
-	for (const seg of segmentGraphemes(text)) {
+	each(segmentGraphemes(text), seg => {
 		const end = seg.index + seg.segment.length;
 		if (end !== bounds[bounds.length - 1]) bounds.push(end);
-	}
+	});
 	if (bounds[bounds.length - 1] !== text.length) bounds.push(text.length);
 	return bounds;
 }
 
 /** Vim's `skipwhite`: the first non-blank, or the end of an all-blank line (Normal mode clamps it). */
 export function firstNonBlank(text: string): number {
-	for (const seg of segmentGraphemes(text)) {
-		if (seg.segment.trim() !== "") return seg.index;
+	{
+		const walked1 = firstKernel(segmentGraphemes(text), (seg): Returned<number> | undefined => {
+			if (seg.segment.trim() !== "") return returning(seg.index);
+		});
+		if (walked1) return walked1.value;
 	}
 	return text.length;
 }
@@ -206,18 +257,57 @@ function findGrapheme(text: string, fromCol: number, target: string, forward: bo
 	if (count < 1 || target.length === 0) return null;
 	const segs = [...segmentGraphemes(text)];
 	let here = -1;
-	for (let i = 0; i < segs.length; i++) {
-		if (segs[i]!.index <= fromCol) here = i;
-		else break;
+	{
+		let cursor2 = 0;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < segs.length)) return BREAK;
+			if (segs[i]!.index <= fromCol) here = i;
+			else return BREAK;
+
+			if (budget5 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor2, 64));
 	}
 	let seen = 0;
 	if (forward) {
-		for (let i = here + 1; i < segs.length; i++) {
-			if (segs[i]!.segment === target && ++seen === count) return segs[i]!.index;
+		{
+			let cursor3 = here + 1;
+			const spin6 = (i: number, budget6: number): Returned<number | null> | Break | undefined => {
+				if (!(i < segs.length)) return BREAK;
+				if (segs[i]!.segment === target && ++seen === count) return returning(segs[i]!.index);
+
+				if (budget6 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin6(i + 1, budget6 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin6(cursor3, 64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 	} else {
-		for (let i = here - 1; i >= 0; i--) {
-			if (segs[i]!.segment === target && ++seen === count) return segs[i]!.index;
+		{
+			let cursor4 = here - 1;
+			const spin7 = (i: number, budget7: number): Returned<number | null> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				if (segs[i]!.segment === target && ++seen === count) return returning(segs[i]!.index);
+
+				if (budget7 === 0) {
+					cursor4 = i - 1;
+					return;
+				}
+				return spin7(i - 1, budget7 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin7(cursor4, 64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+			}
 		}
 	}
 	return null;
@@ -247,12 +337,25 @@ interface Chunk {
 function chunkLine(text: string, big: boolean): Chunk[] {
 	const chunks: Chunk[] = [];
 	let i = 0;
-	while (i < text.length) {
-		const cls = charClass(text.charAt(i), big);
-		let j = i + 1;
-		while (j < text.length && charClass(text.charAt(j), big) === cls) j++;
-		chunks.push({ start: i, end: j, space: cls === 0 });
-		i = j;
+	{
+		const spin9 = (budget8: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const cls = charClass(text.charAt(i), big);
+			let j = i + 1;
+			{
+				const spin8 = (budget9: number): Break | undefined => {
+					if (!(j < text.length && charClass(text.charAt(j), big) === cls)) return BREAK;
+					j++;
+					return budget9 === 0 ? undefined : spin8(budget9 - 1);
+				};
+				unfold(() => spin8(64));
+			}
+			chunks.push({ start: i, end: j, space: cls === 0 });
+			i = j;
+
+			return budget8 === 0 ? undefined : spin9(budget8 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 	return chunks;
 }
@@ -274,9 +377,20 @@ function wordObject(text: string, col: number, around: boolean, big: boolean, co
 	} else if (chunks[first]!.space) {
 		end = Math.min(first + 2 * count - 1, last);
 	} else {
-		for (let n = 0; n < count; n++) {
-			if (n > 0 && end < last) end++;
-			if (end < last && chunks[end + 1]!.space) end++;
+		{
+			let cursor5 = 0;
+			const spin10 = (n: number, budget10: number): Break | undefined => {
+				if (!(n < count)) return BREAK;
+				if (n > 0 && end < last) end++;
+				if (end < last && chunks[end + 1]!.space) end++;
+
+				if (budget10 === 0) {
+					cursor5 = n + 1;
+					return;
+				}
+				return spin10(n + 1, budget10 - 1);
+			};
+			unfold(() => spin10(cursor5, 64));
 		}
 		if (!chunks[end]!.space && first > 0 && chunks[first - 1]!.space) first--;
 	}
@@ -290,16 +404,44 @@ function wordObject(text: string, col: number, around: boolean, big: boolean, co
  */
 function quoteObject(text: string, col: number, quote: string, around: boolean): [number, number] | null {
 	const marks = quoteMarks(text, quote);
-	for (let p = 0; p + 1 < marks.length; p += 2) {
-		const open = marks[p]!;
-		const close = marks[p + 1]!;
-		if (col > close) continue;
-		if (!around) return [open + 1, close];
-		let end = close + 1;
-		let start = open;
-		while (end < text.length && /\s/.test(text.charAt(end))) end++;
-		if (end === close + 1) while (start > 0 && /\s/.test(text.charAt(start - 1))) start--;
-		return [start, end];
+	{
+		let cursor6 = 0;
+		const spin13 = (p: number, budget11: number): Returned<[number, number] | null> | Break | undefined => {
+			if (!(p + 1 < marks.length)) return BREAK;
+			const open = marks[p]!;
+			const close = marks[p + 1]!;
+			if (col > close) {
+				if (budget11 === 0) {
+					cursor6 = p + 2;
+					return;
+				}
+				return spin13(p + 2, budget11 - 1);
+			}
+			if (!around) return returning([open + 1, close]);
+			let end = close + 1;
+			let start = open;
+			{
+				const spin11 = (budget12: number): Break | undefined => {
+					if (!(end < text.length && /\s/.test(text.charAt(end)))) return BREAK;
+					end++;
+					return budget12 === 0 ? undefined : spin11(budget12 - 1);
+				};
+				unfold(() => spin11(64));
+			}
+			if (end === close + 1) {
+				const spin12 = (budget13: number): Break | undefined => {
+					if (!(start > 0 && /\s/.test(text.charAt(start - 1)))) return BREAK;
+					start--;
+					return budget13 === 0 ? undefined : spin12(budget13 - 1);
+				};
+				unfold(() => spin12(64));
+			}
+			return returning([start, end]);
+		};
+		{
+			const walked4 = unfold(() => spin13(cursor6, 64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+		}
 	}
 	return null;
 }
@@ -307,16 +449,42 @@ function quoteObject(text: string, col: number, quote: string, around: boolean):
 /** Buffer flattened to one string plus the cursor's offset in it, so scans can cross lines. */
 export function flatten(buf: VimBuffer): { text: string; cursor: number } {
 	let cursor = buf.cursorCol;
-	for (let i = 0; i < buf.cursorLine; i++) cursor += (buf.lines[i] ?? "").length + 1;
+	{
+		let cursor7 = 0;
+		const spin14 = (i: number, budget14: number): Break | undefined => {
+			if (!(i < buf.cursorLine)) return BREAK;
+			cursor += (buf.lines[i] ?? "").length + 1;
+			if (budget14 === 0) {
+				cursor7 = i + 1;
+				return;
+			}
+			return spin14(i + 1, budget14 - 1);
+		};
+		unfold(() => spin14(cursor7, 64));
+	}
 	return { text: buf.lines.join("\n"), cursor };
 }
 
 export function offsetToPos(lines: readonly string[], offset: number): VimPosition {
 	let remaining = offset;
-	for (let line = 0; line < lines.length; line++) {
-		const width = (lines[line] ?? "").length;
-		if (remaining <= width) return { line, col: remaining };
-		remaining -= width + 1;
+	{
+		let cursor8 = 0;
+		const spin15 = (line: number, budget15: number): Returned<VimPosition> | Break | undefined => {
+			if (!(line < lines.length)) return BREAK;
+			const width = (lines[line] ?? "").length;
+			if (remaining <= width) return returning({ line, col: remaining });
+			remaining -= width + 1;
+
+			if (budget15 === 0) {
+				cursor8 = line + 1;
+				return;
+			}
+			return spin15(line + 1, budget15 - 1);
+		};
+		{
+			const walked5 = unfold(() => spin15(cursor8, 64));
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
+		}
 	}
 	const line = Math.max(0, lines.length - 1);
 	return { line, col: (lines[line] ?? "").length };
@@ -332,45 +500,78 @@ function bracketObject(buf: VimBuffer, open: string, close: string, around: bool
 	const { text, cursor } = flatten(buf);
 	let depth = 0;
 	let openAt = -1;
-	for (let i = Math.min(cursor, text.length - 1); i >= 0; i--) {
-		const ch = text.charAt(i);
-		if (ch === close && i !== cursor) depth++;
-		else if (ch === open) {
-			if (depth === 0) {
-				openAt = i;
-				break;
+	{
+		let cursor9 = Math.min(cursor, text.length - 1);
+		const spin16 = (i: number, budget16: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const ch = text.charAt(i);
+			if (ch === close && i !== cursor) depth++;
+			else if (ch === open) {
+				if (depth === 0) {
+					openAt = i;
+					return BREAK;
+				}
+				depth--;
 			}
-			depth--;
-		}
+
+			if (budget16 === 0) {
+				cursor9 = i - 1;
+				return;
+			}
+			return spin16(i - 1, budget16 - 1);
+		};
+		unfold(() => spin16(cursor9, 64));
 	}
 	if (openAt < 0) {
 		// Vim 9.2: outside any pair, the first unclosed opener after the cursor, any line ahead.
 		depth = 0;
-		for (let i = cursor + 1; i < text.length; i++) {
-			const ch = text.charAt(i);
-			if (ch === close) depth++;
-			else if (ch === open) {
-				if (depth === 0) {
-					openAt = i;
-					break;
+		{
+			let cursor10 = cursor + 1;
+			const spin17 = (i: number, budget17: number): Break | undefined => {
+				if (!(i < text.length)) return BREAK;
+				const ch = text.charAt(i);
+				if (ch === close) depth++;
+				else if (ch === open) {
+					if (depth === 0) {
+						openAt = i;
+						return BREAK;
+					}
+					depth--;
 				}
-				depth--;
-			}
+
+				if (budget17 === 0) {
+					cursor10 = i + 1;
+					return;
+				}
+				return spin17(i + 1, budget17 - 1);
+			};
+			unfold(() => spin17(cursor10, 64));
 		}
 	}
 	if (openAt < 0) return null;
 	depth = 0;
 	let closeAt = -1;
-	for (let i = openAt + 1; i < text.length; i++) {
-		const ch = text.charAt(i);
-		if (ch === open) depth++;
-		else if (ch === close) {
-			if (depth === 0) {
-				closeAt = i;
-				break;
+	{
+		let cursor11 = openAt + 1;
+		const spin18 = (i: number, budget18: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const ch = text.charAt(i);
+			if (ch === open) depth++;
+			else if (ch === close) {
+				if (depth === 0) {
+					closeAt = i;
+					return BREAK;
+				}
+				depth--;
 			}
-			depth--;
-		}
+
+			if (budget18 === 0) {
+				cursor11 = i + 1;
+				return;
+			}
+			return spin18(i + 1, budget18 - 1);
+		};
+		unfold(() => spin18(cursor11, 64));
 	}
 	if (closeAt < 0) return null;
 	const from = offsetToPos(buf.lines, around ? openAt : openAt + 1);
@@ -388,12 +589,40 @@ function paragraphObject(buf: VimBuffer, around: boolean): TextObjectRange {
 	const target = blank(buf.cursorLine);
 	let first = buf.cursorLine;
 	let end = buf.cursorLine;
-	while (first > 0 && blank(first - 1) === target) first--;
-	while (end < last && blank(end + 1) === target) end++;
+	{
+		const spin19 = (budget19: number): Break | undefined => {
+			if (!(first > 0 && blank(first - 1) === target)) return BREAK;
+			first--;
+			return budget19 === 0 ? undefined : spin19(budget19 - 1);
+		};
+		unfold(() => spin19(64));
+	}
+	{
+		const spin20 = (budget20: number): Break | undefined => {
+			if (!(end < last && blank(end + 1) === target)) return BREAK;
+			end++;
+			return budget20 === 0 ? undefined : spin20(budget20 - 1);
+		};
+		unfold(() => spin20(64));
+	}
 	if (around) {
 		const stop = end;
-		while (end < last && blank(end + 1) !== target) end++;
-		if (end === stop) while (first > 0 && blank(first - 1) !== target) first--;
+		{
+			const spin21 = (budget21: number): Break | undefined => {
+				if (!(end < last && blank(end + 1) !== target)) return BREAK;
+				end++;
+				return budget21 === 0 ? undefined : spin21(budget21 - 1);
+			};
+			unfold(() => spin21(64));
+		}
+		if (end === stop) {
+			const spin22 = (budget22: number): Break | undefined => {
+				if (!(first > 0 && blank(first - 1) !== target)) return BREAK;
+				first--;
+				return budget22 === 0 ? undefined : spin22(budget22 - 1);
+			};
+			unfold(() => spin22(64));
+		}
 	}
 	return { from: { line: first, col: 0 }, to: { line: end, col: (buf.lines[end] ?? "").length }, linewise: true };
 }
@@ -410,19 +639,41 @@ const BRACKET_MATCH: Record<string, { mate: string; forward: boolean }> = {
 /** Quote columns, skipping a backslash and the character after it, same as `i"`/`a"`. */
 function quoteMarks(text: string, quote: string): number[] {
 	const marks: number[] = [];
-	for (let i = 0; i < text.length; i++) {
-		if (text.charAt(i) === "\\") i++;
-		else if (text.charAt(i) === quote) marks.push(i);
+	{
+		let i = 0;
+		const spin23 = (budget23: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			if (text.charAt(i) === "\\") i++;
+			else if (text.charAt(i) === quote) marks.push(i);
+
+			i++;
+			return budget23 === 0 ? undefined : spin23(budget23 - 1);
+		};
+		unfold(() => spin23(64));
 	}
 	return marks;
 }
 
 function quoteMate(marks: readonly number[], col: number): number | null {
-	for (let p = 0; p + 1 < marks.length; p += 2) {
-		const open = marks[p]!;
-		const close = marks[p + 1]!;
-		if (col === open) return close;
-		if (col === close) return open;
+	{
+		let cursor12 = 0;
+		const spin24 = (p: number, budget24: number): Returned<number | null> | Break | undefined => {
+			if (!(p + 1 < marks.length)) return BREAK;
+			const open = marks[p]!;
+			const close = marks[p + 1]!;
+			if (col === open) return returning(close);
+			if (col === close) return returning(open);
+
+			if (budget24 === 0) {
+				cursor12 = p + 2;
+				return;
+			}
+			return spin24(p + 2, budget24 - 1);
+		};
+		{
+			const walked6 = unfold(() => spin24(cursor12, 64));
+			if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
+		}
 	}
 	return null;
 }
@@ -437,7 +688,15 @@ function matchDelimiter(buf: VimBuffer): VimPosition | null {
 	const quoteAt = (col: number): '"' | "'" | null =>
 		quotes['"'].includes(col) ? '"' : quotes["'"].includes(col) ? "'" : null;
 	let col = buf.cursorCol;
-	while (col < line.length && BRACKET_MATCH[line.charAt(col)] === undefined && quoteAt(col) === null) col++;
+	{
+		const spin25 = (budget25: number): Break | undefined => {
+			if (!(col < line.length && BRACKET_MATCH[line.charAt(col)] === undefined && quoteAt(col) === null))
+				return BREAK;
+			col++;
+			return budget25 === 0 ? undefined : spin25(budget25 - 1);
+		};
+		unfold(() => spin25(64));
+	}
 	const quote = quoteAt(col);
 	if (quote) {
 		const mate = quoteMate(quotes[quote], col);
@@ -451,28 +710,50 @@ function matchDelimiter(buf: VimBuffer): VimPosition | null {
 	let depth = 0;
 	let match = -1;
 	if (spec.forward) {
-		for (let i = cursor + 1; i < text.length; i++) {
-			const ch = text.charAt(i);
-			if (ch === open) depth++;
-			else if (ch === close) {
-				if (depth === 0) {
-					match = i;
-					break;
+		{
+			let cursor13 = cursor + 1;
+			const spin26 = (i: number, budget26: number): Break | undefined => {
+				if (!(i < text.length)) return BREAK;
+				const ch = text.charAt(i);
+				if (ch === open) depth++;
+				else if (ch === close) {
+					if (depth === 0) {
+						match = i;
+						return BREAK;
+					}
+					depth--;
 				}
-				depth--;
-			}
+
+				if (budget26 === 0) {
+					cursor13 = i + 1;
+					return;
+				}
+				return spin26(i + 1, budget26 - 1);
+			};
+			unfold(() => spin26(cursor13, 64));
 		}
 	} else {
-		for (let i = cursor - 1; i >= 0; i--) {
-			const ch = text.charAt(i);
-			if (ch === close) depth++;
-			else if (ch === open) {
-				if (depth === 0) {
-					match = i;
-					break;
+		{
+			let cursor14 = cursor - 1;
+			const spin27 = (i: number, budget27: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const ch = text.charAt(i);
+				if (ch === close) depth++;
+				else if (ch === open) {
+					if (depth === 0) {
+						match = i;
+						return BREAK;
+					}
+					depth--;
 				}
-				depth--;
-			}
+
+				if (budget27 === 0) {
+					cursor14 = i - 1;
+					return;
+				}
+				return spin27(i - 1, budget27 - 1);
+			};
+			unfold(() => spin27(cursor14, 64));
 		}
 	}
 	return match < 0 ? null : offsetToPos(buf.lines, match);
@@ -489,19 +770,61 @@ function paragraphBoundary(lines: readonly string[], line: number, forward: bool
 	let i = Math.max(0, Math.min(line, last));
 	if (forward) {
 		if (i < last && !isParagraphBlank(lines, i)) {
-			while (i < last && !isParagraphBlank(lines, i + 1)) i++;
+			{
+				const spin28 = (budget28: number): Break | undefined => {
+					if (!(i < last && !isParagraphBlank(lines, i + 1))) return BREAK;
+					i++;
+					return budget28 === 0 ? undefined : spin28(budget28 - 1);
+				};
+				unfold(() => spin28(64));
+			}
 			return i < last ? i + 1 : last;
 		}
-		while (i < last && isParagraphBlank(lines, i)) i++;
-		while (i < last && !isParagraphBlank(lines, i)) i++;
+		{
+			const spin29 = (budget29: number): Break | undefined => {
+				if (!(i < last && isParagraphBlank(lines, i))) return BREAK;
+				i++;
+				return budget29 === 0 ? undefined : spin29(budget29 - 1);
+			};
+			unfold(() => spin29(64));
+		}
+		{
+			const spin30 = (budget30: number): Break | undefined => {
+				if (!(i < last && !isParagraphBlank(lines, i))) return BREAK;
+				i++;
+				return budget30 === 0 ? undefined : spin30(budget30 - 1);
+			};
+			unfold(() => spin30(64));
+		}
 		return i;
 	}
 	if (i > 0 && !isParagraphBlank(lines, i)) {
-		while (i > 0 && !isParagraphBlank(lines, i - 1)) i--;
+		{
+			const spin31 = (budget31: number): Break | undefined => {
+				if (!(i > 0 && !isParagraphBlank(lines, i - 1))) return BREAK;
+				i--;
+				return budget31 === 0 ? undefined : spin31(budget31 - 1);
+			};
+			unfold(() => spin31(64));
+		}
 		return i > 0 ? i - 1 : 0;
 	}
-	while (i > 0 && isParagraphBlank(lines, i)) i--;
-	while (i > 0 && !isParagraphBlank(lines, i - 1)) i--;
+	{
+		const spin32 = (budget32: number): Break | undefined => {
+			if (!(i > 0 && isParagraphBlank(lines, i))) return BREAK;
+			i--;
+			return budget32 === 0 ? undefined : spin32(budget32 - 1);
+		};
+		unfold(() => spin32(64));
+	}
+	{
+		const spin33 = (budget33: number): Break | undefined => {
+			if (!(i > 0 && !isParagraphBlank(lines, i - 1))) return BREAK;
+			i--;
+			return budget33 === 0 ? undefined : spin33(budget33 - 1);
+		};
+		unfold(() => spin33(64));
+	}
 	return i > 0 ? i - 1 : 0;
 }
 
@@ -592,7 +915,14 @@ class VimWalker {
 		this.line = from.line;
 		this.#bounds = graphemeBoundaries(this.text);
 		let at = 0;
-		while (at + 1 < this.#bounds.length && this.#bounds[at + 1]! <= from.col) at++;
+		{
+			const spin34 = (budget34: number): Break | undefined => {
+				if (!(at + 1 < this.#bounds.length && this.#bounds[at + 1]! <= from.col)) return BREAK;
+				at++;
+				return budget34 === 0 ? undefined : spin34(budget34 - 1);
+			};
+			unfold(() => spin34(64));
+		}
 		this.#at = at;
 		this.col = this.#bounds[at]!;
 	}
@@ -648,22 +978,49 @@ class VimWalker {
 
 /** Vim's `fwd_word()`. `eol` (operators) stops the last word at the end of its line. False at the buffer end. */
 function fwdWord(walker: VimWalker, count: number, big: boolean, eol: boolean): boolean {
-	while (--count >= 0) {
-		const sclass = walker.cls(big);
-		const lastLine = walker.line === walker.lines.length - 1;
-		let i = walker.inc();
-		if (i === -1 || (i >= 1 && lastLine)) return false;
-		if (i >= 1 && eol && count === 0) return true;
-		if (sclass !== 0) {
-			while (walker.cls(big) === sclass) {
-				i = walker.inc();
-				if (i === -1 || (i >= 1 && eol && count === 0)) return true;
+	{
+		const spin37 = (budget35: number): Returned<boolean> | Break | undefined => {
+			if (!(--count >= 0)) return BREAK;
+			const sclass = walker.cls(big);
+			const lastLine = walker.line === walker.lines.length - 1;
+			let i = walker.inc();
+			if (i === -1 || (i >= 1 && lastLine)) return returning(false);
+			if (i >= 1 && eol && count === 0) return returning(true);
+			if (sclass !== 0) {
+				{
+					const spin35 = (budget36: number): Returned<boolean> | Break | undefined => {
+						if (!(walker.cls(big) === sclass)) return BREAK;
+						i = walker.inc();
+						if (i === -1 || (i >= 1 && eol && count === 0)) return returning(true);
+
+						return budget36 === 0 ? undefined : spin35(budget36 - 1);
+					};
+					{
+						const walked7 = unfold(() => spin35(64));
+						if (walked7 !== undefined && walked7 !== BREAK) return walked7;
+					}
+				}
 			}
-		}
-		while (walker.cls(big) === 0) {
-			if (walker.onEmptyLine) break;
-			i = walker.inc();
-			if (i === -1 || (i >= 1 && eol && count === 0)) return true;
+			{
+				const spin36 = (budget37: number): Returned<boolean> | Break | undefined => {
+					if (!(walker.cls(big) === 0)) return BREAK;
+					if (walker.onEmptyLine) return BREAK;
+					i = walker.inc();
+					if (i === -1 || (i >= 1 && eol && count === 0)) return returning(true);
+
+					return budget37 === 0 ? undefined : spin36(budget37 - 1);
+				};
+				{
+					const walked8 = unfold(() => spin36(64));
+					if (walked8 !== undefined && walked8 !== BREAK) return walked8;
+				}
+			}
+
+			return budget35 === 0 ? undefined : spin37(budget35 - 1);
+		};
+		{
+			const walked9 = unfold(() => spin37(64));
+			if (walked9 !== undefined && walked9 !== BREAK) return walked9.value;
 		}
 	}
 	return true;
@@ -671,55 +1028,149 @@ function fwdWord(walker: VimWalker, count: number, big: boolean, eol: boolean): 
 
 /** Vim's `bck_word()` with `stop` false (`b`/`B`). False when already at the buffer start. */
 function bckWord(walker: VimWalker, count: number, big: boolean): boolean {
-	while (--count >= 0) {
-		if (walker.dec() === -1) return false;
-		let finished = false;
-		while (walker.cls(big) === 0) {
-			if (walker.onEmptyLine) {
-				finished = true;
-				break;
+	{
+		const spin40 = (budget38: number): Returned<boolean> | Break | undefined => {
+			if (!(--count >= 0)) return BREAK;
+			if (walker.dec() === -1) return returning(false);
+			let finished = false;
+			{
+				const spin38 = (budget39: number): Returned<boolean> | Break | undefined => {
+					if (!(walker.cls(big) === 0)) return BREAK;
+					if (walker.onEmptyLine) {
+						finished = true;
+						return BREAK;
+					}
+					if (walker.dec() === -1) return returning(true);
+
+					return budget39 === 0 ? undefined : spin38(budget39 - 1);
+				};
+				{
+					const walked10 = unfold(() => spin38(64));
+					if (walked10 !== undefined && walked10 !== BREAK) return walked10;
+				}
 			}
-			if (walker.dec() === -1) return true;
+			if (finished) return budget38 === 0 ? undefined : spin40(budget38 - 1);
+			const word = walker.cls(big);
+			{
+				const spin39 = (budget40: number): Returned<boolean> | Break | undefined => {
+					if (!(walker.cls(big) === word)) return BREAK;
+					if (walker.dec() === -1) return returning(true);
+
+					return budget40 === 0 ? undefined : spin39(budget40 - 1);
+				};
+				{
+					const walked11 = unfold(() => spin39(64));
+					if (walked11 !== undefined && walked11 !== BREAK) return walked11;
+				}
+			}
+			walker.inc();
+
+			return budget38 === 0 ? undefined : spin40(budget38 - 1);
+		};
+		{
+			const walked12 = unfold(() => spin40(64));
+			if (walked12 !== undefined && walked12 !== BREAK) return walked12.value;
 		}
-		if (finished) continue;
-		const word = walker.cls(big);
-		while (walker.cls(big) === word) {
-			if (walker.dec() === -1) return true;
-		}
-		walker.inc();
 	}
 	return true;
 }
 
 /** Vim's `end_word()` (`e`/`E`, `empty` false). `stop` keeps `cw` from leaving a word it already ends on. */
 function endWord(walker: VimWalker, count: number, big: boolean, stop: boolean): boolean {
-	while (--count >= 0) {
-		const sclass = walker.cls(big);
-		if (walker.inc() === -1) return false;
-		if (walker.cls(big) === sclass && sclass !== 0) {
-			while (walker.cls(big) === sclass) if (walker.inc() === -1) return false;
-		} else if (!stop || sclass === 0) {
-			while (walker.cls(big) === 0) if (walker.inc() === -1) return false;
-			const word = walker.cls(big);
-			while (walker.cls(big) === word) if (walker.inc() === -1) return false;
+	{
+		const spin44 = (budget41: number): Returned<boolean> | Break | undefined => {
+			if (!(--count >= 0)) return BREAK;
+			const sclass = walker.cls(big);
+			if (walker.inc() === -1) return returning(false);
+			if (walker.cls(big) === sclass && sclass !== 0) {
+				{
+					const spin41 = (budget42: number): Returned<boolean> | Break | undefined => {
+						if (!(walker.cls(big) === sclass)) return BREAK;
+						if (walker.inc() === -1) return returning(false);
+						return budget42 === 0 ? undefined : spin41(budget42 - 1);
+					};
+					{
+						const walked13 = unfold(() => spin41(64));
+						if (walked13 !== undefined && walked13 !== BREAK) return walked13;
+					}
+				}
+			} else if (!stop || sclass === 0) {
+				{
+					const spin42 = (budget43: number): Returned<boolean> | Break | undefined => {
+						if (!(walker.cls(big) === 0)) return BREAK;
+						if (walker.inc() === -1) return returning(false);
+						return budget43 === 0 ? undefined : spin42(budget43 - 1);
+					};
+					{
+						const walked14 = unfold(() => spin42(64));
+						if (walked14 !== undefined && walked14 !== BREAK) return walked14;
+					}
+				}
+				const word = walker.cls(big);
+				{
+					const spin43 = (budget44: number): Returned<boolean> | Break | undefined => {
+						if (!(walker.cls(big) === word)) return BREAK;
+						if (walker.inc() === -1) return returning(false);
+						return budget44 === 0 ? undefined : spin43(budget44 - 1);
+					};
+					{
+						const walked15 = unfold(() => spin43(64));
+						if (walked15 !== undefined && walked15 !== BREAK) return walked15;
+					}
+				}
+			}
+			walker.dec();
+			stop = false;
+
+			return budget41 === 0 ? undefined : spin44(budget41 - 1);
+		};
+		{
+			const walked16 = unfold(() => spin44(64));
+			if (walked16 !== undefined && walked16 !== BREAK) return walked16.value;
 		}
-		walker.dec();
-		stop = false;
 	}
 	return true;
 }
 
 /** Vim's `bckend_word()` (`ge`/`gE`). False when already at the buffer start. */
 function bckendWord(walker: VimWalker, count: number, big: boolean): boolean {
-	while (--count >= 0) {
-		const sclass = walker.cls(big);
-		if (walker.dec() === -1) return false;
-		if (sclass !== 0) {
-			while (walker.cls(big) === sclass) if (walker.dec() === -1) return true;
-		}
-		while (walker.cls(big) === 0) {
-			if (walker.onEmptyLine) break;
-			if (walker.dec() === -1) return true;
+	{
+		const spin47 = (budget45: number): Returned<boolean> | Break | undefined => {
+			if (!(--count >= 0)) return BREAK;
+			const sclass = walker.cls(big);
+			if (walker.dec() === -1) return returning(false);
+			if (sclass !== 0) {
+				{
+					const spin45 = (budget46: number): Returned<boolean> | Break | undefined => {
+						if (!(walker.cls(big) === sclass)) return BREAK;
+						if (walker.dec() === -1) return returning(true);
+						return budget46 === 0 ? undefined : spin45(budget46 - 1);
+					};
+					{
+						const walked17 = unfold(() => spin45(64));
+						if (walked17 !== undefined && walked17 !== BREAK) return walked17;
+					}
+				}
+			}
+			{
+				const spin46 = (budget47: number): Returned<boolean> | Break | undefined => {
+					if (!(walker.cls(big) === 0)) return BREAK;
+					if (walker.onEmptyLine) return BREAK;
+					if (walker.dec() === -1) return returning(true);
+
+					return budget47 === 0 ? undefined : spin46(budget47 - 1);
+				};
+				{
+					const walked18 = unfold(() => spin46(64));
+					if (walked18 !== undefined && walked18 !== BREAK) return walked18;
+				}
+			}
+
+			return budget45 === 0 ? undefined : spin47(budget45 - 1);
+		};
+		{
+			const walked19 = unfold(() => spin47(64));
+			if (walked19 !== undefined && walked19 !== BREAK) return walked19.value;
 		}
 	}
 	return true;
@@ -981,9 +1432,9 @@ export class VimState {
 			count = dotCount ?? change.count;
 			commands = [];
 			// Every key but the last only arms a prefix and edits nothing, so one buffer snapshot holds.
-			for (const key of count === null ? change.keys : [...String(count), ...change.keys]) {
+			each(count === null ? change.keys : [...String(count), ...change.keys], key => {
 				commands = this.#dispatch(key, buf) ?? [];
-			}
+			});
 			this.#lastChange = { ...change, count };
 		} else {
 			commands = this.#repeatVisual(change, buf);
@@ -1027,13 +1478,13 @@ export class VimState {
 			const text = lineAt(toLine);
 			const target = Math.min(change.endCol, text.length);
 			let endCol = text.length;
-			for (const seg of segmentGraphemes(text)) {
+			firstKernel(segmentGraphemes(text), seg => {
 				if (seg.index >= target) {
 					endCol = seg.index;
-					break;
+					return BREAK;
 				}
 				endCol = seg.index + seg.segment.length;
-			}
+			});
 			to = { line: toLine, col: endCol };
 		}
 		return this.#visualEdit(change.key, from, to, change.linewise);
@@ -1083,13 +1534,13 @@ export class VimState {
 			// One segmenter pass: stepping with `nextGraphemeStart` would rescan the line per grapheme.
 			let end = -1;
 			let taken = 0;
-			for (const seg of segmentGraphemes(line)) {
-				if (seg.index < buf.cursorCol) continue;
+			firstKernel(segmentGraphemes(line), seg => {
+				if (seg.index < buf.cursorCol) return;
 				if (++taken === count) {
 					end = seg.index + seg.segment.length;
-					break;
+					return BREAK;
 				}
-			}
+			});
 			this.#count = "";
 			if (end < 0) return [];
 			return [
@@ -1327,17 +1778,34 @@ export class VimState {
 		this.anchor = null;
 		this.mode = "normal";
 		const commands: VimCommand[] = [];
-		for (let line = from.line; line <= to.line; line++) {
-			const text = buf.lines[line] ?? "";
-			const start = line === from.line ? from.col : 0;
-			const end = line === to.line ? Math.min(to.col, text.length) : text.length;
-			if (end <= start) continue;
-			commands.push({
-				kind: "replace",
-				from: { line, col: start },
-				to: { line, col: end },
-				text: char.repeat(countGraphemes(text.slice(start, end))),
-			});
+		{
+			let cursor15 = from.line;
+			const spin48 = (line: number, budget48: number): Break | undefined => {
+				if (!(line <= to.line)) return BREAK;
+				const text = buf.lines[line] ?? "";
+				const start = line === from.line ? from.col : 0;
+				const end = line === to.line ? Math.min(to.col, text.length) : text.length;
+				if (end <= start) {
+					if (budget48 === 0) {
+						cursor15 = line + 1;
+						return;
+					}
+					return spin48(line + 1, budget48 - 1);
+				}
+				commands.push({
+					kind: "replace",
+					from: { line, col: start },
+					to: { line, col: end },
+					text: char.repeat(countGraphemes(text.slice(start, end))),
+				});
+
+				if (budget48 === 0) {
+					cursor15 = line + 1;
+					return;
+				}
+				return spin48(line + 1, budget48 - 1);
+			};
+			unfold(() => spin48(cursor15, 64));
 		}
 		commands.push({ kind: "mode", mode: "normal" }, { kind: "move", to: from });
 		return commands;
@@ -1353,12 +1821,36 @@ export class VimState {
 		switch (key) {
 			case "h": {
 				let col = buf.cursorCol;
-				for (let i = 0; i < count; i++) col = prevGraphemeStart(line, col);
+				{
+					let cursor16 = 0;
+					const spin49 = (i: number, budget49: number): Break | undefined => {
+						if (!(i < count)) return BREAK;
+						col = prevGraphemeStart(line, col);
+						if (budget49 === 0) {
+							cursor16 = i + 1;
+							return;
+						}
+						return spin49(i + 1, budget49 - 1);
+					};
+					unfold(() => spin49(cursor16, 64));
+				}
 				return { to: at(col), inclusive: false, linewise: false };
 			}
 			case "l": {
 				let col = buf.cursorCol;
-				for (let i = 0; i < count; i++) col = nextGraphemeStart(line, col);
+				{
+					let cursor17 = 0;
+					const spin50 = (i: number, budget50: number): Break | undefined => {
+						if (!(i < count)) return BREAK;
+						col = nextGraphemeStart(line, col);
+						if (budget50 === 0) {
+							cursor17 = i + 1;
+							return;
+						}
+						return spin50(i + 1, budget50 - 1);
+					};
+					unfold(() => spin50(cursor17, 64));
+				}
 				return { to: at(col), inclusive: false, linewise: false };
 			}
 			case "j":
@@ -1423,10 +1915,21 @@ export class VimState {
 			case "{":
 			case "}": {
 				let line = buf.cursorLine;
-				for (let n = 0; n < count; n++) {
-					const next = paragraphBoundary(buf.lines, line, key === "}");
-					if (next === line) break;
-					line = next;
+				{
+					let cursor18 = 0;
+					const spin51 = (n: number, budget51: number): Break | undefined => {
+						if (!(n < count)) return BREAK;
+						const next = paragraphBoundary(buf.lines, line, key === "}");
+						if (next === line) return BREAK;
+						line = next;
+
+						if (budget51 === 0) {
+							cursor18 = n + 1;
+							return;
+						}
+						return spin51(n + 1, budget51 - 1);
+					};
+					unfold(() => spin51(cursor18, 64));
 				}
 				const text = buf.lines[line] ?? "";
 				// No blank line ahead: Vim parks at the end of the buffer, not column 0. A bare move
@@ -1743,7 +2246,19 @@ export class VimState {
 			case "x": {
 				this.#takeCount();
 				let col = buf.cursorCol;
-				for (let i = 0; i < count && col < line.length; i++) col = nextGraphemeStart(line, col);
+				{
+					let cursor19 = 0;
+					const spin52 = (i: number, budget52: number): Break | undefined => {
+						if (!(i < count && col < line.length)) return BREAK;
+						col = nextGraphemeStart(line, col);
+						if (budget52 === 0) {
+							cursor19 = i + 1;
+							return;
+						}
+						return spin52(i + 1, budget52 - 1);
+					};
+					unfold(() => spin52(cursor19, 64));
+				}
 				if (col === buf.cursorCol) return [];
 				return [
 					{
@@ -1793,7 +2308,19 @@ export class VimState {
 				// Toggle `count` graphemes and step past them, staying on the line.
 				this.#takeCount();
 				let col = buf.cursorCol;
-				for (let i = 0; i < count && col < line.length; i++) col = nextGraphemeStart(line, col);
+				{
+					let cursor20 = 0;
+					const spin53 = (i: number, budget53: number): Break | undefined => {
+						if (!(i < count && col < line.length)) return BREAK;
+						col = nextGraphemeStart(line, col);
+						if (budget53 === 0) {
+							cursor20 = i + 1;
+							return;
+						}
+						return spin53(i + 1, budget53 - 1);
+					};
+					unfold(() => spin53(cursor20, 64));
+				}
 				if (col === buf.cursorCol) return [];
 				const from = cursorOf(buf);
 				return [

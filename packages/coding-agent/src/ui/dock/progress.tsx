@@ -27,6 +27,7 @@ import "../styles/dock";
 import type { ProgressTerm } from "../styles/dock/progress";
 import { keyLabel } from "../keys/hints";
 import type { BackgroundCompactionModel, BackgroundRun } from "./status";
+import { each as eachKernel } from "@oh-my-pi/pi-continuum/unfold";
 
 const DOWNLOAD_REVEAL_MS = 150;
 const DOWNLOAD_DONE_RETAIN_MS = 1500;
@@ -75,7 +76,9 @@ export class DownloadsModel {
 	}
 
 	dispose(): void {
-		for (const timer of this.#timers.values()) clearTimeout(timer);
+		eachKernel(this.#timers.values(), timer => {
+			clearTimeout(timer);
+		});
 		this.#timers.clear();
 		this.rows.set([]);
 	}

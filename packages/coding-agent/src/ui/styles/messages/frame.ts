@@ -19,6 +19,7 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import type { TspMarkdownProps } from "@oh-my-pi/pi-wire";
 import { terminalPaddingX } from "../terminal-padding";
 import { fillRow, propsOf, termOf } from "./fill";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface FrameTerm {
 	glyph?: string;
@@ -95,10 +96,10 @@ function paintFrameCustom(node: UiNode, cx: PaintContext): Block {
 	return { rows: block.rows };
 }
 
-for (const role of ["omp.custom", "omp.hook"]) {
+each(["omp.custom", "omp.hook"], role => {
 	defineRolePainter("card", role, paintFrameCard);
 	defineRolePainter("col", role, paintFrameCustom);
-}
+});
 defineRolePainter("col", "omp.custom.delegation", paintFrameCustom);
 
 defineRolePainter("row", "omp.user.spoken", (node, cx): Block => {

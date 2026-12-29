@@ -69,6 +69,7 @@ import {
 	type FleetSentDetails,
 	type FleetView,
 } from "../../ui/fleet/types";
+import { first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export type CustomOrHookMessage = Extract<AgentMessage, { role: "custom" | "hookMessage" }>;
 
@@ -415,7 +416,12 @@ function promptFace(
 			// Provider steering can mark the original prompt object after it was mounted.
 			if (liveSteered !== (message.liveSteered === true)) return false;
 			if (skillPaths) {
-				for (const [name, path] of skillPaths) if (env.skillPath(name) !== path) return false;
+				{
+					const walked = first(skillPaths, ([name, path]) => {
+						if (env.skillPath(name) !== path) return returning(false);
+					});
+					if (walked) return walked.value;
+				}
 			}
 			return Bun.deepEquals(imageLinks, next?.imageLinks ?? env.imageLinks(message, images));
 		},

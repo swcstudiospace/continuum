@@ -16,6 +16,7 @@ import { bindingGlyph, selectNavGlyphs, termOf } from "../panels/common";
 import { laneWindow } from "../../../modes/view-model/overlays/session-families";
 import { filterFooter } from "./common";
 import { type Lane, type LaneItem, laneRows, transcriptScreen } from "./transcript-view";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One branch of a fork, drawn as a column. */
 export type RewindLookColumn = {
@@ -84,7 +85,19 @@ function forkRows(cx: PaintContext, columns: readonly RewindLookColumn[], width:
 	const rows = [join(heads, true), join(shown.map(() => ""))];
 	const lanes = shown.map(branch => laneRows(cx, branch.turns, column, "accent"));
 	const height = Math.max(0, ...lanes.map(lane => lane.rows.length));
-	for (let row = 0; row < height; row++) rows.push(join(lanes.map(lane => lane.rows[row] ?? "")));
+	{
+		let cursor2 = 0;
+		const spin = (row: number, budget: number): Break | undefined => {
+			if (!(row < height)) return BREAK;
+			rows.push(join(lanes.map(lane => lane.rows[row] ?? "")));
+			if (budget === 0) {
+				cursor2 = row + 1;
+				return;
+			}
+			return spin(row + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
+	}
 	const outline = lanes[shown.findIndex(branch => branch.active)]?.outline;
 	return { rows, outline: outline && [outline[0] + 2, outline[1] + 2] };
 }

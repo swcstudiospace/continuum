@@ -49,6 +49,7 @@ import {
 } from "./model-hub-state";
 import { closeAction, pickerAction } from "./select-sheet";
 import { confirmKbd } from "../../keys/hints";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Fact columns of the Roles view. */
 const ROLE_PICKER_COLUMNS: readonly TspPickerColumn[] = [
@@ -75,7 +76,7 @@ function pickerScopes(hub: ModelHubState): TspPickerScope[] {
 	const counts = hub.searchCounts;
 	const oauth = new Set(getOAuthProviders().map(provider => provider.id));
 	const scopes: TspPickerScope[] = [];
-	for (const entry of hub.entries) {
+	each(hub.entries, entry => {
 		switch (entry.kind) {
 			case "separator":
 				break;
@@ -123,7 +124,7 @@ function pickerScopes(hub: ModelHubState): TspPickerScope[] {
 				break;
 			}
 		}
-	}
+	});
 	return scopes;
 }
 
@@ -617,10 +618,10 @@ function hubProps(hub: ModelHubState): TspPickerProps {
 					? "error"
 					: "ready";
 	const kindCounts = new Map<string, number>();
-	for (const item of hub.candidateItems) {
+	each(hub.candidateItems, item => {
 		const kind = modelKind(item.model);
 		kindCounts.set(kind, (kindCounts.get(kind) ?? 0) + 1);
-	}
+	});
 	return {
 		...base,
 		tabs: MODEL_KIND_TABS.map(kind => ({

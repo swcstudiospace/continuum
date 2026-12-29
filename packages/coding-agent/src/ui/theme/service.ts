@@ -26,6 +26,7 @@ import {
 export type { ThemeCapabilities } from "@oh-my-pi/pi-tui/theme/runtime";
 import type { ColorValue, SymbolPreset, ThemeJson } from "@oh-my-pi/pi-tui/theme/schema";
 import { type ResolvedTheme, resolveColorValue } from "@oh-my-pi/pi-tui/theme/theme";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Theme preferences (the `theme.dark`, `theme.light`, `symbolPreset` and `colorBlindMode` settings). */
 export interface ThemePreferences {
@@ -78,7 +79,9 @@ let followed: ThemeCapabilities | undefined;
 function publish(theme: ResolvedTheme, cause: ThemeChangeCause): void {
 	setCurrentTheme(theme);
 	const change: ThemeChange = { cause, ephemeral: cause === "preview" || cause === "terminal" };
-	for (const listener of listeners) listener(change);
+	each(listeners, listener => {
+		listener(change);
+	});
 }
 
 /** Capabilities the environment implies (before, or without, a terminal driver). */
@@ -317,14 +320,16 @@ export async function getResolvedThemeColors(name?: string): Promise<Record<stri
 	const vars = json.vars ?? {};
 	const resolved: Record<string, ColorValue> = {};
 	const colors: Readonly<Record<string, ColorValue | undefined>> = json.colors;
-	for (const key in colors) {
+	each(forInKeys(colors), key => {
 		const value = colors[key];
 		if (value !== undefined) resolved[key] = resolveColorValue(value, vars);
-	}
+	});
 	const exported = exportColorsOf(json);
 	const light = isLightColor(exported.cardBg ?? exported.pageBg ?? resolved.userMessageBg);
 	const css: Record<string, string> = {};
-	for (const key in resolved) css[key] = colorHex(resolved[key]!, light);
+	each(forInKeys(resolved), key => {
+		css[key] = colorHex(resolved[key]!, light);
+	});
 	return css;
 }
 

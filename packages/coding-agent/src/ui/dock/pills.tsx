@@ -25,6 +25,7 @@ import {
 import "../styles/dock";
 import { type JobTile, JobTiles, jobWidgetGlance, plainLine, toneColor } from "../tools/jobs/widget";
 import { formatTooltipDoubleTap } from "../keys/hints";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What the counter shows; the controller feeds it from the agent registry and the job manager. */
 export class HudPillsModel {
@@ -81,12 +82,12 @@ export function propNodeOf(node: UiNode): TspPropNode {
 		const { term: _term, ...props } = node.props() as Record<string, unknown>;
 		const wire: Record<string, unknown> = {};
 		let any = false;
-		for (const name in props) {
+		each(forInKeys(props), name => {
 			const value = props[name];
-			if (value === undefined || typeof value === "function") continue;
+			if (value === undefined || typeof value === "function") return;
 			wire[name] = value;
 			any = true;
-		}
+		});
 		const children = node.children().map(propNodeOf);
 		const key = node.key();
 		const out: Record<string, unknown> = {

@@ -38,6 +38,7 @@ import {
 	hubSidebarRows,
 } from "./hub-frame";
 import { modelBrowserRows, segmentTrack, themeThinkingGlyph } from "./model-browser";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What the hub's picker carries in `term`. */
 export type ModelHubTerm = {
@@ -167,83 +168,123 @@ function rolesView(theme: Theme, hub: ModelHubState, width: number, rows: number
 		),
 	];
 	let tagWidth = 0;
-	for (const row of hub.rolesRows) {
-		if (row.kind !== "role") continue;
+	each(hub.rolesRows, row => {
+		if (row.kind !== "role") return;
 		const info = hub.source.getRoleInfo(row.role);
 		tagWidth = Math.max(tagWidth, visibleWidth(info.tag ?? info.name ?? row.role));
-	}
+	});
 	const cycle = hub.cycleOrder();
 	const listFocused = hub.focus === "list";
 	const window = hub.rolesWindow();
-	for (let i = window.start; i < window.end; i++) {
-		const row = hub.rolesRows[i]!;
-		const selected = i === hub.roleIndex;
-		const hovered = i === hub.roleHover;
-		// The unfocused pane draws no cursor; the accent text still marks the row.
-		const cursor = selected && listFocused ? theme.style("accent", symbol("nav.cursor")) : " ";
-		switch (row.kind) {
-			case "separator":
-				lines.push(`   ${theme.style("border", "─".repeat(Math.max(1, width - 6)))}`);
-				continue;
-			case "newRole":
-			case "newFallback": {
-				const label = row.kind === "newRole" ? "+ New role…" : "+ New fallback…";
-				lines.push(
-					finishRow(theme, ` ${cursor} ${theme.style(selected ? "accent" : "dim", label)}`, width, hovered),
-				);
-				continue;
+	{
+		let cursor2 = window.start;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < window.end)) return BREAK;
+			const row = hub.rolesRows[i]!;
+			const selected = i === hub.roleIndex;
+			const hovered = i === hub.roleHover;
+			// The unfocused pane draws no cursor; the accent text still marks the row.
+			const cursor = selected && listFocused ? theme.style("accent", symbol("nav.cursor")) : " ";
+			switch (row.kind) {
+				case "separator":
+					lines.push(`   ${theme.style("border", "─".repeat(Math.max(1, width - 6)))}`);
+					{
+						if (budget === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin(i + 1, budget - 1);
+					}
+				case "newRole":
+				case "newFallback": {
+					const label = row.kind === "newRole" ? "+ New role…" : "+ New fallback…";
+					lines.push(
+						finishRow(theme, ` ${cursor} ${theme.style(selected ? "accent" : "dim", label)}`, width, hovered),
+					);
+					{
+						if (budget === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin(i + 1, budget - 1);
+					}
+				}
+				case "chainKey": {
+					const slash = row.role.lastIndexOf("/");
+					const tail = row.role.slice(slash + 1);
+					const key = `${theme.style("dim", row.role.slice(0, slash + 1))}${selected ? theme.style("accent", tail) : tail}`;
+					lines.push(
+						finishRow(
+							theme,
+							` ${cursor} ${theme.style("dim", symbol("status.shadowed"))} ${key}`,
+							width,
+							hovered,
+						),
+					);
+					{
+						if (budget === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin(i + 1, budget - 1);
+					}
+				}
+				case "fallback": {
+					const branch = theme.style("dim", `${"".padEnd(tagWidth + 3)}↳`);
+					const selector = theme.style(selected ? "accent" : "muted", row.selector);
+					lines.push(finishRow(theme, ` ${cursor} ${branch} ${selector}`, width, hovered));
+					{
+						if (budget === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin(i + 1, budget - 1);
+					}
+				}
+				case "role":
+					break;
 			}
-			case "chainKey": {
-				const slash = row.role.lastIndexOf("/");
-				const tail = row.role.slice(slash + 1);
-				const key = `${theme.style("dim", row.role.slice(0, slash + 1))}${selected ? theme.style("accent", tail) : tail}`;
-				lines.push(
-					finishRow(theme, ` ${cursor} ${theme.style("dim", symbol("status.shadowed"))} ${key}`, width, hovered),
-				);
-				continue;
+			const info = hub.source.getRoleInfo(row.role);
+			const assignment = hub.roles[row.role];
+			const tag = (info.tag ?? info.name ?? row.role).padEnd(tagWidth);
+			let dot: string;
+			let tagStyled: string;
+			let value: string;
+			let level = "";
+			if (assignment && !assignment.autoSelected) {
+				const color = info.color ?? "muted";
+				dot = theme.fg(color, symbol("status.enabled"));
+				tagStyled = theme.fg(color, tag);
+				value = `${theme.style("dim", `${assignment.model.provider}/`)}${selected ? theme.style("accent", assignment.model.id) : assignment.model.id}`;
+				if (assignment.thinkingLevel !== ThinkingLevel.Inherit) {
+					const glyph = themeThinkingGlyph(theme, assignment.thinkingLevel);
+					const label = getConfiguredThinkingLevelMetadata(assignment.thinkingLevel).label;
+					level = theme.style("dim", glyph ? `${glyph} ${label}` : label);
+				}
+			} else {
+				dot = theme.style("dim", symbol("status.shadowed"));
+				tagStyled = theme.style("dim", tag);
+				value = theme.style("dim", assignment ? `auto → ${assignment.model.provider}/${assignment.model.id}` : "—");
 			}
-			case "fallback": {
-				const branch = theme.style("dim", `${"".padEnd(tagWidth + 3)}↳`);
-				const selector = theme.style(selected ? "accent" : "muted", row.selector);
-				lines.push(finishRow(theme, ` ${cursor} ${branch} ${selector}`, width, hovered));
-				continue;
+			// Quick-cycle stop (`↻ 2` = second stop of the ctrl+p cycle).
+			const stop = cycle.indexOf(row.role);
+			const right = [level, stop >= 0 ? theme.style("accent", `${symbol("icon.loop")} ${stop + 1}`) : ""]
+				.filter(part => part.length > 0)
+				.join("  ");
+			let line = ` ${cursor} ${dot} ${tagStyled}  ${value}`;
+			const rightWidth = visibleWidth(right);
+			const lineWidth = visibleWidth(line);
+			if (rightWidth > 0 && lineWidth + rightWidth + 2 <= width)
+				line = `${line}${" ".repeat(width - lineWidth - rightWidth - 1)}${right}`;
+			lines.push(finishRow(theme, line, width, hovered));
+
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
 			}
-			case "role":
-				break;
-		}
-		const info = hub.source.getRoleInfo(row.role);
-		const assignment = hub.roles[row.role];
-		const tag = (info.tag ?? info.name ?? row.role).padEnd(tagWidth);
-		let dot: string;
-		let tagStyled: string;
-		let value: string;
-		let level = "";
-		if (assignment && !assignment.autoSelected) {
-			const color = info.color ?? "muted";
-			dot = theme.fg(color, symbol("status.enabled"));
-			tagStyled = theme.fg(color, tag);
-			value = `${theme.style("dim", `${assignment.model.provider}/`)}${selected ? theme.style("accent", assignment.model.id) : assignment.model.id}`;
-			if (assignment.thinkingLevel !== ThinkingLevel.Inherit) {
-				const glyph = themeThinkingGlyph(theme, assignment.thinkingLevel);
-				const label = getConfiguredThinkingLevelMetadata(assignment.thinkingLevel).label;
-				level = theme.style("dim", glyph ? `${glyph} ${label}` : label);
-			}
-		} else {
-			dot = theme.style("dim", symbol("status.shadowed"));
-			tagStyled = theme.style("dim", tag);
-			value = theme.style("dim", assignment ? `auto → ${assignment.model.provider}/${assignment.model.id}` : "—");
-		}
-		// Quick-cycle stop (`↻ 2` = second stop of the ctrl+p cycle).
-		const stop = cycle.indexOf(row.role);
-		const right = [level, stop >= 0 ? theme.style("accent", `${symbol("icon.loop")} ${stop + 1}`) : ""]
-			.filter(part => part.length > 0)
-			.join("  ");
-		let line = ` ${cursor} ${dot} ${tagStyled}  ${value}`;
-		const rightWidth = visibleWidth(right);
-		const lineWidth = visibleWidth(line);
-		if (rightWidth > 0 && lineWidth + rightWidth + 2 <= width)
-			line = `${line}${" ".repeat(width - lineWidth - rightWidth - 1)}${right}`;
-		lines.push(finishRow(theme, line, width, hovered));
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	if (window.overflow) {
 		const parts: string[] = [];
@@ -251,7 +292,14 @@ function rolesView(theme: Theme, hub: ModelHubState, width: number, rows: number
 		if (hub.rolesRows.length > window.end) parts.push(`↓ ${hub.rolesRows.length - window.end} more`);
 		lines.push(cut(theme.style("dim", `   ${parts.join("   ")}`)));
 	}
-	while (lines.length < rows - 1) lines.push("");
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(lines.length < rows - 1)) return BREAK;
+			lines.push("");
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	if (rows >= 2) {
 		const cycleKey = keyLabel(theme, "ctrl+p");
 		if (cycle.length > 0) {
@@ -294,12 +342,19 @@ function lockedView(theme: Theme, hub: ModelHubState, entry: SidebarEntry, width
 	const catalogCount = entry.catalogCount ?? 0;
 	if (catalogCount > 0) {
 		lines.push(cut(theme.style("dim", `  ${catalogCount} models in catalog:`)));
-		for (const model of hub.lockedCatalog(entry)) {
-			if (lines.length >= rows) break;
+		first(hub.lockedCatalog(entry), model => {
+			if (lines.length >= rows) return BREAK;
 			lines.push(cut(theme.style("dim", `    ${model.id}`)));
-		}
+		});
 	}
-	while (lines.length < rows) lines.push("");
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(lines.length < rows)) return BREAK;
+			lines.push("");
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	return lines.slice(0, rows);
 }
 
@@ -326,7 +381,14 @@ function bodyRows(theme: Theme, hub: ModelHubState, width: number, rows: number)
 			),
 		);
 	}
-	while (lines.length < rows) lines.push("");
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(lines.length < rows)) return BREAK;
+			lines.push("");
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	return lines.slice(0, rows);
 }
 

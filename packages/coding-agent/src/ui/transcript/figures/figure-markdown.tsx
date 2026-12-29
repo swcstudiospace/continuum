@@ -17,6 +17,7 @@ import { type EmbedHost, EmbedFigure, parseEmbed } from "./embed";
 import { fenced, type FigureOptions, RasterImage, SvgRaster } from "./svg-figure";
 import type { FigureTerm } from "./svg-figure";
 import { TableChart, tableChartSvg } from "./table-chart";
+import { each as eachKernel } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One run of a reply: prose, an SVG fence, a table's chart, or an embed. */
 type Segment =
@@ -81,7 +82,7 @@ export function figureSegments(
 	const tokens = lexMarkdown(text);
 	// Reference links can use definitions on either side of a figure.
 	const definitions = linkDefinitions(tokens);
-	for (const token of tokens) {
+	eachKernel(tokens, token => {
 		if (
 			options.showImages &&
 			options.renderSvg !== false &&
@@ -91,15 +92,15 @@ export function figureSegments(
 		) {
 			flush();
 			segments.push({ kind: "svg", source: token.text });
-			continue;
+			return;
 		}
 		if (options.renderEmbeds !== false) {
-			if (token.type === "html" && addEmbed(token.raw)) continue;
+			if (token.type === "html" && addEmbed(token.raw)) return;
 			if (token.type === "paragraph" && token.tokens && EMBED_LINE.test(token.raw)) {
 				// Lift only a standalone HTML tag, not an example inside an inline code span.
 				let start = 0;
 				let at = 0;
-				for (const inline of token.tokens) {
+				eachKernel(token.tokens, inline => {
 					const end = at + inline.raw.length;
 					if (
 						inline.type === "html" &&
@@ -113,9 +114,9 @@ export function figureSegments(
 						start = end;
 					}
 					at = end;
-				}
+				});
 				prose += token.raw.slice(start);
-				continue;
+				return;
 			}
 		}
 		prose += token.raw;
@@ -123,7 +124,7 @@ export function figureSegments(
 			flush();
 			segments.push({ kind: "chart", table: token.raw.trimEnd() });
 		}
-	}
+	});
 	flush();
 	if (definitions && segments.some(segment => segment.kind !== "md")) {
 		return segments.map(segment =>

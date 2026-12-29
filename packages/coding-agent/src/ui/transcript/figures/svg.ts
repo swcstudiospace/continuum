@@ -12,6 +12,16 @@ import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { oklabDistance, relativeLuminance } from "@oh-my-pi/pi-utils";
 import { accentAtHue } from "../../theme/accent-hue";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** CSS px per terminal row. */
 export const PX_PER_ROW = 16;
@@ -47,25 +57,45 @@ export interface FigureRaster {
  * subset may hold `>`.
  */
 function constructEnd(source: string, lt: number): number {
-	for (const [open, close] of [
-		["<!--", "-->"],
-		["<![CDATA[", "]]>"],
-		["<?", "?>"],
-	] as const) {
-		if (!source.startsWith(open, lt)) continue;
-		const at = source.indexOf(close, lt + open.length);
-		return at < 0 ? -1 : at + close.length;
+	{
+		const walked = first(
+			[
+				["<!--", "-->"],
+				["<![CDATA[", "]]>"],
+				["<?", "?>"],
+			] as const,
+			([open, close]): Returned<number> | undefined => {
+				if (!source.startsWith(open, lt)) return;
+				const at = source.indexOf(close, lt + open.length);
+				return returning(at < 0 ? -1 : at + close.length);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	let quote: string | undefined;
 	let subset = false;
-	for (let at = lt + 1; at < source.length; at++) {
-		const char = source[at]!;
-		if (quote !== undefined) {
-			if (char === quote) quote = undefined;
-		} else if (char === '"' || char === "'") quote = char;
-		else if (char === "[" && source[lt + 1] === "!") subset = true;
-		else if (char === "]") subset = false;
-		else if (char === ">" && !subset) return at + 1;
+	{
+		let cursor = lt + 1;
+		const spin = (at: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(at < source.length)) return BREAK;
+			const char = source[at]!;
+			if (quote !== undefined) {
+				if (char === quote) quote = undefined;
+			} else if (char === '"' || char === "'") quote = char;
+			else if (char === "[" && source[lt + 1] === "!") subset = true;
+			else if (char === "]") subset = false;
+			else if (char === ">" && !subset) return returning(at + 1);
+
+			if (budget === 0) {
+				cursor = at + 1;
+				return;
+			}
+			return spin(at + 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return -1;
 }
@@ -81,33 +111,51 @@ export function closePartialSvg(source: string): string | null {
 	const open: string[] = [];
 	let rooted = false;
 	let end = start;
-	while (end < source.length) {
-		const lt = source.indexOf("<", end);
-		if (lt < 0) {
-			end = source.length;
-			break;
-		}
-		const close = constructEnd(source, lt);
-		if (close < 0) {
-			end = lt;
-			break;
-		}
-		const markup = source.slice(lt, close);
-		const tag = /^<(\/)?([A-Za-z][\w:.-]*)/.exec(markup);
-		if (tag) {
-			if (tag[1]) {
-				const index = open.lastIndexOf(tag[2]!);
-				if (index >= 0) open.length = index;
-			} else if (!/\/\s*>$/.test(markup)) open.push(tag[2]!);
-			rooted = true;
-		}
-		end = close;
-		// Whatever follows the closed root is not part of the drawing.
-		if (rooted && open.length === 0) break;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(end < source.length)) return BREAK;
+			const lt = source.indexOf("<", end);
+			if (lt < 0) {
+				end = source.length;
+				return BREAK;
+			}
+			const close = constructEnd(source, lt);
+			if (close < 0) {
+				end = lt;
+				return BREAK;
+			}
+			const markup = source.slice(lt, close);
+			const tag = /^<(\/)?([A-Za-z][\w:.-]*)/.exec(markup);
+			if (tag) {
+				if (tag[1]) {
+					const index = open.lastIndexOf(tag[2]!);
+					if (index >= 0) open.length = index;
+				} else if (!/\/\s*>$/.test(markup)) open.push(tag[2]!);
+				rooted = true;
+			}
+			end = close;
+			// Whatever follows the closed root is not part of the drawing.
+			if (rooted && open.length === 0) return BREAK;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	if (!rooted) return null;
 	let out = source.slice(start, end);
-	for (let i = open.length - 1; i >= 0; i--) out += `</${open[i]}>`;
+	{
+		let cursor2 = open.length - 1;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			out += `</${open[i]}>`;
+			if (budget3 === 0) {
+				cursor2 = i - 1;
+				return;
+			}
+			return spin3(i - 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
+	}
 	return out;
 }
 
@@ -194,24 +242,33 @@ function seriesColors(
 ): string[] {
 	const picked: string[] = [];
 	const nearest = (color: string): number => Math.min(...picked.map(taken => oklabDistance(color, taken)));
-	for (const color of declared) {
-		if (color && nearest(color) >= SERIES_MIN_DISTANCE) picked.push(color);
-		if (picked.length === SERIES_COUNT) return picked;
+	{
+		const walked2 = first(declared, (color): Returned<string[]> | undefined => {
+			if (color && nearest(color) >= SERIES_MIN_DISTANCE) picked.push(color);
+			if (picked.length === SERIES_COUNT) return returning(picked);
+		});
+		if (walked2) return walked2.value;
 	}
 	const derived = Array.from({ length: DERIVED_HUES }, (_, i) =>
 		accentAtHue((i * 360) / DERIVED_HUES, accent, surfaceLuminance),
 	);
-	while (picked.length < SERIES_COUNT) {
-		let best = derived[0]!;
-		let bestDistance = -1;
-		for (const color of derived) {
-			const distance = nearest(color);
-			if (distance > bestDistance) {
-				best = color;
-				bestDistance = distance;
-			}
-		}
-		picked.push(best);
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(picked.length < SERIES_COUNT)) return BREAK;
+			let best = derived[0]!;
+			let bestDistance = -1;
+			each(derived, color => {
+				const distance = nearest(color);
+				if (distance > bestDistance) {
+					best = color;
+					bestDistance = distance;
+				}
+			});
+			picked.push(best);
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return picked;
 }
@@ -272,7 +329,10 @@ export function trackFigureWork<T>(work: Promise<T>): Promise<T> {
 
 /** Resolves once no figure work is in flight (work started meanwhile included). */
 export async function figureWorkSettled(): Promise<void> {
-	while (pending.size > 0) await Promise.allSettled(pending);
+	await unfoldAsync(async () => {
+		if (!(pending.size > 0)) return BREAK;
+		await Promise.allSettled(pending);
+	});
 }
 
 /** The fallback label of a figure raster (what a terminal without images shows). */

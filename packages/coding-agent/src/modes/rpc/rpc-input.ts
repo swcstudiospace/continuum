@@ -1,4 +1,5 @@
 import { MAX_RPC_REASSEMBLED_BYTES } from "./rpc-frame";
+import { type Break, BREAK, forAwait, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const LF = 0x0a;
 
@@ -78,29 +79,34 @@ export async function readRpcInputFrames(
 	let record: Uint8Array[] = [];
 	let recordBytes = 0;
 	let overflowed = false;
-	for await (const chunk of input) {
+	await forAwait(input, async chunk => {
 		let start = 0;
-		for (;;) {
-			const newline = chunk.indexOf(LF, start);
-			const end = newline === -1 ? chunk.length : newline;
-			if (!overflowed) {
-				recordBytes += end - start;
-				if (recordBytes > maxRecordBytes) {
-					overflowed = true;
-					record = [];
-					onParseError(`Failed to parse command: line is over the ${maxRecordBytes}-byte cap`);
-				} else if (end > start) {
-					record.push(chunk.subarray(start, end));
+		{
+			const spin = (budget: number): Break | undefined => {
+				const newline = chunk.indexOf(LF, start);
+				const end = newline === -1 ? chunk.length : newline;
+				if (!overflowed) {
+					recordBytes += end - start;
+					if (recordBytes > maxRecordBytes) {
+						overflowed = true;
+						record = [];
+						onParseError(`Failed to parse command: line is over the ${maxRecordBytes}-byte cap`);
+					} else if (end > start) {
+						record.push(chunk.subarray(start, end));
+					}
 				}
-			}
-			if (newline === -1) break;
-			// A record that arrived in one chunk decodes from that chunk's view; only a split record is copied.
-			if (!overflowed) parseRecord(record.length === 1 ? record[0]! : Buffer.concat(record));
-			record = [];
-			recordBytes = 0;
-			overflowed = false;
-			start = newline + 1;
+				if (newline === -1) return BREAK;
+				// A record that arrived in one chunk decodes from that chunk's view; only a split record is copied.
+				if (!overflowed) parseRecord(record.length === 1 ? record[0]! : Buffer.concat(record));
+				record = [];
+				recordBytes = 0;
+				overflowed = false;
+				start = newline + 1;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
-	}
+	});
 	if (!overflowed) parseRecord(record.length === 1 ? record[0]! : Buffer.concat(record));
 }

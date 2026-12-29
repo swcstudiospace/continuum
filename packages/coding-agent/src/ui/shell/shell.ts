@@ -55,6 +55,7 @@ import { copyToClipboard, isClipboardTerminalLocal } from "../../utils/clipboard
 import { Dock, type DockSlot, NATIVE_DOCK, NATIVE_TAIL, TERMINAL_DOCK } from "./dock";
 import { Overlays } from "./overlays";
 import { Transcript } from "./transcript";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Configuration of {@link Shell.start}. */
 export interface ShellStartOptions extends Pick<
@@ -295,11 +296,16 @@ export class Shell {
 		let rows = 0;
 		const measure = (view: unknown): void => {
 			if (typeof view === "function") measure(untrack(view as () => unknown));
-			else if (Array.isArray(view)) for (const item of view) measure(item);
+			else if (Array.isArray(view))
+				each(view, item => {
+					measure(item);
+				});
 			else if (typeof view === "object" && view !== null && "kind" in view)
 				rows += renderBlock(view as UiNode, columns, { env }).rows.length;
 		};
-		for (const name of TERMINAL_DOCK.slice(TERMINAL_DOCK.indexOf(slot) + 1)) measure(this.dock.slot(name).view);
+		each(TERMINAL_DOCK.slice(TERMINAL_DOCK.indexOf(slot) + 1), name => {
+			measure(this.dock.slot(name).view);
+		});
 		return rows;
 	}
 
@@ -353,12 +359,28 @@ export class Shell {
 	 */
 	#intercept(event: InputEvent, from: number): boolean {
 		const list = [...this.#interceptors];
-		for (let i = Math.min(from, list.length - 1); i >= 0; i--) {
-			const result = list[i]!(event);
-			if (result === true) return true;
-			if (result === false) continue;
-			for (const next of result) if (!this.#intercept(next, i - 1)) this.#host?.dispatch(next);
-			return true;
+		{
+			let cursor = Math.min(from, list.length - 1);
+			const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const result = list[i]!(event);
+				if (result === true) return returning(true);
+				if (result === false) {
+					if (budget === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin(i - 1, budget - 1);
+				}
+				each(result, next => {
+					if (!this.#intercept(next, i - 1)) this.#host?.dispatch(next);
+				});
+				return returning(true);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return false;
 	}

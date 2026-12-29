@@ -39,6 +39,7 @@ import { notifySourceLabel } from "../../tools/wait";
 import { type FramedMessage, type FrameRenderer, MessageFrame } from "./frame";
 import { Notice, StatusBlock, type StatusRow } from "./notices";
 import { ToolActivity } from "./panel";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A native row's trailing facts: each after a dim ` · `, absent ones skipped. */
 export function statusFacts(values: readonly (string | undefined)[]): TspSpan[] {
@@ -134,7 +135,7 @@ const JOB_OUTCOMES: Readonly<Record<string, JobOutcome>> = {
 export function asyncResultRows(details: AsyncResultDetails | undefined, indent?: number): StatusRow[] {
 	const symbols = currentTheme().symbols;
 	const rows: StatusRow[] = [];
-	for (const job of asyncResultJobs(details)) {
+	each(asyncResultJobs(details), job => {
 		const jobId = job.jobId ?? "unknown";
 		const type = job.type ?? "job";
 		const duration = typeof job.durationMs === "number" ? formatDuration(job.durationMs) : undefined;
@@ -153,7 +154,7 @@ export function asyncResultRows(details: AsyncResultDetails | undefined, indent?
 			},
 		});
 		rows.push(...jobNotes(job, indent));
-	}
+	});
 	const note = deliveryNote(details, indent);
 	if (note) rows.push(note);
 	return rows;
@@ -270,7 +271,7 @@ export function launchCompletionRows(details: LaunchCompletionDetails | undefine
 			native: { tone: "success", message: [{ t: content }] },
 		});
 	}
-	for (const daemon of daemons) {
+	each(daemons, daemon => {
 		const name = "key" in daemon ? daemon.key : daemon.name;
 		const { exitCode, startedAt, exitedAt } = daemon;
 		const failed = daemon.state === "failed" || (exitCode !== undefined && exitCode !== 0);
@@ -298,7 +299,7 @@ export function launchCompletionRows(details: LaunchCompletionDetails | undefine
 				message: [{ t: label }, { t: " " }, { t: name, s: "mono" }, ...statusFacts([exit, duration])],
 			},
 		});
-	}
+	});
 	return rows;
 }
 
@@ -326,7 +327,7 @@ export function asyncNotifyRows(details: AsyncNotifyDetails | undefined): Status
 			message: [tone === "info" ? { t: text, s: "mono" } : { t: text }],
 		},
 	});
-	for (const report of details?.reports ?? []) {
+	each(details?.reports ?? [], report => {
 		const label = notifySourceLabel(report);
 		const total = report.lines.length + report.omitted;
 		const tally = formatCount("line", total);
@@ -342,7 +343,7 @@ export function asyncNotifyRows(details: AsyncNotifyDetails | undefined): Status
 			},
 		});
 		const shown = report.lines.slice(0, PREVIEW_LIMITS.OUTPUT_EXPANDED);
-		for (const line of shown) {
+		each(shown, line => {
 			const output = replaceTabs(line);
 			rows.push({
 				// Process output: the terminal cuts an overlong line; natively the notice wraps it in full.
@@ -354,10 +355,10 @@ export function asyncNotifyRows(details: AsyncNotifyDetails | undefined): Status
 					message: [{ t: output, s: "mono" }],
 				},
 			});
-		}
+		});
 		if (total > shown.length) rows.push(detail(`… ${total - shown.length} more`, "info"));
 		if (report.stopped) rows.push(detail("Matched too often: notify is off for it", "warning"));
-	}
+	});
 	return rows;
 }
 

@@ -11,6 +11,7 @@ import * as path from "node:path";
 import type { ClientCapabilities, SessionUpdate, ToolCallContent } from "@oh-my-pi/pi-utils/acp";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { type BashToolDetails, formatTimeoutNotice } from "../../tools/details/bash";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Output kept when a command prints faster than updates go out; older output is skipped. Trimmed only
@@ -169,7 +170,9 @@ export class AcpDisplayTerminals {
 
 	/** Ends every open terminal: updates stop with the prompt turn, so nothing later could. */
 	closeAll(): void {
-		for (const terminal of this.#terminals.values()) this.#close(terminal);
+		each(this.#terminals.values(), terminal => {
+			this.#close(terminal);
+		});
 		this.#terminals.clear();
 	}
 

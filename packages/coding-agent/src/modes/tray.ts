@@ -60,6 +60,16 @@ import type { AsyncJob, AsyncJobManagerApi } from "../async";
 import { agentRunOf } from "../async/job-control";
 import type { IrcBusApi } from "../irc/bus";
 import type { AsyncJobSnapshot } from "../session/agent-session-types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** A running call earns an elapsed marker in the closer look once it outlasts this (as the ANSI live preview's). */
 const TRAY_CALL_ELAPSED_MIN_MS = 5000;
@@ -133,17 +143,17 @@ export interface TraySources {
 export function collectTrayInput(sources: TraySources): TrayInput {
 	const { manager, irc } = sources;
 	const agentJobs = new Map<string, AsyncJob>();
-	for (const job of manager?.getAllJobs() ?? []) {
+	each(manager?.getAllJobs() ?? [], job => {
 		const agent = agentRunOf(job);
 		const known = agent === undefined ? undefined : agentJobs.get(agent);
 		if (agent !== undefined && (!known || known.startTime <= job.startTime)) agentJobs.set(agent, job);
-	}
+	});
 	const jobs: AsyncJob[] = [];
 	const snapshot = manager ? sources.snapshot() : null;
-	for (const entry of [...(snapshot?.running ?? []), ...(snapshot?.recent ?? [])]) {
+	each([...(snapshot?.running ?? []), ...(snapshot?.recent ?? [])], entry => {
 		const job = entry.agentId === undefined ? manager?.getJob(entry.id) : undefined;
 		if (job) jobs.push(job);
-	}
+	});
 	return {
 		sessions: sources.observers.getSessions(),
 		refs: sources.refs,
@@ -224,7 +234,9 @@ export class TrayMemory {
 
 	/** End a build: forget what it did not derive (agents gone, or no longer shown that way). */
 	sweep(): void {
-		for (const [key, entry] of this.#derived) if (entry.build !== this.#build) this.#derived.delete(key);
+		each(this.#derived, ([key, entry]) => {
+			if (entry.build !== this.#build) this.#derived.delete(key);
+		});
 		this.#build++;
 	}
 
@@ -669,21 +681,38 @@ function recordAgent(
 	if (progress && progress !== log.progress?.deref()) {
 		log.progress = new WeakRef(progress);
 		// The observer keeps finished calls newest first.
-		for (let i = progress.recentTools.length - 1; i >= 0; i--) {
-			const call = progress.recentTools[i]!;
-			if (call.endMs <= log.lastEnd) continue;
-			const open = log.call?.tool === call.tool && log.call.t0 <= call.endMs ? log.call : undefined;
-			if (open) log.call = undefined;
-			closeSpan(log, {
-				t0: open?.t0 ?? Math.min(call.endMs, Math.max(log.lastEnd, run.start)),
-				t1: call.endMs,
-				state: call.isError ? "err" : "ok",
-				label: open?.label ?? callLabel(call.tool, call.args, call.argsKey),
-				target: open?.target ?? callTarget(call.args, call.argsKey),
-				tool: call.tool,
-				command: closedHighlight(call.commands ?? open?.commands, call.endMs, call.isError ? "err" : "ok"),
-			});
-			log.lastEnd = call.endMs;
+		{
+			let cursor = progress.recentTools.length - 1;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const call = progress.recentTools[i]!;
+				if (call.endMs <= log.lastEnd) {
+					if (budget === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin(i - 1, budget - 1);
+				}
+				const open = log.call?.tool === call.tool && log.call.t0 <= call.endMs ? log.call : undefined;
+				if (open) log.call = undefined;
+				closeSpan(log, {
+					t0: open?.t0 ?? Math.min(call.endMs, Math.max(log.lastEnd, run.start)),
+					t1: call.endMs,
+					state: call.isError ? "err" : "ok",
+					label: open?.label ?? callLabel(call.tool, call.args, call.argsKey),
+					target: open?.target ?? callTarget(call.args, call.argsKey),
+					tool: call.tool,
+					command: closedHighlight(call.commands ?? open?.commands, call.endMs, call.isError ? "err" : "ok"),
+				});
+				log.lastEnd = call.endMs;
+
+				if (budget === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin(i - 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		const current = session?.status === "active" ? progress.currentTool : undefined;
 		const startMs = progress.currentToolStartMs;
@@ -1113,11 +1142,19 @@ function buildCards(input: TrayInput, memory: TrayMemory): Pick<TrayBuild, "item
 	const place = (id: string): { at: number; seq: number } =>
 		memory.places.get(id) ?? memory.place(id, refs.get(id)?.createdAt ?? sessions.get(id)?.lastUpdate ?? input.now);
 	if (input.showAgents) {
-		for (const ref of input.refs) refs.set(ref.id, ref);
-		for (const session of input.sessions) if (session.kind === "subagent") sessions.set(session.id, session);
+		each(input.refs, ref => {
+			refs.set(ref.id, ref);
+		});
+		each(input.sessions, session => {
+			if (session.kind === "subagent") sessions.set(session.id, session);
+		});
 		// Pin newcomers in a fixed sequence (the observer's order, then the registry's), so ties keep it.
-		for (const id of sessions.keys()) place(id);
-		for (const ref of input.refs) place(ref.id);
+		each(sessions.keys(), id => {
+			place(id);
+		});
+		each(input.refs, ref => {
+			place(ref.id);
+		});
 		const add = (id: string, session: ObservableSession | undefined): void => {
 			seen.add(id);
 			const item = agentItem(input, memory, id, session, refs.get(id));
@@ -1125,14 +1162,29 @@ function buildCards(input: TrayInput, memory: TrayMemory): Pick<TrayBuild, "item
 			agents.push(item);
 			carded.add(id);
 		};
-		for (const session of sessions.values()) add(session.id, session);
-		for (const ref of input.refs) if (!seen.has(ref.id) && registryRunning(input, ref)) add(ref.id, undefined);
+		each(sessions.values(), session => {
+			add(session.id, session);
+		});
+		each(input.refs, ref => {
+			if (!seen.has(ref.id) && registryRunning(input, ref)) add(ref.id, undefined);
+		});
 		const placed = agents.map(item => ({ item, place: place(item.ref) })).sort((a, b) => byPlace(a.place, b.place));
-		for (let i = 0; i < placed.length; i++) agents[i] = placed[i]!.item;
+		{
+			let i = 0;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i < placed.length)) return BREAK;
+				agents[i] = placed[i]!.item;
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 	} else {
 		memory.doneEntries = undefined;
 	}
-	for (const id of memory.agents.keys()) if (!seen.has(id)) memory.agents.delete(id);
+	each(memory.agents.keys(), id => {
+		if (!seen.has(id)) memory.agents.delete(id);
+	});
 	const quiet = !agents.some(item => isActive(item.status) || item.status === "failed");
 	if (!input.showAgents) return { items: [], quiet };
 	const grouped: TrayItem[] = byUrgency(agents, true);
@@ -1150,11 +1202,11 @@ function buildCards(input: TrayInput, memory: TrayMemory): Pick<TrayBuild, "item
 	const own = new Set(shown.slice(-TRAY_QUIET_CARD_LIMIT).map(agent => agent.id));
 	const settled: TrayItem[] = [];
 	const rest: AgentRecordLike[] = [];
-	for (const agent of finished) {
+	each(finished, agent => {
 		if (own.has(agent.id))
 			settled.push(finishedAgentItem(input, memory, agent.id, sessions.get(agent.id), agent.ref));
 		else if (agent.ref) rest.push(agent.ref);
-	}
+	});
 	const done = doneItem(input, memory, rest, sessions, true);
 	return { items: [...byUrgency(settled), ...(done ? [done] : [])], quiet };
 }
@@ -1187,11 +1239,16 @@ function sameFace(a: object, b: object): boolean {
 	const x = a as Record<string, unknown>;
 	const y = b as Record<string, unknown>;
 	let count = 0;
-	for (const key in x) {
-		if (x[key] !== y[key]) return false;
-		count++;
+	{
+		const walked = first(forInKeys(x), (key): Returned<boolean> | undefined => {
+			if (x[key] !== y[key]) return returning(false);
+			count++;
+		});
+		if (walked) return walked.value;
 	}
-	for (const _ in y) count--;
+	each(forInKeys(y), _ => {
+		count--;
+	});
 	return count === 0;
 }
 
@@ -1201,12 +1258,22 @@ function sameFace(a: object, b: object): boolean {
  */
 function keepFaces(previous: readonly TrayItem[], next: TrayItem[]): readonly TrayItem[] {
 	const byKey = new Map<string, TrayItem>();
-	for (const item of previous) byKey.set(item.key, item);
+	each(previous, item => {
+		byKey.set(item.key, item);
+	});
 	let same = previous.length === next.length;
-	for (let i = 0; i < next.length; i++) {
-		const old = byKey.get(next[i]!.key);
-		if (old && sameFace(old, next[i]!)) next[i] = old;
-		same &&= next[i] === previous[i];
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < next.length)) return BREAK;
+			const old = byKey.get(next[i]!.key);
+			if (old && sameFace(old, next[i]!)) next[i] = old;
+			same &&= next[i] === previous[i];
+
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return same ? previous : next;
 }
@@ -1280,7 +1347,7 @@ export function buildTape(input: TrayInput, memory: TrayMemory, items: readonly 
 		if (spans[0]) start = Math.min(start, spans[0].t0);
 		lanes.push({ ref, name, kind: "agent", status, meta, spans });
 	};
-	for (const item of items) {
+	each(items, item => {
 		if (item.item === "agent") {
 			start = Math.min(start, item.start);
 			const progress = input.sessions.find(session => session.id === item.ref)?.progress;
@@ -1288,13 +1355,15 @@ export function buildTape(input: TrayInput, memory: TrayMemory, items: readonly 
 			const meta = [took > 0 ? formatDuration(took) : "", progress?.cost ? formatCost(progress.cost) : ""];
 			agentLane(fleet, item.ref, item.name, item.status, meta.filter(Boolean).join(" · "));
 		} else {
-			for (const entry of item.entries) agentLane(finished, entry.id, entry.name, entry.status, entry.meta);
+			each(item.entries, entry => {
+				agentLane(finished, entry.id, entry.name, entry.status, entry.meta);
+			});
 		}
-	}
-	for (const job of fleetJobs(input)) {
+	});
+	each(fleetJobs(input), job => {
 		start = Math.min(start, job.startTime);
 		fleet.push(jobLane(job, now));
-	}
+	});
 	return { start, now, lanes: [...byUrgency(fleet), ...finished] };
 }
 
@@ -1302,16 +1371,30 @@ export function buildTape(input: TrayInput, memory: TrayMemory, items: readonly 
 function sameDetail(a: TrayAgentDetail | undefined, b: TrayAgentDetail | undefined): boolean {
 	if (a === b) return true;
 	if (!a || !b || a.task !== b.task || a.tail.length !== b.tail.length) return false;
-	for (let i = 0; i < a.tail.length; i++) {
-		const x = a.tail[i]!;
-		const y = b.tail[i]!;
-		if (
-			x.tool !== y.tool ||
-			x.text !== y.text ||
-			x.state !== y.state ||
-			(x.age === undefined) !== (y.age === undefined)
-		)
-			return false;
+	{
+		let cursor2 = 0;
+		const spin4 = (i: number, budget4: number): Returned<boolean> | Break | undefined => {
+			if (!(i < a.tail.length)) return BREAK;
+			const x = a.tail[i]!;
+			const y = b.tail[i]!;
+			if (
+				x.tool !== y.tool ||
+				x.text !== y.text ||
+				x.state !== y.state ||
+				(x.age === undefined) !== (y.age === undefined)
+			)
+				return returning(false);
+
+			if (budget4 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return true;
 }
@@ -1320,11 +1403,11 @@ function sameDetail(a: TrayAgentDetail | undefined, b: TrayAgentDetail | undefin
 export function trayCaption(items: readonly TrayItem[]): string {
 	let live = 0;
 	let settled = 0;
-	for (const item of items) {
-		if (item.item !== "agent") continue;
+	each(items, item => {
+		if (item.item !== "agent") return;
 		if (isActive(item.status)) live++;
 		else settled++;
-	}
+	});
 	// A quiet tray gets no caption, so settled cards stand beside a failure.
 	return live > 0 ? `${formatCount("agent", live)} in the background` : `${formatCount("agent", settled)} finished`;
 }
@@ -1424,10 +1507,13 @@ export class TrayMainActivity {
 	state(inlineTask: (callId: string) => boolean): TrayMain {
 		if (!this.#looping) return "idle";
 		if (this.#calls.size === 0) return this.#stillWaiting ? "waiting" : "working";
-		for (const [id, tool] of this.#calls) {
-			if (WAITING_TOOLS[tool] === true) continue;
-			if (tool === "task" && inlineTask(id)) continue;
-			return "working";
+		{
+			const walked2 = first(this.#calls, ([id, tool]): Returned<TrayMain> | undefined => {
+				if (WAITING_TOOLS[tool] === true) return;
+				if (tool === "task" && inlineTask(id)) return;
+				return returning("working");
+			});
+			if (walked2) return walked2.value;
 		}
 		return "waiting";
 	}
@@ -1735,11 +1821,11 @@ export class TrayFeed {
 			case "tray.dismiss_all": {
 				// Every settled card at once; live ones stay.
 				let any = false;
-				for (const card of this.items) {
-					if (card.item === "done" || isActive(card.status)) continue;
+				each(this.items, card => {
+					if (card.item === "done" || isActive(card.status)) return;
 					this.#memory.dismissed.add(card.key);
 					any = true;
-				}
+				});
 				if (any) this.refresh();
 				return;
 			}
@@ -1771,10 +1857,14 @@ export class TrayFeed {
 				break;
 			}
 			case "tray.batch.stop":
-				for (const id of active) this.#host.stopTurn(id);
+				each(active, id => {
+					this.#host.stopTurn(id);
+				});
 				break;
 			case "tray.batch.kill":
-				for (const id of active) this.#host.killAgent(id);
+				each(active, id => {
+					this.#host.killAgent(id);
+				});
 				break;
 		}
 	}
@@ -1825,7 +1915,9 @@ export class TrayFeed {
 		if (items === this.#indexedItems) return;
 		this.#indexedItems = items;
 		this.#itemsByRef.clear();
-		for (const item of items) this.#itemsByRef.set(item.ref, item);
+		each(items, item => {
+			this.#itemsByRef.set(item.ref, item);
+		});
 	}
 
 	/**
@@ -1839,11 +1931,11 @@ export class TrayFeed {
 		const out = new Set<string>();
 		this.#indexItems();
 		const input = this.#source();
-		for (const ref of refs) {
-			if (!ref || ref === "done") continue;
+		each(refs, ref => {
+			if (!ref || ref === "done") return;
 			const item = this.#itemsByRef.get(ref);
 			if (this.#mentionTarget(ref, item, this.#agent(ref, item, input), sheetJobs, canOpenThread)) out.add(ref);
-		}
+		});
 		return out;
 	}
 

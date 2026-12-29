@@ -11,6 +11,7 @@ import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import type { ToolPresenter, ToolView } from "./contract";
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Goal args. */
 export interface GoalArgs {
@@ -83,7 +84,9 @@ function duration(seconds: number): string {
 
 function head(op: string, ...parts: (TspSpan | undefined)[]): TspSpan[] {
 	const spans: TspSpan[] = [{ s: "toolTitle strong", t: "Goal" }, { t: " " }, { s: "muted", t: op }];
-	for (const part of parts) if (part) spans.push({ t: " " }, part);
+	each(parts, part => {
+		if (part) spans.push({ t: " " }, part);
+	});
 	return spans;
 }
 

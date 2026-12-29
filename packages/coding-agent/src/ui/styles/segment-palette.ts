@@ -1,4 +1,5 @@
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Colors that tell ctrl+p segments apart, most preferred first. */
 const SEGMENT_COLORS = [
@@ -20,13 +21,13 @@ const SEGMENT_COLORS = [
 export function segmentPalette(theme: Theme, count: number, terminalDefault: "include" | "skip" = "include"): string[] {
 	const palette: string[] = [];
 	const seen = new Set<string>();
-	for (const color of SEGMENT_COLORS) {
-		if (terminalDefault === "skip" && !theme.has(color)) continue;
+	first(SEGMENT_COLORS, color => {
+		if (terminalDefault === "skip" && !theme.has(color)) return;
 		const sgr = theme.fgSgr(color);
-		if (seen.has(sgr)) continue;
+		if (seen.has(sgr)) return;
 		seen.add(sgr);
 		palette.push(color);
-		if (palette.length >= count) break;
-	}
+		if (palette.length >= count) return BREAK;
+	});
 	return palette.length > 0 ? palette : ["accent"];
 }

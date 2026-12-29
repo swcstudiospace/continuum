@@ -42,6 +42,7 @@ import { fileChangeToolCall, ToolCall, type ToolCallOptions, type ToolCallResult
 import type { LineValue } from "./common";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { sendOperatorMessage } from "../../../registry/agent-chat";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type ViewerAgentStatus = "running" | "idle" | "parked" | "aborted";
 
@@ -192,10 +193,16 @@ function readRange(source: AgentTranscriptSource["fs"], file: string, offset: nu
 	const fd = source.openSync(file, "r");
 	try {
 		let read = 0;
-		while (read < length) {
-			const n = source.readSync(fd, buffer, read, length - read, offset + read);
-			if (n <= 0) break;
-			read += n;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(read < length)) return BREAK;
+				const n = source.readSync(fd, buffer, read, length - read, offset + read);
+				if (n <= 0) return BREAK;
+				read += n;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return read === length ? buffer : buffer.subarray(0, read);
 	} finally {
@@ -338,7 +345,9 @@ export class AgentTranscriptViewerModel {
 		const calls = [...this.#tools.values()];
 		this.#tools.clear();
 		this.blocks.set([]);
-		for (const call of calls) call.dispose();
+		each(calls, call => {
+			call.dispose();
+		});
 	}
 
 	#stopPolling(): void {
@@ -526,7 +535,7 @@ export class AgentTranscriptViewerModel {
 	/** Messages, compactions and recorded job frames, noting the model (the first reply's, a model change's). */
 	#messages(entries: readonly AgentTranscriptEntry[]): ViewerEntry[] {
 		const messages: ViewerEntry[] = [];
-		for (const entry of entries) {
+		each(entries, entry => {
 			if (entry.type === "message") {
 				messages.push(entry);
 				if (!this.model && entry.message.role === "assistant") this.model = entry.message.model;
@@ -536,18 +545,18 @@ export class AgentTranscriptViewerModel {
 				const data = jobResultOf(entry);
 				if (data) messages.push({ type: "jobResult", at: Date.parse(entry.timestamp), data });
 			}
-		}
+		});
 		return messages;
 	}
 
 	/** The cards of the files call `toolCallId` changed, listed in `details.changes`, onto `added`. */
 	#addFileChanges(added: ViewerBlock[], toolCallId: string, toolName: string, details: unknown, at: number): void {
-		for (const change of fileChangeCalls(toolCallId, toolName, details)) {
+		each(fileChangeCalls(toolCallId, toolName, details), change => {
 			const card = fileChangeToolCall(change, at, this.deps.obfuscator);
 			card.setExpanded(untrack(this.expanded));
 			this.#tools.set(change.id, card);
 			added.push({ kind: "tool", id: change.id, call: card });
-		}
+		});
 	}
 
 	#rebuild(entries: readonly ViewerEntry[]): void {
@@ -558,20 +567,20 @@ export class AgentTranscriptViewerModel {
 
 	#append(entries: readonly ViewerEntry[]): void {
 		const added: ViewerBlock[] = [];
-		for (const entry of entries) {
+		each(entries, entry => {
 			if (entry.type === "jobResult") {
 				// The job's last frame supersedes the call's "running" result; its files follow from when it settled.
 				const { toolCallId, toolName, result: frame } = entry.data;
 				const call = this.#tools.get(toolCallId);
-				if (!call) continue;
+				if (!call) return;
 				const { result, partial } = jobFrameResult(frame);
 				call.updateResult(result, partial, entry.at);
 				this.#addFileChanges(added, toolCallId, toolName, frame.details, entry.at);
-				continue;
+				return;
 			}
 			if (entry.type === "compaction") {
 				added.push(compactionBlock(entry.id, entry, getPreservedArchive(entry.preserveData)?.frames.length ?? 0));
-				continue;
+				return;
 			}
 			const message = entry.message;
 			// A turn's prompt starts its clock, as in the main transcript (`/skill:` and collab prompts included).
@@ -608,8 +617,8 @@ export class AgentTranscriptViewerModel {
 				case "assistant": {
 					const usage = this.#tally.add(message);
 					added.push({ kind: "assistant", id: entry.id, message, usage });
-					for (const part of message.content) {
-						if (part.type !== "toolCall") continue;
+					each(message.content, part => {
+						if (part.type !== "toolCall") return;
 						const call = new ToolCall({
 							obfuscator: this.deps.obfuscator,
 							id: part.id,
@@ -628,7 +637,7 @@ export class AgentTranscriptViewerModel {
 						call.setExpanded(untrack(this.expanded));
 						this.#tools.set(part.id, call);
 						added.push({ kind: "tool", id: part.id, call });
-					}
+					});
 					break;
 				}
 				case "toolResult": {
@@ -668,7 +677,7 @@ export class AgentTranscriptViewerModel {
 					added.push({ kind: "branch", id: entry.id, summary: message.summary });
 					break;
 			}
-		}
+		});
 		if (added.length > 0) this.blocks.set([...untrack(this.blocks), ...added]);
 		this.touch();
 	}
@@ -678,7 +687,9 @@ export class AgentTranscriptViewerModel {
 	toggleExpanded(): void {
 		const expanded = !untrack(this.expanded);
 		this.expanded.set(expanded);
-		for (const call of this.#tools.values()) call.setExpanded(expanded);
+		each(this.#tools.values(), call => {
+			call.setExpanded(expanded);
+		});
 		this.touch();
 	}
 

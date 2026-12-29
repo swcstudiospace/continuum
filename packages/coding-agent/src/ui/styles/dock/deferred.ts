@@ -5,13 +5,16 @@ import { truncate } from "@oh-my-pi/pi-tui/text/width";
 import { keyLabel } from "../../keys/hints";
 import { type DeferredCommandModel, queuedOutputs } from "../../dock/deferred";
 import { termOf } from "../messages/fill";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function paintDeferred(node: UiNode, cx: PaintContext): Block {
 	const model = termOf<{ deferred: DeferredCommandModel }>(node).deferred;
 	const panels = node.children()[0];
 	if (!model || !panels) return EMPTY_BLOCK;
 	const rows: string[] = [];
-	for (const child of panels.children()) rows.push(...cx.paint(child, cx.width).rows);
+	each(panels.children(), child => {
+		rows.push(...cx.paint(child, cx.width).rows);
+	});
 	const queued = queuedOutputs(model.commands());
 	const maxRows = model.maxRows();
 	const hide = `${keyLabel(cx.theme, model.dismissKey())} to hide`;

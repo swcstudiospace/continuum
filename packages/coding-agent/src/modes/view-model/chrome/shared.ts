@@ -1,4 +1,5 @@
 import { sanitizeDisplaySingleLine } from "../../../extensibility/inventory/display-text";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Text Sanitization
@@ -38,26 +39,31 @@ export function sanitizeHookStatusText(input: string): string {
 	let hasVisible = false;
 	let cursor = 0;
 	SGR_RE.lastIndex = 0;
-	for (;;) {
-		const match = SGR_RE.exec(text);
-		// `sanitizeText` runs `Bun.stripANSI` only when an ESC is present; a chunk between SGR
-		// codes often has none, so strip explicitly to drop 8-bit (C1) sequence payloads.
-		const chunk = sanitizeDisplaySingleLine(Bun.stripANSI(text.slice(cursor, match ? match.index : text.length)));
-		for (const ch of chunk) {
-			if (WHITESPACE_RE.test(ch)) {
-				// Leading whitespace drops; ASCII space runs collapse even across SGR codes.
-				if (hasVisible && !(ch === " " && lastWasSpace)) pending += ch;
-				lastWasSpace = ch === " ";
-				continue;
-			}
-			out += pending + ch;
-			pending = "";
-			lastWasSpace = false;
-			hasVisible = true;
-		}
-		if (!match) break;
-		pending += match[0];
-		cursor = match.index + match[0].length;
+	{
+		const spin = (budget: number): Break | undefined => {
+			const match = SGR_RE.exec(text);
+			// `sanitizeText` runs `Bun.stripANSI` only when an ESC is present; a chunk between SGR
+			// codes often has none, so strip explicitly to drop 8-bit (C1) sequence payloads.
+			const chunk = sanitizeDisplaySingleLine(Bun.stripANSI(text.slice(cursor, match ? match.index : text.length)));
+			each(chunk, ch => {
+				if (WHITESPACE_RE.test(ch)) {
+					// Leading whitespace drops; ASCII space runs collapse even across SGR codes.
+					if (hasVisible && !(ch === " " && lastWasSpace)) pending += ch;
+					lastWasSpace = ch === " ";
+					return;
+				}
+				out += pending + ch;
+				pending = "";
+				lastWasSpace = false;
+				hasVisible = true;
+			});
+			if (!match) return BREAK;
+			pending += match[0];
+			cursor = match.index + match[0].length;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (!hasVisible) return "";
 	// Trailing whitespace trims; trailing SGR codes stay (they never contain whitespace).
@@ -117,41 +123,49 @@ function rewriteInlineSgr(body: string, state: InlineSgrState): string {
 		state.off.clear();
 		state.fg = false;
 	};
-	for (let i = 0; i < params.length; i++) {
-		const param = params[i];
-		const code = param === "" ? 0 : Number.parseInt(param, 10);
-		if (code === 0) close();
-		else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) {
-			kept.push(param);
-			state.fg = true;
-		} else if (code === 38 || code === 48 || code === 58) {
-			// Colon form carries its arguments in this parameter; semicolon form spans the next ones.
-			let consumed = 0;
-			if (!param.includes(":")) {
-				const args = EXTENDED_COLOR_ARGS[params[i + 1] ?? ""];
-				consumed = args === undefined ? params.length : 1 + args;
-			}
-			const complete = consumed === 0 || i + consumed < params.length;
-			if (code === 38 && complete) {
-				kept.push(...params.slice(i, i + consumed + 1));
+	{
+		let i = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < params.length)) return BREAK;
+			const param = params[i];
+			const code = param === "" ? 0 : Number.parseInt(param, 10);
+			if (code === 0) close();
+			else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) {
+				kept.push(param);
 				state.fg = true;
-			}
-			i += consumed;
-		} else if (code === 39) {
-			if (state.fg) {
+			} else if (code === 38 || code === 48 || code === 58) {
+				// Colon form carries its arguments in this parameter; semicolon form spans the next ones.
+				let consumed = 0;
+				if (!param.includes(":")) {
+					const args = EXTENDED_COLOR_ARGS[params[i + 1] ?? ""];
+					consumed = args === undefined ? params.length : 1 + args;
+				}
+				const complete = consumed === 0 || i + consumed < params.length;
+				if (code === 38 && complete) {
+					kept.push(...params.slice(i, i + consumed + 1));
+					state.fg = true;
+				}
+				i += consumed;
+			} else if (code === 39) {
+				if (state.fg) {
+					kept.push(param);
+					fgReset = true;
+				}
+				state.fg = false;
+			} else if (SGR_ATTRIBUTE_OFF[code] !== undefined) {
 				kept.push(param);
-				fgReset = true;
+				state.off.add(SGR_ATTRIBUTE_OFF[code]);
+			} else if (SGR_ATTRIBUTE_RESETS.has(code)) {
+				if (state.off.delete(code)) {
+					kept.push(param);
+					faintOff ||= code === 22;
+				}
 			}
-			state.fg = false;
-		} else if (SGR_ATTRIBUTE_OFF[code] !== undefined) {
-			kept.push(param);
-			state.off.add(SGR_ATTRIBUTE_OFF[code]);
-		} else if (SGR_ATTRIBUTE_RESETS.has(code)) {
-			if (state.off.delete(code)) {
-				kept.push(param);
-				faintOff ||= code === 22;
-			}
-		}
+
+			i++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	let out = kept.length > 0 ? `\x1b[${kept.join(";")}m` : "";
 	if (faintOff && state.inherit.faint) out += "\x1b[2m";

@@ -68,6 +68,7 @@ import type { InteractiveModeContext } from "../types";
 import { groupBySource, readScopeFlag, type ScopeValue, showCommandMessage } from "./command-controller-shared";
 import { mcpConnectingBlock, mcpNoteBlock, mcpOAuthBlock, mcpTestHintBlock } from "./mcp-blocks";
 import { cfgMcpAllowedServers, cfgMcpEnableProjectConfig } from "../../mcp/settings";
+import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MCP_MANUAL_INPUT_PROVIDER_ID = "mcp";
 const MCP_TEST_ESCAPE_GRACE_MS = 5_000;
@@ -108,7 +109,9 @@ const dimSuffix = (text: string | undefined): string => (text ? ` ${fg("dim", te
 
 function appendReportSection(lines: string[], header: string, rows: string[]): void {
 	lines.push(header);
-	for (const row of rows) lines.push(row);
+	each(rows, row => {
+		lines.push(row);
+	});
 	lines.push("");
 }
 
@@ -158,18 +161,22 @@ export async function collectMcpServerNames(
 
 	const overrideLists = mcpServerOverrideLists(userConfig);
 	const names = new Set<string>(includeDisabledOnly ? overrideLists.disabledServers : []);
-	for (const config of [userConfig, projectConfig]) {
+	each([userConfig, projectConfig], config => {
 		const servers = config.mcpServers ?? {};
-		for (const name in servers) {
+		each(forInKeys(servers), name => {
 			const server = servers[name];
 			if (server && (includeDisabledConfigured || isMcpServerEnabled(name, server, overrideLists))) names.add(name);
-		}
-	}
+		});
+	});
 	if (ctx.mcpManager) {
-		for (const name of ctx.mcpManager.getAllServerNames()) names.add(name);
+		each(ctx.mcpManager.getAllServerNames(), name => {
+			names.add(name);
+		});
 		// Dropped by a built-in transform: not running, so only what accepts a disabled server can act on them.
 		if (includeDisabledOnly) {
-			for (const name of ctx.mcpManager.getBuiltinDrops().keys()) names.add(name);
+			each(ctx.mcpManager.getBuiltinDrops().keys(), name => {
+				names.add(name);
+			});
 		}
 	}
 	return [...names].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
@@ -261,34 +268,49 @@ export class MCPCommandController {
 
 		const first = tokens[0];
 		const name = first !== undefined && !first.startsWith("-") ? first : undefined;
-		for (let i = name === undefined ? 0 : 1; i < tokens.length; i += 2) {
-			const flag = tokens[i];
-			const value = tokens[i + 1];
-			if (flag === "--") {
-				command = tokens.slice(i + 1);
-				break;
-			}
-			switch (flag) {
-				case "--scope": {
-					const r = readScopeFlag(value);
-					if (!r.ok) return r.error;
-					scope = r.scope;
-					break;
+		{
+			let cursor = name === undefined ? 0 : 1;
+			const spin = (i: number, budget: number): Returned<MCPAddParsed | string> | Break | undefined => {
+				if (!(i < tokens.length)) return BREAK;
+				const flag = tokens[i];
+				const value = tokens[i + 1];
+				if (flag === "--") {
+					command = tokens.slice(i + 1);
+					return BREAK;
 				}
-				case "--url":
-					if (!value) return "Missing value for --url.";
-					url = value;
-					break;
-				case "--transport":
-					if (value !== "http" && value !== "sse") return "Invalid --transport value. Use http or sse.";
-					transport = value;
-					break;
-				case "--token":
-					if (!value) return "Missing value for --token.";
-					authToken = value;
-					break;
-				default:
-					return `Unknown option: ${flag}`;
+				switch (flag) {
+					case "--scope": {
+						const r = readScopeFlag(value);
+						if (!r.ok) return returning(r.error);
+						scope = r.scope;
+						break;
+					}
+					case "--url":
+						if (!value) return returning("Missing value for --url.");
+						url = value;
+						break;
+					case "--transport":
+						if (value !== "http" && value !== "sse")
+							return returning("Invalid --transport value. Use http or sse.");
+						transport = value;
+						break;
+					case "--token":
+						if (!value) return returning("Missing value for --token.");
+						authToken = value;
+						break;
+					default:
+						return returning(`Unknown option: ${flag}`);
+				}
+
+				if (budget === 0) {
+					cursor = i + 2;
+					return;
+				}
+				return spin(i + 2, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 
@@ -705,11 +727,11 @@ export class MCPCommandController {
 		// Runtime-discovered servers not in config files
 		const discoveredServers: { name: string; source: SourceMeta }[] = [];
 		if (manager) {
-			for (const name of await collectMcpServerNames(this.#ctx, { userConfig, projectConfig })) {
-				if (configServerNames.has(name) || disabledServerNames.has(name) || mountedNames.has(name)) continue;
+			each(await collectMcpServerNames(this.#ctx, { userConfig, projectConfig }), name => {
+				if (configServerNames.has(name) || disabledServerNames.has(name) || mountedNames.has(name)) return;
 				const source = manager.getSource(name);
 				if (source) discoveredServers.push({ name, source });
-			}
+			});
 		}
 
 		const builtinDrops = manager?.getBuiltinDrops();
@@ -740,7 +762,7 @@ export class MCPCommandController {
 		const statusOf = (name: string): string =>
 			stateLabel(manager?.getConnectionStatus(name) ?? "disconnected", LIST_STATUS, "muted") + runtimeOf(name);
 
-		for (const { label, path, servers } of configured) {
+		each(configured, ({ label, path, servers }) => {
 			const rows = Object.entries(servers).map(([name, config]) => {
 				const status = isMcpServerEnabled(name, config, overrideLists)
 					? statusOf(name)
@@ -748,15 +770,18 @@ export class MCPCommandController {
 				return `  ${fg("accent", name)}${status} ${fg("dim", `[${config.type ?? "stdio"}]`)}`;
 			});
 			section(label, ` (${shortenPath(path)}):`, rows);
-		}
+		});
 		// From .claude/.mcp.json, .codex/config.toml, opencode.json, etc.
-		for (const { providerName, shortPath, items } of groupBySource(discoveredServers, e => e.source)) {
-			section(
-				providerName,
-				` (${shortPath}):`,
-				items.map(({ name }) => `  ${fg("accent", name)}${statusOf(name)}`),
-			);
-		}
+		each(
+			groupBySource(discoveredServers, e => e.source),
+			({ providerName, shortPath, items }) => {
+				section(
+					providerName,
+					` (${shortPath}):`,
+					items.map(({ name }) => `  ${fg("accent", name)}${statusOf(name)}`),
+				);
+			},
+		);
 		section(
 			"Mounted",
 			" (o2ctl mcp mount, not saved):",
@@ -772,12 +797,12 @@ export class MCPCommandController {
 		// Servers discovery left unconnected, with the way back
 		const replacedRows: string[] = [];
 		const platformRows: string[] = [];
-		for (const [name, drop] of builtinDrops ?? []) {
+		each(builtinDrops ?? [], ([name, drop]) => {
 			const detail = fg("dim", `${drop.reason} (${shortenPath(drop.source.path)})`);
 			if (drop.kind === "platform")
 				platformRows.push(`  ${fg("accent", name)}${fg("warning", " ◌ skipped:")} ${detail}`);
 			else replacedRows.push(`  ${fg("accent", name)}${fg("warning", " ◌ replaced:")} ${detail}`);
-		}
+		});
 		section("Replaced by built-ins", " (/mcp enable <name> connects one anyway):", replacedRows);
 		section("Other platforms", " (/mcp enable <name> connects one anyway):", platformRows);
 		this.#showReport("Configured MCP Servers", lines.join("\n"));
@@ -1148,12 +1173,12 @@ export class MCPCommandController {
 		render: (name: string) => string[] | undefined,
 	): void {
 		let hasAny = false;
-		for (const name of manager.getConnectedServers()) {
+		each(manager.getConnectedServers(), name => {
 			const rows = render(name);
-			if (!rows) continue;
+			if (!rows) return;
 			hasAny = true;
 			appendReportSection(lines, `${fg("accent", name)}:`, rows);
-		}
+		});
 		if (!hasAny) lines.push(fg("muted", empty));
 		this.#showReport(title, lines.join("\n"));
 	}
@@ -1169,7 +1194,9 @@ export class MCPCommandController {
 			);
 			if (data.templates.length > 0) {
 				rows.push(`  ${fg("muted", "Templates:")}`);
-				for (const t of data.templates) rows.push(`    ${fg("accent", t.uriTemplate)}${dimSuffix(t.description)}`);
+				each(data.templates, t => {
+					rows.push(`    ${fg("accent", t.uriTemplate)}${dimSuffix(t.description)}`);
+				});
 			}
 			return rows;
 		});
@@ -1219,7 +1246,10 @@ export class MCPCommandController {
 						? fg("success", `subscribed (${count} URI${count !== 1 ? "s" : ""})`)
 						: fg("muted", "no active subscriptions");
 				rows.push(`  ${check} resources/subscribe  ${subStatus}`);
-				if (enabled && uris) for (const uri of uris) rows.push(`    ${check} ${fg("dim", uri)}`);
+				if (enabled && uris)
+					each(uris, uri => {
+						rows.push(`    ${check} ${fg("dim", uri)}`);
+					});
 			} else if (caps.resources !== undefined) {
 				rows.push(`  ${fg("dim", "✗")} resources/subscribe  ${fg("dim", "not supported")}`);
 			}

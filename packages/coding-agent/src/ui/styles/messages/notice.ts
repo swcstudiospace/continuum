@@ -22,6 +22,7 @@ import { padTo, replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
 import { terminalPaddingX } from "../terminal-padding";
 import type { NoticeBox, StatusRow } from "../../transcript/messages/notices";
 import { fillRow, paddedText, propsOf, termOf } from "./fill";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface StatusTerm {
 	message: string;
@@ -113,7 +114,9 @@ export function noticeBoxRows(cx: PaintContext, term: Partial<BoxTerm>): string[
 	const lines = wrap(replaceTabs(glyph ? `${glyph} ${box.header}` : box.header), inner);
 	if (box.body && box.body.length > 0) {
 		lines.push("");
-		for (const text of box.body) lines.push(...wrap(replaceTabs(text), inner));
+		each(box.body, text => {
+			lines.push(...wrap(replaceTabs(text), inner));
+		});
 	}
 	// Each line closes its attributes and color before the fill runs on to the edge.
 	const content = ["", ...lines, ""].map(line => padTo(` ${line}${line ? CLOSE : ""}`, cx.width));

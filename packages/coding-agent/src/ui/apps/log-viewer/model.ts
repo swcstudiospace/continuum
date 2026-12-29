@@ -13,6 +13,7 @@ import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
 import { formatKeyHint, formatKeyHints } from "../../keys/hints";
 import { ViewerFrameModel } from "../viewer-frame";
 import { LOG_CHUNK, LogEntries, logCopyPayload } from "./entries";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The session boundary row. */
 export const SESSION_BOUNDARY_WARNING = "### WARNING - Logs above are older than current session!";
@@ -299,7 +300,14 @@ export class LogViewerModel {
 					lines.push(truncate(`${prefix}${bold(truncate(text, room))}`, width));
 				}
 			}
-			while (owners.length < lines.length) owners.push(rowIndex);
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!(owners.length < lines.length)) return BREAK;
+					owners.push(rowIndex);
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
+			}
 			if (rowIndex === cursorRow && row.kind !== "warning") {
 				anchor = {
 					id: row.kind === "log" ? `log:${row.logIndex}` : "load-older",

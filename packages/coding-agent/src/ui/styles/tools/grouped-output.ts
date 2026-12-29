@@ -20,6 +20,7 @@ import {
 import { fileLink, uriLink } from "./file-common";
 import { statusIcon } from "./frame";
 import { pathText } from "./search";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `… 3 more matches`. */
 export function moreText(count: number, noun: string): string {
@@ -44,25 +45,34 @@ export function fitGroupsToBudget(
 ): { shown: (readonly number[])[]; summary: string } {
 	const gap = options.gap ?? 0;
 	let totalRows = Math.max(groups.length - 1, 0) * gap;
-	for (const group of groups) totalRows += group.length;
+	each(groups, group => {
+		totalRows += group.length;
+	});
 	if (totalRows <= budget) return { shown: [...groups], summary: "" };
 	if (budget <= 0) return { shown: [], summary: "" };
 	const room = budget - 1;
 	const shown: (readonly number[])[] = [];
 	let used = 0;
 	let units = 0;
-	for (const group of groups) {
+	firstKernel(groups, group => {
 		const lead = shown.length > 0 ? gap : 0;
 		const take = Math.min(group.length, room - used - lead);
-		if (take <= 0 || (take < Math.min(group.length, 2) && shown.length > 0)) break;
+		if (take <= 0 || (take < Math.min(group.length, 2) && shown.length > 0)) return BREAK;
 		const part = take === group.length ? group : group.slice(0, take);
 		shown.push(part);
 		used += lead + take;
-		for (const index of part) if (options.isUnit(index)) units++;
-		if (part !== group) break;
-	}
+		each(part, index => {
+			if (options.isUnit(index)) units++;
+		});
+		if (part !== group) return BREAK;
+	});
 	let all = options.total ?? 0;
-	if (!all) for (const group of groups) for (const index of group) if (options.isUnit(index)) all++;
+	if (!all)
+		each(groups, group => {
+			each(group, index => {
+				if (options.isUnit(index)) all++;
+			});
+		});
 	if (all - units > 0) return { shown, summary: moreText(all - units, options.unit) };
 	const hidden = totalRows - used;
 	return { shown, summary: hidden > 0 ? moreText(hidden, "line") : "" };
@@ -115,42 +125,73 @@ export function codeFrameStyler(
 	const styled = new Map<number, string>();
 	let cursor = 0;
 	let headerLang: string | undefined;
-	for (const group of shown) {
-		for (let i = 0; i < group.length;) {
-			const first = group[i++]!;
-			const frame = NUMBERED_ROW.exec(lines[first]!);
-			if (!frame) continue;
-			// Directory headers can be absent from the fitted tree but still reset the language.
-			while (cursor < first) {
-				const row = rows[cursor++]!;
-				if (row.kind !== "content") headerLang = row.kind === "file" ? languageFromPath(row.path ?? "") : undefined;
-			}
-			const runLang = override ?? headerLang;
-			if (!runLang || !supportsLanguage(runLang)) {
-				styled.set(first, theme.fg(color, replaceTabs(lines[first]!)));
-				continue;
-			}
-			let source = frame[3]!;
-			const start = i - 1;
-			const gutters = [lines[first]!.slice(0, lines[first]!.length - source.length)];
-			let n = Number(frame[2]);
-			while (i < group.length && group[i] === group[i - 1]! + 1) {
-				const line = lines[group[i]!]!;
-				const next = NUMBERED_ROW.exec(line);
-				if (!next || Number(next[2]) !== n + 1) break;
-				source += `\n${next[3]}`;
-				gutters.push(line.slice(0, line.length - next[3]!.length));
-				n++;
-				i++;
-			}
-			cursor = group[i - 1]! + 1;
-			const code = highlightCode(replaceTabs(source), runLang, theme);
-			for (let j = start; j < i; j++) {
-				const offset = j - start;
-				styled.set(group[j]!, theme.fg(color, gutters[offset]!) + code[offset]!);
-			}
+	each(shown, group => {
+		{
+			let i = 0;
+			const spin4 = (budget2: number): Break | undefined => {
+				if (!(i < group.length)) return BREAK;
+				const first = group[i++]!;
+				const frame = NUMBERED_ROW.exec(lines[first]!);
+				if (!frame) return budget2 === 0 ? undefined : spin4(budget2 - 1);
+				// Directory headers can be absent from the fitted tree but still reset the language.
+				{
+					const spin = (budget3: number): Break | undefined => {
+						if (!(cursor < first)) return BREAK;
+						const row = rows[cursor++]!;
+						if (row.kind !== "content")
+							headerLang = row.kind === "file" ? languageFromPath(row.path ?? "") : undefined;
+
+						return budget3 === 0 ? undefined : spin(budget3 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				const runLang = override ?? headerLang;
+				if (!runLang || !supportsLanguage(runLang)) {
+					styled.set(first, theme.fg(color, replaceTabs(lines[first]!)));
+					return budget2 === 0 ? undefined : spin4(budget2 - 1);
+				}
+				let source = frame[3]!;
+				const start = i - 1;
+				const gutters = [lines[first]!.slice(0, lines[first]!.length - source.length)];
+				let n = Number(frame[2]);
+				{
+					const spin2 = (budget4: number): Break | undefined => {
+						if (!(i < group.length && group[i] === group[i - 1]! + 1)) return BREAK;
+						const line = lines[group[i]!]!;
+						const next = NUMBERED_ROW.exec(line);
+						if (!next || Number(next[2]) !== n + 1) return BREAK;
+						source += `\n${next[3]}`;
+						gutters.push(line.slice(0, line.length - next[3]!.length));
+						n++;
+						i++;
+
+						return budget4 === 0 ? undefined : spin2(budget4 - 1);
+					};
+					unfold(() => spin2(64));
+				}
+				cursor = group[i - 1]! + 1;
+				const code = highlightCode(replaceTabs(source), runLang, theme);
+				{
+					let cursor2 = start;
+					const spin3 = (j: number, budget5: number): Break | undefined => {
+						if (!(j < i)) return BREAK;
+						const offset = j - start;
+						styled.set(group[j]!, theme.fg(color, gutters[offset]!) + code[offset]!);
+
+						if (budget5 === 0) {
+							cursor2 = j + 1;
+							return;
+						}
+						return spin3(j + 1, budget5 - 1);
+					};
+					unfold(() => spin3(cursor2, 64));
+				}
+
+				return budget2 === 0 ? undefined : spin4(budget2 - 1);
+			};
+			unfold(() => spin4(64));
 		}
-	}
+	});
 	return index => styled.get(index);
 }
 

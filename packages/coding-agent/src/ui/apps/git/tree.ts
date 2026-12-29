@@ -3,6 +3,7 @@
  * whose single-child folder chains collapse into one row (`deep/nested/`).
  */
 import type { ChangedFile } from "../../../cli/git-tui/model/state";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A file list row: a folder (tree view) or a file. */
 export type FileEntry =
@@ -49,39 +50,58 @@ export function treeEntries(
 	collapsed: ReadonlySet<string>,
 ): FileEntry[] {
 	const root: Folder = { name: "", folders: new Map(), files: [] };
-	for (const file of files) {
+	each(files, file => {
 		const parts = file.path.split("/");
 		let folder = root;
-		for (let i = 0; i < parts.length - 1; i++) {
-			const part = parts[i]!;
-			let next = folder.folders.get(part);
-			if (!next) {
-				next = { name: part, folders: new Map(), files: [] };
-				folder.folders.set(part, next);
-			}
-			folder = next;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < parts.length - 1)) return BREAK;
+				const part = parts[i]!;
+				let next = folder.folders.get(part);
+				if (!next) {
+					next = { name: part, folders: new Map(), files: [] };
+					folder.folders.set(part, next);
+				}
+				folder = next;
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		folder.files.push(file);
-	}
+	});
 	const out: FileEntry[] = [];
 	const walk = (folder: Folder, prefix: string, depth: number): void => {
 		const children = [...folder.folders.values()].map(child => {
 			let merged = child;
-			while (merged.files.length === 0 && merged.folders.size === 1) {
-				const only = merged.folders.values().next().value!;
-				merged = { name: `${merged.name}/${only.name}`, folders: only.folders, files: only.files };
+			{
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!(merged.files.length === 0 && merged.folders.size === 1)) return BREAK;
+					const only = merged.folders.values().next().value!;
+					merged = { name: `${merged.name}/${only.name}`, folders: only.folders, files: only.files };
+
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
 			}
 			return merged;
 		});
 		children.sort((left, right) => left.name.localeCompare(right.name));
-		for (const child of children) {
+		each(children, child => {
 			const path = `${prefix}${child.name}`;
 			const key = `${section}:${path}`;
 			const isCollapsed = collapsed.has(key);
 			out.push({ kind: "dir", key, name: child.name, depth, collapsed: isCollapsed });
 			if (!isCollapsed) walk(child, `${path}/`, depth + 1);
-		}
-		for (const file of folder.files) out.push({ kind: "file", key: fileKey(file), file, depth });
+		});
+		each(folder.files, file => {
+			out.push({ kind: "file", key: fileKey(file), file, depth });
+		});
 	};
 	walk(root, "", 0);
 	return out;

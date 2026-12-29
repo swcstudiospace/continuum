@@ -32,6 +32,7 @@ import {
 } from "./extensions-data";
 import { appInterruptKeys, matchesAppInterrupt, selectKeyId } from "../../../config/keybindings/matchers";
 import { canonicalKeyId } from "../../../config/keybindings/key-id";
+import { BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { ExtensionDashboardRuntime };
 
@@ -138,7 +139,9 @@ export class ExtensionDashboardModel {
 	}
 
 	dispose(): void {
-		for (const unsubscribe of this.#unsubscribers) unsubscribe();
+		each(this.#unsubscribers, unsubscribe => {
+			unsubscribe();
+		});
 		this.#unsubscribers = [];
 	}
 
@@ -176,11 +179,20 @@ export class ExtensionDashboardModel {
 	#stepTab(delta: -1 | 1): void {
 		const views = this.tabViews();
 		const count = views.length;
-		for (let step = 1; step <= count; step++) {
-			const index = (((this.activeTab + delta * step) % count) + count) % count;
-			if (!views[index]?.muted) {
-				this.#setActiveTab(index);
-				return;
+		{
+			let step = 1;
+			{
+				const walked = unfold(() => {
+					if (!(step <= count)) return BREAK;
+					const index = (((this.activeTab + delta * step) % count) + count) % count;
+					if (!views[index]?.muted) {
+						this.#setActiveTab(index);
+						return returning(undefined);
+					}
+
+					step++;
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 	}
@@ -209,7 +221,7 @@ export class ExtensionDashboardModel {
 				.filter(ext => ext.kind === "mcp" && ext.source.provider === providerId && !isShadowedExtension(ext))
 				.map(ext => ext.name),
 		);
-		for (const name of names) {
+		await eachAsync(names, async name => {
 			try {
 				await this.runtime.applyMcpToggle(name, false);
 			} catch (error) {
@@ -219,7 +231,7 @@ export class ExtensionDashboardModel {
 					error: String(error),
 				});
 			}
-		}
+		});
 		await this.#reload();
 	}
 

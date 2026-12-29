@@ -13,6 +13,7 @@ import { canonicalKeyId } from "../../../config/keybindings/key-id";
 import { formatKeys, keyHintPlatform, keyStyleOf } from "@oh-my-pi/pi-tui/theme/keys";
 import { formatKeyHint, formatTooltipKey, keyLabel } from "../../keys/hints";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The terminal-only facts (`term` prop) of `node`. */
 export function termOf<T>(node: UiNode): Partial<T> {
@@ -35,7 +36,9 @@ export function plainText(text: TspText | undefined): string {
 	if (text === undefined) return "";
 	if (typeof text === "string") return text;
 	let out = "";
-	for (const span of text as readonly TspSpan[]) out += span.t;
+	each(text as readonly TspSpan[], span => {
+		out += span.t;
+	});
 	return out;
 }
 
@@ -95,16 +98,16 @@ export function roleOf(node: UiNode): string | undefined {
 /** The text of a key hint strip (`omp.overlay.hints`): `⎋ cancel  ⏎ submit`. */
 export function hintText(hints: UiNode, separator = "  "): string {
 	const parts: string[] = [];
-	for (const hint of hints.children()) {
+	each(hints.children(), hint => {
 		let keys = "";
 		let label = "";
-		for (const child of hint.children()) {
+		each(hint.children(), child => {
 			if (child.kind === "kbd") keys = kbdGlyph(propsOf<TspKbdProps>(child).keys ?? []);
 			else if (child.kind === "text")
 				label = plainText(propsOf<TspTextProps>(child).spans ?? propsOf<TspTextProps>(child).text);
-		}
+		});
 		parts.push(keys && label ? `${keys} ${label}` : keys || label);
-	}
+	});
 	return parts.join(separator);
 }
 
@@ -134,8 +137,9 @@ export function boxRows(
 	const rows = [
 		`${edge(`${box.topLeft}${box.horizontal}`)}${label && theme.style("strong", theme.fg("accent", label))}${edge(`${box.horizontal.repeat(fill)}${box.topRight}`)}`,
 	];
-	for (const row of content)
+	each(content, row => {
 		rows.push(`${edge(box.vertical)} ${padTo(truncate(row, inner, ""), inner)} ${edge(box.vertical)}`);
+	});
 	rows.push(edge(`${box.bottomLeft}${box.horizontal.repeat(Math.max(0, width - 2))}${box.bottomRight}`));
 	return rows;
 }

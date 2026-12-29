@@ -71,6 +71,7 @@ import type { FileChangeCall } from "../../session/transcript/file-change-calls"
 import type { ShellRanIn } from "../tools/bash";
 import type { WaitRun } from "../tools/wait";
 import { type FleetButton, FleetButtons } from "../fleet/thread";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A background job's card unfolded as its thread (`tray.thread`): its actions and reveal counter. */
 export interface ToolThread {
@@ -157,19 +158,21 @@ const MAX_TIMEOUT_SECONDS = 3600;
 /** A result's text output (text blocks, image placeholders) without trailing blank lines. */
 function resultOutput(result: ToolCallResult): string {
 	const parts: string[] = [];
-	for (const block of result.content) {
+	each(result.content, block => {
 		if (block.type === "text" && block.text !== undefined) parts.push(block.text);
-	}
-	for (const block of result.content) if (block.type === "image") parts.push(imagePlaceholder(block));
+	});
+	each(result.content, block => {
+		if (block.type === "image") parts.push(imagePlaceholder(block));
+	});
 	return parts.join("\n").trimEnd();
 }
 
 /** A result's text blocks only, verbatim (what a shell run printed, its closing newline included). */
 function resultTextOnly(result: ToolCallResult): string {
 	const parts: string[] = [];
-	for (const block of result.content) {
+	each(result.content, block => {
 		if (block.type === "text" && block.text !== undefined) parts.push(block.text);
-	}
+	});
 	return parts.join("\n");
 }
 
@@ -701,10 +704,13 @@ export class ToolCall {
 		}
 		if (summary) return summary.detail || !running ? summary : { ...summary, detail: "running" };
 		if (args !== null && typeof args === "object") {
-			for (const key of ["command", "path", "input"] as const) {
-				const value = (args as Record<string, unknown>)[key];
-				if (typeof value === "string" && value.length > 0)
-					return { label: this.label, detail: value.split("\n", 1)[0] };
+			{
+				const walked = first(["command", "path", "input"] as const, (key): Returned<ToolActivity> | undefined => {
+					const value = (args as Record<string, unknown>)[key];
+					if (typeof value === "string" && value.length > 0)
+						return returning({ label: this.label, detail: value.split("\n", 1)[0] });
+				});
+				if (walked) return walked.value;
 			}
 		}
 		return running ? { label: this.label, detail: "running" } : { label: this.label };
@@ -927,18 +933,18 @@ interface ResultImage {
 function resultImages(result: ToolCallResult | undefined): ResultImage[] {
 	if (!result) return [];
 	const images: ResultImage[] = [];
-	for (const block of result.content) {
+	each(result.content, block => {
 		if (block.type === "image" && block.data) images.push({ data: block.data, mimeType: block.mimeType });
-	}
+	});
 	const details = result.details;
 	if (typeof details !== "object" || details === null || !("images" in details) || !Array.isArray(details.images))
 		return images;
-	for (const image of details.images as unknown[]) {
-		if (typeof image !== "object" || image === null || !("data" in image)) continue;
-		if (typeof image.data !== "string" || !image.data) continue;
+	each(details.images as unknown[], image => {
+		if (typeof image !== "object" || image === null || !("data" in image)) return;
+		if (typeof image.data !== "string" || !image.data) return;
 		const mimeType = "mimeType" in image && typeof image.mimeType === "string" ? image.mimeType : undefined;
 		images.push({ data: image.data, mimeType });
-	}
+	});
 	return images;
 }
 

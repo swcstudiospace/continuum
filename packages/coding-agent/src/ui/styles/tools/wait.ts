@@ -41,6 +41,7 @@ import { styledModelBadge } from "./agent-common";
 import { spinnerGlyph, statusIcon, statusLine } from "./frame";
 import { jobTileRows } from "./jobs/widget";
 import { defineToolLook, toolProps } from "./look";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Items a collapsed list shows. */
 const COLLAPSED_ITEMS = 8;
@@ -193,8 +194,19 @@ function jobItem(paint: WaitPaint, job: JobSnapshot, term: WaitTermJobs, rowWidt
 		if (inline) row += ` ${theme.fg("toolOutput", shown[0] ?? "")}`;
 		row += durationText;
 		rows.push(truncate(row, rowWidth, ""));
-		for (let i = distinct && !inline ? 0 : 1; i < shown.length; i++)
-			rows.push(`  ${theme.fg("toolOutput", truncate(shown[i]!, continuation))}`);
+		{
+			let cursor = distinct && !inline ? 0 : 1;
+			const spin = (i: number, budget2: number): Break | undefined => {
+				if (!(i < shown.length)) return BREAK;
+				rows.push(`  ${theme.fg("toolOutput", truncate(shown[i]!, continuation))}`);
+				if (budget2 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget2 - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 	}
 	const artifactError = job.meta?.artifactError ?? job.artifactError;
 	if (artifactError) rows.push(theme.fg("warning", truncate(formatArtifactErrorNotice(artifactError), rowWidth)));
@@ -247,7 +259,7 @@ function compactRows(paint: WaitPaint, sorted: readonly JobSnapshot[]): string[]
 	const widgetJobs = sorted.filter(job => job.status === "running" && job.widget?.state === "live");
 	const running = sorted.length - settled.length;
 	const live = running > 0 && paint.live;
-	for (const job of settled.slice(0, COLLAPSED_ITEMS)) {
+	each(settled.slice(0, COLLAPSED_ITEMS), job => {
 		const icon = jobIcon(paint, job.status, false);
 		const word = job.status === "completed" ? "done" : job.status;
 		const exit =
@@ -273,11 +285,11 @@ function compactRows(paint: WaitPaint, sorted: readonly JobSnapshot[]): string[]
 			rows.push(`${indent}${theme.fg("error", truncate(replaceTabs(reason), Math.max(1, width - indent.length)))}`);
 		const artifactError = job.meta?.artifactError ?? job.artifactError;
 		if (artifactError) rows.push(theme.fg("warning", truncate(formatArtifactErrorNotice(artifactError), width)));
-	}
+	});
 	const hiddenSettled = settled.length - COLLAPSED_ITEMS;
 	if (hiddenSettled > 0) rows.push(`${indent}${theme.fg("dim", `… ${hiddenSettled} more settled`)}`);
 	const shownWidgets = widgetJobs.slice(0, COLLAPSED_ITEMS);
-	for (const job of shownWidgets) {
+	each(shownWidgets, job => {
 		const meta = [
 			job.completionPercent !== undefined ? theme.fg("accent", `${job.completionPercent}%`) : undefined,
 			theme.fg("dim", duration(paint, job)),
@@ -286,7 +298,7 @@ function compactRows(paint: WaitPaint, sorted: readonly JobSnapshot[]): string[]
 			.join(" ");
 		const lead = `${jobIcon(paint, "running", live)} ${badge(theme, job.type, STATUS_COLOR[job.status])} `;
 		rows.push(...jobTileRows(theme, jobTile(job, live), width, { lead, meta, full: false }));
-	}
+	});
 	const quiet = running - shownWidgets.length;
 	if (quiet > 0 && (settled.length > 0 || shownWidgets.length < widgetJobs.length))
 		rows.push(`${indent}${theme.fg("dim", `${quiet} still running`)}`);
@@ -297,7 +309,7 @@ function compactRows(paint: WaitPaint, sorted: readonly JobSnapshot[]): string[]
 function runRows(cx: PaintContext, run: WaitRun, expanded: boolean): string[] {
 	const { theme, width } = cx;
 	const rows: string[] = [];
-	for (const report of run.reports) {
+	each(run.reports, report => {
 		const total = report.lines.length + report.omitted;
 		rows.push(
 			`${statusIcon(cx, "info")} ${theme.fg("accent", `${notifySourceLabel(report)} ${report.id}`)} ${theme.fg("dim", `(${formatCount("line", total)})`)}`,
@@ -305,9 +317,11 @@ function runRows(cx: PaintContext, run: WaitRun, expanded: boolean): string[] {
 		const shown = expanded ? report.lines : report.lines.slice(-PREVIEW_LIMITS.OUTPUT_EXPANDED);
 		if (total > shown.length)
 			rows.push(`   ${theme.fg("dim", `… ${formatCount("more line", total - shown.length)}`)}`);
-		for (const line of shown) rows.push(`   ${theme.fg("dim", replaceTabs(line))}`);
+		each(shown, line => {
+			rows.push(`   ${theme.fg("dim", replaceTabs(line))}`);
+		});
 		if (report.stopped) rows.push(`   ${theme.fg("warning", "Matched too often: notify is off for it")}`);
-	}
+	});
 	return rows.map(row => truncate(row, width));
 }
 
@@ -315,7 +329,9 @@ function jobsRows(paint: WaitPaint, term: WaitTermJobs, runMeta: readonly string
 	const { theme, cx } = paint;
 	const { jobs, agents } = term;
 	const counts = { completed: 0, failed: 0, cancelled: 0, running: 0 };
-	for (const job of jobs) counts[job.status]++;
+	each(jobs, job => {
+		counts[job.status]++;
+	});
 	const meta: string[] = [];
 	if (counts.completed > 0) meta.push(theme.fg("success", `${counts.completed} done`));
 	if (counts.failed > 0) meta.push(theme.fg("error", `${counts.failed} failed`));

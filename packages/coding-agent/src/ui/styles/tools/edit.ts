@@ -24,6 +24,7 @@ import { shortenEmbeddedPaths } from "../../../utils/render-utils";
 import { diagnosticsRows, fileLink } from "./file-common";
 import { edgeRow, expandHint, PREVIEW_WINDOW_ROWS, spinnerGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Changed hunks a collapsed diff keeps. */
 const COLLAPSED_HUNKS = 8;
@@ -47,7 +48,7 @@ interface Segment {
 function segments(lines: readonly string[]): Segment[] {
 	const out: Segment[] = [];
 	let current: Segment | undefined;
-	for (const line of lines) {
+	each(lines, line => {
 		const change = line.startsWith("+") || line.startsWith("-");
 		if (line.trimStart().startsWith("...") || line.trim().length === 0) {
 			if (current) out.push(current);
@@ -57,7 +58,7 @@ function segments(lines: readonly string[]): Segment[] {
 			if (current) out.push(current);
 			current = { lines: [line], change, gap: false };
 		} else current.lines.push(line);
-	}
+	});
 	if (current) out.push(current);
 	return out;
 }
@@ -66,11 +67,11 @@ function segments(lines: readonly string[]): Segment[] {
 function changeRuns(lines: readonly string[]): number {
 	let runs = 0;
 	let inRun = false;
-	for (const line of lines) {
+	each(lines, line => {
 		const change = line.startsWith("+") || line.startsWith("-");
 		if (change && !inRun) runs++;
 		inRun = change;
-	}
+	});
 	return runs;
 }
 
@@ -93,14 +94,14 @@ function trimDiff(
 	const kept: string[] = [];
 	let keptHunks = 0;
 	if (changed > maxLines) {
-		for (const seg of segs) {
-			if (kept.length >= maxLines) break;
+		first(segs, seg => {
+			if (kept.length >= maxLines) return BREAK;
 			if (seg.change) {
-				if (keptHunks >= maxHunks) break;
+				if (keptHunks >= maxHunks) return BREAK;
 				keptHunks++;
 			}
 			kept.push(...seg.lines.slice(0, maxLines - kept.length));
-		}
+		});
 		return {
 			text: kept.join("\n"),
 			hiddenHunks: Math.max(0, hunks - keptHunks),
@@ -111,62 +112,97 @@ function trimDiff(
 	const context = segs.filter(seg => !seg.change).reduce((sum, seg) => sum + seg.lines.length, 0);
 	let source = 0;
 	if (context <= budget) {
-		for (const seg of segs) {
+		first(segs, seg => {
 			if (seg.change) {
-				if (keptHunks >= maxHunks) break;
+				if (keptHunks >= maxHunks) return BREAK;
 				keptHunks++;
 			}
 			kept.push(...seg.lines);
 			source += seg.lines.length;
-		}
+		});
 	} else {
 		const ratio = context > 0 ? budget / context : 0;
 		let remaining = budget;
-		for (let i = 0; i < segs.length; i++) {
-			const seg = segs[i]!;
-			if (seg.change) {
-				if (keptHunks >= maxHunks) break;
-				keptHunks++;
-				kept.push(...seg.lines);
-				source += seg.lines.length;
-				continue;
-			}
-			if (remaining <= 0) continue;
-			const allowed = Math.min(remaining, Math.max(1, Math.floor(seg.lines.length * ratio)));
-			const start = kept.length;
-			let added: number;
-			if (seg.gap || seg.lines.length <= allowed) {
-				for (let j = 0; j < allowed; j++) kept.push(seg.lines[j]!);
-				added = allowed;
-			} else {
-				const before = segs[i + 1]?.change;
-				const after = segs[i - 1]?.change;
-				if (before && after) {
-					if (allowed >= 3) {
-						const shown = allowed - 1;
-						const head = Math.ceil(shown / 2);
-						kept.push(...seg.lines.slice(0, head), "");
-						if (shown - head > 0) kept.push(...seg.lines.slice(-(shown - head)));
-						added = shown;
-					} else {
-						const head = Math.ceil(allowed / 2);
-						kept.push(...seg.lines.slice(0, head));
-						if (allowed - head > 0) kept.push(...seg.lines.slice(-(allowed - head)));
-						added = allowed;
+		{
+			let cursor = 0;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < segs.length)) return BREAK;
+				const seg = segs[i]!;
+				if (seg.change) {
+					if (keptHunks >= maxHunks) return BREAK;
+					keptHunks++;
+					kept.push(...seg.lines);
+					source += seg.lines.length;
+					{
+						if (budget2 === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin2(i + 1, budget2 - 1);
 					}
-				} else if (before) {
-					kept.push(...seg.lines.slice(-allowed));
-					added = allowed;
-				} else if (after) {
-					kept.push(...seg.lines.slice(0, allowed));
+				}
+				if (remaining <= 0) {
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
+				const allowed = Math.min(remaining, Math.max(1, Math.floor(seg.lines.length * ratio)));
+				const start = kept.length;
+				let added: number;
+				if (seg.gap || seg.lines.length <= allowed) {
+					{
+						let cursor2 = 0;
+						const spin = (j: number, budget3: number): Break | undefined => {
+							if (!(j < allowed)) return BREAK;
+							kept.push(seg.lines[j]!);
+							if (budget3 === 0) {
+								cursor2 = j + 1;
+								return;
+							}
+							return spin(j + 1, budget3 - 1);
+						};
+						unfold(() => spin(cursor2, 64));
+					}
 					added = allowed;
 				} else {
-					added = Math.min(allowed, 2);
-					kept.push(...seg.lines.slice(0, added));
+					const before = segs[i + 1]?.change;
+					const after = segs[i - 1]?.change;
+					if (before && after) {
+						if (allowed >= 3) {
+							const shown = allowed - 1;
+							const head = Math.ceil(shown / 2);
+							kept.push(...seg.lines.slice(0, head), "");
+							if (shown - head > 0) kept.push(...seg.lines.slice(-(shown - head)));
+							added = shown;
+						} else {
+							const head = Math.ceil(allowed / 2);
+							kept.push(...seg.lines.slice(0, head));
+							if (allowed - head > 0) kept.push(...seg.lines.slice(-(allowed - head)));
+							added = allowed;
+						}
+					} else if (before) {
+						kept.push(...seg.lines.slice(-allowed));
+						added = allowed;
+					} else if (after) {
+						kept.push(...seg.lines.slice(0, allowed));
+						added = allowed;
+					} else {
+						added = Math.min(allowed, 2);
+						kept.push(...seg.lines.slice(0, added));
+					}
 				}
-			}
-			source += added;
-			remaining -= kept.length - start;
+				source += added;
+				remaining -= kept.length - start;
+
+				if (budget2 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 	}
 	return {
@@ -183,17 +219,17 @@ function diffRows(theme: Theme, diff: string, path: string, expanded: boolean, i
 	const rendered = renderDiff(trimmed.text, { theme, path });
 	const rows: string[] = [];
 	let complete = 0;
-	for (const line of rendered) {
+	first(rendered, line => {
 		const wrapped = wrapDiffRow(line, inner);
 		const room = COLLAPSED_LINES - rows.length;
 		if (wrapped.length <= room) {
 			rows.push(...wrapped);
 			complete++;
-			continue;
+			return;
 		}
 		if (room > 0) rows.push(...wrapped.slice(0, room));
-		break;
-	}
+		return BREAK;
+	});
 	const hiddenLines = trimmed.hiddenLines + rendered.length - complete;
 	if (trimmed.hiddenHunks > 0 || hiddenLines > 0) {
 		const remainder = [
@@ -225,11 +261,17 @@ function streamTail(diff: string, inner: number, budget: number): { text: string
 	if (lines.length === 1 && lines[0] === "") return { text: "", hidden: false };
 	let start = lines.length;
 	let rows = 0;
-	while (start > 0) {
-		const needed = streamLineRows(lines[start - 1]!, inner);
-		if (rows > 0 && rows + needed > Math.max(1, budget)) break;
-		rows += needed;
-		start--;
+	{
+		const spin3 = (budget4: number): Break | undefined => {
+			if (!(start > 0)) return BREAK;
+			const needed = streamLineRows(lines[start - 1]!, inner);
+			if (rows > 0 && rows + needed > Math.max(1, budget)) return BREAK;
+			rows += needed;
+			start--;
+
+			return budget4 === 0 ? undefined : spin3(budget4 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return { text: lines.slice(start).join("\n"), hidden: start > 0 };
 }
@@ -248,10 +290,18 @@ function streamRows(theme: Theme, diff: string, path: string, expanded: boolean,
 function textRows(theme: Theme, text: string): string[] {
 	const lines = sanitizeText(text).split("\n");
 	const rows = ["", ""];
-	for (const line of lines.slice(0, TEXT_LINES))
+	each(lines.slice(0, TEXT_LINES), line => {
 		rows.push(theme.fg("toolOutput", truncate(replaceTabs(line), TEXT_WIDTH)));
+	});
 	if (lines.length > TEXT_LINES) rows.push(theme.fg("dim", `… ${lines.length - TEXT_LINES} more lines`));
-	while (rows.length > 0 && visibleWidth(rows[rows.length - 1]!) === 0) rows.pop();
+	{
+		const spin4 = (budget5: number): Break | undefined => {
+			if (!(rows.length > 0 && visibleWidth(rows[rows.length - 1]!) === 0)) return BREAK;
+			rows.pop();
+			return budget5 === 0 ? undefined : spin4(budget5 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	return rows;
 }
 
@@ -333,14 +383,14 @@ function partRows(state: PaintState, part: EditBodyPart, inner: number, width: n
 			return streamRows(theme, part.diff, part.path, state.expanded, inner);
 		case "files": {
 			const rows: string[] = [];
-			for (const file of part.files) {
-				if (!file.diff && !file.error && !file.notice) continue;
+			each(part.files, file => {
+				if (!file.diff && !file.error && !file.notice) return;
 				// The rule's dim color opened on the blank rows before it: the rule itself reads plain.
 				rows.push(...(rows.length === 0 ? ["", ""] : [""]), `── ${headPath(file.path)} ──`);
 				if (file.error) rows.push(theme.fg("error", shortenEmbeddedPaths(replaceTabs(file.error))));
 				else if (file.notice) rows.push(theme.fg("dim", replaceTabs(file.notice)));
 				else rows.push(...streamRows(theme, file.diff!, file.path, state.expanded, inner).slice(1));
-			}
+			});
 			return rows;
 		}
 		case "text":
@@ -387,9 +437,18 @@ function cardRows(state: PaintState, card: EditCard, width: number): string[] {
 	if (card.kind === "inline") return [truncate(head, width)];
 	const inner = Math.max(1, width - 2);
 	const lines: string[] = [];
-	for (const part of card.body) lines.push(...partRows(state, part, inner, width));
+	each(card.body, part => {
+		lines.push(...partRows(state, part, inner, width));
+	});
 	// A streamed preview's leading blank rows go; a per-file preview keeps its rule's.
-	if (card.body[0]?.k !== "files") while (lines.length > 0 && lines[0]!.trim() === "") lines.shift();
+	if (card.body[0]?.k !== "files") {
+		const spin5 = (budget6: number): Break | undefined => {
+			if (!(lines.length > 0 && lines[0]!.trim() === "")) return BREAK;
+			lines.shift();
+			return budget6 === 0 ? undefined : spin5(budget6 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	const border = card.phase === "error" ? "error" : "borderMuted";
 	const box = theme.symbols.box;
 	const v = theme.fg(border, box.vertical);
@@ -398,12 +457,12 @@ function cardRows(state: PaintState, card: EditCard, width: number): string[] {
 	const bodyExact = width >= 3 && visibleWidth(box.vertical) === 1;
 	const edge = (row: string): string => fillRow(theme, bg, padTo(truncate(row, width, ""), width));
 	const rows = [edge(edgeRow(theme, width, box.topLeft, box.topRight, head, border))];
-	for (const line of lines) {
-		for (const row of line === "" ? [""] : wrapDiffRow(line, inner)) {
+	each(lines, line => {
+		each(line === "" ? [""] : wrapDiffRow(line, inner), row => {
 			const body = `${v}${padTo(truncate(row, inner), inner)}${v}`;
 			rows.push(bodyExact ? fillRow(theme, bg, body) : edge(body));
-		}
-	}
+		});
+	});
 	rows.push(
 		edge(
 			edgeRow(

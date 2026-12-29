@@ -40,6 +40,7 @@ import { type SideFigureOptions, SideFigures } from "../overlays/panels/btw-figu
 import { BtwImages, btwQuestionText } from "../overlays/panels/btw-question";
 import { providerDisplayText } from "./provider-text";
 import css from "./btw-aside.css" with { type: "text" };
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 installNativeStylesheet("omp-btw-aside", css);
 
@@ -491,9 +492,23 @@ export function BtwCard(props: BtwCardProps): JSXNode {
 	): string | undefined => {
 		const turns = getBtwTurns(record);
 		const first = props.firstTurn?.() ?? 0;
-		for (let i = turns.length - 1; i >= first; i--) {
-			const sent = turnSteeredMain(record, turns[i]!, i, metaMap?.get(i), props.host);
-			if (sent !== undefined) return sent;
+		{
+			let cursor = turns.length - 1;
+			const spin = (i: number, budget: number): Returned<string | undefined> | Break | undefined => {
+				if (!(i >= first)) return BREAK;
+				const sent = turnSteeredMain(record, turns[i]!, i, metaMap?.get(i), props.host);
+				if (sent !== undefined) return returning(sent);
+
+				if (budget === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin(i - 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return undefined;
 	};

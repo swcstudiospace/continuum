@@ -77,6 +77,7 @@ import {
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { bindingGlyph, keyTitle, selectNavGlyphs } from "../../styles/panels/common";
 import { ActionButton } from "../panels/common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface AdvisorConfigOverlayProps {
 	readonly deps: AdvisorConfigDeps;
@@ -383,9 +384,9 @@ export function AdvisorConfigOverlay(props: AdvisorConfigOverlayProps): JSXNode 
 	/** Resolve aliases and effort suffixes the same way the runtime does. */
 	const configuredModels = computed(() => {
 		const choices = new Map<string, { selected?: string; warning?: string }>();
-		for (const advisor of advisors()) {
+		each(advisors(), advisor => {
 			const selector = advisor.model?.trim();
-			if (!selector || choices.has(selector)) continue;
+			if (!selector || choices.has(selector)) return;
 			const model = deps.resolveModel(selector);
 			const canonical = model && `${model.provider}/${model.id}`;
 			const selected = canonical && models().find(entry => entry.selector === canonical)?.selector;
@@ -393,7 +394,7 @@ export function AdvisorConfigOverlay(props: AdvisorConfigOverlayProps): JSXNode 
 				? undefined
 				: `${model ? "Model not in this picker" : "Unavailable model"}: ${sanitizeDisplayWarning(selector)}`;
 			choices.set(selector, { selected, warning });
-		}
+		});
 		return choices;
 	});
 	const modelChoice = (advisor: AdvisorConfig | undefined) => configuredModels().get(advisor?.model?.trim() ?? "");
@@ -1176,8 +1177,9 @@ export function AdvisorConfigOverlay(props: AdvisorConfigOverlayProps): JSXNode 
 				text: `${currentTheme().symbols.symbol("status.warning")} Config problems — dropped while loading:`,
 				style: "warning",
 			});
-			for (const warning of sanitizeDisplayWarnings(current.warnings))
+			each(sanitizeDisplayWarnings(current.warnings), warning => {
 				lines.push({ text: warning, style: "warning", wrap: true });
+			});
 			lines.push({ text: "" });
 		}
 		const value = rosterItems()[cursor]?.value ?? "";
@@ -1263,7 +1265,7 @@ export function AdvisorConfigOverlay(props: AdvisorConfigOverlayProps): JSXNode 
 		const visible = visibleModels(current.query.text);
 		const rows: AdvisorModelRow[] = [];
 		let recent = false;
-		for (const entry of visible) {
+		each(visible, entry => {
 			if (!entry.recent && recent) rows.push({ sep: true });
 			recent = entry.recent;
 			rows.push({
@@ -1273,7 +1275,7 @@ export function AdvisorConfigOverlay(props: AdvisorConfigOverlayProps): JSXNode 
 				ctx: formatCompactCount(entry.model.contextWindow ?? 0),
 				price: modelPrice(entry.model, "/"),
 			});
-		}
+		});
 		const selected = visible.find(entry => entry.selector === current.selected);
 		return {
 			k: "models",

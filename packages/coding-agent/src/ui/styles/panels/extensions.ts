@@ -54,6 +54,7 @@ import {
 } from "../../overlays/panels/extensions-data";
 import { shortenPath } from "../../../utils/render-utils";
 import { keyGlyph, termOf } from "./common";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // ─── Shared ─────────────────────────────────────────────────────────────────
 
@@ -191,11 +192,22 @@ export function listRows(
 	const rowWidth = Math.max(0, width - (rows.length > maxVisible ? 1 : 0));
 	const tools = snapshotTools(model.toolSource);
 	const shown: string[] = [];
-	for (let i = start; i < end; i++) {
-		const selected = model.focused && i === model.selected;
-		let line = listRow(model, rows[i]!, selected, rowWidth, theme, masterOff, tools);
-		if (model.focused && i === model.hovered && !selected) line = theme.bg("selectedBg", line);
-		shown.push(line);
+	{
+		let cursor2 = start;
+		const spin = (i: number, budget2: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const selected = model.focused && i === model.selected;
+			let line = listRow(model, rows[i]!, selected, rowWidth, theme, masterOff, tools);
+			if (model.focused && i === model.hovered && !selected) line = theme.bg("selectedBg", line);
+			shown.push(line);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	lines.push(...scrolled(theme, shown, width, rows.length, start));
 	return lines;
@@ -217,7 +229,9 @@ interface KindRows {
 
 function wrapped(lines: string[], text: string, width: number, indent = ""): void {
 	const rows = wrap(replaceTabs(text), Math.max(1, width - indent.length));
-	for (const line of rows.length > 0 ? rows : [""]) lines.push(`${indent}${line}`);
+	each(rows.length > 0 ? rows : [""], line => {
+		lines.push(`${indent}${line}`);
+	});
 }
 
 function labeled(lines: string[], theme: Theme, label: string, value: string, width: number, color = "accent"): void {
@@ -257,12 +271,12 @@ function params(lines: string[], theme: Theme, list: ToolParam[], width: number,
 		lines.push(`${indent}${theme.fg("dim", "(no arguments)")}`);
 		return;
 	}
-	for (const param of list) {
+	each(list, param => {
 		lines.push(
 			`${indent}${theme.fg("accent", padTo(param.name, 12))} ${theme.fg("muted", padTo(param.type, 10))} ${theme.fg(param.required ? "warning" : "dim", param.flag)}`,
 		);
 		if (param.description) wrapped(lines, param.description, width, `${indent}  `);
-	}
+	});
 }
 
 function markdownLine(theme: Theme, line: string): string {
@@ -331,23 +345,30 @@ function kindRows(
 				const body: string[] = [];
 				const { shown, hidden } = catalogWindow(snap.tools, inspector.expanded ? snap.tools.length : CATALOG_ITEMS);
 				let collapsed = false;
-				for (const tool of shown) collapsed = catalogEntry(body, theme, inspector, tool, width) || collapsed;
+				each(shown, tool => {
+					collapsed = catalogEntry(body, theme, inspector, tool, width) || collapsed;
+				});
 				if (hidden > 0) body.push(more(hidden), "");
 				else if (collapsed) body.push(theme.fg("dim", `  … args (${expandKey} to expand)`), "");
 				contents.push(...section(theme, "Tools", body, width));
 			}
-			for (const [head, entries] of [
-				["Resources", snap?.resources ?? []],
-				["Prompts", snap?.prompts ?? []],
-			] as const) {
-				if (entries.length === 0) continue;
-				const body: string[] = [];
-				const { shown, hidden } = catalogWindow(entries, inspector.expanded ? entries.length : CATALOG_ITEMS);
-				for (const entry of shown) body.push(`  ${theme.fg("accent", entry.name)}`);
-				if (hidden > 0) body.push(more(hidden));
-				body.push("");
-				contents.push(...section(theme, head, body, width));
-			}
+			each(
+				[
+					["Resources", snap?.resources ?? []],
+					["Prompts", snap?.prompts ?? []],
+				] as const,
+				([head, entries]) => {
+					if (entries.length === 0) return;
+					const body: string[] = [];
+					const { shown, hidden } = catalogWindow(entries, inspector.expanded ? entries.length : CATALOG_ITEMS);
+					each(shown, entry => {
+						body.push(`  ${theme.fg("accent", entry.name)}`);
+					});
+					if (hidden > 0) body.push(more(hidden));
+					body.push("");
+					contents.push(...section(theme, head, body, width));
+				},
+			);
 			const config: string[] = [];
 			if (snap?.command) labeled(config, theme, "Command", shortenPath(snap.command, home), width, "success");
 			if (snap?.url) labeled(config, theme, "URL", snap.url, width, "success");
@@ -371,7 +392,7 @@ function kindRows(
 			if (data.factory.length > 1) {
 				const body: string[] = [];
 				let collapsed = false;
-				for (const tool of data.factory)
+				each(data.factory, tool => {
 					collapsed =
 						catalogEntry(
 							body,
@@ -380,6 +401,7 @@ function kindRows(
 							{ name: tool.name, title: tool.label, description: tool.description, parameters: tool.parameters },
 							width,
 						) || collapsed;
+				});
 				if (collapsed) body.push(theme.fg("dim", `  … args (${expandKey} to expand)`), "");
 				return {
 					description: data.description,
@@ -410,12 +432,16 @@ function kindRows(
 				const indent = " ".repeat(13);
 				if (hidden > 0) {
 					labeled(body, theme, label, `${items.length} patterns`, width, "dim");
-					for (const item of shown) wrapped(body, item, width, indent);
+					each(shown, item => {
+						wrapped(body, item, width, indent);
+					});
 					body.push(theme.fg("dim", `${indent}… ${hidden} more (${expandKey} to expand)`));
 					return;
 				}
 				labeled(body, theme, label, shown[0] ?? "", width);
-				for (const item of shown.slice(1)) wrapped(body, item, width, indent);
+				each(shown.slice(1), item => {
+					wrapped(body, item, width, indent);
+				});
 			};
 			if (data.alwaysApply) body.push(`  ${theme.fg("accent", "always")}`);
 			if (data.globs) labeled(body, theme, "globs", data.globs.join(", "), width);
@@ -548,14 +574,14 @@ export function inspectorRows(
 		if (ext.state !== "active") lines.push(`  ${statusBadge(theme, ext.state, ext.disabledReason, ext.shadowedBy)}`);
 	} else lines.push(statusBadge(theme, ext.state, ext.disabledReason, ext.shadowedBy), ...(kind.runtimeExtra ?? []));
 	lines.push("");
-	for (const value of [kind.description, kind.guidance]) {
+	each([kind.description, kind.guidance], value => {
 		const text = sanitizeDisplayField(value);
-		if (!text) continue;
+		if (!text) return;
 		const rows: string[] = [];
-		for (const raw of sanitizeDisplayText(text).split("\n")) {
+		each(sanitizeDisplayText(text).split("\n"), raw => {
 			const folded = wrap(replaceTabs(raw), Math.max(8, width));
 			rows.push(...(folded.length > 0 ? folded : [""]));
-		}
+		});
 		if (inspector.expanded || rows.length <= DESCRIPTION_LINES) lines.push(...rows);
 		else
 			lines.push(
@@ -563,7 +589,7 @@ export function inspectorRows(
 				theme.fg("dim", `  … ${rows.length - DESCRIPTION_LINES} more (${expandKey} to expand)`),
 			);
 		lines.push("");
-	}
+	});
 	lines.push(theme.fg("muted", "Origin:"));
 	const level = ext.source.level === "user" ? "User" : ext.source.level === "project" ? "Project" : "Native";
 	wrapped(lines, theme.style("em", `via ${sanitizeDisplayText(ext.source.providerName)} (${level})`), width, "  ");
@@ -575,10 +601,10 @@ export function inspectorRows(
 		if (!kind.preview.text) body.push(theme.fg("dim", "  (empty)"));
 		else {
 			const rows: string[] = [];
-			for (const raw of sanitizeDisplayText(kind.preview.text).split("\n")) {
+			each(sanitizeDisplayText(kind.preview.text).split("\n"), raw => {
 				const folded = wrap(markdownLine(theme, raw), Math.max(8, width - 1));
 				rows.push(...(folded.length > 0 ? folded : [""]));
-			}
+			});
 			if (inspector.expanded || rows.length <= budget) body.push(...rows);
 			else {
 				const shown = Math.max(1, budget - 1);
@@ -637,14 +663,27 @@ export function dashboardLayout(
 	rows.push(
 		`${edge(`${box.topLeft}${box.horizontal}`)}${theme.style("strong", theme.fg("accent", shown))}${edge(`${box.horizontal.repeat(Math.max(0, width - 3 - visibleWidth(shown)))}${box.topRight}`)}`,
 	);
-	for (const line of tabs.rows) rows.push(row(line));
+	each(tabs.rows, line => {
+		rows.push(row(line));
+	});
 	rows.push(divider);
-	for (let i = 0; i < contentRows; i++)
-		rows.push(
-			row(
-				`${padTo(truncate(list[i] ?? "", left, "…"), left)}${theme.fg("dim", ` ${box.vertical} `)}${shownDetail[i] ?? ""}`,
-			),
-		);
+	{
+		let cursor3 = 0;
+		const spin2 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < contentRows)) return BREAK;
+			rows.push(
+				row(
+					`${padTo(truncate(list[i] ?? "", left, "…"), left)}${theme.fg("dim", ` ${box.vertical} `)}${shownDetail[i] ?? ""}`,
+				),
+			);
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget3 - 1);
+		};
+		unfold(() => spin2(cursor3, 64));
+	}
 	rows.push(divider);
 	rows.push(row(theme.fg("dim", model.footerText())));
 	rows.push(edge(`${box.bottomLeft}${box.horizontal.repeat(Math.max(0, width - 2))}${box.bottomRight}`));

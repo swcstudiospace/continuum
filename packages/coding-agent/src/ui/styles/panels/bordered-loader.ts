@@ -5,6 +5,7 @@ import type { TspTextProps } from "@oh-my-pi/pi-wire";
 import { terminalPaddingX } from "../terminal-padding";
 import { activityFrame, hintText, plainText, propsOf, roleOf, rule } from "./common";
 import { findNode } from "../../node-tree";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 defineRolePainter("card", "omp.hook.loader", (node, cx): Block => {
 	const theme = cx.theme;
@@ -16,10 +17,14 @@ defineRolePainter("card", "omp.hook.loader", (node, cx): Block => {
 	const inner = Math.max(1, cx.width - 2 * paddingX);
 	const head = `${theme.fg("accent", activityFrame(cx))} ${theme.fg("muted", text)}`;
 	const rows = [rule(theme, "border", cx.width), ""];
-	for (const row of wrap(head, inner)) rows.push(pad + row);
+	each(wrap(head, inner), row => {
+		rows.push(pad + row);
+	});
 	if (hints) {
 		rows.push("");
-		for (const row of wrap(theme.fg("muted", hintText(hints)), inner)) rows.push(pad + row);
+		each(wrap(theme.fg("muted", hintText(hints)), inner), row => {
+			rows.push(pad + row);
+		});
 	}
 	rows.push("", rule(theme, "border", cx.width));
 	return { rows };

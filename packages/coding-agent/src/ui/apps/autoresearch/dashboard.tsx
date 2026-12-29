@@ -38,6 +38,7 @@ import {
 	segmentSummary,
 	statusCounts,
 } from "./model";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const WIDGET_ROLE = "omp.widget.autoresearch";
 
@@ -607,9 +608,9 @@ function sheetStats(runtime: AutoresearchDashboardRuntime, current: readonly Exp
 	const secondary: TspSpan[] = [];
 	if (best) {
 		const baselineSecondary = findBaselineSecondary(state.results, state.currentSegment, state.secondaryMetrics);
-		for (const metric of state.secondaryMetrics) {
+		each(state.secondaryMetrics, metric => {
 			const value = best.result.metrics[metric.name];
-			if (value === undefined) continue;
+			if (value === undefined) return;
 			secondary.push(span(secondary.length === 0 ? "At best  " : "   ·   "));
 			secondary.push(
 				span(`${metric.name} `, "mono muted"),
@@ -617,7 +618,7 @@ function sheetStats(runtime: AutoresearchDashboardRuntime, current: readonly Exp
 			);
 			const change = percentChange(value, baselineSecondary[metric.name]);
 			if (change) secondary.push(span(` ${change}`, "mono"));
-		}
+		});
 	}
 
 	return (

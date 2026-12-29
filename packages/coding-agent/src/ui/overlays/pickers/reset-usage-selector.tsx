@@ -19,6 +19,7 @@ import { closeAction, PICKER_KEY, pickerAction } from "./select-sheet";
 import { confirmKbd } from "../../keys/hints";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { bindingGlyph, selectNavGlyphs } from "../../styles/panels/common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ResetUsageSelectorProps {
 	readonly accounts: readonly ResetUsageAccount[];
@@ -137,7 +138,9 @@ export function ResetUsageSelector(props: ResetUsageSelectorProps): JSXNode {
 	const status = signal<string | null>(null);
 	const items = accounts.map(account => pickerItem(account, now));
 	const rows: Record<string, TspSpan[]> = {};
-	for (const account of accounts) rows[resetAccountKey(account)] = terminalRow(account, now);
+	each(accounts, account => {
+		rows[resetAccountKey(account)] = terminalRow(account, now);
+	});
 
 	const moveTo = (key: string): void =>
 		batch(() => {

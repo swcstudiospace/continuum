@@ -22,6 +22,7 @@ import { type ImageHeaderDimensions, readImageHeaderDimensions } from "../../../
 import { shortenPath } from "../../../utils/render-utils";
 import type { ToolResultMedia } from "./assistant-message";
 import { imageBlob, InlineMedia, openableImage } from "./image";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** An image a read returned, keyed in the turn; `path` is the file read, if one stands behind it. */
 interface Picture {
@@ -49,23 +50,23 @@ export function ReadGallery(props: {
 				const files: { key: string; path: string }[] = [];
 				const seen = new Set<string>();
 				const showsFiles = nativeSupports("attachment") || nativeSupports("media");
-				for (const [id, { images, mediaPath }] of props.media()) {
+				each(props.media(), ([id, { images, mediaPath }]) => {
 					if (mediaPath) {
-						if (seen.has(mediaPath)) continue;
+						if (seen.has(mediaPath)) return;
 						seen.add(mediaPath);
 					}
 					const look = mediaPath ? fromFile(id, mediaPath) : undefined;
 					if (look) {
 						pictures.push({ key: `${id}:0`, path: mediaPath, look });
-						continue;
+						return;
 					}
 					let n = 0;
-					for (const image of images) {
-						if (!image.data || !image.mimeType) continue;
+					each(images, image => {
+						if (!image.data || !image.mimeType) return;
 						pictures.push({ key: `${id}:${n++}`, path: mediaPath, look: lookOf(image, mediaPath) });
-					}
+					});
 					if (n === 0 && mediaPath && showsFiles) files.push({ key: id, path: mediaPath });
-				}
+				});
 				return untrack(() => [
 					pictures.length > 0 ? (
 						<row key="images" role="omp.reads.images" wrap>

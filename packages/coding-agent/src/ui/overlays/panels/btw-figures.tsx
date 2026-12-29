@@ -19,6 +19,7 @@ import { figureSegments, holdPartialEmbed, mightHaveFigures, SvgFence } from "..
 import type { FigureCell } from "../../transcript/figures/svg";
 import "../../styles/figures/figure";
 import "../../styles/panels/btw-pictures";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The view's settings for figures in answers. */
 export interface FigureDisplay {
@@ -57,7 +58,11 @@ export class SideFigures {
 	constructor(options: SideFigureOptions) {
 		this.#options = options;
 		onCleanup(() => {
-			for (const nodes of this.#scopes.values()) for (const { dispose } of nodes.values()) dispose();
+			each(this.#scopes.values(), nodes => {
+				each(nodes.values(), ({ dispose }) => {
+					dispose();
+				});
+			});
 			this.#scopes.clear();
 		});
 	}
@@ -97,16 +102,23 @@ export class SideFigures {
 			if (pictures.length > 0) runs.push({ figure: <col role="omp.embeds">{pictures}</col> });
 			pictures = [];
 		};
-		for (const segment of segments) {
+		each(segments, segment => {
 			if (segment.kind === "md") {
 				flushPictures();
 				runs.push({ text: segment.text });
-				continue;
+				return;
 			}
 			const source = segment.kind === "svg" ? segment.source : segment.kind === "embed" ? segment.html : undefined;
-			if (source === undefined) continue;
+			if (source === undefined) return;
 			let occurrence = 0;
-			while (shown.has(`${occurrence}\0${source}`)) occurrence++;
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!shown.has(`${occurrence}\0${source}`)) return BREAK;
+					occurrence++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
+			}
 			const key = `${occurrence}\0${source}`;
 			const figure =
 				known?.get(key) ??
@@ -125,9 +137,11 @@ export class SideFigures {
 				flushPictures();
 				runs.push({ figure: figure.node });
 			}
-		}
+		});
 		flushPictures();
-		for (const [key, figure] of known ?? []) if (!shown.has(key)) figure.dispose();
+		each(known ?? [], ([key, figure]) => {
+			if (!shown.has(key)) figure.dispose();
+		});
 		this.#scopes.set(scope, shown);
 		return runs;
 	}

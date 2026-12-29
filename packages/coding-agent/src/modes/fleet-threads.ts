@@ -50,6 +50,8 @@ import type { ToolCall } from "../ui/transcript/tool-block";
 import { plainLine, reportLine } from "../utils/render-utils";
 import { trayAgentDetail } from "./tray";
 import { splitNonProse } from "./view-model/prompt/markdown-prose";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Output lines an unfolded agent shows. */
 const THREAD_OUT_LINES = 4;
@@ -106,9 +108,12 @@ export interface FleetThreadsHost<Block> {
 
 function sameKnown(a: ReadonlyMap<string, Known>, b: ReadonlyMap<string, Known>): boolean {
 	if (a.size !== b.size) return false;
-	for (const [ref, known] of a) {
-		const other = b.get(ref);
-		if (other?.kind !== known.kind || other.status !== known.status) return false;
+	{
+		const walked = first(a, ([ref, known]): Returned<boolean> | undefined => {
+			const other = b.get(ref);
+			if (other?.kind !== known.kind || other.status !== known.status) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -124,9 +129,12 @@ function settledStatus(job: AsyncJob): Receipt["status"] {
  * `text` is no envelope.
  */
 function envelope(text: string, tags: readonly string[]): string[] {
-	for (const tag of tags) {
-		const body = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`).exec(text)?.[1];
-		if (body?.trim()) return body.split("\n");
+	{
+		const walked1 = first(tags, (tag): Returned<string[]> | undefined => {
+			const body = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`).exec(text)?.[1];
+			if (body?.trim()) return returning(body.split("\n"));
+		});
+		if (walked1) return walked1.value;
 	}
 	return [];
 }
@@ -160,12 +168,12 @@ class CardListings {
 		if (!cards) return undefined;
 		let best = order === "first" ? Infinity : -Infinity;
 		let match: ToolCall | undefined;
-		for (const [index, call] of cards) {
+		each(cards, ([index, call]) => {
 			if (order === "first" ? index < best : index > best) {
 				best = index;
 				match = call;
 			}
-		}
+		});
 		return match;
 	}
 
@@ -210,43 +218,46 @@ export function fleetMentions(
 	const cuts: { readonly end: number; readonly cut: number }[] = [];
 	const { prose, codeSpans } = splitNonProse(text);
 	const refs: { readonly from: number; readonly to: number; readonly id: string }[] = [];
-	for (const match of prose.matchAll(PROSE_REFERENCE)) {
+	each(prose.matchAll(PROSE_REFERENCE), match => {
 		refs.push({ from: match.index, to: match.index + match[0].length, id: match[1]! });
-	}
-	for (const { from, to } of codeSpans) {
+	});
+	each(codeSpans, ({ from, to }) => {
 		const id = CODE_REFERENCE.exec(text.slice(from, to))?.[1];
 		if (id) refs.push({ from, to, id });
-	}
+	});
 	let out = "";
 	let at = 0;
-	for (const { from, to, id } of refs.sort((a, b) => a.from - b.from)) {
-		const item = known.get(id);
-		if (!item || links.some(link => from < link.index + link[0].length && to > link.index)) continue;
-		if (taken.some(mark => mark.from !== undefined && mark.to !== undefined && from < mark.to && to > mark.from))
-			continue;
-		out += text.slice(at, from);
-		marks.push({
-			t: id,
-			from: out.length,
-			to: out.length + id.length,
-			href: `${item.kind}://${id}`,
-			status: item.status,
-		});
-		out += id;
-		at = to;
-		cuts.push({ end: to, cut: to - out.length });
-	}
+	each(
+		refs.sort((a, b) => a.from - b.from),
+		({ from, to, id }) => {
+			const item = known.get(id);
+			if (!item || links.some(link => from < link.index + link[0].length && to > link.index)) return;
+			if (taken.some(mark => mark.from !== undefined && mark.to !== undefined && from < mark.to && to > mark.from))
+				return;
+			out += text.slice(at, from);
+			marks.push({
+				t: id,
+				from: out.length,
+				to: out.length + id.length,
+				href: `${item.kind}://${id}`,
+				status: item.status,
+			});
+			out += id;
+			at = to;
+			cuts.push({ end: to, cut: to - out.length });
+		},
+	);
 	if (cuts.length === 0) return undefined;
 	out += text.slice(at);
-	for (const mark of taken) {
+	each(taken, mark => {
 		const { from, to } = mark;
 		if (from === undefined || to === undefined) {
 			marks.push(mark);
-			continue;
+			return;
 		}
 		const cut = cuts.findLast(item => item.end <= from)?.cut ?? 0;
 		marks.push({ ...mark, from: from - cut, to: to - cut });
-	}
+	});
 	return { text: out, marks: marks.sort((a, b) => (a.from ?? 0) - (b.from ?? 0)) };
 }
 
@@ -344,7 +355,9 @@ export class FleetThreads<Block> implements FleetView {
 	dispose(): void {
 		clearInterval(this.#streamsPoll);
 		this.#streamsPoll = undefined;
-		for (const dispose of this.#disposers.splice(0)) dispose();
+		each(this.#disposers.splice(0), dispose => {
+			dispose();
+		});
 		this.#cardScope.dispose();
 	}
 
@@ -499,17 +512,21 @@ export class FleetThreads<Block> implements FleetView {
 	/** Fold the tray's cards and the jobs its feed follows into what is known: one that goes keeps its last state. */
 	#remember(items: readonly TrayItem[], jobs: readonly TrayJob[]): void {
 		const next = new Map<string, Known>();
-		for (const item of items) {
+		each(items, item => {
 			if (item.item === "done") {
-				for (const entry of item.entries) next.set(entry.id, { kind: "agent", status: entry.status });
+				each(item.entries, entry => {
+					next.set(entry.id, { kind: "agent", status: entry.status });
+				});
 			} else next.set(item.ref, { kind: "agent", status: item.status });
-		}
-		for (const job of jobs) next.set(job.ref, { kind: "job", status: job.status });
+		});
+		each(jobs, job => {
+			next.set(job.ref, { kind: "job", status: job.status });
+		});
 		// One that went while under way (its result reached the parent) ended as its run says.
-		for (const [ref, known] of this.#known.peek()) {
-			if (next.has(ref)) continue;
+		each(this.#known.peek(), ([ref, known]) => {
+			if (next.has(ref)) return;
 			next.set(ref, isActive(known.status) ? { kind: known.kind, status: this.#ended(ref, known) } : known);
-		}
+		});
 		this.#known.set(next);
 	}
 
@@ -518,7 +535,9 @@ export class FleetThreads<Block> implements FleetView {
 		if (!known.size) return;
 		const openable = this.#host.openableMentions(known.keys(), ref => this.canOpen(ref));
 		const next = new Map<string, Known>();
-		for (const [ref, item] of known) if (openable.has(ref)) next.set(ref, item);
+		each(known, ([ref, item]) => {
+			if (openable.has(ref)) next.set(ref, item);
+		});
 		this.#reachable.set(next);
 	}
 
@@ -541,7 +560,12 @@ export class FleetThreads<Block> implements FleetView {
 	}
 
 	#agentItem(id: string): TrayAgentItem | undefined {
-		for (const item of this.#items()) if (item.item === "agent" && item.ref === id) return item;
+		{
+			const walked2 = first(this.#items(), (item): Returned<TrayAgentItem | undefined> | undefined => {
+				if (item.item === "agent" && item.ref === id) return returning(item);
+			});
+			if (walked2) return walked2.value;
+		}
 		return undefined;
 	}
 
@@ -560,9 +584,20 @@ export class FleetThreads<Block> implements FleetView {
 			start = 0;
 		}
 		runWithOwner(this.#cardScope, () => {
-			for (let i = start; i < blocks.length; i++) {
-				const call = this.#host.toolCall(blocks[i]!);
-				if (call) this.#indexCard(call, i);
+			{
+				let cursor = start;
+				const spin = (i: number, budget: number): Break | undefined => {
+					if (!(i < blocks.length)) return BREAK;
+					const call = this.#host.toolCall(blocks[i]!);
+					if (call) this.#indexCard(call, i);
+
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 		});
 	}
@@ -590,22 +625,27 @@ export class FleetThreads<Block> implements FleetView {
 			let agents: Set<string> | undefined;
 			if (task && isTaskToolDetails(details)) {
 				agents = new Set();
-				for (const agent of details.results) agents.add(agent.id);
-				if (details.progress) for (const agent of details.progress) agents.add(agent.id);
+				each(details.results, agent => {
+					agents!.add(agent.id);
+				});
+				if (details.progress)
+					each(details.progress, agent => {
+						agents!.add(agent.id);
+					});
 			}
 			if (previousAgents) {
-				for (const id of previousAgents) {
-					if (agents?.has(id)) continue;
+				each(previousAgents, id => {
+					if (agents?.has(id)) return;
 					this.#agentCards.remove(id, index);
 					changed = true;
-				}
+				});
 			}
 			if (agents) {
-				for (const id of agents) {
-					if (previousAgents?.has(id)) continue;
+				each(agents, id => {
+					if (previousAgents?.has(id)) return;
 					this.#agentCards.add(id, index, call);
 					changed = true;
-				}
+				});
 			}
 			previousAgents = agents;
 			if (changed) this.#cardRoutes.update(n => n + 1);
@@ -620,20 +660,22 @@ export class FleetThreads<Block> implements FleetView {
 	}
 
 	#onObservers(): void {
-		for (const [id, previous] of this.#observedParents) {
+		each(this.#observedParents, ([id, previous]) => {
 			const parent = this.#host.observers.getSession(id)?.parentToolCallId;
 			if (parent !== previous) {
 				this.#observedParents.set(id, parent);
 				this.#cardRoutes.update(n => n + 1);
 			}
-		}
+		});
 		// Tally edits on every change: a receipt counts the agent's whole run.
-		for (const id of this.#knownAgents()) this.#tallyEdits(id);
+		each(this.#knownAgents(), id => {
+			this.#tallyEdits(id);
+		});
 		if (this.#open.peek().size > 0) this.#tick.update(n => n + 1);
 	}
 
-	*#knownAgents(): Iterable<string> {
-		for (const [ref, known] of this.#known.peek()) if (known.kind === "agent") yield ref;
+	#knownAgents(): Iterable<string> {
+		return flatMapLazy(this.#known.peek(), ([ref, known]) => (known.kind === "agent" ? [ref] : []));
 	}
 
 	#tallyEdits(id: string): EditTally | undefined {
@@ -643,18 +685,18 @@ export class FleetThreads<Block> implements FleetView {
 		const recent = progress.recentTools;
 		if (this.#tallied.has(recent)) return tally;
 		this.#tallied.add(recent);
-		for (const call of recent) {
-			if (!call.added && !call.removed) continue;
+		each(recent, call => {
+			if (!call.added && !call.removed) return;
 			// Snapshots copy the window but share its calls; a cloned call still dedupes by key.
-			if (this.#tallied.has(call)) continue;
+			if (this.#tallied.has(call)) return;
 			this.#tallied.add(call);
 			const key = `${call.endMs}\u0000${call.tool}\u0000${call.argsKey ?? call.args}`;
 			tally ??= { seen: new Set(), added: 0, removed: 0 };
-			if (tally.seen.has(key)) continue;
+			if (tally.seen.has(key)) return;
 			tally.seen.add(key);
 			tally.added += call.added ?? 0;
 			tally.removed += call.removed ?? 0;
-		}
+		});
 		if (tally) this.#edits.set(id, tally);
 		return tally;
 	}
@@ -663,24 +705,25 @@ export class FleetThreads<Block> implements FleetView {
 	#syncJobs(jobs: AsyncJobManagerApi): void {
 		const settled: [AsyncJob, string][] = [];
 		let ids = "";
-		for (const job of jobs.getAllJobs()) {
+		each(jobs.getAllJobs(), job => {
 			const agent = job.agentId;
 			ids += `${job.id} ${agent ?? ""} ${job.status}\n`;
-			if (job.foreground || job.request !== undefined || agent === undefined || this.#host.isTangent(agent))
-				continue;
-			if (job.ownerId !== undefined && job.ownerId !== MAIN_AGENT_ID) continue;
+			if (job.foreground || job.request !== undefined || agent === undefined || this.#host.isTangent(agent)) return;
+			if (job.ownerId !== undefined && job.ownerId !== MAIN_AGENT_ID) return;
 			if (job.status === "running") this.#running.add(job.id);
 			else if (this.#running.delete(job.id)) settled.push([job, agent]);
-		}
+		});
 		this.#jobIds.set(ids);
 		batch(() => {
-			for (const [id, thread] of this.#jobThreads) {
+			each(this.#jobThreads, ([id, thread]) => {
 				const live = jobs.getJob(id)?.status === "running";
 				thread.call.setThread({ reveal: thread.reveal, buttons: jobThreadButtons(id, live) });
-			}
+			});
 		});
 		if (settled.length === 0 || !this.#host.receipts()) return;
-		for (const [job, agent] of settled) this.#receipt(job, agent);
+		each(settled, ([job, agent]) => {
+			this.#receipt(job, agent);
+		});
 	}
 
 	#receipt(job: AsyncJob, agent: string): void {

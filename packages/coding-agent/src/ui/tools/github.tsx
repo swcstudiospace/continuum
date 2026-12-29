@@ -14,6 +14,7 @@ import { sanitizeDisplayWarning } from "../../utils/render-utils";
 import type { ToolPresenter, ToolView, ToolViewState } from "./contract";
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** GitHub args. */
 export interface GithubArgs {
@@ -209,15 +210,31 @@ function callSubject(args: GithubArgs | undefined): string[] {
 
 export function label(title: string, subject: readonly string[] = []): TspSpan[] {
 	const spans: TspSpan[] = [{ s: "toolTitle strong", t: title }];
-	for (const part of subject) spans.push({ t: " " }, { s: "muted", t: part });
+	each(subject, part => {
+		spans.push({ t: " " }, { s: "muted", t: part });
+	});
 	return spans;
 }
 
 /** Output lines without leading and trailing blank ones. */
 export function outputLines(text: string): string[] {
 	const lines = text.split("\n");
-	while (lines.length > 0 && lines[0]!.trim() === "") lines.shift();
-	while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop();
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(lines.length > 0 && lines[0]!.trim() === "")) return BREAK;
+			lines.shift();
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(lines.length > 0 && lines[lines.length - 1]!.trim() === "")) return BREAK;
+			lines.pop();
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return lines;
 }
 

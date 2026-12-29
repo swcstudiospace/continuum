@@ -32,6 +32,7 @@ import type { StatusContext } from "../../status/facts";
 import { compactionMark } from "../../status/format";
 import type { StatusTopLook } from "../../status/status-line";
 import { plainSeparator } from "./status-line";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const RESET = "\x1b[0m";
 const BG_DEFAULT = "\x1b[49m";
@@ -141,18 +142,35 @@ function gauge(look: StatusTopLook, width: number, embedded: boolean, cx: PaintC
 		const preferred = Math.min(last, Math.max(1, used));
 		const marks = [speculationAt, thresholdAt, shrinkAt];
 		const hitsMark = (start: number) => marks.some(mark => mark >= start && mark < start + percentLabel.length);
-		for (let distance = 0; distance <= last; distance++) {
-			const before = preferred - distance;
-			if (before >= 1 && !hitsMark(before)) {
-				percentStart = before;
-				break;
-			}
-			if (distance === 0) continue;
-			const after = preferred + distance;
-			if (after <= last && !hitsMark(after)) {
-				percentStart = after;
-				break;
-			}
+		{
+			let cursor = 0;
+			const spin = (distance: number, budget: number): Break | undefined => {
+				if (!(distance <= last)) return BREAK;
+				const before = preferred - distance;
+				if (before >= 1 && !hitsMark(before)) {
+					percentStart = before;
+					return BREAK;
+				}
+				if (distance === 0) {
+					if (budget === 0) {
+						cursor = distance + 1;
+						return;
+					}
+					return spin(distance + 1, budget - 1);
+				}
+				const after = preferred + distance;
+				if (after <= last && !hitsMark(after)) {
+					percentStart = after;
+					return BREAK;
+				}
+
+				if (budget === 0) {
+					cursor = distance + 1;
+					return;
+				}
+				return spin(distance + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 
@@ -164,47 +182,53 @@ function gauge(look: StatusTopLook, width: number, embedded: boolean, cx: PaintC
 	let out = BG_DEFAULT;
 	let active = "";
 	let i = 0;
-	while (i < width) {
-		let color: string;
-		let text: string;
-		if (i >= percentStart && i < percentEnd) {
-			const end = Math.min(percentEnd, width);
-			color = overflow ? theme.fgSgr("error") : lit;
-			text = percentLabel.slice(i - percentStart, end - percentStart);
-			i = end;
-		} else if (i === shrinkAt) {
-			color = theme.fgSgr("accent");
-			text = theme.symbols.symbol("context.shrink");
-			i++;
-		} else if (i === thresholdAt) {
-			color = dimmed;
-			text = theme.symbols.symbol("context.compaction");
-			i++;
-		} else if (i === speculationAt) {
-			color = theme.fgSgr("muted");
-			text = theme.symbols.symbol("context.speculation");
-			i++;
-		} else {
-			const inWindow = i >= windowStart && i < windowEnd;
-			let end = Math.min(inWindow ? windowEnd : i < used ? used : width, width);
-			for (const mark of [percentStart, thresholdAt, speculationAt, shrinkAt, inWindow ? -1 : windowStart]) {
-				if (mark > i && mark < end) end = mark;
-			}
-			if (inWindow) {
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < width)) return BREAK;
+			let color: string;
+			let text: string;
+			if (i >= percentStart && i < percentEnd) {
+				const end = Math.min(percentEnd, width);
+				color = overflow ? theme.fgSgr("error") : lit;
+				text = percentLabel.slice(i - percentStart, end - percentStart);
+				i = end;
+			} else if (i === shrinkAt) {
+				color = theme.fgSgr("accent");
+				text = theme.symbols.symbol("context.shrink");
+				i++;
+			} else if (i === thresholdAt) {
 				color = dimmed;
-				text = windowLabel.slice(i - windowStart, end - windowStart);
+				text = theme.symbols.symbol("context.compaction");
+				i++;
+			} else if (i === speculationAt) {
+				color = theme.fgSgr("muted");
+				text = theme.symbols.symbol("context.speculation");
+				i++;
 			} else {
-				color = i < used ? lit : unused;
-				// Past the queued compaction's mark, the used share it cuts is dotted.
-				text = (i < used && shrinkAt >= 0 && i > shrinkAt ? dotted : rule).repeat(end - i);
+				const inWindow = i >= windowStart && i < windowEnd;
+				let end = Math.min(inWindow ? windowEnd : i < used ? used : width, width);
+				each([percentStart, thresholdAt, speculationAt, shrinkAt, inWindow ? -1 : windowStart], mark => {
+					if (mark > i && mark < end) end = mark;
+				});
+				if (inWindow) {
+					color = dimmed;
+					text = windowLabel.slice(i - windowStart, end - windowStart);
+				} else {
+					color = i < used ? lit : unused;
+					// Past the queued compaction's mark, the used share it cuts is dotted.
+					text = (i < used && shrinkAt >= 0 && i > shrinkAt ? dotted : rule).repeat(end - i);
+				}
+				i = end;
 			}
-			i = end;
-		}
-		if (color !== active) {
-			out += color;
-			active = color;
-		}
-		out += text;
+			if (color !== active) {
+				out += color;
+				active = color;
+			}
+			out += text;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return `${out}\x1b[39m`;
 }

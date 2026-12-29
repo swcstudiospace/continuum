@@ -7,6 +7,7 @@ import { keyLabel } from "../../keys/hints";
 import { QUEUE_LABEL, type QueuedMessageGroup } from "../../dock/queue";
 import { chipInk, termOf } from "../messages/fill";
 import { uriLink } from "../tools/file-common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function paintQueue(node: UiNode, cx: PaintContext): Block {
 	const { groups, key } = termOf<{
@@ -19,18 +20,18 @@ function paintQueue(node: UiNode, cx: PaintContext): Block {
 	const line = (color: string, text: string): string => ` ${truncate(theme.fg(color, text), room)}`;
 	const rows = [""];
 	const displayOptions = { singleLine: true, symbols: (key: string) => theme.symbols.symbol(key) };
-	for (const group of groups) {
+	each(groups, group => {
 		rows.push(line("muted", `${QUEUE_LABEL[group.kind]}${theme.symbols.symbol("sep.dot")}${group.messages.length}`));
 		group.messages.forEach((message, index) => {
 			let text = theme.fg("dim", `  ${index + 1}. `);
-			for (const span of richTextToSpans(message, displayOptions)) {
+			each(richTextToSpans(message, displayOptions), span => {
 				const color = span.fg ?? span.s;
 				const styled = color ? chipInk(theme, span.t, color, !span.fg) : theme.fg("dim", span.t);
 				text += uriLink(cx, styled, span.href);
-			}
+			});
 			rows.push(` ${truncate(text, room)}`);
 		});
-	}
+	});
 	rows.push(line("dim", `  ${theme.symbols.symbol("tree.hook")} ${keyLabel(theme, key ?? "alt+up")} to edit`));
 	return { rows };
 }

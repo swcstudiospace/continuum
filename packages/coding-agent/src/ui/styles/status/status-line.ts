@@ -23,10 +23,10 @@ import { FG_DEFAULT, fgSgr } from "@oh-my-pi/pi-tui/theme/color";
 function blendHex(from: string, to: string, t: number): string {
 	const channel = (hex: string, at: number) => Number.parseInt(hex.replace("#", "").slice(at, at + 2), 16);
 	let out = "";
-	for (const at of [0, 2, 4]) {
+	each([0, 2, 4], at => {
 		const value = Math.round(channel(from, at) + (channel(to, at) - channel(from, at)) * t);
 		out += value.toString(16).padStart(2, "0");
-	}
+	});
 	return out;
 }
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
@@ -36,6 +36,15 @@ import { BRAND_FADE_MS } from "../../status/facts";
 import type { IconPiece, LookPiece, SegLook } from "../../status/look";
 import type { StatusLineSeparatorStyle } from "../../../config/status-line-schema";
 import type { StatusBarLook, StatusHookLook, StatusPanelLook } from "../../status/status-line";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Paints look pieces under one theme and session accent. */
 class LookPainter {
@@ -94,9 +103,12 @@ class LookPainter {
 
 	glyph(piece: IconPiece): string {
 		const names = typeof piece.icon === "string" ? [piece.icon] : piece.icon;
-		for (const name of names) {
-			const glyph = this.#theme.symbols.icon(name);
-			if (glyph) return piece.lead ? glyph.split(" ")[0]! : glyph;
+		{
+			const walked = firstKernel(names, (name): Returned<string> | undefined => {
+				const glyph = this.#theme.symbols.icon(name);
+				if (glyph) return returning(piece.lead ? glyph.split(" ")[0]! : glyph);
+			});
+			if (walked) return walked.value;
 		}
 		return "";
 	}
@@ -128,10 +140,10 @@ class LookPainter {
 		const fg = this.colorSgr(tokens);
 		const separator = `${this.colorSgr("dim")}${this.#theme.symbols.symbol("sep.dot")}${fg}`;
 		let out = "";
-		for (const status of statuses) {
+		each(statuses, status => {
 			const text = sanitizeInlineStatusText(status, { fg });
 			if (text) out += out ? `${separator}${text}` : text;
-		}
+		});
 		return out ? `${fg}${out}${FG_DEFAULT}` : "";
 	}
 
@@ -163,7 +175,14 @@ class LookPainter {
 		if (look.truncate !== "start") return truncate(full, width, ellipsis);
 		// Start-cut: the leading icons stay, the text keeps its tail (in its own style).
 		let lead = 0;
-		while (lead < look.pieces.length && "icon" in look.pieces[lead]!) lead++;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(lead < look.pieces.length && "icon" in look.pieces[lead]!)) return BREAK;
+				lead++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		const prefix = look.pieces
 			.slice(0, lead)
 			.map(piece => this.piece(piece))
@@ -228,15 +247,15 @@ function paintPanel(node: UiNode, cx: PaintContext): Block {
 	const props = node.props() as { term?: StatusPanelLook };
 	const placement = props.term?.placement;
 	const blocks: Block[] = [];
-	for (const child of node.children()) {
+	each(node.children(), child => {
 		if (child.kind === "status") {
-			if (!placement || placement.bar === "none" || placement.autocomplete) continue;
+			if (!placement || placement.bar === "none" || placement.autocomplete) return;
 			const bar = cx.paint(child, cx.width);
-			if (bar.rows.length === 0) continue;
+			if (bar.rows.length === 0) return;
 			if (placement.gap) blocks.push({ rows: [""] });
 			blocks.push(bar);
 		} else blocks.push(cx.paint(child, cx.width));
-	}
+	});
 	return stack(blocks, 0);
 }
 

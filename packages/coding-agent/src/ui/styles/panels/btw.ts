@@ -7,6 +7,7 @@ import { wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { TspTextProps } from "@oh-my-pi/pi-wire";
 import { appendPictures } from "./btw-pictures";
 import { boxRows, hintText, plainText, propsOf, roleOf, termOf } from "./common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 defineRolePainter("col", "omp.btw.inject", (node, cx): Block => {
 	const theme = cx.theme;
@@ -24,7 +25,9 @@ defineRolePainter("col", "omp.btw.inject", (node, cx): Block => {
 		}
 		const lines = wrap(props.text ?? "", width);
 		if (lines.length === 0) rows.push("");
-		for (const line of lines) rows.push(line);
+		each(lines, line => {
+			rows.push(line);
+		});
 	});
 	rows.push(rule);
 	return { rows };
@@ -56,11 +59,11 @@ export function paintSheet(node: UiNode, cx: PaintContext): Block {
 	const content: string[] = [""];
 	const children = node.children();
 	const strip = children[1] && roleOf(children[1]) === "omp.user.images" ? children[1] : undefined;
-	for (const [index, child] of children.slice(strip ? 2 : 1, -1).entries()) {
+	each(children.slice(strip ? 2 : 1, -1).entries(), ([index, child]) => {
 		const rows = cx.paint(child, inner).rows;
 		if (index > 0) content.push("");
 		content.push(...(rows.length === 0 && child.kind === "text" ? [""] : rows));
-	}
+	});
 	const footer = children.at(-1);
 	if (footer && children.length > 1) {
 		if (content.length > 1) content.push("");

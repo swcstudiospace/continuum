@@ -13,6 +13,7 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { expandKeyLabel } from "../../keys/hints";
 import { type ToolProps, toolProps } from "./look";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The run of rule glyphs before a head, a section label or a footer. */
 const LEAD = 3;
@@ -101,7 +102,9 @@ export function frameRows(theme: Theme, width: number, spec: FrameSpec, rowTags?
 	};
 	const content = (line: string): void => {
 		const wrapped = wrap(line.trimEnd(), Math.max(1, inner));
-		for (const part of wrapped.length > 0 ? wrapped : [""]) push(frameRow(theme, width, part, border), contentExact);
+		each(wrapped.length > 0 ? wrapped : [""], part => {
+			push(frameRow(theme, width, part, border), contentExact);
+		});
 	};
 	spec.sections.forEach((section, index) => {
 		tag = undefined;
@@ -110,7 +113,9 @@ export function frameRows(theme: Theme, width: number, spec: FrameSpec, rowTags?
 			push(edgeRow(theme, width, box.teeRight, box.teeLeft, undefined, border));
 		section.lines.forEach((line, at) => {
 			tag = section.tags?.[at];
-			for (const part of line.split("\n")) content(part);
+			each(line.split("\n"), part => {
+				content(part);
+			});
 		});
 		tag = undefined;
 	});
@@ -119,7 +124,9 @@ export function frameRows(theme: Theme, width: number, spec: FrameSpec, rowTags?
 		foot === undefined ||
 		visibleWidth(` ${foot} `) <= width - visibleWidth(`${box.bottomLeft}${box.horizontal.repeat(LEAD)}`) - 1;
 	if (foot !== undefined && !footFits)
-		for (const wrapped of wrap(foot, Math.max(1, inner))) push(frameRow(theme, width, wrapped, border), contentExact);
+		each(wrap(foot, Math.max(1, inner)), wrapped => {
+			push(frameRow(theme, width, wrapped, border), contentExact);
+		});
 	push(edgeRow(theme, width, box.bottomLeft, box.bottomRight, footFits ? foot : undefined, border));
 	if (rowTags) rowTags.push(...tags);
 	return rows.map((row, index) => {
@@ -272,18 +279,47 @@ export function tailRows(theme: Theme, lines: readonly string[], limit: number, 
 	const columns = Math.max(1, width);
 	const shown: string[] = [];
 	let hidden = 0;
-	for (let i = lines.length - 1; i >= 0; i--) {
-		const line = lines[i]!;
-		const remaining = limit - shown.length;
-		if (!remaining && visibleWidth(line) <= columns) {
-			hidden++;
-			continue;
-		}
+	{
+		let cursor = lines.length - 1;
+		const spin2 = (i: number, budget: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const line = lines[i]!;
+			const remaining = limit - shown.length;
+			if (!remaining && visibleWidth(line) <= columns) {
+				hidden++;
+				{
+					if (budget === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin2(i - 1, budget - 1);
+				}
+			}
 
-		const wrapped = wrap(line, columns);
-		const first = Math.max(0, wrapped.length - remaining);
-		hidden += first;
-		for (let j = wrapped.length - 1; j >= first; j--) shown.push(wrapped[j]!);
+			const wrapped = wrap(line, columns);
+			const first = Math.max(0, wrapped.length - remaining);
+			hidden += first;
+			{
+				let cursor2 = wrapped.length - 1;
+				const spin = (j: number, budget2: number): Break | undefined => {
+					if (!(j >= first)) return BREAK;
+					shown.push(wrapped[j]!);
+					if (budget2 === 0) {
+						cursor2 = j - 1;
+						return;
+					}
+					return spin(j - 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
+			}
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin2(i - 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	if (hidden) {
 		const marker = theme.fg(

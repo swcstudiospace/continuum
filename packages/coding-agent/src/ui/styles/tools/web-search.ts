@@ -17,6 +17,7 @@ import type { WebSearchTerm, WebSearchTermSource } from "../../tools/web-search"
 import { webLink } from "./file-common";
 import { expandHint, type FrameSection, frameInner, frameRows, hangingWrap } from "./frame";
 import { defineToolLook, toolProps } from "./look";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Query characters a pending call shows. */
 const QUERY_CHARS = 80;
@@ -55,19 +56,48 @@ function sourceRows(
 	const end = theme.symbols.symbol("tree.last");
 	const vertical = theme.symbols.symbol("tree.vertical");
 	const rows: string[] = [];
-	for (let i = 0; i < shown; i++) {
-		const source = sources[i]!;
-		const last = i === sources.length - 1;
-		const mark = last ? end : branch;
-		rows.push(sourceLine(cx, source, mark, inner));
-		if (!source.excerpt) continue;
-		const indentWidth = visibleWidth(mark) + 1;
-		const indent = last
-			? " ".repeat(indentWidth)
-			: `${theme.fg("dim", vertical)}${" ".repeat(Math.max(1, indentWidth - visibleWidth(vertical)))}`;
-		const limit = expanded ? source.excerpt.length : 1;
-		const room = Math.max(0, inner - visibleWidth(indent));
-		for (let j = 0; j < limit; j++) rows.push(`${indent}${theme.fg("dim", truncate(source.excerpt[j]!, room))}`);
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget: number): Break | undefined => {
+			if (!(i < shown)) return BREAK;
+			const source = sources[i]!;
+			const last = i === sources.length - 1;
+			const mark = last ? end : branch;
+			rows.push(sourceLine(cx, source, mark, inner));
+			if (!source.excerpt) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget - 1);
+			}
+			const indentWidth = visibleWidth(mark) + 1;
+			const indent = last
+				? " ".repeat(indentWidth)
+				: `${theme.fg("dim", vertical)}${" ".repeat(Math.max(1, indentWidth - visibleWidth(vertical)))}`;
+			const limit = expanded ? source.excerpt.length : 1;
+			const room = Math.max(0, inner - visibleWidth(indent));
+			{
+				let cursor2 = 0;
+				const spin = (j: number, budget2: number): Break | undefined => {
+					if (!(j < limit)) return BREAK;
+					rows.push(`${indent}${theme.fg("dim", truncate(source.excerpt![j]!, room))}`);
+					if (budget2 === 0) {
+						cursor2 = j + 1;
+						return;
+					}
+					return spin(j + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	const hidden = sources.length - shown;
 	if (hidden > 0) rows.push(`${theme.fg("dim", end)} ${moreItems(theme, hidden, "source")}`);

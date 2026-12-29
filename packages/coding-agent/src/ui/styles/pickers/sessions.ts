@@ -25,6 +25,7 @@ import { replaceTabs } from "../../../utils/text-width";
 import { paintHookPanel } from "./hook";
 import type { TspPickerProps } from "@oh-my-pi/pi-wire";
 import { caretField, highlightRanges, tokenHits } from "./common";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One session row. */
 export type SessionsLookRow = {
@@ -105,21 +106,33 @@ function sessionWindow(
 	let end = selected + 1;
 	let used = height(selected);
 	const extendAbove = (limit: number, stop: number): void => {
-		while (start > stop) {
-			const next = height(start - 1);
-			if (used + next > limit) break;
-			used += next;
-			start--;
+		{
+			const spin = (budget2: number): Break | undefined => {
+				if (!(start > stop)) return BREAK;
+				const next = height(start - 1);
+				if (used + next > limit) return BREAK;
+				used += next;
+				start--;
+
+				return budget2 === 0 ? undefined : spin(budget2 - 1);
+			};
+			unfold(() => spin(64));
 		}
 	};
 	// Work outward from the selection, even for a jump across thousands of results.
 	if (from === undefined) extendAbove(Math.floor((budget + used) / 2), 0);
 	else extendAbove(budget, from);
-	while (end < count) {
-		const next = height(end);
-		if (used + next > budget) break;
-		used += next;
-		end++;
+	{
+		const spin2 = (budget3: number): Break | undefined => {
+			if (!(end < count)) return BREAK;
+			const next = height(end);
+			if (used + next > budget) return BREAK;
+			used += next;
+			end++;
+
+			return budget3 === 0 ? undefined : spin2(budget3 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	extendAbove(budget, 0);
 	return { start, end };
@@ -168,7 +181,14 @@ function listRows(
 	const keptGroups = (groups: readonly number[], room: number): number => {
 		let lines = groups.reduce((sum, size) => sum + size, 0);
 		let drop = 0;
-		while (lines > room && drop < groups.length) lines -= groups[drop++]!;
+		{
+			const spin3 = (budget4: number): Break | undefined => {
+				if (!(lines > room && drop < groups.length)) return BREAK;
+				lines -= groups[drop++]!;
+				return budget4 === 0 ? undefined : spin3(budget4 - 1);
+			};
+			unfold(() => spin3(64));
+		}
 		return groups.length - drop;
 	};
 	const selectedIndex = Math.max(
@@ -222,86 +242,109 @@ function listRows(
 	// An unfolded family wider than half the row shows the lanes around the selected row's node, those off either
 	// side behind a `…` column.
 	let lanes = 0;
-	for (let i = start; i < end; i++) {
-		const row = at(i);
-		for (const shape of [row.shape, ...(row.splits ?? []).map(split => split.shape)])
-			if (shape) lanes = Math.max(lanes, shape.cells.length, shape.below.length);
+	{
+		let cursor2 = start;
+		const spin4 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const row = at(i);
+			each([row.shape, ...(row.splits ?? []).map(split => split.shape)], shape => {
+				if (shape) lanes = Math.max(lanes, shape.cells.length, shape.below.length);
+			});
+
+			if (budget5 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget5 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
 	const lanesWindow = termLaneWindow(
 		lanes,
 		lanes > 0 ? Math.max(0, at(selectedIndex).shape?.cells.indexOf("node") ?? 0) : 0,
 		rowWidth - gutter - 4 - Math.max(MIN_TITLE_BESIDE_MODEL, Math.floor(rowWidth / 2)),
 	);
-	for (let i = start; i < end; i++) {
-		const row = at(i);
-		// The family heading and the splits the row leads out of, drawn above it, one group each.
-		const context: string[][] = [];
-		if (row.heading) {
-			const heading = row.heading;
-			const group = [`  ${theme.style("strong", truncate(heading.title, rowWidth - gutter))}`];
-			if (showDetails) group.push(`  ${dim(truncate(heading.detail, rowWidth - gutter))}`);
-			context.push(group);
-		}
-		// A family's tree sits indented under its heading.
-		const indent = row.shape ? "  " : "";
-		for (const split of row.splits ?? []) {
-			const guide = graphRow(theme, split.shape.cells, false, true, lanesWindow);
-			const group = [`    ${guide}${truncate(split.label, rowWidth - 4 - visibleWidth(guide))}`];
-			if (showDetails && split.detail) {
-				const below = laneGuide(theme, split.shape, lanesWindow);
-				group.push(`    ${below}${dim(truncate(split.detail, rowWidth - 4 - visibleWidth(below)))}`);
+	{
+		let cursor3 = start;
+		const spin5 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const row = at(i);
+			// The family heading and the splits the row leads out of, drawn above it, one group each.
+			const context: string[][] = [];
+			if (row.heading) {
+				const heading = row.heading;
+				const group = [`  ${theme.style("strong", truncate(heading.title, rowWidth - gutter))}`];
+				if (showDetails) group.push(`  ${dim(truncate(heading.detail, rowWidth - gutter))}`);
+				context.push(group);
 			}
-			context.push(group);
-		}
-		const own = 1 + Number(showDetails && Boolean(row.detail));
-		const kept =
-			i === selectedIndex
-				? keptGroups(
-						context.map(group => group.length),
-						budget - own,
-					)
-				: context.length;
-		for (const line of context.slice(context.length - kept).flat()) {
-			rows.push(line);
-			ids.push(row.id);
-		}
-		const lead = `${i === selectedIndex ? theme.style("accent", `${theme.symbols.symbol("nav.cursor")} `) : "  "}${indent}`;
-		const pin = row.pinned ? `${theme.style("accent", theme.symbols.symbol("icon.pin"))} ` : "";
-		let badges = row.current ? ` ${theme.style("accent", "current")}` : "";
-		if (row.fork) badges += ` ${dim(`${theme.symbols.icon("branch")} ${row.fork.toLowerCase()}`)}`;
-		const guide = row.shape ? graphRow(theme, row.shape.cells, row.current, false, lanesWindow) : "";
-		const detailGuide = row.shape ? laneGuide(theme, row.shape, lanesWindow) : "";
-		const status = row.status ? STATUS[row.status] : undefined;
-		if (status) badges += ` ${theme.style(status[0], `${theme.symbols.symbol(status[1])} ${status[2]}`)}`;
-		const metadata = row.size ? `${row.age}  ${row.size}` : row.age;
-		// The model joins the trailing metadata only with what the title can spare beyond a
-		// readable minimum; it truncates on its own. 3 = the space before the trail and the model's separator.
-		const modelRoom =
-			rowWidth -
-			gutter -
-			visibleWidth(pin) -
-			visibleWidth(badges) -
-			MIN_TITLE_BESIDE_MODEL -
-			visibleWidth(metadata) -
-			3;
-		const model = row.model && modelRoom > 3 ? `  ${truncate(row.model, modelRoom)}` : "";
-		const trail = visibleWidth(metadata) + gutter + 8 <= rowWidth ? `${metadata}${model}` : row.size || row.age;
-		const withFacts = visibleWidth(trail) + gutter + 4 <= rowWidth;
-		const mainWidth = rowWidth - (withFacts ? visibleWidth(trail) + 1 : 0);
-		const titleWidth = Math.max(
-			4,
-			mainWidth - gutter - indent.length - visibleWidth(guide) - visibleWidth(pin) - visibleWidth(badges),
-		);
-		const title = theme.style("strong", mark(row.title, titleWidth, tokenHits(row.title, term.tokens)));
-		const main = `${lead}${guide}${pin}${title}${badges}`;
-		rows.push(withFacts ? `${truncate(main, mainWidth, "", true)} ${dim(trail)}` : truncate(main, rowWidth));
-		ids.push(row.id);
-		if (showDetails && row.detail) {
-			rows.push(
-				`  ${indent}${detailGuide}${dim(mark(row.detail, rowWidth - gutter - indent.length - visibleWidth(detailGuide), row.detailHits))}`,
+			// A family's tree sits indented under its heading.
+			const indent = row.shape ? "  " : "";
+			each(row.splits ?? [], split => {
+				const guide = graphRow(theme, split.shape.cells, false, true, lanesWindow);
+				const group = [`    ${guide}${truncate(split.label, rowWidth - 4 - visibleWidth(guide))}`];
+				if (showDetails && split.detail) {
+					const below = laneGuide(theme, split.shape, lanesWindow);
+					group.push(`    ${below}${dim(truncate(split.detail, rowWidth - 4 - visibleWidth(below)))}`);
+				}
+				context.push(group);
+			});
+			const own = 1 + Number(showDetails && Boolean(row.detail));
+			const kept =
+				i === selectedIndex
+					? keptGroups(
+							context.map(group => group.length),
+							budget - own,
+						)
+					: context.length;
+			each(context.slice(context.length - kept).flat(), line => {
+				rows.push(line);
+				ids.push(row.id);
+			});
+			const lead = `${i === selectedIndex ? theme.style("accent", `${theme.symbols.symbol("nav.cursor")} `) : "  "}${indent}`;
+			const pin = row.pinned ? `${theme.style("accent", theme.symbols.symbol("icon.pin"))} ` : "";
+			let badges = row.current ? ` ${theme.style("accent", "current")}` : "";
+			if (row.fork) badges += ` ${dim(`${theme.symbols.icon("branch")} ${row.fork.toLowerCase()}`)}`;
+			const guide = row.shape ? graphRow(theme, row.shape.cells, row.current, false, lanesWindow) : "";
+			const detailGuide = row.shape ? laneGuide(theme, row.shape, lanesWindow) : "";
+			const status = row.status ? STATUS[row.status] : undefined;
+			if (status) badges += ` ${theme.style(status[0], `${theme.symbols.symbol(status[1])} ${status[2]}`)}`;
+			const metadata = row.size ? `${row.age}  ${row.size}` : row.age;
+			// The model joins the trailing metadata only with what the title can spare beyond a
+			// readable minimum; it truncates on its own. 3 = the space before the trail and the model's separator.
+			const modelRoom =
+				rowWidth -
+				gutter -
+				visibleWidth(pin) -
+				visibleWidth(badges) -
+				MIN_TITLE_BESIDE_MODEL -
+				visibleWidth(metadata) -
+				3;
+			const model = row.model && modelRoom > 3 ? `  ${truncate(row.model, modelRoom)}` : "";
+			const trail = visibleWidth(metadata) + gutter + 8 <= rowWidth ? `${metadata}${model}` : row.size || row.age;
+			const withFacts = visibleWidth(trail) + gutter + 4 <= rowWidth;
+			const mainWidth = rowWidth - (withFacts ? visibleWidth(trail) + 1 : 0);
+			const titleWidth = Math.max(
+				4,
+				mainWidth - gutter - indent.length - visibleWidth(guide) - visibleWidth(pin) - visibleWidth(badges),
 			);
+			const title = theme.style("strong", mark(row.title, titleWidth, tokenHits(row.title, term.tokens)));
+			const main = `${lead}${guide}${pin}${title}${badges}`;
+			rows.push(withFacts ? `${truncate(main, mainWidth, "", true)} ${dim(trail)}` : truncate(main, rowWidth));
 			ids.push(row.id);
-		}
+			if (showDetails && row.detail) {
+				rows.push(
+					`  ${indent}${detailGuide}${dim(mark(row.detail, rowWidth - gutter - indent.length - visibleWidth(detailGuide), row.detailHits))}`,
+				);
+				ids.push(row.id);
+			}
+
+			if (budget6 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget6 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
 	}
 	if (!overflow) return { rows, ids };
 	const bar = scrollColumn(theme, rows.length, sessions.length, start, end);
@@ -381,7 +424,14 @@ function paintFrame(
 		// The hints stay on the terminal's last rows: the body is cut or padded to what is left above them.
 		const room = Math.max(0, term.fill - footer.length - 2);
 		if (body.length > room) body.length = room;
-		else while (body.length < room) body.push("");
+		else {
+			const spin6 = (budget7: number): Break | undefined => {
+				if (!(body.length < room)) return BREAK;
+				body.push("");
+				return budget7 === 0 ? undefined : spin6(budget7 - 1);
+			};
+			unfold(() => spin6(64));
+		}
 	}
 	const rows = [
 		boxTop(theme, width, term.title),

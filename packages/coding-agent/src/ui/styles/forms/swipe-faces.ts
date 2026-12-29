@@ -15,6 +15,7 @@ import type { RgbaPixels } from "../../../utils/image-resize";
 import type { MediaState } from "../../forms/html-form/media";
 import type { SwipeDeckModel, Verdict } from "../../forms/html-form/swipe-model";
 import { ASPECT, type Face, type FaceCell, inkChar } from "./card-raster";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Columns between a face's edge and its content: the rim and a cell of margin. */
 const INSET_X = 2;
@@ -69,12 +70,12 @@ interface FaceBlock {
 /** `text` as cells of one style; a wide glyph takes two. */
 function glyphs(text: string, style: { readonly rgb: RGB; readonly bold?: boolean }): FaceCell[] {
 	const out: FaceCell[] = [];
-	for (const { segment } of segmentGraphemes(text)) {
+	each(segmentGraphemes(text), ({ segment }) => {
 		const width = visibleWidth(segment);
-		if (width === 0) continue;
+		if (width === 0) return;
 		out.push({ ch: segment, rgb: style.rgb, bold: style.bold, letter: true });
 		if (width === 2) out.push({ ch: "", rgb: style.rgb, letter: true, cont: true });
-	}
+	});
 	return out;
 }
 
@@ -108,31 +109,59 @@ function pictureLines(pixels: RgbaPixels, width: number, rows: number, dark: boo
 	cols = Math.max(1, cols);
 	lines = Math.max(1, lines);
 	const out: FaceLine[] = [];
-	for (let row = 0; row < lines; row++) {
-		const line: (FaceCell | undefined)[] = [];
-		for (let col = 0; col < cols; col++) {
-			let [r, g, b, a] = [0, 0, 0, 0];
-			for (const fy of [0.25, 0.75]) {
-				for (const fx of [0.25, 0.75]) {
-					const x = Math.min(pixels.width - 1, Math.floor(((col + fx) * pixels.width) / cols));
-					const y = Math.min(pixels.height - 1, Math.floor(((row + fy) * pixels.height) / lines));
-					const at = (y * pixels.width + x) * 4;
-					const alpha = pixels.pixels[at + 3]! / 255;
-					r += pixels.pixels[at]! * alpha;
-					g += pixels.pixels[at + 1]! * alpha;
-					b += pixels.pixels[at + 2]! * alpha;
-					a += alpha;
-				}
+	{
+		let cursor = 0;
+		const spin2 = (row: number, budget: number): Break | undefined => {
+			if (!(row < lines)) return BREAK;
+			const line: (FaceCell | undefined)[] = [];
+			{
+				let cursor2 = 0;
+				const spin = (col: number, budget2: number): Break | undefined => {
+					if (!(col < cols)) return BREAK;
+					let [r, g, b, a] = [0, 0, 0, 0];
+					each([0.25, 0.75], fy => {
+						each([0.25, 0.75], fx => {
+							const x = Math.min(pixels.width - 1, Math.floor(((col + fx) * pixels.width) / cols));
+							const y = Math.min(pixels.height - 1, Math.floor(((row + fy) * pixels.height) / lines));
+							const at = (y * pixels.width + x) * 4;
+							const alpha = pixels.pixels[at + 3]! / 255;
+							r += pixels.pixels[at]! * alpha;
+							g += pixels.pixels[at + 1]! * alpha;
+							b += pixels.pixels[at + 2]! * alpha;
+							a += alpha;
+						});
+					});
+					if (a < 1.4) {
+						line.push(undefined);
+						{
+							if (budget2 === 0) {
+								cursor2 = col + 1;
+								return;
+							}
+							return spin(col + 1, budget2 - 1);
+						}
+					}
+					const rgb = { r: r / a, g: g / a, b: b / a };
+					const luma = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255;
+					line.push({ ch: inkChar((dark ? luma : 1 - luma) ** 0.8, col, row), rgb });
+
+					if (budget2 === 0) {
+						cursor2 = col + 1;
+						return;
+					}
+					return spin(col + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
 			}
-			if (a < 1.4) {
-				line.push(undefined);
-				continue;
+			out.push(line);
+
+			if (budget === 0) {
+				cursor = row + 1;
+				return;
 			}
-			const rgb = { r: r / a, g: g / a, b: b / a };
-			const luma = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255;
-			line.push({ ch: inkChar((dark ? luma : 1 - luma) ** 0.8, col, row), rgb });
-		}
-		out.push(line);
+			return spin2(row + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return out;
 }
@@ -256,10 +285,10 @@ function layFace(blocks: readonly FaceBlock[], width: number, height: number, pa
 	blocks.forEach((block, at) => {
 		if (at > 0) placed.push({ line: [], x: 0 });
 		const blockWidth = Math.max(0, ...block.lines.map(line => line.length));
-		for (const line of block.lines) {
+		each(block.lines, line => {
 			const span = block.lineCentred ? line.length : blockWidth;
 			placed.push({ line, x: Math.max(0, Math.floor((cw - span) / 2)) });
-		}
+		});
 	});
 	if (placed.length > room) {
 		placed.length = Math.max(0, room - 1);
@@ -269,11 +298,19 @@ function layFace(blocks: readonly FaceBlock[], width: number, height: number, pa
 	const top = INSET_Y + Math.max(0, Math.floor((room - placed.length) / 2));
 	placed.forEach(({ line, x }, row) => {
 		const y = top + row;
-		for (let col = 0; col < line.length && x + col < cw; col++) {
-			const cell = line[col];
-			// A wide glyph the content's edge cuts in two shows as neither half.
-			if (cell && x + col === cw - 1 && line[col + 1]?.cont) break;
-			cells[y * width + INSET_X + x + col] = cell;
+		{
+			let col = 0;
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(col < line.length && x + col < cw)) return BREAK;
+				const cell = line[col];
+				// A wide glyph the content's edge cuts in two shows as neither half.
+				if (cell && x + col === cw - 1 && line[col + 1]?.cont) return BREAK;
+				cells[y * width + INSET_X + x + col] = cell;
+
+				col++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 	});
 	return { width, height, cells };
@@ -325,12 +362,12 @@ export function doneFace(
 	const cw = contentWidth(size.width);
 	const tally = model.tally();
 	const counts: FaceCell[] = [];
-	for (const verdict of ["yes", "no", "skip"] as const) {
-		if (tally[verdict] === 0) continue;
+	each(["yes", "no", "skip"] as const, verdict => {
+		if (tally[verdict] === 0) return;
 		if (counts.length > 0) counts.push(...glyphs(" · ", { rgb: palette.muted }));
 		const label = `${tally[verdict]} ${verdict === "skip" ? "skipped" : model.label(verdict)}`;
 		counts.push(...glyphs(label, { rgb: palette.verdict[verdict], bold: true }));
-	}
+	});
 	const pad: FaceCell = { ch: " ", rgb: palette.muted, letter: true };
 	const blocks: FaceBlock[] = [
 		{ lines: prose("That's every card", cw, { rgb: palette.text, bold: true }), lineCentred: true },

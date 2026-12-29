@@ -7,6 +7,7 @@
  */
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
 import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Arg keys that are call metadata, never shown. */
 const HIDDEN_KEYS: ReadonlySet<string> = new Set([INTENT_FIELD, "__partialJson"]);
@@ -40,16 +41,16 @@ export function visibleArgKeys(args: Readonly<Record<string, unknown>>): string[
 export function argsSummaryChars(args: Readonly<Record<string, unknown>>, maxChars: number): string {
 	const pairs: string[] = [];
 	let length = 0;
-	for (const key of visibleArgKeys(args)) {
+	first(visibleArgKeys(args), key => {
 		const pair = `${key}=${formatArgValue(args[key], CHARACTER_VALUE_LEN)}`;
 		const added = pair.length + (pairs.length > 0 ? PAIR_SEP.length : 0);
 		if (length + added > maxChars && pairs.length > 0) {
 			pairs.push(MORE);
-			break;
+			return BREAK;
 		}
 		pairs.push(pair);
 		length += added;
-	}
+	});
 	return pairs.join(PAIR_SEP);
 }
 
@@ -58,22 +59,47 @@ export function argsSummaryCells(args: Readonly<Record<string, unknown>>, maxWid
 	const keys = visibleArgKeys(args);
 	let out = "";
 	let width = 0;
-	for (let i = 0; i < keys.length; i++) {
-		const key = keys[i]!;
-		const sep = width > 0 ? PAIR_SEP : "";
-		const current = width + sep.length;
-		const cap = maxWidth - current - MORE.length;
-		if (cap <= 0) return `${out}${MORE}`;
-		let tailReserve = 0;
-		for (let j = i + 1; j < keys.length; j++)
-			tailReserve += PAIR_SEP.length + visibleWidth(keys[j]!) + 1 + TAIL_VALUE_RESERVE;
-		const pieceBudget = Math.min(cap, maxWidth - current - tailReserve);
-		const valueMax = Math.max(1, pieceBudget - visibleWidth(key) - 3);
-		const piece = `${key}=${formatArgValue(args[key], valueMax)}`;
-		const pieceWidth = visibleWidth(piece);
-		if (pieceWidth > pieceBudget) return `${out}${sep}${truncate(piece, cap)}`;
-		out += sep + piece;
-		width = current + pieceWidth;
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget: number): Returned<string> | Break | undefined => {
+			if (!(i < keys.length)) return BREAK;
+			const key = keys[i]!;
+			const sep = width > 0 ? PAIR_SEP : "";
+			const current = width + sep.length;
+			const cap = maxWidth - current - MORE.length;
+			if (cap <= 0) return returning(`${out}${MORE}`);
+			let tailReserve = 0;
+			{
+				let cursor2 = i + 1;
+				const spin = (j: number, budget2: number): Break | undefined => {
+					if (!(j < keys.length)) return BREAK;
+					tailReserve += PAIR_SEP.length + visibleWidth(keys[j]!) + 1 + TAIL_VALUE_RESERVE;
+					if (budget2 === 0) {
+						cursor2 = j + 1;
+						return;
+					}
+					return spin(j + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
+			}
+			const pieceBudget = Math.min(cap, maxWidth - current - tailReserve);
+			const valueMax = Math.max(1, pieceBudget - visibleWidth(key) - 3);
+			const piece = `${key}=${formatArgValue(args[key], valueMax)}`;
+			const pieceWidth = visibleWidth(piece);
+			if (pieceWidth > pieceBudget) return returning(`${out}${sep}${truncate(piece, cap)}`);
+			out += sep + piece;
+			width = current + pieceWidth;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return out;
 }

@@ -7,6 +7,7 @@
  * ordered run of them (the transcript, the overlay stack).
  */
 import { type Accessor, createRoot, type JSXNode, signal, type UiNode, untrack } from "@oh-my-pi/pi-tui";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Builds a view; runs once, inside the view's own root. */
 export type ViewFactory = () => JSXNode;
@@ -151,10 +152,14 @@ export class ViewList<T extends ViewEntry = ViewEntry> {
 	retain(keep: (entry: T) => boolean): void {
 		const kept: T[] = [];
 		const removed: T[] = [];
-		for (const entry of this.#list) (keep(entry) ? kept : removed).push(entry);
+		each(this.#list, entry => {
+			(keep(entry) ? kept : removed).push(entry);
+		});
 		if (removed.length === 0) return;
 		this.#replace(kept);
-		for (const entry of removed) this.release(entry);
+		each(removed, entry => {
+			this.release(entry);
+		});
 	}
 
 	/** Remove and dispose every entry from `index` on; returns what was removed. */
@@ -162,7 +167,9 @@ export class ViewList<T extends ViewEntry = ViewEntry> {
 		if (index >= this.#list.length) return [];
 		const removed = this.#list.slice(index);
 		this.#replace(this.#list.slice(0, index));
-		for (const entry of removed) this.release(entry);
+		each(removed, entry => {
+			this.release(entry);
+		});
 		return removed;
 	}
 

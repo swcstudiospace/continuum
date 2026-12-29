@@ -13,6 +13,7 @@ import { summarizeUsageCredits, summarizeUsageResetCredits } from "../../session
 import type { StatusQuota } from "../../ui/status/facts";
 import type { CodexResetUsageSnapshot } from "../view-model/overlays/codex-reset-fireworks";
 import type { StatusAccountIdentity, StatusLineHost } from "../view-model/status-line/host";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Providers whose subscription quota is a single monthly bucket. Providers that
@@ -111,23 +112,23 @@ export function quotaFromReports(
 	// A second match makes the active workspace ambiguous, even if only one reports credits.
 	let creditReport: UsageReport | null | undefined;
 	const providerReports: UsageReport[] = [];
-	for (const report of reports) {
-		if (!isUsageReport(report)) continue;
-		if (context.provider && report.provider !== context.provider) continue;
+	each(reports, report => {
+		if (!isUsageReport(report)) return;
+		if (context.provider && report.provider !== context.provider) return;
 		providerReports.push(report);
 		const ownReport = !context.identity || reportMatchesExactIdentity(report, context.identity);
 		if (report.resetCredits && ownReport) resetReports.push(report);
 		if (ownReport) creditReport = creditReport === undefined ? report : null;
-		for (const limit of report.limits) {
-			if (!limit?.scope || !limit.amount) continue;
-			if (context.identity && !host.limitMatchesActiveAccount(report, limit, context.identity)) continue;
+		each(report.limits, limit => {
+			if (!limit?.scope || !limit.amount) return;
+			if (context.identity && !host.limitMatchesActiveAccount(report, limit, context.identity)) return;
 			const fraction = limit.amount.usedFraction;
-			if (typeof fraction !== "number") continue;
+			if (typeof fraction !== "number") return;
 			const durationMs = typeof limit.window?.durationMs === "number" ? limit.window.durationMs : undefined;
 			const windowClass = windowClassOf(limit.scope.windowId, durationMs, monthlyProvider);
-			if (!windowClass) continue;
+			if (!windowClass) return;
 			const modelId = normalizeScopeValue(limit.scope.modelId);
-			if (modelId && modelId !== activeModelId) continue;
+			if (modelId && modelId !== activeModelId) return;
 			const rawTier = limit.scope.tier;
 			const planType = usageSubscriptionPlan(report) ?? report.metadata?.planType;
 			// Scoped tiers win; plan-wide tiers label otherwise-untiered windows.
@@ -142,11 +143,13 @@ export function quotaFromReports(
 			const group = groups.get(key);
 			if (group) group.candidates.push(candidate);
 			else groups.set(key, { priority, tier, candidates: [candidate] });
-		}
-	}
+		});
+	});
 
 	let selected: ScopeGroup | undefined;
-	for (const group of groups.values()) if (!selected || group.priority < selected.priority) selected = group;
+	each(groups.values(), group => {
+		if (!selected || group.priority < selected.priority) selected = group;
+	});
 
 	const resetReport =
 		resetReports.length === 1
@@ -185,7 +188,7 @@ export function quotaFromReports(
 	let sevenDay: StatusQuota["sevenDay"];
 	let monthly: StatusQuota["monthly"];
 	let monthlyPriority = Number.POSITIVE_INFINITY;
-	for (const candidate of selected?.candidates ?? []) {
+	each(selected?.candidates ?? [], candidate => {
 		const percent = candidate.fraction * 100;
 		if (candidate.windowClass === "5h" && !fiveHour)
 			fiveHour = withReset(percent, "resetMinutes", minutes(candidate.resetsAt));
@@ -200,7 +203,7 @@ export function quotaFromReports(
 				monthlyPriority = priority;
 			}
 		}
-	}
+	});
 	const limitedAccounts = limitedAccountsOf(providerReports, activeModelId, now);
 	// Only an account whose requests credits are paying for shows them: that is when each turn spends money.
 	// Credits fund the plan meter alone, so a model the catalog bills on its own meter (Spark) never
@@ -241,23 +244,23 @@ function limitedAccountsOf(
 	let total = 0;
 	let count = 0;
 	let firstFreeAt: number | undefined;
-	for (const report of reports) {
+	each(reports, report => {
 		let pooled = false;
 		// An account is free again once its last blocking row resets.
 		let freeAt: number | undefined;
-		for (const limit of report.limits) {
-			if (limit?.window?.id !== RETRY_AFTER_WINDOW_ID) continue;
+		each(report.limits, limit => {
+			if (limit?.window?.id !== RETRY_AFTER_WINDOW_ID) return;
 			pooled = true;
 			const modelId = normalizeScopeValue(limit.scope?.modelId);
-			if (limit.status !== "exhausted" || (modelId !== undefined && modelId !== activeModelId)) continue;
+			if (limit.status !== "exhausted" || (modelId !== undefined && modelId !== activeModelId)) return;
 			freeAt = Math.max(freeAt ?? 0, limit.window.resetsAt ?? 0);
-		}
-		if (!pooled) continue;
+		});
+		if (!pooled) return;
 		total++;
-		if (freeAt === undefined) continue;
+		if (freeAt === undefined) return;
 		count++;
 		if (freeAt > now && (firstFreeAt === undefined || freeAt < firstFreeAt)) firstFreeAt = freeAt;
-	}
+	});
 	if (count === 0) return undefined;
 	return firstFreeAt === undefined
 		? { count, total }
@@ -293,12 +296,12 @@ export function codexResetSnapshot(
 	const plan = typeof planType === "string" && planType ? planType : undefined;
 	let sevenDay: CodexResetUsageSnapshot["sevenDay"];
 	let sevenDayTier: string | undefined;
-	for (const limit of report.limits) {
+	each(report.limits, limit => {
 		const fraction = limit?.amount?.usedFraction;
-		if (limit?.scope?.windowId !== "7d" || typeof fraction !== "number" || !Number.isFinite(fraction)) continue;
+		if (limit?.scope?.windowId !== "7d" || typeof fraction !== "number" || !Number.isFinite(fraction)) return;
 		const tier = limit.scope.tier || undefined;
 		// A tiered window wins over an untiered one; the first of each kind is kept.
-		if (sevenDay && (sevenDayTier === undefined || tier)) continue;
+		if (sevenDay && (sevenDayTier === undefined || tier)) return;
 		const resetsAt = limit.window?.resetsAt;
 		sevenDay = {
 			percent: fraction * 100,
@@ -307,7 +310,7 @@ export function codexResetSnapshot(
 			plan,
 		};
 		sevenDayTier = tier;
-	}
+	});
 	const fetchedAt = report.fetchedAt;
 	const available = report.resetCredits?.availableCount;
 	const savedResets =

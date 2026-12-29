@@ -59,6 +59,7 @@ import {
 } from "./usage-dashboard-model";
 import { keyTitle } from "../../styles/panels/common";
 import { actionKeyId, cancelKbd } from "../../keys/hints";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Weeks the native calendar covers (a year). */
 const CALENDAR_WEEKS = 53;
@@ -185,12 +186,12 @@ function Stats(props: {
 }): JSXNode {
 	const { model, framed, calendar, figures } = props;
 	let tightest: { card: ProviderCard; row: QuotaRow; fraction: number } | undefined;
-	for (const card of framed) {
-		for (const row of card.windows) {
+	each(framed, card => {
+		each(card.windows, row => {
 			if (row.fraction !== undefined && (!tightest || row.fraction > tightest.fraction))
 				tightest = { card, row, fraction: row.fraction };
-		}
-	}
+		});
+	});
 	let quota: JSXNode;
 	if (tightest) {
 		const where = `${sanitizeDisplayLine(tightest.row.label)} · ${tightest.card.name}`;
@@ -371,7 +372,7 @@ function Provider(props: { readonly model: UsageDashboardModel; readonly card: P
 			/>,
 		);
 	}
-	for (const { account, summary } of card.credits ?? []) {
+	each(card.credits ?? [], ({ account, summary }) => {
 		const owner = card.accounts > 1 ? ` · ${sanitizeDisplayLine(account)}` : "";
 		who.push(
 			<text
@@ -384,8 +385,8 @@ function Provider(props: { readonly model: UsageDashboardModel; readonly card: P
 				title={`Purchased credits · ${summary.text}${owner}`}
 			/>,
 		);
-	}
-	for (const account of card.daybreakAccounts ?? []) {
+	});
+	each(card.daybreakAccounts ?? [], account => {
 		const name = sanitizeDisplayLine(account);
 		who.push(
 			<text
@@ -395,13 +396,13 @@ function Provider(props: { readonly model: UsageDashboardModel; readonly card: P
 				title={`Daybreak access · ${name}`}
 			/>,
 		);
-	}
-	for (const account of card.unavailableAccounts) {
+	});
+	each(card.unavailableAccounts, account => {
 		const line = `${sanitizeDisplayLine(account)}: ${usageUnavailable(card.provider)}`;
 		who.push(
 			<text role="omp.usage.provider.meta" spans={[{ s: "warning", t: line }]} truncate="middle" title={line} />,
 		);
-	}
+	});
 	const hidden = card.windows.length - CARD_MAX_WINDOWS;
 	return (
 		<row key={card.provider} role="omp.usage.provider" gap="lg" align="start">
@@ -534,7 +535,7 @@ function Overview(props: { readonly model: UsageDashboardModel }): JSXNode {
 	const untouched: ProviderCard[] = [];
 	const unreported: ProviderCard[] = [];
 	const unmetered: ProviderCard[] = [];
-	for (const card of model.cards) {
+	each(model.cards, card => {
 		const shown =
 			card.windows.length > 0 ||
 			card.resetCredits !== undefined ||
@@ -542,7 +543,7 @@ function Overview(props: { readonly model: UsageDashboardModel }): JSXNode {
 			card.daybreakAccounts !== undefined;
 		if (!shown) (card.unavailableAccounts.length > 0 ? unreported : unmetered).push(card);
 		else (card.idle ? untouched : framed).push(card);
-	}
+	});
 	const notes: JSXNode[] = [];
 	if (untouched.length > 0) notes.push(<Footnote id="idle" label="Untouched" cards={untouched} />);
 	if (unreported.length > 0) {
@@ -681,17 +682,17 @@ function DetailReport(props: { readonly model: UsageDashboardModel; readonly car
 			k: [{ s: "muted", t: "Notes" }],
 			v: sanitizeDisplayLine(notes.join(" • ")),
 		});
-	for (const [index, report] of reports.entries()) {
+	each(reports.entries(), ([index, report]) => {
 		const credits = summarizeUsageCredits(report);
-		if (!credits) continue;
+		if (!credits) return;
 		facts.push({
 			k: [{ s: "muted", t: `Credits · ${sanitizeDisplayLine(creditAccountLabel(report, reports, index))}` }],
 			v: [{ s: credits.tone ?? "muted", t: credits.text }],
 		});
-	}
-	for (const [index, report] of reports.entries()) {
+	});
+	each(reports.entries(), ([index, report]) => {
 		const resets = summarizeUsageResetCredits(report.resetCredits, nowMs);
-		if (!resets || resets.bankedCount <= 0) continue;
+		if (!resets || resets.bankedCount <= 0) return;
 		const value: TspSpan[] = [
 			{
 				s: resets.redeemableCount > 0 ? "success" : "warning",
@@ -723,12 +724,12 @@ function DetailReport(props: { readonly model: UsageDashboardModel; readonly car
 			],
 			v: value,
 		});
-	}
+	});
 	const buckets = new Map<string, { label: string; window?: string; rows: Record<string, TspText>[] }>();
 	const limitNotes = new Set<string>();
-	for (const [index, report] of reports.entries()) {
-		if (card.provider === "google-ai-ultra") continue;
-		for (const limit of report.limits) {
+	each(reports.entries(), ([index, report]) => {
+		if (card.provider === "google-ai-ultra") return;
+		each(report.limits, limit => {
 			const label = sanitizeDisplayLine(formatLimitTitle(limit));
 			const key = bucketKey(label, limit);
 			let bucket = buckets.get(key);
@@ -759,17 +760,19 @@ function DetailReport(props: { readonly model: UsageDashboardModel; readonly car
 						? dim(`${limit.window?.resetLabel ?? "resets"} in ${formatDuration(resetsAt - nowMs)}`)
 						: "",
 			});
-			for (const note of limit.notes ?? []) limitNotes.add(sanitizeDisplayLine(note));
-		}
-	}
+			each(limit.notes ?? [], note => {
+				limitNotes.add(sanitizeDisplayLine(note));
+			});
+		});
+	});
 	const rows: { id: string; cells: Record<string, TspText> }[] = [];
-	for (const bucket of buckets.values()) {
-		for (const [index, cells] of bucket.rows.entries()) {
+	each(buckets.values(), bucket => {
+		each(bucket.rows.entries(), ([index, cells]) => {
 			const limit: TspSpan[] =
 				index === 0 ? [{ t: bucket.label }, ...(bucket.window ? dim(` ${bucket.window}`) : [])] : [];
 			rows.push({ id: `r${rows.length}`, cells: { limit, ...cells } });
-		}
-	}
+		});
+	});
 	return (
 		<col key={card.provider} role="omp.usage.report" gap="sm">
 			<row key="head" role="omp.usage.report.head" gap="sm" align="baseline">

@@ -10,6 +10,7 @@ import { highlightCode } from "@oh-my-pi/pi-tui/text/highlight";
 import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { expandHint, frameInner, frameRows, hangingWrap, statusIcon } from "./frame";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A cell's state. */
 export type CellStatus = "pending" | "running" | "warning" | "complete" | "error";
@@ -139,15 +140,30 @@ export function codeCellLines(cx: PaintContext, cell: CodeCell, width: number): 
 	let gutter = 0;
 	if (numbers) {
 		let max = 0;
-		for (const n of numbers) if (n !== null && n !== undefined && n > max) max = n;
+		each(numbers, n => {
+			if (n !== null && n !== undefined && n > max) max = n;
+		});
 		if (max > 0) gutter = Math.max(2, String(max).length);
 	}
 	const lines: string[] = [];
 	if (gutter > 0 && numbers) {
-		for (let i = 0; i < code.length; i++) {
-			const n = numbers[i];
-			const label = n !== null && n !== undefined ? String(n).padStart(gutter, " ") : " ".repeat(gutter);
-			lines.push(...hangingWrap(theme.fg("dim", `${label} `), " ".repeat(gutter + 1), code[i]!, frameInner(width)));
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < code.length)) return BREAK;
+				const n = numbers[i];
+				const label = n !== null && n !== undefined ? String(n).padStart(gutter, " ") : " ".repeat(gutter);
+				lines.push(
+					...hangingWrap(theme.fg("dim", `${label} `), " ".repeat(gutter + 1), code[i]!, frameInner(width)),
+				);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	} else lines.push(...code);
 	if (hidden > 0) {

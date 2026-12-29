@@ -35,13 +35,17 @@ import {
 import { defineToolLook, isExpanded, toolProps } from "./look";
 import { shellVizRows } from "./shell-viz";
 import { toolCommandBlock } from "./tool-command";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A child of `node` by key, searched depth-first. */
 export function findChild(node: UiNode, key: string): UiNode | undefined {
-	for (const child of node.children()) {
-		if (child.key() === key) return child;
-		const nested = findChild(child, key);
-		if (nested) return nested;
+	{
+		const walked = first(node.children(), (child): Returned<UiNode | undefined> | undefined => {
+			if (child.key() === key) return returning(child);
+			const nested = findChild(child, key);
+			if (nested) return returning(nested);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -138,10 +142,10 @@ function paintBash(node: UiNode, cx: PaintContext): Block {
 	const run = node.children()[0];
 	// The output section: tool commands the run invoked lead what it printed.
 	const commands: Block[] = [];
-	for (const child of run?.children() ?? []) {
-		if ((child.props() as { role?: string }).role !== "omp.tool.bash.command-tool") continue;
+	each(run?.children() ?? [], child => {
+		if ((child.props() as { role?: string }).role !== "omp.tool.bash.command-tool") return;
 		commands.push(toolCommandBlock(child, cx, frameInner(width), expanded));
-	}
+	});
 	const nested = stack(commands, 0);
 	const shown = [...nested.rows];
 	// Images the block draws as pictures under the card leave their placeholders out of the output.

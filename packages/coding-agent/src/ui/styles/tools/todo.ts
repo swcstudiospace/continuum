@@ -28,6 +28,7 @@ import {
 import { nodePlain, stillMark } from "./agent-common";
 import { frameRows } from "./frame";
 import { defineToolLook, toolProps } from "./look";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Open items a collapsed phase shows. */
 const COLLAPSED_ITEMS = 8;
@@ -74,8 +75,19 @@ function collapsedSelection(items: readonly TspChecklistItem[]): {
 		}
 		const first = active.length > 0 ? base.indexOf(active[0]!) : 0;
 		const fill: TspChecklistItem[] = [];
-		for (let i = first; i < base.length && active.length + fill.length < COLLAPSED_ITEMS; i++) {
-			if (base[i]!.status !== "active") fill.push(base[i]!);
+		{
+			let cursor = first;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < base.length && active.length + fill.length < COLLAPSED_ITEMS)) return BREAK;
+				if (base[i]!.status !== "active") fill.push(base[i]!);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		const shown = [...active, ...fill];
 		const hidden = base.length - shown.length;

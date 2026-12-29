@@ -29,6 +29,7 @@ import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/ma
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { actionKey } from "../../keys/hints";
 import { btwQuestionText } from "./btw-question";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `btw.inject` hooks, given while injecting is on for this view. */
 export interface BtwHistoryInject {
@@ -360,7 +361,9 @@ export class BtwHistoryModel implements DictationTarget {
 	}
 
 	async #pastePaths(paths: readonly string[]): Promise<void> {
-		for (const path of paths) await this.options.onPasteImagePath!(path);
+		await eachAsync(paths, async path => {
+			await this.options.onPasteImagePath!(path);
+		});
 	}
 
 	/** Replace the draft's `from`..`to` with `text` on one line, the caret after it; the line's length. */

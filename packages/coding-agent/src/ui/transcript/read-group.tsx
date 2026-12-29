@@ -36,6 +36,15 @@ import { readPeek } from "./messages/read-gallery";
 import { providerDisplayData } from "./provider-text";
 import type { HubRecentLine } from "../styles/pickers/agent-hub";
 import { type CompactRow, conciseActivityLine, sameToolResult, type ToolPresentation } from "./tool-block";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** A read's state in the group. */
 export type ReadStatus = "pending" | "success" | "warning" | "error";
@@ -166,24 +175,41 @@ function pathSpecs(raw: string): string[] {
 	const parts: string[] = [];
 	let depth = 0;
 	let start = 0;
-	for (let i = 0; i < text.length; i++) {
-		const ch = text[i];
-		if (ch === "\\") {
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const ch = text[i];
+			if (ch === "\\") {
+				i++;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (ch === "{") depth++;
+			else if (ch === "}") depth = Math.max(0, depth - 1);
+			if (depth > 0 || (ch !== "," && ch !== ";")) {
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			// A comma inside the part's line selector (`a.ts:1-5,10-20`, `a.ts:20:40,85:100`) continues it:
+			// the part through the next token still splits before this comma.
+			if (ch === ",") {
+				const next = text.slice(i + 1).split(/[,;]/, 1)[0]!;
+				const split = splitTarget(text.slice(start, i + 1 + next.length));
+				if (split.sel !== undefined && split.path.length < i - start) {
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			parts.push(text.slice(start, i).trim());
+			start = i + 1;
+
 			i++;
-			continue;
-		}
-		if (ch === "{") depth++;
-		else if (ch === "}") depth = Math.max(0, depth - 1);
-		if (depth > 0 || (ch !== "," && ch !== ";")) continue;
-		// A comma inside the part's line selector (`a.ts:1-5,10-20`, `a.ts:20:40,85:100`) continues it:
-		// the part through the next token still splits before this comma.
-		if (ch === ",") {
-			const next = text.slice(i + 1).split(/[,;]/, 1)[0]!;
-			const split = splitTarget(text.slice(start, i + 1 + next.length));
-			if (split.sel !== undefined && split.path.length < i - start) continue;
-		}
-		parts.push(text.slice(start, i).trim());
-		start = i + 1;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	parts.push(text.slice(start).trim());
 	const clean = parts.filter(part => part.length > 0);
@@ -193,15 +219,15 @@ function pathSpecs(raw: string): string[] {
 
 function targetsOf(entries: readonly ReadEntry[]): Target[] {
 	const targets: Target[] = [];
-	for (const entry of entries) {
+	each(entries, entry => {
 		const specs = entry.displayPaths ?? pathSpecs(entry.path).map(spec => ({ path: spec }));
-		for (const spec of specs) {
+		each(specs, spec => {
 			const split = splitTarget(spec.path);
 			const link =
 				(spec as { linkPath?: string }).linkPath ??
 				(specs.length === 1 ? entry.linkPath : undefined) ??
 				(path.isAbsolute(split.path) ? split.path : undefined);
-			for (const selector of selectorParts(split.sel)) {
+			each(selectorParts(split.sel), selector => {
 				targets.push({
 					entry,
 					targetPath: selector ? `${split.path}:${selector}` : spec.path,
@@ -209,9 +235,9 @@ function targetsOf(entries: readonly ReadEntry[]): Target[] {
 					...(link ? { linkPath: link } : {}),
 					...(selector ? { selector } : {}),
 				});
-			}
-		}
-	}
+			});
+		});
+	});
 	return targets;
 }
 
@@ -224,18 +250,23 @@ function mergedSelectors(selectors: readonly string[]): string {
 /** Rows of targets: a file's selector targets from one request (usage batch) share a row. */
 function summaryRows(targets: readonly Target[], batchOf: (id: string) => string | undefined): SummaryRow[] {
 	const groups = new Map<string, Target[]>();
-	for (const target of targets) {
-		if (!target.selector || !target.basePath) continue;
+	each(targets, target => {
+		if (!target.selector || !target.basePath) return;
 		const key = `${target.basePath}\u0000${batchOf(target.entry.id) ?? ""}`;
 		const list = groups.get(key);
 		if (list) list.push(target);
 		else groups.set(key, [target]);
-	}
+	});
 	const merged = new Map<Target, Target[]>();
-	for (const list of groups.values()) if (list.length > 1) for (const target of list) merged.set(target, list);
+	each(groups.values(), list => {
+		if (list.length > 1)
+			each(list, target => {
+				merged.set(target, list);
+			});
+	});
 	const emitted = new Set<Target[]>();
 	const rows: SummaryRow[] = [];
-	for (const target of targets) {
+	each(targets, target => {
 		const list = merged.get(target);
 		if (!list) {
 			rows.push({
@@ -243,23 +274,24 @@ function summaryRows(targets: readonly Target[], batchOf: (id: string) => string
 				basePath: target.basePath,
 				targets: [target],
 			});
-			continue;
+			return;
 		}
-		if (emitted.has(list)) continue;
+		if (emitted.has(list)) return;
 		emitted.add(list);
 		rows.push({
 			targetPath: `${target.basePath}:${mergedSelectors(list.map(item => item.selector!))}`,
 			basePath: target.basePath,
 			targets: list,
 		});
-	}
+	});
 	return rows;
 }
 
 function rowStatus(row: SummaryRow): ReadStatus {
 	let status: ReadStatus = "success";
-	for (const target of row.targets)
+	each(row.targets, target => {
 		if (STATUS_RANK[target.entry.status] > STATUS_RANK[status]) status = target.entry.status;
+	});
 	return status;
 }
 
@@ -269,7 +301,9 @@ function rowCorrectedFrom(row: SummaryRow): string | undefined {
 
 function rowConflicts(row: SummaryRow): number | undefined {
 	let max = 0;
-	for (const target of row.targets) max = Math.max(max, target.entry.conflictCount ?? 0);
+	each(row.targets, target => {
+		max = Math.max(max, target.entry.conflictCount ?? 0);
+	});
 	return max > 0 ? max : undefined;
 }
 
@@ -326,20 +360,22 @@ export function usageLine(row: ReadUsageRow): string {
 function usageByRow(rows: readonly SummaryRow[], usage: readonly ReadUsageRow[]): Map<number, ReadUsageRow[]> {
 	const lastRow = new Map<string, number>();
 	rows.forEach((row, index) => {
-		for (const target of row.targets) lastRow.set(target.entry.id, index);
+		each(row.targets, target => {
+			lastRow.set(target.entry.id, index);
+		});
 	});
 	const out = new Map<number, ReadUsageRow[]>();
-	for (const item of usage) {
+	each(usage, item => {
 		let at: number | undefined;
-		for (const id of item.ids) {
+		each(item.ids, id => {
 			const index = lastRow.get(id);
 			if (index !== undefined && (at === undefined || index > at)) at = index;
-		}
-		if (at === undefined) continue;
+		});
+		if (at === undefined) return;
 		const list = out.get(at);
 		if (list) list.push(item);
 		else out.set(at, [item]);
-	}
+	});
 	return out;
 }
 
@@ -378,9 +414,12 @@ function sameOrderedRows<T>(a: ReadonlyMap<string, T> | undefined, b: ReadonlyMa
 	if (a === b) return true;
 	if (!a || !b || a.size !== b.size) return false;
 	const next = b.entries();
-	for (const [id, row] of a) {
-		const other = next.next().value!;
-		if (id !== other[0] || !Bun.deepEquals(row, other[1], true)) return false;
+	{
+		const walked = firstKernel(a, ([id, row]): Returned<boolean> | undefined => {
+			const other = next.next().value!;
+			if (id !== other[0] || !Bun.deepEquals(row, other[1], true)) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -603,7 +642,9 @@ export class ReadGroup {
 		const anchor = attached[attached.length - 1];
 		if (!anchor) return false;
 		const batch = this.#repair?.batch ?? new Map(this.#batch());
-		for (const id of attached) batch.set(id, anchor);
+		each(attached, id => {
+			batch.set(id, anchor);
+		});
 		const rows = this.#repair?.usage ?? new Map(this.#usage());
 		rows.set(anchor, { ...request, ids: attached });
 		if (!this.#repair) {
@@ -651,10 +692,12 @@ export class ReadGroup {
 		this.#repair = undefined;
 		const entries = this.#entries.peek();
 		const previous = new Map<string, GroupEntry>();
-		for (const entry of entries) previous.set(entry.id, entry);
+		each(entries, entry => {
+			previous.set(entry.id, entry);
+		});
 		const next: GroupEntry[] = [];
 		const obfuscator = this.#obfuscator?.();
-		for (const [id, { args, result, timestamp }] of repair.reads) {
+		each(repair.reads, ([id, { args, result, timestamp }]) => {
 			const old = previous.get(id);
 			if (
 				old &&
@@ -666,7 +709,7 @@ export class ReadGroup {
 						sameToolResult(old.result, providerDisplayData(result, obfuscator))))
 			) {
 				next.push(timestamp === undefined || timestamp === old.timestamp ? old : { ...old, timestamp });
-				continue;
+				return;
 			}
 			const entry: GroupEntry = {
 				id,
@@ -676,7 +719,7 @@ export class ReadGroup {
 				...this.#argFields(args),
 			};
 			next.push(result ? this.#withResult(entry, result) : entry);
-		}
+		});
 		batch(() => {
 			if (entries.length !== next.length || next.some((entry, i) => entry !== entries[i])) this.#entries.set(next);
 			if (!sameOrderedRows(this.#usage.peek(), repair.usage)) this.#usage.set(repair.usage);
@@ -767,7 +810,9 @@ export class ReadGroup {
 	/** The group's status: error, else running (cancelled once sealed) while a read is pending, else done. */
 	status(entries: readonly ReadEntry[]): TspCardStatus {
 		let rank = 0;
-		for (const entry of entries) rank = Math.max(rank, STATUS_RANK[entry.status]);
+		each(entries, entry => {
+			rank = Math.max(rank, STATUS_RANK[entry.status]);
+		});
 		if (rank === STATUS_RANK.error) return "error";
 		if (rank === STATUS_RANK.pending) return this.#sealed() ? "cancelled" : "running";
 		return "done";
@@ -854,10 +899,10 @@ function termLink(row: SummaryRow): ReadTermRow["link"] {
 		return url ? { url } : undefined;
 	}
 	let line: number | undefined;
-	for (const target of row.targets) {
+	each(row.targets, target => {
 		const first = firstSelectorLine(target.selector);
 		if (first !== undefined && (line === undefined || first < line)) line = first;
-	}
+	});
 	return line === undefined ? { file } : { file, line };
 }
 
@@ -915,9 +960,12 @@ function FileRow(props: { readonly row: SummaryRow }): JSXNode {
 
 /** The peek of the first picture a row's reads returned ({@link readPeek}): it shows on hover, as in the gallery. */
 function rowPeek(row: SummaryRow): TspPropNode | undefined {
-	for (const { entry } of row.targets) {
-		const card = entry.result && !entry.result.isError ? readPeek(entry.result) : undefined;
-		if (card) return card;
+	{
+		const walked1 = firstKernel(row.targets, ({ entry }): Returned<TspPropNode | undefined> | undefined => {
+			const card = entry.result && !entry.result.isError ? readPeek(entry.result) : undefined;
+			if (card) return returning(card);
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -1102,7 +1150,9 @@ function groupView(
 				}
 			}
 		}
-		for (const entry of previews) body.push(<Preview entry={entry} group={group} />);
+		each(previews, entry => {
+			body.push(<Preview entry={entry} group={group} />);
+		});
 		(group.usageFor(rows).get(0) ?? []).forEach((usage, i) => {
 			body.push(<UsageText usage={usage} nodeKey={`u${i}`} />);
 		});
@@ -1116,7 +1166,7 @@ function groupView(
 				body.push(<UsageText usage={item} nodeKey={`u${index}.${i}`} />);
 			});
 		});
-		for (const entry of previews) {
+		each(previews, entry => {
 			const split = splitTarget(entry.path);
 			const sectionHead: TspSpan[] = [{ s: "path", t: shortenPath(split.path) || "…" }];
 			if (split.sel) sectionHead.push({ s: "muted", t: `:${split.sel}` });
@@ -1131,7 +1181,7 @@ function groupView(
 			);
 			const own = group.usageOf(entry.id);
 			if (own) body.push(<UsageText usage={own} nodeKey={`u${entry.id}`} />);
-		}
+		});
 	}
 	const term = groupTerm(group, entries, compact, activityLine);
 	const shared = {

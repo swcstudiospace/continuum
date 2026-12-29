@@ -11,6 +11,7 @@ import type { SourceMeta } from "../../capability/types";
 import { shortenPath } from "../../utils/render-utils";
 import type { InteractiveModeContext } from "../types";
 import { ruledTextView } from "./command-views";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type ScopeValue = "project" | "user";
 
@@ -35,7 +36,7 @@ export function* groupBySource<T>(
 	getSource: (item: T) => SourceMeta,
 ): Iterable<{ providerName: string; shortPath: string; items: T[] }> {
 	const groups = new Map<string, T[]>();
-	for (const item of items) {
+	each(items, item => {
 		const src = getSource(item);
 		const key = `${src.providerName}|${src.path}`;
 		let group = groups.get(key);
@@ -44,15 +45,15 @@ export function* groupBySource<T>(
 			groups.set(key, group);
 		}
 		group.push(item);
-	}
-	for (const [key, grouped] of groups) {
+	});
+	yield* Array.from(groups, ([key, grouped]) => {
 		const sepIdx = key.indexOf("|");
-		yield {
+		return {
 			providerName: key.slice(0, sepIdx),
 			shortPath: shortenPath(key.slice(sepIdx + 1)),
 			items: grouped,
 		};
-	}
+	});
 }
 
 /** Show command output between two rules (deferred while a turn streams). */

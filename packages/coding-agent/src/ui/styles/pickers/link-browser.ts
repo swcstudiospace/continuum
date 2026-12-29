@@ -21,6 +21,15 @@ import { takeExtensionLinks } from "@oh-my-pi/pi-tui/text/markdown/links";
 import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/render";
 import { padTo, pieces, sliceColumns, truncate } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** The browser's term facts. */
 export type LinkBrowserTerm = {
@@ -102,12 +111,12 @@ function layout(
 	const parts: LabelPart[] = [];
 	let link = -1;
 	const proseWidth = Math.max(1, width - PROSE_INSET);
-	for (const reply of replies) {
+	each(replies, reply => {
 		let previous: LabelPart | undefined;
-		for (const line of renderMarkdown(reply, proseWidth, { theme, linkSchemes: schemes })) {
+		each(renderMarkdown(reply, proseWidth, { theme, linkSchemes: schemes }), line => {
 			const row = rows.length;
 			const taken = takeExtensionLinks(line);
-			for (const [index, label] of taken.links.entries()) {
+			each(taken.links.entries(), ([index, label]) => {
 				// A label wrapped from the row above repeats its marker at this row's start.
 				const continued =
 					index === 0 && previous?.endsRow === true && previous.row === row - 1 && previous.url === label.href;
@@ -123,18 +132,22 @@ function layout(
 				};
 				parts.push(part);
 				previous = part;
-			}
+			});
 			rows.push(`${INDENT}${taken.row}`);
-		}
-	}
+		});
+	});
 	return { rows, parts };
 }
 
 /** A label's tag letters to try: its own (first first), then the alphabet. */
 function tagLetters(text: string): string[] {
 	const letters = new Set<string>();
-	for (const char of text.toLowerCase()) if (char >= "a" && char <= "z") letters.add(char);
-	for (const char of ALPHABET) letters.add(char);
+	each(text.toLowerCase(), char => {
+		if (char >= "a" && char <= "z") letters.add(char);
+	});
+	each(ALPHABET, char => {
+		letters.add(char);
+	});
 	return [...letters];
 }
 
@@ -146,9 +159,17 @@ function pickTag(text: string, used: ReadonlySet<string>, twoLetters = false): s
 		const single = letters.find(letter => !firsts.has(letter));
 		if (single !== undefined) return single;
 	}
-	for (const first of letters) {
-		if (used.has(first)) continue;
-		for (const second of letters) if (!used.has(`${first}${second}`)) return `${first}${second}`;
+	{
+		const walked1 = firstKernel(letters, (first): Returned<string | undefined> | undefined => {
+			if (used.has(first)) return;
+			{
+				const walked = firstKernel(letters, (second): Returned<string | undefined> | undefined => {
+					if (!used.has(`${first}${second}`)) return returning(`${first}${second}`);
+				});
+				if (walked) return walked;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -177,19 +198,19 @@ function assignTags(node: MeasuredBrowser, targets: readonly Target[]): { tag: s
 	});
 	let out: { tag: string; target: Target }[] = [];
 	let exhausted = false;
-	for (const [index, target] of targets.entries()) {
+	firstKernel(targets.entries(), ([index, target]) => {
 		let tag = tags[index];
 		if (tag === undefined) {
-			if (used.size >= MAX_TAGS) continue;
+			if (used.size >= MAX_TAGS) return;
 			tag = pickTag(target.text, used);
 			if (tag === undefined) {
 				exhausted = true;
-				break;
+				return BREAK;
 			}
 			used.add(tag);
 		}
 		out.push({ tag, target });
-	}
+	});
 	if (exhausted) {
 		used.clear();
 		out = targets.slice(0, MAX_TAGS).map(target => {
@@ -199,7 +220,11 @@ function assignTags(node: MeasuredBrowser, targets: readonly Target[]): { tag: s
 		});
 	}
 	const next = new Map<string, string>();
-	for (const { tag, target } of out) for (const key of target.keys) next.set(key, tag);
+	each(out, ({ tag, target }) => {
+		each(target.keys, key => {
+			next.set(key, tag);
+		});
+	});
 	node[kKept] = next;
 	return out;
 }
@@ -217,24 +242,30 @@ function overlayTags(row: string, tags: readonly { tag: string; col: number }[],
 	let next = 0;
 	let active: string[] = [];
 	const place = (): void => {
-		while (next < tags.length && tags[next]!.col <= col && skip === 0) {
-			const { tag } = tags[next++]!;
-			out += `\x1b[0m\x1b[1;7m${theme.style("accent", tag)}\x1b[22;27m\x1b[0m${active.join("")}`;
-			skip = tag.length;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(next < tags.length && tags[next]!.col <= col && skip === 0)) return BREAK;
+				const { tag } = tags[next++]!;
+				out += `\x1b[0m\x1b[1;7m${theme.style("accent", tag)}\x1b[22;27m\x1b[0m${active.join("")}`;
+				skip = tag.length;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	};
-	for (const piece of pieces(row)) {
+	each(pieces(row), piece => {
 		if (piece.escape) {
 			out += piece.text;
 			if (RESET_PATTERN.test(piece.text)) active = [];
 			else active.push(piece.text);
-			continue;
+			return;
 		}
 		place();
 		if (skip > 0) skip = Math.max(0, skip - piece.width);
 		else out += piece.text;
 		col += piece.width;
-	}
+	});
 	place();
 	return `${out}\x1b[0m`;
 }
@@ -264,8 +295,8 @@ defineRolePainter("card", "omp.overlay.linkBrowser", (node, cx): Block => {
 	// Labels in view, a label wrapped from the row above counted once.
 	const targets: Target[] = [];
 	let previous: LabelPart | undefined;
-	for (const part of parts) {
-		if (part.row < top || part.row >= top + shown.length) continue;
+	each(parts, part => {
+		if (part.row < top || part.row >= top + shown.length) return;
 		const key = `${part.row}\0${part.start}\0${part.link}`;
 		const last = targets.at(-1);
 		if (last && previous?.endsRow && previous.link === part.link && previous.row === part.row - 1 && part.row > top) {
@@ -281,10 +312,12 @@ defineRolePainter("card", "omp.overlay.linkBrowser", (node, cx): Block => {
 				text: part.text,
 			});
 		previous = part;
-	}
+	});
 	const tagged = assignTags(node as MeasuredBrowser, targets);
 	const cells = new Map<number, number>();
-	for (const { tag, target } of tagged) cells.set(target.row, (cells.get(target.row) ?? 0) + tag.length);
+	each(tagged, ({ tag, target }) => {
+		cells.set(target.row, (cells.get(target.row) ?? 0) + tag.length);
+	});
 	const crowded = [...cells.values()].some(count => count > contentWidth);
 	(node as MeasuredBrowser)[kMeasure] = {
 		max,
@@ -296,31 +329,42 @@ defineRolePainter("card", "omp.overlay.linkBrowser", (node, cx): Block => {
 	const lines = [...shown];
 	if (!crowded) {
 		const byRow = new Map<number, { tag: string; col: number }[]>();
-		for (const { tag, target } of tagged) {
-			if (!tag.startsWith(term.typed)) continue;
+		each(tagged, ({ tag, target }) => {
+			if (!tag.startsWith(term.typed)) return;
 			let row = byRow.get(target.row);
 			if (!row) byRow.set(target.row, (row = []));
 			row.push({ tag, col: target.start });
-		}
-		for (const [index, tags] of byRow) {
+		});
+		each(byRow, ([index, tags]) => {
 			tags.sort((a, b) => a.col - b.col);
 			let free = 0;
-			for (const placed of tags) {
+			each(tags, placed => {
 				placed.col = Math.max(placed.col, free);
 				free = placed.col + placed.tag.length;
-			}
+			});
 			let limit = contentWidth;
-			for (let i = tags.length - 1; i >= 0; i--) {
-				const placed = tags[i]!;
-				placed.col = Math.max(0, Math.min(placed.col, limit - placed.tag.length));
-				limit = placed.col;
+			{
+				let cursor = tags.length - 1;
+				const spin2 = (i: number, budget2: number): Break | undefined => {
+					if (!(i >= 0)) return BREAK;
+					const placed = tags[i]!;
+					placed.col = Math.max(0, Math.min(placed.col, limit - placed.tag.length));
+					limit = placed.col;
+
+					if (budget2 === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin2(i - 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor, 64));
 			}
 			lines[index] = overlayTags(lines[index]!, tags, theme);
-		}
+		});
 	}
 	const hits: Hit[] = [{ row: 0, col: 0, width, height: term.height, node }];
-	for (const part of parts) {
-		if (part.row < top || part.row >= top + shown.length) continue;
+	each(parts, part => {
+		if (part.row < top || part.row >= top + shown.length) return;
 		hits.push({
 			row: 3 + part.row - top,
 			col: part.start,
@@ -329,7 +373,7 @@ defineRolePainter("card", "omp.overlay.linkBrowser", (node, cx): Block => {
 			node,
 			item: part.url,
 		});
-	}
+	});
 	const bar = body.length > visible ? scrollbar(theme, body.length, top, visible) : undefined;
 	const rule = theme.style("border", "─".repeat(width));
 	const hint = crowded
@@ -343,9 +387,20 @@ defineRolePainter("card", "omp.overlay.linkBrowser", (node, cx): Block => {
 		),
 		rule,
 	];
-	for (let i = 0; i < visible; i++) {
-		const line = lines[i] ?? "";
-		rows.push(bar ? `${padTo(truncate(line, contentWidth), contentWidth)}${bar[i]}` : truncate(line, width));
+	{
+		let cursor2 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < visible)) return BREAK;
+			const line = lines[i] ?? "";
+			rows.push(bar ? `${padTo(truncate(line, contentWidth), contentWidth)}${bar[i]}` : truncate(line, width));
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	rows.push(truncate(` ${hint}`, width), rule);
 	return { rows, hits };

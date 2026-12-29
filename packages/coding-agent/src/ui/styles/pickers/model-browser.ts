@@ -38,6 +38,7 @@ import {
 import type { ConfiguredThinkingLevel } from "../../../utils/render-utils";
 import { segmentPalette } from "../segment-palette";
 import { caretField } from "./common";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export * from "../segment-palette";
 
@@ -79,11 +80,11 @@ export function segmentTrack(theme: Theme, labels: readonly string[], active: nu
 function columnsWidth(widths: readonly number[]): number {
 	let total = 0;
 	let count = 0;
-	for (const width of widths) {
-		if (width <= 0) continue;
+	each(widths, width => {
+		if (width <= 0) return;
 		total += width;
 		count++;
-	}
+	});
 	return count > 0 ? total + 2 * (count - 1) : 0;
 }
 
@@ -123,15 +124,15 @@ function windowColumns(theme: Theme, rows: readonly (ModelRowView | null)[], wid
 	let perf = 0;
 	let ctx = 0;
 	let cost = 0;
-	for (const row of rows) {
-		if (!row) continue;
+	each(rows, row => {
+		if (!row) return;
 		ctx = Math.max(ctx, visibleWidth(contextCell(theme, row)));
 		cost = Math.max(cost, visibleWidth(styledText(theme, row.cost)));
 		if (mode !== "off") {
 			intelligence = Math.max(intelligence, visibleWidth(intelligenceCell(theme, row)));
 			perf = Math.max(perf, visibleWidth(mode === "full" ? row.perf.full : row.perf.tps));
 		}
-	}
+	});
 	if (width - 2 - columnsWidth([intelligence, perf, ctx, cost]) < MIN_NAME_WIDTH) cost = 0;
 	if (width - 2 - columnsWidth([intelligence, perf, ctx, cost]) < MIN_NAME_WIDTH) ctx = 0;
 	return { intelligence, perf, ctx, cost, mode };
@@ -206,7 +207,7 @@ function detailRows(theme: Theme, detail: DetailView | undefined, width: number)
 	}
 	const chips: string[] = [];
 	if (detail.current) chips.push(theme.style("success", `${symbols.symbol("status.enabled")} current`));
-	for (const role of detail.roles) {
+	each(detail.roles, role => {
 		const glyph = themeThinkingGlyph(theme, role.level);
 		const suffix = glyph ? ` ${theme.style("dim", glyph)}` : "";
 		chips.push(
@@ -214,7 +215,7 @@ function detailRows(theme: Theme, detail: DetailView | undefined, width: number)
 				? `${theme.style("dim", `${symbols.symbol("status.shadowed")} ${role.label}`)}${suffix}`
 				: `${theme.fg(role.color ?? "muted", `${symbols.symbol("status.enabled")} ${role.label}`)}${suffix}`,
 		);
-	}
+	});
 	return [
 		facts,
 		chips.length > 0 ? truncate(`  ${chips.join(theme.style("dim", " · "))}`, width, symbols.ellipsis) : "",
@@ -232,7 +233,19 @@ export function modelBrowserRows(theme: Theme, view: ModelBrowserView, width: nu
 	const out = [` ${theme.style("accent", icon)} ${field}`, ""];
 	if (view.total === 0) {
 		out.push(truncate(theme.style("muted", view.empty), width, symbols.ellipsis));
-		for (let i = 1; i < view.maxVisible; i++) out.push("");
+		{
+			let cursor = 1;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < view.maxVisible)) return BREAK;
+				out.push("");
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 	} else {
 		const rowWidth = width - 1;
 		const columns = windowColumns(theme, view.rows, width);
@@ -244,10 +257,36 @@ export function modelBrowserRows(theme: Theme, view: ModelBrowserView, width: nu
 		);
 		if (view.total > rows.length) {
 			const bar = scrollbar(theme, view.total, view.start, rows.length);
-			for (let i = 0; i < rows.length; i++)
-				out.push(`${padTo(truncate(rows[i]!, rowWidth, symbols.ellipsis), rowWidth)}${bar[i]}`);
-		} else for (const row of rows) out.push(truncate(row, width, symbols.ellipsis));
-		for (let i = rows.length; i < view.maxVisible; i++) out.push("");
+			{
+				let cursor2 = 0;
+				const spin2 = (i: number, budget2: number): Break | undefined => {
+					if (!(i < rows.length)) return BREAK;
+					out.push(`${padTo(truncate(rows[i]!, rowWidth, symbols.ellipsis), rowWidth)}${bar[i]}`);
+					if (budget2 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor2, 64));
+			}
+		} else
+			each(rows, row => {
+				out.push(truncate(row, width, symbols.ellipsis));
+			});
+		{
+			let cursor3 = rows.length;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < view.maxVisible)) return BREAK;
+				out.push("");
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
+		}
 	}
 	out.push("", ...detailRows(theme, view.detail, width));
 	return out;

@@ -77,6 +77,7 @@ import { turnSearchText } from "./copy-selector";
 import { TurnViews } from "./transcript-turns";
 import { filterPatterns, handleTurnFilterKey, restOnMatch, stepShown, type TurnFilterHandlers } from "./turn-filter";
 import { ActionButton } from "../panels/common";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface RewindSelectorProps extends RewindOpen {
 	readonly entries: readonly TranscriptEntryLike[];
@@ -118,12 +119,12 @@ function textOf(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	const parts: string[] = [];
-	for (const block of content) {
-		if (!block || typeof block !== "object" || !("type" in block)) continue;
+	each(content, block => {
+		if (!block || typeof block !== "object" || !("type" in block)) return;
 		if (block.type === "text" && "text" in block && typeof block.text === "string") parts.push(block.text);
 		else if (block.type === "toolCall" && "name" in block && "arguments" in block)
 			parts.push(`${String(block.name)} ${Object.values(block.arguments as object).join(" ")}`);
-	}
+	});
 	return parts.join("\n");
 }
 
@@ -144,7 +145,7 @@ export function hasRewindPoint(entries: readonly TranscriptEntryLike[]): boolean
 /** The rewind points of `entries`: one per user prompt and per assistant reply (tool results join the reply, which rewinds onto its last result). */
 function rewindTargets(entries: readonly TranscriptEntryLike[]): RewindTarget[] {
 	const targets: RewindTarget[] = [];
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (isRewindPoint(entry)) {
 			const message = entry.message;
 			targets.push({
@@ -165,7 +166,7 @@ function rewindTargets(entries: readonly TranscriptEntryLike[]): RewindTarget[] 
 				messages: [...last.messages, message],
 			});
 		}
-	}
+	});
 	return targets;
 }
 
@@ -279,23 +280,23 @@ function pageItems(replica: TranscriptReplica): PageItems {
 			};
 			// A reply's `col` draws the content between two tool calls, its parts keyed by index from there.
 			let offset = 0;
-			for (const node of nodes) {
+			each(nodes, node => {
 				if (node.kind === "col" && String(node.props().role ?? "").startsWith("omp.assistant")) {
-					for (const child of node.children()) {
+					each(node.children(), child => {
 						const slot = PART_KEY.exec(child.key() ?? "");
-						if (!slot) continue;
+						if (!slot) return;
 						parts.add(child);
 						item(child, node, offset + Number(slot[2]));
-					}
-					continue;
+					});
+					return;
 				}
 				const key = node.props().key;
 				const call =
 					typeof key === "string" ? content.findIndex(part => part.type === "toolCall" && part.id === key) : -1;
-				if (call < 0) continue;
+				if (call < 0) return;
 				item(node, node, call);
 				offset = call + 1;
-			}
+			});
 		}
 		if (items.length === first && nodes.length > 0) {
 			// One stop for the whole turn: a prompt, a notice, a reply whose parts draw no items of their own.
@@ -311,14 +312,14 @@ function pageItems(replica: TranscriptReplica): PageItems {
 		}
 		// The turn's other nodes outline the item before them (the turn's first above its first item).
 		let owner = first;
-		for (const node of nodes) {
+		each(nodes, node => {
 			const own = owners.get(node);
 			if (own !== undefined) owner = own;
 			else if (items.length > first) {
 				const lastChild = node.children().findLast(child => owners.has(child));
 				owners.set(node, lastChild ? owners.get(lastChild)! : owner);
 			}
-		}
+		});
 	});
 	return { items, owners, parts };
 }
@@ -363,8 +364,38 @@ function nearestShown(lane: TurnLane, selected: number): number {
 	const count = lane.turns.length;
 	if (selected < 0 || selected >= count) return lane.turns.findIndex((_, index) => lane.shows(index));
 	if (lane.shows(selected)) return selected;
-	for (let above = selected - 1; above >= 0; above--) if (lane.shows(above)) return above;
-	for (let below = selected + 1; below < count; below++) if (lane.shows(below)) return below;
+	{
+		let cursor2 = selected - 1;
+		const spin = (above: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(above >= 0)) return BREAK;
+			if (lane.shows(above)) return returning(above);
+			if (budget === 0) {
+				cursor2 = above - 1;
+				return;
+			}
+			return spin(above - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
+	{
+		let cursor3 = selected + 1;
+		const spin2 = (below: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(below < count)) return BREAK;
+			if (lane.shows(below)) return returning(below);
+			if (budget2 === 0) {
+				cursor3 = below + 1;
+				return;
+			}
+			return spin2(below + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor3, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
+	}
 	return selected;
 }
 
@@ -413,7 +444,9 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 	/** ^O: tool output and thinking expanded, in every replica (those replayed later too). */
 	let expanded = false;
 	onCleanup(() => {
-		for (const replica of replicas) replica.dispose();
+		each(replicas, replica => {
+			replica.dispose();
+		});
 	});
 	const views = new TurnViews(props.jobResults);
 	const laneOf = (entries: readonly TranscriptEntryLike[], clipped: boolean): TurnLane => {
@@ -511,8 +544,19 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 		const lane = main();
 		const patterns = filterPatterns(filter()?.text ?? "");
 		const shown: number[] = [];
-		for (let index = 0; index < lane.turns.length; index++) {
-			if (lane.shows(index) && patterns.every(pattern => pattern.test(lane.text(index)))) shown.push(index);
+		{
+			let cursor4 = 0;
+			const spin3 = (index: number, budget3: number): Break | undefined => {
+				if (!(index < lane.turns.length)) return BREAK;
+				if (lane.shows(index) && patterns.every(pattern => pattern.test(lane.text(index)))) shown.push(index);
+
+				if (budget3 === 0) {
+					cursor4 = index + 1;
+					return;
+				}
+				return spin3(index + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor4, 64));
 		}
 		return shown;
 	});
@@ -536,10 +580,19 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 	/** Step the current path by `delta` to the nearest shown turn `accept` takes; above the replayed tail, load the rest first. */
 	const move = (delta: -1 | 1, accept: (turn: LaneTurn) => boolean): void => {
 		const lane = main();
-		for (let at = selected() + delta; at >= 0 && at < lane.turns.length; at += delta) {
-			if (lane.shows(at) && accept(lane.turns[at]!)) {
-				toMain(at);
-				return;
+		{
+			let at = selected() + delta;
+			{
+				const walked2 = unfold(() => {
+					if (!(at >= 0 && at < lane.turns.length)) return BREAK;
+					if (lane.shows(at) && accept(lane.turns[at]!)) {
+						toMain(at);
+						return returning(undefined);
+					}
+
+					at += delta;
+				});
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 			}
 		}
 		if (delta < 0 && truncated()) {
@@ -557,7 +610,14 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 		const lane = columns()[variant() - 1]?.lane;
 		const count = lane?.turns.length ?? 0;
 		let at = siblingSelected() + delta;
-		while (lane && at >= 0 && at < count && !lane.shows(at)) at += delta;
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(lane && at >= 0 && at < count && !lane.shows(at))) return BREAK;
+				at += delta;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
+		}
 		if (at >= 0 && at < count) siblingSelected.set(at);
 		else if (delta === -1) {
 			// Off the top of a sibling branch: back to the current path above the fork.
@@ -605,7 +665,9 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 	const toggleExpanded = (): void => {
 		views.toggleExpanded();
 		expanded = !expanded;
-		for (const replica of replicas) replica.expanded.set(expanded);
+		each(replicas, replica => {
+			replica.expanded.set(expanded);
+		});
 	};
 	/** A click on a turn of the page: the outline moves there, as stepping would. */
 	const pick = (place: BlockPlace): void => {
@@ -877,44 +939,56 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 			const forksAt = new Map<TranscriptBlock, UiNode>();
 			if (column === "main" && props.branchesAt) {
 				const stripped = columns().length > 0 ? of.turns[selected()]?.turnId : undefined;
-				for (const turn of source.turns) {
+				each(source.turns, turn => {
 					const head = turn.blocks[0];
-					if (!head || turn.turnId === stripped) continue;
+					if (!head || turn.turnId === stripped) return;
 					const node = forkMarker(turn.turnId);
 					if (node) forksAt.set(head, node);
-				}
+				});
 			}
 			let after = false;
-			for (let index = from; index < (to ?? blocks.length); index++) {
-				const block = blocks[index]!;
-				const fork = forksAt.get(block);
-				if (fork) out.push(fork);
-				for (const node of block.native()) {
-					const item = owners.get(node) ?? -1;
-					if (node === target?.top) {
-						if (target.node === node) places.set(node, { mark: "pick", column, turn: item });
-						else {
-							places.set(node, { column, turn: item });
-							// The picked part inside its reply: the parts after it drop.
-							let below = false;
-							for (const child of node.children()) {
-								const part = owners.get(child);
-								if (part === undefined) continue;
-								if (child === target.node) places.set(child, { mark: "pick", column, turn: part });
-								else places.set(child, below ? { mark: "drop", column, turn: part } : { column, turn: part });
-								if (part === picked) below = true;
+			{
+				let cursor5 = from;
+				const spin5 = (index: number, budget5: number): Break | undefined => {
+					if (!(index < (to ?? blocks.length))) return BREAK;
+					const block = blocks[index]!;
+					const fork = forksAt.get(block);
+					if (fork) out.push(fork);
+					each(block.native(), node => {
+						const item = owners.get(node) ?? -1;
+						if (node === target?.top) {
+							if (target.node === node) places.set(node, { mark: "pick", column, turn: item });
+							else {
+								places.set(node, { column, turn: item });
+								// The picked part inside its reply: the parts after it drop.
+								let below = false;
+								each(node.children(), child => {
+									const part = owners.get(child);
+									if (part === undefined) return;
+									if (child === target.node) places.set(child, { mark: "pick", column, turn: part });
+									else
+										places.set(child, below ? { mark: "drop", column, turn: part } : { column, turn: part });
+									if (part === picked) below = true;
+								});
 							}
+							after = true;
+						} else {
+							places.set(node, after ? { mark: "drop", column, turn: item } : { column, turn: item });
+							each(node.children(), child => {
+								const part = owners.get(child);
+								if (part !== undefined) places.set(child, { column, turn: part });
+							});
 						}
-						after = true;
-					} else {
-						places.set(node, after ? { mark: "drop", column, turn: item } : { column, turn: item });
-						for (const child of node.children()) {
-							const part = owners.get(child);
-							if (part !== undefined) places.set(child, { column, turn: part });
-						}
+						out.push(markedNode(node));
+					});
+
+					if (budget5 === 0) {
+						cursor5 = index + 1;
+						return;
 					}
-					out.push(markedNode(node));
-				}
+					return spin5(index + 1, budget5 - 1);
+				};
+				unfold(() => spin5(cursor5, 64));
 			}
 		};
 		if (filter()) {
@@ -927,18 +1001,18 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 					node,
 					node === target?.node ? { mark: "pick", column: "main", turn } : { column: "main", turn },
 				);
-			for (const turn of new Set(shown.map(index => items[index]!.turn))) {
-				for (const block of replica.turns[turn]!.blocks) {
-					for (const node of block.native()) {
+			each(new Set(shown.map(index => items[index]!.turn)), turn => {
+				each(replica.turns[turn]!.blocks, block => {
+					each(block.native(), node => {
 						place(node, owners.get(node) ?? -1);
-						for (const child of node.children()) {
+						each(node.children(), child => {
 							const part = owners.get(child);
 							if (part !== undefined) place(child, part);
-						}
+						});
 						nodes.push(markedNode(node));
-					}
-				}
-			}
+					});
+				});
+			});
 			if (shown.length === 0) nodes.push(empty());
 			return { nodes, strip: NO_STRIP, places };
 		}

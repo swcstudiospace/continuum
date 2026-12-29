@@ -1,4 +1,5 @@
 import { closesFence, openingFence } from "../../../utils/render-utils";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Markdown structure awareness for the magic-keyword affordances (see
@@ -20,7 +21,14 @@ const TAG_NAME = /[A-Za-z][A-Za-z0-9-]*/y;
 /** Index just past the run of backticks beginning at `i`. */
 function backtickRunEnd(text: string, i: number, n: number): number {
 	let j = i;
-	while (j < n && text[j] === "`") j++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(j < n && text[j] === "`")) return BREAK;
+			j++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return j;
 }
 
@@ -32,18 +40,27 @@ function backtickRunEnd(text: string, i: number, n: number): number {
  */
 function findBacktickClose(text: string, from: number, n: number, runLen: number, masked: Uint8Array): number {
 	let k = from;
-	while (k < n) {
-		if (masked[k]) {
+	{
+		const spin2 = (budget2: number): Returned<number> | Break | undefined => {
+			if (!(k < n)) return BREAK;
+			if (masked[k]) {
+				k++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			if (text[k] === "`") {
+				const e = backtickRunEnd(text, k, n);
+				if (e - k === runLen) return returning(e);
+				k = e;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
 			k++;
-			continue;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (text[k] === "`") {
-			const e = backtickRunEnd(text, k, n);
-			if (e - k === runLen) return e;
-			k = e;
-			continue;
-		}
-		k++;
 	}
 	return -1;
 }
@@ -55,18 +72,44 @@ function findBacktickClose(text: string, from: number, n: number, runLen: number
  */
 function findTagEnd(text: string, j: number, n: number): number {
 	let quote = "";
-	for (let k = j; k < n; k++) {
-		const ch = text[k];
-		if (quote) {
-			if (ch === quote) quote = "";
-			continue;
+	{
+		let cursor = j;
+		const spin3 = (k: number, budget3: number): Returned<number> | Break | undefined => {
+			if (!(k < n)) return BREAK;
+			const ch = text[k];
+			if (quote) {
+				if (ch === quote) quote = "";
+				{
+					if (budget3 === 0) {
+						cursor = k + 1;
+						return;
+					}
+					return spin3(k + 1, budget3 - 1);
+				}
+			}
+			if (ch === '"' || ch === "'") {
+				quote = ch;
+				{
+					if (budget3 === 0) {
+						cursor = k + 1;
+						return;
+					}
+					return spin3(k + 1, budget3 - 1);
+				}
+			}
+			if (ch === ">") return returning(k);
+			if (ch === "<") return returning(-1);
+
+			if (budget3 === 0) {
+				cursor = k + 1;
+				return;
+			}
+			return spin3(k + 1, budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		if (ch === '"' || ch === "'") {
-			quote = ch;
-			continue;
-		}
-		if (ch === ">") return k;
-		if (ch === "<") return -1;
 	}
 	return -1;
 }
@@ -81,37 +124,46 @@ function findMatchingClose(text: string, start: number, n: number, name: string,
 	const lname = name.toLowerCase();
 	let depth = 1;
 	let k = start;
-	while (k < n) {
-		if (masked[k] || text[k] !== "<") {
-			k++;
-			continue;
-		}
-		let m = k + 1;
-		let isClose = false;
-		if (text[m] === "/") {
-			isClose = true;
-			m++;
-		}
-		TAG_NAME.lastIndex = m;
-		const nm = TAG_NAME.exec(text);
-		if (!nm) {
-			k++;
-			continue;
-		}
-		const gt = findTagEnd(text, TAG_NAME.lastIndex, n);
-		if (gt < 0) {
-			k++;
-			continue;
-		}
-		if (nm[0].toLowerCase() === lname) {
-			if (isClose) {
-				depth--;
-				if (depth === 0) return gt + 1;
-			} else if (text[gt - 1] !== "/") {
-				depth++;
+	{
+		const spin4 = (budget4: number): Returned<number> | Break | undefined => {
+			if (!(k < n)) return BREAK;
+			if (masked[k] || text[k] !== "<") {
+				k++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
 			}
+			let m = k + 1;
+			let isClose = false;
+			if (text[m] === "/") {
+				isClose = true;
+				m++;
+			}
+			TAG_NAME.lastIndex = m;
+			const nm = TAG_NAME.exec(text);
+			if (!nm) {
+				k++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			}
+			const gt = findTagEnd(text, TAG_NAME.lastIndex, n);
+			if (gt < 0) {
+				k++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			}
+			if (nm[0].toLowerCase() === lname) {
+				if (isClose) {
+					depth--;
+					if (depth === 0) return returning(gt + 1);
+				} else if (text[gt - 1] !== "/") {
+					depth++;
+				}
+			}
+			k = gt + 1;
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin4(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		k = gt + 1;
 	}
 	return -1;
 }
@@ -126,7 +178,16 @@ function maskTagAt(text: string, i: number, n: number, masked: Uint8Array): numb
 	if (text.startsWith("<!--", i)) {
 		const end = text.indexOf("-->", i + 4);
 		const stop = end < 0 ? n : end + 3;
-		for (let p = i; p < stop; p++) masked[p] = 1;
+		{
+			let p = i;
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(p < stop)) return BREAK;
+				masked[p] = 1;
+				p++;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
+		}
 		return stop;
 	}
 	let j = i + 1;
@@ -142,11 +203,29 @@ function maskTagAt(text: string, i: number, n: number, masked: Uint8Array): numb
 	if (gt < 0) return i;
 	const tagEnd = gt + 1;
 	const selfClosing = text[gt - 1] === "/";
-	for (let p = i; p < tagEnd; p++) masked[p] = 1;
+	{
+		let p = i;
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(p < tagEnd)) return BREAK;
+			masked[p] = 1;
+			p++;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
+	}
 	if (closing || selfClosing) return tagEnd;
 	const close = findMatchingClose(text, tagEnd, n, nm[0], masked);
 	if (close < 0) return tagEnd;
-	for (let p = tagEnd; p < close; p++) masked[p] = 1;
+	{
+		let p = tagEnd;
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(p < close)) return BREAK;
+			masked[p] = 1;
+			p++;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
+	}
 	return close;
 }
 
@@ -183,59 +262,106 @@ export function splitNonProse(text: string): { readonly prose: string; readonly 
 	let fenceChar = "";
 	let fenceLen = 0;
 	let lineStart = 0;
-	while (lineStart <= n) {
-		let nl = text.indexOf("\n", lineStart);
-		if (nl < 0) nl = n;
-		const line = text.slice(lineStart, nl);
-		if (fenceChar) {
-			for (let p = lineStart; p < nl; p++) masked[p] = 1;
-			if (closesFence(line, fenceChar, fenceLen)) {
-				fenceChar = "";
-				fenceLen = 0;
+	{
+		const spin10 = (budget8: number): Break | undefined => {
+			if (!(lineStart <= n)) return BREAK;
+			let nl = text.indexOf("\n", lineStart);
+			if (nl < 0) nl = n;
+			const line = text.slice(lineStart, nl);
+			if (fenceChar) {
+				{
+					let p = lineStart;
+					const spin8 = (budget9: number): Break | undefined => {
+						if (!(p < nl)) return BREAK;
+						masked[p] = 1;
+						p++;
+						return budget9 === 0 ? undefined : spin8(budget9 - 1);
+					};
+					unfold(() => spin8(64));
+				}
+				if (closesFence(line, fenceChar, fenceLen)) {
+					fenceChar = "";
+					fenceLen = 0;
+				}
+			} else {
+				const fence = openingFence(line);
+				if (fence) {
+					fenceChar = fence.char;
+					fenceLen = fence.len;
+					{
+						let p = lineStart;
+						const spin9 = (budget10: number): Break | undefined => {
+							if (!(p < nl)) return BREAK;
+							masked[p] = 1;
+							p++;
+							return budget10 === 0 ? undefined : spin9(budget10 - 1);
+						};
+						unfold(() => spin9(64));
+					}
+				}
 			}
-		} else {
-			const fence = openingFence(line);
-			if (fence) {
-				fenceChar = fence.char;
-				fenceLen = fence.len;
-				for (let p = lineStart; p < nl; p++) masked[p] = 1;
-			}
-		}
-		if (nl === n) break;
-		lineStart = nl + 1;
+			if (nl === n) return BREAK;
+			lineStart = nl + 1;
+
+			return budget8 === 0 ? undefined : spin10(budget8 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 
 	// Phase 2: inline code spans and HTML/XML, over not-yet-masked regions.
 	let i = 0;
-	while (i < n) {
-		if (masked[i]) {
-			i++;
-			continue;
-		}
-		const c = text[i];
-		if (c === "`") {
-			const runEnd = backtickRunEnd(text, i, n);
-			const close = findBacktickClose(text, runEnd, n, runEnd - i, masked);
-			if (close >= 0) {
-				for (let p = i; p < close; p++) masked[p] = 1;
-				codeSpans.push({ from: i, to: close });
-				i = close;
-			} else {
-				i = runEnd;
+	{
+		const spin12 = (budget11: number): Break | undefined => {
+			if (!(i < n)) return BREAK;
+			if (masked[i]) {
+				i++;
+				return budget11 === 0 ? undefined : spin12(budget11 - 1);
 			}
-			continue;
-		}
-		if (c === "<") {
-			const end = maskTagAt(text, i, n, masked);
-			i = end > i ? end : i + 1;
-			continue;
-		}
-		i++;
+			const c = text[i];
+			if (c === "`") {
+				const runEnd = backtickRunEnd(text, i, n);
+				const close = findBacktickClose(text, runEnd, n, runEnd - i, masked);
+				if (close >= 0) {
+					{
+						let p = i;
+						const spin11 = (budget12: number): Break | undefined => {
+							if (!(p < close)) return BREAK;
+							masked[p] = 1;
+							p++;
+							return budget12 === 0 ? undefined : spin11(budget12 - 1);
+						};
+						unfold(() => spin11(64));
+					}
+					codeSpans.push({ from: i, to: close });
+					i = close;
+				} else {
+					i = runEnd;
+				}
+				return budget11 === 0 ? undefined : spin12(budget11 - 1);
+			}
+			if (c === "<") {
+				const end = maskTagAt(text, i, n, masked);
+				i = end > i ? end : i + 1;
+				return budget11 === 0 ? undefined : spin12(budget11 - 1);
+			}
+			i++;
+
+			return budget11 === 0 ? undefined : spin12(budget11 - 1);
+		};
+		unfold(() => spin12(64));
 	}
 
 	const arr = text.split("");
-	for (let p = 0; p < n; p++) {
-		if (masked[p] && arr[p] !== "\n") arr[p] = " ";
+	{
+		let p = 0;
+		const spin13 = (budget13: number): Break | undefined => {
+			if (!(p < n)) return BREAK;
+			if (masked[p] && arr[p] !== "\n") arr[p] = " ";
+
+			p++;
+			return budget13 === 0 ? undefined : spin13(budget13 - 1);
+		};
+		unfold(() => spin13(64));
 	}
 	return { prose: arr.join(""), codeSpans };
 }

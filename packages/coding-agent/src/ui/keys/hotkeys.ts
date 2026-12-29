@@ -8,6 +8,7 @@ import { canonicalKeyId } from "../../config/keybindings/key-id";
 import type { KeybindingsManager } from "../../config/keybindings/keybindings";
 import { keyHintPlatform } from "@oh-my-pi/pi-tui/theme/keys";
 import { formatKeyHint, formatKeyHints } from "./hints";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One piece of a shortcut cell: key alternatives (ids like `ctrl+r`; none: unbound), a typed token (`#<number>`), or prose. */
 export type HotkeyPart = { readonly keys: readonly string[] } | { readonly token: string } | { readonly text: string };
@@ -156,10 +157,12 @@ export function hotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
 /** The hotkey reference as markdown tables, platform- and binding-aware. */
 export function buildHotkeysMarkdown(keybindings: KeybindingsManager): string {
 	const lines: string[] = [];
-	for (const [index, group] of hotkeyGroups(keybindings).entries()) {
+	each(hotkeyGroups(keybindings).entries(), ([index, group]) => {
 		if (index > 0) lines.push("");
 		lines.push(`**${group.title}**`, "| Key | Action |", "|-----|--------|");
-		for (const row of group.rows) lines.push(`| ${row.keys.map(cell).join("")} | ${row.action} |`);
-	}
+		each(group.rows, row => {
+			lines.push(`| ${row.keys.map(cell).join("")} | ${row.action} |`);
+		});
+	});
 	return lines.join("\n");
 }

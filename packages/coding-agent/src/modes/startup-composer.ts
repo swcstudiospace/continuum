@@ -18,6 +18,7 @@ import { type StartupCache, type StartupPreferences, sharedStartupCache } from "
 import { predictedStatusLine, type StatusPrediction } from "./interactive/status-prediction";
 import { ownStartupFrame } from "./startup-frame";
 import type { ComposerThemePreferences } from "./view-model/prompt/composer-cache";
+import { type Returned, each, first, firstAsync, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The preferences a frame starts with when nothing is cached. */
 const STARTUP_DEFAULTS: StartupPreferences = {
@@ -65,8 +66,11 @@ export async function overlaysKeepPrepaint(files: readonly string[]): Promise<bo
 	const [{ all }] = await Promise.all([import("../config/registry"), import("./settings")]);
 	const ids = all().flatMap(setting => (setting.definition.prepaint ? [setting.id] : []));
 	try {
-		for (const file of paths) {
-			if (configuresAny(await readConfigOverlay(file), ids)) return false;
+		{
+			const walked = await firstAsync(paths, async (file): Promise<Returned<boolean> | undefined> => {
+				if (configuresAny(await readConfigOverlay(file), ids)) return returning(false);
+			});
+			if (walked) return walked.value;
 		}
 	} catch {
 		return false;
@@ -76,12 +80,15 @@ export async function overlaysKeepPrepaint(files: readonly string[]): Promise<bo
 
 /** Whether `layer` (nested under `prefix`) sets one of `ids` or a scalar at a group holding one. */
 function configuresAny(layer: Record<string, unknown>, ids: readonly string[], prefix = ""): boolean {
-	for (const key in layer) {
-		const value = layer[key];
-		const id = prefix ? `${prefix}.${key}` : key;
-		if (ids.includes(id)) return true;
-		if (!ids.some(target => target.startsWith(`${id}.`))) continue;
-		if (!isRecord(value) || configuresAny(value, ids, id)) return true;
+	{
+		const walked1 = first(forInKeys(layer), (key): Returned<boolean> | undefined => {
+			const value = layer[key];
+			const id = prefix ? `${prefix}.${key}` : key;
+			if (ids.includes(id)) return returning(true);
+			if (!ids.some(target => target.startsWith(`${id}.`))) return;
+			if (!isRecord(value) || configuresAny(value, ids, id)) return returning(true);
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -157,7 +164,10 @@ function startFrame(options: PrepaintComposerOptions) {
 	});
 	const releaseKeys = (replay?: boolean) => {
 		removeStartupKeys();
-		if (replay) for (const event of deferred) frame.shell.input(event);
+		if (replay)
+			each(deferred, event => {
+				frame.shell.input(event);
+			});
 		deferred.length = 0;
 	};
 	const started = frame.start({

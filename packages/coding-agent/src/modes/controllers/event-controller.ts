@@ -94,6 +94,16 @@ import { usageMetrics } from "../../ui/overlays/panels/usage-row";
 import type { WaitRun } from "../../ui/tools/wait";
 import { StreamingRevealController } from "./streaming-reveal";
 import { streamingStringKeysForTool, ToolArgsRevealController } from "./tool-args-reveal";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Host compaction/retry activity from a collab `state` snapshot; absent from hosts that predate it. */
 export interface GuestHostActivity {
@@ -334,7 +344,9 @@ function messagePersistenceKey(view: AssistantView): string | undefined {
 /** Merge rules into a TTSR list, deduped by name. */
 function mergeRules(rules: readonly NotificationRule[], added: readonly NotificationRule[]): NotificationRule[] {
 	const merged = [...rules];
-	for (const rule of added) if (!merged.some(existing => existing.name === rule.name)) merged.push(rule);
+	each(added, rule => {
+		if (!merged.some(existing => existing.name === rule.name)) merged.push(rule);
+	});
 	return merged;
 }
 
@@ -771,7 +783,12 @@ export class EventController {
 	/** Settle a closed read group whose reads all landed (no call id routes to it any more). */
 	#settleClosedReadGroup(group: PendingTool): void {
 		if (!this.#closedReadGroups.has(group)) return;
-		for (const tool of this.ctx.pendingTools.values()) if (tool === group) return;
+		{
+			const walked = first(this.ctx.pendingTools.values(), tool => {
+				if (tool === group) return returning(undefined);
+			});
+			if (walked) return walked.value;
+		}
 		this.#closedReadGroups.delete(group);
 		this.ctx.shell.transcript.settle(group.block);
 	}
@@ -796,22 +813,25 @@ export class EventController {
 	 */
 	#sealAbandonedForegroundTools(keepExecuting = false): void {
 		const keptIds = new Set(this.#backgroundCallIds);
-		if (keepExecuting) for (const toolCallId of this.#executionStartedCallIds) keptIds.add(toolCallId);
+		if (keepExecuting)
+			each(this.#executionStartedCallIds, toolCallId => {
+				keptIds.add(toolCallId);
+			});
 		const kept = new Set<PendingTool>();
-		for (const toolCallId of keptIds) {
+		each(keptIds, toolCallId => {
 			const tool = this.ctx.pendingTools.get(toolCallId);
 			if (tool) kept.add(tool);
-		}
-		for (const tool of this.#toolTimelineComponents.values()) {
+		});
+		each(this.#toolTimelineComponents.values(), tool => {
 			if ((tool.call || tool.group) && !kept.has(tool)) tool.seal();
-		}
-		for (const [toolCallId, tool] of this.ctx.pendingTools) {
-			if (keptIds.has(toolCallId)) continue;
+		});
+		each(this.ctx.pendingTools, ([toolCallId, tool]) => {
+			if (keptIds.has(toolCallId)) return;
 			// A read group shared with a kept call stays live; only this call leaves it.
 			if (!kept.has(tool)) tool.seal();
 			this.ctx.pendingTools.delete(toolCallId);
 			this.#resolvePreview(toolCallId);
-		}
+		});
 		this.#backgroundCallIds = new Set(
 			Array.from(this.#backgroundCallIds).filter(toolCallId => this.ctx.pendingTools.has(toolCallId)),
 		);
@@ -828,33 +848,74 @@ export class EventController {
 		const transcript = this.ctx.shell.transcript;
 		const blocks = transcript.blocks();
 		const idsByCard = new Map<PendingTool, string[]>();
-		for (const [toolCallId, tool] of this.ctx.pendingTools) {
+		each(this.ctx.pendingTools, ([toolCallId, tool]) => {
 			const ids = idsByCard.get(tool);
 			if (ids) ids.push(toolCallId);
 			else idsByCard.set(tool, [toolCallId]);
-		}
-		for (let index = blocks.length - 1; index >= 0 && !transcript.retired(blocks[index]!); index--) {
-			const block = blocks[index]!;
-			const entry = this.ctx.transcriptEntry(block);
-			if (entry?.kind !== "tool" || !entry.tool.call || isSettled(block.node)) continue;
-			const card = entry.tool;
-			// A card holding its final result is done, not orphaned: a waiting `wait` poll stays
-			// live on purpose until the next call replaces it.
-			if (card.call?.facts.result() !== undefined && !card.call.facts.partial()) continue;
-			const ids = idsByCard.get(card);
-			if (ids === undefined) {
+		});
+		{
+			let cursor = blocks.length - 1;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index >= 0 && !transcript.retired(blocks[index]!))) return BREAK;
+				const block = blocks[index]!;
+				const entry = this.ctx.transcriptEntry(block);
+				if (entry?.kind !== "tool" || !entry.tool.call || isSettled(block.node)) {
+					if (budget === 0) {
+						cursor = index - 1;
+						return;
+					}
+					return spin(index - 1, budget - 1);
+				}
+				const card = entry.tool;
+				// A card holding its final result is done, not orphaned: a waiting `wait` poll stays
+				// live on purpose until the next call replaces it.
+				if (card.call?.facts.result() !== undefined && !card.call.facts.partial()) {
+					if (budget === 0) {
+						cursor = index - 1;
+						return;
+					}
+					return spin(index - 1, budget - 1);
+				}
+				const ids = idsByCard.get(card);
+				if (ids === undefined) {
+					card.seal();
+					{
+						if (budget === 0) {
+							cursor = index - 1;
+							return;
+						}
+						return spin(index - 1, budget - 1);
+					}
+				}
+				if (!fresh) {
+					if (budget === 0) {
+						cursor = index - 1;
+						return;
+					}
+					return spin(index - 1, budget - 1);
+				}
+				if (ids.some(id => this.#executionStartedCallIds.has(id) || this.#backgroundCallIds.has(id))) {
+					if (budget === 0) {
+						cursor = index - 1;
+						return;
+					}
+					return spin(index - 1, budget - 1);
+				}
+				each(ids, id => {
+					this.#toolArgsReveal.finish(id);
+					this.ctx.pendingTools.delete(id);
+					this.#resolvePreview(id);
+					this.#forgetToolIntent(id);
+				});
 				card.seal();
-				continue;
-			}
-			if (!fresh) continue;
-			if (ids.some(id => this.#executionStartedCallIds.has(id) || this.#backgroundCallIds.has(id))) continue;
-			for (const id of ids) {
-				this.#toolArgsReveal.finish(id);
-				this.ctx.pendingTools.delete(id);
-				this.#resolvePreview(id);
-				this.#forgetToolIntent(id);
-			}
-			card.seal();
+
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 
@@ -866,7 +927,9 @@ export class EventController {
 	 * frontier blocks history retirement. Idempotent for settled segments.
 	 */
 	#finalizeAbandonedPostToolSegments(): void {
-		for (const segment of this.#postToolAssistantComponents.values()) segment.finalized.set(true);
+		each(this.#postToolAssistantComponents.values(), segment => {
+			segment.finalized.set(true);
+		});
 	}
 
 	/**
@@ -878,11 +941,11 @@ export class EventController {
 		const live = this.ctx.viewSession.agent.state.streamMessage;
 		if (live?.role !== "assistant") return [];
 		const segments: AssistantView[] = [];
-		for (const block of live.content) {
-			if (block.type !== "toolCall") continue;
+		each(live.content, block => {
+			if (block.type !== "toolCall") return;
 			const segment = this.#postToolAssistantComponents.get(block.id);
 			if (segment) segments.push(segment);
-		}
+		});
 		return segments;
 	}
 
@@ -916,9 +979,13 @@ export class EventController {
 	}
 
 	#clearApprovalPreviewGates(): void {
-		for (const gate of this.#approvalPreviewGates.values()) gate.resolve();
+		each(this.#approvalPreviewGates.values(), gate => {
+			gate.resolve();
+		});
 		this.#approvalPreviewGates.clear();
-		for (const pending of this.#previewPending.values()) pending.resolve();
+		each(this.#previewPending.values(), pending => {
+			pending.resolve();
+		});
 		this.#previewPending.clear();
 	}
 
@@ -1084,15 +1151,26 @@ export class EventController {
 	 */
 	#reconcileStreamedToolCallIds(content: AssistantMessage["content"]): void {
 		const finalIdByIndex = new Map<number, string>();
-		for (let contentIndex = 0; contentIndex < content.length; contentIndex++) {
-			const block = content[contentIndex]!;
-			if (block.type === "toolCall") finalIdByIndex.set(contentIndex, block.id);
+		{
+			let cursor2 = 0;
+			const spin2 = (contentIndex: number, budget2: number): Break | undefined => {
+				if (!(contentIndex < content.length)) return BREAK;
+				const block = content[contentIndex]!;
+				if (block.type === "toolCall") finalIdByIndex.set(contentIndex, block.id);
+
+				if (budget2 === 0) {
+					cursor2 = contentIndex + 1;
+					return;
+				}
+				return spin2(contentIndex + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
-		for (const [contentIndex, id] of finalIdByIndex) {
+		each(finalIdByIndex, ([contentIndex, id]) => {
 			const priorId = this.#streamedToolCallIdByIndex.get(contentIndex);
 			if (priorId === undefined || priorId === id) {
 				this.#streamedToolCallIdByIndex.set(contentIndex, id);
-				continue;
+				return;
 			}
 			const oldIdStaysOwned = [...finalIdByIndex].some(([otherIndex, otherId]) => {
 				if (otherIndex === contentIndex) return false;
@@ -1106,16 +1184,16 @@ export class EventController {
 				// cumulative update's (every sibling updated the one shared card
 				// while the id was still shared).
 				const card = this.ctx.pendingTools.get(priorId);
-				for (const [keeperIndex, keeperId] of finalIdByIndex) {
-					if (keeperId !== priorId || keeperIndex === contentIndex) continue;
+				each(finalIdByIndex, ([keeperIndex, keeperId]) => {
+					if (keeperId !== priorId || keeperIndex === contentIndex) return;
 					const keeper = content[keeperIndex];
 					if (card && keeper?.type === "toolCall") card.updateArgs(keeper.arguments, priorId);
-				}
+				});
 			} else {
 				this.#migrateStreamedToolCallId(priorId, id);
 			}
 			this.#streamedToolCallIdByIndex.set(contentIndex, id);
-		}
+		});
 	}
 
 	#inlineReadToolImages(
@@ -1241,12 +1319,12 @@ export class EventController {
 		let nextId: string | undefined;
 		let nextIntent: string | undefined;
 		let newestOrder = -1;
-		for (const [id, intent] of this.#runningToolIntents) {
-			if (intent.order <= newestOrder) continue;
+		each(this.#runningToolIntents, ([id, intent]) => {
+			if (intent.order <= newestOrder) return;
 			newestOrder = intent.order;
 			nextId = id;
 			nextIntent = intent.label;
-		}
+		});
 		if (nextId !== undefined) this.#setWorkingToolIntent(nextId, nextIntent);
 	}
 
@@ -1333,7 +1411,9 @@ export class EventController {
 			case "tool_execution_end": {
 				if (!this.#mainToolIntents.delete(event.toolCallId) || this.#mainIntentCallId !== event.toolCallId) return;
 				let newest: [id: string, intent: string] | undefined;
-				for (const entry of this.#mainToolIntents) newest = entry;
+				each(this.#mainToolIntents, entry => {
+					newest = entry;
+				});
 				if (newest !== undefined) this.#setMainIntent(...newest);
 				return;
 			}
@@ -1847,10 +1927,10 @@ export class EventController {
 	/** Restore display state without replaying completion notifications or persistence. */
 	#seedHeldCompletionsFromPendingResults(): void {
 		const pending = this.ctx.viewSession.agent.getPendingToolResults();
-		for (const result of pending) {
+		each(pending, result => {
 			this.#uncommittedToolResults.add(result.toolCallId);
 			if (this.#toolTimelineComponents.has(result.toolCallId) && !this.ctx.pendingTools.has(result.toolCallId)) {
-				continue;
+				return;
 			}
 			this.#orphanedToolCompletions.set(result.toolCallId, {
 				type: "tool_execution_end",
@@ -1859,25 +1939,25 @@ export class EventController {
 				result: { content: result.content, details: result.details },
 				isError: result.isError,
 			});
-		}
+		});
 	}
 
 	/** Settle replay-created cards without waiting for another streaming update. */
 	restorePendingToolResults(): void {
 		this.#seedHeldCompletionsFromPendingResults();
-		for (const result of this.ctx.viewSession.agent.getPendingToolResults()) {
+		each(this.ctx.viewSession.agent.getPendingToolResults(), result => {
 			this.ctx.presentFileChanges(result.toolCallId, result.toolName, result.details, result.timestamp);
-		}
-		for (const [toolCallId, component] of this.ctx.pendingTools) {
+		});
+		each(this.ctx.pendingTools, ([toolCallId, component]) => {
 			this.#toolTimelineComponents.set(toolCallId, component);
 			this.#settleHeldCompletionIfPresent(toolCallId, component);
-		}
-		for (const [id, event] of this.#orphanedToolCompletions) {
+		});
+		each(this.#orphanedToolCompletions, ([id, event]) => {
 			// A deferred read has args but no card; other completions wait for their own timeline entry.
-			if (!this.#readToolCallArgs.has(id) || this.#toolTimelineComponents.has(id)) continue;
+			if (!this.#readToolCallArgs.has(id) || this.#toolTimelineComponents.has(id)) return;
 			this.#completeRead(event);
 			this.#orphanedToolCompletions.delete(id);
-		}
+		});
 	}
 
 	async handleEvent(event: AgentSessionEvent): Promise<void> {
@@ -1944,13 +2024,21 @@ export class EventController {
 				return component;
 			}
 		}
-		while (this.#retrySupersededAssistantQueue.length > 0) {
-			const component = this.#retrySupersededAssistantQueue.shift();
-			if (!component) continue;
-			const key = messagePersistenceKey(component);
-			if (key && this.#retrySupersededAssistantComponents.get(key) !== component) continue;
-			if (key) this.#retrySupersededAssistantComponents.delete(key);
-			return component;
+		{
+			const spin3 = (budget3: number): Returned<AssistantView | undefined> | Break | undefined => {
+				if (!(this.#retrySupersededAssistantQueue.length > 0)) return BREAK;
+				const component = this.#retrySupersededAssistantQueue.shift();
+				if (!component) return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				const key = messagePersistenceKey(component);
+				if (key && this.#retrySupersededAssistantComponents.get(key) !== component)
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				if (key) this.#retrySupersededAssistantComponents.delete(key);
+				return returning(component);
+			};
+			{
+				const walked1 = unfold(() => spin3(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		return undefined;
 	}
@@ -1984,9 +2072,9 @@ export class EventController {
 		this.#streamedToolCallIdByIndex.clear();
 		this.#pendingStreamPreviews.clear();
 		this.#retractedToolCallIds.clear();
-		for (const toolCallId of this.#executionStartedCallIds) {
+		each(this.#executionStartedCallIds, toolCallId => {
 			if (!this.ctx.pendingTools.has(toolCallId)) this.#executionStartedCallIds.delete(toolCallId);
-		}
+		});
 		this.#syntheticFailureCards.clear();
 		this.#orphanedToolCompletions.clear();
 		this.#postToolAssistantComponents.clear();
@@ -2191,7 +2279,9 @@ export class EventController {
 	}
 
 	#clearIrcExpiry(): void {
-		for (const { timer } of this.#liveIrcCards.values()) clearTimeout(timer);
+		each(this.#liveIrcCards.values(), ({ timer }) => {
+			clearTimeout(timer);
+		});
 		this.#liveIrcCards.clear();
 	}
 
@@ -2237,12 +2327,12 @@ export class EventController {
 		const transcript = this.ctx.shell.transcript;
 		const mounted = transcript.blocks();
 		const parked = new Map<string, { card: IrcCard; state: "live" | "history" | "gone" }>();
-		for (const [signature, { card }] of this.#liveIrcCards) {
+		each(this.#liveIrcCards, ([signature, { card }]) => {
 			const { block } = card;
 			const gone = block.node.disposed || (!transcript.staged && !mounted.includes(block));
 			const state = gone ? "gone" : transcript.retired(block) ? "history" : "live";
 			parked.set(signature, { card, state });
-		}
+		});
 		return {
 			beginReplay: () => {
 				const drawn = new Map<string, TranscriptBlock | undefined>();
@@ -2274,18 +2364,18 @@ export class EventController {
 						// Deadline may have passed after render() but before a yielded replay committed.
 						// Do not arm a timer for a card clipped/replaced during the build.
 						const committed = transcript.blocks();
-						for (const [signature, { card, state }] of parked) {
+						each(parked, ([signature, { card, state }]) => {
 							if (
 								card.session !== this.ctx.viewSession ||
 								card.sessionId !== card.session.sessionManager.getSessionId()
 							) {
-								continue;
+								return;
 							}
 							this.#renderedCustomMessages.add(signature);
 							const block = drawn.get(signature);
-							if (state !== "live" || !block || block.node.disposed || !committed.includes(block)) continue;
+							if (state !== "live" || !block || block.node.disposed || !committed.includes(block)) return;
 							this.#scheduleIrcExpiry(signature, { ...card, block });
-						}
+						});
 					},
 				};
 			},
@@ -2390,17 +2480,23 @@ export class EventController {
 			if (!shown || this.ctx.transcriptBlocks.has(shown)) return undefined;
 			let checkedGroup: PendingTool | undefined;
 			let shownIds: Set<string> | undefined;
-			for (const id of this.#streamedToolCallIdByIndex.values()) {
-				const tool = this.#toolTimelineComponents.get(id) ?? this.ctx.pendingTools.get(id);
-				// Reused call id or a read joining an older group: omitting the block could cut history.
-				if (tool && !transientBlocks.has(tool.block)) return undefined;
-				if (tool?.group && tool !== checkedGroup) {
-					const ids = (shownIds ??= new Set(this.#streamedToolCallIdByIndex.values()));
-					if (tool.group.entries().some(read => !ids.has(read.id))) return undefined;
-					checkedGroup = tool;
-				}
-				const segment = this.#postToolAssistantComponents.get(id);
-				if (segment && !transientBlocks.has(segment.block)) return undefined;
+			{
+				const walked2 = first(
+					this.#streamedToolCallIdByIndex.values(),
+					(id): Returned<ParkedAnchors | undefined> | undefined => {
+						const tool = this.#toolTimelineComponents.get(id) ?? this.ctx.pendingTools.get(id);
+						// Reused call id or a read joining an older group: omitting the block could cut history.
+						if (tool && !transientBlocks.has(tool.block)) return returning(undefined);
+						if (tool?.group && tool !== checkedGroup) {
+							const ids = (shownIds ??= new Set(this.#streamedToolCallIdByIndex.values()));
+							if (tool.group.entries().some(read => !ids.has(read.id))) return returning(undefined);
+							checkedGroup = tool;
+						}
+						const segment = this.#postToolAssistantComponents.get(id);
+						if (segment && !transientBlocks.has(segment.block)) return returning(undefined);
+					},
+				);
+				if (walked2) return walked2.value;
 			}
 			transientBlocks.add(streaming.block);
 		} else if (transientBlocks.size) {
@@ -2410,17 +2506,17 @@ export class EventController {
 
 		const readArgs = this.#readToolCallArgs;
 		const readAssistants = this.#readToolCallAssistantComponents;
-		for (const id of readArgs.keys()) {
+		each(readArgs.keys(), id => {
 			const tool = this.ctx.pendingTools.get(id);
 			const assistant = readAssistants.get(id);
 			if (tool && transientBlocks.has(tool.block)) {
 				readArgs.delete(id);
 				readAssistants.delete(id);
-				continue;
+				return;
 			}
 			if (assistant && transientBlocks.has(assistant.block)) readAssistants.delete(id);
 			if (!tool && !readAssistants.has(id)) readArgs.delete(id);
-		}
+		});
 		this.#readToolCallArgs = new Map();
 		this.#readToolCallAssistantComponents = new Map();
 		const todo = this.#displaceableTodo?.tool;
@@ -2477,9 +2573,9 @@ export class EventController {
 	 * Ids whose component did not survive into `pendingTools` are skipped.
 	 */
 	markBackgroundCalls(toolCallIds: Iterable<string>): void {
-		for (const toolCallId of toolCallIds) {
+		each(toolCallIds, toolCallId => {
 			if (this.ctx.pendingTools.has(toolCallId)) this.#backgroundCallIds.add(toolCallId);
-		}
+		});
 	}
 
 	async #handleNotice(event: Extract<AgentSessionEvent, { type: "notice" }>): Promise<void> {
@@ -2569,8 +2665,8 @@ export class EventController {
 	#retractStreamedToolPreviews(): void {
 		// A provider replay can abandon previews without ever executing them.
 		// No result will settle those cards; leaving one pins all later history.
-		for (const toolCallId of this.#streamedToolCallIdByIndex.values()) {
-			if (this.#executionStartedCallIds.has(toolCallId) || this.#backgroundCallIds.has(toolCallId)) continue;
+		each(this.#streamedToolCallIdByIndex.values(), toolCallId => {
+			if (this.#executionStartedCallIds.has(toolCallId) || this.#backgroundCallIds.has(toolCallId)) return;
 			this.#toolArgsReveal.finish(toolCallId);
 			this.#pendingStreamPreviews.delete(toolCallId);
 			const component = this.ctx.pendingTools.get(toolCallId);
@@ -2581,7 +2677,7 @@ export class EventController {
 				this.ctx.shell.transcript.remove(segment.block);
 				this.#postToolAssistantComponents.delete(toolCallId);
 			}
-		}
+		});
 		this.#resetReadGroup();
 	}
 
@@ -2647,97 +2743,130 @@ export class EventController {
 			// deltas, so the changed id reuses the existing card instead of
 			// spawning a duplicate (#6879).
 			this.#reconcileStreamedToolCallIds(this.ctx.streamingMessage.content);
-			for (let contentIndex = 0; contentIndex < this.ctx.streamingMessage.content.length; contentIndex++) {
-				const content = this.ctx.streamingMessage.content[contentIndex]!;
-				if (content.type !== "toolCall") continue;
-				const tool = this.ctx.viewSession.getToolByName(content.name);
-				const renderToolName = toolRenderName(content.name, tool);
-				if (renderToolName === "read") {
-					if (!readArgsHaveTarget(content.arguments)) {
-						// Args still streaming — defer until path is parseable so we can route to the
-						// read group (files and `help://` doc topics) vs a tool card (other internal URLs).
-						// Creating either component now would lock the read into the wrong shape.
-						continue;
-					}
-					if (readArgsCollapseIntoGroup(content.arguments)) {
-						const existing = this.ctx.pendingTools.get(content.id);
-						if (existing) {
-							this.#trackReadToolCall(content.id, content.arguments);
-							existing.updateArgs(content.arguments, content.id);
-						} else if (!this.#toolTimelineComponents.has(content.id)) {
-							// A completed read remains in the timeline after leaving pendingTools.
-							this.#resolveDisplaceablePoll(renderToolName);
-							this.#trackReadToolCall(content.id, content.arguments);
-							const newGroup = !this.#lastReadGroup;
-							const group = this.#getReadGroup();
-							if (newGroup) this.#streamBlocks.add(group.block);
-							group.updateArgs(content.arguments, content.id, this.ctx.streamingMessage.timestamp);
-							this.ctx.pendingTools.set(content.id, group);
-							this.#toolTimelineComponents.set(content.id, group);
-							this.#settleHeldCompletionIfPresent(content.id, group);
+			{
+				let cursor3 = 0;
+				const spin4 = (contentIndex: number, budget4: number): Break | undefined => {
+					if (!(contentIndex < this.ctx.streamingMessage!.content.length)) return BREAK;
+					const content = this.ctx.streamingMessage!.content[contentIndex]!;
+					if (content.type !== "toolCall") {
+						if (budget4 === 0) {
+							cursor3 = contentIndex + 1;
+							return;
 						}
-						continue;
+						return spin4(contentIndex + 1, budget4 - 1);
 					}
-					// Other internal-URL reads fall through to a tool card below.
-				}
+					const tool = this.ctx.viewSession.getToolByName(content.name);
+					const renderToolName = toolRenderName(content.name, tool);
+					if (renderToolName === "read") {
+						if (!readArgsHaveTarget(content.arguments)) {
+							// Args still streaming — defer until path is parseable so we can route to the
+							// read group (files and `help://` doc topics) vs a tool card (other internal URLs).
+							// Creating either component now would lock the read into the wrong shape.
+							{
+								if (budget4 === 0) {
+									cursor3 = contentIndex + 1;
+									return;
+								}
+								return spin4(contentIndex + 1, budget4 - 1);
+							}
+						}
+						if (readArgsCollapseIntoGroup(content.arguments)) {
+							const existing = this.ctx.pendingTools.get(content.id);
+							if (existing) {
+								this.#trackReadToolCall(content.id, content.arguments);
+								existing.updateArgs(content.arguments, content.id);
+							} else if (!this.#toolTimelineComponents.has(content.id)) {
+								// A completed read remains in the timeline after leaving pendingTools.
+								this.#resolveDisplaceablePoll(renderToolName);
+								this.#trackReadToolCall(content.id, content.arguments);
+								const newGroup = !this.#lastReadGroup;
+								const group = this.#getReadGroup();
+								if (newGroup) this.#streamBlocks.add(group.block);
+								group.updateArgs(content.arguments, content.id, this.ctx.streamingMessage!.timestamp);
+								this.ctx.pendingTools.set(content.id, group);
+								this.#toolTimelineComponents.set(content.id, group);
+								this.#settleHeldCompletionIfPresent(content.id, group);
+							}
+							{
+								if (budget4 === 0) {
+									cursor3 = contentIndex + 1;
+									return;
+								}
+								return spin4(contentIndex + 1, budget4 - 1);
+							}
+						}
+						// Other internal-URL reads fall through to a tool card below.
+					}
 
-				// Preserve the raw partial JSON only for renderers that need to surface fields before the JSON object closes.
-				// Bash uses this to show inline env assignments during streaming instead of popping them in at completion.
-				// While the JSON is still open, ToolArgsRevealController paces the
-				// reveal (write/edit/bash previews grow smoothly when a slow provider
-				// delivers large batches); once it closes, the final args render
-				// as-is — mirroring how assistant text snaps at message_end.
-				let renderArgs: Record<string, unknown>;
-				const partialJson = getStreamingPartialJson(content);
-				const rawInput = content.customWireName !== undefined;
-				// `message_update` is cumulative — every update re-lists all blocks
-				// of the streaming message — so creation must also be guarded by the
-				// timeline map: `pendingTools` loses the id the moment a completion
-				// settles the card, and for server-resolved (Cursor) tools that can
-				// happen while the message is still streaming. Without the second
-				// check the next cumulative update would recreate a card for a call
-				// that already finished, permanently pending.
-				const isNew = !this.ctx.pendingTools.has(content.id) && !this.#toolTimelineComponents.has(content.id);
-				if (partialJson) {
-					renderArgs = this.#toolArgsReveal.setTarget(content.id, partialJson, {
-						rawInput,
-						exposeRawPartialJson: exposesRawPartialJson(renderToolName, rawInput, tool),
-						streamingStringKeys: streamingStringKeysForTool(renderToolName, rawInput),
-					});
-				} else {
-					this.#toolArgsReveal.finish(content.id);
-					renderArgs = content.arguments;
-				}
-				if (isNew) {
-					const run = this.#resolveDisplaceablePoll(renderToolName);
-					this.#resetReadGroup();
-					const component = this.#presentToolCard(content.id, renderToolName, renderArgs, tool, run);
-					this.#streamBlocks.add(component.block);
-					this.#toolArgsReveal.bind(content.id, component);
-					// A held completion settles only the new card; its user-facing
-					// side effects already ran on first arrival.
-					this.#settleHeldCompletionIfPresent(content.id, component);
-				} else {
-					const component = this.ctx.pendingTools.get(content.id);
-					if (component) {
-						component.updateArgs(renderArgs, content.id);
-						this.#toolArgsReveal.bind(content.id, component);
+					// Preserve the raw partial JSON only for renderers that need to surface fields before the JSON object closes.
+					// Bash uses this to show inline env assignments during streaming instead of popping them in at completion.
+					// While the JSON is still open, ToolArgsRevealController paces the
+					// reveal (write/edit/bash previews grow smoothly when a slow provider
+					// delivers large batches); once it closes, the final args render
+					// as-is — mirroring how assistant text snaps at message_end.
+					let renderArgs: Record<string, unknown>;
+					const partialJson = getStreamingPartialJson(content);
+					const rawInput = content.customWireName !== undefined;
+					// `message_update` is cumulative — every update re-lists all blocks
+					// of the streaming message — so creation must also be guarded by the
+					// timeline map: `pendingTools` loses the id the moment a completion
+					// settles the card, and for server-resolved (Cursor) tools that can
+					// happen while the message is still streaming. Without the second
+					// check the next cumulative update would recreate a card for a call
+					// that already finished, permanently pending.
+					const isNew = !this.ctx.pendingTools.has(content.id) && !this.#toolTimelineComponents.has(content.id);
+					if (partialJson) {
+						renderArgs = this.#toolArgsReveal.setTarget(content.id, partialJson, {
+							rawInput,
+							exposeRawPartialJson: exposesRawPartialJson(renderToolName, rawInput, tool),
+							streamingStringKeys: streamingStringKeysForTool(renderToolName, rawInput),
+						});
+					} else {
+						this.#toolArgsReveal.finish(content.id);
+						renderArgs = content.arguments;
 					}
-				}
+					if (isNew) {
+						const run = this.#resolveDisplaceablePoll(renderToolName);
+						this.#resetReadGroup();
+						const component = this.#presentToolCard(content.id, renderToolName, renderArgs, tool, run);
+						this.#streamBlocks.add(component.block);
+						this.#toolArgsReveal.bind(content.id, component);
+						// A held completion settles only the new card; its user-facing
+						// side effects already ran on first arrival.
+						this.#settleHeldCompletionIfPresent(content.id, component);
+					} else {
+						const component = this.ctx.pendingTools.get(content.id);
+						if (component) {
+							component.updateArgs(renderArgs, content.id);
+							this.#toolArgsReveal.bind(content.id, component);
+						}
+					}
+
+					if (budget4 === 0) {
+						cursor3 = contentIndex + 1;
+						return;
+					}
+					return spin4(contentIndex + 1, budget4 - 1);
+				};
+				unfold(() => spin4(cursor3, 64));
 			}
-			for (const [toolCallId, segment] of timeline.afterToolCalls) {
-				if (this.#postToolAssistantComponents.get(toolCallId)?.finalized.peek()) continue;
-				const closed = toolCallId !== timeline.lastToolCallId;
-				const linkTargets = closed ? await refreshAssistantMessageLinkTargets(this.ctx, [segment]) : undefined;
-				if (generation !== this.#dispatchGeneration || !this.ctx.streamingMessage) return;
-				const component = this.#upsertPostToolAssistantSegment(
-					toolCallId,
-					segment,
-					timeline.contentOffsets.get(toolCallId),
-					linkTargets ? assistantMessageLinkTargets(segment, linkTargets) : undefined,
-					closed ? undefined : { transient: true },
-				);
-				if (closed) component?.finalized.set(true);
+			// With no segment, the working message below is set before this call returns.
+			if (timeline.afterToolCalls.size > 0) {
+				const walked3 = await firstAsync(timeline.afterToolCalls, async ([toolCallId, segment]) => {
+					if (this.#postToolAssistantComponents.get(toolCallId)?.finalized.peek()) return;
+					const closed = toolCallId !== timeline.lastToolCallId;
+					const linkTargets = closed ? await refreshAssistantMessageLinkTargets(this.ctx, [segment]) : undefined;
+					if (generation !== this.#dispatchGeneration || !this.ctx.streamingMessage) return returning(undefined);
+					const component = this.#upsertPostToolAssistantSegment(
+						toolCallId,
+						segment,
+						timeline.contentOffsets.get(toolCallId),
+						linkTargets ? assistantMessageLinkTargets(segment, linkTargets) : undefined,
+						closed ? undefined : { transient: true },
+					);
+					if (closed) component?.finalized.set(true);
+				});
+				if (walked3) return walked3.value;
 			}
 
 			// Update working message with the LAST intent-bearing streamed tool
@@ -2745,32 +2874,67 @@ export class EventController {
 			// intermediate setWorkingMessage calls a forward pass would make
 			// (only the last one survives the flush anyway).
 			const blocks = this.ctx.streamingMessage.content;
-			for (let index = blocks.length - 1; index >= 0; index--) {
-				const block = blocks[index];
-				if (block?.type === "thinking" && block.titles) {
-					const title = latestThinkingTitle(block.thinking);
-					if (!title) continue;
-					this.#setWorkingToolIntent(undefined, title);
-					break;
-				}
-				if (block?.type !== "toolCall" || this.#hasToolCompletion(block.id)) continue;
-				const args = block.arguments;
-				if (!args || typeof args !== "object") continue;
-				const tool = this.ctx.viewSession.getToolByName(block.name);
-				let intent: string | undefined;
-				if (INTENT_FIELD in args) {
-					intent = workingIntentLabel(args[INTENT_FIELD]);
-				} else {
-					if (typeof tool?.intent !== "function") continue;
-					try {
-						intent = normalizeIntent(tool.intent(args as never));
-					} catch {
-						// intent function must never break the UI
+			{
+				let cursor4 = blocks.length - 1;
+				const spin5 = (index: number, budget5: number): Break | undefined => {
+					if (!(index >= 0)) return BREAK;
+					const block = blocks[index];
+					if (block?.type === "thinking" && block.titles) {
+						const title = latestThinkingTitle(block.thinking);
+						if (!title) {
+							if (budget5 === 0) {
+								cursor4 = index - 1;
+								return;
+							}
+							return spin5(index - 1, budget5 - 1);
+						}
+						this.#setWorkingToolIntent(undefined, title);
+						return BREAK;
 					}
-				}
-				if (!intent) continue;
-				this.#setWorkingToolIntent(block.id, intent);
-				break;
+					if (block?.type !== "toolCall" || this.#hasToolCompletion(block.id)) {
+						if (budget5 === 0) {
+							cursor4 = index - 1;
+							return;
+						}
+						return spin5(index - 1, budget5 - 1);
+					}
+					const args = block.arguments;
+					if (!args || typeof args !== "object") {
+						if (budget5 === 0) {
+							cursor4 = index - 1;
+							return;
+						}
+						return spin5(index - 1, budget5 - 1);
+					}
+					const tool = this.ctx.viewSession.getToolByName(block.name);
+					let intent: string | undefined;
+					if (INTENT_FIELD in args) {
+						intent = workingIntentLabel(args[INTENT_FIELD]);
+					} else {
+						if (typeof tool?.intent !== "function") {
+							if (budget5 === 0) {
+								cursor4 = index - 1;
+								return;
+							}
+							return spin5(index - 1, budget5 - 1);
+						}
+						try {
+							intent = normalizeIntent(tool.intent(args as never));
+						} catch {
+							// intent function must never break the UI
+						}
+					}
+					if (!intent) {
+						if (budget5 === 0) {
+							cursor4 = index - 1;
+							return;
+						}
+						return spin5(index - 1, budget5 - 1);
+					}
+					this.#setWorkingToolIntent(block.id, intent);
+					return BREAK;
+				};
+				unfold(() => spin5(cursor4, 64));
 			}
 		}
 	}
@@ -2865,9 +3029,9 @@ export class EventController {
 			});
 
 			if (this.ctx.streamingMessage.stopReason !== "aborted" && this.ctx.streamingMessage.stopReason !== "error") {
-				for (const [toolCallId, component] of this.ctx.pendingTools.entries()) {
+				each(this.ctx.pendingTools.entries(), ([toolCallId, component]) => {
 					component.setArgsComplete(toolCallId);
-				}
+				});
 			} else {
 				// The turn ended without running these calls. What happens next
 				// decides whether their cards should vanish or stay:
@@ -2886,15 +3050,15 @@ export class EventController {
 					this.ctx.streamingMessage.stopReason === "aborted" && this.ctx.viewSession.isTtsrAbortPending;
 				if (supersededByRewind) {
 					streaming.rewound.set(true);
-					for (const [toolCallId, tool] of Array.from(this.ctx.pendingTools.entries())) {
-						if (this.#backgroundCallIds.has(toolCallId)) continue;
+					each(Array.from(this.ctx.pendingTools.entries()), ([toolCallId, tool]) => {
+						if (this.#backgroundCallIds.has(toolCallId)) return;
 						if (!this.ctx.shell.transcript.retired(tool.block)) {
 							this.#retractToolCardEntry(toolCallId, tool);
 							this.#retractedToolCallIds.add(toolCallId);
 						} else {
 							tool.seal();
 						}
-					}
+					});
 				}
 				// These calls will never run this attempt, so the tracked waiting
 				// poll cannot be displaced anymore — freeze it in place.
@@ -2913,7 +3077,7 @@ export class EventController {
 			streaming.servedModelMismatch.set(this.ctx.servedModelTracker.check(event.message));
 			streaming.finalized.set(true);
 			let lastPostToolAssistantComponent: AssistantView | undefined;
-			for (const [toolCallId, segment] of displayTimeline.afterToolCalls) {
+			each(displayTimeline.afterToolCalls, ([toolCallId, segment]) => {
 				const component = this.#upsertPostToolAssistantSegment(
 					toolCallId,
 					segment,
@@ -2922,7 +3086,7 @@ export class EventController {
 				);
 				component?.finalized.set(true);
 				if (component) lastPostToolAssistantComponent = component;
-			}
+			});
 			const lastAssistant = lastPostToolAssistantComponent ?? streaming;
 			this.#lastAssistantComponent = lastAssistant;
 			const turnUsage = this.#turnUsage.add(event.message);
@@ -3734,9 +3898,9 @@ export class EventController {
 		// aborted/error completion settled in place at message_end so the retry's
 		// fresh cards don't render the same call twice (#6879). Only uncommitted
 		// cards are removable; one already on the scrollback tape stays as history.
-		for (const [toolCallId, tool] of this.#syntheticFailureCards) {
+		each(this.#syntheticFailureCards, ([toolCallId, tool]) => {
 			if (!this.ctx.shell.transcript.retired(tool.block)) this.#retractToolCardEntry(toolCallId, tool);
-		}
+		});
 		this.#syntheticFailureCards.clear();
 		// The failed attempt is not the turn's outcome while a retry is pending:
 		// unpin its banner and keep its inline error hidden, so a recovered retry
@@ -3804,9 +3968,9 @@ export class EventController {
 			stalePinnedErrorCleared = true;
 		}
 		let appliedRetryUpdate = false;
-		for (const retryError of event.retryErrors ?? []) {
+		each(event.retryErrors ?? [], retryError => {
 			const component = this.#takeRetrySupersededAssistantComponent(retryError.persistenceKey);
-			if (!component) continue;
+			if (!component) return;
 			const recovered = component.message.peek();
 			if (recovered && retryError.retryRecovery) {
 				batch(() => {
@@ -3823,13 +3987,13 @@ export class EventController {
 				this.#restorePinnedErrorInline = true;
 			}
 			appliedRetryUpdate = true;
-		}
+		});
 		if (!event.success) {
 			// Attempts the saga did not account for (a cancelled wait, a failed
 			// local continuation) were hidden at `auto_retry_start`; show their errors.
-			for (const component of this.#retrySupersededAssistantQueue) {
+			each(this.#retrySupersededAssistantQueue, component => {
 				if (component !== this.#pinnedErrorComponent) component.errorPinned.set(false);
-			}
+			});
 		}
 		if (
 			!terminalFailurePinned &&

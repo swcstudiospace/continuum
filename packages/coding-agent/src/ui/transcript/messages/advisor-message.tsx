@@ -21,6 +21,7 @@ import type { AdvisorMessageDetails, AdvisorNote, AdvisorSeverity } from "../../
 import type { SecretObfuscator } from "../../../secrets/obfuscator";
 import { cardExpansion } from "../expansion";
 import { providerDisplayText } from "../provider-text";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Notes a collapsed card shows. */
 export const COLLAPSED_ADVISOR_NOTES = 3;
@@ -62,15 +63,15 @@ function tally(notes: readonly AdvisorNote[]): TspSpan[] {
 		return [{ t: label, s: style }];
 	}
 	const spans: TspSpan[] = [];
-	for (const rank of RANKS) {
+	each(RANKS, rank => {
 		const count = notes.filter(note => rankOf(note) === rank).length;
-		if (count === 0) continue;
+		if (count === 0) return;
 		if (spans.length > 0) spans.push({ t: " · ", s: "dim" });
 		spans.push({
 			t: `${count} ${rank}${count === 1 ? "" : "s"}`,
 			s: RANK_LOOK[rank].style,
 		});
-	}
+	});
 	return spans;
 }
 

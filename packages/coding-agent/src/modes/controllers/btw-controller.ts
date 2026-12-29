@@ -59,6 +59,16 @@ import { sanitizeErrorLine } from "../view-model/chrome/error-block";
 import { feedback } from "../view-model/chrome/status-notice";
 import { BTW_INJECT_LABEL, type BtwInjectState } from "../view-model/overlays/btw-inject";
 import type { BtwNoteAction, BtwNoteHost } from "../view-model/overlays/btw-note";
+import {
+	type Break,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 interface BtwRequest extends BtwTurnStart {
 	abortController: AbortController;
@@ -197,7 +207,7 @@ interface BtwSpan {
 function assistantMessageWithReplyText(assistantMessage: AssistantMessage, replyText: string): AssistantMessage {
 	const content: AssistantMessage["content"] = [];
 	let replacedText = false;
-	for (const part of assistantMessage.content) {
+	each(assistantMessage.content, part => {
 		if (part.type === "thinking") {
 			content.push({
 				type: "thinking",
@@ -209,7 +219,7 @@ function assistantMessageWithReplyText(assistantMessage: AssistantMessage, reply
 			if (!replacedText) content.push({ type: "text", text: replyText });
 			replacedText = true;
 		} else if (part.type !== "redactedThinking") content.push(part);
-	}
+	});
 	if (!replacedText) content.push({ type: "text", text: replyText });
 	return { ...assistantMessage, content, providerPayload: undefined };
 }
@@ -561,13 +571,17 @@ export class BtwController {
 		const cards = new Set(this.#cardOrder.peek().filter(card => card.id === recordId));
 		const newest = this.#cards.get(recordId);
 		if (newest) cards.add(newest);
-		for (const card of cards) card.revision.set(card.revision.peek() + 1);
+		each(cards, card => {
+			card.revision.set(card.revision.peek() + 1);
+		});
 	}
 
 	#ensureSpan(): BtwSpan {
 		const sessionId = this.ctx.sessionManager.getSessionId();
 		if (this.#span?.sessionId !== sessionId) {
-			for (const card of this.#span?.cards ?? []) this.#dropCard(card);
+			each(this.#span?.cards ?? [], card => {
+				this.#dropCard(card);
+			});
 			this.#span = {
 				sessionId,
 				record: undefined,
@@ -637,19 +651,31 @@ export class BtwController {
 		if (!record) return;
 		const total = getBtwTurns(record).length;
 		const starts = [...span.turnCards.keys()];
-		for (const [position, first] of starts.entries()) {
+		each(starts.entries(), ([position, first]) => {
 			const card = span.turnCards.get(first)!;
 			const end = starts[position + 1] ?? total;
 			const next = recordThrough(record, end);
 			const meta = new Map<number, SideTurnMeta>();
-			for (let index = first; index < end; index++) meta.set(index, span.metaByTurn.get(index) ?? AUTO_STEER);
+			{
+				let cursor = first;
+				const spin = (index: number, budget: number): Break | undefined => {
+					if (!(index < end)) return BREAK;
+					meta.set(index, span.metaByTurn.get(index) ?? AUTO_STEER);
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
+			}
 			const shownMeta = card.turnMeta.peek();
 			const metaChanged =
 				shownMeta.size !== meta.size || [...meta].some(([index, value]) => shownMeta.get(index) !== value);
 			// Set turnMeta before record so holdSettle sees delivery="sending" on the same tick status leaves "running".
 			if (metaChanged) card.turnMeta.set(meta);
 			if (!sameLatestTurn(card.record.peek(), next)) card.record.set(next);
-		}
+		});
 	}
 
 	/**
@@ -714,7 +740,9 @@ export class BtwController {
 		this.#dropCard(card);
 		if (span.queue.length === 0) return false;
 		const queued = span.queue.splice(0);
-		for (const item of queued) this.#dropCard(item.card);
+		each(queued, item => {
+			this.#dropCard(item.card);
+		});
 		void this.#sendAllToMain([{ message }, ...queued.map(item => ({ message: item.message }))]);
 		return true;
 	}
@@ -734,17 +762,20 @@ export class BtwController {
 
 	/** Folds the span's cards where they are: all of them, or those sent before `before`. */
 	#foldAsides(span: BtwSpan, before?: SideCardView): void {
-		for (const card of span.cards) {
-			if (card === before) return;
-			if (!card.folded.peek()) this.#autoFoldEntry(card);
+		{
+			const walked = firstKernel(span.cards, card => {
+				if (card === before) return returning(undefined);
+				if (!card.folded.peek()) this.#autoFoldEntry(card);
+			});
+			if (walked) return walked.value;
 		}
 	}
 
 	/** Folds the run's answered asides where they are, as an interactive prompt (`ask`, `approval`) opens. */
 	foldAnsweredAside(): void {
-		for (const card of this.#span?.cards ?? []) {
+		each(this.#span?.cards ?? [], card => {
 			if (!card.folded.peek() && !isRunning(card.record.peek())) this.#autoFoldEntry(card);
-		}
+		});
 	}
 
 	/**
@@ -763,13 +794,13 @@ export class BtwController {
 			this.#autoFoldNotes();
 			return;
 		}
-		for (const card of this.#span?.cards ?? []) {
-			if (card.folded.peek() || card.settledAt === undefined || isRunning(card.record.peek())) continue;
+		each(this.#span?.cards ?? [], card => {
+			if (card.folded.peek() || card.settledAt === undefined || isRunning(card.record.peek())) return;
 			card.mainTurnsSinceSettled++;
 			if (card.mainTurnsSinceSettled >= ASIDE_STALE_TURNS && this.now() - card.settledAt >= ASIDE_STALE_MS) {
 				this.#autoFoldEntry(card);
 			}
-		}
+		});
 	}
 
 	/**
@@ -778,17 +809,20 @@ export class BtwController {
 	 */
 	#closeSpan(span: BtwSpan, outcome: "finished" | "stopped"): void {
 		span.ended = outcome;
-		for (const staged of span.staged.splice(0)) {
+		each(span.staged.splice(0), staged => {
 			staged.resolveRunEnded(outcome);
 			this.#dropCard(staged.card);
-		}
+		});
 		const moved = span.sessionId !== this.ctx.sessionManager.getSessionId();
 		// Fold before anything below can settle a card.
 		if (!moved) this.#foldAsides(span);
 		this.#handBack(span);
 		const request = this.#activeSpanRequest;
 		if (request?.span === span && isRunning(request.record)) this.handleCancel(request);
-		if (moved) for (const card of span.cards) this.#dropCard(card);
+		if (moved)
+			each(span.cards, card => {
+				this.#dropCard(card);
+			});
 	}
 
 	/** Main started a run: closes any leftover span. */
@@ -816,16 +850,18 @@ export class BtwController {
 			this.handleCancel(request);
 			pending.push({ message: request.spanMessage, spanTurn: { span, turnIndex } });
 		}
-		for (const { message, card } of span.queue.splice(0)) {
+		each(span.queue.splice(0), ({ message, card }) => {
 			this.#showUnstarted(card, handBack, sending);
 			pending.push({ message, unstarted: card });
-		}
+		});
 		this.#syncSpanCards(span);
 		if (pending.length === 0) return;
 		const what = pending.length === 1 ? "your message" : `your ${pending.length} messages`;
 		if (span.ended === "stopped") {
 			// Restored last-first: each goes in front of the draft, so the first sent ends up first.
-			for (const item of pending.toReversed()) this.#restoreDraft(item.message);
+			each(pending.toReversed(), item => {
+				this.#restoreDraft(item.message);
+			});
 			this.ctx.showStatus(`The agent stopped: ${what} went back to the editor`, feedback.hint);
 			return;
 		}
@@ -885,8 +921,11 @@ export class BtwController {
 		holdSettle(() => {
 			if (this.ctx.shell.native()) return true;
 			if (isRunning(card.record())) return true;
-			for (const meta of card.turnMeta().values()) {
-				if (meta.delivery === "sending" || meta.staging) return true;
+			{
+				const walked1 = firstKernel(card.turnMeta().values(), meta => {
+					if (meta.delivery === "sending" || meta.staging) return returning(true);
+				});
+				if (walked1) return walked1.value;
 			}
 			return false;
 		});
@@ -958,11 +997,10 @@ export class BtwController {
 	/** Folds settled, unfocused `/btw` cards unless the user explicitly reopened them. */
 	#autoFoldNotes(): void {
 		const focused = this.#focus.peek();
-		for (const card of this.#cards.values()) {
-			if (card.name !== "btw" || card.id === focused || card.folded.peek() || isRunning(card.record.peek()))
-				continue;
+		each(this.#cards.values(), card => {
+			if (card.name !== "btw" || card.id === focused || card.folded.peek() || isRunning(card.record.peek())) return;
 			this.#autoFoldEntry(card);
-		}
+		});
 	}
 
 	/**
@@ -1009,7 +1047,7 @@ export class BtwController {
 		if (missing.length === 0) return;
 		const viewSession = this.#viewSession;
 		let anchors: { at: number; block: TranscriptBlock }[] | undefined;
-		for (const card of missing) {
+		each(missing, card => {
 			card.session = viewSession;
 			const at = card.anchor ? blocks.indexOf(card.anchor) : -1;
 			if (at >= 0) this.#mountCard(card, blocks[at + 1]);
@@ -1018,7 +1056,7 @@ export class BtwController {
 				anchors ??= this.#messageAnchors(shown);
 				this.#mountCard(card, anchors.find(anchor => anchor.at > card.sentAt)?.block);
 			}
-		}
+		});
 	}
 
 	/** Whether `card` is in the transcript shown. */
@@ -1049,7 +1087,9 @@ export class BtwController {
 
 	/** Sends messages to main as the user's own, each once the one before was admitted, so they keep their order. */
 	async #sendAllToMain(items: readonly VerbatimSend[]): Promise<void> {
-		for (const item of items) await this.#sendVerbatim(item);
+		await eachAsync(items, async item => {
+			await this.#sendVerbatim(item);
+		});
 	}
 
 	/** Starts a span turn for `message`; true once it is the span's to answer (or hand back), false when no turn started. */
@@ -1098,14 +1138,18 @@ export class BtwController {
 
 	/** Answers the span's queued messages one at a time; one no turn takes goes to main as is. */
 	async #pumpSpan(span: BtwSpan): Promise<void> {
-		while (!span.answering && !span.ended) {
-			// Main moved to another session: the span's messages go nowhere.
-			if (span.sessionId !== this.ctx.sessionManager.getSessionId()) return;
-			const next = span.queue.shift();
-			if (!next) return;
-			if (await this.#askInSpan(span, next.message, next.card)) return;
-			this.#showUnstarted(next.card, "agent", "sending");
-			await this.#sendVerbatim({ message: next.message, unstarted: next.card });
+		{
+			const walked2 = await unfoldAsync(async () => {
+				if (!(!span.answering && !span.ended)) return BREAK;
+				// Main moved to another session: the span's messages go nowhere.
+				if (span.sessionId !== this.ctx.sessionManager.getSessionId()) return returning(undefined);
+				const next = span.queue.shift();
+				if (!next) return returning(undefined);
+				if (await this.#askInSpan(span, next.message, next.card)) return returning(undefined);
+				this.#showUnstarted(next.card, "agent", "sending");
+				await this.#sendVerbatim({ message: next.message, unstarted: next.card });
+			});
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
 	}
 
@@ -1452,10 +1496,12 @@ export class BtwController {
 		this.#generation++;
 		// Only a session move ends delivery watches: a same-session history open disposes too while steers are queued.
 		const sessionId = this.ctx.sessionManager.getSessionId();
-		for (const [message, delivery] of this.#deliveries) {
+		each(this.#deliveries, ([message, delivery]) => {
 			if (delivery.sessionId !== sessionId) this.#stopWatchingDelivery(message);
-		}
-		for (const cancel of this.#awaitingExtensions.values()) cancel();
+		});
+		each(this.#awaitingExtensions.values(), cancel => {
+			cancel();
+		});
 		this.#awaitingExtensions.clear();
 		this.#transitionCount++;
 		try {
@@ -1484,14 +1530,14 @@ export class BtwController {
 			this.#focus.set(undefined);
 			// Retain the active same-session span's cards; clear other session cards/stores.
 			const kept = this.#span?.cards;
-			for (const card of new Set([...this.#cards.values(), ...this.#cardOrder.peek()])) {
-				if (card.detached || kept?.has(card)) continue;
+			each(new Set([...this.#cards.values(), ...this.#cardOrder.peek()]), card => {
+				if (card.detached || kept?.has(card)) return;
 				if (card.sessionId !== this.#sessionManager.getSessionId()) this.#dropCard(card);
 				else {
 					card.detached = true;
 					this.#cards.delete(card.id);
 				}
-			}
+			});
 			this.#activeBtwRequest?.panel?.close();
 			this.#activeBtwRequest = undefined;
 			if (!this.#span) this.#activeSpanRequest = undefined;
@@ -1514,8 +1560,20 @@ export class BtwController {
 	}
 
 	async #drainWrites(): Promise<void> {
-		for (const request of Array.from(this.#failedWrites.keys())) await this.#persist(request, true);
-		while (this.#writes.size > 0) await Promise.all(this.#writes);
+		if (this.#failedWrites.size > 0) {
+			await eachAsync(Array.from(this.#failedWrites.keys()), async request => {
+				await this.#persist(request, true);
+			});
+		}
+		return this.#awaitWrites();
+	}
+
+	/** Resolves in the turn that finds no write pending, so none can start before the failure is read. */
+	async #awaitWrites(): Promise<void> {
+		if (this.#writes.size > 0) {
+			await Promise.all(this.#writes);
+			return this.#awaitWrites();
+		}
 		const failure = this.#failedWrites.values().next().value;
 		if (!failure) return;
 		throw new Error(
@@ -2155,11 +2213,11 @@ export class BtwController {
 	/** The `shown` blocks of the view's messages, the one streaming last, in transcript order with when each was created. */
 	#messageAnchors(shown: ReadonlySet<TranscriptBlock>): { at: number; block: TranscriptBlock }[] {
 		const anchors: { at: number; block: TranscriptBlock }[] = [];
-		for (const entry of this.#sessionManager.getBranch()) {
-			if (entry.type !== "message") continue;
+		each(this.#sessionManager.getBranch(), entry => {
+			if (entry.type !== "message") return;
 			const block = this.ctx.transcriptBlocks.get(entry.message);
 			if (block && shown.has(block)) anchors.push({ at: entry.message.timestamp, block });
-		}
+		});
 		const streaming = this.ctx.streaming;
 		const message = streaming?.message.peek();
 		if (message && shown.has(streaming!.block)) anchors.push({ at: message.timestamp, block: streaming!.block });
@@ -2173,17 +2231,17 @@ export class BtwController {
 		const viewSession = this.#viewSession;
 		const focusedAgentId = this.ctx.focusedAgentId;
 		const inserts: { before: TranscriptBlock | undefined; at: number; card: SideCardView }[] = [];
-		for (const record of this.#historyRecords(store)) {
-			if (record.leafId !== null && !onBranch.has(record.leafId)) continue;
+		each(this.#historyRecords(store), record => {
+			if (record.leafId !== null && !onBranch.has(record.leafId)) return;
 			const existing = this.#cards.get(record.id);
 			if (existing) {
 				existing.session = viewSession;
 				existing.record.set(record);
 				existing.revision.set(existing.revision.peek() + 1);
-				if (this.#cardShown(existing, shown)) continue;
+				if (this.#cardShown(existing, shown)) return;
 				const before = anchors.find(anchor => anchor.at > existing.sentAt)?.block;
 				inserts.push({ before, at: existing.sentAt, card: existing });
-				continue;
+				return;
 			}
 			const name = this.#asideRecordIds.has(record.id) ? "aside" : "btw";
 			const created = this.#createCard(
@@ -2197,10 +2255,12 @@ export class BtwController {
 			);
 			const before = anchors.find(anchor => anchor.at > record.createdAt)?.block;
 			inserts.push({ before, at: record.createdAt, card: created });
-		}
+		});
 		// Oldest first: cards before one anchor keep their order, each landing right before it.
 		inserts.sort((a, b) => a.at - b.at);
-		for (const { before, card } of inserts) this.#mountCard(card, before);
+		each(inserts, ({ before, card }) => {
+			this.#mountCard(card, before);
+		});
 		const focus = this.#focus.peek();
 		if (focus !== undefined && !this.#cards.has(focus)) this.#focus.set(undefined);
 	}

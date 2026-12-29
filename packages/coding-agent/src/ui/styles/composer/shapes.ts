@@ -18,6 +18,7 @@
 import type { PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import type { BoxGlyphs, Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Pre-styled status content a shape shows in its top chrome. */
 export interface ComposerStatusContent {
@@ -362,4 +363,6 @@ const rail: ComposerShape = {
 };
 
 // Picker order: the default first.
-for (const shape of [band, box, claude, pi, borderless, rule, field, rail]) registerComposerShape(shape);
+each([band, box, claude, pi, borderless, rule, field, rail], shape => {
+	registerComposerShape(shape);
+});

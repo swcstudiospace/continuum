@@ -36,6 +36,7 @@ import { fileHref } from "./file-common";
 import { registerToolPresenter } from "./registry";
 import { RunBox, RunFoot, type RunFootProps, RunInput, RunOutput, type RunState } from "./run";
 import { toolCallDetail } from "./task/rows";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface EvalCellArg {
 	readonly language?: string;
@@ -134,15 +135,15 @@ function argCells(args: EvalArgs | undefined): EvalTermCell[] {
 	if (!args) return [];
 	const raw = Array.isArray(args.cells) ? args.cells : typeof args.code === "string" ? [args] : [];
 	const out: EvalTermCell[] = [];
-	for (const cell of raw) {
-		if (!cell || typeof cell !== "object") continue;
+	each(raw, cell => {
+		if (!cell || typeof cell !== "object") return;
 		const language = cellLanguage(typeof cell.language === "string" ? cell.language : undefined);
 		out.push({
 			language,
 			code: formatEvalCodeForDisplay(cell.code ?? "", language),
 			...(typeof cell.title === "string" ? { title: cell.title } : {}),
 		});
-	}
+	});
 	return out;
 }
 

@@ -4,6 +4,7 @@
  * the working directory.
  */
 import { isDirective, lexMarkdown, type Token } from "@oh-my-pi/pi-tui/text/markdown/lexer";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * `text` with the destination of every inline link and link definition
@@ -16,42 +17,51 @@ export function rewriteLinkDestinations(text: string, resolve: (href: string) =>
 	const edits: { start: number; end: number; target: string }[] = [];
 	let cursor = 0;
 	const visit = (tokens: readonly Token[] | undefined): void => {
-		for (const token of tokens ?? []) {
+		each(tokens ?? [], token => {
 			const at = token.raw ? text.indexOf(token.raw, cursor) : -1;
 			if (token.type === "link" || token.type === "def") {
-				if (at < 0) continue;
+				if (at < 0) return;
 				cursor = at + token.raw.length;
 				const href = "href" in token && typeof token.href === "string" ? token.href : "";
 				const target = href ? resolve(href) : undefined;
-				if (!target || target === href) continue;
+				if (!target || target === href) return;
 				// The destination follows the label: `](dest` for links, `]: dest` for definitions.
 				const opener = token.type === "link" ? "](" : "]:";
 				const labelEnd = token.raw.indexOf(opener);
-				if (labelEnd < 0) continue;
+				if (labelEnd < 0) return;
 				let start = labelEnd + opener.length;
-				while (token.raw[start] === " " || token.raw[start] === "\t") start++;
+				{
+					const spin = (budget: number): Break | undefined => {
+						if (!(token.raw[start] === " " || token.raw[start] === "\t")) return BREAK;
+						start++;
+						return budget === 0 ? undefined : spin(budget - 1);
+					};
+					unfold(() => spin(64));
+				}
 				const raw = token.raw.slice(start);
 				const bracketed = raw.startsWith("<") && raw.indexOf(">") > 0;
 				const dest = bracketed ? raw.slice(1, raw.indexOf(">")) : (/^[^\s)]+/.exec(raw)?.[0] ?? "");
-				if (dest !== href) continue;
+				if (dest !== href) return;
 				const offset = at + start + (bracketed ? 1 : 0);
 				edits.push({ start: offset, end: offset + dest.length, target });
-				continue;
+				return;
 			}
 			const nested = "tokens" in token && Array.isArray(token.tokens) ? token.tokens : undefined;
 			const items = token.type === "list" && "items" in token ? (token.items as readonly Token[]) : undefined;
 			if (token.type === "image" || token.type === "code" || token.type === "codespan" || (!nested && !items)) {
 				if (at >= 0) cursor = at + token.raw.length;
-				continue;
+				return;
 			}
 			// A rich block's title sits on its opener line, before its body.
 			if (isDirective(token)) visit(token.titleTokens);
 			visit(nested);
 			visit(items);
-		}
+		});
 	};
 	visit(lexMarkdown(text));
 	let out = text;
-	for (const edit of edits.reverse()) out = out.slice(0, edit.start) + edit.target + out.slice(edit.end);
+	each(edits.reverse(), edit => {
+		out = out.slice(0, edit.start) + edit.target + out.slice(edit.end);
+	});
 	return out;
 }

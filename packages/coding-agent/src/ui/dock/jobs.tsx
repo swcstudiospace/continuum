@@ -34,6 +34,7 @@ import "../styles/dock";
 import { type ConsoleLine, minimizedConsoles } from "../../tools/minimized-consoles";
 import { jobWidgetGlance } from "../tools/jobs/widget";
 import { trayKey } from "./tray";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export { type ConsoleLine, minimizedConsoles };
 
@@ -115,11 +116,20 @@ function rowText(value: string, width: number): string {
 /** The last non-blank line of `text` as a terminal would leave it: what follows its last carriage return. */
 function lastLine(text: string): string {
 	let end = text.length;
-	while (end > 0) {
-		const start = text.lastIndexOf("\n", end - 1) + 1;
-		const row = text.slice(start, end).trimEnd();
-		if (row !== "") return row.slice(row.lastIndexOf("\r") + 1);
-		end = start - 1;
+	{
+		const spin = (budget: number): Returned<string> | Break | undefined => {
+			if (!(end > 0)) return BREAK;
+			const start = text.lastIndexOf("\n", end - 1) + 1;
+			const row = text.slice(start, end).trimEnd();
+			if (row !== "") return returning(row.slice(row.lastIndexOf("\r") + 1));
+			end = start - 1;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return "";
 }

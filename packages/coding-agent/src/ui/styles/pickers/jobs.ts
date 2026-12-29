@@ -10,6 +10,7 @@ import { jobTreeGuide, type JobTreePlace } from "../../../modes/view-model/overl
 import type { JobWidgetView } from "../../../tools/details/job-widget";
 import { jobWidgetRows } from "../tools/jobs/widget";
 import { termOf } from "../panels/common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A job or subagent heading in the job tree. */
 export type JobsTermRow = {
@@ -62,30 +63,39 @@ defineRolePainter("col", "omp.jobs.sheet", (node, cx): Block => {
 		return { rows };
 	}
 	let jobIndex = 0;
-	for (const entry of entries) {
+	each(entries, entry => {
 		const guide = jobTreeGuide(entry.place, theme.symbols);
 		if (entry.kind === "agent") {
 			rows.push(truncate(`  ${guide}${entry.label}`, width));
-			continue;
+			return;
 		}
 		const marker = jobIndex++ === term.selected ? "> " : "  ";
 		rows.push(truncate(`${marker}${guide}${entry.status}  ${entry.type} ${entry.age}  ${entry.label}`, width));
-	}
+	});
 	const detail = term.detail;
 	if (!detail) return { rows };
 	const inner = Math.max(1, width - DETAIL_INDENT.length);
 	const indent = (line: string): string => truncate(`${DETAIL_INDENT}${line}`, width);
-	if (detail.caption) for (const line of wrap(detail.caption, inner)) rows.push(indent(theme.fg("muted", line)));
+	if (detail.caption)
+		each(wrap(detail.caption, inner), line => {
+			rows.push(indent(theme.fg("muted", line)));
+		});
 	else if (detail.command !== undefined) {
 		const lines = replaceTabs(detail.command).split("\n");
-		for (const line of lines.slice(0, COMMAND_LINES)) rows.push(indent(line));
+		each(lines.slice(0, COMMAND_LINES), line => {
+			rows.push(indent(line));
+		});
 		if (lines.length > COMMAND_LINES) rows.push(indent(`… ${lines.length - COMMAND_LINES} more command lines`));
 	}
 	if (detail.facts) rows.push(indent(detail.facts));
 	if (detail.widget)
-		for (const line of jobWidgetRows(theme, detail.widget, Math.min(inner, WIDGET_MAX_WIDTH)))
+		each(jobWidgetRows(theme, detail.widget, Math.min(inner, WIDGET_MAX_WIDTH)), line => {
 			rows.push(indent(line));
+		});
 	const output = (detail.output ?? "").replace(/\n+$/, "");
-	if (output) for (const line of output.split("\n").slice(-OUTPUT_TAIL_LINES)) rows.push(indent(replaceTabs(line)));
+	if (output)
+		each(output.split("\n").slice(-OUTPUT_TAIL_LINES), line => {
+			rows.push(indent(replaceTabs(line)));
+		});
 	return { rows };
 });

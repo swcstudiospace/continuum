@@ -24,6 +24,7 @@ import {
 	roleChipLabel,
 	tieredPerf,
 } from "./model-browser";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One model as the frontier chart shows it. */
 export interface FrontierModel {
@@ -125,13 +126,17 @@ function modelStem(item: ModelBrowserItem): { stem: string; variant: boolean } {
 	const logical = identity.logicalId ?? model.id;
 	let stem = bareModelId((stripBracketedModelIdAffixes(logical) ?? logical).trim().toLowerCase());
 	let vendor: string | undefined;
-	for (
+	{
 		let match = DOTTED_PREFIX.exec(stem);
-		match && match[0].length < stem.length;
-		match = DOTTED_PREFIX.exec(stem)
-	) {
-		vendor = match[1];
-		stem = stem.slice(match[0].length);
+		const spin = (budget: number): Break | undefined => {
+			if (!(match && match[0].length < stem.length)) return BREAK;
+			vendor = match[1];
+			stem = stem.slice(match[0].length);
+
+			match = DOTTED_PREFIX.exec(stem);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	// Bedrock's `deepseek.r1` names the model after the vendor: `deepseek-r1`, as everyone else writes it.
 	if (vendor && !REGIONS[vendor] && !stem.startsWith(vendor) && !/^[a-z]{3}/.test(stem)) stem = `${vendor}-${stem}`;
@@ -139,14 +144,19 @@ function modelStem(item: ModelBrowserItem): { stem: string; variant: boolean } {
 	// Frontier-fold markers (`:tee`, `-TEE`, `-maas`) name a route of the model the catalog already scores the row as.
 	stem = frontierMarkerPlain(stem) ?? stem;
 	stem = stem.replace(COLON_TAG, "").replace(/:/g, "-");
-	for (;;) {
-		let plain = stem.replace(SNAPSHOT_TAIL, "");
-		if (plain === stem) {
-			plain = stem.replace(REASONING_TAIL, "");
-			if (plain !== stem) variant = true;
-		}
-		if (plain === stem || plain.length === 0) break;
-		stem = plain;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			let plain = stem.replace(SNAPSHOT_TAIL, "");
+			if (plain === stem) {
+				plain = stem.replace(REASONING_TAIL, "");
+				if (plain !== stem) variant = true;
+			}
+			if (plain === stem || plain.length === 0) return BREAK;
+			stem = plain;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	stem = billingVariantPlain(stem) ?? stem;
 	return { stem: routingVariantPlain(model.provider, stem) ?? stem, variant };
@@ -182,15 +192,15 @@ function cleanName(item: ModelBrowserItem): string | undefined {
 /** `gpt-5.5-pro` → `GPT-5.5 Pro`, `claude-opus-4-5` → `Claude Opus 4.5`. */
 function prettyId(stem: string): string {
 	const words: string[] = [];
-	for (const token of stem.split(/[-_\s]+/).filter(Boolean)) {
+	each(stem.split(/[-_\s]+/).filter(Boolean), token => {
 		const last = words.length - 1;
 		if (/^\d+$/.test(token) && last >= 0 && /^\d+(?:\.\d+)*$/.test(words[last]!)) {
 			words[last] += `.${token}`;
-			continue;
+			return;
 		}
 		if (/^(?:gpt|glm|oss|ai)$/.test(token) || /^\d+[bkm]$/.test(token)) words.push(token.toUpperCase());
 		else words.push(token.charAt(0).toUpperCase() + token.slice(1));
-	}
+	});
 	// `GPT 5.5` reads `GPT-5.5`, as the vendor writes it.
 	if (words[0] === "GPT" && words.length > 1 && /^\d/.test(words[1]!)) words.splice(0, 2, `GPT-${words[1]}`);
 	return words.join(" ");
@@ -203,16 +213,18 @@ function mostCommon<T>(
 	better: (a: T, b: T) => boolean,
 ): T | undefined {
 	const counts = new Map<string, number>();
-	for (const value of values) counts.set(keyOf(value), (counts.get(keyOf(value)) ?? 0) + 1);
+	each(values, value => {
+		counts.set(keyOf(value), (counts.get(keyOf(value)) ?? 0) + 1);
+	});
 	let best: T | undefined;
 	let bestCount = 0;
-	for (const value of values) {
+	each(values, value => {
 		const count = counts.get(keyOf(value))!;
 		if (best === undefined || count > bestCount || (count === bestCount && better(value, best))) {
 			best = value;
 			bestCount = count;
 		}
-	}
+	});
 	return best;
 }
 
@@ -228,9 +240,12 @@ function firstOf(
 	routes: readonly Route[],
 	valueOf: (item: ModelBrowserItem) => number | undefined,
 ): number | undefined {
-	for (const { item } of routes) {
-		const value = valueOf(item);
-		if (value !== undefined) return value;
+	{
+		const walked = first(routes, ({ item }): Returned<number | undefined> | undefined => {
+			const value = valueOf(item);
+			if (value !== undefined) return returning(value);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -273,7 +288,7 @@ export function frontierModels(items: readonly ModelBrowserItem[], options: Fron
 	const speedOf = options.speedOf ?? ((item: ModelBrowserItem) => item.model.tps ?? undefined);
 
 	const models: FrontierModel[] = [];
-	for (const group of groups.values()) {
+	each(groups.values(), group => {
 		const routes = group.routes
 			.slice()
 			.sort(
@@ -283,7 +298,7 @@ export function frontierModels(items: readonly ModelBrowserItem[], options: Fron
 					a.order - b.order,
 			);
 		const int = firstOf(routes, item => (Number.isFinite(item.model.int) ? item.model.int! : undefined));
-		if (int === undefined) continue;
+		if (int === undefined) return;
 		const prices = group.routes.flatMap(({ item }) => blendedPrice(item) ?? []);
 		// The list price: what most routes charge (resellers mirror it), else the lowest.
 		const price = mostCommon(
@@ -291,7 +306,7 @@ export function frontierModels(items: readonly ModelBrowserItem[], options: Fron
 			value => value.toFixed(6),
 			(a, b) => a < b,
 		);
-		if (price === undefined) continue;
+		if (price === undefined) return;
 		const preferred = routes[0]!.item;
 		const tps = firstOf(routes, item => {
 			const value = speedOf(item);
@@ -299,9 +314,11 @@ export function frontierModels(items: readonly ModelBrowserItem[], options: Fron
 		});
 		// The most preferred route's name, a plain route's first: resellers misname (`GPT-5.6 Luna` for its Pro).
 		let name: string | undefined;
-		for (const pass of [false, true]) {
-			for (const route of routes) if (route.variant === pass) name ??= cleanName(route.item);
-		}
+		each([false, true], pass => {
+			each(routes, route => {
+				if (route.variant === pass) name ??= cleanName(route.item);
+			});
+		});
 		const cls = preferred.model.identity.class;
 		models.push({
 			key: group.key,
@@ -314,7 +331,7 @@ export function frontierModels(items: readonly ModelBrowserItem[], options: Fron
 			providers: [...new Set(routes.map(({ item }) => providerDisplayName(item.provider)))],
 			routes: routes.map(({ item }) => item.selector),
 		});
-	}
+	});
 	return models;
 }
 
@@ -330,7 +347,9 @@ const GROUP_COLORS = 10;
  */
 function familyRanks(models: readonly FrontierModel[], colors: number): Map<string, number> {
 	const counts = new Map<string, number>();
-	for (const model of models) counts.set(model.family, (counts.get(model.family) ?? 0) + 1);
+	each(models, model => {
+		counts.set(model.family, (counts.get(model.family) ?? 0) + 1);
+	});
 	const other = counts.delete(OTHER_FAMILY);
 	const ranked = [...counts].sort(([a, m], [b, n]) => n - m || a.localeCompare(b));
 	const own = other || ranked.length > colors ? colors - 1 : ranked.length;
@@ -422,23 +441,28 @@ function frontierRoles(
 	const byModel = heldRolesByModel(roles, source);
 	if (byModel.size === 0) return out;
 	const bySelector = new Map(items.map(item => [item.selector, item]));
-	for (const model of models) {
+	each(models, model => {
 		const assigned = new Set<string>();
 		const auto = new Set<string>();
-		for (const route of model.routes) {
+		each(model.routes, route => {
 			const item = bySelector.get(route);
-			if (!item) continue;
-			for (const { role, assignment } of byModel.get(modelIdentityKey(item.model)) ?? [])
+			if (!item) return;
+			each(byModel.get(modelIdentityKey(item.model)) ?? [], ({ role, assignment }) => {
 				(assignment.autoSelected ? auto : assigned).add(roleChipLabel(role, source));
-		}
+			});
+		});
 		if (assigned.size > 0 || auto.size > 0) out.set(model.id, { assigned: [...assigned], auto: [...auto] });
-	}
+	});
 	return out;
 }
 
 /** Each picker row id (every route) → the id of its model's point, for the chart's `selected`. */
 export function frontierPointIds(models: readonly FrontierModel[]): Map<string, string> {
 	const ids = new Map<string, string>();
-	for (const model of models) for (const route of model.routes) ids.set(route, model.id);
+	each(models, model => {
+		each(model.routes, route => {
+			ids.set(route, model.id);
+		});
+	});
 	return ids;
 }

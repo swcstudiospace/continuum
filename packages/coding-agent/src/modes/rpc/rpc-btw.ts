@@ -21,6 +21,7 @@ import { beginBtwTurn, patchLatestBtwTurn, runBtwTurn } from "../../session/btw-
 import { sideTernExe } from "../../tools/side-tern";
 import { cfgBtwTernActions } from "../settings";
 import type { RpcBtwDeltaFrame, RpcBtwHistoryRecord, RpcBtwRecordFrame } from "./rpc-types";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 type RpcBtwOutputFrame =
 	| RpcBtwDeltaFrame
@@ -133,9 +134,9 @@ export class RpcBtwController {
 		const store = await this.#openStore(this.#running === undefined && this.#startingTopic === undefined);
 		const running = this.#running;
 		const records = new Map(store.getRecords().map(record => [record.id, record]));
-		for (const unsaved of this.#unsaved.values()) {
+		each(this.#unsaved.values(), unsaved => {
 			if (unsaved.store === store) records.set(unsaved.record.id, unsaved.record);
-		}
+		});
 		if (running?.store === store) records.set(running.record.id, running.record);
 		return [...records.values()]
 			.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
@@ -159,8 +160,12 @@ export class RpcBtwController {
 	 * the record is reported lost and dropped instead of blocking every later session change.
 	 */
 	async #settleWrites(): Promise<void> {
-		while (this.#writes.size > 0) await Promise.all(this.#writes);
-		for (const [id, failed] of this.#unsaved) {
+		if (this.#writes.size > 0) {
+			await Promise.all(this.#writes);
+			return this.#settleWrites();
+		}
+		if (this.#unsaved.size === 0) return;
+		await eachAsync(this.#unsaved, async ([id, failed]) => {
 			try {
 				await failed.store.retry(failed.record);
 				this.#unsaved.delete(id);
@@ -170,14 +175,14 @@ export class RpcBtwController {
 					const message = `/btw answer ${id} was not saved: ${error.message}; it changed or was removed on disk`;
 					logger.error(message);
 					this.#output({ type: "notice", level: "error", message, source: "btw-history" });
-					continue;
+					return;
 				}
 				throw new Error(
 					`/btw history could not be saved: ${toError(error).message}. Fix the storage and retry; unsaved answers remain in this session.`,
 					{ cause: error },
 				);
 			}
-		}
+		});
 	}
 
 	/**

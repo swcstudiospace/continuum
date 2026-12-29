@@ -1,5 +1,6 @@
 /** A plan's Markdown as sections: the preamble (level 0) and one per ATX heading outside code fences. */
 import { stripInlineMarkdown } from "../../../plan-mode/plan-toc";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One section of a plan; joining every section's `raw` gives the plan back. */
 export interface PlanSection {
@@ -19,7 +20,7 @@ export function parsePlanSections(text: string): PlanSection[] {
 	const heads: { start: number; level: number; title: string }[] = [];
 	let fence: string | undefined;
 	let start = 0;
-	for (const line of text.split("\n")) {
+	each(text.split("\n"), line => {
 		const run = FENCE.exec(line);
 		if (fence) {
 			// A closing fence repeats the opening character at least as many times, with nothing after it.
@@ -32,7 +33,7 @@ export function parsePlanSections(text: string): PlanSection[] {
 			if (heading) heads.push({ start, level: heading[1]!.length, title: stripInlineMarkdown(heading[2]!) });
 		}
 		start += line.length + 1;
-	}
+	});
 	const first = heads[0]?.start ?? text.length;
 	const sections: PlanSection[] = first > 0 ? [{ level: 0, title: "", raw: text.slice(0, first) }] : [];
 	heads.forEach(({ start, level, title }, i) => {
@@ -52,6 +53,18 @@ export function sectionDeletionSpan(sections: readonly PlanSection[], index: num
 	const target = sections[index];
 	if (!target || target.level === 0) return [];
 	const span = [index];
-	for (let next = index + 1; next < sections.length && sections[next]!.level > target.level; next++) span.push(next);
+	{
+		let cursor = index + 1;
+		const spin = (next: number, budget: number): Break | undefined => {
+			if (!(next < sections.length && sections[next]!.level > target.level)) return BREAK;
+			span.push(next);
+			if (budget === 0) {
+				cursor = next + 1;
+				return;
+			}
+			return spin(next + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
 	return span;
 }

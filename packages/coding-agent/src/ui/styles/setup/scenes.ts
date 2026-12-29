@@ -11,6 +11,7 @@ import type { TspInputProps, TspText, TspTextProps } from "@oh-my-pi/pi-wire";
 import { selectRows } from "../forms/field";
 import type { ComposerShapePreviewLook } from "../../overlays/composer-shape-preview";
 import { composerShapePreviewRows, previewStatus } from "../overlays/composer-shape-preview";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal facts of a scene body. */
 export type SceneTerm = { readonly maxLines?: number };
@@ -33,19 +34,26 @@ export function clip(rows: readonly string[], node: UiNode): string[] {
 	const max = ((node.props() as { term?: SceneTerm }).term ?? {}).maxLines;
 	const shown = max === undefined ? [...rows] : rows.slice(0, Math.max(0, max));
 	// A cut body never ends on a blank row.
-	while (shown.length > 0 && shown[shown.length - 1] === "") shown.pop();
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(shown.length > 0 && shown[shown.length - 1] === "")) return BREAK;
+			shown.pop();
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return shown;
 }
 
 /** Intro then list, a blank row between. */
 function paintChoiceScene(node: UiNode, cx: PaintContext): Block {
 	const rows: string[] = [];
-	for (const child of node.children()) {
+	each(node.children(), child => {
 		const shown = sceneChildRows(child, cx);
-		if (shown.length === 0) continue;
+		if (shown.length === 0) return;
 		if (rows.length > 0) rows.push("");
 		rows.push(...shown);
-	}
+	});
 	return { rows: clip(rows, node) };
 }
 
@@ -78,7 +86,9 @@ defineRolePainter("col", "omp.setup.composer", (node, cx): Block => {
 function themePreviewRows(node: UiNode, cx: PaintContext): string[] {
 	const [title, samples, statusLabel, status, editorLabel, input, hint] = node.children();
 	const rows: string[] = [];
-	for (const text of [title, samples, statusLabel]) if (text) rows.push(...sceneChildRows(text, cx));
+	each([title, samples, statusLabel], text => {
+		if (text) rows.push(...sceneChildRows(text, cx));
+	});
 	if (status) rows.push(statusLine(status, cx));
 	if (editorLabel) rows.push(...sceneChildRows(editorLabel, cx));
 	if (input && hint) rows.push(...editorBox(input, hint, cx));
@@ -171,18 +181,20 @@ const MIN_LIST_ROWS = 5;
 defineRolePainter("col", "omp.setup.theme", (node, cx): Block => {
 	const [intro, preview, ...rest] = node.children();
 	const introRows: string[] = [];
-	for (const line of intro?.children() ?? []) introRows.push(...sceneChildRows(line, cx));
+	each(intro?.children() ?? [], line => {
+		introRows.push(...sceneChildRows(line, cx));
+	});
 	const previewWidth = Math.min(cx.width, THEME_PREVIEW_MAX_WIDTH);
 	const previewRows = preview ? themePreviewRows(preview, { ...cx, width: previewWidth }) : [];
 	const tailRows = (room: number | undefined): string[] => {
 		const tail: string[] = [];
-		for (const child of rest) {
+		each(rest, child => {
 			if (child.kind === "spinner") {
 				const label = (child.props() as { label?: TspText }).label;
 				tail.push(truncate(styledText(cx.theme, label), cx.width));
 			} else if (roleOf(child) === "omp.select") tail.push(...fittedListRows(child, cx, room));
 			else tail.push(...sceneChildRows(child, cx));
-		}
+		});
 		return tail;
 	};
 	const max = ((node.props() as { term?: SceneTerm }).term ?? {}).maxLines;

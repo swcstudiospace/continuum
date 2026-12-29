@@ -26,6 +26,7 @@ import {
 } from "./annotation-review-model";
 import { ActionButton, feedNoteEditor, type KeycapHint, KeycapHints } from "./common";
 import type { SheetAttributes } from "../sheet";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type FileStatus = "added" | "deleted" | "renamed" | "modified";
 const STATUS: Record<FileStatus, { readonly icon: string; readonly tone?: TspTone }> = {
@@ -162,10 +163,10 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 		const rows = file.isBinary ? [] : file.rows;
 		const syntax = model.sourceSyntax();
 		let numberWidth = 1;
-		for (const row of rows) {
+		each(rows, row => {
 			if (isSourceRow(row))
 				numberWidth = Math.max(numberWidth, String(row.oldLine ?? "").length, String(row.newLine ?? "").length);
-		}
+		});
 		const blank = [{ s: "mono", t: " ".repeat(numberWidth * 2 + 1) }];
 		let sourceIndex = 0;
 		rows.forEach((row, rowIndex) => {
@@ -259,10 +260,10 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 					rev();
 					let added = 0;
 					let removed = 0;
-					for (const file of model.files) {
+					each(model.files, file => {
 						added += file.linesAdded;
 						removed += file.linesRemoved;
-					}
+					});
 					return [
 						<text grow={1} wrap="none" spans={[{ t: plural(model.files.length, "file") }]} />,
 						model.notes.length > 0 && (

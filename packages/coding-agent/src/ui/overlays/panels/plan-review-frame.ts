@@ -24,6 +24,7 @@ import {
 	scrolledBody,
 	windowStart,
 } from "./review-frame";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What a note is on. */
 export type AnnotationTarget =
@@ -138,9 +139,17 @@ export function resolveLineRow(row: number, context: LineContext, contexts: read
 export function nearestOccurrence(text: string, quote: string, around: number): number {
 	if (!quote) return -1;
 	let best = -1;
-	for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
-		if (best < 0 || Math.abs(at - around) < Math.abs(best - around)) best = at;
-		if (at > around) break;
+	{
+		let at = text.indexOf(quote);
+		const spin = (budget: number): Break | undefined => {
+			if (!(at >= 0)) return BREAK;
+			if (best < 0 || Math.abs(at - around) < Math.abs(best - around)) best = at;
+			if (at > around) return BREAK;
+
+			at = text.indexOf(quote, at + 1);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return best;
 }
@@ -148,7 +157,19 @@ export function nearestOccurrence(text: string, quote: string, around: number): 
 /** The section holding `offset` (`starts` ascending). */
 export function sectionAt(starts: readonly number[], offset: number): number {
 	let index = 0;
-	for (let i = 1; i < starts.length && starts[i]! <= offset; i++) index = i;
+	{
+		let cursor2 = 1;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < starts.length && starts[i]! <= offset)) return BREAK;
+			index = i;
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
+	}
 	return index;
 }
 
@@ -196,7 +217,7 @@ function buildBody(model: PlanReviewModel, width: number, theme: Theme): PlanFra
 		const rows = sectionRows(section.raw, width, theme);
 		const contexts = contextsOf(rows);
 		const notes = new Map<number, PlanAnnotation[]>();
-		for (const annotation of section.annotations) {
+		each(section.annotations, annotation => {
 			const target = annotation.target;
 			const row =
 				target.kind === "section"
@@ -208,21 +229,21 @@ function buildBody(model: PlanReviewModel, width: number, theme: Theme): PlanFra
 								{ text: target.context, truncated: target.contextTruncated === true },
 								contexts,
 							);
-			if (row < 0) continue;
+			if (row < 0) return;
 			const list = notes.get(row);
 			if (list) list.push(annotation);
 			else notes.set(row, [annotation]);
-		}
+		});
 		rows.forEach((line, row) => {
 			const anchor = { sectionIndex, row, context: contexts[row]!.text, contextTruncated: contexts[row]!.truncated };
 			lines.push(line);
 			anchors.push(anchor);
-			for (const annotation of notes.get(row) ?? []) {
-				for (const note of noteCallout(theme, annotation, width)) {
+			each(notes.get(row) ?? [], annotation => {
+				each(noteCallout(theme, annotation, width), note => {
 					lines.push(note);
 					anchors.push(anchor);
-				}
-			}
+				});
+			});
 		});
 	});
 	return { lines, anchors, offsets };
@@ -329,14 +350,31 @@ function footerRows(
 			: chooser.entries.length;
 		const start = windowStart(chooser.selected, chooser.entries.length, limit);
 		const lines = [theme.style("strong", theme.fg("accent", "Edit annotation"))];
-		for (let i = start; i < Math.min(chooser.entries.length, start + limit); i++) {
-			const ref = chooser.entries[i]!;
-			const section = model.sections[ref.sectionIndex];
-			const annotation = section?.annotations[ref.annotationIndex];
-			if (!section || !annotation) continue;
-			const marker = i === chooser.selected ? theme.fg("accent", "› ") : "  ";
-			const label = `${marker}${sanitizeStatusText(section.title || "Plan preamble")} · ${annotationWhere(annotation.target)} · ${sanitizeStatusText(annotation.note)}`;
-			lines.push(truncate(label, inner, "…"));
+		{
+			let cursor3 = start;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < Math.min(chooser.entries.length, start + limit))) return BREAK;
+				const ref = chooser.entries[i]!;
+				const section = model.sections[ref.sectionIndex];
+				const annotation = section?.annotations[ref.annotationIndex];
+				if (!section || !annotation) {
+					if (budget3 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				}
+				const marker = i === chooser.selected ? theme.fg("accent", "› ") : "  ";
+				const label = `${marker}${sanitizeStatusText(section.title || "Plan preamble")} · ${annotationWhere(annotation.target)} · ${sanitizeStatusText(annotation.note)}`;
+				lines.push(truncate(label, inner, "…"));
+
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 		if (maxChooserRows >= 2)
 			lines.push(
@@ -437,24 +475,45 @@ export function planFrame(model: PlanReviewModel, width: number, height: number,
 	const cursor = model.focus === "toc" ? model.tocCursor : model.scrolledTocPos(body.offsets, maxOffset);
 	const count = model.toc.length;
 	const start = windowStart(cursor, count, regionRows);
-	for (let i = 0; i < regionRows; i++) {
-		bodyRows.add(rows.length);
-		if (!sidebarShown) {
-			rows.push(frame.row(bodyLine(i)));
-			continue;
-		}
-		const pos = start + i;
-		if (pos < count) tocRows.set(rows.length, pos);
-		rows.push(frame.split(pos < count ? tocEntry(model, pos, cursor, sidebarWidth, theme) : "", bodyLine(i)));
+	{
+		let cursor4 = 0;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < regionRows)) return BREAK;
+			bodyRows.add(rows.length);
+			if (!sidebarShown) {
+				rows.push(frame.row(bodyLine(i)));
+				{
+					if (budget4 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget4 - 1);
+				}
+			}
+			const pos = start + i;
+			if (pos < count) tocRows.set(rows.length, pos);
+			rows.push(frame.split(pos < count ? tocEntry(model, pos, cursor, sidebarWidth, theme) : "", bodyLine(i)));
+
+			if (budget4 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 	rows.push(frame.close);
-	for (const line of [...prompt, ...slider]) rows.push(frame.row(line));
+	each([...prompt, ...slider], line => {
+		rows.push(frame.row(line));
+	});
 	options.forEach((line, i) => {
 		if (!committed) optionRowsMap.set(rows.length, i);
 		rows.push(frame.row(line));
 	});
 	rows.push(frame.divider);
-	for (const line of footer) rows.push(frame.row(line));
+	each(footer, line => {
+		rows.push(frame.row(line));
+	});
 	rows.push(frame.bottom);
 	return {
 		rows,

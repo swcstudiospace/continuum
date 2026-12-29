@@ -10,6 +10,7 @@
 import type { TspTone } from "@oh-my-pi/pi-wire";
 import { argsSummaryChars, visibleArgKeys } from "./args";
 import type { ToolPresenter, ToolResult, ToolView, ToolViewState } from "./contract";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Character budget of the head's args summary. */
 const SUMMARY_CHARS = 160;
@@ -36,10 +37,10 @@ function defaultHead(args: unknown, state: ToolViewState): ToolView["head"] {
 /** The text a result carries (text blocks joined). */
 export function resultText(result: ToolResult): string {
 	let out = "";
-	for (const block of result.content) {
-		if (block.type !== "text" || block.text === undefined) continue;
+	each(result.content, block => {
+		if (block.type !== "text" || block.text === undefined) return;
 		out = out ? `${out}\n${block.text}` : block.text;
-	}
+	});
 	return out;
 }
 

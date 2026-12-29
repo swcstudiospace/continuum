@@ -20,6 +20,7 @@ import { terminalPaddingX } from "../terminal-padding";
 import type { TodoItem } from "../../../tools/details/todo";
 import { moreStages, nextTodo, type TodoHudModel, type TodoWindow } from "../../dock/todo";
 import { termOf } from "../messages/fill";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Cells of the closing tail (hook plus horizontals). */
 const TAIL = 6;
@@ -65,7 +66,7 @@ function windowRows(theme: Theme, view: TodoWindow): ContentRow[] {
 	const tree = theme.symbols;
 	const dim = (text: string): string => theme.fg("dim", text);
 	const rows: ContentRow[] = [];
-	for (const stage of view.stages) {
+	each(view.stages, stage => {
 		const progress = dim(` · ${stage.closed}/${stage.phase.tasks.length}`);
 		const name = stage.active ? theme.style("strong", theme.fg("accent", stage.name)) : theme.fg("muted", stage.name);
 		rows.push({
@@ -76,7 +77,7 @@ function windowRows(theme: Theme, view: TodoWindow): ContentRow[] {
 			opens: true,
 		});
 		const tasks = stage.tasks;
-		if (!tasks) continue;
+		if (!tasks) return;
 		const lines = tasks.items.map(todo => todoLine(theme, todo, view.matched(todo)));
 		if (tasks.summary) lines.push(theme.fg("muted", tasks.summary));
 		lines.forEach((body, index) => {
@@ -91,7 +92,7 @@ function windowRows(theme: Theme, view: TodoWindow): ContentRow[] {
 				opens: false,
 			});
 		});
-	}
+	});
 	if (view.hiddenStages > 0)
 		rows.push({
 			lead: "",

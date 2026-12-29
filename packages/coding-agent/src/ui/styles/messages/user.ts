@@ -28,6 +28,7 @@ import type { RichTextTermChip } from "../../../atoms";
 import { fileLink } from "../tools/file-common";
 import { expandKeyLabel } from "../../keys/hints";
 import { chipInk, fillRow, propsOf, termOf, withResolvedColor } from "./fill";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Prompt start, then command start: terminals that list commands read the marked row (#20123). */
 const ZONE_START = "\x1b]133;A\x07\x1b]133;B\x07";
@@ -60,13 +61,13 @@ export function paintRichTextChips(
 	if (chips.length === 0) return paintProse ? paintProse(text, 0) : text;
 	let out = "";
 	let at = 0;
-	for (const chip of chips) {
+	each(chips, chip => {
 		const prose = text.slice(at, chip.from);
 		if (prose) out += paintProse ? paintProse(prose, at) : prose;
 		const styled = chipInk(theme, shieldLiteral(chip.t), chip.color, chip.pill);
 		out += fileLink({ hyperlinks }, styled, chip.link?.path, chip.link?.line);
 		at = chip.to;
-	}
+	});
 	const after = text.slice(at);
 	return out + (paintProse && after ? paintProse(after, at) : after);
 }
@@ -132,15 +133,21 @@ export function glowKeywords(
 		let out = "";
 		let at = 0;
 		const end = from + prose.length;
-		while (i < letters.length) {
-			const letter = letters[i]!;
-			if (letter.to > end) break;
-			i++;
-			if (letter.from < from) continue;
-			const start = letter.from - from;
-			const to = letter.to - from;
-			out += `${prose.slice(at, start)}${fgSgr(letter.color, depth)}${prose.slice(start, to)}\x1b[39m`;
-			at = to;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(i < letters.length)) return BREAK;
+				const letter = letters[i]!;
+				if (letter.to > end) return BREAK;
+				i++;
+				if (letter.from < from) return budget === 0 ? undefined : spin(budget - 1);
+				const start = letter.from - from;
+				const to = letter.to - from;
+				out += `${prose.slice(at, start)}${fgSgr(letter.color, depth)}${prose.slice(start, to)}\x1b[39m`;
+				at = to;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return out + prose.slice(at);
 	};
@@ -148,7 +155,22 @@ export function glowKeywords(
 
 /** The index of the first row holding text (the top fill row when none does). */
 function firstContentRow(rows: readonly string[]): number {
-	for (let i = 1; i < rows.length - 1; i++) if (stripEscapes(rows[i]!).trim()) return i;
+	{
+		let cursor = 1;
+		const spin2 = (i: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(i < rows.length - 1)) return BREAK;
+			if (stripEscapes(rows[i]!).trim()) return returning(i);
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return rows.length >= 3 ? 1 : 0;
 }
 
@@ -170,7 +192,9 @@ function paintUser(node: UiNode, cx: PaintContext): Block {
 	// image protocol needs. One under another: a `row` sizes children by visible width, and an image
 	// row's is all escapes.
 	const strip = cx.images && node.children().find(child => roleOf(child) === "omp.user.images");
-	for (const image of strip ? strip.children() : []) rows.push("", ...cx.paint(image, cx.width).rows);
+	each(strip ? strip.children() : [], image => {
+		rows.push("", ...cx.paint(image, cx.width).rows);
+	});
 	return term.zones
 		? {
 				rows,

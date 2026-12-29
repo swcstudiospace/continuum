@@ -58,6 +58,17 @@ import { hubGeometry } from "../../styles/pickers/hub-frame";
 import { editLine, type LineState } from "../settings/line-edit";
 import { glyph, ModelBrowserState, thinkingGlyph } from "./model-browser-state";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
 
 /** A Roles-view row: a role, a model/wildcard chain header, a chain entry, or a "+ New …" row. */
 export type RolesRow =
@@ -339,7 +350,9 @@ export class ModelHubState {
 	dispose(): void {
 		this.#disposed = true;
 		this.#stopFollowing?.();
-		for (const timer of this.#scheduledRefreshes.values()) clearTimeout(timer);
+		each(this.#scheduledRefreshes.values(), timer => {
+			clearTimeout(timer);
+		});
 		this.#scheduledRefreshes.clear();
 		this.#refreshingProviders.clear();
 		this.#pendingCredentialRefreshes.clear();
@@ -524,10 +537,10 @@ export class ModelHubState {
 			const chains = this.source.fallbackChains;
 			if (!chains || typeof chains !== "object" || Array.isArray(chains)) return {};
 			const clean: Record<string, string[]> = {};
-			for (const key in chains) {
+			each(forInKeys(chains), key => {
 				const chain: unknown = chains[key];
 				if (Array.isArray(chain)) clean[key] = chain.filter((entry): entry is string => typeof entry === "string");
-			}
+			});
 			return clean;
 		} catch {
 			return {};
@@ -552,8 +565,12 @@ export class ModelHubState {
 	allRolesRowCount(): number {
 		const chains = this.fallbackChains();
 		let count = 2;
-		for (const role of this.visibleRoleIds()) count += 1 + (chains[role]?.length ?? 0);
-		for (const key in chains) if (key.includes("/")) count += 1 + chains[key]!.length;
+		each(this.visibleRoleIds(), role => {
+			count += 1 + (chains[role]?.length ?? 0);
+		});
+		each(forInKeys(chains), key => {
+			if (key.includes("/")) count += 1 + chains[key]!.length;
+		});
 		return count;
 	}
 
@@ -728,11 +745,11 @@ export class ModelHubState {
 		this.browser.setPerfStats(this.source.modelPerf);
 		const bySelector = new Map(this.#availableItems.map(item => [item.selector, item]));
 		this.#recentItems = [];
-		for (const key of mruOrder) {
+		first(mruOrder, key => {
 			const item = bySelector.get(key);
 			if (item) this.#recentItems.push(item);
-			if (this.#recentItems.length >= RECENT_LIMIT) break;
-		}
+			if (this.#recentItems.length >= RECENT_LIMIT) return BREAK;
+		});
 		this.#recentSelectors = new Set(this.#recentItems.map(item => item.selector));
 		this.#buildSidebar(scope.catalogModels, scope.availableItems);
 		// A background rebuild keeps the focused entry's screen row (or its nearest survivor's).
@@ -759,28 +776,33 @@ export class ModelHubState {
 			disabled = new Set();
 		}
 		const available = new Map<string, number>();
-		for (const item of availableItems) available.set(item.provider, (available.get(item.provider) ?? 0) + 1);
+		each(availableItems, item => {
+			available.set(item.provider, (available.get(item.provider) ?? 0) + 1);
+		});
 		const catalog = new Map<string, number>();
-		for (const model of allModels) catalog.set(model.provider, (catalog.get(model.provider) ?? 0) + 1);
+		each(allModels, model => {
+			catalog.set(model.provider, (catalog.get(model.provider) ?? 0) + 1);
+		});
 
 		const unlocked = new Set<string>(available.keys());
 		const locked = new Set<string>();
 		if (!this.scoped) {
-			for (const provider of catalog.keys())
+			each(catalog.keys(), provider => {
 				if (!unlocked.has(provider) && !disabled.has(provider)) locked.add(provider);
-			for (const provider of this.registry.getDiscoverableProviders()) {
-				if (unlocked.has(provider) || disabled.has(provider)) continue;
+			});
+			each(this.registry.getDiscoverableProviders(), provider => {
+				if (unlocked.has(provider) || disabled.has(provider)) return;
 				// Keyless discoverable endpoints surface so discovery can fill them; catalog providers without auth stay locked.
 				const authenticated = this.registry.authStorage.keys.source(provider) !== undefined;
-				if (!authenticated && locked.has(provider)) continue;
+				if (!authenticated && locked.has(provider)) return;
 				if (!authenticated) {
 					// Implicit local endpoints stay hidden until discovery reaches a server.
 					const discovery = this.registry.getProviderDiscoveryState(provider);
-					if (discovery?.optional && (discovery.status === "idle" || discovery.status === "unavailable")) continue;
+					if (discovery?.optional && (discovery.status === "idle" || discovery.status === "unavailable")) return;
 				}
 				locked.delete(provider);
 				unlocked.add(provider);
-			}
+			});
 		}
 		const oauth = new Set(getOAuthProviders().map(provider => provider.id));
 		const providerEntryOf = (providerId: string, isLocked: boolean): SidebarEntry => ({
@@ -795,10 +817,10 @@ export class ModelHubState {
 		});
 		const visibleRoles = this.visibleRoleIds();
 		let assigned = 0;
-		for (const role of visibleRoles) {
+		each(visibleRoles, role => {
 			const assignment = this.#roles[role];
 			if (assignment && !assignment.autoSelected) assigned++;
-		}
+		});
 		// Roles leads, so downward hops head into model scopes.
 		this.#fixedEntries = [
 			{ id: "roles", kind: "roles", label: "Roles", annotation: `${assigned}/${visibleRoles.length}` },
@@ -836,10 +858,30 @@ export class ModelHubState {
 		const entries = this.#entries;
 		if (entries.length === 0) return undefined;
 		const start = Math.max(0, Math.min(preferred, entries.length - 1));
-		for (let radius = 0; radius < entries.length; radius++) {
-			for (const index of radius === 0 ? [start] : [start + radius, start - radius]) {
-				const entry = entries[index];
-				if (entry && !this.#isHopSkipped(entry)) return entry;
+		{
+			let cursor2 = 0;
+			const spin = (radius: number, budget: number): Returned<SidebarEntry | undefined> | Break | undefined => {
+				if (!(radius < entries.length)) return BREAK;
+				{
+					const walked = first(
+						radius === 0 ? [start] : [start + radius, start - radius],
+						(index): Returned<SidebarEntry | undefined> | undefined => {
+							const entry = entries[index];
+							if (entry && !this.#isHopSkipped(entry)) return returning(entry);
+						},
+					);
+					if (walked) return walked;
+				}
+
+				if (budget === 0) {
+					cursor2 = radius + 1;
+					return;
+				}
+				return spin(radius + 1, budget - 1);
+			};
+			{
+				const walked1 = unfold(() => spin(cursor2, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
 		}
 		return undefined;
@@ -937,12 +979,23 @@ export class ModelHubState {
 		const rows: RolesRow[] = [];
 		const chains = this.fallbackChains();
 		const appendRoles = (roles: ReadonlyArray<string>): void => {
-			for (const role of roles) {
+			each(roles, role => {
 				rows.push({ kind: "role", role });
 				const chain = chains[role] ?? [];
-				for (let i = 0; i < chain.length; i++)
-					rows.push({ kind: "fallback", role, chainIndex: i, selector: chain[i]! });
-			}
+				{
+					let cursor3 = 0;
+					const spin2 = (i: number, budget2: number): Break | undefined => {
+						if (!(i < chain.length)) return BREAK;
+						rows.push({ kind: "fallback", role, chainIndex: i, selector: chain[i]! });
+						if (budget2 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin2(i + 1, budget2 - 1);
+					};
+					unfold(() => spin2(cursor3, 64));
+				}
+			});
 		};
 		const visible = this.visibleRoleIds();
 		if (this.#roleTab === "all") {
@@ -953,14 +1006,28 @@ export class ModelHubState {
 			appendRoles(kinds);
 		} else appendRoles(visible.filter(role => this.source.getRoleInfo(role).section === this.#roleTab));
 		rows.push({ kind: "newRole" }, { kind: "separator" });
-		for (const key of Object.keys(chains)
-			.filter(key => key.includes("/"))
-			.sort()) {
-			const chain = chains[key] ?? [];
-			rows.push({ kind: "chainKey", role: key });
-			for (let i = 0; i < chain.length; i++)
-				rows.push({ kind: "fallback", role: key, chainIndex: i, selector: chain[i]! });
-		}
+		each(
+			Object.keys(chains)
+				.filter(key => key.includes("/"))
+				.sort(),
+			key => {
+				const chain = chains[key] ?? [];
+				rows.push({ kind: "chainKey", role: key });
+				{
+					let cursor4 = 0;
+					const spin3 = (i: number, budget3: number): Break | undefined => {
+						if (!(i < chain.length)) return BREAK;
+						rows.push({ kind: "fallback", role: key, chainIndex: i, selector: chain[i]! });
+						if (budget3 === 0) {
+							cursor4 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					};
+					unfold(() => spin3(cursor4, 64));
+				}
+			},
+		);
 		rows.push({ kind: "newFallback" });
 		this.#rolesRows = rows;
 	}
@@ -970,13 +1037,19 @@ export class ModelHubState {
 		this.#sync();
 	}
 
-	*#warmSearch(items: readonly ModelBrowserItem[]): SlicedWork {
-		yield END_SLICE; // Let the picker paint before indexing any rows.
-		for (const item of items) {
-			if (this.#disposed || items !== this.#availableItems) return;
-			this.#searchIndex.warm(item);
-			yield;
-		}
+	#warmSearch(items: readonly ModelBrowserItem[]): SlicedWork {
+		let painted = false;
+		const pending = items.values();
+		return generate<typeof END_SLICE | void>(() => {
+			if (!painted) {
+				painted = true;
+				return emit(END_SLICE); // Let the picker paint before indexing any rows.
+			}
+			const next = pending.next();
+			if (next.done || this.#disposed || items !== this.#availableItems) return end();
+			this.#searchIndex.warm(next.value);
+			return emit(undefined);
+		});
 	}
 
 	/** Match counts per provider for the live query; a provider scope without matches falls back to All. */
@@ -991,12 +1064,12 @@ export class ModelHubState {
 		let total = 0;
 		const counts = new Map<string, number>();
 		let recent = 0;
-		for (const item of this.#availableItems) {
-			if (!this.#searchIndex.match(item, prepared).matches) continue;
+		each(this.#availableItems, item => {
+			if (!this.#searchIndex.match(item, prepared).matches) return;
 			total++;
 			counts.set(item.provider, (counts.get(item.provider) ?? 0) + 1);
 			if (this.#recentSelectors.has(item.selector)) recent++;
-		}
+		});
 		this.#recentSearchCount = recent;
 		this.#searchTotal = total;
 		this.#searchCounts = counts;
@@ -1031,12 +1104,12 @@ export class ModelHubState {
 
 	#cancelScheduledRefreshesExcept(keep?: string): void {
 		// Selection debounce only: an F5 queued behind an in-flight fetch still re-mints credentials.
-		for (const [providerId, timer] of this.#scheduledRefreshes) {
-			if (providerId === keep) continue;
+		each(this.#scheduledRefreshes, ([providerId, timer]) => {
+			if (providerId === keep) return;
 			clearTimeout(timer);
 			this.#scheduledRefreshes.delete(providerId);
 			this.#setProviderRefreshing(providerId, false);
-		}
+		});
 	}
 
 	#scheduleProviderRefresh(providerId: string, options?: { force?: boolean }): void {
@@ -1209,12 +1282,12 @@ export class ModelHubState {
 		const storage = this.source.modelRoleStorage;
 		const scopes: readonly (ModelRoleSelectionScope | undefined)[] =
 			storage === "project" ? ["project", "global"] : [storage === "global" ? "global" : undefined];
-		for (const role of this.visibleRoleIds()) {
+		each(this.visibleRoleIds(), role => {
 			const info = this.source.getRoleInfo(role);
-			if (!info.accepts(item.model)) continue;
+			if (!info.accepts(item.model)) return;
 			const assignment = this.#roles[role];
 			const roleLabel = (info.tag ?? info.name ?? role).toLowerCase();
-			for (const scope of scopes) {
+			each(scopes, scope => {
 				const model =
 					storage === "project" && scope
 						? this.#roleForScope(role, scope).model
@@ -1228,8 +1301,8 @@ export class ModelHubState {
 					scope,
 					action: here ? "unassign" : "assign",
 				});
-			}
-		}
+			});
+		});
 		// Fallback chains are consumed by chat-section roles, so `fallbacks:*`
 		// (keyed by a model or its whole provider) is only offered when any
 		// chat-section role accepts the model. A kind-section model (image,
@@ -1332,7 +1405,19 @@ export class ModelHubState {
 		const base = `${resolved.item.provider}/${resolved.item.id}`;
 		const next = formatModelSelectorValue(resolved.upstream ? `${base}@${resolved.upstream}` : base, level);
 		chain[index] = next;
-		for (let i = chain.length - 1; i >= 0; i--) if (i !== index && chain[i] === next) chain.splice(i, 1);
+		{
+			let cursor5 = chain.length - 1;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				if (i !== index && chain[i] === next) chain.splice(i, 1);
+				if (budget4 === 0) {
+					cursor5 = i - 1;
+					return;
+				}
+				return spin4(i - 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor5, 64));
+		}
 		this.#setFallbackChain(role, chain);
 		const at = this.#rolesRows.findIndex(
 			row => row.kind === "fallback" && row.role === role && row.selector === next,
@@ -1471,8 +1556,19 @@ export class ModelHubState {
 		const selector = item.selector;
 		if (target.index !== null && target.index < chain.length) {
 			chain[target.index] = selector;
-			for (let i = chain.length - 1; i >= 0; i--)
-				if (i !== target.index && chain[i] === selector) chain.splice(i, 1);
+			{
+				let cursor6 = chain.length - 1;
+				const spin5 = (i: number, budget5: number): Break | undefined => {
+					if (!(i >= 0)) return BREAK;
+					if (i !== target.index && chain[i] === selector) chain.splice(i, 1);
+					if (budget5 === 0) {
+						cursor6 = i - 1;
+						return;
+					}
+					return spin5(i - 1, budget5 - 1);
+				};
+				unfold(() => spin5(cursor6, 64));
+			}
 		} else if (!chain.includes(selector)) chain.push(selector);
 		this.#setFallbackChain(target.role, chain);
 		this.browser.setQuery("");
@@ -1723,14 +1819,23 @@ export class ModelHubState {
 			0,
 			this.#entries.findIndex(entry => entry.id === this.#activeEntryId),
 		);
-		for (let step = 0; step < count; step++) {
-			index = (index + delta + count) % count;
-			const entry = this.#entries[index];
-			if (entry && !this.#isHopSkipped(entry)) {
-				// Landing on Roles cancels an assignment; other scopes keep it (scoping helps find the model).
-				if (entry.kind === "roles") this.#assigning = null;
-				this.#setActiveEntry(entry.id);
-				return;
+		{
+			let step = 0;
+			{
+				const walked2 = unfold(() => {
+					if (!(step < count)) return BREAK;
+					index = (index + delta + count) % count;
+					const entry = this.#entries[index];
+					if (entry && !this.#isHopSkipped(entry)) {
+						// Landing on Roles cancels an assignment; other scopes keep it (scoping helps find the model).
+						if (entry.kind === "roles") this.#assigning = null;
+						this.#setActiveEntry(entry.id);
+						return returning(undefined);
+					}
+
+					step++;
+				});
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 			}
 		}
 	}
@@ -1775,13 +1880,27 @@ export class ModelHubState {
 		const count = this.#rolesRows.length;
 		if (count === 0) return 0;
 		let index = from;
-		for (let i = 0; i < count; i++) {
-			const next = index + delta;
-			if (next < 0 || next >= count) {
-				if (!wrap) return from;
-				index = (next + count) % count;
-			} else index = next;
-			if (this.#rolesRows[index]?.kind !== "separator") return index;
+		{
+			let cursor7 = 0;
+			const spin6 = (i: number, budget6: number): Returned<number> | Break | undefined => {
+				if (!(i < count)) return BREAK;
+				const next = index + delta;
+				if (next < 0 || next >= count) {
+					if (!wrap) return returning(from);
+					index = (next + count) % count;
+				} else index = next;
+				if (this.#rolesRows[index]?.kind !== "separator") return returning(index);
+
+				if (budget6 === 0) {
+					cursor7 = i + 1;
+					return;
+				}
+				return spin6(i + 1, budget6 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin6(cursor7, 64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+			}
 		}
 		return from;
 	}

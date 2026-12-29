@@ -25,6 +25,7 @@ import {
 	type Run,
 } from "../../overlays/panels/context-viewer";
 import { bindingGlyph, boxRows, selectNavGlyphs, termOf } from "./common";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAP_MIN_WIDTH = 52;
 const MAP_GAP_MIN_WIDTH = 72;
@@ -34,7 +35,9 @@ const MAP_LEGEND_GAP = 3;
 
 function styled(theme: Theme, runs: readonly { t: string; s?: string }[]): string {
 	let out = "";
-	for (const run of runs) out += run.s ? theme.style(run.s, run.t) : run.t;
+	each(runs, run => {
+		out += run.s ? theme.style(run.s, run.t) : run.t;
+	});
 	return out;
 }
 
@@ -42,16 +45,39 @@ function styled(theme: Theme, runs: readonly { t: string; s?: string }[]): strin
 function scrolled(lines: readonly string[], offset: number, height: number, width: number): string[] {
 	const out: string[] = [];
 	if (lines.length <= height) {
-		for (let i = 0; i < height; i++) out.push(truncate(lines[i] ?? "", width, ""));
+		{
+			let cursor2 = 0;
+			const spin = (i: number, budget2: number): Break | undefined => {
+				if (!(i < height)) return BREAK;
+				out.push(truncate(lines[i] ?? "", width, ""));
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin(i + 1, budget2 - 1);
+			};
+			unfold(() => spin(cursor2, 64));
+		}
 		return out;
 	}
 	const max = lines.length - height;
 	const start = Math.max(0, Math.min(offset, max));
 	const thumb = Math.max(1, Math.floor((height * height) / lines.length));
 	const at = Math.round((start / max) * (height - thumb));
-	for (let i = 0; i < height; i++) {
-		const bar = i >= at && i < at + thumb ? "█" : "│";
-		out.push(`${padTo(truncate(lines[start + i] ?? "", width - 1, ""), width - 1)}${bar}`);
+	{
+		let cursor3 = 0;
+		const spin2 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < height)) return BREAK;
+			const bar = i >= at && i < at + thumb ? "█" : "│";
+			out.push(`${padTo(truncate(lines[start + i] ?? "", width - 1, ""), width - 1)}${bar}`);
+
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget3 - 1);
+		};
+		unfold(() => spin2(cursor3, 64));
 	}
 	return out;
 }
@@ -107,30 +133,59 @@ function mapCells(model: ContextViewerModel, geometry: MapGeometry): { id: Conte
 	const perCell = window / count;
 	const ranges: { id: ContextPresentationId; start: number; end: number }[] = [];
 	let cursor = 0;
-	for (const segment of segments) {
-		if (!Number.isFinite(segment.tokens) || segment.tokens <= 0) continue;
+	firstKernel(segments, segment => {
+		if (!Number.isFinite(segment.tokens) || segment.tokens <= 0) return;
 		const end = Math.min(window, cursor + segment.tokens);
 		if (end > cursor) ranges.push({ id: segment.id, start: cursor, end });
 		cursor = end;
-		if (cursor >= window) break;
-	}
+		if (cursor >= window) return BREAK;
+	});
 	const cells: { id: ContextPresentationId; full: boolean }[] = [];
 	let first = 0;
-	for (let index = 0; index < count; index++) {
-		const start = index * perCell;
-		const end = (index + 1) * perCell;
-		while (first < ranges.length && ranges[first]!.end <= start) first++;
-		let winner: ContextPresentationId | undefined;
-		let overlap = 0;
-		for (let part = first; part < ranges.length && ranges[part]!.start < end; part++) {
-			const range = ranges[part]!;
-			const covered = Math.min(end, range.end) - Math.max(start, range.start);
-			if (covered > overlap) {
-				overlap = covered;
-				winner = range.id;
+	{
+		let cursor4 = 0;
+		const spin5 = (index: number, budget4: number): Break | undefined => {
+			if (!(index < count)) return BREAK;
+			const start = index * perCell;
+			const end = (index + 1) * perCell;
+			{
+				const spin3 = (budget5: number): Break | undefined => {
+					if (!(first < ranges.length && ranges[first]!.end <= start)) return BREAK;
+					first++;
+					return budget5 === 0 ? undefined : spin3(budget5 - 1);
+				};
+				unfold(() => spin3(64));
 			}
-		}
-		if (winner !== undefined) cells.push({ id: winner, full: overlap / perCell >= 0.7 });
+			let winner: ContextPresentationId | undefined;
+			let overlap = 0;
+			{
+				let cursor5 = first;
+				const spin4 = (part: number, budget6: number): Break | undefined => {
+					if (!(part < ranges.length && ranges[part]!.start < end)) return BREAK;
+					const range = ranges[part]!;
+					const covered = Math.min(end, range.end) - Math.max(start, range.start);
+					if (covered > overlap) {
+						overlap = covered;
+						winner = range.id;
+					}
+
+					if (budget6 === 0) {
+						cursor5 = part + 1;
+						return;
+					}
+					return spin4(part + 1, budget6 - 1);
+				};
+				unfold(() => spin4(cursor5, 64));
+			}
+			if (winner !== undefined) cells.push({ id: winner, full: overlap / perCell >= 0.7 });
+
+			if (budget4 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin5(index + 1, budget4 - 1);
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
 	return cells;
 }
@@ -141,25 +196,38 @@ function overviewBody(theme: Theme, model: ContextViewerModel, width: number, he
 	const legend = model.rows.map(row =>
 		legendLine(theme, row, row.key === model.overviewKey, Math.max(0, listWidth - 1)),
 	);
-	for (const note of model.notes) legend.push(...wrap(theme.fg("dim", note), Math.max(1, listWidth - 1)));
+	each(model.notes, note => {
+		legend.push(...wrap(theme.fg("dim", note), Math.max(1, listWidth - 1)));
+	});
 	const selected = model.rows.findIndex(row => row.key === model.overviewKey);
 	model.overviewOffset = reveal(model.overviewOffset, Math.max(0, selected), Math.max(0, selected) + 1, height);
 	const shown = scrolled(legend, model.overviewOffset, height, listWidth);
 	if (!map) return shown;
 	const cells = mapCells(model, map);
 	const lines: string[] = [];
-	for (let row = 0; row < height; row++) {
-		const rowCells = row < map.rows ? cells.slice(row * map.columns, (row + 1) * map.columns) : [];
-		const grid = rowCells
-			.map(cell => {
-				const presentation = CONTEXT_PRESENTATION[cell.id];
-				const painted = theme.fg(presentation.color, theme.symbols.symbol(presentation.symbol));
-				return cell.full ? painted : `\x1b[2m${painted}\x1b[22m`;
-			})
-			.join(map.gap);
-		lines.push(
-			`${grid}${" ".repeat(Math.max(0, map.width - visibleWidth(grid)) + MAP_LEGEND_GAP)}${shown[row] ?? ""}`,
-		);
+	{
+		let cursor6 = 0;
+		const spin6 = (row: number, budget7: number): Break | undefined => {
+			if (!(row < height)) return BREAK;
+			const rowCells = row < map.rows ? cells.slice(row * map.columns, (row + 1) * map.columns) : [];
+			const grid = rowCells
+				.map(cell => {
+					const presentation = CONTEXT_PRESENTATION[cell.id];
+					const painted = theme.fg(presentation.color, theme.symbols.symbol(presentation.symbol));
+					return cell.full ? painted : `\x1b[2m${painted}\x1b[22m`;
+				})
+				.join(map.gap);
+			lines.push(
+				`${grid}${" ".repeat(Math.max(0, map.width - visibleWidth(grid)) + MAP_LEGEND_GAP)}${shown[row] ?? ""}`,
+			);
+
+			if (budget7 === 0) {
+				cursor6 = row + 1;
+				return;
+			}
+			return spin6(row + 1, budget7 - 1);
+		};
+		unfold(() => spin6(cursor6, 64));
 	}
 	return lines;
 }
@@ -170,7 +238,7 @@ function categoryBody(theme: Theme, model: ContextViewerModel, width: number, he
 	const lines: string[] = [];
 	const ranges: { start: number; end: number; complete: boolean }[] = [];
 	const groups = new Set<string>();
-	for (const entry of category.entries) {
+	each(category.entries, entry => {
 		const start = lines.length;
 		const group = entry.thinkingGroup;
 		const indent = group ? "  " : "";
@@ -181,11 +249,13 @@ function categoryBody(theme: Theme, model: ContextViewerModel, width: number, he
 		const entryWidth = Math.max(1, contentWidth - 1 - indent.length);
 		lines.push(`${indent}${truncate(styled(theme, entryHeaderSpans(entry, category.id)), entryWidth)}`);
 		const preview = entryPreview(entry, { width: entryWidth, rows: previewRows(entry, height), sourceWidth: width });
-		for (const line of preview.lines) lines.push(`${indent}${styled(theme, line as Run[])}`);
+		each(preview.lines, line => {
+			lines.push(`${indent}${styled(theme, line as Run[])}`);
+		});
 		if (!preview.complete) lines.push(styled(theme, previewHintSpans()));
 		ranges.push({ start, end: lines.length, complete: preview.complete });
 		lines.push("");
-	}
+	});
 	const selected = category.entries.findIndex(entry => entry.id === model.entryId);
 	const range = ranges[selected];
 	if (range) model.previewOffset = reveal(model.previewOffset, range.start, range.end, height);

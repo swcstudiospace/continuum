@@ -43,6 +43,7 @@ import {
 	shellLineText,
 	stripRawOutputNotice,
 } from "./run";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Shell result details the presenter reads. */
 export interface BashDetails {
@@ -101,23 +102,43 @@ function isSoleInvocation(command: string | undefined, tool: string): boolean {
 	const line = command?.trim();
 	if (!line || (line !== tool && !line.startsWith(`${tool} `) && !line.startsWith(`${tool}\t`))) return false;
 	let quote: "'" | '"' | undefined;
-	for (let i = 0; i < line.length; i++) {
-		const ch = line[i]!;
-		if (quote === "'") {
-			if (ch === "'") quote = undefined;
-			continue;
-		}
-		if (ch === "\\") {
+	{
+		let i = 0;
+		const spin = (budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < line.length)) return BREAK;
+			const ch = line[i]!;
+			if (quote === "'") {
+				if (ch === "'") quote = undefined;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (ch === "\\") {
+				i++;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (quote === '"') {
+				if (ch === '"') quote = undefined;
+				else if (ch === "$" || ch === "`") return returning(false);
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (ch === "'" || ch === '"') quote = ch;
+			else if (COMPOUND_CHARS.has(ch)) return returning(false);
+
 			i++;
-			continue;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (quote === '"') {
-			if (ch === '"') quote = undefined;
-			else if (ch === "$" || ch === "`") return false;
-			continue;
-		}
-		if (ch === "'" || ch === '"') quote = ch;
-		else if (COMPOUND_CHARS.has(ch)) return false;
 	}
 	return true;
 }
@@ -199,24 +220,36 @@ function partialEnv(partialJson: string | undefined): Record<string, string> | u
 	let depth = 0;
 	let inString = false;
 	let end = partialJson.length;
-	for (let i = open; i < partialJson.length; i++) {
-		const ch = partialJson[i];
-		if (inString) {
-			if (ch === "\\") i++;
-			else if (ch === '"') inString = false;
-			continue;
-		}
-		if (ch === '"') inString = true;
-		else if (ch === "{") depth++;
-		else if (ch === "}" && --depth === 0) {
-			end = i;
-			break;
-		}
+	{
+		let i = open;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < partialJson.length)) return BREAK;
+			const ch = partialJson[i];
+			if (inString) {
+				if (ch === "\\") i++;
+				else if (ch === '"') inString = false;
+				{
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+			}
+			if (ch === '"') inString = true;
+			else if (ch === "{") depth++;
+			else if (ch === "}" && --depth === 0) {
+				end = i;
+				return BREAK;
+			}
+
+			i++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	let env: Record<string, string> | undefined;
 	const body = partialJson.slice(open + 1, end);
-	for (const match of body.matchAll(/"([A-Za-z_][A-Za-z0-9_]*)"\s*:\s*"((?:\\.|[^"\\])*)(?:"|$)/gu))
+	each(body.matchAll(/"([A-Za-z_][A-Za-z0-9_]*)"\s*:\s*"((?:\\.|[^"\\])*)(?:"|$)/gu), match => {
 		(env ??= {})[match[1]!] = unescapeJsonFragment(match[2]!);
+	});
 	return env;
 }
 

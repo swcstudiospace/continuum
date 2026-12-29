@@ -29,6 +29,7 @@ import { keyLabel } from "../../keys/hints";
 import { bindingGlyph, keyLabels } from "../panels/common";
 import type { SessionGraphCell } from "../../../modes/view-model/overlays/session-families";
 import { graphRow, termLaneWindow } from "./fork-graph";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One visible entry. */
 export type TreeLookRow = {
@@ -96,10 +97,22 @@ const TREE_MIN_CONTENT = 24;
 function guide(theme: Theme, row: TreeLookRow): string {
 	const tree = theme.symbols;
 	let out = "";
-	for (let level = 0; level < row.depth; level++) {
-		if (row.guides[level]) out += `${tree.symbol("tree.vertical")}  `;
-		else if (row.branch && level === row.depth - 1) out += `${tree.symbol(row.last ? "tree.last" : "tree.branch")} `;
-		else out += "   ";
+	{
+		let cursor2 = 0;
+		const spin = (level: number, budget: number): Break | undefined => {
+			if (!(level < row.depth)) return BREAK;
+			if (row.guides[level]) out += `${tree.symbol("tree.vertical")}  `;
+			else if (row.branch && level === row.depth - 1)
+				out += `${tree.symbol(row.last ? "tree.last" : "tree.branch")} `;
+			else out += "   ";
+
+			if (budget === 0) {
+				cursor2 = level + 1;
+				return;
+			}
+			return spin(level + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	return out;
 }
@@ -152,50 +165,84 @@ function paintTree(node: UiNode, cx: PaintContext): Block {
 		// behind a leading `…`, one offset for the whole window so every row describes one shape.
 		const maxLevels = Math.max(1, Math.floor((inner - Math.max(TREE_MIN_CONTENT, Math.floor(inner / 2)) - 4) / 3));
 		let deepest = 0;
-		for (let i = start; i < end; i++)
-			if (!term.entries[i]!.graph) deepest = Math.max(deepest, term.entries[i]!.depth);
+		{
+			let cursor3 = start;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < end)) return BREAK;
+				if (!term.entries[i]!.graph) deepest = Math.max(deepest, term.entries[i]!.depth);
+				if (budget2 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor3, 64));
+		}
 		const windowOffset = Math.max(0, deepest - maxLevels);
 		// Branches rows keep the same content budget: past it, the graph shows the lanes around the selected row's
 		// node, those off either side behind a `…` column.
 		let lanes = 0;
-		for (let i = start; i < end; i++) lanes = Math.max(lanes, term.entries[i]!.graph?.cells.length ?? 0);
+		{
+			let cursor4 = start;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < end)) return BREAK;
+				lanes = Math.max(lanes, term.entries[i]!.graph?.cells.length ?? 0);
+				if (budget3 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor4, 64));
+		}
 		const focus = term.entries[selectedIndex]?.graph?.cells.indexOf("node") ?? 0;
 		const lanesWindow = termLaneWindow(
 			lanes,
 			Math.max(0, focus),
 			rowWidth - 2 - Math.max(TREE_MIN_CONTENT, Math.floor(inner / 2)),
 		);
-		for (let i = start; i < end; i++) {
-			const row = term.entries[i]!;
-			const selected = row.id === props.selected;
-			// A Branches row marks the current branch on its node instead.
-			let marks = row.active && !row.graph ? theme.style("accent", `${theme.symbols.symbol("md.bullet")} `) : "";
-			if (row.label) marks += theme.style("warning", `[${row.label}] `);
-			let text = "";
-			for (const part of row.parts) {
-				const tokens = [part.s, part.strong && !selected ? "strong" : undefined].filter(Boolean).join(" ");
-				text += tokens ? theme.style(tokens, part.t) : part.t;
-			}
-			// A selected row is bold whole (after its marks); nested bold would close it early.
-			text = marks + (selected ? theme.style("strong", text) : text);
-			const lead = selected ? theme.style("accent", "› ") : "  ";
-			let line: string;
-			if (row.graph)
-				line = `${lead}${graphRow(theme, row.graph.cells, row.active, row.graph.split, lanesWindow)}${text}`;
-			else {
-				let prefix = guide(theme, row);
-				const hidden = Math.min(windowOffset, row.depth) * 3;
-				if (hidden > 0) {
-					prefix = prefix.slice(hidden);
-					if (prefix.length > 0) prefix = `…${prefix.slice(1)}`;
+		{
+			let cursor5 = start;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i < end)) return BREAK;
+				const row = term.entries[i]!;
+				const selected = row.id === props.selected;
+				// A Branches row marks the current branch on its node instead.
+				let marks = row.active && !row.graph ? theme.style("accent", `${theme.symbols.symbol("md.bullet")} `) : "";
+				if (row.label) marks += theme.style("warning", `[${row.label}] `);
+				let text = "";
+				each(row.parts, part => {
+					const tokens = [part.s, part.strong && !selected ? "strong" : undefined].filter(Boolean).join(" ");
+					text += tokens ? theme.style(tokens, part.t) : part.t;
+				});
+				// A selected row is bold whole (after its marks); nested bold would close it early.
+				text = marks + (selected ? theme.style("strong", text) : text);
+				const lead = selected ? theme.style("accent", "› ") : "  ";
+				let line: string;
+				if (row.graph)
+					line = `${lead}${graphRow(theme, row.graph.cells, row.active, row.graph.split, lanesWindow)}${text}`;
+				else {
+					let prefix = guide(theme, row);
+					const hidden = Math.min(windowOffset, row.depth) * 3;
+					if (hidden > 0) {
+						prefix = prefix.slice(hidden);
+						if (prefix.length > 0) prefix = `…${prefix.slice(1)}`;
+					}
+					line = `${lead}${theme.style("dim", prefix)}${text}`;
 				}
-				line = `${lead}${theme.style("dim", prefix)}${text}`;
-			}
-			// The band goes on before the cut so the ellipsis keeps it.
-			if (selected) line = theme.style("selectedBg", line);
-			line = truncate(line, rowWidth, theme.symbols.ellipsis);
-			hits.push({ row: head.length + 2 + body.length, col: 2, width: inner, height: 1, node, item: row.id });
-			body.push(bar ? `${padTo(line, rowWidth)}${bar[i - start]}` : line);
+				// The band goes on before the cut so the ellipsis keeps it.
+				if (selected) line = theme.style("selectedBg", line);
+				line = truncate(line, rowWidth, theme.symbols.ellipsis);
+				hits.push({ row: head.length + 2 + body.length, col: 2, width: inner, height: 1, node, item: row.id });
+				body.push(bar ? `${padTo(line, rowWidth)}${bar[i - start]}` : line);
+
+				if (budget4 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor5, 64));
 		}
 	}
 	if (!term.label && term.entries.length > 0 && term.filterLabel)

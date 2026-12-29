@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import type { Writable } from "node:stream";
 import { isRecord, logger, TempDir, toError } from "@oh-my-pi/pi-utils";
 import type { BunFile } from "bun";
+import { type Break, BREAK, drain, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const READ_BYTES = 64 * 1024;
 // Undelivered bytes on disk; fits a maximum (64 MiB) v2 logical frame, about 87 MiB of chunk lines.
@@ -201,17 +202,22 @@ export class RpcOutputWriter {
 	}
 
 	#emit(frames: Iterable<string>): void {
-		for (const line of frames) {
-			// A write callback can fail the output mid-batch; nothing after that may be spooled.
-			if (this.#failure) return;
-			if (this.#backlogged) this.#append(line);
-			else this.#write(line);
+		{
+			const walked = first(frames, line => {
+				// A write callback can fail the output mid-batch; nothing after that may be spooled.
+				if (this.#failure) return returning(undefined);
+				if (this.#backlogged) this.#append(line);
+				else this.#write(line);
+			});
+			if (walked) return walked.value;
 		}
 	}
 
 	#releaseHeld(): void {
 		if (this.#held.size === 0) return;
-		for (const held of this.#held.values()) this.#emit(held.lines);
+		each(this.#held.values(), held => {
+			this.#emit(held.lines);
+		});
 		this.#held.clear();
 	}
 
@@ -249,12 +255,18 @@ export class RpcOutputWriter {
 		}
 		let offset = 0;
 		// Event callbacks cannot await a disk write without retaining an unbounded queue.
-		while (offset < bytes.length) {
-			const written = fs.writeSync(spool.fd, bytes, offset, bytes.length - offset, spool.written);
-			if (written === 0) throw new Error("RPC output spool write made no progress");
-			offset += written;
-			spool.written += written;
-			this.#unread += written;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(offset < bytes.length)) return BREAK;
+				const written = fs.writeSync(spool.fd, bytes, offset, bytes.length - offset, spool.written);
+				if (written === 0) throw new Error("RPC output spool write made no progress");
+				offset += written;
+				spool.written += written;
+				this.#unread += written;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	}
 
@@ -276,32 +288,38 @@ export class RpcOutputWriter {
 	async #pump(): Promise<void> {
 		if (this.#pumping || this.#failure) return;
 		this.#pumping = true;
-		try {
-			while (this.#spools.length && !this.#blocked && !this.#failure) {
-				const spool = this.#spools[0];
-				const end = Math.min(spool.written, spool.read + READ_BYTES);
-				const bytes = await spool.file.slice(spool.read, end).bytes();
-				if (this.#failure) break;
-				if (bytes.length !== end - spool.read) throw new Error("RPC output spool ended before delivery completed");
-				this.#unread -= end - spool.read;
-				spool.read = end;
-				this.#write(bytes);
-				if (spool.read === spool.written) this.#removeSpool(spool);
-			}
-		} catch (error) {
-			this.#fail(error);
-		} finally {
-			this.#pumping = false;
-			// The backlog drained: held increments must not wait for the next frame.
-			if (!this.#backlogged && !this.#failure) {
+		await drain(
+			() => this.#spools.length && !this.#blocked && !this.#failure,
+			async () => {
 				try {
-					this.#releaseHeld();
+					const spool = this.#spools[0];
+					const end = Math.min(spool.written, spool.read + READ_BYTES);
+					const bytes = await spool.file.slice(spool.read, end).bytes();
+					if (this.#failure) return BREAK;
+					if (bytes.length !== end - spool.read)
+						throw new Error("RPC output spool ended before delivery completed");
+					this.#unread -= end - spool.read;
+					spool.read = end;
+					this.#write(bytes);
+					if (spool.read === spool.written) this.#removeSpool(spool);
 				} catch (error) {
 					this.#fail(error);
+					return BREAK;
 				}
-			}
-			this.#settle();
-		}
+			},
+			() => {
+				this.#pumping = false;
+				// The backlog drained: held increments must not wait for the next frame.
+				if (!this.#backlogged && !this.#failure) {
+					try {
+						this.#releaseHeld();
+					} catch (error) {
+						this.#fail(error);
+					}
+				}
+				this.#settle();
+			},
+		);
 	}
 
 	#removeSpool(spool: Spool): void {
@@ -319,12 +337,23 @@ export class RpcOutputWriter {
 	#removeSpools(): void {
 		let failure: unknown;
 		// Newest first: removal splices the array.
-		for (let i = this.#spools.length - 1; i >= 0; i--) {
-			try {
-				this.#removeSpool(this.#spools[i]);
-			} catch (error) {
-				failure ??= error;
-			}
+		{
+			let cursor = this.#spools.length - 1;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				try {
+					this.#removeSpool(this.#spools[i]);
+				} catch (error) {
+					failure ??= error;
+				}
+
+				if (budget2 === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 		if (failure !== undefined) throw failure;
 	}

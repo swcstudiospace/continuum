@@ -9,6 +9,7 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { keyLabel } from "../../keys/hints";
 import { termOf } from "./common";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface FireworksTerm {
 	readonly title: string;
@@ -39,44 +40,108 @@ function sky(theme: Theme, width: number, height: number, frame: number): string
 	const put = (row: number, col: number, ch: string, color: string) => {
 		if (row >= 0 && row < height && col >= 0 && col < width) cells[row]![col] = { ch, color };
 	};
-	for (let row = 0; row < height; row++) {
-		for (let col = 0; col < width; col++) {
-			const seed = hash(row, col);
-			if (seed < 0.025) put(row, col, hash(row, col, Math.floor(frame / 6)) < 0.25 ? "+" : ".", "dim");
-		}
+	{
+		let cursor = 0;
+		const spin2 = (row: number, budget: number): Break | undefined => {
+			if (!(row < height)) return BREAK;
+			{
+				let cursor2 = 0;
+				const spin = (col: number, budget2: number): Break | undefined => {
+					if (!(col < width)) return BREAK;
+					const seed = hash(row, col);
+					if (seed < 0.025) put(row, col, hash(row, col, Math.floor(frame / 6)) < 0.25 ? "+" : ".", "dim");
+
+					if (budget2 === 0) {
+						cursor2 = col + 1;
+						return;
+					}
+					return spin(col + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
+			}
+
+			if (budget === 0) {
+				cursor = row + 1;
+				return;
+			}
+			return spin2(row + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	// A rocket every few frames: it rises for a while, then bursts.
 	const period = 12;
 	const colors = ["accent", "warning", "mdLink", "success", "thinkingXhigh"];
-	for (let launch = Math.floor(frame / period) - 3; launch <= Math.floor(frame / period); launch++) {
-		if (launch < 0) continue;
-		const age = frame - launch * period;
-		const col = Math.floor(hash(launch, 7) * Math.max(1, width - 8)) + 4;
-		const peak = Math.floor(hash(launch, 11) * Math.max(1, height - 4)) + 1;
-		const color = colors[launch % colors.length]!;
-		const rise = Math.max(1, height - peak);
-		if (age < rise) {
-			const row = height - 1 - age;
-			put(row, col, "^", "text");
-			put(row + 1, col, "|", "accent");
-			continue;
-		}
-		const radius = age - rise;
-		if (radius > 6) continue;
-		const glyph = radius < 2 ? "*" : radius < 4 ? "o" : ".";
-		for (let k = 0; k < 12; k++) {
-			const angle = (k / 12) * Math.PI * 2;
-			put(
-				peak + Math.round(Math.sin(angle) * radius * 0.5),
-				col + Math.round(Math.cos(angle) * radius),
-				glyph,
-				color,
-			);
-		}
+	{
+		let cursor3 = Math.floor(frame / period) - 3;
+		const spin4 = (launch: number, budget3: number): Break | undefined => {
+			if (!(launch <= Math.floor(frame / period))) return BREAK;
+			if (launch < 0) {
+				if (budget3 === 0) {
+					cursor3 = launch + 1;
+					return;
+				}
+				return spin4(launch + 1, budget3 - 1);
+			}
+			const age = frame - launch * period;
+			const col = Math.floor(hash(launch, 7) * Math.max(1, width - 8)) + 4;
+			const peak = Math.floor(hash(launch, 11) * Math.max(1, height - 4)) + 1;
+			const color = colors[launch % colors.length]!;
+			const rise = Math.max(1, height - peak);
+			if (age < rise) {
+				const row = height - 1 - age;
+				put(row, col, "^", "text");
+				put(row + 1, col, "|", "accent");
+				{
+					if (budget3 === 0) {
+						cursor3 = launch + 1;
+						return;
+					}
+					return spin4(launch + 1, budget3 - 1);
+				}
+			}
+			const radius = age - rise;
+			if (radius > 6) {
+				if (budget3 === 0) {
+					cursor3 = launch + 1;
+					return;
+				}
+				return spin4(launch + 1, budget3 - 1);
+			}
+			const glyph = radius < 2 ? "*" : radius < 4 ? "o" : ".";
+			{
+				let cursor4 = 0;
+				const spin3 = (k: number, budget4: number): Break | undefined => {
+					if (!(k < 12)) return BREAK;
+					const angle = (k / 12) * Math.PI * 2;
+					put(
+						peak + Math.round(Math.sin(angle) * radius * 0.5),
+						col + Math.round(Math.cos(angle) * radius),
+						glyph,
+						color,
+					);
+
+					if (budget4 === 0) {
+						cursor4 = k + 1;
+						return;
+					}
+					return spin3(k + 1, budget4 - 1);
+				};
+				unfold(() => spin3(cursor4, 64));
+			}
+
+			if (budget3 === 0) {
+				cursor3 = launch + 1;
+				return;
+			}
+			return spin4(launch + 1, budget3 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 	return cells.map(row => {
 		let out = "";
-		for (const cell of row) out += cell.color ? theme.fg(cell.color, cell.ch) : cell.ch;
+		each(row, cell => {
+			out += cell.color ? theme.fg(cell.color, cell.ch) : cell.ch;
+		});
 		return out.trimEnd();
 	});
 }

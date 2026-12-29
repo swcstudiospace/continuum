@@ -18,6 +18,7 @@ import { keyLabel } from "../../keys/hints";
 import { bindingGlyph, boxRows, keyLabels, propsOf, termOf } from "./common";
 import { findNode } from "../../node-tree";
 import { appExternalEditorKeys, appFollowUpKeys, appInterruptKeys } from "../../../config/keybindings/matchers";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The interrupt key (`app.interrupt`) as hint glyphs. */
 function interruptGlyph(theme: Theme): string {
@@ -52,11 +53,11 @@ function editorRows(editor: UiNode | undefined, width: number, caret: boolean, v
 	const cursor = Math.min(props.cursor ?? text.length, text.length);
 	const marked = `${text.slice(0, cursor)}\u0000${text.slice(cursor)}`;
 	const rows: string[] = [];
-	for (const line of marked.split("\n")) {
+	each(marked.split("\n"), line => {
 		if (line === "") rows.push("");
 		else if (visibleWidth(line.replace("\u0000", "▏")) <= width) rows.push(line);
 		else rows.push(...wrap(line.trimStart(), width));
-	}
+	});
 	const at = Math.max(
 		0,
 		rows.findIndex(row => row.includes("\u0000")),

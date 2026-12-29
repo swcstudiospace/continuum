@@ -15,6 +15,7 @@ import type { McpTerm } from "../../tools/mcp";
 import { COLLAPSED_JSON, EXPANDED_JSON, expandHint, hangingWrap, moreLinesHint, spinnerGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
 import { renderMarkdownFrame } from "@oh-my-pi/pi-tui/text/markdown/index";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Fewest cells a pending call's args summary gets. */
 const SUMMARY_MIN = 20;
@@ -94,7 +95,9 @@ function paintMcp(node: UiNode, cx: PaintContext): Block {
 					...output,
 				]
 			: output;
-	for (const line of lines) rows.push(...(line === "" ? [""] : wrap(line, cx.width)));
+	each(lines, line => {
+		rows.push(...(line === "" ? [""] : wrap(line, cx.width)));
+	});
 	if (hint) rows.push(...wrap(hint, cx.width));
 	return { rows, heading };
 }

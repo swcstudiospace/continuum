@@ -33,6 +33,7 @@ import type { MCPServerConfig } from "../mcp/types";
 import { shortenPath } from "../utils/render-utils";
 import { replaceTabs } from "../utils/text-width";
 import type { InteractiveModeContext } from "./types";
+import { type Returned, each, eachAsync, first, forAwait, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Provider ids whose `~/` config `enabledProviders` opted into; `*` and `all` meant every one. */
 const FOREIGN_PROVIDERS = ["claude", "claude-plugins", "codex", "opencode", "cursor", "windsurf", "github"];
@@ -206,9 +207,12 @@ function toolLayouts(home: string, env: Env): ToolLayout[] {
 function rawSetting(layer: RawSettings, id: string): unknown {
 	if (id in layer) return layer[id];
 	let value: unknown = layer;
-	for (const segment of id.split(".")) {
-		if (!isRecord(value)) return undefined;
-		value = value[segment];
+	{
+		const walked = first(id.split("."), (segment): Returned<unknown> | undefined => {
+			if (!isRecord(value)) return returning(undefined);
+			value = value[segment];
+		});
+		if (walked) return walked.value;
 	}
 	return value;
 }
@@ -239,27 +243,36 @@ export async function pendingForeignConfigMigration(
 	const env = where.env ?? process.env;
 	const optIns = new Set<string>();
 	const disabled = new Set<string>();
-	for (const layer of layers) {
-		for (const id of providerIds(layer.enabledProviders)) {
-			if (id === "*" || id === "all") for (const provider of FOREIGN_PROVIDERS) optIns.add(provider);
+	each(layers, layer => {
+		each(providerIds(layer.enabledProviders), id => {
+			if (id === "*" || id === "all")
+				each(FOREIGN_PROVIDERS, provider => {
+					optIns.add(provider);
+				});
 			else optIns.add(id);
-		}
-		for (const id of providerIds(layer.disabledProviders)) disabled.add(id);
-		for (const toggle of LEGACY_TOGGLES) if (rawSetting(layer, toggle) === true) optIns.add(toggle);
-	}
+		});
+		each(providerIds(layer.disabledProviders), id => {
+			disabled.add(id);
+		});
+		each(LEGACY_TOGGLES, toggle => {
+			if (rawSetting(layer, toggle) === true) optIns.add(toggle);
+		});
+	});
 	if (env.CLAUDE_CONFIG_DIR?.trim()) optIns.add("claude");
 	// A disabled provider read nothing, and its opt-in admitted nothing else (Claude Code plugins).
-	for (const id of disabled) optIns.delete(id);
+	each(disabled, id => {
+		optIns.delete(id);
+	});
 
 	const tools: ForeignTool[] = [];
-	for (const layout of toolLayouts(where.home ?? os.homedir(), env)) {
+	each(toolLayouts(where.home ?? os.homedir(), env), layout => {
 		const sources = layout.sources.filter(source => {
 			const provider = source.provider ?? layout.provider;
 			if (disabled.has(provider)) return false;
 			return optIns.has(provider) || (source.toggles?.some(toggle => optIns.has(toggle)) ?? false);
 		});
 		if (sources.length > 0) tools.push({ label: layout.label, root: layout.root, sources });
-	}
+	});
 	if (tools.length === 0) return tools;
 	return (await Bun.file(getForeignConfigReviewedPath(where.agentDir)).exists()) ? [] : tools;
 }
@@ -292,9 +305,9 @@ async function listFiles(dir: string, pattern: string): Promise<string[]> {
 		throw error;
 	}
 	const files: string[] = [];
-	for await (const file of new Bun.Glob(pattern).scan({ cwd: dir, onlyFiles: true, followSymlinks: true })) {
+	await forAwait(new Bun.Glob(pattern).scan({ cwd: dir, onlyFiles: true, followSymlinks: true }), async file => {
 		files.push(file);
-	}
+	});
 	return files.sort();
 }
 
@@ -321,46 +334,46 @@ async function scanSource(source: Source, agentDir: string, found: InheritedConf
 			}
 			return;
 		case "skill":
-			for (const manifest of await listFiles(source.path, "*/SKILL.md")) {
+			each(await listFiles(source.path, "*/SKILL.md"), manifest => {
 				const name = path.dirname(manifest);
 				const target = path.join(agentDir, "skills", name);
 				found.items.push({ kind: "skill", name, source: path.join(source.path, name), target });
-			}
+			});
 			return;
 		case "command":
-			for (const file of await listFiles(source.path, "**/*.md")) {
+			each(await listFiles(source.path, "**/*.md"), file => {
 				// Nested commands were namespaced (`ns/review.md` → `/ns:review`); the agent dir reads one level.
 				const name = file.slice(0, -".md".length).split(path.sep).join(":");
 				if (process.platform === "win32" && name.includes(":")) {
 					found.notes.push(`Namespaced command ${file} is not copied: Windows file names cannot hold ":".`);
-					continue;
+					return;
 				}
 				const target = path.join(agentDir, "commands", `${name}.md`);
 				found.items.push({ kind: "command", name, source: path.join(source.path, file), target });
-			}
+			});
 			return;
 		case "prompt":
-			for (const file of await listFiles(source.path, "*.md")) {
+			each(await listFiles(source.path, "*.md"), file => {
 				const target = path.join(agentDir, "prompts", file);
 				found.items.push({ kind: "prompt", name: file, source: path.join(source.path, file), target });
-			}
+			});
 			return;
 		case "rule": {
 			const single = await isFile(source.path);
 			const files = single ? [path.basename(source.path)] : await listFiles(source.path, "*.{md,mdc}");
 			const dir = single ? path.dirname(source.path) : source.path;
-			for (const file of files) {
+			each(files, file => {
 				const target = path.join(agentDir, "rules", file);
 				found.items.push({ kind: "rule", name: file, source: path.join(dir, file), target });
-			}
+			});
 			return;
 		}
 		case "mcp": {
 			const servers = (await readMCPConfigFile(source.path)).mcpServers ?? {};
 			const taken = new Set(found.items.filter(item => item.kind === "mcp").map(item => item.name));
-			for (const name in servers) {
+			each(forInKeys(servers), name => {
 				if (!taken.has(name)) found.items.push({ kind: "mcp", name, source: source.path, config: servers[name] });
-			}
+			});
 			return;
 		}
 		case "codex-mcp": {
@@ -394,17 +407,17 @@ async function scanSource(source: Source, agentDir: string, found: InheritedConf
 /** What each tool left behind under its `~/` root; tools with nothing to keep or note are omitted. */
 export async function findInheritedConfig(tools: readonly ForeignTool[], agentDir: string): Promise<InheritedConfig[]> {
 	const results: InheritedConfig[] = [];
-	for (const tool of tools) {
+	await eachAsync(tools, async tool => {
 		const found: InheritedConfig = { tool, items: [], notes: [] };
-		for (const source of tool.sources) {
+		await eachAsync(tool.sources, async source => {
 			try {
 				await scanSource(source, agentDir, found);
 			} catch (error) {
 				found.notes.push(`Could not read ${shortenPath(source.path)}: ${errorMessage(error)}`);
 			}
-		}
+		});
 		if (found.items.length > 0 || found.notes.length > 0) results.push(found);
-	}
+	});
 	return results;
 }
 
@@ -418,13 +431,13 @@ export async function keepInheritedConfig(
 	mcpConfigPath: string,
 ): Promise<KeepResult> {
 	const result: KeepResult = { kept: 0, skipped: [] };
-	for (const item of items) {
+	await eachAsync(items, async item => {
 		try {
 			if (item.kind === "mcp") {
 				await addMCPServer(mcpConfigPath, item.name, item.config);
 			} else if (await pathExists(item.target)) {
 				result.skipped.push(`${shortenPath(item.target)} already exists`);
-				continue;
+				return;
 			} else {
 				await fs.mkdir(path.dirname(item.target), { recursive: true });
 				if (mode === "copy") {
@@ -445,7 +458,7 @@ export async function keepInheritedConfig(
 				`${item.kind === "mcp" ? `MCP server ${item.name}` : shortenPath(item.source)}: ${errorMessage(error)}`,
 			);
 		}
-	}
+	});
 	return result;
 }
 
@@ -463,14 +476,16 @@ function describe(found: InheritedConfig, agentDir: string): string {
 	if (found.items.length > 0) {
 		// One line per kind: column padding only lines up in monospace, and Tern draws dialogs proportionally.
 		lines.push("You were inheriting:");
-		for (const [kind, heading] of KIND_HEADINGS) {
+		each(KIND_HEADINGS, ([kind, heading]) => {
 			const names = found.items.filter(item => item.kind === kind).map(item => display(item.name));
-			if (names.length === 0) continue;
+			if (names.length === 0) return;
 			const more = names.length > MAX_LISTED ? `, … and ${names.length - MAX_LISTED} more` : "";
 			lines.push(`• ${heading}: ${names.slice(0, MAX_LISTED).join(", ")}${more}`);
-		}
+		});
 	}
-	for (const note of found.notes) lines.push(display(note));
+	each(found.notes, note => {
+		lines.push(display(note));
+	});
 	if (found.items.length > 0) lines.push(`Keep them in ${shortenPath(agentDir)}?`);
 	return lines.join("\n");
 }
@@ -486,13 +501,13 @@ export async function offerForeignConfigMigration(
 ): Promise<void> {
 	const agentDir = getAgentDir();
 	let keptFiles = false;
-	for (const found of await findInheritedConfig(tools, agentDir)) {
+	await eachAsync(await findInheritedConfig(tools, agentDir), async found => {
 		if (found.items.length === 0) {
 			ctx.showWarning(describe(found, agentDir));
-			continue;
+			return;
 		}
 		const choice = await ctx.showHookSelector(describe(found, agentDir), [KEEP_SYMLINK, KEEP_COPY, DISCARD]);
-		if (choice !== KEEP_SYMLINK.label && choice !== KEEP_COPY.label) continue;
+		if (choice !== KEEP_SYMLINK.label && choice !== KEEP_COPY.label) return;
 		const mode: KeepMode = choice === KEEP_SYMLINK.label ? "symlink" : "copy";
 		const result = await keepInheritedConfig(found.items, mode, getMCPConfigPath("user"));
 		keptFiles ||= found.items.some(item => item.kind !== "mcp");
@@ -503,7 +518,7 @@ export async function offerForeignConfigMigration(
 		if (result.skipped.length > 0) {
 			ctx.showWarning(`Not kept from ${found.tool.label}:\n${result.skipped.map(display).join("\n")}`);
 		}
-	}
+	});
 	await Bun.write(getForeignConfigReviewedPath(agentDir), `${new Date().toISOString()}\n`);
 	if (keptFiles) await ctx.session.refreshSkillsAndCommands();
 }

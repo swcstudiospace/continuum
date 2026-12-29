@@ -22,6 +22,7 @@ import {
 } from "../../slash-commands/helpers/goal";
 import type { AgentSession, AgentSessionEvent } from "../../session/agent-session";
 import type { GoalCommandResult } from "../../slash-commands/types";
+import { returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `goal.continuationModes` value that enables automatic continuation for RPC hosts. */
 export const RPC_GOAL_CONTINUATION_MODE = "rpc";
@@ -162,10 +163,17 @@ export class RpcGoalController {
 	 * the previous transcript's goal. Not for use inside extension notifications.
 	 */
 	async settled(): Promise<void> {
-		for (let tail = this.#reconcileTask; ; tail = this.#reconcileTask) {
-			await this.#exitTask;
-			await tail;
-			if (tail === this.#reconcileTask) return;
+		{
+			let tail = this.#reconcileTask;
+			return (
+				await unfoldAsync(async () => {
+					await this.#exitTask;
+					await tail;
+					if (tail === this.#reconcileTask) return returning(undefined);
+
+					tail = this.#reconcileTask;
+				})
+			).value;
 		}
 	}
 

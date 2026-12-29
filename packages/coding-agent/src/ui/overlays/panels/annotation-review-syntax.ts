@@ -7,6 +7,7 @@ import type {
 	ReviewSourceRow,
 	TextReviewSource,
 } from "../../../extensibility/custom-commands/bundled/annotate/annotation-types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One span row per logical source line; an absent row keeps its plain rendering. */
 type ReviewSyntax = readonly (HighlightedLine | undefined)[];
@@ -52,16 +53,16 @@ export function highlightReviewDiff(file: ReviewDiffFile): ReviewSyntax | undefi
 		);
 		let oldIndex = 0;
 		let newIndex = 0;
-		for (const row of hunk) {
+		each(hunk, row => {
 			const before = row.kind !== "added" ? oldLines?.[oldIndex++] : undefined;
 			syntax.push(row.kind !== "removed" ? (newLines?.[newIndex++] ?? before) : before);
-		}
+		});
 		hunk.length = 0;
 	};
-	for (const row of file.rows) {
+	each(file.rows, row => {
 		if (row.kind === "hunk") flush();
 		else if (row.kind !== "no-newline") hunk.push(row);
-	}
+	});
 	flush();
 	return syntax.length > 0 ? syntax : undefined;
 }

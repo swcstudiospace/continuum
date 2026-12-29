@@ -32,6 +32,7 @@ import type { ToolHead, ToolPresenter, ToolView, ToolViewState } from "./contrac
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
 import { NoteText } from "./run";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Ask result details. */
 export interface AskDetails {
@@ -95,9 +96,9 @@ function argsForm(args: AskArgs | undefined, state?: ToolViewState): HtmlForm | 
 
 function passwordNames(form: HtmlForm | undefined): Set<string> {
 	const names = new Set<string>();
-	for (const field of form?.fields ?? []) {
+	each(form?.fields ?? [], field => {
 		if (field.kind === "text" && field.type === "password" && field.name) names.add(field.name);
-	}
+	});
 	return names;
 }
 
@@ -105,12 +106,12 @@ function detailsAnswers(details: AskDetails | undefined): FormAnswer[] | undefin
 	const raw = details?.answers;
 	if (!Array.isArray(raw)) return undefined;
 	const answers: FormAnswer[] = [];
-	for (const entry of raw) {
-		if (!isRecord(entry)) continue;
+	each(raw, entry => {
+		if (!isRecord(entry)) return;
 		const { name, question, answer } = entry;
-		if (typeof question !== "string" || typeof answer !== "string") continue;
+		if (typeof question !== "string" || typeof answer !== "string") return;
 		answers.push({ name: typeof name === "string" ? name : "", question, answer });
-	}
+	});
 	return answers;
 }
 
@@ -118,8 +119,8 @@ function detailsNotes(details: AskDetails | undefined): OptionNote[] {
 	const raw = details?.notes;
 	if (!Array.isArray(raw)) return [];
 	const notes: OptionNote[] = [];
-	for (const entry of raw) {
-		if (!isRecord(entry)) continue;
+	each(raw, entry => {
+		if (!isRecord(entry)) return;
 		// The transcript shows a note under its answer by label; the submitted value plays no part.
 		const { name, question, option, text } = entry;
 		if (
@@ -129,7 +130,7 @@ function detailsNotes(details: AskDetails | undefined): OptionNote[] {
 			typeof text === "string"
 		)
 			notes.push({ name, question, option, text });
-	}
+	});
 	return notes;
 }
 

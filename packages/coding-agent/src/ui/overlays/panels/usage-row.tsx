@@ -19,6 +19,7 @@ import {
 import { outputRate } from "../../../utils/token-rate";
 import { formatCost } from "../../../modes/view-model/overlays/agent-hub-renderer";
 import "../../styles/panels/usage-row";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface UsageRowProps extends RequestUsage {
 	/** The terminal's clock; 24-hour when unset. */
@@ -86,7 +87,9 @@ function sharedMetrics(props: RequestUsage): (UsageMetric & { readonly label?: s
 /** The terminal strip's metrics: the request's selected facts in display order. */
 export function usageMetrics(props: RequestUsage): UsageMetric[] {
 	const metrics: UsageMetric[] = stamped(props) ? [{ value: stamp(props.timestamp, false) }] : [];
-	for (const { icon, value } of sharedMetrics(props)) metrics.push(icon ? { icon, value } : { value });
+	each(sharedMetrics(props), ({ icon, value }) => {
+		metrics.push(icon ? { icon, value } : { value });
+	});
 	const rate = throughput(props);
 	if (rate !== undefined) metrics.push({ icon: "icon.throughput", value: `${rate.toFixed(1)}/s` });
 	return metrics;

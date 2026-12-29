@@ -48,6 +48,7 @@ import { keyTitle } from "../../styles/panels/common";
 import { defaultShellVizPreferences } from "../../../tools/shell-viz";
 import { presentShellScript } from "../../tools/shell-viz";
 import { ActionButton } from "./common";
+import { type Break, BREAK, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A scope a grant choice approves (this session, or always once remembered). */
 export interface ApprovalGrant {
@@ -103,7 +104,14 @@ export interface ApprovalDialogProps {
 /** Prompt lines as shown: escapes stripped, tabs expanded, trailing blank lines dropped. */
 function promptLines(text: string): string[] {
 	const lines = replaceTabs(stripEscapes(text)).split("\n");
-	while (lines.length > 0 && lines.at(-1)!.trim() === "") lines.pop();
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(lines.length > 0 && lines.at(-1)!.trim() === "")) return BREAK;
+			lines.pop();
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return lines;
 }
 
@@ -231,10 +239,10 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 	const details = (): string[] => (expanded() && full ? full : summary.slice(1));
 	/** The header notes natively shown under the title (the same in the summary and the full prompt). */
 	const notes: string[] = [];
-	for (const line of summary.slice(1)) {
-		if (!HEADER_NOTE.test(line)) break;
+	first(summary.slice(1), line => {
+		if (!HEADER_NOTE.test(line)) return BREAK;
 		notes.push(line);
-	}
+	});
 	// Natively the call reads as a small terminal: the tool's icon and name in its title strip, a
 	// shell call's command as the transcript draws it, after a `$`.
 	const tool = title.startsWith(TOOL_TITLE) ? title.slice(TOOL_TITLE.length) : undefined;

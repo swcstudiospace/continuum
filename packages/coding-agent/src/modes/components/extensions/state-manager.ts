@@ -37,6 +37,7 @@ import {
 	makeExtensionId,
 	sourceFromMeta,
 } from "../../../extensibility/inventory/types";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * State of one discovered item: item-level disable and shadowing first, then the
@@ -86,10 +87,10 @@ async function loadPackageModules(
 	);
 	const providerName = getProviderInfo(PACKAGE_MODULE_PROVIDER)?.displayName ?? PACKAGE_MODULE_PROVIDER;
 	const modules: ExtensionModule[] = [];
-	for (const entry of [...explicit, ...configured]) {
-		if (!entry.toggleable) continue;
+	await eachAsync([...explicit, ...configured], async entry => {
+		if (!entry.toggleable) return;
 		const key = await realpath(entry.path);
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		modules.push({
 			name: getExtensionNameFromPath(entry.path),
@@ -97,7 +98,7 @@ async function loadPackageModules(
 			level: entry.level,
 			_source: { ...createSourceMeta(PACKAGE_MODULE_PROVIDER, entry.path, entry.level), providerName },
 		});
-	}
+	});
 	return modules;
 }
 
@@ -135,7 +136,7 @@ export async function loadAllExtensions(
 			itemGateOnly?: boolean;
 		},
 	): void {
-		for (const item of items) {
+		each(items, item => {
 			const id = makeExtensionId(kind, item.name);
 			const isDisabled = disabledExtensions.has(id);
 			const { state, disabledReason }: { state: ExtensionState; disabledReason?: DisabledReason } =
@@ -157,7 +158,7 @@ export async function loadAllExtensions(
 				shadowedBy: opts?.getShadowedBy?.(item),
 				raw: item,
 			});
-		}
+		});
 	}
 
 	const loadOpts = {
@@ -234,7 +235,7 @@ export async function loadAllExtensions(
 					.catch(() => mcpServerOverrideLists({}))
 			: mcpServerOverrideLists({});
 		const mcps = await loadCapability<MCPServer>("mcps", loadOpts);
-		for (const server of mcps.all) {
+		each(mcps.all, server => {
 			const id = makeExtensionId("mcp", server.name);
 			const isDisabled =
 				!isMcpServerEnabled(server.name, server, overrideLists) ||
@@ -261,7 +262,7 @@ export async function loadAllExtensions(
 				disabledReason,
 				raw: server,
 			});
-		}
+		});
 	} catch (error) {
 		logger.warn("Failed to load mcps capability", { error: String(error) });
 	}
@@ -294,7 +295,7 @@ export async function loadAllExtensions(
 	// Load hooks
 	try {
 		const hooks = await loadCapability<Hook>("hooks", loadOpts);
-		for (const hook of hooks.all) {
+		each(hooks.all, hook => {
 			const id = makeExtensionId("hook", `${hook.type}:${hook.tool}:${hook.name}`);
 			const { state, disabledReason } = resolveState(
 				hook._source,
@@ -315,7 +316,7 @@ export async function loadAllExtensions(
 				disabledReason,
 				raw: hook,
 			});
-		}
+		});
 	} catch (error) {
 		logger.warn("Failed to load hooks capability", { error: String(error) });
 	}
@@ -323,7 +324,7 @@ export async function loadAllExtensions(
 	// Load context files
 	try {
 		const contextFiles = await loadCapability<ContextFile>("context-files", loadOpts);
-		for (const file of contextFiles.all) {
+		each(contextFiles.all, file => {
 			// Extract filename from path for display
 			const name = path.basename(file.path);
 			const id = makeExtensionId("context-file", `${file.level}:${name}`);
@@ -345,7 +346,7 @@ export async function loadAllExtensions(
 				disabledReason,
 				raw: file,
 			});
-		}
+		});
 	} catch (error) {
 		logger.warn("Failed to load context-files capability", { error: String(error) });
 	}

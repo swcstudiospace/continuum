@@ -20,6 +20,7 @@ import {
 } from "../../tools/output-meta-format";
 import { shortenPath } from "../../utils/render-utils";
 import { sanitizeDisplayLine } from "../../extensibility/inventory/display-text";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Drawn lines of a run's input before its "N more lines" button. */
 export const RUN_INPUT_PREVIEW_LINES = 6;
@@ -69,10 +70,10 @@ export function RunFoot(props: RunFootProps): JSXNode {
 	const facts = (props.facts ?? []).map(fact => fact.trim()).filter(fact => fact.length > 0);
 	const factSpans: TspSpan[] = [];
 	if (facts.length > 0) factSpans.push({ t: facts.join(" · "), s: "muted" });
-	for (const notice of outputNotices(props.meta)) {
+	each(outputNotices(props.meta), notice => {
 		if (factSpans.length > 0) factSpans.push({ t: " · ", s: "muted" });
 		factSpans.push({ t: notice, s: "warning" });
-	}
+	});
 	const ms = props.elapsedMs === undefined ? undefined : Math.max(0, Math.round(props.elapsedMs));
 	const live = props.state === "running" || props.state === "background";
 	return (

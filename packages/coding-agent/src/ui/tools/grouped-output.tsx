@@ -18,6 +18,8 @@ import type { JSXNode } from "@oh-my-pi/pi-tui";
 import { isUrlLikePath, parseJsonStringArray } from "@oh-my-pi/pi-utils";
 import { HASHLINE_TAG_SUFFIX_RE } from "../../tools/hashline-format";
 import { countText, pathSpans } from "./search-common";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
 
 const HEADER = /^(#+)\s+(.*)$/;
 const HEADER_SUFFIX = /\s+\([^)]*\)\s*$/;
@@ -54,11 +56,11 @@ export interface GroupedRow {
 export function classifyGroupedLines(lines: readonly string[]): GroupedRow[] {
 	const rows: GroupedRow[] = [];
 	const dirs: string[] = [];
-	for (const line of lines) {
+	each(lines, line => {
 		const match = HEADER.exec(line);
 		if (!match) {
 			rows.push({ kind: "content", depth: 0 });
-			continue;
+			return;
 		}
 		const depth = match[1]!.length;
 		const rest = match[2]!.trimEnd();
@@ -67,7 +69,7 @@ export function classifyGroupedLines(lines: readonly string[]): GroupedRow[] {
 		if (!url && rest.endsWith("/")) {
 			dirs.push(rest);
 			rows.push({ kind: "dir", depth });
-			continue;
+			return;
 		}
 		const suffix = HEADER_SUFFIX.exec(rest);
 		const target = suffix ? rest.slice(0, suffix.index) : rest;
@@ -80,7 +82,7 @@ export function classifyGroupedLines(lines: readonly string[]): GroupedRow[] {
 			...(note ? { suffix: note } : {}),
 			...(url ? { url: true } : {}),
 		});
-	}
+	});
 	return rows;
 }
 
@@ -150,13 +152,30 @@ export function groupedRowOwners(rows: readonly GroupedRow[], scope?: string): (
 export function groupLineIndicesByBlank(lines: readonly string[]): number[][] {
 	const groups: number[][] = [];
 	let current: number[] = [];
-	for (let i = 0; i < lines.length; i++) {
-		if (lines[i]!.trim().length === 0) {
-			if (current.length > 0) groups.push(current);
-			current = [];
-			continue;
-		}
-		current.push(i);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			if (lines[i]!.trim().length === 0) {
+				if (current.length > 0) groups.push(current);
+				current = [];
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			current.push(i);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (current.length > 0) groups.push(current);
 	return groups;
@@ -169,19 +188,19 @@ export function groupLineIndicesByBlank(lines: readonly string[]): number[][] {
  */
 export function groupsByFile(groups: readonly (readonly number[])[], rows: readonly GroupedRow[]): number[][] {
 	const result: number[][] = [];
-	for (const group of groups) {
+	each(groups, group => {
 		let current: number[] = [];
-		for (const index of group) {
+		each(group, index => {
 			const kind = rows[index]!.kind;
-			if (kind === "dir") continue;
+			if (kind === "dir") return;
 			if (kind === "file" && current.length > 0) {
 				result.push(current);
 				current = [];
 			}
 			current.push(index);
-		}
+		});
 		if (current.length > 0) result.push(current);
-	}
+	});
 	return result;
 }
 
@@ -204,17 +223,13 @@ export type GroupedEvent =
 /** Walk grouped output, file headers resolved to full paths, blank rows dropped. */
 export function* walkGroupedOutput(lines: readonly string[]): Generator<GroupedEvent> {
 	const rows = classifyGroupedLines(lines);
-	for (let index = 0; index < rows.length; index++) {
-		const row = rows[index]!;
-		if (row.kind === "dir") yield { kind: "dir" };
-		else if (row.kind === "file")
-			yield {
-				kind: "file",
-				path: row.path ?? "",
-				...(row.suffix ? { suffix: row.suffix } : {}),
-			};
-		else if (lines[index]!.trim().length > 0) yield { kind: "line", text: lines[index]! };
-	}
+	yield* flatMapLazy(rows, (row, index): GroupedEvent[] => {
+		if (row.kind === "dir") return [{ kind: "dir" }];
+		if (row.kind === "file") {
+			return [{ kind: "file", path: row.path ?? "", ...(row.suffix ? { suffix: row.suffix } : {}) }];
+		}
+		return lines[index]!.trim().length > 0 ? [{ kind: "line", text: lines[index]! }] : [];
+	});
 }
 
 interface NumberedLine {
@@ -229,13 +244,13 @@ function NumberedCode(props: { readonly lines: readonly NumberedLine[]; readonly
 	const body: string[] = [];
 	const marks: { line: number; tone: "accent" }[] = [];
 	let contiguous = true;
-	for (const line of props.lines) {
-		if (line.n === null) continue;
+	each(props.lines, line => {
+		if (line.n === null) return;
 		if (nums.length > 0 && line.n !== nums[nums.length - 1]! + 1) contiguous = false;
 		nums.push(line.n);
 		body.push(line.text);
 		if (line.mark) marks.push({ line: line.n, tone: "accent" });
-	}
+	});
 	if (nums.length === 0) return undefined;
 	return (
 		<code
@@ -310,11 +325,11 @@ export function groupedOutputNodes(
 		);
 		current = undefined;
 	};
-	for (const event of walkGroupedOutput(lines)) {
+	first(walkGroupedOutput(lines), event => {
 		if (event.kind !== "line") {
 			headless = undefined;
 			flushFile();
-			if (options.maxFiles !== undefined && files.length >= options.maxFiles) break;
+			if (options.maxFiles !== undefined && files.length >= options.maxFiles) return BREAK;
 			if (event.kind === "file")
 				current = {
 					path: event.path,
@@ -322,7 +337,7 @@ export function groupedOutputNodes(
 					children: [],
 					marks: 0,
 				};
-			continue;
+			return;
 		}
 		if (headless !== undefined) {
 			current = { path: headless, children: [], marks: 0 };
@@ -330,19 +345,19 @@ export function groupedOutputNodes(
 		}
 		if (GAP_ROW.test(event.text)) {
 			numbered.push({ n: null, text: "" });
-			continue;
+			return;
 		}
 		const match = NUMBERED_ROW.exec(event.text);
 		if (!match) {
 			if (numbered.length > 0) flushLines();
 			plain.push(event.text);
-			continue;
+			return;
 		}
 		if (plain.length > 0) flushLines();
 		const mark = match[1] === "*";
 		if (mark && current) current.marks++;
 		numbered.push({ n: Number.parseInt(match[2]!, 10), text: match[3]!, mark });
-	}
+	});
 	flushFile();
 	return [...loose, ...files];
 }

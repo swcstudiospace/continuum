@@ -25,6 +25,7 @@ import {
 } from "../../../session/usage-display";
 import type { AiuTotals } from "../../../session/aiu-billing";
 import { listKeyId } from "../../../config/keybindings/matchers";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { UnavailableUsageAccount };
 
@@ -202,40 +203,42 @@ export function buildProviderCards(
 	unavailable: readonly UnavailableUsageAccount[] = [],
 ): ProviderCard[] {
 	const byProvider = new Map<string, UsageReport[]>();
-	for (const report of bindExhaustedUsageWindows(collapseSharedUsageReports([...reports]))) {
+	each(bindExhaustedUsageWindows(collapseSharedUsageReports([...reports])), report => {
 		let list = byProvider.get(report.provider);
 		if (!list) byProvider.set(report.provider, (list = []));
 		list.push(report);
-	}
-	for (const account of unavailable) if (!byProvider.has(account.provider)) byProvider.set(account.provider, []);
+	});
+	each(unavailable, account => {
+		if (!byProvider.has(account.provider)) byProvider.set(account.provider, []);
+	});
 
 	const cards: { card: ProviderCard; fullest: number }[] = [];
-	for (const [provider, providerReports] of byProvider) {
+	each(byProvider, ([provider, providerReports]) => {
 		const missing = unavailable.filter(account => account.provider === provider).map(account => account.label);
 		const buckets = new Map<string, { label: string; limits: UsageLimit[] }>();
-		for (const [index, report] of providerReports.entries()) {
-			for (const limit of report.limits) {
+		each(providerReports.entries(), ([index, report]) => {
+			each(report.limits, limit => {
 				const label = formatLimitTitle(limit);
 				if (provider === "google-ai-ultra") {
 					buckets.set(String(index), {
 						label: `${label} · ${accountIdentity(report, index)}`,
 						limits: [limit],
 					});
-					continue;
+					return;
 				}
 				const key = bucketKey(label, limit);
 				let bucket = buckets.get(key);
 				if (!bucket) buckets.set(key, (bucket = { label, limits: [] }));
 				bucket.limits.push(limit);
-			}
-		}
+			});
+		});
 		const declared = [...buckets.values()].map(({ label, limits }) => {
 			const fractions = limits.map(resolveUsedFraction).filter((value): value is number => value !== undefined);
 			const fraction = fractions.length > 0 ? fractions.reduce((a, b) => a + b, 0) / fractions.length : undefined;
 			let fullest = limits[0]!;
-			for (const limit of limits) {
+			each(limits, limit => {
 				if ((resolveUsedFraction(limit) ?? -1) > (resolveUsedFraction(fullest) ?? -1)) fullest = limit;
-			}
+			});
 			const resetsAt = fullest.window?.resetsAt;
 			return {
 				label,
@@ -286,7 +289,7 @@ export function buildProviderCards(
 			card,
 			fullest: Math.max(-1, ...windows.map(window => window.fraction ?? -1)),
 		});
-	}
+	});
 	cards.sort((a, b) => (a.fullest !== b.fullest ? b.fullest - a.fullest : a.card.name.localeCompare(b.card.name)));
 	return cards.map(entry => entry.card);
 }
@@ -347,16 +350,35 @@ export function buildCalendar(points: readonly DailyActivityPoint[], weeks: numb
 	const monthLabels: (string | undefined)[] = [];
 	const cells = Array.from({ length: 7 }, () => Array.from({ length: weeks }, (): number | null => null));
 	let month = -1;
-	for (let week = 0; week < weeks; week++) {
-		const monday = addDays(start, week * 7);
-		monthLabels.push(monday.getMonth() !== month ? MONTH_NAMES[monday.getMonth()] : undefined);
-		month = monday.getMonth();
-		for (let day = 0; day < 7; day++) {
-			const date = addDays(monday, day);
-			if (date > today) continue;
-			const point = byDay.get(localIso(date));
-			cells[day]![week] = level(point ? metric(point) : 0);
-		}
+	{
+		let week = 0;
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(week < weeks)) return BREAK;
+			const monday = addDays(start, week * 7);
+			monthLabels.push(monday.getMonth() !== month ? MONTH_NAMES[monday.getMonth()] : undefined);
+			month = monday.getMonth();
+			{
+				let day = 0;
+				const spin = (budget2: number): Break | undefined => {
+					if (!(day < 7)) return BREAK;
+					const date = addDays(monday, day);
+					if (date > today) {
+						day++;
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					}
+					const point = byDay.get(localIso(date));
+					cells[day]![week] = level(point ? metric(point) : 0);
+
+					day++;
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+
+			week++;
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return {
 		monthLabels,
@@ -394,29 +416,51 @@ export function activityFigures(points: readonly DailyActivityPoint[], calendar:
 	const priced = calendar.totalCost > 0;
 	const weight = (day: ActivityDay) => (priced ? day.cost : day.requests);
 	const month: ActivityDay[] = [];
-	for (let back = MONTH_DAYS - 1; back >= 0; back--) {
-		const date = addDays(calendar.today, -back);
-		const point = byDay.get(localIso(date));
-		month.push({
-			date,
-			cost: point?.cost ?? 0,
-			requests: point?.requests ?? 0,
-		});
+	{
+		let cursor = MONTH_DAYS - 1;
+		const spin3 = (back: number, budget3: number): Break | undefined => {
+			if (!(back >= 0)) return BREAK;
+			const date = addDays(calendar.today, -back);
+			const point = byDay.get(localIso(date));
+			month.push({
+				date,
+				cost: point?.cost ?? 0,
+				requests: point?.requests ?? 0,
+			});
+
+			if (budget3 === 0) {
+				cursor = back - 1;
+				return;
+			}
+			return spin3(back - 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor, 64));
 	}
 	let busiest: ActivityDay | undefined;
 	let activeDays = 0;
 	let streak = 0;
 	let longestStreak = 0;
-	for (let date = calendar.start; date <= calendar.today; date = addDays(date, 1)) {
-		const point = byDay.get(localIso(date));
-		if (!point || (point.cost <= 0 && point.requests <= 0)) {
-			streak = 0;
-			continue;
-		}
-		activeDays++;
-		longestStreak = Math.max(longestStreak, ++streak);
-		const day = { date, cost: point.cost, requests: point.requests };
-		if (!busiest || weight(day) > weight(busiest)) busiest = day;
+	{
+		let date = calendar.start;
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(date <= calendar.today)) return BREAK;
+			const point = byDay.get(localIso(date));
+			if (!point || (point.cost <= 0 && point.requests <= 0)) {
+				streak = 0;
+				{
+					date = addDays(date, 1);
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				}
+			}
+			activeDays++;
+			longestStreak = Math.max(longestStreak, ++streak);
+			const day = { date, cost: point.cost, requests: point.requests };
+			if (!busiest || weight(day) > weight(busiest)) busiest = day;
+
+			date = addDays(date, 1);
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return {
 		priced,

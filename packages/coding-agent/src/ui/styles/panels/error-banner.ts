@@ -3,6 +3,7 @@ import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
 import { wrap } from "@oh-my-pi/pi-tui/text/width";
 import { terminalPaddingX } from "../terminal-padding";
 import { expandKeyLabel } from "../../keys/hints";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Message rows shown before the overflow hint. */
 const MAX_ROWS = 4;
@@ -35,9 +36,11 @@ defineRolePainter("row", "omp.errorBanner", (node, cx): Block => {
 	headRows.forEach((row, index) => {
 		body.push(`${pad}${index === 0 ? "" : hang}${row}`);
 	});
-	for (const line of lines.slice(1)) {
-		for (const row of wrap(theme.fg("error", line), textWidth)) body.push(`${pad}  ${row}`);
-	}
+	each(lines.slice(1), line => {
+		each(wrap(theme.fg("error", line), textWidth), row => {
+			body.push(`${pad}  ${row}`);
+		});
+	});
 	const rule = theme.fg("error", theme.symbols.box.horizontal.repeat(cx.width));
 	const rows = ["", rule, ...body.slice(0, MAX_ROWS)];
 	if (body.length > MAX_ROWS) {
@@ -45,9 +48,9 @@ defineRolePainter("row", "omp.errorBanner", (node, cx): Block => {
 		const hint = theme.fg("dim", `  … +${body.length - MAX_ROWS} more lines (${expandKeyLabel(theme)} to expand)`);
 		rows.push(`${pad}${headRows.length > MAX_ROWS ? theme.style("strong", hint) : hint}`);
 	}
-	for (const row of wrap(theme.fg("dim", "Dismissed when you send your next message."), inner)) {
+	each(wrap(theme.fg("dim", "Dismissed when you send your next message."), inner), row => {
 		rows.push(pad + row);
-	}
+	});
 	rows.push(rule);
 	return { rows };
 });

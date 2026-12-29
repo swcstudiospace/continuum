@@ -27,6 +27,7 @@ import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-t
 import type { AskDialogModel, AskFoldSummary, AskPill, AskRow } from "../../overlays/panels/ask-dialog";
 import { foldPills, inlineCodeSpans, inlineText } from "../../overlays/panels/ask-dialog";
 import { bindingGlyph, boxRows, keyGlyph, termOf } from "./common";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const DIALOG_HEIGHT_RATIO = 0.7;
 const MIN_DIALOG_ROWS = 10;
@@ -54,28 +55,32 @@ function previewRows(theme: Theme, preview: string, width: number): string[] {
 		if (prose.length > 0) out.push(...markdownRows(theme, prose.join("\n"), width, "muted"));
 		prose = [];
 	};
-	for (const line of replaceTabs(preview).split("\n")) {
+	each(replaceTabs(preview).split("\n"), line => {
 		const match = /^(\s{0,3})(`{3,}|~{3,})(.*)$/.exec(line);
 		if (fence !== undefined) {
 			if (match && match[2]!.startsWith(fence[0]!) && match[2]!.length >= fence.length && match[3]!.trim() === "") {
-				for (const row of highlightCode(code.join("\n"), lang, theme)) out.push(...wrap(row, Math.max(1, width)));
+				each(highlightCode(code.join("\n"), lang, theme), row => {
+					out.push(...wrap(row, Math.max(1, width)));
+				});
 				fence = undefined;
 				code = [];
-				continue;
+				return;
 			}
 			code.push(line);
-			continue;
+			return;
 		}
 		if (match) {
 			flushProse();
 			fence = match[2]!;
 			lang = match[3]!.trim().split(/\s+/, 1)[0] || undefined;
-			continue;
+			return;
 		}
 		prose.push(line);
-	}
+	});
 	if (fence !== undefined)
-		for (const row of highlightCode(code.join("\n"), lang, theme)) out.push(...wrap(row, width));
+		each(highlightCode(code.join("\n"), lang, theme), row => {
+			out.push(...wrap(row, width));
+		});
 	else flushProse();
 	return out;
 }
@@ -142,18 +147,20 @@ function rowLines(theme: Theme, model: AskDialogModel, row: AskRow, selected: bo
 	const lines = [`${cursor}${marker}${label[0] ?? ""}${noteMarker}`];
 	if (label.length > 1) {
 		const indent = " ".repeat(prefixWidth);
-		for (const line of label.slice(1)) lines.push(indent + line);
+		each(label.slice(1), line => {
+			lines.push(indent + line);
+		});
 	}
 	if (option?.description?.trim()) {
 		const described = descriptionRows(theme, option.description.trim(), width);
-		for (const line of model.expanded ? described : described.slice(0, MAX_DESC_ROWS)) {
+		each(model.expanded ? described : described.slice(0, MAX_DESC_ROWS), line => {
 			lines.push(`      ${truncate(line, Math.max(1, width - 6), "…")}`);
-		}
+		});
 	}
 	if (option?.preview?.trim()) {
-		for (const line of previewRows(theme, option.preview, Math.max(1, width - 8))) {
+		each(previewRows(theme, option.preview, Math.max(1, width - 8)), line => {
 			lines.push(`      ${theme.fg("border", "│")} ${line}`);
-		}
+		});
 	}
 	if (row.kind === "other" && state.customInput !== undefined) {
 		lines.push(theme.fg("muted", `      ${truncate(inlineText(state.customInput), Math.max(1, width - 6), "…")}`));
@@ -333,13 +340,24 @@ function paintAskCard(node: UiNode, cx: PaintContext): Block {
 	const content: string[] = [];
 	const thumb = overflow ? Math.max(1, Math.floor((bodyRows * bodyRows) / lines.length)) : 0;
 	const at = overflow ? Math.round((offset / Math.max(1, maxOffset)) * (bodyRows - thumb)) : 0;
-	for (let i = 0; i < bodyRows; i++) {
-		const line = lines[offset + i] ?? "";
-		if (!overflow) content.push(line);
-		else {
-			const bar = i >= at && i < at + thumb ? theme.fg("accent", "█") : theme.fg("muted", "│");
-			content.push(`${padTo(truncate(line, inner - 1, ""), inner - 1)}${bar}`);
-		}
+	{
+		let cursor2 = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < bodyRows)) return BREAK;
+			const line = lines[offset + i] ?? "";
+			if (!overflow) content.push(line);
+			else {
+				const bar = i >= at && i < at + thumb ? theme.fg("accent", "█") : theme.fg("muted", "│");
+				content.push(`${padTo(truncate(line, inner - 1, ""), inner - 1)}${bar}`);
+			}
+
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	if (skip)
 		content.push(theme.fg("warning", truncate(`${theme.symbols.symbol("status.warning")} ${skip}`, inner, "…")));

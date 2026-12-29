@@ -32,6 +32,7 @@ import "../../styles/panels/ask-dialog";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { ActionButton } from "./common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Label of the free-text row in the terminal. */
 export const OTHER_OPTION = "Other (type your own)";
@@ -137,12 +138,12 @@ const INLINE_LINK =
 function linkSpans(text: string): TspSpan[] {
 	const spans: TspSpan[] = [];
 	let at = 0;
-	for (const match of text.matchAll(INLINE_LINK)) {
+	each(text.matchAll(INLINE_LINK), match => {
 		if (match.index > at) spans.push({ t: text.slice(at, match.index) });
 		const href = match[2] ?? match[3]!;
 		spans.push({ s: "link", t: match[1] ?? href, href });
 		at = match.index + match[0].length;
-	}
+	});
 	if (at < text.length) spans.push({ t: text.slice(at) });
 	return spans;
 }

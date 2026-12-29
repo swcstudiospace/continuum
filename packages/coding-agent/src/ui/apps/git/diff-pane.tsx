@@ -8,6 +8,7 @@ import type { JSXNode } from "@oh-my-pi/pi-tui";
 import "../../styles/apps/git/diff-pane";
 import type { DiffDocument } from "../../../cli/git-tui/model/diff-pane";
 import type { DiffPaneModel } from "./diff-pane-model";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * `doc` as unified diff text for the `diff` kind: its hunks (the terminal folds
@@ -25,15 +26,15 @@ export function unifiedText(doc: DiffDocument, whole = false): string {
 			dels = [];
 			adds = [];
 		};
-		for (const row of rows) {
+		each(rows, row => {
 			if (row.kind === "context") {
 				flush();
 				out.push(` ${row.newText}`);
-				continue;
+				return;
 			}
 			if (row.oldNum !== undefined) dels.push(`-${row.oldText}`);
 			if (row.newNum !== undefined) adds.push(`+${row.newText}`);
-		}
+		});
 		flush();
 	};
 	if (whole) {
@@ -42,10 +43,10 @@ export function unifiedText(doc: DiffDocument, whole = false): string {
 		out.push(`@@ -1,${oldCount} +1,${newCount} @@`);
 		emit(doc.rows);
 	} else {
-		for (const hunk of doc.hunks) {
+		each(doc.hunks, hunk => {
 			out.push(hunk.header);
 			emit(hunk.rows);
-		}
+		});
 	}
 	return out.join("\n");
 }

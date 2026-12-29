@@ -23,6 +23,7 @@ import type { OverlayHandle, Overlays } from "../shell/overlays";
 import type { PositionedAttachment } from "./atom-doc";
 import { type DraftImage, draftImageBlob, type PixelSize, pictureDraftImage } from "./attachments";
 import type { Composer } from "./composer";
+import { type Break, BREAK, each as eachKernel, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Lines of a text chip's preview. */
 const PREVIEW_LINES = 4;
@@ -76,15 +77,22 @@ interface CardAttachment {
 function preview(spans: readonly TspSpan[]): TspSpan[] {
 	const out: TspSpan[] = [];
 	let lines = PREVIEW_LINES;
-	for (const span of spans) {
+	first(spans, span => {
 		let end = span.t.indexOf("\n");
-		while (end !== -1 && --lines > 0) end = span.t.indexOf("\n", end + 1);
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(end !== -1 && --lines > 0)) return BREAK;
+				end = span.t.indexOf("\n", end + 1);
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		if (end === -1) out.push(span);
 		else {
 			if (end > 0) out.push({ ...span, t: span.t.slice(0, end) });
-			break;
+			return BREAK;
 		}
-	}
+	});
 	return out;
 }
 
@@ -124,7 +132,9 @@ function pasteText(atom: PositionedAttachment): string {
 function docSource(text: string, format: PasteFormat): string {
 	if (format !== "json") return text;
 	let run = 0;
-	for (const ticks of text.match(/`+/g) ?? []) run = Math.max(run, ticks.length);
+	eachKernel(text.match(/`+/g) ?? [], ticks => {
+		run = Math.max(run, ticks.length);
+	});
 	const fence = "`".repeat(Math.max(3, run + 1));
 	return `${fence}json\n${text}\n${fence}`;
 }

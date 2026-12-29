@@ -6,6 +6,16 @@ import { compileRuleCondition, type Rule } from "../../capability/rule";
 import { buildRuleFromMarkdown, createSourceMeta } from "../../discovery/helpers";
 import { judgeRules, TtsrManager, type TtsrOutput } from "../../export/ttsr";
 import type { TtsrToolInspector } from "../../session/ttsr-outputs";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ParsedGeneratedRule {
 	rule: Rule;
@@ -102,10 +112,16 @@ export function parseGeneratedRule(text: string): ParsedGeneratedRule | { error:
 	let condition: string[] | undefined;
 	if (payload.condition) {
 		const normalized = new Set<string>();
-		for (const raw of payload.condition) {
-			const result = normalizeConditionRegex(raw);
-			if (typeof result !== "string") return result;
-			normalized.add(result);
+		{
+			const walked = first(
+				payload.condition,
+				(raw): Returned<ParsedGeneratedRule | { error: string }> | undefined => {
+					const result = normalizeConditionRegex(raw);
+					if (typeof result !== "string") return returning(result);
+					normalized.add(result);
+				},
+			);
+			if (walked) return walked.value;
 		}
 		condition = [...normalized];
 	}
@@ -128,18 +144,32 @@ function extractBalancedJsonObject(text: string): string | null {
 	let depth = 0;
 	let inString = false;
 	let escaped = false;
-	for (let i = start; i < text.length; i++) {
-		const char = text[i];
-		if (inString) {
-			if (escaped) escaped = false;
-			else if (char === "\\") escaped = true;
-			else if (char === '"') inString = false;
-		} else if (char === '"') {
-			inString = true;
-		} else if (char === "{") {
-			depth++;
-		} else if (char === "}" && --depth === 0) {
-			return text.slice(start, i + 1);
+	{
+		let cursor = start;
+		const spin = (i: number, budget: number): Returned<string | null> | Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const char = text[i];
+			if (inString) {
+				if (escaped) escaped = false;
+				else if (char === "\\") escaped = true;
+				else if (char === '"') inString = false;
+			} else if (char === '"') {
+				inString = true;
+			} else if (char === "{") {
+				depth++;
+			} else if (char === "}" && --depth === 0) {
+				return returning(text.slice(start, i + 1));
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return null;
@@ -188,10 +218,10 @@ function stringArrayField(object: Record<string, unknown>, key: string): string[
 	const value = object[key];
 	const raw: unknown[] = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
 	const items = new Set<string>();
-	for (const item of raw) {
+	each(raw, item => {
 		const trimmed = typeof item === "string" ? item.trim() : "";
 		if (trimmed) items.add(trimmed);
-	}
+	});
 	return items.size > 0 ? [...items] : undefined;
 }
 
@@ -236,8 +266,8 @@ export async function validateRuleAgainstAssistantHistory(
 	}
 
 	const matches: TtsrOutput[] = [];
-	for (const output of outputs) {
-		if (output.content.length === 0) continue;
+	await eachAsync(outputs, async output => {
+		if (output.content.length === 0) return;
 		manager.resetBuffer();
 		if (
 			manager.checkSnapshot(output.content, output.context).length > 0 ||
@@ -245,7 +275,7 @@ export async function validateRuleAgainstAssistantHistory(
 		) {
 			matches.push(output);
 		}
-	}
+	});
 	if (matches.length === 0) return { matched: false, feedback: buildNoMatchFeedback(rule, outputs) };
 	const scopeFeedback = buildScopeFeedback(rule, matches);
 	return scopeFeedback ? { matched: false, feedback: scopeFeedback } : { matched: true };
@@ -259,9 +289,9 @@ async function validateQuestionRule(
 	judge: Judge | undefined,
 ): Promise<RuleHistoryValidation> {
 	const reachable: TtsrOutput[] = [];
-	for (const output of outputs) {
+	await eachAsync(outputs, async output => {
 		if ((await manager.judgedCandidates(output.content, output.context)).length > 0) reachable.push(output);
-	}
+	});
 	if (reachable.length === 0) return { matched: false, feedback: buildNoMatchFeedback(rule, outputs) };
 	if (!judge) {
 		return {
@@ -344,9 +374,9 @@ function buildNoMatchFeedback(rule: Rule, outputs: readonly TtsrOutput[]): strin
 	const hints = extractConditionHints([...(rule.condition ?? []), ...(rule.astCondition ?? [])]);
 	const shown = outputs.slice(0, 5);
 	lines.push("Checked outputs:");
-	for (const output of shown) {
+	each(shown, output => {
 		lines.push(`- ${output.subject}: ${JSON.stringify(excerptForOutput(output.content, hints))}`);
-	}
+	});
 	if (outputs.length > shown.length) lines.push(`- ... ${outputs.length - shown.length} more output(s)`);
 	lines.push(
 		'edit/write calls are checked as the written source text; other tool calls as serialized JSON arguments, where quotes appear escaped (\\").',
@@ -359,15 +389,15 @@ function buildNoMatchFeedback(rule: Rule, outputs: readonly TtsrOutput[]): strin
 function buildScopeFeedback(rule: Rule, matches: readonly TtsrOutput[]): string | undefined {
 	let toolMatch: TtsrOutput | undefined;
 	let recommendedScope = "";
-	for (const match of matches) {
+	first(matches, match => {
 		const { source, toolName, filePaths } = match.context;
 		const glob = source === "tool" && toolName ? extensionGlob(filePaths) : undefined;
 		if (glob) {
 			toolMatch = match;
 			recommendedScope = `tool:${toolName}(${glob})`;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	if (!toolMatch) return undefined;
 
 	const tokens = (rule.scope ?? []).map(token => token.trim().toLowerCase());
@@ -386,9 +416,12 @@ function buildScopeFeedback(rule: Rule, matches: readonly TtsrOutput[]): string 
 }
 
 function extensionGlob(filePaths: readonly string[] | undefined): string | undefined {
-	for (const filePath of filePaths ?? []) {
-		const extension = path.extname(filePath.replaceAll("\\", "/")).toLowerCase();
-		if (extension.length > 1) return `*${extension}`;
+	{
+		const walked2 = first(filePaths ?? [], (filePath): Returned<string | undefined> | undefined => {
+			const extension = path.extname(filePath.replaceAll("\\", "/")).toLowerCase();
+			if (extension.length > 1) return returning(`*${extension}`);
+		});
+		if (walked2) return walked2.value;
 	}
 	return undefined;
 }
@@ -399,12 +432,12 @@ function formatRuleList(values: readonly string[] | undefined): string {
 
 function extractConditionHints(conditions: readonly string[]): string[] {
 	const hints = new Set<string>();
-	for (const condition of conditions) {
-		for (const match of condition.match(/[A-Za-z_][A-Za-z0-9_]{2,}/g) ?? []) {
+	each(conditions, condition => {
+		each(condition.match(/[A-Za-z_][A-Za-z0-9_]{2,}/g) ?? [], match => {
 			const normalized = match.toLowerCase();
 			if (!Object.hasOwn(IGNORED_CONDITION_HINTS, normalized)) hints.add(normalized);
-		}
-	}
+		});
+	});
 	return [...hints];
 }
 

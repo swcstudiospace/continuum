@@ -35,6 +35,7 @@ import {
 	pendingLinkPath,
 } from "./file-common";
 import { registerToolPresenter } from "./registry";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface WriteArgs {
 	readonly path?: unknown;
@@ -131,9 +132,12 @@ function urlCard(raw: string, details?: WriteDetails): { kind: CardKind; target:
 
 /** Whether a streaming path is, or could still become, a card URL. */
 function couldBecomeCardUrl(lower: string): boolean {
-	for (const scheme in CARD_SCHEMES) {
-		const prefix = `${scheme}://`;
-		if (prefix.startsWith(lower) || lower.startsWith(prefix)) return true;
+	{
+		const walked = first(forInKeys(CARD_SCHEMES), (scheme): Returned<boolean> | undefined => {
+			const prefix = `${scheme}://`;
+			if (prefix.startsWith(lower) || lower.startsWith(prefix)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -149,10 +153,10 @@ function procTarget(target: string): {
 
 function toolHead(title: string, ...parts: (TspSpan | string | undefined)[]): TspSpan[] {
 	const spans: TspSpan[] = [{ s: "toolTitle strong", t: title }];
-	for (const part of parts) {
-		if (part === undefined || part === "") continue;
+	each(parts, part => {
+		if (part === undefined || part === "") return;
 		spans.push({ t: " " }, typeof part === "string" ? { s: "muted", t: part } : part);
-	}
+	});
 	return spans;
 }
 

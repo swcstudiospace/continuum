@@ -15,6 +15,7 @@
 import { type Accessor, type JSXNode, read, type Reactive, type Signal, signal, untrack } from "@oh-my-pi/pi-tui";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { FRAME_ROLE, paintViewerFrame, type ViewerFrameLayout } from "../styles/apps/viewer/frame";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What the content callback may size itself by. */
 export interface ViewerFrameContext {
@@ -157,7 +158,14 @@ export class ViewerFrameModel {
 
 	#fit(rows: readonly string[], count: number): string[] {
 		const out = rows.slice(0, count);
-		while (out.length < count) out.push("");
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(out.length < count)) return BREAK;
+				out.push("");
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		return out;
 	}
 }

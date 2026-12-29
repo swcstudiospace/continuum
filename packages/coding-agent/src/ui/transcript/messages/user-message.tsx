@@ -34,6 +34,7 @@ import { cardExpansion } from "../expansion";
 import { attachmentLinks } from "../image-links";
 import { ImageNode, type ImagePart } from "./image";
 import { turnHoldEntries } from "./turn-actions";
+import { type Returned, each as eachKernel, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A sent prompt as its bubble's controls act on it (Copy copies its images too). */
 export interface SentPrompt {
@@ -138,11 +139,14 @@ function UserTools(props: { model: UserMessageModel }): JSXNode {
 
 /** The first Markdown heading's text, else `Synthetic input`. */
 function syntheticLabel(text: string): string {
-	for (const raw of text.split("\n")) {
-		const line = raw.trim();
-		if (!line) continue;
-		const heading = /^#{1,6}\s+(.*)$/.exec(line);
-		return heading?.[1]?.trim() || "Synthetic input";
+	{
+		const walked = first(text.split("\n"), (raw): Returned<string> | undefined => {
+			const line = raw.trim();
+			if (!line) return;
+			const heading = /^#{1,6}\s+(.*)$/.exec(line);
+			return returning(heading?.[1]?.trim() || "Synthetic input");
+		});
+		if (walked) return walked.value;
 	}
 	return "Synthetic input";
 }
@@ -201,11 +205,11 @@ export function keywordMarks(
 	if (keywords.length === 0) return chipMarks.length ? chipMarks : undefined;
 	let spans: TspSpan[] | undefined;
 	const words = keywords.map(keyword => keyword.word);
-	for (const { from, to, word } of magicKeywordRanges(display.text, words)) {
+	eachKernel(magicKeywordRanges(display.text, words), ({ from, to, word }) => {
 		if (!display.termChips.some(chip => from < chip.to && to > chip.from)) {
 			(spans ??= [...chipMarks]).push({ t: word, from, to, s: "accent", fx: "shimmer" });
 		}
-	}
+	});
 	if (!spans) return chipMarks.length ? chipMarks : undefined;
 	return spans.sort((a, b) => (a.from ?? 0) - (b.from ?? 0));
 }
@@ -248,9 +252,9 @@ export function UserMessage(props: { model: UserMessageModel }): JSXNode {
 	// A video the host can play takes its contact sheet's place: the file its chip was attached from.
 	const videoFiles = new Map<number, string>();
 	if (media) {
-		for (const part of model.richText) {
+		eachKernel(model.richText, part => {
 			if (typeof part !== "string" && part.type === "video" && part.link) videoFiles.set(part.n, part.link);
-		}
+		});
 	}
 	const pictures = synthetic
 		? []

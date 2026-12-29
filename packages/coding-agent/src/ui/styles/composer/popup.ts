@@ -27,6 +27,7 @@ import { mentionStyle } from "../../../autocomplete/mentions/style";
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal-only layout facts of the popup (its `term` prop). */
 export type PopupTerm = {
@@ -146,10 +147,10 @@ function paintPopup(node: UiNode, cx: PaintContext): Block {
 	const [min, max] = term.columns ?? [DEFAULT_COLUMN, DEFAULT_COLUMN];
 	let widest = 0;
 	let widestGlyph = 0;
-	for (const entry of entries) {
+	each(entries, entry => {
 		widest = Math.max(widest, visibleWidth(entry.label) + PRIMARY_GAP);
 		widestGlyph = Math.max(widestGlyph, entry.glyphWidth);
-	}
+	});
 	const marker = `${cx.theme.symbols.symbol("nav.cursor")} `;
 	const cursorWidth = visibleWidth(marker);
 	const cursor: CursorColumn = { marker, blank: " ".repeat(cursorWidth), width: cursorWidth };
@@ -176,18 +177,53 @@ function paintPopup(node: UiNode, cx: PaintContext): Block {
 	// First row of each item, and the item the window opens at: the one holding the row that
 	// centres the selection, moved down while the selected item would still be cut off.
 	const offsets: number[] = [];
-	for (let i = 0, row = 0; i < blocks.length; row += blocks[i]!.length, i++) offsets.push(row);
+	{
+		let i = 0,
+			row = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < blocks.length)) return BREAK;
+			offsets.push(row);
+			((row += blocks[i]!.length), i++);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	const selectedEnd = offsets[selected]! + blocks[selected]!.length;
 	const centre = Math.max(0, Math.min(offsets[selected]! - Math.floor(visible / 2), total - visible));
 	let first = 0;
-	while (first < selected && offsets[first + 1]! <= centre) first++;
-	while (first < selected && selectedEnd - offsets[first]! > visible) first++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(first < selected && offsets[first + 1]! <= centre)) return BREAK;
+			first++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(first < selected && selectedEnd - offsets[first]! > visible)) return BREAK;
+			first++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	const rows: string[] = [];
-	for (let i = first; i < blocks.length && rows.length < visible; i++) {
-		for (const row of blocks[i]!) {
-			if (rows.length >= visible) break;
-			rows.push(row);
-		}
+	{
+		let cursor2 = first;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < blocks.length && rows.length < visible)) return BREAK;
+			firstKernel(blocks[i]!, row => {
+				if (rows.length >= visible) return BREAK;
+				rows.push(row);
+			});
+
+			if (budget4 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
 
 	const thumb = Math.max(1, Math.floor((visible * visible) / total));
@@ -218,10 +254,12 @@ function isPickerGroup(entry: string | TspPickerGroup): entry is TspPickerGroup 
 function mentionTags(item: TspPickerItem, detail: string): TspSpan[] {
 	const tags: TspSpan[] = [];
 	const detailLower = detail.toLowerCase();
-	for (const badge of item.badges ?? []) {
+	each(item.badges ?? [], badge => {
 		if (!detailLower.includes(badge.text.toLowerCase())) tags.push({ t: badge.text, s: badge.tone ?? "muted" });
-	}
-	for (const chip of item.chips ?? []) tags.push({ t: chip.text, s: chip.on ? "accent" : "muted" });
+	});
+	each(item.chips ?? [], chip => {
+		tags.push({ t: chip.text, s: chip.on ? "accent" : "muted" });
+	});
 	return tags;
 }
 
@@ -260,11 +298,18 @@ function paintMentionScopes(scopes: readonly TspPickerScope[], active: string | 
 		scope => cell(scope, ""),
 	];
 	let cells: string[] = [];
-	for (const form of forms) {
+	firstKernel(forms, form => {
 		cells = scopes.map(form);
-		if (visibleWidth(cells.join("")) <= room) break;
+		if (visibleWidth(cells.join("")) <= room) return BREAK;
+	});
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(cells.length > 0 && visibleWidth(cells.join("")) > room)) return BREAK;
+			cells.pop();
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
-	while (cells.length > 0 && visibleWidth(cells.join("")) > room) cells.pop();
 	const strip = cells.join("");
 	const head = cx.theme.fg("borderMuted", horizontal.repeat(lead));
 	const tail = cx.theme.fg("borderMuted", horizontal.repeat(Math.max(1, cx.width - lead - visibleWidth(strip))));
@@ -300,7 +345,9 @@ function paintMentionPopup(node: UiNode, cx: PaintContext): Block {
 	const level = props.level ?? undefined;
 
 	const byId = new Map<string, TspPickerItem>();
-	for (const item of items) byId.set(item.id, item);
+	each(items, item => {
+		byId.set(item.id, item);
+	});
 
 	const rows: string[] = [...strip];
 	const listBudget = Math.max(3, term.maxLines - strip.length - (level ? 1 : 0));
@@ -309,7 +356,9 @@ function paintMentionPopup(node: UiNode, cx: PaintContext): Block {
 	const colIds = (props.columns ?? []).map(col => col.id);
 	// One row per category head and per item still listed.
 	let total = 0;
-	for (const entry of order) if (isPickerGroup(entry) || byId.has(entry)) total++;
+	each(order, entry => {
+		if (isPickerGroup(entry) || byId.has(entry)) total++;
+	});
 	const needsBar = total > listBudget;
 	// The full width, as the slash popup takes; an overflowing list keeps the last column for its scrollbar.
 	const contentWidth = Math.max(16, cx.width - (needsBar ? 1 : 0));
@@ -323,16 +372,24 @@ function paintMentionPopup(node: UiNode, cx: PaintContext): Block {
 
 	const glyphOf = (item: TspPickerItem): TspSpan =>
 		term.glyphs?.[item.id] ?? { t: item.dot ? "●" : "·", ...(item.dot ? { s: item.dot } : {}) };
-	for (const item of items) {
+	each(items, item => {
 		widestGlyph = Math.max(widestGlyph, visibleWidth(glyphOf(item).t));
 		widestLabel = Math.max(widestLabel, visibleWidth(plain(item.label)));
 		const detail = plain(item.detail);
 		widestDetail = Math.max(widestDetail, visibleWidth(detail));
 		widestTags = Math.max(widestTags, visibleWidth(tagText(mentionTags(item, detail))));
-		for (let i = 0; i < colIds.length; i++) {
-			factWidths[i] = Math.max(factWidths[i]!, visibleWidth(factText(item, colIds[i]!)));
+		{
+			let i = 0;
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(i < colIds.length)) return BREAK;
+				factWidths[i] = Math.max(factWidths[i]!, visibleWidth(factText(item, colIds[i]!)));
+
+				i++;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
 		}
-	}
+	});
 
 	const prefixWidth = visibleWidth(marker) + widestGlyph + 1;
 	const activeFacts = colIds
@@ -353,7 +410,7 @@ function paintMentionPopup(node: UiNode, cx: PaintContext): Block {
 	type PaintedEntry = { readonly line: string; readonly isSelected: boolean; readonly isHeader: boolean };
 	const painted: PaintedEntry[] = [];
 
-	for (const entry of order) {
+	each(order, entry => {
 		if (isPickerGroup(entry)) {
 			// A category head: `<glyph> Files (5)`, the glyph in the category's color.
 			const style = mentionStyle(entry.group);
@@ -362,10 +419,10 @@ function paintMentionPopup(node: UiNode, cx: PaintContext): Block {
 			const head = entry.count === undefined ? plain(entry.label) : `${plain(entry.label)} (${entry.count})`;
 			const line = `${blank}${lead}${cx.theme.fg("dim", head)}`;
 			painted.push({ line: truncate(line, contentWidth, ""), isSelected: false, isHeader: true });
-			continue;
+			return;
 		}
 		const item = byId.get(entry);
-		if (!item) continue;
+		if (!item) return;
 		const isSelected = item.id === selectedId;
 		const glyph = glyphOf(item);
 		const label = plain(item.label);
@@ -390,10 +447,10 @@ function paintMentionPopup(node: UiNode, cx: PaintContext): Block {
 			const t = truncate(tags.map(tag => cx.theme.style(tag.s, tag.t)).join(" "), tagsCol, "…");
 			trailingCols.push(`${t}${" ".repeat(Math.max(0, tagsCol - visibleWidth(t)))}`);
 		}
-		for (const col of activeFacts) {
+		each(activeFacts, col => {
 			const f = truncate(factText(item, col.id), col.width, "");
 			trailingCols.push(`${" ".repeat(Math.max(0, col.width - visibleWidth(f)))}${cx.theme.fg(rest, f)}`);
-		}
+		});
 
 		const tail =
 			trailingCols.length > 0 ? `${" ".repeat(colGap)}${trailingCols.join(" ".repeat(colGap))}`.trimEnd() : "";
@@ -401,7 +458,7 @@ function paintMentionPopup(node: UiNode, cx: PaintContext): Block {
 		const name = isSelected ? cx.theme.fg("accent", labelCell) : labelCell;
 		const line = `${lead}${cx.theme.style(glyph.s ?? "muted", glyph.t)}${glyphPad}${name}${tail}`;
 		painted.push({ line: truncate(line, contentWidth, ""), isSelected, isHeader: false });
-	}
+	});
 
 	// Window around the selected row, keeping its group header visible when right above it.
 	let selectedIdx = painted.findIndex(entry => entry.isSelected);
@@ -415,15 +472,26 @@ function paintMentionPopup(node: UiNode, cx: PaintContext): Block {
 	const thumb = needsBar ? Math.max(1, Math.floor((listBudget * listBudget) / total)) : 0;
 	const at = needsBar ? Math.round((start / Math.max(1, total - listBudget)) * (slice.length - thumb)) : 0;
 
-	for (let i = 0; i < slice.length; i++) {
-		const line = slice[i]!.line;
-		if (!needsBar) {
-			rows.push(line);
-		} else {
-			const pad = " ".repeat(Math.max(0, contentWidth - visibleWidth(line)));
-			const bar = i >= at && i < at + thumb ? cx.theme.fg("accent", "█") : cx.theme.fg("muted", "│");
-			rows.push(`${line}${pad}${bar}`);
-		}
+	{
+		let cursor3 = 0;
+		const spin7 = (i: number, budget7: number): Break | undefined => {
+			if (!(i < slice.length)) return BREAK;
+			const line = slice[i]!.line;
+			if (!needsBar) {
+				rows.push(line);
+			} else {
+				const pad = " ".repeat(Math.max(0, contentWidth - visibleWidth(line)));
+				const bar = i >= at && i < at + thumb ? cx.theme.fg("accent", "█") : cx.theme.fg("muted", "│");
+				rows.push(`${line}${pad}${bar}`);
+			}
+
+			if (budget7 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin7(i + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor3, 64));
 	}
 
 	if (level) {

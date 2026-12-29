@@ -16,6 +16,7 @@ import { loadAllExtensions, toggleProvider } from "./state-manager";
 
 import { cfgDisabledExtensionList, cfgDisabledExtensions, cfgEnabledExtensions } from "../../../extensibility/settings";
 import { cfgMcpAllowedServers, cfgMcpEnableProjectConfig } from "../../../mcp/settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Bind the dashboard's display-only contract to the live application. */
 export function createExtensionDashboardRuntime(options: {
@@ -54,19 +55,22 @@ export function createExtensionDashboardRuntime(options: {
 			};
 			// An id neither the project nor the global config lists comes from the `--config` overlay.
 			const ids = new Map<string, string>();
-			for (const id of cfgEnabledExtensions.get(settings)) {
+			each(cfgEnabledExtensions.get(settings), id => {
 				const layer = listed(project, cfgEnabledExtensions.id, id)
 					? "project"
 					: listed(global, cfgEnabledExtensions.id, id)
 						? "global"
 						: "overlay";
 				ids.set(id, `Enabled by ${PROVENANCE_LABELS[layer]}`);
-			}
+			});
 			// Higher layers append after the global entries: copies beyond the global count are theirs.
 			const remaining = new Map<string, number>();
 			const globalList = global[cfgDisabledExtensionList.id];
-			if (Array.isArray(globalList)) for (const id of globalList) remaining.set(id, (remaining.get(id) ?? 0) + 1);
-			for (const id of cfgDisabledExtensionList.get(settings)) {
+			if (Array.isArray(globalList))
+				each(globalList, id => {
+					remaining.set(id, (remaining.get(id) ?? 0) + 1);
+				});
+			each(cfgDisabledExtensionList.get(settings), id => {
 				const left = remaining.get(id) ?? 0;
 				if (left > 0) remaining.set(id, left - 1);
 				else if (!ids.has(id))
@@ -74,7 +78,7 @@ export function createExtensionDashboardRuntime(options: {
 						id,
 						`Disabled by ${PROVENANCE_LABELS[listed(project, cfgDisabledExtensionList.id, id) ? "project" : "overlay"]}`,
 					);
-			}
+			});
 			return { ids };
 		},
 		getProviders: getAllProvidersInfo,

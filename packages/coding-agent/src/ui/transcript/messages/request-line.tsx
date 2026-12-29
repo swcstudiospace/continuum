@@ -33,6 +33,7 @@ import { formatBytes, formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import { type RequestTrace, SILENCE_RECORD_MS } from "../../../session/request-trace";
 import { MessageDivider } from "./markers";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Wait (ms) before showing the connection line, from request start or the last data frame, when the host sets none. */
 const DEFAULT_DELAY_MS = 60_000;
@@ -182,7 +183,7 @@ function detailRows(trace: RequestTrace, now: number): RequestRow[] {
 	];
 	if (trace.lastEvent) counts.push(`last ${trace.lastEvent}`);
 	rows.push([{ t: counts.join(" · "), s: "muted" }]);
-	for (const retry of trace.retries) {
+	each(trace.retries, retry => {
 		const reason = retry.reason && retry.status !== undefined ? ` ${retry.reason}` : "";
 		rows.push([
 			{
@@ -190,7 +191,7 @@ function detailRows(trace: RequestTrace, now: number): RequestRow[] {
 				s: "warning",
 			},
 		]);
-	}
+	});
 	return rows;
 }
 
@@ -204,7 +205,9 @@ export function requestReportRows(trace: RequestTrace, now: number): RequestRow[
 	const headers = trace.response?.headers;
 	if (headers) {
 		rows.push([{ t: "response headers", s: "dim" }]);
-		for (const name in headers) rows.push([{ t: `  ${name}: ${headers[name]}`, s: "muted" }]);
+		each(forInKeys(headers), name => {
+			rows.push([{ t: `  ${name}: ${headers[name]}`, s: "muted" }]);
+		});
 	}
 	return rows;
 }

@@ -25,6 +25,7 @@ import "../tools";
 import { keyLabel } from "../../keys/hints";
 import { bindingGlyph, roleOf, termOf } from "./common";
 import { findNode } from "../../node-tree";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const STATUS_COLOR: Readonly<Record<ViewerAgentStatus, string>> = {
 	running: "success",
@@ -135,16 +136,30 @@ function bare(row: string): boolean {
 function transcriptRows(cx: PaintContext, transcript: UiNode, width: number): { rows: string[]; starts: number[] } {
 	const rows: string[] = [];
 	const starts: number[] = [];
-	for (const child of transcript.children()) {
+	each(transcript.children(), child => {
 		const block = cx.paint(child, width).rows;
 		let start = 0;
 		let end = block.length;
-		while (start < end && bare(block[start]!)) start++;
-		while (end > start && bare(block[end - 1]!)) end--;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(start < end && bare(block[start]!))) return BREAK;
+				start++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(end > start && bare(block[end - 1]!))) return BREAK;
+				end--;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		if (rows.length > 0 && start < end) rows.push("");
 		starts.push(rows.length);
 		rows.push(...block.slice(start, end));
-	}
+	});
 	return { rows, starts };
 }
 
@@ -162,15 +177,38 @@ function bodyWindow(
 	model.scroll = model.followTail ? max : Math.min(model.scroll, max);
 	const out: string[] = [];
 	if (max === 0) {
-		for (let row = 0; row < height; row++) out.push(truncate(lines[row] ?? "", width));
+		{
+			let cursor = 0;
+			const spin3 = (row: number, budget3: number): Break | undefined => {
+				if (!(row < height)) return BREAK;
+				out.push(truncate(lines[row] ?? "", width));
+				if (budget3 === 0) {
+					cursor = row + 1;
+					return;
+				}
+				return spin3(row + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor, 64));
+		}
 		return out;
 	}
 	const inner = Math.max(0, width - 1);
 	const size = Math.max(1, Math.min(Math.floor((height * height) / lines.length), height));
 	const start = Math.round((model.scroll / max) * (height - size));
-	for (let row = 0; row < height; row++) {
-		const bar = row >= start && row < start + size ? theme.fg("accent", "█") : theme.fg("dim", "│");
-		out.push(`${padTo(truncate(lines[model.scroll + row] ?? "", inner), inner)}${bar}`);
+	{
+		let cursor2 = 0;
+		const spin4 = (row: number, budget4: number): Break | undefined => {
+			if (!(row < height)) return BREAK;
+			const bar = row >= start && row < start + size ? theme.fg("accent", "█") : theme.fg("dim", "│");
+			out.push(`${padTo(truncate(lines[model.scroll + row] ?? "", inner), inner)}${bar}`);
+
+			if (budget4 === 0) {
+				cursor2 = row + 1;
+				return;
+			}
+			return spin4(row + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
 	return out;
 }

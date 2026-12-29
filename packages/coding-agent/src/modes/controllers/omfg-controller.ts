@@ -16,6 +16,7 @@ import {
 	parseGeneratedRule,
 	validateParsedRuleAgainstAssistantHistory,
 } from "./omfg-rule";
+import { type Returned, iterateAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 interface OmfgRequest {
 	panel: OmfgPanelState;
@@ -101,37 +102,41 @@ export class OmfgController {
 	async #runRequest(request: OmfgRequest): Promise<void> {
 		try {
 			let candidate = await this.#generateCandidate(request);
-			for (;;) {
-				if (!this.#isActiveRequest(request)) return;
-				if (!candidate) {
-					request.panel.markError("The model did not return a valid TTSR rule.");
-					return;
-				}
+			{
+				return (
+					await unfoldAsync(async () => {
+						if (!this.#isActiveRequest(request)) return returning(undefined);
+						if (!candidate) {
+							request.panel.markError("The model did not return a valid TTSR rule.");
+							return returning(undefined);
+						}
 
-				if (!candidate.validated) {
-					request.panel.setStatus("confirming", "Couldn't confirm a conversation match.");
-					const shouldSave = await this.ctx.showHookConfirm(
-						"Validation",
-						"Couldn't confirm this rule matches the conversation. Save anyway?",
-						OMFG_DIALOG,
-					);
-					if (!this.#isActiveRequest(request)) return;
-					if (!shouldSave) {
-						request.panel.markRejected();
-						return;
-					}
-				}
+						if (!candidate.validated) {
+							request.panel.setStatus("confirming", "Couldn't confirm a conversation match.");
+							const shouldSave = await this.ctx.showHookConfirm(
+								"Validation",
+								"Couldn't confirm this rule matches the conversation. Save anyway?",
+								OMFG_DIALOG,
+							);
+							if (!this.#isActiveRequest(request)) return returning(undefined);
+							if (!shouldSave) {
+								request.panel.markRejected();
+								return returning(undefined);
+							}
+						}
 
-				const saveResult = await this.#saveCandidate(request, candidate);
-				if (!this.#isActiveRequest(request)) return;
-				if (saveResult.kind !== "amend") {
-					return;
-				}
+						const saveResult = await this.#saveCandidate(request, candidate);
+						if (!this.#isActiveRequest(request)) return returning(undefined);
+						if (saveResult.kind !== "amend") {
+							return returning(undefined);
+						}
 
-				candidate = await this.#generateCandidate(request, {
-					initialFeedback: `User requested this amendment before saving:\n${saveResult.feedback}`,
-					previousRule: candidate.fileContent,
-				});
+						candidate = await this.#generateCandidate(request, {
+							initialFeedback: `User requested this amendment before saving:\n${saveResult.feedback}`,
+							previousRule: candidate.fileContent,
+						});
+					})
+				).value;
 			}
 		} catch (error) {
 			if (!this.#isActiveRequest(request)) {
@@ -153,65 +158,73 @@ export class OmfgController {
 		let previousRule = options.previousRule;
 		let lastCandidate: ParsedGeneratedRule | undefined;
 
-		for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-			if (this.#shouldStop(request)) return undefined;
-			request.panel.setRule("");
-			request.panel.setStatus("generating", `Attempt ${attempt}/${MAX_ATTEMPTS} · generating…`);
-			const promptText = prompt.render(omfgUserPrompt, {
-				complaint: request.complaint,
-				feedback: failedAttempts.length > 0 ? failedAttempts.join("\n\n") : undefined,
-				previousRule,
-			});
-			const { replyText } = await this.ctx.session.runEphemeralTurn({
-				promptText,
-				purpose: "omfg",
-				dedupeReply: false,
-				onTextDelta: delta => {
-					if (this.#isActiveRequest(request)) {
-						request.panel.appendDraft(delta);
+		{
+			const walked = await iterateAsync(
+				1 as number,
+				attempt => attempt <= MAX_ATTEMPTS,
+				attempt => attempt + 1,
+				async (attempt: number): Promise<Returned<OmfgCandidate | undefined> | undefined> => {
+					if (this.#shouldStop(request)) return returning(undefined);
+					request.panel.setRule("");
+					request.panel.setStatus("generating", `Attempt ${attempt}/${MAX_ATTEMPTS} · generating…`);
+					const promptText = prompt.render(omfgUserPrompt, {
+						complaint: request.complaint,
+						feedback: failedAttempts.length > 0 ? failedAttempts.join("\n\n") : undefined,
+						previousRule,
+					});
+					const { replyText } = await this.ctx.session.runEphemeralTurn({
+						promptText,
+						purpose: "omfg",
+						dedupeReply: false,
+						onTextDelta: delta => {
+							if (this.#isActiveRequest(request)) {
+								request.panel.appendDraft(delta);
+							}
+						},
+						signal: request.abortController.signal,
+					});
+					if (this.#shouldStop(request)) return returning(undefined);
+
+					const parsed = parseGeneratedRule(replyText);
+					if ("error" in parsed) {
+						const failedRule = extractGeneratedRuleJson(replyText) ?? replyText.trim();
+						failedAttempts.push(
+							`Attempt ${attempt} failed: invalid rule (${parsed.error}).\nFailed candidate:\n${failedRule}`,
+						);
+						previousRule = failedRule;
+						request.panel.setStatus("validating", `Attempt ${attempt}/${MAX_ATTEMPTS} · ${parsed.error}`);
+						return;
 					}
+
+					request.panel.setRule(parsed.fileContent);
+					request.panel.setStatus("validating", `Attempt ${attempt}/${MAX_ATTEMPTS} · validating…`);
+					const validated = await validateParsedRuleAgainstAssistantHistory(
+						parsed,
+						historyOutputs(this.ctx.session.messages, this.#inspector),
+						parsed.rule.question !== undefined ? this.ctx.session.ruleJudge() : undefined,
+					);
+					if (this.#shouldStop(request)) return returning(undefined);
+					if (validated.repairedCondition) {
+						request.panel.setRule(validated.candidate.fileContent);
+					}
+					if (validated.validation.matched) {
+						return returning({ ...validated.candidate, validated: true });
+					}
+					// Regenerating cannot conjure a judge; let the user decide on this candidate.
+					if (validated.validation.judgeUnavailable) {
+						return returning({ ...validated.candidate, validated: false });
+					}
+
+					lastCandidate = validated.candidate;
+					const failure =
+						validated.validation.feedback ?? "The rule condition did not match any earlier assistant output.";
+					failedAttempts.push(
+						`Attempt ${attempt} failed validation:\n${failure}\nFailed candidate:\n${validated.candidate.fileContent}`,
+					);
+					previousRule = validated.candidate.fileContent;
 				},
-				signal: request.abortController.signal,
-			});
-			if (this.#shouldStop(request)) return undefined;
-
-			const parsed = parseGeneratedRule(replyText);
-			if ("error" in parsed) {
-				const failedRule = extractGeneratedRuleJson(replyText) ?? replyText.trim();
-				failedAttempts.push(
-					`Attempt ${attempt} failed: invalid rule (${parsed.error}).\nFailed candidate:\n${failedRule}`,
-				);
-				previousRule = failedRule;
-				request.panel.setStatus("validating", `Attempt ${attempt}/${MAX_ATTEMPTS} · ${parsed.error}`);
-				continue;
-			}
-
-			request.panel.setRule(parsed.fileContent);
-			request.panel.setStatus("validating", `Attempt ${attempt}/${MAX_ATTEMPTS} · validating…`);
-			const validated = await validateParsedRuleAgainstAssistantHistory(
-				parsed,
-				historyOutputs(this.ctx.session.messages, this.#inspector),
-				parsed.rule.question !== undefined ? this.ctx.session.ruleJudge() : undefined,
 			);
-			if (this.#shouldStop(request)) return undefined;
-			if (validated.repairedCondition) {
-				request.panel.setRule(validated.candidate.fileContent);
-			}
-			if (validated.validation.matched) {
-				return { ...validated.candidate, validated: true };
-			}
-			// Regenerating cannot conjure a judge; let the user decide on this candidate.
-			if (validated.validation.judgeUnavailable) {
-				return { ...validated.candidate, validated: false };
-			}
-
-			lastCandidate = validated.candidate;
-			const failure =
-				validated.validation.feedback ?? "The rule condition did not match any earlier assistant output.";
-			failedAttempts.push(
-				`Attempt ${attempt} failed validation:\n${failure}\nFailed candidate:\n${validated.candidate.fileContent}`,
-			);
-			previousRule = validated.candidate.fileContent;
+			if (walked) return walked.value;
 		}
 
 		return lastCandidate ? { ...lastCandidate, validated: false } : undefined;
@@ -220,71 +233,75 @@ export class OmfgController {
 	async #saveCandidate(request: OmfgRequest, candidate: OmfgCandidate): Promise<SaveCandidateResult> {
 		if (this.#shouldStop(request)) return { kind: "aborted" };
 
-		for (;;) {
-			request.panel.setStatus("saving", "Choose where to save or amend the TTSR rule…");
-			const location = await this.ctx.showHookSelector(
-				"Save TTSR rule where?",
-				[PROJECT_OPTION, GLOBAL_OPTION, AMEND_OPTION],
-				OMFG_DIALOG,
-			);
-			if (!this.#isActiveRequest(request)) return { kind: "aborted" };
-			if (!location) {
-				request.panel.markAborted();
-				this.#closeActiveRequest({ abort: false });
-				return { kind: "aborted" };
-			}
+		{
+			return (
+				await unfoldAsync(async (): Promise<Returned<SaveCandidateResult> | undefined> => {
+					request.panel.setStatus("saving", "Choose where to save or amend the TTSR rule…");
+					const location = await this.ctx.showHookSelector(
+						"Save TTSR rule where?",
+						[PROJECT_OPTION, GLOBAL_OPTION, AMEND_OPTION],
+						OMFG_DIALOG,
+					);
+					if (!this.#isActiveRequest(request)) return returning({ kind: "aborted" });
+					if (!location) {
+						request.panel.markAborted();
+						this.#closeActiveRequest({ abort: false });
+						return returning({ kind: "aborted" });
+					}
 
-			if (location === AMEND_OPTION) {
-				request.panel.setStatus("confirming", "Describe how to amend the rule…");
-				const amendment = await this.ctx.showHookInput(
-					"Amend TTSR rule",
-					"e.g. Make it specific to Ruby string eval in tool:write(*.rb)",
-					undefined,
-					{ kind: "user" },
-				);
-				if (!this.#isActiveRequest(request)) return { kind: "aborted" };
-				const feedback = amendment?.trim();
-				if (!feedback) continue;
-				return { kind: "amend", feedback };
-			}
+					if (location === AMEND_OPTION) {
+						request.panel.setStatus("confirming", "Describe how to amend the rule…");
+						const amendment = await this.ctx.showHookInput(
+							"Amend TTSR rule",
+							"e.g. Make it specific to Ruby string eval in tool:write(*.rb)",
+							undefined,
+							{ kind: "user" },
+						);
+						if (!this.#isActiveRequest(request)) return returning({ kind: "aborted" });
+						const feedback = amendment?.trim();
+						if (!feedback) return;
+						return returning({ kind: "amend", feedback });
+					}
 
-			const target = this.#resolveTarget(location, candidate.rule.name);
-			if (await Bun.file(target.filePath).exists()) {
-				const shouldOverwrite = await this.ctx.showHookConfirm(
-					"Overwrite TTSR rule?",
-					`${shortenPath(target.filePath)} already exists. Overwrite it?`,
-					OMFG_DIALOG,
-				);
-				if (!this.#isActiveRequest(request)) return { kind: "aborted" };
-				if (!shouldOverwrite) {
-					request.panel.markRejected();
-					return { kind: "rejected" };
-				}
-			}
+					const target = this.#resolveTarget(location, candidate.rule.name);
+					if (await Bun.file(target.filePath).exists()) {
+						const shouldOverwrite = await this.ctx.showHookConfirm(
+							"Overwrite TTSR rule?",
+							`${shortenPath(target.filePath)} already exists. Overwrite it?`,
+							OMFG_DIALOG,
+						);
+						if (!this.#isActiveRequest(request)) return returning({ kind: "aborted" });
+						if (!shouldOverwrite) {
+							request.panel.markRejected();
+							return returning({ kind: "rejected" });
+						}
+					}
 
-			request.panel.setStatus("saving", `Saving ${candidate.rule.name}…`);
-			await Bun.write(target.filePath, candidate.fileContent);
-			// Drop the cached directory snapshot the discovery layer reads, so the next
-			// session-scoped rebuild's rule rediscovery observes this new file instead of
-			// a stale listing that would make `replaceTtsrRules` evict the live rule
-			// registered below (issue #10940 review). Invalidating the file clears its
-			// parent (rules dir); invalidating that dir clears its parent (the config dir)
-			// so a first-ever rule in a freshly created `.omp/rules` is still discovered.
-			invalidateCapabilityCache(target.filePath);
-			invalidateCapabilityCache(path.dirname(target.filePath));
-			if (!this.#isActiveRequest(request)) return { kind: "aborted" };
+					request.panel.setStatus("saving", `Saving ${candidate.rule.name}…`);
+					await Bun.write(target.filePath, candidate.fileContent);
+					// Drop the cached directory snapshot the discovery layer reads, so the next
+					// session-scoped rebuild's rule rediscovery observes this new file instead of
+					// a stale listing that would make `replaceTtsrRules` evict the live rule
+					// registered below (issue #10940 review). Invalidating the file clears its
+					// parent (rules dir); invalidating that dir clears its parent (the config dir)
+					// so a first-ever rule in a freshly created `.omp/rules` is still discovered.
+					invalidateCapabilityCache(target.filePath);
+					invalidateCapabilityCache(path.dirname(target.filePath));
+					if (!this.#isActiveRequest(request)) return returning({ kind: "aborted" });
 
-			const savedRule = buildOmfgRuleForPath(
-				candidate.rule.name,
-				candidate.fileContent,
-				target.filePath,
-				target.level,
-			);
-			this.#registerLive(savedRule);
-			// Dismiss on success; errors keep the panel so the user can read them.
-			this.#closeActiveRequest({ abort: false });
-			this.ctx.showStatus(`Saved TTSR rule to ${shortenPath(target.filePath)}`);
-			return { kind: "saved" };
+					const savedRule = buildOmfgRuleForPath(
+						candidate.rule.name,
+						candidate.fileContent,
+						target.filePath,
+						target.level,
+					);
+					this.#registerLive(savedRule);
+					// Dismiss on success; errors keep the panel so the user can read them.
+					this.#closeActiveRequest({ abort: false });
+					this.ctx.showStatus(`Saved TTSR rule to ${shortenPath(target.filePath)}`);
+					return returning({ kind: "saved" });
+				})
+			).value;
 		}
 	}
 

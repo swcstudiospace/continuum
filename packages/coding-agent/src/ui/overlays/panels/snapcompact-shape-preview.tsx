@@ -8,6 +8,7 @@ import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
 import * as snapcompact from "@oh-my-pi/snapcompact";
 import "../../styles/panels/snapcompact-shape-preview";
 import sampleDoc from "./snapcompact-sample.md" with { type: "text" };
+import { type Break, BREAK, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Edge of the rasterized sample page (px): a small page ≈ a zoomed crop. */
 const SAMPLE_EDGE_PX = 128;
@@ -49,7 +50,10 @@ export class SnapcompactSamples {
 
 	/** Resolves once every started render has finished. */
 	async settled(): Promise<void> {
-		while (this.#pending.size > 0) await Promise.all(this.#pending);
+		await unfoldAsync(async () => {
+			if (!(this.#pending.size > 0)) return BREAK;
+			await Promise.all(this.#pending);
+		});
 	}
 }
 
@@ -57,7 +61,14 @@ async function renderSample(shape: snapcompact.Shape): Promise<SampleState> {
 	// Fill the page so every variant shows a fully inked window.
 	const capacity = snapcompact.geometry(shape, SAMPLE_EDGE_PX).capacity;
 	let text = SAMPLE_TEXT;
-	while (snapcompact.normalize(text).length < capacity) text += ` ${SAMPLE_TEXT}`;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(snapcompact.normalize(text).length < capacity)) return BREAK;
+			text += ` ${SAMPLE_TEXT}`;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	const frame = (await snapcompact.renderMany(text, { shape, frameSize: SAMPLE_EDGE_PX, maxFrames: 1 }))[0];
 	if (!frame) throw new Error("empty sample frame");
 	const edgePx = SAMPLE_EDGE_PX * ZOOM;

@@ -5,6 +5,7 @@
  */
 import type { KeyEvent } from "@oh-my-pi/pi-tui";
 import { editLine, type LineState } from "../../overlays/settings/line-edit";
+import { type Returned, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** An empty field. */
 export const EMPTY_LINE: LineState = { text: "", cursor: 0 };
@@ -18,13 +19,20 @@ export function lineAt(text: string): LineState {
 export function caretLine(value: LineState): { line: number; column: number; start: number; end: number } {
 	let start = 0;
 	let line = 0;
-	for (;;) {
-		const end = value.text.indexOf("\n", start);
-		if (end < 0 || value.cursor <= end) {
-			return { line, column: value.cursor - start, start, end: end < 0 ? value.text.length : end };
-		}
-		start = end + 1;
-		line++;
+	{
+		const spin = (
+			budget: number,
+		): Returned<{ line: number; column: number; start: number; end: number }> | undefined => {
+			const end = value.text.indexOf("\n", start);
+			if (end < 0 || value.cursor <= end) {
+				return returning({ line, column: value.cursor - start, start, end: end < 0 ? value.text.length : end });
+			}
+			start = end + 1;
+			line++;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		return unfold(() => spin(64)).value;
 	}
 }
 

@@ -28,6 +28,7 @@ import type {
 	JobWidgetView,
 } from "../../../tools/details/job-widget";
 import { truncate } from "@oh-my-pi/pi-tui/text/width";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export type {
 	JobWidgetBarsBlock,
@@ -132,11 +133,14 @@ export function jobWidgetGlance(view: JobWidgetView): JobWidgetGlance | undefine
 			? { ...headline, text: whole }
 			: headline;
 	}
-	for (const block of view.blocks) {
-		if (block.kind === "spark" && block.values.length > 0 && plainLine(block.last))
-			return { text: plainLine(block.last), label: plainLine(block.label) };
-		if (block.kind === "meter" && plainLine(block.text))
-			return { text: plainLine(block.text), label: plainLine(block.label) };
+	{
+		const walked = first(view.blocks, (block): Returned<JobWidgetGlance | undefined> | undefined => {
+			if (block.kind === "spark" && block.values.length > 0 && plainLine(block.last))
+				return returning({ text: plainLine(block.last), label: plainLine(block.label) });
+			if (block.kind === "meter" && plainLine(block.text))
+				return returning({ text: plainLine(block.text), label: plainLine(block.label) });
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -442,13 +446,13 @@ function tileVisual(block: JobWidgetBlock | undefined): JSXNode {
 			if (block.items.length === 0) return undefined;
 			// No-break spaces inside a cell: lines wrap between cells only.
 			const spans: TspSpan[] = [];
-			for (const item of block.items) {
+			each(block.items, item => {
 				if (spans.length > 0) spans.push({ t: "   " });
 				spans.push(
 					{ s: toneColor(item.tone), t: "●\u00a0" },
 					{ s: "dim", t: plainLine(item.label).replaceAll(" ", "\u00a0") },
 				);
-			}
+			});
 			return <text key="visual" role="omp.job.tile.grid" spans={spans} wrap="word" />;
 		}
 		default:
@@ -461,12 +465,12 @@ function tileNotes(tile: JobTile, view: JobWidgetView | undefined, lead: boolean
 	const stage = plainLine(tile.widget?.stage ?? tile.stage ?? "");
 	const failed = tile.exitCode !== undefined && tile.exitCode !== 0 ? `exit ${tile.exitCode}` : "";
 	const notes: { role: string; spans: TspSpan[]; wrap: "none" | "word" }[] = [];
-	for (const block of view?.blocks ?? []) {
+	each(view?.blocks ?? [], block => {
 		if (block.kind === "stat" && block.items.length > 0)
 			notes.push({ role: "omp.job.tile.stats", spans: statSpans(block), wrap: "none" });
 		else if (block.kind === "text" && plainLine(block.text) && plainLine(block.text) !== stage)
 			notes.push({ role: "omp.job.tile.note", spans: [{ s: "dim", t: plainLine(block.text) }], wrap: "none" });
-	}
+	});
 	if (stage || failed) {
 		const spans: TspSpan[] = [];
 		if (failed) spans.push({ s: "error", t: failed });
