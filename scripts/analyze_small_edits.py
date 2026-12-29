@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 import argparse
+import itertools
 import json
 import re
 import sys
@@ -196,14 +198,17 @@ def summarize_diff(diff: str | None) -> DiffSummary:
 
     added: list[str] = []
     removed: list[str] = []
-    for raw_line in diff.splitlines():
+
+    def collect(raw_line: str) -> None:
         if raw_line.startswith(("+++", "---", "@@")):
-            continue
+            return
         if raw_line.startswith("+"):
             added.append(strip_decorations(raw_line[1:]))
-            continue
+            return
         if raw_line.startswith("-"):
             removed.append(strip_decorations(raw_line[1:]))
+
+    deque(map(collect, diff.splitlines()), maxlen=0)
 
     all_changes = [*removed, *added]
     include_blank = previews_need_blank_marker(all_changes)
@@ -279,10 +284,12 @@ def analyze_small_edits(
     stats = RunStats(files_scanned=files_scanned)
     last_edit: CompletedEdit | None = None
 
-    for invocation in stream:
+
+    def visit(invocation: ToolInvocation) -> None:
+        nonlocal last_edit
         completed = build_completed_edit(invocation)
         if completed is None:
-            continue
+            return
         stats.total_edit_attempts += 1
 
         if completed.is_error:
@@ -314,6 +321,8 @@ def analyze_small_edits(
             sample.add(Candidate(kind="small", edit=completed, previous_edit=previous))
 
         last_edit = completed
+
+    deque(map(visit, stream), maxlen=0)
 
     return {
         "stats": asdict(stats),
@@ -458,15 +467,21 @@ def main() -> None:
     )
     print()
     print("Top issues:")
-    for entry in top_issues[:12]:
+
+    def print_issue(entry: object) -> None:
         assert isinstance(entry, dict)
         print(f"  - {entry['name']}: {entry['count']}")
+
+    deque(map(print_issue, top_issues[:12]), maxlen=0)
     print()
     print(f"Random sample ({len(sample)}):")
-    for index, candidate in enumerate(sample):
+
+    def print_sample(index: int, candidate: object) -> None:
         assert isinstance(candidate, dict)
         print(format_sample_entry(candidate, index))
         print()
+
+    deque(map(print_sample, itertools.count(), sample), maxlen=0)
 
 
 if __name__ == "__main__":

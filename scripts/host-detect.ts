@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { type Break, type Returned, BREAK, returning, unfold } from "../packages/continuum/src/unfold";
 
 /** Local N-API addon identity derived from a host platform. */
 export interface LocalHostAddon {
@@ -33,11 +34,22 @@ export function detectHostMusl(): boolean {
 		const entryCount = header.readUInt16LE(0x38);
 		const table = Buffer.alloc(entrySize * entryCount);
 		fs.readSync(fd, table, 0, table.length, tableOffset);
-		for (let entry = 0; entry < table.length; entry += entrySize) {
-			if (table.readUInt32LE(entry) !== PT_INTERP) continue;
-			const interp = Buffer.alloc(Number(table.readBigUInt64LE(entry + 32)));
-			fs.readSync(fd, interp, 0, interp.length, Number(table.readBigUInt64LE(entry + 8)));
-			return interp.toString("latin1").includes("/ld-musl-");
+		{
+			let entry = 0;
+			const spin = (budget: number): Returned<boolean> | Break | undefined => {
+				if (!(entry < table.length)) return BREAK;
+				if (table.readUInt32LE(entry) !== PT_INTERP) {
+					entry += entrySize;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				const interp = Buffer.alloc(Number(table.readBigUInt64LE(entry + 32)));
+				fs.readSync(fd!, interp, 0, interp.length, Number(table.readBigUInt64LE(entry + 8)));
+				return returning(interp.toString("latin1").includes("/ld-musl-"));
+			};
+			{
+				const walked = unfold(() => spin(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return false;
 	} catch {

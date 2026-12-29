@@ -61,7 +61,9 @@ function fill(head: string, body: string): string {
 
 const routes = server.siteRoutes();
 const emitted: string[] = [];
-for (const url of routes) {
+// One route at a time, in route order; a failure stops the chain.
+await routes.reduce(async (previous, url) => {
+	await previous;
 	const { html, head } = await server.renderRoute(url);
 	if (!head.includes("<title>") || !head.includes('rel="canonical"')) {
 		throw new Error(`prerender of ${url} produced no title/canonical`);
@@ -72,7 +74,7 @@ for (const url of routes) {
 	await mkdir(dirname(out), { recursive: true });
 	await writeFile(out, fill(head, html));
 	emitted.push(url);
-}
+}, Promise.resolve());
 
 /* Unknown paths (including /docs/<typo>) serve 404.html with status 404. The
    template's shared robots tag becomes noindex; drop the in-tree duplicate
@@ -106,7 +108,8 @@ const headerRules = ["/llms.txt", "/llms-full.txt"].map(path => `${path}\n  X-Ro
 const llms = ["# omp docs", "", "> omp is a terminal coding agent. Every page below is also served as Markdown."];
 const llmsFull: string[] = [];
 let llmsGroup = "";
-for (const page of server.docsPages()) {
+await server.docsPages().reduce(async (previous, page) => {
+	await previous;
 	const file = `${page.path || "index"}`;
 	const source = await readFile(join(PAGES_DIR, `${file}.mdx`), "utf8");
 	const body = source
@@ -122,7 +125,7 @@ for (const page of server.docsPages()) {
 	}
 	llms.push(`- [${page.title}](${server.SITE}/docs/${file}.md): ${page.summary}`);
 	llmsFull.push(markdown);
-}
+}, Promise.resolve());
 await writeFile(join(DIST, "llms.txt"), `${llms.join("\n")}\n`);
 await writeFile(join(DIST, "llms-full.txt"), llmsFull.join("\n---\n\n"));
 if (headerRules.length > MAX_HEADER_RULES) {
@@ -135,4 +138,4 @@ await rm(join(ROOT, "dist-server"), { recursive: true, force: true });
 console.log(
 	`prerendered ${emitted.length} routes + 404.html + sitemap.xml (${urls.length} urls) + llms.txt, docs Markdown copies and _headers`,
 );
-for (const url of emitted) console.log(`  ${url}`);
+emitted.forEach(url => console.log(`  ${url}`));

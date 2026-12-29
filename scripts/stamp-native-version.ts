@@ -20,6 +20,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { VERSION_STAMP_MAGIC, VERSION_STAMP_SIZE } from "../packages/natives/native/version-sentinel.js";
+import { type Break, BREAK, eachAsync, unfold } from "../packages/continuum/src/unfold";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const magicBytes = Buffer.from(VERSION_STAMP_MAGIC, "latin1");
@@ -80,12 +81,23 @@ function refreshAdhocSignature(bytes: Uint8Array): boolean {
 	const ncmds = view.getUint32(16, true);
 	let cursor = 32; // sizeof(mach_header_64)
 	let signature: { offset: number; size: number } | undefined;
-	for (let i = 0; i < ncmds; i++) {
-		const cmd = view.getUint32(cursor, true);
-		if (cmd === LC_CODE_SIGNATURE) {
-			signature = { offset: view.getUint32(cursor + 8, true), size: view.getUint32(cursor + 12, true) };
-		}
-		cursor += view.getUint32(cursor + 4, true);
+	{
+		let cursor2 = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < ncmds)) return BREAK;
+			const cmd = view.getUint32(cursor, true);
+			if (cmd === LC_CODE_SIGNATURE) {
+				signature = { offset: view.getUint32(cursor + 8, true), size: view.getUint32(cursor + 12, true) };
+			}
+			cursor += view.getUint32(cursor + 4, true);
+
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	if (!signature) return false;
 	if (view.getUint32(signature.offset, false) !== CSMAGIC_EMBEDDED_SIGNATURE) {
@@ -93,34 +105,62 @@ function refreshAdhocSignature(bytes: Uint8Array): boolean {
 	}
 	const count = view.getUint32(signature.offset + 8, false);
 	let refreshed = false;
-	for (let i = 0; i < count; i++) {
-		const cd = signature.offset + view.getUint32(signature.offset + 16 + i * 8, false);
-		if (view.getUint32(cd, false) !== CSMAGIC_CODEDIRECTORY) continue;
-		if ((view.getUint32(cd + 12, false) & CS_ADHOC) === 0) {
-			throw new Error(
-				"native version stamp: the image is signed by an identity; re-sign it with that identity instead",
-			);
-		}
-		const hashOffset = view.getUint32(cd + 16, false);
-		const nCodeSlots = view.getUint32(cd + 28, false);
-		const codeLimit = view.getUint32(cd + 32, false);
-		const hash = CD_HASHES[view.getUint8(cd + 37)];
-		if (!hash || view.getUint8(cd + 36) !== hash.size) {
-			throw new Error(`native version stamp: unsupported code directory hash type ${view.getUint8(cd + 37)}`);
-		}
-		const pageSize = 2 ** view.getUint8(cd + 39);
-		for (let page = 0; page < nCodeSlots; page++) {
-			const start = page * pageSize;
-			const digest = Bun.CryptoHasher.hash(
-				hash.algorithm,
-				bytes.subarray(start, Math.min(start + pageSize, codeLimit)),
-			).subarray(0, hash.size);
-			const slot = cd + hashOffset + page * hash.size;
-			if (!digest.equals(bytes.subarray(slot, slot + hash.size))) {
-				bytes.set(digest, slot);
-				refreshed = true;
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < count)) return BREAK;
+			const cd = signature!.offset + view.getUint32(signature!.offset + 16 + i * 8, false);
+			if (view.getUint32(cd, false) !== CSMAGIC_CODEDIRECTORY) {
+				if (budget2 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget2 - 1);
 			}
-		}
+			if ((view.getUint32(cd + 12, false) & CS_ADHOC) === 0) {
+				throw new Error(
+					"native version stamp: the image is signed by an identity; re-sign it with that identity instead",
+				);
+			}
+			const hashOffset = view.getUint32(cd + 16, false);
+			const nCodeSlots = view.getUint32(cd + 28, false);
+			const codeLimit = view.getUint32(cd + 32, false);
+			const hash = CD_HASHES[view.getUint8(cd + 37)];
+			if (!hash || view.getUint8(cd + 36) !== hash.size) {
+				throw new Error(`native version stamp: unsupported code directory hash type ${view.getUint8(cd + 37)}`);
+			}
+			const pageSize = 2 ** view.getUint8(cd + 39);
+			{
+				let cursor4 = 0;
+				const spin2 = (page: number, budget3: number): Break | undefined => {
+					if (!(page < nCodeSlots)) return BREAK;
+					const start = page * pageSize;
+					const digest = Bun.CryptoHasher.hash(
+						hash.algorithm,
+						bytes.subarray(start, Math.min(start + pageSize, codeLimit)),
+					).subarray(0, hash.size);
+					const slot = cd + hashOffset + page * hash.size;
+					if (!digest.equals(bytes.subarray(slot, slot + hash.size))) {
+						bytes.set(digest, slot);
+						refreshed = true;
+					}
+
+					if (budget3 === 0) {
+						cursor4 = page + 1;
+						return;
+					}
+					return spin2(page + 1, budget3 - 1);
+				};
+				unfold(() => spin2(cursor4, 64));
+			}
+
+			if (budget2 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget2 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 	return refreshed;
 }
@@ -196,19 +236,27 @@ if (import.meta.main) {
 	let version: string | undefined;
 	let sign = true;
 	const files: string[] = [];
-	for (let i = 0; i < argv.length; i++) {
-		if (argv[i] === "--version") version = argv[++i];
-		else if (argv[i] === "--no-sign") sign = false;
-		else files.push(argv[i]);
+	{
+		let i = 0;
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			if (argv[i] === "--version") version = argv[++i];
+			else if (argv[i] === "--no-sign") sign = false;
+			else files.push(argv[i]);
+
+			i++;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	try {
 		if (files.length === 0)
 			throw new Error("Usage: bun scripts/stamp-native-version.ts <addon.node>... [--version <v>] [--no-sign]");
 		const resolved = version ?? (await nativesPackageVersion());
-		for (const file of files) {
+		await eachAsync(files, async file => {
 			await stampNativeVersion(file, resolved, { sign });
 			console.log(`stamped ${file} with ${resolved}`);
-		}
+		});
 	} catch (err) {
 		console.error(err instanceof Error ? err.message : String(err));
 		process.exit(1);

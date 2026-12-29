@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+import itertools
 import json
 import random
 import time
@@ -136,15 +138,21 @@ class ReservoirSample[T]:
 
 def list_recent_session_files(config: ToolIOConfig) -> list[Path]:
     min_mtime = time.time() - config.since_days * 24 * 60 * 60
-    candidates: list[tuple[float, Path]] = []
-    for session_file in config.sessions_dir.rglob("*.jsonl"):
+
+    def candidate(session_file: Path) -> tuple[float, Path] | None:
         try:
             stat = session_file.stat()
         except FileNotFoundError:
-            continue
+            return None
         if stat.st_mtime < min_mtime:
-            continue
-        candidates.append((stat.st_mtime, session_file))
+            return None
+        return (stat.st_mtime, session_file)
+
+    candidates: list[tuple[float, Path]] = [
+        entry
+        for entry in map(candidate, config.sessions_dir.rglob("*.jsonl"))
+        if entry is not None
+    ]
     candidates.sort(key=lambda entry: entry[0], reverse=True)
     return [entry[1] for entry in candidates[: config.max_files]]
 
@@ -156,58 +164,66 @@ def iter_tool_invocations(
     resolved = config or ToolIOConfig()
     wanted = _normalize_tool_names(tool_names)
     seen_items = 0
+    emitted = False
 
-    for session_file in list_recent_session_files(resolved):
+    def file_invocations(session_file: Path) -> Iterator[ToolInvocation]:
         pending: dict[str, ToolCall] = {}
-        for entry in _iter_session_entries(session_file):
+
+        def add_call(item: Any, thinking: str | None, timestamp: str | None) -> None:
+            payload = _as_record(item)
+            if payload is None:
+                return
+            if payload.get("type") != "toolCall":
+                return
+            tool_name = _as_string(payload.get("name"))
+            tool_call_id = _as_string(payload.get("id"))
+            if tool_name is None or tool_call_id is None or tool_name not in wanted:
+                return
+            arguments = _as_record(payload.get("arguments")) or {}
+            pending[tool_call_id] = ToolCall(
+                session_file=session_file,
+                tool_call_id=tool_call_id,
+                tool_name=tool_name,
+                arguments=arguments,
+                assistant_thinking=thinking,
+                assistant_timestamp=timestamp,
+                path_hint=extract_path(arguments),
+            )
+
+        def visit(entry: dict[str, Any]) -> ToolInvocation | None:
             if entry.get("type") != "message":
-                continue
+                return None
             message = _as_record(entry.get("message"))
             if message is None:
-                continue
+                return None
 
             role = message.get("role")
             if role == "assistant":
                 content = message.get("content")
                 if not isinstance(content, list):
-                    continue
+                    return None
                 thinking = _extract_thinking(content)
                 assistant_timestamp = _as_string(entry.get("timestamp"))
-                for item in content:
-                    payload = _as_record(item)
-                    if payload is None:
-                        continue
-                    if payload.get("type") != "toolCall":
-                        continue
-                    tool_name = _as_string(payload.get("name"))
-                    tool_call_id = _as_string(payload.get("id"))
-                    if (
-                        tool_name is None
-                        or tool_call_id is None
-                        or tool_name not in wanted
-                    ):
-                        continue
-                    arguments = _as_record(payload.get("arguments")) or {}
-                    pending[tool_call_id] = ToolCall(
-                        session_file=session_file,
-                        tool_call_id=tool_call_id,
-                        tool_name=tool_name,
-                        arguments=arguments,
-                        assistant_thinking=thinking,
-                        assistant_timestamp=assistant_timestamp,
-                        path_hint=extract_path(arguments),
-                    )
-                continue
+                deque(
+                    map(
+                        add_call,
+                        content,
+                        itertools.repeat(thinking),
+                        itertools.repeat(assistant_timestamp),
+                    ),
+                    maxlen=0,
+                )
+                return None
 
             if role != "toolResult":
-                continue
+                return None
             tool_name = _as_string(message.get("toolName"))
             tool_call_id = _as_string(message.get("toolCallId"))
             if tool_name is None or tool_call_id is None or tool_name not in wanted:
-                continue
+                return None
             pending_call = pending.pop(tool_call_id, None)
             if pending_call is None:
-                continue
+                return None
             result = ToolResult(
                 tool_call_id=tool_call_id,
                 tool_name=tool_name,
@@ -216,72 +232,73 @@ def iter_tool_invocations(
                 details=_as_record(message.get("details")) or {},
                 tool_timestamp=_as_string(entry.get("timestamp")),
             )
-            invocation = ToolInvocation(call=pending_call, result=result)
-            seen_items += _event_weight(invocation, resolved.limit_mode)
-            yield invocation
-            if seen_items >= resolved.max_items:
-                return
+            return ToolInvocation(call=pending_call, result=result)
 
-        if not resolved.include_unresolved:
-            continue
-        for pending_call in pending.values():
-            invocation = ToolInvocation(call=pending_call)
+        yield from (
+            invocation
+            for invocation in map(visit, _iter_session_entries(session_file))
+            if invocation is not None
+        )
+        if resolved.include_unresolved:
+            yield from (ToolInvocation(call=call) for call in pending.values())
+
+    stream = itertools.chain.from_iterable(
+        map(file_invocations, list_recent_session_files(resolved))
+    )
+
+    def pull() -> ToolInvocation | None:
+        nonlocal seen_items, emitted
+        # The limit is checked after an invocation is handed out, before reading on.
+        if emitted and seen_items >= resolved.max_items:
+            return None
+        invocation = next(stream, None)
+        if invocation is not None:
             seen_items += _event_weight(invocation, resolved.limit_mode)
-            yield invocation
-            if seen_items >= resolved.max_items:
-                return
+            emitted = True
+        return invocation
+
+    yield from iter(pull, None)
 
 
 def iter_results(stream: Iterable[ToolInvocation]) -> Iterator[ToolInvocation]:
-    for invocation in stream:
-        if invocation.has_result:
-            yield invocation
+    yield from (invocation for invocation in stream if invocation.has_result)
 
 
 def iter_failed(stream: Iterable[ToolInvocation]) -> Iterator[ToolInvocation]:
-    for invocation in stream:
-        if invocation.is_error:
-            yield invocation
+    yield from (invocation for invocation in stream if invocation.is_error)
 
 
 def iter_successful(stream: Iterable[ToolInvocation]) -> Iterator[ToolInvocation]:
-    for invocation in stream:
-        if invocation.has_result and not invocation.is_error:
-            yield invocation
+    yield from (
+        invocation
+        for invocation in stream
+        if invocation.has_result and not invocation.is_error
+    )
 
 
 def iter_with_diff(stream: Iterable[ToolInvocation]) -> Iterator[ToolInvocation]:
-    for invocation in stream:
-        if invocation.diff:
-            yield invocation
+    yield from (invocation for invocation in stream if invocation.diff)
 
 
 def iter_paths(
     stream: Iterable[ToolInvocation], *paths: str
 ) -> Iterator[ToolInvocation]:
     wanted = set(paths)
-    for invocation in stream:
-        if invocation.path_hint in wanted:
-            yield invocation
+    yield from (invocation for invocation in stream if invocation.path_hint in wanted)
 
 
 def take(stream: Iterable[ToolInvocation], limit: int) -> Iterator[ToolInvocation]:
     if limit <= 0:
         return
-    remaining = limit
-    for invocation in stream:
-        if remaining <= 0:
-            return
-        yield invocation
-        remaining -= 1
+    # zip reads one invocation past the limit before it sees the range end.
+    yield from (invocation for invocation, _ in zip(stream, range(limit)))
 
 
 def sample_reservoir[T](
     stream: Iterable[T], size: int, seed: int | None = None
 ) -> list[T]:
     sample: ReservoirSample[T] = ReservoirSample(size=size, rng=random.Random(seed))
-    for item in stream:
-        sample.add(item)
+    deque(map(sample.add, stream), maxlen=0)
     return sample.items
 
 
@@ -291,74 +308,63 @@ def extract_result_text(message: dict[str, Any] | None) -> str:
     content = message.get("content")
     if not isinstance(content, list):
         return ""
-    for item in content:
-        payload = _as_record(item)
-        if payload is None:
-            continue
-        if payload.get("type") != "text":
-            continue
-        text = _as_string(payload.get("text"))
-        if text is not None:
-            return text
-    return ""
+    return next(
+        (
+            text
+            for item in content
+            if (payload := _as_record(item)) is not None
+            and payload.get("type") == "text"
+            and (text := _as_string(payload.get("text"))) is not None
+        ),
+        "",
+    )
 
 
 def extract_path(arguments: dict[str, Any]) -> str:
-    for key in ("path", "file", "move"):
-        value = arguments.get(key)
-        if isinstance(value, str):
-            return value
-    return ""
+    values = map(arguments.get, ("path", "file", "move"))
+    return next((value for value in values if isinstance(value, str)), "")
 
 
 def _iter_session_entries(session_file: Path) -> Iterator[dict[str, Any]]:
+    def parse(line: str) -> dict[str, Any] | None:
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        return _as_record(entry)
+
     with session_file.open("r", encoding="utf-8") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            payload = _as_record(entry)
-            if payload is not None:
-                yield payload
+        lines = (stripped for line in handle if (stripped := line.strip()))
+        yield from (payload for payload in map(parse, lines) if payload is not None)
 
 
 def _extract_thinking(content: list[Any]) -> str | None:
-    for item in content:
-        payload = _as_record(item)
-        if payload is None:
-            continue
-        if payload.get("type") != "thinking":
-            continue
-        thinking = _as_string(payload.get("thinking"))
-        if thinking:
-            return thinking
-    return None
+    return next(
+        (
+            thinking
+            for item in content
+            if (payload := _as_record(item)) is not None
+            and payload.get("type") == "thinking"
+            and (thinking := _as_string(payload.get("thinking")))
+        ),
+        None,
+    )
 
 
 def resolve_tool_names(*names_or_groups: str) -> tuple[str, ...]:
-    ordered: list[str] = []
-    seen: set[str] = set()
-    for name in names_or_groups:
-        expanded = TOOL_GROUPS.get(name, (name,))
-        for tool_name in expanded:
-            if tool_name in seen:
-                continue
-            seen.add(tool_name)
-            ordered.append(tool_name)
-    return tuple(ordered)
+    return tuple(
+        dict.fromkeys(
+            tool_name
+            for name in names_or_groups
+            for tool_name in TOOL_GROUPS.get(name, (name,))
+        )
+    )
 
 
 def _normalize_tool_names(tool_names: str | Iterable[str]) -> set[str]:
     if isinstance(tool_names, str):
         return set(resolve_tool_names(tool_names))
-    ordered: list[str] = []
-    for name in tool_names:
-        ordered.extend(resolve_tool_names(name))
-    return set(ordered)
+    return {tool for name in tool_names for tool in resolve_tool_names(name)}
 
 
 def _event_weight(invocation: ToolInvocation, limit_mode: LimitMode) -> int:

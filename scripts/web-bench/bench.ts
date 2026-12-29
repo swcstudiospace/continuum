@@ -27,6 +27,17 @@ import {
 	words,
 	writeGold,
 } from "./gold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const root = path.join(os.homedir(), ".omp", "web-corpus");
 const width = 250;
@@ -145,10 +156,11 @@ async function pump(
 	const reader = new Reader({ browser, sites: false });
 	let step = reader.open(url);
 	let browsed = false;
-	while (step.kind !== "done") {
+	await unfoldAsync(async () => {
+		if (!(step.kind !== "done")) return BREAK;
 		browsed ||= step.kind === "browse";
 		step = await reader.resolve(await request(step));
-	}
+	});
 	if (!step.output) throw new Error(`Reader ended without an output for ${url}`);
 	return { output: step.output, browsed };
 }
@@ -200,16 +212,24 @@ function decodeHtml(response: ReaderResponse): { html: string; charset: string }
 			/\bcharset\s*=\s*["']?([\w-]+)/i.exec(contentType)?.[1] ??
 			/<meta\b[^>]{0,1024}\bcharset\s*=\s*["']?([\w-]+)/i.exec(bytes.subarray(0, 1024).toString("latin1"))?.[1];
 	// renderHtml takes a JS string, while Reader replay still sees the original bytes and headers.
-	for (const charset of [label, "utf-8", "windows-1252"]) {
-		if (!charset) continue;
-		try {
-			return {
-				html: new TextDecoder(charset as Bun.Encoding, { fatal: charset === "utf-8" && !label }).decode(bytes),
-				charset,
-			};
-		} catch {
-			// Try the next encoding for an unknown label or invalid unlabelled UTF-8.
-		}
+	{
+		const walked = firstKernel(
+			[label, "utf-8", "windows-1252"],
+			(charset): Returned<{ html: string; charset: string }> | undefined => {
+				if (!charset) return;
+				try {
+					return returning({
+						html: new TextDecoder(charset as Bun.Encoding, { fatal: charset === "utf-8" && !label }).decode(
+							bytes,
+						),
+						charset,
+					});
+				} catch {
+					// Try the next encoding for an unknown label or invalid unlabelled UTF-8.
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return { html: new TextDecoder().decode(bytes), charset: "utf-8" };
 }
@@ -299,19 +319,41 @@ async function record(site: Site): Promise<{ recording: Recording; primary: Capt
 	const { range: off, output } = await branch(false);
 	const { range: on } = await branch(true);
 	let index = -1;
-	for (let i = off[0]; i < off[1]; i++) {
-		const entry = exchanges[i];
-		if (["page", "ua-retry", "refresh"].includes(entry.request.purpose ?? "")) {
-			if (index < 0 || (entry.response.status >= 200 && entry.response.status < 300)) index = i;
-		}
+	{
+		let cursor = off[0];
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < off[1])) return BREAK;
+			const entry = exchanges[i];
+			if (["page", "ua-retry", "refresh"].includes(entry.request.purpose ?? "")) {
+				if (index < 0 || (entry.response.status >= 200 && entry.response.status < 300)) index = i;
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (index < 0) throw new Error("Reader did not request a page");
 	let browserIndex: number | undefined;
-	for (let i = on[0]; i < on[1]; i++) {
-		if (exchanges[i].request.kind === "browse") {
-			browserIndex = i;
-			break;
-		}
+	{
+		let cursor2 = on[0];
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < on[1])) return BREAK;
+			if (exchanges[i].request.kind === "browse") {
+				browserIndex = i;
+				return BREAK;
+			}
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	if (browserIndex === undefined && (site.class === "wall" || site.class === "app-shell")) {
 		browserIndex = exchanges.length;
@@ -357,8 +399,8 @@ async function renderSet(reference: Reference): Promise<RenderSet> {
 		full: { markdown: "", text: "" },
 	};
 	const unstable: RenderSet["unstable"] = [];
-	for (const mode of modes) {
-		for (const format of formats) {
+	await eachAsync(modes, async mode => {
+		await eachAsync(formats, async format => {
 			const options =
 				mode === "auto"
 					? { ...autoOptions, format, baseUrl: reference.url }
@@ -366,8 +408,8 @@ async function renderSet(reference: Reference): Promise<RenderSet> {
 			const first = await renderHtml(reference.html, options);
 			outputs[mode][format] = first;
 			if (first !== (await renderHtml(reference.html, options))) unstable.push({ mode, format });
-		}
-	}
+		});
+	});
 	return { outputs, unstable };
 }
 
@@ -377,13 +419,13 @@ function outputFilename(mode: Mode, format: Format, browser = false): string {
 }
 
 async function writeOutputs(dir: string, rendered: RenderSet, browser = false): Promise<void> {
-	const writes = [];
-	for (const mode of modes) {
-		for (const format of formats) {
+	const writes: Promise<number>[] = [];
+	each(modes, mode => {
+		each(formats, format => {
 			const file = outputFilename(mode, format, browser);
 			writes.push(Bun.write(path.join(dir, file), rendered.outputs[mode][format]));
-		}
-	}
+		});
+	});
 	await Promise.all(writes);
 }
 
@@ -439,15 +481,18 @@ function scoreSnapshot(
 	const referenceFile = browser ? "browser-lynx.txt" : "lynx.txt";
 	const bloat: string[] = [];
 	if (view.metaDump) bloat.push(`${markdownFile}: metadata dump`);
-	for (const [file, raw, visible] of [
-		[markdownFile, markdown, view.text],
-		[textFile, text, text],
-	]) {
-		if (dataUri.test(raw)) bloat.push(`${file}: data URI`);
-		if (checkLength && Array.from(normalize(visible)).length > maxChars) {
-			bloat.push(`${file}: visible length exceeds 105% of ${referenceFile}`);
-		}
-	}
+	each(
+		[
+			[markdownFile, markdown, view.text],
+			[textFile, text, text],
+		],
+		([file, raw, visible]) => {
+			if (dataUri.test(raw)) bloat.push(`${file}: data URI`);
+			if (checkLength && Array.from(normalize(visible)).length > maxChars) {
+				bloat.push(`${file}: visible length exceeds 105% of ${referenceFile}`);
+			}
+		},
+	);
 	return { ...checked, bloat };
 }
 
@@ -574,10 +619,10 @@ async function score(site: Site): Promise<Row> {
 			words(visibleLynx(rendered.outputs.full.text), true),
 			true,
 		);
-		for (const change of diffLines(reference.lynx, lynxText)) {
+		each(diffLines(reference.lynx, lynxText), change => {
 			if (!change.added) lynxLines += change.count;
 			if (!change.added && !change.removed) matchedLines += change.count;
-		}
+		});
 	}
 	const chosen = snapshots[snapshots.length - 1];
 	const writerWordsPass = writers
@@ -604,21 +649,31 @@ async function score(site: Site): Promise<Row> {
 	if (gates.G1 === false) {
 		const prefix = `G1 ${chosen.markdownFile}`;
 		if (missingGold) problems.push(`${prefix}: gold.must is empty`);
-		for (const snippet of chosen.missing) problems.push(`${prefix}: missing ${JSON.stringify(snippet)}`);
-		for (const issue of chosen.shortStructure) problems.push(`${prefix}: ${issue}`);
+		each(chosen.missing, snippet => {
+			problems.push(`${prefix}: missing ${JSON.stringify(snippet)}`);
+		});
+		each(chosen.shortStructure, issue => {
+			problems.push(`${prefix}: ${issue}`);
+		});
 	}
 	if (gates.G2 === false) {
-		for (const snapshot of snapshots) {
-			for (const snippet of snapshot.noise)
+		each(snapshots, snapshot => {
+			each(snapshot.noise, snippet => {
 				problems.push(`G2 ${snapshot.markdownFile}: noise ${JSON.stringify(snippet)}`);
-		}
+			});
+		});
 	}
-	if (gates.G3 === false) for (const issue of bloatIssues) problems.push(`G3 ${issue}`);
+	if (gates.G3 === false)
+		each(bloatIssues, issue => {
+			problems.push(`G3 ${issue}`);
+		});
 	if (gates.G4 === false) {
 		problems.push(`G4 ours-reader-off.json / ours-reader-on.json: expected ${expected} or a valid recovery`);
 	}
 	if (gates.G5 === false) problems.push("G5 ours-full.md / ours-full-visible.txt: precision or recall below 99%");
-	for (const file of unstable) problems.push(`G7 ${file}: renders differed`);
+	each(unstable, file => {
+		problems.push(`G7 ${file}: renders differed`);
+	});
 	if (problems.length) console.error(`${site.slug}: ${problems.join("; ")}`);
 	return {
 		slug: site.slug,
@@ -643,59 +698,68 @@ async function scoreHoldout(): Promise<void> {
 	let chrome = 0;
 	let failed = 0;
 	console.log("holdout\tG1 content/structure\tG2 chrome");
-	for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-		if (!entry.isDirectory() || !entry.name.startsWith("holdout-")) continue;
-		const slug = entry.name;
-		const dir = path.join(root, slug);
-		const goldFile = Bun.file(path.join(dir, "gold.toml"));
-		if (!(await goldFile.exists())) continue;
-		reviewed++;
-		try {
-			const gold = parseGold(await goldFile.text());
-			const recording = (await Bun.file(path.join(dir, "recording.json")).json()) as Recording;
-			const baseUrl = recording.exchanges[recording.index].response.url;
-			const { output } = await replay(dir, recording, false);
-			const body = readerBody(output);
-			const text =
-				body?.content ??
-				(await renderHtml(await Bun.file(path.join(dir, "page.html")).text(), {
-					...autoOptions,
-					format: "markdown",
-					baseUrl,
-				}));
-			const file = outputFilename("auto", "markdown");
-			await Bun.write(path.join(dir, file), text);
-			const view = body?.markdown === false ? plainTextView(text) : markdownView(text);
-			const { missing, noise, shortStructure } = checkGold(view, gold);
-			const acceptsEmpty =
-				!/[^\s\p{Default_Ignorable_Code_Point}]/u.test(view.text) ||
-				output.verdict === "js-shell" ||
-				output.verdict === "wall" ||
-				output.verdict === "empty";
-			const missingGold = !gold.must.length && !acceptsEmpty;
-			const contentPass = !missingGold && !missing.length && !shortStructure.length;
-			const chromePass = !noise.length;
-			content += Number(contentPass);
-			chrome += Number(chromePass);
-			failed += Number(!contentPass || !chromePass);
-			console.log(`${slug}\t${contentPass ? "PASS" : "FAIL"}\t${chromePass ? "PASS" : "FAIL"}`);
-			if (missingGold) console.error(`${slug}: G1 ${file}: gold.must is empty for a content page`);
-			for (const snippet of missing) console.error(`${slug}: G1 ${file}: missing ${JSON.stringify(snippet)}`);
-			for (const issue of shortStructure) console.error(`${slug}: G1 ${file}: ${issue}`);
-			for (const snippet of noise) console.error(`${slug}: G2 ${file}: noise ${JSON.stringify(snippet)}`);
-		} catch (error) {
-			failed++;
-			console.log(`${slug}\tERROR`);
-			console.error(`${slug}: ${error}`);
-		}
-	}
+	await eachAsync(
+		entries.sort((a, b) => a.name.localeCompare(b.name)),
+		async entry => {
+			if (!entry.isDirectory() || !entry.name.startsWith("holdout-")) return;
+			const slug = entry.name;
+			const dir = path.join(root, slug);
+			const goldFile = Bun.file(path.join(dir, "gold.toml"));
+			if (!(await goldFile.exists())) return;
+			reviewed++;
+			try {
+				const gold = parseGold(await goldFile.text());
+				const recording = (await Bun.file(path.join(dir, "recording.json")).json()) as Recording;
+				const baseUrl = recording.exchanges[recording.index].response.url;
+				const { output } = await replay(dir, recording, false);
+				const body = readerBody(output);
+				const text =
+					body?.content ??
+					(await renderHtml(await Bun.file(path.join(dir, "page.html")).text(), {
+						...autoOptions,
+						format: "markdown",
+						baseUrl,
+					}));
+				const file = outputFilename("auto", "markdown");
+				await Bun.write(path.join(dir, file), text);
+				const view = body?.markdown === false ? plainTextView(text) : markdownView(text);
+				const { missing, noise, shortStructure } = checkGold(view, gold);
+				const acceptsEmpty =
+					!/[^\s\p{Default_Ignorable_Code_Point}]/u.test(view.text) ||
+					output.verdict === "js-shell" ||
+					output.verdict === "wall" ||
+					output.verdict === "empty";
+				const missingGold = !gold.must.length && !acceptsEmpty;
+				const contentPass = !missingGold && !missing.length && !shortStructure.length;
+				const chromePass = !noise.length;
+				content += Number(contentPass);
+				chrome += Number(chromePass);
+				failed += Number(!contentPass || !chromePass);
+				console.log(`${slug}\t${contentPass ? "PASS" : "FAIL"}\t${chromePass ? "PASS" : "FAIL"}`);
+				if (missingGold) console.error(`${slug}: G1 ${file}: gold.must is empty for a content page`);
+				each(missing, snippet => {
+					console.error(`${slug}: G1 ${file}: missing ${JSON.stringify(snippet)}`);
+				});
+				each(shortStructure, issue => {
+					console.error(`${slug}: G1 ${file}: ${issue}`);
+				});
+				each(noise, snippet => {
+					console.error(`${slug}: G2 ${file}: noise ${JSON.stringify(snippet)}`);
+				});
+			} catch (error) {
+				failed++;
+				console.log(`${slug}\tERROR`);
+				console.error(`${slug}: ${error}`);
+			}
+		},
+	);
 	console.log(`Holdout: ${reviewed - failed}/${reviewed} passed; G1 ${content}/${reviewed}; G2 ${chrome}/${reviewed}`);
 	if (failed) process.exitCode = 1;
 }
 
 async function sampleHoldout(sites: Site[], count: number): Promise<Site[]> {
 	const known = new Set<string>();
-	for (const site of sites) {
+	await eachAsync(sites, async site => {
 		known.add(pageUrl(site.url).href);
 		const file = Bun.file(path.join(root, site.slug, "recording.json"));
 		if (await file.exists()) {
@@ -703,35 +767,43 @@ async function sampleHoldout(sites: Site[], count: number): Promise<Site[]> {
 			known.add(saved.url);
 			known.add(saved.exchanges[saved.index].response.url);
 		}
-	}
+	});
 	const candidates: string[] = [];
-	for (const line of (await Bun.stdin.text()).split(/\s+/u)) {
-		if (!line) continue;
+	each((await Bun.stdin.text()).split(/\s+/u), line => {
+		if (!line) return;
 		let url: string;
 		try {
 			url = pageUrl(line).href;
 		} catch {
-			continue;
+			return;
 		}
-		if (known.has(url)) continue;
+		if (known.has(url)) return;
 		known.add(url);
 		candidates.push(url);
-	}
+	});
 	if (candidates.length < count)
 		throw new Error(`Holdout needs ${count} distinct non-corpus URLs; got ${candidates.length}`);
 	const selected: Site[] = [];
-	for (let i = 0; i < count; i++) {
-		const j = i + Math.floor(Math.random() * (candidates.length - i));
-		[candidates[i], candidates[j]] = [candidates[j], candidates[i]];
-		const url = candidates[i];
-		selected.push({ slug: `holdout-${Bun.hash(url).toString(16)}`, url, class: "listing" });
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < count)) return BREAK;
+			const j = i + Math.floor(Math.random() * (candidates.length - i));
+			[candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+			const url = candidates[i];
+			selected.push({ slug: `holdout-${Bun.hash(url).toString(16)}`, url, class: "listing" });
+
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return selected;
 }
 
 async function selectRecordedHoldouts(slugs: string[]): Promise<Site[]> {
 	const selected: Site[] = [];
-	for (const slug of new Set(slugs)) {
+	await eachAsync(new Set(slugs), async slug => {
 		if (!/^holdout-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
 			throw new Error(`Invalid holdout slug: ${JSON.stringify(slug)}`);
 		}
@@ -743,13 +815,13 @@ async function selectRecordedHoldouts(slugs: string[]): Promise<Site[]> {
 			if (!isEnoent(error)) throw error;
 			throw new Error(`No recording for ${slug}`);
 		}
-	}
+	});
 	return selected;
 }
 
 async function holdout(sites: Site[], addon?: LegacyAddon): Promise<void> {
 	console.log("holdout\tconsensus words\trecall %\tnoise %\tlegacy recall %\tlegacy noise %\turl");
-	for (const site of sites) {
+	await eachAsync(sites, async site => {
 		const { slug, url } = site;
 		try {
 			const { recording, primary: reference } = await record(site);
@@ -771,7 +843,7 @@ async function holdout(sites: Site[], addon?: LegacyAddon): Promise<void> {
 			console.error(`${slug}: ${error}`);
 			process.exitCode = 1;
 		}
-	}
+	});
 }
 
 try {
@@ -788,9 +860,9 @@ try {
 	const { page: sites } = Bun.TOML.parse(await Bun.file(path.join(import.meta.dir, "corpus.toml")).text()) as {
 		page: Site[];
 	};
-	for (const site of sites) {
+	each(sites, site => {
 		if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(site.slug)) throw new Error(`Invalid corpus slug: ${site.slug}`);
-	}
+	});
 	if (command === "score" && args[0] === "--holdout") {
 		if (args.length !== 1) throw new Error("score --holdout does not accept corpus slugs");
 		await scoreHoldout();
@@ -812,15 +884,16 @@ try {
 			if (args.length !== 2) throw new Error("record --only takes one comma-separated list of corpus slugs");
 			slugs = args[1].split(",").map(slug => slug.trim());
 		}
-		for (const slug of slugs)
+		each(slugs, slug => {
 			if (!sites.some(site => site.slug === slug)) throw new Error(`Unknown corpus slug: ${JSON.stringify(slug)}`);
+		});
 		const selected = slugs.length ? sites.filter(site => slugs.includes(site.slug)) : sites;
 		const rows: Row[] = [];
 		const errors: { slug: string; error: string }[] = [];
 		if (command === "score") {
 			console.log(`page\tauto M/T\tfull M/T\tfull M/T P/R %\tlynx lines\tverdict off/on\t${gateIds.join("\t")}`);
 		}
-		for (const site of selected) {
+		await eachAsync(selected, async site => {
 			try {
 				if (command === "record") {
 					const { recording: saved } = await record(site);
@@ -837,7 +910,7 @@ try {
 				console.error(`${site.slug}: ${error}`);
 				process.exitCode = 1;
 			}
-		}
+		});
 		if (command === "score") {
 			const lineRows = rows.filter(row => row.gates.G5 !== null);
 			const matched = lineRows.reduce((sum, row) => sum + row.matchedLines, 0);
@@ -846,8 +919,8 @@ try {
 			console.log(
 				`G5 line identity (informational, ours-full.txt / lynx.txt): ${identity === null ? "n/a" : `${matched}/${lines} (${(100 * identity).toFixed(2)}%)`}`,
 			);
-			const gates = [];
-			for (const gate of gateIds) {
+			const gates: { gate: Gate; passed: number; eligible: number; ok: boolean }[] = [];
+			each(gateIds, gate => {
 				const eligible = rows.filter(row => row.gates[gate] !== null);
 				const pass = eligible.filter(row => row.gates[gate]).length;
 				const ok = pass === eligible.length && rows.length === selected.length;
@@ -856,7 +929,7 @@ try {
 					`${gate}: ${eligible.length ? `${pass}/${eligible.length} ${ok ? "PASS" : "FAIL"}` : ok ? "N/A" : "FAIL"}`,
 				);
 				if (!ok) process.exitCode = 1;
-			}
+			});
 			const summary = {
 				gates,
 				g5Lines: { matched, lines, identity },

@@ -13,6 +13,7 @@
 //   - data/jev_base.bin.zst     — base merge table (B at o200k ranks)
 //   - data/jev_whole.bin.zst    — whole-word membership table (W at o200k ranks)
 
+import { each } from "../../../packages/continuum/src/unfold";
 import { writeUtok1 } from "./utok1";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -26,13 +27,13 @@ const byHex = new Map<string, number>();
 		.split("\n")
 		.filter(l => l.length > 0);
 	if (lines.length !== O200K) throw new Error(`o200k: expected ${O200K} entries, got ${lines.length}`);
-	for (let rank = 0; rank < lines.length; rank++) {
-		const [b64, rankStr] = lines[rank].split(" ");
+	each(lines, (line, rank) => {
+		const [b64, rankStr] = line.split(" ");
 		if (Number(rankStr) !== rank) throw new Error(`o200k: rank discontinuity at line ${rank}`);
 		const token = Uint8Array.fromBase64(b64);
 		ranks.push(token);
 		byHex.set(token.toHex(), rank);
-	}
+	});
 }
 
 const vocab: { W: string[]; B: string[] } = await Bun.file(`${root}tools/cache/jev-1.13.vocab.json`).json();
@@ -40,11 +41,11 @@ const vocab: { W: string[]; B: string[] } = await Bun.file(`${root}tools/cache/j
 async function pack(name: string, members: string[], expected: number) {
 	if (members.length !== expected) throw new Error(`${name}: expected ${expected} entries, got ${members.length}`);
 	const keep = new Set<number>();
-	for (const hex of members) {
+	each(members, hex => {
 		const rank = byHex.get(hex);
 		if (rank === undefined) throw new Error(`${name}: ${hex} is not an o200k token`);
 		keep.add(rank);
-	}
+	});
 	const tokens = ranks.map((token, rank) => (keep.has(rank) ? token : new Uint8Array(0)));
 	const size = await writeUtok1(`${root}data/${name}.bin.zst`, tokens);
 	console.log(`${name}: ${keep.size} of ${O200K} slots, ${size.raw} raw -> ${size.zst} zst`);

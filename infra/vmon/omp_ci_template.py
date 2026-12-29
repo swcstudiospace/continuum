@@ -130,16 +130,19 @@ def xwin_unpack(sha: str) -> str:
     manifest = pin(r'_XWIN_MANIFEST_VERSION = "([^"]+)"', bzl)
     triple = "x86_64-unknown-linux-musl"
     digest = pin(rf'"linux-x64": \("{triple}", "([0-9a-f]{{64}})"\)', bzl)
-    unpacks = []
-    for call in re.findall(r"\bxwin_sysroot\((.*?)\)", module, re.S):
+
+    def unpack_command(call: str) -> str:
         arch = re.search(r'arch = "([^"]+)"', call)
         sdk = re.search(r'sdk_version = "([^"]+)"', call)
-        unpacks.append(
+        return (
             f"retry xwin --accept-license --arch {arch[1] if arch else 'x86_64'}"
             f" --variant desktop --manifest-version {manifest}"
             + (f" --sdk-version {sdk[1]}" if sdk else "")
             + f" --cache-dir {REPO_CACHE}/xwin unpack"
         )
+
+    calls = re.findall(r"\bxwin_sysroot\((.*?)\)", module, re.S)
+    unpacks = [unpack_command(call) for call in calls]
     if not unpacks:
         sys.exit("omp_ci_template.py: no xwin_sysroot repositories in MODULE.bazel")
     lines = "\n".join(unpacks)
@@ -295,11 +298,12 @@ def main() -> int:
     parser.add_argument("--skip-cache", action="store_true", help="rebuild every layer")
     args = parser.parse_args()
 
-    for var in ("E2B_API_URL", "E2B_API_KEY"):
-        if not os.environ.get(var):
-            sys.exit(
-                f"omp_ci_template.py: set {var} (vmon API URL / API key of the CI team)"
-            )
+    required = ("E2B_API_URL", "E2B_API_KEY")
+    missing = next((var for var in required if not os.environ.get(var)), None)
+    if missing:
+        sys.exit(
+            f"omp_ci_template.py: set {missing} (vmon API URL / API key of the CI team)"
+        )
 
     from e2b import Template
 

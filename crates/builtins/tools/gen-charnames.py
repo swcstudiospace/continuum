@@ -24,24 +24,32 @@ RANGE_PREFIXES = {
 
 def records(unicode_data: str, name_aliases: str):
     first = None
+
+    def name_record(row):
+        nonlocal first
+        code, name = row.split(";", 2)[:2]
+        if name.endswith(", First>"):
+            first = code
+        elif name.endswith(", Last>"):
+            label = name[1 : -len(", Last>")]
+            prefix = next((p for k, p in RANGE_PREFIXES.items() if label.startswith(k)), None)
+            if prefix:
+                return f"R{first};{code};{prefix}"
+        elif not name.startswith("<"):
+            return f"N{code};{name}"
+        return None
+
+    def alias_record(row):
+        row = row.strip()
+        if row and not row.startswith("#"):
+            code, alias, _kind = row.split(";")
+            return f"A{code};{alias}"
+        return None
+
     with open(unicode_data, encoding="utf-8") as rows:
-        for row in rows:
-            code, name = row.split(";", 2)[:2]
-            if name.endswith(", First>"):
-                first = code
-            elif name.endswith(", Last>"):
-                label = name[1 : -len(", Last>")]
-                prefix = next((p for k, p in RANGE_PREFIXES.items() if label.startswith(k)), None)
-                if prefix:
-                    yield f"R{first};{code};{prefix}"
-            elif not name.startswith("<"):
-                yield f"N{code};{name}"
+        yield from filter(None, map(name_record, rows))
     with open(name_aliases, encoding="utf-8") as rows:
-        for row in rows:
-            row = row.strip()
-            if row and not row.startswith("#"):
-                code, alias, _kind = row.split(";")
-                yield f"A{code};{alias}"
+        yield from filter(None, map(alias_record, rows))
 
 
 def main() -> None:

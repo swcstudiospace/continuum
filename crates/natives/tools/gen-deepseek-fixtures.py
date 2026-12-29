@@ -53,11 +53,15 @@ edge_cases = [
 ]
 
 texts = corpus + edge_cases
-cases = []
-for text in texts:
+
+
+def encode_case(text):
     ids = tok.encode(text, add_special_tokens=False).ids
     assert not any(i < 3 for i in ids), f"sentinel id leaked into reference: {text!r}"
-    cases.append({"text": text, "ids": ids, "count": len(ids)})
+    return {"text": text, "ids": ids, "count": len(ids)}
+
+
+cases = [encode_case(text) for text in texts]
 
 # V3 parity: encode one sample with the actual DeepSeek-V3 tokenizer
 # (downloaded once into tools/cache/) and assert it matches V4 — the base

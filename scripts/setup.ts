@@ -13,17 +13,29 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { type Break, BREAK, eachAsync, unfold } from "../packages/continuum/src/unfold";
 const repoRoot = path.join(import.meta.dir, "..");
 
 const argv = process.argv.slice(2);
 const passthrough: string[] = [];
-for (let i = 0; i < argv.length; i++) {
-	const arg = argv[i];
-	if (arg === "--") {
-		passthrough.push(...argv.slice(i + 1));
-		break;
-	}
-	passthrough.push(arg);
+{
+	let cursor = 0;
+	const spin = (i: number, budget: number): Break | undefined => {
+		if (!(i < argv.length)) return BREAK;
+		const arg = argv[i];
+		if (arg === "--") {
+			passthrough.push(...argv.slice(i + 1));
+			return BREAK;
+		}
+		passthrough.push(arg);
+
+		if (budget === 0) {
+			cursor = i + 1;
+			return;
+		}
+		return spin(i + 1, budget - 1);
+	};
+	unfold(() => spin(cursor, 64));
 }
 
 interface Step {
@@ -87,7 +99,7 @@ const steps: Step[] = [
 	{ label: "link omp", cmd: ["sh", "scripts/link-omp.sh"] },
 ];
 
-for (const step of steps) {
+await eachAsync(steps, async step => {
 	console.log(`\n▶ ${step.label}`);
 	if (step.label === "link omp" && process.platform === "win32") {
 		const exitCode = linkOmpWindows(repoRoot);
@@ -95,7 +107,7 @@ for (const step of steps) {
 			console.error(`\nsetup step "${step.label}" failed (exit ${exitCode})`);
 			process.exit(exitCode);
 		}
-		continue;
+		return;
 	}
 	const proc = Bun.spawn(step.cmd, {
 		cwd: step.cwd ?? repoRoot,
@@ -108,4 +120,4 @@ for (const step of steps) {
 		console.error(`\nsetup step "${step.label}" failed (exit ${exitCode})`);
 		process.exit(exitCode || 1);
 	}
-}
+});

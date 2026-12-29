@@ -10,6 +10,7 @@
 //
 // Usage: bun tools/pack-deepseek.ts
 
+import { each } from "../../../packages/continuum/src/unfold";
 import { byteLevelBytes, writeUtok1 } from "./utok1";
 
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -26,7 +27,7 @@ if (added.length !== 1283) throw new Error(`expected 1283 added_tokens, got ${ad
 // rank -> token bytes, asserting contiguity 0..127999.
 const byRank: (Uint8Array | undefined)[] = new Array(VOCAB_SIZE);
 let entries = 0;
-for (const tok in vocab) {
+each(Object.keys(vocab), tok => {
 	const id = vocab[tok]!;
 	if (id < 0 || id >= VOCAB_SIZE) throw new Error(`vocab id ${id} out of range for "${tok}"`);
 	if (byRank[id] !== undefined) throw new Error(`duplicate rank ${id}`);
@@ -37,20 +38,20 @@ for (const tok in vocab) {
 	// Dead sentinel specials -> empty (reachability asserted below).
 	byRank[id] = decoded ?? new Uint8Array(0);
 	entries++;
-}
+});
 if (entries !== VOCAB_SIZE) throw new Error(`expected ${VOCAB_SIZE} vocab entries, got ${entries}`);
-for (let r = 0; r < VOCAB_SIZE; r++) {
-	if (byRank[r] === undefined) throw new Error(`rank ${r} missing — vocab not contiguous`);
-}
+// `findIndex` visits holes, unlike `forEach`.
+const gap = byRank.findIndex(bytes => bytes === undefined);
+if (gap >= 0) throw new Error(`rank ${gap} missing — vocab not contiguous`);
 
 // Non-empty byte keys must be unique or RankTable lookups are ambiguous.
 const seen = new Set<string>();
-for (const bytes of byRank as Uint8Array[]) {
-	if (bytes.length === 0) continue;
+each(byRank as Uint8Array[], bytes => {
+	if (bytes.length === 0) return;
 	const key = Buffer.from(bytes).toString("latin1");
 	if (seen.has(key)) throw new Error(`duplicate token byte sequence: ${JSON.stringify(key)}`);
 	seen.add(key);
-}
+});
 
 // Merge reachability: a rank-table engine can whole-piece-match any vocab
 // entry, but HF (ignore_merges=false) only ever emits alphabet chars and
@@ -63,15 +64,19 @@ for (const bytes of byRank as Uint8Array[]) {
 	const merges: string[] = json.model.merges;
 	if (merges.length !== 127_741) throw new Error(`expected 127741 merges, got ${merges.length}`);
 	const reachable = new Set<string>();
-	for (const tok in vocab) if ([...tok].length === 1 && byteLevelBytes(tok) !== undefined) reachable.add(tok);
+	each(Object.keys(vocab), tok => {
+		if ([...tok].length === 1 && byteLevelBytes(tok) !== undefined) reachable.add(tok);
+	});
 	if (reachable.size !== 256) throw new Error(`expected 256 alphabet entries, got ${reachable.size}`);
-	for (const m of merges) {
+	each(merges, m => {
 		const parts = m.split(" ");
 		if (parts.length !== 2) throw new Error(`malformed merge: ${JSON.stringify(m)}`);
 		reachable.add(parts[0]! + parts[1]!);
-	}
+	});
 	const dead: number[] = [];
-	for (const tok in vocab) if (!reachable.has(tok)) dead.push(vocab[tok]!);
+	each(Object.keys(vocab), tok => {
+		if (!reachable.has(tok)) dead.push(vocab[tok]!);
+	});
 	dead.sort((x, y) => x - y);
 	if (dead.length !== 3 || dead[0] !== 0 || dead[1] !== 1 || dead[2] !== 2) {
 		throw new Error(`unexpected merge-unreachable ranks: ${dead.slice(0, 20).join(",")}`);

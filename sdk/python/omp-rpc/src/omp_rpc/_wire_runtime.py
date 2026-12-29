@@ -34,12 +34,12 @@ def decode_json(value: object, path: str) -> JsonValue:
     if isinstance(value, list):
         return [decode_json(item, path) for item in value]
     if isinstance(value, dict):
-        cloned: JsonObject = {}
-        for key, item in value.items():
+        def checked_key(key: object) -> str:
             if not isinstance(key, str):
                 raise ValueError(f"{path} must contain string keys")
-            cloned[key] = decode_json(item, path)
-        return cloned
+            return key
+
+        return {checked_key(key): decode_json(item, path) for key, item in value.items()}
     raise ValueError(f"{path} must be JSON-serializable")
 
 

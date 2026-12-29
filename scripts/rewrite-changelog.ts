@@ -58,6 +58,16 @@ import {
 	renderChangelog,
 	resolveRepoRoot,
 } from "./fix-changelogs";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const SOURCE_LABEL = "rewrite-changelog";
 const DEFAULT_MODEL = "openai-codex/gpt-6.2-sol";
@@ -158,11 +168,11 @@ function unreleasedSection(document: ChangelogDocument): ReleaseSection | undefi
 function collectEntries(section: ReleaseSection): UnreleasedEntry[] {
 	const entries: UnreleasedEntry[] = [];
 	let index = 1;
-	for (const subsection of section.subsections) {
-		for (const item of parseItems(subsection.lines)) {
+	each(section.subsections, subsection => {
+		each(parseItems(subsection.lines), item => {
 			entries.push({ index: index++, category: subsection.title, text: item.lines.join("\n") });
-		}
-	}
+		});
+	});
 	return entries;
 }
 
@@ -279,9 +289,20 @@ function normalizeRewriteItem(text: string): string[] {
 	const first = lines[0] ?? "";
 	const content = first.startsWith("- ") ? first.slice(2) : first.startsWith("* ") ? first.slice(2) : first;
 	const out = [`- ${content}`];
-	for (let i = 1; i < lines.length; i++) {
-		const line = lines[i] ?? "";
-		out.push(line.startsWith("  ") ? line : `  ${line}`);
+	{
+		let cursor = 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const line = lines[i] ?? "";
+			out.push(line.startsWith("  ") ? line : `  ${line}`);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return out;
 }
@@ -301,35 +322,48 @@ ${numbered}
 
 Consolidate and rewrite this content into user-visible release notes. Keep all public API/config/auth/billing behavior, but drop intermediate churn and implementation-only details. Return the structured sections using the \`rewrite\` tool.`;
 	let lastError = "";
-	for (let attempt = 0; attempt < 3; attempt++) {
-		const response = await completeSimple(
-			model.model,
-			{
-				systemPrompt: [SYSTEM_PROMPT],
-				messages: [{ role: "user", content: [{ type: "text", text: userText }], timestamp: Date.now() }],
-				tools: [REWRITE_TOOL],
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < 3,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<RewrittenSection[]> | undefined> => {
+				const response = await completeSimple(
+					model.model,
+					{
+						systemPrompt: [SYSTEM_PROMPT],
+						messages: [{ role: "user", content: [{ type: "text", text: userText }], timestamp: Date.now() }],
+						tools: [REWRITE_TOOL],
+					},
+					{
+						apiKey: model.apiKey,
+						toolChoice: { type: "tool", name: "rewrite" },
+						reasoning: Effort.Low,
+						temperature: 0,
+					},
+				);
+
+				if (response.stopReason === "error" || response.stopReason === "aborted") {
+					lastError = response.errorMessage ?? response.stopReason;
+					await Bun.sleep(1500 * (attempt + 1));
+					return;
+				}
+
+				const call = response.content.find(
+					(content): content is ToolCall => content.type === "toolCall" && content.name === "rewrite",
+				);
+				if (!call) {
+					lastError = "model returned no structured tool call";
+					return;
+				}
+				try {
+					return returning(validateRewrite(call.arguments, entries));
+				} catch (error) {
+					lastError = error instanceof Error ? error.message : String(error);
+				}
 			},
-			{ apiKey: model.apiKey, toolChoice: { type: "tool", name: "rewrite" }, reasoning: Effort.Low, temperature: 0 },
 		);
-
-		if (response.stopReason === "error" || response.stopReason === "aborted") {
-			lastError = response.errorMessage ?? response.stopReason;
-			await Bun.sleep(1500 * (attempt + 1));
-			continue;
-		}
-
-		const call = response.content.find(
-			(content): content is ToolCall => content.type === "toolCall" && content.name === "rewrite",
-		);
-		if (!call) {
-			lastError = "model returned no structured tool call";
-			continue;
-		}
-		try {
-			return validateRewrite(call.arguments, entries);
-		} catch (error) {
-			lastError = error instanceof Error ? error.message : String(error);
-		}
+		if (walked) return walked.value;
 	}
 	throw new Error(`rewrite call failed for ${packageName}: ${lastError}`);
 }
@@ -384,27 +418,37 @@ async function run(options: RunOptions): Promise<RunResult> {
 		entries: readonly UnreleasedEntry[],
 	): Promise<RewrittenSection[]> {
 		let lastError: unknown;
-		for (let i = activeSpec; i < specs.length; i++) {
-			const spec = specs[i];
-			if (!spec) continue;
-			try {
-				let model = opened.get(spec);
-				if (!model) {
-					auth ??= discoverAuthStorage({ sourceLabel: SOURCE_LABEL });
-					roles ??= Settings.loadReadOnly();
-					model = Promise.all([auth, roles]).then(([storage, settings]) => openModel(spec, storage, settings));
-					opened.set(spec, model);
-				}
-				return await requestRewrite(await model, packageName, entries);
-			} catch (error) {
-				lastError = error;
-				activeSpec = Math.max(activeSpec, i + 1);
-				const next = specs[i + 1];
-				if (next) {
-					const message = error instanceof Error ? error.message : String(error);
-					console.warn(`${packageName}: ${spec} failed (${message}); falling back to ${next}`);
-				}
-			}
+		{
+			const walked1 = await iterateAsync(
+				activeSpec as number,
+				i => i < specs.length,
+				i => i + 1,
+				async (i: number): Promise<Returned<RewrittenSection[]> | undefined> => {
+					const spec = specs[i];
+					if (!spec) return;
+					try {
+						let model = opened.get(spec);
+						if (!model) {
+							auth ??= discoverAuthStorage({ sourceLabel: SOURCE_LABEL });
+							roles ??= Settings.loadReadOnly();
+							model = Promise.all([auth, roles]).then(([storage, settings]) =>
+								openModel(spec, storage, settings),
+							);
+							opened.set(spec, model);
+						}
+						return returning(await requestRewrite(await model, packageName, entries));
+					} catch (error) {
+						lastError = error;
+						activeSpec = Math.max(activeSpec, i + 1);
+						const next = specs[i + 1];
+						if (next) {
+							const message = error instanceof Error ? error.message : String(error);
+							console.warn(`${packageName}: ${spec} failed (${message}); falling back to ${next}`);
+						}
+					}
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		throw lastError;
 	}
@@ -414,24 +458,25 @@ async function run(options: RunOptions): Promise<RunResult> {
 
 	let pathIndex = 0;
 	async function worker() {
-		while (pathIndex < paths.length) {
+		await unfoldAsync(async () => {
+			if (!(pathIndex < paths.length)) return BREAK;
 			const i = pathIndex++;
 			const changelogPath = paths[i];
-			if (!changelogPath) continue;
+			if (!changelogPath) return;
 			const absolutePath = path.join(repoRoot, changelogPath);
 			const content = await Bun.file(absolutePath).text();
 			const document = parseChangelog(content);
 			const section = unreleasedSection(document);
-			if (!section) continue;
+			if (!section) return;
 
 			const entries = collectEntries(section);
 			const originalCount = entries.length;
-			if (originalCount === 0) continue;
+			if (originalCount === 0) return;
 
 			const rewritten = await rewriteWithFallback(changelogPath, entries);
 			applyRewrite(section, rewritten);
 			const next = renderChangelog(document);
-			if (next === content) continue;
+			if (next === content) return;
 
 			const rewrittenCount = rewritten.reduce((sum, sec) => sum + sec.items.length, 0);
 			if (options.write) {
@@ -444,7 +489,7 @@ async function run(options: RunOptions): Promise<RunResult> {
 				rewrittenCount,
 				sections: rewritten,
 			};
-		}
+		});
 	}
 
 	const workers = Array.from({ length: Math.min(concurrency, paths.length) }, worker);
@@ -460,9 +505,9 @@ async function run(options: RunOptions): Promise<RunResult> {
 	}
 
 	const changed: RewrittenFile[] = [];
-	for (const res of results) {
+	each(results, res => {
 		if (res !== undefined) changed.push(res);
-	}
+	});
 
 	return { model: specs.slice(0, activeSpec + 1).join(" -> "), changed };
 }
@@ -526,15 +571,15 @@ function printSummary(result: RunResult, mode: CliOptions["mode"]): void {
 	}
 	const suffix = mode === "write" ? "" : ` (${mode}, not written)`;
 	console.log(`Rewrote [Unreleased] sections across ${result.changed.length} changelog(s)${suffix}:`);
-	for (const file of result.changed) {
+	each(result.changed, file => {
 		console.log(`\n  ${file.path} (${file.originalCount} items -> ${file.rewrittenCount} items):`);
-		for (const sec of file.sections) {
+		each(file.sections, sec => {
 			console.log(`    ### ${sec.category}`);
-			for (const item of sec.items) {
+			each(sec.items, item => {
 				console.log(`      - ${item}`);
-			}
-		}
-	}
+			});
+		});
+	});
 }
 
 async function main(): Promise<void> {

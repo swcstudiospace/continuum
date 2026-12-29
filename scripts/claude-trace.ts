@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { type ClaudeTraceCommandArgs, runClaudeTraceCommand } from "../packages/coding-agent/src/cli/claude-trace-cli";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const HELP = `Usage: bun scripts/claude-trace.ts [options]
 
@@ -36,60 +37,95 @@ function parseIntegerOption(value: string, name: string): number {
 
 export function parseClaudeTraceScriptArgs(argv: readonly string[]): ClaudeTraceCommandArgs | "help" {
 	const args: ClaudeTraceCommandArgs = {};
-	for (let i = 0; i < argv.length; i++) {
-		const item = argv[i] ?? "";
-		if (item === "-h" || item === "--help") return "help";
-		if (item === "--json") {
-			args.json = true;
-			continue;
+	{
+		let i = 0;
+		const spin = (budget: number): Returned<ClaudeTraceCommandArgs | "help"> | Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const item = argv[i] ?? "";
+			if (item === "-h" || item === "--help") return returning("help");
+			if (item === "--json") {
+				args.json = true;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (item === "--upstream-insecure") {
+				args.upstreamTlsRejectUnauthorized = false;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (item === "--command" || item.startsWith("--command=")) {
+				const parsed = readOptionValue(argv, i, "--command");
+				args.command = parsed.value;
+				i = parsed.nextIndex;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (item === "--message" || item.startsWith("--message=")) {
+				const parsed = readOptionValue(argv, i, "--message");
+				args.message = parsed.value;
+				i = parsed.nextIndex;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (item === "--cwd" || item.startsWith("--cwd=")) {
+				const parsed = readOptionValue(argv, i, "--cwd");
+				args.cwd = parsed.value;
+				i = parsed.nextIndex;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (item === "--host" || item.startsWith("--host=")) {
+				const parsed = readOptionValue(argv, i, "--host");
+				args.host = parsed.value;
+				i = parsed.nextIndex;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (item === "--port" || item.startsWith("--port=")) {
+				const parsed = readOptionValue(argv, i, "--port");
+				args.port = parseIntegerOption(parsed.value, "--port");
+				i = parsed.nextIndex;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (item === "--timeout" || item.startsWith("--timeout=")) {
+				const parsed = readOptionValue(argv, i, "--timeout");
+				args.timeoutMs = parseIntegerOption(parsed.value, "--timeout");
+				i = parsed.nextIndex;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (item === "--input-delay" || item.startsWith("--input-delay=")) {
+				const parsed = readOptionValue(argv, i, "--input-delay");
+				args.inputDelayMs = parseIntegerOption(parsed.value, "--input-delay");
+				i = parsed.nextIndex;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			throw new Error(`Unknown option: ${item}`);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (item === "--upstream-insecure") {
-			args.upstreamTlsRejectUnauthorized = false;
-			continue;
-		}
-		if (item === "--command" || item.startsWith("--command=")) {
-			const parsed = readOptionValue(argv, i, "--command");
-			args.command = parsed.value;
-			i = parsed.nextIndex;
-			continue;
-		}
-		if (item === "--message" || item.startsWith("--message=")) {
-			const parsed = readOptionValue(argv, i, "--message");
-			args.message = parsed.value;
-			i = parsed.nextIndex;
-			continue;
-		}
-		if (item === "--cwd" || item.startsWith("--cwd=")) {
-			const parsed = readOptionValue(argv, i, "--cwd");
-			args.cwd = parsed.value;
-			i = parsed.nextIndex;
-			continue;
-		}
-		if (item === "--host" || item.startsWith("--host=")) {
-			const parsed = readOptionValue(argv, i, "--host");
-			args.host = parsed.value;
-			i = parsed.nextIndex;
-			continue;
-		}
-		if (item === "--port" || item.startsWith("--port=")) {
-			const parsed = readOptionValue(argv, i, "--port");
-			args.port = parseIntegerOption(parsed.value, "--port");
-			i = parsed.nextIndex;
-			continue;
-		}
-		if (item === "--timeout" || item.startsWith("--timeout=")) {
-			const parsed = readOptionValue(argv, i, "--timeout");
-			args.timeoutMs = parseIntegerOption(parsed.value, "--timeout");
-			i = parsed.nextIndex;
-			continue;
-		}
-		if (item === "--input-delay" || item.startsWith("--input-delay=")) {
-			const parsed = readOptionValue(argv, i, "--input-delay");
-			args.inputDelayMs = parseIntegerOption(parsed.value, "--input-delay");
-			i = parsed.nextIndex;
-			continue;
-		}
-		throw new Error(`Unknown option: ${item}`);
 	}
 	return args;
 }

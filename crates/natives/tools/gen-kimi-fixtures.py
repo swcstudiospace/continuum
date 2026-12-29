@@ -56,10 +56,14 @@ extra = [
 ]
 
 texts = corpus + extra
-cases = []
-for text in texts:
+
+
+def encode_case(text):
     ids = enc.encode_ordinary(text)
-    cases.append({"text": text, "ids": ids, "count": len(ids)})
+    return {"text": text, "ids": ids, "count": len(ids)}
+
+
+cases = [encode_case(text) for text in texts]
 
 out = {
     "generator": f"tiktoken {tiktoken.__version__} Encoding(kimi, tokenization_kimi.py pat_str) encode_ordinary",

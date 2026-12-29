@@ -23,6 +23,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 // Matches relative module specifiers in generated declaration import/export forms:
 //   from "…", import "…", import("…"), and declare module "…".
@@ -67,20 +68,20 @@ async function fixEmitFile(filePath: string, ext: EmitExt): Promise<number> {
 
 	// Collect async resolutions first (regex replace can't await), then apply.
 	const edits: Array<{ match: string; replacement: string }> = [];
-	for (const m of source.matchAll(SPECIFIER_RE)) {
+	await eachAsync(source.matchAll(SPECIFIER_RE), async m => {
 		const [full, prefix, quote, spec] = m;
 		const resolved = await resolveEmitSpecifier(fromDir, spec, ext);
 		if (resolved && resolved !== spec) {
 			edits.push({ match: full, replacement: `${prefix}${quote}${resolved}${quote}` });
 		}
-	}
+	});
 	if (edits.length === 0) return 0;
 
 	let out = source;
-	for (const { match, replacement } of edits) {
+	each(edits, ({ match, replacement }) => {
 		out = out.replace(match, replacement);
 		changed++;
-	}
+	});
 	await Bun.write(filePath, out);
 	return changed;
 }
@@ -90,14 +91,14 @@ export async function fixEmitExtensions(dir: string, ext: EmitExt): Promise<{ fi
 	let files = 0;
 	let specifiers = 0;
 	const entries = await fs.readdir(dir, { withFileTypes: true, recursive: true });
-	for (const entry of entries) {
-		if (!entry.isFile() || !entry.name.endsWith(ext)) continue;
+	await eachAsync(entries, async entry => {
+		if (!entry.isFile() || !entry.name.endsWith(ext)) return;
 		const filePath = path.join(entry.parentPath, entry.name);
 		const n = await fixEmitFile(filePath, ext);
 		if (n > 0) {
 			files++;
 			specifiers += n;
 		}
-	}
+	});
 	return { files, specifiers };
 }

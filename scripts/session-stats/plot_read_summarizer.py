@@ -22,6 +22,7 @@ import argparse
 import json
 import sqlite3
 import sys
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -92,23 +93,30 @@ def fetch_read_calls(conn) -> dict[str, dict[str, np.ndarray]]:
         WHERE c.tool_name = 'read'
     """
     by: dict[str, list[tuple[int, int]]] = {k: [] for k in COHORT_COLORS}
-    for ts, arg_json, tok in conn.execute(sql):
+    def add_row(row: tuple) -> None:
+        ts, arg_json, tok = row
         c = cohort_of(arg_json)
         if c is None:
-            continue
+            return
         by[c].append((ts, tok))
+
+    deque(map(add_row, conn.execute(sql)), maxlen=0)
     out: dict[str, dict[str, np.ndarray]] = {}
-    for c, rows in by.items():
+
+    def add_cohort(entry: tuple) -> None:
+        c, rows = entry
         if not rows:
             out[c] = {
                 "ts": np.array([], dtype=np.int64),
                 "tok": np.array([], dtype=np.int64),
             }
-            continue
+            return
         ts = np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows))
         tok = np.fromiter((r[1] for r in rows), dtype=np.int64, count=len(rows))
         order = np.argsort(ts)
         out[c] = {"ts": ts[order], "tok": tok[order]}
+
+    deque(map(add_cohort, by.items()), maxlen=0)
     return out
 
 
@@ -152,9 +160,11 @@ def daily_sum(ts_ms: np.ndarray, tok: np.ndarray, day_axis: np.ndarray) -> np.nd
     idx = {int(d): i for i, d in enumerate(day_axis)}
     # Vectorize via searchsorted on a sorted day_axis (it is).
     pos = np.searchsorted(day_axis, bucket)
-    for p, t, b in zip(pos, tok, bucket):
+    def add(p, t, b) -> None:
         if p < day_axis.size and day_axis[p] == b:
             out[p] += t
+
+    deque(map(add, pos, tok, bucket), maxlen=0)
     return out
 
 
@@ -168,10 +178,13 @@ def daily_percentile(
     pct = np.full(days.size, np.nan)
     order = np.searchsorted(day_idx, days)
     order = np.append(order, ts_ms.size)
-    for i in range(days.size):
+
+    def fill(i: int) -> None:
         lo, hi = order[i], order[i + 1]
         if hi > lo:
             pct[i] = np.percentile(tok[lo:hi], q)
+
+    deque(map(fill, range(days.size)), maxlen=0)
     dates = np.array(
         [datetime.fromtimestamp(int(d) * DAY_MS / 1000, tz=timezone.utc) for d in days]
     )
@@ -224,7 +237,9 @@ def panel_share_stacked(
     series = []
     labels = []
     colors = []
-    for cohort, color in COHORT_COLORS.items():
+
+    def add_series(entry: tuple) -> None:
+        cohort, color = entry
         d = reads[cohort]
         sums = daily_sum(d["ts"], d["tok"], denom_dates)
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -232,6 +247,8 @@ def panel_share_stacked(
         series.append(smooth_nan(share, 7))
         labels.append(cohort)
         colors.append(color)
+
+    deque(map(add_series, COHORT_COLORS.items()), maxlen=0)
     x = np.array(
         [datetime.fromtimestamp(int(d) / 1000, tz=timezone.utc) for d in denom_dates]
     )
@@ -250,13 +267,18 @@ def panel_share_line(ax: plt.Axes, reads, denom_dates, denom, deploy: datetime) 
         [datetime.fromtimestamp(int(d) / 1000, tz=timezone.utc) for d in denom_dates]
     )
     total = np.zeros(denom_dates.size, dtype=np.int64)
-    for cohort, color in COHORT_COLORS.items():
+
+    def plot_cohort(entry: tuple) -> None:
+        nonlocal total
+        cohort, color = entry
         d = reads[cohort]
         sums = daily_sum(d["ts"], d["tok"], denom_dates)
         total += sums
         with np.errstate(divide="ignore", invalid="ignore"):
             share = np.where(denom > 0, sums / denom, 0.0)
         ax.plot(x, smooth_nan(share, 7), label=cohort, color=color, linewidth=1.7)
+
+    deque(map(plot_cohort, COHORT_COLORS.items()), maxlen=0)
     with np.errstate(divide="ignore", invalid="ignore"):
         combined = np.where(denom > 0, total / denom, 0.0)
     ax.plot(
@@ -278,10 +300,12 @@ def panel_share_line(ax: plt.Axes, reads, denom_dates, denom, deploy: datetime) 
 def panel_per_call(
     ax: plt.Axes, reads, deploy: datetime, q: float, label_q: str
 ) -> None:
-    for cohort, color in COHORT_COLORS.items():
+
+    def plot_cohort(entry: tuple) -> None:
+        cohort, color = entry
         d = reads[cohort]
         if d["ts"].size == 0:
-            continue
+            return
         dates, pct = daily_percentile(d["ts"], d["tok"], q)
         ax.plot(
             dates,
@@ -290,6 +314,8 @@ def panel_per_call(
             color=color,
             linewidth=1.9,
         )
+
+    deque(map(plot_cohort, COHORT_COLORS.items()), maxlen=0)
     ax.set_title(f"daily {label_q} tokens per read call (7d MA)")
     ax.set_ylabel("tokens / call")
     ax.set_yscale("log")
@@ -317,7 +343,9 @@ def share_stats(reads, denom_dates, denom, deploy_ms: int) -> None:
     print(f"  {'cohort':<22} {'pre share':>10} {'post share':>11} {'delta':>10}")
     grand_pre = 0
     grand_post = 0
-    for cohort in COHORT_COLORS:
+
+    def print_cohort(cohort: str) -> None:
+        nonlocal grand_pre, grand_post
         d = reads[cohort]
         sums = daily_sum(d["ts"], d["tok"], denom_dates)
         pre = int(sums[pre_mask].sum())
@@ -330,6 +358,8 @@ def share_stats(reads, denom_dates, denom, deploy_ms: int) -> None:
             f"  {cohort:<22} {pre_share * 100:>9.2f}% {post_share * 100:>10.2f}% "
             f"{(post_share - pre_share) * 100:>+9.2f}pp"
         )
+
+    deque(map(print_cohort, COHORT_COLORS), maxlen=0)
     pre_share = grand_pre / pre_total if pre_total else 0
     post_share = grand_post / post_total if post_total else 0
     print(
@@ -343,21 +373,27 @@ def per_call_stats(reads, deploy_ms: int) -> None:
     print(
         f"  {'cohort':<22} {'window':<6} {'n':>9}  {'p50':>7}  {'p90':>7}  {'mean':>8}"
     )
-    for cohort in COHORT_COLORS:
+
+    def print_window(cohort: str, name: str, arr) -> None:
+        if arr.size == 0:
+            return
+        print(
+            f"  {cohort:<22} {name:<6} {arr.size:>9,}  "
+            f"{int(np.percentile(arr, 50)):>7,}  "
+            f"{int(np.percentile(arr, 90)):>7,}  "
+            f"{int(arr.mean()):>8,}"
+        )
+
+    def print_cohort(cohort: str) -> None:
         d = reads[cohort]
         if d["ts"].size == 0:
-            continue
+            return
         pre = d["tok"][d["ts"] < deploy_ms]
         post = d["tok"][d["ts"] >= deploy_ms]
-        for name, arr in (("pre", pre), ("post", post)):
-            if arr.size == 0:
-                continue
-            print(
-                f"  {cohort:<22} {name:<6} {arr.size:>9,}  "
-                f"{int(np.percentile(arr, 50)):>7,}  "
-                f"{int(np.percentile(arr, 90)):>7,}  "
-                f"{int(arr.mean()):>8,}"
-            )
+        print_window(cohort, "pre", pre)
+        print_window(cohort, "post", post)
+
+    deque(map(print_cohort, COHORT_COLORS), maxlen=0)
 
 
 # --------------------------------------------------------------------------- #
@@ -385,8 +421,10 @@ def main() -> int:
     if denom_dates.size == 0:
         sys.exit("no daily totals available")
 
-    for c in COHORT_COLORS:
-        print(f"{c:<22} calls={reads[c]['ts'].size:,}")
+    deque(
+        map(lambda c: print(f"{c:<22} calls={reads[c]['ts'].size:,}"), COHORT_COLORS),
+        maxlen=0,
+    )
 
     per_call_stats(reads, deploy_ms)
     share_stats(reads, denom_dates, denom, deploy_ms)

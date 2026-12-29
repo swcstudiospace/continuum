@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 // Run the supplied CLI, never import the SDK into this driver. Extensions must
 // cross the same package boundary as an installed user's extension.
@@ -39,13 +40,13 @@ const server = Bun.serve({
 
 try {
 	await Promise.all([cwd, agentDir, path.join(work, "home")].map(dir => fs.mkdir(dir, { recursive: true })));
-	for (const name of ["a", "b"]) {
+	await eachAsync(["a", "b"], async name => {
 		const agents = path.join(work, `extension-${name}`, "agents");
 		await Bun.write(
 			path.join(agents, `only-${name}.md`),
 			`---\nname: only-${name}\ndescription: Installed session fixture ${name}.\nmodel: fixture/fallback\nblocking: true\ntools: []\n---\nReturn the fixture result.\n`,
 		);
-	}
+	});
 	await Bun.write(
 		extensionPath,
 		`const fixture = ${JSON.stringify({ work, cwd, agentDir, resultPath, baseUrl: server.url.href })};\n` +

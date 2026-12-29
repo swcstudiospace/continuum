@@ -1,4 +1,6 @@
 /** Minimum Markdown structure to retain. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface Structure {
 	headings: number;
 	code_fences: number;
@@ -74,16 +76,16 @@ export function markdownView(markdown: string, examples?: string[]): MarkdownVie
 	});
 	// Count complete fenced blocks (including unlabelled fences), not indented code.
 	let fence = "";
-	for (const line of markdown.split(/\r?\n/)) {
+	each(markdown.split(/\r?\n/), line => {
 		const marker = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
-		if (!marker) continue;
+		if (!marker) return;
 		if (!fence) {
 			fence = marker[1];
 		} else if (marker[1].startsWith(fence) && !marker[2].trim()) {
 			structure.code_fences++;
 			fence = "";
 		}
-	}
+	});
 	return { text, structure, metaDump };
 }
 
@@ -125,12 +127,15 @@ export function draftGold(lynx: string | undefined, content: string, markdown = 
 	);
 	const must = [...new Set([...spread(sentences, 16), ...technical])];
 	if (must.length < 10) {
-		for (const line of spread(
-			lines.filter(line => !must.some(snippet => snippet.includes(line))),
-			10 - must.length,
-		)) {
-			must.push(line);
-		}
+		each(
+			spread(
+				lines.filter(line => !must.some(snippet => snippet.includes(line))),
+				10 - must.length,
+			),
+			line => {
+				must.push(line);
+			},
+		);
 	}
 	const shortLynxOnly = [...new Set(lynx?.split("\n").map(normalize))].filter(
 		line =>
@@ -176,18 +181,18 @@ export function writeGold(gold: GoldFile): string {
 /** Parse the reviewed gold file, rejecting blank snippets and malformed minimums. */
 export function parseGold(toml: string): GoldFile {
 	const parsed = Bun.TOML.parse(toml) as GoldFile;
-	for (const value of parsed.browser === undefined ? [parsed] : [parsed, parsed.browser]) {
-		for (const snippets of [value.must, value.must_not]) {
+	each(parsed.browser === undefined ? [parsed] : [parsed, parsed.browser], value => {
+		each([value.must, value.must_not], snippets => {
 			if (!Array.isArray(snippets) || snippets.some(snippet => typeof snippet !== "string" || !normalize(snippet))) {
 				throw new Error("gold.must and gold.must_not must be arrays of nonempty strings");
 			}
-		}
-		for (const key of ["headings", "code_fences", "links"] as const) {
+		});
+		each(["headings", "code_fences", "links"] as const, key => {
 			if (!Number.isSafeInteger(value.structure?.[key]) || value.structure[key] < 0) {
 				throw new Error(`gold.structure.${key} must be a nonnegative integer`);
 			}
-		}
-	}
+		});
+	});
 	return parsed;
 }
 
@@ -247,10 +252,10 @@ export function words(text: string, splitCjk = false): WordBag {
 	const tokenText = splitCjk
 		? plain.replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]\p{M}*/gu, " $& ")
 		: plain;
-	for (const [part] of tokenText.matchAll(/[\p{L}\p{N}\p{M}_]+/gu)) {
+	each(tokenText.matchAll(/[\p{L}\p{N}\p{M}_]+/gu), ([part]) => {
 		counts.set(part, (counts.get(part) ?? 0) + 1);
 		size++;
-	}
+	});
 	return { counts, size };
 }
 
@@ -258,11 +263,11 @@ export function words(text: string, splitCjk = false): WordBag {
 export function consensus(left: WordBag, right: WordBag): WordBag {
 	const counts = new Map<string, number>();
 	let size = 0;
-	for (const [word, count] of left.counts) {
+	each(left.counts, ([word, count]) => {
 		const hit = Math.min(count, right.counts.get(word) ?? 0);
-		if (hit === 0) continue;
+		if (hit === 0) return;
 		counts.set(word, hit);
 		size += hit;
-	}
+	});
 	return { counts, size };
 }

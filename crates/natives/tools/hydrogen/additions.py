@@ -28,6 +28,7 @@ text in cache/hydrogen/campaign.sqlite with its lane, and spending stops at --bu
 """
 
 import argparse
+import itertools
 import json
 import os
 import random
@@ -37,7 +38,7 @@ import sysconfig
 import threading
 import time
 import zipfile
-from collections import Counter
+from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -103,7 +104,9 @@ class Oracle:
 
     def _post(self, text: str) -> tuple:
         last = ""
-        for attempt in range(10):
+
+        def request(attempt):
+            nonlocal last
             lane = self._lane()
             body = {
                 "model": lane,
@@ -118,12 +121,12 @@ class Oracle:
             except requests.RequestException as e:
                 last = type(e).__name__
                 time.sleep(min(60, 2**attempt) * (0.5 + random.random()))
-                continue
+                return None
             last = f"HTTP {r.status_code}: {r.text[:200]}"
             if r.status_code in TRANSIENT:
                 with self.lock:
                     self.next[lane] = max(self.next[lane], time.monotonic() + 5 + 5 * random.random())
-                continue
+                return None
             if r.status_code in (400, 403):
                 return lane, r.status_code, None, 0.0, 0  # empty input or safety block: nothing billed
             if r.status_code != 200:
@@ -131,12 +134,16 @@ class Oracle:
             j = r.json()
             if "error" in j:
                 time.sleep(min(60, 2**attempt) * (0.5 + random.random()))
-                continue
+                return None
             u = j.get("usage") or {}
             if j.get("model") != lane or j.get("provider") != "Google" or not isinstance(u.get("prompt_tokens"), int):
                 raise RuntimeError(f"unexpected route/usage: {json.dumps(j)[:300]}")
             return lane, 200, u["prompt_tokens"], float(u.get("cost") or 0), int(j.get("created") or 0)
-        raise RuntimeError(f"transient failures persisted; last {last}")
+
+        result = next((r for r in map(request, range(10)) if r is not None), None)
+        if result is None:
+            raise RuntimeError(f"transient failures persisted; last {last}")
+        return result
 
     def content(self, text: str) -> int | None:
         row = self.cached(text)
@@ -178,9 +185,9 @@ def holdouts() -> dict[str, list[tuple[str, int]]]:
     bx = json.loads((NATIVES / "fixtures/gemini4-hydrogen-boundaries.json").read_text())["rows"]
     out = {"Hydrogen holdout": [(r["text"], r["prompt"] - FRAME) for r in fx + bx
                                 if r.get("split") in HELD_OUT and r.get("prompt")]}
-    original = []
-    for name in ("gemini4-openrouter", "gemini4-calibration"):
-        original += [(r["text"], r["prompt"] - FRAME) for r in json.loads((NATIVES / f"fixtures/{name}.json").read_text())["rows"]]
+    original = [(r["text"], r["prompt"] - FRAME)
+                for name in ("gemini4-openrouter", "gemini4-calibration")
+                for r in json.loads((NATIVES / f"fixtures/{name}.json").read_text())["rows"]]
     tax = json.loads((NATIVES / "fixtures/gemini4-language-tax.json").read_text())["rows"]
     out["original Gemini 4 fixtures"] = list(dict(original).items()) + [(r["text"], r["tokens"]) for r in tax]
     peer = model_m.LAYERS / "holdout.json"
@@ -237,14 +244,17 @@ def fetch_wiki(args) -> None:
         pages = (r.json().get("query") or {}).get("pages", {}).values()
         return [{"lang": lang, "title": p["title"], "text": (p.get("extract") or "").strip()} for p in pages]
 
-    added = 0
     with ThreadPoolExecutor(2) as pool, WIKI.open("a") as f:
-        for rows in pool.map(batch, [lang for lang in langs for _ in range(-(-args.per_lang // 20))]):
-            for row in rows:
-                if row["text"] and (row["lang"], row["title"]) not in seen:
-                    seen.add((row["lang"], row["title"]))
-                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
-                    added += 1
+
+        def append(row) -> bool:
+            if not row["text"] or (row["lang"], row["title"]) in seen:
+                return False
+            seen.add((row["lang"], row["title"]))
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            return True
+
+        batches = pool.map(batch, [lang for lang in langs for _ in range(-(-args.per_lang // 20))])
+        added = sum(append(row) for rows in batches for row in rows)
     print(f"{len(langs)} languages; added {added} intros; {WIKI}")
 
 
@@ -263,30 +273,35 @@ def bill_wiki(args) -> None:
 
 def corpus() -> list[str]:
     """Public running text: UDHR translations minus header lines, and CPython's stdlib modules."""
-    texts = []
     with zipfile.ZipFile(UDHR) as z:
-        for name in sorted(z.namelist()):
-            if name.endswith(".txt") and "udhr_" in name:
-                lines = z.read(name).decode("utf-8", "replace").split("\n")[5:]
-                texts.extend(l.strip() for l in lines if l.strip())
+        texts = [
+            l.strip()
+            for name in sorted(z.namelist())
+            if name.endswith(".txt") and "udhr_" in name
+            for l in z.read(name).decode("utf-8", "replace").split("\n")[5:]
+            if l.strip()
+        ]
     stdlib = Path(sysconfig.get_paths()["stdlib"])
-    for path in sorted(stdlib.glob("*.py")):
-        texts.extend(block for block in path.read_text("utf-8", "replace").split("\n\n") if block.strip())
+    texts.extend(
+        block
+        for path in sorted(stdlib.glob("*.py"))
+        for block in path.read_text("utf-8", "replace").split("\n\n")
+        if block.strip()
+    )
     return texts
 
 
 def pairs(sp, texts: list[str]) -> Counter:
     """Adjacent token pairs of M (no byte-fallback halves) -> (left, right) occurrence counts."""
-    out = Counter()
-    for text in texts:
-        for _, seg in hb.segments(hb.preprocess(text)):
-            if seg is None:
-                continue
-            pieces = sp.encode(seg, out_type=str)
-            for a, b in zip(pieces, pieces[1:]):
-                if not (a.startswith("<0x") or b.startswith("<0x")):
-                    out[(a, b)] += 1
-    return out
+    return Counter(
+        (a, b)
+        for text in texts
+        for _, seg in hb.segments(hb.preprocess(text))
+        if seg is not None
+        for pieces in (sp.encode(seg, out_type=str),)
+        for a, b in zip(pieces, pieces[1:])
+        if not (a.startswith("<0x") or b.startswith("<0x"))
+    )
 
 
 def group(cands: list[str]) -> str:
@@ -306,8 +321,7 @@ def resolve(oracle: Oracle, sp, cands: list[str], measured, out: dict) -> None:
             resolve(oracle, sp, cands[half:], None, out)
             return
     if measured == model_m.count(sp, group(cands)):
-        for c in cands:
-            out[c] = model_m.count(sp, c)
+        out.update((c, model_m.count(sp, c)) for c in cands)
         return
     if len(cands) == 1:
         out[cands[0]] = measured - 2
@@ -326,15 +340,19 @@ def discover(args) -> None:
     natural = pairs(sp, wiki())
     public = pairs(sp, corpus())
     tested = {r[0] for r in oracle.db.execute("SELECT surface FROM candidate")}
-    todo, queued = [], set()
-    for (a, b), _ in [*miscounted.most_common(), *natural.most_common(), *public.most_common()]:
+    queued = set()
+
+    def candidate(entry):
+        (a, b), _ = entry
         surface = (a + b).replace("\u2581", " ")
         if surface in tested or surface in queued or PAD in surface or model_m.count(sp, surface) < 2:
-            continue
-        todo.append((surface, a, b))
+            return None
         queued.add(surface)
-        if len(todo) == args.top:
-            break
+        return surface, a, b
+
+    ranked = [*miscounted.most_common(), *natural.most_common(), *public.most_common()]
+    # --top below 1 never matched the queue length, so it leaves the queue unlimited.
+    todo = list(itertools.islice(filter(None, map(candidate, ranked)), args.top if args.top > 0 else None))
     found = miscounted + natural + public
     cost = sum(model_m.count(sp, group([s for s, _, _ in todo[k:k + GROUP]])) + FRAME for k in range(0, len(todo), GROUP))
     print(f"distinct pairs {len(found)}; untested candidates queued {len(todo)}; "
@@ -349,13 +367,16 @@ def discover(args) -> None:
         list(pool.map(lambda g: resolve(oracle, sp, g, None, out), groups))
     cheaper = [s for s, c in out.items() if c is not None and c < model_m.count(sp, s)]
     alone = dict(zip(cheaper, oracle.many([group([s]) for s in cheaper])))
+
+    def record(s, c):
+        a, b = parts[s]
+        v = alone.get(s)
+        verified = None if s not in alone else int(v is not None and v - 2 == c)
+        oracle.db.execute("INSERT OR REPLACE INTO candidate VALUES(?,?,?,?,?,?,?)",
+                          (s, a, b, model_m.count(sp, s), c, verified, rnd))
+
     with oracle.lock:
-        for s, c in out.items():
-            a, b = parts[s]
-            v = alone.get(s)
-            verified = None if s not in alone else int(v is not None and v - 2 == c)
-            oracle.db.execute("INSERT OR REPLACE INTO candidate VALUES(?,?,?,?,?,?,?)",
-                              (s, a, b, model_m.count(sp, s), c, verified, rnd))
+        deque(itertools.starmap(record, out.items()), maxlen=0)
     write_additions(oracle, sp)
     print(f"round {rnd}: resolved {len(out)}, cheaper {len(cheaper)}, verified "
           f"{sum(1 for s in cheaper if alone.get(s) is not None and alone[s] - 2 == out[s])}; spent ${oracle.spent():.3f}")
@@ -364,12 +385,14 @@ def discover(args) -> None:
 def write_additions(oracle: Oracle, sp) -> None:
     """additions.json = every verified single-token candidate, scored just below its later component."""
     adds = {a["surface"]: a for a in load_additions()}
-    for surface, left, right in oracle.db.execute(
-        "SELECT surface, left, right FROM candidate WHERE verified = 1 AND cost = 1"
-    ):
+
+    def add(surface, left, right):
         if surface not in adds:
             score = min(sp.GetScore(sp.PieceToId(left)), sp.GetScore(sp.PieceToId(right))) - 0.5
             adds[surface] = {"surface": surface, "score": score}
+
+    verified = oracle.db.execute("SELECT surface, left, right FROM candidate WHERE verified = 1 AND cost = 1")
+    deque(itertools.starmap(add, verified), maxlen=0)
     ADDITIONS.write_text(json.dumps(sorted(adds.values(), key=lambda a: -a["score"]), ensure_ascii=False, indent=1))
 
 
@@ -380,39 +403,44 @@ def fit(_args) -> None:
     adds = load_additions()
     base = model_m.build()
     floor = min(base.GetScore(i) for i in range(base.GetPieceSize())) - 1
-    earliest = {}
-    for a in adds:
+
+    def earliest_score(a):
         pcs = base.encode(a["surface"], out_type=str)
-        earliest[a["surface"]] = min(base.GetScore(base.PieceToId(p)) for p in pcs) - 0.5 if len(pcs) > 1 else a["score"]
+        return min(base.GetScore(base.PieceToId(p)) for p in pcs) - 0.5 if len(pcs) > 1 else a["score"]
+
+    earliest = {a["surface"]: earliest_score(a) for a in adds}
     rows = billed()
     by_two = {}
-    for a in adds:
-        by_two.setdefault(a["surface"][:2], []).append(a["surface"])
+    deque((by_two.setdefault(a["surface"][:2], []).append(a["surface"]) for a in adds), maxlen=0)
     holds: dict[str, list[int]] = {a["surface"]: [] for a in adds}
-    for k, (t, _) in enumerate(rows):
-        seen = set()
-        for i in range(len(t) - 1):
-            for s in by_two.get(t[i:i + 2], ()):
-                if s not in seen and t.startswith(s, i):
-                    seen.add(s)
-                    holds[s].append(k)
+
+    def index_row(k, row):
+        t = row[0]
+        contained = {s for i in range(len(t) - 1) for s in by_two.get(t[i:i + 2], ()) if t.startswith(s, i)}
+        deque((holds[s].append(k) for s in contained), maxlen=0)
+
+    deque(map(index_row, itertools.count(), rows), maxlen=0)
     affected = sorted({k for ks in holds.values() for k in ks})
     print(f"{len(adds)} additions; {len(affected)} of {len(rows)} billed texts contain one")
 
     def score_at(surface, level):
         return floor if level == float("inf") else earliest[surface] - level
 
-    errs = []
-    for level in LEVELS:
+    def errors_at(level):
         sp = model_m.build(additions=[(s, score_at(s, level)) for s in holds])
-        errs.append({k: abs(model_m.count(sp, rows[k][0]) - rows[k][1]) for k in affected})
+        return {k: abs(model_m.count(sp, rows[k][0]) - rows[k][1]) for k in affected}
+
+    errs = [errors_at(level) for level in LEVELS]
     choice = {s: min(range(len(LEVELS)), key=lambda li: (sum(errs[li][k] for k in ks), li)) for s, ks in holds.items()}
     sp = model_m.build(additions=[(s, score_at(s, LEVELS[li])) for s, li in choice.items()])
     total = sum(abs(model_m.count(sp, rows[k][0]) - rows[k][1]) for k in affected)
     print(f"abs error on affected texts: earliest {sum(errs[0].values())}, fitted {total}; "
           f"levels {Counter(LEVELS[li] for li in choice.values()).most_common()}")
-    for a in adds:
+
+    def rescore(a):
         a["score"] = score_at(a["surface"], LEVELS[choice[a["surface"]]])
+
+    deque(map(rescore, adds), maxlen=0)
     ADDITIONS.write_text(json.dumps(sorted(adds, key=lambda a: -a["score"]), ensure_ascii=False, indent=1))
 
 
@@ -435,20 +463,26 @@ def evaluate(_args) -> None:
     natural = model_m.LAYERS / "train-natural.json"
     if natural.exists():
         sources["train-natural.json"] = [(r["text"], r["tokens"]) for r in json.loads(natural.read_text()) if r["agree"]]
-    for name, rows in sources.items():
+
+    def report(name, rows):
         errors = [model_m.count(sp, t) - n for t, n in rows]
         total = sum(n for _, n in rows) or 1
         print(f"{name:34} exact {sum(e == 0 for e in errors)}/{len(errors)}  abs {sum(map(abs, errors))} "
               f"({100 * sum(map(abs, errors)) / total:.2f}% of {total} tokens)  signed {sum(errors):+d}")
+
+    deque(itertools.starmap(report, sources.items()), maxlen=0)
 
 
 def probe(args) -> None:
     oracle = Oracle(args.budget)
     sp = model()
     texts = json.load(sys.stdin)
-    for t, h in zip(texts, oracle.many(texts)):
+
+    def report(t, h):
         m = model_m.count(sp, t)
         print(f"{h if h is not None else '-':>5} model {m:>5}  {'' if h is None else f'{m - h:+d}'}  {t[:70]!r}")
+
+    deque(map(report, texts, oracle.many(texts)), maxlen=0)
     print(f"spent ${oracle.spent():.4f}", file=sys.stderr)
 
 
@@ -464,8 +498,8 @@ if __name__ == "__main__":
     d = sub.add_parser("discover")
     d.add_argument("--top", type=int, default=20000, help="most frequent untested candidates this round")
     d.add_argument("--dry-run", action="store_true")
-    for s in (b, p, d):
-        s.add_argument("--budget", type=float, default=25.0, help="stop once the campaign cache has cost this (USD)")
+    deque(map(lambda s: s.add_argument("--budget", type=float, default=25.0,
+                                       help="stop once the campaign cache has cost this (USD)"), (b, p, d)), maxlen=0)
     args = ap.parse_args()
     {"evaluate": evaluate, "probe": probe, "discover": discover, "fit": fit, "fetch-wiki": fetch_wiki,
      "bill-wiki": bill_wiki}[args.cmd](args)

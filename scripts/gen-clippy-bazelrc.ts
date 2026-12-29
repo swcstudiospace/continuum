@@ -23,6 +23,7 @@
 import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { type Break, type Returned, BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type LintLevel = "allow" | "warn" | "deny" | "forbid";
 type LintEntry = LintLevel | { level: LintLevel; priority?: number };
@@ -189,52 +190,65 @@ function parseStarlarkString(text: string, pos: number, end: number): { value: s
 	const triple = i + 2 < end && text[i + 1] === quote && text[i + 2] === quote;
 	i += triple ? 3 : 1;
 	let value = "";
-	while (i < end) {
-		const ch = text[i];
-		if (!triple && ch === "\n") return null;
-		if (ch === "\\") {
-			if (i + 1 >= end) return null;
-			const next = text[i + 1];
-			if (raw) {
-				value += ch + next;
-			} else if (next === "n") {
-				value += "\n";
-			} else if (next === "r") {
-				value += "\r";
-			} else if (next === "t") {
-				value += "\t";
-			} else {
-				value += next;
+	{
+		const spin = (budget: number): Returned<{ value: string; end: number } | null> | Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const ch = text[i];
+			if (!triple && ch === "\n") return returning(null);
+			if (ch === "\\") {
+				if (i + 1 >= end) return returning(null);
+				const next = text[i + 1];
+				if (raw) {
+					value += ch + next;
+				} else if (next === "n") {
+					value += "\n";
+				} else if (next === "r") {
+					value += "\r";
+				} else if (next === "t") {
+					value += "\t";
+				} else {
+					value += next;
+				}
+				i += 2;
+				return budget === 0 ? undefined : spin(budget - 1);
 			}
-			i += 2;
-			continue;
-		}
-		if (triple) {
-			if (i + 2 < end && text[i] === quote && text[i + 1] === quote && text[i + 2] === quote) {
-				return { value, end: i + 3 };
+			if (triple) {
+				if (i + 2 < end && text[i] === quote && text[i + 1] === quote && text[i + 2] === quote) {
+					return returning({ value, end: i + 3 });
+				}
+			} else if (ch === quote) {
+				return returning({ value, end: i + 1 });
 			}
-		} else if (ch === quote) {
-			return { value, end: i + 1 };
+			value += ch;
+			i++;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		value += ch;
-		i++;
 	}
 	return null;
 }
 
 function skipStarlarkTrivia(text: string, pos: number, end: number): number {
 	let i = pos;
-	while (i < end) {
-		const ch = text[i];
-		if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
-			i++;
-			continue;
-		}
-		if (ch === "#") {
-			i = skipLineComment(text, i, end);
-			continue;
-		}
-		break;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const ch = text[i];
+			if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			if (ch === "#") {
+				i = skipLineComment(text, i, end);
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			return BREAK;
+		};
+		unfold(() => spin2(64));
 	}
 	return i;
 }
@@ -243,32 +257,48 @@ function findMatchingParen(text: string, openParen: number): number {
 	let depth = 0;
 	let i = openParen;
 	const end = text.length;
-	while (i < end) {
-		const ch = text[i];
-		if (ch === "#") {
-			i = skipLineComment(text, i, end);
-			continue;
+	{
+		const spin4 = (budget3: number): Returned<number> | Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const ch = text[i];
+			if (ch === "#") {
+				i = skipLineComment(text, i, end);
+				return budget3 === 0 ? undefined : spin4(budget3 - 1);
+			}
+			if (
+				ch === '"' ||
+				ch === "'" ||
+				((ch === "r" || ch === "R") && i + 1 < end && (text[i + 1] === '"' || text[i + 1] === "'"))
+			) {
+				const lit = parseStarlarkString(text, i, end);
+				if (lit == null) return returning(-1);
+				i = lit.end;
+				return budget3 === 0 ? undefined : spin4(budget3 - 1);
+			}
+			if (ch === "(" || ch === "[" || ch === "{") {
+				depth++;
+			} else if (ch === ")" || ch === "]" || ch === "}") {
+				depth--;
+				if (depth === 0) return returning(ch === ")" ? i : -1);
+			} else if (isIdentStart(ch)) {
+				{
+					const spin3 = (budget4: number): Break | undefined => {
+						if (!(i < end && isIdentPart(text[i]))) return BREAK;
+						i++;
+						return budget4 === 0 ? undefined : spin3(budget4 - 1);
+					};
+					unfold(() => spin3(64));
+				}
+				return budget3 === 0 ? undefined : spin4(budget3 - 1);
+			}
+			i++;
+
+			return budget3 === 0 ? undefined : spin4(budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		if (
-			ch === '"' ||
-			ch === "'" ||
-			((ch === "r" || ch === "R") && i + 1 < end && (text[i + 1] === '"' || text[i + 1] === "'"))
-		) {
-			const lit = parseStarlarkString(text, i, end);
-			if (lit == null) return -1;
-			i = lit.end;
-			continue;
-		}
-		if (ch === "(" || ch === "[" || ch === "{") {
-			depth++;
-		} else if (ch === ")" || ch === "]" || ch === "}") {
-			depth--;
-			if (depth === 0) return ch === ")" ? i : -1;
-		} else if (isIdentStart(ch)) {
-			while (i < end && isIdentPart(text[i])) i++;
-			continue;
-		}
-		i++;
 	}
 	return -1;
 }
@@ -280,45 +310,68 @@ function parseTopLevelStringAttrs(text: string, start: number, end: number): Map
 	let segStart = start;
 	let depth = 0;
 	let i = start;
-	while (i < end) {
-		const ch = text[i];
-		if (ch === "#") {
-			i = skipLineComment(text, i, end);
-			continue;
+	{
+		const spin6 = (budget5: number): Returned<Map<string, string>> | Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const ch = text[i];
+			if (ch === "#") {
+				i = skipLineComment(text, i, end);
+				return budget5 === 0 ? undefined : spin6(budget5 - 1);
+			}
+			if (
+				ch === '"' ||
+				ch === "'" ||
+				((ch === "r" || ch === "R") && i + 1 < end && (text[i + 1] === '"' || text[i + 1] === "'"))
+			) {
+				const lit = parseStarlarkString(text, i, end);
+				if (lit == null) return returning(attrs);
+				i = lit.end;
+				return budget5 === 0 ? undefined : spin6(budget5 - 1);
+			}
+			if (ch === "(" || ch === "[" || ch === "{") {
+				depth++;
+			} else if (ch === ")" || ch === "]" || ch === "}") {
+				depth = Math.max(0, depth - 1);
+			} else if (ch === "," && depth === 0) {
+				segments.push([segStart, i]);
+				segStart = i + 1;
+			} else if (isIdentStart(ch)) {
+				{
+					const spin5 = (budget6: number): Break | undefined => {
+						if (!(i < end && isIdentPart(text[i]))) return BREAK;
+						i++;
+						return budget6 === 0 ? undefined : spin5(budget6 - 1);
+					};
+					unfold(() => spin5(64));
+				}
+				return budget5 === 0 ? undefined : spin6(budget5 - 1);
+			}
+			i++;
+
+			return budget5 === 0 ? undefined : spin6(budget5 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin6(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		if (
-			ch === '"' ||
-			ch === "'" ||
-			((ch === "r" || ch === "R") && i + 1 < end && (text[i + 1] === '"' || text[i + 1] === "'"))
-		) {
-			const lit = parseStarlarkString(text, i, end);
-			if (lit == null) return attrs;
-			i = lit.end;
-			continue;
-		}
-		if (ch === "(" || ch === "[" || ch === "{") {
-			depth++;
-		} else if (ch === ")" || ch === "]" || ch === "}") {
-			depth = Math.max(0, depth - 1);
-		} else if (ch === "," && depth === 0) {
-			segments.push([segStart, i]);
-			segStart = i + 1;
-		} else if (isIdentStart(ch)) {
-			while (i < end && isIdentPart(text[i])) i++;
-			continue;
-		}
-		i++;
 	}
 	segments.push([segStart, end]);
 
-	for (const [s, e] of segments) {
+	each(segments, ([s, e]) => {
 		let p = skipStarlarkTrivia(text, s, e);
-		if (p >= e || !isIdentStart(text[p])) continue;
+		if (p >= e || !isIdentStart(text[p])) return;
 		const keyStart = p;
-		while (p < e && isIdentPart(text[p])) p++;
+		{
+			const spin7 = (budget7: number): Break | undefined => {
+				if (!(p < e && isIdentPart(text[p]))) return BREAK;
+				p++;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			unfold(() => spin7(64));
+		}
 		const key = text.slice(keyStart, p);
 		p = skipStarlarkTrivia(text, p, e);
-		if (p >= e || text[p] !== "=" || (p + 1 < e && text[p + 1] === "=")) continue;
+		if (p >= e || text[p] !== "=" || (p + 1 < e && text[p + 1] === "=")) return;
 		p = skipStarlarkTrivia(text, p + 1, e);
 		const lit = parseStarlarkString(text, p, e);
 		if (lit != null && skipStarlarkTrivia(text, lit.end, e) === e) {
@@ -326,7 +379,7 @@ function parseTopLevelStringAttrs(text: string, start: number, end: number): Map
 		} else {
 			attrs.delete(key);
 		}
-	}
+	});
 	return attrs;
 }
 
@@ -337,63 +390,83 @@ function clippyRuleCalls(buildText: string): RuleCall[] {
 	let i = 0;
 	let prevNonSpace = "";
 	const end = buildText.length;
-	while (i < end) {
-		const ch = buildText[i];
-		if (ch === "#") {
-			i = skipLineComment(buildText, i, end);
-			continue;
-		}
-		if (
-			ch === '"' ||
-			ch === "'" ||
-			((ch === "r" || ch === "R") && i + 1 < end && (buildText[i + 1] === '"' || buildText[i + 1] === "'"))
-		) {
-			const lit = parseStarlarkString(buildText, i, end);
-			i = lit == null ? end : lit.end;
-			prevNonSpace = '"';
-			continue;
-		}
-		if (ch === "(" || ch === "[" || ch === "{") {
-			depth++;
-			prevNonSpace = ch;
-			i++;
-			continue;
-		}
-		if (ch === ")" || ch === "]" || ch === "}") {
-			depth = Math.max(0, depth - 1);
-			prevNonSpace = ch;
-			i++;
-			continue;
-		}
-		if (isIdentStart(ch)) {
-			const identStart = i;
-			while (i < end && isIdentPart(buildText[i])) i++;
-			const ident = buildText.slice(identStart, i);
-			if (depth === 0 && prevNonSpace !== "." && CLIPPY_RULE_SET.has(ident)) {
-				let open = i;
-				while (open < end && (buildText[open] === " " || buildText[open] === "\t")) open++;
-				if (open < end && buildText[open] === "(") {
-					const close = findMatchingParen(buildText, open);
-					if (close === -1) {
-						calls.push({ kind: ident as ClippyRuleKind, stringAttrs: null });
-						break;
-					}
-					calls.push({
-						kind: ident as ClippyRuleKind,
-						stringAttrs: parseTopLevelStringAttrs(buildText, open + 1, close),
-					});
-					i = close + 1;
-					prevNonSpace = ")";
-					continue;
-				}
+	{
+		const spin10 = (budget8: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const ch = buildText[i];
+			if (ch === "#") {
+				i = skipLineComment(buildText, i, end);
+				return budget8 === 0 ? undefined : spin10(budget8 - 1);
 			}
-			prevNonSpace = "a";
-			continue;
-		}
-		if (ch !== " " && ch !== "\t" && ch !== "\r" && ch !== "\n") {
-			prevNonSpace = ch;
-		}
-		i++;
+			if (
+				ch === '"' ||
+				ch === "'" ||
+				((ch === "r" || ch === "R") && i + 1 < end && (buildText[i + 1] === '"' || buildText[i + 1] === "'"))
+			) {
+				const lit = parseStarlarkString(buildText, i, end);
+				i = lit == null ? end : lit.end;
+				prevNonSpace = '"';
+				return budget8 === 0 ? undefined : spin10(budget8 - 1);
+			}
+			if (ch === "(" || ch === "[" || ch === "{") {
+				depth++;
+				prevNonSpace = ch;
+				i++;
+				return budget8 === 0 ? undefined : spin10(budget8 - 1);
+			}
+			if (ch === ")" || ch === "]" || ch === "}") {
+				depth = Math.max(0, depth - 1);
+				prevNonSpace = ch;
+				i++;
+				return budget8 === 0 ? undefined : spin10(budget8 - 1);
+			}
+			if (isIdentStart(ch)) {
+				const identStart = i;
+				{
+					const spin8 = (budget9: number): Break | undefined => {
+						if (!(i < end && isIdentPart(buildText[i]))) return BREAK;
+						i++;
+						return budget9 === 0 ? undefined : spin8(budget9 - 1);
+					};
+					unfold(() => spin8(64));
+				}
+				const ident = buildText.slice(identStart, i);
+				if (depth === 0 && prevNonSpace !== "." && CLIPPY_RULE_SET.has(ident)) {
+					let open = i;
+					{
+						const spin9 = (budget10: number): Break | undefined => {
+							if (!(open < end && (buildText[open] === " " || buildText[open] === "\t"))) return BREAK;
+							open++;
+							return budget10 === 0 ? undefined : spin9(budget10 - 1);
+						};
+						unfold(() => spin9(64));
+					}
+					if (open < end && buildText[open] === "(") {
+						const close = findMatchingParen(buildText, open);
+						if (close === -1) {
+							calls.push({ kind: ident as ClippyRuleKind, stringAttrs: null });
+							return BREAK;
+						}
+						calls.push({
+							kind: ident as ClippyRuleKind,
+							stringAttrs: parseTopLevelStringAttrs(buildText, open + 1, close),
+						});
+						i = close + 1;
+						prevNonSpace = ")";
+						return budget8 === 0 ? undefined : spin10(budget8 - 1);
+					}
+				}
+				prevNonSpace = "a";
+				return budget8 === 0 ? undefined : spin10(budget8 - 1);
+			}
+			if (ch !== " " && ch !== "\t" && ch !== "\r" && ch !== "\n") {
+				prevNonSpace = ch;
+			}
+			i++;
+
+			return budget8 === 0 ? undefined : spin10(budget8 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 	return calls;
 }
@@ -409,57 +482,77 @@ type BazelQueryToken =
 function tokenizeBazelQuery(query: string): BazelQueryToken[] {
 	const tokens: BazelQueryToken[] = [];
 	let i = 0;
-	while (i < query.length) {
-		const ch = query[i];
-		if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
-			i++;
-			continue;
-		}
-		if (ch === "(") {
-			tokens.push({ kind: "lparen" });
-			i++;
-			continue;
-		}
-		if (ch === ")") {
-			tokens.push({ kind: "rparen" });
-			i++;
-			continue;
-		}
-		if (ch === ",") {
-			tokens.push({ kind: "comma" });
-			i++;
-			continue;
-		}
-		if (ch === "+" || ch === "-" || ch === "^") {
-			tokens.push({ kind: "op", value: ch });
-			i++;
-			continue;
-		}
-		if (ch === "'" || ch === '"') {
-			const quote = ch;
-			let value = "";
-			i++;
-			while (i < query.length && query[i] !== quote) {
-				if (query[i] === "\\" && i + 1 < query.length) {
-					value += query[i + 1];
-					i += 2;
-				} else {
-					value += query[i];
+	{
+		const spin13 = (budget11: number): Break | undefined => {
+			if (!(i < query.length)) return BREAK;
+			{
+				const ch = query[i];
+				if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
 					i++;
+					return budget11 === 0 ? undefined : spin13(budget11 - 1);
 				}
+				if (ch === "(") {
+					tokens.push({ kind: "lparen" });
+					i++;
+					return budget11 === 0 ? undefined : spin13(budget11 - 1);
+				}
+				if (ch === ")") {
+					tokens.push({ kind: "rparen" });
+					i++;
+					return budget11 === 0 ? undefined : spin13(budget11 - 1);
+				}
+				if (ch === ",") {
+					tokens.push({ kind: "comma" });
+					i++;
+					return budget11 === 0 ? undefined : spin13(budget11 - 1);
+				}
+				if (ch === "+" || ch === "-" || ch === "^") {
+					tokens.push({ kind: "op", value: ch });
+					i++;
+					return budget11 === 0 ? undefined : spin13(budget11 - 1);
+				}
+				if (ch === "'" || ch === '"') {
+					const quote = ch;
+					let value = "";
+					i++;
+					{
+						const spin11 = (budget12: number): Break | undefined => {
+							if (!(i < query.length && query[i] !== quote)) return BREAK;
+							if (query[i] === "\\" && i + 1 < query.length) {
+								value += query[i + 1];
+								i += 2;
+							} else {
+								value += query[i];
+								i++;
+							}
+
+							return budget12 === 0 ? undefined : spin11(budget12 - 1);
+						};
+						unfold(() => spin11(64));
+					}
+					if (i >= query.length) throw new Error(`Unterminated string in Bazel query: ${query}`);
+					i++;
+					tokens.push({ kind: "string", value });
+					return budget11 === 0 ? undefined : spin13(budget11 - 1);
+				}
+				const start = i;
+				{
+					const spin12 = (budget13: number): Break | undefined => {
+						if (!(i < query.length && !/[\s(),+^'"]/.test(query[i]))) return BREAK;
+						i++;
+						return budget13 === 0 ? undefined : spin12(budget13 - 1);
+					};
+					unfold(() => spin12(64));
+				}
+				const word = query.slice(start, i);
+				if (word === "union") tokens.push({ kind: "op", value: "+" });
+				else if (word === "except") tokens.push({ kind: "op", value: "-" });
+				else if (word === "intersect") tokens.push({ kind: "op", value: "^" });
+				else tokens.push({ kind: "word", value: word });
 			}
-			if (i >= query.length) throw new Error(`Unterminated string in Bazel query: ${query}`);
-			i++;
-			tokens.push({ kind: "string", value });
-			continue;
-		}
-		const start = i;
-		while (i < query.length && !/[\s(),+^'"]/.test(query[i])) i++;
-		const word = query.slice(start, i);
-		if (word === "union") tokens.push({ kind: "op", value: "+" });
-		else if (word === "except") tokens.push({ kind: "op", value: "-" });
-		else if (word === "intersect") tokens.push({ kind: "op", value: "^" });
-		else tokens.push({ kind: "word", value: word });
+			return budget11 === 0 ? undefined : spin13(budget11 - 1);
+		};
+		unfold(() => spin13(64));
 	}
 	return tokens;
 }
@@ -493,35 +586,47 @@ function parseBazelQuery(query: string): CiClippyTargetMatcher {
 
 	function parseUnionDiff(): CiClippyTargetMatcher {
 		let left = parseIntersect();
-		while (pos < tokens.length) {
-			const tok = tokens[pos];
-			if (tok.kind === "op" && (tok.value === "+" || tok.value === "-")) {
-				pos++;
-				const right = parseIntersect();
-				const prev = left;
-				left =
-					tok.value === "+"
-						? (c, k, t) => prev(c, k, t) || right(c, k, t)
-						: (c, k, t) => prev(c, k, t) && !right(c, k, t);
-			} else {
-				break;
-			}
+		{
+			const spin14 = (budget14: number): Break | undefined => {
+				if (!(pos < tokens.length)) return BREAK;
+				const tok = tokens[pos];
+				if (tok.kind === "op" && (tok.value === "+" || tok.value === "-")) {
+					pos++;
+					const right = parseIntersect();
+					const prev = left;
+					left =
+						tok.value === "+"
+							? (c, k, t) => prev(c, k, t) || right(c, k, t)
+							: (c, k, t) => prev(c, k, t) && !right(c, k, t);
+				} else {
+					return BREAK;
+				}
+
+				return budget14 === 0 ? undefined : spin14(budget14 - 1);
+			};
+			unfold(() => spin14(64));
 		}
 		return left;
 	}
 
 	function parseIntersect(): CiClippyTargetMatcher {
 		let left = parsePrimary();
-		while (pos < tokens.length) {
-			const tok = tokens[pos];
-			if (tok.kind === "op" && tok.value === "^") {
-				pos++;
-				const right = parsePrimary();
-				const prev = left;
-				left = (c, k, t) => prev(c, k, t) && right(c, k, t);
-			} else {
-				break;
-			}
+		{
+			const spin15 = (budget15: number): Break | undefined => {
+				if (!(pos < tokens.length)) return BREAK;
+				const tok = tokens[pos];
+				if (tok.kind === "op" && tok.value === "^") {
+					pos++;
+					const right = parsePrimary();
+					const prev = left;
+					left = (c, k, t) => prev(c, k, t) && right(c, k, t);
+				} else {
+					return BREAK;
+				}
+
+				return budget15 === 0 ? undefined : spin15(budget15 - 1);
+			};
+			unfold(() => spin15(64));
 		}
 		return left;
 	}
@@ -573,27 +678,47 @@ function parseBazelQuery(query: string): CiClippyTargetMatcher {
 
 function extractShellArg(line: string, start: number): { value: string; end: number } | null {
 	let i = start;
-	while (i < line.length && (line[i] === " " || line[i] === "\t")) i++;
+	{
+		const spin16 = (budget16: number): Break | undefined => {
+			if (!(i < line.length && (line[i] === " " || line[i] === "\t"))) return BREAK;
+			i++;
+			return budget16 === 0 ? undefined : spin16(budget16 - 1);
+		};
+		unfold(() => spin16(64));
+	}
 	if (i >= line.length) return null;
 	const ch = line[i];
 	if (ch === '"' || ch === "'") {
 		const quote = ch;
 		let value = "";
 		i++;
-		while (i < line.length && line[i] !== quote) {
-			if (quote === '"' && line[i] === "\\" && i + 1 < line.length) {
-				value += line[i + 1];
-				i += 2;
-			} else {
-				value += line[i];
-				i++;
-			}
+		{
+			const spin17 = (budget17: number): Break | undefined => {
+				if (!(i < line.length && line[i] !== quote)) return BREAK;
+				if (quote === '"' && line[i] === "\\" && i + 1 < line.length) {
+					value += line[i + 1];
+					i += 2;
+				} else {
+					value += line[i];
+					i++;
+				}
+
+				return budget17 === 0 ? undefined : spin17(budget17 - 1);
+			};
+			unfold(() => spin17(64));
 		}
 		if (i >= line.length) return null;
 		return { value, end: i + 1 };
 	}
 	const wordStart = i;
-	while (i < line.length && !/[\s|;&]/.test(line[i])) i++;
+	{
+		const spin18 = (budget18: number): Break | undefined => {
+			if (!(i < line.length && !/[\s|;&]/.test(line[i]))) return BREAK;
+			i++;
+			return budget18 === 0 ? undefined : spin18(budget18 - 1);
+		};
+		unfold(() => spin18(64));
+	}
 	if (i === wordStart) return null;
 	return { value: line.slice(wordStart, i), end: i };
 }
@@ -601,33 +726,37 @@ function extractShellArg(line: string, start: number): { value: string; end: num
 function extractClippyMatchersFromRun(run: string): CiClippyTargetMatcher[] {
 	const matchers: CiClippyTargetMatcher[] = [];
 	const normalized = run.replace(/\\\r?\n/g, " ");
-	for (const rawLine of normalized.split("\n")) {
+	each(normalized.split("\n"), rawLine => {
 		const line = rawLine.trim();
-		if (line.length === 0 || line.startsWith("#")) continue;
+		if (line.length === 0 || line.startsWith("#")) return;
 		// Match `--config=clippy` and `--config=clippy-strict` (not `--config=clippy-ported`).
-		if (!/--config=clippy(?:-strict)?(?:\s|$)/.test(line)) continue;
+		if (!/--config=clippy(?:-strict)?(?:\s|$)/.test(line)) return;
 
 		const queryCmd = /\b(?:bazelisk|bazel)\s+query\b/.exec(line);
 		if (queryCmd) {
 			let pos = queryCmd.index + queryCmd[0].length;
 			let queryArg: string | null = null;
-			while (pos < line.length) {
-				const arg = extractShellArg(line, pos);
-				if (arg == null) break;
-				pos = arg.end;
-				if (arg.value === "--") {
-					const next = extractShellArg(line, pos);
-					if (next) queryArg = next.value;
-					break;
-				}
-				if (arg.value.startsWith("-")) continue;
-				queryArg = arg.value;
-				break;
+			{
+				const spin19 = (budget19: number): Break | undefined => {
+					if (!(pos < line.length)) return BREAK;
+					const arg = extractShellArg(line, pos);
+					if (arg == null) return BREAK;
+					pos = arg.end;
+					if (arg.value === "--") {
+						const next = extractShellArg(line, pos);
+						if (next) queryArg = next.value;
+						return BREAK;
+					}
+					if (arg.value.startsWith("-")) return budget19 === 0 ? undefined : spin19(budget19 - 1);
+					queryArg = arg.value;
+					return BREAK;
+				};
+				unfold(() => spin19(64));
 			}
 			if (queryArg != null) {
 				matchers.push(parseBazelQuery(queryArg));
 			}
-			continue;
+			return;
 		}
 
 		const targetPatterns = line.match(/\/\/(?:crates\/[^\s'"]+|\.\.\.)/g);
@@ -635,7 +764,7 @@ function extractClippyMatchersFromRun(run: string): CiClippyTargetMatcher[] {
 			const preds = targetPatterns.map(cratePatternMatcher);
 			matchers.push((c, k, t) => preds.some(pred => pred(c, k, t)));
 		}
-	}
+	});
 	return matchers;
 }
 
@@ -652,11 +781,11 @@ async function loadCiClippyMatcher(root: string): Promise<CiClippyTargetMatcher 
 		return () => false;
 	}
 	const matchers: CiClippyTargetMatcher[] = [];
-	for (const step of steps) {
+	each(steps, step => {
 		if (typeof step?.run === "string") {
 			matchers.push(...extractClippyMatchersFromRun(step.run));
 		}
-	}
+	});
 	return (crate, kind, target) => matchers.some(matcher => matcher(crate, kind, target));
 }
 
@@ -672,19 +801,19 @@ async function checkCoverage(root: string): Promise<Coverage> {
 	const ciScheduled = await loadCiClippyMatcher(root);
 	const covered: string[] = [];
 	const gaps: CoverageGap[] = [];
-	for (const name of entries.sort()) {
+	await eachAsync(entries.sort(), async name => {
 		const crateDir = path.join(cratesDir, name);
-		if (!(await fs.stat(crateDir)).isDirectory()) continue;
+		if (!(await fs.stat(crateDir)).isDirectory()) return;
 		const cargoPath = path.join(crateDir, "Cargo.toml");
 		const cargoToml = await readText(cargoPath);
-		if (cargoToml == null) continue;
-		if (!optsIntoWorkspaceLints(cargoToml)) continue;
+		if (cargoToml == null) return;
+		if (!optsIntoWorkspaceLints(cargoToml)) return;
 
 		const buildPath = path.join(crateDir, "BUILD.bazel");
 		const buildText = await readText(buildPath);
 		if (buildText == null) {
 			gaps.push({ crate: name, detail: "has no BUILD.bazel" });
-			continue;
+			return;
 		}
 		const calls = clippyRuleCalls(buildText);
 		if (calls.length === 0) {
@@ -692,10 +821,10 @@ async function checkCoverage(root: string): Promise<Coverage> {
 				crate: name,
 				detail: `has no ${CLIPPY_RULES.join(", ")} target`,
 			});
-			continue;
+			return;
 		}
 		let crateCovered = true;
-		for (const call of calls) {
+		each(calls, call => {
 			const nameAttr = call.stringAttrs?.get("name") ?? "<unnamed>";
 			if (call.stringAttrs == null || call.stringAttrs.get("lint_config") !== WORKSPACE_LINTS_LABEL) {
 				crateCovered = false;
@@ -711,9 +840,9 @@ async function checkCoverage(root: string): Promise<Coverage> {
 					detail: `${call.kind} "${nameAttr}" is not scheduled by .github/workflows/ci.yml clippy queries`,
 				});
 			}
-		}
+		});
 		if (crateCovered) covered.push(name);
-	}
+	});
 	return { covered, gaps };
 }
 
@@ -722,9 +851,9 @@ function coverageLine(covered: readonly string[]): string {
 }
 
 function reportGaps(coverage: Coverage): void {
-	for (const gap of coverage.gaps) {
+	each(coverage.gaps, gap => {
 		console.error(`${GAP_PREFIX} ${gap.crate} ${gap.detail}`);
-	}
+	});
 }
 
 interface Args {
@@ -784,7 +913,7 @@ const coverage = await checkCoverage(args.root);
 
 if (args.check) {
 	let stale = false;
-	for (const output of outputs) {
+	await eachAsync(outputs, async output => {
 		const current = (await readText(output.path)) ?? "";
 		if (current !== output.text) {
 			stale = true;
@@ -793,22 +922,22 @@ if (args.check) {
 					"Run `bun run gen:clippy` and commit the result.",
 			);
 		}
-	}
+	});
 	if (coverage.gaps.length > 0) reportGaps(coverage);
 	if (stale || coverage.gaps.length > 0) process.exit(1);
-	for (const output of outputs) {
+	each(outputs, output => {
 		console.log(`${output.label} is in sync with Cargo.toml.`);
-	}
+	});
 	console.log(coverageLine(coverage.covered));
 } else {
 	let wrote = false;
-	for (const output of outputs) {
+	await eachAsync(outputs, async output => {
 		const current = (await readText(output.path)) ?? "";
-		if (current === output.text) continue;
+		if (current === output.text) return;
 		await Bun.write(output.path, output.text);
 		console.log(`Wrote ${output.label}.`);
 		wrote = true;
-	}
+	});
 	if (!wrote) console.log("bazel clippy policy already up to date.");
 	if (coverage.gaps.length > 0) {
 		reportGaps(coverage);
