@@ -17,6 +17,7 @@ import { assignedHandoffSession, assignedSideTurnCache } from "../compat/side-tu
 import { toModelSpec } from "../provider-models/bundled-references";
 import type { Api, FetchImpl, Model, ModelSpec } from "../types";
 import { discoveryFetch, isRecord } from "../utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One routable model on the `/v1/pi/models` wire. */
 export type PiNativeModelSpec = Pick<
@@ -135,7 +136,7 @@ export async function fetchPiNativeModels(options: PiNativeModelDiscoveryOptions
 		throw new Error(`auth-gateway sent no model list from ${url}`);
 	}
 	const models: ModelSpec<Api>[] = [];
-	for (const row of payload.models) {
+	each(payload.models, row => {
 		if (
 			row?.provider !== options.providerId ||
 			typeof row.id !== "string" ||
@@ -145,9 +146,9 @@ export async function fetchPiNativeModels(options: PiNativeModelDiscoveryOptions
 			typeof row.cost !== "object" ||
 			row.cost === null
 		) {
-			continue;
+			return;
 		}
 		models.push({ ...pickPiNativeSpec(row), baseUrl });
-	}
+	});
 	return models;
 }

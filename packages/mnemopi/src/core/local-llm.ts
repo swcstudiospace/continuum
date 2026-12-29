@@ -18,6 +18,7 @@ import {
 	type MnemopiLlmCompleteOptions,
 	type MnemopiLlmCompletion,
 } from "./runtime-options";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface RemoteLlmOptions {
 	fetch?: FetchImpl;
@@ -38,8 +39,14 @@ function activePiAiModel(): Model<Api> | undefined {
 
 function stripTrailingSlash(value: string): string {
 	let end = value.length;
-	while (end > 0 && value.charCodeAt(end - 1) === 47) {
-		end -= 1;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(end > 0 && value.charCodeAt(end - 1) === 47)) return BREAK;
+			end -= 1;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return end === value.length ? value : value.slice(0, end);
 }

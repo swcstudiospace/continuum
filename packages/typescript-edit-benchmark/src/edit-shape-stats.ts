@@ -34,6 +34,7 @@ import * as path from "node:path";
 import { parseArgs } from "node:util";
 import { computeDefaultSessionDir } from "@oh-my-pi/pi-coding-agent/session/session-paths";
 import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
+import { type Returned, BREAK, each, first, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const EDIT_TOOL_NAMES: Record<string, true> = { edit: true, apply_patch: true };
 const SIZE_BUCKETS: Array<[string, number]> = [
@@ -111,15 +112,23 @@ function runsFromNumberedDiff(diff: string): ChangeRun[] | null {
 	const lines = diff.split("\n");
 	const usesPipe = lines.slice(0, 10).some(line => ROW_PIPE_RE.test(line));
 	const collector = new RunCollector();
-	for (const line of lines) {
-		const row = ROW_PIPE_RE.exec(line) ?? (usesPipe ? null : ROW_SPACE_RE.exec(line));
-		if (row) {
-			collector.mark(row[1]);
-		} else if (line.trim() === "" || line.trim() === "..." || line.trim() === "…" || line.trim().endsWith("|...")) {
-			collector.flush();
-		} else {
-			return null;
-		}
+	{
+		const walked = first(lines, (line): Returned<ChangeRun[] | null> | undefined => {
+			const row = ROW_PIPE_RE.exec(line) ?? (usesPipe ? null : ROW_SPACE_RE.exec(line));
+			if (row) {
+				collector.mark(row[1]);
+			} else if (
+				line.trim() === "" ||
+				line.trim() === "..." ||
+				line.trim() === "…" ||
+				line.trim().endsWith("|...")
+			) {
+				collector.flush();
+			} else {
+				return returning(null);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return collector.finish();
 }
@@ -130,18 +139,21 @@ function runsFromNumberedDiff(diff: string): ChangeRun[] | null {
  */
 function runsFromUnifiedDiff(diff: string): ChangeRun[] | null {
 	const collector = new RunCollector();
-	for (const line of diff.split("\n")) {
-		if (line.startsWith("@@")) {
-			collector.flush();
-		} else if (line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("Index:")) {
-			// File headers.
-		} else if (line.startsWith("-") || line.startsWith("+")) {
-			collector.mark(line[0]);
-		} else if (line.startsWith(" ") || line === "") {
-			collector.mark(" ");
-		} else {
-			return null;
-		}
+	{
+		const walked1 = first(diff.split("\n"), (line): Returned<ChangeRun[] | null> | undefined => {
+			if (line.startsWith("@@")) {
+				collector.flush();
+			} else if (line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("Index:")) {
+				// File headers.
+			} else if (line.startsWith("-") || line.startsWith("+")) {
+				collector.mark(line[0]);
+			} else if (line.startsWith(" ") || line === "") {
+				collector.mark(" ");
+			} else {
+				return returning(null);
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return collector.finish();
 }
@@ -191,9 +203,9 @@ async function collectSessionEdits(sessionFile: string): Promise<SessionScan> {
 	let currentRequest = new Map<string, ChangeRun[]>();
 
 	const flushRequest = (): void => {
-		for (const runs of currentRequest.values()) {
+		each(currentRequest.values(), runs => {
 			if (runs.length > 0) scan.requestFiles.push(runs);
-		}
+		});
 		currentRequest = new Map();
 	};
 
@@ -209,15 +221,15 @@ async function collectSessionEdits(sessionFile: string): Promise<SessionScan> {
 			return;
 		}
 		if (message.role === "assistant" && Array.isArray(message.content)) {
-			for (const block of message.content) {
-				if (!block || typeof block !== "object") continue;
+			each(message.content, block => {
+				if (!block || typeof block !== "object") return;
 				const call = block as Record<string, unknown>;
-				if (call.type !== "toolCall" || !EDIT_TOOL_NAMES[String(call.name)]) continue;
+				if (call.type !== "toolCall" || !EDIT_TOOL_NAMES[String(call.name)]) return;
 				const args =
 					call.arguments && typeof call.arguments === "object" ? (call.arguments as Record<string, unknown>) : {};
 				const callPath = extractCallPath(args);
 				if (typeof call.id === "string" && callPath) callPaths.set(call.id, callPath);
-			}
+			});
 			return;
 		}
 		if (message.role !== "toolResult" || !EDIT_TOOL_NAMES[String(message.toolName)] || message.isError) return;
@@ -243,20 +255,27 @@ async function collectSessionEdits(sessionFile: string): Promise<SessionScan> {
 		}
 	};
 
-	for await (const chunk of stream) {
+	await forAwait(stream, async chunk => {
 		buffer += decoder.decode(chunk, { stream: true });
 		const parsed = Bun.JSONL.parseChunk(buffer);
-		for (const value of parsed.values) handleRecord(value);
+		each(parsed.values, value => {
+			handleRecord(value);
+		});
 		buffer = buffer.slice(parsed.read);
-	}
-	for (const value of Bun.JSONL.parse(`${buffer}\n`)) handleRecord(value);
+	});
+	each(Bun.JSONL.parse(`${buffer}\n`), value => {
+		handleRecord(value);
+	});
 	flushRequest();
 	return scan;
 }
 
 function sizeBucket(changedLines: number): string {
-	for (const [label, max] of SIZE_BUCKETS) {
-		if (changedLines <= max) return label;
+	{
+		const walked2 = first(SIZE_BUCKETS, ([label, max]): Returned<string> | undefined => {
+			if (changedLines <= max) return returning(label);
+		});
+		if (walked2) return walked2.value;
 	}
 	return SIZE_BUCKETS[SIZE_BUCKETS.length - 1][0];
 }
@@ -265,10 +284,10 @@ function printDistribution(title: string, counts: Map<string, number>, order?: s
 	const total = [...counts.values()].reduce((a, b) => a + b, 0);
 	const keys = order ?? [...counts.keys()].sort();
 	console.log(title);
-	for (const key of keys) {
+	each(keys, key => {
 		const count = counts.get(key) ?? 0;
 		console.log(`  ${key.padEnd(6)} ${String(count).padStart(6)}  ${((count / total) * 100).toFixed(1)}%`);
-	}
+	});
 }
 
 async function main(): Promise<number> {
@@ -294,10 +313,10 @@ async function main(): Promise<number> {
 		counters.sizes.set(sizeBucket(changed), (counters.sizes.get(sizeBucket(changed)) ?? 0) + 1);
 		const hunkKey = runs.length >= 3 ? "3+" : String(runs.length);
 		counters.hunks.set(hunkKey, (counters.hunks.get(hunkKey) ?? 0) + 1);
-		for (const run of runs) {
+		each(runs, run => {
 			const op = run.oldCount === 0 ? "insert" : run.newCount === 0 ? "delete" : "replace";
 			counters.ops.set(op, (counters.ops.get(op) ?? 0) + 1);
-		}
+		});
 	};
 	const report = (label: string, counters: ShapeCounters): void => {
 		counters.changed.sort((a, b) => a - b);
@@ -319,7 +338,8 @@ async function main(): Promise<number> {
 
 	let next = 0;
 	const workers = Array.from({ length: 16 }, async () => {
-		while (next < sessionFiles.length) {
+		await unfoldAsync(async () => {
+			if (!(next < sessionFiles.length)) return BREAK;
 			const file = sessionFiles[next++];
 			const scan = await collectSessionEdits(file).catch((): SessionScan => ({
 				edits: [],
@@ -328,12 +348,16 @@ async function main(): Promise<number> {
 				skipped: 0,
 			}));
 			skipped += scan.skipped;
-			for (const [format, count] of scan.formats) {
+			each(scan.formats, ([format, count]) => {
 				formatCounts.set(format, (formatCounts.get(format) ?? 0) + count);
-			}
-			for (const runs of scan.edits) accumulate(perCall, runs);
-			for (const runs of scan.requestFiles) accumulate(perRequestFile, runs);
-		}
+			});
+			each(scan.edits, runs => {
+				accumulate(perCall, runs);
+			});
+			each(scan.requestFiles, runs => {
+				accumulate(perRequestFile, runs);
+			});
+		});
 	});
 	await Promise.all(workers);
 

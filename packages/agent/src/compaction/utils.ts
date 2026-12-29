@@ -2,6 +2,7 @@
  * Shared utilities for compaction and branch summarization.
  */
 
+import { each } from "@oh-my-pi/pi-continuum";
 import type { Message, TextContent, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
 import { type Dialect, getDialectDefinition } from "@oh-my-pi/pi-ai/dialect";
 import { escapeHarmonyControlTokens } from "@oh-my-pi/pi-ai/utils/harmony-leak";
@@ -50,9 +51,9 @@ export function resolveReadTarget(path: string, result?: ToolResultMessage): Rea
 /** Index `toolResult` messages by `toolCallId`, for {@link extractFileOpsFromMessage}. */
 export function collectToolResultsByCallId(messages: Iterable<AgentMessage>): Map<string, ToolResultMessage> {
 	const byCallId = new Map<string, ToolResultMessage>();
-	for (const message of messages) {
+	each(messages, message => {
 		if (message.role === "toolResult") byCallId.set(message.toolCallId, message);
-	}
+	});
 	return byCallId;
 }
 
@@ -69,27 +70,27 @@ export function extractFileOpsFromMessage(
 	if (message.role !== "assistant") return;
 	if (!("content" in message) || !Array.isArray(message.content)) return;
 
-	for (const block of message.content) {
-		if (typeof block !== "object" || block === null) continue;
-		if (!("type" in block) || block.type !== "toolCall") continue;
-		if (!("arguments" in block) || !("name" in block)) continue;
+	message.content.forEach(block => {
+		if (typeof block !== "object" || block === null) return;
+		if (!("type" in block) || block.type !== "toolCall") return;
+		if (!("arguments" in block) || !("name" in block)) return;
 
 		const args = block.arguments as Record<string, unknown> | undefined;
-		if (!args) continue;
+		if (!args) return;
 
 		const result = "id" in block && typeof block.id === "string" ? toolResultsByCallId.get(block.id) : undefined;
 		const editedPaths = block.name === "edit" ? fileTargets(result)?.editedPaths : undefined;
 		if (editedPaths) {
-			for (const edited of editedPaths) fileOps.edited.add(edited);
-			continue;
+			editedPaths.forEach(edited => fileOps.edited.add(edited));
+			return;
 		}
 
 		const path = typeof args.path === "string" ? args.path : undefined;
-		if (!path) continue;
+		if (!path) return;
 
 		// Internal URIs (conflict://, local://, history://, …) and
 		// web URLs are not re-groundable files — keep them out of `<files>`.
-		if (snapcompact.isUrlSchemePath(path)) continue;
+		if (snapcompact.isUrlSchemePath(path)) return;
 
 		switch (block.name) {
 			case "read":
@@ -102,7 +103,7 @@ export function extractFileOpsFromMessage(
 				fileOps.edited.add(path);
 				break;
 		}
-	}
+	});
 }
 
 // ============================================================================
@@ -127,10 +128,10 @@ export function addSummaryFileOps(
 	details: { readFiles: readonly string[]; modifiedFiles: readonly string[] },
 ): void {
 	if (Array.isArray(details.readFiles)) {
-		for (const f of details.readFiles) fileOps.read.add(f);
+		details.readFiles.forEach(f => fileOps.read.add(f));
 	}
 	if (Array.isArray(details.modifiedFiles)) {
-		for (const f of details.modifiedFiles) fileOps.edited.add(f);
+		details.modifiedFiles.forEach(f => fileOps.edited.add(f));
 	}
 }
 
@@ -171,14 +172,14 @@ export function serializeConversation(messages: Message[], dialect?: Dialect, dr
 	// summarization anyway, so excluding them costs nothing and keeps garbage
 	// out of the summary input.
 	const uselessCallIds = new Set<string>();
-	for (const msg of messages) {
+	messages.forEach(msg => {
 		if (msg.role === "toolResult" && msg.useless === true && msg.isError !== true) {
 			uselessCallIds.add(msg.toolCallId);
 		}
-	}
+	});
 	if (dialect) {
 		const processed: Message[] = [];
-		for (const msg of messages) {
+		messages.forEach(msg => {
 			if (msg.role === "assistant") {
 				const content = msg.content.filter(
 					block =>
@@ -186,22 +187,22 @@ export function serializeConversation(messages: Message[], dialect?: Dialect, dr
 						(!dropThinking || block.type !== "thinking"),
 				);
 				if (content.length > 0) processed.push(content.length === msg.content.length ? msg : { ...msg, content });
-				continue;
+				return;
 			}
 			if (msg.role === "toolResult") {
-				if (uselessCallIds.has(msg.toolCallId)) continue;
+				if (uselessCallIds.has(msg.toolCallId)) return;
 				const text = toolResultSummaryText(msg.content);
-				if (!text) continue;
+				if (!text) return;
 				processed.push({ ...msg, content: [{ type: "text", text }] });
-				continue;
+				return;
 			}
 			processed.push(msg);
-		}
+		});
 		return getDialectDefinition(dialect).renderTranscript(processed);
 	}
 
 	const parts: string[] = [];
-	for (const msg of messages) {
+	messages.forEach(msg => {
 		if (msg.role === "user") {
 			const content = typeof msg.content === "string" ? msg.content : joinTextContent(msg.content, "");
 			if (content) parts.push(`[User]: ${content}`);
@@ -210,17 +211,16 @@ export function serializeConversation(messages: Message[], dialect?: Dialect, dr
 			const thinkingParts: string[] = [];
 			const toolCalls: ToolCall[] = [];
 
-			for (const block of msg.content) {
+			msg.content.forEach(block => {
 				if (block.type === "text") {
 					textParts.push(block.text);
 				} else if (block.type === "thinking") {
 					thinkingParts.push(block.thinking);
 				} else if (block.type === "toolCall") {
-					if (uselessCallIds.has(block.id)) continue;
+					if (uselessCallIds.has(block.id)) return;
 					toolCalls.push(block);
 				}
-			}
-
+			});
 			if (thinkingParts.length > 0) {
 				parts.push(`[Think]: ${thinkingParts.join("\n")}`);
 			}
@@ -231,11 +231,11 @@ export function serializeConversation(messages: Message[], dialect?: Dialect, dr
 				parts.push(`[Tool Call]: ${renderToolCalls(toolCalls)}`);
 			}
 		} else if (msg.role === "toolResult") {
-			if (uselessCallIds.has(msg.toolCallId)) continue;
+			if (uselessCallIds.has(msg.toolCallId)) return;
 			const text = toolResultSummaryText(msg.content);
 			if (text) parts.push(`[Tool Result]: ${text}`);
 		}
-	}
+	});
 
 	return parts.join("\n\n");
 }

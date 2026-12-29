@@ -4,6 +4,16 @@ import { type } from "@oh-my-pi/omptype";
 import { seedModels } from "../compat/providers";
 import type { FetchImpl, ModelSpec } from "../types";
 import { discoveryFetch, isRecord } from "../utils";
+import {
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	iterateAsync,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const GITLAB_DEFAULT_BASE_URL = "https://gitlab.com";
 const GRAPHQL_PATH = "/api/graphql";
@@ -263,11 +273,17 @@ async function selectGitLabDuoWorkflowCandidate<TSelection>(
 		}
 	}
 
-	for (const groupNamespace of await fetchTopLevelGroupNamespaceCandidates(config, baseUrl)) {
-		const selected = await resolveCandidate(groupNamespace);
-		if (selected) {
-			return selected;
-		}
+	{
+		const walked = await firstAsync(
+			await fetchTopLevelGroupNamespaceCandidates(config, baseUrl),
+			async (groupNamespace): Promise<Returned<TSelection | null> | undefined> => {
+				const selected = await resolveCandidate(groupNamespace);
+				if (selected) {
+					return returning(selected);
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	return null;
@@ -424,33 +440,38 @@ async function fetchTopLevelGroupNamespaceCandidates(
 	// so a misbehaving server cannot loop forever.
 	const fetchImpl = discoveryFetch(config.fetch);
 	let nextPage: string | undefined = "1";
-	for (let page = 0; page < GITLAB_DUO_WORKFLOW_MAX_GROUP_PAGES && nextPage; page++) {
-		const url = new URL(`${baseUrl}${GROUPS_PATH}`);
-		url.searchParams.set("top_level_only", "true");
-		url.searchParams.set("per_page", "100");
-		url.searchParams.set("order_by", "name");
-		url.searchParams.set("sort", "asc");
-		url.searchParams.set("page", nextPage);
+	await iterateAsync(
+		0 as number,
+		page => page < GITLAB_DUO_WORKFLOW_MAX_GROUP_PAGES && nextPage,
+		page => page + 1,
+		async () => {
+			const url = new URL(`${baseUrl}${GROUPS_PATH}`);
+			url.searchParams.set("top_level_only", "true");
+			url.searchParams.set("per_page", "100");
+			url.searchParams.set("order_by", "name");
+			url.searchParams.set("sort", "asc");
+			url.searchParams.set("page", nextPage!);
 
-		const result = await fetchGitLabJson(config, url, undefined, fetchImpl);
-		if (!result || !Array.isArray(result.payload)) {
-			break;
-		}
-		for (const group of result.payload) {
-			const rootNamespaceId = extractRootNamespaceId(group);
-			if (!rootNamespaceId) {
-				continue;
+			const result = await fetchGitLabJson(config, url, undefined, fetchImpl);
+			if (!result || !Array.isArray(result.payload)) {
+				return BREAK;
 			}
-			const namespacePath = extractNamespacePath(group);
-			candidates.push({
-				rootNamespaceId,
-				...(namespacePath ? { namespacePath } : {}),
-				source: "group",
-				preferred: hasDuoFeatureFlag(group),
+			each(result.payload, group => {
+				const rootNamespaceId = extractRootNamespaceId(group);
+				if (!rootNamespaceId) {
+					return;
+				}
+				const namespacePath = extractNamespacePath(group);
+				candidates.push({
+					rootNamespaceId,
+					...(namespacePath ? { namespacePath } : {}),
+					source: "group",
+					preferred: hasDuoFeatureFlag(group),
+				});
 			});
-		}
-		nextPage = nonEmptyHeader(result.headers.get("x-next-page"));
-	}
+			nextPage = nonEmptyHeader(result.headers.get("x-next-page"));
+		},
+	);
 	candidates.sort((left, right) => Number(right.preferred) - Number(left.preferred));
 	return candidates.map(candidate => ({
 		rootNamespaceId: candidate.rootNamespaceId,
@@ -651,29 +672,34 @@ async function discoverGitLabRemoteProjectPath(cwd: string | undefined, baseUrl:
 	const remoteUrls = parseGitRemoteUrls(gitConfigText);
 	const baseHost = parseUrlHost(baseUrl);
 	const basePath = parseUrlBasePath(baseUrl);
-	for (const remoteUrl of remoteUrls) {
-		const projectPath = parseGitLabRemoteProjectPath(remoteUrl, baseHost, basePath);
-		if (projectPath) {
-			return projectPath;
-		}
+	{
+		const walked1 = first(remoteUrls, (remoteUrl): Returned<string | null> | undefined => {
+			const projectPath = parseGitLabRemoteProjectPath(remoteUrl, baseHost, basePath);
+			if (projectPath) {
+				return returning(projectPath);
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return null;
 }
 
 async function readGitConfigText(startCwd: string): Promise<string | null> {
 	let current = path.resolve(startCwd);
-	while (true) {
-		const gitPath = path.join(current, ".git");
-		const configText = await readGitConfigFromDotGit(gitPath);
-		if (configText) {
-			return configText;
-		}
-		const parent = path.dirname(current);
-		if (parent === current) {
-			return null;
-		}
-		current = parent;
-	}
+	return (
+		await unfoldAsync(async (): Promise<Returned<string | null> | undefined> => {
+			const gitPath = path.join(current, ".git");
+			const configText = await readGitConfigFromDotGit(gitPath);
+			if (configText) {
+				return returning(configText);
+			}
+			const parent = path.dirname(current);
+			if (parent === current) {
+				return returning(null);
+			}
+			current = parent;
+		})
+	).value;
 }
 
 async function readGitConfigFromDotGit(gitPath: string): Promise<string | null> {
@@ -720,20 +746,20 @@ function parseGitDirFile(value: string): string | null {
 function parseGitRemoteUrls(configText: string): string[] {
 	const urls: string[] = [];
 	let inRemoteSection = false;
-	for (const line of configText.split(/\r?\n/)) {
+	each(configText.split(/\r?\n/), line => {
 		const section = line.match(/^\s*\[([^\]]+)\]/);
 		if (section) {
 			inRemoteSection = /^remote\s+"[^"]+"$/.test(section[1].trim());
-			continue;
+			return;
 		}
 		if (!inRemoteSection) {
-			continue;
+			return;
 		}
 		const match = line.match(/^\s*url\s*=\s*(.+?)\s*$/);
 		if (match?.[1]) {
 			urls.push(match[1]);
 		}
-	}
+	});
 	return urls;
 }
 

@@ -44,6 +44,18 @@ import { ALL_MUTATIONS, CATEGORY_MAP, type Mutation, type MutationInfo } from ".
 import identifierTaskTemplate from "./prompts/identifier-task.md" with { type: "text" };
 import mutationTaskTemplate from "./prompts/mutation-task.md" with { type: "text" };
 import structuralTaskTemplate from "./prompts/structural-task.md" with { type: "text" };
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	iterateAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const SUPPORTED_EXTENSIONS = new Set([".js", ".jsx", ".ts", ".tsx"]);
 using DEFAULT_SOURCE_REPO_DIR = TempDir.createSync("pi-mono-source");
@@ -200,8 +212,11 @@ async function ensureSourceRepo(typescriptDir: string): Promise<void> {
 
 function isExcluded(filePath: string): boolean {
 	const parts = filePath.split("/");
-	for (const part of parts) {
-		if (EXCLUDE_DIRS.has(part)) return true;
+	{
+		const walked = first(parts, (part): Returned<boolean> | undefined => {
+			if (EXCLUDE_DIRS.has(part)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	const filename = path.basename(filePath);
 	if (filename.includes(".test.") || filename.includes(".spec.") || filename.includes(".fixture.")) {
@@ -221,7 +236,7 @@ async function collectFiles(typescriptDir: string): Promise<string[]> {
 	async function walk(dir: string): Promise<void> {
 		if (isExcluded(dir)) return;
 		const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-		for (const entry of entries) {
+		await eachAsync(entries, async entry => {
 			const fullPath = path.join(dir, entry.name);
 			if (entry.isDirectory()) {
 				await walk(fullPath);
@@ -231,7 +246,7 @@ async function collectFiles(typescriptDir: string): Promise<string[]> {
 					candidates.push(fullPath);
 				}
 			}
-		}
+		});
 	}
 
 	await walk(sourceDir);
@@ -247,20 +262,37 @@ function findRepeatedLines(content: string, minRepeats = 2): Map<string, number[
 	const positions = new Map<string, number[]>();
 	const trivial = new Set(["{", "}", "};", ");", "],", "});", "return;", "break;", "continue;", ""]);
 
-	for (let i = 0; i < lines.length; i++) {
-		const stripped = lines[i].trim();
-		if (stripped.length < 10 || trivial.has(stripped)) continue;
-		const pos = positions.get(stripped) ?? [];
-		pos.push(i + 1);
-		positions.set(stripped, pos);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const stripped = lines[i].trim();
+			if (stripped.length < 10 || trivial.has(stripped)) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const pos = positions.get(stripped) ?? [];
+			pos.push(i + 1);
+			positions.set(stripped, pos);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	const result = new Map<string, number[]>();
-	for (const [line, pos] of positions) {
+	each(positions, ([line, pos]) => {
 		if (pos.length >= minRepeats) {
 			result.set(line, pos);
 		}
-	}
+	});
 	return result;
 }
 
@@ -278,12 +310,12 @@ function computeDensity(content: string): number {
 
 function findMaxIndent(content: string): number {
 	let maxIndent = 0;
-	for (const line of content.split("\n")) {
+	each(content.split("\n"), line => {
 		if (line.trim()) {
 			const indent = line.length - line.trimStart().length;
 			maxIndent = Math.max(maxIndent, indent);
 		}
-	}
+	});
 	return maxIndent;
 }
 
@@ -296,23 +328,34 @@ function findFunctionRanges(content: string): Array<[string, number, number]> {
 	let currentFunc: string | null = null;
 	let funcStart = 0;
 
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i];
-		const match = funcPattern.exec(line);
-		if (match && braceDepth === 0) {
-			if (currentFunc) {
-				ranges.push([currentFunc, funcStart, i]);
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const line = lines[i];
+			const match = funcPattern.exec(line);
+			if (match && braceDepth === 0) {
+				if (currentFunc) {
+					ranges.push([currentFunc, funcStart, i]);
+				}
+				currentFunc = match[1] ?? match[2];
+				funcStart = i + 1;
 			}
-			currentFunc = match[1] ?? match[2];
-			funcStart = i + 1;
-		}
 
-		braceDepth += (line.match(/\{/g) ?? []).length - (line.match(/\}/g) ?? []).length;
+			braceDepth += (line.match(/\{/g) ?? []).length - (line.match(/\}/g) ?? []).length;
 
-		if (currentFunc && braceDepth === 0 && line.includes("}")) {
-			ranges.push([currentFunc, funcStart, i + 1]);
-			currentFunc = null;
-		}
+			if (currentFunc && braceDepth === 0 && line.includes("}")) {
+				ranges.push([currentFunc, funcStart, i + 1]);
+				currentFunc = null;
+			}
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 
 	if (currentFunc) {
@@ -339,14 +382,14 @@ async function analyzeFile(filePath: string): Promise<FileEntry> {
 
 async function filterFiles(paths: string[], minLines = 30, maxLines = 800): Promise<FileEntry[]> {
 	const filtered: FileEntry[] = [];
-	for (const filePath of paths) {
+	await eachAsync(paths, async filePath => {
 		const content = await readFileAsync(filePath);
 		const lineCount = content.split("\n").length;
-		if (lineCount < minLines || lineCount > maxLines) continue;
-		if (!hasStructure(content)) continue;
+		if (lineCount < minLines || lineCount > maxLines) return;
+		if (!hasStructure(content)) return;
 		const entry = await analyzeFile(filePath);
 		filtered.push(entry);
-	}
+	});
 	return filtered;
 }
 
@@ -390,39 +433,53 @@ function scoreDifficulty(entry: FileEntry, lineNumber: number): number {
 	const contextStart = Math.max(0, lineNumber - 3);
 	const contextEnd = Math.min(lines.length, lineNumber + 2);
 	let trivialContext = 0;
-	for (let i = contextStart; i < contextEnd; i++) {
-		if (trivialLines.has(lines[i].trim())) trivialContext++;
+	{
+		let cursor3 = contextStart;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < contextEnd)) return BREAK;
+			if (trivialLines.has(lines[i].trim())) trivialContext++;
+
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 	if (trivialContext >= 3) score += 2;
 
 	// Similar variable names nearby
 	const funcName = findContainingFunction(entry, lineNumber);
 	if (funcName) {
-		for (const [name, start, end] of entry.functionRanges) {
+		first(entry.functionRanges, ([name, start, end]) => {
 			if (name === funcName) {
 				const funcLines = lines.slice(start - 1, end);
 				const identifiers = new Set(funcLines.join("\n").match(/\b[a-z][a-zA-Z0-9]*\b/g) ?? []);
 				let similarPairs = 0;
 				const ids = Array.from(identifiers);
-				for (const a of ids) {
-					for (const b of ids) {
+				each(ids, a => {
+					each(ids, b => {
 						if (a !== b && (a.startsWith(b) || b.startsWith(a) || a.includes(b) || b.includes(a))) {
 							similarPairs++;
 						}
-					}
-				}
+					});
+				});
 				if (similarPairs >= 3) score += 2;
-				break;
+				return BREAK;
 			}
-		}
+		});
 	}
 
 	return score;
 }
 
 function findContainingFunction(entry: FileEntry, lineNumber: number): string | null {
-	for (const [name, start, end] of entry.functionRanges) {
-		if (lineNumber >= start && lineNumber <= end) return name;
+	{
+		const walked1 = first(entry.functionRanges, ([name, start, end]): Returned<string | null> | undefined => {
+			if (lineNumber >= start && lineNumber <= end) return returning(name);
+		});
+		if (walked1) return walked1.value;
 	}
 	return null;
 }
@@ -459,8 +516,14 @@ function locateBug(
 	lineNumber: number,
 	lineCount: number,
 ): { functionName?: string; region?: "top" | "middle" | "end" } {
-	for (const [name, start, end] of findFunctionRanges(content)) {
-		if (lineNumber >= start && lineNumber <= end) return { functionName: name };
+	{
+		const walked2 = first(
+			findFunctionRanges(content),
+			([name, start, end]): Returned<{ functionName?: string; region?: "top" | "middle" | "end" }> | undefined => {
+				if (lineNumber >= start && lineNumber <= end) return returning({ functionName: name });
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	const ratio = lineCount > 0 ? lineNumber / lineCount : 0;
 	return { region: ratio < 0.33 ? "top" : ratio < 0.66 ? "middle" : "end" };
@@ -522,9 +585,9 @@ const STRUCTURAL_KINDS: Record<string, StructuralKind> = {
 
 function countTrimmedLine(lines: string[], needle: string): number {
 	let count = 0;
-	for (const line of lines) {
+	each(lines, line => {
 		if (line.trim() === needle) count++;
-	}
+	});
 	return count;
 }
 
@@ -534,9 +597,12 @@ function isAnchorLine(line: string): boolean {
 }
 
 function firstNonEmptyTrimmed(lines: string[]): string {
-	for (const line of lines) {
-		const trimmed = line.trim();
-		if (trimmed) return trimmed;
+	{
+		const walked3 = first(lines, (line): Returned<string> | undefined => {
+			const trimmed = line.trim();
+			if (trimmed) return returning(trimmed);
+		});
+		if (walked3) return walked3.value;
 	}
 	return "";
 }
@@ -559,9 +625,20 @@ function trimPlacement(
 
 /** Nearest non-blank line trimmed, scanning from `index` in `direction`. */
 function nearestVisibleLine(lines: string[], index: number, direction: 1 | -1): string {
-	for (let i = index; i >= 0 && i < lines.length; i += direction) {
-		const trimmed = lines[i].trim();
-		if (trimmed) return trimmed;
+	{
+		let i = index;
+		const spin4 = (budget4: number): Returned<string> | Break | undefined => {
+			if (!(i >= 0 && i < lines.length)) return BREAK;
+			const trimmed = lines[i].trim();
+			if (trimmed) return returning(trimmed);
+
+			i += direction;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin4(64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+		}
 	}
 	return "";
 }
@@ -611,8 +688,14 @@ function structuralPromptData(
 			const destination = nearestVisibleLine(inputLines, insert.start + insert.oldCore.length, 1);
 			const currentPrev = nearestVisibleLine(inputLines, remove.start - 1, -1);
 			if (![head, destination, currentPrev].every(isAnchorLine)) return null;
-			for (const anchor of [head, destination, currentPrev]) {
-				if (countTrimmedLine(inputLines, anchor) !== 1) return null;
+			{
+				const walked5 = first(
+					[head, destination, currentPrev],
+					(anchor): Returned<Record<string, unknown> | null> | undefined => {
+						if (countTrimmedLine(inputLines, anchor) !== 1) return returning(null);
+					},
+				);
+				if (walked5) return walked5.value;
 			}
 			return { head, destination, currentPrev };
 		}
@@ -752,7 +835,7 @@ function countChangedHunks(original: string, mutated: string): number {
 	const changes = diffLines(original, mutated);
 	let hunks = 0;
 	let inChangedChunk = false;
-	for (const change of changes) {
+	each(changes, change => {
 		if (change.added || change.removed) {
 			if (!inChangedChunk) {
 				hunks++;
@@ -761,18 +844,18 @@ function countChangedHunks(original: string, mutated: string): number {
 		} else {
 			inChangedChunk = false;
 		}
-	}
+	});
 	return hunks;
 }
 
 function countChangedLines(original: string, mutated: string): number {
 	const changes = diffLines(original, mutated);
 	let changedLines = 0;
-	for (const change of changes) {
-		if (!change.added && !change.removed) continue;
+	each(changes, change => {
+		if (!change.added && !change.removed) return;
 		const split = change.value.split("\n");
 		changedLines += split.filter((line, idx) => idx < split.length - 1 || line.length > 0).length;
-	}
+	});
 	return changedLines;
 }
 
@@ -781,10 +864,21 @@ function countPositionalLineChanges(original: string, mutated: string): number {
 	const mutatedLines = mutated.split("\n");
 	const max = Math.max(originalLines.length, mutatedLines.length);
 	let changed = 0;
-	for (let i = 0; i < max; i++) {
-		if ((originalLines[i] ?? "") !== (mutatedLines[i] ?? "")) {
-			changed++;
-		}
+	{
+		let cursor4 = 0;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < max)) return BREAK;
+			if ((originalLines[i] ?? "") !== (mutatedLines[i] ?? "")) {
+				changed++;
+			}
+
+			if (budget5 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
 	return changed;
 }
@@ -795,16 +889,27 @@ function countPositionalLineHunks(original: string, mutated: string): number {
 	const max = Math.max(originalLines.length, mutatedLines.length);
 	let hunks = 0;
 	let inChanged = false;
-	for (let i = 0; i < max; i++) {
-		const changed = (originalLines[i] ?? "") !== (mutatedLines[i] ?? "");
-		if (changed) {
-			if (!inChanged) {
-				hunks++;
-				inChanged = true;
+	{
+		let cursor5 = 0;
+		const spin6 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < max)) return BREAK;
+			const changed = (originalLines[i] ?? "") !== (mutatedLines[i] ?? "");
+			if (changed) {
+				if (!inChanged) {
+					hunks++;
+					inChanged = true;
+				}
+			} else {
+				inChanged = false;
 			}
-		} else {
-			inChanged = false;
-		}
+
+			if (budget6 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor5, 64));
 	}
 	return hunks;
 }
@@ -860,50 +965,62 @@ function resolveFormattedMutationInfo(
 	let newLine = 1;
 	let index = 0;
 
-	while (index < changes.length) {
-		const change = changes[index];
-		if (!change.added && !change.removed) {
-			const unchangedCount = splitChangedLines(change.value).length;
-			oldLine += unchangedCount;
-			newLine += unchangedCount;
-			index++;
-			continue;
-		}
+	{
+		const spin8 = (budget7: number): Break | undefined => {
+			if (!(index < changes.length)) return BREAK;
+			const change = changes[index];
+			if (!change.added && !change.removed) {
+				const unchangedCount = splitChangedLines(change.value).length;
+				oldLine += unchangedCount;
+				newLine += unchangedCount;
+				index++;
+				return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			}
 
-		const hunk: DiffHunk = {
-			oldStart: oldLine,
-			oldEnd: oldLine - 1,
-			newStart: newLine,
-			newEnd: newLine - 1,
-			removedLines: [],
-			addedLines: [],
+			const hunk: DiffHunk = {
+				oldStart: oldLine,
+				oldEnd: oldLine - 1,
+				newStart: newLine,
+				newEnd: newLine - 1,
+				removedLines: [],
+				addedLines: [],
+			};
+
+			{
+				const spin7 = (budget8: number): Break | undefined => {
+					if (!(index < changes.length)) return BREAK;
+					const part = changes[index];
+					if (!part.added && !part.removed) return BREAK;
+					const lines = splitChangedLines(part.value);
+					if (part.removed) {
+						hunk.removedLines.push(...lines);
+						oldLine += lines.length;
+						hunk.oldEnd = oldLine - 1;
+					}
+					if (part.added) {
+						hunk.addedLines.push(...lines);
+						newLine += lines.length;
+						hunk.newEnd = newLine - 1;
+					}
+					index++;
+
+					return budget8 === 0 ? undefined : spin7(budget8 - 1);
+				};
+				unfold(() => spin7(64));
+			}
+
+			hunks.push(hunk);
+
+			return budget7 === 0 ? undefined : spin8(budget7 - 1);
 		};
-
-		while (index < changes.length) {
-			const part = changes[index];
-			if (!part.added && !part.removed) break;
-			const lines = splitChangedLines(part.value);
-			if (part.removed) {
-				hunk.removedLines.push(...lines);
-				oldLine += lines.length;
-				hunk.oldEnd = oldLine - 1;
-			}
-			if (part.added) {
-				hunk.addedLines.push(...lines);
-				newLine += lines.length;
-				hunk.newEnd = newLine - 1;
-			}
-			index++;
-		}
-
-		hunks.push(hunk);
+		unfold(() => spin8(64));
 	}
 
 	if (hunks.length === 0) return null;
 
 	let chosen = hunks[0];
 	let bestDistance = Number.POSITIVE_INFINITY;
-	for (const hunk of hunks) {
+	each(hunks, hunk => {
 		const oldDistance = distanceToRange(fallbackInfo.lineNumber, hunk.oldStart, hunk.oldEnd);
 		const newDistance = distanceToRange(fallbackInfo.lineNumber, hunk.newStart, hunk.newEnd);
 		const distance = Math.min(oldDistance, newDistance);
@@ -911,7 +1028,7 @@ function resolveFormattedMutationInfo(
 			bestDistance = distance;
 			chosen = hunk;
 		}
-	}
+	});
 
 	const mutatedLines = mutatedContent.split("\n");
 	const originalLines = originalContent.split("\n");
@@ -960,87 +1077,95 @@ async function generateCase(
 
 	const targetMinScore = minScore ?? { easy: 0, medium: 2, hard: 5, nightmare: 8 }[difficulty] ?? 0;
 
-	for (let attempt = 0; attempt < attemptLimit; attempt++) {
-		const entry = applicable[Math.floor(rng() * applicable.length)];
-		let mutatedContent: string;
-		let rawInfo: MutationInfo;
-		try {
-			[mutatedContent, rawInfo] = mutation.mutate(entry.content, rng);
-		} catch {
-			continue;
-		}
-		if (mutatedContent === entry.content) continue;
-		const changedHunks = countChangedHunks(entry.content, mutatedContent);
-		const changedLines = countChangedLines(entry.content, mutatedContent);
-		const positionalHunks = countPositionalLineHunks(entry.content, mutatedContent);
-		const positionalChanges = countPositionalLineChanges(entry.content, mutatedContent);
-		const isStructural = mutation.category === "structural";
-		const isMultiEdit = mutation.multiHunk === true;
-		if (!isStructural && !isMultiEdit) {
-			if (changedHunks !== 1) continue;
-			if (positionalHunks !== 1) continue;
-			if (changedLines > 30 || positionalChanges > 30) continue;
-		}
-		// Coarse pre-format lower bound: removed+added always >= the run-based
-		// metric, so anything below the minimum can be rejected before Prettier.
-		if (sizeRange && changedLines < sizeRange[0]) continue;
+	{
+		const walked6 = await iterateAsync(
+			0 as number,
+			attempt => attempt < attemptLimit,
+			attempt => attempt + 1,
+			async (): Promise<Returned<CaseResult | null> | undefined> => {
+				const entry = applicable[Math.floor(rng() * applicable.length)];
+				let mutatedContent: string;
+				let rawInfo: MutationInfo;
+				try {
+					[mutatedContent, rawInfo] = mutation.mutate(entry.content, rng);
+				} catch {
+					return;
+				}
+				if (mutatedContent === entry.content) return;
+				const changedHunks = countChangedHunks(entry.content, mutatedContent);
+				const changedLines = countChangedLines(entry.content, mutatedContent);
+				const positionalHunks = countPositionalLineHunks(entry.content, mutatedContent);
+				const positionalChanges = countPositionalLineChanges(entry.content, mutatedContent);
+				const isStructural = mutation.category === "structural";
+				const isMultiEdit = mutation.multiHunk === true;
+				if (!isStructural && !isMultiEdit) {
+					if (changedHunks !== 1) return;
+					if (positionalHunks !== 1) return;
+					if (changedLines > 30 || positionalChanges > 30) return;
+				}
+				// Coarse pre-format lower bound: removed+added always >= the run-based
+				// metric, so anything below the minimum can be rejected before Prettier.
+				if (sizeRange && changedLines < sizeRange[0]) return;
 
-		if (!regionAvailable(usedLines, entry.path, rawInfo.lineNumber)) continue;
+				if (!regionAvailable(usedLines, entry.path, rawInfo.lineNumber)) return;
 
-		const diffScore = scoreDifficulty(entry, rawInfo.lineNumber);
+				const diffScore = scoreDifficulty(entry, rawInfo.lineNumber);
 
-		if (difficulty === "nightmare") {
-			const lines = entry.content.split("\n");
-			if (rawInfo.lineNumber <= lines.length) {
-				const lineContent = lines[rawInfo.lineNumber - 1].trim();
-				if (!entry.repeatedLines.has(lineContent)) continue;
-			}
-		}
+				if (difficulty === "nightmare") {
+					const lines = entry.content.split("\n");
+					if (rawInfo.lineNumber <= lines.length) {
+						const lineContent = lines[rawInfo.lineNumber - 1].trim();
+						if (!entry.repeatedLines.has(lineContent)) return;
+					}
+				}
 
-		if (diffScore < targetMinScore) continue;
+				if (diffScore < targetMinScore) return;
 
-		const filename = path.basename(entry.path);
-		const [formattedInput, formattedExpected] = await Promise.all([
-			formatContent(filename, mutatedContent),
-			formatContent(filename, entry.content),
-		]);
-		const normalizedMutated = ensureTrailingNewline(formattedInput.formatted);
-		const normalizedOriginal = ensureTrailingNewline(formattedExpected.formatted);
-		const finalInfo = resolveFormattedMutationInfo(normalizedOriginal, normalizedMutated, rawInfo);
-		if (!finalInfo) continue;
+				const filename = path.basename(entry.path);
+				const [formattedInput, formattedExpected] = await Promise.all([
+					formatContent(filename, mutatedContent),
+					formatContent(filename, entry.content),
+				]);
+				const normalizedMutated = ensureTrailingNewline(formattedInput.formatted);
+				const normalizedOriginal = ensureTrailingNewline(formattedExpected.formatted);
+				const finalInfo = resolveFormattedMutationInfo(normalizedOriginal, normalizedMutated, rawInfo);
+				if (!finalInfo) return;
 
-		// Enforce the size target with the same metric edit-shape-stats.ts uses:
-		// sum of max(old, new) per change run, on the formatted input/expected.
-		if (sizeRange) {
-			const finalChanged = placementsFromDiff(normalizedMutated, normalizedOriginal).reduce(
-				(sum, placement) => sum + Math.max(placement.oldLen, placement.newLines.length),
-				0,
-			);
-			if (finalChanged < sizeRange[0] || finalChanged > sizeRange[1]) continue;
-		}
+				// Enforce the size target with the same metric edit-shape-stats.ts uses:
+				// sum of max(old, new) per change run, on the formatted input/expected.
+				if (sizeRange) {
+					const finalChanged = placementsFromDiff(normalizedMutated, normalizedOriginal).reduce(
+						(sum, placement) => sum + Math.max(placement.oldLen, placement.newLines.length),
+						0,
+					);
+					if (finalChanged < sizeRange[0] || finalChanged > sizeRange[1]) return;
+				}
 
-		const taskPrompt = buildPrompt(
-			entry.path,
-			mutation,
-			finalInfo,
-			difficulty,
-			normalizedMutated,
-			normalizedOriginal,
+				const taskPrompt = buildPrompt(
+					entry.path,
+					mutation,
+					finalInfo,
+					difficulty,
+					normalizedMutated,
+					normalizedOriginal,
+				);
+				if (!taskPrompt) return;
+
+				recordRegion(usedLines, entry.path, rawInfo.lineNumber);
+				return returning({
+					caseId: "",
+					mutation,
+					finalInfo,
+					filePath: entry.path,
+					formattedMutatedContent: normalizedMutated,
+					formattedOriginalContent: normalizedOriginal,
+					prompt: taskPrompt,
+					difficulty,
+					difficultyScore: diffScore,
+				});
+			},
 		);
-		if (!taskPrompt) continue;
-
-		recordRegion(usedLines, entry.path, rawInfo.lineNumber);
-		return {
-			caseId: "",
-			mutation,
-			finalInfo,
-			filePath: entry.path,
-			formattedMutatedContent: normalizedMutated,
-			formattedOriginalContent: normalizedOriginal,
-			prompt: taskPrompt,
-			difficulty,
-			difficultyScore: diffScore,
-		};
+		if (walked6) return walked6.value;
 	}
 
 	return null;
@@ -1057,9 +1182,9 @@ interface TarEntry {
 
 async function writeTarball(entries: TarEntry[], outputPath: string): Promise<void> {
 	const data: Record<string, string> = {};
-	for (const entry of entries) {
+	each(entries, entry => {
 		data[entry.name] = entry.content;
-	}
+	});
 	await Bun.Archive.write(outputPath, data, { compress: "gzip" });
 }
 
@@ -1177,70 +1302,77 @@ async function main(): Promise<number> {
 
 	const fallbackOrder: Difficulty[] = ["hard", "medium", "easy"];
 
-	for (const mutation of mutations) {
+	await eachAsync(mutations, async mutation => {
 		const plan = MUTATION_PLANS[mutation.name] ?? { count: 4 };
 		const count = Math.max(1, Math.round(plan.count * args.countScale));
 		const difficultiesForType = chooseDifficulties(difficulties, count);
 		let generated = 0;
 
-		for (let index = 0; index < count; index++) {
-			const difficulty = difficultiesForType[index];
-			const sizeRange = plan.sizes ? plan.sizes[index % plan.sizes.length] : null;
-			let result = await generateCase(rng, mutation, files, usedLines, difficulty, args.minScore, sizeRange);
+		await iterateAsync(
+			0 as number,
+			index => index < count,
+			index => index + 1,
+			async (index: number) => {
+				const difficulty = difficultiesForType[index];
+				const sizeRange = plan.sizes ? plan.sizes[index % plan.sizes.length] : null;
+				let result = await generateCase(rng, mutation, files, usedLines, difficulty, args.minScore, sizeRange);
 
-			if (!result) {
-				for (const fallback of fallbackOrder) {
-					if (fallback === difficulty) continue;
-					result = await generateCase(rng, mutation, files, usedLines, fallback, 0, sizeRange);
-					if (result) {
-						console.log(`Note: ${mutation.name} case ${index + 1} fell back from ${difficulty} to ${fallback}`);
-						break;
-					}
+				if (!result) {
+					await firstAsync(fallbackOrder, async fallback => {
+						if (fallback === difficulty) return;
+						result = await generateCase(rng, mutation, files, usedLines, fallback, 0, sizeRange);
+						if (result) {
+							console.log(
+								`Note: ${mutation.name} case ${index + 1} fell back from ${difficulty} to ${fallback}`,
+							);
+							return BREAK;
+						}
+					});
 				}
-			}
 
-			if (!result) {
-				console.log(`Warning: Skipping ${mutation.name} case ${index + 1} (no applicable files left)`);
-				continue;
-			}
+				if (!result) {
+					console.log(`Warning: Skipping ${mutation.name} case ${index + 1} (no applicable files left)`);
+					return;
+				}
 
-			generated++;
-			const caseId = `${mutation.category}-${mutation.name}-${String(index + 1).padStart(3, "0")}`;
-			results.push({
-				...result,
-				caseId,
-			});
-		}
+				generated++;
+				const caseId = `${mutation.category}-${mutation.name}-${String(index + 1).padStart(3, "0")}`;
+				results.push({
+					...result,
+					caseId,
+				});
+			},
+		);
 
 		if (generated === 0) {
 			console.log(`Warning: No cases generated for ${mutation.name} (mutation may be too rare)`);
 		} else if (generated < count) {
 			console.log(`Note: Only ${generated}/${count} cases generated for ${mutation.name}`);
 		}
-	}
+	});
 
 	if (args.dryRun) {
 		const byDifficulty = new Map<Difficulty, CaseResult[]>();
-		for (const result of results) {
+		each(results, result => {
 			const list = byDifficulty.get(result.difficulty) ?? [];
 			list.push(result);
 			byDifficulty.set(result.difficulty, list);
-		}
+		});
 
-		for (const diff of difficulties) {
+		each(difficulties, diff => {
 			const cases = byDifficulty.get(diff) ?? [];
 			console.log(`\n${diff.toUpperCase()} (${cases.length} cases):`);
-			for (const result of cases.slice(0, 5)) {
+			each(cases.slice(0, 5), result => {
 				const rel = path.relative(typescriptDir, result.filePath);
 				console.log(`  ${result.caseId}: ${rel}`);
 				console.log(
 					`    score=${result.difficultyScore}, lines=${result.formattedOriginalContent.split("\n").length}`,
 				);
-			}
+			});
 			if (cases.length > 5) {
 				console.log(`  ... and ${cases.length - 5} more`);
 			}
-		}
+		});
 
 		const scores = results.map(r => r.difficultyScore);
 		const min = Math.min(...scores);
@@ -1251,9 +1383,9 @@ async function main(): Promise<number> {
 	}
 
 	const tarEntries: Promise<TarEntry[]>[] = [];
-	for (const result of results) {
+	each(results, result => {
 		tarEntries.push(buildCaseEntries(result, typescriptDir));
-	}
+	});
 
 	await writeTarball((await Promise.all(tarEntries)).flat(), args.output);
 

@@ -77,20 +77,16 @@ export function wireModelKey(model: Model): string {
 /** Whether two tool lists match in everything but descriptions (names, schemas, strictness, loading, wire format). */
 export function sameToolSchemas(left: readonly Tool[], right: readonly Tool[]): boolean {
 	if (left.length !== right.length) return false;
-	for (let index = 0; index < left.length; index++) {
-		const a = left[index]!;
+	return left.every((a, index) => {
 		const b = right[index]!;
-		if (
-			a.name !== b.name ||
-			a.strict !== b.strict ||
-			a.deferLoading !== b.deferLoading ||
-			JSON.stringify(a.native) !== JSON.stringify(b.native) ||
-			a.customFormat !== b.customFormat ||
-			a.customWireName !== b.customWireName ||
-			JSON.stringify(a.parameters) !== JSON.stringify(b.parameters)
-		) {
-			return false;
-		}
-	}
-	return true;
+		return (
+			a.name === b.name &&
+			a.strict === b.strict &&
+			a.deferLoading === b.deferLoading &&
+			JSON.stringify(a.native) === JSON.stringify(b.native) &&
+			a.customFormat === b.customFormat &&
+			a.customWireName === b.customWireName &&
+			JSON.stringify(a.parameters) === JSON.stringify(b.parameters)
+		);
+	});
 }

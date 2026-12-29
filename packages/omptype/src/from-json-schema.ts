@@ -27,6 +27,7 @@ import { type EmbeddableSchema, type IR, IR_BRAND } from "./ir";
 import type { Issue } from "./jsonschema/interpret";
 import { Validator, type ValidatorOptions } from "./jsonschema/validator";
 import { type BaseType, type } from "./type";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options for {@link fromJsonSchema}. */
 export type FromJsonSchemaOptions = ValidatorOptions;
@@ -76,9 +77,20 @@ export function fromJsonSchema(schema: unknown, options?: FromJsonSchemaOptions)
 function toErrors(issues: readonly Issue[], value: unknown): OmpErrors {
 	if (issues.length === 0) return new OmpErrors([], "a value matching the JSON Schema", value);
 	const errors = new OmpErrors(issues[0].path, issues[0].expected, issues[0].data);
-	for (let index = 1; index < issues.length; index++) {
-		const issue = issues[index];
-		errors.append(new OmpErrors(issue.path, issue.expected, issue.data));
+	{
+		let cursor = 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < issues.length)) return BREAK;
+			const issue = issues[index];
+			errors.append(new OmpErrors(issue.path, issue.expected, issue.data));
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return errors;
 }

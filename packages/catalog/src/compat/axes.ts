@@ -12,6 +12,7 @@
 import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
 import { STANDARD_EFFORTS, type StandardEffort, THINKING_EFFORTS } from "../effort";
 import { INPUT_MODALITIES, MODEL_KINDS, SAMPLING_PARAMETER_NAMES, type ThinkingControlMode } from "../types";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Value shape a directive accepts (see `rules/README.md`). */
 export type AxisShape = "scalar" | "array" | "object";
@@ -850,7 +851,7 @@ function isPayloadScalar(value: unknown): value is string | number | boolean {
 /** JSON object payload → resolved JSON, with the KDL compiler's key rules (`extra-body` subtrees stay verbatim). */
 function payloadValue(directive: string, object: Record<string, unknown>, verbatim: boolean): Record<string, unknown> {
 	const resolved: Record<string, unknown> = {};
-	for (const name in object) {
+	each(forInKeys(object), name => {
 		if (!verbatim && /[A-Z]/.test(name)) {
 			throw new Error(`\`${directive}\`: object payload key \`${name}\` must be kebab-case`);
 		}
@@ -859,7 +860,7 @@ function payloadValue(directive: string, object: Record<string, unknown>, verbat
 		if (isPayloadScalar(value)) resolved[key] = value;
 		else if (isRecord(value)) resolved[key] = payloadValue(directive, value, verbatim || name === "extra-body");
 		else throw new Error(`\`${directive}\`: payload key \`${name}\` must be a scalar or an object`);
-	}
+	});
 	return resolved;
 }
 
@@ -902,12 +903,12 @@ export function isRuleDirective(name: string): boolean {
  */
 export function compileRuleDirectives(directives: Readonly<Record<string, unknown>>): RuleAxes {
 	const axes: RuleAxes = { wire: {}, thinking: {}, catalog: {} };
-	for (const name in directives) {
+	each(forInKeys(directives), name => {
 		const axis = AXES[name];
 		if (!axis) throw new Error(`unknown directive \`${name}\``);
 		const map = axes[axis.set];
 		if (axis.key in map) throw new Error(`axis \`${axis.key}\` assigned twice`);
 		map[axis.key] = directiveValue(name, axis, directives[name]);
-	}
+	});
 	return axes;
 }

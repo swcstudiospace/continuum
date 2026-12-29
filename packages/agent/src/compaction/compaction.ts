@@ -5,6 +5,7 @@
  * and after compaction the session is reloaded.
  */
 
+import { eachAsync, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum";
 import {
 	type AnthropicCompactionFiles,
 	type Api,
@@ -142,7 +143,11 @@ function extractFileOperations(
 	}
 
 	const toolResults = collectToolResultsByCallId(messages);
-	for (let i = 0; i < end; i++) extractFileOpsFromMessage(messages[i], fileOps, toolResults);
+	let index = 0;
+	unfold(() => {
+		if (index >= end) return true;
+		extractFileOpsFromMessage(messages[index++], fileOps, toolResults);
+	});
 
 	return fileOps;
 }
@@ -354,14 +359,15 @@ function getAssistantUsage(msg: AgentMessage): Usage | undefined {
  * Find the last non-aborted assistant message usage from session entries.
  */
 export function getLastAssistantUsage(entries: SessionEntry[]): Usage | undefined {
-	for (let i = entries.length - 1; i >= 0; i--) {
-		const entry = entries[i];
+	let i = entries.length - 1;
+	return unfold<{ readonly usage: Usage | undefined }>(() => {
+		if (i < 0) return { usage: undefined };
+		const entry = entries[i--];
 		if (entry.type === "message") {
 			const usage = getAssistantUsage(entry.message);
-			if (usage) return usage;
+			if (usage) return { usage };
 		}
-	}
-	return undefined;
+	}).usage;
 }
 
 /**
@@ -481,7 +487,10 @@ export function resolveThresholdTokens(contextWindow: number, settings: Compacti
  */
 function findValidCutPoints(entries: SessionEntry[], startIndex: number, endIndex: number): number[] {
 	const cutPoints: number[] = [];
-	for (let i = startIndex; i < endIndex; i++) {
+	let index = startIndex;
+	unfold(() => {
+		if (index >= endIndex) return true;
+		const i = index++;
 		const entry = entries[i];
 		switch (entry.type) {
 			case "message": {
@@ -515,7 +524,7 @@ function findValidCutPoints(entries: SessionEntry[], startIndex: number, endInde
 		if (entry.type === "branch_summary" || (entry.type === "custom_message" && !entry.excludeFromContext)) {
 			cutPoints.push(i);
 		}
-	}
+	});
 	return cutPoints;
 }
 
@@ -543,12 +552,12 @@ export function isTurnStartEntry(entry: SessionEntry): boolean {
  * Execution messages are treated like user messages for turn boundaries.
  */
 export function findTurnStartIndex(entries: SessionEntry[], entryIndex: number, startIndex: number): number {
-	for (let i = entryIndex; i >= startIndex; i--) {
-		if (isTurnStartEntry(entries[i])) {
-			return i;
-		}
-	}
-	return -1;
+	let i = entryIndex;
+	return unfold<number>(() => {
+		if (i < startIndex) return -1;
+		if (isTurnStartEntry(entries[i])) return i;
+		i--;
+	});
 }
 
 export interface CutPointResult {
@@ -596,44 +605,42 @@ export function findCutPoint(
 	let accumulatedTokens = 0;
 	// The latest surviving assistant turn replays byte-for-byte, signatures of
 	// abandoned tool calls included, so it is counted as the latest.
-	let latestTurnIndex = -1;
-	for (let i = entries.length - 1; i >= 0 && latestTurnIndex < 0; i--) {
-		const message = getMessageFromEntry(entries[i]);
-		if (message?.role === "assistant" && isSurvivingAssistant(message)) latestTurnIndex = i;
-	}
+	const latestTurnIndex = entries.findLastIndex(entry => {
+		const message = getMessageFromEntry(entry);
+		return message?.role === "assistant" && isSurvivingAssistant(message);
+	});
 	let cutPointIndex = cutPoints.length - 1;
 	let cutIndex = cutPoints[cutPointIndex];
 
-	for (let i = endIndex - 1; i >= startIndex; i--) {
-		const entry = entries[i];
-		const message = getMessageFromEntry(entry);
+	let scan = endIndex - 1;
+	unfold(() => {
+		if (scan < startIndex) return true;
+		const i = scan--;
+		const message = getMessageFromEntry(entries[i]);
 		if (message) {
 			accumulatedTokens +=
 				i === latestTurnIndex ? tokenizer.countLatestTurn(message) : tokenizer.countMessage(message);
 		}
-		if (i !== cutPoints[cutPointIndex]) continue;
-		if (accumulatedTokens > keepRecentTokens) break;
+		if (i !== cutPoints[cutPointIndex]) return;
+		if (accumulatedTokens > keepRecentTokens) return true;
 		cutIndex = i;
 		cutPointIndex--;
-	}
+	});
 
 	const isTurnStart = isTurnStartEntry(entries[cutIndex]);
 	const turnStartIndex = isTurnStart ? -1 : findTurnStartIndex(entries, cutIndex, startIndex);
 
 	// Scan backwards from cutIndex to include any non-message entries (settings changes, etc.)
-	while (cutIndex > startIndex) {
+	unfold(() => {
+		if (cutIndex <= startIndex) return true;
 		const prevEntry = entries[cutIndex - 1];
 		// Stop at session header, compaction, or reset boundaries
-		if (prevEntry.type === "compaction" || prevEntry.type === "reset_boundary") {
-			break;
-		}
-		if (getMessageFromEntry(prevEntry)) {
-			// Stop if we hit any entry that contributes a message
-			break;
-		}
+		if (prevEntry.type === "compaction" || prevEntry.type === "reset_boundary") return true;
+		// Stop if we hit any entry that contributes a message
+		if (getMessageFromEntry(prevEntry)) return true;
 		// Include this non-message entry (settings change, label, etc.)
 		cutIndex--;
-	}
+	});
 
 	return {
 		firstKeptEntryIndex: cutIndex,
@@ -999,25 +1006,26 @@ export async function generateSummary(
 		messageTokens ??= [];
 		let tokens = 0;
 		let end = start;
-		while (end < llmMessages.length) {
-			const count = (messageTokens[end] ??= tokenizer.countTokens(
+		unfold(() => {
+			if (end >= llmMessages.length) return true;
+			const count = (messageTokens![end] ??= tokenizer.countTokens(
 				serializeConversationForSummary([llmMessages[end]], dialect, dropThinking),
 				"strict",
 			));
-			if (end > start && tokens + count > budgetTokens) break;
+			if (end > start && tokens + count > budgetTokens) return true;
 			tokens += count;
 			end++;
-		}
+		});
 		// Separators can make the packed conversation larger than the sum of
 		// its parts. Split at a message boundary rather than discard its tail.
-		for (;;) {
+		return unfold(() => {
 			const text = serializeConversationForSummary(llmMessages.slice(start, end), dialect, dropThinking);
 			const budget = tokenizer.checkTokenBudget(text, budgetTokens);
 			if (budget.fits || end <= start + 1) return { text, budget, end };
 			end--;
-		}
+		});
 	}
-	do {
+	await unfoldAsync<true>(async () => {
 		// Cancellation ends the fold: no window starts on an aborted signal.
 		if (signal?.aborted) throw new AIError.AbortError("Summarization aborted", { cause: signal.reason });
 		// The previous call's actual output is input to this one. Pack only
@@ -1057,11 +1065,12 @@ export async function generateSummary(
 				throw error;
 			}
 			inputBudget = carriedTokens + Math.max(minSummaryInputTokens(model), Math.floor(sent / 2));
-			continue;
+			return;
 		}
 		if (!carriedSummary.trim()) throw new Error("Summarization failed: empty summary");
 		start = end;
-	} while (start < llmMessages.length);
+		if (start >= llmMessages.length) return true;
+	});
 	return carriedSummary ?? "";
 }
 
@@ -1580,13 +1589,11 @@ export function findReadableCompactionIndex(
 	settings: CompactionSettings,
 	activeModel?: Model,
 ): number {
-	for (let i = pathEntries.length - 1; i >= 0; i--) {
-		if (pathEntries[i].type !== "compaction") continue;
-		const entry = pathEntries[i] as CompactionEntry;
-		if (activeModel && !remotePreserveReusable(entry.preserveData, activeModel, settings)) continue;
-		return i;
-	}
-	return -1;
+	return pathEntries.findLastIndex(
+		entry =>
+			entry.type === "compaction" &&
+			(!activeModel || remotePreserveReusable(entry.preserveData, activeModel, settings)),
+	);
 }
 
 /**
@@ -1630,13 +1637,7 @@ function prepareCompactionUnlabeled(
 	// remote snapshot-to-commit interval. It does not bound a local or Anthropic
 	// compaction's retained tail: the context sends that tail from where the
 	// compaction kept it, before the reset too (`buildSessionContext`).
-	let resetBoundaryIndex = -1;
-	for (let i = pathEntries.length - 1; i >= 0; i--) {
-		if (pathEntries[i].type === "reset_boundary") {
-			resetBoundaryIndex = i;
-			break;
-		}
-	}
+	const resetBoundaryIndex = pathEntries.findLastIndex(entry => entry.type === "reset_boundary");
 	if (resetBoundaryIndex > prevCompactionIndex) {
 		prevCompactionIndex = -1;
 	}
@@ -1661,12 +1662,8 @@ function prepareCompactionUnlabeled(
 	} else if (previousCompaction) {
 		// Local and Anthropic summaries exclude the retained tail, whose
 		// original entries precede the compaction record.
-		for (let i = 0; i < prevCompactionIndex; i++) {
-			if (pathEntries[i].id === previousCompaction.firstKeptEntryId) {
-				boundaryStart = i;
-				break;
-			}
-		}
+		const keptIndex = pathEntries.findIndex(entry => entry.id === previousCompaction.firstKeptEntryId);
+		if (keptIndex >= 0 && keptIndex < prevCompactionIndex) boundaryStart = keptIndex;
 		if (previousCompaction.firstKeptEntryId === "" && previousCompaction.providerReplayThroughEntryId) {
 			// An empty snapshot tail can still have turns appended during
 			// background compaction; those start after the summarized snapshot.
@@ -1681,13 +1678,15 @@ function prepareCompactionUnlabeled(
 	// and all three output regions share one sequence without journal metadata.
 	const compactionEntries: SessionEntry[] = [];
 	const compactionMessages: AgentMessage[] = [];
-	for (let i = boundaryStart; i < pathEntries.length; i++) {
-		const entry = pathEntries[i];
+	let scan = boundaryStart;
+	unfold(() => {
+		if (scan >= pathEntries.length) return true;
+		const entry = pathEntries[scan++];
 		const message = getMessageFromEntry(entry);
-		if (!message) continue;
+		if (!message) return;
 		compactionEntries.push(entry);
 		compactionMessages.push(message);
-	}
+	});
 
 	const postCompactionStart = Math.max(prevCompactionIndex, resetBoundaryIndex) + 1;
 	const lastUsage = getLastAssistantUsage(
@@ -1740,10 +1739,7 @@ function prepareCompactionUnlabeled(
 		return undefined;
 	}
 
-	const recentEntryIds: string[] = [];
-	for (let i = cutPoint.firstKeptEntryIndex; i < compactionEntries.length; i++) {
-		recentEntryIds.push(compactionEntries[i].id);
-	}
+	const recentEntryIds = compactionEntries.slice(cutPoint.firstKeptEntryIndex).map(entry => entry.id);
 
 	// Everything before the first kept entry: the messages to summarize, then a split turn's prefix.
 	const fileOps = extractFileOperations(
@@ -1844,10 +1840,10 @@ async function buildCompactionV2TurnBody(
  */
 function compactionV2NativeInput(input: unknown, keepItemStatus: boolean): Array<Record<string, unknown>> {
 	const items: Array<Record<string, unknown>> = [];
-	for (const item of Array.isArray(input) ? input : []) {
+	(Array.isArray(input) ? input : []).forEach(item => {
 		if (!isRecord(item)) throw new Error("V2 compaction input contains a non-object item");
 		items.push(item);
-	}
+	});
 	return degradeUnresolvedBlobHistoryItems(stripOpenAIResponsesOutputOnlyStatusesForReplay(items, { keepItemStatus }));
 }
 
@@ -2172,12 +2168,12 @@ export async function compact(
 				const { buildTransformedCodexRequestBody, getOpenAICodexLivePrefix } =
 					await import("@oh-my-pi/pi-ai/providers/openai-codex-responses");
 				const previousCodexInput: CodexInputItem[] = [];
-				for (const item of historyBase ?? []) {
+				(historyBase ?? []).forEach(item => {
 					if (!isCodexInputItem(item)) {
 						throw new Error("Stored Codex V2 compaction history contains an invalid input item");
 					}
 					previousCodexInput.push(item);
-				}
+				});
 				const liveCodex = !model.remoteCompaction?.model
 					? getOpenAICodexLivePrefix(model, summaryOptions.sessionId, summaryOptions.providerSessionState)
 					: undefined;
@@ -2221,14 +2217,14 @@ export async function compact(
 						summaryOptions.remotePromptCacheKey,
 					);
 				}
-				for (const message of userMessages) {
+				await eachAsync(userMessages, async message => {
 					const userBody = await buildTransformedCodexRequestBody(
 						model,
 						{ messages: [message] },
 						{ responsesLite },
 					);
 					retainedUserItems.push(...(userBody.input ?? []));
-				}
+				});
 				return {
 					request: buildCompactionV2RequestFromBody(model, turnBody, {
 						...baseRequestOptions,
@@ -2303,10 +2299,10 @@ export async function compact(
 				}
 				resolvedBody = { ...turnBody, input: nativeInput };
 			}
-			for (const message of userMessages) {
+			await eachAsync(userMessages, async message => {
 				const userBody = await buildCompactionV2TurnBody(model, { messages: [message] }, turnOptions);
 				retainedUserItems.push(...(Array.isArray(userBody.input) ? userBody.input : []));
-			}
+			});
 			return {
 				request: liveResponsesRoot
 					? buildCompactionV2RequestFromBody(model, resolvedBody, { ...baseRequestOptions, retainedUserItems })
@@ -2525,7 +2521,9 @@ export async function compact(
 					: (recentEntryIds?.[safeCut - originalCut] ?? "");
 		if (safeCut > originalCut) {
 			const toolResults = collectToolResultsByCallId(allMessages);
-			for (let i = originalCut; i < safeCut; i++) extractFileOpsFromMessage(allMessages[i], fileOps, toolResults);
+			allMessages
+				.slice(originalCut, safeCut)
+				.forEach(message => extractFileOpsFromMessage(message, fileOps, toolResults));
 		}
 		const summarizedMessages = [
 			...(previousSummaryMessage ? [previousSummaryMessage] : []),

@@ -8,6 +8,7 @@ import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
 import { classifyModel } from "../identity";
 import { resolveCascade, resolveCascadeCatalogAxis } from "./cascade";
 import type { ModelIdentity } from "./types";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** OpenAI image `detail` levels; `undefined` means the provider default (`auto`). */
 export type ImageDetail = "auto" | "low" | "high" | "original";
@@ -236,10 +237,16 @@ function anthropicResize(size: ImageSize, maxEdge: number, maxTokens: number): I
 	if (fits(long, shortSide)) return size;
 	let lo = 1; // always fits
 	let hi = long; // never fits
-	while (lo + 1 < hi) {
-		const mid = Math.floor((lo + hi) / 2);
-		if (fits(mid, short(mid))) lo = mid;
-		else hi = mid;
+	{
+		const spin = (budget2: number): Break | undefined => {
+			if (!(lo + 1 < hi)) return BREAK;
+			const mid = Math.floor((lo + hi) / 2);
+			if (fits(mid, short(mid))) lo = mid;
+			else hi = mid;
+
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return size.width >= size.height ? { width: lo, height: short(lo) } : { width: short(lo), height: lo };
 }

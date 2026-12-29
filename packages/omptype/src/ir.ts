@@ -12,6 +12,16 @@
 
 import { type ErrorConfig, OmpErrors, OmpTypeError } from "./errors";
 import { keywordIR, patternIR, templateIR } from "./keywords";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Brand carried by `Type` instances so the parser can embed them in defs. */
 export const IR_BRAND: unique symbol = Symbol("omptype.schema");
@@ -187,9 +197,9 @@ type Tok =
 // Tokens are never mutated. Use one token per operator instead of allocating
 // one for every bracket, pipe and comparator in every compound definition.
 const operators: Record<string, Tok> = Object.create(null);
-for (const v of ["|", "&", "(", ")", "[", "]", "=", "?", "%", ",", "#", "<", ">", "<=", ">=", "=="]) {
+each(["|", "&", "(", ")", "[", "]", "=", "?", "%", ",", "#", "<", ">", "<=", ">=", "=="], v => {
 	operators[v] = { t: "op", v };
-}
+});
 
 function isIdentifierStart(code: number): boolean {
 	return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
@@ -199,94 +209,133 @@ function tokenize(src: string): Tok[] {
 	const toks: Tok[] = [];
 	let i = 0;
 	const n = src.length;
-	while (i < n) {
-		const c = src[i];
-		if (c === " " || c === "\t" || c === "\n" || c === "\r") {
-			i++;
-			continue;
-		}
-		const op = operators[c];
-		if (op) {
-			if ((c === "=" || c === "<" || c === ">") && src[i + 1] === "=") {
-				toks.push(operators[`${c}=`]);
-				i += 2;
-			} else {
-				toks.push(op);
+	{
+		const spin6 = (budget: number): Break | undefined => {
+			if (!(i < n)) return BREAK;
+			const c = src[i];
+			if (c === " " || c === "\t" || c === "\n" || c === "\r") {
 				i++;
+				return budget === 0 ? undefined : spin6(budget - 1);
 			}
-			continue;
-		}
-		if (c === "d" && (src[i + 1] === "'" || src[i + 1] === '"')) {
-			const quote = src[i + 1];
-			const end = src.indexOf(quote, i + 2);
-			if (end < 0) throw new OmpTypeError(`unterminated date literal in "${src}"`);
-			const source = src.slice(i + 2, end).trim();
-			const value = /^\d+$/.test(source) ? new Date(Number(source)) : new Date(source);
-			if (Number.isNaN(value.valueOf())) throw new OmpTypeError(`invalid date literal in "${src}"`);
-			toks.push({ t: "date", v: value });
-			i = end + 1;
-			continue;
-		}
-		if (c === "'" || c === '"') {
-			let j = i + 1;
-			let value = "";
-			for (; j < n && src[j] !== c; j++) {
-				if (src[j] === "\\") {
-					j++;
-					if (j >= n) break;
+			const op = operators[c];
+			if (op) {
+				if ((c === "=" || c === "<" || c === ">") && src[i + 1] === "=") {
+					toks.push(operators[`${c}=`]);
+					i += 2;
+				} else {
+					toks.push(op);
+					i++;
 				}
-				value += src[j];
+				return budget === 0 ? undefined : spin6(budget - 1);
 			}
-			if (j >= n) throw new OmpTypeError(`unterminated string literal in "${src}"`);
-			toks.push({ t: "str", v: value });
-			i = j + 1;
-			continue;
-		}
-		if (c === "/") {
-			let j = i + 1;
-			for (; j < n; j++) {
-				if (src[j] === "\\") j++;
-				else if (src[j] === "/") break;
+			if (c === "d" && (src[i + 1] === "'" || src[i + 1] === '"')) {
+				const quote = src[i + 1];
+				const end = src.indexOf(quote, i + 2);
+				if (end < 0) throw new OmpTypeError(`unterminated date literal in "${src}"`);
+				const source = src.slice(i + 2, end).trim();
+				const value = /^\d+$/.test(source) ? new Date(Number(source)) : new Date(source);
+				if (Number.isNaN(value.valueOf())) throw new OmpTypeError(`invalid date literal in "${src}"`);
+				toks.push({ t: "date", v: value });
+				i = end + 1;
+				return budget === 0 ? undefined : spin6(budget - 1);
 			}
-			if (j >= n) throw new OmpTypeError(`unterminated regular expression in "${src}"`);
-			let end = j + 1;
-			while (end < n && /[dgimsuvy]/.test(src[end])) end++;
-			const source = src.slice(i + 1, j);
-			const flags = src.slice(j + 1, end);
-			try {
-				toks.push({ t: "regex", v: new RegExp(source, flags) });
-			} catch {
-				throw new OmpTypeError(`invalid regular expression "${src.slice(i, end)}"`);
+			if (c === "'" || c === '"') {
+				let j = i + 1;
+				let value = "";
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!(j < n && src[j] !== c)) return BREAK;
+						if (src[j] === "\\") {
+							j++;
+							if (j >= n) return BREAK;
+						}
+						value += src[j];
+
+						j++;
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				if (j >= n) throw new OmpTypeError(`unterminated string literal in "${src}"`);
+				toks.push({ t: "str", v: value });
+				i = j + 1;
+				return budget === 0 ? undefined : spin6(budget - 1);
 			}
-			i = end;
-			continue;
-		}
-		if ((c >= "0" && c <= "9") || (c === "-" && i + 1 < n && src[i + 1] >= "0" && src[i + 1] <= "9")) {
-			let j = i + 1;
-			while (j < n && /[\w.+-]/.test(src[j])) j++;
-			const raw = src.slice(i, j);
-			if (/^-?(?:0|[1-9]\d*)n$/.test(raw) && raw !== "-0n") {
-				toks.push({ t: "bigint", v: BigInt(raw.slice(0, -1)) });
-			} else {
-				const value = Number(raw);
-				const valid = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw) && !Object.is(value, -0) && String(value) === raw;
-				if (!valid) throw new OmpTypeError(`Malformed number literal '${raw}'`);
-				toks.push({ t: "num", v: value });
+			if (c === "/") {
+				let j = i + 1;
+				{
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!(j < n)) return BREAK;
+						if (src[j] === "\\") j++;
+						else if (src[j] === "/") return BREAK;
+
+						j++;
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
+				}
+				if (j >= n) throw new OmpTypeError(`unterminated regular expression in "${src}"`);
+				let end = j + 1;
+				{
+					const spin3 = (budget4: number): Break | undefined => {
+						if (!(end < n && /[dgimsuvy]/.test(src[end]))) return BREAK;
+						end++;
+						return budget4 === 0 ? undefined : spin3(budget4 - 1);
+					};
+					unfold(() => spin3(64));
+				}
+				const source = src.slice(i + 1, j);
+				const flags = src.slice(j + 1, end);
+				try {
+					toks.push({ t: "regex", v: new RegExp(source, flags) });
+				} catch {
+					throw new OmpTypeError(`invalid regular expression "${src.slice(i, end)}"`);
+				}
+				i = end;
+				return budget === 0 ? undefined : spin6(budget - 1);
 			}
-			i = j;
-			continue;
-		}
-		if (isIdentifierStart(src.charCodeAt(i))) {
-			let j = i + 1;
-			for (; j < n; j++) {
-				const code = src.charCodeAt(j);
-				if (!isIdentifierStart(code) && (code < 48 || code > 57) && code !== 46) break;
+			if ((c >= "0" && c <= "9") || (c === "-" && i + 1 < n && src[i + 1] >= "0" && src[i + 1] <= "9")) {
+				let j = i + 1;
+				{
+					const spin4 = (budget5: number): Break | undefined => {
+						if (!(j < n && /[\w.+-]/.test(src[j]))) return BREAK;
+						j++;
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
+					};
+					unfold(() => spin4(64));
+				}
+				const raw = src.slice(i, j);
+				if (/^-?(?:0|[1-9]\d*)n$/.test(raw) && raw !== "-0n") {
+					toks.push({ t: "bigint", v: BigInt(raw.slice(0, -1)) });
+				} else {
+					const value = Number(raw);
+					const valid = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw) && !Object.is(value, -0) && String(value) === raw;
+					if (!valid) throw new OmpTypeError(`Malformed number literal '${raw}'`);
+					toks.push({ t: "num", v: value });
+				}
+				i = j;
+				return budget === 0 ? undefined : spin6(budget - 1);
 			}
-			toks.push({ t: "id", v: src.slice(i, j) });
-			i = j;
-			continue;
-		}
-		throw new OmpTypeError(`unexpected character '${c}' in "${src}"`);
+			if (isIdentifierStart(src.charCodeAt(i))) {
+				let j = i + 1;
+				{
+					const spin5 = (budget6: number): Break | undefined => {
+						if (!(j < n)) return BREAK;
+						const code = src.charCodeAt(j);
+						if (!isIdentifierStart(code) && (code < 48 || code > 57) && code !== 46) return BREAK;
+
+						j++;
+						return budget6 === 0 ? undefined : spin5(budget6 - 1);
+					};
+					unfold(() => spin5(64));
+				}
+				toks.push({ t: "id", v: src.slice(i, j) });
+				i = j;
+				return budget === 0 ? undefined : spin6(budget - 1);
+			}
+			throw new OmpTypeError(`unexpected character '${c}' in "${src}"`);
+		};
+		unfold(() => spin6(64));
 	}
 	return toks;
 }
@@ -388,7 +437,14 @@ class StrParser {
 		const first = this.parseIntersection();
 		if (!this.#eatOp("|")) return first;
 		const members = [first, this.parseIntersection()];
-		while (this.#eatOp("|")) members.push(this.parseIntersection());
+		{
+			const spin7 = (budget7: number): Break | undefined => {
+				if (!this.#eatOp("|")) return BREAK;
+				members.push(this.parseIntersection());
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			unfold(() => spin7(64));
+		}
 		return { k: "union", members };
 	}
 
@@ -396,20 +452,28 @@ class StrParser {
 		const first = this.parseBounded();
 		if (!this.#eatOp("&")) return first;
 		const members = [first, this.parseBounded()];
-		while (this.#eatOp("&")) members.push(this.parseBounded());
+		{
+			const spin8 = (budget8: number): Break | undefined => {
+				if (!this.#eatOp("&")) return BREAK;
+				members.push(this.parseBounded());
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			unfold(() => spin8(64));
+		}
 		const literal = members.find((member): member is Extract<IR, { k: "lit" }> => member.k === "lit");
 		if (literal && typeof literal.v === "number") {
-			for (const member of members) {
+			const value = literal.v;
+			each(members, member => {
 				if (
 					member.k === "number" &&
-					((member.int && !Number.isInteger(literal.v)) ||
-						(member.divisor !== undefined && literal.v % member.divisor !== 0) ||
-						(member.min !== undefined && (member.xmin ? literal.v <= member.min : literal.v < member.min)) ||
-						(member.max !== undefined && (member.xmax ? literal.v >= member.max : literal.v > member.max)))
+					((member.int && !Number.isInteger(value)) ||
+						(member.divisor !== undefined && value % member.divisor !== 0) ||
+						(member.min !== undefined && (member.xmin ? value <= member.min : value < member.min)) ||
+						(member.max !== undefined && (member.xmax ? value >= member.max : value > member.max)))
 				) {
 					throw new OmpTypeError("literal is excluded by intersection");
 				}
-			}
+			});
 			return literal;
 		}
 		return { k: "intersection", members };
@@ -475,32 +539,40 @@ class StrParser {
 
 	/** Wrap `node` in array IR for each `[]` pair at the cursor. */
 	#eatArraySuffixes(node: IR): IR {
-		for (;;) {
-			const t = this.#peek();
-			if (!(t?.t === "op" && t.v === "[")) return node;
-			this.#pos++;
-			if (!this.#eatOp("]")) throw new OmpTypeError(`expected ']' in "${this.#src}"`);
-			node = { k: "array", el: node };
+		{
+			const spin9 = (budget9: number): Returned<IR> | undefined => {
+				const t = this.#peek();
+				if (!(t?.t === "op" && t.v === "[")) return returning(node);
+				this.#pos++;
+				if (!this.#eatOp("]")) throw new OmpTypeError(`expected ']' in "${this.#src}"`);
+				node = { k: "array", el: node };
+
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			return unfold(() => spin9(64)).value;
 		}
 	}
 
 	parsePostfix(): IR {
 		let node = this.parsePrimary();
-		for (;;) {
-			const t = this.#peek();
-			if (t?.t === "op" && t.v === "[") {
-				this.#pos++;
-				if (!this.#eatOp("]")) throw new OmpTypeError(`expected ']' in "${this.#src}"`);
-				node = { k: "array", el: node };
-				continue;
-			}
-			if (t?.t === "op" && t.v === "#") {
-				this.#pos++;
-				const name = this.#next();
-				if (name.t !== "id") throw new OmpTypeError(`expected brand name after # in "${this.#src}"`);
-				continue;
-			}
-			break;
+		{
+			const spin10 = (budget10: number): Break | undefined => {
+				const t = this.#peek();
+				if (t?.t === "op" && t.v === "[") {
+					this.#pos++;
+					if (!this.#eatOp("]")) throw new OmpTypeError(`expected ']' in "${this.#src}"`);
+					node = { k: "array", el: node };
+					return budget10 === 0 ? undefined : spin10(budget10 - 1);
+				}
+				if (t?.t === "op" && t.v === "#") {
+					this.#pos++;
+					const name = this.#next();
+					if (name.t !== "id") throw new OmpTypeError(`expected brand name after # in "${this.#src}"`);
+					return budget10 === 0 ? undefined : spin10(budget10 - 1);
+				}
+				return BREAK;
+			};
+			unfold(() => spin10(64));
 		}
 		return node;
 	}
@@ -509,14 +581,19 @@ class StrParser {
 		this.#eatOp("<");
 		const arguments_: IR[] = [];
 		if (this.#eatOp(">")) return arguments_;
-		for (;;) {
-			arguments_.push(this.parseUnion());
-			if (this.#eatOp(">")) return arguments_;
-			if (!this.#eatOp(",")) throw new OmpTypeError(`expected ',' or '>' in "${this.#src}"`);
-			const next = this.#peek();
-			if (next?.t === "op" && (next.v === "," || next.v === ">")) {
-				throw new OmpTypeError(`generic arguments cannot be empty in "${this.#src}"`);
-			}
+		{
+			const spin11 = (budget11: number): Returned<IR[]> | undefined => {
+				arguments_.push(this.parseUnion());
+				if (this.#eatOp(">")) return returning(arguments_);
+				if (!this.#eatOp(",")) throw new OmpTypeError(`expected ',' or '>' in "${this.#src}"`);
+				const next = this.#peek();
+				if (next?.t === "op" && (next.v === "," || next.v === ">")) {
+					throw new OmpTypeError(`generic arguments cannot be empty in "${this.#src}"`);
+				}
+
+				return budget11 === 0 ? undefined : spin11(budget11 - 1);
+			};
+			return unfold(() => spin11(64)).value;
 		}
 	}
 
@@ -573,29 +650,55 @@ function isWhitespaceAt(src: string, index: number): boolean {
 function parseLiteralUnion(src: string): IR | undefined {
 	let members: Extract<IR, { k: "lit" }>[] | undefined;
 	let index = 0;
-	while (index < src.length && isWhitespaceAt(src, index)) index++;
-	for (;;) {
-		const quote = src[index];
-		if (quote !== "'" && quote !== '"') return undefined;
-		const end = src.indexOf(quote, index + 1);
-		if (end < 0) return undefined;
-		const value = src.slice(index + 1, end);
-		if (value.includes("\\")) return undefined; // Let the tokenizer decode escapes.
-		const member = { k: "lit", v: value } as const;
-		members?.push(member);
-		index = end + 1;
-		while (index < src.length && isWhitespaceAt(src, index)) index++;
-		if (index === src.length) {
-			if (!members) return member;
-			const ir: IR = { k: "union", members };
-			ir[kSimple] = isSimpleUnion(members);
-			ir[kSimpleOwner] = ir;
-			return ir;
-		}
-		if (src[index] !== "|") return undefined;
-		members ??= [member];
-		index++;
-		while (index < src.length && isWhitespaceAt(src, index)) index++;
+	{
+		const spin12 = (budget12: number): Break | undefined => {
+			if (!(index < src.length && isWhitespaceAt(src, index))) return BREAK;
+			index++;
+			return budget12 === 0 ? undefined : spin12(budget12 - 1);
+		};
+		unfold(() => spin12(64));
+	}
+	{
+		const spin15 = (budget13: number): Returned<IR | undefined> | undefined => {
+			const quote = src[index];
+			if (quote !== "'" && quote !== '"') return returning(undefined);
+			const end = src.indexOf(quote, index + 1);
+			if (end < 0) return returning(undefined);
+			const value = src.slice(index + 1, end);
+			if (value.includes("\\")) return returning(undefined); // Let the tokenizer decode escapes.
+			const member = { k: "lit", v: value } as const;
+			members?.push(member);
+			index = end + 1;
+			{
+				const spin13 = (budget14: number): Break | undefined => {
+					if (!(index < src.length && isWhitespaceAt(src, index))) return BREAK;
+					index++;
+					return budget14 === 0 ? undefined : spin13(budget14 - 1);
+				};
+				unfold(() => spin13(64));
+			}
+			if (index === src.length) {
+				if (!members) return returning(member);
+				const ir: IR = { k: "union", members };
+				ir[kSimple] = isSimpleUnion(members);
+				ir[kSimpleOwner] = ir;
+				return returning(ir);
+			}
+			if (src[index] !== "|") return returning(undefined);
+			members ??= [member];
+			index++;
+			{
+				const spin14 = (budget15: number): Break | undefined => {
+					if (!(index < src.length && isWhitespaceAt(src, index))) return BREAK;
+					index++;
+					return budget15 === 0 ? undefined : spin14(budget15 - 1);
+				};
+				unfold(() => spin14(64));
+			}
+
+			return budget13 === 0 ? undefined : spin15(budget13 - 1);
+		};
+		return unfold(() => spin15(64)).value;
 	}
 }
 
@@ -608,22 +711,39 @@ function genericArguments(src: string): { name: string; args: string[] } | undef
 	let depth = 0;
 	let quote = "";
 	let start = 0;
-	for (let index = 0; index < body.length; index++) {
-		const char = body[index];
-		if (quote !== "") {
-			if (char === quote && body[index - 1] !== "\\") quote = "";
-			continue;
-		}
-		if (char === "'" || char === '"' || char === "`") {
-			quote = char;
-		} else if (char === "<" || char === "(" || char === "[") {
-			depth++;
-		} else if (char === ">" || char === ")" || char === "]") {
-			depth--;
-		} else if (char === "," && depth === 0) {
-			args.push(body.slice(start, index).trim());
-			start = index + 1;
-		}
+	{
+		let cursor = 0;
+		const spin16 = (index: number, budget16: number): Break | undefined => {
+			if (!(index < body.length)) return BREAK;
+			const char = body[index];
+			if (quote !== "") {
+				if (char === quote && body[index - 1] !== "\\") quote = "";
+				{
+					if (budget16 === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin16(index + 1, budget16 - 1);
+				}
+			}
+			if (char === "'" || char === '"' || char === "`") {
+				quote = char;
+			} else if (char === "<" || char === "(" || char === "[") {
+				depth++;
+			} else if (char === ">" || char === ")" || char === "]") {
+				depth--;
+			} else if (char === "," && depth === 0) {
+				args.push(body.slice(start, index).trim());
+				start = index + 1;
+			}
+
+			if (budget16 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin16(index + 1, budget16 - 1);
+		};
+		unfold(() => spin16(cursor, 64));
 	}
 	args.push(body.slice(start).trim());
 	return { name, args };
@@ -633,7 +753,10 @@ function genericKeys(ir: IR): Set<PropertyKey> {
 	const keys = new Set<PropertyKey>();
 	const visit = (node: IR): void => {
 		if (node.k === "lit" && typeof node.v === "string") keys.add(node.v);
-		else if (node.k === "union") for (const member of node.members) visit(member);
+		else if (node.k === "union")
+			each(node.members, member => {
+				visit(member);
+			});
 	};
 	visit(ir);
 	return keys;
@@ -641,10 +764,16 @@ function genericKeys(ir: IR): Set<PropertyKey> {
 
 function resolveStructuralIR(ir: IR): IR {
 	const seen = new Set<IR>();
-	while (ir.k === "alias") {
-		if (seen.has(ir)) throw new OmpTypeError(`cannot structurally transform recursive alias "${ir.name}"`);
-		seen.add(ir);
-		ir = ir.resolve();
+	{
+		const spin17 = (budget17: number): Break | undefined => {
+			if (!(ir.k === "alias")) return BREAK;
+			if (seen.has(ir)) throw new OmpTypeError(`cannot structurally transform recursive alias "${ir.name}"`);
+			seen.add(ir);
+			ir = ir.resolve();
+
+			return budget17 === 0 ? undefined : spin17(budget17 - 1);
+		};
+		unfold(() => spin17(64));
 	}
 	return ir;
 }
@@ -661,11 +790,11 @@ function mergeObjectIR(left: IR, right: IR): ObjectIR {
 /** Merge two object IRs: `right`'s props, index signatures and extras win, as in TypeScript's `Merge`. */
 export function mergeObjects(left: ObjectIR, right: ObjectIR): ObjectIR {
 	const props = [...left.props];
-	for (const prop of right.props) {
+	each(right.props, prop => {
 		const index = props.findIndex(candidate => candidate.key === prop.key);
 		if (index < 0) props.push(prop);
 		else props[index] = prop;
-	}
+	});
 	return {
 		k: "object",
 		props,
@@ -1046,11 +1175,15 @@ function appendTuple(target: TupleIR, spread: TupleIR): void {
 	if (target.variadic !== undefined && spread.variadic !== undefined) {
 		throw new OmpTypeError("a tuple may have one spread followed by an array definition");
 	}
-	for (const item of spread.prefix) appendTupleItem(target, { ...item });
+	each(spread.prefix, item => {
+		appendTupleItem(target, { ...item });
+	});
 	if (spread.variadic !== undefined) {
 		target.variadic = spread.variadic;
 	}
-	for (const item of spread.postfix) appendTupleItem(target, { val: item, opt: false });
+	each(spread.postfix, item => {
+		appendTupleItem(target, { val: item, opt: false });
+	});
 }
 
 function spreadAlternatives(spread: IR): TupleIR[] {
@@ -1064,25 +1197,38 @@ function spreadAlternatives(spread: IR): TupleIR[] {
 
 function parseTuple(def: readonly unknown[], resolve?: AliasResolver): IR {
 	let branches: TupleIR[] = [{ k: "tuple", prefix: [], postfix: [] }];
-	for (let index = 0; index < def.length; index++) {
-		if (def[index] === "...") {
-			if (index + 1 >= def.length) {
-				throw new OmpTypeError("a tuple may have one spread followed by an array definition");
-			}
-			const alternatives = spreadAlternatives(parseDef(def[++index], resolve));
-			const distributed: TupleIR[] = [];
-			for (const branch of branches) {
-				for (const alternative of alternatives) {
-					const next = cloneTuple(branch);
-					appendTuple(next, alternative);
-					distributed.push(next);
+	{
+		let index = 0;
+		const spin18 = (budget18: number): Break | undefined => {
+			if (!(index < def.length)) return BREAK;
+			if (def[index] === "...") {
+				if (index + 1 >= def.length) {
+					throw new OmpTypeError("a tuple may have one spread followed by an array definition");
+				}
+				const alternatives = spreadAlternatives(parseDef(def[++index], resolve));
+				const distributed: TupleIR[] = [];
+				each(branches, branch => {
+					each(alternatives, alternative => {
+						const next = cloneTuple(branch);
+						appendTuple(next, alternative);
+						distributed.push(next);
+					});
+				});
+				branches = distributed;
+				{
+					index++;
+					return budget18 === 0 ? undefined : spin18(budget18 - 1);
 				}
 			}
-			branches = distributed;
-			continue;
-		}
-		const item = parseTupleItem(def[index], resolve);
-		for (const branch of branches) appendTupleItem(branch, { ...item });
+			const item = parseTupleItem(def[index], resolve);
+			each(branches, branch => {
+				appendTupleItem(branch, { ...item });
+			});
+
+			index++;
+			return budget18 === 0 ? undefined : spin18(budget18 - 1);
+		};
+		unfold(() => spin18(64));
 	}
 	return branches.length === 1 ? branches[0] : { k: "union", members: branches };
 }
@@ -1113,14 +1259,14 @@ export function keyOf(node: IR): IR {
 			const keyed = keyOf(member);
 			const literals = keyed.k === "union" ? keyed.members : [keyed];
 			const keys = new Set<PropertyKey>();
-			for (const literal of literals) {
+			each(literals, literal => {
 				if (
 					literal.k === "lit" &&
 					(typeof literal.v === "string" || typeof literal.v === "number" || typeof literal.v === "symbol")
 				) {
 					keys.add(literal.v);
 				}
-			}
+			});
 			return keys;
 		});
 		const common = [...literalSets[0]].filter(key => literalSets.slice(1).every(keys => keys.has(key)));
@@ -1136,14 +1282,25 @@ function parseArrayExpression(def: readonly unknown[], resolve?: AliasResolver):
 	if (def.length === 2 && def[0] === "keyof") return keyOf(parseDef(def[1], resolve));
 	if (def[0] === "instanceof") {
 		const members: IR[] = [];
-		for (let index = 1; index < def.length; index++) {
-			const ctor = def[index];
-			if (!isConstructor(ctor)) throw new OmpTypeError("instanceof operands must be constructors");
-			members.push({
-				k: "instance",
-				ctor,
-				expected: ctor === Error ? "an Error" : `an instance of ${ctor.name || "the constructor"}`,
-			});
+		{
+			let cursor2 = 1;
+			const spin19 = (index: number, budget19: number): Break | undefined => {
+				if (!(index < def.length)) return BREAK;
+				const ctor = def[index];
+				if (!isConstructor(ctor)) throw new OmpTypeError("instanceof operands must be constructors");
+				members.push({
+					k: "instance",
+					ctor,
+					expected: ctor === Error ? "an Error" : `an instance of ${ctor.name || "the constructor"}`,
+				});
+
+				if (budget19 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin19(index + 1, budget19 - 1);
+			};
+			unfold(() => spin19(cursor2, 64));
 		}
 		return members.length === 1 ? members[0] : { k: "union", members };
 	}
@@ -1238,10 +1395,16 @@ function spreadObjectOf(ir: IR): Extract<IR, { k: "object" }> | undefined {
 	if (ir.k === "object") return ir;
 	if (ir.k !== "intersection") return undefined;
 	let result: Extract<IR, { k: "object" }> = { k: "object", props: [], extras: "keep" };
-	for (const member of ir.members) {
-		const object = spreadObjectOf(member);
-		if (object === undefined) return undefined;
-		result = mergeObjectIR(result, object);
+	{
+		const walked = firstKernel(
+			ir.members,
+			(member): Returned<Extract<IR, { k: "object" }> | undefined> | undefined => {
+				const object = spreadObjectOf(member);
+				if (object === undefined) return returning(undefined);
+				result = mergeObjectIR(result, object);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return result;
 }
@@ -1258,7 +1421,9 @@ function indexKeyKind(
 ): void {
 	if (key.k === "alias") return indexKeyKind(key.resolve(), value, props, indexes);
 	if (key.k === "union") {
-		for (const member of key.members) indexKeyKind(member, value, props, indexes);
+		each(key.members, member => {
+			indexKeyKind(member, value, props, indexes);
+		});
 		return;
 	}
 	if (key.k === "lit" && (typeof key.v === "string" || typeof key.v === "symbol")) {
@@ -1359,8 +1524,8 @@ function parseObjectDefinition(def: Record<PropertyKey, unknown>, resolve?: Alia
 		| undefined;
 	let extras: Extras = "keep";
 	let simple = true;
-	for (const originalKey in def) {
-		if (!Object.hasOwn(def, originalKey)) continue;
+	each(forInKeys(def), originalKey => {
+		if (!Object.hasOwn(def, originalKey)) return;
 		const val = def[originalKey];
 		if (originalKey === "+") {
 			if (val === "reject" || val === "delete") {
@@ -1368,7 +1533,7 @@ function parseObjectDefinition(def: Record<PropertyKey, unknown>, resolve?: Alia
 				if (val === "delete") simple = false;
 			} else if (val === "ignore") extras = "keep";
 			else throw new OmpTypeError(`bad "+" value ${String(val)}`);
-			continue;
+			return;
 		}
 		if (originalKey === "...") {
 			const parsed = parseDef(val, resolve);
@@ -1378,12 +1543,12 @@ function parseObjectDefinition(def: Record<PropertyKey, unknown>, resolve?: Alia
 			}
 			if (simple && !isSimpleIR(spread)) simple = false;
 			spreadKeys ??= new Set();
-			for (const prop of spread.props) {
+			each(spread.props, prop => {
 				const previous = props.findIndex(candidate => candidate.key === prop.key);
 				if (previous < 0) props.push(prop);
 				else props[previous] = prop;
-				spreadKeys.add(prop.key);
-			}
+				spreadKeys!.add(prop.key);
+			});
 			if (spread.index !== undefined || spread.symbolIndex !== undefined || spread.patternIndexes !== undefined) {
 				const objectIndexes = indexes ?? { patterns: [] };
 				indexes = objectIndexes;
@@ -1393,7 +1558,7 @@ function parseObjectDefinition(def: Record<PropertyKey, unknown>, resolve?: Alia
 			}
 			if (spread.extras !== "keep") extras = spread.extras;
 			optionalRunStart = props.length;
-			continue;
+			return;
 		}
 		if (originalKey[0] === "[" && originalKey.endsWith("]")) {
 			let value: IR;
@@ -1427,7 +1592,7 @@ function parseObjectDefinition(def: Record<PropertyKey, unknown>, resolve?: Alia
 			indexKeyKind(key, value, props, objectIndexes);
 			optionalRunStart = props.length;
 			if (simple && (!isSimpleIR(key) || !isSimpleIR(value))) simple = false;
-			continue;
+			return;
 		}
 		const question = originalKey.endsWith("?");
 		const escapedOptional = question && originalKey.endsWith("\\?");
@@ -1445,8 +1610,19 @@ function parseObjectDefinition(def: Record<PropertyKey, unknown>, resolve?: Alia
 		if (key !== originalKey) {
 			if (!spreadKeys?.has(key)) {
 				const end = opt ? optionalRunStart : props.length;
-				for (let i = 0; i < end; i++) {
-					if (props[i].key === key) throw new OmpTypeError(`duplicate object key ${String(key)}`);
+				{
+					let cursor3 = 0;
+					const spin20 = (i: number, budget20: number): Break | undefined => {
+						if (!(i < end)) return BREAK;
+						if (props[i].key === key) throw new OmpTypeError(`duplicate object key ${String(key)}`);
+
+						if (budget20 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin20(i + 1, budget20 - 1);
+					};
+					unfold(() => spin20(cursor3, 64));
 				}
 			}
 			if (normalizedKey === undefined) normalizedKey = key;
@@ -1461,14 +1637,14 @@ function parseObjectDefinition(def: Record<PropertyKey, unknown>, resolve?: Alia
 		if (simple && (prop.hasDefault || !isSimpleIR(prop.val))) simple = false;
 		addObjectProp(props, spreadKeys, prop);
 		if (!opt) optionalRunStart = props.length;
-	}
-	for (const key of Object.getOwnPropertySymbols(def)) {
-		if (!Object.prototype.propertyIsEnumerable.call(def, key)) continue;
+	});
+	each(Object.getOwnPropertySymbols(def), key => {
+		if (!Object.prototype.propertyIsEnumerable.call(def, key)) return;
 		const val = def[key];
 		const prop = parseProp(key, false, val, resolve);
 		if (simple && (prop.hasDefault || !isSimpleIR(prop.val))) simple = false;
 		addObjectProp(props, spreadKeys, prop);
-	}
+	});
 	const object: IR = {
 		k: "object",
 		props,
@@ -1554,10 +1730,24 @@ function isSimpleUnion(members: IR[]): boolean {
 	if (first === nonUnit) return false;
 	const values = new Set<unknown>();
 	values.add(first);
-	for (let i = 1; i < members.length; i++) {
-		const value = primitiveUnit(members[i]);
-		if (value === nonUnit || values.has(value)) return false;
-		values.add(value);
+	{
+		let cursor4 = 1;
+		const spin21 = (i: number, budget21: number): Returned<boolean> | Break | undefined => {
+			if (!(i < members.length)) return BREAK;
+			const value = primitiveUnit(members[i]);
+			if (value === nonUnit || values.has(value)) return returning(false);
+			values.add(value);
+
+			if (budget21 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin21(i + 1, budget21 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin21(cursor4, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return true;
 }
@@ -1576,22 +1766,36 @@ function scanSimpleIR(ir: IR): boolean {
 		case "array":
 			return scanSimpleIR(ir.el);
 		case "tuple":
-			for (const item of ir.prefix) {
-				if (item.hasDefault || !scanSimpleIR(item.val)) return false;
+			{
+				const walked2 = firstKernel(ir.prefix, (item): Returned<boolean> | undefined => {
+					if (item.hasDefault || !scanSimpleIR(item.val)) return returning(false);
+				});
+				if (walked2) return walked2.value;
 			}
 			if (ir.variadic !== undefined && !scanSimpleIR(ir.variadic)) return false;
-			for (const item of ir.postfix) if (!scanSimpleIR(item)) return false;
+			{
+				const walked3 = firstKernel(ir.postfix, (item): Returned<boolean> | undefined => {
+					if (!scanSimpleIR(item)) return returning(false);
+				});
+				if (walked3) return walked3.value;
+			}
 			return true;
 		case "object":
 			if (ir.extras === "delete") return false;
-			for (const prop of ir.props) {
-				if (prop.hasDefault || !scanSimpleIR(prop.val)) return false;
+			{
+				const walked4 = firstKernel(ir.props, (prop): Returned<boolean> | undefined => {
+					if (prop.hasDefault || !scanSimpleIR(prop.val)) return returning(false);
+				});
+				if (walked4) return walked4.value;
 			}
 			if (ir.index !== undefined && !scanSimpleIR(ir.index)) return false;
 			if (ir.symbolIndex !== undefined && !scanSimpleIR(ir.symbolIndex)) return false;
 			if (ir.patternIndexes !== undefined) {
-				for (const pattern of ir.patternIndexes) {
-					if (!scanSimpleIR(pattern.key) || !scanSimpleIR(pattern.val)) return false;
+				{
+					const walked5 = firstKernel(ir.patternIndexes, (pattern): Returned<boolean> | undefined => {
+						if (!scanSimpleIR(pattern.key) || !scanSimpleIR(pattern.val)) return returning(false);
+					});
+					if (walked5) return walked5.value;
 				}
 			}
 			return true;
@@ -1630,19 +1834,30 @@ function scanMorph(ir: IR, activeAliases?: Set<IR>): boolean {
 		}
 		case "object":
 			result = ir.extras === "delete";
-			for (let index = 0; !result && index < ir.props.length; index++) {
-				const prop = ir.props[index];
-				result = prop.hasDefault === true || scanMorph(prop.val, activeAliases);
+			{
+				let cursor5 = 0;
+				const spin22 = (index: number, budget22: number): Break | undefined => {
+					if (!(!result && index < ir.props.length)) return BREAK;
+					const prop = ir.props[index];
+					result = prop.hasDefault === true || scanMorph(prop.val, activeAliases);
+
+					if (budget22 === 0) {
+						cursor5 = index + 1;
+						return;
+					}
+					return spin22(index + 1, budget22 - 1);
+				};
+				unfold(() => spin22(cursor5, 64));
 			}
 			if (!result && ir.index !== undefined) result = scanMorph(ir.index, activeAliases);
 			if (!result && ir.symbolIndex !== undefined) result = scanMorph(ir.symbolIndex, activeAliases);
 			if (!result && ir.patternIndexes !== undefined) {
-				for (const pattern of ir.patternIndexes) {
+				firstKernel(ir.patternIndexes, pattern => {
 					if (scanMorph(pattern.val, activeAliases)) {
 						result = true;
-						break;
+						return BREAK;
 					}
-				}
+				});
 			}
 			break;
 		case "array":
@@ -1650,31 +1865,31 @@ function scanMorph(ir: IR, activeAliases?: Set<IR>): boolean {
 			break;
 		case "union":
 		case "intersection":
-			for (const member of ir.members) {
+			firstKernel(ir.members, member => {
 				if (scanMorph(member, activeAliases)) {
 					result = true;
-					break;
+					return BREAK;
 				}
-			}
+			});
 			break;
 		case "refine":
 			result = scanMorph(ir.base, activeAliases);
 			break;
 		case "tuple":
-			for (const item of ir.prefix) {
+			firstKernel(ir.prefix, item => {
 				if (item.hasDefault === true || scanMorph(item.val, activeAliases)) {
 					result = true;
-					break;
+					return BREAK;
 				}
-			}
+			});
 			if (!result && ir.variadic !== undefined) result = scanMorph(ir.variadic, activeAliases);
 			if (!result) {
-				for (const item of ir.postfix) {
+				firstKernel(ir.postfix, item => {
 					if (scanMorph(item, activeAliases)) {
 						result = true;
-						break;
+						return BREAK;
 					}
-				}
+				});
 			}
 			break;
 	}
@@ -1702,25 +1917,48 @@ function scanAlias(ir: IR): boolean {
 		case "alias":
 			return true;
 		case "object":
-			for (const prop of ir.props) if (scanAlias(prop.val)) return true;
+			{
+				const walked6 = firstKernel(ir.props, (prop): Returned<boolean> | undefined => {
+					if (scanAlias(prop.val)) return returning(true);
+				});
+				if (walked6) return walked6.value;
+			}
 			if (ir.index !== undefined && scanAlias(ir.index)) return true;
 			if (ir.symbolIndex !== undefined && scanAlias(ir.symbolIndex)) return true;
 			if (ir.patternIndexes !== undefined) {
-				for (const pattern of ir.patternIndexes) {
-					if (scanAlias(pattern.key) || scanAlias(pattern.val)) return true;
+				{
+					const walked7 = firstKernel(ir.patternIndexes, (pattern): Returned<boolean> | undefined => {
+						if (scanAlias(pattern.key) || scanAlias(pattern.val)) return returning(true);
+					});
+					if (walked7) return walked7.value;
 				}
 			}
 			return false;
 		case "array":
 			return scanAlias(ir.el);
 		case "tuple":
-			for (const item of ir.prefix) if (scanAlias(item.val)) return true;
+			{
+				const walked8 = firstKernel(ir.prefix, (item): Returned<boolean> | undefined => {
+					if (scanAlias(item.val)) return returning(true);
+				});
+				if (walked8) return walked8.value;
+			}
 			if (ir.variadic !== undefined && scanAlias(ir.variadic)) return true;
-			for (const item of ir.postfix) if (scanAlias(item)) return true;
+			{
+				const walked9 = firstKernel(ir.postfix, (item): Returned<boolean> | undefined => {
+					if (scanAlias(item)) return returning(true);
+				});
+				if (walked9) return walked9.value;
+			}
 			return false;
 		case "union":
 		case "intersection":
-			for (const member of ir.members) if (scanAlias(member)) return true;
+			{
+				const walked10 = firstKernel(ir.members, (member): Returned<boolean> | undefined => {
+					if (scanAlias(member)) return returning(true);
+				});
+				if (walked10) return walked10.value;
+			}
 			return false;
 		case "refine":
 			return scanAlias(ir.base);
@@ -1779,9 +2017,20 @@ export function expectedOf(ir: IR): string {
 			const second = expectedOf(ir.members[1]);
 			if (ir.members.length === 2) return first === second ? first : `${first} or ${second}`;
 			const expectations = first === second ? [first] : [first, second];
-			for (let i = 2; i < ir.members.length; i++) {
-				const expected = expectedOf(ir.members[i]);
-				if (!expectations.includes(expected)) expectations.push(expected);
+			{
+				let cursor6 = 2;
+				const spin23 = (i: number, budget23: number): Break | undefined => {
+					if (!(i < ir.members.length)) return BREAK;
+					const expected = expectedOf(ir.members[i]);
+					if (!expectations.includes(expected)) expectations.push(expected);
+
+					if (budget23 === 0) {
+						cursor6 = i + 1;
+						return;
+					}
+					return spin23(i + 1, budget23 - 1);
+				};
+				unfold(() => spin23(cursor6, 64));
 			}
 			return expectations.join(" or ");
 		}

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { closeQuietly, type DatabasePath, openDatabase, transaction } from "../db";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface Gist {
 	readonly id: string;
@@ -132,12 +133,12 @@ function liveSql(alias: string): string {
 /** FTS5 query matching any of the first `limit` searchable `tokens`, each as a quoted phrase. */
 function ftsAnyOf(tokens: Iterable<string>, limit: number): string {
 	const phrases: string[] = [];
-	for (const token of tokens) {
+	first(tokens, token => {
 		// A token of only `-`/`_` is an empty phrase to FTS5's tokenizer, which rejects it.
-		if (!/[\p{L}\p{N}]/u.test(token)) continue;
+		if (!/[\p{L}\p{N}]/u.test(token)) return;
 		phrases.push(`"${token}"`);
-		if (phrases.length >= limit) break;
-	}
+		if (phrases.length >= limit) return BREAK;
+	});
 	return phrases.join(" OR ");
 }
 
@@ -184,15 +185,15 @@ function nowIso(): string {
 function unique(values: Iterable<string>, limit = Number.MAX_SAFE_INTEGER): string[] {
 	const seen = new Set<string>();
 	const out: string[] = [];
-	for (const raw of values) {
+	first(values, raw => {
 		const value = raw.trim();
-		if (value.length === 0) continue;
+		if (value.length === 0) return;
 		const key = value.toLocaleLowerCase();
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		out.push(value);
-		if (out.length >= limit) break;
-	}
+		if (out.length >= limit) return BREAK;
+	});
 	return out;
 }
 
@@ -219,9 +220,9 @@ function parseJsonStringArray(value: string | null): string[] {
 		const parsed: unknown = JSON.parse(value);
 		if (!Array.isArray(parsed)) return [];
 		const strings: string[] = [];
-		for (const item of parsed) {
+		each(parsed, item => {
 			if (typeof item === "string") strings.push(item);
-		}
+		});
 		return strings;
 	} catch {
 		return [];
@@ -272,11 +273,11 @@ function clampWeight(weight: number): number {
 
 function lowerSet(values: readonly (string | null)[]): Set<string> {
 	const out = new Set<string>();
-	for (const value of values) {
-		if (value === null) continue;
+	each(values, value => {
+		if (value === null) return;
 		const normalized = value.trim().toLocaleLowerCase();
 		if (normalized.length > 0) out.add(normalized);
-	}
+	});
 	return out;
 }
 
@@ -309,29 +310,29 @@ const CONTENT_STOPWORDS = new Set([
 
 function contentTokenSet(text: string): Set<string> {
 	const out = new Set<string>();
-	for (const match of text.toLocaleLowerCase().matchAll(/[\p{L}\p{N}_-]+/gu)) {
+	each(text.toLocaleLowerCase().matchAll(/[\p{L}\p{N}_-]+/gu), match => {
 		const token = match[0] ?? "";
-		if (token.length < 3 || CONTENT_STOPWORDS.has(token)) continue;
+		if (token.length < 3 || CONTENT_STOPWORDS.has(token)) return;
 		out.add(token);
-	}
+	});
 	return out;
 }
 
 function jaccard(left: Set<string>, right: Set<string>): number {
 	if (left.size === 0 || right.size === 0) return 0;
 	let intersection = 0;
-	for (const item of left) {
+	each(left, item => {
 		if (right.has(item)) intersection++;
-	}
+	});
 	return intersection / (left.size + right.size - intersection);
 }
 
 function overlapScore(left: Set<string>, right: Set<string>): number {
 	if (left.size === 0 || right.size === 0) return 0;
 	let hits = 0;
-	for (const item of left) {
+	each(left, item => {
 		if (right.has(item)) hits++;
-	}
+	});
 	return hits / Math.max(left.size, right.size);
 }
 
@@ -428,10 +429,18 @@ export class EpisodicGraph {
 			});
 		};
 
-		for (const match of bounded.matchAll(IS_FACT)) pushFact(match[1] ?? "", "is", match[2] ?? "", 0.7);
-		for (const match of bounded.matchAll(HAS_FACT)) pushFact(match[1] ?? "", "has", match[2] ?? "", 0.6);
-		for (const match of bounded.matchAll(USES_FACT)) pushFact(match[1] ?? "", "uses", match[2] ?? "", 0.6);
-		for (const match of bounded.matchAll(WORKS_AT_FACT)) pushFact(match[1] ?? "", "works_at", match[2] ?? "", 0.7);
+		each(bounded.matchAll(IS_FACT), match => {
+			pushFact(match[1] ?? "", "is", match[2] ?? "", 0.7);
+		});
+		each(bounded.matchAll(HAS_FACT), match => {
+			pushFact(match[1] ?? "", "has", match[2] ?? "", 0.6);
+		});
+		each(bounded.matchAll(USES_FACT), match => {
+			pushFact(match[1] ?? "", "uses", match[2] ?? "", 0.6);
+		});
+		each(bounded.matchAll(WORKS_AT_FACT), match => {
+			pushFact(match[1] ?? "", "works_at", match[2] ?? "", 0.7);
+		});
 		return facts;
 	}
 	storeGist(gist: Gist, memoryId: string): void {
@@ -480,41 +489,52 @@ export class EpisodicGraph {
 		const maxDepth = Math.max(0, Math.trunc(depth));
 		const threshold = clampWeight(minWeight);
 
-		for (let hop = 1; hop <= maxDepth; hop++) {
-			const nextLevel = new Set<string>();
-			for (const mem of currentLevel) {
-				const rows =
-					edgeType.length > 0
-						? (this.db
-								.query(
-									`SELECT source, target, edge_type, weight FROM graph_edges
+		{
+			let cursor2 = 1;
+			const spin = (hop: number, budget: number): Break | undefined => {
+				if (!(hop <= maxDepth)) return BREAK;
+				const nextLevel = new Set<string>();
+				each(currentLevel, mem => {
+					const rows =
+						edgeType.length > 0
+							? (this.db
+									.query(
+										`SELECT source, target, edge_type, weight FROM graph_edges
 								 WHERE (source = ? OR target = ?) AND edge_type = ? AND weight >= ?
 								 ORDER BY weight DESC, id
 								 LIMIT ?`,
-								)
-								.all(mem, mem, edgeType, threshold, RELATED_EDGES_PER_NODE) as EdgeRow[])
-						: (this.db
-								.query(
-									`SELECT source, target, edge_type, weight FROM graph_edges
+									)
+									.all(mem, mem, edgeType, threshold, RELATED_EDGES_PER_NODE) as EdgeRow[])
+							: (this.db
+									.query(
+										`SELECT source, target, edge_type, weight FROM graph_edges
 								 WHERE (source = ? OR target = ?) AND weight >= ?
 								 ORDER BY weight DESC, id
 								 LIMIT ?`,
-								)
-								.all(mem, mem, threshold, RELATED_EDGES_PER_NODE) as EdgeRow[]);
-				for (const row of rows) {
-					const neighbor = row.source === mem ? row.target : row.source;
-					if (seen.has(neighbor)) continue;
-					seen.add(neighbor);
-					nextLevel.add(neighbor);
-					results.push({
-						memoryId: neighbor,
-						edgeType: row.edge_type,
-						weight: row.weight,
-						depth: hop,
+									)
+									.all(mem, mem, threshold, RELATED_EDGES_PER_NODE) as EdgeRow[]);
+					each(rows, row => {
+						const neighbor = row.source === mem ? row.target : row.source;
+						if (seen.has(neighbor)) return;
+						seen.add(neighbor);
+						nextLevel.add(neighbor);
+						results.push({
+							memoryId: neighbor,
+							edgeType: row.edge_type,
+							weight: row.weight,
+							depth: hop,
+						});
 					});
+				});
+				currentLevel = nextLevel;
+
+				if (budget === 0) {
+					cursor2 = hop + 1;
+					return;
 				}
-			}
-			currentLevel = nextLevel;
+				return spin(hop + 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
 		}
 		return results;
 	}
@@ -568,7 +588,7 @@ export class EpisodicGraph {
 			this.addEdge(gistEdge);
 			edges.push(gistEdge);
 
-			for (const fact of facts) {
+			each(facts, fact => {
 				this.storeFact(fact, memoryId, sessionId);
 				const edge = {
 					source: gist.id,
@@ -579,13 +599,13 @@ export class EpisodicGraph {
 				};
 				this.addEdge(edge);
 				edges.push(edge);
-			}
+			});
 
 			if (linkExisting) {
-				for (const edge of this.#selectLinks(memoryId, content, minLinkScore, timestamp)) {
+				each(this.#selectLinks(memoryId, content, minLinkScore, timestamp), edge => {
 					this.addEdge(edge);
 					edges.push(edge);
-				}
+				});
 				// A re-ingested memory keeps its earlier links too; hold it to the cap across both.
 				this.#trimLinks(memoryId);
 			}
@@ -627,8 +647,11 @@ export class EpisodicGraph {
 			[/\b\d{1,2}:\d{2}\s*(AM|PM|am|pm)?\b/, "point_in_time"],
 			[/\b\d{4}-\d{2}-\d{2}\b/, "point_in_time"],
 		];
-		for (const [pattern, scope] of patterns) {
-			if (pattern.test(content)) return scope;
+		{
+			const walked = first(patterns, ([pattern, scope]): Returned<string | null> | undefined => {
+				if (pattern.test(content)) return returning(scope);
+			});
+			if (walked) return walked.value;
 		}
 		return null;
 	}
@@ -672,23 +695,28 @@ export class EpisodicGraph {
 		if (this.#meta(LINK_COMPACTION_DONE) !== null) return true;
 		const deadline = performance.now() + budgetMs;
 		let cursor = this.#meta(LINK_COMPACTION_CURSOR);
-		for (;;) {
-			const next = (
-				cursor === null
-					? this.db.query("SELECT source FROM graph_edges ORDER BY source LIMIT 1").get()
-					: this.db.query("SELECT source FROM graph_edges WHERE source > ? ORDER BY source LIMIT 1").get(cursor)
-			) as { source: string } | null;
-			if (next === null) {
-				this.#setMeta(LINK_COMPACTION_DONE, "1");
-				return true;
-			}
-			const source = next.source;
-			transaction(this.db, () => {
-				this.#trimLinks(source);
-				this.#setMeta(LINK_COMPACTION_CURSOR, source);
-			});
-			cursor = source;
-			if (performance.now() >= deadline) return false;
+		{
+			const spin2 = (budget2: number): Returned<boolean> | undefined => {
+				const next = (
+					cursor === null
+						? this.db.query("SELECT source FROM graph_edges ORDER BY source LIMIT 1").get()
+						: this.db.query("SELECT source FROM graph_edges WHERE source > ? ORDER BY source LIMIT 1").get(cursor)
+				) as { source: string } | null;
+				if (next === null) {
+					this.#setMeta(LINK_COMPACTION_DONE, "1");
+					return returning(true);
+				}
+				const source = next.source;
+				transaction(this.db, () => {
+					this.#trimLinks(source);
+					this.#setMeta(LINK_COMPACTION_CURSOR, source);
+				});
+				cursor = source;
+				if (performance.now() >= deadline) return returning(false);
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			return unfold(() => spin2(64)).value;
 		}
 	}
 
@@ -717,14 +745,14 @@ export class EpisodicGraph {
 			weight,
 			timestamp,
 		});
-		for (const [target, targetContent] of candidates) {
+		each(candidates, ([target, targetContent]) => {
 			const lexical = Math.round(jaccard(sourceTokens, contentTokenSet(targetContent)) * 1000) / 1000;
 			const entity = Math.round(overlapScore(sourceEntities, targetEntities.get(target) ?? new Set()) * 1000) / 1000;
 			if (lexical >= minLinkScore) related.push(link(target, "related_to", lexical));
 			if (entity > 0) references.push(link(target, "references", entity));
 			const ctxWeight = lexical >= minLinkScore ? lexical : entity >= minLinkScore ? entity : null;
 			if (ctxWeight !== null) ctx.push(link(target, "ctx", ctxWeight));
-		}
+		});
 		return [related, references, ctx].flatMap(links => links.sort(byLinkStrength).slice(0, MAX_LINKS_PER_TYPE));
 	}
 
@@ -760,8 +788,12 @@ export class EpisodicGraph {
 						 ORDER BY f.rank LIMIT ?`,
 					)
 					.all(match, memoryId, now, LINK_CANDIDATE_LIMIT) as { id: string }[];
-				for (const row of working) ids.add(row.id);
-				for (const row of episodic) ids.add(row.id);
+				each(working, row => {
+					ids.add(row.id);
+				});
+				each(episodic, row => {
+					ids.add(row.id);
+				});
 			}
 		} else {
 			const recent = this.db
@@ -769,7 +801,9 @@ export class EpisodicGraph {
 					"SELECT memory_id FROM gists WHERE memory_id IS NOT NULL AND memory_id != ? ORDER BY rowid DESC LIMIT ?",
 				)
 				.all(memoryId, LINK_CANDIDATE_LIMIT) as { memory_id: string }[];
-			for (const row of recent) ids.add(row.memory_id);
+			each(recent, row => {
+				ids.add(row.memory_id);
+			});
 		}
 		const entities = [...new Set(facts.flatMap(row => [row.subject, row.object]))];
 		if (entities.length > 0) {
@@ -782,13 +816,15 @@ export class EpisodicGraph {
 					 LIMIT ?`,
 				)
 				.all(...entities, ...entities, memoryId, LINK_CANDIDATE_LIMIT) as { source_msg_id: string }[];
-			for (const row of sharing) ids.add(row.source_msg_id);
+			each(sharing, row => {
+				ids.add(row.source_msg_id);
+			});
 		}
 		const candidates = new Map<string, string>();
-		for (const id of ids) {
+		each(ids, id => {
 			const text = beam ? this.#liveContent(id, now) : this.#gistText(id);
 			if (text !== null) candidates.set(id, text);
-		}
+		});
 		return candidates;
 	}
 
@@ -819,15 +855,17 @@ export class EpisodicGraph {
 		const rows = this.db
 			.query(`SELECT source_msg_id, subject, object FROM facts WHERE source_msg_id IN (${placeholders})`)
 			.all(...memoryIds) as FactRow[];
-		for (const row of rows) {
-			if (row.source_msg_id === null) continue;
+		each(rows, row => {
+			if (row.source_msg_id === null) return;
 			let set = entities.get(row.source_msg_id);
 			if (set === undefined) {
 				set = new Set();
 				entities.set(row.source_msg_id, set);
 			}
-			for (const value of lowerSet([row.subject, row.object])) set.add(value);
-		}
+			each(lowerSet([row.subject, row.object]), value => {
+				set.add(value);
+			});
+		});
 		return entities;
 	}
 
@@ -843,17 +881,19 @@ export class EpisodicGraph {
 			.all(source) as LinkRow[];
 		if (rows.length <= MAX_LINKS_PER_TYPE) return;
 		const byType = new Map<string, LinkRow[]>();
-		for (const row of rows) {
-			if (row.edge_type === "ctx" && row.target.startsWith("gist_")) continue;
+		each(rows, row => {
+			if (row.edge_type === "ctx" && row.target.startsWith("gist_")) return;
 			const links = byType.get(row.edge_type);
 			if (links === undefined) byType.set(row.edge_type, [row]);
 			else links.push(row);
-		}
+		});
 		const remove = this.db.query("DELETE FROM graph_edges WHERE id = ?");
-		for (const links of byType.values()) {
-			if (links.length <= MAX_LINKS_PER_TYPE) continue;
-			for (const row of links.sort(byLinkStrength).slice(MAX_LINKS_PER_TYPE)) remove.run(row.id);
-		}
+		each(byType.values(), links => {
+			if (links.length <= MAX_LINKS_PER_TYPE) return;
+			each(links.sort(byLinkStrength).slice(MAX_LINKS_PER_TYPE), row => {
+				remove.run(row.id);
+			});
+		});
 	}
 
 	/** Whether this graph shares its database with a Beam store, whose memory tables and FTS mirrors it reads. */

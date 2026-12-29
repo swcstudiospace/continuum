@@ -23,6 +23,7 @@ import {
 	bedrockProfileRank,
 } from "./bedrock-profiles";
 import type { ModelManagerConfig } from "./descriptor-types";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Converse origin of bundled rows; the transport re-points AWS's host at the request region. */
 const BEDROCK_RUNTIME_BASE_URL = "https://bedrock-runtime.us-east-1.amazonaws.com";
@@ -57,12 +58,12 @@ export function bedrockRuntimeReference(id: string): Model<Api> | undefined {
 	if (!runtimeIndex) {
 		const byId = new Map<string, Model<Api>>();
 		const byKey = new Map<string, Model<Api>>();
-		for (const model of getBundledModels("amazon-bedrock")) {
+		each(getBundledModels("amazon-bedrock"), model => {
 			byId.set(model.id, model);
 			const key = bedrockFoundationKey(model.id);
 			const held = byKey.get(key);
 			if (!held || bedrockProfileRank(model.id) < bedrockProfileRank(held.id)) byKey.set(key, model);
-		}
+		});
 		runtimeIndex = { byId, byKey };
 	}
 	return runtimeIndex.byId.get(id) ?? runtimeIndex.byKey.get(bedrockFoundationKey(id));
@@ -93,8 +94,8 @@ async function listFoundationModels(
 	const payload = await getJson(fetchImpl, `${baseUrl}/foundation-models?byOutputModality=TEXT`, signal);
 	if (!Array.isArray(payload.modelSummaries)) throw new Error("GET /foundation-models returned no modelSummaries");
 	const models = new Map<string, FoundationModel>();
-	for (const summary of payload.modelSummaries) {
-		if (!isRecord(summary) || typeof summary.modelId !== "string") continue;
+	each(payload.modelSummaries, summary => {
+		if (!isRecord(summary) || typeof summary.modelId !== "string") return;
 		const lifecycle = isRecord(summary.modelLifecycle) ? summary.modelLifecycle.status : undefined;
 		models.set(summary.modelId, {
 			id: summary.modelId,
@@ -105,7 +106,7 @@ async function listFoundationModels(
 			onDemand: strings(summary.inferenceTypesSupported).includes("ON_DEMAND"),
 			legacy: lifecycle === "LEGACY",
 		});
-	}
+	});
 	return models;
 }
 
@@ -116,23 +117,25 @@ async function listInferenceProfiles(
 ): Promise<InferenceProfile[]> {
 	const profiles: InferenceProfile[] = [];
 	let nextToken: string | undefined;
-	do {
+	await unfoldAsync(async () => {
 		const query = new URLSearchParams({ type: "SYSTEM_DEFINED", maxResults: "1000" });
 		if (nextToken) query.set("nextToken", nextToken);
 		const payload = await getJson(fetchImpl, `${baseUrl}/inference-profiles?${query}`, signal);
 		if (!Array.isArray(payload.inferenceProfileSummaries)) {
 			throw new Error("GET /inference-profiles returned no inferenceProfileSummaries");
 		}
-		for (const summary of payload.inferenceProfileSummaries) {
-			if (!isRecord(summary) || typeof summary.inferenceProfileId !== "string") continue;
+		each(payload.inferenceProfileSummaries, summary => {
+			if (!isRecord(summary) || typeof summary.inferenceProfileId !== "string") return;
 			// Every ARN names the same foundation model in a different source region.
 			const arn =
 				Array.isArray(summary.models) && isRecord(summary.models[0]) ? summary.models[0].modelArn : undefined;
 			const foundationId = typeof arn === "string" ? FOUNDATION_MODEL_ARN.exec(arn)?.[1] : undefined;
 			if (foundationId) profiles.push({ id: summary.inferenceProfileId, foundationId });
-		}
+		});
 		nextToken = typeof payload.nextToken === "string" && payload.nextToken ? payload.nextToken : undefined;
-	} while (nextToken);
+
+		if (!nextToken) return BREAK;
+	});
 	return profiles;
 }
 
@@ -191,13 +194,13 @@ async function fetchBedrockModels(
 		if (isExcludedModel("amazon-bedrock", id) || isExcludedModel("amazon-bedrock", foundation.id)) return;
 		rows.set(id, discoveredModel(id, foundation));
 	};
-	for (const foundation of foundations.values()) {
+	each(foundations.values(), foundation => {
 		if (foundation.onDemand && isConversational(foundation)) add(foundation.id, foundation);
-	}
-	for (const profile of profiles) {
+	});
+	each(profiles, profile => {
 		const foundation = foundations.get(profile.foundationId);
 		if (foundation && isConversational(foundation)) add(profile.id, foundation);
-	}
+	});
 	return [...rows.values()].sort((left, right) => left.id.localeCompare(right.id));
 }
 

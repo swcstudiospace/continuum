@@ -1,6 +1,7 @@
 import { type } from "@oh-my-pi/omptype";
 import type { EffectiveTokenCost, ModelCost, TimeBasedCost, TokenCost } from "./types";
 import { isRecord, utcInstant } from "./utils";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // Schedules are also checked on in-memory discovery output, where absent optionals may be explicit `undefined`.
 const Rate = type("number >= 0");
@@ -96,11 +97,11 @@ export function materializeTimeBasedCost(value: unknown): TimeBasedCost {
  */
 function dueDatedCard<T extends { effectiveFrom: number }>(cards: readonly T[], timestamp: number): T | undefined {
 	let due: T | undefined;
-	for (const candidate of cards) {
+	each(cards, candidate => {
 		if (candidate.effectiveFrom <= timestamp && (due === undefined || candidate.effectiveFrom > due.effectiveFrom)) {
 			due = candidate;
 		}
-	}
+	});
 	return due;
 }
 
@@ -141,20 +142,31 @@ export function parseDatedCostCards(costAxis: unknown, axis: "cost-patch" | "cos
 			throw new Error(`Invalid ${axis} effective-rate: unknown or malformed fields`);
 		}
 		const card: DatedCostCard = { effectiveFrom: parseUtcInstant(entry.effectiveFrom, axis) };
-		for (const leg of TOKEN_COST_LEGS) {
+		each(TOKEN_COST_LEGS, leg => {
 			const value = entry[leg];
-			if (value === undefined) continue;
+			if (value === undefined) return;
 			if (!Rate.allows(value))
 				throw new Error(`Invalid ${axis} effective-rate ${leg}: expected a nonnegative number`);
 			card[leg] = value;
-		}
+		});
 		return card;
 	});
 	cards.sort((a, b) => a.effectiveFrom - b.effectiveFrom);
-	for (let index = 1; index < cards.length; index++) {
-		if (cards[index]!.effectiveFrom === cards[index - 1]!.effectiveFrom) {
-			throw new Error(`Invalid ${axis} effective-rates: duplicate effective-from`);
-		}
+	{
+		let cursor = 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < cards.length)) return BREAK;
+			if (cards[index]!.effectiveFrom === cards[index - 1]!.effectiveFrom) {
+				throw new Error(`Invalid ${axis} effective-rates: duplicate effective-from`);
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return cards;
 }
@@ -178,7 +190,9 @@ export const NO_RECURRING_TARIFF: TimeBasedCost = { offPeakMultiplier: 1, peakWi
 export function datedCost(base: TokenCost, cards: readonly DatedCostCard[], now = Date.now()): ModelCost {
 	if (cards.length === 0) return base;
 	const effectiveRates: EffectiveTokenCost[] = [{ effectiveFrom: EARLIEST_EFFECTIVE_FROM, ...base }];
-	for (const card of cards) effectiveRates.push({ ...effectiveRates.at(-1)!, ...card });
+	each(cards, card => {
+		effectiveRates.push({ ...effectiveRates.at(-1)!, ...card });
+	});
 	const timeBased = { ...NO_RECURRING_TARIFF, effectiveRates };
 	const { effectiveFrom: _effectiveFrom, ...due } = dueEffectiveRate(timeBased, now)!;
 	return { ...due, timeBased };
@@ -191,8 +205,8 @@ export function datedCost(base: TokenCost, cards: readonly DatedCostCard[], now 
 export function applyDueDatedCostCard(cost: TokenCost, cards: readonly DatedCostCard[], now = Date.now()): void {
 	const due = dueDatedCard(cards, now);
 	if (due === undefined) return;
-	for (const leg of TOKEN_COST_LEGS) {
+	each(TOKEN_COST_LEGS, leg => {
 		const value = due[leg];
 		if (value !== undefined) cost[leg] = value;
-	}
+	});
 }

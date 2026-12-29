@@ -13,6 +13,7 @@ import { compileCascade } from "./compile-cascade";
 import { compileEndpointTypes, compileProviders } from "./compile-providers";
 import { compileTaxonomy } from "./compile-taxonomy";
 import { CompatCompileError } from "./kdl-reader";
+import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export { CompatCompileError } from "./kdl-reader";
 
@@ -30,11 +31,11 @@ async function readGroup(rulesDir: string, group: string): Promise<RuleSource[]>
 		return [];
 	}
 	const sources: RuleSource[] = [];
-	for (const name of entries.sort()) {
-		if (!name.endsWith(".kdl")) continue;
+	await eachAsync(entries.sort(), async name => {
+		if (!name.endsWith(".kdl")) return;
 		const file = `${group}/${name}`;
 		sources.push({ file, text: await Bun.file(path.join(rulesDir, file)).text() });
-	}
+	});
 	return sources;
 }
 
@@ -62,11 +63,11 @@ export async function compileCompatRules(rulesDir: string): Promise<CompiledComp
 
 	// Catalog providers resolve credentials, env keys, and login through their auth policy.
 	const authIds = new Set(policy.auth.providers.map(provider => provider.id));
-	for (const id in policy.providers) {
+	each(forInKeys(policy.providers), id => {
 		if (!authIds.has(id)) {
 			throw new CompatCompileError(`auth/${id}.kdl`, undefined, `catalog provider \`${id}\` has no auth policy`);
 		}
-	}
+	});
 
 	const dates = new Set<number>();
 	const json = JSON.stringify(policy, (key, value: unknown) => {

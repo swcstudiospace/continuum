@@ -78,6 +78,16 @@ import { formatGroupedPaths, isRecord, prompt, withLoopPhase } from "@oh-my-pi/p
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
 import fileOperationsTemplate from "./prompts/file-operations.md" with { type: "text" };
 import snapcompactSummaryPrompt from "./prompts/snapcompact-summary.md" with { type: "text" };
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // ============================================================================
 // Shapes
@@ -433,13 +443,13 @@ function isCjkHeavyText(text: string): boolean {
 	const chars = normalizedInputChars(text);
 	let graphicChars = 0;
 	let wideChars = 0;
-	for (const ch of chars) {
-		if (ch === " " || ch === DIM_ON || ch === DIM_OFF || ch === NEWLINE_GLYPH) continue;
+	each(chars, ch => {
+		if (ch === " " || ch === DIM_ON || ch === DIM_OFF || ch === NEWLINE_GLYPH) return;
 		const cp = ch.codePointAt(0);
-		if (cp === undefined || UNRENDERABLE.test(ch)) continue;
+		if (cp === undefined || UNRENDERABLE.test(ch)) return;
 		graphicChars++;
 		if (isWideCodePoint(cp)) wideChars++;
-	}
+	});
 	return wideChars >= CJK_HEAVY_MIN_WIDE_CHARS && wideChars / graphicChars >= CJK_HEAVY_WIDE_RATIO;
 }
 
@@ -782,8 +792,12 @@ function stripFileOperationTags(summary: string): string {
 function formatFileList(readFiles: string[], modifiedFiles: string[], readSet?: ReadonlySet<string>): string {
 	if (readFiles.length === 0 && modifiedFiles.length === 0) return "";
 	const mode = new Map<string, "Read" | "Write" | "RW">();
-	for (const file of readFiles) mode.set(file, "Read");
-	for (const file of modifiedFiles) mode.set(file, readSet?.has(file) ? "RW" : "Write");
+	each(readFiles, file => {
+		mode.set(file, "Read");
+	});
+	each(modifiedFiles, file => {
+		mode.set(file, readSet?.has(file) ? "RW" : "Write");
+	});
 	const all = [...mode.keys()].sort();
 	let files = formatGroupedPaths(all.slice(0, FILE_OPERATION_SUMMARY_LIMIT), path => ` (${mode.get(path)})`);
 	if (all.length > FILE_OPERATION_SUMMARY_LIMIT) {
@@ -914,14 +928,32 @@ type DataUrlContext = "source" | "archive";
  *  text, so repeated `](data:...)` stays linear. */
 function adjacentMarkdownOpenerStart(text: string, dataIndex: number, cursor: number): number | undefined {
 	let i = dataIndex;
-	while (i > cursor && MARKDOWN_WHITESPACE_CHAR.test(text.charAt(i - 1))) i--;
+	{
+		const spin = (budget2: number): Break | undefined => {
+			if (!(i > cursor && MARKDOWN_WHITESPACE_CHAR.test(text.charAt(i - 1)))) return BREAK;
+			i--;
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		unfold(() => spin(64));
+	}
 	// `](` and any following whitespace must sit in [cursor, dataIndex).
 	if (i - 2 < cursor || text.charAt(i - 1) !== "(" || text.charAt(i - 2) !== "]") return undefined;
 	let opener = -1;
-	for (let j = i - 3; j >= cursor; j--) {
-		const c = text.charAt(j);
-		if (c === "]" || c === "\n") break;
-		if (c === "[") opener = j;
+	{
+		let cursor2 = i - 3;
+		const spin2 = (j: number, budget3: number): Break | undefined => {
+			if (!(j >= cursor)) return BREAK;
+			const c = text.charAt(j);
+			if (c === "]" || c === "\n") return BREAK;
+			if (c === "[") opener = j;
+
+			if (budget3 === 0) {
+				cursor2 = j - 1;
+				return;
+			}
+			return spin2(j - 1, budget3 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	if (opener < 0) return undefined;
 	return opener > cursor && text.charAt(opener - 1) === "!" ? opener - 1 : opener;
@@ -949,45 +981,51 @@ function elideDataUrls(text: string, context: DataUrlContext = "source"): string
 	if (match === null) return text;
 	const out: string[] = [];
 	let cursor = 0;
-	while (match !== null) {
-		const urlStart = match.index;
-		const urlEnd = urlStart + match[0].length;
-		const mime = match[1] ?? "";
-		const payload = match[2] ?? "";
-		const closer = match[3];
-		const marker = ELIDED_MARKER_RE.exec(payload);
-		const isAtom =
-			context === "archive" ||
-			marker !== null ||
-			CANONICAL_BASE64.test(payload) ||
-			payload.length >= DAMAGED_PAYLOAD_MIN_CHARS;
-		if (!isAtom) {
-			// Advance through short prose too, so a later wrapper cannot swallow
-			// a data URL already copied out of its Markdown label.
-			out.push(text.slice(cursor, urlEnd));
-			cursor = urlEnd;
-		} else {
-			const b64Chars = marker
-				? payload.length - marker[0].length + Number(/\d+/.exec(marker[0])?.[0] ?? 0)
-				: payload.length;
-			const placeholder = `[data URL omitted: ${mime}, ${b64Chars} base64 chars]`;
-			const foundOpener = adjacentMarkdownOpenerStart(text, urlStart, cursor);
-			const openerStart = foundOpener !== undefined && foundOpener >= cursor ? foundOpener : undefined;
-			const emitStart = openerStart ?? urlStart;
-			out.push(text.slice(cursor, emitStart));
-			// Swallow the Markdown wrapper only when both delimiters matched;
-			// otherwise re-emit whichever half was captured untouched. An opener
-			// that starts before the already-emitted cursor would overlap a prior
-			// replacement, so that URL is treated as bare.
-			if (openerStart !== undefined && closer !== undefined) {
-				out.push(placeholder);
+	{
+		const spin3 = (budget4: number): Break | undefined => {
+			if (!(match !== null)) return BREAK;
+			const urlStart = match.index;
+			const urlEnd = urlStart + match[0].length;
+			const mime = match[1] ?? "";
+			const payload = match[2] ?? "";
+			const closer = match[3];
+			const marker = ELIDED_MARKER_RE.exec(payload);
+			const isAtom =
+				context === "archive" ||
+				marker !== null ||
+				CANONICAL_BASE64.test(payload) ||
+				payload.length >= DAMAGED_PAYLOAD_MIN_CHARS;
+			if (!isAtom) {
+				// Advance through short prose too, so a later wrapper cannot swallow
+				// a data URL already copied out of its Markdown label.
+				out.push(text.slice(cursor, urlEnd));
+				cursor = urlEnd;
 			} else {
-				const opener = openerStart !== undefined ? text.slice(openerStart, urlStart) : "";
-				out.push(opener, placeholder, closer ?? "");
+				const b64Chars = marker
+					? payload.length - marker[0].length + Number(/\d+/.exec(marker[0])?.[0] ?? 0)
+					: payload.length;
+				const placeholder = `[data URL omitted: ${mime}, ${b64Chars} base64 chars]`;
+				const foundOpener = adjacentMarkdownOpenerStart(text, urlStart, cursor);
+				const openerStart = foundOpener !== undefined && foundOpener >= cursor ? foundOpener : undefined;
+				const emitStart = openerStart ?? urlStart;
+				out.push(text.slice(cursor, emitStart));
+				// Swallow the Markdown wrapper only when both delimiters matched;
+				// otherwise re-emit whichever half was captured untouched. An opener
+				// that starts before the already-emitted cursor would overlap a prior
+				// replacement, so that URL is treated as bare.
+				if (openerStart !== undefined && closer !== undefined) {
+					out.push(placeholder);
+				} else {
+					const opener = openerStart !== undefined ? text.slice(openerStart, urlStart) : "";
+					out.push(opener, placeholder, closer ?? "");
+				}
+				cursor = urlEnd;
 			}
-			cursor = urlEnd;
-		}
-		match = DATA_URL_ATOM.exec(text);
+			match = DATA_URL_ATOM.exec(text);
+
+			return budget4 === 0 ? undefined : spin3(budget4 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	out.push(text.slice(cursor));
 	return out.join("");
@@ -1049,31 +1087,31 @@ export function serializeConversation(messages: Message[], options?: SerializeOp
 		return call;
 	};
 	let callIndex = 0;
-	for (const msg of messages) {
+	each(messages, msg => {
 		if (msg.role === "assistant") {
 			// An unanswered call must not steal a result from a later turn reusing
 			// its ID. Parallel calls in this turn retain their local FIFO window.
 			pendingCalls.clear();
-			for (const block of msg.content) {
-				if (block.type !== "toolCall") continue;
+			each(msg.content, block => {
+				if (block.type !== "toolCall") return;
 				const queue = pendingCalls.get(block.id) ?? [];
 				queue.push(callIndex++);
 				pendingCalls.set(block.id, queue);
-			}
-			continue;
+			});
+			return;
 		}
-		if (msg.role !== "toolResult") continue;
+		if (msg.role !== "toolResult") return;
 		const resultIndex = resultTexts.push(joinTextContent(msg.content, "")) - 1;
 		const call = takePendingCall(msg.toolCallId);
 		if (msg.useless === true && msg.isError !== true) {
 			pairedResults.add(resultIndex);
 			if (call !== undefined) uselessCalls.add(call);
-			continue;
+			return;
 		}
-		if (call === undefined || !resultTexts[resultIndex]) continue;
+		if (call === undefined || !resultTexts[resultIndex]) return;
 		resultByCall.set(call, resultIndex);
 		pairedResults.add(resultIndex);
-	}
+	});
 
 	// Wrap a raw tool-result body in an `<out>` block, dimming only the body so
 	// the frame coloring keeps scope markers and calls loud.
@@ -1084,7 +1122,7 @@ export function serializeConversation(messages: Message[], options?: SerializeOp
 
 	let renderCallIndex = 0;
 	let renderResultIndex = 0;
-	for (const msg of messages) {
+	each(messages, msg => {
 		if (msg.role === "user") {
 			const content =
 				typeof msg.content === "string"
@@ -1110,17 +1148,17 @@ export function serializeConversation(messages: Message[], options?: SerializeOp
 				pendingText = [];
 			};
 
-			for (const block of msg.content) {
+			each(msg.content, block => {
 				if (block.type === "text") {
 					const text = stripDimMarkers(block.text);
 					if (text.trim()) pendingText.push(text);
 				} else if (block.type === "thinking") {
-					if (!includeThinking) continue;
+					if (!includeThinking) return;
 					const thinking = stripDimMarkers(block.thinking);
 					if (thinking.trim()) pendingThinking.push(thinking);
 				} else if (block.type === "toolCall") {
 					const renderedCallIndex = renderCallIndex++;
-					if (uselessCalls.has(renderedCallIndex)) continue;
+					if (uselessCalls.has(renderedCallIndex)) return;
 					flushAssistant();
 					const args = block.arguments as Record<string, unknown>;
 					// Prefer the harness-derived intent, else the raw intent arg; render it as
@@ -1153,17 +1191,17 @@ export function serializeConversation(messages: Message[], options?: SerializeOp
 					if (resultIndex !== undefined) lines.push(renderResultBlock(resultTexts[resultIndex]!));
 					pushPart("¶call:", lines.join("\n"));
 				}
-			}
+			});
 			flushAssistant();
 		} else if (msg.role === "toolResult") {
 			const resultIndex = renderResultIndex++;
 			// Paired results already merged into their call above; only non-empty
 			// orphans (call archived outside this window) render standalone.
-			if (pairedResults.has(resultIndex)) continue;
+			if (pairedResults.has(resultIndex)) return;
 			const text = resultTexts[resultIndex]!;
 			if (text) pushPart("¶call:", `\n${renderResultBlock(text)}`);
 		}
-	}
+	});
 
 	return parts.join("\n\n");
 }
@@ -1310,15 +1348,18 @@ function foldToAscii(ch: string): string | undefined {
 	const decomposed = ch.normalize("NFKD").replace(COMBINING_MARKS, "");
 	if (decomposed === ch) return undefined;
 	let out = "";
-	for (const part of decomposed) {
-		const cp = part.codePointAt(0);
-		if (cp !== undefined && isAsciiOrLatin1(cp)) {
-			out += part;
-			continue;
-		}
-		const fold = CHAR_FOLD[part];
-		if (fold === undefined) return undefined;
-		out += fold;
+	{
+		const walked = firstKernel(decomposed, (part): Returned<string | undefined> | undefined => {
+			const cp = part.codePointAt(0);
+			if (cp !== undefined && isAsciiOrLatin1(cp)) {
+				out += part;
+				return;
+			}
+			const fold = CHAR_FOLD[part];
+			if (fold === undefined) return returning(undefined);
+			out += fold;
+		});
+		if (walked) return walked.value;
 	}
 	return out;
 }
@@ -1337,36 +1378,39 @@ function normalizedInputChars(text: string): string[] {
 /** Prepare text for framing without substituting missing glyphs. */
 export function normalize(text: string): string {
 	const out: string[] = [];
-	for (const ch of normalizedInputChars(text)) {
+	each(normalizedInputChars(text), ch => {
 		const cp = ch.codePointAt(0);
-		if (cp === undefined) continue;
+		if (cp === undefined) return;
 		if (isAsciiOrLatin1(cp) || ch === DIM_ON || ch === DIM_OFF || ch === NEWLINE_GLYPH) {
 			out.push(ch);
-			continue;
+			return;
 		}
 		const fold = EMOJI_FOLD[ch] ?? CHAR_FOLD[ch];
 		if (fold !== undefined) {
 			out.push(fold);
-			continue;
+			return;
 		}
 		if (cp >= 0x2500 && cp <= 0x257f) {
 			out.push(cp === 0x2502 || cp === 0x2503 ? "|" : cp === 0x2500 || cp === 0x2501 ? "-" : "+");
-			continue;
+			return;
 		}
 		const ascii = foldToAscii(ch);
 		if (ascii !== undefined) out.push(ascii);
 		else if (!EMOJI_PICTOGRAPH.test(ch) && !CONTROL_CHAR.test(ch)) out.push(ch);
-	}
+	});
 	return out.join("").replace(/ +/g, " ").replace(EDGE_RUNS, "");
 }
 
 /** The renderer lays out by code point, so uncomposed marks cannot be drawn on their base glyph. */
 async function fontForText(normalized: string): Promise<number | null> {
 	const chars = new Set<string>();
-	for (const ch of normalized) {
-		if (ch === " " || ch === "\n" || ch === DIM_ON || ch === DIM_OFF || ch === NEWLINE_GLYPH) continue;
-		if (UNRENDERABLE.test(ch)) return null;
-		chars.add(ch);
+	{
+		const walked1 = firstKernel(normalized, (ch): Returned<number | null> | undefined => {
+			if (ch === " " || ch === "\n" || ch === DIM_ON || ch === DIM_OFF || ch === NEWLINE_GLYPH) return;
+			if (UNRENDERABLE.test(ch)) return returning(null);
+			chars.add(ch);
+		});
+		if (walked1) return walked1.value;
 	}
 	return resolveSnapcompactFont([...chars].join(""));
 }
@@ -1405,22 +1449,22 @@ async function fitToSingleFont(normalized: string): Promise<FontFit | null> {
 	const counts = new Map<string, number>();
 	let graphics = 0;
 	let undrawable = false;
-	for (const ch of normalized) {
-		if (LAYOUT_CHARS.has(ch)) continue;
+	each(normalized, ch => {
+		if (LAYOUT_CHARS.has(ch)) return;
 		if (UNRENDERABLE.test(ch)) {
 			undrawable = true;
-			continue;
+			return;
 		}
 		graphics++;
 		counts.set(ch, (counts.get(ch) ?? 0) + 1);
-	}
+	});
 
 	let admitted = FALLBACK_GLYPH;
 	const rest: string[] = [];
-	for (const ch of counts.keys()) {
+	each(counts.keys(), ch => {
 		if (ch.codePointAt(0)! < 0x80) admitted += ch;
 		else rest.push(ch);
-	}
+	});
 	let fontId = await resolveSnapcompactFont(admitted);
 	if (fontId == null) return null;
 	rest.sort((a, b) => counts.get(b)! - counts.get(a)!);
@@ -1429,21 +1473,29 @@ async function fitToSingleFont(normalized: string): Promise<FontFit | null> {
 	// picks exactly what one-by-one admission would; only a chunk that fails is split.
 	const dropped = new Set<string>();
 	const pending: string[][] = rest.length > 0 ? [rest] : [];
-	for (let chunk = pending.pop(); chunk; chunk = pending.pop()) {
-		const covering = await resolveSnapcompactFont(admitted + chunk.join(""));
-		if (covering != null) {
-			admitted += chunk.join("");
-			fontId = covering;
-		} else if (chunk.length === 1) {
-			dropped.add(chunk[0]);
-		} else {
-			const mid = chunk.length >> 1;
-			pending.push(chunk.slice(mid), chunk.slice(0, mid));
-		}
+	{
+		let chunk = pending.pop();
+		await unfoldAsync(async () => {
+			if (!chunk) return BREAK;
+			const covering = await resolveSnapcompactFont(admitted + chunk.join(""));
+			if (covering != null) {
+				admitted += chunk.join("");
+				fontId = covering;
+			} else if (chunk.length === 1) {
+				dropped.add(chunk[0]);
+			} else {
+				const mid = chunk.length >> 1;
+				pending.push(chunk.slice(mid), chunk.slice(0, mid));
+			}
+
+			chunk = pending.pop();
+		});
 	}
 
 	let fallbackCount = 0;
-	for (const ch of dropped) fallbackCount += counts.get(ch)!;
+	each(dropped, ch => {
+		fallbackCount += counts.get(ch)!;
+	});
 	return {
 		fontId,
 		dropped,
@@ -1462,11 +1514,11 @@ async function fitForFrames(normalized: string): Promise<FontFit | null> {
 function applyFit(text: string, fit: FontFit): string {
 	if (!fit.rewrites) return text;
 	const out: string[] = [];
-	for (const ch of text) {
+	each(text, ch => {
 		if (LAYOUT_CHARS.has(ch)) out.push(ch);
-		else if (UNRENDERABLE.test(ch)) continue;
+		else if (UNRENDERABLE.test(ch)) return;
 		else out.push(fit.dropped.has(ch) ? FALLBACK_GLYPH : ch);
-	}
+	});
 	return out.join("");
 }
 
@@ -1519,7 +1571,7 @@ export function dimStopwords(text: string): string {
 	const parts = text.split(DIM_MARKER_SPLIT);
 	let dim = false;
 	let out = "";
-	for (const part of parts) {
+	each(parts, part => {
 		if (part === DIM_ON) {
 			dim = true;
 			out += part;
@@ -1531,7 +1583,7 @@ export function dimStopwords(text: string): string {
 		} else {
 			out += part.replace(ALPHA_RUN, word => (STOPWORDS.has(word.toLowerCase()) ? DIM_ON + word + DIM_OFF : word));
 		}
-	}
+	});
 	return out;
 }
 
@@ -1583,7 +1635,9 @@ function usesWideCells(shape: Pick<Shape, "wideCells">): boolean {
 /** Total grid cells a string occupies (ignoring row wrapping/pads). */
 function cellLength(text: string, wideCells: boolean): number {
 	let cells = 0;
-	for (const ch of text) cells += charCells(ch, wideCells);
+	each(text, ch => {
+		cells += charCells(ch, wideCells);
+	});
 	return cells;
 }
 
@@ -1592,13 +1646,13 @@ function sliceCells(text: string, width: number, wideCells: boolean): string {
 	let cells = 0;
 	let out = "";
 	let placed = false;
-	for (const ch of text) {
+	firstKernel(text, ch => {
 		const w = charCells(ch, wideCells);
-		if (placed && cells + w > width) break;
+		if (placed && cells + w > width) return BREAK;
 		out += ch;
 		cells += w;
 		if (w > 0) placed = true;
-	}
+	});
 	return out;
 }
 
@@ -1613,18 +1667,35 @@ function paginateCells(text: string, capacity: number, cols: number, wideCells: 
 	let start = 0;
 	let cell = 0;
 	let hasCell = false;
-	for (let i = 0; i < chars.length; i++) {
-		const w = charCells(chars[i] ?? "", wideCells);
-		if (w === 0) continue;
-		let at = cell;
-		if (w === 2 && cols >= 2 && at % cols === cols - 1) at += 1;
-		if (hasCell && at + w > capacity) {
-			pages.push(chars.slice(start, i).join(""));
-			start = i;
-			at = 0;
-		}
-		cell = at + w;
-		hasCell = true;
+	{
+		let cursor3 = 0;
+		const spin4 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < chars.length)) return BREAK;
+			const w = charCells(chars[i] ?? "", wideCells);
+			if (w === 0) {
+				if (budget5 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget5 - 1);
+			}
+			let at = cell;
+			if (w === 2 && cols >= 2 && at % cols === cols - 1) at += 1;
+			if (hasCell && at + w > capacity) {
+				pages.push(chars.slice(start, i).join(""));
+				start = i;
+				at = 0;
+			}
+			cell = at + w;
+			hasCell = true;
+
+			if (budget5 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget5 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 	if (hasCell) pages.push(chars.slice(start).join(""));
 	return pages;
@@ -1640,21 +1711,27 @@ export function wrap(text: string, width: number, wideCells = false): string[] {
 	const lines: string[] = [];
 	let cur = "";
 	let curCells = 0;
-	for (const token of text.split(/\s+/)) {
-		if (token.length === 0) continue;
+	each(text.split(/\s+/), token => {
+		if (token.length === 0) return;
 		let word = token;
 		let wordCells = cellLength(word, wideCells);
-		while (wordCells > width) {
-			// Pathological; never hit on prose.
-			if (cur) {
-				lines.push(cur);
-				cur = "";
-				curCells = 0;
-			}
-			const head = sliceCells(word, width, wideCells);
-			lines.push(head);
-			word = word.slice(head.length);
-			wordCells = cellLength(word, wideCells);
+		{
+			const spin5 = (budget6: number): Break | undefined => {
+				if (!(wordCells > width)) return BREAK;
+				// Pathological; never hit on prose.
+				if (cur) {
+					lines.push(cur);
+					cur = "";
+					curCells = 0;
+				}
+				const head = sliceCells(word, width, wideCells);
+				lines.push(head);
+				word = word.slice(head.length);
+				wordCells = cellLength(word, wideCells);
+
+				return budget6 === 0 ? undefined : spin5(budget6 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 		if (!cur) {
 			cur = word;
@@ -1667,7 +1744,7 @@ export function wrap(text: string, width: number, wideCells = false): string[] {
 			cur = word;
 			curCells = wordCells;
 		}
-	}
+	});
 	if (cur) lines.push(cur);
 	return lines;
 }
@@ -1682,8 +1759,16 @@ function docPages(normalized: string, geo: Geometry, wideCells: boolean): string
 	const lines = wrap(normalized, geo.cols, wideCells);
 	const perPage = 2 * geo.rows;
 	const pages: string[] = [];
-	for (let offset = 0; offset < lines.length; offset += perPage) {
-		pages.push(lines.slice(offset, offset + perPage).join("\n"));
+	{
+		let offset = 0;
+		const spin6 = (budget7: number): Break | undefined => {
+			if (!(offset < lines.length)) return BREAK;
+			pages.push(lines.slice(offset, offset + perPage).join("\n"));
+
+			offset += perPage;
+			return budget7 === 0 ? undefined : spin6(budget7 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return pages;
 }
@@ -1728,15 +1813,15 @@ function renderedChars(text: string, shape: Shape, geo: Geometry): number {
 	const wideCells = usesWideCells(shape);
 	let cell = 0;
 	let count = 0;
-	for (const ch of text) {
+	firstKernel(text, ch => {
 		const w = charCells(ch, wideCells);
-		if (w === 0) continue;
+		if (w === 0) return;
 		let at = cell;
 		if (w === 2 && geo.cols >= 2 && at % geo.cols === geo.cols - 1) at += 1;
-		if (at + w > geo.capacity) break;
+		if (at + w > geo.capacity) return BREAK;
 		cell = at + w;
 		count++;
-	}
+	});
 	return count;
 }
 
@@ -1803,15 +1888,15 @@ export async function renderMany(text: string, options?: RenderManyOptions): Pro
 	const wideCells = usesWideCells(shape);
 	if (shape.columns === 2) {
 		const finish = pageFinisher(shape);
-		for (const page of docPages(normalized, geo, wideCells)) {
-			if (cap !== undefined && pageTexts.length >= cap) break;
+		firstKernel(docPages(normalized, geo, wideCells), page => {
+			if (cap !== undefined && pageTexts.length >= cap) return BREAK;
 			pageTexts.push(finish(page));
-		}
+		});
 	} else {
-		for (const page of paginateCells(normalized, geo.capacity, geo.cols, wideCells)) {
-			if (cap !== undefined && pageTexts.length >= cap) break;
+		firstKernel(paginateCells(normalized, geo.capacity, geo.cols, wideCells), page => {
+			if (cap !== undefined && pageTexts.length >= cap) return BREAK;
 			pageTexts.push(shape.stopwordDim ? dimStopwords(page) : page);
-		}
+		});
 	}
 	const rendered = await Promise.all(pageTexts.map(page => renderWithFont(page, shape, frameSize, fontId)));
 	return rendered.map(frame => ({
@@ -2015,21 +2100,50 @@ function imagesWithinBudget(archive: Archive, options: HistoryBlockOptions): Fra
 
 	let usedBytes = 0;
 	const newestFirst: FrameSlot[] = [];
-	for (let index = archive.frames.length - 1; index >= 0; index--) {
-		const frame = archive.frames[index];
-		if (!frame) continue;
-		const lazy = resolveFrameData?.(frame.data);
-		if (!lazy && (resolveFrameData || isUnresolvedBlobReference(frame.data))) {
-			newestFirst.push({ unavailable: true });
-			continue;
-		}
-		const bytes = lazy ? lazy.bytes : frame.data.length;
-		if (maxFrameDataBytes !== undefined && usedBytes + bytes > maxFrameDataBytes) {
-			newestFirst.push({ omittedBytes: bytes });
-			continue;
-		}
-		usedBytes += bytes;
-		newestFirst.push({ frame: lazy ? { ...frame, data: lazy.read() } : frame });
+	{
+		let cursor4 = archive.frames.length - 1;
+		const spin7 = (index: number, budget8: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const frame = archive.frames[index];
+			if (!frame) {
+				if (budget8 === 0) {
+					cursor4 = index - 1;
+					return;
+				}
+				return spin7(index - 1, budget8 - 1);
+			}
+			const lazy = resolveFrameData?.(frame.data);
+			if (!lazy && (resolveFrameData || isUnresolvedBlobReference(frame.data))) {
+				newestFirst.push({ unavailable: true });
+				{
+					if (budget8 === 0) {
+						cursor4 = index - 1;
+						return;
+					}
+					return spin7(index - 1, budget8 - 1);
+				}
+			}
+			const bytes = lazy ? lazy.bytes : frame.data.length;
+			if (maxFrameDataBytes !== undefined && usedBytes + bytes > maxFrameDataBytes) {
+				newestFirst.push({ omittedBytes: bytes });
+				{
+					if (budget8 === 0) {
+						cursor4 = index - 1;
+						return;
+					}
+					return spin7(index - 1, budget8 - 1);
+				}
+			}
+			usedBytes += bytes;
+			newestFirst.push({ frame: lazy ? { ...frame, data: lazy.read() } : frame });
+
+			if (budget8 === 0) {
+				cursor4 = index - 1;
+				return;
+			}
+			return spin7(index - 1, budget8 - 1);
+		};
+		unfold(() => spin7(cursor4, 64));
 	}
 	newestFirst.reverse();
 	return newestFirst;
@@ -2059,18 +2173,18 @@ function frameBlocks(slots: FrameSlot[]): (TextContent | ImageContent)[] {
 		pendingFrames = 0;
 		pendingBytes = 0;
 	};
-	for (const slot of slots) {
+	each(slots, slot => {
 		if ("frame" in slot) {
 			flushGap();
 			blocks.push(...images({ frames: [slot.frame] } as Archive));
-			continue;
+			return;
 		}
 		const gap = "unavailable" in slot ? "unavailable" : "budget";
 		if (pendingGap && pendingGap !== gap) flushGap();
 		pendingGap = gap;
 		pendingFrames++;
 		if ("omittedBytes" in slot) pendingBytes += slot.omittedBytes;
-	}
+	});
 	flushGap();
 	return blocks;
 }
@@ -2136,15 +2250,38 @@ export function capFrameDataBytes(blocks: UserContentBlock[], maxFrameDataBytes:
 	const kept = new Set<number>();
 	let usedBytes = 0;
 	let dropped = false;
-	for (let index = blocks.length - 1; index >= 0; index--) {
-		const block = blocks[index];
-		if (block.type !== "image") continue;
-		if (usedBytes + block.data.length > maxFrameDataBytes) {
-			dropped = true;
-			continue;
-		}
-		usedBytes += block.data.length;
-		kept.add(index);
+	{
+		let cursor5 = blocks.length - 1;
+		const spin8 = (index: number, budget9: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const block = blocks[index];
+			if (block.type !== "image") {
+				if (budget9 === 0) {
+					cursor5 = index - 1;
+					return;
+				}
+				return spin8(index - 1, budget9 - 1);
+			}
+			if (usedBytes + block.data.length > maxFrameDataBytes) {
+				dropped = true;
+				{
+					if (budget9 === 0) {
+						cursor5 = index - 1;
+						return;
+					}
+					return spin8(index - 1, budget9 - 1);
+				}
+			}
+			usedBytes += block.data.length;
+			kept.add(index);
+
+			if (budget9 === 0) {
+				cursor5 = index - 1;
+				return;
+			}
+			return spin8(index - 1, budget9 - 1);
+		};
+		unfold(() => spin8(cursor5, 64));
 	}
 	if (!dropped) return blocks;
 
@@ -2157,15 +2294,32 @@ export function capFrameDataBytes(blocks: UserContentBlock[], maxFrameDataBytes:
 		omittedFrames = 0;
 		omittedBytes = 0;
 	};
-	for (let index = 0; index < blocks.length; index++) {
-		const block = blocks[index];
-		if (block.type === "image" && !kept.has(index)) {
-			omittedFrames++;
-			omittedBytes += block.data.length;
-			continue;
-		}
-		flushOmitted();
-		capped.push(block);
+	{
+		let cursor6 = 0;
+		const spin9 = (index: number, budget10: number): Break | undefined => {
+			if (!(index < blocks.length)) return BREAK;
+			const block = blocks[index];
+			if (block.type === "image" && !kept.has(index)) {
+				omittedFrames++;
+				omittedBytes += block.data.length;
+				{
+					if (budget10 === 0) {
+						cursor6 = index + 1;
+						return;
+					}
+					return spin9(index + 1, budget10 - 1);
+				}
+			}
+			flushOmitted();
+			capped.push(block);
+
+			if (budget10 === 0) {
+				cursor6 = index + 1;
+				return;
+			}
+			return spin9(index + 1, budget10 - 1);
+		};
+		unfold(() => spin9(cursor6, 64));
 	}
 	flushOmitted();
 	return capped;
@@ -2384,13 +2538,13 @@ const TRAILING_LINE_BREAKS = new RegExp(`[\\n${NEWLINE_GLYPH}]+$`);
 function stripThinkingSections(text: string): string {
 	const sections: string[] = [];
 	let dimOpen = false;
-	for (const piece of text.split(SECTION_START)) {
+	each(text.split(SECTION_START), piece => {
 		if (dimOpen) sections[sections.length - 1] += piece;
 		else sections.push(piece);
 		const on = piece.lastIndexOf(DIM_ON);
 		const off = piece.lastIndexOf(DIM_OFF);
 		if (on !== off) dimOpen = on > off;
-	}
+	});
 	const kept = sections.filter(section => !section.startsWith(THINK_LABEL));
 	if (kept.length === sections.length) return text;
 	const stripped = kept.join("");
@@ -2728,7 +2882,7 @@ export async function compact<TMessage = Message>(
 			// Re-render the planned frames, carrying any open dim span across every
 			// boundary: textHead → frames → textTail.
 			let dimOpen = planned.textHead.lastIndexOf(DIM_ON) > planned.textHead.lastIndexOf(DIM_OFF);
-			for (const frame of planned.frames) {
+			each(planned.frames, frame => {
 				let pageText: string = dimOpen ? DIM_ON + frame.text : frame.text;
 				dimOpen = pageText.lastIndexOf(DIM_ON) > pageText.lastIndexOf(DIM_OFF);
 				if (frame.shape.stopwordDim) pageText = dimStopwords(pageText);
@@ -2748,7 +2902,7 @@ export async function compact<TMessage = Message>(
 						}),
 					),
 				);
-			}
+			});
 			return { layout: planned, newFrames, dimOpen };
 		},
 	);
@@ -2764,9 +2918,9 @@ export async function compact<TMessage = Message>(
 	// archive's middle uses the dense companion, its rows (and, from a Claude
 	// shape, columns) differ from the edge frames'.
 	const grids: { cols: number; rows: number }[] = [];
-	for (const { cols, rows } of frames) {
+	each(frames, ({ cols, rows }) => {
 		if (!grids.some(grid => grid.cols === cols && grid.rows === rows)) grids.push({ cols, rows });
-	}
+	});
 
 	const { readFiles, modifiedFiles } = computeFileLists(fileOps);
 	const files = formatFileList(readFiles, modifiedFiles, fileOps.read);

@@ -37,6 +37,16 @@ import {
 } from "./ir";
 import { irToJsonSchema, type JsonSchemaOptions } from "./json-schema";
 import { keywordIR, patternIR } from "./keywords";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // `Extract`/`Exclude` in the string DSL need assignability, which is defined here.
 useAssignability(isSubtype);
@@ -629,16 +639,27 @@ function inheritScope(source: InternalType, target: InternalType): InternalType 
 function invalidDefault(label: string, errors: OmpErrors): never {
 	const error = errors[0];
 	let heading = label;
-	for (let index = 0; index < error.path.length; index++) {
-		const segment = error.path[index];
-		if (typeof segment === "number") {
-			if (label === "Default" && index === 0) heading = "Default value";
-			heading += ` at [${segment}]`;
-		} else if (label === "Default" && index === 0) {
-			heading += ` ${String(segment)}`;
-		} else {
-			heading += `.${String(segment)}`;
-		}
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < error.path.length)) return BREAK;
+			const segment = error.path[index];
+			if (typeof segment === "number") {
+				if (label === "Default" && index === 0) heading = "Default value";
+				heading += ` at [${segment}]`;
+			} else if (label === "Default" && index === 0) {
+				heading += ` ${String(segment)}`;
+			} else {
+				heading += `.${String(segment)}`;
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	throw new OmpTypeError(`ParseError: ${heading} ${error.problem}`);
 }
@@ -654,9 +675,9 @@ function normalizeDefaults(ir: IR, seen = new WeakSet<object>()): void {
 	seen.add(ir);
 	switch (ir.k) {
 		case "object":
-			for (const prop of ir.props) {
+			each(ir.props, prop => {
 				normalizeDefaults(prop.val, seen);
-				if (!prop.hasDefault || prop.defValidated) continue;
+				if (!prop.hasDefault || prop.defValidated) return;
 				let candidate: unknown;
 				let factory = false;
 				if (prop.defFactory && typeof prop.def === "function") {
@@ -670,44 +691,65 @@ function normalizeDefaults(ir: IR, seen = new WeakSet<object>()): void {
 				if (output instanceof OmpErrors) invalidDefault(`Default for ${String(prop.key)}`, output);
 				if (!factory) prop.def = output;
 				prop.defValidated = true;
-			}
+			});
 			if (ir.index) normalizeDefaults(ir.index, seen);
 			if (ir.symbolIndex) normalizeDefaults(ir.symbolIndex, seen);
 			if (ir.patternIndexes) {
-				for (const index of ir.patternIndexes) {
+				each(ir.patternIndexes, index => {
 					normalizeDefaults(index.key, seen);
 					normalizeDefaults(index.val, seen);
-				}
+				});
 			}
 			return;
 		case "tuple":
-			for (let index = 0; index < ir.prefix.length; index++) {
-				const item = ir.prefix[index];
-				normalizeDefaults(item.val, seen);
-				if (!item.hasDefault || item.defValidated) continue;
-				let candidate: unknown;
-				let factory = false;
-				if (item.defFactory && typeof item.def === "function") {
-					candidate = item.def();
-					factory = true;
-				} else {
-					rejectMutableStaticDefault(item.def);
-					candidate = item.def;
-				}
-				const output = walk(item.val, candidate);
-				if (output instanceof OmpErrors) invalidDefault(`Default for [${index}]`, output);
-				if (!factory) item.def = output;
-				item.defValidated = true;
+			{
+				let cursor2 = 0;
+				const spin2 = (index: number, budget2: number): Break | undefined => {
+					if (!(index < ir.prefix.length)) return BREAK;
+					const item = ir.prefix[index];
+					normalizeDefaults(item.val, seen);
+					if (!item.hasDefault || item.defValidated) {
+						if (budget2 === 0) {
+							cursor2 = index + 1;
+							return;
+						}
+						return spin2(index + 1, budget2 - 1);
+					}
+					let candidate: unknown;
+					let factory = false;
+					if (item.defFactory && typeof item.def === "function") {
+						candidate = item.def();
+						factory = true;
+					} else {
+						rejectMutableStaticDefault(item.def);
+						candidate = item.def;
+					}
+					const output = walk(item.val, candidate);
+					if (output instanceof OmpErrors) invalidDefault(`Default for [${index}]`, output);
+					if (!factory) item.def = output;
+					item.defValidated = true;
+
+					if (budget2 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor2, 64));
 			}
 			if (ir.variadic) normalizeDefaults(ir.variadic, seen);
-			for (const item of ir.postfix) normalizeDefaults(item, seen);
+			each(ir.postfix, item => {
+				normalizeDefaults(item, seen);
+			});
 			return;
 		case "array":
 			normalizeDefaults(ir.el, seen);
 			return;
 		case "union":
 		case "intersection":
-			for (const member of ir.members) normalizeDefaults(member, seen);
+			each(ir.members, member => {
+				normalizeDefaults(member, seen);
+			});
 			return;
 		case "refine":
 			normalizeDefaults(ir.base, seen);
@@ -932,7 +974,9 @@ const typeMethods = {
 	get(this: InternalType, ...path: PropertyKey[]): InternalType {
 		if (path.length === 0) return this;
 		let result = this.ir;
-		for (const key of path) result = getPathIR(result, key);
+		each(path, key => {
+			result = getPathIR(result, key);
+		});
 		return makeType(result, [], {});
 	},
 
@@ -986,21 +1030,46 @@ const typeMethods = {
 		const ir = withShallowExtras(this.ir, extras);
 		if (extras === "delete" && ir.k === "union") {
 			const objects = ir.members.filter((member): member is ObjectIR => member.k === "object");
-			for (let left = 0; left < objects.length; left++) {
-				for (let right = left + 1; right < objects.length; right++) {
-					const sharedRequired = objects[left].props.some(
-						leftProp =>
-							!leftProp.opt &&
-							objects[right].props.some(rightProp => !rightProp.opt && rightProp.key === leftProp.key),
-					);
-					if (!sharedRequired) {
-						const leftExpression = expressionOf(objects[left]).replace(/ }$/, ", + (undeclared): delete }");
-						const rightExpression = expressionOf(objects[right]).replace(/ }$/, ", + (undeclared): delete }");
-						throw new OmpTypeError(
-							`ParseError: An unordered union of a type including a morph and a type with overlapping input is indeterminate:\nLeft: ${leftExpression}\nRight: ${rightExpression}`,
-						);
+			{
+				let cursor3 = 0;
+				const spin4 = (left: number, budget3: number): Break | undefined => {
+					if (!(left < objects.length)) return BREAK;
+					{
+						let cursor4 = left + 1;
+						const spin3 = (right: number, budget4: number): Break | undefined => {
+							if (!(right < objects.length)) return BREAK;
+							const sharedRequired = objects[left].props.some(
+								leftProp =>
+									!leftProp.opt &&
+									objects[right].props.some(rightProp => !rightProp.opt && rightProp.key === leftProp.key),
+							);
+							if (!sharedRequired) {
+								const leftExpression = expressionOf(objects[left]).replace(/ }$/, ", + (undeclared): delete }");
+								const rightExpression = expressionOf(objects[right]).replace(
+									/ }$/,
+									", + (undeclared): delete }",
+								);
+								throw new OmpTypeError(
+									`ParseError: An unordered union of a type including a morph and a type with overlapping input is indeterminate:\nLeft: ${leftExpression}\nRight: ${rightExpression}`,
+								);
+							}
+
+							if (budget4 === 0) {
+								cursor4 = right + 1;
+								return;
+							}
+							return spin3(right + 1, budget4 - 1);
+						};
+						unfold(() => spin3(cursor4, 64));
 					}
-				}
+
+					if (budget3 === 0) {
+						cursor3 = left + 1;
+						return;
+					}
+					return spin4(left + 1, budget3 - 1);
+				};
+				unfold(() => spin4(cursor3, 64));
 			}
 		}
 		return makeType(ir, this[kSteps], metaOf(this));
@@ -1013,25 +1082,31 @@ const typeMethods = {
 	allows(this: InternalType, data: unknown): data is unknown {
 		const steps = this[kSteps];
 		let needsPredicates = false;
-		for (const step of steps) {
+		firstKernel(steps, step => {
 			if (step.kind !== "pipe") {
 				needsPredicates = true;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		if (!needsPredicates) {
 			const allows = compileAllows(this.ir);
 			// Shadow the shared dispatcher once this schema has its specialized check.
 			this.allows = allows;
 			return allows(data);
 		}
-		for (const step of steps) {
-			if (step.kind === "filter" && !step.fn(data, new Ctx(data))) return false;
+		{
+			const walked = firstKernel(steps, (step): Returned<boolean> | undefined => {
+				if (step.kind === "filter" && !step.fn(data, new Ctx(data))) return returning(false);
+			});
+			if (walked) return walked.value;
 		}
 		const out = this[kBase](data);
 		if (out instanceof OmpErrors) return false;
-		for (const step of steps) {
-			if (step.kind === "narrow" && !step.fn(out, new Ctx(out))) return false;
+		{
+			const walked1 = firstKernel(steps, (step): Returned<boolean> | undefined => {
+				if (step.kind === "narrow" && !step.fn(out, new Ctx(out))) return returning(false);
+			});
+			if (walked1) return walked1.value;
 		}
 		return true;
 	},
@@ -1199,46 +1274,52 @@ function makeType(ir: IR, steps: Step[], meta: TypeMeta): unknown {
 						const inputResult = walk(filterInput, data);
 						if (inputResult instanceof OmpErrors) return inputResult;
 					}
-					for (const step of steps) {
-						if (step.kind !== "filter") continue;
-						const ctx = new Ctx(data, contextPath);
-						const errors = predicateStepErrors(
-							step.fn(data, ctx),
-							ctx,
-							step.fn,
-							data,
-							"valid (input predicate failed)",
-							errorConfig,
-						);
-						if (errors) return errors;
+					{
+						const walked2 = firstKernel(steps, (step): Returned<unknown> | undefined => {
+							if (step.kind !== "filter") return;
+							const ctx = new Ctx(data, contextPath);
+							const errors = predicateStepErrors(
+								step.fn(data, ctx),
+								ctx,
+								step.fn,
+								data,
+								"valid (input predicate failed)",
+								errorConfig,
+							);
+							if (errors) return returning(errors);
+						});
+						if (walked2) return walked2.value;
 					}
 					let out = base(data);
 					if (out instanceof OmpErrors) return out;
-					for (const step of steps) {
-						if (step.kind === "filter") continue;
-						const ctx = new Ctx(out, contextPath);
-						if (step.kind === "narrow") {
-							const errors = predicateStepErrors(
-								step.fn(out, ctx),
-								ctx,
-								step.fn,
-								out,
-								"valid (narrow predicate failed)",
-								errorConfig,
-							);
-							if (errors) return errors;
-						} else {
-							try {
-								out = step.fn(out, ctx);
-							} catch (error) {
-								if (!step.try) throw error;
-								const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-								return OmpErrors.single([], `valid (morph threw ${detail})`, out, errorConfig);
+					{
+						const walked3 = firstKernel(steps, (step): Returned<unknown> | undefined => {
+							if (step.kind === "filter") return;
+							const ctx = new Ctx(out, contextPath);
+							if (step.kind === "narrow") {
+								const errors = predicateStepErrors(
+									step.fn(out, ctx),
+									ctx,
+									step.fn,
+									out,
+									"valid (narrow predicate failed)",
+									errorConfig,
+								);
+								if (errors) return returning(errors);
+							} else {
+								try {
+									out = step.fn(out, ctx);
+								} catch (error) {
+									if (!step.try) throw error;
+									const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+									return returning(OmpErrors.single([], `valid (morph threw ${detail})`, out, errorConfig));
+								}
+								if (out instanceof OmpErrors) {
+									return returning(errorConfig === undefined ? out : out.configure(errorConfig));
+								}
 							}
-							if (out instanceof OmpErrors) {
-								return errorConfig === undefined ? out : out.configure(errorConfig);
-							}
-						}
+						});
+						if (walked3) return walked3.value;
 					}
 					return out;
 				};
@@ -1264,10 +1345,12 @@ function makeType(ir: IR, steps: Step[], meta: TypeMeta): unknown {
 				} else {
 					const target = data as Record<PropertyKey, unknown>;
 					const source = out as Record<PropertyKey, unknown>;
-					for (const key of Reflect.ownKeys(target)) {
+					each(Reflect.ownKeys(target), key => {
 						if (!Object.hasOwn(source, key)) Reflect.deleteProperty(target, key);
-					}
-					for (const key of Reflect.ownKeys(source)) target[key] = source[key];
+					});
+					each(Reflect.ownKeys(source), key => {
+						target[key] = source[key];
+					});
 				}
 				return data;
 			};
@@ -1305,12 +1388,23 @@ function makeType(ir: IR, steps: Step[], meta: TypeMeta): unknown {
 	self.clone = meta.clone;
 	self.run = callable;
 	self.$ = ARK_COMPAT_SCOPE;
-	for (let i = steps.length - 1; i >= 0; i--) {
-		const step = steps[i];
-		if (step.kind !== "pipe") continue;
-		self.stepOut = step.out;
-		self.opaqueOutput = step.out === undefined;
-		break;
+	{
+		let cursor5 = steps.length - 1;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const step = steps[i];
+			if (step.kind !== "pipe") {
+				if (budget5 === 0) {
+					cursor5 = i - 1;
+					return;
+				}
+				return spin5(i - 1, budget5 - 1);
+			}
+			self.stepOut = step.out;
+			self.opaqueOutput = step.out === undefined;
+			return BREAK;
+		};
+		unfold(() => spin5(cursor5, 64));
 	}
 	Object.setPrototypeOf(self, typeMethods);
 	return self;
@@ -1323,7 +1417,7 @@ function appendPipes(
 	forcePipeline = false,
 ): InternalType {
 	let schema = source;
-	for (const candidate of pipes) {
+	each(pipes, candidate => {
 		const isSchema =
 			(typeof candidate === "function" || (typeof candidate === "object" && candidate !== null)) &&
 			IR_BRAND in candidate;
@@ -1337,7 +1431,7 @@ function appendPipes(
 				!hasMorph(target.ir)
 			) {
 				schema = makeType(intersect(schema.ir, target.ir), [], metaOf(schema));
-				continue;
+				return;
 			}
 			const out = target.opaqueOutput ? undefined : (target.stepOut ?? target.ir);
 			schema = makeType(
@@ -1345,7 +1439,7 @@ function appendPipes(
 				[...schema[kSteps], { kind: "pipe", fn: value => target.run(value), out, try: catchErrors }],
 				metaOf(schema),
 			);
-			continue;
+			return;
 		}
 		if (typeof candidate !== "function") throw new OmpTypeError("pipe operands must be functions or Types");
 		schema = makeType(
@@ -1353,7 +1447,7 @@ function appendPipes(
 			[...schema[kSteps], { kind: "pipe", fn: candidate as Step["fn"], try: catchErrors }],
 			metaOf(schema),
 		);
-	}
+	});
 	return inheritScope(source, schema);
 }
 
@@ -1428,7 +1522,9 @@ function morphIdentities(ir: IR, identities: unknown[] = [], seen = new Set<IR>(
 			break;
 		case "sub": {
 			const schema = ir.schema as InternalType;
-			for (const step of schema[kSteps]) if (step.kind === "pipe") identities.push(step.fn);
+			each(schema[kSteps], step => {
+				if (step.kind === "pipe") identities.push(step.fn);
+			});
 			morphIdentities(schema.ir, identities, seen);
 			break;
 		}
@@ -1436,20 +1532,30 @@ function morphIdentities(ir: IR, identities: unknown[] = [], seen = new Set<IR>(
 			morphIdentities(ir.el, identities, seen);
 			break;
 		case "tuple":
-			for (const item of ir.prefix) morphIdentities(item.val, identities, seen);
+			each(ir.prefix, item => {
+				morphIdentities(item.val, identities, seen);
+			});
 			if (ir.variadic !== undefined) morphIdentities(ir.variadic, identities, seen);
-			for (const item of ir.postfix) morphIdentities(item, identities, seen);
+			each(ir.postfix, item => {
+				morphIdentities(item, identities, seen);
+			});
 			break;
 		case "object":
 			if (ir.extras === "delete") identities.push(ir);
-			for (const prop of ir.props) morphIdentities(prop.val, identities, seen);
+			each(ir.props, prop => {
+				morphIdentities(prop.val, identities, seen);
+			});
 			if (ir.index !== undefined) morphIdentities(ir.index, identities, seen);
 			if (ir.symbolIndex !== undefined) morphIdentities(ir.symbolIndex, identities, seen);
-			for (const index of ir.patternIndexes ?? []) morphIdentities(index.val, identities, seen);
+			each(ir.patternIndexes ?? [], index => {
+				morphIdentities(index.val, identities, seen);
+			});
 			break;
 		case "union":
 		case "intersection":
-			for (const member of ir.members) morphIdentities(member, identities, seen);
+			each(ir.members, member => {
+				morphIdentities(member, identities, seen);
+			});
 			break;
 		case "refine":
 			morphIdentities(ir.base, identities, seen);
@@ -1465,44 +1571,84 @@ function assertDeterminateMorphUnions(ir: IR, seen = new Set<IR>()): void {
 	if (seen.has(ir)) return;
 	seen.add(ir);
 	if (ir.k === "union") {
-		for (let leftIndex = 0; leftIndex < ir.members.length; leftIndex++) {
-			const left = ir.members[leftIndex];
-			const leftMorphs = morphIdentities(left);
-			for (let rightIndex = leftIndex + 1; rightIndex < ir.members.length; rightIndex++) {
-				const right = ir.members[rightIndex];
-				const rightMorphs = morphIdentities(right);
-				if (leftMorphs.length === 0 && rightMorphs.length === 0) continue;
-				if (
-					leftMorphs.length === rightMorphs.length &&
-					leftMorphs.every((identity, index) => identity === rightMorphs[index])
-				) {
-					continue;
+		{
+			let cursor6 = 0;
+			const spin7 = (leftIndex: number, budget6: number): Break | undefined => {
+				if (!(leftIndex < ir.members.length)) return BREAK;
+				const left = ir.members[leftIndex];
+				const leftMorphs = morphIdentities(left);
+				{
+					let cursor7 = leftIndex + 1;
+					const spin6 = (rightIndex: number, budget7: number): Break | undefined => {
+						if (!(rightIndex < ir.members.length)) return BREAK;
+						const right = ir.members[rightIndex];
+						const rightMorphs = morphIdentities(right);
+						if (leftMorphs.length === 0 && rightMorphs.length === 0) {
+							if (budget7 === 0) {
+								cursor7 = rightIndex + 1;
+								return;
+							}
+							return spin6(rightIndex + 1, budget7 - 1);
+						}
+						if (
+							leftMorphs.length === rightMorphs.length &&
+							leftMorphs.every((identity, index) => identity === rightMorphs[index])
+						) {
+							{
+								if (budget7 === 0) {
+									cursor7 = rightIndex + 1;
+									return;
+								}
+								return spin6(rightIndex + 1, budget7 - 1);
+							}
+						}
+						// Unwrap one alias level eagerly: the disjointness probe relies on
+						// intersect() throwing, and deferred alias intersections resolve lazily.
+						let leftInput = projectIO(left, "in");
+						let rightInput = projectIO(right, "in");
+						if (leftInput.k === "alias") leftInput = leftInput.resolve();
+						if (rightInput.k === "alias") rightInput = rightInput.resolve();
+						if (leftInput.k === "object" && rightInput.k === "object") {
+							const leftKeys = new Set(leftInput.props.map(prop => prop.key));
+							const rightKeys = new Set(rightInput.props.map(prop => prop.key));
+							const leftRejectsRequiredRight =
+								leftInput.extras === "reject" &&
+								rightInput.props.some(prop => !prop.opt && !prop.hasDefault && !leftKeys.has(prop.key));
+							const rightRejectsRequiredLeft =
+								rightInput.extras === "reject" &&
+								leftInput.props.some(prop => !prop.opt && !prop.hasDefault && !rightKeys.has(prop.key));
+							if (leftRejectsRequiredRight || rightRejectsRequiredLeft) {
+								if (budget7 === 0) {
+									cursor7 = rightIndex + 1;
+									return;
+								}
+								return spin6(rightIndex + 1, budget7 - 1);
+							}
+						}
+						try {
+							intersect(leftInput, rightInput);
+						} catch (error) {
+							if (error instanceof OmpTypeError) {
+								if (budget7 === 0) {
+									cursor7 = rightIndex + 1;
+									return;
+								}
+								return spin6(rightIndex + 1, budget7 - 1);
+							}
+							throw error;
+						}
+						throw new OmpTypeError("an unordered union with overlapping morph inputs is indeterminate");
+					};
+					unfold(() => spin6(cursor7, 64));
 				}
-				// Unwrap one alias level eagerly: the disjointness probe relies on
-				// intersect() throwing, and deferred alias intersections resolve lazily.
-				let leftInput = projectIO(left, "in");
-				let rightInput = projectIO(right, "in");
-				if (leftInput.k === "alias") leftInput = leftInput.resolve();
-				if (rightInput.k === "alias") rightInput = rightInput.resolve();
-				if (leftInput.k === "object" && rightInput.k === "object") {
-					const leftKeys = new Set(leftInput.props.map(prop => prop.key));
-					const rightKeys = new Set(rightInput.props.map(prop => prop.key));
-					const leftRejectsRequiredRight =
-						leftInput.extras === "reject" &&
-						rightInput.props.some(prop => !prop.opt && !prop.hasDefault && !leftKeys.has(prop.key));
-					const rightRejectsRequiredLeft =
-						rightInput.extras === "reject" &&
-						leftInput.props.some(prop => !prop.opt && !prop.hasDefault && !rightKeys.has(prop.key));
-					if (leftRejectsRequiredRight || rightRejectsRequiredLeft) continue;
+
+				if (budget6 === 0) {
+					cursor6 = leftIndex + 1;
+					return;
 				}
-				try {
-					intersect(leftInput, rightInput);
-				} catch (error) {
-					if (error instanceof OmpTypeError) continue;
-					throw error;
-				}
-				throw new OmpTypeError("an unordered union with overlapping morph inputs is indeterminate");
-			}
+				return spin7(leftIndex + 1, budget6 - 1);
+			};
+			unfold(() => spin7(cursor6, 64));
 		}
 	}
 	switch (ir.k) {
@@ -1520,19 +1666,29 @@ function assertDeterminateMorphUnions(ir: IR, seen = new Set<IR>()): void {
 			assertDeterminateMorphUnions(ir.el, seen);
 			break;
 		case "tuple":
-			for (const item of ir.prefix) assertDeterminateMorphUnions(item.val, seen);
+			each(ir.prefix, item => {
+				assertDeterminateMorphUnions(item.val, seen);
+			});
 			if (ir.variadic !== undefined) assertDeterminateMorphUnions(ir.variadic, seen);
-			for (const item of ir.postfix) assertDeterminateMorphUnions(item, seen);
+			each(ir.postfix, item => {
+				assertDeterminateMorphUnions(item, seen);
+			});
 			break;
 		case "object":
-			for (const prop of ir.props) assertDeterminateMorphUnions(prop.val, seen);
+			each(ir.props, prop => {
+				assertDeterminateMorphUnions(prop.val, seen);
+			});
 			if (ir.index !== undefined) assertDeterminateMorphUnions(ir.index, seen);
 			if (ir.symbolIndex !== undefined) assertDeterminateMorphUnions(ir.symbolIndex, seen);
-			for (const index of ir.patternIndexes ?? []) assertDeterminateMorphUnions(index.val, seen);
+			each(ir.patternIndexes ?? [], index => {
+				assertDeterminateMorphUnions(index.val, seen);
+			});
 			break;
 		case "union":
 		case "intersection":
-			for (const member of ir.members) assertDeterminateMorphUnions(member, seen);
+			each(ir.members, member => {
+				assertDeterminateMorphUnions(member, seen);
+			});
 			break;
 		case "refine":
 			assertDeterminateMorphUnions(ir.base, seen);
@@ -1586,9 +1742,9 @@ function getPathIR(ir: IR, requestedKey: unknown): IR {
 	if (prop !== undefined) matches.push(prop.val);
 	if (typeof key === "string") {
 		if (ir.index !== undefined) matches.push(ir.index);
-		for (const index of ir.patternIndexes ?? []) {
+		each(ir.patternIndexes ?? [], index => {
 			if (!(walk(index.key, key) instanceof OmpErrors)) matches.push(index.val);
-		}
+		});
 	} else if (typeof key === "symbol" && ir.symbolIndex !== undefined) {
 		matches.push(ir.symbolIndex);
 	}
@@ -1736,9 +1892,9 @@ function requireObject(ir: IR, operation: string): ObjectIR {
 function selectObjectProps(ir: IR, keys: readonly PropertyKey[], keepSelected: boolean, operation: string): ObjectIR {
 	const object = requireObject(ir, operation);
 	const selected = new Set(keys);
-	for (const key of selected) {
+	each(selected, key => {
 		if (!object.props.some(prop => prop.key === key)) throw new OmpTypeError(`key ${String(key)} does not exist`);
-	}
+	});
 	return { ...object, props: object.props.filter(prop => selected.has(prop.key) === keepSelected) };
 }
 
@@ -1826,22 +1982,30 @@ function selectNodes(root: IR, kind: string): readonly SelectedNode[] {
 				visit(node.el);
 				break;
 			case "tuple":
-				for (const item of node.prefix) visit(item.val);
+				each(node.prefix, item => {
+					visit(item.val);
+				});
 				if (node.variadic !== undefined) visit(node.variadic);
-				for (const item of node.postfix) visit(item);
+				each(node.postfix, item => {
+					visit(item);
+				});
 				break;
 			case "object":
-				for (const prop of node.props) visit(prop.val);
+				each(node.props, prop => {
+					visit(prop.val);
+				});
 				if (node.index !== undefined) visit(node.index);
 				if (node.symbolIndex !== undefined) visit(node.symbolIndex);
-				for (const index of node.patternIndexes ?? []) {
+				each(node.patternIndexes ?? [], index => {
 					visit(index.key);
 					visit(index.val);
-				}
+				});
 				break;
 			case "union":
 			case "intersection":
-				for (const member of node.members) visit(member);
+				each(node.members, member => {
+					visit(member);
+				});
 				break;
 			case "refine":
 				visit(node.base);
@@ -1936,19 +2100,30 @@ function intersectTuples(left: TupleIR, right: TupleIR): IR {
 
 	const prefixLength = Number.isFinite(maximum) ? maximum : Math.max(left.prefix.length, right.prefix.length);
 	const prefix: TupleIR["prefix"] = [];
-	for (let index = 0; index < prefixLength; index++) {
-		const leftItem = left.prefix[index];
-		const rightItem = right.prefix[index];
-		const leftNode = leftItem?.val ?? left.variadic;
-		const rightNode = rightItem?.val ?? right.variadic;
-		if (leftNode === undefined || rightNode === undefined) break;
-		const required = (leftItem !== undefined && !leftItem.opt) || (rightItem !== undefined && !rightItem.opt);
-		try {
-			prefix.push({ val: intersect(leftNode, rightNode), opt: !required });
-		} catch (error) {
-			if (required || !(error instanceof OmpTypeError)) throw error;
-			break;
-		}
+	{
+		let cursor8 = 0;
+		const spin8 = (index: number, budget8: number): Break | undefined => {
+			if (!(index < prefixLength)) return BREAK;
+			const leftItem = left.prefix[index];
+			const rightItem = right.prefix[index];
+			const leftNode = leftItem?.val ?? left.variadic;
+			const rightNode = rightItem?.val ?? right.variadic;
+			if (leftNode === undefined || rightNode === undefined) return BREAK;
+			const required = (leftItem !== undefined && !leftItem.opt) || (rightItem !== undefined && !rightItem.opt);
+			try {
+				prefix.push({ val: intersect(leftNode, rightNode), opt: !required });
+			} catch (error) {
+				if (required || !(error instanceof OmpTypeError)) throw error;
+				return BREAK;
+			}
+
+			if (budget8 === 0) {
+				cursor8 = index + 1;
+				return;
+			}
+			return spin8(index + 1, budget8 - 1);
+		};
+		unfold(() => spin8(cursor8, 64));
 	}
 	const variadic =
 		leftMaximum === Number.POSITIVE_INFINITY && rightMaximum === Number.POSITIVE_INFINITY
@@ -2016,13 +2191,13 @@ function intersectResolved(a: IR, b: IR): IR {
 		const branches = union.members;
 		const other = a.k === "union" ? b : a;
 		const members: IR[] = [];
-		for (const branch of branches) {
+		each(branches, branch => {
 			try {
 				members.push(intersect(branch, other));
 			} catch (error) {
 				if (!(error instanceof OmpTypeError)) throw error;
 			}
-		}
+		});
 		if (members.length === 0) throw new OmpTypeError("intersection has no satisfiable branches");
 		return members.length === 1 ? members[0] : { k: "union", members };
 	}
@@ -2033,7 +2208,7 @@ function intersectResolved(a: IR, b: IR): IR {
 	if (b.k === "lit") return intersect(b, a);
 	if (a.k === "object" && b.k === "object") {
 		const props = [...a.props];
-		for (const bp of b.props) {
+		each(b.props, bp => {
 			const index = props.findIndex(prop => prop.key === bp.key);
 			if (index < 0) props.push(bp);
 			else {
@@ -2059,7 +2234,7 @@ function intersectResolved(a: IR, b: IR): IR {
 						: {}),
 				};
 			}
-		}
+		});
 		const extras =
 			a.extras === "reject" || b.extras === "reject"
 				? "reject"
@@ -2131,33 +2306,65 @@ function hasDisjointStringTags(members: IR[]): boolean {
 	if (first?.k !== "object" || first.props.length === 0) return false;
 	const key = first.props[0].key;
 	const tags = new Set<string>();
-	for (const member of members) {
-		if (member.k !== "object") return false;
-		const prop = member.props[0];
-		if (prop === undefined || prop.key !== key || prop.opt) return false;
-		const value = prop.val;
-		if (value.k === "lit" && typeof value.v === "string") {
-			if (tags.has(value.v)) return false;
-			tags.add(value.v);
-		} else if (value.k === "union" && value.members.length !== 0) {
-			for (const tag of value.members) {
-				if (tag.k !== "lit" || typeof tag.v !== "string" || tags.has(tag.v)) return false;
-				tags.add(tag.v);
+	{
+		const walked5 = firstKernel(members, (member): Returned<boolean> | undefined => {
+			if (member.k !== "object") return returning(false);
+			const prop = member.props[0];
+			if (prop === undefined || prop.key !== key || prop.opt) return returning(false);
+			const value = prop.val;
+			if (value.k === "lit" && typeof value.v === "string") {
+				if (tags.has(value.v)) return returning(false);
+				tags.add(value.v);
+			} else if (value.k === "union" && value.members.length !== 0) {
+				{
+					const walked4 = firstKernel(value.members, (tag): Returned<boolean> | undefined => {
+						if (tag.k !== "lit" || typeof tag.v !== "string" || tags.has(tag.v)) return returning(false);
+						tags.add(tag.v);
+					});
+					if (walked4) return walked4;
+				}
+			} else {
+				return returning(false);
 			}
-		} else {
-			return false;
-		}
+		});
+		if (walked5) return walked5.value;
 	}
 	return true;
 }
 
 function keepUnionMember(member: IR, index: number, members: IR[]): boolean {
 	if (members.length < 2 || hasMorph(member)) return true;
-	for (let i = 0; i < members.length; i++) {
-		if (i === index) continue;
-		const candidate = members[i];
-		if (hasMorph(candidate) || !isSubtype(member, candidate)) continue;
-		if (!isSubtype(candidate, member) || i < index) return false;
+	{
+		let cursor9 = 0;
+		const spin9 = (i: number, budget9: number): Returned<boolean> | Break | undefined => {
+			if (!(i < members.length)) return BREAK;
+			if (i === index) {
+				if (budget9 === 0) {
+					cursor9 = i + 1;
+					return;
+				}
+				return spin9(i + 1, budget9 - 1);
+			}
+			const candidate = members[i];
+			if (hasMorph(candidate) || !isSubtype(member, candidate)) {
+				if (budget9 === 0) {
+					cursor9 = i + 1;
+					return;
+				}
+				return spin9(i + 1, budget9 - 1);
+			}
+			if (!isSubtype(candidate, member) || i < index) return returning(false);
+
+			if (budget9 === 0) {
+				cursor9 = i + 1;
+				return;
+			}
+			return spin9(i + 1, budget9 - 1);
+		};
+		{
+			const walked6 = unfold(() => spin9(cursor9, 64));
+			if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
+		}
 	}
 	return true;
 }
@@ -2174,19 +2381,33 @@ function normalizeIR(ir: IR): IR {
 			if (isSimpleIR(ir)) return ir;
 			const members: IR[] = [];
 			let changed = false;
-			for (let index = 0; index < ir.members.length; index++) {
-				const original = ir.members[index];
-				const member = normalizeIR(original);
-				changed ||= member !== original;
-				if (member.k === "union") {
-					members.push(...member.members);
-					changed = true;
-				} else if (member.k === "never") {
-					changed = true;
-				} else if (member.k === "unknown") {
-					return { k: "unknown" };
-				} else {
-					members.push(member);
+			{
+				let cursor10 = 0;
+				const spin10 = (index: number, budget10: number): Returned<IR> | Break | undefined => {
+					if (!(index < ir.members.length)) return BREAK;
+					const original = ir.members[index];
+					const member = normalizeIR(original);
+					changed ||= member !== original;
+					if (member.k === "union") {
+						members.push(...member.members);
+						changed = true;
+					} else if (member.k === "never") {
+						changed = true;
+					} else if (member.k === "unknown") {
+						return returning({ k: "unknown" });
+					} else {
+						members.push(member);
+					}
+
+					if (budget10 === 0) {
+						cursor10 = index + 1;
+						return;
+					}
+					return spin10(index + 1, budget10 - 1);
+				};
+				{
+					const walked7 = unfold(() => spin10(cursor10, 64));
+					if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
 				}
 			}
 			if (
@@ -2198,7 +2419,7 @@ function normalizeIR(ir: IR): IR {
 			) {
 				let count = 0;
 				const values = new Set<unknown>();
-				for (const member of members) {
+				each(members, member => {
 					// Keep the first equal literal, using === (NaN never matches).
 					if (!Number.isNaN(member.v) && values.has(member.v)) {
 						changed = true;
@@ -2206,7 +2427,7 @@ function normalizeIR(ir: IR): IR {
 						values.add(member.v);
 						members[count++] = member;
 					}
-				}
+				});
 				members.length = count;
 				if (count === 0) return { k: "never" };
 				if (count === 1) return members[0];
@@ -2249,12 +2470,23 @@ function normalizeIR(ir: IR): IR {
 		}
 		case "object": {
 			let props: PropIR[] | undefined;
-			for (let index = 0; index < ir.props.length; index++) {
-				const prop = ir.props[index];
-				const value = normalizeIR(prop.val);
-				if (value === prop.val) continue;
-				props ??= [...ir.props];
-				props[index] = { ...prop, val: value };
+			{
+				let index = 0;
+				const spin11 = (budget11: number): Break | undefined => {
+					if (!(index < ir.props.length)) return BREAK;
+					const prop = ir.props[index];
+					const value = normalizeIR(prop.val);
+					if (value === prop.val) {
+						index++;
+						return budget11 === 0 ? undefined : spin11(budget11 - 1);
+					}
+					props ??= [...ir.props];
+					props[index] = { ...prop, val: value };
+
+					index++;
+					return budget11 === 0 ? undefined : spin11(budget11 - 1);
+				};
+				unfold(() => spin11(64));
 			}
 			const index = ir.index === undefined ? undefined : normalizeIR(ir.index);
 			const symbolIndex = ir.symbolIndex === undefined ? undefined : normalizeIR(ir.symbolIndex);
@@ -2400,14 +2632,17 @@ function isSubtype(source: IR, target: IR, seen = new WeakMap<IR, Set<IR>>()): b
 		return lengthWithin(source, target) && isSubtype(source.el, target.el, seen);
 	}
 	if (source.k === "object" && target.k === "object") {
-		for (const targetProp of target.props) {
-			const sourceProp = source.props.find(prop => prop.key === targetProp.key);
-			if (sourceProp === undefined) {
-				if (!targetProp.opt) return false;
-				continue;
-			}
-			if (!targetProp.opt && sourceProp.opt) return false;
-			if (!isSubtype(sourceProp.val, targetProp.val, seen)) return false;
+		{
+			const walked8 = firstKernel(target.props, (targetProp): Returned<boolean> | undefined => {
+				const sourceProp = source.props.find(prop => prop.key === targetProp.key);
+				if (sourceProp === undefined) {
+					if (!targetProp.opt) return returning(false);
+					return;
+				}
+				if (!targetProp.opt && sourceProp.opt) return returning(false);
+				if (!isSubtype(sourceProp.val, targetProp.val, seen)) return returning(false);
+			});
+			if (walked8) return walked8.value;
 		}
 		if (target.extras === "reject") {
 			if (source.extras !== "reject") return false;
@@ -2536,13 +2771,13 @@ export interface GenericBuilder {
 
 function validateGenericParameters(parameters: readonly GenericParameter[]): void {
 	const names = new Set<string>();
-	for (const parameter of parameters) {
+	each(parameters, parameter => {
 		if (!/^[A-Za-z_$]\w*$/.test(parameter.name)) {
 			throw new OmpTypeError(`invalid generic parameter "${parameter.name}"`);
 		}
 		if (names.has(parameter.name)) throw new OmpTypeError(`duplicate generic parameter "${parameter.name}"`);
 		names.add(parameter.name);
-	}
+	});
 	if (parameters.length === 0) throw new OmpTypeError("generic declarations require at least one parameter");
 }
 
@@ -2553,19 +2788,36 @@ function parseGenericParameters(source: string): GenericParameter[] {
 	let start = 0;
 	let depth = 0;
 	let quote = "";
-	for (let index = 0; index < body.length; index++) {
-		const char = body[index];
-		if (quote !== "") {
-			if (char === quote && body[index - 1] !== "\\") quote = "";
-			continue;
-		}
-		if (char === "'" || char === '"' || char === "`") quote = char;
-		else if (char === "<" || char === "(" || char === "[") depth++;
-		else if (char === ">" || char === ")" || char === "]") depth = Math.max(0, depth - 1);
-		else if (char === "," && depth === 0) {
-			parts.push(body.slice(start, index).trim());
-			start = index + 1;
-		}
+	{
+		let cursor11 = 0;
+		const spin12 = (index: number, budget12: number): Break | undefined => {
+			if (!(index < body.length)) return BREAK;
+			const char = body[index];
+			if (quote !== "") {
+				if (char === quote && body[index - 1] !== "\\") quote = "";
+				{
+					if (budget12 === 0) {
+						cursor11 = index + 1;
+						return;
+					}
+					return spin12(index + 1, budget12 - 1);
+				}
+			}
+			if (char === "'" || char === '"' || char === "`") quote = char;
+			else if (char === "<" || char === "(" || char === "[") depth++;
+			else if (char === ">" || char === ")" || char === "]") depth = Math.max(0, depth - 1);
+			else if (char === "," && depth === 0) {
+				parts.push(body.slice(start, index).trim());
+				start = index + 1;
+			}
+
+			if (budget12 === 0) {
+				cursor11 = index + 1;
+				return;
+			}
+			return spin12(index + 1, budget12 - 1);
+		};
+		unfold(() => spin12(cursor11, 64));
 	}
 	parts.push(body.slice(start).trim());
 	const parameters = parts.map(part => {
@@ -2592,7 +2844,19 @@ function genericResolver(
 	outer?: AliasResolver,
 ): AliasResolver {
 	const byName = new Map<string, IR>();
-	for (let index = 0; index < parameters.length; index++) byName.set(parameters[index].name, arguments_[index]);
+	{
+		let cursor12 = 0;
+		const spin13 = (index: number, budget13: number): Break | undefined => {
+			if (!(index < parameters.length)) return BREAK;
+			byName.set(parameters[index].name, arguments_[index]);
+			if (budget13 === 0) {
+				cursor12 = index + 1;
+				return;
+			}
+			return spin13(index + 1, budget13 - 1);
+		};
+		unfold(() => spin13(cursor12, 64));
+	}
 	const resolve = ((name: string) => byName.get(name) ?? outer?.(name)) as AliasResolver;
 	resolve.hasGeneric = outer?.hasGeneric;
 	resolve.generic = outer?.generic;
@@ -2674,13 +2938,30 @@ function createRuntimeGeneric(
 			if (arguments_.length !== parameters.length) {
 				throw new OmpTypeError(`generic expects ${parameters.length} arguments (received ${arguments_.length})`);
 			}
-			for (let index = 0; index < parameters.length; index++) {
-				const parameter = parameters[index];
-				if (parameter.constraintDef === undefined) continue;
-				const constraint = parseDef(parameter.constraintDef, constraintResolve);
-				if (!isSubtype(arguments_[index], constraint)) {
-					throw new OmpTypeError(`${parameter.name} must be assignable to its constraint`);
-				}
+			{
+				let cursor13 = 0;
+				const spin14 = (index: number, budget14: number): Break | undefined => {
+					if (!(index < parameters.length)) return BREAK;
+					const parameter = parameters[index];
+					if (parameter.constraintDef === undefined) {
+						if (budget14 === 0) {
+							cursor13 = index + 1;
+							return;
+						}
+						return spin14(index + 1, budget14 - 1);
+					}
+					const constraint = parseDef(parameter.constraintDef, constraintResolve);
+					if (!isSubtype(arguments_[index], constraint)) {
+						throw new OmpTypeError(`${parameter.name} must be assignable to its constraint`);
+					}
+
+					if (budget14 === 0) {
+						cursor13 = index + 1;
+						return;
+					}
+					return spin14(index + 1, budget14 - 1);
+				};
+				unfold(() => spin14(cursor13, 64));
 			}
 			return genericBodyIR(parameters, definition, arguments_, outer);
 		},
@@ -2722,8 +3003,16 @@ export function type(first?: unknown): FluentType<unknown> | Generic {
 	if (count !== 1) {
 		// oxlint-disable-next-line unicorn/no-new-array -- length preallocation
 		const expression: unknown[] = new Array(count);
-		for (let index = 0; index < count; index++) {
-			expression[index] = arguments[index];
+		{
+			let index = 0;
+			const spin15 = (budget15: number): Break | undefined => {
+				if (!(index < count)) return BREAK;
+				expression[index] = arguments[index];
+
+				index++;
+				return budget15 === 0 ? undefined : spin15(budget15 - 1);
+			};
+			unfold(() => spin15(64));
 		}
 		definition = expression;
 	}
@@ -2919,12 +3208,12 @@ function publicMatcher<input, output>(
 		if (first.k !== "object") throw new OmpTypeError("match.at cases must define object schemas");
 		const propertyKey = String(state.key);
 		const values: IR[] = [];
-		for (const branch of state.branches) {
+		each(state.branches, branch => {
 			if (branch.schema.ir.k !== "object") throw new OmpTypeError("match.at cases must define object schemas");
 			const property = branch.schema.ir.props.find(candidate => candidate.key === propertyKey);
 			if (property === undefined) throw new OmpTypeError(`match.at case is missing ${propertyKey}`);
 			values.push(property.val);
-		}
+		});
 		const value = values.length === 1 ? values[0] : { k: "union" as const, members: values };
 		casesSchema = makeType(
 			{
@@ -2942,9 +3231,12 @@ function publicMatcher<input, output>(
 			if (validated instanceof OmpErrors) return validated;
 			matchedInput = validated;
 		}
-		for (const branch of state.branches) {
-			const matched = branch.schema.run(matchedInput);
-			if (!(matched instanceof OmpErrors)) return branch.resolve(matched, ...args);
+		{
+			const walked9 = firstKernel(state.branches, (branch): Returned<unknown> | undefined => {
+				const matched = branch.schema.run(matchedInput);
+				if (!(matched instanceof OmpErrors)) return returning(branch.resolve(matched, ...args));
+			});
+			if (walked9) return walked9.value;
 		}
 		if (fallbackResolver !== undefined) return fallbackResolver(matchedInput, ...args);
 		return casesSchema.run(matchedInput);
@@ -2965,14 +3257,14 @@ function publicMatcher<input, output>(
 function addMatchCases(state: MatchState, cases: Record<PropertyKey, unknown>): MatchParser {
 	const branches = [...state.branches];
 	let fallback: MatchDefault | undefined;
-	for (const rawDefinition of Reflect.ownKeys(cases)) {
+	each(Reflect.ownKeys(cases), rawDefinition => {
 		const value = Reflect.get(cases, rawDefinition);
 		if (rawDefinition === "default") {
 			if (value !== "assert" && value !== "never" && value !== "reject" && typeof value !== "function") {
 				throw new OmpTypeError('match default must be "assert", "never", "reject" or a function');
 			}
 			fallback = value as MatchDefault;
-			continue;
+			return;
 		}
 		const definition = typeof rawDefinition === "symbol" ? rawDefinition : String(rawDefinition);
 		const caseDefinition = state.key === undefined ? definition : { [state.key]: definition };
@@ -2981,7 +3273,7 @@ function addMatchCases(state: MatchState, cases: Record<PropertyKey, unknown>): 
 			schema: state.parse(caseDefinition),
 			resolve: caseResolver(value),
 		});
-	}
+	});
 	const next = { ...state, branches };
 	return fallback === undefined ? createMatchParser(next) : (publicMatcher(next, fallback) as unknown as MatchParser);
 }
@@ -3018,9 +3310,9 @@ function createMatchParser(state: MatchState): MatchParser {
 	parser.strings = cases => {
 		if (state.key === undefined) throw new OmpTypeError("match.strings requires match.at(key)");
 		const definitions: Record<PropertyKey, unknown> = {};
-		for (const key of Reflect.ownKeys(cases)) {
+		each(Reflect.ownKeys(cases), key => {
 			definitions[key === "default" ? key : JSON.stringify(String(key))] = Reflect.get(cases, key);
-		}
+		});
 		return addMatchCases(state, definitions);
 	};
 	parser.in = (...args: unknown[]) => {
@@ -3129,8 +3421,19 @@ function makeFn(resolve?: AliasResolver): FnParser {
 			);
 		}
 		const spreadIndexes: number[] = [];
-		for (let index = 0; index < definitions.length; index++) {
-			if (definitions[index] === "...") spreadIndexes.push(index);
+		{
+			let cursor14 = 0;
+			const spin16 = (index: number, budget16: number): Break | undefined => {
+				if (!(index < definitions.length)) return BREAK;
+				if (definitions[index] === "...") spreadIndexes.push(index);
+
+				if (budget16 === 0) {
+					cursor14 = index + 1;
+					return;
+				}
+				return spin16(index + 1, budget16 - 1);
+			};
+			unfold(() => spin16(cursor14, 64));
 		}
 		if (spreadIndexes.length > 1) {
 			const secondSpread = definitions[spreadIndexes[1] + 1];
@@ -3204,9 +3507,15 @@ function isTypeValue(value: unknown): value is InternalType {
 function resolveAlias(ir: IR): IR {
 	const seen = new Set<IR>();
 	let current = ir;
-	while (current.k === "alias" && !seen.has(current)) {
-		seen.add(current);
-		current = current.resolve();
+	{
+		const spin17 = (budget17: number): Break | undefined => {
+			if (!(current.k === "alias" && !seen.has(current))) return BREAK;
+			seen.add(current);
+			current = current.resolve();
+
+			return budget17 === 0 ? undefined : spin17(budget17 - 1);
+		};
+		unfold(() => spin17(64));
 	}
 	return current;
 }
@@ -3244,17 +3553,20 @@ function buildOr(definitions: readonly unknown[], resolve?: AliasResolver): Inte
 		}
 		if (resolved.k === "never") return true;
 		if (resolved.k === "union") {
-			for (const member of resolved.members) {
-				if (!add(member)) return false;
+			{
+				const walked10 = firstKernel(resolved.members, (member): Returned<boolean> | undefined => {
+					if (!add(member)) return returning(false);
+				});
+				if (walked10) return walked10.value;
 			}
 			return true;
 		}
 		if (!members.some(member => sameUnionMember(member, candidate))) members.push(candidate);
 		return true;
 	};
-	for (const definition of definitions) {
-		if (!add(parseDef(definition, resolve))) break;
-	}
+	firstKernel(definitions, definition => {
+		if (!add(parseDef(definition, resolve))) return BREAK;
+	});
 	const ir: IR = members.length === 0 ? { k: "never" } : members.length === 1 ? members[0] : { k: "union", members };
 	return makeType(ir, [], {});
 }
@@ -3264,8 +3576,19 @@ function buildAnd<output, input>(definitions: readonly unknown[], resolve?: Alia
 function buildAnd(definitions: readonly unknown[], resolve?: AliasResolver): InternalType {
 	if (definitions.length === 0) return makeType({ k: "unknown" }, [], {});
 	let ir = parseDef(definitions[0], resolve);
-	for (let index = 1; index < definitions.length; index++) {
-		ir = intersect(ir, parseDef(definitions[index], resolve));
+	{
+		let cursor15 = 1;
+		const spin18 = (index: number, budget18: number): Break | undefined => {
+			if (!(index < definitions.length)) return BREAK;
+			ir = intersect(ir, parseDef(definitions[index], resolve));
+
+			if (budget18 === 0) {
+				cursor15 = index + 1;
+				return;
+			}
+			return spin18(index + 1, budget18 - 1);
+		};
+		unfold(() => spin18(cursor15, 64));
 	}
 	return makeType(ir, [], {});
 }
@@ -3281,8 +3604,19 @@ function buildMerge<output, input>(definitions: readonly unknown[], resolve?: Al
 function buildMerge(definitions: readonly unknown[], resolve?: AliasResolver): InternalType {
 	if (definitions.length === 0) return makeType({ k: "anyobject" }, [], {});
 	let object = requireNaryObject(parseDef(definitions[0], resolve));
-	for (let index = 1; index < definitions.length; index++) {
-		object = mergeObjects(object, requireNaryObject(parseDef(definitions[index], resolve)));
+	{
+		let cursor16 = 1;
+		const spin19 = (index: number, budget19: number): Break | undefined => {
+			if (!(index < definitions.length)) return BREAK;
+			object = mergeObjects(object, requireNaryObject(parseDef(definitions[index], resolve)));
+
+			if (budget19 === 0) {
+				cursor16 = index + 1;
+				return;
+			}
+			return spin19(index + 1, budget19 - 1);
+		};
+		unfold(() => spin19(cursor16, 64));
 	}
 	return makeType(object, [], {});
 }
@@ -3298,15 +3632,26 @@ function buildPipe(definitions: readonly unknown[], resolve?: AliasResolver): In
 			: isTypeValue(first)
 				? first
 				: makeType(parseDef(first, resolve), [], {});
-	for (let index = 1; index < definitions.length; index++) {
-		const definition = definitions[index];
-		const pipe =
-			typeof definition === "function" && !isTypeValue(definition)
-				? definition
-				: isTypeValue(definition)
+	{
+		let cursor17 = 1;
+		const spin20 = (index: number, budget20: number): Break | undefined => {
+			if (!(index < definitions.length)) return BREAK;
+			const definition = definitions[index];
+			const pipe =
+				typeof definition === "function" && !isTypeValue(definition)
 					? definition
-					: makeType(parseDef(definition, resolve), [], {});
-		schema = appendPipes(schema, [pipe], false, true);
+					: isTypeValue(definition)
+						? definition
+						: makeType(parseDef(definition, resolve), [], {});
+			schema = appendPipes(schema, [pipe], false, true);
+
+			if (budget20 === 0) {
+				cursor17 = index + 1;
+				return;
+			}
+			return spin20(index + 1, budget20 - 1);
+		};
+		unfold(() => spin20(cursor17, 64));
 	}
 	return schema;
 }
@@ -3636,10 +3981,10 @@ export namespace type {
 		values: values,
 	): FluentType<values[keyof values]> {
 		const members: IR[] = [];
-		for (const key in values) {
-			if (/^(?:0|[1-9]\d*)$/.test(key)) continue;
+		each(forInKeys(values), key => {
+			if (/^(?:0|[1-9]\d*)$/.test(key)) return;
 			members.push({ k: "lit", v: values[key] });
-		}
+		});
 		const ir: IR =
 			members.length === 0 ? { k: "never" } : members.length === 1 ? members[0] : { k: "union", members };
 		return makeType<values[keyof values]>(ir, [], {});
@@ -3808,7 +4153,7 @@ function buildScope(aliases: Record<string, unknown>, options?: ScopeOptions): T
 	const withScopeConfig = (ir: IR): IR =>
 		options?.divisor === undefined ? ir : configureSelected(ir, options.divisor, { kind: "divisor" });
 	const entries = new Map<string, ScopeAlias>();
-	for (const sourceName in aliases) {
+	each(forInKeys(aliases), sourceName => {
 		const isPrivate = sourceName.startsWith("#");
 		const visibleName = isPrivate ? sourceName.slice(1) : sourceName;
 		const declaration = parseGenericDeclaration(visibleName);
@@ -3824,7 +4169,7 @@ function buildScope(aliases: Record<string, unknown>, options?: ScopeOptions): T
 			generic: external,
 			materialized: false,
 		});
-	}
+	});
 
 	const references = new Map<string, IR>();
 	const targets = new Map<string, IR>();
@@ -3845,11 +4190,14 @@ function buildScope(aliases: Record<string, unknown>, options?: ScopeOptions): T
 
 	const moduleSchema = (module: RuntimeModule, parts: readonly string[]): EmbeddableSchema | undefined => {
 		let current: BaseType | RuntimeModule = module;
-		for (const part of parts) {
-			if (!isRuntimeModule(current)) return undefined;
-			const next: BaseType | RuntimeModule | undefined = current[part];
-			if (next === undefined) return undefined;
-			current = next;
+		{
+			const walked11 = firstKernel(parts, (part): Returned<EmbeddableSchema | undefined> | undefined => {
+				if (!isRuntimeModule(current)) return returning(undefined);
+				const next: BaseType | RuntimeModule | undefined = current[part];
+				if (next === undefined) return returning(undefined);
+				current = next;
+			});
+			if (walked11) return walked11.value;
 		}
 		if (isRuntimeModule(current)) {
 			const root = current.root;
@@ -3942,16 +4290,16 @@ function buildScope(aliases: Record<string, unknown>, options?: ScopeOptions): T
 	const bindModule = (names: readonly string[]): RuntimeModule => {
 		const module = {} as RuntimeModule;
 		Object.defineProperty(module, MODULE_SCOPE, { value: scopeValue.current });
-		for (const name of names) {
+		each(names, name => {
 			const entry = entries.get(name);
-			if (entry === undefined) continue;
+			if (entry === undefined) return;
 			if (entry.genericParameters !== undefined) {
 				module[name] = genericFor(entry) as unknown as BaseType;
-				continue;
+				return;
 			}
 			const definition = materialize(entry);
 			module[name] = isRuntimeModule(definition) ? definition : schemaFor(name);
-		}
+		});
 		return module;
 	};
 
@@ -3974,10 +4322,10 @@ function buildScope(aliases: Record<string, unknown>, options?: ScopeOptions): T
 							return entry;
 						});
 			const imported: Record<string, unknown> = {};
-			for (const entry of selected) {
+			each(selected, entry => {
 				imported[`#${entry.sourceName.startsWith("#") ? entry.sourceName.slice(1) : entry.sourceName}`] =
 					entry.genericParameters === undefined ? schemaFor(entry.name) : genericFor(entry);
-			}
+			});
 			return imported;
 		},
 		export(...names: readonly string[]) {
@@ -3985,21 +4333,21 @@ function buildScope(aliases: Record<string, unknown>, options?: ScopeOptions): T
 				names.length === 0 ? [...entries.values()].filter(entry => !entry.private).map(entry => entry.name) : names;
 			// Export is the eager boundary: malformed aliases and bad thunks fail here,
 			// while recursive references inside valid definitions stay lazy.
-			for (const entry of entries.values()) {
+			each(entries.values(), entry => {
 				if (entry.genericParameters !== undefined) genericFor(entry);
 				else if (!isRuntimeModule(materialize(entry))) targetFor(entry.name);
-			}
+			});
 			return bindModule(selected) as unknown as Record<string, BaseType>;
 		},
 		get json() {
 			const json: Record<string, unknown> = {};
 			const add = (prefix: string, module: RuntimeModule): void => {
-				for (const name of Object.keys(module)) {
+				each(Object.keys(module), name => {
 					const value = module[name];
 					const path = prefix === "" ? name : `${prefix}.${name}`;
 					if (isRuntimeModule(value)) add(path, value);
 					else json[path] = Reflect.get(value, "json");
-				}
+				});
 			};
 			add("", bindModule([...entries.values()].filter(entry => !entry.private).map(entry => entry.name)));
 			return json;

@@ -1,3 +1,4 @@
+import { unfoldAsync } from "@oh-my-pi/pi-continuum";
 /**
  * Process-global pause gate for agent loops.
  *
@@ -102,12 +103,13 @@ export class AgentPauseGate {
 	async waitUntilResumed(signal?: AbortSignal): Promise<void> {
 		// Loop: resume() swaps the gate promise, so a pause re-engaged while a
 		// waiter is between awaits must re-park instead of slipping through.
-		while (this.#gate) {
-			if (signal?.aborted) return;
+		if (!this.#gate || signal?.aborted) return;
+		await unfoldAsync<true>(async () => {
+			if (!this.#gate || signal?.aborted) return true;
 			const gate = this.#gate.promise;
 			if (!signal) {
 				await gate;
-				continue;
+				return;
 			}
 			const abort = Promise.withResolvers<void>();
 			const onAbort = () => abort.resolve();
@@ -117,17 +119,17 @@ export class AgentPauseGate {
 			} finally {
 				signal.removeEventListener("abort", onAbort);
 			}
-		}
+		});
 	}
 
 	#notify(paused: boolean): void {
-		for (const listener of this.#listeners) {
+		this.#listeners.forEach(listener => {
 			try {
 				listener(paused);
 			} catch {
 				// Host UI listeners must never break the gate.
 			}
-		}
+		});
 	}
 }
 

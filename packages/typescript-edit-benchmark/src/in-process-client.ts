@@ -17,6 +17,7 @@ import {
 	SessionManager,
 	Settings,
 } from "@oh-my-pi/pi-coding-agent";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type InProcessEventListener = (event: AgentEvent) => void;
 
@@ -123,9 +124,9 @@ export class InProcessClient {
 		this.#unsubscribe = this.#session.subscribe((event: AgentSessionEvent) => {
 			// Only forward AgentEvent types (not session-specific ones)
 			if (isAgentEvent(event)) {
-				for (const listener of this.#eventListeners) {
+				each(this.#eventListeners, listener => {
 					listener(event);
-				}
+				});
 			}
 		});
 	}

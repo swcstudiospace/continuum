@@ -1,3 +1,5 @@
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 const DEFAULT_MODEL_PROVIDER_ORDER = [
 	// First-party / native account providers. Prefer these over relays when the
 	// same upstream model is available in more than one place.
@@ -50,11 +52,11 @@ function addProviderRank(rank: Map<string, number>, provider: string): void {
 
 export function buildModelProviderPriorityRank(configuredProviderOrder?: readonly string[]): Map<string, number> {
 	const rank = new Map<string, number>();
-	for (const provider of configuredProviderOrder ?? []) {
+	each(configuredProviderOrder ?? [], provider => {
 		addProviderRank(rank, provider);
-	}
-	for (const provider of DEFAULT_MODEL_PROVIDER_ORDER) {
+	});
+	each(DEFAULT_MODEL_PROVIDER_ORDER, provider => {
 		addProviderRank(rank, provider);
-	}
+	});
 	return rank;
 }

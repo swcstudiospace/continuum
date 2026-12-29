@@ -1,3 +1,4 @@
+import { unfold } from "@oh-my-pi/pi-continuum";
 import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
 import { parseSpillUrl } from "@oh-my-pi/pi-utils";
 import type { AgentMessage, AgentToolCall } from "../types";
@@ -19,15 +20,17 @@ export function collectToolCallsById(
 	end = entries.length,
 ): Map<string, AgentToolCall> {
 	const toolCalls = new Map<string, AgentToolCall>();
-	for (let i = start; i < end; i++) {
-		const entry = entries[i];
-		if (entry.type !== "message") continue;
+	let i = start;
+	unfold(() => {
+		if (i >= end) return true;
+		const entry = entries[i++];
+		if (entry.type !== "message") return;
 		const message = entry.message;
-		if (message.role !== "assistant") continue;
-		for (const block of message.content) {
+		if (message.role !== "assistant") return;
+		message.content.forEach(block => {
 			if (block.type === "toolCall") toolCalls.set(block.id, block);
-		}
-	}
+		});
+	});
 	return toolCalls;
 }
 
@@ -78,12 +81,7 @@ export function isProtectedToolResult(
 	toolCall: AgentToolCall | undefined,
 	matchers: readonly ProtectedToolMatcher[],
 ): boolean {
-	for (const matcher of matchers) {
-		if (typeof matcher === "string") {
-			if (toolResult.toolName === matcher) return true;
-			continue;
-		}
-		if (matcher({ toolResult, toolCall })) return true;
-	}
-	return false;
+	return matchers.some(matcher =>
+		typeof matcher === "string" ? toolResult.toolName === matcher : matcher({ toolResult, toolCall }),
+	);
 }

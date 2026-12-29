@@ -8,6 +8,7 @@
 import { globMatch } from "./cascade";
 import rules from "./rules.json";
 import type { CompiledMatchList } from "./types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const behavior = rules.behavior;
 
@@ -48,11 +49,17 @@ export function cursorModelParameters(model: string): readonly { id: string; val
 export function quotaTierFor(provider: string, model: string): string | undefined {
 	const rule = behavior.quotaTiers.find(candidate => candidate.provider === provider);
 	if (!rule) return undefined;
-	for (const tier of rule.tiers) {
-		if (tier.models.includes(model)) return tier.label;
+	{
+		const walked = first(rule.tiers, (tier): Returned<string | undefined> | undefined => {
+			if (tier.models.includes(model)) return returning(tier.label);
+		});
+		if (walked) return walked.value;
 	}
-	for (const fallback of rule.fallbacks) {
-		if (model.includes(fallback.substring)) return fallback.label;
+	{
+		const walked1 = first(rule.fallbacks, (fallback): Returned<string | undefined> | undefined => {
+			if (model.includes(fallback.substring)) return returning(fallback.label);
+		});
+		if (walked1) return walked1.value;
 	}
 	return rule.defaultTier;
 }
@@ -62,8 +69,12 @@ export function quotaTierLabels(provider: string): readonly string[] {
 	const rule = behavior.quotaTiers.find(candidate => candidate.provider === provider);
 	if (!rule) return [];
 	const labels = new Set<string>();
-	for (const tier of rule.tiers) labels.add(tier.label);
-	for (const fallback of rule.fallbacks) labels.add(fallback.label);
+	each(rule.tiers, tier => {
+		labels.add(tier.label);
+	});
+	each(rule.fallbacks, fallback => {
+		labels.add(fallback.label);
+	});
 	if (rule.defaultTier !== undefined) labels.add(rule.defaultTier);
 	return [...labels];
 }
@@ -100,14 +111,17 @@ export function apiRouteFor(provider: string, model: string): ApiRouteMatch | un
 	const table = behavior.apiRoutes.find(candidate => candidate.provider === provider);
 	if (!table) return undefined;
 	const lower = model.toLowerCase();
-	for (const route of table.routes) {
-		if (!matchesList(route.match, model, lower)) continue;
-		const out: ApiRouteMatch = { api: route.api };
-		if (route.stripPrefix) {
-			const prefix = route.match.prefix?.find(candidate => model.startsWith(candidate));
-			if (prefix) out.requestModelId = model.slice(prefix.length);
-		}
-		return out;
+	{
+		const walked2 = first(table.routes, (route): Returned<ApiRouteMatch | undefined> | undefined => {
+			if (!matchesList(route.match, model, lower)) return;
+			const out: ApiRouteMatch = { api: route.api };
+			if (route.stripPrefix) {
+				const prefix = route.match.prefix?.find(candidate => model.startsWith(candidate));
+				if (prefix) out.requestModelId = model.slice(prefix.length);
+			}
+			return returning(out);
+		});
+		if (walked2) return walked2.value;
 	}
 	return table.default !== undefined ? { api: table.default, isDefault: true } : undefined;
 }
@@ -117,25 +131,31 @@ export function apiRouteExactModelIds(provider: string): string[] {
 	const table = behavior.apiRoutes.find(candidate => candidate.provider === provider);
 	if (!table) return [];
 	const ids: string[] = [];
-	for (const route of table.routes) {
-		for (const id of route.match.exact ?? []) {
+	each(table.routes, route => {
+		each(route.match.exact ?? [], id => {
 			if (!ids.includes(id)) ids.push(id);
-		}
-	}
+		});
+	});
 	return ids;
 }
 
 /** Declared context-window / max-token pins for a provider model id. */
 export function modelLimitsFor(provider: string, model: string): { context?: number; maxTokens?: number } | undefined {
-	for (const table of behavior.modelLimits) {
-		if (table.provider !== provider) continue;
-		const limit = table.limits.find(entry => entry.model === model);
-		if (limit) {
-			const out: { context?: number; maxTokens?: number } = {};
-			if (limit.context !== undefined) out.context = limit.context;
-			if (limit.maxTokens !== undefined) out.maxTokens = limit.maxTokens;
-			return out;
-		}
+	{
+		const walked3 = first(
+			behavior.modelLimits,
+			(table): Returned<{ context?: number; maxTokens?: number } | undefined> | undefined => {
+				if (table.provider !== provider) return;
+				const limit = table.limits.find(entry => entry.model === model);
+				if (limit) {
+					const out: { context?: number; maxTokens?: number } = {};
+					if (limit.context !== undefined) out.context = limit.context;
+					if (limit.maxTokens !== undefined) out.maxTokens = limit.maxTokens;
+					return returning(out);
+				}
+			},
+		);
+		if (walked3) return walked3.value;
 	}
 	return undefined;
 }
@@ -174,8 +194,11 @@ export function planRequirementFor(provider: string, model: string): string | un
 	const rule = behavior.planRequirements.find(candidate => candidate.provider === provider);
 	if (!rule) return undefined;
 	const lower = model.toLowerCase();
-	for (const tier of rule.tiers) {
-		if (matchesList(tier.match, model, lower)) return tier.tier;
+	{
+		const walked4 = first(rule.tiers, (tier): Returned<string | undefined> | undefined => {
+			if (matchesList(tier.match, model, lower)) return returning(tier.tier);
+		});
+		if (walked4) return walked4.value;
 	}
 	return undefined;
 }

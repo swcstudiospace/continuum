@@ -23,6 +23,7 @@
  * cheap pass-throughs.
  */
 
+import { first } from "@oh-my-pi/pi-continuum";
 import {
 	type Api,
 	type AssistantMessage,
@@ -923,14 +924,14 @@ function serializeRequestMessagesForTelemetry(
 	if (total === 0) return undefined;
 	// Summarize only what survives the message cap; the rest is counted.
 	const messages: TelemetryMessageSummary[] = [];
-	for (const text of systemParts) {
-		if (messages.length === MAX_TELEMETRY_MESSAGE_COUNT) break;
+	first(systemParts, text => {
+		if (messages.length === MAX_TELEMETRY_MESSAGE_COUNT) return true;
 		messages.push({ role: "system", content: summarizeTelemetryValue(text) });
-	}
-	for (const message of requestMessages) {
-		if (messages.length === MAX_TELEMETRY_MESSAGE_COUNT) break;
+	});
+	first(requestMessages, message => {
+		if (messages.length === MAX_TELEMETRY_MESSAGE_COUNT) return true;
 		messages.push({ role: message.role, content: summarizeTelemetryValue(message.content) });
-	}
+	});
 	if (total > MAX_TELEMETRY_MESSAGE_COUNT) {
 		messages.push({
 			role: "system",
@@ -944,9 +945,9 @@ function serializeResponseTextForTelemetry(telemetry: AgentTelemetry, message: A
 	const serializer = telemetry.config.contentSerializer?.responseText;
 	if (serializer) return callContentSerializer(telemetry, "responseText", () => serializer(message));
 	const texts: string[] = [];
-	for (const part of message.content) {
+	message.content.forEach(part => {
 		if (part.type === "text") texts.push(part.text);
-	}
+	});
 	return texts.length === 0 ? undefined : stringifyJsonAttribute(summarizeTelemetryTexts(texts));
 }
 
@@ -957,7 +958,7 @@ function serializeResponseToolCallsForTelemetry(
 	const serializer = telemetry.config.contentSerializer?.responseToolCalls;
 	if (serializer) return callContentSerializer(telemetry, "responseToolCalls", () => serializer(message));
 	const toolCalls: TelemetryToolCallSummary[] = [];
-	for (const part of message.content) {
+	message.content.forEach(part => {
 		if (part.type === "toolCall") {
 			toolCalls.push({
 				input: summarizeTelemetryValue(part.arguments),
@@ -965,7 +966,7 @@ function serializeResponseToolCallsForTelemetry(
 				toolName: part.name,
 			});
 		}
-	}
+	});
 	return toolCalls.length === 0 ? undefined : stringifyJsonAttribute(limitTelemetryToolCalls(toolCalls));
 }
 
@@ -1050,7 +1051,7 @@ function assistantMessageToOtelOutputMessage(message: AssistantMessage): OtelOut
 function messageContentToOtelParts(content: Message["content"]): OtelMessagePart[] {
 	if (typeof content === "string") return [{ type: "text", content }];
 	const parts: OtelMessagePart[] = [];
-	for (const part of content) {
+	content.forEach(part => {
 		switch (part.type) {
 			case "text":
 				parts.push({ type: "text", content: part.text });
@@ -1070,7 +1071,7 @@ function messageContentToOtelParts(content: Message["content"]): OtelMessagePart
 			default:
 				break;
 		}
-	}
+	});
 	return parts;
 }
 
@@ -1152,9 +1153,9 @@ function summarizeTelemetryValue(value: unknown, depth = 0, seen?: Set<object>):
 	}
 	ancestors.add(value);
 	const summary: Record<string, unknown> = {};
-	for (const [key, item] of entries.slice(0, MAX_TELEMETRY_OBJECT_KEYS)) {
+	entries.slice(0, MAX_TELEMETRY_OBJECT_KEYS).forEach(([key, item]) => {
 		summary[key] = summarizeTelemetryValue(item, depth + 1, ancestors);
-	}
+	});
 	if (entries.length > MAX_TELEMETRY_OBJECT_KEYS) {
 		summary.telemetrySummary = { omittedKeys: entries.length - MAX_TELEMETRY_OBJECT_KEYS };
 	}
@@ -2228,9 +2229,9 @@ export const enum OmpGenAIAggregateAttr {
 function applyAggregateAttributes(span: Span, summary: AgentRunSummary, coverage: AgentRunCoverage): void {
 	span.setAttribute(OmpGenAIAggregateAttr.ChatsCount, summary.chats.total);
 	span.setAttribute(OmpGenAIAggregateAttr.ChatsTotalLatencyMs, summary.chats.totalLatencyMs);
-	for (const [reason, count] of Object.entries(summary.chats.byStopReason)) {
+	Object.entries(summary.chats.byStopReason).forEach(([reason, count]) => {
 		span.setAttribute(`${OmpGenAIAggregateAttr.ChatsStopReasonPrefix}${reason}.count`, count);
-	}
+	});
 	span.setAttribute(OmpGenAIAggregateAttr.ToolsCount, summary.tools.total);
 	span.setAttribute(OmpGenAIAggregateAttr.ToolsOkCount, summary.tools.ok);
 	span.setAttribute(OmpGenAIAggregateAttr.ToolsErrorCount, summary.tools.error);

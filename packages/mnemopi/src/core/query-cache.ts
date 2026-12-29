@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { type Env, enhancedRecallEnabled } from "../config";
 import { openDatabase } from "../db";
 import { cosineSimilarity } from "./vector-math";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type QueryCacheResult = Record<string, unknown>;
 export type QueryEmbedding = readonly number[];
@@ -121,7 +122,7 @@ export class QueryCache<T = QueryCacheResult> {
 		try {
 			const rows = db.query("SELECT normalized, embedding_json, results_json FROM query_cache").all() as CacheRow[];
 			const now = Date.now() / 1000;
-			for (const row of rows) {
+			each(rows, row => {
 				try {
 					const results = JSON.parse(row.results_json) as T[];
 					const embedding = row.embedding_json === null ? null : (JSON.parse(row.embedding_json) as number[]);
@@ -137,7 +138,7 @@ export class QueryCache<T = QueryCacheResult> {
 				} catch {
 					// Match Python's best-effort persistence loading: corrupt rows are ignored.
 				}
-			}
+			});
 		} catch {
 			// Keep an in-memory cache if persistence loading fails after schema setup.
 		}
@@ -173,14 +174,14 @@ export class QueryCache<T = QueryCacheResult> {
 		if (embedding !== undefined && embedding !== null && embedding.length !== 0) {
 			let bestScore = 0;
 			let bestKey: string | null = null;
-			for (const [cachedKey, cached] of this.#entries) {
-				if (cached.scope !== scope || cached.embedding === null) continue;
-				if (this.#isExpired(cachedKey, now)) continue;
+			first(this.#entries, ([cachedKey, cached]) => {
+				if (cached.scope !== scope || cached.embedding === null) return;
+				if (this.#isExpired(cachedKey, now)) return;
 				const cosine = cosineSimilarity(embedding, cached.embedding);
 				if (cosine >= 0.88) {
 					bestScore = cosine;
 					bestKey = cachedKey;
-					break;
+					return BREAK;
 				}
 				if (cosine >= 0.78) {
 					const jaccard = this.jaccardWords(query, cached.normalized);
@@ -189,7 +190,7 @@ export class QueryCache<T = QueryCacheResult> {
 						bestKey = cachedKey;
 					}
 				}
-			}
+			});
 			if (bestKey !== null) {
 				const entry = this.#entries.get(bestKey);
 				if (entry !== undefined) {
@@ -204,20 +205,25 @@ export class QueryCache<T = QueryCacheResult> {
 		}
 
 		let queryWords: Set<string> | null = null;
-		for (const [cachedKey, cached] of this.#entries) {
-			if (cached.scope !== scope) continue;
-			if (this.#isExpired(cachedKey, now)) continue;
-			queryWords ??= this.#wordSet(normalized);
-			if (queryWords.size === 0) continue;
-			let shared = 0;
-			for (const word of queryWords) if (cached.words.has(word)) shared += 1;
-			if (shared >= 2 && shared >= queryWords.size * 0.7 && shared >= cached.words.size * 0.5) {
-				this.#touchKey(cachedKey);
-				this.hits += 1;
-				this.tier4Hits += 1;
-				this.#recordPersistentHit(cachedKey);
-				return cached.results;
-			}
+		{
+			const walked = first(this.#entries, ([cachedKey, cached]): Returned<readonly T[] | null> | undefined => {
+				if (cached.scope !== scope) return;
+				if (this.#isExpired(cachedKey, now)) return;
+				queryWords ??= this.#wordSet(normalized);
+				if (queryWords.size === 0) return;
+				let shared = 0;
+				each(queryWords, word => {
+					if (cached.words.has(word)) shared += 1;
+				});
+				if (shared >= 2 && shared >= queryWords.size * 0.7 && shared >= cached.words.size * 0.5) {
+					this.#touchKey(cachedKey);
+					this.hits += 1;
+					this.tier4Hits += 1;
+					this.#recordPersistentHit(cachedKey);
+					return returning(cached.results);
+				}
+			});
+			if (walked) return walked.value;
 		}
 
 		this.misses += 1;
@@ -272,9 +278,9 @@ export class QueryCache<T = QueryCacheResult> {
 
 	normalize(query: string): string {
 		const words: string[] = [];
-		for (const rawWord of query.split(/\s+/)) {
+		each(query.split(/\s+/), rawWord => {
 			if (rawWord.length > 1) words.push(rawWord.toLowerCase());
-		}
+		});
 		return words.sort().join(" ");
 	}
 
@@ -283,15 +289,17 @@ export class QueryCache<T = QueryCacheResult> {
 		const wordsB = this.#wordSet(queryB);
 		if (wordsA.size === 0 || wordsB.size === 0) return 0;
 		let intersection = 0;
-		for (const word of wordsA) if (wordsB.has(word)) intersection += 1;
+		each(wordsA, word => {
+			if (wordsB.has(word)) intersection += 1;
+		});
 		return intersection / (wordsA.size + wordsB.size - intersection);
 	}
 
 	#wordSet(query: string): Set<string> {
 		const words = new Set<string>();
-		for (const rawWord of query.toLowerCase().split(/\s+/)) {
+		each(query.toLowerCase().split(/\s+/), rawWord => {
 			if (rawWord.length !== 0) words.add(rawWord);
-		}
+		});
 		return words;
 	}
 
@@ -332,13 +340,19 @@ export class QueryCache<T = QueryCacheResult> {
 
 	#evictIfNeeded(): void {
 		const now = Date.now() / 1000;
-		for (const [key, insertedAt] of this.#insertTimes) {
+		each(this.#insertTimes, ([key, insertedAt]) => {
 			if (now - insertedAt > this.ttlSeconds) this.#deleteKey(key, true);
-		}
-		while (this.#entries.size > this.maxSize) {
-			const oldest = this.#entries.keys().next();
-			if (oldest.done) break;
-			this.#deleteKey(oldest.value, true);
+		});
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#entries.size > this.maxSize)) return BREAK;
+				const oldest = this.#entries.keys().next();
+				if (oldest.done) return BREAK;
+				this.#deleteKey(oldest.value, true);
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	}
 

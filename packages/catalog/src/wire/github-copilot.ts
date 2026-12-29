@@ -1,5 +1,6 @@
 import type { FetchImpl } from "../types";
 import { isRecord } from "../utils";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * GitHub Copilot wire metadata: API-key envelope parsing and endpoint
@@ -73,12 +74,12 @@ const MANAGED_COPILOT_HEADER_NAMES: Record<string, true> = {
 export function mergeCopilotApiHeaders(headers?: Readonly<Record<string, string>>): Record<string, string> {
 	const merged: Record<string, string> = {};
 	if (headers) {
-		for (const name in headers) {
+		each(forInKeys(headers), name => {
 			const value = headers[name];
 			if (value !== undefined && !MANAGED_COPILOT_HEADER_NAMES[name.toLowerCase()]) {
 				merged[name] = value;
 			}
-		}
+		});
 	}
 	return { ...merged, ...COPILOT_API_HEADERS };
 }
@@ -151,7 +152,9 @@ export function rememberCopilotTokenBilling(token: string, tokenBasedBilling: bo
 
 /** Forget the billing modes learned this process for `tokens` only. Tests use it to reset process-wide state without touching other tests' entries. */
 export function resetCopilotTokenBillingForTesting(...tokens: string[]): void {
-	for (const token of tokens) learnedTokenBilling.delete(tokenBillingKey(token));
+	each(tokens, token => {
+		learnedTokenBilling.delete(tokenBillingKey(token));
+	});
 }
 
 /** A request key's billing mode: the one it carries, else the one learned for its token, else unknown. */

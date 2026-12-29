@@ -13,6 +13,7 @@
 
 import type { RichTextPart } from "./rich-text";
 import type { TspTapeCommand } from "./tsp";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Content blocks
@@ -556,7 +557,14 @@ export const AUTO_REJOIN_WINDOW_MS = 5 * 60_000;
 
 /** Records an automatic rejoin in {@link history} if the window has room for one. */
 export function takeAutoRejoin(history: number[], now = Date.now()): boolean {
-	while (history.length > 0 && now - history[0]! >= AUTO_REJOIN_WINDOW_MS) history.shift();
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(history.length > 0 && now - history[0]! >= AUTO_REJOIN_WINDOW_MS)) return BREAK;
+			history.shift();
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	if (history.length >= MAX_AUTO_REJOINS) return false;
 	history.push(now);
 	return true;
@@ -590,7 +598,9 @@ export function isLocalRelayHostname(hostname: string): boolean {
 /** Unpadded base64url through btoa, so browsers and Bun share one codec. */
 export function encodeBase64Url(bytes: Uint8Array): string {
 	let binary = "";
-	for (const byte of bytes) binary += String.fromCharCode(byte);
+	each(bytes, byte => {
+		binary += String.fromCharCode(byte);
+	});
 	return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
@@ -606,7 +616,16 @@ export function decodeBase64Url(text: string): Uint8Array | null {
 		return null;
 	}
 	const out = new Uint8Array(binary.length);
-	for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+	{
+		let i = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < binary.length)) return BREAK;
+			out[i] = binary.charCodeAt(i);
+			i++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return out;
 }
 

@@ -8,6 +8,7 @@ import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
 import { type EndpointTypeCacheKey, readCachedEndpointType, writeCachedEndpointType } from "../model-cache";
 import rules from "./rules.json";
 import type { EndpointDetectRule } from "./types";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One HTTP response to a planned GET; header names lowercased. */
 export interface EndpointObservation {
@@ -76,9 +77,11 @@ let rootPaths: readonly string[] | undefined;
 function detectionRootPaths(): readonly string[] {
 	if (rootPaths) return rootPaths;
 	const paths = new Set<string>();
-	for (const type in rules.endpointTypeDetection) {
-		for (const rule of rules.endpointTypeDetection[type]) if (rule.get !== undefined) paths.add(rule.get);
-	}
+	each(forInKeys(rules.endpointTypeDetection), type => {
+		each(rules.endpointTypeDetection[type], rule => {
+			if (rule.get !== undefined) paths.add(rule.get);
+		});
+	});
 	rootPaths = [...paths].sort();
 	return rootPaths;
 }
@@ -140,10 +143,13 @@ function modelEntries(observation: EndpointObservation | undefined): readonly Js
 
 function jsonAt(value: unknown, dottedPath: string): unknown {
 	let current = value;
-	for (const segment of dottedPath.split(".")) {
-		if (Array.isArray(current) && /^\d+$/.test(segment)) current = current[Number(segment)];
-		else if (isRecord(current) && Object.hasOwn(current, segment)) current = current[segment];
-		else return undefined;
+	{
+		const walked = first(dottedPath.split("."), (segment): Returned<unknown> | undefined => {
+			if (Array.isArray(current) && /^\d+$/.test(segment)) current = current[Number(segment)];
+			else if (isRecord(current) && Object.hasOwn(current, segment)) current = current[segment];
+			else return returning(undefined);
+		});
+		if (walked) return walked.value;
 	}
 	return current;
 }
@@ -158,9 +164,12 @@ function entryMatches(rule: EndpointDetectRule, entry: JsonRecord): boolean {
 	if (rule.ownedBy !== undefined && entry.owned_by !== rule.ownedBy) return false;
 	if (rule.entryKeys) {
 		let count = 0;
-		for (const key in entry) {
-			if (!rule.entryKeys.includes(key)) return false;
-			count++;
+		{
+			const walked1 = first(forInKeys(entry), (key): Returned<boolean> | undefined => {
+				if (!rule.entryKeys!.includes(key)) return returning(false);
+				count++;
+			});
+			if (walked1) return walked1.value;
 		}
 		if (count !== rule.entryKeys.length) return false;
 	}
@@ -168,7 +177,12 @@ function entryMatches(rule: EndpointDetectRule, entry: JsonRecord): boolean {
 }
 
 function hasHeaderPrefix(response: EndpointObservation, prefix: string): boolean {
-	for (const name in response.headers) if (name.startsWith(prefix)) return true;
+	{
+		const walked2 = first(forInKeys(response.headers), (name): Returned<boolean> | undefined => {
+			if (name.startsWith(prefix)) return returning(true);
+		});
+		if (walked2) return walked2.value;
+	}
 	return false;
 }
 
@@ -181,10 +195,10 @@ class ProbeView {
 	constructor(observations: EndpointObservations) {
 		this.#observations = observations;
 		const responses: EndpointObservation[] = observations.models ? [observations.models] : [];
-		for (const path in observations.root) {
+		each(forInKeys(observations.root), path => {
 			const observation = observations.root[path];
 			if (observation) responses.push(observation);
-		}
+		});
 		this.#responses = responses;
 	}
 
@@ -225,10 +239,10 @@ class ProbeView {
 
 function describeRule(rule: EndpointDetectRule): string {
 	const props: string[] = [];
-	for (const [field, prop] of RULE_PROPS) {
+	each(RULE_PROPS, ([field, prop]) => {
 		const value = rule[field];
 		if (value !== undefined) props.push(`${prop}=${JSON.stringify(Array.isArray(value) ? value.join(" ") : value)}`);
-	}
+	});
 	return props.join(" ");
 }
 
@@ -243,10 +257,10 @@ export function detectEndpointType(observations: EndpointObservations): Endpoint
 	let best = 0;
 	let match: EndpointTypeMatch | undefined;
 	let ambiguous = false;
-	for (const type in rules.endpointTypeDetection) {
-		for (const rule of rules.endpointTypeDetection[type]) {
+	each(forInKeys(rules.endpointTypeDetection), type => {
+		each(rules.endpointTypeDetection[type], rule => {
 			const strength = ruleStrength(rule);
-			if (strength < best || !view.matches(rule)) continue;
+			if (strength < best || !view.matches(rule)) return;
 			if (strength > best) {
 				best = strength;
 				match = { type, evidence: describeRule(rule) };
@@ -254,8 +268,8 @@ export function detectEndpointType(observations: EndpointObservations): Endpoint
 			} else if (match?.type !== type) {
 				ambiguous = true;
 			}
-		}
-	}
+		});
+	});
 	return ambiguous ? undefined : match;
 }
 

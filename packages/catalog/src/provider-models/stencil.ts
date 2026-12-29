@@ -8,6 +8,7 @@ import { normalizeStencilCloudOrigin, STENCIL_PROVIDER, stencilModelBaseUrl } fr
 import { createReferenceResolver, toModelSpec } from "./bundled-references";
 import { resolveModelCacheProviderId } from "./cache-provider-id";
 import type { ModelManagerConfig } from "./descriptor-types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const bundledReferences = createReferenceResolver<Api>(new Map());
 
@@ -126,11 +127,11 @@ export function stencilModelManagerOptions(config?: ModelManagerConfig): ModelMa
 			// Chat discovery lists neither System One nor the image models. System One requires a pass; images
 			// also run on credits, which the roster doesn't reveal, so Cloud decides per request.
 			const hasPass = discovered.some(model => model.pricingStatus === "included");
-			for (const seed of seedModels(STENCIL_PROVIDER)) {
+			each(seedModels(STENCIL_PROVIDER), seed => {
 				if (seed.api === "openai-images" || (hasPass && seed.api === "stencil-systemone")) {
 					discovered.push({ ...seed, baseUrl: stencilModelBaseUrl(seed.api, origin) });
 				}
-			}
+			});
 			return discovered;
 		},
 	};

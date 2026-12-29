@@ -8,6 +8,7 @@ import { generate } from "./codegen";
 import { type Issue, Sink, validate } from "./interpret";
 import { type FormatCheck, type Plan, Planner } from "./plan";
 import { Registry } from "./resolve";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Calls interpreted before the JIT generates code; generation costs about as much as a hundred interpreted checks. */
 const JIT_THRESHOLD = 64;
@@ -75,39 +76,60 @@ export class Validator {
 /** Defaults descend through in-place `$ref`/`allOf`, declared properties, and items. */
 function fill(plan: Plan, value: unknown): unknown {
 	let out = value;
-	if (plan.refs !== undefined) for (const ref of plan.refs) out = fill(ref, out);
-	if (plan.allOf !== undefined) for (const branch of plan.allOf) out = fill(branch, out);
+	if (plan.refs !== undefined)
+		each(plan.refs, ref => {
+			out = fill(ref, out);
+		});
+	if (plan.allOf !== undefined)
+		each(plan.allOf, branch => {
+			out = fill(branch, out);
+		});
 	if (typeof out !== "object" || out === null) return out;
 	if (Array.isArray(out)) {
 		const prefix = plan.prefixItems ?? [];
 		if (prefix.length === 0 && plan.items === undefined) return out;
+		const source: unknown[] = out;
 		let copy: unknown[] | undefined;
-		for (let index = 0; index < out.length; index++) {
-			const itemPlan = index < prefix.length ? prefix[index] : plan.items;
-			if (itemPlan === undefined) continue;
-			const item = fill(itemPlan, out[index]);
-			if (item === out[index]) continue;
-			copy ??= [...out];
-			copy[index] = item;
+		{
+			let index = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(index < source.length)) return BREAK;
+				const itemPlan = index < prefix.length ? prefix[index] : plan.items;
+				if (itemPlan === undefined) {
+					index++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				const item = fill(itemPlan, source[index]);
+				if (item === source[index]) {
+					index++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				copy ??= [...source];
+				copy[index] = item;
+
+				index++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return copy ?? out;
 	}
 	if (plan.properties === undefined) return out;
 	const source = out as Record<string, unknown>;
 	let copy: Record<string, unknown> | undefined;
-	for (const { key, plan: propertyPlan } of plan.properties) {
-		if (!Object.hasOwn(source, key) || source[key] === undefined) continue;
+	each(plan.properties, ({ key, plan: propertyPlan }) => {
+		if (!Object.hasOwn(source, key) || source[key] === undefined) return;
 		const filled = fill(propertyPlan, source[key]);
-		if (filled === source[key]) continue;
+		if (filled === source[key]) return;
 		copy ??= { ...source };
 		copy[key] = filled;
-	}
+	});
 	if (plan.defaults !== undefined) {
-		for (const { key, value: fallback } of plan.defaults) {
-			if (Object.hasOwn(source, key) && source[key] !== undefined) continue;
+		each(plan.defaults, ({ key, value: fallback }) => {
+			if (Object.hasOwn(source, key) && source[key] !== undefined) return;
 			copy ??= { ...source };
 			copy[key] = typeof fallback === "object" && fallback !== null ? structuredClone(fallback) : fallback;
-		}
+		});
 	}
 	return copy ?? out;
 }

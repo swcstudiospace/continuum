@@ -7,6 +7,7 @@
  * compaction item as replacement history.
  */
 
+import { forAwait, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum";
 import type { Api, CodexCompactionContext, FetchImpl, Model, ProviderSessionState } from "@oh-my-pi/pi-ai";
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import { createOpenAICodexCompactionRequestContext } from "@oh-my-pi/pi-ai/providers/openai-codex-compaction";
@@ -168,18 +169,18 @@ function shouldUseCodexProviderTransport(model: Model): model is Model<"openai-c
  */
 function compactionInputHasBinaryMedia(input: unknown): boolean {
 	if (!Array.isArray(input)) return false;
-	for (const item of input) {
-		if (item === null || typeof item !== "object") continue;
+	return input.some(item => {
+		if (item === null || typeof item !== "object") return false;
 		const record = item as Record<string, unknown>;
 		const type = record.type;
 		if (type === "input_image" || type === "input_file" || type === "computer_screenshot") return true;
 		if (Array.isArray(record.content) && compactionInputHasBinaryMedia(record.content)) return true;
 		if (Array.isArray(record.output) && compactionInputHasBinaryMedia(record.output)) return true;
 		if (record.output !== null && typeof record.output === "object" && !Array.isArray(record.output)) {
-			if (compactionInputHasBinaryMedia([record.output])) return true;
+			return compactionInputHasBinaryMedia([record.output]);
 		}
-	}
-	return false;
+		return false;
+	});
 }
 
 function shouldUseOpenAIResponsesWebSocketTransport(model: Model): model is Model<"openai-responses"> {
@@ -379,9 +380,8 @@ export async function requestCompactionV2Streaming(
 			}),
 		});
 	}
-	let lastError: Error | undefined;
-
-	for (let attempt = 0; attempt <= V2_COMPACTION_MAX_RETRIES; attempt++) {
+	let attempt = 0;
+	return unfoldAsync<CompactionV2Response>(async () => {
 		const timeoutSignal = ptree.combineSignals(signal, options?.timeoutMs ?? V2_COMPACTION_TIMEOUT_MS);
 		try {
 			return await attemptCompactionV2Streaming(endpoint, apiKey, model, request, fetchImpl, timeoutSignal, {
@@ -397,24 +397,18 @@ export async function requestCompactionV2Streaming(
 		} catch (err) {
 			const error = toError(err);
 			if (signal?.aborted) throw error;
+			if (!isRetryableCompactionError(error) || attempt >= V2_COMPACTION_MAX_RETRIES) throw error;
 
-			if (isRetryableCompactionError(error) && attempt < V2_COMPACTION_MAX_RETRIES) {
-				lastError = error;
-				const backoffMs = 2 ** attempt * 1000;
-				logger.warn(`V2 compaction attempt ${attempt + 1} failed, retrying in ${backoffMs}ms`, {
-					error: error.message,
-					model: model.id,
-				});
-				await retryWait(backoffMs, signal);
-				if (signal?.aborted) throw error;
-				continue;
-			}
-
-			throw error;
+			const backoffMs = 2 ** attempt * 1000;
+			attempt++;
+			logger.warn(`V2 compaction attempt ${attempt} failed, retrying in ${backoffMs}ms`, {
+				error: error.message,
+				model: model.id,
+			});
+			await retryWait(backoffMs, signal);
+			if (signal?.aborted) throw error;
 		}
-	}
-
-	throw lastError ?? new Error("V2 compaction failed after max retries");
+	});
 }
 
 async function attemptCompactionV2Streaming(
@@ -628,9 +622,9 @@ async function collectCompactionV2Events(
 	request: CompactionV2Request,
 ): Promise<CompactionV2Response> {
 	const state = createCompactionV2CollectionState();
-	for await (const event of events) {
+	await forAwait(events, event => {
 		handleCompactionV2Event(event, undefined, state);
-	}
+	});
 	return finishCompactionV2Collection(state, request);
 }
 
@@ -660,11 +654,12 @@ async function collectCompactionV2Output(
 			dataLines = [];
 		};
 
-		while (true) {
+		await unfoldAsync<true>(async () => {
 			const { done, value } = await reader.read();
 			buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-			let lineEnd = buffer.indexOf("\n");
-			while (lineEnd >= 0) {
+			unfold(() => {
+				const lineEnd = buffer.indexOf("\n");
+				if (lineEnd < 0) return true;
 				const rawLine = buffer.slice(0, lineEnd).replace(/\r$/, "");
 				buffer = buffer.slice(lineEnd + 1);
 				if (rawLine === "") {
@@ -674,10 +669,9 @@ async function collectCompactionV2Output(
 				} else if (rawLine.startsWith("data:")) {
 					dataLines.push(rawLine.slice("data:".length).trimStart());
 				}
-				lineEnd = buffer.indexOf("\n");
-			}
-			if (done) break;
-		}
+			});
+			if (done) return true;
+		});
 		if (buffer.length > 0) {
 			if (buffer.startsWith("data:")) {
 				dataLines.push(buffer.slice("data:".length).trimStart());
@@ -879,9 +873,9 @@ function isContextualUserMessage(item: Record<string, unknown>): boolean {
 function retainedInputImageCount(item: Record<string, unknown>): number {
 	const content = Array.isArray(item.content) ? item.content : [];
 	let count = 0;
-	for (const part of content) {
+	content.forEach(part => {
 		if (isRecord(part) && part.type === "input_image") count++;
-	}
+	});
 	return count;
 }
 
@@ -891,14 +885,13 @@ function truncateRetainedMessagesForCompactionV2(
 ): Array<Record<string, unknown>> {
 	let remaining = maxTokens;
 	const truncatedReversed: Array<Record<string, unknown>> = [];
-	for (let i = items.length - 1; i >= 0; i--) {
-		if (remaining === 0) continue;
-		const item = items[i];
+	items.toReversed().forEach(item => {
+		if (remaining === 0) return;
 		const tokenCount = Math.max(messageContentTokenCount(item), 1);
 		if (tokenCount <= remaining) {
 			truncatedReversed.push(item);
 			remaining = Math.max(0, remaining - tokenCount);
-			continue;
+			return;
 		}
 
 		const truncatedItem = truncateMessageTextToTokenBudget(item, remaining);
@@ -906,7 +899,7 @@ function truncateRetainedMessagesForCompactionV2(
 			truncatedReversed.push(truncatedItem);
 			remaining = 0;
 		}
-	}
+	});
 	truncatedReversed.reverse();
 	return truncatedReversed;
 }
@@ -914,16 +907,16 @@ function truncateRetainedMessagesForCompactionV2(
 function messageContentTokenCount(item: Record<string, unknown>): number {
 	const content = Array.isArray(item.content) ? item.content : [];
 	let tokens = 0;
-	for (const part of content) {
-		if (!isRecord(part)) continue;
+	content.forEach(part => {
+		if (!isRecord(part)) return;
 		if (part.type === "input_image") {
 			tokens += IMAGE_TOKEN_ESTIMATE;
-			continue;
+			return;
 		}
 		if (part.type === "input_text" || part.type === "output_text") {
 			tokens += approxTokenCount(stringField(part, "text") ?? "");
 		}
-	}
+	});
 	return tokens;
 }
 
@@ -934,23 +927,23 @@ function truncateMessageTextToTokenBudget(
 	const content = Array.isArray(item.content) ? item.content : [];
 	let remaining = maxTokens;
 	const truncatedContent: unknown[] = [];
-	for (const part of content) {
-		if (!isRecord(part)) continue;
+	content.forEach(part => {
+		if (!isRecord(part)) return;
 		if (part.type === "input_image") {
-			if (remaining < IMAGE_TOKEN_ESTIMATE) continue;
+			if (remaining < IMAGE_TOKEN_ESTIMATE) return;
 			truncatedContent.push(part);
 			remaining = Math.max(0, remaining - IMAGE_TOKEN_ESTIMATE);
-			continue;
+			return;
 		}
-		if (part.type !== "input_text" && part.type !== "output_text") continue;
-		if (remaining === 0) continue;
+		if (part.type !== "input_text" && part.type !== "output_text") return;
+		if (remaining === 0) return;
 
 		const text = stringField(part, "text") ?? "";
 		const tokenCount = approxTokenCount(text);
 		if (tokenCount <= remaining) {
 			truncatedContent.push(part);
 			remaining = Math.max(0, remaining - tokenCount);
-			continue;
+			return;
 		}
 
 		const truncatedText = truncateTextToTokenBudget(text, remaining);
@@ -958,7 +951,7 @@ function truncateMessageTextToTokenBudget(
 		if (truncatedText.length > 0) {
 			truncatedContent.push({ ...part, text: truncatedText });
 		}
-	}
+	});
 
 	if (truncatedContent.length === 0) return undefined;
 	return { ...item, content: truncatedContent };

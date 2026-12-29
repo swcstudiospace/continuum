@@ -1,4 +1,5 @@
 import type { Api, ModelSpec } from "../types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Merge per-account discovery catalogs into one list, deduped by model id.
@@ -16,8 +17,8 @@ export function unionAccountCatalogs<TApi extends Api>(
 	catalogs: readonly (readonly ModelSpec<TApi>[])[],
 ): ModelSpec<TApi>[] {
 	const byId = new Map<string, ModelSpec<TApi>>();
-	for (const catalog of catalogs) {
-		for (const model of catalog) {
+	each(catalogs, catalog => {
+		each(catalog, model => {
 			const existing = byId.get(model.id);
 			if (!existing) {
 				byId.set(model.id, model);
@@ -31,7 +32,7 @@ export function unionAccountCatalogs<TApi extends Api>(
 				}
 				byId.set(model.id, merged);
 			}
-		}
-	}
+		});
+	});
 	return [...byId.values()];
 }

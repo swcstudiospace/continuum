@@ -20,6 +20,7 @@ import {
 	resolveEmbeddingProvider,
 	withMnemopiRuntimeOptions,
 } from "./runtime-options";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface MnemopiOptions {
 	readonly db?: Database;
@@ -386,9 +387,9 @@ function dataDirForDbPath(path: string): string | undefined {
 function sourceCounts(db: Database): Record<string, number> {
 	const counts: Record<string, number> = {};
 	using statement = db.prepare("SELECT source, COUNT(*) AS total FROM working_memory GROUP BY source");
-	for (const row of statement.all() as Row[]) {
+	each(statement.all() as Row[], row => {
 		counts[String(row.source ?? "") || "conversation"] = Number(row.total ?? 0);
-	}
+	});
 	return counts;
 }
 

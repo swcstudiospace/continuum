@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { dataDir as configuredDataDir } from "../config";
 import { closeQuietly, openDatabase } from "../db";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const DEFAULT_DATA_DIR = join(homedir(), ".hermes", "mnemopi", "data");
 export const BANKS_DIR = join(DEFAULT_DATA_DIR, "banks");
@@ -51,9 +52,9 @@ export class BankManager {
 	listBanks(): string[] {
 		const banks: string[] = ["default"];
 		if (existsSync(this.banksDir)) {
-			for (const entry of readdirSync(this.banksDir, { withFileTypes: true })) {
+			each(readdirSync(this.banksDir, { withFileTypes: true }), entry => {
 				if (entry.isDirectory() && entry.name !== "default") banks.push(entry.name);
-			}
+			});
 		}
 		return banks.sort();
 	}
@@ -86,15 +87,26 @@ export class BankManager {
 		if (name.length === 0) throw new ValueError("Bank name cannot be empty");
 		if (name === "default") return;
 		if (name.length > 64) throw new ValueError(`Bank name '${name}' exceeds 64 characters`);
-		for (let i = 0; i < name.length; i++) {
-			const code = name.charCodeAt(i);
-			const ok =
-				(code >= 48 && code <= 57) ||
-				(code >= 65 && code <= 90) ||
-				(code >= 97 && code <= 122) ||
-				code === 45 ||
-				code === 95;
-			if (!ok) throw new ValueError(`Invalid bank name '${name}'. Use alphanumeric, hyphens, underscores only.`);
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < name.length)) return BREAK;
+				const code = name.charCodeAt(i);
+				const ok =
+					(code >= 48 && code <= 57) ||
+					(code >= 65 && code <= 90) ||
+					(code >= 97 && code <= 122) ||
+					code === 45 ||
+					code === 95;
+				if (!ok) throw new ValueError(`Invalid bank name '${name}'. Use alphanumeric, hyphens, underscores only.`);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 }

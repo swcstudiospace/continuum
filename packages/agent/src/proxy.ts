@@ -2,6 +2,7 @@
  * Proxy stream function for apps that route LLM calls through a server.
  * The server manages auth and proxies requests to LLM providers.
  */
+import { forAwait } from "@oh-my-pi/pi-continuum";
 import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
@@ -170,18 +171,18 @@ export function streamProxy(model: Model, context: Context, options: ProxyStream
 			}
 
 			let sawTerminalEvent = false;
-			for await (const event of readSseJson<ProxyAssistantMessageEvent>(
-				response.body as ReadableStream<Uint8Array>,
-				options.signal,
-			)) {
-				const parsedEvent = processProxyEvent(event, partial, partialJsonByIndex, parsedLenByIndex);
-				if (parsedEvent) {
-					if (parsedEvent.type === "done" || parsedEvent.type === "error") {
-						sawTerminalEvent = true;
+			await forAwait(
+				readSseJson<ProxyAssistantMessageEvent>(response.body as ReadableStream<Uint8Array>, options.signal),
+				event => {
+					const parsedEvent = processProxyEvent(event, partial, partialJsonByIndex, parsedLenByIndex);
+					if (parsedEvent) {
+						if (parsedEvent.type === "done" || parsedEvent.type === "error") {
+							sawTerminalEvent = true;
+						}
+						stream.push(parsedEvent);
 					}
-					stream.push(parsedEvent);
-				}
-			}
+				},
+			);
 
 			if (!sawTerminalEvent) {
 				if (options.signal?.aborted) {
@@ -224,9 +225,9 @@ export function streamProxy(model: Model, context: Context, options: ProxyStream
  * the finalized `AssistantMessage` no longer reads as still-streaming.
  */
 function scrubPartialJson(partial: AssistantMessage): void {
-	for (const block of partial.content) {
+	partial.content.forEach(block => {
 		if (block?.type === "toolCall") clearStreamingPartialJson(block);
-	}
+	});
 }
 
 /**
@@ -425,9 +426,9 @@ function processProxyEvent(
  */
 function finalizeBufferedArguments(partial: AssistantMessage, partialJsonByIndex: Map<number, string>): void {
 	if (partialJsonByIndex.size === 0) return;
-	for (const [index, acc] of partialJsonByIndex) {
-		if (acc.length === 0) continue;
+	partialJsonByIndex.forEach((acc, index) => {
+		if (acc.length === 0) return;
 		const content = partial.content[index];
 		if (content?.type === "toolCall") content.arguments = parseToolCallArguments(acc) || {};
-	}
+	});
 }

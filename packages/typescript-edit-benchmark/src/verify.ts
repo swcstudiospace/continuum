@@ -10,6 +10,16 @@ import * as path from "node:path";
 import { diffLines } from "@oh-my-pi/pi-natives";
 import { formatContent } from "./formatter";
 import { listFiles } from "./shared";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export interface VerificationResult {
 	success: boolean;
@@ -35,44 +45,77 @@ function createCompactDiff(expected: string, actual: string, contextLines = 3): 
 	const output: string[] = [];
 	let lineNum = 1;
 
-	for (let i = 0; i < changes.length; i++) {
-		const change = changes[i]!;
-		const lines = splitLines(change.value);
+	{
+		let cursor = 0;
+		const spin3 = (i: number, budget: number): Break | undefined => {
+			if (!(i < changes.length)) return BREAK;
+			const change = changes[i]!;
+			const lines = splitLines(change.value);
 
-		if (change.added || change.removed) {
-			// Show context before (from previous unchanged chunk)
-			if (i > 0 && !changes[i - 1]!.added && !changes[i - 1]!.removed) {
-				const prevLines = splitLines(changes[i - 1]!.value);
-				const contextStart = Math.max(0, prevLines.length - contextLines);
-				if (contextStart > 0) {
-					output.push(`@@ -${lineNum - (prevLines.length - contextStart)} @@`);
+			if (change.added || change.removed) {
+				// Show context before (from previous unchanged chunk)
+				if (i > 0 && !changes[i - 1]!.added && !changes[i - 1]!.removed) {
+					const prevLines = splitLines(changes[i - 1]!.value);
+					const contextStart = Math.max(0, prevLines.length - contextLines);
+					if (contextStart > 0) {
+						output.push(`@@ -${lineNum - (prevLines.length - contextStart)} @@`);
+					}
+					{
+						let cursor2 = contextStart;
+						const spin = (j: number, budget2: number): Break | undefined => {
+							if (!(j < prevLines.length)) return BREAK;
+							output.push(` ${prevLines[j]}`);
+
+							if (budget2 === 0) {
+								cursor2 = j + 1;
+								return;
+							}
+							return spin(j + 1, budget2 - 1);
+						};
+						unfold(() => spin(cursor2, 64));
+					}
 				}
-				for (let j = contextStart; j < prevLines.length; j++) {
-					output.push(` ${prevLines[j]}`);
+
+				// Show the change
+				const prefix = change.added ? "+" : "-";
+				each(lines, line => {
+					output.push(`${prefix}${line}`);
+				});
+
+				// Show context after (from next unchanged chunk)
+				if (i + 1 < changes.length && !changes[i + 1]!.added && !changes[i + 1]!.removed) {
+					const nextLines = splitLines(changes[i + 1]!.value);
+					const contextEnd = Math.min(nextLines.length, contextLines);
+					{
+						let cursor3 = 0;
+						const spin2 = (j: number, budget3: number): Break | undefined => {
+							if (!(j < contextEnd)) return BREAK;
+							output.push(` ${nextLines[j]}`);
+
+							if (budget3 === 0) {
+								cursor3 = j + 1;
+								return;
+							}
+							return spin2(j + 1, budget3 - 1);
+						};
+						unfold(() => spin2(cursor3, 64));
+					}
 				}
-			}
 
-			// Show the change
-			const prefix = change.added ? "+" : "-";
-			for (const line of lines) {
-				output.push(`${prefix}${line}`);
-			}
-
-			// Show context after (from next unchanged chunk)
-			if (i + 1 < changes.length && !changes[i + 1]!.added && !changes[i + 1]!.removed) {
-				const nextLines = splitLines(changes[i + 1]!.value);
-				const contextEnd = Math.min(nextLines.length, contextLines);
-				for (let j = 0; j < contextEnd; j++) {
-					output.push(` ${nextLines[j]}`);
+				if (!change.added) {
+					lineNum += lines.length;
 				}
-			}
-
-			if (!change.added) {
+			} else {
 				lineNum += lines.length;
 			}
-		} else {
-			lineNum += lines.length;
-		}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget - 1);
+		};
+		unfold(() => spin3(cursor, 64));
 	}
 
 	return output.join("\n");
@@ -124,46 +167,52 @@ export async function verifyExpectedFileSubset(
 			};
 		}
 
-		for (const file of expectedFiles) {
-			const expectedPath = path.join(expectedDir, file);
-			const actualPath = path.join(actualDir, file);
-			const expectedRaw = await Bun.file(expectedPath).text();
-			const actualRaw = await Bun.file(actualPath).text();
-			const expectedNormalized = normalizeLineEndings(expectedRaw);
-			const actualNormalized = normalizeLineEndings(actualRaw);
-			const actualNormalizedWithPreservedWhitespace = restoreWhitespaceOnlyLineDiffs(
-				expectedNormalized,
-				actualNormalized,
-			);
-			const expectedFormatted = await formatContent(expectedPath, normalizeBlankLines(expectedNormalized));
-			const actualFormatted = await formatContent(
-				actualPath,
-				normalizeBlankLines(actualNormalizedWithPreservedWhitespace),
-			);
-			const formattedEquivalent = blankLineSensitive(file)
-				? expectedFormatted.formatted === actualFormatted.formatted
-				: stripBlankLines(expectedFormatted.formatted) === stripBlankLines(actualFormatted.formatted);
+		{
+			const walked = await firstAsync(
+				expectedFiles,
+				async (file): Promise<Returned<VerificationResult> | undefined> => {
+					const expectedPath = path.join(expectedDir, file);
+					const actualPath = path.join(actualDir, file);
+					const expectedRaw = await Bun.file(expectedPath).text();
+					const actualRaw = await Bun.file(actualPath).text();
+					const expectedNormalized = normalizeLineEndings(expectedRaw);
+					const actualNormalized = normalizeLineEndings(actualRaw);
+					const actualNormalizedWithPreservedWhitespace = restoreWhitespaceOnlyLineDiffs(
+						expectedNormalized,
+						actualNormalized,
+					);
+					const expectedFormatted = await formatContent(expectedPath, normalizeBlankLines(expectedNormalized));
+					const actualFormatted = await formatContent(
+						actualPath,
+						normalizeBlankLines(actualNormalizedWithPreservedWhitespace),
+					);
+					const formattedEquivalent = blankLineSensitive(file)
+						? expectedFormatted.formatted === actualFormatted.formatted
+						: stripBlankLines(expectedFormatted.formatted) === stripBlankLines(actualFormatted.formatted);
 
-			// Indent score: distance between agent's raw output and formatted output
-			// This measures how much the formatter had to fix the agent's indentation
-			const fileIndentScore = computeIndentDistanceForDiff(actualNormalized, actualFormatted.formatted);
-			totalIndentScore += fileIndentScore;
-			fileCount++;
+					// Indent score: distance between agent's raw output and formatted output
+					// This measures how much the formatter had to fix the agent's indentation
+					const fileIndentScore = computeIndentDistanceForDiff(actualNormalized, actualFormatted.formatted);
+					totalIndentScore += fileIndentScore;
+					fileCount++;
 
-			// Fail if formatted versions don't match (content is wrong, not just whitespace)
-			if (!formattedEquivalent) {
-				const diffOutput = createCompactDiff(expectedFormatted.formatted, actualFormatted.formatted);
-				const diffStats = computeDiffStats(expectedFormatted.formatted, actualFormatted.formatted);
-				return {
-					success: false,
-					error: `File mismatch for ${file}`,
-					duration: Date.now() - startTime,
-					diff: diffOutput,
-					diffStats,
-					indentScore: fileIndentScore,
-					formattedEquivalent,
-				};
-			}
+					// Fail if formatted versions don't match (content is wrong, not just whitespace)
+					if (!formattedEquivalent) {
+						const diffOutput = createCompactDiff(expectedFormatted.formatted, actualFormatted.formatted);
+						const diffStats = computeDiffStats(expectedFormatted.formatted, actualFormatted.formatted);
+						return returning({
+							success: false,
+							error: `File mismatch for ${file}`,
+							duration: Date.now() - startTime,
+							diff: diffOutput,
+							diffStats,
+							indentScore: fileIndentScore,
+							formattedEquivalent,
+						});
+					}
+				},
+			);
+			if (walked) return walked.value;
 		}
 
 		return {
@@ -187,14 +236,14 @@ function computeDiffStats(expected: string, actual: string): DiffStats {
 	let linesChanged = 0;
 	let charsChanged = 0;
 
-	for (const change of changes) {
+	each(changes, change => {
 		if (!change.added && !change.removed) {
-			continue;
+			return;
 		}
 		const lines = splitLines(change.value);
 		linesChanged += lines.length;
 		charsChanged += change.value.length;
-	}
+	});
 
 	return { linesChanged, charsChanged };
 }
@@ -217,7 +266,7 @@ function forEachChangeRun(
 		removed = [];
 		added = [];
 	};
-	for (const change of diffLines(expected, actual)) {
+	each(diffLines(expected, actual), change => {
 		const lines = splitLines(change.value);
 		if (change.removed) {
 			removed.push(...lines);
@@ -227,7 +276,7 @@ function forEachChangeRun(
 			flush();
 			onUnchanged?.(lines);
 		}
-	}
+	});
 	flush();
 }
 
@@ -236,9 +285,20 @@ function computeIndentDistanceForDiff(expected: string, actual: string): number 
 	let samples = 0;
 	forEachChangeRun(expected, actual, (removed, added) => {
 		const max = Math.max(removed.length, added.length);
-		for (let i = 0; i < max; i++) {
-			totalDistance += Math.abs(countIndent(removed[i] ?? "") - countIndent(added[i] ?? ""));
-			samples += 1;
+		{
+			let cursor4 = 0;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i < max)) return BREAK;
+				totalDistance += Math.abs(countIndent(removed[i] ?? "") - countIndent(added[i] ?? ""));
+				samples += 1;
+
+				if (budget4 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor4, 64));
 		}
 	});
 	return samples > 0 ? totalDistance / samples : 0;
@@ -269,9 +329,9 @@ function blankLineSensitive(file: string): boolean {
 function stripBlankLines(text: string): string {
 	const lines = text.split("\n");
 	const kept: string[] = [];
-	for (const line of lines) {
+	each(lines, line => {
 		if (line.trim() !== "") kept.push(line);
-	}
+	});
 	return kept.join("\n");
 }
 
@@ -282,17 +342,41 @@ function restoreWhitespaceOnlyLineDiffs(expected: string, actual: string): strin
 		actual,
 		(removed, added) => {
 			const pairs = Math.min(removed.length, added.length);
-			for (let i = 0; i < pairs; i++) {
-				const removedLine = removed[i]!;
-				const addedLine = added[i]!;
-				out.push(
-					removedLine !== addedLine && equalsIgnoringWhitespace(removedLine, addedLine) ? removedLine : addedLine,
-				);
+			{
+				let cursor5 = 0;
+				const spin5 = (i: number, budget5: number): Break | undefined => {
+					if (!(i < pairs)) return BREAK;
+					const removedLine = removed[i]!;
+					const addedLine = added[i]!;
+					out.push(
+						removedLine !== addedLine && equalsIgnoringWhitespace(removedLine, addedLine)
+							? removedLine
+							: addedLine,
+					);
+
+					if (budget5 === 0) {
+						cursor5 = i + 1;
+						return;
+					}
+					return spin5(i + 1, budget5 - 1);
+				};
+				unfold(() => spin5(cursor5, 64));
 			}
 			// Unmatched added lines (insertions beyond the removal window) stay as-is;
 			// unmatched removed lines have no counterpart in actual and are dropped.
-			for (let i = pairs; i < added.length; i++) {
-				out.push(added[i]!);
+			{
+				let cursor6 = pairs;
+				const spin6 = (i: number, budget6: number): Break | undefined => {
+					if (!(i < added.length)) return BREAK;
+					out.push(added[i]!);
+
+					if (budget6 === 0) {
+						cursor6 = i + 1;
+						return;
+					}
+					return spin6(i + 1, budget6 - 1);
+				};
+				unfold(() => spin6(cursor6, 64));
 			}
 		},
 		lines => out.push(...lines),
@@ -314,14 +398,14 @@ function splitLines(value: string): string[] {
 
 function countIndent(line: string): number {
 	let count = 0;
-	for (const char of line) {
+	first(line, char => {
 		if (char === " ") {
 			count += 1;
 		} else if (char === "\t") {
 			count += 2;
 		} else {
-			break;
+			return BREAK;
 		}
-	}
+	});
 	return count;
 }

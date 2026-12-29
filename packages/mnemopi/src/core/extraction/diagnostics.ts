@@ -1,3 +1,5 @@
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export const EXTRACTION_TIERS = ["host", "remote", "local", "cloud", "wrapper"] as const;
 export type ExtractionTier = (typeof EXTRACTION_TIERS)[number];
 
@@ -46,9 +48,20 @@ export function safeForLog(value: unknown): string {
 	}
 	const s = value instanceof Error ? `${value.name}: ${value.message}` : String(value);
 	let out = "";
-	for (let i = 0; i < s.length && out.length < ERROR_MESSAGE_CAP; i += 1) {
-		const code = s.charCodeAt(i);
-		out += code >= 32 && code !== 127 && code !== 27 ? s.charAt(i) : " ";
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < s.length && out.length < ERROR_MESSAGE_CAP)) return BREAK;
+			const code = s.charCodeAt(i);
+			out += code >= 32 && code !== 127 && code !== 27 ? s.charAt(i) : " ";
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return out;
 }
@@ -141,7 +154,7 @@ export class ExtractionDiagnostics {
 	}
 	snapshot(): ExtractionStatsSnapshot {
 		const byTier = {} as Record<ExtractionTier, TierStatsSnapshot>;
-		for (const tier of EXTRACTION_TIERS) {
+		each(EXTRACTION_TIERS, tier => {
 			const stats = this.tierStats[tier];
 			byTier[tier] = {
 				attempts: stats.attempts,
@@ -150,7 +163,7 @@ export class ExtractionDiagnostics {
 				failures: stats.failures,
 				error_samples: stats.error_samples.map(sample => ({ ...sample })),
 			};
-		}
+		});
 		return {
 			created_at: this.createdAt,
 			snapshot_at: new Date().toISOString(),

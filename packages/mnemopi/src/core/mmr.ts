@@ -1,4 +1,5 @@
 import { mmrRerankIndices } from "@oh-my-pi/pi-natives";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface MmrResult {
 	readonly content?: string;
@@ -15,9 +16,9 @@ export function jaccardSimilarity(textA: string, textB: string): number {
 	if (wordsA.size === 0 || wordsB.size === 0) return 0.0;
 
 	let intersection = 0;
-	for (const word of wordsA) {
+	each(wordsA, word => {
 		if (wordsB.has(word)) intersection += 1;
-	}
+	});
 
 	return intersection / (wordsA.size + wordsB.size - intersection);
 }
@@ -56,41 +57,64 @@ export function mmrRerank<T extends MmrResult>(
 		const nativeLimit = Math.min(limit, sortedResults.length);
 		const picked = mmrRerankIndices(contents, scores, lambdaParam, nativeLimit);
 		const out: T[] = [];
-		for (const index of picked) {
+		each(picked, index => {
 			const item = sortedResults[index];
 			if (item !== undefined) out.push(item);
-		}
+		});
 		return out;
 	}
 
 	const selected: T[] = [first];
 	const remaining = sortedResults.slice(1);
 
-	while (remaining.length > 0 && selected.length < limit) {
-		let bestIdx = 0;
-		let bestScore = Number.NEGATIVE_INFINITY;
+	{
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(remaining.length > 0 && selected.length < limit)) return BREAK;
+			let bestIdx = 0;
+			let bestScore = Number.NEGATIVE_INFINITY;
 
-		for (let idx = 0; idx < remaining.length; idx += 1) {
-			const candidate = remaining[idx];
-			if (candidate === undefined) continue;
+			{
+				let cursor = 0;
+				const spin = (idx: number, budget2: number): Break | undefined => {
+					if (!(idx < remaining.length)) return BREAK;
+					const candidate = remaining[idx];
+					if (candidate === undefined) {
+						if (budget2 === 0) {
+							cursor = idx + 1;
+							return;
+						}
+						return spin(idx + 1, budget2 - 1);
+					}
 
-			let maxSimilarity = 0.0;
-			const candidateContent = candidate.content ?? "";
-			for (const selectedResult of selected) {
-				const similarity = similarityFn(candidateContent, selectedResult.content ?? "");
-				if (similarity > maxSimilarity) maxSimilarity = similarity;
+					let maxSimilarity = 0.0;
+					const candidateContent = candidate.content ?? "";
+					each(selected, selectedResult => {
+						const similarity = similarityFn(candidateContent, selectedResult.content ?? "");
+						if (similarity > maxSimilarity) maxSimilarity = similarity;
+					});
+
+					const relevance = candidate.score ?? 0;
+					const mmrScore = lambdaParam * relevance - (1.0 - lambdaParam) * maxSimilarity;
+					if (mmrScore > bestScore) {
+						bestScore = mmrScore;
+						bestIdx = idx;
+					}
+
+					if (budget2 === 0) {
+						cursor = idx + 1;
+						return;
+					}
+					return spin(idx + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 
-			const relevance = candidate.score ?? 0;
-			const mmrScore = lambdaParam * relevance - (1.0 - lambdaParam) * maxSimilarity;
-			if (mmrScore > bestScore) {
-				bestScore = mmrScore;
-				bestIdx = idx;
-			}
-		}
+			const chosen = remaining.splice(bestIdx, 1)[0];
+			if (chosen !== undefined) selected.push(chosen);
 
-		const chosen = remaining.splice(bestIdx, 1)[0];
-		if (chosen !== undefined) selected.push(chosen);
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 
 	if (selected.length < limit) {

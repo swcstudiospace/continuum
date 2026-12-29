@@ -30,6 +30,15 @@ import type { ModelIdentity } from "../compat/types";
 import type { Api, Model } from "../types";
 import { bareModelId } from "./id";
 import { getReferenceCandidateIds } from "./reference";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Catalog-delivered intelligence score and output speed for one model. */
 export interface CatalogMetrics {
@@ -98,20 +107,31 @@ function metricCandidateKeys(modelId: string, firstKey: string): string[] {
 	const keys = [firstKey];
 	const seen = new Set(keys);
 	const queue = getReferenceCandidateIds(modelId);
-	for (let index = 0; index < queue.length; index++) {
-		const candidate = queue[index].toLowerCase();
-		const bare = bareModelId(candidate);
-		if (index > 0) {
-			const key = bare.replace(/[.:]/g, "-");
-			if (!seen.has(key)) {
-				seen.add(key);
-				keys.push(key);
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < queue.length)) return BREAK;
+			const candidate = queue[index].toLowerCase();
+			const bare = bareModelId(candidate);
+			if (index > 0) {
+				const key = bare.replace(/[.:]/g, "-");
+				if (!seen.has(key)) {
+					seen.add(key);
+					keys.push(key);
+				}
 			}
-		}
-		const withoutPrefix = bare.replace(DOTTED_PREFIX_PATTERN, "");
-		if (withoutPrefix !== bare && withoutPrefix.length > 0) queue.push(withoutPrefix);
-		const withoutSuffix = bare.replace(STRIPPABLE_SUFFIX_PATTERN, "");
-		if (withoutSuffix !== bare && withoutSuffix.length > 0) queue.push(withoutSuffix);
+			const withoutPrefix = bare.replace(DOTTED_PREFIX_PATTERN, "");
+			if (withoutPrefix !== bare && withoutPrefix.length > 0) queue.push(withoutPrefix);
+			const withoutSuffix = bare.replace(STRIPPABLE_SUFFIX_PATTERN, "");
+			if (withoutSuffix !== bare && withoutSuffix.length > 0) queue.push(withoutSuffix);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	candidateCache.set(modelId, keys);
 	return keys;
@@ -158,9 +178,9 @@ export class CatalogMetricsIndex {
 	/** Record the metrics of every scored model; later rows fill fields earlier rows left unset. */
 	add(models: Iterable<Model<Api>>): void {
 		this.#version++;
-		for (const model of models) {
+		each(models, model => {
 			const metrics = catalogMetricsOf(model);
-			if (!metrics) continue;
+			if (!metrics) return;
 			const exactKey = model.id.toLowerCase();
 			const entries = this.#exact.get(exactKey);
 			const same = entries?.find(entry => sameIdentity(entry.identity, model.identity));
@@ -192,7 +212,7 @@ export class CatalogMetricsIndex {
 				if (snapshot === undefined) this.#snapshots.set(bare, canonical);
 				else if (snapshot !== null && snapshot !== canonical) this.#snapshots.set(bare, null);
 			}
-		}
+		});
 	}
 
 	/** Metrics for `model` by exact id, else by dialect-normalized id when the classified identities agree. */
@@ -249,9 +269,12 @@ export class CatalogMetricsIndex {
 		const entries = this.#exact.get(model.id.toLowerCase());
 		if (!entries) return undefined;
 		let fallback: ExactEntry | undefined;
-		for (const entry of entries) {
-			if (sameIdentity(entry.identity, model.identity)) return entry.metrics;
-			fallback ??= exactHitAgrees(model.identity, entry.identity) ? entry : undefined;
+		{
+			const walked = firstKernel(entries, (entry): Returned<CatalogMetrics | undefined> | undefined => {
+				if (sameIdentity(entry.identity, model.identity)) return returning(entry.metrics);
+				fallback ??= exactHitAgrees(model.identity, entry.identity) ? entry : undefined;
+			});
+			if (walked) return walked.value;
 		}
 		return fallback?.metrics;
 	}
@@ -280,9 +303,23 @@ export class CatalogMetricsIndex {
 			keys = metricCandidateKeys(id, firstKey);
 			start = 1;
 		}
-		for (let index = start; index < keys.length; index++) {
-			const scored = this.#lookup(keys[index], identity, viaSnapshot);
-			if (scored) return scored;
+		{
+			let cursor2 = start;
+			const spin2 = (index: number, budget2: number): Returned<ScoredEntry | undefined> | Break | undefined => {
+				if (!(index < keys.length)) return BREAK;
+				const scored = this.#lookup(keys[index], identity, viaSnapshot);
+				if (scored) return returning(scored);
+
+				if (budget2 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin2(cursor2, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		return undefined;
 	}
@@ -303,20 +340,37 @@ export function applyCatalogMetrics<TApi extends Api>(
 ): readonly Model<TApi>[] {
 	if (index.isEmpty) return models;
 	let changed: Model<TApi>[] | undefined;
-	for (let position = 0; position < models.length; position++) {
-		const model = models[position];
-		if (model.int != null && model.tps != null) continue;
-		const metrics = index.resolve(model);
-		if (!metrics) continue;
-		const int = metrics.int ?? model.int;
-		const tps = metrics.tps ?? model.tps;
-		if (int === model.int && tps === model.tps) continue;
-		changed ??= [...models];
-		changed[position] = {
-			...model,
-			...(int != null ? { int } : {}),
-			...(tps != null ? { tps } : {}),
+	{
+		let position = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(position < models.length)) return BREAK;
+			const model = models[position];
+			if (model.int != null && model.tps != null) {
+				position++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			const metrics = index.resolve(model);
+			if (!metrics) {
+				position++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			const int = metrics.int ?? model.int;
+			const tps = metrics.tps ?? model.tps;
+			if (int === model.int && tps === model.tps) {
+				position++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			changed ??= [...models];
+			changed[position] = {
+				...model,
+				...(int != null ? { int } : {}),
+				...(tps != null ? { tps } : {}),
+			};
+
+			position++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
 		};
+		unfold(() => spin3(64));
 	}
 	return changed ?? models;
 }

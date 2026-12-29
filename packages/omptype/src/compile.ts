@@ -17,6 +17,7 @@
 import { MISSING, OmpErrors } from "./errors";
 import { canRefineUnionFailure, materializeDefault, unionFail, walk } from "./interp";
 import { expectedOf, hasMorph, type IR, type MorphContext, type PropIR, type TupleIR } from "./ir";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type ObjectIR = Extract<IR, { k: "object" }>;
 
@@ -137,9 +138,12 @@ class Builder {
 			return "s" in seg ? this.lit(seg.s) : seg.d;
 		}
 		const staticParts: PropertyKey[] = [];
-		for (const seg of segs) {
-			if ("d" in seg) return this.pathExpr(segs);
-			staticParts.push(seg.s);
+		{
+			const walked = first(segs, (seg): Returned<string> | undefined => {
+				if ("d" in seg) return returning(this.pathExpr(segs));
+				staticParts.push(seg.s);
+			});
+			if (walked) return walked.value;
 		}
 		return this.ref(staticParts);
 	}
@@ -202,7 +206,9 @@ class Builder {
 					const literalNodes = new Set<IR>(lits);
 					const rest = node.members.filter(member => !literalNodes.has(member));
 					let out = `${values}.has(${v})`;
-					for (const m of rest) out += `||(${this.predicate(m, v)})`;
+					each(rest, m => {
+						out += `||(${this.predicate(m, v)})`;
+					});
 					return `(${out})`;
 				}
 				return `(${node.members.map(m => `(${this.predicate(m, v)})`).join("||")})`;
@@ -221,7 +227,7 @@ class Builder {
 			}
 			case "object": {
 				const checks = [`typeof ${v}==="object"`, `${v}!==null`];
-				for (const p of node.props) {
+				each(node.props, p => {
 					const av = this.access(v, p.key);
 					const present = `${this.lit(p.key)} in ${v}`;
 					const predicate = this.predicate(p.val, av);
@@ -234,7 +240,7 @@ class Builder {
 								? predicate
 								: `((${present})&&(${predicate}))`,
 					);
-				}
+				});
 				const stringKey = this.next("k");
 				if (node.index !== undefined) {
 					checks.push(
@@ -242,11 +248,11 @@ class Builder {
 					);
 				}
 				if (node.patternIndexes !== undefined) {
-					for (const pattern of node.patternIndexes) {
+					each(node.patternIndexes, pattern => {
 						checks.push(
 							`(()=>{for(const ${stringKey} in ${v})if(own.call(${v},${stringKey})&&(${this.predicate(pattern.key, stringKey)})&&!(${this.predicate(pattern.val, `${v}[${stringKey}]`)}))return false;return true})()`,
 						);
-					}
+					});
 				}
 				if (node.symbolIndex !== undefined) {
 					const symbol = this.next("s");
@@ -255,9 +261,9 @@ class Builder {
 					);
 				}
 				if (node.extras === "reject") {
-					for (const rejection of this.#extraKeyRejections(node, v, stringKey)) {
+					each(this.#extraKeyRejections(node, v, stringKey), rejection => {
 						checks.push(`(()=>{${rejection}return true})()`);
-					}
+					});
 				}
 				return `(${checks.join("&&")})`;
 			}
@@ -429,10 +435,26 @@ class Builder {
 					);
 				}
 				const { postfixStart, prefixCount } = this.#tupleIndexes(node, v, requiredPrefix);
-				for (let index = 0; index < node.prefix.length; index++) {
-					if (index >= requiredPrefix) this.push(`if(${index}<${prefixCount}){`);
-					this.emitCollectCheck(node.prefix[index].val, `${v}[${index}]`, [...segs, { d: String(index) }], errors);
-					if (index >= requiredPrefix) this.push("}");
+				{
+					let cursor = 0;
+					const spin = (index: number, budget: number): Break | undefined => {
+						if (!(index < node.prefix.length)) return BREAK;
+						if (index >= requiredPrefix) this.push(`if(${index}<${prefixCount}){`);
+						this.emitCollectCheck(
+							node.prefix[index].val,
+							`${v}[${index}]`,
+							[...segs, { d: String(index) }],
+							errors,
+						);
+						if (index >= requiredPrefix) this.push("}");
+
+						if (budget === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget - 1);
+					};
+					unfold(() => spin(cursor, 64));
 				}
 				if (node.variadic !== undefined) {
 					const index = this.next("i");
@@ -440,9 +462,25 @@ class Builder {
 					this.emitCollectCheck(node.variadic, `${v}[${index}]`, [...segs, { d: index }], errors);
 					this.push("}");
 				}
-				for (let index = 0; index < node.postfix.length; index++) {
-					const inputIndex = index === 0 ? postfixStart : `${postfixStart}+${index}`;
-					this.emitCollectCheck(node.postfix[index], `${v}[${inputIndex}]`, [...segs, { d: inputIndex }], errors);
+				{
+					let cursor2 = 0;
+					const spin2 = (index: number, budget2: number): Break | undefined => {
+						if (!(index < node.postfix.length)) return BREAK;
+						const inputIndex = index === 0 ? postfixStart : `${postfixStart}+${index}`;
+						this.emitCollectCheck(
+							node.postfix[index],
+							`${v}[${inputIndex}]`,
+							[...segs, { d: inputIndex }],
+							errors,
+						);
+
+						if (budget2 === 0) {
+							cursor2 = index + 1;
+							return;
+						}
+						return spin2(index + 1, budget2 - 1);
+					};
+					unfold(() => spin2(cursor2, 64));
 				}
 				if (node.variadic === undefined) this.push("}");
 				if (minimum > 0) this.push("}");
@@ -460,7 +498,7 @@ class Builder {
 						this.error(segs, "an object", failureData),
 					)}}else{`,
 				);
-				for (const prop of node.props) {
+				each(node.props, prop => {
 					const present = `${this.lit(prop.key)} in ${v}`;
 					const propSegs: PathSeg[] = [...segs, { s: prop.key }];
 					if (prop.opt || prop.hasDefault) {
@@ -477,7 +515,7 @@ class Builder {
 						this.emitCollectCheck(prop.val, this.access(v, prop.key), propSegs, errors);
 						this.push("}");
 					}
-				}
+				});
 				if (node.index !== undefined) {
 					const key = this.next("k");
 					this.push(`for(const ${key} in ${v})if(own.call(${v},${key})){`);
@@ -715,19 +753,19 @@ class Builder {
 				this.push(`let ${ok}=false;`);
 				const label = this.next("b");
 				this.push(`${label}:{`);
-				for (const m of node.members) {
+				each(node.members, m => {
 					if (m.k !== "sub" && !hasMorph(m)) {
 						this.push(`if(${this.predicate(m, v)}){${out}=${v};${ok}=true;break ${label};}`);
 					}
-				}
-				for (const m of node.members) {
+				});
+				each(node.members, m => {
 					if (m.k === "sub" || hasMorph(m)) {
 						const runner = m.k === "sub" ? m.schema.run : m.k === "alias" ? boundWalk(m) : compile(m);
 						const r = this.next("r");
 						this.push(`const ${r}=${this.ref(runner)}(${v});`);
 						this.push(`if(!(${r} instanceof AE)){${out}=${r};${ok}=true;break ${label};}`);
 					}
-				}
+				});
 				this.push("}");
 				const failure = `UF(${this.ref(node)},${failureData},${this.pathExpr(segs)},${JSON.stringify(expectedOf(node))})`;
 				this.push(`if(!${ok}){${this.appendError(errors, failure)}break ${brk};}`);
@@ -778,32 +816,43 @@ class Builder {
 				);
 				const tuple = this.next("a");
 				this.push(`const ${tuple}=[...${v}];`);
-				for (let index = 0; index < node.prefix.length; index++) {
-					const item = node.prefix[index];
-					const itemSegs: PathSeg[] = [...segs, { s: index }];
-					const input = `${v}[${index}]`;
-					const output = `${tuple}[${index}]`;
-					const label = this.next("L");
-					if (index >= requiredPrefix) this.push(`if(${index}<${prefixCount}){`);
-					this.push(`${label}:{`);
-					if (hasMorph(item.val)) {
-						const temporary = this.next("t");
-						this.push(`let ${temporary};`);
-						this.emitCollectProduce(item.val, input, itemSegs, temporary, errors, label);
-						this.push(`${output}=${temporary};`);
-					} else {
-						this.emitCollectCheck(item.val, input, itemSegs, errors);
-					}
-					this.push("}");
-					if (index >= requiredPrefix) {
-						if (item.hasDefault) {
-							this.push("}else{");
-							this.emitDefaultFill(item.val, item.def, item.defFactory === true, output, itemSegs, errors);
-							this.push("}");
+				{
+					let cursor3 = 0;
+					const spin3 = (index: number, budget3: number): Break | undefined => {
+						if (!(index < node.prefix.length)) return BREAK;
+						const item = node.prefix[index];
+						const itemSegs: PathSeg[] = [...segs, { s: index }];
+						const input = `${v}[${index}]`;
+						const output = `${tuple}[${index}]`;
+						const label = this.next("L");
+						if (index >= requiredPrefix) this.push(`if(${index}<${prefixCount}){`);
+						this.push(`${label}:{`);
+						if (hasMorph(item.val)) {
+							const temporary = this.next("t");
+							this.push(`let ${temporary};`);
+							this.emitCollectProduce(item.val, input, itemSegs, temporary, errors, label);
+							this.push(`${output}=${temporary};`);
 						} else {
-							this.push("}");
+							this.emitCollectCheck(item.val, input, itemSegs, errors);
 						}
-					}
+						this.push("}");
+						if (index >= requiredPrefix) {
+							if (item.hasDefault) {
+								this.push("}else{");
+								this.emitDefaultFill(item.val, item.def, item.defFactory === true, output, itemSegs, errors);
+								this.push("}");
+							} else {
+								this.push("}");
+							}
+						}
+
+						if (budget3 === 0) {
+							cursor3 = index + 1;
+							return;
+						}
+						return spin3(index + 1, budget3 - 1);
+					};
+					unfold(() => spin3(cursor3, 64));
 				}
 				if (node.variadic !== undefined) {
 					const index = this.next("i");
@@ -822,21 +871,32 @@ class Builder {
 					}
 					this.push("}}");
 				}
-				for (let index = 0; index < node.postfix.length; index++) {
-					const inputIndex = index === 0 ? postfixStart : `${postfixStart}+${index}`;
-					const input = `${v}[${inputIndex}]`;
-					const item = node.postfix[index];
-					const label = this.next("L");
-					this.push(`${label}:{`);
-					if (hasMorph(item)) {
-						const temporary = this.next("t");
-						this.push(`let ${temporary};`);
-						this.emitCollectProduce(item, input, [...segs, { d: inputIndex }], temporary, errors, label);
-						this.push(`${tuple}[${inputIndex}]=${temporary};`);
-					} else {
-						this.emitCollectCheck(item, input, [...segs, { d: inputIndex }], errors);
-					}
-					this.push("}");
+				{
+					let cursor4 = 0;
+					const spin4 = (index: number, budget4: number): Break | undefined => {
+						if (!(index < node.postfix.length)) return BREAK;
+						const inputIndex = index === 0 ? postfixStart : `${postfixStart}+${index}`;
+						const input = `${v}[${inputIndex}]`;
+						const item = node.postfix[index];
+						const label = this.next("L");
+						this.push(`${label}:{`);
+						if (hasMorph(item)) {
+							const temporary = this.next("t");
+							this.push(`let ${temporary};`);
+							this.emitCollectProduce(item, input, [...segs, { d: inputIndex }], temporary, errors, label);
+							this.push(`${tuple}[${inputIndex}]=${temporary};`);
+						} else {
+							this.emitCollectCheck(item, input, [...segs, { d: inputIndex }], errors);
+						}
+						this.push("}");
+
+						if (budget4 === 0) {
+							cursor4 = index + 1;
+							return;
+						}
+						return spin4(index + 1, budget4 - 1);
+					};
+					unfold(() => spin4(cursor4, 64));
 				}
 				this.push(`${out}=${tuple};`);
 				return;
@@ -855,7 +915,7 @@ class Builder {
 				const object = this.next("o");
 				const fresh = node.extras === "delete" && node.index === undefined;
 				this.push(fresh ? `const ${object}={};` : `const ${object}={...${v}};`);
-				for (const prop of node.props) {
+				each(node.props, prop => {
 					const present = `${this.lit(prop.key)} in ${v}`;
 					const propSegs: PathSeg[] = [...segs, { s: prop.key }];
 					const input = this.access(v, prop.key);
@@ -878,7 +938,7 @@ class Builder {
 						if (fresh) this.push(`${output}=${input};`);
 					}
 					this.push("}}");
-				}
+				});
 				if (node.index !== undefined) {
 					const key = this.next("k");
 					const label = this.next("L");
@@ -901,11 +961,22 @@ class Builder {
 				const current = this.next("t");
 				this.push(`let ${current}=${v};`);
 				const mark = this.markErrors(errors);
-				for (let index = 0; index < node.members.length; index++) {
-					if (index > 0) this.guardGrowth(errors, mark, brk);
-					const member = node.members[index];
-					if (hasMorph(member)) this.emitCollectProduce(member, current, segs, current, errors, brk);
-					else this.emitCollectCheck(member, current, segs, errors);
+				{
+					let cursor5 = 0;
+					const spin5 = (index: number, budget5: number): Break | undefined => {
+						if (!(index < node.members.length)) return BREAK;
+						if (index > 0) this.guardGrowth(errors, mark, brk);
+						const member = node.members[index];
+						if (hasMorph(member)) this.emitCollectProduce(member, current, segs, current, errors, brk);
+						else this.emitCollectCheck(member, current, segs, errors);
+
+						if (budget5 === 0) {
+							cursor5 = index + 1;
+							return;
+						}
+						return spin5(index + 1, budget5 - 1);
+					};
+					unfold(() => spin5(cursor5, 64));
 				}
 				this.push(`${out}=${current};`);
 				return;
@@ -969,7 +1040,7 @@ class Builder {
 			case "object": {
 				const object = this.next("o");
 				this.push(`const ${object}=${v};if(typeof ${object}!=="object"||${object}===null)return false;`);
-				for (const prop of node.props) {
+				each(node.props, prop => {
 					const value = this.next("p");
 					const present = `${this.lit(prop.key)} in ${object}`;
 					this.push(`const ${value}=${this.access(object, prop.key)};`);
@@ -987,7 +1058,7 @@ class Builder {
 						if (!rejectsUndefined(prop.val)) this.push(`if(!(${present}))return false;`);
 						this.emitAllows(prop.val, value);
 					}
-				}
+				});
 				const stringKey = this.next("k");
 				if (node.index !== undefined) {
 					this.push(`for(const ${stringKey} in ${object}){if(!own.call(${object},${stringKey}))continue;`);
@@ -995,11 +1066,11 @@ class Builder {
 					this.push("}");
 				}
 				if (node.patternIndexes !== undefined) {
-					for (const pattern of node.patternIndexes) {
+					each(node.patternIndexes, pattern => {
 						this.push(
 							`for(const ${stringKey} in ${object})if(own.call(${object},${stringKey})&&(${this.predicate(pattern.key, stringKey)})&&!(${this.predicate(pattern.val, `${object}[${stringKey}]`)}))return false;`,
 						);
-					}
+					});
 				}
 				if (node.symbolIndex !== undefined) {
 					const symbol = this.next("s");
@@ -1010,18 +1081,20 @@ class Builder {
 					this.push("}");
 				}
 				if (node.extras === "reject") {
-					for (const rejection of this.#extraKeyRejections(node, object, stringKey)) this.push(rejection);
+					each(this.#extraKeyRejections(node, object, stringKey), rejection => {
+						this.push(rejection);
+					});
 				}
 				return;
 			}
 			case "union": {
 				const sources: string[] = [];
-				for (const member of node.members) {
-					if (!isPrimitiveLiteral(member)) break;
+				first(node.members, member => {
+					if (!isPrimitiveLiteral(member)) return BREAK;
 					const source = litSource(member.v);
-					if (source === undefined) break;
+					if (source === undefined) return BREAK;
 					sources.push(source);
-				}
+				});
 				if (sources.length === node.members.length && sources.length >= 4) {
 					this.push(
 						`switch(${v}){${sources.map(source => `case ${source}:`).join("")}break;default:return false;}`,
@@ -1049,7 +1122,19 @@ class Builder {
 }
 
 function prefixErrors(errs: OmpErrors, parts: PropertyKey[]): OmpErrors {
-	for (let i = parts.length - 1; i >= 0; i--) errs.prefix(parts[i]);
+	{
+		let cursor6 = parts.length - 1;
+		const spin6 = (i: number, budget6: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			errs.prefix(parts[i]);
+			if (budget6 === 0) {
+				cursor6 = i - 1;
+				return;
+			}
+			return spin6(i - 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor6, 64));
+	}
 	return errs;
 }
 

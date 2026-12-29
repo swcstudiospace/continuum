@@ -1,3 +1,4 @@
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 import { mkdirSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as nodePath from "node:path";
@@ -23,6 +24,16 @@ import {
 	resolveEmbeddingProvider,
 } from "./runtime-options";
 import { clipToWindow, DEFAULT_INPUT_CHARS } from "./text-window";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forAwait,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type { EmbeddingOutput } from "./runtime-options";
 export { cosineSimilarity } from "./vector-math";
@@ -151,8 +162,22 @@ function unpadded(encoder: FlagEmbedding): LocalEmbeddingModel {
 	// `tokenizer` is private in fastembed's typings; fastembed is pinned (package.json peerDependencies).
 	encoder["tokenizer"].disablePadding();
 	return {
-		async *embed(texts) {
-			for (const text of texts) yield* encoder.embed([text]);
+		embed(texts) {
+			let index = 0;
+			let pass: AsyncIterator<number[][]> | undefined;
+			return generateAsync<number[][]>(
+				async () => {
+					if (!pass) {
+						if (index >= texts.length) return end();
+						pass = encoder.embed([texts[index++]!])[Symbol.asyncIterator]();
+					}
+					const next = await pass.next();
+					if (!next.done) return emit(next.value);
+					pass = undefined;
+					return undefined;
+				},
+				() => pass?.return?.(),
+			);
 		},
 	};
 }
@@ -253,13 +278,24 @@ function capInputs(texts: readonly string[]): readonly string[] {
 	let trimmed: string[] | null = null;
 	let trimmedCount = 0;
 	let maxOriginalLen = 0;
-	for (let i = 0; i < texts.length; i++) {
-		const text = texts[i] ?? "";
-		if (text.length <= max) continue;
-		if (trimmed === null) trimmed = texts.slice() as string[];
-		trimmed[i] = clipToWindow(text, max);
-		trimmedCount++;
-		if (text.length > maxOriginalLen) maxOriginalLen = text.length;
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < texts.length)) return BREAK;
+			const text = texts[i] ?? "";
+			if (text.length <= max) {
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			if (trimmed === null) trimmed = texts.slice() as string[];
+			trimmed[i] = clipToWindow(text, max);
+			trimmedCount++;
+			if (text.length > maxOriginalLen) maxOriginalLen = text.length;
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (trimmed === null) return texts;
 	logger[mnemopiDebugEnabled() ? "warn" : "debug"]("mnemopi: embedding input truncated", {
@@ -366,13 +402,13 @@ export function embeddingDimFor(modelName: string): number {
 /** Drain an embedding stream (a custom provider or fastembed) into a `Float32Array` matrix. */
 async function collectMatrix(batches: EmbeddingOutput): Promise<EmbeddingMatrix> {
 	const rows: Vector[] = [];
-	for await (const batch of batches) {
+	await forAwait(batches, async batch => {
 		withLoopPhase("mnemopi.embed", () => {
-			for (const row of batch) {
+			each(batch, row => {
 				rows.push(new Float32Array(row));
-			}
+			});
 		});
-	}
+	});
 	return rows;
 }
 
@@ -512,12 +548,21 @@ interface InputRejection {
 async function embedApi(texts: readonly string[], role: EmbeddingRole): Promise<EmbeddingResult | null> {
 	const size = embeddingBatchSize();
 	const rows: EmbeddingResult = [];
-	for (let offset = 0; offset < texts.length; offset += size) {
-		const part = await embedApiFitted(texts.slice(offset, offset + size), role);
-		if (part === null) {
-			return null;
+	{
+		let offset = 0;
+		{
+			const walked = await unfoldAsync(async (): Promise<Returned<EmbeddingResult | null> | Break | undefined> => {
+				if (!(offset < texts.length)) return BREAK;
+				const part = await embedApiFitted(texts.slice(offset, offset + size), role);
+				if (part === null) {
+					return returning(null);
+				}
+				rows.push(...part);
+
+				offset += size;
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		rows.push(...part);
 	}
 	return rows;
 }
@@ -583,7 +628,9 @@ async function embedApiBatch(
 	role: EmbeddingRole,
 ): Promise<EmbeddingMatrix | InputRejection | null> {
 	let chars = 0;
-	for (const text of texts) chars += text.length;
+	each(texts, text => {
+		chars += text.length;
+	});
 	const baseUrl = embeddingBaseUrl();
 	const allowRemote = activeEmbeddingOptions()?.allowRemote;
 	if (allowRemote?.(baseUrl) === false) return null;
@@ -823,9 +870,15 @@ export async function embed(
 	try {
 		const size = embeddingBatchSize(DEFAULT_LOCAL_EMBEDDING_BATCH_SIZE);
 		const vectors = await withLoopPhase("mnemopi.embed", () => collectMatrix(model.embed(texts.slice(0, size))));
-		for (let offset = size; offset < texts.length; offset += size) {
-			const part = texts.slice(offset, offset + size);
-			vectors.push(...(await withLoopPhase("mnemopi.embed", () => collectMatrix(model.embed(part)))));
+		{
+			let offset = size;
+			await unfoldAsync(async () => {
+				if (!(offset < texts.length)) return BREAK;
+				const part = texts.slice(offset, offset + size);
+				vectors.push(...(await withLoopPhase("mnemopi.embed", () => collectMatrix(model.embed(part)))));
+
+				offset += size;
+			});
 		}
 		if (vectors.length === 1) {
 			const vector = vectors[0];

@@ -4,6 +4,17 @@
  * `multipleOf`, code-point string length, and the pattern cache.
  */
 
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+
 const hasOwn = Object.hasOwn;
 
 /** JSON equality: numbers by value, arrays by order, objects by key set regardless of order. */
@@ -16,24 +27,49 @@ export function jsonEqual(a: unknown, b: unknown): boolean {
 		const left = a as unknown[];
 		const right = b as unknown[];
 		if (left.length !== right.length) return false;
-		for (let index = 0; index < left.length; index++) if (!jsonEqual(left[index], right[index])) return false;
+		{
+			let cursor = 0;
+			const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+				if (!(index < left.length)) return BREAK;
+				if (!jsonEqual(left[index], right[index])) return returning(false);
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
+		}
 		return true;
 	}
 	const left = a as Record<string, unknown>;
 	const right = b as Record<string, unknown>;
 	let count = 0;
-	for (const key in left) {
-		if (!hasOwn(left, key)) continue;
-		if (!hasOwn(right, key) || !jsonEqual(left[key], right[key])) return false;
-		count++;
+	{
+		const walked1 = first(forInKeys(left), (key): Returned<boolean> | undefined => {
+			if (!hasOwn(left, key)) return;
+			if (!hasOwn(right, key) || !jsonEqual(left[key], right[key])) return returning(false);
+			count++;
+		});
+		if (walked1) return walked1.value;
 	}
-	for (const key in right) if (hasOwn(right, key)) count--;
+	each(forInKeys(right), key => {
+		if (hasOwn(right, key)) count--;
+	});
 	return count === 0;
 }
 
 /** True when `values` contains `value` under {@link jsonEqual}. */
 export function jsonIncludes(values: readonly unknown[], value: unknown): boolean {
-	for (const candidate of values) if (jsonEqual(candidate, value)) return true;
+	{
+		const walked2 = first(values, (candidate): Returned<boolean> | undefined => {
+			if (jsonEqual(candidate, value)) return returning(true);
+		});
+		if (walked2) return walked2.value;
+	}
 	return false;
 }
 
@@ -42,19 +78,58 @@ export function uniqueItems(items: readonly unknown[]): boolean {
 	const n = items.length;
 	if (n < 2) return true;
 	let primitive = true;
-	for (let index = 0; index < n; index++) {
-		const item = items[index];
-		if (typeof item === "object" && item !== null) {
-			primitive = false;
-			break;
-		}
+	{
+		let cursor2 = 0;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < n)) return BREAK;
+			const item = items[index];
+			if (typeof item === "object" && item !== null) {
+				primitive = false;
+				return BREAK;
+			}
+
+			if (budget2 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	// SameValueZero matches JSON equality for primitives (0 equals -0).
 	if (primitive && n > 16) return new Set(items).size === n;
-	for (let i = 1; i < n; i++) {
-		const item = items[i];
-		for (let j = 0; j < i; j++) {
-			if (primitive ? item === items[j] : jsonEqual(item, items[j])) return false;
+	{
+		let cursor3 = 1;
+		const spin4 = (i: number, budget3: number): Returned<boolean> | Break | undefined => {
+			if (!(i < n)) return BREAK;
+			const item = items[i];
+			{
+				let cursor4 = 0;
+				const spin3 = (j: number, budget4: number): Returned<boolean> | Break | undefined => {
+					if (!(j < i)) return BREAK;
+					if (primitive ? item === items[j] : jsonEqual(item, items[j])) return returning(false);
+
+					if (budget4 === 0) {
+						cursor4 = j + 1;
+						return;
+					}
+					return spin3(j + 1, budget4 - 1);
+				};
+				{
+					const walked3 = unfold(() => spin3(cursor4, 64));
+					if (walked3 !== undefined && walked3 !== BREAK) return walked3;
+				}
+			}
+
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget3 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin4(cursor3, 64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 		}
 	}
 	return true;
@@ -75,14 +150,25 @@ export function isMultipleOf(value: number, divisor: number): boolean {
 /** String length in Unicode code points, as `minLength`/`maxLength` count it. */
 export function codePointLength(value: string): number {
 	let length = value.length;
-	for (let index = 0; index < value.length - 1; index++) {
-		const high = value.charCodeAt(index);
-		if (high < 0xd800 || high > 0xdbff) continue;
-		const low = value.charCodeAt(index + 1);
-		if (low >= 0xdc00 && low <= 0xdfff) {
-			length--;
+	{
+		let index = 0;
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(index < value.length - 1)) return BREAK;
+			const high = value.charCodeAt(index);
+			if (high < 0xd800 || high > 0xdbff) {
+				index++;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			}
+			const low = value.charCodeAt(index + 1);
+			if (low >= 0xdc00 && low <= 0xdfff) {
+				length--;
+				index++;
+			}
+
 			index++;
-		}
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return length;
 }

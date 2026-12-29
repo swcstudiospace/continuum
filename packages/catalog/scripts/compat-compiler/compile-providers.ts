@@ -48,6 +48,7 @@ import {
 	unexpected,
 	validateProps,
 } from "./kdl-reader";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const KNOWN_APIS = [
 	"openai-completions",
@@ -193,11 +194,11 @@ function parseCost(node: KdlNodeView): TokenCost {
 
 function parseInput(node: KdlNodeView): InputModality[] {
 	const input: InputModality[] = [];
-	for (const value of stringList(node)) {
+	each(stringList(node), value => {
 		const modality = INPUT_MODALITIES.find(candidate => candidate === value);
 		if (!modality || input.includes(modality)) malformed(node);
 		input.push(modality);
-	}
+	});
 	return input;
 }
 
@@ -220,7 +221,7 @@ function parseModel(node: KdlNodeView, provider: string, defaults: SeedDefaults)
 	let supportsTools: boolean | undefined;
 	let requestModelId: string | undefined;
 	const axes: RuleAxes = { wire: {}, thinking: {}, catalog: {} };
-	for (const child of node.children) {
+	each(node.children, child => {
 		switch (child.name) {
 			case "reasoning":
 				if (reasoning !== undefined) malformed(child);
@@ -270,7 +271,7 @@ function parseModel(node: KdlNodeView, provider: string, defaults: SeedDefaults)
 				collectAxis(child, axes);
 			}
 		}
-	}
+	});
 	if (reasoning === undefined || input === undefined || cost === undefined || limits === undefined) {
 		throw new CompatCompileError(
 			node.file,
@@ -322,7 +323,7 @@ function parseSeed(node: KdlNodeView, provider: string): ParsedSeed {
 	const defaults: SeedDefaults = { api: propApi(node), baseUrl: propString(node, "base-url") };
 	const models: CompiledSeedModel[] = [];
 	let modelsFrom: string | undefined;
-	for (const child of node.children) {
+	each(node.children, child => {
 		switch (child.name) {
 			case "model": {
 				const model = parseModel(child, provider, defaults);
@@ -341,7 +342,7 @@ function parseSeed(node: KdlNodeView, provider: string): ParsedSeed {
 			default:
 				unexpected(child, "seed");
 		}
-	}
+	});
 	if (models.length === 0 && modelsFrom === undefined) malformed(node);
 	return { seed: { bundle: bundle ?? DEFAULT_BUNDLE, precedence, models }, modelsFrom, node };
 }
@@ -350,7 +351,7 @@ function parseKindApis(node: KdlNodeView): Partial<Record<KindApiKind, Api>> {
 	validateProps(node, []);
 	if (node.args.length > 0 || !node.children || node.children.length === 0) malformed(node);
 	const kindApis: Partial<Record<KindApiKind, Api>> = {};
-	for (const child of node.children) {
+	each(node.children, child => {
 		const kind = KIND_API_KINDS.find(value => value === child.name);
 		if (kind === undefined) unexpected(child, "kind-apis");
 		if (kindApis[kind] !== undefined) malformed(child);
@@ -368,7 +369,7 @@ function parseKindApis(node: KdlNodeView): Partial<Record<KindApiKind, Api>> {
 			);
 		}
 		kindApis[kind] = api;
-	}
+	});
 	return kindApis;
 }
 
@@ -380,11 +381,11 @@ function parseDiscovery(node: KdlNodeView): CompiledProviderDiscovery {
 	if (oauthProvider !== undefined) discovery.oauthProvider = oauthProvider;
 	const allowUnauthenticated = propBool(node, "allow-unauthenticated");
 	if (allowUnauthenticated !== undefined) discovery.allowUnauthenticated = allowUnauthenticated;
-	for (const child of node.children ?? []) {
+	each(node.children ?? [], child => {
 		if (child.name !== "env") unexpected(child, "discovery");
 		if (discovery.envVars !== undefined) malformed(child);
 		discovery.envVars = stringList(child);
-	}
+	});
 	return discovery;
 }
 
@@ -401,8 +402,8 @@ function parseProvider(node: KdlNodeView): ParsedProvider | undefined {
 	let seed: ParsedSeed | undefined;
 	let sawCatalogNode = false;
 	let defaultModel: string | undefined;
-	for (const child of node.children ?? []) {
-		if (!PROVIDER_CATALOG_NODES.has(child.name)) continue;
+	each(node.children ?? [], child => {
+		if (!PROVIDER_CATALOG_NODES.has(child.name)) return;
 		sawCatalogNode = true;
 		switch (child.name) {
 			case "default-model":
@@ -470,7 +471,7 @@ function parseProvider(node: KdlNodeView): ParsedProvider | undefined {
 				seed = parseSeed(child, id);
 				break;
 		}
-	}
+	});
 	if (defaultModel === undefined) {
 		if (sawCatalogNode) {
 			throw new CompatCompileError(
@@ -501,14 +502,14 @@ export function compileEndpointTypes(sources: readonly { file: string; text: str
 	const detection = new Map<string, EndpointDetectRule[]>();
 	// Canonical rule JSON → declaring type; an identical rule on two types could only ever tie.
 	const ruleOwners = new Map<string, string>();
-	for (const { file, text } of sources) {
-		for (const node of parseKdl(file, text)) {
-			if (node.name !== "provider") continue;
-			for (const child of node.children ?? []) {
+	each(sources, ({ file, text }) => {
+		each(parseKdl(file, text), node => {
+			if (node.name !== "provider") return;
+			each(node.children ?? [], child => {
 				if (child.name === ENDPOINT_DETECT_NODE) {
 					throw new CompatCompileError(file, child.line, `detect must sit under ${ENDPOINT_TYPE_NODE}`);
 				}
-				if (child.name !== ENDPOINT_TYPE_NODE) continue;
+				if (child.name !== ENDPOINT_TYPE_NODE) return;
 				// The marker's own value; `alias` children are read below.
 				const kind = singleString({ ...child, children: null });
 				if (!ENDPOINT_KINDS.some(value => value === kind)) {
@@ -523,7 +524,7 @@ export function compileEndpointTypes(sources: readonly { file: string; text: str
 					throw new CompatCompileError(file, child.line, `duplicate endpoint-type for provider \`${id}\``);
 				}
 				declared.set(id, kind as EndpointKind);
-				for (const aliasNode of child.children ?? []) {
+				each(child.children ?? [], aliasNode => {
 					if (aliasNode.name === ENDPOINT_DETECT_NODE) {
 						const rule = parseDetect(aliasNode);
 						const canonical = JSON.stringify(rule);
@@ -535,7 +536,7 @@ export function compileEndpointTypes(sources: readonly { file: string; text: str
 						const rules = detection.get(id);
 						if (rules) rules.push(rule);
 						else detection.set(id, [rule]);
-						continue;
+						return;
 					}
 					if (aliasNode.name !== ENDPOINT_ALIAS_NODE) {
 						throw new CompatCompileError(
@@ -544,7 +545,7 @@ export function compileEndpointTypes(sources: readonly { file: string; text: str
 							`unexpected \`${aliasNode.name}\` under endpoint-type`,
 						);
 					}
-					for (const alias of stringList(aliasNode)) {
+					each(stringList(aliasNode), alias => {
 						const owner = aliases.get(alias);
 						if (owner !== undefined) {
 							throw new CompatCompileError(
@@ -554,13 +555,13 @@ export function compileEndpointTypes(sources: readonly { file: string; text: str
 							);
 						}
 						aliases.set(alias, { id, file, line: aliasNode.line });
-					}
-				}
-			}
-		}
-	}
+					});
+				});
+			});
+		});
+	});
 	const aliasTargets = new Map<string, string>();
-	for (const [alias, site] of aliases) {
+	each(aliases, ([alias, site]) => {
 		if (declared.has(alias)) {
 			throw new CompatCompileError(
 				site.file,
@@ -569,7 +570,7 @@ export function compileEndpointTypes(sources: readonly { file: string; text: str
 			);
 		}
 		aliasTargets.set(alias, site.id);
-	}
+	});
 	return {
 		endpointTypes: sortedRecord(declared),
 		endpointTypeAliases: sortedRecord(aliasTargets),
@@ -589,13 +590,13 @@ function parseDetect(node: KdlNodeView): EndpointDetectRule {
 		throw new CompatCompileError(node.file, node.line, "detect needs at least one signal property");
 	}
 	const values = new Map<string, string>();
-	for (const { name } of node.props) {
+	each(node.props, ({ name }) => {
 		const value = propString(node, name);
 		if (value === undefined || value.trim() === "") {
 			throw new CompatCompileError(node.file, node.line, `detect \`${name}\` must be a non-empty string`);
 		}
 		values.set(name, value);
-	}
+	});
 	const fail = (message: string): never => {
 		throw new CompatCompileError(node.file, node.line, `detect ${message}`);
 	};
@@ -649,20 +650,20 @@ function sortedRecord<V>(entries: ReadonlyMap<string, V>): Record<string, V> {
 /** Compiles the catalog entries declared by `providers/*.kdl` (`file` is rules-relative). */
 export function compileProviders(sources: readonly { file: string; text: string }[]): Record<string, CompiledProvider> {
 	const parsed: ParsedProvider[] = [];
-	for (const { file, text } of sources) {
-		for (const node of parseKdl(file, text)) {
-			if (node.name !== "provider") continue;
+	each(sources, ({ file, text }) => {
+		each(parseKdl(file, text), node => {
+			if (node.name !== "provider") return;
 			const entry = parseProvider(node);
-			if (entry === undefined) continue;
+			if (entry === undefined) return;
 			if (parsed.some(other => other.provider.id === entry.provider.id)) {
 				throw new CompatCompileError(file, node.line, `duplicate catalog provider \`${entry.provider.id}\``);
 			}
 			parsed.push(entry);
-		}
-	}
-	for (const entry of parsed) {
+		});
+	});
+	each(parsed, entry => {
 		const seed = entry.seed;
-		if (seed?.modelsFrom === undefined) continue;
+		if (seed?.modelsFrom === undefined) return;
 		const source = parsed.find(other => other.provider.id === seed.modelsFrom);
 		if (!source?.seed || source.seed.modelsFrom !== undefined) {
 			throw new CompatCompileError(
@@ -671,7 +672,7 @@ export function compileProviders(sources: readonly { file: string; text: string 
 				`models-from \`${seed.modelsFrom}\` must name a provider seed with its own model rows`,
 			);
 		}
-		for (const model of source.seed.seed.models) {
+		each(source.seed.seed.models, model => {
 			if (seed.seed.models.some(own => own.id === model.id)) {
 				throw new CompatCompileError(
 					seed.node.file,
@@ -680,10 +681,12 @@ export function compileProviders(sources: readonly { file: string; text: string 
 				);
 			}
 			seed.seed.models.push({ ...model, provider: entry.provider.id });
-		}
-	}
+		});
+	});
 	parsed.sort((a, b) => (a.provider.id < b.provider.id ? -1 : a.provider.id > b.provider.id ? 1 : 0));
 	const providers: Record<string, CompiledProvider> = {};
-	for (const entry of parsed) providers[entry.provider.id] = entry.provider;
+	each(parsed, entry => {
+		providers[entry.provider.id] = entry.provider;
+	});
 	return providers;
 }

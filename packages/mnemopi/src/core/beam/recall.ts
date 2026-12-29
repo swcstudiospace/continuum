@@ -23,6 +23,7 @@ import { getSynonyms, STOP_WORDS as QUERY_STOP_WORDS } from "../synonyms";
 import { extractTemporal } from "../temporal-parser";
 import { cosineSimilarity } from "../vector-math";
 import type { BeamMemoryState, RecallEnhancedOptions, RecallOptions, RecallResult } from "./types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type DbValue = string | number | null | Uint8Array;
 type Row = Record<string, unknown>;
@@ -174,34 +175,70 @@ function queryWindowStart(content: string, width: number, queryGroups: readonly 
 	if (width <= 0 || queryGroups.length === 0) return 0;
 	const hits = queryWordHits(content, queryGroups);
 	const headGroups = new Set<number>();
-	for (const hit of hits) {
-		if (hit.start > width) break;
+	first(hits, hit => {
+		if (hit.start > width) return BREAK;
 		if (hit.end <= width + 1) headGroups.add(hit.group);
-	}
+	});
 	let best = { groups: headGroups.size, span: 0, from: -1, to: -1 };
 	const inWindow = new Map<number, number>();
 	let lo = 0;
-	for (let hi = 0; hi < hits.length; hi++) {
-		inWindow.set(hits[hi].group, (inWindow.get(hits[hi].group) ?? 0) + 1);
-		// Drop hits that leave the window, and leading repeats of a group the window still covers.
-		while (lo <= hi && (hits[hi].end - hits[lo].start > width || (inWindow.get(hits[lo].group) ?? 0) > 1)) {
-			const left = hits[lo].group;
-			const count = (inWindow.get(left) ?? 1) - 1;
-			if (count === 0) inWindow.delete(left);
-			else inWindow.set(left, count);
-			lo += 1;
-		}
-		if (lo > hi) continue;
-		const span = hits[hi].end - hits[lo].start;
-		if (inWindow.size > best.groups || (inWindow.size === best.groups && best.from >= 0 && span < best.span)) {
-			best = { groups: inWindow.size, span, from: lo, to: hi };
-		}
+	{
+		let cursor = 0;
+		const spin2 = (hi: number, budget: number): Break | undefined => {
+			if (!(hi < hits.length)) return BREAK;
+			inWindow.set(hits[hi].group, (inWindow.get(hits[hi].group) ?? 0) + 1);
+			// Drop hits that leave the window, and leading repeats of a group the window still covers.
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(lo <= hi && (hits[hi].end - hits[lo].start > width || (inWindow.get(hits[lo].group) ?? 0) > 1)))
+						return BREAK;
+					const left = hits[lo].group;
+					const count = (inWindow.get(left) ?? 1) - 1;
+					if (count === 0) inWindow.delete(left);
+					else inWindow.set(left, count);
+					lo += 1;
+
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+			if (lo > hi) {
+				if (budget === 0) {
+					cursor = hi + 1;
+					return;
+				}
+				return spin2(hi + 1, budget - 1);
+			}
+			const span = hits[hi].end - hits[lo].start;
+			if (inWindow.size > best.groups || (inWindow.size === best.groups && best.from >= 0 && span < best.span)) {
+				best = { groups: inWindow.size, span, from: lo, to: hi };
+			}
+
+			if (budget === 0) {
+				cursor = hi + 1;
+				return;
+			}
+			return spin2(hi + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	if (best.from < 0) return 0;
 	const from = hits[best.from].start;
 	let to = 0;
 	// CJK hits can nest, so the stretch ends at its furthest hit end.
-	for (let index = best.from; index <= best.to; index++) to = Math.max(to, hits[index].end);
+	{
+		let cursor2 = best.from;
+		const spin3 = (index: number, budget3: number): Break | undefined => {
+			if (!(index <= best.to)) return BREAK;
+			to = Math.max(to, hits[index].end);
+			if (budget3 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin3(index + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
+	}
 	const centered = from - Math.floor((width - (to - from)) / 2);
 	return Math.max(1, Math.min(centered, content.length - width));
 }
@@ -221,18 +258,26 @@ function queryWordHits(content: string, queryGroups: readonly (readonly string[]
 		return group;
 	};
 	const hits: QueryWordHit[] = [];
-	for (const match of content.matchAll(CONTENT_WORD_RE)) {
+	each(content.matchAll(CONTENT_WORD_RE), match => {
 		const group = matchGroup(match[0].toLowerCase());
 		if (group >= 0) hits.push({ start: match.index, end: match.index + match[0].length, group });
-	}
+	});
 	// CJK text need not separate words with spaces.
 	queryGroups.forEach((tokens, group) => {
-		for (const token of tokens) {
-			if (!hasCjk(token)) continue;
-			for (let at = content.indexOf(token); at >= 0; at = content.indexOf(token, at + token.length)) {
-				hits.push({ start: at, end: at + token.length, group });
+		each(tokens, token => {
+			if (!hasCjk(token)) return;
+			{
+				let at = content.indexOf(token);
+				const spin4 = (budget4: number): Break | undefined => {
+					if (!(at >= 0)) return BREAK;
+					hits.push({ start: at, end: at + token.length, group });
+
+					at = content.indexOf(token, at + token.length);
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				};
+				unfold(() => spin4(64));
 			}
-		}
+		});
 	});
 	return hits.sort((left, right) => left.start - right.start);
 }
@@ -329,10 +374,10 @@ function tokenize(text: string): string[] {
 	const lowered = text.toLowerCase();
 	const matches = lowered.match(CONTENT_WORD_RE) ?? [];
 	const tokens: string[] = [];
-	for (const token of matches) {
-		if (token.length === 0 || STOP_WORDS.has(token)) continue;
+	each(matches, token => {
+		if (token.length === 0 || STOP_WORDS.has(token)) return;
 		tokens.push(token);
-	}
+	});
 	return tokens;
 }
 
@@ -353,23 +398,27 @@ function recallSynonyms(token: string, useSynonyms: boolean): string[] {
 
 function expandedTokens(query: string, useSynonyms = true): string[] {
 	const seen = new Set<string>();
-	for (const token of tokenize(query)) {
-		for (const variant of recallSynonyms(token, useSynonyms)) {
-			for (const part of tokenize(variant)) seen.add(part);
-		}
-	}
+	each(tokenize(query), token => {
+		each(recallSynonyms(token, useSynonyms), variant => {
+			each(tokenize(variant), part => {
+				seen.add(part);
+			});
+		});
+	});
 	return [...seen];
 }
 
 function expandedTokenGroups(query: string, useSynonyms = true): string[][] {
 	const groups: string[][] = [];
-	for (const token of tokenize(query)) {
+	each(tokenize(query), token => {
 		const seen = new Set<string>();
-		for (const variant of recallSynonyms(token, useSynonyms)) {
-			for (const part of tokenize(variant)) seen.add(part);
-		}
+		each(recallSynonyms(token, useSynonyms), variant => {
+			each(tokenize(variant), part => {
+				seen.add(part);
+			});
+		});
 		if (seen.size > 0) groups.push([...seen]);
-	}
+	});
 	return groups;
 }
 
@@ -377,20 +426,20 @@ function factExpandedTokenGroups(query: string, content: string): string[][] {
 	const contentLower = content.toLowerCase();
 	const contentTokens = new Set(tokenize(contentLower));
 	const groups: string[][] = [];
-	for (const token of tokenize(query)) {
+	each(tokenize(query), token => {
 		if (FACT_QUERY_FILLER_WORDS.has(token) && (FACT_CLITIC_FRAGMENTS.has(token) || !contentTokens.has(token))) {
-			continue;
+			return;
 		}
 		const seen = new Set<string>();
-		for (const variant of recallSynonyms(token, true)) {
-			for (const part of tokenize(variant)) {
+		each(recallSynonyms(token, true), variant => {
+			each(tokenize(variant), part => {
 				if (!FACT_QUERY_FILLER_WORDS.has(part) || (!FACT_CLITIC_FRAGMENTS.has(part) && contentTokens.has(part))) {
 					seen.add(part);
 				}
-			}
-		}
+			});
+		});
 		if (seen.size > 0) groups.push([...seen]);
-	}
+	});
 	return groups;
 }
 
@@ -400,45 +449,52 @@ function lexicalGroupRelevance(queryGroups: readonly (readonly string[])[], cont
 	const tokens = tokenize(content);
 	const contentTokens = new Set(tokens);
 	// Split document identifiers only; a query synonym such as data_store must stay atomic.
-	for (const token of tokens) {
-		if (!token.includes("_")) continue;
-		for (const part of token.split("_")) {
+	each(tokens, token => {
+		if (!token.includes("_")) return;
+		each(token.split("_"), part => {
 			if (part.length > 0) contentTokens.add(part);
-		}
-	}
+		});
+	});
 	const cjkContent = queryGroups.some(group => group.some(hasCjk)) ? content.toLowerCase() : null;
 	let matched = 0;
 	let partial = 0;
-	for (const group of queryGroups) {
+	each(queryGroups, group => {
 		if (group.some(token => contentTokens.has(token) || (hasCjk(token) && cjkContent?.includes(token)))) {
 			matched += 1;
 		} else if (
 			group.some(token => {
-				for (const contentToken of contentTokens) {
-					if (matchesWordForm(token, contentToken)) return true;
+				{
+					const walked = first(contentTokens, contentToken => {
+						if (matchesWordForm(token, contentToken)) return returning(true);
+					});
+					if (walked) return walked.value;
 				}
 				return false;
 			})
 		) {
 			partial += 1;
 		}
-	}
+	});
 	if (queryGroups.length !== 1) return (matched + partial * 0.5) / queryGroups.length;
 	if (matched === 0) return partial > 0 ? 0.35 : 0;
 	const token = queryGroups[0]?.[0];
 	let count = 0;
 	if (token && hasCjk(token) && cjkContent !== null) {
-		for (
+		{
 			let offset = cjkContent.indexOf(token);
-			offset >= 0;
-			offset = cjkContent.indexOf(token, offset + token.length)
-		) {
-			count += 1;
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(offset >= 0)) return BREAK;
+				count += 1;
+
+				offset = cjkContent.indexOf(token, offset + token.length);
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 	} else {
-		for (const contentToken of tokens) {
+		each(tokens, contentToken => {
 			if (contentToken === token) count += 1;
-		}
+		});
 	}
 	return clamp01(0.7 + Math.min(Math.max(count - 1, 0), 3) * 0.1);
 }
@@ -667,17 +723,17 @@ function normalizeRanks(rows: readonly Row[], key: string): Map<string | number,
 	if (rows.length === 0) return out;
 	let min = Number.POSITIVE_INFINITY;
 	let max = Number.NEGATIVE_INFINITY;
-	for (const row of rows) {
+	each(rows, row => {
 		const rank = asNumber(row.rank, 0);
 		if (rank < min) min = rank;
 		if (rank > max) max = rank;
-	}
+	});
 	const range = max === min ? 1 : max - min;
-	for (const row of rows) {
+	each(rows, row => {
 		const id = row[key] as string | number | undefined;
-		if (id === undefined) continue;
+		if (id === undefined) return;
 		out.set(id, 1 - (asNumber(row.rank, 0) - min) / range);
-	}
+	});
 	return out;
 }
 
@@ -688,10 +744,21 @@ function parseEmbedding(raw: unknown): number[] | null {
 		if (!Array.isArray(parsed)) return null;
 		// oxlint-disable-next-line unicorn/no-new-array -- length preallocation
 		const vector = new Array<number>(parsed.length);
-		for (let i = 0; i < parsed.length; i += 1) {
-			const value = Number(parsed[i]);
-			if (!Number.isFinite(value)) return null;
-			vector[i] = value;
+		{
+			let i = 0;
+			const spin6 = (budget6: number): Returned<number[] | null> | Break | undefined => {
+				if (!(i < parsed.length)) return BREAK;
+				const value = Number(parsed[i]);
+				if (!Number.isFinite(value)) return returning(null);
+				vector[i] = value;
+
+				i += 1;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin6(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		return vector;
 	} catch {
@@ -716,18 +783,29 @@ function vectorSimilarities(
 	// Only vectors stamped with the active embedding model are comparable to the
 	// query embedding; stale-model rows stay on disk for the rebuild but must not score.
 	const model = currentEmbeddingModel();
-	for (let offset = 0; offset < memoryIds.length; offset += 500) {
-		const chunk = memoryIds.slice(offset, offset + 500);
-		const rows = queryAll(
-			beam,
-			`SELECT memory_id, embedding_json FROM memory_embeddings WHERE model IS ? AND memory_id IN (${placeholders(chunk.length)})`,
-			[model, ...chunk],
-		);
-		for (const row of rows) {
-			const vector = parseEmbedding(row.embedding_json);
-			const id = asString(row.memory_id);
-			if (vector !== null && id.length > 0) out.set(id, Math.max(0, cosineSimilarity(queryEmbedding, vector)));
-		}
+	{
+		let cursor3 = 0;
+		const spin7 = (offset: number, budget7: number): Break | undefined => {
+			if (!(offset < memoryIds.length)) return BREAK;
+			const chunk = memoryIds.slice(offset, offset + 500);
+			const rows = queryAll(
+				beam,
+				`SELECT memory_id, embedding_json FROM memory_embeddings WHERE model IS ? AND memory_id IN (${placeholders(chunk.length)})`,
+				[model, ...chunk],
+			);
+			each(rows, row => {
+				const vector = parseEmbedding(row.embedding_json);
+				const id = asString(row.memory_id);
+				if (vector !== null && id.length > 0) out.set(id, Math.max(0, cosineSimilarity(queryEmbedding, vector)));
+			});
+
+			if (budget7 === 0) {
+				cursor3 = offset + 500;
+				return;
+			}
+			return spin7(offset + 500, budget7 - 1);
+		};
+		unfold(() => spin7(cursor3, 64));
 	}
 	return out;
 }
@@ -767,7 +845,7 @@ function fetchCandidates(
 		[...idsOrRowids, ...params],
 	);
 	const out: MemoryCandidate[] = [];
-	for (const row of rows) {
+	each(rows, row => {
 		const rowKey = tierLabel === "working" ? asString(row.id) : asNumber(row.rowid);
 		const id = asString(row.id);
 		const fts = ftsScores.get(rowKey) ?? 0;
@@ -784,7 +862,7 @@ function fetchCandidates(
 				candidateSource: ftsMatched ? "fts" : dense > 0 ? "vec" : "fallback",
 			},
 		});
-	}
+	});
 	return out;
 }
 
@@ -911,12 +989,12 @@ function explain(tierLabel: TierLabel, signals: CandidateSignals, lexical: numbe
 function dedupeResults(results: readonly RecallResult[]): RecallResult[] {
 	const seen = new Set<string>();
 	const out: RecallResult[] = [];
-	for (const result of results) {
+	each(results, result => {
 		const key = `${result.tier_label ?? ""}:${result.id}`;
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		out.push(result);
-	}
+	});
 	return out;
 }
 
@@ -929,11 +1007,11 @@ function dedupCrossTierSummaryLinks(beam: BeamMemoryState, results: readonly Rec
 
 	const workingScores = new Map<string, number>();
 	const episodicScores = new Map<string, number>();
-	for (const result of results) {
+	each(results, result => {
 		const tier = result.tier_label ?? result.tier;
 		if (tier === "working") workingScores.set(result.id, result.score ?? 0);
 		else if (tier === "episodic") episodicScores.set(result.id, result.score ?? 0);
-	}
+	});
 	if (workingScores.size === 0 || episodicScores.size === 0) return [...results];
 
 	const summaryRows = queryAll(
@@ -943,17 +1021,17 @@ function dedupCrossTierSummaryLinks(beam: BeamMemoryState, results: readonly Rec
 	);
 	const dropWorking = new Set<string>();
 	const dropEpisodic = new Set<string>();
-	for (const row of summaryRows) {
+	each(summaryRows, row => {
 		const episodicId = asString(row.id);
 		const episodicScore = episodicScores.get(episodicId);
-		if (episodicScore === undefined) continue;
+		if (episodicScore === undefined) return;
 		const covered = asString(row.summary_of)
 			.split(",")
 			.map(id => id.trim())
 			.filter(id => id.length > 0 && workingScores.has(id));
-		if (covered.length === 0) continue;
+		if (covered.length === 0) return;
 		dropEpisodic.add(episodicId);
-	}
+	});
 	if (dropWorking.size === 0 && dropEpisodic.size === 0) return [...results];
 	return results.filter(result => {
 		const tier = result.tier_label ?? result.tier;
@@ -978,16 +1056,16 @@ function updateRecallCounts(
 	options: RecallOptionsInternal,
 ): void {
 	const timestamp = nowIso();
-	for (const tierLabel of ["working", "episodic"] as const) {
+	each(["working", "episodic"] as const, tierLabel => {
 		const ids = results.filter(r => r.tier_label === tierLabel).map(r => r.id);
-		if (ids.length === 0) continue;
+		if (ids.length === 0) return;
 		const table = tierLabel === "working" ? "working_memory" : "episodic_memory";
 		const { where, params } = buildWhere(beam, "", options);
 		beam.db.run(
 			`UPDATE ${table} SET recall_count = COALESCE(recall_count, 0) + 1, last_recalled = ? WHERE id IN (${placeholders(ids.length)}) AND ${where}`,
 			[timestamp, ...ids, ...params],
 		);
-	}
+	});
 }
 
 function collectMemoryCandidates(
@@ -1084,10 +1162,10 @@ export async function recall(
 		const trust = resolveTrustWeights();
 		const scored: RecallResult[] = [];
 		const denseFloor = effectiveDenseMinCosine(currentEmbeddingModel());
-		for (const candidate of candidates) {
+		each(candidates, candidate => {
 			const result = scoreCandidate(candidate, tokens, tokenGroups, weights, trust, temporalOptions, denseFloor);
 			if (result !== null) scored.push(result);
-		}
+		});
 		scored.sort((left, right) => (right.score ?? 0) - (left.score ?? 0));
 		let finalResults = dedupCrossTierSummaryLinks(beam, dedupeResults(scored));
 		if (query.length > 0 && tokens.length >= 4 && finalResults.length > topK)
@@ -1110,26 +1188,51 @@ function diversifyByCoverage(
 	const selected: RecallResult[] = [];
 	const uncovered = new Set(tokens);
 	const pool = results.map(row => ({ row, matches: tokenize(row.content).filter(uncovered.has, uncovered) }));
-	while (pool.length > 0 && selected.length < topK) {
-		let bestIdx = 0;
-		let bestScore = Number.NEGATIVE_INFINITY;
-		for (let i = 0; i < pool.length; i += 1) {
-			const candidate = pool[i];
-			if (candidate === undefined) continue;
-			let additions = 0;
-			for (const token of candidate.matches) {
-				if (uncovered.has(token)) additions += 1;
+	{
+		const spin9 = (budget8: number): Break | undefined => {
+			if (!(pool.length > 0 && selected.length < topK)) return BREAK;
+			let bestIdx = 0;
+			let bestScore = Number.NEGATIVE_INFINITY;
+			{
+				let cursor4 = 0;
+				const spin8 = (i: number, budget9: number): Break | undefined => {
+					if (!(i < pool.length)) return BREAK;
+					const candidate = pool[i];
+					if (candidate === undefined) {
+						if (budget9 === 0) {
+							cursor4 = i + 1;
+							return;
+						}
+						return spin8(i + 1, budget9 - 1);
+					}
+					let additions = 0;
+					each(candidate.matches, token => {
+						if (uncovered.has(token)) additions += 1;
+					});
+					const score = (candidate.row.score ?? 0) + 0.06 * additions;
+					if (score > bestScore) {
+						bestScore = score;
+						bestIdx = i;
+					}
+
+					if (budget9 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin8(i + 1, budget9 - 1);
+				};
+				unfold(() => spin8(cursor4, 64));
 			}
-			const score = (candidate.row.score ?? 0) + 0.06 * additions;
-			if (score > bestScore) {
-				bestScore = score;
-				bestIdx = i;
-			}
-		}
-		const picked = pool.splice(bestIdx, 1)[0];
-		if (picked === undefined) break;
-		selected.push(picked.row);
-		for (const token of picked.matches) uncovered.delete(token);
+			const picked = pool.splice(bestIdx, 1)[0];
+			if (picked === undefined) return BREAK;
+			selected.push(picked.row);
+			each(picked.matches, token => {
+				uncovered.delete(token);
+			});
+
+			return budget8 === 0 ? undefined : spin9(budget8 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 	return selected;
 }
@@ -1277,9 +1380,9 @@ async function polyphonicRecallEnhanced(
 	const previewChars = options.contentPreviewChars ?? RECALL_CONTENT_PREVIEW_CHARS;
 	const queryGroups = expandedTokenGroups(query, options.useSynonyms !== false);
 	const results: RecallResult[] = [];
-	for (const result of fused) {
-		if (results.length >= topK) break;
-		if (!matchesRecallFilters(result, options)) continue;
+	first(fused, result => {
+		if (results.length >= topK) return BREAK;
+		if (!matchesRecallFilters(result, options)) return;
 		const mapped: RecallResult = {
 			...result,
 			score: round4((result.combined_score ?? 0) / POLYPHONIC_MAX_COMBINED_SCORE),
@@ -1292,7 +1395,7 @@ async function polyphonicRecallEnhanced(
 			mapped.full_length = preview.fullLength;
 		}
 		results.push(mapped);
-	}
+	});
 	return results;
 }
 
@@ -1365,11 +1468,11 @@ function enhancedRecallCacheScope(
 		denseMinCosine: effectiveDenseMinCosine(currentEmbeddingModel()),
 	};
 	const record = options as Record<string, unknown>;
-	for (const key of Object.keys(record).sort()) {
+	each(Object.keys(record).sort(), key => {
 		const value = record[key];
-		if (key === "useCache" || key === "queryEmbedding" || value === undefined) continue;
+		if (key === "useCache" || key === "queryEmbedding" || value === undefined) return;
 		scope[key] = value instanceof Date ? value.toISOString() : value;
-	}
+	});
 	// A caller-supplied embedding changes the ranking; a derived one is a function of the query.
 	if (options.queryEmbedding === null) scope.queryEmbedding = null;
 	else if (options.queryEmbedding !== undefined) {
@@ -1430,14 +1533,20 @@ export function formatContext(beam: BeamMemoryState, results: readonly RecallRes
 		);
 	}
 	const lines = ["## Top Facts"];
-	for (const result of sandwich.high) lines.push(`- ${factLine(result)}`);
+	each(sandwich.high, result => {
+		lines.push(`- ${factLine(result)}`);
+	});
 	if (sandwich.medium.length > 0) {
 		lines.push("", "## Supporting Context");
-		for (const result of sandwich.medium) lines.push(`- ${factLine(result)}`);
+		each(sandwich.medium, result => {
+			lines.push(`- ${factLine(result)}`);
+		});
 	}
 	if (sandwich.closing.length > 0) {
 		lines.push("", "## Recent Signals");
-		for (const result of sandwich.closing) lines.push(`- ${factLine(result)}`);
+		each(sandwich.closing, result => {
+			lines.push(`- ${factLine(result)}`);
+		});
 	}
 	lines.push(`\n_(${sandwich.high.length + sandwich.medium.length + sandwich.closing.length} memories retrieved)_`);
 	return lines.join("\n");
@@ -1465,7 +1574,7 @@ export function factRecall(beam: BeamMemoryState, query: string, topK = 30): Fac
 	}
 	if (matched.length === 0) {
 		const seen = new Set<number>();
-		for (const token of expandedTokens(query).slice(0, 6)) {
+		each(expandedTokens(query).slice(0, 6), token => {
 			const visibility = factVisibilityWhere(beam, "");
 			const rows = queryAll(
 				beam,
@@ -1475,14 +1584,14 @@ export function factRecall(beam: BeamMemoryState, query: string, topK = 30): Fac
 				 LIMIT ?`,
 				[`%${token}%`, `%${token}%`, `%${token}%`, ...visibility.params, topK],
 			);
-			for (const row of rows) {
+			each(rows, row => {
 				const rowid = asNumber(row.rowid);
 				if (rowid > 0 && !seen.has(rowid)) {
 					seen.add(rowid);
 					matched.push({ rowid, rank: 0 });
 				}
-			}
-		}
+			});
+		});
 	}
 	if (matched.length === 0) return [];
 	const rowids = matched.map(row => asNumber(row.rowid)).filter(rowid => rowid > 0);

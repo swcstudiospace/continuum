@@ -1,3 +1,5 @@
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const LEADING_BRACKETED_AFFIX_PATTERN = /^(?:\s*(?:\[|【)[^\]】]+(?:\]|】)\s*)+/u;
 const TRAILING_BRACKETED_AFFIX_PATTERN = /(?:\s*(?:\[|【)[^\]】]+(?:\]|】)\s*)+$/u;
 /** Strip a provider namespace prefix (`openai/gpt-5.4` → `gpt-5.4`). */
@@ -29,9 +31,9 @@ export function getModelLikeIdSegments(modelId: string): string[] {
 	const matches = normalizeModelIdWhitespace(modelId).toLowerCase().match(MODEL_ID_SEGMENT_PATTERN);
 	if (!matches) return [];
 	const segments = new Set<string>();
-	for (const segment of matches) {
+	each(matches, segment => {
 		if (MODEL_FAMILY_PREFIX_PATTERN.test(segment) && /\d/.test(segment)) segments.add(segment);
-	}
+	});
 	return [...segments].sort(compareSegmentPreference);
 }
 
@@ -39,7 +41,7 @@ export function getLongestModelLikeIdSegment(modelId: string): string | undefine
 	const matches = normalizeModelIdWhitespace(modelId).toLowerCase().match(MODEL_ID_SEGMENT_PATTERN);
 	if (!matches) return undefined;
 	let best: string | undefined;
-	for (const segment of matches) {
+	each(matches, segment => {
 		if (
 			MODEL_FAMILY_PREFIX_PATTERN.test(segment) &&
 			/\d/.test(segment) &&
@@ -47,7 +49,7 @@ export function getLongestModelLikeIdSegment(modelId: string): string | undefine
 		) {
 			best = segment;
 		}
-	}
+	});
 	return best;
 }
 
@@ -59,10 +61,24 @@ export function getScopedIdSuffixAlias(modelId: string): string | undefined {
 }
 
 function hasBracketAffixMarker(value: string): boolean {
-	for (let index = 0; index < value.length; index++) {
-		const code = value.charCodeAt(index);
-		if (code === 91 || code === 93 || code === 0x3010 || code === 0x3011) {
-			return true;
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(index < value.length)) return BREAK;
+			const code = value.charCodeAt(index);
+			if (code === 91 || code === 93 || code === 0x3010 || code === 0x3011) {
+				return returning(true);
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return false;
@@ -87,11 +103,11 @@ export function getBracketStrippedModelIdCandidates(modelId: string): string[] {
 	const withoutBoth = normalizeModelIdWhitespace(strippedLeading.replace(TRAILING_BRACKETED_AFFIX_PATTERN, ""));
 
 	const candidates = new Set<string>();
-	for (const candidate of [withoutBoth, withoutLeading, withoutTrailing]) {
+	each([withoutBoth, withoutLeading, withoutTrailing], candidate => {
 		if (candidate && candidate !== normalized) {
 			candidates.add(candidate);
 		}
-	}
+	});
 	return [...candidates];
 }
 

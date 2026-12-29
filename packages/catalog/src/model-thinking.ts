@@ -8,6 +8,7 @@
  */
 import { Effort, STANDARD_EFFORTS, type StandardEffort } from "./effort";
 import type { Api, Model, ModelSpec, ThinkingConfig } from "./types";
+import { type Returned, BREAK, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Default positive Google thinking budgets, shared by request sizing and unknown-model probes. */
 export const GOOGLE_THINKING_BUDGETS: Readonly<Record<StandardEffort, number>> = {
@@ -142,10 +143,10 @@ export function resolveEffortCeilingForModel<TApi extends Api>(
 	const ceilingIndex = STANDARD_EFFORTS.indexOf(ceiling);
 	if (ceilingIndex === -1) return undefined;
 	let resolved: Effort | undefined;
-	for (const effort of levels) {
-		if (effort === Effort.Persistent || STANDARD_EFFORTS.indexOf(effort) > ceilingIndex) break;
+	first(levels, effort => {
+		if (effort === Effort.Persistent || STANDARD_EFFORTS.indexOf(effort) > ceilingIndex) return BREAK;
 		resolved = effort;
-	}
+	});
 	return resolved;
 }
 
@@ -233,8 +234,11 @@ export function resolveWireModelId<TApi extends Api>(model: ApiModel<TApi>, effo
 export function minimumSupportedEffort<TApi extends Api>(model: ApiModel<TApi>): Effort | undefined {
 	const efforts = model.thinking?.efforts;
 	if (!efforts || efforts.length === 0) return undefined;
-	for (const effort of STANDARD_EFFORTS) {
-		if (efforts.includes(effort)) return effort;
+	{
+		const walked = first(STANDARD_EFFORTS, (effort): Returned<Effort | undefined> | undefined => {
+			if (efforts.includes(effort)) return returning(effort);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -254,8 +258,11 @@ export function defaultSupportedEffort<TApi extends Api>(model: ApiModel<TApi>):
 	const defaultWireId = model.requestModelId;
 	if (routing !== undefined && defaultWireId !== undefined) {
 		const efforts = model.thinking?.efforts;
-		for (const effort of STANDARD_EFFORTS) {
-			if (efforts?.includes(effort) && routing[effort] === defaultWireId) return effort;
+		{
+			const walked1 = first(STANDARD_EFFORTS, (effort): Returned<Effort | undefined> | undefined => {
+				if (efforts?.includes(effort) && routing[effort] === defaultWireId) return returning(effort);
+			});
+			if (walked1) return walked1.value;
 		}
 	}
 	return minimumSupportedEffort(model);

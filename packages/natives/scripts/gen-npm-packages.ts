@@ -2,6 +2,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface LeafTarget {
 	tag: string;
@@ -81,9 +82,9 @@ function selectPrimaryAddonFile(tag: string, files: readonly string[]): string {
 export function buildLeafManifest({ tag, os, cpu, files, version }: BuildLeafManifestInput): LeafManifest {
 	const addonFiles = [...new Set(files.map(file => path.basename(file)))];
 	if (addonFiles.length === 0) throw new Error(`No native addon files found for ${tag}`);
-	for (const file of addonFiles) {
+	each(addonFiles, file => {
 		if (!file.endsWith(".node")) throw new Error(`Leaf ${tag} includes non-addon file: ${file}`);
-	}
+	});
 	const main = selectPrimaryAddonFile(tag, addonFiles);
 	return {
 		name: `@oh-my-pi/pi-natives-${tag}`,
@@ -133,7 +134,7 @@ export async function generateNpmPackages({
 	const npmDir = path.join(packageDir, "npm");
 	const leaves: GeneratedLeafPackage[] = [];
 
-	for (const target of selectTargets(tags)) {
+	await eachAsync(selectTargets(tags), async target => {
 		const files = await discoverAddonFiles(nativeDir, target.tag);
 		const manifestFiles = files.length > 0 ? files : [expectedAddonFilenames(target.tag)[0]];
 		const manifest = buildLeafManifest({ ...target, files: manifestFiles, version: manifestVersion });
@@ -145,25 +146,25 @@ export async function generateNpmPackages({
 			const fileList = missing ? "missing" : files.join(", ");
 			console.log(`DRY RUN generate ${manifest.name} (${fileList}) -> ${path.relative(packageDir, leafDir)}`);
 			console.log(JSON.stringify(manifest, null, "\t"));
-			continue;
+			return;
 		}
 
 		if (missing) throw new Error(`Missing native addon files for ${target.tag} in ${nativeDir}`);
 		await fs.rm(leafDir, { recursive: true, force: true });
 		await fs.mkdir(leafDir, { recursive: true });
-		for (const file of files) {
+		await eachAsync(files, async file => {
 			await fs.copyFile(path.join(nativeDir, file), path.join(leafDir, file));
-		}
-		for (const file of NATIVE_LEAF_LEGAL_FILES) {
+		});
+		await eachAsync(NATIVE_LEAF_LEGAL_FILES, async file => {
 			const source = path.join(packageDir, file);
 			if (!(await Bun.file(source).exists())) {
 				throw new Error(`Missing legal payload ${file} for generated native leaf ${target.tag}`);
 			}
 			await fs.copyFile(source, path.join(leafDir, file));
-		}
+		});
 		await Bun.write(path.join(leafDir, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
 		await Bun.write(path.join(leafDir, "README.md"), buildReadme(target.tag, manifest));
-	}
+	});
 
 	return leaves;
 }
@@ -171,16 +172,24 @@ export async function generateNpmPackages({
 /** Parse repeatable `--tag <tag>` / `--tag=<tag>` flags; undefined means all targets. */
 function parseTagArgs(argv: readonly string[]): readonly string[] | undefined {
 	const tags: string[] = [];
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
-		if (arg === "--tag") {
-			const value = argv[i + 1];
-			if (!value) throw new Error("--tag requires a native target tag");
-			tags.push(value);
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i];
+			if (arg === "--tag") {
+				const value = argv[i + 1];
+				if (!value) throw new Error("--tag requires a native target tag");
+				tags.push(value);
+				i++;
+			} else if (arg.startsWith("--tag=")) {
+				tags.push(arg.slice("--tag=".length));
+			}
+
 			i++;
-		} else if (arg.startsWith("--tag=")) {
-			tags.push(arg.slice("--tag=".length));
-		}
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return tags.length > 0 ? tags : undefined;
 }

@@ -4,6 +4,7 @@ import { DEFAULT_DB_FILENAME, dataDir } from "./config";
 import { BankManager } from "./core/banks";
 import { BeamMemory, type RecallOptions } from "./core/beam";
 import { addTriple, queryTriples } from "./core/triples";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -471,7 +472,9 @@ function serialize(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(serialize);
 	if (value !== null && typeof value === "object") {
 		const out: Record<string, unknown> = {};
-		for (const key in value) out[key] = serialize((value as Record<string, unknown>)[key]);
+		each(forInKeys(value), key => {
+			out[key] = serialize((value as Record<string, unknown>)[key]);
+		});
 		return out;
 	}
 	return value;
@@ -540,9 +543,9 @@ async function handleRecall(args: ToolArguments): Promise<ToolResult> {
 			authorType: optionalStringArg(args, "author_type"),
 			channelId: optionalStringArg(args, "channel_id"),
 		};
-		for (const key of ["vec_weight", "fts_weight", "importance_weight"] as const) {
+		each(["vec_weight", "fts_weight", "importance_weight"] as const, key => {
 			if (key in args) options[key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())] = args[key];
-		}
+		});
 		const results = (await beam.recall(query, topK, options)).map(row => ({ ...row, bank }));
 		return { status: "ok", query, count: results.length, results: serialize(results), bank };
 	});

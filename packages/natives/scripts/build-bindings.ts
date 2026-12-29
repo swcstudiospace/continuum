@@ -17,6 +17,7 @@ import { $ } from "bun";
 import { resolveLocalHostAddon } from "../../../scripts/host-detect";
 import { stampNativeVersion } from "../../../scripts/stamp-native-version";
 import { generateEnumExports } from "./gen-enums";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 // pcre2-sys prefers a system libpcre2 when pkg-config finds one. Keep the
 // static build so the local addon never retains host Homebrew paths.
@@ -87,11 +88,11 @@ if (!Bun.env.RUSTFLAGS) {
 async function cleanupStaleTemps(dir: string): Promise<void> {
 	try {
 		const entries = await fs.readdir(dir);
-		for (const entry of entries) {
+		await eachAsync(entries, async entry => {
 			if (entry.includes(".tmp.") || entry.includes(".old.") || entry.includes(".new.")) {
 				await fs.unlink(path.join(dir, entry)).catch(() => {});
 			}
-		}
+		});
 	} catch {
 		// Directory might not exist yet
 	}

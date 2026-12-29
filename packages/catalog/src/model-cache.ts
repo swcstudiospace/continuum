@@ -18,6 +18,18 @@ import {
 import { LRUCache } from "@oh-my-pi/pi-utils/lru";
 import rules from "./compat/rules.json" with { type: "json" };
 import type { Api, Model } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	drain,
+	each,
+	first,
+	forInKeys,
+	iterateAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // Rows persist fully materialized Models so compatible warm-cache reads do not
 // rerun the compat cascade. Request headers are intentionally omitted:
@@ -213,10 +225,15 @@ async function yieldSlice(): Promise<void> {
  * budget is shared by every model-refresh loop running in that turn.
  */
 export async function forEachInSlices<T>(items: readonly T[], visit: (item: T, index: number) => void): Promise<void> {
-	for (let index = 0; index < items.length; index++) {
-		if (sliceSpent()) await yieldSlice();
-		visit(items[index], index);
-	}
+	await iterateAsync(
+		0 as number,
+		index => index < items.length,
+		index => index + 1,
+		async (index: number) => {
+			if (sliceSpent()) await yieldSlice();
+			visit(items[index], index);
+		},
+	);
 }
 
 type StoredRowState = Pick<
@@ -337,9 +354,9 @@ function withFreshness<TApi extends Api>(
 }
 
 function invalidateReadPath(resolvedPath: string): void {
-	for (const key of readRowCache.keys()) {
+	each(readRowCache.keys(), key => {
 		if (key.startsWith(`${resolvedPath} `)) readRowCache.delete(key);
-	}
+	});
 }
 
 function initializeDb(db: Database): void {
@@ -580,26 +597,29 @@ export function staticCatalogSources(
 				const stmt = db.query<CacheRowMeta, [string, string, string]>(`
 					WITH wanted(id) AS (SELECT value FROM json_each(?))
 					SELECT ${CACHE_ROW_COLUMNS} ${CACHE_ROW_FROM} WHERE m.version = ${CACHE_SCHEMA_VERSION}`);
-				for (const row of stmt.iterate(JSON.stringify(namespaces), compactModelPolicy, plainModelPolicy)) {
+				each(stmt.iterate(JSON.stringify(namespaces), compactModelPolicy, plainModelPolicy), row => {
 					byNamespace.set(row.provider_id, row);
-				}
+				});
 			}
 			const updatedAt = new Map<string, number>();
 			const members = new Map<string, string>();
-			const identities = [];
-			for (const id of namespaces) {
-				const row = byNamespace.get(id);
-				if (!row) {
-					identities.push([id]);
-					continue;
-				}
-				if (!row.models_hash) return undefined;
-				const state = rowState(row);
-				updatedAt.set(id, state.updatedAt);
-				const age = now - state.updatedAt;
-				const member = `${payloadIdentity(row)}:${state.authoritative}:${age >= 0 && age <= ttlMs}`;
-				members.set(id, member);
-				identities.push([id, member]);
+			const identities: string[][] = [];
+			{
+				const walked = first(namespaces, id => {
+					const row = byNamespace.get(id);
+					if (!row) {
+						identities.push([id]);
+						return;
+					}
+					if (!row.models_hash) return returning(undefined);
+					const state = rowState(row);
+					updatedAt.set(id, state.updatedAt);
+					const age = now - state.updatedAt;
+					const member = `${payloadIdentity(row)}:${state.authoritative}:${age >= 0 && age <= ttlMs}`;
+					members.set(id, member);
+					identities.push([id, member]);
+				});
+				if (walked) return walked.value;
 			}
 			return {
 				identity: `${plainModelPolicy}:${Bun.hash(JSON.stringify(identities)).toString(36)}`,
@@ -930,15 +950,17 @@ type CompatCopy = () => Record<string, unknown>;
 /** Resolved compat is mostly primitive flags. Find the mutable fields once per anchor. */
 function prepareCompatCopy(anchor: Record<string, unknown>): CompatCopy {
 	const nested: string[] = [];
-	for (const key in anchor) {
-		if (!Object.hasOwn(anchor, key)) continue;
+	each(forInKeys(anchor), key => {
+		if (!Object.hasOwn(anchor, key)) return;
 		const value = anchor[key];
 		if (value !== null && typeof value === "object") nested.push(key);
-	}
+	});
 	return () => {
 		const copy = { ...anchor };
 		// Even "__proto__" is already an own data property of the spread.
-		for (const key of nested) copy[key] = cloneJsonTree(anchor[key]);
+		each(nested, key => {
+			copy[key] = cloneJsonTree(anchor[key]);
+		});
 		return copy;
 	};
 }
@@ -948,23 +970,35 @@ function parseMaterializedModels<TApi extends Api>(serialized: string, policy: s
 		const parsed: unknown = JSON.parse(serialized);
 		if (!Array.isArray(parsed)) return null;
 		let copies: CompatCopy[] | undefined;
-		for (let i = 0; i < parsed.length; i++) {
-			const model = parsed[i];
-			const ref = model?.compat;
-			if (typeof ref === "number") {
-				if (policy !== compactModelPolicy || !Number.isInteger(ref) || ref < 0 || ref >= i) return null;
-				const compat = parsed[ref].compat;
-				if (compat === undefined) return null;
-				copies ??= [];
-				const copy = (copies[ref] ??= prepareCompatCopy(compat));
-				copies[i] = copy; // Backward references can themselves be referenced.
-				model.compat = copy();
+		{
+			let i = 0;
+			const spin = (budget: number): Returned<Model<TApi>[] | null> | Break | undefined => {
+				if (!(i < parsed.length)) return BREAK;
+				const model = parsed[i];
+				const ref = model?.compat;
+				if (typeof ref === "number") {
+					if (policy !== compactModelPolicy || !Number.isInteger(ref) || ref < 0 || ref >= i)
+						return returning(null);
+					const compat = parsed[ref].compat;
+					if (compat === undefined) return returning(null);
+					copies ??= [];
+					const copy = (copies[ref] ??= prepareCompatCopy(compat));
+					copies[i] = copy; // Backward references can themselves be referenced.
+					model.compat = copy();
+				}
+				if (!isMaterializedModel(model)) return returning(null);
+				// JSON.parse owns these rows; restore the optional value in place rather
+				// than copying every property of every model into a second array.
+				const restoring: { supportsComputerUseConfig?: boolean | null } = model;
+				if (restoring.supportsComputerUseConfig === null) restoring.supportsComputerUseConfig = undefined;
+
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			{
+				const walked1 = unfold(() => spin(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
-			if (!isMaterializedModel(model)) return null;
-			// JSON.parse owns these rows; restore the optional value in place rather
-			// than copying every property of every model into a second array.
-			const restoring: { supportsComputerUseConfig?: boolean | null } = model;
-			if (restoring.supportsComputerUseConfig === null) restoring.supportsComputerUseConfig = undefined;
 		}
 		return parsed as Model<TApi>[];
 	} catch {
@@ -1120,7 +1154,7 @@ export function readModelCaches<TApi extends Api>(
 			const generation = shared || pinnedDbs.has(resolvedPath) ? dbReadGeneration(db) : null;
 			const pending = new Map<string, { key: string; cached: ReadRowCacheEntry | undefined }>();
 			const bindings: (string | null)[] = [];
-			for (const id of providerIds) {
+			each(providerIds, id => {
 				const key = readCacheKey(resolvedPath, id);
 				const cached = readRowCache.get(key);
 				if (generation !== null && cached?.generation === generation) {
@@ -1130,7 +1164,7 @@ export function readModelCaches<TApi extends Api>(
 					pending.set(id, { key, cached });
 					bindings.push(id, cached?.meta?.models_hash || null, cached?.meta?.materialization_policy ?? null);
 				}
-			}
+			});
 			if (pending.size === 0) return entries;
 			// Stream instead of collecting all payload strings for a large catalog.
 			const values = "(?,?,?),".repeat(pending.size).slice(0, -1);
@@ -1139,28 +1173,28 @@ export function readModelCaches<TApi extends Api>(
 			);
 			try {
 				bindings.push(compactModelPolicy, plainModelPolicy);
-				for (const row of stmt.iterate(...bindings)) {
+				each(stmt.iterate(...bindings), row => {
 					const { key, cached } = pending.get(row.provider_id)!;
 					const entry = rememberRow<TApi>(db, key, row.provider_id, cached, row, generation, ttlMs, now);
 					if (entry) entries.set(row.provider_id, entry);
 					pending.delete(row.provider_id);
-				}
+				});
 			} finally {
 				stmt.finalize();
 			}
-			for (const { key } of pending.values()) {
+			each(pending.values(), ({ key }) => {
 				readRowCache.set(key, { generation, meta: null, entry: null });
-			}
+			});
 			return entries;
 		});
 	} catch {
 		// One unreadable row (or a group exceeding SQLite's binding limit) must
 		// not hide healthy providers. The single reader isolates per-row failures.
 		entries.clear();
-		for (const id of providerIds) {
+		each(providerIds, id => {
 			const entry = readModelCache<TApi>(id, ttlMs, now, dbPath);
 			if (entry) entries.set(id, entry);
-		}
+		});
 		return entries;
 	}
 }
@@ -1253,7 +1287,12 @@ function hasModelHeaders(model: Model<Api>): boolean {
 	if (model.resolveHeaders) return true;
 	const headers = model.headers;
 	if (!headers) return false;
-	for (const _key in headers) return true;
+	{
+		const walked2 = first(forInKeys(headers), (_key): Returned<boolean> | undefined => {
+			return returning(true);
+		});
+		if (walked2) return walked2.value;
+	}
 	return false;
 }
 
@@ -1276,11 +1315,17 @@ function toCachedModel<TApi extends Api>(model: Model<TApi>): PersistedModel<TAp
 /** Whether two in-memory header records are byte-for-byte equivalent. */
 function headersEqual(left: Record<string, string> | undefined, right: Record<string, string> | undefined): boolean {
 	if (!left || !right) return left === right;
-	for (const key in left) {
-		if (right[key] !== left[key]) return false;
+	{
+		const walked3 = first(forInKeys(left), (key): Returned<boolean> | undefined => {
+			if (right[key] !== left[key]) return returning(false);
+		});
+		if (walked3) return walked3.value;
 	}
-	for (const key in right) {
-		if (!(key in left)) return false;
+	{
+		const walked4 = first(forInKeys(right), (key): Returned<boolean> | undefined => {
+			if (!(key in left)) return returning(false);
+		});
+		if (walked4) return walked4.value;
 	}
 	return true;
 }
@@ -1566,7 +1611,9 @@ export function writeModelCache<TApi extends Api>(
 		const claim = claimWrite();
 		readRowCache.delete(key);
 		const builder = new CacheRowBuilder(staticHeaderSources, restorableHeaderFallback);
-		for (const model of models) builder.add(model);
+		each(models, model => {
+			builder.add(model);
+		});
 		const write = builder.finish(providerId, updatedAt, authoritative, staticFingerprint);
 		const outcome = runModelCacheDb(resolvedPath, shared, db =>
 			storedRowUnchanged(db, write) ? "skipped" : db.transaction(() => applyCacheRowWrite(db, write)).immediate(),
@@ -1681,9 +1728,12 @@ function settleQueuedWrite(job: QueuedCacheWrite, outcome: ModelCacheWriteOutcom
 }
 
 function failQueuedWrites(resolvedPath: string): void {
-	for (const job of writeQueue.filter(queued => queued.resolvedPath === resolvedPath)) {
-		settleQueuedWrite(job, "failed");
-	}
+	each(
+		writeQueue.filter(queued => queued.resolvedPath === resolvedPath),
+		job => {
+			settleQueuedWrite(job, "failed");
+		},
+	);
 }
 
 /**
@@ -1695,12 +1745,15 @@ function failQueuedWrites(resolvedPath: string): void {
  */
 async function drainCacheWrites(): Promise<void> {
 	let lockWaitStart: number | undefined;
-	try {
-		while (writeQueue.length > 0) {
+	// `drain` clears `writerActive` in the same turn as the check that finds the
+	// queue empty, so a row enqueued afterwards always starts a new writer.
+	await drain(
+		() => writeQueue.length > 0,
+		async () => {
 			if (sliceSpent()) {
 				await yieldSlice();
-				// Aborted rows leave the queue while the writer yields.
-				if (writeQueue.length === 0) break;
+				// Aborted rows leave the queue while the writer yields; `drain` releases on an empty queue.
+				if (writeQueue.length === 0) return;
 			}
 			const { resolvedPath, shared } = writeQueue[0];
 			let landed: boolean;
@@ -1709,24 +1762,25 @@ async function drainCacheWrites(): Promise<void> {
 			} catch {
 				failQueuedWrites(resolvedPath);
 				lockWaitStart = undefined;
-				continue;
+				return;
 			}
 			if (landed) {
 				lockWaitStart = undefined;
-				continue;
+				return;
 			}
 			const now = performance.now();
 			lockWaitStart ??= now;
 			if (now - lockWaitStart >= getDbBusyTimeoutMs()) {
 				failQueuedWrites(resolvedPath);
 				lockWaitStart = undefined;
-				continue;
+				return;
 			}
 			await Bun.sleep(WRITE_LOCK_RETRY_MS);
-		}
-	} finally {
-		writerActive = false;
-	}
+		},
+		() => {
+			writerActive = false;
+		},
+	);
 }
 
 /**
@@ -1741,15 +1795,15 @@ function landQueuedWrites(db: Database, resolvedPath: string): boolean {
 	const landedNow = new Map<string, number>();
 	let failing: QueuedCacheWrite | undefined;
 	try {
-		for (const job of writeQueue) {
-			if (job.resolvedPath !== resolvedPath) continue;
+		first(writeQueue, job => {
+			if (job.resolvedPath !== resolvedPath) return;
 			failing = job;
 			const outcome = isSuperseded(job.key, job.claim, landedNow) ? "superseded" : applyCacheRowWrite(db, job.write);
 			failing = undefined;
 			if (outcome !== "superseded") recordLandedClaim(job.key, job.claim, landedNow);
 			landed.push({ job, outcome });
-			if (sliceSpent()) break;
-		}
+			if (sliceSpent()) return BREAK;
+		});
 		db.run("COMMIT");
 	} catch (error) {
 		try {
@@ -1765,11 +1819,15 @@ function landQueuedWrites(db: Database, resolvedPath: string): boolean {
 		if (failing) {
 			settleQueuedWrite(failing, "failed");
 		} else {
-			for (const { job } of landed) settleQueuedWrite(job, "failed");
+			each(landed, ({ job }) => {
+				settleQueuedWrite(job, "failed");
+			});
 		}
 		return true;
 	}
-	for (const { job, outcome } of landed) settleQueuedWrite(job, outcome);
+	each(landed, ({ job, outcome }) => {
+		settleQueuedWrite(job, outcome);
+	});
 	return true;
 }
 
