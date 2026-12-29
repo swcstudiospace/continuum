@@ -1,5 +1,4 @@
 import { beforeAll, describe, expect, it, spyOn } from "bun:test";
-import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { Tokenizer } from "@swcstudio/continuum-agent-core";
 import type { ResetCreditTarget, UsageReport } from "@swcstudio/continuum-ai";

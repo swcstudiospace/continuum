@@ -13,7 +13,9 @@ import { executeBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/sl
 // loop machinery they serve remains until Wave 4.
 test("the retired /loop command no longer dispatches", async () => {
 	const handleLoopCommand = vi.fn(async (_args?: string) => "fix the tests");
-	const runtime = { ctx: { handleLoopCommand, composer: { clearDraft: vi.fn() } } } as unknown as BuiltinSlashCommandRuntime;
+	const runtime = {
+		ctx: { handleLoopCommand, composer: { clearDraft: vi.fn() } },
+	} as unknown as BuiltinSlashCommandRuntime;
 	expect(await executeBuiltinSlashCommand("/loop 10m fix the tests", runtime)).toBe(false);
 	expect(handleLoopCommand).not.toHaveBeenCalled();
 });
