@@ -3,31 +3,14 @@ import * as path from "node:path";
 import { getWorktreeDir, isEnoent, isRecord } from "@swcstudio/continuum-utils";
 import type { OvnfsCheckout } from "./backend";
 
-/** Reserved metadata directory in the managed worktree base. */
-export const OVNFS_RECORD_DIR = ".ovnfs";
+/** Metadata directory, in the isolation base, of ovnfs checkouts earlier releases moved sessions into. */
+const OVNFS_RECORD_DIR = ".ovnfs";
 
 /** The source-to-checkout relationship outlives the checkout for session resumption. */
 export interface OvnfsRecord extends OvnfsCheckout {
 	root: string;
 	source: string;
 	removed?: boolean;
-}
-
-function recordPath(record: OvnfsRecord): string {
-	const key = Bun.hash(JSON.stringify([record.command, record.checkout, record.created])).toString(16);
-	return path.join(getWorktreeDir(OVNFS_RECORD_DIR), `${key}.json`);
-}
-
-/** Publish a checkout record or its removal without exposing a partially written record. */
-export async function writeOvnfsRecord(record: OvnfsRecord): Promise<void> {
-	const target = recordPath(record);
-	const temp = `${target}.${crypto.randomUUID()}.tmp`;
-	try {
-		await Bun.write(temp, JSON.stringify(record));
-		await fs.rename(temp, target);
-	} finally {
-		await fs.rm(temp, { force: true });
-	}
 }
 
 /** Read checkout provenance, including entries whose mount or source has disappeared. */

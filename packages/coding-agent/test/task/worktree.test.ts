@@ -229,10 +229,7 @@ describe("worktree isolation helpers", () => {
 				const unavailable = new Error("ISO_UNAVAILABLE: btrfs source is not a subvolume");
 				const { Btrfs, Rcopy } = natives.IsoBackendKind;
 				const isoResolve = vi.spyOn(natives, "isoResolve").mockResolvedValue(resolution(Btrfs, Rcopy));
-				const isoStart = vi
-					.spyOn(natives, "isoStart")
-					.mockRejectedValueOnce(unavailable)
-					.mockResolvedValueOnce(undefined);
+				const isoStart = vi.spyOn(natives, "isoStart").mockRejectedValueOnce(unavailable);
 				vi.spyOn(natives, "isoIsUnavailableError").mockImplementation(message =>
 					message.startsWith("ISO_UNAVAILABLE:"),
 				);
@@ -241,12 +238,60 @@ describe("worktree isolation helpers", () => {
 				const handle = await ensureIsolation(repo, longTaskId);
 
 				expect(isoResolve).toHaveBeenCalledWith(null);
-				expect(isoStart.mock.calls.map(call => call[0])).toEqual([Btrfs, Rcopy]);
+				// The plain copy never goes through the native backend, which would register a Git worktree.
+				expect(isoStart.mock.calls.map(call => call[0])).toEqual([Btrfs]);
 				expect(handle).toMatchObject({ backend: Rcopy, fellBack: true, fallbackReason: unavailable.message });
 				const isolationSegment = path.basename(path.dirname(handle.mergedDir));
 				expect(path.basename(handle.mergedDir)).toBe("m");
 				expect(isolationSegment).not.toContain(longTaskId);
 				expect(isolationSegment.length).toBeLessThanOrEqual(12);
+			});
+		});
+
+		it.skipIf(isWindows)("mirrors the dirty tree in a plain copy the source repository never hears of", async () => {
+			const source = await createGitRepo({
+				".gitignore": "ignored/\n",
+				"deleted.txt": "gone\n",
+				"dir/inner.txt": "inner\n",
+				"edited.txt": "v1\n",
+				"run.sh": "#!/bin/sh\n",
+			});
+			await fs.chmod(path.join(source, "run.sh"), 0o755);
+			await runGit(source, ["commit", "-q", "-am", "executable"]);
+			await fs.rm(path.join(source, "deleted.txt"));
+			await fs.rm(path.join(source, "dir"), { recursive: true });
+			await fs.mkdir(path.join(source, "elsewhere"));
+			// `dir/inner.txt` now resolves through a symlink: Git sees it as deleted.
+			await writeFiles(source, { "elsewhere/inner.txt": "other\n", "edited.txt": "v2\n", "staged.txt": "new\n" });
+			await fs.symlink("elsewhere", path.join(source, "dir"));
+			await fs.mkdir(path.join(source, "ignored"));
+			await writeFiles(source, { "ignored/build.o": "bulk\n" });
+			await runGit(source, ["add", "staged.txt"]);
+			const nested = path.join(source, "nested");
+			await fs.mkdir(nested);
+			await initRepo(nested);
+			await commitFiles(nested, { "own.txt": "nested\n" }, "nested");
+			const status = await runGit(source, ["status", "--porcelain=v1"]);
+			const head = await runGit(source, ["rev-parse", "HEAD"]);
+
+			await withRcopyIsolation(async () => {
+				const handle = await ensureIsolation(source, "plain-copy");
+				const copy = handle.mergedDir;
+				expect(await runGit(copy, ["status", "--porcelain=v1"])).toBe(status);
+				expect(await runGit(copy, ["diff", "--cached", "--name-only"])).toBe("staged.txt");
+				expect(await fs.readFile(path.join(copy, "nested/own.txt"), "utf8")).toBe("nested\n");
+				expect(await fs.readlink(path.join(copy, "dir"))).toBe("elsewhere");
+				expect((await fs.stat(path.join(copy, "run.sh"))).mode & 0o111).not.toBe(0);
+				await expect(fs.stat(path.join(copy, "ignored"))).rejects.toMatchObject({ code: "ENOENT" });
+
+				await runGit(copy, ["commit", "-q", "-am", "inside"]);
+				expect((await runGit(source, ["worktree", "list", "--porcelain"])).match(/^worktree /gm)).toHaveLength(1);
+				await expect(fs.stat(path.join(source, ".git", "worktrees"))).rejects.toMatchObject({ code: "ENOENT" });
+
+				await cleanupIsolation(handle);
+				await expect(fs.stat(path.dirname(copy))).rejects.toMatchObject({ code: "ENOENT" });
+				expect(await runGit(source, ["rev-parse", "HEAD"])).toBe(head);
+				expect(await runGit(source, ["status", "--porcelain=v1"])).toBe(status);
 			});
 		});
 
@@ -569,6 +614,7 @@ describe("detachGitDir", () => {
 			let moduleCommit = "";
 			for (const backend of ["copy", "rcopy"]) {
 				if (backend === "copy") {
+					vi.spyOn(natives, "isoResolve").mockResolvedValueOnce(resolution(natives.IsoBackendKind.LinuxReflink));
 					vi.spyOn(natives, "isoStart").mockImplementationOnce(async (_kind, source, destination) => {
 						await fs.cp(source, destination, { recursive: true });
 					});

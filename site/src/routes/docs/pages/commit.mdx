@@ -2,7 +2,7 @@
 group: Tools & capabilities
 slug: commit
 title: Commits & git
-lede: Commit only what Continuum changed, review and stage by hand in a git view, and move risky work into a worktree.
+lede: Commit only what Continuum changed, and review and stage by hand in a git view.
 ---
 
 Continuum never commits on its own. When you want a commit, pick the tool that fits:
@@ -12,7 +12,6 @@ Continuum never commits on its own. When you want a commit, pick the tool that f
 | A commit of Continuum's own changes, leaving your other edits alone | `/commit` in the session |
 | Conventional commits for everything staged, split by topic, with changelog entries | `continuum commit` in your shell |
 | To read diffs, stage hunks, discard changes, and commit by hand | `/git` in the session, or `continuum git` in your shell |
-| To keep a session's work out of your main checkout | `/wt` |
 
 ## Commit what Continuum changed with `/commit`
 
@@ -122,42 +121,11 @@ The header of the unstaged list also has a wand: describe what belongs in the co
 
 `continuum git` needs an interactive terminal. In a script it exits with **Continuum git is interactive and requires a TTY**.
 
-## Move a session into a worktree with `/wt`
+## Protect a shared checkout
 
-A worktree is a second checkout of the same repository on its own branch. `/wt` creates one and moves the running session into it, uncommitted changes included, so the work no longer touches your main checkout.
+Continuum works in your project folder and never creates git worktrees. Turn on `bash.gitGuard` when several agents share that folder: it refuses git commands that discard or move work, such as `git reset --hard`, `git stash`, and `git rebase`. It is off by default.
 
-```text
-/wt
-/wt fix/token-refresh
-```
-
-Without a name, the branch is `wt/` followed by the date and time. Continuum stops the current turn, creates the worktree, switches the session's folder, and confirms with a line such as **Moved to worktree … on branch … (… uncommitted changes carried over)**. The repository's `post-checkout` hook runs in the new worktree. `/worktree` is the same command.
-
-Your original checkout keeps its changes too, unless `worktree.cleanSource` is on.
-
-On systems where Continuum's copy-on-write checkout tool, ovnfs, is available, `/wt` creates an ovnfs checkout instead. The confirmation says so and names the command that brings its commits back: `ovnfs land <name>`.
-
-| Setting | Default | What it does |
-|---|---|---|
-| `worktree.onStart` | `off` | `ask` offers a worktree at the start of each new interactive session. `create` always starts in one. |
-| `worktree.onExit` | `keep` | What happens on exit to worktrees created since Continuum started: `keep`, `ask`, `remove` (only those with nothing to lose; otherwise asks), or `force` (removes all). |
-| `worktree.cleanSource` | `false` | After `/wt`, resets the original checkout and removes its untracked files, since they now live in the worktree. |
-| `worktree.clone` | `true` | Worktrees from pull request checkouts and from `git worktree add` start as a copy-on-write clone of the current checkout, so ignored files carry over: build output such as `node_modules`, and also secrets such as `.env`. |
-| `worktree.base` | `~/.continuum/wt` | Where Continuum keeps the worktrees it manages. `CONTINUUM_WORKTREE_DIR` overrides it. |
-| `bash.gitGuard` | `false` | Refuses git commands that discard or move work in your main checkout, such as `git reset --hard`, `git stash`, and `git rebase`. In a worktree they still run. |
-
-Manage worktrees from your shell with `continuum worktree` (or `continuum wt`):
-
-```sh
-continuum worktree                          # list worktrees Continuum manages
-continuum worktree clear --dry-run          # show orphaned worktrees that would be removed
-continuum worktree clear                    # remove them
-continuum worktree add -b feature ../feature origin/main
-```
-
-`clear --all` also removes worktrees that are still in use. `add` takes the same arguments as `git worktree add`.
-
-Subagents can work in isolated copies as well. See [Subagents](/docs/subagents).
+Subagents can work in isolated copies. See [Subagents](/docs/subagents).
 
 ## Troubleshooting
 
@@ -168,9 +136,6 @@ Subagents can work in isolated copies as well. See [Subagents](/docs/subagents).
 | **No changes to commit.** from `continuum commit` | Nothing is staged or modified. With `--push`, Continuum pushes existing commits instead. |
 | `continuum commit` staged files you did not want | The index was empty, so everything was staged. Run `git reset` to unstage (your edits stay), stage the right files, and preview again. |
 | A hook rejected the commit | Fix what the hook reports. Check `git status` and `git log` before retrying a split. |
-| **Worktree creation failed: Not inside a git repository** | Start Continuum inside a git checkout. |
-| **Branch '…' already exists; pick another name.** | Give `/wt` a new branch name. |
-| **Cannot create a worktree: … has no commits.** | Make a first commit, then run `/wt` again. |
 | The git branch and status are missing from the status line | Check that `git.enabled` is on. |
 
 ## Related

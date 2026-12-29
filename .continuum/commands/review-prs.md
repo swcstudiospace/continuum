@@ -1,6 +1,6 @@
 # Review PRs
 
-Parallel PR triage: decide merge-worthiness, prepare rebased worktrees, fix blockers, return them for human merge.
+PR triage: decide merge-worthiness in parallel, then check out worthy PRs one after another in the project folder, rebase, fix blockers, and return the branches for human merge. NEVER create a git worktree or a second clone.
 
 ## Arguments
 
@@ -22,11 +22,9 @@ Pass supplied qualifiers verbatim in `query`; add `is:open` unless present. Time
 
 ## 2. One parallel `task` subagent/PR
 
-Assign each PR's number, head ref, author, and workflow. Agents isolate; use `irc` only if a fix on PR A obviously conflicts with PR B.
+Assign each PR's number, head ref, author, and the steps below. Subagents only read: they NEVER check out, edit, or commit.
 
-### Required subagent workflow
-
-#### Read and decide
+### Read and decide
 
 1. Read `pr://<N>` (comments default; `?comments=0` skips) and `pr://<N>/diff` (changed-file listing). Full unified diff: `pr://<N>/diff/all`; file slice: `pr://<N>/diff/<i>`.
 2. Check `git log origin/main` and `gh search prs` for an already-landed equivalent.
@@ -37,37 +35,15 @@ Assign each PR's number, head ref, author, and workflow. Agents isolate; use `ir
 
 Ambiguous: `worthy`; human decides on a real branch.
 
-#### Checkout
+## 3. Prepare worthy PRs, one at a time
 
-```bash
-gh_PR=<NUMBER>
-# pr_checkout creates ~/.continuum/wt/<encoded-repo>/pr-<N>/ and configures push remote
-```
+You do this yourself, after all subagents reported. Uncommitted or untracked files in the project folder → stop and ask.
 
-MUST use `github pr_checkout`, not raw `gh pr checkout`: it creates a dedicated worktree wired for later `pr_push`.
+### Checkout
 
-#### Symlink build artifacts
+`github pr_checkout` for the PR: it switches the project folder to `pr-<N>`, wired for later `pr_push`, and names the previous branch. NEVER raw `gh pr checkout`.
 
-Before any worktree build/test, from the worktree symlink main-checkout outputs to avoid `cargo build` / native-loader recompilation:
-
-```bash
-MAIN="<absolute path to main worktree, e.g. ~/Projects/pi>"
-WT="$(pwd)"
-
-# Rust target dir
-ln -snf "$MAIN/target"        "$WT/target"
-
-# Prebuilt native addon (avoids 30s+ napi-rs rebuild). Link only the .node
-# binaries — the rest of packages/natives/native/ is tracked by git, so
-# folder-level symlinks would shadow PR-modified files and break review.
-for f in "$MAIN"/packages/natives/native/*.node; do
-  [ -e "$f" ] && ln -snf "$f" "$WT/packages/natives/native/"
-done
-```
-
-Before `pr_checkout`, derive `$MAIN` from original cwd: `git rev-parse --show-toplevel`. Symlinks MUST use absolute paths: worktree is outside main repo; relative paths break. NEVER symlink `$MAIN/node_modules` (hoisted `@swcstudio/continuum-*` links resolve into `$MAIN/packages/*`, inherits stale deps, skips `prepare`) or whole `packages/natives/native/` (shadows tracked PR changes).
-
-#### Rebase
+### Rebase
 
 ```bash
 git fetch origin main
@@ -76,54 +52,54 @@ git rebase origin/main
 
 Mechanical conflicts (formatting, import order, adjacent edits): resolve, continue. Semantic conflicts: abort, note final report, do not commit.
 
-#### Review and fix
+### Review and fix
 
 Review for correctness, security, regressions, breaking-change impact, and new-path test coverage. Fix merge blockers only: build/test failure, obvious PR-introduced bugs, or edge cases required by the PR's goal. Do NOT taste-rewrite, unrelated-refactor, or expand scope.
 
-Only after the rebase completes cleanly and static review approves any `package.json`, `bun.lock`, or `prepare`/generator changes, install worktree-local deps before running builds/tests: `bun install --frozen-lockfile` (for untrusted external PRs, run in an isolated environment or pass `--ignore-scripts` and run only audited generators).
+Only after the rebase completes cleanly and static review approves any `package.json`, `bun.lock`, or `prepare`/generator changes, install deps before running builds/tests: `bun install --frozen-lockfile` (for untrusted external PRs, run in an isolated environment or pass `--ignore-scripts` and run only audited generators).
 
-Each fix: read existing patterns; follow `AGENTS.md` conventions; add/update behavior-change tests; run targeted area test files only—no project-wide subagent tests. End with `bun fmt` over union of edited files.
+Each fix: read existing patterns; follow `AGENTS.md` conventions; add/update behavior-change tests; run targeted area test files only—no project-wide tests. End with `bun fmt` over union of edited files.
 
-#### Commit
+### Commit
 
 One conventional commit/logical fix atop rebased PR branch:
 
 ```bash
-git add -A
+git add <edited files>
 git commit -m "fix(<scope>): <what & why>
 
 Addresses review feedback on #<PR>."
 ```
 
-Do NOT amend author commits, push, merge, or force-push author history; human reviews/merges.
+Do NOT amend author commits, push, merge, or force-push author history; human reviews/merges. Then `git switch` back to the previous branch before the next PR.
 
-#### Report
+### Report
 
 Return:
 
 ```
 PR #<N>  <title>
 Decision: worthy | slop | superseded
-Worktree: ~/.continuum/wt/.../pr-<N>   (or: not checked out)
+Branch:   pr-<N>                       (or: not checked out)
 Rebase:   clean | conflicts (resolved | aborted: <reason>)
 Fixes:    <commit shas + one-liners>   (or: none needed)
 Blockers: <anything the human must decide>
 ```
 
-## 3. Aggregate
+## 4. Aggregate
 
-After all agents finish, print:
+After the last PR, print:
 
 ```
 | PR | Title | Decision | Rebase | Fixes | Blockers |
 |----|-------|----------|--------|-------|----------|
 ```
 
-Then worktree paths grouped by decision for `cd` and merge.
+Then branches grouped by decision for merge.
 
 ## Rules
 
-- MUST use parallel subagents, one/PR; NEVER serial loop.
+- MUST use parallel subagents, one/PR, for reading and deciding; checkouts are serial, since the project folder holds one PR at a time.
 - `slop`/`superseded`: skip checkout; record decision only.
 - Fixes limited to merge blockers in that PR's diff.
 - MUST NOT push or merge; human reviews and merges.

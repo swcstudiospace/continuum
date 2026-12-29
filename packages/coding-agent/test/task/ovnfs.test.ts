@@ -1,12 +1,11 @@
 /**
- * A failed ovnfs checkout removal must not erase the record `continuum worktree clear`
- * needs. Reusing the slot moves that record aside; a lost creation reply keeps it.
+ * A failed ovnfs checkout removal must not erase the record naming the checkout.
+ * Reusing the slot moves that record aside; a lost creation reply keeps it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { clearWorktrees } from "@swcstudio/continuum-coding-agent/cli/worktree-cli";
 import { setWorktreesDir } from "@swcstudio/continuum-utils";
 import * as client from "../../src/ovnfs/client";
 import * as daemon from "../../src/ovnfs/daemon";
@@ -140,12 +139,9 @@ describe("ovnfs checkout recovery", () => {
 		expect(await Bun.file(path.join(sibling, ISOLATION_OWNER_FILE)).text()).toBe(owner);
 
 		failRemoval = false;
-		const beforeClear = removed.length;
-		vi.spyOn(console, "log").mockImplementation(() => {});
-		const cleared = await clearWorktrees({ all: false, dryRun: false, json: true });
-		expect(cleared).toEqual({ removed: 1, failed: 0 });
-		expect(removed.slice(beforeClear)).toEqual([STALE]);
-		await expect(fs.stat(sibling)).rejects.toMatchObject({ code: "ENOENT" });
+		const beforeRelease = removed.length;
+		expect(await releaseOvnfsCheckout(sibling)).toBe(true);
+		expect(removed.slice(beforeRelease)).toEqual([STALE]);
 		expect(await readRecord(baseDir)).toEqual(current);
 	});
 

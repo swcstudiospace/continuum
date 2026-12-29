@@ -22,7 +22,7 @@ const onOff = (args: string) => {
  * have none.
  *
  * Host-only commands (lifecycle, plugins, account, collab), workspace
- * relocation (`/move`, `/wt`, `/add-dir`), main modes (`/plan`, `/vibe`,
+ * relocation (`/move`, `/add-dir`), main modes (`/plan`, `/vibe`,
  * `/compact`), and mutating forms (such as `/usage reset`, which spends a saved
  * rate-limit reset, or `/jobs kill`, which cancels a running job) stay with the
  * main session.

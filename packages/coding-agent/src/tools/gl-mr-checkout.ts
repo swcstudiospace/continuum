@@ -1,8 +1,8 @@
 import * as path from "node:path";
 import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
-import type { IsoBackendKind, VcsGitRepo } from "@swcstudio/continuum-natives";
+import type { VcsGitRepo } from "@swcstudio/continuum-natives";
 import * as vcs from "@swcstudio/continuum-natives/vcs";
-import { getWorktreeDir, hashPath } from "@swcstudio/continuum-utils";
+import { hashPath } from "@swcstudio/continuum-utils";
 import { parseGitUrl } from "../extensibility/plugins/git-url";
 import { redactUrlForLog } from "../utils/redact-url";
 import { withRepoLock } from "../utils/repo-lock";
@@ -17,15 +17,14 @@ import {
 import { formatShortSha, pushLine } from "./gh-format";
 import {
 	addForkRemote,
-	ensureCheckoutWorktree,
-	formatCheckoutBatch,
-	formatWorktreeLocation,
+	assertCheckoutSwitchable,
+	type CheckoutSwitch,
+	formatSwitchNote,
 	listRemoteUrls,
-	partitionCheckouts,
+	pushSwitchLines,
 	requireGitRepoRoot,
-	requirePrimaryGitRepoRoot,
 	selectPrCloneUrl,
-	syncCheckoutBranch,
+	switchCheckoutBranch,
 	toLocalBranchRef,
 } from "./gh-pr-checkout";
 import { invalidateAllForNumber } from "./github-cache";
@@ -44,17 +43,14 @@ import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unf
 
 const MR_FETCH_TIMEOUT_MS = 30 * 60 * 1000;
 
-interface MrCheckoutOutcome {
+interface MrCheckoutOutcome extends CheckoutSwitch {
 	mr: GlMrApi;
 	project: string;
 	localBranch: string;
-	worktreePath: string;
 	remoteName: string;
 	remoteUrl: string;
 	sourceBranch: string;
 	isCrossRepository: boolean;
-	reused: boolean;
-	clonedWith?: IsoBackendKind;
 }
 
 export function mrLocalBranchName(projectFull: string, iid: number): string {
@@ -147,30 +143,21 @@ async function ensureMrRemoteWithRepo(
 }
 
 function formatMrCheckoutResult(outcome: MrCheckoutOutcome): string {
-	const { mr, localBranch, worktreePath, remoteName, remoteUrl, sourceBranch, isCrossRepository, reused, clonedWith } =
-		outcome;
-	const lines: string[] = [
-		reused ? `# Merge Request !${mr.iid ?? "?"} Worktree` : `# Checked Out Merge Request !${mr.iid ?? "?"}`,
-		"",
-	];
+	const { mr, localBranch, remoteName, remoteUrl, sourceBranch, isCrossRepository } = outcome;
+	const lines: string[] = [`# Checked Out Merge Request !${mr.iid ?? "?"}`, ""];
 	pushLine(lines, "Title", mr.title ?? undefined);
 	pushLine(lines, "URL", mr.web_url);
 	pushLine(lines, "Target branch", mr.target_branch);
 	pushLine(lines, "Source branch", sourceBranch);
 	pushLine(lines, "Local branch", localBranch);
-	pushLine(lines, "Worktree", formatWorktreeLocation(worktreePath, clonedWith));
+	pushSwitchLines(lines, outcome);
 	pushLine(lines, "Remote", remoteName);
 	pushLine(lines, "Remote URL", redactUrlForLog(remoteUrl));
 	pushLine(lines, "Cross repository", isCrossRepository);
 	if (mr.allow_collaboration !== undefined) {
 		pushLine(lines, "Allow collaboration", mr.allow_collaboration);
 	}
-	lines.push("");
-	lines.push(
-		reused
-			? "Reused the existing MR worktree."
-			: "Created a dedicated worktree for this MR and configured the local branch to push back to the MR source branch.",
-	);
+	lines.push("", formatSwitchNote(outcome, "MR"));
 	return lines.join("\n").trim();
 }
 
@@ -179,11 +166,11 @@ function outcomeToSummary(outcome: MrCheckoutOutcome): GlMrCheckoutSummary {
 		mrIid: outcome.mr.iid,
 		url: outcome.mr.web_url,
 		branch: outcome.localBranch,
-		worktreePath: outcome.worktreePath,
+		path: outcome.path,
+		previousBranch: outcome.previousBranch,
 		remote: outcome.remoteName,
 		remoteBranch: outcome.sourceBranch,
 		reused: outcome.reused,
-		clonedWith: outcome.clonedWith,
 	};
 }
 
@@ -214,7 +201,6 @@ async function checkoutMergeRequest(
 		mr.source_project_id != null && mr.target_project_id != null && mr.source_project_id !== mr.target_project_id;
 
 	const repoRoot = await requireGitRepoRoot(session.cwd, signal);
-	const primaryRepoRoot = await requirePrimaryGitRepoRoot(repoRoot, signal);
 
 	let sourceProject: GlProjectApi | undefined;
 	let expectedSourceProjectFull: string | undefined = isCrossRepository ? undefined : ref.full;
@@ -247,15 +233,13 @@ async function checkoutMergeRequest(
 
 	const projectKey = ref.full.toLowerCase();
 	const localBranch = mrLocalBranchName(projectKey, mrIid);
-	const worktreePath = getWorktreeDir(`${localBranch}-${hashPath(primaryRepoRoot)}`);
 	const mrWebUrl = mr.web_url ?? `https://${ref.host}/${ref.path}/-/merge_requests/${mrIid}`;
 
 	return withRepoLock(
 		repoRoot,
 		async () => {
 			const repository = vcs.requireGit(repoRoot);
-			const existingWorktrees = await repository.worktrees(signal);
-			const existingWorktree = existingWorktrees.find(entry => entry.branch === toLocalBranchRef(localBranch));
+			await assertCheckoutSwitchable(repository, localBranch, signal);
 			const configPrefix = `branch.${localBranch}.`;
 
 			// Branches checked out by releases under the earlier name carry that spelling of the MR keys.
@@ -292,20 +276,11 @@ async function checkoutMergeRequest(
 				);
 			}
 
-			if (existingWorktree) {
-				const existingOid = (await repository.resolveRef(toLocalBranchRef(localBranch), signal)) ?? undefined;
-				if (force && fetchedOid && existingOid !== fetchedOid) {
-					const wtRepo = vcs.requireGit(existingWorktree.path);
-					if (await wtRepo.isDirty(signal)) {
-						throw new ToolError(
-							`Existing MR worktree at ${existingWorktree.path} has uncommitted changes; commit or discard them before passing force=true.`,
-						);
-					}
-					await wtRepo.reset("hard", remoteTrackingRef, signal);
-				}
-			} else {
-				await syncCheckoutBranch(repository, localBranch, remoteTrackingRef, headSha ?? fetchedOid, force, signal);
-			}
+			const switched = await switchCheckoutBranch(
+				repository,
+				{ localBranch, startRef: remoteTrackingRef, expectedOid: headSha ?? fetchedOid, force },
+				signal,
+			);
 
 			await repository.configSet(`${configPrefix}remote`, remote.name, signal);
 			await repository.configSet(`${configPrefix}merge`, `refs/heads/${sourceBranch}`, signal);
@@ -331,27 +306,15 @@ async function checkoutMergeRequest(
 				signal,
 			);
 
-			const { resolvedWorktreePath, clonedWith } = await ensureCheckoutWorktree(
-				session,
-				repository,
-				localBranch,
-				worktreePath,
-				existingWorktrees,
-				existingWorktree,
-				signal,
-			);
-
 			return {
 				mr: { ...mr, iid: mrIid, web_url: mrWebUrl },
 				project: ref.full,
 				localBranch,
-				worktreePath: resolvedWorktreePath,
 				remoteName: remote.name,
 				remoteUrl: remote.url,
 				sourceBranch,
 				isCrossRepository,
-				reused: Boolean(existingWorktree),
-				clonedWith,
+				...switched,
 			};
 		},
 		signal,
@@ -366,37 +329,19 @@ export async function executeMrCheckout(
 	const repo = normalizeOptionalString(params.repo);
 	const force = params.force ?? false;
 	const mrList = normalizePrIdentifierList(params.mr);
-	const mrRefs = mrList.length > 0 ? mrList : [undefined];
-	const isMulti = mrRefs.length > 1;
-
-	const settled = await Promise.allSettled(
-		mrRefs.map(mrRef => checkoutMergeRequest(session, signal, { mrRef, repo, force })),
-	);
-	const { outcomes, failureLines } = partitionCheckouts(settled, mrRefs, "MR", signal);
-	if (failureLines.length > 0) {
-		const text = formatCheckoutBatch("Merge Request", outcomes, formatMrCheckoutResult, settled.length, failureLines);
-		return buildGlTextResult(text, undefined, {
-			repo,
-			checkouts: outcomes.map(outcomeToSummary),
-		});
+	if (mrList.length > 1) {
+		throw new ToolError(
+			"mr_checkout switches the current folder, which holds one MR at a time; pass a single MR. Read the others with mr://<iid> and mr://<iid>/diff.",
+		);
 	}
-
-	if (!isMulti) {
-		const [outcome] = outcomes;
-		return buildGlTextResult(formatMrCheckoutResult(outcome!), outcome!.mr.web_url, {
-			repo: outcome!.project,
-			branch: outcome!.localBranch,
-			worktreePath: outcome!.worktreePath,
-			remote: outcome!.remoteName,
-			remoteBranch: outcome!.sourceBranch,
-			checkouts: [outcomeToSummary(outcome!)],
-		});
-	}
-
-	const text = formatCheckoutBatch("Merge Request", outcomes, formatMrCheckoutResult, settled.length, []);
-	return buildGlTextResult(text, undefined, {
-		repo: repo ?? outcomes[0]?.project,
-		checkouts: outcomes.map(outcomeToSummary),
+	const outcome = await checkoutMergeRequest(session, signal, { mrRef: mrList[0], repo, force });
+	return buildGlTextResult(formatMrCheckoutResult(outcome), outcome.mr.web_url, {
+		repo: outcome.project,
+		branch: outcome.localBranch,
+		path: outcome.path,
+		remote: outcome.remoteName,
+		remoteBranch: outcome.sourceBranch,
+		checkouts: [outcomeToSummary(outcome)],
 	});
 }
 

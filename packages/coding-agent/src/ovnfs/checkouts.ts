@@ -1,10 +1,9 @@
 /**
- * Checkout operations on the daemon an ovnfs command manages, shared by
- * isolated subagent workspaces (`task/ovnfs.ts`) and `/wt` session checkouts
- * (`session/session-worktree.ts`).
+ * Checkout operations on the daemon an ovnfs command manages, used by
+ * isolated subagent workspaces (`task/ovnfs.ts`).
  *
  * @example
- * const reply = await newCheckout("ovnfs", { dir: repoRoot, name: "wt-fix-1a2b3c4", session: sessionId });
+ * const reply = await newCheckout("ovnfs", { dir: repoRoot, name: "continuum-fix-1a2b3c", session: sessionId });
  * await removeCheckout("ovnfs", reply.checkout.name);
  */
 import { callSocket, OvnfsError, socketFeatures } from "./client";
@@ -55,13 +54,9 @@ export async function callOvnfs<T>(command: string, op: string, args: object): P
 }
 
 /** Remove a checkout; one already gone counts as removed. */
-export async function removeCheckout(
-	command: string,
-	checkout: string,
-	options: { keepCommits?: boolean } = {},
-): Promise<void> {
+export async function removeCheckout(command: string, checkout: string): Promise<void> {
 	try {
-		await callOvnfs(command, "rm", { checkout, keep_commits: options.keepCommits });
+		await callOvnfs(command, "rm", { checkout });
 	} catch (err) {
 		if (!(err instanceof OvnfsError && err.code === "not_found")) throw err;
 	}

@@ -108,7 +108,7 @@ queued → preparing → reviewing → publishing → completed
 
 Terminal alternatives are `partial`, `cancelled`, and `failed`. The coordinator creates a restricted, auto-approved scan session with read-only repository inspection tools, read-only LSP, and only `security-reviewer` task workers. Extension discovery, MCP, and IRC are disabled. Model fallback and account rotation are disabled.
 
-For `ref_diff`, execution creates a detached temporary worktree at the pinned head revision and supplies the pinned diff to the review session; cleanup removes that worktree. Other target kinds review the repository root directly.
+For `ref_diff`, execution checks the pinned head revision out into a temporary repository of its own (no Git worktree is registered) and supplies the pinned diff to the review session; cleanup deletes that folder. Other target kinds review the repository root directly.
 
 ### `status`
 
@@ -118,7 +118,7 @@ Requires `operation_id`. It returns:
 Security scan <scan-id>: <phase>; <count> finding(s).
 ```
 
-The full operation snapshot is in `details.operation`. Terminal operations are recovered from the project store across sessions. A process restart marks persisted `running` or `planned` scans as `failed` with `Security scan was interrupted by a process restart` and cleans up a ref-diff target worktree. An unknown ID throws `Unknown security operation: <id>`.
+The full operation snapshot is in `details.operation`. Terminal operations are recovered from the project store across sessions. A process restart marks persisted `running` or `planned` scans as `failed` with `Security scan was interrupted by a process restart` and cleans up a ref-diff target folder. An unknown ID throws `Unknown security operation: <id>`.
 
 ### `cancel`
 
@@ -169,7 +169,7 @@ Import fails closed unless the current project has an `origin` remote whose norm
 - honest coverage completeness, reviewed surfaces, exclusions, deferred work, and open questions;
 - the final Markdown report.
 
-Publication checks cited finding and evidence locations against real files and line counts in the reviewed tree (the pinned head worktree for `ref_diff`). Findings with missing/unreadable paths or out-of-range lines are withheld and reported in `details.droppedFindings`. Grounded paths must be repository-relative and in scope. Repeated findings with the same canonical fingerprint are deduplicated. A second successful publication call fails. If the scan session ends without publication, the scan is persisted as `partial`; a successful publication remains `completed` even if later metrics/output refresh fails.
+Publication checks cited finding and evidence locations against real files and line counts in the reviewed tree (the pinned head checkout for `ref_diff`). Findings with missing/unreadable paths or out-of-range lines are withheld and reported in `details.droppedFindings`. Grounded paths must be repository-relative and in scope. Repeated findings with the same canonical fingerprint are deduplicated. A second successful publication call fails. If the scan session ends without publication, the scan is persisted as `partial`; a successful publication remains `completed` even if later metrics/output refresh fails.
 
 Canonical state is private and project-keyed under Continuum's security state root. A completed native output directory contains:
 

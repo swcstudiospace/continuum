@@ -168,7 +168,6 @@ Slash command state is refreshed:
 - when the editor component is swapped
 - by explicit plugin reload flows such as `/reload keep`
 - when session command-metadata notifications arrive, including live settings changes, skill management, and MCP prompt updates (autocomplete rebuilds from current session state)
-- after `/wt` ran a new worktree's `post-checkout` hook (linked git worktree or ovnfs checkout): once the move and `worktree.cleanSource` are done and reported, `/wt` runs the hook with the arguments `git worktree add` gives it (`vcs.runPostCheckoutHook`, the helper behind `continuum worktree add`) and then refreshes session skills/commands, so they include what the hook added. A failing hook keeps the worktree and shows a warning; the hook cannot be cancelled. An ovnfs checkout has its own git dir without `hooks/`: only a hook found through `core.hooksPath` runs there, not one in the source repo's `.git/hooks`
 
 There is no continuous file watcher for command directories.
 
@@ -426,14 +425,11 @@ Date range (at most `8.64e15` milliseconds); invalid records are rejected before
 history rendering.
 
 Migration is non-destructive until the destination has been selected and
-validated. `/move`, `/wt`, and standalone persistent `!cd` refuse relocation while
+validated. `/move` and standalone persistent `!cd` refuse relocation while
 a BTW request is starting or running, asking the operator to finish or cancel it explicitly.
 For `/move`, the same gate is acquired before confirming or creating a missing
 destination directory and remains held through relocation. A busy request or
 unsaved checkpoint therefore leaves neither a new directory nor a moved session.
-The `/wt` gate is acquired before creating a branch or checkout and remains held
-through session relocation and configured source cleanup, so a busy refusal does
-not leave an unused worktree.
 The `!cd` guard runs before shell execution and remains held through cwd adoption
 or rollback, so a refused command cannot leave the shell in a different directory.
 Cancelled pickers, invalid destinations, and failed moves retain the BTW conversation.

@@ -54,13 +54,13 @@ export const cfgIsolationBackend = register({
 		tab: "tasks",
 		group: "Isolation",
 		label: "Isolation Backend",
-		description: "Backend used for subagent isolation and worktree cloning",
+		description: "Backend used for subagent isolation",
 		options: [
 			{
 				value: "auto",
 				label: "Auto",
 				description:
-					"Isolated subagents and `/wt` use ovnfs checkouts when ovnfs is found; otherwise (and for other worktrees) the PAL picks the best available backend",
+					"Isolated subagents use ovnfs checkouts when ovnfs is found; otherwise the PAL picks the best available backend",
 			},
 			{ value: "apfs", label: "APFS", description: "macOS clonefile reflink (APFS)" },
 			{ value: "btrfs", label: "btrfs", description: "btrfs subvolume snapshot" },
@@ -80,84 +80,7 @@ export const cfgIsolationBackend = register({
 			{
 				value: "rcopy",
 				label: "Recursive copy",
-				description: "git worktree if available, otherwise recursive copy",
-			},
-		],
-	},
-});
-
-export const cfgWorktreeClone = register({
-	id: "worktree.clone",
-	protocolDefault: ["rpc", "acp"],
-	type: "boolean",
-	default: true,
-	ui: {
-		tab: "tasks",
-		group: "Isolation",
-		label: "Clone Checkout into Worktrees",
-		description:
-			"New worktrees from `github pr_checkout` start as a copy-on-write clone of the current checkout so ignored files carry over: build artifacts (node_modules, target) and also ignored secrets such as .env files and signing keys; falls back to a plain checkout when the filesystem cannot clone",
-	},
-});
-
-export const cfgWorktreeCleanSource = register({
-	id: "worktree.cleanSource",
-	protocolDefault: ["rpc", "acp"],
-	type: "boolean",
-	default: false,
-	ui: {
-		tab: "tasks",
-		group: "Isolation",
-		label: "Clean Source Checkout on /wt",
-		description:
-			"When creating a worktree with `/wt`, reset tracked changes and remove untracked files from the original checkout after carrying them over",
-	},
-});
-
-export const cfgWorktreeOnStart = register({
-	id: "worktree.onStart",
-	protocolDefault: ["rpc", "acp"],
-	type: "enum",
-	values: ["off", "ask", "create"] as const,
-	default: "off",
-	ui: {
-		tab: "tasks",
-		group: "Isolation",
-		label: "Worktree on Start",
-		description: "Whether fresh interactive sessions start in a new linked worktree",
-		options: [
-			{ value: "off", label: "Off", description: "Start in the current checkout" },
-			{ value: "ask", label: "Ask", description: "Ask at session start" },
-			{ value: "create", label: "Create", description: "Always start in a new worktree on a `wt/*` branch" },
-		],
-	},
-});
-
-export const cfgWorktreeOnExit = register({
-	id: "worktree.onExit",
-	protocolDefault: ["rpc", "acp"],
-	type: "enum",
-	values: ["keep", "ask", "remove", "force"] as const,
-	default: "keep",
-	ui: {
-		tab: "tasks",
-		group: "Isolation",
-		label: "Worktree on Exit",
-		description: "What to do on exit with worktrees created since Continuum started (on start or with `/wt`)",
-		options: [
-			{ value: "keep", label: "Keep", description: "Leave worktrees in place" },
-			{ value: "ask", label: "Ask", description: "Ask on exit" },
-			{
-				value: "remove",
-				label: "Remove",
-				description:
-					"Remove clean worktrees; ask when they have uncommitted changes or new commits. Gitignored files (e.g. `.env`) are deleted too",
-			},
-			{
-				value: "force",
-				label: "Force Remove",
-				description:
-					"Remove every worktree without asking, even with uncommitted changes. Uncommitted work, gitignored files (e.g. `.env`), and commits only on a detached HEAD are lost; new commits on the branch are kept",
+				description: "Plain file copy, for filesystems without copy-on-write; leaves out gitignored files",
 			},
 		],
 	},
@@ -186,7 +109,7 @@ export const cfgOvnfsPath = register({
 		group: "Isolation",
 		label: "ovnfs Binary",
 		description:
-			"ovnfs executable; unset looks for `ovnfs` on PATH. When it is found, ovnfs checkouts (copy-on-write views of a folder, ready in about a second at any size) serve every separate copy: the system prompt tells agents to open checkouts instead of git worktrees or copies, and with `isolation.backend` on auto, isolated subagents (when allowed) run in checkouts instead of native clones and `/wt` moves the session into a checkout instead of a linked worktree",
+			"ovnfs executable; unset looks for `ovnfs` on PATH. When it is found, ovnfs checkouts (copy-on-write views of a folder, ready in about a second at any size) serve every separate copy: the system prompt tells agents to open checkouts instead of making copies, and with `isolation.backend` on auto, isolated subagents (when allowed) run in checkouts instead of native clones",
 	},
 });
 
@@ -194,7 +117,7 @@ export const cfgOvnfsPath = register({
  * The ovnfs command agents and isolated subagents use (`ovnfs.path`, else `ovnfs`),
  * or `undefined` when that binary is not found. Read by the system prompt (checkout
  * guidance), the bash git guard, and, when `isolation.backend` is auto, the task
- * runner (ovnfs-backed isolation) and `/wt` (ovnfs-backed session worktrees).
+ * runner (ovnfs-backed isolation).
  * Windows paths come back with forward slashes: the command is pasted into
  * bash, which strips backslashes (`C:\Users\…` runs as `C:Users…`).
  */
@@ -247,9 +170,9 @@ export const cfgWorktreeBase = register({
 	ui: {
 		tab: "tasks",
 		group: "Isolation",
-		label: "Worktree Base Directory",
+		label: "Isolation Base Directory",
 		description:
-			"Base directory for agent-managed worktrees — task-isolation copies and `github` PR checkouts all live here. Unset uses ~/.continuum/wt. Must be an absolute or ~-relative path; relative paths are ignored. The CONTINUUM_WORKTREE_DIR env var overrides this.",
+			"Base directory for the copies isolated subagents work in. Unset uses ~/.continuum/wt. Must be an absolute or ~-relative path; relative paths are ignored. The CONTINUUM_WORKTREE_DIR env var overrides this.",
 	},
 });
 effect(cfgWorktreeBase, value => {

@@ -18,8 +18,8 @@ export interface CheckoutRecord {
 
 /**
  * Remove the ovnfs checkouts a task-isolation dir records and report whether it
- * recorded one. Throws when a checkout cannot be removed (the record then stays
- * for a later retry); `continuum worktree clear` calls this before deleting the dir.
+ * recorded one. Throws when a checkout cannot be removed (the record then stays,
+ * naming the checkout for `ovnfs rm`).
  */
 export async function releaseOvnfsCheckout(dir: string): Promise<boolean> {
 	let record: unknown;

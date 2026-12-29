@@ -90,7 +90,6 @@ function toolSession(cwd = process.cwd(), manager?: AsyncJobManager, options: { 
 		settings: Settings.isolated({
 			"launch.enabled": options.launch ?? true,
 			"bashInterceptor.enabled": false,
-			"worktree.clone": false,
 			shellPath: SERVICE_SHELL,
 		}),
 	} as unknown as ToolSession;

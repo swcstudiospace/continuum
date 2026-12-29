@@ -234,7 +234,3 @@ export const updateHelp = { description: "Check for and install updates" } satis
 export const usageHelp = {
 	description: "Show provider usage limits for every authenticated account",
 } satisfies CommandMetadata;
-
-export const worktreeHelp = {
-	description: "List or clear managed Git and ovnfs worktrees, or add a linked Git worktree at a path",
-} satisfies CommandMetadata;

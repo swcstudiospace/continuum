@@ -1,7 +1,6 @@
 import { sanitizeDisplayLine } from "../../extensibility/inventory/display-text";
 import { formatShortSha, pushLine } from "../gh-format";
 import type { OutputMeta } from "../output-meta-format";
-import type { IsoBackendKind } from "@swcstudio/continuum-natives";
 import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const FAILURE_CONCLUSIONS = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
@@ -17,7 +16,7 @@ export interface GhToolDetails {
 	artifactId?: string;
 	repo?: string;
 	branch?: string;
-	worktreePath?: string;
+	path?: string;
 	remote?: string;
 	remoteBranch?: string;
 	headSha?: string;
@@ -35,11 +34,12 @@ export interface GhPrCheckoutSummary {
 	prNumber?: number;
 	url?: string;
 	branch: string;
-	worktreePath: string;
+	path: string;
+	/** Branch the folder was on before; unset when it already held this one. */
+	previousBranch?: string;
 	remote: string;
 	remoteBranch: string;
 	reused: boolean;
-	clonedWith?: IsoBackendKind;
 }
 
 /** Display state of one watched workflow step. */

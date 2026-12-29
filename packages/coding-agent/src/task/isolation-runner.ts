@@ -2,14 +2,14 @@
  * Reusable isolation lifecycle for subagent execution.
  *
  * Both `TaskTool` and the eval `agent()` bridge spawn subagents that can run
- * inside a copy-on-write worktree, capture their changes, and (optionally)
+ * inside an isolated copy of the checkout, capture their changes, and (optionally)
  * apply those changes back to the parent repo. The orchestration is identical
  * for both callers; this module hosts the shared lifecycle so eval `agent()`
  * does not need to round-trip through `TaskTool.#runSpawn`.
  *
  * Shape:
  *   1. {@link prepareIsolationContext} — resolve the git root.
- *   2. {@link runIsolatedSubprocess}    — start worktree, capture its
+ *   2. {@link runIsolatedSubprocess}    — open the copy, capture its
  *                                        baseline, run, capture changes, and
  *                                        transfer cleanup ownership.
  *   3. {@link mergeIsolatedChanges}     — apply captured changes back to the
@@ -109,7 +109,7 @@ function rememberAgentArtifacts(result: SingleResult): SingleResult {
  * Decide the fate of a half-built task branch after apply-back threw.
  *
  * Returns the branch name when it carries at least one commit past `baseSha`
- * — the caller must keep it, because the isolation worktree that also held
+ * — the caller must keep it, because the isolated copy that also held
  * those objects is about to be torn down. Returns `undefined` after deleting
  * a branch that is absent, empty, or still pinned at the baseline, preserving
  * the original stale-branch cleanup for the cases where nothing is at stake.
@@ -202,7 +202,7 @@ export interface IsolatedRunOptions {
 	/**
 	 * Base run options handed to the subagent subprocess. This helper sets
 	 * `worktree`, clears prepared/path extension preloads and custom-tool paths
-	 * (isolated runs re-discover inside the worktree), and forwards everything
+	 * (isolated runs re-discover inside the copy), and forwards everything
 	 * else unchanged.
 	 */
 	baseOptions: ExecutorOptions;
@@ -210,7 +210,7 @@ export interface IsolatedRunOptions {
 	context: IsolationContext;
 	/** Materialises the run's workspace: {@link nativeWorkspace} or `ovnfsWorkspace` (`./ovnfs`). */
 	openWorkspace: OpenWorkspace;
-	/** Stable id used as the isolation worktree namespace and as the branch suffix. */
+	/** Stable id used as the isolated copy's namespace and as the branch suffix. */
 	agentId: string;
 	/** Merge mode driving how changes are captured ("branch" commits, "patch" diffs). */
 	mergeMode: "patch" | "branch";
@@ -354,8 +354,7 @@ async function trackChanges(workspace: IsolationWorkspace, repoRoot: string): Pr
  * isolated run with the same id cannot wipe it: `ensureIsolation`
  * unconditionally removes the deterministic base dir before writing its
  * owner marker. The owner marker, `m` mount, and backend sidecar move along,
- * so `continuum worktree clear` still classifies and reclaims the workspace with
- * native teardown. Backends needing it (mounts, Btrfs subvolumes) record the
+ * so what is needed to tear the workspace down stays with it. Backends needing it (mounts, Btrfs subvolumes) record the
  * sidecar BEFORE the move so it travels atomically — a crash between rename
  * and a later write would leave a mounted workspace with a dead owner and
  * no metadata, and cleanup would traverse the live mount.
@@ -364,10 +363,10 @@ export interface RetainedWorkspace {
 	/** Workspace path to report (unique sibling on success, original dir when the move fails). */
 	dir: string;
 	/**
-	 * False when cleanup metadata is missing that `clear` would need: the
+	 * False when the metadata naming the backend to stop is missing: the
 	 * sidecar could not be written (plausible under the same disk pressure
 	 * that forced retention). The error must then say the mount needs a
-	 * manual unmount instead of advertising plain `worktree clear`.
+	 * manual unmount.
 	 */
 	sidecarOk: boolean;
 }
@@ -475,7 +474,7 @@ interface IsolationErrorContext {
 	/**
 	 * Set when the retained mount's unmount metadata is missing: cleanup
 	 * cannot unmount before removal, so the message must direct a manual
-	 * unmount instead of advertising plain `worktree clear`.
+	 * unmount.
 	 */
 	sidecarMissing?: boolean;
 }
@@ -485,7 +484,7 @@ function renderIsolationError(context: IsolationErrorContext): string {
 }
 
 /**
- * Run a subagent inside an isolation worktree and capture its changes.
+ * Run a subagent inside an isolated copy of the checkout and capture its changes.
  *
  * Branch mode: on success, commits the diff onto `continuum/task/${agentId}` and
  * returns `branchName` + `nestedPatches` (+ `nestedPatchPaths`). On commit

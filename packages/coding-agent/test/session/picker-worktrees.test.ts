@@ -1,18 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { sessionDirForCwd } from "@swcstudio/continuum-coding-agent/session/session-paths";
-import { createSessionWorktree } from "@swcstudio/continuum-coding-agent/session/session-worktree";
+import { hashPath } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { useTempAgentDir } from "../helpers/session-dirs-3";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../helpers/settings-test-state";
 import { makeAssistantMessage } from "../session-manager/helpers";
 
 /**
- * `/wt` moves a session into a linked worktree's session directory. The
- * resume picker must keep that session reachable from the checkout it left
+ * Earlier releases moved sessions into a linked worktree's session directory. The
+ * resume picker must keep such a session reachable from the checkout it left
  * (and the reverse), without widening a subfolder's scope to the repo root,
  * and a session whose worktree was removed must resume from the checkout.
  */
@@ -57,18 +56,18 @@ describe.skipIf(process.platform === "win32")("resume picker across git worktree
 	const pickerIds = async (cwd: string, worktreeScope?: "directory" | "repo") =>
 		(await picker(cwd, worktreeScope)).map(s => s.id).sort();
 
-	/** Runs `/wt`'s worktree creation and session move for a fresh session in `repo`. */
-	async function sessionMovedByWt(branch: string): Promise<{ id: string; worktree: string }> {
+	/** A session of an earlier release, moved from `repo` into a worktree on `branch`. */
+	async function sessionInWorktree(branch: string): Promise<{ id: string; worktree: string }> {
 		const session = await answeredSession(repo, false);
-		const settings = Settings.isolated({ "ovnfs.path": "/nonexistent/ovnfs" });
-		const { path: worktree } = await createSessionWorktree(repo, settings, branch);
+		const worktree = path.join(root, "wt-base", `${branch.replace("/", "-")}-${hashPath(repo)}`);
+		await $`git worktree add -q -b ${branch} ${worktree}`.cwd(repo).quiet();
 		await session.moveTo(worktree);
 		await session.close();
 		return { id: session.getSessionId(), worktree };
 	}
 
 	it("lists a worktree session from its checkout and vice versa, unless scoped to the directory", async () => {
-		const moved = await sessionMovedByWt("wt/live");
+		const moved = await sessionInWorktree("wt/live");
 		const stayed = (await answeredSession(repo)).getSessionId();
 		const nested = (await answeredSession(path.join(repo, "pkg"))).getSessionId();
 
@@ -89,8 +88,8 @@ describe.skipIf(process.platform === "win32")("resume picker across git worktree
 		{
 			name: "a removed worktree's session listed and relocates it into the checkout",
 			arrange: async () => {
-				const moved = await sessionMovedByWt("wt/gone");
-				// `continuum worktree clear` removes and prunes: git no longer knows the worktree.
+				const moved = await sessionInWorktree("wt/gone");
+				// Pruned as well: git no longer knows the worktree.
 				await $`git worktree remove --force ${moved.worktree} && git worktree prune`.cwd(repo).quiet();
 				return { id: moved.id, recorded: moved.worktree, target: repo, keepsPath: false };
 			},

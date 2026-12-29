@@ -336,7 +336,7 @@ Only after work capable of appending session entries has settled does disposal c
   in `toolNames`; the extension can enable or hide tools afterwards with
   `pi.setActiveTools(...)`. Extension sources stay restricted (no discovery,
   inline `extensions`, or extension paths). Restricted task subagents of the
-  session, including revived ones, inherit the opt-in. Isolated (worktree)
+  session, including revived ones, inherit the opt-in. Isolated
   subagents bind no parent extensions, so nothing is admitted there.
 - In a restricted session, SDK-supplied `customTools` are excluded unless
   `allowRestrictedCustomTools: true` and their names also appear in

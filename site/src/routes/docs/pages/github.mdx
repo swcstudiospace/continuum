@@ -44,7 +44,7 @@ Start Continuum inside a checkout whose remote points at GitHub and short number
 | Watch GitHub Actions runs | Yes | Read |
 | Create a pull request | Yes | Execute |
 | Update a pull request | Yes | Execute |
-| Check out a PR into its own worktree | Yes | Execute |
+| Switch your folder to a PR | Yes | Execute |
 | Push to a PR branch it checked out | Yes | Execute |
 
 "Approval" is the level your [approval mode](/docs/approvals) compares against: reads usually run freely, and execute-level actions ask first in stricter modes.
@@ -90,10 +90,10 @@ Searches default to the current repository. Name an organization, user, or repos
 ### Work on a pull request locally
 
 ```text
-Check out PR 482 in its own worktree, run the targeted tests, fix the failing redirect test, and show me the diff.
+Check out PR 482, run the targeted tests, fix the failing redirect test, and show me the diff.
 ```
 
-Continuum never switches your current working tree to a PR. It creates a separate git worktree on a local branch named `pr-482` and reports the path. Checking out the same PR again reuses that worktree. Several PRs can be checked out in one request.
+Continuum switches your project folder to a local branch named `pr-482` and tells you which branch it was on before. It refuses while the folder has uncommitted changes or untracked files, so nothing of yours is overwritten. One PR at a time: ask it to switch back or to the next PR when you are done.
 
 When you approve the fix:
 
@@ -145,7 +145,7 @@ Or turn on **Tools → Available Tools → GitLab CLI** in `/settings`.
 | Area | What Continuum can do |
 |---|---|
 | Projects and files | View a project, read a file, list a folder, read an issue |
-| Merge requests | Create, update, check out into its own worktree, push back |
+| Merge requests | Create, update, check out, push back |
 | Discussions | List discussions, reply, comment on a diff line, add a general note, resolve a discussion |
 | Search | Merge requests, issues, code, commits, and projects, within a project, a group, or everywhere |
 | CI | List and view pipelines, watch a pipeline, read a job log, retry a job, lint the CI config |
@@ -169,7 +169,7 @@ Nested groups are supported: write the project as `group/subgroup/project`.
 ## Permissions and cached data
 
 - **Your account is the limit.** Continuum cannot get around organization SSO, repository permissions, branch protection, or fork restrictions.
-- **Checkouts are isolated.** PR and MR checkouts go to separate worktrees and never switch the branch you are on.
+- **Checkouts use your folder.** A PR or MR checkout switches the branch you are on, and only when the folder is clean.
 - **Views are cached.** Issue, PR, and MR views and diffs are cached in `~/.continuum/cache/github-cache.db`. The cache can hold private issue bodies, comments, reviews, and diffs, so treat it as sensitive. A cached view is reused for 5 minutes, and nothing is kept longer than 7 days. Diffs are checked against the latest revision on every read.
 
 ## Settings
@@ -181,8 +181,6 @@ Nested groups are supported: write the project as `group/subgroup/project`.
 | `github.cache.enabled` | `true` | Caches issue, PR, and MR views and diffs on disk. |
 | `github.cache.softTtlSec` | `300` | Seconds a cached view is reused before it is checked again. |
 | `github.cache.hardTtlSec` | `604800` | Maximum age of cached data, in seconds. |
-| `worktree.base` | `~/.continuum/wt` | Where PR and MR worktrees are created. `CONTINUUM_WORKTREE_DIR` overrides it. |
-| `worktree.clone` | `true` | Starts a PR worktree as a copy-on-write clone of your checkout, so ignored files such as `node_modules` and `.env` carry over. |
 
 See [Settings](/docs/settings) for where to change them.
 
@@ -196,6 +194,7 @@ See [Settings](/docs/settings) for where to change them.
 | **GitHub repository context is unavailable.** | Start Continuum inside a GitHub checkout, or name the repository as `owner/repo`. |
 | A PR or issue looks out of date | Views are cached for up to 5 minutes. Ask again later, lower `github.cache.softTtlSec`, or turn off `github.cache.enabled`. |
 | Checkout fails because `pr-482` already exists | A local branch with that name points at a different commit. Ask Continuum what differs before you let it reset the branch. |
+| Checkout says the folder has uncommitted changes or untracked files | Commit them or move them away, then ask again. |
 | **branch … has no PR push metadata; check it out via op: pr_checkout first** | Continuum can push only PR branches it checked out itself. Ask it to check out the PR first. |
 | A push is rejected | The PR author disabled maintainer edits, or branch protection applies. Fix that on GitHub. |
 | No CI runs appear | Push the commit first. If you know the run, paste its URL. |
@@ -203,6 +202,6 @@ See [Settings](/docs/settings) for where to change them.
 ## Related
 
 - [Code review](/docs/review): `/review` for pull and merge requests, and `/green` for CI
-- [Commits & git](/docs/commit): commit, the git view, and worktrees
+- [Commits & git](/docs/commit): commit and the git view
 - [Tool approvals](/docs/approvals): what read-level and execute-level mean in each mode
 - [What leaves your machine](/docs/privacy): where repository data goes

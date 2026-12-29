@@ -66,7 +66,7 @@ rm -f "$(bun pm -g bin)/continuum"
 
 然后删除克隆下来的 `continuum` 目录即可。
 
-Continuum 的状态都放在 `~/.continuum`（如果设置了 `$CONTINUUM_CONFIG_DIR`，就是 `$HOME/$CONTINUUM_CONFIG_DIR`；如果运行过 `continuum config init-xdg`，还会用到 `$XDG_*_HOME/continuum`）：会话、设置、凭据、缓存，还有 Continuum 创建的 git worktree。上述卸载步骤不会动这些状态；不再需要时请自行删除。你自己添加的 shell 补全文件和 `PATH` 条目也会原样保留。
+Continuum 的状态都放在 `~/.continuum`（如果设置了 `$CONTINUUM_CONFIG_DIR`，就是 `$HOME/$CONTINUUM_CONFIG_DIR`；如果运行过 `continuum config init-xdg`，还会用到 `$XDG_*_HOME/continuum`）：会话、设置、凭据、缓存，还有隔离子智能体使用的工作副本。上述卸载步骤不会动这些状态；不再需要时请自行删除。你自己添加的 shell 补全文件和 `PATH` 条目也会原样保留。
 
 ### Shell 补全
 
@@ -137,7 +137,7 @@ _[观看录屏 ↗](https://cdn.stencil.so/omp/clips/ttsr.mp4)_
 
 ### 05 · 一等公民的子智能体
 
-把任务拆给多个 worker，拿回带类型的结果。task 会把任务分发到相互隔离的 worktree，每个 worker 拥有自己的工具集，最终产出一个经过 schema 校验的对象，供父智能体直接读取。无需解析大段文字，并行的子智能体之间不会产生合并冲突，也不会留下没人管的修改。
+把任务拆给多个 worker，拿回带类型的结果。task 会把任务分发到相互隔离的副本，每个 worker 拥有自己的工具集，最终产出一个经过 schema 校验的对象，供父智能体直接读取。无需解析大段文字，并行的子智能体之间不会产生合并冲突，也不会留下没人管的修改。
 
 ![Continuum TUI：`task` 派生出两个子智能体 `ComponentsExports` 和 `RoutesExports`，约束块要求两者之间通过 IRC 私信协作，每个子智能体的状态卡片显示成本与耗时，最后的 Findings 部分列出两边的导出，并如实附上一条关于单向握手的“IRC coordination note”。](https://cdn.stencil.so/omp/clips/irc-poster.webp)
 
