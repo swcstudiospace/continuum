@@ -19,6 +19,7 @@
       "dependencies": {
         "@oh-my-pi/pi-ai": "catalog:",
         "@oh-my-pi/pi-catalog": "catalog:",
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-natives": "catalog:",
         "@oh-my-pi/pi-utils": "catalog:",
         "@oh-my-pi/pi-wire": "catalog:",
@@ -38,6 +39,7 @@
       "dependencies": {
         "@oh-my-pi/omptype": "catalog:",
         "@oh-my-pi/pi-catalog": "catalog:",
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-natives": "catalog:",
         "@oh-my-pi/pi-utils": "catalog:",
         "@oh-my-pi/pi-wire": "catalog:",
@@ -51,6 +53,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@oh-my-pi/collab-web": "workspace:*",
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-utils": "catalog:",
         "@oh-my-pi/pi-wire": "catalog:",
         "gifenc": "1.0.3",
@@ -71,6 +74,7 @@
       "version": "19.8.15",
       "dependencies": {
         "@oh-my-pi/omptype": "catalog:",
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-utils": "catalog:",
       },
       "devDependencies": {
@@ -92,6 +96,7 @@
         "@oh-my-pi/pi-agent-core": "catalog:",
         "@oh-my-pi/pi-ai": "catalog:",
         "@oh-my-pi/pi-catalog": "catalog:",
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-mnemopi": "catalog:",
         "@oh-my-pi/pi-natives": "catalog:",
         "@oh-my-pi/pi-tui": "catalog:",
@@ -121,6 +126,7 @@
       "version": "16.3.6",
       "dependencies": {
         "@oh-my-pi/omp-stats": "catalog:",
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-utils": "catalog:",
         "@oh-my-pi/pi-wire": "catalog:",
         "katex": "catalog:",
@@ -134,6 +140,13 @@
         "@types/react-dom": "catalog:",
       },
     },
+    "packages/continuum": {
+      "name": "@oh-my-pi/pi-continuum",
+      "version": "19.8.15",
+      "devDependencies": {
+        "@types/bun": "catalog:",
+      },
+    },
     "packages/metaharness": {
       "name": "@oh-my-pi/pi-metaharness",
       "version": "0.0.1",
@@ -145,6 +158,7 @@
         "@oh-my-pi/pi-ai": "catalog:",
         "@oh-my-pi/pi-catalog": "catalog:",
         "@oh-my-pi/pi-coding-agent": "catalog:",
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-natives": "catalog:",
         "@oh-my-pi/pi-utils": "catalog:",
         "@oh-my-pi/typescript-edit-benchmark": "workspace:*",
@@ -167,6 +181,7 @@
       "dependencies": {
         "@oh-my-pi/pi-ai": "catalog:",
         "@oh-my-pi/pi-catalog": "catalog:",
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-natives": "catalog:",
         "@oh-my-pi/pi-utils": "catalog:",
       },
@@ -187,6 +202,9 @@
     "packages/natives": {
       "name": "@oh-my-pi/pi-natives",
       "version": "19.8.15",
+      "dependencies": {
+        "@oh-my-pi/pi-continuum": "catalog:",
+      },
       "devDependencies": {
         "@emnapi/core": "2.0.0-beta.3",
         "@emnapi/runtime": "2.0.0-beta.3",
@@ -212,6 +230,9 @@
     "packages/omptype": {
       "name": "@oh-my-pi/omptype",
       "version": "19.8.15",
+      "dependencies": {
+        "@oh-my-pi/pi-continuum": "catalog:",
+      },
       "devDependencies": {
         "@sinclair/typebox": "^0.34.0",
         "@types/bun": "catalog:",
@@ -224,6 +245,7 @@
         "@oh-my-pi/omptype": "catalog:",
         "@oh-my-pi/pi-ai": "catalog:",
         "@oh-my-pi/pi-catalog": "catalog:",
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-natives": "catalog:",
         "@oh-my-pi/pi-utils": "catalog:",
         "@oh-my-pi/pi-wire": "catalog:",
@@ -241,6 +263,7 @@
       "dependencies": {
         "@oh-my-pi/pi-ai": "catalog:",
         "@oh-my-pi/pi-catalog": "catalog:",
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-utils": "catalog:",
         "lucide-react": "catalog:",
         "react": "catalog:",
@@ -256,6 +279,7 @@
       "name": "@oh-my-pi/pi-tui",
       "version": "19.8.15",
       "dependencies": {
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-natives": "catalog:",
         "@oh-my-pi/pi-utils": "catalog:",
         "@oh-my-pi/pi-wire": "catalog:",
@@ -275,6 +299,7 @@
         "@oh-my-pi/pi-agent-core": "catalog:",
         "@oh-my-pi/pi-ai": "catalog:",
         "@oh-my-pi/pi-coding-agent": "catalog:",
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-natives": "catalog:",
         "@oh-my-pi/pi-utils": "catalog:",
         "prettier": "catalog:",
@@ -289,6 +314,7 @@
       "version": "19.8.15",
       "dependencies": {
         "@oh-my-pi/omptype": "catalog:",
+        "@oh-my-pi/pi-continuum": "catalog:",
         "@oh-my-pi/pi-natives": "catalog:",
       },
       "devDependencies": {
@@ -298,6 +324,9 @@
     "packages/wire": {
       "name": "@oh-my-pi/pi-wire",
       "version": "19.8.15",
+      "dependencies": {
+        "@oh-my-pi/pi-continuum": "catalog:",
+      },
       "devDependencies": {
         "@types/bun": "catalog:",
       },
@@ -319,6 +348,7 @@
     "@oh-my-pi/pi-ai": "19.8.15",
     "@oh-my-pi/pi-catalog": "19.8.15",
     "@oh-my-pi/pi-coding-agent": "19.8.15",
+    "@oh-my-pi/pi-continuum": "19.8.15",
     "@oh-my-pi/pi-mnemopi": "19.8.15",
     "@oh-my-pi/pi-natives": "19.8.15",
     "@oh-my-pi/pi-tui": "19.8.15",
@@ -597,6 +627,8 @@
     "@oh-my-pi/pi-catalog": ["@oh-my-pi/pi-catalog@workspace:packages/catalog"],
 
     "@oh-my-pi/pi-coding-agent": ["@oh-my-pi/pi-coding-agent@workspace:packages/coding-agent"],
+
+    "@oh-my-pi/pi-continuum": ["@oh-my-pi/pi-continuum@workspace:packages/continuum"],
 
     "@oh-my-pi/pi-metaharness": ["@oh-my-pi/pi-metaharness@workspace:packages/metaharness"],
 

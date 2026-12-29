@@ -1,0 +1,241 @@
+# CI for swcstudiospace/continuum. Upstream's ci.yml, nix.yml, stale.yml and
+# bun-cache-warm.yml stay unchanged (so upstream merges are clean) and are
+# disabled in this repository: their main-branch jobs need upstream's runners
+# and publish to upstream's registries.
+name: Continuum CI
+
+on:
+   pull_request:
+      branches: [main]
+   push:
+      branches: [main]
+   workflow_dispatch:
+
+permissions:
+   contents: read
+   # The natives job reuses addons that earlier runs uploaded as artifacts.
+   actions: read
+
+concurrency:
+   group: continuum-${{ github.event.pull_request.number || github.ref }}
+   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+   gate:
+      name: Loop gate and continuum kernel
+      runs-on: ubuntu-24.04
+      timeout-minutes: 15
+      steps:
+         - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         - uses: ./.github/actions/bun-install
+         - name: No loop may be added
+           run: bun scripts/continuum/check-no-loops.ts
+         - name: Continuum kernel, codemod and gate tests
+           run: |
+              bun test ./scripts/continuum/codemod.test.ts ./scripts/continuum/check-no-loops.test.ts
+              bun test ./scripts/continuum/upstream-merge.test.ts
+              bun --cwd=packages/continuum run test
+
+   check:
+      name: Lint, type check and web build
+      runs-on: ubuntu-24.04
+      timeout-minutes: 30
+      steps:
+         - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         - uses: ./.github/actions/bun-install
+         - name: Verify Rust license compliance (cargo-deny 0.20.2)
+           run: |
+              set -euo pipefail
+              name=cargo-deny-0.20.2-x86_64-unknown-linux-musl
+              curl -fsSL --retry 5 -o "$RUNNER_TEMP/$name.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/$name.tar.gz"
+              echo "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+              tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+              cargo fetch --locked
+              "$RUNNER_TEMP/$name/cargo-deny" --locked --offline check licenses sources
+         - name: Type check, lint and format check
+           run: bun run ci:check:full
+         - name: Build collab web
+           run: bun run collab:web:build
+
+   natives:
+      name: Native addon (bazel)
+      runs-on: ubuntu-22.04
+      timeout-minutes: 150
+      steps:
+         - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         - name: Native source key
+           id: key
+           env:
+              HASH: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'MODULE.bazel', 'MODULE.bazel.lock', 'rust-toolchain.toml', 'rustfmt.toml', '.bazelrc', '.bazelignore', '.bazelversion', 'bazel/**', 'crates/**', 'BUILD.bazel') }}
+           run: echo "value=natives-linux-x64-$HASH" >> "$GITHUB_OUTPUT"
+         # A full addon build takes about an hour here, so a run with the same
+         # native sources reuses an earlier one's artifact.
+         - name: Reuse the addon an earlier run built
+           id: reuse
+           env:
+              GH_TOKEN: ${{ github.token }}
+              NAME: ${{ steps.key.outputs.value }}
+              REPOSITORY_ID: ${{ github.repository_id }}
+              BRANCH: ${{ github.head_ref || github.ref_name }}
+           run: |
+              set -euo pipefail
+              # Only binaries built on main or on this run's own branch, in this
+              # repository: any other branch could upload anything under this name.
+              run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" \
+                 --jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == $REPOSITORY_ID and (.workflow_run.head_branch == \"main\" or .workflow_run.head_branch == env.BRANCH))][0].workflow_run.id // empty")
+              if [ -n "$run_id" ]; then
+                 gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$NAME" --dir ci-natives
+                 echo "hit=true" >> "$GITHUB_OUTPUT"
+              fi
+         - name: Restore the bazel disk cache
+           if: steps.reuse.outputs.hit != 'true'
+           uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+           with:
+              path: ~/.cache/bazel-disk
+              key: bazel-disk-${{ steps.key.outputs.value }}
+              restore-keys: bazel-disk-natives-linux-x64-
+         - name: Make room to link the addon
+           if: steps.reuse.outputs.hit != 'true'
+           # Thin-LTO linking of the addon outgrows the runner's memory.
+           run: |
+              set -euo pipefail
+              sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+              sudo fallocate -l 16G /swapfile-continuum
+              sudo chmod 600 /swapfile-continuum
+              sudo mkswap /swapfile-continuum
+              sudo swapon /swapfile-continuum
+              free -h && df -h /
+         - name: Build the linux-x64 addon
+           if: steps.reuse.outputs.hit != 'true'
+           run: |
+              set -euo pipefail
+              ulimit -Sn 65536 || true
+              bazelisk build //:natives-linux-x64 --config=ci --disk_cache="$HOME/.cache/bazel-disk"
+              mkdir -p ci-natives
+              cp -L bazel-bin/natives-linux-x64/*.node ci-natives/
+         - name: Save the bazel disk cache
+           if: steps.reuse.outputs.hit != 'true' && !cancelled()
+           uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+           with:
+              path: ~/.cache/bazel-disk
+              key: bazel-disk-${{ steps.key.outputs.value }}
+         - name: Share the addon with later runs
+           if: steps.reuse.outputs.hit != 'true'
+           uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+           with:
+              name: ${{ steps.key.outputs.value }}
+              path: ci-natives/*.node
+              if-no-files-found: error
+              retention-days: 90
+         - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+           with:
+              name: natives-linux-x64
+              path: ci-natives/*.node
+              if-no-files-found: error
+
+   rust:
+      name: Rust fmt, clippy and tests
+      runs-on: ubuntu-24.04
+      timeout-minutes: 150
+      steps:
+         - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+           with:
+              fetch-depth: 2
+         # HEAD^1 is the PR's base (merge commit); a push may hold several commits, so it diffs from before them.
+         - name: Did Rust change?
+           id: changed
+           env:
+              BEFORE: ${{ github.event.before }}
+           run: |
+              if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+                 base=HEAD^1
+              elif [ "$GITHUB_EVENT_NAME" = push ] && git fetch -q --depth=1 origin "$BEFORE"; then
+                 base=$BEFORE
+              else
+                 # No commit to diff from (a manual run, a new branch or a rewritten one): check everything.
+                 printf 'codemod=true\nrust=true\n' >> "$GITHUB_OUTPUT"
+                 exit 0
+              fi
+              if git diff --quiet "$base" HEAD -- scripts/continuum/rust-codemod crates/continuum; then
+                 echo "codemod=false" >> "$GITHUB_OUTPUT"
+              else
+                 echo "codemod=true" >> "$GITHUB_OUTPUT"
+              fi
+              if git diff --quiet "$base" HEAD -- crates sdk/rust Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml .config/nextest.toml; then
+                 echo "rust=false" >> "$GITHUB_OUTPUT"
+              else
+                 echo "rust=true" >> "$GITHUB_OUTPUT"
+              fi
+         - uses: ./.github/actions/bun-install
+           if: steps.changed.outputs.rust == 'true'
+         - name: Make room to link the tests
+           if: steps.changed.outputs.rust == 'true'
+           run: |
+              set -euo pipefail
+              sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+              sudo fallocate -l 16G /swapfile-continuum
+              sudo chmod 600 /swapfile-continuum
+              sudo mkswap /swapfile-continuum
+              sudo swapon /swapfile-continuum
+              # Same native build dependencies as the Dockerfile's builder stage.
+              sudo apt-get update -q
+              sudo apt-get install -yq pkg-config libssl-dev clang libclang-dev cmake make ninja-build
+         - name: Install cargo-nextest
+           if: steps.changed.outputs.rust == 'true'
+           run: |
+              set -euo pipefail
+              name=cargo-nextest-0.9.143-x86_64-unknown-linux-gnu
+              curl -fsSL --retry 5 -o "$RUNNER_TEMP/$name.tar.gz" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.143/$name.tar.gz"
+              echo "66786b9abe23920d022a182d1416b1bbc8130dd4872a9553d76985a1708dcd1e  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+              tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$HOME/.cargo/bin"
+         - name: Format, lint and test
+           if: steps.changed.outputs.rust == 'true'
+           env:
+              CARGO_PROFILE_DEV_DEBUG: "0"
+              CARGO_INCREMENTAL: "0"
+           run: |
+              bun run check:rs
+              bun run test:rs
+         # The codemod's equivalence test builds against the kernel crate.
+         - name: Test the Rust codemod
+           if: steps.changed.outputs.codemod == 'true' && hashFiles('crates/continuum/Cargo.toml') != ''
+           run: cargo test --manifest-path scripts/continuum/rust-codemod/Cargo.toml
+
+   test:
+      name: Test ${{ matrix.bucket.name }}
+      needs: natives
+      runs-on: ubuntu-22.04
+      timeout-minutes: 30
+      strategy:
+         fail-fast: false
+         matrix:
+            bucket:
+               - { name: workspace, script: "ci:test:ts:workspace" }
+               - { name: native packages, script: "ci:test:ts:native" }
+               - { name: coding-agent singleton, script: "ci:test:coding-agent:singleton" }
+               - { name: coding-agent ui, script: "ci:test:coding-agent:ui" }
+               - { name: coding-agent runtime, script: "ci:test:coding-agent:runtime" }
+               - { name: coding-agent native 1/3, script: "ci:test:coding-agent:native", shard: "1/3" }
+               - { name: coding-agent native 2/3, script: "ci:test:coding-agent:native", shard: "2/3" }
+               - { name: coding-agent native 3/3, script: "ci:test:coding-agent:native", shard: "3/3" }
+               - { name: cli smoke, script: "ci:test:smoke" }
+      steps:
+         - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         - uses: ./.github/actions/bun-install
+         - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+           with:
+              name: natives-linux-x64
+              path: packages/natives/native
+         # Upstream's native-artifacts install stamps the release version too;
+         # compiled-mode loading rejects an unstamped addon.
+         - name: Stamp the addon's release version
+           run: bun scripts/stamp-native-version.ts packages/natives/native/*.node
+         - name: Install project-local TUI debug tool dependencies
+           if: matrix.bucket.script == 'ci:test:ts:native'
+           run: bun install --cwd .omp/tools --frozen-lockfile
+         - name: Run the bucket
+           env:
+              OMP_TEST_CONCURRENCY: "4"
+              OMP_TEST_SHARD: ${{ matrix.bucket.shard }}
+              SCRIPT: ${{ matrix.bucket.script }}
+           run: bun run "$SCRIPT"

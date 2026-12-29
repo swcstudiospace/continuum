@@ -84,14 +84,14 @@ export function repoForDisplay(dir) {
 export function require(dir, ...features) {
 	const discovered = repo(dir);
 	if (!discovered) throw vcsError("NotARepository", `not a repository: ${dir}`);
-	for (const feature of features) {
+	features.forEach(feature => {
 		if (!discovered.supports(feature)) {
 			throw vcsError(
 				"Unsupported",
 				`\`${feature}\` is not supported on a ${discovered.kind()} repository`,
 			);
 		}
-	}
+	});
 	return discovered;
 }
 
@@ -154,6 +154,14 @@ async function publishGitObjectFile(from, to) {
 	}
 }
 
+/** Run `visit` over `items` one at a time, stopping at the first rejection. */
+function inSequence(items, visit) {
+	return items.reduce(async (previous, item) => {
+		await previous;
+		await visit(item);
+	}, Promise.resolve());
+}
+
 /**
  * Keep objects created in an isolated Git repository reachable after its
  * worktree is removed, without changing the destination's refs or index.
@@ -162,23 +170,26 @@ async function publishGitObjectFile(from, to) {
 export async function copyGitObjects(isolationRoot, sourceRoot) {
 	const from = path.join(requireGit(isolationRoot).info().commonDir, "objects");
 	const to = path.join(requireGit(sourceRoot).info().commonDir, "objects");
-	for (const entry of await fs.promises.readdir(from, { withFileTypes: true })) {
-		if (!entry.isDirectory() || !/^[0-9a-f]{2}$/.test(entry.name)) continue;
+	await inSequence(await fs.promises.readdir(from, { withFileTypes: true }), async entry => {
+		if (!entry.isDirectory() || !/^[0-9a-f]{2}$/.test(entry.name)) return;
 		await fs.promises.mkdir(path.join(to, entry.name), { recursive: true });
-		for (const name of await fs.promises.readdir(path.join(from, entry.name))) {
-			if (!/^[0-9a-f]{38,62}$/.test(name)) continue;
+		await inSequence(await fs.promises.readdir(path.join(from, entry.name)), async name => {
+			if (!/^[0-9a-f]{38,62}$/.test(name)) return;
 			await publishGitObjectFile(path.join(from, entry.name, name), path.join(to, entry.name, name));
-		}
-	}
+		});
+	});
 	const packs = (await fs.promises.readdir(path.join(from, "pack"))).filter(name => name.startsWith("pack-"));
 	await fs.promises.mkdir(path.join(to, "pack"), { recursive: true });
 	// The index must only become visible after the pack it describes.
-	for (const name of packs.filter(name => name.endsWith(".pack"))) {
-		await publishGitObjectFile(path.join(from, "pack", name), path.join(to, "pack", name));
-	}
-	for (const name of packs.filter(name => /\.(?:idx|rev|keep|promisor|mtimes)$/.test(name))) {
-		await publishGitObjectFile(path.join(from, "pack", name), path.join(to, "pack", name));
-	}
+	const publishPack = name => publishGitObjectFile(path.join(from, "pack", name), path.join(to, "pack", name));
+	await inSequence(
+		packs.filter(name => name.endsWith(".pack")),
+		publishPack,
+	);
+	await inSequence(
+		packs.filter(name => /\.(?:idx|rev|keep|promisor|mtimes)$/.test(name)),
+		publishPack,
+	);
 }
 
 /**
@@ -186,6 +197,8 @@ export async function copyGitObjects(isolationRoot, sourceRoot) {
  * null old HEAD and branch-switch flag as `git worktree add`.
  */
 export async function runPostCheckoutHook(worktreeRoot, head) {
+	// In a removed worktree git never starts, leaving no exit status worth reporting: fail loudly.
+	await fs.promises.access(worktreeRoot);
 	const nullOid = "0".repeat(head.length);
 	if (await gitPredatesHookRun()) return runPostCheckoutHookFile(worktreeRoot, nullOid, head);
 	const result = runCommand("git", ["hook", "run", "--ignore-missing", "post-checkout", "--", nullOid, head, "1"], {

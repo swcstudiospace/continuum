@@ -161,6 +161,7 @@ cp "$agent_pkg_backup" "$ROOT_DIR/packages/coding-agent/package.json"
 
 utils_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-utils-*.tgz)"
 wire_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-wire-*.tgz)"
+continuum_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-continuum-*.tgz)"
 omptype_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-omptype-*.tgz)"
 natives_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-natives-[0-9]*.tgz)"
 natives_leaf_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-natives-"$host_tag"-*.tgz)"
@@ -187,6 +188,7 @@ mkdir -p "$TARBALL_APP_DIR"
 		pkg.overrides = {
 			'@oh-my-pi/pi-utils': '$utils_tgz',
 			'@oh-my-pi/pi-wire': '$wire_tgz',
+			'@oh-my-pi/pi-continuum': '$continuum_tgz',
 			'@oh-my-pi/omptype': '$omptype_tgz',
 			'@oh-my-pi/pi-natives': '$natives_tgz',
 			'@oh-my-pi/pi-natives-$host_tag': '$natives_leaf_tgz',

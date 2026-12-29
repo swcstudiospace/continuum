@@ -46,6 +46,17 @@ import * as path from "node:path";
 import { $ } from "bun";
 import { generateNpmPackages, LEAF_TARGETS } from "../packages/natives/scripts/gen-npm-packages.ts";
 import { fixEmitExtensions } from "./fix-emit-extensions.ts";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export interface PublishPackage {
 	dir: string;
@@ -115,27 +126,41 @@ async function stageLegalPayloads(
 	sourceRoot = repoRoot,
 ): Promise<string[]> {
 	const files = legalPayloadFiles(license);
-	for (const file of files) {
+	await eachAsync(files, async file => {
 		const destination = path.join(pkgDir, file);
-		if (await Bun.file(destination).exists()) continue;
+		if (await Bun.file(destination).exists()) return;
 		const source = path.join(sourceRoot, file);
 		if (!(await Bun.file(source).exists())) {
 			throw new Error(`Missing legal payload ${file} for ${path.relative(repoRoot, pkgDir)}`);
 		}
 		if (write) await fs.copyFile(source, destination);
-	}
+	});
 	return files;
 }
 
 function nativeLeafTagFromArgs(argv: readonly string[]): string | null {
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
-		if (arg === "--native-leaf") {
-			const tag = argv[i + 1];
-			if (!tag) throw new Error("--native-leaf requires a native target tag");
-			return tag;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<string | null> | Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i];
+			if (arg === "--native-leaf") {
+				const tag = argv[i + 1];
+				if (!tag) throw new Error("--native-leaf requires a native target tag");
+				return returning(tag);
+			}
+			if (arg.startsWith("--native-leaf=")) return returning(arg.slice("--native-leaf=".length));
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (arg.startsWith("--native-leaf=")) return arg.slice("--native-leaf=".length);
 	}
 	return null;
 }
@@ -164,6 +189,7 @@ const STATS_CLIENT_LOCK = "stats-client";
 export const packages: PublishPackage[] = [
 	{ dir: "packages/utils", kind: "typescript" },
 	{ dir: "packages/wire", kind: "typescript" },
+	{ dir: "packages/continuum", kind: "typescript" },
 	{ dir: "packages/omptype", kind: "typescript", publishJs: true },
 	{ dir: "packages/catalog", kind: "typescript" },
 	{ dir: "packages/ai", kind: "typescript" },
@@ -204,13 +230,13 @@ function rewriteExports(exports: JsonValue, publishJs: boolean): JsonValue {
 	if (exports === null || typeof exports !== "object" || Array.isArray(exports)) return exports;
 	const src = exports as JsonObject;
 	const out: JsonObject = {};
-	for (const key in src) {
+	each(forInKeys(src), key => {
 		const val = src[key];
 		if (publishJs && typeof val === "string" && val.startsWith("./src/")) {
 			// String-form subpath (e.g. `"./*.js": "./src/*.ts"`): declarations
 			// for TS, TS source for Bun, transpiled JS for everything else.
 			out[key] = { types: rewriteSrcToTypes(val), bun: val, default: rewriteSrcToJs(val) };
-			continue;
+			return;
 		}
 		if (
 			val !== null &&
@@ -232,7 +258,7 @@ function rewriteExports(exports: JsonValue, publishJs: boolean): JsonValue {
 		} else {
 			out[key] = val;
 		}
-	}
+	});
 	return out;
 }
 
@@ -249,15 +275,15 @@ async function rewriteManifest(pkg: PublishPackage, write: boolean): Promise<Pac
 	}
 	if (manifest.exports !== undefined) manifest.exports = rewriteExports(manifest.exports, pkg.publishJs === true);
 	const files = Array.isArray(manifest.files) ? [...manifest.files] : [];
-	for (const legalFile of legalPayloadFiles(manifest.license)) {
+	each(legalPayloadFiles(manifest.license), legalFile => {
 		if (!files.includes(legalFile)) files.push(legalFile);
-	}
+	});
 	const hasDist = files.includes("dist");
 	if (!hasDist && !files.includes("dist/types")) files.push("dist/types");
 	if (pkg.publishJs && !hasDist && !files.includes("dist/js")) files.push("dist/js");
-	for (const extra of pkg.extraFiles ?? []) {
+	each(pkg.extraFiles ?? [], extra => {
 		if (!hasDist && !files.includes(extra)) files.push(extra);
-	}
+	});
 	manifest.files = files;
 	if (write) await Bun.write(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`);
 	return manifest;
@@ -265,13 +291,13 @@ async function rewriteManifest(pkg: PublishPackage, write: boolean): Promise<Pac
 
 async function preparePackage(pkg: PublishPackage): Promise<PackageManifest> {
 	const pkgDir = path.join(repoRoot, pkg.dir);
-	for (const argv of pkg.preBuild ?? []) {
+	await eachAsync(pkg.preBuild ?? [], async argv => {
 		await $`${argv}`.cwd(pkgDir);
-	}
+	});
 	await $`bun x tsc -p tsconfig.publish.json`.cwd(pkgDir);
-	for (const cfg of pkg.extraTypeConfigs ?? []) {
+	await eachAsync(pkg.extraTypeConfigs ?? [], async cfg => {
 		await $`bun x tsc -p ${cfg}`.cwd(pkgDir);
-	}
+	});
 	if (pkg.publishJs) {
 		await $`bun x tsc -p tsconfig.publish.js.json`.cwd(pkgDir);
 	}
@@ -305,9 +331,9 @@ export async function applyPublishBin(pkgRelDir: string, write: boolean): Promis
 
 function buildNativeOptionalDependencies(version: string): JsonObject {
 	const optionalDependencies: JsonObject = {};
-	for (const target of LEAF_TARGETS) {
+	each(LEAF_TARGETS, target => {
 		optionalDependencies[`@oh-my-pi/pi-natives-${target.tag}`] = version;
-	}
+	});
 	return optionalDependencies;
 }
 
@@ -315,7 +341,9 @@ function buildNativeOptionalDependencies(version: string): JsonObject {
 function nativeLeafSpecs(manifest: PackageManifest): PackageSpec[] {
 	const specs: PackageSpec[] = [];
 	const leaves = manifest.optionalDependencies ?? {};
-	for (const name in leaves) specs.push({ name, version: String(leaves[name]) });
+	each(forInKeys(leaves), name => {
+		specs.push({ name, version: String(leaves[name]) });
+	});
 	return specs;
 }
 
@@ -491,16 +519,18 @@ export async function waitUntilServed(
 	const deadline = Date.now() + timeoutMs;
 	let pending = specs;
 	let reported = "";
-	while (true) {
-		const served = await Promise.all(pending.map(spec => isServedByRegistry(spec, registry)));
-		pending = pending.filter((_, index) => !served[index]);
-		if (pending.length === 0) return;
-		const names = pending.map(spec => `${spec.name}@${spec.version}`).join(", ");
-		if (Date.now() >= deadline) throw new Error(`registry does not serve ${names} yet`);
-		if (names !== reported) log(`Waiting for the registry to serve ${names}…`);
-		reported = names;
-		await Bun.sleep(pollMs);
-	}
+	return (
+		await unfoldAsync(async () => {
+			const served = await Promise.all(pending.map(spec => isServedByRegistry(spec, registry)));
+			pending = pending.filter((_, index) => !served[index]);
+			if (pending.length === 0) return returning(undefined);
+			const names = pending.map(spec => `${spec.name}@${spec.version}`).join(", ");
+			if (Date.now() >= deadline) throw new Error(`registry does not serve ${names} yet`);
+			if (names !== reported) log(`Waiting for the registry to serve ${names}…`);
+			reported = names;
+			await Bun.sleep(pollMs);
+		})
+	).value;
 }
 
 /**
@@ -649,10 +679,14 @@ function assertAcyclic(jobs: readonly PublishJob[]): void {
 		if (seen === "done") return;
 		if (seen === "visiting") throw new Error(`publish dependency cycle: ${[...chain, name].join(" -> ")}`);
 		state.set(name, "visiting");
-		for (const dep of byName.get(name)?.dependsOn ?? []) if (byName.has(dep)) visit(dep, [...chain, name]);
+		each(byName.get(name)?.dependsOn ?? [], dep => {
+			if (byName.has(dep)) visit(dep, [...chain, name]);
+		});
 		state.set(name, "done");
 	};
-	for (const job of jobs) visit(job.name, []);
+	each(jobs, job => {
+		visit(job.name, []);
+	});
 }
 
 /**
@@ -736,12 +770,14 @@ async function prepareNativePackage(pkg: PublishPackage): Promise<PackageManifes
 /** Workspace dependency names a published manifest declares. */
 function workspaceDependencies(manifest: PackageManifest): string[] {
 	const names = new Set<string>();
-	for (const field of ["dependencies", "optionalDependencies", "peerDependencies"] as const) {
+	each(["dependencies", "optionalDependencies", "peerDependencies"] as const, field => {
 		const deps = manifest[field];
 		if (deps && typeof deps === "object" && !Array.isArray(deps)) {
-			for (const name of Object.keys(deps)) names.add(name);
+			each(Object.keys(deps), name => {
+				names.add(name);
+			});
 		}
-	}
+	});
 	return [...names];
 }
 
@@ -756,7 +792,7 @@ function workspaceDependencies(manifest: PackageManifest): string[] {
 async function publishWorkspacePackages(): Promise<string[]> {
 	const failed: string[] = [];
 	const prepared: { target: PublishTarget; prepack: boolean; manifest: PackageManifest }[] = [];
-	for (const pkg of packages) {
+	await eachAsync(packages, async pkg => {
 		try {
 			const manifest = pkg.kind === "native" ? await prepareNativePackage(pkg) : await preparePackage(pkg);
 			const name = manifest.name ?? path.basename(pkg.dir);
@@ -764,7 +800,7 @@ async function publishWorkspacePackages(): Promise<string[]> {
 			if (typeof version !== "string") throw new Error(`Missing version in ${pkg.dir}/package.json`);
 			if (manifest.private) {
 				console.log(`Skipping ${name} (private)`);
-				continue;
+				return;
 			}
 			prepared.push({
 				target: {
@@ -781,15 +817,15 @@ async function publishWorkspacePackages(): Promise<string[]> {
 			console.error(`FAILED preparing ${pkg.dir}: ${err instanceof Error ? err.message : String(err)}`);
 			failed.push(pkg.dir);
 		}
-	}
+	});
 	if (failed.length > 0) {
 		console.error("Publishing nothing: every package must prepare before any publishes.");
 		return failed;
 	}
 	const publishing = new Set(prepared.map(({ target }) => target.name));
-	for (const entry of prepared) {
+	each(prepared, entry => {
 		entry.target.dependsOn = workspaceDependencies(entry.manifest).filter(name => publishing.has(name));
-	}
+	});
 	// Packages with a prepack build (coding-agent's CLI bundle) dominate wall time; start them first.
 	const ordered = prepared.toSorted((a, b) => Number(b.prepack) - Number(a.prepack));
 	const packLocks = createKeyedMutex();

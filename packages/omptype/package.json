@@ -31,6 +31,9 @@
     "test": "bun test --parallel",
     "bench": "bun bench/bench.ts"
   },
+  "dependencies": {
+    "@oh-my-pi/pi-continuum": "catalog:"
+  },
   "devDependencies": {
     "@sinclair/typebox": "^0.34.0",
     "@types/bun": "catalog:"
