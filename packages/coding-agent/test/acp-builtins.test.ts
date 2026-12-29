@@ -1,5 +1,4 @@
 import { beforeAll, describe, expect, it, spyOn } from "bun:test";
-import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { Tokenizer } from "@swcstudio/continuum-agent-core";
 import type { ResetCreditTarget, UsageReport } from "@swcstudio/continuum-ai";
@@ -19,7 +18,6 @@ import { SessionManager } from "@swcstudio/continuum-coding-agent/session/sessio
 import { executeAcpBuiltinSlashCommand as run } from "@swcstudio/continuum-coding-agent/slash-commands/acp-builtins";
 import type { SlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
 import * as sshConfigWriter from "@swcstudio/continuum-coding-agent/ssh/config-writer";
-import { cfgOvnfsPath, cfgWorktreeCleanSource } from "@swcstudio/continuum-coding-agent/task/settings";
 import { cfgBrowserEnabled, cfgBrowserHeadless } from "@swcstudio/continuum-coding-agent/tools/browser/settings";
 import { getProjectDir, setProjectDir, TempDir } from "@swcstudio/continuum-utils";
 import { initTheme } from "../src/ui/theme/service";
@@ -302,9 +300,12 @@ describe("ACP builtin slash commands", () => {
 		for (const text of absent) expect(t.output[0]).not.toContain(text);
 	});
 
-	// Unknown, legacy, and TUI-only commands fall through to the model.
+	// Unknown, legacy, TUI-only, and retired commands fall through to the model.
+	// `/wt` and `/omfg` were retired in Wave 2 (owner ruling 2026-12-29).
 	it.each([
 		"/not-a-real-command-xyz",
+		"/wt feature",
+		"/omfg some complaint",
 		"/reset-usage active",
 		"/login",
 		"/logout",
@@ -973,173 +974,6 @@ describe("/move", () => {
 			setProjectDir(originalProjectDir);
 		}
 	});
-});
-
-describe("/wt", () => {
-	/** Runs `fn` against a fresh git repo whose worktrees land under `<root>/wt`, isolated from host hooks. */
-	async function withRepo(
-		fn: (repo: { root: string; repoDir: string; git: (...args: string[]) => Promise<string> }) => Promise<void>,
-	) {
-		await using tmp = await TempDir.create("continuum-wt-");
-		const root = tmp.path();
-		const repoDir = path.join(root, "repo");
-		const originalProjectDir = process.cwd();
-		const originalWorktreeDir = process.env.CONTINUUM_WORKTREE_DIR;
-		process.env.CONTINUUM_WORKTREE_DIR = path.join(root, "wt");
-		const git = async (...args: string[]) => {
-			const proc = Bun.spawn(["git", ...args], { cwd: repoDir, stdout: "pipe", stderr: "pipe" });
-			const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-			expect(code).toBe(0);
-			return stdout.trim();
-		};
-		try {
-			await fs.mkdir(repoDir, { recursive: true });
-			await git("init", "-q", "-b", "main");
-			await git("config", "user.email", "t@example.com");
-			await git("config", "user.name", "t");
-			// The reset source is compared byte-for-byte; Git for Windows' `core.autocrlf=true` would restore CRLF.
-			await git("config", "core.autocrlf", "false");
-			// `/wt` runs post-checkout: the repo gets its own hooks directory.
-			await git("config", "core.hooksPath", path.join(root, "hooks"));
-			await fn({ root, repoDir, git });
-		} finally {
-			setProjectDir(originalProjectDir);
-			if (originalWorktreeDir === undefined) delete process.env.CONTINUUM_WORKTREE_DIR;
-			else process.env.CONTINUUM_WORKTREE_DIR = originalWorktreeDir;
-		}
-	}
-
-	function wtRuntime(repoDir: string, cleanSource = false) {
-		const t = createRuntime();
-		cfgOvnfsPath.override(t.runtime.settings, "/nonexistent/ovnfs");
-		if (cleanSource) cfgWorktreeCleanSource.override(t.runtime.settings, true);
-		t.fakeSessionManager._cwd = repoDir;
-		return t;
-	}
-
-	it("refuses outside a git checkout", async () => {
-		using plain = TempDir.createSync("continuum-wt-plain-");
-		const { output, runtime, fakeSessionManager } = wtRuntime(plain.path());
-		expect(await run("/wt feature", runtime)).toEqual(FAILED);
-		expect(output[0]).toContain("Not inside a git repository");
-		expect(fakeSessionManager._movedTo).toBeUndefined();
-	});
-
-	it.each([false, true])(
-		"creates a worktree carrying uncommitted changes and relocates the session into it (cleanSource=%p)",
-		cleanSource =>
-			withRepo(async ({ root, repoDir, git }) => {
-				await Bun.write(path.join(repoDir, "tracked.txt"), "committed\n");
-				await Bun.write(path.join(repoDir, ".gitignore"), "build/\n");
-				await git("add", "-A");
-				await git("commit", "-qm", "init");
-				await Bun.write(path.join(repoDir, "tracked.txt"), "edited\n");
-				await Bun.write(path.join(repoDir, "untracked.txt"), "new\n");
-				await Bun.write(path.join(repoDir, "build/out.txt"), "ignored\n");
-				const { output, runtime, fakeSessionManager } = wtRuntime(repoDir, cleanSource);
-
-				expect(await run("/wt feature/x", runtime)).toEqual(CONSUMED);
-
-				const movedTo = fakeSessionManager._movedTo!;
-				expect(movedTo.startsWith(await fs.realpath(path.join(root, "wt")))).toBe(true);
-				expect(output[0]).toContain(`Moved to worktree ${movedTo} on branch feature/x`);
-				expect(await Bun.file(path.join(movedTo, "tracked.txt")).text()).toBe("edited\n");
-				expect(await Bun.file(path.join(movedTo, "untracked.txt")).text()).toBe("new\n");
-				expect(await git("worktree", "list", "--porcelain")).toContain("branch refs/heads/feature/x");
-				expect(await git("symbolic-ref", "HEAD")).toBe("refs/heads/main");
-				// Ignored files always survive in the source checkout.
-				expect(await Bun.file(path.join(repoDir, "build/out.txt")).text()).toBe("ignored\n");
-				if (cleanSource) {
-					expect(output[0]).toContain("uncommitted changes moved, source checkout cleaned");
-					expect(await Bun.file(path.join(repoDir, "tracked.txt")).text()).toBe("committed\n");
-					expect(await Bun.file(path.join(repoDir, "untracked.txt")).exists()).toBe(false);
-					expect(await git("status", "--porcelain")).toBe("");
-				} else {
-					expect(await Bun.file(path.join(repoDir, "tracked.txt")).text()).toBe("edited\n");
-				}
-			}),
-	);
-
-	it.skipIf(process.platform === "win32").each([
-		["and reports its failure", false],
-		["and drops its warning once the prompt was cancelled", true],
-	])("reports the move, then runs the post-checkout hook after the source cleanup %s", (_what, cancelled) =>
-		withRepo(async ({ root, repoDir, git }) => {
-			const prompt = new AbortController();
-			const hook = path.join(root, "hooks", "post-checkout");
-			await git("commit", "-q", "--allow-empty", "-m", "init");
-			await Bun.write(hook, `#!/bin/sh\nls "${repoDir}" > .source-at-hook\necho not today >&2\nexit 3\n`);
-			await fs.chmod(hook, 0o755);
-			await Bun.write(path.join(repoDir, "untracked.txt"), "new\n");
-			const { output, runtime, fakeSessionManager } = wtRuntime(repoDir, true);
-
-			// The summary comes before the hook starts: a cancel then is a cancel while the hook runs.
-			const result = await run("/wt feature/hook", {
-				...runtime,
-				signal: prompt.signal,
-				output: text => {
-					runtime.output(text);
-					if (cancelled) prompt.abort();
-				},
-			});
-
-			expect(result).toEqual(CONSUMED);
-			const movedTo = fakeSessionManager._movedTo!;
-			expect(output).toEqual([
-				expect.stringContaining(`Moved to worktree ${movedTo} on branch feature/hook`),
-				...(cancelled ? [] : ["Warning: Worktree created, but post-checkout hook exited with 3: not today"]),
-			]);
-			// The hook ran in the worktree, and the carried-over file had already left the source.
-			expect(await Bun.file(path.join(movedTo, ".source-at-hook")).text()).toBe("");
-			expect(await Bun.file(path.join(movedTo, "untracked.txt")).text()).toBe("new\n");
-		}),
-	);
-
-	it("aborts before creating a branch or worktree and leaves the source untouched when settings flush fails", () =>
-		withRepo(async ({ root, repoDir, git }) => {
-			await Bun.write(path.join(repoDir, "tracked.txt"), "committed\n");
-			await git("add", "-A");
-			await git("commit", "-qm", "init");
-			await Bun.write(path.join(repoDir, "tracked.txt"), "dirty\n");
-			const { output, runtime, fakeSessionManager } = wtRuntime(repoDir);
-			spyOn(runtime.settings, "flush").mockRejectedValue(new Error("disk full"));
-
-			expect(await run("/wt feature/flush-fail", runtime)).toEqual(FAILED);
-			expect(output[0]).toContain("Failed to save pending settings: disk full");
-			expect(fakeSessionManager._movedTo).toBeUndefined();
-			expect(await Bun.file(path.join(repoDir, "tracked.txt")).text()).toBe("dirty\n");
-			expect(await git("branch", "--list", "feature/flush-fail")).toBe("");
-			expect(await git("worktree", "list", "--porcelain")).not.toContain("feature/flush-fail");
-			expect(await fs.readdir(path.join(root, "wt")).catch(() => [])).toEqual([]);
-		}));
-
-	it("interrupts a running turn instead of refusing, and records the move for the model", () =>
-		withRepo(async ({ repoDir, git }) => {
-			await git("commit", "-q", "--allow-empty", "-m", "init");
-			const { runtime, fakeSessionManager, session } = wtRuntime(repoDir);
-			const order: string[] = [];
-			spyOn(session, "withQueueDrainPaused").mockImplementation(async teardown => {
-				order.push("pause");
-				await teardown();
-				order.push("resume");
-			});
-			spyOn(session, "abort").mockImplementation(async () => {
-				order.push("abort");
-			});
-			session.isStreaming = true;
-
-			expect(await run("/wt feature/streaming", runtime)).toEqual(CONSUMED);
-
-			expect(order).toEqual(["pause", "abort", "resume"]);
-			const movedTo = fakeSessionManager._movedTo!;
-			expect(session._sentMessages).toEqual([
-				expect.objectContaining({
-					customType: "session-move",
-					display: true,
-					details: { fromCwd: repoDir, cwd: movedTo },
-				}),
-			]);
-		}));
 });
 
 describe("settings, MCP, SSH, plugins, and context commands", () => {

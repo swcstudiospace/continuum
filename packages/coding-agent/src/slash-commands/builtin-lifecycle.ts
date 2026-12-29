@@ -27,14 +27,6 @@ import type { SessionManager } from "../session/session-manager";
 import { resolveResumableSession, resolveResumeTarget } from "../session/session-listing";
 import { announceSessionMove, isEmptySession } from "../session/session-move-notice";
 import { toggleSessionPin, unpinSession } from "../session/session-pins";
-import {
-	cleanSourceCheckoutIfConfigured,
-	createSessionWorktree,
-	defaultSessionWorktreeBranch,
-	formatSessionWorktreeSummary,
-	runSessionWorktreeHook,
-} from "../session/session-worktree";
-import type { SessionWorktree } from "../worktree/backend";
 import { resolveToCwd } from "../tools/path-utils";
 import { commandConsumed, usage } from "./helpers/parse";
 import { reloadTargetHoldsChange } from "./helpers/reload-state";
@@ -49,7 +41,6 @@ import type {
 	SlashCommandSpec,
 	TuiSlashCommandRuntime,
 } from "./types";
-import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 function parseCompactionCommand(command: ParsedSlashCommand): ParsedCompactArgs | { error: string } {
 	return command.name === "handoff"
@@ -782,14 +773,6 @@ export const BUILTIN_LIFECYCLE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> =
 		handleTui: wholeDraftHandler((ctx, work, images) => ctx.handleTanCommand(work, images)),
 	},
 	{
-		name: "omfg",
-		icon: "rule",
-		description: "Forge a TTSR rule from a complaint to stop a recurring behavior",
-		inlineHint: "<complaint>",
-		allowArgs: true,
-		handleTui: textOnlyHandler((ctx, complaint) => ctx.handleOmfgCommand(complaint)),
-	},
-	{
 		name: "cleanse",
 		icon: "stethoscope",
 		description: "Detect and fix project diagnostics with weighted parallel subagents",
@@ -922,49 +905,6 @@ export const BUILTIN_LIFECYCLE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> =
 			await runtime.output(`Moved to ${cwd}.`);
 		},
 		handleTui: relocateHandler((ctx, arg) => ctx.handleMoveCommand(arg)),
-	},
-	{
-		name: "wt",
-		aliases: ["worktree"],
-		icon: "folderMove",
-		description: "Move this session into a new worktree, changes included",
-		acpDescription: "Move this session into a new worktree, changes included",
-		inlineHint: "[<branch>]",
-		allowArgs: true,
-		handle: async (command, runtime) => {
-			const branch = command.args.trim() || defaultSessionWorktreeBranch();
-			const sourceCwd = runtime.sessionManager.getCwd();
-			// Creating the worktree and cleaning the source checkout rewrite the directory a
-			// running turn works in, so stop it first; the paused drain keeps its withdrawn
-			// messages from restarting a turn in the source checkout while the move lands.
-			if (runtime.session.isStreaming) {
-				await runtime.session.withQueueDrainPaused(() => runtime.session.abort({ reason: USER_INTERRUPT_LABEL }));
-			}
-			let worktree: SessionWorktree;
-			try {
-				worktree = await createSessionWorktree(sourceCwd, runtime.settings, branch, {
-					session: runtime.sessionManager.getSessionId(),
-				});
-			} catch (err) {
-				return usage(`Worktree creation failed: ${errorMessage(err)}`, runtime);
-			}
-			const failure = await relocateHeadlessSession(runtime, worktree.path);
-			if (failure) return failure;
-			const cwd = runtime.sessionManager.getCwd();
-			if (cwd !== sourceCwd) await announceSessionMove(runtime.session, { fromCwd: sourceCwd, cwd });
-			const cleanup = await cleanSourceCheckoutIfConfigured(sourceCwd, runtime.settings);
-			if (cleanup.errorMessage !== undefined) {
-				await runtime.output(
-					`Warning: Worktree created, but cleaning source checkout failed: ${cleanup.errorMessage}`,
-				);
-			}
-			await runtime.output(formatSessionWorktreeSummary(worktree, cleanup.cleaned));
-			await eachAsync(await runSessionWorktreeHook(worktree, runtime.session), async warning => {
-				// Cancelled while the hook ran: ACP has answered the prompt, and a late warning would land in the next turn.
-				if (!runtime.signal?.aborted) await runtime.output(`Warning: ${warning}`);
-			});
-		},
-		handleTui: relocateHandler((ctx, arg) => ctx.handleWorktreeCommand(arg)),
 	},
 	{
 		name: "add-dir",

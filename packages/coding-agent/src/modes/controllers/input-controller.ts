@@ -246,7 +246,6 @@ const DETACHED_DRAFT_COMMANDS = new Set([
 	"guided-goal",
 	"tan",
 	"btw",
-	"omfg",
 	"handoff",
 	"cleanse",
 ]);

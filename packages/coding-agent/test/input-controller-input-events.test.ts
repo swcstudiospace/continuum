@@ -450,7 +450,6 @@ describe("interactive native input ingress", () => {
 	);
 
 	it.each([
-		["omfg", "handleOmfgCommand", undefined],
 		["handoff", "handleCompactCommand", undefined],
 		["cleanse", "handleCleanseCommand", undefined],
 		["tan", "handleTanCommand", { collabGuest: {} }],

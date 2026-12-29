@@ -74,7 +74,6 @@ import {
 import { PipeTextSources, TextTap } from "../job-widgets";
 import bashDescription from "../prompts/tools/bash.md" with { type: "text" };
 import { enforceInlineByteCap, saveOutputArtifact } from "./streaming-output";
-import { resolveCliEntryCmd } from "../subprocess/worker-client";
 import { quotePosixArgument } from "../utils/shell-quote";
 import type { ToolSession } from ".";
 import { owningSessionId } from "./session-id";
@@ -83,7 +82,6 @@ import type { BashInteractiveResult } from "./bash-interactive";
 import type { ShellTrace } from "@swcstudio/continuum-wire";
 import { applyPatchShellInput } from "./bash-apply-patch";
 import { bashInterception } from "./bash-interceptor";
-import { rewriteGitWorktreeAdd } from "./bash-worktree-rewrite";
 import { canUseInteractiveBashPty } from "./bash-pty-selection";
 import { invalidateGithubCacheForBashCommand, invalidateGithubCacheForBashResult } from "./gh-cache-invalidation";
 import { serviceLogs, startService, type ServiceReady } from "../launch/services";
@@ -124,7 +122,7 @@ import {
 	cfgBashPatterns,
 } from "../exec/settings";
 import { cfgDisplayShellVisualization } from "../modes/settings";
-import { cfgWorktreeClone, ovnfsCommand } from "../task/settings";
+import { ovnfsCommand } from "../task/settings";
 import { sessionShellSpeech } from "../tts/shell-speech";
 import { nativeShapingOff, shapeToolText, shapingExperiment } from "../spotlight";
 import { SPOTLIGHT_FULL_OUTPUT_MAX_BYTES } from "../spotlight/types";
@@ -2187,14 +2185,6 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		if (repaired !== null) {
 			pendingNotices.push("[dropped stray `\\` after `<<EOF &&`]");
 			command = repaired;
-		}
-
-		if (cfgWorktreeClone.get(this.session.settings)) {
-			const rewritten = rewriteGitWorktreeAdd(command, resolveCliEntryCmd());
-			if (rewritten !== command) {
-				pendingNotices.push("[ran as `continuum worktree add`: CoW clone without .git or untracked .env]");
-				command = rewritten;
-			}
 		}
 
 		// Best-effort cache invalidation: drop github-cache rows for any issue/PR
