@@ -36,7 +36,7 @@ function PageFallback() {
 
 export function DocsRoute() {
 	const { pathname } = useLocation();
-	const slug = pathname.replace(/^\/docs\/?/, "");
+	const slug = pathname.replace(/^\/docs\/?|\/+$/g, "");
 	const active = flatPages.find(p => p.path === slug);
 
 	return (
