@@ -521,21 +521,21 @@ fn animate(
 	let mut next_frame = Instant::now();
 	let mut checked = Instant::now();
 	let mut closing: Option<Instant> = None;
-	loop {
+	omp_continuum::unfold(|| {
 		let now = Instant::now();
 		if token.check().is_err() {
-			return;
+			return Some(());
 		}
 		if closing.is_none() && now >= until {
 			stage.sync(Snapshot::empty(), now);
 			closing = Some(now + FADE_OUT);
 			match surface.lock().as_mut() {
 				Some(p) => p.closing = true,
-				None => return,
+				None => return Some(()),
 			}
 		}
 		if closing.is_some_and(|end| now >= end || stage.is_clear()) {
-			return;
+			return Some(());
 		}
 		if now >= next_frame
 			&& let Some(frame) = stage.frame(now)
@@ -543,7 +543,7 @@ fn animate(
 			let bytes = frame.bytes();
 			let mut slot = surface.lock();
 			let Some(p) = slot.as_mut() else {
-				return;
+				return Some(());
 			};
 			if let Err(frame) = p.native.push(frame) {
 				stage.retry(&frame);
@@ -555,7 +555,7 @@ fn animate(
 			let mut slot = surface.lock();
 			if !slot.as_mut().is_some_and(Presented::active) {
 				*slot = None;
-				return;
+				return Some(());
 			}
 		}
 		let mut wake = checked + LIVENESS;
@@ -570,9 +570,10 @@ fn animate(
 				}
 			},
 			Err(mpsc::RecvTimeoutError::Timeout) => {},
-			Err(mpsc::RecvTimeoutError::Disconnected) => return,
+			Err(mpsc::RecvTimeoutError::Disconnected) => return Some(()),
 		}
-	}
+		None
+	});
 }
 
 #[cfg(test)]

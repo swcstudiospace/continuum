@@ -64,23 +64,29 @@ fn isolated_until<U: Unit>(
 ) -> ControlFlow<()> {
 	let mut gap = 0;
 	let mut pos = 0;
-	while pos < piece.len() {
+	omp_continuum::unfold(|| {
+		if pos >= piece.len() {
+			return Some(ControlFlow::Continue(()));
+		}
 		match matcher(piece, pos) {
 			Some(end) => {
 				debug_assert!(
 					pos < end && end <= piece.len(),
 					"utoken: stage matcher must advance within bounds"
 				);
-				if pos > gap {
-					f((base + gap)..(base + pos))?;
+				if pos > gap && f((base + gap)..(base + pos)).is_break() {
+					return Some(ControlFlow::Break(()));
 				}
-				f((base + pos)..(base + end))?;
+				if f((base + pos)..(base + end)).is_break() {
+					return Some(ControlFlow::Break(()));
+				}
 				pos = end;
 				gap = end;
 			},
 			None => pos += decode(piece, pos).1,
 		}
-	}
+		None
+	})?;
 	if gap < piece.len() {
 		f((base + gap)..(base + piece.len()))?;
 	}
@@ -109,12 +115,16 @@ fn is_ps(c: char) -> bool {
 /// Stage 2: `[一-龥぀-ゟ゠-ヿ]+` at `pos`.
 fn cjk_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	let mut i = pos;
-	while let Some((c, n)) = decode_at(units, i) {
-		if !is_cjk(c) {
-			break;
-		}
-		i += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if !is_cjk(c) {
+				return Some(());
+			}
+			i += n;
+			None
+		},
+		_ => Some(()),
+	});
 	(i > pos).then_some(i)
 }
 
@@ -126,12 +136,16 @@ fn main_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	// `[ascii punct][A-Za-z]+`
 	if c.is_ascii_punctuation() {
 		let mut i = pos + n;
-		while let Some((c2, n2)) = decode_at(units, i) {
-			if !c2.is_ascii_alphabetic() {
-				break;
-			}
-			i += n2;
-		}
+		omp_continuum::unfold(|| match decode_at(units, i) {
+			Some((c2, n2)) => {
+				if !c2.is_ascii_alphabetic() {
+					return Some(());
+				}
+				i += n2;
+				None
+			},
+			_ => Some(()),
+		});
 		if i > pos + n {
 			return Some(i);
 		}
@@ -164,12 +178,16 @@ fn main_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 /// Rest of a `[\p{L}\p{M}]+` run whose first codepoint ends at `pos`.
 fn lm_run_end<U: Unit>(units: &[U], pos: usize) -> usize {
 	let mut i = pos;
-	while let Some((c, n)) = decode_at(units, i) {
-		if !is_lm(c) {
-			break;
-		}
-		i += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if !is_lm(c) {
+				return Some(());
+			}
+			i += n;
+			None
+		},
+		_ => Some(()),
+	});
 	i
 }
 
@@ -180,21 +198,29 @@ fn ps_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 		i += n;
 	}
 	let start = i;
-	while let Some((c, n)) = decode_at(units, i) {
-		if !is_ps(c) {
-			break;
-		}
-		i += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if !is_ps(c) {
+				return Some(());
+			}
+			i += n;
+			None
+		},
+		_ => Some(()),
+	});
 	if i == start {
 		return None;
 	}
-	while let Some((c, n)) = decode_at(units, i) {
-		if c != '\r' && c != '\n' {
-			break;
-		}
-		i += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if c != '\r' && c != '\n' {
+				return Some(());
+			}
+			i += n;
+			None
+		},
+		_ => Some(()),
+	});
 	Some(i)
 }
 

@@ -245,15 +245,21 @@ impl Scene {
 			return Err(invalid("hit-test point is outside this canvas"));
 		}
 		let mut pixel = Pixmap::new(1, 1).ok_or_else(|| invalid("cannot allocate hit-test pixel"))?;
-		for m in self.marks.iter().rev() {
-			let (dx, dy) = (m.dx - x.floor(), m.dy - y.floor());
-			if m.ink.area(dx, dy, (1, 1)) != 0 {
-				m.ink
-					.paint(&mut pixel, Transform::from_translate(dx, dy), Look::FULL)?;
-				if pixel.data()[3] != 0 {
-					return Ok(Some(m.id));
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			self.marks.iter().rev(),
+			|m| -> CoreResult<std::ops::ControlFlow<_>> {
+				let (dx, dy) = (m.dx - x.floor(), m.dy - y.floor());
+				if m.ink.area(dx, dy, (1, 1)) != 0 {
+					m.ink
+						.paint(&mut pixel, Transform::from_translate(dx, dy), Look::FULL)?;
+					if pixel.data()[3] != 0 {
+						return Ok(std::ops::ControlFlow::Break(Ok(Some(m.id))));
+					}
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(None)
 	}
@@ -333,22 +339,23 @@ impl Scene {
 		let (w, h) = self.size;
 		let mut pixmap =
 			Pixmap::new(w, h).ok_or_else(|| invalid("cannot allocate transparent overlay"))?;
-		for (ink, x, y) in inks {
+		IntoIterator::into_iter(inks).try_for_each(|(ink, x, y)| -> CoreResult<()> {
 			if ink.area(x, y, self.size) > 0 {
 				ink.paint(&mut pixmap, Transform::from_translate(x, y), Look::FULL)?;
 			}
-		}
+			Ok(())
+		})?;
 		// tiny-skia blends in premultiplied RGBA. The display adapter and PNG
 		// use straight RGBA; demultiply in place, retaining the same allocation.
 		let mut bytes = pixmap.take();
-		for p in bytes.as_chunks_mut::<4>().0 {
+		IntoIterator::into_iter(bytes.as_chunks_mut::<4>().0).for_each(|p| {
 			let a = u16::from(p[3]);
 			if a != 0 && a != 255 {
-				for c in &mut p[..3] {
+				IntoIterator::into_iter(&mut p[..3]).for_each(|c| {
 					*c = ((u16::from(*c) * 255 + a / 2) / a) as u8;
-				}
+				});
 			}
-		}
+		});
 		RgbaImage::from_raw(w, h, bytes)
 			.ok_or_else(|| DesktopError::internal("overlay extent mismatch"))
 	}
@@ -608,40 +615,41 @@ impl CanvasStore {
 					return Err(invalid("nothing to translate"));
 				}
 				draw::point([*dx, *dy])?;
-				for m in source
+				source
 					.iter()
 					.filter(|m| paste || scene.selected.binary_search(&m.id).is_ok())
-				{
-					draw::point([m.dx + dx, m.dy + dy])?;
-				}
+					.try_for_each(|m| -> CoreResult<()> {
+						draw::point([m.dx + dx, m.dy + dy])?;
+						Ok(())
+					})?;
 				if paste {
 					scene.capacity(
 						scene.clipboard.len(),
 						scene.clipboard.iter().map(|m| m.ink.points()).sum(),
 					)?;
-					for (m, id) in scene
+					scene
 						.clipboard
 						.iter()
 						.zip(reserve_ids(&mut self.last_id, scene.clipboard.len())?)
-					{
-						scene.marks.push(Placed {
-							id,
-							ink: Arc::clone(&m.ink),
-							dx: m.dx + dx,
-							dy: m.dy + dy,
+						.for_each(|(m, id)| {
+							scene.marks.push(Placed {
+								id,
+								ink: Arc::clone(&m.ink),
+								dx: m.dx + dx,
+								dy: m.dy + dy,
+							});
+							result.ids.push(id);
 						});
-						result.ids.push(id);
-					}
 					scene.selected.clone_from(&result.ids);
 				} else {
-					for m in scene
+					scene
 						.marks
 						.iter_mut()
 						.filter(|m| scene.selected.binary_search(&m.id).is_ok())
-					{
-						m.dx += dx;
-						m.dy += dy;
-					}
+						.for_each(|m| {
+							m.dx += dx;
+							m.dy += dy;
+						});
 					result.ids.clone_from(&scene.selected);
 				}
 			},
@@ -684,9 +692,9 @@ impl Worker {
 			}
 		}
 		if let Some((canvas, _)) = self.presenter.presented() {
-			for info in &mut result.canvases {
+			IntoIterator::into_iter(&mut result.canvases).for_each(|info| {
 				info.presented = info.id == canvas;
-			}
+			});
 		}
 		Ok(result)
 	}

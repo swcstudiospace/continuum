@@ -171,17 +171,20 @@ impl Wm<'_> {
 	/// Whether `window` is `target` or one of its descendants.
 	pub(super) fn is_within(&self, window: Window, target: Window) -> bool {
 		let mut current = window;
-		for _ in 0..TREE_WALK_LIMIT {
+		if let std::ops::ControlFlow::Break(value) = (0..TREE_WALK_LIMIT).try_for_each(|_| {
 			if current == target {
-				return true;
+				return std::ops::ControlFlow::Break(true);
 			}
 			if current == NONE || current == self.root {
-				return false;
+				return std::ops::ControlFlow::Break(false);
 			}
 			match self.parent(current) {
 				Some(parent) => current = parent,
-				None => return false,
+				None => return std::ops::ControlFlow::Break(false),
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		false
 	}
@@ -190,12 +193,16 @@ impl Wm<'_> {
 	/// when unmanaged.
 	fn root_child_of(&self, window: Window) -> Option<Window> {
 		let mut current = window;
-		for _ in 0..TREE_WALK_LIMIT {
+		if omp_continuum::try_each(0..TREE_WALK_LIMIT, |_| -> Option<std::ops::ControlFlow<_>> {
 			let parent = self.parent(current)?;
 			if parent == self.root {
-				return Some(current);
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			current = parent;
+			Some(std::ops::ControlFlow::Continue(()))
+		})? == std::ops::ControlFlow::Break(())
+		{
+			return Some(current);
 		}
 		None
 	}
@@ -215,21 +222,24 @@ impl Wm<'_> {
 	/// or two levels deep); the root child itself when it is a client.
 	fn client_of(&self, frame: Window) -> Option<Window> {
 		let mut level = vec![frame];
-		for _ in 0..3 {
+		if let std::ops::ControlFlow::Break(Some(value)) = (0..3).try_for_each(|_| {
 			if let Some(&client) = level.iter().find(|&&window| {
 				self
 					.property32(window, self.atoms.wm_state, AtomEnum::ANY)
 					.is_some()
 			}) {
-				return Some(client);
+				return std::ops::ControlFlow::Break(Some(Some(client)));
 			}
 			level = level
 				.iter()
 				.flat_map(|&window| self.children(window))
 				.collect();
 			if level.is_empty() {
-				break;
+				return std::ops::ControlFlow::Break(None);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		None
 	}
@@ -242,17 +252,20 @@ impl Wm<'_> {
 
 	/// `_NET_WM_PID` of `window` or its nearest ancestor carrying one.
 	pub(super) fn owning_pid(&self, window: Window) -> Option<u32> {
-		let mut current = window;
-		for _ in 0..TREE_WALK_LIMIT {
-			if current == NONE || current == self.root {
-				return None;
-			}
-			if let Some(pid) = self.window_pid(current) {
-				return Some(pid);
-			}
-			current = self.parent(current)?;
-		}
-		None
+		(0..TREE_WALK_LIMIT)
+			.try_fold(window, |current, _| {
+				if current == NONE || current == self.root {
+					return std::ops::ControlFlow::Break(None);
+				}
+				if let Some(pid) = self.window_pid(current) {
+					return std::ops::ControlFlow::Break(Some(pid));
+				}
+				self
+					.parent(current)
+					.map_or(std::ops::ControlFlow::Break(None), std::ops::ControlFlow::Continue)
+			})
+			.break_value()
+			.flatten()
 	}
 
 	/// `_NET_WM_PID` of a root child or the client window inside it.
@@ -316,24 +329,28 @@ impl Wm<'_> {
 		let _ = self.conn.flush();
 		let deadline = Instant::now() + Duration::from_millis(300);
 		let mut time = x11rb::CURRENT_TIME;
-		while Instant::now() < deadline {
+		omp_continuum::unfold(|| {
+			if Instant::now() >= deadline {
+				return Some(());
+			}
 			if control::check().is_err() {
-				break;
+				return Some(());
 			}
 			match self.conn.poll_for_event() {
 				Ok(Some(Event::PropertyNotify(event))) if event.window == probe => {
 					time = event.time;
-					break;
+					return Some(());
 				},
 				Ok(Some(_)) => {},
 				Ok(None) => {
 					if control::wait(Duration::from_millis(2)).is_err() {
-						break;
+						return Some(());
 					}
 				},
-				Err(_) => break,
+				Err(_) => return Some(()),
 			}
-		}
+			None
+		});
 		let _ = self.conn.destroy_window(probe);
 		let _ = self.conn.flush();
 		time
@@ -419,9 +436,13 @@ impl Wm<'_> {
 	/// cancel does not end it: the caller's hand-back needs to see the move.
 	pub(super) fn await_activation(&self, window: Window) {
 		let deadline = Instant::now() + QUEUED_ACTIVATION_WAIT;
-		while Instant::now() < deadline && !self.is_focused(window, false) {
+		omp_continuum::unfold(|| {
+			if Instant::now() >= deadline || self.is_focused(window, false) {
+				return Some(());
+			}
 			control::settle(QUEUED_ACTIVATION_POLL);
-		}
+			None
+		});
 	}
 
 	/// Whether `window` is the active window (when an EWMH WM tracks one) and
@@ -636,7 +657,7 @@ impl FocusSnapshot {
 	/// action's input, so a cancel does not cut it short.
 	pub(super) fn check(&self, wm: Wm<'_>, target: Window) -> CoreResult<()> {
 		let watch_until = Instant::now() + FOCUS_SETTLE_WATCH;
-		loop {
+		omp_continuum::unfold(|| {
 			if self.changed(wm) {
 				let moved_to_target = (self.active != Some(target)
 					&& wm.active_window() == Some(target))
@@ -644,20 +665,21 @@ impl FocusSnapshot {
 						&& wm
 							.input_focus()
 							.is_some_and(|(focus, _)| wm.is_within(focus, target)));
-				return if moved_to_target {
+				return Some(if moved_to_target {
 					Err(DesktopError::input_failed(format!(
 						"window {target} changed the desktop focus during background input; the action \
 						 may already have landed, so do not retry blindly; inspect the desktop first"
 					)))
 				} else {
 					Ok(())
-				};
+				});
 			}
 			if Instant::now() >= watch_until {
-				return Ok(());
+				return Some(Ok(()));
 			}
 			control::settle(FOCUS_POLL);
-		}
+			None
+		})
 	}
 }
 

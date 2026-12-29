@@ -49,36 +49,36 @@ impl ShapeRenderer for Subroutine {
 		canvas.set(1, 0, Cell::from(if opts.use_ascii { '+' } else { '┬' }));
 		canvas.set(inner_right, 0, Cell::from(if opts.use_ascii { '+' } else { '┬' }));
 		canvas.set(right, 0, Cell::from(if opts.use_ascii { '+' } else { '┐' }));
-		for x in 2..inner_right {
+		(2..inner_right).for_each(|x| {
 			canvas.set(x, 0, Cell::from(horizontal));
-		}
-		for y in 1..bottom {
+		});
+		(1..bottom).for_each(|y| {
 			canvas.set(0, y, Cell::from(vertical));
 			canvas.set(1, y, Cell::from(vertical));
 			canvas.set(inner_right, y, Cell::from(vertical));
 			canvas.set(right, y, Cell::from(vertical));
-		}
+		});
 		canvas.set(0, bottom, Cell::from(if opts.use_ascii { '+' } else { '└' }));
 		canvas.set(1, bottom, Cell::from(if opts.use_ascii { '+' } else { '┴' }));
 		canvas.set(inner_right, bottom, Cell::from(if opts.use_ascii { '+' } else { '┴' }));
 		canvas.set(right, bottom, Cell::from(if opts.use_ascii { '+' } else { '┘' }));
-		for x in 2..inner_right {
+		(2..inner_right).for_each(|x| {
 			canvas.set(x, bottom, Cell::from(horizontal));
-		}
+		});
 
 		let lines: Vec<&str> = split_lines(label).collect();
 		let start_y = dims.height / 2 - (lines.len() as i32 - 1) / 2;
-		for (i, line) in lines.into_iter().enumerate() {
+		lines.into_iter().enumerate().for_each(|(i, line)| {
 			let cells = to_cells(line);
 			let text_x = dims.width / 2 - cells.len() as i32 / 2;
-			for (j, cell) in cells.into_iter().enumerate() {
+			cells.into_iter().enumerate().for_each(|(j, cell)| {
 				let x = text_x + j as i32;
 				let y = start_y + i as i32;
 				if x > 1 && x < inner_right && y > 0 && y < bottom {
 					canvas.set(x, y, cell);
 				}
-			}
-		}
+			});
+		});
 		canvas
 	}
 
@@ -135,30 +135,30 @@ impl ShapeRenderer for Cylinder {
 		canvas.set(right, bottom - 1, Cell::from(vertical));
 		canvas.set(0, bottom, Cell::from(if opts.use_ascii { '\'' } else { '╰' }));
 		canvas.set(right, bottom, Cell::from(if opts.use_ascii { '\'' } else { '╯' }));
-		for x in 1..right {
+		(1..right).for_each(|x| {
 			canvas.set(x, 0, Cell::from(horizontal));
 			canvas.set(x, 1, Cell::from(horizontal));
 			canvas.set(x, bottom - 1, Cell::from(horizontal));
 			canvas.set(x, bottom, Cell::from(horizontal));
-		}
-		for y in 2..bottom - 1 {
+		});
+		(2..bottom - 1).for_each(|y| {
 			canvas.set(0, y, Cell::from(vertical));
 			canvas.set(right, y, Cell::from(vertical));
-		}
+		});
 
 		let lines: Vec<&str> = split_lines(label).collect();
 		let start_y = dims.height / 2 - (lines.len() as i32 - 1) / 2;
-		for (i, line) in lines.into_iter().enumerate() {
+		lines.into_iter().enumerate().for_each(|(i, line)| {
 			let cells = to_cells(line);
 			let text_x = dims.width / 2 - cells.len() as i32 / 2;
-			for (j, cell) in cells.into_iter().enumerate() {
+			cells.into_iter().enumerate().for_each(|(j, cell)| {
 				let x = text_x + j as i32;
 				let y = start_y + i as i32;
 				if x > 0 && x < right && y > 1 && y < bottom - 1 {
 					canvas.set(x, y, cell);
 				}
-			}
-		}
+			});
+		});
 		canvas
 	}
 

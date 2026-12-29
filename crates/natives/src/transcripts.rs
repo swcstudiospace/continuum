@@ -310,14 +310,15 @@ pub fn transcript_calls<'env>(
 			move |file, records| {
 				let paired = pair_calls(records);
 				let mut hits = Vec::new();
-				for row in paired.calls.iter().rev() {
+				let _ = paired.calls.iter().rev().try_for_each(|row| {
 					if hits.len() >= limit as usize {
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 					if matcher.matches(row) {
 						hits.push(call_output(file, row, &paired.texts));
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				hits
 			},
 			|call| call.at,
@@ -362,9 +363,9 @@ pub fn transcript_grep<'env>(
 						.is_none_or(|tools| tools.iter().any(|t| t == tool))
 				};
 				let mut hits = Vec::new();
-				for record in records.iter().rev() {
+				let _ = records.iter().rev().try_for_each(|record| {
 					if hits.len() >= limit as usize {
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 					let hit = match record {
 						Record::Text(text) => {
@@ -374,7 +375,7 @@ pub fn transcript_grep<'env>(
 								TextRole::Thinking => TranscriptSource::Thinking,
 							};
 							if !sources.contains(&source) || !window.contains(text.at) {
-								continue;
+								return std::ops::ControlFlow::Continue(());
 							}
 							find(&engine, &text.text).map(|found| {
 								grep_hit(
@@ -394,13 +395,13 @@ pub fn transcript_grep<'env>(
 								|| !window.contains(call.at)
 								|| !tool_ok(&call.tool)
 							{
-								continue;
+								return std::ops::ControlFlow::Continue(());
 							}
 							let Some(args) = call
 								.args
 								.and_then(|raw| serde_json::from_str::<Value>(raw.get()).ok())
 							else {
-								continue;
+								return std::ops::ControlFlow::Continue(());
 							};
 							find_in_value(&args, &engine).map(|(text, found)| {
 								grep_hit(
@@ -420,7 +421,7 @@ pub fn transcript_grep<'env>(
 								|| !window.contains(outcome.at)
 								|| (tools.is_some() && !outcome.tool.as_deref().is_some_and(tool_ok))
 							{
-								continue;
+								return std::ops::ControlFlow::Continue(());
 							}
 							find(&engine, &outcome.text).map(|found| {
 								grep_hit(
@@ -437,7 +438,8 @@ pub fn transcript_grep<'env>(
 						},
 					};
 					hits.extend(hit);
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				hits
 			},
 			|hit| hit.at,
@@ -470,23 +472,27 @@ pub fn transcript_stats<'env>(
 			move |file, records| {
 				let paired = pair_calls(records);
 				let mut buckets: HashMap<Option<String>, (u32, u32)> = HashMap::new();
-				for row in paired.calls.iter().filter(|row| matcher.matches(row)) {
-					let key = match by {
-						TranscriptStatsKey::Tool => Some(row.call.tool.to_string()),
-						TranscriptStatsKey::Model => row.call.model.as_deref().map(str::to_owned),
-						TranscriptStatsKey::Version => row.call.version.as_deref().map(str::to_owned),
-						TranscriptStatsKey::Day => Timestamp::from_millisecond(row.call.at)
-							.ok()
-							.filter(|_| row.call.at > 0)
-							.map(|at| at.to_zoned(zone.clone()).date().to_string()),
-						TranscriptStatsKey::PerTranscript => None,
-					};
-					let bucket = buckets.entry(key).or_default();
-					bucket.0 += 1;
-					if row.outcome.as_ref().is_some_and(|outcome| outcome.is_error) {
-						bucket.1 += 1;
-					}
-				}
+				paired
+					.calls
+					.iter()
+					.filter(|row| matcher.matches(row))
+					.for_each(|row| {
+						let key = match by {
+							TranscriptStatsKey::Tool => Some(row.call.tool.to_string()),
+							TranscriptStatsKey::Model => row.call.model.as_deref().map(str::to_owned),
+							TranscriptStatsKey::Version => row.call.version.as_deref().map(str::to_owned),
+							TranscriptStatsKey::Day => Timestamp::from_millisecond(row.call.at)
+								.ok()
+								.filter(|_| row.call.at > 0)
+								.map(|at| at.to_zoned(zone.clone()).date().to_string()),
+							TranscriptStatsKey::PerTranscript => None,
+						};
+						let bucket = buckets.entry(key).or_default();
+						bucket.0 += 1;
+						if row.outcome.as_ref().is_some_and(|outcome| outcome.is_error) {
+							bucket.1 += 1;
+						}
+					});
 				buckets
 					.into_iter()
 					.map(|(key, (calls, errors))| TranscriptStat { file, key, calls, errors })
@@ -599,36 +605,68 @@ where
 	let files: Arc<[TranscriptFile]> = files.into();
 	let per_file = Arc::new(per_file);
 	let batch = std::thread::available_parallelism().map_or(1, NonZero::get) * 2;
-	let mut hits: Vec<H> = Vec::new();
-	let mut headers = Vec::new();
-	for indices in order.chunks(batch) {
-		ct.heartbeat()?;
-		if let Some(limit) = limit
-			&& hits.len() >= limit
-			&& files[indices[0]].newest < at(&hits[limit - 1])
-		{
-			break;
-		}
-		let reads: Vec<_> = indices
-			.iter()
-			.map(|&index| {
-				let files = Arc::clone(&files);
-				let per_file = Arc::clone(&per_file);
-				task::spawn_blocking("transcript_scan", move || {
-					read_file(&files[index].path, index, roles, &*per_file)
+	let hits: Vec<H> = Vec::new();
+	let headers: Vec<TranscriptHeader> = Vec::new();
+	let chunks = order.chunks(batch);
+	let (ct, files, per_file) = (&ct, &files, &per_file);
+	let (hits, headers) = omp_continuum::drive(
+		(chunks, hits, headers, at),
+		move |(mut chunks, hits, headers, at)| async move {
+			let Some(indices) = chunks.next() else {
+				return std::ops::ControlFlow::Break(Ok((hits, headers)));
+			};
+			if let Err(err) = ct.heartbeat() {
+				return std::ops::ControlFlow::Break(Err(err));
+			}
+			if let Some(limit) = limit
+				&& hits.len() >= limit
+				&& files[indices[0]].newest < at(&hits[limit - 1])
+			{
+				return std::ops::ControlFlow::Break(Ok((hits, headers)));
+			}
+			#[expect(
+				clippy::needless_collect,
+				reason = "collecting spawns the whole batch before the first read is awaited"
+			)]
+			let reads: Vec<_> = indices
+				.iter()
+				.map(|&index| {
+					let files = Arc::clone(files);
+					let per_file = Arc::clone(per_file);
+					task::spawn_blocking("transcript_scan", move || {
+						read_file(&files[index].path, index, roles, &*per_file)
+					})
 				})
-			})
-			.collect();
-		for read in reads {
-			let (header, found) = read.await?;
-			headers.extend(header);
-			hits.extend(found);
-		}
-		if let Some(limit) = limit {
-			hits.sort_by(|a, b| at(b).total_cmp(&at(a)));
-			hits.truncate(limit);
-		}
-	}
+				.collect();
+			let joined = omp_continuum::drive(
+				(reads.into_iter(), hits, headers),
+				|(mut reads, mut hits, mut headers)| async move {
+					let Some(read) = reads.next() else {
+						return std::ops::ControlFlow::Break(Ok((hits, headers)));
+					};
+					match read.await {
+						Ok((header, found)) => {
+							headers.extend(header);
+							hits.extend(found);
+							std::ops::ControlFlow::Continue((reads, hits, headers))
+						},
+						Err(err) => std::ops::ControlFlow::Break(Err(err)),
+					}
+				},
+			)
+			.await;
+			let (mut hits, headers) = match joined {
+				Ok(joined) => joined,
+				Err(err) => return std::ops::ControlFlow::Break(Err(err)),
+			};
+			if let Some(limit) = limit {
+				hits.sort_by(|a, b| at(b).total_cmp(&at(a)));
+				hits.truncate(limit);
+			}
+			std::ops::ControlFlow::Continue((chunks, hits, headers, at))
+		},
+	)
+	.await?;
 	Ok((hits, headers))
 }
 
@@ -874,23 +912,23 @@ fn probe_role(line: &[u8]) -> Option<&str> {
 /// unparseable line, such as a half-written last one, is skipped.
 fn read_transcript(buf: &[u8], roles: Roles) -> Transcript<'_> {
 	let mut transcript = Transcript::default();
-	for line in buf.split(|&byte| byte == b'\n') {
-		match line_kind(line) {
+	buf.split(|&byte| byte == b'\n')
+		.for_each(|line| match line_kind(line) {
 			Some(LineKind::Message) => {
 				if probe_role(line).is_some_and(|role| !roles.wants(role)) {
-					continue;
+					return;
 				}
 				let Ok(text) = std::str::from_utf8(line) else {
-					continue;
+					return;
 				};
 				let Ok(entry) = serde_json::from_str::<Line<'_>>(text) else {
-					continue;
+					return;
 				};
 				push_message(entry, roles, &mut transcript.records);
 			},
 			Some(LineKind::Session) if transcript.header.is_none() => {
 				let Ok(text) = std::str::from_utf8(line) else {
-					continue;
+					return;
 				};
 				if let Ok(Line { id: Str(Some(id)), cwd: Str(Some(cwd)), .. }) =
 					serde_json::from_str(text)
@@ -899,8 +937,7 @@ fn read_transcript(buf: &[u8], roles: Roles) -> Transcript<'_> {
 				}
 			},
 			_ => {},
-		}
-	}
+		});
 	transcript
 }
 
@@ -935,26 +972,24 @@ fn push_message<'a>(line: Line<'a>, roles: Roles, out: &mut Vec<Record<'a>>) {
 			let mut thinking = Vec::new();
 			let mut replies = Vec::new();
 			let mut calls = Vec::new();
-			for block in blocks {
-				match block.kind.0.as_deref() {
-					Some("text") => replies.extend(block.text.0),
-					Some("thinking") => thinking.extend(block.thinking.0),
-					Some("toolCall") => {
-						if let (Some(call_id), Some(tool)) = (block.id.0, block.name.0) {
-							calls.push(ToolCall {
-								call_id,
-								entry: entry.clone(),
-								at,
-								tool,
-								args: block.arguments,
-								model: message.model.0.clone(),
-								version: version.clone(),
-							});
-						}
-					},
-					_ => {},
-				}
-			}
+			IntoIterator::into_iter(blocks).for_each(|block| match block.kind.0.as_deref() {
+				Some("text") => replies.extend(block.text.0),
+				Some("thinking") => thinking.extend(block.thinking.0),
+				Some("toolCall") => {
+					if let (Some(call_id), Some(tool)) = (block.id.0, block.name.0) {
+						calls.push(ToolCall {
+							call_id,
+							entry: entry.clone(),
+							at,
+							tool,
+							args: block.arguments,
+							model: message.model.0.clone(),
+							version: version.clone(),
+						});
+					}
+				},
+				_ => {},
+			});
 			let thinking = trimmed(join(thinking, "\n\n"));
 			if !thinking.is_empty() {
 				out.push(Record::Text(Utterance {
@@ -992,25 +1027,23 @@ fn pair_calls(records: Vec<Record<'_>>) -> PairedCalls<'_> {
 	let mut paired = PairedCalls { texts: Vec::new(), calls: Vec::new() };
 	let mut by_id: HashMap<Cow<'_, str>, usize> = HashMap::new();
 	let mut reasoning = None;
-	for record in records {
-		match record {
-			Record::Text(text) => {
-				reasoning = (text.role != TextRole::User).then_some(paired.texts.len());
-				paired.texts.push(text);
-			},
-			Record::Call(call) => {
-				by_id.insert(call.call_id.clone(), paired.calls.len());
-				paired
-					.calls
-					.push(CallRow { call, reasoning, outcome: None });
-			},
-			Record::Outcome(outcome) => {
-				if let Some(&index) = by_id.get(&outcome.call_id) {
-					paired.calls[index].outcome = Some(outcome);
-				}
-			},
-		}
-	}
+	IntoIterator::into_iter(records).for_each(|record| match record {
+		Record::Text(text) => {
+			reasoning = (text.role != TextRole::User).then_some(paired.texts.len());
+			paired.texts.push(text);
+		},
+		Record::Call(call) => {
+			by_id.insert(call.call_id.clone(), paired.calls.len());
+			paired
+				.calls
+				.push(CallRow { call, reasoning, outcome: None });
+		},
+		Record::Outcome(outcome) => {
+			if let Some(&index) = by_id.get(&outcome.call_id) {
+				paired.calls[index].outcome = Some(outcome);
+			}
+		},
+	});
 	paired
 }
 
@@ -1018,13 +1051,17 @@ fn pair_calls(records: Vec<Record<'_>>) -> PairedCalls<'_> {
 fn reasoning_text(texts: &[Utterance<'_>], anchor: usize) -> String {
 	let entry = texts[anchor].entry.as_deref();
 	let mut start = anchor;
-	while start > 0 {
+	omp_continuum::unfold(|| {
+		if start == 0 {
+			return Some(());
+		}
 		let prior = &texts[start - 1];
 		if prior.role == TextRole::User || entry.is_none() || prior.entry.as_deref() != entry {
-			break;
+			return Some(());
 		}
 		start -= 1;
-	}
+		None
+	});
 	texts[start..=anchor]
 		.iter()
 		.map(|text| text.text.as_ref())
@@ -1300,9 +1337,17 @@ impl<'de: 'a, 'a> Deserialize<'de> for Content<'a> {
 				mut seq: S,
 			) -> std::result::Result<Self::Value, S::Error> {
 				let mut blocks = Vec::new();
-				while let Some(block) = seq.next_element()? {
-					blocks.push(block);
-				}
+				omp_continuum::try_unfold(
+					|| -> std::result::Result<std::ops::ControlFlow<_>, S::Error> {
+						match seq.next_element()? {
+							Some(block) => {
+								blocks.push(block);
+								Ok(std::ops::ControlFlow::Continue(()))
+							},
+							_ => Ok(std::ops::ControlFlow::Break(())),
+						}
+					},
+				)?;
 				Ok(Content::Blocks(blocks))
 			}
 
@@ -1375,7 +1420,14 @@ impl<'de: 'a, 'a> Deserialize<'de> for Str<'a> {
 				self,
 				mut seq: S,
 			) -> std::result::Result<Self::Value, S::Error> {
-				while seq.next_element::<IgnoredAny>()?.is_some() {}
+				omp_continuum::try_unfold(
+					|| -> std::result::Result<std::ops::ControlFlow<_>, S::Error> {
+						if seq.next_element::<IgnoredAny>()?.is_none() {
+							return Ok(std::ops::ControlFlow::Break(()));
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)?;
 				Ok(Str(None))
 			}
 
@@ -1383,7 +1435,14 @@ impl<'de: 'a, 'a> Deserialize<'de> for Str<'a> {
 				self,
 				mut map: M,
 			) -> std::result::Result<Self::Value, M::Error> {
-				while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+				omp_continuum::try_unfold(
+					|| -> std::result::Result<std::ops::ControlFlow<_>, M::Error> {
+						if map.next_entry::<IgnoredAny, IgnoredAny>()?.is_none() {
+							return Ok(std::ops::ControlFlow::Break(()));
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)?;
 				Ok(Str(None))
 			}
 		}

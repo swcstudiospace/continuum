@@ -89,43 +89,69 @@ pub(super) fn surface(
 	let mut pending = children.into_iter().map(|h| (0, h)).collect::<Vec<_>>();
 	let mut found: Option<AxHandle> = None;
 	let mut total = 0;
-	while let Some((depth, handle)) = pending.pop() {
-		total += 1;
-		if total > 64 || depth > 4 {
-			return Err(unsupported());
-		}
-		let (p, nested) = ax.walk_node(&handle, WalkBounds::Read, 64)?;
-		if p.partial || !p.label_complete || p.unread_children != 0 {
-			return Err(unsupported());
-		}
-		// Never descend into the toolbar's local controls. It is not a content
-		// surface. Other actionable controls/dialogs mean a login/settings/etc.
-		match p.native_role.as_str() {
-			"AXToolbar" | "AXScrollBar" => {},
-			"AXButton"
-				if matches!(
-					crate::desktop::macos::viewer_subrole(&handle).as_deref(),
-					Some("AXCloseButton" | "AXMinimizeButton" | "AXZoomButton" | "AXFullScreenButton")
-				) => {},
-			"AXStaticText"
-				if depth == 0
-					&& (p.value.as_deref() == Some(window.title.as_str())
-						|| p.title.as_deref() == Some(window.title.as_str())) => {},
-			"AXGroup" | "AXScrollArea" if !nested.is_empty() => {
-				pending.extend(nested.into_iter().map(|h| (depth + 1, h)));
-			},
-			"AXImage" | "AXGroup" | "AXScrollArea" | "AXUnknown"
-				if p.bounds.is_some_and(|b| {
-					b.width >= f64::from(window.width) * 0.6
-						&& b.height >= f64::from(window.height) * 0.6
-				}) =>
-			{
-				if !nested.is_empty() || found.replace(handle).is_some() {
-					return Err(unsupported());
-				}
-			},
-			_ => return Err(unsupported()),
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match pending.pop() {
+				Some((depth, handle)) => {
+					total += 1;
+					if total > 64 || depth > 4 {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+							unsupported(),
+						))));
+					}
+					let (p, nested) = ax.walk_node(&handle, WalkBounds::Read, 64)?;
+					if p.partial || !p.label_complete || p.unread_children != 0 {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+							unsupported(),
+						))));
+					}
+					// Never descend into the toolbar's local controls. It is not a
+					// content surface. Other actionable controls/dialogs mean a
+					// login/settings/etc.
+					match p.native_role.as_str() {
+						"AXToolbar" | "AXScrollBar" => {},
+						"AXButton"
+							if matches!(
+								crate::desktop::macos::viewer_subrole(&handle).as_deref(),
+								Some(
+									"AXCloseButton"
+										| "AXMinimizeButton"
+										| "AXZoomButton"
+										| "AXFullScreenButton"
+								)
+							) => {},
+						"AXStaticText"
+							if depth == 0
+								&& (p.value.as_deref() == Some(window.title.as_str())
+									|| p.title.as_deref() == Some(window.title.as_str())) => {},
+						"AXGroup" | "AXScrollArea" if !nested.is_empty() => {
+							pending.extend(nested.into_iter().map(|h| (depth + 1, h)));
+						},
+						"AXImage" | "AXGroup" | "AXScrollArea" | "AXUnknown"
+							if p.bounds.is_some_and(|b| {
+								b.width >= f64::from(window.width) * 0.6
+									&& b.height >= f64::from(window.height) * 0.6
+							}) =>
+						{
+							if !nested.is_empty() || found.replace(handle).is_some() {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(unsupported()),
+								)));
+							}
+						},
+						_ => {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								unsupported(),
+							))));
+						},
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	// Mirroring exposes the running phone as a bare AX window on systems on
 	// which the device surface has no AX child. The reviewed window is the

@@ -18,15 +18,19 @@ impl MinHeap {
 	fn push(&mut self, item: QueueItem) {
 		self.items.push(item);
 		let mut index = self.items.len() - 1;
-		while index > 0 {
+		omp_continuum::unfold(|| {
+			if index == 0 {
+				return Some(());
+			}
 			let parent = (index - 1) >> 1;
 			if self.items[index].priority < self.items[parent].priority {
 				self.items.swap(index, parent);
 				index = parent;
 			} else {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 	}
 
 	fn pop(&mut self) -> Option<QueueItem> {
@@ -35,7 +39,7 @@ impl MinHeap {
 		if !self.items.is_empty() {
 			self.items[0] = last;
 			let mut index = 0;
-			loop {
+			omp_continuum::unfold(|| {
 				let mut smallest = index;
 				let left = 2 * index + 1;
 				let right = 2 * index + 2;
@@ -49,11 +53,12 @@ impl MinHeap {
 					smallest = right;
 				}
 				if smallest == index {
-					break;
+					return Some(());
 				}
 				self.items.swap(index, smallest);
 				index = smallest;
-			}
+				None
+			});
 		}
 		Some(top)
 	}
@@ -94,12 +99,12 @@ fn search_bounds_for<S: ::std::hash::BuildHasher>(
 	let mut min_y = from.y.min(to.y);
 	let mut max_y = from.y.max(to.y);
 
-	for coord in grid.keys() {
+	grid.keys().for_each(|coord| {
 		min_x = min_x.min(coord.x);
 		max_x = max_x.max(coord.x);
 		min_y = min_y.min(coord.y);
 		max_y = max_y.max(coord.y);
-	}
+	});
 
 	let width = i64::from(max_x) - i64::from(min_x) + 1;
 	let height = i64::from(max_y) - i64::from(min_y) + 1;
@@ -167,54 +172,64 @@ pub fn get_path_avoiding<S: ::std::hash::BuildHasher, A: ::std::hash::BuildHashe
 	cells.insert(from, Cell { cost: 0, step: None, blocked: false, avoided: false });
 	let mut expansions = 0;
 
-	while let Some(item) = queue.pop() {
-		if expansions >= bounds.expansion_limit {
-			return None;
-		}
-		expansions += 1;
-		let current = item.coord;
-
-		if current == to {
-			let mut path = vec![current];
-			let mut cursor = current;
-			while let Some(step) = cells[&cursor].step {
-				let direction = MOVE_DIRS[usize::from(step)];
-				cursor = GridCoord::new(cursor.x - direction.x, cursor.y - direction.y);
-				path.push(cursor);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match queue.pop() {
+		Some(item) => {
+			if expansions >= bounds.expansion_limit {
+				return Some(std::ops::ControlFlow::Break(None));
 			}
-			path.reverse();
-			return Some(path);
-		}
+			expansions += 1;
+			let current = item.coord;
 
-		let current_cost = cells[&current].cost;
-		for (step, direction) in (0..).zip(MOVE_DIRS) {
-			let next = GridCoord::new(
-				current.x.saturating_add(direction.x),
-				current.y.saturating_add(direction.y),
-			);
-			if !inside_bounds(next, bounds) {
-				continue;
+			if current == to {
+				let mut path = vec![current];
+				let mut cursor = current;
+				omp_continuum::unfold(|| match cells[&cursor].step {
+					Some(step) => {
+						let direction = MOVE_DIRS[usize::from(step)];
+						cursor = GridCoord::new(cursor.x - direction.x, cursor.y - direction.y);
+						path.push(cursor);
+						None
+					},
+					_ => Some(()),
+				});
+				path.reverse();
+				return Some(std::ops::ControlFlow::Break(Some(path)));
 			}
-			let cell = cells.entry(next).or_insert_with(|| {
-				let blocked = grid.contains_key(&next);
-				Cell {
-					cost: i32::MAX,
-					step: None,
-					blocked,
-					avoided: (!blocked || next == to) && avoid.contains(&next),
+
+			let current_cost = cells[&current].cost;
+			(0..).zip(MOVE_DIRS).for_each(|(step, direction)| {
+				let next = GridCoord::new(
+					current.x.saturating_add(direction.x),
+					current.y.saturating_add(direction.y),
+				);
+				if !inside_bounds(next, bounds) {
+					return;
+				}
+				let cell = cells.entry(next).or_insert_with(|| {
+					let blocked = grid.contains_key(&next);
+					Cell {
+						cost: i32::MAX,
+						step: None,
+						blocked,
+						avoided: (!blocked || next == to) && avoid.contains(&next),
+					}
+				});
+				if cell.blocked && next != to {
+					return;
+				}
+
+				let penalty = if cell.avoided { AVOID_PENALTY } else { 0 };
+				let new_cost = current_cost + 1 + penalty;
+				if new_cost < cell.cost {
+					*cell = Cell { cost: new_cost, step: Some(step), ..*cell };
+					queue.push(QueueItem { coord: next, priority: new_cost + heuristic(next, to) });
 				}
 			});
-			if cell.blocked && next != to {
-				continue;
-			}
-
-			let penalty = if cell.avoided { AVOID_PENALTY } else { 0 };
-			let new_cost = current_cost + 1 + penalty;
-			if new_cost < cell.cost {
-				*cell = Cell { cost: new_cost, step: Some(step), ..*cell };
-				queue.push(QueueItem { coord: next, priority: new_cost + heuristic(next, to) });
-			}
-		}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 
 	None
@@ -228,13 +243,13 @@ pub fn merge_path(path: Vec<GridCoord>) -> Vec<GridCoord> {
 
 	let mut merged = Vec::with_capacity(path.len());
 	merged.push(path[0]);
-	for &[previous, current, next] in path.array_windows() {
+	IntoIterator::into_iter(path.array_windows()).for_each(|&[previous, current, next]| {
 		let previous_step = (current.x - previous.x, current.y - previous.y);
 		let next_step = (next.x - current.x, next.y - current.y);
 		if previous_step != next_step {
 			merged.push(current);
 		}
-	}
+	});
 	merged.push(*path.last().expect("path has at least three coordinates"));
 	merged
 }
@@ -258,26 +273,30 @@ pub fn straighten<S: ::std::hash::BuildHasher>(
 ) -> Vec<GridCoord> {
 	let mut own: HashSet<GridCoord> = path_cells(&path).collect();
 	let mut at = 0;
-	while let Some(&points) = path[at..].first_chunk::<5>() {
-		let [_, first, second, third, _] = points;
-		let corner = GridCoord::new(first.x + third.x - second.x, first.y + third.y - second.y);
-		let new_cells = run_cells(first, corner)
-			.chain(run_cells(corner, third))
-			.filter(move |&cell| cell != third);
-		if is_staircase(&points)
-			&& new_cells
-				.clone()
-				.all(|cell| !grid.contains_key(&cell) && !taken(cell) && !own.contains(&cell))
-		{
-			own.extend(new_cells);
-			path.splice(at + 1..at + 4, [corner]);
-			// Only the windows holding the new corner changed. Earlier ones keep
-			// their points, and what blocks them only grew.
-			at = at.saturating_sub(3);
-		} else {
-			at += 1;
-		}
-	}
+	omp_continuum::unfold(|| match path[at..].first_chunk::<5>() {
+		Some(&points) => {
+			let [_, first, second, third, _] = points;
+			let corner = GridCoord::new(first.x + third.x - second.x, first.y + third.y - second.y);
+			let new_cells = run_cells(first, corner)
+				.chain(run_cells(corner, third))
+				.filter(move |&cell| cell != third);
+			if is_staircase(&points)
+				&& new_cells
+					.clone()
+					.all(|cell| !grid.contains_key(&cell) && !taken(cell) && !own.contains(&cell))
+			{
+				own.extend(new_cells);
+				path.splice(at + 1..at + 4, [corner]);
+				// Only the windows holding the new corner changed. Earlier ones
+				// keep their points, and what blocks them only grew.
+				at = at.saturating_sub(3);
+			} else {
+				at += 1;
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	path
 }
 

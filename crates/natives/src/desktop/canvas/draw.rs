@@ -169,14 +169,12 @@ impl Typing {
 		const END: &str = "</text></svg>";
 		let mut svg = String::with_capacity(self.head.len() + count + END.len());
 		svg.push_str(&self.head);
-		for &ch in &self.text[..count] {
-			match ch {
-				'<' => svg.push_str("&lt;"),
-				'>' => svg.push_str("&gt;"),
-				'&' => svg.push_str("&amp;"),
-				_ => svg.push(ch),
-			}
-		}
+		IntoIterator::into_iter(&self.text[..count]).for_each(|&ch| match ch {
+			'<' => svg.push_str("&lt;"),
+			'>' => svg.push_str("&gt;"),
+			'&' => svg.push_str("&amp;"),
+			_ => svg.push(ch),
+		});
 		svg.push_str(END);
 		stencil_raster::parse_svg(svg.as_bytes())
 			.map(|doc| Arc::clone(doc.tree()))
@@ -228,7 +226,7 @@ fn paint_color(c: Color, alpha: f32) -> Paint<'static> {
 fn path_length(path: &Path) -> f32 {
 	let mut total = 0.;
 	let (mut start, mut at) = (SkPoint::zero(), SkPoint::zero());
-	for segment in path.segments() {
+	IntoIterator::into_iter(path.segments()).for_each(|segment| {
 		let end = match segment {
 			PathSegment::MoveTo(to) => {
 				start = to;
@@ -252,7 +250,7 @@ fn path_length(path: &Path) -> f32 {
 			},
 		};
 		at = end;
-	}
+	});
 	total
 }
 
@@ -266,18 +264,18 @@ fn curve_length(controls: &[SkPoint]) -> f32 {
 	const SAMPLES: u8 = 16;
 	let mut previous = controls[0];
 	let mut sum = 0.;
-	for sample in 1..=SAMPLES {
+	(1..=SAMPLES).for_each(|sample| {
 		let share = f32::from(sample) / f32::from(SAMPLES);
 		let mut points = [SkPoint::zero(); 4];
 		points[..controls.len()].copy_from_slice(controls);
-		for level in (1..controls.len()).rev() {
-			for index in 0..level {
+		(1..controls.len()).rev().for_each(|level| {
+			(0..level).for_each(|index| {
 				points[index] = lerp(points[index], points[index + 1], share);
-			}
-		}
+			});
+		});
 		sum += previous.distance(points[0]);
 		previous = points[0];
-	}
+	});
 	sum
 }
 
@@ -462,7 +460,7 @@ fn arc(path: &mut PathBuilder, [cx, cy]: Point, r: f32, start: f32, sweep: f32) 
 	let k = 4. / 3. * (step / 4.).tan();
 	let (mut sin, mut cos) = start.sin_cos();
 	path.move_to(cx + r * cos, cy + r * sin);
-	for i in 1..=steps {
+	(1..=steps).for_each(|i| {
 		let (end_sin, end_cos) = (start + step * i as f32).sin_cos();
 		path.cubic_to(
 			cx + r * (cos - k * sin),
@@ -473,7 +471,7 @@ fn arc(path: &mut PathBuilder, [cx, cy]: Point, r: f32, start: f32, sweep: f32) 
 			cy + r * end_sin,
 		);
 		(sin, cos) = (end_sin, end_cos);
-	}
+	});
 }
 
 impl Mark {
@@ -532,9 +530,10 @@ impl Mark {
 						 {MAX_PATH_POINTS} points and angle requires exactly three"
 					)));
 				}
-				for &p in &line.points {
+				IntoIterator::into_iter(&line.points).try_for_each(|&p| -> CoreResult<()> {
 					point(p)?;
-				}
+					Ok(())
+				})?;
 				let marker = matches!(self, Self::Marker(_));
 				let width = stroke(line.stroke_width, if marker { 12. } else { 2. })?;
 				let color = line.color.unwrap_or(if marker { MARKER } else { PRIMARY });
@@ -552,9 +551,9 @@ impl Mark {
 				}
 				let mut path = PathBuilder::new();
 				path.move_to(x0, y0);
-				for &[x, y] in &line.points[1..] {
+				IntoIterator::into_iter(&line.points[1..]).for_each(|&[x, y]| {
 					path.line_to(x, y);
-				}
+				});
 				if matches!(self, Self::Angle(_)) {
 					let [cx, cy] = line.points[1];
 					let [ex, ey] = line.points[2];

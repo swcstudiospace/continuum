@@ -266,10 +266,14 @@ impl Surface for Overlay {
 		// input, so only paint and system messages arrive.
 		unsafe {
 			let mut msg = MSG::default();
-			while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+			omp_continuum::unfold(|| {
+				if !(PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0) {
+					return Some(());
+				}
 				TranslateMessage(&msg);
 				DispatchMessageW(&msg);
-			}
+				None
+			});
 		}
 	}
 }

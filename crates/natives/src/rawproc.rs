@@ -151,11 +151,12 @@ pub fn spawn_raw(env: &Env, options: SpawnRawOptions) -> Result<RawChild> {
 	{
 		use std::os::fd::IntoRawFd;
 		let fds = [stdin.into_raw_fd(), stdout.into_raw_fd(), stderr.into_raw_fd()];
-		for fd in fds {
+		IntoIterator::into_iter(fds).try_for_each(|fd| -> Result<()> {
 			set_nonblocking(fd).map_err(|error| {
 				coded_error(env, &errno_code(&error), format!("spawnRaw nonblocking: {error}"))
 			})?;
-		}
+			Ok(())
+		})?;
 		Ok(RawChild {
 			pid,
 			stdin: i64::from(fds[0]),
@@ -340,16 +341,20 @@ pub fn reap_child(env: &Env, pid: i32) -> Result<PromiseRaw<'_, RawExit>> {
 #[cfg(unix)]
 fn wait_child(pid: i32) -> io::Result<RawExit> {
 	let mut status = 0;
-	loop {
+	match omp_continuum::unfold(|| {
 		// SAFETY: blocking waitpid on a specific pid with a valid out pointer.
 		let reaped = unsafe { libc::waitpid(pid, &mut status, 0) };
 		if reaped == pid {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let error = io::Error::last_os_error();
 		if error.kind() != io::ErrorKind::Interrupted {
-			return Err(error);
+			return Some(std::ops::ControlFlow::Break(Err(error)));
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	if libc::WIFEXITED(status) {
 		Ok(RawExit { exit_code: Some(libc::WEXITSTATUS(status)), signal: None })
@@ -435,23 +440,35 @@ pub fn exec_replace(
 
 		let mut restore = Vec::with_capacity(keep_fds.len());
 		let fail = |restore: &[(i32, i32)], error: io::Error, what: &str| {
-			for &(fd, flags) in restore {
+			IntoIterator::into_iter(restore).for_each(|&(fd, flags)| {
 				// SAFETY: restores the descriptor flags read below.
 				unsafe { libc::fcntl(fd, libc::F_SETFD, flags) };
-			}
+			});
 			coded_error(js_env, &errno_code(&error), format!("execReplace {what}: {error}"))
 		};
-		for fd in keep_fds {
-			// SAFETY: fcntl with scalar arguments; a bad fd reports EBADF.
-			let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-			if flags < 0 {
-				return Err(fail(&restore, io::Error::last_os_error(), &format!("fd {fd}")));
-			}
-			// SAFETY: as above.
-			if unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } < 0 {
-				return Err(fail(&restore, io::Error::last_os_error(), &format!("fd {fd}")));
-			}
-			restore.push((fd, flags));
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(keep_fds).try_for_each(|fd| {
+				// SAFETY: fcntl with scalar arguments; a bad fd reports EBADF.
+				let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+				if flags < 0 {
+					return std::ops::ControlFlow::Break(Err(fail(
+						&restore,
+						io::Error::last_os_error(),
+						&format!("fd {fd}"),
+					)));
+				}
+				// SAFETY: as above.
+				if unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } < 0 {
+					return std::ops::ControlFlow::Break(Err(fail(
+						&restore,
+						io::Error::last_os_error(),
+						&format!("fd {fd}"),
+					)));
+				}
+				restore.push((fd, flags));
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		// SAFETY: `path`, `arg_ptrs` and `env_ptrs` are NUL-terminated and point
 		// into `args`/`vars`, which outlive the call; execve only returns on
@@ -503,8 +520,11 @@ impl FdIo {
 
 	async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
 		use std::os::fd::AsRawFd;
-		loop {
-			let mut guard = self.0.readable().await?;
+		omp_continuum::drive(buf, move |buf| async move {
+			let mut guard = match self.0.readable().await {
+				Ok(guard) => guard,
+				Err(error) => return std::ops::ControlFlow::Break(Err(error)),
+			};
 			let result = guard.try_io(|fd| {
 				// SAFETY: reads into `buf`, which is valid for `buf.len()` bytes.
 				let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
@@ -517,17 +537,24 @@ impl FdIo {
 			match result {
 				Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => {},
 				// A pty master reports EIO once the slave side is gone.
-				Ok(Err(error)) if error.raw_os_error() == Some(libc::EIO) => return Ok(0),
-				Ok(result) => return result,
+				Ok(Err(error)) if error.raw_os_error() == Some(libc::EIO) => {
+					return std::ops::ControlFlow::Break(Ok(0));
+				},
+				Ok(result) => return std::ops::ControlFlow::Break(result),
 				Err(_would_block) => {},
 			}
-		}
+			std::ops::ControlFlow::Continue(buf)
+		})
+		.await
 	}
 
 	async fn write(&self, buf: &[u8]) -> io::Result<usize> {
 		use std::os::fd::AsRawFd;
-		loop {
-			let mut guard = self.0.writable().await?;
+		omp_continuum::drive((), move |()| async move {
+			let mut guard = match self.0.writable().await {
+				Ok(guard) => guard,
+				Err(error) => return std::ops::ControlFlow::Break(Err(error)),
+			};
 			let result = guard.try_io(|fd| {
 				// SAFETY: writes from `buf`, which is valid for `buf.len()` bytes.
 				let n = unsafe { libc::write(fd.as_raw_fd(), buf.as_ptr().cast(), buf.len()) };
@@ -539,10 +566,12 @@ impl FdIo {
 			});
 			match result {
 				Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => {},
-				Ok(result) => return result,
+				Ok(result) => return std::ops::ControlFlow::Break(result),
 				Err(_would_block) => {},
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		})
+		.await
 	}
 }
 
@@ -704,9 +733,9 @@ impl FdStream {
 					.map(drop),
 				Event::Close(reason) => on_close.borrow_back(&ctx.env)?.call(reason).map(drop),
 				Event::Paused(waiters) => {
-					for waiter in waiters {
+					IntoIterator::into_iter(waiters).for_each(|waiter| {
 						let _ = waiter.send(());
-					}
+					});
 					Ok(())
 				},
 			})?;
@@ -819,14 +848,16 @@ impl FdStream {
 	pub fn drained<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
 		let shared = Arc::clone(&self.shared);
 		task::future(env, "rawproc.fd_stream.drained", async move {
-			loop {
+			omp_continuum::drive(&*shared, |shared| async move {
 				let mut notified = pin!(shared.drained.notified());
 				notified.as_mut().enable();
 				if shared.queued.load(Ordering::Acquire) == 0 || shared.closed.load(Ordering::Acquire) {
-					return Ok(());
+					return std::ops::ControlFlow::Break(Ok(()));
 				}
 				notified.await;
-			}
+				std::ops::ControlFlow::Continue(shared)
+			})
+			.await
 		})
 	}
 
@@ -859,20 +890,30 @@ fn spawn_reader(
 ) {
 	napi::bindgen_prelude::spawn(async move {
 		let cancel = shared.cancel.clone();
-		let mut buf = vec![0u8; READ_CHUNK];
-		let exit = loop {
-			tokio::select! {
-				biased;
-				() = cancel.cancelled() => break ReadExit::Close(None),
-				() = pause.cancelled() => break ReadExit::Paused,
-				read = io.read(&mut buf) => match read {
-					Ok(0) => break ReadExit::Close(None),
-					Ok(n) => {
-						sink.call(Event::Chunk(buf[..n].to_vec()), ThreadsafeFunctionCallMode::NonBlocking);
+		let buf = vec![0u8; READ_CHUNK];
+		let exit = {
+			let (cancel, pause, io, sink) = (&cancel, &pause, &io, &sink);
+			omp_continuum::drive(buf, move |mut buf| async move {
+				tokio::select! {
+					biased;
+					() = cancel.cancelled() => return std::ops::ControlFlow::Break(ReadExit::Close(None)),
+					() = pause.cancelled() => return std::ops::ControlFlow::Break(ReadExit::Paused),
+					read = io.read(&mut buf) => match read {
+						Ok(0) => return std::ops::ControlFlow::Break(ReadExit::Close(None)),
+						Ok(n) => {
+							sink.call(Event::Chunk(buf[..n].to_vec()), ThreadsafeFunctionCallMode::NonBlocking);
+						},
+						Err(error) => {
+							return std::ops::ControlFlow::Break(ReadExit::Close(Some(format!(
+								"{}: {error}",
+								errno_code(&error)
+							))));
+						},
 					},
-					Err(error) => break ReadExit::Close(Some(format!("{}: {error}", errno_code(&error)))),
-				},
-			}
+				}
+				std::ops::ControlFlow::Continue(buf)
+			})
+			.await
 		};
 		drop(io);
 		let mut reader = shared.reader.lock();
@@ -901,33 +942,44 @@ fn spawn_reader(
 
 /// Write queued frames in order until closed or the fd fails.
 async fn run_writer(shared: Arc<FdShared>, io: Arc<FdIo>) {
-	loop {
+	let (shared, io) = (&*shared, &*io);
+	omp_continuum::drive((), move |()| async move {
 		let frame = shared.frames.lock().pop_front();
 		let Some(frame) = frame else {
 			tokio::select! {
-				() = shared.cancel.cancelled() => return,
-				() = shared.write_wake.notified() => continue,
+				() = shared.cancel.cancelled() => return std::ops::ControlFlow::Break(()),
+				() = shared.write_wake.notified() => return std::ops::ControlFlow::Continue(()),
 			}
 		};
-		let mut offset = 0;
-		while offset < frame.len() {
+		// Breaks with whether the writer is finished for good.
+		let finished = omp_continuum::drive((0, &frame[..]), move |(offset, frame)| async move {
+			if offset >= frame.len() {
+				return std::ops::ControlFlow::Break(false);
+			}
 			let written = tokio::select! {
-				() = shared.cancel.cancelled() => return,
+				() = shared.cancel.cancelled() => return std::ops::ControlFlow::Break(true),
 				written = io.write(&frame[offset..]) => written,
 			};
 			match written {
 				Ok(0) | Err(_) => {
 					shared.closed.store(true, Ordering::Release);
 					shared.discard();
-					return;
+					std::ops::ControlFlow::Break(true)
 				},
 				Ok(n) => {
-					offset += n;
 					if shared.queued.fetch_sub(n, Ordering::AcqRel) == n {
 						shared.drained.notify_waiters();
 					}
+					std::ops::ControlFlow::Continue((offset + n, frame))
 				},
 			}
+		})
+		.await;
+		if finished {
+			std::ops::ControlFlow::Break(())
+		} else {
+			std::ops::ControlFlow::Continue(())
 		}
-	}
+	})
+	.await;
 }

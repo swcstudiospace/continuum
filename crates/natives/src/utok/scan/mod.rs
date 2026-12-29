@@ -133,12 +133,13 @@ pub(crate) fn contraction_end<U: Unit>(units: &[U], pos: usize) -> usize {
 /// `\p{N}{1,max}` at `pos`.
 pub(crate) fn digits_end<U: Unit>(units: &[U], pos: usize, max: usize) -> Option<usize> {
 	let mut i = pos;
-	for _ in 0..max {
+	let _ = (0..max).try_for_each(|_| {
 		match decode_at(units, i) {
 			Some((c, n)) if cls::is_number(c) => i += n,
-			_ => break,
+			_ => return std::ops::ControlFlow::Break(()),
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	(i > pos).then_some(i)
 }
 
@@ -150,22 +151,30 @@ pub(crate) fn punct_end<U: Unit>(units: &[U], pos: usize, trailing_slash: bool) 
 		i += n;
 	}
 	let start = i;
-	while let Some((c, n)) = decode_at(units, i) {
-		if cls::is_ws(c) || cls::is_letter(c) || cls::is_number(c) {
-			break;
-		}
-		i += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if cls::is_ws(c) || cls::is_letter(c) || cls::is_number(c) {
+				return Some(());
+			}
+			i += n;
+			None
+		},
+		_ => Some(()),
+	});
 	if i == start {
 		return None;
 	}
-	while let Some((c, n)) = decode_at(units, i) {
-		if c == '\r' || c == '\n' || (trailing_slash && c == '/') {
-			i += n;
-		} else {
-			break;
-		}
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if c == '\r' || c == '\n' || (trailing_slash && c == '/') {
+				i += n;
+			} else {
+				return Some(());
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	Some(i)
 }
 
@@ -181,17 +190,21 @@ pub(crate) fn ws_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	let mut last_nl_end = None;
 	let mut last_len = 0;
 	let mut cps = 0usize;
-	while let Some((c, n)) = decode_at(units, i) {
-		if !cls::is_ws(c) {
-			break;
-		}
-		i += n;
-		if c == '\r' || c == '\n' {
-			last_nl_end = Some(i);
-		}
-		last_len = n;
-		cps += 1;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if !cls::is_ws(c) {
+				return Some(());
+			}
+			i += n;
+			if c == '\r' || c == '\n' {
+				last_nl_end = Some(i);
+			}
+			last_len = n;
+			cps += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	if cps == 0 {
 		return None;
 	}

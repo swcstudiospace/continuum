@@ -185,13 +185,10 @@ impl DeltaState {
 			changed: Vec::new(),
 			moved: Vec::new(),
 		};
-		for mut now in nodes {
+		if IntoIterator::into_iter(nodes).try_for_each(|mut now| {
 			let id = ax::ref_id(&now.ref_).expect("AX registry minted the ref");
 			if !seen.insert(id) {
-				return Err(DesktopError::ax_failed(
-					"the provider returned one element in multiple tree positions; no unambiguous AX \
-					 delta is possible",
-				));
+				return std::ops::ControlFlow::Break(());
 			}
 			if let Some(old) = previous.and_then(|b| b.rows.get(&id)) {
 				let moved = complete && (old.parent_ref != now.parent_ref || old.index != now.index);
@@ -208,7 +205,8 @@ impl DeltaState {
 				if changed {
 					if !complete {
 						// An unread sibling or a filtered-out ancestor can shift a
-						// visible row. Keep its last delivered position until proven.
+						// visible row. Keep its last delivered position until
+						// proven.
 						now.parent_ref.clone_from(&old.parent_ref);
 						now.index = old.index;
 					}
@@ -221,16 +219,23 @@ impl DeltaState {
 				delta.inserted.push(now.clone());
 				updates.push((id, now));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return Err(DesktopError::ax_failed(
+				"the provider returned one element in multiple tree positions; no unambiguous AX \
+				 delta is possible",
+			));
 		}
 		let mut removed = Vec::new();
 		if let Some(previous) = previous {
 			if complete {
-				for (&id, row) in &previous.rows {
+				IntoIterator::into_iter(&previous.rows).for_each(|(&id, row)| {
 					if !seen.contains(&id) {
 						removed.push(id);
 						delta.removed.push(row.ref_.clone());
 					}
-				}
+				});
 			} else if previous.rows.len() + delta.inserted.len() > ax::REF_CAP {
 				return Err(DesktopError::ax_failed(
 					"partial AX observations exceeded the retained node limit; start a new baseline",
@@ -267,9 +272,9 @@ impl DeltaState {
 		} else {
 			old.expect("validated baseline").rows
 		};
-		for id in pending.removed {
+		IntoIterator::into_iter(pending.removed).for_each(|id| {
 			rows.remove(&id);
-		}
+		});
 		rows.extend(pending.updates);
 		registry.commit_window(&pending.window, pending.registry);
 		if self.windows.len() == WINDOW_LIMIT {

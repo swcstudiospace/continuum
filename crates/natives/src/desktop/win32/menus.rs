@@ -169,14 +169,18 @@ fn native_label(label: &str) -> (String, Option<String>) {
 		});
 	let mut title = String::with_capacity(label.len());
 	let mut chars = label.chars().peekable();
-	while let Some(ch) = chars.next() {
-		if ch != '&' || chars.peek().is_none() {
-			title.push(ch);
-		} else if chars.peek() == Some(&'&') {
-			chars.next();
-			title.push('&');
-		}
-	}
+	omp_continuum::unfold(|| match chars.next() {
+		Some(ch) => {
+			if ch != '&' || chars.peek().is_none() {
+				title.push(ch);
+			} else if chars.peek() == Some(&'&') {
+				chars.next();
+				title.push('&');
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	(title, shortcut)
 }
 
@@ -211,42 +215,54 @@ fn native_level(menu: HMENU, path: &[String]) -> CoreResult<NativeLevel> {
 		entries: Vec::with_capacity(count as usize),
 	};
 	let mut text = [0u16; MAX_LABEL_UNITS + 1];
-	for position in 0..count as u32 {
-		control::check()?;
-		// SAFETY: MENUITEMINFOW is a C structure whose zero fields are valid.
-		let mut info: MENUITEMINFOW = unsafe { std::mem::zeroed() };
-		info.cbSize = size_of::<MENUITEMINFOW>() as u32;
-		info.fMask = MIIM_STRING | MIIM_FTYPE | MIIM_STATE | MIIM_SUBMENU | MIIM_ID;
-		info.dwTypeData = text.as_mut_ptr();
-		info.cch = text.len() as u32;
-		// SAFETY: info and its text buffer are writable for the advertised sizes.
-		if unsafe { GetMenuItemInfoW(menu, position, 1, &mut info) } == 0 {
-			return Err(failed("native menu changed or cannot be read"));
-		}
-		if info.fType & MFT_SEPARATOR != 0 {
-			continue;
-		}
-		if info.cch as usize >= MAX_LABEL_UNITS {
-			return Err(failed("native menu label exceeds the bounded text limit"));
-		}
-		let (title, shortcut) = native_label(&String::from_utf16_lossy(&text[..info.cch as usize]));
-		// Owner-drawn entries without text cannot be selected by label.
-		if title.trim().is_empty() {
-			continue;
-		}
-		let mut item_path = path.to_vec();
-		item_path.push(title.clone());
-		level.items.push(DesktopMenuItem {
-			title,
-			path: item_path,
-			enabled: info.fState & MFS_DISABLED == 0,
-			checked: info.fState & MFS_CHECKED != 0,
-			has_submenu: !info.hSubMenu.is_null(),
-			shortcut,
-		});
-		level
-			.entries
-			.push(NativeEntry { menu, position, id: info.wID, submenu: info.hSubMenu });
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		0..count as u32,
+		|position| -> CoreResult<std::ops::ControlFlow<_>> {
+			control::check()?;
+			// SAFETY: MENUITEMINFOW is a C structure whose zero fields are valid.
+			let mut info: MENUITEMINFOW = unsafe { std::mem::zeroed() };
+			info.cbSize = size_of::<MENUITEMINFOW>() as u32;
+			info.fMask = MIIM_STRING | MIIM_FTYPE | MIIM_STATE | MIIM_SUBMENU | MIIM_ID;
+			info.dwTypeData = text.as_mut_ptr();
+			info.cch = text.len() as u32;
+			// SAFETY: info and its text buffer are writable for the advertised
+			// sizes.
+			if unsafe { GetMenuItemInfoW(menu, position, 1, &mut info) } == 0 {
+				return Ok(std::ops::ControlFlow::Break(Err(failed(
+					"native menu changed or cannot be read",
+				))));
+			}
+			if info.fType & MFT_SEPARATOR != 0 {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			if info.cch as usize >= MAX_LABEL_UNITS {
+				return Ok(std::ops::ControlFlow::Break(Err(failed(
+					"native menu label exceeds the bounded text limit",
+				))));
+			}
+			let (title, shortcut) =
+				native_label(&String::from_utf16_lossy(&text[..info.cch as usize]));
+			// Owner-drawn entries without text cannot be selected by label.
+			if title.trim().is_empty() {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			let mut item_path = path.to_vec();
+			item_path.push(title.clone());
+			level.items.push(DesktopMenuItem {
+				title,
+				path: item_path,
+				enabled: info.fState & MFS_DISABLED == 0,
+				checked: info.fState & MFS_CHECKED != 0,
+				has_submenu: !info.hSubMenu.is_null(),
+				shortcut,
+			});
+			level
+				.entries
+				.push(NativeEntry { menu, position, id: info.wID, submenu: info.hSubMenu });
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	// SAFETY: GetMenuItemCount validates the menu handle.
 	if unsafe { GetMenuItemCount(menu) } != count {
@@ -256,26 +272,38 @@ fn native_level(menu: HMENU, path: &[String]) -> CoreResult<NativeLevel> {
 }
 
 fn native_resolve(root: HMENU, path: &[String]) -> CoreResult<NativeNode> {
+	let Some((last, parents)) = path.split_last() else {
+		return Err(failed("a menu command path is required"));
+	};
 	let mut menu = root;
 	let mut canonical = Vec::new();
 	let mut chain = Vec::with_capacity(path.len());
-	for (depth, label) in path.iter().enumerate() {
-		let mut level = native_level(menu, &canonical)?;
-		let index = match_offered(&level.items, label)?;
-		let item = level.items.swap_remove(index);
-		require_enabled(&item)?;
-		let entry = level.entries[index];
+	parents.iter().try_for_each(|label| -> CoreResult<()> {
+		let (item, entry) = native_offered(menu, &canonical, label)?;
 		chain.push(entry);
-		if depth + 1 == path.len() {
-			return Ok(NativeNode { item, entry, chain });
-		}
 		if entry.submenu.is_null() {
 			return Err(failed(format!("menu item '{}' has no submenu", item.title)));
 		}
 		canonical = item.path;
 		menu = entry.submenu;
-	}
-	Err(failed("a menu command path is required"))
+		Ok(())
+	})?;
+	let (item, entry) = native_offered(menu, &canonical, last)?;
+	chain.push(entry);
+	Ok(NativeNode { item, entry, chain })
+}
+
+/// The enabled item of `menu` that `label` names, with its native entry.
+fn native_offered(
+	menu: HMENU,
+	path: &[String],
+	label: &str,
+) -> CoreResult<(DesktopMenuItem, NativeEntry)> {
+	let mut level = native_level(menu, path)?;
+	let index = match_offered(&level.items, label)?;
+	let item = level.items.swap_remove(index);
+	require_enabled(&item)?;
+	Ok((item, level.entries[index]))
 }
 
 /// `WM_COMMAND` encodes the command ID in `LOWORD(wParam)`. Menus opting into
@@ -468,6 +496,16 @@ struct UiaMenus<'a> {
 	_apartment: ComApartment,
 }
 
+/// The walker's next element, `None` past the last one: UIA ends a sequence
+/// with a null COM interface, which windows-rs reports as `E_POINTER`.
+fn walked(next: uiautomation::Result<UIElement>) -> CoreResult<Option<UIElement>> {
+	match next {
+		Ok(element) => Ok(Some(element)),
+		Err(error) if error.code() == E_POINTER => Ok(None),
+		Err(error) => Err(uia_error(error)),
+	}
+}
+
 impl<'a> UiaMenus<'a> {
 	fn new(target: &'a Target) -> CoreResult<Self> {
 		let apartment = ComApartment::new()?;
@@ -488,23 +526,20 @@ impl<'a> UiaMenus<'a> {
 	fn children(&mut self, element: &UIElement) -> CoreResult<Vec<UIElement>> {
 		control::check()?;
 		let mut result = Vec::new();
-		let mut next = self.walker.get_first_child(element);
-		loop {
-			let child = match next {
-				Ok(child) => child,
-				// UIA represents the end of a walker sequence with a null COM
-				// interface; windows-rs turns that successful null into E_POINTER.
-				Err(error) if error.code() == E_POINTER => break,
-				Err(error) => return Err(uia_error(error)),
+		let mut next = walked(self.walker.get_first_child(element))?;
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<()>> {
+			let Some(child) = next.take() else {
+				return Ok(std::ops::ControlFlow::Break(()));
 			};
 			if self.remaining == 0 || result.len() == MAX_ITEMS {
 				return Err(failed("UIA menu discovery exceeded its bounded node limit"));
 			}
 			self.remaining -= 1;
 			control::check()?;
-			next = self.walker.get_next_sibling(&child);
+			next = walked(self.walker.get_next_sibling(&child))?;
 			result.push(child);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(result)
 	}
 
@@ -516,28 +551,47 @@ impl<'a> UiaMenus<'a> {
 		self.owns(&root)?;
 		let mut pending = vec![(root, 0)];
 		let mut found = None;
-		while let Some((element, depth)) = pending.pop() {
-			for child in self.children(&element)? {
-				match child.get_control_type().map_err(uia_error)? {
-					ControlType::MenuBar => {
-						self.owns(&child)?;
-						if found.is_some() {
-							return Err(failed(
-								"the exact window exposes multiple UIA menu bars; refusing ambiguity",
-							));
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				match pending.pop() {
+					Some((element, depth)) => {
+						if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+							IntoIterator::into_iter(self.children(&element)?),
+							|child| -> CoreResult<std::ops::ControlFlow<_>> {
+								match child.get_control_type().map_err(uia_error)? {
+									ControlType::MenuBar => {
+										self.owns(&child)?;
+										if found.is_some() {
+											return Ok(std::ops::ControlFlow::Break(Err(failed(
+												"the exact window exposes multiple UIA menu bars; refusing \
+												 ambiguity",
+											))));
+										}
+										found = Some(child);
+									},
+									ControlType::Pane | ControlType::Group | ControlType::Custom => {
+										if depth == MAX_UIA_DEPTH {
+											return Ok(std::ops::ControlFlow::Break(Err(failed(
+												"UIA menu-bar discovery exceeded its bounded depth limit",
+											))));
+										}
+										self.owns(&child)?;
+										pending.push((child, depth + 1));
+									},
+									_ => {},
+								}
+								Ok(std::ops::ControlFlow::Continue(()))
+							},
+						)? {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
 						}
-						found = Some(child);
+						Ok(std::ops::ControlFlow::Continue(()))
 					},
-					ControlType::Pane | ControlType::Group | ControlType::Custom => {
-						if depth == MAX_UIA_DEPTH {
-							return Err(failed("UIA menu-bar discovery exceeded its bounded depth limit"));
-						}
-						self.owns(&child)?;
-						pending.push((child, depth + 1));
-					},
-					_ => {},
+					_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				}
-			}
+			},
+		)? {
+			return value;
 		}
 		found.ok_or_else(unexposed_menu)
 	}
@@ -555,18 +609,26 @@ impl<'a> UiaMenus<'a> {
 			return Err(failed("UIA submenu nesting exceeds its bounded depth limit"));
 		}
 		self.owns(parent)?;
-		for child in self.children(parent)? {
-			match child.get_control_type().map_err(uia_error)? {
-				ControlType::MenuItem => {
-					self.owns(&child)?;
-					if output.len() == MAX_ITEMS {
-						return Err(failed("UIA menu exceeds its bounded item limit"));
-					}
-					output.push(child);
-				},
-				ControlType::Menu => self.menu_children(&child, depth + 1, output)?,
-				_ => {},
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(self.children(parent)?),
+			|child| -> CoreResult<std::ops::ControlFlow<_>> {
+				match child.get_control_type().map_err(uia_error)? {
+					ControlType::MenuItem => {
+						self.owns(&child)?;
+						if output.len() == MAX_ITEMS {
+							return Ok(std::ops::ControlFlow::Break(Err(failed(
+								"UIA menu exceeds its bounded item limit",
+							))));
+						}
+						output.push(child);
+					},
+					ControlType::Menu => self.menu_children(&child, depth + 1, output)?,
+					_ => {},
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(())
 	}
@@ -596,15 +658,19 @@ impl<'a> UiaMenus<'a> {
 		};
 		let mut has_submenu = expandable || state & STATE_HASPOPUP != 0;
 		if !has_submenu {
-			for child in self.children(element)? {
-				if matches!(
-					child.get_control_type().map_err(uia_error)?,
-					ControlType::Menu | ControlType::MenuItem
-				) {
-					has_submenu = true;
-					break;
-				}
-			}
+			let _ = omp_continuum::try_each(
+				IntoIterator::into_iter(self.children(element)?),
+				|child| -> CoreResult<std::ops::ControlFlow<_>> {
+					if matches!(
+						child.get_control_type().map_err(uia_error)?,
+						ControlType::Menu | ControlType::MenuItem
+					) {
+						has_submenu = true;
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)?;
 		}
 		let shortcut = element.get_accelerator_key().map_err(uia_error)?;
 		let mut item_path = path.to_vec();
@@ -623,30 +689,40 @@ impl<'a> UiaMenus<'a> {
 		let mut elements = Vec::new();
 		self.menu_children(parent, 0, &mut elements)?;
 		let mut items = Vec::with_capacity(elements.len());
-		for element in &elements {
+		IntoIterator::into_iter(&elements).try_for_each(|element| -> CoreResult<()> {
 			items.push(self.describe(element, path)?);
-		}
+			Ok(())
+		})?;
 		Ok(UiaLevel { items, elements })
 	}
 
 	fn resolve(&mut self, path: &[String]) -> CoreResult<UiaNode> {
 		let mut node = UiaNode { element: self.menu_bar()?, item: None, path: Vec::new() };
-		for (depth, label) in path.iter().enumerate() {
-			let mut level = self.level(&node.element, &node.path)?;
-			if level.items.is_empty() {
-				return Err(unexposed_menu());
-			}
-			let index = match_offered(&level.items, label)?;
-			let item = level.items.swap_remove(index);
-			require_enabled(&item)?;
-			if depth + 1 < path.len() && !item.has_submenu {
-				return Err(failed(format!("menu item '{}' has no submenu", item.title)));
-			}
-			node = UiaNode {
-				element: level.elements.swap_remove(index),
-				path:    item.path.clone(),
-				item:    Some(item),
-			};
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			path.iter().enumerate(),
+			|(depth, label)| -> CoreResult<std::ops::ControlFlow<_>> {
+				let mut level = self.level(&node.element, &node.path)?;
+				if level.items.is_empty() {
+					return Ok(std::ops::ControlFlow::Break(Err(unexposed_menu())));
+				}
+				let index = match_offered(&level.items, label)?;
+				let item = level.items.swap_remove(index);
+				require_enabled(&item)?;
+				if depth + 1 < path.len() && !item.has_submenu {
+					return Ok(std::ops::ControlFlow::Break(Err(failed(format!(
+						"menu item '{}' has no submenu",
+						item.title
+					)))));
+				}
+				node = UiaNode {
+					element: level.elements.swap_remove(index),
+					path:    item.path.clone(),
+					item:    Some(item),
+				};
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(node)
 	}

@@ -88,12 +88,12 @@ impl Extent {
 		};
 		let (mut left, mut top) = (first.x, first.y);
 		let (mut right, mut bottom) = (first.x, first.y);
-		for m in dots {
+		IntoIterator::into_iter(dots).for_each(|m| {
 			left = left.min(m.x);
 			top = top.min(m.y);
 			right = right.max(m.x);
 			bottom = bottom.max(m.y);
-		}
+		});
 		let grow = |by: i32| (by.max(0) + GROWTH - 1) / GROWTH * GROWTH;
 		Self {
 			left:   base.left - grow(base.left - i32::from(left)),
@@ -154,9 +154,13 @@ impl Ramp {
 		Self(std::array::from_fn(|n| {
 			let u = n as f64 / 31.0;
 			let mut i = 0;
-			while i < at.len() - 2 && u > at[i + 1] {
+			omp_continuum::unfold(|| {
+				if !(i < at.len() - 2 && u > at[i + 1]) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			let t = ((u - at[i]) / (at[i + 1] - at[i])).clamp(0.0, 1.0);
 			blend(colors[i], colors[i + 1], t)
 		}))
@@ -246,13 +250,13 @@ fn rim(press: usize) -> Vec<(i16, i16)> {
 	// The outline covers every pixel next to an interior cell.
 	let solid = |x: i16, y: i16| (-1..=1).any(|j| (-1..=1).any(|i| cell(x + i, y + j)));
 	let mut rim = Vec::new();
-	for y in -1..=24 {
-		for x in -1..=20 {
+	(-1..=24).for_each(|y| {
+		(-1..=20).for_each(|x| {
 			if !solid(x, y) && (-1..=1).any(|j| (-1..=1).any(|i| solid(x + i, y + j))) {
 				rim.push((x - 1, y - 1));
 			}
-		}
-	}
+		});
+	});
 	rim
 }
 
@@ -299,31 +303,37 @@ fn walk(trail: &[Sample], at: Point, pitch: f64, mut visit: impl FnMut(&Station)
 	let Some(head) = trail.first().map(|h| h.s) else {
 		return;
 	};
-	for pair in trail.windows(2) {
+	let _ = trail.windows(2).try_for_each(|pair| {
 		let (newer, older) = (pair[0], pair[1]);
 		let run = newer.s - older.s;
 		let (dx, dy) = (newer.x - older.x, newer.y - older.y);
 		let chord = length(dx, dy);
 		if run <= 0.0 || chord == 0.0 {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let (tx, ty) = (dx / chord, dy / chord);
 		// Stations strictly after the older corner, up to the newer one.
 		let first = (older.s / pitch).floor() as i64 + 1;
-		for k in (first..=(newer.s / pitch).floor() as i64).rev() {
-			let back = head - k as f64 * pitch;
-			if back > REACH {
-				return;
-			}
-			let u = (k as f64 * pitch - older.s) / run;
-			let (x, y) = (older.x + dx * u, older.y + dy * u);
-			let far = back.max(length(x - at.0, y - at.1)) / REACH;
-			let age = older.left + (newer.arrived - older.left) * u;
-			if !visit(&Station { k, x, y, tx, ty, age, far }) {
-				return;
-			}
+		if let std::ops::ControlFlow::Break(value) = (first..=(newer.s / pitch).floor() as i64)
+			.rev()
+			.try_for_each(|k| {
+				let back = head - k as f64 * pitch;
+				if back > REACH {
+					return std::ops::ControlFlow::Break(());
+				}
+				let u = (k as f64 * pitch - older.s) / run;
+				let (x, y) = (older.x + dx * u, older.y + dy * u);
+				let far = back.max(length(x - at.0, y - at.1)) / REACH;
+				let age = older.left + (newer.arrived - older.left) * u;
+				if !visit(&Station { k, x, y, tx, ty, age, far }) {
+					return std::ops::ControlFlow::Break(());
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return std::ops::ControlFlow::Break(value);
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 }
 
 /// The length of `(dx, dy)`. A correctly rounded square root, unlike
@@ -388,10 +398,12 @@ pub(super) fn comet_fixture() -> serde_json::Value {
 			let (_, x, y) = MOVES[0];
 			let mut drag = Drag::new((x, y), at(0));
 			let mut head = (x, y);
-			for &(t, x, y) in MOVES.iter().skip(1).take_while(|(t, ..)| *t <= query) {
-				drag.travel(head, (x, y), at(t), at(t));
-				head = (x, y);
-			}
+			IntoIterator::into_iter(MOVES.iter().skip(1).take_while(|(t, ..)| *t <= query)).for_each(
+				|&(t, x, y)| {
+					drag.travel(head, (x, y), at(t), at(t));
+					head = (x, y);
+				},
+			);
 			serde_json::json!({ "t": query, "marks": drag.comet(head, at(query), &tones) })
 		})
 		.collect();
@@ -429,9 +441,9 @@ fn wake(trail: &[Sample], at: Point, tones: &Tones, lit: &mut Vec<Lit>) {
 		let alpha = (0.35 + left).min(1.0);
 		lit.push(Lit { x, y, rgb, alpha });
 		if hash(p.k, 6) > 0.86 && left > 0.5 {
-			for (i, j) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+			IntoIterator::into_iter([(-1, 0), (1, 0), (0, -1), (0, 1)]).for_each(|(i, j)| {
 				lit.push(Lit { x: x + i, y: y + j, rgb, alpha });
-			}
+			});
 		}
 		true
 	});
@@ -451,12 +463,12 @@ fn ribbon(trail: &[Sample], at: Point, tones: &Tones, lit: &mut Vec<Lit>) {
 		let (x, y) = (place(p.x), place(p.y));
 		let rgb = tones.cool.at(1.0 - left);
 		let body = 1.12 * left.powf(1.2);
-		for v in -2..=2 {
+		(-2..=2).for_each(|v| {
 			let (x, y) = if steep { (x + v, y) } else { (x, y + v) };
 			if grain(x, y) < body * (1.0 - f64::from(v.abs()) / 3.3) {
 				lit.push(Lit { x, y, rgb, alpha: 1.0 });
 			}
-		}
+		});
 		true
 	});
 }
@@ -584,12 +596,17 @@ impl Drag {
 
 	/// Drop corners whose whole segment lies past the trail's reach or life.
 	fn prune(&mut self, head: f64, now: Instant, reach: f64) {
-		while let Some(next) = self.path.get(1)
-			&& next.arrived <= now
-			&& (now - next.arrived > LIFE || head - next.s > reach)
-		{
-			self.path.pop_front();
-		}
+		omp_continuum::unfold(|| {
+			if let Some(next) = self.path.get(1)
+				&& next.arrived <= now
+				&& (now - next.arrived > LIFE || head - next.s > reach)
+			{
+				self.path.pop_front();
+				None
+			} else {
+				Some(())
+			}
+		});
 	}
 
 	/// Fill `marks` with Comet and Grip as `scene` shows them.
@@ -627,21 +644,21 @@ impl Drag {
 			// Store the path in desktop coordinates. Project the whole visible
 			// stretch at this frame's DPI, even across a monitor boundary.
 			if scale != 1.0 {
-				for point in &mut *trail {
+				IntoIterator::into_iter(&mut *trail).for_each(|point| {
 					point.x /= scale;
 					point.y /= scale;
 					point.s /= scale;
-				}
+				});
 			}
 			lit.clear();
 			wake(trail, at, tones, lit);
 			ribbon(trail, at, tones, lit);
-			for m in lit.iter() {
+			lit.iter().for_each(|m| {
 				put(m.x + 1, m.y + 1, INK, EDGE * m.alpha);
-			}
-			for m in lit.iter() {
+			});
+			lit.iter().for_each(|m| {
 				put(m.x, m.y, m.rgb, m.alpha);
-			}
+			});
 		}
 
 		let live = match self.released {
@@ -659,12 +676,12 @@ impl Drag {
 			if rims[pose].is_empty() {
 				rims[pose] = grip(pose);
 			}
-			for p in &rims[pose] {
+			IntoIterator::into_iter(&rims[pose]).for_each(|p| {
 				if p.close > closed || p.grain >= live {
-					continue;
+					return;
 				}
 				put(i32::from(p.x) + hx, i32::from(p.y) + hy, tones.mid.0[usize::from(p.shade)], 1.0);
-			}
+			});
 		}
 		*extent = Extent::around(dots);
 	}

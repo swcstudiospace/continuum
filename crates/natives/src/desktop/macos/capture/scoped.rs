@@ -76,16 +76,17 @@ impl Area {
 
 	fn subtract(self, cover: Self, output: &mut Vec<Self>) {
 		if let Some(c) = self.clip(cover) {
-			for a in [
+			IntoIterator::into_iter([
 				Self { b: c.t, ..self },
 				Self { t: c.b, ..self },
 				Self { t: c.t, b: c.b, r: c.l, ..self },
 				Self { t: c.t, b: c.b, l: c.r, ..self },
-			] {
+			])
+			.for_each(|a| {
 				if a.r > a.l && a.b > a.t {
 					output.push(a);
 				}
-			}
+			});
 		} else {
 			output.push(self);
 		}
@@ -164,16 +165,24 @@ fn check_window_source(expected: &DesktopWindow) -> CoreResult<(u32, CGRect)> {
 	let mut clear = Vec::new();
 	let mut screens = Vec::new();
 	let mut contained = false;
-	for display in active_displays()? {
-		let d = Area::of(CGDisplayBounds(display))?;
-		screens.push(d);
-		if let Some(part) = area.clip(d) {
-			if CGDisplayIsAsleep(display) {
-				return Err(unavailable("a target display is asleep"));
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(active_displays()?),
+		|display| -> CoreResult<std::ops::ControlFlow<_>> {
+			let d = Area::of(CGDisplayBounds(display))?;
+			screens.push(d);
+			if let Some(part) = area.clip(d) {
+				if CGDisplayIsAsleep(display) {
+					return Ok(std::ops::ControlFlow::Break(Err(unavailable(
+						"a target display is asleep",
+					))));
+				}
+				contained |= part == area;
+				visible.push(part);
 			}
-			contained |= part == area;
-			visible.push(part);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	if visible.is_empty() {
 		return Err(unavailable("window is off screen"));
@@ -193,49 +202,64 @@ fn check_window_source(expected: &DesktopWindow) -> CoreResult<(u32, CGRect)> {
 	let snapshot = unsafe { CFRetained::cast_unchecked::<CFArray<WindowDictionary>>(snapshot) };
 	let cursors = crate::desktop::cursor::capture_exclusions();
 	// SAFETY: The snapshot stays alive and unmutated through the loop.
-	for d in unsafe { snapshot.iter_unchecked() } {
-		// SAFETY: Public CoreGraphics keys live for the process lifetime.
-		let number = window_number(d, unsafe { kCGWindowNumber });
-		if number == Some(i64::from(id)) {
-			// SAFETY: Public CoreGraphics key, process-lived.
-			if window_number(d, unsafe { kCGWindowOwnerPID }) != Some(i64::from(owner))
-				|| !shared(d, || true)
-				|| alpha(d)? == 0.
-				|| Area::of(window_rect(d)?)? != area
+	let found = omp_continuum::try_each(
+		unsafe { snapshot.iter_unchecked() },
+		|d| -> CoreResult<std::ops::ControlFlow<(u32, CGRect)>> {
+			// SAFETY: Public CoreGraphics keys live for the process lifetime.
+			let number = window_number(d, unsafe { kCGWindowNumber });
+			if number == Some(i64::from(id)) {
+				// SAFETY: Public CoreGraphics key, process-lived.
+				if window_number(d, unsafe { kCGWindowOwnerPID }) != Some(i64::from(owner))
+					|| !shared(d, || true)
+					|| alpha(d)? == 0.
+					|| Area::of(window_rect(d)?)? != area
+				{
+					return Err(unavailable(
+						"exact window ownership, sharing, opacity or geometry changed",
+					));
+				}
+				return Ok(std::ops::ControlFlow::Break((id, rect)));
+			}
+			// Our transparent drag panel can span a small target. Its bounds
+			// aren't a cover and the exact-window sample never includes it.
+			if cursors
+				.iter()
+				.any(|&cursor| number == Some(i64::from(cursor)))
 			{
-				return Err(unavailable(
-					"exact window ownership, sharing, opacity or geometry changed",
-				));
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			return Ok((id, rect));
-		}
-		// Our transparent drag panel can span a small target. Its bounds
-		// aren't a cover and the exact-window sample never includes it.
-		if cursors
-			.iter()
-			.any(|&cursor| number == Some(i64::from(cursor)))
-		{
-			continue;
-		}
-		// Missing opacity on a foreign window counts as opaque, not as
-		// permission to look behind it.
-		if alpha(d).ok() == Some(0.) || is_dock_backdrop(d, &screens) {
-			continue;
-		}
-		let cover = Area::of(window_rect(d)?)?;
-		clear.clear();
-		for a in mem::take(&mut visible) {
-			a.subtract(cover, &mut clear);
-			if clear.len() > 512 {
-				return Err(unavailable("cannot establish bounded target visibility"));
+			// Missing opacity on a foreign window counts as opaque, not as
+			// permission to look behind it.
+			if alpha(d).ok() == Some(0.) || is_dock_backdrop(d, &screens) {
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-		}
-		if clear.is_empty() {
-			return Err(unavailable("window is fully covered"));
-		}
-		mem::swap(&mut clear, &mut visible);
+			let cover = Area::of(window_rect(d)?)?;
+			clear.clear();
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter(mem::take(&mut visible)).try_for_each(|a| {
+					a.subtract(cover, &mut clear);
+					if clear.len() > 512 {
+						return std::ops::ControlFlow::Break(Err(unavailable(
+							"cannot establish bounded target visibility",
+						)));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
+			}
+			if clear.is_empty() {
+				return Err(unavailable("window is fully covered"));
+			}
+			mem::swap(&mut clear, &mut visible);
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)?;
+	match found {
+		std::ops::ControlFlow::Break(source) => Ok(source),
+		std::ops::ControlFlow::Continue(()) => {
+			Err(unavailable("exact window is no longer on screen"))
+		},
 	}
-	Err(unavailable("exact window is no longer on screen"))
 }
 
 /// An annotation panel is ordered directly above its window, so windows in
@@ -256,13 +280,21 @@ pub(in crate::desktop::macos) fn validate_presented_window(
 	}
 	let area = Area::of(rect)?;
 	let mut shown = false;
-	for display in active_displays()? {
-		if area.clip(Area::of(CGDisplayBounds(display))?).is_some() {
-			if CGDisplayIsAsleep(display) {
-				return Err(unavailable("a target display is asleep"));
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(active_displays()?),
+		|display| -> CoreResult<std::ops::ControlFlow<_>> {
+			if area.clip(Area::of(CGDisplayBounds(display))?).is_some() {
+				if CGDisplayIsAsleep(display) {
+					return Ok(std::ops::ControlFlow::Break(Err(unavailable(
+						"a target display is asleep",
+					))));
+				}
+				shown = true;
 			}
-			shown = true;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	if shown {
 		Ok(())

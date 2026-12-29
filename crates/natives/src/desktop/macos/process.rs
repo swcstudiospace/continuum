@@ -87,7 +87,7 @@ fn walk_regions(pid: libc::pid_t, flavor: libc::c_int) -> Option<bool> {
 	let mut read_any = false;
 	// An image maps several segments; its verdict is read once.
 	let mut cleared = String::new();
-	for _ in 0..MAX_REGIONS {
+	if let std::ops::ControlFlow::Break(Some(value)) = (0..MAX_REGIONS).try_for_each(|_| {
 		// SAFETY: An all-zero bit pattern is valid for this plain C struct.
 		let mut info: ProcRegionWithPathInfo = unsafe { mem::zeroed() };
 		// SAFETY: The buffer is exactly the kernel structure size and outlives
@@ -95,7 +95,7 @@ fn walk_regions(pid: libc::pid_t, flavor: libc::c_int) -> Option<bool> {
 		let written =
 			unsafe { libc::proc_pidinfo(pid, flavor, address, (&raw mut info).cast(), size_arg) };
 		if !usize::try_from(written).is_ok_and(|written| written >= size) {
-			break;
+			return std::ops::ControlFlow::Break(None);
 		}
 		read_any = true;
 		// SAFETY: The kernel NUL-terminates `path` within its MAXPATHLEN buffer.
@@ -104,15 +104,18 @@ fn walk_regions(pid: libc::pid_t, flavor: libc::c_int) -> Option<bool> {
 			&& let Some(image) = tk_image(&path)
 		{
 			if reads_pointer(image, || linked_tk(&mut File::open(&*path).ok()?)) {
-				return Some(true);
+				return std::ops::ControlFlow::Break(Some(Some(true)));
 			}
 			cleared = path.into_owned();
 		}
 		let next = info.region.address.saturating_add(info.region.size);
 		if next <= address {
-			break;
+			return std::ops::ControlFlow::Break(None);
 		}
 		address = next;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	read_any.then_some(false)
 }
@@ -414,7 +417,7 @@ fn linked_dylibs(file: &mut (impl Read + Seek)) -> Option<Vec<Vec<u8>>> {
 	file.read_exact(&mut commands).ok()?;
 	let mut dylibs = Vec::new();
 	let mut rest = commands.as_slice();
-	for _ in 0..le_u32(&header, 16)? {
+	(0..le_u32(&header, 16)?).try_for_each(|_| -> Option<()> {
 		// Every load command starts with its kind and total size; a dylib
 		// command's install name sits at the offset stored at 8.
 		let length = usize::try_from(le_u32(rest, 4)?).ok()?;
@@ -424,7 +427,8 @@ fn linked_dylibs(file: &mut (impl Read + Seek)) -> Option<Vec<Vec<u8>>> {
 			dylibs.push(name.split(|&byte| byte == 0).next()?.to_vec());
 		}
 		rest = tail;
-	}
+		Some(())
+	})?;
 	Some(dylibs)
 }
 

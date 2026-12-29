@@ -160,9 +160,9 @@ fn executable_segments() -> Vec<Segment> {
 			.iter()
 			.find(|h| h.p_type == libc::PT_GNU_RELRO)
 			.map(range);
-		for header in headers {
+		IntoIterator::into_iter(headers).for_each(|header| {
 			if header.p_type != libc::PT_LOAD || header.p_flags & libc::PF_R == 0 {
-				continue;
+				return;
 			}
 			let (start, end) = range(header);
 			match relro.filter(|_| header.p_flags & libc::PF_W != 0) {
@@ -182,7 +182,7 @@ fn executable_segments() -> Vec<Segment> {
 				},
 				_ => segments.push(Segment { start, end, writable: header.p_flags & libc::PF_W != 0 }),
 			}
-		}
+		});
 		1
 	}
 	let mut segments = Vec::new();
@@ -206,26 +206,39 @@ fn name_at(address: usize, exe: &[Segment]) -> Option<&'static [u8]> {
 fn find_table() -> Option<&'static [SyscallEntry]> {
 	let exe = executable_segments();
 	const STRIDE: usize = size_of::<SyscallEntry>();
-	for segment in exe.iter().filter(|s| s.writable) {
-		let mut at = segment.start.next_multiple_of(align_of::<usize>());
-		while at + STRIDE * TABLE_NAMES.len() <= segment.end {
-			// SAFETY: `at` is pointer-aligned inside a readable segment.
-			let first = unsafe { *(at as *const usize) };
-			if name_at(first, &exe) == Some(TABLE_NAMES[0])
-				&& TABLE_NAMES.iter().enumerate().all(|(index, name)| {
-					// SAFETY: every entry checked lies inside the segment (loop
-					// bound).
-					let pointer = unsafe { *((at + index * STRIDE) as *const usize) };
-					name_at(pointer, &exe) == Some(name)
-				}) {
-				// SAFETY: the names match SQLite's table layout; entries stay
-				// mapped.
-				return Some(unsafe {
+	if let std::ops::ControlFlow::Break(value) =
+		exe.iter().filter(|s| s.writable).try_for_each(|segment| {
+			let mut at = segment.start.next_multiple_of(align_of::<usize>());
+			if omp_continuum::unfold(|| {
+				if at + STRIDE * TABLE_NAMES.len() > segment.end {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				// SAFETY: `at` is pointer-aligned inside a readable segment.
+				let first = unsafe { *(at as *const usize) };
+				if name_at(first, &exe) == Some(TABLE_NAMES[0])
+					&& TABLE_NAMES.iter().enumerate().all(|(index, name)| {
+						// SAFETY: every entry checked lies inside the segment (loop
+						// bound).
+						let pointer = unsafe { *((at + index * STRIDE) as *const usize) };
+						name_at(pointer, &exe) == Some(name)
+					}) {
+					// SAFETY: the names match SQLite's table layout; entries stay
+					// mapped.
+					return Some(std::ops::ControlFlow::Break(()));
+				}
+				at += size_of::<usize>();
+				None
+			}) == std::ops::ControlFlow::Break(())
+			{
+				// SAFETY: `at` starts `TABLE_NAMES.len()` entries inside the
+				// segment, matched above; they stay mapped.
+				return std::ops::ControlFlow::Break(Some(unsafe {
 					std::slice::from_raw_parts(at as *const SyscallEntry, TABLE_NAMES.len())
-				});
+				}));
 			}
-			at += size_of::<usize>();
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
@@ -267,21 +280,23 @@ fn posix_locked_inodes(proc_self: &Path) -> PosixHeld {
 		return PosixHeld::All;
 	};
 	let mut held = HashSet::new();
-	for entry in fds {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(fds).try_for_each(|entry| {
 		let Ok(entry) = entry else {
-			return PosixHeld::All;
+			return std::ops::ControlFlow::Break(PosixHeld::All);
 		};
 		let Some(fd) = entry
 			.file_name()
 			.to_str()
 			.and_then(|name| name.parse::<c_int>().ok())
 		else {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		};
 		let info = match std::fs::read_to_string(proc_self.join("fdinfo").join(fd.to_string())) {
 			Ok(info) => Some(info),
 			// The descriptor closed, which released its POSIX locks.
-			Err(error) if error.kind() == ErrorKind::NotFound => continue,
+			Err(error) if error.kind() == ErrorKind::NotFound => {
+				return std::ops::ControlFlow::Continue(());
+			},
 			Err(_) => None,
 		};
 		// `lock:\t1: POSIX  ADVISORY  WRITE <pid> <dev>:<ino> <start> <end>`
@@ -291,14 +306,14 @@ fn posix_locked_inodes(proc_self: &Path) -> PosixHeld {
 			})
 		};
 		if info.as_deref().is_some_and(|info| !posix(info)) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let Some(inode) = inode_of(fd) else {
 			// A descriptor that closed since released its POSIX locks.
 			if std::io::Error::last_os_error().raw_os_error() == Some(libc::EBADF) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
-			return PosixHeld::All;
+			return std::ops::ControlFlow::Break(PosixHeld::All);
 		};
 		// A descriptor number closed and reused since its fdinfo was read
 		// names another file. An older kernel prints no `ino:` line.
@@ -308,6 +323,9 @@ fn posix_locked_inodes(proc_self: &Path) -> PosixHeld {
 		if ino.is_none_or(|ino| ino.trim().parse() == Ok(inode.ino)) {
 			held.insert(inode);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	PosixHeld::Inodes(held)
 }
@@ -315,12 +333,16 @@ fn posix_locked_inodes(proc_self: &Path) -> PosixHeld {
 /// A private descriptor of `fd`'s inode: its own open file description.
 fn reopen(fd: c_int) -> c_int {
 	let path = std::ffi::CString::new(format!("/proc/self/fd/{fd}")).expect("no NUL");
-	for mode in [libc::O_RDWR, libc::O_RDONLY] {
-		// SAFETY: `path` is NUL-terminated.
-		let reopened = unsafe { libc::open(path.as_ptr(), mode | libc::O_CLOEXEC) };
-		if reopened >= 0 {
-			return reopened;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter([libc::O_RDWR, libc::O_RDONLY]).try_for_each(|mode| {
+			// SAFETY: `path` is NUL-terminated.
+			let reopened = unsafe { libc::open(path.as_ptr(), mode | libc::O_CLOEXEC) };
+			if reopened >= 0 {
+				return std::ops::ControlFlow::Break(reopened);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	-1
 }
@@ -445,14 +467,14 @@ pub fn install() -> bool {
 			return false;
 		}
 		// `xSetSystemCall` keeps the original in `pDefault` on first override.
-		for entry in [close, fcntl] {
+		[close, fcntl].into_iter().for_each(|entry| {
 			let _ = entry.default.compare_exchange(
 				std::ptr::null_mut(),
 				entry.current.load(Ordering::Acquire),
 				Ordering::AcqRel,
 				Ordering::Acquire,
 			);
-		}
+		});
 		// Connections opened before now hold POSIX locks, and their inodes stay
 		// on them. The set is read after the swap, so it has each lock taken
 		// through the old table before it, and under its own lock, so no first

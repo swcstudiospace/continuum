@@ -110,21 +110,21 @@ pub struct WorkProfile {
 fn generate_folded(samples: &[ProfileSample]) -> String {
 	let mut aggregated: HashMap<&'static str, u64> = HashMap::new();
 
-	for sample in samples {
+	IntoIterator::into_iter(samples).for_each(|sample| {
 		*aggregated.entry(sample.region).or_insert(0) += sample.duration_us;
-	}
+	});
 
 	let mut sorted: Vec<_> = aggregated.into_iter().collect();
 	sorted.sort_by_key(|x| Reverse(x.1));
 
 	let mut output = String::new();
 	let mut buf = NumBuffer::new();
-	for (region, count) in sorted {
+	IntoIterator::into_iter(sorted).for_each(|(region, count)| {
 		output.push_str(region);
 		output.push(' ');
 		output.push_str(count.format_into(&mut buf));
 		output.push('\n');
-	}
+	});
 
 	output
 }
@@ -132,11 +132,11 @@ fn generate_folded(samples: &[ProfileSample]) -> String {
 fn generate_summary(samples: &[ProfileSample], window_ms: f64) -> String {
 	let mut by_region: HashMap<&'static str, (u64, usize)> = HashMap::new();
 
-	for sample in samples {
+	IntoIterator::into_iter(samples).for_each(|sample| {
 		let entry = by_region.entry(sample.region).or_insert((0, 0));
 		entry.0 += sample.duration_us;
 		entry.1 += 1;
-	}
+	});
 
 	let mut sorted: Vec<_> = by_region.into_iter().collect();
 	sorted.sort_by_key(|x| Reverse((x.1).0));
@@ -157,7 +157,7 @@ fn generate_summary(samples: &[ProfileSample], window_ms: f64) -> String {
 		"|--------|-----------|---|-------|".to_string(),
 	];
 
-	for (region, (time_us, count)) in sorted {
+	IntoIterator::into_iter(sorted).for_each(|(region, (time_us, count))| {
 		let time_ms = time_us as f64 / 1000.0;
 		let pct = if total_us > 0 {
 			(time_us as f64 / total_us as f64) * 100.0
@@ -165,7 +165,7 @@ fn generate_summary(samples: &[ProfileSample], window_ms: f64) -> String {
 			0.0
 		};
 		lines.push(format!("| {region} | {time_ms:.2} | {pct:.1}% | {count} |"));
-	}
+	});
 
 	lines.join("\n")
 }

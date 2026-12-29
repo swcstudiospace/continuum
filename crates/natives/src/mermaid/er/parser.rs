@@ -4,37 +4,37 @@ use crate::mermaid::{lex::Cursor, text::normalize_label};
 /// Parse Mermaid `erDiagram` source into entities, attributes, and
 /// relationships.
 pub fn parse_er_diagram(text: &str) -> ErDiagram {
-	let lines: Vec<&str> = text
-		.split('\n')
-		.map(str::trim)
-		.filter(|line| !line.is_empty() && !line.starts_with("%%"))
-		.collect();
 	let mut diagram = ErDiagram::default();
 	let mut current_entity: Option<usize> = None;
 
-	for line in lines.into_iter().skip(1) {
-		if let Some(entity_index) = current_entity {
-			if line == "}" {
-				current_entity = None;
-				continue;
+	text
+		.split('\n')
+		.map(str::trim)
+		.filter(|line| !line.is_empty() && !line.starts_with("%%"))
+		.skip(1)
+		.for_each(|line| {
+			if let Some(entity_index) = current_entity {
+				if line == "}" {
+					current_entity = None;
+					return;
+				}
+				if let Some(attribute) = parse_attribute(line) {
+					diagram.entities[entity_index].attributes.push(attribute);
+				}
+				return;
 			}
-			if let Some(attribute) = parse_attribute(line) {
-				diagram.entities[entity_index].attributes.push(attribute);
+
+			if let Some(id) = parse_entity_block(line) {
+				current_entity = Some(ensure_entity(&mut diagram.entities, id));
+				return;
 			}
-			continue;
-		}
 
-		if let Some(id) = parse_entity_block(line) {
-			current_entity = Some(ensure_entity(&mut diagram.entities, id));
-			continue;
-		}
-
-		if let Some(relationship) = parse_relationship_line(line) {
-			ensure_entity(&mut diagram.entities, &relationship.entity1);
-			ensure_entity(&mut diagram.entities, &relationship.entity2);
-			diagram.relationships.push(relationship);
-		}
-	}
+			if let Some(relationship) = parse_relationship_line(line) {
+				ensure_entity(&mut diagram.entities, &relationship.entity1);
+				ensure_entity(&mut diagram.entities, &relationship.entity2);
+				diagram.relationships.push(relationship);
+			}
+		});
 
 	diagram
 }

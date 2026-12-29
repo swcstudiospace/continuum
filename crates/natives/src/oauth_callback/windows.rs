@@ -120,13 +120,14 @@ pub(super) fn activate(context: &Context, snapshot: &Snapshot) -> Result<()> {
 	validate_snapshot(context, snapshot)?;
 	refuse_protected_default(&context.scheme)?;
 
-	for key in &snapshot.keys {
+	IntoIterator::into_iter(&snapshot.keys).try_for_each(|key| -> Result<()> {
 		context.check()?;
 		if key_exists(&key.path)? != key.present {
 			bail!("HKCU\\{} changed while OAuth callback registration was being prepared", key.path);
 		}
-	}
-	for value in &snapshot.values {
+		Ok(())
+	})?;
+	IntoIterator::into_iter(&snapshot.values).try_for_each(|value| -> Result<()> {
 		context.check()?;
 		if read_value(&value.path, &value.name)? != value.value {
 			bail!(
@@ -135,24 +136,30 @@ pub(super) fn activate(context: &Context, snapshot: &Snapshot) -> Result<()> {
 				value.name
 			);
 		}
-	}
+		Ok(())
+	})?;
 
 	let command = relay_command(&context.helper_path, &context.callback_path)?;
 	let owned = owned_values(context, &command);
 	// The nonce is installed first. A crash after any later write is therefore
 	// distinguishable from both untouched state and another program's state.
-	for (index, desired) in owned.iter().enumerate().rev() {
-		context.check()?;
-		let before = &snapshot.values[index];
-		if read_value(&before.path, &before.name)? != before.value {
-			bail!(
-				"HKCU\\{} value {:?} changed during OAuth callback registration",
-				before.path,
-				before.name
-			);
-		}
-		write_value(&before.path, &before.name, desired)?;
-	}
+	owned
+		.iter()
+		.enumerate()
+		.rev()
+		.try_for_each(|(index, desired)| -> Result<()> {
+			context.check()?;
+			let before = &snapshot.values[index];
+			if read_value(&before.path, &before.name)? != before.value {
+				bail!(
+					"HKCU\\{} value {:?} changed during OAuth callback registration",
+					before.path,
+					before.name
+				);
+			}
+			write_value(&before.path, &before.name, desired)?;
+			Ok(())
+		})?;
 
 	refuse_protected_default(&context.scheme)?;
 	notify_association_changed();
@@ -206,7 +213,7 @@ pub(super) fn restore(context: &Context, snapshot: &Snapshot) -> Result<()> {
 			clippy::needless_range_loop,
 			reason = "indexes both snapshot.values and owned concurrently"
 		)]
-		for index in 0..3 {
+		(0..3).try_for_each(|index| -> Result<()> {
 			let current = read_value(&snapshot.values[index].path, &snapshot.values[index].name)?;
 			let ours = current == Some(owned[index].clone())
 				|| legacy_owned
@@ -220,7 +227,8 @@ pub(super) fn restore(context: &Context, snapshot: &Snapshot) -> Result<()> {
 					snapshot.values[index].name
 				);
 			}
-		}
+			Ok(())
+		})?;
 		cleanup_created_keys(context, snapshot)?;
 		notify_association_changed();
 		return Ok(());
@@ -237,7 +245,7 @@ pub(super) fn restore(context: &Context, snapshot: &Snapshot) -> Result<()> {
 		clippy::needless_range_loop,
 		reason = "indexes both snapshot.values and owned concurrently"
 	)]
-	for index in 0..3 {
+	(0..3).try_for_each(|index| -> Result<()> {
 		context.check()?;
 		let entry = &snapshot.values[index];
 		let current = read_value(&entry.path, &entry.name)?;
@@ -250,7 +258,8 @@ pub(super) fn restore(context: &Context, snapshot: &Snapshot) -> Result<()> {
 		} else if current != entry.value {
 			conflicts.push(format!("HKCU\\{} value {:?}", entry.path, entry.name));
 		}
-	}
+		Ok(())
+	})?;
 	if !conflicts.is_empty() {
 		notify_association_changed();
 		bail!(
@@ -322,27 +331,37 @@ fn validate_snapshot(context: &Context, snapshot: &Snapshot) -> Result<Layout> {
 	if snapshot.keys.len() != layout.paths.len() || snapshot.values.len() != layout.values.len() {
 		bail!("invalid Windows OAuth callback registry snapshot size");
 	}
-	for (index, (entry, expected)) in snapshot.keys.iter().zip(layout.paths.iter()).enumerate() {
-		if entry.path != *expected
-			|| (entry.present && snapshot.keys[..index].iter().any(|parent| !parent.present))
-		{
-			bail!("invalid Windows OAuth callback registry key snapshot");
-		}
-	}
-	for (index, (entry, (expected_path, expected_name))) in
-		snapshot.values.iter().zip(layout.values.iter()).enumerate()
-	{
-		let key_index = if index == 2 { 3 } else { 0 };
-		if entry.path != *expected_path
-			|| entry.name != *expected_name
-			|| (entry.value.is_some() && !snapshot.keys[key_index].present)
-		{
-			bail!("invalid Windows OAuth callback registry value snapshot");
-		}
-		if let Some(value) = &entry.value {
-			reg_type(value.value_type)?;
-		}
-	}
+	snapshot
+		.keys
+		.iter()
+		.zip(layout.paths.iter())
+		.enumerate()
+		.try_for_each(|(index, (entry, expected))| -> Result<()> {
+			if entry.path != *expected
+				|| (entry.present && snapshot.keys[..index].iter().any(|parent| !parent.present))
+			{
+				bail!("invalid Windows OAuth callback registry key snapshot");
+			}
+			Ok(())
+		})?;
+	snapshot
+		.values
+		.iter()
+		.zip(layout.values.iter())
+		.enumerate()
+		.try_for_each(|(index, (entry, (expected_path, expected_name)))| -> Result<()> {
+			let key_index = if index == 2 { 3 } else { 0 };
+			if entry.path != *expected_path
+				|| entry.name != *expected_name
+				|| (entry.value.is_some() && !snapshot.keys[key_index].present)
+			{
+				bail!("invalid Windows OAuth callback registry value snapshot");
+			}
+			if let Some(value) = &entry.value {
+				reg_type(value.value_type)?;
+			}
+			Ok(())
+		})?;
 	Ok(layout)
 }
 
@@ -414,10 +433,16 @@ fn restore_value(entry: &ValueSnapshot) -> Result<()> {
 }
 
 fn cleanup_created_keys(context: &Context, snapshot: &Snapshot) -> Result<()> {
-	for entry in snapshot.keys.iter().rev().filter(|entry| !entry.present) {
-		context.check()?;
-		delete_key_if_empty(&entry.path)?;
-	}
+	snapshot
+		.keys
+		.iter()
+		.rev()
+		.filter(|entry| !entry.present)
+		.try_for_each(|entry| -> Result<()> {
+			context.check()?;
+			delete_key_if_empty(&entry.path)?;
+			Ok(())
+		})?;
 	Ok(())
 }
 
@@ -547,10 +572,10 @@ fn assemble_command(helper: &Path, callback: &Path) -> Result<OsString> {
 fn quote_windows_argument(value: &OsStr) -> Vec<u16> {
 	let mut output = vec![b'"' as u16];
 	let mut backslashes = 0usize;
-	for unit in value.encode_wide() {
+	IntoIterator::into_iter(value.encode_wide()).for_each(|unit| {
 		if unit == b'\\' as u16 {
 			backslashes += 1;
-			continue;
+			return;
 		}
 		if unit == b'"' as u16 {
 			output.extend(std::iter::repeat_n(b'\\' as u16, backslashes * 2 + 1));
@@ -559,7 +584,7 @@ fn quote_windows_argument(value: &OsStr) -> Vec<u16> {
 		}
 		output.push(unit);
 		backslashes = 0;
-	}
+	});
 	output.extend(std::iter::repeat_n(b'\\' as u16, backslashes * 2));
 	output.push(b'"' as u16);
 	output
@@ -567,9 +592,9 @@ fn quote_windows_argument(value: &OsStr) -> Vec<u16> {
 
 fn reg_sz(value: &OsStr) -> RawValue {
 	let mut bytes = Vec::new();
-	for unit in value.encode_wide().chain(std::iter::once(0)) {
+	IntoIterator::into_iter(value.encode_wide().chain(std::iter::once(0))).for_each(|unit| {
 		bytes.extend_from_slice(&unit.to_le_bytes());
-	}
+	});
 	RawValue { value_type: REG_SZ.clone() as u32, bytes }
 }
 
@@ -585,9 +610,13 @@ fn decode_reg_sz(value: &RegValue<'_>) -> Option<OsString> {
 		.iter()
 		.map(|&[b0, b1]| u16::from_le_bytes([b0, b1]))
 		.collect::<Vec<_>>();
-	while units.last() == Some(&0) {
+	omp_continuum::unfold(|| {
+		if !(units.last() == Some(&0)) {
+			return Some(());
+		}
 		units.pop();
-	}
+		None
+	});
 	Some(OsString::from_wide(&units))
 }
 

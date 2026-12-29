@@ -147,21 +147,29 @@ pub(super) fn surface(
 	// network tables. This detects reconnection even if caption, XID and process
 	// survive.
 	let mut sockets = Vec::new();
-	for (i, fd) in fs::read_dir(format!("/proc/{pid}/fd"))
-		.map_err(|_| unsupported())?
-		.enumerate()
-	{
-		if i >= 512 {
-			return Err(unsupported());
-		}
-		let link = fs::read_link(fd.map_err(|_| unsupported())?.path()).map_err(|_| unsupported())?;
-		if let Some(id) = link.to_str().and_then(|s| s.strip_prefix("socket:[")) {
-			sockets.push(
-				id.strip_suffix(']')
-					.and_then(|id| id.parse::<u64>().ok())
-					.ok_or_else(unsupported)?,
-			);
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(
+			fs::read_dir(format!("/proc/{pid}/fd"))
+				.map_err(|_| unsupported())?
+				.enumerate(),
+		),
+		|(i, fd)| -> CoreResult<std::ops::ControlFlow<_>> {
+			if i >= 512 {
+				return Ok(std::ops::ControlFlow::Break(Err(unsupported())));
+			}
+			let link =
+				fs::read_link(fd.map_err(|_| unsupported())?.path()).map_err(|_| unsupported())?;
+			if let Some(id) = link.to_str().and_then(|s| s.strip_prefix("socket:[")) {
+				sockets.push(
+					id.strip_suffix(']')
+						.and_then(|id| id.parse::<u64>().ok())
+						.ok_or_else(unsupported)?,
+				);
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	sockets.sort_unstable();
 	sockets.dedup();

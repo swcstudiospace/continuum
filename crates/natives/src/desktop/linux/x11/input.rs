@@ -606,19 +606,19 @@ impl X11Input {
 		let start = Instant::now();
 		let retry_at = start + budget.mul_f32(0.4);
 		let mut retried = false;
-		loop {
+		match omp_continuum::unfold(|| {
 			// The request is out: a cancel or press still lets the WM finish
 			// it, so the hand-back sees the move and undoes it.
 			if let Err(error) = control::check().and_then(|()| self.check_user()) {
 				wm.await_activation(window);
-				return Err(error);
+				return Some(std::ops::ControlFlow::Break(Err(error)));
 			}
 			if wm.is_focused(window, ewmh) {
-				return Ok(());
+				return Some(std::ops::ControlFlow::Break(Ok(())));
 			}
 			let now = Instant::now();
 			if now >= start + budget {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if !retried && now >= retry_at {
 				retried = true;
@@ -626,6 +626,10 @@ impl X11Input {
 			}
 			// A cancel is handled at the top of the loop.
 			let _ = control::wait(FOREGROUND_POLL);
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		Err(DesktopError::input_failed(format!(
 			"window {window} did not become the active, focused window within {}ms (it may be \
@@ -655,11 +659,15 @@ impl X11Input {
 		if ewmh && let Some(previous) = previous_active.filter(|&previous| previous != window) {
 			let _ = wm.restore_activation(previous, window);
 			let deadline = Instant::now() + FOREGROUND_RESTORE_BUDGET;
-			while Instant::now() < deadline
-				&& (wm.active_window() == Some(window) || wm.is_focused(window, false))
-			{
+			omp_continuum::unfold(|| {
+				if !(Instant::now() < deadline
+					&& (wm.active_window() == Some(window) || wm.is_focused(window, false)))
+				{
+					return Some(());
+				}
 				let _ = control::wait(FOREGROUND_POLL);
-			}
+				None
+			});
 		}
 		if let Some((focus, revert)) = previous_focus
 			&& focus > 1
@@ -745,7 +753,7 @@ impl X11Input {
 				let detail = button_detail(*button);
 				let mut state = modifier_mask(*modifiers);
 				let count = (*count).max(1);
-				for index in 0..count {
+				(0..count).try_for_each(|index| -> CoreResult<()> {
 					let sent = index + 1 == count;
 					control::check()?;
 					let pressed =
@@ -762,7 +770,8 @@ impl X11Input {
 						state = KeyButMask::from(u16::from(state) & !u16::from(mask));
 					}
 					control::sent_gap_wait(CLICK_DELAY, sent)?;
-				}
+					Ok(())
+				})?;
 			},
 			PointerEvent::Hold { x, y, button, keys, duration } => {
 				let (rx, ry, ex, ey) = self.coordinates(window, *x, *y)?;
@@ -795,13 +804,16 @@ impl X11Input {
 					pressed?;
 					held = cursor::begin_drag((f64::from(root_x), f64::from(root_y)));
 					let final_point = path.len().saturating_sub(2);
-					for (index, &(x, y)) in path.iter().skip(1).enumerate() {
-						control::check()?;
-						last = self.coordinates(window, x, y)?;
-						self.send_motion(window, last.0, last.1, last.2, last.3, state)?;
-						held.dragged((f64::from(last.0), f64::from(last.1)));
-						control::sent_gap_wait(DRAG_STEP_DELAY, index == final_point)?;
-					}
+					path.iter().skip(1).enumerate().try_for_each(
+						|(index, &(x, y))| -> CoreResult<()> {
+							control::check()?;
+							last = self.coordinates(window, x, y)?;
+							self.send_motion(window, last.0, last.1, last.2, last.3, state)?;
+							held.dragged((f64::from(last.0), f64::from(last.1)));
+							control::sent_gap_wait(DRAG_STEP_DELAY, index == final_point)?;
+							Ok(())
+						},
+					)?;
 					Ok(())
 				})();
 				let released = control::cleanup(|| {
@@ -831,36 +843,37 @@ impl X11Input {
 		let mut group = None;
 		if let PointerEvent::Hold { keys, .. } | PointerEvent::Drag { keys, .. } = event {
 			group = self.keymap.chord_group(keys);
-			for code in self.keymap.held_keycodes(keys)? {
+			IntoIterator::into_iter(self.keymap.held_keycodes(keys)?).for_each(|code| {
 				if !modifier_keycodes.contains(&code) {
 					modifier_keycodes.push(code);
 				}
-			}
+			});
 		}
 		self.check_released_keys(modifier_keycodes.iter().copied())?;
 		let neutral = self.neutral_keyboard(group)?;
 		let mut pressed = Vec::with_capacity(modifier_keycodes.len());
 		let mut result = Ok(());
-		for &keycode in &modifier_keycodes {
+		let _ = IntoIterator::into_iter(&modifier_keycodes).try_for_each(|&keycode| {
 			if let Err(error) = control::check() {
 				result = Err(error);
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			pressed.push(keycode);
 			if let Err(error) = self.xtest_key(keycode, true) {
 				result = Err(error);
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		if result.is_ok() {
 			result = self.xtest_gesture(event);
 		}
-		for &keycode in pressed.iter().rev() {
+		pressed.iter().rev().for_each(|&keycode| {
 			let released = control::cleanup(|| self.xtest_key(keycode, false));
 			if result.is_ok() {
 				result = released;
 			}
-		}
+		});
 		let flushed = self.conn.flush().map_err(input_failed);
 		let restored = neutral.map_or(Ok(()), NeutralKeyboard::restore);
 		result.and(flushed).and(restored)
@@ -897,12 +910,15 @@ impl X11Input {
 					self.xtest_button(detail, true)?;
 					held = cursor::begin_drag((f64::from(x), f64::from(y)));
 					let final_point = path.len().saturating_sub(2);
-					for (index, &(x, y)) in path.iter().skip(1).enumerate() {
-						let (x, y) = validate_xtest_point(x, y)?;
-						self.xtest_motion(x, y)?;
-						held.dragged((f64::from(x), f64::from(y)));
-						control::sent_gap_wait(DRAG_STEP_DELAY, index == final_point)?;
-					}
+					path.iter().skip(1).enumerate().try_for_each(
+						|(index, &(x, y))| -> CoreResult<()> {
+							let (x, y) = validate_xtest_point(x, y)?;
+							self.xtest_motion(x, y)?;
+							held.dragged((f64::from(x), f64::from(y)));
+							control::sent_gap_wait(DRAG_STEP_DELAY, index == final_point)?;
+							Ok(())
+						},
+					)?;
 					Ok(())
 				})();
 				let released = control::cleanup(|| self.xtest_button(detail, false));
@@ -996,7 +1012,7 @@ impl X11Input {
 	/// ([`Wm::keyboard_grab_is_owned_by`]).
 	fn check_keyboard_grab(&self, target: Window) -> CoreResult<()> {
 		let deadline = Instant::now() + KEYBOARD_GRAB_WAIT;
-		loop {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			control::check()?;
 			let wm = self.wm();
 			let window = wm
@@ -1015,30 +1031,31 @@ impl X11Input {
 			let status = grab.reply().map(|reply| reply.status);
 			ungrab.check().map_err(input_failed)?;
 			match status {
-				Ok(GrabStatus::SUCCESS) => return Ok(()),
+				Ok(GrabStatus::SUCCESS) => return Ok(std::ops::ControlFlow::Break(Ok(()))),
 				Ok(GrabStatus::ALREADY_GRABBED | GrabStatus::FROZEN) => {
 					if wm
 						.owning_pid(target)
 						.is_some_and(|pid| wm.keyboard_grab_is_owned_by(pid, window))
 					{
-						return Ok(());
+						return Ok(std::ops::ControlFlow::Break(Ok(())));
 					}
 					if Instant::now() >= deadline {
-						return Err(DesktopError::input_failed(
+						return Ok(std::ops::ControlFlow::Break(Err(DesktopError::input_failed(
 							"a keyboard grab that is not the target's own is active (an open menu or a \
 							 screen locker of another application), so the keys would not reach the \
 							 target; no input was sent",
-						));
+						))));
 					}
 				},
 				// The focus window went away or was unmapped between the
 				// requests: what grabs the keyboard is unknown, so past the
 				// wait the keys go out as they would without this check.
-				_ if Instant::now() >= deadline => return Ok(()),
+				_ if Instant::now() >= deadline => return Ok(std::ops::ControlFlow::Break(Ok(()))),
 				_ => {},
 			}
 			control::wait(FOREGROUND_POLL)?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 
 	/// Synthetic key events carrying the core modifier state each transition
@@ -1256,8 +1273,8 @@ impl X11Input {
 		event_y: i16,
 		buttons: &[(u8, u32)],
 	) -> CoreResult<()> {
-		for &(detail, count) in buttons {
-			for _ in 0..count {
+		IntoIterator::into_iter(buttons).try_for_each(|&(detail, count)| -> CoreResult<()> {
+			(0..count).try_for_each(|_| -> CoreResult<()> {
 				control::check()?;
 				let pressed = self.send_button(
 					window,
@@ -1282,20 +1299,24 @@ impl X11Input {
 					)
 				});
 				pressed.and(released)?;
-			}
-		}
+				Ok(())
+			})?;
+			Ok(())
+		})?;
 		Ok(())
 	}
 
 	fn scroll_xtest(&self, buttons: &[(u8, u32)]) -> CoreResult<()> {
-		for &(detail, count) in buttons {
-			for _ in 0..count {
+		IntoIterator::into_iter(buttons).try_for_each(|&(detail, count)| -> CoreResult<()> {
+			(0..count).try_for_each(|_| -> CoreResult<()> {
 				control::check()?;
 				let pressed = self.xtest_button(detail, true);
 				let released = control::cleanup(|| self.xtest_button(detail, false));
 				pressed.and(released)?;
-			}
-		}
+				Ok(())
+			})?;
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -1537,9 +1558,10 @@ fn pointer_endpoint(event: &PointerEvent) -> CoreResult<(i16, i16)> {
 		| PointerEvent::Scroll { x, y, .. } => validate_xtest_point(*x, *y),
 		PointerEvent::Drag { path, .. } => {
 			let mut last = None;
-			for &(x, y) in path {
+			IntoIterator::into_iter(path).try_for_each(|&(x, y)| -> CoreResult<()> {
 				last = Some(validate_xtest_point(x, y)?);
-			}
+				Ok(())
+			})?;
 			last.ok_or_else(|| DesktopError::input_failed("drag path is empty"))
 		},
 	}

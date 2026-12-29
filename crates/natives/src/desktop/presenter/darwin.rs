@@ -75,26 +75,34 @@ pub(super) struct Native {
 }
 /// Stream damage patches to the helper until it exits or `frames` closes.
 fn write_frames(mut input: ChildStdin, frames: &mpsc::Receiver<Frame>) {
-	for frame in frames {
-		for patch in &frame.patches {
-			let r = patch.rect;
-			let mut head = [0; 16];
-			for (slot, v) in head
-				.as_chunks_mut::<4>()
-				.0
-				.iter_mut()
-				.zip([r.x, r.y, r.width, r.height])
-			{
-				slot.copy_from_slice(&v.to_le_bytes());
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(frames).try_for_each(|frame| {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&frame.patches)
+				.try_for_each(|patch| {
+					let r = patch.rect;
+					let mut head = [0; 16];
+					head
+						.as_chunks_mut::<4>()
+						.0
+						.iter_mut()
+						.zip([r.x, r.y, r.width, r.height])
+						.for_each(|(slot, v)| {
+							slot.copy_from_slice(&v.to_le_bytes());
+						});
+					if input
+						.write_all(&head)
+						.and_then(|()| input.write_all(&patch.pixels))
+						.is_err()
+					{
+						return std::ops::ControlFlow::Break(());
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return std::ops::ControlFlow::Break(value);
 			}
-			if input
-				.write_all(&head)
-				.and_then(|()| input.write_all(&patch.pixels))
-				.is_err()
-			{
-				return;
-			}
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 }
 impl Native {
@@ -111,9 +119,11 @@ impl Native {
 		let (window, pid, full) = a.window.unwrap_or((0, 0, a.bounds));
 		cmd.args([std::process::id(), window, pid, a.display, width, height].map(|v| v.to_string()))
 			.arg(a.scale.to_string());
-		for Rect { x, y, width, height } in [full, a.display_bounds, a.bounds] {
-			cmd.args([x.to_string(), y.to_string(), width.to_string(), height.to_string()]);
-		}
+		IntoIterator::into_iter([full, a.display_bounds, a.bounds]).for_each(
+			|Rect { x, y, width, height }| {
+				cmd.args([x.to_string(), y.to_string(), width.to_string(), height.to_string()]);
+			},
+		);
 		let child = cmd
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())

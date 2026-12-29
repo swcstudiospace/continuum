@@ -672,44 +672,52 @@ mod input_wait {
 				// `/dev/tty`: the controlling terminal under its generic name.
 				let console = libc::makedev(5, 0);
 				let mut unknown = false;
-				for process in leader.live_descendants().into_iter().chain([leader]) {
-					if process.group_id() != Some(self.group) {
-						continue;
-					}
-					let pid = process.pid();
-					let syscall = match std::fs::read_to_string(format!("/proc/{pid}/syscall")) {
-						Ok(syscall) => syscall,
-						Err(error) => {
-							// Gone by now is no wait; a setuid process hides what it
-							// waits on.
-							unknown |= error.kind() == ErrorKind::PermissionDenied;
-							continue;
-						},
-					};
-					let Some(wait) = Wait::parse(&syscall) else {
-						continue;
-					};
-					let fds = match wait.input_fds(pid) {
-						Ok(fds) => fds,
-						Err(error) => {
-							// Yama or a setuid process keeps its memory from us; an
-							// oversized set is not read.
-							unknown |= matches!(
-								error.kind(),
-								ErrorKind::PermissionDenied | ErrorKind::FileTooLarge
-							);
-							continue;
-						},
-					};
-					// Only the terminal: a program also waiting on a socket or pipe
-					// (`ssh host cmd`, `nc`) is busy relaying, not prompting.
-					let on_terminal = |fd: &u32| {
-						std::fs::metadata(format!("/proc/{pid}/fd/{fd}"))
-							.is_ok_and(|file| file.rdev() == self.slave || file.rdev() == console)
-					};
-					if !fds.is_empty() && fds.iter().all(on_terminal) {
-						return Some(true);
-					}
+				if let std::ops::ControlFlow::Break(value) = leader
+					.live_descendants()
+					.into_iter()
+					.chain([leader])
+					.try_for_each(|process| {
+						if process.group_id() != Some(self.group) {
+							return std::ops::ControlFlow::Continue(());
+						}
+						let pid = process.pid();
+						let syscall = match std::fs::read_to_string(format!("/proc/{pid}/syscall")) {
+							Ok(syscall) => syscall,
+							Err(error) => {
+								// Gone by now is no wait; a setuid process hides what
+								// it waits on.
+								unknown |= error.kind() == ErrorKind::PermissionDenied;
+								return std::ops::ControlFlow::Continue(());
+							},
+						};
+						let Some(wait) = Wait::parse(&syscall) else {
+							return std::ops::ControlFlow::Continue(());
+						};
+						let fds = match wait.input_fds(pid) {
+							Ok(fds) => fds,
+							Err(error) => {
+								// Yama or a setuid process keeps its memory from us; an
+								// oversized set is not read.
+								unknown |= matches!(
+									error.kind(),
+									ErrorKind::PermissionDenied | ErrorKind::FileTooLarge
+								);
+								return std::ops::ControlFlow::Continue(());
+							},
+						};
+						// Only the terminal: a program also waiting on a socket or
+						// pipe (`ssh host cmd`, `nc`) is busy relaying, not
+						// prompting.
+						let on_terminal = |fd: &u32| {
+							std::fs::metadata(format!("/proc/{pid}/fd/{fd}"))
+								.is_ok_and(|file| file.rdev() == self.slave || file.rdev() == console)
+						};
+						if !fds.is_empty() && fds.iter().all(on_terminal) {
+							return std::ops::ControlFlow::Break(Some(true));
+						}
+						std::ops::ControlFlow::Continue(())
+					}) {
+					return value;
 				}
 				if unknown { None } else { Some(false) }
 			}
@@ -787,16 +795,20 @@ mod input_wait {
 						let bytes = read_memory(pid, set, words.saturating_mul(WORD as u64))?;
 						let (words, _) = bytes.as_chunks::<WORD>();
 						let mut fds = Vec::new();
-						for (index, &word) in (0u32..).zip(words) {
+						(0u32..).zip(words).for_each(|(index, &word)| {
 							let mut word = libc::c_ulong::from_ne_bytes(word);
-							while word != 0 {
+							omp_continuum::unfold(|| {
+								if word == 0 {
+									return Some(());
+								}
 								let fd = index * libc::c_ulong::BITS + word.trailing_zeros();
 								if u64::from(fd) < count {
 									fds.push(fd);
 								}
 								word &= word - 1;
-							}
-						}
+								None
+							});
+						});
 						Ok(fds)
 					},
 				}
@@ -861,16 +873,19 @@ impl OutputGate {
 		// SAFETY: `pipe` just returned these fds; nothing else owns them.
 		let (wake_rx, wake_tx) =
 			unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-		for fd in fds {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(fds).try_for_each(|fd| {
 			// SAFETY: fcntl with scalar arguments on the fds owned above. Both
 			// ends stay out of exec'd images and never block.
 			unsafe {
 				libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
 				let flags = libc::fcntl(fd, libc::F_GETFL);
 				if flags < 0 || libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
-					return Err(std::io::Error::last_os_error());
+					return std::ops::ControlFlow::Break(Err(std::io::Error::last_os_error()));
 				}
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Ok(Self { state: Mutex::default(), resumed: parking_lot::Condvar::new(), wake_rx, wake_tx })
 	}
@@ -960,9 +975,13 @@ impl OutputGate {
 		}
 		state.paused = true;
 		state.paused_at = sent;
-		while state.paused && !state.closed {
+		omp_continuum::unfold(|| {
+			if !state.paused || state.closed {
+				return Some(());
+			}
 			self.resumed.wait(&mut state);
-		}
+			None
+		});
 		state.paused = false;
 		!state.closed
 	}
@@ -976,20 +995,30 @@ impl OutputGate {
 			events:  libc::POLLIN,
 			revents: 0,
 		}];
-		loop {
+		match omp_continuum::unfold(|| {
 			// SAFETY: polls the two valid `pollfd` entries above.
 			if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } >= 0 {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			let error = std::io::Error::last_os_error();
 			if error.kind() != std::io::ErrorKind::Interrupted {
-				return Err(error);
+				return Some(std::ops::ControlFlow::Break(Err(error)));
 			}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		if fds[1].revents != 0 {
 			let mut sink = [0u8; 64];
-			// SAFETY: reads into the valid local buffer; the pipe is nonblocking.
-			while unsafe { libc::read(wake_fd, sink.as_mut_ptr().cast(), sink.len()) } > 0 {}
+			omp_continuum::unfold(|| {
+				// SAFETY: reads into the valid local buffer; the pipe is
+				// nonblocking.
+				if (unsafe { libc::read(wake_fd, sink.as_mut_ptr().cast(), sink.len()) } <= 0) {
+					return Some(());
+				}
+				None
+			});
 			// Re-check the gate before reading so a pending pause wins.
 			return Ok(false);
 		}
@@ -1058,15 +1087,19 @@ fn run_adopted_sync(
 #[cfg(unix)]
 fn wait_pid_exit_code(pid: i32) -> std::io::Result<i32> {
 	let mut status = 0;
-	loop {
+	match omp_continuum::unfold(|| {
 		// SAFETY: blocking waitpid on a specific pid with a valid out pointer.
 		if unsafe { libc::waitpid(pid, &mut status, 0) } == pid {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let error = std::io::Error::last_os_error();
 		if error.kind() != std::io::ErrorKind::Interrupted {
-			return Err(error);
+			return Some(std::ops::ControlFlow::Break(Err(error)));
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	Ok(if libc::WIFEXITED(status) {
 		libc::WEXITSTATUS(status)
@@ -1112,9 +1145,9 @@ fn run_pty_sync(
 	// caller-supplied value still wins.
 	let mut env = env::Env::inherited();
 	env.remove(&omp_shell::shell::GIT_REPO_LOCATION_ENV_VARS);
-	for (key, value) in config.env.iter().flatten() {
+	IntoIterator::into_iter(config.env.iter().flatten()).for_each(|(key, value)| {
 		env.set(key, value);
-	}
+	});
 	let spawn = Spawn {
 		program: &program,
 		args:    &args,
@@ -1273,7 +1306,7 @@ fn drive_pty(
 		// Text bytes handed to the pump, for pause delivery tracking.
 		#[cfg(unix)]
 		let mut sent = 0u64;
-		loop {
+		match omp_continuum::unfold(|| {
 			#[cfg(unix)]
 			{
 				use std::os::fd::AsRawFd;
@@ -1287,24 +1320,24 @@ fn drive_pty(
 					}
 					if !reader_gate.hold(sent, forwarding) {
 						// The run ended while paused: leave the rest unread.
-						return;
+						return Some(std::ops::ControlFlow::Break(()));
 					}
-					continue;
+					return None;
 				}
 				match reader_gate.wait_readable(reader.as_raw_fd()) {
 					Ok(true) => {},
-					Ok(false) => continue,
-					Err(_) => break,
+					Ok(false) => return None,
+					Err(_) => return Some(std::ops::ControlFlow::Continue(())),
 				}
 			}
 			match reader.read(&mut buf) {
-				Ok(0) => break,
+				Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 				Err(error)
 					if matches!(
 						error.kind(),
 						std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock
 					) => {},
-				Err(_) => break,
+				Err(_) => return Some(std::ops::ControlFlow::Continue(())),
 				Ok(n) if forwarding => {
 					let text = decoder.push(&buf[..n]);
 					if !text.is_empty() {
@@ -1317,6 +1350,10 @@ fn drive_pty(
 				},
 				Ok(_) => {},
 			}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		if !forwarding {
 			return;
@@ -1400,7 +1437,7 @@ fn drive_pty(
 	// for an exit status at `give_up_at`.
 	let mut kill_at: Option<Instant> = None;
 	let mut give_up_at: Option<Instant> = None;
-	let status = loop {
+	let status = omp_continuum::unfold(|| {
 		let next = match kill_at.or(give_up_at) {
 			Some(deadline) => control_rx.recv_deadline(deadline),
 			None => control_rx
@@ -1436,7 +1473,7 @@ fn drive_pty(
 				if kill_at.is_some() {
 					targets.signal(ps::KILL_SIGNAL);
 				}
-				break Some(status);
+				return Some(Some(status));
 			},
 			Err(flume::RecvTimeoutError::Timeout) if kill_at.take().is_some() => {
 				targets.signal(ps::KILL_SIGNAL);
@@ -1444,7 +1481,7 @@ fn drive_pty(
 			},
 			// `give_up_at` passed; disconnect cannot happen while the waiter
 			// thread still holds its sender.
-			Err(_) => break None,
+			Err(_) => return Some(None),
 		};
 		if terminate && give_up_at.is_none() {
 			targets.signal(ps::TERM_SIGNAL);
@@ -1458,7 +1495,8 @@ fn drive_pty(
 			kill_at = Some(now + KILL_GRACE);
 			give_up_at = Some(now + KILL_GRACE + CANCEL_EXIT_WAIT);
 		}
-	};
+		None
+	});
 	cancel_task.abort();
 	let exit_code = status
 		.transpose()
@@ -1533,6 +1571,13 @@ fn await_pty_output_drain(
 	abandon_slow_js: bool,
 	stop_pump: impl FnOnce(),
 ) {
+	/// Why the wait on the pump ended.
+	enum Drain {
+		ReaderDone,
+		PumpDone,
+		Stuck,
+	}
+
 	let mut stop_pump = Some(stop_pump);
 
 	if abandon_slow_js {
@@ -1547,36 +1592,37 @@ fn await_pty_output_drain(
 		return;
 	}
 
-	loop {
+	let end = omp_continuum::unfold(|| {
 		if reader_thread.is_finished() {
+			return Some(Drain::ReaderDone);
+		}
+		match pump_done_rx.recv_timeout(STUCK_SLAVE_IDLE) {
+			Ok(()) | Err(flume::RecvTimeoutError::Disconnected) => Some(Drain::PumpDone),
+			Err(flume::RecvTimeoutError::Timeout) => {
+				(!reader_thread.is_finished() && queued.is_empty() && !in_js.load(Ordering::Acquire))
+					.then_some(Drain::Stuck)
+			},
+		}
+	});
+	match end {
+		Drain::ReaderDone => {
 			drop(queued);
 			// Unbounded by design (#7421, same as shell.rs `drain_handle.await`).
 			let _ = pump_done_rx.recv();
 			let _ = reader_thread.join();
-			return;
-		}
-
-		match pump_done_rx.recv_timeout(STUCK_SLAVE_IDLE) {
-			Ok(()) | Err(flume::RecvTimeoutError::Disconnected) => {
-				if reader_thread.is_finished() {
-					let _ = reader_thread.join();
-				}
-				return;
-			},
-			Err(flume::RecvTimeoutError::Timeout) => {
-				if reader_thread.is_finished() {
-					continue;
-				}
-				if queued.is_empty() && !in_js.load(Ordering::Acquire) {
-					if let Some(stop_pump) = stop_pump.take() {
-						stop_pump();
-					}
-					drop(queued);
-					let _ = pump_done_rx.recv_timeout(POST_CANCEL_DRAIN_TIMEOUT);
-					return;
-				}
-			},
-		}
+		},
+		Drain::PumpDone => {
+			if reader_thread.is_finished() {
+				let _ = reader_thread.join();
+			}
+		},
+		Drain::Stuck => {
+			if let Some(stop_pump) = stop_pump.take() {
+				stop_pump();
+			}
+			drop(queued);
+			let _ = pump_done_rx.recv_timeout(POST_CANCEL_DRAIN_TIMEOUT);
+		},
 	}
 }
 

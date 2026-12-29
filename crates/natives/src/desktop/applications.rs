@@ -224,10 +224,14 @@ fn running_copy<'a>(
 		return None;
 	}
 	let mut running = None;
-	for app in [first, second].into_iter().chain(rest) {
-		if app.id != first.id || (app.running && running.replace(app).is_some()) {
-			return None;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		[first, second].into_iter().chain(rest).try_for_each(|app| {
+			if app.id != first.id || (app.running && running.replace(app).is_some()) {
+				return std::ops::ControlFlow::Break(None);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	running.filter(|app| is_app_bundle(Path::new(&app.path)))
 }

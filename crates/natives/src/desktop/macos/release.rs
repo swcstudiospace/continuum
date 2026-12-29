@@ -282,11 +282,11 @@ impl UserHolds {
 	/// a press of this request holds on the HID route is taken for that press,
 	/// so it is released rather than left down.
 	fn for_plan(mut self, open: &[Open]) -> Self {
-		for press in open {
+		IntoIterator::into_iter(open).for_each(|press| {
 			if press.route == Route::Hid && self.unsure.has(press.input) {
 				self.held.set(press.input, false);
 			}
-		}
+		});
 		self.unsure = Inputs::default();
 		self
 	}
@@ -449,19 +449,31 @@ pub(crate) fn transition(
 	button: i64,
 	held: impl FnOnce(Input) -> bool,
 ) -> Option<Transition> {
-	for (number, [down, up, dragged]) in (0u8..).zip(BUTTON_EVENTS) {
-		// Left and right have fixed numbers; other buttons carry theirs.
-		let input = Input::Button(if number < 2 {
-			number
-		} else {
-			u8::try_from(button).unwrap_or(u8::MAX)
-		});
-		match kind {
-			kind if kind == down => return Some(Transition::Press(input)),
-			kind if kind == up => return Some(Transition::Release(input)),
-			kind if kind == dragged => return Some(Transition::Move(input)),
-			_ => {},
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		(0u8..)
+			.zip(BUTTON_EVENTS)
+			.try_for_each(|(number, [down, up, dragged])| {
+				// Left and right have fixed numbers; other buttons carry theirs.
+				let input = Input::Button(if number < 2 {
+					number
+				} else {
+					u8::try_from(button).unwrap_or(u8::MAX)
+				});
+				match kind {
+					kind if kind == down => {
+						return std::ops::ControlFlow::Break(Some(Transition::Press(input)));
+					},
+					kind if kind == up => {
+						return std::ops::ControlFlow::Break(Some(Transition::Release(input)));
+					},
+					kind if kind == dragged => {
+						return std::ops::ControlFlow::Break(Some(Transition::Move(input)));
+					},
+					_ => {},
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+		return value;
 	}
 	let key = Input::Key(code);
 	match kind {

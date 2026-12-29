@@ -151,11 +151,17 @@ fn end(exit_wait: Duration) {
 		return;
 	};
 	let deadline = Instant::now() + exit_wait;
-	while Instant::now() < deadline {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(Instant::now() < deadline) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		match child.try_wait() {
 			Ok(None) => thread::sleep(EXIT_POLL),
-			_ => return,
+			_ => return Some(std::ops::ControlFlow::Break(())),
 		}
+		None
+	}) {
+		return value;
 	}
 	if open.is_empty() {
 		stop(&mut child);
@@ -202,9 +208,13 @@ fn stop(child: &mut Child) {
 		// SAFETY: the helper is this request's unreaped child.
 		.is_ok_and(|pid| unsafe { libc::kill(pid, libc::SIGTERM) } == 0);
 	let deadline = Instant::now() + STOP_TIMEOUT;
-	while asked && Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+	omp_continuum::unfold(|| {
+		if !(asked && Instant::now() < deadline && matches!(child.try_wait(), Ok(None))) {
+			return Some(());
+		}
 		thread::sleep(Duration::from_millis(2));
-	}
+		None
+	});
 	let _ = child.kill();
 	let _ = child.wait();
 }

@@ -565,11 +565,15 @@ fn read_key_focus(app: &AXUIElement) -> (KeyFocus, Option<CFRetained<AXUIElement
 /// element's own.
 pub(super) fn innermost_window_id(element: &AXUIElement) -> Option<(u32, bool)> {
 	let mut current = element.retain();
-	for depth in 0..MAX_ANCESTRY_DEPTH {
-		if let Some(id) = window_id(&current) {
-			return Some((id, depth == 0));
-		}
-		current = copy_element(&current, "AXParent")?;
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_each(0..MAX_ANCESTRY_DEPTH, |depth| -> Option<std::ops::ControlFlow<_>> {
+			if let Some(id) = window_id(&current) {
+				return Some(std::ops::ControlFlow::Break(Some((id, depth == 0))));
+			}
+			current = copy_element(&current, "AXParent")?;
+			Some(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	None
 }
@@ -601,19 +605,23 @@ fn content_owner(
 	owner_of: impl Fn(u32) -> Option<libc::pid_t>,
 ) -> WindowContent {
 	let mut remote = None;
-	for id in children.into_iter().flatten() {
-		if id == wid {
-			return WindowContent::Own;
-		}
-		if matches!(remote, Some(WindowContent::Remote { window, .. }) if window == id) {
-			continue;
-		}
-		match owner_of(id) {
-			Some(owner) if owner != pid => {
-				remote.get_or_insert(WindowContent::Remote { pid: owner, window: id });
-			},
-			_ => return WindowContent::Own,
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(children.into_iter().flatten()).try_for_each(|id| {
+			if id == wid {
+				return std::ops::ControlFlow::Break(WindowContent::Own);
+			}
+			if matches!(remote, Some(WindowContent::Remote { window, .. }) if window == id) {
+				return std::ops::ControlFlow::Continue(());
+			}
+			match owner_of(id) {
+				Some(owner) if owner != pid => {
+					remote.get_or_insert(WindowContent::Remote { pid: owner, window: id });
+				},
+				_ => return std::ops::ControlFlow::Break(WindowContent::Own),
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	remote.unwrap_or(WindowContent::Own)
 }
@@ -921,15 +929,15 @@ fn element_window(element: &AXUIElement) -> Option<CFRetained<AXUIElement>> {
 	if let Some(window) = copy_element(element, "AXWindow") {
 		return Some(window);
 	}
-	let mut current = element.retain();
-	for _ in 0..MAX_ANCESTRY_DEPTH {
-		match copy_string(&current, "AXRole").as_deref() {
-			Some("AXWindow") => return Some(current),
-			Some("AXApplication") | None => return None,
-			Some(_) => current = copy_element(&current, "AXParent")?,
-		}
-	}
-	None
+	(0..MAX_ANCESTRY_DEPTH)
+		.try_fold(element.retain(), |current, _| match copy_string(&current, "AXRole").as_deref() {
+			Some("AXWindow") => std::ops::ControlFlow::Break(Some(current)),
+			Some("AXApplication") | None => std::ops::ControlFlow::Break(None),
+			Some(_) => copy_element(&current, "AXParent")
+				.map_or(std::ops::ControlFlow::Break(None), std::ops::ControlFlow::Continue),
+		})
+		.break_value()
+		.flatten()
 }
 
 /// The window id of the nearest of `element` and its ancestors that is one of
@@ -959,11 +967,15 @@ fn nearest_matching<E>(
 	parent: impl Fn(&E) -> Option<E>,
 ) -> Option<E> {
 	let mut current = element;
-	for _ in 0..MAX_ANCESTRY_DEPTH {
-		if is_match(&current) {
-			return Some(current);
-		}
-		current = parent(&current)?;
+	if let std::ops::ControlFlow::Break(()) =
+		omp_continuum::try_each(0..MAX_ANCESTRY_DEPTH, |_| -> Option<std::ops::ControlFlow<_>> {
+			if is_match(&current) {
+				return Some(std::ops::ControlFlow::Break(()));
+			}
+			current = parent(&current)?;
+			Some(std::ops::ControlFlow::Continue(()))
+		})? {
+		return Some(current);
 	}
 	None
 }
@@ -1026,15 +1038,19 @@ fn find_window(app: &AXUIElement, win: &DesktopWindow) -> CoreResult<CFRetained<
 	let windows = copy_elements(app, "AXWindows")?;
 	let expected_id = win.id.parse::<u32>().ok();
 	if let (Some(get_id), Some(expected_id)) = (*GET_WINDOW_ID, expected_id) {
-		for element in windows {
-			let mut actual_id = 0u32;
-			// SAFETY: `actual_id` is writable and this retained AX element
-			// remains alive for the call.
-			if unsafe { get_id(&element, &mut actual_id) } == AXError::Success
-				&& actual_id == expected_id
-			{
-				return Ok(element);
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(windows).try_for_each(|element| {
+				let mut actual_id = 0u32;
+				// SAFETY: `actual_id` is writable and this retained AX element
+				// remains alive for the call.
+				if unsafe { get_id(&element, &mut actual_id) } == AXError::Success
+					&& actual_id == expected_id
+				{
+					return std::ops::ControlFlow::Break(Ok(element));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		// Sheets, popovers, and open menus are separate native windows that
 		// `AXWindows` omits.
@@ -1096,42 +1112,54 @@ fn attached_window(
 	let mut candidates = Vec::new();
 	let mut visited = 0usize;
 	let mut truncated = false;
-	while let Some((element, depth)) = queue.pop_front() {
-		control::check()?;
-		visited += 1;
-		if visited > MAX_ATTACHED_SEARCH_NODES {
-			truncated = true;
-			break;
-		}
-		let (candidate, descend) = match copy_string(&element, "AXRole").as_deref() {
-			Some("AXSheet" | "AXPopover") => {
-				let id = window_id(&element);
-				if id == Some(expected) {
-					return Ok(AttachedSearch::Found(element));
-				}
-				(Some(AttachedCandidate::OwnWindow(id)), true)
-			},
-			Some("AXMenu") => {
-				// A closed menu keeps its items in the tree at zero size; only
-				// an open menu can hold an open submenu.
-				let frame = bounds(&element).filter(|b| b.width > 0.0 && b.height > 0.0);
-				let frame_matches = frame.is_some_and(|b| bounds_matches_window(b, win));
-				(Some(AttachedCandidate::Menu { frame_matches }), frame.is_some())
-			},
-			_ => (None, true),
-		};
-		if descend {
-			let children = copy_elements_optional(&element, "AXChildren").unwrap_or_default();
-			if depth < MAX_ATTACHED_SEARCH_DEPTH {
-				queue.extend(children.into_iter().map(|child| (child, depth + 1)));
-			} else if !children.is_empty() {
-				truncated = true;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match queue.pop_front() {
+				Some((element, depth)) => {
+					control::check()?;
+					visited += 1;
+					if visited > MAX_ATTACHED_SEARCH_NODES {
+						truncated = true;
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					}
+					let (candidate, descend) = match copy_string(&element, "AXRole").as_deref() {
+						Some("AXSheet" | "AXPopover") => {
+							let id = window_id(&element);
+							if id == Some(expected) {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(
+									AttachedSearch::Found(element),
+								))));
+							}
+							(Some(AttachedCandidate::OwnWindow(id)), true)
+						},
+						Some("AXMenu") => {
+							// A closed menu keeps its items in the tree at zero size;
+							// only an open menu can hold an open submenu.
+							let frame = bounds(&element).filter(|b| b.width > 0.0 && b.height > 0.0);
+							let frame_matches = frame.is_some_and(|b| bounds_matches_window(b, win));
+							(Some(AttachedCandidate::Menu { frame_matches }), frame.is_some())
+						},
+						_ => (None, true),
+					};
+					if descend {
+						let children = copy_elements_optional(&element, "AXChildren").unwrap_or_default();
+						if depth < MAX_ATTACHED_SEARCH_DEPTH {
+							queue.extend(children.into_iter().map(|child| (child, depth + 1)));
+						} else if !children.is_empty() {
+							truncated = true;
+						}
+					}
+					if let Some(candidate) = candidate {
+						candidates.push(candidate);
+						elements.push(element);
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			}
-		}
-		if let Some(candidate) = candidate {
-			candidates.push(candidate);
-			elements.push(element);
-		}
+		},
+	)? {
+		return value;
 	}
 	Ok(match select_attached(&candidates, expected)? {
 		Some(index) => AttachedSearch::Found(elements.swap_remove(index)),
@@ -1424,18 +1452,18 @@ impl AxBackend for MacAx {
 		type_ahead::settle_read(element)?;
 		let names = copy_attribute_names(element)?;
 		let mut result = Vec::with_capacity(names.len());
-		for name in names {
+		IntoIterator::into_iter(names).for_each(|name| {
 			let Some(name) = name
 				.downcast::<CFString>()
 				.ok()
 				.map(|name| name.to_string())
 			else {
-				continue;
+				return;
 			};
 			let value = copy_attribute(element, &name)
 				.map_or_else(|| "<no value>".to_string(), |value| stringify_value(&value));
 			result.push((name, truncate_chars(value, 200)));
-		}
+		});
 		Ok(result)
 	}
 
@@ -1639,19 +1667,23 @@ fn linked_label(
 	let Some(label) = linked.and_then(|linked| linked.downcast_ref::<AXUIElement>()) else {
 		return Ok(None);
 	};
-	for attribute in ["AXValue", "AXTitle"] {
-		let text = read(label, attribute);
-		if !answered(&text) {
-			return text.map(|_| None);
-		}
-		let text = text
-			.ok()
-			.flatten()
-			.and_then(|text| text.downcast::<CFString>().ok())
-			.map(|text| text.to_string());
-		if let Some(text) = nonempty(text) {
-			return Ok(Some(text));
-		}
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(["AXValue", "AXTitle"])
+		.try_for_each(|attribute| {
+			let text = read(label, attribute);
+			if !answered(&text) {
+				return std::ops::ControlFlow::Break(text.map(|_| None));
+			}
+			let text = text
+				.ok()
+				.flatten()
+				.and_then(|text| text.downcast::<CFString>().ok())
+				.map(|text| text.to_string());
+			if let Some(text) = nonempty(text) {
+				return std::ops::ControlFlow::Break(Ok(Some(text)));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(None)
 }
@@ -1724,30 +1756,34 @@ fn read_identity(
 ) -> Option<u64> {
 	let mut hasher = DefaultHasher::new();
 	native_role.hash(&mut hasher);
-	for index in IDENTIFYING {
-		let read = values.get(index);
-		if read.as_ref().err() == Some(&AXError::Failure) {
-			hasher.write_u8(0);
-			continue;
-		}
-		if !answered(&read) {
-			return None;
-		}
-		hasher.write_u8(1);
-		match index {
-			TITLE => title.hash(&mut hasher),
-			VALUE => value.hash(&mut hasher),
-			DESCRIPTION => description.hash(&mut hasher),
-			URL => nonempty(read.ok().flatten().map(|url| stringify_value(&url))).hash(&mut hasher),
-			_ => nonempty(
-				read
-					.ok()
-					.flatten()
-					.and_then(|value| value.downcast::<CFString>().ok())
-					.map(|value| value.to_string()),
-			)
-			.hash(&mut hasher),
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(IDENTIFYING).try_for_each(|index| {
+			let read = values.get(index);
+			if read.as_ref().err() == Some(&AXError::Failure) {
+				hasher.write_u8(0);
+				return std::ops::ControlFlow::Continue(());
+			}
+			if !answered(&read) {
+				return std::ops::ControlFlow::Break(None);
+			}
+			hasher.write_u8(1);
+			match index {
+				TITLE => title.hash(&mut hasher),
+				VALUE => value.hash(&mut hasher),
+				DESCRIPTION => description.hash(&mut hasher),
+				URL => nonempty(read.ok().flatten().map(|url| stringify_value(&url))).hash(&mut hasher),
+				_ => nonempty(
+					read
+						.ok()
+						.flatten()
+						.and_then(|value| value.downcast::<CFString>().ok())
+						.map(|value| value.to_string()),
+				)
+				.hash(&mut hasher),
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Some(hasher.finish())
 }
@@ -2231,17 +2267,22 @@ enum TextSurface {
 
 fn text_surface(element: &AXUIElement) -> TextSurface {
 	let mut current = element.retain();
-	for _ in 0..MAX_ANCESTRY_DEPTH {
+	if let std::ops::ControlFlow::Break(value) = (0..MAX_ANCESTRY_DEPTH).try_for_each(|_| {
 		match copy_string(&current, "AXRole").as_deref() {
-			Some("AXWebArea") => return TextSurface::Web,
-			Some("AXWindow" | "AXApplication") => return TextSurface::Native,
-			None => return TextSurface::Unknown,
+			Some("AXWebArea") => return std::ops::ControlFlow::Break(TextSurface::Web),
+			Some("AXWindow" | "AXApplication") => {
+				return std::ops::ControlFlow::Break(TextSurface::Native);
+			},
+			None => return std::ops::ControlFlow::Break(TextSurface::Unknown),
 			Some(_) => {},
 		}
 		let Some(parent) = copy_element(&current, "AXParent") else {
-			return TextSurface::Unknown;
+			return std::ops::ControlFlow::Break(TextSurface::Unknown);
 		};
 		current = parent;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	TextSurface::Unknown
 }
@@ -2441,22 +2482,34 @@ pub(super) fn aimed_row(
 }
 
 fn ancestor_row<E>(
-	mut current: E,
+	current: E,
 	role: impl Fn(&E) -> CoreResult<Option<String>>,
 	parent: impl Fn(&E) -> CoreResult<Option<E>>,
 ) -> CoreResult<Option<E>> {
-	for _ in 0..MAX_ANCESTRY_DEPTH {
-		match role(&current)?.as_deref() {
-			Some("AXRow") => return Ok(Some(current)),
-			Some("AXWindow" | "AXApplication") => return Ok(None),
-			_ => {},
-		}
-		let Some(next) = parent(&current)? else {
-			return Ok(None);
-		};
-		current = next;
+	let walked = (0..MAX_ANCESTRY_DEPTH).try_fold(
+		current,
+		|current, _| -> std::ops::ControlFlow<CoreResult<Option<E>>, E> {
+			match role(&current) {
+				Err(error) => return std::ops::ControlFlow::Break(Err(error)),
+				Ok(role) => match role.as_deref() {
+					Some("AXRow") => return std::ops::ControlFlow::Break(Ok(Some(current))),
+					Some("AXWindow" | "AXApplication") => {
+						return std::ops::ControlFlow::Break(Ok(None));
+					},
+					_ => {},
+				},
+			}
+			match parent(&current) {
+				Ok(Some(next)) => std::ops::ControlFlow::Continue(next),
+				Ok(None) => std::ops::ControlFlow::Break(Ok(None)),
+				Err(error) => std::ops::ControlFlow::Break(Err(error)),
+			}
+		},
+	);
+	match walked {
+		std::ops::ControlFlow::Break(row) => row,
+		std::ops::ControlFlow::Continue(_) => Ok(None),
 	}
-	Ok(None)
 }
 
 /// Whether a click whose point hit the first element of `ancestry` (then
@@ -2467,13 +2520,17 @@ pub(super) fn lands_in_row<T: PartialEq>(
 	row: &T,
 	ancestry: impl IntoIterator<Item = (T, bool)>,
 ) -> bool {
-	for (node, is_row) in ancestry {
-		if node == *row {
-			return true;
-		}
-		if is_row {
-			return false;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(ancestry).try_for_each(|(node, is_row)| {
+			if node == *row {
+				return std::ops::ControlFlow::Break(true);
+			}
+			if is_row {
+				return std::ops::ControlFlow::Break(false);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	true
 }
@@ -2706,21 +2763,21 @@ fn write_number<F: NumberField>(field: &mut F, target: NumberTarget) -> CoreResu
 	// The settle time starts once the setter has answered: a setter that took
 	// the whole budget still leaves the app its interval to apply the value.
 	let deadline = field.now() + NUMBER_SETTLE;
-	loop {
+	return omp_continuum::unfold(|| {
 		// An app that removes or rebuilds the control once its value changes
 		// leaves the ref dead: no later read can answer, so this ends now.
 		let Ok(actual) = field.value() else {
-			return Err(DesktopError::stale_ref(format!(
+			return Some(Err(DesktopError::stale_ref(format!(
 				"the number {target} was sent, but the control no longer exists after the write: the \
 				 app removed or rebuilt it. Re-run ax()/find() and read the control's value there \
 				 before writing again"
-			)));
+			))));
 		};
 		if actual
 			.as_deref()
 			.is_some_and(|actual| target.reached(actual))
 		{
-			return field.confirm();
+			return Some(field.confirm());
 		}
 		if field.now() >= deadline {
 			// A value that did not answer leaves no reading for a range bound
@@ -2730,17 +2787,18 @@ fn write_number<F: NumberField>(field: &mut F, target: NumberTarget) -> CoreResu
 				None => (None, None),
 			};
 			let readback = number_readback(target, actual.as_deref(), min.as_deref(), max.as_deref());
-			return Err(if unanswered {
+			return Some(Err(if unanswered {
 				DesktopError::ax_unconfirmed(format!(
 					"the app did not answer the number write in time (CannotComplete) and may still \
 					 apply it; {readback}"
 				))
 			} else {
 				DesktopError::ax_failed(readback)
-			});
+			}));
 		}
 		field.wait();
-	}
+		None
+	});
 }
 
 /// The number a value write asks for, of the kind the control holds: whole

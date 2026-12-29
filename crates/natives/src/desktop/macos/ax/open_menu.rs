@@ -127,16 +127,19 @@ pub(crate) fn opens_menu_at(pid: libc::pid_t, x: f64, y: f64) -> bool {
 	let Some(mut element) = hit_test(&app, x, y) else {
 		return false;
 	};
-	for _ in 0..MAX_ASCENT {
+	if let std::ops::ControlFlow::Break(value) = (0..MAX_ASCENT).try_for_each(|_| {
 		match copy_string(&element, "AXRole").as_deref() {
-			role if opens_menu(role) => return true,
+			role if opens_menu(role) => return std::ops::ControlFlow::Break(true),
 			Some("AXStaticText" | "AXImage" | "AXGroup") => {},
-			_ => return false,
+			_ => return std::ops::ControlFlow::Break(false),
 		}
 		let Some(parent) = copy_element(&element, "AXParent") else {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		};
 		element = parent;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -725,52 +728,65 @@ fn choose<M: Menus>(
 ) -> Result<Leaf<M::Node>, Refusal> {
 	let mut menu = menu.clone();
 	let mut walked: Vec<String> = Vec::with_capacity(path.len());
-	for (depth, label) in path.iter().enumerate() {
-		let entries = menus.items(&menu).map_err(|error| Refusal {
-			message: format!("its items could not be read ({})", error.message),
-			items:   String::new(),
-		})?;
-		let items: Vec<DesktopMenuItem> = entries
-			.iter()
-			.map(|entry| DesktopMenuItem {
-				title:       entry.title.clone(),
-				path:        walked.iter().chain([&entry.title]).cloned().collect(),
-				enabled:     entry.enabled,
-				checked:     false,
-				has_submenu: entry.submenu.is_some(),
-				shortcut:    None,
-			})
-			.collect();
-		let refuse = |menus: &mut M, message: String| {
-			let mut budget = MAX_LISTED_ITEMS.saturating_sub(entries.len());
-			Refusal { message, items: render(menus, &entries, 0, &mut budget) }
-		};
-		let index = match match_index(&items, label) {
-			Ok(index) => index,
-			Err(error) => return Err(refuse(menus, error.message)),
-		};
-		let (entry, item) = (&entries[index], &items[index]);
-		if let Err(error) = require_enabled(item) {
-			return Err(refuse(menus, error.message));
-		}
-		if depth + 1 < path.len() {
-			let Some(submenu) = &entry.submenu else {
-				return Err(refuse(menus, format!("menu item '{}' has no submenu", entry.title)));
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		path.iter().enumerate(),
+		|(depth, label)| -> Result<std::ops::ControlFlow<_>, Refusal> {
+			let entries = menus.items(&menu).map_err(|error| Refusal {
+				message: format!("its items could not be read ({})", error.message),
+				items:   String::new(),
+			})?;
+			let items: Vec<DesktopMenuItem> = entries
+				.iter()
+				.map(|entry| DesktopMenuItem {
+					title:       entry.title.clone(),
+					path:        walked.iter().chain([&entry.title]).cloned().collect(),
+					enabled:     entry.enabled,
+					checked:     false,
+					has_submenu: entry.submenu.is_some(),
+					shortcut:    None,
+				})
+				.collect();
+			let refuse = |menus: &mut M, message: String| {
+				let mut budget = MAX_LISTED_ITEMS.saturating_sub(entries.len());
+				Refusal { message, items: render(menus, &entries, 0, &mut budget) }
 			};
-			menu = submenu.clone();
-			walked.push(entry.title.clone());
-			continue;
-		}
-		if let Some(submenu) = &entry.submenu {
-			return Err(Refusal {
-				message: format!(
-					"menu item '{}' opens a submenu, and the path must end at one of its items",
-					item.path.join(" > ")
-				),
-				items:   listing(menus, submenu),
-			});
-		}
-		return Ok(Leaf { node: entry.node.clone(), path: item.path.join(" > ") });
+			let index = match match_index(&items, label) {
+				Ok(index) => index,
+				Err(error) => {
+					return Ok(std::ops::ControlFlow::Break(Err(refuse(menus, error.message))));
+				},
+			};
+			let (entry, item) = (&entries[index], &items[index]);
+			if let Err(error) = require_enabled(item) {
+				return Ok(std::ops::ControlFlow::Break(Err(refuse(menus, error.message))));
+			}
+			if depth + 1 < path.len() {
+				let Some(submenu) = &entry.submenu else {
+					return Ok(std::ops::ControlFlow::Break(Err(refuse(
+						menus,
+						format!("menu item '{}' has no submenu", entry.title),
+					))));
+				};
+				menu = submenu.clone();
+				walked.push(entry.title.clone());
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			if let Some(submenu) = &entry.submenu {
+				return Ok(std::ops::ControlFlow::Break(Err(Refusal {
+					message: format!(
+						"menu item '{}' opens a submenu, and the path must end at one of its items",
+						item.path.join(" > ")
+					),
+					items:   listing(menus, submenu),
+				})));
+			}
+			return Ok(std::ops::ControlFlow::Break(Ok(Leaf {
+				node: entry.node.clone(),
+				path: item.path.join(" > "),
+			})));
+		},
+	)? {
+		return value;
 	}
 	Err(Refusal { message: "the menu path is empty".to_string(), items: String::new() })
 }
@@ -805,7 +821,7 @@ fn render<M: Menus>(
 	budget: &mut usize,
 ) -> String {
 	let mut parts = Vec::with_capacity(entries.len());
-	for entry in entries {
+	IntoIterator::into_iter(entries).for_each(|entry| {
 		let mut part = format_menu_item(&entry.title, entry.enabled, entry.submenu.is_some());
 		if let Some(submenu) = &entry.submenu
 			&& entry.enabled
@@ -820,7 +836,7 @@ fn render<M: Menus>(
 			part.push(']');
 		}
 		parts.push(part);
-	}
+	});
 	parts.join(", ")
 }
 
@@ -831,15 +847,16 @@ pub(crate) fn poll<T>(
 	mut probe: impl FnMut() -> Option<T>,
 ) -> CoreResult<Option<T>> {
 	let deadline = clock::now() + timeout;
-	loop {
+	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if let Some(value) = probe() {
-			return Ok(Some(value));
+			return Ok(std::ops::ControlFlow::Break(Ok(Some(value))));
 		}
 		if clock::now() >= deadline {
-			return Ok(None);
+			return Ok(std::ops::ControlFlow::Break(Ok(None)));
 		}
 		clock::wait(MENU_POLL)?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 /// The time [`poll`] reads and waits on: the wall clock, and in tests a clock
@@ -918,24 +935,27 @@ impl Menus for AxMenus {
 		let x = frame.origin.x + frame.size.width / 2.0;
 		let y = frame.origin.y + frame.size.height / 2.0;
 		let mut element = hit_test(app, x, y)?;
-		for _ in 0..MAX_ASCENT {
-			if copy_string(&element, "AXRole").as_deref() == Some("AXMenu") {
-				return owns_menu(element_pid(&element).ok()?, self.pid, self.app_pid)
-					.then_some(element);
-			}
-			element = copy_element(&element, "AXParent")?;
+		if let std::ops::ControlFlow::Break(()) =
+			omp_continuum::try_each(0..MAX_ASCENT, |_| -> Option<std::ops::ControlFlow<_>> {
+				if copy_string(&element, "AXRole").as_deref() == Some("AXMenu") {
+					return Some(std::ops::ControlFlow::Break(()));
+				}
+				element = copy_element(&element, "AXParent")?;
+				Some(std::ops::ControlFlow::Continue(()))
+			})? {
+			return owns_menu(element_pid(&element).ok()?, self.pid, self.app_pid).then_some(element);
 		}
 		None
 	}
 
 	fn items(&mut self, menu: &Self::Node) -> CoreResult<Vec<Entry<Self::Node>>> {
 		let mut entries = Vec::new();
-		for child in bounded_children(menu, true)? {
+		IntoIterator::into_iter(bounded_children(menu, true)?).for_each(|child| {
 			if copy_string(&child, "AXRole").as_deref() != Some("AXMenuItem") {
-				continue;
+				return;
 			}
 			let Some(title) = copy_string(&child, "AXTitle").filter(|title| !title.is_empty()) else {
-				continue;
+				return;
 			};
 			let submenu = copy_elements_optional(&child, "AXChildren")
 				.unwrap_or_default()
@@ -947,7 +967,7 @@ impl Menus for AxMenus {
 				title,
 				submenu,
 			});
-		}
+		});
 		Ok(entries)
 	}
 
@@ -1032,7 +1052,12 @@ impl MenuClosedWatch {
 impl ClosedWatch for MenuClosedWatch {
 	fn closed(&mut self) -> bool {
 		let mode = CFString::from_static_str(MENU_CLOSED_MODE);
-		while CFRunLoop::run_in_mode(Some(&mode), 0.0, true) == CFRunLoopRunResult::HandledSource {}
+		omp_continuum::unfold(|| {
+			if !(CFRunLoop::run_in_mode(Some(&mode), 0.0, true) == CFRunLoopRunResult::HandledSource) {
+				return Some(());
+			}
+			None
+		});
 		self.state.closed.get()
 	}
 }

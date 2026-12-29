@@ -35,15 +35,22 @@ impl UInputDevice {
 	pub(super) fn pointer(name: &str) -> CoreResult<Self> {
 		let file = open_uinput()?;
 		let fd = file.as_raw_fd();
-		for event in [EV_KEY, EV_REL] {
+		IntoIterator::into_iter([EV_KEY, EV_REL]).try_for_each(|event| -> CoreResult<()> {
 			ioctl_int(fd, ui_set_evbit(), event)?;
-		}
-		for key in [BTN_LEFT, BTN_RIGHT, BTN_MIDDLE] {
-			ioctl_int(fd, ui_set_keybit(), key)?;
-		}
-		for rel in [REL_X, REL_Y, REL_WHEEL, REL_HWHEEL] {
-			ioctl_int(fd, ui_set_relbit(), rel)?;
-		}
+			Ok(())
+		})?;
+		IntoIterator::into_iter([BTN_LEFT, BTN_RIGHT, BTN_MIDDLE]).try_for_each(
+			|key| -> CoreResult<()> {
+				ioctl_int(fd, ui_set_keybit(), key)?;
+				Ok(())
+			},
+		)?;
+		IntoIterator::into_iter([REL_X, REL_Y, REL_WHEEL, REL_HWHEEL]).try_for_each(
+			|rel| -> CoreResult<()> {
+				ioctl_int(fd, ui_set_relbit(), rel)?;
+				Ok(())
+			},
+		)?;
 		Self::create(file, name, 0x0104)
 	}
 
@@ -52,9 +59,10 @@ impl UInputDevice {
 		let file = open_uinput()?;
 		let fd = file.as_raw_fd();
 		ioctl_int(fd, ui_set_evbit(), EV_KEY)?;
-		for code in 1..=MAX_KEYBOARD_CODE {
+		(1..=MAX_KEYBOARD_CODE).try_for_each(|code| -> CoreResult<()> {
 			ioctl_int(fd, ui_set_keybit(), code)?;
-		}
+			Ok(())
+		})?;
 		Self::create(file, name, 0x0105)
 	}
 

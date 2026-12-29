@@ -87,15 +87,13 @@ pub fn resolve_dir(dir: &str) -> String {
 			.join(path)
 	};
 	let mut resolved = PathBuf::from("/");
-	for component in joined.components() {
-		match component {
-			Component::ParentDir => {
-				resolved.pop();
-			},
-			Component::Normal(part) => resolved.push(part),
-			Component::RootDir | Component::CurDir | Component::Prefix(_) => {},
-		}
-	}
+	IntoIterator::into_iter(joined.components()).for_each(|component| match component {
+		Component::ParentDir => {
+			resolved.pop();
+		},
+		Component::Normal(part) => resolved.push(part),
+		Component::RootDir | Component::CurDir | Component::Prefix(_) => {},
+	});
 	resolved
 		.into_string()
 		.unwrap_or_else(|raw| raw.to_string_lossy().into_owned())
@@ -115,9 +113,13 @@ pub fn resolve_dir(dir: &str) -> String {
 		.unwrap_or_else(|raw| raw.to_string_lossy().into_owned());
 	// `GetFullPathNameW` keeps a trailing separator; `path.resolve` drops it
 	// except on a drive root such as `C:\`.
-	while text.len() > 3 && text.ends_with(['\\', '/']) {
+	omp_continuum::unfold(|| {
+		if !(text.len() > 3 && text.ends_with(['\\', '/'])) {
+			return Some(());
+		}
 		text.pop();
-	}
+		None
+	});
 	text
 }
 

@@ -68,25 +68,33 @@ fn word<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 fn body1<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	let mut i = pos;
 	let mut last_shared_end = None;
-	while let Some((c, n)) = decode_at(units, i) {
-		if !cls::in_upper_set(c) {
-			break;
-		}
-		if cls::in_lower_set(c) {
-			last_shared_end = Some(i + n);
-		}
-		i += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if !cls::in_upper_set(c) {
+				return Some(());
+			}
+			if cls::in_lower_set(c) {
+				last_shared_end = Some(i + n);
+			}
+			i += n;
+			None
+		},
+		_ => Some(()),
+	});
 	if let Some((c, n)) = decode_at(units, i)
 		&& cls::in_lower_set(c)
 	{
 		let mut j = i + n;
-		while let Some((c, n)) = decode_at(units, j) {
-			if !cls::in_lower_set(c) {
-				break;
-			}
-			j += n;
-		}
+		omp_continuum::unfold(|| match decode_at(units, j) {
+			Some((c, n)) => {
+				if !cls::in_lower_set(c) {
+					return Some(());
+				}
+				j += n;
+				None
+			},
+			_ => Some(()),
+		});
 		return Some(j);
 	}
 	last_shared_end
@@ -95,20 +103,28 @@ fn body1<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 /// `upper+ lower*` — never backtracks (both suffix parts may be empty).
 fn body2<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	let mut i = pos;
-	while let Some((c, n)) = decode_at(units, i) {
-		if !cls::in_upper_set(c) {
-			break;
-		}
-		i += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if !cls::in_upper_set(c) {
+				return Some(());
+			}
+			i += n;
+			None
+		},
+		_ => Some(()),
+	});
 	if i == pos {
 		return None;
 	}
-	while let Some((c, n)) = decode_at(units, i) {
-		if !cls::in_lower_set(c) {
-			break;
-		}
-		i += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if !cls::in_lower_set(c) {
+				return Some(());
+			}
+			i += n;
+			None
+		},
+		_ => Some(()),
+	});
 	Some(i)
 }

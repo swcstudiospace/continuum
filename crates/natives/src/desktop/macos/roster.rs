@@ -42,11 +42,11 @@ pub(in crate::desktop) fn window_roster() -> CoreResult<Vec<DesktopRosterWindow>
 	let capture_granted = LazyCell::new(capture_permission);
 	let mut windows = Vec::with_capacity(snapshot.len());
 	// SAFETY: This copy-rule snapshot remains alive and is never mutated.
-	for dictionary in unsafe { snapshot.iter_unchecked() } {
+	IntoIterator::into_iter(unsafe { snapshot.iter_unchecked() }).for_each(|dictionary| {
 		if let Some(window) = roster_window(dictionary, || *capture_granted) {
 			windows.push(window);
 		}
-	}
+	});
 	Ok(windows)
 }
 

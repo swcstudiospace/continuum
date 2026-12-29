@@ -232,14 +232,14 @@ impl ResolvedModule {
 	fn from_bytes(bytes: &[u8], base: usize) -> Self {
 		let mut name_buf = [0u8; 256];
 		let mut len = 0;
-		for &b in bytes.iter().take(name_buf.len()) {
+		bytes.iter().take(name_buf.len()).for_each(|&b| {
 			name_buf[len] = if b.is_ascii_graphic() || b == b' ' {
 				b
 			} else {
 				b'?'
 			};
 			len += 1;
-		}
+		});
 		if len == 0 {
 			let fallback = b"<unknown>";
 			name_buf[..fallback.len()].copy_from_slice(fallback);
@@ -252,13 +252,13 @@ impl ResolvedModule {
 	fn from_utf16_lossy(units: &[u16], base: usize) -> Self {
 		let mut raw = [0u8; 256];
 		let mut len = 0;
-		for &u in units.iter().take(raw.len()) {
+		units.iter().take(raw.len()).for_each(|&u| {
 			raw[len] = u8::try_from(u)
 				.ok()
 				.filter(|b| b.is_ascii_graphic() || *b == b' ')
 				.unwrap_or(b'?');
 			len += 1;
-		}
+		});
 		Self::from_bytes(&raw[..len], base)
 	}
 
@@ -431,14 +431,14 @@ fn capture_raw_frames(buf: &mut [usize; MAX_RAW_FRAMES]) -> usize {
 
 fn append_raw_frames_str(out: &mut String, ips: &[usize]) {
 	let _ = writeln!(out, "raw_frames:");
-	for (idx, &ip) in ips.iter().enumerate() {
+	ips.iter().enumerate().for_each(|(idx, &ip)| {
 		if let Some(m) = resolve_module(ip) {
 			let rva = ip - m.base;
 			let _ = writeln!(out, "  {idx:2}: {ip:#x} ({}+{rva:#x})", m.name());
 		} else {
 			let _ = writeln!(out, "  {idx:2}: {ip:#x}");
 		}
-	}
+	});
 }
 
 fn format_hex_usize(buf: &mut [u8; 18], mut value: usize) -> &[u8] {
@@ -448,11 +448,15 @@ fn format_hex_usize(buf: &mut [u8; 18], mut value: usize) -> &[u8] {
 		pos -= 1;
 		buf[pos] = b'0';
 	} else {
-		while value > 0 {
+		omp_continuum::unfold(|| {
+			if value == 0 {
+				return Some(());
+			}
 			pos -= 1;
 			buf[pos] = HEX[value & 0xf];
 			value >>= 4;
-		}
+			None
+		});
 	}
 	pos -= 1;
 	buf[pos] = b'x';
@@ -465,7 +469,7 @@ fn write_raw_frames_io(mut out: impl std::io::Write, ips: &[usize]) {
 	let _ = out.write_all(b"raw_frames:\n");
 	let mut hex_ip = [0u8; 18];
 	let mut hex_rva = [0u8; 18];
-	for (idx, &ip) in ips.iter().enumerate() {
+	ips.iter().enumerate().for_each(|(idx, &ip)| {
 		let _ = out.write_all(b"  ");
 		let mut dec = NumBuffer::new();
 		let idx_bytes = idx.format_into(&mut dec);
@@ -484,7 +488,7 @@ fn write_raw_frames_io(mut out: impl std::io::Write, ips: &[usize]) {
 			let _ = out.write_all(b")");
 		}
 		let _ = out.write_all(b"\n");
-	}
+	});
 }
 fn write_alloc_failure_line(mut out: impl std::io::Write, size: usize) {
 	let _ = out.write_all(b"memory allocation of ");
@@ -644,16 +648,16 @@ fn default_agent_dir(home: &Path, config_dir_override: Option<&OsStr>) -> PathBu
 
 fn config_root_dir(home: &Path, config_dir: &OsStr) -> PathBuf {
 	let mut base = PathBuf::from(home);
-	for component in Path::new(config_dir).components() {
-		match component {
+	IntoIterator::into_iter(Path::new(config_dir).components()).for_each(
+		|component| match component {
 			std::path::Component::Prefix(_) | std::path::Component::RootDir => {},
 			std::path::Component::CurDir => {},
 			std::path::Component::ParentDir => {
 				base.pop();
 			},
 			std::path::Component::Normal(part) => base.push(part),
-		}
-	}
+		},
+	);
 	base
 }
 

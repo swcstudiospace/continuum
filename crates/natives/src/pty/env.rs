@@ -142,7 +142,7 @@ mod registry {
 		}
 		let (mut name, mut data) = (vec![0_u16; 2048], vec![0_u16; 1024]);
 		let mut index = 0;
-		loop {
+		omp_continuum::unfold(|| {
 			let mut name_len = u32::try_from(name.len()).unwrap_or(u32::MAX);
 			// Reserve a NUL beyond the data: even REG_EXPAND_SZ may lack one.
 			let mut bytes = u32::try_from((data.len() - 1) * 2).unwrap_or(u32::MAX);
@@ -167,9 +167,9 @@ mod registry {
 				ERROR_MORE_DATA => {
 					name.resize(16_384, 0);
 					data.resize((bytes as usize).div_ceil(2) + 1, 0);
-					continue;
+					return None;
 				},
-				_ => break,
+				_ => return Some(()),
 			}
 			index += 1;
 			let end = bytes as usize / 2;
@@ -177,15 +177,16 @@ mod registry {
 				REG_EXPAND_SZ => {
 					data[end] = 0;
 					let Some(value) = expand(&data[..=end]) else {
-						continue;
+						return None;
 					};
 					value
 				},
 				REG_SZ | REG_MULTI_SZ => OsString::from_wide(trim_nuls(&data[..end])),
-				_ => continue,
+				_ => return None,
 			};
 			visit(OsString::from_wide(&name[..name_len as usize]), value);
-		}
+			None
+		});
 		// SAFETY: opened above, closed once.
 		unsafe { RegCloseKey(key) };
 	}
@@ -194,26 +195,29 @@ mod registry {
 	/// process's environment.
 	fn expand(text: &[u16]) -> Option<OsString> {
 		let mut expanded = vec![0_u16; text.len()];
-		loop {
+		return omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			let room = u32::try_from(expanded.len()).ok()?;
 			// SAFETY: a NUL-terminated source and a buffer of `room` units.
 			let needed =
 				unsafe { ExpandEnvironmentStringsW(text.as_ptr(), expanded.as_mut_ptr(), room) };
 			if needed == 0 {
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
 			if needed <= room {
-				return Some(OsString::from_wide(&expanded[..needed as usize - 1]));
+				return Some(std::ops::ControlFlow::Break(Some(OsString::from_wide(
+					&expanded[..needed as usize - 1],
+				))));
 			}
 			expanded.resize(needed as usize, 0);
-		}
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 
 	/// `words` without its trailing NULs.
-	const fn trim_nuls(mut words: &[u16]) -> &[u16] {
-		while let [rest @ .., 0] = words {
-			words = rest;
+	const fn trim_nuls(words: &[u16]) -> &[u16] {
+		match words {
+			[rest @ .., 0] => trim_nuls(rest),
+			_ => words,
 		}
-		words
 	}
 }

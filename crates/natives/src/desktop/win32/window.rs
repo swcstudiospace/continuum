@@ -117,12 +117,13 @@ fn with_class_name<R>(hwnd: HWND, inspect: impl FnOnce(&str) -> R) -> R {
 	// Each UTF-16 unit decodes to at most three UTF-8 bytes.
 	let mut utf8 = [0u8; 256 * 3];
 	let mut used = 0;
-	for decoded in char::decode_utf16(wide[..length.max(0) as usize].iter().copied()) {
-		used += decoded
-			.unwrap_or(char::REPLACEMENT_CHARACTER)
-			.encode_utf8(&mut utf8[used..])
-			.len();
-	}
+	IntoIterator::into_iter(char::decode_utf16(wide[..length.max(0) as usize].iter().copied()))
+		.for_each(|decoded| {
+			used += decoded
+				.unwrap_or(char::REPLACEMENT_CHARACTER)
+				.encode_utf8(&mut utf8[used..])
+				.len();
+		});
 	inspect(std::str::from_utf8(&utf8[..used]).unwrap_or_default())
 }
 
@@ -405,33 +406,37 @@ pub(super) fn has_chromium_descendant(hwnd: HWND) -> bool {
 /// child-window controls see input for the region they own.
 pub(super) fn deepest_child(root: HWND, screen: POINT) -> Option<(HWND, POINT)> {
 	let mut current = root;
-	for _ in 0..32 {
-		let (client, child) = in_window_dpi(current, || {
-			let client = physical_to_client(current, screen)?;
-			// SAFETY: scalar arguments; Win32 validates the handle. The point
-			// and this thread use the current window's DPI coordinate regime.
-			let child = unsafe {
-				ChildWindowFromPointEx(
-					current,
-					client,
-					CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT,
-				)
+	(0..32)
+		.find_map(|_| {
+			let Some(Some((client, child))) = in_window_dpi(current, || {
+				let client = physical_to_client(current, screen)?;
+				// SAFETY: scalar arguments; Win32 validates the handle. The point
+				// and this thread use the current window's DPI coordinate regime.
+				let child = unsafe {
+					ChildWindowFromPointEx(
+						current,
+						client,
+						CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT,
+					)
+				};
+				Some((client, child))
+			}) else {
+				return Some(None);
 			};
-			Some((client, child))
-		})??;
-		// ChildWindowFromPointEx returns null outside the parent's client
-		// rectangle, not the parent. Never post non-client coordinates as a
-		// successful client click on the frame.
-		if child.is_null() {
-			return None;
-		}
-		// SAFETY: IsChild validates both handles.
-		if child == current || unsafe { IsChild(root, child) } == 0 {
-			return Some((current, client));
-		}
-		current = child;
-	}
-	None
+			// ChildWindowFromPointEx returns null outside the parent's client
+			// rectangle, not the parent. Never post non-client coordinates as a
+			// successful client click on the frame.
+			if child.is_null() {
+				return Some(None);
+			}
+			// SAFETY: IsChild validates both handles.
+			if child == current || unsafe { IsChild(root, child) } == 0 {
+				return Some(Some((current, client)));
+			}
+			current = child;
+			None
+		})
+		.flatten()
 }
 
 /// Executes a synchronous coordinate query in the target window's DPI
@@ -515,42 +520,46 @@ pub(super) fn focused_descendant(root: HWND) -> Option<HWND> {
 		EnumChildWindows(root, Some(collect), (&raw mut threads).expose_provenance() as LPARAM);
 	}
 	let mut best: Option<(usize, HWND)> = None;
-	for thread in threads {
-		let mut info =
-			GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-		// SAFETY: `info` is writable and its size field is initialized.
-		if unsafe { GetGUIThreadInfo(thread, &mut info) } == 0 {
-			continue;
-		}
-		let focused = info.hwndFocus;
-		// SAFETY: these predicates validate the handles; a sibling window on
-		// the same GUI thread is not a focused descendant of this target.
-		let eligible = unsafe {
-			(focused == root || IsChild(root, focused) != 0)
-				&& IsWindowVisible(focused) != 0
-				&& IsWindowEnabled(focused) != 0
-		};
-		if focused.is_null()
-			|| !eligible
-			|| (!info.hwndActive.is_null() && self::root(info.hwndActive) != root)
-		{
-			continue;
-		}
-		let Some(depth) = depth_below(root, focused) else {
-			continue;
-		};
-		if let Some((_, previous)) = best
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(threads).try_for_each(|thread| {
+			let mut info =
+				GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+			// SAFETY: `info` is writable and its size field is initialized.
+			if unsafe { GetGUIThreadInfo(thread, &mut info) } == 0 {
+				return std::ops::ControlFlow::Continue(());
+			}
+			let focused = info.hwndFocus;
+			// SAFETY: these predicates validate the handles; a sibling window on
+			// the same GUI thread is not a focused descendant of this target.
+			let eligible = unsafe {
+				(focused == root || IsChild(root, focused) != 0)
+					&& IsWindowVisible(focused) != 0
+					&& IsWindowEnabled(focused) != 0
+			};
+			if focused.is_null()
+				|| !eligible
+				|| (!info.hwndActive.is_null() && self::root(info.hwndActive) != root)
+			{
+				return std::ops::ControlFlow::Continue(());
+			}
+			let Some(depth) = depth_below(root, focused) else {
+				return std::ops::ControlFlow::Continue(());
+			};
+			if let Some((_, previous)) = best
 			&& previous != focused
 			// SAFETY: IsChild validates both handles. Independent child
 			// threads can retain stale focus in different branches; neither
 			// branch is an unambiguous keyboard target.
 			&& unsafe { IsChild(previous, focused) == 0 && IsChild(focused, previous) == 0 }
-		{
-			return None;
-		}
-		if best.is_none_or(|(best_depth, _)| depth > best_depth) {
-			best = Some((depth, focused));
-		}
+			{
+				return std::ops::ControlFlow::Break(None);
+			}
+			if best.is_none_or(|(best_depth, _)| depth > best_depth) {
+				best = Some((depth, focused));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	best.map(|(_, focused)| focused)
 }
@@ -559,14 +568,18 @@ pub(super) fn focused_descendant(root: HWND) -> Option<HWND> {
 fn depth_below(ancestor: HWND, descendant: HWND) -> Option<usize> {
 	let mut depth = 0;
 	let mut current = descendant;
-	while current != ancestor && depth < 64 {
+	omp_continuum::unfold(|| {
+		if !(current != ancestor && depth < 64) {
+			return Some(());
+		}
 		// SAFETY: GetAncestor validates the handle and returns null at the top.
 		current = unsafe { GetAncestor(current, GA_PARENT) };
 		if current.is_null() {
-			break;
+			return Some(());
 		}
 		depth += 1;
-	}
+		None
+	});
 	(current == ancestor).then_some(depth)
 }
 
@@ -797,19 +810,20 @@ pub(super) fn activate(target: HWND) -> CoreResult<bool> {
 /// not an equivalent input destination.
 pub(super) fn wait_for_foreground(target: HWND, timeout: Duration) -> CoreResult<bool> {
 	let deadline = Instant::now() + timeout;
-	loop {
+	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		control::check()?;
 		// SAFETY: GetForegroundWindow has no preconditions.
 		let foreground = unsafe { GetForegroundWindow() };
 		if foreground == target {
-			return Ok(true);
+			return Ok(std::ops::ControlFlow::Break(Ok(true)));
 		}
 		let remaining = deadline.saturating_duration_since(Instant::now());
 		if remaining.is_zero() {
-			return Ok(false);
+			return Ok(std::ops::ControlFlow::Break(Ok(false)));
 		}
 		control::wait(remaining.min(Duration::from_millis(10)))?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 /// Whether the user has `target` in front: it holds the foreground, or it is
@@ -825,19 +839,22 @@ fn in_front(target: HWND, foreground: HWND) -> bool {
 		return true;
 	}
 	// A WPF submenu's popup is owned by its parent menu's popup.
-	for _ in 0..8 {
+	if let std::ops::ControlFlow::Break(value) = (0..8).try_for_each(|_| {
 		// SAFETY: these calls validate the handle and only read from it.
 		let (style, extended) = unsafe {
 			(GetWindowLongW(window, GWL_STYLE) as u32, GetWindowLongW(window, GWL_EXSTYLE) as u32)
 		};
 		if style & WS_POPUP == 0 || extended & WS_EX_NOACTIVATE == 0 {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		}
 		// SAFETY: GetWindow validates the handle.
 		window = unsafe { GetWindow(window, GW_OWNER) };
 		if window == foreground {
-			return true;
+			return std::ops::ControlFlow::Break(true);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -891,17 +908,18 @@ pub(super) fn native_button(hwnd: HWND) -> Option<NativeButton> {
 	}
 	let top = root(hwnd);
 	let mut current = hwnd;
-	loop {
+	return omp_continuum::unfold(|| {
 		// SAFETY: IsWindowEnabled only queries the handle.
 		if current.is_null() || unsafe { IsWindowEnabled(current) } == 0 {
-			return Some(NativeButton::Disabled);
+			return Some(Some(NativeButton::Disabled));
 		}
 		if current == top {
-			return Some(NativeButton::Enabled);
+			return Some(Some(NativeButton::Enabled));
 		}
 		// SAFETY: GetAncestor only queries the handle.
 		current = unsafe { GetAncestor(current, GA_PARENT) };
-	}
+		None
+	});
 }
 
 /// Whether a click on button `hwnd` means the same wherever it lands: every

@@ -199,14 +199,12 @@ fn ansi16_fg(hex: &str) -> String {
 }
 
 fn push_escaped_html(out: &mut String, text: &str) {
-	for c in text.chars() {
-		match c {
-			'&' => out.push_str("&amp;"),
-			'<' => out.push_str("&lt;"),
-			'>' => out.push_str("&gt;"),
-			_ => out.push(c),
-		}
-	}
+	text.chars().for_each(|c| match c {
+		'&' => out.push_str("&amp;"),
+		'<' => out.push_str("&lt;"),
+		'>' => out.push_str("&gt;"),
+		_ => out.push(c),
+	});
 }
 
 fn push_html_span(out: &mut String, hex: &str, text: &str) {
@@ -238,9 +236,9 @@ pub type RoleCell<'a> = (&'a str, Option<CharRole>);
 pub fn colorize_line(cells: &[RoleCell<'_>], theme: &Theme, mode: ColorMode) -> String {
 	let mut out = String::new();
 	if mode == ColorMode::None {
-		for (text, _) in cells {
+		IntoIterator::into_iter(cells).for_each(|(text, _)| {
 			out.push_str(text);
-		}
+		});
 		return out;
 	}
 	let html = mode == ColorMode::Html;
@@ -262,21 +260,21 @@ pub fn colorize_line(cells: &[RoleCell<'_>], theme: &Theme, mode: ColorMode) -> 
 		}
 		buffer.clear();
 	};
-	for &(text, role) in cells {
+	IntoIterator::into_iter(cells).for_each(|&(text, role)| {
 		if text == " " {
 			flush(&mut out, &mut buffer, current);
 			current = None;
 			out.push(' ');
-			continue;
+			return;
 		}
 		if role == current {
 			buffer.push_str(text);
-			continue;
+			return;
 		}
 		flush(&mut out, &mut buffer, current);
 		buffer.push_str(text);
 		current = role;
-	}
+	});
 	flush(&mut out, &mut buffer, current);
 	out
 }

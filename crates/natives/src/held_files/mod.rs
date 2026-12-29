@@ -132,28 +132,33 @@ mod linux {
 		// header through one opens nothing of our own to close. Every match is
 		// probed: the OFD lock shim's private descriptor of a held inode reports
 		// no conflict with its own locks, while SQLite's descriptors do.
-		for entry in std::fs::read_dir("/proc/self/fd").ok()?.flatten() {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(
+			std::fs::read_dir("/proc/self/fd").ok()?.flatten(),
+		)
+		.try_for_each(|entry| {
 			let link = entry.path();
 			let Ok(meta) = std::fs::metadata(&link) else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			if meta.dev() != target.dev() || meta.ino() != target.ino() {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let Some(fd) = entry
 				.file_name()
 				.to_str()
 				.and_then(|name| name.parse::<c_int>().ok())
 			else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			if !is_locked(fd) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			// SAFETY: `fd` names the open descriptor just found; `ManuallyDrop`
 			// keeps it from being closed.
 			let holder = ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
-			return Some(header_kind(&holder).unwrap_or(HeldFileKind::Locked));
+			std::ops::ControlFlow::Break(Some(header_kind(&holder).unwrap_or(HeldFileKind::Locked)))
+		}) {
+			return value;
 		}
 		None
 	}

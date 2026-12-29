@@ -525,12 +525,12 @@ impl FrameGeometry {
 	}
 
 	fn scaled(&mut self, ratio_x: f64, ratio_y: f64, width: u32, height: u32) {
-		for region in &mut self.regions {
+		IntoIterator::into_iter(&mut self.regions).for_each(|region| {
 			region.pixel_x *= ratio_x;
 			region.pixel_width *= ratio_x;
 			region.pixel_y *= ratio_y;
 			region.pixel_height *= ratio_y;
-		}
+		});
 		self.width = width;
 		self.height = height;
 	}
@@ -592,18 +592,24 @@ where
 		RgbaImage::from_pixel(width, height, background)
 	};
 	let canvas_stride = width as usize * 4;
-	for tile in first.map(Ok).into_iter().chain(tiles) {
-		let (image, x, y) = tile?;
-		let row_bytes = image.width().min(width.saturating_sub(x)) as usize * 4;
-		if row_bytes == 0 {
-			continue;
-		}
-		let left = x as usize * 4;
-		let destination = canvas.chunks_exact_mut(canvas_stride).skip(y as usize);
-		for (target, source) in destination.zip(image.chunks_exact(image.width() as usize * 4)) {
-			target[left..left + row_bytes].copy_from_slice(&source[..row_bytes]);
-		}
-	}
+	first
+		.map(Ok)
+		.into_iter()
+		.chain(tiles)
+		.try_for_each(|tile| -> CoreResult<()> {
+			let (image, x, y) = tile?;
+			let row_bytes = image.width().min(width.saturating_sub(x)) as usize * 4;
+			if row_bytes == 0 {
+				return Ok(());
+			}
+			let left = x as usize * 4;
+			let destination = canvas.chunks_exact_mut(canvas_stride).skip(y as usize);
+			IntoIterator::into_iter(destination.zip(image.chunks_exact(image.width() as usize * 4)))
+				.for_each(|(target, source)| {
+					target[left..left + row_bytes].copy_from_slice(&source[..row_bytes]);
+				});
+			Ok(())
+		})?;
 	Ok(canvas)
 }
 

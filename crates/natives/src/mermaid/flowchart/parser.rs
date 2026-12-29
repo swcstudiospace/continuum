@@ -159,18 +159,22 @@ fn parse_header(line: &str) -> Option<Header> {
 }
 
 fn parse_direction_token(cursor: &mut Cursor<'_>) -> Option<Direction> {
-	for (token, direction) in [
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([
 		("TD", Direction::TD),
 		("TB", Direction::TB),
 		("LR", Direction::LR),
 		("BT", Direction::BT),
 		("RL", Direction::RL),
-	] {
+	])
+	.try_for_each(|(token, direction)| {
 		let start = cursor.pos();
 		if cursor.eat_ignore_ascii_case(token) {
-			return Some(direction);
+			return std::ops::ControlFlow::Break(Some(direction));
 		}
 		cursor.reset(start);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	None
 }
@@ -247,21 +251,31 @@ fn parse_link_style_directive(line: &str) -> Option<Directive<'_>> {
 		cursor.pos()
 	};
 	let mut split = allowed_end;
-	while split > body_start {
-		let previous = line[..split].char_indices().next_back()?.0;
-		split = previous;
-		if line[split..]
-			.chars()
-			.next()
-			.is_some_and(char::is_whitespace)
-		{
-			let mut separator = Cursor::new(&line[split..]);
-			separator.skip_ws();
-			let properties = separator.rest();
-			if !properties.is_empty() && properties.chars().all(is_line_content) {
-				return Some(Directive::LinkStyle { target: &line[body_start..split], properties });
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if split <= body_start {
+				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
-		}
+			let previous = line[..split].char_indices().next_back()?.0;
+			split = previous;
+			if line[split..]
+				.chars()
+				.next()
+				.is_some_and(char::is_whitespace)
+			{
+				let mut separator = Cursor::new(&line[split..]);
+				separator.skip_ws();
+				let properties = separator.rest();
+				if !properties.is_empty() && properties.chars().all(is_line_content) {
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(
+						Directive::LinkStyle { target: &line[body_start..split], properties },
+					))));
+				}
+			}
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	None
 }
@@ -294,7 +308,7 @@ fn parse_subgraph_start(line: &str) -> Option<(String, String)> {
 
 	let mut id = String::with_capacity(rest.len());
 	let mut in_whitespace = false;
-	for c in rest.chars() {
+	rest.chars().for_each(|c| {
 		if c.is_whitespace() {
 			if !in_whitespace {
 				id.push('_');
@@ -306,7 +320,7 @@ fn parse_subgraph_start(line: &str) -> Option<(String, String)> {
 				id.push(c);
 			}
 		}
-	}
+	});
 	Some((id, normalize_label(rest)))
 }
 
@@ -465,33 +479,46 @@ fn parse_text_arrow(text: &str) -> Option<ParsedArrow<'_>> {
 
 	// The first whitespace run is greedy. Backtrack it one character at a time,
 	// then apply the lazy label capture at each position.
-	while label_start > initial_ws_start {
+	omp_continuum::unfold(|| {
+		if label_start <= initial_ws_start {
+			return Some(None);
+		}
 		let mut probe = Cursor::new(text);
 		probe.reset(label_start);
-		while let Some(c) = probe.bump() {
+		let found = omp_continuum::unfold(|| {
+			let Some(c) = probe.bump() else {
+				return Some(None);
+			};
 			if c == '\n' {
-				break;
+				return Some(None);
 			}
 			let label_end = probe.pos();
 			if !probe.peek().is_some_and(char::is_whitespace) {
-				continue;
+				return None;
 			}
 			let separator_start = probe.pos();
 			probe.skip_ws();
 			if let Some(close) = probe.eat_any(&["-->", "---", ".->", "-.-", "==>", "==="]) {
-				return Some(ParsedArrow {
+				return Some(Some(ParsedArrow {
 					has_arrow_start,
 					style: text_arrow_style(open, close),
 					has_arrow_end: close.ends_with('>'),
 					label: Some(&text[label_start..label_end]),
 					consumed: probe.pos(),
-				});
+				}));
 			}
 			probe.reset(separator_start);
+			None
+		});
+		if found.is_some() {
+			return Some(found);
 		}
-		label_start = text[..label_start].char_indices().next_back()?.0;
-	}
-	None
+		let Some((previous, _)) = text[..label_start].char_indices().next_back() else {
+			return Some(None);
+		};
+		label_start = previous;
+		None
+	})
 }
 
 type NodeShapeSpec<'a> = (&'a str, NodeShape);
@@ -511,7 +538,7 @@ fn parse_node_ref(text: &str) -> Option<ParsedNodeRef<'_>> {
 	}
 	let after_id = id.len();
 	// Longest and most specific openers precede their prefixes.
-	for (open, close, shape) in [
+	let shaped = [
 		("(((", ")))", NodeShape::DoubleCircle),
 		("[[", "]]", NodeShape::Subroutine),
 		("[(", ")]", NodeShape::Cylinder),
@@ -524,21 +551,24 @@ fn parse_node_ref(text: &str) -> Option<ParsedNodeRef<'_>> {
 		("(", ")", NodeShape::Rounded),
 		("[", "]", NodeShape::Rectangle),
 		("{", "}", NodeShape::Diamond),
-	] {
+	]
+	.into_iter()
+	.find_map(|(open, close, shape)| {
 		cursor.reset(after_id);
 		if !cursor.eat(open) {
-			continue;
+			return None;
 		}
-		let Some(label) = cursor.take_until(close) else {
-			continue;
-		};
+		let label = cursor.take_until(close)?;
 		if label.is_empty() || !label.chars().all(is_line_content) {
-			continue;
+			return None;
 		}
 		cursor.eat(close);
-		return Some((id, Some((label, shape)), cursor.pos()));
-	}
-	Some((id, None, after_id))
+		Some((label, shape))
+	});
+	Some(match shaped {
+		Some(shaped) => (id, Some(shaped), cursor.pos()),
+		None => (id, None, after_id),
+	})
 }
 
 fn parse_class_shorthand(text: &str) -> Option<(&str, usize)> {
@@ -581,33 +611,33 @@ fn parse_flowchart_lines(lines: &[&str], direction: Direction) -> MermaidGraph {
 	let mut graph = empty_graph(direction);
 	let mut stack: Vec<MermaidSubgraph> = Vec::new();
 
-	for line in &lines[1..] {
+	IntoIterator::into_iter(&lines[1..]).for_each(|line| {
 		if let Some(directive) = parse_directive(line) {
 			match directive {
 				Directive::ClassDef { name, properties } => {
 					map_set(&mut graph.class_defs, name.to_owned(), parse_style_props(properties));
-					continue;
+					return;
 				},
 				Directive::ClassAssignment { ids, class_name } => {
-					for id in ids.split(',').map(str::trim) {
+					ids.split(',').map(str::trim).for_each(|id| {
 						map_set(&mut graph.class_assignments, id.to_owned(), class_name.to_owned());
-					}
-					continue;
+					});
+					return;
 				},
 				Directive::NodeStyle { ids, properties } => {
 					let properties = parse_style_props(properties);
-					for id in ids.split(',').map(str::trim) {
+					ids.split(',').map(str::trim).for_each(|id| {
 						merge_style_map(&mut graph.node_styles, id.to_owned(), &properties);
-					}
-					continue;
+					});
+					return;
 				},
 				Directive::LinkStyle { target, properties } => {
 					apply_link_style(target, properties, &mut graph);
-					continue;
+					return;
 				},
 				Directive::Direction(direction) if !stack.is_empty() => {
 					stack.last_mut().expect("checked nonempty").direction = Some(direction);
-					continue;
+					return;
 				},
 				Directive::Direction(_) => {},
 			}
@@ -620,7 +650,7 @@ fn parse_flowchart_lines(lines: &[&str], direction: Direction) -> MermaidGraph {
 				children: Vec::new(),
 				direction: None,
 			});
-			continue;
+			return;
 		}
 		if *line == "end" {
 			if let Some(completed) = stack.pop() {
@@ -630,10 +660,10 @@ fn parse_flowchart_lines(lines: &[&str], direction: Direction) -> MermaidGraph {
 					graph.subgraphs.push(completed);
 				}
 			}
-			continue;
+			return;
 		}
 		parse_edge_line(line, &mut graph, &mut stack);
-	}
+	});
 
 	graph
 }
@@ -645,18 +675,18 @@ fn parse_state_diagram(lines: &[&str]) -> MermaidGraph {
 	let mut start_count = 0usize;
 	let mut end_count = 0usize;
 
-	for line in &lines[1..] {
+	IntoIterator::into_iter(&lines[1..]).for_each(|line| {
 		if let Some(Directive::Direction(direction)) = parse_direction_directive(line) {
 			if let Some(current) = stack.last_mut() {
 				current.direction = Some(direction);
 			} else {
 				graph.direction = direction;
 			}
-			continue;
+			return;
 		}
 		if let Some(Directive::LinkStyle { target, properties }) = parse_link_style_directive(line) {
 			apply_link_style(target, properties, &mut graph);
-			continue;
+			return;
 		}
 		if let Some((id, label)) = parse_composite_state(line) {
 			let id = id.to_owned();
@@ -674,7 +704,7 @@ fn parse_state_diagram(lines: &[&str]) -> MermaidGraph {
 			if let Some(index) = graph.node_index(&id) {
 				graph.nodes.remove(index);
 			}
-			continue;
+			return;
 		}
 		if *line == "}" {
 			if let Some(completed) = stack.pop() {
@@ -684,7 +714,7 @@ fn parse_state_diagram(lines: &[&str]) -> MermaidGraph {
 					graph.subgraphs.push(completed);
 				}
 			}
-			continue;
+			return;
 		}
 		if let Some((id, label)) = parse_state_alias(line) {
 			register_state_node(&mut graph, &mut stack, MermaidNode {
@@ -692,7 +722,7 @@ fn parse_state_diagram(lines: &[&str]) -> MermaidGraph {
 				label: normalize_label(label),
 				shape: NodeShape::Rounded,
 			});
-			continue;
+			return;
 		}
 		if let Some((source, target, raw_label)) = parse_state_transition(line) {
 			let mut source = source.to_owned();
@@ -734,7 +764,7 @@ fn parse_state_diagram(lines: &[&str]) -> MermaidGraph {
 				has_arrow_start: false,
 				has_arrow_end: true,
 			});
-			continue;
+			return;
 		}
 		if let Some((id, description)) = parse_state_description(line) {
 			register_state_node(&mut graph, &mut stack, MermaidNode {
@@ -743,7 +773,7 @@ fn parse_state_diagram(lines: &[&str]) -> MermaidGraph {
 				shape: NodeShape::Rounded,
 			});
 		}
-	}
+	});
 
 	graph
 }
@@ -767,31 +797,31 @@ fn apply_link_style(target: &str, raw_properties: &str, graph: &mut MermaidGraph
 	if target == "default" {
 		merge_style_map(&mut graph.link_styles, LinkStyleTarget::Default, &properties);
 	} else {
-		for index in target
+		target
 			.split(',')
 			.filter_map(|value| value.trim().parse::<usize>().ok())
-		{
-			merge_style_map(&mut graph.link_styles, LinkStyleTarget::Index(index), &properties);
-		}
+			.for_each(|index| {
+				merge_style_map(&mut graph.link_styles, LinkStyleTarget::Index(index), &properties);
+			});
 	}
 }
 
 fn parse_style_props(properties: &str) -> Vec<(String, String)> {
 	let cleaned = properties.strip_suffix(';').unwrap_or(properties);
 	let mut parsed = Vec::new();
-	for pair in cleaned.split(',') {
+	cleaned.split(',').for_each(|pair| {
 		let Some(colon) = pair.find(':') else {
-			continue;
+			return;
 		};
 		if colon == 0 {
-			continue;
+			return;
 		}
 		let key = pair[..colon].trim();
 		let value = pair[colon + 1..].trim();
 		if !key.is_empty() && !value.is_empty() {
 			map_set(&mut parsed, key.to_owned(), value.to_owned());
 		}
-	}
+	});
 	parsed
 }
 
@@ -809,9 +839,9 @@ fn merge_style_map<K: PartialEq + Clone>(
 	properties: &[(String, String)],
 ) {
 	if let Some((_, current)) = entries.iter_mut().find(|(existing, _)| existing == &key) {
-		for (name, value) in properties {
+		IntoIterator::into_iter(properties).for_each(|(name, value)| {
 			map_set(current, name.clone(), value.clone());
-		}
+		});
 	} else {
 		entries.push((key, properties.to_vec()));
 	}
@@ -850,9 +880,12 @@ fn parse_edge_line(line: &str, graph: &mut MermaidGraph, stack: &mut [MermaidSub
 		return;
 	};
 
-	while !remaining.is_empty() {
+	omp_continuum::unfold(|| {
+		if remaining.is_empty() {
+			return Some(());
+		}
 		let Some(arrow) = parse_arrow(remaining) else {
-			break;
+			return Some(());
 		};
 		let label = arrow.label.and_then(|raw| {
 			let value = raw.trim();
@@ -860,12 +893,12 @@ fn parse_edge_line(line: &str, graph: &mut MermaidGraph, stack: &mut [MermaidSub
 		});
 		remaining = remaining[arrow.consumed..].trim();
 		let Some((next, rest)) = consume_node_group(remaining, graph, stack) else {
-			break;
+			return Some(());
 		};
 		remaining = rest;
 
-		for source in &previous {
-			for target in &next {
+		IntoIterator::into_iter(&previous).for_each(|source| {
+			IntoIterator::into_iter(&next).for_each(|target| {
 				graph.edges.push(MermaidEdge {
 					source:          source.clone(),
 					target:          target.clone(),
@@ -874,10 +907,11 @@ fn parse_edge_line(line: &str, graph: &mut MermaidGraph, stack: &mut [MermaidSub
 					has_arrow_start: arrow.has_arrow_start,
 					has_arrow_end:   arrow.has_arrow_end,
 				});
-			}
-		}
+			});
+		});
 		previous = next;
-	}
+		None
+	});
 }
 
 fn consume_node_group<'a>(
@@ -888,14 +922,18 @@ fn consume_node_group<'a>(
 	let (first, mut remaining) = consume_node(text, graph, stack)?;
 	let mut ids = vec![first];
 	remaining = remaining.trim();
-	while let Some(after_ampersand) = remaining.strip_prefix('&') {
-		remaining = after_ampersand.trim();
-		let Some((next, rest)) = consume_node(remaining, graph, stack) else {
-			break;
-		};
-		ids.push(next);
-		remaining = rest.trim();
-	}
+	omp_continuum::unfold(|| match remaining.strip_prefix('&') {
+		Some(after_ampersand) => {
+			remaining = after_ampersand.trim();
+			let Some((next, rest)) = consume_node(remaining, graph, stack) else {
+				return Some(());
+			};
+			ids.push(next);
+			remaining = rest.trim();
+			None
+		},
+		_ => Some(()),
+	});
 	Some((ids, remaining))
 }
 

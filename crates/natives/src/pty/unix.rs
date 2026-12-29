@@ -43,9 +43,9 @@ pub(super) fn spawn(slave: OwnedFd, spawn: &Spawn<'_>) -> io::Result<Child> {
 	unsafe {
 		command.pre_exec(move || {
 			omp_builtins::oom::raise_self();
-			for signal in 1..SIGNALS {
+			(1..SIGNALS).for_each(|signal| {
 				libc::signal(signal, libc::SIG_DFL);
-			}
+			});
 			let mut none = std::mem::zeroed::<libc::sigset_t>();
 			libc::sigemptyset(&raw mut none);
 			libc::sigprocmask(libc::SIG_SETMASK, &raw const none, std::ptr::null_mut());
@@ -181,18 +181,18 @@ impl Seal {
 						&& filled < room
 					{
 						let listed = std::slice::from_raw_parts(self.listed.as_ptr(), filled / entry);
-						for info in listed {
+						IntoIterator::into_iter(listed).for_each(|info| {
 							if info.proc_fd > 2 {
 								libc::fcntl(info.proc_fd, libc::F_SETFD, libc::FD_CLOEXEC);
 							}
-						}
+						});
 						return;
 					}
 				}
 			}
-			for fd in 3..self.ceiling {
+			(3..self.ceiling).for_each(|fd| {
 				libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-			}
+			});
 		}
 	}
 }
@@ -213,7 +213,7 @@ unsafe fn mark_listed() {
 		}
 		// 8-byte aligned, as `linux_dirent64` records are.
 		let mut buf = [0u64; 512];
-		loop {
+		omp_continuum::unfold(|| {
 			let read = libc::syscall(
 				libc::SYS_getdents64,
 				dir,
@@ -222,38 +222,46 @@ unsafe fn mark_listed() {
 			);
 			let Ok(read) = usize::try_from(read) else {
 				if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-					continue;
+					return None;
 				}
-				break;
+				return Some(());
 			};
 			if read == 0 {
-				break;
+				return Some(());
 			}
 			let bytes = std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), read);
 			let mut at = 0;
 			// A record: inode (8), offset (8), length (2), type (1), name.
-			while at + 19 < read {
+			omp_continuum::unfold(|| {
+				if at + 19 >= read {
+					return Some(());
+				}
 				let length = usize::from(u16::from_ne_bytes([bytes[at + 16], bytes[at + 17]]));
 				if length == 0 {
-					break;
+					return Some(());
 				}
 				let mut fd: libc::c_int = 0;
 				let mut digits = 0;
-				for &byte in &bytes[at + 19..(at + length).min(read)] {
-					if !byte.is_ascii_digit() {
-						break;
-					}
-					fd = fd
-						.saturating_mul(10)
-						.saturating_add(libc::c_int::from(byte - b'0'));
-					digits += 1;
-				}
+				let _ = IntoIterator::into_iter(&bytes[at + 19..(at + length).min(read)]).try_for_each(
+					|&byte| {
+						if !byte.is_ascii_digit() {
+							return std::ops::ControlFlow::Break(());
+						}
+						fd = fd
+							.saturating_mul(10)
+							.saturating_add(libc::c_int::from(byte - b'0'));
+						digits += 1;
+						std::ops::ControlFlow::Continue(())
+					},
+				);
 				if digits > 0 && fd > 2 && fd != dir {
 					libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
 				}
 				at += length;
-			}
-		}
+				None
+			});
+			None
+		});
 		libc::close(dir);
 	}
 }

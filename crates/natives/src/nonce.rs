@@ -7,10 +7,10 @@ use anyhow::Result;
 pub(crate) fn random_id() -> Result<String> {
 	const HEX: &[u8; 16] = b"0123456789abcdef";
 	let mut id = String::with_capacity(32);
-	for byte in nonce()? {
+	IntoIterator::into_iter(nonce()?).for_each(|byte| {
 		id.push(char::from(HEX[usize::from(byte >> 4)]));
 		id.push(char::from(HEX[usize::from(byte & 0x0f)]));
-	}
+	});
 	Ok(id)
 }
 

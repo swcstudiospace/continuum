@@ -253,63 +253,69 @@ impl CaptureClient {
 		self.input.write_all(b"\n").map_err(io_error)?;
 		self.input.flush().map_err(io_error)?;
 		let mut captures = Vec::with_capacity(requests.len());
-		for expected_index in 0..requests.len() {
-			let reply = read_header(&mut self.output, &mut self.header, deadline, check)?;
-			let Reply::Frame { index, width, height, byte_length, bounds, display_ticks } = reply
-			else {
-				let Reply::Error { code, error } = reply else {
-					unreachable!()
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			0..requests.len(),
+			|expected_index| -> CoreResult<std::ops::ControlFlow<_>> {
+				let reply = read_header(&mut self.output, &mut self.header, deadline, check)?;
+				let Reply::Frame { index, width, height, byte_length, bounds, display_ticks } = reply
+				else {
+					let Reply::Error { code, error } = reply else {
+						unreachable!()
+					};
+					return Ok(std::ops::ControlFlow::Break(Err(match code.as_str() {
+						"NotGranted" => permission::denied(permission::screen_recording_pane()),
+						"PermissionDenied" => DesktopError::permission_denied(error),
+						"WindowNotFound" => DesktopError::window_not_found(error),
+						"WindowUnavailable" => DesktopError::window_unavailable(error),
+						"InvalidTarget" => DesktopError::invalid_target(error),
+						"Unsupported" => DesktopError::unsupported(error),
+						_ => DesktopError::capture_failed(error),
+					})));
 				};
-				return Err(match code.as_str() {
-					"NotGranted" => permission::denied(permission::screen_recording_pane()),
-					"PermissionDenied" => DesktopError::permission_denied(error),
-					"WindowNotFound" => DesktopError::window_not_found(error),
-					"WindowUnavailable" => DesktopError::window_unavailable(error),
-					"InvalidTarget" => DesktopError::invalid_target(error),
-					"Unsupported" => DesktopError::unsupported(error),
-					_ => DesktopError::capture_failed(error),
+				let expected_bytes = frame_bytes(width, height)?;
+				if index != expected_index
+					|| byte_length != expected_bytes
+					|| u64::from(width) * u64::from(height) > max_pixels
+					|| ![bounds.x, bounds.y, bounds.width, bounds.height]
+						.iter()
+						.all(|value| value.is_finite())
+					|| bounds.width <= 0.0
+					|| bounds.height <= 0.0
+				{
+					return Ok(std::ops::ControlFlow::Break(Err(DesktopError::capture_failed(
+						"capture worker returned inconsistent frame metadata",
+					))));
+				}
+				let acquired = match (exact_sample, display_ticks) {
+					(Some(_), Some(ticks)) => sample_instant(ticks, not_before)?,
+					(None, None) => Acquisition::now(),
+					_ => {
+						return Ok(std::ops::ControlFlow::Break(Err(DesktopError::capture_failed(
+							"capture worker returned the wrong frame kind",
+						))));
+					},
+				};
+				let mut pixels = read_pixels(&mut self.output, byte_length, deadline, check)?;
+				if exact_sample.is_some() {
+					unpremultiply::<true>(&mut pixels);
+				} else {
+					unpremultiply::<false>(&mut pixels);
+				}
+				let image = RgbaImage::from_raw(width, height, pixels).ok_or_else(|| {
+					DesktopError::capture_failed("capture worker returned an invalid pixel buffer")
+				})?;
+				captures.push(Captured {
+					image,
+					acquired,
+					bounds: CGRect::new(
+						CGPoint::new(bounds.x, bounds.y),
+						CGSize::new(bounds.width, bounds.height),
+					),
 				});
-			};
-			let expected_bytes = frame_bytes(width, height)?;
-			if index != expected_index
-				|| byte_length != expected_bytes
-				|| u64::from(width) * u64::from(height) > max_pixels
-				|| ![bounds.x, bounds.y, bounds.width, bounds.height]
-					.iter()
-					.all(|value| value.is_finite())
-				|| bounds.width <= 0.0
-				|| bounds.height <= 0.0
-			{
-				return Err(DesktopError::capture_failed(
-					"capture worker returned inconsistent frame metadata",
-				));
-			}
-			let acquired = match (exact_sample, display_ticks) {
-				(Some(_), Some(ticks)) => sample_instant(ticks, not_before)?,
-				(None, None) => Acquisition::now(),
-				_ => {
-					return Err(DesktopError::capture_failed(
-						"capture worker returned the wrong frame kind",
-					));
-				},
-			};
-			let mut pixels = read_pixels(&mut self.output, byte_length, deadline, check)?;
-			if exact_sample.is_some() {
-				unpremultiply::<true>(&mut pixels);
-			} else {
-				unpremultiply::<false>(&mut pixels);
-			}
-			let image = RgbaImage::from_raw(width, height, pixels).ok_or_else(|| {
-				DesktopError::capture_failed("capture worker returned an invalid pixel buffer")
-			})?;
-			captures.push(Captured {
-				image,
-				acquired,
-				bounds: CGRect::new(
-					CGPoint::new(bounds.x, bounds.y),
-					CGSize::new(bounds.width, bounds.height),
-				),
-			});
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(captures)
 	}
@@ -362,33 +368,47 @@ fn read_header(
 	check: &dyn Fn() -> CoreResult<()>,
 ) -> CoreResult<Reply> {
 	header.clear();
-	loop {
-		check_capture_deadline(deadline, check)?;
-		let remaining = 65_537usize.saturating_sub(header.len());
-		let result = output
-			.by_ref()
-			.take(remaining as u64)
-			.read_until(b'\n', header);
-		if header.len() > 65_536 {
-			return Err(DesktopError::capture_failed(
-				"native capture header exceeds its safety limit",
-			));
-		}
-		match result {
-			Ok(0) => {
-				return Err(DesktopError::capture_failed(
-					"native capture worker exited before returning a frame",
-				));
-			},
-			Ok(_) if header.last() == Some(&b'\n') => break,
-			Ok(_) => {},
-			Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-			Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-				wait_readable(output, deadline, check)?;
-			},
-			Err(error) => return Err(io_error(error)),
-		}
-	}
+	match omp_continuum::try_unfold(
+		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			check_capture_deadline(deadline, check)?;
+			let remaining = 65_537usize.saturating_sub(header.len());
+			let result = output
+				.by_ref()
+				.take(remaining as u64)
+				.read_until(b'\n', header);
+			if header.len() > 65_536 {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+					DesktopError::capture_failed("native capture header exceeds its safety limit"),
+				))));
+			}
+			match result {
+				Ok(0) => {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						DesktopError::capture_failed(
+							"native capture worker exited before returning a frame",
+						),
+					))));
+				},
+				Ok(_) if header.last() == Some(&b'\n') => {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				},
+				Ok(_) => {},
+				Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
+				Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+					wait_readable(output, deadline, check)?;
+				},
+				Err(error) => {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						io_error(error),
+					))));
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	serde_json::from_slice(header).map_err(|error| {
 		DesktopError::capture_failed(format!("invalid native capture response: {error}"))
 	})
@@ -401,26 +421,38 @@ fn read_pixels(
 	check: &dyn Fn() -> CoreResult<()>,
 ) -> CoreResult<Vec<u8>> {
 	let mut pixels = Vec::with_capacity(length);
-	while pixels.len() < length {
-		check_capture_deadline(deadline, check)?;
-		let remaining = (length - pixels.len()).min(256 * 1024);
-		match output
-			.by_ref()
-			.take(remaining as u64)
-			.read_to_end(&mut pixels)
-		{
-			Ok(0) => {
-				return Err(DesktopError::capture_failed(
-					"native capture worker returned a truncated image",
-				));
-			},
-			Ok(_) => {},
-			Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-			Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-				wait_readable(output, deadline, check)?;
-			},
-			Err(error) => return Err(io_error(error)),
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if !(pixels.len() < length) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
+			check_capture_deadline(deadline, check)?;
+			let remaining = (length - pixels.len()).min(256 * 1024);
+			match output
+				.by_ref()
+				.take(remaining as u64)
+				.read_to_end(&mut pixels)
+			{
+				Ok(0) => {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						DesktopError::capture_failed("native capture worker returned a truncated image"),
+					))));
+				},
+				Ok(_) => {},
+				Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
+				Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+					wait_readable(output, deadline, check)?;
+				},
+				Err(error) => {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						io_error(error),
+					))));
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(pixels)
 }
@@ -617,7 +649,7 @@ fn rgba_image(image: &CGImage) -> CoreResult<RgbaImage> {
 }
 
 fn unpremultiply<const BGRA: bool>(pixels: &mut [u8]) {
-	for pixel in pixels.as_chunks_mut::<4>().0 {
+	IntoIterator::into_iter(pixels.as_chunks_mut::<4>().0).for_each(|pixel| {
 		if BGRA {
 			pixel.swap(0, 2);
 		}
@@ -626,12 +658,12 @@ fn unpremultiply<const BGRA: bool>(pixels: &mut [u8]) {
 			0 => pixel[..3].fill(0),
 			255 => {},
 			_ => {
-				for channel in &mut pixel[..3] {
+				IntoIterator::into_iter(&mut pixel[..3]).for_each(|channel| {
 					*channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
-				}
+				});
 			},
 		}
-	}
+	});
 }
 
 #[cfg(test)]

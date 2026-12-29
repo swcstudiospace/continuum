@@ -374,26 +374,35 @@ fn resolve(program: &str, env: &Env) -> PathBuf {
 		return PathBuf::from(program);
 	};
 	let extensions = env.get("PATHEXT").unwrap_or_else(|| OsStr::new(".EXE"));
-	for dir in std::env::split_paths(path) {
-		let file = dir.join(program);
-		if file.exists() {
-			return file;
-		}
-		for extension in std::env::split_paths(extensions) {
-			// An entry without its leading `.` (an empty one: `;;`, a
-			// trailing `;`) or not in UTF-8 names no extension.
-			let Some(extension) = extension.to_str().and_then(|ext| ext.strip_prefix('.')) else {
-				continue;
-			};
-			// `Path::with_extension` panics on a path separator.
-			if extension.contains(['/', '\\']) {
-				continue;
-			}
-			let file = file.with_extension(extension);
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(std::env::split_paths(path))
+		.try_for_each(|dir| {
+			let file = dir.join(program);
 			if file.exists() {
-				return file;
+				return std::ops::ControlFlow::Break(file);
 			}
-		}
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter(std::env::split_paths(extensions)).try_for_each(|extension| {
+					// An entry without its leading `.` (an empty one: `;;`, a
+					// trailing `;`) or not in UTF-8 names no extension.
+					let Some(extension) = extension.to_str().and_then(|ext| ext.strip_prefix('.'))
+					else {
+						return std::ops::ControlFlow::Continue(());
+					};
+					// `Path::with_extension` panics on a path separator.
+					if extension.contains(['/', '\\']) {
+						return std::ops::ControlFlow::Continue(());
+					}
+					let file = file.with_extension(extension);
+					if file.exists() {
+						return std::ops::ControlFlow::Break(file);
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return std::ops::ControlFlow::Break(value);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	PathBuf::from(program)
 }
@@ -424,10 +433,10 @@ fn wide(text: &OsStr) -> io::Result<Vec<u16>> {
 fn command_line(program: &Path, args: &[String]) -> io::Result<Vec<u16>> {
 	let mut line = Vec::new();
 	push_word(&mut line, program.as_os_str());
-	for arg in args {
+	IntoIterator::into_iter(args).for_each(|arg| {
 		line.push(u16::from(b' '));
 		push_word(&mut line, OsStr::new(arg));
-	}
+	});
 	if line.contains(&0) {
 		return Err(holds_nul("an argument"));
 	}
@@ -452,7 +461,7 @@ fn push_word(line: &mut Vec<u16>, word: &OsStr) {
 	}
 	line.push(QUOTE);
 	let mut backslashes = 0;
-	for unit in word.encode_wide() {
+	IntoIterator::into_iter(word.encode_wide()).for_each(|unit| {
 		if unit == BACKSLASH {
 			backslashes += 1;
 		} else {
@@ -462,7 +471,7 @@ fn push_word(line: &mut Vec<u16>, word: &OsStr) {
 			backslashes = 0;
 		}
 		line.push(unit);
-	}
+	});
 	line.extend(iter::repeat_n(BACKSLASH, backslashes));
 	line.push(QUOTE);
 }
@@ -480,15 +489,21 @@ fn environment_block(env: &Env) -> io::Result<Vec<u16>> {
 		.map(|(name, value)| (super::env::fold(name), (name.as_os_str(), value.as_os_str())))
 		.collect();
 	let mut block = Vec::new();
-	for (name, value) in vars.into_values() {
+	if let std::ops::ControlFlow::Break(value) = vars.into_values().try_for_each(|(name, value)| {
 		let start = block.len();
 		block.extend(name.encode_wide());
 		block.push(u16::from(b'='));
 		block.extend(value.encode_wide());
 		if block[start..].contains(&0) {
-			return Err(holds_nul(format_args!("the variable {}", name.display())));
+			return std::ops::ControlFlow::Break(Err(holds_nul(format_args!(
+				"the variable {}",
+				name.display()
+			))));
 		}
 		block.push(0);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	// An empty block is two NULs.
 	if block.is_empty() {

@@ -53,12 +53,16 @@ pub fn next_piece<U: Unit>(units: &[U], pos: usize) -> usize {
 #[inline]
 fn lm_run_end<U: Unit>(units: &[U], pos: usize) -> usize {
 	let mut i = pos;
-	while let Some((c, n)) = decode_at(units, i) {
-		if !cls::is_letter(c) && !cls::is_mark(c) {
-			break;
-		}
-		i += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if !cls::is_letter(c) && !cls::is_mark(c) {
+				return Some(());
+			}
+			i += n;
+			None
+		},
+		_ => Some(()),
+	});
 	i
 }
 
@@ -89,21 +93,29 @@ fn punct<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	let (c, n) = decode_at(units, pos)?;
 	let start = if c == ' ' { pos + n } else { pos };
 	let mut i = start;
-	while let Some((c, n)) = decode_at(units, i) {
-		if cls::is_ws(c) || cls::is_letter(c) || cls::is_mark(c) || cls::is_number(c) {
-			break;
-		}
-		i += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if cls::is_ws(c) || cls::is_letter(c) || cls::is_mark(c) || cls::is_number(c) {
+				return Some(());
+			}
+			i += n;
+			None
+		},
+		_ => Some(()),
+	});
 	if i == start {
 		return None;
 	}
-	while let Some((c, n)) = decode_at(units, i) {
-		if c != '\r' && c != '\n' {
-			break;
-		}
-		i += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if c != '\r' && c != '\n' {
+				return Some(());
+			}
+			i += n;
+			None
+		},
+		_ => Some(()),
+	});
 	Some(i)
 }
 

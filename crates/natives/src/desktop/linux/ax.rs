@@ -292,9 +292,9 @@ pub fn resolve_focus(
 		},
 		_ => None,
 	};
-	for index in all_active {
+	IntoIterator::into_iter(all_active).for_each(|index| {
 		windows[index].window.focused = Some(index) == focused;
-	}
+	});
 }
 
 /// Bound standalone child reads and focus searches independently of tree walks.
@@ -318,22 +318,25 @@ async fn children_of(
 		return Ok((Vec::new(), crate::desktop::ax::UNKNOWN_UNREAD_CHILDREN));
 	};
 	let read = limit.min(count);
-	let mut replies = futures::stream::iter(0..read)
+	let replies = futures::stream::iter(0..read)
 		.map(|index| proxy.get_child_at_index(index as i32))
 		.buffered(CHILD_READ_CONCURRENCY);
 	let mut children = Vec::with_capacity(read as usize);
 	let mut first_error = None;
 	let mut unread = count - read;
-	while let Some(reply) = replies.next().await {
-		match reply {
-			Ok(child) if !child.is_null() => children.push(child),
-			Ok(_) => unread += 1,
-			Err(err) => {
-				unread += 1;
-				first_error.get_or_insert(err);
-			},
-		}
-	}
+	replies
+		.for_each(|reply| {
+			match reply {
+				Ok(child) if !child.is_null() => children.push(child),
+				Ok(_) => unread += 1,
+				Err(err) => {
+					unread += 1;
+					first_error.get_or_insert(err);
+				},
+			}
+			futures::future::ready(())
+		})
+		.await;
 	if children.is_empty()
 		&& let Some(err) = first_error
 	{
@@ -426,16 +429,20 @@ impl AtSpiAx {
 				futures::future::join_all(apps.iter().map(|app| self.app_windows(app, MAX_WINDOWS)))
 					.await;
 			let mut listed = AtSpiWindows { windows: Vec::new(), unanswered: Vec::new() };
-			for (app, answer) in apps.iter().zip(answers) {
-				match answer {
-					Ok(windows) => listed.windows.extend(windows),
-					Err(error) if error.code == ErrorCode::Timeout => {
-						listed
-							.unanswered
-							.extend(app.name().map(ToString::to_string));
-					},
-					Err(error) => return Err(error),
-				}
+			if let std::ops::ControlFlow::Break(value) =
+				apps.iter().zip(answers).try_for_each(|(app, answer)| {
+					match answer {
+						Ok(windows) => listed.windows.extend(windows),
+						Err(error) if error.code == ErrorCode::Timeout => {
+							listed
+								.unanswered
+								.extend(app.name().map(ToString::to_string));
+						},
+						Err(error) => return std::ops::ControlFlow::Break(Err(error)),
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			listed.windows.truncate(MAX_WINDOWS);
 			Ok(listed)
@@ -455,14 +462,15 @@ impl AtSpiAx {
 				else {
 					return false;
 				};
-				for frame in frames {
-					if atspi_window_id(&frame) == window.id {
-						return Self::find_focused(&self.connection, frame, 0, self.reply_timeout)
-							.await
-							.is_ok_and(|found| found.is_some());
-					}
-				}
-				false
+				let Some(frame) = frames
+					.into_iter()
+					.find(|frame| atspi_window_id(frame) == window.id)
+				else {
+					return false;
+				};
+				Self::find_focused(&self.connection, frame, 0, self.reply_timeout)
+					.await
+					.is_ok_and(|found| found.is_some())
 			})
 			.unwrap_or(false)
 	}
@@ -494,59 +502,64 @@ impl AtSpiAx {
 			.reply(app_proxy.get_children())
 			.await?
 			.unwrap_or_default();
-		for frame in children {
-			let frame_proxy = self
-				.reply(frame.as_accessible_proxy(&self.connection))
-				.await?
-				.map_err(|err| DesktopError::ax_failed(format!("AT-SPI frame: {err}")))?;
-			if !self
-				.reply(frame_proxy.get_role())
-				.await?
-				.is_ok_and(|role| top_level_role(role, true, self.alert_windows))
-			{
-				continue;
-			}
-			let title = self.reply(frame_proxy.name()).await?.unwrap_or_default();
-			let state = self.reply(frame_proxy.get_state()).await?.ok();
-			let Ok(component) = self
-				.reply(Self::component(&self.connection, &frame))
-				.await?
-			else {
-				continue;
-			};
-			let Ok((x, y, width, height)) =
-				self.reply(component.get_extents(CoordType::Screen)).await?
-			else {
-				continue;
-			};
-			if width < 16 || height < 16 {
-				continue;
-			}
-			let position_known = self
-				.reply(component.get_extents(CoordType::Window))
-				.await?
-				.is_ok_and(|(window_x, window_y, ..)| (window_x, window_y) != (x, y));
-			let id = atspi_window_id(&frame);
-			windows.push(AtSpiWindow {
-				window: DesktopWindow {
-					id,
-					title,
-					app: app_name.clone(),
-					pid,
-					x,
-					y,
-					width: width as u32,
-					height: height as u32,
-					focused: state.as_ref().is_some_and(|states| {
-						states.contains(State::Focused) || states.contains(State::Active)
-					}),
-				},
-				position_known,
-			});
-			if windows.len() == limit {
-				break;
-			}
-		}
+		let _ = omp_continuum::each_async(
+			children,
+			async |frame| -> CoreResult<std::ops::ControlFlow<()>> {
+				let frame_proxy = self
+					.reply(frame.as_accessible_proxy(&self.connection))
+					.await?
+					.map_err(|err| DesktopError::ax_failed(format!("AT-SPI frame: {err}")))?;
+				if !self
+					.reply(frame_proxy.get_role())
+					.await?
+					.is_ok_and(|role| top_level_role(role, true, self.alert_windows))
+				{
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let title = self.reply(frame_proxy.name()).await?.unwrap_or_default();
+				let state = self.reply(frame_proxy.get_state()).await?.ok();
+				let Ok(component) = self
+					.reply(Self::component(&self.connection, &frame))
+					.await?
+				else {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				};
+				let Ok((x, y, width, height)) =
+					self.reply(component.get_extents(CoordType::Screen)).await?
+				else {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				};
+				if width < 16 || height < 16 {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let position_known = self
+					.reply(component.get_extents(CoordType::Window))
+					.await?
+					.is_ok_and(|(window_x, window_y, ..)| (window_x, window_y) != (x, y));
+				let id = atspi_window_id(&frame);
+				windows.push(AtSpiWindow {
+					window: DesktopWindow {
+						id,
+						title,
+						app: app_name.clone(),
+						pid,
+						x,
+						y,
+						width: width as u32,
+						height: height as u32,
+						focused: state.as_ref().is_some_and(|states| {
+							states.contains(State::Focused) || states.contains(State::Active)
+						}),
+					},
+					position_known,
+				});
+				if windows.len() == limit {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)
+		.await?;
 		Ok(windows)
 	}
 
@@ -568,52 +581,55 @@ impl AtSpiAx {
 		let apps = Self::apps(&self.connection).await.map_err(failed)?;
 		let mut matches = Vec::new();
 		let mut unanswered_apps = false;
-		for app in apps {
-			if win.id.starts_with("atspi:") {
-				if app
-					.name()
-					.is_some_and(|name| win.id.starts_with(&format!("atspi:{name}:")))
-				{
-					matches.push(app);
+		let _ =
+			omp_continuum::each_async(apps, async |app| -> CoreResult<std::ops::ControlFlow<()>> {
+				if win.id.starts_with("atspi:") {
+					if app
+						.name()
+						.is_some_and(|name| win.id.starts_with(&format!("atspi:{name}:")))
+					{
+						matches.push(app);
+					}
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-				continue;
-			}
-			// The bus names an application's process without asking it.
-			if let Some(pid) = win.pid {
-				let Some(bus_name) = app.name() else {
-					continue;
-				};
-				let dbus = self
-					.reply(atspi::zbus::fdo::DBusProxy::new(&self.connection))
+				// The bus names an application's process without asking it.
+				if let Some(pid) = win.pid {
+					let Some(bus_name) = app.name() else {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					};
+					let dbus = self
+						.reply(atspi::zbus::fdo::DBusProxy::new(&self.connection))
+						.await?
+						.map_err(|err| failed(err.to_string()))?;
+					if self
+						.reply(dbus.get_connection_unix_process_id(bus_name.clone().into()))
+						.await?
+						.ok()
+						== Some(pid)
+					{
+						matches.push(app);
+					}
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let proxy = self
+					.reply(app.as_accessible_proxy(&self.connection))
 					.await?
 					.map_err(|err| failed(err.to_string()))?;
-				if self
-					.reply(dbus.get_connection_unix_process_id(bus_name.clone().into()))
-					.await?
-					.ok()
-					== Some(pid)
-				{
-					matches.push(app);
+				match answered("the application", self.reply_timeout, proxy.name()).await {
+					Ok(name)
+						if name
+							.as_deref()
+							.unwrap_or_default()
+							.eq_ignore_ascii_case(&win.app) =>
+					{
+						matches.push(app.clone());
+					},
+					Ok(_) => {},
+					Err(_) => unanswered_apps = true,
 				}
-				continue;
-			}
-			let proxy = self
-				.reply(app.as_accessible_proxy(&self.connection))
-				.await?
-				.map_err(|err| failed(err.to_string()))?;
-			match answered("the application", self.reply_timeout, proxy.name()).await {
-				Ok(name)
-					if name
-						.as_deref()
-						.unwrap_or_default()
-						.eq_ignore_ascii_case(&win.app) =>
-				{
-					matches.push(app.clone());
-				},
-				Ok(_) => {},
-				Err(_) => unanswered_apps = true,
-			}
-		}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})
+			.await?;
 		// Without a process, an application that did not answer may be the
 		// named one, or another of that name.
 		if unanswered_apps {
@@ -646,18 +662,23 @@ impl AtSpiAx {
 			.await?
 			.map_err(|err| DesktopError::ax_failed(err.to_string()))?;
 		let mut frames = Vec::new();
-		for child in children {
-			let child_proxy =
-				answered("the application", reply_timeout, child.as_accessible_proxy(connection))
+		let _ = omp_continuum::each_async(
+			children,
+			async |child| -> CoreResult<std::ops::ControlFlow<()>> {
+				let child_proxy =
+					answered("the application", reply_timeout, child.as_accessible_proxy(connection))
+						.await?
+						.map_err(|err| DesktopError::ax_failed(err.to_string()))?;
+				if answered("the application", reply_timeout, child_proxy.get_role())
 					.await?
-					.map_err(|err| DesktopError::ax_failed(err.to_string()))?;
-			if answered("the application", reply_timeout, child_proxy.get_role())
-				.await?
-				.is_ok_and(|role| top_level_role(role, true, alert_windows))
-			{
-				frames.push(child);
-			}
-		}
+					.is_ok_and(|role| top_level_role(role, true, alert_windows))
+				{
+					frames.push(child);
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)
+		.await?;
 		Ok(frames)
 	}
 
@@ -710,30 +731,37 @@ impl AtSpiAx {
 		reply_timeout: Duration,
 		alert_windows: bool,
 	) -> CoreResult<ObjectRefOwned> {
-		for _ in 0..64 {
-			let proxy =
-				answered("the application", reply_timeout, object.as_accessible_proxy(connection))
+		// Breaks with whether `object` is the top-level window.
+		let found =
+			omp_continuum::each_async(0..64, async |_| -> CoreResult<std::ops::ControlFlow<bool>> {
+				let proxy =
+					answered("the application", reply_timeout, object.as_accessible_proxy(connection))
+						.await?
+						.map_err(|err| DesktopError::ax_failed(format!("AT-SPI window owner: {err}")))?;
+				let role = answered("the application", reply_timeout, proxy.get_role())
 					.await?
-					.map_err(|err| DesktopError::ax_failed(format!("AT-SPI window owner: {err}")))?;
-			let role = answered("the application", reply_timeout, proxy.get_role())
-				.await?
-				.map_err(|err| DesktopError::ax_failed(format!("AT-SPI window role: {err}")))?;
-			if top_level_role(role, false, alert_windows) {
-				return Ok(object);
-			}
-			let parent = answered("the application", reply_timeout, proxy.parent())
-				.await?
-				.map_err(|err| DesktopError::ax_failed(format!("AT-SPI window parent: {err}")))?;
-			if top_level_role(role, true, alert_windows)
-				&& Self::is_application(connection, &parent, reply_timeout).await?
-			{
-				return Ok(object);
-			}
-			if parent.is_null() || parent == object {
-				break;
-			}
-			drop(proxy);
-			object = parent;
+					.map_err(|err| DesktopError::ax_failed(format!("AT-SPI window role: {err}")))?;
+				if top_level_role(role, false, alert_windows) {
+					return Ok(std::ops::ControlFlow::Break(true));
+				}
+				let parent = answered("the application", reply_timeout, proxy.parent())
+					.await?
+					.map_err(|err| DesktopError::ax_failed(format!("AT-SPI window parent: {err}")))?;
+				if top_level_role(role, true, alert_windows)
+					&& Self::is_application(connection, &parent, reply_timeout).await?
+				{
+					return Ok(std::ops::ControlFlow::Break(true));
+				}
+				if parent.is_null() || parent == object {
+					return Ok(std::ops::ControlFlow::Break(false));
+				}
+				drop(proxy);
+				object = parent;
+				Ok(std::ops::ControlFlow::Continue(()))
+			})
+			.await?;
+		if found == std::ops::ControlFlow::Break(true) {
+			return Ok(object);
 		}
 		Err(DesktopError::ax_failed("AT-SPI element has no identifiable top-level window"))
 	}
@@ -784,14 +812,18 @@ impl AtSpiAx {
 			answered("the application", reply_timeout, children_of(&proxy, count, MAX_CHILDREN))
 				.await?
 				.unwrap_or_default();
-		for child in children {
-			if let Some(found) =
-				Box::pin(Self::find_focused(connection, child, depth + 1, reply_timeout)).await?
-			{
-				return Ok(Some(found));
+		// `drive` rather than `each_async`: an async closure's future would cost
+		// this future its `Send`.
+		omp_continuum::drive(children.into_iter(), move |mut children| async move {
+			let Some(child) = children.next() else {
+				return std::ops::ControlFlow::Break(Ok(None));
+			};
+			match Box::pin(Self::find_focused(connection, child, depth + 1, reply_timeout)).await {
+				Ok(None) => std::ops::ControlFlow::Continue(children),
+				done => std::ops::ControlFlow::Break(done),
 			}
-		}
-		Ok(None)
+		})
+		.await
 	}
 
 	/// `h`'s children, at most `limit`, with the number left unread.
@@ -1002,62 +1034,72 @@ impl AtSpiAx {
 		};
 		let mut current = root;
 		let mut ancestors = Vec::new();
-		for _ in 0..64 {
-			let has_component = {
-				let accessible =
-					answered("the application", reply_timeout, current.as_accessible_proxy(connection))
+		// Breaks once `current` is the deepest element at the point.
+		let found =
+			omp_continuum::each_async(0..64, async |_| -> CoreResult<std::ops::ControlFlow<()>> {
+				let has_component = {
+					let accessible = answered(
+						"the application",
+						reply_timeout,
+						current.as_accessible_proxy(connection),
+					)
+					.await?
+					.map_err(|err| DesktopError::ax_failed(format!("AT-SPI hit-test element: {err}")))?;
+					answered("the application", reply_timeout, accessible.get_interfaces())
 						.await?
 						.map_err(|err| {
-							DesktopError::ax_failed(format!("AT-SPI hit-test element: {err}"))
-						})?;
-				answered("the application", reply_timeout, accessible.get_interfaces())
-					.await?
-					.map_err(|err| {
-						DesktopError::ax_failed(format!("AT-SPI hit-test interfaces: {err}"))
-					})?
-					.contains(atspi::Interface::Component)
-			};
-			if !has_component {
-				return Ok(Some(AxHandle::AtSpi(current)));
-			}
-			// GetAccessibleAtPoint returns an immediate child, not
-			// necessarily the leaf that owns the requested pixel.
-			let component =
-				answered("the application", reply_timeout, Self::component(connection, &current))
-					.await?
-					.map_err(DesktopError::ax_failed)?;
-			let child = answered(
-				"the application",
-				reply_timeout,
-				component.get_accessible_at_point(x, y, coords),
-			)
-			.await?
-			.map_err(|err| DesktopError::ax_failed(format!("AT-SPI element at point: {err}")))?;
-			if child.is_null() || child == current {
-				return Ok(Some(AxHandle::AtSpi(current)));
-			}
-			// GTK4 returns the deepest element from the frame, then offsets the
-			// point twice below it and can name a child the point is not in.
-			if placement.is_some() {
+							DesktopError::ax_failed(format!("AT-SPI hit-test interfaces: {err}"))
+						})?
+						.contains(atspi::Interface::Component)
+				};
+				if !has_component {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
+				// GetAccessibleAtPoint returns an immediate child, not
+				// necessarily the leaf that owns the requested pixel.
 				let component =
-					answered("the application", reply_timeout, Self::component(connection, &child))
+					answered("the application", reply_timeout, Self::component(connection, &current))
 						.await?
 						.map_err(DesktopError::ax_failed)?;
-				let inside =
-					answered("the application", reply_timeout, component.get_extents(CoordType::Window))
-						.await?
-						.is_ok_and(|(left, top, width, height)| {
-							Placement { x: left, y: top, width, height }.contains(x, y)
-						});
-				if !inside {
-					return Ok(Some(AxHandle::AtSpi(current)));
+				let child = answered(
+					"the application",
+					reply_timeout,
+					component.get_accessible_at_point(x, y, coords),
+				)
+				.await?
+				.map_err(|err| DesktopError::ax_failed(format!("AT-SPI element at point: {err}")))?;
+				if child.is_null() || child == current {
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
-			}
-			if ancestors.contains(&child) {
-				return Err(DesktopError::ax_failed("AT-SPI hit-test hierarchy contains a cycle"));
-			}
-			ancestors.push(current);
-			current = child;
+				// GTK4 returns the deepest element from the frame, then offsets the
+				// point twice below it and can name a child the point is not in.
+				if placement.is_some() {
+					let component =
+						answered("the application", reply_timeout, Self::component(connection, &child))
+							.await?
+							.map_err(DesktopError::ax_failed)?;
+					let inside = answered(
+						"the application",
+						reply_timeout,
+						component.get_extents(CoordType::Window),
+					)
+					.await?
+					.is_ok_and(|(left, top, width, height)| {
+						Placement { x: left, y: top, width, height }.contains(x, y)
+					});
+					if !inside {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
+				}
+				if ancestors.contains(&child) {
+					return Err(DesktopError::ax_failed("AT-SPI hit-test hierarchy contains a cycle"));
+				}
+				ancestors.push(std::mem::replace(&mut current, child));
+				Ok(std::ops::ControlFlow::Continue(()))
+			})
+			.await?;
+		if found.is_break() {
+			return Ok(Some(AxHandle::AtSpi(current)));
 		}
 		Err(DesktopError::ax_failed("AT-SPI hit-test hierarchy exceeds the depth limit"))
 	}
@@ -1191,16 +1233,16 @@ impl FrameCache {
 		// Index in `chain` of the outermost popup met so far.
 		let mut popup = None;
 		let mut current = object.clone();
-		let frame = loop {
+		let frame = omp_continuum::unfold_async(async || -> Option<std::ops::ControlFlow<_>> {
 			if let Some(frame) = self.frame_of.get(&current) {
-				break frame.clone();
+				return Some(std::ops::ControlFlow::Break(frame.clone()));
 			}
 			if chain.len() == 64 {
 				return None;
 			}
 			let proxy = current.as_accessible_proxy(connection).await.ok()?;
 			if proxy.get_role().await.ok()? == Role::Application {
-				break chain.last().cloned();
+				return Some(std::ops::ControlFlow::Break(chain.last().cloned()));
 			}
 			if let Ok(component) = AtSpiAx::component(connection, &current).await
 				&& component
@@ -1216,16 +1258,18 @@ impl FrameCache {
 			}
 			drop(proxy);
 			chain.push(std::mem::replace(&mut current, parent));
-		};
+			Some(std::ops::ControlFlow::Continue(()))
+		})
+		.await?;
 		let outside_popup = |index: usize| popup.is_none_or(|popup| index > popup);
 		let own = frame
 			.clone()
 			.filter(|_| chain.is_empty() || outside_popup(0));
-		for (index, object) in chain.into_iter().enumerate() {
+		chain.into_iter().enumerate().for_each(|(index, object)| {
 			self
 				.frame_of
 				.insert(object, frame.clone().filter(|_| outside_popup(index)));
-		}
+		});
 		own
 	}
 
@@ -1314,7 +1358,7 @@ async fn write_value(
 		.map_err(failed)?;
 	proxy.set_current_value(value).await.map_err(failed)?;
 	let deadline = tokio::time::Instant::now() + VALUE_SETTLE;
-	loop {
+	omp_continuum::unfold_async(async || -> CoreResult<std::ops::ControlFlow<()>> {
 		let Ok(actual) = proxy.current_value().await else {
 			return Err(DesktopError::ax_failed(format!(
 				"wrote {value}, but the control's value could not be read back; inspect the target \
@@ -1324,7 +1368,7 @@ async fn write_value(
 		// Within float precision: a toolkit that stores the value as `float`
 		// reads back 0.3 as 0.30000001192092896.
 		if (actual - value).abs() <= value.abs().max(1.0) * f64::from(f32::EPSILON) {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		if tokio::time::Instant::now() >= deadline {
 			// The range only where it explains the value: an unbounded control
@@ -1344,7 +1388,9 @@ async fn write_value(
 			)));
 		}
 		tokio::time::sleep(Duration::from_millis(25)).await;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
+	.await
 }
 
 /// Replaces an element's text and reads it back: Gecko (Firefox, Thunderbird)
@@ -1806,26 +1852,34 @@ impl AxBackend for AtSpiAx {
 				let frames =
 					Self::frames(&self.connection, &app, self.reply_timeout, self.alert_windows).await?;
 				let mut matches = Vec::new();
-				for frame in frames {
-					let id = atspi_window_id(&frame);
-					if win.id.starts_with("atspi:") {
-						if id == win.id {
-							return Ok(frame);
+				let found = omp_continuum::each_async(
+					frames,
+					async |frame| -> CoreResult<std::ops::ControlFlow<ObjectRefOwned>> {
+						let id = atspi_window_id(&frame);
+						if win.id.starts_with("atspi:") {
+							if id == win.id {
+								return Ok(std::ops::ControlFlow::Break(frame));
+							}
+							return Ok(std::ops::ControlFlow::Continue(()));
 						}
-						continue;
-					}
-					let proxy = self
-						.reply(frame.as_accessible_proxy(&self.connection))
-						.await?
-						.map_err(|err| failed(err.to_string()))?;
-					if self
-						.reply(proxy.name())
-						.await?
-						.map_err(|err| failed(err.to_string()))?
-						== win.title
-					{
-						matches.push(frame);
-					}
+						let proxy = self
+							.reply(frame.as_accessible_proxy(&self.connection))
+							.await?
+							.map_err(|err| failed(err.to_string()))?;
+						if self
+							.reply(proxy.name())
+							.await?
+							.map_err(|err| failed(err.to_string()))?
+							== win.title
+						{
+							matches.push(frame);
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)
+				.await?;
+				if let std::ops::ControlFlow::Break(frame) = found {
+					return Ok(frame);
 				}
 				if matches.len() == 1 {
 					Ok(matches.remove(0))
@@ -1922,7 +1976,7 @@ impl AxBackend for AtSpiAx {
 			// Until when the first of `reading` may take: the limit from its
 			// start, or from the end of the one before it if that came later.
 			let mut until = Instant::now() + *reply_timeout;
-			loop {
+			omp_continuum::unfold_async(async || -> CoreResult<std::ops::ControlFlow<_>> {
 				if listing.is_none()
 					&& asked < max_nodes
 					&& reading.len() < WALK_OVERLAP
@@ -1958,7 +2012,7 @@ impl AxBackend for AtSpiAx {
 					});
 				}
 				if listing.is_none() && reading.is_empty() {
-					return Ok(reads);
+					return Ok(std::ops::ControlFlow::Break(std::mem::take(&mut reads)));
 				}
 				tokio::select! {
 					biased;
@@ -1978,7 +2032,9 @@ impl AxBackend for AtSpiAx {
 						return Err(unanswered("the application", *reply_timeout));
 					},
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})
+			.await
 		}))?
 	}
 
@@ -2158,37 +2214,46 @@ impl AxBackend for AtSpiAx {
 		rt.block_on(cancellable(async {
 			let bus = &*connection;
 			let mut root: Option<(ObjectRefOwned, Option<Placement>)> = None;
-			for app in Self::apps(connection)
+			let apps = Self::apps(connection)
 				.await
-				.map_err(DesktopError::ax_failed)?
-			{
-				let frames = Self::frames(connection, &app, *reply_timeout, *alert_windows).await?;
-				for frame in frames {
-					// This probes one frame, not the traversal: retain its
-					// single-element operation budget.
-					let Some(placement) = answered(
-						"the application",
-						*reply_timeout,
-						cache.claim(bus, native.as_deref(), &frame, x, y),
+				.map_err(DesktopError::ax_failed)?;
+			let _ =
+				omp_continuum::each_async(apps, async |app| -> CoreResult<std::ops::ControlFlow<()>> {
+					let frames = Self::frames(connection, &app, *reply_timeout, *alert_windows).await?;
+					let _ = omp_continuum::each_async(
+						frames,
+						async |frame| -> CoreResult<std::ops::ControlFlow<()>> {
+							// This probes one frame, not the traversal: retain its
+							// single-element operation budget.
+							let Some(placement) = answered(
+								"the application",
+								*reply_timeout,
+								cache.claim(bus, native.as_deref(), &frame, x, y),
+							)
+							.await??
+							else {
+								return Ok(std::ops::ControlFlow::Continue(()));
+							};
+							// AT-SPI enumeration is not stacking order. Never choose
+							// an arbitrary frame when two top-levels contain the
+							// point.
+							if let Some((previous, _)) = &root {
+								if previous != &frame {
+									return Err(DesktopError::ax_failed(
+										"multiple AT-SPI windows contain this point; topmost ownership is \
+										 ambiguous",
+									));
+								}
+							} else {
+								root = Some((frame, placement));
+							}
+							Ok(std::ops::ControlFlow::Continue(()))
+						},
 					)
-					.await??
-					else {
-						continue;
-					};
-					// AT-SPI enumeration is not stacking order. Never choose an
-					// arbitrary frame when two top-levels contain the point.
-					if let Some((previous, _)) = &root {
-						if previous != &frame {
-							return Err(DesktopError::ax_failed(
-								"multiple AT-SPI windows contain this point; topmost ownership is \
-								 ambiguous",
-							));
-						}
-					} else {
-						root = Some((frame, placement));
-					}
-				}
-			}
+					.await?;
+					Ok(std::ops::ControlFlow::Continue(()))
+				})
+				.await?;
 			let Some((root, placement)) = root else {
 				return Ok(None);
 			};
@@ -2199,20 +2264,29 @@ impl AxBackend for AtSpiAx {
 	fn focused_element(&mut self) -> CoreResult<Option<AxHandle>> {
 		self.run(async {
 			let mut unanswered_app = false;
-			for app in Self::apps(&self.connection)
+			let apps = Self::apps(&self.connection)
 				.await
-				.map_err(DesktopError::ax_failed)?
-			{
-				match Self::find_focused(&self.connection, app, 0, self.reply_timeout).await {
-					Ok(Some(found)) => return Ok(Some(AxHandle::AtSpi(found))),
-					Ok(None) => {},
-					// The focus may be in an application that does not answer,
-					// which no other application's lack of focus rules out.
-					Err(error) if error.code == ErrorCode::Timeout => unanswered_app = true,
-					Err(error) => return Err(error),
-				}
-			}
-			if unanswered_app {
+				.map_err(DesktopError::ax_failed)?;
+			let found = omp_continuum::each_async(
+				apps,
+				async |app| -> CoreResult<std::ops::ControlFlow<AxHandle>> {
+					match Self::find_focused(&self.connection, app, 0, self.reply_timeout).await {
+						Ok(Some(found)) => {
+							return Ok(std::ops::ControlFlow::Break(AxHandle::AtSpi(found)));
+						},
+						Ok(None) => {},
+						// The focus may be in an application that does not answer,
+						// which no other application's lack of focus rules out.
+						Err(error) if error.code == ErrorCode::Timeout => unanswered_app = true,
+						Err(error) => return Err(error),
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)
+			.await?;
+			if let std::ops::ControlFlow::Break(found) = found {
+				Ok(Some(found))
+			} else if unanswered_app {
 				Err(unanswered("an application", self.reply_timeout))
 			} else {
 				Ok(None)

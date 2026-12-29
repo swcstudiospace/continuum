@@ -42,9 +42,13 @@ pub enum Ellipsis {
 }
 
 fn build_utf16_string(mut data: Vec<u16>) -> Utf16String {
-	while data.last() == Some(&0) {
+	omp_continuum::unfold(|| {
+		if data.last() != Some(&0) {
+			return Some(());
+		}
 		data.pop();
-	}
+		None
+	});
 	Utf16String::from(data)
 }
 
@@ -129,7 +133,10 @@ impl AnsiState {
 		}
 
 		let mut i = 0;
-		while i < params.len() {
+		omp_continuum::unfold(|| {
+			if i >= params.len() {
+				return Some(());
+			}
 			let (param, next_i) = next_sgr_param_u16(params, i);
 			i = next_i;
 			let code = param.code;
@@ -186,7 +193,7 @@ impl AnsiState {
 								i = ni;
 								rgb_color(r.code, g.code, b.code)
 							},
-							_ => continue,
+							_ => return None,
 						}
 					} else {
 						match param.subs() {
@@ -194,7 +201,7 @@ impl AnsiState {
 							// With a color-space id (`2:cs:r:g:b`, often empty) or
 							// without one.
 							[2, _, r, g, b, ..] | [2, r, g, b] => rgb_color(*r, *g, *b),
-							_ => continue,
+							_ => return None,
 						}
 					};
 
@@ -207,7 +214,8 @@ impl AnsiState {
 
 				_ => {},
 			}
-		}
+			None
+		});
 	}
 
 	fn write_restore_u16(&self, out: &mut Vec<u16>) {
@@ -359,9 +367,13 @@ const fn rgb_color(r: u32, g: u32, b: u32) -> ColorVal {
 /// skipped.
 #[inline]
 fn next_sgr_param_u16(params: &[u16], mut i: usize) -> (SgrParam, usize) {
-	while i < params.len() && params[i] == b';' as u16 {
+	omp_continuum::unfold(|| {
+		if !(i < params.len() && params[i] == b';' as u16) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 
 	let mut param = SgrParam { code: 0, subs: [0; SGR_MAX_SUBS], sub_count: 0 };
 	// 0 is the main number; n > 0 is subparameter n.
@@ -375,24 +387,28 @@ fn next_sgr_param_u16(params: &[u16], mut i: usize) -> (SgrParam, usize) {
 			param.sub_count = field;
 		}
 	};
-	while i < params.len() {
+	omp_continuum::unfold(|| {
+		if i >= params.len() {
+			return Some(());
+		}
 		let b = params[i];
 		i += 1;
 		if b == b';' as u16 {
-			break;
+			return Some(());
 		}
 		if b == b':' as u16 {
 			store(&mut param, field, val);
 			field += 1;
 			val = 0;
-			continue;
+			return None;
 		}
 		if (b'0' as u16..=b'9' as u16).contains(&b) {
 			val = val
 				.saturating_mul(10)
 				.saturating_add((b - b'0' as u16) as u32);
 		}
-	}
+		None
+	});
 	store(&mut param, field, val);
 	(param, i)
 }
@@ -404,10 +420,14 @@ fn write_u32_u16(out: &mut Vec<u16>, mut val: u32) {
 		return;
 	}
 	let start = out.len();
-	while val > 0 {
+	omp_continuum::unfold(|| {
+		if val == 0 {
+			return Some(());
+		}
 		out.push(b'0' as u16 + (val % 10) as u16);
 		val /= 10;
-	}
+		None
+	});
 	out[start..].reverse();
 }
 
@@ -427,22 +447,30 @@ fn ansi_seq_len_u16(data: &[u16], pos: usize) -> Option<usize> {
 	match data[pos + 1] {
 		0x5b => {
 			// '[' CSI
-			for (i, b) in data[pos + 2..].iter().enumerate() {
-				if (0x40..=0x7e).contains(b) {
-					return Some(i + 3);
-				}
+			if let std::ops::ControlFlow::Break(value) =
+				data[pos + 2..].iter().enumerate().try_for_each(|(i, b)| {
+					if (0x40..=0x7e).contains(b) {
+						return std::ops::ControlFlow::Break(Some(i + 3));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			None
 		},
 		0x5d => {
 			// ']' OSC
-			for (i, &b) in data[pos + 2..].iter().enumerate() {
-				if b == 0x07 {
-					return Some(i + 3);
-				}
-				if b == ESC && data.get(pos + 2 + i + 1) == Some(&0x5c) {
-					return Some(i + 4);
-				}
+			if let std::ops::ControlFlow::Break(value) =
+				data[pos + 2..].iter().enumerate().try_for_each(|(i, &b)| {
+					if b == 0x07 {
+						return std::ops::ControlFlow::Break(Some(i + 3));
+					}
+					if b == ESC && data.get(pos + 2 + i + 1) == Some(&0x5c) {
+						return std::ops::ControlFlow::Break(Some(i + 4));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			None
 		},
@@ -451,22 +479,30 @@ fn ansi_seq_len_u16(data: &[u16], pos: usize) -> Option<usize> {
 			// ST (`ESC \`) or, as most terminals also accept (like OSC), BEL.
 			// The TUI's cursor marker is a BEL-terminated APC, so BEL must
 			// close these too.
-			for (i, &b) in data[pos + 2..].iter().enumerate() {
-				if b == 0x07 {
-					return Some(i + 3);
-				}
-				if b == ESC && data.get(pos + 2 + i + 1) == Some(&0x5c) {
-					return Some(i + 4);
-				}
+			if let std::ops::ControlFlow::Break(value) =
+				data[pos + 2..].iter().enumerate().try_for_each(|(i, &b)| {
+					if b == 0x07 {
+						return std::ops::ControlFlow::Break(Some(i + 3));
+					}
+					if b == ESC && data.get(pos + 2 + i + 1) == Some(&0x5c) {
+						return std::ops::ControlFlow::Break(Some(i + 4));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			None
 		},
 		0x20..=0x2f => {
 			// ESC + intermediates + final byte
-			for (i, b) in data[pos + 2..].iter().enumerate() {
-				if (0x30..=0x7e).contains(b) {
-					return Some(i + 3);
-				}
+			if let std::ops::ControlFlow::Break(value) =
+				data[pos + 2..].iter().enumerate().try_for_each(|(i, b)| {
+					if (0x30..=0x7e).contains(b) {
+						return std::ops::ControlFlow::Break(Some(i + 3));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			None
 		},
@@ -517,13 +553,16 @@ fn parse_ascii_usize_u16(data: &[u16]) -> Option<usize> {
 	}
 
 	let mut value = 0usize;
-	for &u in data {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(data).try_for_each(|&u| {
 		if !(b'0' as u16..=b'9' as u16).contains(&u) {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		value = value
 			.saturating_mul(10)
 			.saturating_add((u - b'0' as u16) as usize);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Some(value)
 }
@@ -549,11 +588,18 @@ fn osc66_meta_payload_u16(seq: &[u16]) -> Option<(&[u16], &[u16])> {
 	};
 
 	let mut sep = 5usize;
-	while sep < payload_end {
+	if omp_continuum::unfold(|| {
+		if sep >= payload_end {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if seq[sep] == b';' as u16 {
-			return Some((&seq[5..sep], &seq[sep + 1..payload_end]));
+			return Some(std::ops::ControlFlow::Break(()));
 		}
 		sep += 1;
+		None
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return Some((&seq[5..sep], &seq[sep + 1..payload_end]));
 	}
 
 	None
@@ -566,7 +612,10 @@ fn parse_osc66_meta_u16(meta: &[u16]) -> (usize, Option<usize>) {
 	let mut part_start = 0usize;
 	let mut i = 0usize;
 
-	while i <= meta.len() {
+	omp_continuum::unfold(|| {
+		if i > meta.len() {
+			return Some(());
+		}
 		if i == meta.len() || meta[i] == b':' as u16 {
 			let part = &meta[part_start..i];
 			if let Some(eq) = part.iter().position(|&u| u == b'=' as u16) {
@@ -590,7 +639,8 @@ fn parse_osc66_meta_u16(meta: &[u16]) -> (usize, Option<usize>) {
 			part_start = i + 1;
 		}
 		i += 1;
-	}
+		None
+	});
 
 	(scale, explicit_width.filter(|&width| width > 0))
 }
@@ -770,11 +820,8 @@ fn grapheme_width_str(g: &str, tab_width: usize) -> usize {
 	// Kitty's cluster widths handle presentation selectors and spacing marks;
 	// a per-char sum is not equivalent. Apply the local Compatibility Jamo
 	// correction to the cluster width as for standalone code points.
-	let mut width = xutf::width_str(g);
-	for c in g.chars() {
-		width = apply_hangul_compat_jamo_delta(width, c);
-	}
-	width
+	g.chars()
+		.fold(xutf::width_str(g), apply_hangul_compat_jamo_delta)
 }
 
 thread_local! {
@@ -797,21 +844,25 @@ where
 		scratch.clear();
 		scratch.reserve(segment.len());
 
-		for r in std::char::decode_utf16(segment.iter().copied()) {
+		IntoIterator::into_iter(std::char::decode_utf16(segment.iter().copied())).for_each(|r| {
 			scratch.push(r.unwrap_or('\u{FFFD}'));
-		}
+		});
 
 		let mut utf16_pos = 0usize;
-		for g in xutf::graphemes_str(scratch) {
-			let w = grapheme_width_str(g, tab_width);
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(xutf::graphemes_str(scratch)).try_for_each(|g| {
+				let w = grapheme_width_str(g, tab_width);
 
-			let g_u16_len: usize = g.chars().map(|c| c.len_utf16()).sum();
-			let u16_slice = &segment[utf16_pos..utf16_pos + g_u16_len];
-			utf16_pos += g_u16_len;
+				let g_u16_len: usize = g.chars().map(|c| c.len_utf16()).sum();
+				let u16_slice = &segment[utf16_pos..utf16_pos + g_u16_len];
+				utf16_pos += g_u16_len;
 
-			if !f(u16_slice, w) {
-				return false;
-			}
+				if !f(u16_slice, w) {
+					return std::ops::ControlFlow::Break(false);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 
 		true
@@ -824,39 +875,50 @@ fn visible_width_u16_up_to(data: &[u16], limit: usize, tab_width: usize) -> (usi
 	let mut i = 0usize;
 	let len = data.len();
 
-	while i < len {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= len {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if data[i] == ESC {
 			if let Some(seq_len) = ansi_seq_len_u16(data, i) {
 				let seq = &data[i..i + seq_len];
 				if let Some(seq_width) = osc66_visible_width_u16(seq, tab_width) {
 					width = width.saturating_add(seq_width);
 					if width > limit {
-						return (width, true);
+						return Some(std::ops::ControlFlow::Break((width, true)));
 					}
 				}
 				i += seq_len;
-				continue;
+				return None;
 			}
 			i += 1;
-			continue;
+			return None;
 		}
 
 		let start = i;
 		let mut is_ascii = true;
-		while i < len && data[i] != ESC {
+		omp_continuum::unfold(|| {
+			if !(i < len && data[i] != ESC) {
+				return Some(());
+			}
 			if data[i] > 0x7f {
 				is_ascii = false;
 			}
 			i += 1;
-		}
+			None
+		});
 		let seg = &data[start..i];
 
 		if is_ascii {
-			for &u in seg {
-				width += ascii_cell_width_u16(u, tab_width);
-				if width > limit {
-					return (width, true);
-				}
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter(seg).try_for_each(|&u| {
+					width += ascii_cell_width_u16(u, tab_width);
+					if width > limit {
+						return std::ops::ControlFlow::Break((width, true));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return Some(std::ops::ControlFlow::Break(value));
 			}
 		} else {
 			let ok = for_each_grapheme_u16_slow(seg, tab_width, |_, w| {
@@ -864,9 +926,12 @@ fn visible_width_u16_up_to(data: &[u16], limit: usize, tab_width: usize) -> (usi
 				width <= limit
 			});
 			if !ok {
-				return (width, true);
+				return Some(std::ops::ControlFlow::Break((width, true)));
 			}
 		}
+		None
+	}) {
+		return value;
 	}
 
 	(width, width > limit)
@@ -898,14 +963,21 @@ where
 	let mut current_col = 0usize;
 	let mut i = 0usize;
 
-	while i < data.len() && current_col < end_col {
+	omp_continuum::unfold(|| {
+		if !(i < data.len() && current_col < end_col) {
+			return Some(());
+		}
 		let start = i;
 		let mut is_ascii = data[i] <= 0x7f;
 		i += 1;
 		if is_ascii {
-			while i < data.len() && data[i] <= 0x7f {
+			omp_continuum::unfold(|| {
+				if !(i < data.len() && data[i] <= 0x7f) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			if i < data.len() && is_ascii_grapheme_extender_u16(data[i]) {
 				let safe_end = i.saturating_sub(1);
 				if safe_end > start {
@@ -917,16 +989,20 @@ where
 			}
 		}
 		if !is_ascii {
-			while i < data.len() && data[i] > 0x7f {
+			omp_continuum::unfold(|| {
+				if !(i < data.len() && data[i] > 0x7f) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 		}
 		let seg = &data[start..i];
 
 		if is_ascii {
-			for &u in seg {
+			let _ = IntoIterator::into_iter(seg).try_for_each(|&u| {
 				if current_col >= end_col {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				let gw = ascii_cell_width_u16(u, tab_width);
 				let in_range = current_col >= start_col;
@@ -940,7 +1016,8 @@ where
 					out_w += gw;
 				}
 				current_col += gw;
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		} else {
 			let _ = for_each_grapheme_u16_slow(seg, tab_width, |gu16, gw| {
 				if current_col >= end_col {
@@ -960,7 +1037,8 @@ where
 				current_col < end_col
 			});
 		}
-	}
+		None
+	});
 
 	(out_w, wrote)
 }
@@ -973,9 +1051,9 @@ fn flush_pending_ansi(
 	if pending.is_empty() {
 		return;
 	}
-	for &(p, l) in pending.iter() {
+	pending.iter().for_each(|&(p, l)| {
 		out.extend_from_slice(&source[p..p + l]);
-	}
+	});
 	pending.clear();
 }
 
@@ -1001,16 +1079,16 @@ fn write_line_end_reset(state: &WrapState, out: &mut Vec<u16>) {
 	if open.iter().any(|(attr, _)| state.sgr.attrs & attr != 0) {
 		out.extend_from_slice(&[ESC, b'[' as u16]);
 		let mut first = true;
-		for (attr, code) in open {
+		IntoIterator::into_iter(open).for_each(|(attr, code)| {
 			if state.sgr.attrs & attr == 0 {
-				continue;
+				return;
 			}
 			if !first {
 				out.push(b';' as u16);
 			}
 			first = false;
 			out.extend(code.iter().map(|byte| *byte as u16));
-		}
+		});
 		out.push(b'm' as u16);
 	}
 	write_hyperlink_close(state, out);
@@ -1018,21 +1096,28 @@ fn write_line_end_reset(state: &WrapState, out: &mut Vec<u16>) {
 
 fn update_state_from_text(data: &[u16], state: &mut WrapState) {
 	let mut i = 0usize;
-	while i < data.len() {
+	omp_continuum::unfold(|| {
+		if i >= data.len() {
+			return Some(());
+		}
 		if data[i] == ESC
 			&& let Some(seq_len) = ansi_seq_len_u16(data, i)
 		{
 			state.apply_ansi_u16(&data[i..i + seq_len]);
 			i += seq_len;
-			continue;
+			return None;
 		}
 		i += 1;
-	}
+		None
+	});
 }
 
 fn token_is_whitespace(token: &[u16]) -> bool {
 	let mut i = 0usize;
-	while i < token.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= token.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if token[i] == ESC
 			&& let Some(seq_len) = ansi_seq_len_u16(token, i)
 		{
@@ -1040,27 +1125,34 @@ fn token_is_whitespace(token: &[u16]) -> bool {
 			if let Some((_, payload)) = osc66_meta_payload_u16(seq)
 				&& payload.iter().any(|&u| u != b' ' as u16)
 			{
-				return false;
+				return Some(std::ops::ControlFlow::Break(false));
 			}
 			i += seq_len;
-			continue;
+			return None;
 		}
 		if token[i] != b' ' as u16 {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	true
 }
 
 fn trim_end_spaces_in_place(line: &mut Vec<u16>) {
-	while let Some(&last) = line.last() {
-		if last == b' ' as u16 {
-			line.pop();
-		} else {
-			break;
-		}
-	}
+	omp_continuum::unfold(|| match line.last() {
+		Some(&last) => {
+			if last == b' ' as u16 {
+				line.pop();
+			} else {
+				return Some(());
+			}
+			None
+		},
+		_ => Some(()),
+	});
 }
 
 /// Line-break role of one visible grapheme, used to place break opportunities
@@ -1254,36 +1346,44 @@ fn split_into_tokens_with_ansi(line: &[u16], tab_width: usize) -> LineTokens {
 	let mut splitter = TokenSplitter::with_capacity(line.len());
 	let mut i = 0usize;
 
-	while i < line.len() {
+	omp_continuum::unfold(|| {
+		if i >= line.len() {
+			return Some(());
+		}
 		if line[i] == ESC
 			&& let Some(seq_len) = ansi_seq_len_u16(line, i)
 		{
 			splitter.push_ansi(&line[i..i + seq_len]);
 			i += seq_len;
-			continue;
+			return None;
 		}
 
 		// Visible run up to the next ANSI sequence; an unclassified ESC stays in
 		// the run as ordinary content.
 		let start = i;
 		let mut is_ascii = true;
-		while i < line.len() && !(line[i] == ESC && ansi_seq_len_u16(line, i).is_some()) {
+		omp_continuum::unfold(|| {
+			if !(i < line.len() && !(line[i] == ESC && ansi_seq_len_u16(line, i).is_some())) {
+				return Some(());
+			}
 			is_ascii &= line[i] <= 0x7f;
 			i += 1;
-		}
+			None
+		});
 		let seg = &line[start..i];
 
 		if is_ascii {
-			for unit in seg {
+			IntoIterator::into_iter(seg).for_each(|unit| {
 				splitter.push_grapheme(std::slice::from_ref(unit), 1);
-			}
+			});
 		} else {
 			for_each_grapheme_u16_slow(seg, tab_width, |grapheme, width| {
 				splitter.push_grapheme(grapheme, width);
 				true
 			});
 		}
-	}
+		None
+	});
 
 	splitter.finish()
 }
@@ -1300,7 +1400,10 @@ fn break_long_word(
 	let mut current_width = 0usize;
 	let mut i = 0usize;
 
-	while i < word.len() {
+	omp_continuum::unfold(|| {
+		if i >= word.len() {
+			return Some(());
+		}
 		if word[i] == ESC
 			&& let Some(seq_len) = ansi_seq_len_u16(word, i)
 		{
@@ -1315,12 +1418,12 @@ fn break_long_word(
 				current_line.extend_from_slice(seq);
 				current_width = current_width.saturating_add(seq_width);
 				i += seq_len;
-				continue;
+				return None;
 			}
 			current_line.extend_from_slice(seq);
 			state.apply_ansi_u16(seq);
 			i += seq_len;
-			continue;
+			return None;
 		}
 
 		if word[i] == ESC {
@@ -1330,20 +1433,24 @@ fn break_long_word(
 			// spins forever.
 			current_line.push(word[i]);
 			i += 1;
-			continue;
+			return None;
 		}
 		let start = i;
 		let mut is_ascii = true;
-		while i < word.len() && word[i] != ESC {
+		omp_continuum::unfold(|| {
+			if !(i < word.len() && word[i] != ESC) {
+				return Some(());
+			}
 			if word[i] > 0x7f {
 				is_ascii = false;
 			}
 			i += 1;
-		}
+			None
+		});
 		let seg = &word[start..i];
 
 		if is_ascii {
-			for &u in seg {
+			IntoIterator::into_iter(seg).for_each(|&u| {
 				let gw = ascii_cell_width_u16(u, tab_width);
 				// A glyph wider than the row starts it, never after an empty row.
 				if current_width > 0 && current_width + gw > width {
@@ -1354,7 +1461,7 @@ fn break_long_word(
 				}
 				current_line.push(u);
 				current_width += gw;
-			}
+			});
 		} else {
 			let _ = for_each_grapheme_u16_slow(seg, tab_width, |gu16, gw| {
 				if current_width > 0 && current_width + gw > width {
@@ -1368,7 +1475,8 @@ fn break_long_word(
 				true
 			});
 		}
-	}
+		None
+	});
 
 	if !current_line.is_empty() {
 		lines.push(current_line);
@@ -1396,7 +1504,7 @@ fn wrap_single_line(line: &[u16], width: usize, tab_width: usize) -> SmallVec<[V
 	let mut current_width = 0usize;
 	let mut state = WrapState::new();
 
-	for token in tokens.iter() {
+	tokens.iter().for_each(|token| {
 		let token_width = visible_width_u16(token, tab_width);
 		let is_whitespace = token_is_whitespace(token);
 		if token_width > width && !is_whitespace {
@@ -1412,7 +1520,7 @@ fn wrap_single_line(line: &[u16], width: usize, tab_width: usize) -> SmallVec<[V
 				current_line = last;
 				current_width = visible_width_u16(&current_line, tab_width);
 			}
-			continue;
+			return;
 		}
 
 		let total_needed = current_width + token_width;
@@ -1434,16 +1542,16 @@ fn wrap_single_line(line: &[u16], width: usize, tab_width: usize) -> SmallVec<[V
 		}
 
 		update_state_from_text(token, &mut state);
-	}
+	});
 
 	if !current_line.is_empty() {
 		write_hyperlink_close(&state, &mut current_line);
 		wrapped.push(current_line);
 	}
 
-	for line in &mut wrapped {
+	IntoIterator::into_iter(&mut wrapped).for_each(|line| {
 		trim_end_spaces_in_place(line);
-	}
+	});
 
 	if wrapped.is_empty() {
 		wrapped.push(Vec::new());
@@ -1465,7 +1573,7 @@ fn wrap_text_with_ansi_impl(
 	let mut state = WrapState::new();
 	let mut line_start = 0usize;
 
-	for i in 0..=text.len() {
+	(0..=text.len()).for_each(|i| {
 		if i == text.len() || text[i] == b'\n' as u16 {
 			let line = &text[line_start..i];
 			let mut line_with_prefix: Vec<u16> = Vec::new();
@@ -1479,7 +1587,7 @@ fn wrap_text_with_ansi_impl(
 			update_state_from_text(line, &mut state);
 			line_start = i + 1;
 		}
-	}
+	});
 
 	if result.is_empty() {
 		result.push(Vec::new());
@@ -1593,7 +1701,10 @@ fn truncate_to_width_impl<'env>(
 
 	let mut saw_sgr = false;
 
-	while i < text_len {
+	omp_continuum::unfold(|| {
+		if i >= text_len {
+			return Some(());
+		}
 		if text[i] == ESC {
 			if let Some(seq_len) = ansi_seq_len_u16(text, i) {
 				let seq = &text[i..i + seq_len];
@@ -1604,9 +1715,9 @@ fn truncate_to_width_impl<'env>(
 						w = span_end;
 						i += seq_len;
 						if w >= target_w {
-							break;
+							return Some(());
 						}
-						continue;
+						return None;
 					}
 
 					if w < target_w {
@@ -1622,41 +1733,46 @@ fn truncate_to_width_impl<'env>(
 						);
 						w = w.saturating_add(payload_w);
 					}
-					break;
+					return Some(());
 				}
 				out.extend_from_slice(seq);
 				if is_sgr_u16(seq) {
 					saw_sgr = true;
 				}
 				i += seq_len;
-				continue;
+				return None;
 			}
 			out.push(ESC);
 			i += 1;
-			continue;
+			return None;
 		}
 
 		let start = i;
 		let mut is_ascii = true;
-		while i < text_len && text[i] != ESC {
+		omp_continuum::unfold(|| {
+			if !(i < text_len && text[i] != ESC) {
+				return Some(());
+			}
 			if text[i] > 0x7f {
 				is_ascii = false;
 			}
 			i += 1;
-		}
+			None
+		});
 		let seg = &text[start..i];
 
 		if is_ascii {
-			for &u in seg {
+			let _ = IntoIterator::into_iter(seg).try_for_each(|&u| {
 				let gw = ascii_cell_width_u16(u, tab_width);
 				if w + gw > target_w {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				out.push(u);
 				w += gw;
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			if w >= target_w {
-				break;
+				return Some(());
 			}
 		} else {
 			let keep_going = for_each_grapheme_u16_slow(seg, tab_width, |gu16, gw| {
@@ -1668,10 +1784,11 @@ fn truncate_to_width_impl<'env>(
 				true
 			});
 			if !keep_going {
-				break;
+				return Some(());
 			}
 		}
-	}
+		None
+	});
 
 	// Only reset if we actually copied SGR codes into the output.
 	if saw_sgr {
@@ -1712,7 +1829,10 @@ fn slice_with_width_impl(
 	// Store pending ANSI ranges (pos, len) to avoid copying until needed
 	let mut pending_ansi: SmallVec<[(usize, usize); 4]> = SmallVec::new();
 
-	while i < line_len && current_col < end_col {
+	omp_continuum::unfold(|| {
+		if !(i < line_len && current_col < end_col) {
+			return Some(());
+		}
 		if line[i] == ESC {
 			if let Some(seq_len) = ansi_seq_len_u16(line, i) {
 				let seq = &line[i..i + seq_len];
@@ -1742,7 +1862,7 @@ fn slice_with_width_impl(
 					}
 					current_col = span_end;
 					i += seq_len;
-					continue;
+					return None;
 				}
 
 				if current_col >= start_col {
@@ -1754,29 +1874,33 @@ fn slice_with_width_impl(
 					pending_ansi.push((i, seq_len));
 				}
 				i += seq_len;
-				continue;
+				return None;
 			}
 			if current_col >= start_col {
 				out.push(ESC);
 			}
 			i += 1;
-			continue;
+			return None;
 		}
 
 		let start = i;
 		let mut is_ascii = true;
-		while i < line_len && line[i] != ESC {
+		omp_continuum::unfold(|| {
+			if !(i < line_len && line[i] != ESC) {
+				return Some(());
+			}
 			if line[i] > 0x7f {
 				is_ascii = false;
 			}
 			i += 1;
-		}
+			None
+		});
 		let seg = &line[start..i];
 
 		if is_ascii {
-			for &u in seg {
+			let _ = IntoIterator::into_iter(seg).try_for_each(|&u| {
 				if current_col >= end_col {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				let gw = ascii_cell_width_u16(u, tab_width);
 				let in_range = current_col >= start_col;
@@ -1788,7 +1912,8 @@ fn slice_with_width_impl(
 					out_w += gw;
 				}
 				current_col += gw;
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		} else {
 			let _ = for_each_grapheme_u16_slow(seg, tab_width, |gu16, gw| {
 				if current_col >= end_col {
@@ -1808,11 +1933,15 @@ fn slice_with_width_impl(
 				current_col < end_col
 			});
 		}
-	}
+		None
+	});
 
 	// Include trailing ANSI sequences (e.g., reset codes) that immediately
 	// follow
-	while i < line.len() {
+	omp_continuum::unfold(|| {
+		if i >= line.len() {
+			return Some(());
+		}
 		if line[i] == ESC
 			&& let Some(len) = ansi_seq_len_u16(line, i)
 		{
@@ -1821,10 +1950,10 @@ fn slice_with_width_impl(
 				out.extend_from_slice(seq);
 			}
 			i += len;
-			continue;
+			return None;
 		}
-		break;
-	}
+		Some(())
+	});
 
 	(out, out_w)
 }
@@ -1889,7 +2018,10 @@ fn extract_segments_impl(
 		after_end
 	};
 
-	while i < line_len && current_col < done_col {
+	omp_continuum::unfold(|| {
+		if !(i < line_len && current_col < done_col) {
+			return Some(());
+		}
 		if line[i] == ESC {
 			if let Some(seq_len) = ansi_seq_len_u16(line, i) {
 				let seq = &line[i..i + seq_len];
@@ -1956,7 +2088,7 @@ fn extract_segments_impl(
 
 					current_col = span_end;
 					i += seq_len;
-					continue;
+					return None;
 				}
 
 				if is_sgr_u16(seq) {
@@ -1970,7 +2102,7 @@ fn extract_segments_impl(
 				}
 
 				i += seq_len;
-				continue;
+				return None;
 			}
 
 			if current_col < before_end {
@@ -1979,23 +2111,27 @@ fn extract_segments_impl(
 				after.push(ESC);
 			}
 			i += 1;
-			continue;
+			return None;
 		}
 
 		let start = i;
 		let mut is_ascii = true;
-		while i < line_len && line[i] != ESC {
+		omp_continuum::unfold(|| {
+			if !(i < line_len && line[i] != ESC) {
+				return Some(());
+			}
 			if line[i] > 0x7f {
 				is_ascii = false;
 			}
 			i += 1;
-		}
+			None
+		});
 		let seg = &line[start..i];
 
 		if is_ascii {
-			for &u in seg {
+			let _ = IntoIterator::into_iter(seg).try_for_each(|&u| {
 				if current_col >= done_col {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				let gw = ascii_cell_width_u16(u, tab_width);
 
@@ -2015,7 +2151,8 @@ fn extract_segments_impl(
 					}
 				}
 				current_col += gw;
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		} else {
 			let _ = for_each_grapheme_u16_slow(seg, tab_width, |gu16, gw| {
 				if current_col >= done_col {
@@ -2042,7 +2179,8 @@ fn extract_segments_impl(
 				true
 			});
 		}
-	}
+		None
+	});
 
 	(before, before_w, after, after_w)
 }

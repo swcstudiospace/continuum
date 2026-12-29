@@ -530,28 +530,28 @@ impl Iterator for Layout<'_> {
 
 	fn next(&mut self) -> Option<LaidCell> {
 		let grid = self.grid;
-		loop {
+		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			if !self.doc && self.cursor >= grid.cols * grid.rows {
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
 			let ch = self.chars.next()?;
 			let code = ch as u32;
 			match code {
 				DIM_ON => {
 					self.dim = true;
-					continue;
+					return Some(std::ops::ControlFlow::Continue(()));
 				},
 				DIM_OFF => {
 					self.dim = false;
-					continue;
+					return Some(std::ops::ControlFlow::Continue(()));
 				},
 				0x0a if self.doc => {
 					self.line += 1;
 					self.cursor = 0;
 					if self.line >= grid.rows * 2 {
-						return None;
+						return Some(std::ops::ControlFlow::Break(None));
 					}
-					continue;
+					return Some(std::ops::ControlFlow::Continue(()));
 				},
 				_ => {},
 			}
@@ -580,24 +580,24 @@ impl Iterator for Layout<'_> {
 				}
 				self.cursor = cell + units;
 				if self.cursor > self.col_w {
-					continue; // clip past the column width
+					return Some(std::ops::ControlFlow::Continue(())); // clip past the column width
 				}
 				let column = self.line / grid.rows;
 				let row = self.line - column * grid.rows;
 				let x = (column * (self.col_w + GUTTER) + cell) * grid.cell_w;
-				return Some(LaidCell { ch, ink, x, row, units });
+				return Some(std::ops::ControlFlow::Break(Some(LaidCell { ch, ink, x, row, units })));
 			}
 			if units == 2 && grid.cols >= 2 && cell % grid.cols == grid.cols - 1 {
 				cell += 1; // pad: never split a wide glyph across two rows
 			}
 			self.cursor = cell + units;
 			if cell >= grid.cols * grid.rows {
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
 			let row = cell / grid.cols;
 			let x = (cell - row * grid.cols) * grid.cell_w;
-			return Some(LaidCell { ch, ink, x, row, units });
-		}
+			Some(std::ops::ControlFlow::Break(Some(LaidCell { ch, ink, x, row, units })))
+		})?
 	}
 }
 
@@ -616,23 +616,27 @@ const fn frame_palette() -> [[u8; 3]; FRAME_COLORS] {
 	let mut colors = [[0; 3]; FRAME_COLORS];
 	colors[0] = PALETTE[0];
 	colors[1] = PALETTE[BG_REPEAT as usize];
-	let mut index = 2;
-	while index < colors.len() {
-		let ramp = (index - 2) % RAMP_SIZE as usize;
-		let ink = PALETTE[ramp / COVERAGE_STEPS as usize];
-		let bg = colors[(index - 2) / RAMP_SIZE as usize];
-		let alpha = (ramp % COVERAGE_STEPS as usize + 1) as u16;
-		let steps = COVERAGE_STEPS as u16;
-		let mut channel = 0;
-		while channel < 3 {
-			colors[index][channel] =
-				((bg[channel] as u16 * (steps - alpha) + ink[channel] as u16 * alpha + steps / 2)
-					/ steps) as u8;
-			channel += 1;
-		}
-		index += 1;
+	ramp_colors(colors, 2)
+}
+
+/// Fills the coverage ramps of `colors` from `index` on.
+const fn ramp_colors(mut colors: [[u8; 3]; FRAME_COLORS], index: usize) -> [[u8; 3]; FRAME_COLORS] {
+	if index == FRAME_COLORS {
+		return colors;
 	}
-	colors
+	let ramp = (index - 2) % RAMP_SIZE as usize;
+	let ink = PALETTE[ramp / COVERAGE_STEPS as usize];
+	let bg = colors[(index - 2) / RAMP_SIZE as usize];
+	let alpha = (ramp % COVERAGE_STEPS as usize + 1) as u16;
+	colors[index] =
+		[blend(bg[0], ink[0], alpha), blend(bg[1], ink[1], alpha), blend(bg[2], ink[2], alpha)];
+	ramp_colors(colors, index + 1)
+}
+
+/// `ink` over `bg` at `alpha` of [`COVERAGE_STEPS`].
+const fn blend(bg: u8, ink: u8, alpha: u16) -> u8 {
+	let steps = COVERAGE_STEPS as u16;
+	((bg as u16 * (steps - alpha) + ink as u16 * alpha + steps / 2) / steps) as u8
 }
 
 const FRAME_PALETTE: [[u8; 3]; FRAME_COLORS] = frame_palette();
@@ -643,16 +647,20 @@ fn fill_repeat_bands(pixels: &mut [u8], width: usize, grid: &Grid) {
 		return;
 	}
 	let pitch = width * grid.cell_h;
-	for rows in pixels.chunks_exact_mut(pitch * grid.repeat) {
-		rows[pitch..].fill(1);
-	}
+	pixels
+		.chunks_exact_mut(pitch * grid.repeat)
+		.for_each(|rows| {
+			rows[pitch..].fill(1);
+		});
 }
 
 fn fill_block(pixels: &mut [u8], width: usize, grid: &Grid, col: usize, row: usize) {
 	let pitch = width * grid.cell_h * grid.repeat;
-	for scanline in pixels[row * pitch..(row + 1) * pitch].chunks_exact_mut(width) {
-		scanline[col..col + grid.cell_w].fill(SOLID_BLACK);
-	}
+	pixels[row * pitch..(row + 1) * pitch]
+		.chunks_exact_mut(width)
+		.for_each(|scanline| {
+			scanline[col..col + grid.cell_w].fill(SOLID_BLACK);
+		});
 }
 
 struct Glyph {
@@ -714,23 +722,23 @@ fn blit_ttf_glyph(
 	if draw_w == 0 {
 		return;
 	}
-	for (y, row) in glyph
+	glyph
 		.bitmap
 		.chunks_exact(glyph.metrics.width)
 		.take(draw_h)
 		.enumerate()
-	{
-		let offset = (top + y) * width + left;
-		for (&alpha, pixel) in row[..draw_w]
-			.iter()
-			.zip(&mut pixels[offset..offset + draw_w])
-		{
-			let step = (u16::from(alpha) + 42) / 85;
-			if step != 0 {
-				*pixel = ramp + step as u8 - 1;
-			}
-		}
-	}
+		.for_each(|(y, row)| {
+			let offset = (top + y) * width + left;
+			row[..draw_w]
+				.iter()
+				.zip(&mut pixels[offset..offset + draw_w])
+				.for_each(|(&alpha, pixel)| {
+					let step = (u16::from(alpha) + 42) / 85;
+					if step != 0 {
+						*pixel = ramp + step as u8 - 1;
+					}
+				});
+		});
 }
 
 /// Draw quantized outline coverage from the resolved face into palette slots.
@@ -761,13 +769,13 @@ fn render_indexed(
 		0.0
 	}
 	.max(0.6);
-	for cell in layout {
+	IntoIterator::into_iter(layout).for_each(|cell| {
 		if cell.ch as u32 == FULL_BLOCK {
 			fill_block(&mut pixels, width, grid, cell.x, cell.row);
-			continue;
+			return;
 		}
 		if !needs_glyph(cell.ch) {
-			continue;
+			return;
 		}
 		let cell_w = cell.units * grid.cell_w;
 		let glyph = glyphs
@@ -789,7 +797,7 @@ fn render_indexed(
 			.clamp(0, cell_w.saturating_sub(metrics.width) as i32) as usize;
 		let top = (glyph.baseline - metrics.height as f32 - metrics.ymin as f32).round() as i32;
 		let y = top.clamp(0, grid.cell_h.saturating_sub(metrics.height) as i32) as usize;
-		for copy in 0..grid.repeat {
+		(0..grid.repeat).for_each(|copy| {
 			let cell_top = (cell.row * grid.repeat + copy) * grid.cell_h;
 			blit_ttf_glyph(
 				&mut pixels,
@@ -799,8 +807,8 @@ fn render_indexed(
 				(cell_w - x, grid.cell_h - y),
 				ramp_start(cell.ink, copy > 0),
 			);
-		}
-	}
+		});
+	});
 	pixels
 }
 
@@ -810,25 +818,25 @@ const GUTTER: usize = 3;
 /// Drop unused colors and pack palette indices into the smallest PNG depth.
 fn encode_indexed_png(mut pixels: Vec<u8>, width: usize, height: usize) -> Result<Vec<u8>> {
 	let mut used = [false; FRAME_COLORS];
-	for &index in &pixels {
+	IntoIterator::into_iter(&pixels).for_each(|&index| {
 		used[index as usize] = true;
-	}
+	});
 	let mut remap = [0; FRAME_COLORS];
 	let mut palette = Vec::<[u8; 3]>::new();
-	for (index, rgb) in FRAME_PALETTE
+	FRAME_PALETTE
 		.into_iter()
 		.enumerate()
 		.filter(|(i, _)| used[*i])
-	{
-		let slot = palette
-			.iter()
-			.position(|color| color == &rgb)
-			.unwrap_or_else(|| {
-				palette.push(rgb);
-				palette.len() - 1
-			});
-		remap[index] = slot as u8;
-	}
+		.for_each(|(index, rgb)| {
+			let slot = palette
+				.iter()
+				.position(|color| color == &rgb)
+				.unwrap_or_else(|| {
+					palette.push(rgb);
+					palette.len() - 1
+				});
+			remap[index] = slot as u8;
+		});
 	let (depth, bits) = match palette.len() {
 		0..=2 => (png::BitDepth::One, 1),
 		3..=4 => (png::BitDepth::Two, 2),
@@ -836,25 +844,28 @@ fn encode_indexed_png(mut pixels: Vec<u8>, width: usize, height: usize) -> Resul
 		_ => (png::BitDepth::Eight, 8),
 	};
 	if bits == 8 {
-		for px in &mut pixels {
+		IntoIterator::into_iter(&mut pixels).for_each(|px| {
 			*px = remap[*px as usize];
-		}
+		});
 	} else {
 		let group = 8 / bits;
 		let row_bytes = width.div_ceil(group);
-		for y in 0..height {
+		(0..height).for_each(|y| {
 			let row = y * width;
-			for (x, start) in (0..width).step_by(group).enumerate() {
-				let mut packed = 0;
-				for (i, &px) in pixels[row + start..row + (start + group).min(width)]
-					.iter()
-					.enumerate()
-				{
-					packed |= remap[px as usize] << (8 - (i + 1) * bits);
-				}
-				pixels[y * row_bytes + x] = packed;
-			}
-		}
+			(0..width)
+				.step_by(group)
+				.enumerate()
+				.for_each(|(x, start)| {
+					let mut packed = 0;
+					pixels[row + start..row + (start + group).min(width)]
+						.iter()
+						.enumerate()
+						.for_each(|(i, &px)| {
+							packed |= remap[px as usize] << (8 - (i + 1) * bits);
+						});
+					pixels[y * row_bytes + x] = packed;
+				});
+		});
 		pixels.truncate(height * row_bytes);
 	}
 	let mut out = Vec::new();
@@ -1002,12 +1013,17 @@ fn render_png_with_face(
 	subtable: cmap::Subtable<'_>,
 ) -> Result<Latin1String> {
 	let mut glyphs = HashMap::new();
-	for ch in text.chars().filter(|&ch| needs_glyph(ch)) {
-		if let Entry::Vacant(entry) = glyphs.entry(ch) {
-			let (index, unit) = glyph_metrics(font, subtable, ch).ok_or_else(|| missing_glyph(ch))?;
-			entry.insert(Glyph { index, unit, rasterized: None });
-		}
-	}
+	text
+		.chars()
+		.filter(|&ch| needs_glyph(ch))
+		.try_for_each(|ch| -> Result<()> {
+			if let Entry::Vacant(entry) = glyphs.entry(ch) {
+				let (index, unit) =
+					glyph_metrics(font, subtable, ch).ok_or_else(|| missing_glyph(ch))?;
+				entry.insert(Glyph { index, unit, rasterized: None });
+			}
+			Ok(())
+		})?;
 
 	// Preserve the short-frame floor for vision processors that reject them.
 	let layout = Layout::new(text, params.grid, params.doc, params.wide_cells, params.black_ink);

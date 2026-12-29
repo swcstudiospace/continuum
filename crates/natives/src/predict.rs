@@ -78,9 +78,13 @@ impl TextPredictor {
 			.spawn(move || {
 				let mut engine = open_engine(&options);
 				// Drains queued jobs, then ends once every sender is gone.
-				while let Ok(job) = queue.recv() {
-					job(&mut engine);
-				}
+				omp_continuum::unfold(|| match queue.recv() {
+					Ok(job) => {
+						job(&mut engine);
+						None
+					},
+					_ => Some(()),
+				});
 				drop(engine);
 				drop(exit_signal);
 			})
@@ -159,9 +163,9 @@ impl TextPredictor {
 	pub async fn observe(&self, prompts: Vec<String>) -> Result<()> {
 		self
 			.run(move |engine| {
-				for prompt in &prompts {
+				IntoIterator::into_iter(&prompts).for_each(|prompt| {
 					engine.observe(prompt);
-				}
+				});
 				Ok(())
 			})
 			.await

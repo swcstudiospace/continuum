@@ -72,10 +72,10 @@ fn desktop_files(directory: &Path, files: &mut Vec<PathBuf>) {
 	let Ok(entries) = fs::read_dir(directory) else {
 		return;
 	};
-	for entry in entries.flatten() {
+	IntoIterator::into_iter(entries.flatten()).for_each(|entry| {
 		let path = entry.path();
 		let Ok(kind) = entry.file_type() else {
-			continue;
+			return;
 		};
 		// Do not follow directory symlinks: they can form cycles. File symlinks
 		// are ordinary desktop entries, and retain their installed desktop ID.
@@ -88,7 +88,7 @@ fn desktop_files(directory: &Path, files: &mut Vec<PathBuf>) {
 		{
 			files.push(path);
 		}
-	}
+	});
 }
 
 fn desktop_id(root: &Path, path: &Path) -> String {
@@ -129,19 +129,29 @@ fn locale_names() -> Vec<String> {
 fn unescape(value: &str) -> CoreResult<String> {
 	let mut output = String::with_capacity(value.len());
 	let mut chars = value.chars();
-	while let Some(character) = chars.next() {
-		if character != '\\' {
-			output.push(character);
-			continue;
-		}
-		output.push(match chars.next() {
-			Some('s') => ' ',
-			Some('n') => '\n',
-			Some('t') => '\t',
-			Some('r') => '\r',
-			Some('\\') => '\\',
-			_ => return Err(invalid("invalid desktop-entry escape sequence")),
-		});
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+		Some(character) => {
+			if character != '\\' {
+				output.push(character);
+				return None;
+			}
+			output.push(match chars.next() {
+				Some('s') => ' ',
+				Some('n') => '\n',
+				Some('t') => '\t',
+				Some('r') => '\r',
+				Some('\\') => '\\',
+				_ => {
+					return Some(std::ops::ControlFlow::Break(Err(invalid(
+						"invalid desktop-entry escape sequence",
+					))));
+				},
+			});
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Ok(output)
 }
@@ -168,25 +178,28 @@ fn read_entry(path: &Path, id: String) -> CoreResult<Entry> {
 	let mut values = HashMap::new();
 	let mut in_entry = false;
 	let mut found_entry = false;
-	for line in text.lines() {
+	if let std::ops::ControlFlow::Break(value) = text.lines().try_for_each(|line| {
 		let line = line.trim();
 		if line.is_empty() || line.starts_with('#') {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if line.starts_with('[') && line.ends_with(']') {
 			in_entry = line == "[Desktop Entry]";
 			if in_entry && found_entry {
-				return Err(invalid("duplicate Desktop Entry group"));
+				return std::ops::ControlFlow::Break(Err(invalid("duplicate Desktop Entry group")));
 			}
 			found_entry |= in_entry;
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if in_entry && let Some((key, value)) = line.split_once('=') {
 			let key = key.trim().to_owned();
 			if values.insert(key, value.trim().to_owned()).is_some() {
-				return Err(invalid("duplicate desktop-entry key"));
+				return std::ops::ControlFlow::Break(Err(invalid("duplicate desktop-entry key")));
 			}
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if boolean(&values, "Hidden")? {
 		return Err(invalid("desktop entry is hidden"));
@@ -279,59 +292,79 @@ fn exec_argv(raw: &str, name: &str, icon: Option<&str>, path: &Path) -> CoreResu
 	let mut quoted = false;
 	let mut started = false;
 	let mut chars = value.chars();
-	while let Some(character) = chars.next() {
-		match character {
-			'"' => {
-				quoted = !quoted;
-				started = true;
-			},
-			'\\' => {
-				let next = chars
-					.next()
-					.ok_or_else(|| invalid("trailing backslash in desktop Exec"))?;
-				if quoted && !matches!(next, '"' | '`' | '$' | '\\') {
-					return Err(invalid("invalid quoted escape in desktop Exec"));
-				}
-				word.push(next);
-				started = true;
-			},
-			'%' if quoted => {
-				return Err(invalid("desktop Exec field codes cannot appear inside quotes"));
-			},
-			character if !quoted && character.is_ascii_whitespace() => {
-				if started {
-					words.push(std::mem::take(&mut word));
-					started = false;
-				}
-			},
-			character
-				if !quoted
-					&& matches!(
-						character,
-						'\''
-							| '>'
-							| '<'
-							| '~'
-							| '|'
-							| '&'
-							| ';'
-							| '$'
-							| '*'
-							| '?'
-							| '#'
-							| '('
-							| ')'
-							| '`'
-					) =>
-			{
-				return Err(invalid("reserved desktop Exec character must be double-quoted"));
-			},
-			'\0' => return Err(invalid("NUL in desktop Exec")),
-			character => {
-				word.push(character);
-				started = true;
-			},
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match chars.next() {
+				Some(character) => {
+					match character {
+						'"' => {
+							quoted = !quoted;
+							started = true;
+						},
+						'\\' => {
+							let next = chars
+								.next()
+								.ok_or_else(|| invalid("trailing backslash in desktop Exec"))?;
+							if quoted && !matches!(next, '"' | '`' | '$' | '\\') {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(invalid("invalid quoted escape in desktop Exec")),
+								)));
+							}
+							word.push(next);
+							started = true;
+						},
+						'%' if quoted => {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								invalid("desktop Exec field codes cannot appear inside quotes"),
+							))));
+						},
+						character if !quoted && character.is_ascii_whitespace() => {
+							if started {
+								words.push(std::mem::take(&mut word));
+								started = false;
+							}
+						},
+						character
+							if !quoted
+								&& matches!(
+									character,
+									'\''
+										| '>'
+										| '<'
+										| '~'
+										| '|'
+										| '&'
+										| ';'
+										| '$'
+										| '*'
+										| '?'
+										| '#'
+										| '('
+										| ')'
+										| '`'
+								) =>
+						{
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								invalid("reserved desktop Exec character must be double-quoted"),
+							))));
+						},
+						'\0' => {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								invalid("NUL in desktop Exec"),
+							))));
+						},
+						character => {
+							word.push(character);
+							started = true;
+						},
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	if quoted {
 		return Err(invalid("unterminated quote in desktop Exec"));
@@ -341,55 +374,75 @@ fn exec_argv(raw: &str, name: &str, icon: Option<&str>, path: &Path) -> CoreResu
 	}
 	let mut argv = Vec::with_capacity(words.len());
 	let mut file_codes = 0;
-	for (index, word) in words.into_iter().enumerate() {
-		let mut expanded = String::with_capacity(word.len());
-		let mut chars = word.chars();
-		let mut removed = false;
-		let mut icon_arguments = false;
-		while let Some(character) = chars.next() {
-			if character != '%' {
-				expanded.push(character);
-				continue;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		words.into_iter().enumerate(),
+		|(index, word)| -> CoreResult<std::ops::ControlFlow<_>> {
+			let mut expanded = String::with_capacity(word.len());
+			let mut chars = word.chars();
+			let mut removed = false;
+			let mut icon_arguments = false;
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+				|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+					match chars.next() {
+						Some(character) => {
+							if character != '%' {
+								expanded.push(character);
+								return Ok(std::ops::ControlFlow::Continue(()));
+							}
+							let code = chars
+								.next()
+								.ok_or_else(|| invalid("incomplete desktop Exec field code"))?;
+							if index == 0 && code != '%' {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(invalid("desktop Exec executable cannot contain field codes")),
+								)));
+							}
+							match code {
+								'%' => expanded.push('%'),
+								'c' => expanded.push_str(name),
+								'k' => expanded.push_str(&path.to_string_lossy()),
+								'i' if word == "%i" => {
+									icon_arguments = true;
+								},
+								'f' | 'u' => {
+									file_codes += 1;
+									removed = true;
+								},
+								'F' | 'U' if word.len() == 2 => {
+									file_codes += 1;
+									removed = true;
+								},
+								'd' | 'D' | 'n' | 'N' | 'v' | 'm' => {
+									removed = true;
+								},
+								_ => {
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(invalid(format!(
+											"unsupported or misplaced desktop Exec field code %{code}"
+										))),
+									)));
+								},
+							}
+							Ok(std::ops::ControlFlow::Continue(()))
+						},
+						_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+					}
+				},
+			)? {
+				return Ok(std::ops::ControlFlow::Break(value));
 			}
-			let code = chars
-				.next()
-				.ok_or_else(|| invalid("incomplete desktop Exec field code"))?;
-			if index == 0 && code != '%' {
-				return Err(invalid("desktop Exec executable cannot contain field codes"));
+			if icon_arguments {
+				if let Some(icon) = icon.filter(|icon| !icon.is_empty()) {
+					argv.push("--icon".to_owned());
+					argv.push(icon.to_owned());
+				}
+			} else if !removed || !expanded.is_empty() {
+				argv.push(expanded);
 			}
-			match code {
-				'%' => expanded.push('%'),
-				'c' => expanded.push_str(name),
-				'k' => expanded.push_str(&path.to_string_lossy()),
-				'i' if word == "%i" => {
-					icon_arguments = true;
-				},
-				'f' | 'u' => {
-					file_codes += 1;
-					removed = true;
-				},
-				'F' | 'U' if word.len() == 2 => {
-					file_codes += 1;
-					removed = true;
-				},
-				'd' | 'D' | 'n' | 'N' | 'v' | 'm' => {
-					removed = true;
-				},
-				_ => {
-					return Err(invalid(format!(
-						"unsupported or misplaced desktop Exec field code %{code}"
-					)));
-				},
-			}
-		}
-		if icon_arguments {
-			if let Some(icon) = icon.filter(|icon| !icon.is_empty()) {
-				argv.push("--icon".to_owned());
-				argv.push(icon.to_owned());
-			}
-		} else if !removed || !expanded.is_empty() {
-			argv.push(expanded);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	if file_codes > 1 {
 		return Err(invalid("desktop Exec has more than one file/URL field code"));
@@ -527,22 +580,22 @@ impl Entry {
 fn processes() -> HashMap<PathBuf, Vec<u32>> {
 	let mut processes: HashMap<PathBuf, Vec<u32>> = HashMap::new();
 	if let Ok(entries) = fs::read_dir("/proc") {
-		for entry in entries.flatten() {
+		IntoIterator::into_iter(entries.flatten()).for_each(|entry| {
 			let Some(pid) = entry
 				.file_name()
 				.to_str()
 				.and_then(|name| name.parse::<u32>().ok())
 			else {
-				continue;
+				return;
 			};
 			if let Ok(exe) = fs::read_link(entry.path().join("exe")) {
 				processes.entry(exe).or_default().push(pid);
 			}
-		}
+		});
 	}
-	for pids in processes.values_mut() {
+	processes.values_mut().for_each(|pids| {
 		pids.sort_unstable();
-	}
+	});
 	processes
 }
 
@@ -552,22 +605,22 @@ pub(super) fn list() -> CoreResult<Vec<Application>> {
 	let bus = run(BusConnection::session()).ok();
 	let mut seen = HashSet::new();
 	let mut applications = Vec::new();
-	for root in data_roots() {
+	IntoIterator::into_iter(data_roots()).for_each(|root| {
 		let mut files = Vec::new();
 		desktop_files(&root, &mut files);
 		files.sort();
-		for path in files {
+		IntoIterator::into_iter(files).for_each(|path| {
 			let id = desktop_id(&root, &path);
 			// Reserve IDs before parsing: Hidden=true is a tombstone, not a
 			// reason to rediscover the lower-precedence system entry.
 			if !seen.insert(id.clone()) {
-				continue;
+				return;
 			}
 			if let Ok(entry) = read_entry(&path, id) {
 				applications.push(entry.application(&processes, bus.as_ref()));
 			}
-		}
-	}
+		});
+	});
 	applications.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
 	Ok(applications)
 }
@@ -795,63 +848,75 @@ impl Activation {
 		terminal: bool,
 	) -> CoreResult<()> {
 		let deadline = Instant::now() + Duration::from_secs(5);
-		let window = loop {
-			let mut application_pids = Vec::new();
-			if let Some(pid) = known_pid {
-				application_pids.push(pid);
-			}
-			if terminal {
-				if let Some(pids) = executable.and_then(|executable| processes().remove(executable)) {
-					application_pids.extend(pids);
+		let window = match omp_continuum::try_unfold(
+			|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				let mut application_pids = Vec::new();
+				if let Some(pid) = known_pid {
+					application_pids.push(pid);
 				}
-				// Terminal windows belong to the emulator, not the command it
-				// runs. Only verified /proc ancestors are eligible for focus.
-				for index in 0..application_pids.len() {
-					let mut current = application_pids[index];
-					for _ in 0..64 {
-						let Ok(stat) = fs::read_to_string(format!("/proc/{current}/stat")) else {
-							break;
-						};
-						let Some((_, fields)) = stat.rsplit_once(')') else {
-							break;
-						};
-						let Some(parent) = fields
-							.split_ascii_whitespace()
-							.nth(1)
-							.and_then(|value| value.parse::<u32>().ok())
-						else {
-							break;
-						};
-						if parent <= 1 || parent == current {
-							break;
-						}
-						application_pids.push(parent);
-						current = parent;
+				if terminal {
+					if let Some(pids) = executable.and_then(|executable| processes().remove(executable))
+					{
+						application_pids.extend(pids);
 					}
+					// Terminal windows belong to the emulator, not the command it
+					// runs. Only verified /proc ancestors are eligible for focus.
+					(0..application_pids.len()).for_each(|index| {
+						let mut current = application_pids[index];
+						let _ = (0..64).try_for_each(|_| {
+							let Ok(stat) = fs::read_to_string(format!("/proc/{current}/stat")) else {
+								return std::ops::ControlFlow::Break(());
+							};
+							let Some((_, fields)) = stat.rsplit_once(')') else {
+								return std::ops::ControlFlow::Break(());
+							};
+							let Some(parent) = fields
+								.split_ascii_whitespace()
+								.nth(1)
+								.and_then(|value| value.parse::<u32>().ok())
+							else {
+								return std::ops::ControlFlow::Break(());
+							};
+							if parent <= 1 || parent == current {
+								return std::ops::ControlFlow::Break(());
+							}
+							application_pids.push(parent);
+							current = parent;
+							std::ops::ControlFlow::Continue(())
+						});
+					});
 				}
-			}
-			let clients = self.property(self.root, self.clients, AtomEnum::WINDOW)?;
-			let window = clients.into_iter().find(|&window| {
-				let Ok(pids) = self.property(window, self.pid, AtomEnum::CARDINAL) else {
-					return false;
-				};
-				pids.first().is_some_and(|pid| {
-					application_pids.contains(pid)
-						|| executable.is_some_and(|executable| {
-							fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|path| path == executable)
-						})
-				})
-			});
-			if let Some(window) = window {
-				break window;
-			}
-			if Instant::now() >= deadline {
-				return Err(DesktopError::timeout(
-					"application is launched/running, but no X11 window with a verifiable executable \
-					 PID appeared; wrappers and sandboxed applications may not expose one",
-				));
-			}
-			thread::sleep(Duration::from_millis(50));
+				let clients = self.property(self.root, self.clients, AtomEnum::WINDOW)?;
+				let window = clients.into_iter().find(|&window| {
+					let Ok(pids) = self.property(window, self.pid, AtomEnum::CARDINAL) else {
+						return false;
+					};
+					pids.first().is_some_and(|pid| {
+						application_pids.contains(pid)
+							|| executable.is_some_and(|executable| {
+								fs::read_link(format!("/proc/{pid}/exe"))
+									.is_ok_and(|path| path == executable)
+							})
+					})
+				});
+				if let Some(window) = window {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(window)));
+				}
+				if Instant::now() >= deadline {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						DesktopError::timeout(
+							"application is launched/running, but no X11 window with a verifiable \
+							 executable PID appeared; wrappers and sandboxed applications may not expose \
+							 one",
+						),
+					))));
+				}
+				thread::sleep(Duration::from_millis(50));
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		};
 		let current = self
 			.property(self.root, self.active, AtomEnum::WINDOW)?
@@ -873,22 +938,23 @@ impl Activation {
 			.map_err(x11_error)?;
 		self.connection.flush().map_err(x11_error)?;
 		let deadline = Instant::now() + Duration::from_secs(1);
-		loop {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			if self
 				.property(self.root, self.active, AtomEnum::WINDOW)?
 				.first()
 				== Some(&window)
 			{
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			if Instant::now() >= deadline {
-				return Err(DesktopError::timeout(
+				return Ok(std::ops::ControlFlow::Break(Err(DesktopError::timeout(
 					"application is running, but the X11 window manager did not honor its activation \
 					 request",
-				));
+				))));
 			}
 			thread::sleep(Duration::from_millis(25));
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 }
 

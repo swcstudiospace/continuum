@@ -9,106 +9,106 @@ use crate::mermaid::{lex::Cursor, text::normalize_label};
 /// Parse Mermaid `classDiagram` source into its logical classes and
 /// relationships.
 pub fn parse_class_diagram(text: &str) -> ClassDiagram {
-	let lines: Vec<&str> = text
-		.split('\n')
-		.map(str::trim)
-		.filter(|line| !line.is_empty() && !line.starts_with("%%"))
-		.collect();
 	let mut diagram = ClassDiagram::default();
 	let mut class_indices = HashMap::<String, usize>::new();
 	let mut current_namespace: Option<ClassNamespace> = None;
 	let mut current_class: Option<usize> = None;
 	let mut brace_depth = 0;
 
-	for line in lines.into_iter().skip(1) {
-		if let Some(class_index) = current_class.filter(|_| brace_depth > 0) {
-			if line == "}" {
-				brace_depth -= 1;
-				if brace_depth == 0 {
-					current_class = None;
+	text
+		.split('\n')
+		.map(str::trim)
+		.filter(|line| !line.is_empty() && !line.starts_with("%%"))
+		.skip(1)
+		.for_each(|line| {
+			if let Some(class_index) = current_class.filter(|_| brace_depth > 0) {
+				if line == "}" {
+					brace_depth -= 1;
+					if brace_depth == 0 {
+						current_class = None;
+					}
+					return;
 				}
-				continue;
+
+				if let Some(annotation) = parse_annotation(line) {
+					diagram.classes[class_index].annotation = Some(annotation.to_owned());
+					return;
+				}
+
+				if let Some((member, is_method)) = parse_member(line) {
+					let class = &mut diagram.classes[class_index];
+					if is_method {
+						class.methods.push(member);
+					} else {
+						class.attributes.push(member);
+					}
+				}
+				return;
 			}
 
-			if let Some(annotation) = parse_annotation(line) {
+			if let Some(name) = parse_namespace(line) {
+				current_namespace =
+					Some(ClassNamespace { name: name.to_owned(), class_ids: Vec::new() });
+				return;
+			}
+
+			if line == "}" && current_namespace.is_some() {
+				diagram
+					.namespaces
+					.push(current_namespace.take().expect("namespace checked above"));
+				return;
+			}
+
+			if let Some((id, generic)) = parse_class_block(line) {
+				let class_index = ensure_class(&mut diagram.classes, &mut class_indices, id);
+				if let Some(generic) = generic {
+					diagram.classes[class_index].label = format!("{id}<{generic}>");
+				}
+				current_class = Some(class_index);
+				brace_depth = 1;
+				if let Some(namespace) = &mut current_namespace {
+					namespace.class_ids.push(id.to_owned());
+				}
+				return;
+			}
+
+			if let Some((id, generic)) = parse_class_only(line) {
+				let class_index = ensure_class(&mut diagram.classes, &mut class_indices, id);
+				if let Some(generic) = generic {
+					diagram.classes[class_index].label = format!("{id}<{generic}>");
+				}
+				if let Some(namespace) = &mut current_namespace {
+					namespace.class_ids.push(id.to_owned());
+				}
+				return;
+			}
+
+			if let Some((id, annotation)) = parse_inline_annotation(line) {
+				let class_index = ensure_class(&mut diagram.classes, &mut class_indices, id);
 				diagram.classes[class_index].annotation = Some(annotation.to_owned());
-				continue;
+				return;
 			}
 
-			if let Some((member, is_method)) = parse_member(line) {
-				let class = &mut diagram.classes[class_index];
-				if is_method {
-					class.methods.push(member);
-				} else {
-					class.attributes.push(member);
+			if let Some((id, rest)) = parse_inline_member(line)
+				&& !relationship_in_member(rest)
+			{
+				let class_index = ensure_class(&mut diagram.classes, &mut class_indices, id);
+				if let Some((member, is_method)) = parse_member(rest) {
+					if is_method {
+						diagram.classes[class_index].methods.push(member);
+					} else {
+						diagram.classes[class_index].attributes.push(member);
+					}
 				}
+				return;
 			}
-			continue;
-		}
 
-		if let Some(name) = parse_namespace(line) {
-			current_namespace =
-				Some(ClassNamespace { name: name.to_owned(), class_ids: Vec::new() });
-			continue;
-		}
-
-		if line == "}" && current_namespace.is_some() {
-			diagram
-				.namespaces
-				.push(current_namespace.take().expect("namespace checked above"));
-			continue;
-		}
-
-		if let Some((id, generic)) = parse_class_block(line) {
-			let class_index = ensure_class(&mut diagram.classes, &mut class_indices, id);
-			if let Some(generic) = generic {
-				diagram.classes[class_index].label = format!("{id}<{generic}>");
+			if let Some(relationship) = parse_relationship(line) {
+				ensure_class(&mut diagram.classes, &mut class_indices, &relationship.from);
+				ensure_class(&mut diagram.classes, &mut class_indices, &relationship.to);
+				diagram.relationships.push(relationship);
 			}
-			current_class = Some(class_index);
-			brace_depth = 1;
-			if let Some(namespace) = &mut current_namespace {
-				namespace.class_ids.push(id.to_owned());
-			}
-			continue;
-		}
-
-		if let Some((id, generic)) = parse_class_only(line) {
-			let class_index = ensure_class(&mut diagram.classes, &mut class_indices, id);
-			if let Some(generic) = generic {
-				diagram.classes[class_index].label = format!("{id}<{generic}>");
-			}
-			if let Some(namespace) = &mut current_namespace {
-				namespace.class_ids.push(id.to_owned());
-			}
-			continue;
-		}
-
-		if let Some((id, annotation)) = parse_inline_annotation(line) {
-			let class_index = ensure_class(&mut diagram.classes, &mut class_indices, id);
-			diagram.classes[class_index].annotation = Some(annotation.to_owned());
-			continue;
-		}
-
-		if let Some((id, rest)) = parse_inline_member(line)
-			&& !relationship_in_member(rest)
-		{
-			let class_index = ensure_class(&mut diagram.classes, &mut class_indices, id);
-			if let Some((member, is_method)) = parse_member(rest) {
-				if is_method {
-					diagram.classes[class_index].methods.push(member);
-				} else {
-					diagram.classes[class_index].attributes.push(member);
-				}
-			}
-			continue;
-		}
-
-		if let Some(relationship) = parse_relationship(line) {
-			ensure_class(&mut diagram.classes, &mut class_indices, &relationship.from);
-			ensure_class(&mut diagram.classes, &mut class_indices, &relationship.to);
-			diagram.relationships.push(relationship);
-		}
-	}
+		});
 
 	diagram
 }
@@ -170,32 +170,41 @@ fn parse_inline_annotation(line: &str) -> Option<(&str, &str)> {
 		return None;
 	}
 	let id_start = cursor.pos();
-	while let Some(ch) = cursor.peek() {
-		if ch == '{' || ch.is_whitespace() {
-			let id_end = cursor.pos();
-			if id_end == id_start {
-				return None;
-			}
-			let candidate = cursor.pos();
-			cursor.skip_ws();
-			if cursor.eat_char('{') {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match cursor.peek() {
+		Some(ch) => {
+			if ch == '{' || ch.is_whitespace() {
+				let id_end = cursor.pos();
+				if id_end == id_start {
+					return Some(std::ops::ControlFlow::Break(None));
+				}
+				let candidate = cursor.pos();
 				cursor.skip_ws();
-				if cursor.eat("<<")
-					&& let Some(annotation) = cursor.ident()
-					&& cursor.eat(">>")
-				{
+				if cursor.eat_char('{') {
 					cursor.skip_ws();
-					if cursor.eat_char('}') && cursor.at_end() {
-						return Some((&line[id_start..id_end], annotation));
+					if cursor.eat("<<")
+						&& let Some(annotation) = cursor.ident()
+						&& cursor.eat(">>")
+					{
+						cursor.skip_ws();
+						if cursor.eat_char('}') && cursor.at_end() {
+							return Some(std::ops::ControlFlow::Break(Some((
+								&line[id_start..id_end],
+								annotation,
+							))));
+						}
 					}
 				}
+				cursor.reset(candidate);
+				if ch.is_whitespace() {
+					return Some(std::ops::ControlFlow::Break(None));
+				}
 			}
-			cursor.reset(candidate);
-			if ch.is_whitespace() {
-				return None;
-			}
-		}
-		cursor.bump();
+			cursor.bump();
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	None
 }
@@ -215,29 +224,40 @@ fn parse_annotation(line: &str) -> Option<&str> {
 fn parse_inline_member(line: &str) -> Option<(&str, &str)> {
 	let mut cursor = Cursor::new(line);
 	let id_start = cursor.pos();
-	while let Some(ch) = cursor.peek() {
-		if ch == ':' {
-			let id_end = cursor.pos();
-			if id_end > id_start {
-				let mut candidate = cursor;
-				candidate.bump();
-				if let Some(member) = capture_after_greedy_ws(candidate.rest()) {
-					return Some((&line[id_start..id_end], member));
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match cursor.peek() {
+		Some(ch) => {
+			if ch == ':' {
+				let id_end = cursor.pos();
+				if id_end > id_start {
+					let mut candidate = cursor;
+					candidate.bump();
+					if let Some(member) = capture_after_greedy_ws(candidate.rest()) {
+						return Some(std::ops::ControlFlow::Break(Some((
+							&line[id_start..id_end],
+							member,
+						))));
+					}
 				}
+			} else if ch.is_whitespace() {
+				let id_end = cursor.pos();
+				if id_end == id_start {
+					return Some(std::ops::ControlFlow::Break(None));
+				}
+				cursor.skip_ws();
+				if !cursor.eat_char(':') {
+					return Some(std::ops::ControlFlow::Break(None));
+				}
+				return Some(std::ops::ControlFlow::Break(
+					capture_after_greedy_ws(cursor.rest())
+						.map(|member| (&line[id_start..id_end], member)),
+				));
 			}
-		} else if ch.is_whitespace() {
-			let id_end = cursor.pos();
-			if id_end == id_start {
-				return None;
-			}
-			cursor.skip_ws();
-			if !cursor.eat_char(':') {
-				return None;
-			}
-			return capture_after_greedy_ws(cursor.rest())
-				.map(|member| (&line[id_start..id_end], member));
-		}
-		cursor.bump();
+			cursor.bump();
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	None
 }
@@ -291,31 +311,33 @@ fn parse_optional_cardinality<'a>(cursor: &mut Cursor<'a>) -> Option<&'a str> {
 
 fn parse_relationship_target<'a>(cursor: &mut Cursor<'a>) -> Option<(&'a str, Option<&'a str>)> {
 	let target_start = cursor.pos();
-	while let Some(ch) = cursor.peek() {
+	omp_continuum::unfold(|| {
+		let Some(ch) = cursor.peek() else {
+			return Some((cursor.pos() > target_start).then(|| (cursor.since(target_start), None)));
+		};
 		if ch == ':' {
 			let target_end = cursor.pos();
 			if target_end > target_start {
 				let mut candidate = *cursor;
 				candidate.bump();
 				if let Some(label) = capture_after_greedy_ws(candidate.rest()) {
-					return Some((cursor.since(target_start), Some(label)));
+					return Some(Some((cursor.since(target_start), Some(label))));
 				}
 			}
 		} else if ch.is_whitespace() {
 			if cursor.pos() == target_start {
-				return None;
+				return Some(None);
 			}
 			let target = cursor.since(target_start);
 			cursor.skip_ws();
 			if !cursor.eat_char(':') {
-				return None;
+				return Some(None);
 			}
-			let label = capture_after_greedy_ws(cursor.rest())?;
-			return Some((target, Some(label)));
+			return Some(capture_after_greedy_ws(cursor.rest()).map(|label| (target, Some(label))));
 		}
 		cursor.bump();
-	}
-	(cursor.pos() > target_start).then(|| (cursor.since(target_start), None))
+		None
+	})
 }
 
 fn ensure_class(

@@ -155,16 +155,14 @@ fn validate_snapshot(context: &Context, snapshot: &Snapshot) -> Result<()> {
 
 fn xml(value: &str) -> String {
 	let mut escaped = String::with_capacity(value.len());
-	for character in value.chars() {
-		match character {
-			'&' => escaped.push_str("&amp;"),
-			'<' => escaped.push_str("&lt;"),
-			'>' => escaped.push_str("&gt;"),
-			'"' => escaped.push_str("&quot;"),
-			'\'' => escaped.push_str("&apos;"),
-			_ => escaped.push(character),
-		}
-	}
+	value.chars().for_each(|character| match character {
+		'&' => escaped.push_str("&amp;"),
+		'<' => escaped.push_str("&lt;"),
+		'>' => escaped.push_str("&gt;"),
+		'"' => escaped.push_str("&quot;"),
+		'\'' => escaped.push_str("&apos;"),
+		_ => escaped.push(character),
+	});
 	escaped
 }
 

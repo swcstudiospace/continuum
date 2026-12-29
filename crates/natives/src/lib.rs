@@ -233,23 +233,28 @@ fn rayon_pool_plan(desired: usize, spawnable: usize) -> RayonPoolPlan {
 fn probe_spawnable_workers(target: usize) -> usize {
 	let keep_running = Arc::new(AtomicBool::new(true));
 	let mut handles = Vec::with_capacity(target);
-	for _ in 0..target {
+	let _ = (0..target).try_for_each(|_| {
 		let keep = Arc::clone(&keep_running);
 		match std::thread::Builder::new().spawn(move || {
-			while keep.load(Ordering::Relaxed) {
+			omp_continuum::unfold(|| {
+				if !(keep.load(Ordering::Relaxed)) {
+					return Some(());
+				}
 				std::thread::park_timeout(std::time::Duration::from_millis(1));
-			}
+				None
+			});
 		}) {
 			Ok(handle) => handles.push(handle),
-			Err(_) => break,
+			Err(_) => return std::ops::ControlFlow::Break(()),
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	let spawned = handles.len();
 	keep_running.store(false, Ordering::Relaxed);
-	for handle in handles {
+	IntoIterator::into_iter(handles).for_each(|handle| {
 		handle.thread().unpark();
 		let _ = handle.join();
-	}
+	});
 	spawned
 }
 
@@ -326,13 +331,20 @@ const VERSION_STAMP_MAGIC_LEN: usize = 25;
 const fn version_stamp_placeholder() -> [u8; VERSION_STAMP_LEN] {
 	let magic = b"PI_NATIVES_VERSION_STAMP:";
 	assert!(magic.len() == VERSION_STAMP_MAGIC_LEN);
-	let mut out = [0u8; VERSION_STAMP_LEN];
-	let mut i = 0;
-	while i < magic.len() {
-		out[i] = magic[i];
-		i += 1;
+	copy_from(magic, 0, [0u8; VERSION_STAMP_LEN])
+}
+
+/// `out` with `source[at..]` copied over the same positions.
+const fn copy_from(
+	source: &[u8],
+	at: usize,
+	mut out: [u8; VERSION_STAMP_LEN],
+) -> [u8; VERSION_STAMP_LEN] {
+	if at == source.len() {
+		return out;
 	}
-	out
+	out[at] = source[at];
+	copy_from(source, at + 1, out)
 }
 
 /// Post-link release stamp. The build pipeline

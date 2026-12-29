@@ -241,10 +241,13 @@ async fn session(shared: Arc<Shared>, stream: platform::Stream, commands: mpsc::
 async fn transmit(
 	shared: &Shared,
 	stream: &platform::Stream,
-	mut commands: mpsc::Receiver<Command>,
+	commands: mpsc::Receiver<Command>,
 ) -> io::Result<()> {
-	while let Some(command) = commands.recv().await {
-		timeout(REQUEST_TIMEOUT, async {
+	omp_continuum::drive(commands, move |mut commands| async move {
+		let Some(command) = commands.recv().await else {
+			return std::ops::ControlFlow::Break(Ok(()));
+		};
+		let sent = timeout(REQUEST_TIMEOUT, async {
 			match command {
 				Command::Open(request, step) => {
 					write_frame(stream, OPEN, "", &request.to_le_bytes(), step.as_bytes()).await
@@ -258,9 +261,14 @@ async fn transmit(
 				},
 			}
 		})
-		.await??;
-	}
-	Ok(())
+		.await;
+		match sent {
+			Ok(Ok(())) => std::ops::ControlFlow::Continue(commands),
+			Ok(Err(err)) => std::ops::ControlFlow::Break(Err(err)),
+			Err(elapsed) => std::ops::ControlFlow::Break(Err(io::Error::from(elapsed))),
+		}
+	})
+	.await
 }
 
 struct Delivery {
@@ -278,83 +286,112 @@ async fn receive(shared: &Arc<Shared>, stream: &platform::Stream) -> io::Result<
 	// All route workers share the count and byte limits, but a slow directory
 	// snapshot on one route cannot hold up an unrelated writer's pre-write ACK.
 	let slots = Arc::new(Semaphore::new(OWNER_DELIVERIES));
-	loop {
-		let len = read_len(stream).await?;
-		// Reserve before allocating, including the frame currently being read
-		// from the socket.
-		let permit = Arc::clone(&budget)
-			.acquire_many_owned(len as u32)
-			.await
-			.map_err(io::Error::other)?;
-		let frame = timeout(REQUEST_TIMEOUT, read_payload(stream, len)).await??;
-		let (kind, id, body) = fields(&frame)?;
-		match kind {
-			OPENED => shared.opened(sequence(body)?, id)?,
-			DELIVERY if id.is_empty() => {
-				let (seq, event) = body
-					.split_first_chunk::<8>()
-					.ok_or(io::ErrorKind::InvalidData)?;
-				let seq = u64::from_le_bytes(*seq);
-				let (kind, id, data) = fields(event)?;
-				if seq == 0 || id.is_empty() || !matches!(kind, TOUCH | FILTERED_TOUCH | CHANGES) {
-					return Err(io::ErrorKind::InvalidData.into());
-				}
-				let body_at = len - data.len();
-				{
-					let book = shared.book.lock();
-					if let Some((id, worker)) = book.routes.get_key_value(id)
-						&& let Ok(slot) = Arc::clone(&slots).try_acquire_owned()
-					{
-						let job = Delivery {
-							seq,
-							kind,
-							id: Arc::clone(id),
-							frame,
-							body_at,
-							_permit: permit,
-							_slot: slot,
-						};
-						if worker.try_send(job).is_ok() {
-							continue;
-						}
-					}
-				}
-				shared.enqueue(Command::Receipt(seq, None))?;
-			},
-			_ => return Err(io::ErrorKind::InvalidData.into()),
+	let (budget, slots) = (&budget, &slots);
+	omp_continuum::drive((), move |()| async move {
+		match receive_frame(shared, stream, budget, slots).await {
+			Ok(()) => std::ops::ControlFlow::Continue(()),
+			Err(err) => std::ops::ControlFlow::Break(Err(err)),
 		}
-	}
+	})
+	.await
 }
 
-async fn snapshot(shared: &Arc<Shared>, mut jobs: mpsc::Receiver<Delivery>) -> io::Result<()> {
-	while let Some(job) = jobs.recv().await {
-		let seq = job.seq;
-		let owner = Arc::clone(shared);
-		let result = tokio::task::spawn_blocking(move || {
-			// Validate again at admission to disk work, not just at admission to
-			// the queue.
-			if !owner.book.lock().routes.contains_key(&job.id) {
-				return None;
-			}
-			let body = &job.frame[job.body_at..];
-			let ack = match job.kind {
-				TOUCH => u8::from(omp_vfs::report_touch(&job.id, omp_vfs::decode_touch_path(body)?)),
-				FILTERED_TOUCH => {
-					match omp_vfs::report_filtered_touch(&job.id, omp_vfs::decode_touch_path(body)?) {
-						omp_vfs::TouchDisposition::Refused => 0,
-						omp_vfs::TouchDisposition::Handled => 1,
-						omp_vfs::TouchDisposition::SkipParent => SKIP_PARENT,
-					}
-				},
-				CHANGES => u8::from(omp_vfs::report_touch_changes(&job.id, body)),
-				_ => unreachable!("validated delivery kind"),
-			};
-			(ack != 0).then_some((job.id, ack))
-		})
+/// Reads one broker frame and hands it to its route.
+async fn receive_frame(
+	shared: &Arc<Shared>,
+	stream: &platform::Stream,
+	budget: &Arc<Semaphore>,
+	slots: &Arc<Semaphore>,
+) -> io::Result<()> {
+	let len = read_len(stream).await?;
+	// Reserve before allocating, including the frame currently being read
+	// from the socket.
+	let permit = Arc::clone(budget)
+		.acquire_many_owned(len as u32)
 		.await
 		.map_err(io::Error::other)?;
-		shared.enqueue(Command::Receipt(seq, result))?;
+	let frame = timeout(REQUEST_TIMEOUT, read_payload(stream, len)).await??;
+	let (kind, id, body) = fields(&frame)?;
+	match kind {
+		OPENED => shared.opened(sequence(body)?, id)?,
+		DELIVERY if id.is_empty() => {
+			let (seq, event) = body
+				.split_first_chunk::<8>()
+				.ok_or(io::ErrorKind::InvalidData)?;
+			let seq = u64::from_le_bytes(*seq);
+			let (kind, id, data) = fields(event)?;
+			if seq == 0 || id.is_empty() || !matches!(kind, TOUCH | FILTERED_TOUCH | CHANGES) {
+				return Err(io::ErrorKind::InvalidData.into());
+			}
+			let body_at = len - data.len();
+			{
+				let book = shared.book.lock();
+				if let Some((id, worker)) = book.routes.get_key_value(id)
+					&& let Ok(slot) = Arc::clone(slots).try_acquire_owned()
+				{
+					let job = Delivery {
+						seq,
+						kind,
+						id: Arc::clone(id),
+						frame,
+						body_at,
+						_permit: permit,
+						_slot: slot,
+					};
+					if worker.try_send(job).is_ok() {
+						return Ok(());
+					}
+				}
+			}
+			shared.enqueue(Command::Receipt(seq, None))?;
+		},
+		_ => return Err(io::ErrorKind::InvalidData.into()),
 	}
+	Ok(())
+}
+
+async fn snapshot(shared: &Arc<Shared>, jobs: mpsc::Receiver<Delivery>) -> io::Result<()> {
+	omp_continuum::drive(jobs, move |mut jobs| async move {
+		let Some(job) = jobs.recv().await else {
+			return std::ops::ControlFlow::Break(Ok(()));
+		};
+		match snapshot_delivery(shared, job).await {
+			Ok(()) => std::ops::ControlFlow::Continue(jobs),
+			Err(err) => std::ops::ControlFlow::Break(Err(err)),
+		}
+	})
+	.await
+}
+
+/// Reports one delivery to the VFS off the async threads and queues its
+/// receipt.
+async fn snapshot_delivery(shared: &Arc<Shared>, job: Delivery) -> io::Result<()> {
+	let seq = job.seq;
+	let owner = Arc::clone(shared);
+	let result = tokio::task::spawn_blocking(move || {
+		// Validate again at admission to disk work, not just at admission to
+		// the queue.
+		if !owner.book.lock().routes.contains_key(&job.id) {
+			return None;
+		}
+		let body = &job.frame[job.body_at..];
+		let ack = match job.kind {
+			TOUCH => u8::from(omp_vfs::report_touch(&job.id, omp_vfs::decode_touch_path(body)?)),
+			FILTERED_TOUCH => {
+				match omp_vfs::report_filtered_touch(&job.id, omp_vfs::decode_touch_path(body)?) {
+					omp_vfs::TouchDisposition::Refused => 0,
+					omp_vfs::TouchDisposition::Handled => 1,
+					omp_vfs::TouchDisposition::SkipParent => SKIP_PARENT,
+				}
+			},
+			CHANGES => u8::from(omp_vfs::report_touch_changes(&job.id, body)),
+			_ => unreachable!("validated delivery kind"),
+		};
+		(ack != 0).then_some((job.id, ack))
+	})
+	.await
+	.map_err(io::Error::other)?;
+	shared.enqueue(Command::Receipt(seq, result))?;
 	Ok(())
 }
 

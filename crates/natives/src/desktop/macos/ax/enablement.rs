@@ -211,16 +211,17 @@ fn enable_manual(app: &AXUIElement) {
 /// passed; whether one appeared.
 fn wait_for_web_content(window: &AXUIElement) -> CoreResult<bool> {
 	let deadline = Instant::now() + READY_WAIT;
-	loop {
+	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if has_web_content(window, deadline)? {
-			return Ok(true);
+			return Ok(std::ops::ControlFlow::Break(Ok(true)));
 		}
 		let left = deadline.saturating_duration_since(Instant::now());
 		if left.is_zero() {
-			return Ok(false);
+			return Ok(std::ops::ControlFlow::Break(Ok(false)));
 		}
 		control::wait(READY_POLL.min(left))?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 /// Searches `window` for a web area with children, giving each request at
@@ -228,33 +229,44 @@ fn wait_for_web_content(window: &AXUIElement) -> CoreResult<bool> {
 fn has_web_content(window: &AXUIElement, deadline: Instant) -> CoreResult<bool> {
 	let mut queue = VecDeque::from([(window.retain(), 0)]);
 	let mut visited = 0;
-	while let Some((element, depth)) = queue.pop_front() {
-		visited += 1;
-		if !budget(&element, deadline)? {
-			return Ok(false);
-		}
-		let Some(children) = copy_attribute(&element, "AXChildren").and_then(element_list) else {
-			continue;
-		};
-		if children.is_empty() {
-			continue;
-		}
-		if !budget(&element, deadline)? {
-			return Ok(false);
-		}
-		if copy_string(&element, "AXRole").as_deref() == Some("AXWebArea") {
-			return Ok(true);
-		}
-		if depth < READY_SEARCH_DEPTH {
-			let remaining = READY_SEARCH_NODES - visited - queue.len();
-			queue.extend(
-				children
-					.iter()
-					.take(remaining)
-					.filter_map(|child| child.downcast::<AXUIElement>().ok())
-					.map(|child| (child, depth + 1)),
-			);
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match queue.pop_front() {
+				Some((element, depth)) => {
+					visited += 1;
+					if !budget(&element, deadline)? {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false))));
+					}
+					let Some(children) = copy_attribute(&element, "AXChildren").and_then(element_list)
+					else {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					};
+					if children.is_empty() {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					}
+					if !budget(&element, deadline)? {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false))));
+					}
+					if copy_string(&element, "AXRole").as_deref() == Some("AXWebArea") {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(true))));
+					}
+					if depth < READY_SEARCH_DEPTH {
+						let remaining = READY_SEARCH_NODES - visited - queue.len();
+						queue.extend(
+							children
+								.iter()
+								.take(remaining)
+								.filter_map(|child| child.downcast::<AXUIElement>().ok())
+								.map(|child| (child, depth + 1)),
+						);
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	Ok(false)
 }

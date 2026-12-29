@@ -58,33 +58,55 @@ impl X11Capture {
 		const MAX_CHILDREN: usize = 256;
 		let mut parents = vec![client];
 		let mut count: usize = 0;
-		while let Some(parent) = parents.pop() {
-			check()?;
-			let tree = self
-				.conn
-				.query_tree(parent)
-				.map_err(request_failed)?
-				.reply()
-				.map_err(request_failed)?;
-			count += tree.children.len();
-			if count > MAX_CHILDREN {
-				return Err(unavailable());
-			}
-			for child in tree.children {
-				let attr = self
-					.conn
-					.get_window_attributes(child)
-					.map_err(request_failed)?
-					.reply()
-					.map_err(request_failed)?;
-				if attr.map_state != MapState::VIEWABLE || attr.class == WindowClass::INPUT_ONLY {
-					continue;
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				match parents.pop() {
+					Some(parent) => {
+						check()?;
+						let tree = self
+							.conn
+							.query_tree(parent)
+							.map_err(request_failed)?
+							.reply()
+							.map_err(request_failed)?;
+						count += tree.children.len();
+						if count > MAX_CHILDREN {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								unavailable(),
+							))));
+						}
+						if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+							IntoIterator::into_iter(tree.children),
+							|child| -> CoreResult<std::ops::ControlFlow<_>> {
+								let attr = self
+									.conn
+									.get_window_attributes(child)
+									.map_err(request_failed)?
+									.reply()
+									.map_err(request_failed)?;
+								if attr.map_state != MapState::VIEWABLE
+									|| attr.class == WindowClass::INPUT_ONLY
+								{
+									return Ok(std::ops::ControlFlow::Continue(()));
+								}
+								if attr.override_redirect
+									|| viewer::x11_client_owner(&self.conn, child)? != owner
+								{
+									return Ok(std::ops::ControlFlow::Break(Err(unavailable())));
+								}
+								parents.push(child);
+								Ok(std::ops::ControlFlow::Continue(()))
+							},
+						)? {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+					_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				}
-				if attr.override_redirect || viewer::x11_client_owner(&self.conn, child)? != owner {
-					return Err(unavailable());
-				}
-				parents.push(child);
-			}
+			},
+		)? {
+			return value;
 		}
 		Ok(())
 	}

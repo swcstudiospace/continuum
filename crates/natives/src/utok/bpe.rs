@@ -220,7 +220,7 @@ impl RankTable {
 		let mut short = HashMap::with_capacity_and_hasher(short_count.max(n / 2), Fx::default());
 		let mut long = FxMap::default();
 		let mut max_token_len = 0usize;
-		for rank in 0..n as u32 {
+		(0..n as u32).for_each(|rank| {
 			let key = read_token(&mut p);
 			if !key.is_empty() {
 				if let [a, b] = key {
@@ -232,7 +232,7 @@ impl RankTable {
 				}
 				max_token_len = max_token_len.max(key.len());
 			}
-		}
+		});
 		assert!(p.is_empty(), "utoken: trailing bytes in UTOK1 blob");
 		let id = NEXT_TABLE_ID.fetch_add(1, Ordering::Relaxed);
 		Self { pairs, short, long, max_token_len, id }
@@ -328,13 +328,13 @@ impl RankTable {
 		// the rank of the pair formed after a merge at the end.
 		let mut parts: Vec<(usize, u32)> = Vec::with_capacity(piece.len() + 1);
 		let mut min_rank: (u32, usize) = (u32::MAX, usize::MAX);
-		for (i, pair) in piece.array_windows::<2>().enumerate() {
+		IntoIterator::into_iter(piece.array_windows::<2>().enumerate()).for_each(|(i, pair)| {
 			let rank = rank_of(pair);
 			if rank < min_rank.0 {
 				min_rank = (rank, i);
 			}
 			parts.push((i, rank));
-		}
+		});
 		parts.push((piece.len() - 1, u32::MAX));
 		parts.push((piece.len(), u32::MAX));
 
@@ -349,7 +349,10 @@ impl RankTable {
 			}
 		};
 
-		while min_rank.0 != u32::MAX {
+		omp_continuum::unfold(|| {
+			if min_rank.0 == u32::MAX {
+				return Some(());
+			}
 			let i = min_rank.1;
 			if i > 0 {
 				parts[i - 1].1 = get_rank(&parts, i - 1);
@@ -358,15 +361,19 @@ impl RankTable {
 			parts.remove(i + 1);
 
 			min_rank = (u32::MAX, usize::MAX);
-			for (k, &(_, rank)) in parts[..parts.len() - 1].iter().enumerate() {
-				if rank < min_rank.0 {
-					min_rank = (rank, k);
-				}
-			}
-		}
-		for &[(start, _), (end, _)] in parts.array_windows() {
+			parts[..parts.len() - 1]
+				.iter()
+				.enumerate()
+				.for_each(|(k, &(_, rank))| {
+					if rank < min_rank.0 {
+						min_rank = (rank, k);
+					}
+				});
+			None
+		});
+		IntoIterator::into_iter(parts.array_windows()).for_each(|&[(start, _), (end, _)]| {
 			emit(start, end);
-		}
+		});
 	}
 
 	/// [`merge`](Self::merge) in O(n log n) for long pieces. Pending pairs sit
@@ -385,12 +392,14 @@ impl RankTable {
 		let mut prev: Vec<usize> = (0..len).map(|s| s.checked_sub(1).unwrap_or(NONE)).collect();
 		let mut rank = vec![u32::MAX; len];
 		let mut heap = BinaryHeap::with_capacity(len);
-		for ((s, pair), slot) in piece.array_windows::<2>().enumerate().zip(&mut rank) {
-			*slot = rank_of(pair);
-			if *slot != u32::MAX {
-				heap.push(Reverse((*slot, s)));
-			}
-		}
+		IntoIterator::into_iter(piece.array_windows::<2>().enumerate().zip(&mut rank)).for_each(
+			|((s, pair), slot)| {
+				*slot = rank_of(pair);
+				if *slot != u32::MAX {
+					heap.push(Reverse((*slot, s)));
+				}
+			},
+		);
 		let pair_rank = |next: &[usize], s: usize| -> u32 {
 			let successor = next[s];
 			if successor >= len {
@@ -399,47 +408,56 @@ impl RankTable {
 			rank_of(&piece[s..next[successor]])
 		};
 
-		while let Some(Reverse((pair, s))) = heap.pop() {
-			if rank[s] != pair {
-				continue;
-			}
-			let absorbed = next[s];
-			next[s] = next[absorbed];
-			if next[s] < len {
-				prev[next[s]] = s;
-			}
-			rank[absorbed] = u32::MAX;
-			rank[s] = pair_rank(&next, s);
-			if rank[s] != u32::MAX {
-				heap.push(Reverse((rank[s], s)));
-			}
-			let before = prev[s];
-			if before != NONE {
-				rank[before] = pair_rank(&next, before);
-				if rank[before] != u32::MAX {
-					heap.push(Reverse((rank[before], before)));
+		omp_continuum::unfold(|| match heap.pop() {
+			Some(Reverse((pair, s))) => {
+				if rank[s] != pair {
+					return None;
 				}
-			}
-		}
+				let absorbed = next[s];
+				next[s] = next[absorbed];
+				if next[s] < len {
+					prev[next[s]] = s;
+				}
+				rank[absorbed] = u32::MAX;
+				rank[s] = pair_rank(&next, s);
+				if rank[s] != u32::MAX {
+					heap.push(Reverse((rank[s], s)));
+				}
+				let before = prev[s];
+				if before != NONE {
+					rank[before] = pair_rank(&next, before);
+					if rank[before] != u32::MAX {
+						heap.push(Reverse((rank[before], before)));
+					}
+				}
+				None
+			},
+			_ => Some(()),
+		});
 		let mut s = 0;
-		while s < len {
+		omp_continuum::unfold(|| {
+			if s >= len {
+				return Some(());
+			}
 			emit(s, next[s]);
 			s = next[s];
-		}
+			None
+		});
 	}
 }
 
 fn read_token<'a>(p: &mut &'a [u8]) -> &'a [u8] {
 	let mut len = 0usize;
 	let mut shift = 0;
-	loop {
+	omp_continuum::unfold(|| {
 		let &b = p.split_off_first().unwrap();
 		len |= ((b & 0x7f) as usize) << shift;
 		if b < 0x80 {
-			break;
+			return Some(());
 		}
 		shift += 7;
-	}
+		None
+	});
 	p.split_off(..len).unwrap()
 }
 
@@ -546,7 +564,10 @@ pub(crate) fn piece_bytes<'a, U: Unit>(piece: &'a [U], buf: &'a mut Vec<u8>) -> 
 	buf.clear();
 	buf.reserve(piece.len());
 	let mut i = 0;
-	while i < piece.len() {
+	omp_continuum::unfold(|| {
+		if i >= piece.len() {
+			return Some(());
+		}
 		// ASCII runs narrow 1:1 without the decode/encode round-trip
 		// (dominant for code/English u16 input, cf. xutf's ASCII kernels;
 		// the trivial loop autovectorizes).
@@ -560,7 +581,8 @@ pub(crate) fn piece_bytes<'a, U: Unit>(piece: &'a [U], buf: &'a mut Vec<u8>) -> 
 			let mut tmp = [0u8; char::MAX_LEN_UTF8];
 			buf.extend_from_slice(c.encode_utf8(&mut tmp).as_bytes());
 		}
-	}
+		None
+	});
 	buf
 }
 

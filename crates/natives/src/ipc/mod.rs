@@ -401,26 +401,30 @@ impl IpcServer {
 
 /// One failed accept does not end a listening service or its live connections.
 async fn accept_retry<L: Accept>(listener: &mut L) -> L::Peer {
-	loop {
-		match listener.accept().await {
-			Ok(stream) => return stream,
+	omp_continuum::drive(listener, |listener| async move {
+		let accepted = listener.accept().await;
+		match accepted {
+			Ok(stream) => return std::ops::ControlFlow::Break(stream),
 			Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
 			// Named-pipe creation and fd exhaustion can fail repeatedly.
 			Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
 		}
-	}
+		std::ops::ControlFlow::Continue(listener)
+	})
+	.await
 }
 
 async fn accept_loop(
-	mut listener: Listener,
+	listener: Listener,
 	state: Arc<Mutex<ServerState>>,
 	cancel: CancellationToken,
 	framing: Framing,
 	max_frame_bytes: usize,
 ) {
-	loop {
+	let (state, cancel) = (&state, &cancel);
+	omp_continuum::drive(listener, move |mut listener| async move {
 		let accepted = tokio::select! {
-			() = cancel.cancelled() => return,
+			() = cancel.cancelled() => return std::ops::ControlFlow::Break(()),
 			accepted = accept_retry(&mut listener) => accepted,
 		};
 		let connection = IpcConnection::spawn(accepted, framing, max_frame_bytes);
@@ -428,7 +432,9 @@ async fn accept_loop(
 		if let Some(callback) = &state.on_connection {
 			callback.call(connection, ThreadsafeFunctionCallMode::NonBlocking);
 		}
-	}
+		std::ops::ControlFlow::Continue(listener)
+	})
+	.await;
 }
 
 /// One accepted or dialed IPC connection.

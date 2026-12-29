@@ -157,7 +157,7 @@ impl MacCapture {
 	pub(super) fn layout(&self) -> CoreResult<Vec<DesktopDisplay>> {
 		let active = active_displays()?;
 		let mut displays = Vec::with_capacity(active.len());
-		for display_id in active {
+		IntoIterator::into_iter(active).for_each(|display_id| {
 			let id = display_id.to_string();
 			let bounds = CGDisplayBounds(display_id);
 			let x = bounds.origin.x as i32;
@@ -184,7 +184,7 @@ impl MacCapture {
 				pixel_height: scaled_edge(height, scale),
 				is_primary: CGDisplayIsMain(display_id),
 			});
-		}
+		});
 		if displays.is_empty() {
 			return Err(DesktopError::capture_failed("Quartz reported no active displays"));
 		}
@@ -274,16 +274,19 @@ impl MacCapture {
 		let captures = screen_capture_kit::capture(requests)?;
 		let mut regions = Vec::with_capacity(displays.len());
 		let mut render_scale = 1.0f64;
-		for (mut display, capture) in displays.into_iter().zip(captures) {
-			(display.x, display.y, display.width, display.height) = logical_bounds(capture.bounds)?;
-			let image = capture.image;
-			display.pixel_width = image.width();
-			display.pixel_height = image.height();
-			display.scale = (f64::from(image.width()) / f64::from(display.width))
-				.max(f64::from(image.height()) / f64::from(display.height));
-			render_scale = render_scale.max(display.scale);
-			regions.push((display, image));
-		}
+		displays.into_iter().zip(captures).try_for_each(
+			|(mut display, capture)| -> CoreResult<()> {
+				(display.x, display.y, display.width, display.height) = logical_bounds(capture.bounds)?;
+				let image = capture.image;
+				display.pixel_width = image.width();
+				display.pixel_height = image.height();
+				display.scale = (f64::from(image.width()) / f64::from(display.width))
+					.max(f64::from(image.height()) / f64::from(display.height));
+				render_scale = render_scale.max(display.scale);
+				regions.push((display, image));
+				Ok(())
+			},
+		)?;
 		if regions.len() == 1 {
 			let (display, image) = regions.pop().ok_or_else(|| {
 				DesktopError::capture_failed("native display capture returned no image")
@@ -403,25 +406,25 @@ fn window_snapshot(target: Option<u32>, owner: Option<u32>) -> CoreResult<Vec<De
 	let mut result = Vec::with_capacity(snapshot.len());
 	let mut active = Vec::new();
 	// SAFETY: This copy-rule snapshot remains alive and is never mutated.
-	for dictionary in unsafe { snapshot.iter_unchecked() } {
+	IntoIterator::into_iter(unsafe { snapshot.iter_unchecked() }).for_each(|dictionary| {
 		if !shared(dictionary, || *capture_granted) {
-			continue;
+			return;
 		}
 		let Some((id, window)) = window_metadata(dictionary) else {
-			continue;
+			return;
 		};
 		if owner.is_some() && window.pid != owner {
-			continue;
+			return;
 		}
 		// SAFETY: The CoreGraphics key constant is process-lived.
 		if owner.is_some() && window_number(dictionary, unsafe { kCGWindowLayer }) != Some(0) {
-			continue;
+			return;
 		}
 		if window.pid.is_some() && window.pid == active_pid {
 			active.push(id);
 		}
 		result.push(window);
-	}
+	});
 	let focused = active_pid
 		.and_then(|pid| libc::pid_t::try_from(pid).ok())
 		.and_then(ax::focused_window_id);
@@ -593,7 +596,7 @@ pub(super) fn menu_windows(pid: libc::pid_t) -> Option<Vec<u32>> {
 	let snapshot = unsafe { CFRetained::cast_unchecked::<CFArray<WindowDictionary>>(snapshot) };
 	let mut menus = Vec::new();
 	// SAFETY: This copy-rule snapshot remains alive and is never mutated.
-	for dictionary in unsafe { snapshot.iter_unchecked() } {
+	IntoIterator::into_iter(unsafe { snapshot.iter_unchecked() }).for_each(|dictionary| {
 		// SAFETY: The CoreGraphics key constants are process-lived.
 		let (owner, layer, id) = unsafe {
 			(
@@ -608,7 +611,7 @@ pub(super) fn menu_windows(pid: libc::pid_t) -> Option<Vec<u32>> {
 		{
 			menus.push(id);
 		}
-	}
+	});
 	Some(menus)
 }
 

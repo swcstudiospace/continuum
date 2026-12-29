@@ -180,17 +180,18 @@ fn luminance([b, g, r, _]: Pixel) -> f64 {
 /// canvas, take the first of 32 steps toward paper, rounding ties to even.
 fn guard_rim(fill: Pixel) -> Pixel {
 	let mut pixel = fill;
-	for step in 1..=32 {
+	let _ = (1..=32).try_for_each(|step| {
 		if luminance(pixel) >= 0.333_107_640_364_640_8 {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-		for i in 0..3 {
+		(0..3).for_each(|i| {
 			let from = f64::from(fill[i]);
 			pixel[i] = (f64::from(PAPER[i]) - from)
 				.mul_add(f64::from(step) / 32.0, from)
 				.round_ties_even() as u8;
-		}
-	}
+		});
+		std::ops::ControlFlow::Continue(())
+	});
 	pixel
 }
 
@@ -225,15 +226,15 @@ pub(super) fn blade(press: usize) -> (Blade, f64, f64) {
 	let shrink = 1.0 - 0.13 * press as f64 / 4.0;
 	let last_x = (18.0 * shrink).round() - 1.0;
 	let last_y = (22.0 * shrink).round() - 1.0;
-	for (source_y, row) in ROWS.iter().enumerate() {
-		for (source_x, cell) in row.bytes().enumerate() {
+	ROWS.iter().enumerate().for_each(|(source_y, row)| {
+		row.bytes().enumerate().for_each(|(source_x, cell)| {
 			if cell == b'#' {
 				let x = (source_x as f64 * last_x / 17.0).round() as usize;
 				let y = (source_y as f64 * last_y / 21.0).round() as usize;
 				mask[y + 1][x + 1] = true;
 			}
-		}
-	}
+		});
+	});
 	(mask, last_x, last_y)
 }
 
@@ -241,19 +242,22 @@ fn face(press: usize, appearance: Appearance) -> Face {
 	let (mask, last_x, last_y) = blade(press);
 	let mut pixels = [[[0; 4]; 20]; 24];
 	// Outline after compression so no edge drops out at 1x.
-	for (y, row) in mask.iter().enumerate() {
-		for (x, _) in row.iter().enumerate().filter(|(_, interior)| **interior) {
-			for line in &mut pixels[y - 1..=y + 1] {
-				line[x - 1..=x + 1].fill(OUTLINE);
-			}
-		}
-	}
+	mask.iter().enumerate().for_each(|(y, row)| {
+		row.iter()
+			.enumerate()
+			.filter(|(_, interior)| **interior)
+			.for_each(|(x, _)| {
+				IntoIterator::into_iter(&mut pixels[y - 1..=y + 1]).for_each(|line| {
+					line[x - 1..=x + 1].fill(OUTLINE);
+				});
+			});
+	});
 	let colors = palette(appearance.palette);
 	let [left, mid, right] = colors.stops;
-	for y in 0..=last_y as usize {
-		for x in 0..=last_x as usize {
+	(0..=last_y as usize).for_each(|y| {
+		(0..=last_x as usize).for_each(|x| {
 			if !mask[y + 1][x + 1] {
-				continue;
+				return;
 			}
 			// Move the fill up the uncompressed blade, keeping the dither
 			// anchored to the screen grid as the silhouette shrinks.
@@ -272,7 +276,7 @@ fn face(press: usize, appearance: Appearance) -> Face {
 			};
 			if paper {
 				*pixel = PAPER;
-				continue;
+				return;
 			}
 			let fill = if shade < 0.52 {
 				mix(left, mid, shade / 0.52)
@@ -296,17 +300,17 @@ fn face(press: usize, appearance: Appearance) -> Face {
 			} else {
 				(0xff000000 | colors.dusk(u, u32::from_le_bytes(fill) & 0x00ff_ffff)).to_le_bytes()
 			};
-		}
-	}
+		});
+	});
 	pixels
 }
 
 /// Source-over of an opaque pixel at partial coverage.
 fn over(dst: &mut Pixel, src: Pixel, alpha: f32) {
-	for (channel, color) in dst.iter_mut().zip(src) {
+	dst.iter_mut().zip(src).for_each(|(channel, color)| {
 		let old = f32::from(*channel);
 		*channel = (f32::from(color) - old).mul_add(alpha, old).round() as u8;
-	}
+	});
 }
 
 /// One click ring `progress` of the way out, at opacity `alpha`.
@@ -318,9 +322,9 @@ fn corona(out: &mut Canvas, scale: f64, progress: f32, alpha: f32, colors: &Pale
 	// grid.
 	let edge = |p: i32| ((HOTSPOT + f64::from(p)) * scale).round() as usize;
 	let span = edge(-17)..edge(17);
-	for row in span.clone() {
+	IntoIterator::into_iter(span.clone()).for_each(|row| {
 		let y = (row as f64 + 0.5) / scale - HOTSPOT;
-		for col in span.clone() {
+		IntoIterator::into_iter(span.clone()).for_each(|col| {
 			let x = (col as f64 + 0.5) / scale - HOTSPOT;
 			// 32 steps each side of the ring are smooth at any scale, and keep
 			// the relay's sheets to a palette PNG.
@@ -333,20 +337,20 @@ fn corona(out: &mut Canvas, scale: f64, progress: f32, alpha: f32, colors: &Pale
 				};
 				over(out.at(col, row), glow, alpha * (1.0 - d.abs() as f32) * (131.0 / 255.0));
 			}
-		}
-	}
+		});
+	});
 	let mut dot = |x: i32, y: i32, rgb: u32| {
-		for row in edge(y)..edge(y + 1) {
-			for col in edge(x)..edge(x + 1) {
+		(edge(y)..edge(y + 1)).for_each(|row| {
+			(edge(x)..edge(x + 1)).for_each(|col| {
 				over(out.at(col, row), (rgb | 0xff000000).to_le_bytes(), alpha);
-			}
-		}
+			});
+		});
 	};
 	let orbit = &colors.orbit;
 	let radius = glow_radius.round() as i32;
-	for i in 0..36 {
+	(0..36).for_each(|i| {
 		if i % 9 == 0 || (i % 2 == 1 && f64::from(i) / 37.0 < t) {
-			continue;
+			return;
 		}
 		let (sin, cos) = (f64::from(i) * std::f64::consts::PI / 18.0).sin_cos();
 		let d = f64::from(radius + i32::from(i % 3 == 1));
@@ -362,20 +366,20 @@ fn corona(out: &mut Canvas, scale: f64, progress: f32, alpha: f32, colors: &Pale
 				color,
 			);
 		}
-	}
+	});
 	// Left, top and right marks straddle the ring. Shade just their ends.
 	let ticks = colors.ticks;
 	let shadows = [colors.caps[0], colors.caps[1], colors.caps[2]];
 	let length = (3.0 * (1.0 - t)).round() as i32 + 1;
 	let outer = radius + (length + 1) / 2;
-	for offset in -1..=0 {
+	(-1..=0).for_each(|offset| {
 		let mut marks = |at: i32, [left, top, right]: [u32; 3]| {
 			dot(-at, offset, left);
 			dot(offset, -at, top);
 			dot(at - 1, offset, right);
 		};
 		// Paint each cell once: overlaying a cap would apply the fade twice.
-		for step in 0..length {
+		(0..length).for_each(|step| {
 			let colors = if step == 0 {
 				shadows
 			} else if step == length - 1 && t < 0.52 {
@@ -384,8 +388,8 @@ fn corona(out: &mut Canvas, scale: f64, progress: f32, alpha: f32, colors: &Pale
 				ticks
 			};
 			marks(outer - step, colors);
-		}
-	}
+		});
+	});
 }
 
 /// Render the overlay as premultiplied BGRA rows at `scale`: ripples, then the
@@ -404,9 +408,9 @@ fn draw(
 	out.resize(stride * layout.height as usize * 4, 0);
 	let pixels = out.as_chunks_mut::<4>().0;
 	let mut canvas = Canvas { pixels, stride, left: layout.left as usize, top: layout.top as usize };
-	for &progress in frame.ripples.iter().flatten() {
+	IntoIterator::into_iter(frame.ripples.iter().flatten()).for_each(|&progress| {
 		corona(&mut canvas, scale, progress, 1.0 - progress, colors);
-	}
+	});
 	// Snap shared cell edges, not widths, so fractional DPI leaves no seams.
 	// Point p from the hotspot spans these pixels of the overlay.
 	let span = |p: i16, origin: u32, limit: u32| {
@@ -416,39 +420,39 @@ fn draw(
 		};
 		edge(f64::from(p))..edge(f64::from(p) + 1.0)
 	};
-	for m in marks {
+	IntoIterator::into_iter(marks).for_each(|m| {
 		let [b, g, r, a] = m.argb.to_le_bytes();
 		let alpha = f32::from(a) / 255.0;
-		for row in span(m.y, layout.top, layout.height) {
-			for col in span(m.x, layout.left, layout.width) {
+		IntoIterator::into_iter(span(m.y, layout.top, layout.height)).for_each(|row| {
+			IntoIterator::into_iter(span(m.x, layout.left, layout.width)).for_each(|col| {
 				over(&mut canvas.pixels[row * stride + col], [b, g, r, 255], alpha);
-			}
-		}
-	}
+			});
+		});
+	});
 	// Cell (1,1) starts at the same rounded hotspot as the overlay.
 	let edges: [usize; 25] =
 		std::array::from_fn(|i| ((HOTSPOT - 1.0 + i as f64) * scale).round() as usize);
-	for (y, line) in face.iter().enumerate() {
-		for (x, &color) in line.iter().enumerate() {
+	face.iter().enumerate().for_each(|(y, line)| {
+		line.iter().enumerate().for_each(|(x, &color)| {
 			if color[3] != 0 {
-				for row in edges[y]..edges[y + 1] {
+				(edges[y]..edges[y + 1]).for_each(|row| {
 					let start = (row + canvas.top) * stride + canvas.left;
 					canvas.pixels[start + edges[x]..start + edges[x + 1]].fill(color);
-				}
+				});
 			}
-		}
-	}
+		});
+	});
 	if frame.opacity < 1.0 {
-		for byte in out {
+		IntoIterator::into_iter(out).for_each(|byte| {
 			*byte = (f32::from(*byte) * frame.opacity).round() as u8;
-		}
+		});
 	}
 }
 
 /// Straight-alpha RGBA rows from premultiplied BGRA ones.
 fn straight_rgba(pixels: &[Pixel]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(pixels.len() * 4);
-	for &[b, g, r, a] in pixels {
+	IntoIterator::into_iter(pixels).for_each(|&[b, g, r, a]| {
 		let unmultiply = |c: u8| {
 			if a == 0 {
 				0
@@ -457,7 +461,7 @@ fn straight_rgba(pixels: &[Pixel]) -> Vec<u8> {
 			}
 		};
 		out.extend_from_slice(&[unmultiply(r), unmultiply(g), unmultiply(b), a]);
-	}
+	});
 	out
 }
 
@@ -474,12 +478,15 @@ pub(super) const RING_FRAMES: usize = 25;
 pub(super) fn arrow_sheet(appearance: Appearance) -> (u32, u32, Vec<u8>) {
 	let height = 24 + 4 * ARROW_STRIDE;
 	let mut pixels = vec![[0u8; 4]; 20 * height];
-	for press in 0..5 {
-		for (y, line) in face(press, appearance).iter().enumerate() {
-			let row = press * ARROW_STRIDE + y;
-			pixels[row * 20..(row + 1) * 20].copy_from_slice(line);
-		}
-	}
+	(0..5).for_each(|press| {
+		face(press, appearance)
+			.iter()
+			.enumerate()
+			.for_each(|(y, line)| {
+				let row = press * ARROW_STRIDE + y;
+				pixels[row * 20..(row + 1) * 20].copy_from_slice(line);
+			});
+	});
 	(20, height as u32, straight_rgba(&pixels))
 }
 
@@ -491,16 +498,16 @@ pub(super) fn ring_sheet(index: u8) -> (u32, u32, Vec<u8>) {
 	let inset = HOTSPOT as usize - RING_CELL / 2;
 	let mut cell = vec![[0u8; 4]; side * side];
 	let mut pixels = vec![[0u8; 4]; RING_CELL * RING_CELL * RING_FRAMES];
-	for frame in 0..RING_FRAMES {
+	(0..RING_FRAMES).for_each(|frame| {
 		cell.fill([0; 4]);
 		let mut canvas = Canvas { pixels: &mut cell, stride: side, left: 0, top: 0 };
 		corona(&mut canvas, 1.0, frame as f32 / (RING_FRAMES - 1) as f32, 1.0, palette(index));
-		for y in 0..RING_CELL {
+		(0..RING_CELL).for_each(|y| {
 			let from = (y + inset) * side + inset;
 			let to = (frame * RING_CELL + y) * RING_CELL;
 			pixels[to..to + RING_CELL].copy_from_slice(&cell[from..from + RING_CELL]);
-		}
-	}
+		});
+	});
 	(RING_CELL as u32, (RING_CELL * RING_FRAMES) as u32, straight_rgba(&pixels))
 }
 

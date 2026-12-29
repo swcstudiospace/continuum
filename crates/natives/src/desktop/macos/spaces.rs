@@ -124,12 +124,12 @@ pub(super) fn bring_to_current_space(id: &str) -> CoreResult<()> {
 		// the function is runtime-resolved with its void-returning native ABI.
 		unsafe { (spi.move_windows)(connection, windows.as_opaque(), current) };
 		let deadline = Instant::now() + Duration::from_millis(1200);
-		loop {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<()>> {
 			control::check()?;
 			verify_owner(spi, connection, wid, pid)?;
 			let observed = memberships(spi, connection, windows.as_opaque())?;
 			if verified_move(current, &observed) {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			if Instant::now() >= deadline {
 				return Err(denied(format!(
@@ -139,7 +139,8 @@ pub(super) fn bring_to_current_space(id: &str) -> CoreResult<()> {
 				)));
 			}
 			control::wait(Duration::from_millis(25))?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	});
 	// Check after the bounded focus guard has finished, not merely after the
 	// SPI call. Never restore a Space or override a newer user focus choice.
@@ -189,11 +190,17 @@ fn on_another_space(
 	shown: &[u64],
 	memberships: impl IntoIterator<Item = Option<Vec<u64>>>,
 ) -> Option<bool> {
-	for spaces in memberships {
-		let spaces = spaces?;
-		if !spaces.is_empty() && !spaces.iter().any(|space| shown.contains(space)) {
-			return Some(true);
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(memberships),
+		|spaces| -> Option<std::ops::ControlFlow<_>> {
+			let spaces = spaces?;
+			if !spaces.is_empty() && !spaces.iter().any(|space| shown.contains(space)) {
+				return Some(std::ops::ControlFlow::Break(Some(true)));
+			}
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Some(false)
 }
@@ -287,7 +294,7 @@ fn memberships(spi: &SpaceSpi, connection: i32, windows: &CFArray) -> CoreResult
 		"window Space memberships",
 	)?;
 	let mut spaces = Vec::with_capacity(array.len());
-	for value in array.iter() {
+	array.iter().try_for_each(|value| -> CoreResult<()> {
 		let id = value
 			.downcast_ref::<CFNumber>()
 			.and_then(CFNumber::as_i64)
@@ -297,7 +304,8 @@ fn memberships(spi: &SpaceSpi, connection: i32, windows: &CFArray) -> CoreResult
 				denied("WindowServer returned malformed Space membership; move cannot be verified")
 			})?;
 		spaces.push(id);
-	}
+		Ok(())
+	})?;
 	if spaces.is_empty() {
 		return Err(denied(
 			"the target window has no readable Space membership; it may have closed or be \
@@ -313,17 +321,23 @@ fn display_spaces(spi: &SpaceSpi, connection: i32) -> CoreResult<Vec<(String, u6
 	// SAFETY: The live connection is the only argument to this Copy-rule API.
 	let displays = retain_array(unsafe { (spi.copy_displays)(connection) }, "managed displays")?;
 	let mut result = Vec::with_capacity(displays.len());
-	for display in displays.iter() {
-		let display = display
-			.downcast_ref::<CFString>()
-			.ok_or_else(|| denied("WindowServer returned malformed managed displays"))?;
-		// SAFETY: The retained display identifier and live connection outlive the
-		// call.
-		let space = unsafe { (spi.display_space)(connection, display) };
-		if space == 0 {
-			return Err(denied("cannot establish the current Space for every display"));
-		}
-		result.push((display.to_string(), space));
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_each(displays.iter(), |display| -> CoreResult<std::ops::ControlFlow<_>> {
+			let display = display
+				.downcast_ref::<CFString>()
+				.ok_or_else(|| denied("WindowServer returned malformed managed displays"))?;
+			// SAFETY: The retained display identifier and live connection outlive
+			// the call.
+			let space = unsafe { (spi.display_space)(connection, display) };
+			if space == 0 {
+				return Ok(std::ops::ControlFlow::Break(Err(denied(
+					"cannot establish the current Space for every display",
+				))));
+			}
+			result.push((display.to_string(), space));
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	if result.is_empty() {
 		return Err(denied("WindowServer returned no managed displays"));

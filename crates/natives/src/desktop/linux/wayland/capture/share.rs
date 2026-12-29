@@ -215,11 +215,11 @@ unsafe extern "C" fn on_process(data: *mut c_void) {
 	let pw = listener.pw;
 	// Only the newest of the buffers waiting is kept; the rest, and the one
 	// held before, go back to the producer.
-	loop {
+	omp_continuum::unfold(|| {
 		// SAFETY: `stream` is live while its listener is registered.
 		let buffer = unsafe { (pw.pw_stream_dequeue_buffer)(listener.stream) };
 		if buffer.is_null() {
-			break;
+			return Some(());
 		}
 		if !listener.held.is_null() {
 			// SAFETY: `held` was dequeued from this stream and is not read.
@@ -228,7 +228,8 @@ unsafe extern "C" fn on_process(data: *mut c_void) {
 		listener.held = buffer;
 		listener.received = Some(Instant::now());
 		listener.frames += 1;
-	}
+		None
+	});
 }
 
 /// The frames a stream delivers, as the stream thread sees them.
@@ -361,16 +362,17 @@ fn serve(
 ) {
 	let mut idle_since = now();
 	let mut pending: Option<Pending> = None;
-	loop {
+	omp_continuum::try_unfold(|| -> std::ops::ControlFlow<()> {
 		if let Err(why) = feed.pump(TURN) {
-			for request in pending
+			pending
+				.take()
 				.map(|pending| pending.request)
 				.into_iter()
 				.chain(requests.drain())
-			{
-				let _ = request.reply.send(Err(ended(&why)));
-			}
-			return;
+				.for_each(|request| {
+					let _ = request.reply.send(Err(ended(&why)));
+				});
+			return std::ops::ControlFlow::Break(());
 		}
 		// A cancelled capture stops waiting for its frame.
 		if pending
@@ -385,11 +387,11 @@ fn serve(
 				Ok(request) => pending = Some(Pending { request, seen: feed.frames(), asked: now() }),
 				Err(flume::TryRecvError::Empty) => {
 					if now().saturating_duration_since(idle_since) >= STREAM_IDLE {
-						return;
+						return std::ops::ControlFlow::Break(());
 					}
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				},
-				Err(flume::TryRecvError::Disconnected) => return,
+				Err(flume::TryRecvError::Disconnected) => return std::ops::ControlFlow::Break(()),
 			}
 		}
 		if let Some(answer) = pending
@@ -400,7 +402,8 @@ fn serve(
 			let _ = pending.request.reply.send(answer);
 			idle_since = now();
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 }
 
 /// The answer to `pending` at `now`, or `None` while it should wait.
@@ -521,14 +524,17 @@ impl Live {
 		{
 			return Ok(None);
 		}
-		loop {
+		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			check()?;
 			match answer.recv_timeout(TURN) {
-				Ok(frame) => return frame.map(Some),
+				Ok(frame) => return Ok(std::ops::ControlFlow::Break(frame.map(Some))),
 				Err(flume::RecvTimeoutError::Timeout) => {},
-				Err(flume::RecvTimeoutError::Disconnected) => return Ok(None),
+				Err(flume::RecvTimeoutError::Disconnected) => {
+					return Ok(std::ops::ControlFlow::Break(Ok(None)));
+				},
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 }
 
@@ -582,18 +588,23 @@ impl KeptShare {
 	) -> CoreResult<(CapturedFrame, PortalGeometry)> {
 		// A stream can close between the check and the request; the second
 		// turn opens a new one.
-		for _ in 0..2 {
-			let live = match self.live.take() {
-				Some(live) if !live.closed() => live,
-				_ => open()?,
-			};
-			if let Some(frame) = live.request(true)? {
-				let geometry = PortalGeometry::new(live.position, live.size, frame.width, frame.height);
-				if !live.closed() {
-					self.live = Some(live);
+		if let std::ops::ControlFlow::Break(value) =
+			omp_continuum::try_each(0..2, |_| -> CoreResult<std::ops::ControlFlow<_>> {
+				let live = match self.live.take() {
+					Some(live) if !live.closed() => live,
+					_ => open()?,
+				};
+				if let Some(frame) = live.request(true)? {
+					let geometry =
+						PortalGeometry::new(live.position, live.size, frame.width, frame.height);
+					if !live.closed() {
+						self.live = Some(live);
+					}
+					return Ok(std::ops::ControlFlow::Break(Ok((frame, geometry))));
 				}
-				return Ok((frame, geometry));
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+			return value;
 		}
 		Err(stream_closed())
 	}

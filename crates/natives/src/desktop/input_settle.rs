@@ -116,7 +116,7 @@ impl SentInputs {
 	) -> Option<InputSettle> {
 		let mut latest: Option<&Sent> = None;
 		let mut shown = Vec::new();
-		for (index, sent) in self.0.iter().enumerate() {
+		self.0.iter().enumerate().for_each(|(index, sent)| {
 			if window.is_none()
 				|| sent.window.is_none()
 				|| sent.window.as_deref() == window
@@ -127,15 +127,15 @@ impl SentInputs {
 					latest = Some(sent);
 				}
 			}
-		}
+		});
 		let settle = latest.map(|sent| InputSettle {
 			window: window.map(str::to_owned),
 			app:    app.or(sent.app),
 			sent:   sent.at,
 		});
-		for index in shown.into_iter().rev() {
+		shown.into_iter().rev().for_each(|index| {
 			self.0.swap_remove(index);
-		}
+		});
 		settle
 	}
 }
@@ -225,23 +225,24 @@ pub(crate) fn until_quiet(
 	token: &OperationToken,
 ) -> Settled {
 	let mut quiet_at = (sent + FIRST_CHANGE).max(now() + MIN_LISTEN);
-	loop {
+	return omp_continuum::unfold(|| {
 		if token.check().is_err() {
-			return Settled::Cancelled;
+			return Some(Settled::Cancelled);
 		}
 		let at = now();
 		let busy = changes.busy();
 		if !busy && at >= quiet_at {
-			return Settled::Quiet;
+			return Some(Settled::Quiet);
 		}
 		if at >= until {
-			return Settled::TimedOut;
+			return Some(Settled::TimedOut);
 		}
 		let end = if busy { until } else { quiet_at.min(until) };
 		if changes.next(end.saturating_duration_since(at).min(SLICE)) {
 			quiet_at = now() + QUIET;
 		}
-	}
+		None
+	});
 }
 
 /// Reads `fingerprint` every [`POLL`] until two reads in a row agree, or
@@ -254,22 +255,23 @@ pub(crate) fn until_stable(
 	mut pause: impl FnMut(Duration) -> CoreResult<()>,
 ) -> Settled {
 	let mut last = None;
-	loop {
+	omp_continuum::unfold(|| {
 		let Some(print) = fingerprint() else {
-			return Settled::Unread;
+			return Some(Settled::Unread);
 		};
 		if last == Some(print) {
-			return Settled::Quiet;
+			return Some(Settled::Quiet);
 		}
 		last = Some(print);
 		let at = now();
 		if at >= until {
-			return Settled::TimedOut;
+			return Some(Settled::TimedOut);
 		}
 		if pause(POLL.min(until.saturating_duration_since(at))).is_err() {
-			return Settled::Cancelled;
+			return Some(Settled::Cancelled);
 		}
-	}
+		None
+	})
 }
 
 /// A cheap fingerprint of what a read of `window` (the focused window when
@@ -283,10 +285,10 @@ pub(crate) fn fingerprint<B: Backend + ?Sized>(
 ) -> Option<u64> {
 	let windows = backend.windows().ok()?;
 	let mut hasher = DefaultHasher::new();
-	for listed in &windows {
+	IntoIterator::into_iter(&windows).for_each(|listed| {
 		(&listed.id, &listed.title, listed.x, listed.y, listed.width, listed.height, listed.focused)
 			.hash(&mut hasher);
-	}
+	});
 	let shown = windows
 		.iter()
 		.find(|listed| window.map_or(listed.focused, |id| listed.id == id));

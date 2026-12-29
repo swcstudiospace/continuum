@@ -273,7 +273,7 @@ impl Session {
 			return Err(changed());
 		}
 		let mut frame = window;
-		for _ in 0..32 {
+		let _ = omp_continuum::try_each(0..32, |_| -> CoreResult<std::ops::ControlFlow<_>> {
 			let parent = c
 				.query_tree(frame)
 				.map_err(xerr)?
@@ -281,10 +281,11 @@ impl Session {
 				.map_err(xerr)?
 				.parent;
 			if parent == self.root {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			frame = parent;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		let tree = c
 			.query_tree(self.root)
 			.map_err(xerr)?
@@ -300,22 +301,28 @@ impl Session {
 		{
 			return Err(changed());
 		}
-		for &w in &tree.children[idx + 1..] {
-			if Some(w) == surface {
-				continue;
-			}
-			let attr = c
-				.get_window_attributes(w)
-				.map_err(xerr)?
-				.reply()
-				.map_err(xerr)?;
-			if attr.map_state != MapState::VIEWABLE || attr.class == WindowClass::INPUT_ONLY {
-				continue;
-			}
-			let r = self.bounds(w)?;
-			if intersects(r, a.bounds) && !cursor::owns_window(c, self.server.as_ref(), w) {
-				return Err(changed());
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(&tree.children[idx + 1..]),
+			|&w| -> CoreResult<std::ops::ControlFlow<_>> {
+				if Some(w) == surface {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let attr = c
+					.get_window_attributes(w)
+					.map_err(xerr)?
+					.reply()
+					.map_err(xerr)?;
+				if attr.map_state != MapState::VIEWABLE || attr.class == WindowClass::INPUT_ONLY {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let r = self.bounds(w)?;
+				if intersects(r, a.bounds) && !cursor::owns_window(c, self.server.as_ref(), w) {
+					return Ok(std::ops::ControlFlow::Break(Err(changed())));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(Some(frame))
 	}
@@ -343,25 +350,31 @@ impl Shown {
 		let c = &self.session.conn;
 		let msb = c.setup().image_byte_order == ImageOrder::MSB_FIRST;
 		let limit = c.maximum_request_bytes().min(2 * 1024 * 1024) - 32;
-		for mut patch in frame.patches {
-			let r = patch.rect;
-			if u64::from(r.x) + u64::from(r.width) > u64::from(self.width)
-				|| u64::from(r.y) + u64::from(r.height) > u64::from(self.height)
-				|| patch.pixels.len() != r.width as usize * r.height as usize * 4
-			{
-				return Err(DesktopError::invalid_coordinate_frame(
-					"annotation damage exceeds surface",
-				));
-			}
-			bgra(&mut patch.pixels);
-			if msb {
-				for pixel in patch.pixels.as_chunks_mut::<4>().0 {
-					pixel.reverse();
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(frame.patches),
+			|mut patch| -> CoreResult<std::ops::ControlFlow<_>> {
+				let r = patch.rect;
+				if u64::from(r.x) + u64::from(r.width) > u64::from(self.width)
+					|| u64::from(r.y) + u64::from(r.height) > u64::from(self.height)
+					|| patch.pixels.len() != r.width as usize * r.height as usize * 4
+				{
+					return Ok(std::ops::ControlFlow::Break(Err(
+						DesktopError::invalid_coordinate_frame("annotation damage exceeds surface"),
+					)));
 				}
-			}
-			put(c, self.pixmap, self.gc, (r.x, r.y, r.width), &patch.pixels, limit)?;
-			c.clear_area(false, self.id, r.x as i16, r.y as i16, r.width as u16, r.height as u16)
-				.map_err(xerr)?;
+				bgra(&mut patch.pixels);
+				if msb {
+					IntoIterator::into_iter(patch.pixels.as_chunks_mut::<4>().0).for_each(|pixel| {
+						pixel.reverse();
+					});
+				}
+				put(c, self.pixmap, self.gc, (r.x, r.y, r.width), &patch.pixels, limit)?;
+				c.clear_area(false, self.id, r.x as i16, r.y as i16, r.width as u16, r.height as u16)
+					.map_err(xerr)?;
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		c.sync().map_err(xerr)?;
 		Ok(())
@@ -382,23 +395,27 @@ fn put(
 	if rows == 0 {
 		return Err(DesktopError::unsupported("annotation row exceeds X11 request limit"));
 	}
-	for (i, chunk) in pixels.chunks(rows * stride).enumerate() {
-		c.put_image(
-			ImageFormat::Z_PIXMAP,
-			pixmap,
-			gc,
-			width as u16,
-			(chunk.len() / stride) as u16,
-			x as i16,
-			(y as usize + i * rows) as i16,
-			0,
-			32,
-			chunk,
-		)
-		.map_err(xerr)?
-		.check()
-		.map_err(xerr)?;
-	}
+	pixels
+		.chunks(rows * stride)
+		.enumerate()
+		.try_for_each(|(i, chunk)| -> CoreResult<()> {
+			c.put_image(
+				ImageFormat::Z_PIXMAP,
+				pixmap,
+				gc,
+				width as u16,
+				(chunk.len() / stride) as u16,
+				x as i16,
+				(y as usize + i * rows) as i16,
+				0,
+				32,
+				chunk,
+			)
+			.map_err(xerr)?
+			.check()
+			.map_err(xerr)?;
+			Ok(())
+		})?;
 	Ok(())
 }
 impl Drop for Shown {

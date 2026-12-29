@@ -215,10 +215,10 @@ fn rgba_from_buffer(
 			.saturating_mul(height as usize)
 			.saturating_mul(4)
 	];
-	for y in 0..height as usize {
+	(0..height as usize).try_for_each(|y| -> Result<(), String> {
 		control::check().map_err(|error| error.to_string())?;
 		let row = &source[y * stride..y * stride + row_bytes];
-		for x in 0..width as usize {
+		(0..width as usize).for_each(|x| {
 			let input = &row[x * pixel_size..];
 			let output = &mut rgba[(y * width as usize + x) * 4..];
 			match pixel {
@@ -247,8 +247,9 @@ fn rgba_from_buffer(
 					]);
 				},
 			}
-		}
-	}
+		});
+		Ok(())
+	})?;
 	RgbaImage::from_raw(width, height, rgba)
 		.ok_or_else(|| "failed to construct PipeWire RGBA frame".to_string())
 }
@@ -494,21 +495,26 @@ fn grab_pipewire_frame(
 		|stream| Listener { pw, stream, pixels, format: None, frame: None, deadline },
 	)?;
 	let pw_loop = connection.pw_loop;
-	loop {
+	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		control::check()?;
 		// SAFETY: the callbacks run only inside `pipewire::iterate`, so nothing
 		// else borrows the listener here.
 		if let Some(result) = unsafe { (*connection.listener).frame.take() } {
-			return result;
+			return Ok(std::ops::ControlFlow::Break(result));
 		}
 		if Instant::now() >= deadline {
-			return Err(DesktopError::capture_failed("PipeWire frame timed out"));
+			return Ok(std::ops::ControlFlow::Break(Err(DesktopError::capture_failed(
+				"PipeWire frame timed out",
+			))));
 		}
 		// SAFETY: `pw_loop` belongs to this thread's live main loop.
 		if unsafe { pipewire::iterate(pw_loop, Duration::from_millis(10)) } < 0 {
-			return Err(DesktopError::capture_failed("PipeWire loop failed before producing a frame"));
+			return Ok(std::ops::ControlFlow::Break(Err(DesktopError::capture_failed(
+				"PipeWire loop failed before producing a frame",
+			))));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 fn loaded(pw: pipewire::Loaded) -> CoreResult<&'static PipeWire> {

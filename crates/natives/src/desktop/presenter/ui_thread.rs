@@ -45,23 +45,24 @@ impl UiThread {
 					return;
 				}
 				let mut checked = Instant::now();
-				loop {
+				omp_continuum::unfold(|| {
 					match rx.recv_timeout(PERIOD.saturating_sub(checked.elapsed())) {
 						Ok(frame) => {
 							if !apply(&mut ui, frame) {
-								return;
+								return Some(());
 							}
 						},
 						Err(mpsc::RecvTimeoutError::Timeout) => {},
-						Err(mpsc::RecvTimeoutError::Disconnected) => return,
+						Err(mpsc::RecvTimeoutError::Disconnected) => return Some(()),
 					}
 					if checked.elapsed() >= PERIOD {
 						if !current(&mut ui) {
-							return;
+							return Some(());
 						}
 						checked = Instant::now();
 					}
-				}
+					None
+				});
 			})
 			.map_err(|e| DesktopError::internal(format!("cannot start annotation window: {e}")))?;
 		let handle = Self { frames: Some(frames), thread: Some(thread), done, interrupt };
@@ -111,7 +112,7 @@ impl Drop for UiThread {
 /// Premultiplied RGBA to the premultiplied BGRA that `ULW_ALPHA` and 32-bit
 /// X11 visuals take, in place.
 pub(super) fn bgra(pixels: &mut [u8]) {
-	for pixel in pixels.as_chunks_mut::<4>().0 {
+	IntoIterator::into_iter(pixels.as_chunks_mut::<4>().0).for_each(|pixel| {
 		pixel.swap(0, 2);
-	}
+	});
 }

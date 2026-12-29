@@ -46,23 +46,31 @@ fn core_lower<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	// A run did (nothing between it and the run end is in B).
 	let mut i = pos;
 	let mut last_b_end = None;
-	while let Some((c, n)) = decode_at(units, i) {
-		if !in_a(c) {
-			break;
-		}
-		i += n;
-		if in_b(c) {
-			last_b_end = Some(i);
-		}
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if !in_a(c) {
+				return Some(());
+			}
+			i += n;
+			if in_b(c) {
+				last_b_end = Some(i);
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	// B+ directly after the full A run.
 	let mut e = i;
-	while let Some((c, n)) = decode_at(units, e) {
-		if !in_b(c) {
-			break;
-		}
-		e += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, e) {
+		Some((c, n)) => {
+			if !in_b(c) {
+				return Some(());
+			}
+			e += n;
+			None
+		},
+		_ => Some(()),
+	});
 	if e > i {
 		return Some(contraction_end(units, e));
 	}
@@ -73,22 +81,30 @@ fn core_lower<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 /// backtracking, so this is two greedy runs.
 fn core_upper<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	let mut i = pos;
-	while let Some((c, n)) = decode_at(units, i) {
-		if !in_a(c) {
-			break;
-		}
-		i += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, i) {
+		Some((c, n)) => {
+			if !in_a(c) {
+				return Some(());
+			}
+			i += n;
+			None
+		},
+		_ => Some(()),
+	});
 	if i == pos {
 		return None;
 	}
 	let mut e = i;
-	while let Some((c, n)) = decode_at(units, e) {
-		if !in_b(c) {
-			break;
-		}
-		e += n;
-	}
+	omp_continuum::unfold(|| match decode_at(units, e) {
+		Some((c, n)) => {
+			if !in_b(c) {
+				return Some(());
+			}
+			e += n;
+			None
+		},
+		_ => Some(()),
+	});
 	Some(contraction_end(units, e))
 }
 
@@ -100,12 +116,16 @@ pub fn next_piece<U: Unit>(units: &[U], pos: usize) -> usize {
 	// 1: [\p{Han}]+
 	if cls::is_han(c0) {
 		let mut i = pos + l0;
-		while let Some((c, n)) = decode_at(units, i) {
-			if !cls::is_han(c) {
-				break;
-			}
-			i += n;
-		}
+		omp_continuum::unfold(|| match decode_at(units, i) {
+			Some((c, n)) => {
+				if !cls::is_han(c) {
+					return Some(());
+				}
+				i += n;
+				None
+			},
+			_ => Some(()),
+		});
 		return i;
 	}
 

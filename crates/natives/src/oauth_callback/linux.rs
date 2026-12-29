@@ -169,28 +169,31 @@ fn parse_default_entry(content: &str, mime_type: &str) -> anyhow::Result<(bool, 
 	let mut in_defaults = false;
 	let mut default_section_present = false;
 	let mut value = None;
-	for raw_line in content.split('\n') {
-		let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-		let trimmed = line.trim();
-		if let Some(section) = trimmed.strip_circumfix('[', ']') {
-			in_defaults = section == DEFAULT_APPLICATIONS_SECTION;
-			default_section_present |= in_defaults;
-			continue;
-		}
-		if !in_defaults || trimmed.starts_with('#') || trimmed.starts_with(';') {
-			continue;
-		}
-		let Some((key, candidate)) = line.split_once('=') else {
-			continue;
-		};
-		if key.trim() != mime_type {
-			continue;
-		}
-		if value.is_some() {
-			bail!("ambiguous duplicate {mime_type} defaults");
-		}
-		value = Some(candidate.trim().to_owned());
-	}
+	content
+		.split('\n')
+		.try_for_each(|raw_line| -> anyhow::Result<()> {
+			let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+			let trimmed = line.trim();
+			if let Some(section) = trimmed.strip_circumfix('[', ']') {
+				in_defaults = section == DEFAULT_APPLICATIONS_SECTION;
+				default_section_present |= in_defaults;
+				return Ok(());
+			}
+			if !in_defaults || trimmed.starts_with('#') || trimmed.starts_with(';') {
+				return Ok(());
+			}
+			let Some((key, candidate)) = line.split_once('=') else {
+				return Ok(());
+			};
+			if key.trim() != mime_type {
+				return Ok(());
+			}
+			if value.is_some() {
+				bail!("ambiguous duplicate {mime_type} defaults");
+			}
+			value = Some(candidate.trim().to_owned());
+			Ok(())
+		})?;
 	Ok((
 		default_section_present,
 		value.map_or_else(
@@ -239,29 +242,33 @@ fn change_default(
 	let mut entry_index = None;
 	let mut in_defaults = false;
 
-	for (index, raw_line) in lines.iter().enumerate() {
-		let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-		let trimmed = line.trim();
-		if let Some(section) = trimmed.strip_circumfix('[', ']') {
-			if in_defaults && section_end == lines.len() {
-				section_end = index;
+	lines
+		.iter()
+		.enumerate()
+		.try_for_each(|(index, raw_line)| -> anyhow::Result<()> {
+			let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+			let trimmed = line.trim();
+			if let Some(section) = trimmed.strip_circumfix('[', ']') {
+				if in_defaults && section_end == lines.len() {
+					section_end = index;
+				}
+				in_defaults = section == DEFAULT_APPLICATIONS_SECTION;
+				if in_defaults && section_start.is_none() {
+					section_start = Some(index);
+				}
+				return Ok(());
 			}
-			in_defaults = section == DEFAULT_APPLICATIONS_SECTION;
-			if in_defaults && section_start.is_none() {
-				section_start = Some(index);
+			if !in_defaults || trimmed.starts_with('#') || trimmed.starts_with(';') {
+				return Ok(());
 			}
-			continue;
-		}
-		if !in_defaults || trimmed.starts_with('#') || trimmed.starts_with(';') {
-			continue;
-		}
-		let Some((key, _)) = line.split_once('=') else {
-			continue;
-		};
-		if key.trim() == mime_type && entry_index.replace(index).is_some() {
-			bail!("ambiguous duplicate {mime_type} defaults");
-		}
-	}
+			let Some((key, _)) = line.split_once('=') else {
+				return Ok(());
+			};
+			if key.trim() == mime_type && entry_index.replace(index).is_some() {
+				bail!("ambiguous duplicate {mime_type} defaults");
+			}
+			Ok(())
+		})?;
 
 	if !desired.present {
 		if let Some(index) = entry_index {
@@ -306,7 +313,7 @@ fn change_default(
 fn default_section_ordinal_for_entry(content: &str, mime_type: &str) -> Option<usize> {
 	let mut current_ordinal = None;
 	let mut next_ordinal = 0;
-	for raw_line in content.split('\n') {
+	if content.split('\n').try_for_each(|raw_line| {
 		let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
 		let trimmed = line.trim();
 		if let Some(section) = trimmed.strip_circumfix('[', ']') {
@@ -316,7 +323,7 @@ fn default_section_ordinal_for_entry(content: &str, mime_type: &str) -> Option<u
 			} else {
 				current_ordinal = None;
 			}
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if current_ordinal.is_some()
 			&& !trimmed.starts_with('#')
@@ -325,8 +332,12 @@ fn default_section_ordinal_for_entry(content: &str, mime_type: &str) -> Option<u
 				.split_once('=')
 				.is_some_and(|(key, _)| key.trim() == mime_type)
 		{
-			return current_ordinal;
+			return std::ops::ControlFlow::Break(());
 		}
+		std::ops::ControlFlow::Continue(())
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return current_ordinal;
 	}
 	None
 }
@@ -342,25 +353,31 @@ fn remove_generated_empty_section(
 	};
 	let mut lines: Vec<String> = content_after.split('\n').map(ToOwned::to_owned).collect();
 	let mut ordinal = 0;
-	for index in 0..lines.len() {
+	if let std::ops::ControlFlow::Break(value) = (0..lines.len()).try_for_each(|index| {
 		let line = lines[index].strip_suffix('\r').unwrap_or(&lines[index]);
 		if line.trim() != DEFAULT_APPLICATIONS_HEADER {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if ordinal != target_ordinal {
 			ordinal += 1;
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let mut end = index + 1;
-		while end < lines.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if end >= lines.len() {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let candidate = lines[end].strip_suffix('\r').unwrap_or(&lines[end]);
 			if candidate.trim().starts_with('[') && candidate.trim().ends_with(']') {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if !candidate.trim().is_empty() {
-				return content_after.to_owned();
+				return Some(std::ops::ControlFlow::Break(content_after.to_owned()));
 			}
 			end += 1;
+			None
+		}) {
+			return std::ops::ControlFlow::Break(value);
 		}
 		let start = if index > 0 && lines[index - 1].trim().is_empty() {
 			index - 1
@@ -376,7 +393,9 @@ fn remove_generated_empty_section(
 				"\n"
 			});
 		}
-		return restored;
+		std::ops::ControlFlow::Break(restored)
+	}) {
+		return value;
 	}
 	content_after.to_owned()
 }
@@ -396,16 +415,14 @@ fn desktop_exec_argument(value: &Path) -> anyhow::Result<String> {
 	}
 	let mut escaped = String::with_capacity(value.len() + 2);
 	escaped.push('"');
-	for character in value.chars() {
-		match character {
-			'\\' | '"' | '`' | '$' => {
-				escaped.push('\\');
-				escaped.push(character);
-			},
-			'%' => escaped.push_str("%%"),
-			_ => escaped.push(character),
-		}
-	}
+	value.chars().for_each(|character| match character {
+		'\\' | '"' | '`' | '$' => {
+			escaped.push('\\');
+			escaped.push(character);
+		},
+		'%' => escaped.push_str("%%"),
+		_ => escaped.push(character),
+	});
 	escaped.push('"');
 	Ok(escaped)
 }

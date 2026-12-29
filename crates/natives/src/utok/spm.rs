@@ -59,41 +59,45 @@ impl Spm {
 		let mut bytes = [u32::MAX; 256];
 		let mut prev_score = f32::INFINITY;
 		let mut rank = 0u32;
-		for (id, piece) in proto.pieces.into_iter().enumerate() {
-			let id = u32::try_from(id).expect("vocabulary fits u32");
-			match piece.kind.unwrap_or(1) {
-				1 | 4 => {
-					// Literal ASCII spaces cannot occur in normalized text. Store ▁
-					// as ASCII space in lookup keys instead of expanding spaces on
-					// every call.
-					if piece.text.contains(' ') {
-						continue;
-					}
-					let key = if piece.text.contains('▁') {
-						piece.text.replace('▁', " ")
-					} else {
-						piece.text
-					};
-					if piece.kind == Some(4) {
-						special.push(key);
-						special_ids.push(id);
-					} else {
-						assert!(piece.score <= prev_score, "unordered BPE scores");
-						if piece.score < prev_score {
-							rank += 1;
-							prev_score = piece.score;
+		proto
+			.pieces
+			.into_iter()
+			.enumerate()
+			.for_each(|(id, piece)| {
+				let id = u32::try_from(id).expect("vocabulary fits u32");
+				match piece.kind.unwrap_or(1) {
+					1 | 4 => {
+						// Literal ASCII spaces cannot occur in normalized text. Store
+						// ▁ as ASCII space in lookup keys instead of expanding spaces
+						// on every call.
+						if piece.text.contains(' ') {
+							return;
 						}
-						normal.insert(key.into_boxed_str(), (rank, id));
-					}
-				},
-				2 | 3 | 5 => {}, // UNKNOWN, CONTROL and UNUSED are not ordinary vocabulary.
-				6 => {
-					let byte = u8::from_str_radix(&piece.text[3..5], 16).expect("invalid byte piece");
-					bytes[usize::from(byte)] = id;
-				},
-				_ => panic!("unsupported SentencePiece piece kind"),
-			}
-		}
+						let key = if piece.text.contains('▁') {
+							piece.text.replace('▁', " ")
+						} else {
+							piece.text
+						};
+						if piece.kind == Some(4) {
+							special.push(key);
+							special_ids.push(id);
+						} else {
+							assert!(piece.score <= prev_score, "unordered BPE scores");
+							if piece.score < prev_score {
+								rank += 1;
+								prev_score = piece.score;
+							}
+							normal.insert(key.into_boxed_str(), (rank, id));
+						}
+					},
+					2 | 3 | 5 => {}, // UNKNOWN, CONTROL and UNUSED are not ordinary vocabulary.
+					6 => {
+						let byte = u8::from_str_radix(&piece.text[3..5], 16).expect("invalid byte piece");
+						bytes[usize::from(byte)] = id;
+					},
+					_ => panic!("unsupported SentencePiece piece kind"),
+				}
+			});
 		assert!(!bytes.contains(&u32::MAX), "incomplete byte fallback");
 		let special = AhoCorasick::builder()
 			.match_kind(MatchKind::LeftmostLongest)
@@ -106,11 +110,11 @@ impl Spm {
 	pub(super) fn for_each_id(&self, text: &str, mut emit: impl FnMut(u32)) {
 		let mut scratch = Scratch::default();
 		let mut pos = 0;
-		for m in self.special.find_iter(text.as_bytes()) {
+		IntoIterator::into_iter(self.special.find_iter(text.as_bytes())).for_each(|m| {
 			self.ordinary(&text[pos..m.start()], &mut scratch, &mut emit);
 			emit(self.special_ids[m.pattern().as_usize()]);
 			pos = m.end();
-		}
+		});
 		self.ordinary(&text[pos..], &mut scratch, &mut emit);
 	}
 
@@ -140,24 +144,31 @@ impl Spm {
 				agenda.push(Reverse((rank, left, stop)));
 			}
 		};
-		for left in 0..end - 1 {
+		(0..end - 1).for_each(|left| {
 			offer(symbols, agenda, left);
-		}
-		while let Some(Reverse((_, left, stop))) = agenda.pop() {
-			let right = symbols[left].next;
-			if right == end || symbols[symbols[right].next].start != stop {
-				continue;
-			}
-			let next = symbols[right].next;
-			symbols[next].prev = left;
-			symbols[left].next = next;
-			symbols[right].next = end; // retire this symbol and its pending pairs
-			offer(symbols, agenda, symbols[left].prev);
-			offer(symbols, agenda, left);
-		}
+		});
+		omp_continuum::unfold(|| match agenda.pop() {
+			Some(Reverse((_, left, stop))) => {
+				let right = symbols[left].next;
+				if right == end || symbols[symbols[right].next].start != stop {
+					return None;
+				}
+				let next = symbols[right].next;
+				symbols[next].prev = left;
+				symbols[left].next = next;
+				symbols[right].next = end; // retire this symbol and its pending pairs
+				offer(symbols, agenda, symbols[left].prev);
+				offer(symbols, agenda, left);
+				None
+			},
+			_ => Some(()),
+		});
 
 		let mut i = 0;
-		while i < end {
+		omp_continuum::unfold(|| {
+			if i >= end {
+				return Some(());
+			}
 			let next = symbols[i].next;
 			let piece = &text[symbols[i].start..symbols[next].start];
 			if let Some(&(_, id)) = self.normal.get(piece) {
@@ -166,12 +177,13 @@ impl Spm {
 				// Unknown unmerged scalars fall back to the bytes of normalized
 				// UTF-8.
 				let surface = if piece == " " { "▁" } else { piece };
-				for &byte in surface.as_bytes() {
+				IntoIterator::into_iter(surface.as_bytes()).for_each(|&byte| {
 					emit(self.bytes[usize::from(byte)]);
-				}
+				});
 			}
 			i = next;
-		}
+			None
+		});
 	}
 }
 

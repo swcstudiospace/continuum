@@ -494,13 +494,11 @@ impl Shared {
 	/// Apply every queued mutation to the locked session.
 	fn drain_into(&self, session: &mut Session) {
 		let ops = std::mem::take(&mut *self.queue.lock());
-		for op in ops {
-			match op {
-				ArgOp::Push(delta) => session.push(&delta),
-				ArgOp::SetArgs(json) => session.set_args_json(&json),
-				ArgOp::Finish => session.finish(),
-			}
-		}
+		IntoIterator::into_iter(ops).for_each(|op| match op {
+			ArgOp::Push(delta) => session.push(&delta),
+			ArgOp::SetArgs(json) => session.set_args_json(&json),
+			ArgOp::Finish => session.finish(),
+		});
 	}
 }
 
@@ -612,12 +610,16 @@ async fn recover_one(cwd: &Path, authored: &str) -> Option<Resolved> {
 
 /// [`recover_one`] for every path, paired with its answer.
 async fn recover_all(cwd: &Path, paths: Vec<String>) -> Vec<(String, Option<Resolved>)> {
-	let mut answers = Vec::with_capacity(paths.len());
-	for authored in paths {
+	let answers = Vec::with_capacity(paths.len());
+	omp_continuum::drive((paths.into_iter(), answers), move |(mut paths, mut answers)| async move {
+		let Some(authored) = paths.next() else {
+			return std::ops::ControlFlow::Break(answers);
+		};
 		let answer = recover_one(cwd, &authored).await;
 		answers.push((authored, answer));
-	}
-	answers
+		std::ops::ControlFlow::Continue((paths, answers))
+	})
+	.await
 }
 
 /// Resolve the URLs `session` missed that `resolved` has not answered yet
@@ -632,10 +634,15 @@ async fn resolve_misses(
 	let mut misses = session.take_unresolved();
 	misses.retain(|url| resolved.insert(url.clone()));
 	let progressed = !misses.is_empty();
-	for url in misses {
+	omp_continuum::drive((misses.into_iter(), session), move |(mut misses, session)| async move {
+		let Some(url) = misses.next() else {
+			return std::ops::ControlFlow::Break(());
+		};
 		let resolution = resolve_one(resolver, &url).await;
 		session.provide(url, resolution);
-	}
+		std::ops::ControlFlow::Continue((misses, session))
+	})
+	.await;
 	progressed
 }
 
@@ -725,11 +732,20 @@ impl EditSession {
 		let mut resolved = HashSet::new();
 		let resolver = shared.resolver();
 		if let Some(resolver) = &resolver {
-			for url in session.begin_apply_url_targets() {
-				let resolution = resolve_one(resolver, &url).await;
-				resolved.insert(url.clone());
-				session.provide(url, resolution);
-			}
+			let targets = session.begin_apply_url_targets().into_iter();
+			omp_continuum::drive(
+				(targets, &mut session, &mut resolved),
+				move |(mut targets, session, resolved)| async move {
+					let Some(url) = targets.next() else {
+						return std::ops::ControlFlow::Break(());
+					};
+					let resolution = resolve_one(resolver, &url).await;
+					resolved.insert(url.clone());
+					session.provide(url, resolution);
+					std::ops::ControlFlow::Continue((targets, session, resolved))
+				},
+			)
+			.await;
 		}
 		// Missing paths are answered before staging for real, so no write is
 		// ever retried. Misses the payload projection did not predict surface
@@ -737,23 +753,32 @@ impl EditSession {
 		// resolved URL or recovered path, bounding attempts by distinct URLs and
 		// paths + 1.
 		let mut recovered = HashSet::new();
-		let outcome = loop {
-			let mut missing = session.apply_recovery_misses();
-			missing.retain(|authored| recovered.insert(authored.clone()));
-			if !missing.is_empty() {
-				for (authored, answer) in recover_all(&shared.cwd, missing).await {
-					session.provide_recovery(authored, answer);
-				}
-				continue;
-			}
-			let outcome = session.apply(request.clone(), &writer).await;
-			if matches!(outcome, Err(EditError::UnresolvedUrl(_)))
-				&& let Some(resolver) = &resolver
-				&& resolve_misses(&mut session, resolver, &mut resolved).await
-			{
-				continue;
-			}
-			break outcome;
+		let outcome = {
+			let (shared, request, writer, resolver) = (&shared, &request, &writer, &resolver);
+			omp_continuum::drive(
+				(&mut session, &mut recovered, &mut resolved),
+				move |(session, recovered, resolved)| async move {
+					let mut missing = session.apply_recovery_misses();
+					missing.retain(|authored| recovered.insert(authored.clone()));
+					if !missing.is_empty() {
+						IntoIterator::into_iter(recover_all(&shared.cwd, missing).await).for_each(
+							|(authored, answer)| {
+								session.provide_recovery(authored, answer);
+							},
+						);
+						return std::ops::ControlFlow::Continue((session, recovered, resolved));
+					}
+					let outcome = session.apply(request.clone(), writer).await;
+					if matches!(outcome, Err(EditError::UnresolvedUrl(_)))
+						&& let Some(resolver) = resolver
+						&& resolve_misses(session, resolver, resolved).await
+					{
+						return std::ops::ControlFlow::Continue((session, recovered, resolved));
+					}
+					std::ops::ControlFlow::Break(outcome)
+				},
+			)
+			.await
 		};
 		Shared::release(&mut session);
 		drop(session);
@@ -819,33 +844,43 @@ impl EditSession {
 /// session closed. One callback is in flight at a time so the JS event
 /// loop's consumption rate backpressures preview work.
 async fn preview_pump(shared: Arc<Shared>, rx: flume::Receiver<()>, on_preview: PreviewCallback) {
-	while rx.recv_async().await.is_ok() {
-		while rx.try_recv().is_ok() {}
+	omp_continuum::drive((shared, rx, on_preview), move |(shared, rx, on_preview)| async move {
+		if rx.recv_async().await.is_err() {
+			return std::ops::ControlFlow::Break(());
+		}
+		omp_continuum::unfold(|| {
+			if rx.try_recv().is_err() {
+				return Some(());
+			}
+			None
+		});
 		if shared.closed.load(Ordering::Acquire) {
-			return;
+			return std::ops::ControlFlow::Break(());
 		}
 		let Some(batch) = settled_preview(&shared).await else {
-			continue;
+			return std::ops::ControlFlow::Continue((shared, rx, on_preview));
 		};
 		// Held until the delivery below has converted and released the batch
 		// on the JS thread, however this iteration ends.
 		let _settled = Settled::new(());
 		let is_final = !batch.streaming;
 		if shared.closed.load(Ordering::Acquire) {
-			return;
+			return std::ops::ControlFlow::Break(());
 		}
 		if !batch.files.is_empty() || is_final {
 			let delivered = on_preview
 				.call_async(Ok(EditPreviewBatch::from(batch)))
 				.await;
 			if delivered.is_err() {
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
 		}
 		if is_final {
-			return;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue((shared, rx, on_preview))
+	})
+	.await;
 }
 
 /// Compute the preview on the blocking pool; while it misses internal URLs
@@ -860,11 +895,11 @@ async fn settled_preview(shared: &Arc<Shared>) -> Option<PreviewBatch> {
 	// Every pass's batch and misses are freed by the time this returns,
 	// including passes abandoned while an answer was pending.
 	let _settled = Settled::new(());
-	let mut resolved = HashSet::new();
-	let mut recovered = HashSet::new();
-	loop {
+	let resolved = HashSet::new();
+	let recovered = HashSet::new();
+	omp_continuum::drive((resolved, recovered), move |(mut resolved, mut recovered)| async move {
 		if shared.closed.load(Ordering::Acquire) {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		let mut guard = Arc::clone(&shared.session).lock_owned().await;
 		let compute = Arc::clone(shared);
@@ -874,7 +909,7 @@ async fn settled_preview(shared: &Arc<Shared>) -> Option<PreviewBatch> {
 		})
 		.await;
 		let Ok(Some(Pass { batch, mut urls, mut paths })) = pass else {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		};
 		let resolver = shared.resolver();
 		if resolver.is_some() {
@@ -884,27 +919,37 @@ async fn settled_preview(shared: &Arc<Shared>) -> Option<PreviewBatch> {
 		}
 		paths.retain(|authored| recovered.insert(authored.clone()));
 		if urls.is_empty() && paths.is_empty() {
-			return Some(batch);
+			return std::ops::ControlFlow::Break(Some(batch));
 		}
 		let mut url_answers = Vec::with_capacity(urls.len());
 		if let Some(resolver) = &resolver {
-			for url in urls {
-				let resolution = resolve_one(resolver, &url).await;
-				url_answers.push((url, resolution));
-			}
+			url_answers = omp_continuum::drive(
+				(urls.into_iter(), url_answers),
+				move |(mut urls, mut answers)| async move {
+					let Some(url) = urls.next() else {
+						return std::ops::ControlFlow::Break(answers);
+					};
+					let resolution = resolve_one(resolver, &url).await;
+					answers.push((url, resolution));
+					std::ops::ControlFlow::Continue((urls, answers))
+				},
+			)
+			.await;
 		}
 		let path_answers = recover_all(&shared.cwd, paths).await;
 		let mut session = shared.session.lock().await;
 		if shared.stop_previewing(&mut session) {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
-		for (url, resolution) in url_answers {
+		IntoIterator::into_iter(url_answers).for_each(|(url, resolution)| {
 			session.provide(url, resolution);
-		}
-		for (authored, answer) in path_answers {
+		});
+		IntoIterator::into_iter(path_answers).for_each(|(authored, answer)| {
 			session.provide_recovery(authored, answer);
-		}
-	}
+		});
+		std::ops::ControlFlow::Continue((resolved, recovered))
+	})
+	.await
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1051,17 +1096,17 @@ pub fn edit_auto_generated_message(absolute_path: String, display_path: String) 
 		.and_then(|mut file| {
 			use std::io::Read;
 			let mut total = 0;
-			loop {
+			omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<usize>> {
 				let n = file.read(&mut head[total..])?;
 				if n == 0 {
-					break;
+					return Ok(std::ops::ControlFlow::Break(total));
 				}
 				total += n;
 				if total == head.len() {
-					break;
+					return Ok(std::ops::ControlFlow::Break(total));
 				}
-			}
-			Ok(total)
+				Ok(std::ops::ControlFlow::Continue(()))
+			})
 		})
 		.ok()?;
 	policy.auto_generated_message(&display_path, &head[..read])
@@ -1131,12 +1176,12 @@ pub struct HashlineOpCount {
 #[napi]
 pub fn hashline_count_ops(input: String) -> Vec<HashlineOpCount> {
 	let mut counts: Vec<HashlineOpCount> = Vec::new();
-	for label in hashline::tokenizer::op_labels(&input) {
+	IntoIterator::into_iter(hashline::tokenizer::op_labels(&input)).for_each(|label| {
 		match counts.iter_mut().find(|entry| entry.label == label) {
 			Some(entry) => entry.count += 1,
 			None => counts.push(HashlineOpCount { label, count: 1 }),
 		}
-	}
+	});
 	counts
 }
 

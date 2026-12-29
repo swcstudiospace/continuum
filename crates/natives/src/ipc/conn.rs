@@ -223,9 +223,9 @@ impl WriteState {
 			return Some(0);
 		};
 		let mut slices = [IoSlice::new(&[]); 2];
-		for (slot, part) in slices.iter_mut().zip(parts) {
+		slices.iter_mut().zip(parts).for_each(|(slot, part)| {
 			*slot = IoSlice::new(part);
-		}
+		});
 		match stream.try_write_vectored(&slices[..parts.len().min(2)]) {
 			Ok(written) => Some(written),
 			Err(error)
@@ -249,35 +249,52 @@ impl WriteState {
 
 	/// Write queued frames until empty or the stream would block.
 	fn flush(&mut self, stream: &Stream, shared: &Shared) -> io::Result<()> {
-		while !self.frames.is_empty() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if self.frames.is_empty() {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let mut slices = [IoSlice::new(&[]); MAX_IOV];
 			let mut count = 0;
-			for (slot, frame) in slices.iter_mut().zip(&self.frames) {
-				*slot = IoSlice::new(if count == 0 {
-					&frame[self.offset..]
-				} else {
-					frame
+			slices
+				.iter_mut()
+				.zip(&self.frames)
+				.for_each(|(slot, frame)| {
+					*slot = IoSlice::new(if count == 0 {
+						&frame[self.offset..]
+					} else {
+						frame
+					});
+					count += 1;
 				});
-				count += 1;
-			}
 			let mut written = match stream.try_write_vectored(&slices[..count]) {
-				Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+				Ok(0) => {
+					return Some(std::ops::ControlFlow::Break(Err(io::ErrorKind::WriteZero.into())));
+				},
 				Ok(written) => written,
-				Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
-				Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-				Err(error) => return Err(error),
+				Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+					return Some(std::ops::ControlFlow::Break(Ok(())));
+				},
+				Err(error) if error.kind() == io::ErrorKind::Interrupted => return None,
+				Err(error) => return Some(std::ops::ControlFlow::Break(Err(error))),
 			};
 			shared.consume(written);
-			while written > 0 {
+			omp_continuum::unfold(|| {
+				if written == 0 {
+					return Some(());
+				}
 				let remaining = self.frames[0].len() - self.offset;
 				if written < remaining {
 					self.offset += written;
-					break;
+					return Some(());
 				}
 				written -= remaining;
 				self.offset = 0;
 				self.frames.pop_front();
-			}
+				None
+			});
+			None
+		}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -285,13 +302,17 @@ impl WriteState {
 	/// Drop everything queued (write side is gone).
 	fn discard(&mut self, shared: &Shared) {
 		let mut bytes = 0;
-		for (index, frame) in self.frames.drain(..).enumerate() {
-			bytes += if index == 0 {
-				frame.len() - self.offset
-			} else {
-				frame.len()
-			};
-		}
+		self
+			.frames
+			.drain(..)
+			.enumerate()
+			.for_each(|(index, frame)| {
+				bytes += if index == 0 {
+					frame.len() - self.offset
+				} else {
+					frame.len()
+				};
+			});
 		self.offset = 0;
 		if bytes > 0 {
 			shared.consume(bytes);
@@ -381,9 +402,9 @@ impl Shared {
 			};
 		}
 		let uncorked = write.corked.is_empty();
-		for part in parts {
+		IntoIterator::into_iter(parts).for_each(|part| {
 			write.corked.extend_from_slice(part);
-		}
+		});
 		let total = self.queued.fetch_add(len, Ordering::AcqRel) + len;
 		SendOutcome { below_high_water: total <= HIGH_WATER_BYTES, uncorked }
 	}
@@ -444,14 +465,16 @@ impl Shared {
 
 	/// Resolve once nothing is queued or the connection closed.
 	pub async fn wait_drained(&self) {
-		loop {
-			let mut notified = pin!(self.drained.notified());
+		omp_continuum::drive(self, |this| async move {
+			let mut notified = pin!(this.drained.notified());
 			notified.as_mut().enable();
-			if self.queued.load(Ordering::Acquire) == 0 || self.closed.load(Ordering::Acquire) {
-				return;
+			if this.queued.load(Ordering::Acquire) == 0 || this.closed.load(Ordering::Acquire) {
+				return std::ops::ControlFlow::Break(());
 			}
 			notified.await;
-		}
+			std::ops::ControlFlow::Continue(this)
+		})
+		.await;
 	}
 
 	/// Begin delivery to `on_frame`/`on_close`. The caller checked
@@ -555,14 +578,14 @@ pub struct SendOutcome {
 fn concat_from(parts: &[&[u8]], mut skip: usize) -> Vec<u8> {
 	let total: usize = parts.iter().map(|part| part.len()).sum();
 	let mut bytes = Vec::with_capacity(total - skip);
-	for part in parts {
+	IntoIterator::into_iter(parts).for_each(|part| {
 		if skip >= part.len() {
 			skip -= part.len();
-			continue;
+			return;
 		}
 		bytes.extend_from_slice(&part[skip..]);
 		skip = 0;
-	}
+	});
 	bytes
 }
 
@@ -626,19 +649,23 @@ fn deliver_lines(
 	// Start of the bytes not yet delivered as a line.
 	let mut consumed = 0;
 	let mut on_chunk = upgrade.callback(env)?;
-	for &span in &batch.spans {
-		if on_chunk.is_some() {
-			break;
-		}
-		let delivered = js_string(raw_env, batch.line(span), span.text)
-			.and_then(|line| call(raw_env, receiver, on_line, line));
-		if let Err(error) = delivered {
-			first_error.get_or_insert(error);
-		}
-		consumed =
-			memchr(b'\n', &batch.bytes[span.end..]).map_or(batch.bytes.len(), |at| span.end + at + 1);
-		on_chunk = upgrade.callback(env)?;
-	}
+	let _ = omp_continuum::try_each(
+		IntoIterator::into_iter(&batch.spans),
+		|&span| -> Result<std::ops::ControlFlow<_>> {
+			if on_chunk.is_some() {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
+			let delivered = js_string(raw_env, batch.line(span), span.text)
+				.and_then(|line| call(raw_env, receiver, on_line, line));
+			if let Err(error) = delivered {
+				first_error.get_or_insert(error);
+			}
+			consumed = memchr(b'\n', &batch.bytes[span.end..])
+				.map_or(batch.bytes.len(), |at| span.end + at + 1);
+			on_chunk = upgrade.callback(env)?;
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)?;
 	if let Some(on_chunk) = on_chunk
 		&& consumed < batch.bytes.len()
 	{
@@ -775,59 +802,63 @@ async fn drive(
 	commands: &mut UnboundedReceiver<Command>,
 	max_frame_bytes: usize,
 ) -> Option<String> {
-	let mut reader = match shared.framing {
+	let reader = match shared.framing {
 		Framing::Lines => Reader::Lines(LineReader::new(max_frame_bytes)),
 		Framing::Raw => Reader::Raw(Vec::new()),
 	};
-	let mut reading = false;
-	loop {
-		let write_pending = {
-			let mut write = shared.write.lock();
-			if write.end_requested && !write.shut && write.frames.is_empty() {
-				write.shut = true;
-				if matches!(stream.finish_write(), Ok(WriteFinish::Closed)) {
-					return None;
+	omp_continuum::drive(
+		(commands, reader, false),
+		move |(commands, mut reader, mut reading)| async move {
+			let write_pending = {
+				let mut write = shared.write.lock();
+				if write.end_requested && !write.shut && write.frames.is_empty() {
+					write.shut = true;
+					if matches!(stream.finish_write(), Ok(WriteFinish::Closed)) {
+						return std::ops::ControlFlow::Break(None);
+					}
 				}
-			}
-			!write.shut && !write.frames.is_empty()
-		};
-		tokio::select! {
-			biased;
-			command = commands.recv() => match command {
-				None | Some(Command::Destroy) => return None,
-				Some(Command::Start) => reading = true,
-				// Commands are handled between read bursts, so the line
-				// buffer holds exactly the bytes after the last emitted batch.
-				Some(Command::UpgradeRaw) => {
-					if let Reader::Lines(lines) = mem::replace(&mut reader, Reader::Raw(Vec::new())) {
-						let rest = lines.into_rest();
-						if !rest.is_empty() {
-							shared.emit(Event::Chunk(rest));
+				!write.shut && !write.frames.is_empty()
+			};
+			tokio::select! {
+				biased;
+				command = commands.recv() => match command {
+					None | Some(Command::Destroy) => return std::ops::ControlFlow::Break(None),
+					Some(Command::Start) => reading = true,
+					// Commands are handled between read bursts, so the line
+					// buffer holds exactly the bytes after the last emitted batch.
+					Some(Command::UpgradeRaw) => {
+						if let Reader::Lines(lines) = mem::replace(&mut reader, Reader::Raw(Vec::new())) {
+							let rest = lines.into_rest();
+							if !rest.is_empty() {
+								shared.emit(Event::Chunk(rest));
+							}
 						}
+					},
+				},
+				() = shared.write_wake.notified() => {},
+				ready = stream.writable(), if write_pending => {
+					// A failed write side (peer gone) is not a close by itself: keep
+					// reading so frames the peer sent before leaving still arrive.
+					let mut write = shared.write.lock();
+					if ready.and_then(|()| write.flush(stream, shared)).is_err() {
+						write.shut = true;
+						write.discard(shared);
 					}
 				},
-			},
-			() = shared.write_wake.notified() => {},
-			ready = stream.writable(), if write_pending => {
-				// A failed write side (peer gone) is not a close by itself: keep
-				// reading so frames the peer sent before leaving still arrive.
-				let mut write = shared.write.lock();
-				if ready.and_then(|()| write.flush(stream, shared)).is_err() {
-					write.shut = true;
-					write.discard(shared);
-				}
-			},
-			ready = stream.readable(), if reading => {
-				let flow = match ready {
-					Ok(()) => read_burst(stream, shared, &mut reader, max_frame_bytes),
-					Err(error) => Flow::Closed(Some(IpcError::io(&error, "read failed").reason())),
-				};
-				if let Flow::Closed(reason) = flow {
-					return reason;
-				}
-			},
-		}
-	}
+				ready = stream.readable(), if reading => {
+					let flow = match ready {
+						Ok(()) => read_burst(stream, shared, &mut reader, max_frame_bytes),
+						Err(error) => Flow::Closed(Some(IpcError::io(&error, "read failed").reason())),
+					};
+					if let Flow::Closed(reason) = flow {
+						return std::ops::ControlFlow::Break(reason);
+					}
+				},
+			}
+			std::ops::ControlFlow::Continue((commands, reader, reading))
+		},
+	)
+	.await
 }
 
 /// Read what is available now (up to [`READ_BUDGET`]) and hand JavaScript one
@@ -841,25 +872,26 @@ fn read_burst(
 	match reader {
 		Reader::Lines(lines) => {
 			let mut total = 0;
-			let ended = loop {
+			let ended = omp_continuum::unfold(|| {
 				let buf = lines.spare();
 				let spare = buf.capacity() - buf.len();
 				match stream.try_read_buf(buf) {
-					Ok(0) => break Ok(true),
+					Ok(0) => return Some(Ok(true)),
 					// A short read drained the socket; skip the WouldBlock probe.
-					Ok(read) if read < spare => break Ok(false),
+					Ok(read) if read < spare => return Some(Ok(false)),
 					Ok(read) => {
 						total += read;
 						if total >= READ_BUDGET {
-							break Ok(false);
+							return Some(Ok(false));
 						}
 					},
-					Err(error) if error.kind() == io::ErrorKind::WouldBlock => break Ok(false),
+					Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Some(Ok(false)),
 					Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-					Err(error) if platform::is_orderly_eof(&error) => break Ok(true),
-					Err(error) => break Err(IpcError::io(&error, "read failed").reason()),
+					Err(error) if platform::is_orderly_eof(&error) => return Some(Ok(true)),
+					Err(error) => return Some(Err(IpcError::io(&error, "read failed").reason())),
 				}
-			};
+				None
+			});
 			if emit_lines(shared, lines.take()).is_err() {
 				return Flow::Closed(Some(oversize_reason(max_frame_bytes)));
 			}

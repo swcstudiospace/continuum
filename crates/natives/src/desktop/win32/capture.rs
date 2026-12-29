@@ -169,7 +169,15 @@ fn composite_related(hwnd: HWND, pid: u32, frame: RECT, image: &mut RgbaImage) {
 	let in_front = window::shown_in_front(hwnd);
 	let overlays = crate::desktop::presenter::overlay_windows();
 	let target = hwnd.expose_provenance() as u32;
-	for index in related_surfaces(target, pid, frame, std::process::id(), &overlays, &in_front) {
+	IntoIterator::into_iter(related_surfaces(
+		target,
+		pid,
+		frame,
+		std::process::id(),
+		&overlays,
+		&in_front,
+	))
+	.for_each(|index| {
 		let surface = &in_front[index];
 		if let Some(pixels) = print_surface(hwnd_from_id(surface.id), surface.frame) {
 			image::imageops::replace(
@@ -179,7 +187,7 @@ fn composite_related(hwnd: HWND, pid: u32, frame: RECT, image: &mut RgbaImage) {
 				i64::from(surface.frame.top - frame.top),
 			);
 		}
-	}
+	});
 }
 
 const MAX_LISTED_WINDOWS: usize = 48;
@@ -205,54 +213,60 @@ fn monitor_name(monitor: &Monitor) -> String {
 fn monitor_snapshots() -> CoreResult<Vec<MonitorSnapshot>> {
 	let monitors = Monitor::all().map_err(|error| metadata_error("display enumeration", error))?;
 	let mut snapshots = Vec::with_capacity(monitors.len());
-	for monitor in monitors {
-		let native_id = monitor
-			.id()
-			.map_err(|error| metadata_error("display id", error))?;
-		let id = native_id.to_string();
-		let physical_x = monitor
-			.x()
-			.map_err(|error| metadata_error("display x", error))?;
-		let physical_y = monitor
-			.y()
-			.map_err(|error| metadata_error("display y", error))?;
-		let physical_width = monitor
-			.width()
-			.map_err(|error| metadata_error("display width", error))?;
-		let physical_height = monitor
-			.height()
-			.map_err(|error| metadata_error("display height", error))?;
-		let scale = f64::from(
-			monitor
-				.scale_factor()
-				.map_err(|error| metadata_error("display scale", error))?,
-		);
-		if !scale.is_finite() || scale <= 0.0 {
-			return Err(DesktopError::capture_failed(format!(
-				"display '{id}' has invalid scale {scale}"
-			)));
-		}
-		let is_primary = monitor
-			.is_primary()
-			.map_err(|error| metadata_error("primary display", error))?;
-		snapshots.push(MonitorSnapshot {
-			id: native_id,
-			display: DesktopDisplay {
-				id,
-				name: monitor_name(&monitor),
-				x: physical_x,
-				y: physical_y,
-				width: physical_width,
-				height: physical_height,
-				scale,
-				pixel_x: 0,
-				pixel_y: 0,
-				pixel_width: 0,
-				pixel_height: 0,
-				is_primary,
-			},
-			monitor,
-		});
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(monitors),
+		|monitor| -> CoreResult<std::ops::ControlFlow<_>> {
+			let native_id = monitor
+				.id()
+				.map_err(|error| metadata_error("display id", error))?;
+			let id = native_id.to_string();
+			let physical_x = monitor
+				.x()
+				.map_err(|error| metadata_error("display x", error))?;
+			let physical_y = monitor
+				.y()
+				.map_err(|error| metadata_error("display y", error))?;
+			let physical_width = monitor
+				.width()
+				.map_err(|error| metadata_error("display width", error))?;
+			let physical_height = monitor
+				.height()
+				.map_err(|error| metadata_error("display height", error))?;
+			let scale = f64::from(
+				monitor
+					.scale_factor()
+					.map_err(|error| metadata_error("display scale", error))?,
+			);
+			if !scale.is_finite() || scale <= 0.0 {
+				return Ok(std::ops::ControlFlow::Break(Err(DesktopError::capture_failed(format!(
+					"display '{id}' has invalid scale {scale}"
+				)))));
+			}
+			let is_primary = monitor
+				.is_primary()
+				.map_err(|error| metadata_error("primary display", error))?;
+			snapshots.push(MonitorSnapshot {
+				id: native_id,
+				display: DesktopDisplay {
+					id,
+					name: monitor_name(&monitor),
+					x: physical_x,
+					y: physical_y,
+					width: physical_width,
+					height: physical_height,
+					scale,
+					pixel_x: 0,
+					pixel_y: 0,
+					pixel_width: 0,
+					pixel_height: 0,
+					is_primary,
+				},
+				monitor,
+			});
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	if snapshots.is_empty() {
 		return Err(DesktopError::capture_failed("Win32 reported no active displays"));
@@ -265,9 +279,9 @@ fn monitor_snapshots() -> CoreResult<Vec<MonitorSnapshot>> {
 
 fn lay_out(displays: &mut [DesktopDisplay]) -> CoreResult<(u32, u32)> {
 	let layout = PhysicalLayout::new(displays.iter())?;
-	for display in displays {
+	IntoIterator::into_iter(displays).for_each(|display| {
 		layout.place(display);
-	}
+	});
 	Ok((layout.width, layout.height))
 }
 
@@ -304,29 +318,31 @@ fn window_snapshots(focused_only: bool) -> CoreResult<Vec<DesktopWindow>> {
 	let native = Window::all().map_err(|error| metadata_error("window enumeration", error))?;
 	let mut result = Vec::new();
 	let mut seen = HashSet::new();
-	for window in native {
+	let _ = IntoIterator::into_iter(native).try_for_each(|window| {
 		if result.len() == MAX_LISTED_WINDOWS {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		if focused_only && !window.is_focused().unwrap_or(false) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
-		let Ok(id) = window.id() else { continue };
+		let Ok(id) = window.id() else {
+			return std::ops::ControlFlow::Continue(());
+		};
 		if !seen.insert(id) || window.is_minimized().unwrap_or(true) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let (Ok(physical_x), Ok(physical_y), Ok(physical_width), Ok(physical_height)) =
 			(window.x(), window.y(), window.width(), window.height())
 		else {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		};
 		if physical_width < MIN_WINDOW_EDGE || physical_height < MIN_WINDOW_EDGE {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let title = window.title().unwrap_or_default();
 		let app = window.app_name().unwrap_or_default();
 		if title.is_empty() && app.is_empty() {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		result.push(DesktopWindow {
 			id: id.to_string(),
@@ -340,9 +356,10 @@ fn window_snapshots(focused_only: bool) -> CoreResult<Vec<DesktopWindow>> {
 			focused: focused_only || window.is_focused().unwrap_or(false),
 		});
 		if focused_only {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	Ok(result)
 }
 
@@ -405,12 +422,13 @@ fn capture_window(id: &str) -> CoreResult<(RgbaImage, FrameGeometry)> {
 		.map_err(|_| DesktopError::invalid_target(format!("invalid Win32 window id '{id}'")))?;
 	let native = Window::all().map_err(|error| metadata_error("window enumeration", error))?;
 	let mut target = None;
-	for window in native {
+	let _ = IntoIterator::into_iter(native).try_for_each(|window| {
 		if window.id().ok() == Some(numeric_id) {
 			target = Some(window);
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	let window = target.ok_or_else(|| {
 		DesktopError::window_not_found(format!(
 			"target window '{id}' was not found; refresh windows()"

@@ -179,15 +179,14 @@ fn option_list(titles: &[String]) -> String {
 /// publishes as direct children.
 fn menu_items(popup: &AXUIElement) -> Vec<CFRetained<AXUIElement>> {
 	let mut items = Vec::new();
-	for child in copy_elements_optional(popup, "AXChildren").unwrap_or_default() {
-		match copy_string(&child, "AXRole").as_deref() {
+	IntoIterator::into_iter(copy_elements_optional(popup, "AXChildren").unwrap_or_default())
+		.for_each(|child| match copy_string(&child, "AXRole").as_deref() {
 			Some("AXMenu") => {
 				items.extend(copy_elements_optional(&child, "AXChildren").unwrap_or_default());
 			},
 			Some("AXMenuItem") => items.push(child),
 			_ => {},
-		}
-	}
+		});
 	items
 }
 
@@ -252,34 +251,42 @@ fn open_with<T>(
 	let mut left_open = false;
 	let mut asked = false;
 	let mut stop = None;
-	for action in ["AXPress", "AXShowMenu"] {
-		if !actions.iter().any(|name| name == action) {
-			continue;
-		}
-		// The reads and the attempt before can block; an app the user used
-		// meanwhile is left to them ([`control::intervention::check_press`]).
-		stop = control::check().err();
-		if stop.is_some() {
-			break;
-		}
-		control::intervention::check_press()?;
-		let error = send(action);
-		asked |= matches!(error, AXError::Success | AXError::CannotComplete);
-		if let Err(error) = ax_result(error, format!("AX action '{action}' failed")) {
-			attempts.push(error.message);
-			continue;
-		}
-		if let Some(items) = published() {
-			return Ok(items);
-		}
-		attempts
-			.push(format!("{action} published no options within {} ms", MENU_OPEN_WAIT.as_millis()));
-		// Close an empty menu so the next action opens it instead of toggling it
-		// shut; a menu that stays open ends the attempts.
-		if !close() {
-			left_open = true;
-			break;
-		}
+	if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(
+		IntoIterator::into_iter(["AXPress", "AXShowMenu"]),
+		|action| -> CoreResult<std::ops::ControlFlow<_>> {
+			if !actions.iter().any(|name| name == action) {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			// The reads and the attempt before can block; an app the user used
+			// meanwhile is left to them ([`control::intervention::check_press`]).
+			stop = control::check().err();
+			if stop.is_some() {
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
+			control::intervention::check_press()?;
+			let error = send(action);
+			asked |= matches!(error, AXError::Success | AXError::CannotComplete);
+			if let Err(error) = ax_result(error, format!("AX action '{action}' failed")) {
+				attempts.push(error.message);
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			if let Some(items) = published() {
+				return Ok(std::ops::ControlFlow::Break(Some(Ok(items))));
+			}
+			attempts.push(format!(
+				"{action} published no options within {} ms",
+				MENU_OPEN_WAIT.as_millis()
+			));
+			// Close an empty menu so the next action opens it instead of toggling
+			// it shut; a menu that stays open ends the attempts.
+			if !close() {
+				left_open = true;
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	if let Some(mut stop) = stop.or_else(|| control::check().err()) {
 		if asked {
@@ -412,15 +419,16 @@ fn close_menu(popup: &AXUIElement, windows: Option<(libc::pid_t, &[u32])>, press
 /// elapsed; the last probe runs at or after the deadline.
 pub(super) fn poll<T>(wait: Duration, mut probe: impl FnMut() -> Option<T>) -> Option<T> {
 	let deadline = Instant::now() + wait;
-	loop {
+	return omp_continuum::unfold(|| {
 		if let Some(value) = probe() {
-			return Some(value);
+			return Some(Some(value));
 		}
 		if Instant::now() >= deadline {
-			return None;
+			return Some(None);
 		}
 		thread::sleep(POLL_INTERVAL);
-	}
+		None
+	});
 }
 
 #[cfg(test)]

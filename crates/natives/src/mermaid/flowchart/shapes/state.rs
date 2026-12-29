@@ -41,10 +41,10 @@ fn render_state(dims: &ShapeDimensions, use_ascii: bool, end: bool) -> Canvas {
 	canvas.set(right, 0, Cell::from(top_right));
 	canvas.set(0, bottom, Cell::from(bottom_left));
 	canvas.set(right, bottom, Cell::from(bottom_right));
-	for x in 1..right {
+	(1..right).for_each(|x| {
 		canvas.set(x, 0, Cell::from(horizontal));
 		canvas.set(x, bottom, Cell::from(horizontal));
-	}
+	});
 	canvas.set(0, 1, Cell::from(vertical));
 	canvas.set(dims.width / 2, 1, Cell::from(symbol));
 	canvas.set(right, 1, Cell::from(vertical));

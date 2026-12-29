@@ -305,19 +305,23 @@ fn touches(a: IntRect, b: IntRect) -> bool {
 /// union of all of them.
 fn coalesce(mut rects: Vec<IntRect>) -> Vec<IntRect> {
 	let mut merged = true;
-	while merged {
-		merged = false;
-		'outer: for i in 0..rects.len() {
-			for j in i + 1..rects.len() {
-				if touches(rects[i], rects[j]) {
-					let other = rects.swap_remove(j);
-					rects[i] = union(rects[i], other);
-					merged = true;
-					break 'outer;
-				}
-			}
+	omp_continuum::unfold(|| {
+		if !(merged) {
+			return Some(());
 		}
-	}
+		merged = false;
+		let pair = (0..rects.len()).find_map(|i| {
+			(i + 1..rects.len())
+				.find(|&j| touches(rects[i], rects[j]))
+				.map(|j| (i, j))
+		});
+		if let Some((i, j)) = pair {
+			let other = rects.swap_remove(j);
+			rects[i] = union(rects[i], other);
+			merged = true;
+		}
+		None
+	});
 	if rects.len() > MAX_PATCHES {
 		let all = rects.iter().copied().reduce(union).expect("nonempty");
 		return vec![all];
@@ -353,11 +357,11 @@ impl Stage {
 		let mut stage = Self { grid, items: Vec::new(), pending: Vec::new(), clock: now };
 		let Snapshot { marks, preview, selected } = snapshot;
 		let step = stagger(marks.len());
-		for (i, m) in (0u32..).zip(marks) {
+		(0u32..).zip(marks).for_each(|(i, m)| {
 			let mut item = Item::enter(Key::Mark(m.id), m.ink, [m.dx, m.dy], now + step * i, 0.);
 			item.selected = selected.binary_search(&m.id).is_ok();
 			stage.items.push(item);
-		}
+		});
 		if let Some(ink) = preview {
 			stage
 				.items
@@ -385,20 +389,18 @@ impl Stage {
 		// Shown marks by ID (an exiting one never returns); previews are few.
 		let mut shown = HashMap::with_capacity(items.len());
 		let mut previews = Vec::new();
-		for (i, it) in items.iter().enumerate() {
-			match it.key {
-				Key::Mark(id) if it.exiting.is_none() => {
-					shown.entry(id).or_insert(i);
-				},
-				Key::Mark(_) => {},
-				Key::Preview => previews.push(i),
-			}
-		}
+		items.iter().enumerate().for_each(|(i, it)| match it.key {
+			Key::Mark(id) if it.exiting.is_none() => {
+				shown.entry(id).or_insert(i);
+			},
+			Key::Mark(_) => {},
+			Key::Preview => previews.push(i),
+		});
 		let mut old: Vec<_> = items.into_iter().map(Some).collect();
 		let step = stagger(marks.iter().filter(|m| !shown.contains_key(&m.id)).count());
 		let mut entered = 0u32;
 		let mut next = Vec::with_capacity(marks.len() + 1);
-		for m in marks {
+		IntoIterator::into_iter(marks).for_each(|m| {
 			let offset = [m.dx, m.dy];
 			let found = shown
 				.get(&m.id)
@@ -430,7 +432,7 @@ impl Stage {
 				item.selected = chosen;
 			}
 			next.push(item);
-		}
+		});
 		let preview = preview.map(|ink| {
 			let same = previews
 				.iter()
@@ -449,7 +451,7 @@ impl Stage {
 				});
 			Item::enter(Key::Preview, ink, [0., 0.], now, from)
 		});
-		for mut item in old.into_iter().flatten() {
+		IntoIterator::into_iter(old.into_iter().flatten()).for_each(|mut item| {
 			match item.key {
 				// Cancelled: the preview disappears at once.
 				Key::Preview => self.forget(&item),
@@ -464,7 +466,7 @@ impl Stage {
 					next.push(item);
 				},
 			}
-		}
+		});
 		next.extend(preview);
 		self.items = next;
 	}
@@ -489,11 +491,11 @@ impl Stage {
 
 	/// Re-damage a frame the surface did not accept.
 	pub(in crate::desktop) fn retry(&mut self, frame: &Frame) {
-		for d in frame.damage() {
+		IntoIterator::into_iter(frame.damage()).for_each(|d| {
 			if let Some(rect) = IntRect::from_xywh(d.x as i32, d.y as i32, d.width, d.height) {
 				self.pending.push(rect);
 			}
-		}
+		});
 	}
 
 	fn raster_rect(&self, item: &Item, state: &State) -> Option<IntRect> {
@@ -523,10 +525,10 @@ impl Stage {
 				true
 			}
 		});
-		for item in &mut items {
+		IntoIterator::into_iter(&mut items).for_each(|item| {
 			let state = item.state(now);
 			if item.shown.is_some_and(|(shown, _)| shown == state) {
-				continue;
+				return;
 			}
 			let rect = self.raster_rect(item, &state);
 			if let Some((_, Some(old))) = item.shown {
@@ -541,7 +543,7 @@ impl Stage {
 			} else {
 				item.typed = None;
 			}
-		}
+		});
 		self.items = items;
 		if rects.is_empty() {
 			return None;
@@ -558,12 +560,12 @@ impl Stage {
 		let mut pixmap = Pixmap::new(width, height)?;
 		let Grid { sx, sy, .. } = self.grid;
 		let base = Transform::from_row(sx, 0., 0., sy, -rect.left() as f32, -rect.top() as f32);
-		for item in &self.items {
+		IntoIterator::into_iter(&self.items).try_for_each(|item| -> Option<()> {
 			let Some((state, Some(drawn))) = item.shown else {
-				continue;
+				return Some(());
 			};
 			if !touches(drawn, rect) {
-				continue;
+				return Some(());
 			}
 			let ts = base.pre_translate(state.offset[0], state.offset[1]);
 			let prefix = item
@@ -583,7 +585,8 @@ impl Stage {
 			if state.halo > 0. {
 				halo(&mut pixmap, ts, item.ink.bounds(), state.halo * state.opacity);
 			}
-		}
+			Some(())
+		})?;
 		Some(Patch {
 			rect:   Damage { x: rect.left() as u32, y: rect.top() as u32, width, height },
 			pixels: pixmap.take(),

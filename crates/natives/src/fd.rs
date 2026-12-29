@@ -84,20 +84,24 @@ fn fuzzy_subsequence_score(query_chars: &[char], target: &str) -> u32 {
 	let mut query_index = 0usize;
 	let mut gaps = 0u32;
 	let mut last_match_index: Option<usize> = None;
-	for (target_index, target_ch) in target.chars().enumerate() {
-		if query_index >= query_chars.len() {
-			break;
-		}
-		if query_chars[query_index] == target_ch {
-			if let Some(last_index) = last_match_index
-				&& target_index > last_index + 1
-			{
-				gaps = gaps.saturating_add(1);
+	let _ = target
+		.chars()
+		.enumerate()
+		.try_for_each(|(target_index, target_ch)| {
+			if query_index >= query_chars.len() {
+				return std::ops::ControlFlow::Break(());
 			}
-			last_match_index = Some(target_index);
-			query_index += 1;
-		}
-	}
+			if query_chars[query_index] == target_ch {
+				if let Some(last_index) = last_match_index
+					&& target_index > last_index + 1
+				{
+					gaps = gaps.saturating_add(1);
+				}
+				last_match_index = Some(target_index);
+				query_index += 1;
+			}
+			std::ops::ControlFlow::Continue(())
+		});
 	if query_index != query_chars.len() {
 		return 0;
 	}
@@ -357,7 +361,7 @@ fn score_entries(
 ) -> Result<TopMatches> {
 	let mut scored = TopMatches::new(max_results);
 	let mut scratch = ScoreScratch::default();
-	for entry in entries.iter() {
+	entries.iter().try_for_each(|entry| -> Result<()> {
 		ct.heartbeat()?;
 		let is_directory = entry.file_type == omp_xfs::FileType::Dir;
 		let path = entry.path_lossy();
@@ -365,7 +369,8 @@ fn score_entries(
 		if score > 0 {
 			scored.push(&path, is_directory, score);
 		}
-	}
+		Ok(())
+	})?;
 	Ok(scored)
 }
 

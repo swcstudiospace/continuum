@@ -111,7 +111,7 @@ impl<T: napi::bindgen_prelude::ToNapiValue> napi::bindgen_prelude::ToNapiValue f
 
 #[cfg(any(all(target_os = "linux", target_env = "gnu"), test))]
 mod allocator {
-	use std::time::Duration;
+	use std::{convert::Infallible, time::Duration};
 
 	use parking_lot::{Condvar, Mutex, MutexGuard};
 
@@ -183,20 +183,19 @@ mod allocator {
 		/// when it expires defers the trim until that work ends.
 		fn run(&self, quiet: Duration, mut release: impl FnMut()) -> ! {
 			let mut activity = self.activity.lock();
-			loop {
+			match omp_continuum::unfold(|| -> Option<Infallible> {
 				let Some(generation) = activity.pending() else {
 					self.idle.wait(&mut activity);
-					continue;
+					return None;
 				};
-				if !self.idle.wait_for(&mut activity, quiet).timed_out() {
-					continue;
+				if self.idle.wait_for(&mut activity, quiet).timed_out()
+					&& activity.pending() == Some(generation)
+				{
+					activity.trimmed = generation;
+					MutexGuard::unlocked(&mut activity, &mut release);
 				}
-				if activity.pending() != Some(generation) {
-					continue;
-				}
-				activity.trimmed = generation;
-				MutexGuard::unlocked(&mut activity, &mut release);
-			}
+				None
+			}) {}
 		}
 	}
 

@@ -146,11 +146,11 @@ impl LiveTaps {
 	fn close(&self) {
 		let mut live = self.0.lock();
 		live.closed = true;
-		for port in live.ports.drain(..) {
+		live.ports.drain(..).for_each(|port| {
 			// SAFETY: a port is listed only while its tap thread holds it, and
 			// that thread unlists it under this lock before releasing it.
 			unsafe { CFMachPortInvalidate(port as Ref) };
-		}
+		});
 	}
 }
 
@@ -201,14 +201,14 @@ const SECONDARY_FN_FLAG: u64 = 0x0080_0000;
 pub(crate) const POINTER_PRESS_TYPES: [u32; 3] = [1, 3, 25];
 
 pub(crate) const fn is_pointer_press(kind: u32) -> bool {
-	let mut i = 0;
-	while i < POINTER_PRESS_TYPES.len() {
-		if POINTER_PRESS_TYPES[i] == kind {
-			return true;
-		}
-		i += 1;
+	lists_type(&POINTER_PRESS_TYPES, kind)
+}
+
+const fn lists_type(types: &[u32], kind: u32) -> bool {
+	match types {
+		[first, rest @ ..] => *first == kind || lists_type(rest, kind),
+		[] => false,
 	}
-	false
 }
 
 /// Mouse releases, which the user-input tap sees only to place clicks.
@@ -222,14 +222,14 @@ pub(crate) const FUNCTION_KEYS: [u16; 20] =
 	[122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90];
 
 const fn function_key(key: i64) -> bool {
-	let mut i = 0;
-	while i < FUNCTION_KEYS.len() {
-		if FUNCTION_KEYS[i] as i64 == key {
-			return true;
-		}
-		i += 1;
+	lists_key(&FUNCTION_KEYS, key)
+}
+
+const fn lists_key(keys: &[u16], key: i64) -> bool {
+	match keys {
+		[first, rest @ ..] => *first as i64 == key || lists_key(rest, key),
+		[] => false,
 	}
-	false
 }
 
 /// The arrows and the Help, Home, End, Page Up, Page Down and Forward Delete
@@ -267,13 +267,14 @@ pub(crate) const MONITORED_TYPES: [u32; 5] = [
 ];
 
 const fn monitor_mask() -> u64 {
-	let mut mask = 0;
-	let mut i = 0;
-	while i < MONITORED_TYPES.len() {
-		mask |= 1 << MONITORED_TYPES[i];
-		i += 1;
+	mask_of(&MONITORED_TYPES)
+}
+
+const fn mask_of(types: &[u32]) -> u64 {
+	match types {
+		[first, rest @ ..] => (1 << *first) | mask_of(rest),
+		[] => 0,
 	}
-	mask
 }
 
 /// Events of each [`MONITORED_TYPES`] type the takeover monitor has seen and
@@ -292,14 +293,21 @@ const fn seen_index(kind: u32, pid: i64, tag: i64) -> Option<usize> {
 	if pid != 0 && tag != SYNTHETIC_EVENT_TAG {
 		return None;
 	}
-	let mut i = 0;
-	while i < MONITORED_TYPES.len() {
-		if MONITORED_TYPES[i] == kind {
-			return Some(i);
-		}
-		i += 1;
+	position_of(&MONITORED_TYPES, kind, 0)
+}
+
+/// The index of `kind` in `types`, counting from `at`.
+const fn position_of(types: &[u32], kind: u32, at: usize) -> Option<usize> {
+	match types {
+		[first, rest @ ..] => {
+			if *first == kind {
+				Some(at)
+			} else {
+				position_of(rest, kind, at + 1)
+			}
+		},
+		[] => None,
 	}
-	None
 }
 
 /// [`SEEN`] now. Next to `WindowServer`'s HID counters for the same types, it
@@ -336,13 +344,13 @@ const fn classify(kind: u32, key: i64, flags: u64) -> Option<UserInput> {
 }
 
 // A type added to `MONITORED_TYPES` fails the build until it has a rule.
-const _: () = {
-	let mut i = 0;
-	while i < MONITORED_TYPES.len() {
-		assert!(classify(MONITORED_TYPES[i], 0, 0).is_some(), "a monitored type has no rule");
-		i += 1;
+const fn every_type_classified(types: &[u32]) -> bool {
+	match types {
+		[first, rest @ ..] => classify(*first, 0, 0).is_some() && every_type_classified(rest),
+		[] => true,
 	}
-};
+}
+const _: () = assert!(every_type_classified(&MONITORED_TYPES), "a monitored type has no rule");
 
 const fn user_input(kind: u32, key: i64, flags: u64, pid: i64, tag: i64) -> Option<UserInput> {
 	if pid != 0 || tag == SYNTHETIC_EVENT_TAG {
@@ -479,18 +487,14 @@ const fn untargeted(kind: u32) -> Option<Untargeted> {
 }
 
 // A type added to `USER_INPUT_MASK` fails the build until it has a rule.
-const _: () = {
-	let mut kind = 0;
-	while kind < 64 {
-		assert!(
-			USER_INPUT_MASK & (1 << kind) == 0
-				|| untargeted(kind).is_some()
-				|| is_pointer_release(kind),
-			"a user-input type has no rule"
-		);
-		kind += 1;
-	}
-};
+const fn user_input_types_ruled(kind: u32) -> bool {
+	kind >= 64
+		|| (USER_INPUT_MASK & (1 << kind) == 0
+			|| untargeted(kind).is_some()
+			|| is_pointer_release(kind))
+			&& user_input_types_ruled(kind + 1)
+}
+const _: () = assert!(user_input_types_ruled(0), "a user-input type has no rule");
 
 /// The process a foreign key press or click lands in: the target the
 /// annotated tap names, or for a key the user's app when the focus guard moves

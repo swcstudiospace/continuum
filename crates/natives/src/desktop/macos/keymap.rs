@@ -132,25 +132,28 @@ impl Keymap {
 			.filter(|&code| !is_keypad(code))
 			.chain((0..=MAX_KEY_CODE).filter(|&code| is_keypad(code)));
 		let mut strokes = HashMap::new();
-		for (shift, option) in [(false, false), (true, false), (false, true), (true, true)] {
-			let state = if shift { SHIFT_STATE } else { 0 } | if option { OPTION_STATE } else { 0 };
-			for code in codes.clone() {
-				if let Some(character) = translate(code, state) {
-					strokes
-						.entry(character)
-						.or_insert(Keystroke { code, shift, option });
-				}
-			}
-		}
+		IntoIterator::into_iter([(false, false), (true, false), (false, true), (true, true)])
+			.for_each(|(shift, option)| {
+				let state = if shift { SHIFT_STATE } else { 0 } | if option { OPTION_STATE } else { 0 };
+				IntoIterator::into_iter(codes.clone()).for_each(|code| {
+					if let Some(character) = translate(code, state) {
+						strokes
+							.entry(character)
+							.or_insert(Keystroke { code, shift, option });
+					}
+				});
+			});
 		let mut command = HashMap::new();
-		for code in codes {
+		IntoIterator::into_iter(codes).for_each(|code| {
 			if let Some(character) = translate(code, COMMAND_STATE) {
 				command.entry(character).or_insert(code);
 			}
-		}
-		for (character, code) in [('\r', RETURN), ('\n', RETURN), ('\t', TAB)] {
-			strokes.insert(character, Keystroke { code, shift: false, option: false });
-		}
+		});
+		IntoIterator::into_iter([('\r', RETURN), ('\n', RETURN), ('\t', TAB)]).for_each(
+			|(character, code)| {
+				strokes.insert(character, Keystroke { code, shift: false, option: false });
+			},
+		);
 		Self { strokes, command }
 	}
 
@@ -215,7 +218,7 @@ fn current_layout() -> CoreResult<Option<(u32, Vec<u32>)>> {
 		.spawn()
 		.map_err(|error| failed(&error))?;
 	let deadline = Instant::now() + HELPER_TIMEOUT;
-	let status = loop {
+	let status = match omp_continuum::unfold(|| {
 		let polled = control::check().and_then(|()| {
 			if Instant::now() >= deadline {
 				return Err(DesktopError::timeout("the keyboard layout helper did not finish"));
@@ -223,14 +226,18 @@ fn current_layout() -> CoreResult<Option<(u32, Vec<u32>)>> {
 			child.try_wait().map_err(|error| failed(&error))
 		});
 		match polled {
-			Ok(Some(status)) => break status,
+			Ok(Some(status)) => return Some(std::ops::ControlFlow::Continue(status)),
 			Ok(None) => std::thread::sleep(HELPER_POLL),
 			Err(error) => {
 				let _ = child.kill();
 				let _ = child.wait();
-				return Err(error);
+				return Some(std::ops::ControlFlow::Break(Err(error)));
 			},
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	};
 	match status.code() {
 		Some(0) => {},
@@ -243,11 +250,14 @@ fn current_layout() -> CoreResult<Option<(u32, Vec<u32>)>> {
 	};
 	let keyboard_type = u32::from_le_bytes(header);
 	let mut layout = vec![0u32; data.len().div_ceil(4)];
-	for (word, chunk) in layout.iter_mut().zip(data.chunks(4)) {
-		let mut bytes = [0u8; 4];
-		bytes[..chunk.len()].copy_from_slice(chunk);
-		*word = u32::from_ne_bytes(bytes);
-	}
+	layout
+		.iter_mut()
+		.zip(data.chunks(4))
+		.for_each(|(word, chunk)| {
+			let mut bytes = [0u8; 4];
+			bytes[..chunk.len()].copy_from_slice(chunk);
+			*word = u32::from_ne_bytes(bytes);
+		});
 	Ok(Some((keyboard_type, layout)))
 }
 
