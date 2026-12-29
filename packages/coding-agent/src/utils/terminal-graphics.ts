@@ -10,6 +10,7 @@ import { decodeSixelToPngAsync } from "@oh-my-pi/pi-natives";
 import { MAX_IMAGE_INPUT_BYTES } from "./image-input";
 import { convertImageToPng } from "./png-conversion";
 import { encodeRawPng, PNG_SIGNATURE } from "./png-encode";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const ESC = "\x1b";
 const KITTY_CHUNK_BYTES = 3072;
@@ -82,49 +83,65 @@ export class TerminalGraphicsDecoder {
 		this.#groundPrefix = "";
 		let output = "";
 
-		while (input.length > 0) {
-			if (this.#mode !== "ground") {
-				const step = this.#consumeFrame(input);
-				if (!step) break;
-				output += step.text;
-				input = step.rest;
-				continue;
-			}
-
-			let cursor = 0;
-			const textStart = 0;
-			let enteredFrame = false;
-			while (cursor < input.length) {
-				const code = input.charCodeAt(cursor);
-				if (code !== 0x1b && code !== 0x90 && code !== 0x9f) {
-					cursor++;
-					continue;
+		{
+			const spin2 = (budget: number): Returned<string> | Break | undefined => {
+				if (!(input.length > 0)) return BREAK;
+				if (this.#mode !== "ground") {
+					const step = this.#consumeFrame(input);
+					if (!step) return BREAK;
+					output += step.text;
+					input = step.rest;
+					return budget === 0 ? undefined : spin2(budget - 1);
 				}
 
-				const introduction = this.#introductionAt(input, cursor);
-				if (introduction === "partial") {
-					output += input.slice(textStart, cursor);
-					this.#groundPrefix = input.slice(cursor);
-					return output;
+				let cursor = 0;
+				const textStart = 0;
+				let enteredFrame = false;
+				{
+					const spin = (budget2: number): Returned<string> | Break | undefined => {
+						if (!(cursor < input.length)) return BREAK;
+						const code = input.charCodeAt(cursor);
+						if (code !== 0x1b && code !== 0x90 && code !== 0x9f) {
+							cursor++;
+							return budget2 === 0 ? undefined : spin(budget2 - 1);
+						}
+
+						const introduction = this.#introductionAt(input, cursor);
+						if (introduction === "partial") {
+							output += input.slice(textStart, cursor);
+							this.#groundPrefix = input.slice(cursor);
+							return returning(output);
+						}
+						if (!introduction) {
+							cursor++;
+							return budget2 === 0 ? undefined : spin(budget2 - 1);
+						}
+
+						output += input.slice(textStart, cursor);
+						this.#mode = introduction.kind;
+						this.#frameIntro = input.slice(cursor, introduction.end);
+						this.#frameParts = [];
+						this.#frameChars = 0;
+						this.#frameEsc = false;
+						input = input.slice(introduction.end);
+						enteredFrame = true;
+						return BREAK;
+					};
+					{
+						const walked = unfold(() => spin(64));
+						if (walked !== undefined && walked !== BREAK) return walked;
+					}
 				}
-				if (!introduction) {
-					cursor++;
-					continue;
+				if (!enteredFrame) {
+					output += input.slice(textStart);
+					return BREAK;
 				}
 
-				output += input.slice(textStart, cursor);
-				this.#mode = introduction.kind;
-				this.#frameIntro = input.slice(cursor, introduction.end);
-				this.#frameParts = [];
-				this.#frameChars = 0;
-				this.#frameEsc = false;
-				input = input.slice(introduction.end);
-				enteredFrame = true;
-				break;
-			}
-			if (!enteredFrame) {
-				output += input.slice(textStart);
-				break;
+				return budget === 0 ? undefined : spin2(budget - 1);
+			};
+			{
+				const walked1 = unfold(() => spin2(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
 		}
 		return output;
@@ -176,7 +193,14 @@ export class TerminalGraphicsDecoder {
 		paramsStart: number,
 	): { kind: "sixel"; end: number } | "partial" | undefined {
 		let cursor = paramsStart;
-		while (cursor < input.length && /[0-9;]/u.test(input[cursor]!)) cursor++;
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(cursor < input.length && /[0-9;]/u.test(input[cursor]!))) return BREAK;
+				cursor++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
+		}
 		if (cursor >= input.length) {
 			return input.length - start <= 64 ? "partial" : undefined;
 		}
@@ -200,27 +224,44 @@ export class TerminalGraphicsDecoder {
 			if (this.#mode !== "discard") return { text: this.#abandonFrame(""), rest: ESC + input };
 		}
 
-		for (let cursor = 0; cursor < input.length; cursor++) {
-			const code = input.charCodeAt(cursor);
-			if (code === 0x9c) {
-				this.#appendFrame(input.slice(0, cursor));
-				this.#completeFrame();
-				return { text: "", rest: input.slice(cursor + 1) };
-			}
-			if (code === 0x1b) {
-				if (cursor + 1 >= input.length) {
-					this.#appendFrame(input.slice(0, cursor));
-					this.#frameEsc = true;
-					return undefined;
-				}
-				if (input[cursor + 1] === "\\") {
+		{
+			let cursor2 = 0;
+			const spin4 = (
+				cursor: number,
+				budget4: number,
+			): Returned<{ text: string; rest: string } | undefined> | Break | undefined => {
+				if (!(cursor < input.length)) return BREAK;
+				const code = input.charCodeAt(cursor);
+				if (code === 0x9c) {
 					this.#appendFrame(input.slice(0, cursor));
 					this.#completeFrame();
-					return { text: "", rest: input.slice(cursor + 2) };
+					return returning({ text: "", rest: input.slice(cursor + 1) });
 				}
-			}
-			if (this.#mode !== "discard" && !isFrameChar(code)) {
-				return { text: this.#abandonFrame(input.slice(0, cursor)), rest: input.slice(cursor) };
+				if (code === 0x1b) {
+					if (cursor + 1 >= input.length) {
+						this.#appendFrame(input.slice(0, cursor));
+						this.#frameEsc = true;
+						return returning(undefined);
+					}
+					if (input[cursor + 1] === "\\") {
+						this.#appendFrame(input.slice(0, cursor));
+						this.#completeFrame();
+						return returning({ text: "", rest: input.slice(cursor + 2) });
+					}
+				}
+				if (this.#mode !== "discard" && !isFrameChar(code)) {
+					return returning({ text: this.#abandonFrame(input.slice(0, cursor)), rest: input.slice(cursor) });
+				}
+
+				if (budget4 === 0) {
+					cursor2 = cursor + 1;
+					return;
+				}
+				return spin4(cursor + 1, budget4 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin4(cursor2, 64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 			}
 		}
 		this.#appendFrame(input);
@@ -267,11 +308,11 @@ export class TerminalGraphicsDecoder {
 		const separator = body.indexOf(";");
 		if (separator < 0) return;
 		const controls = new Map<string, string>();
-		for (const field of body.slice(0, separator).split(",")) {
+		each(body.slice(0, separator).split(","), field => {
 			const equals = field.indexOf("=");
-			if (equals <= 0 || equals === field.length - 1) continue;
+			if (equals <= 0 || equals === field.length - 1) return;
 			controls.set(field.slice(0, equals), field.slice(equals + 1));
-		}
+		});
 		const payload = body.slice(separator + 1);
 		const action = controls.get("a");
 		if (action && action !== "t" && action !== "T") return;
@@ -339,20 +380,21 @@ export class TerminalGraphicsDecoder {
 	}
 
 	async #decodeThrough(through: number): Promise<void> {
-		while (this.#decodedCount < through) {
+		await unfoldAsync(async () => {
+			if (!(this.#decodedCount < through)) return BREAK;
 			const encoded = this.#encodedImages[this.#decodedCount++]!;
 			try {
 				const image = encoded.kind === "sixel" ? await decodeSixel(encoded.bytes) : await decodeKitty(encoded);
-				if (!image) continue;
+				if (!image) return;
 				const bytes = Buffer.from(image.data, "base64").length;
-				if (bytes > MAX_IMAGE_INPUT_BYTES || this.#decodedImageBytes + bytes > MAX_TOTAL_IMAGE_BYTES) continue;
+				if (bytes > MAX_IMAGE_INPUT_BYTES || this.#decodedImageBytes + bytes > MAX_TOTAL_IMAGE_BYTES) return;
 				this.#decodedImageBytes += bytes;
 				this.#decodedImages.push(image);
 			} catch {
 				// Graphics in command output is untrusted. A bad frame is omitted while
 				// surrounding text and later valid frames remain usable.
 			}
-		}
+		});
 	}
 }
 
@@ -376,11 +418,22 @@ export async function encodeTerminalImage(image: ImageContent): Promise<string> 
 
 	const chunks: string[] = [];
 	const count = Math.max(1, Math.ceil(bytes.length / KITTY_CHUNK_BYTES));
-	for (let index = 0; index < count; index++) {
-		const payload = bytes.subarray(index * KITTY_CHUNK_BYTES, (index + 1) * KITTY_CHUNK_BYTES).toString("base64");
-		const more = index + 1 < count ? 1 : 0;
-		const controls = index === 0 ? `a=T,t=d,f=100,q=2,m=${more}` : `m=${more}`;
-		chunks.push(`${ESC}_G${controls};${payload}${ESC}\\`);
+	{
+		let cursor3 = 0;
+		const spin5 = (index: number, budget5: number): Break | undefined => {
+			if (!(index < count)) return BREAK;
+			const payload = bytes.subarray(index * KITTY_CHUNK_BYTES, (index + 1) * KITTY_CHUNK_BYTES).toString("base64");
+			const more = index + 1 < count ? 1 : 0;
+			const controls = index === 0 ? `a=T,t=d,f=100,q=2,m=${more}` : `m=${more}`;
+			chunks.push(`${ESC}_G${controls};${payload}${ESC}\\`);
+
+			if (budget5 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin5(index + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
 	}
 	return chunks.join("");
 }
@@ -471,6 +524,15 @@ function isStrictBase64(value: string): boolean {
 
 function latin1Bytes(value: string): Uint8Array {
 	const bytes = new Uint8Array(value.length);
-	for (let index = 0; index < value.length; index++) bytes[index] = value.charCodeAt(index) & 0xff;
+	{
+		let index = 0;
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(index < value.length)) return BREAK;
+			bytes[index] = value.charCodeAt(index) & 0xff;
+			index++;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
+	}
 	return bytes;
 }

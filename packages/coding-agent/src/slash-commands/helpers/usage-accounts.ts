@@ -1,4 +1,5 @@
 import type { AuthStorage, UsageReport } from "@oh-my-pi/pi-ai";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Identity slice of a stored credential, for "every account" coverage. */
 export interface UsageAccountIdentity {
@@ -86,11 +87,11 @@ function reportIdentifiers(report: UsageReport): Set<string> {
 	add(meta.accountId);
 	add(meta.projectId);
 	add(meta.orgId);
-	for (const limit of report.limits) {
+	each(report.limits, limit => {
 		add(limit.scope.accountId);
 		add(limit.scope.projectId);
 		add(limit.scope.orgId);
-	}
+	});
 	return ids;
 }
 
@@ -108,11 +109,11 @@ export function collectUnreportedAccounts(
 	accounts: UsageAccountIdentity[],
 ): UsageAccountIdentity[] {
 	const byProvider = new Map<string, UsageReport[]>();
-	for (const report of reports) {
+	each(reports, report => {
 		const list = byProvider.get(report.provider) ?? [];
 		list.push(report);
 		byProvider.set(report.provider, list);
-	}
+	});
 	return accounts.filter(account => {
 		const providerReports = byProvider.get(account.provider) ?? [];
 		if (account.usageAuthRejected !== undefined || providerReports.length === 0) return true;
@@ -145,13 +146,13 @@ export function collectUnreportedAccounts(
 		};
 		const sameOrgReports: UsageReport[] = [];
 		let sawReportOrg = false;
-		for (const report of providerReports) {
+		each(providerReports, report => {
 			const metaOrg = report.metadata?.orgId;
 			if (typeof metaOrg === "string" && metaOrg) {
 				sawReportOrg = true;
 				if (accountOrg !== undefined && metaOrg.toLowerCase() === accountOrg) sameOrgReports.push(report);
 			}
-		}
+		});
 		if (accountOrg || sawReportOrg) {
 			const candidates = accountOrg
 				? sameOrgReports

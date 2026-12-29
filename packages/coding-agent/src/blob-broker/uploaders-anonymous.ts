@@ -9,6 +9,7 @@ import {
 	optionString,
 	publication,
 } from "./uploader-runtime";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const CATBOX_UPLOAD_URL = "https://catbox.moe/user/api.php";
 const LITTERBOX_UPLOAD_URL = "https://litterbox.catbox.moe/resources/internals/api.php";
@@ -167,15 +168,18 @@ function recordValue(value: unknown): Readonly<Record<string, unknown>> | undefi
 
 function stringAtPath(value: unknown, path: string): string | undefined {
 	let current = value;
-	for (const segment of path.split(".").filter(Boolean)) {
-		if (Array.isArray(current)) {
-			if (!/^\d+$/.test(segment)) return undefined;
-			current = current[Number(segment)];
-			continue;
-		}
-		const record = recordValue(current);
-		if (!record) return undefined;
-		current = record[segment];
+	{
+		const walked = first(path.split(".").filter(Boolean), (segment): Returned<string | undefined> | undefined => {
+			if (Array.isArray(current)) {
+				if (!/^\d+$/.test(segment)) return returning(undefined);
+				current = current[Number(segment)];
+				return;
+			}
+			const record = recordValue(current);
+			if (!record) return returning(undefined);
+			current = record[segment];
+		});
+		if (walked) return walked.value;
 	}
 	return typeof current === "string" && current.trim() ? current.trim() : undefined;
 }

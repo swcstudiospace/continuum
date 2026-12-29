@@ -99,6 +99,7 @@ import type { Skill } from "./skills";
 import { loadSkillsFromDir } from "./skills";
 
 import { cfgDisabledExtensions, cfgExtensions, cfgSkills } from "./settings";
+import { each, eachAsync, forAwait, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const TOOL_DEFINITION_MARKER = "__isToolDefinition";
 const LEGACY_BUILTIN_TOOL_MARKER = "__ompLegacyBuiltinTool";
@@ -906,11 +907,11 @@ export class DefaultPackageManager {
 			getEnabledPlugins(this.#cwd),
 		]);
 		const pluginByExtensionPath = new Map<string, ScopedInstalledPlugin>();
-		for (const plugin of plugins) {
-			for (const extensionPath of resolvePluginExtensionPaths(plugin)) {
+		each(plugins, plugin => {
+			each(resolvePluginExtensionPaths(plugin), extensionPath => {
 				pluginByExtensionPath.set(path.resolve(extensionPath), plugin);
-			}
-		}
+			});
+		});
 
 		const extensions = extensionPaths.map(extensionPath => {
 			const resolvedPath = path.resolve(extensionPath);
@@ -1236,16 +1237,21 @@ export class DefaultResourceLoader implements ResourceLoader {
 		);
 
 		const result = await loadExtensions(paths, cwd, eventBus);
-		for (let i = 0; i < extensionFactories.length; i++) {
-			const loaded = await loadExtensionFromFactory(
-				extensionFactories[i],
-				cwd,
-				eventBus,
-				result.runtime,
-				`<inline-loader-${i}>`,
-			);
-			result.extensions.push(loaded);
-		}
+		await iterateAsync(
+			0 as number,
+			i => i < extensionFactories.length,
+			i => i + 1,
+			async (i: number) => {
+				const loaded = await loadExtensionFromFactory(
+					extensionFactories[i],
+					cwd,
+					eventBus,
+					result.runtime,
+					`<inline-loader-${i}>`,
+				);
+				result.extensions.push(loaded);
+			},
+		);
 		return result;
 	}
 
@@ -1253,7 +1259,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		const skills: Skill[] = [];
 		const diagnostics: ResourceDiagnostic[] = [];
 
-		for (const resourcePath of this.#state.additionalSkillPaths) {
+		await eachAsync(this.#state.additionalSkillPaths, async resourcePath => {
 			const resolvedPath = path.isAbsolute(resourcePath)
 				? resourcePath
 				: path.resolve(this.#state.cwd, resourcePath);
@@ -1279,7 +1285,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 					path: resolvedPath,
 				});
 			}
-		}
+		});
 
 		return { skills, diagnostics };
 	}
@@ -1288,7 +1294,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		const prompts: PromptTemplate[] = [];
 		const diagnostics: ResourceDiagnostic[] = [];
 
-		for (const resourcePath of this.#state.additionalPromptTemplatePaths) {
+		await eachAsync(this.#state.additionalPromptTemplatePaths, async resourcePath => {
 			const resolvedPath = path.isAbsolute(resourcePath)
 				? resourcePath
 				: path.resolve(this.#state.cwd, resourcePath);
@@ -1297,9 +1303,9 @@ export class DefaultResourceLoader implements ResourceLoader {
 				const stat = await fs.promises.stat(resolvedPath);
 				if (stat.isDirectory()) {
 					const glob = new Bun.Glob("**/*.md");
-					for await (const entry of glob.scan({ cwd: resolvedPath, absolute: false, onlyFiles: true })) {
+					await forAwait(glob.scan({ cwd: resolvedPath, absolute: false, onlyFiles: true }), async entry => {
 						files.push(path.join(resolvedPath, entry));
-					}
+					});
 					files.sort();
 				} else if (resolvedPath.toLowerCase().endsWith(".md")) {
 					files.push(resolvedPath);
@@ -1316,10 +1322,10 @@ export class DefaultResourceLoader implements ResourceLoader {
 					message: `Failed to inspect additional prompt template path: ${err instanceof Error ? err.message : String(err)}`,
 					path: resolvedPath,
 				});
-				continue;
+				return;
 			}
 
-			for (const filePath of files) {
+			await eachAsync(files, async filePath => {
 				try {
 					const raw = await Bun.file(filePath).text();
 					const { frontmatter, body } = parseFrontmatter(raw);
@@ -1349,8 +1355,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 						path: filePath,
 					});
 				}
-			}
-		}
+			});
+		});
 
 		return { prompts, diagnostics };
 	}

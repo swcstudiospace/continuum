@@ -36,6 +36,7 @@ import type {
 	PluginSettingSchema,
 	ProjectPluginOverrides,
 } from "./types";
+import { type Returned, BREAK, each, eachAsync, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 // =============================================================================
 // Validation
@@ -99,14 +100,17 @@ function gitInstallSpec(original: string, source: GitSource): string {
 }
 
 function findGitPackageName(source: GitSource, deps: Record<string, string>): string | undefined {
-	for (const [key, value] of Object.entries(deps)) {
-		if (typeof value !== "string") {
-			continue;
-		}
-		const installedSource = parseGitUrl(value);
-		if (installedSource && installedSource.host === source.host && installedSource.path === source.path) {
-			return key;
-		}
+	{
+		const walked = first(Object.entries(deps), ([key, value]): Returned<string | undefined> | undefined => {
+			if (typeof value !== "string") {
+				return;
+			}
+			const installedSource = parseGitUrl(value);
+			if (installedSource && installedSource.host === source.host && installedSource.path === source.path) {
+				return returning(key);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -279,12 +283,12 @@ export class PluginManager {
 			return;
 		}
 		let changed = false;
-		for (const name of names) {
-			if (name in pkgJson.dependencies) {
-				delete pkgJson.dependencies[name];
+		each(names, name => {
+			if (name in pkgJson.dependencies!) {
+				delete pkgJson.dependencies![name];
 				changed = true;
 			}
-		}
+		});
 		if (changed) {
 			await Bun.write(pkgJsonPath, JSON.stringify(pkgJson, null, 2));
 		}
@@ -292,12 +296,12 @@ export class PluginManager {
 
 	#collectInstalledNames(deps: Record<string, string>, config: PluginRuntimeConfig): Set<string> {
 		const installedNames = new Set<string>();
-		for (const name of Object.keys(deps)) {
+		each(Object.keys(deps), name => {
 			installedNames.add(name);
-		}
-		for (const name of Object.keys(config.plugins)) {
+		});
+		each(Object.keys(config.plugins), name => {
 			installedNames.add(name);
-		}
+		});
 		return installedNames;
 	}
 	async #resolvePlugin(
@@ -488,19 +492,19 @@ export class PluginManager {
 	): Promise<Array<{ entry: string; message: string }>> {
 		const failures: Array<{ entry: string; message: string }> = [];
 		const entryByPath = new Map<string, string>();
-		for (const { entry, resolvedPath } of resolvePluginManifestEntries(plugin, "extensions")) {
+		each(resolvePluginManifestEntries(plugin, "extensions"), ({ entry, resolvedPath }) => {
 			if (resolvedPath === null) {
 				failures.push({ entry, message: `Extension entry "${entry}" not found` });
 			} else {
 				entryByPath.set(resolvedPath, entry);
 			}
-		}
+		});
 
 		if (options.load && entryByPath.size > 0) {
 			const { errors } = await loadExtensions([...entryByPath.keys()], this.#cwd);
-			for (const { path: failedPath, error } of errors) {
+			each(errors, ({ path: failedPath, error }) => {
 				failures.push({ entry: entryByPath.get(failedPath) ?? failedPath, message: `${failedPath}: ${error}` });
-			}
+			});
 		}
 		return failures;
 	}
@@ -596,11 +600,11 @@ export class PluginManager {
 			if (!gitSource) {
 				const npmName = extractPackageName(spec.packageName);
 				const staleNames: string[] = [];
-				for (const name in depsBefore) {
+				each(forInKeys(depsBefore), name => {
 					if (extractPackageName(name) === npmName) {
 						staleNames.push(name);
 					}
-				}
+				});
 				if (staleNames.length > 0) {
 					await this.#removeDependencyEntries(pkgJsonPath, staleNames);
 				}
@@ -631,12 +635,12 @@ export class PluginManager {
 			if (gitSource) {
 				const depsAfter = await this.#readDeps(pkgJsonPath);
 				let resolved: string | undefined;
-				for (const key of Object.keys(depsAfter)) {
+				first(Object.keys(depsAfter), key => {
 					if (!(key in depsBefore)) {
 						resolved = key;
-						break;
+						return BREAK;
 					}
-				}
+				});
 				// Fallback: a force-reinstall of an already-present git plugin will not
 				// add a new key, just rewrite the existing one to the new spec value.
 				// Match by repository identity, not by ref, so failed upgrades from
@@ -690,14 +694,15 @@ export class PluginManager {
 			} else if (Array.isArray(spec.features)) {
 				if (spec.features.length > 0) {
 					// Validate requested features exist
-					if (manifest.features) {
-						for (const feat of spec.features) {
-							if (!(feat in manifest.features)) {
+					const declared = manifest.features;
+					if (declared) {
+						each(spec.features, feat => {
+							if (!(feat in declared)) {
 								throw new Error(
-									`Unknown feature "${feat}" in ${actualName}. Available: ${Object.keys(manifest.features).join(", ")}`,
+									`Unknown feature "${feat}" in ${actualName}. Available: ${Object.keys(declared).join(", ")}`,
 								);
 							}
-						}
+						});
 					}
 					enabledFeatures = spec.features;
 				} else {
@@ -908,14 +913,14 @@ export class PluginManager {
 		]);
 		const plugins: InstalledPlugin[] = [];
 		const installedNames = this.#collectInstalledNames(deps, config);
-		for (const name of installedNames) {
+		await eachAsync(installedNames, async name => {
 			const pluginPath = path.join(getPluginsNodeModules(), name);
-			if (await this.#isMarketplaceRuntimeLink(name, deps, marketplace.byName, pluginPath)) continue;
+			if (await this.#isMarketplaceRuntimeLink(name, deps, marketplace.byName, pluginPath)) return;
 			const plugin = await this.#resolvePlugin(name, pluginPath, config, projectOverrides);
 			if (plugin) {
 				plugins.push(plugin);
 			}
-		}
+		});
 
 		return plugins;
 	}
@@ -1016,14 +1021,15 @@ export class PluginManager {
 		// Validate features if setting specific ones
 		if (features && features.length > 0) {
 			const plugin = await this.getPlugin(name, { path: path.join(getPluginsNodeModules(), name) });
-			if (plugin?.manifest.features) {
-				for (const feat of features) {
-					if (!(feat in plugin.manifest.features)) {
+			const declared = plugin?.manifest.features;
+			if (declared) {
+				each(features, feat => {
+					if (!(feat in declared)) {
 						throw new Error(
-							`Unknown feature "${feat}" in ${name}. Available: ${Object.keys(plugin.manifest.features).join(", ")}`,
+							`Unknown feature "${feat}" in ${name}. Available: ${Object.keys(declared).join(", ")}`,
 						);
 					}
-				}
+				});
 			}
 		}
 
@@ -1180,9 +1186,9 @@ export class PluginManager {
 		let restoredLink = false;
 		const installedNames = this.#collectInstalledNames(deps, config);
 
-		for (const name of installedNames) {
+		await eachAsync(installedNames, async name => {
 			const pluginPath = path.join(nodeModulesPath, name);
-			if (await this.#isMarketplaceRuntimeLink(name, deps, marketplace.byName, pluginPath)) continue;
+			if (await this.#isMarketplaceRuntimeLink(name, deps, marketplace.byName, pluginPath)) return;
 			const pluginPkgPath = path.join(pluginPath, "package.json");
 			const fromDependencies = name in deps;
 
@@ -1196,7 +1202,7 @@ export class PluginManager {
 				if (check) {
 					checks.push(check);
 					if (check.fixed) restoredLink = true;
-					continue;
+					return;
 				}
 			}
 
@@ -1219,9 +1225,9 @@ export class PluginManager {
 							// Installs record the registry version in the lock, so only a matching version can be one.
 							const lockVersion = config.plugins[name].version;
 							const owners = new Set<string>();
-							for (const [runtimeName, candidates] of marketplace.byName) {
-								for (const candidate of candidates) {
-									if (candidate.version !== lockVersion || owners.has(candidate.pluginId)) continue;
+							await eachAsync(marketplace.byName, async ([runtimeName, candidates]) => {
+								await eachAsync(candidates, async candidate => {
+									if (candidate.version !== lockVersion || owners.has(candidate.pluginId)) return;
 									if (
 										marketplace.unresolved.has(candidate.pluginId) ||
 										(marketplace.catalogNamed.has(candidate.pluginId) &&
@@ -1234,15 +1240,15 @@ export class PluginManager {
 									) {
 										owners.add(candidate.pluginId);
 									}
-								}
-							}
+								});
+							});
 							if (owners.size) {
 								checks.push({
 									name: `plugin:${name}`,
 									status: "error",
 									message: `Kept settings; cannot verify runtime names for ${[...owners].join(", ")}`,
 								});
-								continue;
+								return;
 							}
 							const fixed = options.fix ? await this.#removeOrphanedConfig(name) : false;
 							checks.push({
@@ -1259,14 +1265,14 @@ export class PluginManager {
 							message: "Missing package.json",
 						});
 					}
-					continue;
+					return;
 				}
 				checks.push({
 					name: `plugin:${name}`,
 					status: "error",
 					message: `Cannot read package.json: ${err instanceof Error ? err.message : String(err)}`,
 				});
-				continue;
+				return;
 			}
 			// Config-only entries are live local links whose source version may
 			// change without relinking; drift only applies to managed dependencies.
@@ -1334,16 +1340,16 @@ export class PluginManager {
 			const plugin = await this.#resolvePlugin(name, pluginPath, config, projectOverrides);
 			if (plugin) {
 				const load = options.loadExtensions === true && plugin.enabled;
-				for (const { entry, message } of await this.#collectExtensionFailures(plugin, { load })) {
+				each(await this.#collectExtensionFailures(plugin, { load }), ({ entry, message }) => {
 					checks.push({ name: `plugin:${name}:extension:${entry}`, status: "error", message });
-				}
+				});
 			}
 
 			// Check enabled features exist in manifest
 			const runtimeState = config.plugins[name];
 			if (runtimeState?.enabledFeatures && manifest?.features) {
-				for (const feat of runtimeState.enabledFeatures) {
-					if (!(feat in manifest.features)) {
+				await eachAsync(runtimeState.enabledFeatures, async feat => {
+					if (!(feat in manifest.features!)) {
 						const fixed = options.fix ? await this.#removeInvalidFeature(name, feat) : false;
 						checks.push({
 							name: `plugin:${name}:feature:${feat}`,
@@ -1352,9 +1358,9 @@ export class PluginManager {
 							fixed,
 						});
 					}
-				}
+				});
 			}
-		}
+		});
 		if (restoredLink) clearPluginRootsAndCaches();
 		if (options.fix && !hasNodeModules && fs.existsSync(nodeModulesPath)) {
 			modulesCheck.fixed = true;
@@ -1366,12 +1372,12 @@ export class PluginManager {
 		// in the user registry and in the active project's registry.
 		const registryPaths = [getInstalledPluginsRegistryPath(), await resolveActiveProjectRegistryPath(this.#cwd)];
 		const checkedInstallPaths = new Set<string>();
-		for (const registryPath of registryPaths) {
-			if (!registryPath) continue;
+		await eachAsync(registryPaths, async registryPath => {
+			if (!registryPath) return;
 			const marketplaceRegistry = await readInstalledPluginsRegistry(registryPath);
-			for (const [pluginId, entries] of Object.entries(marketplaceRegistry.plugins)) {
-				for (const entry of entries) {
-					if (checkedInstallPaths.has(entry.installPath)) continue;
+			await eachAsync(Object.entries(marketplaceRegistry.plugins), async ([pluginId, entries]) => {
+				await eachAsync(entries, async entry => {
+					if (checkedInstallPaths.has(entry.installPath)) return;
 					checkedInstallPaths.add(entry.installPath);
 					const isInstalled = (dependency: string) =>
 						fs.existsSync(path.join(entry.installPath, "node_modules", dependency));
@@ -1385,10 +1391,10 @@ export class PluginManager {
 							status: "error",
 							message: `Cannot read package.json: ${error instanceof Error ? error.message : String(error)}`,
 						});
-						continue;
+						return;
 					}
 					const missing = declared.filter(dependency => !isInstalled(dependency));
-					if (missing.length === 0) continue;
+					if (missing.length === 0) return;
 					let fixed = false;
 					if (options.fix) {
 						const install = await runBunCli(DEPENDENCY_INSTALL_ARGS, entry.installPath);
@@ -1400,9 +1406,9 @@ export class PluginManager {
 						message: `${fixed ? "Installed missing" : "Missing"} dependencies: ${missing.join(", ")}`,
 						fixed,
 					});
-				}
-			}
-		}
+				});
+			});
+		});
 
 		return checks;
 	}

@@ -39,6 +39,7 @@ import {
 	modelsAreEqual,
 } from "@oh-my-pi/pi-catalog/models";
 import { type TSchema, Type } from "./legacy-typebox";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface StringEnumOptions<T extends string> {
 	description?: string;
@@ -57,11 +58,11 @@ function stringEnumWireSchema<T extends string | number>(
 		enum: enumValues,
 	};
 	if (!options) return schema;
-	for (const key in options) {
+	each(forInKeys(options), key => {
 		if (options[key] !== undefined) {
 			schema[key] = options[key];
 		}
-	}
+	});
 	return schema;
 }
 

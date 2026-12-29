@@ -26,6 +26,7 @@ import type {
 	CustomCommandsLoadResult,
 	LoadedCustomCommand,
 } from "./types";
+import { type Returned, BREAK, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const arktype = Object.assign(Function.prototype.bind.call(type, undefined) as typeof type, type, { type });
 
@@ -50,16 +51,22 @@ async function loadCommandModule(
 		const commands = Array.isArray(result) ? result : [result];
 
 		// Validate commands
-		for (const cmd of commands) {
-			if (!cmd.name || typeof cmd.name !== "string") {
-				return { commands: null, error: "Command must have a name" };
-			}
-			if (!cmd.description || typeof cmd.description !== "string") {
-				return { commands: null, error: `Command "${cmd.name}" must have a description` };
-			}
-			if (typeof cmd.execute !== "function") {
-				return { commands: null, error: `Command "${cmd.name}" must have an execute function` };
-			}
+		{
+			const walked = first(
+				commands,
+				(cmd): Returned<{ commands: CustomCommand[] | null; error: string | null }> | undefined => {
+					if (!cmd.name || typeof cmd.name !== "string") {
+						return returning({ commands: null, error: "Command must have a name" });
+					}
+					if (!cmd.description || typeof cmd.description !== "string") {
+						return returning({ commands: null, error: `Command "${cmd.name}" must have a description` });
+					}
+					if (typeof cmd.execute !== "function") {
+						return returning({ commands: null, error: `Command "${cmd.name}" must have an execute function` });
+					}
+				},
+			);
+			if (walked) return walked.value;
 		}
 
 		return { commands, error: null };
@@ -108,15 +115,15 @@ export async function discoverCustomCommands(
 		}
 	}
 
-	for (const entry of getConfigDirs("commands", { cwd, existingOnly: true })) {
+	each(getConfigDirs("commands", { cwd, existingOnly: true }), entry => {
 		const source = entry.level === "user" ? "user" : "project";
 		if (!commandDirs.some(d => d.path === entry.path)) {
 			commandDirs.push({ path: entry.path, source });
 		}
-	}
+	});
 
 	const indexCandidates = ["index.ts", "index.js", "index.mjs", "index.cjs"];
-	for (const { path: commandsDir, source } of commandDirs) {
+	await eachAsync(commandDirs, async ({ path: commandsDir, source }) => {
 		let entries: fs.Dirent[];
 		try {
 			entries = await fs.promises.readdir(commandsDir, { withFileTypes: true });
@@ -124,26 +131,26 @@ export async function discoverCustomCommands(
 			if (!isEnoent(error)) {
 				logger.warn("Failed to read custom commands directory", { path: commandsDir, error: String(error) });
 			}
-			continue;
+			return;
 		}
-		for (const entry of entries) {
-			if (entry.name.startsWith(".")) continue;
+		each(entries, entry => {
+			if (entry.name.startsWith(".")) return;
 			// A plain `readdir(withFileTypes)` reports a symlink as a link rather than the
 			// type it points at, so linking a shared command package into the commands dir
 			// would drop it silently. Match the skill loader and the hook loader and accept
 			// links here; the index.* probe below narrows it back to a real directory.
-			if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+			if (!entry.isDirectory() && !entry.isSymbolicLink()) return;
 			const commandDir = path.join(commandsDir, entry.name);
 
-			for (const filename of indexCandidates) {
+			first(indexCandidates, filename => {
 				const candidate = path.join(commandDir, filename);
 				if (fs.existsSync(candidate)) {
 					addPath(candidate, source);
-					break;
+					return BREAK;
 				}
-			}
-		}
-	}
+			});
+		});
+	});
 
 	return { paths };
 }
@@ -211,22 +218,22 @@ export async function loadCustomCommands(options: LoadCustomCommandsOptions = {}
 	};
 
 	// 1. Load bundled commands first (lowest priority - can be overridden)
-	for (const loaded of loadBundledCommands(sharedApi)) {
+	each(loadBundledCommands(sharedApi), loaded => {
 		seenNames.add(loaded.command.name);
 		commands.push(loaded);
-	}
+	});
 
 	// 2. Load user/project commands (can override bundled)
-	for (const { path: commandPath, source } of paths) {
+	await eachAsync(paths, async ({ path: commandPath, source }) => {
 		const { commands: loadedCommands, error } = await loadCommandModule(commandPath, cwd, sharedApi);
 
 		if (error) {
 			errors.push({ path: commandPath, error });
-			continue;
+			return;
 		}
 
 		if (loadedCommands) {
-			for (const command of loadedCommands) {
+			each(loadedCommands, command => {
 				// Allow overriding bundled commands, but not user/project conflicts
 				const existingIdx = commands.findIndex(c => c.command.name === command.name);
 				if (existingIdx !== -1) {
@@ -241,7 +248,7 @@ export async function loadCustomCommands(options: LoadCustomCommandsOptions = {}
 							path: commandPath,
 							error: `Command name "${command.name}" conflicts with existing command`,
 						});
-						continue;
+						return;
 					}
 				}
 
@@ -252,9 +259,9 @@ export async function loadCustomCommands(options: LoadCustomCommandsOptions = {}
 					command,
 					source,
 				});
-			}
+			});
 		}
-	}
+	});
 
 	return { commands, errors };
 }

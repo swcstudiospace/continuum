@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { isProjectTrusted } from "@oh-my-pi/pi-utils";
 import { getConfigDirPaths } from "../config";
 import { type ClaudePluginRoot, getPreloadedPluginRoots } from "../discovery/helpers";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Turns raw file content (from `filePath`) into a config, or `null` to skip the file. */
 export type ConfigFileAdapter<T> = (content: string, filePath: string) => T | null;
@@ -50,25 +51,29 @@ export function configFileSources<T>(
 	const filenames = [`${base}.json`, `.${base}.json`, `${base}.yaml`, `.${base}.yaml`, `${base}.yml`, `.${base}.yml`];
 	const sources: ConfigFileSource<T>[] = [];
 	const addDir = (dir: string): void => {
-		for (const filename of filenames) {
+		each(filenames, filename => {
 			sources.push({ read: () => readConfigFile(path.join(dir, filename), adapt) });
-		}
+		});
 	};
 
 	const project = (options.project ?? true) && isProjectTrusted();
 	if (project) {
 		addDir(cwd);
-		for (const dir of getConfigDirPaths("", { user: false, project: true, cwd })) addDir(dir);
+		each(getConfigDirPaths("", { user: false, project: true, cwd }), dir => {
+			addDir(dir);
+		});
 	}
 
-	for (const dir of getConfigDirPaths("", { user: true, project: false })) addDir(dir);
+	each(getConfigDirPaths("", { user: true, project: false }), dir => {
+		addDir(dir);
+	});
 
-	for (const root of getPreloadedPluginRoots()) {
-		if (!project && root.scope === "project") continue;
+	each(getPreloadedPluginRoots(), root => {
+		if (!project && root.scope === "project") return;
 		addDir(root.path);
 		const extra = options.pluginRootSource?.(root);
 		if (extra) sources.push(extra);
-	}
+	});
 
 	addDir(os.homedir());
 

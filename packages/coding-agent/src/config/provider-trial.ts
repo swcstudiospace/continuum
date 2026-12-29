@@ -13,6 +13,7 @@ import { logger } from "@oh-my-pi/pi-utils";
 import { ModelRegistry, type ProviderConfigInput } from "./model-registry";
 import { isCommandConfigValue, resolveConfigValue } from "./resolve-config-value";
 import type { Settings } from "./settings";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 interface ProviderRegistration {
 	name: string;
@@ -38,7 +39,7 @@ export async function usableProviderRegistrations(
 			usable.push(...all);
 		} catch {
 			// One of them is broken: add them one by one to find which.
-			for (const registration of registrations) {
+			await eachAsync(registrations, async registration => {
 				try {
 					const candidate = withoutSparseFields(registration);
 					await tryRegistrations([...usable, candidate], storage, settings);
@@ -51,7 +52,7 @@ export async function usableProviderRegistrations(
 						error: String(error),
 					});
 				}
-			}
+			});
 		}
 	} finally {
 		storage.close();
@@ -73,7 +74,7 @@ async function tryRegistrations(
 		});
 		// The offline refresh reads the providers' keys, and a trial runs no `!command`.
 		storage.keys.setResolver(async key => (isCommandConfigValue(key) ? "trial" : resolveConfigValue(key)));
-		for (const { name, config, sourceId } of registrations) {
+		each(registrations, ({ name, config, sourceId }) => {
 			// A credential source starts listing logins once registered.
 			registry.registerProvider(
 				name,
@@ -81,7 +82,7 @@ async function tryRegistrations(
 				sourceId,
 			);
 			if (config.rules || config.optionalRules) buildPricedRows(name);
-		}
+		});
 		// Adds the models an earlier run cached.
 		await registry.refresh("offline");
 		registry.getAll("all");
@@ -95,7 +96,7 @@ export function dropRegistrations(
 	registrations: readonly { name: string; sourceId?: string }[],
 	storage: AuthStorage,
 ): void {
-	for (const { name, sourceId } of registrations) {
+	each(registrations, ({ name, sourceId }) => {
 		if (sourceId) unregisterCustomApis(sourceId);
 		unregisterOAuthProvider(name);
 		setProviderHooks(name, undefined);
@@ -103,7 +104,7 @@ export function dropRegistrations(
 		storage.keys.removeConfig(name);
 		storage.usage.removeProvider(name);
 		storage.credentials.removeSource(name);
-	}
+	});
 }
 
 /**
@@ -136,7 +137,7 @@ function trialModels(models: ProviderConfigInput["models"]): ProviderConfigInput
 
 /** Whether a rule's price cards conflict can depend on a row's price, and rows discovered later resolve it too. */
 function buildPricedRows(provider: string): void {
-	for (const rate of [0, 1]) {
+	each([0, 1], rate => {
 		buildModel({
 			id: "trial",
 			name: "trial",
@@ -148,5 +149,5 @@ function buildPricedRows(provider: string): void {
 			contextWindow: null,
 			maxTokens: null,
 		});
-	}
+	});
 }

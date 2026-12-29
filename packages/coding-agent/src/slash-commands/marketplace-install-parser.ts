@@ -1,3 +1,5 @@
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const USAGE = "Usage: /marketplace install [--force] [--scope user|project] <name@marketplace>";
 
 export interface MarketplaceInstallArgs {
@@ -24,26 +26,37 @@ export function parseMarketplaceInstallArgs(rest: string): MarketplaceInstallArg
 	let scope: "user" | "project" = "user";
 	let installSpec = "";
 
-	for (let i = 0; i < tokens.length; i++) {
-		if (tokens[i] === "--force") {
-			force = true;
-		} else if (tokens[i] === "--scope" && i + 1 < tokens.length && !tokens[i + 1].startsWith("-")) {
-			const s = tokens[++i];
-			if (s === "user" || s === "project") {
-				scope = s;
+	{
+		let i = 0;
+		const spin = (budget: number): Returned<MarketplaceInstallArgs | { error: string }> | Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			if (tokens[i] === "--force") {
+				force = true;
+			} else if (tokens[i] === "--scope" && i + 1 < tokens.length && !tokens[i + 1].startsWith("-")) {
+				const s = tokens[++i];
+				if (s === "user" || s === "project") {
+					scope = s;
+				} else {
+					return returning({ error: `Invalid --scope value: "${s}". Must be "user" or "project".` });
+				}
+			} else if (tokens[i] === "--scope") {
+				// --scope with no value, or next token is another flag
+				return returning({ error: '--scope requires a value: "user" or "project".' });
+			} else if (tokens[i].startsWith("-")) {
+				return returning({ error: `Unknown flag: "${tokens[i]}". ${USAGE}` });
 			} else {
-				return { error: `Invalid --scope value: "${s}". Must be "user" or "project".` };
+				if (installSpec) {
+					return returning({ error: `Unexpected argument: "${tokens[i]}". ${USAGE}` });
+				}
+				installSpec = tokens[i];
 			}
-		} else if (tokens[i] === "--scope") {
-			// --scope with no value, or next token is another flag
-			return { error: '--scope requires a value: "user" or "project".' };
-		} else if (tokens[i].startsWith("-")) {
-			return { error: `Unknown flag: "${tokens[i]}". ${USAGE}` };
-		} else {
-			if (installSpec) {
-				return { error: `Unexpected argument: "${tokens[i]}". ${USAGE}` };
-			}
-			installSpec = tokens[i];
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 
@@ -72,22 +85,33 @@ export function parsePluginScopeArgs(rest: string, usageHint: string): PluginSco
 	let scope: "user" | "project" | undefined;
 	let pluginId = "";
 
-	for (let i = 0; i < tokens.length; i++) {
-		if (tokens[i] === "--scope" && i + 1 < tokens.length && !tokens[i + 1].startsWith("-")) {
-			const s = tokens[++i];
-			if (s === "user" || s === "project") {
-				scope = s;
+	{
+		let i = 0;
+		const spin2 = (budget2: number): Returned<PluginScopeArgs | { error: string }> | Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			if (tokens[i] === "--scope" && i + 1 < tokens.length && !tokens[i + 1].startsWith("-")) {
+				const s = tokens[++i];
+				if (s === "user" || s === "project") {
+					scope = s;
+				} else {
+					return returning({ error: `Invalid --scope value: "${s}". Must be "user" or "project".` });
+				}
+			} else if (tokens[i] === "--scope") {
+				return returning({ error: '--scope requires a value: "user" or "project".' });
+			} else if (tokens[i].startsWith("-")) {
+				return returning({ error: `Unknown flag: "${tokens[i]}". ${usageHint}` });
+			} else if (pluginId) {
+				return returning({ error: `Unexpected argument: "${tokens[i]}". ${usageHint}` });
 			} else {
-				return { error: `Invalid --scope value: "${s}". Must be "user" or "project".` };
+				pluginId = tokens[i];
 			}
-		} else if (tokens[i] === "--scope") {
-			return { error: '--scope requires a value: "user" or "project".' };
-		} else if (tokens[i].startsWith("-")) {
-			return { error: `Unknown flag: "${tokens[i]}". ${usageHint}` };
-		} else if (pluginId) {
-			return { error: `Unexpected argument: "${tokens[i]}". ${usageHint}` };
-		} else {
-			pluginId = tokens[i];
+
+			i++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 

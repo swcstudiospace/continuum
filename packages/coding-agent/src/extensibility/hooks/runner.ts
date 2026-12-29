@@ -38,6 +38,7 @@ import type {
 	ToolCallEventResult,
 	ToolResultEventResult,
 } from "./types";
+import { type Returned, each, eachAsync, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Listener for hook errors.
@@ -119,10 +120,10 @@ export class HookRunner {
 			this.#navigateTreeHandler = options.navigateTreeHandler;
 		}
 		// Set per-hook handlers for pi.sendMessage() and pi.appendEntry()
-		for (const hook of this.hooks) {
+		each(this.hooks, hook => {
 			hook.setSendMessageHandler(options.sendMessageHandler);
 			hook.setAppendEntryHandler(options.appendEntryHandler);
-		}
+		});
 		this.#uiContext = options.uiContext ?? createNoOpUIContext();
 		this.#hasUI = options.hasUI ?? false;
 	}
@@ -164,20 +165,23 @@ export class HookRunner {
 	 * Emit an error to all error listeners.
 	 */
 	emitError(error: HookError): void {
-		for (const listener of this.#errorListeners) {
+		each(this.#errorListeners, listener => {
 			listener(error);
-		}
+		});
 	}
 
 	/**
 	 * Check if any hooks have handlers for the given event type.
 	 */
 	hasHandlers(eventType: string): boolean {
-		for (const hook of this.hooks) {
-			const handlers = hook.handlers.get(eventType);
-			if (handlers && handlers.length > 0) {
-				return true;
-			}
+		{
+			const walked = first(this.hooks, (hook): Returned<boolean> | undefined => {
+				const handlers = hook.handlers.get(eventType);
+				if (handlers && handlers.length > 0) {
+					return returning(true);
+				}
+			});
+			if (walked) return walked.value;
 		}
 		return false;
 	}
@@ -187,11 +191,14 @@ export class HookRunner {
 	 * Returns the first renderer found across all hooks, or undefined if none.
 	 */
 	getMessageRenderer(customType: string): HookMessageRenderer | undefined {
-		for (const hook of this.hooks) {
-			const renderer = hook.messageRenderers.get(customType);
-			if (renderer) {
-				return renderer;
-			}
+		{
+			const walked1 = first(this.hooks, (hook): Returned<HookMessageRenderer | undefined> | undefined => {
+				const renderer = hook.messageRenderers.get(customType);
+				if (renderer) {
+					return returning(renderer);
+				}
+			});
+			if (walked1) return walked1.value;
 		}
 		return undefined;
 	}
@@ -201,11 +208,11 @@ export class HookRunner {
 	 */
 	getRegisteredCommands(): RegisteredCommand[] {
 		const commands: RegisteredCommand[] = [];
-		for (const hook of this.hooks) {
-			for (const command of hook.commands.values()) {
+		each(this.hooks, hook => {
+			each(hook.commands.values(), command => {
 				commands.push(command);
-			}
-		}
+			});
+		});
 		return commands;
 	}
 
@@ -214,11 +221,14 @@ export class HookRunner {
 	 * Returns the first command found across all hooks, or undefined if none.
 	 */
 	getCommand(name: string): RegisteredCommand | undefined {
-		for (const hook of this.hooks) {
-			const command = hook.commands.get(name);
-			if (command) {
-				return command;
-			}
+		{
+			const walked2 = first(this.hooks, (hook): Returned<RegisteredCommand | undefined> | undefined => {
+				const command = hook.commands.get(name);
+				if (command) {
+					return returning(command);
+				}
+			});
+			if (walked2) return walked2.value;
 		}
 		return undefined;
 	}
@@ -286,49 +296,83 @@ export class HookRunner {
 			| undefined;
 		const toolResultContexts: string[] = [];
 
-		for (const hook of this.hooks) {
-			const handlers = hook.handlers.get(event.type);
-			if (!handlers || handlers.length === 0) continue;
+		{
+			const walked4 = await firstAsync(
+				this.hooks,
+				async (
+					hook,
+				): Promise<
+					| Returned<
+							| SessionBeforeCompactResult
+							| SessionBeforeTreeResult
+							| SessionCompactingResult
+							| ToolResultEventResult
+							| undefined
+					  >
+					| undefined
+				> => {
+					const handlers = hook.handlers.get(event.type);
+					if (!handlers || handlers.length === 0) return;
 
-			for (const handler of handlers) {
-				try {
-					const handlerResult = await handler(event, ctx);
+					{
+						const walked3 = await firstAsync(
+							handlers,
+							async (
+								handler,
+							): Promise<
+								| Returned<
+										| SessionBeforeCompactResult
+										| SessionBeforeTreeResult
+										| SessionCompactingResult
+										| ToolResultEventResult
+										| undefined
+								  >
+								| undefined
+							> => {
+								try {
+									const handlerResult = await handler(event, ctx);
 
-					// For session before_* events, capture the result (for cancellation)
-					if (this.#isSessionBeforeEvent(event.type) && handlerResult) {
-						result = handlerResult as SessionBeforeCompactResult | SessionBeforeTreeResult;
-						// If cancelled, stop processing further hooks
-						if (result.cancel) {
-							return result;
-						}
-					}
+									// For session before_* events, capture the result (for cancellation)
+									if (this.#isSessionBeforeEvent(event.type) && handlerResult) {
+										result = handlerResult as SessionBeforeCompactResult | SessionBeforeTreeResult;
+										// If cancelled, stop processing further hooks
+										if (result.cancel) {
+											return returning(result);
+										}
+									}
 
-					// For tool_result events, merge overrides per field (a later handler's defined
-					// field wins; undefined leaves earlier patches intact, as in ExtensionRunner) and
-					// keep every handler's passive context in registration order. A details-only,
-					// isError-only or context-only return must not erase an earlier content redaction.
-					if (event.type === "tool_result" && handlerResult) {
-						const toolResult = handlerResult as ToolResultEventResult;
-						const patch: ToolResultEventResult = { ...(result as ToolResultEventResult | undefined) };
-						if (toolResult.content !== undefined) patch.content = toolResult.content;
-						if (toolResult.details !== undefined) patch.details = toolResult.details;
-						if (toolResult.isError !== undefined) patch.isError = toolResult.isError;
-						if (Object.keys(patch).length > 0) result = patch;
-						if (isNonBlankContext(toolResult.additionalContext))
-							toolResultContexts.push(toolResult.additionalContext);
+									// For tool_result events, merge overrides per field (a later handler's defined
+									// field wins; undefined leaves earlier patches intact, as in ExtensionRunner) and
+									// keep every handler's passive context in registration order. A details-only,
+									// isError-only or context-only return must not erase an earlier content redaction.
+									if (event.type === "tool_result" && handlerResult) {
+										const toolResult = handlerResult as ToolResultEventResult;
+										const patch: ToolResultEventResult = { ...(result as ToolResultEventResult | undefined) };
+										if (toolResult.content !== undefined) patch.content = toolResult.content;
+										if (toolResult.details !== undefined) patch.details = toolResult.details;
+										if (toolResult.isError !== undefined) patch.isError = toolResult.isError;
+										if (Object.keys(patch).length > 0) result = patch;
+										if (isNonBlankContext(toolResult.additionalContext))
+											toolResultContexts.push(toolResult.additionalContext);
+									}
+									if (event.type === "session.compacting" && handlerResult) {
+										result = handlerResult as SessionCompactingResult;
+									}
+								} catch (err) {
+									const message = err instanceof Error ? err.message : String(err);
+									this.emitError({
+										hookPath: hook.path,
+										event: event.type,
+										error: message,
+									});
+								}
+							},
+						);
+						if (walked3) return walked3;
 					}
-					if (event.type === "session.compacting" && handlerResult) {
-						result = handlerResult as SessionCompactingResult;
-					}
-				} catch (err) {
-					const message = err instanceof Error ? err.message : String(err);
-					this.emitError({
-						hookPath: hook.path,
-						event: event.type,
-						error: message,
-					});
-				}
-			}
+				},
+			);
+			if (walked4) return walked4.value;
 		}
 
 		const additionalContext = joinAdditionalContext(toolResultContexts);
@@ -346,22 +390,34 @@ export class HookRunner {
 		let result: ToolCallEventResult | undefined;
 		const aggregated = { input: undefined as ToolCallEventResult["input"], additionalContext: [] as string[] };
 
-		for (const hook of this.hooks) {
-			const handlers = hook.handlers.get("tool_call");
-			if (!handlers || handlers.length === 0) continue;
+		{
+			const walked6 = await firstAsync(
+				this.hooks,
+				async (hook): Promise<Returned<ToolCallEventResult | undefined> | undefined> => {
+					const handlers = hook.handlers.get("tool_call");
+					if (!handlers || handlers.length === 0) return;
 
-			for (const handler of handlers) {
-				// No timeout - let user take their time
-				const handlerResult = (await handler(event, ctx)) as ToolCallEventResult | undefined;
+					{
+						const walked5 = await firstAsync(
+							handlers,
+							async (handler): Promise<Returned<ToolCallEventResult | undefined> | undefined> => {
+								// No timeout - let user take their time
+								const handlerResult = (await handler(event, ctx)) as ToolCallEventResult | undefined;
 
-				if (!handlerResult) continue;
-				if (handlerResult.block) {
-					return handlerResult;
-				}
-				const { additionalContext: _context, input: _input, ...controlResult } = handlerResult;
-				accumulateToolCallResult(aggregated, handlerResult);
-				result = controlResult;
-			}
+								if (!handlerResult) return;
+								if (handlerResult.block) {
+									return returning(handlerResult);
+								}
+								const { additionalContext: _context, input: _input, ...controlResult } = handlerResult;
+								accumulateToolCallResult(aggregated, handlerResult);
+								result = controlResult;
+							},
+						);
+						if (walked5) return walked5;
+					}
+				},
+			);
+			if (walked6) return walked6.value;
 		}
 
 		return buildAggregatedToolCallResult(result, aggregated);
@@ -378,11 +434,11 @@ export class HookRunner {
 		const ctx = this.#createContext();
 		let currentMessages = messages;
 
-		for (const hook of this.hooks) {
+		await eachAsync(this.hooks, async hook => {
 			const handlers = hook.handlers.get("context");
-			if (!handlers || handlers.length === 0) continue;
+			if (!handlers || handlers.length === 0) return;
 
-			for (const handler of handlers) {
+			await eachAsync(handlers, async handler => {
 				try {
 					const event: ContextEvent = { type: "context", messages: currentMessages };
 					const handlerResult = await handler(event, ctx);
@@ -406,8 +462,8 @@ export class HookRunner {
 						error: message,
 					});
 				}
-			}
-		}
+			});
+		});
 
 		return currentMessages;
 	}
@@ -423,11 +479,11 @@ export class HookRunner {
 		const ctx = this.#createContext();
 		let result: BeforeAgentStartEventResult | undefined;
 
-		for (const hook of this.hooks) {
+		await eachAsync(this.hooks, async hook => {
 			const handlers = hook.handlers.get("before_agent_start");
-			if (!handlers || handlers.length === 0) continue;
+			if (!handlers || handlers.length === 0) return;
 
-			for (const handler of handlers) {
+			await eachAsync(handlers, async handler => {
 				try {
 					const event: BeforeAgentStartEvent = { type: "before_agent_start", prompt, images };
 					const handlerResult = await handler(event, ctx);
@@ -444,8 +500,8 @@ export class HookRunner {
 						error: message,
 					});
 				}
-			}
-		}
+			});
+		});
 
 		return result;
 	}

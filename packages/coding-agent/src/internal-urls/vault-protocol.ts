@@ -21,6 +21,7 @@ import type {
 	SchemeSpec,
 } from "./types";
 import { cfgVaultEnabled } from "../tools/settings";
+import { type Returned, BREAK, each, first, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DARWIN_OBSIDIAN_BINARY = "/Applications/Obsidian.app/Contents/MacOS/obsidian";
 const DEFAULT_OBSIDIAN_TIMEOUT_MS = 30_000;
@@ -162,9 +163,9 @@ function decodeVaultPath(url: InternalUrl): {
 
 function paramsFromUrl(url: InternalUrl): VaultParams {
 	const params: VaultParams = {};
-	for (const [key, value] of url.searchParams) {
+	each(url.searchParams, ([key, value]) => {
 		params[key] = value === "" ? true : value;
-	}
+	});
 	return params;
 }
 
@@ -360,31 +361,34 @@ function assertCliSuccess(opLabel: string, result: ObsidianSpawnResult): void {
 
 function parseVaultDirectory(stdout: string): Map<string, string> {
 	const vaults = new Map<string, string>();
-	for (const line of stdout.split(/\r?\n/)) {
+	each(stdout.split(/\r?\n/), line => {
 		const trimmed = line.trimEnd();
-		if (!trimmed) continue;
+		if (!trimmed) return;
 		const tab = trimmed.indexOf("\t");
-		if (tab <= 0) continue;
+		if (tab <= 0) return;
 		const name = trimmed.slice(0, tab);
 		const vaultPath = trimmed.slice(tab + 1).trim();
-		if (!name || !vaultPath) continue;
+		if (!name || !vaultPath) return;
 		vaults.set(name, path.resolve(vaultPath));
-	}
+	});
 	return vaults;
 }
 
 function parseActiveVaultPath(stdout: string): string {
-	for (const line of stdout.split(/\r?\n/)) {
-		const trimmed = line.trim();
-		if (!trimmed) continue;
-		const tab = trimmed.indexOf("\t");
-		if (tab > 0 && trimmed.slice(0, tab).toLowerCase() === "path") {
-			return trimmed.slice(tab + 1).trim();
-		}
-		const colon = trimmed.indexOf(":");
-		if (colon > 0 && trimmed.slice(0, colon).toLowerCase() === "path") {
-			return trimmed.slice(colon + 1).trim();
-		}
+	{
+		const walked = first(stdout.split(/\r?\n/), (line): Returned<string> | undefined => {
+			const trimmed = line.trim();
+			if (!trimmed) return;
+			const tab = trimmed.indexOf("\t");
+			if (tab > 0 && trimmed.slice(0, tab).toLowerCase() === "path") {
+				return returning(trimmed.slice(tab + 1).trim());
+			}
+			const colon = trimmed.indexOf(":");
+			if (colon > 0 && trimmed.slice(0, colon).toLowerCase() === "path") {
+				return returning(trimmed.slice(colon + 1).trim());
+			}
+		});
+		if (walked) return walked.value;
 	}
 	const trimmed = stdout.trim();
 	return trimmed.includes("\n") ? "" : trimmed;
@@ -401,11 +405,12 @@ async function countVaultEntries(rootPath: string): Promise<VaultCounts> {
 	const pending = [rootPath];
 	let files = 0;
 	let folders = 0;
-	while (pending.length > 0) {
+	await unfoldAsync(async () => {
+		if (!(pending.length > 0)) return BREAK;
 		const dir = pending.pop();
-		if (!dir) continue;
+		if (!dir) return;
 		const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-		for (const entry of entries) {
+		each(entries, entry => {
 			const entryPath = path.join(dir, entry.name);
 			if (entry.isDirectory()) {
 				folders++;
@@ -413,8 +418,8 @@ async function countVaultEntries(rootPath: string): Promise<VaultCounts> {
 			} else if (entry.isFile()) {
 				files++;
 			}
-		}
-	}
+		});
+	});
 	return { files, folders };
 }
 
@@ -610,9 +615,9 @@ export class VaultProtocolHandler implements ProtocolHandler {
 		}
 		const record = entries as Record<string, string>;
 		cachedVaultDirectory = new Map<string, string>();
-		for (const name in record) {
-			cachedVaultDirectory.set(name, record[name]);
-		}
+		each(forInKeys(record), name => {
+			cachedVaultDirectory!.set(name, record[name]);
+		});
 	}
 
 	static setActiveVaultPathForTests(vaultPath: string | undefined): void {

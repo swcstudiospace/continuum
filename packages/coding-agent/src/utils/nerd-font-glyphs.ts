@@ -5,6 +5,7 @@
  * glyph it most plausibly means ({@link closest}) and counts only then.
  */
 import catalog from "./nerd-font-glyphs.txt" with { type: "text" };
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Classes searched for a name the model put in the wrong class, after the class it named. */
 const CLASS_ORDER = ["md", "cod", "oct", "dev", "fa", "seti"];
@@ -54,14 +55,16 @@ function closest(named: string, glyph: string): [key: string, hex: string] | und
 		return at === -1 ? CLASS_ORDER.length + 1 : at + 1;
 	};
 	let best: { line: string; space: number; shared: number; added: number; rank: number } | undefined;
-	for (const line of catalog.split("\n")) {
+	each(catalog.split("\n"), line => {
 		const dash = line.indexOf("-");
 		const space = line.indexOf(" ", dash);
-		if (line.startsWith("#") || dash === -1 || space === -1) continue;
+		if (line.startsWith("#") || dash === -1 || space === -1) return;
 		const candidate = new Set(line.slice(dash + 1, space).split("_"));
 		let shared = 0;
-		for (const word of candidate) if (words.has(word)) shared++;
-		if (shared * 2 < words.size || (shared !== words.size && shared !== candidate.size)) continue;
+		each(candidate, word => {
+			if (words.has(word)) shared++;
+		});
+		if (shared * 2 < words.size || (shared !== words.size && shared !== candidate.size)) return;
 		const added = candidate.size - shared;
 		const rank = classRank(line.slice(0, dash));
 		if (
@@ -71,7 +74,7 @@ function closest(named: string, glyph: string): [key: string, hex: string] | und
 		) {
 			best = { line, space, shared, added, rank };
 		}
-	}
+	});
 	return best && [best.line.slice(0, best.space), best.line.slice(best.space + 1)];
 }
 

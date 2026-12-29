@@ -49,6 +49,7 @@ import type {
 	SlashCommandSpec,
 	TuiSlashCommandRuntime,
 } from "./types";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 function parseCompactionCommand(command: ParsedSlashCommand): ParsedCompactArgs | { error: string } {
 	return command.name === "handoff"
@@ -958,10 +959,10 @@ export const BUILTIN_LIFECYCLE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> =
 				);
 			}
 			await runtime.output(formatSessionWorktreeSummary(worktree, cleanup.cleaned));
-			for (const warning of await runSessionWorktreeHook(worktree, runtime.session)) {
+			await eachAsync(await runSessionWorktreeHook(worktree, runtime.session), async warning => {
 				// Cancelled while the hook ran: ACP has answered the prompt, and a late warning would land in the next turn.
 				if (!runtime.signal?.aborted) await runtime.output(`Warning: ${warning}`);
-			}
+			});
 		},
 		handleTui: relocateHandler((ctx, arg) => ctx.handleWorktreeCommand(arg)),
 	},

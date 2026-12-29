@@ -16,6 +16,7 @@
 import { logger } from "@oh-my-pi/pi-utils";
 import type { ComposerHintId } from "../modes/view-model/prompt/composer-hints";
 import { AgentStorage, decayFrecency, type UsageKind, type UsageStat } from "../session/agent-storage";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Process-wide usage stats for one {@link UsageKind}, keyed by `Name`. */
 export class UsageCounter<Name extends string = string> {
@@ -33,7 +34,7 @@ export class UsageCounter<Name extends string = string> {
 				const opened = await AgentStorage.open();
 				const persisted = opened.listUsage(this.kind);
 				// Keep hits recorded while the load was in flight.
-				for (const [name, hits] of this.#stats) {
+				each(this.#stats, ([name, hits]) => {
 					const stat = persisted.get(name);
 					if (stat) {
 						stat.count += hits.count;
@@ -41,7 +42,7 @@ export class UsageCounter<Name extends string = string> {
 					} else {
 						persisted.set(name, hits);
 					}
-				}
+				});
 				this.#stats = persisted;
 				this.#storage = opened;
 			} catch (err) {

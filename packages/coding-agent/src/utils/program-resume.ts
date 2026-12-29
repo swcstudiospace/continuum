@@ -33,6 +33,7 @@ import {
 	getProgramResumeToken,
 	resetProgramResumeTokenForTests,
 } from "./program-resume-token";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const OSC_7577 = "\x1b]7577;";
 const ST = "\x1b\\";
@@ -42,9 +43,23 @@ const MAX_SEQUENCE_BYTES = 2048;
 const MAX_ARGV_ELEMENTS = 64;
 /** Whether `text` contains a control character forbidden by OSC 7577 (U+0000–U+001F, U+007F, U+0080–U+009F). */
 function hasControlChar(text: string): boolean {
-	for (let i = 0; i < text.length; i++) {
-		const code = text.charCodeAt(i);
-		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const code = text.charCodeAt(i);
+			if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return returning(true);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
@@ -175,8 +190,11 @@ export function formatResumeReport(
 	if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(time) || time <= 0) return undefined;
 	if (argv.length === 0 || argv.length > MAX_ARGV_ELEMENTS) return undefined;
 	if (!isValidProgram(argv[0])) return undefined;
-	for (const arg of argv) {
-		if (hasControlChar(arg)) return undefined;
+	{
+		const walked1 = first(argv, (arg): Returned<string | undefined> | undefined => {
+			if (hasControlChar(arg)) return returning(undefined);
+		});
+		if (walked1) return walked1.value;
 	}
 	if (!cwd || !path.isAbsolute(cwd) || hasControlChar(cwd)) return undefined;
 

@@ -20,6 +20,20 @@ import {
 } from "@oh-my-pi/pi-utils";
 import { registerPluginCacheInvalidator } from "../../discovery/helpers";
 import { assertBunCanImport } from "../module-path";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	forAwait,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const USE_BUNDLED_PI_MODULES = isCompiledBinary() || Boolean(process.env.PI_BUNDLED);
 
@@ -172,38 +186,44 @@ function trackedBinding(name: unknown): number {
 
 function addPatternBindings(scope: BindingScope, pattern: unknown): void {
 	const stack: unknown[] = [pattern];
-	while (stack.length > 0) {
-		const node = asAstNode(stack.pop());
-		if (!node) continue;
-		switch (node.type) {
-			case "Identifier":
-				scope.bindings |= trackedBinding(node.name);
-				break;
-			case "AssignmentPattern":
-				stack.push(node.left);
-				break;
-			case "RestElement":
-				stack.push(node.argument);
-				break;
-			case "ArrayPattern": {
-				const elements = nodeArray(node, "elements");
-				if (elements) stack.push(...elements);
-				break;
-			}
-			case "ObjectPattern": {
-				const properties = nodeArray(node, "properties");
-				if (!properties) break;
-				for (const value of properties) {
-					const property = asAstNode(value);
-					if (!property) continue;
-					stack.push(property.type === "RestElement" ? property.argument : property.value);
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const node = asAstNode(stack.pop());
+			if (!node) return budget === 0 ? undefined : spin(budget - 1);
+			switch (node.type) {
+				case "Identifier":
+					scope.bindings |= trackedBinding(node.name);
+					break;
+				case "AssignmentPattern":
+					stack.push(node.left);
+					break;
+				case "RestElement":
+					stack.push(node.argument);
+					break;
+				case "ArrayPattern": {
+					const elements = nodeArray(node, "elements");
+					if (elements) stack.push(...elements);
+					break;
 				}
-				break;
+				case "ObjectPattern": {
+					const properties = nodeArray(node, "properties");
+					if (!properties) break;
+					each(properties, value => {
+						const property = asAstNode(value);
+						if (!property) return;
+						stack.push(property.type === "RestElement" ? property.argument : property.value);
+					});
+					break;
+				}
+				case "TSParameterProperty":
+					stack.push(node.parameter);
+					break;
 			}
-			case "TSParameterProperty":
-				stack.push(node.parameter);
-				break;
-		}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }
 
@@ -259,7 +279,14 @@ function scopeKind(node: StructuralAstNode, parent: StructuralAstNode | null, pa
 
 function nearestVarScope(scope: BindingScope): BindingScope {
 	let current = scope;
-	while (!current.ownsVarBindings && current.parent) current = current.parent;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(!current.ownsVarBindings && current.parent)) return BREAK;
+			current = current.parent;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return current;
 }
 
@@ -278,7 +305,9 @@ function registerScopeBindings(node: StructuralAstNode, scope: BindingScope): vo
 		addPatternBindings(scope, node.id);
 		const parameters = nodeArray(node, "params");
 		if (parameters) {
-			for (const parameter of parameters) addPatternBindings(scope, parameter);
+			each(parameters, parameter => {
+				addPatternBindings(scope, parameter);
+			});
 		}
 	}
 	if (isClassScopeNode(node)) addPatternBindings(scope, node.id);
@@ -287,10 +316,10 @@ function registerScopeBindings(node: StructuralAstNode, scope: BindingScope): vo
 	if (node.type === "ImportDeclaration") {
 		const specifiers = nodeArray(node, "specifiers");
 		if (specifiers) {
-			for (const value of specifiers) {
+			each(specifiers, value => {
 				const specifier = asAstNode(value);
 				if (specifier) addPatternBindings(scope, specifier.local);
-			}
+			});
 		}
 	} else if (node.type === "TSImportEqualsDeclaration") {
 		addPatternBindings(scope, node.id);
@@ -298,10 +327,10 @@ function registerScopeBindings(node: StructuralAstNode, scope: BindingScope): vo
 		const target = node.kind === "var" ? nearestVarScope(scope) : scope;
 		const declarations = nodeArray(node, "declarations");
 		if (declarations) {
-			for (const value of declarations) {
+			each(declarations, value => {
 				const declaration = asAstNode(value);
 				if (declaration) addPatternBindings(target, declaration.id);
-			}
+			});
 		}
 	}
 }
@@ -358,41 +387,47 @@ function collectScopedAstNodes(root: unknown, select: (node: StructuralAstNode) 
 	const stack: ScopeWalkItem[] = [{ node: rootNode, scope: null, parent: null, parentKey: null }];
 	const seen = new WeakSet<object>();
 	let order = 0;
-	while (stack.length > 0) {
-		const item = stack.pop();
-		if (!item || seen.has(item.node)) continue;
-		seen.add(item.node);
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const item = stack.pop();
+			if (!item || seen.has(item.node)) return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			seen.add(item.node);
 
-		registerOuterDeclaration(item.node, item.scope);
-		const kind = scopeKind(item.node, item.parent, item.parentKey);
-		const activeScope: BindingScope | null =
-			kind === 0
-				? item.scope
-				: {
-						parent: item.scope,
-						ownsVarBindings: kind === 2,
-						bindings: 0,
-					};
-		if (activeScope) {
-			registerScopeBindings(item.node, activeScope);
-			if (select(item.node)) selected.push({ node: item.node, scope: activeScope, order });
-		}
-		order++;
+			registerOuterDeclaration(item.node, item.scope);
+			const kind = scopeKind(item.node, item.parent, item.parentKey);
+			const activeScope: BindingScope | null =
+				kind === 0
+					? item.scope
+					: {
+							parent: item.scope,
+							ownsVarBindings: kind === 2,
+							bindings: 0,
+						};
+			if (activeScope) {
+				registerScopeBindings(item.node, activeScope);
+				if (select(item.node)) selected.push({ node: item.node, scope: activeScope, order });
+			}
+			order++;
 
-		for (const key in item.node) {
-			if (isAstMetadataKey(key)) continue;
-			const childScope = activeScope ? scopeForChild(item.node, key, item.scope, activeScope) : null;
-			const value = item.node[key];
-			if (Array.isArray(value)) {
-				for (const element of value) {
-					const child = asAstNode(element);
+			each(forInKeys(item.node), key => {
+				if (isAstMetadataKey(key)) return;
+				const childScope = activeScope ? scopeForChild(item.node, key, item.scope, activeScope) : null;
+				const value = item.node[key];
+				if (Array.isArray(value)) {
+					each(value, element => {
+						const child = asAstNode(element);
+						if (child) stack.push({ node: child, scope: childScope, parent: item.node, parentKey: key });
+					});
+				} else {
+					const child = asAstNode(value);
 					if (child) stack.push({ node: child, scope: childScope, parent: item.node, parentKey: key });
 				}
-			} else {
-				const child = asAstNode(value);
-				if (child) stack.push({ node: child, scope: childScope, parent: item.node, parentKey: key });
-			}
-		}
+			});
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 
 	selected.sort((left, right) => {
@@ -405,9 +440,18 @@ function collectScopedAstNodes(root: unknown, select: (node: StructuralAstNode) 
 
 function scopeHasBinding(scope: BindingScope, binding: number): boolean {
 	let current: BindingScope | null = scope;
-	while (current) {
-		if ((current.bindings & binding) !== 0) return true;
-		current = current.parent;
+	{
+		const spin4 = (budget4: number): Returned<boolean> | Break | undefined => {
+			if (!current) return BREAK;
+			if ((current.bindings & binding) !== 0) return returning(true);
+			current = current.parent;
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		{
+			const walked = unfold(() => spin4(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
@@ -491,14 +535,14 @@ function collectExtensionSpecifierReferences(nodes: readonly ScopedAstNode[]): E
 	};
 	const createRequireBindings = new Set<string>();
 	const moduleNamespaceBindings = new Set<string>();
-	for (const { node } of nodes) {
-		if (node.type !== "ImportDeclaration") continue;
+	each(nodes, ({ node }) => {
+		if (node.type !== "ImportDeclaration") return;
 		const source = asAstNode(node.source);
-		if (source?.type !== "StringLiteral" || (source.value !== "node:module" && source.value !== "module")) continue;
-		for (const value of Array.isArray(node.specifiers) ? node.specifiers : []) {
+		if (source?.type !== "StringLiteral" || (source.value !== "node:module" && source.value !== "module")) return;
+		each(Array.isArray(node.specifiers) ? node.specifiers : [], value => {
 			const specifier = asAstNode(value);
 			const local = asAstNode(specifier?.local);
-			if (local?.type !== "Identifier" || typeof local.name !== "string") continue;
+			if (local?.type !== "Identifier" || typeof local.name !== "string") return;
 			if (specifier?.type === "ImportNamespaceSpecifier") {
 				moduleNamespaceBindings.add(local.name);
 			} else if (specifier?.type === "ImportSpecifier") {
@@ -510,9 +554,9 @@ function collectExtensionSpecifierReferences(nodes: readonly ScopedAstNode[]): E
 					createRequireBindings.add(local.name);
 				}
 			}
-		}
-	}
-	for (const { node, scope } of nodes) {
+		});
+	});
+	each(nodes, ({ node, scope }) => {
 		if (
 			node.type === "ImportDeclaration" ||
 			node.type === "ExportNamedDeclaration" ||
@@ -544,7 +588,7 @@ function collectExtensionSpecifierReferences(nodes: readonly ScopedAstNode[]): E
 				}
 			}
 		}
-	}
+	});
 	return references;
 }
 
@@ -562,16 +606,16 @@ const JSX_IMPORT_SOURCE_PRAGMA = /@jsxImportSource\s+(\S+)/g;
  */
 function collectJsxImportSourcePragmas(ast: ParseResult): JsxImportSourcePragma[] {
 	const pragmas: JsxImportSourcePragma[] = [];
-	for (const comment of ast.comments ?? []) {
-		if (typeof comment.start !== "number") continue;
+	each(ast.comments ?? [], comment => {
+		if (typeof comment.start !== "number") return;
 		// Both `//` and `/*` open the comment two characters before its value.
 		const valueStart = comment.start + 2;
-		for (const match of comment.value.matchAll(JSX_IMPORT_SOURCE_PRAGMA)) {
+		each(comment.value.matchAll(JSX_IMPORT_SOURCE_PRAGMA), match => {
 			const specifier = match[1];
 			const start = valueStart + match.index + match[0].length - specifier.length;
 			pragmas.push({ specifier, start, end: start + specifier.length });
-		}
-	}
+		});
+	});
 	return pragmas;
 }
 
@@ -625,9 +669,9 @@ function getExtensionParseCacheDb(): Database | null {
 				// writing its own cache entries), `journal_mode=WAL` fails with
 				// SQLITE_IOERR — disabling the parse cache for the whole process
 				// and forcing a reparse of every extension on startup. See #9549.
-				for (const suffix of ["", "-wal", "-shm"]) {
+				each(["", "-wal", "-shm"], suffix => {
 					fs.rmSync(`${cachePath}${suffix}`, { force: true });
-				}
+				});
 			}
 		} catch {
 			// A missing or unreadable cache is a cold cache.
@@ -800,9 +844,12 @@ function toSpecifierEdit(reference: ExtensionSpecifierReference & { readonly rep
 
 function applySourceEdits(source: string, edits: readonly SourceEdit[]): string {
 	let rewritten = source;
-	for (const edit of [...edits].sort((left, right) => right.start - left.start)) {
-		rewritten = `${rewritten.slice(0, edit.start)}${edit.text}${rewritten.slice(edit.end)}`;
-	}
+	each(
+		[...edits].sort((left, right) => right.start - left.start),
+		edit => {
+			rewritten = `${rewritten.slice(0, edit.start)}${edit.text}${rewritten.slice(edit.end)}`;
+		},
+	);
 	return rewritten;
 }
 
@@ -965,10 +1012,13 @@ function remapLegacyPiSubpath(rest: string): string {
 		return exact;
 	}
 
-	for (const [from, to] of PI_SUBPATH_REMAPS) {
-		if (from.endsWith("/") && rest.startsWith(from)) {
-			return `${to}${rest.slice(from.length)}`;
-		}
+	{
+		const walked1 = first(PI_SUBPATH_REMAPS, ([from, to]): Returned<string> | undefined => {
+			if (from.endsWith("/") && rest.startsWith(from)) {
+				return returning(`${to}${rest.slice(from.length)}`);
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 
 	return rest;
@@ -1132,12 +1182,12 @@ export function __validateLegacyPiPackageRootOverrides(
 	pathExistsSync: (p: string) => boolean = fs.existsSync,
 ): Record<string, string> {
 	const valid: Record<string, string> = {};
-	for (const key in candidates) {
+	each(forInKeys(candidates), key => {
 		const candidate = candidates[key];
 		if (candidate && (isBundledVirtualSpecifier(candidate) || pathExistsSync(candidate))) {
 			valid[key] = candidate;
 		}
-	}
+	});
 	return valid;
 }
 
@@ -1157,12 +1207,12 @@ export function __buildLegacyPiPackageRootOverrides(
 		[`${CANONICAL_PI_SCOPE}/pi-coding-agent`]: LEGACY_PI_CODING_AGENT_SHIM_PATH,
 	};
 	if (useBundledModules) {
-		for (const key of bundledModuleKeys) {
+		each(bundledModuleKeys, key => {
 			// Shim-bearing roots already map to their compat surfaces; TypeBox
 			// has a dedicated TYPEBOX_SHIM_PATH route.
-			if (key in candidates || key === TYPEBOX_BUNDLED_MODULE_KEY) continue;
+			if (key in candidates || key === TYPEBOX_BUNDLED_MODULE_KEY) return;
 			candidates[key] = bundledModuleVirtualSpecifier(key);
-		}
+		});
 	}
 	return __validateLegacyPiPackageRootOverrides(candidates);
 }
@@ -1270,9 +1320,9 @@ async function rewriteLegacyExtensionSource(
 	const analysis = sources ? await sources.analyze(importerPath) : getExtensionSourceAnalysis(source, importerPath);
 	const references = analysis.references;
 	const replacements: Array<ExtensionSpecifierReference & { replacement: string }> = [];
-	for (const reference of references) {
+	await eachAsync(references, async reference => {
 		assertNoPiTuiImport(reference.specifier, importerPath);
-		if (reference.kind !== "import") continue;
+		if (reference.kind !== "import") return;
 
 		const specifier = reference.specifier;
 		let replacement: string | null = null;
@@ -1303,7 +1353,7 @@ async function rewriteLegacyExtensionSource(
 		if (replacement && replacement !== specifier) {
 			replacements.push({ ...reference, replacement });
 		}
-	}
+	});
 	// Resolve `require()` targets against the original source rather than the
 	// import-rewritten text: the rewrite embeds the load's `?mtime=` tag, which
 	// changes on every same-process reload and would force a Babel reparse.
@@ -1324,13 +1374,13 @@ async function rewriteLegacyExtensionSource(
  */
 function jsxImportSourceEdits(pragmas: readonly JsxImportSourcePragma[]): SourceEdit[] {
 	const edits: SourceEdit[] = [];
-	for (const pragma of pragmas) {
+	each(pragmas, pragma => {
 		const remappedSpecifier = remapLegacyPiSpecifier(pragma.specifier);
 		const host = remappedSpecifier ? legacyPiPackageRootOverrides[remappedSpecifier] : undefined;
 		if (host && isBundledVirtualSpecifier(host)) {
 			edits.push({ start: pragma.start, end: pragma.end, text: host });
 		}
-	}
+	});
 	return edits;
 }
 
@@ -1394,9 +1444,15 @@ async function resolveSourceModuleFile(basePath: string, preferDirectoryMain = f
 					if (main) return main;
 				}
 			}
-			for (const extension of SOURCE_MODULE_EXTENSIONS) {
-				const resolved = await resolveSourceModuleFile(path.join(basePath, `index${extension}`));
-				if (resolved) return resolved;
+			{
+				const walked2 = await firstAsync(
+					SOURCE_MODULE_EXTENSIONS,
+					async (extension): Promise<Returned<string | null> | undefined> => {
+						const resolved = await resolveSourceModuleFile(path.join(basePath, `index${extension}`));
+						if (resolved) return returning(resolved);
+					},
+				);
+				if (walked2) return walked2.value;
 			}
 		}
 	} catch {
@@ -1407,9 +1463,15 @@ async function resolveSourceModuleFile(basePath: string, preferDirectoryMain = f
 		return null;
 	}
 
-	for (const extension of SOURCE_MODULE_EXTENSIONS) {
-		const resolved = await resolveSourceModuleFile(`${basePath}${extension}`);
-		if (resolved) return resolved;
+	{
+		const walked3 = await firstAsync(
+			SOURCE_MODULE_EXTENSIONS,
+			async (extension): Promise<Returned<string | null> | undefined> => {
+				const resolved = await resolveSourceModuleFile(`${basePath}${extension}`);
+				if (resolved) return returning(resolved);
+			},
+		);
+		if (walked3) return walked3.value;
 	}
 	return null;
 }
@@ -1445,26 +1507,28 @@ async function findPackageRoot(importerPath: string): Promise<string | null> {
 	// sibling files deep inside one package then resolve with a single lookup.
 	const visited: string[] = [];
 	let dir = path.dirname(importerPath);
-	let root: string | null;
-	while (true) {
+	let root!: string | null;
+	await unfoldAsync(async () => {
 		const cached = packageRootCache.get(dir);
 		if (cached !== undefined) {
 			root = cached;
-			break;
+			return BREAK;
 		}
 		visited.push(dir);
 		if (await pathExists(path.join(dir, "package.json"))) {
 			root = dir;
-			break;
+			return BREAK;
 		}
 		const parent = path.dirname(dir);
 		if (parent === dir) {
 			root = null;
-			break;
+			return BREAK;
 		}
 		dir = parent;
-	}
-	for (const visitedDir of visited) packageRootCache.set(visitedDir, root);
+	});
+	each(visited, visitedDir => {
+		packageRootCache.set(visitedDir, root);
+	});
 	return root;
 }
 
@@ -1500,21 +1564,30 @@ function selectPackageImportTarget(
 		return entry;
 	}
 	if (Array.isArray(entry)) {
-		for (const item of entry) {
-			const target = selectPackageImportTarget(item, conditions);
-			if (target !== null) return target;
+		{
+			const walked4 = first(entry, (item): Returned<PackageImportTargetSelection> | undefined => {
+				const target = selectPackageImportTarget(item, conditions);
+				if (target !== null) return returning(target);
+			});
+			if (walked4) return walked4.value;
 		}
 		return null;
 	}
 	if (!isRecord(entry)) {
 		return null;
 	}
-	for (const [condition, value] of Object.entries(entry)) {
-		if (!conditions.has(condition)) {
-			continue;
-		}
-		const target = selectPackageImportTarget(value, conditions);
-		if (target !== null) return target;
+	{
+		const walked5 = first(
+			Object.entries(entry),
+			([condition, value]): Returned<PackageImportTargetSelection> | undefined => {
+				if (!conditions.has(condition)) {
+					return;
+				}
+				const target = selectPackageImportTarget(value, conditions);
+				if (target !== null) return returning(target);
+			},
+		);
+		if (walked5) return walked5.value;
 	}
 	return null;
 }
@@ -1538,9 +1611,9 @@ function matchPackagePattern(
 ): { target: unknown; wildcard: string } | null {
 	let bestKey: string | undefined;
 	let bestPrefixLength = -1;
-	for (const key in entries) {
+	each(forInKeys(entries), key => {
 		const star = key.indexOf("*");
-		if (star === -1) continue;
+		if (star === -1) return;
 		const prefix = key.slice(0, star);
 		const suffix = key.slice(star + 1);
 		if (
@@ -1548,7 +1621,7 @@ function matchPackagePattern(
 			!specifier.startsWith(prefix) ||
 			!specifier.endsWith(suffix)
 		) {
-			continue;
+			return;
 		}
 		if (
 			bestKey === undefined ||
@@ -1558,7 +1631,7 @@ function matchPackagePattern(
 			bestKey = key;
 			bestPrefixLength = star;
 		}
-	}
+	});
 	if (bestKey === undefined) return null;
 	return {
 		target: entries[bestKey],
@@ -1645,21 +1718,23 @@ async function findNodePackageRoot(packageName: string, importerPath: string): P
 
 async function findNodePackageRootUncached(packageName: string, importerPath: string): Promise<string | null> {
 	let dir = path.dirname(importerPath);
-	while (true) {
-		const candidate = path.join(dir, "node_modules", packageName);
-		if (await pathExists(path.join(candidate, "package.json"))) {
-			return candidate;
-		}
-		const workspaceMember = await findWorkspaceMemberPackageRoot(dir, packageName);
-		if (workspaceMember) {
-			return workspaceMember;
-		}
-		const parent = path.dirname(dir);
-		if (parent === dir) {
-			return null;
-		}
-		dir = parent;
-	}
+	return (
+		await unfoldAsync(async (): Promise<Returned<string | null> | undefined> => {
+			const candidate = path.join(dir, "node_modules", packageName);
+			if (await pathExists(path.join(candidate, "package.json"))) {
+				return returning(candidate);
+			}
+			const workspaceMember = await findWorkspaceMemberPackageRoot(dir, packageName);
+			if (workspaceMember) {
+				return returning(workspaceMember);
+			}
+			const parent = path.dirname(dir);
+			if (parent === dir) {
+				return returning(null);
+			}
+			dir = parent;
+		})
+	).value;
 }
 
 /**
@@ -1690,27 +1765,36 @@ async function findWorkspaceMemberPackageRoot(dir: string, packageName: string):
 	if (!patterns) {
 		return null;
 	}
-	for (const pattern of patterns) {
-		if (typeof pattern !== "string" || pattern.startsWith("!")) {
-			continue;
-		}
-		const glob = new Bun.Glob(path.join(pattern, "package.json"));
-		// Overlap a bounded batch of manifest reads rather than serializing the
-		// workspace scan on a missing optional dependency.
-		const candidates: PackageManifestCache = new Map();
-		for await (const match of glob.scan({ cwd: dir, onlyFiles: true })) {
-			const memberRoot = path.dirname(path.join(dir, match));
-			candidates.set(memberRoot, manifestCache.get(memberRoot) ?? readPackageManifestUncached(memberRoot));
-			if (candidates.size === 8) {
-				const found = await findMatchingWorkspaceMember(candidates, packageName, manifestCache);
-				if (found) return found;
-				candidates.clear();
+	{
+		const walked7 = await firstAsync(patterns, async (pattern): Promise<Returned<string | null> | undefined> => {
+			if (typeof pattern !== "string" || pattern.startsWith("!")) {
+				return;
 			}
-		}
-		if (candidates.size > 0) {
-			const found = await findMatchingWorkspaceMember(candidates, packageName, manifestCache);
-			if (found) return found;
-		}
+			const glob = new Bun.Glob(path.join(pattern, "package.json"));
+			// Overlap a bounded batch of manifest reads rather than serializing the
+			// workspace scan on a missing optional dependency.
+			const candidates: PackageManifestCache = new Map();
+			{
+				const walked6 = await forAwait(
+					glob.scan({ cwd: dir, onlyFiles: true }),
+					async (match): Promise<Returned<string | null> | undefined> => {
+						const memberRoot = path.dirname(path.join(dir, match));
+						candidates.set(memberRoot, manifestCache.get(memberRoot) ?? readPackageManifestUncached(memberRoot));
+						if (candidates.size === 8) {
+							const found = await findMatchingWorkspaceMember(candidates, packageName, manifestCache);
+							if (found) return returning(found);
+							candidates.clear();
+						}
+					},
+				);
+				if (walked6) return walked6;
+			}
+			if (candidates.size > 0) {
+				const found = await findMatchingWorkspaceMember(candidates, packageName, manifestCache);
+				if (found) return returning(found);
+			}
+		});
+		if (walked7) return walked7.value;
 	}
 	return null;
 }
@@ -1722,13 +1806,19 @@ async function findMatchingWorkspaceMember(
 ): Promise<string | null> {
 	// Only publish the ordered prefix through the first match. This scan's
 	// cache instance also prevents publishing into a newly invalidated cache.
-	for (const [root, prefetched] of candidates) {
-		let manifest = manifestCache.get(root);
-		if (!manifest) {
-			manifest = prefetched;
-			manifestCache.set(root, manifest);
-		}
-		if ((await manifest)?.name === packageName) return root;
+	{
+		const walked8 = await firstAsync(
+			candidates,
+			async ([root, prefetched]): Promise<Returned<string | null> | undefined> => {
+				let manifest = manifestCache.get(root);
+				if (!manifest) {
+					manifest = prefetched;
+					manifestCache.set(root, manifest);
+				}
+				if ((await manifest)?.name === packageName) return returning(root);
+			},
+		);
+		if (walked8) return walked8.value;
 	}
 	return null;
 }
@@ -1908,12 +1998,18 @@ async function resolveNodePackageFallback(
 	if (subpath) {
 		return resolvePackageSourceTarget(packageRoot, path.join(packageRoot, subpath));
 	}
-	for (const field of ["module", "main"]) {
-		const target = manifest[field];
-		if (typeof target === "string") {
-			const resolved = await resolvePackageSourceTarget(packageRoot, path.resolve(packageRoot, target));
-			if (resolved) return resolved;
-		}
+	{
+		const walked9 = await firstAsync(
+			["module", "main"],
+			async (field): Promise<Returned<string | null> | undefined> => {
+				const target = manifest[field];
+				if (typeof target === "string") {
+					const resolved = await resolvePackageSourceTarget(packageRoot, path.resolve(packageRoot, target));
+					if (resolved) return returning(resolved);
+				}
+			},
+		);
+		if (walked9) return walked9.value;
 	}
 	return resolvePackageSourceTarget(packageRoot, path.join(packageRoot, "index"));
 }
@@ -2162,7 +2258,7 @@ async function collectExtensionSpecifierReplacements(
 ): Promise<Array<ExtensionSpecifierReference & { replacement: string }>> {
 	const resolvedSpecifierTargets = new Map<string, string>();
 	const replacements: Array<ExtensionSpecifierReference & { replacement: string }> = [];
-	for (const reference of references) {
+	await eachAsync(references, async reference => {
 		let resolved: string | null = null;
 		if (reference.kind === "require") {
 			resolved = await resolveExtensionCommonJsRequire(reference.specifier, importerPath, sources);
@@ -2182,11 +2278,11 @@ async function collectExtensionSpecifierReplacements(
 				resolved = await resolveExtensionBareDependency(reference.specifier, importerPath);
 			}
 		}
-		if (!resolved) continue;
+		if (!resolved) return;
 		const replacement = stripWindowsExtendedLengthPathPrefix(resolved).replaceAll("\\", "/");
 		resolvedSpecifierTargets.set(`${reference.kind}\0${reference.specifier}`, replacement);
 		replacements.push({ ...reference, replacement });
-	}
+	});
 	extensionSynchronousSpecifierTargets.set(importerPath, resolvedSpecifierTargets);
 	return replacements;
 }
@@ -2197,12 +2293,12 @@ function rewriteExtensionSpecifiersFromCache(source: string, importerPath: strin
 		return source;
 	}
 	const replacements: Array<ExtensionSpecifierReference & { replacement: string }> = [];
-	for (const reference of getExtensionSourceAnalysis(source, importerPath).references) {
+	each(getExtensionSourceAnalysis(source, importerPath).references, reference => {
 		const replacement = resolvedSpecifierTargets.get(`${reference.kind}\0${reference.specifier}`);
 		if (replacement) {
 			replacements.push({ ...reference, replacement });
 		}
-	}
+	});
 	return applySourceEdits(source, replacements.map(toSpecifierEdit));
 }
 
@@ -2227,10 +2323,16 @@ async function moduleRequiresNativeAddonUncached(sources: ExtensionGraphSources,
 	} catch {
 		return false;
 	}
-	for (const reference of (await sources.analyze(modulePath)).references) {
-		if (reference.kind === "require" && (await resolveExtensionNativeAddon(reference.specifier, modulePath))) {
-			return true;
-		}
+	{
+		const walked10 = await firstAsync(
+			(await sources.analyze(modulePath)).references,
+			async (reference): Promise<Returned<boolean> | undefined> => {
+				if (reference.kind === "require" && (await resolveExtensionNativeAddon(reference.specifier, modulePath))) {
+					return returning(true);
+				}
+			},
+		);
+		if (walked10) return walked10.value;
 	}
 	return false;
 }
@@ -2460,28 +2562,29 @@ async function collectExtensionModules(
 		moduleKind?: ExtensionModuleKind;
 		esmBranch?: boolean;
 	}> = [{ file: entryRealPath, cacheBustResolvedImports: true, moduleKind: "esm" }];
-	while (queue.length > 0) {
+	await unfoldAsync(async () => {
+		if (!(queue.length > 0)) return BREAK;
 		const item = queue.pop();
 		if (!item) {
-			continue;
+			return;
 		}
 		const file = item.file;
 		const cacheBustResolvedImports = queuedCacheBustResolvedImports.get(file) ?? item.cacheBustResolvedImports;
 		const inheritedModuleKind = queuedModuleKinds.get(file) ?? item.moduleKind;
 		const esmBranch = queuedEsmBranchPaths.has(file) || item.esmBranch === true;
 		if (modules.has(file)) {
-			continue;
+			return;
 		}
 		let source: string;
 		try {
 			source = await sources.read(file);
 		} catch {
-			continue;
+			return;
 		}
 		modules.set(file, source);
 		// Tools often use only their injected API. Bun will compile this entry;
 		// there are no edges for the graph walker or rewriter to prepare.
-		if (sources.isPlainLeafEntry(file, source)) continue;
+		if (sources.isPlainLeafEntry(file, source)) return;
 		const analysis = await sources.analyze(file);
 		const sourceIsCommonJs = await isGraphOwnedCommonJsModule(
 			sources,
@@ -2496,7 +2599,7 @@ async function collectExtensionModules(
 		}
 		const dir = path.dirname(file);
 		const references = analysis.references;
-		for (const reference of references) {
+		await eachAsync(references, async reference => {
 			const specifier = reference.specifier;
 			assertNoPiTuiImport(specifier, file);
 			try {
@@ -2630,9 +2733,9 @@ async function collectExtensionModules(
 			} catch {
 				// Unresolvable import (e.g. a type-only path); skip it.
 			}
-		}
-	}
-	for (const [modulePath, source] of modules) {
+		});
+	});
+	await eachAsync(modules, async ([modulePath, source]) => {
 		if (commonJsPaths.has(modulePath)) {
 			const { references } = await sources.analyze(modulePath);
 			const replacements = await collectExtensionSpecifierReplacements(references, modulePath, true, sources);
@@ -2640,7 +2743,7 @@ async function collectExtensionModules(
 		} else if (synchronousSourcePaths.has(modulePath)) {
 			modules.set(modulePath, await rewriteLegacyExtensionSource(source, modulePath, null, null, sources));
 		}
-	}
+	});
 	return {
 		modules,
 		commonJsPaths,
@@ -2740,12 +2843,12 @@ function installExtensionGraphHook(
 	initialSources: ExtensionGraphSources | undefined,
 ): () => void {
 	const asyncModules = new Map<string, string>();
-	for (const [modulePath, source] of modules) {
+	each(modules, ([modulePath, source]) => {
 		if (commonJsPaths.has(modulePath) || synchronousSourcePaths.has(modulePath)) {
-			continue;
+			return;
 		}
 		asyncModules.set(modulePath, source);
-	}
+	});
 
 	if (asyncModules.size > 0) {
 		registerGraphLoadHook(entryRealPath, "async", [...asyncModules.keys()], args => {
@@ -2789,11 +2892,11 @@ function installExtensionGraphHook(
 			const moduleNamespace: Record<string, unknown> = Object.create(null);
 			moduleNamespace.default = moduleExports;
 			if ((typeof moduleExports === "object" && moduleExports !== null) || typeof moduleExports === "function") {
-				for (const key of Object.getOwnPropertyNames(moduleExports)) {
+				each(Object.getOwnPropertyNames(moduleExports), key => {
 					if (key !== "default") {
 						moduleNamespace[key] = Reflect.get(moduleExports, key);
 					}
-				}
+				});
 			}
 			return { exports: moduleNamespace, loader: "object" };
 		});
@@ -2843,10 +2946,10 @@ async function ensureExtensionGraphHook(
 		cacheBustResolvedImportModules = new Set<string>();
 		extensionGraphCacheBustResolvedImportModules.set(entryRealPath, cacheBustResolvedImportModules);
 	}
-	for (const modulePath of discoveredCacheBustModules) {
+	each(discoveredCacheBustModules, modulePath => {
 		cacheBustResolvedImportModules.add(modulePath);
-	}
-	for (const [modulePath, source] of currentModules) {
+	});
+	await eachAsync(currentModules, async ([modulePath, source]) => {
 		if (commonJsPaths.has(modulePath)) {
 			await prepareGraphCommonJsModule(modulePath, source);
 		}
@@ -2859,7 +2962,7 @@ async function ensureExtensionGraphHook(
 			// stale snapshot from the walk that flagged it.
 			synchronousModuleSources.set(modulePath, await rewriteLegacyExtensionSource(source, modulePath));
 		}
-	}
+	});
 	let hookedModules = extensionGraphHookModules.get(entryRealPath);
 	if (!hookedModules) {
 		hookedModules = new Set<string>();
@@ -2869,7 +2972,7 @@ async function ensureExtensionGraphHook(
 	const pendingModules = new Map<string, string>();
 	const pendingCommonJsPaths = new Set<string>();
 	const pendingSynchronousSourcePaths = new Set<string>();
-	for (const [modulePath, source] of currentModules) {
+	each(currentModules, ([modulePath, source]) => {
 		if (!hookedModules.has(modulePath)) {
 			pendingModules.set(modulePath, source);
 			if (commonJsPaths.has(modulePath)) {
@@ -2879,7 +2982,7 @@ async function ensureExtensionGraphHook(
 				pendingSynchronousSourcePaths.add(modulePath);
 			}
 		}
-	}
+	});
 	if (pendingModules.size === 0 && commonJsPaths.size === 0) {
 		return undefined;
 	}
@@ -2894,17 +2997,17 @@ async function ensureExtensionGraphHook(
 			cacheBustResolvedImportModules,
 			sources,
 		);
-		for (const modulePath of pendingModules.keys()) {
+		each(pendingModules.keys(), modulePath => {
 			hookedModules.add(modulePath);
-		}
+		});
 	}
 	return {
 		clear() {
 			clearInitialSources?.();
-			for (const modulePath of commonJsPaths) {
+			each(commonJsPaths, modulePath => {
 				commonJsModuleDefinitions.delete(modulePath);
 				commonJsModuleCache.delete(modulePath);
-			}
+			});
 		},
 	};
 }

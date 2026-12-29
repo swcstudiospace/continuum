@@ -8,6 +8,7 @@ import { expandPath } from "../tools/path-utils";
 import type { HookUIContext } from "./hooks/types";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { extensionTheme } from "../ui/extensions/render-output";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Resolve a file path:
@@ -145,9 +146,9 @@ export async function withHostGuard<T>(fn: () => Promise<T>): Promise<T> {
 		hostGuardStdinWasPaused = stdin.isPaused();
 		hostGuardStdinWasRaw = stdin.isRaw ?? false;
 		const snapshot = {} as Record<StdinGuardEvent, StdinGuardListener[]>;
-		for (const event of HOST_GUARD_STDIN_EVENTS) {
+		each(HOST_GUARD_STDIN_EVENTS, event => {
 			snapshot[event] = stdin.rawListeners(event) as StdinGuardListener[];
-		}
+		});
 		hostGuardStdinListeners = snapshot;
 		hostGuardTerminalDriver = activeTerminalDriver();
 	}
@@ -168,8 +169,8 @@ export async function withHostGuard<T>(fn: () => Promise<T>): Promise<T> {
 			const currentDriver = activeTerminalDriver();
 			if (hostGuardStdinListeners && currentDriver === hostGuardTerminalDriver) {
 				const stdin = process.stdin;
-				for (const event of HOST_GUARD_STDIN_EVENTS) {
-					const before = hostGuardStdinListeners[event];
+				each(HOST_GUARD_STDIN_EVENTS, event => {
+					const before = hostGuardStdinListeners![event];
 					// Reconcile the stream back to the pre-load snapshot: drop any
 					// listener the module added, and reinstate any snapshot listener
 					// it removed (e.g. a factory calling `removeAllListeners("data")`
@@ -179,12 +180,12 @@ export async function withHostGuard<T>(fn: () => Promise<T>): Promise<T> {
 					const current = stdin.rawListeners(event) as StdinGuardListener[];
 					const differs =
 						current.length !== before.length || current.some((listener, index) => listener !== before[index]);
-					if (!differs) continue;
+					if (!differs) return;
 					stdin.removeAllListeners(event);
-					for (const listener of before) {
+					each(before, listener => {
 						stdin.on(event, listener);
-					}
-				}
+					});
+				});
 				if (
 					stdin.isTTY &&
 					typeof stdin.setRawMode === "function" &&
@@ -202,10 +203,10 @@ export async function withHostGuard<T>(fn: () => Promise<T>): Promise<T> {
 				const ownerListeners = currentDriver ? activeTerminalStdinListeners() : null;
 				if (currentDriver === null || ownerListeners) {
 					let removedAny = false;
-					for (const event of HOST_GUARD_STDIN_EVENTS) {
-						const before = [...hostGuardStdinListeners[event]];
+					each(HOST_GUARD_STDIN_EVENTS, event => {
+						const before = [...hostGuardStdinListeners![event]];
 						const ownerListener = ownerListeners?.[event];
-						for (const listener of stdin.rawListeners(event) as StdinGuardListener[]) {
+						each(stdin.rawListeners(event) as StdinGuardListener[], listener => {
 							const index = before.indexOf(listener);
 							if (index !== -1) {
 								before.splice(index, 1);
@@ -213,8 +214,8 @@ export async function withHostGuard<T>(fn: () => Promise<T>): Promise<T> {
 								stdin.off(event, listener);
 								removedAny = true;
 							}
-						}
-					}
+						});
+					});
 					if (
 						currentDriver === null &&
 						(removedAny || (stdin.listenerCount("data") === 0 && stdin.listenerCount("readable") === 0)) &&

@@ -1,11 +1,12 @@
 import * as path from "node:path";
 import { getLastChangelogVersionPath, isEnoent, logger } from "@oh-my-pi/pi-utils";
-import { Lexer } from "@oh-my-pi/pi-utils/marked";
+import { Lexer, type Tokens } from "@oh-my-pi/pi-utils/marked";
 import type { BunFile } from "bun";
 import bundledChangelogPath from "../../CHANGELOG.md" with { type: "file" };
 import type { SettingValueOf } from "../config/registry";
 
 import type { cfgStartupChangelogMode } from "../modes/settings";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ChangelogEntry {
 	major: number;
@@ -112,26 +113,26 @@ function categoryRank(category: string): number {
  */
 export function groupChangelogEntries(entries: readonly ChangelogEntry[]): ChangelogGroup[] {
 	const groups = new Map<string, string[]>();
-	for (const entry of entries) {
+	each(entries, entry => {
 		let category = UNCATEGORIZED_CHANGELOG_CATEGORY;
 		// Group what the renderer shows: top-level list items per `###` section, straight
 		// from the shared lexer. There is no parallel list grammar left here to drift.
-		for (const token of Lexer.lex(entry.content)) {
+		each(Lexer.lex(entry.content), token => {
 			if (token.type === "heading" && token.depth === 3) {
 				const name = token.text.trim();
 				category = name === "" ? UNCATEGORIZED_CHANGELOG_CATEGORY : name;
-				continue;
+				return;
 			}
-			if (token.type !== "list") continue;
-			for (const item of token.items) {
+			if (token.type !== "list") return;
+			each(token.items as Tokens.ListItem[], item => {
 				// A bare marker renders an empty item; it announces no change.
-				if (!item.task && item.text.trim() === "") continue;
+				if (!item.task && item.text.trim() === "") return;
 				let items = groups.get(category);
 				if (!items) groups.set(category, (items = []));
 				items.push(item.raw.trim());
-			}
-		}
-	}
+			});
+		});
+	});
 	return [...groups]
 		.sort(([a], [b]) => categoryRank(a) - categoryRank(b) || (a < b ? -1 : a > b ? 1 : 0))
 		.map(([name, items]) => ({ name, items }));
@@ -205,9 +206,9 @@ function parseChangelogContent(content: string): ChangelogEntry[] {
 	const entries: ChangelogEntry[] = [];
 
 	let currentLines: string[] = [];
-	let currentVersion: { major: number; minor: number; patch: number } | null = null;
+	let currentVersion = null as { major: number; minor: number; patch: number } | null;
 
-	for (const line of lines) {
+	each(lines, line => {
 		if (line.startsWith("## ")) {
 			if (currentVersion && currentLines.length > 0) {
 				entries.push({
@@ -231,7 +232,7 @@ function parseChangelogContent(content: string): ChangelogEntry[] {
 		} else if (currentVersion) {
 			currentLines.push(line);
 		}
-	}
+	});
 
 	if (currentVersion && currentLines.length > 0) {
 		entries.push({
@@ -307,16 +308,40 @@ async function parseStartupChangelogFile(
 	const decoder = new TextDecoder();
 	let pending = "";
 	const chunkSize = 32 * 1024;
-	for (let start = 0; start < file.size; start += chunkSize) {
-		const end = Math.min(start + chunkSize, file.size);
-		pending += decoder.decode(await file.slice(start, end).arrayBuffer(), { stream: end < file.size });
-		let newlineIndex = pending.indexOf("\n");
-		while (newlineIndex !== -1) {
-			if (processLine(pending.slice(0, newlineIndex))) {
-				return { entries, totalUnseenEntries };
-			}
-			pending = pending.slice(newlineIndex + 1);
-			newlineIndex = pending.indexOf("\n");
+	{
+		let start = 0;
+		{
+			const walked1 = await unfoldAsync(
+				async (): Promise<
+					Returned<{ entries: ChangelogEntry[]; totalUnseenEntries: number }> | Break | undefined
+				> => {
+					if (!(start < file.size)) return BREAK;
+					const end = Math.min(start + chunkSize, file.size);
+					pending += decoder.decode(await file.slice(start, end).arrayBuffer(), { stream: end < file.size });
+					let newlineIndex = pending.indexOf("\n");
+					{
+						const spin = (
+							budget: number,
+						): Returned<{ entries: ChangelogEntry[]; totalUnseenEntries: number }> | Break | undefined => {
+							if (!(newlineIndex !== -1)) return BREAK;
+							if (processLine(pending.slice(0, newlineIndex))) {
+								return returning({ entries, totalUnseenEntries });
+							}
+							pending = pending.slice(newlineIndex + 1);
+							newlineIndex = pending.indexOf("\n");
+
+							return budget === 0 ? undefined : spin(budget - 1);
+						};
+						{
+							const walked = unfold(() => spin(64));
+							if (walked !== undefined && walked !== BREAK) return walked;
+						}
+					}
+
+					start += chunkSize;
+				},
+			);
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	// A seen-version stop already finished the current entry, so this is a no-op then.
@@ -379,13 +404,19 @@ export function renderChangelogEntries(
 	const suffix = `\n\n…\n\n${options.truncationHint ?? STARTUP_CHANGELOG_FULL_HINT}`;
 	let low = 0;
 	let high = markdown.length;
-	while (low < high) {
-		const middle = Math.floor((low + high + 1) / 2);
-		if (Buffer.byteLength(markdown.slice(0, middle) + suffix) <= options.maxBytes) {
-			low = middle;
-		} else {
-			high = middle - 1;
-		}
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(low < high)) return BREAK;
+			const middle = Math.floor((low + high + 1) / 2);
+			if (Buffer.byteLength(markdown.slice(0, middle) + suffix) <= options.maxBytes!) {
+				low = middle;
+			} else {
+				high = middle - 1;
+			}
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 
 	return { markdown: markdown.slice(0, low) + suffix, truncated: true };

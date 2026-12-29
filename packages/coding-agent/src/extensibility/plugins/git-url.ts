@@ -1,6 +1,8 @@
 /**
  * Parsed git URL information.
  */
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+
 export type GitSource = {
 	/** Always "git" for git sources */
 	type: "git";
@@ -335,16 +337,19 @@ export function parseGitUrl(source: string): GitSource | null {
 		directCandidates.push(split.repo);
 	}
 
-	for (const candidate of directCandidates) {
-		const withRef = split.ref ? `${candidate.replace(/#.*$/, "")}#${split.ref}` : candidate;
-		const needsHttps =
-			!split.repo.startsWith("http://") &&
-			!split.repo.startsWith("https://") &&
-			!split.repo.startsWith("ssh://") &&
-			!split.repo.startsWith("git://") &&
-			!split.repo.startsWith("git@");
-		const result = tryKnownHostSource(split, withRef, needsHttps ? `https://${split.repo}` : split.repo);
-		if (result) return result;
+	{
+		const walked = first(directCandidates, (candidate): Returned<GitSource | null> | undefined => {
+			const withRef = split.ref ? `${candidate.replace(/#.*$/, "")}#${split.ref}` : candidate;
+			const needsHttps =
+				!split.repo.startsWith("http://") &&
+				!split.repo.startsWith("https://") &&
+				!split.repo.startsWith("ssh://") &&
+				!split.repo.startsWith("git://") &&
+				!split.repo.startsWith("git@");
+			const result = tryKnownHostSource(split, withRef, needsHttps ? `https://${split.repo}` : split.repo);
+			if (result) return returning(result);
+		});
+		if (walked) return walked.value;
 	}
 
 	// Try with https:// prefix for bare host/user/repo shorthand

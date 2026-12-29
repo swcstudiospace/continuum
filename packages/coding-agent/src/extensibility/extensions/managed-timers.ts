@@ -15,6 +15,7 @@
  * on session teardown via {@link clearAll}.
  */
 import { logger } from "@oh-my-pi/pi-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Callback invoked when a managed timer's callback throws or rejects. */
 export type ManagedTimerErrorHandler = (event: string, error: string, stack?: string) => void;
@@ -56,10 +57,10 @@ export class ManagedTimers {
 
 	/** Clear every outstanding managed timer. Called on session teardown. */
 	clearAll(): void {
-		for (const timer of this.#timers) {
+		each(this.#timers, timer => {
 			clearInterval(timer);
 			clearTimeout(timer);
-		}
+		});
 		this.#timers.clear();
 	}
 

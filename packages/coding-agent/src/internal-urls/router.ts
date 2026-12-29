@@ -49,6 +49,7 @@ import type {
 	WriteContext,
 } from "./types";
 import { VaultProtocolHandler } from "./vault-protocol";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A URL whose scheme lets `edit` update it in place through a local mirror (`spec.write.edits`). */
 export interface RemoteEditTarget {
@@ -203,7 +204,9 @@ export class InternalUrlRouter {
 	/** Specs of every registered scheme, in registration order. */
 	specs(): ReadonlyMap<string, SchemeSpec> {
 		const specs = new Map<string, SchemeSpec>();
-		for (const [scheme, handler] of this.#handlers) specs.set(scheme, handler.spec);
+		each(this.#handlers, ([scheme, handler]) => {
+			specs.set(scheme, handler.spec);
+		});
 		return specs;
 	}
 
@@ -216,10 +219,13 @@ export class InternalUrlRouter {
 	normalize(input: string): string {
 		if (!URL_PREFIX_RE.test(input)) {
 			// The first eligible scheme wins: later `local://` text belongs to the URL's own path.
-			for (const segment of input.matchAll(PREFIXED_URL_SEGMENT_RE)) {
-				if (this.#handlers.get(segment[1].toLowerCase())?.spec.singleSlashAlias) {
-					return input.slice(segment.index + 1);
-				}
+			{
+				const walked = first(input.matchAll(PREFIXED_URL_SEGMENT_RE), (segment): Returned<string> | undefined => {
+					if (this.#handlers.get(segment[1].toLowerCase())?.spec.singleSlashAlias) {
+						return returning(input.slice(segment.index + 1));
+					}
+				});
+				if (walked) return walked.value;
 			}
 		}
 		const match = SINGLE_SLASH_ALIAS_RE.exec(input);
@@ -250,9 +256,9 @@ export class InternalUrlRouter {
 	/** Schemes whose handler supports host/path autocomplete. */
 	completionSchemes(): string[] {
 		const schemes: string[] = [];
-		for (const [scheme, handler] of this.#handlers) {
+		each(this.#handlers, ([scheme, handler]) => {
 			if (handler.complete) schemes.push(scheme);
-		}
+		});
 		return schemes;
 	}
 
@@ -385,11 +391,11 @@ export class InternalUrlRouter {
 	 */
 	sandboxRoots(context?: ResolveContext): string[] {
 		const roots: string[] = [];
-		for (const [scheme, handler] of this.#handlers) {
-			if (handler.spec.write?.scope !== "sandbox") continue;
+		each(this.#handlers, ([scheme, handler]) => {
+			if (handler.spec.write?.scope !== "sandbox") return;
 			const root = this.locateSync(`${scheme}://`, context);
 			if (root !== undefined) roots.push(path.resolve(root));
-		}
+		});
 		return roots;
 	}
 
@@ -449,31 +455,31 @@ export class InternalUrlRouter {
 	readTier(text: string): ToolTier {
 		const lower = text.toLowerCase();
 		let tier: ToolTier = "read";
-		for (const [scheme, handler] of this.#handlers) {
+		each(this.#handlers, ([scheme, handler]) => {
 			const schemeTier = handler.spec.readTier ?? "read";
-			if (TIER_RANK[schemeTier] <= TIER_RANK[tier]) continue;
+			if (TIER_RANK[schemeTier] <= TIER_RANK[tier]) return;
 			if (lower.includes(`${scheme}://`)) tier = schemeTier;
-		}
+		});
 		return tier;
 	}
 
 	/** Rendered promptDoc lines, registration order, for schemes available under `host`. */
 	describe(host: SchemeHost): string[] {
 		const lines: string[] = [];
-		for (const handler of this.#handlers.values()) {
+		each(this.#handlers.values(), handler => {
 			const line = handler.promptDoc?.(host);
 			if (line !== undefined) lines.push(line);
-		}
+		});
 		return lines;
 	}
 
 	/** Rendered promptReference entries, registration order: the body of `help://read/urls`. */
 	reference(): string[] {
 		const lines: string[] = [];
-		for (const handler of this.#handlers.values()) {
+		each(this.#handlers.values(), handler => {
 			const line = handler.promptReference?.();
 			if (line !== undefined) lines.push(line);
-		}
+		});
 		return lines;
 	}
 

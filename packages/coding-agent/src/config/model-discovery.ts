@@ -47,6 +47,16 @@ import { parseServiceTierIds } from "@oh-my-pi/pi-catalog/utils";
 import { isRecord, logger } from "@oh-my-pi/pi-utils";
 import type { ProviderDiscovery } from "./models-config-schema";
 import { resolveProviderEndpointType } from "./provider-endpoint-type";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // Default cap on `max_tokens` for auto-discovered models that do not advertise
 // their own output limit (OpenAI-models-list, Ollama, llama.cpp, new-api/
@@ -459,13 +469,16 @@ function extractOllamaContextWindow(payload: Record<string, unknown>): number | 
 
 	const modelInfo = payload.model_info;
 	if (isRecord(modelInfo)) {
-		for (const [key, value] of Object.entries(modelInfo)) {
-			if (key === "context_length" || key.endsWith(".context_length")) {
-				const contextWindow = toPositiveNumberOrUndefined(value);
-				if (contextWindow !== undefined) {
-					return contextWindow;
+		{
+			const walked = first(Object.entries(modelInfo), ([key, value]): Returned<number | undefined> | undefined => {
+				if (key === "context_length" || key.endsWith(".context_length")) {
+					const contextWindow = toPositiveNumberOrUndefined(value);
+					if (contextWindow !== undefined) {
+						return returning(contextWindow);
+					}
 				}
-			}
+			});
+			if (walked) return walked.value;
 		}
 	}
 
@@ -503,11 +516,11 @@ function extractLlamaCppModelInputCapabilities(
 		return undefined;
 	}
 	const modalities = new Set<string>();
-	for (const modality of architecture.input_modalities) {
+	each(architecture.input_modalities, modality => {
 		if (typeof modality === "string") {
 			modalities.add(modality.toLowerCase());
 		}
-	}
+	});
 	return modalities.has("image") ? ["text", "image"] : ["text"];
 }
 
@@ -542,15 +555,41 @@ function extractLlamaCppCtxSizeFromArgs(value: unknown): number | undefined {
 	if (!Array.isArray(value)) {
 		return undefined;
 	}
-	for (let i = 0; i < value.length; i++) {
-		const raw = value[i];
-		if (typeof raw !== "string") continue;
-		const eq = raw.indexOf("=");
-		const flag = eq >= 0 ? raw.slice(0, eq) : raw;
-		if (!LLAMA_CPP_CTX_SIZE_FLAGS.has(flag)) continue;
-		const rawValue = eq >= 0 ? raw.slice(eq + 1) : value[i + 1];
-		const parsed = toPositiveNumberOrUndefined(rawValue);
-		if (parsed !== undefined) return parsed;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<number | undefined> | Break | undefined => {
+			if (!(i < value.length)) return BREAK;
+			const raw = value[i];
+			if (typeof raw !== "string") {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const eq = raw.indexOf("=");
+			const flag = eq >= 0 ? raw.slice(0, eq) : raw;
+			if (!LLAMA_CPP_CTX_SIZE_FLAGS.has(flag)) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const rawValue = eq >= 0 ? raw.slice(eq + 1) : value[i + 1];
+			const parsed = toPositiveNumberOrUndefined(rawValue);
+			if (parsed !== undefined) return returning(parsed);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return undefined;
 }
@@ -630,7 +669,7 @@ async function discoverOpenRouterModels(
 	});
 	if (!specs) throw new Error(`OpenRouter model list unavailable from ${OPENROUTER_BASE_URL}/models`);
 	const models: Model<Api>[] = [];
-	for (const spec of specs) {
+	each(specs, spec => {
 		const model = skipAmbiguousModel(providerConfig.provider, spec.id, () =>
 			buildProviderModel(providerConfig, {
 				...spec,
@@ -641,7 +680,7 @@ async function discoverOpenRouterModels(
 			}),
 		);
 		if (model) models.push(model);
-	}
+	});
 	return models;
 }
 
@@ -826,17 +865,23 @@ export async function discoverLlamaCppModels(
 		// Both default ports are candidates; a different app can own the first.
 		// If neither yields a roster, prefer a real failure to a connect error.
 		let failure = primaryError;
-		for (const fallbackBaseUrl of fallbacks) {
-			try {
-				return await discoverLlamaCppModelsAt(providerConfig, fallbackBaseUrl, ctx);
-			} catch (fallbackError) {
-				if (
-					failure instanceof DiscoveryEndpointUnavailableError &&
-					!(fallbackError instanceof DiscoveryEndpointUnavailableError)
-				) {
-					failure = fallbackError;
-				}
-			}
+		{
+			const walked2 = await firstAsync(
+				fallbacks,
+				async (fallbackBaseUrl): Promise<Returned<Model<Api>[]> | undefined> => {
+					try {
+						return returning(await discoverLlamaCppModelsAt(providerConfig, fallbackBaseUrl, ctx));
+					} catch (fallbackError) {
+						if (
+							failure instanceof DiscoveryEndpointUnavailableError &&
+							!(fallbackError instanceof DiscoveryEndpointUnavailableError)
+						) {
+							failure = fallbackError;
+						}
+					}
+				},
+			);
+			if (walked2) return walked2.value;
 		}
 		throw failure;
 	}
@@ -870,7 +915,7 @@ async function discoverLlamaCppModelsAt(
 		throw new Error(`Invalid model list from ${modelsUrl}: no model IDs`);
 	}
 	const discovered: Model<Api>[] = [];
-	for (const item of models) {
+	each(models, item => {
 		const { id, decision } = item;
 		const contextWindow =
 			item.runtimeContextWindow ??
@@ -896,7 +941,7 @@ async function discoverLlamaCppModelsAt(
 				headers: baseHeaders,
 			}),
 		);
-	}
+	});
 	return discovered;
 }
 
@@ -1014,12 +1059,12 @@ export async function discoverLmStudioModelRuntimeMetadata(
 /** Lowercased modality names collected from every shape an OpenAI-compatible row may use. */
 function collectModalities(values: readonly unknown[]): Set<string> {
 	const modalities = new Set<string>();
-	for (const value of values) {
-		if (!Array.isArray(value)) continue;
-		for (const entry of value) {
+	each(values, value => {
+		if (!Array.isArray(value)) return;
+		each(value, entry => {
 			if (typeof entry === "string") modalities.add(entry.toLowerCase());
-		}
-	}
+		});
+	});
 	return modalities;
 }
 
@@ -1218,11 +1263,11 @@ function extractReasoningEffortMap(
 ): Partial<Record<Effort, Effort>> | undefined {
 	if (!isRecord(value)) return undefined;
 	let effortMap: Partial<Record<Effort, Effort>> | undefined;
-	for (const [rawRequested, rawServed] of Object.entries(value)) {
+	each(Object.entries(value), ([rawRequested, rawServed]) => {
 		const requested = advertisedReasoningEffort(rawRequested, STANDARD_EFFORTS);
 		const served = advertisedReasoningEffort(rawServed, efforts);
 		if (requested !== undefined && served !== undefined) (effortMap ??= {})[requested] = served;
-	}
+	});
 	return effortMap;
 }
 
@@ -1306,10 +1351,10 @@ export async function discoverOpenAIModelsList(
 	const models = payload.data ?? [];
 	const references = getBundledModelReferenceIndex();
 	const specs: ModelSpec<Api>[] = [];
-	for (const item of models) {
+	each(models, item => {
 		const id = item.id;
-		if (!id) continue;
-		if (providerConfig.discovery.type === "litellm" && !isSelectableLiteLLMModelMode(item.mode)) continue;
+		if (!id) return;
+		if (providerConfig.discovery.type === "litellm" && !isSelectableLiteLLMModelMode(item.mode)) return;
 		const nativeMetadataForModel = nativeMetadata?.get(id);
 		// Thin OpenAI-compatible proxies frequently omit `context_length`/
 		// `max_model_len` on `/v1/models`, leaving discovered models pinned at
@@ -1380,7 +1425,7 @@ export async function discoverOpenAIModelsList(
 				maxTokens: null,
 				headers: baseHeaders,
 			} as ModelSpec<Api>);
-			continue;
+			return;
 		}
 		const api =
 			providerConfig.discovery.type === "litellm"
@@ -1437,14 +1482,14 @@ export async function discoverOpenAIModelsList(
 			return withAdvertisedEfforts(spec, advertised, api === "anthropic-messages");
 		});
 		if (prepared) specs.push(prepared);
-	}
+	});
 	const built: Model<Api>[] = [];
-	for (const spec of specs) {
+	each(specs, spec => {
 		const model = skipAmbiguousModel(providerConfig.provider, spec.id, () =>
 			buildProviderModel(providerConfig, spec),
 		);
 		if (model) built.push(model);
-	}
+	});
 	return built;
 }
 
@@ -1518,12 +1563,12 @@ export async function discoverLiteLLMModels(
 		return discoverOpenAIModelsList({ ...providerConfig, baseUrl }, ctx);
 	}
 	const built: Model<Api>[] = [];
-	for (const spec of richModels) {
+	each(richModels, spec => {
 		const model = skipAmbiguousModel(providerConfig.provider, spec.id, () =>
 			buildProviderModel(providerConfig, { ...spec, headers: baseHeaders }),
 		);
 		if (model) built.push(model);
-	}
+	});
 	return built;
 }
 
@@ -1584,16 +1629,16 @@ export async function discoverProxyModels(
 	);
 	const items = payload.data ?? [];
 	const discovered: Model<Api>[] = [];
-	for (const item of items) {
+	each(items, item => {
 		const id = item.id;
-		if (!id) continue;
+		if (!id) return;
 		const endpoints = item.supported_endpoint_types ?? [];
 		const api: Api | undefined = endpoints.includes("anthropic")
 			? "anthropic-messages"
 			: endpoints.includes("openai")
 				? "openai-completions"
 				: providerConfig.api;
-		if (!api) continue;
+		if (!api) return;
 		const isAnthropic = api === "anthropic-messages";
 		const reference = resolveModelReference(id, getBundledModelReferenceIndex());
 		// Effort support is a host contract, so only a same-provider reference lends it.
@@ -1665,7 +1710,7 @@ export async function discoverProxyModels(
 			return buildProviderModel(providerConfig, withAdvertisedEfforts(spec, advertised, isAnthropic));
 		});
 		if (model) discovered.push(model);
-	}
+	});
 	return discovered;
 }
 

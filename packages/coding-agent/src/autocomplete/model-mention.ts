@@ -25,6 +25,7 @@ import type { AutocompleteItem, ModelMentionCompletion } from "./autocomplete";
 import { splitModelSuffix } from "./mentions/parse";
 import type { MentionModelSuffix } from "./mentions/types";
 import { MODEL_MENTION_CONTEXT_RE } from "./tokens";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_MODEL_MENTION_SUGGESTIONS = 20;
 const MAX_EFFORT_CANDIDATE_MODELS = 3;
@@ -79,11 +80,15 @@ export function modelSuffixCompletions(
 	};
 	if (fixed?.kind !== "effort") {
 		const speed = fixed?.speed;
-		for (const effort of getSupportedEfforts(model)) add(effort, { effort, speed });
+		each(getSupportedEfforts(model), effort => {
+			add(effort, { effort, speed });
+		});
 	}
 	if (fixed?.kind !== "speed") {
 		const effort = fixed?.effort;
-		for (const speed of supportedModelSpeeds(model)) add(speed, { effort, speed });
+		each(supportedModelSpeeds(model), speed => {
+			add(speed, { effort, speed });
+		});
 	}
 	return completions;
 }
@@ -101,22 +106,22 @@ function mentionRows(query: string, candidates: ModelMentionCandidateSource): Au
 	if (suffix) {
 		const available = candidates.availableModelIds?.();
 		const levelRows: AutocompleteItem[] = [];
-		for (const { selector, model } of candidates(base).slice(0, MAX_EFFORT_CANDIDATE_MODELS)) {
-			for (const completion of modelSuffixCompletions(model, selector, suffix, available)) {
+		each(candidates(base).slice(0, MAX_EFFORT_CANDIDATE_MODELS), ({ selector, model }) => {
+			each(modelSuffixCompletions(model, selector, suffix, available), completion => {
 				levelRows.push(
 					mentionRow(completion.selector, modelMentionName(modelMentionDisplayName(model), completion.modifiers)),
 				);
-			}
-		}
+			});
+		});
 		if (levelRows.length > 0) {
 			const lowered = query.toLowerCase();
 			const literalRows: AutocompleteItem[] = [];
-			for (const item of candidates(query)) {
-				if (literalRows.length === MAX_MODEL_MENTION_SUGGESTIONS) break;
+			first(candidates(query), item => {
+				if (literalRows.length === MAX_MODEL_MENTION_SUGGESTIONS) return BREAK;
 				if (item.selector.toLowerCase().includes(lowered)) {
 					literalRows.push(mentionRow(item.selector, modelMentionDisplayName(item.model)));
 				}
-			}
+			});
 			const literalValues = new Set(literalRows.map(row => row.value));
 			return [...literalRows, ...levelRows.filter(row => !literalValues.has(row.value))];
 		}

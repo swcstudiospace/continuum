@@ -73,6 +73,19 @@ import {
 	cfgImagesUrlsSshTarget,
 	cfgImagesUrlsTtlHours,
 } from "./settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	firstAsync,
+	forInKeys,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Render-on-fetch hook handed to the snapcompact inline transformer: returns
@@ -130,13 +143,19 @@ async function uploadBlob(
 ): Promise<EnsureBlobResponse> {
 	if (data.length <= BLOB_CALL_CHUNK_CHARS) return callBlob(client, unit, "blob", { key, mimeType, data });
 	const upload = crypto.randomUUID();
-	for (let offset = 0; offset < data.length; offset += BLOB_CALL_CHUNK_CHARS) {
-		await client.call(
-			BLOB_BROKER_KIND,
-			BLOB_APPEND_METHOD,
-			{ upload, data: data.slice(offset, offset + BLOB_CALL_CHUNK_CHARS) },
-			{ unit },
-		);
+	{
+		let offset = 0;
+		await unfoldAsync(async () => {
+			if (!(offset < data.length)) return BREAK;
+			await client.call(
+				BLOB_BROKER_KIND,
+				BLOB_APPEND_METHOD,
+				{ upload, data: data.slice(offset, offset + BLOB_CALL_CHUNK_CHARS) },
+				{ unit },
+			);
+
+			offset += BLOB_CALL_CHUNK_CHARS;
+		});
 	}
 	return client.call<EnsureBlobResponse>(BLOB_BROKER_KIND, "blob", { key, mimeType, upload }, { unit });
 }
@@ -390,10 +409,10 @@ async function liveBlobUnit(projectDir: string): Promise<{ client: DaemonClient;
 		kind: BLOB_BROKER_KIND,
 	});
 	let newest: (typeof units)[number] | undefined;
-	for (const unit of units) {
-		if (unit.state !== "ready" && unit.state !== "running") continue;
+	each(units, unit => {
+		if (unit.state !== "ready" && unit.state !== "running") return;
 		if (!newest || unit.startedAt > newest.startedAt) newest = unit;
-	}
+	});
 	return newest ? { client, unit: newest.id } : null;
 }
 
@@ -460,44 +479,58 @@ export class FallbackBlobBackend implements BlobBackend {
 		getBase64?: () => string,
 	): Promise<BlobPublication | null> {
 		let bytes: Uint8Array | undefined;
-		for (const backend of this.backends) {
-			try {
-				const publication = await backend.ensureBlob(
-					key,
-					mimeType,
-					() => {
-						bytes ??= getBytes();
-						return bytes;
-					},
-					getBase64,
-				);
-				if (publication) return publication;
-			} catch (error) {
-				logger.warn("blob-broker: backend publication failed; trying next backend", {
-					error: error instanceof Error ? error.message : String(error),
-				});
-			}
+		{
+			const walked = await firstAsync(
+				this.backends,
+				async (backend): Promise<Returned<BlobPublication | null> | undefined> => {
+					try {
+						const publication = await backend.ensureBlob(
+							key,
+							mimeType,
+							() => {
+								bytes ??= getBytes();
+								return bytes;
+							},
+							getBase64,
+						);
+						if (publication) return returning(publication);
+					} catch (error) {
+						logger.warn("blob-broker: backend publication failed; trying next backend", {
+							error: error instanceof Error ? error.message : String(error),
+						});
+					}
+				},
+			);
+			if (walked) return walked.value;
 		}
 		return null;
 	}
 
 	async ensureLazy(key: string, mimeType: string, fetcher: LazyBlobFetcher): Promise<BlobPublication | null> {
-		for (const backend of this.backends) {
-			if (!backend.supportsLazy) continue;
-			try {
-				const publication = await backend.ensureLazy(key, mimeType, fetcher);
-				if (publication) return publication;
-			} catch (error) {
-				logger.warn("blob-broker: lazy backend failed; trying next backend", {
-					error: error instanceof Error ? error.message : String(error),
-				});
-			}
+		{
+			const walked1 = await firstAsync(
+				this.backends,
+				async (backend): Promise<Returned<BlobPublication | null> | undefined> => {
+					if (!backend.supportsLazy) return;
+					try {
+						const publication = await backend.ensureLazy(key, mimeType, fetcher);
+						if (publication) return returning(publication);
+					} catch (error) {
+						logger.warn("blob-broker: lazy backend failed; trying next backend", {
+							error: error instanceof Error ? error.message : String(error),
+						});
+					}
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return null;
 	}
 
 	stop(): void {
-		for (const backend of this.backends) backend.stop();
+		each(this.backends, backend => {
+			backend.stop();
+		});
 	}
 }
 
@@ -561,10 +594,10 @@ export class ImageUrlService {
 	async #resolveBackend(configs: readonly BlobBrokerWorkerConfig[]): Promise<BlobBackend | null> {
 		const daemon = this.#daemonEnabled ? await blobDaemon() : null;
 		const backends: BlobBackend[] = [];
-		for (const config of configs) {
+		each(configs, config => {
 			if (daemon) {
 				backends.push(new DaemonBlobBackend(daemon, this.#projectDir, config));
-				continue;
+				return;
 			}
 			try {
 				// The daemon hosts these servers and uploaders unless the local fallback is needed.
@@ -576,7 +609,7 @@ export class ImageUrlService {
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
-		}
+		});
 		const first = backends[0];
 		if (first instanceof DaemonBlobBackend) first.prewarm();
 		if (backends.length === 0) return null;
@@ -692,61 +725,84 @@ export class ImageUrlService {
 		if (!this.#savingsJournal || source === decorated) return;
 		const sourceImages: ImageContent[] = [];
 		const decoratedImages: ImageContent[] = [];
-		for (const message of source.messages) {
+		each(source.messages, message => {
 			if (
 				(message.role === "user" || message.role === "developer" || message.role === "toolResult") &&
 				Array.isArray(message.content)
 			) {
-				for (const block of message.content) {
+				each(message.content, block => {
 					if (block.type === "image") sourceImages.push(block);
-				}
+				});
 			}
-		}
-		for (const message of decorated.messages) {
+		});
+		each(decorated.messages, message => {
 			if (
 				(message.role === "user" || message.role === "developer" || message.role === "toolResult") &&
 				Array.isArray(message.content)
 			) {
-				for (const block of message.content) {
+				each(message.content, block => {
 					if (block.type === "image") decoratedImages.push(block);
-				}
+				});
 			}
-		}
+		});
 
 		const counters = new Map<string, { imageCount: number; inlineBytes: number; referenceBytes: number }>();
 		const count = Math.min(sourceImages.length, decoratedImages.length);
-		for (let index = 0; index < count; index++) {
-			const inline = sourceImages[index];
-			const reference = decoratedImages[index];
-			if (
-				inline.data.length === 0 ||
-				inline.url ||
-				inline.providerFile ||
-				(!reference.url && !reference.providerFile)
-			) {
-				continue;
-			}
-			const destination = reference.providerFile
-				? "provider-files"
-				: reference.url
-					? this.#publicationByUrl.get(reference.url)?.destination
-					: undefined;
-			if (!destination) continue;
-			const inlineBytes = Buffer.byteLength(inline.data, "utf8");
-			const referenceBytes = Buffer.byteLength(
-				reference.providerFile ? JSON.stringify(reference.providerFile) : (reference.url ?? ""),
-				"utf8",
-			);
-			const current = counters.get(destination) ?? { imageCount: 0, inlineBytes: 0, referenceBytes: 0 };
-			current.imageCount++;
-			current.inlineBytes += inlineBytes;
-			current.referenceBytes += referenceBytes;
-			counters.set(destination, current);
+		{
+			let cursor = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < count)) return BREAK;
+				const inline = sourceImages[index];
+				const reference = decoratedImages[index];
+				if (
+					inline.data.length === 0 ||
+					inline.url ||
+					inline.providerFile ||
+					(!reference.url && !reference.providerFile)
+				) {
+					{
+						if (budget === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget - 1);
+					}
+				}
+				const destination = reference.providerFile
+					? "provider-files"
+					: reference.url
+						? this.#publicationByUrl.get(reference.url)?.destination
+						: undefined;
+				if (!destination) {
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
+				const inlineBytes = Buffer.byteLength(inline.data, "utf8");
+				const referenceBytes = Buffer.byteLength(
+					reference.providerFile ? JSON.stringify(reference.providerFile) : (reference.url ?? ""),
+					"utf8",
+				);
+				const current = counters.get(destination) ?? { imageCount: 0, inlineBytes: 0, referenceBytes: 0 };
+				current.imageCount++;
+				current.inlineBytes += inlineBytes;
+				current.referenceBytes += referenceBytes;
+				counters.set(destination, current);
+
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		if (counters.size === 0) return;
 		const timestamp = Date.now();
 		const records: BlobBrokerSavingsRecord[] = [];
-		for (const [destination, counter] of counters) {
+		each(counters, ([destination, counter]) => {
 			records.push({
 				timestamp,
 				provider: model.provider,
@@ -755,7 +811,7 @@ export class ImageUrlService {
 				...counter,
 				savedBytes: counter.inlineBytes - counter.referenceBytes,
 			});
-		}
+		});
 		await this.#savingsJournal.append(records);
 	}
 
@@ -772,13 +828,13 @@ export class ImageUrlService {
 		if (!backend) return context;
 
 		const byHash = new Map<string, ImageContent[]>();
-		for (const block of messageImageBlocks(context.messages)) {
-			if (block.url || block.providerFile || block.data.length === 0) continue;
+		each(messageImageBlocks(context.messages), block => {
+			if (block.url || block.providerFile || block.data.length === 0) return;
 			const hash = blockContentHash(block);
 			const group = byHash.get(hash);
 			if (group) group.push(block);
 			else byHash.set(hash, [block]);
-		}
+		});
 		if (byHash.size === 0) return context;
 
 		const urlByBlock = new Map<ImageContent, string>();
@@ -807,7 +863,9 @@ export class ImageUrlService {
 					rangeEnd: rangeStart < 0 ? this.#configs.length : rangeStart + configs.length,
 					hash,
 				});
-				for (const block of blocks) urlByBlock.set(block, publication.url);
+				each(blocks, block => {
+					urlByBlock.set(block, publication.url);
+				});
 			}),
 		);
 		return urlByBlock.size === 0 ? context : decorateContextImages(context, block => urlByBlock.get(block));
@@ -840,29 +898,37 @@ export class ImageUrlService {
 					return rendered;
 				};
 				const frames: ImageContent[] = [];
-				for (let index = 0; index < count; index++) {
-					const key = `sc:${textHash}:${shapeHash}:${index}`;
-					const fetcher: LazyBlobFetcher = async () => {
-						const all = await renderAll();
-						const frame = all[index];
-						return frame ? Buffer.from(frame.data, "base64") : null;
-					};
-					const publication = await backend.ensureLazy(key, "image/png", fetcher);
-					if (!publication) return null;
-					this.#publicationByUrl.set(publication.url, publication);
-					this.#publicationSourceByUrl.set(publication.url, {
-						rangeStart: 0,
-						rangeEnd: this.#configs.length,
-						hash: key,
-					});
-					this.#producers.set(key, fetcher);
-					this.#lazyKeyByUrl.set(publication.url, key);
-					frames.push({
-						type: "image",
-						data: "",
-						mimeType: "image/png",
-						url: publication.url,
-					});
+				{
+					const walked2 = await iterateAsync(
+						0 as number,
+						index => index < count,
+						index => index + 1,
+						async (index: number) => {
+							const key = `sc:${textHash}:${shapeHash}:${index}`;
+							const fetcher: LazyBlobFetcher = async () => {
+								const all = await renderAll();
+								const frame = all[index];
+								return frame ? Buffer.from(frame.data, "base64") : null;
+							};
+							const publication = await backend.ensureLazy(key, "image/png", fetcher);
+							if (!publication) return returning(null);
+							this.#publicationByUrl.set(publication.url, publication);
+							this.#publicationSourceByUrl.set(publication.url, {
+								rangeStart: 0,
+								rangeEnd: this.#configs.length,
+								hash: key,
+							});
+							this.#producers.set(key, fetcher);
+							this.#lazyKeyByUrl.set(publication.url, key);
+							frames.push({
+								type: "image",
+								data: "",
+								mimeType: "image/png",
+								url: publication.url,
+							});
+						},
+					);
+					if (walked2) return walked2.value;
 				}
 				return frames;
 			},
@@ -885,33 +951,36 @@ export class ImageUrlService {
 
 	#imageUrls(context: Context): string[] {
 		const urls: string[] = [];
-		for (const block of messageImageBlocks(context.messages)) {
+		each(messageImageBlocks(context.messages), block => {
 			if (block.url) urls.push(block.url);
-		}
+		});
 		return urls;
 	}
 
 	#failedConfigIndex(urls: readonly string[]): number {
-		for (const url of urls) {
-			const publication = this.#publicationByUrl.get(url);
-			const source = this.#publicationSourceByUrl.get(url);
-			if (!publication || !source) continue;
-			const relativeIndex = this.#configs
-				.slice(source.rangeStart, source.rangeEnd)
-				.findIndex(config => config.kind === publication.destination);
-			if (relativeIndex >= 0) return source.rangeStart + relativeIndex;
+		{
+			const walked3 = firstKernel(urls, (url): Returned<number> | undefined => {
+				const publication = this.#publicationByUrl.get(url);
+				const source = this.#publicationSourceByUrl.get(url);
+				if (!publication || !source) return;
+				const relativeIndex = this.#configs
+					.slice(source.rangeStart, source.rangeEnd)
+					.findIndex(config => config.kind === publication.destination);
+				if (relativeIndex >= 0) return returning(source.rangeStart + relativeIndex);
+			});
+			if (walked3) return walked3.value;
 		}
 		return -1;
 	}
 
 	#forgetUrls(urls: readonly string[]): void {
-		for (const url of urls) {
+		each(urls, url => {
 			const lazyKey = this.#lazyKeyByUrl.get(url);
 			this.#publicationByUrl.delete(url);
 			this.#publicationSourceByUrl.delete(url);
 			this.#lazyKeyByUrl.delete(url);
 			if (lazyKey) this.#producers.delete(lazyKey);
-		}
+		});
 	}
 
 	/**
@@ -959,7 +1028,9 @@ export class ImageUrlService {
 	}
 
 	stop(): void {
-		for (const pending of this.#backendPromises.values()) void pending.then(backend => backend?.stop());
+		each(this.#backendPromises.values(), pending => {
+			void pending.then(backend => backend?.stop());
+		});
 		this.#backendPromises.clear();
 		this.#publicationByUrl.clear();
 		this.#publicationSourceByUrl.clear();
@@ -973,12 +1044,12 @@ function destinationOptions(
 ): Record<string, DestinationOptionValue> {
 	const options: Record<string, DestinationOptionValue> = {};
 	if (!configured) return options;
-	for (const key in configured) {
+	each(forInKeys(configured), key => {
 		const value = configured[key];
 		if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
 			options[key] = value;
 		}
-	}
+	});
 	return options;
 }
 
@@ -996,8 +1067,8 @@ export function resolveBlobBrokerConfigs(settings: Settings, projectDir: string)
 	const optionsByDestination = cfgImagesUrlsOptions.get(settings);
 	const credentialsByDestination = cfgImagesUrlsCredentials.get(settings);
 	const configs: BlobBrokerWorkerConfig[] = [];
-	for (const destination of cfgImagesUrlsBackends.get(settings)) {
-		if (destination === "provider-files") continue;
+	each(cfgImagesUrlsBackends.get(settings), destination => {
+		if (destination === "provider-files") return;
 		const options = destinationOptions(optionsByDestination[destination]);
 		if (destination === "command" && typeof options.command !== "string") {
 			const command = cfgImagesUrlsCommand.get(settings);
@@ -1034,7 +1105,7 @@ export function resolveBlobBrokerConfigs(settings: Settings, projectDir: string)
 				ttlMs: Math.max(0, cfgImagesUrlsTtlHours.get(settings)) * 3_600_000,
 			},
 		});
-	}
+	});
 	return configs;
 }
 
@@ -1048,10 +1119,10 @@ export function createImageUrlServiceFromSettings(
 	const configs = resolveBlobBrokerConfigs(settings, projectDir);
 	let providerFilePosition: number | undefined;
 	let urlPosition = 0;
-	for (const destination of cfgImagesUrlsBackends.get(settings)) {
+	each(cfgImagesUrlsBackends.get(settings), destination => {
 		if (destination === "provider-files") providerFilePosition ??= urlPosition;
 		else urlPosition++;
-	}
+	});
 	if (configs.length === 0 && providerFilePosition === undefined) {
 		logger.warn("blob-broker: no configured image backend is available; images stay inline");
 		return undefined;

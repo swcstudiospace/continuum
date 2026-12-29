@@ -10,6 +10,7 @@
 import type { Api } from "@oh-my-pi/pi-ai/types";
 import { endpointTypeAliases, endpointTypes, providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
 import { closestValue } from "./closest-value";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const ENDPOINT_TYPES = endpointTypes();
 const ENDPOINT_TYPE_ALIASES = endpointTypeAliases();
@@ -33,12 +34,12 @@ export function impliedEndpointType(discoveryType: string): string | undefined {
 export function endpointTypeOfName(name: string): string | undefined {
 	const carries = (label: string) => name === label || name.startsWith(`${label}-`) || name.endsWith(`-${label}`);
 	const carried = new Set<string>();
-	for (const type of PROVIDER_ENDPOINT_TYPES) {
+	each(PROVIDER_ENDPOINT_TYPES, type => {
 		if (carries(type)) carried.add(type);
-	}
-	for (const alias in ENDPOINT_TYPE_ALIASES) {
+	});
+	each(forInKeys(ENDPOINT_TYPE_ALIASES), alias => {
 		if (carries(alias)) carried.add(ENDPOINT_TYPE_ALIASES[alias]);
-	}
+	});
 	const [type] = carried;
 	return carried.size === 1 ? type : undefined;
 }

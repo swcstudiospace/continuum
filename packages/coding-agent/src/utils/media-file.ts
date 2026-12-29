@@ -3,6 +3,7 @@ import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { logger } from "@oh-my-pi/pi-utils";
 import { InternalUrlRouter } from "../internal-urls";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Minimal session contract needed to keep and locate session-owned media files under `local://`. */
 export interface MediaFileSession {
@@ -24,11 +25,11 @@ async function hashFilePrefix(filePath: string): Promise<string> {
 	const handle = await fsp.open(filePath, "r");
 	try {
 		const buffer = Buffer.allocUnsafe(STREAM_HASH_CHUNK_BYTES);
-		while (true) {
+		await unfoldAsync(async () => {
 			const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
-			if (bytesRead === 0) break;
+			if (bytesRead === 0) return BREAK;
 			hasher.update(bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead));
-		}
+		});
 	} finally {
 		await handle.close();
 	}

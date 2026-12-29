@@ -26,6 +26,7 @@ import {
 	rankedSourceResult,
 } from "../types";
 import { formatShortAge } from "./short-age";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_SESSION_ITEMS = 25;
 const CACHE_TTL_MS = 30_000;
@@ -71,18 +72,18 @@ function dirMtimeMs(dir: string): number | undefined {
 function toSummaries(infos: readonly SessionInfo[]): SessionSummary[] {
 	const seen = new Set<string>();
 	const out: SessionSummary[] = [];
-	for (const info of infos) {
-		if (!info.id || seen.has(info.id) || isEmptySession(info)) continue;
+	each(infos, info => {
+		if (!info.id || seen.has(info.id) || isEmptySession(info)) return;
 		seen.add(info.id);
 		const title = sessionDisplayName(info).replace(/\s+/g, " ").trim();
-		if (!title) continue;
+		if (!title) return;
 		out.push({
 			id: info.id,
 			title,
 			firstMessage: (info.firstMessage ?? "").replace(/\s+/g, " ").trim().slice(0, 120),
 			modifiedMs: info.modified.getTime(),
 		});
-	}
+	});
 	out.sort((a, b) => b.modifiedMs - a.modifiedMs);
 	return out;
 }
@@ -225,7 +226,7 @@ export class HistoryMentions {
 		const fuzzyQuery = new FuzzyQuery(trimmed);
 		const scored: Array<{ item: MentionItem; score: number; modifiedMs: number }> = [];
 
-		for (const entry of entries) {
+		each(entries, entry => {
 			const titleLower = entry.title.toLowerCase();
 			const idLower = entry.id.toLowerCase();
 			let tier: MatchTier | null = null;
@@ -249,9 +250,9 @@ export class HistoryMentions {
 					score = 60 + hit.score;
 				}
 			}
-			if (tier === null) continue;
+			if (tier === null) return;
 			scored.push({ item: buildSessionItem(entry, tier), score, modifiedMs: entry.modifiedMs });
-		}
+		});
 
 		scored.sort((a, b) => a.item.tier - b.item.tier || a.score - b.score || b.modifiedMs - a.modifiedMs);
 		return rankedSourceResult("chat", scored, MAX_SESSION_ITEMS, {

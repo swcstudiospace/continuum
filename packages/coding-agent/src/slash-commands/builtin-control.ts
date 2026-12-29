@@ -15,6 +15,7 @@ import { formatCoarseDuration } from "../modes/view-model/chrome/format";
 import type { PauseWorkStatus } from "../modes/view-model/overlays/pause-screen";
 import { presentFullscreen } from "../ui/apps/fullscreen";
 import { PAUSE_SHEET, PauseScreen } from "../ui/overlays/panels/pause-screen";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Advisors with review work they can still run (not parked, yielded, or quota-paused). */
 function advisorUnsettledCount(session: AgentSessionHandle): number {
@@ -39,11 +40,11 @@ function pauseWorkStatus(root: AgentSession): PauseWorkStatus {
 	const liveSubagents = registry.list().filter(ref => ref.kind === "sub" && registry.isRunning(ref));
 	const liveSubagentIds = new Set(liveSubagents.map(ref => ref.id));
 	let unsettledTurns = Number(root.isStreaming && turnIsUnsettled(root)) + advisorUnsettledCount(root);
-	for (const ref of liveSubagents) {
-		if (!ref.session) continue;
+	each(liveSubagents, ref => {
+		if (!ref.session) return;
 		if (turnIsUnsettled(ref.session)) unsettledTurns++;
 		unsettledTurns += advisorUnsettledCount(ref.session);
-	}
+	});
 	const unfinishedJobs =
 		root
 			.getAsyncJobTree({ recentLimit: 0 })

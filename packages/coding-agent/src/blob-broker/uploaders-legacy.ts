@@ -12,6 +12,7 @@ import {
 	publication,
 	requireCredential,
 } from "./uploader-runtime";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const SUL_UPLOAD_URL = "https://s-ul.eu/api/v1/upload";
 const SUL_DELETE_URL = "https://s-ul.eu/delete.php";
@@ -75,11 +76,11 @@ function configuredEndpoint(destination: BlobDestinationId, config: DestinationR
 	const hostname = endpoint.hostname.toLowerCase();
 	const blocked = BLOCKED_CUSTOM_HOSTS[destination];
 	if (blocked) {
-		for (const domain of blocked) {
+		each(blocked, domain => {
 			if (hostname === domain || hostname.endsWith(`.${domain}`)) {
 				throw new DestinationUnavailableError(destination, "the defunct public endpoint cannot be used");
 			}
-		}
+		});
 	}
 	return endpoint;
 }
@@ -111,9 +112,12 @@ function objectValue(value: unknown): Readonly<Record<string, unknown>> {
 }
 
 function firstString(record: Readonly<Record<string, unknown>>, keys: readonly string[]): string | undefined {
-	for (const key of keys) {
-		const value = record[key];
-		if (typeof value === "string" && value.trim()) return value.trim();
+	{
+		const walked = first(keys, (key): Returned<string | undefined> | undefined => {
+			const value = record[key];
+			if (typeof value === "string" && value.trim()) return returning(value.trim());
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -129,7 +133,12 @@ async function jsonObject(
 		throw new LegacyDestinationError(destination, "the upload endpoint returned invalid JSON", error);
 	}
 	const record = objectValue(value);
-	for (const _ in record) return record;
+	{
+		const walked1 = first(forInKeys(record), (_): Returned<Readonly<Record<string, unknown>>> | undefined => {
+			return returning(record);
+		});
+		if (walked1) return walked1.value;
+	}
 	throw new LegacyDestinationError(destination, "the upload endpoint returned an invalid JSON object");
 }
 

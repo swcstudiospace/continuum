@@ -27,6 +27,7 @@ import { formatDimensionNote, resizeImage } from "./image-resize";
 import { CONVERTIBLE_EXTENSIONS, convertFileWithMarkit } from "./markit";
 import { VideoError, buildVideoContactSheetPng, formatVideoDetails, probeVideo, videoMimeForPath } from "./video";
 import { createVideoPreviewImage, isVideoPath } from "./video-preview";
+import { type Returned, BREAK, each, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Regex to match @filepath patterns in text */
 const FILE_MENTION_REGEX = /@(?:"([^"]+)"|'([^']+)'|([^\s@]+))/g;
@@ -118,10 +119,10 @@ async function buildDirectoryListing(absolutePath: string): Promise<{ output: st
 	const results: string[] = [];
 	let entryLimitReached = false;
 
-	for (const entry of entries) {
+	await firstAsync(entries, async entry => {
 		if (results.length >= DEFAULT_DIR_LIMIT) {
 			entryLimitReached = true;
-			break;
+			return BREAK;
 		}
 
 		const fullPath = path.join(absolutePath, entry);
@@ -136,12 +137,12 @@ async function buildDirectoryListing(absolutePath: string): Promise<{ output: st
 			const ageSeconds = Math.floor((Date.now() - stat.mtimeMs) / 1000);
 			age = formatAge(ageSeconds);
 		} catch {
-			continue;
+			return;
 		}
 
 		const line = age ? `${entry}${suffix} (${age})` : `${entry}${suffix}`;
 		results.push(line);
-	}
+	});
 
 	if (results.length === 0) {
 		return { output: "(empty directory)", lineCount: 1 };
@@ -169,20 +170,20 @@ async function buildDirectoryListing(absolutePath: string): Promise<{ output: st
 export function extractFileMentions(text: string): string[] {
 	const mentions = new Set<string>();
 
-	for (const match of text.matchAll(FILE_MENTION_REGEX)) {
+	each(text.matchAll(FILE_MENTION_REGEX), match => {
 		const index = match.index ?? 0;
-		if (!isMentionBoundary(text, index)) continue;
+		if (!isMentionBoundary(text, index)) return;
 
 		const rawPath = match[1] ?? match[2] ?? match[3];
-		if (!rawPath) continue;
+		if (!rawPath) return;
 
 		const quoted = match[1] !== undefined || match[2] !== undefined;
 		const body = quoted ? rawPath.trim() : rawPath.replace(LEADING_PUNCTUATION_REGEX, "");
 		// Check before stripping trailing punctuation, which would turn a bare `@s:` into `@s`.
-		if (splitMentionNamespace(body).namespace === "s") continue;
+		if (splitMentionNamespace(body).namespace === "s") return;
 		const cleaned = quoted ? body : body.replace(TRAILING_PUNCTUATION_REGEX, "").trim();
 		if (cleaned) mentions.add(cleaned);
-	}
+	});
 
 	return [...mentions];
 }
@@ -215,223 +216,231 @@ export async function generateFileMentionMessages(
 
 	const files: FileMentionMessage["files"] = [];
 
-	for (const filePath of filePaths) {
-		if (options?.signal?.aborted) return [];
-		const resolved = await resolveMentionPath(filePath, cwd);
-		if (!resolved) {
-			continue;
-		}
-		const { resolvedPath, absolutePath } = resolved;
-		try {
-			const stat = await Bun.file(absolutePath).stat();
-			if (stat.isDirectory()) {
-				const { output, lineCount } = await buildDirectoryListing(absolutePath);
-				files.push({ path: resolvedPath, content: output, lineCount });
-				continue;
-			}
-
-			const imageMetadata = await readImageMetadata(absolutePath);
-			const mimeType = imageMetadata?.mimeType;
-			if (mimeType) {
-				if (stat.size > MAX_AUTO_READ_IMAGE_BYTES) {
-					files.push({
-						path: resolvedPath,
-						content: `(skipped auto-read: too large, ${formatBytes(stat.size)})`,
-						byteSize: stat.size,
-						skippedReason: "tooLarge",
-					});
-					continue;
+	{
+		const walked = await firstAsync(
+			filePaths,
+			async (filePath): Promise<Returned<FileMentionMessage[]> | undefined> => {
+				if (options?.signal?.aborted) return returning([]);
+				const resolved = await resolveMentionPath(filePath, cwd);
+				if (!resolved) {
+					return;
 				}
-				const buffer = await fs.readFile(absolutePath);
-				if (buffer.length === 0) {
-					continue;
-				}
-
-				const base64Content = buffer.toBase64();
-				let image: ImageContent = { type: "image", mimeType, data: base64Content };
-				let dimensionNote: string | undefined;
-
-				if (autoResizeImages) {
-					try {
-						const resized = await resizeImage({ type: "image", data: base64Content, mimeType });
-						dimensionNote = formatDimensionNote(resized);
-						image = {
-							type: "image",
-							mimeType: resized.mimeType,
-							data: resized.data,
-						};
-					} catch {
-						image = { type: "image", mimeType, data: base64Content };
+				const { resolvedPath, absolutePath } = resolved;
+				try {
+					const stat = await Bun.file(absolutePath).stat();
+					if (stat.isDirectory()) {
+						const { output, lineCount } = await buildDirectoryListing(absolutePath);
+						files.push({ path: resolvedPath, content: output, lineCount });
+						return;
 					}
-				}
 
-				files.push({ path: resolvedPath, content: dimensionNote ?? "", image });
-				continue;
-			}
+					const imageMetadata = await readImageMetadata(absolutePath);
+					const mimeType = imageMetadata?.mimeType;
+					if (mimeType) {
+						if (stat.size > MAX_AUTO_READ_IMAGE_BYTES) {
+							files.push({
+								path: resolvedPath,
+								content: `(skipped auto-read: too large, ${formatBytes(stat.size)})`,
+								byteSize: stat.size,
+								skippedReason: "tooLarge",
+							});
+							return;
+						}
+						const buffer = await fs.readFile(absolutePath);
+						if (buffer.length === 0) {
+							return;
+						}
 
-			if (isAudioPath(absolutePath)) {
-				try {
-					const prepared = await prepareAudioContent(absolutePath, {
-						signal: options?.signal,
-					});
-					// Only now: a refused recording must not leave a copy behind.
-					const kept = await options?.keepMediaFile?.(absolutePath, "audio");
-					const audio = { ...prepared.audio, sourcePath: kept?.url ?? absolutePath };
-					const details = formatAudioDetails(
-						resolvedPath,
-						prepared.meta,
-						stat.size,
-						audioMimeForPath(absolutePath),
-					);
-					files.push({
-						path: resolvedPath,
-						content: details,
-						audio,
-					});
-				} catch (error) {
-					const reason = error instanceof AudioError ? error.message : "audio attachment failed";
-					if (!options?.signal?.aborted) options?.onMediaSkipped?.(`${resolvedPath} was not attached: ${reason}`);
-					files.push({
-						path: resolvedPath,
-						content: `(skipped auto-read: ${reason})`,
-						byteSize: stat.size,
-						skippedReason: "binary",
-					});
-				}
-				continue;
-			}
+						const base64Content = buffer.toBase64();
+						let image: ImageContent = { type: "image", mimeType, data: base64Content };
+						let dimensionNote: string | undefined;
 
-			if (isVideoPath(absolutePath)) {
-				try {
-					const meta = await probeVideo(absolutePath, options?.signal);
-					if (!meta.videoCodec && meta.audioCodec) {
-						const prepared = await prepareAudioContent(absolutePath, {
-							signal: options?.signal,
-							mimeType: audioMimeForPath(absolutePath),
-						});
-						const kept = await options?.keepMediaFile?.(absolutePath, "audio");
-						const audio = { ...prepared.audio, sourcePath: kept?.url ?? absolutePath };
-						const details = formatAudioDetails(
-							resolvedPath,
-							prepared.meta,
-							stat.size,
-							audioMimeForPath(absolutePath),
-						);
+						if (autoResizeImages) {
+							try {
+								const resized = await resizeImage({ type: "image", data: base64Content, mimeType });
+								dimensionNote = formatDimensionNote(resized);
+								image = {
+									type: "image",
+									mimeType: resized.mimeType,
+									data: resized.data,
+								};
+							} catch {
+								image = { type: "image", mimeType, data: base64Content };
+							}
+						}
+
+						files.push({ path: resolvedPath, content: dimensionNote ?? "", image });
+						return;
+					}
+
+					if (isAudioPath(absolutePath)) {
+						try {
+							const prepared = await prepareAudioContent(absolutePath, {
+								signal: options?.signal,
+							});
+							// Only now: a refused recording must not leave a copy behind.
+							const kept = await options?.keepMediaFile?.(absolutePath, "audio");
+							const audio = { ...prepared.audio, sourcePath: kept?.url ?? absolutePath };
+							const details = formatAudioDetails(
+								resolvedPath,
+								prepared.meta,
+								stat.size,
+								audioMimeForPath(absolutePath),
+							);
+							files.push({
+								path: resolvedPath,
+								content: details,
+								audio,
+							});
+						} catch (error) {
+							const reason = error instanceof AudioError ? error.message : "audio attachment failed";
+							if (!options?.signal?.aborted)
+								options?.onMediaSkipped?.(`${resolvedPath} was not attached: ${reason}`);
+							files.push({
+								path: resolvedPath,
+								content: `(skipped auto-read: ${reason})`,
+								byteSize: stat.size,
+								skippedReason: "binary",
+							});
+						}
+						return;
+					}
+
+					if (isVideoPath(absolutePath)) {
+						try {
+							const meta = await probeVideo(absolutePath, options?.signal);
+							if (!meta.videoCodec && meta.audioCodec) {
+								const prepared = await prepareAudioContent(absolutePath, {
+									signal: options?.signal,
+									mimeType: audioMimeForPath(absolutePath),
+								});
+								const kept = await options?.keepMediaFile?.(absolutePath, "audio");
+								const audio = { ...prepared.audio, sourcePath: kept?.url ?? absolutePath };
+								const details = formatAudioDetails(
+									resolvedPath,
+									prepared.meta,
+									stat.size,
+									audioMimeForPath(absolutePath),
+								);
+								files.push({
+									path: resolvedPath,
+									content: details,
+									audio,
+								});
+								return;
+							}
+							const kept = await options?.keepMediaFile?.(absolutePath, "video");
+							const sheet = await buildVideoContactSheetPng(absolutePath, meta, options?.signal);
+							let image: ImageContent = { type: "image", data: sheet.png.data, mimeType: sheet.png.mimeType };
+							let dimensionNote: string | undefined;
+							if (autoResizeImages) {
+								try {
+									const resized = await resizeImage(image);
+									dimensionNote = formatDimensionNote(resized);
+									image = { type: "image", mimeType: resized.mimeType, data: resized.data };
+								} catch {
+									// Keep the extracted sheet when resize fails.
+								}
+							}
+							const sourcePath = kept?.url ?? absolutePath;
+							const videoId = `vid_m_${Bun.hash(sourcePath).toString(36).slice(0, 12)}`;
+							const details = formatVideoDetails(resolvedPath, meta, stat.size, videoMimeForPath(absolutePath));
+							files.push({
+								path: resolvedPath,
+								content: `${details}\nPreview grid: ${sheet.thumbs} frames (${sheet.cols}x${sheet.rows})${dimensionNote ? `\n${dimensionNote}` : ""}`,
+								image: createVideoPreviewImage(image, absolutePath, { keptPath: kept?.url, videoId }),
+								video: {
+									type: "video",
+									videoId,
+									sourcePath,
+									mimeType: videoMimeForPath(absolutePath) ?? "video/mp4",
+									preview: image,
+									metadata: {
+										...(meta.durationSec !== undefined ? { durationSeconds: meta.durationSec } : {}),
+										...(meta.width !== undefined ? { width: meta.width } : {}),
+										...(meta.height !== undefined ? { height: meta.height } : {}),
+										...(meta.fps !== undefined ? { sourceFps: meta.fps } : {}),
+										hasAudio: meta.audioCodec !== undefined,
+										fileSize: stat.size,
+									},
+								},
+							});
+						} catch (error) {
+							const reason = error instanceof VideoError ? error.message : "video preview failed";
+							if (!options?.signal?.aborted)
+								options?.onMediaSkipped?.(`${resolvedPath} was not attached: ${reason}`);
+							files.push({
+								path: resolvedPath,
+								content: `(skipped auto-read: ${reason})`,
+								byteSize: stat.size,
+								skippedReason: "binary",
+							});
+						}
+						return;
+					}
+
+					if (stat.size > MAX_AUTO_READ_TEXT_BYTES) {
 						files.push({
 							path: resolvedPath,
-							content: details,
-							audio,
+							content: `(skipped auto-read: too large, ${formatBytes(stat.size)})`,
+							byteSize: stat.size,
+							skippedReason: "tooLarge",
 						});
-						continue;
+						return;
 					}
-					const kept = await options?.keepMediaFile?.(absolutePath, "video");
-					const sheet = await buildVideoContactSheetPng(absolutePath, meta, options?.signal);
-					let image: ImageContent = { type: "image", data: sheet.png.data, mimeType: sheet.png.mimeType };
-					let dimensionNote: string | undefined;
-					if (autoResizeImages) {
-						try {
-							const resized = await resizeImage(image);
-							dimensionNote = formatDimensionNote(resized);
-							image = { type: "image", mimeType: resized.mimeType, data: resized.data };
-						} catch {
-							// Keep the extracted sheet when resize fails.
+					const ext = path.extname(absolutePath).toLowerCase();
+					if (CONVERTIBLE_EXTENSIONS.has(ext)) {
+						const result = await convertFileWithMarkit(absolutePath, options?.signal);
+						if (options?.signal?.aborted) {
+							return returning([]);
 						}
+						if (result.ok && result.content.trim().length > 0) {
+							const { body, notice, lineCount } = buildTextOutput(result.content);
+							files.push({ path: resolvedPath, content: body + notice, lineCount });
+						} else {
+							const reason = result.error || `cannot read ${ext} file`;
+							files.push({
+								path: resolvedPath,
+								content: `(skipped auto-read: ${reason})`,
+								byteSize: stat.size,
+								skippedReason: "binary",
+							});
+						}
+						return;
 					}
-					const sourcePath = kept?.url ?? absolutePath;
-					const videoId = `vid_m_${Bun.hash(sourcePath).toString(36).slice(0, 12)}`;
-					const details = formatVideoDetails(resolvedPath, meta, stat.size, videoMimeForPath(absolutePath));
-					files.push({
-						path: resolvedPath,
-						content: `${details}\nPreview grid: ${sheet.thumbs} frames (${sheet.cols}x${sheet.rows})${dimensionNote ? `\n${dimensionNote}` : ""}`,
-						image: createVideoPreviewImage(image, absolutePath, { keptPath: kept?.url, videoId }),
-						video: {
-							type: "video",
-							videoId,
-							sourcePath,
-							mimeType: videoMimeForPath(absolutePath) ?? "video/mp4",
-							preview: image,
-							metadata: {
-								...(meta.durationSec !== undefined ? { durationSeconds: meta.durationSec } : {}),
-								...(meta.width !== undefined ? { width: meta.width } : {}),
-								...(meta.height !== undefined ? { height: meta.height } : {}),
-								...(meta.fps !== undefined ? { sourceFps: meta.fps } : {}),
-								hasAudio: meta.audioCodec !== undefined,
-								fileSize: stat.size,
-							},
-						},
-					});
-				} catch (error) {
-					const reason = error instanceof VideoError ? error.message : "video preview failed";
-					if (!options?.signal?.aborted) options?.onMediaSkipped?.(`${resolvedPath} was not attached: ${reason}`);
-					files.push({
-						path: resolvedPath,
-						content: `(skipped auto-read: ${reason})`,
-						byteSize: stat.size,
-						skippedReason: "binary",
-					});
-				}
-				continue;
-			}
+					if (await isProbablyBinary(absolutePath)) {
+						files.push({
+							path: resolvedPath,
+							content: `(skipped auto-read: binary file, ${formatBytes(stat.size)})`,
+							byteSize: stat.size,
+							skippedReason: "binary",
+						});
+						return;
+					}
 
-			if (stat.size > MAX_AUTO_READ_TEXT_BYTES) {
-				files.push({
-					path: resolvedPath,
-					content: `(skipped auto-read: too large, ${formatBytes(stat.size)})`,
-					byteSize: stat.size,
-					skippedReason: "tooLarge",
-				});
-				continue;
-			}
-			const ext = path.extname(absolutePath).toLowerCase();
-			if (CONVERTIBLE_EXTENSIONS.has(ext)) {
-				const result = await convertFileWithMarkit(absolutePath, options?.signal);
-				if (options?.signal?.aborted) {
-					return [];
+					const content = await Bun.file(absolutePath).text();
+					const snapshotStore = options?.useHashLines ? options.snapshotStore : undefined;
+					const normalized = snapshotStore ? normalizeToLF(content) : content;
+					const displayText = snapshotStore ? splitAddressableFileLines(normalized).join("\n") : normalized;
+					const { body, notice, lineCount, firstLineCut, shownLines } = buildTextOutput(displayText);
+					let output = body + notice;
+					// A cut line 1 has no whole row to anchor, so it gets no tag (as `read` emits no
+					// editable row for it). A head-truncated view records only the rows it shows, so
+					// the hashline guard refuses anchors past them.
+					if (snapshotStore && !firstLineCut) {
+						const seenLines =
+							shownLines === undefined ? undefined : Array.from({ length: shownLines }, (_, i) => i + 1);
+						const tag = snapshotStore.recordSnapshot(absolutePath, normalized, seenLines);
+						output = `${formatHashlineHeader(resolvedPath, tag)}\n${formatNumberedLines(body)}${notice}`;
+					}
+					files.push({ path: resolvedPath, content: output, lineCount });
+				} catch {
+					if (options?.signal?.aborted) return returning([]);
+					// File doesn't exist or isn't readable - skip silently
 				}
-				if (result.ok && result.content.trim().length > 0) {
-					const { body, notice, lineCount } = buildTextOutput(result.content);
-					files.push({ path: resolvedPath, content: body + notice, lineCount });
-				} else {
-					const reason = result.error || `cannot read ${ext} file`;
-					files.push({
-						path: resolvedPath,
-						content: `(skipped auto-read: ${reason})`,
-						byteSize: stat.size,
-						skippedReason: "binary",
-					});
-				}
-				continue;
-			}
-			if (await isProbablyBinary(absolutePath)) {
-				files.push({
-					path: resolvedPath,
-					content: `(skipped auto-read: binary file, ${formatBytes(stat.size)})`,
-					byteSize: stat.size,
-					skippedReason: "binary",
-				});
-				continue;
-			}
-
-			const content = await Bun.file(absolutePath).text();
-			const snapshotStore = options?.useHashLines ? options.snapshotStore : undefined;
-			const normalized = snapshotStore ? normalizeToLF(content) : content;
-			const displayText = snapshotStore ? splitAddressableFileLines(normalized).join("\n") : normalized;
-			const { body, notice, lineCount, firstLineCut, shownLines } = buildTextOutput(displayText);
-			let output = body + notice;
-			// A cut line 1 has no whole row to anchor, so it gets no tag (as `read` emits no
-			// editable row for it). A head-truncated view records only the rows it shows, so
-			// the hashline guard refuses anchors past them.
-			if (snapshotStore && !firstLineCut) {
-				const seenLines =
-					shownLines === undefined ? undefined : Array.from({ length: shownLines }, (_, i) => i + 1);
-				const tag = snapshotStore.recordSnapshot(absolutePath, normalized, seenLines);
-				output = `${formatHashlineHeader(resolvedPath, tag)}\n${formatNumberedLines(body)}${notice}`;
-			}
-			files.push({ path: resolvedPath, content: output, lineCount });
-		} catch {
-			if (options?.signal?.aborted) return [];
-			// File doesn't exist or isn't readable - skip silently
-		}
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	if (options?.signal?.aborted || files.length === 0) return [];

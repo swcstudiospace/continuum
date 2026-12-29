@@ -20,6 +20,7 @@ import { isRecord, logger } from "@oh-my-pi/pi-utils";
 import type { AgentStorageApi } from "../../session/agent-storage";
 import { resolvePath } from "../utils";
 import type { Extension } from "./types";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // Bumped whenever canBindAfterStartup counts a new registration, so verdicts recorded without it
 // are not trusted.
@@ -108,8 +109,19 @@ export async function partitionStartupExtensions(
 		}),
 	);
 	const partition: StartupExtensionPartition = { eager: [], deferred: [] };
-	for (let index = 0; index < paths.length; index++) {
-		(deferrable[index] ? partition.deferred : partition.eager).push(paths[index]);
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < paths.length)) return BREAK;
+			(deferrable[index] ? partition.deferred : partition.eager).push(paths[index]);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return partition;
 }

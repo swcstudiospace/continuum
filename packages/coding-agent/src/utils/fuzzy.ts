@@ -8,6 +8,16 @@
  * Lower score = better match.
  */
 
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+
 export interface FuzzyMatch {
 	matches: boolean;
 	score: number;
@@ -121,13 +131,13 @@ function buildUncachedSearchIndex(text: string): SearchIndex {
 	let index = 0;
 	let compactIndex = 0;
 	let ordinal = 0;
-	for (const word of normalized.split(" ")) {
+	each(normalized.split(" "), word => {
 		words.push({ text: word, index, ordinal });
 		compactWordStarts.add(compactIndex);
 		index += word.length + 1;
 		compactIndex += word.length;
 		ordinal++;
-	}
+	});
 
 	return { normalized, compact: normalized.replaceAll(" ", ""), compactWordStarts, words };
 }
@@ -147,24 +157,35 @@ function scoreCharacters(queryLower: string, textLower: string): CharacterMatch 
 	let lastMatchIndex = -1;
 	let consecutiveMatches = 0;
 
-	for (let i = 0; i < textLower.length && queryIndex < queryLower.length; i++) {
-		if (textLower[i] === queryLower[queryIndex]) {
-			if (firstMatchIndex < 0) firstMatchIndex = i;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < textLower.length && queryIndex < queryLower.length)) return BREAK;
+			if (textLower[i] === queryLower[queryIndex]) {
+				if (firstMatchIndex < 0) firstMatchIndex = i;
 
-			if (lastMatchIndex === i - 1) {
-				consecutiveMatches++;
-				score -= consecutiveMatches * 5;
-			} else {
-				consecutiveMatches = 0;
-				if (lastMatchIndex >= 0) {
-					score += (i - lastMatchIndex - 1) * 2;
+				if (lastMatchIndex === i - 1) {
+					consecutiveMatches++;
+					score -= consecutiveMatches * 5;
+				} else {
+					consecutiveMatches = 0;
+					if (lastMatchIndex >= 0) {
+						score += (i - lastMatchIndex - 1) * 2;
+					}
 				}
+
+				score += i * 0.1;
+				lastMatchIndex = i;
+				queryIndex++;
 			}
 
-			score += i * 0.1;
-			lastMatchIndex = i;
-			queryIndex++;
-		}
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	if (queryIndex < queryLower.length) {
@@ -176,15 +197,32 @@ function scoreCharacters(queryLower: string, textLower: string): CharacterMatch 
 
 function buildAlphanumericSwapQueries(queryLower: string): string[] {
 	const variants = new Set<string>();
-	for (let i = 0; i < queryLower.length - 1; i++) {
-		const current = queryLower[i];
-		const next = queryLower[i + 1];
-		const isAlphaNumSwap =
-			(current && /[a-z]/.test(current) && next && /\d/.test(next)) ||
-			(current && /\d/.test(current) && next && /[a-z]/.test(next));
-		if (!isAlphaNumSwap) continue;
-		const swapped = queryLower.slice(0, i) + next + current + queryLower.slice(i + 2);
-		variants.add(swapped);
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < queryLower.length - 1)) return BREAK;
+			const current = queryLower[i];
+			const next = queryLower[i + 1];
+			const isAlphaNumSwap =
+				(current && /[a-z]/.test(current) && next && /\d/.test(next)) ||
+				(current && /\d/.test(current) && next && /[a-z]/.test(next));
+			if (!isAlphaNumSwap) {
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			}
+			const swapped = queryLower.slice(0, i) + next + current + queryLower.slice(i + 2);
+			variants.add(swapped);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return [...variants];
 }
@@ -223,8 +261,19 @@ function findWordBoundaryPhrase(normalized: string, phrase: string): number {
 	if (isWordBoundaryPhrase(normalized, first, phrase.length)) return first;
 	if (first === 0 || normalized[first - 1] === " ") return -1;
 	if (phrase.length < MIN_SHADOW_RESCAN_LENGTH) return -1;
-	for (let at = normalized.indexOf(phrase, first + 1); at >= 0; at = normalized.indexOf(phrase, at + 1)) {
-		if (isWordBoundaryPhrase(normalized, at, phrase.length)) return at;
+	{
+		let at = normalized.indexOf(phrase, first + 1);
+		const spin3 = (budget3: number): Returned<number> | Break | undefined => {
+			if (!(at >= 0)) return BREAK;
+			if (isWordBoundaryPhrase(normalized, at, phrase.length)) return returning(at);
+
+			at = normalized.indexOf(phrase, at + 1);
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		{
+			const walked = unfold(() => spin3(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return -1;
 }
@@ -241,8 +290,19 @@ function findCompactWordStart(index: SearchIndex, needle: string): number {
 	if (first < 0) return -1;
 	if (compactWordStarts.has(first)) return first;
 	if (needle.length < MIN_SHADOW_RESCAN_LENGTH) return -1;
-	for (let at = compact.indexOf(needle, first + 1); at >= 0; at = compact.indexOf(needle, at + 1)) {
-		if (compactWordStarts.has(at)) return at;
+	{
+		let at = compact.indexOf(needle, first + 1);
+		const spin4 = (budget4: number): Returned<number> | Break | undefined => {
+			if (!(at >= 0)) return BREAK;
+			if (compactWordStarts.has(at)) return returning(at);
+
+			at = compact.indexOf(needle, at + 1);
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return -1;
 }
@@ -282,16 +342,16 @@ function scoreAcronym(token: string, index: SearchIndex): FuzzyMatch | null {
 	let lastOrdinal = -1;
 	let firstTextIndex = 0;
 
-	for (const word of index.words) {
-		if (word.text[0] !== token[queryIndex]) continue;
+	firstKernel(index.words, word => {
+		if (word.text[0] !== token[queryIndex]) return;
 		if (firstOrdinal < 0) {
 			firstOrdinal = word.ordinal;
 			firstTextIndex = word.index;
 		}
 		lastOrdinal = word.ordinal;
 		queryIndex++;
-		if (queryIndex === token.length) break;
-	}
+		if (queryIndex === token.length) return BREAK;
+	});
 
 	if (queryIndex < token.length || firstOrdinal < 0 || lastOrdinal < 0) return null;
 
@@ -310,12 +370,12 @@ function scoreTokenDirect(token: string, index: SearchIndex): FuzzyMatch {
 		best = { matches: true, score: withPosition(-140, compactIndex) };
 	}
 
-	for (const word of index.words) {
+	each(index.words, word => {
 		const match = scoreTokenAgainstWord(token, word);
 		if (match && (!best || match.score < best.score)) {
 			best = match;
 		}
-	}
+	});
 
 	const acronym = scoreAcronym(token, index);
 	if (acronym && (!best || acronym.score < best.score)) {
@@ -329,14 +389,14 @@ function scoreToken(token: string, swapVariants: readonly string[], index: Searc
 	let best = scoreTokenDirect(token, index);
 	if (best.matches) return best;
 
-	for (const variant of swapVariants) {
+	each(swapVariants, variant => {
 		const match = scoreTokenDirect(variant, index);
-		if (!match.matches) continue;
+		if (!match.matches) return;
 		const score = match.score + ALPHANUMERIC_SWAP_PENALTY;
 		if (!best.matches || score < best.score) {
 			best = { matches: true, score };
 		}
-	}
+	});
 
 	return best;
 }
@@ -385,12 +445,26 @@ function fuzzyMatchCore(pq: PreparedQuery | null, index: SearchIndex): FuzzyMatc
 		totalScore += compactPhraseIndex * 0.01;
 	}
 
-	for (let i = 0; i < pq.tokens.length; i++) {
-		const match = scoreToken(pq.tokens[i]!, pq.tokenSwaps[i]!, index);
-		if (!match.matches) {
-			return { matches: false, score: 0 };
+	{
+		let cursor3 = 0;
+		const spin5 = (i: number, budget5: number): Returned<FuzzyMatch> | Break | undefined => {
+			if (!(i < pq.tokens.length)) return BREAK;
+			const match = scoreToken(pq.tokens[i]!, pq.tokenSwaps[i]!, index);
+			if (!match.matches) {
+				return returning({ matches: false, score: 0 });
+			}
+			totalScore += match.score;
+
+			if (budget5 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin5(cursor3, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		totalScore += match.score;
 	}
 
 	return { matches: true, score: totalScore };
@@ -462,12 +536,23 @@ function rankIndexed<T>(
 	indexAt: (i: number) => SearchIndex,
 ): FuzzyFilterResult<T>[] {
 	const results: FuzzyFilterResult<T>[] = [];
-	for (let i = 0; i < items.length; i++) {
-		const index = indexAt(i);
-		const match = pq === null ? { matches: true, score: 0 } : fuzzyMatchCore(pq, index);
-		if (match.matches) {
-			results.push({ item: items[i]!, score: match.score });
-		}
+	{
+		let cursor4 = 0;
+		const spin6 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < items.length)) return BREAK;
+			const index = indexAt(i);
+			const match = pq === null ? { matches: true, score: 0 } : fuzzyMatchCore(pq, index);
+			if (match.matches) {
+				results.push({ item: items[i]!, score: match.score });
+			}
+
+			if (budget6 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor4, 64));
 	}
 
 	results.sort((a, b) => a.score - b.score);
@@ -506,26 +591,45 @@ export function fuzzyHits(label: string, query: string): [number, number][] | un
 	if (tokens.length === 0) return undefined;
 	const lower = label.toLowerCase();
 	const marked = new Uint8Array(lower.length);
-	for (const token of tokens) {
+	each(tokens, token => {
 		const at = lower.indexOf(token);
 		if (at >= 0) {
 			marked.fill(1, at, at + token.length);
-			continue;
+			return;
 		}
 		let from = 0;
-		for (const ch of token) {
+		firstKernel(token, ch => {
 			const index = lower.indexOf(ch, from);
-			if (index < 0) break;
+			if (index < 0) return BREAK;
 			marked[index] = 1;
 			from = index + ch.length;
-		}
-	}
+		});
+	});
 	const ranges: [number, number][] = [];
-	for (let i = 0; i < marked.length; i++) {
-		if (!marked[i]) continue;
-		const start = i;
-		while (i < marked.length && marked[i]) i++;
-		ranges.push([start, i]);
+	{
+		let i = 0;
+		const spin8 = (budget7: number): Break | undefined => {
+			if (!(i < marked.length)) return BREAK;
+			{
+				if (!marked[i]) {
+					i++;
+					return budget7 === 0 ? undefined : spin8(budget7 - 1);
+				}
+				const start = i;
+				{
+					const spin7 = (budget8: number): Break | undefined => {
+						if (!(i < marked.length && marked[i])) return BREAK;
+						i++;
+						return budget8 === 0 ? undefined : spin7(budget8 - 1);
+					};
+					unfold(() => spin7(64));
+				}
+				ranges.push([start, i]);
+			}
+			i++;
+			return budget7 === 0 ? undefined : spin8(budget7 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	return ranges.length > 0 ? ranges : undefined;
 }

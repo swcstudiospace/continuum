@@ -1,5 +1,6 @@
 import * as os from "node:os";
 import * as path from "node:path";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const IMAGE_EXTENSIONS: Record<string, string> = {
 	"image/png": "png",
@@ -11,13 +12,13 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
 /** Writes each image under the OS temp dir and returns the absolute paths in order. */
 export async function saveImagesToTemp(images: readonly { data: string; mimeType: string }[]): Promise<string[]> {
 	const paths: string[] = [];
-	for (const image of images) {
+	await eachAsync(images, async image => {
 		const bytes = Buffer.from(image.data, "base64");
 		const extension = IMAGE_EXTENSIONS[image.mimeType] ?? "png";
 		const filepath = path.join(os.tmpdir(), `omp-image-${Bun.hash(bytes).toString(16)}.${extension}`);
 		await Bun.write(filepath, bytes);
 		paths.push(filepath);
-	}
+	});
 	return paths;
 }
 

@@ -17,6 +17,7 @@
  */
 
 import { formatPct, mergeInto, type ProfileNode, type RenderTreeContext, renderProfileNode } from "./profile-tree";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Matches paths the read tool should treat as macOS sample reports. */
 export function isSampleProfilePath(filePath: string): boolean {
@@ -105,9 +106,9 @@ export function parseSampleProfile(text: string): SampleProfile | null {
 		pid: Number(analysis[2]),
 		intervalMs: Number(analysis[3]),
 	};
-	for (const line of lines.slice(1, callGraphIx)) {
+	each(lines.slice(1, callGraphIx), line => {
 		const kv = /^([A-Za-z/ ()]+?):\s+(.*)$/.exec(line);
-		if (!kv) continue;
+		if (!kv) return;
 		const value = kv[2].trim();
 		switch (kv[1]) {
 			case "Path":
@@ -126,44 +127,105 @@ export function parseSampleProfile(text: string): SampleProfile | null {
 				header.footprintPeak = value;
 				break;
 		}
-	}
+	});
 
 	const threads: SampleThread[] = [];
 	let thread: SampleThread | undefined;
 	// Stack of (depth, frame) for the current thread; depth 1 = thread root frame.
 	const stack: Array<{ depth: number; frame: SampleFrame }> = [];
 
-	for (let ix = callGraphIx + 1; ix < lines.length; ix++) {
-		const line = lines[ix];
-		if (/^(Total number in stack|Sort by top of stack|Binary Images:)/.test(line)) break;
-		if (!line.startsWith("    ")) continue;
-		const body = line.slice(4);
-		// Decorators are one char + one space per tree level (`+ ! : | `), so the
-		// sample count starts at an even offset; scan pairs until the first digit.
-		let p = 0;
-		while (p < body.length && (body[p] < "0" || body[p] > "9")) p += 2;
-		if (p >= body.length) continue;
-		const depth = p / 2;
-		const rest = /^(\d+)\s+(.*)$/.exec(body.slice(p));
-		if (!rest) continue;
-		const count = Number(rest[1]);
-		const frameText = rest[2];
+	{
+		let cursor = callGraphIx + 1;
+		const spin3 = (ix: number, budget: number): Break | undefined => {
+			if (!(ix < lines.length)) return BREAK;
+			const line = lines[ix];
+			if (/^(Total number in stack|Sort by top of stack|Binary Images:)/.test(line)) return BREAK;
+			if (!line.startsWith("    ")) {
+				if (budget === 0) {
+					cursor = ix + 1;
+					return;
+				}
+				return spin3(ix + 1, budget - 1);
+			}
+			const body = line.slice(4);
+			// Decorators are one char + one space per tree level (`+ ! : | `), so the
+			// sample count starts at an even offset; scan pairs until the first digit.
+			let p = 0;
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(p < body.length && (body[p] < "0" || body[p] > "9"))) return BREAK;
+					p += 2;
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+			if (p >= body.length) {
+				if (budget === 0) {
+					cursor = ix + 1;
+					return;
+				}
+				return spin3(ix + 1, budget - 1);
+			}
+			const depth = p / 2;
+			const rest = /^(\d+)\s+(.*)$/.exec(body.slice(p));
+			if (!rest) {
+				if (budget === 0) {
+					cursor = ix + 1;
+					return;
+				}
+				return spin3(ix + 1, budget - 1);
+			}
+			const count = Number(rest[1]);
+			const frameText = rest[2];
 
-		if (depth === 0) {
-			const tm = THREAD_RE.exec(frameText);
-			if (!tm) continue;
-			const name = tm[2].trim().replace(/\s+/g, " ");
-			thread = { id: tm[1], name: name || undefined, total: count, roots: [] };
-			threads.push(thread);
-			stack.length = 0;
-			continue;
-		}
-		if (!thread) continue;
-		const frame: SampleFrame = { count, ...parseFrameText(frameText), children: [] };
-		while (stack.length > 0 && stack[stack.length - 1].depth >= depth) stack.pop();
-		const siblings = stack.length > 0 ? stack[stack.length - 1].frame.children : thread.roots;
-		siblings.push(frame);
-		stack.push({ depth, frame });
+			if (depth === 0) {
+				const tm = THREAD_RE.exec(frameText);
+				if (!tm) {
+					if (budget === 0) {
+						cursor = ix + 1;
+						return;
+					}
+					return spin3(ix + 1, budget - 1);
+				}
+				const name = tm[2].trim().replace(/\s+/g, " ");
+				thread = { id: tm[1], name: name || undefined, total: count, roots: [] };
+				threads.push(thread);
+				stack.length = 0;
+				{
+					if (budget === 0) {
+						cursor = ix + 1;
+						return;
+					}
+					return spin3(ix + 1, budget - 1);
+				}
+			}
+			if (!thread) {
+				if (budget === 0) {
+					cursor = ix + 1;
+					return;
+				}
+				return spin3(ix + 1, budget - 1);
+			}
+			const frame: SampleFrame = { count, ...parseFrameText(frameText), children: [] };
+			{
+				const spin2 = (budget3: number): Break | undefined => {
+					if (!(stack.length > 0 && stack[stack.length - 1].depth >= depth)) return BREAK;
+					stack.pop();
+					return budget3 === 0 ? undefined : spin2(budget3 - 1);
+				};
+				unfold(() => spin2(64));
+			}
+			const siblings = stack.length > 0 ? stack[stack.length - 1].frame.children : thread.roots;
+			siblings.push(frame);
+			stack.push({ depth, frame });
+
+			if (budget === 0) {
+				cursor = ix + 1;
+				return;
+			}
+			return spin3(ix + 1, budget - 1);
+		};
+		unfold(() => spin3(cursor, 64));
 	}
 
 	if (threads.length === 0) return null;
@@ -220,29 +282,42 @@ function demangleV0(raw: string): string | null {
 	const s = raw.slice(2);
 	const parts: string[] = [];
 	let i = 0;
-	while (i < s.length) {
-		const ch = s[i];
-		if (ch >= "1" && ch <= "9") {
-			let j = i;
-			while (j < s.length && s[j] >= "0" && s[j] <= "9") j++;
-			const len = Number(s.slice(i, j));
-			// v0 inserts a `_` separator when the identifier starts with a digit or `_`.
-			let k = j;
-			if (s[k] === "_") k++;
-			const ident = s.slice(k, k + len);
-			if (ident.length === len && IDENT_RE.test(ident)) {
-				parts.push(ident);
-				i = k + len;
+	{
+		const spin5 = (budget4: number): Break | undefined => {
+			if (!(i < s.length)) return BREAK;
+			const ch = s[i];
+			if (ch >= "1" && ch <= "9") {
+				let j = i;
+				{
+					const spin4 = (budget5: number): Break | undefined => {
+						if (!(j < s.length && s[j] >= "0" && s[j] <= "9")) return BREAK;
+						j++;
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
+					};
+					unfold(() => spin4(64));
+				}
+				const len = Number(s.slice(i, j));
+				// v0 inserts a `_` separator when the identifier starts with a digit or `_`.
+				let k = j;
+				if (s[k] === "_") k++;
+				const ident = s.slice(k, k + len);
+				if (ident.length === len && IDENT_RE.test(ident)) {
+					parts.push(ident);
+					i = k + len;
+				} else {
+					i = j;
+				}
+			} else if (ch === "s" || ch === "B") {
+				// Disambiguator (`s<base62>_`) or backref (`B<base62>_`): skip.
+				const m = /^[sB][0-9a-zA-Z]*_/.exec(s.slice(i));
+				i += m ? m[0].length : 1;
 			} else {
-				i = j;
+				i++;
 			}
-		} else if (ch === "s" || ch === "B") {
-			// Disambiguator (`s<base62>_`) or backref (`B<base62>_`): skip.
-			const m = /^[sB][0-9a-zA-Z]*_/.exec(s.slice(i));
-			i += m ? m[0].length : 1;
-		} else {
-			i++;
-		}
+
+			return budget4 === 0 ? undefined : spin5(budget4 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return parts.length > 0 ? parts.join("::") : null;
 }
@@ -250,21 +325,37 @@ function demangleV0(raw: string): string | null {
 function demangleLegacy(s: string): string | null {
 	const parts: string[] = [];
 	let i = 0;
-	while (i < s.length && s[i] >= "0" && s[i] <= "9") {
-		let j = i;
-		while (j < s.length && s[j] >= "0" && s[j] <= "9") j++;
-		const len = Number(s.slice(i, j));
-		const ident = s.slice(j, j + len);
-		if (ident.length !== len) break;
-		if (!LEGACY_HASH_RE.test(ident)) parts.push(unescapeLegacy(ident));
-		i = j + len;
+	{
+		const spin7 = (budget6: number): Break | undefined => {
+			if (!(i < s.length && s[i] >= "0" && s[i] <= "9")) return BREAK;
+			{
+				let j = i;
+				{
+					const spin6 = (budget7: number): Break | undefined => {
+						if (!(j < s.length && s[j] >= "0" && s[j] <= "9")) return BREAK;
+						j++;
+						return budget7 === 0 ? undefined : spin6(budget7 - 1);
+					};
+					unfold(() => spin6(64));
+				}
+				const len = Number(s.slice(i, j));
+				const ident = s.slice(j, j + len);
+				if (ident.length !== len) return BREAK;
+				if (!LEGACY_HASH_RE.test(ident)) parts.push(unescapeLegacy(ident));
+				i = j + len;
+			}
+			return budget6 === 0 ? undefined : spin7(budget6 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return parts.length > 0 ? parts.join("::") : null;
 }
 
 function unescapeLegacy(ident: string): string {
 	let out = ident;
-	for (const [from, to] of LEGACY_ESCAPES) out = out.replaceAll(from, to);
+	each(LEGACY_ESCAPES, ([from, to]) => {
+		out = out.replaceAll(from, to);
+	});
 	return out;
 }
 
@@ -281,7 +372,9 @@ const TOP_FUNCTIONS = 20;
 
 function selfOf(frame: SampleFrame): number {
 	let children = 0;
-	for (const child of frame.children) children += child.count;
+	each(frame.children, child => {
+		children += child.count;
+	});
 	return Math.max(0, frame.count - children);
 }
 
@@ -297,14 +390,16 @@ function buildProfileNode(frame: SampleFrame, demangleCache: Map<string, string>
 		demangleCache.set(frame.symbol, symbol);
 	}
 	const children: ProfileNode[] = [];
-	for (const rawChild of frame.children) {
+	each(frame.children, rawChild => {
 		const child = buildProfileNode(rawChild, demangleCache, mainModule);
 		const existing = children.find(c => c.key === child.key);
 		if (existing) mergeInto(existing, child);
 		else children.push(child);
-	}
+	});
 	let cpu = WAIT_SYMBOLS[frame.symbol] ? 0 : selfOf(frame);
-	for (const child of children) cpu += child.value;
+	each(children, child => {
+		cpu += child.value;
+	});
 	const label = frame.module && frame.module !== mainModule ? `${symbol} (${frame.module})` : symbol;
 	return { key: symbol, label, value: cpu, recursion: 0, children };
 }
@@ -329,9 +424,15 @@ function aggregateSelf(
 				else totals.set(symbol, { cpu: self, module: frame.module });
 			}
 		}
-		for (const child of frame.children) visit(child);
+		each(frame.children, child => {
+			visit(child);
+		});
 	};
-	for (const thread of profile.threads) for (const root of thread.roots) visit(root);
+	each(profile.threads, thread => {
+		each(thread.roots, root => {
+			visit(root);
+		});
+	});
 	return totals;
 }
 
@@ -342,9 +443,13 @@ function dominantWait(thread: SampleThread): string | undefined {
 		if (frame.children.length === 0 && WAIT_SYMBOLS[frame.symbol]) {
 			if (!best || frame.count > best.count) best = { symbol: frame.symbol, count: frame.count };
 		}
-		for (const child of frame.children) visit(child);
+		each(frame.children, child => {
+			visit(child);
+		});
 	};
-	for (const root of thread.roots) visit(root);
+	each(thread.roots, root => {
+		visit(root);
+	});
 	return best?.symbol;
 }
 
@@ -362,7 +467,9 @@ export function renderSampleProfile(text: string): string | null {
 	const annotated = threads.map(thread => {
 		const roots = thread.roots.map(root => buildProfileNode(root, demangleCache, header.process));
 		let cpu = 0;
-		for (const root of roots) cpu += root.value;
+		each(roots, root => {
+			cpu += root.value;
+		});
 		return { thread, roots, cpu };
 	});
 	const processCpu = annotated.reduce((sum, t) => sum + t.cpu, 0);
@@ -388,13 +495,13 @@ export function renderSampleProfile(text: string): string | null {
 
 	const active: typeof annotated = [];
 	const idle: typeof annotated = [];
-	for (const entry of annotated) {
+	each(annotated, entry => {
 		const threshold = Math.max(IDLE_MIN_SAMPLES, entry.thread.total * IDLE_FRACTION);
 		(entry.cpu >= threshold ? active : idle).push(entry);
-	}
+	});
 	active.sort((a, b) => b.cpu - a.cpu);
 
-	for (const { thread, roots, cpu } of active) {
+	each(active, ({ thread, roots, cpu }) => {
 		out.push("");
 		const title = thread.name ? `${thread.name} (Thread_${thread.id})` : `Thread_${thread.id}`;
 		out.push(`## ${title} — ${thread.total} samples, ${cpu} on-CPU (${formatPct(cpu, thread.total)})`);
@@ -406,29 +513,31 @@ export function renderSampleProfile(text: string): string | null {
 			valueWidth: 6,
 		};
 		const kept = roots.filter(root => root.value >= ctx.minValue).sort((a, b) => b.value - a.value);
-		for (const root of kept) renderProfileNode(root, 0, ctx);
+		each(kept, root => {
+			renderProfileNode(root, 0, ctx);
+		});
 		if (kept.length === 0) out.push(`  (no call path above ${ctx.minValue} on-CPU samples)`);
-	}
+	});
 
 	if (idle.length > 0) {
 		out.push("");
 		out.push(`## Idle / negligible threads (${idle.length})`);
-		for (const { thread, cpu } of idle) {
+		each(idle, ({ thread, cpu }) => {
 			const title = thread.name ? `${thread.name} (Thread_${thread.id})` : `Thread_${thread.id}`;
 			const wait = dominantWait(thread);
 			const state = wait ? `blocked in ${wait} (${cpu} on-CPU)` : `${cpu}/${thread.total} samples on-CPU`;
 			out.push(`- ${title}: ${state}`);
-		}
+		});
 	}
 
 	const totals = [...aggregateSelf(profile, demangleCache).entries()].sort((a, b) => b[1].cpu - a[1].cpu);
 	if (totals.length > 0) {
 		out.push("");
 		out.push("## Top functions by self samples (process-wide, blocked time excluded)");
-		for (const [symbol, { cpu, module }] of totals.slice(0, TOP_FUNCTIONS)) {
+		each(totals.slice(0, TOP_FUNCTIONS), ([symbol, { cpu, module }]) => {
 			const suffix = module && module !== header.process ? ` (${module})` : "";
 			out.push(`${String(cpu).padStart(6)} ${formatPct(cpu, processCpu).padStart(6)}  ${symbol}${suffix}`);
-		}
+		});
 	}
 
 	out.push("");

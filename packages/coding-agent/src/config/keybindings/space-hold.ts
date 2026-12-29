@@ -1,4 +1,5 @@
 import type { KeyEvent } from "@oh-my-pi/pi-tui";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Consecutive mechanical (fast + steady) deltas that confirm a configured key is held and start
  *  recording. Needs a sustained metronomic cadence, so jittery typing and deliberate taps never
@@ -41,12 +42,12 @@ const TSP_KEY_NAMES: Readonly<Record<string, string>> = { pageUp: "page_up", pag
 export function tspHoldKey(id: string): string {
 	let name = "";
 	let rest = id;
-	for (const modifier of ["ctrl", "alt", "shift", "super"]) {
+	each(["ctrl", "alt", "shift", "super"], modifier => {
 		// `ctrl++` is Ctrl and the plus key: a modifier needs a key after its `+`.
-		if (!rest.startsWith(`${modifier}+`) || rest.length === modifier.length + 1) continue;
+		if (!rest.startsWith(`${modifier}+`) || rest.length === modifier.length + 1) return;
 		name += `${modifier === "super" ? "cmd" : modifier}+`;
 		rest = rest.slice(modifier.length + 1);
-	}
+	});
 	return name + (TSP_KEY_NAMES[rest] ?? rest);
 }
 

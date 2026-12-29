@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { isEnoent } from "@oh-my-pi/pi-utils";
 import { runBunCli } from "./bun-cli";
 import type { GitSource } from "./git-url";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 interface CommandResult {
 	readonly exitCode: number;
@@ -65,11 +66,11 @@ export async function refreshBunGitCache(source: GitSource, cwd: string): Promis
 	}
 
 	const repositoryUrl = normalizeRepositoryUrl(source.repo);
-	for (const entry of entries) {
-		if (!entry.isDirectory() || !entry.name.endsWith(".git")) continue;
+	await eachAsync(entries, async entry => {
+		if (!entry.isDirectory() || !entry.name.endsWith(".git")) return;
 		const repositoryDir = path.join(cacheDir, entry.name);
 		const originResult = await runCommand(["git", "-C", repositoryDir, "config", "--get", "remote.origin.url"], cwd);
-		if (originResult.exitCode !== 0 || normalizeRepositoryUrl(originResult.stdout.trim()) !== repositoryUrl) continue;
+		if (originResult.exitCode !== 0 || normalizeRepositoryUrl(originResult.stdout.trim()) !== repositoryUrl) return;
 
 		const fetchResult = await runCommand(
 			[
@@ -88,5 +89,5 @@ export async function refreshBunGitCache(source: GitSource, cwd: string): Promis
 		if (fetchResult.exitCode !== 0) {
 			throw new Error(`Failed to refresh Bun's git cache for ${source.host}/${source.path}: ${fetchResult.stderr}`);
 		}
-	}
+	});
 }

@@ -46,6 +46,7 @@ import type {
 } from "./types";
 
 import { cfgLaunchEnabled } from "../tools/settings";
+import { BREAK, each, first, firstAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 type ProcTarget =
 	| { id: string; action: "stdin" | "mode" | "kill" }
@@ -152,10 +153,11 @@ async function streamPage(
 	let nextLine: number | undefined;
 	if (source.binary) notes.push(`Binary output omitted: ${source.uri}`);
 	else {
-		for (const { startLine, endLine } of ranges) {
+		await firstAsync(ranges, async ({ startLine, endLine }) => {
 			let from = Math.max(startLine, firstKept);
 			const end = Math.min(endLine ?? source.lines, source.lines);
-			while (from <= end && linesLeft > 0 && bytesLeft > 0) {
+			await unfoldAsync(async () => {
+				if (!(from <= end && linesLeft > 0 && bytesLeft > 0)) return BREAK;
 				context?.signal?.throwIfAborted();
 				// Don't materialize a large file (or thousands of huge lines) for one display page.
 				const page = await source.readLines(from, Math.min(end - from + 1, linesLeft, 16));
@@ -164,12 +166,12 @@ async function streamPage(
 				if (page.binary) {
 					rows.length = 0;
 					notes.push(`Binary output omitted: ${source.uri}`);
-					break;
+					return BREAK;
 				}
-				if (!page.lines.length) break;
+				if (!page.lines.length) return BREAK;
 				from = page.from;
-				for (const line of page.lines) {
-					if (from > end) break;
+				first(page.lines, line => {
+					if (from > end) return BREAK;
 					const row = formatSingleLine(from, line, false, options?.numbered === true);
 					const bytes = Buffer.byteLength(row) + Number(rows.length > 0);
 					if (bytes > bytesLeft) {
@@ -179,20 +181,20 @@ async function streamPage(
 							from++;
 						}
 						bytesLeft = 0;
-						break;
+						return BREAK;
 					}
 					rows.push(row);
 					if (page.clipped.includes(from)) notes.push(`Line ${from} clipped in capture.`);
 					linesLeft--;
 					bytesLeft -= bytes;
 					from++;
-				}
-			}
+				});
+			});
 			if (from <= end && (!linesLeft || !bytesLeft)) {
 				nextLine = from;
-				break;
+				return BREAK;
 			}
-		}
+		});
 	}
 	if (firstKept > 1) notes.unshift(`lines 1–${firstKept - 1} are no longer kept`);
 	if (nextLine !== undefined) notes.push(`Continue at ${source.uri}:${nextLine}- (${source.lines} complete lines).`);
@@ -351,17 +353,19 @@ export class ProcProtocolHandler implements ProtocolHandler {
 		if (id || procTarget.action !== "stdin") throw new Error(`Not a directory: ${url.rawHref ?? url.href}`);
 
 		const names = new Map<string, "job" | "other">();
-		for (const job of ownerJobs(session)) names.set(job.id, "job");
-		for (const agent of runningAgentsOutsideJobs(session)) {
+		each(ownerJobs(session), job => {
+			names.set(job.id, "job");
+		});
+		each(runningAgentsOutsideJobs(session), agent => {
 			if (!names.has(agent.id)) names.set(agent.id, "other");
-		}
+		});
 		if (cfgLaunchEnabled.get(session.settings)) {
 			const { services } = await listServicesTolerant(session, context?.signal);
-			for (const { key } of services) {
+			each(services, ({ key }) => {
 				// Only an exact job/service collision makes the bare URL ambiguous.
 				if (names.get(key) === "job") names.delete(key);
 				else names.set(key, "other");
-			}
+			});
 		}
 		return Array.from(names.keys(), name => ({ name, fileType: ShellFsFileType.File }));
 	}

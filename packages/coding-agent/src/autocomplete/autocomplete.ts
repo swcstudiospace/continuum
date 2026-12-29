@@ -18,6 +18,15 @@ import {
 	SKILL_NAMESPACE,
 	subsequenceMatch,
 } from "./tokens";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export {
 	extractAtFilePrefix,
@@ -108,12 +117,23 @@ export function subsequenceScore(query: string, target: string): number {
 	let qi = 0;
 	let gaps = 0;
 	let lastMatchIdx = -1;
-	for (let ti = 0; ti < target.length && qi < query.length; ti++) {
-		if (query[qi] === target[ti]) {
-			if (lastMatchIdx >= 0 && ti - lastMatchIdx > 1) gaps++;
-			lastMatchIdx = ti;
-			qi++;
-		}
+	{
+		let cursor = 0;
+		const spin = (ti: number, budget: number): Break | undefined => {
+			if (!(ti < target.length && qi < query.length)) return BREAK;
+			if (query[qi] === target[ti]) {
+				if (lastMatchIdx >= 0 && ti - lastMatchIdx > 1) gaps++;
+				lastMatchIdx = ti;
+				qi++;
+			}
+
+			if (budget === 0) {
+				cursor = ti + 1;
+				return;
+			}
+			return spin(ti + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (qi !== query.length) return 0;
 
@@ -353,21 +373,21 @@ function buildSlashCommandCompletions(
 		let label = "name" in cmd ? name : cmd.label;
 		let descriptionMatch = nameScore === 0;
 		if (lowerPrefix) {
-			for (const alias of getCommandAliases(cmd)) {
-				if (alias === name) continue;
+			each(getCommandAliases(cmd), alias => {
+				if (alias === name) return;
 				const aliasScore = inline
 					? commandBreakoutTier(lowerPrefix, alias.toLowerCase())
 					: scoreCommandTextMatch(lowerPrefix, alias.toLowerCase());
-				if (aliasScore === 0) continue;
+				if (aliasScore === 0) return;
 				// A weaker alias hit still allows Enter to accept a description hit.
 				descriptionMatch = false;
-				if (aliasScore <= score) continue;
+				if (aliasScore <= score) return;
 				score = aliasScore;
 				if (!inline) {
 					value = alias;
 					label = alias;
 				}
-			}
+			});
 		}
 		if (!score) return false;
 		const hint = "argumentHint" in cmd ? cmd.argumentHint : undefined;
@@ -390,25 +410,25 @@ function buildSlashCommandCompletions(
 		return true;
 	};
 
-	for (const cmd of commands) {
+	each(commands, cmd => {
 		const name = getCommandName(cmd);
-		if (!name) continue;
+		if (!name) return;
 		if (midPrompt && !name.startsWith(SKILL_NAMESPACE)) {
 			if (midPrompt === "skills-and-actions" && lowerPrefix && "name" in cmd && cmd.runInline) {
 				rank(cmd, name, commandBreakoutTier(lowerPrefix, name.toLowerCase()), cmd.runInline);
 			}
-			continue;
+			return;
 		}
 		let skillTier = 0;
 		if (name.startsWith(SKILL_NAMESPACE)) {
-			if (midPrompt && !midPromptSkillTokenMatches(lowerPrefix, name, getStaticCommandDescription(cmd))) continue;
+			if (midPrompt && !midPromptSkillTokenMatches(lowerPrefix, name, getStaticCommandDescription(cmd))) return;
 			if (collapseSkills && approachesNamespace) {
 				// Any skill may appear when the user completes or leaves `skill:`.
 				skillCount++;
 				skillIcon ??= cmd.icon;
 				skillIconName ??= cmd.iconName;
 				nextCandidates.push(cmd);
-				continue;
+				return;
 			}
 			skillTier = lowerPrefix
 				? skillBareNameBreakoutTier(lowerPrefix, name.slice(SKILL_NAMESPACE.length).toLowerCase())
@@ -416,12 +436,12 @@ function buildSlashCommandCompletions(
 			if (collapseSkills && skillTier <= commandTier) {
 				// A competing name or alias can stop matching on the next key.
 				if (skillTier) nextCandidates.push(cmd);
-				continue;
+				return;
 			}
 		}
 		const nameScore = Math.max(skillTier, scoreCommandTextMatch(lowerPrefix, name.toLowerCase()));
 		if (rank(cmd, name, nameScore)) nextCandidates?.push(cmd);
-	}
+	});
 	if (skillCount) {
 		const group = {
 			name: SKILL_NAMESPACE,
@@ -459,14 +479,30 @@ function skillBareNameBreakoutTier(lowerPrefix: string, lowerBareName: string): 
 	if (lowerBareName.startsWith(lowerPrefix)) return 900;
 
 	let segmentStart = 0;
-	while (segmentStart < lowerBareName.length) {
-		while (segmentStart < lowerBareName.length && lowerBareName.charCodeAt(segmentStart) !== 45) {
-			segmentStart += 1;
-		}
-		segmentStart += 1;
-		if (segmentStart >= lowerBareName.length) break;
+	{
+		const spin3 = (budget2: number): Returned<number> | Break | undefined => {
+			if (!(segmentStart < lowerBareName.length)) return BREAK;
+			{
+				const spin2 = (budget3: number): Break | undefined => {
+					if (!(segmentStart < lowerBareName.length && lowerBareName.charCodeAt(segmentStart) !== 45))
+						return BREAK;
+					segmentStart += 1;
 
-		if (lowerBareName.startsWith(lowerPrefix, segmentStart)) return 900;
+					return budget3 === 0 ? undefined : spin2(budget3 - 1);
+				};
+				unfold(() => spin2(64));
+			}
+			segmentStart += 1;
+			if (segmentStart >= lowerBareName.length) return BREAK;
+
+			if (lowerBareName.startsWith(lowerPrefix, segmentStart)) return returning(900);
+
+			return budget2 === 0 ? undefined : spin3(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin3(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 
 	return 0;
@@ -475,15 +511,15 @@ function skillBareNameBreakoutTier(lowerPrefix: string, lowerBareName: string): 
 /** A bare skill breaks out only when it beats every ordinary name and alias. */
 function strongestCommandTier(commands: CommandEntry[], lowerPrefix: string): number {
 	let tier = 0;
-	for (const cmd of commands) {
+	firstKernel(commands, cmd => {
 		const name = getCommandName(cmd);
-		if (!name || name.startsWith(SKILL_NAMESPACE)) continue;
+		if (!name || name.startsWith(SKILL_NAMESPACE)) return;
 		tier = Math.max(tier, commandBreakoutTier(lowerPrefix, name.toLowerCase()));
-		for (const alias of getCommandAliases(cmd)) {
+		each(getCommandAliases(cmd), alias => {
 			tier = Math.max(tier, commandBreakoutTier(lowerPrefix, alias.toLowerCase()));
-		}
-		if (tier === 1000) break;
-	}
+		});
+		if (tier === 1000) return BREAK;
+	});
 	return tier;
 }
 
@@ -529,10 +565,10 @@ const DIR_CACHE_EVICT = 50;
 function evictOldest(map: Map<string, unknown>, max: number, count: number): void {
 	if (map.size <= max) return;
 	let remaining = count;
-	for (const key of map.keys()) {
-		if (remaining-- === 0) break;
+	firstKernel(map.keys(), key => {
+		if (remaining-- === 0) return BREAK;
 		map.delete(key);
-	}
+	});
 }
 
 // Combined provider that handles both slash commands and file paths.
@@ -1000,64 +1036,81 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				),
 			);
 
-			for (let index = 0; index < matched.length; index++) {
-				const isDirectory = directoryFlags[index];
-				if (typeof isDirectory !== "boolean") continue;
-				const entry = matched[index]!;
+			{
+				let cursor2 = 0;
+				const spin4 = (index: number, budget4: number): Break | undefined => {
+					if (!(index < matched.length)) return BREAK;
+					const isDirectory = directoryFlags[index];
+					if (typeof isDirectory !== "boolean") {
+						if (budget4 === 0) {
+							cursor2 = index + 1;
+							return;
+						}
+						return spin4(index + 1, budget4 - 1);
+					}
+					const entry = matched[index]!;
 
-				let relativePath: string;
-				const name = entry.name;
-				const displayPrefix = rawPrefix.replace(/\\/g, "/");
+					let relativePath: string;
+					const name = entry.name;
+					const displayPrefix = rawPrefix.replace(/\\/g, "/");
 
-				if (displayPrefix.endsWith("/")) {
-					// If prefix ends with /, append entry to the prefix
-					relativePath = displayPrefix + name;
-				} else if (displayPrefix.includes("/")) {
-					// Preserve ~/ format for home directory paths
-					if (displayPrefix.startsWith("~/")) {
-						const homeRelativeDir = displayPrefix.slice(2); // Remove ~/
-						const dir = path.dirname(homeRelativeDir);
-						relativePath = `~/${dir === "." ? name : path.join(dir, name)}`;
-					} else if (path.isAbsolute(displayPrefix)) {
-						// Absolute path — covers both /unix/paths and Windows C:/drive/paths.
-						// Use string concat with / instead of path.join (which uses platform-native
-						// separators and produces drive-relative results like "C:alpha" when
-						// dirname returns "C:" without a trailing slash).
-						const dir = displayPrefix.slice(0, displayPrefix.lastIndexOf("/"));
-						relativePath = dir === "" || dir === "/" ? `/${name}` : `${dir}/${name}`;
+					if (displayPrefix.endsWith("/")) {
+						// If prefix ends with /, append entry to the prefix
+						relativePath = displayPrefix + name;
+					} else if (displayPrefix.includes("/")) {
+						// Preserve ~/ format for home directory paths
+						if (displayPrefix.startsWith("~/")) {
+							const homeRelativeDir = displayPrefix.slice(2); // Remove ~/
+							const dir = path.dirname(homeRelativeDir);
+							relativePath = `~/${dir === "." ? name : path.join(dir, name)}`;
+						} else if (path.isAbsolute(displayPrefix)) {
+							// Absolute path — covers both /unix/paths and Windows C:/drive/paths.
+							// Use string concat with / instead of path.join (which uses platform-native
+							// separators and produces drive-relative results like "C:alpha" when
+							// dirname returns "C:" without a trailing slash).
+							const dir = displayPrefix.slice(0, displayPrefix.lastIndexOf("/"));
+							relativePath = dir === "" || dir === "/" ? `/${name}` : `${dir}/${name}`;
+						} else {
+							relativePath = path.join(path.dirname(displayPrefix), name);
+							if (displayPrefix.startsWith("./") && !relativePath.startsWith("./")) {
+								relativePath = `./${relativePath}`;
+							}
+						}
 					} else {
-						relativePath = path.join(path.dirname(displayPrefix), name);
-						if (displayPrefix.startsWith("./") && !relativePath.startsWith("./")) {
-							relativePath = `./${relativePath}`;
+						// For standalone entries, preserve ~/ if original prefix was ~/
+						if (displayPrefix.startsWith("~")) {
+							relativePath = `~/${name}`;
+						} else {
+							relativePath = name;
 						}
 					}
-				} else {
-					// For standalone entries, preserve ~/ if original prefix was ~/
-					if (displayPrefix.startsWith("~")) {
-						relativePath = `~/${name}`;
-					} else {
-						relativePath = name;
+
+					// Normalize backslashes to forward slashes so suggestions are consistent
+					// with the user's input (which uses / on all platforms) and work correctly
+					// when inserted back into the editor. Forward slashes are valid on Windows.
+					relativePath = relativePath.replace(/\\/g, "/");
+					const pathValue = isDirectory ? `${relativePath}/` : relativePath;
+					const value = buildCompletionValue(pathValue, {
+						isDirectory,
+						isAtPrefix,
+						isQuotedPrefix,
+					});
+
+					const parentDir = path.posix.dirname(relativePath);
+					suggestions.push({
+						value,
+						label: name + (isDirectory ? "/" : ""),
+						iconName: isDirectory ? "folder" : "file",
+						...(parentDir !== "." && { nativeDetail: parentDir }),
+					});
+
+					if (budget4 === 0) {
+						cursor2 = index + 1;
+						return;
 					}
-				}
-
-				// Normalize backslashes to forward slashes so suggestions are consistent
-				// with the user's input (which uses / on all platforms) and work correctly
-				// when inserted back into the editor. Forward slashes are valid on Windows.
-				relativePath = relativePath.replace(/\\/g, "/");
-				const pathValue = isDirectory ? `${relativePath}/` : relativePath;
-				const value = buildCompletionValue(pathValue, {
-					isDirectory,
-					isAtPrefix,
-					isQuotedPrefix,
-				});
-
-				const parentDir = path.posix.dirname(relativePath);
-				suggestions.push({
-					value,
-					label: name + (isDirectory ? "/" : ""),
-					iconName: isDirectory ? "folder" : "file",
-					...(parentDir !== "." && { nativeDetail: parentDir }),
-				});
+					return spin4(index + 1, budget4 - 1);
+				};
+				unfold(() => spin4(cursor2, 64));
 			}
 
 			// Sort directories first, then alphabetically
@@ -1099,7 +1152,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			// `buildAutocompleteFuzzyDiscoveryProfile`; no extra slice here.
 			const topEntries = filteredMatches;
 			const suggestions: AutocompleteItem[] = [];
-			for (const { path: entryPath, isDirectory } of topEntries) {
+			each(topEntries, ({ path: entryPath, isDirectory }) => {
 				const pathWithoutSlash = isDirectory ? entryPath.slice(0, -1) : entryPath;
 				const displayPath = scopedQuery
 					? this.#scopedPathForDisplay(scopedQuery.displayBase, pathWithoutSlash)
@@ -1119,7 +1172,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 					iconName: isDirectory ? "folder" : "file",
 					nativeDetail: parentDir === "." ? "" : parentDir,
 				});
-			}
+			});
 			return suggestions;
 		} catch {
 			return [];
@@ -1199,16 +1252,31 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	}
 	/** A later slash in a submitted command belongs to its argument text, not a draft action. */
 	#allowsDraftActions(lines: string[], cursorLine: number): boolean {
-		for (let i = 0; i <= cursorLine; i++) {
-			const first = lines[i]?.trimStart();
-			if (!first) continue;
-			const command = /^\/(\S+)(?:\s|$)/.exec(first)?.[1];
-			return (
-				!command ||
-				!this.#commands.some(
-					cmd => commandMatchesNameOrAlias(cmd, command) && (!("allowArgs" in cmd) || cmd.allowArgs !== false),
-				)
-			);
+		{
+			let cursor3 = 0;
+			const spin5 = (i: number, budget5: number): Returned<boolean> | Break | undefined => {
+				if (!(i <= cursorLine)) return BREAK;
+				const first = lines[i]?.trimStart();
+				if (!first) {
+					if (budget5 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin5(i + 1, budget5 - 1);
+				}
+				const command = /^\/(\S+)(?:\s|$)/.exec(first)?.[1];
+				return returning(
+					!command ||
+						!this.#commands.some(
+							cmd =>
+								commandMatchesNameOrAlias(cmd, command) && (!("allowArgs" in cmd) || cmd.allowArgs !== false),
+						),
+				);
+			};
+			{
+				const walked1 = unfold(() => spin5(cursor3, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		return true;
 	}

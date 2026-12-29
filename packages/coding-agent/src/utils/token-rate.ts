@@ -4,6 +4,8 @@
  * Lives in `utils/` so neither the render layer nor the vibe runtime has to
  * depend on the other for a pure arithmetic helper.
  */
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const MIN_DURATION_MS = 100;
 
 type AssistantUsage = {
@@ -36,10 +38,24 @@ function isAssistantMessage(message: MaybeAssistantMessage | undefined): message
 }
 
 function getLastAssistantMessage(messages: ReadonlyArray<MaybeAssistantMessage>): AssistantLikeMessage | null {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i];
-		if (isAssistantMessage(message)) {
-			return message;
+	{
+		let cursor = messages.length - 1;
+		const spin = (i: number, budget: number): Returned<AssistantLikeMessage | null> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const message = messages[i];
+			if (isAssistantMessage(message)) {
+				return returning(message);
+			}
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return null;
@@ -171,13 +187,24 @@ function decayedRate(
 	let sumTime = 0;
 	let evidenceTokens = 0;
 	let evidenceTime = 0;
-	for (let k = 0; k < METER_HALF_LIVES_MS.length; k++) {
-		const f = 2 ** (-dtMs / METER_HALF_LIVES_MS[k]);
-		const integral = (METER_HALF_LIVES_MS[k] / LN2) * (1 - f);
-		evidenceTokens = tokens[k] * f + hiddenRate * integral + pendingTokens;
-		evidenceTime = time[k] * f + integral;
-		sumTokens += evidenceTokens;
-		sumTime += evidenceTime;
+	{
+		let cursor2 = 0;
+		const spin2 = (k: number, budget2: number): Break | undefined => {
+			if (!(k < METER_HALF_LIVES_MS.length)) return BREAK;
+			const f = 2 ** (-dtMs / METER_HALF_LIVES_MS[k]);
+			const integral = (METER_HALF_LIVES_MS[k] / LN2) * (1 - f);
+			evidenceTokens = tokens[k] * f + hiddenRate * integral + pendingTokens;
+			evidenceTime = time[k] * f + integral;
+			sumTokens += evidenceTokens;
+			sumTime += evidenceTime;
+
+			if (budget2 === 0) {
+				cursor2 = k + 1;
+				return;
+			}
+			return spin2(k + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	if (evidenceTokens < METER_MIN_TOKENS || evidenceTime < METER_MIN_TIME_MS) return null;
 	return (sumTokens * 1000) / sumTime;
@@ -321,12 +348,20 @@ export class TokenRateMeter implements TokenRateReading {
 			this.#hiddenSpanMs = this.#hiddenSpanMs * METER_HIDDEN_DECAY + this.#inflightHiddenMs;
 			extra = hidden - this.#inflightHiddenRate * this.#inflightHiddenMs;
 		}
-		for (let k = 0; k < this.#history.length; k++) {
-			const live = this.#inflight[k];
-			// `extra` spread uniformly over the span has kernel weight `time / span`.
-			const corrected = live.tokens + (spanMs > 0 ? (extra * live.time) / spanMs : 0);
-			this.#history[k].tokens += Math.max(0, corrected);
-			this.#history[k].time += live.time;
+		{
+			let k = 0;
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(k < this.#history.length)) return BREAK;
+				const live = this.#inflight[k];
+				// `extra` spread uniformly over the span has kernel weight `time / span`.
+				const corrected = live.tokens + (spanMs > 0 ? (extra * live.time) / spanMs : 0);
+				this.#history[k].tokens += Math.max(0, corrected);
+				this.#history[k].time += live.time;
+
+				k++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		this.#clearInflight();
 	}
@@ -334,7 +369,9 @@ export class TokenRateMeter implements TokenRateReading {
 	/** Drop the window; the readout goes blank until a new run accumulates enough tokens. */
 	reset(): void {
 		this.#clearInflight();
-		for (const sums of this.#history) sums.reset();
+		each(this.#history, sums => {
+			sums.reset();
+		});
 	}
 	/**
 	 * Seed the window from a completed turn (`outputTokens` over `durationMs`),
@@ -349,19 +386,27 @@ export class TokenRateMeter implements TokenRateReading {
 		}
 		this.#clearInflight();
 		const scale = Math.max(1, METER_MIN_TOKENS / outputTokens, METER_MIN_TIME_MS / durationMs);
-		for (const sums of this.#history) {
+		each(this.#history, sums => {
 			sums.tokens = outputTokens * scale;
 			sums.time = durationMs * scale;
-		}
+		});
 	}
 
 	/** Tokens per second over the decayed window, or null until enough tokens have accumulated. */
 	rate(nowMs: number = Date.now()): number | null {
 		const dtMs = this.#startedAt === null ? 0 : nowMs - this.#advancedTo;
 		const hiddenRate = this.#hiding ? this.#inflightHiddenRate : 0;
-		for (let k = 0; k < this.#history.length; k++) {
-			this.#readTokens[k] = this.#history[k].tokens + this.#inflight[k].tokens;
-			this.#readTime[k] = this.#history[k].time + this.#inflight[k].time;
+		{
+			let k = 0;
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(k < this.#history.length)) return BREAK;
+				this.#readTokens[k] = this.#history[k].tokens + this.#inflight[k].tokens;
+				this.#readTime[k] = this.#history[k].time + this.#inflight[k].time;
+
+				k++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		return decayedRate(this.#readTokens, this.#readTime, dtMs, hiddenRate, this.#countPending());
 	}
@@ -374,15 +419,28 @@ export class TokenRateMeter implements TokenRateReading {
 		this.#revision++;
 		const hiddenRate = this.#hiding ? this.#inflightHiddenRate : 0;
 		if (this.#hiding) this.#inflightHiddenMs += dtMs;
-		for (let k = 0; k < this.#history.length; k++) {
-			this.#history[k].advance(dtMs, false, 0);
-			this.#inflight[k].advance(dtMs, true, hiddenRate);
+		{
+			let cursor3 = 0;
+			const spin5 = (k: number, budget5: number): Break | undefined => {
+				if (!(k < this.#history.length)) return BREAK;
+				this.#history[k].advance(dtMs, false, 0);
+				this.#inflight[k].advance(dtMs, true, hiddenRate);
+
+				if (budget5 === 0) {
+					cursor3 = k + 1;
+					return;
+				}
+				return spin5(k + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor3, 64));
 		}
 	}
 
 	#clearInflight(): void {
 		this.#revision++;
-		for (const sums of this.#inflight) sums.reset();
+		each(this.#inflight, sums => {
+			sums.reset();
+		});
 		this.#startedAt = null;
 		this.#inflightLocal = 0;
 		this.#inflightHiddenRate = 0;
@@ -417,7 +475,9 @@ export class TokenRateMeter implements TokenRateReading {
 		if (text.length === 0) return;
 		this.#advance(nowMs);
 		const tokens = this.#count(text);
-		for (const sums of this.#inflight) sums.tokens += tokens;
+		each(this.#inflight, sums => {
+			sums.tokens += tokens;
+		});
 		this.#inflightLocal += tokens;
 	}
 }

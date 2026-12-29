@@ -43,6 +43,7 @@ import type {
 	SchemeSpec,
 	UrlCompletion,
 } from "./types";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const FULL_SHA_RE = /^[0-9a-f]{40}$/i;
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -91,8 +92,8 @@ async function collectLooseTags(dir: string, prefix: string, out: Set<string>): 
 	} catch (err) {
 		return err instanceof Error && (err as NodeJS.ErrnoException).code === "ENOENT";
 	}
-	for (const entry of entries) {
-		if (entry.name.endsWith(".lock")) continue;
+	await eachAsync(entries, async entry => {
+		if (entry.name.endsWith(".lock")) return;
 		const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
 		const fullPath = path.join(dir, entry.name);
 		if (entry.isDirectory()) {
@@ -100,7 +101,7 @@ async function collectLooseTags(dir: string, prefix: string, out: Set<string>): 
 		} else if (entry.isFile() || entry.isSymbolicLink()) {
 			out.add(rel);
 		}
-	}
+	});
 	return true;
 }
 
@@ -112,17 +113,17 @@ async function collectPackedTags(packedRefsPath: string, out: Set<string>): Prom
 		return err instanceof Error && (err as NodeJS.ErrnoException).code === "ENOENT";
 	}
 	const tagPrefix = "refs/tags/";
-	for (const line of text.split(/\r?\n/)) {
+	each(text.split(/\r?\n/), line => {
 		const trimmed = line.trim();
-		if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("^")) continue;
+		if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("^")) return;
 		const spaceIdx = trimmed.search(/\s+/);
-		if (spaceIdx === -1) continue;
+		if (spaceIdx === -1) return;
 		const refName = trimmed.slice(spaceIdx).trim();
 		if (refName.startsWith(tagPrefix)) {
 			const tagName = refName.slice(tagPrefix.length);
 			if (tagName) out.add(tagName);
 		}
-	}
+	});
 	return true;
 }
 
@@ -156,7 +157,7 @@ function decodeTargetPath(url: InternalUrl): string {
 	const stripped = (rawPath.startsWith("/") ? rawPath.slice(1) : rawPath).replace(/\/+$/, "");
 	if (!stripped) return "";
 	const decodedSegments: string[] = [];
-	for (const seg of stripped.split("/")) {
+	each(stripped.split("/"), seg => {
 		let decoded: string;
 		try {
 			decoded = decodeURIComponent(seg);
@@ -167,7 +168,7 @@ function decodeTargetPath(url: InternalUrl): string {
 			throw new Error(`Invalid git:// URL: empty path segment in '${rawPath}'`);
 		}
 		decodedSegments.push(decoded);
-	}
+	});
 	return decodedSegments.join("/");
 }
 
@@ -293,7 +294,7 @@ function formatNumstat(entries: readonly VcsNumstatEntry[]): string[] {
 	let totalAdded = 0;
 	let totalRemoved = 0;
 	const lines: string[] = [];
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (entry.skipped) {
 			lines.push(`- \`${entry.path}\` (skipped: exceeds diff input limit)`);
 		} else if (entry.added === undefined && entry.removed === undefined) {
@@ -305,7 +306,7 @@ function formatNumstat(entries: readonly VcsNumstatEntry[]): string[] {
 			totalRemoved += removed;
 			lines.push(`- \`${entry.path}\` (+${added} -${removed})`);
 		}
-	}
+	});
 	lines.unshift(`Files changed: ${entries.length} (+${totalAdded} -${totalRemoved})`, "");
 	return lines;
 }
@@ -397,10 +398,10 @@ async function resolveOverview(
 		} else {
 			visibleBranches = branches.slice(0, OVERVIEW_BRANCH_LIMIT);
 		}
-		for (const branch of visibleBranches) {
+		each(visibleBranches, branch => {
 			const marker = head.branch === branch ? " *(HEAD)*" : "";
 			lines.push(`- \`${branch}\`${marker}`);
-		}
+		});
 		if (branches.length > visibleBranches.length) {
 			lines.push(`- … (+${branches.length - visibleBranches.length} more)`);
 		}
@@ -409,14 +410,14 @@ async function resolveOverview(
 
 	if (worktrees.length > 1) {
 		lines.push(`## Worktrees (${worktrees.length})`);
-		for (const wt of worktrees) {
+		each(worktrees, wt => {
 			const refLabel = wt.branch
 				? wt.branch.replace(/^refs\/heads\//, "")
 				: wt.head
 					? shortSha(wt.head)
 					: "detached";
 			lines.push(`- \`${wt.path}\` (\`${refLabel}\`)`);
-		}
+		});
 		lines.push("");
 	}
 
@@ -425,9 +426,9 @@ async function resolveOverview(
 		lines.push("- (none)");
 	} else {
 		const visible = tags.slice(0, OVERVIEW_TAG_LIMIT);
-		for (const tag of visible) {
+		each(visible, tag => {
 			lines.push(`- \`${tag}\``);
-		}
+		});
 		if (tags.length > visible.length) {
 			lines.push(`- … (+${tags.length - visible.length} more)`);
 		}
@@ -438,14 +439,14 @@ async function resolveOverview(
 	if (recentCommits.length === 0) {
 		lines.push("- (none)");
 	} else {
-		for (const entry of recentCommits) {
+		each(recentCommits, entry => {
 			const spaceIdx = entry.indexOf(" ");
 			if (spaceIdx === -1) {
 				lines.push(`- \`${entry}\``);
 			} else {
 				lines.push(`- \`${entry.slice(0, spaceIdx)}\` ${entry.slice(spaceIdx + 1)}`);
 			}
-		}
+		});
 	}
 
 	return buildResource(url, lines.join("\n"), { immutable: false });
@@ -478,8 +479,19 @@ async function renderPatchSection(
 				if (artifactId) {
 					const url = spillUrl(artifactId);
 					let lineCount = 1;
-					for (let i = 0; i < patch.length; i++) {
-						if (patch.charCodeAt(i) === 10) lineCount++;
+					{
+						let cursor = 0;
+						const spin = (i: number, budget: number): Break | undefined => {
+							if (!(i < patch.length)) return BREAK;
+							if (patch.charCodeAt(i) === 10) lineCount++;
+
+							if (budget === 0) {
+								cursor = i + 1;
+								return;
+							}
+							return spin(i + 1, budget - 1);
+						};
+						unfold(() => spin(cursor, 64));
 					}
 					return {
 						lines: [
@@ -785,34 +797,56 @@ async function resolveStatus(
 	const untrackedPaths: string[] = [];
 
 	const tokens = porcelain.split("\0");
-	for (let i = 0; i < tokens.length; i++) {
-		const entry = tokens[i];
-		if (!entry || entry.length < 4) continue;
-		const x = entry[0]!;
-		const y = entry[1]!;
-		const xy = entry.slice(0, 2);
-		const filePath = entry.slice(3);
-		let origPath: string | undefined;
-		if (x === "R" || x === "C" || y === "R" || y === "C") {
-			origPath = tokens[++i];
-		}
-		if (xy === "??") {
-			untrackedPaths.push(filePath);
-			continue;
-		}
-		if (xy === "!!") continue;
-		if (x === "U" || y === "U" || xy === "AA" || xy === "DD") {
-			unmerged.push(`- \`${xy}\` \`${filePath}\``);
-			continue;
-		}
-		if (x !== " ") {
-			const label = origPath && (x === "R" || x === "C") ? `\`${origPath}\` → \`${filePath}\`` : `\`${filePath}\``;
-			staged.push(`- \`${x}\` ${label}`);
-		}
-		if (y !== " ") {
-			const label = origPath && (y === "R" || y === "C") ? `\`${origPath}\` → \`${filePath}\`` : `\`${filePath}\``;
-			unstaged.push(`- \`${y}\` ${label}`);
-		}
+	{
+		let i = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			const entry = tokens[i];
+			if (!entry || entry.length < 4) {
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			const x = entry[0]!;
+			const y = entry[1]!;
+			const xy = entry.slice(0, 2);
+			const filePath = entry.slice(3);
+			let origPath: string | undefined;
+			if (x === "R" || x === "C" || y === "R" || y === "C") {
+				origPath = tokens[++i];
+			}
+			if (xy === "??") {
+				untrackedPaths.push(filePath);
+				{
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+			}
+			if (xy === "!!") {
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			if (x === "U" || y === "U" || xy === "AA" || xy === "DD") {
+				unmerged.push(`- \`${xy}\` \`${filePath}\``);
+				{
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+			}
+			if (x !== " ") {
+				const label =
+					origPath && (x === "R" || x === "C") ? `\`${origPath}\` → \`${filePath}\`` : `\`${filePath}\``;
+				staged.push(`- \`${x}\` ${label}`);
+			}
+			if (y !== " ") {
+				const label =
+					origPath && (y === "R" || y === "C") ? `\`${origPath}\` → \`${filePath}\`` : `\`${filePath}\``;
+				unstaged.push(`- \`${y}\` ${label}`);
+			}
+
+			i++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 
 	const lines: string[] = ["# Git Status", "", "## HEAD", formatHeadLine(head)];
@@ -903,11 +937,11 @@ async function resolveLog(
 	if (entries.length === 0) {
 		lines.push("No commits matched.");
 	} else {
-		for (const entry of entries) {
+		each(entries, entry => {
 			const dateOnly = entry.date.slice(0, 10) || entry.date;
 			const subject = entry.subject ? ` ${entry.subject}` : "";
 			lines.push(`- \`${entry.shortSha}\` (${dateOnly}, ${entry.authorName})${subject}`);
-		}
+		});
 	}
 	return buildResource(url, lines.join("\n"), { immutable: false });
 }
@@ -963,14 +997,14 @@ async function resolveBranch(
 	const commitLines: string[] = [];
 	if (head.commit && head.commit === resolved) {
 		const onelines = await repo.logOnelines(BRANCH_COMMIT_LIMIT, signal).catch(() => [] as string[]);
-		for (const entry of onelines) {
+		each(onelines, entry => {
 			const spaceIdx = entry.indexOf(" ");
 			if (spaceIdx === -1) {
 				commitLines.push(`- \`${entry}\``);
 			} else {
 				commitLines.push(`- \`${entry.slice(0, spaceIdx)}\` ${entry.slice(spaceIdx + 1)}`);
 			}
-		}
+		});
 	} else {
 		const rangeBase = baseRef?.sha ?? head.commit;
 		if (rangeBase && rangeBase !== resolved) {
@@ -979,11 +1013,11 @@ async function resolveBranch(
 			const recentDetails = await Promise.all(
 				recentShas.map(sha => repo.commitDetails(sha, signal).catch(() => null)),
 			);
-			for (const item of recentDetails) {
-				if (!item) continue;
+			each(recentDetails, item => {
+				if (!item) return;
 				const subject = commitSubject(item.message);
 				commitLines.push(`- \`${shortSha(item.sha)}\`${subject ? ` ${subject}` : ""}`);
-			}
+			});
 		}
 	}
 
@@ -1184,31 +1218,31 @@ export class GitProtocolHandler implements ProtocolHandler {
 				{ value: "diff/staged", label: "diff/staged", description: "staged changes" },
 				{ value: "diff/unstaged", label: "diff/unstaged", description: "unstaged changes" },
 			];
-			for (const branch of branches.slice(0, COMPLETE_BRANCH_LIMIT)) {
+			each(branches.slice(0, COMPLETE_BRANCH_LIMIT), branch => {
 				candidates.push({
 					value: `branch/${branch}`,
 					label: branch,
 					description: "branch",
 				});
-			}
-			for (const entry of commits) {
+			});
+			each(commits, entry => {
 				const spaceIdx = entry.indexOf(" ");
 				const sha = spaceIdx === -1 ? entry : entry.slice(0, spaceIdx);
 				const subject = spaceIdx === -1 ? "" : entry.slice(spaceIdx + 1);
-				if (!sha) continue;
+				if (!sha) return;
 				candidates.push({
 					value: `commit/${sha}`,
 					label: sha,
 					description: subject || "commit",
 				});
-			}
-			for (const tag of tags.slice(0, COMPLETE_TAG_LIMIT)) {
+			});
+			each(tags.slice(0, COMPLETE_TAG_LIMIT), tag => {
 				candidates.push({
 					value: `tag/${tag}`,
 					label: tag,
 					description: "tag",
 				});
-			}
+			});
 
 			const normalizedQuery = query.trim().toLowerCase();
 			if (!normalizedQuery) return candidates;

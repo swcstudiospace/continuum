@@ -15,6 +15,7 @@ import { authoredPatchCompat, type ModelPatch, mergeCompat, mergeRemoteCompactio
 import { parseModelString } from "./model-selector";
 import { matchesModelOverrideKey } from "./models-config";
 import type { ModelOverride, ProviderAuthMode } from "./models-config-schema";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 export interface CustomModelDefinitionLike extends ModelPatch {
 	id: string;
 	api?: Api;
@@ -257,10 +258,10 @@ export function resolveModelOverrideWithAliases(
 	hasLiveModel: (provider: string, id: string) => boolean,
 ): ModelOverride | undefined {
 	let layered: ModelOverride | undefined;
-	for (const [key, override] of overrides) {
-		if (!key.includes("*") || !matchesModelOverrideKey(key, model.id)) continue;
+	each(overrides, ([key, override]) => {
+		if (!key.includes("*") || !matchesModelOverrideKey(key, model.id)) return;
 		layered = layered ? layerOverride(layered, override) : override;
-	}
+	});
 	const own = findOwnModelOverride(overrides, model, hasLiveModel);
 	if (!own) return layered;
 	return layered ? layerOverride(layered, own) : own;
@@ -273,17 +274,23 @@ function findOwnModelOverride(
 ): ModelOverride | undefined {
 	const direct = overrides.get(model.id);
 	if (direct) return direct;
-	for (const rawId of getVariantAliasSources(model.provider, model.id)) {
-		if (hasLiveModel(model.provider, rawId)) continue;
-		const remapped = overrides.get(rawId);
-		if (remapped) {
-			logger.debug("model override re-keyed through variant alias", {
-				provider: model.provider,
-				from: rawId,
-				to: model.id,
-			});
-			return remapped;
-		}
+	{
+		const walked = first(
+			getVariantAliasSources(model.provider, model.id),
+			(rawId): Returned<ModelOverride | undefined> | undefined => {
+				if (hasLiveModel(model.provider, rawId)) return;
+				const remapped = overrides.get(rawId);
+				if (remapped) {
+					logger.debug("model override re-keyed through variant alias", {
+						provider: model.provider,
+						from: rawId,
+						to: model.id,
+					});
+					return returning(remapped);
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

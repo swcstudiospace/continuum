@@ -1,3 +1,5 @@
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface ToolsMarkdownBindings {
 	tools: ReadonlyArray<{ description: string; name: string }>;
 	/** Tools mounted as commands, listed after the active set. */
@@ -17,13 +19,13 @@ export function buildToolsMarkdown(bindings: ToolsMarkdownBindings): string {
 	}
 
 	const rows: string[] = [];
-	for (const tool of bindings.tools) {
+	each(bindings.tools, tool => {
 		const description = escapeTableCell(tool.description) || "No description provided.";
 		rows.push(`| \`${tool.name}\` | ${description} |`);
-	}
-	for (const mounted of bindings.mountedCommands ?? []) {
+	});
+	each(bindings.mountedCommands ?? [], mounted => {
 		rows.push(`| \`${mounted.name}\` | ${escapeTableCell(mounted.summary) || "No description provided."} |`);
-	}
+	});
 
 	return ["| Tool | Description |", "|------|-------------|", ...rows].join("\n");
 }

@@ -1,12 +1,13 @@
 import type { Extension, ExtensionFlag } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Collect registered CLI flags in binding order; the last registration wins. */
 export function aggregateExtensionFlags(extensions: readonly Extension[]): Map<string, ExtensionFlag> {
 	const allFlags = new Map<string, ExtensionFlag>();
-	for (const extension of extensions) {
-		for (const [name, flag] of extension.flags) {
+	each(extensions, extension => {
+		each(extension.flags, ([name, flag]) => {
 			allFlags.set(name, flag);
-		}
-	}
+		});
+	});
 	return allFlags;
 }

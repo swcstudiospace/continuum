@@ -7,6 +7,7 @@ import type { SlashCommand } from "../discovery";
 import { loadCapability } from "../discovery";
 import { EMBEDDED_COMMAND_TEMPLATES } from "../task/commands";
 import { parseCommandArgs } from "../utils/command-args";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type SlashCommandSource = "extension" | "prompt" | "skill";
 
@@ -97,9 +98,9 @@ export async function loadSlashCommands(options: LoadSlashCommandsOptions = {}):
 	});
 
 	const seenNames = new Set(fileCommands.map(cmd => cmd.name));
-	for (const cmd of EMBEDDED_SLASH_COMMANDS) {
+	each(EMBEDDED_SLASH_COMMANDS, cmd => {
 		const name = cmd.name.replace(/\.md$/, "");
-		if (seenNames.has(name)) continue;
+		if (seenNames.has(name)) return;
 
 		const { description, body, argumentHint, side } = parseCommandTemplate(cmd.content, {
 			source: `embedded:${cmd.name}`,
@@ -114,7 +115,7 @@ export async function loadSlashCommands(options: LoadSlashCommandsOptions = {}):
 			source: "bundled",
 		});
 		seenNames.add(name);
-	}
+	});
 
 	return fileCommands;
 }

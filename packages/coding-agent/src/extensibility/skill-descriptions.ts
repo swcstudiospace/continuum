@@ -28,6 +28,7 @@ import { CostCapError, type CostGateApi } from "../session/cost-gate";
 import { journalCompletion, type ModelUsageLedger } from "../session/model-usage-journal";
 import { Semaphore } from "../task/parallel";
 import type { Skill } from "./skills";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_PREVIEW_CHARS = 100;
 // A sentence or word cut shorter than this discards too much; cut at the budget instead.
@@ -496,7 +497,9 @@ export class RoutingHintCatalog {
 		});
 		if (!store || misses.size === 0) return rendered;
 		if (this.#deferred) {
-			for (const [key, request] of misses) this.#deferred.set(key, request);
+			each(misses, ([key, request]) => {
+				this.#deferred!.set(key, request);
+			});
 		} else {
 			this.#schedule(store, misses);
 		}
@@ -533,15 +536,15 @@ export class RoutingHintCatalog {
 		// synchronous prompt rendering has finished.
 		const lock = this.#lock;
 		let batchModel: Promise<string | undefined> | undefined;
-		for (const [key, request] of misses) {
+		each(misses, ([key, request]) => {
 			const job = `${store.path}:${key}`;
-			if (inFlight.has(job)) continue;
+			if (inFlight.has(job)) return;
 			batchModel ??= Promise.resolve().then(() => compressor.modelKey());
 			const pending = compressHint(store, compressor, batchModel, request, lock && (() => lock(job))).finally(() =>
 				inFlight.delete(job),
 			);
 			inFlight.set(job, pending);
-		}
+		});
 	}
 }
 

@@ -18,6 +18,7 @@ import { isRecord } from "@oh-my-pi/pi-utils";
 import { createConfigHeaderResolver } from "./resolve-config-value";
 import { SPECIAL_MODEL_MANAGER_PROVIDER_IDS } from "./model-provider-discovery";
 import type { ModelOverride } from "./models-config-schema";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 /** Provider override config (baseUrl, headers, apiKey, compat, transport). */
 export interface ProviderOverride {
 	baseUrl?: string;
@@ -146,11 +147,11 @@ function isAuthoritativeProjectCatalogModel(model: Model<Api>): boolean {
 
 export function providersWithAuthoritativeProjectCatalog(models: readonly Model<Api>[]): Set<string> {
 	const providers = new Set<string>();
-	for (const model of models) {
+	each(models, model => {
 		if (isAuthoritativeProjectCatalogModel(model)) {
 			providers.add(model.provider);
 		}
-	}
+	});
 	return providers;
 }
 
@@ -187,8 +188,20 @@ export function mergeByModelKey<T extends { provider: string; id: string }>(
 		}
 		return ids;
 	};
-	for (let i = 0; i < merged.length; i += 1) idsOf(merged[i].provider).set(merged[i].id, i);
-	for (const entry of incoming) {
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < merged.length)) return BREAK;
+			idsOf(merged[i].provider).set(merged[i].id, i);
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
+	each(incoming, entry => {
 		const ids = idsOf(entry.provider);
 		const existingIndex = ids.get(entry.id);
 		if (existingIndex !== undefined) {
@@ -197,7 +210,7 @@ export function mergeByModelKey<T extends { provider: string; id: string }>(
 			merged.push(combine(undefined, entry));
 			ids.set(entry.id, merged.length - 1);
 		}
-	}
+	});
 	return merged;
 }
 export function mergeCompat<TBase extends object | undefined, TOverride extends object | undefined>(
@@ -208,11 +221,11 @@ export function mergeCompat<TBase extends object | undefined, TOverride extends 
 	if (!overrideCompat) return baseCompat;
 
 	const merged: Record<string, unknown> = { ...(baseCompat as Record<string, unknown>) };
-	for (const [key, overrideValue] of Object.entries(overrideCompat)) {
+	each(Object.entries(overrideCompat), ([key, overrideValue]) => {
 		const baseValue = (baseCompat as Record<string, unknown>)[key];
 		merged[key] =
 			isRecord(baseValue) && isRecord(overrideValue) ? mergeCompat(baseValue, overrideValue) : overrideValue;
-	}
+	});
 	return merged as TBase & TOverride;
 }
 

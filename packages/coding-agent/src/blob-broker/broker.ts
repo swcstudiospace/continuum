@@ -37,6 +37,7 @@ import type { BlobPublication, BlobUploadRequest, RemoteDeleteAction } from "./p
 import { BlobRegistry, type BlobRegistryEntry, EXT_BY_MIME, type LazyBlobFetcher } from "./store";
 import { type DestinationProcessContext, DestinationUnavailableError } from "./uploader-runtime";
 import { createConfiguredUploader, memoizeUploader } from "./uploaders";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Turns blob bytes into externally fetchable publications. */
 export interface BlobBackend {
@@ -413,28 +414,31 @@ export class LocalBlobBackend implements BlobBackend {
 		const errors: string[] = [];
 		let attempted = 0;
 		let deleted = 0;
-		for (const action of plan.remoteDeletes) {
-			attempted++;
-			try {
-				const response = await this.#fetch(action.url, {
-					method: action.method,
-					...(action.headers !== undefined ? { headers: action.headers } : {}),
-					...(action.body !== undefined ? { body: action.body } : {}),
-				});
-				if (response.ok) {
-					succeeded.add(action);
-					deleted++;
-				} else {
-					errors.push(`remote delete ${attempted} failed with HTTP ${response.status}`);
-				}
+		// With nothing to delete remotely, apply in the same turn as the plan.
+		if (plan.remoteDeletes.length > 0) {
+			await eachAsync(plan.remoteDeletes, async action => {
+				attempted++;
 				try {
-					await response.body?.cancel();
+					const response = await this.#fetch(action.url, {
+						method: action.method,
+						...(action.headers !== undefined ? { headers: action.headers } : {}),
+						...(action.body !== undefined ? { body: action.body } : {}),
+					});
+					if (response.ok) {
+						succeeded.add(action);
+						deleted++;
+					} else {
+						errors.push(`remote delete ${attempted} failed with HTTP ${response.status}`);
+					}
+					try {
+						await response.body?.cancel();
+					} catch {
+						// The status above is authoritative; body disposal is best-effort.
+					}
 				} catch {
-					// The status above is authoritative; body disposal is best-effort.
+					errors.push(`remote delete ${attempted} request failed`);
 				}
-			} catch {
-				errors.push(`remote delete ${attempted} request failed`);
-			}
+			});
 		}
 		const applied = this.#store.purge(
 			{ ...request, apply: true },

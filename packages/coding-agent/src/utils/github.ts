@@ -1,6 +1,7 @@
 import { $which, isRecord } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../tools/tool-errors";
 import { FORGE_NON_INTERACTIVE_ENV, type ForgeCliResult, type ForgeCliSpec, runForgeCli } from "./forge-cli";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options shaping `gh` failure messages and output handling. */
 export interface GhCommandOptions {
@@ -70,10 +71,10 @@ function parseGitHubApiErrorMessages(stdout: string): string[] {
 	const summary = describeGitHubApiError(payload.message);
 	if (summary) messages.add(summary);
 	if (Array.isArray(payload.errors)) {
-		for (const error of payload.errors) {
+		each(payload.errors, error => {
 			const message = describeGitHubApiError(error);
 			if (message) messages.add(message);
-		}
+		});
 	}
 	return [...messages];
 }

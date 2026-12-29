@@ -2,6 +2,7 @@ import { isRecord, logger } from "@oh-my-pi/pi-utils";
 import { stringifyYamlConfig } from "@oh-my-pi/pi-utils/yaml-config";
 import { YAML } from "bun";
 import { type Document, isMap, isScalar, isSeq, parseDocument, visit } from "yaml";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface BlockStyle {
 	/** Spaces per nesting level. */
@@ -54,10 +55,10 @@ function reconcileMap(
 	base: Record<string, unknown>,
 	target: Record<string, unknown>,
 ): void {
-	for (const key of new Set([...Object.keys(base), ...Object.keys(target)])) {
+	each(new Set([...Object.keys(base), ...Object.keys(target)]), key => {
 		const before = base[key];
 		const value = target[key];
-		if (Bun.deepEquals(before, value)) continue;
+		if (Bun.deepEquals(before, value)) return;
 		const childPath = [...path, key];
 		if (Object.hasOwn(base, key) && !doc.hasIn(childPath)) {
 			throw new Error(`key "${childPath.join(".")}" is not a string key in the document`);
@@ -69,7 +70,7 @@ function reconcileMap(
 		} else {
 			doc.setIn(childPath, value);
 		}
-	}
+	});
 }
 
 function reconcile(source: string, target: Record<string, unknown>): string {

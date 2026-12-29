@@ -5,6 +5,7 @@ import {
 } from "@oh-my-pi/pi-natives";
 import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import { DEFAULT_TAB_WIDTH } from "@oh-my-pi/pi-utils";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export { replaceTabs };
 
@@ -32,31 +33,42 @@ function ellipsisText(kind: Ellipsis): string {
  */
 function activeBackground(prefix: string): string | undefined {
 	let background: string | undefined;
-	for (const match of prefix.matchAll(SGR_SEQUENCE)) {
+	each(prefix.matchAll(SGR_SEQUENCE), match => {
 		const params = match[1]!.split(";");
-		for (let i = 0; i < params.length; i++) {
-			const raw = params[i]!;
-			if (raw.includes(":")) {
-				if (raw.startsWith("48:")) background = `\x1b[${raw}m`;
-				continue;
-			}
-			const code = Number(raw);
-			if (raw === "" || code === 0 || code === 49) {
-				background = undefined;
-			} else if (code === 38 || code === 48) {
-				const mode = params[i + 1];
-				const extra = mode === "5" ? 2 : mode === "2" ? 4 : 0;
-				if (extra > 0 && i + extra < params.length) {
-					if (code === 48) {
-						background = `\x1b[${params.slice(i, i + extra + 1).join(";")}m`;
+		{
+			let i = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i < params.length)) return BREAK;
+				const raw = params[i]!;
+				if (raw.includes(":")) {
+					if (raw.startsWith("48:")) background = `\x1b[${raw}m`;
+					{
+						i++;
+						return budget === 0 ? undefined : spin(budget - 1);
 					}
-					i += extra;
 				}
-			} else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) {
-				background = `\x1b[${code}m`;
-			}
+				const code = Number(raw);
+				if (raw === "" || code === 0 || code === 49) {
+					background = undefined;
+				} else if (code === 38 || code === 48) {
+					const mode = params[i + 1];
+					const extra = mode === "5" ? 2 : mode === "2" ? 4 : 0;
+					if (extra > 0 && i + extra < params.length) {
+						if (code === 48) {
+							background = `\x1b[${params.slice(i, i + extra + 1).join(";")}m`;
+						}
+						i += extra;
+					}
+				} else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) {
+					background = `\x1b[${code}m`;
+				}
+
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
-	}
+	});
 	return background;
 }
 

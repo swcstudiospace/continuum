@@ -20,6 +20,7 @@ import { createImageHostUploader } from "./uploaders-image-hosts";
 import { createLegacyUploader } from "./uploaders-legacy";
 import { createObjectStorageUploader } from "./uploaders-object-storage";
 import { createSelfHostedUploader } from "./uploaders-self-hosted";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const UPLOAD_TIMEOUT_MS = 60_000;
 const URL_PATTERN = /https?:\/\/\S+/g;
@@ -41,36 +42,59 @@ export function splitCommandTemplate(template: string, platform: NodeJS.Platform
 		if (quote === '"') return next === '"';
 		return next === '"' || next === "'" || next === " " || next === "\t";
 	};
-	for (let i = 0; i < template.length; i++) {
-		const ch = template[i];
-		if (quote === "'") {
-			if (ch === "'") quote = undefined;
-			else current += ch;
-			continue;
-		}
-		if (ch === "\\" && i + 1 < template.length && isEscape(template[i + 1])) {
-			current += template[++i];
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < template.length)) return BREAK;
+			const ch = template[i];
+			if (quote === "'") {
+				if (ch === "'") quote = undefined;
+				else current += ch;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (ch === "\\" && i + 1 < template.length && isEscape(template[i + 1])) {
+				current += template[++i];
+				started = true;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (quote === '"') {
+				if (ch === '"') quote = undefined;
+				else current += ch;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (ch === '"' || ch === "'") {
+				quote = ch;
+				started = true;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (ch === " " || ch === "\t") {
+				if (started) argv.push(current);
+				current = "";
+				started = false;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			current += ch;
 			started = true;
-			continue;
-		}
-		if (quote === '"') {
-			if (ch === '"') quote = undefined;
-			else current += ch;
-			continue;
-		}
-		if (ch === '"' || ch === "'") {
-			quote = ch;
-			started = true;
-			continue;
-		}
-		if (ch === " " || ch === "\t") {
-			if (started) argv.push(current);
-			current = "";
-			started = false;
-			continue;
-		}
-		current += ch;
-		started = true;
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (started) argv.push(current);
 	return argv;
@@ -79,9 +103,9 @@ export function splitCommandTemplate(template: string, platform: NodeJS.Platform
 /** Last URL printed on stdout wins; uploader tools often log progress first. */
 export function extractUploadUrl(stdout: string): string | null {
 	let last: string | null = null;
-	for (const match of stdout.matchAll(URL_PATTERN)) {
+	each(stdout.matchAll(URL_PATTERN), match => {
 		last = match[0].replace(/[)\],.'"]+$/, "");
-	}
+	});
 	return last;
 }
 

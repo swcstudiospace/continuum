@@ -24,6 +24,7 @@ import {
 	type MentionSourceResult,
 	rankedSourceResult,
 } from "../types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_PEER_ITEMS = 25;
 const NO_SESSIONS: ReadonlySet<string> = new Set();
@@ -184,12 +185,12 @@ export class PeerMentions implements MentionPart {
 		const fuzzyQuery = trimmed ? new FuzzyQuery(trimmed) : undefined;
 		const rows: CandidateRow[] = [];
 
-		for (const peer of livePeers) {
+		each(livePeers, peer => {
 			const title = compactTitle(peer.title, `pid ${peer.pid}`);
 			const folder = peer.project === mesh?.project ? undefined : path.basename(peer.project);
 			const where = `peer ${peer.pid}${folder ? ` ${folder}` : ""}`;
 			const hit = scoreMatch(trimmed, fuzzyQuery, title, `${where} ${peer.status}`, explicit);
-			if (!hit) continue;
+			if (!hit) return;
 			rows.push({
 				item: buildPeerItem(peer, folder, hit.tier),
 				sessionId: peer.sessionId,
@@ -197,7 +198,7 @@ export class PeerMentions implements MentionPart {
 				statusRank: statusOrder(peer.status),
 				score: hit.score,
 			});
-		}
+		});
 
 		rows.sort(
 			(a, b) =>
@@ -206,9 +207,20 @@ export class PeerMentions implements MentionPart {
 
 		const result = rankedSourceResult("chat", rows, MAX_PEER_ITEMS, { available: true });
 		const sessionIds = new Set<string>();
-		for (let i = 0; i < result.items.length; i++) {
-			const id = rows[i]!.sessionId;
-			if (id) sessionIds.add(id);
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < result.items.length)) return BREAK;
+				const id = rows[i]!.sessionId;
+				if (id) sessionIds.add(id);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		return { ...result, sessionIds };
 	}

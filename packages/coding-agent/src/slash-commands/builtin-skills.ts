@@ -23,6 +23,7 @@ import { shortenPath } from "../utils/render-utils";
 import { clearSubmittedText } from "./helpers/draft";
 import { parseSubcommand } from "./helpers/parse";
 import type { SlashCommandSpec } from "./types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const USAGE = [
 	"Skill registry (skills.omp.sh) commands:",
@@ -41,12 +42,12 @@ function formatManagedSkills(entries: readonly ManagedSkillEntry[]): string {
 	const root = shortenPath(getManagedSkillsDir());
 	if (entries.length === 0) return `No learned skills in ${root}.`;
 	const lines = [`Learned skills (${root}):`];
-	for (const entry of entries) {
+	each(entries, entry => {
 		lines.push(`  ${entry.name} — ${entry.description || "(no description)"}`);
 		const provenance = entry.provenance;
 		if (!provenance) {
 			lines.push("    no provenance recorded");
-			continue;
+			return;
 		}
 		const details = [`updated ${provenance.updated.slice(0, 10)} via ${provenance.generator}`];
 		if (provenance.created) details.push(`created ${provenance.created.slice(0, 10)}`);
@@ -57,7 +58,7 @@ function formatManagedSkills(entries: readonly ManagedSkillEntry[]): string {
 		}
 		const latestSession = provenance.sessions.at(-1);
 		if (latestSession) lines.push(`    latest session: ${latestSession}`);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -65,11 +66,17 @@ function formatManagedSkills(entries: readonly ManagedSkillEntry[]): string {
 function parseTargets(rest: string): { names: string[]; global: boolean } | { error: string } {
 	const names: string[] = [];
 	let global = false;
-	for (const token of rest.split(/\s+/)) {
-		if (!token) continue;
-		if (token === "--global" || token === "-g") global = true;
-		else if (token.startsWith("-")) return { error: `Unknown option: ${token}\n\n${USAGE}` };
-		else names.push(token);
+	{
+		const walked = first(
+			rest.split(/\s+/),
+			(token): Returned<{ names: string[]; global: boolean } | { error: string }> | undefined => {
+				if (!token) return;
+				if (token === "--global" || token === "-g") global = true;
+				else if (token.startsWith("-")) return returning({ error: `Unknown option: ${token}\n\n${USAGE}` });
+				else names.push(token);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return { names, global };
 }

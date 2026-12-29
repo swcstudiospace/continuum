@@ -14,6 +14,7 @@ import {
 	requireCredential,
 	requireOption,
 } from "./uploader-runtime";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const EMPTY_BYTES = new Uint8Array();
 
@@ -257,13 +258,15 @@ function createS3Uploader(destination: BlobDestinationId, config: DestinationRun
 
 function concatenate(parts: readonly Uint8Array[]): Uint8Array {
 	let length = 0;
-	for (const part of parts) length += part.byteLength;
+	each(parts, part => {
+		length += part.byteLength;
+	});
 	const result = new Uint8Array(length);
 	let offset = 0;
-	for (const part of parts) {
+	each(parts, part => {
 		result.set(part, offset);
 		offset += part.byteLength;
-	}
+	});
 	return result;
 }
 
@@ -492,13 +495,16 @@ async function findB2Bucket(
 	);
 	const buckets = asRecord(value, "Backblaze B2 bucket listing").buckets;
 	if (!Array.isArray(buckets)) throw new Error("Backblaze B2 bucket listing omitted buckets");
-	for (const candidate of buckets) {
-		if (optionalStringField(candidate, "bucketName") !== bucketName) continue;
-		return {
-			bucketId: requiredStringField(candidate, "bucketId", "Backblaze B2 bucket"),
-			bucketName,
-			bucketType: requiredStringField(candidate, "bucketType", "Backblaze B2 bucket"),
-		};
+	{
+		const walked = first(buckets, (candidate): Returned<B2Bucket> | undefined => {
+			if (optionalStringField(candidate, "bucketName") !== bucketName) return;
+			return returning({
+				bucketId: requiredStringField(candidate, "bucketId", "Backblaze B2 bucket"),
+				bucketName,
+				bucketType: requiredStringField(candidate, "bucketType", "Backblaze B2 bucket"),
+			});
+		});
+		if (walked) return walked.value;
 	}
 	throw new Error(`Backblaze B2 bucket not found: ${bucketName}`);
 }

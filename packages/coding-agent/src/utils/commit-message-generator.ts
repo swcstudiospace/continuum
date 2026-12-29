@@ -15,6 +15,7 @@ import type { Settings } from "../config/settings";
 import commitSystemPrompt from "../prompts/system/commit-message-system.md" with { type: "text" };
 import { journalCompletion, type ModelUsageLedger } from "../session/model-usage-journal";
 import { concreteThinkingLevel, toReasoningEffort } from "../thinking/levels";
+import { type Returned, each, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const COMMIT_SYSTEM_PROMPT = prompt.render(commitSystemPrompt);
 const MAX_DIFF_CHARS = 4000;
@@ -33,13 +34,13 @@ function filterDiffNoise(diff: string): string {
 	const lines = diff.split("\n");
 	const filtered: string[] = [];
 	let skip = false;
-	for (const line of lines) {
+	each(lines, line => {
 		if (line.startsWith("diff --git ")) {
 			const bPath = line.split(" b/")[1];
 			skip = bPath != null && NOISE_SUFFIXES.some(s => bPath.endsWith(s));
 		}
 		if (!skip) filtered.push(line);
-	}
+	});
 	return filtered.join("\n");
 }
 
@@ -67,15 +68,15 @@ function getSmolModelCandidates(
 	});
 	addCandidate(configuredSmol.model, concreteThinkingLevel(configuredSmol.thinkingLevel));
 
-	for (const pattern of roleDefaultModels().smol) {
+	each(roleDefaultModels().smol, pattern => {
 		const needle = pattern.toLowerCase();
 		addCandidate(availableModels.find(m => m.id.toLowerCase() === needle));
 		addCandidate(availableModels.find(m => m.id.toLowerCase().includes(needle)));
-	}
+	});
 
-	for (const model of availableModels) {
+	each(availableModels, model => {
 		addCandidate(model);
-	}
+	});
 
 	return candidates;
 }
@@ -108,59 +109,62 @@ export async function generateCommitMessage(
 	}
 	const userMessage = `<diff>\n${truncatedDiff}\n</diff>`;
 
-	for (const candidate of candidates) {
-		const apiKey = await registry.getApiKey(candidate.model, sessionId);
-		if (!apiKey) continue;
+	{
+		const walked = await firstAsync(candidates, async (candidate): Promise<Returned<string | null> | undefined> => {
+			const apiKey = await registry.getApiKey(candidate.model, sessionId);
+			if (!apiKey) return;
 
-		try {
-			const maxTokens = COMMIT_MAX_TOKENS;
-			const journal = journalCompletion(usageLedger, { purpose: "commit:message", role: "smol" });
-			const response = await retryTransientCompletion(
-				async () => {
-					const attempt = await completeSimple(
-						candidate.model,
-						{
-							systemPrompt: [COMMIT_SYSTEM_PROMPT],
-							messages: [{ role: "user", content: userMessage, timestamp: Date.now() }],
-						},
-						{
-							apiKey: registry.resolver(candidate.model, sessionId),
-							sessionId,
-							maxTokens,
-							reasoning: toReasoningEffort(candidate.thinkingLevel),
-							oneOff: true,
-						},
-					);
-					// Reported per attempt: a transient retry was billed too and would otherwise be replaced.
-					journal?.(attempt, userMessage);
-					return attempt;
-				},
-				{ provider: candidate.model.provider },
-			);
+			try {
+				const maxTokens = COMMIT_MAX_TOKENS;
+				const journal = journalCompletion(usageLedger, { purpose: "commit:message", role: "smol" });
+				const response = await retryTransientCompletion(
+					async () => {
+						const attempt = await completeSimple(
+							candidate.model,
+							{
+								systemPrompt: [COMMIT_SYSTEM_PROMPT],
+								messages: [{ role: "user", content: userMessage, timestamp: Date.now() }],
+							},
+							{
+								apiKey: registry.resolver(candidate.model, sessionId),
+								sessionId,
+								maxTokens,
+								reasoning: toReasoningEffort(candidate.thinkingLevel),
+								oneOff: true,
+							},
+						);
+						// Reported per attempt: a transient retry was billed too and would otherwise be replaced.
+						journal?.(attempt, userMessage);
+						return attempt;
+					},
+					{ provider: candidate.model.provider },
+				);
 
-			if (response.stopReason === "error") {
-				logger.debug("commit-msg-generator: error", { model: candidate.model.id, error: response.errorMessage });
-				continue;
+				if (response.stopReason === "error") {
+					logger.debug("commit-msg-generator: error", { model: candidate.model.id, error: response.errorMessage });
+					return;
+				}
+
+				let msg = "";
+				each(response.content, content => {
+					if (content.type === "text") msg += content.text;
+				});
+				msg = msg.trim();
+				if (!msg) return;
+
+				// Clean up: remove wrapping quotes, backticks, trailing period
+				msg = msg.replace(/^[`"']|[`"']$/g, "").replace(/\.$/, "");
+
+				logger.debug("commit-msg-generator: generated", { model: candidate.model.id, msg });
+				return returning(msg);
+			} catch (err) {
+				logger.debug("commit-msg-generator: error", {
+					model: candidate.model.id,
+					error: err instanceof Error ? err.message : String(err),
+				});
 			}
-
-			let msg = "";
-			for (const content of response.content) {
-				if (content.type === "text") msg += content.text;
-			}
-			msg = msg.trim();
-			if (!msg) continue;
-
-			// Clean up: remove wrapping quotes, backticks, trailing period
-			msg = msg.replace(/^[`"']|[`"']$/g, "").replace(/\.$/, "");
-
-			logger.debug("commit-msg-generator: generated", { model: candidate.model.id, msg });
-			return msg;
-		} catch (err) {
-			logger.debug("commit-msg-generator: error", {
-				model: candidate.model.id,
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
+		});
+		if (walked) return walked.value;
 	}
 
 	return null;

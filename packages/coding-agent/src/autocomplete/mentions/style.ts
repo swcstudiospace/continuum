@@ -3,6 +3,7 @@
  * terminal scope strip, and draft chips share its glyph and color.
  */
 import { MENTION_CATEGORY_ORDER, type MentionCategoryId } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The theme glyph and color of one mention category. */
 export interface MentionCategoryStyle {
@@ -24,7 +25,9 @@ export const MENTION_STYLES: Readonly<Record<MentionCategoryId, MentionCategoryS
 };
 
 const BY_ID = new Map<string, MentionCategoryStyle>();
-for (const id of MENTION_CATEGORY_ORDER) BY_ID.set(id, MENTION_STYLES[id]);
+each(MENTION_CATEGORY_ORDER, id => {
+	BY_ID.set(id, MENTION_STYLES[id]);
+});
 
 /** The style of the mention category `id`; `undefined` for an unknown id. */
 export function mentionStyle(id: string): MentionCategoryStyle | undefined {

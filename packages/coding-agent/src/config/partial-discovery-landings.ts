@@ -2,6 +2,7 @@ import type { Api, Model } from "@oh-my-pi/pi-ai/types";
 import { logger } from "@oh-my-pi/pi-utils";
 import type { DiscoveryProviderConfig } from "./model-discovery";
 import type { BuiltInDiscoveryResult } from "./model-provider-discovery";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long answered providers gather before they land together: every landing recomposes the catalog. */
 const PARTIAL_LANDING_DELAY_MS = 100;
@@ -92,7 +93,9 @@ export class PartialDiscoveryLandings {
 		this.#builtIn = [];
 		try {
 			await this.#land(configured, builtIn);
-			for (const provider of providers) this.#landed.add(provider);
+			each(providers, provider => {
+				this.#landed.add(provider);
+			});
 		} catch (error) {
 			logger.debug("partial model discovery landing failed", { providers, error: String(error) });
 		}

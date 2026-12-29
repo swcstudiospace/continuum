@@ -4,6 +4,7 @@ import { scopeMCPManager } from "../mcp/server-scope";
 import type { MCPElicitHandler, MCPResourceReadResult } from "../mcp/types";
 import mcpDoc from "../prompts/internal-urls/mcp.md" with { type: "text" };
 import type { InternalResource, InternalUrl, ProtocolHandler, ResolveContext, SchemeHost, SchemeSpec } from "./types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface McpResourceReadOptions {
 	/** Match advertised resource URIs only, never URI templates. */
@@ -51,11 +52,14 @@ function extractResourceUri(url: InternalUrl): string {
 
 function resolveTargetServer(mcpManager: MCPManagerApi, uri: string, exact: boolean): string | undefined {
 	const servers = mcpManager.getConnectedServers();
-	for (const name of servers) {
-		const serverResources = mcpManager.getServerResources(name);
-		if (serverResources?.resources.some(r => r.uri === uri)) {
-			return name;
-		}
+	{
+		const walked = first(servers, (name): Returned<string | undefined> | undefined => {
+			const serverResources = mcpManager.getServerResources(name);
+			if (serverResources?.resources.some(r => r.uri === uri)) {
+				return returning(name);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	if (exact) return undefined;
 
@@ -69,13 +73,13 @@ function resolveTargetServer(mcpManager: MCPManagerApi, uri: string, exact: bool
 		  }
 		| undefined;
 
-	for (const [serverIndex, name] of servers.entries()) {
+	each(servers.entries(), ([serverIndex, name]) => {
 		const serverResources = mcpManager.getServerResources(name);
-		if (!serverResources) continue;
+		if (!serverResources) return;
 
-		for (const [templateIndex, template] of serverResources.templates.entries()) {
+		each(serverResources.templates.entries(), ([templateIndex, template]) => {
 			const match = getUriTemplateMatchScore(uri, template.uriTemplate);
-			if (!match) continue;
+			if (!match) return;
 
 			const isBetterMatch =
 				!bestTemplateMatch ||
@@ -96,8 +100,8 @@ function resolveTargetServer(mcpManager: MCPManagerApi, uri: string, exact: bool
 					templateIndex,
 				};
 			}
-		}
-	}
+		});
+	});
 
 	return bestTemplateMatch?.serverName;
 }
@@ -203,13 +207,13 @@ export async function readMcpResource(
 		};
 	}
 	const textParts: string[] = [];
-	for (const item of result.contents) {
+	each(result.contents, item => {
 		if (item.text !== undefined && item.text !== null) {
 			textParts.push(item.text);
 		} else if (item.blob) {
 			textParts.push(`[Binary content: ${item.mimeType ?? "unknown"}, base64 length ${item.blob.length}]`);
 		}
-	}
+	});
 
 	const content = textParts.length > 0 ? textParts.join("\n---\n") : "(empty resource)";
 	return {

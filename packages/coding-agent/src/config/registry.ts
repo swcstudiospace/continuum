@@ -26,6 +26,16 @@
 import { logger, parseFlag } from "@oh-my-pi/pi-utils";
 import type { AnyUiMetadata, SubmenuOption, UiBase } from "./settings-defs";
 import type { SettingProvenance, Settings } from "./settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Definitions
@@ -362,15 +372,33 @@ export function settingValuesEqual(a: unknown, b: unknown): boolean {
 	if (Object.is(a, b)) return true;
 	if (isArray(a) && isArray(b)) {
 		if (a.length !== b.length) return false;
-		for (let i = 0; i < a.length; i++) if (!settingValuesEqual(a[i], b[i])) return false;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+				if (!(i < a.length)) return BREAK;
+				if (!settingValuesEqual(a[i], b[i])) return returning(false);
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
+		}
 		return true;
 	}
 	if (!isPlainObject(a) || !isPlainObject(b)) return Bun.deepEquals(a, b);
 	// Positional key comparison needs `b`'s keys materialized; `a` streams.
 	const otherKeys = Object.keys(b);
 	let index = 0;
-	for (const key in a) {
-		if (key !== otherKeys[index++] || !settingValuesEqual(a[key], b[key])) return false;
+	{
+		const walked1 = first(forInKeys(a), (key): Returned<boolean> | undefined => {
+			if (key !== otherKeys[index++] || !settingValuesEqual(a[key], b[key])) return returning(false);
+		});
+		if (walked1) return walked1.value;
 	}
 	return index === otherKeys.length;
 }
@@ -387,7 +415,22 @@ function isPlainObject(value: unknown): value is Readonly<Record<string, unknown
 
 function sameInputs(a: readonly unknown[], b: readonly unknown[]): boolean {
 	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(i < a.length)) return BREAK;
+			if (!Object.is(a[i], b[i])) return returning(false);
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin2(cursor2, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
+	}
 	return true;
 }
 
@@ -481,7 +524,16 @@ class CombinedValue<R extends Record<string, Derived<unknown>>, T> extends Deriv
 
 	compute(inputs: readonly unknown[]): T {
 		const values: Record<string, unknown> = {};
-		for (let i = 0; i < this.#keys.length; i++) values[this.#keys[i]] = inputs[i];
+		{
+			let i = 0;
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(i < this.#keys.length)) return BREAK;
+				values[this.#keys[i]] = inputs[i];
+				i++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
+		}
 		return this.#fn(values as DerivedValues<R>);
 	}
 }
@@ -755,18 +807,20 @@ export class Setting<T, Id extends string = string> extends Derived<T> {
 		const items = settings.warnState.items;
 		let warned = items.get(this.id);
 		// Entries no longer configured re-arm, so adding one back is reported again.
-		for (const entry of warned ?? []) if (!unknown.includes(entry)) warned?.delete(entry);
+		each(warned ?? [], entry => {
+			if (!unknown.includes(entry)) warned?.delete(entry);
+		});
 		if (unknown.length === 0) return;
 		if (!warned) {
 			warned = new Set();
 			items.set(this.id, warned);
 		}
 		const label = this.definition.type === "array" ? this.definition.items?.label : undefined;
-		for (const entry of unknown) {
-			if (warned.has(entry)) continue;
+		each(unknown, entry => {
+			if (warned.has(entry)) return;
 			warned.add(entry);
 			logger.warn(`Settings: unknown ${label} ${entry}`, { setting: this.id });
-		}
+		});
 	}
 
 	/** Entries of `value` outside the declared {@link ArrayDefinition.items}, formatted for messages. */
@@ -774,10 +828,10 @@ export class Setting<T, Id extends string = string> extends Derived<T> {
 		const items = this.definition.type === "array" ? this.definition.items : undefined;
 		if (!items || !Array.isArray(value)) return [];
 		const unknown = new Set<string>();
-		for (const entry of value) {
+		each(value, entry => {
 			if (!items.values.includes(entry))
 				unknown.add(typeof entry === "string" ? JSON.stringify(entry) : String(entry));
-		}
+		});
 		return [...unknown];
 	}
 
@@ -925,8 +979,12 @@ export function inheritWarnings(target: Settings, source: Settings): void {
 	const { invalid, items } = target.warnState;
 	invalid.clear();
 	items.clear();
-	for (const [id, value] of source.warnState.invalid) invalid.set(id, value);
-	for (const [id, entries] of source.warnState.items) items.set(id, new Set(entries));
+	each(source.warnState.invalid, ([id, value]) => {
+		invalid.set(id, value);
+	});
+	each(source.warnState.items, ([id, entries]) => {
+		items.set(id, new Set(entries));
+	});
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1039,16 +1097,18 @@ function syncEffectBinding(): void {
 	stopEffectBinding();
 	if (!settings) return;
 	effectBinding = settings;
-	for (const entry of effects) {
-		if (effectBinding !== settings) break; // An effect bound another instance during its apply.
+	first(effects, entry => {
+		if (effectBinding !== settings) return BREAK; // An effect bound another instance during its apply.
 		entry.bind(settings);
-	}
+	});
 }
 
 function stopEffectBinding(): void {
 	if (!effectBinding) return;
 	effectBinding = undefined;
-	for (const entry of effects) entry.unbind();
+	each(effects, entry => {
+		entry.unbind();
+	});
 }
 
 /** Instance currently driving effects, if any. */
@@ -1068,5 +1128,7 @@ export function unbindEffects(): void {
  */
 export function resetRegistryForTest(defaults: Settings): void {
 	unbindEffects();
-	for (const entry of effects) entry.reset(defaults);
+	each(effects, entry => {
+		entry.reset(defaults);
+	});
 }

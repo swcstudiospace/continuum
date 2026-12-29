@@ -13,6 +13,7 @@ import { CHANGE_JOURNAL_FILE } from "../session/artifacts-dir-entries";
 import { customSessionStorage, type SessionStorage } from "../session/session-storage";
 import { listSubSessionFiles } from "../session/sub-sessions";
 import type { ResolveContext } from "./types";
+import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const extraArtifactsDirs = new Set<string>();
 /** Deepest nesting `sessionFilesFromDisk` descends below an artifacts dir. */
@@ -58,12 +59,14 @@ export function artifactsDirsFromRegistry(options?: {
 		if (!dirs.includes(dir)) dirs.push(dir);
 	};
 	if (options?.preferredDir) addDir(options.preferredDir);
-	for (const ref of AgentRegistry.global().list()) {
-		if (options?.diskTranscriptsOnly && agentTranscriptStorage(ref)) continue;
+	each(AgentRegistry.global().list(), ref => {
+		if (options?.diskTranscriptsOnly && agentTranscriptStorage(ref)) return;
 		addDir(ref.session?.sessionManager?.getArtifactsDir());
 		if (ref.sessionFile) addDir(ref.sessionFile.slice(0, -6));
-	}
-	for (const dir of extraArtifactsDirs) addDir(dir);
+	});
+	each(extraArtifactsDirs, dir => {
+		addDir(dir);
+	});
 	return dirs;
 }
 
@@ -110,15 +113,17 @@ export async function sessionFilesFromDisk(
 		listing.then(
 			entries => {
 				if (!entries || depth >= MAX_SCAN_DEPTH) return;
-				for (const entry of entries) {
+				each(entries, entry => {
 					if (entry.isDirectory()) list(path.join(dir, entry.name), depth + 1);
-				}
+				});
 			},
 			() => {},
 		);
 		return listing;
 	};
-	for (const dir of dirs) list(dir, 0);
+	each(dirs, dir => {
+		list(dir, 0);
+	});
 
 	const found = options?.preserveDuplicates ? new Map<string, string[]>() : new Map<string, string>();
 	const seenDirs = new Set<string>();
@@ -142,15 +147,17 @@ export async function sessionFilesFromDisk(
 		seenDirs.add(dir);
 		const entries = await list(dir, depth);
 		if (!entries) return;
-		for (const entry of entries) {
+		await eachAsync(entries, async entry => {
 			if (entry.isDirectory()) {
 				await scan(path.join(dir, entry.name), depth + 1);
-				continue;
+				return;
 			}
 			recordFile(dir, entry);
-		}
+		});
 	};
-	for (const dir of dirs) await scan(dir, 0);
+	await eachAsync(dirs, async dir => {
+		await scan(dir, 0);
+	});
 	return found;
 }
 
@@ -162,9 +169,9 @@ export async function transcriptFiles(
 	if (!storage) return sessionFilesFromDisk(root?.slice(0, -6));
 	const files = new Map<string, string>();
 	if (root) {
-		for (const { agentId, file } of await listSubSessionFiles(root, { storage })) {
+		each(await listSubSessionFiles(root, { storage }), ({ agentId, file }) => {
 			if (!files.has(agentId)) files.set(agentId, file);
-		}
+		});
 	}
 	return files;
 }
@@ -228,8 +235,11 @@ export async function hasResolvableTranscript(
 		if (ref?.sessionFile && (await (storage?.exists(ref.sessionFile) ?? isReadableFile(ref.sessionFile))))
 			return true;
 		const files = await transcriptFiles(root, storage);
-		for (const id of files.keys()) {
-			if (id.toLowerCase() === lower) return true;
+		{
+			const walked = first(files.keys(), (id): Returned<boolean> | undefined => {
+				if (id.toLowerCase() === lower) return returning(true);
+			});
+			if (walked) return walked.value;
 		}
 	} catch {
 		// Availability probing is advisory; any filesystem failure means the

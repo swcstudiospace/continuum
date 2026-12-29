@@ -80,6 +80,7 @@ import type {
 	SchemeSpec,
 	UrlCompletion,
 } from "./types";
+import { BREAK, each, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * On-disk transcript ids for `complete()`, keyed by the scanned dir set.
@@ -157,24 +158,24 @@ function historyViewOptions(
 function parseDetail(text: string, defaults: HistoryDetail): HistoryDetail {
 	let global: HistoryDetail | undefined;
 	const pairs: string[] = [];
-	for (const part of text.split(",")) {
+	each(text.split(","), part => {
 		if (part.includes(":")) {
 			pairs.push(part);
-			continue;
+			return;
 		}
 		const all = TRANSCRIPT_LEVELS.find(level => level === part);
 		if (!all || global) throw detailError(text);
 		global =
 			all === "auto" ? COMPACT_DETAIL : { user: all, assistant: all, thinking: "omit", call: all, result: all };
-	}
+	});
 	const request = { ...(global ?? defaults) };
-	for (const pair of pairs) {
+	each(pairs, pair => {
 		const [name, value] = pair.split(":");
 		const kind = TRANSCRIPT_KINDS.find(candidate => candidate === name);
 		const level = TRANSCRIPT_LEVELS.find(candidate => candidate === value);
 		if (!kind || !level) throw detailError(text);
 		request[kind] = level;
-	}
+	});
 	return request;
 }
 
@@ -251,9 +252,9 @@ interface IndexEntry {
 /** `text` in a fence longer than any backtick run inside it. */
 function codeFence(text: string, language: "json" | "text"): string {
 	let longestBacktickRun = 0;
-	for (const match of text.matchAll(/`+/g)) {
+	each(text.matchAll(/`+/g), match => {
 		longestBacktickRun = Math.max(longestBacktickRun, match[0].length);
-	}
+	});
 	const fence = "`".repeat(Math.max(3, longestBacktickRun + 1));
 	return `${fence}${language}\n${text}\n${fence}`;
 }
@@ -267,10 +268,10 @@ function appendTextContent(lines: string[], content: string | readonly { type: s
 		lines.push(content);
 		return;
 	}
-	for (const block of content) {
+	each(content, block => {
 		if (block.type === "text" && typeof block.text === "string") lines.push(block.text);
 		else if (block.type === "image") lines.push("[image]");
-	}
+	});
 }
 
 /** A summary as the reader may see it: snapcompact `¶think:` sections go when it excludes reasoning. */
@@ -288,7 +289,7 @@ function appendRawMessage(lines: string[], message: AgentMessage, includeThinkin
 		case "assistant": {
 			const assistantMessage = message as AssistantMessage;
 			lines.push("### assistant");
-			for (const block of assistantMessage.content) {
+			each(assistantMessage.content, block => {
 				if (block.type === "text") lines.push(block.text);
 				else if (block.type === "thinking") {
 					if (includeThinking) lines.push("<thinking>", block.thinking, "</thinking>");
@@ -313,7 +314,7 @@ function appendRawMessage(lines: string[], message: AgentMessage, includeThinkin
 				} else if (block.type === "fallback") {
 					lines.push(`[provider fallback: ${block.from.model} to ${block.to.model}]`);
 				}
-			}
+			});
 			return;
 		}
 		case "toolResult":
@@ -388,12 +389,12 @@ function appendRawMessage(lines: string[], message: AgentMessage, includeThinkin
 		case "fileMention": {
 			const fileMention = message as FileMentionMessage;
 			lines.push("### file mention");
-			for (const file of fileMention.files) {
+			each(fileMention.files, file => {
 				lines.push(`<file path="${file.path}">`);
 				if (file.content) lines.push(file.content);
 				if (file.image) lines.push("[image]");
 				lines.push("</file>");
-			}
+			});
 			return;
 		}
 		default:
@@ -470,7 +471,7 @@ function renderRawEntry(lines: string[], entry: SessionEntry, includeThinking: b
  */
 function branchTranscriptMessages(entries: readonly SessionEntry[], includeThinking: boolean): AgentMessage[] {
 	const messages: AgentMessage[] = [];
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (entry.type === "message") {
 			messages.push(entry.message);
 		} else if (entry.type === "custom_message") {
@@ -489,7 +490,7 @@ function branchTranscriptMessages(entries: readonly SessionEntry[], includeThink
 				createBranchSummaryMessage(summaryText(entry.summary, includeThinking), entry.fromId, entry.timestamp),
 			);
 		}
-	}
+	});
 	return messages;
 }
 
@@ -551,10 +552,10 @@ export function formatCurrentBranchFullHistory(
 		"Source: caller-bound live session branch. Context-window boundaries are retained below; this view never uses a registry or on-disk fallback.",
 		"",
 	];
-	for (const entry of entries) {
+	each(entries, entry => {
 		renderRawEntry(lines, entry, options.includeThinking);
 		lines.push("");
-	}
+	});
 	return `${lines.join("\n").trim()}\n`;
 }
 
@@ -564,7 +565,7 @@ export function formatCurrentBranchFullHistory(
  */
 function appendArchivedArguments(lines: string[], args: ToolCall["arguments"]): void {
 	const start = lines.length;
-	for (const key in args) {
+	each(forInKeys(args), key => {
 		const label = escapeHarnessTags(key);
 		const value = args[key];
 		const text = escapeHarnessTags(
@@ -572,7 +573,7 @@ function appendArchivedArguments(lines: string[], args: ToolCall["arguments"]): 
 		);
 		if (text.includes("\n")) lines.push(`${label}:`, codeFence(text, typeof value === "string" ? "text" : "json"));
 		else lines.push(`${label}: ${text}`);
-	}
+	});
 	if (lines.length === start) lines.push("(no arguments)");
 }
 
@@ -588,10 +589,10 @@ function appendArchivedResult(lines: string[], result: ToolResultMessage, entryI
 	}
 	const texts: string[] = [];
 	let nonText = 0;
-	for (const block of result.content) {
+	each(result.content, block => {
 		if (block.type === "text") texts.push(block.text);
 		else nonText++;
-	}
+	});
 	if (texts.length > 0) lines.push(codeFence(escapeHarnessTags(texts.join("\n")), "text"));
 	if (nonText > 0) lines.push(`[${nonText} non-text block${nonText === 1 ? "" : "s"} omitted]`);
 	if (texts.length === 0 && nonText === 0) lines.push("(empty)");
@@ -613,7 +614,7 @@ function formatSnapcompactArchive(span: SnapcompactArchiveSpan): string {
 		"",
 	];
 	let count = 0;
-	for (const item of snapcompactArchiveItems(span)) {
+	each(snapcompactArchiveItems(span), item => {
 		if ("call" in item) {
 			const { call, entryId } = item;
 			lines.push(`## call ${escapeHarnessTags(call.id)} · ${escapeHarnessTags(call.name)} · entry ${entryId}`, "");
@@ -623,7 +624,7 @@ function formatSnapcompactArchive(span: SnapcompactArchiveSpan): string {
 		}
 		lines.push("");
 		count++;
-	}
+	});
 	if (count === 0) lines.push("(no tool calls archived)");
 	return `${lines.join("\n").trim()}\n`;
 }
@@ -870,12 +871,12 @@ export class HistoryProtocolHandler implements ProtocolHandler {
 		const files = await transcriptFiles(root, storage);
 		const lower = agentId.toLowerCase();
 		let match: { id: string; file: string } | undefined;
-		for (const [id, file] of files) {
+		first(files, ([id, file]) => {
 			if (id === agentId || id.toLowerCase() === lower) {
 				match = { id, file };
-				if (id === agentId) break;
+				if (id === agentId) return BREAK;
 			}
-		}
+		});
 		return match;
 	}
 
@@ -893,10 +894,10 @@ export class HistoryProtocolHandler implements ProtocolHandler {
 		}));
 		// Merge retained transcripts for agents absent from the registry.
 		const registered = new Set(refs.map(ref => ref.id));
-		for (const id of (await transcriptFiles(root, storage)).keys()) {
-			if (registered.has(id)) continue;
+		each((await transcriptFiles(root, storage)).keys(), id => {
+			if (registered.has(id)) return;
 			entries.push({ id, status: storage ? "stored" : "on disk", kind: "—", parent: "—", lastActivity: "—" });
-		}
+		});
 
 		const lines: string[] = ["# Agents", ""];
 		if (entries.length === 0) {
@@ -904,9 +905,9 @@ export class HistoryProtocolHandler implements ProtocolHandler {
 			return `${lines.join("\n")}\n`;
 		}
 		lines.push("| id | status | kind | parent | last activity |", "|---|---|---|---|---|");
-		for (const entry of entries) {
+		each(entries, entry => {
 			lines.push(`| ${entry.id} | ${entry.status} | ${entry.kind} | ${entry.parent} | ${entry.lastActivity} |`);
-		}
+		});
 		lines.push("", "Read a transcript with `read history://<id>`.");
 		return `${lines.join("\n")}\n`;
 	}
@@ -915,19 +916,19 @@ export class HistoryProtocolHandler implements ProtocolHandler {
 		const completions: UrlCompletion[] = [];
 		const seen = new Set<string>();
 		const { visible, root, storage } = await this.#roster(context);
-		for (const ref of visible) {
+		each(visible, ref => {
 			seen.add(ref.id);
 			completions.push({
 				value: ref.id,
 				description: `${ref.status} · ${ref.kind}${ref.parentId ? ` · parent ${ref.parentId}` : ""}`,
 			});
-		}
+		});
 		const ids = storage ? (await transcriptFiles(root, storage)).keys() : await diskIdsForCompletion();
-		for (const id of ids) {
-			if (seen.has(id)) continue;
+		each(ids, id => {
+			if (seen.has(id)) return;
 			seen.add(id);
 			completions.push({ value: id, description: storage ? "stored" : "on disk" });
-		}
+		});
 		return completions;
 	}
 }

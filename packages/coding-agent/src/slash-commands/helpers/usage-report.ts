@@ -21,6 +21,7 @@ import { formatRemainingOnlyTotal } from "./usage-amounts";
 import type { Settings } from "../../config/settings";
 import { usageRefreshIntervalMs } from "../../config/model-settings";
 import type { AuthStorage } from "../../session/auth-storage";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Usage reports for a user who asked for them (`/usage`, the dashboard's refresh). With
@@ -130,48 +131,55 @@ function renderUsageReports(
 	const latestFetchedAt = Math.max(...displayReports.map(report => report.fetchedAt ?? 0));
 	const lines = [`Usage${latestFetchedAt ? ` (${formatCoarseDuration(nowMs - latestFetchedAt)} ago)` : ""}`];
 	const grouped = Map.groupBy(displayReports, report => report.provider);
-	for (const provider of [...grouped.keys()].sort((left, right) => left.localeCompare(right))) {
-		const providerReports = grouped.get(provider)!;
-		lines.push("", providerDisplayName(provider));
-		const reportingModels = usageModelSelectors.filter(selector => selector.startsWith(`${provider}/`));
-		if (reportingModels.length > 0) {
-			lines.push("  Models with usage data", ...reportingModels.map(selector => `    ${sanitizeText(selector)}`));
-		}
-		const activeAccount = resolveActiveAccount?.(provider);
-		// Provider-wide disclaimers render once per provider, not per limit.
-		for (const note of new Set(providerReports.flatMap(report => report.notes ?? []))) {
-			lines.push(`  ${oneLineNote(note)}`);
-		}
-		for (const [reportIndex, report] of providerReports.entries()) {
-			const inUse = reportMatchesActiveAccount(report, activeAccount);
-			lines.push(...formatCreditLine(report, providerReports));
-			lines.push(...formatResetLines(report, providerReports, nowMs));
-			if (report.limits.length === 0) {
-				const email = typeof report.metadata?.email === "string" ? report.metadata.email : "account";
-				const label =
-					report.provider === "openai-codex" ? formatCodexUsageReportLabel(report, providerReports, email) : email;
-				lines.push(`- ${label}: no limits reported`);
-				continue;
+	each(
+		[...grouped.keys()].sort((left, right) => left.localeCompare(right)),
+		provider => {
+			const providerReports = grouped.get(provider)!;
+			lines.push("", providerDisplayName(provider));
+			const reportingModels = usageModelSelectors.filter(selector => selector.startsWith(`${provider}/`));
+			if (reportingModels.length > 0) {
+				lines.push("  Models with usage data", ...reportingModels.map(selector => `    ${sanitizeText(selector)}`));
 			}
-			for (const limit of report.limits) {
-				const window = limit.window?.label ?? limit.scope.windowId;
-				const allowance = formatAllowance(limit);
-				const title = formatLimitTitle(limit);
-				lines.push(
-					`- ${title}${formatWindowSuffix(title, window)}`,
-					`  ${formatUsageReportAccount(report, providerReports, limit, reportIndex)}: ${allowance ?? formatUsageAmount(limit)}${inUse ? "  ← in use by this session" : ""}`,
-					`  ${renderAsciiBar(limit.amount.usedFraction, { showPercent: !allowance })}`,
-				);
-				if (limit.window?.resetsAt && limit.window.resetsAt > nowMs) {
-					lines.push(
-						`  ${limit.window.resetLabel ?? "resets"} in ${formatCoarseDuration(limit.window.resetsAt - nowMs)}`,
-					);
+			const activeAccount = resolveActiveAccount?.(provider);
+			// Provider-wide disclaimers render once per provider, not per limit.
+			each(new Set(providerReports.flatMap(report => report.notes ?? [])), note => {
+				lines.push(`  ${oneLineNote(note)}`);
+			});
+			each(providerReports.entries(), ([reportIndex, report]) => {
+				const inUse = reportMatchesActiveAccount(report, activeAccount);
+				lines.push(...formatCreditLine(report, providerReports));
+				lines.push(...formatResetLines(report, providerReports, nowMs));
+				if (report.limits.length === 0) {
+					const email = typeof report.metadata?.email === "string" ? report.metadata.email : "account";
+					const label =
+						report.provider === "openai-codex"
+							? formatCodexUsageReportLabel(report, providerReports, email)
+							: email;
+					lines.push(`- ${label}: no limits reported`);
+					return;
 				}
-				for (const line of formatModelShares(limit)) lines.push(`  ${line}`);
-				if (limit.notes && limit.notes.length > 0) lines.push(`  ${limit.notes.map(oneLineNote).join(" • ")}`);
-			}
-		}
-	}
+				each(report.limits, limit => {
+					const window = limit.window?.label ?? limit.scope.windowId;
+					const allowance = formatAllowance(limit);
+					const title = formatLimitTitle(limit);
+					lines.push(
+						`- ${title}${formatWindowSuffix(title, window)}`,
+						`  ${formatUsageReportAccount(report, providerReports, limit, reportIndex)}: ${allowance ?? formatUsageAmount(limit)}${inUse ? "  ← in use by this session" : ""}`,
+						`  ${renderAsciiBar(limit.amount.usedFraction, { showPercent: !allowance })}`,
+					);
+					if (limit.window?.resetsAt && limit.window.resetsAt > nowMs) {
+						lines.push(
+							`  ${limit.window.resetLabel ?? "resets"} in ${formatCoarseDuration(limit.window.resetsAt - nowMs)}`,
+						);
+					}
+					each(formatModelShares(limit), line => {
+						lines.push(`  ${line}`);
+					});
+					if (limit.notes && limit.notes.length > 0) lines.push(`  ${limit.notes.map(oneLineNote).join(" • ")}`);
+				});
+			});
+		},
+	);
 	return ["```", ...lines, "```"].join("\n");
 }
 

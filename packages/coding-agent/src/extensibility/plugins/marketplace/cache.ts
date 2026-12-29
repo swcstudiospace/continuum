@@ -18,6 +18,7 @@ import { isEnoent, logger } from "@oh-my-pi/pi-utils";
 import { runBunCli } from "../bun-cli";
 
 import { isValidNameSegment } from "./types";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 // Reject anything that could be used for path traversal or shell injection in
 // version strings. Only printable, unambiguous characters are allowed.
@@ -172,13 +173,13 @@ export async function cleanOrphanedCache(cacheDir: string, installedPaths: Set<s
 	}
 
 	let removed = 0;
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		const fullPath = path.join(cacheDir, entry);
 		if (!installedPaths.has(fullPath)) {
 			await fs.rm(fullPath, { recursive: true, force: true });
 			removed++;
 		}
-	}
+	});
 
 	return { removed };
 }

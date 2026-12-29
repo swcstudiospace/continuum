@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { getBlobsDir, isEnoent, logger } from "@oh-my-pi/pi-utils";
 import type { Settings } from "../config/settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One request-level group of image references written to the provider wire. */
 export interface BlobBrokerSavingsRecord {
@@ -99,13 +100,13 @@ export async function readBlobBrokerSavingsStatus(journalPath: string): Promise<
 	}
 	let total = emptyCounters();
 	const byDestination: Record<string, BlobBrokerSavingsCounters> = {};
-	for (const line of text.split("\n")) {
-		if (!line.trim()) continue;
+	each(text.split("\n"), line => {
+		if (!line.trim()) return;
 		const record = parseRecord(line);
-		if (!record) continue;
+		if (!record) return;
 		total = addRecord(total, record);
 		byDestination[record.destination] = addRecord(byDestination[record.destination] ?? emptyCounters(), record);
-	}
+	});
 	return { journalPath, ...total, byDestination };
 }
 

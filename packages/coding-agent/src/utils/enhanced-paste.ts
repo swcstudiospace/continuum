@@ -1,5 +1,6 @@
 import type { ImageContent } from "@oh-my-pi/pi-ai";
 import { OMP_RICHTEXT_MIME } from "../atoms/clipboard";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const OSC5522_PREFIX = "\x1b]5522;";
 const OSC_TERMINATOR_ST = "\x1b\\";
@@ -76,11 +77,11 @@ function decodeBase64Utf8(value: string): string | undefined {
 
 function parseMetadata(raw: string): Map<string, string> {
 	const metadata = new Map<string, string>();
-	for (const part of raw.split(":")) {
+	each(raw.split(":"), part => {
 		const eq = part.indexOf("=");
-		if (eq <= 0) continue;
+		if (eq <= 0) return;
 		metadata.set(part.slice(0, eq), part.slice(eq + 1));
-	}
+	});
 	return metadata;
 }
 
@@ -105,8 +106,14 @@ function choosePasteMime(
 			? { kind: "html", mimeType: HTML_MIME_TYPE }
 			: { kind: "richText", mimeType: OMP_RICHTEXT_MIME };
 	}
-	for (const mimeType of IMAGE_MIME_PRIORITY) {
-		if (mimes.includes(mimeType)) return { kind: "image", mimeType };
+	{
+		const walked = first(
+			IMAGE_MIME_PRIORITY,
+			(mimeType): Returned<{ kind: PasteReadKind; mimeType: string } | undefined> | undefined => {
+				if (mimes.includes(mimeType)) return returning({ kind: "image", mimeType });
+			},
+		);
+		if (walked) return walked.value;
 	}
 	if (html && mimes.includes(HTML_MIME_TYPE)) return { kind: "html", mimeType: HTML_MIME_TYPE };
 	return mimes.includes(TEXT_MIME_TYPE) ? { kind: "text", mimeType: TEXT_MIME_TYPE } : undefined;
@@ -199,9 +206,9 @@ export class EnhancedPasteController {
 				const listing = decodeBase64Utf8(packet.payload);
 				if (!listing) return;
 				state.kittyDotPayload = true;
-				for (const candidate of listing.split(/\s+/)) {
+				each(listing.split(/\s+/), candidate => {
 					if (candidate && candidate !== MIME_LISTING_TARGET) state.mimes.push(candidate);
-				}
+				});
 				return;
 			}
 			state.mimes.push(mimeType);

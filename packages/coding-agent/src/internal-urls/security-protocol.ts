@@ -18,6 +18,7 @@ import type {
 	UrlCompletion,
 } from "./types";
 import { cfgSecurityEnabled } from "../tools/settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type SecurityStoreResolver = (cwd: string, signal?: AbortSignal) => Promise<SecurityStore>;
 
@@ -250,17 +251,17 @@ export class SecurityProtocolHandler implements ProtocolHandler {
 		const store = await this.#store(context);
 		const scans = await store.listScans();
 		const candidates: UrlCompletion[] = [{ value: "scans", label: "Scans", description: "Stored security scans" }];
-		for (const scan of scans.slice(0, 50)) {
+		each(scans.slice(0, 50), scan => {
 			const prefix = `scans/${scan.id}`;
 			candidates.push({
 				value: prefix,
 				label: scan.id,
 				description: `${scan.status}; ${scan.findingCount} findings`,
 			});
-			for (const child of ["manifest", "findings", "coverage", "report", "sarif", "provenance"]) {
+			each(["manifest", "findings", "coverage", "report", "sarif", "provenance"], child => {
 				candidates.push({ value: `${prefix}/${child}`, label: `${scan.id}/${child}` });
-			}
-		}
+			});
+		});
 		const normalizedQuery = query.trim().toLowerCase();
 		if (!normalizedQuery) return candidates;
 		return candidates.filter(candidate =>

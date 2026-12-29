@@ -9,6 +9,7 @@ import { ACP_BUILTIN_RESERVED_NAMES, isAcpBuiltinShadowedName } from "./acp-buil
 import { compactInputHint } from "./builtin-lifecycle";
 import { BUILTIN_SLASH_COMMANDS_INTERNAL } from "./builtin-registry";
 import type { SlashCommandHostFeature } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type AvailableSlashCommandSource = "builtin" | "skill" | "extension" | "custom" | "mcp_prompt" | "file";
 
@@ -51,12 +52,14 @@ export async function buildAvailableSlashCommands(
 		commands.push(command);
 	};
 
-	for (const command of BUILTIN_SLASH_COMMANDS_INTERNAL) {
-		if (!command.handle) continue;
+	each(BUILTIN_SLASH_COMMANDS_INTERNAL, command => {
+		if (!command.handle) return;
 		if (command.hostFeature && !hostFeatures[command.hostFeature]) {
 			// Still dispatched as a builtin, so no other command may be listed under its names.
-			for (const name of [command.name, ...(command.aliases ?? [])]) seenNames.add(name);
-			continue;
+			each([command.name, ...(command.aliases ?? [])], name => {
+				seenNames.add(name);
+			});
+			return;
 		}
 		let { subcommands } = command;
 		let hint = command.acpInputHint ?? command.inlineHint;
@@ -77,34 +80,36 @@ export async function buildAvailableSlashCommands(
 		// input, so a custom/file command sharing an alias would be advertised but
 		// never run. Reserve aliases here too; TUI-only builtins are skipped above,
 		// so their aliases stay available.
-		for (const alias of command.aliases ?? []) seenNames.add(alias);
-	}
+		each(command.aliases ?? [], alias => {
+			seenNames.add(alias);
+		});
+	});
 
 	if (session.skillsSettings?.enableSkillCommands) {
-		for (const skill of session.skills) {
+		each(session.skills, skill => {
 			appendCommand({
 				name: getSkillSlashCommandName(skill),
 				description: skill.description || `Run ${skill.name} skill`,
 				input: { hint: "arguments" },
 				source: "skill",
 			});
-		}
+		});
 	}
 
 	const runner = session.extensionRunner;
 	if (runner) {
-		for (const command of runner.getRegisteredCommands(ACP_BUILTIN_RESERVED_NAMES)) {
-			if (isAcpBuiltinShadowedName(command.name)) continue;
+		each(runner.getRegisteredCommands(ACP_BUILTIN_RESERVED_NAMES), command => {
+			if (isAcpBuiltinShadowedName(command.name)) return;
 			appendCommand({
 				name: command.name,
 				description: command.description ?? "(extension command)",
 				input: { hint: "arguments" },
 				source: "extension",
 			});
-		}
+		});
 	}
 
-	for (const command of session.customCommands) {
+	each(session.customCommands, command => {
 		const source: AvailableSlashCommandSource = command.path?.startsWith("mcp:") ? "mcp_prompt" : "custom";
 		appendCommand({
 			name: command.command.name,
@@ -112,18 +117,18 @@ export async function buildAvailableSlashCommands(
 			input: { hint: "arguments" },
 			source,
 		});
-	}
+	});
 
 	const fileCommands = await loadFileCommands(session.sessionManager.getCwd());
 	session.setSlashCommands(fileCommands);
-	for (const command of fileCommands) {
+	each(fileCommands, command => {
 		appendCommand({
 			name: command.name,
 			description: command.description,
 			input: command.argumentHint ? { hint: command.argumentHint } : undefined,
 			source: "file",
 		});
-	}
+	});
 
 	return commands;
 }

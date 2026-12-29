@@ -28,6 +28,7 @@ import {
 	type MentionSourceMeta,
 	type MentionSourceResult,
 } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const COALESCE_MS = 16;
 
@@ -116,7 +117,9 @@ export class UnifiedMentionEngine {
 
 	/** Pre-warm background caches (cwd dir listing, VCS snapshot, GitHub index). */
 	warm(): void {
-		for (const source of this.#sources) source.warm?.();
+		each(this.#sources, source => {
+			source.warm?.();
+		});
 	}
 
 	/**
@@ -332,9 +335,9 @@ export class UnifiedMentionEngine {
 			this.#lastResults !== undefined &&
 			(query.prefix.startsWith(last) || last.startsWith(query.prefix));
 
-		for (const source of this.#sources) {
+		each(this.#sources, source => {
 			// A secret id is not a candidate path, remote lookup, or other mention query.
-			if (explicitLock === "secrets" && source.id !== "secrets") continue;
+			if (explicitLock === "secrets" && source.id !== "secrets") return;
 			let res: MentionSourceResult;
 			try {
 				res = source.querySync(query);
@@ -379,7 +382,7 @@ export class UnifiedMentionEngine {
 					asyncSources.push(source);
 				}
 			}
-		}
+		});
 
 		return { results, asyncSources, hasAsyncPending: asyncSources.length > 0 };
 	}

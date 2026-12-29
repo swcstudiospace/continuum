@@ -22,6 +22,7 @@ import {
 	type MentionSubKind,
 	rankedSourceResult,
 } from "../types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_VCS_ITEMS = 25;
 const COMMIT_LOG_COUNT = 80;
@@ -56,11 +57,11 @@ type DiffRowKind = "uncommitted" | "staged" | "branch";
 function parsePorcelainCounts(porcelain: string): { staged: number; unstaged: number } {
 	let staged = 0;
 	let unstaged = 0;
-	for (const line of porcelain.split("\n")) {
-		if (line.length < 4 || line.startsWith("??") || line.startsWith("!!")) continue;
+	each(porcelain.split("\n"), line => {
+		if (line.length < 4 || line.startsWith("??") || line.startsWith("!!")) return;
 		if (line[0] !== " ") staged++;
 		if (line[1] !== " ") unstaged++;
-	}
+	});
 	return { staged, unstaged };
 }
 
@@ -120,27 +121,27 @@ function diffRows(snap: VcsSnapshot): Array<{ kind: DiffRowKind; detail: string;
 
 function parseOnelines(lines: readonly string[]): CommitEntry[] {
 	const out: CommitEntry[] = [];
-	for (const line of lines) {
+	each(lines, line => {
 		const space = line.indexOf(" ");
-		if (space <= 0) continue;
+		if (space <= 0) return;
 		const sha = line.slice(0, space).trim();
 		const subject = line.slice(space + 1).trim();
 		if (sha) out.push({ sha, subject });
-	}
+	});
 	return out;
 }
 
 function parsePorcelainDirtyPaths(porcelain: string): Set<string> {
 	const dirty = new Set<string>();
-	for (const rawLine of porcelain.split("\n")) {
-		if (rawLine.length < 4) continue;
+	each(porcelain.split("\n"), rawLine => {
+		if (rawLine.length < 4) return;
 		const rest = rawLine.slice(3).trim();
-		if (!rest) continue;
+		if (!rest) return;
 		const arrow = rest.lastIndexOf(" -> ");
 		const filePath = arrow >= 0 ? rest.slice(arrow + 4) : rest;
 		const unquoted = filePath.startsWith('"') && filePath.endsWith('"') ? filePath.slice(1, -1) : filePath;
 		if (unquoted) dirty.add(unquoted.replaceAll("\\", "/"));
-	}
+	});
 	return dirty;
 }
 
@@ -336,21 +337,21 @@ export class GitRefsMentionPart implements MentionPart {
 					? [snap.currentBranch, ...snap.branches.filter(b => b !== snap.currentBranch)]
 					: snap.branches;
 				const cap = q.subKind === "branch" ? MAX_VCS_ITEMS : 3;
-				for (const branch of orderedBranches.slice(0, cap)) {
+				each(orderedBranches.slice(0, cap), branch => {
 					items.push(buildBranchItem(branch, branch === snap.currentBranch, MATCH_TIER.Medium));
-				}
+				});
 			}
 			if (wantCommits) {
 				const cap = q.subKind === "commit" ? MAX_VCS_ITEMS : 3;
-				for (const commit of snap.commits.slice(0, cap)) {
+				each(snap.commits.slice(0, cap), commit => {
 					items.push(buildCommitItem(commit, MATCH_TIER.Medium));
-				}
+				});
 			}
 			if (wantTags) {
 				const cap = q.subKind === "tag" ? MAX_VCS_ITEMS : 2;
-				for (const tag of snap.tags.slice(0, cap)) {
+				each(snap.tags.slice(0, cap), tag => {
 					items.push(buildTagItem(tag, MATCH_TIER.Medium));
-				}
+				});
 			}
 			const total =
 				diffs.length +
@@ -373,18 +374,18 @@ export class GitRefsMentionPart implements MentionPart {
 		const looksBranch = trimmed.includes("/");
 		const scored: ScoredVcsItem[] = [];
 
-		for (const row of diffs) {
+		each(diffs, row => {
 			const words = `${row.keywords} ${row.detail}`.toLowerCase().split(/\s+/);
 			let tier: MatchTier | null = null;
 			if (words.includes(lower)) tier = MATCH_TIER.Exact;
 			else if (words.some(word => word.startsWith(lower))) tier = MATCH_TIER.Strong;
 			else if (q.subKind === "diff" && words.some(word => word.includes(lower))) tier = MATCH_TIER.Medium;
-			if (tier === null) continue;
+			if (tier === null) return;
 			scored.push({ item: buildDiffItem(row.kind, row.detail, tier, row.base), kindOrder: 0, score: 0 });
-		}
+		});
 
 		if (wantBranches) {
-			for (const branch of snap.branches) {
+			each(snap.branches, branch => {
 				const bLower = branch.toLowerCase();
 				let tier: MatchTier | null = null;
 				let score = 0;
@@ -403,7 +404,7 @@ export class GitRefsMentionPart implements MentionPart {
 						score = 60 + hit.score;
 					}
 				}
-				if (tier === null) continue;
+				if (tier === null) return;
 				const currentBonus = branch === snap.currentBranch ? -3 : 0;
 				const kindOrder = looksBranch ? 0 : looksHex || looksTag ? 2 : 0;
 				scored.push({
@@ -411,40 +412,57 @@ export class GitRefsMentionPart implements MentionPart {
 					kindOrder,
 					score: score + currentBonus,
 				});
-			}
+			});
 		}
 
 		if (wantCommits) {
-			for (let idx = 0; idx < snap.commits.length; idx++) {
-				const commit = snap.commits[idx]!;
-				const shaLower = commit.sha.toLowerCase();
-				const subjLower = commit.subject.toLowerCase();
-				let tier: MatchTier | null = null;
-				let score = idx * 0.1;
-				if (shaLower === lower || shaLower.startsWith(lower)) {
-					tier = shaLower === lower || lower.length >= 7 ? MATCH_TIER.Exact : MATCH_TIER.Strong;
-					score += 0;
-				} else if (subjLower.startsWith(lower)) {
-					tier = MATCH_TIER.Strong;
-					score += 12;
-				} else if (subjLower.includes(lower)) {
-					tier = MATCH_TIER.Medium;
-					score += 25;
-				} else {
-					const hit = fuzzyQuery.match(new FuzzyText(commit.subject));
-					if (hit.matches) {
-						tier = MATCH_TIER.Weak;
-						score += 70 + hit.score;
+			{
+				let cursor = 0;
+				const spin = (idx: number, budget: number): Break | undefined => {
+					if (!(idx < snap.commits.length)) return BREAK;
+					const commit = snap.commits[idx]!;
+					const shaLower = commit.sha.toLowerCase();
+					const subjLower = commit.subject.toLowerCase();
+					let tier: MatchTier | null = null;
+					let score = idx * 0.1;
+					if (shaLower === lower || shaLower.startsWith(lower)) {
+						tier = shaLower === lower || lower.length >= 7 ? MATCH_TIER.Exact : MATCH_TIER.Strong;
+						score += 0;
+					} else if (subjLower.startsWith(lower)) {
+						tier = MATCH_TIER.Strong;
+						score += 12;
+					} else if (subjLower.includes(lower)) {
+						tier = MATCH_TIER.Medium;
+						score += 25;
+					} else {
+						const hit = fuzzyQuery.match(new FuzzyText(commit.subject));
+						if (hit.matches) {
+							tier = MATCH_TIER.Weak;
+							score += 70 + hit.score;
+						}
 					}
-				}
-				if (tier === null) continue;
-				const kindOrder = looksHex ? 0 : 1;
-				scored.push({ item: buildCommitItem(commit, tier), kindOrder, score });
+					if (tier === null) {
+						if (budget === 0) {
+							cursor = idx + 1;
+							return;
+						}
+						return spin(idx + 1, budget - 1);
+					}
+					const kindOrder = looksHex ? 0 : 1;
+					scored.push({ item: buildCommitItem(commit, tier), kindOrder, score });
+
+					if (budget === 0) {
+						cursor = idx + 1;
+						return;
+					}
+					return spin(idx + 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 		}
 
 		if (wantTags) {
-			for (const tag of snap.tags) {
+			each(snap.tags, tag => {
 				const tLower = tag.toLowerCase();
 				let tier: MatchTier | null = null;
 				let score = 0;
@@ -463,10 +481,10 @@ export class GitRefsMentionPart implements MentionPart {
 						score = 65 + hit.score;
 					}
 				}
-				if (tier === null) continue;
+				if (tier === null) return;
 				const kindOrder = looksTag ? 0 : 2;
 				scored.push({ item: buildTagItem(tag, tier), kindOrder, score });
-			}
+			});
 		}
 
 		scored.sort((a, b) => a.item.tier - b.item.tier || a.kindOrder - b.kindOrder || a.score - b.score);

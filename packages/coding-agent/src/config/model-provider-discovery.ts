@@ -4,6 +4,7 @@ import { authProviders } from "@oh-my-pi/pi-catalog/compat/auth";
 import type { ModelResolutionSource } from "@oh-my-pi/pi-catalog/model-manager";
 import { MODELS_DEV_CATALOG_PROVIDER_IDS, PROVIDER_DESCRIPTORS } from "@oh-my-pi/pi-catalog/provider-models";
 import type { AuthStorage, OAuthCredential } from "../session/auth-storage";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Built-in providers whose discovery requires provider-specific credentials
@@ -12,13 +13,16 @@ import type { AuthStorage, OAuthCredential } from "../session/auth-storage";
 export const SPECIAL_MODEL_MANAGER_PROVIDER_IDS: readonly string[] = ["kiro", "openai-codex"];
 
 const STARTUP_MODEL_CACHE_PROVIDER_IDS_RECORD: Record<string, true> = Object.create(null);
-for (const providerId of [
-	...PROVIDER_DESCRIPTORS.map(descriptor => descriptor.providerId),
-	...SPECIAL_MODEL_MANAGER_PROVIDER_IDS,
-	...MODELS_DEV_CATALOG_PROVIDER_IDS,
-]) {
-	STARTUP_MODEL_CACHE_PROVIDER_IDS_RECORD[providerId] = true;
-}
+each(
+	[
+		...PROVIDER_DESCRIPTORS.map(descriptor => descriptor.providerId),
+		...SPECIAL_MODEL_MANAGER_PROVIDER_IDS,
+		...MODELS_DEV_CATALOG_PROVIDER_IDS,
+	],
+	providerId => {
+		STARTUP_MODEL_CACHE_PROVIDER_IDS_RECORD[providerId] = true;
+	},
+);
 
 export const STARTUP_MODEL_CACHE_PROVIDER_IDS: readonly string[] = Object.keys(STARTUP_MODEL_CACHE_PROVIDER_IDS_RECORD);
 
@@ -129,9 +133,12 @@ export async function resolveOAuthDiscoveryAccounts(
 ): Promise<OAuthDiscoveryAccount[] | null> {
 	const accesses = await authStorage.oauth.accessAll(provider);
 	const accounts: OAuthDiscoveryAccount[] = [];
-	for (const access of accesses) {
-		if (!access.ok) return null;
-		accounts.push(access);
+	{
+		const walked = first(accesses, (access): Returned<OAuthDiscoveryAccount[] | null> | undefined => {
+			if (!access.ok) return returning(null);
+			accounts.push(access);
+		});
+		if (walked) return walked.value;
 	}
 	if (!accounts.some(account => account.accessToken === resolvedKey || account.apiKey === resolvedKey)) {
 		const matchingCredential = getOAuthCredentialsForProvider(authStorage, provider).find(

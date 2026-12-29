@@ -1,4 +1,6 @@
 /** Create an abort signal that fires after a timeout and preserves caller cancellation. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export function withTimeoutSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
 	const timeoutSignal = AbortSignal.timeout(timeoutMs);
 	return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
@@ -34,10 +36,10 @@ export function isUnsupportedProxyError(error: unknown): boolean {
  */
 export function unsupportedProxyMessage(env: Record<string, string | undefined> = process.env): string {
 	const offending: string[] = [];
-	for (const name of PROXY_ENV_VARS) {
+	each(PROXY_ENV_VARS, name => {
 		const value = env[name];
 		if (value && !/^https?:\/\//i.test(value)) offending.push(`${name}=${value}`);
-	}
+	});
 	const detail = offending.length > 0 ? ` (offending: ${offending.join(", ")})` : "";
 	return `Proxy configuration uses a scheme Bun's fetch cannot use${detail}. Only http:// and https:// proxies are supported — SOCKS proxies (socks5://, socks5h://) are not. Point HTTP_PROXY/HTTPS_PROXY at an http:// proxy URL or unset the proxy variables, then retry.`;
 }

@@ -12,6 +12,7 @@ import {
 } from "@oh-my-pi/pi-catalog/compat/endpoint-detection";
 import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
 import { withModelDiscoveryTimeout } from "./model-provider-discovery";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Per-GET budget: a reachable engine answers its listing in milliseconds; a slow host stays untyped. */
 const ENDPOINT_PROBE_TIMEOUT_MS = 3_000;
@@ -60,6 +61,15 @@ export async function probeEndpointType(
 	const fromListing = concludeEndpointProbe(plan, observations);
 	if (fromListing) return fromListing;
 	const responses = await Promise.all(plan.root.map(probe => observe(fetch, probe.url, headers)));
-	for (let index = 0; index < plan.root.length; index++) root[plan.root[index].path] = responses[index];
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < plan.root.length)) return BREAK;
+			root[plan.root[index].path] = responses[index];
+			index++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return concludeEndpointProbe(plan, observations);
 }
