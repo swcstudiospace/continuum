@@ -8,10 +8,12 @@ import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
 import {
 	configBaseDir,
 	getAgentDir,
+	getBaseConfigRoot,
 	getProjectAgentDir,
 	logger,
 	normalizePathForComparison,
 	parseFrontmatter,
+	relativePathWithinRoot,
 	resolveConfigDirName,
 	tryParseJson,
 } from "@swcstudio/continuum-utils";
@@ -68,6 +70,64 @@ const DISPLAY_NAME = "Continuum";
 const DESCRIPTION = "Native Continuum configuration from ~/.continuum and .continuum/";
 const PRIORITY = 100;
 
+/** One folder dialect read with the native layout: Continuum's own, or an earlier harness's. */
+interface ConfigRoot {
+	readonly id: string;
+	readonly displayName: string;
+	readonly description: string;
+	readonly priority: number;
+	/** The project config dir under `dir`, or `undefined` when this root has none of its own there. */
+	projectDir(dir: string): string | undefined;
+	/** The user agent dir, or `undefined` when this root does not apply to the load. */
+	userDir(ctx: LoadContext): string | undefined;
+}
+
+const NATIVE_ROOT: ConfigRoot = {
+	id: PROVIDER_ID,
+	displayName: DISPLAY_NAME,
+	description: DESCRIPTION,
+	priority: PRIORITY,
+	projectDir: dir => getProjectAgentDir(dir),
+	// Native user config is profile-scoped: getAgentDir() points at the active
+	// profile's agent dir (~/.continuum/profiles/<name>/agent), like sessions and MCP.
+	// A load that carries its own agentDir (an SDK session created with one) reads that dir.
+	userDir: ctx => ctx.agentDir ?? getAgentDir(),
+};
+
+/**
+ * `.omp/` and `.pi/` stay readable beside `.continuum/`, below it in priority, so a name defined
+ * in both is Continuum's. Nothing is ever written there.
+ */
+function legacyRoot(id: string, dirName: string, priority: number): ConfigRoot {
+	const distinct = (own: string, native: string): string | undefined =>
+		normalizePathForComparison(own) === normalizePathForComparison(native) ? undefined : own;
+	return {
+		id,
+		displayName: `${dirName} folder`,
+		description: `Configuration from ${dirName}/ and ~/${dirName}/agent, read beside .continuum`,
+		priority,
+		// Where `.continuum/` is absent the native root already resolves to the legacy folder.
+		projectDir: dir => distinct(path.join(dir, dirName), getProjectAgentDir(dir)),
+		userDir: ctx => {
+			const agentDir = getAgentDir();
+			// A caller's own agent dir is an isolated load: no user folder of ours or theirs.
+			if (ctx.agentDir !== undefined && distinct(ctx.agentDir, agentDir) !== undefined) return undefined;
+			// The same place under the legacy home root: `agent`, or `profiles/<name>/agent`.
+			const relative = relativePathWithinRoot(getBaseConfigRoot(), agentDir);
+			return relative === null ? undefined : distinct(path.join(ctx.home, dirName, relative), agentDir);
+		},
+	};
+}
+
+const LEGACY_ROOTS: readonly ConfigRoot[] = [
+	legacyRoot("omp-dir", ".omp", 95), // rename:keep
+	legacyRoot("pi-dir", ".pi", 90),
+];
+/** Every folder dialect, highest priority first. */
+const CONFIG_ROOTS: readonly ConfigRoot[] = [NATIVE_ROOT, ...LEGACY_ROOTS];
+/** Provider ids that load from a Continuum-layout folder. */
+export const CONFIG_ROOT_PROVIDERS: readonly string[] = CONFIG_ROOTS.map(root => root.id);
+
 async function ifNonEmptyDir(...seg: string[]): Promise<string | null> {
 	let dir = path.join(...seg);
 	const entries = await readDirEntries(dir);
@@ -80,18 +140,25 @@ async function ifNonEmptyDir(...seg: string[]): Promise<string | null> {
 	return null;
 }
 
-async function getConfigDirs(ctx: LoadContext): Promise<Array<{ dir: string; level: "user" | "project" }>> {
+/** The user dir for loaders whose native root follows the active profile, not a caller's agent dir. */
+function profileUserDir(ctx: LoadContext, root: ConfigRoot): string | undefined {
+	return root === NATIVE_ROOT ? getAgentDir() : root.userDir(ctx);
+}
+
+async function getConfigDirs(
+	ctx: LoadContext,
+	root: ConfigRoot,
+): Promise<Array<{ dir: string; level: "user" | "project" }>> {
 	const result: Array<{ dir: string; level: "user" | "project" }> = [];
 
-	const projectDir =
+	const own =
 		normalizePathForComparison(ctx.cwd) === normalizePathForComparison(ctx.home)
-			? null
-			: await ifNonEmptyDir(getProjectAgentDir(ctx.cwd));
+			? undefined
+			: root.projectDir(ctx.cwd);
+	const projectDir = own && (await ifNonEmptyDir(own));
 	if (projectDir) result.push({ dir: projectDir, level: "project" });
-	// Native user config is profile-scoped: getAgentDir() points at the active
-	// profile's agent dir (~/.continuum/profiles/<name>/agent), like sessions and MCP.
-	// A load that carries its own agentDir (an SDK session created with one) reads that dir.
-	const userDir = await ifNonEmptyDir(ctx.agentDir ?? getAgentDir());
+	const agentDir = root.userDir(ctx);
+	const userDir = agentDir && (await ifNonEmptyDir(agentDir));
 	if (userDir) {
 		result.push({ dir: userDir, level: "user" });
 	}
@@ -149,12 +216,16 @@ export function getProjectAncestorDirs(ctx: LoadContext): AsyncGenerator<{ dir: 
  * Windows, scratch folders) must not load its SYSTEM.md/RULES.md/AGENTS.md as
  * project config — that also bypasses an overridden agent dir or profile.
  */
-async function findNearestProjectConfigDir(ctx: LoadContext): Promise<{ dir: string; depth: number } | null> {
+async function findNearestProjectConfigDir(
+	ctx: LoadContext,
+	root: ConfigRoot,
+): Promise<{ dir: string; depth: number } | null> {
 	{
 		const walked = await forAwait(
 			getProjectAncestorDirs(ctx),
 			async (ancestor): Promise<Returned<{ dir: string; depth: number } | null> | undefined> => {
-				const configDir = await ifNonEmptyDir(getProjectAgentDir(ancestor.dir));
+				const own = root.projectDir(ancestor.dir);
+				const configDir = own && (await ifNonEmptyDir(own));
 				if (configDir) return returning({ dir: configDir, depth: ancestor.depth });
 			},
 		);
@@ -164,7 +235,7 @@ async function findNearestProjectConfigDir(ctx: LoadContext): Promise<{ dir: str
 }
 
 // MCP
-async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> {
+async function loadMCPServers(ctx: LoadContext, root: ConfigRoot): Promise<LoadResult<MCPServer>> {
 	const items: MCPServer[] = [];
 	const warnings: string[] = [];
 
@@ -275,21 +346,23 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 					  }
 					| undefined,
 				transport: serverConfig.type as "stdio" | "sse" | "http" | undefined,
-				_source: createSourceMeta(PROVIDER_ID, path, level),
+				_source: createSourceMeta(root.id, path, level),
 			});
 		});
 		return result;
 	};
 
-	// User scope tracks the active profile via getAgentDir() (not ctx.home), so it
+	// User scope tracks the active profile (not ctx.home) for the native root, so it
 	// stays in sync with getMCPConfigPath("user") and the /mcp config writer.
-	const userAgentDir = getAgentDir();
+	const projectDir = root.projectDir(ctx.cwd);
+	const userAgentDir = profileUserDir(ctx, root);
 	const paths = [
-		{ path: path.join(getProjectAgentDir(ctx.cwd), "mcp.json"), level: "project" as const },
-		{ path: path.join(getProjectAgentDir(ctx.cwd), ".mcp.json"), level: "project" as const },
-		{ path: path.join(userAgentDir, "mcp.json"), level: "user" as const },
-		{ path: path.join(userAgentDir, ".mcp.json"), level: "user" as const },
-	];
+		...(projectDir ? [{ dir: projectDir, level: "project" as const }] : []),
+		...(userAgentDir ? [{ dir: userAgentDir, level: "user" as const }] : []),
+	].flatMap(({ dir, level }) => [
+		{ path: path.join(dir, "mcp.json"), level },
+		{ path: path.join(dir, ".mcp.json"), level },
+	]);
 
 	const contents = await Promise.allSettled(
 		paths.map(async p => {
@@ -311,14 +384,6 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 	return { items, warnings };
 }
 
-registerProvider<MCPServer>(mcpCapability.id, {
-	id: PROVIDER_ID,
-	displayName: DISPLAY_NAME,
-	description: DESCRIPTION,
-	priority: PRIORITY,
-	load: loadMCPServers,
-});
-
 // System Prompt (SYSTEM.md, SYSTEM_TEMPLATE.md)
 async function loadSystemPrompt(ctx: LoadContext): Promise<LoadResult<SystemPrompt>> {
 	const items: SystemPrompt[] = [];
@@ -336,7 +401,7 @@ async function loadSystemPrompt(ctx: LoadContext): Promise<LoadResult<SystemProm
 
 	// Project entries first: dedupe is first-wins, so a project literal or
 	// template claims its key before a same-scope user file can survive.
-	const nearestProjectConfigDir = await findNearestProjectConfigDir(ctx);
+	const nearestProjectConfigDir = await findNearestProjectConfigDir(ctx, NATIVE_ROOT);
 	if (nearestProjectConfigDir) {
 		await load(path.join(nearestProjectConfigDir.dir, "SYSTEM.md"), "project", "text");
 		await load(path.join(nearestProjectConfigDir.dir, "SYSTEM_TEMPLATE.md"), "project", "template");
@@ -356,30 +421,37 @@ registerProvider<SystemPrompt>(systemPromptCapability.id, {
 });
 
 // Skills
-async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
+async function loadSkills(ctx: LoadContext, root: ConfigRoot): Promise<LoadResult<Skill>> {
 	// Walk up from cwd finding .continuum/skills/ in ancestors (closest first). Home is
 	// the user config root, never a project (see findNearestProjectConfigDir).
 	const projectScans: Promise<LoadResult<Skill>>[] = [];
 	await forAwait(getProjectAncestorDirs(ctx), async ({ dir }) => {
+		const own = root.projectDir(dir);
+		if (!own) return;
 		projectScans.push(
 			scanSkillsFromDir(ctx, {
-				dir: path.join(getProjectAgentDir(dir), "skills"),
-				providerId: PROVIDER_ID,
+				dir: path.join(own, "skills"),
+				providerId: root.id,
 				level: "project",
 				requireDescription: true,
 			}),
 		);
 	});
 
-	// User-level scan from ~/.continuum/agent/skills/
-	const userScan = scanSkillsFromDir(ctx, {
-		dir: path.join(getAgentDir(), "skills"),
-		providerId: PROVIDER_ID,
-		level: "user",
-		requireDescription: true,
-	});
+	// User-level scan from the root's agent dir (~/.continuum/agent/skills/ for the native one)
+	const userAgentDir = profileUserDir(ctx, root);
+	const userScans = userAgentDir
+		? [
+				scanSkillsFromDir(ctx, {
+					dir: path.join(userAgentDir, "skills"),
+					providerId: root.id,
+					level: "user",
+					requireDescription: true,
+				}),
+			]
+		: [];
 
-	const results = await Promise.all([...projectScans, userScan]);
+	const results = await Promise.all([...projectScans, ...userScans]);
 	return mergeLoadResults(results);
 }
 
@@ -398,14 +470,6 @@ async function loadManagedSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 }
 
 registerProvider<Skill>(skillCapability.id, {
-	id: PROVIDER_ID,
-	displayName: DISPLAY_NAME,
-	description: DESCRIPTION,
-	priority: PRIORITY,
-	load: loadSkills,
-});
-
-registerProvider<Skill>(skillCapability.id, {
 	id: MANAGED_SKILLS_PROVIDER_ID,
 	displayName: "Managed Skills (auto-learn)",
 	description: "Auto-generated managed skills from ~/.continuum/agent/managed-skills",
@@ -414,13 +478,13 @@ registerProvider<Skill>(skillCapability.id, {
 });
 
 // Slash Commands
-async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashCommand>> {
+async function loadSlashCommands(ctx: LoadContext, root: ConfigRoot): Promise<LoadResult<SlashCommand>> {
 	const items: SlashCommand[] = [];
 	const warnings: string[] = [];
 
-	await eachAsync(await getConfigDirs(ctx), async ({ dir, level }) => {
+	await eachAsync(await getConfigDirs(ctx, root), async ({ dir, level }) => {
 		const commandsDir = path.join(dir, "commands");
-		const result = await loadFilesFromDir<SlashCommand>(ctx, commandsDir, PROVIDER_ID, level, {
+		const result = await loadFilesFromDir<SlashCommand>(ctx, commandsDir, root.id, level, {
 			extensions: ["md"],
 			transform: (name, content, path, source) => ({
 				name: name.replace(/\.md$/, ""),
@@ -437,22 +501,14 @@ async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashComm
 	return { items, warnings };
 }
 
-registerProvider<SlashCommand>(slashCommandCapability.id, {
-	id: PROVIDER_ID,
-	displayName: DISPLAY_NAME,
-	description: DESCRIPTION,
-	priority: PRIORITY,
-	load: loadSlashCommands,
-});
-
 // Rules
-async function loadRules(ctx: LoadContext): Promise<LoadResult<Rule>> {
+async function loadRules(ctx: LoadContext, root: ConfigRoot): Promise<LoadResult<Rule>> {
 	const items: Rule[] = [];
 	const warnings: string[] = [];
 
-	await eachAsync(await getConfigDirs(ctx), async ({ dir, level }) => {
+	await eachAsync(await getConfigDirs(ctx, root), async ({ dir, level }) => {
 		const rulesDir = path.join(dir, "rules");
-		const result = await loadFilesFromDir<Rule>(ctx, rulesDir, PROVIDER_ID, level, {
+		const result = await loadFilesFromDir<Rule>(ctx, rulesDir, root.id, level, {
 			extensions: ["md", "mdc"],
 			transform: (name, content, path, source) =>
 				discoverRuleFromMarkdown(name, content, path, source, { stripNamePattern: /\.(md|mdc)$/ }),
@@ -467,14 +523,14 @@ async function loadRules(ctx: LoadContext): Promise<LoadResult<Rule>> {
 	// system-prompt imaging) so it keeps its hold across long sessions.
 	// User scope:    <agentDir>/RULES.md (~/.continuum/agent/RULES.md by default)
 	// Project scope: nearest .continuum/RULES.md walking up from cwd to repoRoot
-	const userRulesFile = path.join(ctx.agentDir ?? getAgentDir(), "RULES.md");
-	const userRule = await loadStickyRulesFile(userRulesFile, "user");
+	const agentDir = root.userDir(ctx);
+	const userRule = agentDir ? await loadStickyRulesFile(path.join(agentDir, "RULES.md"), "user", root) : null;
 	if (userRule) items.push(userRule);
 
-	const nearestProjectConfigDir = await findNearestProjectConfigDir(ctx);
+	const nearestProjectConfigDir = await findNearestProjectConfigDir(ctx, root);
 	if (nearestProjectConfigDir) {
 		const projectRulesFile = path.join(nearestProjectConfigDir.dir, "RULES.md");
-		const projectRule = await loadStickyRulesFile(projectRulesFile, "project");
+		const projectRule = await loadStickyRulesFile(projectRulesFile, "project", root);
 		if (projectRule) items.push(projectRule);
 	}
 
@@ -485,10 +541,14 @@ async function loadRules(ctx: LoadContext): Promise<LoadResult<Rule>> {
  * Read a top-level `RULES.md` and synthesize an always-apply rule.
  * Returns null when the file is absent or empty so callers can short-circuit.
  */
-async function loadStickyRulesFile(filePath: string, level: "user" | "project"): Promise<Rule | null> {
+async function loadStickyRulesFile(
+	filePath: string,
+	level: "user" | "project",
+	root: ConfigRoot,
+): Promise<Rule | null> {
 	const content = await readFile(filePath);
 	if (!content) return null;
-	const source = createSourceMeta(PROVIDER_ID, filePath, level);
+	const source = createSourceMeta(root.id, filePath, level);
 	const ruleName = level === "project" ? "RULES@project" : "RULES";
 	const rule = discoverRuleFromMarkdown("RULES.md", content, filePath, source, { ruleName });
 	if (!rule) return null;
@@ -498,22 +558,14 @@ async function loadStickyRulesFile(filePath: string, level: "user" | "project"):
 	return { ...rule, alwaysApply: true };
 }
 
-registerProvider<Rule>(ruleCapability.id, {
-	id: PROVIDER_ID,
-	displayName: DISPLAY_NAME,
-	description: DESCRIPTION,
-	priority: PRIORITY,
-	load: loadRules,
-});
-
 // Prompts
-async function loadPrompts(ctx: LoadContext): Promise<LoadResult<Prompt>> {
+async function loadPrompts(ctx: LoadContext, root: ConfigRoot): Promise<LoadResult<Prompt>> {
 	const items: Prompt[] = [];
 	const warnings: string[] = [];
 
-	await eachAsync(await getConfigDirs(ctx), async ({ dir, level }) => {
+	await eachAsync(await getConfigDirs(ctx, root), async ({ dir, level }) => {
 		const promptsDir = path.join(dir, "prompts");
-		const result = await loadFilesFromDir<Prompt>(ctx, promptsDir, PROVIDER_ID, level, {
+		const result = await loadFilesFromDir<Prompt>(ctx, promptsDir, root.id, level, {
 			extensions: ["md"],
 			transform: (name, content, path, source) => ({
 				name: name.replace(/\.md$/, ""),
@@ -529,16 +581,8 @@ async function loadPrompts(ctx: LoadContext): Promise<LoadResult<Prompt>> {
 	return { items, warnings };
 }
 
-registerProvider<Prompt>(promptCapability.id, {
-	id: PROVIDER_ID,
-	displayName: DISPLAY_NAME,
-	description: DESCRIPTION,
-	priority: PRIORITY,
-	load: loadPrompts,
-});
-
 // Extension Modules
-async function loadExtensionModules(ctx: LoadContext): Promise<LoadResult<ExtensionModule>> {
+async function loadExtensionModules(ctx: LoadContext, root: ConfigRoot): Promise<LoadResult<ExtensionModule>> {
 	const items: ExtensionModule[] = [];
 	const warnings: string[] = [];
 
@@ -554,10 +598,10 @@ async function loadExtensionModules(ctx: LoadContext): Promise<LoadResult<Extens
 		name: getExtensionNameFromPath(extPath),
 		path: extPath,
 		level,
-		_source: createSourceMeta(PROVIDER_ID, extPath, level),
+		_source: createSourceMeta(root.id, extPath, level),
 	});
 
-	const configDirs = await getConfigDirs(ctx);
+	const configDirs = await getConfigDirs(ctx, root);
 
 	const [discoveredResults, settingsResults] = await Promise.all([
 		Promise.all(configDirs.map(({ dir }) => discoverExtensionModulePaths(ctx, path.join(dir, "extensions")))),
@@ -694,22 +738,14 @@ async function loadExtensionModules(ctx: LoadContext): Promise<LoadResult<Extens
 	return { items, warnings };
 }
 
-registerProvider<ExtensionModule>(extensionModuleCapability.id, {
-	id: PROVIDER_ID,
-	displayName: DISPLAY_NAME,
-	description: DESCRIPTION,
-	priority: PRIORITY,
-	load: loadExtensionModules,
-});
-
 // Instructions
-async function loadInstructions(ctx: LoadContext): Promise<LoadResult<Instruction>> {
+async function loadInstructions(ctx: LoadContext, root: ConfigRoot): Promise<LoadResult<Instruction>> {
 	const items: Instruction[] = [];
 	const warnings: string[] = [];
 
-	await eachAsync(await getConfigDirs(ctx), async ({ dir, level }) => {
+	await eachAsync(await getConfigDirs(ctx, root), async ({ dir, level }) => {
 		const instructionsDir = path.join(dir, "instructions");
-		const result = await loadFilesFromDir<Instruction>(ctx, instructionsDir, PROVIDER_ID, level, {
+		const result = await loadFilesFromDir<Instruction>(ctx, instructionsDir, root.id, level, {
 			extensions: ["md"],
 			transform: (name, content, path, source) => {
 				const { frontmatter, body } = parseFrontmatter(content, { source: path });
@@ -729,20 +765,12 @@ async function loadInstructions(ctx: LoadContext): Promise<LoadResult<Instructio
 	return { items, warnings };
 }
 
-registerProvider<Instruction>(instructionCapability.id, {
-	id: PROVIDER_ID,
-	displayName: DISPLAY_NAME,
-	description: DESCRIPTION,
-	priority: PRIORITY,
-	load: loadInstructions,
-});
-
 // Model instructions
 async function loadModelInstructionFiles(ctx: LoadContext): Promise<LoadResult<ModelInstructionFile>> {
 	const items: ModelInstructionFile[] = [];
 	const warnings: string[] = [];
 
-	await eachAsync(await getConfigDirs(ctx), async ({ dir, level }) => {
+	await eachAsync(await getConfigDirs(ctx, NATIVE_ROOT), async ({ dir, level }) => {
 		const instructionsDir = path.join(dir, "model-instructions");
 		// Cached listing: sessions without the folder skip the glob scan on every prompt rebuild.
 		if ((await readDirEntries(instructionsDir)).length === 0) return;
@@ -778,10 +806,10 @@ registerProvider<ModelInstructionFile>(modelInstructionCapability.id, {
 });
 
 // Hooks
-async function loadHooks(ctx: LoadContext): Promise<LoadResult<Hook>> {
+async function loadHooks(ctx: LoadContext, root: ConfigRoot): Promise<LoadResult<Hook>> {
 	const items: Hook[] = [];
 
-	const configDirs = await getConfigDirs(ctx);
+	const configDirs = await getConfigDirs(ctx, root);
 	const hookTypes = ["pre", "post"] as const;
 
 	const typeDirRequests: Array<{
@@ -826,7 +854,7 @@ async function loadHooks(ctx: LoadContext): Promise<LoadResult<Hook>> {
 					type: hookType,
 					tool,
 					level,
-					_source: createSourceMeta(PROVIDER_ID, hookPath, level),
+					_source: createSourceMeta(root.id, hookPath, level),
 				});
 			});
 
@@ -842,20 +870,12 @@ async function loadHooks(ctx: LoadContext): Promise<LoadResult<Hook>> {
 	return { items, warnings: [] };
 }
 
-registerProvider<Hook>(hookCapability.id, {
-	id: PROVIDER_ID,
-	displayName: DISPLAY_NAME,
-	description: DESCRIPTION,
-	priority: PRIORITY,
-	load: loadHooks,
-});
-
 // Custom Tools
-async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
+async function loadTools(ctx: LoadContext, root: ConfigRoot): Promise<LoadResult<CustomTool>> {
 	const items: CustomTool[] = [];
 	const warnings: string[] = [];
 
-	const configDirs = await getConfigDirs(ctx);
+	const configDirs = await getConfigDirs(ctx, root);
 	const entriesResults = await Promise.all(configDirs.map(({ dir }) => readDirEntries(path.join(dir, "tools"))));
 
 	const fileLoadPromises: Array<Promise<{ items: CustomTool[]; warnings?: string[] }>> = [];
@@ -882,7 +902,7 @@ async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
 			const toolsDir = path.join(dir, "tools");
 
 			fileLoadPromises.push(
-				loadFilesFromDir<CustomTool>(ctx, toolsDir, PROVIDER_ID, level, {
+				loadFilesFromDir<CustomTool>(ctx, toolsDir, root.id, level, {
 					extensions: CUSTOM_TOOL_EXTENSIONS,
 					transform: (name, content, filePath, source) =>
 						customToolFromFile(name, content, filePath, source, level),
@@ -933,7 +953,7 @@ async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
 					path: indexPath,
 					description: `${entryName} custom tool`,
 					level,
-					_source: createSourceMeta(PROVIDER_ID, indexPath, level),
+					_source: createSourceMeta(root.id, indexPath, level),
 				});
 			}
 
@@ -948,14 +968,6 @@ async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
 
 	return { items, warnings };
 }
-
-registerProvider<CustomTool>(toolCapability.id, {
-	id: PROVIDER_ID,
-	displayName: DISPLAY_NAME,
-	description: DESCRIPTION,
-	priority: PRIORITY,
-	load: loadTools,
-});
 
 // Settings
 async function loadSettings(ctx: LoadContext): Promise<LoadResult<Settings>> {
@@ -973,7 +985,7 @@ async function loadSettings(ctx: LoadContext): Promise<LoadResult<Settings>> {
 		}
 	};
 
-	await eachAsync(await getConfigDirs(ctx), async ({ dir, level }) => {
+	await eachAsync(await getConfigDirs(ctx, NATIVE_ROOT), async ({ dir, level }) => {
 		const settingsPath = path.join(dir, "settings.json");
 		const settingsContent = await readFile(settingsPath);
 		if (settingsContent) {
@@ -1017,22 +1029,23 @@ registerProvider<Settings>(settingsCapability.id, {
 });
 
 // Context Files (AGENTS.md)
-async function loadContextFiles(ctx: LoadContext): Promise<LoadResult<ContextFile>> {
+async function loadContextFiles(ctx: LoadContext, root: ConfigRoot): Promise<LoadResult<ContextFile>> {
 	const items: ContextFile[] = [];
 	const warnings: string[] = [];
 
-	const userPath = path.join(getAgentDir(), "AGENTS.md");
-	const userContent = await readFile(userPath);
-	if (userContent) {
+	const userAgentDir = profileUserDir(ctx, root);
+	const userPath = userAgentDir && path.join(userAgentDir, "AGENTS.md");
+	const userContent = userPath ? await readFile(userPath) : null;
+	if (userPath && userContent) {
 		items.push({
 			path: userPath,
 			content: userContent,
 			level: "user",
-			_source: createSourceMeta(PROVIDER_ID, userPath, "user"),
+			_source: createSourceMeta(root.id, userPath, "user"),
 		});
 	}
 
-	const nearestProjectConfigDir = await findNearestProjectConfigDir(ctx);
+	const nearestProjectConfigDir = await findNearestProjectConfigDir(ctx, root);
 	if (nearestProjectConfigDir) {
 		const projectPath = path.join(nearestProjectConfigDir.dir, "AGENTS.md");
 		const projectContent = await readFile(projectPath);
@@ -1042,7 +1055,7 @@ async function loadContextFiles(ctx: LoadContext): Promise<LoadResult<ContextFil
 				content: projectContent,
 				level: "project",
 				depth: nearestProjectConfigDir.depth,
-				_source: createSourceMeta(PROVIDER_ID, projectPath, "project"),
+				_source: createSourceMeta(root.id, projectPath, "project"),
 			});
 			return { items, warnings };
 		}
@@ -1050,10 +1063,29 @@ async function loadContextFiles(ctx: LoadContext): Promise<LoadResult<ContextFil
 	return { items, warnings };
 }
 
-registerProvider<ContextFile>(contextFileCapability.id, {
-	id: PROVIDER_ID,
-	displayName: DISPLAY_NAME,
-	description: "Load AGENTS.md from .continuum/ directories",
-	priority: PRIORITY,
-	load: loadContextFiles,
-});
+/** Register one root-aware loader for every folder dialect. */
+function registerRoots<T>(
+	capabilityId: string,
+	load: (ctx: LoadContext, root: ConfigRoot) => Promise<LoadResult<T>>,
+): void {
+	each(CONFIG_ROOTS, root => {
+		registerProvider<T>(capabilityId, {
+			id: root.id,
+			displayName: root.displayName,
+			description: root.description,
+			priority: root.priority,
+			load: ctx => load(ctx, root),
+		});
+	});
+}
+
+registerRoots<MCPServer>(mcpCapability.id, loadMCPServers);
+registerRoots<Skill>(skillCapability.id, loadSkills);
+registerRoots<SlashCommand>(slashCommandCapability.id, loadSlashCommands);
+registerRoots<Rule>(ruleCapability.id, loadRules);
+registerRoots<Prompt>(promptCapability.id, loadPrompts);
+registerRoots<ExtensionModule>(extensionModuleCapability.id, loadExtensionModules);
+registerRoots<Instruction>(instructionCapability.id, loadInstructions);
+registerRoots<Hook>(hookCapability.id, loadHooks);
+registerRoots<CustomTool>(toolCapability.id, loadTools);
+registerRoots<ContextFile>(contextFileCapability.id, loadContextFiles);

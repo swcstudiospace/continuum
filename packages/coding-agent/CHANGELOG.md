@@ -9,6 +9,7 @@
 
 ### Added
 
+- `.omp/` and `.pi/` (project, and `~/.omp/agent`, `~/.pi/agent`) are now read beside `.continuum/`: skills, commands, rules, prompts, hooks, extensions, tools, MCP servers and context files they define are picked up, `.continuum` wins a shared name, and nothing is written there. Turn a folder off with the `omp-dir` or `pi-dir` entry of `disabledProviders`.
 - Wanda, the rules every tool call passes: `continuum.rules` (`allow`, `ask`, `deny` per tool or `*`), `continuum.plan` (read-only) and `continuum.tools` (closed surface). `ask` uses the usual approval prompt in every approval mode; all are off by default.
 - Cosmo records each tool call's phases in the session when `continuum.record` is on, and `/continuum` shows them.
 - Connect StepFun China and Step Plan accounts through `/login` or their respective API-key environment variables. The `stepfun` provider now supports Step 5, DeepSeek V4.1 Flash, and video input ([#24500](https://github.com/can1357/oh-my-pi/pull/24500) by [@RND332](https://github.com/RND332)).
