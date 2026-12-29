@@ -38,13 +38,20 @@ const OPENMP_ENV_NAMES: ReadonlySet<string> = new Set([
 /** Legacy prefixes, highest precedence first. */
 const LEGACY_PREFIXES = ["OMP_", "PI_"] as const;
 
+/**
+ * Legacy names that no longer fill their current spelling. `OMP_WORKTREE_DIR` was retired with the
+ * worktree commands (owner ruling 2026-12-29): the legacy spelling must not silently re-register
+ * `CONTINUUM_WORKTREE_DIR`.
+ */
+const RETIRED_LEGACY_ENV_NAMES: ReadonlySet<string> = new Set(["OMP_WORKTREE_DIR"]);
+
 /** Set each unset `CONTINUUM_X` in `env` from its legacy spelling; returns the names it set. */
 export function adoptLegacyEnv(env: Record<string, string | undefined>): string[] {
 	const adopted: string[] = [];
 	const names = Object.keys(env);
 	each(LEGACY_PREFIXES, prefix => {
 		each(names, name => {
-			if (!name.startsWith(prefix) || OPENMP_ENV_NAMES.has(name)) return;
+			if (!name.startsWith(prefix) || OPENMP_ENV_NAMES.has(name) || RETIRED_LEGACY_ENV_NAMES.has(name)) return;
 			const current = `CONTINUUM_${name.slice(prefix.length)}`;
 			if (env[current] !== undefined || env[name] === undefined) return;
 			env[current] = env[name];

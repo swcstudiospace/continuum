@@ -2192,7 +2192,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		if (cfgWorktreeClone.get(this.session.settings)) {
 			const rewritten = rewriteGitWorktreeAdd(command, resolveCliEntryCmd());
 			if (rewritten !== command) {
-				pendingNotices.push("[ran as `continuum worktree add`: CoW clone without .git or untracked .env]");
+				pendingNotices.push("[ran as a managed worktree add: CoW clone without .git or untracked .env]");
 				command = rewritten;
 			}
 		}
