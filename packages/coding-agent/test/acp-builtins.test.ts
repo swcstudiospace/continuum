@@ -284,6 +284,7 @@ const outputCases: Array<{
 	{ cmd: "/marketplace help", out: ["Marketplace commands", "install"] },
 	{ cmd: "/marketplace install", failed: true, out: ["TUI-only"] },
 	{ cmd: "/marketplace uninstall", failed: true, out: ["TUI-only"] },
+	{ cmd: "/continuum loop 3 x", failed: true, out: ['Unknown /continuum subcommand "loop"'] },
 ];
 
 describe("ACP builtin slash commands", () => {

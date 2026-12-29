@@ -62,7 +62,7 @@
 
 ### Removed
 
-- Loop mode is gone: `/loop` and its count, duration, `--while` and `--until` forms, the status line's Loop badge, and the `loop.mode` and `loop.conditionTimeoutMs` settings. Leftover `loop.*` keys in a config file are ignored. Use `/goal` to keep the agent working across turns.
+- Loop mode is gone: `/loop`, `/continuum loop` (`/continuum` now refuses extra text) and their count, duration, `--while` and `--until` forms, the status line's Loop badge, and the `loop.mode` and `loop.conditionTimeoutMs` settings. Leftover `loop.*` keys in a config file are ignored. Use `/goal` to keep the agent working across turns.
 - **Breaking for RPC clients:** `/loop` no longer runs over RPC, `get_state` no longer has `loop`, and `loop_updated` frames and `source: "loop"` notices are no longer sent. The Go, Python and Rust SDKs drop their `Loop*` types, and `RpcClient` drops `onLoopUpdated()`.
 - **Breaking for extensions:** `ctx.sessionModes` no longer has a loop mode: `getState()` and `mode_changed` omit `loop`, and `set({ mode: "loop" })` returns `invalid_request`.
 - Continuum no longer creates Git worktrees: `/wt`, `continuum worktree`, starting sessions in a worktree, and the `worktree.onStart`, `worktree.onExit`, `worktree.cleanSource` and `worktree.clone` settings are gone. Config files that still set them load as before, and worktrees you already have are left alone.
