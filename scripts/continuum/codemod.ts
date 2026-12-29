@@ -812,10 +812,15 @@ function emitLoop(edit: Edit, loop: ts.IterationStatement, ctx: Ctx): string {
 		const forAwait = ts.isForOfStatement(loop) && loop.awaitModifier !== undefined;
 		const earlyExit = facts.returns || facts.breaks;
 		const walker = forAwait ? "forAwait" : earlyExit ? `first${suffix}` : `each${suffix}`;
-		const body = callback(edit, facts, annotation, {
-			params,
-			body: prefix + statementsOf(edit, loop.statement, inside),
-		});
+		let statements = statementsOf(edit, loop.statement, inside);
+		// The binding is a parameter here, so a body that redeclares one of its names needs its own scope.
+		if (params && ts.isVariableDeclarationList(initializer)) {
+			const declared = bodyDeclarations(loop.statement);
+			if (boundNames(initializer.declarations[0]!.name).some(name => declared.has(name))) {
+				statements = `\n{${statements}\n}`;
+			}
+		}
+		const body = callback(edit, facts, annotation, { params, body: prefix + statements });
 		edit.converted++;
 		const call = `${asynchronous}${use(edit, walker)}(${items}, ${body})`;
 		return conclude(edit, ctx, facts, call, true);
@@ -895,8 +900,9 @@ function emitFor(edit: Edit, loop: ts.ForStatement, ctx: Ctx, facts: Facts, anno
 			const advance = `if (${budget} === 0) {\n${cursor} = ${counter.next};\nreturn;\n}\nreturn \u0000(${counter.next}, ${budget} - 1);`;
 			// The counter is a parameter, so each turn has its own binding, as in `for (let …)`.
 			let statements = statementsOf(edit, statement, { ...inside, again: `{\n${advance}\n}` });
-			// The counter is a parameter here, so a body that redeclares its name needs its own scope.
-			if (bodyDeclarations(statement).has(counter.name)) statements = `\n{${statements}\n}`;
+			// The counter is a parameter and the header runs in the body's function, so a body that redeclares the
+			// counter or a header name needs its own scope.
+			if (hidden || declaredInBody.has(counter.name)) statements = `\n{${statements}\n}`;
 			const tail = alwaysJumps(statement) ? "" : `\n${advance}`;
 			const body = `\nif (${negate(edit, condition!)}) return ${use(edit, "BREAK")};${statements}${tail}`;
 			// A body that never takes another turn needs neither the budget nor the cursor.

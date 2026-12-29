@@ -358,6 +358,43 @@ describe("loop codemod", () => {
 		expect(await run(await load(rewritten.output))).toEqual(await run(await load(TRIES)));
 	});
 
+	it("scopes a body that redeclares the loop's binding or a name its header uses", async () => {
+		const source = [
+			"export function bound(log: string[], rows: string[]): void {",
+			"\tfor (const row of rows) {",
+			'\t\tconst row = "inner";',
+			"\t\tlog.push(row);",
+			"\t}",
+			"}",
+			"export function limited(log: string[]): void {",
+			"\tconst limit = 3;",
+			"\tfor (let i = 0; i < limit; i++) {",
+			'\t\tconst limit = "limit ";',
+			"\t\tlog.push(limit + i);",
+			"\t}",
+			"}",
+			"export function stepped(log: string[]): void {",
+			"\tconst step = 2;",
+			"\tfor (let i = 0; i < 6; i += step) {",
+			'\t\tconst step = "step ";',
+			"\t\tlog.push(step + i);",
+			"\t}",
+			"}",
+		].join("\n");
+		const rewritten = transform("scopes.ts", source);
+		const run = (program: Program) => {
+			const call = program as unknown as Record<string, (log: string[], rows?: string[]) => void>;
+			const log: string[] = [];
+			call.bound!(log, ["a", "b"]);
+			call.limited!(log);
+			call.stepped!(log);
+			return log;
+		};
+
+		expect(rewritten.manual).toEqual([]);
+		expect(run(await load(rewritten.output))).toEqual(run(await load(source)));
+	});
+
 	it("delegates yielding loops without handing the source what the caller sends or throws", async () => {
 		const rewritten = transform("relays.ts", RELAYS);
 		expect(rewritten.manual).toEqual([]);
