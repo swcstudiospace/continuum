@@ -11,8 +11,21 @@
  * and never logged or returned.
  */
 import * as fs from "node:fs";
-import { AckPolicy, connect, StringCodec, type JetStreamClient, type JetStreamManager, type NatsConnection } from "nats";
-import { DataPlaneError, HARNESS_STREAM, HARNESS_SUBJECT_PREFIX, HARNESS_SUBJECTS, type DataPlaneConfig } from "./data-plane";
+import {
+	AckPolicy,
+	connect,
+	StringCodec,
+	type JetStreamClient,
+	type JetStreamManager,
+	type NatsConnection,
+} from "nats";
+import {
+	DataPlaneError,
+	HARNESS_STREAM,
+	HARNESS_SUBJECT_PREFIX,
+	HARNESS_SUBJECTS,
+	type DataPlaneConfig,
+} from "./data-plane";
 
 const codec = StringCodec();
 

@@ -74,9 +74,7 @@ export function dataPlaneConfig(env: Readonly<Record<string, string | undefined>
 		databendUser: env.OMEGA_DATABEND_USER ?? "omega_prime",
 		databendRole: env.OMEGA_DATABEND_ROLE === "" ? null : (env.OMEGA_DATABEND_ROLE ?? "omega_plane"),
 		database: HARNESS_DATABASE,
-		databendPasswordPath: expandHome(
-			env.OMEGA_DATABEND_PASSWORD_PATH ?? "~/.omega-bridge/databend-omega.pass",
-		),
+		databendPasswordPath: expandHome(env.OMEGA_DATABEND_PASSWORD_PATH ?? "~/.omega-bridge/databend-omega.pass"),
 		natsUrl: env.OMEGA_NATS_URL ?? "nats://127.0.0.1:4422",
 		natsTokenPath: expandHome(env.OMEGA_NATS_TOKEN_PATH ?? "~/.omega-bridge/nats-plane.token"),
 	};

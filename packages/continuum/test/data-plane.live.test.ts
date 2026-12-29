@@ -58,7 +58,12 @@ describe.skipIf(!LIVE)("data plane live proof", () => {
 
 		// (c) Data-mesh product + contract registration round trip.
 		await mesh.registerProduct(
-			{ productId: `${RUN}-product`, owner: "continuum-harness", domain: "continuum", description: "W2 live proof product" },
+			{
+				productId: `${RUN}-product`,
+				owner: "continuum-harness",
+				domain: "continuum",
+				description: "W2 live proof product",
+			},
 			at,
 		);
 		await mesh.declareContract(
@@ -68,7 +73,7 @@ describe.skipIf(!LIVE)("data plane live proof", () => {
 				dataset: "transitions",
 				version: "1",
 				artefactPath: "contracts/w2-live.json",
-				artefactContent: "{\"kind\":\"w2-live-proof\"}",
+				artefactContent: '{"kind":"w2-live-proof"}',
 			},
 			at,
 		);
@@ -89,9 +94,7 @@ describe.skipIf(!LIVE)("data plane live proof", () => {
 			},
 			at,
 		);
-		expect((await mesh.getProduct(ICEBERG_ADOPTION.dataMeshProductId))?.[0]).toBe(
-			ICEBERG_ADOPTION.dataMeshProductId,
-		);
+		expect((await mesh.getProduct(ICEBERG_ADOPTION.dataMeshProductId))?.[0]).toBe(ICEBERG_ADOPTION.dataMeshProductId);
 
 		// (d) Event-current registry round trip (definition).
 		await currents.defineStream(
@@ -101,7 +104,7 @@ describe.skipIf(!LIVE)("data plane live proof", () => {
 				retention: "limits",
 				owner: "continuum-harness",
 				schemaArtefactPath: "schemas/harness-continuum.json",
-				schemaContent: "{\"subject\":\"harness.continuum.>\"}",
+				schemaContent: '{"subject":"harness.continuum.>"}',
 			},
 			at,
 		);
@@ -121,7 +124,14 @@ describe.skipIf(!LIVE)("data plane live proof", () => {
 			expect(messages.length).toBe(1);
 			expect(messages[0]?.seq).toBe(seq);
 			const receiptId = `${RUN}-checkpoint-1`;
-			await ledger.seedReceipt(receiptId, "event-currents.checkpoint", "recorded", `stream_seq=${seq}`, RUN, new Date().toISOString());
+			await ledger.seedReceipt(
+				receiptId,
+				"event-currents.checkpoint",
+				"recorded",
+				`stream_seq=${seq}`,
+				RUN,
+				new Date().toISOString(),
+			);
 			expect(await ledger.lookupReceipt(receiptId)).toBe(true);
 			await messages[0]?.ack();
 			await currents.recordCheckpoint(

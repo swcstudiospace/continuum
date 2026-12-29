@@ -128,10 +128,7 @@ export class Ledger {
 	async query(sql: string, database: string = this.config.database): Promise<LedgerRow[]> {
 		const body = JSON.stringify({
 			sql,
-			session:
-				this.config.databendRole === null
-					? { database }
-					: { database, role: this.config.databendRole },
+			session: this.config.databendRole === null ? { database } : { database, role: this.config.databendRole },
 			pagination: { wait_time_secs: 30, max_rows_in_buffer: 50_000, max_rows_per_page: 50_000 },
 		});
 		const headers = {
@@ -142,7 +139,11 @@ export class Ledger {
 		return this.follow(first, headers, []);
 	}
 
-	private async follow(response: Response, headers: Record<string, string>, pages: LedgerRow[][]): Promise<LedgerRow[]> {
+	private async follow(
+		response: Response,
+		headers: Record<string, string>,
+		pages: LedgerRow[][],
+	): Promise<LedgerRow[]> {
 		if (response.status !== 200) throw new DataPlaneError("http_status", String(response.status));
 		const page = (await response.json()) as QueryPage;
 		if (page.error?.message) throw new DataPlaneError("query_failed", page.error.message);
@@ -189,11 +190,16 @@ export class Ledger {
 	}
 
 	/** Register a graph if absent (idempotent, as the reference driver). */
-	async registerGraph(graphId: string, title: string, owner: string, kernelVersion: string, machineVersion: string, at: string): Promise<void> {
+	async registerGraph(
+		graphId: string,
+		title: string,
+		owner: string,
+		kernelVersion: string,
+		machineVersion: string,
+		at: string,
+	): Promise<void> {
 		const values: readonly LedgerValue[] = [graphId, title, owner, kernelVersion, machineVersion, at];
-		const existing = await this.query(
-			`SELECT graph_id FROM continuum_graphs WHERE graph_id = ${literal(graphId)}`,
-		);
+		const existing = await this.query(`SELECT graph_id FROM continuum_graphs WHERE graph_id = ${literal(graphId)}`);
 		if (existing.length > 0) return;
 		await this.exec(
 			`INSERT INTO continuum_graphs (graph_id, title, owner, kernel_version, machine_version, created_at) VALUES (${literals(values).join(", ")})`,
@@ -259,15 +265,20 @@ export class Ledger {
 
 	/** How many transition rows the ledger holds for a node. */
 	async transitionCount(nodeId: string): Promise<number> {
-		const rows = await this.query(
-			`SELECT count() FROM continuum_transitions WHERE node_id = ${literal(nodeId)}`,
-		);
+		const rows = await this.query(`SELECT count() FROM continuum_transitions WHERE node_id = ${literal(nodeId)}`);
 		const first = rows[0]?.[0];
 		return typeof first === "number" ? first : Number(first ?? 0);
 	}
 
 	/** Seed (or re-seed) an evidence receipt — the reference driver's replace. */
-	async seedReceipt(receiptId: string, tool: string, outcome: string, detail: string, correlation = "", at: string): Promise<void> {
+	async seedReceipt(
+		receiptId: string,
+		tool: string,
+		outcome: string,
+		detail: string,
+		correlation = "",
+		at: string,
+	): Promise<void> {
 		const values: readonly LedgerValue[] = [receiptId, at, correlation, "continuum-harness", tool, outcome, detail];
 		await this.exec(
 			`REPLACE INTO continuum_receipts (receipt_id, ts, correlation_id, caller, tool, outcome, detail) ON (receipt_id) VALUES (${literals(values).join(", ")})`,
