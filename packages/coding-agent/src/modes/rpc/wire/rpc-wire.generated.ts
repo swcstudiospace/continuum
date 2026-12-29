@@ -77,7 +77,14 @@ export type UserContent = TextContent | ImageContent | AudioContent;
 /** Message content: plain text or content blocks. */
 export type MessageContent = string | UserContent[];
 
-export type AssistantContent = TextContent | ThinkingContent | RedactedThinkingContent | FallbackContent | AnthropicServerToolContent | ImageContent | ToolCall;
+export type AssistantContent =
+	| TextContent
+	| ThinkingContent
+	| RedactedThinkingContent
+	| FallbackContent
+	| AnthropicServerToolContent
+	| ImageContent
+	| ToolCall;
 
 export interface UsageCost {
 	input: number;
@@ -256,7 +263,18 @@ export interface FileMentionMessage {
 }
 
 /** A transcript message, discriminated by `role`. */
-export type AgentMessage = UserMessage | DeveloperMessage | AssistantMessage | ToolResultMessage | BashExecutionMessage | PythonExecutionMessage | CustomMessage | HookMessage | BranchSummaryMessage | CompactionSummaryMessage | FileMentionMessage;
+export type AgentMessage =
+	| UserMessage
+	| DeveloperMessage
+	| AssistantMessage
+	| ToolResultMessage
+	| BashExecutionMessage
+	| PythonExecutionMessage
+	| CustomMessage
+	| HookMessage
+	| BranchSummaryMessage
+	| CompactionSummaryMessage
+	| FileMentionMessage;
 
 export interface AssistantStartEvent {
 	type: "start";
@@ -343,7 +361,20 @@ export interface AssistantErrorEvent {
 }
 
 /** Streaming update for one assistant message, discriminated by `type`. */
-export type AssistantMessageEvent = AssistantStartEvent | AssistantTextStartEvent | AssistantTextDeltaEvent | AssistantTextEndEvent | AssistantThinkingStartEvent | AssistantThinkingDeltaEvent | AssistantThinkingEndEvent | AssistantImageEndEvent | AssistantToolCallStartEvent | AssistantToolCallDeltaEvent | AssistantToolCallEndEvent | AssistantDoneEvent | AssistantErrorEvent;
+export type AssistantMessageEvent =
+	| AssistantStartEvent
+	| AssistantTextStartEvent
+	| AssistantTextDeltaEvent
+	| AssistantTextEndEvent
+	| AssistantThinkingStartEvent
+	| AssistantThinkingDeltaEvent
+	| AssistantThinkingEndEvent
+	| AssistantImageEndEvent
+	| AssistantToolCallStartEvent
+	| AssistantToolCallDeltaEvent
+	| AssistantToolCallEndEvent
+	| AssistantDoneEvent
+	| AssistantErrorEvent;
 
 export type Effort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "persistent";
 
@@ -351,7 +382,17 @@ export type Effort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "
 export type ThinkingLevel = "inherit" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "persistent";
 
 /** User-configured thinking selector, including automatic selection. */
-export type ConfiguredThinkingLevel = "auto" | "inherit" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "persistent";
+export type ConfiguredThinkingLevel =
+	| "auto"
+	| "inherit"
+	| "off"
+	| "minimal"
+	| "low"
+	| "medium"
+	| "high"
+	| "xhigh"
+	| "max"
+	| "persistent";
 
 /** Per-million-token USD rates. */
 export interface ModelCost {
@@ -485,36 +526,6 @@ export interface GoalResult {
 	state: GoalModeState | null;
 }
 
-/** A loop bounded by a count of automatic iterations. */
-export interface LoopIterationsLimit {
-	kind: "iterations";
-	initial: number;
-	remaining: number;
-}
-
-/** A loop bounded by time; `deadlineMs` is epoch milliseconds. */
-export interface LoopDurationLimit {
-	kind: "duration";
-	durationMs: number;
-	deadlineMs: number;
-}
-
-/** A loop's budget, discriminated by `kind`: iterations left, or a deadline. */
-export type LoopLimit = LoopIterationsLimit | LoopDurationLimit;
-
-/** `--while`/`--until` gate: `until` continues while the command fails, otherwise while it succeeds. */
-export interface LoopCondition {
-	command: string;
-	until: boolean;
-}
-
-/** Loop mode: `waiting` for its first prompt, `running` its prompt, or `paused` until the next host prompt. */
-export interface LoopState {
-	state: "waiting" | "running" | "paused";
-	limit?: LoopLimit;
-	condition?: LoopCondition;
-}
-
 /** Where `/slow` lives: persisted config shared by every session, or this session's flex tier. */
 export type SlowModeScope = "session" | "global";
 
@@ -613,8 +624,6 @@ export interface SessionState {
 	contextUsage?: ContextUsage;
 	/** Current goal mode; null when the session has no goal. */
 	goal?: GoalModeState | null;
-	/** Loop mode; null when off. `/continuum loop` switches it. */
-	loop?: LoopState | null;
 }
 
 export interface PublishedShellJob {
@@ -986,7 +995,14 @@ export interface PromptAck {
 
 export type AutoCompactionReason = "threshold" | "overflow" | "idle" | "incomplete";
 
-export type AutoCompactionAction = "context-full" | "remote" | "handoff" | "shake" | "spotlight" | "smolscan" | "snapcompact";
+export type AutoCompactionAction =
+	| "context-full"
+	| "remote"
+	| "handoff"
+	| "shake"
+	| "spotlight"
+	| "smolscan"
+	| "snapcompact";
 
 export type CacheWarmingPhase = "streaming" | "idle";
 
@@ -1262,7 +1278,43 @@ export interface QueueUpdateEvent {
 }
 
 /** A session event, discriminated by `type`; `set_event_filter` selects which are sent. */
-export type RpcAgentEvent = AgentStartEvent | AgentEndEvent | TurnStartEvent | TurnEndEvent | MessageStartEvent | MessageUpdateEvent | MessageEndEvent | ToolExecutionStartEvent | ToolExecutionUpdateEvent | ToolStreamUpdateEvent | ToolExecutionEndEvent | AutoCompactionStartEvent | AutoCompactionEndEvent | ManualCompactionStartEvent | ManualCompactionEndEvent | AutoRetryStartEvent | AutoRetryEndEvent | CacheWarmingStartEvent | CacheWarmingEndEvent | RetryFallbackAppliedEvent | RetryFallbackSucceededEvent | ModelChangedEvent | ConfigWarningsChangedEvent | AdvisorCostChangedEvent | AdvisorYieldedEvent | AdvisorCatchupStartEvent | AdvisorCatchupEndEvent | TtsrTriggeredEvent | TodoReminderEvent | TodoAutoClearEvent | TodoUpdatedEvent | IrcMessageEvent | NoticeEvent | ThinkingLevelChangedEvent | GoalUpdatedEvent | QueueUpdateEvent;
+export type RpcAgentEvent =
+	| AgentStartEvent
+	| AgentEndEvent
+	| TurnStartEvent
+	| TurnEndEvent
+	| MessageStartEvent
+	| MessageUpdateEvent
+	| MessageEndEvent
+	| ToolExecutionStartEvent
+	| ToolExecutionUpdateEvent
+	| ToolStreamUpdateEvent
+	| ToolExecutionEndEvent
+	| AutoCompactionStartEvent
+	| AutoCompactionEndEvent
+	| ManualCompactionStartEvent
+	| ManualCompactionEndEvent
+	| AutoRetryStartEvent
+	| AutoRetryEndEvent
+	| CacheWarmingStartEvent
+	| CacheWarmingEndEvent
+	| RetryFallbackAppliedEvent
+	| RetryFallbackSucceededEvent
+	| ModelChangedEvent
+	| ConfigWarningsChangedEvent
+	| AdvisorCostChangedEvent
+	| AdvisorYieldedEvent
+	| AdvisorCatchupStartEvent
+	| AdvisorCatchupEndEvent
+	| TtsrTriggeredEvent
+	| TodoReminderEvent
+	| TodoAutoClearEvent
+	| TodoUpdatedEvent
+	| IrcMessageEvent
+	| NoticeEvent
+	| ThinkingLevelChangedEvent
+	| GoalUpdatedEvent
+	| QueueUpdateEvent;
 
 /** First frame after startup; transport fields are absent on servers without protocol v2. */
 export interface ReadyEvent {
@@ -1450,12 +1502,6 @@ export interface CommandOutputEvent {
 	text: string;
 }
 
-/** Loop mode changed: enabled, prompt set, paused, an iteration counted, or ended (`null`). */
-export interface LoopUpdatedEvent {
-	type: "loop_updated";
-	loop: LoopState | null;
-}
-
 /** A builtin slash command changed the session title. */
 export interface SessionInfoUpdateEvent {
 	type: "session_info_update";
@@ -1631,7 +1677,20 @@ export interface OpenUrlUiRequest {
 }
 
 /** Extension UI request, discriminated by `method`. */
-export type ExtensionUiRequest = SelectUiRequest | ConfirmUiRequest | InputUiRequest | EditorUiRequest | AskUiRequest | FormUiRequest | CancelUiRequest | NotifyUiRequest | SetStatusUiRequest | SetWidgetUiRequest | SetTitleUiRequest | SetEditorTextUiRequest | OpenUrlUiRequest;
+export type ExtensionUiRequest =
+	| SelectUiRequest
+	| ConfirmUiRequest
+	| InputUiRequest
+	| EditorUiRequest
+	| AskUiRequest
+	| FormUiRequest
+	| CancelUiRequest
+	| NotifyUiRequest
+	| SetStatusUiRequest
+	| SetWidgetUiRequest
+	| SetTitleUiRequest
+	| SetEditorTextUiRequest
+	| OpenUrlUiRequest;
 
 /** Answer to one `ui.askDialog` question: exact option labels, plus optional free text. */
 export interface AskAnswer {
@@ -1678,7 +1737,12 @@ export interface DataUiResponse {
 }
 
 /** Host reply to an extension UI request; variants share `type` and differ by their payload key. */
-export type ExtensionUiResponse = ValueUiResponse | ConfirmUiResponse | CancelUiResponse | AnswersUiResponse | DataUiResponse;
+export type ExtensionUiResponse =
+	| ValueUiResponse
+	| ConfirmUiResponse
+	| CancelUiResponse
+	| AnswersUiResponse
+	| DataUiResponse;
 
 export interface HostToolCallRequest {
 	type: "host_tool_call";
@@ -1790,7 +1854,31 @@ export interface HostUriSchemeDefinition {
 }
 
 /** Unsolicited outbound frame (everything except responses and host tool/URI requests), discriminated by `type`. */
-export type RpcNotification = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationLevelsEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | LoopUpdatedEvent | RpcFrameErrorEvent | RpcAgentEvent;
+export type RpcNotification =
+	| ReadyEvent
+	| PromptResultEvent
+	| SessionSettledEvent
+	| ExtensionError
+	| ExtensionUiRequest
+	| AvailableCommandsUpdateEvent
+	| SubagentLifecycleEvent
+	| SubagentProgressEvent
+	| SubagentEvent
+	| LivePhaseEvent
+	| LiveLevelsEvent
+	| LiveTranscriptEvent
+	| LiveEndEvent
+	| DictationStateEvent
+	| DictationTranscriptEvent
+	| DictationLevelsEvent
+	| DictationEndEvent
+	| BtwDeltaEvent
+	| BtwRecordEvent
+	| CommandOutputEvent
+	| SessionInfoUpdateEvent
+	| ConfigUpdateEvent
+	| RpcFrameErrorEvent
+	| RpcAgentEvent;
 
 /** Any frame the server writes to stdout (after reassembling `rpc_chunk` sequences), discriminated by `type`. */
 export type RpcServerFrame = RpcResponse | RpcHostRequest | RpcNotification;

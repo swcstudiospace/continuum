@@ -51,7 +51,7 @@ import {
 	lookupBuiltinSlashCommand,
 } from "../../slash-commands/builtin-registry";
 import { restoreDetachedDraft } from "../../slash-commands/helpers/draft";
-import { parseSlashCommand, parseSubcommand } from "../../slash-commands/helpers/parse";
+import { parseSlashCommand } from "../../slash-commands/helpers/parse";
 import { parseConfiguredThinkingLevel } from "../../thinking/levels";
 import { isTinyLocalModelKey } from "../../tiny/models";
 import { tinyTitleClient } from "../../tiny/title-client";
@@ -472,15 +472,6 @@ export class InputController {
 		};
 	}
 
-	/**
-	 * Whether typed input becomes the loop prompt: only while an enabled loop has none (fresh, or
-	 * paused, which clears it). Once captured, the prompt belongs to the loop; typed input steers
-	 * once and `/continuum loop <prompt>` replaces it (#7348).
-	 */
-	#capturesLoopPrompt(): boolean {
-		return this.ctx.loopModeEnabled && !this.ctx.loopPrompt;
-	}
-
 	#abortStreamingTurn(): void {
 		void this.ctx.session.abort({ reason: USER_INTERRUPT_LABEL });
 	}
@@ -489,7 +480,7 @@ export class InputController {
 	 * The opt-in `input.confirmInterrupt` gate in front of a main-turn stop: runs `stop` at once
 	 * when the setting is off or the press came from the stop control (`confirmed`), else only
 	 * after the dialog answers yes. The dialog belongs to the turn that opened it: that turn's
-	 * `agent_end` dismisses it, so a late yes can never stop a turn started after it (loop mode).
+	 * `agent_end` dismisses it, so a late yes can never stop a turn started after it.
 	 */
 	#confirmTurnStop(confirmed: boolean, stop: () => void): void {
 		if (confirmed || !cfgConfirmInterrupt.get(this.ctx.settings)) {
@@ -1362,24 +1353,6 @@ export class InputController {
 			return;
 		}
 
-		if (this.ctx.loopModeEnabled) {
-			// Esc suspends the loop even mid-iteration: abort the live turn,
-			// then drop the captured prompt so the 800ms auto-resubmit never
-			// fires. Loop stays enabled (paused) — the next manual prompt
-			// resumes with a new body.
-			const pause = (): void => {
-				if (this.ctx.session.isStreaming) {
-					this.#abortStreamingTurn();
-				}
-				this.ctx.pauseLoop();
-				this.ctx.cancelPendingSubmission();
-				// A setup cancelled before its turn starts emits no `agent_end`: hand the queue back here.
-				this.#restoreYieldCompactionOnStop();
-			};
-			if (this.ctx.session.isStreaming) this.#confirmTurnStop(confirmed, pause);
-			else pause();
-			return;
-		}
 		if (this.ctx.focusedAgentId) {
 			// Esc never interrupts the focused agent's turn: clear typed text,
 			// else return the view to the main session. The Stop control
@@ -1939,10 +1912,6 @@ export class InputController {
 			}
 			const submittedCommand = parseSlashCommand(text);
 			const submittedMode = submittedCommand?.name;
-			// `/continuum loop …` is loop mode's entry (the retired `/loop`): the body it hands
-			// back arms the loop at the streaming/compaction sites below, as a `/loop` body did.
-			const submittedLoop =
-				submittedCommand?.name === "continuum" && parseSubcommand(submittedCommand.args).verb === "loop";
 			const draftDetached = submittedMode !== undefined && DETACHED_DRAFT_COMMANDS.has(submittedMode);
 
 			if (!text && !hasInputImages && !richText?.length) return;
@@ -2047,21 +2016,12 @@ export class InputController {
 			if (isKnownSkillCommand(this.ctx, text, richText)) {
 				// Capture here too: this branch's own early returns below would
 				// otherwise skip the non-skill capture further down.
-				if (this.#capturesLoopPrompt()) {
-					this.ctx.setLoopPrompt(text);
-				}
 				if (this.ctx.session.isCompacting) {
 					const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
 					this.ctx.queueCompactionMessage(text, "steer", images, { richText });
 					return;
 				}
 				if (await this.#invokeSkillCommand(text, "steer", inputImages, inputImageLinks, { richText })) {
-					// The dispatch above ran the turn inline without resolving the input
-					// callback, so nothing re-enters `getUserInput` to arm the next
-					// iteration. Arm it here, now that the turn has settled.
-					if (this.ctx.loopModeEnabled) {
-						this.ctx.armLoopAutoSubmit();
-					}
 					return;
 				}
 			}
@@ -2112,12 +2072,6 @@ export class InputController {
 			if (this.ctx.session.isCompacting) {
 				const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
 				this.ctx.queueCompactionMessage(text, "steer", images, { richText });
-				// An inline `/continuum loop` body queued here arms the loop only when it is
-				// an actual model prompt. Skill/bash/python bodies never reach this
-				// branch, but an extension-command body would otherwise be retained
-				// as loopPrompt while the drain executes it locally — and idle
-				// submissions never arm commands.
-				if (submittedLoop && !this.#isLocalExtensionCommand(text)) this.ctx.setLoopPrompt(text);
 				return;
 			}
 
@@ -2144,7 +2098,7 @@ export class InputController {
 				// `steeringTarget: aside`: a plain message goes to the run's /btw side conversation, which
 				// answers without interrupting and steers the agent only with what it must act on. It is held
 				// briefly first: a second Enter steers it, as does a message no side turn took.
-				if (doubleEnter && !submittedLoop && canBeAside()) {
+				if (doubleEnter && canBeAside()) {
 					const sessionId = this.ctx.sessionManager.getSessionId();
 					const spanMessage: BtwSpanMessage = {
 						question: richTextToLlmText(richText ?? text, { obfuscator: this.ctx.session.obfuscator }),
@@ -2185,30 +2139,11 @@ export class InputController {
 				// (a user-role `message_start` event) leaves any draft the user has
 				// typed since queuing intact. Same protection as #783, applied to
 				// the streaming/queue path.
-				await this.#promptSteer(
-					text,
-					richText,
-					images,
-					inputImageLinks,
-					forwarded => {
-						if (submittedLoop && forwarded) this.ctx.setLoopPrompt(text);
-					},
-					undefined,
-					inputAudios,
-				);
+				await this.#promptSteer(text, richText, images, inputImageLinks, () => {}, undefined, inputAudios);
 				this.ctx.updatePendingMessagesDisplay();
 				return;
 			}
 			// Normal message submission
-			// While loop mode is on without a captured prompt (fresh or paused), an idle
-			// user-typed prompt becomes the loop prompt that auto-resubmits after each yield. This arms synchronously,
-			// before any await: arming after a turn-length dispatch would race the
-			// reschedule timer and strand the waiter. Non-forward outcomes (local
-			// consume, rejection) park the loop at their own dispatch sites, so a
-			// failed body degrades to idle instead of looping errors.
-			if (this.#capturesLoopPrompt()) {
-				this.ctx.setLoopPrompt(text);
-			}
 			// First, move any pending bash components to chat
 			this.ctx.flushPendingExecRuns();
 
@@ -2235,20 +2170,7 @@ export class InputController {
 				// `streamingBehavior: "steer"` preserves the typed-message queueing
 				// semantics instead of throwing AgentBusyError.
 				const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
-				const parkLoop = () => {
-					if (this.ctx.loopPrompt === text) this.ctx.pauseLoop();
-				};
-				await this.#promptSteer(
-					text,
-					richText,
-					images,
-					inputImageLinks,
-					forwarded => {
-						if (!forwarded) parkLoop();
-					},
-					parkLoop,
-					inputAudios,
-				);
+				await this.#promptSteer(text, richText, images, inputImageLinks, () => {}, undefined, inputAudios);
 				this.ctx.updatePendingMessagesDisplay();
 			}
 			this.ctx.composer.addToHistory(text, richText);

@@ -9,8 +9,8 @@ import {
 	type CleanseDiagnosticSuite,
 	discoverCleanseDiagnosticSuite,
 } from "./checkers";
-import { runCleanseLoop } from "./loop";
-import type { CleanseCommandResult, CleanseDiagnosticReport, CleanseLoopResult } from "./types";
+import { runCleansePass } from "./pass";
+import type { CleanseCommandResult, CleanseDiagnosticReport, CleansePassResult } from "./types";
 import type { CleanseStatusBoard } from "../modes/view-model/apps/cleanse-board";
 import type { CleanseTargetChoice } from "../modes/view-model/apps/cleanse-picker";
 import { createCleanseStatusBoard } from "./cli-board";
@@ -61,7 +61,7 @@ export async function runCleanse(
 	const cwd = getProjectDir();
 	let runtime: CleanseAgentRuntime | undefined;
 	let runtimePromise: Promise<CleanseAgentRuntime> | undefined;
-	let loopResult: CleanseLoopResult | undefined;
+	let passResult: CleansePassResult | undefined;
 	const board = ui.board;
 	const hooks: CleanseAgentHooks = {
 		onStart: (name, assignment) => board.agentStarted(name, assignment),
@@ -152,24 +152,24 @@ export async function runCleanse(
 		}
 		printSkippedChecks(ui, { checks: [], diagnostics: [], skipped: [...suite.skipped] });
 		const activeSuite = suite;
-		loopResult = await runCleanseLoop(
+		passResult = await runCleansePass(
 			{ maxAgents, signal },
 			{
-				collect: (onDiagnostics, loopSignal) =>
+				collect: (onDiagnostics, passSignal) =>
 					activeSuite.run({
-						signal: loopSignal,
+						signal: passSignal,
 						events: {
 							...checkerEvents,
 							onDiagnostics: (_checker, diagnostics) => onDiagnostics(diagnostics),
 						},
 					}),
-				verify: loopSignal => activeSuite.run({ signal: loopSignal, events: checkerEvents }),
-				dispatch: async (assignment, worker, peers, loopSignal) => {
+				verify: passSignal => activeSuite.run({ signal: passSignal, events: checkerEvents }),
+				dispatch: async (assignment, worker, peers, passSignal) => {
 					const activeRuntime = await ensureRuntime();
 					return activeRuntime.dispatchWorker(
 						assignment,
 						{ worker, peers, checkers: activeSuite.selected },
-						loopSignal,
+						passSignal,
 					);
 				},
 				followUp: async (worker, diagnostics) => {
@@ -198,35 +198,35 @@ export async function runCleanse(
 			},
 		);
 		board.close();
-		await runtime?.close(loopResult);
-		if (loopResult.status === "cancelled") {
+		await runtime?.close(passResult);
+		if (passResult.status === "cancelled") {
 			ui.printError("Cleanse cancelled.");
 			return {
 				exitCode: 130,
 				status: "cancelled",
-				report: loopResult.report,
+				report: passResult.report,
 				sessionFile: runtime?.sessionFile,
 			};
 		}
-		if (loopResult.status === "clean") {
+		if (passResult.status === "clean") {
 			ui.print(
-				loopResult.workers === 0
-					? `Clean: ${loopResult.report.checks.length} checker${loopResult.report.checks.length === 1 ? "" : "s"} passed.`
+				passResult.workers === 0
+					? `Clean: ${passResult.report.checks.length} checker${passResult.report.checks.length === 1 ? "" : "s"} passed.`
 					: "Clean: all detected diagnostics are resolved.",
 			);
-			return { exitCode: 0, status: "clean", report: loopResult.report, sessionFile: runtime?.sessionFile };
+			return { exitCode: 0, status: "clean", report: passResult.report, sessionFile: runtime?.sessionFile };
 		}
-		printRemaining(ui, loopResult.report);
-		return { exitCode: 1, status: "unresolved", report: loopResult.report, sessionFile: runtime?.sessionFile };
+		printRemaining(ui, passResult.report);
+		return { exitCode: 1, status: "unresolved", report: passResult.report, sessionFile: runtime?.sessionFile };
 	} catch (error) {
 		if (!signal.aborted) throw error;
-		const report: CleanseDiagnosticReport = loopResult?.report ?? { checks: [], diagnostics: [], skipped: [] };
+		const report: CleanseDiagnosticReport = passResult?.report ?? { checks: [], diagnostics: [], skipped: [] };
 		board.close();
 		ui.printError("Cleanse cancelled.");
 		return { exitCode: 130, status: "cancelled", report, sessionFile: runtime?.sessionFile };
 	} finally {
 		board.close();
-		await runtime?.close(loopResult);
+		await runtime?.close(passResult);
 	}
 }
 

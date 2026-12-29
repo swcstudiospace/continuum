@@ -18,11 +18,6 @@ import type { AdvisorRuntimeStatus } from "@swcstudio/continuum-coding-agent/adv
 import type { BashResult } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
 import type { GoalModeState } from "@swcstudio/continuum-coding-agent/goals/state";
 import type { RpcGoalResult } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-goal";
-import type { RpcLoopState } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-loop";
-import type {
-	LoopConditionConfig,
-	LoopLimitRuntime,
-} from "@swcstudio/continuum-coding-agent/modes/view-model/status-line/loop";
 import type { RpcMessagesPage } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-messages";
 import type {
 	RpcModelPickerRole,
@@ -56,7 +51,6 @@ import type {
 	RpcLiveLevelsFrame,
 	RpcLivePhaseFrame,
 	RpcLiveTranscriptFrame,
-	RpcLoopUpdatedFrame,
 	RpcOpenSessionResult,
 	RpcPromptError,
 	RpcPromptResultFrame,
@@ -230,7 +224,6 @@ export type Frames = Assert<
 		dictationEnd: Outbound<RpcDictationEndFrame, Wire.DictationEndEvent>;
 		btwDelta: Outbound<RpcBtwDeltaFrame, Wire.BtwDeltaEvent>;
 		btwRecord: Outbound<RpcBtwRecordFrame, Wire.BtwRecordEvent>;
-		loopUpdated: Outbound<RpcLoopUpdatedFrame, Wire.LoopUpdatedEvent>;
 		hostToolCall: Outbound<RpcHostToolCallRequest, Wire.HostToolCallRequest>;
 		hostToolCancel: Outbound<RpcHostToolCancelRequest, Wire.HostToolCancelRequest>;
 		hostUriRequest: Outbound<RpcHostUriRequest, Wire.HostUriRequest>;
@@ -280,10 +273,6 @@ export type State = Assert<
 		modelPickerRole: Outbound<RpcModelPickerRole, Wire.ModelPickerRole>;
 		goalModeState: Outbound<GoalModeState, Wire.GoalModeState>;
 		goalResult: Outbound<RpcGoalResult, Wire.GoalResult>;
-		loopState: Outbound<RpcLoopState, Wire.LoopState>;
-		loopIterationsLimit: Outbound<Extract<LoopLimitRuntime, { kind: "iterations" }>, Wire.LoopIterationsLimit>;
-		loopDurationLimit: Outbound<Extract<LoopLimitRuntime, { kind: "duration" }>, Wire.LoopDurationLimit>;
-		loopCondition: Outbound<LoopConditionConfig, Wire.LoopCondition>;
 		usageLimitLowPriority: Outbound<Extract<UsageLimitState, { stage: "low_priority" }>, Wire.UsageLimitLowPriority>;
 		usageLimitWrapUp: Outbound<Extract<UsageLimitState, { stage: "wrap_up" }>, Wire.UsageLimitWrapUp>;
 		usageLimitStages: Same<UsageLimitState["stage"], Wire.UsageLimitState["stage"]>;

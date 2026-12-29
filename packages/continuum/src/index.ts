@@ -2,6 +2,7 @@ export * from "./boot-connections";
 export * from "./data-mesh";
 export * from "./data-plane";
 export * from "./drive";
+export * from "./engine";
 export * from "./event-currents";
 export * from "./flow";
 export * from "./generate";

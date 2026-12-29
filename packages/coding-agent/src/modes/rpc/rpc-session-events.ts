@@ -4,7 +4,7 @@
  */
 import type { AssistantMessage, AssistantMessageEvent } from "@swcstudio/continuum-ai";
 import type { AgentSessionEvent } from "../../session/agent-session";
-import { toWireEvent, type WireSessionEvent } from "../../session/loop-end-wire";
+import { toWireEvent, type WireSessionEvent } from "../../session/run-end-wire";
 import type {
 	RpcAgentSessionEventFrame,
 	RpcDeltaAssistantMessageEvent,

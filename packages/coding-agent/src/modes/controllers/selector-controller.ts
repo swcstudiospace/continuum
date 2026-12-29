@@ -1841,7 +1841,6 @@ export class SelectorController {
 		let removeEscape: (() => void) | undefined;
 		try {
 			if (turn || this.ctx.session.isBusyForSnapshot) {
-				if (this.ctx.loopModeEnabled) this.ctx.pauseLoop();
 				this.ctx.cancelGoalContinuation();
 				this.ctx.cancelPendingSubmission();
 				this.ctx.yieldCompaction = undefined;

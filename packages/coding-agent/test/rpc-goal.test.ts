@@ -678,11 +678,8 @@ describe("RpcGoalController continuation gate", () => {
 	const hostInput = { type: "message_start", message: { role: "user", content: [] } } as unknown as AgentSessionEvent;
 	const C = "goal-continuation";
 
-	/**
-	 * A session with an active goal; `admit` answers each continuation (default: record and accept),
-	 * `blocked` is the controller's continuation gate (an active loop).
-	 */
-	function fakeSession(admit?: (customType: string) => Promise<boolean>, blocked?: () => boolean) {
+	/** A session with an active goal; `admit` answers each continuation (default: record and accept). */
+	function fakeSession(admit?: (customType: string) => Promise<boolean>) {
 		let state: GoalModeState | undefined = goalState("o");
 		const admitted: string[] = [];
 		let idle = Promise.withResolvers<void>();
@@ -808,7 +805,7 @@ describe("RpcGoalController continuation gate", () => {
 			waitForQueueDrain: () => settle.whenQueueDrained(),
 		};
 		let dropped = 0;
-		const controller = new RpcGoalController(session as unknown as RpcGoalSession, () => dropped++, blocked);
+		const controller = new RpcGoalController(session as unknown as RpcGoalSession, () => dropped++);
 		return {
 			session,
 			controller,
@@ -866,20 +863,6 @@ describe("RpcGoalController continuation gate", () => {
 			await controller.handle({ op });
 			expect([has("goal"), has("goaltest_late_tool")]).toEqual([goalTool, true]);
 		}
-	});
-
-	test("an active loop holds goal continuation until it ends", async () => {
-		let loopActive = true;
-		const { controller, admitted, yields } = fakeSession(undefined, () => loopActive);
-		await yields(agentEnd);
-		expect(controller.continuationPending).toBe(false);
-		expect(admitted).toEqual([]);
-
-		// The loop ends after its last yield; no other yield follows.
-		loopActive = false;
-		controller.continuationUnblocked();
-		await yields();
-		expect(admitted).toEqual([C]);
 	});
 
 	test("/goal set voids a continuation still waiting from the replaced goal's turn", async () => {

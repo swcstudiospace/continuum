@@ -6,12 +6,12 @@ import type {
 	CleanseDiagnostic,
 	CleanseDiagnosticReport,
 	CleanseFileIssues,
-	CleanseLoopResult,
+	CleansePassResult,
 } from "./types";
 import { type Break, BREAK, each, first, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Runtime seams for one streaming diagnose-while-dispatching pass plus verification. */
-export interface CleanseLoopDependencies {
+export interface CleansePassDependencies {
 	/**
 	 * Streaming diagnostic pass. Implementations invoke `onDiagnostics` as
 	 * checkers emit output and resolve with the final aggregate report once
@@ -32,7 +32,7 @@ export interface CleanseLoopDependencies {
 	): Promise<CleanseAgentOutcome>;
 	/**
 	 * Deliver late diagnostics for files owned by a running worker into that
-	 * worker's chat. Resolve false (or reject) when undeliverable; the loop
+	 * worker's chat. Resolve false (or reject) when undeliverable; the pass
 	 * requeues them for a fresh worker instead.
 	 */
 	followUp?(worker: number, diagnostics: readonly CleanseDiagnostic[]): Promise<boolean>;
@@ -42,8 +42,8 @@ export interface CleanseLoopDependencies {
 	onVerified?(report: CleanseDiagnosticReport): void;
 }
 
-/** Inputs controlling one complete cleanse loop. */
-export interface CleanseLoopOptions {
+/** Inputs controlling one complete cleanse pass. */
+export interface CleansePassOptions {
 	maxAgents: number;
 	signal?: AbortSignal;
 }
@@ -69,10 +69,10 @@ interface OwnerEntry {
  * the owner releases the file. Each diagnostic is dispatched at most once;
  * the final verification pass decides `clean`.
  */
-export async function runCleanseLoop(
-	options: CleanseLoopOptions,
-	dependencies: CleanseLoopDependencies,
-): Promise<CleanseLoopResult> {
+export async function runCleansePass(
+	options: CleansePassOptions,
+	dependencies: CleansePassDependencies,
+): Promise<CleansePassResult> {
 	const { maxAgents, signal } = options;
 	if (!Number.isInteger(maxAgents) || maxAgents <= 0) {
 		throw new Error("maxAgents must be a positive integer");

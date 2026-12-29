@@ -42,7 +42,6 @@ export function getSegmentGalleryInventory(): readonly StatusLineSegmentId[] {
 	return [...STATUS_LINE_SEGMENT_IDS];
 }
 
-const LOOP_LIMIT = { kind: "iterations", initial: 10, remaining: 4 } as const;
 
 /** A model served through a gateway, for the `model` segment's provider and id options. */
 const GALLERY_ROUTED_MODEL: NonNullable<StatusFacts["model"]> = {
@@ -111,8 +110,6 @@ function variantsFor(id: StatusLineSegmentId): readonly SegmentVariantSpec[] {
 				{ label: "active", facts: { plan: true } },
 				{ label: "prewalk active", facts: { plan: undefined, prewalk: true } },
 				{ label: "vibe active", facts: { plan: undefined, vibe: true } },
-				{ label: "loop active", facts: { plan: undefined, loop: { state: "running", limit: LOOP_LIMIT } } },
-				{ label: "loop paused", facts: { plan: undefined, loop: { state: "paused", limit: LOOP_LIMIT } } },
 				{ label: "goal active", facts: goal("active") },
 				{ label: "goal paused", facts: goal("paused", true) },
 				{ label: "goal complete", facts: goal("complete") },

@@ -1788,15 +1788,6 @@ export class UiHelpers {
 		);
 	}
 
-	/**
-	 * Park the loop when drain dispatch consumes the armed body locally (void
-	 * custom command) instead of starting a turn. The drain otherwise discards
-	 * prompt()'s result, and the next idle tick would resubmit a local action.
-	 */
-	#parkLoopOnLocalConsume(text: string, forwarded: boolean): void {
-		if (!forwarded && this.ctx.loopPrompt === text) this.ctx.pauseLoop();
-	}
-
 	/** Deliver one compaction-queued message; `onQueued` receives what it pushes onto the session queues. */
 	async #deliverQueuedMessage(
 		message: CompactionQueuedMessage,
@@ -1809,11 +1800,10 @@ export class UiHelpers {
 			draftDetached: true,
 		});
 		if (builtin === true) {
-			this.#parkLoopOnLocalConsume(message.text, false);
 			return;
 		}
 		if (typeof builtin === "string") {
-			const forwarded = await this.ctx.session.prompt(builtin, {
+			await this.ctx.session.prompt(builtin, {
 				streamingBehavior: message.mode,
 				images: message.images,
 				richText: text.endsWith(builtin)
@@ -1821,7 +1811,6 @@ export class UiHelpers {
 					: undefined,
 				onPromptQueued: onQueued,
 			});
-			this.#parkLoopOnLocalConsume(message.text, forwarded);
 			return;
 		}
 		if (
@@ -1837,8 +1826,7 @@ export class UiHelpers {
 		}
 		if (this.ctx.isKnownSlashCommand(text)) {
 			// No `streamingBehavior`: this prompt never queues (a busy session rejects it).
-			const forwarded = await this.ctx.session.prompt(text, { richText: message.richText, images: message.images });
-			this.#parkLoopOnLocalConsume(message.text, forwarded);
+			await this.ctx.session.prompt(text, { richText: message.richText, images: message.images });
 			return;
 		}
 		const options = { onPromptQueued: onQueued, richText: message.richText };
@@ -2100,9 +2088,6 @@ export class UiHelpers {
 				if (walked8) return walked8.value;
 			}
 			this.ctx.updatePendingMessagesDisplay();
-			// The dispatch above bypasses `getUserInput`, so nothing would schedule
-			// the next loop iteration for a prompt queued during compaction.
-			if (this.ctx.loopModeEnabled) this.ctx.armLoopAutoSubmit();
 		} catch (error) {
 			restoreQueue(error);
 		}
