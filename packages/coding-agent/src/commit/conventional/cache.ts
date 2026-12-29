@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { Usage } from "@oh-my-pi/pi-ai";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const SCHEMA_VERSION = 3;
 const PRUNE_DIVISOR = 64;
@@ -206,16 +207,19 @@ export class CommitInferenceCache {
 /** Compute a stable cache key from all behavior-affecting request material. */
 export function computeCommitCacheKey(material: CommitCacheMaterial): string {
 	const hash = new Bun.CryptoHasher("sha256").update("llm-cache/v1\n");
-	for (const [name, value] of [
-		["operation", material.operation],
-		["model", material.model],
-		["api_mode", material.apiMode],
-		["tool_name", material.toolName],
-		["system", material.systemPrompt],
-		["user", material.userPrompt],
-	] satisfies Array<[string, string]>) {
-		hash.update(name).update("\0").update(value).update("\n");
-	}
+	each(
+		[
+			["operation", material.operation],
+			["model", material.model],
+			["api_mode", material.apiMode],
+			["tool_name", material.toolName],
+			["system", material.systemPrompt],
+			["user", material.userPrompt],
+		] satisfies Array<[string, string]>,
+		([name, value]) => {
+			hash.update(name).update("\0").update(value).update("\n");
+		},
+	);
 	if (material.reasoningEffort) {
 		hash.update("reasoning_effort").update("\0").update(material.reasoningEffort).update("\n");
 	}

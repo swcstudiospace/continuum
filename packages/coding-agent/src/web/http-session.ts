@@ -4,6 +4,7 @@ import type { ReaderHeader, ReaderResponse } from "@oh-my-pi/pi-natives";
 import { errorMessage, sleepLong, untilAborted } from "@oh-my-pi/pi-utils";
 import { readBoundedBody } from "@oh-my-pi/pi-utils/bounded-json";
 import { BROWSER_ACCEPT_ENCODING } from "@oh-my-pi/pi-utils/headers";
+import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_MAX_BYTES = 50 * 1024 * 1024;
@@ -105,18 +106,18 @@ export class HttpSession {
 
 	#storeCookies(url: URL, headers: string[]): void {
 		const now = Date.now();
-		for (const header of headers) {
+		each(headers, header => {
 			let cookie: Bun.Cookie;
 			try {
 				cookie = Bun.Cookie.parse(header);
 			} catch {
-				continue;
+				return;
 			}
-			if (!cookie.name || (cookie.secure && url.protocol !== "https:")) continue;
+			if (!cookie.name || (cookie.secure && url.protocol !== "https:")) return;
 			const attribute = cookie.domain?.toLowerCase().replace(/^\./, "");
 			const hostOnly = !attribute;
 			const domain = attribute || url.hostname;
-			if (!domainMatches(url.hostname, domain)) continue;
+			if (!domainMatches(url.hostname, domain)) return;
 			// Bun supplies '/' for a missing Path, but the default path is request-relative.
 			const path =
 				cookie.path.startsWith("/") && /;\s*path\s*=/i.test(header)
@@ -136,13 +137,13 @@ export class HttpSession {
 					expires,
 				});
 			}
-		}
+		});
 	}
 
 	#cookieHeader(url: URL): string {
 		const now = Date.now();
 		const matches: StoredCookie[] = [];
-		for (const [key, cookie] of this.#cookies) {
+		each(this.#cookies, ([key, cookie]) => {
 			if (cookie.expires <= now) this.#cookies.delete(key);
 			else if (
 				(!cookie.secure || url.protocol === "https:") &&
@@ -151,7 +152,7 @@ export class HttpSession {
 			) {
 				matches.push(cookie);
 			}
-		}
+		});
 		return matches
 			.sort((a, b) => b.path.length - a.path.length)
 			.map(({ pair }) => pair)
@@ -173,86 +174,105 @@ export class HttpSession {
 			let redirects = 0;
 			let retried = false;
 
-			for (;;) {
-				signal.throwIfAborted();
-				currentUrl = url.href;
-				const hopHeaders = new Headers(headers);
-				const cookies = this.#cookieHeader(url);
-				if (cookies) {
-					const explicit = hopHeaders.get("cookie");
-					hopHeaders.set("cookie", explicit ? `${explicit}; ${cookies}` : cookies);
-				}
-				// A streamed upload needs a second branch in case the server requests a replay.
-				let upload = body;
-				if (body instanceof ReadableStream) [upload, body] = body.tee();
-				let response: Response;
-				try {
-					response = await untilAborted(signal, () =>
-						this.#fetch(currentUrl, { method, body: upload, headers: hopHeaders, redirect: "manual", signal }),
-					);
-				} finally {
-					if (upload instanceof ReadableStream && !upload.locked) discard(upload);
-				}
-				const { status } = response;
-				const setCookies = response.headers.getSetCookie();
-				this.#storeCookies(url, setCookies);
+			{
+				return (
+					await unfoldAsync(async (): Promise<Returned<ReaderResponse> | undefined> => {
+						signal!.throwIfAborted();
+						currentUrl = url.href;
+						const hopHeaders = new Headers(headers);
+						const cookies = this.#cookieHeader(url);
+						if (cookies) {
+							const explicit = hopHeaders.get("cookie");
+							hopHeaders.set("cookie", explicit ? `${explicit}; ${cookies}` : cookies);
+						}
+						// A streamed upload needs a second branch in case the server requests a replay.
+						let upload = body;
+						if (body instanceof ReadableStream) [upload, body] = body.tee();
+						let response: Response;
+						try {
+							response = await untilAborted(signal, () =>
+								this.#fetch(currentUrl, {
+									method,
+									body: upload,
+									headers: hopHeaders,
+									redirect: "manual",
+									signal,
+								}),
+							);
+						} finally {
+							if (upload instanceof ReadableStream && !upload.locked) discard(upload);
+						}
+						const { status } = response;
+						const setCookies = response.headers.getSetCookie();
+						this.#storeCookies(url, setCookies);
 
-				if (REDIRECT_STATUSES.has(status)) {
-					discard(response.body);
-					if (redirects++ === MAX_REDIRECTS) throw new Error("Too many HTTP redirects");
-					const location = response.headers.get("location");
-					if (!location) throw new Error("HTTP redirect has no Location");
-					const next = httpUrl(location, url);
-					if (url.protocol === "https:" && next.protocol === "http:")
-						throw new Error("Refusing HTTPS to HTTP redirect");
-					const verb = method?.toUpperCase() ?? "GET";
-					if (status === 303 || ((status === 301 || status === 302) && verb === "POST")) {
-						if (body instanceof ReadableStream) discard(body);
-						body = undefined;
-						method = "GET";
-						for (const name of BODY_HEADERS) headers.delete(name);
-					} else if (url.origin !== next.origin && (body != null || (verb !== "GET" && verb !== "HEAD"))) {
-						throw new Error(`Refusing to forward ${method} on a cross-origin redirect`);
-					}
-					if (url.origin !== next.origin) for (const name of ORIGIN_HEADERS) headers.delete(name);
-					url = next;
-					continue;
-				}
-				const delayMs = retried ? undefined : retryDelayMs(request.retry ?? "rate-limit", response);
-				if (delayMs !== undefined) {
-					retried = true;
-					discard(response.body);
-					await sleepLong(delayMs, signal);
-					continue;
-				}
+						if (REDIRECT_STATUSES.has(status)) {
+							discard(response.body);
+							if (redirects++ === MAX_REDIRECTS) throw new Error("Too many HTTP redirects");
+							const location = response.headers.get("location");
+							if (!location) throw new Error("HTTP redirect has no Location");
+							const next = httpUrl(location, url);
+							if (url.protocol === "https:" && next.protocol === "http:")
+								throw new Error("Refusing HTTPS to HTTP redirect");
+							const verb = method?.toUpperCase() ?? "GET";
+							if (status === 303 || ((status === 301 || status === 302) && verb === "POST")) {
+								if (body instanceof ReadableStream) discard(body);
+								body = undefined;
+								method = "GET";
+								each(BODY_HEADERS, name => {
+									headers.delete(name);
+								});
+							} else if (url.origin !== next.origin && (body != null || (verb !== "GET" && verb !== "HEAD"))) {
+								throw new Error(`Refusing to forward ${method} on a cross-origin redirect`);
+							}
+							if (url.origin !== next.origin)
+								each(ORIGIN_HEADERS, name => {
+									headers.delete(name);
+								});
+							url = next;
+							return;
+						}
+						const delayMs = retried ? undefined : retryDelayMs(request.retry ?? "rate-limit", response);
+						if (delayMs !== undefined) {
+							retried = true;
+							discard(response.body);
+							await sleepLong(delayMs, signal);
+							return;
+						}
 
-				const resultHeaders: ReaderHeader[] = [];
-				for (const [name, value] of response.headers) {
-					if (name !== "set-cookie") resultHeaders.push({ name, value });
-				}
-				for (const value of setCookies) resultHeaders.push({ name: "set-cookie", value });
-				if (
-					request.skipBody?.(response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() ?? "")
-				) {
-					discard(response.body);
-					return {
-						status,
-						url: response.url || currentUrl,
-						headers: resultHeaders,
-						body: Buffer.alloc(0),
-						truncated: false,
-					};
-				}
-				const maxBytes = Math.max(0, Math.floor(request.maxBytes ?? DEFAULT_MAX_BYTES));
-				const result = await readBoundedBody(response, maxBytes, { signal });
-				const bytes = result?.bytes;
-				return {
-					status,
-					url: response.url || currentUrl,
-					headers: resultHeaders,
-					body: bytes && Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-					truncated: result?.truncated ?? false,
-				};
+						const resultHeaders: ReaderHeader[] = [];
+						each(response.headers, ([name, value]) => {
+							if (name !== "set-cookie") resultHeaders.push({ name, value });
+						});
+						each(setCookies, value => {
+							resultHeaders.push({ name: "set-cookie", value });
+						});
+						if (
+							request.skipBody?.(
+								response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() ?? "",
+							)
+						) {
+							discard(response.body);
+							return returning({
+								status,
+								url: response.url || currentUrl,
+								headers: resultHeaders,
+								body: Buffer.alloc(0),
+								truncated: false,
+							});
+						}
+						const maxBytes = Math.max(0, Math.floor(request.maxBytes ?? DEFAULT_MAX_BYTES));
+						const result = await readBoundedBody(response, maxBytes, { signal });
+						const bytes = result?.bytes;
+						return returning({
+							status,
+							url: response.url || currentUrl,
+							headers: resultHeaders,
+							body: bytes && Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+							truncated: result?.truncated ?? false,
+						});
+					})
+				).value;
 			}
 		} catch (error) {
 			return {

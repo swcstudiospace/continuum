@@ -12,6 +12,7 @@ import { clampNumResults } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, normalizeSearchText, siteHosts, withHardTimeout } from "./utils";
+import { BREAK, each, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const TINYFISH_SEARCH_URL = "https://api.search.tinyfish.ai";
 const DEFAULT_NUM_RESULTS = 10;
@@ -110,9 +111,9 @@ function appendTinyFishSources(
 	results: readonly TinyFishSearchResult[],
 	seenUrls: Set<string>,
 ): void {
-	for (const result of results) {
+	each(results, result => {
 		const url = result.url?.trim();
-		if (!url || seenUrls.has(url)) continue;
+		if (!url || seenUrls.has(url)) return;
 		seenUrls.add(url);
 		const siteName = result.site_name?.trim();
 		sources.push({
@@ -121,7 +122,7 @@ function appendTinyFishSources(
 			snippet: normalizeSearchText(result.snippet),
 			author: siteName || undefined,
 		});
-	}
+	});
 }
 
 /**
@@ -167,14 +168,19 @@ export async function searchTinyFish(params: SearchParams): Promise<SearchRespon
 		async key => {
 			const collected: SearchSource[] = [];
 			const seenUrls = new Set<string>();
-			for (let page = 0; page <= MAX_PAGE && collected.length < numResults; page += 1) {
-				const searchPage = await callTinyFishSearch(key, { ...tinyFishParams, page });
-				if (!Array.isArray(searchPage.results)) {
-					throw new Error("TinyFish Search API returned an unexpected response shape");
-				}
-				appendTinyFishSources(collected, searchPage.results, seenUrls);
-				if (searchPage.results.length < pageSize) break;
-			}
+			await iterateAsync(
+				0 as number,
+				page => page <= MAX_PAGE && collected.length < numResults,
+				page => page + 1,
+				async (page: number) => {
+					const searchPage = await callTinyFishSearch(key, { ...tinyFishParams, page });
+					if (!Array.isArray(searchPage.results)) {
+						throw new Error("TinyFish Search API returned an unexpected response shape");
+					}
+					appendTinyFishSources(collected, searchPage.results, seenUrls);
+					if (searchPage.results.length < pageSize) return BREAK;
+				},
+			);
 
 			return collected.slice(0, numResults);
 		},

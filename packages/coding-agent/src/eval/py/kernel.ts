@@ -47,6 +47,7 @@ import {
 import { hostHasInheritableConsole, shouldDetachKernel, shouldHideKernelWindow } from "./spawn-options";
 import type { PythonToolRequest } from "./executor";
 import { PYTHON_INTERRUPT_EVENT_ENV, WindowsInterruptEvent } from "./windows-interrupt";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type {
 	KernelExecuteOptions,
@@ -370,16 +371,16 @@ export class PythonKernel extends BaseKernel {
 
 		const removedExports: string[] = [];
 		const changed: PythonPreludeSource[] = [];
-		for (const [name, installed] of this.#installedPreludes) {
+		each(this.#installedPreludes, ([name, installed]) => {
 			const next = desired.get(name);
-			if (next && samePreludeSnippet(next, installed)) continue;
+			if (next && samePreludeSnippet(next, installed)) return;
 			removedExports.push(...installed.exports);
-		}
-		for (const [name, prelude] of desired) {
+		});
+		each(desired, ([name, prelude]) => {
 			const installed = this.#installedPreludes.get(name);
-			if (installed && samePreludeSnippet(prelude, installed)) continue;
+			if (installed && samePreludeSnippet(prelude, installed)) return;
 			changed.push(prelude);
-		}
+		});
 		if (removedExports.length === 0 && changed.length === 0) return;
 
 		const source: string[] = [];
@@ -389,17 +390,19 @@ export class PythonKernel extends BaseKernel {
 				'globals().pop("__omp_export", None)',
 			);
 		}
-		for (const prelude of changed) source.push(prelude.source);
+		each(changed, prelude => {
+			source.push(prelude.source);
+		});
 		await this.executeWithBudget(source.join("\n"), signal, timeoutMs, "Python eval prelude sync");
 
 		this.#installedPreludes.clear();
-		for (const [name, prelude] of desired) {
+		each(desired, ([name, prelude]) => {
 			this.#installedPreludes.set(name, {
 				name,
 				exports: [...prelude.exports],
 				source: prelude.source,
 			});
-		}
+		});
 	}
 
 	static async start(options: PythonKernelStartOptions): Promise<PythonKernel> {
@@ -423,12 +426,12 @@ export class PythonKernel extends BaseKernel {
 				: resolvePythonRuntime(options.cwd, baseEnv);
 		}
 		const spawnEnv: Record<string, string> = {};
-		for (const [key, value] of Object.entries(runtime.env)) {
+		each(Object.entries(runtime.env), ([key, value]) => {
 			if (typeof value === "string") spawnEnv[key] = value;
-		}
-		for (const [key, value] of Object.entries(options.env ?? {})) {
+		});
+		each(Object.entries(options.env ?? {}), ([key, value]) => {
 			if (typeof value === "string") spawnEnv[key] = value;
-		}
+		});
 		// Logs what each cell, and the Python, Node and Bun it starts, change once the cell names a touch channel
 		// (`PI_TOUCH_SOCK` / `PI_TOUCH_ID`; see ../touch-hook/env.ts).
 		Object.assign(spawnEnv, touchHookEnv(await touchHookDir(), spawnEnv));

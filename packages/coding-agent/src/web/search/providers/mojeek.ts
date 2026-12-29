@@ -17,6 +17,7 @@ import {
 	uniqueResultSources,
 	withHardTimeout,
 } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const MOJEEK_ORIGIN = "https://www.mojeek.de";
 const MOJEEK_HOME_URL = `${MOJEEK_ORIGIN}/?arc=none&lang=en&lb=en&theme=dark`;
@@ -74,17 +75,17 @@ function normalizeResultUrl(href: string): string | undefined {
 function parseHtmlResults(html: string): ParsedResult[] {
 	const { document } = parseHTML(html);
 	const results: ParsedResult[] = [];
-	for (const item of document.querySelectorAll("ul.results-standard > li")) {
+	each(document.querySelectorAll("ul.results-standard > li"), item => {
 		const anchor = item.querySelector("h2 a.title") ?? item.querySelector("a.title");
 		const href = anchor?.getAttribute("href");
-		if (!href) continue;
+		if (!href) return;
 		const url = normalizeResultUrl(href);
-		if (!url) continue;
+		if (!url) return;
 		const title = normalizeSearchText(anchor?.textContent) ?? "";
-		if (!title) continue;
+		if (!title) return;
 		const snippet = normalizeSearchText(item.querySelector("p.s")?.textContent);
 		results.push({ title, url, snippet });
-	}
+	});
 	return results;
 }
 

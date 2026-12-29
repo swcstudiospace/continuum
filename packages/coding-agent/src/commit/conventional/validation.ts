@@ -3,6 +3,16 @@ import type { ConventionalCommit } from "../types";
 import { COMMIT_TYPE_ORDER, isCommitType } from "./commit-types";
 import type { ConventionalGenerationConfig } from "./config";
 import validationResource from "./resources/validation_data.json" with { type: "json" };
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Severity attached to a conventional commit validation issue. */
 export type ValidationSeverity = "error" | "warning";
@@ -25,13 +35,13 @@ export interface ValidationReport {
 
 const PAST_BY_PRESENT: Record<string, string> = {};
 const IRREGULAR_PAST = new Set(validationResource.irregular_past.map(value => value.toLowerCase()));
-for (const pair of validationResource.past_tense) {
+each(validationResource.past_tense, pair => {
 	const present = pair[0]?.toLowerCase();
 	const past = pair[1]?.toLowerCase();
-	if (!present || !past) continue;
+	if (!present || !past) return;
 	PAST_BY_PRESENT[present] = past;
 	if (present === past) IRREGULAR_PAST.add(past);
-}
+});
 const ED_BLOCKLIST = new Set(validationResource.ed_blocklist.map(value => value.toLowerCase()));
 const D_BLOCKLIST = new Set(validationResource.d_blocklist.map(value => value.toLowerCase()));
 const CODE_EXTENSIONS = new Set(validationResource.code_extensions.map(value => value.toLowerCase()));
@@ -57,10 +67,10 @@ export function repairSummaryTense(summary: string): string | null {
 /** Split the leading ASCII verb segment from punctuation or suffix text. */
 export function splitVerbToken(token: string): [string, string] | null {
 	let index = 0;
-	for (const character of token) {
-		if (!/^[A-Za-z]$/.test(character)) break;
+	first(token, character => {
+		if (!/^[A-Za-z]$/.test(character)) return BREAK;
 		index += 1;
-	}
+	});
 	return index === 0 ? null : [token.slice(0, index), token.slice(index)];
 }
 
@@ -74,8 +84,11 @@ export function verbStem(token: string): string | null {
 /** Return whether a bare word looks like a past-tense verb. */
 export function isPastTenseVerb(word: string): boolean {
 	const lower = word.toLowerCase();
-	for (const present in PAST_BY_PRESENT) {
-		if (PAST_BY_PRESENT[present] === lower && present !== lower) return true;
+	{
+		const walked = first(forInKeys(PAST_BY_PRESENT), (present): Returned<boolean> | undefined => {
+			if (PAST_BY_PRESENT[present] === lower && present !== lower) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	if (lower.endsWith("ed")) return !ED_BLOCKLIST.has(lower);
 	if (lower.length >= 4 && lower.endsWith("d") && "aeiou".includes(lower.at(-2) ?? "")) {
@@ -260,7 +273,7 @@ function validateSummaryContent(summary: string, commitType: string, stat: strin
 		);
 	}
 	const lower = summary.toLowerCase();
-	for (const filler of FILLER_WORDS) {
+	each(FILLER_WORDS, filler => {
 		if (lower.includes(filler))
 			addIssue(
 				report,
@@ -270,8 +283,8 @@ function validateSummaryContent(summary: string, commitType: string, stat: strin
 				`Summary contains filler word ${JSON.stringify(filler)}`,
 				filler,
 			);
-	}
-	for (const phrase of META_PHRASES) {
+	});
+	each(META_PHRASES, phrase => {
 		if (lower.includes(phrase)) {
 			addIssue(
 				report,
@@ -282,34 +295,45 @@ function validateSummaryContent(summary: string, commitType: string, stat: strin
 				phrase,
 			);
 		}
-	}
+	});
 	if (stat) summaryFileMismatch(commitType, stat, report);
 }
 
 function validateBody(body: readonly string[], report: ValidationReport): void {
-	for (let index = 0; index < body.length; index += 1) {
-		const stripped = (body[index] ?? "").trim();
-		const firstWord = stripped.split(/\s+/, 1)[0]?.toLowerCase() ?? "";
-		if (BODY_PRESENT_TENSE.has(firstWord)) {
-			addIssue(
-				report,
-				"warning",
-				"body",
-				"present_tense_body_item",
-				`Body item uses present tense: ${JSON.stringify(stripped)}`,
-				String(index),
-			);
-		}
-		if (stripped && !stripped.endsWith(".")) {
-			addIssue(
-				report,
-				"warning",
-				"body",
-				"missing_period_body_item",
-				`Body item is missing a period: ${JSON.stringify(stripped)}`,
-				String(index),
-			);
-		}
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < body.length)) return BREAK;
+			const stripped = (body[index] ?? "").trim();
+			const firstWord = stripped.split(/\s+/, 1)[0]?.toLowerCase() ?? "";
+			if (BODY_PRESENT_TENSE.has(firstWord)) {
+				addIssue(
+					report,
+					"warning",
+					"body",
+					"present_tense_body_item",
+					`Body item uses present tense: ${JSON.stringify(stripped)}`,
+					String(index),
+				);
+			}
+			if (stripped && !stripped.endsWith(".")) {
+				addIssue(
+					report,
+					"warning",
+					"body",
+					"missing_period_body_item",
+					`Body item is missing a period: ${JSON.stringify(stripped)}`,
+					String(index),
+				);
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 }
 
@@ -426,16 +450,16 @@ function typeScopeConsistency(
 
 function statPaths(stat: string): string[] {
 	const paths: string[] = [];
-	for (const line of stat.split(/\r?\n/)) {
+	each(stat.split(/\r?\n/), line => {
 		const stripped = line.trim();
-		if (!stripped) continue;
+		if (!stripped) return;
 		if (stripped.startsWith("create mode")) {
 			const parts = stripped.split(/\s+/, 4);
 			if (parts.length === 4 && parts[3]) paths.push(parts[3]);
-			continue;
+			return;
 		}
 		const file = stripped.split("|", 1)[0]?.trim() ?? "";
 		if (file && !/^\d/.test(file)) paths.push(file);
-	}
+	});
 	return paths;
 }

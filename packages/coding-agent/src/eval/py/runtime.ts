@@ -11,6 +11,7 @@ import { $env, getPythonEnvDir } from "@oh-my-pi/pi-utils";
 import type { Settings } from "../../config/settings";
 import { evalEnvPassthrough } from "../settings";
 import { systemPythonCandidates } from "./venv";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_ENV_ALLOWLIST = new Set([
 	"PATH",
@@ -143,10 +144,10 @@ export interface EnvPassthrough {
 
 function normalizeEntries(entries: readonly string[] | undefined): string[] {
 	const normalized: string[] = [];
-	for (const entry of entries ?? []) {
+	each(entries ?? [], entry => {
 		const trimmed = entry.trim();
 		if (trimmed) normalized.push(normalizeEnvKey(trimmed));
-	}
+	});
 	return normalized;
 }
 
@@ -162,14 +163,14 @@ export function filterEnv(
 	const extraNames = new Set(normalizeEntries(passthrough?.names));
 	const extraPrefixes = normalizeEntries(passthrough?.prefixes);
 	const filtered: Record<string, string | undefined> = {};
-	for (const [key, value] of Object.entries(env)) {
-		if (value === undefined) continue;
+	each(Object.entries(env), ([key, value]) => {
+		if (value === undefined) return;
 		const normalizedKey = normalizeEnvKey(key);
-		if (NORMALIZED_DENYLIST.has(normalizedKey)) continue;
+		if (NORMALIZED_DENYLIST.has(normalizedKey)) return;
 		if (NORMALIZED_ALLOWLIST.has(normalizedKey)) {
 			const destKey = normalizedKey === "PATH" ? "PATH" : key;
 			filtered[destKey] = value;
-			continue;
+			return;
 		}
 		if (
 			extraNames.has(normalizedKey) ||
@@ -178,7 +179,7 @@ export function filterEnv(
 		) {
 			filtered[key] = value;
 		}
-	}
+	});
 	return filtered;
 }
 
@@ -206,10 +207,13 @@ export function resolveVenvPath(cwd: string): string | undefined {
 	if ($env.VIRTUAL_ENV) return $env.VIRTUAL_ENV;
 	if ($env.CONDA_PREFIX) return $env.CONDA_PREFIX;
 	const candidates = [path.join(cwd, ".venv"), path.join(cwd, "venv")];
-	for (const candidate of candidates) {
-		if (fs.existsSync(candidate)) {
-			return candidate;
-		}
+	{
+		const walked = first(candidates, (candidate): Returned<string | undefined> | undefined => {
+			if (fs.existsSync(candidate)) {
+				return returning(candidate);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -314,9 +318,9 @@ export function enumeratePythonRuntimes(cwd: string, baseEnv: Record<string, str
 		});
 	}
 
-	for (const systemPath of systemPythonCandidates()) {
+	each(systemPythonCandidates(), systemPath => {
 		push({ pythonPath: systemPath, env: { ...baseEnv } });
-	}
+	});
 
 	return runtimes;
 }

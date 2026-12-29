@@ -19,6 +19,17 @@ import {
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { comparePosition, isEmptyRange, positionsEqual } from "./edits";
 import { uriToFile } from "./uri";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	forAwait,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export { detectLanguageId } from "../utils/lang-from-path";
 
@@ -69,13 +80,13 @@ export function sortDiagnostics(diagnostics: Diagnostic[]): Diagnostic[] {
 export function uniqueSortedDiagnostics(diagnostics: readonly Diagnostic[]): Diagnostic[] {
 	const seen = new Set<string>();
 	const unique: Diagnostic[] = [];
-	for (const d of diagnostics) {
+	each(diagnostics, d => {
 		const key = `${d.range.start.line}:${d.range.start.character}:${d.range.end.line}:${d.range.end.character}:${d.message}`;
 		if (!seen.has(key)) {
 			seen.add(key);
 			unique.push(d);
 		}
-	}
+	});
 	return sortDiagnostics(unique);
 }
 
@@ -134,20 +145,20 @@ export function mergeDiagnosticLists(primary: Diagnostic[], secondary: Diagnosti
 	if (secondary.length === 0) return primary.slice();
 	const seen = new Set<string>();
 	const merged: Diagnostic[] = [];
-	for (const d of primary) {
+	each(primary, d => {
 		const key = diagnosticFingerprint(d);
 		if (!seen.has(key)) {
 			seen.add(key);
 			merged.push(d);
 		}
-	}
-	for (const d of secondary) {
+	});
+	each(secondary, d => {
 		const key = diagnosticFingerprint(d);
 		if (!seen.has(key)) {
 			seen.add(key);
 			merged.push(d);
 		}
-	}
+	});
 	return merged;
 }
 
@@ -189,12 +200,12 @@ export function formatDiagnostic(diagnostic: Diagnostic, filePath: string): stri
 export function formatDiagnosticsSummary(diagnostics: Diagnostic[]): string {
 	const counts = { error: 0, warning: 0, info: 0, hint: 0 };
 
-	for (const d of diagnostics) {
+	each(diagnostics, d => {
 		const sev = severityToString(d.severity);
 		if (sev in counts) {
 			counts[sev as keyof typeof counts]++;
 		}
-	}
+	});
 
 	const parts: string[] = [];
 	if (counts.error > 0) parts.push(`${counts.error} error(s)`);
@@ -207,12 +218,12 @@ export function formatDiagnosticsSummary(diagnostics: Diagnostic[]): string {
 
 export function summarizeDiagnosticMessages(messages: string[]): { summary: string; errored: boolean } {
 	const counts = { error: 0, warning: 0, info: 0, hint: 0 };
-	for (const message of messages) {
+	each(messages, message => {
 		const match = message.match(/\[(error|warning|info|hint)\]/i);
-		if (!match) continue;
+		if (!match) return;
 		const key = match[1].toLowerCase() as keyof typeof counts;
 		counts[key] += 1;
-	}
+	});
 
 	const parts: string[] = [];
 	if (counts.error > 0) parts.push(`${counts.error} error(s)`);
@@ -252,15 +263,15 @@ export function formatWorkspaceEdit(edit: WorkspaceEdit, cwd: string): string[] 
 
 	// Handle changes map (legacy format)
 	if (edit.changes) {
-		for (const [uri, textEdits] of Object.entries(edit.changes)) {
+		each(Object.entries(edit.changes), ([uri, textEdits]) => {
 			const file = formatPathRelativeToCwd(uriToFile(uri), cwd);
 			results.push(`${file}: ${textEdits.length} edit${textEdits.length > 1 ? "s" : ""}`);
-		}
+		});
 	}
 
 	// Handle documentChanges array (modern format)
 	if (edit.documentChanges) {
-		for (const change of edit.documentChanges) {
+		each(edit.documentChanges, change => {
 			if ("edits" in change && change.textDocument) {
 				const file = formatPathRelativeToCwd(uriToFile(change.textDocument.uri), cwd);
 				results.push(`${file}: ${change.edits.length} edit${change.edits.length > 1 ? "s" : ""}`);
@@ -279,7 +290,7 @@ export function formatWorkspaceEdit(edit: WorkspaceEdit, cwd: string): string[] 
 						break;
 				}
 			}
-		}
+		});
 	}
 
 	return results;
@@ -346,9 +357,9 @@ export function formatDocumentSymbol(symbol: DocumentSymbol, indent = 0): string
 	const results = [`${prefix}${icon} ${symbol.name}${detail} @ line ${line}`];
 
 	if (symbol.children) {
-		for (const child of symbol.children) {
+		each(symbol.children, child => {
 			results.push(...formatDocumentSymbol(child, indent + 1));
-		}
+		});
 	}
 
 	return results;
@@ -372,9 +383,13 @@ export function formatMatchingDocumentSymbols(symbols: DocumentSymbol[], query: 
 			lines.push(containers.length > 0 ? `${head} (in ${containers.join(".")})` : head!, ...rest);
 			return;
 		}
-		for (const child of symbol.children ?? []) visit(child, [...containers, symbol.name]);
+		each(symbol.children ?? [], child => {
+			visit(child, [...containers, symbol.name]);
+		});
 	};
-	for (const symbol of symbols) visit(symbol, []);
+	each(symbols, symbol => {
+		visit(symbol, []);
+	});
 	return lines;
 }
 
@@ -400,7 +415,7 @@ export function filterWorkspaceSymbols(symbols: SymbolInformation[], query: stri
 export function dedupeWorkspaceSymbols(symbols: SymbolInformation[]): SymbolInformation[] {
 	const seen = new Set<string>();
 	const unique: SymbolInformation[] = [];
-	for (const symbol of symbols) {
+	each(symbols, symbol => {
 		const key = [
 			symbol.name,
 			symbol.containerName ?? "",
@@ -409,10 +424,10 @@ export function dedupeWorkspaceSymbols(symbols: SymbolInformation[]): SymbolInfo
 			symbol.location.range.start.line,
 			symbol.location.range.start.character,
 		].join(":");
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		unique.push(symbol);
-	}
+	});
 	return unique;
 }
 
@@ -505,11 +520,17 @@ export async function collectGlobMatches(
 ): Promise<{ matches: string[]; truncated: boolean }> {
 	const normalizedLimit = Number.isFinite(maxMatches) ? Math.max(1, Math.trunc(maxMatches)) : 1;
 	const matches: string[] = [];
-	for await (const match of new Bun.Glob(pattern).scan({ cwd })) {
-		if (matches.length >= normalizedLimit) {
-			return { matches, truncated: true };
-		}
-		matches.push(match);
+	{
+		const walked = await forAwait(
+			new Bun.Glob(pattern).scan({ cwd }),
+			async (match): Promise<Returned<{ matches: string[]; truncated: boolean }> | undefined> => {
+				if (matches.length >= normalizedLimit) {
+					return returning({ matches, truncated: true });
+				}
+				matches.push(match);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return { matches, truncated: false };
 }
@@ -529,11 +550,19 @@ export async function resolveDiagnosticTargets(
 		.filter(entry => entry.length > 0);
 	if (entries.length > 1 && !(await pathExists(resolveToCwd(file, cwd)))) {
 		const matches = new Set<string>();
-		for (const entry of entries) {
-			if (matches.size >= maxMatches) return { matches: [...matches], truncated: true };
-			const resolved = await resolveDiagnosticTarget(entry, cwd, maxMatches - matches.size);
-			for (const match of resolved.matches) matches.add(match);
-			if (resolved.truncated) return { matches: [...matches], truncated: true };
+		{
+			const walked1 = await firstAsync(
+				entries,
+				async (entry): Promise<Returned<{ matches: string[]; truncated: boolean }> | undefined> => {
+					if (matches.size >= maxMatches) return returning({ matches: [...matches], truncated: true });
+					const resolved = await resolveDiagnosticTarget(entry, cwd, maxMatches - matches.size);
+					each(resolved.matches, match => {
+						matches.add(match);
+					});
+					if (resolved.truncated) return returning({ matches: [...matches], truncated: true });
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return { matches: [...matches], truncated: false };
 	}
@@ -603,11 +632,17 @@ const IDENTIFIER_CHAR_RE = /[A-Za-z0-9_$]/;
 
 function findSymbolMatchIndex(haystack: string, needle: string, requireWordBoundary: boolean, fromIndex = 0): number {
 	let matchIndex = haystack.indexOf(needle, fromIndex);
-	while (matchIndex !== -1 && requireWordBoundary) {
-		const before = haystack[matchIndex - 1] ?? "";
-		const after = haystack[matchIndex + needle.length] ?? "";
-		if (!IDENTIFIER_CHAR_RE.test(before) && !IDENTIFIER_CHAR_RE.test(after)) break;
-		matchIndex = haystack.indexOf(needle, matchIndex + 1);
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(matchIndex !== -1 && requireWordBoundary)) return BREAK;
+			const before = haystack[matchIndex - 1] ?? "";
+			const after = haystack[matchIndex + needle.length] ?? "";
+			if (!IDENTIFIER_CHAR_RE.test(before) && !IDENTIFIER_CHAR_RE.test(after)) return BREAK;
+			matchIndex = haystack.indexOf(needle, matchIndex + 1);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return matchIndex;
 }
@@ -619,11 +654,17 @@ function findSymbolMatchIndexes(lineText: string, symbol: string, caseInsensitiv
 	const requireWordBoundary = BARE_IDENTIFIER_RE.test(symbol);
 	const indexes: number[] = [];
 	let fromIndex = 0;
-	while (fromIndex <= haystack.length - needle.length) {
-		const matchIndex = findSymbolMatchIndex(haystack, needle, requireWordBoundary, fromIndex);
-		if (matchIndex === -1) break;
-		indexes.push(matchIndex);
-		fromIndex = matchIndex + needle.length;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(fromIndex <= haystack.length - needle.length)) return BREAK;
+			const matchIndex = findSymbolMatchIndex(haystack, needle, requireWordBoundary, fromIndex);
+			if (matchIndex === -1) return BREAK;
+			indexes.push(matchIndex);
+			fromIndex = matchIndex + needle.length;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return indexes;
 }
@@ -631,20 +672,26 @@ function findSymbolMatchIndexes(lineText: string, symbol: string, caseInsensitiv
 function findNearestSymbolLines(lines: readonly string[], line: number, symbol: string): number[] {
 	const nearest: number[] = [];
 	const requireWordBoundary = BARE_IDENTIFIER_RE.test(symbol);
-	for (const caseInsensitive of [false, true]) {
+	first([false, true], caseInsensitive => {
 		const needle = caseInsensitive ? symbol.toLowerCase() : symbol;
 		let before = Math.min(lines.length, Math.ceil(line) - 1);
 		let after = Math.floor(line) + 1;
-		while (nearest.length < 3 && (before >= 1 || after <= lines.length)) {
-			// Visit both sides in distance order, taking the lower line first on a tie.
-			const takeBefore = after > lines.length || (before >= 1 && line - before <= after - line);
-			const candidate = takeBefore ? before-- : after++;
-			const text = lines[candidate - 1]!;
-			const haystack = caseInsensitive ? text.toLowerCase() : text;
-			if (findSymbolMatchIndex(haystack, needle, requireWordBoundary) !== -1) nearest.push(candidate);
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(nearest.length < 3 && (before >= 1 || after <= lines.length))) return BREAK;
+				// Visit both sides in distance order, taking the lower line first on a tie.
+				const takeBefore = after > lines.length || (before >= 1 && line - before <= after - line);
+				const candidate = takeBefore ? before-- : after++;
+				const text = lines[candidate - 1]!;
+				const haystack = caseInsensitive ? text.toLowerCase() : text;
+				if (findSymbolMatchIndex(haystack, needle, requireWordBoundary) !== -1) nearest.push(candidate);
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
-		if (nearest.length > 0) break;
-	}
+		if (nearest.length > 0) return BREAK;
+	});
 	return nearest;
 }
 
@@ -714,17 +761,48 @@ export async function findSymbolInFile(
 		throw error;
 	}
 	const lines = fileText.split("\n");
-	for (const caseInsensitive of [false, true]) {
-		let seen = 0;
-		for (let index = 0; index < lines.length; index++) {
-			for (const character of findSymbolMatchIndexes(lines[index]!, symbol, caseInsensitive)) {
-				seen++;
-				if (seen === occurrence) return { line: index + 1, character };
-			}
-		}
-		if (seen > 0) {
-			throw new Error(`Symbol "${symbol}" occurrence ${occurrence} is out of bounds in ${filePath} (found ${seen})`);
-		}
+	{
+		const walked4 = first(
+			[false, true],
+			(caseInsensitive): Returned<{ line: number; character: number }> | undefined => {
+				let seen = 0;
+				{
+					let cursor = 0;
+					const spin4 = (
+						index: number,
+						budget4: number,
+					): Returned<{ line: number; character: number }> | Break | undefined => {
+						if (!(index < lines.length)) return BREAK;
+						{
+							const walked2 = first(
+								findSymbolMatchIndexes(lines[index]!, symbol, caseInsensitive),
+								(character): Returned<{ line: number; character: number }> | undefined => {
+									seen++;
+									if (seen === occurrence) return returning({ line: index + 1, character });
+								},
+							);
+							if (walked2) return walked2;
+						}
+
+						if (budget4 === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin4(index + 1, budget4 - 1);
+					};
+					{
+						const walked3 = unfold(() => spin4(cursor, 64));
+						if (walked3 !== undefined && walked3 !== BREAK) return walked3;
+					}
+				}
+				if (seen > 0) {
+					throw new Error(
+						`Symbol "${symbol}" occurrence ${occurrence} is out of bounds in ${filePath} (found ${seen})`,
+					);
+				}
+			},
+		);
+		if (walked4) return walked4.value;
 	}
 	throw new Error(`Symbol "${symbol}" not found in ${filePath}`);
 }
@@ -742,9 +820,20 @@ export async function readLocationContext(filePath: string, line: number, contex
 		const startLine = Math.max(1, targetLine - surrounding);
 		const endLine = Math.min(lines.length, targetLine + surrounding);
 		const context: string[] = [];
-		for (let currentLine = startLine; currentLine <= endLine; currentLine++) {
-			const content = lines[currentLine - 1] ?? "";
-			context.push(`${currentLine}: ${content}`);
+		{
+			let cursor2 = startLine;
+			const spin5 = (currentLine: number, budget5: number): Break | undefined => {
+				if (!(currentLine <= endLine)) return BREAK;
+				const content = lines[currentLine - 1] ?? "";
+				context.push(`${currentLine}: ${content}`);
+
+				if (budget5 === 0) {
+					cursor2 = currentLine + 1;
+					return;
+				}
+				return spin5(currentLine + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor2, 64));
 		}
 		return context;
 	} catch (error) {

@@ -1,4 +1,14 @@
 import type * as BabelParser from "@babel/parser";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // Static ESM `import` declarations are not valid inside vm.runInContext (script-mode parsing),
 // and dynamic `import(...)` would otherwise resolve specifiers against the worker module's URL
@@ -221,32 +231,43 @@ function buildCellSyntaxError(code: string, error: unknown, closeAt: number | un
 	const first = Math.max(1, line - FRAME_CONTEXT_LINES);
 	const gutterWidth = String(line).length;
 	const frame: string[] = [];
-	for (let n = first; n <= line; n++) {
-		let text = lines[n - 1];
-		let caretColumn = column;
-		if (n === line && text.length > FRAME_MAX_LINE_WIDTH) {
-			const start = Math.min(Math.max(0, column - FRAME_MAX_LINE_WIDTH / 2), text.length - FRAME_MAX_LINE_WIDTH);
-			const end = start + FRAME_MAX_LINE_WIDTH;
-			const cutAfter = end < text.length;
-			text = text.slice(start, end);
-			caretColumn = column - start;
-			if (start > 0) {
-				text = `…${text}`;
-				caretColumn += 1;
+	{
+		let cursor = first;
+		const spin = (n: number, budget: number): Break | undefined => {
+			if (!(n <= line)) return BREAK;
+			let text = lines[n - 1];
+			let caretColumn = column;
+			if (n === line && text.length > FRAME_MAX_LINE_WIDTH) {
+				const start = Math.min(Math.max(0, column - FRAME_MAX_LINE_WIDTH / 2), text.length - FRAME_MAX_LINE_WIDTH);
+				const end = start + FRAME_MAX_LINE_WIDTH;
+				const cutAfter = end < text.length;
+				text = text.slice(start, end);
+				caretColumn = column - start;
+				if (start > 0) {
+					text = `…${text}`;
+					caretColumn += 1;
+				}
+				if (cutAfter) text += "…";
+			} else if (text.length > FRAME_MAX_LINE_WIDTH) {
+				text = `${text.slice(0, FRAME_MAX_LINE_WIDTH)}…`;
 			}
-			if (cutAfter) text += "…";
-		} else if (text.length > FRAME_MAX_LINE_WIDTH) {
-			text = `${text.slice(0, FRAME_MAX_LINE_WIDTH)}…`;
-		}
-		frame.push(`${String(n).padStart(gutterWidth)} | ${text}`);
-		if (n === line) {
-			// Keep tabs so the caret lines up with the source line above it.
-			let pad = "";
-			for (const char of text.slice(0, caretColumn)) {
-				pad += char === "\t" ? char : " ".repeat(Bun.stringWidth(char));
+			frame.push(`${String(n).padStart(gutterWidth)} | ${text}`);
+			if (n === line) {
+				// Keep tabs so the caret lines up with the source line above it.
+				let pad = "";
+				each(text.slice(0, caretColumn), char => {
+					pad += char === "\t" ? char : " ".repeat(Bun.stringWidth(char));
+				});
+				frame.push(`${" ".repeat(gutterWidth)} | ${pad}^`);
 			}
-			frame.push(`${" ".repeat(gutterWidth)} | ${pad}^`);
-		}
+
+			if (budget === 0) {
+				cursor = n + 1;
+				return;
+			}
+			return spin(n + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	const message = `${reason} (line ${line}, column ${column + 1})\n${frame.join("\n")}`;
 	if (closeAt === undefined) return new SyntaxError(message);
@@ -287,21 +308,39 @@ function buildOmpImportCall(sourceLiteral: string, optionsLiteral: string | unde
 // non-AST bookkeeping fields so we don't recurse into source locations or comment arrays.
 function walkNodes(root: unknown, visit: (node: BabelNode) => void): void {
 	const stack: unknown[] = [root];
-	while (stack.length > 0) {
-		const current = stack.pop();
-		if (!current || typeof current !== "object") continue;
-		if (Array.isArray(current)) {
-			for (let i = current.length - 1; i >= 0; i--) stack.push(current[i]);
-			continue;
-		}
-		const node = current as Record<string, unknown>;
-		if (typeof node.type === "string") visit(node as unknown as BabelNode);
-		for (const key in node) {
-			if (key === "loc" || key === "extra" || key === "range") continue;
-			if (key === "leadingComments" || key === "trailingComments" || key === "innerComments") continue;
-			const value = node[key];
-			if (value && typeof value === "object") stack.push(value);
-		}
+	{
+		const spin3 = (budget2: number): Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const current = stack.pop();
+			if (!current || typeof current !== "object") return budget2 === 0 ? undefined : spin3(budget2 - 1);
+			if (Array.isArray(current)) {
+				{
+					let cursor2 = current.length - 1;
+					const spin2 = (i: number, budget3: number): Break | undefined => {
+						if (!(i >= 0)) return BREAK;
+						stack.push(current[i]);
+						if (budget3 === 0) {
+							cursor2 = i - 1;
+							return;
+						}
+						return spin2(i - 1, budget3 - 1);
+					};
+					unfold(() => spin2(cursor2, 64));
+				}
+				return budget2 === 0 ? undefined : spin3(budget2 - 1);
+			}
+			const node = current as Record<string, unknown>;
+			if (typeof node.type === "string") visit(node as unknown as BabelNode);
+			each(forInKeys(node), key => {
+				if (key === "loc" || key === "extra" || key === "range") return;
+				if (key === "leadingComments" || key === "trailingComments" || key === "innerComments") return;
+				const value = node[key];
+				if (value && typeof value === "object") stack.push(value);
+			});
+
+			return budget2 === 0 ? undefined : spin3(budget2 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 }
 
@@ -336,7 +375,7 @@ function rewriteImportNode(node: BabelImportDeclaration): string {
 	let defaultName: string | undefined;
 	let namespaceName: string | undefined;
 	const namedPairs: Array<[string, string]> = [];
-	for (const spec of node.specifiers) {
+	each(node.specifiers, spec => {
 		if (spec.type === "ImportDefaultSpecifier") {
 			defaultName = spec.local.name;
 		} else if (spec.type === "ImportNamespaceSpecifier") {
@@ -345,7 +384,7 @@ function rewriteImportNode(node: BabelImportDeclaration): string {
 			const imported = spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value;
 			namedPairs.push([imported, spec.local.name]);
 		}
-	}
+	});
 
 	if (namedPairs.length > 0) {
 		const inner = namedPairs.map(([imp, loc]) => (imp === loc ? imp : `${imp}: ${loc}`)).join(", ");
@@ -371,20 +410,20 @@ interface SourceEdit {
 function applySourceEdits(code: string, edits: SourceEdit[]): string {
 	edits.sort((a, b) => b.start - a.start);
 	let result = code;
-	for (const edit of edits) {
+	each(edits, edit => {
 		result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
-	}
+	});
 	return result;
 }
 
 /** `text` on its own line after the program's leading directives (`"use strict"`), which must stay first to take effect. */
 function insertAfterDirectives(code: string, body: ReadonlyArray<BabelProgramNode>, text: string): string {
 	let directiveEnd = 0;
-	for (const node of body) {
+	firstKernel(body, node => {
 		if (node.type !== "ExpressionStatement" || typeof (node as BabelExpressionStatement).directive !== "string")
-			break;
+			return BREAK;
 		directiveEnd = (node as BabelExpressionStatement).end;
-	}
+	});
 	const separator = directiveEnd > 0 ? "\n" : "";
 	return `${code.slice(0, directiveEnd)}${separator}${text}\n${code.slice(directiveEnd)}`;
 }
@@ -401,11 +440,11 @@ export async function rewriteImports(code: string): Promise<string> {
 	const edits: SourceEdit[] = [];
 
 	// Top-level static `import` declarations become `await __omp_import__(...)` calls.
-	for (const node of ast.program.body) {
-		if (node.type !== "ImportDeclaration") continue;
+	each(ast.program.body, node => {
+		if (node.type !== "ImportDeclaration") return;
 		const decl = node as unknown as BabelImportDeclaration;
 		edits.push({ start: decl.start, end: decl.end, text: rewriteImportNode(decl) });
-	}
+	});
 
 	// Dynamic `import(...)` expressions (anywhere) get their `import` keyword swapped for
 	// `__omp_import__` so the specifier resolves against the session cwd instead of the worker
@@ -421,7 +460,7 @@ export async function collectModuleSourceSpecifiers(code: string): Promise<strin
 	const ast = await parseProgram(code);
 	if (!ast) return [];
 	const sources: string[] = [];
-	for (const node of ast.program.body) {
+	each(ast.program.body, node => {
 		if (
 			(node.type === "ImportDeclaration" ||
 				node.type === "ExportNamedDeclaration" ||
@@ -430,7 +469,7 @@ export async function collectModuleSourceSpecifiers(code: string): Promise<strin
 		) {
 			sources.push((node as BabelModuleSourceDeclaration).source!.value);
 		}
-	}
+	});
 	return sources;
 }
 
@@ -442,14 +481,18 @@ function collectBindingNames(pattern: unknown, names: string[]): void {
 			if (typeof node.name === "string") names.push(node.name);
 			return;
 		case "ObjectPattern":
-			for (const property of node.properties ?? []) collectBindingNames(property, names);
+			each(node.properties ?? [], property => {
+				collectBindingNames(property, names);
+			});
 			return;
 		case "ObjectProperty":
 		case "Property":
 			collectBindingNames(node.value, names);
 			return;
 		case "ArrayPattern":
-			for (const element of node.elements ?? []) collectBindingNames(element, names);
+			each(node.elements ?? [], element => {
+				collectBindingNames(element, names);
+			});
 			return;
 		case "AssignmentPattern":
 			collectBindingNames(node.left, names);
@@ -468,7 +511,9 @@ function collectBindingNames(pattern: unknown, names: string[]): void {
 function getLexicalBindingNames(node: BabelPublishableDecl): string[] {
 	const names: string[] = [];
 	if (node.type === "VariableDeclaration") {
-		for (const declaration of node.declarations ?? []) collectBindingNames(declaration.id, names);
+		each(node.declarations ?? [], declaration => {
+			collectBindingNames(declaration.id, names);
+		});
 	} else if (node.id) {
 		names.push(node.id.name);
 	}
@@ -490,7 +535,9 @@ function collectNestedVarDeclarations(
 ): void {
 	if (!value || typeof value !== "object") return;
 	if (Array.isArray(value)) {
-		for (const item of value) collectNestedVarDeclarations(item, targets, parentType, catchParams);
+		each(value, item => {
+			collectNestedVarDeclarations(item, targets, parentType, catchParams);
+		});
 		return;
 	}
 	const node = value as Record<string, unknown>;
@@ -518,11 +565,12 @@ function collectNestedVarDeclarations(
 		collectNestedVarDeclarations(node.body, targets, node.type, bodyCatchParams);
 		return;
 	}
-	for (const key in node) {
-		if (key === "loc" || key === "extra" || key === "range") continue;
-		if (key === "leadingComments" || key === "trailingComments" || key === "innerComments") continue;
-		collectNestedVarDeclarations(node[key], targets, node.type, catchParams);
-	}
+	const nodeType = node.type;
+	each(forInKeys(node), key => {
+		if (key === "loc" || key === "extra" || key === "range") return;
+		if (key === "leadingComments" || key === "trailingComments" || key === "innerComments") return;
+		collectNestedVarDeclarations(node[key], targets, nodeType, catchParams);
+	});
 }
 
 function renderNestedVarDeclaration(code: string, { node, parentType, catchParams }: NestedVarDeclaration): string {
@@ -549,8 +597,8 @@ function renderGlobalVariableDeclaration(
 	options: { inForInit?: boolean; catchParams?: ReadonlySet<string> } = {},
 ): string {
 	const assignments: string[] = [];
-	for (const declaration of node.declarations ?? []) {
-		if (!declaration.init) continue;
+	each(node.declarations ?? [], declaration => {
+		if (!declaration.init) return;
 		const target = code.slice(declaration.id.start, declaration.id.end);
 		const value = code.slice(declaration.init.start, declaration.init.end);
 		const name = declaration.id.type === "Identifier" ? declaration.id.name : undefined;
@@ -559,7 +607,7 @@ function renderGlobalVariableDeclaration(
 		} else {
 			assignments.push(`(${target} = (${value}))`);
 		}
-	}
+	});
 	return options.inForInit ? assignments.join(", ") : assignments.map(assignment => `${assignment};`).join("\n");
 }
 
@@ -575,34 +623,34 @@ function globalizeTopLevelDeclarations(
 	);
 	const functions: string[] = [];
 	const edits: SourceEdit[] = [];
-	for (const { node } of targets) {
+	each(targets, ({ node }) => {
 		const segment = code.slice(node.start, node.end);
 		if (node.type === "VariableDeclaration") {
 			edits.push({ start: node.start, end: node.end, text: renderGlobalVariableDeclaration(code, node) });
-			continue;
+			return;
 		}
-		if (!node.id) continue;
+		if (!node.id) return;
 		if (node.type === "FunctionDeclaration") {
 			const idStart = node.id.start - node.start;
 			const idEnd = node.id.end - node.start;
 			const expression = segment.slice(0, idStart) + segment.slice(idEnd);
 			functions.push(`this[${JSON.stringify(node.id.name)}] = (${expression});`);
 			edits.push({ start: node.start, end: node.end, text: "" });
-			continue;
+			return;
 		}
 		edits.push({
 			start: node.start,
 			end: node.end,
 			text: `this[${JSON.stringify(node.id.name)}] = (${segment});`,
 		});
-	}
-	for (const nested of nestedVars) {
+	});
+	each(nestedVars, nested => {
 		edits.push({
 			start: nested.node.start,
 			end: nested.node.end,
 			text: renderNestedVarDeclaration(code, nested),
 		});
-	}
+	});
 
 	const result = applySourceEdits(code, edits);
 	const initialization = [...prelude, ...functions].join("\n");
@@ -612,20 +660,22 @@ function globalizeTopLevelDeclarations(
 function addBindingNames(pattern: unknown, names: Set<string>): void {
 	const collected: string[] = [];
 	collectBindingNames(pattern, collected);
-	for (const name of collected) names.add(name);
+	each(collected, name => {
+		names.add(name);
+	});
 }
 
 function addDirectLexicalBindings(value: unknown, names: Set<string>): void {
 	if (!Array.isArray(value)) return;
-	for (const item of value) {
-		if (!item || typeof item !== "object") continue;
+	each(value, item => {
+		if (!item || typeof item !== "object") return;
 		const node = item as Record<string, unknown>;
 		if (node.type === "VariableDeclaration" && node.kind !== "var" && Array.isArray(node.declarations)) {
-			for (const declaration of node.declarations) {
+			each(node.declarations, declaration => {
 				if (declaration && typeof declaration === "object" && "id" in declaration) {
 					addBindingNames(declaration.id, names);
 				}
-			}
+			});
 		} else if (
 			(node.type === "ClassDeclaration" || node.type === "FunctionDeclaration") &&
 			node.id &&
@@ -633,7 +683,7 @@ function addDirectLexicalBindings(value: unknown, names: Set<string>): void {
 		) {
 			addBindingNames(node.id, names);
 		}
-	}
+	});
 }
 
 function withLexicalShadows(shadowed: ReadonlySet<string>, value: unknown): ReadonlySet<string> {
@@ -645,7 +695,9 @@ function withLexicalShadows(shadowed: ReadonlySet<string>, value: unknown): Read
 function addFunctionScopedBindings(value: unknown, names: Set<string>): void {
 	if (!value || typeof value !== "object") return;
 	if (Array.isArray(value)) {
-		for (const item of value) addFunctionScopedBindings(item, names);
+		each(value, item => {
+			addFunctionScopedBindings(item, names);
+		});
 		return;
 	}
 	const node = value as Record<string, unknown>;
@@ -656,17 +708,17 @@ function addFunctionScopedBindings(value: unknown, names: Set<string>): void {
 		return;
 	}
 	if (type === "VariableDeclaration" && node.kind === "var" && Array.isArray(node.declarations)) {
-		for (const declaration of node.declarations) {
+		each(node.declarations, declaration => {
 			if (declaration && typeof declaration === "object" && "id" in declaration) {
 				addBindingNames(declaration.id, names);
 			}
-		}
+		});
 	}
-	for (const key in node) {
-		if (key === "loc" || key === "extra" || key === "range") continue;
-		if (key === "leadingComments" || key === "trailingComments" || key === "innerComments") continue;
+	each(forInKeys(node), key => {
+		if (key === "loc" || key === "extra" || key === "range") return;
+		if (key === "leadingComments" || key === "trailingComments" || key === "innerComments") return;
 		addFunctionScopedBindings(node[key], names);
-	}
+	});
 }
 
 function collectBindingAssignmentEdits(
@@ -678,7 +730,9 @@ function collectBindingAssignmentEdits(
 ): void {
 	if (!value || typeof value !== "object") return;
 	if (Array.isArray(value)) {
-		for (const item of value) collectBindingAssignmentEdits(item, tracked, shadowed, out, parent);
+		each(value, item => {
+			collectBindingAssignmentEdits(item, tracked, shadowed, out, parent);
+		});
 		return;
 	}
 
@@ -689,7 +743,9 @@ function collectBindingAssignmentEdits(
 	if (isExecutionBoundary(type)) {
 		const functionShadows = new Set(shadowed);
 		if (Array.isArray(node.params)) {
-			for (const param of node.params) addBindingNames(param, functionShadows);
+			each(node.params, param => {
+				addBindingNames(param, functionShadows);
+			});
 		}
 		if (type === "FunctionExpression") addBindingNames(node.id, functionShadows);
 		addFunctionScopedBindings(node.body, functionShadows);
@@ -711,47 +767,47 @@ function collectBindingAssignmentEdits(
 		const loopShadows = new Set(shadowed);
 		const init = node.init as Record<string, unknown> | undefined;
 		if (init?.type === "VariableDeclaration" && init.kind !== "var" && Array.isArray(init.declarations)) {
-			for (const declaration of init.declarations) {
+			each(init.declarations, declaration => {
 				if (declaration && typeof declaration === "object" && "id" in declaration) {
 					addBindingNames(declaration.id, loopShadows);
 				}
-			}
+			});
 		}
-		for (const key of ["init", "test", "update", "body"]) {
+		each(["init", "test", "update", "body"], key => {
 			collectBindingAssignmentEdits(node[key], tracked, loopShadows, out, parent);
-		}
+		});
 		return;
 	}
 	if (type === "ForInStatement" || type === "ForOfStatement") {
 		const loopShadows = new Set(shadowed);
 		const left = node.left as Record<string, unknown> | undefined;
 		if (left?.type === "VariableDeclaration" && left.kind !== "var" && Array.isArray(left.declarations)) {
-			for (const declaration of left.declarations) {
+			each(left.declarations, declaration => {
 				if (declaration && typeof declaration === "object" && "id" in declaration) {
 					addBindingNames(declaration.id, loopShadows);
 				}
-			}
+			});
 		}
-		for (const key of ["left", "right", "body"]) {
+		each(["left", "right", "body"], key => {
 			collectBindingAssignmentEdits(node[key], tracked, loopShadows, out, parent);
-		}
+		});
 		return;
 	}
 	if (type === "SwitchStatement") {
 		collectBindingAssignmentEdits(node.discriminant, tracked, shadowed, out, parent);
 		const switchShadows = new Set(shadowed);
 		if (Array.isArray(node.cases)) {
-			for (const item of node.cases) {
-				if (!item || typeof item !== "object") continue;
+			each(node.cases, item => {
+				if (!item || typeof item !== "object") return;
 				const switchCase = item as Record<string, unknown>;
 				addDirectLexicalBindings(switchCase.consequent, switchShadows);
-			}
-			for (const item of node.cases) {
-				if (!item || typeof item !== "object") continue;
+			});
+			each(node.cases, item => {
+				if (!item || typeof item !== "object") return;
 				const switchCase = item as Record<string, unknown>;
 				collectBindingAssignmentEdits(switchCase.test, tracked, switchShadows, out, parent);
 				collectBindingAssignmentEdits(switchCase.consequent, tracked, switchShadows, out, parent);
-			}
+			});
 		}
 		return;
 	}
@@ -775,11 +831,11 @@ function collectBindingAssignmentEdits(
 		}
 	}
 
-	for (const key in node) {
-		if (key === "loc" || key === "extra" || key === "range") continue;
-		if (key === "leadingComments" || key === "trailingComments" || key === "innerComments") continue;
+	each(forInKeys(node), key => {
+		if (key === "loc" || key === "extra" || key === "range") return;
+		if (key === "leadingComments" || key === "trailingComments" || key === "innerComments") return;
 		collectBindingAssignmentEdits(node[key], tracked, shadowed, out, currentParent);
-	}
+	});
 }
 
 function uniqueInternalName(ast: unknown, base: string, used: Set<string>): string {
@@ -790,7 +846,14 @@ function uniqueInternalName(ast: unknown, base: string, used: Set<string>): stri
 	}
 	let name = base;
 	let suffix = 2;
-	while (used.has(name)) name = `${base}${suffix++}`;
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!used.has(name)) return BREAK;
+			name = `${base}${suffix++}`;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	used.add(name);
 	return name;
 }
@@ -803,11 +866,11 @@ function renderBindingAssignmentEdit(
 ): string {
 	let expression = code.slice(edit.start, edit.end);
 	const children = [...edit.children].sort((left, right) => right.start - left.start);
-	for (const child of children) {
+	each(children, child => {
 		const replacement = renderBindingAssignmentEdit(code, child, valueName, globalName);
 		expression =
 			expression.slice(0, child.start - edit.start) + replacement + expression.slice(child.end - edit.start);
-	}
+	});
 	const publications = edit.names.map(name => `${globalName}[${JSON.stringify(name)}] = ${name}`).join(", ");
 	return `(${valueName} = (${expression}), ${publications}, ${valueName})`;
 }
@@ -820,9 +883,9 @@ function instrumentBindingAssignments(
 	if (names.length === 0) return code;
 	const edits: BindingAssignmentEdit[] = [];
 	const tracked = new Set(names);
-	for (const node of ast.program.body) {
+	each(ast.program.body, node => {
 		collectBindingAssignmentEdits(node, tracked, new Set(), edits);
-	}
+	});
 	if (edits.length === 0) return code;
 
 	const used = new Set<string>();
@@ -870,7 +933,7 @@ async function demoteTopLevelLexicals(code: string, options: { publishGlobals?: 
 	}
 
 	const targets: Array<{ node: BabelPublishableDecl; demote: boolean }> = [];
-	for (const node of ast.program.body) {
+	each(ast.program.body, node => {
 		if (node.type === "VariableDeclaration") {
 			const decl = node as unknown as BabelVariableDeclaration;
 			if (decl.kind === "const" || decl.kind === "let") targets.push({ node: decl, demote: true });
@@ -882,17 +945,17 @@ async function demoteTopLevelLexicals(code: string, options: { publishGlobals?: 
 			const decl = node as unknown as BabelFunctionDeclaration;
 			if (decl.id) targets.push({ node: decl, demote: false });
 		}
-	}
+	});
 	const nestedVars: NestedVarDeclaration[] = [];
 	if (publishGlobals) {
-		for (const node of ast.program.body) {
+		each(ast.program.body, node => {
 			if (
 				node.type !== "VariableDeclaration" &&
 				node.type !== "FunctionDeclaration" &&
 				node.type !== "ClassDeclaration"
 			)
 				collectNestedVarDeclarations(node, nestedVars);
-		}
+		});
 	}
 	if (targets.length === 0 && nestedVars.length === 0) return code;
 
@@ -907,7 +970,7 @@ async function demoteTopLevelLexicals(code: string, options: { publishGlobals?: 
 
 	targets.sort((a, b) => b.node.start - a.node.start);
 	let result = code;
-	for (const { node, demote } of targets) {
+	each(targets, ({ node, demote }) => {
 		const segment = result.slice(node.start, node.end);
 		let replacement: string;
 		if (!demote) {
@@ -916,14 +979,14 @@ async function demoteTopLevelLexicals(code: string, options: { publishGlobals?: 
 			replacement = `var${segment.slice(node.kind.length)}`;
 		} else {
 			const id = node.id;
-			if (!id) continue;
+			if (!id) return;
 			const idEndInSegment = id.end - node.start;
 			const tail = segment.slice(idEndInSegment);
 			const hasTrailingSemi = segment.endsWith(";");
 			replacement = `var ${id.name} = class${tail}${hasTrailingSemi ? "" : ";"}`;
 		}
 		result = result.slice(0, node.start) + replacement + result.slice(node.end);
-	}
+	});
 	return result;
 }
 
@@ -945,7 +1008,14 @@ async function returnFinalExpression(
 		};
 	};
 	let lastIndex = body.length - 1;
-	while (lastIndex >= 0 && body[lastIndex]?.type === "EmptyStatement") lastIndex--;
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(lastIndex >= 0 && body[lastIndex]?.type === "EmptyStatement")) return BREAK;
+			lastIndex--;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	const last = lastIndex >= 0 ? body[lastIndex] : undefined;
 	// A cell of only string literals (`"hello"`) parses as directives with an empty body.
 	const directive = program.directives?.at(-1);
@@ -956,8 +1026,14 @@ async function returnFinalExpression(
 		// cell's result, so a trailing `globalThis.items = items` does not print the whole array.
 		// `({ a, b } = obj)` needs its parentheses to parse, so they do not ask for the value.
 		let assigned = expression.expression;
-		while (assigned?.type === "SequenceExpression" && !assigned.extra?.parenthesized) {
-			assigned = assigned.expressions?.at(-1);
+		{
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(assigned?.type === "SequenceExpression" && !assigned.extra?.parenthesized)) return BREAK;
+				assigned = assigned.expressions?.at(-1);
+
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
 		}
 		if (
 			assigned?.type === "AssignmentExpression" &&
@@ -996,8 +1072,11 @@ function isExecutionBoundary(type: string): boolean {
 function containsAsyncWrapperSyntax(value: unknown): boolean {
 	if (!value || typeof value !== "object") return false;
 	if (Array.isArray(value)) {
-		for (const item of value) {
-			if (containsAsyncWrapperSyntax(item)) return true;
+		{
+			const walked = firstKernel(value, (item): Returned<boolean> | undefined => {
+				if (containsAsyncWrapperSyntax(item)) return returning(true);
+			});
+			if (walked) return walked.value;
 		}
 		return false;
 	}
@@ -1008,10 +1087,13 @@ function containsAsyncWrapperSyntax(value: unknown): boolean {
 	if (type === "ForOfStatement" && node.await === true) return true;
 	if (typeof type === "string" && isExecutionBoundary(type)) return false;
 
-	for (const key in node) {
-		if (key === "loc" || key === "extra" || key === "range") continue;
-		if (key === "leadingComments" || key === "trailingComments" || key === "innerComments") continue;
-		if (containsAsyncWrapperSyntax(node[key])) return true;
+	{
+		const walked1 = firstKernel(forInKeys(node), (key): Returned<boolean> | undefined => {
+			if (key === "loc" || key === "extra" || key === "range") return;
+			if (key === "leadingComments" || key === "trailingComments" || key === "innerComments") return;
+			if (containsAsyncWrapperSyntax(node[key])) return returning(true);
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -1019,8 +1101,11 @@ function containsAsyncWrapperSyntax(value: unknown): boolean {
 async function requiresAsyncWrapper(code: string): Promise<boolean> {
 	const ast = await parseProgram(code);
 	if (!ast) return false;
-	for (const node of ast.program.body) {
-		if (containsAsyncWrapperSyntax(node)) return true;
+	{
+		const walked2 = firstKernel(ast.program.body, (node): Returned<boolean> | undefined => {
+			if (containsAsyncWrapperSyntax(node)) return returning(true);
+		});
+		if (walked2) return walked2.value;
 	}
 	return false;
 }

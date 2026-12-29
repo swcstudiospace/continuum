@@ -13,6 +13,7 @@ import { formatBytes, logger, prompt } from "@oh-my-pi/pi-utils";
 import noticePrompt from "../../prompts/system/python-memory-notice.md" with { type: "text" };
 import type { CustomMessage } from "../../session/messages";
 import type { PythonKernelMemory } from "./kernel";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Footprint above which an idle kernel releases memory. */
 export const RELEASE_BYTES = 2 * 1024 ** 3;
@@ -78,7 +79,7 @@ export class PythonMemoryGuard {
 		try {
 			const previous = this.#watches;
 			this.#watches = new Map();
-			for (const kernel of this.#kernels()) {
+			await eachAsync(this.#kernels(), async kernel => {
 				const watch = nextWatch(previous.get(kernel), kernel.uses);
 				this.#watches.set(kernel, watch);
 				try {
@@ -86,7 +87,7 @@ export class PythonMemoryGuard {
 				} catch (error) {
 					logger.warn("Python kernel memory check failed", { error: String(error) });
 				}
-			}
+			});
 		} finally {
 			this.#checking = false;
 		}

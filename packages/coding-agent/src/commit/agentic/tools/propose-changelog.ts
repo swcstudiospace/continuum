@@ -2,6 +2,7 @@ import { type } from "@oh-my-pi/omptype";
 import type { CommitAgentState } from "../../../commit/agentic/state";
 import { CHANGELOG_CATEGORIES, type ChangelogCategory } from "../../../commit/types";
 import type { CustomTool } from "../../../extensibility/custom-tools/types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const changelogCategoryProperties = {
 	"Breaking Changes?": "string[]",
@@ -53,39 +54,39 @@ export function createProposeChangelogTool(
 			const normalized = params.entries.map(entry => {
 				const cleaned: Record<string, string[]> = {};
 				const entries = entry.entries as Record<string, string[]>;
-				for (const [category, values] of Object.entries(entries)) {
+				each(Object.entries(entries), ([category, values]) => {
 					if (!allowedCategories.has(category as ChangelogCategory)) {
 						errors.push(`Unknown changelog category for ${entry.path}: ${category}`);
-						continue;
+						return;
 					}
 					if (!Array.isArray(values)) {
 						errors.push(`Invalid changelog entries for ${entry.path}: ${category}`);
-						continue;
+						return;
 					}
 					const items = values.map(value => value.trim().replace(/\.$/, "")).filter(value => value.length > 0);
 					if (items.length > 0) {
 						cleaned[category] = Array.from(new Set(items));
 					}
-				}
+				});
 
 				let cleanedDeletions: Record<string, string[]> | undefined;
 				if (entry.deletions) {
 					cleanedDeletions = {};
 					const deletions = entry.deletions as Record<string, string[]>;
-					for (const [category, values] of Object.entries(deletions)) {
+					each(Object.entries(deletions), ([category, values]) => {
 						if (!allowedCategories.has(category as ChangelogCategory)) {
 							errors.push(`Unknown deletion category for ${entry.path}: ${category}`);
-							continue;
+							return;
 						}
 						if (!Array.isArray(values)) {
 							errors.push(`Invalid deletion entries for ${entry.path}: ${category}`);
-							continue;
+							return;
 						}
 						const items = values.map(value => value.trim()).filter(value => value.length > 0);
 						if (items.length > 0) {
-							cleanedDeletions[category] = Array.from(new Set(items));
+							cleanedDeletions![category] = Array.from(new Set(items));
 						}
-					}
+					});
 					if (Object.keys(cleanedDeletions).length === 0) {
 						cleanedDeletions = undefined;
 					}
@@ -101,24 +102,24 @@ export function createProposeChangelogTool(
 				};
 			});
 
-			for (const entry of normalized) {
+			each(normalized, entry => {
 				if (targets.size > 0 && !targets.has(entry.path)) {
 					errors.push(`Changelog not expected: ${entry.path}`);
-					continue;
+					return;
 				}
 				if (seen.has(entry.path)) {
 					errors.push(`Duplicate changelog entry for ${entry.path}`);
-					continue;
+					return;
 				}
 				seen.add(entry.path);
-			}
+			});
 
 			if (targets.size > 0) {
-				for (const target of targets) {
+				each(targets, target => {
 					if (!seen.has(target)) {
 						errors.push(`Missing changelog entries for ${target}`);
 					}
-				}
+				});
 			}
 
 			const response: ChangelogResponse = {

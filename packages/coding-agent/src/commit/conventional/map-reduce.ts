@@ -6,6 +6,16 @@ import { ConventionalFileDiff, condenseStat, parsePromptDiff } from "./diff";
 import type { CommitInference } from "./inference";
 import { parseConventionalAnalysisMarkdown, parseFileObservationsMarkdown } from "./markdown";
 import { renderConventionalPrompt } from "./prompts";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_FILE_TOKENS = 50_000;
 const MAP_PHASE_CONCURRENCY = 16;
@@ -26,12 +36,15 @@ export function shouldUseMapReduce(diff: string, config: ConventionalGenerationC
 	if (!config.mapReduceEnabled) return false;
 	let totalTokens = 0;
 	let hasIncludedFile = false;
-	for (const file of includedFiles(parsePromptDiff(diff), config)) {
-		hasIncludedFile = true;
-		const tokens = file.tokenEstimate();
-		if (tokens > MAX_FILE_TOKENS) return true;
-		totalTokens += tokens;
-		if (totalTokens >= config.mapReduceThreshold) return true;
+	{
+		const walked = first(includedFiles(parsePromptDiff(diff), config), (file): Returned<boolean> | undefined => {
+			hasIncludedFile = true;
+			const tokens = file.tokenEstimate();
+			if (tokens > MAX_FILE_TOKENS) return returning(true);
+			totalTokens += tokens;
+			if (totalTokens >= config.mapReduceThreshold) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return hasIncludedFile && totalTokens >= config.mapReduceThreshold;
 }
@@ -48,7 +61,19 @@ export function buildFileBatches(files: readonly ConventionalFileDiff[], budget:
 /** Group non-binary file indices into greedy LLM batches. */
 export function buildLlmFileBatches(files: readonly ConventionalFileDiff[], budget: number): number[][] {
 	const indices: number[] = [];
-	for (let index = 0; index < files.length; index += 1) if (!files[index]?.isBinary) indices.push(index);
+	{
+		let cursor = 0;
+		const spin = (index: number, budget2: number): Break | undefined => {
+			if (!(index < files.length)) return BREAK;
+			if (!files[index]?.isBinary) indices.push(index);
+			if (budget2 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
 	return buildBatchesForIndices(files, indices, budget);
 }
 
@@ -86,12 +111,12 @@ export async function runMapReduce(input: {
 /** Render status and change-count annotations into reduce-phase markdown. */
 export function renderObservationsMarkdown(observations: readonly ConventionalFileObservation[]): string {
 	const sections: string[] = [];
-	for (const item of observations) {
+	each(observations, item => {
 		const annotations: string[] = item.status === "modified" ? [] : [item.status];
 		if (item.additions || item.deletions) annotations.push(`+${item.additions}/-${item.deletions}`);
 		const suffix = annotations.length > 0 ? ` (${annotations.join(", ")})` : "";
 		sections.push(`# ${item.file}${suffix}\n${item.observations.map(text => `- ${text}`).join("\n")}`);
-	}
+	});
 	return sections.join("\n\n");
 }
 
@@ -106,16 +131,27 @@ async function mapPhase(
 	const batches = buildLlmFileBatches(files, budget);
 	// oxlint-disable-next-line unicorn/no-new-array -- length preallocation
 	const observations: Array<ConventionalFileObservation | undefined> = new Array(files.length);
-	for (let index = 0; index < files.length; index += 1) {
-		const file = files[index];
-		if (!file?.isBinary) continue;
-		observations[index] = {
-			file: file.filename,
-			observations: ["Binary file changed."],
-			additions: file.additions,
-			deletions: file.deletions,
-			status: file.status,
+	{
+		let index = 0;
+		const spin2 = (budget3: number): Break | undefined => {
+			if (!(index < files.length)) return BREAK;
+			const file = files[index];
+			if (!file?.isBinary) {
+				index += 1;
+				return budget3 === 0 ? undefined : spin2(budget3 - 1);
+			}
+			observations[index] = {
+				file: file.filename,
+				observations: ["Binary file changed."],
+				additions: file.additions,
+				deletions: file.deletions,
+				status: file.status,
+			};
+
+			index += 1;
+			return budget3 === 0 ? undefined : spin2(budget3 - 1);
 		};
+		unfold(() => spin2(64));
 	}
 	const results = await mapWithConcurrency(batches, MAP_PHASE_CONCURRENCY, async (batch, batchIndex) => {
 		const batchFiles = batch.map(index => files[index]).filter(value => value !== undefined);
@@ -128,9 +164,11 @@ async function mapPhase(
 		);
 		return batch.map((fileIndex, index) => ({ fileIndex, observation: mapped[index] }));
 	});
-	for (const batch of results) {
-		for (const item of batch) if (item.observation) observations[item.fileIndex] = item.observation;
-	}
+	each(results, batch => {
+		each(batch, item => {
+			if (item.observation) observations[item.fileIndex] = item.observation;
+		});
+	});
 	return observations.map((observation, index) => {
 		if (observation) return observation;
 		throw new Error(`Missing map observation for ${files[index]?.filename ?? "unknown"}`);
@@ -195,13 +233,48 @@ function findObservationEntry(
 	const basename = path.basename(filename) || filename;
 	const basenameUnique =
 		files.filter(file => (path.basename(file.filename) || file.filename) === basename).length === 1;
-	for (let pass = 0; pass < 3; pass += 1) {
-		for (let index = 0; index < entries.length; index += 1) {
-			if (used[index]) continue;
-			const candidate = entries[index]?.path ?? "";
-			if (pass === 0 && candidate === filename) return index;
-			if (pass === 1 && basenameUnique && (path.basename(candidate) || candidate) === basename) return index;
-			if (pass === 2 && pathSuffixMatches(candidate, filename)) return index;
+	{
+		let cursor2 = 0;
+		const spin4 = (pass: number, budget4: number): Returned<number | null> | Break | undefined => {
+			if (!(pass < 3)) return BREAK;
+			{
+				let cursor3 = 0;
+				const spin3 = (index: number, budget5: number): Returned<number | null> | Break | undefined => {
+					if (!(index < entries.length)) return BREAK;
+					if (used[index]) {
+						if (budget5 === 0) {
+							cursor3 = index + 1;
+							return;
+						}
+						return spin3(index + 1, budget5 - 1);
+					}
+					const candidate = entries[index]?.path ?? "";
+					if (pass === 0 && candidate === filename) return returning(index);
+					if (pass === 1 && basenameUnique && (path.basename(candidate) || candidate) === basename)
+						return returning(index);
+					if (pass === 2 && pathSuffixMatches(candidate, filename)) return returning(index);
+
+					if (budget5 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin3(index + 1, budget5 - 1);
+				};
+				{
+					const walked1 = unfold(() => spin3(cursor3, 64));
+					if (walked1 !== undefined && walked1 !== BREAK) return walked1;
+				}
+			}
+
+			if (budget4 === 0) {
+				cursor2 = pass + 1;
+				return;
+			}
+			return spin4(pass + 1, budget4 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin4(cursor2, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
 	}
 	return null;
@@ -223,9 +296,9 @@ function buildBatchesForIndices(
 	let current: number[] = [];
 	let currentTokens = 0;
 	let currentBytes = 0;
-	for (const index of indices) {
+	each(indices, index => {
 		const file = files[index];
-		if (!file) continue;
+		if (!file) return;
 		const tokens = file.tokenEstimate();
 		const bytes = file.size + (file.content ? 1 : 0);
 		if (tokens > tokenBudget || bytes > byteBudget) {
@@ -234,7 +307,7 @@ function buildBatchesForIndices(
 			current = [];
 			currentTokens = 0;
 			currentBytes = 0;
-			continue;
+			return;
 		}
 		if (current.length > 0 && (currentTokens + tokens > tokenBudget || currentBytes + bytes > byteBudget)) {
 			batches.push(current);
@@ -245,7 +318,7 @@ function buildBatchesForIndices(
 		current.push(index);
 		currentTokens += tokens;
 		currentBytes += bytes;
-	}
+	});
 	if (current.length > 0) batches.push(current);
 	return batches;
 }
@@ -356,13 +429,15 @@ async function mapWithConcurrency<T, R>(
 	const results = new Array<R>(items.length);
 	let nextIndex = 0;
 	const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
-		while (true) {
-			const index = nextIndex;
-			nextIndex += 1;
-			if (index >= items.length) return;
-			const item = items[index];
-			if (item !== undefined) results[index] = await worker(item, index);
-		}
+		return (
+			await unfoldAsync(async () => {
+				const index = nextIndex;
+				nextIndex += 1;
+				if (index >= items.length) return returning(undefined);
+				const item = items[index];
+				if (item !== undefined) results[index] = await worker(item, index);
+			})
+		).value;
 	});
 	await Promise.all(runners);
 	return results;

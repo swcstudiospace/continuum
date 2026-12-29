@@ -12,6 +12,7 @@ import {
 import { CHAT_MODEL_ROLE_IDS } from "../config/model-roles";
 import type { Settings } from "../config/settings";
 import { concreteThinkingLevel } from "../thinking/levels";
+import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ResolvedCommitModel {
 	model: Model<Api>;
@@ -79,16 +80,22 @@ export async function resolveSmolModel(
 	}
 
 	const matchPreferences = getModelMatchPreferences(settings);
-	for (const pattern of roleDefaultModels().smol) {
-		const candidate = parseModelPattern(pattern, available, matchPreferences).model;
-		if (!candidate) continue;
-		const apiKey = await modelRegistry.getApiKey(candidate);
-		if (apiKey) {
-			return {
-				model: candidate,
-				apiKey: modelRegistry.resolver(candidate),
-			};
-		}
+	{
+		const walked = await firstAsync(
+			roleDefaultModels().smol,
+			async (pattern): Promise<Returned<ResolvedCommitModel> | undefined> => {
+				const candidate = parseModelPattern(pattern, available, matchPreferences).model;
+				if (!candidate) return;
+				const apiKey = await modelRegistry.getApiKey(candidate);
+				if (apiKey) {
+					return returning({
+						model: candidate,
+						apiKey: modelRegistry.resolver(candidate),
+					});
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	return { model: fallbackModel, apiKey: fallbackApiKey };

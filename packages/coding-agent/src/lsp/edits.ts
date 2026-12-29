@@ -20,6 +20,7 @@ import type {
 } from "./types";
 import { uriToFile } from "./uri";
 import { readTextFromDisk } from "./utils";
+import { type Break, BREAK, each, eachAsync, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // =============================================================================
 // Text Edit Application
@@ -33,7 +34,7 @@ export function applyTextEditsToString(content: string, edits: TextEdit[]): stri
 	const lines = content.split("\n");
 	const sortedEdits = sortAndValidateTextEdits(edits);
 
-	for (const edit of sortedEdits) {
+	each(sortedEdits, edit => {
 		const { start, end } = edit.range;
 
 		// Single-line edit: replace substring within same line
@@ -47,7 +48,7 @@ export function applyTextEditsToString(content: string, edits: TextEdit[]): stri
 			const newContent = startLine.slice(0, start.character) + edit.newText + endLine.slice(end.character);
 			lines.splice(start.line, end.line - start.line + 1, ...newContent.split("\n"));
 		}
-	}
+	});
 
 	return lines.join("\n");
 }
@@ -85,11 +86,11 @@ export function rangesOverlap(a: Range, b: Range): boolean {
  * output is collapsed before overlap validation.
  */
 function rejectSnippetTextEdits(edits: TextEdit[]): void {
-	for (const edit of edits) {
+	each(edits, edit => {
 		if ("insertTextFormat" in edit && edit.insertTextFormat === 2) {
 			throw new ToolError("snippet-formatted LSP edits are unsupported");
 		}
-	}
+	});
 }
 
 export function sortAndValidateTextEdits(edits: TextEdit[]): TextEdit[] {
@@ -107,25 +108,36 @@ export function sortAndValidateTextEdits(edits: TextEdit[]): TextEdit[] {
 		})
 		.map(entry => entry.edit);
 	const unique: TextEdit[] = [];
-	for (const edit of sorted) {
+	each(sorted, edit => {
 		const prev = unique[unique.length - 1];
 		if (prev && !isEmptyRange(edit.range) && rangesEqual(prev.range, edit.range) && prev.newText === edit.newText) {
-			continue;
+			return;
 		}
 		unique.push(edit);
-	}
+	});
 
 	// Detect overlapping ranges: in reverse-sorted order, each edit's start
 	// must be >= the next edit's end. If not, the edits would clobber each other
 	// once applied bottom-up.
-	for (let i = 0; i < unique.length - 1; i++) {
-		const later = unique[i].range;
-		const earlier = unique[i + 1].range;
-		if (comparePosition(earlier.end, later.start) > 0) {
-			throw new ToolError(
-				`overlapping LSP edits: ${formatRange(earlier)} conflicts with ${formatRange(later)}; LSP produced inconsistent edits`,
-			);
-		}
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < unique.length - 1)) return BREAK;
+			const later = unique[i].range;
+			const earlier = unique[i + 1].range;
+			if (comparePosition(earlier.end, later.start) > 0) {
+				throw new ToolError(
+					`overlapping LSP edits: ${formatRange(earlier)} conflicts with ${formatRange(later)}; LSP produced inconsistent edits`,
+				);
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	return unique;
@@ -145,16 +157,18 @@ export function flattenWorkspaceTextEdits(edit: WorkspaceEdit): Map<string, Text
 	};
 	if (edit.changes) {
 		const changes = edit.changes;
-		for (const uri in changes) push(uri, changes[uri]);
+		each(forInKeys(changes), uri => {
+			push(uri, changes[uri]);
+		});
 	}
 	if (edit.documentChanges) {
-		for (const change of edit.documentChanges) {
+		each(edit.documentChanges, change => {
 			if ("textDocument" in change && change.textDocument && "edits" in change && change.edits) {
 				const tdc = change as TextDocumentEdit;
 				const textEdits = tdc.edits.filter((e): e is TextEdit => "range" in e && "newText" in e);
 				push(tdc.textDocument.uri, textEdits);
 			}
-		}
+		});
 	}
 	return out;
 }
@@ -198,10 +212,10 @@ export async function applyEditsThenRename(
 ): Promise<void> {
 	const backups: Array<{ filePath: string; original: string }> = [];
 	const edited: FileChangeReport[] = [];
-	for (const { filePath, edits } of references) {
+	await eachAsync(references, async ({ filePath, edits }) => {
 		backups.push({ filePath, original: await readTextFromDisk(filePath) });
 		await applyJournaledTextEdits(filePath, edits, recordFileChange && (change => edited.push(change)));
-	}
+	});
 	const moved = recordFileChange ? await snapshotFiles(source) : [];
 	try {
 		await fs.mkdir(path.dirname(dest), { recursive: true });
@@ -211,7 +225,9 @@ export async function applyEditsThenRename(
 		throw err;
 	}
 	if (recordFileChange) {
-		for (const change of edited) recordFileChange(change);
+		each(edited, change => {
+			recordFileChange(change);
+		});
 		journalMove(moved, source, dest, [], recordFileChange);
 	}
 }
@@ -248,15 +264,15 @@ function planDocumentChanges(documentChanges: NonNullable<WorkspaceEdit["documen
 	const flushSubtree = (uri: string) => {
 		const prefix = uri.endsWith("/") ? uri : `${uri}/`;
 		const matches: string[] = [];
-		for (const candidate of pending.keys()) {
+		each(pending.keys(), candidate => {
 			if (candidate === uri || candidate.startsWith(prefix)) matches.push(candidate);
-		}
-		for (const target of matches) {
+		});
+		each(matches, target => {
 			flushUri(target);
-		}
+		});
 	};
 
-	for (const change of documentChanges) {
+	each(documentChanges, change => {
 		if ("textDocument" in change && change.textDocument && "edits" in change && change.edits) {
 			const tdc = change as TextDocumentEdit;
 			const uri = tdc.textDocument.uri;
@@ -292,12 +308,12 @@ function planDocumentChanges(documentChanges: NonNullable<WorkspaceEdit["documen
 				ops.push({ kind: "delete", uri: deleteOp.uri, options: deleteOp.options });
 			}
 		}
-	}
+	});
 
 	// Flush text edits not followed by a resource op.
-	for (const uri of Array.from(pending.keys())) {
+	each(Array.from(pending.keys()), uri => {
 		flushUri(uri);
-	}
+	});
 
 	return ops;
 }
@@ -353,15 +369,17 @@ async function snapshotFiles(root: string): Promise<FileContents[]> {
 		return [];
 	}
 	const contents: FileContents[] = [];
-	for (const file of files) {
+	await eachAsync(files, async file => {
 		const snapshot = await readSnapshot(file);
 		if (snapshot) contents.push({ path: file, text: snapshot.text });
-	}
+	});
 	return contents;
 }
 
 function journalDelete(files: readonly FileContents[], recordFileChange: RecordFileChange): void {
-	for (const file of files) recordFileChange({ path: file.path, tool: "lsp", before: file.text, after: null });
+	each(files, file => {
+		recordFileChange({ path: file.path, tool: "lsp", before: file.text, after: null });
+	});
 }
 
 /** Report the move of `source`, holding `moved`, to `dest`, where it replaced `overwritten`. */
@@ -374,11 +392,11 @@ function journalMove(
 ): void {
 	journalDelete(moved, recordFileChange);
 	const replaced = new Map(overwritten.map(file => [file.path, file]));
-	for (const file of moved) {
+	each(moved, file => {
 		const target = path.join(dest, path.relative(source, file.path));
 		recordFileChange({ path: target, tool: "lsp", before: replaced.get(target)?.text ?? null, after: file.text });
 		replaced.delete(target);
-	}
+	});
 	journalDelete([...replaced.values()], recordFileChange);
 }
 
@@ -415,10 +433,10 @@ export async function applyWorkspaceEdit(
 
 	if (edit.documentChanges) {
 		const ops = planDocumentChanges(edit.documentChanges);
-		for (const op of ops) {
+		each(ops, op => {
 			if (op.kind === "text") sortAndValidateTextEdits(op.edits);
-		}
-		for (const op of ops) {
+		});
+		await eachAsync(ops, async op => {
 			if (op.kind === "text") {
 				const filePath = uriToFile(op.uri);
 				await applyJournaledTextEdits(filePath, op.edits, recordFileChange);
@@ -440,7 +458,7 @@ export async function applyWorkspaceEdit(
 					if (!(op.options?.ignoreIfExists && !op.options.overwrite && isEexist(error))) {
 						throw error;
 					}
-					continue;
+					return;
 				}
 				if (before) recordFileChange?.({ path: filePath, tool: "lsp", before: before.text, after: "" });
 				applied.push(`Created ${formatPathRelativeToCwd(filePath, cwd)}`);
@@ -459,7 +477,7 @@ export async function applyWorkspaceEdit(
 					try {
 						const targetStat = await fs.lstat(newPath);
 						if (!op.options?.overwrite) {
-							if (op.options?.ignoreIfExists) continue;
+							if (op.options?.ignoreIfExists) return;
 							throw new ToolError(`rename target already exists: ${formatPathRelativeToCwd(newPath, cwd)}`);
 						}
 						// Only displace the destination when it is a distinct file. On a
@@ -523,27 +541,27 @@ export async function applyWorkspaceEdit(
 					}
 				} catch (error) {
 					if (!(op.options?.ignoreIfNotExists && isEnoent(error))) throw error;
-					continue;
+					return;
 				}
 				if (recordFileChange) journalDelete(deleted, recordFileChange);
 				applied.push(`Deleted ${formatPathRelativeToCwd(filePath, cwd)}`);
 				record({ kind: "delete", uri: op.uri });
 			}
-		}
+		});
 	} else if (edit.changes) {
 		// Legacy changes-map path: validate every file's edits before writing any.
 		const changes = edit.changes;
-		for (const uri in changes) {
+		each(forInKeys(changes), uri => {
 			sortAndValidateTextEdits(changes[uri]);
-		}
-		for (const uri in changes) {
+		});
+		await eachAsync(forInKeys(changes), async uri => {
 			const textEdits = changes[uri];
-			if (textEdits.length === 0) continue;
+			if (textEdits.length === 0) return;
 			const filePath = uriToFile(uri);
 			await applyJournaledTextEdits(filePath, textEdits, recordFileChange);
 			applied.push(`Applied ${textEdits.length} edit(s) to ${formatPathRelativeToCwd(filePath, cwd)}`);
 			record({ kind: "edit", uri });
-		}
+		});
 	}
 
 	return { applied, executed };

@@ -21,6 +21,7 @@ import splitConfirmPrompt from "./prompts/split-confirm.md" with { type: "text" 
 import type { CommitAgentState, CommitProposal, FileChange, SplitCommitPlan } from "./state";
 import { computeDependencyOrder } from "./topo-sort";
 import { detectTrivialChange } from "./trivial";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 interface CommitExecutionContext {
 	cwd: string;
@@ -94,9 +95,9 @@ async function runAgenticCommitWithAuth(
 	const changelogTargets = changelogBoundaries.map(boundary => boundary.changelogPath);
 	if (!args.noChangelog) {
 		if (changelogTargets.length > 0) {
-			for (const path of changelogTargets) {
+			each(changelogTargets, path => {
 				process.stdout.write(`  └─ ${path}\n`);
-			}
+			});
 		} else {
 			process.stdout.write("  └─ (none found)\n");
 		}
@@ -108,9 +109,9 @@ async function runAgenticCommitWithAuth(
 		file => file.path.endsWith("AGENTS.md") || file.path.endsWith("CLAUDE.md"),
 	);
 	if (contextMdFiles.length > 0) {
-		for (const file of contextMdFiles) {
+		each(contextMdFiles, file => {
 			process.stdout.write(`  └─ ${file.path}\n`);
-		}
+		});
 	} else {
 		process.stdout.write("  └─ (none found)\n");
 	}
@@ -227,9 +228,9 @@ async function completeAgentCommitState(
 		});
 		updatedChangelogFiles = updated.map(filePath => path.relative(ctx.cwd, filePath).split(path.sep).join("/"));
 		if (updated.length > 0) {
-			for (const filePath of updated) {
+			each(updated, filePath => {
 				process.stdout.write(`  └─ ${filePath}\n`);
-			}
+			});
 		} else {
 			process.stdout.write("  └─ (no changes)\n");
 		}
@@ -296,7 +297,7 @@ async function runSplitCommit(
 
 	if (ctx.dryRun) {
 		process.stdout.write("\nSplit commit plan (dry run):\n");
-		for (const [index, commit] of plan.commits.entries()) {
+		each(plan.commits.entries(), ([index, commit]) => {
 			const analysis: ConventionalAnalysis = {
 				type: commit.type,
 				scope: commit.scope,
@@ -307,7 +308,7 @@ async function runSplitCommit(
 			process.stdout.write(`Commit ${index + 1}:\n${message}\n`);
 			const changeSummary = commit.changes.map(change => formatFileChangeSummary(change.path, change)).join(", ");
 			process.stdout.write(`Changes: ${changeSummary}\n`);
-		}
+		});
 		return;
 	}
 
@@ -324,7 +325,7 @@ async function runSplitCommit(
 	process.stdout.write("● Creating split commits...\n");
 	const stagedDiff = await repo.diffText({ cached: true, binary: true });
 	await repo.unstage([]);
-	for (const [position, commitIndex] of order.entries()) {
+	await eachAsync(order.entries(), async ([position, commitIndex]) => {
 		const commit = plan.commits[commitIndex];
 		await repo.stageHunks(commit.changes, stagedDiff);
 		const analysis: ConventionalAnalysis = {
@@ -348,7 +349,7 @@ async function runSplitCommit(
 			throw error;
 		}
 		await repo.unstage([]);
-	}
+	});
 	process.stdout.write("Split commits created.\n");
 	if (ctx.push) await pushOrAbort(ctx.cwd);
 }
@@ -357,11 +358,11 @@ function appendFilesToLastCommit(plan: SplitCommitPlan, files: string[]): void {
 	if (plan.commits.length === 0) return;
 	const planned = new Set(plan.commits.flatMap(commit => commit.changes.map(change => change.path)));
 	const targetCommit = plan.commits[plan.commits.length - 1];
-	for (const file of files) {
-		if (planned.has(file)) continue;
+	each(files, file => {
+		if (planned.has(file)) return;
 		targetCommit.changes.push({ path: file, kind: "all" });
 		planned.add(file);
-	}
+	});
 }
 
 async function confirmSplitCommitPlan(plan: SplitCommitPlan): Promise<boolean> {

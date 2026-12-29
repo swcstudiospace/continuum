@@ -8,6 +8,7 @@
  */
 import { type AuthStorage, type FetchImpl, withAuth } from "@oh-my-pi/pi-ai";
 import { withHardTimeout } from "./search/providers/utils";
+import { type Returned, each, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const KAGI_SEARCH_URL = "https://kagi.com/api/v1/search";
 
@@ -101,29 +102,44 @@ function extractKagiErrorMessage(payload: unknown): string | null {
 	if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
 	const record = payload as Record<string, unknown>;
 
-	for (const value of [record.message, record.detail]) {
-		if (typeof value === "string" && value.trim().length > 0) {
-			return value.trim();
-		}
+	{
+		const walked = firstKernel([record.message, record.detail], (value): Returned<string | null> | undefined => {
+			if (typeof value === "string" && value.trim().length > 0) {
+				return returning(value.trim());
+			}
+		});
+		if (walked) return walked.value;
 	}
 
-	for (const errors of [record.error, record.errors]) {
-		if (typeof errors === "string" && errors.trim().length > 0) {
-			return errors.trim();
-		}
-		if (!Array.isArray(errors)) continue;
-		for (const entry of errors) {
-			if (!entry || typeof entry !== "object") continue;
-			const e = entry as Record<string, unknown>;
-			for (const value of [e.message, e.msg, e.code]) {
-				if (
-					(typeof value === "string" && value.trim().length > 0) ||
-					(typeof value === "number" && Number.isFinite(value))
-				) {
-					return String(value).trim();
-				}
+	{
+		const walked3 = firstKernel([record.error, record.errors], (errors): Returned<string | null> | undefined => {
+			if (typeof errors === "string" && errors.trim().length > 0) {
+				return returning(errors.trim());
 			}
-		}
+			if (!Array.isArray(errors)) return;
+			{
+				const walked2 = firstKernel(errors, (entry): Returned<string | null> | undefined => {
+					if (!entry || typeof entry !== "object") return;
+					const e = entry as Record<string, unknown>;
+					{
+						const walked1 = firstKernel(
+							[e.message, e.msg, e.code],
+							(value): Returned<string | null> | undefined => {
+								if (
+									(typeof value === "string" && value.trim().length > 0) ||
+									(typeof value === "number" && Number.isFinite(value))
+								) {
+									return returning(String(value).trim());
+								}
+							},
+						);
+						if (walked1) return walked1;
+					}
+				});
+				if (walked2) return walked2;
+			}
+		});
+		if (walked3) return walked3.value;
 	}
 
 	return null;
@@ -248,8 +264,11 @@ function buildRequestBody(query: string, options: KagiSearchOptions): KagiSearch
 }
 
 function firstNonEmptyString(...values: unknown[]): string | undefined {
-	for (const value of values) {
-		if (typeof value === "string" && value.trim().length > 0) return value.trim();
+	{
+		const walked4 = firstKernel(values, (value): Returned<string | undefined> | undefined => {
+			if (typeof value === "string" && value.trim().length > 0) return returning(value.trim());
+		});
+		if (walked4) return walked4.value;
 	}
 	return undefined;
 }
@@ -257,11 +276,11 @@ function firstNonEmptyString(...values: unknown[]): string | undefined {
 /** Push every valid item in a result bucket as a source, with an optional title tag. */
 function collectSources(sources: KagiSearchSource[], items: unknown, tag?: string): void {
 	if (!Array.isArray(items)) return;
-	for (const value of items) {
-		if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+	each(items, value => {
+		if (!value || typeof value !== "object" || Array.isArray(value)) return;
 		const item = value as Record<string, unknown>;
 		const url = firstNonEmptyString(item.url, item.href, item.link);
-		if (!url) continue;
+		if (!url) return;
 		const title = firstNonEmptyString(item.title, item.name) ?? url;
 		sources.push({
 			title: tag ? `${tag} ${title}` : title,
@@ -269,7 +288,7 @@ function collectSources(sources: KagiSearchSource[], items: unknown, tag?: strin
 			snippet: firstNonEmptyString(item.snippet, item.description, item.summary),
 			publishedDate: firstNonEmptyString(item.time),
 		});
-	}
+	});
 }
 
 /** Pull a related/adjacent question from an item's props or fall back to title. */
@@ -330,17 +349,17 @@ export async function searchWithKagi(
 
 	const adjacentQuestions: unknown = data?.adjacent_question;
 	if (Array.isArray(adjacentQuestions)) {
-		for (const item of adjacentQuestions) {
+		each(adjacentQuestions, item => {
 			const question = questionOf(item);
 			if (question) relatedQuestions.push(question);
-		}
+		});
 	}
 	const relatedSearches: unknown = data?.related_search;
 	if (Array.isArray(relatedSearches)) {
-		for (const item of relatedSearches) {
+		each(relatedSearches, item => {
 			const question = questionOf(item);
 			if (question) relatedQuestions.push(question);
-		}
+		});
 	}
 
 	const directAnswers: unknown = data?.direct_answer;

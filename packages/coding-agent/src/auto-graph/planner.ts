@@ -65,6 +65,16 @@ import type { TableChartRequest } from "../session/transcript/table-chart";
 import { prompt } from "@oh-my-pi/pi-utils";
 import type { ChainJudge } from "../judgment";
 import questionFile from "../prompts/judge/auto-graph.json" with { type: "json" };
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * The planner's judge questions; their templates are rendered per table. The
@@ -299,10 +309,10 @@ function moveColumns(table: TableAnalysis, guess: ChartPlan): TableColumn[] | un
  */
 function optionNames(columns: readonly TableColumn[]): Map<string, TableColumn> {
 	const options = new Map<string, TableColumn>();
-	for (const column of columns) {
+	each(columns, column => {
 		const plain = column.header && column.header !== NONE && !options.has(column.header);
 		options.set(plain ? column.header : `column ${column.index + 1}`, column);
-	}
+	});
 	return options;
 }
 
@@ -322,7 +332,9 @@ function labelOptions(table: TableAnalysis, guess: ChartPlan): Map<string, Table
 /** `names` as criteria whose labels need no rubric. */
 function bare(names: Iterable<string>): Record<string, null> {
 	const criteria: Record<string, null> = {};
-	for (const name of names) criteria[name] = null;
+	each(names, name => {
+		criteria[name] = null;
+	});
 	return criteria;
 }
 
@@ -344,18 +356,22 @@ export function readingQuestions(request: TableChartRequest): Questions {
 	const questions: Questions = { worth: QUESTIONS.worth };
 	const labels = labelOptions(table, guess);
 	if (labels.size) questions.label = { ...QUESTIONS.label, criteria: bare(labels.keys()) };
-	for (const column of measures)
+	each(measures, column => {
 		questions[`c${column.index}`] = renderQuestion(QUESTIONS.column, { column: column.header });
+	});
 	questions.metrics = QUESTIONS.metrics;
-	for (const group of axisGroups(measures).slice(0, MAX_CONDITION_GROUPS))
+	each(axisGroups(measures).slice(0, MAX_CONDITION_GROUPS), group => {
 		questions[`k${group[0]!.index}`] = renderQuestion(QUESTIONS.conditions, {
 			columns: group.map(column => column.header),
 		});
+	});
 	const groupers = label && namers.length ? [label, ...namers] : [];
-	for (const column of namers)
+	each(namers, column => {
 		questions[`n${column.index}`] = renderQuestion(QUESTIONS.name, { column: column.header, label: label?.header });
-	for (const column of groupers)
+	});
+	each(groupers, column => {
 		questions[`g${column.index}`] = renderQuestion(QUESTIONS.group, { column: column.header });
+	});
 	if (heatCapable(guess, measures)) questions.shading = QUESTIONS.shading;
 	const lead = rankable(table, guess);
 	if (lead) questions.order = renderQuestion(QUESTIONS.order, { column: lead.header });
@@ -365,10 +381,10 @@ export function readingQuestions(request: TableChartRequest): Questions {
 		const question = renderQuestion(QUESTIONS.reference, { column: column.header, repeats });
 		questions.reference = { ...question, criteria: { ...bare(values), ...question.criteria } };
 	}
-	for (const [id, question] of meaningQuestions(request)) {
-		if (Object.keys(questions).length >= MAX_QUESTIONS) break;
+	firstKernel(meaningQuestions(request), ([id, question]) => {
+		if (Object.keys(questions).length >= MAX_QUESTIONS) return BREAK;
 		questions[id] = question;
-	}
+	});
 	return questions;
 }
 
@@ -388,7 +404,7 @@ function meaningQuestions({ table, guess }: TableChartRequest): [string, Questio
 	const panels =
 		table.rows.length <= MAX_PANEL_ROWS &&
 		measures.some(first => measures.some(second => second !== first && sameUnit(first, second)));
-	for (const kind of MEANING_PRIORITY) {
+	each(MEANING_PRIORITY, kind => {
 		if (kind === "move") {
 			const columns = moveColumns(table, guess);
 			if (columns)
@@ -400,7 +416,7 @@ function meaningQuestions({ table, guess }: TableChartRequest): [string, Questio
 					}),
 				]);
 		} else if (kind === "rivals") {
-			if (table.rows.length < MIN_CONTEST_ROWS) continue;
+			if (table.rows.length < MIN_CONTEST_ROWS) return;
 			asked.push(["rivals", QUESTIONS.rivals]);
 		} else if (kind === "p") {
 			// The columns a chart may plot: the guess's series first, then the other measures.
@@ -408,23 +424,24 @@ function meaningQuestions({ table, guess }: TableChartRequest): [string, Questio
 				...guess.series.map(index => table.columns[index]!),
 				...measures.filter(column => !guess.series.includes(column.index)),
 			].filter(column => column.role === "measure");
-			for (const column of plotted.slice(0, MAX_POLARITY_QUESTIONS))
+			each(plotted.slice(0, MAX_POLARITY_QUESTIONS), column => {
 				asked.push([`p${column.index}`, renderQuestion(QUESTIONS.polarity, { column: column.header })]);
+			});
 		} else if (kind === "focus") {
 			const names = rowNames(table, guess);
-			if (names.size < MIN_CONTEST_ROWS || names.size > MAX_FOCUS_ROWS) continue;
+			if (names.size < MIN_CONTEST_ROWS || names.size > MAX_FOCUS_ROWS) return;
 			asked.push([
 				"focus",
 				{ ...QUESTIONS.focus, criteria: { ...bare(names.keys()), ...QUESTIONS.focus.criteria } },
 			]);
 		} else if (label && (rowsAreMetrics(table, guess) || panels)) {
 			// Metric rows share the measures' polarity labels; rows past the question budget keep the unit's guess.
-			for (const row of table.rows) {
+			each(table.rows, row => {
 				const question = renderQuestion(QUESTIONS.rowPolarity, { row: label.cells[row]!.text });
 				asked.push([`q${row}`, { ...question, criteria: QUESTIONS.polarity.criteria }]);
-			}
+			});
 		}
-	}
+	});
 	return asked;
 }
 
@@ -433,16 +450,28 @@ function rowNames(table: TableAnalysis, plan: ChartPlan): Map<string, number> {
 	const names = new Map<string, number>();
 	if (plan.label === undefined) return names;
 	const namers = [plan.label, ...(plan.qualifiers ?? [])].map(index => table.columns[index]!);
-	for (const row of table.rows) {
+	each(table.rows, row => {
 		const base =
 			namers
 				.map(column => column.cells[row]!.text)
 				.filter(Boolean)
 				.join(" · ") || `row ${row + 1}`;
 		let name = base;
-		for (let n = 2; names.has(name) || name === NONE; n++) name = `${base} (${n})`;
+		{
+			let cursor = 2;
+			const spin = (n: number, budget: number): Break | undefined => {
+				if (!(names.has(name) || name === NONE)) return BREAK;
+				name = `${base} (${n})`;
+				if (budget === 0) {
+					cursor = n + 1;
+					return;
+				}
+				return spin(n + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 		names.set(name, row);
-	}
+	});
 	return names;
 }
 
@@ -493,11 +522,11 @@ interface Reading {
  */
 function axisGroups(columns: readonly TableColumn[]): TableColumn[][] {
 	const groups: TableColumn[][] = [];
-	for (const column of columns) {
+	each(columns, column => {
 		const group = groups.find(members => sameUnit(members[0]!, column));
 		if (group) group.push(column);
 		else groups.push([column]);
-	}
+	});
 	return groups.filter(group => group.length >= 2).sort((a, b) => b.length - a.length);
 }
 
@@ -747,9 +776,12 @@ function capped(columns: readonly TableColumn[], max: number, lead: TableColumn)
 
 /** The first two of `columns` whose headers name one quantity before and after ({@link isTransition}). */
 function movedPair(columns: readonly TableColumn[]): TableColumn[] | undefined {
-	for (const [at, first] of columns.entries()) {
-		const second = columns.slice(at + 1).find(column => isTransition(first.header, column.header));
-		if (second) return [first, second];
+	{
+		const walked = firstKernel(columns.entries(), ([at, first]): Returned<TableColumn[] | undefined> | undefined => {
+			const second = columns.slice(at + 1).find(column => isTransition(first.header, column.header));
+			if (second) return returning([first, second]);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -831,13 +863,13 @@ function judgedNaming(
 	const { qualifiers } = guessNaming(table, label, accepted);
 	let group: number | undefined;
 	let odds = 0;
-	for (const index of qualifiers.length ? [label.index, ...qualifiers] : []) {
+	each(qualifiers.length ? [label.index, ...qualifiers] : [], index => {
 		const yes = noul(answers, `g${index}`);
 		if (yes >= 0.5 && yes > odds) {
 			group = index;
 			odds = yes;
 		}
-	}
+	});
 	return { qualifiers, group };
 }
 
@@ -859,21 +891,21 @@ export function candidateCharts(request: TableChartRequest, answers: Answers): C
 	if (!reading || (worth?.type === "noul" && worth.noul < MIN_WORTH)) return [];
 	const local = planChart(withMeasures(table, reading.results, reading.label));
 	const shapes: Shape[] = local ? [planShape(local)] : [];
-	for (const option in QUESTIONS.chart.criteria) {
+	each(forInKeys(QUESTIONS.chart.criteria), option => {
 		if (isOption(QUESTIONS.chart.criteria, option) && isKind(option))
 			shapes.push(...kindShapes(request, reading, option));
-	}
+	});
 	const plans = shapes.flatMap(shape => shapePlan(request, answers, reading, shape) ?? []);
 	// The guess plots what it found worth plotting, unless one of those columns turned out to name the rows.
 	if (!guess.series.includes(reading.label?.index ?? -1)) plans.push({ ...guess, title: undefined });
 	const candidates = new Map<string, ChartCandidate>();
-	for (const shaped of plans) {
+	firstKernel(plans, shaped => {
 		const plan = judgedMeaning(request, answers, shaped);
 		const spec = buildChart(table, plan);
 		const conditions = judgedConditions(request, answers, table.columns[plan.series[0] ?? -1]);
-		if (!spec || !hasEnoughValues(spec) || !comparesLike(table, plan, spec, reading.metricRows, conditions)) continue;
+		if (!spec || !hasEnoughValues(spec) || !comparesLike(table, plan, spec, reading.metricRows, conditions)) return;
 		const description = describeChart(spec);
-		if (candidates.has(description)) continue;
+		if (candidates.has(description)) return;
 		const contests = conditions === undefined || conditions >= SURE_CONDITIONS ? CONTESTS : ROW_CONTEST;
 		candidates.set(description, {
 			plan,
@@ -881,8 +913,8 @@ export function candidateCharts(request: TableChartRequest, answers: Answers): C
 			takeaways: tableTakeaways(table, plan, contests),
 			headline: tableTakeaways(table, plan).find(fact => fact.striking),
 		});
-		if (candidates.size === MAX_CANDIDATES) break;
-	}
+		if (candidates.size === MAX_CANDIDATES) return BREAK;
+	});
 	return [...candidates.values()];
 }
 
@@ -924,15 +956,17 @@ function describeChart(spec: ChartSpec): string {
 export function chartQuestions(candidates: readonly ChartCandidate[], scope: "chart" | "titled" = "titled"): Questions {
 	const charts: Record<string, string | null> = {};
 	const questions: Questions = {};
-	for (const [at, candidate] of candidates.entries()) {
+	each(candidates.entries(), ([at, candidate]) => {
 		const key = CANDIDATE_KEYS[at]!;
 		charts[key] = candidate.description;
-		if (scope === "chart" || candidate.takeaways.length === 0) continue;
+		if (scope === "chart" || candidate.takeaways.length === 0) return;
 		const facts: Record<string, string | null> = {};
-		for (const fact of candidate.takeaways) facts[fact.key] = fact.text;
+		each(candidate.takeaways, fact => {
+			facts[fact.key] = fact.text;
+		});
 		const question = renderQuestion(QUESTIONS.title, { chart: candidate.description });
 		questions[`title${key}`] = { ...question, criteria: { ...facts, ...question.criteria } };
-	}
+	});
 	return {
 		chart: { ...QUESTIONS.chart, criteria: { ...charts, [NONE]: QUESTIONS.chart.criteria.none } },
 		...questions,
@@ -955,8 +989,9 @@ export function chosenChart(
 	const pick = answers.chart;
 	const odds = pick?.type === "choice" ? pick.probabilities : {};
 	let likeliest = 0;
-	for (const at of candidates.keys())
+	each(candidates.keys(), at => {
 		if ((odds[CANDIDATE_KEYS[at]!] ?? 0) > (odds[CANDIDATE_KEYS[likeliest]!] ?? 0)) likeliest = at;
+	});
 	const best = odds[CANDIDATE_KEYS[likeliest]!] ?? 0;
 	if ((odds[NONE] ?? 0) > best && noul(reading, "worth") < SURE_WORTH) return null;
 	const at = best - (odds[CANDIDATE_KEYS[0]!] ?? 0) > PICK_MARGIN ? likeliest : 0;
@@ -993,24 +1028,24 @@ function judgedMeaning(request: TableChartRequest, answers: Answers, plan: Chart
 	const { table, guess } = request;
 	const local = guessMeaning(table, plan);
 	const polarity: Record<number, Polarity> = { ...local.polarity };
-	for (const index of plan.series) {
+	each(plan.series, index => {
 		const answer = sureChoice(answers[`p${index}`], SURE_POLARITY, QUESTIONS.polarity.criteria);
 		if (answer === "neutral") delete polarity[index];
 		else if (answer) polarity[index] = answer;
-	}
+	});
 	// The move's direction tones each stage it was asked about that the plan still plots.
 	const move = sureChoice(answers.move, SURE_POLARITY, QUESTIONS.move.criteria);
-	for (const column of move ? (moveColumns(table, guess) ?? []) : []) {
-		if (!plan.series.includes(column.index)) continue;
+	each(move ? (moveColumns(table, guess) ?? []) : [], column => {
+		if (!plan.series.includes(column.index)) return;
 		if (move === "neutral") delete polarity[column.index];
 		else if (move) polarity[column.index] = move;
-	}
+	});
 	const rowPolarity: Record<number, Polarity> = { ...local.rowPolarity };
-	for (const row of table.rows) {
+	each(table.rows, row => {
 		const answer = sureChoice(answers[`q${row}`], SURE_POLARITY, QUESTIONS.polarity.criteria);
 		if (answer === "neutral") delete rowPolarity[row];
 		else if (answer) rowPolarity[row] = answer;
-	}
+	});
 	// Best marks claim a contest: only one the judge is sure of overrides the label-header guess.
 	const contest = sureChoice(answers.rivals, SURE_RIVALS, QUESTIONS.rivals.criteria);
 	const rivals = contest === undefined ? local.rivals : contest === "neither" ? undefined : contest;
@@ -1034,10 +1069,10 @@ function judgedMeaning(request: TableChartRequest, answers: Answers, plan: Chart
 function heatCapable(guess: ChartPlan, measures: readonly TableColumn[]): boolean {
 	if (guess.kind === "heatmap") return true;
 	const sizes = new Map<string, number>();
-	for (const column of measures) {
+	each(measures, column => {
 		const key = `${column.dim}:${column.unit}`;
 		sizes.set(key, (sizes.get(key) ?? 0) + 1);
-	}
+	});
 	return Math.max(0, ...sizes.values()) >= MIN_HEAT_COLUMNS;
 }
 

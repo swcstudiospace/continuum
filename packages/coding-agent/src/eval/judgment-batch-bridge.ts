@@ -35,6 +35,16 @@ import {
 	sessionJudge,
 	toEvalJudgmentResult,
 } from "./judgment-bridge";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Synthetic bridge name reserved for the `judge_batch()` helper across both runtimes. */
 export const EVAL_JUDGMENT_BATCH_BRIDGE_NAME = "__judge_batch__";
@@ -292,13 +302,17 @@ export class JudgmentBatch {
 
 	results(): Record<string, Record<string, CellAnswer>> {
 		const out: Record<string, Record<string, CellAnswer>> = {};
-		for (const item of this.#settled) if (item.answers) out[String(item.key)] = item.answers;
+		each(this.#settled, item => {
+			if (item.answers) out[String(item.key)] = item.answers;
+		});
 		return out;
 	}
 
 	failed(): Record<string, string> {
 		const out: Record<string, string> = {};
-		for (const item of this.#settled) if (item.error !== undefined) out[String(item.key)] = item.error;
+		each(this.#settled, item => {
+			if (item.error !== undefined) out[String(item.key)] = item.error;
+		});
 		return out;
 	}
 
@@ -344,7 +358,9 @@ export class JudgmentBatch {
 		this.#settled.push(item);
 		if (item.error !== undefined) this.#failed++;
 		if (item.model !== undefined) this.#model = item.model;
-		for (const wake of this.#waiters.splice(0)) wake();
+		each(this.#waiters.splice(0), wake => {
+			wake();
+		});
 		this.#emitProgressEvent();
 	}
 
@@ -357,7 +373,9 @@ export class JudgmentBatch {
 			this.#running = false;
 			this.#emitProgressEvent(true);
 			this.#finished.resolve();
-			for (const wake of this.#waiters.splice(0)) wake();
+			each(this.#waiters.splice(0), wake => {
+				wake();
+			});
 		}
 		await this.#reportProgress(reportProgress, true);
 	}
@@ -371,7 +389,9 @@ export class JudgmentBatch {
 			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			for (const input of this.#inputs) this.#settle({ key: input.key, error: message });
+			each(this.#inputs, input => {
+				this.#settle({ key: input.key, error: message });
+			});
 			this.#error = message;
 			return;
 		}
@@ -379,13 +399,14 @@ export class JudgmentBatch {
 		// backend, not the input order; the cursor exposes items as they land.
 		let next = 0;
 		const worker = async (): Promise<void> => {
-			while (next < this.#inputs.length) {
+			await unfoldAsync(async () => {
+				if (!(next < this.#inputs.length)) return BREAK;
 				const input = this.#inputs[next++];
 				this.#settle(
 					signal.aborted ? { key: input.key, error: "cancelled" } : await this.#judgeItem(judge, input, signal),
 				);
 				await this.#reportProgress(reportProgress, false);
-			}
+			});
 		};
 		await Promise.all(Array.from({ length: Math.min(this.#options.concurrency, this.total) }, worker));
 		const ok = this.#settled.length - this.#failed;
@@ -414,23 +435,31 @@ export class JudgmentBatch {
 			}
 
 			let lastError: unknown;
-			for (let attempt = 0; attempt <= this.#options.retries; attempt++) {
-				if (signal.aborted) return { key: input.key, error: "cancelled" };
-				try {
-					const result = toEvalJudgmentResult(
-						await judge.judge(
-							{
-								state: input.state,
-								questions: this.#questions,
-								...(images === undefined ? {} : { images }),
-							},
-							{ signal },
-						),
-					);
-					return { key: input.key, answers: result.answers, model: result.model };
-				} catch (error) {
-					lastError = error;
-				}
+			{
+				const walked = await iterateAsync(
+					0 as number,
+					attempt => attempt <= this.#options.retries,
+					attempt => attempt + 1,
+					async (): Promise<Returned<JudgmentBatchItem> | undefined> => {
+						if (signal.aborted) return returning({ key: input.key, error: "cancelled" });
+						try {
+							const result = toEvalJudgmentResult(
+								await judge.judge(
+									{
+										state: input.state,
+										questions: this.#questions,
+										...(images === undefined ? {} : { images }),
+									},
+									{ signal },
+								),
+							);
+							return returning({ key: input.key, answers: result.answers, model: result.model });
+						} catch (error) {
+							lastError = error;
+						}
+					},
+				);
+				if (walked) return walked.value;
 			}
 			if (signal.aborted) return { key: input.key, error: "cancelled" };
 			return {
@@ -443,9 +472,23 @@ export class JudgmentBatch {
 	}
 
 	#lastError(): string | undefined {
-		for (let index = this.#settled.length - 1; index >= 0; index--) {
-			const error = this.#settled[index].error;
-			if (error !== undefined && error !== "cancelled") return error;
+		{
+			let cursor = this.#settled.length - 1;
+			const spin = (index: number, budget: number): Returned<string | undefined> | Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const error = this.#settled[index].error;
+				if (error !== undefined && error !== "cancelled") return returning(error);
+
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			};
+			{
+				const walked1 = unfold(() => spin(cursor, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		return undefined;
 	}
@@ -509,11 +552,11 @@ export function getJudgmentBatch(id: string, session: ToolSession): JudgmentBatc
 
 /** Cancel and forget every batch owned by an agent session. */
 export function releaseJudgmentBatches(ownerId: string): void {
-	for (const [id, batch] of batches) {
-		if (batch.ownerId !== ownerId) continue;
+	each(batches, ([id, batch]) => {
+		if (batch.ownerId !== ownerId) return;
 		batch.cancel();
 		batches.delete(id);
-	}
+	});
 }
 
 function requireBatch(args: Record<string, unknown>, session: ToolSession): JudgmentBatch {

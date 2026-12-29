@@ -9,6 +9,7 @@ import { SearchProvider } from "./base";
 import type { LoadedHtmlPage } from "./browser-page";
 import { browserFetch } from "./browser-page";
 import { normalizeSearchText, scraperFetchError, uniqueResultSources, withHardTimeout } from "./utils";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const GOOGLE_HOME_URL = "https://www.google.com/";
 const GOOGLE_SEARCH_URL = "https://www.google.com/search";
@@ -67,9 +68,12 @@ function findSnippet(heading: Element): string | undefined {
 	const container = heading.closest(".tF2Cxc, .MjjYud, .Gx5Zad") ?? heading.parentElement?.parentElement;
 	if (!container) return undefined;
 
-	for (const selector of GOOGLE_SNIPPET_SELECTORS) {
-		const text = normalizeText(container.querySelector(selector)?.textContent).replace(/\s*Read more$/i, "");
-		if (text) return text;
+	{
+		const walked = first(GOOGLE_SNIPPET_SELECTORS, (selector): Returned<string | undefined> | undefined => {
+			const text = normalizeText(container.querySelector(selector)?.textContent).replace(/\s*Read more$/i, "");
+			if (text) return returning(text);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -77,16 +81,16 @@ function findSnippet(heading: Element): string | undefined {
 function parseHtmlResults(html: string): ParsedResult[] {
 	const { document } = parseHTML(html);
 	const results: ParsedResult[] = [];
-	for (const heading of document.querySelectorAll("h3")) {
+	each(document.querySelectorAll("h3"), heading => {
 		const anchor = heading.closest("a");
 		const href = anchor?.getAttribute("href");
-		if (!href) continue;
+		if (!href) return;
 		const url = unwrapResultUrl(href);
-		if (!url) continue;
+		if (!url) return;
 		const title = normalizeText(heading.textContent);
-		if (!title) continue;
+		if (!title) return;
 		results.push({ title, url, snippet: findSnippet(heading) });
-	}
+	});
 	return results;
 }
 

@@ -11,6 +11,7 @@ import { SEARCH_PROVIDER_LABELS, type SearchProviderId, type SearchSource } from
 import { decodeBody } from "../../response-body";
 import { formatQuery, type QuerySyntax, type StructuredQuery } from "../query";
 import { dateToAgeSeconds } from "../utils";
+import { type Returned, BREAK, each, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Search for an API credential by checking an env-derived key first,
@@ -34,17 +35,26 @@ export async function findCredential(
 	if (!storage) return null;
 
 	try {
-		for (const provider of storageProviders) {
-			const records = await storage.listAuthCredentials(provider);
-			for (const record of records) {
-				const credential = record.credential;
-				if (credential.type === "api_key" && credential.key.trim().length > 0) {
-					return credential.key;
-				}
-				if (credential.type === "oauth" && credential.access.trim().length > 0) {
-					return credential.access;
-				}
-			}
+		{
+			const walked1 = await firstAsync(
+				storageProviders,
+				async (provider): Promise<Returned<string | null> | undefined> => {
+					const records = await storage.listAuthCredentials(provider);
+					{
+						const walked = first(records, (record): Returned<string | null> | undefined => {
+							const credential = record.credential;
+							if (credential.type === "api_key" && credential.key.trim().length > 0) {
+								return returning(credential.key);
+							}
+							if (credential.type === "oauth" && credential.access.trim().length > 0) {
+								return returning(credential.access);
+							}
+						});
+						if (walked) return walked;
+					}
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 	} catch {
 		debug("Could not read stored credentials for web provider", { providers: storageProviders });
@@ -127,12 +137,12 @@ export function uniqueResultSources(
 ): SearchSource[] {
 	const sources: SearchSource[] = [];
 	const seen = new Set<string>();
-	for (const result of results) {
-		if (seen.has(result.url)) continue;
+	first(results, result => {
+		if (seen.has(result.url)) return;
 		seen.add(result.url);
 		sources.push({ title: result.title, url: result.url, snippet: result.snippet });
-		if (sources.length >= numResults) break;
-	}
+		if (sources.length >= numResults) return BREAK;
+	});
 	return sources;
 }
 
@@ -202,10 +212,10 @@ export function normalizeSearchText(value: unknown): string | undefined {
  */
 export function siteHosts(sites: readonly string[]): string[] {
 	const hosts = new Set<string>();
-	for (const site of sites) {
+	each(sites, site => {
 		const host = site.split("/", 1)[0];
 		if (host) hosts.add(host);
-	}
+	});
 	return [...hosts];
 }
 

@@ -12,6 +12,7 @@ import { formatQuery, parseSearchQuery } from "../query";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type SearchParamsWithFetch = SearchParams & { fetch?: FetchImpl };
 
@@ -83,15 +84,15 @@ export async function searchSynthetic(params: SearchParamsWithFetch): Promise<Se
 	);
 	const sources: SearchSource[] = [];
 
-	for (const result of data.results ?? []) {
-		if (!result.url) continue;
+	each(data.results ?? [], result => {
+		if (!result.url) return;
 		sources.push({
 			title: result.title ?? result.url,
 			url: result.url,
 			snippet: result.text ?? undefined,
 			publishedDate: result.published ?? undefined,
 		});
-	}
+	});
 
 	const numResults = params.numSearchResults ?? params.limit;
 	const limitedSources = numResults ? sources.slice(0, numResults) : sources;

@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { ToolError } from "../../../tools/tool-errors";
 import type { JsStatusEvent } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface HelperOptions {
 	limit?: number;
@@ -102,10 +103,12 @@ export function createHelpers(ctx: HelperContext): HelperBundle {
 
 function getMergedEnv(ctx: HelperContext): Record<string, string> {
 	const merged: Record<string, string> = {};
-	for (const [key, value] of Object.entries(Bun.env)) {
+	each(Object.entries(Bun.env), ([key, value]) => {
 		if (typeof value === "string") merged[key] = value;
-	}
-	for (const [key, value] of ctx.env) merged[key] = value;
+	});
+	each(ctx.env, ([key, value]) => {
+		merged[key] = value;
+	});
 	return merged;
 }
 

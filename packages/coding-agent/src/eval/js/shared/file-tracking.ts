@@ -23,6 +23,7 @@ import type * as ChildProcess from "node:child_process";
 import * as path from "node:path";
 import { TOUCH_ID_ENV, TOUCH_SOCK_ENV, TOUCH_SYNC_ENV, TOUCH_TRACKER, touchHookEnv } from "../../touch-hook/env";
 import type { RunTouchLog } from "../worker-protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The touch hook's logger (`_omp_touch.cjs`). */
 interface Tracker {
@@ -129,7 +130,7 @@ function wrapSpawns(): void {
 		},
 	});
 	Reflect.set(Bun, "$", dollar);
-	for (const name of ["spawn", "spawnSync"] as const) {
+	each(["spawn", "spawnSync"] as const, name => {
 		// `Bun.spawn(cmd, options)` or `Bun.spawn({ cmd, ...options })`.
 		const wrapped = new Proxy(Bun[name], {
 			apply(target, self, args: unknown[]) {
@@ -140,8 +141,8 @@ function wrapSpawns(): void {
 			},
 		});
 		Reflect.set(Bun, name, wrapped);
-	}
-	for (const name of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"] as const) {
+	});
+	each(["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"] as const, name => {
 		const original = childProcess[name];
 		// `(command, args?, options?, callback?)`: the options follow the command and an argument list.
 		const wrapped = new Proxy(original, {
@@ -154,5 +155,5 @@ function wrapSpawns(): void {
 			},
 		});
 		Reflect.set(childProcess, name, wrapped);
-	}
+	});
 }

@@ -18,6 +18,7 @@ import { isAgentCall } from "../../tools/output-meta";
 import { throwIfAborted } from "../../tools/tool-errors";
 import type { SearchSource } from "./provider-types";
 import { SNIPPET_CHARS } from "./types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Passages one long snippet shows. */
 const PASSAGES_PER_SOURCE = 2;
@@ -56,24 +57,30 @@ export interface RankedSnippets {
  */
 function snippetPassages(snippet: string): string[] {
 	const passages: string[] = [];
-	for (const raw of snippet.split("\n")) {
+	each(snippet.split("\n"), raw => {
 		let line = raw.replace(/\s+/g, " ").trim();
-		while (line) {
-			let end = line.length;
-			if (end > PASSAGE_CHARS) {
-				const space = line.lastIndexOf(" ", PASSAGE_CHARS);
-				end = space >= PASSAGE_CHARS / 2 ? space : PASSAGE_CHARS;
-				// A hard break never splits a surrogate pair (emoji, CJK extension characters).
-				const code = line.charCodeAt(end - 1);
-				if (code >= 0xd800 && code <= 0xdbff) end--;
-			}
-			const part = line.slice(0, end);
-			line = line.slice(end).trimStart();
-			const last = passages.length - 1;
-			if (last >= 0 && passages[last].length + 1 + part.length <= PASSAGE_CHARS) passages[last] += ` ${part}`;
-			else passages.push(part);
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!line) return BREAK;
+				let end = line.length;
+				if (end > PASSAGE_CHARS) {
+					const space = line.lastIndexOf(" ", PASSAGE_CHARS);
+					end = space >= PASSAGE_CHARS / 2 ? space : PASSAGE_CHARS;
+					// A hard break never splits a surrogate pair (emoji, CJK extension characters).
+					const code = line.charCodeAt(end - 1);
+					if (code >= 0xd800 && code <= 0xdbff) end--;
+				}
+				const part = line.slice(0, end);
+				line = line.slice(end).trimStart();
+				const last = passages.length - 1;
+				if (last >= 0 && passages[last].length + 1 + part.length <= PASSAGE_CHARS) passages[last] += ` ${part}`;
+				else passages.push(part);
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
-	}
+	});
 	return passages;
 }
 
@@ -85,20 +92,20 @@ function snippetPassages(snippet: string): string[] {
 function excerpt(passages: readonly string[], scores: readonly number[], cap: number): string {
 	const ranked = passages.map((_, i) => i).sort((a, b) => scores[b] - scores[a] || a - b);
 	let chosen = ranked.slice(0, 1);
-	for (const next of ranked.slice(1, PASSAGES_PER_SOURCE)) {
+	each(ranked.slice(1, PASSAGES_PER_SOURCE), next => {
 		const wider = [...chosen, next].sort((a, b) => a - b);
 		if (marked(passages, wider).length <= cap) chosen = wider;
-	}
+	});
 	return marked(passages, chosen);
 }
 
 /** `chosen` passages (in snippet order) joined, with `…` where the snippet has text before, between, or after them. */
 function marked(passages: readonly string[], chosen: readonly number[]): string {
 	let text = chosen[0] > 0 ? "… " : "";
-	for (const [k, i] of chosen.entries()) {
+	each(chosen.entries(), ([k, i]) => {
 		if (k > 0) text += i === chosen[k - 1] + 1 ? " " : " … ";
 		text += passages[i];
-	}
+	});
 	return chosen[chosen.length - 1] < passages.length - 1 ? `${text} …` : text;
 }
 

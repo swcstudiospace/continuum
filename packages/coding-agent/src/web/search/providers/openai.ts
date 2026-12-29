@@ -15,6 +15,7 @@ import { clampNumResults } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { searchReasoningEffort, withHardTimeout } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_NUM_RESULTS = 10;
 const MAX_NUM_RESULTS = 100;
@@ -148,29 +149,29 @@ function readResponse(payload: unknown, modelId: string, resultLimit: number): S
 
 	const searchQueries: string[] = [];
 	const consultedSources: Array<{ url: unknown; title: unknown }> = [];
-	for (const item of searchCalls) {
+	each(searchCalls, item => {
 		const action = asRecord(item.action);
-		if (!action) continue;
+		if (!action) return;
 		if (typeof action.query === "string" && action.query.trim()) searchQueries.push(action.query.trim());
-		if (!Array.isArray(action.sources)) continue;
-		for (const rawSource of action.sources) {
+		if (!Array.isArray(action.sources)) return;
+		each(action.sources, rawSource => {
 			const source = asRecord(rawSource);
 			if (source) consultedSources.push({ url: source.url, title: source.title });
-		}
-	}
+		});
+	});
 
 	const answerParts: string[] = [];
-	for (const item of output) {
-		if (item.type !== "message" || !Array.isArray(item.content)) continue;
-		for (const rawPart of item.content) {
+	each(output, item => {
+		if (item.type !== "message" || !Array.isArray(item.content)) return;
+		each(item.content, rawPart => {
 			const part = asRecord(rawPart);
-			if (!part) continue;
+			if (!part) return;
 			const text = typeof part.text === "string" ? part.text : "";
 			if (part.type === "output_text" && text.trim()) answerParts.push(text.trim());
 			const annotations = Array.isArray(part.annotations) ? part.annotations : [];
-			for (const rawAnnotation of annotations) {
+			each(annotations, rawAnnotation => {
 				const annotation = asRecord(rawAnnotation);
-				if (!annotation || annotation.type !== "url_citation") continue;
+				if (!annotation || annotation.type !== "url_citation") return;
 				const start = annotation.start_index;
 				const end = annotation.end_index;
 				const citedText =
@@ -178,18 +179,20 @@ function readResponse(payload: unknown, modelId: string, resultLimit: number): S
 						? text.slice(start, end)
 						: undefined;
 				addSource(annotation.url, annotation.title, citedText);
-			}
-		}
+			});
+		});
 		if (Array.isArray(item.annotations)) {
-			for (const rawAnnotation of item.annotations) {
+			each(item.annotations, rawAnnotation => {
 				const annotation = asRecord(rawAnnotation);
-				if (annotation?.type !== "url_citation") continue;
+				if (annotation?.type !== "url_citation") return;
 				addSource(annotation.url, annotation.title);
-			}
+			});
 		}
-	}
+	});
 
-	for (const source of consultedSources) addSource(source.url, source.title);
+	each(consultedSources, source => {
+		addSource(source.url, source.title);
+	});
 
 	const answer =
 		answerParts.length > 0

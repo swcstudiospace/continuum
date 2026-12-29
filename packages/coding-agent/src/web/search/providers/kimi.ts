@@ -20,6 +20,7 @@ import { clampNumResults, dateToAgeSeconds } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
+import { type Returned, each, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 type SearchParamsWithFetch = SearchParams & { fetch?: FetchImpl };
 
@@ -96,14 +97,20 @@ async function resolveKey(
 	const envKey = asTrimmed($env.MOONSHOT_SEARCH_API_KEY) ?? asTrimmed($env.KIMI_SEARCH_API_KEY);
 	if (envKey) return { key: envKey, url: urlOverride ?? `${providerBaseUrl("kimi-code")}/search` };
 
-	for (const provider of KIMI_SEARCH_PROVIDERS) {
-		const stored = await authStorage.keys.get(provider, sessionId, { signal });
-		if (stored) {
-			return {
-				key: authStorage.keys.resolver(provider, { sessionId }),
-				url: urlOverride ?? `${providerBaseUrl(provider)}/search`,
-			};
-		}
+	{
+		const walked = await firstAsync(
+			KIMI_SEARCH_PROVIDERS,
+			async (provider): Promise<Returned<{ key: ApiKey; url: string } | undefined> | undefined> => {
+				const stored = await authStorage.keys.get(provider, sessionId, { signal });
+				if (stored) {
+					return returning({
+						key: authStorage.keys.resolver(provider, { sessionId }),
+						url: urlOverride ?? `${providerBaseUrl(provider)}/search`,
+					});
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -181,8 +188,8 @@ export async function searchKimi(params: KimiSearchParams): Promise<SearchRespon
 	);
 	const sources: SearchSource[] = [];
 
-	for (const result of response.search_results ?? []) {
-		if (!result.url) continue;
+	each(response.search_results ?? [], result => {
+		if (!result.url) return;
 		const publishedDate = asTrimmed(result.date);
 		const snippet = asTrimmed(result.snippet) ?? asTrimmed(result.content);
 		sources.push({
@@ -193,7 +200,7 @@ export async function searchKimi(params: KimiSearchParams): Promise<SearchRespon
 			ageSeconds: dateToAgeSeconds(publishedDate),
 			author: asTrimmed(result.site_name),
 		});
-	}
+	});
 
 	return {
 		provider: "kimi",

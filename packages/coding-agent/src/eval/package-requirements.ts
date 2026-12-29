@@ -1,9 +1,10 @@
 import { ToolError } from "../tools/tool-errors";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Normalize explicit distribution requirements without accepting package-manager flags. */
 export function normalizePackageRequirements(requirements: readonly string[]): string[] {
 	const normalized = new Set<string>();
-	for (const requirement of requirements) {
+	each(requirements, requirement => {
 		if (typeof requirement !== "string") {
 			throw new ToolError("Eval packages must be distribution requirement strings.");
 		}
@@ -14,6 +15,6 @@ export function normalizePackageRequirements(requirements: readonly string[]): s
 			);
 		}
 		normalized.add(value);
-	}
+	});
 	return [...normalized];
 }

@@ -5,6 +5,7 @@ import { ToolError } from "../../tools/tool-errors";
 import { trackDownload } from "../../downloads/activity";
 import { resolveExecutablePath } from "../../subprocess/worker-client";
 import { normalizePackageRequirements } from "../package-requirements";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Filesystem target used for explicit JavaScript eval dependencies. */
 export type JsPackageEnvironmentMode = "managed" | "project";
@@ -95,9 +96,9 @@ async function currentDependencies(root: string): Promise<string> {
 		const dependencies = Reflect.get(manifest, "dependencies");
 		if (!dependencies || typeof dependencies !== "object" || Array.isArray(dependencies)) return "none recorded";
 		const names: string[] = [];
-		for (const name in dependencies) {
+		each(forInKeys(dependencies), name => {
 			if (typeof Reflect.get(dependencies, name) === "string") names.push(name);
-		}
+		});
 		names.sort((left, right) => left.localeCompare(right));
 		if (names.length === 0) return "none recorded";
 		const visible = names.slice(0, DEPENDENCY_SUMMARY_LIMIT).join(", ");

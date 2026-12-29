@@ -1,5 +1,6 @@
 import type { ConventionalGenerationConfig } from "./config";
 import { codePointLength, sliceCodePoints } from "./text";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_LOW_PRIORITY_EXTENSIONS = [
 	"lock",
@@ -122,8 +123,11 @@ export class ConventionalFileDiff {
 		}
 		const extension = this.filename.includes(".") ? (this.filename.split(".").at(-1) ?? "") : "";
 		const lowPriority = config?.lowPriorityExtensions ?? DEFAULT_LOW_PRIORITY_EXTENSIONS;
-		for (const item of lowPriority) {
-			if (item.replace(/^\./, "") === extension) return PRIORITY.low;
+		{
+			const walked = first(lowPriority, (item): Returned<number> | undefined => {
+				if (item.replace(/^\./, "") === extension) return returning(PRIORITY.low);
+			});
+			if (walked) return walked.value;
 		}
 		if (SOURCE_EXTENSIONS[extension]) return PRIORITY.source;
 		if (extension === "sql" || extension === "sh" || extension === "bash") return PRIORITY.script;
@@ -161,14 +165,25 @@ export function collapseBlobLines(diff: string, threshold = BLOB_LINE_THRESHOLD)
 	if (codePointLength(diff) <= threshold) return diff;
 	const lines = diff.split("\n");
 	let changed = false;
-	for (let index = 0; index < lines.length; index += 1) {
-		const line = lines[index] ?? "";
-		const lineLength = codePointLength(line);
-		if (lineLength <= threshold) continue;
-		const omitted = lineLength - 120 - 24;
-		lines[index] =
-			`${sliceCodePoints(line, 0, 120)}[..omitted ${formatOmittedSize(omitted)}..]${sliceCodePoints(line, lineLength - 24)}`;
-		changed = true;
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < lines.length)) return BREAK;
+			const line = lines[index] ?? "";
+			const lineLength = codePointLength(line);
+			if (lineLength <= threshold) {
+				index += 1;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const omitted = lineLength - 120 - 24;
+			lines[index] =
+				`${sliceCodePoints(line, 0, 120)}[..omitted ${formatOmittedSize(omitted)}..]${sliceCodePoints(line, lineLength - 24)}`;
+			changed = true;
+
+			index += 1;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return changed ? lines.join("\n") : diff;
 }
@@ -202,7 +217,7 @@ export function parsePromptDiff(diff: string): ConventionalFileDiff[] {
 		headerLines = [];
 		contentLines = [];
 	};
-	for (const line of splitLines(diff)) {
+	each(splitLines(diff), line => {
 		if (line.startsWith("diff --git")) {
 			flush();
 			const parts = line.split(/\s+/);
@@ -210,9 +225,9 @@ export function parsePromptDiff(diff: string): ConventionalFileDiff[] {
 			current = new ConventionalFileDiff(filename, "");
 			headerLines.push(line);
 			inDiffHeader = true;
-			continue;
+			return;
 		}
-		if (!current) continue;
+		if (!current) return;
 		if (line.startsWith("Binary files")) {
 			current.isBinary = true;
 			headerLines.push(line);
@@ -231,7 +246,7 @@ export function parsePromptDiff(diff: string): ConventionalFileDiff[] {
 		} else {
 			headerLines.push(line);
 		}
-	}
+	});
 	flush();
 	return files;
 }
@@ -247,7 +262,9 @@ export function scrubDiffForPrompt(diff: string, maxFileBytes = MAX_PROMPT_FILE_
 	if (Buffer.byteLength(collapsed) <= maxFileBytes) return collapsed;
 	const files = parsePromptDiff(collapsed);
 	if (!files.some(file => file.size > maxFileBytes)) return collapsed;
-	for (const file of files) if (file.size > maxFileBytes) file.truncate(maxFileBytes);
+	each(files, file => {
+		if (file.size > maxFileBytes) file.truncate(maxFileBytes);
+	});
 	return reconstructPromptDiff(files);
 }
 
@@ -266,7 +283,7 @@ export function smartTruncateDiff(diff: string, maxLength: number, config: Conve
 	if (headerOnlySize <= effectiveMax) {
 		const remaining = Math.max(0, effectiveMax - headerOnlySize);
 		const perFile = files.length > 0 ? Math.floor(remaining / files.length) : 0;
-		for (const file of files) {
+		each(files, file => {
 			if (file.isBinary) {
 				included.push(
 					new ConventionalFileDiff(
@@ -279,25 +296,25 @@ export function smartTruncateDiff(diff: string, maxLength: number, config: Conve
 						file.status,
 					),
 				);
-				continue;
+				return;
 			}
 			const targetSize = Buffer.byteLength(file.header) + perFile;
 			if (file.size > targetSize) file.truncate(targetSize);
 			included.push(file);
-		}
+		});
 	} else {
 		let currentSize = 0;
-		for (const file of files) {
-			if (file.isBinary) continue;
+		first(files, file => {
+			if (file.isBinary) return;
 			if (currentSize + file.size <= effectiveMax) {
 				currentSize += file.size;
 				included.push(file);
 			} else if (currentSize < effectiveMax / 2 && file.priority(config) >= 50) {
 				file.truncate(Math.max(0, effectiveMax - currentSize - 100));
 				included.push(file);
-				break;
+				return BREAK;
 			}
-		}
+		});
 	}
 	if (included.length === 0) return "Error: Could not include any files in the diff";
 	let result = reconstructPromptDiff(included);
@@ -316,14 +333,14 @@ export function truncateDiffByLines(diff: string, maxLines: number, config: Conv
 	if (totalLines <= maxLines) return diff;
 	const totalPriority = files.reduce((sum, file) => sum + Math.max(1, file.priority(config)), 0) || 1;
 	const result: string[] = [];
-	for (const file of files) {
+	each(files, file => {
 		result.push(...splitLines(file.header));
 		const contentLines = splitLines(file.content);
 		const allocated = Math.max(5, Math.trunc((maxLines * Math.max(1, file.priority(config))) / totalPriority));
 		if (contentLines.length <= allocated) {
 			result.push(...contentLines);
 			if (contentLines.length === 0) result.push("");
-			continue;
+			return;
 		}
 		const keepStart = Math.floor(allocated / 2);
 		const keepEnd = allocated - keepStart;
@@ -333,7 +350,7 @@ export function truncateDiffByLines(diff: string, maxLines: number, config: Conv
 			`[... ${omitted} lines omitted ...]`,
 			...contentLines.slice(-keepEnd),
 		);
-	}
+	});
 	return result.join("\n") + (result.length > 0 ? "\n" : "");
 }
 
@@ -346,10 +363,10 @@ export function classifyDiffWhitespace(diff: string): {
 	const sections = fileSections(diff).sections;
 	const whitespaceOnlyFiles: string[] = [];
 	let hasSubstantive = false;
-	for (const [path, section] of sections) {
+	each(sections, ([path, section]) => {
 		if (sectionIsWhitespaceOnly(section)) whitespaceOnlyFiles.push(path);
 		else hasSubstantive = true;
-	}
+	});
 	return {
 		whitespaceOnlyFiles,
 		hasSubstantive,
@@ -363,10 +380,10 @@ export function stripWhitespaceOnlyFiles(diff: string): string | null {
 	if (sections.length === 0) return null;
 	const kept: string[] = [];
 	let strippedAny = false;
-	for (const [, section] of sections) {
+	each(sections, ([, section]) => {
 		if (sectionIsWhitespaceOnly(section)) strippedAny = true;
 		else kept.push(section);
-	}
+	});
 	if (!strippedAny || kept.length === 0) return null;
 	return preamble + kept.join("");
 }
@@ -375,7 +392,14 @@ function truncateUtf8(text: string, maxBytes: number): string {
 	const bytes = new TextEncoder().encode(text);
 	if (bytes.length <= maxBytes) return text;
 	let end = Math.max(0, maxBytes);
-	while (end > 0 && end < bytes.length && (bytes[end] & 0xc0) === 0x80) end -= 1;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(end > 0 && end < bytes.length && (bytes[end] & 0xc0) === 0x80)) return BREAK;
+			end -= 1;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return new TextDecoder().decode(bytes.subarray(0, end));
 }
 
@@ -398,21 +422,37 @@ function isExcluded(filename: string, config: ConventionalGenerationConfig): boo
 function fileSections(diff: string): { preamble: string; sections: Array<[string, string]> } {
 	const starts: number[] = [];
 	let searchFrom = 0;
-	while (true) {
-		const index = diff.indexOf("diff --git", searchFrom);
-		if (index < 0) break;
-		if (index === 0 || diff[index - 1] === "\n") starts.push(index);
-		searchFrom = index + "diff --git".length;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			const index = diff.indexOf("diff --git", searchFrom);
+			if (index < 0) return BREAK;
+			if (index === 0 || diff[index - 1] === "\n") starts.push(index);
+			searchFrom = index + "diff --git".length;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	if (starts.length === 0) return { preamble: diff, sections: [] };
 	const sections: Array<[string, string]> = [];
-	for (let index = 0; index < starts.length; index += 1) {
-		const start = starts[index] ?? 0;
-		const end = starts[index + 1] ?? diff.length;
-		const section = diff.slice(start, end);
-		const firstLine = splitLines(section)[0] ?? "";
-		const parts = firstLine.split(/\s+/);
-		sections.push([(parts[3] ?? "unknown").replace(/^b\//, ""), section]);
+	{
+		let cursor = 0;
+		const spin4 = (index: number, budget4: number): Break | undefined => {
+			if (!(index < starts.length)) return BREAK;
+			const start = starts[index] ?? 0;
+			const end = starts[index + 1] ?? diff.length;
+			const section = diff.slice(start, end);
+			const firstLine = splitLines(section)[0] ?? "";
+			const parts = firstLine.split(/\s+/);
+			sections.push([(parts[3] ?? "unknown").replace(/^b\//, ""), section]);
+
+			if (budget4 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor, 64));
 	}
 	return { preamble: diff.slice(0, starts[0] ?? 0), sections };
 }
@@ -421,18 +461,25 @@ function sectionIsWhitespaceOnly(section: string): boolean {
 	const added: string[] = [];
 	const removed: string[] = [];
 	let hasChange = false;
-	for (const line of splitLines(section)) {
-		if (NONCONTENT_CHANGE_PREFIXES.some(prefix => line.startsWith(prefix))) {
-			return false;
-		}
-		if (line.startsWith("+++") || line.startsWith("---")) continue;
-		if (line.startsWith("+")) {
-			hasChange = true;
-			for (const char of line.slice(1)) if (!/\s/.test(char)) added.push(char);
-		} else if (line.startsWith("-")) {
-			hasChange = true;
-			for (const char of line.slice(1)) if (!/\s/.test(char)) removed.push(char);
-		}
+	{
+		const walked1 = first(splitLines(section), (line): Returned<boolean> | undefined => {
+			if (NONCONTENT_CHANGE_PREFIXES.some(prefix => line.startsWith(prefix))) {
+				return returning(false);
+			}
+			if (line.startsWith("+++") || line.startsWith("---")) return;
+			if (line.startsWith("+")) {
+				hasChange = true;
+				each(line.slice(1), char => {
+					if (!/\s/.test(char)) added.push(char);
+				});
+			} else if (line.startsWith("-")) {
+				hasChange = true;
+				each(line.slice(1), char => {
+					if (!/\s/.test(char)) removed.push(char);
+				});
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return hasChange && added.join("") === removed.join("");
 }

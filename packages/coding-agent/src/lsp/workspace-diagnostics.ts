@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { WhichCachePolicy } from "@oh-my-pi/pi-utils";
 import { ToolAbortError, throwIfAborted } from "../tools/tool-errors";
 import { resolveCommand } from "./config";
+import { each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Project type detection result */
 export interface ProjectType {
@@ -55,13 +56,13 @@ function parseGoWorkspaceBuildPatterns(output: string): string[] {
 	if (!parsed || typeof parsed !== "object" || !("Use" in parsed) || !Array.isArray(parsed.Use)) return [];
 
 	const patterns = new Set<string>();
-	for (const entry of parsed.Use) {
+	each(parsed.Use, entry => {
 		if (!entry || typeof entry !== "object" || !("DiskPath" in entry) || typeof entry.DiskPath !== "string") {
-			continue;
+			return;
 		}
 		const pattern = goWorkspaceBuildPattern(entry.DiskPath);
 		if (pattern) patterns.add(pattern);
-	}
+	});
 	return [...patterns];
 }
 
@@ -204,12 +205,14 @@ async function mapWithConcurrency<T, R>(
 	let cursor = 0;
 
 	const worker = async (): Promise<void> => {
-		while (true) {
-			const index = cursor++;
-			const item = items[index];
-			if (index >= items.length || item === undefined) return;
-			results[index] = await run(item);
-		}
+		return (
+			await unfoldAsync(async () => {
+				const index = cursor++;
+				const item = items[index];
+				if (index >= items.length || item === undefined) return returning(undefined);
+				results[index] = await run(item);
+			})
+		).value;
 	};
 
 	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));

@@ -11,6 +11,7 @@ import { contextLocalProtocolOptions } from "../../internal-urls/context";
 import { resolveLocalRoot } from "../../internal-urls/local-root";
 import type { ToolSession } from "../../tools";
 import { SNIPPET_CHARS, type SearchResultDetails } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type SearchToolResult = { content: Array<{ type: "text"; text: string }>; details: SearchResultDetails };
 
@@ -48,8 +49,8 @@ export async function linkFullExcerpts(
 	let spill = "";
 	let line = 1;
 	const ranges: Array<{ index: number; from: number; to: number }> = [];
-	for (const [i, { title, url, snippet }] of result.details.response.sources.entries()) {
-		if (!snippet || snippet.length <= SNIPPET_CHARS) continue;
+	each(result.details.response.sources.entries(), ([i, { title, url, snippet }]) => {
+		if (!snippet || snippet.length <= SNIPPET_CHARS) return;
 		if (spill) {
 			spill += "\n";
 			line++;
@@ -63,7 +64,7 @@ export async function linkFullExcerpts(
 		spill += excerpt;
 		ranges.push({ index: i + 1, from: line, to: line + lineCount - 1 });
 		line += lineCount;
-	}
+	});
 	if (ranges.length === 0) return result;
 
 	let id: string | undefined;

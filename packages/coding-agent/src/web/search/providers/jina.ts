@@ -13,6 +13,7 @@ import { clampNumResults } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const JINA_SEARCH_URL = "https://s.jina.ai";
 const DEFAULT_NUM_RESULTS = 5;
@@ -108,14 +109,14 @@ export async function searchJina(params: JinaSearchParams): Promise<SearchRespon
 	);
 	const sources: SearchSource[] = [];
 
-	for (const result of response) {
-		if (!result?.url) continue;
+	each(response, result => {
+		if (!result?.url) return;
 		sources.push({
 			title: result.title ?? result.url,
 			url: result.url,
 			snippet: result.description?.trim() || result.content?.trim() || undefined,
 		});
-	}
+	});
 
 	const limitedSources = sources.slice(0, numResults);
 

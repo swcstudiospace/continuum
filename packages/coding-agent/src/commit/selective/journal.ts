@@ -22,6 +22,7 @@ import type { ShellFileChange } from "@oh-my-pi/pi-natives";
 import { isEnoent, logger, parseJsonlLenient } from "@oh-my-pi/pi-utils";
 import { CHANGE_BLOBS_DIR, CHANGE_JOURNAL_FILE } from "../../session/artifacts-dir-entries";
 import { changedRegionsWithin, fromLines, toLines } from "./attribution";
+import { type Break, type Returned, BREAK, eachAsync, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Larger snapshots are not stored; their record leaves the path without replayable history. */
 const MAX_SNAPSHOT_CHARS = 8 * 1024 * 1024;
@@ -147,9 +148,23 @@ function lastWriteLeaving(records: readonly ChangeRecord[], text: string | null)
 function lineDelta(from: readonly string[], to: readonly string[]): LineDelta {
 	const shorter = Math.min(from.length, to.length);
 	let head = 0;
-	while (head < shorter && from[head] === to[head]) head++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(head < shorter && from[head] === to[head])) return BREAK;
+			head++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	let tail = 0;
-	while (tail < shorter - head && from[from.length - 1 - tail] === to[to.length - 1 - tail]) tail++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(tail < shorter - head && from[from.length - 1 - tail] === to[to.length - 1 - tail])) return BREAK;
+			tail++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	const a = from.slice(head, from.length - tail);
 	const b = to.slice(head, to.length - tail);
 	const regions = changedRegionsWithin(a, b, MAX_DELTA_EDITS) ?? [{ i1: 0, i2: a.length, j1: 0, j2: b.length }];
@@ -165,10 +180,13 @@ function applyDelta(lines: readonly string[], delta: LineDelta): readonly string
 	if (delta.length === 0) return lines;
 	const parts: Array<readonly string[]> = [];
 	let at = 0;
-	for (const [start, removed, inserted] of delta) {
-		if (start < at || start + removed > lines.length) return undefined;
-		parts.push(lines.slice(at, start), inserted);
-		at = start + removed;
+	{
+		const walked = first(delta, ([start, removed, inserted]): Returned<readonly string[] | undefined> | undefined => {
+			if (start < at || start + removed > lines.length) return returning(undefined);
+			parts.push(lines.slice(at, start), inserted);
+			at = start + removed;
+		});
+		if (walked) return walked.value;
 	}
 	parts.push(lines.slice(at));
 	return parts.flat();
@@ -294,7 +312,7 @@ export class ChangeJournal {
 				start = last + 1;
 			}
 		}
-		for (const record of records.slice(start)) {
+		await eachAsync(records.slice(start), async record => {
 			const before = await this.#contentBefore(record, tip);
 			const edit = record.edit === undefined ? undefined : await this.#loadDelta(record.edit);
 			const lines = before && edit && applyDelta(before.lines, edit);
@@ -302,10 +320,10 @@ export class ChangeJournal {
 			if (!before || !tip || contentSum(tip.text) !== record.sum) {
 				writes = [];
 				tip = undefined;
-				continue;
+				return;
 			}
 			writes.push({ agent: record.agent, before: before.text, after: tip.text });
-		}
+		});
 		return writes.length > 0 ? writes : undefined;
 	}
 
@@ -351,11 +369,11 @@ export class ChangeJournal {
 	#setTip(file: string, text: string | null): void {
 		this.#tips.set(file, text);
 		this.#tipChars += text?.length ?? 0;
-		for (const [oldest, tip] of this.#tips) {
-			if (this.#tipChars <= TIP_CACHE_CHARS) break;
+		first(this.#tips, ([oldest, tip]) => {
+			if (this.#tipChars <= TIP_CACHE_CHARS) return BREAK;
 			this.#tips.delete(oldest);
 			this.#tipChars -= tip?.length ?? 0;
-		}
+		});
 	}
 
 	/** `delta` as its record holds it: itself, or the key of its blob past {@link INLINE_DELTA_CHARS}. */

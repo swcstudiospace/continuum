@@ -8,6 +8,7 @@ import { renderStat } from "../utils";
 import { detectChangelogBoundaries } from "./detect";
 import { generateChangelogEntries } from "./generate";
 import { parseUnreleasedSection } from "./parse";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const CHANGELOG_SECTIONS = CHANGELOG_CATEGORIES;
 
@@ -56,10 +57,10 @@ export async function runChangelogFlow({
 
 	const sessionId = Bun.randomUUIDv7();
 	const updated: string[] = [];
-	for (const boundary of boundaries) {
+	await eachAsync(boundaries, async boundary => {
 		onProgress?.(`Generating entries for ${boundary.changelogPath}…`);
 		const diff = await repo.diffText({ cached: true, files: boundary.files });
-		if (!diff.trim()) continue;
+		if (!diff.trim()) return;
 		const stat = renderStat(await repo.numstat({ cached: true, files: boundary.files }));
 		const diffForPrompt = truncateDiff(diff, maxDiffChars ?? DEFAULT_MAX_DIFF_CHARS);
 		const changelogContent = await Bun.file(boundary.changelogPath).text();
@@ -68,7 +69,7 @@ export async function runChangelogFlow({
 			unreleased = parseUnreleasedSection(changelogContent);
 		} catch (error) {
 			logger.warn("commit changelog parse skipped", { path: boundary.changelogPath, error: String(error) });
-			continue;
+			return;
 		}
 		const existingEntries = formatExistingEntries(unreleased.entries);
 		const isPackageChangelog = path.resolve(boundary.changelogPath) !== path.resolve(cwd, "CHANGELOG.md");
@@ -83,7 +84,7 @@ export async function runChangelogFlow({
 			stat,
 			diff: diffForPrompt,
 		});
-		if (Object.keys(generated.entries).length === 0) continue;
+		if (Object.keys(generated.entries).length === 0) return;
 
 		const updatedContent = applyChangelogEntries(changelogContent, unreleased, generated.entries);
 		if (!dryRun) {
@@ -91,7 +92,7 @@ export async function runChangelogFlow({
 			await repo.stageFiles([path.relative(cwd, boundary.changelogPath)]);
 		}
 		updated.push(boundary.changelogPath);
-	}
+	});
 
 	return updated;
 }
@@ -107,17 +108,17 @@ export async function applyChangelogProposals({
 }: ChangelogProposalInput): Promise<string[]> {
 	const repo = vcs.requireGit(cwd);
 	const updated: string[] = [];
-	for (const proposal of proposals) {
+	await eachAsync(proposals, async proposal => {
 		if (
 			Object.keys(proposal.entries).length === 0 &&
 			(!proposal.deletions || Object.keys(proposal.deletions).length === 0)
 		)
-			continue;
+			return;
 		onProgress?.(`Applying entries for ${proposal.path}…`);
 		const exists = await Bun.file(proposal.path).exists();
 		if (!exists) {
 			logger.warn("commit changelog path missing", { path: proposal.path });
-			continue;
+			return;
 		}
 		const changelogContent = await Bun.file(proposal.path).text();
 		let unreleased: { startLine: number; endLine: number; entries: Record<string, string[]> };
@@ -125,18 +126,18 @@ export async function applyChangelogProposals({
 			unreleased = parseUnreleasedSection(changelogContent);
 		} catch (error) {
 			logger.warn("commit changelog parse skipped", { path: proposal.path, error: String(error) });
-			continue;
+			return;
 		}
 		const normalized = normalizeEntries(proposal.entries);
 		const normalizedDeletions = proposal.deletions ? normalizeEntries(proposal.deletions) : undefined;
-		if (Object.keys(normalized).length === 0 && !normalizedDeletions) continue;
+		if (Object.keys(normalized).length === 0 && !normalizedDeletions) return;
 		const updatedContent = applyChangelogEntries(changelogContent, unreleased, normalized, normalizedDeletions);
 		if (!dryRun) {
 			await Bun.write(proposal.path, updatedContent);
 			await repo.stageFiles([path.relative(cwd, proposal.path)]);
 		}
 		updated.push(proposal.path);
-	}
+	});
 
 	return updated;
 }
@@ -148,14 +149,14 @@ function truncateDiff(diff: string, maxChars: number): string {
 
 function formatExistingEntries(entries: Record<string, string[]>): string {
 	const lines: string[] = [];
-	for (const section of CHANGELOG_SECTIONS) {
+	each(CHANGELOG_SECTIONS, section => {
 		const values = entries[section] ?? [];
-		if (values.length === 0) continue;
+		if (values.length === 0) return;
 		lines.push(`${section}:`);
-		for (const value of values) {
+		each(values, value => {
 			lines.push(`- ${value}`);
-		}
-	}
+		});
+	});
 	return lines.join("\n");
 }
 
@@ -183,13 +184,13 @@ function applyDeletions(
 	deletions: Record<string, string[]>,
 ): Record<string, string[]> {
 	const result: Record<string, string[]> = {};
-	for (const [section, items] of Object.entries(existing)) {
+	each(Object.entries(existing), ([section, items]) => {
 		const toDelete = new Set((deletions[section] ?? []).map(d => d.toLowerCase()));
 		const filtered = items.filter(item => !toDelete.has(item.toLowerCase()));
 		if (filtered.length > 0) {
 			result[section] = filtered;
 		}
-	}
+	});
 	return result;
 }
 
@@ -198,30 +199,30 @@ function mergeEntries(
 	incoming: Record<string, string[]>,
 ): Record<string, string[]> {
 	const merged: Record<string, string[]> = { ...existing };
-	for (const [section, items] of Object.entries(incoming)) {
+	each(Object.entries(incoming), ([section, items]) => {
 		const current = merged[section] ?? [];
 		const lower = new Set(current.map(item => item.toLowerCase()));
-		for (const item of items) {
+		each(items, item => {
 			if (!lower.has(item.toLowerCase())) {
 				current.push(item);
 			}
-		}
+		});
 		merged[section] = current;
-	}
+	});
 	return merged;
 }
 
 function renderUnreleasedSections(entries: Record<string, string[]>): string[] {
 	const lines: string[] = [""];
-	for (const section of CHANGELOG_SECTIONS) {
+	each(CHANGELOG_SECTIONS, section => {
 		const items = entries[section] ?? [];
-		if (items.length === 0) continue;
+		if (items.length === 0) return;
 		lines.push(`### ${section}`);
-		for (const item of items) {
+		each(items, item => {
 			lines.push(`- ${item}`);
-		}
+		});
 		lines.push("");
-	}
+	});
 	if (lines[lines.length - 1] === "") {
 		lines.pop();
 	}
@@ -230,10 +231,10 @@ function renderUnreleasedSections(entries: Record<string, string[]>): string[] {
 
 function normalizeEntries(entries: Record<string, string[]>): Record<string, string[]> {
 	const result: Record<string, string[]> = {};
-	for (const [section, items] of Object.entries(entries)) {
+	each(Object.entries(entries), ([section, items]) => {
 		const trimmed = items.map(item => item.trim().replace(/\.$/, "")).filter(item => item.length > 0);
-		if (trimmed.length === 0) continue;
+		if (trimmed.length === 0) return;
 		result[section] = Array.from(new Set(trimmed.map(item => item.trim())));
-	}
+	});
 	return result;
 }

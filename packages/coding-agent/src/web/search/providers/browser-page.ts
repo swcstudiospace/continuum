@@ -5,6 +5,7 @@ import { type BrowseHooks, browse, type LoadedHtmlPage } from "../../browse";
 import { HttpSession } from "../../http-session";
 import { buildBrowserNavigationHeaders } from "./browser-headers";
 import { SEARCH_HARD_TIMEOUT_MS } from "./utils";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { LoadedHtmlPage } from "../../browse";
 
@@ -54,10 +55,10 @@ export async function browserFetch(url: string, options: BrowserFetchOptions): P
 		...options.headers,
 	};
 	const headers: ReaderHeader[] = [];
-	for (const name in profile) {
+	each(forInKeys(profile), name => {
 		const value = profile[name];
 		if (value !== undefined) headers.push({ name, value });
-	}
+	});
 	const fetchImpl = options.fetch ?? fetch;
 	const http = new HttpSession(
 		options.init ? (input, init) => fetchImpl(input, { ...options.init, ...init }) : fetchImpl,

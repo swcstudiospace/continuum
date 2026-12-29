@@ -46,6 +46,7 @@ import {
 } from "../../mcp/eval-namespaces";
 import type { JsStatusEvent } from "./shared/types";
 import type { FileChange } from "../../tools/file-changes";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { JsStatusEvent } from "./shared/types";
 
@@ -148,9 +149,9 @@ const summarizeToolResult: StatusSummarizer = (name, args, result, text, hasErro
 		case "bash": {
 			let backgroundJobIds: string[] | undefined;
 			if (Array.isArray(details.backgroundJobs)) {
-				for (const job of details.backgroundJobs) {
+				each(details.backgroundJobs, job => {
 					if (isRecord(job) && typeof job.id === "string") (backgroundJobIds ??= []).push(job.id);
-				}
+				});
 			}
 			const job = details.async;
 			if (isRecord(job) && job.type === "bash" && job.state === "running" && typeof job.jobId === "string") {

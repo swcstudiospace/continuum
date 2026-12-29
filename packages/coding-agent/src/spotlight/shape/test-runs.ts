@@ -7,6 +7,7 @@
 import type { SpotlightReason } from "../../tools/details/spotlight";
 import { alignedTo, bump, noteWhy, type Run, shifted } from "./run";
 import { type LineRun, readCall, rebasePeaks, type SourcePeak } from "./view";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Shorter logs are shown as printed. */
 const MIN_LINES = 40;
@@ -27,35 +28,85 @@ function keptLines(lines: readonly string[], peaks?: readonly SourcePeak[]): Uin
 	if (lines.length < MIN_LINES) return undefined;
 	const keep = new Uint8Array(lines.length);
 	let inFail = false;
-	for (let i = 0; i < lines.length; i++) {
-		const l = lines[i];
-		if (/^=+ (FAILURES|ERRORS) =+$|⎯+ Failed Tests|^FAIL\s|^\s*FAIL\s/.test(l)) inFail = true;
-		if (/^=+ (short test summary|warnings summary|\d+ (passed|failed))|^\s*Test Files\s|^\s*Tests\s+\d/.test(l)) {
-			inFail = false;
-		}
-		if (/short test summary/.test(l)) {
-			for (let k = i; k < lines.length && !/^=+ \d+/.test(lines[k - 1] ?? ""); k++) keep[k] = 1;
-		}
-		if (inFail || KEEP_LINE.test(l) || SUMMARY_LINE.test(l)) keep[i] = 1;
-		if (FAIL_LINE.test(l) && !/^\s*[✓√✔]/.test(l) && !/\bPASS(ED)?\b/.test(l) && !/Warning\b/.test(l)) {
-			for (let k = Math.max(0, i - BEFORE); k <= Math.min(lines.length - 1, i + AFTER); k++) keep[k] = 1;
-		}
+	{
+		let i = 0;
+		const spin3 = (budget: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const l = lines[i];
+			if (/^=+ (FAILURES|ERRORS) =+$|⎯+ Failed Tests|^FAIL\s|^\s*FAIL\s/.test(l)) inFail = true;
+			if (/^=+ (short test summary|warnings summary|\d+ (passed|failed))|^\s*Test Files\s|^\s*Tests\s+\d/.test(l)) {
+				inFail = false;
+			}
+			if (/short test summary/.test(l)) {
+				{
+					let k = i;
+					const spin = (budget2: number): Break | undefined => {
+						if (!(k < lines.length && !/^=+ \d+/.test(lines[k - 1] ?? ""))) return BREAK;
+						keep[k] = 1;
+						k++;
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+			}
+			if (inFail || KEEP_LINE.test(l) || SUMMARY_LINE.test(l)) keep[i] = 1;
+			if (FAIL_LINE.test(l) && !/^\s*[✓√✔]/.test(l) && !/\bPASS(ED)?\b/.test(l) && !/Warning\b/.test(l)) {
+				{
+					let k = Math.max(0, i - BEFORE);
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!(k <= Math.min(lines.length - 1, i + AFTER))) return BREAK;
+						keep[k] = 1;
+						k++;
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
+				}
+			}
+
+			i++;
+			return budget === 0 ? undefined : spin3(budget - 1);
+		};
+		unfold(() => spin3(64));
 	}
-	for (let i = Math.max(0, lines.length - TAIL); i < lines.length; i++) keep[i] = 1;
-	for (const p of peaks ?? []) {
+	{
+		let i = Math.max(0, lines.length - TAIL);
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			keep[i] = 1;
+			i++;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
+	each(peaks ?? [], p => {
 		keep.fill(1, p.head, p.headEnd + 1);
 		keep.fill(1, Math.max(0, p.line - 1), p.line + 2);
-	}
+	});
 	let hidden = 0;
-	for (let i = 0; i < lines.length;) {
-		if (keep[i]) {
-			i++;
-			continue;
-		}
-		let j = i;
-		while (j < lines.length && !keep[j]) j++;
-		if (j - i > 2) hidden += j - i;
-		i = j;
+	{
+		let i = 0;
+		const spin6 = (budget5: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			{
+				if (keep[i]) {
+					i++;
+					return budget5 === 0 ? undefined : spin6(budget5 - 1);
+				}
+				let j = i;
+				{
+					const spin5 = (budget6: number): Break | undefined => {
+						if (!(j < lines.length && !keep[j])) return BREAK;
+						j++;
+						return budget6 === 0 ? undefined : spin5(budget6 - 1);
+					};
+					unfold(() => spin5(64));
+				}
+				if (j - i > 2) hidden += j - i;
+				i = j;
+			}
+			return budget5 === 0 ? undefined : spin6(budget5 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return hidden >= MIN_HIDDEN * lines.length ? keep : undefined;
 }
@@ -70,23 +121,45 @@ export async function shapeTestRun(run: Run, text: string, peaks?: SourcePeak[])
 	const folds: LineRun[] | undefined = peaks?.length ? [] : undefined;
 	const why = Array.from<SpotlightReason>({ length: lines.length }).fill("s");
 	let hidden = 0;
-	for (let i = 0; i < lines.length;) {
-		if (keep[i]) {
-			out.push(lines[i++]);
-			continue;
-		}
-		let j = i;
-		while (j < lines.length && !keep[j]) j++;
-		if (j - i <= 2) {
-			why.fill("c", i, j);
-			while (i < j) out.push(lines[i++]);
-			continue;
-		}
-		why.fill("f", i, j);
-		folds?.push({ from: i, to: j - 1 });
-		out.push(`… [${j - i} lines: ${readCall(log, i + 1, j)}]`);
-		hidden += j - i;
-		i = j;
+	{
+		let i = 0;
+		const spin9 = (budget7: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			{
+				if (keep[i]) {
+					out.push(lines[i++]);
+					return budget7 === 0 ? undefined : spin9(budget7 - 1);
+				}
+				let j = i;
+				{
+					const spin7 = (budget8: number): Break | undefined => {
+						if (!(j < lines.length && !keep[j])) return BREAK;
+						j++;
+						return budget8 === 0 ? undefined : spin7(budget8 - 1);
+					};
+					unfold(() => spin7(64));
+				}
+				if (j - i <= 2) {
+					why.fill("c", i, j);
+					{
+						const spin8 = (budget9: number): Break | undefined => {
+							if (!(i < j)) return BREAK;
+							out.push(lines[i++]);
+							return budget9 === 0 ? undefined : spin8(budget9 - 1);
+						};
+						unfold(() => spin8(64));
+					}
+					return budget7 === 0 ? undefined : spin9(budget7 - 1);
+				}
+				why.fill("f", i, j);
+				folds?.push({ from: i, to: j - 1 });
+				out.push(`… [${j - i} lines: ${readCall(log, i + 1, j)}]`);
+				hidden += j - i;
+				i = j;
+			}
+			return budget7 === 0 ? undefined : spin9(budget7 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 	// Until another step rewrites it, the log is the result's own text: its lines are base lines from the first.
 	noteWhy(run, text === run.input.text ? shifted(0) : alignedTo(run, lines), why);

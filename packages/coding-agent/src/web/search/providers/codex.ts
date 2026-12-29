@@ -21,6 +21,7 @@ import { formatQuery, GOOGLE_QUERY_SYNTAX, parseSearchQuery } from "../query";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, searchReasoningEffort, withHardTimeout } from "./utils";
+import { type Break, type Returned, BREAK, each, forAwait, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_INSTRUCTIONS =
 	"You are a helpful assistant with web search capabilities. Search the web to answer the user's question accurately and cite your sources.";
@@ -162,11 +163,11 @@ function extractCitationSnippet(text: string, start: number | undefined, end: nu
 
 function countCharacter(text: string, target: string): number {
 	let count = 0;
-	for (const char of text) {
+	each(text, char => {
 		if (char === target) {
 			count += 1;
 		}
-	}
+	});
 	return count;
 }
 
@@ -177,26 +178,30 @@ function countCharacter(text: string, target: string): number {
 function normalizeExtractedUrl(candidate: string): string | null {
 	let url = candidate.trim();
 
-	while (url.length > 0) {
-		const lastCharacter = url.at(-1);
-		if (!lastCharacter) break;
-		if (/[.,!?;:'"]/u.test(lastCharacter)) {
-			url = url.slice(0, -1);
-			continue;
-		}
-		if (lastCharacter === ")" && countCharacter(url, ")") > countCharacter(url, "(")) {
-			url = url.slice(0, -1);
-			continue;
-		}
-		if (lastCharacter === "]" && countCharacter(url, "]") > countCharacter(url, "[")) {
-			url = url.slice(0, -1);
-			continue;
-		}
-		if (lastCharacter === "}" && countCharacter(url, "}") > countCharacter(url, "{")) {
-			url = url.slice(0, -1);
-			continue;
-		}
-		break;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(url.length > 0)) return BREAK;
+			const lastCharacter = url.at(-1);
+			if (!lastCharacter) return BREAK;
+			if (/[.,!?;:'"]/u.test(lastCharacter)) {
+				url = url.slice(0, -1);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			if (lastCharacter === ")" && countCharacter(url, ")") > countCharacter(url, "(")) {
+				url = url.slice(0, -1);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			if (lastCharacter === "]" && countCharacter(url, "]") > countCharacter(url, "[")) {
+				url = url.slice(0, -1);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			if (lastCharacter === "}" && countCharacter(url, "}") > countCharacter(url, "{")) {
+				url = url.slice(0, -1);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			return BREAK;
+		};
+		unfold(() => spin(64));
 	}
 
 	if (!/^https?:\/\//.test(url)) {
@@ -213,24 +218,50 @@ function normalizeExtractedUrl(candidate: string): string | null {
 function findMarkdownLinkUrlEnd(text: string, openParenIndex: number): number | null {
 	let depth = 0;
 
-	for (let index = openParenIndex; index < text.length; index += 1) {
-		const character = text[index];
-		if (!character || character === "\n") {
-			return null;
-		}
-		if (character === "(") {
-			depth += 1;
-			continue;
-		}
-		if (character !== ")") {
-			continue;
-		}
-		depth -= 1;
-		if (depth === 0) {
-			return index;
-		}
-		if (depth < 0) {
-			return null;
+	{
+		let cursor = openParenIndex;
+		const spin2 = (index: number, budget2: number): Returned<number | null> | Break | undefined => {
+			if (!(index < text.length)) return BREAK;
+			const character = text[index];
+			if (!character || character === "\n") {
+				return returning(null);
+			}
+			if (character === "(") {
+				depth += 1;
+				{
+					if (budget2 === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+			}
+			if (character !== ")") {
+				{
+					if (budget2 === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+			}
+			depth -= 1;
+			if (depth === 0) {
+				return returning(index);
+			}
+			if (depth < 0) {
+				return returning(null);
+			}
+
+			if (budget2 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 
@@ -244,31 +275,48 @@ function findMarkdownLinkUrlEnd(text: string, openParenIndex: number): number | 
 function extractTextSources(text: string): SearchSource[] {
 	const sources: SearchSource[] = [];
 
-	for (let index = 0; index < text.length; index += 1) {
-		if (text[index] !== "[") {
-			continue;
-		}
-		const titleEnd = text.indexOf("]", index + 1);
-		if (titleEnd === -1 || text[titleEnd + 1] !== "(") {
-			continue;
-		}
-		const urlEnd = findMarkdownLinkUrlEnd(text, titleEnd + 1);
-		if (urlEnd === null) {
-			continue;
-		}
-		const title = text.slice(index + 1, titleEnd).trim();
-		const url = normalizeExtractedUrl(text.slice(titleEnd + 2, urlEnd));
-		if (url) {
-			addSource(sources, { title: title || url, url });
-		}
-		index = urlEnd;
+	{
+		let index = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(index < text.length)) return BREAK;
+			if (text[index] !== "[") {
+				{
+					index += 1;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
+			}
+			const titleEnd = text.indexOf("]", index + 1);
+			if (titleEnd === -1 || text[titleEnd + 1] !== "(") {
+				{
+					index += 1;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
+			}
+			const urlEnd = findMarkdownLinkUrlEnd(text, titleEnd + 1);
+			if (urlEnd === null) {
+				{
+					index += 1;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
+			}
+			const title = text.slice(index + 1, titleEnd).trim();
+			const url = normalizeExtractedUrl(text.slice(titleEnd + 2, urlEnd));
+			if (url) {
+				addSource(sources, { title: title || url, url });
+			}
+			index = urlEnd;
+
+			index += 1;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 
-	for (const match of text.matchAll(/https?:\/\/\S+/g)) {
+	each(text.matchAll(/https?:\/\/\S+/g), match => {
 		const url = normalizeExtractedUrl(match[0] ?? "");
-		if (!url) continue;
+		if (!url) return;
 		addSource(sources, { title: url, url });
-	}
+	});
 
 	return sources;
 }
@@ -325,12 +373,12 @@ function extractCodexSseError(rawEvent: Record<string, unknown>): { code: string
 	];
 	let code = "";
 	let message = "";
-	for (const candidate of candidates) {
-		if (!candidate || typeof candidate !== "object") continue;
+	each(candidates, candidate => {
+		if (!candidate || typeof candidate !== "object") return;
 		const record = candidate as Record<string, unknown>;
 		if (!code && typeof record.code === "string" && record.code) code = record.code;
 		if (!message && typeof record.message === "string" && record.message) message = record.message;
-	}
+	});
 	return { code, message };
 }
 
@@ -419,9 +467,9 @@ async function callCodexSearch(
 	// tool rather than returning an answer from the model's own knowledge (#6988).
 	let webSearchInvoked = false;
 
-	for await (const rawEvent of readSseJson<Record<string, unknown>>(response.body, options.signal)) {
+	await forAwait(readSseJson<Record<string, unknown>>(response.body, options.signal), async rawEvent => {
 		const eventType = typeof rawEvent.type === "string" ? rawEvent.type : "";
-		if (!eventType) continue;
+		if (!eventType) return;
 
 		if (eventType.startsWith("response.web_search_call")) {
 			webSearchInvoked = true;
@@ -438,51 +486,51 @@ async function callCodexSearch(
 			}
 		} else if (eventType === "response.output_item.done") {
 			const item = rawEvent.item as CodexResponseItem | undefined;
-			if (!item) continue;
+			if (!item) return;
 			if (item.type === "web_search_call") {
 				webSearchInvoked = true;
 				const sourceGroups = [item.action?.sources, item.sources, item.results];
-				for (const group of sourceGroups) {
-					for (const source of group ?? []) {
+				each(sourceGroups, group => {
+					each(group ?? [], source => {
 						const url = source.url ?? source.source_website_url;
-						if (!url) continue;
+						if (!url) return;
 						addSource(sources, {
 							title: source.title ?? source.caption ?? url,
 							url,
 						});
-					}
-				}
+					});
+				});
 			}
 
 			// Handle text message content and extract sources from annotations
 			if (item.type === "message" && item.content) {
-				for (const part of item.content) {
+				each(item.content, part => {
 					if (part.type === "output_text" && part.text) {
 						answerParts.push(part.text);
 
 						// Extract sources from url_citation annotations
 						if (part.annotations) {
-							for (const annotation of part.annotations) {
+							each(part.annotations, annotation => {
 								if (annotation.type === "url_citation" && annotation.url) {
 									addSource(sources, {
 										title: annotation.title ?? annotation.url,
 										url: annotation.url,
-										snippet: extractCitationSnippet(part.text, annotation.start_index, annotation.end_index),
+										snippet: extractCitationSnippet(part.text!, annotation.start_index, annotation.end_index),
 									});
 								}
-							}
+							});
 						}
 					}
-				}
+				});
 			}
 
 			// Handle reasoning summary as part of answer
 			if (item.type === "reasoning" && item.summary) {
-				for (const part of item.summary) {
+				each(item.summary, part => {
 					if (part.type === "summary_text" && part.text) {
 						answerParts.push(part.text);
 					}
-				}
+				});
 			}
 		} else if (eventType === "response.completed" || eventType === "response.done") {
 			const resp = (rawEvent as { response?: CodexResponse }).response;
@@ -512,7 +560,7 @@ async function callCodexSearch(
 				: `Codex request failed: ${message || "Request failed"}`;
 			throw new SearchProviderError("codex", detail, classifyCodexSseErrorStatus(code, message));
 		}
-	}
+	});
 
 	if (!webSearchInvoked) {
 		throw new SearchProviderError(
@@ -540,9 +588,9 @@ async function callCodexSearch(
 	// Fallback: when Codex omits url_citation annotations, scrape markdown links
 	// and bare URLs from the synthesized answer so callers still receive sources.
 	if (sources.length === 0 && answer.length > 0) {
-		for (const source of extractTextSources(answer)) {
+		each(extractTextSources(answer), source => {
 			addSource(sources, source);
-		}
+		});
 	}
 
 	return {

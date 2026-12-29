@@ -1,4 +1,5 @@
 import { BROWSER_ACCEPT_ENCODING, chromeUserAgent, HeaderGenerator, latestMajor } from "@oh-my-pi/pi-utils/headers";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const generator = new HeaderGenerator({
 	browserListQuery: "last 3 versions",
@@ -30,26 +31,26 @@ const CHROME_FALLBACK_HEADERS: Record<string, string> = {
 function canonicalizeHeaderNames(headers: Record<string, string>): Record<string, string> {
 	const canonicalized: Record<string, string> = {};
 
-	for (const key in headers) {
+	each(forInKeys(headers), key => {
 		const value = headers[key];
-		if (value === undefined) continue;
+		if (value === undefined) return;
 
 		// Retain Client Hints (sec-ch-ua*) in their standard lower-case representation
 		if (key.startsWith("sec-ch-ua")) {
 			canonicalized[key] = value;
-			continue;
+			return;
 		}
 
 		// Retain diagnostics or other HTTP/2 custom lower-case keys
 		if (["dnt", "rtt", "ect"].includes(key)) {
 			canonicalized[key.toUpperCase()] = value;
-			continue;
+			return;
 		}
 
 		// Retain HTTP/2 specific pseudo headers if any, or general standard casing overrides
 		if (key === "te") {
 			canonicalized.TE = value;
-			continue;
+			return;
 		}
 
 		// Pascalize words separated by hyphens (e.g. accept-language -> Accept-Language)
@@ -59,7 +60,7 @@ function canonicalizeHeaderNames(headers: Record<string, string>): Record<string
 			.join("-");
 
 		canonicalized[pascalized] = value;
-	}
+	});
 
 	return canonicalized;
 }

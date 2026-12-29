@@ -22,6 +22,7 @@ import {
 	siteHosts,
 	withHardTimeout,
 } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEEPSEEK_SEARCH_URL = "https://api.deepseek.com/v1/tools/search";
 const DEFAULT_NUM_RESULTS = 10;
@@ -134,10 +135,10 @@ export async function searchDeepSeek(params: SearchParamsWithFetch): Promise<Sea
 	});
 
 	const sources: SearchSource[] = [];
-	for (const result of Array.isArray(data.results) ? data.results : []) {
-		if (typeof result !== "object" || result === null) continue;
+	each(Array.isArray(data.results) ? data.results : [], result => {
+		if (typeof result !== "object" || result === null) return;
 		const url = normalizeHttpUrl(result.url);
-		if (!url) continue;
+		if (!url) return;
 		const publishedDate = typeof result.date === "string" && result.date ? result.date : undefined;
 		sources.push({
 			title: normalizeSearchText(result.title) ?? url,
@@ -147,7 +148,7 @@ export async function searchDeepSeek(params: SearchParamsWithFetch): Promise<Sea
 			publishedDate,
 			ageSeconds: dateToAgeSeconds(publishedDate),
 		});
-	}
+	});
 
 	return {
 		provider: "deepseek",

@@ -9,6 +9,7 @@ import { DOC_FILE, fileLines, readTargets, resolveTarget } from "./command";
 import { words } from "./lines";
 import { bump, noteRank, noteWhy, type Origin, type Run, scoreLines, shifted, spanShares } from "./run";
 import { rebasePeaks, renderFolds, type SourcePeak, type View } from "./view";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Shorter docs are shown as printed. */
 const MIN_LINES = 80;
@@ -88,23 +89,23 @@ export async function foldBashDocs(run: Run, output: string, peaks?: SourcePeak[
 	let text = output;
 	let cursor = 0;
 	let folded = false;
-	for (const t of targets) {
-		for (const abs of await resolveTarget(t, run.cwd)) {
+	await eachAsync(targets, async t => {
+		await eachAsync(await resolveTarget(t, run.cwd), async abs => {
 			const lines = await fileLines(abs);
-			if (!lines) continue;
+			if (!lines) return;
 			const block = lines.join("\n");
 			const at = text.indexOf(block, cursor);
-			if (at < 0) continue;
+			if (at < 0) return;
 			// Until a fold rewrites it, the text is the result's own: the doc's lines are base lines from its row.
 			const origin = text === run.input.text ? shifted(countNewlines(text.slice(0, at))) : null;
 			const folds = await docFolds(run, lines, origin);
-			if (!folds) continue;
+			if (!folds) return;
 			if (peaks?.length) rebasePeaks(peaks, folds, countNewlines(text.slice(0, at)));
 			const view = renderFolds(lines, lines, 1, folds, false).lines.join("\n");
 			text = text.slice(0, at) + view + text.slice(at + block.length);
 			cursor = at + view.length;
 			folded = true;
-		}
-	}
+		});
+	});
 	return folded ? text : undefined;
 }

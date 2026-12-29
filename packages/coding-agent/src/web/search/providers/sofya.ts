@@ -22,6 +22,7 @@ import {
 	siteHosts,
 	withHardTimeout,
 } from "./utils";
+import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
 
 const SOFYA_SEARCH_URL = "https://sofya.co/v1/search";
 const DEFAULT_NUM_RESULTS = 10;
@@ -142,11 +143,11 @@ export async function searchSofya(params: SearchParams): Promise<SearchResponse>
 
 	const sources: SearchSource[] = [];
 	const seen = new Set<string>();
-	for (const entry of data.results as unknown[]) {
-		if (typeof entry !== "object" || entry === null) continue;
+	first(data.results as unknown[], entry => {
+		if (typeof entry !== "object" || entry === null) return;
 		const result = entry as SofyaSearchResult;
 		const url = normalizeHttpUrl(result.url);
-		if (!url || seen.has(url)) continue;
+		if (!url || seen.has(url)) return;
 		seen.add(url);
 		const publishedDate =
 			typeof result.published_date === "string" && result.published_date ? result.published_date : undefined;
@@ -157,8 +158,8 @@ export async function searchSofya(params: SearchParams): Promise<SearchResponse>
 			publishedDate,
 			ageSeconds: dateToAgeSeconds(publishedDate),
 		});
-		if (sources.length === maxResults) break;
-	}
+		if (sources.length === maxResults) return BREAK;
+	});
 
 	// Report a query Sofya rewrote, so a dropped `site:` or quote is visible rather than silent.
 	const executedQuery = normalizeSearchText(data.relaxed_query) ?? normalizeSearchText(data.altered_query);

@@ -8,6 +8,7 @@
 import { encodeGitDiffPath } from "../../utils/git-diff-paths";
 import { changedRegions } from "./attribution";
 import type { FileState } from "./draft";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Context lines around each change, as `git diff` emits by default. */
 const CONTEXT = 3;
@@ -53,24 +54,90 @@ export function formatTextPatch(path: string, before: FileState | null, after: F
 	out += `--- ${before === null ? "/dev/null" : oldPath}\n`;
 	out += `+++ ${after === null ? "/dev/null" : newPath}\n`;
 	let first = 0;
-	while (first < regions.length) {
-		let last = first;
-		while (last + 1 < regions.length && regions[last + 1].i1 - regions[last].i2 <= 2 * CONTEXT) last++;
-		const oldStart = Math.max(0, regions[first].i1 - CONTEXT);
-		const oldEnd = Math.min(oldLines.length, regions[last].i2 + CONTEXT);
-		const newStart = regions[first].j1 - (regions[first].i1 - oldStart);
-		const newEnd = regions[last].j2 + (oldEnd - regions[last].i2);
-		out += `@@ -${hunkRange(oldStart, oldEnd - oldStart)} +${hunkRange(newStart, newEnd - newStart)} @@\n`;
-		let cursor = oldStart;
-		for (let index = first; index <= last; index++) {
-			const region = regions[index];
-			for (; cursor < region.i1; cursor++) out += renderLine(" ", oldLines[cursor]);
-			for (let n = region.i1; n < region.i2; n++) out += renderLine("-", oldLines[n]);
-			for (let n = region.j1; n < region.j2; n++) out += renderLine("+", newLines[n]);
-			cursor = region.i2;
-		}
-		for (; cursor < oldEnd; cursor++) out += renderLine(" ", oldLines[cursor]);
-		first = last + 1;
+	{
+		const spin7 = (budget: number): Break | undefined => {
+			if (!(first < regions.length)) return BREAK;
+			{
+				let last = first;
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!(last + 1 < regions.length && regions[last + 1].i1 - regions[last].i2 <= 2 * CONTEXT))
+							return BREAK;
+						last++;
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				const oldStart = Math.max(0, regions[first].i1 - CONTEXT);
+				const oldEnd = Math.min(oldLines.length, regions[last].i2 + CONTEXT);
+				const newStart = regions[first].j1 - (regions[first].i1 - oldStart);
+				const newEnd = regions[last].j2 + (oldEnd - regions[last].i2);
+				out += `@@ -${hunkRange(oldStart, oldEnd - oldStart)} +${hunkRange(newStart, newEnd - newStart)} @@\n`;
+				let cursor = oldStart;
+				{
+					let cursor2 = first;
+					const spin5 = (index: number, budget3: number): Break | undefined => {
+						if (!(index <= last)) return BREAK;
+						const region = regions[index];
+						{
+							const spin2 = (budget4: number): Break | undefined => {
+								if (!(cursor < region.i1)) return BREAK;
+								out += renderLine(" ", oldLines[cursor]);
+								cursor++;
+								return budget4 === 0 ? undefined : spin2(budget4 - 1);
+							};
+							unfold(() => spin2(64));
+						}
+						{
+							let cursor3 = region.i1;
+							const spin3 = (n: number, budget5: number): Break | undefined => {
+								if (!(n < region.i2)) return BREAK;
+								out += renderLine("-", oldLines[n]);
+								if (budget5 === 0) {
+									cursor3 = n + 1;
+									return;
+								}
+								return spin3(n + 1, budget5 - 1);
+							};
+							unfold(() => spin3(cursor3, 64));
+						}
+						{
+							let cursor4 = region.j1;
+							const spin4 = (n: number, budget6: number): Break | undefined => {
+								if (!(n < region.j2)) return BREAK;
+								out += renderLine("+", newLines[n]);
+								if (budget6 === 0) {
+									cursor4 = n + 1;
+									return;
+								}
+								return spin4(n + 1, budget6 - 1);
+							};
+							unfold(() => spin4(cursor4, 64));
+						}
+						cursor = region.i2;
+
+						if (budget3 === 0) {
+							cursor2 = index + 1;
+							return;
+						}
+						return spin5(index + 1, budget3 - 1);
+					};
+					unfold(() => spin5(cursor2, 64));
+				}
+				{
+					const spin6 = (budget7: number): Break | undefined => {
+						if (!(cursor < oldEnd)) return BREAK;
+						out += renderLine(" ", oldLines[cursor]);
+						cursor++;
+						return budget7 === 0 ? undefined : spin6(budget7 - 1);
+					};
+					unfold(() => spin6(64));
+				}
+				first = last + 1;
+			}
+			return budget === 0 ? undefined : spin7(budget - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return out;
 }

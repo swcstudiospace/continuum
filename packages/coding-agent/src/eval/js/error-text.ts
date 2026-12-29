@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { walkUpForPackageDir } from "../../config";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * The tree omp's code runs from: the `node_modules` holding an installed omp, or a source checkout's root, so
@@ -58,7 +59,7 @@ export function formatCellError(stack: string, source: CellErrorSource): string 
 	const kept: string[] = [];
 	let hidden = 0;
 	let offset = 0;
-	for (const line of stack.split("\n")) {
+	each(stack.split("\n"), line => {
 		const frame = offset >= messageEnd ? FRAME_LINE.exec(line) : null;
 		offset += line.length + 1;
 		const location = frame ? (frame[1] ?? frame[2]).trim() : undefined;
@@ -72,10 +73,10 @@ export function formatCellError(stack: string, source: CellErrorSource): string 
 						(packagePrefix !== undefined && location.startsWith(packagePrefix)))))
 		) {
 			hidden++;
-			continue;
+			return;
 		}
 		kept.push(line);
-	}
+	});
 	if (hidden === 0) return stack;
 	const count = `${hidden} omp frame${hidden === 1 ? "" : "s"} hidden`;
 	// Only an error raised through the cell can be caught by it; a worker exit or a failed install cannot.

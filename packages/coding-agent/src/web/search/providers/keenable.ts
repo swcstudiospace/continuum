@@ -23,6 +23,7 @@ import {
 	siteHosts,
 	withHardTimeout,
 } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search";
 const KEENABLE_PUBLIC_SEARCH_URL = "https://api.keenable.ai/v1/search/public";
@@ -153,11 +154,11 @@ export async function searchKeenable(params: SearchParamsWithFetch): Promise<Sea
 
 	const sources: SearchSource[] = [];
 	const seen = new Set<string>();
-	for (const entry of data.results as unknown[]) {
-		if (typeof entry !== "object" || entry === null) continue;
+	each(data.results as unknown[], entry => {
+		if (typeof entry !== "object" || entry === null) return;
 		const result = entry as KeenableSearchResult;
 		const url = normalizeHttpUrl(result.url);
-		if (!url || seen.has(url)) continue;
+		if (!url || seen.has(url)) return;
 		seen.add(url);
 		const publishedDate =
 			typeof result.published_at === "string" && result.published_at ? result.published_at : undefined;
@@ -168,7 +169,7 @@ export async function searchKeenable(params: SearchParamsWithFetch): Promise<Sea
 			publishedDate,
 			ageSeconds: dateToAgeSeconds(publishedDate),
 		});
-	}
+	});
 
 	return {
 		provider: "keenable",

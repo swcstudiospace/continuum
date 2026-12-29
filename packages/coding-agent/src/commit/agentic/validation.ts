@@ -3,6 +3,7 @@ import { stripTypePrefix } from "../../commit/conventional/markdown";
 import { isPastTenseFirstWord } from "../../commit/conventional/validation";
 import type { CommitType, ConventionalDetail } from "../../commit/types";
 import { normalizeUnicode } from "../../edit/normalize";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const SUMMARY_MAX_CHARS = 72;
 export const MAX_DETAIL_ITEMS = 6;
@@ -31,16 +32,16 @@ export function validateSummaryRules(summary: string): { errors: string[]; warni
 	}
 
 	const lowerSummary = summary.toLowerCase();
-	for (const word of fillerWords) {
+	each(fillerWords, word => {
 		if (lowerSummary.includes(word)) {
 			warnings.push(`Avoid filler word: ${word}`);
 		}
-	}
-	for (const phrase of metaPhrases) {
+	});
+	each(metaPhrases, phrase => {
 		if (lowerSummary.includes(phrase)) {
 			warnings.push(`Avoid meta phrase: ${phrase}`);
 		}
-	}
+	});
 
 	return { errors, warnings };
 }
