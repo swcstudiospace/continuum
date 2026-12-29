@@ -1,0 +1,92 @@
+# Continuum docs
+
+> Continuum is a terminal coding agent. Every page below is also served as Markdown.
+
+## Get started
+
+- [Overview](https://swcstudiospace.github.io/continuum/docs/index.md): What Continuum is and where to begin.
+- [Install & update](https://swcstudiospace.github.io/continuum/docs/install.md): Install, update, and uninstall Continuum.
+- [Quickstart](https://swcstudiospace.github.io/continuum/docs/quickstart.md): Sign in, pick a model, and finish a first task.
+- [How Continuum works](https://swcstudiospace.github.io/continuum/docs/how-it-works.md): Sessions, tools, models, and approvals in one picture.
+- [Coming from other agents](https://swcstudiospace.github.io/continuum/docs/coming-from.md): Bring your setup from Claude Code, Codex, OpenCode, or Pi.
+- [Best practices](https://swcstudiospace.github.io/continuum/docs/best-practices.md): Prompt well and keep Continuum on track.
+
+## Using Continuum
+
+- [Using Continuum](https://swcstudiospace.github.io/continuum/docs/using.md): The prompt, the transcript, and steering a running turn.
+- [Plan mode](https://swcstudiospace.github.io/continuum/docs/plan.md): Agree on a plan before any code changes.
+- [Goals & loops](https://swcstudiospace.github.io/continuum/docs/goal.md): Let Continuum work toward an objective on its own.
+- [Tern](https://swcstudiospace.github.io/continuum/docs/tern.md): A native terminal that gives Continuum live cards and panes.
+- [Voice](https://swcstudiospace.github.io/continuum/docs/voice.md): Talk to Continuum and hear it answer.
+
+## Sessions & context
+
+- [Sessions](https://swcstudiospace.github.io/continuum/docs/sessions.md): Resume, name, pin, move, share, and clean up sessions.
+- [Session tree](https://swcstudiospace.github.io/continuum/docs/session-tree.md): Rewind to an earlier turn or fork a new path.
+- [Context & compaction](https://swcstudiospace.github.io/continuum/docs/context.md): Keep long sessions sharp as the context fills.
+- [Memory](https://swcstudiospace.github.io/continuum/docs/memory.md): Let Continuum remember across sessions.
+
+## Models & accounts
+
+- [Providers](https://swcstudiospace.github.io/continuum/docs/providers.md): Connect an account or API key.
+- [Models & roles](https://swcstudiospace.github.io/continuum/docs/roles.md): Pick models, thinking levels, presets, and fallbacks.
+- [Speed, usage & cost](https://swcstudiospace.github.io/continuum/docs/usage.md): Fast and slow modes, usage limits, and cost.
+- [Custom & local models](https://swcstudiospace.github.io/continuum/docs/custom-models.md): Run local models or any compatible endpoint.
+- [Prewalk](https://swcstudiospace.github.io/continuum/docs/prewalk.md): Plan with a strong model, build with a fast one.
+
+## Tools & capabilities
+
+- [Files & shell](https://swcstudiospace.github.io/continuum/docs/files.md): Read, search, and run commands in your project.
+- [Editing code](https://swcstudiospace.github.io/continuum/docs/editing.md): How Continuum changes files, and how to undo it.
+- [Code intelligence & debugging](https://swcstudiospace.github.io/continuum/docs/code-intelligence.md): Language servers and debuggers for safer changes.
+- [Web & browser](https://swcstudiospace.github.io/continuum/docs/web.md): Search the web, read pages, and drive a browser.
+- [Desktop control](https://swcstudiospace.github.io/continuum/docs/computer.md): Let Continuum operate apps on your desktop.
+- [Code review](https://swcstudiospace.github.io/continuum/docs/review.md): Review changes, pull requests, and plans.
+- [Commits & git](https://swcstudiospace.github.io/continuum/docs/commit.md): Clean commits, a git view, and worktrees.
+- [GitHub & GitLab](https://swcstudiospace.github.io/continuum/docs/github.md): Issues, pull requests, and CI from the session.
+
+## Agents & collaboration
+
+- [Subagents](https://swcstudiospace.github.io/continuum/docs/subagents.md): Delegate work to parallel agents and background jobs.
+- [Advisor](https://swcstudiospace.github.io/continuum/docs/advisor.md): Add a second model that reviews as you go.
+- [Vibe mode](https://swcstudiospace.github.io/continuum/docs/vibe.md): Direct a team of persistent workers.
+- [Collab & streaming](https://swcstudiospace.github.io/continuum/docs/collab.md): Share a live session with teammates or viewers.
+
+## Safety & privacy
+
+- [Tool approvals](https://swcstudiospace.github.io/continuum/docs/approvals.md): Choose what runs on its own and what asks first.
+- [What leaves your machine](https://swcstudiospace.github.io/continuum/docs/privacy.md): Where your code, prompts, and credentials go.
+- [Credentials & secrets](https://swcstudiospace.github.io/continuum/docs/secrets.md): How sign-ins and keys are stored and shared.
+- [Security scans](https://swcstudiospace.github.io/continuum/docs/security.md): Find vulnerabilities with a dedicated review.
+
+## Customize
+
+- [Settings](https://swcstudiospace.github.io/continuum/docs/settings.md): Where settings live and how to change them.
+- [Ways to extend Continuum](https://swcstudiospace.github.io/continuum/docs/extend.md): Pick the right customization for the job.
+- [Context files](https://swcstudiospace.github.io/continuum/docs/context-files.md): Give Continuum standing project instructions.
+- [Skills](https://swcstudiospace.github.io/continuum/docs/skills.md): Reusable playbooks Continuum loads when needed.
+- [Prompt templates & keywords](https://swcstudiospace.github.io/continuum/docs/prompt-templates.md): Turn prompts into commands and one-word modes.
+- [Stream rules](https://swcstudiospace.github.io/continuum/docs/ttsr.md): Correct the model the moment it goes off track.
+- [MCP servers](https://swcstudiospace.github.io/continuum/docs/mcp.md): Connect external tools over MCP.
+- [Plugins & marketplaces](https://swcstudiospace.github.io/continuum/docs/plugins.md): Install and manage packaged extensions.
+- [Themes & status line](https://swcstudiospace.github.io/continuum/docs/themes.md): Change colors, symbols, and the status line.
+
+## Build & integrate
+
+- [Authoring extensions](https://swcstudiospace.github.io/continuum/docs/extension-authoring.md): Write hooks, tools, and commands in TypeScript.
+- [Authoring subagents](https://swcstudiospace.github.io/continuum/docs/subagent-authoring.md): Define reusable specialist agents.
+- [Authoring MCP servers](https://swcstudiospace.github.io/continuum/docs/mcp-authoring.md): Build an MCP server for Continuum.
+- [Headless & CI](https://swcstudiospace.github.io/continuum/docs/headless.md): Run Continuum in scripts and pipelines.
+- [SDK](https://swcstudiospace.github.io/continuum/docs/sdk.md): Embed Continuum in a Bun application.
+- [RPC](https://swcstudiospace.github.io/continuum/docs/rpc.md): Drive Continuum over JSON lines from any language.
+- [Editors (ACP)](https://swcstudiospace.github.io/continuum/docs/acp.md): Use Continuum from Zed and other ACP editors.
+
+## Reference & help
+
+- [CLI reference](https://swcstudiospace.github.io/continuum/docs/cli.md): Every command and flag.
+- [Slash commands](https://swcstudiospace.github.io/continuum/docs/slash.md): Every in-session command.
+- [Keybindings](https://swcstudiospace.github.io/continuum/docs/keybindings.md): Default shortcuts and how to change them.
+- [Environment variables](https://swcstudiospace.github.io/continuum/docs/env.md): Variables Continuum reads, by task.
+- [Built-in tools](https://swcstudiospace.github.io/continuum/docs/tools.md): What each tool does and how to turn it on or off.
+- [Session format](https://swcstudiospace.github.io/continuum/docs/session-format.md): The session file format, for tooling.
+- [Troubleshooting](https://swcstudiospace.github.io/continuum/docs/troubleshooting.md): Fix common problems fast.

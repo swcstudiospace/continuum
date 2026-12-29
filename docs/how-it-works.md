@@ -1,0 +1,105 @@
+# How Continuum works
+
+> Understand how sessions, tools, approvals, context, models, subagents, and extensions fit together.
+
+Continuum works inside your working directory: you describe a goal, the model calls tools on your machine, reads the results, and continues until the task is verified or it asks you a question. Knowing the six moving parts below lets you steer Continuum cleanly on both quick fixes and multi-hour changes.
+
+## Sessions and turns
+
+Every time you launch `continuum`, it opens or resumes a **session** tied to your current project directory and saves every prompt, tool call, and reply automatically to disk.
+
+A session is stored as a **tree**, not a flat log. If an approach does not pan out, you can jump back to any earlier turn with `/tree` and try a different branch without losing the original path, or split a branch into a separate session with `/fork` (even into a new terminal pane or git worktree with `/wt`).
+
+While a turn is running, you stay in control:
+
+- Press `Esc` to interrupt immediately.
+- Send a message while Continuum is working to **steer** the current turn after its active tool call finishes.
+- Press `Ctrl+Q` (or `Ctrl+Enter` where supported) to queue a **follow-up** message that runs only after the current turn completes.
+
+See [Using Continuum](https://swcstudiospace.github.io/continuum/docs/using), [Sessions](https://swcstudiospace.github.io/continuum/docs/sessions), and [Session tree](https://swcstudiospace.github.io/continuum/docs/session-tree).
+
+## Tools and approvals
+
+Instead of asking you to copy code back and forth, Continuum acts through built-in tools:
+
+| Category | Built-in tools |
+|---|---|
+| Read and edit files | `read` (files, folders, URLs, archives, databases, images, PDFs), `edit`, `write`, `ast_edit` |
+| Search code | `grep` (regex), `glob` (filenames), `find` (behavior search when a judge model is available) |
+| Run and inspect | `bash`, `eval` (persistent Python and JavaScript kernels, browser and desktop helpers), `lsp` (language servers), `debug` (DAP debuggers) |
+| Web and external services | `web_search`, `github`, `gitlab` (optional), plus any connected MCP server tools |
+| Coordinate work | `task` (subagents), `wait` (background jobs), `todo`, `ask` |
+
+Before a tool runs, Continuum checks your **approval mode** (`tools.approvalMode`):
+
+| Mode | Behavior |
+|---|---|
+| `yolo` (default) | Runs read, write, and execution tools automatically unless overridden by per-tool policies, restricted folders, or interceptor rules |
+| `write` | Auto-approves reads and file edits; prompts before execution tools such as `bash`, `eval`, and `task` |
+| `always-ask` | Auto-approves read-only tools; prompts before file writes and execution |
+| `always-ask-cached` | Prompts before reads, writes, and execution, and lets you remember an approval for a file or folder for this session or permanently (`/forget-approvals` clears saved grants) |
+
+Two extra safeguards apply in every mode, including `yolo`: `tools.restrictedFolders` forces explicit approval for any access inside sensitive directories, and `toolInterceptor` rules can block or require confirmation for matching tool calls before they run.
+
+Every tool call also passes **Wanda**, Continuum's tool gate. `continuum.rules` allows, asks for, or denies tools by name, `continuum.plan` blocks everything that does more than read, and `continuum.tools` limits which tools may run; approval settings still apply on top. With `continuum.record` on, **Cosmo** records each call as a node in a phase graph, which `/continuum` shows.
+
+See [Built-in tools](https://swcstudiospace.github.io/continuum/docs/tools), [Tool approvals](https://swcstudiospace.github.io/continuum/docs/approvals), [Files & shell](https://swcstudiospace.github.io/continuum/docs/files), and [Editing code](https://swcstudiospace.github.io/continuum/docs/editing).
+
+## Context and compaction
+
+Everything the model sees on a turn sits in its **context window**: the system prompt, discovered project instructions (such as `AGENTS.md` and `RULES.md`), enabled tool definitions, conversation turns, and tool results.
+
+As a session grows, two mechanisms keep context focused:
+
+- **Output spilling:** Very long command or read outputs are summarized in context while the full text is saved to a session-local `local://` file that Continuum (or you, with `/local`) can inspect on demand.
+- **Compaction:** Before the window fills, Continuum summarizes older turns into a compact checkpoint and keeps recent turns intact. By default, auto-compaction triggers at the model's window minus its reserve, capped at **690,000 tokens** on million-token models so latency and cost stay predictable.
+
+You can also compact manually with `/compact`, move a distilled summary into a clean session with `/handoff`, or enable an optional cross-session [memory](https://swcstudiospace.github.io/continuum/docs/memory) backend (`memory.backend`, off by default) when you want Continuum to retain facts across sessions.
+
+See [Context & compaction](https://swcstudiospace.github.io/continuum/docs/context), [Context files](https://swcstudiospace.github.io/continuum/docs/context-files), and [Memory](https://swcstudiospace.github.io/continuum/docs/memory).
+
+## Models and roles
+
+Continuum does not lock you to one provider or one model. You can sign in to multiple providers (subscriptions, API keys, gateways, or local servers) and assign models to **roles**:
+
+- `default` handles everyday turns.
+- `smol` handles fast, low-cost background operations.
+- `slow` handles deeper reasoning when toggled with `/slow`.
+- `plan` handles architectural planning in [Plan mode](https://swcstudiospace.github.io/continuum/docs/plan) and [Prewalk](https://swcstudiospace.github.io/continuum/docs/prewalk).
+- `task` handles delegated subagents.
+- `commit` handles commit generation; `advisor` powers the inline reviewer model.
+- Specialized roles (`web`, `image`, `speech`, `dictation`, `judge`, `memory`) route non-chat capabilities.
+
+Switch models anytime with `/model` (persisted default) or `/switch` (current session only), adjust reasoning effort with `/effort` or `Shift+Tab`, save role combinations with `/modelpreset`, and configure fallback chains so rate limits or outages do not break a run.
+
+See [Providers](https://swcstudiospace.github.io/continuum/docs/providers), [Models & roles](https://swcstudiospace.github.io/continuum/docs/roles), [Speed, usage & cost](https://swcstudiospace.github.io/continuum/docs/usage), and [Prewalk](https://swcstudiospace.github.io/continuum/docs/prewalk).
+
+## Subagents
+
+When a task has independent parts — auditing several packages, investigating two bugs at once, or running a separate review — Continuum can spawn **subagents** through the `task` tool.
+
+Each subagent runs in-process with its own fresh context window so exploratory reads do not bloat your main session, and returns its final result to the parent. By default, recursion depth is `1`, meaning subagents do not spawn further subagents unless you raise `task.maxRecursionDepth`.
+
+Press `Alt+A` (or run `/hub`) to open **Agent Hub**, where you can inspect running subagents, read their live transcripts, send steering messages, or stop a worker without canceling your main session. For continuous second-opinion review on every turn, pair a reviewer model with [Advisor](https://swcstudiospace.github.io/continuum/docs/advisor).
+
+See [Subagents](https://swcstudiospace.github.io/continuum/docs/subagents), [Advisor](https://swcstudiospace.github.io/continuum/docs/advisor), and [Vibe mode](https://swcstudiospace.github.io/continuum/docs/vibe).
+
+## Extensions and customization
+
+Customize Continuum from lightest to deepest depending on what you need:
+
+| Layer | Best for |
+|---|---|
+| [Context files](https://swcstudiospace.github.io/continuum/docs/context-files) (`AGENTS.md`, `RULES.md`) | Standing project conventions and hard rules loaded on every session |
+| [Skills](https://swcstudiospace.github.io/continuum/docs/skills) | Reusable playbooks that stay out of context until a task matches |
+| [Prompt templates & keywords](https://swcstudiospace.github.io/continuum/docs/prompt-templates) | Reusable `/commands` and one-word mode triggers such as `ultrathink` |
+| [Stream rules](https://swcstudiospace.github.io/continuum/docs/ttsr) | Dormant guardrails that interrupt and correct the model mid-stream only if it makes a specific mistake |
+| [MCP servers](https://swcstudiospace.github.io/continuum/docs/mcp) | Connecting external tools and data sources over the Model Context Protocol |
+| [Plugins](https://swcstudiospace.github.io/continuum/docs/plugins) and [extensions](https://swcstudiospace.github.io/continuum/docs/extension-authoring) | Installing packaged capabilities or writing custom TypeScript tools, hooks, and UI components |
+
+## Related
+
+- [Using Continuum](https://swcstudiospace.github.io/continuum/docs/using): day-to-day prompt controls, steering, and keyboard flow.
+- [Plan mode](https://swcstudiospace.github.io/continuum/docs/plan): review a plan before Continuum touches code.
+- [Ways to extend Continuum](https://swcstudiospace.github.io/continuum/docs/extend): choose the right customization layer for a rule or workflow.
+- [Best practices](https://swcstudiospace.github.io/continuum/docs/best-practices): habits that produce cleaner edits and shorter runs.

@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/continuum/favicon.svg" />
+    <link rel="icon" type="image/x-icon" href="/continuum/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="256x256" href="/continuum/favicon.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/continuum/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/continuum/favicon-16x16.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/continuum/favicon-180x180.png" />
+    <link rel="manifest" href="/continuum/manifest.webmanifest" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0E0B16" />
+
+    <meta name="author" content="swcstudiospace and the Continuum contributors" />
+    <title>Authoring extensions — Continuum docs</title><meta name="description" content="Write a TypeScript extension that hooks into the session, adds tools and commands, draws its own UI, and ships as a plugin."/><link rel="canonical" href="https://swcstudiospace.github.io/continuum/docs/extension-authoring"/><meta property="og:title" content="Authoring extensions — Continuum docs"/><meta property="og:description" content="Write a TypeScript extension that hooks into the session, adds tools and commands, draws its own UI, and ships as a plugin."/><meta property="og:url" content="https://swcstudiospace.github.io/continuum/docs/extension-authoring"/><meta name="twitter:title" content="Authoring extensions — Continuum docs"/><meta name="twitter:description" content="Write a TypeScript extension that hooks into the session, adds tools and commands, draws its own UI, and ships as a plugin."/>
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta
+      name="keywords"
+      content="Continuum, coding agent, terminal, LSP, DAP, subagents, plan mode, hashline, phase graph, rust, AI coding"
+    />
+
+    <!-- Open Graph -->
+    <meta property="og:site_name" content="Continuum" />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://swcstudiospace.github.io/continuum/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Continuum — every step a recorded transition" />
+    <meta property="og:locale" content="en_US" />
+
+    <!-- Twitter / X -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://swcstudiospace.github.io/continuum/og-image.png" />
+    <meta name="twitter:image:alt" content="Continuum — every step a recorded transition" />
+
+    <!-- Structured data: SoftwareApplication -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Continuum",
+        "url": "https://swcstudiospace.github.io/continuum/",
+        "description": "A terminal coding agent whose work advances by recorded transitions instead of loops.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS, Linux, Windows",
+        "license": "https://spdx.org/licenses/AGPL-3.0-only.html",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "codeRepository": "https://github.com/swcstudiospace/continuum",
+        "author": { "@type": "Organization", "name": "swcstudiospace and the Continuum contributors" }
+      }
+    </script>
+    <!-- Structured data: WebSite -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "@id": "https://swcstudiospace.github.io/continuum/#website",
+        "name": "Continuum",
+        "url": "https://swcstudiospace.github.io/continuum/",
+        "inLanguage": "en"
+      }
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="/continuum/assets/index-XP2NWJBq.js"></script>
+    <link rel="modulepreload" crossorigin href="/continuum/assets/jsx-runtime-BHwPObl3.js">
+    <link rel="stylesheet" crossorigin href="/continuum/assets/index-CV2kHJuX.css">
+  </head>
+  <body>
+    <!-- Cloudflare email obfuscation turned addresses in docs code into
+         /cdn-cgi/l/email-protection links: a 404 for crawlers, and markup
+         React could not hydrate. -->
+    <!--email_off-->
+    <a href="#main" class="skip-link">Skip to content</a>
+    <div id="root"><header class="fixed inset-x-0 top-0 z-40 transition-colors duration-300 backdrop-blur-md bg-[color-mix(in_oklch,var(--bg)_72%,transparent)] border-b hairline"><div class="mx-auto flex max-w-[1280px] items-center justify-between px-5 sm:px-8 h-14"><a class="flex items-center gap-2.5 text-[var(--fg)]" aria-label="Continuum home" href="/continuum/" data-discover="true"><svg viewBox="0 0 120 60" width="34" height="17" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><defs><linearGradient id="_R_l_-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--color-ember)"></stop><stop offset=".5" stop-color="var(--color-pulse)"></stop><stop offset="1" stop-color="var(--color-iris)"></stop></linearGradient></defs><path d="M60 30C72 14 81 10 91 10C103 10 112 19 112 30S103 50 91 50C81 50 72 46 60 30C48 14 39 10 29 10C17 10 8 19 8 30S17 50 29 50C39 50 48 46 60 30Z" stroke="url(#_R_l_-grad)" stroke-width="11"></path></svg><span class="font-brand text-[15px] font-bold tracking-tight">Continuum</span></a><nav aria-label="Primary" class="flex items-center gap-5 sm:gap-6"><a class="link transition text-[12px] uppercase tracking-[0.18em] text-[var(--fg)]" href="/continuum/docs" data-discover="true">Docs</a><a href="https://github.com/swcstudiospace/continuum" class="inline-flex items-center gap-1.5 text-[12px] uppercase tracking-[0.18em] text-[var(--fg-dim)] hover:text-[var(--fg)] transition link" target="_blank" rel="noreferrer noopener"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12z"></path></svg><span class="sr-only sm:not-sr-only">GitHub <span aria-hidden="true">↗</span></span></a></nav></div></header><main id="main"><!--$?--><template id="B:0"></template><div class="pt-24 pb-32" aria-busy="true"><div class="mx-auto max-w-[1280px] px-5 sm:px-8"><div class="h-4 w-40 bg-[var(--bg-elev)]"></div><div class="mt-6 h-9 w-80 bg-[var(--bg-elev)]"></div><div class="mt-10 space-y-3"><div class="h-4 w-full max-w-[66ch] bg-[var(--bg-elev)]"></div><div class="h-4 w-4/5 max-w-[60ch] bg-[var(--bg-elev)]"></div><div class="h-4 w-3/5 max-w-[48ch] bg-[var(--bg-elev)]"></div></div></div></div><!--/$--></main><script>requestAnimationFrame(function(){$RT=performance.now()});</script><div hidden id="S:0"><div class="pt-24 pb-32"><div class="mx-auto max-w-[1280px] px-5 sm:px-8 grid gap-x-12 gap-y-6 lg:grid-cols-[14rem_minmax(0,1fr)] items-start"><details class="lg:hidden border-y hairline -mx-5 sm:-mx-8 px-5 sm:px-8 py-3 group"><summary class="flex items-center justify-between gap-3 cursor-pointer list-none text-[12px] uppercase tracking-[0.22em] text-[var(--fg-dim)] mono-fig"><span><span class="text-[var(--accent)]">docs</span><span aria-hidden="true"> · </span><span class="text-[var(--fg)]">Authoring extensions</span></span><span aria-hidden="true" class="text-[var(--accent)] transition-transform group-open:rotate-180">▾</span></summary><div class="pt-5 pb-2"><nav aria-label="Documentation" class="docs-sidebar text-[13.5px] leading-[1.55]"><div class="text-[10px] uppercase tracking-[0.28em] text-[var(--fg-faint)] mono-fig mb-4">Documentation</div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Get started</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs" data-discover="true">Overview</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/install" data-discover="true">Install &amp; update</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/quickstart" data-discover="true">Quickstart</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/how-it-works" data-discover="true">How Continuum works</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/coming-from" data-discover="true">Coming from other agents</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/best-practices" data-discover="true">Best practices</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Using Continuum</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/using" data-discover="true">Using Continuum</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/plan" data-discover="true">Plan mode</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/goal" data-discover="true">Goals &amp; loops</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/tern" data-discover="true">Tern</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/voice" data-discover="true">Voice</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Sessions &amp; context</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/sessions" data-discover="true">Sessions</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/session-tree" data-discover="true">Session tree</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/context" data-discover="true">Context &amp; compaction</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/memory" data-discover="true">Memory</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Models &amp; accounts</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/providers" data-discover="true">Providers</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/roles" data-discover="true">Models &amp; roles</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/usage" data-discover="true">Speed, usage &amp; cost</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/custom-models" data-discover="true">Custom &amp; local models</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/prewalk" data-discover="true">Prewalk</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Tools &amp; capabilities</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/files" data-discover="true">Files &amp; shell</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/editing" data-discover="true">Editing code</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/code-intelligence" data-discover="true">Code intelligence &amp; debugging</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/web" data-discover="true">Web &amp; browser</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/computer" data-discover="true">Desktop control</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/review" data-discover="true">Code review</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/commit" data-discover="true">Commits &amp; git</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/github" data-discover="true">GitHub &amp; GitLab</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Agents &amp; collaboration</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/subagents" data-discover="true">Subagents</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/advisor" data-discover="true">Advisor</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/vibe" data-discover="true">Vibe mode</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/collab" data-discover="true">Collab &amp; streaming</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Safety &amp; privacy</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/approvals" data-discover="true">Tool approvals</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/privacy" data-discover="true">What leaves your machine</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/secrets" data-discover="true">Credentials &amp; secrets</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/security" data-discover="true">Security scans</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Customize</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/settings" data-discover="true">Settings</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/extend" data-discover="true">Ways to extend Continuum</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/context-files" data-discover="true">Context files</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/skills" data-discover="true">Skills</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/prompt-templates" data-discover="true">Prompt templates &amp; keywords</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/ttsr" data-discover="true">Stream rules</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/mcp" data-discover="true">MCP servers</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/plugins" data-discover="true">Plugins &amp; marketplaces</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/themes" data-discover="true">Themes &amp; status line</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Build &amp; integrate</div><ul class="space-y-1.5 border-l hairline"><li><a aria-current="page" class="block -ml-px border-l pl-3.5 py-1 transition border-[var(--accent)] text-[var(--fg)]" href="/continuum/docs/extension-authoring" data-discover="true">Authoring extensions</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/subagent-authoring" data-discover="true">Authoring subagents</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/mcp-authoring" data-discover="true">Authoring MCP servers</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/headless" data-discover="true">Headless &amp; CI</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/sdk" data-discover="true">SDK</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/rpc" data-discover="true">RPC</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/acp" data-discover="true">Editors (ACP)</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Reference &amp; help</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/cli" data-discover="true">CLI reference</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/slash" data-discover="true">Slash commands</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/keybindings" data-discover="true">Keybindings</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/env" data-discover="true">Environment variables</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/tools" data-discover="true">Built-in tools</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/session-format" data-discover="true">Session format</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/troubleshooting" data-discover="true">Troubleshooting</a></li></ul></div></nav></div></details><aside class="hidden lg:block lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto pr-2 -mr-2"><nav aria-label="Documentation" class="docs-sidebar text-[13.5px] leading-[1.55]"><div class="text-[10px] uppercase tracking-[0.28em] text-[var(--fg-faint)] mono-fig mb-4">Documentation</div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Get started</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs" data-discover="true">Overview</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/install" data-discover="true">Install &amp; update</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/quickstart" data-discover="true">Quickstart</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/how-it-works" data-discover="true">How Continuum works</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/coming-from" data-discover="true">Coming from other agents</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/best-practices" data-discover="true">Best practices</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Using Continuum</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/using" data-discover="true">Using Continuum</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/plan" data-discover="true">Plan mode</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/goal" data-discover="true">Goals &amp; loops</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/tern" data-discover="true">Tern</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/voice" data-discover="true">Voice</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Sessions &amp; context</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/sessions" data-discover="true">Sessions</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/session-tree" data-discover="true">Session tree</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/context" data-discover="true">Context &amp; compaction</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/memory" data-discover="true">Memory</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Models &amp; accounts</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/providers" data-discover="true">Providers</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/roles" data-discover="true">Models &amp; roles</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/usage" data-discover="true">Speed, usage &amp; cost</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/custom-models" data-discover="true">Custom &amp; local models</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/prewalk" data-discover="true">Prewalk</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Tools &amp; capabilities</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/files" data-discover="true">Files &amp; shell</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/editing" data-discover="true">Editing code</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/code-intelligence" data-discover="true">Code intelligence &amp; debugging</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/web" data-discover="true">Web &amp; browser</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/computer" data-discover="true">Desktop control</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/review" data-discover="true">Code review</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/commit" data-discover="true">Commits &amp; git</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/github" data-discover="true">GitHub &amp; GitLab</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Agents &amp; collaboration</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/subagents" data-discover="true">Subagents</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/advisor" data-discover="true">Advisor</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/vibe" data-discover="true">Vibe mode</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/collab" data-discover="true">Collab &amp; streaming</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Safety &amp; privacy</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/approvals" data-discover="true">Tool approvals</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/privacy" data-discover="true">What leaves your machine</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/secrets" data-discover="true">Credentials &amp; secrets</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/security" data-discover="true">Security scans</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Customize</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/settings" data-discover="true">Settings</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/extend" data-discover="true">Ways to extend Continuum</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/context-files" data-discover="true">Context files</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/skills" data-discover="true">Skills</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/prompt-templates" data-discover="true">Prompt templates &amp; keywords</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/ttsr" data-discover="true">Stream rules</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/mcp" data-discover="true">MCP servers</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/plugins" data-discover="true">Plugins &amp; marketplaces</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/themes" data-discover="true">Themes &amp; status line</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Build &amp; integrate</div><ul class="space-y-1.5 border-l hairline"><li><a aria-current="page" class="block -ml-px border-l pl-3.5 py-1 transition border-[var(--accent)] text-[var(--fg)]" href="/continuum/docs/extension-authoring" data-discover="true">Authoring extensions</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/subagent-authoring" data-discover="true">Authoring subagents</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/mcp-authoring" data-discover="true">Authoring MCP servers</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/headless" data-discover="true">Headless &amp; CI</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/sdk" data-discover="true">SDK</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/rpc" data-discover="true">RPC</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/acp" data-discover="true">Editors (ACP)</a></li></ul></div><div class="mb-7"><div class="text-[10.5px] uppercase tracking-[0.22em] mono-fig text-[var(--accent)] mb-2.5">Reference &amp; help</div><ul class="space-y-1.5 border-l hairline"><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/cli" data-discover="true">CLI reference</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/slash" data-discover="true">Slash commands</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/keybindings" data-discover="true">Keybindings</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/env" data-discover="true">Environment variables</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/tools" data-discover="true">Built-in tools</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/session-format" data-discover="true">Session format</a></li><li><a class="block -ml-px border-l pl-3.5 py-1 transition border-transparent text-[var(--fg-dim)] hover:text-[var(--fg)] hover:border-[var(--rule-strong)]" href="/continuum/docs/troubleshooting" data-discover="true">Troubleshooting</a></li></ul></div></nav></aside><div class="min-w-0"><!--$?--><template id="B:1"></template><div class="py-12" aria-busy="true"><div class="mono-fig text-[10px] uppercase tracking-[0.22em] text-[var(--fg-faint)] animate-pulse">loading…</div></div><!--/$--></div></div></div></div><script>$RB=[];$RV=function(a){$RT=performance.now();for(var b=0;b<a.length;b+=2){var c=a[b],e=a[b+1];null!==e.parentNode&&e.parentNode.removeChild(e);var f=c.parentNode;if(f){var g=c.previousSibling,h=0;do{if(c&&8===c.nodeType){var d=c.data;if("/$"===d||"/&"===d)if(0===h)break;else h--;else"$"!==d&&"$?"!==d&&"$~"!==d&&"$!"!==d&&"&"!==d||h++}d=c.nextSibling;f.removeChild(c);c=d}while(c);for(;e.firstChild;)f.insertBefore(e.firstChild,c);g.data="$";g._reactRetry&&requestAnimationFrame(g._reactRetry)}}a.length=0};
+$RC=function(a,b){if(b=document.getElementById(b))(a=document.getElementById(a))?(a.previousSibling.data="$~",$RB.push(a,b),2===$RB.length&&("number"!==typeof $RT?requestAnimationFrame($RV.bind(null,$RB)):(a=performance.now(),setTimeout($RV.bind(null,$RB),2300>a&&2E3<a?2300-a:$RT+300-a)))):b.parentNode.removeChild(b)};$RC("B:0","S:0")</script><div hidden id="S:1"><header class="mb-12"><div class="flex items-center gap-3 text-[11px] uppercase tracking-[0.22em] mono-fig"><span class="text-[var(--accent)]">§ <!-- -->09</span><span class="text-[var(--fg-faint)]">Build &amp; integrate</span><span aria-hidden="true" class="flex-1 h-px bg-[var(--rule)] translate-y-px"></span><span class="flex items-center gap-3 normal-case tracking-[0.18em] text-[var(--fg-faint)]"><a class="link text-[var(--fg-dim)] hover:text-[var(--fg)]" href="/continuum/docs/themes" data-discover="true">← <!-- -->Themes &amp; status line</a><a class="link text-[var(--fg-dim)] hover:text-[var(--fg)]" href="/continuum/docs/subagent-authoring" data-discover="true">Authoring subagents<!-- --> →</a></span></div><h1 class="display mt-5 text-[clamp(2rem,1.4rem+2vw,3.2rem)] font-medium leading-[1.04]">Authoring extensions</h1><p class="mt-4 text-[var(--fg-dim)] text-[clamp(1rem,0.92rem+0.25vw,1.12rem)] leading-relaxed max-w-[58ch]">Write a TypeScript extension that hooks into the session, adds tools and commands, draws its own UI, and ships as a plugin.</p></header><article class="prose "><p>An extension is a TypeScript or JavaScript module that runs inside Continuum. One module can react to session events (hooks), add tools the model can call, add slash commands, and draw custom UI.</p>
+<p>Write an extension when configuration is not enough. For reusable instructions, write a <a href="/continuum/docs/skills" data-discover="true">skill</a>. To expose an existing service, connect an <a href="/continuum/docs/mcp" data-discover="true">MCP server</a>. An extension is for behavior: blocking a command, adding a tool that needs your code, or changing what the session does at a given moment.</p>
+<h2 id="write-your-first-extension">Write your first extension</h2>
+<p>Save this as <code>~/.continuum/agent/extensions/hello.ts</code>:</p>
+<pre><code class="language-ts">import type { ExtensionAPI } from &quot;@swcstudio/continuum-coding-agent&quot;;
+
+export default function (pi: ExtensionAPI) {
+	const z = pi.zod;
+
+	// Hook: block a dangerous shell command before it runs.
+	pi.on(&quot;tool_call&quot;, async event =&gt; {
+		const command = event.input.command;
+		if (event.toolName === &quot;bash&quot; &amp;&amp; typeof command === &quot;string&quot; &amp;&amp; command.includes(&quot;rm -rf&quot;)) {
+			return { block: true, reason: &quot;Blocked by extension policy&quot; };
+		}
+	});
+
+	// Tool: the model can call this.
+	pi.registerTool({
+		name: &quot;word_count&quot;,
+		label: &quot;Word Count&quot;,
+		description: &quot;Count the words in a string&quot;,
+		parameters: z.object({ text: z.string().describe(&quot;Text to count&quot;) }),
+		async execute(_toolCallId, params) {
+			const count = params.text.split(/\s+/).filter(Boolean).length;
+			return { content: [{ type: &quot;text&quot;, text: String(count) }], details: { count } };
+		},
+	});
+
+	// Command: you can type /hello.
+	pi.registerCommand(&quot;hello&quot;, {
+		description: &quot;Show a greeting&quot;,
+		handler: async (args, ctx) =&gt; {
+			ctx.ui.notify(`Hello, ${args.trim() || &quot;world&quot;}!`, &quot;info&quot;);
+		},
+	});
+}
+</code></pre>
+<p>Restart Continuum. Type <code>/hello</code>, then ask Continuum to count the words in a sentence.</p>
+<p>The module&#x27;s default export is a factory. Continuum calls it once with the extension API, here named <code>pi</code>. The factory can be <code>async</code>. Register everything in the factory, and do the work later, inside handlers.</p>
+<p><code>@swcstudio/continuum-coding-agent</code> resolves to the copy of Continuum that is running. You do not install it.</p>
+<h2 id="where-continuum-loads-extensions-from">Where Continuum loads extensions from</h2>
+<table><thead><tr><th>Source</th><th>Location</th></tr></thead><tbody><tr><td>Your user folder</td><td><code>~/.continuum/agent/extensions/</code></td></tr><tr><td>The project</td><td><code>.continuum/extensions/</code> in the directory you start Continuum from</td></tr><tr><td>A setting</td><td>The <code>extensions</code> list in <code>config.yml</code>: files or package folders</td></tr><tr><td>The command line</td><td><code>continuum --extension ./my-ext.ts</code> or <code>-e ./my-ext.ts</code>, repeatable</td></tr><tr><td>Installed plugins</td><td>The entries a plugin declares in its <code>package.json</code></td></tr></tbody></table>
+<p>In an extensions folder, Continuum loads each <code>.ts</code> or <code>.js</code> file and each subfolder with an <code>index.ts</code>, an <code>index.js</code>, or a <code>package.json</code> manifest.</p>
+<p>While you develop, load one file and nothing else:</p>
+<pre><code class="language-sh">continuum --no-extensions -e ./my-ext.ts
+</code></pre>
+<p><code>--no-extensions</code> skips every discovered extension but still loads the paths you pass. To turn one extension off without deleting it, add it to <code>disabledExtensions</code> or switch it off in <code>/extensions</code>:</p>
+<pre><code class="language-yaml">disabledExtensions:
+  - extension-module:hello
+</code></pre>
+<p>The name after the colon is the file name without its extension, or the folder name for an <code>index.ts</code>.</p>
+<p>Restart Continuum to pick up changes to extension code.</p>
+<h2 id="react-to-events">React to events</h2>
+<p><code>pi.on(event, handler)</code> registers a hook. The handler receives the event and a context object, <code>ctx</code>. Some events let the handler change what happens by returning a value.</p>
+<table><thead><tr><th>Event</th><th>When it runs</th><th>A handler can return</th></tr></thead><tbody><tr><td><code>session_start</code></td><td>A session opens.</td><td>Nothing.</td></tr><tr><td><code>input</code></td><td>You submit a prompt, before commands and templates expand.</td><td><code>{ text }</code> or <code>{ images }</code> to rewrite it, <code>{ handled: true }</code> to consume it.</td></tr><tr><td><code>before_agent_start</code></td><td>Before the model sees a prompt.</td><td><code>{ systemPrompt }</code> to replace the system prompt, <code>{ message }</code> to add a message.</td></tr><tr><td><code>context</code></td><td>Before each request.</td><td><code>{ messages }</code> to change what the model sees. Saved history is untouched.</td></tr><tr><td><code>tool_call</code></td><td>Before a tool runs.</td><td><code>{ block: true, reason }</code>, a revised <code>{ input }</code>, or <code>{ additionalContext }</code>.</td></tr><tr><td><code>tool_result</code></td><td>After a tool runs.</td><td>Replacement <code>content</code>, <code>details</code>, or <code>isError</code>, or <code>{ additionalContext }</code>.</td></tr><tr><td><code>assistant_message</code></td><td>An assistant message is final.</td><td><code>{ content }</code> with edited text blocks.</td></tr><tr><td><code>turn_start</code>, <code>turn_end</code></td><td>Around each model turn.</td><td>Nothing.</td></tr><tr><td><code>agent_start</code>, <code>agent_end</code></td><td>Around a whole run.</td><td>Nothing.</td></tr><tr><td><code>session_stop</code></td><td>The main session is about to finish its run.</td><td><code>{ continue: true, additionalContext }</code> or <code>{ decision: &quot;block&quot;, reason }</code> to keep it working.</td></tr><tr><td><code>session_before_compact</code></td><td>Before compaction.</td><td><code>{ cancel: true }</code> or your own <code>compaction</code> result.</td></tr><tr><td><code>session_before_switch</code>, <code>session_before_branch</code>, <code>session_before_tree</code></td><td>Before a session change.</td><td><code>{ cancel: true }</code>.</td></tr><tr><td><code>session_before_shutdown</code></td><td>You try to quit.</td><td><code>{ cancel: true }</code> to stay open.</td></tr><tr><td><code>before_subagent_spawn</code></td><td>Before a subagent starts.</td><td><code>{ model }</code> to reroute it, <code>{ block: true, reason }</code> to refuse.</td></tr><tr><td><code>session_shutdown</code></td><td>The session closes.</td><td>Nothing. Clean up here.</td></tr></tbody></table>
+<p>There are more events for retries, compaction, plan review, mode changes, MCP notifications, and user <code>!</code> commands. The <code>ExtensionEvent</code> type lists them all.</p>
+<h3 id="rewrite-a-tool-result">Rewrite a tool result</h3>
+<p><code>tool_result</code> handlers run in load order, and each sees the changes made by the one before it:</p>
+<pre><code class="language-ts">pi.on(&quot;tool_result&quot;, async event =&gt; {
+	if (event.toolName !== &quot;bash&quot; || event.isError) return;
+	const content = event.content.map(part =&gt;
+		part.type === &quot;text&quot; ? { ...part, text: part.text.replaceAll(process.env.HOME ?? &quot;&quot;, &quot;~&quot;) } : part,
+	);
+	return { content };
+});
+</code></pre>
+<h3 id="add-standing-instructions">Add standing instructions</h3>
+<pre><code class="language-ts">pi.on(&quot;before_agent_start&quot;, async event =&gt; {
+	if (event.reason !== &quot;prompt&quot;) return;
+	return { systemPrompt: [...event.systemPrompt, &quot;Always run the linter before you finish.&quot;] };
+});
+</code></pre>
+<h3 id="rules-for-handlers">Rules for handlers</h3>
+<ul>
+<li>A <code>tool_call</code> handler that throws or times out blocks the tool. The limit is <code>extensionHandlers.toolCallTimeoutMs</code>, 30 seconds by default.</li>
+<li>Other handlers get 30 seconds. <code>session_shutdown</code> handlers get 2 seconds.</li>
+<li>Time the user spends in a dialog you opened does not count.</li>
+<li>A handler can run more than once for the same prompt. Do not assume side effects happen exactly once.</li>
+<li>Extensions also load inside subagents. Check <code>ctx.agent.kind === &quot;sub&quot;</code> to act only in subagents, or <code>&quot;main&quot;</code> to skip them.</li>
+</ul>
+<h2 id="add-a-tool">Add a tool</h2>
+<p><code>pi.registerTool</code> adds a tool the model can call.</p>
+<pre><code class="language-ts">pi.registerTool({
+	name: &quot;repo_stats&quot;,
+	label: &quot;Repo Stats&quot;,
+	description: &quot;Count tracked files that match a glob&quot;,
+	approval: &quot;read&quot;,
+	parameters: pi.zod.object({
+		glob: pi.zod.string().optional().describe(&quot;Glob, default **/*.ts&quot;),
+	}),
+	async execute(_toolCallId, params, signal, onUpdate, ctx) {
+		onUpdate?.({ content: [{ type: &quot;text&quot;, text: &quot;Scanning...&quot; }], details: { count: 0 } });
+		const result = await pi.exec(&quot;git&quot;, [&quot;ls-files&quot;, params.glob ?? &quot;**/*.ts&quot;], { signal, cwd: ctx.cwd });
+		if (result.code !== 0) throw new Error(result.stderr || &quot;git ls-files failed&quot;);
+		const count = result.stdout.split(&quot;\n&quot;).filter(Boolean).length;
+		return { content: [{ type: &quot;text&quot;, text: `Found ${count} files` }], details: { count } };
+	},
+});
+</code></pre>
+<table><thead><tr><th>Field</th><th>Default</th><th>What it does</th></tr></thead><tbody><tr><td><code>name</code></td><td>required</td><td>The name the model calls. Use <code>snake_case</code>. It must be unique.</td></tr><tr><td><code>label</code></td><td>required</td><td>The name shown in the UI.</td></tr><tr><td><code>description</code></td><td>required</td><td>Tells the model when to use the tool.</td></tr><tr><td><code>parameters</code></td><td>required</td><td>The input schema. Build it with <code>pi.zod</code>.</td></tr><tr><td><code>execute</code></td><td>required</td><td>Runs the tool. Arguments: <code>toolCallId</code>, <code>params</code>, <code>signal</code>, <code>onUpdate</code>, <code>ctx</code>.</td></tr><tr><td><code>approval</code></td><td><code>exec</code></td><td>The <a href="/continuum/docs/approvals" data-discover="true">approval</a> tier: <code>read</code>, <code>write</code>, or <code>exec</code>.</td></tr><tr><td><code>loadMode</code></td><td><code>discoverable</code></td><td><code>essential</code> keeps the tool in the model&#x27;s top-level tool list.</td></tr><tr><td><code>hidden</code></td><td><code>false</code></td><td>Leave the tool out unless it is named in <code>--tools</code> or a subagent&#x27;s <code>tools</code>.</td></tr><tr><td><code>defaultInactive</code></td><td><code>false</code></td><td>Register the tool but leave it off until you call <code>pi.setActiveTools()</code>.</td></tr><tr><td><code>renderCall</code>, <code>renderResult</code></td><td>none</td><td>Draw the call and the result. See <a href="#draw-custom-ui">Draw custom UI</a>.</td></tr></tbody></table>
+<p>Rules for <code>execute</code>:</p>
+<ul>
+<li>Return <code>{ content, details }</code>. <code>content</code> goes to the model. <code>details</code> is structured data for your renderer and for rebuilding state.</li>
+<li>Throw to report failure. Continuum turns the error into a failed tool result.</li>
+<li>Call <code>onUpdate</code> to stream partial results.</li>
+<li>Pass <code>signal</code> to anything long-running so <code>Esc</code> cancels it.</li>
+<li>Call <code>ctx.addAdditionalContext?.(&quot;...&quot;)</code> to give the model an instruction alongside the result.</li>
+</ul>
+<p>To wrap a built-in tool, register a tool with the same name and call the original through <code>ctx.invokeTool</code>.</p>
+<h2 id="add-a-command">Add a command</h2>
+<pre><code class="language-ts">pi.registerCommand(&quot;checkpoint&quot;, {
+	description: &quot;Start a fresh session after the current run&quot;,
+	handler: async (args, ctx) =&gt; {
+		await ctx.waitForIdle();
+		if (await ctx.ui.confirm(&quot;New session?&quot;, &quot;The current one stays in history.&quot;)) {
+			await ctx.newSession();
+		}
+	},
+});
+</code></pre>
+<p><code>args</code> is everything typed after the command name. Command handlers get extra session controls on <code>ctx</code>: <code>waitForIdle()</code>, <code>newSession()</code>, <code>switchSession()</code>, <code>branch()</code>, <code>navigateTree()</code>, and <code>reload()</code>.</p>
+<p>A command whose name matches a built-in command is skipped.</p>
+<p>You can also register a keyboard shortcut and a command-line flag:</p>
+<pre><code class="language-ts">pi.registerShortcut(&quot;ctrl+alt+h&quot;, {
+	description: &quot;Say hello&quot;,
+	handler: ctx =&gt; ctx.ui.notify(&quot;Hello&quot;, &quot;info&quot;),
+});
+
+pi.registerFlag(&quot;strict&quot;, { description: &quot;Enable strict policy&quot;, type: &quot;boolean&quot;, default: false });
+// later, in a handler: pi.getFlag(&quot;strict&quot;)
+</code></pre>
+<p>Continuum keeps some chords for itself, such as <code>ctrl+c</code>, <code>escape</code>, and <code>enter</code>. A shortcut on a reserved chord is never bound. Call <code>pi.getShortcutConflict(chord)</code> from a handler to check.</p>
+<h2 id="talk-to-the-user">Talk to the user</h2>
+<p><code>ctx.ui</code> works in every handler:</p>
+<table><thead><tr><th>Method</th><th>What it does</th></tr></thead><tbody><tr><td><code>notify(message, type)</code></td><td>Show a notice. <code>type</code> is <code>info</code>, <code>warning</code>, or <code>error</code>.</td></tr><tr><td><code>confirm(title, message)</code></td><td>Ask yes or no. Resolves to a boolean.</td></tr><tr><td><code>select(title, options)</code></td><td>Pick one option. Resolves to its label, or <code>undefined</code>.</td></tr><tr><td><code>input(title, placeholder)</code></td><td>Ask for one line of text.</td></tr><tr><td><code>editor(...)</code></td><td>Ask for longer text.</td></tr><tr><td><code>setStatus(key, text)</code></td><td>Show a short status in the status line. Pass <code>undefined</code> to clear it.</td></tr><tr><td><code>setWidget(key, content, options)</code></td><td>Show lines above or below the prompt.</td></tr><tr><td><code>setEditorText(text)</code></td><td>Put text in the prompt.</td></tr><tr><td><code>custom(factory, options)</code></td><td>Show your own view with keyboard focus until it calls <code>done</code>.</td></tr></tbody></table>
+<p>Not every mode has a screen. <code>ctx.mode</code> is <code>tui</code>, <code>rpc</code>, <code>json</code>, or <code>print</code>. When <code>ctx.hasUI</code> is <code>false</code>, dialogs return defaults and the rest do nothing. In RPC mode, dialogs are forwarded to the client and <code>custom</code> is unavailable. Guard anything that needs a terminal:</p>
+<pre><code class="language-ts">if (ctx.mode !== &quot;tui&quot;) return;
+</code></pre>
+<h2 id="send-messages-and-keep-state">Send messages and keep state</h2>
+<p>Call these from handlers, not from the factory. They throw while extensions are still loading.</p>
+<table><thead><tr><th>Call</th><th>What it does</th></tr></thead><tbody><tr><td><code>pi.sendUserMessage(text, { deliverAs })</code></td><td>Submit a prompt as if the user typed it.</td></tr><tr><td><code>pi.sendMessage(message, options)</code></td><td>Add a custom message. <code>{ triggerTurn: true }</code> starts a turn when Continuum is idle.</td></tr><tr><td><code>pi.appendEntry(customType, data)</code></td><td>Save data in the session that the model never sees.</td></tr><tr><td><code>pi.exec(command, args, options)</code></td><td>Run a program. Resolves to <code>stdout</code>, <code>stderr</code>, <code>code</code>, and <code>killed</code>.</td></tr><tr><td><code>pi.setActiveTools(names)</code></td><td>Change which tools are on.</td></tr><tr><td><code>pi.setModel(...)</code>, <code>pi.setThinkingLevel(...)</code></td><td>Change the model or thinking level.</td></tr></tbody></table>
+<p><code>deliverAs</code> controls timing while a turn is running: <code>steer</code> delivers into the current run, <code>followUp</code> waits for it to finish, and <code>nextTurn</code> waits for the next turn.</p>
+<p>To keep state across restarts, save it with <code>appendEntry</code> and rebuild it when the session starts or changes branch:</p>
+<pre><code class="language-ts">const KEY = &quot;com.example.hello.state&quot;;
+
+pi.on(&quot;session_start&quot;, async (_event, ctx) =&gt; {
+	let latest: unknown;
+	for (const entry of ctx.sessionManager.getBranch()) {
+		if (entry.type === &quot;custom&quot; &amp;&amp; entry.customType === KEY) latest = entry.data;
+	}
+	// restore from `latest`
+});
+</code></pre>
+<p>Use a name qualified by your package for <code>customType</code>. Module-level variables are shared with subagent sessions, so keep per-session state inside the factory.</p>
+<p>For background work, use <code>ctx.setInterval</code> and <code>ctx.setTimeout</code>. They catch errors and stop when the session closes. An error thrown from a plain <code>setInterval</code> callback crashes the session.</p>
+<h2 id="draw-custom-ui">Draw custom UI</h2>
+<p>Renderers decide how your tool calls, tool results, and custom messages look. A renderer returns one of three things:</p>
+<table><thead><tr><th>Return value</th><th>What Continuum draws</th></tr></thead><tbody><tr><td>Nodes</td><td>UI elements from <code>@swcstudio/continuum-tui</code>, written as JSX. They draw in any terminal and natively in <a href="/continuum/docs/tern" data-discover="true">Tern</a>.</td></tr><tr><td>A rows object, <code>{ render(width): string[] }</code></td><td>The strings you return, one per row. Rows wider than <code>width</code> are cut.</td></tr><tr><td><code>undefined</code></td><td>Nothing, or Continuum&#x27;s default where one exists.</td></tr></tbody></table>
+<p>A renderer that throws is reported, and Continuum falls back to its generic card.</p>
+<p>A rows object needs no imports:</p>
+<pre><code class="language-ts">pi.registerTool({
+	// name, label, description, parameters, execute as above
+	renderResult: (result, { expanded }, theme) =&gt; ({
+		render: width =&gt; {
+			const lines = result.content.map(part =&gt; (part.type === &quot;text&quot; ? part.text : &quot;&quot;));
+			return expanded ? lines : [theme.fg(&quot;muted&quot;, `${lines.length} lines`)];
+		},
+	}),
+});
+</code></pre>
+<p>For nodes, put the renderer in a <code>.tsx</code> file that starts with the JSX pragma, and import it from your extension:</p>
+<pre><code class="language-tsx">/** @jsxImportSource @swcstudio/continuum-tui */
+import type { ExtensionAPI } from &quot;@swcstudio/continuum-coding-agent&quot;;
+
+export function registerSearch(pi: ExtensionAPI) {
+	pi.registerTool({
+		name: &quot;search_notes&quot;,
+		label: &quot;Search Notes&quot;,
+		description: &quot;Search project notes&quot;,
+		parameters: pi.zod.object({ query: pi.zod.string() }),
+		async execute(_id, params) {
+			return { content: [{ type: &quot;text&quot;, text: `No notes match ${params.query}` }], details: {} };
+		},
+		renderCall: args =&gt; &lt;text spans={[{ t: &quot;search &quot;, s: &quot;toolTitle strong&quot; }, { t: args.query }]} /&gt;,
+		renderResult: (result, { expanded }) =&gt; (
+			&lt;md text={expanded ? result.content.map(part =&gt; (&quot;text&quot; in part ? part.text : &quot;&quot;)).join(&quot;\n&quot;) : &quot;done&quot;} /&gt;
+		),
+	});
+}
+</code></pre>
+<p>Lowercase tags are node kinds, such as <code>col</code>, <code>row</code>, <code>text</code>, <code>md</code>, <code>code</code>, <code>card</code>, and <code>spinner</code>. A <code>text</code> node takes <code>spans</code>: pieces of text with theme style tokens. Nodes repaint when a <code>signal</code> they read changes.</p>
+<p>Every renderer receives the active theme: <code>theme.fg(color, text)</code>, <code>theme.bg(color, text)</code>, <code>theme.style(tokens, text)</code>, <code>theme.symbols</code>, and <code>bold</code>, <code>italic</code>, <code>underline</code>, <code>strikethrough</code>, and <code>inverse</code>. Use theme colors, not fixed ones, so your UI follows the user&#x27;s <a href="/continuum/docs/themes" data-discover="true">theme</a>.</p>
+<p>Other places you can draw:</p>
+<table><thead><tr><th>API</th><th>Draws</th></tr></thead><tbody><tr><td><code>pi.registerMessageRenderer(customType, renderer)</code></td><td>Messages you sent with <code>pi.sendMessage</code>.</td></tr><tr><td><code>ctx.ui.setWidget(key, factory)</code></td><td>A widget above or below the prompt.</td></tr><tr><td><code>ctx.ui.custom(factory, options)</code></td><td>A focused view. <code>{ overlay: true }</code> draws over the transcript, <code>{ fullscreen: true }</code> takes the screen.</td></tr><tr><td><code>ctx.ui.composer</code></td><td>Hooks on the prompt: <code>addKeyHandler</code>, <code>addDecorator</code>, <code>setSubmitTransform</code>, <code>setShape</code>.</td></tr><tr><td><code>pi.registerComposerShape(shape)</code></td><td>A new layout under <strong>Composer Shape</strong> in <code>/settings</code>.</td></tr><tr><td><code>pi.registerAssistantThinkingRenderer(renderer)</code></td><td>Extra UI under each thinking block.</td></tr><tr><td><code>pi.registerAssistantTextRenderer(renderer)</code></td><td>A display-only rewrite of assistant text. The user must turn on <code>extensionRenderers.assistantText</code>.</td></tr><tr><td><code>pi.registerTranscriptPresenter(presenter)</code></td><td>Show a transcript block as <code>full</code>, <code>compact</code>, or <code>hidden</code>. The user must turn on <code>extensionRenderers.transcriptPresenters</code>.</td></tr></tbody></table>
+<h3 id="migrate-an-older-extension">Migrate an older extension</h3>
+<p>Continuum replaced its component-based UI library with the node-based <code>@swcstudio/continuum-tui</code>. An extension that imports <code>@mariozechner/pi-tui</code>, <code>@earendil-works/pi-tui</code>, or a removed part of the old API does not load. The error names the import.</p>
+<table><thead><tr><th>Before</th><th>Now</th></tr></thead><tbody><tr><td><code>Text</code>, <code>Container</code>, <code>Box</code>, <code>Spacer</code>, <code>Markdown</code> components</td><td>JSX nodes such as <code>&lt;text&gt;</code>, <code>&lt;col&gt;</code>, <code>&lt;row&gt;</code>, <code>&lt;md&gt;</code>, or a rows object.</td></tr><tr><td>A <code>Component</code> class with <code>render(width)</code> and <code>handleInput(data)</code></td><td>Keep it as a rows object. Remove <code>implements Component</code> and the import.</td></tr><tr><td><code>tui.requestRender()</code></td><td><code>ui.requestRender()</code> for rows objects. Nodes repaint from signals.</td></tr><tr><td><code>tui.terminal.columns</code> and <code>rows</code></td><td><code>ui.size()</code></td></tr><tr><td><code>tui.stop()</code> and <code>tui.start()</code> around an external program</td><td><code>await ui.suspend(() =&gt; run())</code></td></tr><tr><td><code>ctx.ui.custom(..., { overlayOptions })</code></td><td><code>{ overlay: true }</code> and <code>{ fullscreen: true }</code>. Positioning options are gone.</td></tr><tr><td><code>ctx.ui.setEditorComponent(factory)</code></td><td>The <code>ctx.ui.composer</code> hooks.</td></tr><tr><td><code>describeCall</code>, <code>describeResult</code> on a tool</td><td>Return nodes from <code>renderCall</code> and <code>renderResult</code>.</td></tr><tr><td><code>matchesKey(data, &quot;ctrl+c&quot;)</code></td><td>Compare key IDs: <code>key.id === &quot;ctrl+c&quot;</code>.</td></tr><tr><td><code>truncateToWidth</code>, <code>wrapTextWithAnsi</code></td><td><code>truncate</code> and <code>wrap</code> from <code>@swcstudio/continuum-tui/text/width</code>.</td></tr><tr><td>A global <code>theme</code> import</td><td>The <code>theme</code> argument, or <code>ctx.ui.theme</code>.</td></tr></tbody></table>
+<h2 id="standalone-hook-and-tool-files">Standalone hook and tool files</h2>
+<p>Two older layouts still load. Use them for a single small file, and use an extension for anything larger.</p>
+<p><strong>Hook files.</strong> Put a module in <code>.continuum/hooks/pre/</code> or <code>.continuum/hooks/post/</code> in the project, or <code>~/.continuum/agent/hooks/pre/</code> or <code>post/</code> for every project. It is loaded as an extension and receives the same API. A file placed directly in <code>hooks/</code> is not found. The folder name does not register anything, so the module still calls <code>pi.on(...)</code>.</p>
+<p><strong>Tool files.</strong> Put a module in <code>.continuum/tools/</code> or <code>~/.continuum/agent/tools/</code>. It exports a factory that returns one tool or an array of tools:</p>
+<pre><code class="language-ts">import type { CustomToolFactory } from &quot;@swcstudio/continuum-coding-agent&quot;;
+
+const factory: CustomToolFactory = pi =&gt; ({
+	name: &quot;today&quot;,
+	label: &quot;Today&quot;,
+	description: &quot;Return today&#x27;s date&quot;,
+	parameters: pi.zod.object({}),
+	async execute(_toolCallId, _params, _onUpdate, _ctx, _signal) {
+		return { content: [{ type: &quot;text&quot;, text: new Date().toDateString() }], details: {} };
+	},
+});
+
+export default factory;
+</code></pre>
+<blockquote>
+<p><strong>Warning:</strong> The argument order differs. A tool file&#x27;s <code>execute</code> takes <code>(toolCallId, params, onUpdate, ctx, signal)</code>. A tool registered with <code>pi.registerTool</code> takes <code>(toolCallId, params, signal, onUpdate, ctx)</code>.</p>
+</blockquote>
+<h2 id="package-an-extension-as-a-plugin">Package an extension as a plugin</h2>
+<p>A plugin is a folder with a <code>package.json</code> that names its extension entry points:</p>
+<pre><code class="language-json">{
+  &quot;name&quot;: &quot;my-continuum-plugin&quot;,
+  &quot;version&quot;: &quot;1.0.0&quot;,
+  &quot;continuum&quot;: {
+    &quot;extensions&quot;: [&quot;./src/main.ts&quot;]
+  }
+}
+</code></pre>
+<p>The same folder can ship other content next to the code. Continuum picks up <code>skills/</code>, <code>commands/</code>, <code>agents/</code>, <code>rules/</code>, <code>prompts/</code>, <code>tools/</code>, <code>hooks/pre/</code> and <code>hooks/post/</code>, and a <code>.mcp.json</code> with MCP servers.</p>
+<p>Test the package the way a user would install it:</p>
+<pre><code class="language-sh">continuum plugin link ./my-continuum-plugin
+continuum plugin list
+</code></pre>
+<p><code>link</code> installs the folder as a symlink, so your edits are live on the next restart.</p>
+<h2 id="publish-it">Publish it</h2>
+<table><thead><tr><th>Channel</th><th>What users run</th></tr></thead><tbody><tr><td>npm</td><td><code>continuum plugin install my-continuum-plugin</code></td></tr><tr><td>A Git repository</td><td><code>continuum plugin install github:you/my-continuum-plugin</code></td></tr><tr><td>A marketplace</td><td><code>/marketplace add you/my-marketplace</code>, then <code>/marketplace install my-continuum-plugin@my-marketplace</code></td></tr></tbody></table>
+<p>A marketplace is a Git repository with a catalog file and, usually, the plugins themselves:</p>
+<pre><code class="language-text">my-marketplace/
+  .continuum-plugin/
+    marketplace.json
+  plugins/
+    my-continuum-plugin/
+      package.json
+      src/main.ts
+</code></pre>
+<pre><code class="language-json">{
+  &quot;name&quot;: &quot;my-marketplace&quot;,
+  &quot;owner&quot;: { &quot;name&quot;: &quot;Your Name&quot; },
+  &quot;plugins&quot;: [
+    {
+      &quot;name&quot;: &quot;my-continuum-plugin&quot;,
+      &quot;description&quot;: &quot;What this plugin adds&quot;,
+      &quot;version&quot;: &quot;1.0.0&quot;,
+      &quot;source&quot;: &quot;./plugins/my-continuum-plugin&quot;
+    }
+  ]
+}
+</code></pre>
+<ul>
+<li><code>name</code>, <code>owner.name</code>, and <code>plugins</code> are required. Each plugin needs <code>name</code> and <code>source</code>.</li>
+<li>Names use letters, digits, <code>-</code>, and <code>.</code>, start and end with a letter or digit, and are at most 64 characters.</li>
+<li>A <code>source</code> string starts with <code>./</code> and stays inside the repository.</li>
+<li>To point at another repository, use an object: <code>{ &quot;source&quot;: &quot;github&quot;, &quot;repo&quot;: &quot;org/repo&quot;, &quot;ref&quot;: &quot;v1.0.0&quot;, &quot;sha&quot;: &quot;...&quot; }</code>. <code>url</code> and <code>git-subdir</code> sources work the same way. Pin <code>sha</code> so installs are reproducible.</li>
+<li>Set <code>version</code>. <code>/marketplace upgrade</code> compares it to decide whether a plugin is outdated.</li>
+<li>To serve Claude Code users from the same repository, put the catalog at <code>.claude-plugin/marketplace.json</code>. Continuum reads it when <code>.continuum-plugin/marketplace.json</code> is absent.</li>
+</ul>
+<p>Test the catalog locally before you push:</p>
+<pre><code class="language-text">/marketplace add ./my-marketplace
+/marketplace discover my-marketplace
+/marketplace install --scope project my-continuum-plugin@my-marketplace
+</code></pre>
+<p>Then push the repository and share its <code>owner/repo</code> name.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>Extensions run in the Continuum process with your permissions. There is no sandbox.</li>
+<li><code>continuum --no-tools</code> does not load extensions at all, and it cannot be combined with <code>-e</code>.</li>
+<li><code>ctx.ui.setHeader</code> and <code>ctx.ui.setFooter</code> do nothing in the terminal UI.</li>
+</ul>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<table><thead><tr><th>Symptom</th><th>Fix</th></tr></thead><tbody><tr><td>The extension does not load</td><td>Read the log in <code>~/.continuum/logs/</code>. Failed loads are recorded with the path and the error.</td></tr><tr><td>The error says an import of <code>pi-tui</code> is no longer provided</td><td>Port the UI code. See <a href="#migrate-an-older-extension">Migrate an older extension</a>.</td></tr><tr><td><strong>ExtensionRuntimeNotInitializedError</strong></td><td>You called an action such as <code>pi.sendMessage()</code> in the factory. Move it into a handler.</td></tr><tr><td>A command does not appear</td><td>Its name matches a built-in command. Rename it.</td></tr><tr><td>A shortcut does nothing</td><td>The chord is reserved or taken. Check it with <code>pi.getShortcutConflict(chord)</code>.</td></tr><tr><td>Every tool call is blocked</td><td>A <code>tool_call</code> handler throws or times out. Check the log.</td></tr><tr><td>It works in the terminal but not in <code>continuum -p</code> or RPC</td><td>Check <code>ctx.hasUI</code> and <code>ctx.mode</code> before you use dialogs or custom views.</td></tr><tr><td>A hook file placed in <code>hooks/</code> never runs</td><td>Move the file into <code>hooks/pre/</code> or <code>hooks/post/</code>.</td></tr></tbody></table>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="/continuum/docs/extend" data-discover="true">Ways to extend Continuum</a>: check that an extension is the right tool.</li>
+<li><a href="/continuum/docs/plugins" data-discover="true">Plugins &amp; marketplaces</a>: how users install what you publish.</li>
+<li><a href="/continuum/docs/sdk" data-discover="true">SDK</a>: embed Continuum in your own program instead of extending it.</li>
+<li><a href="/continuum/docs/approvals" data-discover="true">Tool approvals</a>: how the <code>approval</code> tier of your tool is enforced.</li>
+</ul></article></div><script>$RC("B:1","S:1")</script></div>
+    <!--email_on-->
+  </body>
+</html>

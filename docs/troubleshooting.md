@@ -1,0 +1,179 @@
+# Troubleshooting
+
+> Match your symptom to a fix, and collect the right details when you need to report a bug.
+
+Find your symptom in the tables below. Each row gives the shortest fix that works. If nothing matches, [collect diagnostics](#collect-diagnostics) and [report the bug](#report-a-bug).
+
+Three commands answer most questions:
+
+```sh
+continuum --version     # which Continuum is running
+continuum models        # which models Continuum can use
+continuum usage         # which accounts are signed in, and their limits
+```
+
+## Install and PATH
+
+| Symptom | Fix |
+|---|---|
+| `continuum: command not found` after `bun setup` | `bun setup` links `continuum` into Bun's global bin folder. Add the folder that `bun pm -g bin` prints to your `PATH`, then open a new terminal. |
+| `continuum` starts a different install | An older install comes first on your `PATH`. Remove it, or move Bun's global bin folder ahead of it. |
+| `bun setup` fails while building the native addon | Install the Rust toolchain named in `rust-toolchain.toml`, then run `bun setup` again. |
+| `continuum --version` shows an old version after an update | Run `git pull && bun setup` in your checkout, not `continuum update`. Check that `which continuum` points at that checkout. |
+| Continuum switches to a temporary directory at startup | You started it in your home folder. Start it in a project folder, or pass `--allow-home`. |
+
+See [Install & update](https://swcstudiospace.github.io/continuum/docs/install).
+
+## Sign-in
+
+| Symptom | Fix |
+|---|---|
+| **No model selected.** | No provider is connected. Run `/login`, or set an API key variable such as `ANTHROPIC_API_KEY`, then pick a model with `/model`. |
+| The browser sign-in cannot reach Continuum (remote machine, SSH, container) | Finish the sign-in in a browser on your own machine, copy the address it ends on, and paste it into Continuum: `/login <redirect URL>`. |
+| You want to sign in without starting a session | Run `continuum login`, or `continuum login <provider>`. |
+| `continuum usage` says **No credentials found.** | Nothing is stored yet. Sign in with `/login` or `continuum login`. |
+| A sign-in stopped working | Sign in again with `/login <provider>`. If it keeps failing, run `/logout <provider>` first. |
+| An API key in your environment is ignored | Check that the variable is set in the shell that starts Continuum, and that its name matches [Environment variables](https://swcstudiospace.github.io/continuum/docs/env). For Anthropic, `ANTHROPIC_OAUTH_TOKEN` wins over `ANTHROPIC_API_KEY`. |
+| You need the same sign-ins on another machine | Run `continuum auth export` on the first machine and `continuum auth import <file>` on the second. Treat the file as a secret. |
+
+See [Providers](https://swcstudiospace.github.io/continuum/docs/providers) and [Credentials & secrets](https://swcstudiospace.github.io/continuum/docs/secrets).
+
+## Missing models
+
+| Symptom | Fix |
+|---|---|
+| A model you expect is not in `/model` | Run `continuum models <provider>` to see what that provider offers your account. If the provider is missing, sign in to it. |
+| A new model has not appeared | Run `continuum models refresh` to fetch a fresh model list. |
+| **Unknown model:** followed by your text | The name matched nothing. Run `continuum models find <text>` to get the exact ID. With a provider prefix, the ID must be exact: `openai/gpt-5.2`. |
+| `continuum models` prints **No models available. Set API keys in environment variables.** | No provider is connected. Sign in with `continuum login` or set a key. |
+| A local model server is not detected | Check that the server is running and that Continuum looks at the right address. See `OLLAMA_BASE_URL`, `LM_STUDIO_BASE_URL`, and `LLAMA_CPP_BASE_URL` in [Environment variables](https://swcstudiospace.github.io/continuum/docs/env). |
+
+See [Models & roles](https://swcstudiospace.github.io/continuum/docs/roles) and [Custom & local models](https://swcstudiospace.github.io/continuum/docs/custom-models).
+
+## Rate limits and usage limits
+
+| Symptom | Fix |
+|---|---|
+| A turn fails with a rate-limit or usage-limit error | Run `/usage` to see each account's usage and limits. |
+| You want to keep working now | Switch to another model for this session with `/switch <model>`. |
+| You want the work to continue when the limit resets | Run `/schedule reset <prompt>`. Continuum sends the prompt when the limit resets. |
+| You have a saved reset | Spend it with `/usage reset`. |
+| You hit limits often | Set fallback models in `retry.fallbackChains`, so Continuum moves to the next model on its own. See [Models & roles](https://swcstudiospace.github.io/continuum/docs/roles). |
+| Usage numbers look stale | Run `continuum usage invalidate`, then `continuum usage`. |
+
+Continuum retries failed requests on its own (`retry.enabled`, on by default, up to `retry.maxRetries` attempts, default `10`). See [Speed, usage & cost](https://swcstudiospace.github.io/continuum/docs/usage).
+
+## Slow or stuck turns
+
+| Symptom | Fix |
+|---|---|
+| Continuum is still working and you want it to stop | Press `Esc`. Your session and its history stay intact. |
+| A turn failed partway | Press `F5` or run `/retry`. |
+| Requests to the provider keep failing the same way | Run `/fresh` to reset the connection state with the provider, then retry. The transcript does not change. |
+| Everything got slower late in a long session | The context is full. Run `/context` to see what uses it, then `/compact`. See [Context & compaction](https://swcstudiospace.github.io/continuum/docs/context). |
+| Continuum is waiting and you do not know for what | The lines under the working row name the background jobs still running. Run `/jobs` for all of them, and `/hub` to see subagents. A pending approval or question also blocks the turn. |
+| A shell command never returns | It may be waiting for input. Press `Esc`, then ask Continuum to run it without prompts or in the background. |
+| The model is slow, not Continuum | Try `/fast` on models that support it, or switch models with `/switch`. |
+| The interface itself is sluggish or frozen | Run `/debug` and choose **Report: performance issue**. If you cannot type, run `continuum debug profile <pid>` from another terminal. |
+| Continuum hangs before the prompt appears | Start it with `CONTINUUM_DEBUG_STARTUP=1 continuum` to print each startup phase, and note the last one shown. |
+
+## Terminal display
+
+| Symptom | Fix |
+|---|---|
+| The screen is garbled or misaligned | Press `Alt+L` to redraw. |
+| `Shift+Enter` sends the message | Your terminal does not report that key. Use `Ctrl+J` or `Alt+Enter` for a new line. |
+| `Ctrl+Enter` does nothing | Windows Terminal does not send it. Use `Ctrl+Q`. |
+| Images show as broken characters, or not at all | Set `CONTINUUM_FORCE_IMAGE_PROTOCOL` to `kitty`, `iterm2`, `sixel`, or `none` to match your terminal. |
+| Animations flicker or distract | Start with `--motion reduced` or `--motion none`, or set `tui.motion`. |
+| Pasting an image does nothing on Windows | Use `Alt+V`. |
+| Colors, links, or notifications do not work | Run `/debug` and choose **Test: terminal protocols** to see what your terminal supports. |
+| You need to describe your terminal in a bug report | Run `/debug` and choose **View: terminal state**. |
+
+See [Keybindings](https://swcstudiospace.github.io/continuum/docs/keybindings) for key problems and [Themes & status line](https://swcstudiospace.github.io/continuum/docs/themes) for colors and symbols.
+
+## MCP servers
+
+| Symptom | Fix |
+|---|---|
+| A server's tools are missing | Run `/mcp list` to see each server's state, then `/mcp test <name>` to try the connection and read the error. |
+| A server connected late or dropped | Run `/mcp reconnect <name>`. To reload every server and its tools, run `/mcp reload`. |
+| A server needs you to sign in again | Run `/mcp reauth <name>`. |
+| A server is listed but turned off | Run `/mcp enable <name>`. |
+| A slow server times out | Raise the request limit with `CONTINUUM_MCP_TIMEOUT_MS`, in milliseconds. The default is `30000`. |
+| A slow server is not ready when the session starts | Interactive startup waits `250` ms by default, then servers finish connecting while you work. Raise `mcp.startupTimeoutMs` to wait longer. |
+| No MCP servers load at all | Check that you did not start with `--no-tools`. |
+| A CI run should fail when a server is down | Set `CONTINUUM_MCP_REQUIRE_READY=1`. |
+
+See [MCP servers](https://swcstudiospace.github.io/continuum/docs/mcp).
+
+## Plugins, extensions, and skills
+
+| Symptom | Fix |
+|---|---|
+| A plugin does not load | Run `continuum plugin doctor`. Add `--fix` to let it repair what it can. |
+| You do not know what is loaded | Run `/extensions` in a session, or `continuum plugin list` from the shell. |
+| A plugin's new skills or commands do not appear | Run `/reload keep`. Extension hooks and tools need a restart. |
+| A plugin is installed but inactive | Run `continuum plugin enable <name>`. |
+| You suspect an extension causes a problem | Start with `continuum --no-extensions`. If the problem goes away, turn extensions back on one at a time in `/extensions`. |
+| A skill does not show up | Run `continuum skill list` to see which skills a session in this folder loads, with warnings. |
+| A setting has no effect | Run `continuum config get <key>` to see the value Continuum uses. A project settings file, an environment variable, or a launch flag may override yours. |
+
+See [Plugins & marketplaces](https://swcstudiospace.github.io/continuum/docs/plugins), [Skills](https://swcstudiospace.github.io/continuum/docs/skills), and [Settings](https://swcstudiospace.github.io/continuum/docs/settings).
+
+## Collect diagnostics
+
+### From inside a session
+
+Run `/debug` to open the debug menu.
+
+| Menu item | What you get |
+|---|---|
+| **Report: dump session** | A report bundle, written immediately. |
+| **Report: performance issue** | A CPU profile while you reproduce the problem, then a bundle. |
+| **Report: memory issue** | Memory statistics and a bundle. |
+| **View: recent logs** | The last 50 log entries. |
+| **View: system info** | Details about your environment. |
+| **View: terminal state** | What Continuum detected about your terminal. |
+| **Test: terminal protocols** | A visual test of styling, links, graphics, and notifications. |
+| **Export: TUI transcript** | The visible conversation as a text file. |
+
+### From another terminal
+
+Use `continuum debug` when the session does not respond to typing. It needs the process ID of the running Continuum, which you can find with `ps`.
+
+```sh
+continuum debug profile 12345              # 10-second CPU profile
+continuum debug profile 12345 --seconds 30
+continuum debug report 12345               # the same bundle as "Report: dump session"
+continuum debug memory 12345               # memory statistics and a bundle
+```
+
+Results are saved in `~/.continuum/reports`, and the command prints the path. `continuum debug` works only on a running Continuum session. A session that is completely frozen cannot answer; in that case, send the log file instead.
+
+### Logs and session copies
+
+| You need | Where to get it |
+|---|---|
+| Log files | `~/.continuum/logs`, one file per day and process. |
+| Less or more log detail | Set `CONTINUUM_LOG_LEVEL` to `error`, `warn`, `info`, or `debug`. |
+| A session you can share safely | Run `/dump anon` in the session, or `continuum anonymize` from the shell. Both write a copy with contents redacted and structure kept. |
+| The full transcript | Run `/dump`, or `/dump all` for a zip that includes subagents. This can contain code and secrets. |
+
+> **Warning:** Report bundles, logs, and plain transcripts can contain your code, prompts, and file paths. Read them before you attach them to a public issue, or send the anonymized copy.
+
+## Report a bug
+
+Open an issue in the [Continuum repository](https://github.com/swcstudiospace/continuum/issues). Include:
+
+1. The output of `continuum --version`.
+2. Your operating system and terminal.
+3. What you did, what you expected, and what happened, with the exact error text.
+4. A report bundle from `/debug` or `continuum debug report`, or an anonymized session from `continuum anonymize`.
+
+## Related
+
+- [CLI reference](https://swcstudiospace.github.io/continuum/docs/cli): every command used on this page
+- [Environment variables](https://swcstudiospace.github.io/continuum/docs/env): the variables used on this page
+- [Keybindings](https://swcstudiospace.github.io/continuum/docs/keybindings): fix shortcuts that do not work
+- [Install & update](https://swcstudiospace.github.io/continuum/docs/install): install, update, or remove Continuum

@@ -1,0 +1,94 @@
+import{t as e}from"./jsx-runtime-BHwPObl3.js";import{n as t}from"./lib-RSm_LT27.js";var n=e(),r={group:`Customize`,slug:`context-files`,title:`Context files`,lede:`Write your project's rules once in AGENTS.md and have Continuum follow them in every session.`};function i(e){let r={a:`a`,blockquote:`blockquote`,code:`code`,h2:`h2`,li:`li`,ol:`ol`,p:`p`,pre:`pre`,strong:`strong`,table:`table`,tbody:`tbody`,td:`td`,th:`th`,thead:`thead`,tr:`tr`,ul:`ul`,...t(),...e.components};return(0,n.jsxs)(n.Fragment,{children:[(0,n.jsx)(r.p,{children:`A context file is a Markdown file of standing instructions. Continuum finds it when a session starts and sends it to the model with every request, so you do not repeat build commands or conventions in each prompt.`}),`
+`,(0,n.jsxs)(r.p,{children:[`Use a context file for things that apply to almost every task. For a procedure that matters only sometimes, write a `,(0,n.jsx)(r.a,{href:`/docs/skills`,children:`skill`}),` instead: the model loads a skill only when the task calls for it.`]}),`
+`,(0,n.jsx)(r.h2,{id:`write-your-first-context-file`,children:`Write your first context file`}),`
+`,(0,n.jsxs)(r.p,{children:[`Put `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),` in the root of your repository:`]}),`
+`,(0,n.jsx)(r.pre,{children:(0,n.jsx)(r.code,{className:`language-md`,children:`# Project instructions
+
+## Build and test
+- Install dependencies with \`bun install\`.
+- Run tests with \`bun test\`. Run one file with \`bun test path/to/file.test.ts\`.
+
+## Conventions
+- Never edit files under \`src/generated/\`.
+- Public API changes need a changelog entry.
+`})}),`
+`,(0,n.jsx)(r.p,{children:`Start Continuum anywhere inside the repository. The file is already in context; you do not ask Continuum to read it.`}),`
+`,(0,n.jsxs)(r.p,{children:[`To get a first draft, run `,(0,n.jsx)(r.code,{children:`/init`}),`. Continuum explores the codebase and writes an `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),` for you to edit.`]}),`
+`,(0,n.jsx)(r.p,{children:`Keep the file short and specific. Every line is sent on every request, and vague advice crowds out the rules that matter.`}),`
+`,(0,n.jsx)(r.h2,{id:`where-continuum-looks`,children:`Where Continuum looks`}),`
+`,(0,n.jsx)(r.p,{children:`Continuum reads plain Markdown files with these names. No frontmatter or configuration is needed.`}),`
+`,(0,n.jsxs)(r.table,{children:[(0,n.jsx)(r.thead,{children:(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.th,{children:`File`}),(0,n.jsx)(r.th,{children:`Scope`}),(0,n.jsx)(r.th,{children:`How Continuum finds it`})]})}),(0,n.jsxs)(r.tbody,{children:[(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:(0,n.jsx)(r.code,{children:`AGENTS.md`})}),(0,n.jsx)(r.td,{children:`Project`}),(0,n.jsx)(r.td,{children:`In the directory you start Continuum from and each parent up to the repository root.`})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:(0,n.jsx)(r.code,{children:`CLAUDE.md`})}),(0,n.jsx)(r.td,{children:`Project`}),(0,n.jsxs)(r.td,{children:[`Same as `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),`.`]})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:(0,n.jsx)(r.code,{children:`.continuum/AGENTS.md`})}),(0,n.jsx)(r.td,{children:`Project`}),(0,n.jsxs)(r.td,{children:[`In the nearest `,(0,n.jsx)(r.code,{children:`.continuum`}),` directory that has files in it, walking up to the repository root.`]})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:(0,n.jsx)(r.code,{children:`.claude/CLAUDE.md`})}),(0,n.jsx)(r.td,{children:`Project`}),(0,n.jsx)(r.td,{children:`Only in the directory you start Continuum from.`})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsxs)(r.td,{children:[(0,n.jsx)(r.code,{children:`.agents/AGENTS.md`}),` or `,(0,n.jsx)(r.code,{children:`.agent/AGENTS.md`})]}),(0,n.jsx)(r.td,{children:`Project`}),(0,n.jsx)(r.td,{children:`In each directory up to the repository root.`})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:(0,n.jsx)(r.code,{children:`~/.continuum/agent/AGENTS.md`})}),(0,n.jsx)(r.td,{children:`User`}),(0,n.jsx)(r.td,{children:`Applies to every project.`})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsxs)(r.td,{children:[(0,n.jsx)(r.code,{children:`~/.agents/AGENTS.md`}),` or `,(0,n.jsx)(r.code,{children:`~/.agent/AGENTS.md`})]}),(0,n.jsx)(r.td,{children:`User`}),(0,n.jsx)(r.td,{children:`Applies to every project, if the file above does not exist.`})]})]})]}),`
+`,(0,n.jsxs)(r.p,{children:[`When the repository sits inside your home directory, the walk for `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),` and `,(0,n.jsx)(r.code,{children:`CLAUDE.md`}),` continues above the repository root, through each enclosing folder, and stops before your home directory. A file such as `,(0,n.jsx)(r.code,{children:`~/work/AGENTS.md`}),` therefore applies to every repository under `,(0,n.jsx)(r.code,{children:`~/work`}),`.`]}),`
+`,(0,n.jsxs)(r.p,{children:[`Continuum does not read context files from another agent's home directory, such as `,(0,n.jsx)(r.code,{children:`~/.claude/CLAUDE.md`}),` or `,(0,n.jsx)(r.code,{children:`~/.codex/AGENTS.md`}),`. It also does not read instruction files for Cursor, Windsurf, Cline, Gemini CLI, GitHub Copilot, or VS Code. Move that guidance into `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),` or `,(0,n.jsx)(r.code,{children:`~/.continuum/agent/AGENTS.md`}),`.`]}),`
+`,(0,n.jsxs)(r.p,{children:[`With a named profile, the user file lives in `,(0,n.jsx)(r.code,{children:`~/.continuum/profiles/<name>/agent/`}),` instead of `,(0,n.jsx)(r.code,{children:`~/.continuum/agent/`}),`.`]}),`
+`,(0,n.jsx)(r.h2,{id:`which-file-wins`,children:`Which file wins`}),`
+`,(0,n.jsx)(r.p,{children:`Continuum keeps one user file and one project file per directory.`}),`
+`,(0,n.jsx)(r.p,{children:`When one directory has several candidates, the first match in this list is loaded and the others are skipped:`}),`
+`,(0,n.jsxs)(r.ol,{children:[`
+`,(0,n.jsx)(r.li,{children:(0,n.jsx)(r.code,{children:`.continuum/AGENTS.md`})}),`
+`,(0,n.jsx)(r.li,{children:(0,n.jsx)(r.code,{children:`.claude/CLAUDE.md`})}),`
+`,(0,n.jsxs)(r.li,{children:[(0,n.jsx)(r.code,{children:`.agents/AGENTS.md`}),` or `,(0,n.jsx)(r.code,{children:`.agent/AGENTS.md`})]}),`
+`,(0,n.jsx)(r.li,{children:(0,n.jsx)(r.code,{children:`AGENTS.md`})}),`
+`,(0,n.jsx)(r.li,{children:(0,n.jsx)(r.code,{children:`CLAUDE.md`})}),`
+`]}),`
+`,(0,n.jsx)(r.p,{children:`Files in different directories do not compete. They all load, ordered from the most general to the most local: the user file first, then the outermost project file, then each closer one. The file nearest to where you started Continuum comes last, which gives it the most weight.`}),`
+`,(0,n.jsx)(r.pre,{children:(0,n.jsx)(r.code,{className:`language-text`,children:`~/.continuum/agent/AGENTS.md              user
+~/work/repo/AGENTS.md               repository root
+~/work/repo/packages/api/AGENTS.md  package
+`})}),`
+`,(0,n.jsxs)(r.p,{children:[`Starting Continuum in `,(0,n.jsx)(r.code,{children:`packages/api`}),` loads all three in that order. Put shared rules in the root file and package-specific commands in the package file. Do not copy the root file into each package.`]}),`
+`,(0,n.jsx)(r.h2,{id:`import-another-file`,children:`Import another file`}),`
+`,(0,n.jsxs)(r.p,{children:[`Write `,(0,n.jsx)(r.code,{children:`@`}),` followed by a path to insert that file's content in place:`]}),`
+`,(0,n.jsx)(r.pre,{children:(0,n.jsx)(r.code,{className:`language-md`,children:`# Project instructions
+
+Follow the testing guide: @docs/agent/testing.md
+Release steps are in @../RELEASE.md
+`})}),`
+`,(0,n.jsxs)(r.ul,{children:[`
+`,(0,n.jsx)(r.li,{children:`A relative path is resolved from the file that contains the import.`}),`
+`,(0,n.jsxs)(r.li,{children:[(0,n.jsx)(r.code,{children:`~/`}),` paths and absolute paths work.`]}),`
+`,(0,n.jsxs)(r.li,{children:[`The `,(0,n.jsx)(r.code,{children:`@`}),` must start a line or follow a space, so email addresses and `,(0,n.jsx)(r.code,{children:`git@github.com`}),` are left alone.`]}),`
+`,(0,n.jsx)(r.li,{children:`An import inside inline code or a fenced code block is not expanded.`}),`
+`,(0,n.jsx)(r.li,{children:`An imported file can import others, up to five levels deep.`}),`
+`,(0,n.jsxs)(r.li,{children:[`If the target cannot be read, the `,(0,n.jsx)(r.code,{children:`@path`}),` text stays as written.`]}),`
+`]}),`
+`,(0,n.jsx)(r.h2,{id:`load-a-file-with-another-name`,children:`Load a file with another name`}),`
+`,(0,n.jsxs)(r.p,{children:[`Continuum only looks for `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),` and `,(0,n.jsx)(r.code,{children:`CLAUDE.md`}),`. To load another name as well, such as a personal `,(0,n.jsx)(r.code,{children:`AGENTS.local.md`}),` that you keep out of git, add it to `,(0,n.jsx)(r.code,{children:`contextFiles.extra`}),`:`]}),`
+`,(0,n.jsx)(r.pre,{children:(0,n.jsx)(r.code,{className:`language-yaml`,children:`# ~/.continuum/agent/config.yml
+contextFiles:
+  extra:
+    - AGENTS.local.md
+`})}),`
+`,(0,n.jsxs)(r.p,{children:[`Continuum looks for each name in the same places as `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),`, and in `,(0,n.jsx)(r.code,{children:`~/.continuum/agent/`}),`. An extra file loads next to `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),`, not instead of it. Entries are file names, not paths.`]}),`
+`,(0,n.jsxs)(r.p,{children:[`In a git worktree, Continuum also checks the root of the main checkout for each extra name. That is how a gitignored `,(0,n.jsx)(r.code,{children:`AGENTS.local.md`}),` in the main checkout reaches its worktrees.`]}),`
+`,(0,n.jsx)(r.h2,{id:`keep-a-rule-in-force-for-the-whole-session`,children:`Keep a rule in force for the whole session`}),`
+`,(0,n.jsxs)(r.p,{children:[`A context file is background. In a long session the model can drift away from it. For the few rules that must never slip, use `,(0,n.jsx)(r.code,{children:`RULES.md`}),`:`]}),`
+`,(0,n.jsx)(r.pre,{children:(0,n.jsx)(r.code,{className:`language-md`,children:`Never commit or push unless the user asks.
+Do not edit generated files.
+`})}),`
+`,(0,n.jsxs)(r.table,{children:[(0,n.jsx)(r.thead,{children:(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.th,{children:`File`}),(0,n.jsx)(r.th,{children:`Scope`})]})}),(0,n.jsxs)(r.tbody,{children:[(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:(0,n.jsx)(r.code,{children:`~/.continuum/agent/RULES.md`})}),(0,n.jsx)(r.td,{children:`Every project`})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:(0,n.jsx)(r.code,{children:`.continuum/RULES.md`})}),(0,n.jsxs)(r.td,{children:[`The project, read from the nearest `,(0,n.jsx)(r.code,{children:`.continuum`}),` directory that has files in it`]})]})]})]}),`
+`,(0,n.jsxs)(r.p,{children:[`Both files load when both exist. Keep `,(0,n.jsx)(r.code,{children:`RULES.md`}),` to a handful of lines and put everything else in `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),`.`]}),`
+`,(0,n.jsxs)(r.blockquote,{children:[`
+`,(0,n.jsxs)(r.p,{children:[(0,n.jsx)(r.strong,{children:`Note:`}),` Subagents do not receive `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),`. They do receive `,(0,n.jsx)(r.code,{children:`RULES.md`}),` and `,(0,n.jsx)(r.code,{children:`CLAUDE.md`}),`. Put anything a subagent must obey in `,(0,n.jsx)(r.code,{children:`RULES.md`}),`.`]}),`
+`]}),`
+`,(0,n.jsxs)(r.p,{children:[`To catch one specific mistake at the moment the model makes it, use a `,(0,n.jsx)(r.a,{href:`/docs/ttsr`,children:`stream rule`}),` instead.`]}),`
+`,(0,n.jsx)(r.h2,{id:`change-the-system-prompt`,children:`Change the system prompt`}),`
+`,(0,n.jsxs)(r.p,{children:[`Context files add project instructions. These files change Continuum's own instructions. Each can live in `,(0,n.jsx)(r.code,{children:`.continuum/`}),` in your project or in `,(0,n.jsx)(r.code,{children:`~/.continuum/agent/`}),`.`]}),`
+`,(0,n.jsxs)(r.table,{children:[(0,n.jsx)(r.thead,{children:(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.th,{children:`File`}),(0,n.jsx)(r.th,{children:`What it does`})]})}),(0,n.jsxs)(r.tbody,{children:[(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:(0,n.jsx)(r.code,{children:`APPEND_SYSTEM.md`})}),(0,n.jsx)(r.td,{children:`Adds your text after Continuum's built-in instructions. Use this in most cases.`})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:(0,n.jsx)(r.code,{children:`SYSTEM.md`})}),(0,n.jsx)(r.td,{children:`Replaces Continuum's built-in instructions with your text. Continuum still adds context files, skills, and rules, but its own guidance on tools and workflow is gone.`})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:(0,n.jsx)(r.code,{children:`SYSTEM_TEMPLATE.md`})}),(0,n.jsx)(r.td,{children:`Replaces the built-in instructions with a template that can insert live data such as the tool list. For advanced use.`})]})]})]}),`
+`,(0,n.jsxs)(r.p,{children:[`The project file wins over the user file. For one run, `,(0,n.jsx)(r.code,{children:`--append-system-prompt`}),` and `,(0,n.jsx)(r.code,{children:`--system-prompt`}),` take text or a file path and override the files. After you edit any of them, run `,(0,n.jsx)(r.code,{children:`/reload`}),` to apply the change.`]}),`
+`,(0,n.jsx)(r.h2,{id:`turn-context-files-off`,children:`Turn context files off`}),`
+`,(0,n.jsxs)(r.table,{children:[(0,n.jsx)(r.thead,{children:(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.th,{children:`You want to`}),(0,n.jsx)(r.th,{children:`Do this`})]})}),(0,n.jsxs)(r.tbody,{children:[(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:`Skip all context files for one run`}),(0,n.jsx)(r.td,{children:(0,n.jsx)(r.code,{children:`continuum --no-context-files`})})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsxs)(r.td,{children:[`Skip `,(0,n.jsx)(r.code,{children:`RULES.md`}),` and all other rules for one run`]}),(0,n.jsx)(r.td,{children:(0,n.jsx)(r.code,{children:`continuum --no-rules`})})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:`Ignore one file name but keep the rest`}),(0,n.jsxs)(r.td,{children:[`Add `,(0,n.jsx)(r.code,{children:`context-file:project:CLAUDE.md`}),` or `,(0,n.jsx)(r.code,{children:`context-file:user:AGENTS.md`}),` to the `,(0,n.jsx)(r.code,{children:`disabledExtensions`}),` setting`]})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:`Toggle files interactively`}),(0,n.jsxs)(r.td,{children:[`Run `,(0,n.jsx)(r.code,{children:`/extensions`}),` and switch the file off`]})]})]})]}),`
+`,(0,n.jsxs)(r.p,{children:[`A disabled file does not hold its place. If `,(0,n.jsx)(r.code,{children:`.claude/CLAUDE.md`}),` is disabled and `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),` sits in the same directory, `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),` loads instead.`]}),`
+`,(0,n.jsx)(r.h2,{id:`check-what-loaded`,children:`Check what loaded`}),`
+`,(0,n.jsxs)(r.p,{children:[`Run `,(0,n.jsx)(r.code,{children:`/extensions`}),`. The dashboard lists every context file Continuum found, where it came from, and whether it is active, disabled, or shadowed by a higher-priority file.`]}),`
+`,(0,n.jsxs)(r.p,{children:[`Run `,(0,n.jsx)(r.code,{children:`/context`}),` to see how much of the context window each file uses.`]}),`
+`,(0,n.jsxs)(r.p,{children:[`Continuum reads context files when a session starts. After you edit one, run `,(0,n.jsx)(r.code,{children:`/reload`}),` to load the change into the current conversation. You do not need to restart.`]}),`
+`,(0,n.jsx)(r.h2,{id:`troubleshooting`,children:`Troubleshooting`}),`
+`,(0,n.jsxs)(r.table,{children:[(0,n.jsx)(r.thead,{children:(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.th,{children:`Symptom`}),(0,n.jsx)(r.th,{children:`Fix`})]})}),(0,n.jsxs)(r.tbody,{children:[(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:`A file does not load.`}),(0,n.jsxs)(r.td,{children:[`Check the name and its case. Only the names in the table above are read, unless you list more in `,(0,n.jsx)(r.code,{children:`contextFiles.extra`}),`.`]})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsxs)(r.td,{children:[(0,n.jsx)(r.code,{children:`.claude/CLAUDE.md`}),` loads in the repository root but not in a subdirectory.`]}),(0,n.jsxs)(r.td,{children:[`That file is read only from the directory you start Continuum in. Use a root `,(0,n.jsx)(r.code,{children:`CLAUDE.md`}),` or `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),`, which are found from any subdirectory.`]})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsxs)(r.td,{children:[(0,n.jsx)(r.code,{children:`AGENTS.md`}),` is ignored and `,(0,n.jsx)(r.code,{children:`/extensions`}),` shows it as shadowed.`]}),(0,n.jsx)(r.td,{children:`Another file in the same directory has higher priority. Remove one, or merge them.`})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsxs)(r.td,{children:[(0,n.jsx)(r.code,{children:`.continuum/AGENTS.md`}),` in the repository root is ignored in a package.`]}),(0,n.jsxs)(r.td,{children:[`The package has its own `,(0,n.jsx)(r.code,{children:`.continuum`}),` directory, and Continuum uses only the nearest one. Add `,(0,n.jsx)(r.code,{children:`.continuum/AGENTS.md`}),` there, or use plain `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),` files, which load at every level.`]})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsxs)(r.td,{children:[`Instructions from `,(0,n.jsx)(r.code,{children:`~/.claude/CLAUDE.md`}),` no longer apply.`]}),(0,n.jsxs)(r.td,{children:[`Continuum does not read other agents' home directories. Copy the text into `,(0,n.jsx)(r.code,{children:`~/.continuum/agent/AGENTS.md`}),`.`]})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsxs)(r.td,{children:[`An import stays as `,(0,n.jsx)(r.code,{children:`@path`}),`.`]}),(0,n.jsx)(r.td,{children:`Resolve the path from the importing file, and keep the token outside code spans and code blocks.`})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:`A subagent ignores a project rule.`}),(0,n.jsxs)(r.td,{children:[`Subagents do not get `,(0,n.jsx)(r.code,{children:`AGENTS.md`}),`. Move the rule to `,(0,n.jsx)(r.code,{children:`RULES.md`}),`.`]})]}),(0,n.jsxs)(r.tr,{children:[(0,n.jsx)(r.td,{children:`An edit has no effect.`}),(0,n.jsxs)(r.td,{children:[`Run `,(0,n.jsx)(r.code,{children:`/reload`}),`.`]})]})]})]}),`
+`,(0,n.jsx)(r.h2,{id:`related`,children:`Related`}),`
+`,(0,n.jsxs)(r.ul,{children:[`
+`,(0,n.jsxs)(r.li,{children:[(0,n.jsx)(r.a,{href:`/docs/skills`,children:`Skills`}),`: instructions that load only when a task needs them`]}),`
+`,(0,n.jsxs)(r.li,{children:[(0,n.jsx)(r.a,{href:`/docs/ttsr`,children:`Stream rules`}),`: correct a specific mistake as it happens`]}),`
+`,(0,n.jsxs)(r.li,{children:[(0,n.jsx)(r.a,{href:`/docs/coming-from`,children:`Coming from other agents`}),`: bring instructions over from Claude Code, Codex, or OpenCode`]}),`
+`,(0,n.jsxs)(r.li,{children:[(0,n.jsx)(r.a,{href:`/docs/settings`,children:`Settings`}),`: where `,(0,n.jsx)(r.code,{children:`contextFiles.extra`}),` and `,(0,n.jsx)(r.code,{children:`disabledExtensions`}),` are set`]}),`
+`]})]})}function a(e={}){let{wrapper:r}={...t(),...e.components};return r?(0,n.jsx)(r,{...e,children:(0,n.jsx)(i,{...e})}):i(e)}export{a as default,r as meta};
