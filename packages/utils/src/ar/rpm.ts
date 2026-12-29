@@ -9,6 +9,7 @@ import { ArchiveError, toArchiveError } from "./error";
 import { assertEntryCount, assertIndexSize, assertInMemorySize } from "./limits";
 import type { ByteSource } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions } from "./types";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const RPM_LEAD_SIZE = 96;
 const RPM_HEADER_INTRO_SIZE = 16;
@@ -56,8 +57,19 @@ function parseHeaderIntro(bytes: Uint8Array, options: FormatReadOptions, what: s
 	if (bytes.byteLength !== RPM_HEADER_INTRO_SIZE || readUInt32BE(bytes, 0) !== RPM_HEADER_MAGIC) {
 		throw new ArchiveError(`Invalid RPM package: corrupt ${what} header magic`);
 	}
-	for (let offset = 4; offset < 8; offset++) {
-		if (bytes[offset] !== 0) throw new ArchiveError(`Invalid RPM package: corrupt ${what} header reserved bytes`);
+	{
+		let cursor2 = 4;
+		const spin = (offset: number, budget: number): Break | undefined => {
+			if (!(offset < 8)) return BREAK;
+			if (bytes[offset] !== 0) throw new ArchiveError(`Invalid RPM package: corrupt ${what} header reserved bytes`);
+
+			if (budget === 0) {
+				cursor2 = offset + 1;
+				return;
+			}
+			return spin(offset + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	const indexCount = readUInt32BE(bytes, 8);
 	const dataSize = readUInt32BE(bytes, 12);
@@ -72,46 +84,88 @@ function parseHeaderIntro(bytes: Uint8Array, options: FormatReadOptions, what: s
 function validateHeaderBody(body: Uint8Array, intro: HeaderIntro, what: string): void {
 	const indexSize = intro.indexCount * RPM_INDEX_ENTRY_SIZE;
 	if (body.byteLength !== intro.bodySize) throw new ArchiveError(`Invalid RPM package: truncated ${what} header`);
-	for (let index = 0; index < intro.indexCount; index++) {
-		const recordOffset = index * RPM_INDEX_ENTRY_SIZE;
-		const tag = readUInt32BE(body, recordOffset);
-		const type = readUInt32BE(body, recordOffset + 4);
-		const offset = readUInt32BE(body, recordOffset + 8);
-		const count = readUInt32BE(body, recordOffset + 12);
-		if (offset > intro.dataSize) throw new ArchiveError(`Invalid RPM package: tag ${tag} points outside header data`);
-		const remaining = intro.dataSize - offset;
-		let elementSize = 0;
-		if (type === 1 || type === 2 || type === 7) elementSize = 1;
-		else if (type === 3) elementSize = 2;
-		else if (type === 4) elementSize = 4;
-		else if (type === 5) elementSize = 8;
-		else if (type === 0) {
-			if (count !== 0) throw new ArchiveError(`Invalid RPM package: null tag ${tag} has values`);
-			continue;
-		} else if (type === RPM_TYPE_STRING || type === 8 || type === 9) {
-			const stringCount = type === RPM_TYPE_STRING ? 1 : count;
-			if (type === RPM_TYPE_STRING && count !== 1) {
-				throw new ArchiveError(`Invalid RPM package: string tag ${tag} has an invalid count`);
-			}
-			if (stringCount > remaining) {
-				throw new ArchiveError(`Invalid RPM package: string tag ${tag} exceeds header data`);
-			}
-			let cursor = indexSize + offset;
-			const limit = indexSize + intro.dataSize;
-			for (let stringIndex = 0; stringIndex < stringCount; stringIndex++) {
-				while (cursor < limit && body[cursor] !== 0) cursor++;
-				if (cursor === limit) {
-					throw new ArchiveError(`Invalid RPM package: string tag ${tag} is not NUL-terminated`);
+	{
+		let cursor3 = 0;
+		const spin4 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < intro.indexCount)) return BREAK;
+			const recordOffset = index * RPM_INDEX_ENTRY_SIZE;
+			const tag = readUInt32BE(body, recordOffset);
+			const type = readUInt32BE(body, recordOffset + 4);
+			const offset = readUInt32BE(body, recordOffset + 8);
+			const count = readUInt32BE(body, recordOffset + 12);
+			if (offset > intro.dataSize)
+				throw new ArchiveError(`Invalid RPM package: tag ${tag} points outside header data`);
+			const remaining = intro.dataSize - offset;
+			let elementSize = 0;
+			if (type === 1 || type === 2 || type === 7) elementSize = 1;
+			else if (type === 3) elementSize = 2;
+			else if (type === 4) elementSize = 4;
+			else if (type === 5) elementSize = 8;
+			else if (type === 0) {
+				if (count !== 0) throw new ArchiveError(`Invalid RPM package: null tag ${tag} has values`);
+				{
+					if (budget2 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin4(index + 1, budget2 - 1);
 				}
-				cursor++;
+			} else if (type === RPM_TYPE_STRING || type === 8 || type === 9) {
+				const stringCount = type === RPM_TYPE_STRING ? 1 : count;
+				if (type === RPM_TYPE_STRING && count !== 1) {
+					throw new ArchiveError(`Invalid RPM package: string tag ${tag} has an invalid count`);
+				}
+				if (stringCount > remaining) {
+					throw new ArchiveError(`Invalid RPM package: string tag ${tag} exceeds header data`);
+				}
+				let cursor = indexSize + offset;
+				const limit = indexSize + intro.dataSize;
+				{
+					let cursor4 = 0;
+					const spin3 = (stringIndex: number, budget3: number): Break | undefined => {
+						if (!(stringIndex < stringCount)) return BREAK;
+						{
+							const spin2 = (budget4: number): Break | undefined => {
+								if (!(cursor < limit && body[cursor] !== 0)) return BREAK;
+								cursor++;
+								return budget4 === 0 ? undefined : spin2(budget4 - 1);
+							};
+							unfold(() => spin2(64));
+						}
+						if (cursor === limit) {
+							throw new ArchiveError(`Invalid RPM package: string tag ${tag} is not NUL-terminated`);
+						}
+						cursor++;
+
+						if (budget3 === 0) {
+							cursor4 = stringIndex + 1;
+							return;
+						}
+						return spin3(stringIndex + 1, budget3 - 1);
+					};
+					unfold(() => spin3(cursor4, 64));
+				}
+				{
+					if (budget2 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin4(index + 1, budget2 - 1);
+				}
+			} else {
+				throw new ArchiveError(`Invalid RPM package: tag ${tag} uses unknown data type ${type}`);
 			}
-			continue;
-		} else {
-			throw new ArchiveError(`Invalid RPM package: tag ${tag} uses unknown data type ${type}`);
-		}
-		if (offset % elementSize !== 0) throw new ArchiveError(`Invalid RPM package: tag ${tag} data is misaligned`);
-		if (count * elementSize > remaining)
-			throw new ArchiveError(`Invalid RPM package: tag ${tag} exceeds header data`);
+			if (offset % elementSize !== 0) throw new ArchiveError(`Invalid RPM package: tag ${tag} data is misaligned`);
+			if (count * elementSize > remaining)
+				throw new ArchiveError(`Invalid RPM package: tag ${tag} exceeds header data`);
+
+			if (budget2 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget2 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 }
 
@@ -130,7 +184,14 @@ function readHeaderString(
 	const start = indexSize + offset;
 	const limit = indexSize + dataSize;
 	let end = start;
-	while (end < limit && body[end] !== 0) end++;
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(end < limit && body[end] !== 0)) return BREAK;
+			end++;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	if (end === limit) throw new ArchiveError(`Invalid RPM package: tag ${tag} string is not NUL-terminated`);
 	if (end - start > 4096) throw new ArchiveError(`Invalid RPM package: tag ${tag} string is too large`);
 	try {
@@ -145,40 +206,58 @@ function parseMainHeader(body: Uint8Array, intro: HeaderIntro): RpmMetadata {
 	const indexSize = intro.indexCount * RPM_INDEX_ENTRY_SIZE;
 	if (body.byteLength !== intro.bodySize) throw new ArchiveError("Invalid RPM package: truncated main header");
 	const metadata: RpmMetadata = {};
-	for (let index = 0; index < intro.indexCount; index++) {
-		const recordOffset = index * RPM_INDEX_ENTRY_SIZE;
-		const tag = readUInt32BE(body, recordOffset);
-		const type = readUInt32BE(body, recordOffset + 4);
-		const offset = readUInt32BE(body, recordOffset + 8);
-		const count = readUInt32BE(body, recordOffset + 12);
-		if (offset > intro.dataSize) throw new ArchiveError(`Invalid RPM package: tag ${tag} points outside header data`);
-		if (
-			tag !== RPM_TAG_NAME &&
-			tag !== RPM_TAG_VERSION &&
-			tag !== RPM_TAG_PAYLOAD_FORMAT &&
-			tag !== RPM_TAG_PAYLOAD_COMPRESSOR &&
-			tag !== RPM_TAG_PAYLOAD_FLAGS
-		) {
-			continue;
-		}
-		const value = readHeaderString(body, indexSize, intro.dataSize, offset, count, type, tag);
-		switch (tag) {
-			case RPM_TAG_NAME:
-				metadata.name = value;
-				break;
-			case RPM_TAG_VERSION:
-				metadata.version = value;
-				break;
-			case RPM_TAG_PAYLOAD_FORMAT:
-				metadata.payloadFormat = value;
-				break;
-			case RPM_TAG_PAYLOAD_COMPRESSOR:
-				metadata.payloadCompressor = value;
-				break;
-			case RPM_TAG_PAYLOAD_FLAGS:
-				metadata.payloadFlags = value;
-				break;
-		}
+	{
+		let cursor5 = 0;
+		const spin6 = (index: number, budget6: number): Break | undefined => {
+			if (!(index < intro.indexCount)) return BREAK;
+			const recordOffset = index * RPM_INDEX_ENTRY_SIZE;
+			const tag = readUInt32BE(body, recordOffset);
+			const type = readUInt32BE(body, recordOffset + 4);
+			const offset = readUInt32BE(body, recordOffset + 8);
+			const count = readUInt32BE(body, recordOffset + 12);
+			if (offset > intro.dataSize)
+				throw new ArchiveError(`Invalid RPM package: tag ${tag} points outside header data`);
+			if (
+				tag !== RPM_TAG_NAME &&
+				tag !== RPM_TAG_VERSION &&
+				tag !== RPM_TAG_PAYLOAD_FORMAT &&
+				tag !== RPM_TAG_PAYLOAD_COMPRESSOR &&
+				tag !== RPM_TAG_PAYLOAD_FLAGS
+			) {
+				{
+					if (budget6 === 0) {
+						cursor5 = index + 1;
+						return;
+					}
+					return spin6(index + 1, budget6 - 1);
+				}
+			}
+			const value = readHeaderString(body, indexSize, intro.dataSize, offset, count, type, tag);
+			switch (tag) {
+				case RPM_TAG_NAME:
+					metadata.name = value;
+					break;
+				case RPM_TAG_VERSION:
+					metadata.version = value;
+					break;
+				case RPM_TAG_PAYLOAD_FORMAT:
+					metadata.payloadFormat = value;
+					break;
+				case RPM_TAG_PAYLOAD_COMPRESSOR:
+					metadata.payloadCompressor = value;
+					break;
+				case RPM_TAG_PAYLOAD_FLAGS:
+					metadata.payloadFlags = value;
+					break;
+			}
+
+			if (budget6 === 0) {
+				cursor5 = index + 1;
+				return;
+			}
+			return spin6(index + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor5, 64));
 	}
 	return metadata;
 }
@@ -273,10 +352,21 @@ async function readRpmArchive(source: ByteSource, options: FormatReadOptions): P
 		throw new ArchiveError("Invalid RPM package: truncated signature header");
 	}
 	validateHeaderBody(signatureBodyAndPadding.subarray(0, signatureIntro.bodySize), signatureIntro, "signature");
-	for (let offset = signatureIntro.bodySize; offset < signatureBodyAndPadding.byteLength; offset++) {
-		if (signatureBodyAndPadding[offset] !== 0) {
-			throw new ArchiveError("Invalid RPM package: non-zero signature alignment padding");
-		}
+	{
+		let cursor6 = signatureIntro.bodySize;
+		const spin7 = (offset: number, budget7: number): Break | undefined => {
+			if (!(offset < signatureBodyAndPadding.byteLength)) return BREAK;
+			if (signatureBodyAndPadding[offset] !== 0) {
+				throw new ArchiveError("Invalid RPM package: non-zero signature alignment padding");
+			}
+
+			if (budget7 === 0) {
+				cursor6 = offset + 1;
+				return;
+			}
+			return spin7(offset + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor6, 64));
 	}
 
 	const mainIntroBytes = await readExact(

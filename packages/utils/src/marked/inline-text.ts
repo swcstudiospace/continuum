@@ -3,6 +3,7 @@
  * tells the bare-URL rule where it can match) and how it is appended ({@link TextRun}).
  */
 import type { Lexer, Token, TokenizerExtension, TokenizerStartFromFunction, Tokens } from "./core";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // Where plain text can end: the characters that start other inline tokens, and
 // the scheme alternatives of the bare-URL rule. Global so a search can resume
@@ -134,12 +135,33 @@ class RootTextStops {
 	/** The first offset at or after `from` that starts a match of `/[A-Za-z0-9._+-]+@/`, recording its "@". */
 	#seekMail(from: number): number {
 		const src = this.#src;
-		for (let at = src.indexOf("@", from + 1); at !== -1; at = src.indexOf("@", at + 1)) {
-			let start = at;
-			while (start > from && isMailLocalChar(src.charCodeAt(start - 1))) start--;
-			if (start < at) {
-				this.#mailAt = at;
-				return start;
+		let at = src.indexOf("@", from + 1);
+		// Most sources have none: answer without allocating the walk.
+		if (at === -1) return Infinity;
+		{
+			const spin2 = (budget: number): Returned<number> | Break | undefined => {
+				if (!(at !== -1)) return BREAK;
+				{
+					let start = at;
+					{
+						const spin = (budget2: number): Break | undefined => {
+							if (!(start > from && isMailLocalChar(src.charCodeAt(start - 1)))) return BREAK;
+							start--;
+							return budget2 === 0 ? undefined : spin(budget2 - 1);
+						};
+						unfold(() => spin(64));
+					}
+					if (start < at) {
+						this.#mailAt = at;
+						return returning(start);
+					}
+				}
+				at = src.indexOf("@", at + 1);
+				return budget === 0 ? undefined : spin2(budget - 1);
+			};
+			{
+				const walked = unfold(() => spin2(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 		return Infinity;
@@ -148,15 +170,37 @@ class RootTextStops {
 	/** The first offset at or after `from` that starts a match of `/(?: {2,}|\\)\n/`, recording its "\n". */
 	#seekHardBreak(from: number): number {
 		const src = this.#src;
-		for (let end = src.indexOf("\n", from + 1); end !== -1; end = src.indexOf("\n", end + 1)) {
-			let start = end;
-			while (start > from && src.charCodeAt(start - 1) === 0x20 /* space */) start--;
-			if (end - start < 2) {
-				if (src.charCodeAt(end - 1) !== 0x5c /* \ */) continue;
-				start = end - 1;
+		let end = src.indexOf("\n", from + 1);
+		// Most sources have none: answer without allocating the walk.
+		if (end === -1) return Infinity;
+		{
+			const spin4 = (budget3: number): Returned<number> | Break | undefined => {
+				if (!(end !== -1)) return BREAK;
+				{
+					let start = end;
+					{
+						const spin3 = (budget4: number): Break | undefined => {
+							if (!(start > from && src.charCodeAt(start - 1) === 0x20)) return BREAK;
+							start--;
+							return budget4 === 0 ? undefined : spin3(budget4 - 1);
+						};
+						unfold(() => spin3(64));
+					}
+					if (end - start < 2) {
+						if (src.charCodeAt(end - 1) !== 0x5c /* \ */) {
+							end = src.indexOf("\n", end + 1);
+							return budget3 === 0 ? undefined : spin4(budget3 - 1);
+						}
+						start = end - 1;
+					}
+					this.#hardBreakAt = end;
+					return returning(start);
+				}
+			};
+			{
+				const walked1 = unfold(() => spin4(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
-			this.#hardBreakAt = end;
-			return start;
 		}
 		return Infinity;
 	}
@@ -238,13 +282,13 @@ export class TextStops {
 		// Only a lexer with inline extensions enters the loop. The JIT can hoist a hint it inlined from another lexer's
 		// extension, such as a search of `rest`, ahead of the loop, where it would run at every text step.
 		if (extensions.length !== 0) {
-			for (const extension of extensions) {
+			each(extensions, extension => {
 				// A hint at `pos` itself yields 0, which is ignored exactly like `start` returning 0.
 				const hint = extension.startFrom
 					? this.#startFrom(extension, extension.startFrom, pos) - pos
 					: extension.start?.call({ lexer }, rest);
 				if (typeof hint === "number" && hint > 0 && hint < next) next = hint;
-			}
+			});
 		}
 		// `slice` reads a fractional hint from `start` as its integer part.
 		return Math.trunc(next);

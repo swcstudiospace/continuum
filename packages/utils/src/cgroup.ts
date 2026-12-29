@@ -10,6 +10,8 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Limits the kernel enforces on this process's cgroup; a field is absent when unlimited or unknown. */
 export interface CgroupLimits {
@@ -34,34 +36,34 @@ export function readCgroupLimits(root = "/"): CgroupLimits {
 	let memoryBytes: number | undefined;
 	let cpuCores: number | undefined;
 	// `hierarchy-ID:controller-list:cgroup-path`; v2's single hierarchy lists no controllers.
-	for (const line of membership.split("\n")) {
+	each(membership.split("\n"), line => {
 		const first = line.indexOf(":");
 		const second = line.indexOf(":", first + 1);
-		if (first < 0 || second < 0) continue;
+		if (first < 0 || second < 0) return;
 		const controllers = line.slice(first + 1, second);
 		const cgroup = line.slice(second + 1);
 		if (controllers === "") {
-			for (const dir of ancestry(mount, cgroup)) {
+			each(ancestry(mount, cgroup), dir => {
 				memoryBytes = tighter(memoryBytes, parseCount(readText(path.join(dir, "memory.max"))));
 				cpuCores = tighter(cpuCores, parseCpuMax(readText(path.join(dir, "cpu.max"))));
-			}
-			continue;
+			});
+			return;
 		}
 		const names = controllers.split(",");
 		if (names.includes("memory")) {
-			for (const dir of ancestry(v1Mount(mount, controllers, "memory"), cgroup)) {
+			each(ancestry(v1Mount(mount, controllers, "memory"), cgroup), dir => {
 				const limit = parseCount(readText(path.join(dir, "memory.limit_in_bytes")));
 				memoryBytes = tighter(memoryBytes, limit !== undefined && limit < V1_UNLIMITED ? limit : undefined);
-			}
+			});
 		}
 		if (names.includes("cpu")) {
-			for (const dir of ancestry(v1Mount(mount, controllers, "cpu"), cgroup)) {
+			each(ancestry(v1Mount(mount, controllers, "cpu"), cgroup), dir => {
 				const quota = parseCount(readText(path.join(dir, "cpu.cfs_quota_us")));
 				const period = parseCount(readText(path.join(dir, "cpu.cfs_period_us")));
 				if (quota !== undefined && period) cpuCores = tighter(cpuCores, quota / period);
-			}
+			});
 		}
-	}
+	});
 	const limits: CgroupLimits = {};
 	if (memoryBytes !== undefined) limits.memoryBytes = memoryBytes;
 	if (cpuCores !== undefined) limits.cpuCores = cpuCores;
@@ -79,13 +81,14 @@ function v1Mount(mount: string, controllers: string, name: string): string {
  * (a container without its own cgroup namespace sees the host's path but mounts only its own cgroup) are
  * skipped by the reads.
  */
-function* ancestry(mount: string, cgroup: string): Generator<string> {
-	let dir = path.posix.normalize(`/${cgroup}`);
-	while (true) {
-		yield path.join(mount, dir);
-		if (dir === "/") return;
-		dir = path.posix.dirname(dir);
-	}
+function ancestry(mount: string, cgroup: string): Generator<string> {
+	let dir: string | undefined = path.posix.normalize(`/${cgroup}`);
+	return generate<string>(() => {
+		if (dir === undefined) return end();
+		const current = dir;
+		dir = current === "/" ? undefined : path.posix.dirname(current);
+		return emit(path.join(mount, current));
+	});
 }
 
 function readText(file: string): string | undefined {

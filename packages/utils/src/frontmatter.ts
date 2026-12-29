@@ -1,5 +1,6 @@
 import { truncate } from "./format";
 import * as logger from "./logger";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 function stripLeadingHtmlComments(content: string): string {
 	const leading = /^(?:(?:\s*<!--[\s\S]*?-->)+)/.exec(content);
@@ -28,22 +29,30 @@ export function normalizeFrontmatterKeys<T>(obj: T): T {
 		let changed = false;
 		// oxlint-disable-next-line unicorn/no-new-array -- length preallocation
 		const out: unknown[] = new Array(obj.length);
-		for (let i = 0; i < obj.length; i++) {
-			const v = obj[i];
-			const nv = normalizeFrontmatterKeys(v);
-			out[i] = nv;
-			if (nv !== v) changed = true;
+		{
+			let i = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i < obj.length)) return BREAK;
+				const v = obj[i];
+				const nv = normalizeFrontmatterKeys(v);
+				out[i] = nv;
+				if (nv !== v) changed = true;
+
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return (changed ? (out as unknown) : obj) as T;
 	}
 	let changed = false;
 	const result: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
+	each(Object.entries(obj as Record<string, unknown>), ([key, value]) => {
 		const nk = key.includes("-") ? kebabToCamel(key) : key;
 		const nv = normalizeFrontmatterKeys(value);
 		result[nk] = nv;
 		if (nk !== key || nv !== value) changed = true;
-	}
+	});
 	return (changed ? result : obj) as T;
 }
 
@@ -198,9 +207,9 @@ export function parseFrontmatter(
 		// malformed line (e.g. `scope: "text","thinking"`) can't leave sibling
 		// values wrapped in literal quotes; values that don't parse as YAML fall
 		// back to the raw trimmed string (issue #4796).
-		for (const line of metadata.split("\n")) {
+		each(metadata.split("\n"), line => {
 			const match = line.match(/^([\w-]+):\s*(.*)$/);
-			if (!match) continue;
+			if (!match) return;
 			const raw = match[2].trim();
 			let value: unknown = raw;
 			if (raw.length > 0) {
@@ -213,7 +222,7 @@ export function parseFrontmatter(
 				}
 			}
 			frontmatter[match[1]] = value;
-		}
+		});
 
 		return { frontmatter: finalizeKeys(frontmatter), body };
 	}

@@ -7,6 +7,8 @@
  * sequences return 0.
  */
 
+import { unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const ESC = 0x1b;
 const BEL = 0x07;
 const BACKSLASH = 0x5c;
@@ -17,52 +19,51 @@ export function escapeLength(text: string, at: number): number {
 	const kind = text.charCodeAt(at + 1);
 	switch (kind) {
 		case 0x5b: // CSI
-			return csiLength(text, at);
+			return stickyLength(CSI_TAIL, text, at, at + 2);
 		case 0x5d: // OSC
 		case 0x5f: // APC
 		case 0x58: // SOS
 		case 0x5e: // PM
-			return stringLength(text, at, true);
+			return stringLength(text, at);
 		case 0x50: // DCS (tmux passthrough doubles embedded ESCs)
-			return stringLength(text, at, false);
-		default: {
-			if (Number.isNaN(kind)) return 0;
-			let i = at + 1;
-			while (i < text.length && isIntermediate(text.charCodeAt(i))) i++;
-			const final = text.charCodeAt(i);
-			return final >= 0x30 && final <= 0x7e ? i + 1 - at : 0;
-		}
+			return dcsLength(text, at);
+		default:
+			return Number.isNaN(kind) ? 0 : stickyLength(ESCAPE_TAIL, text, at, at + 1);
 	}
 }
 
-function isIntermediate(code: number): boolean {
-	return code >= 0x20 && code <= 0x2f;
+// Sticky and global patterns, run with `test`: the scan is native and allocates nothing.
+/** Intermediate bytes, then the final byte of a two/three-byte escape. */
+const ESCAPE_TAIL = /[\x20-\x2f]*[\x30-\x7e]/y;
+/** Parameter bytes, intermediate bytes, then the final byte of a CSI sequence. */
+const CSI_TAIL = /[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]/y;
+/** What can end a BEL- or ST-terminated string, or break it off. */
+const STRING_END = /[\x07\x1b]/g;
+
+/** Length from `at` through the match of sticky `pattern` at `from`, or 0 without one. */
+function stickyLength(pattern: RegExp, text: string, at: number, from: number): number {
+	pattern.lastIndex = from;
+	return pattern.test(text) ? pattern.lastIndex - at : 0;
 }
 
-function csiLength(text: string, at: number): number {
-	let i = at + 2;
-	while (i < text.length) {
-		const code = text.charCodeAt(i);
-		if (code >= 0x30 && code <= 0x3f) i++;
-		else break;
-	}
-	while (i < text.length && isIntermediate(text.charCodeAt(i))) i++;
-	const final = text.charCodeAt(i);
-	return final >= 0x40 && final <= 0x7e ? i + 1 - at : 0;
+/** Length of an OSC/APC/SOS/PM string: BEL or ST terminated, any other ESC breaks it off. */
+function stringLength(text: string, at: number): number {
+	STRING_END.lastIndex = at + 2;
+	if (!STRING_END.test(text)) return 0;
+	const end = STRING_END.lastIndex - 1;
+	if (text.charCodeAt(end) === BEL) return end + 1 - at;
+	return text.charCodeAt(end + 1) === BACKSLASH ? end + 2 - at : 0;
 }
 
-function stringLength(text: string, at: number, bel: boolean): number {
-	for (let i = at + 2; i < text.length; i++) {
-		const code = text.charCodeAt(i);
-		if (bel && code === BEL) return i + 1 - at;
-		if (code !== ESC) continue;
-		const next = text.charCodeAt(i + 1);
-		if (next === BACKSLASH) return i + 2 - at;
-		if (next === ESC && !bel) {
-			i++;
-			continue;
-		}
-		return 0;
-	}
-	return 0;
+/** Length of a DCS string: ST terminated, with doubled ESCs inside (tmux passthrough). */
+function dcsLength(text: string, at: number): number {
+	let esc = text.indexOf("\x1b", at + 2);
+	return unfold(() => {
+		if (esc < 0) return 0;
+		const next = text.charCodeAt(esc + 1);
+		if (next === BACKSLASH) return esc + 2 - at;
+		if (next !== ESC) return 0;
+		esc = text.indexOf("\x1b", esc + 2);
+		return undefined;
+	});
 }

@@ -484,6 +484,12 @@ describe("inline lexing stays linear on long paragraphs", () => {
 		expect(performance.now() - start).toBeLessThan(2_000);
 	});
 
+	test("lexes a paragraph of many sibling emphases without growing the stack", () => {
+		const [paragraph] = Lexer.lex("*a* ".repeat(100_000));
+		const tokens = paragraph && "tokens" in paragraph ? (paragraph.tokens ?? []) : [];
+		expect(tokens.filter(token => token.type === "em")).toHaveLength(100_000);
+	});
+
 	// The JIT inlines a start hint into the text step, so a lexer with no extension must not search at every step.
 	test("lexes without extensions in linear time once another lexer's start hint is compiled", () => {
 		const hinted = withInline("latex", { start: src => indexFrom("$")(src, 0), tokenizer: () => undefined });

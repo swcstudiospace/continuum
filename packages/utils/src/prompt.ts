@@ -11,6 +11,7 @@ import {
 	type Template,
 	TemplateError,
 } from "./template";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export {
 	type Filter,
@@ -43,9 +44,23 @@ const OPENING_XML = /^<([a-z_-]+)(?:\s+[^>]*)?>$/;
 function closingTagName(s: string): string | null {
 	const n = s.length;
 	if (n < 4 || s.charCodeAt(n - 1) !== 62 /* > */) return null;
-	for (let j = 2; j < n - 1; j++) {
-		const c = s.charCodeAt(j);
-		if (!((c >= 97 /* a */ && c <= 122) /* z */ || c === 45 /* - */ || c === 95) /* _ */) return null;
+	{
+		let cursor2 = 2;
+		const spin = (j: number, budget: number): Returned<string | null> | Break | undefined => {
+			if (!(j < n - 1)) return BREAK;
+			const c = s.charCodeAt(j);
+			if (!((c >= 97 /* a */ && c <= 122) /* z */ || c === 45 /* - */ || c === 95) /* _ */) return returning(null);
+
+			if (budget === 0) {
+				cursor2 = j + 1;
+				return;
+			}
+			return spin(j + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return s.slice(2, n - 1);
 }
@@ -59,10 +74,16 @@ function openingTagName(s: string): string | null {
 	const n = s.length;
 	if (n < 3 || s.charCodeAt(n - 1) !== 62 /* > */) return null;
 	let j = 1;
-	while (j < n - 1) {
-		const c = s.charCodeAt(j);
-		if ((c >= 97 /* a */ && c <= 122) /* z */ || c === 45 /* - */ || c === 95 /* _ */) j++;
-		else break;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(j < n - 1)) return BREAK;
+			const c = s.charCodeAt(j);
+			if ((c >= 97 /* a */ && c <= 122) /* z */ || c === 45 /* - */ || c === 95 /* _ */) j++;
+			else return BREAK;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	if (j === 1) return null;
 	if (j === n - 1) return s.slice(1, j); // `<tag>`
@@ -111,8 +132,16 @@ function normalizeRfc2119(line: string): string {
 	if (!RFC2119_GUARD.test(line)) return line;
 	if (!line.includes("`")) return applyRfc2119(line);
 	const segments = line.split("`");
-	for (let i = 0; i < segments.length; i += 2) {
-		segments[i] = applyRfc2119(segments[i]);
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < segments.length)) return BREAK;
+			segments[i] = applyRfc2119(segments[i]);
+
+			i += 2;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return segments.join("`");
 }
@@ -176,34 +205,43 @@ function replaceCommonAsciiSymbolsOutsideHtmlComments(line: string, state: HtmlC
 	let result = "";
 	let cursor = 0;
 
-	while (cursor < line.length) {
-		if (state.inHtmlComment) {
-			const closeIndex = line.indexOf(HTML_COMMENT_CLOSE, cursor);
-			if (closeIndex === -1) {
-				return result + line.slice(cursor);
+	{
+		const spin4 = (budget4: number): Returned<string> | Break | undefined => {
+			if (!(cursor < line.length)) return BREAK;
+			if (state.inHtmlComment) {
+				const closeIndex = line.indexOf(HTML_COMMENT_CLOSE, cursor);
+				if (closeIndex === -1) {
+					return returning(result + line.slice(cursor));
+				}
+				result += line.slice(cursor, closeIndex + HTML_COMMENT_CLOSE.length);
+				cursor = closeIndex + HTML_COMMENT_CLOSE.length;
+				state.inHtmlComment = false;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
 			}
-			result += line.slice(cursor, closeIndex + HTML_COMMENT_CLOSE.length);
+
+			const openIndex = line.indexOf(HTML_COMMENT_OPEN, cursor);
+			if (openIndex === -1) {
+				result += replaceCommonAsciiSymbols(line.slice(cursor));
+				return returning(result);
+			}
+
+			result += replaceCommonAsciiSymbols(line.slice(cursor, openIndex));
+			const closeIndex = line.indexOf(HTML_COMMENT_CLOSE, openIndex + HTML_COMMENT_OPEN.length);
+			if (closeIndex === -1) {
+				result += line.slice(openIndex);
+				state.inHtmlComment = true;
+				return returning(result);
+			}
+
+			result += line.slice(openIndex, closeIndex + HTML_COMMENT_CLOSE.length);
 			cursor = closeIndex + HTML_COMMENT_CLOSE.length;
-			state.inHtmlComment = false;
-			continue;
-		}
 
-		const openIndex = line.indexOf(HTML_COMMENT_OPEN, cursor);
-		if (openIndex === -1) {
-			result += replaceCommonAsciiSymbols(line.slice(cursor));
-			return result;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-
-		result += replaceCommonAsciiSymbols(line.slice(cursor, openIndex));
-		const closeIndex = line.indexOf(HTML_COMMENT_CLOSE, openIndex + HTML_COMMENT_OPEN.length);
-		if (closeIndex === -1) {
-			result += line.slice(openIndex);
-			state.inHtmlComment = true;
-			return result;
-		}
-
-		result += line.slice(openIndex, closeIndex + HTML_COMMENT_CLOSE.length);
-		cursor = closeIndex + HTML_COMMENT_CLOSE.length;
 	}
 
 	return result;
@@ -216,7 +254,14 @@ function replaceCommonAsciiSymbolsOutsideHtmlComments(line: string, state: HtmlC
 function lineIndent(line: string): number {
 	let s = 0;
 	let first = line.charCodeAt(0);
-	while (first === 32 /* space */ || first === 9 /* tab */) first = line.charCodeAt(++s);
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(first === 32 /* space */ || first === 9)) return BREAK;
+			first = line.charCodeAt(++s);
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	// Possible unicode leading whitespace — defer to trimStart for exactness.
 	return first >= 128 ? line.length - line.trimStart().length : s;
 }
@@ -232,10 +277,10 @@ function isFenceLine(line: string, indent: number): boolean {
  */
 export function closeCodeFence(text: string): string {
 	let open: string | undefined;
-	for (const line of text.split("\n")) {
+	each(text.split("\n"), line => {
 		const marker = fenceMarker(line, open);
 		if (marker) open = open ? undefined : marker;
-	}
+	});
 	if (!open) return text;
 	return text.endsWith("\n") ? `${text}${open}` : `${text}\n${open}`;
 }
@@ -264,113 +309,174 @@ export function format(content: string, options: PromptFormatOptions = {}): stri
 	const htmlCommentState: HtmlCommentState = { inHtmlComment: false };
 	const topLevelTags: string[] = [];
 
-	for (let i = 0; i < lines.length; i++) {
-		const raw = lines[i];
-		// charCode fast paths: only pay for trimEnd when the last char might be
-		// whitespace (<= 0x20 ASCII ws/controls, >= 0x80 unicode ws). Untouched
-		// lines are pushed as the original string — no allocation.
-		const last = raw.charCodeAt(raw.length - 1);
-		let line = last <= 32 || last >= 128 ? raw.trimEnd() : raw;
-		// `s` is the indent width, `first` the char code there (NaN when the line is blank).
-		let s = lineIndent(line);
-		let first = line.charCodeAt(s);
+	{
+		let i = 0;
+		const spin10 = (budget6: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const raw = lines[i];
+			// charCode fast paths: only pay for trimEnd when the last char might be
+			// whitespace (<= 0x20 ASCII ws/controls, >= 0x80 unicode ws). Untouched
+			// lines are pushed as the original string — no allocation.
+			const last = raw.charCodeAt(raw.length - 1);
+			let line = last <= 32 || last >= 128 ? raw.trimEnd() : raw;
+			// `s` is the indent width, `first` the char code there (NaN when the line is blank).
+			let s = lineIndent(line);
+			let first = line.charCodeAt(s);
 
-		if ((first === 96 /* ` */ || first === 126) /* ~ */ && isFenceLine(line, s)) {
-			inCodeBlock = !inCodeBlock;
-			result[n++] = line;
-			continue;
-		}
-
-		if (inCodeBlock) {
-			result[n++] = line;
-			continue;
-		}
-
-		let templateLine = templateCloser !== undefined;
-		if (isPreRender) {
-			let cursor = 0;
-			for (;;) {
-				if (templateCloser) {
-					const end = line.indexOf(templateCloser, cursor);
-					if (end < 0) break;
-					cursor = end + 2;
-					templateCloser = undefined;
+			if ((first === 96 /* ` */ || first === 126) /* ~ */ && isFenceLine(line, s)) {
+				inCodeBlock = !inCodeBlock;
+				result[n++] = line;
+				{
+					i++;
+					return budget6 === 0 ? undefined : spin10(budget6 - 1);
 				}
-				const open = line.indexOf("{", cursor);
-				if (open < 0) break;
-				cursor = open + 1;
-				const next = line[cursor];
-				if (next !== "{" && next !== "%" && next !== "#") continue;
-				cursor++;
-				templateCloser = `${next === "{" ? "}" : next}}`;
-				templateLine = true;
 			}
-		}
 
-		if (replaceAsciiSymbols && !templateLine) {
-			const replaced = replaceCommonAsciiSymbolsOutsideHtmlComments(line, htmlCommentState);
-			if (replaced !== line) {
-				line = replaced;
-				s = lineIndent(line);
-				first = line.charCodeAt(s);
+			if (inCodeBlock) {
+				result[n++] = line;
+				{
+					i++;
+					return budget6 === 0 ? undefined : spin10(budget6 - 1);
+				}
 			}
-		}
 
-		let isClosingLine = false;
-		if (first === 60 /* < */) {
-			const trimmedStart = s === 0 ? line : line.slice(s);
-			if (trimmedStart.charCodeAt(1) === 47 /* / */) {
-				const tagName = closingTagName(trimmedStart);
-				if (tagName !== null) {
-					isClosingLine = true;
-					if (topLevelTags.length > 0 && topLevelTags[topLevelTags.length - 1] === tagName) {
-						topLevelTags.pop();
+			let templateLine = templateCloser !== undefined;
+			if (isPreRender) {
+				let cursor = 0;
+				{
+					const spin6 = (budget7: number): Break | undefined => {
+						if (templateCloser) {
+							const end = line.indexOf(templateCloser, cursor);
+							if (end < 0) return BREAK;
+							cursor = end + 2;
+							templateCloser = undefined;
+						}
+						const open = line.indexOf("{", cursor);
+						if (open < 0) return BREAK;
+						cursor = open + 1;
+						const next = line[cursor];
+						if (next !== "{" && next !== "%" && next !== "#")
+							return budget7 === 0 ? undefined : spin6(budget7 - 1);
+						cursor++;
+						templateCloser = `${next === "{" ? "}" : next}}`;
+						templateLine = true;
+
+						return budget7 === 0 ? undefined : spin6(budget7 - 1);
+					};
+					unfold(() => spin6(64));
+				}
+			}
+
+			if (replaceAsciiSymbols && !templateLine) {
+				const replaced = replaceCommonAsciiSymbolsOutsideHtmlComments(line, htmlCommentState);
+				if (replaced !== line) {
+					line = replaced;
+					s = lineIndent(line);
+					first = line.charCodeAt(s);
+				}
+			}
+
+			let isClosingLine = false;
+			if (first === 60 /* < */) {
+				const trimmedStart = s === 0 ? line : line.slice(s);
+				if (trimmedStart.charCodeAt(1) === 47 /* / */) {
+					const tagName = closingTagName(trimmedStart);
+					if (tagName !== null) {
+						isClosingLine = true;
+						if (topLevelTags.length > 0 && topLevelTags[topLevelTags.length - 1] === tagName) {
+							topLevelTags.pop();
+						}
+					}
+				} else if (s === 0 && !trimmedStart.endsWith("/>")) {
+					const tagName = openingTagName(trimmedStart);
+					if (tagName !== null) topLevelTags.push(tagName);
+				}
+			} else if (!templateLine && first === 124 /* | */) {
+				const trimmedStart = s === 0 ? line : line.slice(s);
+				if (TABLE_SEP.test(trimmedStart)) {
+					line = `${line.slice(0, s)}${compactTableSep(trimmedStart)}`;
+				} else if (TABLE_ROW.test(trimmedStart)) {
+					line = `${line.slice(0, s)}${compactTableRow(trimmedStart)}`;
+				}
+			}
+
+			if (shouldNormalizeRfc2119 && !templateLine) {
+				line = normalizeRfc2119(line);
+			}
+
+			if (s >= line.length) {
+				// Blank line (`line` carries no trailing whitespace, so it is "").
+				const next = lines[i + 1];
+				// Strip any run of 2+ consecutive blank lines entirely; preserve a single blank.
+				if (next === undefined || !NON_BLANK.test(next)) {
+					{
+						const spin7 = (budget8: number): Break | undefined => {
+							if (!(n > 0 && result[n - 1] === "")) return BREAK;
+							n--;
+							return budget8 === 0 ? undefined : spin7(budget8 - 1);
+						};
+						unfold(() => spin7(64));
+					}
+					let j = i + 1;
+					{
+						const spin8 = (budget9: number): Break | undefined => {
+							if (!(j < lines.length && !NON_BLANK.test(lines[j]))) return BREAK;
+							j++;
+							return budget9 === 0 ? undefined : spin8(budget9 - 1);
+						};
+						unfold(() => spin8(64));
+					}
+					i = j - 1;
+					{
+						i++;
+						return budget6 === 0 ? undefined : spin10(budget6 - 1);
 					}
 				}
-			} else if (s === 0 && !trimmedStart.endsWith("/>")) {
-				const tagName = openingTagName(trimmedStart);
-				if (tagName !== null) topLevelTags.push(tagName);
+				const previous = result[n - 1];
+				if (n === 0 || previous === "") {
+					i++;
+					return budget6 === 0 ? undefined : spin10(budget6 - 1);
+				}
+				if (
+					isPreRender &&
+					previous.endsWith(":") &&
+					(LIST_START.test(next) || isFenceLine(next, lineIndent(next)))
+				) {
+					{
+						i++;
+						return budget6 === 0 ? undefined : spin10(budget6 - 1);
+					}
+				}
 			}
-		} else if (!templateLine && first === 124 /* | */) {
-			const trimmedStart = s === 0 ? line : line.slice(s);
-			if (TABLE_SEP.test(trimmedStart)) {
-				line = `${line.slice(0, s)}${compactTableSep(trimmedStart)}`;
-			} else if (TABLE_ROW.test(trimmedStart)) {
-				line = `${line.slice(0, s)}${compactTableRow(trimmedStart)}`;
+
+			// A blank line before `{% endfor %}` separates loop items, so only closing XML tags eat blanks.
+			if (isClosingLine) {
+				{
+					const spin9 = (budget10: number): Break | undefined => {
+						if (!(n > 0 && result[n - 1] === "")) return BREAK;
+						n--;
+						return budget10 === 0 ? undefined : spin9(budget10 - 1);
+					};
+					unfold(() => spin9(64));
+				}
 			}
-		}
 
-		if (shouldNormalizeRfc2119 && !templateLine) {
-			line = normalizeRfc2119(line);
-		}
+			result[n++] = line;
 
-		if (s >= line.length) {
-			// Blank line (`line` carries no trailing whitespace, so it is "").
-			const next = lines[i + 1];
-			// Strip any run of 2+ consecutive blank lines entirely; preserve a single blank.
-			if (next === undefined || !NON_BLANK.test(next)) {
-				while (n > 0 && result[n - 1] === "") n--;
-				let j = i + 1;
-				while (j < lines.length && !NON_BLANK.test(lines[j])) j++;
-				i = j - 1;
-				continue;
-			}
-			const previous = result[n - 1];
-			if (n === 0 || previous === "") continue;
-			if (isPreRender && previous.endsWith(":") && (LIST_START.test(next) || isFenceLine(next, lineIndent(next)))) {
-				continue;
-			}
-		}
-
-		// A blank line before `{% endfor %}` separates loop items, so only closing XML tags eat blanks.
-		if (isClosingLine) {
-			while (n > 0 && result[n - 1] === "") n--;
-		}
-
-		result[n++] = line;
+			i++;
+			return budget6 === 0 ? undefined : spin10(budget6 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 
-	while (n > 0 && result[n - 1] === "") n--;
+	{
+		const spin11 = (budget11: number): Break | undefined => {
+			if (!(n > 0 && result[n - 1] === "")) return BREAK;
+			n--;
+			return budget11 === 0 ? undefined : spin11(budget11 - 1);
+		};
+		unfold(() => spin11(64));
+	}
 	result.length = n;
 
 	return result.join("\n");
@@ -480,10 +586,13 @@ function trackedRanges({ text, marks }: Rendered, items: readonly object[]): Tra
 	const ranges: ItemRange[][] = items.map(() => []);
 	let cursor = 0;
 	// Iterations finish inner-first; take the outermost first and skip what it contains.
-	for (const mark of marks.toSorted((a, b) => a.start - b.start || b.end - a.end)) {
-		if (mark.start < cursor) continue;
-		ranges[itemIndex.get(mark.item)!].push({ start: mark.start, end: mark.end });
-		cursor = mark.end;
-	}
+	each(
+		marks.toSorted((a, b) => a.start - b.start || b.end - a.end),
+		mark => {
+			if (mark.start < cursor) return;
+			ranges[itemIndex.get(mark.item)!].push({ start: mark.start, end: mark.end });
+			cursor = mark.end;
+		},
+	);
 	return { text, ranges };
 }

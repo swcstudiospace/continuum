@@ -7,6 +7,7 @@ import { isEexist, isEnoent } from "./fs-error";
 import * as postmortem from "./postmortem";
 import * as ptree from "./ptree";
 import { isRecord } from "./type-guards";
+import { type Returned, BREAK, first, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * On-demand runtime dependency support for native-heavy optional packages
@@ -44,17 +45,23 @@ const RUNTIME_EXTENSIONS: readonly string[] = [".js", ".cjs", ".mjs", ".json", "
 export function selectConditionalTarget(target: unknown): string | null {
 	if (typeof target === "string") return target;
 	if (Array.isArray(target)) {
-		for (const entry of target) {
-			const resolved = selectConditionalTarget(entry);
-			if (resolved) return resolved;
+		{
+			const walked = first(target, (entry): Returned<string | null> | undefined => {
+				const resolved = selectConditionalTarget(entry);
+				if (resolved) return returning(resolved);
+			});
+			if (walked) return walked.value;
 		}
 		return null;
 	}
 	if (isRecord(target)) {
-		for (const condition in target) {
-			if (!RUNTIME_CONDITIONS[condition]) continue;
-			const resolved = selectConditionalTarget(target[condition]);
-			if (resolved) return resolved;
+		{
+			const walked1 = first(forInKeys(target), (condition): Returned<string | null> | undefined => {
+				if (!RUNTIME_CONDITIONS[condition]) return;
+				const resolved = selectConditionalTarget(target[condition]);
+				if (resolved) return returning(resolved);
+			});
+			if (walked1) return walked1.value;
 		}
 	}
 	return null;
@@ -64,17 +71,20 @@ export function selectConditionalTarget(target: unknown): string | null {
 function resolveFileTarget(pkgDir: string, relative: string): string | null {
 	const base = path.join(pkgDir, relative);
 	const candidates = [base, ...RUNTIME_EXTENSIONS.map(ext => base + ext)];
-	for (const candidate of candidates) {
-		try {
-			const stat = fs.statSync(candidate);
-			if (stat.isFile()) return candidate;
-			if (stat.isDirectory()) {
-				const indexed = resolveFileTarget(candidate, "index");
-				if (indexed) return indexed;
+	{
+		const walked2 = first(candidates, (candidate): Returned<string | null> | undefined => {
+			try {
+				const stat = fs.statSync(candidate);
+				if (stat.isFile()) return returning(candidate);
+				if (stat.isDirectory()) {
+					const indexed = resolveFileTarget(candidate, "index");
+					if (indexed) return returning(indexed);
+				}
+			} catch {
+				// missing candidate — keep probing
 			}
-		} catch {
-			// missing candidate — keep probing
-		}
+		});
+		if (walked2) return walked2.value;
 	}
 	return null;
 }
@@ -85,10 +95,10 @@ function resolveExportsEntry(
 	subpath: string | undefined,
 ): string | null {
 	let subpathMap = false;
-	for (const key in exports) {
+	first(forInKeys(exports), key => {
 		subpathMap = key === "." || key.startsWith("./");
-		break;
-	}
+		return BREAK;
+	});
 	if (subpathMap) {
 		const key = subpath ? `./${subpath}` : ".";
 		if (!(key in exports)) return null;
@@ -275,36 +285,39 @@ export function installRuntimeModuleResolver({ runtimeNodeModules, stubs = {} }:
 		const bare = !request.startsWith(".") && !request.startsWith("node:") && !path.isAbsolute(request);
 		if (bare) {
 			const parentFile = parentFilename(parent);
-			for (const registration of resolverRegistry()) {
-				const parentInRuntime =
-					parentFile !== null && relativeWithin(registration.runtimeNodeModules, parentFile) !== null;
-				if (parentInRuntime) {
-					const stub = registration.stubs[request];
-					if (stub) return stub;
-					if (!stockResolved || relativeWithin(registration.runtimeNodeModules, stockResolved) === null) {
-						const fallback = resolveRuntimeModule(registration.runtimeNodeModules, request);
-						if (fallback) return fallback;
+			{
+				const walked3 = first(resolverRegistry(), (registration): Returned<string> | undefined => {
+					const parentInRuntime =
+						parentFile !== null && relativeWithin(registration.runtimeNodeModules, parentFile) !== null;
+					if (parentInRuntime) {
+						const stub = registration.stubs[request];
+						if (stub) return returning(stub);
+						if (!stockResolved || relativeWithin(registration.runtimeNodeModules, stockResolved) === null) {
+							const fallback = resolveRuntimeModule(registration.runtimeNodeModules, request);
+							if (fallback) return returning(fallback);
+						}
 					}
-				}
-				if (stockResolved) {
-					// Correct a stock hit only inside the top-level package the
-					// request names. A hit in a nested node_modules (e.g. tar's
-					// minizlib resolving its own minipass@3 under
-					// <root>/minizlib/node_modules/) is version-correct — overriding
-					// it with the top-level instance would cross major versions.
-					const { packageName } = splitBareSpecifier(request);
-					const pkgDir = path.join(registration.runtimeNodeModules, ...packageName.split("/"));
-					const relative = relativeWithin(pkgDir, stockResolved);
-					if (relative === null || relative === "") continue;
-					if (relative.split(path.sep).includes("node_modules")) continue;
-					const expected = resolveRuntimeModule(registration.runtimeNodeModules, request);
-					if (expected) return expected;
-				} else {
-					const stub = registration.stubs[request];
-					if (stub) return stub;
-					const fallback = resolveRuntimeModule(registration.runtimeNodeModules, request);
-					if (fallback) return fallback;
-				}
+					if (stockResolved) {
+						// Correct a stock hit only inside the top-level package the
+						// request names. A hit in a nested node_modules (e.g. tar's
+						// minizlib resolving its own minipass@3 under
+						// <root>/minizlib/node_modules/) is version-correct — overriding
+						// it with the top-level instance would cross major versions.
+						const { packageName } = splitBareSpecifier(request);
+						const pkgDir = path.join(registration.runtimeNodeModules, ...packageName.split("/"));
+						const relative = relativeWithin(pkgDir, stockResolved);
+						if (relative === null || relative === "") return;
+						if (relative.split(path.sep).includes("node_modules")) return;
+						const expected = resolveRuntimeModule(registration.runtimeNodeModules, request);
+						if (expected) return returning(expected);
+					} else {
+						const stub = registration.stubs[request];
+						if (stub) return returning(stub);
+						const fallback = resolveRuntimeModule(registration.runtimeNodeModules, request);
+						if (fallback) return returning(fallback);
+					}
+				});
+				if (walked3) return walked3.value;
 			}
 		}
 		if (stockResolved) return stockResolved;
@@ -365,33 +378,35 @@ const STALE_LEGACY_LOCK_MS = 10 * 60_000;
  */
 async function withLegacyInstallLock<T>(runtimeDir: string, sleepMs: number, fn: () => Promise<T>): Promise<T> {
 	const legacy = `${runtimeDir}.lock`;
-	for (;;) {
-		try {
-			const reservation = await fsp.open(legacy, "wx");
-			await reservation.close();
-		} catch (error) {
-			if (!isEexist(error)) throw error;
-			let stat: fs.Stats;
+	{
+		await unfoldAsync(async () => {
 			try {
-				stat = await fsp.stat(legacy);
-			} catch (statError) {
-				if (isEnoent(statError)) continue; // released between open and stat; retry
-				throw statError;
+				const reservation = await fsp.open(legacy, "wx");
+				await reservation.close();
+			} catch (error) {
+				if (!isEexist(error)) throw error;
+				let stat: fs.Stats;
+				try {
+					stat = await fsp.stat(legacy);
+				} catch (statError) {
+					if (isEnoent(statError)) return; // released between open and stat; retry
+					throw statError;
+				}
+				// A non-directory is a reservation left by a newer installer. The
+				// outer OS lock proves that installer is gone, so reuse it at once.
+				if (!stat.isDirectory()) return BREAK;
+				// A fresh directory may still belong to a live pre-18.x installer, so
+				// wait for it to finish; only a crash orphan (older than any plausible
+				// install) is force-reclaimed.
+				if (Date.now() - stat.mtimeMs > STALE_LEGACY_LOCK_MS) {
+					await fsp.rm(legacy, { recursive: true, force: true });
+				} else {
+					await Bun.sleep(sleepMs);
+				}
+				return;
 			}
-			// A non-directory is a reservation left by a newer installer. The
-			// outer OS lock proves that installer is gone, so reuse it at once.
-			if (!stat.isDirectory()) break;
-			// A fresh directory may still belong to a live pre-18.x installer, so
-			// wait for it to finish; only a crash orphan (older than any plausible
-			// install) is force-reclaimed.
-			if (Date.now() - stat.mtimeMs > STALE_LEGACY_LOCK_MS) {
-				await fsp.rm(legacy, { recursive: true, force: true });
-			} else {
-				await Bun.sleep(sleepMs);
-			}
-			continue;
-		}
-		break;
+			return BREAK;
+		});
 	}
 	// Retain the regular-file reservation across the install.
 	try {

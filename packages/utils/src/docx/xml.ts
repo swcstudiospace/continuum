@@ -1,3 +1,5 @@
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 interface XmlText {
 	readonly kind: "text";
 	readonly value: string;
@@ -55,75 +57,89 @@ export function parseXml(source: string): XmlElement {
 	};
 	const stack: Array<{ name: string; attributes: Map<string, string>; children: XmlNode[] }> = [synthetic];
 	let offset = 0;
-	while (offset < source.length) {
-		const lessThan = source.indexOf("<", offset);
-		if (lessThan === -1) {
-			const value = decodeEntities(source.slice(offset));
-			if (value) stack[stack.length - 1].children.push({ kind: "text", value });
-			break;
-		}
-		if (lessThan > offset) {
-			const value = decodeEntities(source.slice(offset, lessThan));
-			if (value) stack[stack.length - 1].children.push({ kind: "text", value });
-		}
-		if (source.startsWith("<!--", lessThan)) {
-			const end = source.indexOf("-->", lessThan + 4);
-			if (end === -1) throw new Error("Invalid XML: unterminated comment");
-			offset = end + 3;
-			continue;
-		}
-		if (source.startsWith("<![CDATA[", lessThan)) {
-			const end = source.indexOf("]]>", lessThan + 9);
-			if (end === -1) throw new Error("Invalid XML: unterminated CDATA section");
-			stack[stack.length - 1].children.push({ kind: "text", value: source.slice(lessThan + 9, end) });
-			offset = end + 3;
-			continue;
-		}
-		if (source.startsWith("<?", lessThan)) {
-			const end = source.indexOf("?>", lessThan + 2);
-			if (end === -1) throw new Error("Invalid XML: unterminated processing instruction");
-			offset = end + 2;
-			continue;
-		}
-		if (source.startsWith("<!", lessThan)) {
-			const end = source.indexOf(">", lessThan + 2);
-			if (end === -1) throw new Error("Invalid XML: unterminated declaration");
-			offset = end + 1;
-			continue;
-		}
-		const end = source.indexOf(">", lessThan + 1);
-		if (end === -1) throw new Error("Invalid XML: unterminated tag");
-		const raw = source.slice(lessThan + 1, end).trim();
-		if (raw.startsWith("/")) {
-			if (stack.length === 1) throw new Error("Invalid XML: unexpected closing tag");
-			const closingName = raw.slice(1).trim();
-			const completed = stack.pop();
-			if (!completed || completed.name !== closingName)
-				throw new Error(`Invalid XML: mismatched closing tag ${closingName}`);
-			stack[stack.length - 1].children.push({
-				kind: "element",
-				name: completed.name,
-				attributes: completed.attributes,
-				children: completed.children,
-			});
-		} else {
-			const selfClosing = raw.endsWith("/");
-			const tag = selfClosing ? raw.slice(0, -1).trim() : raw;
-			const whitespace = tag.search(/\s/);
-			const name = whitespace === -1 ? tag : tag.slice(0, whitespace);
-			const attributes = new Map<string, string>();
-			ATTRIBUTE_PATTERN.lastIndex = whitespace === -1 ? tag.length : whitespace;
-			for (let match = ATTRIBUTE_PATTERN.exec(tag); match; match = ATTRIBUTE_PATTERN.exec(tag)) {
-				attributes.set(match[1], decodeEntities(match[2] ?? match[3] ?? ""));
+	{
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(offset < source.length)) return BREAK;
+			const lessThan = source.indexOf("<", offset);
+			if (lessThan === -1) {
+				const value = decodeEntities(source.slice(offset));
+				if (value) stack[stack.length - 1].children.push({ kind: "text", value });
+				return BREAK;
 			}
-			const pending = { name, attributes, children: [] as XmlNode[] };
-			if (selfClosing) {
-				stack[stack.length - 1].children.push({ kind: "element", ...pending });
+			if (lessThan > offset) {
+				const value = decodeEntities(source.slice(offset, lessThan));
+				if (value) stack[stack.length - 1].children.push({ kind: "text", value });
+			}
+			if (source.startsWith("<!--", lessThan)) {
+				const end = source.indexOf("-->", lessThan + 4);
+				if (end === -1) throw new Error("Invalid XML: unterminated comment");
+				offset = end + 3;
+				return budget === 0 ? undefined : spin2(budget - 1);
+			}
+			if (source.startsWith("<![CDATA[", lessThan)) {
+				const end = source.indexOf("]]>", lessThan + 9);
+				if (end === -1) throw new Error("Invalid XML: unterminated CDATA section");
+				stack[stack.length - 1].children.push({ kind: "text", value: source.slice(lessThan + 9, end) });
+				offset = end + 3;
+				return budget === 0 ? undefined : spin2(budget - 1);
+			}
+			if (source.startsWith("<?", lessThan)) {
+				const end = source.indexOf("?>", lessThan + 2);
+				if (end === -1) throw new Error("Invalid XML: unterminated processing instruction");
+				offset = end + 2;
+				return budget === 0 ? undefined : spin2(budget - 1);
+			}
+			if (source.startsWith("<!", lessThan)) {
+				const end = source.indexOf(">", lessThan + 2);
+				if (end === -1) throw new Error("Invalid XML: unterminated declaration");
+				offset = end + 1;
+				return budget === 0 ? undefined : spin2(budget - 1);
+			}
+			const end = source.indexOf(">", lessThan + 1);
+			if (end === -1) throw new Error("Invalid XML: unterminated tag");
+			const raw = source.slice(lessThan + 1, end).trim();
+			if (raw.startsWith("/")) {
+				if (stack.length === 1) throw new Error("Invalid XML: unexpected closing tag");
+				const closingName = raw.slice(1).trim();
+				const completed = stack.pop();
+				if (!completed || completed.name !== closingName)
+					throw new Error(`Invalid XML: mismatched closing tag ${closingName}`);
+				stack[stack.length - 1].children.push({
+					kind: "element",
+					name: completed.name,
+					attributes: completed.attributes,
+					children: completed.children,
+				});
 			} else {
-				stack.push(pending);
+				const selfClosing = raw.endsWith("/");
+				const tag = selfClosing ? raw.slice(0, -1).trim() : raw;
+				const whitespace = tag.search(/\s/);
+				const name = whitespace === -1 ? tag : tag.slice(0, whitespace);
+				const attributes = new Map<string, string>();
+				ATTRIBUTE_PATTERN.lastIndex = whitespace === -1 ? tag.length : whitespace;
+				{
+					let match = ATTRIBUTE_PATTERN.exec(tag);
+					const spin = (budget2: number): Break | undefined => {
+						if (!match) return BREAK;
+						attributes.set(match[1], decodeEntities(match[2] ?? match[3] ?? ""));
+
+						match = ATTRIBUTE_PATTERN.exec(tag);
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				const pending = { name, attributes, children: [] as XmlNode[] };
+				if (selfClosing) {
+					stack[stack.length - 1].children.push({ kind: "element", ...pending });
+				} else {
+					stack.push(pending);
+				}
 			}
-		}
-		offset = end + 1;
+			offset = end + 1;
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	if (stack.length !== 1) throw new Error(`Invalid XML: unclosed tag ${stack[stack.length - 1].name}`);
 	const roots = synthetic.children.filter((node): node is XmlElement => node.kind === "element");
@@ -149,8 +165,11 @@ export function attribute(element: XmlElement | undefined, name: string): string
 	if (!element) return undefined;
 	const exact = element.attributes.get(name);
 	if (exact !== undefined) return exact;
-	for (const [attributeName, value] of element.attributes) {
-		if (localName(attributeName) === localName(name)) return value;
+	{
+		const walked = first(element.attributes, ([attributeName, value]): Returned<string | undefined> | undefined => {
+			if (localName(attributeName) === localName(name)) return returning(value);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -158,9 +177,9 @@ export function attribute(element: XmlElement | undefined, name: string): string
 /** Return all descendant elements with a given local name. */
 export function descendants(element: XmlElement, name: string): XmlElement[] {
 	const matches: XmlElement[] = [];
-	for (const child of childElements(element)) {
+	each(childElements(element), child => {
 		if (localName(child.name) === name) matches.push(child);
 		matches.push(...descendants(child, name));
-	}
+	});
 	return matches;
 }

@@ -1,5 +1,6 @@
 import type { CharClasses } from "./nfa";
 import type { RegexNode } from "./parse";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Bound speculative work before handing a candidate back to the memoized VM. */
 const MAX_UNITS = 128;
@@ -52,6 +53,8 @@ export class GreedyRuns {
 	readonly #choices: Int32Array;
 	/** Saved register and its old value. */
 	readonly #undo: Int32Array | undefined;
+	/** Where {@link #step} left a replay longer than one budget. */
+	readonly #paused = { pc: 0, at: 0, depth: 0, saved: 0, retries: 0 };
 
 	private constructor(
 		classes: CharClasses,
@@ -110,15 +113,38 @@ export class GreedyRuns {
 					return node.greedy && node.body.type === "unit" ? run(node.body, node.min, node.max, next) : UNSUPPORTED;
 				case "seq": {
 					let at = next;
-					for (let i = node.items.length - 1; i >= 0 && at !== UNSUPPORTED; i--) at = visit(node.items[i]!, at);
+					{
+						let cursor = node.items.length - 1;
+						const spin = (i: number, budget: number): Break | undefined => {
+							if (!(i >= 0 && at !== UNSUPPORTED)) return BREAK;
+							at = visit(node.items[i]!, at);
+							if (budget === 0) {
+								cursor = i - 1;
+								return;
+							}
+							return spin(i - 1, budget - 1);
+						};
+						unfold(() => spin(cursor, 64));
+					}
 					return at;
 				}
 				case "alt": {
 					branched = true;
 					let other = visit(node.options[node.options.length - 1]!, next);
-					for (let i = node.options.length - 2; i >= 0 && other !== UNSUPPORTED; i--) {
-						const preferred = visit(node.options[i]!, next);
-						other = preferred === UNSUPPORTED ? UNSUPPORTED : add({ type: "choice", next: preferred, other });
+					{
+						let cursor2 = node.options.length - 2;
+						const spin2 = (i: number, budget2: number): Break | undefined => {
+							if (!(i >= 0 && other !== UNSUPPORTED)) return BREAK;
+							const preferred = visit(node.options[i]!, next);
+							other = preferred === UNSUPPORTED ? UNSUPPORTED : add({ type: "choice", next: preferred, other });
+
+							if (budget2 === 0) {
+								cursor2 = i - 1;
+								return;
+							}
+							return spin2(i - 1, budget2 - 1);
+						};
+						unfold(() => spin2(cursor2, 64));
 					}
 					return other;
 				}
@@ -139,47 +165,45 @@ export class GreedyRuns {
 
 	/** Returns the replay end, -1 for no match, or REPLAY_LIMIT. On a match or limit, writes the start. */
 	probe(text: string, from: number, registers: Int32Array, startOut: Int32Array): number {
-		const needle = this.#needle;
+		return this.#attempt(text, from, registers, startOut, 0);
+	}
+
+	/** {@link probe} from the `attempts`th false lead on. */
+	#attempt(text: string, from: number, registers: Int32Array, startOut: Int32Array, attempts: number): number {
 		// Try a few false leads before handing the rest of the search to the VM.
-		for (let attempts = 0; attempts < 3; attempts++) {
-			let start: number;
-			let at: number;
+		if (attempts < 3) {
+			const needle = this.#needle;
+			let start: number | undefined;
+			let at = 0;
 			let pc = this.#entry;
 			if (needle) {
 				const found = text.indexOf(needle.text, from);
 				if (found < 0) return -1;
-				start = needle.leading ? this.#leadingStart(text, from, found, needle.leading) : found;
-				if (start < 0) break;
-				at = start;
-				if (needle.resume !== undefined) {
-					// The prefix matched and any leading run cannot cross the
-					// delimiter. Neither has choices for replay to retry.
-					at = found + needle.text.length;
-					pc = needle.resume;
+				const lead = needle.leading ? this.#leadingStart(text, from, found, needle.leading) : found;
+				if (lead >= 0) {
+					start = at = lead;
+					if (needle.resume !== undefined) {
+						// The prefix matched and any leading run cannot cross the
+						// delimiter. Neither has choices for replay to retry.
+						at = found + needle.text.length;
+						pc = needle.resume;
+					}
 				}
-			} else {
-				const starts = this.#starts;
-				if (!starts) break;
+			} else if (this.#starts) {
 				const limit = Math.min(text.length, from + START_WINDOW);
 				const { blockIndex, blocks } = this.#classes.alphabet;
-				start = from;
-				while (start < limit) {
-					const unit = text.charCodeAt(start);
-					if (starts[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!]) break;
-					start++;
-				}
-				if (start >= limit) {
-					if (limit === text.length) return -1;
-					break;
-				}
-				at = start;
+				const found = spanEnd(text, from, limit, this.#starts, blocks, blockIndex, false);
+				if (found < limit) start = at = found;
+				else if (limit === text.length) return -1;
 			}
-			const end = this.#replay(text, start, registers, at, pc);
-			if (end !== -1) {
-				startOut[0] = start;
-				return end;
+			if (start !== undefined) {
+				const end = this.#replay(text, start, registers, at, pc);
+				if (end !== -1) {
+					startOut[0] = start;
+					return end;
+				}
+				return this.#attempt(text, start + 1, registers, startOut, attempts + 1);
 			}
-			from = start + 1;
 		}
 		startOut[0] = from;
 		return REPLAY_LIMIT;
@@ -189,12 +213,7 @@ export class GreedyRuns {
 		const { blockIndex, blocks } = this.#classes.alphabet;
 		const earliest = Math.max(from, found - max);
 		const stop = Math.max(earliest, found - MAX_UNITS);
-		let start = found;
-		while (start > stop) {
-			const unit = text.charCodeAt(start - 1);
-			if (!members[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!]) break;
-			start--;
-		}
+		const start = spanStart(text, found, stop, members, blocks, blockIndex);
 		return (start === stop && stop > earliest) || found - start < min ? -1 : start;
 	}
 
@@ -206,91 +225,211 @@ export class GreedyRuns {
 	#replay(text: string, start: number, registers: Int32Array, at: number, pc: number): number {
 		const stop = Math.min(text.length, start + MAX_UNITS);
 		if (at > stop && stop < text.length) return REPLAY_LIMIT;
-		const { blockIndex, blocks } = this.#classes.alphabet;
-		const latin1 = blockIndex[0]! << 8;
-		const steps = this.#steps;
+		if (this.#undo) registers.fill(-1);
+		const result = this.#step(text, stop, registers, pc, at, 0, 0, MAX_RETRIES, STEP_BUDGET);
+		if (result !== PAUSED) return result;
+		return unfold(() => {
+			const { pc, at, depth, saved, retries } = this.#paused;
+			const next = this.#step(text, stop, registers, pc, at, depth, saved, retries, STEP_BUDGET);
+			return next === PAUSED ? undefined : next;
+		});
+	}
+
+	/**
+	 * Runs replay steps, passing the state along so a replay allocates nothing. After `budget` steps
+	 * the state is left in `#paused` and {@link PAUSED} is returned.
+	 */
+	#step(
+		text: string,
+		stop: number,
+		registers: Int32Array,
+		pc: number,
+		at: number,
+		depth: number,
+		saved: number,
+		retries: number,
+		budget: number,
+	): number {
+		if (pc === DONE) return at;
+		if (budget === 0) {
+			const paused = this.#paused;
+			paused.pc = pc;
+			paused.at = at;
+			paused.depth = depth;
+			paused.saved = saved;
+			paused.retries = retries;
+			return PAUSED;
+		}
+		const step = this.#steps[pc]!;
 		const choices = this.#choices;
 		const undo = this.#undo;
-		let depth = 0;
-		let saved = 0;
-		if (undo) registers.fill(-1);
-		let retries = MAX_RETRIES;
-		while (pc !== DONE) {
-			const step = steps[pc]!;
-			if (step.type === "save") {
-				if (undo && depth !== 0) {
-					undo[saved++] = step.register;
-					undo[saved++] = registers[step.register]!;
-				}
-				registers[step.register] = at;
-				pc = step.next;
-				continue;
+		if (step.type === "save") {
+			if (undo && depth !== 0) {
+				undo[saved++] = step.register;
+				undo[saved++] = registers[step.register]!;
 			}
-			if (step.type === "choice") {
-				choices[depth++] = step.other;
-				choices[depth++] = at;
-				choices[depth++] = at;
-				choices[depth++] = saved;
-				pc = step.next;
-				continue;
+			registers[step.register] = at;
+			return this.#step(text, stop, registers, step.next, at, depth, saved, retries, budget - 1);
+		}
+		if (step.type === "choice") {
+			choices[depth++] = step.other;
+			choices[depth++] = at;
+			choices[depth++] = at;
+			choices[depth++] = saved;
+			return this.#step(text, stop, registers, step.next, at, depth, saved, retries, budget - 1);
+		}
+		if (step.type === "literal") {
+			const end = at + step.text.length;
+			if (end > stop && stop < text.length) return REPLAY_LIMIT;
+			if (text.startsWith(step.text, at)) {
+				return this.#step(text, stop, registers, step.next, end, depth, saved, retries, budget - 1);
 			}
-			if (step.type === "literal") {
-				const end = at + step.text.length;
-				if (end > stop && stop < text.length) return REPLAY_LIMIT;
-				if (text.startsWith(step.text, at)) {
-					at = end;
-					pc = step.next;
-					continue;
+		} else {
+			const { members, min, max, next, retry, retryUnit } = step;
+			const { blockIndex, blocks } = this.#classes.alphabet;
+			const limit = Math.min(stop, at + max);
+			let end = spanEnd(text, at, limit, members, blocks, blockIndex, true);
+			if (end === stop && stop < text.length && end - at < max) return REPLAY_LIMIT;
+			const minimum = at + min;
+			// Shorter lengths that cannot enter the suffix are not real choices.
+			if (retryUnit >= 0 && end >= minimum) end = lastUnit(text, retryUnit, end, minimum);
+			if (end >= minimum) {
+				if (retry && end > minimum) {
+					choices[depth++] = next;
+					choices[depth++] = end - 1;
+					choices[depth++] = minimum;
+					choices[depth++] = saved;
 				}
-			} else {
-				const { members, min, max, next, retry, retryUnit } = step;
-				const from = at;
-				const limit = Math.min(stop, at + max);
-				while (at < limit) {
-					const unit = text.charCodeAt(at);
-					const block = unit < 256 ? latin1 : blockIndex[unit >>> 8]! << 8;
-					if (!members[blocks[block | (unit & 255)]!]) break;
-					at++;
-				}
-				if (at === stop && stop < text.length && at - from < max) return REPLAY_LIMIT;
-				const minimum = from + min;
-				// Shorter lengths that cannot enter the suffix are not real choices.
-				if (retryUnit >= 0) {
-					while (at >= minimum && text.charCodeAt(at) !== retryUnit) at--;
-				}
-				if (at >= minimum) {
-					if (retry && at > minimum) {
-						choices[depth++] = next;
-						choices[depth++] = at - 1;
-						choices[depth++] = minimum;
-						choices[depth++] = saved;
-					}
-					pc = next;
-					continue;
-				}
+				return this.#step(text, stop, registers, next, end, depth, saved, retries, budget - 1);
 			}
-			if (depth === 0) return -1;
-			if (retries-- === 0) return REPLAY_LIMIT;
-			const mark = choices[depth - 1]!;
-			while (saved > mark) {
+		}
+		if (depth === 0) return -1;
+		if (retries === 0) return REPLAY_LIMIT;
+		const mark = choices[depth - 1]!;
+		if (saved > mark) {
+			unfold(() => {
 				const old = undo![--saved]!;
 				registers[undo![--saved]!] = old;
-			}
-			const minimum = choices[depth - 2]!;
-			at = choices[depth - 3]!;
-			pc = choices[depth - 4]!;
-			if (at > minimum) choices[depth - 3] = at - 1;
-			else depth -= 4;
+				return saved > mark ? undefined : true;
+			});
 		}
-		return at;
+		const minimum = choices[depth - 2]!;
+		const resume = choices[depth - 3]!;
+		const target = choices[depth - 4]!;
+		if (resume > minimum) choices[depth - 3] = resume - 1;
+		else depth -= 4;
+		return this.#step(text, stop, registers, target, resume, depth, saved, retries - 1, budget - 1);
 	}
+}
+
+/** Replay steps one recursion covers. */
+const STEP_BUDGET = 64;
+/** {@link GreedyRuns} replay result: out of budget, not a text position. */
+const PAUSED = -3;
+
+/** Characters one recursive scan covers: the stack stays shallow and only longer spans allocate a walk. */
+const SCAN_CHUNK = 256;
+
+/** {@link spanEnd} within one chunk, four units a frame: most spans end in the first. */
+function spanChunk(
+	text: string,
+	at: number,
+	limit: number,
+	members: ArrayLike<number>,
+	blocks: ArrayLike<number>,
+	blockIndex: ArrayLike<number>,
+	inside: boolean,
+): number {
+	if (at >= limit) return at;
+	let unit = text.charCodeAt(at);
+	if (!members[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!] === inside) return at;
+	if (at + 1 >= limit) return at + 1;
+	unit = text.charCodeAt(at + 1);
+	if (!members[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!] === inside) return at + 1;
+	if (at + 2 >= limit) return at + 2;
+	unit = text.charCodeAt(at + 2);
+	if (!members[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!] === inside) return at + 2;
+	if (at + 3 >= limit) return at + 3;
+	unit = text.charCodeAt(at + 3);
+	if (!members[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!] === inside) return at + 3;
+	return spanChunk(text, at + 4, limit, members, blocks, blockIndex, inside);
+}
+
+/** The first offset from `at` whose unit is not a member (`inside`) or is one (`!inside`), else `limit`. */
+function spanEnd(
+	text: string,
+	at: number,
+	limit: number,
+	members: ArrayLike<number>,
+	blocks: ArrayLike<number>,
+	blockIndex: ArrayLike<number>,
+	inside: boolean,
+): number {
+	const stop = Math.min(limit, at + SCAN_CHUNK);
+	let end = spanChunk(text, at, stop, members, blocks, blockIndex, inside);
+	if (end < stop || end >= limit) return end;
+	return unfold(() => {
+		const next = Math.min(limit, end + SCAN_CHUNK);
+		end = spanChunk(text, end, next, members, blocks, blockIndex, inside);
+		return end < next || end >= limit ? end : undefined;
+	});
+}
+
+/** {@link spanStart} within one chunk. */
+function spanStartChunk(
+	text: string,
+	at: number,
+	stop: number,
+	members: ArrayLike<number>,
+	blocks: ArrayLike<number>,
+	blockIndex: ArrayLike<number>,
+): number {
+	if (at <= stop) return at;
+	const unit = text.charCodeAt(at - 1);
+	if (!members[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!]) return at;
+	return spanStartChunk(text, at - 1, stop, members, blocks, blockIndex);
+}
+
+/** The lowest offset, not below `stop`, from which every unit before `at` is a member. */
+function spanStart(
+	text: string,
+	at: number,
+	stop: number,
+	members: ArrayLike<number>,
+	blocks: ArrayLike<number>,
+	blockIndex: ArrayLike<number>,
+): number {
+	const floor = Math.max(stop, at - SCAN_CHUNK);
+	let start = spanStartChunk(text, at, floor, members, blocks, blockIndex);
+	if (start > floor || start <= stop) return start;
+	return unfold(() => {
+		const next = Math.max(stop, start - SCAN_CHUNK);
+		start = spanStartChunk(text, start, next, members, blocks, blockIndex);
+		return start > next || start <= stop ? start : undefined;
+	});
+}
+
+/** The last offset from `at` down to `minimum` that holds `unit`, else `minimum - 1`. */
+function lastUnit(text: string, unit: number, at: number, minimum: number): number {
+	let found = at;
+	if (text.charCodeAt(found) === unit) return found;
+	return unfold(() => {
+		found--;
+		return found < minimum || text.charCodeAt(found) === unit ? found : undefined;
+	});
 }
 
 function afterSaves(steps: readonly Step[], pc: number): number {
 	let step = steps[pc];
-	while (step?.type === "save") {
-		pc = step.next;
-		step = steps[pc];
+	{
+		const spin10 = (budget10: number): Break | undefined => {
+			if (!(step?.type === "save")) return BREAK;
+			pc = step.next;
+			step = steps[pc];
+
+			return budget10 === 0 ? undefined : spin10(budget10 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 	return pc;
 }
@@ -300,9 +439,17 @@ function startNeedle(steps: readonly Step[], entry: number, classes: CharClasses
 	const alphabet = classes.alphabet;
 	let text = "";
 	let pc = afterSaves(steps, entry);
-	for (let step = steps[pc]; step?.type === "literal"; step = steps[pc]) {
-		text += step.text;
-		pc = afterSaves(steps, step.next);
+	{
+		let step = steps[pc];
+		const spin11 = (budget11: number): Break | undefined => {
+			if (!(step?.type === "literal")) return BREAK;
+			text += step.text;
+			pc = afterSaves(steps, step.next);
+
+			step = steps[pc];
+			return budget11 === 0 ? undefined : spin11(budget11 - 1);
+		};
+		unfold(() => spin11(64));
 	}
 	if (text !== "") {
 		const first = steps[entry];
@@ -324,20 +471,38 @@ function startClasses(steps: readonly Step[], entry: number, { alphabet }: CharC
 	const starts = new Uint8Array(width);
 	const stack = [entry];
 	const seen = new Uint8Array(steps.length);
-	while (stack.length) {
-		const pc = stack.pop()!;
-		if (pc === DONE) return undefined;
-		if (seen[pc]) continue;
-		seen[pc] = 1;
-		const step = steps[pc]!;
-		if (step.type === "run") {
-			if (step.max > 0) for (let id = 0; id < width; id++) starts[id]! |= step.members[id]!;
-			if (step.min === 0) stack.push(step.next);
-		} else if (step.type === "literal") {
-			starts[alphabet.classOf(step.text.charCodeAt(0))] = 1;
-		} else {
-			stack.push(step.next);
-			if (step.type === "choice") stack.push(step.other);
+	{
+		const spin13 = (budget12: number): Returned<Uint8Array | undefined> | Break | undefined => {
+			if (!stack.length) return BREAK;
+			const pc = stack.pop()!;
+			if (pc === DONE) return returning(undefined);
+			if (seen[pc]) return budget12 === 0 ? undefined : spin13(budget12 - 1);
+			seen[pc] = 1;
+			const step = steps[pc]!;
+			if (step.type === "run") {
+				if (step.max > 0) {
+					let id = 0;
+					const spin12 = (budget13: number): Break | undefined => {
+						if (!(id < width)) return BREAK;
+						starts[id]! |= step.members[id]!;
+						id++;
+						return budget13 === 0 ? undefined : spin12(budget13 - 1);
+					};
+					unfold(() => spin12(64));
+				}
+				if (step.min === 0) stack.push(step.next);
+			} else if (step.type === "literal") {
+				starts[alphabet.classOf(step.text.charCodeAt(0))] = 1;
+			} else {
+				stack.push(step.next);
+				if (step.type === "choice") stack.push(step.other);
+			}
+
+			return budget12 === 0 ? undefined : spin13(budget12 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin13(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
 	}
 	return starts;

@@ -17,6 +17,18 @@ import type {
 	SemverApi,
 	SemverVersion,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
 
 const textEncoder = new TextEncoder();
 
@@ -40,18 +52,27 @@ export function fallbackSleepSync(ms: number | Date): void {
 	if (end <= Date.now()) return;
 	if (typeof SharedArrayBuffer !== "undefined" && typeof Atomics !== "undefined") {
 		const signal = new Int32Array(new SharedArrayBuffer(4));
-		while (true) {
-			const remaining = end - Date.now();
-			if (remaining <= 0) return;
-			try {
-				Atomics.wait(signal, 0, 0, remaining);
-			} catch {
-				break;
-			}
+		{
+			const walked = unfold(() => {
+				const remaining = end - Date.now();
+				if (remaining <= 0) return returning(undefined);
+				try {
+					Atomics.wait(signal, 0, 0, remaining);
+				} catch {
+					return BREAK;
+				}
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
-	while (Date.now() < end) {
-		// Busy-wait only when Atomics.wait is unavailable (e.g. browser main thread).
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(Date.now() < end)) return BREAK;
+			// Busy-wait only when Atomics.wait is unavailable (e.g. browser main thread).
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }
 
@@ -69,13 +90,13 @@ export const sleepSync: (ms: number | Date) => void =
 
 function enumerableOwnKeys(obj: object): Array<string | symbol> {
 	const keys: Array<string | symbol> = [];
-	for (const key in obj) {
+	each(forInKeys(obj), key => {
 		if (Object.hasOwn(obj, key)) keys.push(key);
-	}
-	for (const symbol of Object.getOwnPropertySymbols(obj)) {
+	});
+	each(Object.getOwnPropertySymbols(obj), symbol => {
 		const descriptor = Object.getOwnPropertyDescriptor(obj, symbol);
 		if (descriptor?.enumerable) keys.push(symbol);
-	}
+	});
 	return keys;
 }
 
@@ -89,8 +110,22 @@ function bytesEqual(a: ArrayBufferView | ArrayBuffer, b: ArrayBufferView | Array
 	const viewA = a instanceof ArrayBuffer ? new Uint8Array(a) : new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
 	const viewB = b instanceof ArrayBuffer ? new Uint8Array(b) : new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
 	if (viewA.byteLength !== viewB.byteLength) return false;
-	for (let i = 0; i < viewA.byteLength; i++) {
-		if (viewA[i] !== viewB[i]) return false;
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(i < viewA.byteLength)) return BREAK;
+			if (viewA[i] !== viewB[i]) return returning(false);
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return true;
 }
@@ -119,8 +154,22 @@ function deepEqualsInternal(
 	const rightIsArray = Array.isArray(right);
 	if (leftIsArray || rightIsArray) {
 		if (!leftIsArray || !rightIsArray || left.length !== right.length) return false;
-		for (let i = 0; i < left.length; i++) {
-			if (!deepEqualsInternal(left[i], right[i], strict, seen)) return false;
+		{
+			let cursor2 = 0;
+			const spin3 = (i: number, budget3: number): Returned<boolean> | Break | undefined => {
+				if (!(i < left.length)) return BREAK;
+				if (!deepEqualsInternal(left[i], right[i], strict, seen)) return returning(false);
+
+				if (budget3 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin3(cursor2, 64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 		return true;
 	}
@@ -153,21 +202,35 @@ function deepEqualsInternal(
 		if (!(left instanceof Map) || !(right instanceof Map) || left.size !== right.size) return false;
 		const rightEntries = Array.from(right.entries());
 		const used = Array.from({ length: rightEntries.length }, () => false);
-		for (const [key, value] of left.entries()) {
-			let matched = false;
-			for (let i = 0; i < rightEntries.length; i++) {
-				if (used[i]) continue;
-				const [otherKey, otherValue] = rightEntries[i]!;
-				if (
-					deepEqualsInternal(key, otherKey, strict, seen) &&
-					deepEqualsInternal(value, otherValue, strict, seen)
-				) {
-					used[i] = true;
-					matched = true;
-					break;
+		{
+			const walked3 = first(left.entries(), ([key, value]): Returned<boolean> | undefined => {
+				let matched = false;
+				{
+					let i = 0;
+					const spin4 = (budget4: number): Break | undefined => {
+						if (!(i < rightEntries.length)) return BREAK;
+						if (used[i]) {
+							i++;
+							return budget4 === 0 ? undefined : spin4(budget4 - 1);
+						}
+						const [otherKey, otherValue] = rightEntries[i]!;
+						if (
+							deepEqualsInternal(key, otherKey, strict, seen) &&
+							deepEqualsInternal(value, otherValue, strict, seen)
+						) {
+							used[i] = true;
+							matched = true;
+							return BREAK;
+						}
+
+						i++;
+						return budget4 === 0 ? undefined : spin4(budget4 - 1);
+					};
+					unfold(() => spin4(64));
 				}
-			}
-			if (!matched) return false;
+				if (!matched) return returning(false);
+			});
+			if (walked3) return walked3.value;
 		}
 		return true;
 	}
@@ -175,17 +238,31 @@ function deepEqualsInternal(
 		if (!(left instanceof Set) || !(right instanceof Set) || left.size !== right.size) return false;
 		const rightValues = Array.from(right.values());
 		const used = Array.from({ length: rightValues.length }, () => false);
-		for (const value of left.values()) {
-			let matched = false;
-			for (let i = 0; i < rightValues.length; i++) {
-				if (used[i]) continue;
-				if (deepEqualsInternal(value, rightValues[i], strict, seen)) {
-					used[i] = true;
-					matched = true;
-					break;
+		{
+			const walked4 = first(left.values(), (value): Returned<boolean> | undefined => {
+				let matched = false;
+				{
+					let i = 0;
+					const spin5 = (budget5: number): Break | undefined => {
+						if (!(i < rightValues.length)) return BREAK;
+						if (used[i]) {
+							i++;
+							return budget5 === 0 ? undefined : spin5(budget5 - 1);
+						}
+						if (deepEqualsInternal(value, rightValues[i], strict, seen)) {
+							used[i] = true;
+							matched = true;
+							return BREAK;
+						}
+
+						i++;
+						return budget5 === 0 ? undefined : spin5(budget5 - 1);
+					};
+					unfold(() => spin5(64));
 				}
-			}
-			if (!matched) return false;
+				if (!matched) return returning(false);
+			});
+			if (walked4) return walked4.value;
 		}
 		return true;
 	}
@@ -206,9 +283,13 @@ function deepEqualsInternal(
 	const leftKeys = enumerableOwnKeys(left);
 	const rightKeys = enumerableOwnKeys(right);
 	if (leftKeys.length !== rightKeys.length) return false;
-	for (const key of leftKeys) {
-		if (!Object.hasOwn(right, key)) return false;
-		if (!deepEqualsInternal(Reflect.get(left, key), Reflect.get(right, key), strict, seen)) return false;
+	{
+		const walked5 = first(leftKeys, (key): Returned<boolean> | undefined => {
+			if (!Object.hasOwn(right, key)) return returning(false);
+			if (!deepEqualsInternal(Reflect.get(left, key), Reflect.get(right, key), strict, seen))
+				return returning(false);
+		});
+		if (walked5) return walked5.value;
 	}
 	return true;
 }
@@ -257,7 +338,16 @@ function randomBytes(length: number): Uint8Array {
 			return out;
 		}
 	}
-	for (let i = 0; i < length; i++) out[i] = Math.floor(Math.random() * 256);
+	{
+		let i = 0;
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(i < length)) return BREAK;
+			out[i] = Math.floor(Math.random() * 256);
+			i++;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
+	}
 	return out;
 }
 
@@ -334,7 +424,16 @@ function parseNamespaceUUID(namespace: string | Uint8Array): Uint8Array {
 	const hex = namespace.replace(/^urn:uuid:/i, "").replace(/-/g, "");
 	if (!/^[0-9a-fA-F]{32}$/.test(hex)) throw new TypeError(`Invalid UUID namespace: ${namespace}`);
 	const out = new Uint8Array(16);
-	for (let i = 0; i < 16; i++) out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+	{
+		let i = 0;
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(i < 16)) return BREAK;
+			out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+			i++;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
+	}
 	return out;
 }
 
@@ -446,13 +545,13 @@ function formatInspectValue(value: unknown, state: InspectState, indent: number)
 		if (keys.length === 0) return `${prefix}{}`;
 		const pad = " ".repeat(indent + 2);
 		const lines: string[] = [];
-		for (const key of keys) {
+		each(keys, key => {
 			const keyText =
 				typeof key === "symbol" ? `[${key.toString()}]` : IDENTIFIER_RE.test(key) ? key : JSON.stringify(key);
 			const rawValue = Reflect.get(value, key);
 			const rendered = formatInspectValue(rawValue, state, indent + 2);
 			lines.push(`${pad}${keyText}: ${rendered},`);
-		}
+		});
 		return `${prefix}{\n${lines.join("\n")}\n${" ".repeat(indent)}}`;
 	} finally {
 		state.seen.delete(value);
@@ -482,32 +581,36 @@ function fallbackInspectTable(
 	let columns: string[] = [];
 	if (Array.isArray(properties)) columns = properties.map(String);
 	else if (properties !== null && typeof properties === "object") {
-		for (const key in properties) columns.push(key);
+		each(forInKeys(properties), key => {
+			columns.push(key);
+		});
 	} else {
 		const seen = new Set<string>();
-		for (const row of rows) {
+		each(rows, row => {
 			if (row !== null && typeof row === "object") {
-				for (const key in row) seen.add(key);
+				each(forInKeys(row), key => {
+					seen.add(key);
+				});
 			}
-		}
+		});
 		columns = Array.from(seen);
 	}
 
 	const headers = ["", ...columns];
 	const body = rows.map((row, index) => {
 		const cells: string[] = [String(index)];
-		for (const column of columns) {
+		each(columns, column => {
 			const value = row !== null && typeof row === "object" ? Reflect.get(row, column) : undefined;
 			cells.push(tableCellText(value));
-		}
+		});
 		return cells;
 	});
 
 	const widths = headers.map((header, columnIndex) => {
 		let width = Array.from(header).length;
-		for (const cells of body) {
+		each(body, cells => {
 			width = Math.max(width, Array.from(cells[columnIndex] ?? "").length);
-		}
+		});
 		return width;
 	});
 
@@ -517,7 +620,9 @@ function fallbackInspectTable(
 		`│${widths.map((width, index) => ` ${(cells[index] ?? "").padEnd(width)} `).join("│")}│`;
 
 	const lines: string[] = [border("┌", "┬", "┐"), renderRow(headers), border("├", "┼", "┤")];
-	for (const cells of body) lines.push(renderRow(cells));
+	each(body, cells => {
+		lines.push(renderRow(cells));
+	});
 	lines.push(border("└", "┴", "┘"));
 	return lines.join("\n");
 }
@@ -625,18 +730,32 @@ function compareSemver(a: SemverVersion, b: SemverVersion): -1 | 0 | 1 {
 	if (aPre.length === 0) return 1;
 	if (bPre.length === 0) return -1;
 	const length = Math.max(aPre.length, bPre.length);
-	for (let i = 0; i < length; i++) {
-		const left = aPre[i];
-		const right = bPre[i];
-		if (left === undefined) return -1;
-		if (right === undefined) return 1;
-		if (left === right) continue;
-		const leftNumeric = typeof left === "number";
-		const rightNumeric = typeof right === "number";
-		if (leftNumeric && rightNumeric) return left < right ? -1 : 1;
-		if (leftNumeric) return -1;
-		if (rightNumeric) return 1;
-		return String(left) < String(right) ? -1 : 1;
+	{
+		let cursor3 = 0;
+		const spin8 = (i: number, budget8: number): Returned<-1 | 0 | 1> | Break | undefined => {
+			if (!(i < length)) return BREAK;
+			const left = aPre[i];
+			const right = bPre[i];
+			if (left === undefined) return returning(-1);
+			if (right === undefined) return returning(1);
+			if (left === right) {
+				if (budget8 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin8(i + 1, budget8 - 1);
+			}
+			const leftNumeric = typeof left === "number";
+			const rightNumeric = typeof right === "number";
+			if (leftNumeric && rightNumeric) return returning(left < right ? -1 : 1);
+			if (leftNumeric) return returning(-1);
+			if (rightNumeric) return returning(1);
+			return returning(String(left) < String(right) ? -1 : 1);
+		};
+		{
+			const walked6 = unfold(() => spin8(cursor3, 64));
+			if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
+		}
 	}
 	return 0;
 }
@@ -737,19 +856,30 @@ function satisfiesComparatorSet(version: SemverVersion, set: string): boolean {
 
 	const rawTokens = trimmed.split(/\s+/).filter(Boolean);
 	const tokens: string[] = [];
-	for (let i = 0; i < rawTokens.length; i++) {
-		const token = rawTokens[i]!;
-		if (/^(>=|<=|>|<|=|\^|~>|~)$/.test(token) && i + 1 < rawTokens.length) {
-			tokens.push(token + rawTokens[i + 1]!);
+	{
+		let i = 0;
+		const spin9 = (budget9: number): Break | undefined => {
+			if (!(i < rawTokens.length)) return BREAK;
+			const token = rawTokens[i]!;
+			if (/^(>=|<=|>|<|=|\^|~>|~)$/.test(token) && i + 1 < rawTokens.length) {
+				tokens.push(token + rawTokens[i + 1]!);
+				i++;
+			} else {
+				tokens.push(token);
+			}
+
 			i++;
-		} else {
-			tokens.push(token);
-		}
+			return budget9 === 0 ? undefined : spin9(budget9 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 
 	const comparators = tokens.map(compileComparator);
-	for (const comparator of comparators) {
-		if (!comparator.test(version)) return false;
+	{
+		const walked7 = first(comparators, (comparator): Returned<boolean> | undefined => {
+			if (!comparator.test(version)) return returning(false);
+		});
+		if (walked7) return walked7.value;
 	}
 	if (version.prerelease.length > 0) {
 		const tupleMatches = comparators.some(comparator => {
@@ -1014,16 +1144,18 @@ export const color: typeof fallbackColor =
 /** Pure-JS buffer concatenation used outside Bun. */
 export function fallbackConcatArrayBuffers(buffers: ReadonlyArray<ArrayBuffer | ArrayBufferView>): ArrayBuffer {
 	let total = 0;
-	for (const buffer of buffers) total += buffer.byteLength;
+	each(buffers, buffer => {
+		total += buffer.byteLength;
+	});
 	const out = new Uint8Array(total);
 	let offset = 0;
-	for (const buffer of buffers) {
+	each(buffers, buffer => {
 		const view = ArrayBuffer.isView(buffer)
 			? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
 			: new Uint8Array(buffer);
 		out.set(view, offset);
 		offset += view.byteLength;
-	}
+	});
 	return out.buffer;
 }
 
@@ -1040,12 +1172,12 @@ export async function fallbackReadableStreamToText(stream: ReadableStream<Uint8A
 	const decoder = new TextDecoder();
 	let out = "";
 	try {
-		while (true) {
+		await unfoldAsync(async () => {
 			const { done, value } = await reader.read();
-			if (done) break;
+			if (done) return BREAK;
 			if (typeof value === "string") out += value;
 			else if (value) out += decoder.decode(value, { stream: true });
-		}
+		});
 		out += decoder.decode();
 	} finally {
 		reader.releaseLock();
@@ -1119,9 +1251,9 @@ function parseCookieHeader(header: string): CookieInit {
 	const name = (separator === -1 ? pair : pair.slice(0, separator)).trim();
 	const value = separator === -1 ? "" : pair.slice(separator + 1).trim();
 	const init: CookieInit = { name, value };
-	for (const segment of segments) {
+	each(segments, segment => {
 		const trimmed = segment.trim();
-		if (!trimmed) continue;
+		if (!trimmed) return;
 		const index = trimmed.indexOf("=");
 		const key = (index === -1 ? trimmed : trimmed.slice(0, index)).trim().toLowerCase();
 		const rawValue = index === -1 ? "" : trimmed.slice(index + 1).trim();
@@ -1157,7 +1289,7 @@ function parseCookieHeader(header: string): CookieInit {
 			default:
 				break;
 		}
-	}
+	});
 	return init;
 }
 
@@ -1253,30 +1385,30 @@ export class PureCookieMap implements CookieMapInstance {
 	constructor(init?: string | string[][] | Record<string, string>) {
 		if (init === undefined) return;
 		if (typeof init === "string") {
-			for (const part of init.split(";")) {
+			each(init.split(";"), part => {
 				const trimmed = part.trim();
 				const index = trimmed.indexOf("=");
-				if (index <= 0) continue;
+				if (index <= 0) return;
 				const name = trimmed.slice(0, index).trim();
 				const value = trimmed.slice(index + 1).trim();
 				if (name) this.#cookies.set(name, new PureCookie(name, value));
-			}
+			});
 			return;
 		}
 		if (Array.isArray(init)) {
-			for (const entry of init) {
+			each(init, entry => {
 				const [name, value] = entry;
 				if (typeof name === "string" && typeof value === "string") {
 					this.#cookies.set(name, new PureCookie(name, value));
 				}
-			}
+			});
 			return;
 		}
-		for (const name in init) {
-			if (!Object.hasOwn(init, name)) continue;
+		each(forInKeys(init), name => {
+			if (!Object.hasOwn(init, name)) return;
 			const value = init[name];
 			if (typeof value === "string") this.#cookies.set(name, new PureCookie(name, value));
-		}
+		});
 	}
 
 	get size(): number {
@@ -1319,33 +1451,46 @@ export class PureCookieMap implements CookieMapInstance {
 
 	toSetCookieHeaders(): string[] {
 		const headers: string[] = [];
-		for (const mutation of this.#mutations.values()) {
+		each(this.#mutations.values(), mutation => {
 			if (mutation.kind === "set") headers.push(mutation.cookie.serialize());
 			else headers.push(new PureCookie(mutation.init).serialize());
-		}
+		});
 		return headers;
 	}
 
 	toJSON(): Record<string, string> {
 		const result: Record<string, string> = {};
-		for (const [name, cookie] of this.#cookies) result[name] = cookie.value;
+		each(this.#cookies, ([name, cookie]) => {
+			result[name] = cookie.value;
+		});
 		return result;
 	}
 
-	*entries(): IterableIterator<[string, string]> {
-		for (const [name, cookie] of this.#cookies) yield [name, cookie.value];
+	entries(): IterableIterator<[string, string]> {
+		const cookies = this.#cookies.entries();
+		return generate<[string, string]>(() => {
+			const next = cookies.next();
+			if (next.done) return end();
+			return emit<[string, string]>([next.value[0], next.value[1].value]);
+		});
 	}
 
 	keys(): IterableIterator<string> {
 		return this.#cookies.keys();
 	}
 
-	*values(): IterableIterator<string> {
-		for (const cookie of this.#cookies.values()) yield cookie.value;
+	values(): IterableIterator<string> {
+		const cookies = this.#cookies.values();
+		return generate<string>(() => {
+			const next = cookies.next();
+			return next.done ? end() : emit(next.value.value);
+		});
 	}
 
 	forEach(callback: (value: string, key: string, map: CookieMapInstance) => void): void {
-		for (const [name, cookie] of this.#cookies) callback(cookie.value, name, this);
+		each(this.#cookies, ([name, cookie]) => {
+			callback(cookie.value, name, this);
+		});
 	}
 
 	[Symbol.iterator](): IterableIterator<[string, string]> {

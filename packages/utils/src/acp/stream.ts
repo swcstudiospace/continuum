@@ -1,5 +1,6 @@
 import { stringifyJsonLine } from "../json";
 import type { AnyMessage } from "./transport";
+import { type Break, BREAK, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Bidirectional JSON-RPC message transport. */
 export interface Stream {
@@ -42,18 +43,24 @@ export function ndJsonStream(output: WritableStream<Uint8Array>, input: Readable
 		async start(controller) {
 			const reader = input.getReader();
 			try {
-				while (true) {
+				await unfoldAsync(async () => {
 					const next = await reader.read();
-					if (next.done) break;
+					if (next.done) return BREAK;
 					buffered += decoder.decode(next.value, { stream: true });
 					let newline = buffered.indexOf("\n");
-					while (newline >= 0) {
-						const line = buffered.slice(0, newline).trimEnd();
-						buffered = buffered.slice(newline + 1);
-						if (line.length > 0) controller.enqueue(parseMessage(line));
-						newline = buffered.indexOf("\n");
+					{
+						const spin = (budget: number): Break | undefined => {
+							if (!(newline >= 0)) return BREAK;
+							const line = buffered.slice(0, newline).trimEnd();
+							buffered = buffered.slice(newline + 1);
+							if (line.length > 0) controller.enqueue(parseMessage(line));
+							newline = buffered.indexOf("\n");
+
+							return budget === 0 ? undefined : spin(budget - 1);
+						};
+						unfold(() => spin(64));
 					}
-				}
+				});
 				buffered += decoder.decode();
 				const finalLine = buffered.trim();
 				if (finalLine.length > 0) controller.enqueue(parseMessage(finalLine));

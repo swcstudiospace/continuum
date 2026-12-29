@@ -3,6 +3,8 @@ import { formatBytes } from "../format";
 import { LRUCache } from "../lru";
 import { ArchiveError } from "./error";
 import { type ArchiveLimits, assertInMemorySize } from "./limits";
+import { iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 
 /**
  * A byte window into an archive — file-backed (lazy, ranged reads) or
@@ -87,10 +89,14 @@ export async function readWholeArchive(source: ByteSource, limits: ArchiveLimits
 /** Chunk size for streamed decompression, on both the compressed and the decompressed side. */
 export const STREAM_CHUNK_SIZE = 1024 * 1024;
 
-async function* readChunks(source: ByteSource): AsyncGenerator<Uint8Array> {
-	for (let start = 0; start < source.size; start += STREAM_CHUNK_SIZE) {
-		yield await source.read(start, Math.min(source.size, start + STREAM_CHUNK_SIZE));
-	}
+function readChunks(source: ByteSource): AsyncGenerator<Uint8Array> {
+	let start = 0;
+	return generateAsync<Uint8Array>(async () => {
+		if (start >= source.size) return end();
+		const chunk = await source.read(start, Math.min(source.size, start + STREAM_CHUNK_SIZE));
+		start += STREAM_CHUNK_SIZE;
+		return emit(chunk);
+	});
 }
 
 /**
@@ -98,28 +104,43 @@ async function* readChunks(source: ByteSource): AsyncGenerator<Uint8Array> {
  * the compressed nor the decompressed stream is ever held whole. Output past
  * `maxOutput` bytes fails, so a decompression bomb cannot run without bound.
  */
-export async function* decodeByteSource(
+export function decodeByteSource(
 	source: ByteSource,
 	decoder: Transform,
 	maxOutput: number,
 ): AsyncGenerator<Uint8Array> {
-	const input = Readable.from(readChunks(source));
-	input.once("error", error => decoder.destroy(error));
+	let input: Readable | undefined;
+	let chunks: AsyncIterator<Uint8Array> | undefined;
 	let output = 0;
-	try {
-		for await (const chunk of input.pipe(decoder)) {
-			output += chunk.byteLength;
-			if (output > maxOutput) {
-				throw new ArchiveError(`Archive decompresses past the ${formatBytes(maxOutput)} stream limit`);
-			}
-			yield chunk;
-		}
-	} catch (error) {
+	const fail = (error: unknown): never => {
 		if (error instanceof ArchiveError) throw error;
 		throw new ArchiveError(error instanceof Error ? error.message : String(error));
-	} finally {
-		input.destroy();
-	}
+	};
+	const open = () => {
+		const opened = Readable.from(readChunks(source));
+		opened.once("error", error => decoder.destroy(error));
+		input = opened;
+		chunks = opened.pipe(decoder)[Symbol.asyncIterator]();
+		return chunks!;
+	};
+	const accept = (next: IteratorResult<Uint8Array>) => {
+		if (next.done) return end();
+		output += next.value.byteLength;
+		if (output > maxOutput) {
+			throw new ArchiveError(`Archive decompresses past the ${formatBytes(maxOutput)} stream limit`);
+		}
+		return emit<Uint8Array>(next.value);
+	};
+	return generateAsync<Uint8Array>(
+		() => (chunks ?? open()).next().then(accept).catch(fail),
+		async () => {
+			try {
+				await chunks?.return?.();
+			} finally {
+				input?.destroy();
+			}
+		},
+	);
 }
 
 /** Options for {@link httpByteSource}. */
@@ -234,16 +255,21 @@ export function cachingByteSource(source: ByteSource, options: CachingByteSource
 			const lastBlock = Math.floor((end - 1) / blockSize);
 			if (lastBlock - firstBlock > 1) return source.read(start, end);
 			const out = new Uint8Array(end - start);
-			for (let index = firstBlock; index <= lastBlock; index++) {
-				const block = await readBlock(index);
-				const blockStart = index * blockSize;
-				const from = Math.max(start, blockStart);
-				const to = Math.min(end, blockStart + block.byteLength);
-				if (to < Math.min(end, blockStart + blockSize)) {
-					throw new ArchiveError("Invalid archive: truncated data");
-				}
-				out.set(block.subarray(from - blockStart, to - blockStart), from - start);
-			}
+			await iterateAsync(
+				firstBlock as number,
+				index => index <= lastBlock,
+				index => index + 1,
+				async (index: number) => {
+					const block = await readBlock(index);
+					const blockStart = index * blockSize;
+					const from = Math.max(start, blockStart);
+					const to = Math.min(end, blockStart + block.byteLength);
+					if (to < Math.min(end, blockStart + blockSize)) {
+						throw new ArchiveError("Invalid archive: truncated data");
+					}
+					out.set(block.subarray(from - blockStart, to - blockStart), from - start);
+				},
+			);
 			return out;
 		},
 	};

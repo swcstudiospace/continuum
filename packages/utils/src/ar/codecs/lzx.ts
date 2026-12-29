@@ -1,4 +1,5 @@
 import { ArchiveError } from "../error";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const FRAME_SIZE = 32 * 1024;
 const MIN_MATCH = 2;
@@ -19,19 +20,25 @@ class LzxBitReader {
 	readBits(count: number): number {
 		let value = 0;
 		let needed = count;
-		while (needed > 0) {
-			if (this.#remaining === 0) {
-				if (this.#offset + 2 > this.#bytes.byteLength) {
-					throw new ArchiveError("Invalid CAB archive: truncated LZX bitstream");
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(needed > 0)) return BREAK;
+				if (this.#remaining === 0) {
+					if (this.#offset + 2 > this.#bytes.byteLength) {
+						throw new ArchiveError("Invalid CAB archive: truncated LZX bitstream");
+					}
+					this.#word = this.#bytes[this.#offset]! | (this.#bytes[this.#offset + 1]! << 8);
+					this.#offset += 2;
+					this.#remaining = 16;
 				}
-				this.#word = this.#bytes[this.#offset]! | (this.#bytes[this.#offset + 1]! << 8);
-				this.#offset += 2;
-				this.#remaining = 16;
-			}
-			const take = Math.min(needed, this.#remaining);
-			value = value * 2 ** take + ((this.#word >>> (this.#remaining - take)) & (2 ** take - 1));
-			this.#remaining -= take;
-			needed -= take;
+				const take = Math.min(needed, this.#remaining);
+				value = value * 2 ** take + ((this.#word >>> (this.#remaining - take)) & (2 ** take - 1));
+				this.#remaining -= take;
+				needed -= take;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return value;
 	}
@@ -68,13 +75,13 @@ class LzxHuffmanTable {
 
 	constructor(lengths: Uint8Array, allowEmpty = false) {
 		let symbolCount = 0;
-		for (const length of lengths) {
+		each(lengths, length => {
 			if (length > 16) throw new ArchiveError("Invalid CAB archive: invalid LZX Huffman code length");
 			if (length !== 0) {
 				this.#counts[length]++;
 				symbolCount++;
 			}
-		}
+		});
 		this.empty = symbolCount === 0;
 		if (this.empty && !allowEmpty) {
 			throw new ArchiveError("Invalid CAB archive: empty LZX Huffman tree");
@@ -82,33 +89,66 @@ class LzxHuffmanTable {
 
 		let code = 0;
 		let symbolOffset = 0;
-		for (let length = 1; length <= 16; length++) {
-			code = (code + this.#counts[length - 1]!) * 2;
-			if (code + this.#counts[length]! > 2 ** length) {
-				throw new ArchiveError("Invalid CAB archive: oversubscribed LZX Huffman tree");
-			}
-			this.#firstCodes[length] = code;
-			this.#firstSymbols[length] = symbolOffset;
-			symbolOffset += this.#counts[length]!;
+		{
+			let length = 1;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(length <= 16)) return BREAK;
+				code = (code + this.#counts[length - 1]!) * 2;
+				if (code + this.#counts[length]! > 2 ** length) {
+					throw new ArchiveError("Invalid CAB archive: oversubscribed LZX Huffman tree");
+				}
+				this.#firstCodes[length] = code;
+				this.#firstSymbols[length] = symbolOffset;
+				symbolOffset += this.#counts[length]!;
+
+				length++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 
 		this.#symbols = new Uint16Array(symbolCount);
 		const next = this.#firstSymbols.slice();
-		for (let symbol = 0; symbol < lengths.byteLength; symbol++) {
-			const length = lengths[symbol]!;
-			if (length !== 0) this.#symbols[next[length]!] = symbol;
-			next[length]!++;
+		{
+			let cursor = 0;
+			const spin3 = (symbol: number, budget3: number): Break | undefined => {
+				if (!(symbol < lengths.byteLength)) return BREAK;
+				const length = lengths[symbol]!;
+				if (length !== 0) this.#symbols[next[length]!] = symbol;
+				next[length]!++;
+
+				if (budget3 === 0) {
+					cursor = symbol + 1;
+					return;
+				}
+				return spin3(symbol + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor, 64));
 		}
 	}
 
 	decode(reader: LzxBitReader): number {
 		if (this.empty) throw new ArchiveError("Invalid CAB archive: LZX stream uses an empty Huffman tree");
 		let code = 0;
-		for (let length = 1; length <= 16; length++) {
-			code = code * 2 + reader.readBits(1);
-			const relative = code - this.#firstCodes[length]!;
-			if (relative >= 0 && relative < this.#counts[length]!) {
-				return this.#symbols[this.#firstSymbols[length]! + relative]!;
+		{
+			let cursor2 = 1;
+			const spin4 = (length: number, budget4: number): Returned<number> | Break | undefined => {
+				if (!(length <= 16)) return BREAK;
+				code = code * 2 + reader.readBits(1);
+				const relative = code - this.#firstCodes[length]!;
+				if (relative >= 0 && relative < this.#counts[length]!) {
+					return returning(this.#symbols[this.#firstSymbols[length]! + relative]!);
+				}
+
+				if (budget4 === 0) {
+					cursor2 = length + 1;
+					return;
+				}
+				return spin4(length + 1, budget4 - 1);
+			};
+			{
+				const walked = unfold(() => spin4(cursor2, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 		throw new ArchiveError("Invalid CAB archive: invalid LZX Huffman symbol");
@@ -117,29 +157,44 @@ class LzxHuffmanTable {
 
 function readCodeLengths(reader: LzxBitReader, lengths: Uint8Array, first: number, last: number): void {
 	const pretreeLengths = new Uint8Array(20);
-	for (let index = 0; index < pretreeLengths.byteLength; index++) pretreeLengths[index] = reader.readBits(4);
+	{
+		let index = 0;
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(index < pretreeLengths.byteLength)) return BREAK;
+			pretreeLengths[index] = reader.readBits(4);
+			index++;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	const pretree = new LzxHuffmanTable(pretreeLengths);
 	let index = first;
-	while (index < last) {
-		const symbol = pretree.decode(reader);
-		if (symbol === 17 || symbol === 18) {
-			const run = reader.readBits(symbol === 17 ? 4 : 5) + (symbol === 17 ? 4 : 20);
-			if (index + run > last) throw new ArchiveError("Invalid CAB archive: LZX code-length run exceeds its tree");
-			lengths.fill(0, index, index + run);
-			index += run;
-			continue;
-		}
-		if (symbol === 19) {
-			const run = reader.readBits(1) + 4;
-			if (index + run > last) throw new ArchiveError("Invalid CAB archive: LZX code-length run exceeds its tree");
-			const delta = pretree.decode(reader);
-			const length = (lengths[index]! - delta + 17) % 17;
-			lengths.fill(length, index, index + run);
-			index += run;
-			continue;
-		}
-		lengths[index] = (lengths[index]! - symbol + 17) % 17;
-		index++;
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(index < last)) return BREAK;
+			const symbol = pretree.decode(reader);
+			if (symbol === 17 || symbol === 18) {
+				const run = reader.readBits(symbol === 17 ? 4 : 5) + (symbol === 17 ? 4 : 20);
+				if (index + run > last) throw new ArchiveError("Invalid CAB archive: LZX code-length run exceeds its tree");
+				lengths.fill(0, index, index + run);
+				index += run;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+			if (symbol === 19) {
+				const run = reader.readBits(1) + 4;
+				if (index + run > last) throw new ArchiveError("Invalid CAB archive: LZX code-length run exceeds its tree");
+				const delta = pretree.decode(reader);
+				const length = (lengths[index]! - delta + 17) % 17;
+				lengths.fill(length, index, index + run);
+				index += run;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+			lengths[index] = (lengths[index]! - symbol + 17) % 17;
+			index++;
+
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 }
 
@@ -180,9 +235,17 @@ export class LzxDecoder {
 		this.#mainLengths = new Uint8Array(256 + slots * 8);
 		this.#extraBits = new Uint8Array(slots);
 		this.#positionBase = new Uint32Array(slots);
-		for (let slot = 0; slot < slots; slot++) {
-			this.#extraBits[slot] = slot < 4 ? 0 : Math.min(17, Math.floor(slot / 2) - 1);
-			if (slot > 0) this.#positionBase[slot] = this.#positionBase[slot - 1]! + 2 ** this.#extraBits[slot - 1]!;
+		{
+			let slot = 0;
+			const spin7 = (budget7: number): Break | undefined => {
+				if (!(slot < slots)) return BREAK;
+				this.#extraBits[slot] = slot < 4 ? 0 : Math.min(17, Math.floor(slot / 2) - 1);
+				if (slot > 0) this.#positionBase[slot] = this.#positionBase[slot - 1]! + 2 ** this.#extraBits[slot - 1]!;
+
+				slot++;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			unfold(() => spin7(64));
 		}
 	}
 
@@ -204,13 +267,20 @@ export class LzxDecoder {
 
 		const raw = new Uint8Array(outputSize);
 		let outputPosition = 0;
-		while (outputPosition < outputSize) {
-			if (this.#blockRemaining === 0) this.#readBlockHeader(reader);
-			const run = Math.min(this.#blockRemaining, outputSize - outputPosition);
-			const produced = this.#decodeRun(reader, raw, outputPosition, run);
-			if (produced !== run) throw new ArchiveError("Invalid CAB archive: LZX block produced the wrong byte count");
-			outputPosition += produced;
-			this.#blockRemaining -= produced;
+		{
+			const spin8 = (budget8: number): Break | undefined => {
+				if (!(outputPosition < outputSize)) return BREAK;
+				if (this.#blockRemaining === 0) this.#readBlockHeader(reader);
+				const run = Math.min(this.#blockRemaining, outputSize - outputPosition);
+				const produced = this.#decodeRun(reader, raw, outputPosition, run);
+				if (produced !== run)
+					throw new ArchiveError("Invalid CAB archive: LZX block produced the wrong byte count");
+				outputPosition += produced;
+				this.#blockRemaining -= produced;
+
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			unfold(() => spin8(64));
 		}
 		if (this.#blockRemaining === 0 && this.#blockType === 3 && this.#uncompressedPadding) {
 			reader.readByte();
@@ -234,7 +304,16 @@ export class LzxDecoder {
 		if (this.#blockType === 1 || this.#blockType === 2) {
 			if (this.#blockType === 2) {
 				const alignedLengths = new Uint8Array(8);
-				for (let index = 0; index < alignedLengths.byteLength; index++) alignedLengths[index] = reader.readBits(3);
+				{
+					let index = 0;
+					const spin9 = (budget9: number): Break | undefined => {
+						if (!(index < alignedLengths.byteLength)) return BREAK;
+						alignedLengths[index] = reader.readBits(3);
+						index++;
+						return budget9 === 0 ? undefined : spin9(budget9 - 1);
+					};
+					unfold(() => spin9(64));
+				}
 				this.#alignedTable = new LzxHuffmanTable(alignedLengths);
 			}
 			readCodeLengths(reader, this.#mainLengths, 0, 256);
@@ -262,66 +341,98 @@ export class LzxDecoder {
 
 	#decodeRun(reader: LzxBitReader, output: Uint8Array, outputStart: number, count: number): number {
 		if (this.#blockType === 3) {
-			for (let index = 0; index < count; index++) this.#writeByte(reader.readByte(), output, outputStart + index);
+			{
+				let cursor3 = 0;
+				const spin10 = (index: number, budget10: number): Break | undefined => {
+					if (!(index < count)) return BREAK;
+					this.#writeByte(reader.readByte(), output, outputStart + index);
+					if (budget10 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin10(index + 1, budget10 - 1);
+				};
+				unfold(() => spin10(cursor3, 64));
+			}
 			return count;
 		}
 		if (!this.#mainTable || !this.#lengthTable)
 			throw new ArchiveError("Invalid CAB archive: missing LZX decode trees");
 
+		const mainTable = this.#mainTable;
+		const lengthTable = this.#lengthTable;
 		let produced = 0;
-		while (produced < count) {
-			const element = this.#mainTable.decode(reader);
-			if (element < 256) {
-				this.#writeByte(element, output, outputStart + produced);
-				produced++;
-				continue;
-			}
-
-			const match = element - 256;
-			let matchLength = match & NUM_PRIMARY_LENGTHS;
-			if (matchLength === NUM_PRIMARY_LENGTHS) matchLength += this.#lengthTable.decode(reader);
-			matchLength += MIN_MATCH;
-			if (matchLength > count - produced || matchLength > this.#blockRemaining - produced) {
-				throw new ArchiveError("Invalid CAB archive: LZX match crosses a frame or block boundary");
-			}
-
-			const slot = match >>> 3;
-			let matchOffset: number;
-			if (slot === 0) {
-				matchOffset = this.#r0;
-			} else if (slot === 1) {
-				matchOffset = this.#r1;
-				this.#r1 = this.#r0;
-				this.#r0 = matchOffset;
-			} else if (slot === 2) {
-				matchOffset = this.#r2;
-				this.#r2 = this.#r0;
-				this.#r0 = matchOffset;
-			} else {
-				if (slot >= this.#positionBase.byteLength)
-					throw new ArchiveError("Invalid CAB archive: LZX position slot is out of range");
-				const extra = this.#extraBits[slot]!;
-				matchOffset = this.#positionBase[slot]! - 2;
-				if (this.#blockType === 2 && extra >= 3) {
-					if (extra > 3) matchOffset += reader.readBits(extra - 3) * 8;
-					if (!this.#alignedTable) throw new ArchiveError("Invalid CAB archive: missing LZX aligned tree");
-					matchOffset += this.#alignedTable.decode(reader);
-				} else if (extra !== 0) {
-					matchOffset += reader.readBits(extra);
+		{
+			const spin12 = (budget11: number): Break | undefined => {
+				if (!(produced < count)) return BREAK;
+				const element = mainTable.decode(reader);
+				if (element < 256) {
+					this.#writeByte(element, output, outputStart + produced);
+					produced++;
+					return budget11 === 0 ? undefined : spin12(budget11 - 1);
 				}
-				this.#r2 = this.#r1;
-				this.#r1 = this.#r0;
-				this.#r0 = matchOffset;
-			}
 
-			if (matchOffset <= 0 || matchOffset > Math.min(this.#decodedSize, this.#window.byteLength)) {
-				throw new ArchiveError("Invalid CAB archive: LZX match offset exceeds available history");
-			}
-			for (let index = 0; index < matchLength; index++) {
-				const source = (this.#windowPosition - matchOffset + this.#window.byteLength) % this.#window.byteLength;
-				this.#writeByte(this.#window[source]!, output, outputStart + produced + index);
-			}
-			produced += matchLength;
+				const match = element - 256;
+				let matchLength = match & NUM_PRIMARY_LENGTHS;
+				if (matchLength === NUM_PRIMARY_LENGTHS) matchLength += lengthTable.decode(reader);
+				matchLength += MIN_MATCH;
+				if (matchLength > count - produced || matchLength > this.#blockRemaining - produced) {
+					throw new ArchiveError("Invalid CAB archive: LZX match crosses a frame or block boundary");
+				}
+
+				const slot = match >>> 3;
+				let matchOffset: number;
+				if (slot === 0) {
+					matchOffset = this.#r0;
+				} else if (slot === 1) {
+					matchOffset = this.#r1;
+					this.#r1 = this.#r0;
+					this.#r0 = matchOffset;
+				} else if (slot === 2) {
+					matchOffset = this.#r2;
+					this.#r2 = this.#r0;
+					this.#r0 = matchOffset;
+				} else {
+					if (slot >= this.#positionBase.byteLength)
+						throw new ArchiveError("Invalid CAB archive: LZX position slot is out of range");
+					const extra = this.#extraBits[slot]!;
+					matchOffset = this.#positionBase[slot]! - 2;
+					if (this.#blockType === 2 && extra >= 3) {
+						if (extra > 3) matchOffset += reader.readBits(extra - 3) * 8;
+						if (!this.#alignedTable) throw new ArchiveError("Invalid CAB archive: missing LZX aligned tree");
+						matchOffset += this.#alignedTable.decode(reader);
+					} else if (extra !== 0) {
+						matchOffset += reader.readBits(extra);
+					}
+					this.#r2 = this.#r1;
+					this.#r1 = this.#r0;
+					this.#r0 = matchOffset;
+				}
+
+				if (matchOffset <= 0 || matchOffset > Math.min(this.#decodedSize, this.#window.byteLength)) {
+					throw new ArchiveError("Invalid CAB archive: LZX match offset exceeds available history");
+				}
+				{
+					let cursor4 = 0;
+					const spin11 = (index: number, budget12: number): Break | undefined => {
+						if (!(index < matchLength)) return BREAK;
+						const source =
+							(this.#windowPosition - matchOffset + this.#window.byteLength) % this.#window.byteLength;
+						this.#writeByte(this.#window[source]!, output, outputStart + produced + index);
+
+						if (budget12 === 0) {
+							cursor4 = index + 1;
+							return;
+						}
+						return spin11(index + 1, budget12 - 1);
+					};
+					unfold(() => spin11(cursor4, 64));
+				}
+				produced += matchLength;
+
+				return budget11 === 0 ? undefined : spin12(budget11 - 1);
+			};
+			unfold(() => spin12(64));
 		}
 		return produced;
 	}
@@ -339,27 +450,33 @@ export class LzxDecoder {
 		let position = 0;
 		let current = this.#decodedSize - raw.byteLength;
 		const end = output.byteLength - 10;
-		while (position < end) {
-			if (output[position++] !== 0xe8) {
-				current++;
-				continue;
-			}
-			const absolute = signedUInt32(
-				(output[position]! |
-					(output[position + 1]! << 8) |
-					(output[position + 2]! << 16) |
-					(output[position + 3]! << 24)) >>>
-					0,
-			);
-			if (absolute >= -current && absolute < this.#intelFileSize) {
-				const relative = absolute >= 0 ? absolute - current : absolute + this.#intelFileSize;
-				output[position] = relative & 0xff;
-				output[position + 1] = (relative >>> 8) & 0xff;
-				output[position + 2] = (relative >>> 16) & 0xff;
-				output[position + 3] = (relative >>> 24) & 0xff;
-			}
-			position += 4;
-			current += 5;
+		{
+			const spin13 = (budget13: number): Break | undefined => {
+				if (!(position < end)) return BREAK;
+				if (output[position++] !== 0xe8) {
+					current++;
+					return budget13 === 0 ? undefined : spin13(budget13 - 1);
+				}
+				const absolute = signedUInt32(
+					(output[position]! |
+						(output[position + 1]! << 8) |
+						(output[position + 2]! << 16) |
+						(output[position + 3]! << 24)) >>>
+						0,
+				);
+				if (absolute >= -current && absolute < this.#intelFileSize) {
+					const relative = absolute >= 0 ? absolute - current : absolute + this.#intelFileSize;
+					output[position] = relative & 0xff;
+					output[position + 1] = (relative >>> 8) & 0xff;
+					output[position + 2] = (relative >>> 16) & 0xff;
+					output[position + 3] = (relative >>> 24) & 0xff;
+				}
+				position += 4;
+				current += 5;
+
+				return budget13 === 0 ? undefined : spin13(budget13 - 1);
+			};
+			unfold(() => spin13(64));
 		}
 		return output;
 	}

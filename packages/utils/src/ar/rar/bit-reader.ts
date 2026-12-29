@@ -1,4 +1,5 @@
 import { ArchiveError } from "../error";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * MSB-first bit reader over a padded copy of a compressed RAR payload, shared by the RAR4 and RAR5
@@ -24,16 +25,23 @@ export class RarBits {
 		if (count === 0) return 0;
 		if (count < 0 || count > 31) this.#fail("invalid bit count");
 		let value = 0;
-		for (let left = count; left > 0;) {
-			if (this.pos >= this.end) this.#fail("truncated compressed data");
-			const take = Math.min(left, 8 - this.bit);
-			value = value * 2 ** take + ((this.bytes[this.pos]! >>> (8 - this.bit - take)) & (2 ** take - 1));
-			this.bit += take;
-			left -= take;
-			if (this.bit === 8) {
-				this.bit = 0;
-				this.pos++;
-			}
+		{
+			let left = count;
+			const spin = (budget: number): Break | undefined => {
+				if (!(left > 0)) return BREAK;
+				if (this.pos >= this.end) this.#fail("truncated compressed data");
+				const take = Math.min(left, 8 - this.bit);
+				value = value * 2 ** take + ((this.bytes[this.pos]! >>> (8 - this.bit - take)) & (2 ** take - 1));
+				this.bit += take;
+				left -= take;
+				if (this.bit === 8) {
+					this.bit = 0;
+					this.pos++;
+				}
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return value;
 	}

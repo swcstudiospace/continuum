@@ -29,6 +29,16 @@ import {
 } from "./paths";
 import { type ByteSource } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	firstAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const LOCAL_HEADER_SIGNATURE = 0x04034b50;
 const CENTRAL_HEADER_SIGNATURE = 0x02014b50;
@@ -116,9 +126,29 @@ function checkedEnd(start: number, size: number, archiveSize: number, what: stri
 }
 
 function findEocd(tail: Uint8Array): number {
-	for (let offset = tail.byteLength - EOCD_LENGTH; offset >= 0; offset--) {
-		if (readUInt32LE(tail, offset) !== EOCD_SIGNATURE) continue;
-		if (offset + EOCD_LENGTH + readUInt16LE(tail, offset + 20) === tail.byteLength) return offset;
+	{
+		let cursor = tail.byteLength - EOCD_LENGTH;
+		const spin = (offset: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(offset >= 0)) return BREAK;
+			if (readUInt32LE(tail, offset) !== EOCD_SIGNATURE) {
+				if (budget === 0) {
+					cursor = offset - 1;
+					return;
+				}
+				return spin(offset - 1, budget - 1);
+			}
+			if (offset + EOCD_LENGTH + readUInt16LE(tail, offset + 20) === tail.byteLength) return returning(offset);
+
+			if (budget === 0) {
+				cursor = offset - 1;
+				return;
+			}
+			return spin(offset - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	throw new ArchiveError("Invalid ZIP archive: missing end of central directory");
 }
@@ -146,25 +176,31 @@ async function readZip64Info(
 	const candidates = [declaredOffset];
 	const adjacentOffset = locatorOffset - ZIP64_EOCD_LENGTH;
 	if (adjacentOffset >= 0 && adjacentOffset !== declaredOffset) candidates.push(adjacentOffset);
-	for (const candidate of candidates) {
-		if (candidate < 0 || candidate + ZIP64_EOCD_LENGTH > source.size) continue;
-		const record = await source.read(candidate, candidate + ZIP64_EOCD_LENGTH);
-		if (record.byteLength !== ZIP64_EOCD_LENGTH || readUInt32LE(record, 0) !== ZIP64_EOCD_SIGNATURE) continue;
-		const extensibleSize = readUInt64LE(record, 4);
-		if (extensibleSize < 44 || candidate + 12 + extensibleSize !== locatorOffset) continue;
-		if (readUInt32LE(record, 16) !== 0 || readUInt32LE(record, 20) !== 0) {
-			throw new ArchiveError("Multi-volume ZIP archives are not supported");
-		}
-		const entriesOnDisk = readUInt64LE(record, 24);
-		const entries = readUInt64LE(record, 32);
-		if (entriesOnDisk !== entries) throw new ArchiveError("Multi-volume ZIP archives are not supported");
-		return {
-			entries,
-			size: readUInt64LE(record, 40),
-			offset: readUInt64LE(record, 48),
-			physicalEnd: candidate,
-			archiveOffset: 0,
-		};
+	{
+		const walked1 = await firstAsync(
+			candidates,
+			async (candidate): Promise<Returned<CentralDirectoryInfo | undefined> | undefined> => {
+				if (candidate < 0 || candidate + ZIP64_EOCD_LENGTH > source.size) return;
+				const record = await source.read(candidate, candidate + ZIP64_EOCD_LENGTH);
+				if (record.byteLength !== ZIP64_EOCD_LENGTH || readUInt32LE(record, 0) !== ZIP64_EOCD_SIGNATURE) return;
+				const extensibleSize = readUInt64LE(record, 4);
+				if (extensibleSize < 44 || candidate + 12 + extensibleSize !== locatorOffset) return;
+				if (readUInt32LE(record, 16) !== 0 || readUInt32LE(record, 20) !== 0) {
+					throw new ArchiveError("Multi-volume ZIP archives are not supported");
+				}
+				const entriesOnDisk = readUInt64LE(record, 24);
+				const entries = readUInt64LE(record, 32);
+				if (entriesOnDisk !== entries) throw new ArchiveError("Multi-volume ZIP archives are not supported");
+				return returning({
+					entries,
+					size: readUInt64LE(record, 40),
+					offset: readUInt64LE(record, 48),
+					physicalEnd: candidate,
+					archiveOffset: 0,
+				});
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	throw new ArchiveError("Invalid ZIP archive: missing ZIP64 end of central directory");
 }
@@ -174,10 +210,14 @@ async function locateCentralDirectory(source: ByteSource, info: CentralDirectory
 	const candidates = [info.offset];
 	const adjacent = info.physicalEnd - info.size;
 	if (adjacent !== info.offset) candidates.push(adjacent);
-	for (const offset of candidates) {
-		if (offset < 0 || offset + 4 > source.size || offset + info.size > source.size) continue;
-		const signature = await source.read(offset, offset + 4);
-		if (signature.byteLength === 4 && readUInt32LE(signature, 0) === CENTRAL_HEADER_SIGNATURE) return offset;
+	{
+		const walked2 = await firstAsync(candidates, async (offset): Promise<Returned<number> | undefined> => {
+			if (offset < 0 || offset + 4 > source.size || offset + info.size > source.size) return;
+			const signature = await source.read(offset, offset + 4);
+			if (signature.byteLength === 4 && readUInt32LE(signature, 0) === CENTRAL_HEADER_SIGNATURE)
+				return returning(offset);
+		});
+		if (walked2) return walked2.value;
 	}
 	throw new ArchiveError("Invalid ZIP archive: central directory is out of bounds or malformed");
 }
@@ -225,7 +265,19 @@ async function readCentralDirectoryInfo(source: ByteSource, limits: ArchiveLimit
 
 function filetimeToMs(bytes: Uint8Array, offset: number): number | undefined {
 	let value = 0n;
-	for (let index = 7; index >= 0; index--) value = (value << 8n) | BigInt(bytes[offset + index]!);
+	{
+		let cursor2 = 7;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			value = (value << 8n) | BigInt(bytes[offset + index]!);
+			if (budget2 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin2(index - 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
+	}
 	const milliseconds = value / 10_000n - WINDOWS_EPOCH_FILETIME_MS;
 	const number = Number(milliseconds);
 	return Number.isSafeInteger(number) ? number : undefined;
@@ -234,13 +286,22 @@ function filetimeToMs(bytes: Uint8Array, offset: number): number | undefined {
 function parseNtfsMtime(data: Uint8Array): number | undefined {
 	if (data.byteLength < 4) return undefined;
 	let offset = 4;
-	while (offset + 4 <= data.byteLength) {
-		const tag = readUInt16LE(data, offset);
-		const size = readUInt16LE(data, offset + 2);
-		const end = offset + 4 + size;
-		if (end > data.byteLength) throw new ArchiveError("Invalid ZIP archive: malformed NTFS extra field");
-		if (tag === 1 && size >= 8) return filetimeToMs(data, offset + 4);
-		offset = end;
+	{
+		const spin3 = (budget3: number): Returned<number | undefined> | Break | undefined => {
+			if (!(offset + 4 <= data.byteLength)) return BREAK;
+			const tag = readUInt16LE(data, offset);
+			const size = readUInt16LE(data, offset + 2);
+			const end = offset + 4 + size;
+			if (end > data.byteLength) throw new ArchiveError("Invalid ZIP archive: malformed NTFS extra field");
+			if (tag === 1 && size >= 8) return returning(filetimeToMs(data, offset + 4));
+			offset = end;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin3(64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
 	}
 	return undefined;
 }
@@ -261,37 +322,44 @@ function parseDosMtime(time: number, date: number): number | undefined {
 function parseExtra(extra: Uint8Array, rawName: Uint8Array): ParsedExtra {
 	const result: ParsedExtra = {};
 	let offset = 0;
-	while (offset < extra.byteLength) {
-		if (offset + 4 > extra.byteLength) throw new ArchiveError("Invalid ZIP archive: truncated extra-field header");
-		const id = readUInt16LE(extra, offset);
-		const size = readUInt16LE(extra, offset + 2);
-		const dataStart = offset + 4;
-		const dataEnd = dataStart + size;
-		if (dataEnd > extra.byteLength) throw new ArchiveError("Invalid ZIP archive: malformed extra field");
-		const data = extra.subarray(dataStart, dataEnd);
-		if (id === 0x0001) {
-			result.zip64 = data;
-		} else if (id === 0x7075) {
-			if (data.byteLength < 5) throw new ArchiveError("Invalid ZIP archive: Unicode path extra field is too small");
-			if (data[0] === 1 && readUInt32LE(data, 1) === crc32(rawName)) {
-				try {
-					result.unicodePath = UTF8_FATAL_DECODER.decode(data.subarray(5));
-				} catch {
-					// A bad optional Unicode path falls back to the header name.
-				}
-			}
-		} else if (id === 0x5455) {
-			if (data.byteLength < 1)
-				throw new ArchiveError("Invalid ZIP archive: extended timestamp extra field is too small");
-			if ((data[0]! & 1) !== 0) {
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(offset < extra.byteLength)) return BREAK;
+			if (offset + 4 > extra.byteLength) throw new ArchiveError("Invalid ZIP archive: truncated extra-field header");
+			const id = readUInt16LE(extra, offset);
+			const size = readUInt16LE(extra, offset + 2);
+			const dataStart = offset + 4;
+			const dataEnd = dataStart + size;
+			if (dataEnd > extra.byteLength) throw new ArchiveError("Invalid ZIP archive: malformed extra field");
+			const data = extra.subarray(dataStart, dataEnd);
+			if (id === 0x0001) {
+				result.zip64 = data;
+			} else if (id === 0x7075) {
 				if (data.byteLength < 5)
+					throw new ArchiveError("Invalid ZIP archive: Unicode path extra field is too small");
+				if (data[0] === 1 && readUInt32LE(data, 1) === crc32(rawName)) {
+					try {
+						result.unicodePath = UTF8_FATAL_DECODER.decode(data.subarray(5));
+					} catch {
+						// A bad optional Unicode path falls back to the header name.
+					}
+				}
+			} else if (id === 0x5455) {
+				if (data.byteLength < 1)
 					throw new ArchiveError("Invalid ZIP archive: extended timestamp extra field is too small");
-				result.mtimeMs = (readUInt32LE(data, 1) | 0) * 1000;
+				if ((data[0]! & 1) !== 0) {
+					if (data.byteLength < 5)
+						throw new ArchiveError("Invalid ZIP archive: extended timestamp extra field is too small");
+					result.mtimeMs = (readUInt32LE(data, 1) | 0) * 1000;
+				}
+			} else if (id === 0x000a && result.mtimeMs === undefined) {
+				result.mtimeMs = parseNtfsMtime(data);
 			}
-		} else if (id === 0x000a && result.mtimeMs === undefined) {
-			result.mtimeMs = parseNtfsMtime(data);
-		}
-		offset = dataEnd;
+			offset = dataEnd;
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return result;
 }
@@ -456,90 +524,101 @@ function parseCentralDirectory(
 ): ParsedZipEntry[] {
 	const parsed: ParsedZipEntry[] = [];
 	let offset = 0;
-	for (let index = 0; index < info.entries; index++) {
-		if (offset + 46 > directory.byteLength)
-			throw new ArchiveError("Invalid ZIP archive: truncated central directory");
-		if (readUInt32LE(directory, offset) !== CENTRAL_HEADER_SIGNATURE) {
-			throw new ArchiveError("Invalid ZIP archive: malformed central directory");
-		}
-		const versionMadeBy = readUInt16LE(directory, offset + 4);
-		const flags = readUInt16LE(directory, offset + 8);
-		const method = readUInt16LE(directory, offset + 10);
-		const dosTime = readUInt16LE(directory, offset + 12);
-		const dosDate = readUInt16LE(directory, offset + 14);
-		const crc = readUInt32LE(directory, offset + 16);
-		const compressedRaw = readUInt32LE(directory, offset + 20);
-		const uncompressedRaw = readUInt32LE(directory, offset + 24);
-		const nameLength = readUInt16LE(directory, offset + 28);
-		const extraLength = readUInt16LE(directory, offset + 30);
-		const commentLength = readUInt16LE(directory, offset + 32);
-		const diskStartRaw = readUInt16LE(directory, offset + 34);
-		const externalAttributes = readUInt32LE(directory, offset + 38);
-		const localOffsetRaw = readUInt32LE(directory, offset + 42);
-		const nameStart = offset + 46;
-		const extraStart = nameStart + nameLength;
-		const commentStart = extraStart + extraLength;
-		const end = commentStart + commentLength;
-		if (!Number.isSafeInteger(end) || end > directory.byteLength) {
-			throw new ArchiveError("Invalid ZIP archive: truncated central-directory entry");
-		}
-		assertArchivePathBytes(nameLength, "member path", options.limits.maxPathBytes);
-		const rawName = directory.subarray(nameStart, extraStart);
-		const extra = parseExtra(directory.subarray(extraStart, commentStart), rawName);
-		const values = applyZip64Values(
-			extra.zip64,
-			{
-				compressedSize: compressedRaw,
-				uncompressedSize: uncompressedRaw,
-				localHeaderOffset: localOffsetRaw,
-				diskStart: diskStartRaw,
-			},
-			{
-				compressedSize: compressedRaw === U32_MAX,
-				uncompressedSize: uncompressedRaw === U32_MAX,
-				localHeaderOffset: localOffsetRaw === U32_MAX,
-				diskStart: diskStartRaw === U16_MAX,
-			},
-		);
-		if (values.diskStart !== 0) throw new ArchiveError("Multi-volume ZIP archives are not supported");
-		const rawPath =
-			extra.unicodePath ?? ((flags & UTF8_FLAG) !== 0 ? UTF8_DECODER : LEGACY_NAME_DECODER).decode(rawName);
-		assertArchivePathString(rawPath, "member path", options.limits.maxPathBytes);
-		if ((flags & (ENCRYPTED_FLAG | STRONG_ENCRYPTION_FLAG)) !== 0 || method === 99) {
-			throw new ArchiveError(`Encrypted ZIP member '${rawPath}' is not supported`);
-		}
-		const normalizedPath = normalizeArchiveEntryPath(rawPath);
-		if (normalizedPath) {
-			assertArchiveMemberSizeField(Math.max(values.uncompressedSize, values.compressedSize), normalizedPath);
-			const host = versionMadeBy >>> 8;
-			const mode = host === UNIX_HOST || host === OSX_HOST ? externalAttributes >>> 16 : undefined;
-			const fileType = mode === undefined ? 0 : mode & FILE_TYPE_MASK;
-			const isDirectory =
-				isArchiveDirectoryName(rawPath) || fileType === DIRECTORY_TYPE || (externalAttributes & 0x10) !== 0;
-			const isSymlink = fileType === SYMLINK_TYPE && !isDirectory;
-			const localHeaderOffset = values.localHeaderOffset + info.archiveOffset;
-			checkedEnd(localHeaderOffset, 30, source.size, `local header for '${normalizedPath}'`);
-			const member = new ZipMemberSource(
-				source,
-				values.compressedSize,
-				method,
-				flags,
-				crc,
-				localHeaderOffset,
-				options.limits,
+	{
+		let cursor3 = 0;
+		const spin5 = (index: number, budget5: number): Break | undefined => {
+			if (!(index < info.entries)) return BREAK;
+			if (offset + 46 > directory.byteLength)
+				throw new ArchiveError("Invalid ZIP archive: truncated central directory");
+			if (readUInt32LE(directory, offset) !== CENTRAL_HEADER_SIGNATURE) {
+				throw new ArchiveError("Invalid ZIP archive: malformed central directory");
+			}
+			const versionMadeBy = readUInt16LE(directory, offset + 4);
+			const flags = readUInt16LE(directory, offset + 8);
+			const method = readUInt16LE(directory, offset + 10);
+			const dosTime = readUInt16LE(directory, offset + 12);
+			const dosDate = readUInt16LE(directory, offset + 14);
+			const crc = readUInt32LE(directory, offset + 16);
+			const compressedRaw = readUInt32LE(directory, offset + 20);
+			const uncompressedRaw = readUInt32LE(directory, offset + 24);
+			const nameLength = readUInt16LE(directory, offset + 28);
+			const extraLength = readUInt16LE(directory, offset + 30);
+			const commentLength = readUInt16LE(directory, offset + 32);
+			const diskStartRaw = readUInt16LE(directory, offset + 34);
+			const externalAttributes = readUInt32LE(directory, offset + 38);
+			const localOffsetRaw = readUInt32LE(directory, offset + 42);
+			const nameStart = offset + 46;
+			const extraStart = nameStart + nameLength;
+			const commentStart = extraStart + extraLength;
+			const end = commentStart + commentLength;
+			if (!Number.isSafeInteger(end) || end > directory.byteLength) {
+				throw new ArchiveError("Invalid ZIP archive: truncated central-directory entry");
+			}
+			assertArchivePathBytes(nameLength, "member path", options.limits.maxPathBytes);
+			const rawName = directory.subarray(nameStart, extraStart);
+			const extra = parseExtra(directory.subarray(extraStart, commentStart), rawName);
+			const values = applyZip64Values(
+				extra.zip64,
+				{
+					compressedSize: compressedRaw,
+					uncompressedSize: uncompressedRaw,
+					localHeaderOffset: localOffsetRaw,
+					diskStart: diskStartRaw,
+				},
+				{
+					compressedSize: compressedRaw === U32_MAX,
+					uncompressedSize: uncompressedRaw === U32_MAX,
+					localHeaderOffset: localOffsetRaw === U32_MAX,
+					diskStart: diskStartRaw === U16_MAX,
+				},
 			);
-			const entry: ArchiveIndexEntry = {
-				path: normalizedPath,
-				isDirectory,
-				size: isDirectory ? 0 : values.uncompressedSize,
-				mtimeMs: extra.mtimeMs ?? parseDosMtime(dosTime, dosDate),
-				mode: mode || undefined,
-				storage: isDirectory ? undefined : { type: "member", source: member },
-			};
-			parsed.push({ entry, isSymlink });
-			assertEntryCount(parsed.length, options.limits);
-		}
-		offset = end;
+			if (values.diskStart !== 0) throw new ArchiveError("Multi-volume ZIP archives are not supported");
+			const rawPath =
+				extra.unicodePath ?? ((flags & UTF8_FLAG) !== 0 ? UTF8_DECODER : LEGACY_NAME_DECODER).decode(rawName);
+			assertArchivePathString(rawPath, "member path", options.limits.maxPathBytes);
+			if ((flags & (ENCRYPTED_FLAG | STRONG_ENCRYPTION_FLAG)) !== 0 || method === 99) {
+				throw new ArchiveError(`Encrypted ZIP member '${rawPath}' is not supported`);
+			}
+			const normalizedPath = normalizeArchiveEntryPath(rawPath);
+			if (normalizedPath) {
+				assertArchiveMemberSizeField(Math.max(values.uncompressedSize, values.compressedSize), normalizedPath);
+				const host = versionMadeBy >>> 8;
+				const mode = host === UNIX_HOST || host === OSX_HOST ? externalAttributes >>> 16 : undefined;
+				const fileType = mode === undefined ? 0 : mode & FILE_TYPE_MASK;
+				const isDirectory =
+					isArchiveDirectoryName(rawPath) || fileType === DIRECTORY_TYPE || (externalAttributes & 0x10) !== 0;
+				const isSymlink = fileType === SYMLINK_TYPE && !isDirectory;
+				const localHeaderOffset = values.localHeaderOffset + info.archiveOffset;
+				checkedEnd(localHeaderOffset, 30, source.size, `local header for '${normalizedPath}'`);
+				const member = new ZipMemberSource(
+					source,
+					values.compressedSize,
+					method,
+					flags,
+					crc,
+					localHeaderOffset,
+					options.limits,
+				);
+				const entry: ArchiveIndexEntry = {
+					path: normalizedPath,
+					isDirectory,
+					size: isDirectory ? 0 : values.uncompressedSize,
+					mtimeMs: extra.mtimeMs ?? parseDosMtime(dosTime, dosDate),
+					mode: mode || undefined,
+					storage: isDirectory ? undefined : { type: "member", source: member },
+				};
+				parsed.push({ entry, isSymlink });
+				assertEntryCount(parsed.length, options.limits);
+			}
+			offset = end;
+
+			if (budget5 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin5(index + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
 	}
 	return parsed;
 }
@@ -550,8 +629,8 @@ async function readZipImpl(source: ByteSource, options: FormatReadOptions): Prom
 	const directory = await source.read(info.offset, info.offset + info.size);
 	if (directory.byteLength !== info.size) throw new ArchiveError("Invalid ZIP archive: truncated central directory");
 	const parsed = parseCentralDirectory(source, directory, info, options);
-	for (const item of parsed) {
-		if (!item.isSymlink) continue;
+	await eachAsync(parsed, async item => {
+		if (!item.isSymlink) return;
 		assertArchivePathBytes(item.entry.size, "symlink target", options.limits.maxPathBytes);
 		if (item.entry.storage?.type !== "member") throw new ArchiveError("Invalid ZIP archive: symlink has no payload");
 		const bytes = await item.entry.storage.source.read(item.entry.size, item.entry.path);
@@ -568,7 +647,7 @@ async function readZipImpl(source: ByteSource, options: FormatReadOptions): Prom
 			targetPath: targetPath === undefined ? portable : targetPath,
 			resolveTarget: targetPath !== undefined,
 		};
-	}
+	});
 	return parsed.map(item => item.entry);
 }
 
@@ -598,7 +677,7 @@ export async function encodeZip(members: Iterable<readonly [string, Uint8Array]>
 		let localSize = 0;
 		let centralSize = 0;
 		let count = 0;
-		for (const [inputName, data] of members) {
+		each(members, ([inputName, data]) => {
 			const portableName = inputName.replace(/\\/g, "/");
 			const normalizedName = normalizeArchiveEntryPath(portableName);
 			if (
@@ -657,7 +736,7 @@ export async function encodeZip(members: Iterable<readonly [string, Uint8Array]>
 			if (!Number.isSafeInteger(localSize + centralSize) || count > U32_MAX) {
 				throw new ArchiveError("ZIP archive is too large to write");
 			}
-		}
+		});
 		if (localSize >= U32_MAX || centralSize >= U32_MAX) {
 			throw new ArchiveError("ZIP archive is too large to write member offsets safely");
 		}
@@ -667,14 +746,14 @@ export async function encodeZip(members: Iterable<readonly [string, Uint8Array]>
 		if (!Number.isSafeInteger(totalSize)) throw new ArchiveError("ZIP archive is too large to write");
 		const output = new Uint8Array(totalSize);
 		let outputOffset = 0;
-		for (const part of localParts) {
+		each(localParts, part => {
 			output.set(part, outputOffset);
 			outputOffset += part.byteLength;
-		}
-		for (const part of centralParts) {
+		});
+		each(centralParts, part => {
 			output.set(part, outputOffset);
 			outputOffset += part.byteLength;
-		}
+		});
 		if (zip64) {
 			const zip64EocdOffset = outputOffset;
 			writeUInt32LE(output, outputOffset, ZIP64_EOCD_SIGNATURE);

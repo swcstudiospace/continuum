@@ -1,5 +1,6 @@
 import { type CharClasses, LINE_CLASS, WORD_CLASS } from "./nfa";
 import type { ParsedPattern, RegexNode } from "./parse";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_WIDTH = 128;
 const MAX_PATHS = 32;
@@ -11,57 +12,80 @@ export function canUseNativeExec(pattern: ParsedPattern, classes: CharClasses): 
 	if (pattern.unicode) return false;
 	let { root } = pattern;
 	let depth = 0;
-	while (root.type === "group") {
-		if (++depth > MAX_STEPS) return false;
-		root = root.body;
+	{
+		const spin = (budget: number): Returned<boolean> | Break | undefined => {
+			if (!(root.type === "group")) return BREAK;
+			if (++depth > MAX_STEPS) return returning(false);
+			root = root.body;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	const items = root.type === "seq" ? root.items : [root];
 	if (items.length > MAX_STEPS) return false;
 
-	for (let index = 0; index < items.length; index++) {
-		const first = items[index]!;
-		const run = unitRun(first);
-		if (!run) continue;
-
-		const left = members(run.body, classes);
-		const fence = items[index + 1];
-		const tail = items[index + 2];
-		const right = tail && unitRun(tail);
-		if (fence?.type === "unit" && (right || tail?.type === "backref")) {
-			if (!bounded(items, index, 3)) return false;
-			const separator = members(fence, classes);
-			// With a disjoint fence only the maximal left run can reach it. If
-			// the fence overlaps either run, retries can scan the same long span
-			// again (e.g. [0-9]*0[0-9]+! or x[0-9]*@[a-z@]+!).
-			if (overlap(left, separator)) return false;
-			if (tail?.type === "backref") {
-				// With a leading word boundary, only the start of each word can
-				// enter the run, and the comparison costs at most the capture length.
-				const boundary = items[0]!;
-				if (index !== 1 || boundary.type !== "assert" || boundary.kind !== "word") return false;
-				if (first.type !== "group" || first.capture === undefined || run.min === 0) return false;
-				const target = tail.target;
-				const names = typeof target === "string" ? pattern.names.get(target) : undefined;
-				const capture = typeof target === "number" ? target : names?.length === 1 ? names[0] : undefined;
-				return capture === first.capture && wordOnly(left, classes);
+	{
+		let cursor = 0;
+		const spin2 = (index: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(index < items.length)) return BREAK;
+			const first = items[index]!;
+			const run = unitRun(first);
+			if (!run) {
+				if (budget2 === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
 			}
-			// A right run can only be entered at the preceding fence, which is
-			// reachable from a bounded number of starts by the left-run proof.
-			return (
-				right !== undefined &&
-				!overlap(members(right.body, classes), separator) &&
-				separates(items, index, left, classes)
-			);
-		}
 
-		if (!bounded(items, index, 1)) return false;
-		// Without a suffix, starts that fail the minimum do bounded work; a
-		// scan past the minimum returns a match on its first try.
-		if (index + 1 === items.length && run.min <= MAX_WIDTH) return true;
-		// A bounded suffix may overlap the run: there is only bounded work per
-		// possible endpoint. It is re-entry at every start (e.g. a[a-z]+!) that
-		// would rescan a long span quadratically.
-		return separates(items, index, left, classes);
+			const left = members(run.body, classes);
+			const fence = items[index + 1];
+			const tail = items[index + 2];
+			const right = tail && unitRun(tail);
+			if (fence?.type === "unit" && (right || tail?.type === "backref")) {
+				if (!bounded(items, index, 3)) return returning(false);
+				const separator = members(fence, classes);
+				// With a disjoint fence only the maximal left run can reach it. If
+				// the fence overlaps either run, retries can scan the same long span
+				// again (e.g. [0-9]*0[0-9]+! or x[0-9]*@[a-z@]+!).
+				if (overlap(left, separator)) return returning(false);
+				if (tail?.type === "backref") {
+					// With a leading word boundary, only the start of each word can
+					// enter the run, and the comparison costs at most the capture length.
+					const boundary = items[0]!;
+					if (index !== 1 || boundary.type !== "assert" || boundary.kind !== "word") return returning(false);
+					if (first.type !== "group" || first.capture === undefined || run.min === 0) return returning(false);
+					const target = tail.target;
+					const names = typeof target === "string" ? pattern.names.get(target) : undefined;
+					const capture = typeof target === "number" ? target : names?.length === 1 ? names[0] : undefined;
+					return returning(capture === first.capture && wordOnly(left, classes));
+				}
+				// A right run can only be entered at the preceding fence, which is
+				// reachable from a bounded number of starts by the left-run proof.
+				return returning(
+					right !== undefined &&
+						!overlap(members(right.body, classes), separator) &&
+						separates(items, index, left, classes),
+				);
+			}
+
+			if (!bounded(items, index, 1)) return returning(false);
+			// Without a suffix, starts that fail the minimum do bounded work; a
+			// scan past the minimum returns a match on its first try.
+			if (index + 1 === items.length && run.min <= MAX_WIDTH) return returning(true);
+			// A bounded suffix may overlap the run: there is only bounded work per
+			// possible endpoint. It is re-entry at every start (e.g. a[a-z]+!) that
+			// would rescan a long span quadratically.
+			return returning(separates(items, index, left, classes));
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return bounded(items);
 }
@@ -144,15 +168,26 @@ function bounded(items: readonly RegexNode[], skipStart = items.length, skipCoun
 		let width = 0;
 		let paths = alternate ? 0 : 1;
 		let steps = 1;
-		for (let index = 0; index < nodes.length; index++) {
-			if (index === skipAt) index += skip;
-			if (index === nodes.length) break;
-			const part = measure(nodes[index]!);
-			if (!part) return undefined;
-			width = alternate ? Math.max(width, part.width) : width + part.width;
-			paths = alternate ? paths + part.paths : paths * part.paths;
-			steps += part.steps;
-			if (width > MAX_WIDTH || paths > MAX_PATHS || steps > MAX_STEPS) return undefined;
+		{
+			let index = 0;
+			const spin3 = (budget3: number): Returned<Bounds | undefined> | Break | undefined => {
+				if (!(index < nodes.length)) return BREAK;
+				if (index === skipAt) index += skip;
+				if (index === nodes.length) return BREAK;
+				const part = measure(nodes[index]!);
+				if (!part) return returning(undefined);
+				width = alternate ? Math.max(width, part.width) : width + part.width;
+				paths = alternate ? paths + part.paths : paths * part.paths;
+				steps += part.steps;
+				if (width > MAX_WIDTH || paths > MAX_PATHS || steps > MAX_STEPS) return returning(undefined);
+
+				index++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin3(64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 		return { width, paths, steps };
 	}
@@ -200,6 +235,21 @@ function separates(nodes: readonly RegexNode[], end: number, run: Uint8Array, cl
 		}
 	};
 
-	for (let index = 0; index < end; index++) if (hasEdge(nodes[index]!)) return true;
+	{
+		let cursor2 = 0;
+		const spin4 = (index: number, budget4: number): Returned<boolean> | Break | undefined => {
+			if (!(index < end)) return BREAK;
+			if (hasEdge(nodes[index]!)) return returning(true);
+			if (budget4 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget4 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin4(cursor2, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
+	}
 	return false;
 }

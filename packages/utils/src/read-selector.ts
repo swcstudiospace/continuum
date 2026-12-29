@@ -9,6 +9,8 @@
  */
 
 /** Shared line-range grammar for selector recognition and parsing. */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export const LINE_RANGE_CHUNK_SOURCE = String.raw`L?(\d+)(?:(\.\.|[-+])L?(\d+)?)?`;
 
 // Parsing also recognizes incomplete counts to explain their errors; path splitting
@@ -67,25 +69,30 @@ function foldListColons(basePath: string, list: string, minColon: number): { bas
 	const chunks = list.split(",").reverse();
 	let base = basePath;
 	let dashed = false;
-	while (true) {
-		const colon = base.lastIndexOf(":");
-		if (colon < minColon) break;
-		const head = base.slice(colon + 1);
-		if (head.endsWith(",")) {
-			const repeated = head.slice(0, -1);
-			if (!FILE_LINE_RANGE_ONLY_RE.test(repeated)) break;
-			chunks.push(...repeated.split(",").reverse());
-		} else {
-			const headChunks = head.split(",");
-			const start = headChunks.pop()!;
-			const end = chunks.at(-1)!;
-			if (!BARE_LINE_RE.test(start) || !BARE_LINE_RE.test(end)) break;
-			if (headChunks.length > 0 && !FILE_LINE_RANGE_ONLY_RE.test(headChunks.join(","))) break;
-			chunks[chunks.length - 1] = `${start}-${end}`;
-			chunks.push(...headChunks.reverse());
-			dashed = true;
-		}
-		base = base.slice(0, colon);
+	{
+		const spin = (budget: number): Break | undefined => {
+			const colon = base.lastIndexOf(":");
+			if (colon < minColon) return BREAK;
+			const head = base.slice(colon + 1);
+			if (head.endsWith(",")) {
+				const repeated = head.slice(0, -1);
+				if (!FILE_LINE_RANGE_ONLY_RE.test(repeated)) return BREAK;
+				chunks.push(...repeated.split(",").reverse());
+			} else {
+				const headChunks = head.split(",");
+				const start = headChunks.pop()!;
+				const end = chunks.at(-1)!;
+				if (!BARE_LINE_RE.test(start) || !BARE_LINE_RE.test(end)) return BREAK;
+				if (headChunks.length > 0 && !FILE_LINE_RANGE_ONLY_RE.test(headChunks.join(","))) return BREAK;
+				chunks[chunks.length - 1] = `${start}-${end}`;
+				chunks.push(...headChunks.reverse());
+				dashed = true;
+			}
+			base = base.slice(0, colon);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (dashed && chunks.length === 1) return { basePath, list };
 	return { basePath: base, list: chunks.reverse().join(",") };
@@ -120,24 +127,29 @@ export function splitInternalUrlSel(
 	rawPath = hoistChunkRaw(rawPath);
 	let path = rawPath;
 	const chunks: string[] = [];
-	while (true) {
-		const colon = path.lastIndexOf(":");
-		// Stop before crossing into the scheme separator `://`.
-		if (colon < schemeEnd) break;
-		// `local://7.log:1-30,:-30`, `local://7.log:20:40,85:100`: chunks split off
-		// by a colon inside one list join the list peeled after them.
-		if (chunks.length > 0 && FILE_LINE_RANGE_ONLY_RE.test(chunks[0])) {
-			const folded = foldListColons(path, chunks[0], schemeEnd);
-			if (folded.basePath !== path) {
-				chunks[0] = folded.list;
-				path = folded.basePath;
-				continue;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			const colon = path.lastIndexOf(":");
+			// Stop before crossing into the scheme separator `://`.
+			if (colon < schemeEnd) return BREAK;
+			// `local://7.log:1-30,:-30`, `local://7.log:20:40,85:100`: chunks split off
+			// by a colon inside one list join the list peeled after them.
+			if (chunks.length > 0 && FILE_LINE_RANGE_ONLY_RE.test(chunks[0])) {
+				const folded = foldListColons(path, chunks[0], schemeEnd);
+				if (folded.basePath !== path) {
+					chunks[0] = folded.list;
+					path = folded.basePath;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
 			}
-		}
-		const tail = path.slice(colon + 1);
-		if (!INTERNAL_URL_SELECTOR_PART_RE.test(tail)) break;
-		chunks.unshift(tail);
-		path = path.slice(0, colon);
+			const tail = path.slice(colon + 1);
+			if (!INTERNAL_URL_SELECTOR_PART_RE.test(tail)) return BREAK;
+			chunks.unshift(tail);
+			path = path.slice(0, colon);
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	if (chunks.length === 0) return { path: rawPath };
 	return { path, sel: chunks.join(":") };

@@ -11,6 +11,7 @@
  */
 import * as fs from "node:fs";
 import { parseArgs as nodeParseArgs } from "node:util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Streaming startup marker, enabled by `PI_DEBUG_STARTUP`. Local copy of
@@ -193,7 +194,7 @@ export abstract class Command {
 			string,
 			{ type: "string" | "boolean"; short?: string; multiple?: boolean; default?: string | boolean }
 		> = {};
-		for (const [name, desc] of Object.entries(flagDefs)) {
+		each(Object.entries(flagDefs), ([name, desc]) => {
 			const opt: (typeof options)[string] = {
 				type: desc.kind === "boolean" ? "boolean" : "string",
 			};
@@ -203,7 +204,7 @@ export abstract class Command {
 				opt.default = desc.kind === "boolean" ? Boolean(desc.default) : String(desc.default);
 			}
 			options[name] = opt;
-		}
+		});
 
 		// strict=false when command declares args (positionals must pass through)
 		// or when the command itself opts out
@@ -222,7 +223,7 @@ export abstract class Command {
 
 		// Convert raw values to proper types and validate
 		const flags: Record<string, unknown> = {};
-		for (const [name, desc] of Object.entries(flagDefs)) {
+		each(Object.entries(flagDefs), ([name, desc]) => {
 			const raw = rawValues[name];
 			if (desc.kind === "integer") {
 				if (raw === undefined || typeof raw === "boolean") {
@@ -254,12 +255,12 @@ export abstract class Command {
 			if (desc.required && flags[name] === undefined) {
 				throw new CliUsageError(`Missing required flag: --${name}`);
 			}
-		}
+		});
 
 		// Map positionals to named args in declaration order and validate
 		const args: Record<string, unknown> = {};
 		let posIdx = 0;
-		for (const [argName, desc] of Object.entries(argDefs)) {
+		each(Object.entries(argDefs), ([argName, desc]) => {
 			if (desc.multiple) {
 				const val = positionals.slice(posIdx);
 				args[argName] = val.length > 0 ? val : undefined;
@@ -282,7 +283,7 @@ export abstract class Command {
 					);
 				}
 			}
-		}
+		});
 
 		return { flags, args, argv: positionals } as never;
 	}
@@ -312,9 +313,12 @@ export function renderRootHelp(config: CliConfig<CommandMetadata>): void {
 	if (visible.length > 0) {
 		lines.push("COMMANDS");
 		const maxLen = Math.max(...visible.map(([n]) => n.length));
-		for (const [name, command] of visible.sort((a, b) => a[0].localeCompare(b[0]))) {
-			lines.push(`  ${name.padEnd(maxLen + 2)}${command.description ?? ""}`);
-		}
+		each(
+			visible.sort((a, b) => a[0].localeCompare(b[0])),
+			([name, command]) => {
+				lines.push(`  ${name.padEnd(maxLen + 2)}${command.description ?? ""}`);
+			},
+		);
 		lines.push("");
 	}
 
@@ -362,12 +366,12 @@ function renderCommandBody(lines: string[], command: CommandMetadata): void {
 	if (argEntries.length > 0) {
 		lines.push("ARGUMENTS");
 		const maxLen = Math.max(...argEntries.map(([n]) => n.length));
-		for (const [name, desc] of argEntries) {
+		each(argEntries, ([name, desc]) => {
 			const parts = [name.toUpperCase().padEnd(maxLen + 2)];
 			if (desc.description) parts.push(desc.description);
 			if (desc.options) parts.push(`(${[...desc.options].join("|")})`);
 			lines.push(`  ${parts.join(" ")}`);
-		}
+		});
 		lines.push("");
 	}
 
@@ -376,27 +380,27 @@ function renderCommandBody(lines: string[], command: CommandMetadata): void {
 	if (flagEntries.length > 0) {
 		lines.push("FLAGS");
 		const formatted: [string, string][] = [];
-		for (const [name, desc] of flagEntries) {
+		each(flagEntries, ([name, desc]) => {
 			const charPart = desc.char ? `-${desc.char}, ` : "    ";
 			const namePart = `--${name}`;
 			const typePart = desc.kind === "boolean" ? "" : desc.kind === "integer" ? "=<int>" : "=<value>";
 			formatted.push([`  ${charPart}${namePart}${typePart}`, desc.description ?? ""]);
-		}
+		});
 		const maxLeft = Math.max(...formatted.map(([l]) => l.length));
-		for (const [left, right] of formatted) {
+		each(formatted, ([left, right]) => {
 			lines.push(`${left.padEnd(maxLeft + 2)}${right}`);
-		}
+		});
 		lines.push("");
 	}
 
 	// Examples
 	if (command.examples && command.examples.length > 0) {
 		lines.push("EXAMPLES");
-		for (const ex of command.examples) {
-			for (const line of ex.split("\n")) {
+		each(command.examples, ex => {
+			each(ex.split("\n"), line => {
 				lines.push(`  ${line}`);
-			}
-		}
+			});
+		});
 		lines.push("");
 	}
 }

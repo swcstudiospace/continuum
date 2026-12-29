@@ -1,4 +1,5 @@
 import { ArchiveError } from "./error";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Shared UTF-8 decoder for archive member names and text payloads. */
 export const UTF8_DECODER = new TextDecoder();
@@ -76,8 +77,22 @@ export function writeUInt64LE(buf: Uint8Array, offset: number, value: number): v
 /** Whether `bytes` contains the ASCII string `value` at `offset`. */
 export function bytesMatchAscii(bytes: Uint8Array, offset: number, value: string): boolean {
 	if (bytes.byteLength < offset + value.length) return false;
-	for (let index = 0; index < value.length; index++) {
-		if (bytes[offset + index] !== value.charCodeAt(index)) return false;
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(index < value.length)) return BREAK;
+			if (bytes[offset + index] !== value.charCodeAt(index)) return returning(false);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return true;
 }
@@ -89,8 +104,22 @@ export function bytesEqualAscii(bytes: Uint8Array, value: string): boolean {
 
 /** First index at or after `start` where the ASCII string `value` occurs, or -1. */
 export function indexOfAscii(bytes: Uint8Array, value: string, start: number): number {
-	for (let offset = start; offset <= bytes.byteLength - value.length; offset++) {
-		if (bytesMatchAscii(bytes, offset, value)) return offset;
+	{
+		let cursor2 = start;
+		const spin2 = (offset: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(offset <= bytes.byteLength - value.length)) return BREAK;
+			if (bytesMatchAscii(bytes, offset, value)) return returning(offset);
+
+			if (budget2 === 0) {
+				cursor2 = offset + 1;
+				return;
+			}
+			return spin2(offset + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return -1;
 }

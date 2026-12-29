@@ -1,17 +1,22 @@
 /** Factor shared code-point prefixes. For existence, a word ending here subsumes its descendants. */
+import { type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 function literalTrie(words: readonly string[][]): string {
 	const branches = new Map<string, string[][]>();
-	for (const word of words) {
-		if (word.length === 0) return "";
-		const rest = branches.get(word[0]!);
-		if (rest === undefined) branches.set(word[0]!, [word.slice(1)]);
-		else rest.push(word.slice(1));
+	{
+		const walked = first(words, (word): Returned<string> | undefined => {
+			if (word.length === 0) return returning("");
+			const rest = branches.get(word[0]!);
+			if (rest === undefined) branches.set(word[0]!, [word.slice(1)]);
+			else rest.push(word.slice(1));
+		});
+		if (walked) return walked.value;
 	}
 	const alternatives: string[] = [];
-	for (const [head, rests] of branches) {
+	each(branches, ([head, rests]) => {
 		const tail = rests.length === 1 ? RegExp.escape(rests[0]!.join("")) : literalTrie(rests);
 		alternatives.push(RegExp.escape(head) + (tail === "" || rests.length === 1 ? tail : `(?:${tail})`));
-	}
+	});
 	return alternatives.join("|");
 }
 
@@ -72,37 +77,49 @@ export function compileLiteralTest(
 	const pairs = new Uint8Array(4096);
 	const mask = longFolded.length ? 0x5f : 0x7f;
 	const pair = (a: number, b: number) => (((a & mask) << 5) ^ (b & mask)) & 4095;
-	for (const words of [longRaw, longFolded]) {
-		for (const word of words) {
+	each([longRaw, longFolded], words => {
+		each(words, word => {
 			pairs[pair(word.charCodeAt(0), word.charCodeAt(1))]! |= 1;
 			pairs[pair(word.charCodeAt(1), word.charCodeAt(2))]! |= 2;
-		}
-	}
+		});
+	});
 	return text => {
 		if (short?.(text)) return true;
 		let hits = 0;
 		let window = 0;
-		for (let at = 1; at + 1 < text.length; at += 2) {
-			const candidates = pairs[pair(text.charCodeAt(at), text.charCodeAt(at + 1))]!;
-			if (!candidates) continue;
-			// On input made of candidate pairs, let the engine search the rest in
-			// one call instead of invoking it at nearly every position.
-			if (++hits === 32) {
-				if (at - window <= 128) {
-					denseSearch ??= new RegExp(regex.source, regex.ignoreCase ? "gi" : "g");
-					denseSearch.lastIndex = at - 1;
-					return denseSearch.test(text);
-				}
-				hits = 0;
-				window = at;
-			}
-			if (candidates & 1) {
-				regex.lastIndex = at;
-				if (regex.test(text)) return true;
-			}
-			if (candidates & 2) {
-				regex.lastIndex = at - 1;
-				if (regex.test(text)) return true;
+		{
+			let at = 1;
+			{
+				const walked1 = unfold(() => {
+					if (!(at + 1 < text.length)) return BREAK;
+					const candidates = pairs[pair(text.charCodeAt(at), text.charCodeAt(at + 1))]!;
+					if (!candidates) {
+						at += 2;
+						return;
+					}
+					// On input made of candidate pairs, let the engine search the rest in
+					// one call instead of invoking it at nearly every position.
+					if (++hits === 32) {
+						if (at - window <= 128) {
+							denseSearch ??= new RegExp(regex.source, regex.ignoreCase ? "gi" : "g");
+							denseSearch.lastIndex = at - 1;
+							return returning(denseSearch.test(text));
+						}
+						hits = 0;
+						window = at;
+					}
+					if (candidates & 1) {
+						regex.lastIndex = at;
+						if (regex.test(text)) return returning(true);
+					}
+					if (candidates & 2) {
+						regex.lastIndex = at - 1;
+						if (regex.test(text)) return returning(true);
+					}
+
+					at += 2;
+				});
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
 		}
 		return false;

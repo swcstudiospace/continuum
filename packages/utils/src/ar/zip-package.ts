@@ -2,6 +2,7 @@ import { UTF8_DECODER } from "./bytes";
 import { type ArchiveLimits, assertInMemorySize, DEFAULT_ARCHIVE_LIMITS } from "./limits";
 import { openArchive } from "./open";
 import type { ArchiveReader } from "./reader";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * A ZIP-based document package (OOXML, EPUB) whose members are inflated only
@@ -22,9 +23,9 @@ export class ZipPackage {
 	constructor(archive: ArchiveReader, maxTotalBytes = DEFAULT_ARCHIVE_LIMITS.maxInMemorySize) {
 		this.#archive = archive;
 		this.#limits = { ...DEFAULT_ARCHIVE_LIMITS, maxInMemorySize: maxTotalBytes };
-		for (const entry of archive.indexEntries()) {
+		each(archive.indexEntries(), entry => {
 			if (!entry.isDirectory) this.#members.add(entry.path);
-		}
+		});
 	}
 
 	/** Index a ZIP buffer without inflating any member. */

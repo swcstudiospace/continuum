@@ -1,6 +1,9 @@
 /** Behavior-compatible reimplementation of lru-cache's used surface. */
 
 /** Why an entry left the cache. */
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+
 export type DisposeReason = "evict" | "set" | "delete" | "expire";
 
 /** Options supported by {@link LRUCache}. */
@@ -95,13 +98,22 @@ export class LRUCache<K, V> {
 			this.#entries.delete(key);
 		}
 
-		while (
-			(this.#max !== 0 && this.#entries.size >= this.#max) ||
-			(this.#maxSize !== 0 && this.#calculatedSize + size > this.#maxSize)
-		) {
-			const oldest = this.#entries.entries().next().value as [K, Entry<V>] | undefined;
-			if (oldest === undefined) break;
-			this.#remove(oldest[0], oldest[1], "evict");
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (
+					!(
+						(this.#max !== 0 && this.#entries.size >= this.#max) ||
+						(this.#maxSize !== 0 && this.#calculatedSize + size > this.#maxSize)
+					)
+				)
+					return BREAK;
+				const oldest = this.#entries.entries().next().value as [K, Entry<V>] | undefined;
+				if (oldest === undefined) return BREAK;
+				this.#remove(oldest[0], oldest[1], "evict");
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		const entry = { value, size, start: this.#ttl === 0 ? 0 : performance.now() };
 		this.#entries.set(key, entry);
@@ -131,8 +143,14 @@ export class LRUCache<K, V> {
 	}
 
 	/** Fresh entries from least to most recently used, without changing recency. */
-	*entries(): Generator<[K, V]> {
-		for (const [key, entry] of this.#entries) if (!this.#isStale(entry)) yield [key, entry.value];
+	entries(): Generator<[K, V]> {
+		const live = this.#entries.entries();
+		return generate<[K, V]>(() => {
+			const next = live.next();
+			if (next.done) return end();
+			const [key, entry] = next.value;
+			return this.#isStale(entry) ? undefined : emit<[K, V]>([key, entry.value]);
+		});
 	}
 
 	/** Reports whether a fresh value is present without changing recency. */
@@ -157,28 +175,37 @@ export class LRUCache<K, V> {
 
 	/** Removes every value from least to most recently used. */
 	clear(): void {
-		for (const [key, entry] of this.#entries) this.#dispose?.(entry.value, key, "delete");
+		each(this.#entries, ([key, entry]) => {
+			this.#dispose?.(entry.value, key, "delete");
+		});
 		this.#entries.clear();
 		this.#newest = undefined;
 		this.#calculatedSize = 0;
 	}
 
 	/** Iterates fresh keys from most to least recently used. */
-	*keys(): Generator<K, void, unknown> {
-		const entries = [...this.#entries.entries()];
-		for (let index = entries.length - 1; index >= 0; index--) {
-			const [key, entry] = entries[index]!;
-			if (!this.#isStale(entry)) yield key;
-		}
+	keys(): Generator<K, void, unknown> {
+		return this.#newestFirst(key => key);
 	}
 
 	/** Iterates fresh values from most to least recently used. */
-	*values(): Generator<V, void, unknown> {
-		const entries = [...this.#entries.values()];
-		for (let index = entries.length - 1; index >= 0; index--) {
-			const entry = entries[index]!;
-			if (!this.#isStale(entry)) yield entry.value;
-		}
+	values(): Generator<V, void, unknown> {
+		return this.#newestFirst((_key, value) => value);
+	}
+
+	/** Fresh entries of a snapshot taken at the first pull, newest first, as `pick` reads them. */
+	#newestFirst<T>(pick: (key: K, value: V) => T): Generator<T, void, unknown> {
+		let snapshot: [K, Entry<V>][] | undefined;
+		let index = 0;
+		return generate<T>(() => {
+			if (!snapshot) {
+				snapshot = [...this.#entries.entries()];
+				index = snapshot.length;
+			}
+			if (index === 0) return end();
+			const [key, entry] = snapshot[--index]!;
+			return this.#isStale(entry) ? undefined : emit(pick(key, entry.value));
+		});
 	}
 
 	#entrySize(value: V, key: K): number {

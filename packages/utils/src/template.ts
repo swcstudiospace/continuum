@@ -21,6 +21,8 @@
  */
 
 /** Syntax or render failure, positioned in the template source. */
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export class TemplateError extends Error {
 	override readonly name = "TemplateError";
 	/** 1-based line of the failing tag. */
@@ -33,7 +35,19 @@ export class TemplateError extends Error {
 		const lineEnd = source.indexOf("\n", offset);
 		const excerpt = source.slice(lineStart, lineEnd < 0 ? source.length : lineEnd).trim();
 		let line = 1;
-		for (let index = 0; index < lineStart; index++) if (source.charCodeAt(index) === 10) line++;
+		{
+			let cursor2 = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < lineStart)) return BREAK;
+				if (source.charCodeAt(index) === 10) line++;
+				if (budget === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
+		}
 		const column = offset - lineStart + 1;
 		super(`${message} (line ${line}:${column}: ${excerpt.length > 120 ? `${excerpt.slice(0, 120)}…` : excerpt})`);
 		this.line = line;
@@ -146,15 +160,26 @@ const LEGACY_HINT =
 function findClose(source: string, start: number, closer: "}}" | "%}"): number {
 	let quote = "";
 	let depth = 0;
-	for (let index = start; index < source.length; index++) {
-		const char = source[index];
-		if (quote) {
-			if (char === "\\") index++;
-			else if (char === quote) quote = "";
-		} else if (char === '"' || char === "'") quote = char;
-		else if (depth === 0 && source.startsWith(closer, index)) return index;
-		else if (char === "{") depth++;
-		else if (char === "}" && depth > 0) depth--;
+	{
+		let index = start;
+		const spin2 = (budget2: number): Returned<number> | Break | undefined => {
+			if (!(index < source.length)) return BREAK;
+			const char = source[index];
+			if (quote) {
+				if (char === "\\") index++;
+				else if (char === quote) quote = "";
+			} else if (char === '"' || char === "'") quote = char;
+			else if (depth === 0 && source.startsWith(closer, index)) return returning(index);
+			else if (char === "{") depth++;
+			else if (char === "}" && depth > 0) depth--;
+
+			index++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	throw new TemplateError("Unclosed tag", source, start - 2);
 }
@@ -169,38 +194,51 @@ function lex(source: string): Token[] {
 		trimNext = false;
 		if (value) tokens.push({ kind: "text", value });
 	};
-	while (cursor < source.length) {
-		let open = source.indexOf("{", cursor);
-		while (open >= 0 && source[open + 1] !== "{" && source[open + 1] !== "%" && source[open + 1] !== "#") {
-			open = source.indexOf("{", open + 1);
-		}
-		if (open < 0) {
-			pushText(source.slice(cursor));
-			break;
-		}
-		const kind = source[open + 1];
-		const trimLeft = source[open + 2] === "-";
-		const text = source.slice(cursor, open);
-		pushText(trimLeft ? text.trimEnd() : text);
-		const at = open + (trimLeft ? 3 : 2);
-		const close = kind === "#" ? source.indexOf("#}", at) : findClose(source, at, kind === "{" ? "}}" : "%}");
-		if (close < 0) throw new TemplateError("Unclosed comment", source, open);
-		trimNext = source[close - 1] === "-" && close > at;
-		const code = source.slice(at, trimNext ? close - 1 : close);
-		cursor = close + 2;
-		if (kind === "#") tokens.push({ kind: "comment" });
-		else if (kind === "{") tokens.push({ kind: "output", code, at, open, end: cursor });
-		else if (code.trim() === "raw") {
-			RAW_END.lastIndex = cursor;
-			const end = RAW_END.exec(source);
-			if (!end) throw new TemplateError("Unclosed raw block", source, open);
-			tokens.push({ kind: "comment" });
-			const raw = source.slice(cursor, end.index);
-			pushText(end[0].startsWith("{%-") ? raw.trimEnd() : raw);
-			cursor = end.index + end[0].length;
-			trimNext = end[0].endsWith("-%}");
-			tokens.push({ kind: "comment" });
-		} else tokens.push({ kind: "statement", code, at, open, end: cursor });
+	{
+		const spin4 = (budget3: number): Break | undefined => {
+			if (!(cursor < source.length)) return BREAK;
+			let open = source.indexOf("{", cursor);
+			{
+				const spin3 = (budget4: number): Break | undefined => {
+					if (!(open >= 0 && source[open + 1] !== "{" && source[open + 1] !== "%" && source[open + 1] !== "#"))
+						return BREAK;
+					open = source.indexOf("{", open + 1);
+
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				unfold(() => spin3(64));
+			}
+			if (open < 0) {
+				pushText(source.slice(cursor));
+				return BREAK;
+			}
+			const kind = source[open + 1];
+			const trimLeft = source[open + 2] === "-";
+			const text = source.slice(cursor, open);
+			pushText(trimLeft ? text.trimEnd() : text);
+			const at = open + (trimLeft ? 3 : 2);
+			const close = kind === "#" ? source.indexOf("#}", at) : findClose(source, at, kind === "{" ? "}}" : "%}");
+			if (close < 0) throw new TemplateError("Unclosed comment", source, open);
+			trimNext = source[close - 1] === "-" && close > at;
+			const code = source.slice(at, trimNext ? close - 1 : close);
+			cursor = close + 2;
+			if (kind === "#") tokens.push({ kind: "comment" });
+			else if (kind === "{") tokens.push({ kind: "output", code, at, open, end: cursor });
+			else if (code.trim() === "raw") {
+				RAW_END.lastIndex = cursor;
+				const end = RAW_END.exec(source);
+				if (!end) throw new TemplateError("Unclosed raw block", source, open);
+				tokens.push({ kind: "comment" });
+				const raw = source.slice(cursor, end.index);
+				pushText(end[0].startsWith("{%-") ? raw.trimEnd() : raw);
+				cursor = end.index + end[0].length;
+				trimNext = end[0].endsWith("-%}");
+				tokens.push({ kind: "comment" });
+			} else tokens.push({ kind: "statement", code, at, open, end: cursor });
+
+			return budget3 === 0 ? undefined : spin4(budget3 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return tokens;
 }
@@ -224,23 +262,29 @@ class TagParser {
 		readonly base: number,
 	) {
 		let index = 0;
-		while (index < code.length) {
-			EXPR_TOKEN.lastIndex = index;
-			const match = EXPR_TOKEN.exec(code);
-			if (!match) {
-				const rest = code.slice(index);
-				if (!NON_BLANK.test(rest)) break;
-				const at = base + index + (rest.length - rest.trimStart().length);
-				throw new TemplateError(
-					LEGACY_TAG.test(code) ? LEGACY_HINT : `Unexpected character ${JSON.stringify(source[at])}`,
-					source,
-					at,
-				);
-			}
-			const value = match[1] ?? match[2] ?? match[3] ?? match[4];
-			const type = match[1] ? "number" : match[2] ? "name" : match[3] ? "string" : "op";
-			this.#tokens.push({ type, value, at: base + match.index + match[0].length - value.length });
-			index = match.index + match[0].length;
+		{
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(index < code.length)) return BREAK;
+				EXPR_TOKEN.lastIndex = index;
+				const match = EXPR_TOKEN.exec(code);
+				if (!match) {
+					const rest = code.slice(index);
+					if (!NON_BLANK.test(rest)) return BREAK;
+					const at = base + index + (rest.length - rest.trimStart().length);
+					throw new TemplateError(
+						LEGACY_TAG.test(code) ? LEGACY_HINT : `Unexpected character ${JSON.stringify(source[at])}`,
+						source,
+						at,
+					);
+				}
+				const value = match[1] ?? match[2] ?? match[3] ?? match[4];
+				const type = match[1] ? "number" : match[2] ? "name" : match[3] ? "string" : "op";
+				this.#tokens.push({ type, value, at: base + match.index + match[0].length - value.length });
+				index = match.index + match[0].length;
+
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 	}
 
@@ -305,13 +349,27 @@ class TagParser {
 
 	or(): Expr {
 		let left = this.#and();
-		while (this.eatName("or")) left = { t: "binary", op: "or", left, right: this.#and(), at: left.at };
+		{
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!this.eatName("or")) return BREAK;
+				left = { t: "binary", op: "or", left, right: this.#and(), at: left.at };
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
+		}
 		return left;
 	}
 
 	#and(): Expr {
 		let left = this.#not();
-		while (this.eatName("and")) left = { t: "binary", op: "and", left, right: this.#not(), at: left.at };
+		{
+			const spin7 = (budget7: number): Break | undefined => {
+				if (!this.eatName("and")) return BREAK;
+				left = { t: "binary", op: "and", left, right: this.#not(), at: left.at };
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			unfold(() => spin7(64));
+		}
 		return left;
 	}
 
@@ -323,37 +381,54 @@ class TagParser {
 
 	#compare(): Expr {
 		let left = this.#concat();
-		for (;;) {
-			const token = this.#peek();
-			if (token?.type === "op" && COMPARISONS[token.value]) {
-				this.#position++;
-				left = { t: "binary", op: token.value as BinaryOp, left, right: this.#concat(), at: left.at };
-			} else if (this.eatName("in")) {
-				left = { t: "binary", op: "in", left, right: this.#concat(), at: left.at };
-			} else if (this.#is("name", "not") && this.#is("name", "in", 1)) {
-				this.#position += 2;
-				const operand: Expr = { t: "binary", op: "in", left, right: this.#concat(), at: left.at };
-				left = { t: "not", operand, at: left.at };
-			} else if (this.eatName("is")) {
-				const negated = this.eatName("not");
-				if (!this.eatName("defined")) this.fail("Only the `defined` test is supported");
-				left = { t: "defined", operand: left, negated, at: left.at };
-			} else return left;
+		{
+			const spin8 = (budget8: number): Returned<Expr> | undefined => {
+				const token = this.#peek();
+				if (token?.type === "op" && COMPARISONS[token.value]) {
+					this.#position++;
+					left = { t: "binary", op: token.value as BinaryOp, left, right: this.#concat(), at: left.at };
+				} else if (this.eatName("in")) {
+					left = { t: "binary", op: "in", left, right: this.#concat(), at: left.at };
+				} else if (this.#is("name", "not") && this.#is("name", "in", 1)) {
+					this.#position += 2;
+					const operand: Expr = { t: "binary", op: "in", left, right: this.#concat(), at: left.at };
+					left = { t: "not", operand, at: left.at };
+				} else if (this.eatName("is")) {
+					const negated = this.eatName("not");
+					if (!this.eatName("defined")) this.fail("Only the `defined` test is supported");
+					left = { t: "defined", operand: left, negated, at: left.at };
+				} else return returning(left);
+
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			return unfold(() => spin8(64)).value;
 		}
 	}
 
 	#concat(): Expr {
 		let left = this.#additive();
-		while (this.eatOp("~")) left = { t: "binary", op: "~", left, right: this.#additive(), at: left.at };
+		{
+			const spin9 = (budget9: number): Break | undefined => {
+				if (!this.eatOp("~")) return BREAK;
+				left = { t: "binary", op: "~", left, right: this.#additive(), at: left.at };
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			unfold(() => spin9(64));
+		}
 		return left;
 	}
 
 	#additive(): Expr {
 		let left = this.#unary();
-		for (;;) {
-			if (this.eatOp("+")) left = { t: "binary", op: "+", left, right: this.#unary(), at: left.at };
-			else if (this.eatOp("-")) left = { t: "binary", op: "-", left, right: this.#unary(), at: left.at };
-			else return left;
+		{
+			const spin10 = (budget10: number): Returned<Expr> | undefined => {
+				if (this.eatOp("+")) left = { t: "binary", op: "+", left, right: this.#unary(), at: left.at };
+				else if (this.eatOp("-")) left = { t: "binary", op: "-", left, right: this.#unary(), at: left.at };
+				else return returning(left);
+
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			return unfold(() => spin10(64)).value;
 		}
 	}
 
@@ -365,14 +440,19 @@ class TagParser {
 
 	#postfix(): Expr {
 		let value = this.#primary();
-		for (;;) {
-			if (this.eatOp(".")) value = { t: "attr", object: value, name: this.name(), at: value.at };
-			else if (this.eatOp("[")) {
-				value = { t: "index", object: value, index: this.expression(), at: value.at };
-				this.expectOp("]");
-			} else if (this.eatOp("|")) {
-				value = { t: "filter", name: this.name(), input: value, args: this.args(), at: value.at };
-			} else return value;
+		{
+			const spin11 = (budget11: number): Returned<Expr> | undefined => {
+				if (this.eatOp(".")) value = { t: "attr", object: value, name: this.name(), at: value.at };
+				else if (this.eatOp("[")) {
+					value = { t: "index", object: value, index: this.expression(), at: value.at };
+					this.expectOp("]");
+				} else if (this.eatOp("|")) {
+					value = { t: "filter", name: this.name(), input: value, args: this.args(), at: value.at };
+				} else return returning(value);
+
+				return budget11 === 0 ? undefined : spin11(budget11 - 1);
+			};
+			return unfold(() => spin11(64)).value;
 		}
 	}
 
@@ -380,9 +460,15 @@ class TagParser {
 	args(): Expr[] {
 		const args: Expr[] = [];
 		if (!this.eatOp("(")) return args;
-		while (!this.eatOp(")")) {
-			if (args.length > 0) this.expectOp(",");
-			args.push(this.expression());
+		{
+			const spin12 = (budget12: number): Break | undefined => {
+				if (this.eatOp(")")) return BREAK;
+				if (args.length > 0) this.expectOp(",");
+				args.push(this.expression());
+
+				return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			};
+			unfold(() => spin12(64));
 		}
 		return args;
 	}
@@ -411,19 +497,31 @@ class TagParser {
 		}
 		if (token.value === "[") {
 			const items: Expr[] = [];
-			while (!this.eatOp("]")) {
-				if (items.length > 0) this.expectOp(",");
-				items.push(this.expression());
+			{
+				const spin13 = (budget13: number): Break | undefined => {
+					if (this.eatOp("]")) return BREAK;
+					if (items.length > 0) this.expectOp(",");
+					items.push(this.expression());
+
+					return budget13 === 0 ? undefined : spin13(budget13 - 1);
+				};
+				unfold(() => spin13(64));
 			}
 			return { t: "list", items, at };
 		}
 		if (token.value === "{") {
 			const entries: [Expr, Expr][] = [];
-			while (!this.eatOp("}")) {
-				if (entries.length > 0) this.expectOp(",");
-				const key = this.expression();
-				this.expectOp(":");
-				entries.push([key, this.expression()]);
+			{
+				const spin14 = (budget14: number): Break | undefined => {
+					if (this.eatOp("}")) return BREAK;
+					if (entries.length > 0) this.expectOp(",");
+					const key = this.expression();
+					this.expectOp(":");
+					entries.push([key, this.expression()]);
+
+					return budget14 === 0 ? undefined : spin14(budget14 - 1);
+				};
+				unfold(() => spin14(64));
 			}
 			return { t: "dict", entries, at };
 		}
@@ -472,7 +570,7 @@ function parse(source: string): Node[] {
 		if (open?.tag !== tag) throw new TemplateError(`Unexpected \`end${tag}\``, source, at);
 		target = open.parent;
 	};
-	for (const token of lex(source)) {
+	each(lex(source), token => {
 		if (token.kind === "text") target.push({ t: "text", value: token.value });
 		else if (token.kind === "comment") target.push({ t: "comment" });
 		else if (token.kind === "output") {
@@ -546,7 +644,7 @@ function parse(source: string): Node[] {
 			} else parser.fail(`Unknown tag \`{% ${token.code.trim()} %}\``, at);
 			parser.end();
 		}
-	}
+	});
 	const unclosed = stack.pop();
 	if (unclosed) throw new TemplateError(`Unclosed \`{% ${unclosed.tag} %}\``, source, unclosed.at);
 	return root;
@@ -686,15 +784,17 @@ class Writer {
 		if (!text) return;
 		this.#placed = false;
 		let start = 0;
-		for (;;) {
-			const newline = text.indexOf("\n", start);
-			if (newline < 0) {
-				if (start < text.length) this.#append(text.slice(start), true);
-				return;
-			}
-			if (newline > start) this.#append(text.slice(start, newline), true);
-			this.#endLine();
-			start = newline + 1;
+		{
+			return unfold(() => {
+				const newline = text.indexOf("\n", start);
+				if (newline < 0) {
+					if (start < text.length) this.#append(text.slice(start), true);
+					return returning(undefined);
+				}
+				if (newline > start) this.#append(text.slice(start, newline), true);
+				this.#endLine();
+				start = newline + 1;
+			}).value;
 		}
 	}
 
@@ -702,15 +802,17 @@ class Writer {
 	value(value: string): void {
 		this.#placed = false;
 		let start = 0;
-		for (;;) {
-			const newline = value.indexOf("\n", start);
-			if (newline < 0) {
-				if (start < value.length) this.#append(value.slice(start), false);
-				return;
-			}
-			if (newline > start) this.#append(value.slice(start, newline), false);
-			this.#endValueLine();
-			start = newline + 1;
+		{
+			return unfold(() => {
+				const newline = value.indexOf("\n", start);
+				if (newline < 0) {
+					if (start < value.length) this.#append(value.slice(start), false);
+					return returning(undefined);
+				}
+				if (newline > start) this.#append(value.slice(start, newline), false);
+				this.#endValueLine();
+				start = newline + 1;
+			}).value;
 		}
 	}
 
@@ -743,14 +845,39 @@ class Writer {
 		const lines = value.split("\n");
 		let first = 0;
 		let last = lines.length - 1;
-		while (first <= last && !NON_BLANK.test(lines[first])) first++;
-		while (last >= first && !NON_BLANK.test(lines[last])) last--;
-		for (let index = first; index <= last; index++) {
-			if (index > first) {
-				this.#endValueLine();
-				if (indent && lines[index]) this.#append(indent, true);
-			}
-			if (lines[index]) this.#append(lines[index], false);
+		{
+			const spin15 = (budget15: number): Break | undefined => {
+				if (!(first <= last && !NON_BLANK.test(lines[first]))) return BREAK;
+				first++;
+				return budget15 === 0 ? undefined : spin15(budget15 - 1);
+			};
+			unfold(() => spin15(64));
+		}
+		{
+			const spin16 = (budget16: number): Break | undefined => {
+				if (!(last >= first && !NON_BLANK.test(lines[last]))) return BREAK;
+				last--;
+				return budget16 === 0 ? undefined : spin16(budget16 - 1);
+			};
+			unfold(() => spin16(64));
+		}
+		{
+			let cursor3 = first;
+			const spin17 = (index: number, budget17: number): Break | undefined => {
+				if (!(index <= last)) return BREAK;
+				if (index > first) {
+					this.#endValueLine();
+					if (indent && lines[index]) this.#append(indent, true);
+				}
+				if (lines[index]) this.#append(lines[index], false);
+
+				if (budget17 === 0) {
+					cursor3 = index + 1;
+					return;
+				}
+				return spin17(index + 1, budget17 - 1);
+			};
+			unfold(() => spin17(cursor3, 64));
 		}
 	}
 
@@ -769,30 +896,41 @@ class Writer {
 		const start = this.lines.length;
 		let top = 7;
 		let bottom = 0;
-		for (const heading of layout.headings) {
+		each(layout.headings, heading => {
 			top = Math.min(top, heading.level);
 			bottom = Math.max(bottom, heading.level);
-		}
+		});
 		// Preserve relative depth; when nesting would exceed H6, move the whole fragment up.
 		const target = level ?? (this.#heading > 0 ? this.#heading + 1 : top);
 		const delta = Math.min(target - top, 6 - bottom);
 		let next = 0;
-		for (let index = 0; index < layout.lines.length; index++) {
-			let line = layout.lines[index];
-			const heading = layout.headings[next];
-			if (heading?.line === index) {
-				const indentation = line.indexOf("#");
-				const placedLevel = heading.level + delta;
-				if (delta)
-					line = line.slice(0, indentation) + "#".repeat(placedLevel) + line.slice(indentation + heading.level);
-				this.headings.push({ line: start + index, level: placedLevel });
-				next++;
-			}
-			this.lines.push(line);
+		{
+			let cursor4 = 0;
+			const spin18 = (index: number, budget18: number): Break | undefined => {
+				if (!(index < layout.lines.length)) return BREAK;
+				let line = layout.lines[index];
+				const heading = layout.headings[next];
+				if (heading?.line === index) {
+					const indentation = line.indexOf("#");
+					const placedLevel = heading.level + delta;
+					if (delta)
+						line = line.slice(0, indentation) + "#".repeat(placedLevel) + line.slice(indentation + heading.level);
+					this.headings.push({ line: start + index, level: placedLevel });
+					next++;
+				}
+				this.lines.push(line);
+
+				if (budget18 === 0) {
+					cursor4 = index + 1;
+					return;
+				}
+				return spin18(index + 1, budget18 - 1);
+			};
+			unfold(() => spin18(cursor4, 64));
 		}
-		for (const mark of layout.marks) {
+		each(layout.marks, mark => {
 			marks.push({ item: mark.item, start: start + mark.start, end: start + mark.end });
-		}
+		});
 		this.#pendingBlank = true;
 		this.#valueEndsLine = false;
 		this.#placed = true;
@@ -804,7 +942,9 @@ class Writer {
 		this.#emptyHeading = undefined;
 		if (this.#pendingBlank && this.lines.length) this.#separate();
 		this.#pendingBlank = false;
-		for (const line of text.split("\n")) this.lines.push(line);
+		each(text.split("\n"), line => {
+			this.lines.push(line);
+		});
 		this.#pendingBlank = true;
 		this.#valueEndsLine = false;
 		this.#placed = true;
@@ -821,19 +961,51 @@ class Writer {
 		const offsets: number[] = [];
 		let next = 0;
 		let lastIncluded = -1;
-		for (let i = 0; i < this.lines.length; i++) {
-			offsets.push(lines.length);
-			if (this.#omitted[next] === i) {
-				next++;
-				continue;
-			}
-			if (this.#separators?.has(i) && (lastIncluded < 0 || this.#separators.has(lastIncluded))) continue;
-			lines.push(this.lines[i]);
-			lastIncluded = i;
+		{
+			let cursor5 = 0;
+			const spin19 = (i: number, budget19: number): Break | undefined => {
+				if (!(i < this.lines.length)) return BREAK;
+				offsets.push(lines.length);
+				if (this.#omitted[next] === i) {
+					next++;
+					{
+						if (budget19 === 0) {
+							cursor5 = i + 1;
+							return;
+						}
+						return spin19(i + 1, budget19 - 1);
+					}
+				}
+				if (this.#separators?.has(i) && (lastIncluded < 0 || this.#separators.has(lastIncluded))) {
+					if (budget19 === 0) {
+						cursor5 = i + 1;
+						return;
+					}
+					return spin19(i + 1, budget19 - 1);
+				}
+				lines.push(this.lines[i]);
+				lastIncluded = i;
+
+				if (budget19 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin19(i + 1, budget19 - 1);
+			};
+			unfold(() => spin19(cursor5, 64));
 		}
 		if (this.#separators?.has(lastIncluded)) {
 			lines.pop();
-			for (let i = lastIncluded + 1; i < offsets.length; i++) offsets[i] = lines.length;
+			{
+				let i = lastIncluded + 1;
+				const spin20 = (budget20: number): Break | undefined => {
+					if (!(i < offsets.length)) return BREAK;
+					offsets[i] = lines.length;
+					i++;
+					return budget20 === 0 ? undefined : spin20(budget20 - 1);
+				};
+				unfold(() => spin20(64));
+			}
 		}
 		offsets.push(lines.length);
 		const omitted = new Set(this.#omitted);
@@ -888,9 +1060,20 @@ registerFilter("verbatim", value => {
 export function markdownFenceFor(value: string): string {
 	let width = 3;
 	let run = 0;
-	for (let i = 0; i < value.length; i++) {
-		if (value.charCodeAt(i) === 96) width = Math.max(width, ++run + 1);
-		else run = 0;
+	{
+		let cursor6 = 0;
+		const spin21 = (i: number, budget21: number): Break | undefined => {
+			if (!(i < value.length)) return BREAK;
+			if (value.charCodeAt(i) === 96) width = Math.max(width, ++run + 1);
+			else run = 0;
+
+			if (budget21 === 0) {
+				cursor6 = i + 1;
+				return;
+			}
+			return spin21(i + 1, budget21 - 1);
+		};
+		unfold(() => spin21(cursor6, 64));
 	}
 	return "`".repeat(width);
 }
@@ -913,7 +1096,14 @@ registerFilter("tagged", (value, label, nonce = Bun.randomUUIDv7().slice(-12)) =
 		throw new TypeError("tagged expects text, a tag name and an optional nonce");
 	}
 	let tag = `${label}-${nonce}`;
-	while (value.includes(`</${tag}>`)) tag += "-x";
+	{
+		const spin22 = (budget22: number): Break | undefined => {
+			if (!value.includes(`</${tag}>`)) return BREAK;
+			tag += "-x";
+			return budget22 === 0 ? undefined : spin22(budget22 - 1);
+		};
+		unfold(() => spin22(64));
+	}
 	return `<${tag}>\n${value}\n</${tag}>`;
 });
 registerFilter("indent", (value, width = 2) => {
@@ -929,9 +1119,20 @@ class Scope {
 	) {}
 
 	get(name: string): unknown {
-		for (let scope: Scope | undefined = this; scope; scope = scope.parent) {
-			const field = Object.getOwnPropertyDescriptor(scope.vars, name);
-			if (field) return field.value;
+		{
+			let scope: Scope | undefined = this;
+			const spin23 = (budget23: number): Returned<unknown> | Break | undefined => {
+				if (!scope) return BREAK;
+				const field = Object.getOwnPropertyDescriptor(scope.vars, name);
+				if (field) return returning(field.value);
+
+				scope = scope.parent;
+				return budget23 === 0 ? undefined : spin23(budget23 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin23(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		return undefined;
 	}
@@ -1006,9 +1207,9 @@ function evaluate(expr: Expr, scope: Scope, context: RenderContext): unknown {
 			return expr.items.map(item => evaluate(item, scope, context));
 		case "dict": {
 			const dict: Record<string, unknown> = Object.create(null);
-			for (const [key, value] of expr.entries) {
+			each(expr.entries, ([key, value]) => {
 				dict[String(evaluate(key, scope, context))] = evaluate(value, scope, context);
-			}
+			});
 			return dict;
 		}
 		case "filter": {
@@ -1135,18 +1336,18 @@ function place(placement: Placement, writer: Writer, context: RenderContext): vo
 }
 
 function renderNodes(nodes: Node[], scope: Scope, writer: Writer, context: RenderContext): void {
-	for (const node of nodes) {
+	each(nodes, node => {
 		switch (node.t) {
 			case "text":
 				if (!context.substituteText || !node.value.includes("$")) writer.text(node.value);
 				else
-					for (const part of context.substituteText(node.value)) {
+					each(context.substituteText(node.value), part => {
 						if (typeof part === "string") writer.text(part);
 						else {
 							writer.output();
 							writer.value(part.value);
 						}
-					}
+					});
 				break;
 			case "comment":
 				writer.statement();
@@ -1197,48 +1398,65 @@ function renderNodes(nodes: Node[], scope: Scope, writer: Writer, context: Rende
 				let rendered = false;
 				let pendingItem: unknown;
 				let pendingStart = -1;
-				for (let index = 0; index < items.length; index++) {
-					if (!(index in items)) continue;
-					const item = items[index];
-					if (rendered && node.separator) {
-						if (separator === undefined) {
-							const value = evaluate(node.separator, scope, context);
-							if (typeof value !== "string")
-								throw new TemplateError(
-									`Loop separator must be a string, got ${describe(value)}`,
-									context.source,
-									node.separator.at,
-								);
-							separator = value;
-							if (value.startsWith("\n")) separatorTail = value.slice(1);
+				{
+					let cursor7 = 0;
+					const spin24 = (index: number, budget24: number): Break | undefined => {
+						if (!(index < items.length)) return BREAK;
+						if (!(index in items)) {
+							if (budget24 === 0) {
+								cursor7 = index + 1;
+								return;
+							}
+							return spin24(index + 1, budget24 - 1);
 						}
-						if (pendingStart >= 0 && separator.startsWith("\n")) {
-							writer.separator("\n");
-							context.marks.push({ item: pendingItem, start: pendingStart, end: writer.lines.length });
-							writer.value(separatorTail);
-						} else writer.separator(separator);
-						pendingStart = -1;
-					}
-					rendered = true;
-					const vars: Record<string, unknown> = {
-						loop: {
-							index: index + 1,
-							index0: index,
-							first: index === 0,
-							last: index === items.length - 1,
-							length: items.length,
-						},
+						const item = items[index];
+						if (rendered && node.separator) {
+							if (separator === undefined) {
+								const value = evaluate(node.separator, scope, context);
+								if (typeof value !== "string")
+									throw new TemplateError(
+										`Loop separator must be a string, got ${describe(value)}`,
+										context.source,
+										node.separator.at,
+									);
+								separator = value;
+								if (value.startsWith("\n")) separatorTail = value.slice(1);
+							}
+							if (pendingStart >= 0 && separator.startsWith("\n")) {
+								writer.separator("\n");
+								context.marks.push({ item: pendingItem, start: pendingStart, end: writer.lines.length });
+								writer.value(separatorTail);
+							} else writer.separator(separator);
+							pendingStart = -1;
+						}
+						rendered = true;
+						const vars: Record<string, unknown> = {
+							loop: {
+								index: index + 1,
+								index0: index,
+								first: index === 0,
+								last: index === items.length - 1,
+								length: items.length,
+							},
+						};
+						Object.setPrototypeOf(vars, null);
+						bind(item, vars);
+						const start = context.tracked?.has(item) && writer.atLineStart ? writer.lines.length : -1;
+						renderNodes(node.body, new Scope(vars, scope), writer, context);
+						writer.statement();
+						if (start >= 0 && writer.atLineStart) context.marks.push({ item, start, end: writer.lines.length });
+						else if (start >= 0 && node.separator) {
+							pendingItem = item;
+							pendingStart = start;
+						}
+
+						if (budget24 === 0) {
+							cursor7 = index + 1;
+							return;
+						}
+						return spin24(index + 1, budget24 - 1);
 					};
-					Object.setPrototypeOf(vars, null);
-					bind(item, vars);
-					const start = context.tracked?.has(item) && writer.atLineStart ? writer.lines.length : -1;
-					renderNodes(node.body, new Scope(vars, scope), writer, context);
-					writer.statement();
-					if (start >= 0 && writer.atLineStart) context.marks.push({ item, start, end: writer.lines.length });
-					else if (start >= 0 && node.separator) {
-						pendingItem = item;
-						pendingStart = start;
-					}
+					unfold(() => spin24(cursor7, 64));
 				}
 				if (rendered && node.closingEdge) writer.text("\n");
 				if (pendingStart >= 0 && writer.atLineStart)
@@ -1263,18 +1481,26 @@ function renderNodes(nodes: Node[], scope: Scope, writer: Writer, context: Rende
 			case "block": {
 				writer.statement();
 				const slot = context.slots?.get(node.name);
-				if (slot) for (const part of slot.before) place(part, writer, context);
-				if (slot?.replacement) for (const part of slot.replacement) place(part, writer, context);
+				if (slot)
+					each(slot.before, part => {
+						place(part, writer, context);
+					});
+				if (slot?.replacement)
+					each(slot.replacement, part => {
+						place(part, writer, context);
+					});
 				else renderNodes(node.body, scope, writer, context);
 				if (slot?.after.length) {
 					writer.endBlock();
-					for (const part of slot.after) place(part, writer, context);
+					each(slot.after, part => {
+						place(part, writer, context);
+					});
 				}
 				writer.statement();
 				break;
 			}
 		}
-	}
+	});
 }
 
 type Signature = { parameters: Map<string, boolean>; blocks: Set<string> };
@@ -1302,7 +1528,9 @@ function signature(nodes: readonly Node[]): Signature {
 					guarded,
 					required && expr.name !== "default" && expr.name !== "wrap" && expr.name !== "length",
 				);
-				for (const argument of expr.args) visit(argument, locals, guarded, required);
+				each(expr.args, argument => {
+					visit(argument, locals, guarded, required);
+				});
 				break;
 			case "defined":
 			case "not":
@@ -1330,18 +1558,20 @@ function signature(nodes: readonly Node[]): Signature {
 				}
 				break;
 			case "list":
-				for (const item of expr.items) visit(item, locals, guarded, required);
+				each(expr.items, item => {
+					visit(item, locals, guarded, required);
+				});
 				break;
 			case "dict":
-				for (const [key, value] of expr.entries) {
+				each(expr.entries, ([key, value]) => {
 					visit(key, locals, guarded, required);
 					visit(value, locals, guarded, required);
-				}
+				});
 				break;
 		}
 	}
 	function walk(body: readonly Node[], locals: Set<string>, guarded: ReadonlySet<string>, required: boolean): void {
-		for (const node of body) {
+		each(body, node => {
 			switch (node.t) {
 				case "output":
 					visit(node.expr, locals, guarded, required);
@@ -1349,20 +1579,26 @@ function signature(nodes: readonly Node[]): Signature {
 				case "if": {
 					const after = new Set(locals);
 					walk(node.otherwise, after, guarded, false);
-					for (const branch of node.branches) {
+					each(node.branches, branch => {
 						visit(branch.test, locals, guarded, false);
 						const branchLocals = new Set(locals);
 						walk(branch.body, branchLocals, withGuard(guarded, branch.test), false);
-						for (const name of after) if (!branchLocals.has(name)) after.delete(name);
-					}
-					for (const name of after) locals.add(name);
+						each(after, name => {
+							if (!branchLocals.has(name)) after.delete(name);
+						});
+					});
+					each(after, name => {
+						locals.add(name);
+					});
 					break;
 				}
 				case "for": {
 					visit(node.iterable, locals, guarded, required);
 					if (node.separator) visit(node.separator, locals, guarded, false);
 					const loop = new Set(locals);
-					for (const name of node.targets) loop.add(name);
+					each(node.targets, name => {
+						loop.add(name);
+					});
 					if (node.filter) visit(node.filter, loop, guarded, false);
 					loop.add("loop");
 					walk(node.body, loop, guarded, false);
@@ -1379,11 +1615,13 @@ function signature(nodes: readonly Node[]): Signature {
 					walk(node.body, locals, guarded, required);
 					break;
 				case "filter":
-					for (const argument of node.args) visit(argument, locals, guarded, required);
+					each(node.args, argument => {
+						visit(argument, locals, guarded, required);
+					});
 					walk(node.body, locals, guarded, required);
 					break;
 			}
-		}
+		});
 	}
 	walk(nodes, new Set(), new Set(), true);
 	return { parameters, blocks };
@@ -1393,7 +1631,14 @@ function signature(nodes: readonly Node[]): Signature {
 function withGuard(guarded: ReadonlySet<string>, expr: Expr): ReadonlySet<string> {
 	if (expr.t === "binary" && expr.op === "and") return withGuard(withGuard(guarded, expr.left), expr.right);
 	if (expr.t === "defined" && !expr.negated) return withGuard(guarded, expr.operand);
-	while (expr.t === "attr" || expr.t === "index") expr = expr.object;
+	{
+		const spin25 = (budget25: number): Break | undefined => {
+			if (!(expr.t === "attr" || expr.t === "index")) return BREAK;
+			expr = expr.object;
+			return budget25 === 0 ? undefined : spin25(budget25 - 1);
+		};
+		unfold(() => spin25(64));
+	}
 	return expr.t === "name" && !guarded.has(expr.name) ? new Set(guarded).add(expr.name) : guarded;
 }
 
@@ -1436,18 +1681,32 @@ export class Template {
 		if (layout.marks.length > 0) {
 			const offsets: number[] = [];
 			let offset = 0;
-			for (const line of lines) {
+			each(lines, line => {
 				offsets.push(offset);
 				offset += line.length + 1;
-			}
-			for (const mark of layout.marks) {
+			});
+			each(layout.marks, mark => {
 				let first = mark.start;
 				let last = Math.min(mark.end, lines.length) - 1;
-				while (first <= last && !NON_BLANK.test(lines[first])) first++;
-				while (last >= first && !NON_BLANK.test(lines[last])) last--;
+				{
+					const spin26 = (budget26: number): Break | undefined => {
+						if (!(first <= last && !NON_BLANK.test(lines[first]))) return BREAK;
+						first++;
+						return budget26 === 0 ? undefined : spin26(budget26 - 1);
+					};
+					unfold(() => spin26(64));
+				}
+				{
+					const spin27 = (budget27: number): Break | undefined => {
+						if (!(last >= first && !NON_BLANK.test(lines[last]))) return BREAK;
+						last--;
+						return budget27 === 0 ? undefined : spin27(budget27 - 1);
+					};
+					unfold(() => spin27(64));
+				}
 				if (first <= last)
 					marks.push({ item: mark.item, start: offsets[first], end: offsets[last] + lines[last].length });
-			}
+			});
 		}
 		return { text: lines.join("\n"), marks };
 	}

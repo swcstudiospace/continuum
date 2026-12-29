@@ -1,6 +1,8 @@
 /** Behavior-compatible reimplementation of header-generator's used surface. */
 
 /** Content codings advertised by Chrome and Firefox, in wire order. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export const BROWSER_ACCEPT_ENCODING = "gzip, deflate, br, zstd";
 
 /** A browser family supported by the curated header profiles. */
@@ -126,12 +128,12 @@ function makeUserAgent(browser: BrowserName, operatingSystem: OperatingSystem, v
 
 function makeProfile(options: ResolvedOptions, rng: () => number): BrowserProfile {
 	const candidates: Array<{ browser: BrowserName; operatingSystem: OperatingSystem }> = [];
-	for (const browser of options.browsers) {
-		for (const operatingSystem of options.operatingSystems) {
-			if (browser === "safari" && operatingSystem !== "macos") continue;
+	each(options.browsers, browser => {
+		each(options.operatingSystems, operatingSystem => {
+			if (browser === "safari" && operatingSystem !== "macos") return;
 			candidates.push({ browser, operatingSystem });
-		}
-	}
+		});
+	});
 
 	if (candidates.length === 0) {
 		if (options.strict) throw new Error("No coherent browser profile matches the requested options");

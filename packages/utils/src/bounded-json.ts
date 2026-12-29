@@ -1,3 +1,5 @@
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+
 type BoundedJsonReadErrorKind = "missing-body" | "empty-body" | "size" | "invalid-json";
 
 export class BoundedJsonReadError extends Error {
@@ -42,10 +44,10 @@ export async function readBoundedBody(
 	};
 	signal?.addEventListener("abort", onAbort, { once: true });
 	try {
-		while (true) {
+		await unfoldAsync(async () => {
 			const read = reader.read();
 			const { done, value } = aborted ? await Promise.race([read, aborted.promise]) : await read;
-			if (done) break;
+			if (done) return BREAK;
 			const accepted = Math.min(value.byteLength, maxBytes - size);
 			if (size + accepted > buffer.byteLength) {
 				const grown = new Uint8Array(Math.min(maxBytes, Math.max(size + accepted, buffer.byteLength * 2)));
@@ -58,9 +60,9 @@ export async function readBoundedBody(
 				truncated = true;
 				// The source may never settle its cancellation promise.
 				void reader.cancel().catch(() => {});
-				break;
+				return BREAK;
 			}
-		}
+		});
 	} finally {
 		signal?.removeEventListener("abort", onAbort);
 		reader.releaseLock();

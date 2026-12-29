@@ -8,6 +8,7 @@
  * snapshot, which neither edit reaches; pass `env: Bun.env` there.
  */
 import { ffi } from "./bun/builtin";
+import { each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Delete `names` from `process.env` and from the OS environment.
@@ -19,7 +20,9 @@ import { ffi } from "./bun/builtin";
  * changes.
  */
 export function unsetEnv(names: readonly string[]): void {
-	for (const name of names) delete process.env[name];
+	each(names, name => {
+		delete process.env[name];
+	});
 	if (process.platform === "win32") unsetWindowsEnv(names);
 	else unsetLibcEnv(names);
 }
@@ -28,20 +31,25 @@ function unsetLibcEnv(names: readonly string[]): void {
 	if (!ffi.isAvailable) return;
 	// Darwin: dyld resolves libSystem from the shared cache. Linux: glibc, then musl-style layouts.
 	const candidates = process.platform === "darwin" ? ["libSystem.B.dylib"] : ["libc.so.6", "libc.so"];
-	for (const candidate of candidates) {
-		try {
-			const libc = ffi.dlopen(candidate, {
-				unsetenv: { args: [ffi.FFIType.ptr], returns: ffi.FFIType.i32 },
-			}) as { symbols: { unsetenv(...args: unknown[]): number }; close(): void };
+	{
+		const walked = first(candidates, candidate => {
 			try {
-				for (const name of names) libc.symbols.unsetenv(ffi.ptr(Buffer.from(`${name}\0`)));
-			} finally {
-				libc.close();
+				const libc = ffi.dlopen(candidate, {
+					unsetenv: { args: [ffi.FFIType.ptr], returns: ffi.FFIType.i32 },
+				}) as { symbols: { unsetenv(...args: unknown[]): number }; close(): void };
+				try {
+					each(names, name => {
+						libc.symbols.unsetenv(ffi.ptr(Buffer.from(`${name}\0`)));
+					});
+				} finally {
+					libc.close();
+				}
+				return returning(undefined);
+			} catch {
+				// bun:ffi unavailable or this soname missing; try the next candidate.
 			}
-			return;
-		} catch {
-			// bun:ffi unavailable or this soname missing; try the next candidate.
-		}
+		});
+		if (walked) return walked.value;
 	}
 }
 
@@ -53,9 +61,9 @@ function unsetWindowsEnv(names: readonly string[]): void {
 		}) as { symbols: { SetEnvironmentVariableW(...args: unknown[]): number }; close(): void };
 		try {
 			// A null value deletes the variable.
-			for (const name of names) {
+			each(names, name => {
 				kernel32.symbols.SetEnvironmentVariableW(ffi.ptr(Buffer.from(`${name}\0`, "utf16le")), null);
-			}
+			});
 		} finally {
 			kernel32.close();
 		}

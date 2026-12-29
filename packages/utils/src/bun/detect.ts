@@ -4,6 +4,8 @@
  */
 
 /** Minimal shape of the global Bun object used for feature detection. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export type RawBun = Record<string, unknown>;
 
 /** Error thrown when a Bun or host-only capability is requested in an unsupported runtime. */
@@ -177,12 +179,12 @@ export function requireBun<T = unknown>(feature: string): T {
 	const raw = getRawBun();
 	if (!raw) throw new UnsupportedRuntimeError(feature);
 	let current: unknown = raw;
-	for (const part of feature.split(".")) {
+	each(feature.split("."), part => {
 		if (current === null || (typeof current !== "object" && typeof current !== "function")) {
 			throw new UnsupportedRuntimeError(feature);
 		}
 		current = Reflect.get(current, part);
 		if (current === undefined) throw new UnsupportedRuntimeError(feature);
-	}
+	});
 	return current as T;
 }

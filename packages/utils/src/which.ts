@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isFullyQualifiedPath } from "./path";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 // Tools shipped by Xcode / Command Line Tools that callers actually look up.
 // Keeps the set small so darwinWhich can fast-reject non-Xcode commands without
@@ -83,8 +84,11 @@ const XCODE_BIN_PREFIXES = ["python", "pip", "pydoc", "2to3"];
 
 function isXcodeBin(command: string): boolean {
 	if (XCODE_BINS.has(command)) return true;
-	for (const prefix of XCODE_BIN_PREFIXES) {
-		if (command.startsWith(prefix)) return true;
+	{
+		const walked = first(XCODE_BIN_PREFIXES, (prefix): Returned<boolean> | undefined => {
+			if (command.startsWith(prefix)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -105,10 +109,16 @@ function getDeveloperDirs(): string | null {
 		// symlink may not exist on minimal installs
 	}
 	// 3. Common locations
-	for (const candidate of ["/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"]) {
-		if (fs.existsSync(candidate)) {
-			return candidate;
-		}
+	{
+		const walked1 = first(
+			["/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"],
+			(candidate): Returned<string | null> | undefined => {
+				if (fs.existsSync(candidate)) {
+					return returning(candidate);
+				}
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return null;
 }
@@ -129,20 +139,20 @@ function getMacosToolPaths(): Map<string, string> {
 
 	// Deduplicate (e.g. devDir may already be CommandLineTools)
 	macosToolPaths = new Map<string, string>();
-	for (const dir of Array.from(new Set(paths))) {
+	each(Array.from(new Set(paths)), dir => {
 		try {
-			for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+			each(fs.readdirSync(dir, { withFileTypes: true }), entry => {
 				if (entry.isFile() || entry.isSymbolicLink()) {
-					if (macosToolPaths.has(entry.name)) {
-						continue;
+					if (macosToolPaths!.has(entry.name)) {
+						return;
 					}
-					macosToolPaths.set(entry.name, path.join(dir, entry.name));
+					macosToolPaths!.set(entry.name, path.join(dir, entry.name));
 				}
-			}
+			});
 		} catch {
 			// dir doesn't exist or isn't readable
 		}
-	}
+	});
 	return macosToolPaths;
 }
 
@@ -277,11 +287,11 @@ export function $which(command: string, options?: WhichOptions): string | null {
 export function $whichAll(command: string, options?: Bun.WhichOptions): string[] {
 	const searchPath = options?.PATH ?? process.env.PATH ?? "";
 	const matches: string[] = [];
-	for (const dir of searchPath.split(path.delimiter)) {
-		if (!dir) continue;
+	each(searchPath.split(path.delimiter), dir => {
+		if (!dir) return;
 		const match = Bun.which(command, { cwd: options?.cwd, PATH: dir });
 		if (match && !matches.includes(match)) matches.push(match);
-	}
+	});
 	if (os.platform() === "darwin" && isXcodeBin(command)) {
 		const toolchainMatch = getMacosToolPaths().get(command);
 		if (toolchainMatch && !matches.includes(toolchainMatch)) matches.push(toolchainMatch);

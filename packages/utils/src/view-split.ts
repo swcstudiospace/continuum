@@ -1,4 +1,6 @@
 /** One ordered piece of split output: printed text, or a view shown in place of the text it matched. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export type ViewSplitPart<V> = { kind: "text"; text: string } | { kind: "view"; view: V };
 
 /**
@@ -19,14 +21,14 @@ export function splitAroundViews<V>(
 		if (text.trim().length > 0) parts.push({ kind: "text", text });
 	};
 	let cursor = 0;
-	for (const entry of views ?? []) {
-		if (!entry.text) continue;
+	each(views ?? [], entry => {
+		if (!entry.text) return;
 		const at = output.indexOf(entry.text, cursor);
-		if (at < 0) continue;
+		if (at < 0) return;
 		pushText(output.slice(cursor, at), cursor > 0, true);
 		parts.push({ kind: "view", view: entry.view });
 		cursor = at + entry.text.length;
-	}
+	});
 	pushText(output.slice(cursor), cursor > 0, cursor > 0);
 	return parts;
 }

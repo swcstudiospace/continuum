@@ -5,6 +5,7 @@ import { memberContentToBytes } from "./open";
 import { encodeTar } from "./tar";
 import type { ArchiveFormat, ArchiveMemberContent, WritableArchiveFormat } from "./types";
 import { encodeZip } from "./zip";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const WRITABLE_FORMATS: Record<WritableArchiveFormat, true> = {
 	zip: true,
@@ -28,9 +29,9 @@ export async function encodeArchive(
 	entries: Iterable<readonly [string, ArchiveMemberContent]>,
 ): Promise<Uint8Array> {
 	const members: (readonly [string, Uint8Array])[] = [];
-	for (const [name, content] of entries) {
+	await eachAsync(entries, async ([name, content]) => {
 		members.push([name.replace(/\\/g, "/"), await memberContentToBytes(content)] as const);
-	}
+	});
 	switch (format) {
 		case "zip":
 			return encodeZip(members);

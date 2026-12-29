@@ -6,6 +6,15 @@
  */
 
 /** Opening delimiter. Each closer (`$`, `$$`, `\)`, `\]`) is as wide as its opener. */
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+
 export type MathOpener = "$" | "$$" | "\\(" | "\\[";
 
 /** Opener of an own-line display block. */
@@ -46,11 +55,13 @@ const MATH_BLOCK_BRACKET = / {0,3}\\\[[ \t]*\r?\n([\s\S]+?)\r?\n {0,3}\\\][ \t]*
  */
 // One forward pass that stops at the first candidate.
 export function mathStartIndex(source: string, from = 0): number | undefined {
-	for (let at = from; at < source.length; at++) {
-		if (mathOpenerAt(source, at) !== undefined) return at;
-	}
-	return undefined;
+	MATH_OPENER.lastIndex = from;
+	const match = MATH_OPENER.exec(source);
+	return match === null ? undefined : match.index;
 }
+
+/** Every delimiter {@link mathOpenerAt} accepts. */
+const MATH_OPENER = /\$|\\[([]/g;
 
 /** Math opener at `at`, or `undefined` when no delimiter starts there. */
 export function mathOpenerAt(source: string, at: number): MathOpener | undefined {
@@ -148,7 +159,14 @@ export class MathSpans {
 		this.#dollarClose = close;
 		if (close !== -1) {
 			let solid = close - 1;
-			while (WHITESPACE.test(source[solid]!)) solid--;
+			{
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!WHITESPACE.test(source[solid]!)) return BREAK;
+					solid--;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
+			}
 			this.#dollarSolid = solid;
 		}
 		return close;
@@ -207,10 +225,13 @@ const WORD = /^[!-/:-@[-`{-~]*\p{Alphabetic}{2,}[!-/:-@[-`{-~]*$/u;
 function isWords(body: string): boolean {
 	if (body.includes("\\")) return false;
 	let afterWord = false;
-	for (const token of body.split(/\s+/)) {
-		const word = WORD.test(token);
-		if (afterWord && word) return true;
-		afterWord = word;
+	{
+		const walked1 = firstKernel(body.split(/\s+/), (token): Returned<boolean> | undefined => {
+			const word = WORD.test(token);
+			if (afterWord && word) return returning(true);
+			afterWord = word;
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -329,12 +350,19 @@ const MATH_BLOCK_CLOSER_LINE_RE = /(?<=^|\n) {0,3}(\$\$|\\\])[ \t]*(?=\r?\n|$)/g
 export function mathBlockCloserIndex(source: string, from: number, opener: MathBlockOpener): number | undefined {
 	const closer = opener === "$$" ? "$$" : "\\]";
 	MATH_BLOCK_CLOSER_LINE_RE.lastIndex = from;
-	for (
+	{
 		let line = MATH_BLOCK_CLOSER_LINE_RE.exec(source);
-		line !== null;
-		line = MATH_BLOCK_CLOSER_LINE_RE.exec(source)
-	) {
-		if (line[1] === closer) return line.index;
+		const spin3 = (budget3: number): Returned<number | undefined> | Break | undefined => {
+			if (!(line !== null)) return BREAK;
+			if (line[1] === closer) return returning(line.index);
+
+			line = MATH_BLOCK_CLOSER_LINE_RE.exec(source);
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin3(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return undefined;
 }
@@ -347,8 +375,19 @@ export function mathBlockCloserIndex(source: string, from: number, opener: MathB
 function closerIndex(source: string, opener: MathOpener, from: number): number {
 	// Dollar closers equal their openers; the bracket forms flip the bracket.
 	const closer = opener === "\\(" ? "\\)" : opener === "\\[" ? "\\]" : opener;
-	for (let at = source.indexOf(closer, from); at !== -1; at = source.indexOf(closer, at + 1)) {
-		if (!escapedAt(source, at, from)) return at;
+	{
+		let at = source.indexOf(closer, from);
+		const spin4 = (budget4: number): Returned<number> | Break | undefined => {
+			if (!(at !== -1)) return BREAK;
+			if (!escapedAt(source, at, from)) return returning(at);
+
+			at = source.indexOf(closer, at + 1);
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin4(64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
 	}
 	return -1;
 }
@@ -356,7 +395,19 @@ function closerIndex(source: string, opener: MathOpener, from: number): number {
 /** An odd run of backslashes back to `from` escapes the delimiter at `index`. */
 function escapedAt(source: string, index: number, from: number): boolean {
 	let backslashes = 0;
-	for (let at = index - 1; at >= from && source.charCodeAt(at) === 0x5c /* \ */; at--) backslashes++;
+	{
+		let cursor2 = index - 1;
+		const spin5 = (at: number, budget5: number): Break | undefined => {
+			if (!(at >= from && source.charCodeAt(at) === 0x5c)) return BREAK;
+			backslashes++;
+			if (budget5 === 0) {
+				cursor2 = at - 1;
+				return;
+			}
+			return spin5(at - 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor2, 64));
+	}
 	return backslashes % 2 === 1;
 }
 
@@ -380,20 +431,37 @@ function dollarOpens(source: string, open: number): boolean {
  */
 function scanDollar(source: string, open: number): { close: number; stop: number } {
 	if (!dollarOpens(source, open)) return { close: -1, stop: open + 1 };
-	for (let at = open + 1; at < source.length; at++) {
-		const char = source[at];
-		if (char === "\\") {
-			at++;
-			continue;
+	{
+		let at = open + 1;
+		const spin6 = (budget6: number): Returned<{ close: number; stop: number }> | Break | undefined => {
+			if (!(at < source.length)) return BREAK;
+			const char = source[at];
+			if (char === "\\") {
+				at++;
+				{
+					at++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+			}
+			if (char === "\n") return returning({ close: -1, stop: at });
+			if (char !== "$") {
+				at++;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+			const before = source[at - 1];
+			if (before === " " || before === "\t") return returning({ close: -1, stop: at });
+			const next = source[at + 1];
+			if (next !== undefined && next >= "0" && next <= "9") {
+				at++;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			} // currency: keep scanning
+			if (next === "{") return returning({ close: -1, stop: at }); // interpolation: the text is code, no later `$` closes
+			return returning({ close: source.slice(open + 1, at).trim().length > 0 ? at : -1, stop: at });
+		};
+		{
+			const walked4 = unfold(() => spin6(64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 		}
-		if (char === "\n") return { close: -1, stop: at };
-		if (char !== "$") continue;
-		const before = source[at - 1];
-		if (before === " " || before === "\t") return { close: -1, stop: at };
-		const next = source[at + 1];
-		if (next !== undefined && next >= "0" && next <= "9") continue; // currency: keep scanning
-		if (next === "{") return { close: -1, stop: at }; // interpolation: the text is code, no later `$` closes
-		return { close: source.slice(open + 1, at).trim().length > 0 ? at : -1, stop: at };
 	}
 	return { close: -1, stop: source.length };
 }

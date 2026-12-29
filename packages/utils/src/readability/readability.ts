@@ -7,6 +7,15 @@ import type {
 	ReadabilityNode,
 	ReadabilityOptions,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const UNLIKELY =
 	/-ad-|ai2html|banner|breadcrumbs|comment|community|combx|disqus|extra|footer|gdpr|header|legends|menu|related|remark|replies|rss|shoutbox|sidebar|skyscraper|social|sponsor|supplemental|ad-break|agegate|pagination|pager|popup/i;
@@ -55,12 +64,30 @@ function elements(collection: ArrayLike<ReadabilityElement>): ReadabilityElement
 function descendants(root: ReadabilityElement): ReadabilityElement[] {
 	const result: ReadabilityElement[] = [];
 	const pending = elements(root.children).reverse();
-	while (pending.length) {
-		const node = pending.pop();
-		if (!node) continue;
-		result.push(node);
-		const children = elements(node.children);
-		for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
+	{
+		const spin2 = (budget: number): Break | undefined => {
+			if (!pending.length) return BREAK;
+			const node = pending.pop();
+			if (!node) return budget === 0 ? undefined : spin2(budget - 1);
+			result.push(node);
+			const children = elements(node.children);
+			{
+				let cursor = children.length - 1;
+				const spin = (index: number, budget2: number): Break | undefined => {
+					if (!(index >= 0)) return BREAK;
+					pending.push(children[index]);
+					if (budget2 === 0) {
+						cursor = index - 1;
+						return;
+					}
+					return spin(index - 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor, 64));
+			}
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return result;
 }
@@ -116,9 +143,9 @@ function linkDensity(node: ReadabilityElement): number {
 	const total = text(node).length;
 	if (!total) return 0;
 	let linked = 0;
-	for (const link of elements(node.getElementsByTagName("a"))) {
+	each(elements(node.getElementsByTagName("a")), link => {
 		linked += text(link).length * ((link.getAttribute("href") ?? "").startsWith("#") ? 0.3 : 1);
-	}
+	});
 	return linked / total;
 }
 
@@ -202,22 +229,39 @@ class TextRun {
 		let separators = 0;
 		let seen = false;
 		let gap = false;
-		for (let index = 0; index < value.length; index++) {
-			const code = value.charCodeAt(index);
-			if (isSpace(code)) {
-				if (seen) gap = true;
-				continue;
-			}
-			if (gap) {
+		{
+			let cursor2 = 0;
+			const spin3 = (index: number, budget3: number): Break | undefined => {
+				if (!(index < value.length)) return BREAK;
+				const code = value.charCodeAt(index);
+				if (isSpace(code)) {
+					if (seen) gap = true;
+					{
+						if (budget3 === 0) {
+							cursor2 = index + 1;
+							return;
+						}
+						return spin3(index + 1, budget3 - 1);
+					}
+				}
+				if (gap) {
+					length++;
+					gap = false;
+				}
 				length++;
-				gap = false;
-			}
-			length++;
-			seen = true;
-			if (isSeparator(code)) {
-				separators++;
-				if (code === 0x2c) commas++;
-			}
+				seen = true;
+				if (isSeparator(code)) {
+					separators++;
+					if (code === 0x2c) commas++;
+				}
+
+				if (budget3 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin3(index + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
 		const flags = seen
 			? (isSpace(value.charCodeAt(0)) ? LEADING_SPACE : 0) | (gap ? TRAILING_SPACE : 0)
@@ -305,7 +349,19 @@ class SubtreeStats {
 		const total = this.#length[index];
 		if (!total) return 0;
 		let linked = 0;
-		for (let link = this.#linkStart[index]; link < this.#linkEnd[index]; link++) linked += this.#links[link];
+		{
+			let cursor3 = this.#linkStart[index];
+			const spin4 = (link: number, budget4: number): Break | undefined => {
+				if (!(link < this.#linkEnd[index])) return BREAK;
+				linked += this.#links[link];
+				if (budget4 === 0) {
+					cursor3 = link + 1;
+					return;
+				}
+				return spin4(link + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor3, 64));
+		}
 		return linked / total;
 	}
 
@@ -314,7 +370,14 @@ class SubtreeStats {
 		if (index !== undefined) return index;
 		if (node.nodeType !== ELEMENT_NODE) return -1;
 		let root: ReadabilityNode = node;
-		while (root.parentNode?.nodeType === ELEMENT_NODE) root = root.parentNode;
+		{
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(root.parentNode?.nodeType === ELEMENT_NODE)) return BREAK;
+				root = root.parentNode;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
+		}
 		this.#measure(root as ReadabilityElement);
 		return this.#index.get(node) ?? -1;
 	}
@@ -324,68 +387,113 @@ class SubtreeStats {
 		const order: ReadabilityElement[] = [];
 		const anchors: ReadabilityElement[] = [];
 		const pending = [root];
-		while (pending.length) {
-			const node = pending.pop();
-			if (!node) continue;
-			this.#index.set(node, first + order.length);
-			order.push(node);
-			// An anchor counts for its ancestors only, so its own range starts after it.
-			if (isTag(node, "A", "a")) anchors.push(node);
-			this.#linkStart.push(this.#links.length + anchors.length);
-			this.#linkEnd.push(0);
-			this.#length.push(0);
-			this.#flags.push(0);
-			this.#commas.push(0);
-			this.#separators.push(0);
-			this.#paragraphs.push(0);
-			this.#images.push(0);
-			this.#inputs.push(0);
-			const children = node.childNodes;
-			for (let child = children.length - 1; child >= 0; child--) {
-				if (children[child].nodeType === ELEMENT_NODE) pending.push(children[child] as ReadabilityElement);
-			}
+		{
+			const spin7 = (budget6: number): Break | undefined => {
+				if (!pending.length) return BREAK;
+				const node = pending.pop();
+				if (!node) return budget6 === 0 ? undefined : spin7(budget6 - 1);
+				this.#index.set(node, first + order.length);
+				order.push(node);
+				// An anchor counts for its ancestors only, so its own range starts after it.
+				if (isTag(node, "A", "a")) anchors.push(node);
+				this.#linkStart.push(this.#links.length + anchors.length);
+				this.#linkEnd.push(0);
+				this.#length.push(0);
+				this.#flags.push(0);
+				this.#commas.push(0);
+				this.#separators.push(0);
+				this.#paragraphs.push(0);
+				this.#images.push(0);
+				this.#inputs.push(0);
+				const children = node.childNodes;
+				{
+					let cursor4 = children.length - 1;
+					const spin6 = (child: number, budget7: number): Break | undefined => {
+						if (!(child >= 0)) return BREAK;
+						if (children[child].nodeType === ELEMENT_NODE) pending.push(children[child] as ReadabilityElement);
+
+						if (budget7 === 0) {
+							cursor4 = child - 1;
+							return;
+						}
+						return spin6(child - 1, budget7 - 1);
+					};
+					unfold(() => spin6(cursor4, 64));
+				}
+
+				return budget6 === 0 ? undefined : spin7(budget6 - 1);
+			};
+			unfold(() => spin7(64));
 		}
 		const run = new TextRun();
 		// Reverse document order reaches every element after all of its descendants.
-		for (let offset = order.length - 1; offset >= 0; offset--) {
-			const node = order[offset];
-			const index = first + offset;
-			const children = node.childNodes;
-			// A template's parsed children are not part of its text in every DOM; ask it directly.
-			const leaf = !children.length || isTag(node, "TEMPLATE", "template");
-			run.reset();
-			if (leaf) run.appendText(node.textContent ?? "");
-			let paragraphs = 0;
-			let images = 0;
-			let inputs = 0;
-			let linkEnd = this.#linkStart[index];
-			for (let child = 0; child < children.length; child++) {
-				const childNode = children[child];
-				if (childNode.nodeType !== ELEMENT_NODE) {
-					if (!leaf && this.#countsAsText(childNode)) run.appendText(childNode.textContent ?? "");
-					continue;
+		{
+			let cursor5 = order.length - 1;
+			const spin9 = (offset: number, budget8: number): Break | undefined => {
+				if (!(offset >= 0)) return BREAK;
+				const node = order[offset];
+				const index = first + offset;
+				const children = node.childNodes;
+				// A template's parsed children are not part of its text in every DOM; ask it directly.
+				const leaf = !children.length || isTag(node, "TEMPLATE", "template");
+				run.reset();
+				if (leaf) run.appendText(node.textContent ?? "");
+				let paragraphs = 0;
+				let images = 0;
+				let inputs = 0;
+				let linkEnd = this.#linkStart[index];
+				{
+					let cursor6 = 0;
+					const spin8 = (child: number, budget9: number): Break | undefined => {
+						if (!(child < children.length)) return BREAK;
+						const childNode = children[child];
+						if (childNode.nodeType !== ELEMENT_NODE) {
+							if (!leaf && this.#countsAsText(childNode)) run.appendText(childNode.textContent ?? "");
+							{
+								if (budget9 === 0) {
+									cursor6 = child + 1;
+									return;
+								}
+								return spin8(child + 1, budget9 - 1);
+							}
+						}
+						const element = childNode as ReadabilityElement;
+						const at = this.#index.get(element) ?? -1;
+						if (!leaf) run.append(this.#length[at], this.#flags[at], this.#commas[at], this.#separators[at]);
+						paragraphs += this.#paragraphs[at] + (isTag(element, "P", "p") ? 1 : 0);
+						images += this.#images[at] + (isTag(element, "IMG", "img") ? 1 : 0);
+						inputs += this.#inputs[at] + (isTag(element, "INPUT", "input") ? 1 : 0);
+						linkEnd = this.#linkEnd[at];
+
+						if (budget9 === 0) {
+							cursor6 = child + 1;
+							return;
+						}
+						return spin8(child + 1, budget9 - 1);
+					};
+					unfold(() => spin8(cursor6, 64));
 				}
-				const element = childNode as ReadabilityElement;
-				const at = this.#index.get(element) ?? -1;
-				if (!leaf) run.append(this.#length[at], this.#flags[at], this.#commas[at], this.#separators[at]);
-				paragraphs += this.#paragraphs[at] + (isTag(element, "P", "p") ? 1 : 0);
-				images += this.#images[at] + (isTag(element, "IMG", "img") ? 1 : 0);
-				inputs += this.#inputs[at] + (isTag(element, "INPUT", "input") ? 1 : 0);
-				linkEnd = this.#linkEnd[at];
-			}
-			this.#length[index] = run.length;
-			this.#flags[index] = run.flags;
-			this.#commas[index] = run.commas;
-			this.#separators[index] = run.separators;
-			this.#paragraphs[index] = paragraphs;
-			this.#images[index] = images;
-			this.#inputs[index] = inputs;
-			this.#linkEnd[index] = linkEnd;
+				this.#length[index] = run.length;
+				this.#flags[index] = run.flags;
+				this.#commas[index] = run.commas;
+				this.#separators[index] = run.separators;
+				this.#paragraphs[index] = paragraphs;
+				this.#images[index] = images;
+				this.#inputs[index] = inputs;
+				this.#linkEnd[index] = linkEnd;
+
+				if (budget8 === 0) {
+					cursor5 = offset - 1;
+					return;
+				}
+				return spin9(offset - 1, budget8 - 1);
+			};
+			unfold(() => spin9(cursor5, 64));
 		}
-		for (const anchor of anchors) {
+		each(anchors, anchor => {
 			const length = this.#length[this.#index.get(anchor) ?? -1];
 			this.#links.push(length * ((anchor.getAttribute("href") ?? "").startsWith("#") ? 0.3 : 1));
-		}
+		});
 	}
 }
 
@@ -400,27 +508,47 @@ function visible(node: ReadabilityElement): boolean {
 
 function removeAll(root: ReadabilityNode, tags: readonly string[]): void {
 	const container = root as ReadabilityElement;
-	for (const tag of tags) {
-		for (const node of elements(container.getElementsByTagName(tag))) node.remove();
-	}
+	each(tags, tag => {
+		each(elements(container.getElementsByTagName(tag)), node => {
+			node.remove();
+		});
+	});
 }
 
 /** Replace `parent`'s children, detaching the old ones in one step where the DOM supports it. */
 function replaceChildren(parent: ReadabilityNode, children: readonly ReadabilityNode[]): void {
 	if (parent.replaceChildren) parent.replaceChildren();
-	else while (parent.firstChild) parent.firstChild.remove();
-	for (const child of children) parent.appendChild(child);
+	else {
+		const spin10 = (budget10: number): Break | undefined => {
+			if (!parent.firstChild) return BREAK;
+			parent.firstChild.remove();
+			return budget10 === 0 ? undefined : spin10(budget10 - 1);
+		};
+		unfold(() => spin10(64));
+	}
+	each(children, child => {
+		parent.appendChild(child);
+	});
 }
 
 /** Move all of `from`'s children to the end of `to` without detaching them one by one. */
 function moveChildren(from: ReadabilityNode, to: ReadabilityNode): void {
 	if (!from.replaceChildren) {
-		while (from.firstChild) to.appendChild(from.firstChild);
+		{
+			const spin11 = (budget11: number): Break | undefined => {
+				if (!from.firstChild) return BREAK;
+				to.appendChild(from.firstChild);
+				return budget11 === 0 ? undefined : spin11(budget11 - 1);
+			};
+			unfold(() => spin11(64));
+		}
 		return;
 	}
 	const children = Array.from(from.childNodes);
 	from.replaceChildren();
-	for (const child of children) to.appendChild(child);
+	each(children, child => {
+		to.appendChild(child);
+	});
 }
 
 function entityDecode(value: string | undefined | null): string | undefined | null {
@@ -460,56 +588,70 @@ function titleFromDocument(document: ReadabilityDocument): string {
 }
 
 function jsonLdMetadata(document: ReadabilityDocument): Metadata {
-	for (const script of elements(document.getElementsByTagName("script"))) {
-		if (script.getAttribute("type") !== "application/ld+json") continue;
-		try {
-			const decoded: unknown = JSON.parse((script.textContent ?? "").replace(/^\s*<!\[CDATA\[|\]\]>\s*$/g, ""));
-			const records = Array.isArray(decoded) ? decoded : [decoded];
-			for (const candidate of records) {
-				if (!candidate || typeof candidate !== "object") continue;
-				const record = candidate as Record<string, unknown>;
-				if (typeof record["@type"] !== "string" || !ARTICLE_TYPES.test(record["@type"])) continue;
-				const author = record.author;
-				let byline: string | undefined;
-				if (author && typeof author === "object" && !Array.isArray(author)) {
-					const name = (author as Record<string, unknown>).name;
-					if (typeof name === "string") byline = name.trim();
-				} else if (Array.isArray(author)) {
-					const names = author.flatMap(item => {
-						if (!item || typeof item !== "object") return [];
-						const name = (item as Record<string, unknown>).name;
-						return typeof name === "string" ? [name.trim()] : [];
-					});
-					if (names.length) byline = names.join(", ");
+	{
+		const walked1 = firstKernel(
+			elements(document.getElementsByTagName("script")),
+			(script): Returned<Metadata> | undefined => {
+				if (script.getAttribute("type") !== "application/ld+json") return;
+				try {
+					const decoded: unknown = JSON.parse(
+						(script.textContent ?? "").replace(/^\s*<!\[CDATA\[|\]\]>\s*$/g, ""),
+					);
+					const records = Array.isArray(decoded) ? decoded : [decoded];
+					{
+						const walked = firstKernel(records, (candidate): Returned<Metadata> | undefined => {
+							if (!candidate || typeof candidate !== "object") return;
+							const record = candidate as Record<string, unknown>;
+							if (typeof record["@type"] !== "string" || !ARTICLE_TYPES.test(record["@type"])) return;
+							const author = record.author;
+							let byline: string | undefined;
+							if (author && typeof author === "object" && !Array.isArray(author)) {
+								const name = (author as Record<string, unknown>).name;
+								if (typeof name === "string") byline = name.trim();
+							} else if (Array.isArray(author)) {
+								const names = author.flatMap(item => {
+									if (!item || typeof item !== "object") return [];
+									const name = (item as Record<string, unknown>).name;
+									return typeof name === "string" ? [name.trim()] : [];
+								});
+								if (names.length) byline = names.join(", ");
+							}
+							const publisher = record.publisher;
+							const publisherName =
+								publisher && typeof publisher === "object"
+									? (publisher as Record<string, unknown>).name
+									: undefined;
+							return returning({
+								title:
+									typeof record.name === "string"
+										? record.name.trim()
+										: typeof record.headline === "string"
+											? record.headline.trim()
+											: undefined,
+								byline,
+								excerpt: typeof record.description === "string" ? record.description.trim() : undefined,
+								siteName: typeof publisherName === "string" ? publisherName.trim() : undefined,
+								publishedTime:
+									typeof record.datePublished === "string" ? record.datePublished.trim() : undefined,
+							});
+						});
+						if (walked) return walked;
+					}
+				} catch {
+					// Invalid publisher data is ignored just like malformed meta markup.
 				}
-				const publisher = record.publisher;
-				const publisherName =
-					publisher && typeof publisher === "object" ? (publisher as Record<string, unknown>).name : undefined;
-				return {
-					title:
-						typeof record.name === "string"
-							? record.name.trim()
-							: typeof record.headline === "string"
-								? record.headline.trim()
-								: undefined,
-					byline,
-					excerpt: typeof record.description === "string" ? record.description.trim() : undefined,
-					siteName: typeof publisherName === "string" ? publisherName.trim() : undefined,
-					publishedTime: typeof record.datePublished === "string" ? record.datePublished.trim() : undefined,
-				};
-			}
-		} catch {
-			// Invalid publisher data is ignored just like malformed meta markup.
-		}
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return {};
 }
 
 function metadataFromDocument(document: ReadabilityDocument, jsonLd: Metadata): Metadata {
 	const values = new Map<string, string>();
-	for (const meta of elements(document.getElementsByTagName("meta"))) {
+	each(elements(document.getElementsByTagName("meta")), meta => {
 		const content = meta.getAttribute("content")?.trim();
-		if (!content) continue;
+		if (!content) return;
 		const property = meta.getAttribute("property")?.toLowerCase().replace(/\s/g, "");
 		const name = meta.getAttribute("name")?.toLowerCase().replace(/\s/g, "").replace(/\./g, ":");
 		if (
@@ -526,7 +668,7 @@ function metadataFromDocument(document: ReadabilityDocument, jsonLd: Metadata): 
 			)
 		)
 			values.set(name, content);
-	}
+	});
 	const articleAuthor = values.get("article:author");
 	const result: Metadata = {
 		title:
@@ -596,14 +738,14 @@ export class Readability<T = string> {
 		// Retries start from the body as it was before the first attempt rearranged it.
 		const pristine = Array.from(body.childNodes, node => node.cloneNode(true));
 		const attempts: Attempt[] = [];
-		for (const mode of [0, 1, 2, 3]) {
+		firstKernel([0, 1, 2, 3], mode => {
 			if (mode) replaceChildren(body, mode === 3 ? pristine : pristine.map(node => node.cloneNode(true)));
 			this.#scores.clear();
 			this.#byline = undefined;
 			const attempt = this.#extract(body, documentElement, metadata.title ?? "", mode);
 			if (attempt) attempts.push(attempt);
-			if (attempt && attempt.length >= (this.#options.charThreshold || 500)) break;
-		}
+			if (attempt && attempt.length >= (this.#options.charThreshold || 500)) return BREAK;
+		});
 		attempts.sort((left, right) => right.length - left.length);
 		const best = attempts[0];
 		if (!best?.length) return null;
@@ -640,65 +782,76 @@ export class Readability<T = string> {
 		const all = [documentElement, ...descendants(documentElement)];
 		const scored: ReadabilityElement[] = [];
 		let titleRemoved = false;
-		for (const node of all) {
-			if (node === documentElement || node.tagName === "BODY") continue;
+		each(all, node => {
+			if (node === documentElement || node.tagName === "BODY") return;
 			const label = matchLabel(node);
 			if (!visible(node) || (node.getAttribute("aria-modal") === "true" && node.getAttribute("role") === "dialog")) {
 				node.remove();
-				continue;
+				return;
 			}
 			if (!this.#byline) {
 				const byline = this.#bylineText(node, label);
 				if (byline) {
 					this.#byline = byline;
 					node.remove();
-					continue;
+					return;
 				}
 			}
 			if (!titleRemoved && /^(?:H1|H2)$/.test(node.tagName) && this.#similar(articleTitle, text(node)) > 0.75) {
 				titleRemoved = true;
 				node.remove();
-				continue;
+				return;
 			}
 			if (
 				(stripUnlikely && UNLIKELY.test(label) && !POSSIBLE.test(label)) ||
 				UNLIKELY_ROLES.has(node.getAttribute("role") ?? "")
 			) {
 				node.remove();
-				continue;
+				return;
 			}
 			if (SCORE_TAGS.has(node.tagName)) scored.push(node);
-		}
+		});
 		// Scoring and sibling selection below only read the tree, so one measurement serves them all.
 		const stats = new SubtreeStats(this.#countsAsText);
-		for (const paragraph of scored) this.#scoreParagraph(paragraph, weightClasses, stats);
+		each(scored, paragraph => {
+			this.#scoreParagraph(paragraph, weightClasses, stats);
+		});
 		let top: ReadabilityElement | undefined;
 		let topScore = Number.NEGATIVE_INFINITY;
-		for (const [candidate, raw] of this.#scores) {
-			if (candidate.tagName === "BODY" || candidate.tagName === "HTML") continue;
+		each(this.#scores, ([candidate, raw]) => {
+			if (candidate.tagName === "BODY" || candidate.tagName === "HTML") return;
 			const score = raw * (1 - stats.linkDensity(candidate));
 			this.#scores.set(candidate, score);
 			if (score > topScore) {
 				top = candidate;
 				topScore = score;
 			}
-		}
+		});
 		if (!top || top.tagName === "BODY") top = body;
-		while (
-			top.parentNode &&
-			(top.parentNode as ReadabilityElement).tagName !== "BODY" &&
-			(top.parentNode as ReadabilityElement).children.length === 1
-		)
-			top = top.parentNode as ReadabilityElement;
+		{
+			const spin12 = (budget12: number): Break | undefined => {
+				if (
+					!(
+						top!.parentNode &&
+						(top!.parentNode as ReadabilityElement).tagName !== "BODY" &&
+						(top!.parentNode as ReadabilityElement).children.length === 1
+					)
+				)
+					return BREAK;
+				top = top!.parentNode as ReadabilityElement;
+				return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			};
+			unfold(() => spin12(64));
+		}
 		const parent = top.parentNode as ReadabilityElement | null;
 		const article = this.#document.createElement("DIV");
 		const siblings = parent ? elements(parent.children) : [top];
 		const threshold = Math.max(10, (this.#scores.get(top) ?? topScore) * 0.2);
-		for (const sibling of siblings) {
+		each(siblings, sibling => {
 			// Moving earlier siblings into the article leaves this sibling's subtree, and so its stats, intact.
 			const siblingLength = stats.length(sibling);
 			const sameClassBonus =
-				sibling.className && sibling.className === top.className ? (this.#scores.get(top) ?? 0) * 0.2 : 0;
+				sibling.className && sibling.className === top!.className ? (this.#scores.get(top!) ?? 0) * 0.2 : 0;
 			const include =
 				sibling === top ||
 				(this.#scores.get(sibling) ?? 0) + sameClassBonus >= threshold ||
@@ -708,17 +861,18 @@ export class Readability<T = string> {
 							siblingLength < 80 &&
 							stats.linkDensity(sibling) === 0 &&
 							/\.(?: |$)/.test(text(sibling)))));
-			if (!include) continue;
+			if (!include) return;
 			if (["DIV", "ARTICLE", "SECTION", "P", "OL", "UL"].includes(sibling.tagName)) {
 				article.appendChild(sibling);
-				continue;
+				return;
 			}
 			const replacement = this.#document.createElement("DIV");
-			for (const attribute of Array.from(sibling.attributes))
+			each(Array.from(sibling.attributes), attribute => {
 				replacement.setAttribute(attribute.name, attribute.value);
+			});
 			moveChildren(sibling, replacement);
 			article.appendChild(replacement);
-		}
+		});
 		this.#clean(article, mode < 3);
 		const page = this.#document.createElement("DIV");
 		page.id = "readability-page-1";
@@ -728,12 +882,18 @@ export class Readability<T = string> {
 		const content = text(article);
 		let dir: string | null | undefined;
 		let ancestor: ReadabilityNode | null = top;
-		while (ancestor) {
-			if ((ancestor as ReadabilityElement).getAttribute) {
-				dir = (ancestor as ReadabilityElement).getAttribute("dir");
-				if (dir) break;
-			}
-			ancestor = ancestor.parentNode;
+		{
+			const spin13 = (budget13: number): Break | undefined => {
+				if (!ancestor) return BREAK;
+				if ((ancestor as ReadabilityElement).getAttribute) {
+					dir = (ancestor as ReadabilityElement).getAttribute("dir");
+					if (dir) return BREAK;
+				}
+				ancestor = ancestor.parentNode;
+
+				return budget13 === 0 ? undefined : spin13(budget13 - 1);
+			};
+			unfold(() => spin13(64));
 		}
 		return { element: article, length: content.length, dir };
 	}
@@ -743,26 +903,37 @@ export class Readability<T = string> {
 		if (length < 25) return;
 		const score = 1 + (stats.separators(node) + 1) + Math.min(Math.floor(length / 100), 3);
 		let ancestor = node.parentNode;
-		for (let level = 0; ancestor && level < 5; level++, ancestor = ancestor.parentNode) {
-			const element = ancestor as ReadabilityElement;
-			if (!element.tagName || !element.parentNode || !(element.parentNode as ReadabilityElement).tagName) continue;
-			const baseline =
-				this.#scores.get(element) ?? initialScore(element) - (weightClasses ? 0 : classWeight(element));
-			const divisor = level === 0 ? 1 : level === 1 ? 2 : level * 3;
-			this.#scores.set(element, baseline + score / divisor);
+		{
+			let level = 0;
+			const spin14 = (budget14: number): Break | undefined => {
+				if (!(ancestor && level < 5)) return BREAK;
+				const element = ancestor as ReadabilityElement;
+				if (!element.tagName || !element.parentNode || !(element.parentNode as ReadabilityElement).tagName) {
+					(level++, (ancestor = ancestor.parentNode));
+					return budget14 === 0 ? undefined : spin14(budget14 - 1);
+				}
+				const baseline =
+					this.#scores.get(element) ?? initialScore(element) - (weightClasses ? 0 : classWeight(element));
+				const divisor = level === 0 ? 1 : level === 1 ? 2 : level * 3;
+				this.#scores.set(element, baseline + score / divisor);
+
+				(level++, (ancestor = ancestor.parentNode));
+				return budget14 === 0 ? undefined : spin14(budget14 - 1);
+			};
+			unfold(() => spin14(64));
 		}
 	}
 
 	#clean(root: ReadabilityElement, conditional: boolean): void {
 		removeAll(root, DROP_TAGS);
-		for (const heading of elements(root.querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
+		each(elements(root.querySelectorAll("h1, h2, h3, h4, h5, h6")), heading => {
 			if (classWeight(heading) < 0 || linkDensity(heading) > 0.33) heading.remove();
-		}
+		});
 		if (conditional) {
 			// Nodes come in document order, so removing one only changes ancestors that were already judged.
 			const stats = new SubtreeStats(this.#countsAsText);
-			for (const node of elements(root.querySelectorAll("table, ul, div"))) {
-				if (node === root) continue;
+			each(elements(root.querySelectorAll("table, ul, div")), node => {
+				if (node === root) return;
 				const paragraphs = stats.paragraphs(node);
 				const images = stats.images(node);
 				if (
@@ -774,12 +945,12 @@ export class Readability<T = string> {
 							stats.linkDensity(node) > 0.5))
 				)
 					node.remove();
-			}
+			});
 		}
-		for (const paragraph of elements(root.getElementsByTagName("p"))) {
+		each(elements(root.getElementsByTagName("p")), paragraph => {
 			if (!text(paragraph) && !paragraph.querySelector("img, embed, object, iframe")) paragraph.remove();
-		}
-		for (const node of [root, ...descendants(root)]) {
+		});
+		each([root, ...descendants(root)], node => {
 			if (!this.#options.keepClasses) {
 				const preserved = (this.#options.classesToPreserve ?? []).filter(name =>
 					node.className.split(/\s+/).includes(name),
@@ -788,22 +959,26 @@ export class Readability<T = string> {
 				if (preserved.length) node.className = [...new Set(preserved)].join(" ");
 				else node.removeAttribute("class");
 			}
-			for (const attr of [
-				"style",
-				"align",
-				"background",
-				"bgcolor",
-				"border",
-				"cellpadding",
-				"cellspacing",
-				"frame",
-				"hspace",
-				"rules",
-				"valign",
-				"vspace",
-			])
-				node.removeAttribute(attr);
-		}
+			each(
+				[
+					"style",
+					"align",
+					"background",
+					"bgcolor",
+					"border",
+					"cellpadding",
+					"cellspacing",
+					"frame",
+					"hspace",
+					"rules",
+					"valign",
+					"vspace",
+				],
+				attr => {
+					node.removeAttribute(attr);
+				},
+			);
+		});
 	}
 
 	/** Byline text when `node` is marked as one; the attribute checks run first so most nodes never build text. */

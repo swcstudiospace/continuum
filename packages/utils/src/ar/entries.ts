@@ -1,6 +1,7 @@
 import { ArchiveError } from "./error";
 import { type ArchiveLimits, assertEntryCount } from "./limits";
 import type { ArchiveIndexEntry } from "./types";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Insert `entry` into the index map with archive append/update semantics:
@@ -45,20 +46,37 @@ export function upsertArchiveEntry(
  */
 export function ensureParentDirectories(map: Map<string, ArchiveIndexEntry>, limits: ArchiveLimits): void {
 	assertEntryCount(map.size, limits);
-	for (const entry of Array.from(map.values())) {
+	each(Array.from(map.values()), entry => {
 		const parts = entry.path.split("/");
 		const stop = parts.length - 1;
-		for (let index = 1; index <= stop; index++) {
-			const dirPath = parts.slice(0, index).join("/");
-			if (!dirPath || map.has(dirPath)) continue;
-			map.set(dirPath, {
-				path: dirPath,
-				isDirectory: true,
-				size: 0,
-			});
-			assertEntryCount(map.size, limits);
+		{
+			let cursor = 1;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index <= stop)) return BREAK;
+				const dirPath = parts.slice(0, index).join("/");
+				if (!dirPath || map.has(dirPath)) {
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
+				map.set(dirPath, {
+					path: dirPath,
+					isDirectory: true,
+					size: 0,
+				});
+				assertEntryCount(map.size, limits);
+
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
-	}
+	});
 }
 
 /**
@@ -73,25 +91,43 @@ export function resolveArchiveLinkPath(
 ): string {
 	let resolvedPath = archivePath;
 	const seen = new Set<string>();
-	for (let rewrites = 0; !seen.has(resolvedPath);) {
-		seen.add(resolvedPath);
-		let replacement: string | undefined;
-		for (let end = resolvedPath.length; end > 0; end = resolvedPath.lastIndexOf("/", end - 1)) {
-			const entry = entries.get(resolvedPath.slice(0, end));
-			if (entry?.storage?.type !== "link" || (!entry.isDirectory && !entry.storage.resolveTarget)) continue;
-			const suffix = resolvedPath.slice(end + 1);
-			replacement = suffix
-				? entry.storage.targetPath
-					? `${entry.storage.targetPath}/${suffix}`
-					: suffix
-				: entry.storage.targetPath;
-			break;
+	{
+		let rewrites = 0;
+		const spin3 = (budget2: number): Returned<string> | Break | undefined => {
+			if (seen.has(resolvedPath)) return BREAK;
+			seen.add(resolvedPath);
+			let replacement: string | undefined;
+			{
+				let end = resolvedPath.length;
+				const spin2 = (budget3: number): Break | undefined => {
+					if (!(end > 0)) return BREAK;
+					const entry = entries.get(resolvedPath.slice(0, end));
+					if (entry?.storage?.type !== "link" || (!entry.isDirectory && !entry.storage.resolveTarget)) {
+						end = resolvedPath.lastIndexOf("/", end - 1);
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					}
+					const suffix = resolvedPath.slice(end + 1);
+					replacement = suffix
+						? entry.storage.targetPath
+							? `${entry.storage.targetPath}/${suffix}`
+							: suffix
+						: entry.storage.targetPath;
+					return BREAK;
+				};
+				unfold(() => spin2(64));
+			}
+			if (replacement === undefined) return returning(resolvedPath);
+			// The bound counts performed rewrites, so a chain of exactly
+			// maxLinkDepth aliases still resolves; only needing one more trips it.
+			if (++rewrites > maxLinkDepth) return BREAK;
+			resolvedPath = replacement;
+
+			return budget2 === 0 ? undefined : spin3(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin3(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (replacement === undefined) return resolvedPath;
-		// The bound counts performed rewrites, so a chain of exactly
-		// maxLinkDepth aliases still resolves; only needing one more trips it.
-		if (++rewrites > maxLinkDepth) break;
-		resolvedPath = replacement;
 	}
 	throw new ArchiveError(`Archive path '${archivePath}' crosses a cyclic symlink`);
 }

@@ -1,4 +1,5 @@
 import { stripWindowsExtendedLengthPathPrefix } from "./path";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Prefix reserved for argv selectors dispatched by the shared CLI worker host. */
 export const WORKER_HOST_SELECTOR_PREFIX = "__omp_worker_";
@@ -84,7 +85,9 @@ export function installWorkerInbox(port: MessageListenerPort): WorkerInbox {
 	const inbox: WorkerInbox = {
 		bind(next) {
 			handler = next;
-			for (const data of queue) next(data);
+			each(queue, data => {
+				next(data);
+			});
 			queue.length = 0;
 			return () => {
 				if (handler === next) handler = null;

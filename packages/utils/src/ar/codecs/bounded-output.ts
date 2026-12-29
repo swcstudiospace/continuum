@@ -1,4 +1,5 @@
 import { ArchiveError } from "../error";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Growable decoder output that refuses to pass `limit` bytes, so a decompression bomb fails with an
@@ -30,8 +31,19 @@ export class BoundedOutput {
 	/** Appends the first `length` bytes of `stack` in reverse order (LZW emits string suffixes first). */
 	appendReversed(stack: Uint8Array, length: number): void {
 		this.#ensure(length);
-		for (let index = length - 1; index >= 0; index--) {
-			this.#bytes[this.#length++] = stack[index]!;
+		{
+			let cursor = length - 1;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				this.#bytes[this.#length++] = stack[index]!;
+
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 

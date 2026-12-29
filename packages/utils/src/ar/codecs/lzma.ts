@@ -1,4 +1,5 @@
 import { ArchiveError } from "../error";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const TOP_VALUE = 1 << 24;
 const BIT_MODEL_TOTAL = 1 << 11;
@@ -17,7 +18,19 @@ class RangeDecoder {
 	constructor(bytes: Uint8Array) {
 		this.bytes = bytes;
 		if (bytes.byteLength < 5 || bytes[0] !== 0) throw new ArchiveError("Invalid LZMA range-coded stream");
-		for (let index = 0; index < 5; index++) this.code = ((this.code << 8) | bytes[this.pos++]!) >>> 0;
+		{
+			let cursor = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < 5)) return BREAK;
+				this.code = ((this.code << 8) | bytes[this.pos++]!) >>> 0;
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 	}
 
 	#normalize(): void {
@@ -45,15 +58,26 @@ class RangeDecoder {
 
 	decodeDirectBits(count: number): number {
 		let result = 0;
-		for (let index = 0; index < count; index++) {
-			this.#normalize();
-			this.range >>>= 1;
-			let bit = 0;
-			if (this.code >= this.range) {
-				this.code = (this.code - this.range) >>> 0;
-				bit = 1;
-			}
-			result = ((result << 1) | bit) >>> 0;
+		{
+			let cursor2 = 0;
+			const spin2 = (index: number, budget2: number): Break | undefined => {
+				if (!(index < count)) return BREAK;
+				this.#normalize();
+				this.range >>>= 1;
+				let bit = 0;
+				if (this.code >= this.range) {
+					this.code = (this.code - this.range) >>> 0;
+					bit = 1;
+				}
+				result = ((result << 1) | bit) >>> 0;
+
+				if (budget2 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		return result;
 	}
@@ -87,17 +111,40 @@ class LengthDecoder {
 
 function decodeTree(range: RangeDecoder, probs: Uint16Array, offset: number, bits: number): number {
 	let symbol = 1;
-	for (let index = 0; index < bits; index++) symbol = (symbol << 1) | range.decodeBit(probs, offset + symbol);
+	{
+		let cursor3 = 0;
+		const spin3 = (index: number, budget3: number): Break | undefined => {
+			if (!(index < bits)) return BREAK;
+			symbol = (symbol << 1) | range.decodeBit(probs, offset + symbol);
+			if (budget3 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin3(index + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
+	}
 	return symbol - (1 << bits);
 }
 
 function decodeReverseTree(range: RangeDecoder, probs: Uint16Array, offset: number, bits: number): number {
 	let symbol = 1;
 	let result = 0;
-	for (let index = 0; index < bits; index++) {
-		const bit = range.decodeBit(probs, offset + symbol);
-		symbol = (symbol << 1) | bit;
-		result |= bit << index;
+	{
+		let cursor4 = 0;
+		const spin4 = (index: number, budget4: number): Break | undefined => {
+			if (!(index < bits)) return BREAK;
+			const bit = range.decodeBit(probs, offset + symbol);
+			symbol = (symbol << 1) | bit;
+			result |= bit << index;
+
+			if (budget4 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 	return result >>> 0;
 }
@@ -213,85 +260,107 @@ class LzmaDecoder {
 		const posMask = (1 << this.#pb) - 1;
 		const literalPosMask = (1 << this.#lp) - 1;
 
-		while (this.#outputPos < limit || allowEndMarker) {
-			const posState = this.#processed & posMask;
-			if (range.decodeBit(this.#isMatch, (this.#state << 4) + posState) === 0) {
-				const previous = this.#outputPos === this.#dictionaryStart ? 0 : this.#output[this.#outputPos - 1]!;
-				const context =
-					(((this.#processed & literalPosMask) << this.#lc) + (previous >>> (8 - this.#lc))) * LITERAL_SIZE;
-				let symbol = 1;
-				if (this.#state >= 7) {
-					this.#assertDistance(this.#rep0);
-					let matchByte = this.#output[this.#outputPos - this.#rep0]!;
-					while (symbol < 0x100) {
-						const matchBit = (matchByte >>> 7) & 1;
-						matchByte = (matchByte << 1) & 0xff;
-						const bit = range.decodeBit(this.#literal, context + ((1 + matchBit) << 8) + symbol);
-						symbol = (symbol << 1) | bit;
-						if (matchBit !== bit) break;
-					}
-				}
-				while (symbol < 0x100) symbol = (symbol << 1) | range.decodeBit(this.#literal, context + symbol);
-				if (this.#outputPos >= limit)
-					throw new ArchiveError("LZMA output exceeds its size limit before the end marker");
-				this.#output[this.#outputPos++] = symbol & 0xff;
-				this.#processed++;
-				this.#state = this.#state < 4 ? 0 : this.#state < 10 ? this.#state - 3 : this.#state - 6;
-				continue;
-			}
+		{
+			const spin7 = (budget5: number): Returned<boolean> | Break | undefined => {
+				if (!(this.#outputPos < limit || allowEndMarker)) return BREAK;
+				const posState = this.#processed & posMask;
+				if (range.decodeBit(this.#isMatch, (this.#state << 4) + posState) === 0) {
+					const previous = this.#outputPos === this.#dictionaryStart ? 0 : this.#output[this.#outputPos - 1]!;
+					const context =
+						(((this.#processed & literalPosMask) << this.#lc) + (previous >>> (8 - this.#lc))) * LITERAL_SIZE;
+					let symbol = 1;
+					if (this.#state >= 7) {
+						this.#assertDistance(this.#rep0);
+						let matchByte = this.#output[this.#outputPos - this.#rep0]!;
+						{
+							const spin5 = (budget6: number): Break | undefined => {
+								if (!(symbol < 0x100)) return BREAK;
+								const matchBit = (matchByte >>> 7) & 1;
+								matchByte = (matchByte << 1) & 0xff;
+								const bit = range.decodeBit(this.#literal, context + ((1 + matchBit) << 8) + symbol);
+								symbol = (symbol << 1) | bit;
+								if (matchBit !== bit) return BREAK;
 
-			let length: number;
-			if (range.decodeBit(this.#isRep, this.#state) === 1) {
-				if (range.decodeBit(this.#isRepG0, this.#state) === 0) {
-					if (range.decodeBit(this.#isRep0Long, (this.#state << 4) + posState) === 0) {
-						this.#state = this.#state < 7 ? 9 : 11;
-						this.#copyMatch(this.#rep0, 1, limit);
-						continue;
+								return budget6 === 0 ? undefined : spin5(budget6 - 1);
+							};
+							unfold(() => spin5(64));
+						}
 					}
-				} else {
-					let distance: number;
-					if (range.decodeBit(this.#isRepG1, this.#state) === 0) distance = this.#rep1;
-					else {
-						if (range.decodeBit(this.#isRepG2, this.#state) === 0) distance = this.#rep2;
+					{
+						const spin6 = (budget7: number): Break | undefined => {
+							if (!(symbol < 0x100)) return BREAK;
+							symbol = (symbol << 1) | range.decodeBit(this.#literal, context + symbol);
+							return budget7 === 0 ? undefined : spin6(budget7 - 1);
+						};
+						unfold(() => spin6(64));
+					}
+					if (this.#outputPos >= limit)
+						throw new ArchiveError("LZMA output exceeds its size limit before the end marker");
+					this.#output[this.#outputPos++] = symbol & 0xff;
+					this.#processed++;
+					this.#state = this.#state < 4 ? 0 : this.#state < 10 ? this.#state - 3 : this.#state - 6;
+					return budget5 === 0 ? undefined : spin7(budget5 - 1);
+				}
+
+				let length: number;
+				if (range.decodeBit(this.#isRep, this.#state) === 1) {
+					if (range.decodeBit(this.#isRepG0, this.#state) === 0) {
+						if (range.decodeBit(this.#isRep0Long, (this.#state << 4) + posState) === 0) {
+							this.#state = this.#state < 7 ? 9 : 11;
+							this.#copyMatch(this.#rep0, 1, limit);
+							return budget5 === 0 ? undefined : spin7(budget5 - 1);
+						}
+					} else {
+						let distance: number;
+						if (range.decodeBit(this.#isRepG1, this.#state) === 0) distance = this.#rep1;
 						else {
-							distance = this.#rep3;
-							this.#rep3 = this.#rep2;
+							if (range.decodeBit(this.#isRepG2, this.#state) === 0) distance = this.#rep2;
+							else {
+								distance = this.#rep3;
+								this.#rep3 = this.#rep2;
+							}
+							this.#rep2 = this.#rep1;
 						}
-						this.#rep2 = this.#rep1;
+						this.#rep1 = this.#rep0;
+						this.#rep0 = distance;
 					}
+					length = this.#repLen.decode(range, posState) + MATCH_MIN_LEN;
+					this.#state = this.#state < 7 ? 8 : 11;
+				} else {
+					this.#rep3 = this.#rep2;
+					this.#rep2 = this.#rep1;
 					this.#rep1 = this.#rep0;
-					this.#rep0 = distance;
-				}
-				length = this.#repLen.decode(range, posState) + MATCH_MIN_LEN;
-				this.#state = this.#state < 7 ? 8 : 11;
-			} else {
-				this.#rep3 = this.#rep2;
-				this.#rep2 = this.#rep1;
-				this.#rep1 = this.#rep0;
-				length = this.#len.decode(range, posState) + MATCH_MIN_LEN;
-				this.#state = this.#state < 7 ? 7 : 10;
-				const lenState = Math.min(length - MATCH_MIN_LEN, 3);
-				const slot = decodeTree(range, this.#posSlot, lenState << 6, 6);
-				let distance: number;
-				if (slot < 4) distance = slot;
-				else {
-					const directBits = (slot >>> 1) - 1;
-					distance = ((2 | (slot & 1)) << directBits) >>> 0;
-					if (slot < 14)
-						distance =
-							(distance + decodeReverseTree(range, this.#posDecoders, distance - slot, directBits)) >>> 0;
+					length = this.#len.decode(range, posState) + MATCH_MIN_LEN;
+					this.#state = this.#state < 7 ? 7 : 10;
+					const lenState = Math.min(length - MATCH_MIN_LEN, 3);
+					const slot = decodeTree(range, this.#posSlot, lenState << 6, 6);
+					let distance: number;
+					if (slot < 4) distance = slot;
 					else {
-						distance = (distance + (range.decodeDirectBits(directBits - 4) << 4)) >>> 0;
-						distance = (distance + decodeReverseTree(range, this.#align, 0, 4)) >>> 0;
-						if (distance === 0xffffffff) {
-							if (allowEndMarker) return true;
-							throw new ArchiveError("LZMA stream ended before its declared output size");
+						const directBits = (slot >>> 1) - 1;
+						distance = ((2 | (slot & 1)) << directBits) >>> 0;
+						if (slot < 14)
+							distance =
+								(distance + decodeReverseTree(range, this.#posDecoders, distance - slot, directBits)) >>> 0;
+						else {
+							distance = (distance + (range.decodeDirectBits(directBits - 4) << 4)) >>> 0;
+							distance = (distance + decodeReverseTree(range, this.#align, 0, 4)) >>> 0;
+							if (distance === 0xffffffff) {
+								if (allowEndMarker) return returning(true);
+								throw new ArchiveError("LZMA stream ended before its declared output size");
+							}
 						}
 					}
+					this.#rep0 = (distance + 1) >>> 0;
 				}
-				this.#rep0 = (distance + 1) >>> 0;
+				this.#copyMatch(this.#rep0, length, limit);
+
+				return budget5 === 0 ? undefined : spin7(budget5 - 1);
+			};
+			{
+				const walked = unfold(() => spin7(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
-			this.#copyMatch(this.#rep0, length, limit);
 		}
 		return false;
 	}
@@ -306,9 +375,20 @@ class LzmaDecoder {
 	#copyMatch(distance: number, length: number, limit: number): void {
 		this.#assertDistance(distance);
 		if (length > limit - this.#outputPos) throw new ArchiveError("LZMA match exceeds its declared output size");
-		for (let index = 0; index < length; index++) {
-			this.#output[this.#outputPos] = this.#output[this.#outputPos - distance]!;
-			this.#outputPos++;
+		{
+			let cursor5 = 0;
+			const spin8 = (index: number, budget8: number): Break | undefined => {
+				if (!(index < length)) return BREAK;
+				this.#output[this.#outputPos] = this.#output[this.#outputPos - distance]!;
+				this.#outputPos++;
+
+				if (budget8 === 0) {
+					cursor5 = index + 1;
+					return;
+				}
+				return spin8(index + 1, budget8 - 1);
+			};
+			unfold(() => spin8(cursor5, 64));
 		}
 		this.#processed += length;
 	}
@@ -336,10 +416,21 @@ export async function lzmaAloneDecompress(bytes: Uint8Array, maxOutput: number):
 	const props = bytes.subarray(0, 5);
 	let unknownSize = true;
 	let declaredSize = 0;
-	for (let index = 0; index < 8; index++) {
-		const value = bytes[5 + index]!;
-		if (value !== 0xff) unknownSize = false;
-		declaredSize += value * 2 ** (index * 8);
+	{
+		let cursor6 = 0;
+		const spin9 = (index: number, budget9: number): Break | undefined => {
+			if (!(index < 8)) return BREAK;
+			const value = bytes[5 + index]!;
+			if (value !== 0xff) unknownSize = false;
+			declaredSize += value * 2 ** (index * 8);
+
+			if (budget9 === 0) {
+				cursor6 = index + 1;
+				return;
+			}
+			return spin9(index + 1, budget9 - 1);
+		};
+		unfold(() => spin9(cursor6, 64));
 	}
 	if (!unknownSize) {
 		if (!Number.isSafeInteger(declaredSize) || declaredSize > maxOutput) {
@@ -379,54 +470,59 @@ export async function lzma2Decompress(dictSizeProp: number, bytes: Uint8Array, m
 	};
 
 	try {
-		for (;;) {
-			const control = takeByte();
-			if (control === 0) break;
-			if (control < 0x80) {
-				if (control !== 1 && control !== 2)
-					throw new ArchiveError(`Invalid LZMA2 control byte 0x${control.toString(16)}`);
-				if (control === 2 && needDictionaryReset)
-					throw new ArchiveError("Invalid LZMA2 stream: dictionary was not initialized");
-				const unpackSize = (takeByte() << 8) + takeByte() + 1;
-				if (unpackSize > maxOutput - decoder.outputPos || unpackSize > bytes.byteLength - pos) {
-					throw new ArchiveError("Invalid LZMA2 uncompressed chunk size");
+		{
+			const spin10 = (budget10: number): Break | undefined => {
+				const control = takeByte();
+				if (control === 0) return BREAK;
+				if (control < 0x80) {
+					if (control !== 1 && control !== 2)
+						throw new ArchiveError(`Invalid LZMA2 control byte 0x${control.toString(16)}`);
+					if (control === 2 && needDictionaryReset)
+						throw new ArchiveError("Invalid LZMA2 stream: dictionary was not initialized");
+					const unpackSize = (takeByte() << 8) + takeByte() + 1;
+					if (unpackSize > maxOutput - decoder.outputPos || unpackSize > bytes.byteLength - pos) {
+						throw new ArchiveError("Invalid LZMA2 uncompressed chunk size");
+					}
+					decoder.appendUncompressed(bytes.subarray(pos, pos + unpackSize), control === 1);
+					pos += unpackSize;
+					if (control === 1) {
+						needDictionaryReset = false;
+						propertiesSet = false;
+					}
+					return budget10 === 0 ? undefined : spin10(budget10 - 1);
 				}
-				decoder.appendUncompressed(bytes.subarray(pos, pos + unpackSize), control === 1);
-				pos += unpackSize;
-				if (control === 1) {
-					needDictionaryReset = false;
-					propertiesSet = false;
-				}
-				continue;
-			}
 
-			const unpackSize = ((control & 0x1f) << 16) + (takeByte() << 8) + takeByte() + 1;
-			const packSize = (takeByte() << 8) + takeByte() + 1;
-			const resetsDictionary = control >= 0xe0;
-			const resetsState = control >= 0xa0;
-			const setsProperties = control >= 0xc0;
-			if (needDictionaryReset && !resetsDictionary)
-				throw new ArchiveError("Invalid LZMA2 stream: dictionary was not initialized");
-			if (!propertiesSet && !setsProperties)
-				throw new ArchiveError("Invalid LZMA2 stream: properties were not initialized");
-			if (setsProperties) {
-				let property = takeByte();
-				if (property >= 9 * 5 * 5) throw new ArchiveError("Invalid LZMA2 properties");
-				const lc = property % 9;
-				property = Math.floor(property / 9);
-				const lp = property % 5;
-				const pb = Math.floor(property / 5);
-				if (lc + lp > 4) throw new ArchiveError("Invalid LZMA2 literal properties");
-				decoder.setProperties(lc, lp, pb);
-				propertiesSet = true;
-			}
-			if (packSize > bytes.byteLength - pos || unpackSize > maxOutput - decoder.outputPos)
-				throw new ArchiveError("Invalid LZMA2 chunk size");
-			if (resetsDictionary) decoder.resetDictionary();
-			else if (resetsState) decoder.resetState();
-			decoder.decodeChunk(bytes.subarray(pos, pos + packSize), unpackSize);
-			pos += packSize;
-			needDictionaryReset = false;
+				const unpackSize = ((control & 0x1f) << 16) + (takeByte() << 8) + takeByte() + 1;
+				const packSize = (takeByte() << 8) + takeByte() + 1;
+				const resetsDictionary = control >= 0xe0;
+				const resetsState = control >= 0xa0;
+				const setsProperties = control >= 0xc0;
+				if (needDictionaryReset && !resetsDictionary)
+					throw new ArchiveError("Invalid LZMA2 stream: dictionary was not initialized");
+				if (!propertiesSet && !setsProperties)
+					throw new ArchiveError("Invalid LZMA2 stream: properties were not initialized");
+				if (setsProperties) {
+					let property = takeByte();
+					if (property >= 9 * 5 * 5) throw new ArchiveError("Invalid LZMA2 properties");
+					const lc = property % 9;
+					property = Math.floor(property / 9);
+					const lp = property % 5;
+					const pb = Math.floor(property / 5);
+					if (lc + lp > 4) throw new ArchiveError("Invalid LZMA2 literal properties");
+					decoder.setProperties(lc, lp, pb);
+					propertiesSet = true;
+				}
+				if (packSize > bytes.byteLength - pos || unpackSize > maxOutput - decoder.outputPos)
+					throw new ArchiveError("Invalid LZMA2 chunk size");
+				if (resetsDictionary) decoder.resetDictionary();
+				else if (resetsState) decoder.resetState();
+				decoder.decodeChunk(bytes.subarray(pos, pos + packSize), unpackSize);
+				pos += packSize;
+				needDictionaryReset = false;
+
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			unfold(() => spin10(64));
 		}
 		if (pos !== bytes.byteLength) throw new ArchiveError("Invalid LZMA2 stream: trailing data");
 		return output.subarray(0, decoder.outputPos);

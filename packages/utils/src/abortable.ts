@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 
 export class AbortError extends Error {
 	constructor(signal: AbortSignal) {
@@ -22,40 +23,48 @@ export class AbortError extends Error {
  * on completion, abort, throw, or early exit. The source is cancelled only on
  * abort or early exit — never on natural EOF.
  */
-export async function* abortableSource<T>(stream: ReadableStream<T>, signal?: AbortSignal): AsyncGenerator<T> {
-	if (signal?.aborted) throw new AbortError(signal);
-	const reader = stream.getReader();
+export function abortableSource<T>(stream: ReadableStream<T>, signal?: AbortSignal): AsyncGenerator<T> {
+	const acquire = () => stream.getReader();
+	let reader: ReturnType<typeof acquire> | undefined;
 	let onAbort: (() => void) | undefined;
-	if (signal) {
-		onAbort = () => {
-			void reader.cancel(signal.reason).catch(() => {});
-		};
-		signal.addEventListener("abort", onAbort, { once: true });
-	}
 	let completed = false;
-	try {
-		for (;;) {
-			const result = await reader.read();
-			if (signal?.aborted) throw new AbortError(signal);
-			if (result.done) {
-				completed = true;
-				return;
+	const open = () => {
+		if (signal?.aborted) throw new AbortError(signal);
+		const opened = acquire();
+		if (signal) {
+			onAbort = () => {
+				void opened.cancel(signal.reason).catch(() => {});
+			};
+			signal.addEventListener("abort", onAbort, { once: true });
+		}
+		reader = opened;
+		return opened;
+	};
+	const accept = (result: Awaited<ReturnType<ReturnType<typeof acquire>["read"]>>) => {
+		if (signal?.aborted) throw new AbortError(signal);
+		if (result.done) {
+			completed = true;
+			return end();
+		}
+		return emit(result.value);
+	};
+	return generateAsync<T>(
+		() => (reader ?? open()).read().then(accept),
+		async () => {
+			if (!reader) return;
+			if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+			// Propagate early-exit (`break`/`return`) and abort to the backend; skip
+			// on natural EOF where the stream already closed itself.
+			if (!completed) {
+				try {
+					await reader.cancel();
+				} catch {}
 			}
-			yield result.value;
-		}
-	} finally {
-		if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-		// Propagate early-exit (`break`/`return`) and abort to the backend; skip
-		// on natural EOF where the stream already closed itself.
-		if (!completed) {
 			try {
-				await reader.cancel();
+				reader.releaseLock();
 			} catch {}
-		}
-		try {
-			reader.releaseLock();
-		} catch {}
-	}
+		},
+	);
 }
 
 /**

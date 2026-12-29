@@ -7,16 +7,18 @@ import { registerFileSystem } from "./fs";
 import { bun, env, getShell } from "./index";
 import { registerSqlite } from "./process";
 import type { BunPolyfillOptions } from "./types";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Install a Bun-compatible global object on non-Bun runtimes, returning whether it was installed. */
 export function installBunPolyfill(options?: BunPolyfillOptions): boolean {
 	if (options?.fs) registerFileSystem(options.fs);
 	if (options?.sqlite) registerSqlite(options.sqlite);
 	if (options?.env) {
-		for (const key in options.env) {
-			if (!Object.hasOwn(options.env, key)) continue;
-			env[key] = options.env[key];
-		}
+		const overrides = options.env;
+		each(forInKeys(overrides), key => {
+			if (!Object.hasOwn(overrides, key)) return;
+			env[key] = overrides[key];
+		});
 	}
 
 	const existing: unknown = Reflect.get(globalThis, "Bun");

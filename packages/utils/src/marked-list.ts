@@ -13,6 +13,8 @@
  */
 
 /** A list's marker, read from the start of its raw: bullet in group 1, ordered delimiter in group 2. */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const LIST_MARKER_RE = /^ {0,3}(?:([*+-])|\d{1,9}([.)]))/;
 
 /**
@@ -45,7 +47,14 @@ export function listMayContinueAt(text: string, tailStart: number, listRaw: stri
 	const n = text.length;
 	let i = tailStart;
 	// `listItemRegex` allows up to 3 leading spaces.
-	while (i < n && i - tailStart < 3 && text.charCodeAt(i) === 0x20 /* space */) i++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < n && i - tailStart < 3 && text.charCodeAt(i) === 0x20)) return BREAK;
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	if (i >= n) return true;
 	const bullet = marker[1];
 	if (bullet !== undefined) {
@@ -54,11 +63,17 @@ export function listMayContinueAt(text: string, tailStart: number, listRaw: stri
 	} else {
 		// Ordered: 1-9 digits, then the same `.`/`)` delimiter.
 		let digits = 0;
-		while (i < n && digits < 10) {
-			const c = text.charCodeAt(i);
-			if (c < 0x30 /* 0 */ || c > 0x39 /* 9 */) break;
-			digits++;
-			i++;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i < n && digits < 10)) return BREAK;
+				const c = text.charCodeAt(i);
+				if (c < 0x30 /* 0 */ || c > 0x39 /* 9 */) return BREAK;
+				digits++;
+				i++;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		if (digits === 0 || digits > 9) return false; // no digit run / too long — closed forever
 		if (i >= n) return true; // delimiter (or more digits) may still arrive

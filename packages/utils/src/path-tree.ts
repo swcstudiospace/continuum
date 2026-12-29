@@ -10,6 +10,9 @@
  * token per path segment instead of one per file.
  */
 
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+
 const URL_LIKE_PATH_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 /** True for `scheme://…` entries that have no meaningful directory structure. */
@@ -66,32 +69,43 @@ function addFile(node: PathTreeNode, name: string, key: string): void {
  */
 export function buildPathTree(entries: Iterable<PathTreeInput>): PathTreeNode {
 	const root = createNode();
-	for (const { path: rawPath, isDir, key } of entries) {
+	each(entries, ({ path: rawPath, isDir, key }) => {
 		const normalized = rawPath.replace(/\\/g, "/");
 		const fileKey = key ?? rawPath;
 		if (isUrlLikePath(normalized)) {
 			addFile(root, normalized, fileKey);
-			continue;
+			return;
 		}
 		const trimmed = normalized.endsWith("/") ? normalized.slice(0, -1) : normalized;
-		if (trimmed.length === 0) continue;
+		if (trimmed.length === 0) return;
 		const segments = trimmed.split("/");
 		const dirCount = isDir ? segments.length : segments.length - 1;
 		let node = root;
-		for (let i = 0; i < dirCount; i++) {
-			const segment = segments[i]!;
-			let child = node.dirIndex.get(segment);
-			if (!child) {
-				child = createNode();
-				node.dirIndex.set(segment, child);
-				node.subdirs.push({ name: segment, node: child });
-			}
-			node = child;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < dirCount)) return BREAK;
+				const segment = segments[i]!;
+				let child = node.dirIndex.get(segment);
+				if (!child) {
+					child = createNode();
+					node.dirIndex.set(segment, child);
+					node.subdirs.push({ name: segment, node: child });
+				}
+				node = child;
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		if (!isDir) {
 			addFile(node, segments[segments.length - 1]!, fileKey);
 		}
-	}
+	});
 	return root;
 }
 
@@ -101,21 +115,38 @@ export function buildPathTree(entries: Iterable<PathTreeInput>): PathTreeNode {
  * header. Each node's direct files are emitted before its subdirectories, keeping
  * a file unambiguously attached to the header above it.
  */
-export function* walkPathTree(node: PathTreeNode, depth = 0): Generator<GroupedTreeEvent> {
-	for (const file of node.files) {
-		yield { kind: "file", depth, name: file.name, key: file.key };
-	}
-	for (const subdir of node.subdirs) {
+export function walkPathTree(node: PathTreeNode, depth = 0): Generator<GroupedTreeEvent> {
+	// The open directories, deepest last, with how far each has been emitted.
+	const stack = [{ node, depth, file: 0, subdir: 0 }];
+	return generate<GroupedTreeEvent>(() => {
+		const frame = stack[stack.length - 1];
+		if (!frame) return end();
+		const file = frame.node.files[frame.file];
+		if (file) {
+			frame.file++;
+			return emit({ kind: "file", depth: frame.depth, name: file.name, key: file.key });
+		}
+		const subdir = frame.node.subdirs[frame.subdir++];
+		if (!subdir) {
+			stack.pop();
+			return undefined;
+		}
 		let dirNode = subdir.node;
 		const parts = [subdir.name];
-		while (dirNode.files.length === 0 && dirNode.subdirs.length === 1) {
-			const only = dirNode.subdirs[0]!;
-			parts.push(only.name);
-			dirNode = only.node;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(dirNode.files.length === 0 && dirNode.subdirs.length === 1)) return BREAK;
+				const only = dirNode.subdirs[0]!;
+				parts.push(only.name);
+				dirNode = only.node;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
-		yield { kind: "dir", depth, name: parts.join("/"), key: "" };
-		yield* walkPathTree(dirNode, depth + 1);
-	}
+		stack.push({ node: dirNode, depth: frame.depth + 1, file: 0, subdir: 0 });
+		return emit({ kind: "dir", depth: frame.depth, name: parts.join("/"), key: "" });
+	});
 }
 
 /**
@@ -136,12 +167,12 @@ export function formatGroupedPaths(paths: readonly string[], annotate?: (path: s
 	if (paths.length === 0) return "";
 	const tree = buildPathTree(paths.map(entry => ({ path: entry, isDir: entry.endsWith("/") })));
 	const lines: string[] = [];
-	for (const event of walkPathTree(tree)) {
+	each(walkPathTree(tree), event => {
 		if (event.kind === "dir") {
 			lines.push(`${"#".repeat(event.depth + 1)} ${event.name}/`);
 		} else {
 			lines.push(annotate ? `${event.name}${annotate(event.key)}` : event.name);
 		}
-	}
+	});
 	return lines.join("\n");
 }

@@ -1,3 +1,5 @@
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const SEC = 1_000;
 const MIN = 60 * SEC;
 const HOUR = 60 * MIN;
@@ -68,9 +70,15 @@ export function formatBytes(bytes: number): string {
 	let value = bytes / 1024;
 	let unit = 0;
 	// Move up a unit when the one-decimal value would print as 1024.0 (e.g. 1 MiB - 1 byte).
-	while (unit < BYTE_UNITS.length - 1 && Number(value.toFixed(1)) >= 1024) {
-		value /= 1024;
-		unit++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(unit < BYTE_UNITS.length - 1 && Number(value.toFixed(1)) >= 1024)) return BREAK;
+			value /= 1024;
+			unit++;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return `${value.toFixed(1)}${BYTE_UNITS[unit]}`;
 }
@@ -84,9 +92,15 @@ export function formatBytes(bytes: number): string {
 export function countNewlines(text: string): number {
 	let count = 0;
 	let pos = text.indexOf("\n");
-	while (pos !== -1) {
-		count++;
-		pos = text.indexOf("\n", pos + 1);
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(pos !== -1)) return BREAK;
+			count++;
+			pos = text.indexOf("\n", pos + 1);
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return count;
 }
@@ -185,12 +199,18 @@ const ROMAN_NUMERALS: readonly (readonly [number, string])[] = [
 export function romanNumeral(oneBasedIndex: number): string {
 	let out = "";
 	let rest = oneBasedIndex;
-	for (const [value, symbol] of ROMAN_NUMERALS) {
-		while (rest >= value) {
-			out += symbol;
-			rest -= value;
+	each(ROMAN_NUMERALS, ([value, symbol]) => {
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(rest >= value)) return BREAK;
+				out += symbol;
+				rest -= value;
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
-	}
+	});
 	return out;
 }
 

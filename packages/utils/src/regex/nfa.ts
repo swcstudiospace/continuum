@@ -25,6 +25,7 @@ import {
 	wordUnitSet,
 } from "./alphabet";
 import type { AssertKind, ParsedPattern, RegexNode } from "./parse";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Node kinds. */
 export const CHAR = 0;
@@ -202,14 +203,16 @@ export class CharClasses {
 		}
 		this.positionFlags = usesUnicodeWord ? UNICODE_WORD_CLASS << 2 : usesBoundary ? TRAIL_CLASS << 2 : 8;
 		const sets = [...this.#unitSets.values()];
-		for (const [, set] of flagSets) sets.push(set);
+		each(flagSets, ([, set]) => {
+			sets.push(set);
+		});
 		this.alphabet = new Alphabet(sets, MAX_CLASSES);
 		this.classFlags = new Uint8Array(this.alphabet.size);
-		for (const [bit, set] of flagSets) {
-			for (const [id, member] of this.alphabet.membership(set).entries()) {
+		each(flagSets, ([bit, set]) => {
+			each(this.alphabet.membership(set).entries(), ([id, member]) => {
 				if (member) this.classFlags[id]! |= bit;
-			}
-		}
+			});
+		});
 	}
 
 	/** Index into {@link CharClasses.sets} of the classes one `unit` node accepts. */
@@ -320,15 +323,38 @@ class NfaBuilder {
 				// Chained back to front: forwards the first item is the entry, backwards the last.
 				const { items } = node;
 				let entry = next;
-				for (let index = 0; index < items.length; index++) {
-					entry = this.#compile(items[this.#reverse ? index : items.length - 1 - index]!, entry);
+				{
+					let cursor = 0;
+					const spin = (index: number, budget: number): Break | undefined => {
+						if (!(index < items.length)) return BREAK;
+						entry = this.#compile(items[this.#reverse ? index : items.length - 1 - index]!, entry);
+
+						if (budget === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget - 1);
+					};
+					unfold(() => spin(cursor, 64));
 				}
 				return entry;
 			}
 			case "alt": {
 				const entries = node.options.map(option => this.#compile(option, next));
 				let entry = entries[entries.length - 1]!;
-				for (let index = entries.length - 2; index >= 0; index--) entry = this.#add(SPLIT, entries[index]!, entry);
+				{
+					let cursor2 = entries.length - 2;
+					const spin2 = (index: number, budget2: number): Break | undefined => {
+						if (!(index >= 0)) return BREAK;
+						entry = this.#add(SPLIT, entries[index]!, entry);
+						if (budget2 === 0) {
+							cursor2 = index - 1;
+							return;
+						}
+						return spin2(index - 1, budget2 - 1);
+					};
+					unfold(() => spin2(cursor2, 64));
+				}
 				return entry;
 			}
 			case "group":
@@ -365,9 +391,33 @@ class NfaBuilder {
 			this.#out1[loop] = this.#compile(body, loop);
 			entry = loop;
 		} else {
-			for (let count = min; count < max; count++) entry = this.#add(SPLIT, this.#compile(body, entry), next);
+			{
+				let cursor3 = min;
+				const spin3 = (count: number, budget3: number): Break | undefined => {
+					if (!(count < max)) return BREAK;
+					entry = this.#add(SPLIT, this.#compile(body, entry), next);
+					if (budget3 === 0) {
+						cursor3 = count + 1;
+						return;
+					}
+					return spin3(count + 1, budget3 - 1);
+				};
+				unfold(() => spin3(cursor3, 64));
+			}
 		}
-		for (let count = 0; count < min; count++) entry = this.#compile(body, entry);
+		{
+			let cursor4 = 0;
+			const spin4 = (count: number, budget4: number): Break | undefined => {
+				if (!(count < min)) return BREAK;
+				entry = this.#compile(body, entry);
+				if (budget4 === 0) {
+					cursor4 = count + 1;
+					return;
+				}
+				return spin4(count + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor4, 64));
+		}
 		return entry;
 	}
 
