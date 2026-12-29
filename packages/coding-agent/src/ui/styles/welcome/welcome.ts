@@ -118,8 +118,7 @@ function paintWelcome(node: UiNode, cx: PaintContext): Block {
 	// Reading the clock only while the intro runs keeps the resting card still.
 	const elapsed = look.introStart === null ? INTRO_MS : cx.reduceMotion ? INTRO_MS : cx.now(true) - look.introStart;
 	const mark = introMark(Math.max(0, elapsed) / INTRO_MS, depth);
-	const beside = (wordmarkWidth: number): boolean =>
-		room >= MARK_WIDTH + LOCKUP_GAP + wordmarkWidth;
+	const beside = (wordmarkWidth: number): boolean => room >= MARK_WIDTH + LOCKUP_GAP + wordmarkWidth;
 	// The wordmark column starts on the mark's second row, update activity under it.
 	const words = beside(WORDMARK_WIDTH) ? WORDMARK : beside(PLAIN_WORDMARK.length) ? [PLAIN_WORDMARK] : undefined;
 	const updateAt = words ? words.length + 1 : -1;

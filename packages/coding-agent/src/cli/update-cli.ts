@@ -2404,11 +2404,7 @@ function announceOffer(version: string, request: UpdateRequest): boolean {
 		return false;
 	}
 	if (request.isChannelSwitch) {
-		console.log(
-			chalk.yellow(
-				`Switching to ${request.channel}${comparison < 0 ? ` (downgrade)` : ""}`,
-			),
-		);
+		console.log(chalk.yellow(`Switching to ${request.channel}${comparison < 0 ? ` (downgrade)` : ""}`));
 	} else if (comparison > 0) {
 		console.log(chalk.cyan(`New version available`));
 	} else {
