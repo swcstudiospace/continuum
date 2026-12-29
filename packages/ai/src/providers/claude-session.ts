@@ -47,6 +47,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { first, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 import type { FetchImpl } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
@@ -102,11 +103,20 @@ export interface ClaudeSessionOptions extends StreamOptions {
 	/** Bridge base URL. Defaults to an http(s) model baseUrl, then the loopback default. */
 	bridgeUrl?: string;
 	/**
-	 * Bearer token for the bridge's kanbanos (host) face. Falls back to the
+	 * Bearer token for the bridge's host face. Resolution order:
+	 * this option, then `bridgeTokenFile`, then the
 	 * `CLAUDE_SESSION_BRIDGE_TOKEN` environment variable. The value is an
 	 * operator secret: it is never logged or recorded.
 	 */
 	bridgeToken?: string;
+	/**
+	 * Path to a file whose trimmed contents are the bridge bearer (the
+	 * continuum host face's token file). The path is configuration; the
+	 * value stays in the file: it is read at runtime on the Harness host
+	 * and never logged or recorded. Falls back to the
+	 * `CLAUDE_SESSION_BRIDGE_TOKEN_FILE` environment variable.
+	 */
+	bridgeTokenFile?: string;
 	/** Dispatch tier on the bridge roster (default `ember`; `wonder` needs `tierReason`). */
 	tier?: string;
 	/** Escalation reason, required by the bridge when `tier` is `wonder`. */
@@ -454,6 +464,49 @@ async function awaitDispatchCompletion(
 }
 
 /**
+ * Resolve the bridge bearer: an explicit token wins, then a token file
+ * (the `bridgeTokenFile` option or `CLAUDE_SESSION_BRIDGE_TOKEN_FILE`)
+ * read at runtime — the file's path is configuration, its value an
+ * operator secret that is never logged or recorded — then the
+ * `CLAUDE_SESSION_BRIDGE_TOKEN` environment variable. A named but
+ * unreadable or empty file fails PROVISION named
+ * (`bridge_token_file_unreadable`) instead of falling through to a
+ * different credential.
+ */
+function resolveBridgeToken(opts: ClaudeSessionOptions): string {
+	if (opts.bridgeToken) return opts.bridgeToken;
+	const tokenFile = opts.bridgeTokenFile ?? process.env.CLAUDE_SESSION_BRIDGE_TOKEN_FILE;
+	if (tokenFile) {
+		let raw: string;
+		try {
+			raw = readFileSync(tokenFile, "utf8");
+		} catch (error) {
+			throw new ClaudeSessionStageError(
+				"provision",
+				"bridge_token_file_unreadable",
+				`cannot read bridge token file ${tokenFile}: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		const token = raw.trim();
+		if (!token) {
+			throw new ClaudeSessionStageError(
+				"provision",
+				"bridge_token_file_unreadable",
+				`bridge token file ${tokenFile} is empty`,
+			);
+		}
+		return token;
+	}
+	const envToken = process.env.CLAUDE_SESSION_BRIDGE_TOKEN;
+	if (envToken) return envToken;
+	throw new ClaudeSessionStageError(
+		"provision",
+		"bridge_token_missing",
+		"no bridge token: pass bridgeToken or bridgeTokenFile, or set CLAUDE_SESSION_BRIDGE_TOKEN_FILE / CLAUDE_SESSION_BRIDGE_TOKEN on the Harness host",
+	);
+}
+
+/**
  * The bridge token is a host credential: it is only ever sent to a loopback
  * bridge or over https (review F-6). Anything else is refused before any
  * request is made.
@@ -553,14 +606,7 @@ export const streamClaudeSession = (
 			// the turn (review F-1).
 			const turnNumber = state.turnCount + 1;
 
-			const token = opts.bridgeToken ?? process.env.CLAUDE_SESSION_BRIDGE_TOKEN;
-			if (!token) {
-				throw new ClaudeSessionStageError(
-					"provision",
-					"bridge_token_missing",
-					"no bridge token: pass bridgeToken or set CLAUDE_SESSION_BRIDGE_TOKEN on the Harness host",
-				);
-			}
+			const token = resolveBridgeToken(opts);
 			const bridgeUrl =
 				opts.bridgeUrl ?? (model.baseUrl?.startsWith("http") ? model.baseUrl : undefined) ?? DEFAULT_BRIDGE_URL;
 			assertBridgeUrlAllowed(bridgeUrl);
