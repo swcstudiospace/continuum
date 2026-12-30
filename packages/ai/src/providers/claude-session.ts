@@ -44,6 +44,33 @@
  * race it (hello-world attempts 1–2, W2 record: the shared first-event
  * watchdog does not count a `start` event as progress, and a seat round
  * trip legitimately takes minutes).
+ *
+ * Session stream (phase 14, W5 / SI-42): the completion wait follows the
+ * dispatch's own event stream instead of polling status alone. The bridge
+ * persists the dispatch's events in seq order and serves them by cursor
+ * (`GET /dispatch/:id/events?after=<seq>`); the follower consumes them
+ * under watermark discipline — events at or below the watermark are
+ * deduped away, the watermark only ever advances, and it is checkpointed
+ * through the host's stream-cursor sink (and held in the provider session
+ * state) at follow start, on interruption, and when the dispatch reaches
+ * a terminal state. A follow interrupted by an external blocker — a host
+ * restart, a dropped stream, a stage deadline — therefore resumes from
+ * its recorded cursor instead of replaying the dispatch from seq 0, and a
+ * cursor sealed at a terminal state is retained as the follow's record.
+ * The follower is read-only against the bridge (event + status reads; the
+ * only write remains the established caller-abort cancel).
+ *
+ * A seat emits partial output as a `session.event` whose payload kind is
+ * `output` and whose `text` is the next chunk of work product; the
+ * follower forwards each chunk to the consumer as it arrives. Partials
+ * are presentation, never evidence: the dispatch's completed summary
+ * remains the record of truth, and when it differs from the accumulated
+ * partials it supersedes them — the final message carries the summary,
+ * and the sealed cursor records that a supersession happened. The
+ * event-carried channel is also the long-form path around the bridge's
+ * 1,000-char completion-summary cap (bridge proof battery Finding 1): a
+ * seat can stream its full product as output events while the summary
+ * stays a summary.
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -85,11 +112,54 @@ export const CLAUDE_SESSION_BINDING_ENTRY_TYPE = "claude-session-binding";
  */
 export const CLAUDE_SESSION_SPACE_TASK_KIND = "space.task";
 
+/**
+ * The partial-output report: a `session.event` dispatch event whose
+ * payload `kind` is `output` and whose `text` is the next chunk of the
+ * seat's work product. The follower forwards each chunk to the consumer
+ * stream as it arrives (see the module header's session-stream note).
+ */
+export const CLAUDE_SESSION_OUTPUT_KIND = "output";
+
+/** The stream-cursor record's custom-entry type in the Harness session record. */
+export const CLAUDE_SESSION_STREAM_CURSOR_ENTRY_TYPE = "claude-session-stream-cursor";
+
+/**
+ * One dispatch follow's resume cursor: how far the consumer has seen of
+ * the dispatch's persisted event stream. `afterSeq` is the watermark —
+ * every event with `seq <= afterSeq` has been consumed (and is deduped
+ * away if the bridge serves it again). `sealed` is set once the dispatch
+ * reaches a terminal state; a sealed cursor is retained indefinitely as
+ * the follow's record, while an unsealed cursor is an open invitation to
+ * resume the follow from `afterSeq`.
+ */
+export interface ClaudeSessionStreamCursor {
+	taskId: string;
+	dispatchId: string;
+	correlationId: string;
+	afterSeq: number;
+	eventsSeen: number;
+	outputChars: number;
+	sealed: boolean;
+	terminalStatus?: string;
+	/** The completed summary contradicted the streamed partials and superseded them. */
+	supersededPartials?: boolean;
+	updatedAt: string;
+	entryId?: string;
+}
+
 const DEFAULT_BRIDGE_URL = "http://127.0.0.1:18743";
 const DEFAULT_TIER = "ember";
 const DEFAULT_POLL_INTERVAL_MS = 1_000;
 const DEFAULT_SPACE_TASK_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_COMPLETION_TIMEOUT_MS = 60 * 60_000;
+/**
+ * Per-request bridge timeout (bridge proof battery Finding 2: a stalled
+ * bridge response once hung a turn past every stage deadline, because the
+ * deadlines only start once PROVISION returns). 30 s sits just above the
+ * bridge's own ~25 s internal timeout, so a genuinely wedged request
+ * fails named while a slow-but-alive bridge still answers.
+ */
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 /** Consecutive bridge read failures tolerated while polling before the stage fails. */
 const MAX_CONSECUTIVE_READ_FAILURES = 5;
 
@@ -131,6 +201,27 @@ export interface ClaudeSessionOptions extends StreamOptions {
 	 * task it cannot bind.
 	 */
 	recordBinding?: (binding: ClaudeSessionBinding) => string | Promise<string>;
+	/**
+	 * Host sink for stream-cursor checkpoints: persists the follow's
+	 * resume cursor into the Harness session record (custom-entry type
+	 * `claude-session-stream-cursor`) and resolves with the record entry's
+	 * id. Called at follow start, on interruption, and when the dispatch
+	 * seals at a terminal state. Absent sink = cursors live only in the
+	 * provider session state: resumable within the host process, not
+	 * across a host restart. A sink failure fails the follow named
+	 * (`stream_cursor_failed`) — resume state is never silently lost.
+	 */
+	recordStreamCursor?: (cursor: ClaudeSessionStreamCursor) => string | Promise<string>;
+	/**
+	 * Resume seed for a follow whose cursor the host persisted through
+	 * `recordStreamCursor` in an earlier host lifetime: when the turn's
+	 * (idempotency-deduped) dispatch id matches, consumption resumes at
+	 * `afterSeq` instead of replaying from seq 0. A non-matching dispatch
+	 * id is ignored — the seed belongs to a different dispatch.
+	 */
+	resumeStreamCursor?: { dispatchId: string; afterSeq: number };
+	/** Per-request bridge timeout (Finding 2). Defaults to 30 s. */
+	requestTimeoutMs?: number;
 	/** Poll cadence for bridge reads (tests and the proof harness shrink this). */
 	pollIntervalMs?: number;
 	/** CREATE_SPACE_TASK stage deadline. */
@@ -157,11 +248,14 @@ export class ClaudeSessionStageError extends Error {
 interface ClaudeSessionProviderSessionState extends ProviderSessionState {
 	binding?: ClaudeSessionBinding;
 	turnCount: number;
+	/** Per-dispatch follow cursors, keyed by dispatch id. Sealed cursors are retained. */
+	streamCursors: Map<string, ClaudeSessionStreamCursor>;
 }
 
 function createClaudeSessionProviderSessionState(): ClaudeSessionProviderSessionState {
 	return {
 		turnCount: 0,
+		streamCursors: new Map(),
 		close(): void {
 			// Nothing held open: bridge calls are per-request HTTP.
 		},
@@ -202,16 +296,38 @@ class BridgeClient {
 	readonly #token: string;
 	readonly #fetch: FetchImpl;
 	readonly #signal: AbortSignal | undefined;
+	readonly #requestTimeoutMs: number;
 
-	constructor(baseUrl: string, token: string, fetchImpl: FetchImpl | undefined, signal?: AbortSignal) {
+	constructor(
+		baseUrl: string,
+		token: string,
+		fetchImpl: FetchImpl | undefined,
+		signal?: AbortSignal,
+		requestTimeoutMs?: number,
+	) {
 		this.#baseUrl = baseUrl.replace(/\/+$/, "");
 		this.#token = token;
 		this.#fetch = fetchImpl ?? fetch;
 		this.#signal = signal;
+		this.#requestTimeoutMs = requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
 	}
 
 	async #call<T>(method: string, path: string, stage: string, body?: unknown): Promise<T> {
+		// Every request is bounded (Finding 2): an internal controller
+		// carries both the caller's abort and the per-request timeout, so
+		// a stalled bridge response fails named instead of hanging the
+		// turn past its stage deadlines. The bound covers the body read.
+		const controller = new AbortController();
+		const onCallerAbort = () => controller.abort(this.#signal?.reason);
+		if (this.#signal?.aborted) controller.abort(this.#signal.reason);
+		else this.#signal?.addEventListener("abort", onCallerAbort, { once: true });
+		let timedOut = false;
+		const timer = setTimeout(() => {
+			timedOut = true;
+			controller.abort(new Error(`bridge request timed out after ${this.#requestTimeoutMs} ms`));
+		}, this.#requestTimeoutMs);
 		let response: Response;
+		let text: string;
 		try {
 			response = await this.#fetch(`${this.#baseUrl}${path}`, {
 				method,
@@ -220,17 +336,27 @@ class BridgeClient {
 					...(body !== undefined ? { "Content-Type": "application/json" } : {}),
 				},
 				...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-				...(this.#signal ? { signal: this.#signal } : {}),
+				signal: controller.signal,
 			});
+			text = await response.text();
 		} catch (error) {
+			if (timedOut) {
+				throw new ClaudeSessionStageError(
+					stage,
+					"bridge_request_timeout",
+					`${method} ${path}: no response within ${this.#requestTimeoutMs} ms`,
+				);
+			}
 			if (this.#signal?.aborted) throw abortError(this.#signal);
 			throw new ClaudeSessionStageError(
 				stage,
 				"bridge_unreachable",
 				`${method} ${path}: ${error instanceof Error ? error.message : String(error)}`,
 			);
+		} finally {
+			clearTimeout(timer);
+			this.#signal?.removeEventListener("abort", onCallerAbort);
 		}
-		const text = await response.text();
 		let parsed: Record<string, unknown> = {};
 		try {
 			parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
@@ -327,7 +453,9 @@ async function readWithTolerance<T>(read: () => Promise<T>, tolerances: PollTole
 		// the consecutive-failure budget; a 4xx refusal is a real answer.
 		const transient =
 			error instanceof ClaudeSessionStageError &&
-			(error.outcome === "bridge_unreachable" || (error.httpStatus !== undefined && error.httpStatus >= 500));
+			(error.outcome === "bridge_unreachable" ||
+				error.outcome === "bridge_request_timeout" ||
+				(error.httpStatus !== undefined && error.httpStatus >= 500));
 		if (transient) {
 			tolerances.failures++;
 			if (tolerances.failures <= MAX_CONSECUTIVE_READ_FAILURES) return undefined;
@@ -359,8 +487,18 @@ async function awaitSpaceTask(
 				event.class === CLAUDE_SESSION_SPACE_TASK_KIND ||
 				(event.class === "session.event" && event.payload.kind === CLAUDE_SESSION_SPACE_TASK_KIND);
 			if (!isReport) return undefined;
-			const spaceTaskId = event.payload.space_task_id;
-			if (typeof spaceTaskId !== "string" || spaceTaskId.length === 0) return undefined;
+			// Finding 3: a seat that reports its Space Task id as a JSON
+			// number did the work — the id is an identifier, so a safe
+			// integer coerces losslessly to its string form instead of
+			// failing the turn after the fact.
+			const rawSpaceTaskId = event.payload.space_task_id;
+			const spaceTaskId =
+				typeof rawSpaceTaskId === "string"
+					? rawSpaceTaskId
+					: typeof rawSpaceTaskId === "number" && Number.isSafeInteger(rawSpaceTaskId)
+						? String(rawSpaceTaskId)
+						: "";
+			if (spaceTaskId.length === 0) return undefined;
 			const followId = event.payload.follow_id;
 			return {
 				spaceTaskId,
@@ -415,27 +553,137 @@ async function awaitSpaceTask(
 	});
 }
 
-/** Completion wait: poll the dispatch to its terminal state; return its summary. */
-async function awaitDispatchCompletion(
+/** A partial-output event: a `session.event` carrying an `output` chunk. */
+function outputTextOf(event: BridgeEvent): string | undefined {
+	if (event.class !== "session.event" || event.payload.kind !== CLAUDE_SESSION_OUTPUT_KIND) return undefined;
+	const text = event.payload.text;
+	return typeof text === "string" && text.length > 0 ? text : undefined;
+}
+
+interface DispatchStreamHooks {
+	/** A partial-output chunk arrived; `accumulated` is the partial text so far. */
+	onOutputDelta(delta: string, accumulated: string): void;
+}
+
+/**
+ * Completion wait as a stream follow: poll the dispatch's persisted event
+ * stream (watermark discipline — dedupe at or below the cursor, advance
+ * only forward) alongside its status, forwarding partial-output chunks to
+ * the consumer as they arrive, until the dispatch reaches a terminal
+ * state and its event tail is drained. The cursor is checkpointed at
+ * follow start, on interruption (deadline), and sealed at the terminal
+ * state, so an interrupted follow resumes where it stopped — in this
+ * host from the session state, across a host restart from the host's
+ * persisted cursor via `resumeStreamCursor`. Returns the completed
+ * summary: the record of truth, superseding any partials it contradicts.
+ */
+async function followDispatchStream(
 	bridge: BridgeClient,
 	dispatchId: string,
-	options: ClaudeSessionOptions,
-): Promise<string> {
+	args: {
+		taskId: string;
+		correlationId: string;
+		options: ClaudeSessionOptions;
+		state: ClaudeSessionProviderSessionState;
+		hooks: DispatchStreamHooks;
+	},
+): Promise<{ summary: string; cursor: ClaudeSessionStreamCursor }> {
+	const { taskId, correlationId, options, state, hooks } = args;
 	const deadline = Date.now() + (options.completionTimeoutMs ?? DEFAULT_COMPLETION_TIMEOUT_MS);
 	const pollMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
 	const tolerances: PollTolerances = { failures: 0 };
-	return unfoldAsync(async () => {
+
+	// Resume position: this host's own cursor for the dispatch wins, then
+	// the host's persisted seed (applied only to its own dispatch), then 0.
+	const prior = state.streamCursors.get(dispatchId);
+	const seed =
+		!prior && options.resumeStreamCursor?.dispatchId === dispatchId ? options.resumeStreamCursor.afterSeq : 0;
+	const cursor: ClaudeSessionStreamCursor = prior
+		? { ...prior }
+		: {
+				taskId,
+				dispatchId,
+				correlationId,
+				afterSeq: Math.max(0, seed),
+				eventsSeen: 0,
+				outputChars: 0,
+				sealed: false,
+				updatedAt: new Date().toISOString(),
+			};
+	let partialText = "";
+	const checkpoint = async (): Promise<void> => {
+		cursor.updatedAt = new Date().toISOString();
+		state.streamCursors.set(dispatchId, { ...cursor });
+		if (!options.recordStreamCursor) return;
+		let entryId: string;
+		try {
+			entryId = await options.recordStreamCursor({ ...cursor });
+		} catch (error) {
+			throw new ClaudeSessionStageError(
+				"stream",
+				"stream_cursor_failed",
+				error instanceof Error ? error.message : String(error),
+			);
+		}
+		if (!entryId) {
+			throw new ClaudeSessionStageError(
+				"stream",
+				"stream_cursor_failed",
+				"the stream-cursor sink resolved without a session-record entry id",
+			);
+		}
+		cursor.entryId = entryId;
+		state.streamCursors.set(dispatchId, { ...cursor });
+	};
+	/** Consume one event page under the watermark: dedupe, advance, forward output. */
+	const consumePage = (page: BridgeEvent[]): void => {
+		page.forEach(event => {
+			// Dedupe: anything at or below the watermark was already
+			// consumed — by an earlier page, an overlapping replay, or a
+			// previous follow of this dispatch.
+			if (event.seq <= cursor.afterSeq) return;
+			cursor.afterSeq = event.seq;
+			cursor.eventsSeen++;
+			const text = outputTextOf(event);
+			if (text) {
+				partialText += text;
+				cursor.outputChars += text.length;
+				hooks.onOutputDelta(text, partialText);
+			}
+		});
+	};
+	const drainEvents = async (): Promise<void> => {
+		const page = await readWithTolerance(() => bridge.listEvents(dispatchId, cursor.afterSeq), tolerances);
+		if (page) consumePage(page);
+	};
+
+	await checkpoint();
+	const summary = await unfoldAsync(async () => {
 		if (options.signal?.aborted) {
 			await bridge.cancelDispatch(dispatchId, "caller aborted").catch(() => undefined);
+			cursor.sealed = true;
+			cursor.terminalStatus = "CANCELLED";
+			await checkpoint().catch(() => undefined);
 			throw abortError(options.signal);
 		}
+		await drainEvents();
 		const dispatch = await readWithTolerance(() => bridge.getDispatch(dispatchId), tolerances);
-		if (dispatch) {
+		if (dispatch && TERMINAL_DISPATCH_STATUSES.has(dispatch.status)) {
+			// Drain the tail once more: events the seat posted alongside
+			// its terminal transition belong to this follow.
+			await drainEvents();
+			cursor.sealed = true;
+			cursor.terminalStatus = dispatch.status;
 			if (dispatch.status === "COMPLETED") {
-				return dispatch.summary && dispatch.summary.length > 0
-					? dispatch.summary
-					: "(the Muse session completed without a summary)";
+				const text =
+					dispatch.summary && dispatch.summary.length > 0
+						? dispatch.summary
+						: "(the Muse session completed without a summary)";
+				if (partialText.length > 0 && partialText !== text) cursor.supersededPartials = true;
+				await checkpoint();
+				return text;
 			}
+			await checkpoint();
 			if (dispatch.status === "FAILED") {
 				throw new ClaudeSessionStageError(
 					"completion",
@@ -443,15 +691,15 @@ async function awaitDispatchCompletion(
 					dispatch.summary || "the Muse session reported failure",
 				);
 			}
-			if (dispatch.status === "CANCELLED") {
-				throw new ClaudeSessionStageError(
-					"completion",
-					"dispatch_cancelled",
-					dispatch.summary || "the dispatch was cancelled",
-				);
-			}
+			throw new ClaudeSessionStageError(
+				"completion",
+				"dispatch_cancelled",
+				dispatch.summary || "the dispatch was cancelled",
+			);
 		}
 		if (Date.now() >= deadline) {
+			// Interruption: the unsealed cursor is the resume record.
+			await checkpoint();
 			throw new ClaudeSessionStageError(
 				"completion",
 				"dispatch_timeout",
@@ -461,6 +709,7 @@ async function awaitDispatchCompletion(
 		await sleepUnlessAborted(pollMs, options.signal);
 		return undefined;
 	});
+	return { summary, cursor };
 }
 
 /**
@@ -610,7 +859,7 @@ export const streamClaudeSession = (
 			const bridgeUrl =
 				opts.bridgeUrl ?? (model.baseUrl?.startsWith("http") ? model.baseUrl : undefined) ?? DEFAULT_BRIDGE_URL;
 			assertBridgeUrlAllowed(bridgeUrl);
-			const bridge = new BridgeClient(bridgeUrl, token, opts.fetch, opts.signal);
+			const bridge = new BridgeClient(bridgeUrl, token, opts.fetch, opts.signal, opts.requestTimeoutMs);
 
 			const prompt = lastUserText(context);
 			if (!prompt.trim()) {
@@ -657,10 +906,31 @@ export const streamClaudeSession = (
 				}
 			}
 
-			const summary = await awaitDispatchCompletion(bridge, dispatchId, opts);
+			// Follow the dispatch's stream: partial output reaches the
+			// consumer as the seat emits it; the completed summary closes
+			// the message as the record of truth.
+			let textStarted = false;
+			const { summary } = await followDispatchStream(bridge, dispatchId, {
+				taskId,
+				correlationId,
+				options: opts,
+				state,
+				hooks: {
+					onOutputDelta: (delta, accumulated) => {
+						output.content = [{ type: "text", text: accumulated }];
+						if (!textStarted) {
+							stream.push({ type: "text_start", contentIndex: 0, partial: output });
+							textStarted = true;
+						}
+						stream.push({ type: "text_delta", contentIndex: 0, delta, partial: output });
+					},
+				},
+			});
 			output.content = [{ type: "text", text: summary }];
-			stream.push({ type: "text_start", contentIndex: 0, partial: output });
-			stream.push({ type: "text_delta", contentIndex: 0, delta: summary, partial: output });
+			if (!textStarted) {
+				stream.push({ type: "text_start", contentIndex: 0, partial: output });
+				stream.push({ type: "text_delta", contentIndex: 0, delta: summary, partial: output });
+			}
 			stream.push({ type: "text_end", contentIndex: 0, content: summary, partial: output });
 			finishStream(stream, output, "stop", startTime, undefined);
 		} catch (error) {
