@@ -3,11 +3,12 @@
 
       const marked = new globalThis.continuumMarkdown.Marked();
       const compactionEntryLabel = globalThis.continuumCompactionEntryLabel;
-      const THEME_STORAGE_KEY = 'omp-export-theme';
+      const THEME_STORAGE_KEY = 'continuum-export-theme';
+      const LEGACY_THEME_STORAGE_KEY = 'omp-export-theme';
       const themeSelect = document.getElementById('theme-select');
       let themePreference = 'auto';
       try {
-        const stored = localStorage.getItem(THEME_STORAGE_KEY);
+        const stored = localStorage.getItem(THEME_STORAGE_KEY) ?? localStorage.getItem(LEGACY_THEME_STORAGE_KEY);
         if (stored === 'light' || stored === 'dark' || stored === 'auto') themePreference = stored;
       } catch {}
 

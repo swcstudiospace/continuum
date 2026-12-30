@@ -165,9 +165,74 @@ Provider seam wiring; `forge_run` native wiring; a continuum-native
 LSP client over a spawned server; and W2's `omega_plane` grant
 follow-up, unchanged.
 
-Merged: PR #<filled at merge> (squash) — canonical reconciled same run
+Merged: PR #50 (squash) — merge commit 15fb7075b218597b03150ca86fd1751a4097fc6b — canonical reconciled same run
 (HEAD == origin/main verified; pre-existing untracked `.gsd/`/`.swarm/`
 only). Clone disposition: removed after merge + reconcile (its content
 is fully on main; the wave doc carries the record). Plane SI-48 → Done
 (read-back verified). Kanban: W5 child ticked; parent refreshed
 (5 of 7 — W6 next).
+---
+
+## W6 record (2026-12-30) — LANDED
+
+Executed by a Muse seat in a Texas /data scratch clone
+(`/data/administrator/scratch/continuum-cosmo-core-w6`, branch
+`w6/ui-redesign`). Gates: fresh Realm PASS for this lane (receipt
+`superintelligence-binding-receipt-2026-12-30-cosmo-core-integration-w6.json`;
+a designated session was already live — another actor's hold, used not
+released); governor advisory PASS (lane
+`continuum-cosmo-core-integration-20261230-w6`, released at phase end);
+canonical verified at `15fb7075` (post-W5) before cloning; the
+execution-risk check did not fire. Housekeeping discharged in this PR:
+the W5 record's merge placeholder above now reads PR #50 / `15fb7075`.
+
+**Built — removal-only UI redesign** (wave doc
+`15-W6-UI-REDESIGN.md` carries the full per-surface record). The
+commission default governed: Omp-derived visual patterns removed,
+nothing further invented. packages/tui (261 files): no Omp visual
+pattern found — zero wordmarks/brand/stencil references; the Pi-lineage
+architecture is retained per census, recorded not passed over.
+packages/collab-web (116 files): already Continuum-branded; its two
+Omp-named persistence keys renamed with migration
+(`omp-collab-theme` → `continuum-collab-theme`, `omp.collab.name`
+→ `continuum.collab.name`; legacy values copy/fall back on first
+load, so no guest loses a theme or name). HTML export surface: the
+`omp-export-theme` key renamed with legacy fallback in
+template.html.txt + template.js; the stencil.so hosting of
+marked/highlight.js and the packaged viewer is RETAINED WITH REASON
+(the repo's test-pinned tiny-loader design forbids inlining; no
+Continuum asset origin exists) and carried to W7 as FLIP-PROOF row 7 —
+vendored bytes were verified sha256-identical to the SRI pins, so the
+repoint is mechanical when an origin exists. README: all eight
+upstream-hosted poster embeds + eight capture links
+(cdn.stencil.so/omp/clips) removed; local assets and the MIT
+attribution/provenance sentences retained. `.omp/robo/` retained
+with reason (an external bot reads the path — the rename rules record
+the deliberate keep; automation config, not a visual pattern).
+**Skills `omp` group provenance review (census §3):** all 18
+SKILL.json verified — prompt-text-only packs carried from
+can1357/oh-my-pi (MIT; group LICENSE read), each body carrying the
+provenance + adaptation note; ADAPT classification confirmed; the
+group is retained as data unchanged and the W5 pack byte-freeze is
+untouched (pack integrity re-verified by the continuum suite).
+
+**Proof.** collab-web: typecheck clean (181 files); bun tests 45/0;
+rstest 58 pass; production build OK with the built index.html
+verified for the key change; oxfmt 0.80.0 clean on both changed TS
+files (AVX2 machine — Texas SIGILLs it). Continuum package suite
+167 pass / 15 skip / 0 fail (W5 baseline identical; pack integrity
+over all 529 files). Loop gate 0 repo-wide. Export surface: the
+seat-local export-template test waits on the clone's native-addon
+build (its import chain loads continuum_natives); CI's Native addon
++ coding-agent test legs are the deciding run, and the seat-local
+result is recorded in the scaffold record when the build lands.
+
+**FLIP-PROOF carried to W7:** W5's six rows unchanged, plus row 7 —
+the export asset origin decision (W6 wave doc §3/row 7).
+
+Merged: PR #<filled at merge> (squash) — canonical reconciled same run
+(HEAD == origin/main verified; pre-existing untracked `.gsd/`/`.swarm/`
+only). Clone disposition: removed after merge + reconcile (its content
+is fully on main; the wave doc carries the record). Plane SI-49 → Done
+(read-back verified). Kanban: W6 child ticked; parent refreshed
+(6 of 7 — W7 next).
