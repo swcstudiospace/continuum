@@ -94,3 +94,80 @@ canonical folder reconciled the same run; no hand-made worktrees.
 - Built in packages/continuum: src/boot-connections.ts — the four boot connections (Core, Ultrathink, Substrate, Swarm) adapted from Cosmo's Connections pattern: fixed set in ADR order, boot() probes all four in parallel and records per-connection entries, failures land as per-connection errors and never reroute (degradation leg). Transports reach each system's existing surface as the estate's connectors do: Core's tool_registry.py --validate; Ultrathink's loopback MCP over mTLS with the connector key read in-pipeline; Substrate's loopback MCP with the muse surface token read in-pipeline (recorded adaptation: Cosmo's reference read predates the FR-21 anonymous-off flip); Swarm's swarm_live.py. Zero loop statements (gate-verified).
 - Proof (live, cold boot, run 2026-12-29T22:01Z): core ok (registry valid, 79 tools); ultrathink ok (ultrathink_sessions: 5 recent, {invalid 2, running 1, planned 2}); substrate ok (planning_status: 68 checkouts, 18 ok / 50 unavailable, as answered); swarm ok (swarm_live source stale — Task Store absent, the owner-accepted on-demand model's estate state, named in the summary). Live degradation leg passed (dead core path degrades its own entry; boot completes). Package suite 141 pass / 3 skip / 0 fail; typecheck clean; loop gate 0. Full record: 15-W3-BOOT-CONNECTIONS.md.
 - Outcome: W3 complete on merge of this PR; W4 not started by this seat.
+---
+
+## W5 record (2026-12-30) — LANDED
+
+Executed by a Muse seat in a Texas /data scratch clone
+(`/data/administrator/scratch/continuum-cosmo-core-w5`, branch
+`w5/cosmo-core-port`). Gates: fresh Realm PASS for this lane (receipt
+`superintelligence-binding-receipt-2026-12-30-cosmo-core-integration-w5.json`;
+a designated session was already live — another actor's hold, used not
+released); governor advisory PASS (lane
+`continuum-cosmo-core-integration-20261230-w5`, released at phase end);
+canonical verified at `30b0dd5d` (post-W4) before cloning; the
+execution-risk check did not fire.
+
+**Built — the full census port set as data + dispatch**
+(`packages/continuum/src/cosmo-core/`, wave doc
+`15-W5-COSMO-CORE-PORT.md`): (1) the **registry** — all 130 tools as
+generated data (census classification, route + basis, the host's
+38-name approval set read from `KeptTools` at the frozen baseline
+`14fe4039`, the 105 served / 25 prepared split), reconciled against the
+census totals by `validateCosmoRegistry()`; (2) the **skills pack** —
+529 files / 363 SKILL.json in 13 groups, extracted byte-identical from
+Cosmo at the frozen baseline under `packages/continuum/skills/` (with a
+`.gitattributes` byte freeze), indexed with per-file sha256 and read
+through a verifying reader; (3) the **dispatch** — one callable surface
+enforcing the host's approval gate Harness-side (the host's own refusal
+wording; nothing executed on refusal), routing **native 18**
+(pack reads incl. three prepared names the port makes live, web fetch/
+extract + a structured-refusal search, the gate trio executed against
+the Harness's own gates, data-plane health, estate CLIs, `app_tools_load`,
+four desk reads over Harness state) / **connection 3** (`ult_sessions_list`
+over the W3 Ultrathink mTLS pipeline; generic `mcp_call`/`mcp_tools`) /
+**host 109** (the live Cosmo host surface, the connector helper's exact
+call shape, bearer read inside the shell pipeline — never in process,
+argv, or logs). Every dispatch is recorded in the W2 ledger's
+`continuum_receipts` when a ledger is configured. Generator committed
+(`scripts/generate-cosmo-core.ts`, loop-free; verified data-identical to
+the first emission). Route decisions evidenced in the wave doc: the 7
+LSP tools route host (TypeScript 7 has no embeddable LanguageService —
+verified `createLanguageService` undefined; the coding-agent client
+would cycle the package graph); books/storefront logic routes host
+(its state is the host application's ledger); `dispatch`/`forge_run`
+route host (Session Provider seam / forge wiring is W7's).
+
+**Proof.** Unit: 19 new tests (registry reconciliation, pack integrity
+over all 529 files, per-route dispatch with fake transports, the
+approval gate refusing before any transport is touched, secret-scan
+findings without value leakage) — package suite **167 pass / 15 skip /
+0 fail**, typecheck clean (43 files), **loop gate 0 repo-wide** (the
+first run caught 16 loops in this wave's own code; rewritten in the
+kernel idiom, generators re-authored in TypeScript). Live
+(`cosmo-core.live.test.ts`, real Texas estate): **11/11 PASS** —
+registry + byte-for-byte pack verification, native skill read, the
+native gate trio over the Harness's own gates (secret scan 0 findings;
+supply chain ok over 18 packages / 170 deps; loop + types legs green),
+estate reads, data-plane SELECT 1, `ult_sessions_list` from the real
+Ultrathink MCP, host-routed `durable_status` and `agentos_fs_list`
+(two live-proof fixes: `workspace:` is the monorepo's own protocol,
+not a non-registry specifier; AgentOS takes shared-folder-relative
+paths), the live approval refusal, `a2a_discover`'s unserved refusal
+surfacing honestly, and the ledger receipt round-trip via
+`lead_receipt_check`. oxfmt 0.80.0 + repo config (Texas CPU SIGILLs it);
+oxlint clean.
+
+**FLIP-PROOF carried to W7** (wave doc carries the six rows): the 25
+prepared tools' host-surface live proof at the release flip; the
+books/storefront native re-host decision; `dispatch`'s Session
+Provider seam wiring; `forge_run` native wiring; a continuum-native
+LSP client over a spawned server; and W2's `omega_plane` grant
+follow-up, unchanged.
+
+Merged: PR #<filled at merge> (squash) — canonical reconciled same run
+(HEAD == origin/main verified; pre-existing untracked `.gsd/`/`.swarm/`
+only). Clone disposition: removed after merge + reconcile (its content
+is fully on main; the wave doc carries the record). Plane SI-48 → Done
+(read-back verified). Kanban: W5 child ticked; parent refreshed
+(5 of 7 — W6 next).
