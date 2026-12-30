@@ -59,8 +59,8 @@ import {
 } from "@swcstudio/continuum-kernel/unfold";
 
 const PRODUCT = "omp";
-const AUDIENCE = "build.stencil.so";
 const SERVICE_URL = (process.env.BUILD_URL ?? "https://build.stencil.so").replace(/\/+$/, "");
+const AUDIENCE = new URL(SERVICE_URL).host;
 const CODING_AGENT = path.join(import.meta.dir, "..", "packages", "coding-agent");
 const CHANGELOG = path.join(CODING_AGENT, "CHANGELOG.md");
 const VIEWER_MANIFEST = path.join(CODING_AGENT, "src", "export", "html", "viewer.generated.json");

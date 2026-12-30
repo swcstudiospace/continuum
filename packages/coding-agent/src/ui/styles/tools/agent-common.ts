@@ -6,6 +6,7 @@
 import type { UiNode } from "@swcstudio/continuum-tui";
 import type { PaintContext } from "@swcstudio/continuum-tui/term/paint";
 import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { displayLines } from "@swcstudio/continuum-tui/text/sanitize";
 import { padTo, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
 import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import type { TspSpan, TspText } from "@swcstudio/continuum-wire";
@@ -100,7 +101,7 @@ export function nodeStyle(node: UiNode): string | undefined {
 
 /** Each line of `text` styled with `tokens` (styles never span a row break). */
 export function styledLines(theme: Theme, tokens: string | undefined, text: string): string[] {
-	return text.split("\n").map(line => (tokens ? theme.style(tokens, line) : line));
+	return displayLines(text).map(line => (tokens ? theme.style(tokens, line) : line));
 }
 
 /** A row's resolved-model badge ({@link feedModelBadge}) styled: the thinking glyph accent, the rest dim; "" when nothing fits. */

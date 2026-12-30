@@ -1,4 +1,4 @@
-/** Wanda's view of an continuum session: its policy from settings and its verdict on a tool. */
+/** Wanda's view of a continuum session: its policy from settings and its verdict on a tool. */
 import type { AgentTool } from "@swcstudio/continuum-agent-core";
 import {
 	type Decision,

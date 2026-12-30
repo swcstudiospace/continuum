@@ -331,7 +331,8 @@ describe("ExtensionRunner", () => {
 			isIdle: () => true,
 			hasQueuedMessages: () => false,
 			abort: () => {},
-			settings: Settings.isolated({ "tools.approvalMode": mode }),
+			// Keep transition recording out of these approval-journal assertions.
+			settings: Settings.isolated({ "tools.approvalMode": mode, "continuum.interface": false }),
 			...extra,
 		}) as unknown as AgentToolContext;
 

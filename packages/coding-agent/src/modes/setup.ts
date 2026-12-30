@@ -10,6 +10,7 @@ import { getAgentDir, VERSION } from "@swcstudio/continuum-utils";
 import { canSelfUpdate } from "../cli/update-cli";
 import { cfgDisabledProviders, cfgModelRoleStorage } from "../config/model-settings";
 import type { Settings } from "../config/settings";
+import { composerShapeFor } from "../continuum/appearance";
 import { CURRENT_SETUP_VERSION } from "../config/setup-version";
 import { presentFullscreen } from "../ui/apps/fullscreen";
 import { changedDefaultScene } from "../ui/setup/scenes/changed-default";
@@ -90,7 +91,7 @@ export function createSetupHost(ctx: InteractiveModeContext): SetupHost {
 	const startLook = configuredLook();
 	return {
 		get composerShape() {
-			return cfgComposerShape.get(ctx.settings);
+			return composerShapeFor(ctx.settings);
 		},
 		composerPreviewStatus: ctx.statusLine,
 		get symbolPreset() {

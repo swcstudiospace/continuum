@@ -41,17 +41,30 @@ export interface FlowMessage {
 	ack(): Promise<void>;
 }
 
+/** Whether an error from adding a consumer is the idempotent duplicate-consumer case. */
+function isDuplicateConsumerError(error: unknown): boolean {
+	if (!(error instanceof Error)) return false;
+	const message = error.message;
+	return (
+		/consumer.*already exists/i.test(message) ||
+		/consumer.*already in use/i.test(message) ||
+		/already exists.*consumer/i.test(message) ||
+		/duplicate consumer/i.test(message) ||
+		/^\s*already exists\s*$/i.test(message)
+	);
+}
+
 export class Flow {
 	readonly config: DataPlaneConfig;
-	private readonly connection: NatsConnection;
+	readonly #connection: NatsConnection;
 	readonly jetstream: JetStreamClient;
-	private readonly manager: JetStreamManager;
+	readonly #manager: JetStreamManager;
 
 	private constructor(config: DataPlaneConfig, connection: NatsConnection, manager: JetStreamManager) {
 		this.config = config;
-		this.connection = connection;
+		this.#connection = connection;
 		this.jetstream = connection.jetstream();
-		this.manager = manager;
+		this.#manager = manager;
 	}
 
 	/** Connect to the plane, reading the token from its file at connect time. */
@@ -68,16 +81,16 @@ export class Flow {
 	}
 
 	async close(): Promise<void> {
-		await this.connection.drain();
+		await this.#connection.drain();
 	}
 
 	/** Create the Harness stream if absent (idempotent on an identical definition). */
 	async ensureStream(): Promise<void> {
 		const definition = { name: HARNESS_STREAM, subjects: [HARNESS_SUBJECTS] };
 		try {
-			await this.manager.streams.add(definition);
+			await this.#manager.streams.add(definition);
 		} catch (error) {
-			const info = await this.manager.streams.info(HARNESS_STREAM).catch(() => undefined);
+			const info = await this.#manager.streams.info(HARNESS_STREAM).catch(() => undefined);
 			if (!info) throw error;
 			const subjects = info.config.subjects ?? [];
 			if (subjects.length !== 1 || subjects[0] !== HARNESS_SUBJECTS) {
@@ -88,7 +101,7 @@ export class Flow {
 
 	/** Stream state: message count and the subject space it carries. */
 	async streamInfo(): Promise<{ readonly messages: number; readonly subjects: readonly string[] }> {
-		const info = await this.manager.streams.info(HARNESS_STREAM);
+		const info = await this.#manager.streams.info(HARNESS_STREAM);
 		return { messages: info.state.messages, subjects: info.config.subjects ?? [] };
 	}
 
@@ -118,15 +131,22 @@ export class Flow {
 		if (!isHarnessSubject(subject)) {
 			throw new DataPlaneError("subject_outside_namespace", subject);
 		}
-		await this.manager.consumers
-			.add(HARNESS_STREAM, { durable_name: durable, filter_subject: subject, ack_policy: AckPolicy.Explicit })
-			.catch(() => undefined);
+		try {
+			await this.#manager.consumers.add(HARNESS_STREAM, {
+				durable_name: durable,
+				filter_subject: subject,
+				ack_policy: AckPolicy.Explicit,
+			});
+		} catch (error) {
+			if (!isDuplicateConsumerError(error)) throw error;
+		}
 		const consumer = await this.jetstream.consumers.get(HARNESS_STREAM, durable);
 		const fetched = await consumer.fetch({ max_messages: maxMessages, expires: 5_000 });
 		const iterator = fetched[Symbol.asyncIterator]();
 		const take = async (taken: FlowMessage[]): Promise<FlowMessage[]> => {
+			if (taken.length >= maxMessages) return taken;
 			const next = await iterator.next();
-			if (next.done === true || taken.length >= maxMessages) return taken;
+			if (next.done === true) return taken;
 			const message = next.value;
 			return take([
 				...taken,

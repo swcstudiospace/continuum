@@ -110,7 +110,7 @@ export class Ledger {
 		this.config = config;
 	}
 
-	private password(): string {
+	#password(): string {
 		try {
 			return fs.readFileSync(this.config.databendPasswordPath, "utf8").trim();
 		} catch {
@@ -132,18 +132,14 @@ export class Ledger {
 			pagination: { wait_time_secs: 30, max_rows_in_buffer: 50_000, max_rows_per_page: 50_000 },
 		});
 		const headers = {
-			authorization: `Basic ${Buffer.from(`${this.config.databendUser}:${this.password()}`).toString("base64")}`,
+			authorization: `Basic ${Buffer.from(`${this.config.databendUser}:${this.#password()}`).toString("base64")}`,
 			"content-type": "application/json",
 		};
 		const first = await fetch(`${this.config.databendUrl}/v1/query`, { method: "POST", headers, body });
-		return this.follow(first, headers, []);
+		return this.#follow(first, headers, []);
 	}
 
-	private async follow(
-		response: Response,
-		headers: Record<string, string>,
-		pages: LedgerRow[][],
-	): Promise<LedgerRow[]> {
+	async #follow(response: Response, headers: Record<string, string>, pages: LedgerRow[][]): Promise<LedgerRow[]> {
 		if (response.status !== 200) throw new DataPlaneError("http_status", String(response.status));
 		const page = (await response.json()) as QueryPage;
 		if (page.error?.message) throw new DataPlaneError("query_failed", page.error.message);
@@ -153,7 +149,7 @@ export class Ledger {
 				throw new DataPlaneError("unexpected_response", "next_uri outside the query API");
 			}
 			const next = await fetch(`${this.config.databendUrl}${page.next_uri}`, { method: "GET", headers });
-			return this.follow(next, headers, [...pages, rows]);
+			return this.#follow(next, headers, [...pages, rows]);
 		}
 		if (page.state === "Succeeded" || page.state === undefined) return [...pages, rows].flat();
 		throw new DataPlaneError("unexpected_response", `query state ${page.state ?? "unknown"}`);
@@ -209,7 +205,9 @@ export class Ledger {
 	/**
 	 * Append one transition row (insert only). Idempotent on
 	 * `(node_id, seq)`: the same transition already there is a no-op, a
-	 * different one is a `seq_conflict` error.
+	 * different one is a `seq_conflict` error. Per-node engine calls are
+	 * serialized by `ContinuumEngine`; this keeps the ledger's own
+	 * idempotent guard and conflict report.
 	 */
 	async appendTransition(
 		nodeId: string,

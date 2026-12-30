@@ -4,6 +4,7 @@ import { buildSessionTraceFromSnapshots } from "@swcstudio/continuum-stats/trace
 import type { SessionTrace } from "@swcstudio/continuum-stats/types";
 import type { AgentState } from "@swcstudio/continuum-agent-core";
 import { CLI_NAME, isCompiledBinary, isEnoent, VERSION } from "@swcstudio/continuum-utils";
+import { buildServiceUrl } from "../../cli/build-service";
 import { COMMITTED_HEAD_CUSTOM_TYPE, type SessionEntry, type SessionHeader } from "../../session/session-entries";
 import { SessionManager } from "../../session/session-manager";
 import type { SessionStorage } from "../../session/session-storage";
@@ -48,7 +49,7 @@ export function getTemplate(): string {
 		const escaped = viewer.replace(/<\/script/gi, match => `<\\/${match.slice(2)}`);
 		viewerScript = `<script>window.addEventListener("DOMContentLoaded",function(){\n${escaped}\n});</script>`;
 	} else {
-		const viewerUrl = `https://build.stencil.so/web/omp/${encodeURIComponent(VERSION)}/${viewerAsset.file}`;
+		const viewerUrl = `${buildServiceUrl()}/web/omp/${encodeURIComponent(VERSION)}/${viewerAsset.file}`;
 		viewerScript = `<script defer src="${viewerUrl}" integrity="${viewerAsset.integrity}" crossorigin="anonymous" onerror="document.getElementById('viewer-status').textContent='Could not load the session viewer. Connect to the internet and reload this file.'"></script>`;
 	}
 	cachedTemplate = templateHtml

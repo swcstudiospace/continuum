@@ -151,10 +151,26 @@ function foldRow(fold: Fold | undefined, row: LedgerRow): Fold {
 export class ContinuumEngine {
 	readonly ledger: EngineLedger;
 	readonly flow: EngineFlow | undefined;
+	readonly #locks = new Map<string, Promise<void>>();
 
 	constructor(ledger: EngineLedger, flow?: EngineFlow) {
 		this.ledger = ledger;
 		this.flow = flow;
+	}
+
+	/** Run `task` after every earlier operation on `nodeId`, so concurrent calls see one another's commits. */
+	#serialize<T>(nodeId: string, task: () => Promise<T>): Promise<T> {
+		const previous = this.#locks.get(nodeId) ?? Promise.resolve();
+		const run = previous.then(task);
+		const tail = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		this.#locks.set(nodeId, tail);
+		tail.then(() => {
+			if (this.#locks.get(nodeId) === tail) this.#locks.delete(nodeId);
+		});
+		return run;
 	}
 
 	/** Register a graph in the ledger if absent (idempotent, as the ledger's own registration). */
@@ -179,6 +195,10 @@ export class ContinuumEngine {
 
 	/** Open a node on `graphId` at `proposed` (its creation is seq 1). Refused if the node exists. */
 	async propose(graphId: string, nodeId: string, at: string, note?: string): Promise<EngineResult> {
+		return this.#serialize(nodeId, () => this.#proposeLocked(graphId, nodeId, at, note));
+	}
+
+	async #proposeLocked(graphId: string, nodeId: string, at: string, note?: string): Promise<EngineResult> {
 		if ((await this.ledger.transitionCount(nodeId)) > 0) {
 			return { ok: false, reason: `node ${nodeId} already exists` };
 		}
@@ -190,7 +210,7 @@ export class ContinuumEngine {
 			null,
 		);
 		const node: EngineNode = { nodeId, graphId, state: PROPOSED, seq: 1 };
-		await this.publish(node, {
+		await this.#publish(node, {
 			nodeId,
 			graphId,
 			seq: 1,
@@ -210,6 +230,10 @@ export class ContinuumEngine {
 	 * when a recorded row disagrees with the machine.
 	 */
 	async state(nodeId: string): Promise<EngineNode | undefined> {
+		return this.#readState(nodeId);
+	}
+
+	async #readState(nodeId: string): Promise<EngineNode | undefined> {
 		const rows = await this.ledger.readTransitions(nodeId);
 		const fold = rows.reduce<Fold | undefined>(foldRow, undefined);
 		return fold === undefined ? undefined : { nodeId, graphId: fold.graphId, state: fold.state, seq: fold.seq };
@@ -221,12 +245,16 @@ export class ContinuumEngine {
 	 * `LAND` without ledger-resolvable evidence) appends nothing.
 	 */
 	async dispatch(nodeId: string, event: ContinuumEvent, options: DispatchOptions): Promise<EngineResult> {
-		const current = await this.state(nodeId);
+		return this.#serialize(nodeId, () => this.#dispatchLocked(nodeId, event, options));
+	}
+
+	async #dispatchLocked(nodeId: string, event: ContinuumEvent, options: DispatchOptions): Promise<EngineResult> {
+		const current = await this.#readState(nodeId);
 		if (current === undefined) return { ok: false, reason: `unknown node ${nodeId}` };
 		const result = step(current.state, event, event === "LAND" ? options.evidenceRef : undefined);
 		if (!result.ok) return { ok: false, reason: result.reason };
 		if (event === "LAND") {
-			const refusal = await this.landRefusal(options.evidenceRef);
+			const refusal = await this.#landRefusal(options.evidenceRef);
 			if (refusal !== undefined) return { ok: false, reason: refusal };
 		}
 		const seq = current.seq + 1;
@@ -246,7 +274,7 @@ export class ContinuumEngine {
 			evidenceRef,
 		);
 		const node: EngineNode = { nodeId, graphId: current.graphId, state: result.node, seq };
-		await this.publish(node, {
+		await this.#publish(node, {
 			nodeId,
 			graphId: current.graphId,
 			seq,
@@ -261,7 +289,7 @@ export class ContinuumEngine {
 	}
 
 	/** Why a `LAND` may not proceed, or `undefined` when its evidence resolves in the ledger. */
-	private async landRefusal(evidenceRef: string | undefined): Promise<string | undefined> {
+	async #landRefusal(evidenceRef: string | undefined): Promise<string | undefined> {
 		if (evidenceRef === undefined || evidenceRef === "") return "LAND needs evidence";
 		return (await this.ledger.lookupReceipt(evidenceRef))
 			? undefined
@@ -269,7 +297,7 @@ export class ContinuumEngine {
 	}
 
 	/** Publish a committed transition (publish-after-commit); the message id dedupes on (node, seq). */
-	private async publish(node: EngineNode, notice: TransitionNotice): Promise<void> {
+	async #publish(node: EngineNode, notice: TransitionNotice): Promise<void> {
 		if (this.flow === undefined) return;
 		await this.flow.publish(transitionSubject(node.graphId), notice, `${node.nodeId}:${notice.seq}`);
 	}

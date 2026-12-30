@@ -5,15 +5,18 @@ import { composerShapeFor, statusLinePresetFor } from "../../src/continuum/appea
 import { sessionPhaseLook } from "../../src/continuum/phase-look";
 
 it("keeps the usual look while the interface is off", () => {
-	const settings = Settings.isolated({});
+	const settings = Settings.isolated({ "continuum.interface": false });
 	expect(composerShapeFor(settings)).toBe("band");
 	expect(statusLinePresetFor(settings)).toBe("default");
 });
 
-it("draws Continuum's look while the interface is on", () => {
-	const settings = Settings.isolated({ "continuum.interface": true });
-	expect(composerShapeFor(settings)).toBe("continuum");
-	expect(statusLinePresetFor(settings)).toBe("continuum");
+it("draws Continuum's look by default and while the interface is on", () => {
+	const defaults = Settings.isolated({});
+	expect(composerShapeFor(defaults)).toBe("continuum");
+	expect(statusLinePresetFor(defaults)).toBe("continuum");
+	const explicit = Settings.isolated({ "continuum.interface": true });
+	expect(composerShapeFor(explicit)).toBe("continuum");
+	expect(statusLinePresetFor(explicit)).toBe("continuum");
 });
 
 it("leaves a shape or preset the user set, even one equal to the default", () => {

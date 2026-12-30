@@ -25,6 +25,7 @@ import * as path from "node:path";
 import type { UsageReport } from "@swcstudio/continuum-ai";
 import { getNextTimeBasedPricingTransition, getTimeBasedPricingPeriod } from "@swcstudio/continuum-catalog/models";
 import type { ModelCost } from "@swcstudio/continuum-catalog/types";
+import type { VcsHeadState } from "@swcstudio/continuum-natives";
 import * as vcs from "@swcstudio/continuum-natives/vcs";
 import { type Accessor, computed, type Signal, signal } from "@swcstudio/continuum-tui";
 import { getActiveProfile, getProjectDir } from "@swcstudio/continuum-utils";
@@ -910,7 +911,7 @@ export class SessionStatusLine implements StatusLineModel {
 				next = { cwd, branch: null, status: null, pr: null };
 			} else {
 				const git = repository.asGit();
-				const headBranch = (head: ReturnType<NonNullable<typeof git>["headSync"]> | undefined) =>
+				const headBranch = (head: VcsHeadState | undefined) =>
 					head?.kind === "ref" ? (head.branch ?? head.refName ?? "HEAD") : head ? "detached" : null;
 				const branch = git ? headBranch(git.headSync()) : ((await repository.label()) ?? null);
 				// A colocated jj repository shows its own label; pull requests follow the git branch beneath it.

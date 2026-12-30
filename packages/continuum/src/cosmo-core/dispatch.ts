@@ -24,7 +24,7 @@ import { randomUUID } from "node:crypto";
 import { defaultTransports } from "../boot-connections";
 import { Ledger, literal } from "../ledger";
 import { CosmoRefusal, NATIVE_HANDLERS, type NativeContext, defaultNativeContext } from "./native";
-import { CosmoRegistry, type CosmoRoute } from "./registry";
+import { CosmoRegistry, type CosmoRoute, type CosmoToolEntry } from "./registry";
 import { type CosmoTransports, cosmoTransportConfig, liveTransports } from "./transport";
 
 export type CosmoCallResult =
@@ -79,7 +79,7 @@ export function createCosmoCore(options: CosmoCoreOptions = {}): CosmoCore {
 
 	async function route(
 		name: string,
-		entry: NonNullable<ReturnType<CosmoRegistry["tool"]>>,
+		entry: CosmoToolEntry,
 		args: Readonly<Record<string, unknown>>,
 	): Promise<CosmoCallResult> {
 		if (entry.route === "native") {

@@ -4,7 +4,7 @@ import { type AgentMessage, isSyntheticToolResultMessage } from "@swcstudio/cont
 import type { AssistantMessage, ImageContent, ToolResultMessage, Usage } from "@swcstudio/continuum-ai";
 import { getStreamingPartialJson } from "@swcstudio/continuum-ai/utils/block-symbols";
 import { providerActiveNotice } from "@swcstudio/continuum-catalog/compat/auth";
-import { batch, jsx } from "@swcstudio/continuum-tui";
+import { batch, jsx, type JSXNode } from "@swcstudio/continuum-tui";
 import { logger } from "@swcstudio/continuum-utils";
 import type { RichText, RichTextPart } from "@swcstudio/continuum-wire";
 import { legacyTextToRichText, richTextToLlmText, richTextToPlainCopy } from "../../atoms";
@@ -469,14 +469,14 @@ export class UiHelpers {
 		}
 	}
 
-	#presentNotice(factory: () => ReturnType<typeof jsx>): TranscriptBlock {
+	#presentNotice(factory: () => JSXNode): TranscriptBlock {
 		const block = this.ctx.present(factory);
 		this.#notices.add(block);
 		return block;
 	}
 
 	/** Put a fresh notice in `block`'s place. */
-	#replace(block: TranscriptBlock, factory: () => ReturnType<typeof jsx>): TranscriptBlock {
+	#replace(block: TranscriptBlock, factory: () => JSXNode): TranscriptBlock {
 		const transcript = this.ctx.shell.transcript;
 		const blocks = transcript.blocks();
 		const next = blocks[blocks.indexOf(block) + 1];

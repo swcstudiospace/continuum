@@ -19,7 +19,7 @@ let bundlePath: string;
 const dependencyStubs: Record<string, string> = {
 	"@swcstudio/continuum-stats/trace":
 		'export const buildSessionTraceFromSnapshots = () => { throw new Error("Trace assembly is outside the template probe"); };',
-	"@swcstudio/continuum-utils": `export const CLI_NAME = "continuum"; export const VERSION = ${JSON.stringify(VERSION)}; export const isEnoent = err => err?.code === "ENOENT"; export const isCompiledBinary = () => false;`,
+	"@swcstudio/continuum-utils": `export const $env = process.env; export const CLI_NAME = "continuum"; export const VERSION = ${JSON.stringify(VERSION)}; export const isEnoent = err => err?.code === "ENOENT"; export const isRecord = () => false; export const ptree = undefined; export const isCompiledBinary = () => false;`,
 	"../../ui/theme/service":
 		"export const getResolvedThemeColors = async () => ({}); export const getThemeExportColors = async () => ({});",
 	"../../session/sub-sessions": "export const collectSubSessions = async () => ({});",
@@ -39,8 +39,8 @@ const focusedBundlePlugin: BunPlugin = {
 	},
 };
 
-async function spawn(command: string[], cwd = unrelatedCwd) {
-	const proc = Bun.spawn(command, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+async function spawn(command: string[], cwd = unrelatedCwd, env?: Record<string, string | undefined>) {
+	const proc = Bun.spawn(command, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
 	const [stdout, stderr, exitCode] = await Promise.all([
 		new Response(proc.stdout).text(),
 		new Response(proc.stderr).text(),
@@ -49,8 +49,8 @@ async function spawn(command: string[], cwd = unrelatedCwd) {
 	return { stdout, stderr, exitCode };
 }
 
-async function runProbe(command: string[]): Promise<string> {
-	const { stdout, stderr, exitCode } = await spawn(command);
+async function runProbe(command: string[], env?: Record<string, string | undefined>): Promise<string> {
+	const { stdout, stderr, exitCode } = await spawn(command, unrelatedCwd, env);
 	expect(exitCode, stderr).toBe(0);
 	return stdout;
 }
@@ -136,6 +136,22 @@ describe("HTML export template", () => {
 			expect(script.getAttribute("crossorigin")).toBe("anonymous");
 			expect(script.hasAttribute("defer")).toBe(true);
 		}
+	});
+
+	test("packaged exports take the viewer origin from CONTINUUM_BUILD_URL while shared libraries stay upstream", async () => {
+		const html = await runProbe([process.execPath, bundlePath], {
+			...process.env,
+			CONTINUUM_BUILD_URL: "https://build.example.test/",
+		});
+		const { document } = parseHTML(html);
+		const scripts = document.querySelectorAll("script[src]");
+		expect(scripts).toHaveLength(3);
+		expect(scripts[0]!.getAttribute("src")).toStartWith("https://stencil.so/assets/omp/marked.");
+		expect(scripts[1]!.getAttribute("src")).toStartWith("https://stencil.so/assets/omp/highlight.");
+		expect(scripts[2]!.getAttribute("src")).toBe(
+			`https://build.example.test/web/omp/${encodeURIComponent(VERSION)}/${viewerAsset.file}`,
+		);
+		expect(scripts[2]!.getAttribute("integrity")).toBe(viewerAsset.integrity);
 	});
 
 	test("npm-style bundle and compiled binary export identical hosted HTML from an unrelated directory", async () => {

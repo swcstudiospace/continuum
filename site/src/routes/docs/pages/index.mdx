@@ -37,7 +37,7 @@ Run `continuum` inside a project folder to sign in, pick a default model, and st
 
 ## What sets Continuum apart
 
-- **Every step a recorded transition:** Continuum is the Oh My Pi agent harness rebuilt on the Graph Phase Continuum. Every tool call passes **Wanda**, the tool gate (`continuum.rules`, `continuum.plan`, `continuum.tools`), and with `continuum.record` on, **Cosmo** records each call as a node in a phase graph that `/continuum` shows.
+- **Every step a recorded transition:** Continuum is the Oh My Pi agent harness rebuilt on the Graph Phase Continuum. Every tool call passes **Wanda**, the tool gate (`continuum.rules`, `continuum.plan`, `continuum.tools`), and **Cosmo** records each call as a node in a phase graph that `/continuum` shows (recording is on by default with the Continuum interface, or with `continuum.record`).
 - **IDE capabilities built in:** Alongside file reading, search, editing, and shell execution, Continuum queries language servers over LSP, attaches debuggers over DAP (`lldb-dap`, `dlv`, `debugpy`, and more), runs persistent Python and JavaScript `eval` cells that can call agent tools directly, and controls browsers or desktop apps.
 - **Provider freedom and model roles:** Connect subscription sign-ins, API keys, gateways, or local models, then assign separate models to roles such as default, fast (`smol`), deep reasoning (`slow`), planning (`plan`), subagents (`task`), commits (`commit`), and live review (`advisor`).
 - **Tree-structured, resumable sessions:** Every turn is saved locally. Resume across projects, rewind or branch with `/tree`, fork into a new terminal pane, compact long histories, or hand off cleanly to a fresh session.

@@ -19,7 +19,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { type BootConnectionsConfig, type BootTransports, bootConnectionsConfig } from "../boot-connections";
-import { dataPlaneConfig } from "../data-plane";
+import { HARNESS_DATABASE, HARNESS_STREAM, HARNESS_SUBJECTS, dataPlaneConfig } from "../data-plane";
 import { Ledger, literal } from "../ledger";
 import { type CosmoRegistry, validateCosmoRegistry } from "./registry";
 import { SkillsPack } from "./skills";
@@ -47,14 +47,7 @@ export function defaultNativeContext(
 	overrides: Partial<NativeContext> = {},
 ): NativeContext {
 	const packageDir = overrides.packageDir ?? path.join(import.meta.dir, "..", "..");
-	let ledger = overrides.ledger;
-	if (!ledger) {
-		try {
-			ledger = new Ledger(dataPlaneConfig());
-		} catch {
-			ledger = undefined;
-		}
-	}
+	const ledger = overrides.ledger ?? new Ledger(dataPlaneConfig());
 	return {
 		pack: overrides.pack ?? new SkillsPack(),
 		registry,
@@ -307,13 +300,13 @@ const supplyChainCheck: NativeHandler = async (_args, ctx) => {
 
 const dbHealth: NativeHandler = async (_args, ctx) => {
 	if (!ctx.ledger)
-		throw new CosmoRefusal("infra_db_health: no data plane configured in this dispatch (HARNESS_DATABEND_* unset)");
+		throw new CosmoRefusal("infra_db_health: no data plane configured in this dispatch (OMEGA_DATABEND_* unset)");
 	await ctx.ledger.query("SELECT 1");
 	return {
 		ok: true,
 		url: ctx.ledger.config.databendUrl,
 		database: ctx.ledger.config.database,
-		stream: "CONTINUUM_HARNESS",
+		stream: HARNESS_STREAM,
 	};
 };
 
@@ -376,7 +369,7 @@ const rosterStatus: NativeHandler = async (_args, ctx) => {
 			substrate: { url: boot.substrateUrl },
 			swarm: { repo: boot.swarmRepo },
 		},
-		dataPlane: { database: "continuum_harness", stream: "CONTINUUM_HARNESS", subjects: "harness.continuum.>" },
+		dataPlane: { database: HARNESS_DATABASE, stream: HARNESS_STREAM, subjects: HARNESS_SUBJECTS },
 		cosmoCore: {
 			tools: ctx.registry.tools().length,
 			approvalRequired: ctx.registry.approvalRequired().length,
@@ -428,9 +421,7 @@ const brief: NativeHandler = async (args, ctx) => {
 
 const receiptCheck: NativeHandler = async (args, ctx) => {
 	if (!ctx.ledger)
-		throw new CosmoRefusal(
-			"lead_receipt_check: no data plane configured in this dispatch (HARNESS_DATABEND_* unset)",
-		);
+		throw new CosmoRefusal("lead_receipt_check: no data plane configured in this dispatch (OMEGA_DATABEND_* unset)");
 	const receiptId = typeof args.receipt_id === "string" ? args.receipt_id : undefined;
 	const tool = typeof args.tool === "string" ? args.tool : undefined;
 	const where = receiptId ? `receipt_id = ${literal(receiptId)}` : tool ? `tool = ${literal(tool)}` : "1 = 1";
