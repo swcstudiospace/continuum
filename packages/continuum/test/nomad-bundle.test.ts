@@ -117,6 +117,7 @@ describe("continuum-harness job", () => {
 		expect(job).toMatch(/health_check\s*=\s*"checks"/);
 		expect(job).toMatch(/port\s+"http"\s*\{/);
 		expect(job).toMatch(/provider\s*=\s*"nomad"/);
+		expect(job).toMatch(/address_mode\s*=\s*"host"/);
 		expect(job).toMatch(/path\s*=\s*"\/ready"/);
 	});
 
@@ -152,22 +153,28 @@ describe("job env to config helpers", () => {
 	it("stays drift-free with the Harness config helpers", () => {
 		const staticEnv = parseEnvBlock(job);
 		expect(Object.keys(staticEnv).sort()).toEqual([
+			"HARNESS_CORE_REPO",
 			"HARNESS_COSMO_URL",
 			"HARNESS_SERVICE_HOST",
 			"HARNESS_SERVICE_PORT",
+			"HARNESS_SWARM_REPO",
+			"HOME",
 			"OMEGA_DATABEND_PASSWORD_PATH",
 			"OMEGA_DATABEND_ROLE",
 			"OMEGA_DATABEND_URL",
 			"OMEGA_DATABEND_USER",
 			"OMEGA_NATS_TOKEN_PATH",
 		]);
+		expect(staticEnv.HOME).toBe("/home/administrator");
+		expect(staticEnv.HARNESS_CORE_REPO).toBe("/home/administrator/src/repos/gsd-pstack");
+		expect(staticEnv.HARNESS_SWARM_REPO).toBe("/home/administrator/src/repos/agent-swarm");
 		expect(staticEnv.OMEGA_DATABEND_URL).toBe("http://127.0.0.1:8000");
 		expect(staticEnv.OMEGA_DATABEND_USER).toBe("root");
 		expect(staticEnv.OMEGA_DATABEND_ROLE).toBe("");
 		expect(staticEnv.OMEGA_DATABEND_PASSWORD_PATH).toBe(`\${NOMAD_SECRETS_DIR}/databend.pass`);
 		expect(staticEnv.OMEGA_NATS_TOKEN_PATH).toBe(`\${NOMAD_SECRETS_DIR}/nats.token`);
 		expect(staticEnv.OMEGA_NATS_URL).toBeUndefined();
-		expect(staticEnv.HARNESS_COSMO_URL).toBe("http://cosmo-vm:4000/connector/tools/run");
+		expect(staticEnv.HARNESS_COSMO_URL).toBe("http://127.0.0.1:4000/connector/tools/run");
 		expect(staticEnv.HARNESS_SERVICE_HOST).toBe(`\${NOMAD_IP_http}`);
 		expect(staticEnv.HARNESS_SERVICE_PORT).toBe(`\${NOMAD_PORT_http}`);
 
@@ -189,18 +196,17 @@ describe("job env to config helpers", () => {
 		expect(plane.natsUrl).toBe(natsUrl);
 
 		const boot = bootConnectionsConfig(env);
-		const defaults = bootConnectionsConfig({});
-		expect(boot.coreRepo).toBe(defaults.coreRepo);
-		expect(boot.swarmRepo).toBe(defaults.swarmRepo);
+		expect(boot.coreRepo).toBe("/home/administrator/src/repos/gsd-pstack");
+		expect(boot.swarmRepo).toBe("/home/administrator/src/repos/agent-swarm");
 		expect(boot.ultrathinkUrl).toBe("https://127.0.0.1:8795/mcp");
 		expect(boot.substrateUrl).toBe("http://127.0.0.1:7410/mcp");
 		expect(boot.ultrathinkEnvFile).toBe("/etc/ultrathink/ultrathink.env");
 		expect(boot.substrateEnvFile).toBe("/etc/substrate/substrate.env");
 
 		const transport = cosmoTransportConfig(env);
-		expect(transport.hostUrl).toBe("http://cosmo-vm:4000/connector/tools/run");
+		expect(transport.hostUrl).toBe("http://127.0.0.1:4000/connector/tools/run");
 		expect(transport.hostUrl.endsWith("/connector/tools/run")).toBe(true);
-		expect(transport.hostTokenFile.endsWith(".omega-host/connector-token")).toBe(true);
+		expect(transport.hostTokenFile).toBe("/home/administrator/.omega-host/connector-token");
 		expect(transport.boot).toEqual(boot);
 	});
 });

@@ -57,7 +57,7 @@ job "continuum-harness" {
       name         = "continuum-harness"
       provider     = "nomad"
       port         = "http"
-      address_mode = "alloc"
+      address_mode = "host"
       tags         = ["continuum", "harness", "cosmo-core"]
 
       check {
@@ -107,12 +107,15 @@ job "continuum-harness" {
       }
 
       env {
+        HOME                         = "/home/administrator"
+        HARNESS_CORE_REPO            = "/home/administrator/src/repos/gsd-pstack"
+        HARNESS_SWARM_REPO           = "/home/administrator/src/repos/agent-swarm"
         OMEGA_DATABEND_URL           = "http://127.0.0.1:8000"
         OMEGA_DATABEND_USER          = "root"
         OMEGA_DATABEND_ROLE          = ""
         OMEGA_DATABEND_PASSWORD_PATH = "${NOMAD_SECRETS_DIR}/databend.pass"
         OMEGA_NATS_TOKEN_PATH        = "${NOMAD_SECRETS_DIR}/nats.token"
-        HARNESS_COSMO_URL            = "http://cosmo-vm:4000/connector/tools/run"
+        HARNESS_COSMO_URL            = "http://127.0.0.1:4000/connector/tools/run"
         HARNESS_SERVICE_HOST         = "${NOMAD_IP_http}"
         HARNESS_SERVICE_PORT         = "${NOMAD_PORT_http}"
       }
