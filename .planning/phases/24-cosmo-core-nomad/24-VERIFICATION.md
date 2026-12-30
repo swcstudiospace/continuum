@@ -34,4 +34,4 @@ user authorized deployment and live proof. Full receipt:
 | `/health`, `/ready`, `/status` | HTTP 200; `/ready` `{"ok":true}`; all four boot connections `core`, `ultrathink`, `substrate`, `swarm` `ok: true`; flow `CONTINUUM_HARNESS` messages 15 |
 | `boot-connections.live.test.ts` | 2 pass, 0 fail (root environment; agent shell has `NoNewPrivs=1`) |
 | `data-plane.live.test.ts` + `engine.live.test.ts` | 2 pass, 0 fail |
-| `cosmo-core.live.test.ts` | 10 pass, 1 fail: `agentos_fs_list` archived in live Cosmo host release `17e3dbda` (`the kept surface is closed`); host route proven by `durable_status`; the sudo-dependent `ult_sessions_list` passes as root |
+| `cosmo-core.live.test.ts` | 11 pass, 0 fail: initial 10/11 due to `agentos_fs_list` archived in live Cosmo host release `17e3dbda`; follow-up replaced the HOST-BOUND leg with served `ast_grep` (bounded_compute, count 1), connector and Cosmo Core host transport verified; host route also proven by `durable_status`; the sudo-dependent `ult_sessions_list` passes as root |

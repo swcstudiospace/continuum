@@ -87,22 +87,24 @@ secret values in env):
 - `packages/continuum/test/data-plane.live.test.ts`: pass.
 - `packages/continuum/test/engine.live.test.ts`: pass (2 pass total across
   data-plane + engine in 34.85s).
-- `packages/continuum/test/cosmo-core.live.test.ts` (as root from the release
-  directory): 10 pass, 1 fail (95.83s).
-  - Passing: registry/pack byte-for-byte, `skill_read`, native gate trio
-    (`qua_gates_run` legs loop/types, 83.4s), estate reads, data-plane health,
-    connection route `ult_sessions_list`, host route `durable_status`
-    (`route: host`), approval gate refusal, prepared-name honesty, dispatch
-    receipts.
-  - Failure: `host route: a HOST-BOUND tool answers from the live host
-    surface` — `agentos_fs_list` returns `host: unknown or archived tool:
-    agentos_fs_list — the kept surface is closed`. The live Cosmo host release
-    `17e3dbda` (`pr/v29-clean-kata`, deployed independently at 20:58 UTC) no
-    longer serves `agentos_*` host-bound tools; harness routing is not at
-    fault (host route is proven by `durable_status`). Running the suite as
-    `administrator` in the agent shell gives 9 pass, 2 fail only because
-    `NoNewPrivs=1` blocks `sudo` for `ult_sessions_list`; the root run passes
-    that leg.
+- `packages/continuum/test/cosmo-core.live.test.ts` (as root from the
+  checkout): **11 pass, 0 fail** (28 expect, 100.39s). Initial run was 10
+  pass, 1 fail (95.83s)
+  because the live Cosmo host release `17e3dbda` (`pr/v29-clean-kata`,
+  deployed independently at 20:58 UTC) archived `agentos_fs_list` (`host:
+  unknown or archived tool: agentos_fs_list — the kept surface is closed`);
+  harness routing was not at fault (host route proven by `durable_status`).
+  Follow-up on 2026-12-30 replaced the HOST-BOUND leg with the currently
+  served HOST-BOUND tool `ast_grep` (bounded_compute; inline Elixir
+  `defmodule Foo do\nend\n`, count 1); connector and Cosmo Core host
+  transport verified, and the suite is now fully green. Passing legs:
+  registry/pack byte-for-byte, `skill_read`, native gate trio
+  (`qua_gates_run` legs loop/types), estate reads, data-plane health,
+  connection route `ult_sessions_list`, host route `durable_status`
+  (`route: host`), HOST-BOUND `ast_grep`, approval gate refusal,
+  prepared-name honesty, dispatch receipts. Running the suite as
+  `administrator` in the agent shell required root for `sudo`-dependent
+  `ult_sessions_list`; the root run passes that leg.
 
 ## Stability and rollback
 

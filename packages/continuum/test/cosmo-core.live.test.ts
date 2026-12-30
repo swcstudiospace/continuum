@@ -76,11 +76,20 @@ describe.skipIf(!LIVE)("cosmo core live proof", () => {
 
 	it("host route: a HOST-BOUND tool answers from the live host surface", async () => {
 		const core = createCosmoCore({ caller: "w5-live-proof" });
-		// The AgentOS surface takes paths relative to its shared folder;
-		// "" lists the shared root (the host's own path discipline).
-		const result = await core.call("agentos_fs_list", { path: "" });
+		// The live host archived the AgentOS surface; ast_grep is a
+		// currently served HOST-BOUND bounded-compute tool.
+		const result = await core.call("ast_grep", {
+			pattern: "defmodule",
+			language: "elixir",
+			source: "defmodule Foo do\nend\n",
+		});
 		expect(result.ok).toBe(true);
-		if (result.ok) expect(result.route).toBe("host");
+		if (result.ok) {
+			expect(result.route).toBe("host");
+			// The host connector envelope carries the tool's result under `result`.
+			const envelope = result.value as { result: { count: number } };
+			expect(envelope.result.count).toBe(1);
+		}
 	}, 180_000);
 
 	it("approval gate refuses live, before any surface is touched", async () => {
