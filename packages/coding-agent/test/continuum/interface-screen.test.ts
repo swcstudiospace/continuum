@@ -80,4 +80,11 @@ it("docks the phase graph over the input box and follows the session's calls", a
 	// A reload (every session switch and tree move) rebuilds the same graph from the session.
 	await mode.reloadTodos();
 	await term.waitFor(() => row("bash landed") >= 0);
+
+	// Turned off while running: the usual box and bar come back.
+	cfgContinuumInterface.set(Settings.instance, false);
+	// The isolated session settings hold their values as overrides.
+	cfgContinuumInterface.override(session.settings, false);
+	await term.waitFor(() => row("▎──") === -1 && row("ready ·") === -1 && row("CONTINUUM") === -1);
+	expect(row("╰─")).toBeGreaterThanOrEqual(0);
 });

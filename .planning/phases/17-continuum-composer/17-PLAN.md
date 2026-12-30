@@ -18,7 +18,8 @@ of the interface.
 - Precedence: a shape or preset the user configured wins, even when it equals
   the default. The interface only replaces the defaults.
 - The session's phase: an open prompt or gated call, then running, then
-  proposed, then a held latest call; otherwise ready.
+  proposed, then held when the call that finished last was held; otherwise
+  ready.
 - The rule does not name the phase. The phase panel counts it just above and
   the status line names it just below; a third copy would be noise.
 - Terminal only. Tern's native composer is unchanged.

@@ -134,7 +134,7 @@ describe("phaseWindow", () => {
 });
 
 describe("the session's phase", () => {
-	it("puts the call that needs the user first, then running, then a held latest call", () => {
+	it("puts the call that needs the user first, then running, then how the last call ended", () => {
 		const board = new ContinuumBoard();
 		const cosmo = new Cosmo("s", record => board.apply(record));
 		expect(board.session()).toBeUndefined();
@@ -149,10 +149,24 @@ describe("the session's phase", () => {
 		bash.advance("GATE_REJECT", { reason: "denied by user" });
 		expect(board.session()).toEqual({ phase: "active", count: 1 });
 		read.advance("LAND", undefined, true);
-		// The latest call was held and nothing is open.
-		expect(board.session()).toEqual({ phase: "held", count: 1 });
-		open(cosmo, "c", "edit").advance("LAND", undefined, true);
+		// The read finished after the refusal and landed.
 		expect(board.session()).toEqual({ phase: undefined, count: 0 });
+		const edit = open(cosmo, "c", "edit");
+		edit.advance("GATE", { reason: "Wanda: ask" });
+		edit.advance("GATE_REJECT", { reason: "denied by user" });
+		expect(board.session()).toEqual({ phase: "held", count: 1 });
+	});
+
+	it("reads held when the call that finished last was held, though a later-made one had landed", () => {
+		const { records, cosmo } = graph();
+		const first = open(cosmo, "a", "bash");
+		open(cosmo, "b", "read").advance("LAND", undefined, true);
+		first.advance("GATE", { reason: "Wanda: ask" });
+		first.advance("GATE_REJECT", { reason: "denied by user" });
+		const board = new ContinuumBoard();
+		board.enabled.set(true);
+		board.load(records);
+		expect(board.session()).toEqual({ phase: "held", count: 1 });
 	});
 
 	it("reads an open prompt as gated before its transition arrives", () => {
