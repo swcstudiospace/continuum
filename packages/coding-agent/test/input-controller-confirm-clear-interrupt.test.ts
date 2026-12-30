@@ -121,7 +121,7 @@ describe("InputController confirmInterrupt", () => {
 			session: { isStreaming: true },
 		});
 		new InputController(t.ctx).handleInterrupt();
-		// The turn that opened the dialog ends; loop mode starts another one, still streaming.
+		// The turn that opened the dialog ends; another one starts, still streaming.
 		for (const [listener] of t.session.subscribe.mock.calls) listener({ type: "agent_end" });
 		expect(dialogSignal?.aborted).toBe(true);
 		answer.resolve(true);

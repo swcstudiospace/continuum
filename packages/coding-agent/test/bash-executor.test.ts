@@ -11,7 +11,6 @@ import {
 	buildMinimizerOptions,
 	drainAbortedShells,
 	executeBash,
-	sessionShellEnv,
 	isPersistentShellCdCommand,
 	releaseShellSessions,
 } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
@@ -786,23 +785,14 @@ describe("executeBash", () => {
 	});
 
 	it("releases a session's own and namespaced shells, leaving other sessions alone", async () => {
-		// Shells live under the session key or `<label>:<session id>` (a namespaced shell
-		// uses `loop-condition:<id>`). Release collects both; other sessions' shells are kept.
+		// Shells live under the session key or `<label>:<session id>` (one
+		// surface's own shell). Release collects both; other sessions' shells are kept.
 		const id = crypto.randomUUID();
 		const other = crypto.randomUUID();
 		const colonId = `/work/repo:${crypto.randomUUID()}`; // session ids may contain a colon
 		const pathLike = `/work/repo:${id}`; // a path prefix is no namespace of `id`
-		const cont = { kind: "continue" } as const;
 		const runIn = (sessionKey: string, command: string) => run(command, { sessionKey });
-		// A namespaced shell (`loop-condition:<id>`), as the retired loop-condition
-		// evaluator used: exit 0 reads as "continue" here.
-		const loop = async (sessionId: string, command: string) => {
-			const result = await run(command, {
-				sessionKey: `loop-condition:${sessionId}`,
-				env: sessionShellEnv({ id: sessionId }),
-			});
-			return { kind: result.exitCode === 0 ? "continue" : "halt" } as const;
-		};
+		const runNamespaced = async (id: string, command: string) => (await runIn(`surface:${id}`, command)).exitCode;
 		try {
 			for (const [key, name] of [
 				[id, "CONTINUUM_PLAIN"],
@@ -811,7 +801,7 @@ describe("executeBash", () => {
 				[colonId, "CONTINUUM_COLON"],
 			]) {
 				await runIn(key, `${name}=kept`);
-				if (key !== pathLike) expect(await loop(key, `${name}_LOOP=kept`)).toEqual(cont);
+				if (key !== pathLike) expect(await runNamespaced(key, `${name}_NS=kept`)).toBe(0);
 			}
 			releaseShellSessions(id);
 			releaseShellSessions(colonId);
@@ -820,11 +810,11 @@ describe("executeBash", () => {
 				[colonId, "CONTINUUM_COLON"],
 			]) {
 				expect((await runIn(key, `printf "[%s]" "$${name}"`)).output).toBe("[]");
-				expect(await loop(key, `test -z "$${name}_LOOP"`)).toEqual(cont);
+				expect(await runNamespaced(key, `test -z "$${name}_NS"`)).toBe(0);
 			}
 			expect((await runIn(pathLike, 'printf "[%s]" "$CONTINUUM_PATH_KEY"')).output).toBe("[kept]");
 			expect((await runIn(other, 'printf "[%s]" "$CONTINUUM_OTHER"')).output).toBe("[kept]");
-			expect(await loop(other, 'test "$CONTINUUM_OTHER_LOOP" = kept')).toEqual(cont);
+			expect(await runNamespaced(other, 'test "$CONTINUUM_OTHER_NS" = kept')).toBe(0);
 		} finally {
 			for (const key of [id, other, colonId, pathLike]) releaseShellSessions(key);
 		}
@@ -835,29 +825,24 @@ describe("executeBash", () => {
 		const pidFile = path.join(tempDir, "pid");
 		const gateFile = path.join(tempDir, "gate");
 		const liveJobsSpy = vi.spyOn(piNatives.Shell.prototype, "liveBackgroundJobCount");
-		const loop = async (command: string) => {
-			const result = await run(command, {
-				sessionKey: `loop-condition:${id}`,
-				env: sessionShellEnv({ id }),
-			});
-			return { kind: result.exitCode === 0 ? "continue" : "halt" } as const;
-		};
+		const runNamespaced = async (command: string) =>
+			(await run(command, { sessionKey: `surface:${id}`, timeout: 5000 })).exitCode;
 		let pid: number | undefined;
 		try {
-			const pending = loop(
-				`CONTINUUM_IN_USE_LOOP=kept; ${shellQuote(sleepBin)} 30 >/dev/null 2>&1 & echo $! > ${shellQuote(pidFile)}; while [ ! -f ${shellQuote(gateFile)} ]; do sleep 0.02; done`,
+			const pending = runNamespaced(
+				`CONTINUUM_IN_USE_NS=kept; ${shellQuote(sleepBin)} 30 >/dev/null 2>&1 & echo $! > ${shellQuote(pidFile)}; while [ ! -f ${shellQuote(gateFile)} ]; do sleep 0.02; done`,
 			);
 			pid = await waitForPid(pidFile);
 			// The cached key goes now; the shell cannot be retained while still in use.
 			releaseShellSessions(id);
 			expect(liveJobsSpy).not.toHaveBeenCalled();
 			fs.writeFileSync(gateFile, "ok");
-			expect(await pending).toEqual({ kind: "continue" });
+			expect(await pending).toBe(0);
 			expect(liveJobsSpy).toHaveBeenCalledTimes(1);
 			// Drop the spy's `mock.contexts` so it does not keep the released Shell alive across gc.
 			liveJobsSpy.mockRestore();
 			// A follow-up starts a fresh shell; the released one stays retained while its child runs.
-			expect(await loop('test -z "$CONTINUUM_IN_USE_LOOP"')).toEqual({ kind: "continue" });
+			expect(await runNamespaced('test -z "$CONTINUUM_IN_USE_NS"')).toBe(0);
 			Bun.gc(true);
 			await Bun.sleep(50);
 			expect(isAlive(pid)).toBe(true);

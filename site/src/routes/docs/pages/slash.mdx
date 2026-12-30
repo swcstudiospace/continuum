@@ -106,7 +106,6 @@ See [Models & roles](/docs/roles), [Speed, usage & cost](/docs/usage), and [Prov
 | `/goal show\|pause\|resume\|drop` | Inspect, pause, resume, or remove the goal. |
 | `/goal budget <N\|off>` | Change or remove the goal's token budget. |
 | `/guided-goal [rough objective]` | Let Continuum interview you, then set up goal mode. |
-| `/loop [count\|duration] [--while\|--until '<cmd>'] [prompt]` | Toggle loop mode: your next prompt is sent again after every turn. Bound it with a count or duration, or gate it on a shell command. `/loop` again turns it off. |
 | `/autoresearch [goal\|off\|clear]` | Toggle autoresearch: Continuum runs a benchmark, changes code, and measures again in a loop. |
 | `/ratchet [flow and goal]` | Build or reuse an evaluation for a model-driven flow, then improve the flow against it unattended. |
 | `/prewalk [into]` | Arm prewalk: plan on the current model, then switch to a faster one at the first edit. `into` names the model to switch to. |
@@ -117,7 +116,7 @@ See [Models & roles](/docs/roles), [Speed, usage & cost](/docs/usage), and [Prov
 | `/advisor configure` | Open the advisor configuration editor. |
 | `/advisor dump [raw]` | Copy the advisor's transcript to the clipboard. |
 
-See [Plan mode](/docs/plan), [Goals & loops](/docs/goal), [Prewalk](/docs/prewalk), [Vibe mode](/docs/vibe), and [Advisor](/docs/advisor).
+See [Plan mode](/docs/plan), [Goals & autonomy](/docs/goal), [Prewalk](/docs/prewalk), [Vibe mode](/docs/vibe), and [Advisor](/docs/advisor).
 
 ## Steering a turn
 

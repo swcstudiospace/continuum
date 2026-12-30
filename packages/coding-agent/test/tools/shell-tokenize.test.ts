@@ -1,9 +1,5 @@
 import { expect, it } from "bun:test";
-import {
-	extractLeadingCdTarget,
-	lexShellCommand,
-	readShellWord,
-} from "@swcstudio/continuum-coding-agent/tools/shell-tokenize";
+import { extractLeadingCdTarget, lexShellCommand } from "@swcstudio/continuum-coding-agent/tools/shell-tokenize";
 
 it("preserves shell token spelling for reassembly and yields unquoted word values", () => {
 	const command = `git -C "my repo" log && echo 'a b' 2>&1`;
@@ -63,25 +59,4 @@ it.each([
 	"cdx /tmp && ls",
 ])("leaves %s intact for the shell", command => {
 	expect(extractLeadingCdTarget(command)).toBeNull();
-});
-
-it.each([
-	["bun test extra", "bun", "test extra"],
-	['"bun test" fix it', "bun test", "fix it"],
-	["'bun test' fix it", "bun test", "fix it"],
-	[String.raw`"node -e \"process.exit(0)\"" fix it`, 'node -e "process.exit(0)"', "fix it"],
-	["'bun test'\nfix the tests", "bun test", "fix the tests"],
-	["bun\ntest", "bun", "test"],
-	["bun\r\ntest", "bun", "test"],
-	[String.raw`'a\"b' rest`, 'a\\"b', "rest"],
-])("reads the first shell word of %s", (input, value, rest) => {
-	expect(readShellWord(input)).toEqual({ value, rest });
-});
-
-it.each(['"bun test', "'bun test"])("reports unfinished quote in %s", input => {
-	expect(readShellWord(input)).toBe("unterminated");
-});
-
-it("reports no word for whitespace-only input", () => {
-	expect(readShellWord("   ")).toBeUndefined();
 });

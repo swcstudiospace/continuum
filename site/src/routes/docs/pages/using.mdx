@@ -38,7 +38,7 @@ The interactive screen has three regions:
 - **Composer**: The editor where you type your next prompt. Autocomplete menus, attachment chips, queued-message strips, and pickers appear around it.
 - **Status line**: Shows the active model and thinking level, work mode, directory, Git state, context usage, cost, and session name. Narrow terminals shorten or omit segments.
 
-Check the status line first whenever Continuum behaves unexpectedly—for example, if **Plan**, **Goal**, **Vibe**, or **Loop** is active.
+Check the status line first whenever Continuum behaves unexpectedly—for example, if **Plan**, **Goal**, or **Vibe** is active.
 
 By default (`tui.screen: inline`), settled output scrolls into your terminal's normal scrollback. Switch `tui.screen` to `fullscreen` to pin the composer to the bottom and scroll inside Continuum with `PageUp`/`PageDown`, `Alt+PageUp`/`Alt+PageDown` (previous/next prompt), `Alt+/` (search), and `Ctrl+Home`/`Ctrl+End`. If you run inside [Tern](/docs/tern), Tern provides its own native scrollback, cards, and panes.
 
@@ -205,6 +205,6 @@ A successful `! cd <path>` also updates Continuum's working directory. Press `Es
 ## Related
 
 - [Plan mode](/docs/plan): explore a change read-only and approve a plan before editing files.
-- [Goals & loops](/docs/goal): let Continuum work autonomously across turns toward an objective or metric.
+- [Goals & autonomy](/docs/goal): let Continuum work autonomously across turns toward an objective or metric.
 - [Sessions](/docs/sessions): resume, name, pin, move, schedule, and share sessions.
 - [Keybindings](/docs/keybindings): full shortcut reference and how to remap keys.

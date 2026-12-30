@@ -411,23 +411,16 @@ export async function dispatchRpcSkillPrompt(input: {
 	// reports it separately as a prompt_result.
 	await watchAndReportPromptResult({
 		ticket: input.ticket,
-		startPrompt: onPromptAdmitted => {
-			// A skill prompt always goes to the model, so it reaches the agent when it is admitted.
-			const start = (onReachedAgent?: () => void, giveBack?: () => void) =>
-				runRpcSkillCommand(
-					input.session,
-					invocation,
-					input.streamingBehavior ?? "steer",
-					built,
-					() => {
-						onReachedAgent?.();
-						onPromptAdmitted();
-					},
-					input.images,
-					queued => input.results.queued(input.ticket, queued, giveBack),
-				);
-			return start();
-		},
+		startPrompt: onPromptAdmitted =>
+			runRpcSkillCommand(
+				input.session,
+				invocation,
+				input.streamingBehavior ?? "steer",
+				built,
+				onPromptAdmitted,
+				input.images,
+				queued => input.results.queued(input.ticket, queued),
+			),
 		results: input.results,
 		onError: input.onError,
 		extensionUserMessageTracker: input.extensionUserMessageTracker,
@@ -1864,8 +1857,8 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	const btw = new RpcBtwController(session, output);
 	// A continuation abandoned while waiting leaves nothing to end the activity stretch: re-check settlement.
 	const goalController = new RpcGoalController(session, () => void settleWatcher.check());
-	// A scheduled or held goal continuation will start a turn: every settle report treats it as busy,
-	// and any report of "not settled" for that reason is later closed by `session_settled`.
+	// A scheduled or held goal continuation will start a turn: every settle report treats it as busy, and any
+	// report of "not settled" for that reason is later closed by `session_settled`.
 	const scheduledTurn = watchedScheduledTurnProbe(
 		() => goalController.continuationPending,
 		() => settleWatcher,
@@ -1895,11 +1888,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			response => parseValueDialogResponse(response, undefined),
 		),
 	);
-	// The session's one switch reconciler runs once a transcript change commits, whoever started it:
-	// plan mode is reconciled.
-	session.setSessionSwitchReconciler(async () => {
-		await planController.reconcileSessionSwitch();
-	});
+	// The session's one switch reconciler runs once a transcript change commits, whoever started it: plan mode is
+	// reconciled.
+	session.setSessionSwitchReconciler(() => planController.reconcileSessionSwitch());
 	const hostToolBridge = new RpcHostToolBridge(output);
 	const hostUriBridge = new RpcHostUriBridge(output);
 	// Live frames go straight to `output`, so `set_event_filter` (session events only) never drops them.
@@ -2471,7 +2462,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					} finally {
 						releaseSettle();
 					}
-					// The prompt a builtin hands back (e.g. one returning `/skill:x`) can itself be a skill.
+					// The prompt a builtin hands back can itself be a skill.
 					if (typedText !== undefined) {
 						// A builtin that changed the transcript reported above; its prompt never lands in another one.
 						if (session.sessionManager.getSessionId() !== transcriptId) return "cancelled";

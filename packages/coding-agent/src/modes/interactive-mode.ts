@@ -1474,7 +1474,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	#guidedGoalInterviewActive = false;
 	#vibeModePreviousTools: string[] | undefined;
 	#vibeModeOwnerScope: VibeOwnerScope | undefined;
-	// In-flight #enterVibeMode: loop resets treat it as active, a concurrent /vibe awaits it.
+	// In-flight #enterVibeMode: a concurrent /vibe awaits it.
 	#vibeModeEntry: Promise<void> | undefined;
 	// FIFO tail + synchronous count for concurrent /vibe skill dispatches, so later prompts cannot overtake.
 	#vibeSkillTail: Promise<void> = Promise.resolve();
@@ -2725,7 +2725,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 
 		// Brand-new sessions (no context, no explicit mode) may start in plan mode. Not part of the switch
-		// reconciler: plan-approval handoffs and loop resets must never be dragged back into plan mode.
+		// reconciler: plan-approval handoffs must never be dragged back into plan mode.
 		await this.#applyPlanModeDefault();
 
 		// One-shot restore of the unsent draft; text typed during startup stays after it.
@@ -3114,7 +3114,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 	}
 
-	/** Loop iterations and goal continuations hold off; an open (even paused) run counts, its `agent_end` re-arms them. */
+	/** Goal continuations hold off; an open (even paused) run counts, its `agent_end` re-arms them. */
 	#isAutoSubmitBlocked(): boolean {
 		return (
 			this.session.isStreaming ||

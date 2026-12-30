@@ -125,7 +125,7 @@ describe("submitInteractiveInput", () => {
 		expect(mode.showError).not.toHaveBeenCalled();
 	});
 
-	it("shows the error when dispatch rejects the body", async () => {
+	it("shows the error when dispatch rejects", async () => {
 		const { mode, input } = await submit(
 			{ text: "failing body" },
 			createMode(),
@@ -137,7 +137,7 @@ describe("submitInteractiveInput", () => {
 		expect(mode.finishPendingSubmission).toHaveBeenCalledWith(input);
 	});
 
-	it("routes a resubmitted /skill: prompt through promptCustomMessage instead of raw text (regression for #8137-style loop resubmit)", async () => {
+	it("routes a /skill: prompt through promptCustomMessage instead of raw text", async () => {
 		const skillDir = await projectWith("recap.md", "---\nname: recap\n---\nSummarize recent changes.\n");
 		const filePath = path.join(skillDir, ".continuum", "recap.md");
 		const skill: Skill = { name: "recap", description: "", filePath, baseDir: skillDir, source: "test" };
@@ -156,7 +156,7 @@ describe("submitInteractiveInput", () => {
 			expect.objectContaining({ streamingBehavior: "followUp" }),
 		);
 		// The row paints before the awaited dispatch, so a slow preflight does not
-		// leave a loop iteration invisible (issue #8895).
+		// leave the submission invisible (issue #8895).
 		expect(mode.renderOptimisticSkillMessage).toHaveBeenCalledWith(
 			expect.objectContaining({ role: "custom", ...skillMessage }),
 			expect.anything(),

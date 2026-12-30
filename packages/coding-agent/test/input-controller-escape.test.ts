@@ -243,6 +243,20 @@ describe("InputController escape behavior", () => {
 		expect(queued.session.abort).toHaveBeenCalledWith({ ...INTERRUPT, detachTools: true });
 	});
 
+	it("hands a queued compaction back when Esc cancels a turn still in setup", () => {
+		// Prompt setup: the row works on a pending submission, but no agent turn (and so no agent_end) exists yet.
+		const t = setup({ ctx: { working: "turn" } });
+		t.fn.cancelPendingSubmission.mockReturnValue(true);
+		t.ctx.yieldCompaction = { text: "/compact", sessionId: "session", leafId: null };
+		t.ctx.compactionQueuedMessages.push({ text: "held behind it", mode: "followUp" });
+		t.esc();
+
+		expect(t.ctx.yieldCompaction).toBeUndefined();
+		expect(t.ctx.compactionQueuedMessages).toEqual([]);
+		expect(t.editor.expandedText()).toContain("/compact");
+		expect(t.editor.expandedText()).toContain("held behind it");
+	});
+
 	it.each([
 		["background compaction", { isBackgroundCompacting: true }, "abortCompaction"],
 		["bash", { isBashRunning: true }, "abortBash"],
@@ -413,7 +427,7 @@ describe("InputController escape behavior", () => {
 		expect(t.session.abort).not.toHaveBeenCalled();
 	});
 
-	it("silences TTS before aborting an overlapping turn or arming double-Esc (#4521)", () => {
+	it("silences TTS before aborting an overlapping turn (#6118) or arming double-Esc (#4521)", () => {
 		const clear = vi.spyOn(vocalizer, "clear").mockImplementation(() => {});
 		const isSpeaking = vi.spyOn(vocalizer, "isSpeaking").mockReturnValue(true);
 		const streaming = setup({ session: { isStreaming: true } });

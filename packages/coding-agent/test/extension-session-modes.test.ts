@@ -123,12 +123,12 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 		return { session, provider, mode, modes, events };
 	}
 
-	function command(name: string, mode: "plan"): ExtensionFactory {
+	function command(name: string): ExtensionFactory {
 		return pi =>
 			pi.registerCommand(name, {
-				description: `Enter ${mode} and submit an extension prompt`,
+				description: "Enter plan and submit an extension prompt",
 				handler: async (args, ctx) => {
-					const entered = await ctx.sessionModes!.set({ mode, action: "enter" });
+					const entered = await ctx.sessionModes!.set({ mode: "plan", action: "enter" });
 					if (!entered.ok) throw new Error(entered.message);
 					pi.sendUserMessage(args);
 				},
@@ -151,7 +151,7 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 
 	it("a /mission command enters plan, sends its own prompt, and exits without approving or deleting the draft", async () => {
 		let planActiveDuringTurn: boolean | undefined;
-		const { session, provider, modes, events } = await tui(command("mission", "plan"));
+		const { session, provider, modes, events } = await tui(command("mission"));
 		const turnEnded = Promise.withResolvers<void>();
 		provider.fallback = () => {
 			planActiveDuringTurn = session.getPlanModeState()?.enabled === true;
@@ -399,26 +399,24 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 	it("reports slash-command changes to late readers and lets handlers chain transitions", async () => {
 		const { mode, modes, events } = await tui(pi => {
 			pi.on("mode_changed", async (event, ctx) => {
-				if (event.state.vibe.status !== "active") return;
-				await ctx.sessionModes!.set({ mode: "vibe", action: "exit" });
+				if (event.state.plan.status !== "active") return;
+				await ctx.sessionModes!.set({ mode: "plan", action: "exit" });
 			});
 		});
-		changed(await modes.set({ mode: "vibe", action: "enter" }));
-		// The chaining handler exits vibe from the entry's `mode_changed`; both transitions
-		// are reported asynchronously, so wait for the pair to land.
-		for (let i = 0; i < 100 && events.length < 2; i++) await Bun.sleep(10);
+		await mode.handlePlanModeCommand();
+		// `mode_changed` is emitted without being awaited, so wait for both deliveries.
+		const delivered = async (budget: number): Promise<void> => {
+			if (events.length >= 2 || budget === 0) return;
+			await Bun.sleep(5);
+			return delivered(budget - 1);
+		};
+		await delivered(400);
 		// The chaining handler runs first, so the recorder may see the nested exit before the entry.
-		expect(events.map(event => `${event.previous.vibe.status}->${event.state.vibe.status}`).sort()).toEqual([
+		expect(events.map(event => `${event.previous.plan.status}->${event.state.plan.status}`).sort()).toEqual([
 			"active->inactive",
 			"inactive->active",
 		]);
-		expect(modes.getState().vibe.status).toBe("inactive");
-		await mode.handlePlanModeCommand();
-		await Bun.sleep(0);
-		expect(modes.getState().plan.status).toBe("active");
-		expect(
-			events.some(event => event.previous.plan.status === "inactive" && event.state.plan.status === "active"),
-		).toBe(true);
+		expect(modes.getState().plan.status).toBe("inactive");
 	});
 
 	it("refuses a nested call from the transition's own goal_updated handler instead of deadlocking", async () => {
@@ -439,6 +437,7 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 		for (const request of [
 			{ mode: "goal", action: "enter", objective: " " },
 			{ mode: "goal", action: "enter", objective: "x", tokenBudget: 0 },
+			{ mode: "loop", action: "enter", prompt: "repeat" },
 			{ mode: "goal", action: "resume" },
 			{ mode: "turbo", action: "enter" },
 		]) {
@@ -455,7 +454,7 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 	it("refuses every transition when extension mode control is turned off, while state stays readable", async () => {
 		const { modes } = await tui(undefined, { "extensionHandlers.modeControl": false });
 		expect(refusal(await modes.set({ mode: "plan", action: "enter" }))).toBe("disabled");
-		expect(refusal(await modes.set({ mode: "vibe", action: "exit" }))).toBe("disabled");
+		expect(refusal(await modes.set({ mode: "goal", action: "drop" }))).toBe("disabled");
 		expect(modes.getState().plan.status).toBe("inactive");
 	});
 

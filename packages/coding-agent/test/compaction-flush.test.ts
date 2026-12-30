@@ -74,9 +74,38 @@ describe("queued builtins", () => {
 		expect(sessionId()).toBe("new");
 		expect(requests).toEqual([]);
 	});
+
+	test("a queued builtin's inline prompt starts a turn without sending the slash text", async () => {
+		const { ctx, helpers, requests } = makeBuiltinCtx([{ text: "/force:read investigate", mode: "followUp" }]);
+		const setForcedToolChoice = mock((_tool: string) => {});
+		Object.assign(ctx.session, { setForcedToolChoice });
+		await helpers.flushCompactionQueue({ willRetry: false });
+		expect(requests.map(r => r.text)).toEqual(["investigate"]);
+		expect(setForcedToolChoice).toHaveBeenCalledWith("read");
+	});
 });
 
-describe("flushCompactionQueue drain failures", () => {
+describe("flushCompactionQueue dispatch", () => {
+	test.each([
+		["all-slash", [{ text: "/void-cmd", mode: "steer" }]],
+		[
+			"pre-command",
+			[
+				{ text: "/void-cmd", mode: "steer" },
+				{ text: "plain follow-up", mode: "followUp" },
+			],
+		],
+	] as Array<[string, CompactionQueuedMessage[]]>)(
+		"%s drain dispatches a locally handled command without queueing it",
+		async (_name, queued) => {
+			const { ctx, flush, prompt } = makeCtx(queued);
+			await flush();
+			await tick();
+			expect(prompt).toHaveBeenCalledWith("/void-cmd", { images: undefined, richText: undefined });
+			expect(ctx.compactionQueuedMessages).toEqual([]);
+		},
+	);
+
 	test("failed drain restores the queue", async () => {
 		const queued: CompactionQueuedMessage[] = [{ text: "queued body", mode: "steer" }];
 		const { ctx, flush } = makeCtx(queued, "throw");

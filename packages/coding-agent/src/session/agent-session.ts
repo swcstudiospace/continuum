@@ -12439,21 +12439,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// Slash/custom-command handling below rewrites `text`; keep the original
 		// so a dropped prompt is handed back exactly as the user typed it.
 		const typedText = options?.typedText ?? text;
-		// Model-bound admission: the prompt's own turn or a queue. Local commands get only `onPromptAdmitted`.
-		const reachedAgent = options?.onPromptReachedAgent;
-		const onPromptReachedAdmitted = reachedAgent
-			? () => {
-					reachedAgent();
-					options?.onPromptAdmitted?.();
-				}
-			: options?.onPromptAdmitted;
 		// A prompt that lands on a queue reaches the agent there: its follow-ups queue right behind it.
 		const onPromptQueuedAdmitted = followUps
 			? () => {
 					followUps.release();
-					onPromptReachedAdmitted?.();
+					options?.onPromptAdmitted?.();
 				}
-			: onPromptReachedAdmitted;
+			: options?.onPromptAdmitted;
 		// A subagent owns a local command surface: a user-authored slash command runs
 		// against its own session (output lands in its transcript) instead of being
 		// sent to the model. Agent-attributed prompts (the task executor's assignment
@@ -12712,7 +12704,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		try {
 			dispatchResult = await this.#promptWithMessage(message, input.display, {
 				...options,
-				onPromptAdmitted: onPromptReachedAdmitted,
+				onPromptAdmitted: options?.onPromptAdmitted,
 				followUpBatch: followUps,
 				clientOwned: true,
 				images: normalizedImages,

@@ -497,8 +497,17 @@ describe("InteractiveMode tray", () => {
 		const item = "anthropic/claude-sonnet-4-6";
 		picker.handlers.onActivate?.(item, { type: "activate", key: "", item });
 
-		// The cards reflect the switch before either agent has answered using its new model.
-		expect(await label()).toBe("claude-sonnet-4-6 · high");
+		// The cards reflect the switch before either agent has answered using its new model. The switch
+		// itself is asynchronous, so look again until both agents hold it rather than after one fixed wait.
+		const switched = async (tries = 30): Promise<unknown> => {
+			const text = await label();
+			const done =
+				text === "claude-sonnet-4-6 · high" &&
+				other.model?.id === "claude-sonnet-4-6" &&
+				other.thinkingLevel === ThinkingLevel.High;
+			return done || tries === 0 ? text : switched(tries - 1);
+		};
+		expect(await switched()).toBe("claude-sonnet-4-6 · high");
 		expect(other.model?.id).toBe("claude-sonnet-4-6");
 		expect(other.thinkingLevel).toBe(ThinkingLevel.High);
 		expect(session.model).toBe(rootModel);

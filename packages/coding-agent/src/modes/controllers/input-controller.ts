@@ -691,20 +691,16 @@ export class InputController {
 		richText: readonly RichTextPart[] | undefined,
 		images: ImageContent[] | undefined,
 		imageLinks: readonly (string | undefined)[] | undefined,
-		onForwarded: (forwarded: boolean) => void,
-		onError?: () => void,
 		audios?: AudioContent[],
 	): Promise<void> {
 		try {
-			const forwarded = await this.ctx.withLocalSubmission(
+			await this.ctx.withLocalSubmission(
 				text,
 				() => this.ctx.session.prompt(text, { streamingBehavior: "steer", images, audios, richText }),
 				{ imageCount: images?.length ?? 0, richText },
 			);
-			onForwarded(forwarded);
 		} catch (error) {
 			this.#restoreFailedSubmission(richText ?? text, images, imageLinks, error);
-			onError?.();
 		}
 	}
 
@@ -1294,7 +1290,7 @@ export class InputController {
 		}
 
 		// Side-channel panels own Esc for cancellation or closing before
-		// loop mode, maintenance, or the underlying main turn.
+		// maintenance or the underlying main turn.
 		// Active context maintenance owns Esc: compaction and retry backoff advertise
 		// "(esc to cancel)". Dispatch on live session state instead of
 		// swapping Esc handlers — interleaved start/end events used
@@ -1910,8 +1906,7 @@ export class InputController {
 			} finally {
 				hooksDone.resolve();
 			}
-			const submittedCommand = parseSlashCommand(text);
-			const submittedMode = submittedCommand?.name;
+			const submittedMode = parseSlashCommand(text)?.name;
 			const draftDetached = submittedMode !== undefined && DETACHED_DRAFT_COMMANDS.has(submittedMode);
 
 			if (!text && !hasInputImages && !richText?.length) return;
@@ -1958,7 +1953,7 @@ export class InputController {
 					return;
 				}
 				// A returned string is the remaining prompt; history keeps the original
-				// slash command so Up Arrow recalls the full command line, not just its trailing prompt.
+				// slash command so Up Arrow recalls the command, not just its prompt.
 				const remaining = this.#settleSlashCommand(text, slashResult, richText);
 				if (remaining === undefined) return;
 				if (remaining !== text) {
@@ -2011,11 +2006,9 @@ export class InputController {
 
 			// Handle skill commands (/skill:name [args]). Enter ⇒ steer (matches the
 			// free-text Enter semantics below); Ctrl+Enter routes through `handleFollowUp`.
-			// During compaction, queue immediately so bash/python/loop-mode branches do
+			// During compaction, queue immediately so bash/python branches do
 			// not consume the skill before the compaction-resume path re-parses it.
 			if (isKnownSkillCommand(this.ctx, text, richText)) {
-				// Capture here too: this branch's own early returns below would
-				// otherwise skip the non-skill capture further down.
 				if (this.ctx.session.isCompacting) {
 					const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
 					this.ctx.queueCompactionMessage(text, "steer", images, { richText });
@@ -2139,7 +2132,7 @@ export class InputController {
 				// (a user-role `message_start` event) leaves any draft the user has
 				// typed since queuing intact. Same protection as #783, applied to
 				// the streaming/queue path.
-				await this.#promptSteer(text, richText, images, inputImageLinks, () => {}, undefined, inputAudios);
+				await this.#promptSteer(text, richText, images, inputImageLinks, inputAudios);
 				this.ctx.updatePendingMessagesDisplay();
 				return;
 			}
@@ -2170,7 +2163,7 @@ export class InputController {
 				// `streamingBehavior: "steer"` preserves the typed-message queueing
 				// semantics instead of throwing AgentBusyError.
 				const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
-				await this.#promptSteer(text, richText, images, inputImageLinks, () => {}, undefined, inputAudios);
+				await this.#promptSteer(text, richText, images, inputImageLinks, inputAudios);
 				this.ctx.updatePendingMessagesDisplay();
 			}
 			this.ctx.composer.addToHistory(text, richText);

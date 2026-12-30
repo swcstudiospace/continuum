@@ -2233,7 +2233,7 @@ describe("ACP agent", () => {
 
 		const names = advertisedCommands(harness, sessionId).map(command => command.name);
 		expect(names).toEqual(expect.arrayContaining(["fast", "plan", "retry", "force", "handoff", "skill:sample"]));
-		const hidden = ["settings", "copy", "loop", "login", "new", "fork", "btw", "delete", "resume"];
+		const hidden = ["settings", "copy", "login", "new", "fork", "btw", "delete", "resume"];
 		hidden.push("agents", "extensions", "hotkeys");
 		expect(names.filter(name => hidden.includes(name))).toEqual([]);
 	});

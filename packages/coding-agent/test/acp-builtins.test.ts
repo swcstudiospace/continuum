@@ -307,7 +307,6 @@ describe("ACP builtin slash commands", () => {
 		"/not-a-real-command-xyz",
 		"/wt feature",
 		"/omfg some complaint",
-		"/loop 3 x",
 		"/reset-usage active",
 		"/login",
 		"/logout",

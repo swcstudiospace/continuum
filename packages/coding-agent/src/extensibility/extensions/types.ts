@@ -1097,7 +1097,7 @@ export interface ExtensionContext {
 	 */
 	openPlanReview(): Promise<boolean>;
 	/**
-	 * Query and control the built-in plan, vibe, and goal modes. Interactive (TUI) sessions
+	 * Query and control the built-in plan, vibe, precise, and goal modes. Interactive (TUI) sessions
 	 * only: `undefined` in print, JSON, RPC, and ACP modes and in subagents.
 	 */
 	sessionModes?: ExtensionSessionModes;
