@@ -293,10 +293,12 @@ The data plane runs on `cosmo-databend` alloc `5d184ab1` and `cosmo-nats`
 alloc `b7745f0d`; both survived Wanda's Docker-GC interval after the
 `container = false` fix (zero `removed untracked container` entries after the
 agent restart). Live suites passed: boot connections 2/2 (root environment),
-data plane 1/1, engine 1/1, Cosmo Core 10/11 — the one failure is the live
-Cosmo host's archived `agentos_fs_list` (`the kept surface is closed` in host
-release `17e3dbda`), while its host route is proven by `durable_status`. Full
-receipt: `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
+data plane 1/1, engine 1/1, Cosmo Core 11/11 green. The initial 10/11 run hit
+the live Cosmo host's archived `agentos_fs_list` (`the kept surface is closed`
+in host release `17e3dbda`); the HOST-BOUND leg was replaced with the served
+`ast_grep` tool, with connector and Cosmo Core host transport verified (host
+route also proven by `durable_status`). Full receipt:
+`.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
 
 ## Rollback
 

@@ -102,4 +102,4 @@ Full details: `milestones/v1.0-ROADMAP.md`; audit: `milestones/v1.0-MILESTONE-AU
 2. Nomad job and merged agent config validate; no literal secrets
 3. Runbook covers install, verification and rollback
 
-**Live deployment (2026-12-30)**: deployed `continuum-harness` (alloc `00acd8d2`, service `127.0.0.1:29909`, deployment `f93f3b8a` successful) with all four boot connections ok, `cosmo-databend`/`cosmo-nats` stable after disabling cross-agent Docker container GC, and live suites green except the live host's archived `agentos_fs_list` (host route proven via `durable_status`). Receipt: `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
+**Live deployment (2026-12-30)**: deployed `continuum-harness` (alloc `00acd8d2`, service `127.0.0.1:29909`, deployment `f93f3b8a` successful) with all four boot connections ok, `cosmo-databend`/`cosmo-nats` stable after disabling cross-agent Docker container GC, and live suites fully green — Cosmo Core 11/11 after the initial host-bound failure on archived `agentos_fs_list` was resolved by switching the HOST-BOUND leg to served `ast_grep`. Receipt: `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
