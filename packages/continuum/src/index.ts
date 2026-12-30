@@ -9,4 +9,5 @@ export * from "./flow";
 export * from "./generate";
 export * from "./ledger";
 export * from "./machine";
+export * from "./service";
 export * from "./unfold";
