@@ -53,6 +53,8 @@ import { type ShellInspectorSource, shellVizEventAction } from "../apps/shell-vi
 import { sanitizeDisplaySingleLine } from "../../extensibility/inventory/display-text";
 import { recentActivityLine } from "../overlays/pickers/agent-hub-model";
 import type { HubRecentLine } from "../styles/pickers/agent-hub";
+import type { Phase } from "@swcstudio/continuum-kernel/machine";
+import { toolPhases } from "../../continuum/board";
 import type { ToolTerm } from "../styles/tools/look";
 import type { ToolActivity, ToolPresenter, ToolResult, ToolView, ToolViewState } from "../tools/contract";
 import { defaultPresenter } from "../tools/default";
@@ -1090,6 +1092,25 @@ function hasTextHead(view: ToolView): boolean {
 	if (head.command !== undefined && typeof head.command !== "string") return false;
 	return head.meta === undefined || (Array.isArray(head.meta) && head.meta.every(isText));
 }
+
+const PHASE_TONES: Readonly<Record<Phase, TspTone>> = {
+	proposed: "muted",
+	active: "accent",
+	gated: "warning",
+	held: "error",
+	landed: "success",
+};
+
+/** `node` showing its call's phase: a badge natively, a tag on the card's first row in the terminal. */
+export function withPhase(node: ToolNodeProps, phase: Phase | undefined): ToolNodeProps {
+	if (!phase) return node;
+	return {
+		...node,
+		badges: [...(node.badges ?? []), { text: phase, tone: PHASE_TONES[phase] }],
+		term: { ...node.term, continuumPhase: phase },
+	};
+}
+
 /** The transcript tool block of `call`. */
 export function ToolBlock(props: { readonly call: ToolCall }): JSXNode {
 	const call = props.call;
@@ -1117,7 +1138,7 @@ export function ToolBlock(props: { readonly call: ToolCall }): JSXNode {
 	const nodeProps = computed(() => {
 		const state = call.state();
 		const result = facts.result();
-		return toolNodeProps({
+		const node = toolNodeProps({
 			id: call.id,
 			name: call.name,
 			label: call.label,
@@ -1143,6 +1164,7 @@ export function ToolBlock(props: { readonly call: ToolCall }): JSXNode {
 			showImages: facts.showImages(),
 			imageLinks: imageLinks(),
 		});
+		return withPhase(node, toolPhases()?.phaseOf(call.id));
 	});
 	// The block going away takes its inspector with it and ends a playing replay.
 	onCleanup(() => call.closeShellInspector());

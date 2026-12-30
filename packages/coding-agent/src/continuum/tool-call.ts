@@ -10,7 +10,7 @@ import type { Settings } from "../config/settings";
 import type { ToolTier } from "../tools/approval";
 import { type ContinuumJournal, sessionCosmo } from "./journal";
 import { wandaPolicy, wandaVerdict } from "./policy";
-import { cfgContinuumRecord } from "./settings";
+import { cfgContinuumInterface, cfgContinuumRecord } from "./settings";
 
 export class ContinuumToolCall {
 	readonly #policy: Policy | undefined;
@@ -93,7 +93,8 @@ export function openToolCall(call: {
 	const { settings } = call;
 	if (!settings) return undefined;
 	const policy = wandaPolicy(settings);
-	const record = cfgContinuumRecord.get(settings);
+	// The interface draws the recorded graph, so it records too.
+	const record = cfgContinuumRecord.get(settings) || cfgContinuumInterface.get(settings);
 	if (!policy && !record) return undefined;
 	const journal = record ? call.journal() : undefined;
 	const node = journal ? sessionCosmo(journal).open(`call:${call.toolCallId}`) : undefined;

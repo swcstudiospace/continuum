@@ -17,6 +17,8 @@
  *   (while images are on), each after a blank row; the look leaves their
  *   placeholders out.
  */
+import type { Phase } from "@swcstudio/continuum-kernel/machine";
+import { PHASE_LOOK } from "../../dock/phases";
 import type { UiNode } from "@swcstudio/continuum-tui";
 import { anchoredRise } from "@swcstudio/continuum-tui/driver/images/anchor";
 import { coveredCells, hasGraphics } from "@swcstudio/continuum-tui/driver/output/ansi";
@@ -28,7 +30,7 @@ import {
 	type PaintContext,
 } from "@swcstudio/continuum-tui/term/paint";
 import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
-import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { truncate, visibleWidth, sliceColumns } from "@swcstudio/continuum-tui/text/width";
 import { formatDuration } from "@swcstudio/continuum-utils";
 import { spinnerIndex } from "@swcstudio/continuum-tui/term/painters/spinner";
 import { imageLabel, paintImage } from "@swcstudio/continuum-tui/term/painters/image";
@@ -266,7 +268,37 @@ function paintCompact(node: UiNode, cx: PaintContext): Block {
 	};
 }
 
+/** What a card's heading fills its width with: blanks, rules and the closing corner. */
+const TRAILING_FILL = /[\s─━═╮┐╗]+$/u;
+/** A framed heading's closing corner, kept after the tag. */
+const CLOSING_CORNER = /[╮┐╗+]$/u;
+
+/** The card's first drawn row ends in its phase; a row too long for both is cut to keep the tag. */
+function tagPhase(block: Block, phase: Phase, cx: PaintContext): Block {
+	const at = block.rows.findIndex(row => Bun.stripANSI(row).trim().length > 0);
+	if (at < 0) return block;
+	const look = PHASE_LOOK[phase];
+	const tag = cx.theme.fg(look.color, `${cx.theme.symbols.symbol(look.symbol)} ${phase}`);
+	const row = block.rows[at]!;
+	const plain = Bun.stripANSI(row).trimEnd();
+	const width = visibleWidth(plain);
+	const corner = CLOSING_CORNER.test(plain) ? ` ${sliceColumns(row, width - 1, width)}` : "";
+	const room = cx.width - visibleWidth(tag) - visibleWidth(corner) - 1;
+	if (room < 1) return block;
+	// A trailing rule or tint padding is cut silently; only cut text takes an ellipsis.
+	const drawn = visibleWidth(plain.replace(TRAILING_FILL, ""));
+	const rows = [...block.rows];
+	rows[at] = `${truncate(row, room, drawn > room ? "…" : "")} ${tag}${corner}`;
+	return { ...block, rows };
+}
+
 function paintToolBlock(node: UiNode, cx: PaintContext): Block {
+	const block = paintCard(node, cx);
+	const phase = toolProps(node).term?.continuumPhase;
+	return phase ? tagPhase(block, phase, cx) : block;
+}
+
+function paintCard(node: UiNode, cx: PaintContext): Block {
 	const props = toolProps(node);
 	if (props.term?.compact) return paintCompact(node, cx);
 	if (cx.height !== undefined) return paintAllocated(node, cx, cx.height);

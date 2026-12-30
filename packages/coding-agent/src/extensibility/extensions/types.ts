@@ -391,6 +391,8 @@ export type AutocompleteProviderFactory = (current: AutocompleteProvider) => Aut
 
 /** The renderings of a tool-approval prompt passed to `ExtensionUIContext.approve()`. */
 export interface ExtensionApprovalPrompt {
+	/** The call being asked about, so a host can point at it. */
+	toolCallId?: string;
 	full: string;
 	compact: string;
 	/** A `bash` call's command, untruncated (redacted as the prompts are), for a host that draws it as shell. */

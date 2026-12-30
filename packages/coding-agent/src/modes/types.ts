@@ -1,4 +1,5 @@
 import type { AgentMessage, AgentTool } from "@swcstudio/continuum-agent-core";
+import type { ContinuumBoard } from "../continuum/board";
 import type { CompactionOutcome } from "@swcstudio/continuum-agent-core/compaction";
 import type { AssistantMessage, AudioContent, ImageContent, Model, Usage, UsageReport } from "@swcstudio/continuum-ai";
 import type { Accessor, JSXNode, KeyEvent, Signal, UiNode } from "@swcstudio/continuum-tui";
@@ -173,6 +174,8 @@ export interface DockModels {
 	readonly jobs: JobLinesModel;
 	/** `todo` slot (and natively the activity line): the plan. Fed through {@link InteractiveModeContext.setTodos}. */
 	readonly todo: TodoHudModel;
+	/** `phases` slot (`continuum.interface`): the session's phase graph. */
+	readonly phases: ContinuumBoard;
 	/** `subagents` slot: running agents. `onFocus`/`onToggle` are wired by the interactive mode. */
 	readonly subagents: SubagentHudModel;
 	/** `pendingMessages` slot: steering / follow-up queue. Fed through {@link InteractiveModeContext.updatePendingMessagesDisplay}. */

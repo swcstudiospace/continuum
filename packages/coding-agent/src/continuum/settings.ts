@@ -56,6 +56,19 @@ export const cfgContinuumTools = register({
 	},
 });
 
+export const cfgContinuumInterface = register({
+	id: "continuum.interface",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "interaction",
+		group: "Continuum",
+		label: "Continuum Interface",
+		description:
+			"Show the phase graph over the input box and each tool call's phase on its card. Records transitions while on.",
+	},
+});
+
 export const cfgContinuumRecord = register({
 	id: "continuum.record",
 	type: "boolean",

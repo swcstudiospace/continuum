@@ -6,24 +6,17 @@
  * phase machine, not re-sent by a loop.
  */
 import { type GraphNode, projectGraph } from "@swcstudio/continuum-kernel/cosmo/projection";
-import { sanitizeText } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import { reportTextView } from "../modes/controllers/command-views";
 import type { SessionEntry } from "../session/session-entries";
 import { clearSubmittedText } from "../slash-commands/helpers/draft";
 import { parseSubcommand, usage } from "../slash-commands/helpers/parse";
 import type { SlashCommandSpec } from "../slash-commands/types";
+import { oneLine } from "./board";
 import { transitionRecords } from "./journal";
-import { cfgContinuumRecord } from "./settings";
+import { cfgContinuumInterface, cfgContinuumRecord } from "./settings";
 
 const MAX_REASON = 120;
-
-/** Recorded text comes from providers, tools and session files: no control sequence or bidi override reaches the terminal. */
-function oneLine(text: string): string {
-	return sanitizeText(text)
-		.replace(/\p{Bidi_Control}/gu, "")
-		.replace(/\s+/g, " ");
-}
 
 function graphLine(node: GraphNode): string {
 	const reason =
@@ -47,7 +40,7 @@ function graphText(branch: readonly SessionEntry[], settings: Settings): string 
 	const nodes = projectGraph(transitionRecords(branch));
 	return nodes.length > 0
 		? nodes.map(graphLine).join("\n")
-		: cfgContinuumRecord.get(settings)
+		: cfgContinuumRecord.get(settings) || cfgContinuumInterface.get(settings)
 			? "No tool calls recorded yet."
 			: "No transitions recorded. Enable the `continuum.record` setting.";
 }
