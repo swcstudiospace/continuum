@@ -12,15 +12,7 @@ const tick = async () => {
 	await Promise.resolve();
 };
 
-function makeCtx(
-	initialQueue: CompactionQueuedMessage[],
-	loopPrompt?: string,
-	promptBehavior: "forward" | "consume" | "throw" = "consume",
-) {
-	let currentLoopPrompt = loopPrompt;
-	const pauseLoop = mock(() => {
-		currentLoopPrompt = undefined;
-	});
+function makeCtx(initialQueue: CompactionQueuedMessage[], promptBehavior: "forward" | "consume" | "throw" = "consume") {
 	// Mirror AgentSession.prompt: a void custom command is consumed locally (false) instead of starting a turn.
 	const prompt = mock(async (text: string): Promise<boolean> => {
 		if (promptBehavior === "throw") throw new Error("attachment too large");
@@ -44,16 +36,9 @@ function makeCtx(
 		updatePendingMessagesDisplay: mock(() => {}),
 		showError: mock((_msg: string) => {}),
 		showStatus: mock((_msg: string) => {}),
-		get loopPrompt() {
-			return currentLoopPrompt;
-		},
-		set loopPrompt(value: string | undefined) {
-			currentLoopPrompt = value;
-		},
-		pauseLoop,
 	} as unknown as InteractiveModeContext;
 	const flush = () => new UiHelpers(ctx).flushCompactionQueue({ willRetry: false });
-	return { ctx, prompt, pauseLoop, flush, getLoopPrompt: () => currentLoopPrompt };
+	return { ctx, prompt, flush };
 }
 
 function makeBuiltinCtx(queue: CompactionQueuedMessage[]) {
@@ -89,54 +74,15 @@ describe("queued builtins", () => {
 		expect(sessionId()).toBe("new");
 		expect(requests).toEqual([]);
 	});
-
-	test("a queued builtin's inline prompt starts a turn without sending the slash text", async () => {
-		const { ctx, helpers, requests } = makeBuiltinCtx([{ text: "/continuum loop 2 investigate", mode: "followUp" }]);
-		ctx.handleLoopCommand = async () => "investigate";
-		await helpers.flushCompactionQueue({ willRetry: false });
-		expect(requests.map(r => r.text)).toEqual(["investigate"]);
-	});
 });
 
-describe("flushCompactionQueue loop parking", () => {
-	test.each([
-		["all-slash", [{ text: "/void-cmd", mode: "steer" }]],
-		[
-			"pre-command",
-			[
-				{ text: "/void-cmd", mode: "steer" },
-				{ text: "plain follow-up", mode: "followUp" },
-			],
-		],
-	] as Array<[string, CompactionQueuedMessage[]]>)(
-		"%s drain parks the loop when the body is consumed locally",
-		async (_name, queued) => {
-			const { flush, prompt, pauseLoop, getLoopPrompt } = makeCtx(queued, "/void-cmd");
-			await flush();
-			await tick();
-			expect(prompt).toHaveBeenCalledWith("/void-cmd", { images: undefined, richText: undefined });
-			expect(pauseLoop).toHaveBeenCalledTimes(1);
-			expect(getLoopPrompt()).toBeUndefined();
-		},
-	);
-
-	test("drain keeps the loop armed when the body starts a turn", async () => {
-		const { flush, pauseLoop, getLoopPrompt } = makeCtx([{ text: "plain body", mode: "steer" }], "plain body");
-		await flush();
-		await tick();
-		expect(pauseLoop).not.toHaveBeenCalled();
-		expect(getLoopPrompt()).toBe("plain body");
-	});
-
-	test("failed drain restores the queue and leaves loop state alone", async () => {
+describe("flushCompactionQueue drain failures", () => {
+	test("failed drain restores the queue", async () => {
 		const queued: CompactionQueuedMessage[] = [{ text: "queued body", mode: "steer" }];
-		const { ctx, flush, pauseLoop, getLoopPrompt } = makeCtx(queued, "queued body", "throw");
+		const { ctx, flush } = makeCtx(queued, "throw");
 		await flush();
 		await tick();
-		// Loop parking happens when the main turn later observes the rejection, not in the drain.
 		expect(ctx.compactionQueuedMessages).toEqual(queued);
-		expect(pauseLoop).not.toHaveBeenCalled();
-		expect(getLoopPrompt()).toBe("queued body");
 	});
 });
 
@@ -149,11 +95,7 @@ describe("flushCompactionQueue after a queued compaction", () => {
 			false,
 		],
 	])("%s", async (_name, branch, restored) => {
-		const { ctx, prompt, flush } = makeCtx(
-			[{ text: "held behind /compact", mode: "followUp" }],
-			undefined,
-			"forward",
-		);
+		const { ctx, prompt, flush } = makeCtx([{ text: "held behind /compact", mode: "followUp" }], "forward");
 		const restoreCompactionQueueToEditor = mock(() => {});
 		Object.assign(ctx, {
 			yieldCompaction: undefined,

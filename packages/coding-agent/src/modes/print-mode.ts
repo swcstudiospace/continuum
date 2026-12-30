@@ -15,7 +15,7 @@ import type { MCPManager } from "../mcp/manager";
 import { resolveMCPTimeoutMs } from "../mcp/timeout";
 import { MNEMOPI_NOTICE_SOURCE } from "../mnemopi/embedding-notice";
 import { type AgentSession, type AgentSessionEvent, SHUTDOWN_CONSOLIDATE_BUDGET_MS } from "../session/agent-session";
-import { toWireEvent } from "../session/loop-end-wire";
+import { toWireEvent } from "../session/run-end-wire";
 import { COST_GATE_NOTICE_SOURCE } from "../session/cost-gate";
 import { CREDENTIAL_DISABLED_NOTICE_SOURCE } from "../session/credential-disabled-notice";
 import { OUTPUT_SCHEMA_NO_RESULT_EXIT_CODE } from "../cli/output-schema";
@@ -112,7 +112,7 @@ function stripProviderPayload<T extends AgentMessage>(message: T): T {
  * - `providerPayload` is transport-native replay state, opaque and useless
  *   outside this process.
  * - Loop pauses and the run's end keep the JSON stream's per-loop `agent_end`
- *   shape (`isTerminal`, `yielded`, `awaitingAsyncWork`; see `loop-end-wire.ts`).
+ *   shape (`isTerminal`, `yielded`, `awaitingAsyncWork`; see `run-end-wire.ts`).
  */
 export function printableEvent(sessionEvent: AgentSessionEvent): unknown {
 	const event = toWireEvent(sessionEvent);

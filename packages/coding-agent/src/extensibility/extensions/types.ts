@@ -53,7 +53,6 @@ import type {
 } from "@swcstudio/continuum-agent-core";
 import type { CompactionResult } from "@swcstudio/continuum-agent-core/compaction";
 import type { ContextUsage } from "../../modes/view-model/status-line/types";
-import type { LoopConditionConfig } from "../../modes/view-model/status-line/loop";
 import type { LivePhase } from "../../modes/view-model/apps/live-visualizer";
 import type { ConfiguredThinkingLevel } from "../../utils/render-utils";
 import type { ContextBreakdown } from "../../session/context-usage";
@@ -106,7 +105,6 @@ import type { LiveTranscript } from "../../live/controller";
 import type { ExecOptions, ExecResult } from "../../exec/exec";
 import type * as PiCodingAgent from "../../index";
 import type { LocalProtocolOptions } from "../../internal-urls/local-protocol";
-import type { LoopLimitConfig } from "../../modes/loop-limit";
 import type { MemoryRuntimeContext } from "../../memory-backend";
 import type { AsyncJobManagerApi } from "../../async/job-manager";
 import type { AsyncJobSnapshot, SendUserMessageOptions } from "../../session/agent-session";
@@ -1099,7 +1097,7 @@ export interface ExtensionContext {
 	 */
 	openPlanReview(): Promise<boolean>;
 	/**
-	 * Query and control the built-in plan, vibe, goal, and loop modes. Interactive (TUI) sessions
+	 * Query and control the built-in plan, vibe, and goal modes. Interactive (TUI) sessions
 	 * only: `undefined` in print, JSON, RPC, and ACP modes and in subagents.
 	 */
 	sessionModes?: ExtensionSessionModes;
@@ -1822,16 +1820,12 @@ export interface PlanReviewResolvedEvent {
 /**
  * An explicit, idempotent mode transition. Requesting a state that already holds succeeds with
  * `changed: false`. No transition submits a prompt; send one separately (e.g. `pi.sendUserMessage`).
- * Plan `exit` leaves plan mode fully without approving the plan or deleting its draft. Loop `prompt`
- * sets the text repeated after each turn ends (otherwise the user's next typed prompt); on an active
- * loop it replaces that text, and on a paused loop `enter` resumes it.
+ * Plan `exit` leaves plan mode fully without approving the plan or deleting its draft.
  */
 export type SessionModeRequest =
 	| { mode: "plan" | "vibe" | "precise"; action: "enter" | "exit" }
 	| { mode: "goal"; action: "enter"; objective: string; tokenBudget?: number }
-	| { mode: "goal"; action: "pause" | "resume" | "drop" }
-	| { mode: "loop"; action: "enter"; prompt?: string; limit?: LoopLimitConfig; condition?: LoopConditionConfig }
-	| { mode: "loop"; action: "exit" };
+	| { mode: "goal"; action: "pause" | "resume" | "drop" };
 
 /** Detached snapshot of the built-in session modes. */
 export interface SessionModeState {
@@ -1839,7 +1833,6 @@ export interface SessionModeState {
 	vibe: { status: "inactive" | "active" };
 	precise: { status: "inactive" | "active" };
 	goal: { status: "inactive" | "active" | "paused"; objective?: string; tokenBudget?: number };
-	loop: { status: "inactive" | "active" | "paused" };
 }
 
 /**

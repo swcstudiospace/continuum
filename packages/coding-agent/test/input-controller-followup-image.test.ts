@@ -13,7 +13,7 @@ const image = pngImage("aW1hZ2U=");
 function followUp(isStreaming: boolean, text: string, images: ImageContent[] = [image], links?: string[]) {
 	const handleGoalModeCommand = vi.fn(async (_prompt?: string, _input?: unknown) => true);
 	const t = createInputContext({
-		ctx: { loopModeEnabled: false, goalModeEnabled: false, handleGoalModeCommand },
+		ctx: { goalModeEnabled: false, handleGoalModeCommand },
 		session: { isStreaming },
 	});
 	t.editor.pendingImages.push(...images);

@@ -55,14 +55,11 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function createStub(opts: { isStreaming?: boolean; isCompacting?: boolean; loopModeEnabled?: boolean } = {}) {
+function createStub(opts: { isStreaming?: boolean; isCompacting?: boolean } = {}) {
 	const promptCustomMessage = vi.fn(async (_message: SkillMessage, _options?: unknown) => {});
 	const t = createInputContext({
 		ctx: {
 			skillCommands,
-			loopModeEnabled: opts.loopModeEnabled ?? false,
-			setLoopPrompt: vi.fn((_prompt: string) => {}),
-			armLoopAutoSubmit: vi.fn(),
 			handleGoalModeCommand: vi.fn(async (_rest?: string) => {}),
 			queueCompactionMessage: vi.fn(),
 			optimisticSkillMessagePending: false,
@@ -113,20 +110,6 @@ describe("InputController skill queue chip metadata", () => {
 			richText: [SKILL_INPUT],
 		});
 		expect(t.promptCustomMessage).not.toHaveBeenCalled();
-	});
-
-	it("captures the loop prompt for a /skill: submission, dispatched or queued during compaction (regression: /loop never resubmitted a skill prompt)", async () => {
-		const idle = createStub({ loopModeEnabled: true });
-		await idle.submit(SKILL_INPUT);
-		expect(idle.promptCustomMessage).toHaveBeenCalledTimes(1);
-		expect(idle.ctx.armLoopAutoSubmit).toHaveBeenCalledTimes(1);
-
-		const compacting = createStub({ loopModeEnabled: true, isCompacting: true });
-		await compacting.submit(SKILL_INPUT);
-		expect(compacting.ctx.queueCompactionMessage).toHaveBeenCalledWith(SKILL_INPUT, "steer", undefined, {
-			richText: [SKILL_INPUT],
-		});
-		for (const t of [idle, compacting]) expect(t.ctx.setLoopPrompt).toHaveBeenCalledWith(SKILL_INPUT);
 	});
 
 	it("keeps a draft typed while a Ctrl+Enter skill submission was failing", async () => {
@@ -206,7 +189,7 @@ describe("InputController optimistic skill row (#8895)", () => {
 });
 
 describe("compaction skill re-invocation", () => {
-	function drain(queued: CompactionQueuedMessage[], loopModeEnabled = false) {
+	function drain(queued: CompactionQueuedMessage[]) {
 		const called = Promise.withResolvers<void>();
 		const promptCustomMessage = vi.fn(async (_message: SkillMessage, _options?: unknown) => called.resolve());
 		const session = {
@@ -220,8 +203,6 @@ describe("compaction skill re-invocation", () => {
 		const ctx = {
 			skillCommands,
 			compactionQueuedMessages: queued,
-			loopModeEnabled,
-			armLoopAutoSubmit: vi.fn(),
 			updatePendingMessagesDisplay: vi.fn(),
 			showError: vi.fn(),
 			isKnownSlashCommand: () => false,
@@ -231,13 +212,6 @@ describe("compaction skill re-invocation", () => {
 		} as unknown as InteractiveModeContext;
 		return { ctx, session, promptCustomMessage, called: called.promise };
 	}
-
-	it("arms the loop after re-invoking a queued skill (regression: /loop never resubmitted after compaction)", async () => {
-		const { ctx, called } = drain([{ text: SKILL_INPUT, mode: "steer" }], true);
-		await new UiHelpers(ctx).flushCompactionQueue({ willRetry: false });
-		await called;
-		expect(ctx.armLoopAutoSubmit).toHaveBeenCalledTimes(1);
-	});
 
 	it("re-invokes a queued skill as a user-attributed skill prompt", async () => {
 		const image = pngImage("aGVsbG8=");

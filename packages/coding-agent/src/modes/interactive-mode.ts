@@ -272,16 +272,6 @@ import { SessionFocusController } from "./controllers/session-focus-controller";
 import { SSHCommandController } from "./controllers/ssh-command-controller";
 import { TanCommandController } from "./controllers/tan-command-controller";
 import { TodoCommandController } from "./controllers/todo-command-controller";
-import { evaluateLoopCondition, type LoopConditionVerdict } from "./loop-condition";
-import {
-	consumeLoopLimitIteration,
-	createLoopLimitRuntime,
-	isLoopDurationExpired,
-	isLoopLimitExhausted,
-	parseLoopArgs,
-	type LoopLimitConfig,
-} from "./loop-limit";
-import type { LoopConditionConfig, LoopLimitRuntime } from "./view-model/status-line/loop";
 import { OAuthManualInputManager } from "./oauth-manual-input";
 import { formatPersistenceNotice } from "./persistence-failure";
 import { hintUsage } from "../utils/usage-counter";
@@ -348,8 +338,6 @@ import {
 	cfgDisplayToolActivity,
 	cfgGitChildRepoDiscovery,
 	cfgGitEnabled,
-	cfgLoopConditionTimeoutMs,
-	cfgLoopMode,
 	cfgRecapEnabled,
 	cfgRecapIdleSeconds,
 	cfgShowHardwareCursor,
@@ -891,18 +879,12 @@ export class InteractiveMode implements InteractiveModeContext {
 	vibeModeEnabled = false;
 	preciseModeEnabled = false;
 	planModePlanFilePath: string | undefined = undefined;
-	loopModeEnabled = false;
-	loopModePaused = false;
-	loopPrompt: string | undefined = undefined;
-	loopLimit: LoopLimitRuntime | undefined = undefined;
-	loopCondition: LoopConditionConfig | undefined = undefined;
 	/** Last state reported through `mode_changed`; starts inactive so a restored session's modes are reported too. */
 	#reportedModeState: SessionModeState = {
 		plan: { status: "inactive" },
 		vibe: { status: "inactive" },
 		precise: { status: "inactive" },
 		goal: { status: "inactive" },
-		loop: { status: "inactive" },
 	};
 	#reportedModeKey = JSON.stringify(this.#reportedModeState);
 	/** A `ctx.sessionModes.set()` transition is running: concurrent calls are refused. */
@@ -916,10 +898,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		getState: () => this.#getSessionModeState(),
 		set: request => this.#setSessionMode(request),
 	};
-	/** Aborts the in-flight `--while` / `--until` evaluation so its child process cannot outlive the loop. */
-	#loopConditionAbort: AbortController | undefined;
-	#loopAutoSubmitTimer: NodeJS.Timeout | undefined;
-	#pendingLoopIterations = 0;
 	#todoAutoClearTimer: NodeJS.Timeout | undefined;
 	#todoAutoClearGeneration = 0;
 	readonly #judgmentBatchProgressClearTimers = new Map<string, NodeJS.Timeout>();
@@ -2541,10 +2519,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (options.suppressWelcomeIntro) this.#frame.welcome.skipIntro();
 		this.#idleMaintenanceActivity.scheduledTurn = target =>
 			target === this.session &&
-			(this.#goalContinuationTimer !== undefined ||
-				this.#pendingGoalContinuationTurns > 0 ||
-				this.#loopAutoSubmitTimer !== undefined ||
-				this.#pendingLoopIterations > 0);
+			(this.#goalContinuationTimer !== undefined || this.#pendingGoalContinuationTurns > 0);
 		this.#idleMaintenanceActivity.presentRecap = recap => this.#eventController.presentIdleRecap(recap);
 		this.syncIdleMaintenanceView();
 
@@ -2806,7 +2781,6 @@ export class InteractiveMode implements InteractiveModeContext {
 						aborted: event.message.stopReason === "aborted" || event.message.stopReason === "error",
 					});
 				}
-				// A terminal provider failure is not a loop yield: resubmitting would only append turns.
 				if (event.type === "agent_end") {
 					const last = event.messages.findLast(message => message.role === "assistant");
 					// The run closed: its /btw side topic hands back what it has not judged.
@@ -2816,11 +2790,6 @@ export class InteractiveMode implements InteractiveModeContext {
 						this.#btwController.endWorkingSpan(
 							last?.stopReason === "aborted" || last?.stopReason === "error" ? "stopped" : "finished",
 						);
-					if (last?.stopReason === "error" && this.loopModeEnabled && this.loopPrompt) {
-						this.pauseLoop();
-					} else if (this.onInputCallback) {
-						this.#scheduleLoopAutoSubmit();
-					}
 				}
 				void this.#handleGoalSessionEvent(event);
 			}),
@@ -3087,39 +3056,9 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.onInputCallback = undefined;
 			resolve(input);
 		};
-		this.#scheduleLoopAutoSubmit();
 		this.#scheduleGoalContinuation();
 
 		return await promise;
-	}
-
-	#scheduleLoopAutoSubmit(): void {
-		this.#cancelLoopAutoSubmit();
-		if (!this.loopModeEnabled || !this.loopPrompt || this.#isShuttingDown) return;
-		const prompt = this.loopPrompt;
-		const loopAction = cfgLoopMode.get(settings);
-		this.#deferLoopAutoSubmit(() => void this.#runLoopIteration(loopAction, prompt));
-	}
-
-	#deferLoopAutoSubmit(callback: () => void): void {
-		// Brief delay so the user has a chance to press Esc between iterations.
-		this.#loopAutoSubmitTimer = setTimeout(() => {
-			this.#loopAutoSubmitTimer = undefined;
-			try {
-				if (!this.loopModeEnabled || !this.onInputCallback) return;
-				callback();
-			} finally {
-				this.syncIdleMaintenanceView();
-			}
-		}, 800);
-	}
-
-	#cancelLoopAutoSubmit(): void {
-		if (this.#loopAutoSubmitTimer) {
-			clearTimeout(this.#loopAutoSubmitTimer);
-			this.#loopAutoSubmitTimer = undefined;
-			this.syncIdleMaintenanceView();
-		}
 	}
 
 	/** Goal continuation may submit: an idle prompt with an active goal, no pending input and an empty composer. */
@@ -3133,7 +3072,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	#scheduleGoalContinuation(): void {
 		this.cancelGoalContinuation();
-		if (this.loopModeEnabled || this.#isShuttingDown) return;
+		if (this.#isShuttingDown) return;
 		if (!cfgGoalContinuationModes.get(this.session.settings).includes("interactive")) return;
 		if (this.planModeEnabled || this.#goalSuppressNextContinuation) return;
 		if (!this.#goalContinuationReady()) return;
@@ -3193,193 +3132,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		return this.composer.text().trim().length > 0;
 	}
 
-	/** A loop iteration also holds while the user is composing: its submission would replace the draft. */
-	#isLoopIterationBlocked(): boolean {
-		return this.#isAutoSubmitBlocked() || this.#composerHasDraft();
-	}
-
-	#submitLoopPromptWhenReady(prompt: string): void {
-		if (!this.loopModeEnabled || this.loopPrompt !== prompt || !this.onInputCallback) return;
-		if (isLoopDurationExpired(this.loopLimit)) {
-			this.disableLoopMode("Loop time limit reached. Loop mode disabled.");
-			return;
-		}
-		if (this.#isLoopIterationBlocked()) {
-			this.#deferLoopAutoSubmit(() => this.#submitLoopPromptWhenReady(prompt));
-			return;
-		}
-		this.onInputCallback(this.startPendingSubmission({ text: prompt }));
-	}
-
-	/** One loop iteration; while it runs, idle maintenance treats the loop's next turn as scheduled. */
-	async #runLoopIteration(action: "prompt" | "compact" | "reset", prompt: string): Promise<void> {
-		this.#pendingLoopIterations++;
-		try {
-			await this.#loopIteration(action, prompt);
-		} finally {
-			this.#pendingLoopIterations--;
-			this.syncIdleMaintenanceView();
-		}
-	}
-
-	async #loopIteration(action: "prompt" | "compact" | "reset", prompt: string): Promise<void> {
-		if (!this.loopModeEnabled || this.loopPrompt !== prompt || !this.onInputCallback) return;
-		const defer = (): void => this.#deferLoopAutoSubmit(() => void this.#runLoopIteration(action, prompt));
-		// A reset must not run alongside vibe mode, including its in-flight entry.
-		const vibeBlocksReset = (): boolean =>
-			action === "reset" && (this.vibeModeEnabled || this.#vibeModeEntry !== undefined);
-		const vibeResetMessage = "Exit vibe mode before using reset loops. Loop mode disabled.";
-		if (this.#isAutoSubmitBlocked()) return defer();
-		if (vibeBlocksReset()) return this.disableLoopMode(vibeResetMessage);
-		// An exhausted budget ends the loop before the condition command runs one last time for nothing.
-		if (isLoopLimitExhausted(this.loopLimit)) return this.disableLoopMode("Loop limit reached. Loop mode disabled.");
-		// A draft holds the iteration but never outlives the budget.
-		if (this.#composerHasDraft()) return defer();
-		// The gate precedes the budget consume (a halt never burns an iteration) and follows the blocked check.
-		if (this.loopCondition && !(await this.#passesLoopCondition(prompt))) return;
-		// The gate awaited a child process: a turn or /vibe may have started meanwhile.
-		if (this.#isLoopIterationBlocked()) return defer();
-		if (vibeBlocksReset()) return this.disableLoopMode(vibeResetMessage);
-
-		if (!consumeLoopLimitIteration(this.loopLimit)) {
-			this.disableLoopMode("Loop limit reached. Loop mode disabled.");
-			return;
-		}
-		this.#syncLoopModeStatus();
-
-		if (action === "compact") {
-			await this.handleCompactCommand();
-		} else if (action === "reset") {
-			await this.handleClearCommand();
-		}
-		this.#submitLoopPromptWhenReady(prompt);
-	}
-
-	/** Evaluate the `--while` / `--until` condition; false when it said stop or the loop changed meanwhile. */
-	async #passesLoopCondition(prompt: string): Promise<boolean> {
-		const condition = this.loopCondition;
-		if (!condition) return true;
-
-		const controller = new AbortController();
-		// Drop a prior evaluation still in flight instead of leaking a child process Esc can no longer reach.
-		this.#abortLoopCondition();
-		this.#loopConditionAbort = controller;
-		const sessionId = this.sessionManager.getSessionId();
-		let verdict: LoopConditionVerdict;
-		try {
-			verdict = await evaluateLoopCondition(condition, {
-				cwd: this.sessionManager.getCwd(),
-				timeoutMs: cfgLoopConditionTimeoutMs.get(settings),
-				signal: controller.signal,
-				sessionId,
-				sessionFile: this.sessionManager.getSessionFile(),
-				isSessionCurrent: () => this.sessionManager.getSessionId() === sessionId,
-			});
-		} finally {
-			if (this.#loopConditionAbort === controller) this.#loopConditionAbort = undefined;
-		}
-
-		// Esc or a second /loop can land mid-command: re-check before acting on a stale verdict.
-		if (!this.loopModeEnabled || this.loopPrompt !== prompt || !this.onInputCallback) return false;
-		if (verdict.kind === "continue") return true;
-		if (verdict.kind === "aborted") return false;
-		this.disableLoopMode(verdict.message);
-		return false;
-	}
-
-	#abortLoopCondition(): void {
-		this.#loopConditionAbort?.abort();
-		this.#loopConditionAbort = undefined;
-	}
-
-	#syncLoopModeStatus(): void {
-		const state: "waiting" | "running" | "paused" = this.loopModePaused
-			? "paused"
-			: this.loopPrompt
-				? "running"
-				: "waiting";
-		this.statusLine.setModes({
-			loop: this.loopModeEnabled
-				? {
-						state,
-						...(this.loopLimit ? { limit: this.loopLimit } : {}),
-						...(this.loopCondition ? { condition: this.loopCondition } : {}),
-					}
-				: undefined,
-		});
-		this.#notifyModeChanged();
-	}
-
-	disableLoopMode(message?: string): void {
-		const wasEnabled = this.loopModeEnabled;
-		this.loopModeEnabled = false;
-		this.loopModePaused = false;
-		this.loopPrompt = undefined;
-		this.loopLimit = undefined;
-		this.loopCondition = undefined;
-		this.#cancelLoopAutoSubmit();
-		this.#abortLoopCondition();
-		this.#syncLoopModeStatus();
-		if (wasEnabled) {
-			if (message) this.showStatus(message);
-			else this.showStatus("Loop mode disabled.", feedback.state);
-		}
-	}
-
-	setLoopPrompt(prompt: string): void {
-		if (!this.loopModeEnabled) return;
-		// A manual submit supersedes the pending gate, which was checking the previous iteration.
-		this.#abortLoopCondition();
-		this.loopPrompt = prompt;
-		this.loopModePaused = false;
-		this.#syncLoopModeStatus();
-	}
-
-	/** Arm the next auto-resubmit for a submission that never reached {@link getUserInput} (inline `/skill:`). */
-	armLoopAutoSubmit(): void {
-		this.#scheduleLoopAutoSubmit();
-	}
-
-	/** Pause without exiting: the next submitted prompt becomes the loop prompt and resumes iteration. */
-	pauseLoop(): void {
-		this.loopPrompt = undefined;
-		this.loopModePaused = true;
-		this.#cancelLoopAutoSubmit();
-		this.#abortLoopCondition();
-		this.#syncLoopModeStatus();
-	}
-
-	async handleLoopCommand(args = ""): Promise<string | undefined> {
-		const parsed = parseLoopArgs(args);
-		if (typeof parsed === "string") {
-			this.showError(parsed);
-			return undefined;
-		}
-		if (this.loopModeEnabled) {
-			// `/loop <prompt>` on an active loop replaces its prompt (typed input only steers it);
-			// a bare `/loop` turns the loop off.
-			if (!parsed.prompt) {
-				this.disableLoopMode();
-				return undefined;
-			}
-			this.setLoopPrompt(parsed.prompt);
-			return parsed.prompt;
-		}
-		this.#enableLoopMode(parsed.limit, parsed.condition);
-		// The dispatcher submits an inline prompt as the first iteration, like typing it after enabling.
-		return parsed.prompt;
-	}
-
-	#enableLoopMode(limit: LoopLimitConfig | undefined, condition: LoopConditionConfig | undefined): void {
-		this.loopModeEnabled = true;
-		this.loopModePaused = false;
-		this.loopPrompt = undefined;
-		this.loopLimit = createLoopLimitRuntime(limit);
-		this.loopCondition = condition;
-		this.#syncLoopModeStatus();
-		this.showStatus("Loop mode enabled.", feedback.state);
-	}
-
 	#getSessionModeState(): SessionModeState {
 		const goalState = this.session.getGoalModeState();
 		// A completed goal keeps its tool until the turn ends; it stays active until #exitGoalMode tears it down.
@@ -3398,7 +3150,6 @@ export class InteractiveMode implements InteractiveModeContext {
 							tokenBudget: goalState?.goal.tokenBudget,
 						}
 					: { status: "inactive" },
-			loop: { status: !this.loopModeEnabled ? "inactive" : this.loopModePaused ? "paused" : "active" },
 		};
 	}
 
@@ -3549,47 +3300,6 @@ export class InteractiveMode implements InteractiveModeContext {
 						};
 				}
 				break;
-			case "loop": {
-				if (request.action === "exit") return this.loopModeEnabled ? async () => this.disableLoopMode() : undefined;
-				if (request.action !== "enter") break;
-				const { limit, condition } = request;
-				const prompt = typeof request.prompt === "string" ? request.prompt.trim() : request.prompt;
-				if (prompt !== undefined && (typeof prompt !== "string" || !prompt)) {
-					return invalid("Loop prompt must be a non-empty string.");
-				}
-				const validLimit =
-					limit === undefined ||
-					(limit?.kind === "iterations" && Number.isSafeInteger(limit.iterations) && limit.iterations > 0) ||
-					(limit?.kind === "duration" && Number.isFinite(limit.durationMs) && limit.durationMs > 0);
-				if (!validLimit)
-					return invalid("Loop limit needs a positive integer `iterations` or positive `durationMs`.");
-				if (
-					condition !== undefined &&
-					(typeof condition?.command !== "string" ||
-						!condition.command.trim() ||
-						typeof condition.until !== "boolean")
-				) {
-					return invalid("Loop condition needs a non-empty `command` and a boolean `until`.");
-				}
-				if (this.loopModeEnabled) {
-					if (limit !== undefined || condition !== undefined) {
-						return invalid("Loop mode is already active; exit it before changing its bounds.");
-					}
-					if (prompt !== undefined && (prompt !== this.loopPrompt || this.loopModePaused)) {
-						return async () => this.setLoopPrompt(prompt);
-					}
-					if (!this.loopModePaused) return undefined;
-					// A paused loop resumes waiting: the next prompt becomes its body again.
-					return async () => {
-						this.loopModePaused = false;
-						this.#syncLoopModeStatus();
-					};
-				}
-				return async () => {
-					this.#enableLoopMode(limit, condition);
-					if (prompt !== undefined) this.setLoopPrompt(prompt);
-				};
-			}
 		}
 		return invalid("Unknown mode or action.");
 	}
@@ -7089,9 +6799,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	 * `reason` is the dispose reason; absent, running turns are stopped as by a quit.
 	 */
 	async #teardown(options?: { clearResume?: boolean; reason?: postmortem.Reason }): Promise<void> {
-		// A loop condition, auto-submit or goal continuation must not fire into a disposing session.
-		this.#abortLoopCondition();
-		this.#cancelLoopAutoSubmit();
+		// A goal continuation must not fire into a disposing session.
 		this.cancelGoalContinuation();
 
 		// Report progress only once the teardown itself lingers.

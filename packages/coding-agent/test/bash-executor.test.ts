@@ -11,6 +11,7 @@ import {
 	buildMinimizerOptions,
 	drainAbortedShells,
 	executeBash,
+	sessionShellEnv,
 	isPersistentShellCdCommand,
 	releaseShellSessions,
 } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
@@ -22,7 +23,6 @@ import {
 	cfgToolsArtifactTailBytes,
 	cfgToolsArtifactTailLines,
 } from "@swcstudio/continuum-coding-agent/tools/settings";
-import { evaluateLoopCondition } from "@swcstudio/continuum-coding-agent/modes/loop-condition";
 import {
 	attachedShellVisualization,
 	defaultShellVizPreferences,
@@ -786,16 +786,23 @@ describe("executeBash", () => {
 	});
 
 	it("releases a session's own and namespaced shells, leaving other sessions alone", async () => {
-		// Shells live under the session key or `<label>:<session id>` (a /loop condition uses
-		// `loop-condition:<id>`). Release collects both; other sessions' shells are kept.
+		// Shells live under the session key or `<label>:<session id>` (a namespaced shell
+		// uses `loop-condition:<id>`). Release collects both; other sessions' shells are kept.
 		const id = crypto.randomUUID();
 		const other = crypto.randomUUID();
 		const colonId = `/work/repo:${crypto.randomUUID()}`; // session ids may contain a colon
 		const pathLike = `/work/repo:${id}`; // a path prefix is no namespace of `id`
 		const cont = { kind: "continue" } as const;
 		const runIn = (sessionKey: string, command: string) => run(command, { sessionKey });
-		const loop = (sessionId: string, command: string) =>
-			evaluateLoopCondition({ command, until: false }, { cwd: tempDir, timeoutMs: 5000, sessionId });
+		// A namespaced shell (`loop-condition:<id>`), as the retired loop-condition
+		// evaluator used: exit 0 reads as "continue" here.
+		const loop = async (sessionId: string, command: string) => {
+			const result = await run(command, {
+				sessionKey: `loop-condition:${sessionId}`,
+				env: sessionShellEnv({ id: sessionId }),
+			});
+			return { kind: result.exitCode === 0 ? "continue" : "halt" } as const;
+		};
 		try {
 			for (const [key, name] of [
 				[id, "CONTINUUM_PLAIN"],
@@ -828,8 +835,13 @@ describe("executeBash", () => {
 		const pidFile = path.join(tempDir, "pid");
 		const gateFile = path.join(tempDir, "gate");
 		const liveJobsSpy = vi.spyOn(piNatives.Shell.prototype, "liveBackgroundJobCount");
-		const loop = (command: string) =>
-			evaluateLoopCondition({ command, until: false }, { cwd: tempDir, timeoutMs: 5000, sessionId: id });
+		const loop = async (command: string) => {
+			const result = await run(command, {
+				sessionKey: `loop-condition:${id}`,
+				env: sessionShellEnv({ id }),
+			});
+			return { kind: result.exitCode === 0 ? "continue" : "halt" } as const;
+		};
 		let pid: number | undefined;
 		try {
 			const pending = loop(

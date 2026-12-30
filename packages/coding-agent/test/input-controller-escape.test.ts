@@ -243,30 +243,6 @@ describe("InputController escape behavior", () => {
 		expect(queued.session.abort).toHaveBeenCalledWith({ ...INTERRUPT, detachTools: true });
 	});
 
-	it("pauses the loop on Esc, aborting only a streaming iteration", () => {
-		for (const streaming of [true, false]) {
-			const t = setup({ ctx: { loopModeEnabled: true, pauseLoop: vi.fn() }, session: { isStreaming: streaming } });
-			t.esc();
-			expect(t.ctx.pauseLoop).toHaveBeenCalledTimes(1);
-			expect(t.fn.cancelPendingSubmission).toHaveBeenCalledTimes(1);
-			if (streaming) expect(t.session.abort).toHaveBeenCalledWith(INTERRUPT);
-			else expect(t.session.abort).not.toHaveBeenCalled();
-		}
-	});
-
-	it("hands a queued compaction back when Esc cancels a loop iteration still in setup", () => {
-		// Prompt setup: the session counts as streaming, but no agent turn (and so no agent_end) exists yet.
-		const t = setup({ ctx: { loopModeEnabled: true, pauseLoop: vi.fn() }, session: { isStreaming: true } });
-		t.ctx.yieldCompaction = { text: "/compact", sessionId: "session", leafId: null };
-		t.ctx.compactionQueuedMessages.push({ text: "held behind it", mode: "followUp" });
-		t.esc();
-
-		expect(t.ctx.yieldCompaction).toBeUndefined();
-		expect(t.ctx.compactionQueuedMessages).toEqual([]);
-		expect(t.editor.expandedText()).toContain("/compact");
-		expect(t.editor.expandedText()).toContain("held behind it");
-	});
-
 	it.each([
 		["background compaction", { isBackgroundCompacting: true }, "abortCompaction"],
 		["bash", { isBashRunning: true }, "abortBash"],
@@ -294,9 +270,9 @@ describe("InputController escape behavior", () => {
 		expect(t.session.abort).toHaveBeenCalledWith(INTERRUPT);
 	});
 
-	it("dismisses an active /btw panel before the stream, pending submission, bash, loop and maintenance", () => {
+	it("dismisses an active /btw panel before the stream, pending submission, bash and maintenance", () => {
 		const t = setup({
-			ctx: { working: "turn", loopModeEnabled: true },
+			ctx: { working: "turn" },
 			session: { isStreaming: true, isBashRunning: true, isCompacting: true },
 		});
 		t.fn.hasActiveBtw.mockReturnValue(true);
@@ -306,7 +282,6 @@ describe("InputController escape behavior", () => {
 		expect(t.fn.cancelPendingSubmission).not.toHaveBeenCalled();
 		for (const abort of ["clearQueue", "abort", "abortBash", "abortCompaction"] as const)
 			expect(t.session[abort]).not.toHaveBeenCalled();
-		expect(t.ctx.loopModeEnabled).toBe(true);
 	});
 
 	it("aborts a streaming turn on the first Esc, including one just submitted", async () => {
@@ -438,13 +413,12 @@ describe("InputController escape behavior", () => {
 		expect(t.session.abort).not.toHaveBeenCalled();
 	});
 
-	it("silences TTS before aborting an overlapping loop turn (#6118) or arming double-Esc (#4521)", () => {
+	it("silences TTS before aborting an overlapping turn or arming double-Esc (#4521)", () => {
 		const clear = vi.spyOn(vocalizer, "clear").mockImplementation(() => {});
 		const isSpeaking = vi.spyOn(vocalizer, "isSpeaking").mockReturnValue(true);
-		const loop = setup({ ctx: { loopModeEnabled: true, pauseLoop: vi.fn() }, session: { isStreaming: true } });
-		loop.esc();
-		expect(loop.ctx.pauseLoop).not.toHaveBeenCalled();
-		expect(loop.session.abort).not.toHaveBeenCalled();
+		const streaming = setup({ session: { isStreaming: true } });
+		streaming.esc();
+		expect(streaming.session.abort).not.toHaveBeenCalled();
 
 		const idle = setup();
 		idle.esc();

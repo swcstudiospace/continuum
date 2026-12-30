@@ -1,18 +1,14 @@
 /**
  * `/continuum`: the session's Cosmo graph, one line per tool call.
  *
- * The `loop` subcommand is loop mode's entry (Wave 3 rewire, G-S1/G-S4): it
- * drives the same loop state the retired `/loop` registration drove — in RPC
- * mode the host's `RpcLoopController` through `runtime.runLoopCommand`, in the
- * TUI the interactive mode's loop state through `ctx.handleLoopCommand`. The
- * bare command keeps showing the graph.
+ * The bare command shows the graph. Loop mode's `loop` subcommand is
+ * removed (W4, phase 15): work is driven as continuum nodes through the
+ * phase machine, not re-sent by a loop.
  */
 import { type GraphNode, projectGraph } from "@swcstudio/continuum-kernel/cosmo/projection";
 import { sanitizeText } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import { reportTextView } from "../modes/controllers/command-views";
-import { describeLoopCondition } from "../modes/loop-condition";
-import { describeLoopLimitRuntime } from "../modes/loop-limit";
 import type { SessionEntry } from "../session/session-entries";
 import { clearSubmittedText } from "../slash-commands/helpers/draft";
 import { parseSubcommand, usage } from "../slash-commands/helpers/parse";
@@ -56,51 +52,17 @@ function graphText(branch: readonly SessionEntry[], settings: Settings): string 
 			: "No transitions recorded. Enable the `continuum.record` setting.";
 }
 
-const LOOP_DESCRIPTION =
-	"Toggle loop mode: re-send the next prompt after every yield, bounded by a count or duration or gated by a --while/--until command. Abort pauses the loop; `/continuum loop off` ends it.";
-
 export const BUILTIN_CONTINUUM_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 	{
 		name: "continuum",
 		icon: "branch",
-		description: "Show the phase of every tool call in this session; `loop` drives loop mode",
+		description: "Show the phase of every tool call in this session",
 		allowArgs: true,
-		subcommands: [
-			{
-				name: "loop",
-				description: LOOP_DESCRIPTION,
-				usage: "[off] [count|duration] [--while|--until '<cmd>'] [prompt]",
-			},
-		],
 		subcommandOptional: true,
-		inlineHint: "[loop [off] [count|duration] [--while|--until '<cmd>'] [prompt]]",
-		getTuiAutocompleteDescription: runtime => {
-			if (!runtime.ctx.loopModeEnabled) return undefined;
-			if (runtime.ctx.loopModePaused) return "Loop: paused";
-			const bounds = [
-				runtime.ctx.loopLimit ? describeLoopLimitRuntime(runtime.ctx.loopLimit) : undefined,
-				runtime.ctx.loopCondition ? describeLoopCondition(runtime.ctx.loopCondition) : undefined,
-			].filter((part): part is string => part !== undefined);
-			if (bounds.length > 0) return `Loop: on (${bounds.join(", ")})`;
-			if (runtime.ctx.loopPrompt) return "Loop: on (repeating prompt)";
-			return "Loop: on (waiting for next prompt)";
-		},
 		handle: async (command, runtime) => {
-			const { verb, rest } = parseSubcommand(command.args);
-			if (verb === "loop") {
-				// Hosts that run loops (RPC) own their state; the handler only reports and forwards the first prompt.
-				if (!runtime.runLoopCommand) return usage("Loop mode is not available in this mode.", runtime);
-				const result = runtime.runLoopCommand(rest);
-				if ("error" in result) return usage(result.error, runtime);
-				if (result.message) await runtime.output(result.message);
-				if (result.prompt) return { prompt: result.prompt };
-				return { consumed: true };
-			}
+			const { verb } = parseSubcommand(command.args);
 			if (verb !== "") {
-				return usage(
-					`Unknown /continuum subcommand "${verb}". Use /continuum for the session graph or /continuum loop for loop mode.`,
-					runtime,
-				);
+				return usage(`Unknown /continuum subcommand "${verb}". Use /continuum for the session graph.`, runtime);
 			}
 			const text = graphText(runtime.sessionManager.getBranch(), runtime.settings);
 			if (runtime.report) runtime.report("Continuum", text);
@@ -108,19 +70,9 @@ export const BUILTIN_CONTINUUM_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> =
 			return { consumed: true };
 		},
 		handleTui: async (command, runtime) => {
-			const { verb, rest } = parseSubcommand(command.args);
-			if (verb === "loop") {
-				const prompt = await runtime.ctx.handleLoopCommand(rest);
-				clearSubmittedText(runtime);
-				// Surface any inline prompt so the dispatcher returns it and the normal
-				// submit flow runs the first loop iteration (recording it as the loop prompt).
-				if (prompt) return { prompt };
-				return;
-			}
+			const { verb } = parseSubcommand(command.args);
 			if (verb !== "") {
-				runtime.ctx.showError(
-					`Unknown /continuum subcommand "${verb}". Use /continuum for the session graph or /continuum loop for loop mode.`,
-				);
+				runtime.ctx.showError(`Unknown /continuum subcommand "${verb}". Use /continuum for the session graph.`);
 				clearSubmittedText(runtime);
 				return;
 			}

@@ -12,8 +12,8 @@ import {
  * registry; the worktree implementation has since been removed. These tests pin
  * that the names are absent from the live command surface. `/loop` (G-S1) joined
  * them in Wave 3, once the RPC loop feature was rewired onto the `loop`
- * subcommand of `/continuum` (G-S4) — the feature's entry is that subcommand
- * now, and the standalone registration is gone.
+ * subcommand of `/continuum` (G-S4). Phase 15 W4 then removed loop mode
+ * itself (the continuum engine replaced it), retiring that subcommand too.
  */
 describe("retired command registrations", () => {
 	it.each(["omfg", "wt", "worktree", "loop"])("slash command /%s is not registered", name => {
@@ -28,10 +28,10 @@ describe("retired command registrations", () => {
 		expect(names).not.toContain("wt");
 	});
 
-	it("loop mode's live entry is the `loop` subcommand of `/continuum`", () => {
+	it("`/continuum` has no `loop` subcommand (loop mode removed, phase 15 W4)", () => {
 		const continuum = BUILTIN_SLASH_COMMAND_DEFS.find(def => def.name === "continuum");
 		expect(continuum).toBeDefined();
-		expect(continuum?.subcommands?.map(sub => sub.name)).toContain("loop");
+		expect(continuum?.subcommands?.map(sub => sub.name) ?? []).not.toContain("loop");
 		expect(lookupBuiltinSlashCommand("continuum")?.handle).toBeDefined();
 	});
 });

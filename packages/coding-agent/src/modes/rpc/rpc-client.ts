@@ -16,7 +16,7 @@ import type { FileSink } from "bun";
 import type { BashResult } from "../../exec/bash-executor";
 import type { AgentSessionEvent, SessionStats } from "../../session/agent-session";
 import type { CacheWarmingMode } from "../../session/cache-warmer";
-import type { WireSessionEvent } from "../../session/loop-end-wire";
+import type { WireSessionEvent } from "../../session/run-end-wire";
 import type { SessionEntry, SessionTreeNode } from "../../session/session-entries";
 import type { SessionLeaseReport } from "../../session/session-storage";
 import { MAX_RPC_FRAME_BYTES, MAX_RPC_REASSEMBLED_BYTES, RpcFrameDecoder, type RpcProtocolVersion } from "./rpc-frame";
@@ -46,7 +46,6 @@ import type {
 	RpcHostToolResult,
 	RpcHostToolUpdate,
 	RpcLiveFrame,
-	RpcLoopUpdatedFrame,
 	RpcNavigateTreeResult,
 	RpcOpenSessionResult,
 	RpcPromptResultFrame,
@@ -293,10 +292,6 @@ function isRpcBtwDeltaFrame(value: unknown): value is RpcBtwDeltaFrame {
 	);
 }
 
-function isRpcLoopUpdatedFrame(value: unknown): value is RpcLoopUpdatedFrame {
-	return isRecord(value) && value.type === "loop_updated" && (value.loop === null || isRecord(value.loop));
-}
-
 function isRpcBtwRecordFrame(value: unknown): value is RpcBtwRecordFrame {
 	return isRecord(value) && value.type === "btw_record" && isRecord(value.record);
 }
@@ -366,7 +361,6 @@ export class RpcClient {
 	#availableCommandsUpdateListeners = new Set<RpcAvailableCommandsUpdateListener>();
 	#btwDeltaListeners = new Set<(frame: RpcBtwDeltaFrame) => void>();
 	#btwRecordListeners = new Set<(record: RpcBtwHistoryRecord, inject?: string) => void>();
-	#loopUpdatedListeners = new Set<(loop: RpcLoopUpdatedFrame["loop"]) => void>();
 	#promptResultListeners = new Set<RpcPromptResultListener>();
 	#sessionSettledListeners = new Set<RpcSessionSettledListener>();
 	#liveListeners = new Set<RpcLiveListener>();
@@ -695,12 +689,6 @@ export class RpcClient {
 	onBtwDelta(listener: (frame: RpcBtwDeltaFrame) => void): () => void {
 		this.#btwDeltaListeners.add(listener);
 		return () => this.#btwDeltaListeners.delete(listener);
-	}
-
-	/** Subscribe to `loop_updated` frames: loop mode's new state, or `null` once it ended. */
-	onLoopUpdated(listener: (loop: RpcLoopUpdatedFrame["loop"]) => void): () => void {
-		this.#loopUpdatedListeners.add(listener);
-		return () => this.#loopUpdatedListeners.delete(listener);
 	}
 
 	/**
@@ -1749,13 +1737,6 @@ export class RpcClient {
 		if (isRpcBtwRecordFrame(data)) {
 			each(this.#btwRecordListeners, listener => {
 				listener(data.record, data.inject);
-			});
-			return;
-		}
-
-		if (isRpcLoopUpdatedFrame(data)) {
-			each(this.#loopUpdatedListeners, listener => {
-				listener(data.loop);
 			});
 			return;
 		}

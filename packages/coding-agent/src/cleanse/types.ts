@@ -77,7 +77,7 @@ export interface CleanseAgentOutcome {
 }
 
 /** Final state after streamed repair dispatch and the verification pass. */
-export interface CleanseLoopResult {
+export interface CleansePassResult {
 	status: "clean" | "stalled" | "cancelled";
 	/** Total repair subagents dispatched during the run. */
 	workers: number;

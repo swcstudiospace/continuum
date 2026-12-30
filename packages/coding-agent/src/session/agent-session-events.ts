@@ -20,7 +20,7 @@ import type { CacheWarmingRefreshEnd, CacheWarmingRefreshStart } from "./cache-w
  * while the run goes on emits `agent_pause` instead, followed by the next loop's
  * `agent_start` or by the run's `agent_end`. A session transition (`/new`, a switch,
  * dispose) abandons an open run without either. The RPC, JSON print and collab wires and
- * the extension `agent_end` keep their per-loop `agent_end` shape (see `loop-end-wire.ts`).
+ * the extension `agent_end` keep their per-loop `agent_end` shape (see `run-end-wire.ts`).
  */
 export type AgentSessionEvent =
 	| AgentEvent
