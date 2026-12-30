@@ -7,6 +7,8 @@ Continuum is omp with loop-driven control flow replaced by continuum transitions
 ## Milestones
 
 - ✅ **v1.0 Continuum** — Phases 1-12 (shipped 2026-12-29)
+- ✅ **v2.0 Continuum Harness** — Phases 14-21 (shipped 2026-12-30)
+- ✅ **v2.1 Production-Grade Continuum** — Phases 22-24 (shipped 2026-12-30)
 
 ## Phases
 
@@ -29,3 +31,73 @@ Continuum is omp with loop-driven control flow replaced by continuum transitions
 Full details: `milestones/v1.0-ROADMAP.md`; audit: `milestones/v1.0-MILESTONE-AUDIT.md`.
 
 </details>
+
+<details>
+<summary>✅ v2.0 Continuum Harness (Phases 14-21) — SHIPPED 2026-12-30</summary>
+
+- [x] Phase 14: The move from .omp to .continuum completes — completed 2026-12-30
+- [x] Phase 15: .continuum first, with .omp, .pi and .claude still read — completed 2026-12-30
+- [x] Phase 16: Vite out, Rstack and TanStack in — completed 2026-12-30
+- [x] Phase 17: The phase continuum as XState statecharts and actors — completed 2026-12-30
+- [x] Phase 18: Remove the remaining Omp brand — completed 2026-12-30
+- [x] Phase 19: Retire /loop by moving the RPC loop onto /continuum — completed 2026-12-30
+- [x] Phase 20: Remove the worktree implementation — completed 2026-12-30
+- [x] Phase 21: Redesigned Continuum TUI — completed 2026-12-30
+
+</details>
+
+<details>
+<summary>✅ v2.1 Production-Grade Continuum (Phases 22-24) — SHIPPED 2026-12-30</summary>
+
+- [x] Phase 22: Continuum interface on by default — completed 2026-12-30
+- [x] Phase 23: Code quality and graph engineering hardening — completed 2026-12-30
+- [x] Phase 24: Cosmo Core on Nomad — completed 2026-12-30
+
+</details>
+
+## Phase Details
+
+### Phase 18: Remove the remaining Omp brand
+
+**Goal**: User-visible Omp strings are gone and the remaining hosted endpoints are inventoried with the default owner decision recorded (`docs/hosted-endpoints.md`).
+**Success Criteria**:
+
+1. Packaged export viewer derives from `buildServiceUrl()` so `CONTINUUM_BUILD_URL` governs it
+2. `docs/hosted-endpoints.md` lists every hosted endpoint, override and owner
+3. `docs/provider-quirks.md` matches `APP_URL`; `scripts/ci-build-upload.ts` audience derives from `SERVICE_URL`
+
+### Phase 21: Redesigned Continuum TUI
+
+**Goal**: Continuum's own terminal interface is default on (`continuum.interface: true`): phase panel, phase-tagged cards, phase-colored composer rail and phase-led status line, with inherited streaming unchanged.
+**Success Criteria**:
+
+1. Fresh settings resolve `composerShapeFor = continuum` and `statusLinePresetFor = continuum`
+2. Explicit shape/preset still wins; `continuum.interface: false` restores the inherited look
+3. Startup prepaint, setup wizard, changelog and docs follow the default
+
+### Phase 22: Continuum interface on by default
+
+**Goal**: `continuum.interface` default flips to true with a `DEFAULT_CHANGES` prompt; startup prepaint and setup wizard follow the effective shape; docs updated.
+**Success Criteria**:
+
+1. Default-on and explicit-off behavior covered by `appearance` and `tool-gate` tests
+2. Startup prepaint and composer scene tests pass with the continuum default
+3. `check:defaults`, typechecks, lint/format and loop gate pass
+
+### Phase 23: Code quality and graph engineering hardening
+
+**Goal**: Serialized per-node transitions, hardened data-plane error handling, sanitized TUI renderer text, guarded late failures and AGENTS.md rule compliance.
+**Success Criteria**:
+
+1. Concurrent engine test proves no duplicate `(node_id, seq)` rows
+2. Continuum suite / typechecks green; no `ReturnType<>` in touched files
+3. Loop gate stays 0/0/0
+
+### Phase 24: Cosmo Core on Nomad
+
+**Goal**: Harness HTTP service entry and `infra/nomad/` deployment bundle make Cosmo Core deployable on the Cosmo Nomad estate.
+**Success Criteria**:
+
+1. `/health`, `/ready`, `/status` tests pass without leaking secrets
+2. Nomad job and merged agent config validate; no literal secrets
+3. Runbook covers install, verification and rollback
