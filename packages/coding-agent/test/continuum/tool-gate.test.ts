@@ -147,6 +147,12 @@ describe("Wanda and Cosmo at the tool gate", () => {
 		expect(execute).toHaveBeenCalledTimes(1);
 	});
 
+	it("records while the interface is on, without continuum.record", async () => {
+		const { run, records } = harness({ "continuum.interface": true });
+		await run("read", "read");
+		expect(records().map(record => record.to)).toEqual(["active", "landed"]);
+	});
+
 	it("records an allowed call as proposed, active, landed with a receipt", async () => {
 		const { run, records } = harness({ "continuum.record": true });
 		await run("read", "read");

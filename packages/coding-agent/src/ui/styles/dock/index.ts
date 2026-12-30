@@ -9,4 +9,5 @@ import "./queue";
 import "./track";
 import "./widgets";
 import "./progress";
+import "./phases";
 import "./deferred";

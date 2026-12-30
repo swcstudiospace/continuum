@@ -41,6 +41,8 @@ export type DockSlot =
 	| "attachments"
 	| "editorGap"
 	| "widgetsAbove"
+	/** The phase panel (`continuum.interface`): right against the composer's column and its approval prompt. */
+	| "phases"
 	/** The tool-approval prompt: no dock position of its own, the composer's column leads with it. */
 	| "approval"
 	/** The composer: editor, its chrome and the status line. */
@@ -71,6 +73,7 @@ export const TERMINAL_DOCK: readonly DockSlot[] = [
 	"jobs",
 	"editorGap",
 	"widgetsAbove",
+	"phases",
 	"composer",
 	"widgetsBelow",
 ];
@@ -90,6 +93,7 @@ export const NATIVE_DOCK: readonly DockSlot[] = [
 	"status",
 	"jobs",
 	"tray",
+	"phases",
 	"composer",
 	"widgetsBelow",
 ];

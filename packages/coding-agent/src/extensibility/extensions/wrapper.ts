@@ -632,20 +632,25 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 					if (acpApprovals) checkApprovalContext();
 					return this.runner.approvalBroker.request(
 						ui,
-						() => {
+						async () => {
 							checkApprovalContext();
-							return buildApprovalPrompt(this.tool, privateApproval ? observableArgs : resolvedArgs, {
-								reason: approvalCheck.reason,
-								sanitizeText: secrets?.sanitizeText,
-								appendix: safetyChecks
-									? [
-											"Provider safety checks:",
-											...safetyCheckLines(pendingSafetyChecks, secrets?.sanitizeText),
-										]
-									: [],
-								sessionSubject: sessionScope?.subject,
-								grants: cacheTargets,
-							});
+							const prompt = await buildApprovalPrompt(
+								this.tool,
+								privateApproval ? observableArgs : resolvedArgs,
+								{
+									reason: approvalCheck.reason,
+									sanitizeText: secrets?.sanitizeText,
+									appendix: safetyChecks
+										? [
+												"Provider safety checks:",
+												...safetyCheckLines(pendingSafetyChecks, secrets?.sanitizeText),
+											]
+										: [],
+									sessionSubject: sessionScope?.subject,
+									grants: cacheTargets,
+								},
+							);
+							return { ...prompt, toolCallId };
 						},
 						{
 							subject: {

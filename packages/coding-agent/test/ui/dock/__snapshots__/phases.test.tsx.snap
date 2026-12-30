@@ -1,0 +1,43 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`phase panel lists every phase with the asked call against the prompt 1`] = `
+[
+  "",
+  " CONTINUUM  ⟳ 2 active · ▲ 1 gated · ■ 1 held · ✓ 1 landed",
+  " ├─ ✓ read landed",
+  " ├─ ⟳ eval active",
+  "    ├─ ⟳ grep active",
+  " ├─ ■ edit held — plan mode",
+  " └─ ▲ bash gated ← answer below — Wanda: ask",
+]
+`;
+
+exports[`phase panel cuts rows to a narrow terminal and keeps the answer note 1`] = `
+[
+  "",
+  " CONTINUUM  ⟳ 2 active · ▲ 1 gat…",
+  " ├─ ✓ read landed",
+  " ├─ ⟳ eval active",
+  "    ├─ ⟳ grep active",
+  " ├─ ■ edit held — plan mode",
+  " └─ ▲ bash gated ← answer below …",
+]
+`;
+
+exports[`phase panel folds to its header on a short terminal, keeping the asked call 1`] = `
+[
+  "",
+  " CONTINUUM  ⟳ 2 active · ▲ 1 gated · ■ 1 held · ✓ 1 landed",
+  " └─ ▲ bash gated ← answer below — Wanda: ask",
+]
+`;
+
+exports[`phase tag on tool cards changes nothing else, and nothing at all while off 1`] = `
+[
+  "",
+  "╭─── ✓ Read packages/coding-agent/src/continuum/board.ts ───────────────────────────────── ▲ gated ╮",
+  "│ output                                                                                           │",
+  "╰──────────────────────────────────────────────────────────────────────────────────────────────────╯",
+  "",
+]
+`;

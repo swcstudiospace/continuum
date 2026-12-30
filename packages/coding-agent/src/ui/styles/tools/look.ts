@@ -12,6 +12,7 @@
  * Looks read the node's props and its children's props directly: the body's
  * nodes carry the data, the look decides the rows.
  */
+import type { Phase } from "@swcstudio/continuum-kernel/machine";
 import type { UiNode } from "@swcstudio/continuum-tui";
 import { logger } from "@swcstudio/continuum-utils";
 import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
@@ -20,6 +21,8 @@ import type { HubRecentLine } from "../pickers/agent-hub";
 
 /** Terminal-only facts on a `tool` node's `term` prop (the tool block's plus the view's). */
 export interface ToolTerm {
+	/** The call's continuum phase (`continuum.interface`), tagged on the card's first row. */
+	readonly continuumPhase?: Phase;
 	/** The look that paints the node (`bash`, `default`); defaults to the tool name. */
 	readonly look?: string;
 	/** The tool's display label. */

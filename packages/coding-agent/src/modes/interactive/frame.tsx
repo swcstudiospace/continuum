@@ -35,6 +35,7 @@ import { BlobStore, terminalBlobFiles } from "../../session/blob-store";
 import { takeHibernationWake } from "../../utils/hibernation-wake";
 import { setTerminalSymbolPreset } from "../../ui/theme/service";
 import type { Keybinding } from "../../config/keybindings/app-keybindings";
+import { ContinuumBoard } from "../../continuum/board";
 import { getKeybindings } from "../../config/keybindings/keybindings";
 import { configuredProviderIcon, PROVIDER_ICON_SIDE, ternLogo } from "../../config/provider-icons";
 import type { ComposerBarItem } from "../../config/status-line-schema";
@@ -53,6 +54,7 @@ import {
 	ModelCycleModel,
 	ModelCycleTrack,
 	PendingShellRuns,
+	PhaseHud,
 	ProgressHud,
 	ProgressHudModel,
 	QueuedMessages,
@@ -273,6 +275,7 @@ export class AppFrame {
 				status.current()?.kind === "working" ? "working" : status.occupied() ? "other" : "none",
 			),
 			todo,
+			phases: new ContinuumBoard(),
 			subagents: new SubagentHudModel(),
 			queue: new QueueModel(),
 			modelCycle: new ModelCycleModel(),
@@ -663,6 +666,7 @@ export class AppFrame {
 		dock.slot("pendingMessages").set(() => <QueuedMessages model={hud.queue} />);
 		dock.slot("todo").set(() => <TodoHud model={hud.todo} />);
 		dock.slot("subagents").set(() => <SubagentHud model={hud.subagents} />);
+		dock.slot("phases").set(() => <PhaseHud board={hud.phases} />);
 		dock.slot("modelCycle").set(() => <ModelCycleTrack model={hud.modelCycle} />);
 		dock.slot("deferredCommand").set(() => <DeferredCommand model={hud.deferred} />);
 		dock.slot("progress").set(() => <ProgressHud model={hud.progress} />);

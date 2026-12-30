@@ -709,6 +709,9 @@ export class ExtensionUiController {
 					this.ctx.foldAnsweredAside?.();
 					// Right over the composer, which stays and takes the typing the dialog hands it.
 					const slot = this.ctx.shell.dock.slot("approval");
+					// The phase panel points at the call this prompt answers.
+					const phases = this.ctx.hud.phases;
+					phases.asking.set(prompt.toolCallId);
 					let node: UiNode | undefined;
 					slot.set(
 						() =>
@@ -756,6 +759,7 @@ export class ExtensionUiController {
 						releaseCaretFocus();
 						releaseComposerOwner();
 						slot.clear();
+						phases.asking.set(undefined);
 						this.#focusComposer();
 					};
 				}),

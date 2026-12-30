@@ -11,6 +11,9 @@ import {
 	agentPauseGate,
 	ThinkingLevel,
 } from "@swcstudio/continuum-agent-core";
+import { toolPhases } from "../continuum/board";
+import { onTransition, transitionRecords } from "../continuum/journal";
+import { cfgContinuumInterface } from "../continuum/settings";
 import type { CompactionOutcome } from "@swcstudio/continuum-agent-core/compaction";
 import type { AssistantMessage, AudioContent, ImageContent, Model, Usage, UsageReport } from "@swcstudio/continuum-ai";
 import { routedModelsAreEqual } from "@swcstudio/continuum-catalog/models";
@@ -583,6 +586,7 @@ const cfgLiveUiSettings = combine({
 	"compaction.reserveTokens": cfgCompactionReserveTokens,
 	"compaction.modelThresholds": cfgCompactionModelThresholds,
 	"compaction.modelThresholdsEnabled": cfgCompactionModelThresholdsEnabled,
+	"continuum.interface": cfgContinuumInterface,
 	"display.toolActivity": cfgDisplayToolActivity,
 	"display.shellVisualization": cfgDisplayShellVisualization,
 	"terminal.showImages": cfgTerminalShowImages,
@@ -905,6 +909,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	/** Session owning {@link todoPhases}; HUD visibility persists here, since `viewSession` flips before `reloadTodos`. */
 	#todoPhasesOwner?: AgentViewSession;
 	#todoHudHidden = false;
+	/** Stops the phase board hearing the session's transitions. */
+	#releaseTransitions: (() => void) | undefined;
 	#hideThinkingBlock = false;
 	/** Ctrl+T: thinking hidden (blocks read {@link effectiveHideThinkingBlock}). */
 	get hideThinkingBlock(): boolean {
@@ -1995,6 +2001,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.hud.jobs.onCancel = id => this.session.cancelAsyncJob(id);
 		this.hud.subagents.onFocus = id => this.#focusSubagentFromHud(id);
 		this.hud.subagents.onToggle = () => this.#togglePinnedHudExpanded();
+		this.#eventBusUnsubscribers.push(() => {
+			this.#releaseTransitions?.();
+			toolPhases.set(undefined);
+		});
 		this.hud.queue.onEdit = () => this.handleDequeue();
 
 		this.#display.toolActivity.set(cfgDisplayToolActivity.get(settings));
@@ -2018,6 +2028,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				this.#display.figureRows.set(figureRows);
 				this.#syncEditorMaxHeight();
 				this.hud.todo.compact.set(rows < TODO_COMPACT_ROWS);
+				this.hud.phases.compact.set(rows < TODO_COMPACT_ROWS);
 				this.hud.deferred.maxRows.set(deferredMaxRows(rows));
 			});
 		});
@@ -2603,6 +2614,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			}),
 		);
 
+		this.#syncContinuum();
 		await logger.time("InteractiveMode.init:todos", () => this.#loadTodoList());
 
 		this.#syncFrameSettings();
@@ -3618,6 +3630,22 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.composer.setMaxLines(native ? lines : Math.max(1, lines - 2));
 	}
 
+	/**
+	 * While `continuum.interface` is on, the phase board holds the main session's
+	 * graph and hears its transitions; the tool cards read their phase from it.
+	 */
+	#syncContinuum(): void {
+		this.#releaseTransitions?.();
+		this.#releaseTransitions = undefined;
+		const board = this.hud.phases;
+		const enabled = cfgContinuumInterface.get(this.settings);
+		board.enabled.set(enabled);
+		toolPhases.set(enabled ? board : undefined);
+		const journal = this.session.sessionManager;
+		board.load(enabled ? transitionRecords(journal.getBranch()) : []);
+		if (enabled) this.#releaseTransitions = onTransition(journal, record => board.apply(record));
+	}
+
 	/** Charts under tables per `tui.autoGraph`: `smart` asks the judge; `auto` only while it is native (checked per table). */
 	#applyAutoGraphSetting(): void {
 		const mode = cfgTuiAutoGraph.get(this.settings);
@@ -3730,6 +3758,11 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (any("tui.autoGraph")) {
 			this.#applyAutoGraphSetting();
 			rebuildChat = true;
+		}
+		if (any("continuum.interface")) {
+			this.#syncContinuum();
+			// Cards already in scrollback take or lose their phase with the replay.
+			resetDisplay = true;
 		}
 		if (any("terminal.showImages")) resetDisplay = true;
 		// Images in scrollback were committed under the old budget; the replay redraws them under the new one.
@@ -8211,6 +8244,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async reloadTodos(source: AgentViewSession = this.session): Promise<void> {
+		// Every session switch, branch and tree move reloads the todos: the phase graph follows the same moves.
+		this.#syncContinuum();
 		await this.#loadTodoList(source);
 	}
 
