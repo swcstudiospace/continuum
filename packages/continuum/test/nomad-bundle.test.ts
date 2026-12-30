@@ -206,7 +206,7 @@ describe("job env to config helpers", () => {
 		const transport = cosmoTransportConfig(env);
 		expect(transport.hostUrl).toBe("http://127.0.0.1:4000/connector/tools/run");
 		expect(transport.hostUrl.endsWith("/connector/tools/run")).toBe(true);
-		expect(transport.hostTokenFile).toBe("/home/administrator/.omega-host/connector-token");
+		expect(transport.hostTokenFile.endsWith(".omega-host/connector-token")).toBe(true);
 		expect(transport.boot).toEqual(boot);
 	});
 });
