@@ -25,12 +25,15 @@ in its `docs/deploy-nomad.md`).
   `sudo -n` pipelines, and the Cosmo host connector defaults to host loopback
   at `http://127.0.0.1:4000/connector/tools/run` with its token read from
   `~/.omega-host/connector-token` (cosmo-host.service listens on
-  `127.0.0.1:4000` on the Texas host). When `cosmo-host` runs in the Nomad
-  Kata VM instead, point `HARNESS_COSMO_URL` at the host-mapped connector port
-  from `nomad alloc status <alloc>` (`Allocation Addresses` `*http`): after the
-  2026-12-30 VM migration that was `http://127.0.0.1:30010/connector/tools/run`
-  (Nomad service/VM address `10.99.0.10:4000`); host loopback port 4000 is no
-  longer reachable. A container
+  `127.0.0.1:4000` when it runs on the Texas host; the config helper default
+  remains host loopback for a host `cosmo-host`). When `cosmo-host` runs in
+  the Nomad Kata VM instead (as in the 2026-12-30 migration), point
+  `HARNESS_COSMO_URL` at the stable tailnet endpoint
+  `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`,
+  published by `tailscale serve --bg --https=8444 http://10.99.0.10:4000`
+  (tailnet only; Nomad service/VM address `10.99.0.10:4000`). Host loopback
+  port 4000 is no longer mapped, and the host-mapped Nomad port is dynamic
+  (changed across restarts: 30010→20123→25321), so do not hardcode it. A container
   cannot see host loopback, `/etc`, the host user's `sudo -n` policy, or the
   sibling checkouts. `raw_exec` runs the task on the host with `HOME` and the
   sibling repo paths supplied by env, so those paths and credentials work
@@ -106,7 +109,7 @@ in its `docs/deploy-nomad.md`).
   | `OMEGA_DATABEND_PASSWORD_PATH` | `${NOMAD_SECRETS_DIR}/databend.pass` | rendered `nomadVar` password template |
   | `OMEGA_NATS_URL` | `nats://<cosmo-nats .Address>:<cosmo-nats .Port>` | `env = true` template with `nomadService "cosmo-nats"` |
   | `OMEGA_NATS_TOKEN_PATH` | `${NOMAD_SECRETS_DIR}/nats.token` | rendered host-file token template |
-  | `HARNESS_COSMO_URL` | `http://127.0.0.1:4000/connector/tools/run` | Cosmo host connector on host loopback (default; the live proof supplied the current host-mapped endpoint override `http://127.0.0.1:30010/connector/tools/run` for the Kata VM `cosmo-host`) |
+  | `HARNESS_COSMO_URL` | `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run` | aligned stable tailnet Cosmo host connector (Kata VM `cosmo-host`; host `tailscale serve :8444` → `http://10.99.0.10:4000`). Helper default remains host loopback `http://127.0.0.1:4000/connector/tools/run` for a host `cosmo-host`; do not hardcode the dynamic Nomad host-mapped port (changed 30010→20123→25321 across restarts) |
   | `HARNESS_SERVICE_HOST` | `${NOMAD_IP_http}` | Nomad host port `http` (`127.0.0.1` with the agent's `network_interface = "lo"`) |
   | `HARNESS_SERVICE_PORT` | `${NOMAD_PORT_http}` | Nomad dynamic port `http` |
 
@@ -135,10 +138,14 @@ shell first.
 - **Cosmo host reachable.** When the host `cosmo-host` service runs on the
   Texas host, it is at `http://127.0.0.1:4000` and
   `curl -fsS http://127.0.0.1:4000/health` must answer ok. When `cosmo-host`
-  runs in the Nomad Kata VM, use the host-mapped port from
-  `nomad alloc status <alloc>` (`Allocation Addresses` `*http`); after the
-  2026-12-30 VM migration that was `http://127.0.0.1:30010` (Nomad service/VM
-  address `10.99.0.10:4000`), and host loopback port 4000 is not reachable.
+  runs in the Nomad Kata VM, use the stable tailnet endpoint
+  `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444`
+  (`tailscale serve --bg --https=8444 http://10.99.0.10:4000`; Nomad
+  service/VM address `10.99.0.10:4000`) and confirm
+  `curl -fsS https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/health`
+  answers ok. Host loopback port 4000 is no longer mapped, and the Nomad
+  host-mapped port is dynamic (changed across restarts 30010→20123→25321), so
+  do not hardcode it.
 - **Co-located Nomad Docker GC disabled.** `wanda-nomad` and `cosmo-nomad`
   share one Docker daemon. Nomad's Docker driver reclaims containers it does
   not track on a periodic GC tick; without this, each agent deletes the other
@@ -289,27 +296,39 @@ A `503` from `/ready` carries only a fixed reason (`ledger_unavailable`,
 
 Deployed live on the Texas host `baremetal-jxyc` from release
 `8194276e2b76` (`/data/opt/continuum-harness/current`), `continuum-harness`
-job version 2, alloc `9aa252ca`, Nomad service `continuum-harness` at
-`127.0.0.1:31685`; deployment `f93f3b8a` completed successfully and the
-service check `/ready` is healthy. (The earlier alloc `00acd8d2` on port
-`29909` was replaced after a stale orphan process held that port and caused
-`EADDRINUSE`.) `/health` and `/ready` answer `200 {"ok":true}`; `/status`
-lists `core`, `ultrathink`, `substrate` and `swarm` all `ok: true` with 47
-flow messages active, the `CONTINUUM_HARNESS` stream over `harness.continuum.>`
-and all nine `continuum_*` tables created in `continuum_harness`.
+job version 3, alloc `f0b2f06b`, Nomad service `continuum-harness` at
+`127.0.0.1:21937`; deployment `e620e976` completed successfully and the
+service check `/ready` is healthy. The deployed alloc env was verified
+(`HARNESS_COSMO_URL=https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`,
+`HOME=/home/administrator`). `/health` and `/ready` answer `200 {"ok":true}`;
+`/status` lists `core`, `ultrathink`, `substrate` and `swarm` all `ok: true`
+with 77 flow messages active, the `CONTINUUM_HARNESS` stream over
+`harness.continuum.>` and all nine `continuum_*` tables created in
+`continuum_harness`. Consolidated live suite: **15/15 pass, 85 expect(),
+135.13s** (boot connections 2, data plane 1, engine 1, Cosmo Core 11).
+
+History: the earlier alloc `00acd8d2` on port `29909` was replaced after a
+stale orphan process held that port and caused `EADDRINUSE`; alloc `9aa252ca`
+on port `31685` (job v2, deployment `f93f3b8a`) used the transient host-mapped
+connector `http://127.0.0.1:30010/connector/tools/run` and was replaced by
+job v3 once the Cosmo host moved into the Kata VM (host loopback 4000 no
+longer mapped; Nomad host-mapped port is dynamic, 30010→20123→25321) and
+`HARNESS_COSMO_URL` was aligned to the stable tailnet endpoint. Data plane
+allocs `5d184ab1` (Databend) and `2d584538` (NATS) are unchanged.
 
 The data plane runs on `cosmo-databend` alloc `5d184ab1` and `cosmo-nats`
 alloc `2d584538` (job v3, service address `172.26.64.21:4222`, monitor
 `127.0.0.1:21380`); both are stable past Wanda's Docker-GC window after the
 `container = false` fix (zero `removed untracked container` entries since the
 GC fix). One consolidated live suite run across all four live files passed:
-**15/15 pass, 85 expect() calls, 123.49s** — boot connections 2 (cold boot of
+**15/15 pass, 85 expect() calls, 135.13s** — boot connections 2 (cold boot of
 all four estate services plus degradation leg), data plane 1, engine 1,
 Cosmo Core 11. The HOST-BOUND leg uses the served `ast_grep` tool on the Cosmo
-host connector (reached via the host-mapped endpoint
-`http://127.0.0.1:30010/connector/tools/run`), replacing the archived
-`agentos_fs_list` (`the kept surface is closed` in host release `17e3dbda`).
-Full receipt: `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
+host connector (reached via the aligned stable tailnet endpoint
+`https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`),
+replacing the archived `agentos_fs_list` (`the kept surface is closed` in host
+release `17e3dbda`). Full receipt:
+`.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
 
 ## Rollback
 

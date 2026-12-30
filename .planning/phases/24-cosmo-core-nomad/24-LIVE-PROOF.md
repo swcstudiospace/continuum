@@ -4,32 +4,40 @@ Date: 2026-12-30 (UTC). Host: `baremetal-jxyc`. Release: `8194276e2b76`
 (`main`, PR #60). User authorized deployment and live proof ("Now let's deploy
 it and live prove").
 
-## Consolidated live proof (2026-12-30, 23:17 UTC)
+## Consolidated live proof (2026-12-30, 23:38 UTC)
 
 This section is the single source of truth for the current final deployment and
 the consolidated live run.
 
-- **Harness deployment:** `continuum-harness` job v2 alloc `9aa252ca` running
-  on node `77ab6538`; deployment `f93f3b8a` status `successful`; Nomad service
-  `continuum-harness` at `127.0.0.1:31685`. The earlier alloc `00acd8d2` and
-  service port `29909` were replaced after a stale orphan process held port
-  `29909` and caused `EADDRINUSE`.
+- **Harness deployment:** `continuum-harness` job v3 alloc `f0b2f06b` running
+  on node `77ab6538`; deployment `e620e976` status `successful`; Nomad service
+  `continuum-harness` at `127.0.0.1:21937` (dynamic host port).
 - **HTTP probes:** `/health` → HTTP 200 `{"ok":true}`; `/ready` → HTTP 200
   `{"ok":true}`; `/status` → HTTP 200 with database `continuum_harness`,
   stream `CONTINUUM_HARNESS`, subjects `harness.continuum.>`, flow messages
-  `47` active, and all four boot connections `core`, `ultrathink`,
-  `substrate`, `swarm` `ok: true`.
+  `77` active (at 23:38 UTC), and all four boot connections `core`,
+  `ultrathink`, `substrate`, `swarm` `ok: true`.
 - **Data plane:**
   - `cosmo-databend` alloc `5d184ab1` running; query HTTP `127.0.0.1:8000`
     `/health` HTTP 200.
   - `cosmo-nats` alloc `2d584538` running (job v3; service address
     `172.26.64.21:4222`, monitor `127.0.0.1:21380`).
   - Wanda untracked-container removals: `0` since the Docker GC fix.
-- **Cosmo host:** `cosmo-host` job v6 alloc `d28d2a9b` running in the Kata VM.
-  The proof connector endpoint is `http://127.0.0.1:30010/connector/tools/run`
-  (current host-mapped endpoint after the CNI migration; Nomad service address
-  is `10.99.0.10:4000`; host loopback port `4000` is no longer mapped). The
-  Cosmo host is concurrently managed outside this repository.
+- **Cosmo host:** `cosmo-host` job v9 alloc `689df609` running in the Kata VM
+  CNI bridge (`cosmo-vm`; VM/service address `10.99.0.10:4000`). Host loopback
+  port `4000` is not mapped, and the Nomad host-mapped port is dynamic
+  (`30010` → `20123` → `25321` observed across restarts), so the stable proof
+  endpoint is the tailnet route
+  `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`
+  (`tailscale serve --bg --https=8444 http://10.99.0.10:4000`; tailnet only).
+  Tailnet `/health` and `/ready` returned HTTP 200; the connector POST with
+  token works from root and from the deployed harness alloc, and alloc-exec
+  `durable_status` returned `{ok:true, route:"host"}`. The Cosmo host is
+  concurrently managed outside this repository.
+- **Harness env alignment:** the deployed `continuum-harness` alloc env was
+  verified via `nomad alloc exec` to contain
+  `HARNESS_COSMO_URL=https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`
+  (and `HOME=/home/administrator`), matching the job file and tailnet endpoint.
 - **Consolidated live run** (run as root; the agent shell has `NoNewPrivs=1`,
   which blocks setuid `sudo` used by boot connections; no secrets in env; the
   temporary 0600 password file was removed after the run):
@@ -54,7 +62,7 @@ the consolidated live run.
   OMEGA_NATS_TOKEN_PATH=/home/administrator/.omega-host/nats/token \
   HARNESS_CORE_REPO=/home/administrator/src/repos/gsd-pstack \
   HARNESS_SWARM_REPO=/home/administrator/src/repos/agent-swarm \
-  HARNESS_COSMO_URL=http://127.0.0.1:30010/connector/tools/run \
+  HARNESS_COSMO_URL=https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run \
   PATH=/usr/local/bin:/usr/bin:/bin \
   /usr/local/bin/bun test --timeout 600000 \
     packages/continuum/test/boot-connections.live.test.ts \
@@ -63,7 +71,7 @@ the consolidated live run.
     packages/continuum/test/cosmo-core.live.test.ts
   ```
 
-  Result: **15 pass, 0 fail, 85 expect() calls across 4 files; 123.49s.**
+  Result: **15 pass, 0 fail, 85 expect() calls across 4 files; 135.13s.**
 
   Per-suite breakdown:
   - `boot-connections.live.test.ts`: 2 pass (cold boot all four estate
@@ -99,10 +107,20 @@ the consolidated live run.
   runs as root with the full capability bounding set, so `sudo -n` works
   without it. The drop-in remains documented for hosts that restrict the set.
 
-## Earlier deployment history (2026-12-30, 21:22 UTC)
+## Earlier deployment history (2026-12-30, 21:22–23:17 UTC)
 
 These are historical earlier-deployment observations, not the current state.
 The current final state is the consolidated section above.
+
+- Previous consolidated deployment (23:17 UTC, superseded by the 23:38 UTC
+  state above): `continuum-harness` job v2 alloc `9aa252ca` on node
+  `77ab6538`; deployment `f93f3b8a` `successful`; service `127.0.0.1:31685`;
+  `/status` flow messages `47` active; Cosmo host job v6 alloc `d28d2a9b` with
+  the proof endpoint `http://127.0.0.1:30010/connector/tools/run` (host-mapped
+  port `30010`, since replaced as the Nomad host port became dynamic); earlier
+  `00acd8d2` / port `29909` were replaced after a stale orphan process held
+  port `29909` and caused `EADDRINUSE`; consolidated suite 15 pass, 0 fail, 85
+  expect(), 4 files, 123.49s.
 
 - Earlier data-plane state: `cosmo-databend` alloc `5d184ab1`; `cosmo-nats`
   alloc `b7745f0d` (subsequently replaced by alloc `2d584538`, job v3; service
@@ -125,8 +143,10 @@ The current final state is the consolidated section above.
   `HARNESS_SWARM_REPO=/home/administrator/src/repos/agent-swarm`, and
   `HARNESS_COSMO_URL=http://127.0.0.1:4000/connector/tools/run`; service uses
   `address_mode = "host"`. (The proof endpoint later moved to the host-mapped
-  `http://127.0.0.1:30010/connector/tools/run` after the CNI migration; port
-  `4000` is no longer mapped on the host.)
+  `http://127.0.0.1:30010/connector/tools/run` after the CNI migration, then
+  to the stable tailnet endpoint
+  `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`
+  with job v3; port `4000` is no longer mapped on the host.)
 - First deployment attempt (job version 0, allocs `7132b013`, `0a690bf9`)
   failed at group service setup: `cannot use address_mode="alloc": no
   allocation network status reported`. Fixed by host-mode addressing; job
@@ -136,8 +156,8 @@ The current final state is the consolidated section above.
   log `continuum-harness: listening on http://127.0.0.1:29909`; Nomad service
   `continuum-harness` at `127.0.0.1:29909` (later replaced by
   `127.0.0.1:31685`). Probes at 21:30 UTC: `/health`, `/ready`, `/status` HTTP
-  200 with all four boot connections `ok: true` and flow messages `15` (current
-  run shows messages `47`).
+  200 with all four boot connections `ok: true` and flow messages `15` (the
+  current run shows messages `77`).
 - Historical per-suite runs at ~21:30–21:40 UTC were superseded by the
   consolidated run above: `boot-connections` 2 pass; `data-plane` + `engine`
   2 pass total; `cosmo-core` initially 10 pass, 1 fail because live Cosmo host
@@ -152,10 +172,13 @@ The current final state is the consolidated section above.
 
 ## Stability and rollback
 
-- Current consolidated state (23:17 UTC): harness alloc `9aa252ca` running on
-  node `77ab6538`; deployment `f93f3b8a` `successful`; service
-  `127.0.0.1:31685`; data-plane allocs `5d184ab1` / `2d584538` running; Wanda
-  untracked removals 0 since the GC fix.
+- Current consolidated state (23:38 UTC): harness job v3 alloc `f0b2f06b`
+  running on node `77ab6538`; deployment `e620e976` `successful`; service
+  `127.0.0.1:21937` (dynamic host port); Cosmo host job v9 alloc `689df609`
+  in Kata VM CNI bridge `10.99.0.10:4000`, aligned tailnet endpoint
+  `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`;
+  data-plane allocs `5d184ab1` / `2d584538` running; Wanda untracked removals 0
+  since the GC fix.
 - No secret values were printed or committed. The temporary 0600 password file
   `/tmp/continuum-live-databend.pass` was created only for the consolidated
   test run and removed after (verified no longer present).
