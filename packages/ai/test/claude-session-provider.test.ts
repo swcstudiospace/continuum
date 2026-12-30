@@ -5,9 +5,11 @@ import { describe, expect, it } from "bun:test";
 import { unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 import { isBuiltinApi } from "../src/api-registry";
 import {
+	CLAUDE_SESSION_OUTPUT_KIND,
 	CLAUDE_SESSION_SPACE_TASK_KIND,
 	type ClaudeSessionBinding,
 	type ClaudeSessionOptions,
+	type ClaudeSessionStreamCursor,
 	streamClaudeSession,
 } from "../src/providers/claude-session";
 import { setUnpausedProviders } from "../src/registry/oauth";
@@ -137,6 +139,31 @@ class FakeBridge {
 		});
 	}
 
+	/** The seat reports its Space Task id as a JSON number (battery Finding 3). */
+	seatCreatesSpaceTaskNumeric(dispatchId: string, spaceTaskId: number): void {
+		const dispatch = this.#require(dispatchId);
+		dispatch.status = "CLAIMED";
+		dispatch.events.push({
+			seq: ++this.#seq,
+			class: "session.event",
+			author: "seat-test",
+			payload: { kind: CLAUDE_SESSION_SPACE_TASK_KIND, space_task_id: spaceTaskId },
+			ts: new Date().toISOString(),
+		});
+	}
+
+	/** The seat emits one partial-output chunk on the dispatch's stream. */
+	seatEmitsOutput(dispatchId: string, text: string): void {
+		const dispatch = this.#require(dispatchId);
+		dispatch.events.push({
+			seq: ++this.#seq,
+			class: "session.event",
+			author: "seat-test",
+			payload: { kind: CLAUDE_SESSION_OUTPUT_KIND, text },
+			ts: new Date().toISOString(),
+		});
+	}
+
 	seatCompletes(dispatchId: string, summary: string): void {
 		const dispatch = this.#require(dispatchId);
 		dispatch.status = "COMPLETED";
@@ -161,6 +188,15 @@ function baseOptions(bridge: FakeBridge, extra: Partial<ClaudeSessionOptions> = 
 		completionTimeoutMs: 5_000,
 		...extra,
 	};
+}
+
+/** Collect a stream's text_delta payloads, in arrival order. */
+async function collectDeltas(stream: AsyncIterable<{ type: string; delta?: string }>): Promise<string[]> {
+	const deltas: string[] = [];
+	for await (const event of stream) {
+		if (event.type === "text_delta" && typeof event.delta === "string") deltas.push(event.delta);
+	}
+	return deltas;
 }
 
 /** Wrap a FakeBridge fetch, recording the Authorization header it receives. */
@@ -486,5 +522,170 @@ describe("claude-session provider", () => {
 
 		// One task, one Space Task, one binding — the second turn reuses it.
 		expect(bindings).toHaveLength(1);
+	});
+
+	it("streams partial output as it arrives and seals the cursor at completion", async () => {
+		const bridge = new FakeBridge();
+		const cursors: ClaudeSessionStreamCursor[] = [];
+		const stream = streamClaudeSession(model, userContext("Say hello", 1), {
+			...baseOptions(bridge),
+			recordBinding: () => "entry-1",
+			recordStreamCursor: cursor => {
+				cursors.push(cursor);
+				return `cursor-entry-${cursors.length}`;
+			},
+		});
+		const dispatch = await provisionedDispatch(bridge);
+		bridge.seatCreatesSpaceTask(dispatch.dispatch_id, "161");
+		bridge.seatEmitsOutput(dispatch.dispatch_id, "Hello ");
+		bridge.seatEmitsOutput(dispatch.dispatch_id, "from the seat.");
+		bridge.seatCompletes(dispatch.dispatch_id, "Hello from the seat.");
+
+		const deltas = await collectDeltas(stream);
+		const result = await stream.result();
+		// Partials arrived as deltas; the summary (identical here) closes.
+		expect(deltas).toEqual(["Hello ", "from the seat."]);
+		expect(result.stopReason).toBe("stop");
+		expect(result.content).toEqual([{ type: "text", text: "Hello from the seat." }]);
+		const sealed = cursors.at(-1);
+		expect(sealed).toMatchObject({
+			dispatchId: dispatch.dispatch_id,
+			sealed: true,
+			terminalStatus: "COMPLETED",
+			eventsSeen: 3,
+			outputChars: "Hello from the seat.".length,
+		});
+		expect(sealed?.afterSeq).toBeGreaterThan(0);
+		expect(sealed?.supersededPartials).toBeUndefined();
+	});
+
+	it("lets the completed summary supersede contradictory partials, recorded on the cursor", async () => {
+		const bridge = new FakeBridge();
+		const cursors: ClaudeSessionStreamCursor[] = [];
+		const stream = streamClaudeSession(model, userContext("Say hello", 1), {
+			...baseOptions(bridge),
+			recordBinding: () => "entry-1",
+			recordStreamCursor: cursor => {
+				cursors.push(cursor);
+				return "cursor-entry";
+			},
+		});
+		const dispatch = await provisionedDispatch(bridge);
+		bridge.seatCreatesSpaceTask(dispatch.dispatch_id, "161");
+		bridge.seatEmitsOutput(dispatch.dispatch_id, "a draft the seat later revised");
+		bridge.seatCompletes(dispatch.dispatch_id, "the final answer");
+
+		const result = await stream.result();
+		expect(result.stopReason).toBe("stop");
+		// The completion is the record of truth; the partial is superseded.
+		expect(result.content).toEqual([{ type: "text", text: "the final answer" }]);
+		expect(cursors.at(-1)).toMatchObject({ sealed: true, supersededPartials: true });
+	});
+
+	it("dedupes events a replaying bridge serves twice (watermark discipline)", async () => {
+		const bridge = new FakeBridge();
+		// A bridge whose events endpoint ignores `after` and replays the
+		// full list on every read: the follower's watermark must dedupe.
+		const replayingFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(String(input));
+			if ((init?.method ?? "GET") === "GET" && /\/events$/.test(url.pathname)) {
+				url.searchParams.set("after", "0");
+				return bridge.fetch(url, init);
+			}
+			return bridge.fetch(input, init);
+		}) as typeof fetch;
+		const cursors: ClaudeSessionStreamCursor[] = [];
+		const stream = streamClaudeSession(model, userContext("Say hello", 1), {
+			...baseOptions(bridge, { fetch: replayingFetch }),
+			recordBinding: () => "entry-1",
+			recordStreamCursor: cursor => {
+				cursors.push(cursor);
+				return "cursor-entry";
+			},
+		});
+		const dispatch = await provisionedDispatch(bridge);
+		bridge.seatCreatesSpaceTask(dispatch.dispatch_id, "161");
+		bridge.seatEmitsOutput(dispatch.dispatch_id, "Hello ");
+		bridge.seatEmitsOutput(dispatch.dispatch_id, "from the seat.");
+		bridge.seatCompletes(dispatch.dispatch_id, "Hello from the seat.");
+		const deltas = await collectDeltas(stream);
+		expect((await stream.result()).stopReason).toBe("stop");
+		expect(deltas).toEqual(["Hello ", "from the seat."]);
+		expect(cursors.at(-1)).toMatchObject({ sealed: true, eventsSeen: 3 });
+	});
+
+	it("resumes an interrupted follow from its persisted cursor after a host restart", async () => {
+		const bridge = new FakeBridge();
+		const cursors: ClaudeSessionStreamCursor[] = [];
+		const recordStreamCursor = (cursor: ClaudeSessionStreamCursor) => {
+			cursors.push(cursor);
+			return "cursor-entry";
+		};
+		const first = streamClaudeSession(model, userContext("Say hello", 1), {
+			...baseOptions(bridge),
+			completionTimeoutMs: 40,
+			recordBinding: () => "entry-1",
+			recordStreamCursor,
+		});
+		const dispatch = await provisionedDispatch(bridge);
+		bridge.seatCreatesSpaceTask(dispatch.dispatch_id, "161");
+		bridge.seatEmitsOutput(dispatch.dispatch_id, "chunk-1 ");
+		expect((await first.result()).stopReason).toBe("error");
+		const persisted = cursors.at(-1);
+		if (!persisted) throw new Error("no cursor was checkpointed");
+
+		// A new host lifetime: fresh provider session state, the persisted
+		// cursor handed back as the resume seed.
+		const second = streamClaudeSession(model, userContext("Say hello", 1), {
+			...baseOptions(bridge),
+			recordBinding: () => "entry-1",
+			recordStreamCursor,
+			resumeStreamCursor: { dispatchId: persisted.dispatchId, afterSeq: persisted.afterSeq },
+		});
+		bridge.seatEmitsOutput(dispatch.dispatch_id, "chunk-2");
+		bridge.seatCompletes(dispatch.dispatch_id, "chunk-1 chunk-2");
+		const deltas = await collectDeltas(second);
+		expect((await second.result()).stopReason).toBe("stop");
+		expect(deltas).toEqual(["chunk-2"]);
+	});
+
+	it("bounds a stalled bridge request with the per-request timeout (Finding 2)", async () => {
+		const bridge = new FakeBridge();
+		// Every read hangs until its signal aborts; only writes answer.
+		const hangingFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+			const method = init?.method ?? "GET";
+			if (method !== "GET") return bridge.fetch(input, init);
+			return new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+			});
+		}) as typeof fetch;
+		const stream = streamClaudeSession(model, userContext("Say hello", 1), {
+			...baseOptions(bridge, { fetch: hangingFetch }),
+			requestTimeoutMs: 20,
+			recordBinding: () => "entry-1",
+		});
+		await provisionedDispatch(bridge);
+		const result = await stream.result();
+		expect(result.stopReason).toBe("error");
+		expect(result.errorMessage).toContain("bridge_request_timeout");
+	});
+
+	it("coerces a numeric space_task_id report instead of failing the turn (Finding 3)", async () => {
+		const bridge = new FakeBridge();
+		const bindings: ClaudeSessionBinding[] = [];
+		const stream = streamClaudeSession(model, userContext("Say hello", 1), {
+			...baseOptions(bridge),
+			recordBinding: binding => {
+				bindings.push(binding);
+				return "entry-1";
+			},
+		});
+		const dispatch = await provisionedDispatch(bridge);
+		bridge.seatCreatesSpaceTaskNumeric(dispatch.dispatch_id, 161);
+		bridge.seatCompletes(dispatch.dispatch_id, "Hello from the seat.");
+		const result = await stream.result();
+		expect(result.stopReason).toBe("stop");
+		expect(bindings).toHaveLength(1);
+		expect(bindings[0]?.spaceTaskId).toBe("161");
 	});
 });
