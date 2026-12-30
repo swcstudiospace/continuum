@@ -7,8 +7,9 @@
  * side chrome of every row, its default padding and gutter, and whether rows
  * are filled with the composer surface. Shapes are registered by id
  * ({@link registerComposerShape}): the built-ins `box`, `band`, `claude`,
- * `pi`, `borderless`, `rule`, `field` and `rail`, plus any an extension
- * registers; an unknown id draws as `box`.
+ * `pi`, `borderless`, `rule`, `field`, `rail` and `continuum` (a rail in the
+ * session's phase color, what `continuum.interface` draws), plus any an
+ * extension registers; an unknown id draws as `box`.
  *
  * A shape also says where the status line goes: into its top chrome
  * ({@link StatusAttachment}: the box's top border, a band row above the
@@ -19,6 +20,7 @@ import type { PaintContext } from "@swcstudio/continuum-tui/term/paint";
 import type { BoxGlyphs, Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { each } from "@swcstudio/continuum-kernel/unfold";
+import { type SessionPhase, sessionPhaseLook } from "../../../continuum/phase-look";
 
 /** Pre-styled status content a shape shows in its top chrome. */
 export interface ComposerStatusContent {
@@ -61,6 +63,8 @@ export interface ComposerChromeContext {
 	readonly box: BoxGlyphs;
 	/** Status content for the top chrome, if the composer shows one. */
 	readonly status?: ComposerStatusContent;
+	/** Where the session stands (`continuum.interface`); undefined while off. */
+	readonly session?: SessionPhase;
 }
 
 /** One content row. */
@@ -140,6 +144,7 @@ const BUILTIN_SHAPE_IDS: Readonly<Record<string, true>> = {
 	rule: true,
 	field: true,
 	rail: true,
+	continuum: true,
 };
 
 /** Whether `id` names a built-in shape. */
@@ -362,7 +367,37 @@ const rail: ComposerShape = {
 	},
 };
 
+/** The rail in the color of where the session stands; the accent while ready, so it never fades out. */
+function phaseRail(cx: ComposerChromeContext): string {
+	const session = cx.session;
+	return session?.phase ? cx.theme.fg(sessionPhaseLook(session).color, "▎") : cx.accent("▎");
+}
+
+/**
+ * Continuum's own: one rail in the session's phase color running up through a
+ * single top rule. No frame, no prompt glyph; the status line under it names
+ * the phase.
+ */
+const continuum: ComposerShape = {
+	id: "continuum",
+	label: "Continuum",
+	description: "A rail in the color of the session's phase under one rule, status line below",
+	bottomBar: "full",
+	sideBorders: false,
+	gutter: "▎ ",
+	paddingX: 0,
+	sideWidth: () => 0,
+	top(cx) {
+		if (cx.width < 1) return "";
+		return phaseRail(cx) + cx.border(cx.box.horizontal.repeat(cx.width - 1));
+	},
+	row(cx) {
+		const gutter = cx.gutter.length > 0 ? phaseRail(cx) + " ".repeat(cx.gutter.length - 1) : "";
+		return [gutter + cx.text + cx.pad];
+	},
+};
+
 // Picker order: the default first.
-each([band, box, claude, pi, borderless, rule, field, rail], shape => {
+each([band, box, claude, pi, borderless, rule, field, rail, continuum], shape => {
 	registerComposerShape(shape);
 });

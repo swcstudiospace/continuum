@@ -12,6 +12,7 @@ import { thinkingColor } from "@swcstudio/continuum-tui/theme/schema";
 import { formatDuration, formatNumber } from "@swcstudio/continuum-utils";
 import type { TspSpan, TspTone } from "@swcstudio/continuum-wire";
 import type { StatusLineSegmentId } from "../../config/status-line-schema";
+import { sessionPhaseLook } from "../../continuum/phase-look";
 import { STATUS_LINE_PRESETS } from "../../modes/view-model/status-line/presets";
 import { promptCacheLook } from "../../modes/view-model/status-line/prompt-cache";
 import type { StatusLineSegmentOptions, StatusLineSettings } from "../../modes/view-model/status-line/types";
@@ -702,6 +703,15 @@ function treeSeg(input: SegInput): SegView | null {
 	};
 }
 
+/** The session's phase: glyph and word in the phase's color; nothing without a phase board. */
+function phaseSeg(input: SegInput): SegView | null {
+	const { session } = input.facts;
+	if (!session) return null;
+	const { symbol, color, text } = sessionPhaseLook(session);
+	const shown = `${glyph(input, symbol)} ${text}`;
+	return { spans: [span(shown, color)], look: { pieces: [{ t: shown, s: color }] } };
+}
+
 /** The view of segment `id` in the active theme, or null while it shows nothing. */
 export function segmentView(
 	id: StatusLineSegmentId,
@@ -878,6 +888,8 @@ export function segmentView(
 			return vimSeg(input);
 		case "tree":
 			return treeSeg(input);
+		case "phase":
+			return phaseSeg(input);
 		default:
 			return null;
 	}

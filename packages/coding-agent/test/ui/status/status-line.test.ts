@@ -247,3 +247,15 @@ test("the brand hides the profile when its segment opts out", () => {
 		}
 	});
 });
+
+test("the continuum preset leads with the session's phase and drops the brand", () => {
+	const facts = corpusStatusFacts();
+	const keys = (given: StatusFacts) => statusSegs({ preset: "continuum" }, given).map(seg => seg.key);
+	const gated = statusSegs({ preset: "continuum" }, { ...facts, session: { phase: "gated", count: 2 } });
+	expect(gated[0]?.key).toBe("phase");
+	expect(gated[0]?.spans.map(part => part.t).join("")).toContain("2 gated");
+	expect(gated[0]?.spans[0]?.s).toBe("warning");
+	expect(keys(facts)).not.toContain("pi");
+	// No phase board (the interface is off): the preset draws the rest.
+	expect(keys(facts)).not.toContain("phase");
+});

@@ -12,18 +12,10 @@ import type { JSXNode } from "@swcstudio/continuum-tui";
 import type { Phase } from "@swcstudio/continuum-kernel/machine";
 import type { TspSpan, TspTreeNode } from "@swcstudio/continuum-wire";
 import { type ContinuumBoard, oneLine, type PhaseCounts, type PhaseRow, type PhaseWindow } from "../../continuum/board";
+import { PHASE_LOOK } from "../../continuum/phase-look";
 import "../styles/dock";
 
-/** Glyph and theme color of each phase, shared by the panel and the tool cards. */
-export const PHASE_LOOK: Readonly<
-	Record<Phase, { readonly symbol: string; readonly color: "dim" | "accent" | "warning" | "error" | "success" }>
-> = {
-	proposed: { symbol: "status.shadowed", color: "dim" },
-	active: { symbol: "status.running", color: "accent" },
-	gated: { symbol: "status.warning", color: "warning" },
-	held: { symbol: "status.aborted", color: "error" },
-	landed: { symbol: "status.success", color: "success" },
-};
+export { PHASE_LOOK };
 
 /** Phases in the order the header counts them. */
 export const PHASE_ORDER: readonly Phase[] = ["active", "gated", "held", "proposed", "landed"];

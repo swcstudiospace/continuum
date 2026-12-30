@@ -7,6 +7,7 @@ import { type GraphNode, projectGraph } from "@swcstudio/continuum-kernel/cosmo/
 import type { TransitionRecord } from "@swcstudio/continuum-kernel/cosmo/records";
 import type { Phase } from "@swcstudio/continuum-kernel/machine";
 import { sanitizeText } from "@swcstudio/continuum-utils";
+import type { SessionPhase } from "./phase-look";
 
 /** Calls the panel lists; older finished ones are only counted. */
 export const PANEL_ROWS = 6;
@@ -74,10 +75,32 @@ export function phaseWindow(nodes: readonly GraphNode[], asking: string | undefi
 	return { counts, rows, more };
 }
 
+/**
+ * Where the session stands, the call that needs the user first: waiting on a
+ * prompt, running, proposed, or held (the call that finished last, whenever it
+ * was made). Anything else is ready.
+ */
+export function sessionPhase(
+	nodes: readonly GraphNode[],
+	asking: string | undefined,
+	settled: Phase | undefined,
+): SessionPhase {
+	const count = (phase: Phase): number => nodes.filter(node => node.phase === phase).length;
+	const gated = count("gated");
+	if (asking !== undefined || gated > 0) return { phase: "gated", count: Math.max(1, gated) };
+	const active = count("active");
+	if (active > 0) return { phase: "active", count: active };
+	const proposed = count("proposed");
+	if (proposed > 0) return { phase: "proposed", count: proposed };
+	return settled === "held" ? { phase: "held", count: 1 } : { phase: undefined, count: 0 };
+}
+
 export class ContinuumBoard {
 	/** The graph, keyed as {@link projectGraph} keys it, in the order calls first appeared. */
 	readonly #nodes = new Map<string, GraphNode>();
 	readonly #applied = new Set<string>();
+	/** How the call that finished last ended; parallel calls finish out of the order they were made. */
+	#settled: Phase | undefined;
 	/** One signal per call id, so a transition repaints only its own card. */
 	readonly #phases = new Map<string, Signal<Phase | undefined>>();
 	readonly #version = signal(0);
@@ -95,6 +118,16 @@ export class ContinuumBoard {
 		return phaseWindow([...this.#nodes.values()], this.asking());
 	});
 
+	/** Where the session stands (reactive); undefined while off. */
+	readonly session: Accessor<SessionPhase | undefined> = computed(
+		() => {
+			this.#version();
+			if (!this.enabled()) return undefined;
+			return sessionPhase([...this.#nodes.values()], this.asking(), this.#settled);
+		},
+		{ equals: (a, b) => a?.phase === b?.phase && a?.count === b?.count },
+	);
+
 	/** The phase of the latest node of call `id` (reactive); undefined while off or unrecorded. */
 	phaseOf(id: string): Phase | undefined {
 		return this.enabled() ? this.#phase(id)() : undefined;
@@ -105,7 +138,11 @@ export class ContinuumBoard {
 		const previous = [...this.#nodes.values()];
 		this.#nodes.clear();
 		this.#applied.clear();
-		records.forEach(record => this.#applied.add(record.id));
+		this.#settled = undefined;
+		records.forEach(record => {
+			this.#applied.add(record.id);
+			this.#settle(record.to);
+		});
 		projectGraph(records).forEach(node => this.#nodes.set(`${node.graph}/${node.id}`, node));
 		previous.forEach(node => this.#phase(callId(node.id)).set(undefined));
 		this.#nodes.forEach(node => this.#phase(callId(node.id)).set(node.phase));
@@ -116,6 +153,7 @@ export class ContinuumBoard {
 	apply(record: TransitionRecord): void {
 		if (this.#applied.has(record.id)) return;
 		this.#applied.add(record.id);
+		this.#settle(record.to);
 		const key = `${record.graph}/${record.node}`;
 		this.#nodes.set(key, {
 			...this.#nodes.get(key),
@@ -126,6 +164,10 @@ export class ContinuumBoard {
 		});
 		this.#phase(callId(record.node)).set(record.to);
 		this.#version.set(this.#version.peek() + 1);
+	}
+
+	#settle(phase: Phase): void {
+		if (phase === "held" || phase === "landed") this.#settled = phase;
 	}
 
 	#phase(id: string): Signal<Phase | undefined> {

@@ -1,5 +1,6 @@
 import type { StatusLineHost, StatusLineSession } from "./view-model/status-line/host";
 import { Settings, settings } from "../config/settings";
+import { statusLinePresetFor } from "../continuum/appearance";
 import type { AgentSession } from "../session/agent-session";
 import { getSessionCompactionBoundaries } from "../session/context-usage-runtime";
 import { claimResetExpiryNotice, classifyResetExpiry } from "../session/reset-expiry";
@@ -14,7 +15,6 @@ import {
 	cfgStatusLineCompactThinkingLevel,
 	cfgStatusLineContextLine,
 	cfgStatusLineLeftSegments,
-	cfgStatusLinePreset,
 	cfgStatusLineRightSegments,
 	cfgStatusLineSegmentOptions,
 	cfgStatusLineSeparator,
@@ -37,7 +37,7 @@ export type StatusLineHostSession = StatusLineSession &
 /** Application policy and runtime services consumed by the portable status renderer. */
 export const statusLineHost: StatusLineHost<StatusLineHostSession> = {
 	getSettings: () => ({
-		preset: cfgStatusLinePreset.get(settings),
+		preset: statusLinePresetFor(settings),
 		leftSegments: cfgStatusLineLeftSegments.get(settings),
 		rightSegments: cfgStatusLineRightSegments.get(settings),
 		separator: cfgStatusLineSeparator.get(settings),

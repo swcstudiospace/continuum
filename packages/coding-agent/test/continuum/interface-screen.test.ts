@@ -6,6 +6,7 @@ import { TempDir } from "@swcstudio/continuum-utils";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { resetSettingsForTest, Settings } from "../../src/config/settings";
 import { sessionCosmo } from "../../src/continuum/journal";
+import { cfgContinuumInterface } from "../../src/continuum/settings";
 import { InteractiveMode } from "../../src/modes/interactive-mode";
 import { AgentSession } from "../../src/session/agent-session";
 import { AuthStorage } from "../../src/session/auth-storage";
@@ -25,6 +26,8 @@ beforeEach(async () => {
 	resetSettingsForTest();
 	temp = TempDir.createSync("continuum-interface-");
 	await Settings.init({ inMemory: true, cwd: temp.path() });
+	// The input box and the bottom bar read the app's settings; the app's session shares them.
+	cfgContinuumInterface.set(Settings.instance, true);
 	authStorage = await AuthStorage.create(path.join(temp.path(), "auth.db"));
 	const modelRegistry = new ModelRegistry(authStorage);
 	const model = modelRegistry.find("anthropic", "claude-sonnet-4-5");
@@ -63,13 +66,25 @@ it("docks the phase graph over the input box and follows the session's calls", a
 
 	mode.hud.phases.asking.set("t1");
 	await term.waitFor(() => row("answer below") >= 0);
+	// The input box is Continuum's: the rail down the rule and the field, the phase first on the line below.
+	const rule = row("▎──");
+	expect(rule).toBeGreaterThan(row("answer below"));
+	expect(term.screen()[rule + 1]?.startsWith("▎ ")).toBe(true);
+	expect(term.screen()[rule + 2]).toContain("gated ·");
 
 	node.advance("GATE_APPROVE");
 	node.advance("LAND", undefined, true);
 	mode.hud.phases.asking.set(undefined);
-	await term.waitFor(() => row("bash landed") >= 0);
+	await term.waitFor(() => row("bash landed") >= 0 && row("ready ·") >= 0);
 
 	// A reload (every session switch and tree move) rebuilds the same graph from the session.
 	await mode.reloadTodos();
 	await term.waitFor(() => row("bash landed") >= 0);
+
+	// Turned off while running: the usual box and bar come back.
+	cfgContinuumInterface.set(Settings.instance, false);
+	// The isolated session settings hold their values as overrides.
+	cfgContinuumInterface.override(session.settings, false);
+	await term.waitFor(() => row("▎──") === -1 && row("ready ·") === -1 && row("CONTINUUM") === -1);
+	expect(row("╰─")).toBeGreaterThanOrEqual(0);
 });

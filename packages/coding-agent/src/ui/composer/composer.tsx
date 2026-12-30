@@ -103,6 +103,7 @@ import { getKeybindings, type KeybindingsManager } from "../../config/keybinding
 import { thinkingDotToken } from "../../modes/view-model/overlays/model-browser";
 import { AUTO_THINKING } from "../../thinking/levels";
 import { fileUriForTerminal } from "../../utils/file-links";
+import { toolPhases } from "../../continuum/board";
 import type { ComposerTerm } from "../styles/composer/frame";
 import type { MentionPopupTerm, PopupTerm } from "../styles/composer/popup";
 import { CompletionPopup, plainLine } from "./completion-popup";
@@ -3273,8 +3274,11 @@ export class Composer {
 				...(glyph !== undefined ? { caretGlyph: glyph } : {}),
 			};
 		});
+		// Read through the board so a transition repaints the box's rule and rail.
+		const sessionPhase = computed(() => toolPhases()?.session());
 		const composerTerm = computed((): ComposerTerm => ({
 			shape: this.#shape(),
+			...(sessionPhase() ? { session: sessionPhase() } : {}),
 			...(this.#paddingX() !== undefined ? { paddingX: this.#paddingX() } : {}),
 			...(this.#status() ? { status: this.#status() } : {}),
 			...(this.#border() ? { border: this.#border() } : {}),

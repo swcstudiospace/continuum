@@ -5,6 +5,7 @@
  * sessions or settings themselves.
  */
 import type { Model } from "@swcstudio/continuum-ai";
+import type { SessionPhase } from "../../continuum/phase-look";
 import type { FastServiceTier } from "../../config/service-tier";
 import type { StatusLineSettings } from "../../modes/view-model/status-line/types";
 import type { JobWidgetView } from "../../tools/details/job-widget";
@@ -116,6 +117,8 @@ export interface StatusAdvisor {
 
 /** One snapshot of everything the status line and footer show. */
 export interface StatusFacts {
+	/** Where the session stands (`continuum.interface`); undefined while off. */
+	readonly session?: SessionPhase;
 	readonly model?: StatusModel;
 	readonly thinkingLevel?: string;
 	readonly autoThinking?: boolean;

@@ -13,6 +13,7 @@ import {
 } from "@swcstudio/continuum-agent-core";
 import { toolPhases } from "../continuum/board";
 import { onTransition, transitionRecords } from "../continuum/journal";
+import { composerShapeFor } from "../continuum/appearance";
 import { cfgContinuumInterface } from "../continuum/settings";
 import type { CompactionOutcome } from "@swcstudio/continuum-agent-core/compaction";
 import type { AssistantMessage, AudioContent, ImageContent, Model, Usage, UsageReport } from "@swcstudio/continuum-ai";
@@ -970,7 +971,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 	/** Band composer hides `session_name` in the status band, so the title docks onto the working row. */
 	#workingTitleTrailer(): string | undefined {
-		if (cfgComposerShape.get(settings) !== "band") return undefined;
+		if (composerShapeFor(settings) !== "band") return undefined;
 		const name = this.sessionManager.getSessionName();
 		if (!name) return undefined;
 		const theme = currentTheme();
@@ -1782,7 +1783,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			frame ??
 			new AppFrame({
 				version,
-				shape: cfgComposerShape.get(settings),
+				shape: composerShapeFor(settings),
 				quiet: cfgStartupQuiet.get(settings),
 				intro: true,
 				vim: cfgTuiVimMode.get(settings),
@@ -3758,6 +3759,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		if (any("continuum.interface")) {
 			this.#syncContinuum();
+			// The box's default shape and the bar's default preset follow the setting.
+			this.syncComposerShape();
+			this.statusLine.refresh();
 			// Cards already in scrollback take or lose their phase with the replay.
 			resetDisplay = true;
 		}
@@ -3847,7 +3851,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	syncComposerShape(): void {
-		this.#frame.setShape(cfgComposerShape.get(settings));
+		this.#frame.setShape(composerShapeFor(settings));
 		this.updateEditorBorderColor();
 	}
 

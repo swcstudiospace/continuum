@@ -3,6 +3,18 @@ import type { PresetDef } from "./types";
 import type { StatusLinePreset } from "../../../config/status-line-schema";
 
 export const STATUS_LINE_PRESETS: Record<StatusLinePreset, PresetDef> = {
+	// Leads with the session's phase; no brand mark. What `continuum.interface` uses.
+	continuum: {
+		leftSegments: ["phase", "vim", "model", "mode", "collab", "stream", "path", "git", "pr"],
+		rightSegments: ["session_name", "cost", "context_pct"],
+		separator: "powerline-thin",
+		segmentOptions: {
+			model: { showThinkingLevel: true },
+			path: { abbreviate: true, maxLength: 40, stripWorkPrefix: true },
+			git: { showBranch: true, showStaged: true, showUnstaged: true, showUntracked: true },
+		},
+	},
+
 	default: {
 		leftSegments: ["pi", "vim", "model", "mode", "collab", "stream", "path", "git", "pr", "context_pct", "cost"],
 		rightSegments: ["session_name"],
