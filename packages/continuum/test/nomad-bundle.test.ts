@@ -174,7 +174,9 @@ describe("job env to config helpers", () => {
 		expect(staticEnv.OMEGA_DATABEND_PASSWORD_PATH).toBe(`\${NOMAD_SECRETS_DIR}/databend.pass`);
 		expect(staticEnv.OMEGA_NATS_TOKEN_PATH).toBe(`\${NOMAD_SECRETS_DIR}/nats.token`);
 		expect(staticEnv.OMEGA_NATS_URL).toBeUndefined();
-		expect(staticEnv.HARNESS_COSMO_URL).toBe("http://127.0.0.1:4000/connector/tools/run");
+		expect(staticEnv.HARNESS_COSMO_URL).toBe(
+			"https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run",
+		);
 		expect(staticEnv.HARNESS_SERVICE_HOST).toBe(`\${NOMAD_IP_http}`);
 		expect(staticEnv.HARNESS_SERVICE_PORT).toBe(`\${NOMAD_PORT_http}`);
 
@@ -204,7 +206,9 @@ describe("job env to config helpers", () => {
 		expect(boot.substrateEnvFile).toBe("/etc/substrate/substrate.env");
 
 		const transport = cosmoTransportConfig(env);
-		expect(transport.hostUrl).toBe("http://127.0.0.1:4000/connector/tools/run");
+		expect(transport.hostUrl).toBe(
+			"https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run",
+		);
 		expect(transport.hostUrl.endsWith("/connector/tools/run")).toBe(true);
 		expect(transport.hostTokenFile.endsWith(".omega-host/connector-token")).toBe(true);
 		expect(transport.boot).toEqual(boot);

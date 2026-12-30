@@ -115,7 +115,7 @@ job "continuum-harness" {
         OMEGA_DATABEND_ROLE          = ""
         OMEGA_DATABEND_PASSWORD_PATH = "${NOMAD_SECRETS_DIR}/databend.pass"
         OMEGA_NATS_TOKEN_PATH        = "${NOMAD_SECRETS_DIR}/nats.token"
-        HARNESS_COSMO_URL            = "http://127.0.0.1:4000/connector/tools/run"
+        HARNESS_COSMO_URL            = "https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run"
         HARNESS_SERVICE_HOST         = "${NOMAD_IP_http}"
         HARNESS_SERVICE_PORT         = "${NOMAD_PORT_http}"
       }

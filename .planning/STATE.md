@@ -2,9 +2,9 @@
 gsd_state_version: "1.0"
 milestone: v2.1
 status: Milestone v2.1 completed
-last_updated: "2026-12-30T23:20:00.000Z"
+last_updated: "2026-12-30T23:42:00.000Z"
 last_activity: 2026-12-30
-last_activity_desc: Phase 24 live proof re-run consolidated across all four live suites (15/15 pass) on current harness alloc 9aa252ca
+last_activity_desc: Phase 24 live proof re-run consolidated across all four live suites (15/15 pass) on deployed harness job v3 alloc f0b2f06b aligned to tailnet Cosmo endpoint
 progress:
   total_phases: 3
   completed_phases: 3
@@ -33,17 +33,22 @@ Last activity: 2026-12-30 — Milestone v2.1 complete; v2.0 closed out
 
 ## Verification baseline (2026-12-30)
 
-- Live deployment (phase 24): `continuum-harness` v2 alloc `9aa252ca`,
-  service `127.0.0.1:31685`, deployment `f93f3b8a` successful; `/health`,
+- Live deployment (phase 24): `continuum-harness` job v3 alloc `f0b2f06b`,
+  service `127.0.0.1:21937`, deployment `e620e976` successful; `/health`,
   `/ready`, `/status` 200 with all four connections (`core`, `ultrathink`,
-  `substrate`, `swarm`) ok and 47 flow messages active; data plane allocs
+  `substrate`, `swarm`) ok and 77 flow messages active; data plane allocs
   `5d184ab1` (Databend) and `2d584538` (NATS) stable past Wanda's Docker GC
   window after adding `container = false` to both agents' Docker GC config
-  (0 untracked-container removals since the fix). One consolidated live suite
-  run across all four live files: **15 pass, 0 fail, 85 expect() calls,
-  123.49s** — boot connections 2, data plane 1, engine 1, Cosmo Core 11
-  (HOST-BOUND leg uses served `ast_grep`). Receipt:
-  `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
+  (0 untracked-container removals since the fix). Deployed harness env aligned
+  to the stable tailnet Cosmo endpoint
+  `HARNESS_COSMO_URL=https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`
+  (Tailscale serve `:8444` → Kata VM `cosmo-host` at `http://10.99.0.10:4000`;
+  host loopback 4000 no longer mapped and the Nomad host-mapped port is
+  dynamic, 30010→20123→25321). One consolidated live suite run across all four
+  live files: **15 pass, 0 fail, 85 expect() calls, 135.13s** — boot
+  connections 2, data plane 1, engine 1, Cosmo Core 11 (HOST-BOUND leg uses
+  served `ast_grep` and the host route via the aligned tailnet endpoint).
+  Receipt: `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
 
 - Loop gate: `bun scripts/continuum/check-no-loops.ts` → 0 TypeScript/JavaScript, 0 Rust, 0 Python.
 - `packages/continuum` suite: 188 pass, 15 skip, 0 fail (17 files; includes engine concurrency, service and Nomad bundle tests).
@@ -57,7 +62,7 @@ Last activity: 2026-12-30 — Milestone v2.1 complete; v2.0 closed out
 - v1.0 shipped on `main` `0ff884ec9d`; accepted debt: `milestones/v1.0-MILESTONE-AUDIT.md`. Phase 13 (rename, PR #22) merged after v1.0.
 - v2.0 closed out 2026-12-30: phase 18 endpoint inventory + default owner decision (`docs/hosted-endpoints.md`), phase 21 Continuum interface on by default.
 - v2.1 shipped 2026-12-30: phase 22 TUI default, phase 23 quality hardening, phase 24 Cosmo Core Nomad bundle (`infra/nomad/`, `packages/continuum/src/{service,serve}.ts`).
-- Phase 24 live proof 2026-12-30: deployed `continuum-harness` v2 on `cosmo-nomad` (raw_exec host network, alloc `9aa252ca`, deployment `f93f3b8a` successful, service `127.0.0.1:31685`); data plane allocs `5d184ab1` (Databend) and `2d584538` (NATS, job v3, service address `172.26.64.21:4222`); fixed cross-agent Docker GC on `wanda-nomad` + `cosmo-nomad` with `container = false` (backups `*.bak-20261230T211840Z`); systemd drop-in not needed on this root/full-caps unit; Cosmo host release `17e3dbda` archived `agentos_fs_list`, so the live HOST-BOUND leg uses served `ast_grep` (Cosmo host reached via host-mapped Connector endpoint `http://127.0.0.1:30010/connector/tools/run`); consolidated live suites green at 15/15 pass (boot 2, data plane 1, engine 1, Cosmo Core 11).
+- Phase 24 live proof 2026-12-30: deployed `continuum-harness` job v3 on `cosmo-nomad` (raw_exec host network, alloc `f0b2f06b`, deployment `e620e976` successful, service `127.0.0.1:21937`); data plane allocs `5d184ab1` (Databend) and `2d584538` (NATS, job v3, service address `172.26.64.21:4222`); fixed cross-agent Docker GC on `wanda-nomad` + `cosmo-nomad` with `container = false` (backups `*.bak-20261230T211840Z`); systemd drop-in not needed on this root/full-caps unit; Cosmo host release `17e3dbda` archived `agentos_fs_list`, so the live HOST-BOUND leg uses served `ast_grep`; Cosmo host now runs in the Kata VM (`cosmo-vm`, `10.99.0.10:4000`), so `HARNESS_COSMO_URL` is aligned to the stable tailnet endpoint `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run` (host loopback 4000 no longer mapped; Nomad host-mapped port is dynamic, 30010→20123→25321); consolidated live suites green at 15/15 pass (boot 2, data plane 1, engine 1, Cosmo Core 11), 85 expects, 135.13s.
 - Iterator helpers in Bun 1.5.0 are ~40x slower than for-of; the kernel uses native array methods and site-local recursion.
 - JavaScriptCore runs proper tail calls; V8 does not, so walks cap recursion depth.
 - oxlint/oxfmt need AVX2; on hosts without it run them under `qemu-x86_64 -cpu max`.
@@ -73,10 +78,13 @@ Last activity: 2026-12-30 — Milestone v2.1 complete; v2.0 closed out
 
 ## Operator Next Steps
 
-- Harness and data plane are live on `cosmo-nomad` (harness alloc `9aa252ca`
-  at `127.0.0.1:31685`; data-plane allocs `5d184ab1`/`2d584538`); monitor
-  `nomad job status continuum-harness` and `/ready` (see
-  `infra/nomad/README.md`). The HOST-BOUND live leg uses served `ast_grep`
-  (Cosmo Core live suite 11/11; consolidated live suites 15/15 pass); the
-  archived `agentos_fs_list` follow-up is resolved.
+- Harness and data plane are live on `cosmo-nomad` (harness job v3 alloc
+  `f0b2f06b` at `127.0.0.1:21937`; data-plane allocs `5d184ab1`/`2d584538`);
+  monitor `nomad job status continuum-harness` and `/ready` (see
+  `infra/nomad/README.md`). The harness is aligned to the stable tailnet Cosmo
+  endpoint `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`
+  (Kata VM `cosmo-host` `10.99.0.10:4000`; do not hardcode the dynamic Nomad
+  host port). The HOST-BOUND live leg uses served `ast_grep` (Cosmo Core live
+  suite 11/11; consolidated live suites 15/15 pass); the archived
+  `agentos_fs_list` follow-up is resolved.
 - Start the next milestone with /gsd-new-milestone
