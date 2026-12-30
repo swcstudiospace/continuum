@@ -2,9 +2,9 @@
 gsd_state_version: "1.0"
 milestone: v2.1
 status: Milestone v2.1 completed
-last_updated: "2026-12-30T21:35:00.000Z"
+last_updated: "2026-12-30T23:20:00.000Z"
 last_activity: 2026-12-30
-last_activity_desc: Phase 24 deployed live on the Cosmo Nomad estate and proven; cross-agent Docker GC fixed
+last_activity_desc: Phase 24 live proof re-run consolidated across all four live suites (15/15 pass) on current harness alloc 9aa252ca
 progress:
   total_phases: 3
   completed_phases: 3
@@ -33,15 +33,16 @@ Last activity: 2026-12-30 — Milestone v2.1 complete; v2.0 closed out
 
 ## Verification baseline (2026-12-30)
 
-- Live deployment (phase 24): `continuum-harness` alloc `00acd8d2`, deployment
-  `f93f3b8a` successful, service `127.0.0.1:29909`; `/health`, `/ready`,
-  `/status` 200 with all four connections ok; data plane allocs `5d184ab1`
-  (Databend) and `b7745f0d` (NATS) stable past Wanda's Docker GC window after
-  adding `container = false` to both agents' Docker GC config; live suites:
-  boot connections 2/2, data plane 1/1, engine 1/1, Cosmo Core 11/11 (initial
-  run 10/11 because the host archived `agentos_fs_list`; follow-up replaced
-  the HOST-BOUND leg with served `ast_grep`, connector and Cosmo Core host
-  transport verified; host route also proven via `durable_status`). Receipt:
+- Live deployment (phase 24): `continuum-harness` v2 alloc `9aa252ca`,
+  service `127.0.0.1:31685`, deployment `f93f3b8a` successful; `/health`,
+  `/ready`, `/status` 200 with all four connections (`core`, `ultrathink`,
+  `substrate`, `swarm`) ok and 47 flow messages active; data plane allocs
+  `5d184ab1` (Databend) and `2d584538` (NATS) stable past Wanda's Docker GC
+  window after adding `container = false` to both agents' Docker GC config
+  (0 untracked-container removals since the fix). One consolidated live suite
+  run across all four live files: **15 pass, 0 fail, 85 expect() calls,
+  123.49s** — boot connections 2, data plane 1, engine 1, Cosmo Core 11
+  (HOST-BOUND leg uses served `ast_grep`). Receipt:
   `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
 
 - Loop gate: `bun scripts/continuum/check-no-loops.ts` → 0 TypeScript/JavaScript, 0 Rust, 0 Python.
@@ -56,7 +57,7 @@ Last activity: 2026-12-30 — Milestone v2.1 complete; v2.0 closed out
 - v1.0 shipped on `main` `0ff884ec9d`; accepted debt: `milestones/v1.0-MILESTONE-AUDIT.md`. Phase 13 (rename, PR #22) merged after v1.0.
 - v2.0 closed out 2026-12-30: phase 18 endpoint inventory + default owner decision (`docs/hosted-endpoints.md`), phase 21 Continuum interface on by default.
 - v2.1 shipped 2026-12-30: phase 22 TUI default, phase 23 quality hardening, phase 24 Cosmo Core Nomad bundle (`infra/nomad/`, `packages/continuum/src/{service,serve}.ts`).
-- Phase 24 live proof 2026-12-30: deployed `continuum-harness` on `cosmo-nomad` (raw_exec host network, alloc `00acd8d2`, service `127.0.0.1:29909`); fixed cross-agent Docker GC on `wanda-nomad` + `cosmo-nomad` with `container = false` (backups `*.bak-20261230T211840Z`); systemd drop-in not needed on this root/full-caps unit; Cosmo host release `17e3dbda` archived `agentos_fs_list`, so the live HOST-BOUND leg was moved to served `ast_grep` and Cosmo Core is 11/11 green.
+- Phase 24 live proof 2026-12-30: deployed `continuum-harness` v2 on `cosmo-nomad` (raw_exec host network, alloc `9aa252ca`, deployment `f93f3b8a` successful, service `127.0.0.1:31685`); data plane allocs `5d184ab1` (Databend) and `2d584538` (NATS, job v3, service address `172.26.64.21:4222`); fixed cross-agent Docker GC on `wanda-nomad` + `cosmo-nomad` with `container = false` (backups `*.bak-20261230T211840Z`); systemd drop-in not needed on this root/full-caps unit; Cosmo host release `17e3dbda` archived `agentos_fs_list`, so the live HOST-BOUND leg uses served `ast_grep` (Cosmo host reached via host-mapped Connector endpoint `http://127.0.0.1:30010/connector/tools/run`); consolidated live suites green at 15/15 pass (boot 2, data plane 1, engine 1, Cosmo Core 11).
 - Iterator helpers in Bun 1.5.0 are ~40x slower than for-of; the kernel uses native array methods and site-local recursion.
 - JavaScriptCore runs proper tail calls; V8 does not, so walks cap recursion depth.
 - oxlint/oxfmt need AVX2; on hosts without it run them under `qemu-x86_64 -cpu max`.
@@ -72,8 +73,10 @@ Last activity: 2026-12-30 — Milestone v2.1 complete; v2.0 closed out
 
 ## Operator Next Steps
 
-- Harness and data plane are live on `cosmo-nomad`; monitor `nomad job status
-  continuum-harness` and `/ready` (see `infra/nomad/README.md`). The HOST-BOUND
-  live leg now uses served `ast_grep` (Cosmo Core live suite 11/11); the
+- Harness and data plane are live on `cosmo-nomad` (harness alloc `9aa252ca`
+  at `127.0.0.1:31685`; data-plane allocs `5d184ab1`/`2d584538`); monitor
+  `nomad job status continuum-harness` and `/ready` (see
+  `infra/nomad/README.md`). The HOST-BOUND live leg uses served `ast_grep`
+  (Cosmo Core live suite 11/11; consolidated live suites 15/15 pass); the
   archived `agentos_fs_list` follow-up is resolved.
 - Start the next milestone with /gsd-new-milestone

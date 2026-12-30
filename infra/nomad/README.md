@@ -22,11 +22,15 @@ in its `docs/deploy-nomad.md`).
   reached on host loopback (`https://127.0.0.1:8795/mcp`,
   `http://127.0.0.1:7410/mcp`) reading their `/etc/ultrathink/ultrathink.env`
   and `/etc/substrate/substrate.env` files (plus TLS files) through passwordless
-  `sudo -n` pipelines, and the Cosmo host connector is reached on host
-  loopback at `http://127.0.0.1:4000/connector/tools/run` with its token read
-  from `~/.omega-host/connector-token` (cosmo-host.service listens on
-  `127.0.0.1:4000` on the Texas host; if a deployment runs Cosmo in its Kata VM
-  instead, point `HARNESS_COSMO_URL` at that VM's tailnet address). A container
+  `sudo -n` pipelines, and the Cosmo host connector defaults to host loopback
+  at `http://127.0.0.1:4000/connector/tools/run` with its token read from
+  `~/.omega-host/connector-token` (cosmo-host.service listens on
+  `127.0.0.1:4000` on the Texas host). When `cosmo-host` runs in the Nomad
+  Kata VM instead, point `HARNESS_COSMO_URL` at the host-mapped connector port
+  from `nomad alloc status <alloc>` (`Allocation Addresses` `*http`): after the
+  2026-12-30 VM migration that was `http://127.0.0.1:30010/connector/tools/run`
+  (Nomad service/VM address `10.99.0.10:4000`); host loopback port 4000 is no
+  longer reachable. A container
   cannot see host loopback, `/etc`, the host user's `sudo -n` policy, or the
   sibling checkouts. `raw_exec` runs the task on the host with `HOME` and the
   sibling repo paths supplied by env, so those paths and credentials work
@@ -102,7 +106,7 @@ in its `docs/deploy-nomad.md`).
   | `OMEGA_DATABEND_PASSWORD_PATH` | `${NOMAD_SECRETS_DIR}/databend.pass` | rendered `nomadVar` password template |
   | `OMEGA_NATS_URL` | `nats://<cosmo-nats .Address>:<cosmo-nats .Port>` | `env = true` template with `nomadService "cosmo-nats"` |
   | `OMEGA_NATS_TOKEN_PATH` | `${NOMAD_SECRETS_DIR}/nats.token` | rendered host-file token template |
-  | `HARNESS_COSMO_URL` | `http://127.0.0.1:4000/connector/tools/run` | Cosmo host connector on host loopback |
+  | `HARNESS_COSMO_URL` | `http://127.0.0.1:4000/connector/tools/run` | Cosmo host connector on host loopback (default; the live proof supplied the current host-mapped endpoint override `http://127.0.0.1:30010/connector/tools/run` for the Kata VM `cosmo-host`) |
   | `HARNESS_SERVICE_HOST` | `${NOMAD_IP_http}` | Nomad host port `http` (`127.0.0.1` with the agent's `network_interface = "lo"`) |
   | `HARNESS_SERVICE_PORT` | `${NOMAD_PORT_http}` | Nomad dynamic port `http` |
 
@@ -125,13 +129,16 @@ shell first.
   installing this bundle. Wanda's agent (`/etc/nomad.d`, ports `4646-4648`) is
   untouched.
 - **Data plane jobs running** from the Cosmo repo's bundle: `cosmo-databend`
-  (`curl -fsS http://127.0.0.1:8000/v1/health`) and `cosmo-nats`
+  (`curl -fsS http://127.0.0.1:8000/health`) and `cosmo-nats`
   (`nomad service info cosmo-nats`). `cosmo-nats` must be registered before
   the harness's `nomadService` template can render `OMEGA_NATS_URL`.
-- **Cosmo host reachable** as `http://127.0.0.1:4000` (the host `cosmo-host`
-  service in the Texas estate; use the Cosmo VM's tailnet address only when
-  `cosmo-host` runs in the Nomad Kata VM). `curl -fsS http://127.0.0.1:4000/health`
-  must answer ok.
+- **Cosmo host reachable.** When the host `cosmo-host` service runs on the
+  Texas host, it is at `http://127.0.0.1:4000` and
+  `curl -fsS http://127.0.0.1:4000/health` must answer ok. When `cosmo-host`
+  runs in the Nomad Kata VM, use the host-mapped port from
+  `nomad alloc status <alloc>` (`Allocation Addresses` `*http`); after the
+  2026-12-30 VM migration that was `http://127.0.0.1:30010` (Nomad service/VM
+  address `10.99.0.10:4000`), and host loopback port 4000 is not reachable.
 - **Co-located Nomad Docker GC disabled.** `wanda-nomad` and `cosmo-nomad`
   share one Docker daemon. Nomad's Docker driver reclaims containers it does
   not track on a periodic GC tick; without this, each agent deletes the other
@@ -281,24 +288,28 @@ A `503` from `/ready` carries only a fixed reason (`ledger_unavailable`,
 ## Live deployment record (2026-12-30)
 
 Deployed live on the Texas host `baremetal-jxyc` from release
-`8194276e2b76` (`/data/opt/continuum-harness/current`), job version 2,
-allocation `00acd8d2`, Nomad service `continuum-harness` at
-`127.0.0.1:29909`; deployment `f93f3b8a` completed successfully and the
-service check `/ready` is healthy. `/health` and `/ready` answer `200
-{"ok":true}`; `/status` lists `core`, `ultrathink`, `substrate` and `swarm`
-all `ok: true`, with the `CONTINUUM_HARNESS` stream over `harness.continuum.>`
+`8194276e2b76` (`/data/opt/continuum-harness/current`), `continuum-harness`
+job version 2, alloc `9aa252ca`, Nomad service `continuum-harness` at
+`127.0.0.1:31685`; deployment `f93f3b8a` completed successfully and the
+service check `/ready` is healthy. (The earlier alloc `00acd8d2` on port
+`29909` was replaced after a stale orphan process held that port and caused
+`EADDRINUSE`.) `/health` and `/ready` answer `200 {"ok":true}`; `/status`
+lists `core`, `ultrathink`, `substrate` and `swarm` all `ok: true` with 47
+flow messages active, the `CONTINUUM_HARNESS` stream over `harness.continuum.>`
 and all nine `continuum_*` tables created in `continuum_harness`.
 
 The data plane runs on `cosmo-databend` alloc `5d184ab1` and `cosmo-nats`
-alloc `b7745f0d`; both survived Wanda's Docker-GC interval after the
-`container = false` fix (zero `removed untracked container` entries after the
-agent restart). Live suites passed: boot connections 2/2 (root environment),
-data plane 1/1, engine 1/1, Cosmo Core 11/11 green. The initial 10/11 run hit
-the live Cosmo host's archived `agentos_fs_list` (`the kept surface is closed`
-in host release `17e3dbda`); the HOST-BOUND leg was replaced with the served
-`ast_grep` tool, with connector and Cosmo Core host transport verified (host
-route also proven by `durable_status`). Full receipt:
-`.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
+alloc `2d584538` (job v3, service address `172.26.64.21:4222`, monitor
+`127.0.0.1:21380`); both are stable past Wanda's Docker-GC window after the
+`container = false` fix (zero `removed untracked container` entries since the
+GC fix). One consolidated live suite run across all four live files passed:
+**15/15 pass, 85 expect() calls, 123.49s** — boot connections 2 (cold boot of
+all four estate services plus degradation leg), data plane 1, engine 1,
+Cosmo Core 11. The HOST-BOUND leg uses the served `ast_grep` tool on the Cosmo
+host connector (reached via the host-mapped endpoint
+`http://127.0.0.1:30010/connector/tools/run`), replacing the archived
+`agentos_fs_list` (`the kept surface is closed` in host release `17e3dbda`).
+Full receipt: `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
 
 ## Rollback
 
