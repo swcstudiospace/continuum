@@ -230,9 +230,85 @@ result is recorded in the scaffold record when the build lands.
 **FLIP-PROOF carried to W7:** W5's six rows unchanged, plus row 7 —
 the export asset origin decision (W6 wave doc §3/row 7).
 
-Merged: PR #<filled at merge> (squash) — canonical reconciled same run
+Merged: PR #51 (squash) — merge commit 55a3fd3fe3f2442e11e7d4b81a46d5921f63f8b2 — canonical reconciled same run
 (HEAD == origin/main verified; pre-existing untracked `.gsd/`/`.swarm/`
 only). Clone disposition: removed after merge + reconcile (its content
 is fully on main; the wave doc carries the record). Plane SI-49 → Done
 (read-back verified). Kanban: W6 child ticked; parent refreshed
 (6 of 7 — W7 next).
+---
+
+## W7 record (2026-12-30) — BUILT; MERGE HELD ON THE ORG ACTIONS OUTAGE
+
+Executed by a Muse seat in the prepared Texas /data scratch clone
+(`/data/administrator/scratch/continuum-cosmo-core-w7`, branch
+`w7/deployment-proof` at `55a3fd3f`, verified clean before starting).
+Gates: fresh Realm PASS for this lane (receipt
+`superintelligence-binding-receipt-2026-12-30-cosmo-core-integration-w7.json`;
+probe-attributed muse-ssh tool calls 54→56, proven under b04089a9);
+governor advisory PASS (lane
+`continuum-cosmo-core-integration-20261230-w7`). During this lane the
+owner-ordered cap-20 flip executed and rolled back to b04089a9
+(d9dda23e cannot create on this host; `CAP20-FLIP-RESULT.md` in the
+resumption programme folder); per the resumption instruction the
+pre-flip PASS stands on the rolled-back daemon. Estate state at close:
+the flip left the pre-existing sandboxes down — superintelligence in
+`error` behind the gateway's stale registry; restoration is an owner
+switch (gateway reconcile/restart) surfaced by the flip seat. The census
+below ran from the clone against the estate's live services and is
+unaffected; no new Realm PASS can be proven for a pre-existing
+workspace until the gateway clears. Housekeeping discharged in this
+PR: the W6 record's merge placeholder above now reads PR #51 /
+`55a3fd3f`.
+
+**Closing census — re-run on current main (`55a3fd3f`), every row green**
+(wave doc `15-W7-DEPLOYMENT-PROOF.md` carries the full table): registry
+reconciled (130 tools; 38 approval-required; 105 served / 25 prepared);
+skills pack integrity over all 529 files, byte-identical to Cosmo
+`14fe4039`, unit + live; dispatch routes unit + live 11/11 (native 18 /
+connection 3 / host 109; approval gate refuses pre-route, live); boot
+connections live 2/2 (cold boot, all four answered; degradation leg
+per-entry); engine live on the real plane (full transition set; LAND
+refused without ledger-resolvable evidence); data-plane live round trips
+(namespace `continuum_harness` + stream `CONTINUUM_HARNESS`); collab-web
+typecheck clean (181 files), bun 45/0, rstest 58 pass, production build
+OK, README zero `cdn.stencil.so`, export-template test 5/5 seat-local
+(canonical-built native addons at the same HEAD; CI remains the deciding
+run, as at W6); loop gate 0 repo-wide; package suite 167 pass / 15 skip /
+0 fail (W5/W6 baseline identical), typecheck clean (43 files).
+**Principal note:** the data-plane, engine and receipts legs pass under
+the namespace-owner principal (`substrate_app` via env config, the
+W2/W4/W5 pattern); under the default `omega_plane` principal they fail
+on Create privilege in `continuum_harness` — FLIP-PROOF row 6's recorded
+live state, not a census defect (first pass under the default principal:
+data-plane FAIL, engine FAIL, cosmo-core 10/11; re-run under the owner:
+1/1, 1/1, 11/11). No census row was red, so no census-fix PR was needed;
+this wave's repository changes are its records.
+
+**Deployment proof** (the plan's bar: live end-to-end; unit tests + green
+CI are the floor) is the live census itself, run from the built code
+against the real Texas estate — cold boot, three-route dispatch with
+ledger receipts read back, engine on the real ledger + flow, data-plane
+round trips.
+
+**FLIP-PROOF package completed** in the programme folder (all seven rows
+fully specified, census results filled in) and presented as the
+programme's closing switch. Dispositions: row 1 fires with the Cosmo
+release flip (sequenced by the 50-upgrades closing package;
+`web_vercel_*` additionally needs a fresh owner Vercel credential);
+row 2 (books/storefront re-host) is an owner Decision, presented not
+taken; row 3 waits on the sibling programme's W5 / PR-3 enablement;
+rows 4–5 are deployment flip steps as specified; row 6 (the
+`omega_plane` grant) is a manual estate act (Databend root principal);
+row 7 (export asset origin) is an owner Decision.
+
+**Merge held:** GitHub Actions is down org-wide (jobs fail in seconds,
+no runner, 0 steps — verified estate-wide throughout 2026-12-30); this
+commission requires all-green CI, so the PR is opened and the merge
+waits for verified recovery. Landing sequence on recovery: checks green
+→ squash-merge (skipping Muse Code Actions per gate law; no review
+leg, no score claimed) → canonical reconcile same run (HEAD ==
+origin/main verified; pre-existing untracked `.gsd/`/`.swarm/` only) →
+clone dispositioned (removed; content fully on main) → Plane SI-50 →
+Done (read-back verified); Kanban W7 ticked, parent refreshed (7 of 7);
+parent SI-43 closes only when every sub-issue is terminal and verified.
