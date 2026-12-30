@@ -932,7 +932,6 @@ export function runLayoutMigrationOnce(
 	options: ContinuumLayoutMigrationOptions = {},
 ): ContinuumLayoutMigrationResult | undefined {
 	if (layoutMigrationAttempted) return undefined;
-	layoutMigrationAttempted = true;
 	if (!isMainThread || isBunTestRuntime()) return undefined;
 	// An override that resolves to the default root (the bare name, or an absolute path
 	// naming it) still migrates; only a root genuinely relocated elsewhere is skipped.
@@ -940,6 +939,7 @@ export function runLayoutMigrationOnce(
 	if (override && resolveConfigRootPath(os.homedir(), override) !== path.join(os.homedir(), CONFIG_DIR_NAME)) {
 		return undefined;
 	}
+	layoutMigrationAttempted = true;
 	return ensureContinuumLayoutMigration(options);
 }
 

@@ -257,8 +257,6 @@ export function createInputContext<C extends object = object, S extends object =
 		handleBtwTabKey: vi.fn(() => false),
 		canFollowUpBtw: vi.fn(() => false),
 		handleBtwFollowUpKey: vi.fn(() => true),
-		hasActiveOmfg: vi.fn(() => false),
-		handleOmfgEscape: vi.fn(() => true),
 		hasActiveCleanse: vi.fn(() => false),
 		handleCleanseEscape: vi.fn(() => true),
 		dismissCommandReport: vi.fn(() => false),

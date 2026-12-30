@@ -1,7 +1,7 @@
 /**
  * Owns the `/cleanse` panel lifecycle: mounts the {@link CleansePanel} in the
  * `cleanse` dock slot above the editor, drives the shared cleanse core against it, and maps Esc to
- * cancel-then-dismiss (mirroring the `/omfg` panel).
+ * cancel-then-dismiss.
  */
 import { runCleanse } from "../../cleanse";
 import type { CleanseCheckerDescriptor } from "../../cleanse/checkers";

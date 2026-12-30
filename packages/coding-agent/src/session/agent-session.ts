@@ -5493,7 +5493,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	/**
 	 * Judge for TTSR `question` rules per `ttsr.judge`, used by live judging and
-	 * `/omfg` validation. `auto` requires the judge role to resolve to a native
+	 * validation. `auto` requires the judge role to resolve to a native
 	 * System One model, since every completed output may cost a request. Rebuilt
 	 * per call so model, credential, and session switches apply.
 	 */
@@ -18702,7 +18702,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * session's history is NOT modified by this call (a snapcompact archive's
 	 * no-reasoning view may be stored on its compaction entry).
 	 *
-	 * Used by `BtwController` (`/btw`) and `OmfgController` (`/omfg`) to share
+	 * Used by `BtwController` (`/btw`) to share
 	 * the snapshot + stream pipeline. The snapshot includes any in-flight
 	 * streaming assistant text so the model sees the half-finished response
 	 * rather than missing context.

@@ -23,7 +23,6 @@ export type DockSlot =
 	| "btw"
 	/** A docked command report (`/changelog`, …); Esc clears it. */
 	| "report"
-	| "omfg"
 	| "cleanse"
 	| "errorBanner"
 	| "modelCycle"
@@ -61,7 +60,6 @@ export const TERMINAL_DOCK: readonly DockSlot[] = [
 	"subagents",
 	"btw",
 	"report",
-	"omfg",
 	"cleanse",
 	"errorBanner",
 	"modelCycle",
@@ -82,7 +80,6 @@ export const TERMINAL_DOCK: readonly DockSlot[] = [
 export const NATIVE_DOCK: readonly DockSlot[] = [
 	"pills",
 	"btw",
-	"omfg",
 	"cleanse",
 	"errorBanner",
 	"modelCycle",

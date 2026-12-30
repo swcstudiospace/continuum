@@ -269,7 +269,6 @@ import { ExtensionUiController } from "./controllers/extension-ui-controller";
 import { InputController } from "./controllers/input-controller";
 import { LiveCommandController } from "./controllers/live-command-controller";
 import { MCPCommandController } from "./controllers/mcp-command-controller";
-import { OmfgController } from "./controllers/omfg-controller";
 import { SelectorController } from "./controllers/selector-controller";
 import { SessionFocusController } from "./controllers/session-focus-controller";
 import { SSHCommandController } from "./controllers/ssh-command-controller";
@@ -1532,7 +1531,6 @@ export class InteractiveMode implements InteractiveModeContext {
 	#fireworks: OverlayHandle | undefined;
 	readonly #btwController: BtwController;
 	readonly #tanCommandController: TanCommandController;
-	readonly #omfgController: OmfgController;
 	readonly #cleanseController: CleanseCommandController;
 	readonly #commandController: CommandController;
 	readonly #todoCommandController: TodoCommandController;
@@ -2062,7 +2060,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#uiHelpers = new UiHelpers(this);
 		this.#btwController = new BtwController(this);
 		this.#tanCommandController = new TanCommandController(this);
-		this.#omfgController = new OmfgController(this);
 		this.#cleanseController = new CleanseCommandController(this);
 		this.#extensionUiController = new ExtensionUiController(this);
 		this.#eventController = new EventController(this);
@@ -7600,10 +7597,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		return true;
 	}
 
-	/** End the session-bound side requests (`/btw`, `/omfg`, `/cleanse`). */
+	/** End the session-bound side requests (`/btw`, `/cleanse`). */
 	async #disposeSideRequests(): Promise<void> {
 		await this.#btwController.dispose();
-		this.#omfgController.dispose();
 		this.#cleanseController.dispose();
 	}
 
@@ -8140,18 +8136,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		} catch (error) {
 			this.showError(`Cannot branch /btw: ${errorMessage(error)}`);
 		}
-	}
-
-	handleOmfgCommand(complaint: string): Promise<void> {
-		return this.#omfgController.start(complaint);
-	}
-
-	hasActiveOmfg(): boolean {
-		return this.#omfgController.hasActiveRequest();
-	}
-
-	handleOmfgEscape(): boolean {
-		return this.#omfgController.handleEscape();
 	}
 
 	handleCleanseCommand(args: string): Promise<void> {

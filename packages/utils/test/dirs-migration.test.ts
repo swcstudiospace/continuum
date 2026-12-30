@@ -476,6 +476,35 @@ describe("layout migration", () => {
 		expect(runLayoutMigrationOnce({ home })).toBeUndefined();
 		expect(fs.existsSync(path.join(configRoot, LAYOUT_FILE_NAME))).toBe(false);
 	});
+
+	it("does not burn its one shot on a relocated-root call (F-42)", () => {
+		seedLegacyFile("config.yml", "legacy config\n");
+		// Run in a fresh non-test process: the test-runtime guard would mask the
+		// once-flag in-process. The first call hits the relocated-root guard; the
+		// second, with the override cleared, must still migrate.
+		const migrationUrl = JSON.stringify(
+			pathToFileURL(path.join(import.meta.dir, "..", "src", "layout-migration.ts")).href,
+		);
+		const relocated = path.join(home, "relocated-root");
+		const script = [
+			`const migration = await import(${migrationUrl});`,
+			`process.env.CONTINUUM_CONFIG_DIR = ${JSON.stringify(relocated)};`,
+			`const first = migration.runLayoutMigrationOnce({ home: ${JSON.stringify(home)} });`,
+			`delete process.env.CONTINUUM_CONFIG_DIR;`,
+			`const second = migration.runLayoutMigrationOnce({ home: ${JSON.stringify(home)} });`,
+			`process.stdout.write(JSON.stringify({ first: first ?? null, status: second?.status ?? null }));`,
+		].join("\n");
+		const child = Bun.spawnSync([process.execPath, "--no-env-file", "--eval", script], {
+			cwd: home,
+			env: { PATH: process.env.PATH ?? "", HOME: home, USERPROFILE: home },
+		});
+		if (child.exitCode !== 0) throw new Error(child.stderr.toString());
+		const outcome = JSON.parse(child.stdout.toString()) as { first: unknown; status: string | null };
+		expect(outcome.first).toBeNull();
+		expect(outcome.status).toBe("migrated");
+		expect(fs.existsSync(path.join(configRoot, LAYOUT_FILE_NAME))).toBe(true);
+		expect(readMarker().migratedFrom).toBe(legacyRoot);
+	});
 });
 
 describe("marker-governed home resolution", () => {

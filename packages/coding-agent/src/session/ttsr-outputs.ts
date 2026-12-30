@@ -1,8 +1,7 @@
 /**
  * How TTSR rules see assistant output: tool-call match contexts (candidate file
  * paths, stream keys), the tools' reconstructed source digests, and completed
- * outputs. Shared by the live {@link TtsrCoordinator} and `/omfg`, which
- * validates generated rules against conversation history the same way.
+ * outputs. Shared by the live {@link TtsrCoordinator}.
  */
 import * as path from "node:path";
 import type { AgentTool } from "@swcstudio/continuum-agent-core";
