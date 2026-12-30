@@ -24,14 +24,28 @@ Date: 2026-12-30. Branch: `pr/v2.1-wave5` (merged to main via PR).
 
 The operator deployed from release `8194276e2b76` on `baremetal-jxyc` after the
 user authorized deployment and live proof. Full receipt:
-[`24-LIVE-PROOF.md`](./24-LIVE-PROOF.md).
+[`24-LIVE-PROOF.md`](./24-LIVE-PROOF.md). Current final state is the
+consolidated proof run at 23:17 UTC below.
 
 | Check | Result |
 | --- | --- |
-| Cross-agent Docker GC fix (`container = false` in `wanda.hcl` and `cosmo-nomad.hcl`; raw_exec drop-in installed) | both agents restarted, plugins healthy, zero untracked-container removals after 21:18:50 UTC |
-| `cosmo-databend` / `cosmo-nats` allocations | `5d184ab1` / `b7745f0d` running 13m/14m; stable past the 5-minute Wanda GC window |
-| `continuum-harness` job v2 alloc `00acd8d2` | running; deployment `f93f3b8a` `successful`; service `continuum-harness` `127.0.0.1:29909`; `/ready` check `success` |
-| `/health`, `/ready`, `/status` | HTTP 200; `/ready` `{"ok":true}`; all four boot connections `core`, `ultrathink`, `substrate`, `swarm` `ok: true`; flow `CONTINUUM_HARNESS` messages 15 |
-| `boot-connections.live.test.ts` | 2 pass, 0 fail (root environment; agent shell has `NoNewPrivs=1`) |
-| `data-plane.live.test.ts` + `engine.live.test.ts` | 2 pass, 0 fail |
-| `cosmo-core.live.test.ts` | 11 pass, 0 fail: initial 10/11 due to `agentos_fs_list` archived in live Cosmo host release `17e3dbda`; follow-up replaced the HOST-BOUND leg with served `ast_grep` (bounded_compute, count 1), connector and Cosmo Core host transport verified; host route also proven by `durable_status`; the sudo-dependent `ult_sessions_list` passes as root |
+| Cross-agent Docker GC fix (`container = false` in `wanda.hcl` and `cosmo-nomad.hcl`; raw_exec drop-in installed) | both agents restarted, plugins healthy, zero untracked-container removals since 21:18:50 UTC |
+| `cosmo-databend` / `cosmo-nats` allocations | `5d184ab1` / `2d584538` (NATS job v3, service `172.26.64.21:4222`) running; stable past the 5-minute Wanda GC window |
+| `continuum-harness` job v2 alloc `9aa252ca` | running on node `77ab6538`; deployment `f93f3b8a` `successful`; service `continuum-harness` `127.0.0.1:31685` |
+| `/health`, `/ready`, `/status` | all HTTP 200; `/ready` `{"ok":true}`; all four boot connections `core`, `ultrathink`, `substrate`, `swarm` `ok: true`; flow `CONTINUUM_HARNESS` messages 47 active |
+| Consolidated live suite (one combined run of `boot-connections.live.test.ts`, `data-plane.live.test.ts`, `engine.live.test.ts`, `cosmo-core.live.test.ts`) | **15 pass, 0 fail, 85 expect() calls, 4 files, 123.49s**; breakdown: boot-connections 2 (cold boot all four estate services + degradation leg), data-plane 1 (ledger append/read-back, flow publish/consume/checkpoint, registry round trips), engine 1 (transition set driven end to end), cosmo-core 11 (HOST-BOUND `ast_grep`; registry/pack, `skill_read`, native gates, estate reads, data-plane health, `ult_sessions_list`, desk read, approval gate refusal, `a2a_discover` refusal, dispatch receipts); run as root because the agent shell has `NoNewPrivs=1`, with the temporary 0600 password file removed after |
+| Cosmo host | `cosmo-host` job v6 alloc `d28d2a9b` running in Kata VM; proof connector endpoint `http://127.0.0.1:30010/connector/tools/run` (current host-mapped endpoint after CNI migration; Nomad service address `10.99.0.10:4000`, host loopback port 4000 no longer mapped) |
+
+### Historical notes
+
+- Earlier 21:22 UTC deployment: alloc `00acd8d2` on node `77ab6538`, service
+  `127.0.0.1:29909`, NATS alloc `b7745f0d`, flow messages 15; `00acd8d2` and
+  port `29909` were replaced after a stale orphan process held port 29909 and
+  caused `EADDRINUSE`. Earlier per-suite runs (boot-connections 2, data-plane
+  1, engine 1, cosmo-core 11) were superseded by the single consolidated run
+  above.
+- Initial `cosmo-core.live.test.ts` run was 10/11 because live Cosmo host
+  release `17e3dbda` archived `agentos_fs_list`; the HOST-BOUND leg was
+  replaced with currently served `ast_grep` (bounded_compute, count 1),
+  connector and Cosmo Core host transport verified; host route also proven by
+  `durable_status`; the sudo-dependent `ult_sessions_list` passes as root.
