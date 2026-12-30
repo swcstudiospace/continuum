@@ -327,8 +327,6 @@ A rule with `question` is judged: its natural-language question goes to the `jud
 - The session's `onBeforeYield` hook awaits in-flight judgments (up to 5s) before the agent loop drains asides and stops, so a warning about the final reply or last tool call lands in the same run. Later verdicts still arrive as asides.
 - Judge failures (no credentials, timeouts, parse errors) are logged and deliver nothing.
 
-### `/omfg` and CLI
-
-`/omfg` generates `condition`, `astCondition`, or `question` rules, instructed to prefer the pattern triggers. It validates candidates against conversation history through the same completed-output view (`TtsrToolInspector.outputs`); a `question` candidate must pass its scope/prefilter and get a yes from the judge on one of the 8 most recent in-scope outputs. With no judge available, the user decides whether to save it unconfirmed.
+### CLI
 
 `continuum ttsr list` shows each rule's `question`. `continuum ttsr test` never calls the judge, so question rules report as not triggered, with their question shown. `continuum ttsr scan` skips question rules: their conditions are prefilters, not violations.

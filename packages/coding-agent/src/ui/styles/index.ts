@@ -39,7 +39,6 @@ import "./panels/hook-dialogs";
 import "./panels/login-dialog";
 import "./panels/mcp-add-wizard";
 import "./panels/move-overlay";
-import "./panels/omfg";
 import "./panels/pause-screen";
 import "./panels/plan-review";
 import "./panels/plan-save";

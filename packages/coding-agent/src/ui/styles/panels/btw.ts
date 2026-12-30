@@ -1,4 +1,4 @@
-/** Side-answer look (`continuum.btw.inject`) and shared boxed sheet painter (`paintSheet` for `/omfg` and `/cleanse`). */
+/** Side-answer look (`continuum.btw.inject`) and shared boxed sheet painter (`paintSheet` for `/cleanse`). */
 import type { UiNode } from "@swcstudio/continuum-tui";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
 import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
@@ -33,7 +33,7 @@ defineRolePainter("col", "continuum.btw.inject", (node, cx): Block => {
 	return { rows };
 });
 
-/** Terminal-only bits of boxed sheets (`/omfg`, `/cleanse`). */
+/** Terminal-only bits of boxed sheets (`/cleanse`). */
 export interface BtwSheetTerm {
 	readonly title?: string;
 	readonly copied?: boolean;
@@ -47,7 +47,7 @@ const TONE_COLORS: Readonly<Record<string, "error" | "warning" | "success" | "ac
 };
 
 /**
- * Shared boxed sheet painter (`continuum.overlay.omfg`, `continuum.overlay.cleanse`): a rounded box,
+ * Shared boxed sheet painter (`continuum.overlay.cleanse`): a rounded box,
  * the body children between the head and the footer, then the footer: status and hints joined by ` · `.
  */
 export function paintSheet(node: UiNode, cx: PaintContext): Block {

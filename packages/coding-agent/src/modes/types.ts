@@ -472,7 +472,7 @@ export interface InteractiveModeContext {
 	 * Slots the interactive mode owns (do not `set` them): `composer`, `status`, `jobs`, `todo`,
 	 * `subagents`, `pendingMessages`, `pendingShell`, `modelCycle`, `deferredCommand`, `progress`,
 	 * `attachments`, `editorGap`, `widgetsAbove`, `widgetsBelow`, `pills`, `tray` (feed {@link hud}
-	 * instead). Slots controllers fill: `ask`, `btw`, `omfg`, `cleanse`, `errorBanner` (via
+	 * instead). Slots controllers fill: `ask`, `btw`, `cleanse`, `errorBanner` (via
 	 * {@link showPinnedError}), `report` (via {@link showCommandReport}).
 	 */
 	readonly shell: Shell;
@@ -1216,9 +1216,6 @@ export interface InteractiveModeContext {
 		sessionId: string,
 		images?: ImageContent[],
 	): Promise<void>;
-	handleOmfgCommand(complaint: string): Promise<void>;
-	hasActiveOmfg(): boolean;
-	handleOmfgEscape(): boolean;
 	handleCleanseCommand(args: string): Promise<void>;
 	hasActiveCleanse(): boolean;
 	handleCleanseEscape(): boolean;

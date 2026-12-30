@@ -3,7 +3,6 @@ import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import { BtwController } from "@swcstudio/continuum-coding-agent/modes/controllers/btw-controller";
 import { CleanseCommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/cleanse-command-controller";
 import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
-import { OmfgController } from "@swcstudio/continuum-coding-agent/modes/controllers/omfg-controller";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 describe("InteractiveMode fork placement bridge", () => {
@@ -13,7 +12,7 @@ describe("InteractiveMode fork placement bridge", () => {
 		["an in-place fork tears down", undefined, 1],
 		["a pane fork keeps", "pane", 0],
 	] as const)("%s the current session's side controllers", async (_label, placement, disposals) => {
-		const disposers = [BtwController, OmfgController, CleanseCommandController].map(controller =>
+		const disposers = [BtwController, CleanseCommandController].map(controller =>
 			vi.spyOn(controller.prototype, "dispose"),
 		);
 		vi.spyOn(CommandController.prototype, "handleForkCommand").mockResolvedValue();

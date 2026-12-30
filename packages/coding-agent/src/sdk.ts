@@ -5807,7 +5807,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// Consumed by the first main-loop request, the only one that can share a head still being written.
 		let promptCacheMember = options.promptCacheMember;
 		// Shared, settings-aware stream wrapper used by the main agent, advisor,
-		// and side-channel requests (`/btw`, `/omfg`, IRC auto-replies, handoff).
+		// and side-channel requests (`/btw`, IRC auto-replies, handoff).
 		// Keeps configured thinking budgets, Kimi format, OpenRouter sticky-routing
 		// variants, in-flight caps, and the loop guard consistent across every
 		// provider call the session drives. Wrapped in a per-provider concurrency limiter so

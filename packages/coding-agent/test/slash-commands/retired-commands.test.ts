@@ -1,10 +1,11 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, vi } from "bun:test";
 import { commands } from "@swcstudio/continuum-coding-agent/cli-commands";
 import {
 	BUILTIN_SLASH_COMMAND_DEFS,
 	BUILTIN_SLASH_COMMAND_RESERVED_NAMES,
 	lookupBuiltinSlashCommand,
 } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
+import { tuiSlash } from "../helpers/codingagen-29";
 
 /**
  * Registration retirements (Wave 2 command rewiring, owner ruling 2026-12-29):
@@ -20,6 +21,12 @@ describe("retired command registrations", () => {
 		expect(lookupBuiltinSlashCommand(name)).toBeUndefined();
 		expect(BUILTIN_SLASH_COMMAND_RESERVED_NAMES.has(name)).toBe(false);
 		expect(BUILTIN_SLASH_COMMAND_DEFS.some(def => def.name === name)).toBe(false);
+	});
+
+	it("/omfg does not route to a handler through the TUI slash surface", async () => {
+		const h = tuiSlash({ handleOmfgCommand: vi.fn(async () => {}) });
+		expect(await h.run("/omfg stop making unchecked casts in generated TypeScript")).toBe(false);
+		expect(h.handleOmfgCommand).not.toHaveBeenCalled();
 	});
 
 	it("CLI subcommand `worktree` (alias `wt`) is not registered", () => {
