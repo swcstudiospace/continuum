@@ -29,6 +29,7 @@ export const STATUS_LINE_SEGMENT_IDS = [
 	"stream",
 	"vim",
 	"tree",
+	"phase",
 ] as const;
 
 /** One identifier from the supported status-line segment catalog. */
@@ -90,7 +91,16 @@ export const CONTEXT_LINE_MODE_VALUES = ["off", "percentage", "annotated", "embe
 
 export type ContextLineMode = (typeof CONTEXT_LINE_MODE_VALUES)[number];
 
-export const STATUS_LINE_PRESET_VALUES = ["default", "minimal", "compact", "full", "nerd", "ascii", "custom"] as const;
+export const STATUS_LINE_PRESET_VALUES = [
+	"default",
+	"minimal",
+	"compact",
+	"full",
+	"nerd",
+	"ascii",
+	"continuum",
+	"custom",
+] as const;
 
 export type StatusLinePreset = (typeof STATUS_LINE_PRESET_VALUES)[number];
 

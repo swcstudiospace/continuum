@@ -38,6 +38,7 @@ import { applyExtensionFlags, type ExtensionFlagSink } from "./cli/extension-fla
 import { isSessionPathArg } from "./cli/flag-tables";
 import type * as FileProcessor from "./cli/file-processor";
 import { buildInitialMessage } from "./cli/initial-message";
+import { composerShapeFor } from "./continuum/appearance";
 import { KeybindingsManager } from "./config/keybindings/keybindings";
 import { formatKeyHint } from "./ui/keys/hints";
 import type { SessionPickerOptions } from "./modes/view-model/apps/session-picker";
@@ -176,7 +177,6 @@ import {
 	cfgAutocompleteMaxVisible,
 	cfgAutoResume,
 	cfgColorBlindMode,
-	cfgComposerShape,
 	cfgImagesNoAutoResize,
 	cfgMarketplaceAutoUpdate,
 	cfgMotionResolved,
@@ -2002,7 +2002,7 @@ export async function runRootCommand(
 		});
 		applyStartupComposerPreferences({
 			quiet: cfgStartupQuiet.get(settingsInstance),
-			composerShape: cfgComposerShape.get(settingsInstance),
+			composerShape: composerShapeFor(settingsInstance),
 			resizeScrollback: cfgTuiResizeScrollback.get(settingsInstance),
 			autocompleteMaxVisible: cfgAutocompleteMaxVisible.get(settingsInstance),
 			vim: cfgTuiVimMode.get(settingsInstance),

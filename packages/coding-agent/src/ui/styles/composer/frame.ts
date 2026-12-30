@@ -23,6 +23,7 @@ import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { fgSgr } from "@swcstudio/continuum-tui/theme/color";
 import { type ComposerChromeContext, type ComposerStatus, caretOverflow, composerShape } from "./shapes";
 import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
+import type { SessionPhase } from "../../../continuum/phase-look";
 
 /** Terminal-only facts of the composer node (its `term` prop). */
 export type ComposerTerm = {
@@ -32,6 +33,8 @@ export type ComposerTerm = {
 	readonly paddingX?: number;
 	/** Status content for shapes that show one in their top chrome. */
 	readonly status?: ComposerStatus;
+	/** Where the session stands (`continuum.interface`). */
+	readonly session?: SessionPhase;
 	/** The border's color: a theme color key or a `#rrggbb` hex (a session accent). */
 	readonly border?: string;
 	/** Dim the border (the view is proxied at a focused subagent). */
@@ -95,6 +98,7 @@ function paintComposer(node: UiNode, cx: PaintContext): Block {
 		surface: text => surface(cx, text),
 		box: theme.symbols.box,
 		...(status ? { status } : {}),
+		...(term.session ? { session: term.session } : {}),
 	};
 	const gutter = shape.gutter ? shape.gutter.slice(0, gutterWidth) : "";
 	const rows: string[] = [];

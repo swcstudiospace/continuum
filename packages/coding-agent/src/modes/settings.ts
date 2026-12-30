@@ -252,6 +252,7 @@ export const cfgStatusLinePreset = register({
 			{ value: "full", label: "Full", description: "All segments including time" },
 			{ value: "nerd", label: "Nerd", description: "Maximum info with Nerd Font icons" },
 			{ value: "ascii", label: "ASCII", description: "No special characters" },
+			{ value: "continuum", label: "Continuum", description: "Session phase first, then model and place" },
 			{ value: "custom", label: "Custom", description: "User-defined segments" },
 		],
 	},

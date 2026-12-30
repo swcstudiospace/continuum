@@ -18,6 +18,7 @@ import {
 	composerShape,
 	registerComposerShape,
 } from "../../../src/ui/composer";
+import { ContinuumBoard, toolPhases } from "../../../src/continuum/board";
 import { formatAtomChip } from "../../../src/atoms";
 import { composerShapePreviewRows } from "../../../src/ui/styles/overlays/composer-shape-preview";
 import { typeKeys, withKeybindings } from "../../helpers/tcodingagen30-composer";
@@ -185,6 +186,25 @@ describe("extension hooks", () => {
 		const { composer, type } = make({ shape: "test-bracket" });
 		type("hi");
 		expect(rows(composer, 10)).toEqual(["[hi▏     ]"]);
+	});
+	test("the continuum shape draws one rail in the color of where the session stands", () => {
+		const env = corpusEnvironment("dark");
+		const theme = env.theme();
+		const board = new ContinuumBoard();
+		board.enabled.set(true);
+		toolPhases.set(board);
+		try {
+			const { composer, type } = make({ shape: "continuum" });
+			type("hi");
+			const painted = () => paintNode(env, composer.node, 12).rows;
+			expect(rows(composer, 12)).toEqual(["▎───────────", "▎ hi▏"]);
+			// Ready: the accent, on the rule and the field alike.
+			expect(painted().every(row => row.startsWith(theme.fg("accent", "▎")))).toBe(true);
+			board.asking.set("t1");
+			expect(painted().every(row => row.startsWith(theme.fg("warning", "▎")))).toBe(true);
+		} finally {
+			toolPhases.set(undefined);
+		}
 	});
 	test("a custom shape keeps the hardware caret on its text row after leading padding", () => {
 		const blank = `│${" ".repeat(22)}│`;

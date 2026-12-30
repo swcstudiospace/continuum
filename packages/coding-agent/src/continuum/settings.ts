@@ -65,7 +65,7 @@ export const cfgContinuumInterface = register({
 		group: "Continuum",
 		label: "Continuum Interface",
 		description:
-			"Show the phase graph over the input box and each tool call's phase on its card. Records transitions while on.",
+			"Show the phase graph, each call's phase, and Continuum's own input box and bottom bar. Records transitions while on.",
 	},
 });
 

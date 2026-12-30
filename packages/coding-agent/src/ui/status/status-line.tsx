@@ -27,6 +27,7 @@ import type { PaintContext } from "@swcstudio/continuum-tui/term/paint";
 import { sparkline } from "@swcstudio/continuum-tui/term/painters/chart";
 import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import type { TspSpan, TspTone } from "@swcstudio/continuum-wire";
+import { toolPhases } from "../../continuum/board";
 import { sanitizeHookStatusText, sanitizeStatusText } from "../../modes/view-model/chrome/shared";
 import type { StatusLineSettings } from "../../modes/view-model/status-line/types";
 import type { ContextLineMode, StatusLineSegmentId, StatusLineSeparatorStyle } from "../../config/status-line-schema";
@@ -236,7 +237,11 @@ export function createStatusLine(props: StatusLineProps): {
 	/** The bar as a shape shows it: in its top `attachment`, or the full standalone bar without one. */
 	preview(attachment: StatusAttachment | undefined): UiNode;
 } {
-	const segs = computed(() => statusSegs(props.settings(), props.facts()));
+	// The phase comes from the board, not the host's snapshot, so a transition repaints the bar at once.
+	const segs = computed(() => {
+		const session = toolPhases()?.session();
+		return statusSegs(props.settings(), session ? { ...props.facts(), session } : props.facts());
+	});
 	const { byKey, keys } = keyedItems(segs);
 	const hooks = computed(() =>
 		(props.settings().showHookStatus ?? true) ? props.facts().hooks.filter(text => sanitizeStatusText(text)) : [],

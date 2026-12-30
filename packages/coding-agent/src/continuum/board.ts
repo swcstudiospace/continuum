@@ -7,6 +7,7 @@ import { type GraphNode, projectGraph } from "@swcstudio/continuum-kernel/cosmo/
 import type { TransitionRecord } from "@swcstudio/continuum-kernel/cosmo/records";
 import type { Phase } from "@swcstudio/continuum-kernel/machine";
 import { sanitizeText } from "@swcstudio/continuum-utils";
+import type { SessionPhase } from "./phase-look";
 
 /** Calls the panel lists; older finished ones are only counted. */
 export const PANEL_ROWS = 6;
@@ -74,6 +75,21 @@ export function phaseWindow(nodes: readonly GraphNode[], asking: string | undefi
 	return { counts, rows, more };
 }
 
+/**
+ * Where the session stands, the call that needs the user first: waiting on a
+ * prompt, running, proposed, or the latest call held. Anything else is ready.
+ */
+export function sessionPhase(nodes: readonly GraphNode[], asking: string | undefined): SessionPhase {
+	const count = (phase: Phase): number => nodes.filter(node => node.phase === phase).length;
+	const gated = count("gated");
+	if (asking !== undefined || gated > 0) return { phase: "gated", count: Math.max(1, gated) };
+	const active = count("active");
+	if (active > 0) return { phase: "active", count: active };
+	const proposed = count("proposed");
+	if (proposed > 0) return { phase: "proposed", count: proposed };
+	return nodes.at(-1)?.phase === "held" ? { phase: "held", count: 1 } : { phase: undefined, count: 0 };
+}
+
 export class ContinuumBoard {
 	/** The graph, keyed as {@link projectGraph} keys it, in the order calls first appeared. */
 	readonly #nodes = new Map<string, GraphNode>();
@@ -94,6 +110,16 @@ export class ContinuumBoard {
 		if (!this.enabled() || this.#nodes.size === 0) return undefined;
 		return phaseWindow([...this.#nodes.values()], this.asking());
 	});
+
+	/** Where the session stands (reactive); undefined while off. */
+	readonly session: Accessor<SessionPhase | undefined> = computed(
+		() => {
+			this.#version();
+			if (!this.enabled()) return undefined;
+			return sessionPhase([...this.#nodes.values()], this.asking());
+		},
+		{ equals: (a, b) => a?.phase === b?.phase && a?.count === b?.count },
+	);
 
 	/** The phase of the latest node of call `id` (reactive); undefined while off or unrecorded. */
 	phaseOf(id: string): Phase | undefined {
