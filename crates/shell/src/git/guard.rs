@@ -60,9 +60,10 @@ pub const REFUSED_EXIT: u8 = 1;
 /// latest with every reflog (`gc.reflogExpireUnreachable`, 30 days).
 const DISCARDED_REF: &str = "refs/continuum/discarded";
 
-/// Where to take a command the guard refuses in a shared checkout.
-const OWN_WORKTREE: &str = "In a worktree of your own (git worktree add <path> [<branch>]) it \
-                            runs, and uncommitted changes it would discard are saved first.";
+/// What the guard says when it refuses in a shared checkout and no ovnfs
+/// command is available to offer a separate one.
+const SHARED_CHECKOUT: &str = "Other sessions may be working in this checkout: leave it as it is, \
+                               and ask the user to run the command if it is needed.";
 
 fn own_checkout_hint(ovnfs: Option<&str>) -> Cow<'static, str> {
 	match ovnfs.map(str::trim).filter(|command| !command.is_empty()) {
@@ -81,7 +82,7 @@ fn own_checkout_hint(ovnfs: Option<&str>) -> Cow<'static, str> {
 				 or another revision."
 			))
 		},
-		None => Cow::Borrowed(OWN_WORKTREE),
+		None => Cow::Borrowed(SHARED_CHECKOUT),
 	}
 }
 
@@ -2066,13 +2067,13 @@ mod tests {
 		std::fs::write(repo.join("tracked.txt"), "theirs\n").expect("edit main");
 		std::fs::write(clone.join("tracked.txt"), "theirs\n").expect("edit clone");
 		for (checkout, command, hint) in [
-			(&repo, "cd \"$EMPTY\"; git reset -q --keep topic", "git worktree add"),
+			(&repo, "cd \"$EMPTY\"; git reset -q --keep topic", "ask the user"),
 			(
 				&repo,
 				"CONTINUUM_GIT_GUARD_OVNFS=/opt/ovnfs git checkout tracked.txt",
 				"'/opt/ovnfs' new --name <name>",
 			),
-			(&clone, "git checkout tracked.txt", "git worktree add"),
+			(&clone, "git checkout tracked.txt", "ask the user"),
 		] {
 			let (code, output) = guarded(checkout, command).await;
 			assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{command}: {output}");
