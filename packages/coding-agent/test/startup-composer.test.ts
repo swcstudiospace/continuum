@@ -8,6 +8,7 @@ import { CollabSocket } from "@swcstudio/continuum-coding-agent/collab/relay-cli
 import { KeybindingsManager } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
 import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
 import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { composerShapeFor } from "@swcstudio/continuum-coding-agent/continuum/appearance";
 import * as pluginHelpers from "@swcstudio/continuum-coding-agent/discovery/helpers";
 import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
 import { runRootCommand } from "@swcstudio/continuum-coding-agent/main";
@@ -290,7 +291,7 @@ describe("startup prepaint frame", () => {
 		settings = await Settings.init({ inMemory: true });
 		config = {
 			quiet: cfgStartupQuiet.get(settings),
-			composerShape: cfgComposerShape.get(settings),
+			composerShape: composerShapeFor(settings),
 			resizeScrollback: cfgTuiResizeScrollback.get(settings),
 			autocompleteMaxVisible: cfgAutocompleteMaxVisible.get(settings),
 			vim: cfgTuiVimMode.get(settings),
@@ -532,16 +533,17 @@ describe("startup prepaint frame", () => {
 
 	it("adopted welcome survives handoff with authoritative data", async () => {
 		// The prepaint's speculative version; InteractiveMode's is authoritative.
+		const welcomeRow = (): number => term.screen().findIndex(row => row.includes("█▀▀ █▀█ █▄ █"));
 		const lease = await prepaint({ columns: 80, rows: 32, version: "9.9.8", preferences: { quiet: false } });
 		await term.waitFor(rows => rows.some(row => row.includes("█▀▀ █▀█ █▄ █")));
 		expect(screen()).not.toContain("Starting CONTINUUM");
-		const prepaintComposerRow = term.screen().findLastIndex(row => row.trim() !== "");
+		const prepaintWelcomeRow = welcomeRow();
 		// The welcome no longer renders a version (W3 resemblance): a predicted version set on the
 		// frame must not appear, and the card must stay on the same row.
 		lease.frame.welcome.version.set("9.9.8-predicted");
 		await term.settle();
 		expect(screen()).not.toContain("9.9.8-predicted");
-		expect(term.screen().findLastIndex(row => row.trim() !== "")).toBe(prepaintComposerRow);
+		expect(welcomeRow()).toBe(prepaintWelcomeRow);
 
 		term.type("draft message");
 		await term.waitFor(() => lease.frame.composer.text() === "draft message");
@@ -558,7 +560,7 @@ describe("startup prepaint frame", () => {
 		expect(output).not.toContain("v9.9.8");
 		expect(output).not.toContain("v9.9.9");
 		expect((output.match(/█▀▀ █▀█ █▄ █/g) || []).length).toBe(1);
-		expect(term.screen().findLastIndex(row => row.trim() !== "")).toBe(prepaintComposerRow);
+		expect(welcomeRow()).toBe(prepaintWelcomeRow);
 	});
 
 	it.each([false, true])("hands the predicted status bar to the live session (Tern=%s)", async tern => {

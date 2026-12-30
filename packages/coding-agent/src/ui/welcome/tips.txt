@@ -31,7 +31,7 @@ Try starting your prompt with a ->, and writing a list (1. Do X, 2. Do Y)
 Press {key:shift+tab} to cycle through reasoning effort levels
 Continuum can reconfigure and extend itself — ask any questions you have!
 Lint/type errors piling up? `continuum cleanse` (or /cleanse right here) hunts project diagnostics and fixes them with parallel subagents — {key:escape} cancels
-Every tool call is a recorded transition: turn on `continuum.record` and `/continuum` shows the graph of this session
+Every tool call is a recorded transition: `/continuum` shows the graph of this session (turn `continuum.interface` off to stop recording)
 Turn on `continuum.plan` to block every tool call that does more than read — look first, change later
 Set `continuum.rules` to allow, ask or deny tool calls by name — `"*"` covers every tool
 List tool names in `continuum.tools` to close the surface: only those tools can run

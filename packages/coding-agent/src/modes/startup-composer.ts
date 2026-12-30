@@ -23,7 +23,7 @@ import { type Returned, each, first, firstAsync, forInKeys, returning } from "@s
 /** The preferences a frame starts with when nothing is cached. */
 const STARTUP_DEFAULTS: StartupPreferences = {
 	quiet: false,
-	composerShape: "band",
+	composerShape: "continuum",
 	resizeScrollback: "rebuild",
 	autocompleteMaxVisible: 5,
 	vim: false,

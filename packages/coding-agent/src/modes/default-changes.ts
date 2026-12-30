@@ -15,6 +15,7 @@
 import { getSeenDefaultsPath, isEnoent, isRecord, logger } from "@swcstudio/continuum-utils";
 import type { AnySetting, Setting } from "../config/registry";
 import type { Settings } from "../config/settings";
+import { cfgContinuumInterface } from "../continuum/settings";
 import { cfgCompactionMethodOrder } from "../session/context-settings";
 import { cfgDisplayShimmer, cfgSteeringTarget, cfgThemeDark, cfgThemeLight } from "./settings";
 import { type Break, BREAK, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
@@ -117,6 +118,12 @@ export const DEFAULT_CHANGES: readonly DefaultChange[] = [
 		before: "One band of light sweeps across the text.",
 		now: "Two bands of light flow toward each other.",
 		why: "It is Continuum's own motion, and it shows activity across the whole line.",
+	}),
+	changed(cfgContinuumInterface, false, {
+		about: "Whether Continuum shows its phase board, input box and bottom bar.",
+		before: "The inherited terminal look: a plain input box and the default status line.",
+		now: "Continuum's phase board tracks each call above its own input box and status line.",
+		why: "Every call's phase is visible at a glance in a cleaner, focused terminal.",
 	}),
 ];
 

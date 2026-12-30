@@ -59,7 +59,7 @@ export const cfgContinuumTools = register({
 export const cfgContinuumInterface = register({
 	id: "continuum.interface",
 	type: "boolean",
-	default: false,
+	default: true,
 	ui: {
 		tab: "interaction",
 		group: "Continuum",

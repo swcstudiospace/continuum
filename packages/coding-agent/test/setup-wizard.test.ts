@@ -650,10 +650,13 @@ describe("setup wizard composer scene", () => {
 				return { above: rows[prompt - 1] ?? "", below: rows[prompt + 1] ?? "" };
 			};
 
+			// Continuum is the default layout: its status line sits below the prompt.
+			expect(aroundPrompt().below).toMatch(/Sonnet 4\.5/);
 			// Status Band: directly above the prompt.
+			term.handleInput("2");
 			expect(aroundPrompt().above).toContain("Sonnet 4.5");
 			// Borderless: in a bar under it, with the title the band leaves out.
-			term.handleInput("5");
+			term.handleInput("6");
 			expect(aroundPrompt().above).not.toContain("Sonnet 4.5");
 			expect(aroundPrompt().below).toMatch(/Sonnet 4\.5.*\bContinuum\b/);
 		});

@@ -86,10 +86,10 @@ export function schemaRef(stream: Pick<CurrentStream, "schemaArtefactPath" | "sc
 }
 
 export class EventCurrents {
-	private readonly ledger: Ledger;
+	readonly #ledger: Ledger;
 
 	constructor(ledger: Ledger) {
-		this.ledger = ledger;
+		this.#ledger = ledger;
 	}
 
 	/** The registry's table names, in DDL order. */
@@ -100,14 +100,14 @@ export class EventCurrents {
 	/** Apply the registry DDL (idempotent — every statement is IF NOT EXISTS). */
 	async ensureTables(): Promise<void> {
 		await EVENT_CURRENTS_DDL.reduce<Promise<void>>(
-			(chain, statement) => chain.then(() => this.ledger.exec(statement)),
+			(chain, statement) => chain.then(() => this.#ledger.exec(statement)),
 			Promise.resolve(),
 		);
 	}
 
 	/** Define a stream if absent (insert-only, idempotent). */
 	async defineStream(stream: CurrentStream, at: string): Promise<void> {
-		const existing = await this.ledger.query(
+		const existing = await this.#ledger.query(
 			`SELECT stream_id FROM continuum_current_streams WHERE stream_id = ${literal(stream.streamId)}`,
 		);
 		if (existing.length > 0) return;
@@ -120,14 +120,14 @@ export class EventCurrents {
 			literal(stream.owner),
 			literal(at),
 		];
-		await this.ledger.exec(
+		await this.#ledger.exec(
 			`INSERT INTO continuum_current_streams (stream_id, subject_pattern, schema_ref, retention, graph_id, owner, defined_at) VALUES (${values.join(", ")})`,
 		);
 	}
 
 	/** Read a stream definition back, or `undefined` when it is not defined. */
 	async getStream(streamId: string): Promise<LedgerRow | undefined> {
-		const rows = await this.ledger.query(
+		const rows = await this.#ledger.query(
 			`SELECT stream_id, subject_pattern, schema_ref, retention, graph_id, owner, defined_at FROM continuum_current_streams WHERE stream_id = ${literal(streamId)}`,
 		);
 		return rows[0];
@@ -147,14 +147,14 @@ export class EventCurrents {
 			literal(at),
 			literal(checkpoint.receiptId),
 		];
-		await this.ledger.exec(
+		await this.#ledger.exec(
 			`REPLACE INTO continuum_current_checkpoints (subscription, stream_id, stream_seq, consumer_seq, checkpoint_at, receipt_id) ON (subscription) VALUES (${values.join(", ")})`,
 		);
 	}
 
 	/** Read a subscription's current checkpoint back, or `undefined`. */
 	async getCheckpoint(subscription: string): Promise<LedgerRow | undefined> {
-		const rows = await this.ledger.query(
+		const rows = await this.#ledger.query(
 			`SELECT subscription, stream_id, stream_seq, consumer_seq, checkpoint_at, receipt_id FROM continuum_current_checkpoints WHERE subscription = ${literal(subscription)}`,
 		);
 		return rows[0];
@@ -162,12 +162,12 @@ export class EventCurrents {
 
 	/** Persist the hash of a seed capability for `(receipt_id, node_id)` (insert-only). */
 	async registerSeedCap(receiptId: string, nodeId: string, capability: string): Promise<void> {
-		const existing = await this.ledger.query(
+		const existing = await this.#ledger.query(
 			`SELECT receipt_id FROM continuum_current_seed_caps WHERE receipt_id = ${literal(receiptId)}`,
 		);
 		if (existing.length > 0) return;
 		const capHash = createHash("sha256").update(capability).digest("hex");
-		await this.ledger.exec(
+		await this.#ledger.exec(
 			`INSERT INTO continuum_current_seed_caps (receipt_id, node_id, cap_hash) VALUES (${literal(receiptId)}, ${literal(nodeId)}, ${literal(capHash)})`,
 		);
 	}

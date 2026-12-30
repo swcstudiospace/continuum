@@ -34,7 +34,7 @@ Continuum 是把 [Oh My Pi](https://github.com/can1357/oh-my-pi) 智能体框架
 ## Continuum 的不同之处
 
 - **Wanda** — 基础 AI 工具闸门：每一次工具调用都要先经过它。配置项为 `continuum.rules`、`continuum.plan` 和 `continuum.tools`。
-- **Cosmo** — 把每次调用记录为阶段图（phase graph）中的一个节点（`continuum.record`），用 `/continuum` 查看。
+- **Cosmo** — 把每次调用记录为阶段图（phase graph）中的一个节点；默认随 Continuum 界面开启（`continuum.record` 可单独开启），用 `/continuum` 查看。
 - **没有循环语句** — 第一方源码中不含任何循环语句：重复被写成由内核反复执行的步骤函数。`bun scripts/continuum/check-no-loops.ts` 负责检查。
 - **上游合并走 codemod** — 上游的改动通过 `scripts/continuum/upstream-merge.ts` 合入：先用 codemod 改写，再做三方合并，不需要第二次手工重写上游文件。
 

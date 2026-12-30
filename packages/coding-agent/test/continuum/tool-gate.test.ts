@@ -73,12 +73,22 @@ function harness(settings: Record<string, unknown>, answer = "Approve") {
 }
 
 describe("Wanda and Cosmo at the tool gate", () => {
-	it("leaves the session untouched under default settings", async () => {
-		const { run, execute, select, session } = harness({});
+	it("leaves the session untouched while the interface is off", async () => {
+		const { run, execute, select, session } = harness({ "continuum.interface": false });
 		await run("write", "write");
 		expect(execute).toHaveBeenCalledTimes(1);
 		expect(select).not.toHaveBeenCalled();
 		expect(session.getEntries()).toEqual([]);
+	});
+
+	it("records a call's phases under default settings", async () => {
+		const { run, execute, records } = harness({});
+		await run("write", "write");
+		expect(execute).toHaveBeenCalledTimes(1);
+		expect(records().map(record => [record.event, record.to])).toEqual([
+			["ACTIVATE", "active"],
+			["LAND", "landed"],
+		]);
 	});
 
 	it("blocks a denied call with a reason and holds its node", async () => {
@@ -198,7 +208,10 @@ describe("Wanda and Cosmo at the tool gate", () => {
 	});
 
 	it("asks although always-ask-cached already remembers the target", async () => {
-		const { run, records, select } = harness({ "tools.approvalMode": "always-ask-cached" });
+		const { run, records, select } = harness({
+			"tools.approvalMode": "always-ask-cached",
+			"continuum.interface": false,
+		});
 		select.mockImplementation(async (...args: unknown[]) => (args[1] as string[])[0]!);
 		const tool = { approvalCacheTargets: () => [path.join(temp.path(), "a")] };
 		await run("write", "write", "a", { tool });
@@ -312,11 +325,14 @@ describe("Wanda and Cosmo at the tool gate", () => {
 	});
 
 	it("denies a tool outside the closed surface", async () => {
-		const { run, execute, session } = harness({ "continuum.tools": ["read"] });
+		const { run, execute, records } = harness({ "continuum.tools": ["read"] });
 		await expect(run("write", "write")).rejects.toThrow('"write" is not one of the allowed tools');
 		expect(execute).not.toHaveBeenCalled();
-		// Recording is off: a denial leaves the session untouched.
-		expect(session.getEntries()).toEqual([]);
+		// The interface records by default, so the denial lands as a held call.
+		expect(records().map(record => [record.event, record.to])).toEqual([
+			["ACTIVATE", "active"],
+			["BLOCK", "held"],
+		]);
 	});
 
 	it("treats an MCP tool as external in plan mode unless its server declares it read-only", async () => {

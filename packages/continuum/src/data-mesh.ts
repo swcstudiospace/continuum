@@ -69,10 +69,10 @@ export function contractRef(contract: Pick<DataContract, "artefactPath" | "artef
 }
 
 export class DataMesh {
-	private readonly ledger: Ledger;
+	readonly #ledger: Ledger;
 
 	constructor(ledger: Ledger) {
-		this.ledger = ledger;
+		this.#ledger = ledger;
 	}
 
 	/** The registry's table names, in DDL order. */
@@ -83,14 +83,14 @@ export class DataMesh {
 	/** Apply the registry DDL (idempotent — every statement is IF NOT EXISTS). */
 	async ensureTables(): Promise<void> {
 		await DATA_MESH_DDL.reduce<Promise<void>>(
-			(chain, statement) => chain.then(() => this.ledger.exec(statement)),
+			(chain, statement) => chain.then(() => this.#ledger.exec(statement)),
 			Promise.resolve(),
 		);
 	}
 
 	/** Register a data product if absent (insert-only, idempotent). */
 	async registerProduct(product: DataProduct, at: string): Promise<void> {
-		const existing = await this.ledger.query(
+		const existing = await this.#ledger.query(
 			`SELECT product_id FROM continuum_data_products WHERE product_id = ${literal(product.productId)}`,
 		);
 		if (existing.length > 0) return;
@@ -102,14 +102,14 @@ export class DataMesh {
 			literal(`data-mesh/${product.productId}`),
 			literal(at),
 		];
-		await this.ledger.exec(
+		await this.#ledger.exec(
 			`INSERT INTO continuum_data_products (product_id, owner, domain, description, graph_id, registered_at) VALUES (${values.join(", ")})`,
 		);
 	}
 
 	/** Read a product row back, or `undefined` when it is not registered. */
 	async getProduct(productId: string): Promise<LedgerRow | undefined> {
-		const rows = await this.ledger.query(
+		const rows = await this.#ledger.query(
 			`SELECT product_id, owner, domain, description, graph_id, registered_at FROM continuum_data_products WHERE product_id = ${literal(productId)}`,
 		);
 		return rows[0];
@@ -117,7 +117,7 @@ export class DataMesh {
 
 	/** Declare one contract version for a product (insert-only, idempotent on its key). */
 	async declareContract(contract: DataContract, at: string): Promise<void> {
-		const existing = await this.ledger.query(
+		const existing = await this.#ledger.query(
 			`SELECT contract_id FROM continuum_data_contracts WHERE contract_id = ${literal(contract.contractId)} AND product_id = ${literal(contract.productId)} AND dataset = ${literal(contract.dataset)} AND version = ${literal(contract.version)}`,
 		);
 		if (existing.length > 0) return;
@@ -129,14 +129,14 @@ export class DataMesh {
 			literal(contractRef(contract)),
 			literal(at),
 		];
-		await this.ledger.exec(
+		await this.#ledger.exec(
 			`INSERT INTO continuum_data_contracts (contract_id, product_id, dataset, version, contract_ref, declared_at) VALUES (${values.join(", ")})`,
 		);
 	}
 
 	/** Read back every contract version declared for a product. */
 	async contractsFor(productId: string): Promise<LedgerRow[]> {
-		return this.ledger.query(
+		return this.#ledger.query(
 			`SELECT contract_id, product_id, dataset, version, contract_ref, declared_at FROM continuum_data_contracts WHERE product_id = ${literal(productId)} ORDER BY version`,
 		);
 	}

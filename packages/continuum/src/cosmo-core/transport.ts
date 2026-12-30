@@ -56,6 +56,14 @@ function expandHome(file: string): string {
 	return file.startsWith("~/") ? path.join(os.homedir(), file.slice(2)) : file;
 }
 
+const DEFAULT_TIMEOUT_MS = 300_000;
+
+/** Parse a positive integer millisecond timeout, falling back when the value is not numeric. */
+function parseTimeoutMs(raw: string | undefined): number {
+	const parsed = raw === undefined ? Number.NaN : Number(raw);
+	return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_TIMEOUT_MS;
+}
+
 /**
  * Resolve the transport configuration from the environment:
  * `HARNESS_COSMO_*` variables name the host endpoint and token file;
@@ -69,7 +77,7 @@ export function cosmoTransportConfig(
 		hostUrl: env.HARNESS_COSMO_URL ?? "http://127.0.0.1:4000/connector/tools/run",
 		hostTokenFile: expandHome(env.HARNESS_COSMO_TOKEN_FILE ?? "~/.omega-host/connector-token"),
 		boot: bootConnectionsConfig(env),
-		timeoutMs: Number.parseInt(env.HARNESS_COSMO_TIMEOUT_MS ?? "300000", 10),
+		timeoutMs: parseTimeoutMs(env.HARNESS_COSMO_TIMEOUT_MS),
 	};
 }
 
