@@ -12,33 +12,34 @@ in its `docs/deploy-nomad.md`).
   Nomad agent (`cosmo-nomad`), never on the Wanda agent. It is a single
   server+client in datacenter `"cosmo"`, bound and advertised on loopback
   `127.0.0.1` with HTTP `5646` (RPC `5647`, Serf `5648`), ACL disabled because
-  the API is loopback-only on a single-user host, and it runs as the
-  `administrator` user. This bundle adds two drop-ins to that agent; it does
-  not replace or edit the base config.
+  the API is loopback-only on a single-user host. On the Texas host its
+  `cosmo-nomad.service` runs as root with no capability bounding set, so the
+  raw_exec harness task runs as root. This bundle adds the raw_exec drop-in to
+  that agent; it does not replace the base config.
 - **Why `raw_exec`.** The harness boot connections are host-bound surfaces:
   Core runs a registry script in the sibling repo `gsd-pstack`, Swarm runs its
   live script in the sibling repo `agent-swarm`, Ultrathink and Substrate are
   reached on host loopback (`https://127.0.0.1:8795/mcp`,
   `http://127.0.0.1:7410/mcp`) reading their `/etc/ultrathink/ultrathink.env`
   and `/etc/substrate/substrate.env` files (plus TLS files) through passwordless
-  `sudo -n` pipelines, and the Cosmo host connector is reached at
-  `http://cosmo-vm:4000/connector/tools/run` with its token read from
-  `~/.omega-host/connector-token`. A container cannot see host loopback,
-  `/etc`, the host user's `sudo -n` policy, or the sibling checkouts.
-  `raw_exec` runs the task as the same `administrator` user as the agent, so
-  those paths and credentials work unchanged. The agent drop-in
-  `agent/zz-continuum-harness.hcl` sorts after `cosmo-nomad.hcl`, overrides
-  `client.options["driver.allowlist"]` to `docker,raw_exec` (Docker stays for
-  the data-plane jobs), and enables `plugin "raw_exec" { config { enabled = true } }`.
-- **Systemd capability drop-in.** The base `cosmo-nomad.service` restricts
-  `CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN`. That bounding set is
-  inherited by descendants, so the setuid `sudo -n` helper used by the boot
-  connections cannot gain the capabilities it needs and fails. The drop-in
-  `agent/cosmo-nomad-continuum-harness.conf` sets `CapabilityBoundingSet=~`,
-  which resets the bounding set to the full available capability set and
-  undoes the base unit's restriction while leaving ambient capabilities and
-  the rest of the unit unchanged. Install it as
-  `/etc/systemd/system/cosmo-nomad.service.d/continuum-harness.conf`.
+  `sudo -n` pipelines, and the Cosmo host connector is reached on host
+  loopback at `http://127.0.0.1:4000/connector/tools/run` with its token read
+  from `~/.omega-host/connector-token` (cosmo-host.service listens on
+  `127.0.0.1:4000` on the Texas host; if a deployment runs Cosmo in its Kata VM
+  instead, point `HARNESS_COSMO_URL` at that VM's tailnet address). A container
+  cannot see host loopback, `/etc`, the host user's `sudo -n` policy, or the
+  sibling checkouts. `raw_exec` runs the task on the host with `HOME` and the
+  sibling repo paths supplied by env, so those paths and credentials work
+  unchanged. The agent drop-in `agent/zz-continuum-harness.hcl` sorts after
+  `cosmo-nomad.hcl`, overrides `client.options["driver.allowlist"]` to
+  `docker,raw_exec` (Docker stays for the data-plane jobs), and enables
+  `plugin "raw_exec" { config { enabled = true } }`.
+- **Systemd capability drop-in (conditional).** A `cosmo-nomad.service` that
+  restricts `CapabilityBoundingSet` (for example to `CAP_NET_ADMIN CAP_SYS_ADMIN`)
+  blocks the setuid `sudo -n` helper the boot connections use. The drop-in
+  `agent/cosmo-nomad-continuum-harness.conf` sets `CapabilityBoundingSet=~` to
+  reset it. The Texas unit runs as root with the full bounding set, so the
+  drop-in is a no-op there; install it only when the unit restricts the set.
 - **Release directory.** `/data/opt/continuum-harness/current` is a symlink to
   a full checkout of this repository at a pinned commit under
   `/data/opt/continuum-harness/releases/<commit>`. A full checkout is required
@@ -60,8 +61,11 @@ in its `docs/deploy-nomad.md`).
   - Any other path — `404` JSON.
   The task binds `HARNESS_SERVICE_HOST=${NOMAD_IP_http}` on
   `HARNESS_SERVICE_PORT=${NOMAD_PORT_http}` and registers the Nomad service
-  `continuum-harness` with an HTTP check on `/ready`. SIGTERM/SIGINT stop the
-  server and drain the flow (`kill_signal = "SIGTERM"`, `kill_timeout = "30s"`).
+  `continuum-harness` with host-mode addressing (`address_mode = "host"`) and
+  an HTTP check on `/ready` (host networking allocations have no alloc network
+  status; `address_mode = "alloc"` fails the group's service setup).
+  SIGTERM/SIGINT stop the server and drain the flow (`kill_signal = "SIGTERM"`,
+  `kill_timeout = "30s"`).
 - **Data plane.** Databend is the ledger (`continuum_harness` database; the
   ledger, data-mesh and event-currents `ensureTables` methods create the
   `continuum_*` tables at startup), and NATS JetStream is the flow
@@ -89,21 +93,23 @@ in its `docs/deploy-nomad.md`).
 
   | Variable | Value | Source |
   | --- | --- | --- |
+  | `HOME` | `/home/administrator` | makes `~` paths resolve to the host user's files (`~/.omega-host`, defaults) |
+  | `HARNESS_CORE_REPO` | `/home/administrator/src/repos/gsd-pstack` | Core registry probe repo |
+  | `HARNESS_SWARM_REPO` | `/home/administrator/src/repos/agent-swarm` | Swarm live probe repo |
   | `OMEGA_DATABEND_URL` | `http://127.0.0.1:8000` | `cosmo-databend` query static port |
   | `OMEGA_DATABEND_USER` | `root` | Databend root principal |
   | `OMEGA_DATABEND_ROLE` | `""` (empty → role `null`, no `role` sent) | root principal uses its default roles |
   | `OMEGA_DATABEND_PASSWORD_PATH` | `${NOMAD_SECRETS_DIR}/databend.pass` | rendered `nomadVar` password template |
   | `OMEGA_NATS_URL` | `nats://<cosmo-nats .Address>:<cosmo-nats .Port>` | `env = true` template with `nomadService "cosmo-nats"` |
   | `OMEGA_NATS_TOKEN_PATH` | `${NOMAD_SECRETS_DIR}/nats.token` | rendered host-file token template |
-  | `HARNESS_COSMO_URL` | `http://cosmo-vm:4000/connector/tools/run` | Cosmo host connector surface |
+  | `HARNESS_COSMO_URL` | `http://127.0.0.1:4000/connector/tools/run` | Cosmo host connector on host loopback |
   | `HARNESS_SERVICE_HOST` | `${NOMAD_IP_http}` | Nomad host port `http` (`127.0.0.1` with the agent's `network_interface = "lo"`) |
   | `HARNESS_SERVICE_PORT` | `${NOMAD_PORT_http}` | Nomad dynamic port `http` |
 
   The default endpoint and path values in the config helpers
   (`dataPlaneConfig`, `bootConnectionsConfig`, `cosmoTransportConfig`) are a
-  documented decision recorded separately; this deployment overrides only the
-  variables above and leaves the boot-connection defaults (sibling repos,
-  loopback Ultrathink/Substrate surfaces and `/etc` files) in place.
+  documented decision recorded separately; this deployment sets the paths
+  above explicitly so a raw_exec task does not inherit root's home.
 
 ## Prerequisites
 
@@ -122,8 +128,19 @@ shell first.
   (`curl -fsS http://127.0.0.1:8000/v1/health`) and `cosmo-nats`
   (`nomad service info cosmo-nats`). `cosmo-nats` must be registered before
   the harness's `nomadService` template can render `OMEGA_NATS_URL`.
-- **Cosmo host reachable** as `http://cosmo-vm:4000` (the `cosmo-host` job
-  from the Cosmo bundle, over the tailnet) for `HARNESS_COSMO_URL`.
+- **Cosmo host reachable** as `http://127.0.0.1:4000` (the host `cosmo-host`
+  service in the Texas estate; use the Cosmo VM's tailnet address only when
+  `cosmo-host` runs in the Nomad Kata VM). `curl -fsS http://127.0.0.1:4000/health`
+  must answer ok.
+- **Co-located Nomad Docker GC disabled.** `wanda-nomad` and `cosmo-nomad`
+  share one Docker daemon. Nomad's Docker driver reclaims containers it does
+  not track on a periodic GC tick; without this, each agent deletes the other
+  agent's containers every few minutes (`removed untracked container` in the
+  journal, exit 137, then `joining network namespace ... No such container` for
+  the pause container). In both `/etc/nomad.d/wanda.hcl` and
+  `/etc/cosmo-nomad.d/cosmo-nomad.hcl`, add `container = false` inside the
+  existing `plugin "docker" { config { gc { ... } } }` block, validate, and
+  restart the agent.
 - **Secrets prepared out of band** (never committed or echoed):
   - Databend root password in Nomad variable
     `nomad/jobs/cosmo-databend/credentials` field `root_password` (must match
@@ -143,23 +160,50 @@ shell first.
   perform (available once the systemd drop-in is installed).
 - **Release checkout** under `/data/opt/continuum-harness`:
 
+  Repo rules forbid a second clone or worktree of the checkout, so build the
+  release by archiving the canonical checkout at the pinned commit:
+
   ```sh
+  sha=$(git -C /home/administrator/src/repos/superintelligence rev-parse --short=12 HEAD)
   sudo install -d -o administrator -g administrator -m 0755 /data/opt/continuum-harness
   sudo install -d -o administrator -g administrator -m 0755 /data/opt/continuum-harness/releases
-  sudo -u administrator git clone <continuum-repo-url> /data/opt/continuum-harness/releases/<commit>
-  sudo -u administrator git -C /data/opt/continuum-harness/releases/<commit> checkout --detach <commit>
-  sudo -u administrator ln -sfn releases/<commit> /data/opt/continuum-harness/current
+  mkdir -p /data/opt/continuum-harness/releases/$sha
+  git -C /home/administrator/src/repos/superintelligence archive HEAD | \
+    tar -x -C /data/opt/continuum-harness/releases/$sha
+  ln -sfn /data/opt/continuum-harness/releases/$sha /data/opt/continuum-harness/current
+  cd /data/opt/continuum-harness/current && bun install --frozen-lockfile --ignore-scripts
   ```
 
 ## Install waves
 
 With `NOMAD_ADDR=http://127.0.0.1:5646` exported for every command below:
 
-### Wave 1 — Install the agent and systemd drop-ins
+### Wave 1 — Disable cross-agent Docker GC, install the raw_exec drop-in
+
+Back up the two agent configs, add `container = false` to each existing
+`plugin "docker" { config { gc { ... } } }` block (see Prerequisites), and
+install the raw_exec drop-in:
 
 ```sh
+ts=$(date -u +%Y%m%dT%H%M%SZ)
+sudo cp -a /etc/nomad.d/wanda.hcl /etc/nomad.d/wanda.hcl.bak-$ts
+sudo cp -a /etc/cosmo-nomad.d/cosmo-nomad.hcl /etc/cosmo-nomad.d/cosmo-nomad.hcl.bak-$ts
+# add `container = false` inside each existing docker `gc { ... }` block, then:
+sudo nomad config validate /etc/nomad.d/wanda.hcl
+sudo nomad config validate /etc/cosmo-nomad.d/cosmo-nomad.hcl
 sudo install -m 0644 infra/nomad/agent/zz-continuum-harness.hcl \
   /etc/cosmo-nomad.d/zz-continuum-harness.hcl
+sudo nomad config validate /etc/cosmo-nomad.d/cosmo-nomad.hcl \
+  /etc/cosmo-nomad.d/zz-continuum-harness.hcl
+sudo systemctl restart wanda-nomad
+sudo systemctl restart cosmo-nomad
+```
+
+Install the systemd capability drop-in only if the unit restricts
+`CapabilityBoundingSet` (not needed on the Texas host, where it runs as root
+with the full set):
+
+```sh
 sudo install -d -m 0755 /etc/systemd/system/cosmo-nomad.service.d
 sudo install -m 0644 infra/nomad/agent/cosmo-nomad-continuum-harness.conf \
   /etc/systemd/system/cosmo-nomad.service.d/continuum-harness.conf
@@ -192,7 +236,7 @@ Confirm the variable and host token exist (without printing values), then:
 ```sh
 nomad var get nomad/jobs/cosmo-databend/credentials >/dev/null
 test -s /home/administrator/.omega-host/nats/token
-curl -fsS http://127.0.0.1:8000/v1/health
+curl -fsS http://127.0.0.1:8000/health
 nomad service info cosmo-nats
 ```
 
@@ -233,6 +277,26 @@ The `/status` body should name `continuum_harness`, `CONTINUUM_HARNESS`,
 `ultrathink`, `substrate`, `swarm`) and stream state; it contains no secrets.
 A `503` from `/ready` carries only a fixed reason (`ledger_unavailable`,
 `flow_unavailable`, or `ledger_and_flow_unavailable`).
+
+## Live deployment record (2026-12-30)
+
+Deployed live on the Texas host `baremetal-jxyc` from release
+`8194276e2b76` (`/data/opt/continuum-harness/current`), job version 2,
+allocation `00acd8d2`, Nomad service `continuum-harness` at
+`127.0.0.1:29909`; deployment `f93f3b8a` completed successfully and the
+service check `/ready` is healthy. `/health` and `/ready` answer `200
+{"ok":true}`; `/status` lists `core`, `ultrathink`, `substrate` and `swarm`
+all `ok: true`, with the `CONTINUUM_HARNESS` stream over `harness.continuum.>`
+and all nine `continuum_*` tables created in `continuum_harness`.
+
+The data plane runs on `cosmo-databend` alloc `5d184ab1` and `cosmo-nats`
+alloc `b7745f0d`; both survived Wanda's Docker-GC interval after the
+`container = false` fix (zero `removed untracked container` entries after the
+agent restart). Live suites passed: boot connections 2/2 (root environment),
+data plane 1/1, engine 1/1, Cosmo Core 10/11 — the one failure is the live
+Cosmo host's archived `agentos_fs_list` (`the kept surface is closed` in host
+release `17e3dbda`), while its host route is proven by `durable_status`. Full
+receipt: `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
 
 ## Rollback
 

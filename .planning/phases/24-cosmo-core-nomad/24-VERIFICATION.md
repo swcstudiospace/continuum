@@ -18,5 +18,20 @@ Date: 2026-12-30. Branch: `pr/v2.1-wave5` (merged to main via PR).
 ## Notes
 
 - `nomad fmt -check` rejects the repository's quoted `client.options` attribute spelling used by the Cosmo base `cosmo-nomad.hcl`; the drop-in mirrors the base file and is validated by `nomad config validate` merged with it.
-- Live cluster apply (`nomad job plan/run`) was not executed: it targets the estate host and is the operator's deploy step in `infra/nomad/README.md` (HITL gate for deploys).
 - Bundle tests extract the job's env block and assert drift against `dataPlaneConfig()`, `bootConnectionsConfig()`, and `cosmoTransportConfig()`, including the mixed-case Nomad placeholder substitution fixed during verification.
+
+## Live deployment (2026-12-30, after merge)
+
+The operator deployed from release `8194276e2b76` on `baremetal-jxyc` after the
+user authorized deployment and live proof. Full receipt:
+[`24-LIVE-PROOF.md`](./24-LIVE-PROOF.md).
+
+| Check | Result |
+| --- | --- |
+| Cross-agent Docker GC fix (`container = false` in `wanda.hcl` and `cosmo-nomad.hcl`; raw_exec drop-in installed) | both agents restarted, plugins healthy, zero untracked-container removals after 21:18:50 UTC |
+| `cosmo-databend` / `cosmo-nats` allocations | `5d184ab1` / `b7745f0d` running 13m/14m; stable past the 5-minute Wanda GC window |
+| `continuum-harness` job v2 alloc `00acd8d2` | running; deployment `f93f3b8a` `successful`; service `continuum-harness` `127.0.0.1:29909`; `/ready` check `success` |
+| `/health`, `/ready`, `/status` | HTTP 200; `/ready` `{"ok":true}`; all four boot connections `core`, `ultrathink`, `substrate`, `swarm` `ok: true`; flow `CONTINUUM_HARNESS` messages 15 |
+| `boot-connections.live.test.ts` | 2 pass, 0 fail (root environment; agent shell has `NoNewPrivs=1`) |
+| `data-plane.live.test.ts` + `engine.live.test.ts` | 2 pass, 0 fail |
+| `cosmo-core.live.test.ts` | 10 pass, 1 fail: `agentos_fs_list` archived in live Cosmo host release `17e3dbda` (`the kept surface is closed`); host route proven by `durable_status`; the sudo-dependent `ult_sessions_list` passes as root |

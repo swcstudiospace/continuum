@@ -2,9 +2,9 @@
 gsd_state_version: "1.0"
 milestone: v2.1
 status: Milestone v2.1 completed
-last_updated: "2026-12-30T20:45:00.000Z"
+last_updated: "2026-12-30T21:35:00.000Z"
 last_activity: 2026-12-30
-last_activity_desc: v2.0 closed out (phase 18 endpoint decision, phase 21 interface); milestone v2.1 completed
+last_activity_desc: Phase 24 deployed live on the Cosmo Nomad estate and proven; cross-agent Docker GC fixed
 progress:
   total_phases: 3
   completed_phases: 3
@@ -33,6 +33,16 @@ Last activity: 2026-12-30 — Milestone v2.1 complete; v2.0 closed out
 
 ## Verification baseline (2026-12-30)
 
+- Live deployment (phase 24): `continuum-harness` alloc `00acd8d2`, deployment
+  `f93f3b8a` successful, service `127.0.0.1:29909`; `/health`, `/ready`,
+  `/status` 200 with all four connections ok; data plane allocs `5d184ab1`
+  (Databend) and `b7745f0d` (NATS) stable past Wanda's Docker GC window after
+  adding `container = false` to both agents' Docker GC config; live suites:
+  boot connections 2/2, data plane 1/1, engine 1/1, Cosmo Core 10/11 (the one
+  failure is the host's archived `agentos_fs_list`; host route proven via
+  `durable_status`). Receipt:
+  `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
+
 - Loop gate: `bun scripts/continuum/check-no-loops.ts` → 0 TypeScript/JavaScript, 0 Rust, 0 Python.
 - `packages/continuum` suite: 188 pass, 15 skip, 0 fail (17 files; includes engine concurrency, service and Nomad bundle tests).
 - Typechecks: continuum 48 files, coding-agent 6,399 files, tui 326 files — clean.
@@ -45,6 +55,7 @@ Last activity: 2026-12-30 — Milestone v2.1 complete; v2.0 closed out
 - v1.0 shipped on `main` `0ff884ec9d`; accepted debt: `milestones/v1.0-MILESTONE-AUDIT.md`. Phase 13 (rename, PR #22) merged after v1.0.
 - v2.0 closed out 2026-12-30: phase 18 endpoint inventory + default owner decision (`docs/hosted-endpoints.md`), phase 21 Continuum interface on by default.
 - v2.1 shipped 2026-12-30: phase 22 TUI default, phase 23 quality hardening, phase 24 Cosmo Core Nomad bundle (`infra/nomad/`, `packages/continuum/src/{service,serve}.ts`).
+- Phase 24 live proof 2026-12-30: deployed `continuum-harness` on `cosmo-nomad` (raw_exec host network, alloc `00acd8d2`, service `127.0.0.1:29909`); fixed cross-agent Docker GC on `wanda-nomad` + `cosmo-nomad` with `container = false` (backups `*.bak-20261230T211840Z`); systemd drop-in not needed on this root/full-caps unit; Cosmo host release `17e3dbda` archived `agentos_fs_list`.
 - Iterator helpers in Bun 1.5.0 are ~40x slower than for-of; the kernel uses native array methods and site-local recursion.
 - JavaScriptCore runs proper tail calls; V8 does not, so walks cap recursion depth.
 - oxlint/oxfmt need AVX2; on hosts without it run them under `qemu-x86_64 -cpu max`.
@@ -56,8 +67,12 @@ Last activity: 2026-12-30 — Milestone v2.1 complete; v2.0 closed out
 | phase-18-endpoints | Replace remaining Omp/Stencil endpoints now? | Keep upstream endpoints as compatibility defaults; no new hosts; accept upstream export asset hosting | `docs/hosted-endpoints.md`, `.planning/phases/18-omp-brand/18-2-DECISION.md` |
 | phase-21-interface | Accept the Continuum interface for default use? | On: `continuum.interface` default `true`; explicit off/overrides kept | `.planning/phases/22-continuum-interface-default/22-PLAN.md` |
 | phase-24-nomad | How to host the harness on the Cosmo Nomad estate? | `cosmo-nomad` agent + raw_exec/systemd drop-ins; cosmo-databend root/no role; cosmo-nats service discovery | `infra/nomad/README.md`, `.planning/phases/24-cosmo-core-nomad/24-PLAN.md` |
+| phase-24-deploy | Deploy now and resolve host blockers how? | Deploy authorized; disable cross-agent Docker container GC on both Nomad agents; raw_exec with host address mode, loopback connector, explicit HOME/repo paths; skip unneeded systemd drop-in | `infra/nomad/README.md`, `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md` |
 
 ## Operator Next Steps
 
-- Apply the Nomad bundle on the Cosmo estate following `infra/nomad/README.md` (deploy is an operator HITL gate).
+- Harness and data plane are live on `cosmo-nomad`; monitor `nomad job status
+  continuum-harness` and `/ready` (see `infra/nomad/README.md`). Follow up with
+  the Cosmo host owner on archived `agentos_fs_list` if the W5 host-bound test
+  should track the current host surface.
 - Start the next milestone with /gsd-new-milestone
