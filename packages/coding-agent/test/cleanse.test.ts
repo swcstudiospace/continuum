@@ -4,7 +4,7 @@ import * as path from "node:path";
 import * as cleanseAgent from "@swcstudio/continuum-coding-agent/cleanse/agent";
 import * as cleanseCheckers from "@swcstudio/continuum-coding-agent/cleanse/checkers";
 import { runCleanseCommand } from "@swcstudio/continuum-coding-agent/cleanse/index";
-import { runCleanseLoop } from "@swcstudio/continuum-coding-agent/cleanse/loop";
+import { runCleansePass } from "@swcstudio/continuum-coding-agent/cleanse/pass";
 import { type CleanseParserKind, parseCleanseDiagnostics } from "@swcstudio/continuum-coding-agent/cleanse/parsers";
 import type {
 	CleanseAgentOutcome,
@@ -239,7 +239,7 @@ describe("cleanse orchestration", () => {
 		let collectSettled = false;
 		let dispatchedBeforeCollectEnd = false;
 
-		const result = await runCleanseLoop(
+		const result = await runCleansePass(
 			{ maxAgents: 4 },
 			{
 				collect: async onDiagnostics => {
@@ -275,7 +275,7 @@ describe("cleanse orchestration", () => {
 			});
 			const assignments: CleanseAssignment[] = [];
 			let firstFinished = false;
-			const result = await runCleanseLoop(
+			const result = await runCleansePass(
 				{ maxAgents: 4 },
 				{
 					collect: async onDiagnostics => {
@@ -311,7 +311,7 @@ describe("cleanse orchestration", () => {
 		const gates = new Map<number, PromiseWithResolvers<void>>();
 		const thirdStarted = Promise.withResolvers<void>();
 
-		const result = await runCleanseLoop(
+		const result = await runCleansePass(
 			{ maxAgents: 2 },
 			{
 				collect: async onDiagnostics => {
@@ -352,7 +352,7 @@ describe("cleanse orchestration", () => {
 	test("skips verification when no diagnostics stream in", async () => {
 		let verified = false;
 
-		const result = await runCleanseLoop(
+		const result = await runCleansePass(
 			{ maxAgents: 2 },
 			{
 				collect: async () => report([]),
@@ -373,7 +373,7 @@ describe("cleanse orchestration", () => {
 	test("reports stalled when verification still finds diagnostics", async () => {
 		const initial = fileDiagnostics("a.rs", 1);
 
-		const result = await runCleanseLoop(
+		const result = await runCleansePass(
 			{ maxAgents: 8 },
 			{
 				collect: async onDiagnostics => {

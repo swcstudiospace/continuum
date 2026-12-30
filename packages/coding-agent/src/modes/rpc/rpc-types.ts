@@ -19,7 +19,7 @@ import type {
 import type { BashResult } from "../../exec/bash-executor";
 import type { ContextUsage } from "../../extensibility/extensions/types";
 import type { AdvisorStatusOverviewEntry, AgentSessionEvent, SessionStats } from "../../session/agent-session";
-import type { WireSessionEvent } from "../../session/loop-end-wire";
+import type { WireSessionEvent } from "../../session/run-end-wire";
 import type { SessionLeaseReport } from "../../session/session-storage";
 import type { RestoredQueuedMessage } from "../../session/agent-session-types";
 import type { CacheWarmingMode } from "../../session/cache-warmer";

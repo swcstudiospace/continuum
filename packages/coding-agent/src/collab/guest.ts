@@ -29,7 +29,7 @@ import type { GuestHostActivity } from "../modes/controllers/event-controller";
 import type { InteractiveModeContext } from "../modes/types";
 import { AgentRegistry } from "../registry/agent-registry";
 import type { AgentSessionEvent } from "../session/agent-session";
-import { fromWireEvent } from "../session/loop-end-wire";
+import { fromWireEvent } from "../session/run-end-wire";
 import type { SessionEntry } from "../session/session-entries";
 import { mintSessionId, SessionManager } from "../session/session-manager";
 import { FileSessionStorage } from "../session/session-storage";
@@ -698,7 +698,7 @@ export class CollabGuestLink {
 				break;
 			}
 			case "event":
-				// Hosts send every stopped loop as a flagged `agent_end` (see loop-end-wire.ts).
+				// Hosts send every stopped loop as a flagged `agent_end` (see run-end-wire.ts).
 				this.#applyEvent(fromWireEvent(frame.event));
 				break;
 			case "state": {

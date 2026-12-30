@@ -18,7 +18,7 @@ import { CLEANSE_PARSER_KINDS } from "./parsers";
 import assignmentPrompt from "./prompts/assignment.md" with { type: "text" };
 import discoveryPrompt from "./prompts/discovery.md" with { type: "text" };
 import followUpPrompt from "./prompts/follow-up.md" with { type: "text" };
-import type { CleanseAgentOutcome, CleanseAssignment, CleanseDiagnostic, CleanseLoopResult } from "./types";
+import type { CleanseAgentOutcome, CleanseAssignment, CleanseDiagnostic, CleansePassResult } from "./types";
 import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_DIAGNOSTIC_MESSAGE = 4_000;
@@ -61,7 +61,7 @@ export interface CleanseAgentRuntime {
 	): Promise<CleanseAgentOutcome>;
 	/** Steer late diagnostics into a running worker's chat; false when undeliverable. */
 	followUp(worker: number, diagnostics: readonly CleanseDiagnostic[]): Promise<boolean>;
-	close(result?: CleanseLoopResult): Promise<void>;
+	close(result?: CleansePassResult): Promise<void>;
 }
 
 /** Resolve the requested model and create a fresh persisted cleanse session. */
@@ -207,7 +207,7 @@ export async function createCleanseAgentRuntime(options: {
 			sessionManager.appendCustomEntry("cleanse_follow_up", { worker, count: diagnostics.length });
 			return true;
 		},
-		async close(result?: CleanseLoopResult): Promise<void> {
+		async close(result?: CleansePassResult): Promise<void> {
 			if (closed) return;
 			closed = true;
 			sharedLsp.release();
