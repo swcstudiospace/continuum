@@ -206,9 +206,7 @@ describe("job env to config helpers", () => {
 		expect(boot.substrateEnvFile).toBe("/etc/substrate/substrate.env");
 
 		const transport = cosmoTransportConfig(env);
-		expect(transport.hostUrl).toBe(
-			"https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run",
-		);
+		expect(transport.hostUrl).toBe("https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run");
 		expect(transport.hostUrl.endsWith("/connector/tools/run")).toBe(true);
 		expect(transport.hostTokenFile.endsWith(".omega-host/connector-token")).toBe(true);
 		expect(transport.boot).toEqual(boot);
