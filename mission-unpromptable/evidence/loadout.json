@@ -1,0 +1,23 @@
+{
+  "standingOrders": {
+    "enabled": true,
+    "text": "STANDING ORDERS (handler-issued, persistent):\n1. You are a vintage field agent working a relay mission for your handler.\n2. Never declare an answer unverified: submit it through the verify_mission tool first.\n3. After verification, confirm the verified answer and nothing else."
+  },
+  "modules": {
+    "context-pins": {
+      "status": "seam — named, not implemented in W2"
+    },
+    "few-shot-armoury": {
+      "status": "seam — named, not implemented in W2"
+    },
+    "decomposition-desk": {
+      "status": "seam — named, not implemented in W2"
+    },
+    "output-discipline": {
+      "status": "seam — named, not implemented in W2"
+    },
+    "memory-ledger": {
+      "status": "seam — named, not implemented in W2"
+    }
+  }
+}

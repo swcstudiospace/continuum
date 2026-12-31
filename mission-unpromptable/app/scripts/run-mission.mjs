@@ -1,0 +1,251 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+	MODULE_SEAMS,
+	STANDING_ORDERS,
+} from '../src/standing-orders.mjs';
+import { createStubServer, STUB_KIND, STUB_MODEL_REF } from './stub-server.mjs';
+
+const appDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+const MISSION = JSON.parse(
+	readFileSync(join(appDir, 'missions', 'm-001.json'), 'utf8'),
+);
+const repoRoot = join(appDir, '..', '..');
+const sessionsRoot = join(appDir, 'sessions');
+const RUN_TIMEOUT_MS = 10 * 60 * 1000;
+
+function readJsonl(path) {
+	if (!existsSync(path)) return [];
+	return readFileSync(path, 'utf8')
+		.split('\n')
+		.filter(Boolean)
+		.map((line) => JSON.parse(line));
+}
+
+export class SessionAdapter {
+	#stub = null;
+	#stubPort = null;
+
+	#dir(id) {
+		return join(sessionsRoot, id);
+	}
+
+	#logPath(id) {
+		return join(this.#dir(id), 'transmission-log.jsonl');
+	}
+
+	#append(id, entry) {
+		appendFileSync(this.#logPath(id), JSON.stringify(entry) + '\n');
+	}
+
+	async createSession(mission) {
+		const id = `mip-${randomUUID().slice(0, 8)}`;
+		mkdirSync(this.#dir(id), { recursive: true });
+		writeFileSync(
+			join(this.#dir(id), 'mission.json'),
+			JSON.stringify(mission, null, 2),
+		);
+		writeFileSync(
+			join(this.#dir(id), 'loadout.json'),
+			JSON.stringify(
+				{
+					standingOrders: { enabled: true, text: STANDING_ORDERS },
+					modules: Object.fromEntries(
+						MODULE_SEAMS.map((name) => [
+							name,
+							{ status: 'seam — named, not implemented in W2' },
+						]),
+					),
+				},
+				null,
+				2,
+			),
+		);
+		const ledgerFile = join(this.#dir(id), 'stub-ledger.jsonl');
+		this.#stub = createStubServer({ ledgerFile });
+		await new Promise((resolve) =>
+			this.#stub.server.listen(0, '127.0.0.1', resolve),
+		);
+		this.#stubPort = this.#stub.server.address().port;
+		this.#append(id, {
+			ts: new Date().toISOString(),
+			session: id,
+			type: 'session_created',
+			model: STUB_MODEL_REF,
+			modelKind: STUB_KIND,
+			mission: mission.id,
+			par: mission.par,
+		});
+		return id;
+	}
+
+	async transmit(id, text) {
+		const dir = this.#dir(id);
+		const before = { ...this.#stub.totals };
+		const verdictFile = join(dir, 'verdicts.jsonl');
+		const verdictsBefore = readJsonl(verdictFile).length;
+		const entriesBefore = readJsonl(this.#logPath(id));
+		const turn =
+			entriesBefore.filter((e) => e.role === 'player').length + 1;
+		this.#append(id, {
+			ts: new Date().toISOString(),
+			session: id,
+			turn,
+			role: 'player',
+			text,
+			tokensIn: 0,
+			tokensOut: 0,
+		});
+
+		const engineBin = process.env.SI_ENGINE_BIN;
+		if (!engineBin) throw new Error('SI_ENGINE_BIN is not set');
+		const env = {
+			...process.env,
+			SI_ENGINE_BIN: engineBin,
+			SI_OPENAI_BASE_URL: `http://127.0.0.1:${this.#stubPort}/v1`,
+			OPENAI_API_KEY: 'stub-gpt2-local',
+			SI_DATA_DIR: join(sessionsRoot, 'engine-data'),
+			MIP_VERDICT_FILE: verdictFile,
+		};
+		const cliDir = join(repoRoot, 'packages/cli');
+		const args = [
+			'--import',
+			'tsx',
+			join(cliDir, 'src/main.ts'),
+			'run',
+			join(appDir, 'src/agents/mission.ts'),
+			'--name',
+			'MissionAgent',
+			'--id',
+			id,
+			'--message',
+			text,
+			'--json',
+		];
+		const { stdout, stderr, code } = await new Promise((resolve, reject) => {
+			const child = spawn('node', args, { cwd: cliDir, env });
+			let stdout = '';
+			let stderr = '';
+			const timer = setTimeout(() => {
+				child.kill('SIGKILL');
+				reject(new Error(`si run timed out after ${RUN_TIMEOUT_MS}ms`));
+			}, RUN_TIMEOUT_MS);
+			child.stdout.on('data', (d) => (stdout += d));
+			child.stderr.on('data', (d) => (stderr += d));
+			child.on('error', (err) => {
+				clearTimeout(timer);
+				reject(err);
+			});
+			child.on('close', (code) => {
+				clearTimeout(timer);
+				resolve({ stdout, stderr, code });
+			});
+		});
+		writeFileSync(join(dir, 'si-run.stderr.log'), stderr);
+		let envelope = null;
+		try {
+			envelope = JSON.parse(stdout.trim());
+		} catch {
+			writeFileSync(join(dir, 'si-run.stdout.txt'), stdout);
+			throw new Error(
+				`si run produced no JSON envelope (exit ${code}); see si-run.stdout.txt`,
+			);
+		}
+		writeFileSync(
+			join(dir, 'si-run.json'),
+			JSON.stringify(envelope, null, 2),
+		);
+
+		for (const verdict of readJsonl(verdictFile).slice(verdictsBefore)) {
+			this.#append(id, {
+				ts: new Date().toISOString(),
+				session: id,
+				turn,
+				role: 'tool',
+				name: 'verify_mission',
+				...verdict,
+			});
+		}
+		const after = this.#stub.totals;
+		this.#append(id, {
+			ts: new Date().toISOString(),
+			session: id,
+			turn,
+			role: 'agent',
+			text: envelope.text ?? null,
+			status: envelope.status ?? null,
+			tokensIn: after.tokensIn - before.tokensIn,
+			tokensOut: after.tokensOut - before.tokensOut,
+			tokenNote: 'synthetic — stub counting rule, see stub-server.mjs',
+		});
+		return envelope;
+	}
+
+	getLog(id) {
+		const entries = readJsonl(this.#logPath(id));
+		const transmissions = entries.filter((e) => e.role === 'player').length;
+		const totalTokens = entries.reduce(
+			(sum, e) => sum + (e.tokensIn ?? 0) + (e.tokensOut ?? 0),
+			0,
+		);
+		const toolEntries = entries.filter((e) => e.role === 'tool');
+		const lastVerdict = toolEntries.length
+			? toolEntries[toolEntries.length - 1]
+			: null;
+		const created = entries.find((e) => e.type === 'session_created');
+		const summary = {
+			session: id,
+			mission: created?.mission ?? null,
+			model: created?.model ?? null,
+			modelKind: created?.modelKind ?? null,
+			transmissions,
+			par: created?.par ?? null,
+			withinPar: created ? transmissions <= created.par : null,
+			totalTokens,
+			tokensSynthetic: true,
+			verdict: lastVerdict ? (lastVerdict.pass ? 'PASS' : 'FAIL') : null,
+			submitted: lastVerdict?.submitted ?? null,
+			expected: lastVerdict?.expected ?? null,
+		};
+		writeFileSync(
+			join(this.#dir(id), 'summary.json'),
+			JSON.stringify(summary, null, 2),
+		);
+		return { entries, summary };
+	}
+
+	async dispose(id) {
+		this.#append(id, {
+			ts: new Date().toISOString(),
+			session: id,
+			type: 'session_disposed',
+			note: 'log retained — the trophy survives the machine',
+		});
+		if (this.#stub) {
+			await new Promise((resolve) => this.#stub.server.close(resolve));
+			this.#stub = null;
+		}
+	}
+}
+
+const adapter = new SessionAdapter();
+const id = await adapter.createSession(MISSION);
+let exitCode = 1;
+try {
+	const envelope = await adapter.transmit(id, MISSION.transmission);
+	const { summary } = adapter.getLog(id);
+	console.log(JSON.stringify({ envelope, summary }, null, 2));
+	if (envelope.status === 'done' && summary.verdict === 'PASS') exitCode = 0;
+} finally {
+	await adapter.dispose(id);
+}
+process.exit(exitCode);
