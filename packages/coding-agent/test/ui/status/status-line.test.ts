@@ -364,6 +364,34 @@ test("the graph segment is hidden without a graph", () => {
 	expect(statusSegs(settings, corpusStatusFacts())).toEqual([]);
 });
 
+test("the phase segment still shows the session's phase in a custom status line", () => {
+	const facts: StatusFacts = { ...corpusStatusFacts(), session: { phase: "gated", count: 2 } };
+	const settings: StatusLineSettings = { preset: "custom", leftSegments: ["phase"], rightSegments: [] };
+	const shown = statusSegs(settings, facts);
+	expect(shown.map(seg => seg.key)).toEqual(["phase"]);
+	expect(shown[0]?.spans.map(part => part.t).join("")).toContain("2 gated");
+	expect(shown[0]?.spans[0]?.s).toBe(PHASE_LOOK.gated.color);
+});
+
+test("the graph segment falls back to ready when no phase count is present", () => {
+	const previous = currentTheme();
+	setCurrentTheme(loadThemeSync("dark", { symbolPreset: "unicode" }));
+	try {
+		const graph: SessionGraph = {
+			counts: { proposed: 0, active: 0, gated: 0, held: 0, landed: 0 },
+			total: 3,
+		};
+		const facts: StatusFacts = { ...corpusStatusFacts(), graph };
+		const settings: StatusLineSettings = { preset: "custom", leftSegments: ["graph"], rightSegments: [] };
+		const view = segmentView("graph", facts, effectiveStatusSettings(settings));
+		expect(view?.spans.map(part => part.t).join("")).toBe("ready");
+		expect(view?.icon).toBe("continuum");
+		expect(view?.title).toBe("Graph Phase Continuum: no calls recorded yet. /continuum opens the graph");
+	} finally {
+		setCurrentTheme(previous);
+	}
+});
+
 test("the graph segment title names the Graph Phase Continuum", () => {
 	const previous = currentTheme();
 	setCurrentTheme(loadThemeSync("dark", { symbolPreset: "unicode" }));

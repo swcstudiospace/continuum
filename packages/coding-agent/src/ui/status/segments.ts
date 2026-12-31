@@ -718,7 +718,8 @@ const GRAPH_PHASE_ORDER = ["active", "gated", "held", "proposed", "landed"] as c
 function graphSeg(input: SegInput): SegView | null {
 	const graph = input.facts.graph;
 	if (!graph) return null;
-	if (graph.total === 0) {
+	const phases = GRAPH_PHASE_ORDER.filter(phase => graph.counts[phase] > 0);
+	if (graph.total === 0 || phases.length === 0) {
 		return {
 			...view(
 				input,
@@ -732,7 +733,6 @@ function graphSeg(input: SegInput): SegView | null {
 			title: "Graph Phase Continuum: no calls recorded yet. /continuum opens the graph",
 		};
 	}
-	const phases = GRAPH_PHASE_ORDER.filter(phase => graph.counts[phase] > 0);
 	const entries = phases.map(phase => {
 		const look = PHASE_LOOK[phase];
 		return { color: look.color, text: `${glyph(input, look.symbol)} ${graph.counts[phase]} ${phase}` };
