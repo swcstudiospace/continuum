@@ -308,43 +308,53 @@ A `503` from `/ready` carries only a fixed, value-free reason:
 (`GET /connector/tools`) causes `/ready` to fail closed on endpoint migrations
 or drift, and `/status` is unchanged.
 
-## Live deployment record (2026-12-30)
+## Live deployment record (2026-12-31)
 
-Deployed live on the Texas host `baremetal-jxyc` from release
-`8194276e2b76` (`/data/opt/continuum-harness/current`), `continuum-harness`
-job version 3, alloc `f0b2f06b`, Nomad service `continuum-harness` at
-`127.0.0.1:21937`; deployment `e620e976` completed successfully and the
-service check `/ready` is healthy. The deployed alloc env was verified
+Current live state on the Texas host `baremetal-jxyc`: release
+`6887a1b23888` (PR #66 merge; `/data/opt/continuum-harness/current` points to
+`/data/opt/continuum-harness/releases/6887a1b23888`), `continuum-harness`
+job version 3, alloc `9d59865a`, Nomad service `continuum-harness` at
+`127.0.0.1:25567`; deployment `e620e976` completed successfully (job spec
+unchanged; old alloc `f0b2f06b` stopped complete after the release swap) and
+the `service check /ready` is healthy. The deployed alloc env was verified
 (`HARNESS_COSMO_URL=https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`,
-`HOME=/home/administrator`). `/health` and `/ready` answer `200 {"ok":true}`;
-`/status` lists `core`, `ultrathink`, `substrate` and `swarm` all `ok: true`
-with 77 flow messages active, the `CONTINUUM_HARNESS` stream over
-`harness.continuum.>` and all nine `continuum_*` tables created in
-`continuum_harness`. Consolidated live suite: **15/15 pass, 85 expect(),
-135.13s** (boot connections 2, data plane 1, engine 1, Cosmo Core 11).
-
-History: the earlier alloc `00acd8d2` on port `29909` was replaced after a
-stale orphan process held that port and caused `EADDRINUSE`; alloc `9aa252ca`
-on port `31685` (job v2, deployment `f93f3b8a`) used the transient host-mapped
-connector `http://127.0.0.1:30010/connector/tools/run` and was replaced by
-job v3 once the Cosmo host moved into the Kata VM (host loopback 4000 no
-longer mapped; Nomad host-mapped port is dynamic, 30010→20123→25321) and
-`HARNESS_COSMO_URL` was aligned to the stable tailnet endpoint. Data plane
-allocs `5d184ab1` (Databend) and `2d584538` (NATS) are unchanged.
+`HOME=/home/administrator`). `/health` and `/ready` answer `200 {"ok":true}`
+and `/ready` now probes the ledger, flow, and the live Cosmo connector
+(`GET /connector/tools`) per request; `/status` lists `core`, `ultrathink`,
+`substrate` and `swarm` all `ok: true` with 92 flow messages active at 00:54
+UTC, the `CONTINUUM_HARNESS` stream over `harness.continuum.>` and all nine
+`continuum_*` tables created in `continuum_harness`. Consolidated live suite:
+**16/16 pass, 86 expect(), 131.31s** (boot connections 2, data plane 1,
+engine 1, Cosmo Core 12 including the new host readiness probe test). Failure
+proof: an unreachable endpoint (`http://127.0.0.1:4000/connector/tools/run`)
+and a stale 200 non-connector endpoint (`http://127.0.0.1:29999/status/run`)
+both yield `/ready` `503 {"ok":false,"reason":"cosmo_host_unavailable"}`
+while `/health` stays `200`; host tool calls also reject stale non-JSON/HTTP
+error bodies instead of reporting fake success.
 
 The data plane runs on `cosmo-databend` alloc `5d184ab1` and `cosmo-nats`
 alloc `2d584538` (job v3, service address `172.26.64.21:4222`, monitor
 `127.0.0.1:21380`); both are stable past Wanda's Docker-GC window after the
 `container = false` fix (zero `removed untracked container` entries since the
-GC fix). One consolidated live suite run across all four live files passed:
-**15/15 pass, 85 expect() calls, 135.13s** — boot connections 2 (cold boot of
-all four estate services plus degradation leg), data plane 1, engine 1,
-Cosmo Core 11. The HOST-BOUND leg uses the served `ast_grep` tool on the Cosmo
-host connector (reached via the aligned stable tailnet endpoint
-`https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`),
+GC fix). The Cosmo host is `cosmo-host` job v19 alloc `4d33a171` in the Kata
+VM (`cosmo-vm`, `10.99.0.10:4000`), reached over the aligned stable tailnet
+endpoint `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`;
+the HOST-BOUND leg uses served `ast_grep` on the Cosmo host connector,
 replacing the archived `agentos_fs_list` (`the kept surface is closed` in host
 release `17e3dbda`). Full receipt:
 `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
+
+History (superseded): the earlier 2026-12-30 release
+`8194276e2b76`/alloc `f0b2f06b` on port `21937` ran the consolidated live
+suite at **15/15 pass, 85 expect(), 135.13s** (boot connections 2, data plane
+1, engine 1, Cosmo Core 11). Before that, alloc `00acd8d2` on port `29909` was
+replaced after a stale orphan process held that port and caused `EADDRINUSE`;
+alloc `9aa252ca` on port `31685` (job v2, deployment `f93f3b8a`) used the
+transient host-mapped connector `http://127.0.0.1:30010/connector/tools/run`
+and was replaced by job v3 once the Cosmo host moved into the Kata VM (host
+loopback 4000 no longer mapped; Nomad host-mapped port is dynamic,
+30010→20123→25321) and `HARNESS_COSMO_URL` was aligned to the stable tailnet
+endpoint.
 
 ## Rollback
 
