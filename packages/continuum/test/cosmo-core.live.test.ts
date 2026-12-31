@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import { createCosmoCore } from "../src/cosmo-core";
 import { cosmoTransportConfig, liveHostProbe } from "../src/cosmo-core/transport";
 
@@ -130,4 +132,66 @@ describe.skipIf(!LIVE)("cosmo core live proof", () => {
 	it("host readiness probe accepts the configured live Cosmo host", async () => {
 		await expect(liveHostProbe(cosmoTransportConfig()).probe()).resolves.toBeUndefined();
 	}, 30_000);
+});
+
+describe.skipIf(!LIVE)("cosmo core live proof — native LSP reads (FLIP-PROOF row 5)", () => {
+	const targetFile = path.join(import.meta.dir, "..", "src", "cosmo-core", "registry.ts");
+
+	async function symbolPosition(): Promise<{ line: number; character: number }> {
+		const text = await fs.readFile(targetFile, "utf8");
+		const lines = text.split("\n");
+		const line = lines.findIndex(entry => entry.includes("export class CosmoRegistry"));
+		const character = lines[line]!.indexOf("CosmoRegistry");
+		return { line, character };
+	}
+
+	it("lsp_status answers from the spawned-server client's live session state", async () => {
+		const core = createCosmoCore({ caller: "row5-live-proof" });
+		const result = await core.call("lsp_status");
+		expect(result.ok).toBe(true);
+		if (result.ok) {
+			expect(result.route).toBe("native");
+			const value = result.value as { servers: { name: string }[] };
+			expect(value.servers[0]?.name).toBe("typescript-language-server");
+		}
+	}, 60_000);
+
+	it("lsp_diagnostics and sys_lsp_diagnostics answer from the spawned server", async () => {
+		const core = createCosmoCore({ caller: "row5-live-proof" });
+		for (const tool of ["lsp_diagnostics", "sys_lsp_diagnostics"]) {
+			const result = await core.call(tool, { path: targetFile });
+			expect(result.ok).toBe(true);
+			if (result.ok) {
+				expect(result.route).toBe("native");
+				const value = result.value as { diagnostics: unknown[]; count: number };
+				expect(Array.isArray(value.diagnostics)).toBe(true);
+				expect(value.count).toBe(value.diagnostics.length);
+			}
+		}
+	}, 120_000);
+
+	it("lsp_hover, lsp_definition and lsp_references answer on a known symbol", async () => {
+		const core = createCosmoCore({ caller: "row5-live-proof" });
+		const position = await symbolPosition();
+		const hover = await core.call("lsp_hover", { path: targetFile, ...position });
+		expect(hover.ok).toBe(true);
+		if (hover.ok) expect((hover.value as { hover: unknown }).hover).not.toBeNull();
+		const definition = await core.call("lsp_definition", { path: targetFile, ...position });
+		expect(definition.ok).toBe(true);
+		if (definition.ok) expect((definition.value as { definition: unknown }).definition).not.toBeNull();
+		const references = await core.call("lsp_references", { path: targetFile, ...position });
+		expect(references.ok).toBe(true);
+		if (references.ok)
+			expect(Array.isArray((references.value as { references: unknown[] }).references)).toBe(true);
+	}, 120_000);
+
+	it("lsp_symbols lists the file's symbols from the spawned server", async () => {
+		const core = createCosmoCore({ caller: "row5-live-proof" });
+		const result = await core.call("lsp_symbols", { path: targetFile });
+		expect(result.ok).toBe(true);
+		if (result.ok) {
+			const symbols = (result.value as { symbols: { name: string }[] }).symbols;
+			expect(symbols.map(symbol => symbol.name)).toContain("CosmoRegistry");
+		}
+	}, 120_000);
 });

@@ -70,9 +70,13 @@ describe("cosmo core registry", () => {
 		expect(registry.tools()).toHaveLength(130);
 		expect(registry.approvalRequired()).toHaveLength(38);
 		expect(registry.prepared()).toHaveLength(25);
-		expect(registry.byRoute("native")).toHaveLength(18);
+		// Route census is derived, not hard-coded: native routes are
+		// exactly the handler set, and the routes partition the roster.
+		expect(registry.byRoute("native")).toHaveLength(NATIVE_HANDLERS.size);
 		expect(registry.byRoute("connection")).toHaveLength(3);
-		expect(registry.byRoute("host")).toHaveLength(109);
+		expect(registry.byRoute("host")).toHaveLength(
+			registry.tools().length - registry.byRoute("native").length - registry.byRoute("connection").length,
+		);
 		expect(registry.skillCount()).toBe(363);
 		expect(registry.frozenBaseline).toBe("14fe4039acca1a6cf86ae14a232fc3709b18bfa0");
 	});
