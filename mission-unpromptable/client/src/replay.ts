@@ -31,6 +31,8 @@ export interface TransmissionEntry {
 	submitted?: string;
 	expected?: string;
 	pass?: boolean;
+	/** A standalone verdict entry's outcome: 'PASS' | 'FAIL'. */
+	verdict?: string;
 	[key: string]: unknown;
 }
 
@@ -68,13 +70,27 @@ export interface Replay {
 	verdict?: { pass: boolean; submitted?: string; expected?: string };
 }
 
-/** Parse a transmission log (JSONL) into entries; blank lines are skipped. */
+/**
+ * Parse a transmission log (JSONL) into entries. The log is append-only
+ * and may be read mid-write: a malformed line (including a truncated
+ * final line) and any line that does not parse to an object are skipped
+ * rather than throwing, so a partial log still replays.
+ */
 export function parseTransmissionLog(text: string): TransmissionEntry[] {
-	return text
-		.split('\n')
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0)
-		.map((line) => JSON.parse(line) as TransmissionEntry);
+	const entries: TransmissionEntry[] = [];
+	for (const rawLine of text.split('\n')) {
+		const line = rawLine.trim();
+		if (line.length === 0) continue;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(line);
+		} catch {
+			continue;
+		}
+		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+		entries.push(parsed as TransmissionEntry);
+	}
+	return entries;
 }
 
 function frameKind(entry: TransmissionEntry): ReplayFrame['kind'] {
@@ -112,9 +128,29 @@ export function buildReplay(entries: TransmissionEntry[]): Replay {
 		text: entry.text,
 	}));
 	const created = entries.find((entry) => entry.type === 'session_created');
-	const toolVerdict = [...entries]
-		.reverse()
-		.find((entry) => entry.role === 'tool' && entry.pass !== undefined);
+	const reversed = [...entries].reverse();
+	const toolVerdict = reversed.find((entry) => entry.role === 'tool' && entry.pass !== undefined);
+	// A log may carry its outcome as a standalone verdict entry instead
+	// of (or after) the tool entry: { type: 'verdict', verdict: 'PASS',
+	// submitted, expected }. The latest of either shape wins.
+	const verdictEntry = reversed.find(
+		(entry) => entry.type === 'verdict' && typeof entry.verdict === 'string',
+	);
+	const verdict =
+		verdictEntry !== undefined &&
+		(toolVerdict === undefined || entries.indexOf(verdictEntry) >= entries.indexOf(toolVerdict))
+			? {
+					pass: verdictEntry.verdict === 'PASS',
+					submitted: verdictEntry.submitted,
+					expected: verdictEntry.expected,
+				}
+			: toolVerdict
+				? {
+						pass: toolVerdict.pass === true,
+						submitted: toolVerdict.submitted,
+						expected: toolVerdict.expected,
+					}
+				: undefined;
 	return {
 		session: entries[0]?.session ?? '',
 		mission: created?.mission,
@@ -125,9 +161,7 @@ export function buildReplay(entries: TransmissionEntry[]): Replay {
 			(sum, entry) => sum + (entry.tokensIn ?? 0) + (entry.tokensOut ?? 0),
 			0,
 		),
-		verdict: toolVerdict
-			? { pass: toolVerdict.pass === true, submitted: toolVerdict.submitted, expected: toolVerdict.expected }
-			: undefined,
+		verdict,
 	};
 }
 

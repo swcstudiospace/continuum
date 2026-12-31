@@ -15,7 +15,11 @@
 //   TextInput     <input>           <input>
 //
 // Only this file and the entry point differ between shells; screens,
-// state (useFlueAgent) and the replay model are shared verbatim.
+// state (useFlueAgent) and the replay model are shared. The screens
+// render through this map for the interactive elements (View,
+// Pressable, TextInput — see PlayScreen in App.tsx); static text
+// markup stays plain HTML in the web shell and is the part the Lynx
+// shell's renderer maps at its entry point.
 
 export const elements = {
 	View: 'div',

@@ -13,9 +13,10 @@
 // says so — it never invents a session.
 
 import { useMemo, useState } from 'react';
+import { elements } from './platform.ts';
 import { buildReplay, parseTransmissionLog, scoreSession } from './replay.ts';
 import { sampleSummary, sampleTransmissionLog } from './sample-session.ts';
-import { lynxEventSourceTransport, useFlueAgent } from './useFlueAgent.ts';
+import { createEventSourceTransport, isTrustedInstanceUrl, useFlueAgent } from './useFlueAgent.ts';
 
 type Screen = 'missions' | 'play' | 'spectate';
 
@@ -37,10 +38,27 @@ function instanceUrlFromQuery(): string | undefined {
 
 function PlayScreen() {
 	const url = useMemo(instanceUrlFromQuery, []);
-	const agent = useFlueAgent(
-		url ? { url, eventSource: lynxEventSourceTransport } : {},
+	const trusted = url !== undefined && isTrustedInstanceUrl(url);
+	// The EventSource transport is built lazily and only for a trusted
+	// instance: hosts without an EventSource keep the screen dormant.
+	const eventSource = useMemo(
+		() => {
+			if (!trusted) return undefined;
+			try {
+				return createEventSourceTransport();
+			} catch {
+				return undefined;
+			}
+		},
+		[trusted],
 	);
+	const agent = useFlueAgent(trusted && url ? { url, eventSource } : {});
 	const [draft, setDraft] = useState('');
+	const [answerDraft, setAnswerDraft] = useState('');
+	const [sendError, setSendError] = useState<string | undefined>(undefined);
+	const View = elements.View;
+	const TextInput = elements.TextInput;
+	const Pressable = elements.Pressable;
 	if (!url) {
 		return (
 			<div>
@@ -54,39 +72,112 @@ function PlayScreen() {
 			</div>
 		);
 	}
+	if (!trusted) {
+		return (
+			<div>
+				<h2>Play</h2>
+				<p>
+					The configured instance URL was refused: only same-origin,
+					loopback, or relative instance URLs are followed, so a link
+					cannot redirect your transmissions to another host. The
+					console stays dormant.
+				</p>
+			</div>
+		);
+	}
+	const origin = (() => {
+		try {
+			return new URL(url, globalThis.location?.href).origin;
+		} catch {
+			return url;
+		}
+	})();
 	return (
-		<div>
+		<View>
 			<h2>Play — live session</h2>
+			<p>
+				Instance: {origin} — your transmissions go to this host.
+			</p>
 			<p>Status: {agent.status}</p>
 			{agent.error ? <p>Stream error — the next send reconnects.</p> : null}
+			{sendError ? <p>Send failed: {sendError} — your draft is kept below.</p> : null}
 			<ul>
 				{agent.messages.map((message, index) => (
 					<li key={index}>{JSON.stringify(message)}</li>
 				))}
 			</ul>
-			{agent.pending.length > 0 ? (
-				<p>{agent.pending.length} tool call(s) held for your answer.</p>
-			) : null}
-			<input
+			{agent.pending.map((call) => (
+				<div key={call.nodeId}>
+					<p>
+						Tool {call.name} is held ({call.kind}) — arguments{' '}
+						{JSON.stringify(call.arguments)}
+					</p>
+					{call.kind === 'approval' ? (
+						<>
+							<Pressable
+								type="button"
+								onClick={() => void agent.answer(call.nodeId, true)}
+							>
+								Approve
+							</Pressable>
+							<Pressable
+								type="button"
+								onClick={() => void agent.answer(call.nodeId, false)}
+							>
+								Refuse
+							</Pressable>
+						</>
+					) : (
+						<>
+							<TextInput
+								value={answerDraft}
+								onChange={(event: { target: { value: string } }) =>
+									setAnswerDraft(event.target.value)
+								}
+								placeholder="Your answer…"
+							/>
+							<Pressable
+								type="button"
+								onClick={() => {
+									if (answerDraft.trim().length > 0) {
+										void agent.answer(call.nodeId, answerDraft);
+										setAnswerDraft('');
+									}
+								}}
+							>
+								Answer
+							</Pressable>
+						</>
+					)}
+				</div>
+			))}
+			<TextInput
 				value={draft}
-				onChange={(event) => setDraft(event.target.value)}
+				onChange={(event: { target: { value: string } }) => setDraft(event.target.value)}
 				placeholder="Transmit to your agent…"
 			/>
-			<button
+			<Pressable
 				type="button"
 				onClick={() => {
-					if (draft.trim().length > 0) {
-						void agent.send({ message: draft });
-						setDraft('');
-					}
+					const message = draft;
+					if (message.trim().length === 0) return;
+					agent
+						.send({ message })
+						.then(() => {
+							setDraft('');
+							setSendError(undefined);
+						})
+						.catch((error: unknown) => {
+							setSendError(error instanceof Error ? error.message : String(error));
+						});
 				}}
 			>
 				Transmit
-			</button>
-			<button type="button" onClick={() => void agent.abort()}>
+			</Pressable>
+			<Pressable type="button" onClick={() => void agent.abort()}>
 				Abort
-			</button>
-		</div>
+			</Pressable>
+		</View>
 	);
 }
 

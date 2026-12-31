@@ -11,7 +11,8 @@
 //   - The SDK client is transport-injected: on Lynx, the view stream
 //     rides the background thread's EventSource (fetch + EventSource
 //     are the documented background-thread APIs; Lynx core has no
-//     WebSocket, and the protocol needs none).
+//     WebSocket, and the protocol needs none). The transport is built
+//     lazily by createEventSourceTransport() — never at module load.
 //   - No DOM global is touched anywhere in this file: a relative URL
 //     stays dormant until the host supplies an origin, exactly like
 //     the original's server-rendering dormancy.
@@ -41,8 +42,8 @@ export interface UseFlueAgentOptions {
 	client?: SiClient;
 	/**
 	 * The view-stream transport. On Lynx this is the host EventSource
-	 * transport (see `lynxEventSourceTransport` below); on the web the
-	 * SDK's streaming fetch is the default and this stays unset.
+	 * transport (see `createEventSourceTransport` below); on the web
+	 * the SDK's streaming fetch is the default and this stays unset.
 	 */
 	eventSource?: EventSourceTransport;
 }
@@ -79,23 +80,61 @@ function isAbsoluteUrl(url: string): boolean {
 }
 
 /**
+ * An instance URL is only ever followed when it names an http(s)
+ * endpoint the operator configured: same-origin relative URLs (the
+ * shell's own deployment), loopback, or a page on the same origin as
+ * the shell. Anything else — a foreign host, a non-http(s) scheme, a
+ * protocol-relative URL — is refused and the hook stays dormant, so a
+ * crafted `?instance=` link cannot redirect a handler's transmissions
+ * (or the view stream's credentials) to an attacker-chosen endpoint.
+ * The Play screen displays the accepted origin before any send.
+ */
+export function isTrustedInstanceUrl(url: string): boolean {
+	if (url.startsWith('//')) return false;
+	if (!isAbsoluteUrl(url)) return true;
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return false;
+	}
+	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+	if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]') {
+		return true;
+	}
+	return globalThis.location !== undefined && parsed.origin === globalThis.location.origin;
+}
+
+/**
  * The Lynx view-stream transport: the SDK's own EventSource adapter
- * over the host's global EventSource class — the SDK names
- * `lynx.EventSource` explicitly as a web-like EventSource its
- * adapter covers. Define this once, outside any component. Custom
+ * over the host's EventSource class — the SDK names `lynx.EventSource`
+ * explicitly as a web-like EventSource its adapter covers. Resolved
+ * lazily, on first use: hosts without a global EventSource (SSR/Node,
+ * or Lynx hosts that expose it only as `lynx.EventSource`) must be
+ * able to import this module without a ReferenceError, so the class
+ * is looked up inside the factory, never at module load. Custom
  * headers are not sent by a web-like EventSource, so the stream is
  * authenticated the way the server expects for event sources
  * (cookie / scoped session token in the instance URL).
  */
-export const lynxEventSourceTransport: EventSourceTransport = fromEventSource(
-	EventSource as unknown as Parameters<typeof fromEventSource>[0],
-);
+export function createEventSourceTransport(): EventSourceTransport {
+	const host = globalThis as unknown as {
+		EventSource?: unknown;
+		lynx?: { EventSource?: unknown };
+	};
+	const source = host.EventSource ?? host.lynx?.EventSource;
+	if (source === undefined) {
+		throw new Error('[mip] this host exposes no EventSource (global or lynx.*)');
+	}
+	return fromEventSource(source as Parameters<typeof fromEventSource>[0]);
+}
 
 /** Follow one agent instance's conversation and send messages into it. */
 export function useFlueAgent(options: UseFlueAgentOptions = {}): UseFlueAgentResult {
 	const client = useMemo(() => {
 		if (options.client) return options.client;
 		if (options.url === undefined) return undefined;
+		if (!isTrustedInstanceUrl(options.url)) return undefined;
 		// A relative URL needs a host origin; without one (Lynx has no
 		// location global) the hook stays dormant until an absolute
 		// instance URL is supplied.

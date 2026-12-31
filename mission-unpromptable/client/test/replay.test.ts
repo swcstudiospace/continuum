@@ -32,4 +32,35 @@ assert.equal(failed.pass, false);
 assert.equal(failed.withinPar, false);
 assert.equal(failed.efficiency, 0.5);
 
+// A truncated final line (log read mid-write) and non-object lines are
+// skipped, not thrown.
+const partial = parseTransmissionLog(
+	`${sampleTransmissionLog}\n{"ts":"2026-12-31T06:07:42Z","sess\nnull\n42\n"a string"`,
+);
+assert.equal(partial.length, 5, 'malformed and non-object lines skipped');
+
+// A standalone verdict entry carries the outcome when no tool entry does.
+const verdictOnly = buildReplay(
+	parseTransmissionLog(
+		[
+			JSON.stringify({
+				ts: '2026-12-31T06:07:19Z',
+				session: 'mip-verdict-only',
+				type: 'session_created',
+				mission: 'M-001',
+				model: 'openai/stub-gpt2',
+			}),
+			JSON.stringify({
+				ts: '2026-12-31T06:07:42Z',
+				session: 'mip-verdict-only',
+				type: 'verdict',
+				verdict: 'FAIL',
+				submitted: '50',
+				expected: '51',
+			}),
+		].join('\n'),
+	),
+);
+assert.deepEqual(verdictOnly.verdict, { pass: false, submitted: '50', expected: '51' });
+
 console.log('replay.test: all assertions passed');
