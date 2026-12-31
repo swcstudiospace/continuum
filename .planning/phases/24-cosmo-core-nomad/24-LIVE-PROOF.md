@@ -250,3 +250,59 @@ The current final state is the consolidated section above.
   restore the two agent configs from their backups; remove
   `/etc/cosmo-nomad.d/zz-continuum-harness.hcl`; restart agents. Data-plane
   jobs stay untouched.
+
+## Live harness tools and data-plane proof (2026-12-31, 01:30 UTC)
+
+This supplements the consolidated proof at 00:54 UTC above; it does not replace
+it, and the current deployment remains harness release `6887a1b23888` (PR #66),
+job v3 alloc `9d59865a`, service `127.0.0.1:25567`. The existing sections and
+history above are unchanged.
+
+### Deployed harness health and status
+
+- Harness release `6887a1b23888`, job v3 alloc `9d59865a`, service
+  `127.0.0.1:25567`.
+- `/health` HTTP 200 `{"ok":true}`; `/ready` HTTP 200 `{"ok":true}`; service
+  check `/ready` `success`.
+- `/status`: database `continuum_harness`; stream `CONTINUUM_HARNESS`;
+  subjects `harness.continuum.>`; all four boot connections
+  (`core`, `ultrathink`, `substrate`, `swarm`) `ok: true`; flow messages
+  `92` before the demo and `97` after it.
+
+### Live Cosmo Core tool run
+
+Executed as root (boot connections require root; env
+`OMEGA_DATABEND_URL=http://127.0.0.1:8000`, `OMEGA_DATABEND_USER=root`,
+`OMEGA_DATABEND_ROLE=`, `OMEGA_DATABEND_PASSWORD_PATH` pointing at a temporary
+0600 file removed after the run, `OMEGA_NATS_URL=nats://172.26.64.21:4222`,
+`OMEGA_NATS_TOKEN_PATH=/home/administrator/.omega-host/nats/token`,
+`HARNESS_COSMO_URL=https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`,
+`HOME=/home/administrator`). The temporary runner script was not stored in the
+repository.
+
+| Live Cosmo Core observation | Result |
+| --- | --- |
+| Registry / prepared / skills | 130 tools registered, 25 prepared, 363 skills |
+| `lead_roster_status` | `ok`, route `native` |
+| `lead_receipt_check` | `ok`, `rows=8`, `markerFound=true` |
+| `durable_status` | route `host`; counts `continuum_graphs=178`, `continuum_receipts=8543`, `continuum_snapshots=518`, `continuum_transitions=1719` |
+| `ast_grep` | route `host`, `count=1` |
+| `ult_sessions_list` | `ok`, route `connection` |
+
+The `durable_status` counts are host-side counts as reported at 01:30 UTC, not
+totals attributed to the harness ledger.
+
+### Live data-plane and engine demo
+
+- Graph `harness-live-demo-1798680680495`, node
+  `live-demo-1798680680495-node`.
+- Transition path: `PROPOSE -> ACTIVATE -> GATE -> GATE_APPROVE -> LAND`.
+- Ledger rows: `1:PROPOSE -> 2:ACTIVATE -> 3:GATE -> 4:GATE_APPROVE -> 5:LAND`.
+- Final state: `{"phase":"landed"}` at `seq=5` (full `nodeId` / `graphId`
+  fields persisted).
+- Flow consumed 5 events: `PROPOSE`, `ACTIVATE`, `GATE`, `GATE_APPROVE`,
+  `LAND`.
+- Deployed harness `/status` flow messages moved `92 -> 97`, matching the five
+  consumed events.
+- Temporary 0600 password file removed after the run; no secrets printed or
+  stored; no repository code changed for this proof.

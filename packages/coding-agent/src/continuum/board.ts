@@ -7,7 +7,7 @@ import { type GraphNode, projectGraph } from "@swcstudio/continuum-kernel/cosmo/
 import type { TransitionRecord } from "@swcstudio/continuum-kernel/cosmo/records";
 import type { Phase } from "@swcstudio/continuum-kernel/machine";
 import { sanitizeText } from "@swcstudio/continuum-utils";
-import type { SessionPhase } from "./phase-look";
+import type { SessionGraph, SessionPhase } from "./phase-look";
 
 /** Calls the panel lists; older finished ones are only counted. */
 export const PANEL_ROWS = 6;
@@ -127,6 +127,17 @@ export class ContinuumBoard {
 		},
 		{ equals: (a, b) => a?.phase === b?.phase && a?.count === b?.count },
 	);
+
+	/** Counts of the current nodes by phase (reactive); undefined while off. */
+	readonly graph: Accessor<SessionGraph | undefined> = computed(() => {
+		this.#version();
+		if (!this.enabled()) return undefined;
+		const counts: Record<Phase, number> = { proposed: 0, active: 0, gated: 0, held: 0, landed: 0 };
+		this.#nodes.forEach(node => {
+			counts[node.phase] += 1;
+		});
+		return { counts, total: this.#nodes.size };
+	});
 
 	/** The phase of the latest node of call `id` (reactive); undefined while off or unrecorded. */
 	phaseOf(id: string): Phase | undefined {

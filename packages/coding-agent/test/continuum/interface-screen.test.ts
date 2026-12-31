@@ -60,7 +60,7 @@ it("docks the phase graph over the input box and follows the session's calls", a
 	const node = sessionCosmo(session.sessionManager).open("call:t1");
 	node.advance("ACTIVATE", { tool: "bash" });
 	node.advance("GATE", { reason: "Wanda: ask" });
-	await term.waitFor(() => row("bash gated") >= 0);
+	await term.waitFor(() => row("bash gated") >= 0 && row("1 gated") >= 0);
 	expect(row("CONTINUUM")).toBeGreaterThanOrEqual(0);
 	expect(row("bash gated")).toBeGreaterThan(row("CONTINUUM"));
 
@@ -75,7 +75,7 @@ it("docks the phase graph over the input box and follows the session's calls", a
 	node.advance("GATE_APPROVE");
 	node.advance("LAND", undefined, true);
 	mode.hud.phases.asking.set(undefined);
-	await term.waitFor(() => row("bash landed") >= 0 && row("ready ·") >= 0);
+	await term.waitFor(() => row("bash landed") >= 0 && row("1 landed") >= 0);
 
 	// A reload (every session switch and tree move) rebuilds the same graph from the session.
 	await mode.reloadTodos();
@@ -85,6 +85,6 @@ it("docks the phase graph over the input box and follows the session's calls", a
 	cfgContinuumInterface.set(Settings.instance, false);
 	// The isolated session settings hold their values as overrides.
 	cfgContinuumInterface.override(session.settings, false);
-	await term.waitFor(() => row("▎──") === -1 && row("ready ·") === -1 && row("CONTINUUM") === -1);
+	await term.waitFor(() => row("▎──") === -1 && row("1 landed") === -1 && row("CONTINUUM") === -1);
 	expect(row("╰─")).toBeGreaterThanOrEqual(0);
 });

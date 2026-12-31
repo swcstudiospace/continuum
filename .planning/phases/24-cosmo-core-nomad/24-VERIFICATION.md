@@ -92,3 +92,17 @@ the consolidated proof run at 2026-12-31 00:54 UTC below.
   replaced with currently served `ast_grep` (bounded_compute, count 1),
   connector and Cosmo Core host transport verified; host route also proven by
   `durable_status`; the sudo-dependent `ult_sessions_list` passes as root.
+
+### Live harness interaction proof (2026-12-31, 01:30 UTC)
+
+This supplements the 00:54 UTC consolidated proof and readiness-probe
+verification above; the current deployment stays at harness release
+`6887a1b23888`, job v3 alloc `9d59865a`, service `127.0.0.1:25567`. Full
+evidence: [`24-LIVE-PROOF.md`](./24-LIVE-PROOF.md).
+
+| Check | Result |
+| --- | --- |
+| Deployed harness probes | `/health` 200 `{"ok":true}`, `/ready` 200 `{"ok":true}`, service check `/ready` `success`; `/status` database `continuum_harness`, stream `CONTINUUM_HARNESS`, subjects `harness.continuum.>`, all four boot connections (`core`, `ultrathink`, `substrate`, `swarm`) `ok: true` |
+| Live Cosmo Core tools | registry 130 tools / 25 prepared / 363 skills; `lead_roster_status` ok route `native`; `lead_receipt_check` ok (`rows=8`, `markerFound=true`); `durable_status` route `host` (host counts: graphs 178, receipts 8543, snapshots 518, transitions 1719); `ast_grep` route `host` `count=1`; `ult_sessions_list` ok route `connection` |
+| Live data-plane and engine demo | graph `harness-live-demo-1798680680495`, node `live-demo-1798680680495-node`; path `PROPOSE -> ACTIVATE -> GATE -> GATE_APPROVE -> LAND`; ledger `1:PROPOSE` through `5:LAND`; final state `{"phase":"landed"}` `seq=5`; flow consumed 5 events and deployed `/status` flow messages moved `92 -> 97` |
+| Secret handling | run as root for boot connections; temporary 0600 password file removed after the run; temp script not stored in the repo; no secrets printed or committed; no repo code changed |

@@ -22,6 +22,7 @@
 
 ### Changed
 
+- The Continuum interface status bar now leads with the live Graph Phase Continuum summary (`∞ 1 active · 2 landed`) with phase glyphs and colors, and custom status lines can use the new `graph` segment.
 - With `bash.gitGuard` on and no ovnfs available, a refused git command no longer suggests creating a git worktree.
 - `github pr_checkout` and `gitlab mr_checkout` switch the current folder to the PR or MR branch instead of creating a worktree. They take one PR or MR per call, name the branch you were on, and refuse while the folder has uncommitted changes or untracked files; `force` now also resets the branch when you are already on it.
 - Isolated subagents on filesystems without copy-on-write (`isolation.backend: rcopy`, also the last choice of `auto`) work in a plain copy of tracked and untracked files instead of a Git worktree, and base-to-head security scans review a temporary copy.

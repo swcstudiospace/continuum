@@ -44,6 +44,16 @@ Scanned:
 
 Skipped: `test`, `tests`, `__tests__`, `fixtures`, `bench`, `benches`, `benchmarks`, `testkit`, `research`, `vendor`, `node_modules`, `dist`, `build`, `target` and `devin-gen` directories; `*.test.*`, `*.spec.*`, `*.bench.*`, `*.d.ts`, generated files, `test.rs`/`tests.rs`; `site/src/gen`, `crates/natives/tools/cache` and the metaharness task repositories. In Rust, everything from the first `#[cfg(test)]` line followed by `mod ` is ignored.
 
+## The Continuum interface
+
+The Continuum interface (`continuum.interface`, on by default; set it to `false` to turn it off) ties the composer and status line to the session's phase:
+
+- The composer is a single rail colored by the session's phase, with a rule along its top.
+- A phase panel sits over the composer and counts and lists tool calls by phase; every tool card shows its call's phase.
+- The bottom bar leads with the live Graph Phase Continuum summary, using each phase's glyph and color: `∞ ⟳ 1 active · ⚠ 1 gated · ✔ 2 landed`. Before any call is recorded it shows `∞ ready`. `/continuum` opens the graph.
+
+Recording runs while the interface is on; `continuum.record` enables recording on its own. The interface sets `composer.shape: continuum` and `statusLine.preset: continuum` only when you have not chosen those values yourself. In a custom status line, the summary is the `graph` segment (the older `phase` segment remains available for custom lines).
+
 ## The codemods
 
 ### TypeScript

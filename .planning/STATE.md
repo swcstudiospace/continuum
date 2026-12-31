@@ -2,9 +2,9 @@
 gsd_state_version: "1.0"
 milestone: v2.1
 status: Milestone v2.1 completed
-last_updated: "2026-12-31T00:56:00.000Z"
+last_updated: "2026-12-31T01:34:00.000Z"
 last_activity: 2026-12-31
-last_activity_desc: PR #66 readiness Cosmo-host probe live on harness release 6887a1b23888 (job v3 alloc 9d59865a, service 127.0.0.1:25567); consolidated live suites 16/16 pass on aligned tailnet Cosmo endpoint
+last_activity_desc: Deferred live tools/data-plane proof recorded (Cosmo Core live tools, engine node landed, flow 92->97); Continuum bottom status bar now leads with the Graph Phase Continuum summary
 progress:
   total_phases: 3
   completed_phases: 3
@@ -72,6 +72,7 @@ Last activity: 2026-12-31 — PR #66 readiness Cosmo-host probe deployed live; c
 - v2.1 shipped 2026-12-30: phase 22 TUI default, phase 23 quality hardening, phase 24 Cosmo Core Nomad bundle (`infra/nomad/`, `packages/continuum/src/{service,serve}.ts`).
 - Phase 24 live proof 2026-12-31: `continuum-harness` release `6887a1b23888` (PR #66 merge) live on `cosmo-nomad` (raw_exec host network, job v3 alloc `9d59865a`, service `127.0.0.1:25567`, `/ready` service check success); `/ready` now probes the live Cosmo host connector (`GET /connector/tools`) per request alongside ledger and flow, so host migrations fail readiness closed; data plane allocs `5d184ab1` (Databend) and `2d584538` (NATS, job v3, service address `172.26.64.21:4222`); fixed cross-agent Docker GC on `wanda-nomad` + `cosmo-nomad` with `container = false` (backups `*.bak-20261230T211840Z`); systemd drop-in not needed on this root/full-caps unit; Cosmo host release `17e3dbda` archived `agentos_fs_list`, so the live HOST-BOUND leg uses served `ast_grep`; Cosmo host job v19 alloc `4d33a171` now runs in the Kata VM (`cosmo-vm`, `10.99.0.10:4000`), so `HARNESS_COSMO_URL` is aligned to the stable tailnet endpoint `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run` (host loopback 4000 no longer mapped; Nomad host-mapped port is dynamic, 30010→20123→25321); consolidated live suites green at 16/16 pass (boot 2, data plane 1, engine 1, Cosmo Core 12 incl. host readiness probe test), 86 expects, 131.31s; old alloc `f0b2f06b` (15/15 pass, 135.13s) is historical/superseded.
 - PR #66 failure proof and hardening (2026-12-31): unreachable and stale-200 (non-connector `/status`) Cosmo endpoints both give `/ready` 503 `cosmo_host_unavailable` while `/health` stays 200; host tool calls reject stale non-JSON/HTTP error bodies instead of reporting fake success. Reversible implementation, no user HITL decision needed.
+- Phase 24 deferred live tool/data-plane proof (2026-12-31, 01:30 UTC): on the same deployment (release `6887a1b23888`, job v3 alloc `9d59865a`, service `127.0.0.1:25567`, `/health`/`/ready` 200, all four boot connections ok), live Cosmo Core tools ran as root with a temporary 0600 password file removed after the run: registry 130 tools / 25 prepared / 363 skills, `lead_roster_status` ok route `native`, `lead_receipt_check` ok `rows=8` `markerFound=true`, `durable_status` route `host` host counts graphs 178 / receipts 8543 / snapshots 518 / transitions 1719, `ast_grep` route `host` count 1, `ult_sessions_list` ok route `connection`. Live engine/data-plane demo: graph `harness-live-demo-1798680680495`, node `live-demo-1798680680495-node`, path `PROPOSE -> ACTIVATE -> GATE -> GATE_APPROVE -> LAND`, ledger rows `1:PROPOSE` through `5:LAND`, final state `{"phase":"landed"}` `seq=5`, flow consumed 5 events and deployed `/status` flow messages moved `92 -> 97`. No secrets stored; no repo code changed. Full evidence in `.planning/phases/24-cosmo-core-nomad/24-LIVE-PROOF.md`.
 - Iterator helpers in Bun 1.5.0 are ~40x slower than for-of; the kernel uses native array methods and site-local recursion.
 - JavaScriptCore runs proper tail calls; V8 does not, so walks cap recursion depth.
 - oxlint/oxfmt need AVX2; on hosts without it run them under `qemu-x86_64 -cpu max`.
