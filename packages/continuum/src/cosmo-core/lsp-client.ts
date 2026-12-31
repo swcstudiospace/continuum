@@ -37,21 +37,21 @@ export class LspMessageParser {
 	/** Feed a chunk; returns every complete message it contained. */
 	feed(chunk: Buffer): unknown[] {
 		this.#buffer = Buffer.concat([this.#buffer, chunk]);
-		const messages: unknown[] = [];
-		for (;;) {
-			const headerEnd = this.#buffer.indexOf("\r\n\r\n");
-			if (headerEnd === -1) break;
-			const header = this.#buffer.subarray(0, headerEnd).toString("ascii");
-			const match = /Content-Length:\s*(\d+)/i.exec(header);
-			if (!match) throw new Error(`LSP framing error: header without Content-Length: ${header.slice(0, 120)}`);
-			const length = Number(match[1]);
-			const start = headerEnd + 4;
-			if (this.#buffer.length < start + length) break;
-			const body = this.#buffer.subarray(start, start + length).toString("utf8");
-			this.#buffer = this.#buffer.subarray(start + length);
-			messages.push(JSON.parse(body));
-		}
-		return messages;
+		return this.#drain([]);
+	}
+
+	#drain(messages: unknown[]): unknown[] {
+		const headerEnd = this.#buffer.indexOf("\r\n\r\n");
+		if (headerEnd === -1) return messages;
+		const header = this.#buffer.subarray(0, headerEnd).toString("ascii");
+		const match = /Content-Length:\s*(\d+)/i.exec(header);
+		if (!match) throw new Error(`LSP framing error: header without Content-Length: ${header.slice(0, 120)}`);
+		const length = Number(match[1]);
+		const start = headerEnd + 4;
+		if (this.#buffer.length < start + length) return messages;
+		const body = this.#buffer.subarray(start, start + length).toString("utf8");
+		this.#buffer = this.#buffer.subarray(start + length);
+		return this.#drain([...messages, JSON.parse(body)]);
 	}
 }
 
@@ -96,45 +96,61 @@ async function isExecutable(file: string): Promise<boolean> {
  * node_modules/.bin copy walking up from this package and from the
  * workspace root.
  */
+async function firstExecutable(candidates: readonly string[]): Promise<string | undefined> {
+	const [head, ...rest] = candidates;
+	if (head === undefined) return undefined;
+	return (await isExecutable(head)) ? head : firstExecutable(rest);
+}
+
+async function binWalkingUp(dir: string): Promise<string | undefined> {
+	const candidate = path.join(dir, "node_modules", ".bin", LSP_SERVER_NAME);
+	if (await isExecutable(candidate)) return candidate;
+	const parent = path.dirname(dir);
+	return parent === dir ? undefined : binWalkingUp(parent);
+}
+
+async function firstBin(starts: readonly string[]): Promise<string | undefined> {
+	const [head, ...rest] = starts;
+	if (head === undefined) return undefined;
+	return (await binWalkingUp(head)) ?? firstBin(rest);
+}
+
 export async function resolveLspServerCommand(workspaceRoot?: string): Promise<string> {
 	const fromEnv = process.env.HARNESS_LSP_SERVER_COMMAND;
 	if (fromEnv && fromEnv.trim().length > 0) return fromEnv.trim();
-	for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
-		if (!dir) continue;
-		const candidate = path.join(dir, LSP_SERVER_NAME);
-		if (await isExecutable(candidate)) return candidate;
-	}
+	const onPath = await firstExecutable(
+		(process.env.PATH ?? "")
+			.split(path.delimiter)
+			.filter(dir => dir.length > 0)
+			.map(dir => path.join(dir, LSP_SERVER_NAME)),
+	);
+	if (onPath) return onPath;
 	const starts = [import.meta.dir, workspaceRoot, process.cwd()].filter((dir): dir is string => !!dir);
-	for (const start of starts) {
-		let dir = start;
-		for (;;) {
-			const candidate = path.join(dir, "node_modules", ".bin", LSP_SERVER_NAME);
-			if (await isExecutable(candidate)) return candidate;
-			const parent = path.dirname(dir);
-			if (parent === dir) break;
-			dir = parent;
-		}
-	}
 	// Fall back to the bare name: spawn will fail honestly if absent.
-	return LSP_SERVER_NAME;
+	return (await firstBin(starts)) ?? LSP_SERVER_NAME;
 }
 
 /** Walk up from a file to the nearest tsconfig.json / package.json directory. */
+async function hasAnyMarker(dir: string): Promise<boolean> {
+	const present = await Promise.all(
+		["tsconfig.json", "package.json"].map(marker =>
+			fsp.access(path.join(dir, marker)).then(
+				() => true,
+				() => false,
+			),
+		),
+	);
+	return present.includes(true);
+}
+
+async function walkToMarker(dir: string): Promise<string> {
+	if (await hasAnyMarker(dir)) return dir;
+	const parent = path.dirname(dir);
+	return parent === dir ? dir : walkToMarker(parent);
+}
+
 export async function findWorkspaceRoot(filePath: string): Promise<string> {
-	let dir = path.dirname(path.resolve(filePath));
-	for (;;) {
-		for (const marker of ["tsconfig.json", "package.json"]) {
-			try {
-				await fsp.access(path.join(dir, marker));
-				return dir;
-			} catch {
-				// keep walking
-			}
-		}
-		const parent = path.dirname(dir);
-		if (parent === dir) return dir;
-		dir = parent;
-	}
+	return walkToMarker(path.dirname(path.resolve(filePath)));
 }
 
 function languageIdFor(filePath: string): string {
@@ -233,16 +249,17 @@ class LspSession {
 
 	#failAll(error: Error): void {
 		this.#rejectReady(error);
-		for (const pending of this.#pending.values()) {
+		this.#pending.forEach(pending => {
 			clearTimeout(pending.timer);
 			pending.reject(error);
-		}
+		});
 		this.#pending.clear();
-		for (const waiters of this.#diagnosticsWaiters.values())
-			for (const waiter of waiters) {
+		this.#diagnosticsWaiters.forEach(waiters =>
+			waiters.forEach(waiter => {
 				clearTimeout(waiter.timer);
 				waiter.resolve([]);
-			}
+			}),
+		);
 		this.#diagnosticsWaiters.clear();
 	}
 
@@ -254,7 +271,7 @@ class LspSession {
 			this.#failAll(error instanceof Error ? error : new Error(String(error)));
 			return;
 		}
-		for (const raw of messages) {
+		messages.forEach(raw => {
 			const message = raw as {
 				id?: number;
 				method?: string;
@@ -267,26 +284,26 @@ class LspSession {
 				this.#diagnostics.set(message.params.uri, diagnostics);
 				const waiters = this.#diagnosticsWaiters.get(message.params.uri) ?? [];
 				this.#diagnosticsWaiters.delete(message.params.uri);
-				for (const waiter of waiters) {
+				waiters.forEach(waiter => {
 					clearTimeout(waiter.timer);
 					waiter.resolve(diagnostics);
-				}
-				continue;
+				});
+				return;
 			}
 			if (typeof message.id === "number" && (message.result !== undefined || message.error !== undefined)) {
 				const pending = this.#pending.get(message.id);
-				if (!pending) continue;
+				if (!pending) return;
 				this.#pending.delete(message.id);
 				clearTimeout(pending.timer);
 				if (message.error)
 					pending.reject(new Error(`LSP error ${message.error.code ?? "?"}: ${message.error.message ?? "unknown"}`));
 				else pending.resolve(message.result ?? null);
-				continue;
+				return;
 			}
 			// Server-initiated requests (workspace/configuration etc.):
 			// answer null so the server is never left waiting on us.
 			if (typeof message.id === "number" && message.method) this.#send({ jsonrpc: "2.0", id: message.id, result: null });
-		}
+		});
 	}
 
 	#send(message: unknown): void {
