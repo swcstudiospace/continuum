@@ -17,8 +17,8 @@
 import {
 	closeSync,
 	constants,
+	existsSync,
 	lstatSync,
-	mkdirSync,
 	openSync,
 	readFileSync,
 	realpathSync,
@@ -111,8 +111,15 @@ export function MissionAgent() {
 			const file = process.env.MIP_VERDICT_FILE;
 			if (file) {
 				const target = resolve(file);
-				if (target.startsWith(sessionsRoot + sep)) {
-					mkdirSync(dirname(target), { recursive: true });
+				if (
+					target.startsWith(sessionsRoot + sep) &&
+					// No directory is created here (F-35): creating the
+					// parent before the real-path check could follow a
+					// planted symlink outside the tree. The adapter
+					// creates the session directory up front, so the
+					// parent must already exist — fail closed if not.
+					existsSync(dirname(target))
+				) {
 					// Confinement is checked on REAL paths (F-24): a
 					// symlinked component inside the sessions tree must
 					// not smuggle the append outside it.

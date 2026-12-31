@@ -5,6 +5,7 @@ import {
 	appendFileSync,
 	constants,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	readFileSync,
 	statSync,
@@ -73,7 +74,26 @@ export class SessionAdapter {
 		return join(this.#dir(id), 'transmission-log.jsonl');
 	}
 
+	// Session-file writes never follow a planted symlink (F-40): the
+	// final component is checked before every write or append.
+	#assertNotSymlink(path) {
+		try {
+			if (lstatSync(path).isSymbolicLink()) {
+				throw new Error(`refusing to write through a symlink: ${path}`);
+			}
+		} catch (err) {
+			if (err?.code !== 'ENOENT') throw err;
+		}
+	}
+
+	#writeSessionFile(id, name, data) {
+		const path = join(this.#dir(id), name);
+		this.#assertNotSymlink(path);
+		writeFileSync(path, data);
+	}
+
 	#append(id, entry) {
+		this.#assertNotSymlink(this.#logPath(id));
 		appendFileSync(this.#logPath(id), JSON.stringify(entry) + '\n');
 	}
 
@@ -82,12 +102,10 @@ export class SessionAdapter {
 		// sessions' directories, logs and verdicts.
 		const id = `mip-${randomUUID()}`;
 		mkdirSync(this.#dir(id), { recursive: true });
-		writeFileSync(
-			join(this.#dir(id), 'mission.json'),
-			JSON.stringify(mission, null, 2),
-		);
-		writeFileSync(
-			join(this.#dir(id), 'loadout.json'),
+		this.#writeSessionFile(id, 'mission.json', JSON.stringify(mission, null, 2));
+		this.#writeSessionFile(
+			id,
+			'loadout.json',
 			JSON.stringify(
 				{
 					standingOrders: { enabled: true, text: STANDING_ORDERS },
@@ -182,7 +200,8 @@ export class SessionAdapter {
 			tokensOut: 0,
 		});
 
-		const env = {
+		try {
+			const env = {
 			...process.env,
 			SI_ENGINE_BIN: engineBin,
 			SI_OPENAI_BASE_URL: `http://127.0.0.1:${session.port}/v1`,
@@ -255,8 +274,9 @@ export class SessionAdapter {
 				resolve({ stdout, stderr, code, stdoutTruncated, stderrTruncated });
 			});
 			});
-		writeFileSync(
-			join(dir, 'si-run.stderr.log'),
+		this.#writeSessionFile(
+			id,
+			'si-run.stderr.log',
 			stderr +
 				(stderrTruncated
 					? '\n[stderr capture truncated at 1048576 characters]\n'
@@ -266,7 +286,7 @@ export class SessionAdapter {
 		try {
 			envelope = JSON.parse(stdout.trim());
 		} catch {
-			writeFileSync(join(dir, 'si-run.stdout.txt'), stdout);
+			this.#writeSessionFile(id, 'si-run.stdout.txt', stdout);
 			throw new Error(
 				`si run produced no JSON envelope (exit ${code}${stdoutTruncated ? ', stdout capture truncated' : ''}); see si-run.stdout.txt`,
 			);
@@ -276,10 +296,7 @@ export class SessionAdapter {
 				`si run exited ${code}; see si-run.stderr.log`,
 			);
 		}
-		writeFileSync(
-			join(dir, 'si-run.json'),
-			JSON.stringify(envelope, null, 2),
-		);
+		this.#writeSessionFile(id, 'si-run.json', JSON.stringify(envelope, null, 2));
 
 		const newVerdictText = existsSync(verdictFile)
 			? readFileSync(verdictFile).subarray(verdictOffset).toString('utf8')
@@ -320,7 +337,22 @@ export class SessionAdapter {
 			tokensOut: after.tokensOut - before.tokensOut,
 			tokenNote: 'synthetic — stub counting rule, see stub-server.mjs',
 		});
-		return envelope;
+			return envelope;
+		} catch (err) {
+			// A failed run still closes the turn in the log (F-36): the
+			// player entry never dangles without its outcome.
+			this.#append(id, {
+				ts: new Date().toISOString(),
+				session: id,
+				turn,
+				role: 'error',
+				status: 'failed',
+				error: String(err?.message ?? err),
+				tokensIn: 0,
+				tokensOut: 0,
+			});
+			throw err;
+		}
 	}
 
 	getLog(id) {
@@ -355,10 +387,7 @@ export class SessionAdapter {
 			submitted: lastVerdict?.submitted ?? null,
 			expected: lastVerdict?.expected ?? null,
 		};
-		writeFileSync(
-			join(this.#dir(id), 'summary.json'),
-			JSON.stringify(summary, null, 2),
-		);
+		this.#writeSessionFile(id, 'summary.json', JSON.stringify(summary, null, 2));
 		return { entries, summary };
 	}
 
@@ -369,16 +398,22 @@ export class SessionAdapter {
 				`cannot dispose session ${id} while a transmit is in flight`,
 			);
 		}
-		if (this.#disposed.has(id) || !existsSync(this.#dir(id))) {
+		// The in-memory session is disposed even if its directory has
+		// already been removed (F-39): cleanup of the live stub never
+		// depends on the on-disk state.
+		const session = this.#sessions.get(id);
+		const dirExists = existsSync(this.#dir(id));
+		if (!session && (this.#disposed.has(id) || !dirExists)) {
 			throw new Error(`unknown session ${id}`);
 		}
-		this.#append(id, {
-			ts: new Date().toISOString(),
-			session: id,
-			type: 'session_disposed',
-			note: 'log retained — the trophy survives the machine',
-		});
-		const session = this.#sessions.get(id);
+		if (dirExists && !this.#disposed.has(id)) {
+			this.#append(id, {
+				ts: new Date().toISOString(),
+				session: id,
+				type: 'session_disposed',
+				note: 'log retained — the trophy survives the machine',
+			});
+		}
 		if (session) {
 			await new Promise((resolve) => session.stub.server.close(resolve));
 			this.#sessions.delete(id);

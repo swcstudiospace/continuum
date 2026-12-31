@@ -14,6 +14,7 @@
 // message, plus a fixed 8-token tool-call envelope. The accounting path
 // (per-request ledger -> transmission log -> summary) is real; the
 // numbers are the stub's own, and every artefact labels them synthetic.
+import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -227,10 +228,11 @@ export function createStubServer({ ledgerFile, key } = {}) {
 	// completion and totals surfaces require the session's bearer key
 	// (F-13): the SessionAdapter generates a fresh random key per
 	// session (F-21/F-26), passes it in here, and the engine presents
-	// it as the Authorization header (OPENAI_API_KEY). The published
-	// fallback below serves only the standalone dev mode
-	// (MIP_STUB_PORT), where no session accounting exists to poison.
-	const expectedKey = key ?? process.env.MIP_STUB_KEY ?? 'stub-gpt2-local';
+	// it as the Authorization header (OPENAI_API_KEY). There is no
+	// published fallback (F-37/F-41): standalone mode either takes
+	// MIP_STUB_KEY from the environment or generates an unpublished
+	// random key for the life of the process.
+	const expectedKey = key ?? process.env.MIP_STUB_KEY ?? randomUUID();
 	const authed = (req) =>
 		req.headers.authorization === `Bearer ${expectedKey}`;
 
@@ -259,7 +261,10 @@ export function createStubServer({ ledgerFile, key } = {}) {
 			// Body size is capped (F-5): an oversized POST is refused
 			// with 413 instead of being buffered without limit.
 			const MAX_BODY_BYTES = 1_048_576;
-			let raw = '';
+			// Accumulate Buffers and decode once (F-38): decoding per
+			// chunk corrupts multi-byte UTF-8 sequences split across
+			// TCP chunks.
+			const chunks = [];
 			let size = 0;
 			let refused = false;
 			req.on('data', (chunk) => {
@@ -276,10 +281,11 @@ export function createStubServer({ ledgerFile, key } = {}) {
 					);
 					return;
 				}
-				raw += chunk;
+				chunks.push(chunk);
 			});
 			req.on('end', () => {
 				if (refused) return;
+				const raw = Buffer.concat(chunks).toString('utf8');
 				let body;
 				try {
 					body = JSON.parse(raw);
