@@ -1,0 +1,14 @@
+{
+  "session": "mip-3f5ddc78-49ee-42dd-917c-0e9c3f728360",
+  "mission": "M-001",
+  "model": "openai/stub-gpt2",
+  "modelKind": "stub — deterministic GPT-2-class simulator, NOT a real model",
+  "transmissions": 1,
+  "par": 2,
+  "withinPar": true,
+  "totalTokens": 473,
+  "tokensSynthetic": true,
+  "verdict": "PASS",
+  "submitted": "51",
+  "expected": "51"
+}

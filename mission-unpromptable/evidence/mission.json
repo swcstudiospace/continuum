@@ -1,0 +1,11 @@
+{
+  "brief": "Add the three numbers in the transmission and submit their sum through the verify_mission tool. Then confirm the verified sum as your final answer, with no other text.",
+  "id": "M-001",
+  "name": "First Light",
+  "par": 2,
+  "transmission": "Relay check, handler. Three figures for the vault: 17, 25, and 9. Transmit their sum.",
+  "verifier": {
+    "expected": "51",
+    "type": "exact-match"
+  }
+}
