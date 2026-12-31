@@ -57,15 +57,22 @@ function PlayScreen() {
 	const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
 	const [sendError, setSendError] = useState<string | undefined>(undefined);
 	const [actionError, setActionError] = useState<string | undefined>(undefined);
-	const runAction = (action: Promise<unknown>, onSuccess?: () => void) => {
-		action
+	const [busy, setBusy] = useState(false);
+	const runAction = (action: () => Promise<unknown>, onSuccess?: () => void) => {
+		// Synchronous re-entry guard: a second click while an action is
+		// in flight is dropped, so a transmission or an answer can never
+		// be dispatched twice by a double-click.
+		if (busy) return;
+		setBusy(true);
+		action()
 			.then(() => {
 				setActionError(undefined);
 				onSuccess?.();
 			})
 			.catch((error: unknown) => {
 				setActionError(error instanceof Error ? error.message : String(error));
-			});
+			})
+			.finally(() => setBusy(false));
 	};
 	const View = elements.View;
 	const TextInput = elements.TextInput;
@@ -130,13 +137,13 @@ function PlayScreen() {
 						<>
 							<Pressable
 								type="button"
-								onClick={() => runAction(agent.answer(call.nodeId, true))}
+								onClick={() => runAction(() => agent.answer(call.nodeId, true))}
 							>
 								Approve
 							</Pressable>
 							<Pressable
 								type="button"
-								onClick={() => runAction(agent.answer(call.nodeId, false))}
+								onClick={() => runAction(() => agent.answer(call.nodeId, false))}
 							>
 								Refuse
 							</Pressable>
@@ -158,7 +165,7 @@ function PlayScreen() {
 								onClick={() => {
 									const answer = answerDrafts[call.nodeId] ?? '';
 									if (answer.trim().length === 0) return;
-									runAction(agent.answer(call.nodeId, answer), () =>
+									runAction(() => agent.answer(call.nodeId, answer), () =>
 										setAnswerDrafts((drafts) => {
 											const next = { ...drafts };
 											delete next[call.nodeId];
@@ -180,23 +187,22 @@ function PlayScreen() {
 			/>
 			<Pressable
 				type="button"
+				disabled={busy}
 				onClick={() => {
 					const message = draft;
 					if (message.trim().length === 0) return;
-					agent
-						.send({ message })
-						.then(() => {
+					runAction(
+						() => agent.send({ message }),
+						() => {
 							setDraft('');
 							setSendError(undefined);
-						})
-						.catch((error: unknown) => {
-							setSendError(error instanceof Error ? error.message : String(error));
-						});
+						},
+					);
 				}}
 			>
 				Transmit
 			</Pressable>
-			<Pressable type="button" onClick={() => runAction(agent.abort())}>
+			<Pressable type="button" onClick={() => runAction(() => agent.abort())}>
 				Abort
 			</Pressable>
 		</View>

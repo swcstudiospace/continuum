@@ -115,6 +115,15 @@ function isAbsoluteUrl(url: string): boolean {
  */
 export function isTrustedInstanceUrl(url: string): boolean {
 	const base = globalThis.location?.href;
+	if (
+		base === undefined &&
+		url.startsWith('/') &&
+		!url.startsWith('//') &&
+		!url.includes('\\') &&
+		/^\/api\/agents\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/?$/.test(url)
+	) {
+		return true;
+	}
 	let parsed: URL;
 	try {
 		parsed = base === undefined ? new URL(url) : new URL(url, base);
@@ -122,10 +131,20 @@ export function isTrustedInstanceUrl(url: string): boolean {
 		return false;
 	}
 	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+	// No query or fragment: the SDK appends subpaths (/answer, /abort,
+	// /submissions/...) to the instance URL by concatenation, so a ? or
+	// # would swallow them and strand the request at the instance root.
+	if (parsed.search !== '' || parsed.hash !== '') return false;
 	if (!/^\/api\/agents\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/?$/.test(parsed.pathname)) return false;
 	if (base === undefined) {
+		// No base to resolve against: a value the parser took as an
+		// absolute URL (host present) is the host-supplied scoped link;
+		// a root-relative agent-mount path names the host's own mount.
+		// WHATWG parsing without a base leaves a root-relative input
+		// unparsed (it throws above), so that form is recognised here
+		// on the raw value, before parsing is attempted for it.
 		if (parsed.host !== '') return true;
-		return url.startsWith('/') && !url.startsWith('//') && !url.includes('\\');
+		return false;
 	}
 	return parsed.origin === new URL(base).origin;
 }

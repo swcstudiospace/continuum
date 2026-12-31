@@ -26,7 +26,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "check:types": "tsc --noEmit",
-    "test": "tsx test/replay.test.ts",
+    "test": "tsx test/replay.test.ts && tsx test/trust.test.ts",
     "types:sdk": "tsc -p tsconfig.sdk.json"
   },
   "type": "module",
