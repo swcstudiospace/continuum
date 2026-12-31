@@ -44,6 +44,11 @@ function PlayScreen() {
 	const eventSource = useMemo(
 		() => {
 			if (!trusted) return undefined;
+			// The EventSource transport is for hosts whose fetch cannot
+			// stream (Lynx): a host WITH a location global is a browser,
+			// where the SDK's streaming fetch is the default and carries
+			// the protocol headers EventSource cannot send.
+			if (globalThis.location !== undefined) return undefined;
 			try {
 				return createEventSourceTransport();
 			} catch {
@@ -116,11 +121,13 @@ function PlayScreen() {
 		);
 	}
 	const instance = (() => {
+		// Display only origin + path: never the raw value, so no
+		// userinfo or control characters can reach the screen.
 		try {
 			const parsed = new URL(url, globalThis.location?.href);
 			return `${parsed.origin}${parsed.pathname}`;
 		} catch {
-			return url;
+			return '(unparseable instance URL)';
 		}
 	})();
 	return (

@@ -74,11 +74,6 @@ const dormantAnswer = async (): Promise<never> => {
 const dormantAbort = async () => ({ aborted: false });
 const dormantLoadEarlier = async () => {};
 
-/** Tested without `URL`: not every host has a complete one. */
-function isAbsoluteUrl(url: string): boolean {
-	return /^[a-z][a-z\d+.-]*:/i.test(url);
-}
-
 /**
  * An instance URL is only ever followed when the platform URL parser
  * itself resolves it — against the shell's own origin — to an http(s)

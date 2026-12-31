@@ -21,6 +21,11 @@
 // markup stays plain HTML in the web shell and is the part the Lynx
 // shell's renderer maps at its entry point.
 
+// W4 usage: PlayScreen renders through View, Pressable and TextInput.
+// Text and ScrollView are mapped for the Lynx shell's entry point,
+// which is remainder R-1 — the web shell's static text markup is
+// plain HTML, and the Lynx renderer maps it at its entry point, not
+// here. The map is the contract for interactive elements today.
 export const elements = {
 	View: 'div',
 	Text: 'span',
