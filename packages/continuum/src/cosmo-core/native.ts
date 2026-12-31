@@ -2,7 +2,7 @@
  * Cosmo core native handlers (W5, Cosmo Core Integration phase 15):
  * the tools whose port lives in the Harness itself.
  *
- * Eighteen tools route `native` (see the registry's route bases):
+ * Twenty-five tools route `native` (see the registry's route bases):
  * the skills pack reads (the pack ports as data), the web transport
  * trio, the gate trio (Cosmo's gate semantics executed against the
  * Harness's own gates, never Cosmo's tree), two estate ops reads, the
@@ -21,6 +21,7 @@ import * as path from "node:path";
 import { type BootConnectionsConfig, type BootTransports, bootConnectionsConfig } from "../boot-connections";
 import { HARNESS_DATABASE, HARNESS_STREAM, HARNESS_SUBJECTS, dataPlaneConfig } from "../data-plane";
 import { Ledger, literal } from "../ledger";
+import { type LspClient, sharedLspClient } from "./lsp-client";
 import { type CosmoRegistry, validateCosmoRegistry } from "./registry";
 import { SkillsPack } from "./skills";
 
@@ -36,6 +37,8 @@ export interface NativeContext {
 	readonly bootConfig: BootConnectionsConfig;
 	readonly ledger?: Ledger;
 	readonly fetchFn: typeof fetch;
+	/** LSP client for the native LSP reads (defaults to the shared spawned-server client). */
+	readonly lspClient?: LspClient;
 }
 
 export type NativeHandler = (args: Readonly<Record<string, unknown>>, ctx: NativeContext) => Promise<unknown>;
@@ -431,6 +434,60 @@ const receiptCheck: NativeHandler = async (args, ctx) => {
 	return { receipts: rows, count: rows.length };
 };
 
+function intArg(args: Readonly<Record<string, unknown>>, name: string): number {
+	const value = args[name];
+	return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : 0;
+}
+
+function workspaceArg(args: Readonly<Record<string, unknown>>): string | undefined {
+	return typeof args.workspace === "string" && args.workspace.length > 0 ? args.workspace : undefined;
+}
+
+/** The native LSP reads (FLIP-PROOF row 5): served by the continuum-native spawned-server client. */
+const lspDiagnostics: NativeHandler = async (args, ctx) => {
+	const file = stringArg(args, "path");
+	return (ctx.lspClient ?? sharedLspClient).diagnostics(file, workspaceArg(args));
+};
+
+const sysLspDiagnostics: NativeHandler = async (args, ctx) => lspDiagnostics(args, ctx);
+
+const lspDefinition: NativeHandler = async (args, ctx) => {
+	const file = stringArg(args, "path");
+	return (ctx.lspClient ?? sharedLspClient).definition(
+		file,
+		intArg(args, "line"),
+		intArg(args, "character"),
+		workspaceArg(args),
+	);
+};
+
+const lspReferences: NativeHandler = async (args, ctx) => {
+	const file = stringArg(args, "path");
+	return (ctx.lspClient ?? sharedLspClient).references(
+		file,
+		intArg(args, "line"),
+		intArg(args, "character"),
+		workspaceArg(args),
+	);
+};
+
+const lspHover: NativeHandler = async (args, ctx) => {
+	const file = stringArg(args, "path");
+	return (ctx.lspClient ?? sharedLspClient).hover(
+		file,
+		intArg(args, "line"),
+		intArg(args, "character"),
+		workspaceArg(args),
+	);
+};
+
+const lspSymbols: NativeHandler = async (args, ctx) => {
+	const file = stringArg(args, "path");
+	return (ctx.lspClient ?? sharedLspClient).symbols(file, workspaceArg(args));
+};
+
+const lspStatus: NativeHandler = async (_args, ctx) => (ctx.lspClient ?? sharedLspClient).status();
+
 /** The native handler set, keyed by tool name — exactly the registry's native routes. */
 export const NATIVE_HANDLERS: ReadonlyMap<string, NativeHandler> = new Map<string, NativeHandler>([
 	["skill_read", readSkill],
@@ -451,4 +508,11 @@ export const NATIVE_HANDLERS: ReadonlyMap<string, NativeHandler> = new Map<strin
 	["lead_doctor", doctor],
 	["lead_brief", brief],
 	["lead_receipt_check", receiptCheck],
+	["lsp_diagnostics", lspDiagnostics],
+	["sys_lsp_diagnostics", sysLspDiagnostics],
+	["lsp_definition", lspDefinition],
+	["lsp_references", lspReferences],
+	["lsp_hover", lspHover],
+	["lsp_symbols", lspSymbols],
+	["lsp_status", lspStatus],
 ]);

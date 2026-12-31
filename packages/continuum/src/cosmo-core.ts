@@ -7,6 +7,7 @@
  * port's route table and proof.
  */
 export * from "./cosmo-core/dispatch";
+export * from "./cosmo-core/lsp-client";
 export * from "./cosmo-core/native";
 export * from "./cosmo-core/registry";
 export * from "./cosmo-core/skills";
