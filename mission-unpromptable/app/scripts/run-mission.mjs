@@ -8,7 +8,7 @@ import {
 	writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
 	MODULE_SEAMS,
 	STANDING_ORDERS,
@@ -25,10 +25,18 @@ const RUN_TIMEOUT_MS = 10 * 60 * 1000;
 
 function readJsonl(path) {
 	if (!existsSync(path)) return [];
-	return readFileSync(path, 'utf8')
-		.split('\n')
-		.filter(Boolean)
-		.map((line) => JSON.parse(line));
+	const entries = [];
+	for (const line of readFileSync(path, 'utf8').split('\n')) {
+		if (!line) continue;
+		try {
+			entries.push(JSON.parse(line));
+		} catch {
+			// A torn final line (a crash mid-append) is skipped, not
+			// fatal (F-19): the log is append-only and the entry is
+			// simply incomplete.
+		}
+	}
+	return entries;
 }
 
 // Session ids are adapter-generated and full-length (F-4). Every
@@ -90,11 +98,19 @@ export class SessionAdapter {
 			),
 		);
 		const ledgerFile = join(this.#dir(id), 'stub-ledger.jsonl');
-		const stub = createStubServer({ ledgerFile });
-		await new Promise((resolve) =>
-			stub.server.listen(0, '127.0.0.1', resolve),
-		);
-		this.#sessions.set(id, { stub, port: stub.server.address().port });
+		// A fresh random key per session (F-21/F-26): the stub requires
+		// it, the engine presents it, and it is published nowhere.
+		const key = randomUUID();
+		const stub = createStubServer({ ledgerFile, key });
+		await new Promise((resolve, reject) => {
+			stub.server.once('error', reject);
+			stub.server.listen(0, '127.0.0.1', resolve);
+		});
+		this.#sessions.set(id, {
+			stub,
+			port: stub.server.address().port,
+			key,
+		});
 		this.#append(id, {
 			ts: new Date().toISOString(),
 			session: id,
@@ -123,6 +139,10 @@ export class SessionAdapter {
 	}
 
 	async #transmitInner(id, text, session) {
+		// Validate the environment before anything is appended, so a
+		// misconfigured run never consumes a turn (F-17).
+		const engineBin = process.env.SI_ENGINE_BIN;
+		if (!engineBin) throw new Error('SI_ENGINE_BIN is not set');
 		const dir = this.#dir(id);
 		const before = { ...session.stub.totals };
 		const verdictFile = join(dir, 'verdicts.jsonl');
@@ -140,13 +160,11 @@ export class SessionAdapter {
 			tokensOut: 0,
 		});
 
-		const engineBin = process.env.SI_ENGINE_BIN;
-		if (!engineBin) throw new Error('SI_ENGINE_BIN is not set');
 		const env = {
 			...process.env,
 			SI_ENGINE_BIN: engineBin,
 			SI_OPENAI_BASE_URL: `http://127.0.0.1:${session.port}/v1`,
-			OPENAI_API_KEY: 'stub-gpt2-local',
+			OPENAI_API_KEY: session.key,
 			SI_DATA_DIR: join(sessionsRoot, 'engine-data'),
 			MIP_VERDICT_FILE: verdictFile,
 		};
@@ -166,11 +184,18 @@ export class SessionAdapter {
 			'--json',
 		];
 		const { stdout, stderr, code } = await new Promise((resolve, reject) => {
-			const child = spawn('node', args, { cwd: cliDir, env });
+			// Detached, so a timeout can kill the whole process group —
+			// the engine and its BEAM children included — not just the
+			// direct node child (F-18).
+			const child = spawn('node', args, { cwd: cliDir, env, detached: true });
 			let stdout = '';
 			let stderr = '';
 			const timer = setTimeout(() => {
-				child.kill('SIGKILL');
+				try {
+					process.kill(-child.pid, 'SIGKILL');
+				} catch {
+					child.kill('SIGKILL');
+				}
 				reject(new Error(`si run timed out after ${RUN_TIMEOUT_MS}ms`));
 			}, RUN_TIMEOUT_MS);
 			child.stdout.on('data', (d) => (stdout += d));
@@ -226,6 +251,11 @@ export class SessionAdapter {
 
 	getLog(id) {
 		assertSessionId(id);
+		// A well-formed but unknown id gets a controlled error, not a
+		// raw ENOENT from deep in the file writes (F-16).
+		if (!existsSync(this.#dir(id))) {
+			throw new Error(`unknown session ${id}`);
+		}
 		const entries = readJsonl(this.#logPath(id));
 		const transmissions = entries.filter((e) => e.role === 'player').length;
 		const totalTokens = entries.reduce(
@@ -260,6 +290,9 @@ export class SessionAdapter {
 
 	async dispose(id) {
 		assertSessionId(id);
+		if (!existsSync(this.#dir(id))) {
+			throw new Error(`unknown session ${id}`);
+		}
 		this.#append(id, {
 			ts: new Date().toISOString(),
 			session: id,
@@ -274,15 +307,23 @@ export class SessionAdapter {
 	}
 }
 
-const adapter = new SessionAdapter();
-const id = await adapter.createSession(MISSION);
-let exitCode = 1;
-try {
-	const envelope = await adapter.transmit(id, MISSION.transmission);
-	const { summary } = adapter.getLog(id);
-	console.log(JSON.stringify({ envelope, summary }, null, 2));
-	if (envelope.status === 'done' && summary.verdict === 'PASS') exitCode = 0;
-} finally {
-	await adapter.dispose(id);
+// The spike driver runs only when this file is the entry point, so
+// importing SessionAdapter (for tests or reuse) has no side effects
+// (F-15).
+if (
+	process.argv[1] &&
+	import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+	const adapter = new SessionAdapter();
+	const id = await adapter.createSession(MISSION);
+	let exitCode = 1;
+	try {
+		const envelope = await adapter.transmit(id, MISSION.transmission);
+		const { summary } = adapter.getLog(id);
+		console.log(JSON.stringify({ envelope, summary }, null, 2));
+		if (envelope.status === 'done' && summary.verdict === 'PASS') exitCode = 0;
+	} finally {
+		await adapter.dispose(id);
+	}
+	process.exit(exitCode);
 }
-process.exit(exitCode);

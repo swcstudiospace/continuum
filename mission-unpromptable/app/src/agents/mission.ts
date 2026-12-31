@@ -14,7 +14,12 @@
 // appended to the file named by MIP_VERDICT_FILE (set by the
 // SessionAdapter) so the adapter can write it into the transmission log
 // without scraping the conversation.
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import {
+	appendFileSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+} from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createProvider } from '@earendil-works/pi-ai';
@@ -27,13 +32,19 @@ import { composeInstructions } from '../standing-orders.mjs';
 // The stub lives on loopback, and only on loopback (F-14): the base
 // URL is validated at module scope, so a non-loopback
 // SI_OPENAI_BASE_URL fails the render closed instead of sending the
-// resolved API key to an external endpoint.
+// resolved API key to an external endpoint. The check is strict
+// (F-25): plain http only (the stub speaks nothing else), and a
+// numeric loopback host only — no 'localhost', whose resolution is
+// DNS/hosts-dependent.
 const stubBaseUrl = (() => {
 	const raw = process.env.SI_OPENAI_BASE_URL ?? 'http://127.0.0.1:0/v1';
 	const url = new URL(raw);
-	if (!['127.0.0.1', 'localhost', '::1'].includes(url.hostname)) {
+	if (
+		url.protocol !== 'http:' ||
+		!['127.0.0.1', '::1'].includes(url.hostname)
+	) {
 		throw new Error(
-			`stub-gpt2: SI_OPENAI_BASE_URL must be loopback, got ${url.hostname}`,
+			`stub-gpt2: SI_OPENAI_BASE_URL must be http on a numeric loopback host, got ${url.protocol}//${url.hostname}`,
 		);
 	}
 	return raw;
@@ -98,7 +109,14 @@ export function MissionAgent() {
 				const target = resolve(file);
 				if (target.startsWith(sessionsRoot + sep)) {
 					mkdirSync(dirname(target), { recursive: true });
-					appendFileSync(target, JSON.stringify(verdict) + '\n');
+					// Confinement is checked on REAL paths (F-24): a
+					// symlinked component inside the sessions tree must
+					// not smuggle the append outside it.
+					const realRoot = realpathSync(sessionsRoot);
+					const realDir = realpathSync(dirname(target));
+					if (realDir.startsWith(realRoot + sep)) {
+						appendFileSync(target, JSON.stringify(verdict) + '\n');
+					}
 				}
 			}
 			return JSON.stringify({ verdict: pass ? 'PASS' : 'FAIL', mission: MISSION.id });

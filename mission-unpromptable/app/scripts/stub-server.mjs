@@ -16,6 +16,7 @@
 // numbers are the stub's own, and every artefact labels them synthetic.
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
 
 export const STUB_MODEL = 'stub-gpt2';
 export const STUB_MODEL_REF = 'openai/stub-gpt2';
@@ -44,7 +45,7 @@ function messageText(message) {
 	return text;
 }
 
-export function createStubServer({ ledgerFile } = {}) {
+export function createStubServer({ ledgerFile, key } = {}) {
 	const totals = { requests: 0, tokensIn: 0, tokensOut: 0 };
 
 	function plan(body) {
@@ -96,15 +97,17 @@ export function createStubServer({ ledgerFile } = {}) {
 	}
 
 	function record(entry) {
-		totals.requests += 1;
-		totals.tokensIn += entry.promptTokens;
-		totals.tokensOut += entry.completionTokens;
+		// Ledger first, counters second (F-22): a failed ledger append
+		// throws before the totals move, so the two never diverge.
 		if (ledgerFile) {
 			appendFileSync(
 				ledgerFile,
 				JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n',
 			);
 		}
+		totals.requests += 1;
+		totals.tokensIn += entry.promptTokens;
+		totals.tokensOut += entry.completionTokens;
 	}
 
 	function sse(res, body) {
@@ -222,10 +225,12 @@ export function createStubServer({ ledgerFile } = {}) {
 
 	// The stub's counters are the session's token accounting, so the
 	// completion and totals surfaces require the session's bearer key
-	// (F-13): the SessionAdapter sets OPENAI_API_KEY to this value and
-	// the engine presents it as the Authorization header. Unkeyed local
-	// callers can no longer move the totals or fill the ledger.
-	const expectedKey = process.env.MIP_STUB_KEY ?? 'stub-gpt2-local';
+	// (F-13): the SessionAdapter generates a fresh random key per
+	// session (F-21/F-26), passes it in here, and the engine presents
+	// it as the Authorization header (OPENAI_API_KEY). The published
+	// fallback below serves only the standalone dev mode
+	// (MIP_STUB_PORT), where no session accounting exists to poison.
+	const expectedKey = key ?? process.env.MIP_STUB_KEY ?? 'stub-gpt2-local';
 	const authed = (req) =>
 		req.headers.authorization === `Bearer ${expectedKey}`;
 
@@ -319,7 +324,10 @@ export function createStubServer({ ledgerFile } = {}) {
 	return { server, totals };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (
+	process.argv[1] &&
+	import.meta.url === pathToFileURL(process.argv[1]).href
+) {
 	const port = Number(process.env.MIP_STUB_PORT ?? 0);
 	const { server } = createStubServer({
 		ledgerFile: process.env.MIP_STUB_LEDGER,
