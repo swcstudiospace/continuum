@@ -31,7 +31,7 @@ pnpm run types:sdk  # generates vendor/sdk/*.d.ts from the vendored SDK sources
                     # si/flue packages/sdk/src/*.ts files over them, then re-run)
 pnpm test      # replay model tests (tsx)
 pnpm build     # tsc --noEmit + vite build (the vite alias resolves the SDK
-               # runtime from the sibling si/flue checkout's built dist) → dist-web/
+               # runtime from the vendored SDK sources in vendor/sdk) → dist-web/
 ```
 
 Play screen: open the built app with `?instance=<agent instance URL>`

@@ -96,9 +96,10 @@ function PlayScreen() {
 			</div>
 		);
 	}
-	const origin = (() => {
+	const instance = (() => {
 		try {
-			return new URL(url, globalThis.location?.href).origin;
+			const parsed = new URL(url, globalThis.location?.href);
+			return `${parsed.origin}${parsed.pathname}`;
 		} catch {
 			return url;
 		}
@@ -107,7 +108,8 @@ function PlayScreen() {
 		<View>
 			<h2>Play — live session</h2>
 			<p>
-				Instance: {origin} — your transmissions go to this host.
+				Instance: {instance} — your transmissions go to this agent
+				instance.
 			</p>
 			<p>Status: {agent.status}</p>
 			{agent.error ? <p>Stream error — the next send reconnects.</p> : null}

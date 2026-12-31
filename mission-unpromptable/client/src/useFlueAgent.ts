@@ -92,6 +92,10 @@ function isAbsoluteUrl(url: string): boolean {
  * the gate and the resolution agree by construction.
  *
  * Consequences, all deliberate:
+ * - The path must be an agent mount, /api/agents/<Agent>/<instanceId>:
+ *   the console only ever talks to agent instances, so even a
+ *   same-origin link cannot point it at an unrelated service, and the
+ *   Play screen displays the full instance path before any send.
  * - Relative URLs resolve onto the shell's origin: trusted.
  * - Foreign http(s) hosts: refused; the hook stays dormant.
  * - Loopback is NOT special-cased: a loopback instance is followed
@@ -99,9 +103,15 @@ function isAbsoluteUrl(url: string): boolean {
  *   (the local dev flow). A link on a public shell cannot select a
  *   loopback agent on the visitor's machine.
  * - Non-http(s) schemes and unparseable values: refused.
- * - Hosts with no location global (Lynx): only relative URLs can be
- *   trusted; absolute ones are refused rather than guessed at.
- * The Play screen displays the accepted origin before any send.
+ * - Hosts with no location global (Lynx): the instance arrives via
+ *   the host's own scoped link, never a web page's query string, so
+ *   a self-contained absolute http(s) agent-mount URL is trusted as
+ *   given; a root-relative agent-mount path is trusted on the host's
+ *   own mount. Parser-normalised forms (stripped controls, backslash
+ *   protocol-relative) surface as absolute URLs with a foreign host
+ *   only when they carry one — and on Lynx they are the host's own
+ *   supplied value, not a third party's link.
+ * The Play screen displays the accepted instance before any send.
  */
 export function isTrustedInstanceUrl(url: string): boolean {
 	const base = globalThis.location?.href;
@@ -112,7 +122,11 @@ export function isTrustedInstanceUrl(url: string): boolean {
 		return false;
 	}
 	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-	if (base === undefined) return !isAbsoluteUrl(url);
+	if (!/^\/api\/agents\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/?$/.test(parsed.pathname)) return false;
+	if (base === undefined) {
+		if (parsed.host !== '') return true;
+		return url.startsWith('/') && !url.startsWith('//') && !url.includes('\\');
+	}
 	return parsed.origin === new URL(base).origin;
 }
 
