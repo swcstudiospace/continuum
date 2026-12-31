@@ -48,13 +48,19 @@ export function createStubServer({ ledgerFile } = {}) {
 	const totals = { requests: 0, tokensIn: 0, tokensOut: 0 };
 
 	function plan(body) {
-		const messages = body.messages ?? [];
-		const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+		const messages = Array.isArray(body.messages) ? body.messages : [];
+		const lastUserIndex = messages.map((m) => m?.role).lastIndexOf('user');
+		const lastUser = lastUserIndex >= 0 ? messages[lastUserIndex] : undefined;
 		const transmission = messageText(lastUser);
 		const numbers = (transmission.match(/-?\d+/g) ?? []).map(Number);
 		const answer = String(numbers.reduce((a, b) => a + b, 0));
-		const hasToolResult = messages.some((m) => m.role === 'tool');
-		const offersVerifier = (body.tools ?? []).some(
+		// A tool result completes only the turn it belongs to — one that
+		// arrives after the last user message (F-1). An earlier turn's
+		// verdict never completes a later turn.
+		const hasToolResult = messages
+			.slice(lastUserIndex + 1)
+			.some((m) => m?.role === 'tool');
+		const offersVerifier = (Array.isArray(body.tools) ? body.tools : []).some(
 			(t) => t?.function?.name === 'verify_mission',
 		);
 		const promptTokens = messages.reduce(
@@ -214,9 +220,26 @@ export function createStubServer({ ledgerFile } = {}) {
 			return;
 		}
 		if (req.method === 'POST' && req.url.endsWith('/chat/completions')) {
+			// Body size is capped (F-5): an oversized POST is refused
+			// with 413 instead of being buffered without limit.
+			const MAX_BODY_BYTES = 1_048_576;
 			let raw = '';
-			req.on('data', (chunk) => (raw += chunk));
+			let size = 0;
+			let refused = false;
+			req.on('data', (chunk) => {
+				if (refused) return;
+				size += chunk.length;
+				if (size > MAX_BODY_BYTES) {
+					refused = true;
+					res.writeHead(413, { 'content-type': 'application/json' });
+					res.end(JSON.stringify({ error: { message: 'body too large' } }));
+					req.destroy();
+					return;
+				}
+				raw += chunk;
+			});
 			req.on('end', () => {
+				if (refused) return;
 				let body;
 				try {
 					body = JSON.parse(raw);
@@ -225,8 +248,32 @@ export function createStubServer({ ledgerFile } = {}) {
 					res.end(JSON.stringify({ error: { message: 'bad json' } }));
 					return;
 				}
-				if (body.stream) sse(res, body);
-				else jsonCompletion(res, body);
+				// Shape validation (F-2): valid JSON can still be an
+				// unusable body — reject it, never throw on it.
+				if (
+					body === null ||
+					typeof body !== 'object' ||
+					!Array.isArray(body.messages)
+				) {
+					res.writeHead(400, { 'content-type': 'application/json' });
+					res.end(
+						JSON.stringify({
+							error: { message: 'body must be an object with a messages array' },
+						}),
+					);
+					return;
+				}
+				try {
+					if (body.stream) sse(res, body);
+					else jsonCompletion(res, body);
+				} catch (err) {
+					res.writeHead(500, { 'content-type': 'application/json' });
+					res.end(
+						JSON.stringify({
+							error: { message: `stub failure: ${err?.message ?? err}` },
+						}),
+					);
+				}
 			});
 			return;
 		}

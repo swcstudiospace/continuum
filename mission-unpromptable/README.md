@@ -31,9 +31,11 @@ summary) is real.
 
 Engine built from the engine monorepo at the recorded pin (Bazel
 `//core/main:si-core` + the `engine/host` Mix release); the adapter booted
-it via `si run`, the engine called the stub provider, the worker executed
-the verifier tool, and the session settled `done` with the verifier's
-verdict PASS (submitted 51, expected 51, one transmission against par 2).
+it via `si run`, the engine called the stub provider (declared at module
+scope on the `openai` provider via `setProvider`, base URL still from
+`SI_OPENAI_BASE_URL`), the worker executed the verifier tool, and the
+session settled `done` with the verifier's verdict PASS (submitted 51,
+expected 51, one transmission against par 2).
 Full numbers are in `evidence/summary.json`.
 
 What this does not claim: a real model, a hosted agentOS VM, or the

@@ -1,5 +1,5 @@
 {
-  "session": "mip-60557063",
+  "session": "mip-12a1cc0f-84b4-4d75-a047-7d5edab34254",
   "mission": "M-001",
   "model": "openai/stub-gpt2",
   "modelKind": "stub — deterministic GPT-2-class simulator, NOT a real model",

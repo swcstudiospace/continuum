@@ -32,8 +32,9 @@ function readJsonl(path) {
 }
 
 export class SessionAdapter {
-	#stub = null;
-	#stubPort = null;
+	// One stub server per session (F-3): sessions never share a port,
+	// a ledger or token totals.
+	#sessions = new Map();
 
 	#dir(id) {
 		return join(sessionsRoot, id);
@@ -48,7 +49,9 @@ export class SessionAdapter {
 	}
 
 	async createSession(mission) {
-		const id = `mip-${randomUUID().slice(0, 8)}`;
+		// Full UUID (F-4): a truncated id can collide and merge two
+		// sessions' directories, logs and verdicts.
+		const id = `mip-${randomUUID()}`;
 		mkdirSync(this.#dir(id), { recursive: true });
 		writeFileSync(
 			join(this.#dir(id), 'mission.json'),
@@ -71,11 +74,11 @@ export class SessionAdapter {
 			),
 		);
 		const ledgerFile = join(this.#dir(id), 'stub-ledger.jsonl');
-		this.#stub = createStubServer({ ledgerFile });
+		const stub = createStubServer({ ledgerFile });
 		await new Promise((resolve) =>
-			this.#stub.server.listen(0, '127.0.0.1', resolve),
+			stub.server.listen(0, '127.0.0.1', resolve),
 		);
-		this.#stubPort = this.#stub.server.address().port;
+		this.#sessions.set(id, { stub, port: stub.server.address().port });
 		this.#append(id, {
 			ts: new Date().toISOString(),
 			session: id,
@@ -89,8 +92,10 @@ export class SessionAdapter {
 	}
 
 	async transmit(id, text) {
+		const session = this.#sessions.get(id);
+		if (!session) throw new Error(`unknown session ${id}`);
 		const dir = this.#dir(id);
-		const before = { ...this.#stub.totals };
+		const before = { ...session.stub.totals };
 		const verdictFile = join(dir, 'verdicts.jsonl');
 		const verdictsBefore = readJsonl(verdictFile).length;
 		const entriesBefore = readJsonl(this.#logPath(id));
@@ -111,7 +116,7 @@ export class SessionAdapter {
 		const env = {
 			...process.env,
 			SI_ENGINE_BIN: engineBin,
-			SI_OPENAI_BASE_URL: `http://127.0.0.1:${this.#stubPort}/v1`,
+			SI_OPENAI_BASE_URL: `http://127.0.0.1:${session.port}/v1`,
 			OPENAI_API_KEY: 'stub-gpt2-local',
 			SI_DATA_DIR: join(sessionsRoot, 'engine-data'),
 			MIP_VERDICT_FILE: verdictFile,
@@ -175,7 +180,7 @@ export class SessionAdapter {
 				...verdict,
 			});
 		}
-		const after = this.#stub.totals;
+		const after = session.stub.totals;
 		this.#append(id, {
 			ts: new Date().toISOString(),
 			session: id,
@@ -230,9 +235,10 @@ export class SessionAdapter {
 			type: 'session_disposed',
 			note: 'log retained — the trophy survives the machine',
 		});
-		if (this.#stub) {
-			await new Promise((resolve) => this.#stub.server.close(resolve));
-			this.#stub = null;
+		const session = this.#sessions.get(id);
+		if (session) {
+			await new Promise((resolve) => session.stub.server.close(resolve));
+			this.#sessions.delete(id);
 		}
 	}
 }
