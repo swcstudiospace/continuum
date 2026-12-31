@@ -1,43 +1,57 @@
 # Phase 24 Live Deployment Proof
 
-Date: 2026-12-30 (UTC). Host: `baremetal-jxyc`. Release: `8194276e2b76`
-(`main`, PR #60). User authorized deployment and live proof ("Now let's deploy
-it and live prove").
+Date: 2026-12-30 (UTC), updated 2026-12-31 (UTC). Host: `baremetal-jxyc`.
+Current release: `6887a1b23888` (PR #66, merged to `main`). Prior release
+`8194276e2b76` (`main`, PR #60) was the original deployment proof. User
+authorized deployment and live proof ("Now let's deploy it and live prove").
 
-## Consolidated live proof (2026-12-30, 23:38 UTC)
+## Consolidated live proof (2026-12-31, 00:54 UTC)
 
 This section is the single source of truth for the current final deployment and
 the consolidated live run.
 
-- **Harness deployment:** `continuum-harness` job v3 alloc `f0b2f06b` running
-  on node `77ab6538`; deployment `e620e976` status `successful`; Nomad service
-  `continuum-harness` at `127.0.0.1:21937` (dynamic host port).
+- **Harness deployment:** release `/data/opt/continuum-harness/releases/6887a1b23888`
+  (git merge `6887a1b23888`, PR #66), symlinked as
+  `/data/opt/continuum-harness/current`; process cwd verified via alloc exec =
+  `/data/opt/continuum-harness/releases/6887a1b23888`. `continuum-harness` job
+  v3 alloc `9d59865a` running on node `77ab6538` (created 00:50 UTC); prestart
+  `install` exit 0; service `continuum-harness` at `127.0.0.1:25567` (dynamic
+  host port); Nomad service check `/ready` `success`; log
+  `continuum-harness: listening on http://127.0.0.1:25567`. Old alloc
+  `f0b2f06b` stopped complete after the release swap; prior submission
+  deployment `e620e976` was `successful` (the job spec was unchanged by
+  PR #66; the alloc was replaced for the new release).
 - **HTTP probes:** `/health` → HTTP 200 `{"ok":true}`; `/ready` → HTTP 200
-  `{"ok":true}`; `/status` → HTTP 200 with database `continuum_harness`,
-  stream `CONTINUUM_HARNESS`, subjects `harness.continuum.>`, flow messages
-  `77` active (at 23:38 UTC), and all four boot connections `core`,
-  `ultrathink`, `substrate`, `swarm` `ok: true`.
+  `{"ok":true}` (two consecutive checks, ~156ms each; now probes the ledger,
+  flow AND the live Cosmo host connector per request); `/status` → HTTP 200
+  with database `continuum_harness`, stream `CONTINUUM_HARNESS`, subjects
+  `harness.continuum.>`, flow messages `92` active (at 00:54 UTC), and all
+  four boot connections `core`, `ultrathink`, `substrate`, `swarm`
+  `ok: true`. `/status` shape unchanged.
 - **Data plane:**
   - `cosmo-databend` alloc `5d184ab1` running; query HTTP `127.0.0.1:8000`
     `/health` HTTP 200.
   - `cosmo-nats` alloc `2d584538` running (job v3; service address
     `172.26.64.21:4222`, monitor `127.0.0.1:21380`).
   - Wanda untracked-container removals: `0` since the Docker GC fix.
-- **Cosmo host:** `cosmo-host` job v9 alloc `689df609` running in the Kata VM
-  CNI bridge (`cosmo-vm`; VM/service address `10.99.0.10:4000`). Host loopback
+- **Cosmo host current:** `cosmo-host` job v19 alloc `4d33a171` running in the
+  Kata VM CNI bridge (`cosmo-vm`; service/VM address `10.99.0.10:4000`) at
+  00:54 UTC (previous alloc `689df609`, job v9, superseded). Host loopback
   port `4000` is not mapped, and the Nomad host-mapped port is dynamic
   (`30010` → `20123` → `25321` observed across restarts), so the stable proof
   endpoint is the tailnet route
   `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`
   (`tailscale serve --bg --https=8444 http://10.99.0.10:4000`; tailnet only).
-  Tailnet `/health` and `/ready` returned HTTP 200; the connector POST with
-  token works from root and from the deployed harness alloc, and alloc-exec
-  `durable_status` returned `{ok:true, route:"host"}`. The Cosmo host is
-  concurrently managed outside this repository.
+  Tailnet `/health` and `/ready` returned HTTP 200; connector GET
+  `/connector/tools` returned
+  `{"surface":"omega-host-connector/1.0.0","tools":[...]}` in ~70ms;
+  connector `/connector/tools/run` works. The Cosmo host is concurrently
+  managed outside this repository.
 - **Harness env alignment:** the deployed `continuum-harness` alloc env was
   verified via `nomad alloc exec` to contain
   `HARNESS_COSMO_URL=https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`
-  (and `HOME=/home/administrator`), matching the job file and tailnet endpoint.
+  (and `HOME=/home/administrator`), matching the job file and tailnet endpoint
+  after the Cosmo Kata VM migration.
 - **Consolidated live run** (run as root; the agent shell has `NoNewPrivs=1`,
   which blocks setuid `sudo` used by boot connections; no secrets in env; the
   temporary 0600 password file was removed after the run):
@@ -71,7 +85,7 @@ the consolidated live run.
     packages/continuum/test/cosmo-core.live.test.ts
   ```
 
-  Result: **15 pass, 0 fail, 85 expect() calls across 4 files; 135.13s.**
+  Result: **16 pass, 0 fail, 86 expect() calls across 4 files; 131.31s.**
 
   Per-suite breakdown:
   - `boot-connections.live.test.ts`: 2 pass (cold boot all four estate
@@ -79,10 +93,44 @@ the consolidated live run.
   - `data-plane.live.test.ts`: 1 pass (ledger append/read-back, flow
     publish/consume/checkpoint, registry round trips).
   - `engine.live.test.ts`: 1 pass (transition set driven end to end).
-  - `cosmo-core.live.test.ts`: 11 pass (registry/pack, `skill_read`, native
+  - `cosmo-core.live.test.ts`: 12 pass (registry/pack, `skill_read`, native
     gates, estate reads, data-plane health, `ult_sessions_list`, desk read,
     HOST-BOUND `ast_grep`, approval gate refusal, `a2a_discover` unserved
-    refusal, dispatch receipts).
+    refusal, dispatch receipts, and the new
+    `host readiness probe accepts the configured live Cosmo host`, passed in
+    216.46ms).
+
+- **PR #66 local gates:** `bun --cwd=packages/continuum run test` **206 pass,
+  16 skip, 0 fail, 541 expect() across 18 files**; typecheck clean (49 files);
+  loop gate `0/0/0`; `oxlint`/`oxfmt` clean on changed files; Continuum CI
+  run 52872184264 `success` (Muse Review failed as skipped).
+
+## Readiness failure proof (2026-12-31)
+
+PR #66 makes the harness fail cleanly when the Cosmo host endpoint becomes
+unreachable or stale, so migrations are caught automatically.
+
+- **Implementation behavior:** `/ready` runs three probes in parallel on every
+  request: ledger `SELECT 1`, `flow.streamInfo()`, and `cosmoHost.probe()`. The
+  Cosmo probe derives sibling `GET /connector/tools` by stripping `/run` from
+  `HARNESS_COSMO_URL`, reads the token in-pipeline, validates surface
+  `omega-host-connector/1.0.0` plus a `tools` array, uses a 2s curl timeout /
+  3s shell guard, and is not cached. HTTP 503 body carries fixed value-free
+  reasons: `ledger_unavailable`, `flow_unavailable`, `cosmo_host_unavailable`,
+  or `_and_` combinations (`ledger_and_flow_unavailable`,
+  `ledger_and_cosmo_host_unavailable`, `flow_and_cosmo_host_unavailable`,
+  `ledger_and_flow_and_cosmo_host_unavailable`). Host tool calls now use curl
+  `--fail-with-body` and reject stale non-JSON / HTTP error bodies (HTML/404)
+  instead of returning fake success.
+- **Failure proof with real `serve.ts`** from this commit on alternate local
+  ports against the real data plane (temporary 0600 password file removed after
+  the runs):
+  - **Unreachable endpoint:** `http://127.0.0.1:4000/connector/tools/run` →
+    `/health` 200, `/ready` **503
+    `{"ok":false,"reason":"cosmo_host_unavailable"}`**, `/status` 200.
+  - **Stale 200 non-connector endpoint:** `http://127.0.0.1:29999/status/run`
+    (derives `/status`, which returns 200 JSON) → `/health` 200, `/ready`
+    **503 `{"ok":false,"reason":"cosmo_host_unavailable"}`**.
 
 ## Host prerequisites and changes (with backups)
 
@@ -107,11 +155,22 @@ the consolidated live run.
   runs as root with the full capability bounding set, so `sudo -n` works
   without it. The drop-in remains documented for hosts that restrict the set.
 
-## Earlier deployment history (2026-12-30, 21:22–23:17 UTC)
+## Earlier deployment history (2026-12-30, 21:22–23:38 UTC; superseded)
 
 These are historical earlier-deployment observations, not the current state.
 The current final state is the consolidated section above.
 
+- Superseded consolidated deployment (2026-12-30, 23:38 UTC; release
+  `8194276e2b76`, PR #60): `continuum-harness` job v3 alloc `f0b2f06b` running
+  on node `77ab6538`; deployment `e620e976` `successful`; service
+  `127.0.0.1:21937` (dynamic host port); `/status` flow messages `77` active;
+  Cosmo host job v9 alloc `689df609` in the Kata VM CNI bridge
+  (`10.99.0.10:4000`) with aligned tailnet endpoint
+  `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`;
+  data-plane allocs `5d184ab1` / `2d584538`; consolidated suite 15 pass, 0
+  fail, 85 expect(), 4 files, 135.13s (boot-connections 2, data-plane 1,
+  engine 1, cosmo-core 11). Superseded by the 2026-12-31 00:54 UTC state
+  above (release `6887a1b23888`, alloc `9d59865a`, service `25567`).
 - Previous consolidated deployment (23:17 UTC, superseded by the 23:38 UTC
   state above): `continuum-harness` job v2 alloc `9aa252ca` on node
   `77ab6538`; deployment `f93f3b8a` `successful`; service `127.0.0.1:31685`;
@@ -157,7 +216,8 @@ The current final state is the consolidated section above.
   `continuum-harness` at `127.0.0.1:29909` (later replaced by
   `127.0.0.1:31685`). Probes at 21:30 UTC: `/health`, `/ready`, `/status` HTTP
   200 with all four boot connections `ok: true` and flow messages `15` (the
-  current run shows messages `77`).
+  23:38 UTC run showed messages `77`; the current 00:54 UTC run shows
+  messages `92`).
 - Historical per-suite runs at ~21:30–21:40 UTC were superseded by the
   consolidated run above: `boot-connections` 2 pass; `data-plane` + `engine`
   2 pass total; `cosmo-core` initially 10 pass, 1 fail because live Cosmo host
@@ -167,15 +227,19 @@ The current final state is the consolidated section above.
   fault, host route proven by `durable_status`). The follow-up replaced the
   HOST-BOUND leg with the served HOST-BOUND tool `ast_grep` (bounded_compute;
   inline Elixir `defmodule Foo do\nend\n`, count 1), connector and Cosmo Core
-  host transport verified, bringing `cosmo-core` to 11 pass. The
-  sudo-dependent `ult_sessions_list` passes as root.
+  host transport verified, bringing `cosmo-core` to 11 pass (subsequently 12
+  pass with the PR #66 live readiness-probe test). The sudo-dependent
+  `ult_sessions_list` passes as root.
 
 ## Stability and rollback
 
-- Current consolidated state (23:38 UTC): harness job v3 alloc `f0b2f06b`
-  running on node `77ab6538`; deployment `e620e976` `successful`; service
-  `127.0.0.1:21937` (dynamic host port); Cosmo host job v9 alloc `689df609`
-  in Kata VM CNI bridge `10.99.0.10:4000`, aligned tailnet endpoint
+- Current consolidated state (2026-12-31, 00:54 UTC): harness release
+  `6887a1b23888` (PR #66), job v3 alloc `9d59865a` running on node `77ab6538`;
+  deployment `e620e976` `successful` (job spec unchanged; alloc replaced for
+  the new release; old alloc `f0b2f06b` stopped complete); service
+  `127.0.0.1:25567` (dynamic host port), service check `/ready` `success`;
+  Cosmo host job v19 alloc `4d33a171` in the Kata VM CNI bridge
+  `10.99.0.10:4000`, aligned tailnet endpoint
   `https://baremetal-jxyc.hedgehog-mooneye.ts.net:8444/connector/tools/run`;
   data-plane allocs `5d184ab1` / `2d584538` running; Wanda untracked removals 0
   since the GC fix.
