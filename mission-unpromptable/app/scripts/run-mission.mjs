@@ -134,15 +134,23 @@ export class SessionAdapter {
 			port: stub.server.address().port,
 			key,
 		});
-		this.#append(id, {
-			ts: new Date().toISOString(),
-			session: id,
-			type: 'session_created',
-			model: STUB_MODEL_REF,
-			modelKind: STUB_KIND,
-			mission: mission.id,
-			par: mission.par,
-		});
+		try {
+			this.#append(id, {
+				ts: new Date().toISOString(),
+				session: id,
+				type: 'session_created',
+				model: STUB_MODEL_REF,
+				modelKind: STUB_KIND,
+				mission: mission.id,
+				par: mission.par,
+			});
+		} catch (err) {
+			// A failed first append must not leak the listening stub
+			// or the registered session (F-42).
+			await new Promise((resolve) => stub.server.close(resolve));
+			this.#sessions.delete(id);
+			throw err;
+		}
 		return id;
 	}
 
@@ -183,6 +191,7 @@ export class SessionAdapter {
 		if (existsSync(verdictFile)) {
 			const prior = readFileSync(verdictFile);
 			if (prior.length > 0 && prior[prior.length - 1] !== 10) {
+				this.#assertNotSymlink(verdictFile);
 				appendFileSync(verdictFile, '\n');
 			}
 			verdictOffset = statSync(verdictFile).size;
@@ -348,8 +357,10 @@ export class SessionAdapter {
 				role: 'error',
 				status: 'failed',
 				error: String(err?.message ?? err),
-				tokensIn: 0,
-				tokensOut: 0,
+				// The stub may have served requests before the failure;
+				// the error entry carries the real delta (F-46).
+				tokensIn: session.stub.totals.tokensIn - before.tokensIn,
+				tokensOut: session.stub.totals.tokensOut - before.tokensOut,
 			});
 			throw err;
 		}
