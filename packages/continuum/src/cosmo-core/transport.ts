@@ -26,6 +26,7 @@ import * as path from "node:path";
 import {
 	type BootConnectionsConfig,
 	type BootTransports,
+	type CaptureResult,
 	SUBSTRATE_REQUEST_SCRIPT,
 	ULTRATHINK_REQUEST_SCRIPT,
 	bootConnectionsConfig,
@@ -50,6 +51,10 @@ export interface CosmoTransportConfig {
 	readonly hostTokenFile: string;
 	readonly boot: BootConnectionsConfig;
 	readonly timeoutMs: number;
+}
+
+export interface CosmoHostProbe {
+	probe(): Promise<void>;
 }
 
 function expandHome(file: string): string {
@@ -93,11 +98,45 @@ export const HOST_REQUEST_SCRIPT = [
 	"key=$(sed -e 's/\\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -- \"$1\" | head -n 1)",
 	'if [ -z "$key" ]; then echo "no connector token readable in $1"; exit 3; fi',
 	'case "$key" in *[![:graph:]]*) echo "connector token in $1 is not a single token of visible ASCII"; exit 3;; esac',
-	'printf \'Authorization: Bearer %s\\n\' "$key" | curl -s -m 280 -X POST -H \'Content-Type: application/json\' -H @- --data-binary @"$3" -- "$2"',
+	'printf \'Authorization: Bearer %s\\n\' "$key" | curl -sS --fail-with-body -m 280 -X POST -H \'Content-Type: application/json\' -H @- --data-binary @"$3" -- "$2"',
+].join("\n");
+
+/**
+ * The host readiness probe pipeline. Same fail-closed token extraction
+ * as the request pipeline; positional parameters only ($1 token file,
+ * $2 probe URL). The token is piped into curl's stdin as the
+ * Authorization header and never enters an argument or a log.
+ */
+export const HOST_PROBE_SCRIPT = [
+	"export LC_ALL=C",
+	"key=$(sed -e 's/\\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -- \"$1\" | head -n 1)",
+	'if [ -z "$key" ]; then echo "no connector token readable in $1"; exit 3; fi',
+	'case "$key" in *[![:graph:]]*) echo "connector token in $1 is not a single token of visible ASCII"; exit 3;; esac',
+	'printf \'Authorization: Bearer %s\\n\' "$key" | curl -sS --fail-with-body -m 2 -H @- -- "$2"',
 ].join("\n");
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null;
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Derive the connector tools probe URL from the host's /run endpoint. */
+export function cosmoHostProbeUrl(hostUrl: string): string {
+	const url = new URL(hostUrl);
+	if (!url.pathname.endsWith("/run")) throw new Error("cosmo host endpoint must end in /run");
+	url.pathname = url.pathname.slice(0, -"/run".length);
+	return url.toString();
+}
+
+/** Decode the connector surface listing returned by the readiness probe. */
+export function parseHostProbe(body: string): TransportOutcome {
+	const parsed = tryParse(body);
+	if (!isRecord(parsed)) return { ok: false, error: "cosmo host: undecodable connector response" };
+	if (parsed.surface !== "omega-host-connector/1.0.0" || !Array.isArray(parsed.tools))
+		return { ok: false, error: "cosmo host: unexpected connector surface" };
+	return {
+		ok: true,
+		value: { surface: "omega-host-connector/1.0.0", tools: parsed.tools.length },
+	};
 }
 
 function tryParse(text: string): unknown {
@@ -145,11 +184,12 @@ export function liveTransports(
 				timeoutMs: config.timeoutMs,
 			}),
 		);
-		if (run.exitCode !== 0)
-			return { ok: false, error: `host transport exit ${run.exitCode}: ${run.stderr.trim().slice(0, 300)}` };
 		const parsed = tryParse(run.stdout.trim());
 		if (isRecord(parsed) && typeof parsed.error === "string") return { ok: false, error: `host: ${parsed.error}` };
-		return { ok: true, value: parsed ?? run.stdout.trim() };
+		if (run.exitCode !== 0)
+			return { ok: false, error: `host transport exit ${run.exitCode}: ${run.stderr.trim().slice(0, 300)}` };
+		if (!isRecord(parsed)) return { ok: false, error: "cosmo host: undecodable connector response" };
+		return { ok: true, value: parsed };
 	};
 	const mcpRequest =
 		(script: string, pipelineArgs: (bodyFile: string) => string[], label: string) =>
@@ -213,5 +253,29 @@ export function liveTransports(
 		substrateCall: substrate.call,
 		ultrathinkList: ultrathink.list,
 		substrateList: substrate.list,
+	};
+}
+
+/** The live readiness probe: the configured host connector must answer on its surface listing. */
+export function liveHostProbe(
+	config: CosmoTransportConfig = cosmoTransportConfig(),
+	transports: BootTransports = defaultTransports,
+): CosmoHostProbe {
+	return {
+		probe: async (): Promise<void> => {
+			const probeUrl = cosmoHostProbeUrl(config.hostUrl);
+			let run: CaptureResult;
+			try {
+				run = await transports.shell(HOST_PROBE_SCRIPT, [config.hostTokenFile, probeUrl], {
+					timeoutMs: 3000,
+				});
+			} catch {
+				throw new Error("cosmo host probe failed: connector unreachable");
+			}
+			if (run.exitCode !== 0)
+				throw new Error(`cosmo host probe failed: connector unreachable or rejected (exit ${run.exitCode})`);
+			const parsed = parseHostProbe(run.stdout.trim());
+			if (!parsed.ok) throw new Error(parsed.error);
+		},
 	};
 }

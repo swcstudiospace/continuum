@@ -7,9 +7,9 @@
  *
  * Routes:
  *   - `GET /health` — liveness; no I/O, always 200 `{ ok: true }`.
- *   - `GET /ready` — readiness; 200 only when the ledger answers `SELECT 1`
- *     and the flow reports its stream state, else 503 with a value-free
- *     reason.
+ *   - `GET /ready` — readiness; 200 only when the ledger answers `SELECT 1`,
+ *     the flow reports its stream state and the live Cosmo host connector
+ *     answers its probe, else 503 with a value-free reason.
  *   - `GET /status` — the Harness namespace constants, the four boot
  *     connection entries (already value-free) and the flow stream info.
  *   - every other path — 404 JSON.
@@ -32,11 +32,17 @@ export interface HarnessServiceBoot {
 	status(): readonly ProbeEntry[];
 }
 
+/** The live Cosmo host connector subset the service reads. */
+export interface HarnessServiceCosmoHost {
+	probe(): Promise<void>;
+}
+
 /** Structural dependencies, so tests and embedders can supply fakes. */
 export interface HarnessServiceDeps {
 	readonly ledger: HarnessServiceLedger;
 	readonly flow: HarnessServiceFlow;
 	readonly boot: HarnessServiceBoot;
+	readonly cosmoHost: HarnessServiceCosmoHost;
 }
 
 /** Stream state as reported by `/status`. */
@@ -60,10 +66,6 @@ export interface HarnessService {
 	status(): Promise<HarnessStatus>;
 }
 
-const REASON_LEDGER = "ledger_unavailable";
-const REASON_FLOW = "flow_unavailable";
-const REASON_BOTH = "ledger_and_flow_unavailable";
-
 function json(body: unknown, status: number): Response {
 	return new Response(JSON.stringify(body), {
 		status,
@@ -81,13 +83,20 @@ async function probe(run: () => Promise<unknown>): Promise<boolean> {
 }
 
 async function readiness(deps: HarnessServiceDeps): Promise<Response> {
-	const [ledgerOk, flowOk] = await Promise.all([
+	const [ledgerOk, flowOk, cosmoHostOk] = await Promise.all([
 		probe(() => deps.ledger.query("SELECT 1")),
 		probe(() => deps.flow.streamInfo()),
+		probe(() => deps.cosmoHost.probe()),
 	]);
-	if (ledgerOk && flowOk) return json({ ok: true }, 200);
-	if (!ledgerOk && !flowOk) return json({ ok: false, reason: REASON_BOTH }, 503);
-	return json({ ok: false, reason: ledgerOk ? REASON_FLOW : REASON_LEDGER }, 503);
+	if (ledgerOk && flowOk && cosmoHostOk) return json({ ok: true }, 200);
+	const failing = [
+		{ name: "ledger", ok: ledgerOk },
+		{ name: "flow", ok: flowOk },
+		{ name: "cosmo_host", ok: cosmoHostOk },
+	]
+		.filter(check => !check.ok)
+		.map(check => check.name);
+	return json({ ok: false, reason: `${failing.join("_and_")}_unavailable` }, 503);
 }
 
 async function statusOf(deps: HarnessServiceDeps): Promise<HarnessStatus> {

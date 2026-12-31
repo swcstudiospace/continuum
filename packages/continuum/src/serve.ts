@@ -4,11 +4,14 @@
  * Startup resolves the data-plane config, connects the flow, ensures the
  * ledger, data-mesh and event-currents tables and the Harness stream, probes
  * the four boot connections once, then starts the HTTP service built by
- * `createHarnessService`. SIGTERM/SIGINT stop the server and drain the flow.
+ * `createHarnessService`. `/ready` probes the live Cosmo host connector on
+ * every request; nothing is probed at boot. SIGTERM/SIGINT stop the server
+ * and drain the flow.
  *
  * Not re-exported from `index.ts`: importing this module starts the service.
  */
 import { BootConnections, bootConnectionsConfig } from "./boot-connections";
+import { cosmoTransportConfig, liveHostProbe } from "./cosmo-core/transport";
 import { DataMesh } from "./data-mesh";
 import { dataPlaneConfig } from "./data-plane";
 import { EventCurrents } from "./event-currents";
@@ -29,7 +32,8 @@ async function main(): Promise<void> {
 		await flow.ensureStream();
 		const boot = new BootConnections(bootConnectionsConfig());
 		await boot.boot();
-		const service = createHarnessService({ ledger, flow, boot });
+		const cosmoHost = liveHostProbe(cosmoTransportConfig());
+		const service = createHarnessService({ ledger, flow, boot, cosmoHost });
 		const hostname = process.env.HARNESS_SERVICE_HOST ?? "127.0.0.1";
 		const port = Number.parseInt(process.env.HARNESS_SERVICE_PORT ?? "0", 10);
 		const server = Bun.serve({

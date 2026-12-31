@@ -23,6 +23,7 @@ interface FakeDepsOptions {
 	readonly entries?: readonly ProbeEntry[];
 	readonly onQuery?: (sql: string) => Promise<unknown>;
 	readonly onStreamInfo?: () => Promise<{ readonly messages: number; readonly subjects: readonly string[] }>;
+	readonly onCosmoHostProbe?: () => Promise<void>;
 	readonly calls?: { count: number };
 }
 
@@ -45,6 +46,12 @@ function fakeDeps(options: FakeDepsOptions = {}): HarnessServiceDeps {
 			status: () => {
 				calls.count += 1;
 				return options.entries ?? probeEntries();
+			},
+		},
+		cosmoHost: {
+			probe: () => {
+				calls.count += 1;
+				return options.onCosmoHostProbe ? options.onCosmoHostProbe() : Promise.resolve();
 			},
 		},
 	};
@@ -135,6 +142,62 @@ describe("Harness service readiness", () => {
 		const body = await response.json();
 		expect(body).toEqual({ ok: false, reason: "ledger_and_flow_unavailable" });
 		expect(JSON.stringify(body)).not.toContain(SECRET_SENTINEL);
+	});
+
+	it("returns 503 cosmo_host_unavailable without leaking the host probe error", async () => {
+		const service = createHarnessService(
+			fakeDeps({
+				onCosmoHostProbe: async () => {
+					throw new Error(`cosmo host unreachable: ${SECRET_SENTINEL}`);
+				},
+			}),
+		);
+		const response = await service.fetch(new Request("http://harness.test/ready"));
+		expect(response.status).toBe(503);
+		const body = await response.json();
+		expect(body).toEqual({ ok: false, reason: "cosmo_host_unavailable" });
+		expect(JSON.stringify(body)).not.toContain(SECRET_SENTINEL);
+	});
+
+	it("reports ledger_and_cosmo_host_unavailable when the ledger and Cosmo host probes fail", async () => {
+		const service = createHarnessService(
+			fakeDeps({
+				onQuery: async () => {
+					throw new Error(`ledger: ${SECRET_SENTINEL}`);
+				},
+				onCosmoHostProbe: async () => {
+					throw new Error(`cosmo host: ${SECRET_SENTINEL}`);
+				},
+			}),
+		);
+		const response = await service.fetch(new Request("http://harness.test/ready"));
+		expect(response.status).toBe(503);
+		const body = await response.json();
+		expect(body).toEqual({ ok: false, reason: "ledger_and_cosmo_host_unavailable" });
+		expect(JSON.stringify(body)).not.toContain(SECRET_SENTINEL);
+	});
+
+	it("probes the Cosmo host on every /ready instead of caching readiness", async () => {
+		const calls = { count: 0 };
+		let healthy = true;
+		const service = createHarnessService(
+			fakeDeps({
+				calls,
+				onCosmoHostProbe: async () => {
+					if (!healthy) throw new Error(`cosmo host stale: ${SECRET_SENTINEL}`);
+				},
+			}),
+		);
+		const first = await service.fetch(new Request("http://harness.test/ready"));
+		expect(first.status).toBe(200);
+		expect(await first.json()).toEqual({ ok: true });
+		healthy = false;
+		const second = await service.fetch(new Request("http://harness.test/ready"));
+		expect(second.status).toBe(503);
+		const body = await second.json();
+		expect(body).toEqual({ ok: false, reason: "cosmo_host_unavailable" });
+		expect(JSON.stringify(body)).not.toContain(SECRET_SENTINEL);
+		expect(calls.count).toBe(6);
 	});
 });
 

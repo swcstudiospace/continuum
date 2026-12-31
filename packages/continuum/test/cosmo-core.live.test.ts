@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createCosmoCore } from "../src/cosmo-core";
+import { cosmoTransportConfig, liveHostProbe } from "../src/cosmo-core/transport";
 
 /**
  * Live proof for W5 (the workflow-proof law: unit tests + green CI
@@ -125,4 +126,8 @@ describe.skipIf(!LIVE)("cosmo core live proof", () => {
 			expect(rows.some(row => row.includes(marker))).toBe(true);
 		}
 	}, 120_000);
+
+	it("host readiness probe accepts the configured live Cosmo host", async () => {
+		await expect(liveHostProbe(cosmoTransportConfig()).probe()).resolves.toBeUndefined();
+	}, 30_000);
 });
