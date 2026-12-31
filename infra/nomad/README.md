@@ -59,9 +59,18 @@ in its `docs/deploy-nomad.md`).
   `CONTINUUM_HARNESS` stream, probes the four boot connections once, then
   serves `packages/continuum/src/service.ts`:
   - `GET /health` — liveness, no I/O, always `200 {"ok":true}`.
-  - `GET /ready` — `200` only when the ledger answers a `SELECT 1` probe and
-    `flow.streamInfo()` succeeds; otherwise `503` with a fixed, value-free
-    reason (never a raw error).
+  - `GET /ready` — `200` only when three probes succeed in parallel on every
+    request: the ledger answers `SELECT 1`, `flow.streamInfo()` succeeds, and
+    the live Cosmo host connector surface answers the sibling
+    `GET /connector/tools` URL derived by stripping the configured
+    `HARNESS_COSMO_URL`'s `/run` suffix. The probe reads the token file
+    in-pipeline, validates the JSON surface `omega-host-connector/1.0.0` with
+    a tools array, uses a 2s curl timeout (3s shell guard, under the Nomad 5s
+    check timeout), and fails on unreachable, unauthorized, non-JSON/HTML/404,
+    redirects or wrong surface/stale endpoints. It is live per request, not
+    cached from boot; otherwise `503` with a fixed, value-free reason (never a
+    raw error). This makes Nomad's `/ready` health check catch Cosmo host
+    migrations and endpoint drift automatically.
   - `GET /status` — the `continuum_harness` database, `CONTINUUM_HARNESS`
     stream and `harness.continuum.>` subjects constants, the four boot
     connection entries (already value-free), and the flow stream info.
@@ -73,6 +82,8 @@ in its `docs/deploy-nomad.md`).
   status; `address_mode = "alloc"` fails the group's service setup).
   SIGTERM/SIGINT stop the server and drain the flow (`kill_signal = "SIGTERM"`,
   `kill_timeout = "30s"`).
+- **Stale host responses.** Host tool calls now fail cleanly on stale non-JSON
+  or HTTP error responses instead of treating an HTML/404 body as success.
 - **Data plane.** Databend is the ledger (`continuum_harness` database; the
   ledger, data-mesh and event-currents `ensureTables` methods create the
   `continuum_*` tables at startup), and NATS JetStream is the flow
@@ -282,15 +293,20 @@ nomad alloc logs -task harness "$ALLOC"
 nomad service info continuum-harness
 ADDR=$(nomad service info -t '{{ range . }}{{ .Address }}:{{ .Port }}{{ end }}' continuum-harness)
 curl -fsS "http://$ADDR/health"   # {"ok":true}
-curl -fsS "http://$ADDR/ready"    # {"ok":true} once ledger + flow answer
+curl -fsS "http://$ADDR/ready"    # {"ok":true} once ledger + flow + cosmo host answer
 curl -fsS "http://$ADDR/status"   # value-free namespace, connections, flow
 ```
 
 The `/status` body should name `continuum_harness`, `CONTINUUM_HARNESS`,
 `harness.continuum.>`, the four connections in ADR order (`core`,
 `ultrathink`, `substrate`, `swarm`) and stream state; it contains no secrets.
-A `503` from `/ready` carries only a fixed reason (`ledger_unavailable`,
-`flow_unavailable`, or `ledger_and_flow_unavailable`).
+A `503` from `/ready` carries only a fixed, value-free reason:
+`ledger_unavailable`, `flow_unavailable`, `cosmo_host_unavailable`, or their
+`_and_` combinations (`ledger_and_flow_unavailable`,
+`ledger_and_cosmo_host_unavailable`, `flow_and_cosmo_host_unavailable`,
+`ledger_and_flow_and_cosmo_host_unavailable`). The live Cosmo host probe
+(`GET /connector/tools`) causes `/ready` to fail closed on endpoint migrations
+or drift, and `/status` is unchanged.
 
 ## Live deployment record (2026-12-30)
 

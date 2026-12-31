@@ -100,6 +100,8 @@ describe("Nomad bundle files", () => {
 		expect(readme).toContain("CapabilityBoundingSet=~");
 		expect(readme).toContain("nomad/jobs/cosmo-databend/credentials");
 		expect(readme).toContain("/home/administrator/.omega-host/nats/token");
+		expect(readme).toContain("cosmo_host_unavailable");
+		expect(readme).toContain("/connector/tools");
 		const bundleText = [job, agentDropIn, systemdDropIn, readme].join("\n");
 		expect(bundleText).not.toMatch(/[0-9a-f]{32,}/i);
 	});
