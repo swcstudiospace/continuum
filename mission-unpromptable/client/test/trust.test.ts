@@ -63,15 +63,39 @@ withLocation('http://127.0.0.1:5173/app', () => {
 	assert.equal(isTrustedInstanceUrl(`https://evil.example${MOUNT}`), false, 'foreign from loopback shell');
 });
 
+function withEngineOrigin(origin: string | undefined, run: () => void) {
+	const g = globalThis as { MIP_ENGINE_ORIGIN?: string };
+	const original = g.MIP_ENGINE_ORIGIN;
+	if (origin === undefined) delete g.MIP_ENGINE_ORIGIN;
+	else g.MIP_ENGINE_ORIGIN = origin;
+	try {
+		run();
+	} finally {
+		if (original === undefined) delete g.MIP_ENGINE_ORIGIN;
+		else g.MIP_ENGINE_ORIGIN = original;
+	}
+}
+
 withLocation(undefined, () => {
-	// No location global (Lynx): the host supplies the instance through
-	// its scoped link — absolute agent-mount URLs and root-relative
-	// mounts are trusted as given.
-	assert.equal(isTrustedInstanceUrl(`https://engine.example${MOUNT}`), true, 'absolute mount, no base');
-	assert.equal(isTrustedInstanceUrl(MOUNT), true, 'root-relative mount, no base');
-	assert.equal(isTrustedInstanceUrl('/other/service'), false, 'non-agent path, no base');
-	assert.equal(isTrustedInstanceUrl('api/agents/MissionAgent/mip-1'), false, 'bare relative, no base');
-	assert.equal(isTrustedInstanceUrl(`${MOUNT}?token=abc`), false, 'query refused, no base');
+	// No location global (Lynx): the instance must name the engine
+	// itself — loopback, or the host-configured engine origin. A
+	// foreign host is refused even in a well-formed mount, and a
+	// control-prefixed foreign URL is refused after normalisation.
+	withEngineOrigin('https://engine.example', () => {
+		assert.equal(isTrustedInstanceUrl(`https://engine.example${MOUNT}`), true, 'configured engine origin');
+		assert.equal(isTrustedInstanceUrl(`https://evil.example${MOUNT}`), false, 'foreign host, no base');
+		assert.equal(isTrustedInstanceUrl(`\nhttps://evil.example${MOUNT}`), false, 'control-prefixed foreign');
+		assert.equal(isTrustedInstanceUrl(`http://127.0.0.1:4100${MOUNT}`), true, 'loopback engine, no base');
+		assert.equal(isTrustedInstanceUrl(MOUNT), true, 'root-relative mount, no base');
+		assert.equal(isTrustedInstanceUrl('/other/service'), false, 'non-agent path, no base');
+		assert.equal(isTrustedInstanceUrl('api/agents/MissionAgent/mip-1'), false, 'bare relative, no base');
+		assert.equal(isTrustedInstanceUrl(`${MOUNT}?token=abc`), false, 'query refused, no base');
+		assert.equal(isTrustedInstanceUrl(`https://user:pass@engine.example${MOUNT}`), false, 'userinfo refused');
+	});
+	withEngineOrigin(undefined, () => {
+		assert.equal(isTrustedInstanceUrl(`https://engine.example${MOUNT}`), false, 'unconfigured foreign origin refused');
+		assert.equal(isTrustedInstanceUrl(MOUNT), false, 'root-relative without engine origin refused');
+	});
 });
 
 console.log('trust.test: all assertions passed');

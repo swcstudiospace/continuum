@@ -12,7 +12,7 @@
 // session's scoped link. No URL → the hook is dormant and the screen
 // says so — it never invents a session.
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { elements } from './platform.ts';
 import { buildReplay, parseTransmissionLog, scoreSession } from './replay.ts';
 import { sampleSummary, sampleTransmissionLog } from './sample-session.ts';
@@ -58,11 +58,18 @@ function PlayScreen() {
 	const [sendError, setSendError] = useState<string | undefined>(undefined);
 	const [actionError, setActionError] = useState<string | undefined>(undefined);
 	const [busy, setBusy] = useState(false);
-	const runAction = (action: () => Promise<unknown>, onSuccess?: () => void) => {
-		// Synchronous re-entry guard: a second click while an action is
-		// in flight is dropped, so a transmission or an answer can never
-		// be dispatched twice by a double-click.
-		if (busy) return;
+	const busyRef = useRef(false);
+	const runAction = (
+		action: () => Promise<unknown>,
+		onSuccess?: () => void,
+		onError?: (message: string) => void,
+	) => {
+		// Synchronous re-entry guard: the flag is a ref, not state, so
+		// two clicks in the same tick cannot both pass — a transmission
+		// or an answer is never dispatched twice by a double-click.
+		// Every action control also disables while busy.
+		if (busyRef.current) return;
+		busyRef.current = true;
 		setBusy(true);
 		action()
 			.then(() => {
@@ -70,9 +77,14 @@ function PlayScreen() {
 				onSuccess?.();
 			})
 			.catch((error: unknown) => {
-				setActionError(error instanceof Error ? error.message : String(error));
+				const message = error instanceof Error ? error.message : String(error);
+				if (onError) onError(message);
+				else setActionError(message);
 			})
-			.finally(() => setBusy(false));
+			.finally(() => {
+				busyRef.current = false;
+				setBusy(false);
+			});
 	};
 	const View = elements.View;
 	const TextInput = elements.TextInput;
@@ -137,13 +149,15 @@ function PlayScreen() {
 						<>
 							<Pressable
 								type="button"
-								onClick={() => runAction(() => agent.answer(call.nodeId, true))}
+								disabled={busy}
+							onClick={() => runAction(() => agent.answer(call.nodeId, true))}
 							>
 								Approve
 							</Pressable>
 							<Pressable
 								type="button"
-								onClick={() => runAction(() => agent.answer(call.nodeId, false))}
+								disabled={busy}
+							onClick={() => runAction(() => agent.answer(call.nodeId, false))}
 							>
 								Refuse
 							</Pressable>
@@ -162,6 +176,7 @@ function PlayScreen() {
 							/>
 							<Pressable
 								type="button"
+								disabled={busy}
 								onClick={() => {
 									const answer = answerDrafts[call.nodeId] ?? '';
 									if (answer.trim().length === 0) return;
@@ -197,12 +212,14 @@ function PlayScreen() {
 							setDraft('');
 							setSendError(undefined);
 						},
+						(message) => setSendError(message),
 					);
 				}}
 			>
 				Transmit
 			</Pressable>
-			<Pressable type="button" onClick={() => runAction(() => agent.abort())}>
+			<Pressable type="button" disabled={busy}
+				onClick={() => runAction(() => agent.abort())}>
 				Abort
 			</Pressable>
 		</View>

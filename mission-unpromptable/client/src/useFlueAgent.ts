@@ -106,47 +106,87 @@ function isAbsoluteUrl(url: string): boolean {
  * - Hosts with no location global (Lynx): the instance arrives via
  *   the host's own scoped link, never a web page's query string, so
  *   a self-contained absolute http(s) agent-mount URL is trusted as
- *   given; a root-relative agent-mount path is trusted on the host's
- *   own mount. Parser-normalised forms (stripped controls, backslash
- *   protocol-relative) surface as absolute URLs with a foreign host
- *   only when they carry one — and on Lynx they are the host's own
- *   supplied value, not a third party's link.
+ *   given — after normalisation: the value is stripped of leading
+ *   C0 controls and spaces and embedded tab/newlines (the same
+ *   preprocessing WHATWG parsing applies), so a control-prefixed
+ *   foreign URL is seen as the foreign URL it is and refused unless
+ *   its host is loopback or matches the host's configured engine
+ *   origin (MIP_ENGINE_ORIGIN on the host global). A root-relative
+ *   agent-mount path is trusted on the host's own mount, and the
+ *   hook resolves it against the configured engine origin.
+ * - Credentials in the URL (userinfo) are always refused: the SDK
+ *   concatenates subpaths onto the URL, and userinfo would leak or
+ *   misroute.
+ * The hook hands the SDK the parser-normalised href, never the raw
+ * string, so what was validated is byte-for-byte what is fetched.
  * The Play screen displays the accepted instance before any send.
  */
 export function isTrustedInstanceUrl(url: string): boolean {
+	return resolveTrustedInstanceUrl(url) !== undefined;
+}
+
+/** The host-configured engine origin for location-less hosts (Lynx). */
+function engineOrigin(): string | undefined {
+	return (globalThis as unknown as { MIP_ENGINE_ORIGIN?: string }).MIP_ENGINE_ORIGIN;
+}
+
+const AGENT_MOUNT = /^\/api\/agents\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/?$/;
+
+/**
+ * Resolve an instance URL to the exact href the SDK may use, or
+ * refuse it (undefined). See isTrustedInstanceUrl for the policy;
+ * returning the normalised href — never the raw input — keeps the
+ * validated bytes and the fetched bytes identical.
+ */
+export function resolveTrustedInstanceUrl(url: string): string | undefined {
+	// WHATWG URL preprocessing, applied explicitly so normalisation
+	// is part of the gate rather than a parser side effect: strip
+	// leading and trailing C0 controls and spaces, and remove every
+	// embedded tab and newline.
+	const cleaned = url
+		.replace(/^[\u0000-\u0020]+/, '')
+		.replace(/[\u0000-\u0020]+$/, '')
+		.replace(/[\t\n\r]/g, '');
+	if (cleaned.includes('\\')) return undefined;
 	const base = globalThis.location?.href;
-	if (
-		base === undefined &&
-		url.startsWith('/') &&
-		!url.startsWith('//') &&
-		!url.includes('\\') &&
-		/^\/api\/agents\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/?$/.test(url)
-	) {
-		return true;
+	if (base === undefined && cleaned.startsWith('/') && !cleaned.startsWith('//')) {
+		// Root-relative on a location-less host: trusted only as an
+		// agent mount, and only once the hook can resolve it against
+		// the configured engine origin.
+		return AGENT_MOUNT.test(cleaned) && engineOrigin() !== undefined ? cleaned : undefined;
 	}
 	let parsed: URL;
+	let baseOrigin: string | undefined;
 	try {
-		parsed = base === undefined ? new URL(url) : new URL(url, base);
+		parsed = base === undefined ? new URL(cleaned) : new URL(cleaned, base);
+		baseOrigin = base === undefined ? undefined : new URL(base).origin;
 	} catch {
-		return false;
+		return undefined;
 	}
-	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+	if (parsed.username !== '' || parsed.password !== '') return undefined;
 	// No query or fragment: the SDK appends subpaths (/answer, /abort,
 	// /submissions/...) to the instance URL by concatenation, so a ? or
 	// # would swallow them and strand the request at the instance root.
-	if (parsed.search !== '' || parsed.hash !== '') return false;
-	if (!/^\/api\/agents\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/?$/.test(parsed.pathname)) return false;
-	if (base === undefined) {
-		// No base to resolve against: a value the parser took as an
-		// absolute URL (host present) is the host-supplied scoped link;
-		// a root-relative agent-mount path names the host's own mount.
-		// WHATWG parsing without a base leaves a root-relative input
-		// unparsed (it throws above), so that form is recognised here
-		// on the raw value, before parsing is attempted for it.
-		if (parsed.host !== '') return true;
-		return false;
+	if (parsed.search !== '' || parsed.hash !== '') return undefined;
+	if (!AGENT_MOUNT.test(parsed.pathname)) return undefined;
+	if (baseOrigin !== undefined) {
+		return parsed.origin === baseOrigin ? parsed.href : undefined;
 	}
-	return parsed.origin === new URL(base).origin;
+	// Location-less host: the value must name the engine itself —
+	// loopback, or the host-configured engine origin.
+	const loopback =
+		parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]';
+	if (loopback) return parsed.href;
+	const configured = engineOrigin();
+	if (configured !== undefined) {
+		try {
+			if (parsed.origin === new URL(configured).origin) return parsed.href;
+		} catch {
+			return undefined;
+		}
+	}
+	return undefined;
 }
 
 /**
@@ -178,12 +218,16 @@ export function useFlueAgent(options: UseFlueAgentOptions = {}): UseFlueAgentRes
 	const client = useMemo(() => {
 		if (options.client) return options.client;
 		if (options.url === undefined) return undefined;
-		if (!isTrustedInstanceUrl(options.url)) return undefined;
-		// A relative URL needs a host origin; without one (Lynx has no
-		// location global) the hook stays dormant until an absolute
-		// instance URL is supplied.
-		if (globalThis.location === undefined && !isAbsoluteUrl(options.url)) return undefined;
-		return createSiClient({ url: options.url, eventSource: options.eventSource });
+		// The client is built on the gate's normalised href, never the
+		// raw string: what was validated is what is fetched. A
+		// root-relative mount on a location-less host resolves against
+		// the host-configured engine origin.
+		const resolved = resolveTrustedInstanceUrl(options.url);
+		if (resolved === undefined) return undefined;
+		const href = resolved.startsWith('/')
+			? new URL(resolved, engineOrigin()).href
+			: resolved;
+		return createSiClient({ url: href, eventSource: options.eventSource });
 	}, [options.client, options.url, options.eventSource]);
 	// The conversation follows its stream only while subscribed, so
 	// creating one during render opens nothing.
