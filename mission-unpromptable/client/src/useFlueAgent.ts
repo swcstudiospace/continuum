@@ -130,6 +130,22 @@ function engineOrigin(): string | undefined {
 	return (globalThis as unknown as { MIP_ENGINE_ORIGIN?: string }).MIP_ENGINE_ORIGIN;
 }
 
+/**
+ * The configured engine origin as a parsed http(s) URL, or undefined
+ * when it is unset, malformed, relative, or non-http(s): a bad
+ * configured origin makes the gate refuse, never throw.
+ */
+function engineOriginUrl(): URL | undefined {
+	const configured = engineOrigin();
+	if (configured === undefined) return undefined;
+	try {
+		const parsed = new URL(configured);
+		return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 const AGENT_MOUNT = /^\/api\/agents\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/?$/;
 
 /**
@@ -149,11 +165,11 @@ export function resolveTrustedInstanceUrl(url: string): string | undefined {
 		.replace(/[\t\n\r]/g, '');
 	if (cleaned.includes('\\')) return undefined;
 	const base = globalThis.location?.href;
-	if (base === undefined && cleaned.startsWith('/') && !cleaned.startsWith('//')) {
+	if (base === undefined && cleaned.startsWith('/') && !cleaned.startsWith('//') && engineOriginUrl() !== undefined) {
 		// Root-relative on a location-less host: trusted only as an
 		// agent mount, and only once the hook can resolve it against
 		// the configured engine origin.
-		return AGENT_MOUNT.test(cleaned) && engineOrigin() !== undefined ? cleaned : undefined;
+		return AGENT_MOUNT.test(cleaned) ? cleaned : undefined;
 	}
 	let parsed: URL;
 	let baseOrigin: string | undefined;
@@ -178,14 +194,8 @@ export function resolveTrustedInstanceUrl(url: string): string | undefined {
 	const loopback =
 		parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]';
 	if (loopback) return parsed.href;
-	const configured = engineOrigin();
-	if (configured !== undefined) {
-		try {
-			if (parsed.origin === new URL(configured).origin) return parsed.href;
-		} catch {
-			return undefined;
-		}
-	}
+	const configured = engineOriginUrl();
+	if (configured !== undefined && parsed.origin === configured.origin) return parsed.href;
 	return undefined;
 }
 
@@ -224,9 +234,13 @@ export function useFlueAgent(options: UseFlueAgentOptions = {}): UseFlueAgentRes
 		// the host-configured engine origin.
 		const resolved = resolveTrustedInstanceUrl(options.url);
 		if (resolved === undefined) return undefined;
+		const origin = engineOriginUrl();
 		const href = resolved.startsWith('/')
-			? new URL(resolved, engineOrigin()).href
+			? origin === undefined
+				? undefined
+				: new URL(resolved, origin).href
 			: resolved;
+		if (href === undefined) return undefined;
 		return createSiClient({ url: href, eventSource: options.eventSource });
 	}, [options.client, options.url, options.eventSource]);
 	// The conversation follows its stream only while subscribed, so

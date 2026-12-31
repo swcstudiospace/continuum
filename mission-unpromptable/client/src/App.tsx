@@ -180,12 +180,17 @@ function PlayScreen() {
 								onClick={() => {
 									const answer = answerDrafts[call.nodeId] ?? '';
 									if (answer.trim().length === 0) return;
-									runAction(() => agent.answer(call.nodeId, answer), () =>
-										setAnswerDrafts((drafts) => {
-											const next = { ...drafts };
-											delete next[call.nodeId];
-											return next;
-										}),
+									runAction(
+										() => agent.answer(call.nodeId, answer),
+										() =>
+											setAnswerDrafts((drafts) => {
+												// Same rule: only the answered text
+												// is cleared, never newer typing.
+												if (drafts[call.nodeId] !== answer) return drafts;
+												const next = { ...drafts };
+												delete next[call.nodeId];
+												return next;
+											}),
 									);
 								}}
 							>
@@ -209,7 +214,9 @@ function PlayScreen() {
 					runAction(
 						() => agent.send({ message }),
 						() => {
-							setDraft('');
+							// Clear only the text that was sent: anything
+							// typed while the send was in flight stays.
+							setDraft((current) => (current === message ? '' : current));
 							setSendError(undefined);
 						},
 						(message) => setSendError(message),
