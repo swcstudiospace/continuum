@@ -15,10 +15,14 @@
 // SessionAdapter) so the adapter can write it into the transmission log
 // without scraping the conversation.
 import {
-	appendFileSync,
+	closeSync,
+	constants,
+	lstatSync,
 	mkdirSync,
+	openSync,
 	readFileSync,
 	realpathSync,
+	writeSync,
 } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,7 +45,7 @@ const stubBaseUrl = (() => {
 	const url = new URL(raw);
 	if (
 		url.protocol !== 'http:' ||
-		!['127.0.0.1', '::1'].includes(url.hostname)
+		!['127.0.0.1', '[::1]'].includes(url.hostname)
 	) {
 		throw new Error(
 			`stub-gpt2: SI_OPENAI_BASE_URL must be http on a numeric loopback host, got ${url.protocol}//${url.hostname}`,
@@ -115,7 +119,33 @@ export function MissionAgent() {
 					const realRoot = realpathSync(sessionsRoot);
 					const realDir = realpathSync(dirname(target));
 					if (realDir.startsWith(realRoot + sep)) {
-						appendFileSync(target, JSON.stringify(verdict) + '\n');
+						// The final component is covered too (F-27/F-33):
+						// a pre-planted symlink at the verdict path itself
+						// fails closed instead of being followed.
+						let existing = null;
+						try {
+							existing = lstatSync(target);
+						} catch {
+							existing = null;
+						}
+						if (existing?.isSymbolicLink()) {
+							throw new Error(
+								'verify_mission: verdict file must not be a symlink',
+							);
+						}
+						const fd = openSync(
+							target,
+							constants.O_WRONLY |
+								constants.O_CREAT |
+								constants.O_APPEND |
+								(constants.O_NOFOLLOW ?? 0),
+							0o600,
+						);
+						try {
+							writeSync(fd, JSON.stringify(verdict) + '\n');
+						} finally {
+							closeSync(fd);
+						}
 					}
 				}
 			}

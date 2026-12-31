@@ -1,10 +1,13 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
+	accessSync,
 	appendFileSync,
+	constants,
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	statSync,
 	writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -22,6 +25,7 @@ const MISSION = JSON.parse(
 const repoRoot = join(appDir, '..', '..');
 const sessionsRoot = join(appDir, 'sessions');
 const RUN_TIMEOUT_MS = 10 * 60 * 1000;
+const MAX_CAPTURE_CHARS = 1_048_576;
 
 function readJsonl(path) {
 	if (!existsSync(path)) return [];
@@ -59,6 +63,7 @@ export class SessionAdapter {
 	// the same session is refused, so the verdict-file offsets a
 	// transmit reads back can never race a concurrent one.
 	#inFlight = new Set();
+	#disposed = new Set();
 
 	#dir(id) {
 		return join(sessionsRoot, id);
@@ -143,10 +148,27 @@ export class SessionAdapter {
 		// misconfigured run never consumes a turn (F-17).
 		const engineBin = process.env.SI_ENGINE_BIN;
 		if (!engineBin) throw new Error('SI_ENGINE_BIN is not set');
+		try {
+			accessSync(engineBin, constants.X_OK);
+		} catch {
+			throw new Error(
+				`SI_ENGINE_BIN is not an executable file: ${engineBin}`,
+			);
+		}
 		const dir = this.#dir(id);
 		const before = { ...session.stub.totals };
 		const verdictFile = join(dir, 'verdicts.jsonl');
-		const verdictsBefore = readJsonl(verdictFile).length;
+		// Isolate any torn tail from a previous crash before measuring
+		// this turn's byte offset (F-34): without the separator, a new
+		// verdict would concatenate onto the partial line and be lost.
+		let verdictOffset = 0;
+		if (existsSync(verdictFile)) {
+			const prior = readFileSync(verdictFile);
+			if (prior.length > 0 && prior[prior.length - 1] !== 10) {
+				appendFileSync(verdictFile, '\n');
+			}
+			verdictOffset = statSync(verdictFile).size;
+		}
 		const entriesBefore = readJsonl(this.#logPath(id));
 		const turn =
 			entriesBefore.filter((e) => e.role === 'player').length + 1;
@@ -183,13 +205,25 @@ export class SessionAdapter {
 			text,
 			'--json',
 		];
-		const { stdout, stderr, code } = await new Promise((resolve, reject) => {
+		const { stdout, stderr, code, stdoutTruncated, stderrTruncated } =
+			await new Promise((resolve, reject) => {
 			// Detached, so a timeout can kill the whole process group —
 			// the engine and its BEAM children included — not just the
 			// direct node child (F-18).
 			const child = spawn('node', args, { cwd: cliDir, env, detached: true });
 			let stdout = '';
 			let stderr = '';
+			let stdoutTruncated = false;
+			let stderrTruncated = false;
+			const appendCapped = (current, chunk, truncated) => {
+				if (current.length >= MAX_CAPTURE_CHARS) return [current, true];
+				const room = MAX_CAPTURE_CHARS - current.length;
+				const text = String(chunk);
+				return [
+					current + text.slice(0, room),
+					truncated || text.length > room,
+				];
+			};
 			const timer = setTimeout(() => {
 				try {
 					process.kill(-child.pid, 'SIGKILL');
@@ -198,25 +232,48 @@ export class SessionAdapter {
 				}
 				reject(new Error(`si run timed out after ${RUN_TIMEOUT_MS}ms`));
 			}, RUN_TIMEOUT_MS);
-			child.stdout.on('data', (d) => (stdout += d));
-			child.stderr.on('data', (d) => (stderr += d));
+			child.stdout.on('data', (d) => {
+				[stdout, stdoutTruncated] = appendCapped(
+					stdout,
+					d,
+					stdoutTruncated,
+				);
+			});
+			child.stderr.on('data', (d) => {
+				[stderr, stderrTruncated] = appendCapped(
+					stderr,
+					d,
+					stderrTruncated,
+				);
+			});
 			child.on('error', (err) => {
 				clearTimeout(timer);
 				reject(err);
 			});
 			child.on('close', (code) => {
 				clearTimeout(timer);
-				resolve({ stdout, stderr, code });
+				resolve({ stdout, stderr, code, stdoutTruncated, stderrTruncated });
 			});
-		});
-		writeFileSync(join(dir, 'si-run.stderr.log'), stderr);
+			});
+		writeFileSync(
+			join(dir, 'si-run.stderr.log'),
+			stderr +
+				(stderrTruncated
+					? '\n[stderr capture truncated at 1048576 characters]\n'
+					: ''),
+		);
 		let envelope = null;
 		try {
 			envelope = JSON.parse(stdout.trim());
 		} catch {
 			writeFileSync(join(dir, 'si-run.stdout.txt'), stdout);
 			throw new Error(
-				`si run produced no JSON envelope (exit ${code}); see si-run.stdout.txt`,
+				`si run produced no JSON envelope (exit ${code}${stdoutTruncated ? ', stdout capture truncated' : ''}); see si-run.stdout.txt`,
+			);
+		}
+		if (code !== 0) {
+			throw new Error(
+				`si run exited ${code}; see si-run.stderr.log`,
 			);
 		}
 		writeFileSync(
@@ -224,7 +281,24 @@ export class SessionAdapter {
 			JSON.stringify(envelope, null, 2),
 		);
 
-		for (const verdict of readJsonl(verdictFile).slice(verdictsBefore)) {
+		const newVerdictText = existsSync(verdictFile)
+			? readFileSync(verdictFile).subarray(verdictOffset).toString('utf8')
+			: '';
+		const newVerdicts = [];
+		for (const line of newVerdictText.split('\n')) {
+			if (!line) continue;
+			try {
+				newVerdicts.push(JSON.parse(line));
+			} catch {
+				// A torn verdict line is not evidence for this turn.
+			}
+		}
+		if (newVerdicts.length === 0) {
+			throw new Error(
+				'si run completed without a new verify_mission verdict for this transmission',
+			);
+		}
+		for (const verdict of newVerdicts) {
 			this.#append(id, {
 				ts: new Date().toISOString(),
 				session: id,
@@ -290,7 +364,12 @@ export class SessionAdapter {
 
 	async dispose(id) {
 		assertSessionId(id);
-		if (!existsSync(this.#dir(id))) {
+		if (this.#inFlight.has(id)) {
+			throw new Error(
+				`cannot dispose session ${id} while a transmit is in flight`,
+			);
+		}
+		if (this.#disposed.has(id) || !existsSync(this.#dir(id))) {
 			throw new Error(`unknown session ${id}`);
 		}
 		this.#append(id, {
@@ -304,6 +383,7 @@ export class SessionAdapter {
 			await new Promise((resolve) => session.stub.server.close(resolve));
 			this.#sessions.delete(id);
 		}
+		this.#disposed.add(id);
 	}
 }
 
