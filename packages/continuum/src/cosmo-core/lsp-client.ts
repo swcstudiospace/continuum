@@ -198,7 +198,9 @@ class LspSession {
 			if (this.#pending.size > 0 || this.#opened.size === 0)
 				this.#failAll(
 					new Error(
-						`LSP server for ${workspaceRoot} exited (code ${code}, signal ${signal})${this.#stderrTail ? `: ${this.#stderrTail.trim()}` : ""}`,
+						`LSP server for ${workspaceRoot} exited (code ${code}, signal ${signal})${
+							this.#stderrTail ? `: ${this.#stderrTail.trim()}` : ""
+						}`,
 					),
 				);
 		});
@@ -409,7 +411,10 @@ export class LspClient {
 		return session;
 	}
 
-	async #open(filePath: string, workspace?: string): Promise<{ session: LspSession; uri: string; workspaceRoot: string }> {
+	async #open(
+		filePath: string,
+		workspace?: string,
+	): Promise<{ session: LspSession; uri: string; workspaceRoot: string }> {
 		const absolute = path.resolve(filePath);
 		const workspaceRoot = workspace ? path.resolve(workspace) : await findWorkspaceRoot(absolute);
 		const session = await this.#session(workspaceRoot);
