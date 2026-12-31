@@ -25,6 +25,12 @@ export interface SessionPhase {
 	readonly count: number;
 }
 
+/** How many recorded calls sit in each phase of the Graph Phase Continuum. */
+export interface SessionGraph {
+	readonly counts: Readonly<Record<Phase, number>>;
+	readonly total: number;
+}
+
 /** The glyph, color and words a session's phase is shown with. */
 export function sessionPhaseLook(session: SessionPhase): {
 	readonly symbol: string;

@@ -32,7 +32,7 @@ A terminal coding agent whose work advances by recorded transitions instead of l
 Continuum is the Oh My Pi agent harness rebuilt on the Graph Phase Continuum. The command is `continuum`.
 
 - **Wanda, the tool gate.** Tool calls pass the rules you set: `continuum.rules` (`allow`, `ask` or `deny` per tool), `continuum.plan` (block everything that does more than read) and `continuum.tools` (a closed list of runnable tools). Approval settings still apply on top.
-- **Cosmo, the phase graph.** Every tool call becomes a node in a phase graph stored with the session; `/continuum` shows it. Recording is on by default with the Continuum interface (`continuum.record` enables it on its own).
+- **Cosmo, the phase graph.** Every tool call becomes a node in a phase graph stored with the session; `/continuum` shows it. The default Continuum interface leads the bottom bar with the live graph summary (`∞ ⟳ 1 active · ⚠ 1 gated · ✔ 2 landed`, or `∞ ready` before any call), colors the composer rail by the session's phase, and lists calls by phase in the panel over the composer. Recording is on by default with the interface (`continuum.record` enables it on its own). See [docs/continuum.md](docs/continuum.md#the-continuum-interface).
 - **No loop statements.** First-party source holds none; repetition is a step function that a kernel repeats, and `bun scripts/continuum/check-no-loops.ts` gates it in CI.
 - **Upstream merges through a codemod.** `scripts/continuum/upstream-merge.ts` rewrites upstream's loops before a three-way merge.
 

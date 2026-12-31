@@ -243,6 +243,36 @@ function variantsFor(id: StatusLineSegmentId): readonly SegmentVariantSpec[] {
 				},
 				{ label: "hidden (nothing to report)" },
 			];
+		case "graph":
+			return [
+				{
+					label: "active + landed",
+					facts: {
+						graph: {
+							counts: { proposed: 0, active: 1, gated: 0, held: 0, landed: 2 },
+							total: 3,
+						},
+					},
+				},
+				{
+					label: "gated + held",
+					facts: {
+						graph: {
+							counts: { proposed: 0, active: 0, gated: 1, held: 1, landed: 1 },
+							total: 3,
+						},
+					},
+				},
+				{
+					label: "empty (ready)",
+					facts: {
+						graph: {
+							counts: { proposed: 0, active: 0, gated: 0, held: 0, landed: 0 },
+							total: 0,
+						},
+					},
+				},
+			];
 		case "subagents":
 			return [{ label: "running", facts: { subagents: 3 } }];
 		default:

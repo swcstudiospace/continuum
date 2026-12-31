@@ -30,6 +30,7 @@ export const STATUS_LINE_SEGMENT_IDS = [
 	"vim",
 	"tree",
 	"phase",
+	"graph",
 ] as const;
 
 /** One identifier from the supported status-line segment catalog. */

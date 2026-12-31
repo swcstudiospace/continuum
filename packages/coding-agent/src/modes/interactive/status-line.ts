@@ -29,6 +29,7 @@ import type { VcsHeadState } from "@swcstudio/continuum-natives";
 import * as vcs from "@swcstudio/continuum-natives/vcs";
 import { type Accessor, computed, type Signal, signal } from "@swcstudio/continuum-tui";
 import { getActiveProfile, getProjectDir } from "@swcstudio/continuum-utils";
+import { toolPhases } from "../../continuum/board";
 import { type AgentViewSession, hasOpenRun } from "../../session/agent-session-handle";
 import { type AiuTotals, sessionAiu } from "../../session/aiu-billing";
 import { latestJobWidget } from "../../tools/details/job-widget";
@@ -736,6 +737,7 @@ export class SessionStatusLine implements StatusLineModel {
 		const sessionManager = session.sessionManager;
 		const forkBaseline = sessionManager.getForkBaseline();
 		const subagents = this.#subagents();
+		const graph = toolPhases()?.graph();
 		const turnStartedAt = this.#meter().since;
 		const activeMs = this.activeMs(now);
 		this.#syncPricingTimer(segments.includes("cost") ? model?.cost : undefined, now);
@@ -795,6 +797,7 @@ export class SessionStatusLine implements StatusLineModel {
 				? { advisorCost: { cost: advisorCost, usingSubscription: session.isAdvisorUsingSubscription() } }
 				: {}),
 			...(model?.cost ? { pricingPeriod: getTimeBasedPricingPeriod(model.cost, now) } : {}),
+			...(graph ? { graph } : {}),
 			autoCompact,
 			cwd: getProjectDir(),
 			home: os.homedir(),

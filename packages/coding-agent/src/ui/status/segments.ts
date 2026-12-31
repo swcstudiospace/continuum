@@ -12,7 +12,7 @@ import { thinkingColor } from "@swcstudio/continuum-tui/theme/schema";
 import { formatDuration, formatNumber } from "@swcstudio/continuum-utils";
 import type { TspSpan, TspTone } from "@swcstudio/continuum-wire";
 import type { StatusLineSegmentId } from "../../config/status-line-schema";
-import { sessionPhaseLook } from "../../continuum/phase-look";
+import { PHASE_LOOK, sessionPhaseLook } from "../../continuum/phase-look";
 import { STATUS_LINE_PRESETS } from "../../modes/view-model/status-line/presets";
 import { promptCacheLook } from "../../modes/view-model/status-line/prompt-cache";
 import type { StatusLineSegmentOptions, StatusLineSettings } from "../../modes/view-model/status-line/types";
@@ -712,6 +712,49 @@ function phaseSeg(input: SegInput): SegView | null {
 	return { spans: [span(shown, color)], look: { pieces: [{ t: shown, s: color }] } };
 }
 
+const GRAPH_PHASE_ORDER = ["active", "gated", "held", "proposed", "landed"] as const;
+
+/** The Graph Phase Continuum: every nonempty phase's glyph, count and word in its color. */
+function graphSeg(input: SegInput): SegView | null {
+	const graph = input.facts.graph;
+	if (!graph) return null;
+	if (graph.total === 0) {
+		return {
+			...view(
+				input,
+				[span("ready", "dim")],
+				[
+					{ icon: "continuum", s: "dim" },
+					{ t: "ready", s: "dim" },
+				],
+				"continuum",
+			),
+			title: "Graph Phase Continuum: no calls recorded yet. /continuum opens the graph",
+		};
+	}
+	const phases = GRAPH_PHASE_ORDER.filter(phase => graph.counts[phase] > 0);
+	const entries = phases.map(phase => {
+		const look = PHASE_LOOK[phase];
+		return { color: look.color, text: `${glyph(input, look.symbol)} ${graph.counts[phase]} ${phase}` };
+	});
+	const spans = entries.flatMap(({ text, color }, index) => [
+		...(index > 0 ? [span(" · ", "dim")] : []),
+		span(text, color),
+	]);
+	const pieces: LookPiece[] = [
+		{ icon: "continuum", s: entries[0]!.color },
+		...entries.flatMap(({ text, color }, index): LookPiece[] => [
+			...(index > 0 ? [{ t: " · ", s: "dim" }] : []),
+			{ t: text, s: color },
+		]),
+	];
+	const summary = entries.map(({ text }) => text).join(" · ");
+	return {
+		...view(input, spans, pieces, "continuum", toneOf(PHASE_LOOK[phases[0]!].color)),
+		title: `Graph Phase Continuum: ${summary}. /continuum opens the graph`,
+	};
+}
+
 /** The view of segment `id` in the active theme, or null while it shows nothing. */
 export function segmentView(
 	id: StatusLineSegmentId,
@@ -890,6 +933,8 @@ export function segmentView(
 			return treeSeg(input);
 		case "phase":
 			return phaseSeg(input);
+		case "graph":
+			return graphSeg(input);
 		default:
 			return null;
 	}

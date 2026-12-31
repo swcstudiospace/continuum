@@ -38,6 +38,69 @@ describe("ContinuumBoard", () => {
 		expect(board.phaseOf("a")).toBeUndefined();
 	});
 
+	it("has no graph while the interface is off, and starts empty once it is on", () => {
+		const off = new ContinuumBoard();
+		const offCosmo = new Cosmo("s", record => off.apply(record));
+		open(offCosmo, "a", "read");
+		expect(off.graph()).toBeUndefined();
+
+		const board = new ContinuumBoard();
+		board.enabled.set(true);
+		expect(board.graph()).toEqual({
+			counts: { proposed: 0, active: 0, gated: 0, held: 0, landed: 0 },
+			total: 0,
+		});
+	});
+
+	it("counts every current node by phase as they transition", () => {
+		const board = new ContinuumBoard();
+		board.enabled.set(true);
+		const cosmo = new Cosmo("s", record => board.apply(record));
+		const counts = (proposed = 0, active = 0, gated = 0, held = 0, landed = 0) => ({
+			counts: { proposed, active, gated, held, landed },
+			total: proposed + active + gated + held + landed,
+		});
+
+		const first = open(cosmo, "a", "bash");
+		expect(board.graph()).toEqual(counts(0, 1));
+		first.advance("GATE", { reason: "Wanda: ask" });
+		expect(board.graph()).toEqual(counts(0, 0, 1));
+		first.advance("GATE_REJECT", { reason: "denied by user" });
+		expect(board.graph()).toEqual(counts(0, 0, 0, 1));
+		first.advance("RESUME");
+		expect(board.graph()).toEqual(counts(0, 0, 1));
+		first.advance("GATE_APPROVE");
+		expect(board.graph()).toEqual(counts(0, 1));
+		first.advance("LAND", undefined, true);
+		expect(board.graph()).toEqual(counts(0, 0, 0, 0, 1));
+
+		const second = open(cosmo, "b", "read");
+		expect(board.graph()).toEqual(counts(0, 1, 0, 0, 1));
+		second.advance("HOLD");
+		expect(board.graph()).toEqual(counts(0, 0, 0, 1, 1));
+	});
+
+	it("loads the graph's counts and replaces the previous graph", () => {
+		const first = graph();
+		open(first.cosmo, "a", "read").advance("LAND", undefined, true);
+		const second = graph();
+		open(second.cosmo, "b", "edit").advance("HOLD");
+		open(second.cosmo, "c", "bash").advance("GATE", { reason: "Wanda: ask" });
+		const board = new ContinuumBoard();
+		board.enabled.set(true);
+
+		board.load(first.records);
+		expect(board.graph()).toEqual({
+			counts: { proposed: 0, active: 0, gated: 0, held: 0, landed: 1 },
+			total: 1,
+		});
+		board.load(second.records);
+		expect(board.graph()).toEqual({
+			counts: { proposed: 0, active: 0, gated: 1, held: 1, landed: 0 },
+			total: 2,
+		});
+	});
+
 	it("replaces the graph on load, forgetting calls of the branch left behind", () => {
 		const first = graph();
 		open(first.cosmo, "a", "read");

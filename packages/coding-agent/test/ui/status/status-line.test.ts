@@ -11,7 +11,9 @@ import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/ru
 import type { SymbolPreset } from "@swcstudio/continuum-tui/theme/schema";
 import { getSegmentGalleryEntries } from "../../../src/cli/gallery-fixtures/segments";
 import type { StatusLineSegmentId } from "../../../src/config/status-line-schema";
+import { PHASE_LOOK, type SessionGraph } from "../../../src/continuum/phase-look";
 import type { StatusFacts } from "../../../src/ui/status/facts";
+import { effectiveStatusSettings, segmentView } from "../../../src/ui/status/segments";
 import { createStatusLine, statusSegs } from "../../../src/ui/status/status-line";
 import "../../../src/ui/styles/status";
 import { ensureTheme } from "../../../src/ui/theme/service";
@@ -248,14 +250,133 @@ test("the brand hides the profile when its segment opts out", () => {
 	});
 });
 
-test("the continuum preset leads with the session's phase and drops the brand", () => {
+test("the continuum preset leads with the graph and drops the brand", () => {
 	const facts = corpusStatusFacts();
+	const graph: SessionGraph = {
+		counts: { proposed: 0, active: 0, gated: 2, held: 0, landed: 3 },
+		total: 5,
+	};
+	const shown = statusSegs({ preset: "continuum" }, { ...facts, graph });
+	expect(shown[0]?.key).toBe("graph");
+	const spans = shown[0]?.spans.map(part => part.t).join("");
+	expect(spans).toContain("2 gated");
+	expect(spans).toContain("3 landed");
+	expect(shown[0]?.tone).toBe("warning");
 	const keys = (given: StatusFacts) => statusSegs({ preset: "continuum" }, given).map(seg => seg.key);
-	const gated = statusSegs({ preset: "continuum" }, { ...facts, session: { phase: "gated", count: 2 } });
-	expect(gated[0]?.key).toBe("phase");
-	expect(gated[0]?.spans.map(part => part.t).join("")).toContain("2 gated");
-	expect(gated[0]?.spans[0]?.s).toBe("warning");
+	// No graph recorded (the interface is off): the preset draws the rest.
+	expect(keys(facts)).not.toContain("graph");
 	expect(keys(facts)).not.toContain("pi");
-	// No phase board (the interface is off): the preset draws the rest.
-	expect(keys(facts)).not.toContain("phase");
+	expect(keys({ ...facts, graph })).not.toContain("pi");
+});
+
+test("the graph segment draws nonzero phase counts in phase order and color", () => {
+	const previous = currentTheme();
+	const theme = loadThemeSync("dark", { symbolPreset: "unicode" });
+	setCurrentTheme(theme);
+	try {
+		const env = staticEnvironment(theme);
+		const { symbols } = env.theme();
+		const icon = symbols.icon("continuum");
+		const graph: SessionGraph = {
+			counts: { proposed: 0, active: 1, gated: 1, held: 0, landed: 2 },
+			total: 4,
+		};
+		const facts: StatusFacts = { ...corpusStatusFacts(), graph };
+		const settings: StatusLineSettings = { preset: "custom", leftSegments: ["graph"], rightSegments: [] };
+		const activeGlyph = symbols.symbol(PHASE_LOOK.active.symbol);
+		const gatedGlyph = symbols.symbol(PHASE_LOOK.gated.symbol);
+		const landedGlyph = symbols.symbol(PHASE_LOOK.landed.symbol);
+		const expected = `${activeGlyph} 1 active · ${gatedGlyph} 1 gated · ${landedGlyph} 2 landed`;
+		const view = segmentView("graph", facts, effectiveStatusSettings(settings));
+		expect(view?.spans.map(part => part.t).join("")).toBe(expected);
+		expect(view?.icon).toBe("continuum");
+		expect(view?.tone).toBeUndefined();
+		expect(view?.look.pieces[0]).toEqual({ icon: "continuum", s: PHASE_LOOK.active.color });
+		expect(view?.spans.find(part => part.t.includes(activeGlyph))?.s).toBe(PHASE_LOOK.active.color);
+		expect(view?.spans.find(part => part.t.includes("1 active"))?.s).toBe(PHASE_LOOK.active.color);
+		expect(view?.spans.find(part => part.t.includes("1 gated"))?.s).toBe(PHASE_LOOK.gated.color);
+		expect(view?.spans.find(part => part.t.includes("2 landed"))?.s).toBe(PHASE_LOOK.landed.color);
+		createRoot(dispose => {
+			try {
+				const { preview } = createStatusLine({
+					settings: () => settings,
+					facts: () => facts,
+					placement: () => ({ bar: "full", gap: false, autocomplete: false }),
+				});
+				const bar = preview(undefined);
+				const raw = paintNode(env, bar, 100).rows[0] ?? "";
+				expect(Bun.stripANSI(raw).trim()).toBe(`${icon} ${expected}`);
+				expect(raw).toContain(env.theme().fgSgr(PHASE_LOOK.active.color));
+				expect(raw).toContain(env.theme().fgSgr(PHASE_LOOK.gated.color));
+				expect(raw).toContain(env.theme().fgSgr(PHASE_LOOK.landed.color));
+			} finally {
+				dispose();
+			}
+		});
+	} finally {
+		setCurrentTheme(previous);
+	}
+});
+
+test("the graph segment shows ready in dim before any call is recorded", () => {
+	const previous = currentTheme();
+	const theme = loadThemeSync("dark", { symbolPreset: "unicode" });
+	setCurrentTheme(theme);
+	try {
+		const env = staticEnvironment(theme);
+		const icon = env.theme().symbols.icon("continuum");
+		const graph: SessionGraph = {
+			counts: { proposed: 0, active: 0, gated: 0, held: 0, landed: 0 },
+			total: 0,
+		};
+		const facts: StatusFacts = { ...corpusStatusFacts(), graph };
+		const settings: StatusLineSettings = { preset: "custom", leftSegments: ["graph"], rightSegments: [] };
+		const view = segmentView("graph", facts, effectiveStatusSettings(settings));
+		expect(view?.spans.map(part => part.t).join("")).toBe("ready");
+		expect(view?.spans.every(part => part.s === "dim")).toBe(true);
+		expect(view?.spans.find(part => part.t.includes("ready"))?.s).toBe("dim");
+		expect(view?.icon).toBe("continuum");
+		expect(view?.look.pieces[0]).toEqual({ icon: "continuum", s: "dim" });
+		expect(view?.title).toBe("Graph Phase Continuum: no calls recorded yet. /continuum opens the graph");
+		createRoot(dispose => {
+			try {
+				const { preview } = createStatusLine({
+					settings: () => settings,
+					facts: () => facts,
+					placement: () => ({ bar: "full", gap: false, autocomplete: false }),
+				});
+				const bar = preview(undefined);
+				const raw = paintNode(env, bar, 100).rows[0] ?? "";
+				expect(Bun.stripANSI(raw).trim()).toBe(`${icon} ready`);
+				expect(raw).toContain(env.theme().fgSgr("dim"));
+			} finally {
+				dispose();
+			}
+		});
+	} finally {
+		setCurrentTheme(previous);
+	}
+});
+
+test("the graph segment is hidden without a graph", () => {
+	const settings: StatusLineSettings = { preset: "custom", leftSegments: ["graph"], rightSegments: [] };
+	expect(segmentView("graph", corpusStatusFacts(), effectiveStatusSettings(settings))).toBeNull();
+	expect(statusSegs(settings, corpusStatusFacts())).toEqual([]);
+});
+
+test("the graph segment title names the Graph Phase Continuum", () => {
+	const previous = currentTheme();
+	setCurrentTheme(loadThemeSync("dark", { symbolPreset: "unicode" }));
+	try {
+		const graph: SessionGraph = {
+			counts: { proposed: 0, active: 1, gated: 0, held: 0, landed: 1 },
+			total: 2,
+		};
+		const settings: StatusLineSettings = { preset: "custom", leftSegments: ["graph"], rightSegments: [] };
+		const view = segmentView("graph", { ...corpusStatusFacts(), graph }, effectiveStatusSettings(settings));
+		expect(view?.title).toMatch(/^Graph Phase Continuum: /);
+		expect(view?.title).toContain("/continuum");
+	} finally {
+		setCurrentTheme(previous);
+	}
 });

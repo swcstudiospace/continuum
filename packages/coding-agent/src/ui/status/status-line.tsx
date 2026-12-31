@@ -237,10 +237,17 @@ export function createStatusLine(props: StatusLineProps): {
 	/** The bar as a shape shows it: in its top `attachment`, or the full standalone bar without one. */
 	preview(attachment: StatusAttachment | undefined): UiNode;
 } {
-	// The phase comes from the board, not the host's snapshot, so a transition repaints the bar at once.
+	// The phase and Graph Phase Continuum summary come from the board, not the host's snapshot,
+	// so a transition repaints the bar at once.
 	const segs = computed(() => {
-		const session = toolPhases()?.session();
-		return statusSegs(props.settings(), session ? { ...props.facts(), session } : props.facts());
+		const board = toolPhases();
+		const session = board?.session();
+		const graph = board?.graph();
+		return statusSegs(props.settings(), {
+			...props.facts(),
+			...(session ? { session } : {}),
+			...(graph ? { graph } : {}),
+		});
 	});
 	const { byKey, keys } = keyedItems(segs);
 	const hooks = computed(() =>
