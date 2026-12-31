@@ -80,29 +80,40 @@ function isAbsoluteUrl(url: string): boolean {
 }
 
 /**
- * An instance URL is only ever followed when it names an http(s)
- * endpoint the operator configured: same-origin relative URLs (the
- * shell's own deployment), loopback, or a page on the same origin as
- * the shell. Anything else — a foreign host, a non-http(s) scheme, a
- * protocol-relative URL — is refused and the hook stays dormant, so a
- * crafted `?instance=` link cannot redirect a handler's transmissions
- * (or the view stream's credentials) to an attacker-chosen endpoint.
+ * An instance URL is only ever followed when the platform URL parser
+ * itself resolves it — against the shell's own origin — to an http(s)
+ * URL on that same origin. The check deliberately parses with `URL`
+ * instead of pattern-matching the raw string: WHATWG resolution
+ * strips leading C0 controls and spaces, removes embedded tab and
+ * newline characters, and treats backslashes as slashes, so string
+ * checks classify values like "\\evil.example/x", " //evil.example/x"
+ * or "\thttp://evil.example/x" as relative while the parser (and
+ * fetch/EventSource) resolve them cross-origin. Parsing first makes
+ * the gate and the resolution agree by construction.
+ *
+ * Consequences, all deliberate:
+ * - Relative URLs resolve onto the shell's origin: trusted.
+ * - Foreign http(s) hosts: refused; the hook stays dormant.
+ * - Loopback is NOT special-cased: a loopback instance is followed
+ *   only when the shell itself is served from that loopback origin
+ *   (the local dev flow). A link on a public shell cannot select a
+ *   loopback agent on the visitor's machine.
+ * - Non-http(s) schemes and unparseable values: refused.
+ * - Hosts with no location global (Lynx): only relative URLs can be
+ *   trusted; absolute ones are refused rather than guessed at.
  * The Play screen displays the accepted origin before any send.
  */
 export function isTrustedInstanceUrl(url: string): boolean {
-	if (url.startsWith('//')) return false;
-	if (!isAbsoluteUrl(url)) return true;
+	const base = globalThis.location?.href;
 	let parsed: URL;
 	try {
-		parsed = new URL(url);
+		parsed = base === undefined ? new URL(url) : new URL(url, base);
 	} catch {
 		return false;
 	}
 	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-	if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]') {
-		return true;
-	}
-	return globalThis.location !== undefined && parsed.origin === globalThis.location.origin;
+	if (base === undefined) return !isAbsoluteUrl(url);
+	return parsed.origin === new URL(base).origin;
 }
 
 /**

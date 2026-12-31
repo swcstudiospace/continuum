@@ -70,11 +70,47 @@ export interface Replay {
 	verdict?: { pass: boolean; submitted?: string; expected?: string };
 }
 
+const STRING_FIELDS = [
+	'ts',
+	'session',
+	'type',
+	'role',
+	'text',
+	'name',
+	'model',
+	'modelKind',
+	'mission',
+	'submitted',
+	'expected',
+	'verdict',
+] as const;
+const NUMBER_FIELDS = ['turn', 'par', 'tokensIn', 'tokensOut'] as const;
+
+/**
+ * Keep only the fields whose types match the entry contract: a
+ * valid-JSON object line can still carry a non-string `text` or a
+ * string `tokensIn`, which would otherwise be rendered as a React
+ * child (objects throw) or corrupt the token total by concatenation.
+ * Wrongly-typed fields are dropped; the entry itself survives.
+ */
+function sanitizeEntry(record: Record<string, unknown>): TransmissionEntry {
+	const entry: Record<string, unknown> = { ts: '', session: '' };
+	for (const field of STRING_FIELDS) {
+		if (typeof record[field] === 'string') entry[field] = record[field];
+	}
+	for (const field of NUMBER_FIELDS) {
+		if (typeof record[field] === 'number') entry[field] = record[field];
+	}
+	if (typeof record.pass === 'boolean') entry.pass = record.pass;
+	return entry as TransmissionEntry;
+}
+
 /**
  * Parse a transmission log (JSONL) into entries. The log is append-only
  * and may be read mid-write: a malformed line (including a truncated
  * final line) and any line that does not parse to an object are skipped
- * rather than throwing, so a partial log still replays.
+ * rather than throwing, and each surviving entry is field-sanitized, so
+ * a partial or odd log still replays.
  */
 export function parseTransmissionLog(text: string): TransmissionEntry[] {
 	const entries: TransmissionEntry[] = [];
@@ -88,7 +124,7 @@ export function parseTransmissionLog(text: string): TransmissionEntry[] {
 			continue;
 		}
 		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
-		entries.push(parsed as TransmissionEntry);
+		entries.push(sanitizeEntry(parsed as Record<string, unknown>));
 	}
 	return entries;
 }

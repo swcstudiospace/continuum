@@ -25,10 +25,13 @@ ReactLynx shell by construction (ARCHITECTURE.md §1.3, §6):
 ## Develop
 
 ```sh
-pnpm install   # the SDK dep is a file: path into the sibling si/flue
-               # checkout on Texas (the SDK is not on npm)
+pnpm install   # installs the SDK runtime deps (@earendil-works/* 1.10.0)
+pnpm run types:sdk  # generates vendor/sdk/*.d.ts from the vendored SDK sources
+                    # in vendor/sdk (committed; refresh by copying the
+                    # si/flue packages/sdk/src/*.ts files over them, then re-run)
 pnpm test      # replay model tests (tsx)
-pnpm build     # tsc --noEmit + vite build → dist-web/
+pnpm build     # tsc --noEmit + vite build (the vite alias resolves the SDK
+               # runtime from the sibling si/flue checkout's built dist) → dist-web/
 ```
 
 Play screen: open the built app with `?instance=<agent instance URL>`

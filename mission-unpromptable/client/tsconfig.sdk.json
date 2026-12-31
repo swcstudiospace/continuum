@@ -1,24 +1,27 @@
 {
- "compilerOptions": {
-  "composite": true,
-  "declaration": true,
-  "emitDeclarationOnly": true,
-  "forceConsistentCasingInFileNames": true,
-  "lib": [
-   "ES2022",
-   "DOM",
-   "DOM.Iterable"
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "forceConsistentCasingInFileNames": true,
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "outDir": "./vendor/sdk",
+    "rootDir": "./vendor/sdk",
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "ES2022",
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "./vendor/sdk"
   ],
-  "module": "ESNext",
-  "moduleResolution": "bundler",
-  "outDir": "./vendor/sdk",
-  "rootDir": "../../../si/flue/packages/sdk/src",
-  "skipLibCheck": true,
-  "strict": true,
-  "target": "ES2022",
-  "allowImportingTsExtensions": true
- },
- "include": [
-  "../../../si/flue/packages/sdk/src"
- ]
+  "exclude": [
+    "./vendor/sdk/*.d.ts"
+  ]
 }

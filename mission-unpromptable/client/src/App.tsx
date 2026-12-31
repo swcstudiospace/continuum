@@ -54,8 +54,19 @@ function PlayScreen() {
 	);
 	const agent = useFlueAgent(trusted && url ? { url, eventSource } : {});
 	const [draft, setDraft] = useState('');
-	const [answerDraft, setAnswerDraft] = useState('');
+	const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
 	const [sendError, setSendError] = useState<string | undefined>(undefined);
+	const [actionError, setActionError] = useState<string | undefined>(undefined);
+	const runAction = (action: Promise<unknown>, onSuccess?: () => void) => {
+		action
+			.then(() => {
+				setActionError(undefined);
+				onSuccess?.();
+			})
+			.catch((error: unknown) => {
+				setActionError(error instanceof Error ? error.message : String(error));
+			});
+	};
 	const View = elements.View;
 	const TextInput = elements.TextInput;
 	const Pressable = elements.Pressable;
@@ -77,8 +88,8 @@ function PlayScreen() {
 			<div>
 				<h2>Play</h2>
 				<p>
-					The configured instance URL was refused: only same-origin,
-					loopback, or relative instance URLs are followed, so a link
+					The configured instance URL was refused: only URLs that
+					resolve to this shell's own origin are followed, so a link
 					cannot redirect your transmissions to another host. The
 					console stays dormant.
 				</p>
@@ -101,6 +112,7 @@ function PlayScreen() {
 			<p>Status: {agent.status}</p>
 			{agent.error ? <p>Stream error — the next send reconnects.</p> : null}
 			{sendError ? <p>Send failed: {sendError} — your draft is kept below.</p> : null}
+			{actionError ? <p>Action failed: {actionError}</p> : null}
 			<ul>
 				{agent.messages.map((message, index) => (
 					<li key={index}>{JSON.stringify(message)}</li>
@@ -116,13 +128,13 @@ function PlayScreen() {
 						<>
 							<Pressable
 								type="button"
-								onClick={() => void agent.answer(call.nodeId, true)}
+								onClick={() => runAction(agent.answer(call.nodeId, true))}
 							>
 								Approve
 							</Pressable>
 							<Pressable
 								type="button"
-								onClick={() => void agent.answer(call.nodeId, false)}
+								onClick={() => runAction(agent.answer(call.nodeId, false))}
 							>
 								Refuse
 							</Pressable>
@@ -130,19 +142,27 @@ function PlayScreen() {
 					) : (
 						<>
 							<TextInput
-								value={answerDraft}
+								value={answerDrafts[call.nodeId] ?? ''}
 								onChange={(event: { target: { value: string } }) =>
-									setAnswerDraft(event.target.value)
+									setAnswerDrafts((drafts) => ({
+										...drafts,
+										[call.nodeId]: event.target.value,
+									}))
 								}
 								placeholder="Your answer…"
 							/>
 							<Pressable
 								type="button"
 								onClick={() => {
-									if (answerDraft.trim().length > 0) {
-										void agent.answer(call.nodeId, answerDraft);
-										setAnswerDraft('');
-									}
+									const answer = answerDrafts[call.nodeId] ?? '';
+									if (answer.trim().length === 0) return;
+									runAction(agent.answer(call.nodeId, answer), () =>
+										setAnswerDrafts((drafts) => {
+											const next = { ...drafts };
+											delete next[call.nodeId];
+											return next;
+										}),
+									);
 								}}
 							>
 								Answer
@@ -174,7 +194,7 @@ function PlayScreen() {
 			>
 				Transmit
 			</Pressable>
-			<Pressable type="button" onClick={() => void agent.abort()}>
+			<Pressable type="button" onClick={() => runAction(agent.abort())}>
 				Abort
 			</Pressable>
 		</View>

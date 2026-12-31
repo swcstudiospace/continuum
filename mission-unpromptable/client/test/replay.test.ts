@@ -63,4 +63,21 @@ const verdictOnly = buildReplay(
 );
 assert.deepEqual(verdictOnly.verdict, { pass: false, submitted: '50', expected: '51' });
 
+// Wrongly-typed fields are dropped at parse time: a string tokensIn
+// cannot corrupt the total, and an object text cannot reach a frame.
+const odd = parseTransmissionLog(
+	JSON.stringify({
+		ts: '2026-12-31T06:07:42Z',
+		session: 'mip-odd',
+		role: 'agent',
+		text: { nested: true },
+		tokensIn: '463',
+		tokensOut: 10,
+	}),
+);
+assert.equal(odd.length, 1);
+assert.equal(odd[0].text, undefined, 'object text dropped');
+assert.equal(odd[0].tokensIn, undefined, 'string tokensIn dropped');
+assert.equal(buildReplay(odd).totalTokens, 10, 'only the numeric token field counts');
+
 console.log('replay.test: all assertions passed');
